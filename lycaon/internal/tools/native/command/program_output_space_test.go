@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 )
 
@@ -68,12 +69,17 @@ func TestRetainOutcomeClosesSpillOnNonLimitOrScreenError(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			blobs := blobstore.Store{Root: filepath.Join(t.TempDir(), "blobs")}
 			admission := &trackingSpillAdmission{}
+			limits, err := toolcontract.CatalogProgramMemoryLimits()
+			testutil.FailErr(t, "catalog limits", err)
+			memory, err := toolcontract.NewProgramMemory(limits)
+			testutil.FailErr(t, "program memory", err)
 			spill, err := tooloutput.RetainScreenedStream(ctx, tooloutput.ScreenedReader(io.NopCloser(bytes.NewReader([]byte("retained output bytes\n")))), tooloutput.StreamSpillOptions{
 				Store:         blobs,
 				ClaimID:       "claim-" + tc.name,
 				MaximumBytes:  1 << 20,
 				PreviewBytes:  1024,
 				Admission:     admission,
+				WorkingMemory: memory,
 				RetainedState: admission,
 			})
 			testutil.FailErr(t, "retain screened stream", err)
@@ -110,11 +116,14 @@ func TestSessionOutputsConnectsPerChatWithoutHoldingGlobalLock(t *testing.T) {
 	rt := &ProgramRuntime{Recorder: rec, Blobs: blobs}
 
 	// Seed one unfinished releasing row in chat-a so chat-a's Connect invokes Remove.
-	_, err := dbStore.ExecContext(ctx, `INSERT INTO invocation_receipts (id, session_id, tool_name, tool_call_id, arguments_json, status, started_at, settled_at) VALUES ('rec-a', 'chat-a', 'command', 'call-a', '{}', 'completed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z')`)
+	_, err := dbStore.ExecContext(ctx, `INSERT INTO invocation_receipts (id, project_id, session_id, tool_call_id, tool_name, contract_digest, args_digest, owner, lifecycle, reversibility, evidence_policy, recovery_policy, status, started_at)
+		VALUES ('rec-a', 'proj-1', 'chat-a', 'call-a', 'command', 'c', 'a', 'o', 'read_only', 'reversible', 'result', 'none', 'completed', '2026-01-01T00:00:00Z')`)
 	testutil.FailErr(t, "seed receipt", err)
-	_, err = dbStore.ExecContext(ctx, `INSERT INTO invocation_programs (id, parent_receipt_id, language_version, catalog_digest, source_digest, source_ref, state, started_at, settled_at) VALUES ('prog-a', 'rec-a', '1', 'cat', 'src', 'ref', 'completed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z')`)
+	_, err = dbStore.ExecContext(ctx, `INSERT INTO invocation_programs (id, parent_receipt_id, root_execution_id, language_version, catalog_digest, source_unit_id, source_digest, source_ref, source_exact, plan_ref, syntax_validated, state, started_at, settled_at)
+		VALUES ('prog-a', 'rec-a', 'exec-a', 1, 'cat', 'u', 'src', 'ref', 1, 'p', 1, 'completed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z')`)
 	testutil.FailErr(t, "seed program", err)
-	_, err = dbStore.ExecContext(ctx, `INSERT INTO invocation_program_outputs (id, program_id, stream, total_bytes, sha256, retained_bytes, state, created_at) VALUES ('out-a', 'prog-a', 'stdout', 100, 'abc', 100, 'releasing', '2026-01-01T00:00:00Z')`)
+	_, err = dbStore.ExecContext(ctx, `INSERT INTO invocation_program_outputs (id, program_id, stream, reference, retention_claim_id, initiating_claim_id, blob_json, complete, redacted, mappings_json, created_at, state, retained_bytes)
+		VALUES ('out-a', 'prog-a', 'stdout', 'ref-a', 'claim-a', 'claim-a', '{}', 1, 0, '[]', '2026-01-01T00:00:00Z', 'releasing', 100)`)
 	testutil.FailErr(t, "seed releasing output", err)
 
 	// Configure chat-a's space with a blocking+fail-once connect hook via a small space wrapper.

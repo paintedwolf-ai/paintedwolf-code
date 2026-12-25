@@ -326,8 +326,13 @@ func TestAbandonedPreparingPublicationAgesOut(t *testing.T) {
 		}
 		// Advance two assistant tool-call steps so the abandoned program's output is eligible to age out.
 		for i := 1; i <= 2; i++ {
-			_, err = f.Database.ExecContext(ctx, `INSERT INTO messages (id, session_id, ord, role, content, tool_calls_json, ts) VALUES (?, ?, ?, 'assistant', '', '[{}]', ?)`,
-				fmt.Sprintf("m-%d", i), f.Session, 100+i, fmt.Sprintf("2099-01-01T00:00:0%dZ", i))
+			stepID := fmt.Sprintf("m-%d", i)
+			ts := fmt.Sprintf("2099-01-01T00:00:0%dZ", i)
+			_, err = f.Database.ExecContext(ctx, `INSERT INTO session_entries (id, session_id, ord, created_at) VALUES (?, ?, ?, ?)`, stepID, f.Session, 100+i, ts)
+			testutil.FailErr(t, "seed session entry", err)
+			_, err = f.Database.ExecContext(ctx, `INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, seq, ord, ts, tool_calls_json)
+				VALUES (?, ?, ?, 'assistant', '', 'model', 'none', 'untrusted', ?, ?, ?, '[{}]')`,
+				stepID, stepID, f.Session, 100+i, 100+i, ts)
 			testutil.FailErr(t, "seed assistant step", err)
 		}
 		var retained int64
@@ -346,11 +351,14 @@ func TestAbandonedPreparingPublicationAgesOut(t *testing.T) {
 		f := programtest.New(t, programtest.Options{})
 		// Simulate a crash between attaching output and StageProgramPublication:
 		// program is settled (or running), output is present, publication is still preparing.
-		_, err := f.Database.ExecContext(ctx, `INSERT INTO invocation_receipts (id, session_id, tool_name, tool_call_id, arguments_json, status, started_at, settled_at) VALUES ('rec-crash', ?, 'command', 'call-crash', '{}', 'running', '2026-01-01T00:00:00Z', NULL)`, f.Session)
+		_, err := f.Database.ExecContext(ctx, `INSERT INTO invocation_receipts (id, project_id, session_id, tool_call_id, tool_name, contract_digest, args_digest, owner, lifecycle, reversibility, evidence_policy, recovery_policy, status, started_at)
+			VALUES ('rec-crash', ?, ?, 'call-crash', 'command', 'c', 'a', 'o', 'read_only', 'reversible', 'result', 'none', 'running', '2026-01-01T00:00:00Z')`, f.Project, f.Session)
 		testutil.FailErr(t, "seed crashed receipt", err)
-		_, err = f.Database.ExecContext(ctx, `INSERT INTO invocation_programs (id, parent_receipt_id, language_version, catalog_digest, source_digest, source_ref, state, started_at, settled_at) VALUES ('prog-crash', 'rec-crash', '1', 'cat', 'src', 'ref', 'completed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z')`)
+		_, err = f.Database.ExecContext(ctx, `INSERT INTO invocation_programs (id, parent_receipt_id, root_execution_id, language_version, catalog_digest, source_unit_id, source_digest, source_ref, source_exact, plan_ref, syntax_validated, state, started_at, settled_at)
+			VALUES ('prog-crash', 'rec-crash', 'exec-crash', 1, 'cat', 'u', 'src', 'ref', 1, 'p', 1, 'completed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z')`)
 		testutil.FailErr(t, "seed crashed program", err)
-		_, err = f.Database.ExecContext(ctx, `INSERT INTO invocation_program_outputs (id, program_id, stream, total_bytes, sha256, retained_bytes, state, created_at) VALUES ('out-crash', 'prog-crash', 'stdout', 500, 'deadbeef', 500, 'present', '2026-01-01T00:00:01Z')`)
+		_, err = f.Database.ExecContext(ctx, `INSERT INTO invocation_program_outputs (id, program_id, stream, reference, retention_claim_id, initiating_claim_id, blob_json, complete, redacted, mappings_json, created_at, state, retained_bytes)
+			VALUES ('out-crash', 'prog-crash', 'stdout', 'ref-crash', 'claim-crash', 'claim-crash', '{}', 1, 0, '[]', '2026-01-01T00:00:01Z', 'present', 500)`)
 		testutil.FailErr(t, "seed crashed output", err)
 		_, err = f.Database.ExecContext(ctx, `INSERT INTO invocation_program_publications (program_id, session_id, state) VALUES ('prog-crash', ?, 'preparing')`, f.Session)
 		testutil.FailErr(t, "seed preparing publication", err)
@@ -365,8 +373,13 @@ func TestAbandonedPreparingPublicationAgesOut(t *testing.T) {
 			t.Fatalf("crashed preparing publication state = %q after restart; want abandoned", pubState)
 		}
 		for i := 1; i <= 2; i++ {
-			_, err = f.Database.ExecContext(ctx, `INSERT INTO messages (id, session_id, ord, role, content, tool_calls_json, ts) VALUES (?, ?, ?, 'assistant', '', '[{}]', ?)`,
-				fmt.Sprintf("mr-%d", i), f.Session, 200+i, fmt.Sprintf("2099-01-01T00:00:0%dZ", i))
+			stepID := fmt.Sprintf("mr-%d", i)
+			ts := fmt.Sprintf("2099-01-01T00:00:0%dZ", i)
+			_, err = f.Database.ExecContext(ctx, `INSERT INTO session_entries (id, session_id, ord, created_at) VALUES (?, ?, ?, ?)`, stepID, f.Session, 200+i, ts)
+			testutil.FailErr(t, "seed session entry", err)
+			_, err = f.Database.ExecContext(ctx, `INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, seq, ord, ts, tool_calls_json)
+				VALUES (?, ?, ?, 'assistant', '', 'model', 'none', 'untrusted', ?, ?, ?, '[{}]')`,
+				stepID, stepID, f.Session, 200+i, 200+i, ts)
 			testutil.FailErr(t, "seed assistant step", err)
 		}
 		space := f.Recorder.OutputSpace(f.Session, outputspace.Limits{Total: 600, Result: 0, Start: 0})
