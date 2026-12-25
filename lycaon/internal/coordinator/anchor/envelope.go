@@ -28,13 +28,13 @@ type Envelope struct {
 	CommandCompletionDigest string
 	CommandExitObservation  kick.DeliveryObservation
 	// CommandRefusal renders what the kernel refused a command job at delivery time.
-	CommandRefusal func(context.Context) string
-	TopologyOutput       string
-	PromotedPaths        []string
-	ScanID               string
-	ScanStatus           string
-	ScanCategories       string
-	ScanFindingsCount    int
+	CommandRefusal    func(context.Context) string
+	TopologyOutput    string
+	PromotedPaths     []string
+	ScanID            string
+	ScanStatus        string
+	ScanCategories    string
+	ScanFindingsCount int
 	// WorkerRoundNotice carries a round notice's measurements.
 	WorkerRoundNotice *kick.WorkerRoundNoticeFacts
 	BatchSeq          int

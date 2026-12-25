@@ -322,6 +322,7 @@ func (l *Nudges) NudgeScanFinished(ctx context.Context, sessionID, scanID string
 func (l *Nudges) NudgeProcessFinished(ctx context.Context, sessionID, handle string, env anchor.Envelope) {
 	_ = l.Nudge(ctx, sessionID, anchor.ProcessFinished, anchor.ProcessFinished, handle, env)
 }
+
 // NudgeProcessRefused routes a refusal to a matching process wait and returns
 // the wake ticket describing what became of it. It returns nil when the session
 // is neither stopped nor sleeping on a matching wait.
