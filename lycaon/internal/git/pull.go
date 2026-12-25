@@ -263,9 +263,6 @@ func (m *Manager) PullRef(ctx context.Context, projectDir, remote, ref string) e
 	if code != 0 {
 		return fmt.Errorf("git fetch failed: %s", bytes.TrimSpace(diagnostics))
 	}
-	if err := bringLargeFilesFor(ctx, dir, remote, source.Commit); err != nil {
-		return err
-	}
 	plan, err := planOperation(ctx, dir, source.Operation(PullFastForward))
 	if err != nil {
 		return err
@@ -278,6 +275,9 @@ func (m *Manager) PullRef(ctx context.Context, projectDir, remote, ref string) e
 		return err
 	}
 	if err := refuseReplacingIgnored(ctx, dir, writes); err != nil {
+		return err
+	}
+	if err := bringLargeFilesFor(ctx, dir, remote, source.Commit); err != nil {
 		return err
 	}
 	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
