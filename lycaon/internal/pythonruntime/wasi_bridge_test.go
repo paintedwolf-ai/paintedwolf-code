@@ -303,7 +303,7 @@ func (f *unloadedGuestFile) WriteMetered(p []byte, reserve func(int64) bool) (in
 	}
 	f.writes++
 	f.unloaded = 0
-	return f.memGuestFile.Write(p)
+	return f.Write(p)
 }
 
 func (f *unloadedGuestFile) TruncateMetered(size int64, reserve func(int64) bool) Errno {
@@ -317,7 +317,7 @@ func (f *unloadedGuestFile) TruncateMetered(size int64, reserve func(int64) bool
 	}
 	f.truncs++
 	f.unloaded = 0
-	return f.memGuestFile.Truncate(size)
+	return f.Truncate(size)
 }
 
 func TestUnloadedFileStagedBytesMetered(t *testing.T) {

@@ -84,7 +84,8 @@ func (f *overlayFile) Read(p []byte) (int, pythonruntime.Errno) {
 		f.node.mu.Unlock()
 		return 0, pythonruntime.ErrnoSuccess
 	}
-	start, n := f.offset, 0
+	start := f.offset
+	var n int
 	if text := f.textLocked(); text != nil {
 		var err error
 		if n, err = text.ReadAt(p, start); err != nil && !errors.Is(err, io.EOF) {
