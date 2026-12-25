@@ -40,7 +40,7 @@ func (v *View) Follow(ctx context.Context, pane string, shown *Presentation, sta
 	current := v.live.panes[pane]
 	if current == nil {
 		current = &paneFolders{}
-		current.set = pathnotice.New(pathnotice.Shown, func(path string) { v.folderChanged(current, path) })
+		current.set = pathnotice.New(func(path string) { v.folderChanged(current, path) })
 		v.live.panes[pane] = current
 	}
 	folders := make([]shownFolder, 0, len(addresses))
@@ -115,11 +115,11 @@ func (v *View) relist(addresses []Address) {
 func (v *View) refollow() {
 	v.live.following.Lock()
 	defer v.live.following.Unlock()
-	type target struct {
-		set    *pathnotice.Set
-		folder shownFolder
+	type paneTargets struct {
+		set     *pathnotice.Set
+		folders []shownFolder
 	}
-	var targets []target
+	var panes []paneTargets
 	v.mu.Lock()
 	announced := false
 	for _, relist := range v.live.dirty {
@@ -127,17 +127,22 @@ func (v *View) refollow() {
 	}
 	if announced {
 		for _, pane := range v.live.panes {
+			folders := make([]shownFolder, 0, len(pane.at))
 			for path, address := range pane.at {
-				targets = append(targets, target{pane.set, shownFolder{path, address}})
+				folders = append(folders, shownFolder{path, address})
 			}
+			panes = append(panes, paneTargets{pane.set, folders})
 		}
 	}
 	v.mu.Unlock()
 	var unread []Address
-	for _, t := range targets {
-		if added, err := t.set.Arm(t.folder.path); err == nil && added {
-			unread = append(unread, t.folder.address)
+	for _, pane := range panes {
+		for _, folder := range pane.folders {
+			if added, err := pane.set.Arm(folder.path); err == nil && added {
+				unread = append(unread, folder.address)
+			}
 		}
+		pane.set.Keep()
 	}
 	v.relist(unread)
 }

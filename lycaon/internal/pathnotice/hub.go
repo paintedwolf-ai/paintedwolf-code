@@ -16,8 +16,6 @@ type hub struct {
 	mu      sync.Mutex
 	kernel  *kernel
 	entries map[string]*entry
-	// used counts the entries that each share follows.
-	used [shareCount]int
 	// byID groups the entries that share a kernel registration: Linux gives
 	// two paths of one file the same one.
 	byID map[int]map[*entry]struct{}
@@ -31,45 +29,38 @@ type entry struct {
 	sets  map[*Set]struct{}
 }
 
-func (e *entry) heldBy(share Share) bool {
-	for set := range e.sets {
-		if set.share == share {
-			return true
-		}
-	}
-	return false
-}
-
 func (h *hub) arm(s *Set, path string, info fs.FileInfo) (added bool, err error) {
+	var stale []*Set
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	e := h.entries[path]
 	if e != nil && !os.SameFile(e.info, info) {
 		// Something else now has this name, and the old entry would stay silent.
 		for set := range e.sets {
 			if set != s {
-				defer set.notify(path)
+				stale = append(stale, set)
 			}
 		}
 		h.drop(e)
 		e = nil
 	}
-	counted := e != nil && e.heldBy(s.share)
-	if !counted && h.used[s.share] >= limits[s.share] {
-		return false, ErrLimit
-	}
 	if e == nil {
-		if e, err = h.open(path); err != nil {
-			return false, err
+		if len(h.entries) >= maxPaths {
+			err = ErrLimit
+		} else {
+			e, err = h.open(path)
 		}
 	}
-	if !counted {
-		h.used[s.share]++
+	if err == nil {
+		_, followed := e.sets[s]
+		e.sets[s] = struct{}{}
+		s.paths[path] = s.round
+		added = !followed
 	}
-	_, followed := e.sets[s]
-	e.sets[s] = struct{}{}
-	s.paths[path] = s.round
-	return !followed, nil
+	h.mu.Unlock()
+	for _, set := range stale {
+		set.notify(path)
+	}
+	return added, err
 }
 
 func (h *hub) open(path string) (*entry, error) {
@@ -99,9 +90,6 @@ func (h *hub) open(path string) (*entry, error) {
 func (h *hub) leave(s *Set, e *entry) {
 	delete(s.paths, e.path)
 	delete(e.sets, s)
-	if !e.heldBy(s.share) {
-		h.used[s.share]--
-	}
 }
 
 // drop forgets e for every set. It requires h.mu.

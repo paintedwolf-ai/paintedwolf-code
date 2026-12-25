@@ -37,7 +37,7 @@ type shownFile struct{ root, rel string }
 
 func newShownFiles(documents *editordoc.Service, projects project.Registry, views *viewstate.Service, background *taskgroup.Group) *shownFiles {
 	s := &shownFiles{documents: documents, projects: projects, views: views, background: background, changed: make(map[string]struct{})}
-	s.set = pathnotice.New(pathnotice.Shown, s.heard)
+	s.set = pathnotice.New(s.heard)
 	context.AfterFunc(background.Context(), func() {
 		s.following.Lock()
 		defer s.following.Unlock()
@@ -118,7 +118,7 @@ func (s *shownFiles) onScreen(ctx context.Context) map[string]shownFile {
 			}
 		}
 		for _, report := range reports {
-			if editor := report.View.Editor; editor != nil {
+			if editor := report.View.Editor; editor != nil && s.documents != nil {
 				d, err := s.documents.CurrentSnapshot(ctx, projectID, editor.DocumentID)
 				if err == nil && d.BranchID == p.BranchForRoot(d.RootID) {
 					add(d.RootID, d.Path)
