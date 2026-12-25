@@ -23,6 +23,8 @@ const (
 	CodePersistFailed             = "mcp_persist_failed"
 	CodeSyncFailed                = "mcp_sync_failed"
 	CodeEndpointRedirected        = "endpoint_redirected"
+	CodeSignInAddressRefused      = "mcp_sign_in_address_refused"
+	CodeSignInAddressUnknown      = "mcp_sign_in_address_unknown"
 	CodeProviderUnreachable       = "mcp_provider_unreachable"
 	CodeConfinementUnavailable    = "mcp_confinement_unavailable"
 	// CodeToolPinUnreadable marks a provider held at its last published
@@ -97,6 +99,9 @@ func oauthErr(err error) error {
 	if errors.As(err, &ae) {
 		return err
 	}
+	if refused, ok := errors.AsType[*SignInAddressError](err); ok {
+		return signInAddressErr(refused, err)
+	}
 	if errors.Is(err, ErrOAuthRegistrationRequired) {
 		return AdminErr(CodeOAuthRegistrationRequired)
 	}
@@ -125,6 +130,9 @@ func SyncFailure(err error) *AdminError {
 	if errors.Is(err, confine.ErrNotConfined) {
 		return AdminWrap(CodeConfinementUnavailable, err)
 	}
+	if refused, ok := errors.AsType[*SignInAddressError](err); ok {
+		return signInAddressErr(refused, err)
+	}
 	if refused, ok := httpclient.AsRedirectRefused(err); ok {
 		return redirectedErr(refused, err)
 	}
@@ -136,4 +144,8 @@ func SyncFailure(err error) *AdminError {
 
 func redirectedErr(refused *httpclient.RedirectRefusedError, err error) *AdminError {
 	return &AdminError{Code: CodeEndpointRedirected, Address: refused.Address, cause: err}
+}
+
+func signInAddressErr(refused *SignInAddressError, err error) *AdminError {
+	return &AdminError{Code: refused.Code, Address: refused.Address, cause: err}
 }

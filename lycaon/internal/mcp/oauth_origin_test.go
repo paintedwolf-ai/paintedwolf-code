@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/credentialstore"
+	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/httpclient"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -27,12 +29,12 @@ import (
 // Codes, refresh tokens and client secrets travel in the body, which net/http
 // sends again on a 307 or 308.
 func TestTokenRequestsStayAtTheTokenEndpointsOrigin(t *testing.T) {
-	grants := map[string]func(ctx context.Context, client *OAuthClient) error{
-		"authorization_code": func(ctx context.Context, client *OAuthClient) error {
+	grants := map[string]func(ctx context.Context, client *OAuthClient, provider MCPProviderEntry) error{
+		"authorization_code": func(ctx context.Context, client *OAuthClient, _ MCPProviderEntry) error {
 			return client.Complete(ctx, "remote", "", OAuthCompleteRequest{Code: "code", State: "state"})
 		},
-		"refresh_token": func(ctx context.Context, client *OAuthClient) error {
-			_, err := client.RefreshAccessToken(ctx, "remote")
+		"refresh_token": func(ctx context.Context, client *OAuthClient, provider MCPProviderEntry) error {
+			_, err := client.RefreshAccessToken(ctx, provider)
 			return err
 		},
 	}
@@ -56,13 +58,14 @@ func TestTokenRequestsStayAtTheTokenEndpointsOrigin(t *testing.T) {
 					TokenURL: endpoint.URL, Expiry: time.Now().Add(-time.Hour),
 				}
 				testutil.FailErr(t, "save expired credentials", store.Put("remote", saved))
-				client := NewOAuthClient(store, "", nil)
+				client := NewOAuthClient(store, "")
 				client.pending["remote"] = pendingOAuth{
 					ProviderID: "remote", State: "state", ClientID: "client", ClientSecret: "secret",
 					Verifier: "verifier", TokenURL: endpoint.URL, CreatedAt: time.Now(),
+					route: hostRouteFor(t, endpoint.URL),
 				}
 
-				if err := exchange(t.Context(), client); err == nil {
+				if err := exchange(t.Context(), client, MCPProviderEntry{ID: "remote", URL: endpoint.URL + "/mcp"}); err == nil {
 					t.Error("a redirected token request succeeded")
 				}
 				if n := reached.Load(); n != 0 {
@@ -74,6 +77,14 @@ func TestTokenRequestsStayAtTheTokenEndpointsOrigin(t *testing.T) {
 			})
 		}
 	}
+}
+
+// hostRouteFor is the route of a sign-in with the provider at providerURL.
+func hostRouteFor(t *testing.T, providerURL string) *signInRoute {
+	t.Helper()
+	route, err := hostOAuthNetwork().routeFor(t.Context(), MCPProviderEntry{ID: "remote", URL: providerURL})
+	testutil.FailErr(t, "resolve provider", err)
+	return route
 }
 
 // signInHost is a documentation address; signInServers answers for it locally.
@@ -150,6 +161,16 @@ func startSignInServers(t *testing.T, endpoint func(self string) http.Handler) *
 	return s
 }
 
+// network reaches the servers of this test alone.
+func (s *signInServers) network() oauthNetwork {
+	return oauthNetwork{
+		resolve:    egress.ResolveIPsWithPolicy,
+		proxy:      func(*http.Request) (*url.URL, error) { return nil, nil },
+		connection: s.client.Transport,
+		pinned:     func(*url.URL, []netip.Addr) http.RoundTripper { return s.client.Transport },
+	}
+}
+
 func authorizationServer(issuer string) map[string]any {
 	return map[string]any{
 		"issuer":                 issuer,
@@ -204,7 +225,8 @@ func TestNoSignInRequestCarriesTheKeyOfTheEndpoint(t *testing.T) {
 			servers := startSignInServers(t, endpoint)
 			store, err := OpenOAuthTokenStore(credentialstore.Slot{Path: t.TempDir() + "/oauth.yaml", Namespace: credentialstore.NamespaceMCPOAuth, Context: oauthRecordContext})
 			testutil.FailErr(t, "open OAuth credentials", err)
-			client := NewOAuthClient(store, "http://127.0.0.1:1/callback", servers.client)
+			client := NewOAuthClient(store, "http://127.0.0.1:1/callback")
+			client.network = servers.network()
 			entry := MCPProviderEntry{
 				ID: "remote", URL: servers.endpoint.URL + "/mcp?api_key=" + key,
 				Token: key, Headers: map[string]string{"X-Provider-Key": key},
@@ -218,7 +240,7 @@ func TestNoSignInRequestCarriesTheKeyOfTheEndpoint(t *testing.T) {
 			saved.Resource = entry.URL
 			saved.Expiry = time.Now().Add(-time.Hour)
 			testutil.FailErr(t, "expire the sign-in", store.Put("remote", saved))
-			_, err = client.RefreshAccessToken(t.Context(), "remote")
+			_, err = client.RefreshAccessToken(t.Context(), entry)
 			testutil.FailErr(t, "refresh", err)
 
 			want := servers.endpoint.URL + "/mcp"
@@ -248,7 +270,9 @@ func TestAnEndpointThatMovedIsNamed(t *testing.T) {
 	entry := MCPProviderEntry{ID: "remote", URL: servers.endpoint.URL + "/mcp", Enabled: true}
 	attempts := map[string]func() error{
 		"sign in": func() error {
-			_, err := NewOAuthClient(nil, "http://127.0.0.1:1/callback", servers.client).Start(t.Context(), entry, "", nil)
+			client := NewOAuthClient(nil, "http://127.0.0.1:1/callback")
+			client.network = servers.network()
+			_, err := client.Start(t.Context(), entry, "", nil)
 			return oauthErr(err)
 		},
 		"connect": func() error {

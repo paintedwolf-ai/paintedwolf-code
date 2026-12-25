@@ -152,7 +152,7 @@ func NewRuntime(opts RuntimeOptions) (*Runtime, error) {
 	r.Calls.Connections = r.Connections
 	r.Calls.Tools = r.Tools
 	if r.Credentials.oauth == nil {
-		r.Credentials.oauth = NewOAuthClient(oauthStore, opts.OAuthRedirectURI, nil)
+		r.Credentials.oauth = NewOAuthClient(oauthStore, opts.OAuthRedirectURI)
 	}
 	conn := opts.Connector
 	if conn == nil {

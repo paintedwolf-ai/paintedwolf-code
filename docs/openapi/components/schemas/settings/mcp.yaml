@@ -182,6 +182,11 @@ components:
         credential_header:
           type: string
           description: Header name when credential_wire is header.
+        sign_in_addresses:
+          type: array
+          items:
+            type: string
+          description: Origins the person lets this provider name for sign-in, wherever they are.
     McpRecipeAuth:
       type: string
       enum:
@@ -434,6 +439,14 @@ components:
           x-go-pointer: true
           type: string
           description: Header name when credential_wire is header.
+        sign_in_addresses:
+          x-go-pointer: true
+          type: array
+          items:
+            type: string
+          description: >
+            Origins this provider may name for sign-in, wherever they are.
+            Replaces the list; remote http:// is refused.
     McpProviderListResponse:
       x-go-generate: true
       type: object

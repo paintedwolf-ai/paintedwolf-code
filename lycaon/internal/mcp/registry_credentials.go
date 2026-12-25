@@ -147,7 +147,7 @@ func (r *ProviderCredentials) refreshHTTPAuth(ctx context.Context, entry MCPProv
 	if !r.oauthStore.SignedIn(entry.ID) {
 		return nil
 	}
-	if _, err := r.oauth.RefreshAccessToken(ctx, entry.ID); err != nil {
+	if _, err := r.oauth.RefreshAccessToken(ctx, entry); err != nil {
 		// Only an authorization failure invalidates the stored grant.
 		if !isOAuthAuthFailure(err) {
 			return fmt.Errorf("mcp provider %q: token refresh failed: %w", entry.ID, err)

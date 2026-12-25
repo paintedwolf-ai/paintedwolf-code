@@ -19,6 +19,7 @@ func (r *ProviderCatalog) wireProvider(s MergedMCPProviderEntry, view projectCat
 		EnvPresent:       len(s.Env) > 0,
 		TokenPresent:     strings.TrimSpace(s.Token) != "",
 		HeadersPresent:   len(s.Headers) > 0,
+		SignInAddresses:  append([]string(nil), s.SignInAddresses...),
 	}
 	if tr, err := s.Transport(); err == nil {
 		entry.Transport = string(tr)

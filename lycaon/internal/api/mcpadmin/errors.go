@@ -39,6 +39,10 @@ func mcpAdminCode(code string) (wire.ApiErrorCode, bool) {
 		return wire.ApiErrorCodeMcpSyncFailed, true
 	case string(wire.ApiErrorCodeEndpointRedirected):
 		return wire.ApiErrorCodeEndpointRedirected, true
+	case string(wire.ApiErrorCodeMcpSignInAddressRefused):
+		return wire.ApiErrorCodeMcpSignInAddressRefused, true
+	case string(wire.ApiErrorCodeMcpSignInAddressUnknown):
+		return wire.ApiErrorCodeMcpSignInAddressUnknown, true
 	case string(wire.ApiErrorCodeMcpProviderUnreachable):
 		return wire.ApiErrorCodeMcpProviderUnreachable, true
 	case string(wire.ApiErrorCodeMcpConfinementUnavailable):

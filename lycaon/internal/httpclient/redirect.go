@@ -55,13 +55,13 @@ func stayInOrigin(next *http.Request, via []*http.Request) error {
 		refused.Status = next.Response.StatusCode
 	}
 	if !egress.SameOrigin(previous.URL, next.URL) {
-		refused.Address = originAddress(next.URL)
+		refused.Address = OriginAddress(next.URL)
 	}
 	return refused
 }
 
-// originAddress writes the origin of u as a person would enter it.
-func originAddress(u *url.URL) string {
+// OriginAddress writes the origin of u as a person would enter it.
+func OriginAddress(u *url.URL) string {
 	origin := egress.HTTPOrigin(u)
 	switch strings.ToLower(u.Scheme) {
 	case "http":
@@ -78,8 +78,8 @@ var downloadHeaders = []string{"Accept", "Accept-Encoding", "If-Range", "Range",
 // followDownload lets a public file move to another origin and leaves every
 // other header behind.
 func followDownload(next *http.Request, via []*http.Request) error {
-	if len(via) >= maxRedirects {
-		return fmt.Errorf("stopped after %d redirects", maxRedirects)
+	if err := stopAtLimit(next, via); err != nil {
+		return err
 	}
 	dropReferer(next)
 	// net/http copies the first request's headers onto every hop.
@@ -96,15 +96,22 @@ func followDownload(next *http.Request, via []*http.Request) error {
 	return nil
 }
 
+func stopAtLimit(_ *http.Request, via []*http.Request) error {
+	if len(via) >= maxRedirects {
+		return fmt.Errorf("stopped after %d redirects", maxRedirects)
+	}
+	return nil
+}
+
 // dropReferer removes the previous address, which net/http repeats with its query.
 func dropReferer(req *http.Request) { req.Header.Del("Referer") }
 
 // Following returns a copy of c for reading public documents, which may move to
-// another origin. The caller sends no credential with it and may add a redirect
-// rule; without one, net/http's applies.
+// another origin. The caller sends no credential with it, and its transport
+// decides which addresses it reaches.
 func Following(c *http.Client) *http.Client {
 	out := *c
-	out.CheckRedirect = nil
+	out.CheckRedirect = stopAtLimit
 	out.Transport = refererless{base: c.Transport}
 	return &out
 }

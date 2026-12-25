@@ -376,6 +376,13 @@ func (r *ProviderAdministration) UpdateProvider(ctx context.Context, scope CallS
 			req.URL = &canonical
 		}
 	}
+	if req.SignInAddresses != nil {
+		origins, reject := signInOrigins(*req.SignInAddresses)
+		if reject != "" {
+			return api.McpProvider{}, AdminErrID(reject, providerID)
+		}
+		req.SignInAddresses = &origins
+	}
 	if err := validateUpdateCredential(req); err != nil {
 		return api.McpProvider{}, err
 	}
@@ -447,7 +454,8 @@ func updateNamesAField(req api.UpdateMcpProviderRequest) bool {
 	return req.Enabled != nil || req.Command != nil ||
 		req.Args != nil || req.URL != nil || req.Env != nil ||
 		req.Headers != nil || req.Token != nil ||
-		req.CredentialWire != nil || req.CredentialHeader != nil || req.ToolLoading != nil
+		req.CredentialWire != nil || req.CredentialHeader != nil || req.ToolLoading != nil ||
+		req.SignInAddresses != nil
 }
 
 // applyUpdateToOverlay writes a wire patch onto an overlay row.
@@ -459,6 +467,9 @@ func applyUpdateToOverlay(ov *MCPProviderOverlay, req api.UpdateMcpProviderReque
 	}
 	if req.ToolLoading != nil {
 		ov.ToolLoading = req.ToolLoading
+	}
+	if req.SignInAddresses != nil {
+		ov.SignInAddresses = req.SignInAddresses
 	}
 	if req.URL != nil {
 		u := strings.TrimSpace(*req.URL)

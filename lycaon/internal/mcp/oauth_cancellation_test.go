@@ -27,11 +27,12 @@ func cancellationFixture(t *testing.T) (*OAuthClient, *OAuthTokenStore, <-chan s
 	t.Cleanup(unblock)
 	store, err := OpenOAuthTokenStore(credentialstore.Slot{Path: t.TempDir() + "/oauth.yaml", Namespace: credentialstore.NamespaceMCPOAuth, Context: oauthRecordContext})
 	testutil.FailErr(t, "open OAuth credentials", err)
-	client := NewOAuthClient(store, "", srv.Client())
+	client := NewOAuthClient(store, "")
 	t.Cleanup(func() { client.Close(t.Context()) })
 	client.pending["remote"] = pendingOAuth{
 		ProviderID: "remote", State: "first", ClientID: "fixture", Verifier: "verifier",
 		TokenURL: srv.URL, Resource: srv.URL + "/mcp", CreatedAt: time.Now(),
+		route: hostRouteFor(t, srv.URL),
 	}
 	return client, store, entered, unblock
 }
