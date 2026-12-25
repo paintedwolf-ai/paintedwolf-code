@@ -125,7 +125,6 @@ func TestCanceledApplyReopensReviewAtEveryStep(t *testing.T) {
 		if left := reviews.Enqueue(t.Context(), []relation.Intent{intent}); len(left) != 0 {
 			t.Fatalf("enqueue left = %v", left)
 		}
-		testutil.FailErr(t, "prepare", reviews.Prepare(t.Context()))
 		items, err := reviews.List(t.Context())
 		testutil.FailErr(t, "list ready", err)
 		if len(items) != 1 || items[0].State != workspace.ReviewReady {
@@ -149,7 +148,7 @@ func TestCanceledApplyReopensReviewAtEveryStep(t *testing.T) {
 			}
 			out := make([]workspace.FileResult, len(bases))
 			for i := range bases {
-				out[i] = workspace.FileApplied
+				out[i] = workspace.FileSaved
 			}
 			return out, nil
 		}
