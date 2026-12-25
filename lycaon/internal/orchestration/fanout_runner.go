@@ -67,9 +67,6 @@ func (o *OrchestratorImpl) runFanOut(ctx context.Context, req RunRequest, wf *wo
 	if err != nil {
 		return nil, err
 	}
-	if err := o.bindRunBatch(ctx, state, batchID); err != nil {
-		return nil, err
-	}
 
 	bindings, err := o.bindUnitWorkspacesIfIsolated(ctx, req.Topology, projectDir, batchID, unitIDs)
 	if err != nil {

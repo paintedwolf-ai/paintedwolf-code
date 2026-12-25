@@ -28,10 +28,10 @@ func (e *turnContextAssembler) skillGuidanceReader(ctx context.Context, sess *ap
 
 func (e *turnContextAssembler) skillProcedureWithTool(ctx context.Context, sess *api.Session, profileID string, frame inject.CoordinatorTurnFrame, history []api.Message, turn *TurnAssemblyScratch) (api.Message, string, bool) {
 	deps := e.deps
-	if deps.SkillPreload == nil || deps.Injects == nil || sess == nil {
+	if deps.Skills == nil || deps.Injects == nil || sess == nil {
 		return api.Message{}, "", false
 	}
-	preload := deps.SkillPreload(sess.ID)
+	preload := deps.Skills.SkillPreload(sess.ID)
 	if preload == nil || strings.TrimSpace(preload.Body) == "" {
 		return api.Message{}, "", false
 	}
@@ -51,13 +51,13 @@ func (e *turnContextAssembler) skillProcedureWithTool(ctx context.Context, sess 
 // tool call fitted without reading it. A read skill supersedes the pointer.
 func (e *turnContextAssembler) skillPointerInject(ctx context.Context, sess *api.Session, profileID string, frame inject.CoordinatorTurnFrame, history []api.Message, turn *TurnAssemblyScratch) (api.Message, bool) {
 	deps := e.deps
-	if deps.SkillPointer == nil || deps.Injects == nil || sess == nil {
+	if deps.Skills == nil || deps.Injects == nil || sess == nil {
 		return api.Message{}, false
 	}
-	if deps.SkillPreload != nil && deps.SkillPreload(sess.ID) != nil {
+	if deps.Skills.SkillPreload(sess.ID) != nil {
 		return api.Message{}, false
 	}
-	pointer := deps.SkillPointer(sess.ID)
+	pointer := deps.Skills.SkillPointer(sess.ID)
 	if pointer == nil {
 		return api.Message{}, false
 	}

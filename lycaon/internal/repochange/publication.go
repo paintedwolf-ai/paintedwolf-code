@@ -9,31 +9,34 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 )
 
-type publicationKey struct {
-	root       string
-	generation uint64
-}
-
 var publicationSeq atomic.Uint64
 
-// PublicationAfterByKey returns the completion channel for an event publishing
-// the generation immediately after prior using a pre-resolved physical key so
-// no filesystem canonicalization runs under caller locks.
-func PublicationAfterByKey(key string, prior Epoch) <-chan struct{} {
-	return sharedBus.epochs.publicationAfter(key, prior)
+// Delivering reports whether a known change of root that may touch tree, root
+// itself or a directory below it, has yet to reach every observer. A generation
+// counts from the moment its change is accepted, so EpochCurrent alone does not
+// say that observers know about it.
+func Delivering(root, tree string) bool { return Delivery(root, tree) != nil }
+
+// Delivery returns the end of one change that Delivering counts, or nil.
+func Delivery(root, tree string) <-chan struct{} {
+	rootKey, treeKey := physicalDir(root), physicalDir(tree)
+	rel, ok := relWithinRoot(rootKey, treeKey)
+	if !ok {
+		rel = "."
+	}
+	return processWatchers().debounce.delivery(rootKey, rel)
 }
 
-func logPublicationEvent(ctx context.Context, stream string, ev Event, pubSeq uint64, started time.Time) {
+func logPublicationEvent(ctx context.Context, ev Event, pubSeq uint64, started time.Time) {
 	scopeCount, maxDepth, rootIncluded, hasResync := summarizeEventScopes(ev)
 	slog.DebugContext(ctx, "repochange publication",
 		"phase", "repochange_publish",
 		"state", string(observability.PhaseStateCompleted),
 		"result", string(observability.PhaseResultOK),
 		"pub_seq", pubSeq,
-		"stream", stream,
 		"root_hash", observability.OpaqueRootHash(ev.ProjectDir),
 		"kind", eventKindName(ev.Kind),
-		"source", string(ev.Source),
+		"sources", ev.Sources(),
 		"producer_cause", string(ev.ProducerCause),
 		"debounce_collapsed", ev.DebounceCollapsed,
 		"epoch_boot_id", ev.EpochBootID,

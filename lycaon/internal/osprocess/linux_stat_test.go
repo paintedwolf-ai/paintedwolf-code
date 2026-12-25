@@ -23,7 +23,7 @@ func TestParseLinuxStatPreservesKernelFacts(t *testing.T) {
 		t.Run(fmt.Sprintf("%q", command), func(t *testing.T) {
 			got, err := ParseLinuxStat(statRecord(command, nil))
 			testutil.FailErr(t, "parse process record", err)
-			want := LinuxStat{PID: 42, ParentPID: 7, SessionID: 9, StartTime: 12345, Command: command}
+			want := LinuxStat{PID: 42, ParentPID: 7, SessionID: 9, StartTime: 12345, Command: command, State: 'S'}
 			if got != want {
 				t.Fatalf("got %+v, want %+v", got, want)
 			}

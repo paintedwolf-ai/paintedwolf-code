@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -42,6 +43,14 @@ func (fixedJobs) ListBySession(context.Context, string, string, ...api.WorkerSta
 
 func (fixedJobs) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) { return nil, nil }
 
+func (fixedJobs) List(context.Context, string, ...api.WorkerStatus) ([]api.WorkerTask, error) {
+	return nil, nil
+}
+
+func (fixedJobs) DatabaseAssignment(context.Context, string, string, string, string) (string, int64, api.WorkerStatus, error) {
+	return "", 0, "", workspace.ErrUnavailable
+}
+
 func (q fixedJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
 	task, found := q.Get(id)
 	return task, found, nil
@@ -64,7 +73,7 @@ func TestTurnDeliversEveryQueuedKickAndDropsNoticesForFinishedRounds(t *testing.
 	mgr.SetWorkerQueue(fixedJobs{
 		"job-running":  {ID: "job-running", Status: api.WorkerStatusRunning},
 		"job-finished": {ID: "job-finished", Status: api.WorkerStatusComplete},
-	}, nil)
+	}, nil, nil, nil)
 
 	ctx := context.Background()
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)

@@ -81,7 +81,10 @@ type storeCore struct {
 	dirty    map[string]struct{}
 	full     bool
 	epoch    repochange.Epoch
+	// observed is the newest epoch whose changes were all delivered and recorded.
 	observed repochange.Epoch
+	// told means a reader heard that a change is on its way and is owed a notice.
+	told bool
 	// swept is the epoch a whole-tree pass began at. That pass, running or
 	// published, reflects every change accepted by then.
 	swept    repochange.Epoch
@@ -158,6 +161,21 @@ func (s *storeCore) publishFinalLocked(status TreeStatus, epoch repochange.Epoch
 // is pending: a requested pass, or a running pass that has not published its last.
 func (s *storeCore) refreshingLocked() bool {
 	return s.full || len(s.dirty) > 0 || s.publishingLocked()
+}
+
+// awaitingLocked reports whether a change that may touch the store is on its
+// way and not yet in it: a whole-tree pass begun since has read it from the
+// disk. The caller tells a reader, who is then owed the end of the delivery.
+func (s *storeCore) awaitingLocked() bool {
+	if !repochange.Delivering(s.root.watchRoot(), s.root.Path) {
+		return false
+	}
+	// A subtree's own epoch does not count changes reported at the watched root.
+	if !s.root.Scoped() && s.sweptThrough(s.root.Path, repochange.CurrentEpoch(s.root.Path)) {
+		return false
+	}
+	s.told = true
+	return true
 }
 
 // publishingLocked reports whether a running pass has yet to publish its final
@@ -286,7 +304,7 @@ func (s *storeCore) readTx(ctx context.Context, status TreeStatus) (*sql.DB, *sq
 
 // openStore refreshes a projection and reports whether a generation is readable.
 // Wait limits the caller's wait without canceling the shared build.
-func openStore(ctx context.Context, s projectionStore, wait time.Duration, broker *backgroundwork.Broker) (TreeStatus, error) {
+func openStore(ctx context.Context, s projectionStore, wait time.Duration, trees *TreeStores) (TreeStatus, error) {
 	core := s.core()
 	workcount.LockCounted(ctx, &core.mu)
 	// The first opener reads the store's file with the store unlocked; others
@@ -329,13 +347,21 @@ func openStore(ctx context.Context, s projectionStore, wait time.Duration, broke
 		}
 		core.mu.Lock()
 	}
+	if wait > 0 && core.status.State == StateReady {
+		var err error
+		if wait, err = core.awaitDelivery(ctx, wait); err != nil {
+			return TreeStatus{}, err
+		}
+	}
 	epoch := repochange.CurrentEpoch(core.root.Path)
 	touch := func() {}
 	if core.status.State == StateReady {
 		touch = core.touchLocked(time.Now())
 	}
 	// A settled pass still running its tail picks up the request before it exits.
-	if !core.publishingLocked() && core.status.State == StateReady && !repochange.EpochCurrent(core.root.Path, core.epoch) && len(core.dirty) == 0 {
+	// While a change is on its way its paths are not known here yet; its delivery
+	// brings them, so the whole tree is not read for it.
+	if !core.publishingLocked() && core.status.State == StateReady && !repochange.EpochCurrent(core.root.Path, core.epoch) && len(core.dirty) == 0 && !core.awaitingLocked() {
 		core.full = true
 	}
 	// Incomplete watcher coverage requires periodic reconciliation.
@@ -344,7 +370,7 @@ func openStore(ctx context.Context, s projectionStore, wait time.Duration, broke
 		core.full = true
 	}
 	if !core.building && (core.full || len(core.dirty) > 0) {
-		core.startRefresh(ctx, s, broker, epoch)
+		core.startRefresh(ctx, s, trees, epoch)
 	}
 	done, readable, refreshing := core.done, core.readable, core.refreshingLocked()
 	core.mu.Unlock()
@@ -363,14 +389,42 @@ func openStore(ctx context.Context, s projectionStore, wait time.Duration, broke
 		}
 	}
 	core.mu.Lock()
-	status := core.status
-	status.Instance = core.instance
-	status.Refreshing = core.refreshingLocked()
+	status := core.coverageLocked().Status
 	core.mu.Unlock()
 	return status, nil
 }
 
-func (s *storeCore) startRefresh(ctx context.Context, store projectionStore, broker *backgroundwork.Broker, epoch repochange.Epoch) {
+// awaitDelivery gives a change on its way up to wait to arrive, so the caller
+// joins the pass it starts, and returns the rest of wait. It is called and
+// returns with the store locked, except with an error.
+func (s *storeCore) awaitDelivery(ctx context.Context, wait time.Duration) (time.Duration, error) {
+	deadline := time.Now().Add(wait)
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	for {
+		delivered := repochange.Delivery(s.root.watchRoot(), s.root.Path)
+		if delivered == nil || !s.awaitingLocked() {
+			return max(time.Until(deadline), 0), nil
+		}
+		s.mu.Unlock()
+		workcount.Waited(ctx, workcount.WaitCatalogReadiness)
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-delivered:
+		case <-timer.C:
+			s.mu.Lock()
+			return 0, nil
+		}
+		s.mu.Lock()
+		if s.retired {
+			s.mu.Unlock()
+			return 0, pagedview.ErrExpired
+		}
+	}
+}
+
+func (s *storeCore) startRefresh(ctx context.Context, store projectionStore, trees *TreeStores, epoch repochange.Epoch) {
 	if s.retired {
 		return
 	}
@@ -387,12 +441,12 @@ func (s *storeCore) startRefresh(ctx context.Context, store projectionStore, bro
 			s.readable = make(chan struct{})
 		}
 	}
-	go refreshStore(buildCtx, store, broker, epoch)
+	go refreshStore(buildCtx, store, trees, epoch)
 }
 
 // refreshStore runs reconciliation passes until the store agrees with the tree
 // or the pass fails. Admission makes long discoveries yield their lane.
-func refreshStore(ctx context.Context, s projectionStore, broker *backgroundwork.Broker, epoch repochange.Epoch) {
+func refreshStore(ctx context.Context, s projectionStore, trees *TreeStores, epoch repochange.Epoch) {
 	core := s.core()
 	core.mu.Lock()
 	priority := backgroundwork.PriorityProactive
@@ -405,7 +459,10 @@ func refreshStore(ctx context.Context, s projectionStore, broker *backgroundwork
 	// Index discovery uses shared directory observations, which admit each I/O quantum.
 	if !indexed {
 		var release func()
-		ctx, release, err = admitMetadata(ctx, broker, backgroundwork.Request{Key: s.workKey(), Epoch: epoch.Value, Lane: core.root.Path, Priority: priority, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata}})
+		ctx, release, err = admitMetadata(ctx, trees.broker, backgroundwork.Request{
+			Key: s.workKey(), Epoch: epoch.Value, Lane: core.root.Path, Priority: priority,
+			Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
+		}, trees.volumesBelow(core.root.Path), core.root.Path)
 		if err == nil {
 			defer release()
 		}
@@ -464,6 +521,10 @@ func (s *storeCore) settleEpoch(epoch repochange.Epoch) {
 		s.epoch = s.observed
 		return
 	}
+	if repochange.Delivering(s.root.watchRoot(), s.root.Path) {
+		// The end of the delivery adopts the epoch or brings the change.
+		return
+	}
 	s.full = true
 }
 
@@ -503,46 +564,63 @@ func (c *TreeStores) invalidateTrees(rootPath string, paths []string, through re
 			changed = filtered
 		}
 		core.mu.Lock()
-		core.observed = repochange.CurrentEpoch(core.root.Path)
 		swept := len(changed) == 0 && core.sweptThrough(rootPath, through)
 		if index, ok := s.(*indexStore); ok && !swept {
 			index.invalidateObservationsLocked(changed)
 		}
 		changed, relevant = s.scopeChanges(changed)
 		if !relevant || swept {
-			if !core.publishingLocked() && !core.full && len(core.dirty) == 0 {
-				core.epoch = core.observed
-			}
 			core.mu.Unlock()
 			continue
 		}
 		core.recordChanges(changed)
 		if !core.building && core.status.State != "" {
-			core.startRefresh(context.Background(), s, c.broker, repochange.CurrentEpoch(core.root.Path))
+			core.startRefresh(context.Background(), s, c, repochange.CurrentEpoch(core.root.Path))
 		}
 		core.mu.Unlock()
 	}
 }
 
-func (c *TreeStores) observeTreeEpoch(rootPath string) {
+func (c *TreeStores) adoptTreeEpoch(rootPath string) {
 	if c == nil {
 		return
 	}
+	var settled []CoverageChange
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	for _, s := range c.trees {
 		core := s.core()
-		_, relevant := treeChangesForRoot(rootPath, core.root.Path, []string{"."})
-		if !relevant {
+		if _, relevant := treeChangesForRoot(rootPath, core.root.Path, []string{"."}); !relevant {
 			continue
 		}
 		core.mu.Lock()
-		core.observed = repochange.CurrentEpoch(core.root.Path)
-		if !core.publishingLocked() && !core.full && len(core.dirty) == 0 {
-			core.epoch = core.observed
+		if core.adoptEpochLocked() {
+			if _, indexed := s.(*indexStore); indexed {
+				settled = append(settled, core.coverageLocked())
+			}
 		}
 		core.mu.Unlock()
 	}
+	c.mu.Unlock()
+	for _, change := range settled {
+		c.notifyCoverage(change)
+	}
+}
+
+// adoptEpochLocked takes over the current epoch once nothing that may touch the
+// store is on its way, and reports whether a reader is owed the notice.
+func (s *storeCore) adoptEpochLocked() bool {
+	// Read before the question: what is accepted later belongs to a later epoch.
+	epoch := repochange.CurrentEpoch(s.root.Path)
+	if repochange.Delivering(s.root.watchRoot(), s.root.Path) {
+		return false
+	}
+	s.observed = epoch
+	if !s.publishingLocked() && !s.full && len(s.dirty) == 0 {
+		s.epoch = epoch
+	}
+	told := s.told
+	s.told = false
+	return told
 }
 
 // Drain cancels catalog discovery, checkpoints, and content indexing and joins

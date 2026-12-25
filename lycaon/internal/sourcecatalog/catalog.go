@@ -5,11 +5,15 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/workscope"
 )
@@ -19,12 +23,24 @@ const (
 	defaultRootRecordLimit   = 8
 	defaultScopedRecordLimit = 24
 	// defaultByteBudget bounds retained entry text across both pools.
-	defaultByteBudget    = 192 << 20
-	maxRootBuildAttempts = 4
+	defaultByteBudget = 192 << 20
 )
 
-// detachedRefreshMaxWait bounds speculative refresh admission.
-const detachedRefreshMaxWait = 30 * time.Second
+// ErrRefreshUnresolved reports a refresh that ended without settling a current
+// generation. The last complete generation, if any, comes with it.
+var ErrRefreshUnresolved = errors.New("source catalog refresh unresolved")
+
+// rootBuild is one build shared by every read waiting for it. It outlives them,
+// because its generation also serves later reads.
+type rootBuild struct {
+	// readers sets the build's admission priority while anyone waits.
+	readers backgroundwork.PriorityGroup
+	cancel  context.CancelFunc
+	done    chan struct{}
+	// snapshot and err are the result, readable once done is closed.
+	snapshot Snapshot
+	err      error
+}
 
 type record struct {
 	projectID string
@@ -36,10 +52,9 @@ type record struct {
 	bytes               int64
 	stale               bool
 	mustAdvanceRevision bool
-	building            bool
-	done                chan struct{}
-	cancel              context.CancelFunc
-	lastUsed            time.Time
+	// build is the build in flight, nil when there is none.
+	build    *rootBuild
+	lastUsed time.Time
 	// validatedAt is the last successful filesystem walk. It bounds reuse when
 	// watcher coverage is incomplete and epoch equality cannot prove freshness.
 	validatedAt time.Time
@@ -52,11 +67,12 @@ type record struct {
 
 // settle ends the record's build. The build context carries its caller's
 // values, such as an HTTP request and the host serving it; the record outlives both.
-func (r *record) settle() {
-	r.building = false
-	r.cancel()
-	r.cancel = nil
-	close(r.done)
+func (r *record) settle(err error) {
+	build := r.build
+	r.build = nil
+	build.cancel()
+	build.snapshot, build.err = r.snapshot, err
+	close(build.done)
 }
 
 // ScopeProvider supplies walk budgets and traversal order without excluding paths.
@@ -144,13 +160,25 @@ var (
 func Process() *Catalog {
 	processOnce.Do(func() {
 		process = New()
-		process.Trees.watch = repochange.EnsureRoot
-		repochange.RegisterObserver(process.observeRepoChange)
+		process.Trees.watch = repochange.EnsureAttachedRoot
+		process.follow()
 	})
 	return process
 }
 
+// follow makes the catalog hear repository changes and the end of their delivery.
+func (c *Catalog) follow() (stop func()) {
+	unobserve := repochange.RegisterObserver(c.observeRepoChange)
+	unlisten := repochange.RegisterDelivered(c.adoptEpoch)
+	return func() {
+		unobserve()
+		unlisten()
+	}
+}
+
 // observeRepoChange applies one repository change to the catalog's generations.
+// A change that leaves the tree alone needs nothing here: the end of its
+// delivery adopts the epoch.
 func (c *Catalog) observeRepoChange(_ context.Context, event repochange.Event) {
 	switch event.Kind {
 	case repochange.WorktreeChanged:
@@ -158,13 +186,10 @@ func (c *Catalog) observeRepoChange(_ context.Context, event repochange.Event) {
 	case repochange.HeadMoved:
 		if !repochange.Coverage(event.ProjectDir).Complete {
 			c.InvalidateRoot(event.ProjectDir) //nolint:contextcheck // Catalog refresh outlives event delivery.
-			return
 		}
 		// Complete watcher coverage supplies the worktree events for a ref move.
-		c.observeEpoch(event.ProjectDir)
 	case repochange.IndexChanged:
-		// An index write leaves the tree as it was.
-		c.observeEpoch(event.ProjectDir)
+		// Staging changes no file.
 	}
 }
 
@@ -233,4 +258,330 @@ func (c *Catalog) ObserveDependencyScope(ctx context.Context, root Root) (Snapsh
 	policy := c.Trees.policyFor(ctx, within).under(filepath.ToSlash(base))
 	policy.includeDependencies = true
 	return buildSnapshot(ctx, roots, policy)
+}
+
+const declarationStoreDirName = "declarations-v1"
+
+// FileRevisionKey returns the canonical revision key (size:mtime:ctime:mode:dev:ino)
+// for a live os.FileInfo so callers can verify cached declaration freshness.
+func FileRevisionKey(info os.FileInfo) string {
+	stamp := directoryStampOf(info)
+	return declindex.FormatRevisionKey(info, declindex.FileStamp{Modified: stamp.Modified, Changed: stamp.Changed})
+}
+
+// DeclarationQuery selects declarations from a root's declaration inventory.
+type DeclarationQuery struct {
+	ProjectID        string
+	Root             Root
+	Scope            FileScope
+	SubtreePrefix    string
+	Name             string
+	Prefix           string
+	Subseq           string
+	FoldCase         bool
+	Drafts           declindex.DeclarationDraftOverlay
+	Extractor        declindex.DeclarationExtractor
+	Admits           func(relPath string) bool
+	AdmitsDir        func(relPath string) bool
+	MaxFilesPerBatch int
+	MaxFileBytes     int64
+	WarmOnly         bool
+	Limit            int
+	RowBudget        func(rowBytes int64) error
+	backgroundWarm   bool
+}
+
+func toDeclScope(scope FileScope) declindex.Scope {
+	return declindex.Scope{
+		HumanAudience: scope.Audience == HumanAudience,
+		IncludeHidden: scope.IncludeHidden,
+	}
+}
+
+func (c *TreeStores) declManager() *declindex.Manager {
+	if c == nil {
+		return nil
+	}
+	c.declOnce.Do(func() {
+		c.decl = declindex.NewManager(declindex.Host{
+			DirPath:       c.declarationDirPath,
+			IsRootFenced:  c.isRootFenced,
+			MaxOpenStores: defaultRootRecordLimit,
+			AdmitBackground: func(ctx context.Context, projectID, rootID, rootPath string) (context.Context, func(), error) {
+				if c.broker == nil {
+					return ctx, func() {}, nil
+				}
+				return admitMetadata(ctx, c.broker, backgroundwork.Request{
+					Key:       projectID + ":" + rootID + ":declarations",
+					Epoch:     repochange.CurrentEpoch(rootPath).Value,
+					Lane:      rootPath,
+					Priority:  backgroundwork.PriorityProactive,
+					Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
+				}, c.volumesBelow(rootPath), rootPath)
+			},
+			StampOf: func(info os.FileInfo) declindex.FileStamp {
+				stamp := directoryStampOf(info)
+				return declindex.FileStamp{Modified: stamp.Modified, Changed: stamp.Changed}
+			},
+			PathAllowed: func(rel string, scope declindex.Scope) bool {
+				if skippedIndexPath(rel) {
+					return false
+				}
+				if !scope.HumanAudience && agentMetadataPath(rel) {
+					return false
+				}
+				if !scope.IncludeHidden && hiddenIndexPath(rel) {
+					return false
+				}
+				return true
+			},
+		})
+	})
+	return c.decl
+}
+
+func (c *TreeStores) declarationDirPath() (string, error) {
+	if c.treeDir != "" {
+		return filepath.Join(c.treeDir, declarationStoreDirName), nil
+	}
+	base, err := configdir.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(enginepaths.SourceCatalogCacheRootUnder(base), declarationStoreDirName), nil
+}
+
+func (c *TreeStores) isRootFenced(projectID, rootPath string) bool {
+	if c == nil {
+		return false
+	}
+	c.fencedMu.Lock()
+	fenced := c.fenced[rootBinding{projectID, filepath.Clean(rootPath)}] > 0
+	c.fencedMu.Unlock()
+	return fenced
+}
+
+// SetDeclarationExtractor installs the default extractor used when a
+// DeclarationQuery omits Extractor.
+func (c *TreeStores) SetDeclarationExtractor(extractor declindex.DeclarationExtractor) {
+	c.declManager().SetExtractor(extractor)
+}
+
+func (c *TreeStores) defaultDeclarationExtractor() declindex.DeclarationExtractor {
+	return c.declManager().DefaultExtractor()
+}
+
+type cleanDeclIndex struct {
+	reader *IndexReader
+	proof  ScopeCoverageProof
+}
+
+func (i *cleanDeclIndex) Instance() uint64 { return i.proof.Instance }
+func (i *cleanDeclIndex) Revision() uint64 { return i.proof.Revision }
+func (i *cleanDeclIndex) Close() error     { return i.reader.Close() }
+
+func (i *cleanDeclIndex) ValidateCoverage(ctx context.Context) (uint64, uint64, bool) {
+	p, frontier, err := i.reader.ValidateScopeCoverage(ctx, ".")
+	if err != nil || !p.Clean() || len(frontier) > 0 {
+		return 0, 0, false
+	}
+	return p.Instance, p.Revision, true
+}
+
+func (i *cleanDeclIndex) DiscoverFiles(ctx context.Context, subtree string) ([]declindex.DiscoveredFile, error) {
+	broadScope := FileScope{Audience: HumanAudience, IncludeHidden: true}
+	var out []declindex.DiscoveredFile
+	after := ""
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		entries, err := i.reader.FilePage(ctx, broadScope, after, TreeFilePageLimit)
+		if err != nil {
+			return nil, err
+		}
+		if len(entries) == 0 {
+			break
+		}
+		for _, e := range entries {
+			after = e.Path
+			if e.IsDir || e.IsSymlink {
+				continue
+			}
+			if !declindex.PathInSubtree(e.Path, subtree) {
+				continue
+			}
+			// The structural index is not updated on in-place content edits, so
+			// it supplies file membership only and never offers size/mtime as
+			// freshness proof.
+			out = append(out, declindex.DiscoveredFile{
+				Path: e.Path,
+			})
+		}
+		if len(entries) < TreeFilePageLimit {
+			break
+		}
+	}
+	sort.Slice(out, func(a, b int) bool { return out[a].Path < out[b].Path })
+	return out, nil
+}
+
+// WarmDeclarations starts or coalesces a lazy background declaration scan for
+// the given root. It returns immediately and never blocks the caller.
+func (c *TreeStores) WarmDeclarations(ctx context.Context, projectID string, root Root, scope FileScope, extractor declindex.DeclarationExtractor) {
+	if c == nil {
+		return
+	}
+	cleaned, err := cleanRoots([]Root{root})
+	if err != nil {
+		return
+	}
+	root = cleaned[0]
+	c.declManager().Warm(ctx, rootKey(projectID, root), projectID, root.ID, root.Path, extractor, func(runCtx context.Context) {
+		_, _ = c.EnumerateDeclarations(runCtx, DeclarationQuery{
+			ProjectID:      projectID,
+			Root:           root,
+			Scope:          scope,
+			Extractor:      extractor,
+			backgroundWarm: true,
+		})
+	})
+}
+
+func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root Root) declindex.Query {
+	policy := c.policyFor(ctx, root.Path).forRoot(root)
+	capturedOnDemand := policy.rootOnDemand()
+	capturedScopeErr := policy.scope != nil && policy.scope.Err() != nil
+	capturedIdentity := policy.identity(root)
+	return declindex.Query{
+		ProjectID:     req.ProjectID,
+		RootID:        root.ID,
+		RootPath:      root.Path,
+		Scope:         toDeclScope(req.Scope),
+		SubtreePrefix: req.SubtreePrefix,
+		Name:          req.Name,
+		Prefix:        req.Prefix,
+		Subseq:        req.Subseq,
+		FoldCase:      req.FoldCase,
+		Drafts:        req.Drafts,
+		Extractor:     req.Extractor,
+		Admits:        req.Admits,
+		AdmitsDir:     req.AdmitsDir,
+		Boundary:      declindex.Boundary{Identity: capturedIdentity, Path: policy.boundaryPath},
+		OpenCleanIndex: func(openCtx context.Context) (declindex.CleanIndex, bool) {
+			// A subtree catalog settles its own epoch. It cannot prove an
+			// advance of the attached root before observer delivery.
+			if root.watchRoot() != root.Path {
+				return nil, false
+			}
+			r, ok := c.openReadyIndex(openCtx, req.ProjectID, root)
+			if !ok || r == nil {
+				return nil, false
+			}
+			p, frontier, pErr := r.ValidateScopeCoverage(openCtx, ".")
+			if pErr == nil && p.Clean() && len(frontier) == 0 {
+				return &cleanDeclIndex{reader: r, proof: p}, true
+			}
+			_ = r.Close()
+			return nil, false
+		},
+		WatchState: func(watchCtx context.Context) declindex.WatchProof {
+			if watchCtx.Err() != nil || root.OnDemand || capturedOnDemand || capturedScopeErr || c.isRootFenced(req.ProjectID, root.Path) {
+				return declindex.WatchProof{}
+			}
+			curPolicy := c.policyFor(watchCtx, root.Path).forRoot(root)
+			if curPolicy.rootOnDemand() || (curPolicy.scope != nil && curPolicy.scope.Err() != nil) {
+				return declindex.WatchProof{}
+			}
+			if curPolicy.identity(root) != capturedIdentity {
+				return declindex.WatchProof{}
+			}
+			watchRoot := root.watchRoot()
+			cov := repochange.Coverage(watchRoot)
+			if !cov.Watching || !cov.Complete || cov.Faulted {
+				return declindex.WatchProof{}
+			}
+			epoch := repochange.CurrentEpoch(root.Path)
+			if epoch.BootID == "" || epoch.Value == 0 || cov.Opened.BootID != epoch.BootID || cov.Opened.Value == 0 {
+				return declindex.WatchProof{}
+			}
+			watchEpoch := epoch
+			if watchRoot != root.Path {
+				if c.isRootFenced(req.ProjectID, watchRoot) || !nestedDeclarationWatched(root) {
+					return declindex.WatchProof{}
+				}
+				watchEpoch = repochange.CurrentEpoch(watchRoot)
+				if watchEpoch.BootID != epoch.BootID || watchEpoch.Value == 0 {
+					return declindex.WatchProof{}
+				}
+			}
+			return declindex.WatchProof{
+				WatchRoot:  watchRoot,
+				WatchEpoch: watchEpoch.Value,
+				BootID:     epoch.BootID,
+				Epoch:      epoch.Value,
+				Opened:     cov.Opened.Value,
+				Valid:      true,
+			}
+		},
+		MaxFilesPerBatch: req.MaxFilesPerBatch,
+		MaxFileBytes:     req.MaxFileBytes,
+		WarmOnly:         req.WarmOnly,
+		Limit:            req.Limit,
+		RowBudget:        req.RowBudget,
+		BackgroundWarm:   req.backgroundWarm,
+	}
+}
+
+// A lexical child can resolve through a link outside the watch. Only
+// accept the directory at the same relative path under the physical root.
+func nestedDeclarationWatched(root Root) bool {
+	rel, err := filepath.Rel(root.Within, root.Path)
+	if err != nil || rel == "." || !filepath.IsLocal(rel) || !repochange.DirWatched(root.Within, filepath.ToSlash(rel)) {
+		return false
+	}
+	parent, err := filepath.EvalSymlinks(root.Within)
+	if err != nil {
+		return false
+	}
+	child, err := filepath.EvalSymlinks(root.Path)
+	return err == nil && child == filepath.Join(parent, rel)
+}
+
+// EnumerateDeclarations returns verified source declarations for req.Root.
+func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQuery) (declindex.DeclarationResult, error) {
+	if err := ctx.Err(); err != nil {
+		return declindex.DeclarationResult{}, err
+	}
+	if c == nil {
+		return declindex.DeclarationResult{}, errors.New("sourcecatalog: tree stores unavailable")
+	}
+	cleaned, err := cleanRoots([]Root{req.Root})
+	if err != nil {
+		return declindex.DeclarationResult{}, err
+	}
+	root := cleaned[0]
+	return c.declManager().Enumerate(ctx, rootKey(req.ProjectID, root), c.toDeclQuery(ctx, req, root))
+}
+
+func (c *TreeStores) invalidateDeclarations(rootPath string, paths []string) {
+	c.declManager().Invalidate(func(storeRootPath string) ([]string, bool) {
+		return treeChangesForRoot(rootPath, storeRootPath, paths)
+	})
+}
+
+func (c *TreeStores) drainDeclarations(ctx context.Context) error {
+	return c.declManager().Drain(ctx)
+}
+
+func (c *TreeStores) clearDeclarationStores(ctx context.Context) {
+	c.declManager().Clear(ctx)
+}
+
+func (c *TreeStores) releaseDeclarationRoot(ctx context.Context, rootPath string) {
+	c.declManager().ReleaseRoot(ctx, rootPath)
+}
+
+func (c *TreeStores) suspendProjectDeclarations(projectID string) {
+	c.declManager().SuspendProject(projectID)
 }

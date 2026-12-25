@@ -97,7 +97,7 @@ func newDropTestHarnessIn(t *testing.T, source string, seedSource func(source st
 	}
 
 	svc := &MergeService{
-		Queue:    queue,
+		Queue:    queue.reads,
 		Branches: queue.Branches,
 		Store:    queueServices.Promotions,
 		DataDir:  dataDir,

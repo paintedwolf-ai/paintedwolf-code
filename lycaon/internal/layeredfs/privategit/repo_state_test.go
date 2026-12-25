@@ -1,6 +1,7 @@
 package privategit
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -596,7 +597,8 @@ func repoRecordPersistedLeasesParticipateInGcBeforeViewReattachmentAndFailClosed
 		t.Fatalf("expected both headA (%s) and headB (%s) to remain in store", headA, headB)
 	}
 
-	// Verify invalid/malformed lease files in <storeRoot>/leases cause both CollectGarbage and store open to fail closed.
+	// Verify invalid/malformed lease files in <storeRoot>/leases allow store open (so startup
+	// does not fail) while CollectGarbage fails closed and nextLease skips the corrupt file's ID.
 	leasesDir := filepath.Join(mgr2.Store().RootDir(), "leases")
 	badLeasePath := filepath.Join(leasesDir, "lease-view-999999.json")
 	for _, badPayload := range []string{
@@ -613,9 +615,19 @@ func repoRecordPersistedLeasesParticipateInGcBeforeViewReattachmentAndFailClosed
 		if _, gcErr := mgr2.Store().CollectGarbage(ctx); !errors.Is(gcErr, ErrCorruptObjectStore) {
 			t.Fatalf("expected ErrCorruptObjectStore from CollectGarbage on bad lease payload %q, got %v", badPayload, gcErr)
 		}
-		if _, openErr := NewRetainedObjectStore(mgr2.Store().RootDir()); !errors.Is(openErr, ErrCorruptObjectStore) {
-			t.Fatalf("expected ErrCorruptObjectStore from NewRetainedObjectStore on bad lease payload %q, got %v", badPayload, openErr)
+		reopened, openErr := NewRetainedObjectStore(mgr2.Store().RootDir())
+		if openErr != nil {
+			t.Fatalf("expected NewRetainedObjectStore to open despite bad lease payload %q, got %v", badPayload, openErr)
 		}
+		if _, gcErr := reopened.CollectGarbage(ctx); !errors.Is(gcErr, ErrCorruptObjectStore) {
+			t.Fatalf("expected ErrCorruptObjectStore from reopened CollectGarbage on bad lease payload %q, got %v", badPayload, gcErr)
+		}
+		nextLeaseID, retainErr := reopened.RetainForCheckpoint("cp-after-bad-lease", []string{headA})
+		testutil.FailErr(t, "retain after bad lease", retainErr)
+		if nextLeaseID != "lease-checkpoint-1000000" {
+			t.Fatalf("nextLeaseID = %q, want lease-checkpoint-1000000 so bad lease 999999 is never overwritten", nextLeaseID)
+		}
+		testutil.FailErr(t, "release next lease", reopened.ReleaseLease(nextLeaseID))
 		testutil.FailErr(t, "remove bad lease file", os.Remove(badLeasePath))
 	}
 }
@@ -760,5 +772,107 @@ func repoRecordEstablishedRepoWithMalformedOrUnreadableRefsOrIndexFailsClosed(t 
 		if _, wErr := core2.WriteFile(qp(".git/config"), []byte("[core]\n"), 0o644); !errors.Is(wErr, layeredfs.ErrGitPending) || !errors.Is(wErr, ErrCorruptObjectStore) {
 			t.Fatalf("restart corrupt ref WriteFile: expected ErrGitPending + ErrCorruptObjectStore, got %v", wErr)
 		}
+	}
+}
+
+func TestExclusiveLeaseCreationPreservesExistingRecordWhenStartupListingFails(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	storeRoot := filepath.Join(t.TempDir(), "retained-store")
+	_, err := NewRetainedObjectStoreContext(ctx, storeRoot)
+	testutil.FailErr(t, "open store1", err)
+
+	oidA := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	oidB := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	for _, oid := range []string{oidA, oidB} {
+		objPath := filepath.Join(storeRoot, "objects", oid[:2], oid[2:])
+		testutil.FailErr(t, "mkdir object dir", os.MkdirAll(filepath.Dir(objPath), 0o755))
+		testutil.FailErr(t, "write loose object", os.WriteFile(objPath, []byte("obj-"+oid), 0o644))
+	}
+	store1, err := NewRetainedObjectStoreContext(ctx, storeRoot)
+	testutil.FailErr(t, "reopen store1 with objects", err)
+
+	lease1, err := store1.RetainForCheckpoint("cp-existing", []string{oidA})
+	testutil.FailErr(t, "retain cp-existing", err)
+	leasesDir := filepath.Join(storeRoot, "leases")
+	lease1Path := filepath.Join(leasesDir, lease1+".json")
+	lease1Before, err := os.ReadFile(lease1Path)
+	testutil.FailErr(t, "read lease1 before", err)
+
+	// Deny listing on leasesDir (execute+write only, no read bit) so startup
+	// cannot enumerate existing lease files and starts with nextLease == 0.
+	testutil.FailErr(t, "chmod leasesDir 0300", os.Chmod(leasesDir, 0o300))
+	t.Cleanup(func() { _ = os.Chmod(leasesDir, 0o755) })
+
+	store2, err := NewRetainedObjectStoreContext(ctx, storeRoot)
+	testutil.FailErr(t, "open store2 with unreadable leasesDir", err)
+
+	// Restore directory readability after startup failed to list it; store2 still
+	// has nextLease == 0, so CreateExclusive must advance past existing lease1.
+	testutil.FailErr(t, "restore leasesDir 0755", os.Chmod(leasesDir, 0o755))
+
+	lease2, err := store2.RetainForCheckpoint("cp-new", []string{oidB})
+	testutil.FailErr(t, "retain cp-new", err)
+	if lease2 == lease1 {
+		t.Fatalf("new lease %q collided with existing lease %q", lease2, lease1)
+	}
+
+	lease1After, err := os.ReadFile(lease1Path)
+	testutil.FailErr(t, "read lease1 after", err)
+	if !bytes.Equal(lease1After, lease1Before) {
+		t.Fatalf("existing lease %s was modified:\nbefore: %s\nafter:  %s", lease1, lease1Before, lease1After)
+	}
+
+	store3, err := NewRetainedObjectStoreContext(ctx, storeRoot)
+	testutil.FailErr(t, "open store3 after repair", err)
+	_, err = store3.CollectGarbage(ctx)
+	testutil.FailErr(t, "gc after repair", err)
+	if !store3.HasObject(oidA) || !store3.HasObject(oidB) {
+		t.Fatalf("expected both oidA (%t) and oidB (%t) retained after repaired GC", store3.HasObject(oidA), store3.HasObject(oidB))
+	}
+}
+
+func TestInterruptedLeaseStagingDoesNotBlockGCAndNextLeaseTakesNumber(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	storeRoot := filepath.Join(t.TempDir(), "retained-store")
+	_, err := NewRetainedObjectStoreContext(ctx, storeRoot)
+	testutil.FailErr(t, "init store", err)
+
+	oidKeep := "1111111111111111111111111111111111111111"
+	oidUnref := "2222222222222222222222222222222222222222"
+	for _, oid := range []string{oidKeep, oidUnref} {
+		objPath := filepath.Join(storeRoot, "objects", oid[:2], oid[2:])
+		testutil.FailErr(t, "mkdir object dir", os.MkdirAll(filepath.Dir(objPath), 0o755))
+		testutil.FailErr(t, "write loose object", os.WriteFile(objPath, []byte("obj-"+oid), 0o644))
+	}
+
+	// Simulate a stop after fseffect creates a staging file for lease 1 and
+	// before it is renamed into place.
+	leasesDir := filepath.Join(storeRoot, "leases")
+	stagedPath := filepath.Join(leasesDir, ".lease-checkpoint-000001.json.0123456789abcdef01234567.tmp")
+	testutil.FailErr(t, "write interrupted staging file", os.WriteFile(stagedPath, []byte(`{"format_version":1`), 0o600))
+
+	reopened, err := NewRetainedObjectStoreContext(ctx, storeRoot)
+	testutil.FailErr(t, "reopen after interrupted staging", err)
+
+	leaseID, err := reopened.RetainForCheckpoint("cp-fresh", []string{oidKeep})
+	testutil.FailErr(t, "retain cp-fresh", err)
+	if leaseID != "lease-checkpoint-000001" {
+		t.Fatalf("next leaseID = %q, want lease-checkpoint-000001", leaseID)
+	}
+
+	_, err = reopened.CollectGarbage(ctx)
+	testutil.FailErr(t, "gc after interrupted staging", err)
+	if !reopened.HasObject(oidKeep) {
+		t.Fatalf("expected retained object %s to remain after GC", oidKeep)
+	}
+	if reopened.HasObject(oidUnref) {
+		t.Fatalf("expected unreferenced object %s to be collected", oidUnref)
+	}
+	if _, statErr := os.Stat(stagedPath); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("expected abandoned staging file to be removed, stat err = %v", statErr)
 	}
 }

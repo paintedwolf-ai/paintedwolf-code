@@ -104,9 +104,9 @@ func (m *Assembly) Build() assembly.AssemblyDeps {
 		},
 		ReadMessageWindow:       m.Messages,
 		Selection:               m.Loading,
-		SkillPreload:            m.Loading.SkillPreload,
-		SkillPointer:            m.Loading.SkillPointer,
+		Skills:                  m.Loading,
 		WorkspaceRoots:          m.Workspace.PromptRootRows,
+		ProjectDatabases:        m.Workspace.ProjectDatabases,
 		ProjectOverlayRootPaths: m.Workspace.PromptRoots,
 		SessionView:             m.sessionView,
 		AgentsMD: assembly.AgentsMD{

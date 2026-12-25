@@ -10,8 +10,10 @@ import (
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestRunLockedClassifiesCancellationBeforeReporting(t *testing.T) {
@@ -76,6 +78,38 @@ func TestRunLockedClassifiesCancellationBeforeReporting(t *testing.T) {
 			probe.Unlock()
 		})
 	}
+}
+
+// The settling of the chat may be left to the drain, so what waits for the chat
+// is told after it.
+func TestEndOfATurnIsReportedOnceTheChatIsSettled(t *testing.T) {
+	settlement := &recordingSettlement{}
+	gate := lifecycle.New(nil)
+	service := &Service{Gate: gate, Workspace: readyWorkspace{}, Turns: &recordingTurns{}, Settlement: settlement}
+	service.Runner = promptRunner(func() (*promptresult.Result, error) { return nil, nil })
+	var settled []bool
+	service.sessionStore, service.submissionStore = oneSession{}, oneSession{}
+	service.SetPromotion(func(context.Context, string) { settled = append(settled, settlement.drained) })
+	var locks promptstate.MutexRegistry
+	lock := locks.Acquire("session")
+	lock.Lock()
+	turn, err := gate.Capture(t.Context(), "session")
+	testutil.FailErr(t, "capture the turn", err)
+	_, err = service.RunLocked(t.Context(), turn, "session", promptinput.Input{TurnKind: turnkind.User}, lock)
+	testutil.FailErr(t, "run the turn", err)
+	if len(settled) == 0 || !settled[len(settled)-1] {
+		t.Fatalf("reports with the chat settled = %v, want one after it", settled)
+	}
+}
+
+type oneSession struct{}
+
+func (oneSession) Get(_ context.Context, id string) (*api.Session, error) {
+	return &api.Session{ID: id, ProjectID: "project"}, nil
+}
+
+func (oneSession) ListQueuedUserPromptSubmissions(context.Context, string) ([]store.PromptSubmission, error) {
+	return nil, nil
 }
 
 type promptRunner func() (*promptresult.Result, error)

@@ -13,6 +13,7 @@ func main() {
 	store.Save()
 	_ = store.Load()
 	_ = store.Ledger()
+	store.Query()
 	store.Platform()
 	repo := store.NewLiveRepo()
 	repo.Put()

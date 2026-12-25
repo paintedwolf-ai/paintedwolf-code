@@ -88,19 +88,21 @@ type indexStore struct {
 	checkpoint         structuralCheckpoint
 	invalidation       observationInvalidation
 	stores             *TreeStores
-	inventory          inventoryWork
-	navigation         navigationResources
-	pins               generationPins
-	collapse           collapseCache
+	// volumes are the mounts below the root as the last pass found them.
+	volumes    rootVolumes
+	inventory  inventoryWork
+	navigation navigationResources
+	pins       generationPins
+	collapse   collapseCache
 	storeCore
 	updatedPolicy        atomic.Pointer[walkPolicy]
 	observations         pagedview.Preparation[string, DirectoryObservation]
 	observationInterests observationInterests
 	// content holds the per-projection bloom builds this index feeds.
 	content map[string]*contentBuild
-	// projections counts open ProjectionRows, whose rows live in this store's
+	// overlays counts open tree overlays, whose rows live in this store's
 	// presentation; guarded by mu. The store stays admitted while any is open.
-	projections int
+	overlays int
 	// holders counts open views that keep this root resident between reads;
 	// guarded by mu. Eviction passes over a held store.
 	holders         int
@@ -182,6 +184,10 @@ func hiddenIndexPath(rel string) bool {
 	return false
 }
 
+func indexStoreKey(projectID string, root Root) string {
+	return "index\x00" + rootKey(projectID, root)
+}
+
 func (c *TreeStores) indexStore(ctx context.Context, projectID string, root Root) (*indexStore, error) {
 	cleaned, err := cleanRoots([]Root{root})
 	if err != nil {
@@ -192,7 +198,7 @@ func (c *TreeStores) indexStore(ctx context.Context, projectID string, root Root
 	if err := policy.scope.Err(); err != nil {
 		return nil, err
 	}
-	key := "index\x00" + rootKey(projectID, root)
+	key := indexStoreKey(projectID, root)
 	if c.watch != nil && !root.OnDemand {
 		if err := c.watchNewIndexRoot(ctx, projectID, root, key); err != nil {
 			return nil, err
@@ -224,10 +230,7 @@ func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string
 	if dir != createdDir {
 		return nil, storeAdmission{dir: dir}, nil
 	}
-	policyIdentity := root.discoveryIdentity()
-	if policy.scope != nil {
-		policyIdentity += policy.scope.Identity()
-	}
+	policyIdentity := policy.identity(root)
 	sum := sha256.Sum256([]byte(indexSchema + "\x00" + key + "\x00" + policyIdentity))
 	// Projects attached to the same filesystem root share its structural checkpoint.
 	structureSum := sha256.Sum256([]byte(structuralFormat + "\x00" + rangePageFormat + "\x00" + root.Path + "\x00" + policyIdentity))
@@ -313,7 +316,7 @@ func (c *TreeStores) IndexStatus(ctx context.Context, projectID string, root Roo
 	if err != nil {
 		return TreeStatus{}, err
 	}
-	return openStore(ctx, s, 0, c.broker)
+	return openStore(ctx, s, 0, c)
 }
 
 // RootFiles is what a root's index knows about its file population.
@@ -343,6 +346,62 @@ func (c *TreeStores) RootFileCount(ctx context.Context, projectID string, root R
 	return RootFiles{Count: count, Measured: coverage.Exhaustive()}, nil
 }
 
+// openReadyIndex passively opens a read transaction on an already-admitted,
+// complete, non-retired indexStore for (projectID, root). It never creates a
+// store, attaches a watch, or starts background discovery.
+func (c *TreeStores) openReadyIndex(ctx context.Context, projectID string, root Root) (*IndexReader, bool) {
+	if c == nil || ctx.Err() != nil {
+		return nil, false
+	}
+	cleaned, err := cleanRoots([]Root{root})
+	if err != nil {
+		return nil, false
+	}
+	root = cleaned[0]
+	if c.isRootFenced(projectID, root.Path) {
+		return nil, false
+	}
+	key := indexStoreKey(projectID, root)
+	workcount.LockCounted(ctx, &c.mu)
+	s, ok := c.trees[key].(*indexStore)
+	if ok && s != nil {
+		s.lastUsed = time.Now()
+	}
+	c.mu.Unlock()
+	if !ok || s == nil {
+		return nil, false
+	}
+
+	workcount.LockCounted(ctx, &s.mu)
+	// The store key omits Within. Never borrow a different attachment's watcher.
+	sameWatch := s.root.watchRoot() == root.watchRoot()
+	retired := s.retired || s.pins.drained
+	status := s.coverageLocked().Status
+	s.mu.Unlock()
+	if !sameWatch || retired || status.State != StateReady || !status.Complete || c.isRootFenced(projectID, root.Path) {
+		return nil, false
+	}
+
+	db, tx, status, err := s.readTx(ctx, status)
+	if err != nil {
+		return nil, false
+	}
+	if status.State != StateReady || !status.Complete || c.isRootFenced(projectID, root.Path) {
+		_ = tx.Rollback()
+		_ = db.Close()
+		return nil, false
+	}
+	s.mu.Lock()
+	retired = s.retired || s.pins.drained
+	s.mu.Unlock()
+	if retired {
+		_ = tx.Rollback()
+		_ = db.Close()
+		return nil, false
+	}
+	return &IndexReader{db: db, tx: tx, Status: status, store: s}, true
+}
+
 // OpenIndex returns the latest generation, or nil before the first batch.
 // Status.Complete marks discovery completion; Coverage reports omissions.
 // Wait limits waiting without canceling discovery.
@@ -351,7 +410,7 @@ func (c *TreeStores) OpenIndex(ctx context.Context, projectID string, root Root,
 	if err != nil {
 		return nil, TreeStatus{}, err
 	}
-	status, err := openStore(ctx, s, wait, c.broker)
+	status, err := openStore(ctx, s, wait, c)
 	if err != nil || status.State != StateReady {
 		return nil, status, err
 	}

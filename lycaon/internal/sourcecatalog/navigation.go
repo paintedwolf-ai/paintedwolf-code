@@ -103,19 +103,6 @@ func (n *Navigation) State(ctx context.Context, dir string) (DirectoryState, err
 	return directory.state, err
 }
 
-// ListedEntries is how many entries the live listing has published so far. It sizes
-// further demand; it is not part of the generation's coordinates.
-func (n *Navigation) ListedEntries(ctx context.Context, dir string) (int, error) {
-	if err := ctx.Err(); err != nil {
-		return 0, err
-	}
-	record, _, err := n.pages.directories.Get(ctx, dir)
-	if err != nil {
-		return 0, err
-	}
-	return record.observation.Entries, nil
-}
-
 // Entry resolves a path through its parent's index. Only structure is known here:
 // path, name, kind, and link status.
 func (n *Navigation) Entry(ctx context.Context, rel string) (Entry, error) {
@@ -301,7 +288,7 @@ func (c *Directories) acquirePresentation(ctx context.Context) (*sql.DB, func(),
 		db.SetMaxOpenConns(1)
 		db.SetMaxIdleConns(1)
 		// The pager disappears on process exit; rollback still protects live transactions.
-		_, err = db.ExecContext(ctx, `PRAGMA page_size=4096; PRAGMA cache_size=-2048; PRAGMA synchronous=OFF;`+rangeSchema+projectionSchema+treeOverlaySchema)
+		_, err = db.ExecContext(ctx, `PRAGMA page_size=4096; PRAGMA cache_size=-2048; PRAGMA synchronous=OFF;`+rangeSchema+treeOverlaySchema)
 		if err != nil {
 			_ = db.Close()
 			return nil, nil, err

@@ -41,10 +41,7 @@ func TestExtractArchiveToolRejectsEntryLimit(t *testing.T) {
 			}
 			tc.write(t, zipPath, entries)
 			tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
-			_, err := tool.Run(context.Background(), map[string]any{
-				"path": "many" + tc.suffix,
-				"dest": "out",
-			}, nativefixture.Context(tmpDir))
+			_, err := tool.Extract(context.Background(), ExtractInput{Archive: "many" + tc.suffix, Dest: "out", Overwrite: true}, nativefixture.Context(tmpDir))
 			var reject *toolrejection.ToolReject
 			if !errors.As(err, &reject) || reject.Code != policycode.ExtractEntryLimit || reject.Data["max_entries"] != entryLimit {
 				t.Fatalf("err = %v want EXTRACT_ENTRY_LIMIT", err)

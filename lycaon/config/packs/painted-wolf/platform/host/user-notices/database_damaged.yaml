@@ -1,0 +1,8 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+title: Saved database is damaged
+message: The saved data is damaged or incomplete.
+suggested_action: A new chat starts with a new database.
+scenarios:
+  - id: default
+    vars: {}

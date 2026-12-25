@@ -60,17 +60,14 @@ var (
 	CaptureUrlNotLoopback                       = Code{"CAPTURE_URL_NOT_LOOPBACK", api.ToolResultUiVisibilityBenign}
 	CaptureUrlUnreachable                       = Code{"CAPTURE_URL_UNREACHABLE", api.ToolResultUiVisibilityBenign}
 	CaptureViewportBounds                       = Code{"CAPTURE_VIEWPORT_BOUNDS", api.ToolResultUiVisibilityBenign}
-	ChmodBulkDenied                             = Code{"CHMOD_BULK_DENIED", api.ToolResultUiVisibilityBenign}
 	ChmodModeDenied                             = Code{"CHMOD_MODE_DENIED", api.ToolResultUiVisibilityBenign}
 	ChmodNotFound                               = Code{"CHMOD_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	ChmodPathDenied                             = Code{"CHMOD_PATH_DENIED", api.ToolResultUiVisibilityBenign}
 	ChmodSpecialBitDenied                       = Code{"CHMOD_SPECIAL_BIT_DENIED", api.ToolResultUiVisibilityBenign}
 	ChmodSymlinkEscape                          = Code{"CHMOD_SYMLINK_ESCAPE", api.ToolResultUiVisibilityBenign}
-	ChownBulkDenied                             = Code{"CHOWN_BULK_DENIED", api.ToolResultUiVisibilityBenign}
 	ChownGroupUnknown                           = Code{"CHOWN_GROUP_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	ChownNotFound                               = Code{"CHOWN_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	ChownPathDenied                             = Code{"CHOWN_PATH_DENIED", api.ToolResultUiVisibilityBenign}
-	ChownRecursiveDenied                        = Code{"CHOWN_RECURSIVE_DENIED", api.ToolResultUiVisibilityBenign}
 	ChownRootDenied                             = Code{"CHOWN_ROOT_DENIED", api.ToolResultUiVisibilityBenign}
 	ChownSymlinkEscape                          = Code{"CHOWN_SYMLINK_ESCAPE", api.ToolResultUiVisibilityBenign}
 	ChownTargetDenied                           = Code{"CHOWN_TARGET_DENIED", api.ToolResultUiVisibilityBenign}
@@ -82,6 +79,12 @@ var (
 	CommandArgvConflict                         = Code{"COMMAND_ARGV_CONFLICT", api.ToolResultUiVisibilityBenign}
 	CommandArgvRequired                         = Code{"COMMAND_ARGV_REQUIRED", api.ToolResultUiVisibilityBenign}
 	CommandConcurrencyCapReached                = Code{"COMMAND_CONCURRENCY_CAP_REACHED", api.ToolResultUiVisibilityBenign}
+	CommandDatabaseLimitedFiles                 = Code{"COMMAND_DATABASE_LIMITED_FILES", api.ToolResultUiVisibilityBenign}
+	CommandDatabaseNameUnknown                  = Code{"COMMAND_DATABASE_NAME_UNKNOWN", api.ToolResultUiVisibilityBenign}
+	CommandDatabaseOperandProtected             = Code{"COMMAND_DATABASE_OPERAND_PROTECTED", api.ToolResultUiVisibilityBenign}
+	CommandDatabasePrivatePath                  = Code{"COMMAND_DATABASE_PRIVATE_PATH", api.ToolResultUiVisibilityBenign}
+	CommandDatabaseStateUnverified              = Code{"COMMAND_DATABASE_STATE_UNVERIFIED", api.ToolResultUiVisibilityNormal}
+	CommandDatabaseStopped                      = Code{"COMMAND_DATABASE_STOPPED", api.ToolResultUiVisibilityBenign}
 	CommandDuplicateRunning                     = Code{"COMMAND_DUPLICATE_RUNNING", api.ToolResultUiVisibilityBenign}
 	CommandEffectNotAllowed                     = Code{"COMMAND_EFFECT_NOT_ALLOWED", api.ToolResultUiVisibilityBenign}
 	CommandExecDenied                           = Code{"COMMAND_EXEC_DENIED", api.ToolResultUiVisibilityBenign}
@@ -102,6 +105,11 @@ var (
 	CommandPlatformUnavailable                  = Code{"COMMAND_PLATFORM_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	CommandPublicationPending                   = Code{"COMMAND_PUBLICATION_PENDING", api.ToolResultUiVisibilityBenign}
 	CommandPwdNotCwd                            = Code{"COMMAND_PWD_NOT_CWD", api.ToolResultUiVisibilityBenign}
+	CommandRecordsCopyRefused                   = Code{"COMMAND_RECORDS_COPY_REFUSED", api.ToolResultUiVisibilityBenign}
+	CommandRecordsFilterRequired                = Code{"COMMAND_RECORDS_FILTER_REQUIRED", api.ToolResultUiVisibilityBenign}
+	CommandRecordsNotAvailable                  = Code{"COMMAND_RECORDS_NOT_AVAILABLE", api.ToolResultUiVisibilityBenign}
+	CommandRecordsReadOnly                      = Code{"COMMAND_RECORDS_READ_ONLY", api.ToolResultUiVisibilityBenign}
+	CommandRecordsVersionUnreadable             = Code{"COMMAND_RECORDS_VERSION_UNREADABLE", api.ToolResultUiVisibilityBenign}
 	CommandRedirectionUnsupported               = Code{"COMMAND_REDIRECTION_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	CommandRevisionConflict                     = Code{"COMMAND_REVISION_CONFLICT", api.ToolResultUiVisibilityBenign}
 	CommandScratchOperandRetired                = Code{"COMMAND_SCRATCH_OPERAND_RETIRED", api.ToolResultUiVisibilityBenign}
@@ -133,7 +141,6 @@ var (
 	CoordinatorToolDenied                       = Code{"COORDINATOR_TOOL_DENIED", api.ToolResultUiVisibilityBenign}
 	CoordinatorUngroundedClaim                  = Code{"COORDINATOR_UNGROUNDED_CLAIM", api.ToolResultUiVisibilityBenign}
 	CoordinatorWorkerInFlight                   = Code{"COORDINATOR_WORKER_IN_FLIGHT", api.ToolResultUiVisibilityBenign}
-	CopyBulkDenied                              = Code{"COPY_BULK_DENIED", api.ToolResultUiVisibilityBenign}
 	CopyIsDirectory                             = Code{"COPY_IS_DIRECTORY", api.ToolResultUiVisibilityBenign}
 	CopyNotFound                                = Code{"COPY_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	CopyPathDenied                              = Code{"COPY_PATH_DENIED", api.ToolResultUiVisibilityBenign}
@@ -147,7 +154,6 @@ var (
 	DecisionNotFound                            = Code{"DECISION_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	DecisionNotShown                            = Code{"DECISION_NOT_SHOWN", api.ToolResultUiVisibilityBenign}
 	DecisionNotSuspended                        = Code{"DECISION_NOT_SUSPENDED", api.ToolResultUiVisibilityBenign}
-	DeleteBulkDenied                            = Code{"DELETE_BULK_DENIED", api.ToolResultUiVisibilityBenign}
 	DeleteIsDirectory                           = Code{"DELETE_IS_DIRECTORY", api.ToolResultUiVisibilityBenign}
 	DeleteNotEmpty                              = Code{"DELETE_NOT_EMPTY", api.ToolResultUiVisibilityBenign}
 	DeleteNotFound                              = Code{"DELETE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
@@ -302,7 +308,6 @@ var (
 	MkdirPathDenied                             = Code{"MKDIR_PATH_DENIED", api.ToolResultUiVisibilityBenign}
 	ModelResponseEmpty                          = Code{"MODEL_RESPONSE_EMPTY", api.ToolResultUiVisibilityBenign}
 	ModelResponseInvalid                        = Code{"MODEL_RESPONSE_INVALID", api.ToolResultUiVisibilityBenign}
-	MoveBulkDenied                              = Code{"MOVE_BULK_DENIED", api.ToolResultUiVisibilityBenign}
 	MoveCrossRoot                               = Code{"MOVE_CROSS_ROOT", api.ToolResultUiVisibilityBenign}
 	MoveIsDirectory                             = Code{"MOVE_IS_DIRECTORY", api.ToolResultUiVisibilityBenign}
 	MoveNotFound                                = Code{"MOVE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
@@ -364,6 +369,7 @@ var (
 	ProgressTooManyRows                         = Code{"PROGRESS_TOO_MANY_ROWS", api.ToolResultUiVisibilityBenign}
 	ProjectHasNoRoots                           = Code{"PROJECT_HAS_NO_ROOTS", api.ToolResultUiVisibilityNormal}
 	PythonCancelled                             = Code{"PYTHON_CANCELLED", api.ToolResultUiVisibilityBenign}
+	PythonDatabaseProtected                     = Code{"PYTHON_DATABASE_PROTECTED", api.ToolResultUiVisibilityBenign}
 	PythonMemoryLimitExceeded                   = Code{"PYTHON_MEMORY_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign}
 	PythonOutputLimitExceeded                   = Code{"PYTHON_OUTPUT_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign}
 	PythonPathOutsideFolders                    = Code{"PYTHON_PATH_OUTSIDE_FOLDERS", api.ToolResultUiVisibilityBenign}
@@ -459,6 +465,7 @@ var (
 	SandboxTryWriteRoot                         = Code{"SANDBOX_TRY_WRITE_ROOT", api.ToolResultUiVisibilityBenign}
 	SandboxWorktreeBehindIndex                  = Code{"SANDBOX_WORKTREE_BEHIND_INDEX", api.ToolResultUiVisibilityBenign}
 	SandboxWriteRootDenied                      = Code{"SANDBOX_WRITE_ROOT_DENIED", api.ToolResultUiVisibilityBenign}
+	ScanAccountingNotInWorkflow                 = Code{"SCAN_ACCOUNTING_NOT_IN_WORKFLOW", api.ToolResultUiVisibilityBenign}
 	ScanCompareCoverageIncomplete               = Code{"SCAN_COMPARE_COVERAGE_INCOMPLETE", api.ToolResultUiVisibilityBenign}
 	ScanCompareDefinitionMismatch               = Code{"SCAN_COMPARE_DEFINITION_MISMATCH", api.ToolResultUiVisibilityBenign}
 	ScanCompareFingerprintSchemeMismatch        = Code{"SCAN_COMPARE_FINGERPRINT_SCHEME_MISMATCH", api.ToolResultUiVisibilityBenign}

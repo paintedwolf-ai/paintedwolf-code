@@ -35,21 +35,9 @@ var (
 type ReadinessState string
 
 const (
-	StatePreparing         ReadinessState = "preparing"
 	StateReady             ReadinessState = "ready"
 	StateFailedPreparation ReadinessState = "failed_preparation"
 	StateRecoveryRequired  ReadinessState = "recovery_required"
-	StateReleased          ReadinessState = "released"
-)
-
-// CommandState reports background/foreground command execution independently of workspace readiness.
-type CommandState string
-
-const (
-	CommandIdle      CommandState = "idle"
-	CommandRunning   CommandState = "running"
-	CommandCompleted CommandState = "completed"
-	CommandFailed    CommandState = "failed"
 )
 
 // CheckpointState reports durable checkpoint publication status independently of workspace readiness.
@@ -57,46 +45,22 @@ type CheckpointState string
 
 const (
 	CheckpointNone              CheckpointState = "none"
-	CheckpointPending           CheckpointState = "pending"
 	CheckpointPublished         CheckpointState = "published"
 	CheckpointFailedPersistence CheckpointState = "failed_persistence"
-)
-
-// GitInitState reports whether private Git metadata is pending lazy init, initialized, or failed.
-type GitInitState string
-
-const (
-	GitInitLazyPending GitInitState = "lazy_pending"
-	GitInitInitialized GitInitState = "initialized"
-	GitInitFailed      GitInitState = "failed"
 )
 
 // NoticeSeverity classifies fallback and preparation notices for Host and Den presentation.
 type NoticeSeverity string
 
 const (
-	SeverityNone    NoticeSeverity = ""
-	SeverityInfo    NoticeSeverity = "info"
 	SeverityWarning NoticeSeverity = "warning"
 	SeverityError   NoticeSeverity = "error"
-)
-
-// RecoveryAction enumerates typed recovery/retry actions offered by the host to Den.
-type RecoveryAction string
-
-const (
-	ActionRetryClaim             RecoveryAction = "retry_claim"
-	ActionSelectSmallerWorkspace RecoveryAction = "select_smaller_workspace"
-	ActionCancelClaim            RecoveryAction = "cancel_claim"
-	ActionRecoverView            RecoveryAction = "recover_view"
-	ActionRetryCheckpoint        RecoveryAction = "retry_checkpoint"
 )
 
 // ClaimStage identifies deterministic boundaries during worker view claim for cancellation and fault injection.
 type ClaimStage string
 
 const (
-	StageValidateSelection ClaimStage = "validate_selection"
 	StagePrepareAdapter    ClaimStage = "prepare_adapter"
 	StageRegisterRetention ClaimStage = "register_retention"
 	StageVerifyConfinement ClaimStage = "verify_confinement"
@@ -141,9 +105,7 @@ type ClaimMaterialization struct {
 	CopyBudget       *adapter.CopyBudget
 	GitObjectStore   *privategit.RetainedObjectStore
 	CloneFile        adapter.FileCloner
-	// Disk reads free space when this claim selects its own provider.
-	Disk     func() (adapter.DiskSpace, error)
-	Progress func(adapter.MaterializeProgress)
+	Progress         func(adapter.MaterializeProgress)
 }
 
 // ClaimHooks groups the retention, confinement, private-git, barrier and fault-injection services.

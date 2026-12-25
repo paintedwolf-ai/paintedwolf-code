@@ -6,9 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
-	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // The plan_stub_valid gate and the rules engine's stub validator answer the
@@ -29,18 +27,15 @@ func TestPlanStubValid(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{
-				BlueprintGet: func(_ context.Context, _ string) (*api.Blueprint, error) {
-					return &api.Blueprint{Path: "p1", Content: tc.body}, nil
+				BlueprintContent: func(context.Context, string, string) (string, error) {
+					return tc.body, nil
 				},
 			})
 			testutil.FailErr(t, "build conditions registry", err)
-			gate, err := reg.Evaluate("plan_stub_valid", conditions.EvalContext{Ctx: t.Context(), BlueprintPath: "p1"})
+			gate, err := reg.Evaluate("plan_stub_valid", conditions.EvalContext{Ctx: t.Context(), BlueprintPath: "p1", ProjectDir: "project"})
 			testutil.FailErr(t, "evaluate plan_stub_valid", err)
 			if gate != tc.want {
 				t.Errorf("plan_stub_valid = %v, want %v", gate, tc.want)
-			}
-			if got := (rules.StubValidator{Content: tc.body}).Valid(); got != tc.want {
-				t.Errorf("rules.StubValidator.Valid = %v, want %v", got, tc.want)
 			}
 		})
 	}
@@ -59,13 +54,13 @@ func TestResearchSatisfiedSkipAndDepth(t *testing.T) {
 		t.Fatalf("no blueprint body: ok=%v err=%v", ok, err)
 	}
 	deps := conditions.RegistryDeps{
-		BlueprintGet: func(_ context.Context, _ string) (*api.Blueprint, error) {
-			return &api.Blueprint{Content: conditionstest.PlanWithTasks}, nil
+		BlueprintContent: func(context.Context, string, string) (string, error) {
+			return conditionstest.PlanWithTasks, nil
 		},
 	}
 	reg, err = conditions.NewDefaultRegistry(deps)
 	testutil.FailErr(t, "build conditions registry", err)
-	ok, err = reg.Evaluate("research_satisfied", conditions.EvalContext{BlueprintPath: "p1", Vars: map[string]any{}})
+	ok, err = reg.Evaluate("research_satisfied", conditions.EvalContext{BlueprintPath: "p1", ProjectDir: "project", Vars: map[string]any{}})
 	if err != nil || !ok {
 		t.Fatalf("depth none: ok=%v err=%v", ok, err)
 	}
@@ -87,17 +82,17 @@ func TestReviewLoopActiveLeaf(t *testing.T) {
 func TestResearchSatisfiedDurableAfterStamp(t *testing.T) {
 	body := "---\ntitle: Ship it\nresearch_depth: light\n---\n## Goal\n\nx\n\n## Assumptions\n\nx\n\n## Plan implementation scope\n\n**Size:** s\n\n## Plan breaking changes\n\nnone\n\n## Approach\n\nship it\n"
 	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{
-		BlueprintGet: func(_ context.Context, _ string) (*api.Blueprint, error) {
-			return &api.Blueprint{Content: body}, nil
+		BlueprintContent: func(context.Context, string, string) (string, error) {
+			return body, nil
 		},
 	})
 	testutil.FailErr(t, "build conditions registry", err)
-	ok, err := reg.Evaluate("research_satisfied", conditions.EvalContext{BlueprintPath: "p1", Vars: map[string]any{}})
+	ok, err := reg.Evaluate("research_satisfied", conditions.EvalContext{BlueprintPath: "p1", ProjectDir: "project", Vars: map[string]any{}})
 	if err != nil || ok {
 		t.Fatalf("before stamp: ok=%v err=%v want false", ok, err)
 	}
 	vars := map[string]any{"gates": map[string]any{"research_satisfied": true}}
-	ok, err = reg.Evaluate("research_satisfied", conditions.EvalContext{BlueprintPath: "p1", Vars: vars})
+	ok, err = reg.Evaluate("research_satisfied", conditions.EvalContext{BlueprintPath: "p1", ProjectDir: "project", Vars: vars})
 	if err != nil || !ok {
 		t.Fatalf("after stamp: ok=%v err=%v", ok, err)
 	}
@@ -105,26 +100,28 @@ func TestResearchSatisfiedDurableAfterStamp(t *testing.T) {
 
 func TestImplementWorkflowReadyRequiresTasks(t *testing.T) {
 	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{
-		BlueprintGet: func(_ context.Context, _ string) (*api.Blueprint, error) {
-			return &api.Blueprint{Content: "---\nresearch_depth: none\n---\n## Goal\n\n## Assumptions\n"}, nil
+		BlueprintContent: func(context.Context, string, string) (string, error) {
+			return "---\nresearch_depth: none\n---\n## Goal\n\n## Assumptions\n", nil
 		},
 	})
 	testutil.FailErr(t, "build conditions registry", err)
 	ok, err := reg.Evaluate("implement_workflow_ready", conditions.EvalContext{
 		BlueprintPath: "p1",
+		ProjectDir:    "project",
 		Vars:          map[string]any{"gates": map[string]any{"human_approval": true}},
 	})
 	if err != nil || ok {
 		t.Fatalf("expected not ready without tasks ok=%v err=%v", ok, err)
 	}
 	reg, err = conditions.NewDefaultRegistry(conditions.RegistryDeps{
-		BlueprintGet: func(_ context.Context, _ string) (*api.Blueprint, error) {
-			return &api.Blueprint{Content: conditionstest.PlanWithTasks}, nil
+		BlueprintContent: func(context.Context, string, string) (string, error) {
+			return conditionstest.PlanWithTasks, nil
 		},
 	})
 	testutil.FailErr(t, "build conditions registry", err)
 	ok, err = reg.Evaluate("implement_workflow_ready", conditions.EvalContext{
 		BlueprintPath: "p1",
+		ProjectDir:    "project",
 		Vars:          map[string]any{"gates": map[string]any{"human_approval": true}},
 	})
 	if err != nil || !ok {
@@ -134,8 +131,8 @@ func TestImplementWorkflowReadyRequiresTasks(t *testing.T) {
 
 func TestPlanAwaitingApproval(t *testing.T) {
 	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{
-		BlueprintGet: func(_ context.Context, _ string) (*api.Blueprint, error) {
-			return &api.Blueprint{Content: conditionstest.PlanWithTasks}, nil
+		BlueprintContent: func(context.Context, string, string) (string, error) {
+			return conditionstest.PlanWithTasks, nil
 		},
 	})
 	testutil.FailErr(t, "build conditions registry", err)
@@ -154,8 +151,8 @@ func TestPlanAwaitingApproval(t *testing.T) {
 
 func TestPlanAwaitingApprovalWithoutTasksMarker(t *testing.T) {
 	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{
-		BlueprintGet: func(_ context.Context, _ string) (*api.Blueprint, error) {
-			return &api.Blueprint{Content: conditionstest.PlanStub}, nil
+		BlueprintContent: func(context.Context, string, string) (string, error) {
+			return conditionstest.PlanStub, nil
 		},
 	})
 	testutil.FailErr(t, "build conditions registry", err)
@@ -178,7 +175,7 @@ func TestPlanAwaitingApprovalWithoutTasksMarker(t *testing.T) {
 func TestPlanAwaitingApprovalFollowsThePhaseDeclaration(t *testing.T) {
 	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
 	testutil.FailErr(t, "build conditions registry", err)
-	vars := map[string]any{"human_approval": map[string]any{"active": true, "ready": true, "blueprint_path": "p1"}}
+	vars := map[string]any{"human_approval": map[string]any{"active": true, "blueprint_path": "p1"}}
 	for _, declares := range []bool{true, false} {
 		ok, err := reg.Evaluate("plan_awaiting_approval", conditions.EvalContext{
 			BlueprintPath:              "p1",

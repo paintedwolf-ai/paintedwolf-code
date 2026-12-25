@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,11 +72,13 @@ func NewCoordinator(cfg CoordinatorConfig) (*Coordinator, error) {
 		}
 	}
 	c.ensureSpaceReserve()
+	if c.cfg.GitStore != nil {
+		if err := reconcileOrphanedCheckpointLeases(c); err != nil {
+			slog.Warn("recovery: skipped startup checkpoint lease reconciliation", "root", c.cfg.RootDir, "err", err)
+		}
+	}
 	return c, nil
 }
-
-// RootDir returns the coordinator's persistent storage root.
-func (c *Coordinator) RootDir() string { return c.cfg.RootDir }
 
 // CheckpointStore returns the store this coordinator validates, retains and collects.
 func (c *Coordinator) CheckpointStore() *checkpoint.Store { return c.cfg.CheckpointStore }

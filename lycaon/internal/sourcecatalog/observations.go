@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
@@ -65,6 +66,22 @@ func (c *Directories) ObserveDirectory(ctx context.Context, projectID string, ro
 		return DirectoryObservation{}, err
 	}
 	return c.observeUntil(ctx, store, normalizeDir(dir), request.Entries, request.Priority)
+}
+
+// RelistDirectory reads dir from disk even when no file event reported a change to it.
+func (c *Directories) RelistDirectory(ctx context.Context, projectID string, root Root, dir string, request DirectoryRead) (DirectoryObservation, error) {
+	if err := validateObservationDirectory(root, dir); err != nil {
+		return DirectoryObservation{}, err
+	}
+	store, err := c.trees.indexStore(ctx, projectID, root)
+	if err != nil {
+		return DirectoryObservation{}, err
+	}
+	dir = normalizeDir(dir)
+	store.mu.Lock()
+	store.invalidateListingsLocked([]string{dir})
+	store.mu.Unlock()
+	return c.observeUntil(ctx, store, dir, request.Entries, request.Priority)
 }
 
 func (c *Directories) observeUntil(ctx context.Context, store *indexStore, dir string, limit int, priority backgroundwork.Priority) (DirectoryObservation, error) {
@@ -292,12 +309,34 @@ func (i *observationInterests) join(dir string, priority backgroundwork.Priority
 		}
 	}
 }
-func (s *indexStore) observationRequest(dir string) backgroundwork.Request {
+
+// rootVolumes caches the mount table below one root as the last pass found it.
+type rootVolumes struct {
+	cached atomic.Pointer[fspath.Volumes]
+}
+
+func (v *rootVolumes) refresh(stores *TreeStores, root string) {
+	volumes := stores.volumesBelow(root)
+	v.cached.Store(&volumes)
+}
+
+func (v *rootVolumes) current(stores *TreeStores, root string) fspath.Volumes {
+	if v.cached.Load() == nil {
+		v.refresh(stores, root)
+	}
+	return *v.cached.Load()
+}
+
+func (v *rootVolumes) of(stores *TreeStores, root, dir string) string {
+	return v.current(stores, root).Of(filepath.Join(root, filepath.FromSlash(dir)))
+}
+
+func observationRequest(s *indexStore, dir string) backgroundwork.Request {
 	s.observationInterests.mu.Lock()
 	group := s.observationInterests.groups[dir]
 	s.observationInterests.mu.Unlock()
 	return backgroundwork.Request{Key: s.workKey() + ":directory:" + dir, Epoch: repochange.CurrentEpoch(s.root.Path).Value,
-		Lane: s.root.Path, Priority: backgroundwork.PriorityProactive, Interests: group, Resources: []backgroundwork.Resource{backgroundwork.ResourceDirectory}}
+		Lane: s.root.Path, Volume: s.volumes.of(s.stores, s.root.Path, dir), Priority: backgroundwork.PriorityProactive, Interests: group, Resources: []backgroundwork.Resource{backgroundwork.ResourceDirectory}}
 }
 
 // A failed listing preserves known children and settles readers with a visible error.
@@ -431,7 +470,7 @@ func (c *Directories) observeDisclosedSubtree(ctx context.Context, store *indexS
 	defer builder.close()
 	options := structuralScanOptions{store: store, explicitRoot: dir, broker: c.trees.broker, epoch: repochange.CurrentEpoch(store.root.Path)}
 	options.request = func(path string) backgroundwork.Request {
-		request := store.observationRequest(path)
+		request := observationRequest(store, path)
 		request.Priority = backgroundwork.PriorityInteractive
 		return request
 	}

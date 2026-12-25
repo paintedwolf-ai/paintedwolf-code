@@ -521,7 +521,7 @@ func (c crash) restart(t *testing.T, texts []string, unreadable ...int) *restart
 		ID: "job", ParentSessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath: dir, Status: api.WorkerStatusRunning,
 	}}}
-	after.SetWorkerQueue(after.workers, nil)
+	after.SetWorkerQueue(after.workers, nil, nil, nil)
 	recovered, err := after.Submissions.RecoverPromptSubmissions(ctx)
 	testutil.FailErr(t, "recover the prompts", err)
 	waiting := after.ids

@@ -27,17 +27,19 @@ type invocation struct {
 	request commandprogram.OperationRequest
 	spec    toolcontract.CommandSpecification
 	argv    commandprogram.BoundArgv
-	input   io.Reader
-	stderr  io.Writer
-	out     *output
-	status  int
+	// operands is the reading path review used.
+	operands queryOperands
+	input    io.Reader
+	stderr   io.Writer
+	out      *output
+	status   int
 	// published reports that a write reached the destination owner.
 	published bool
 	releases  []func()
 }
 
 func newInvocation(ctx context.Context, p Prepared, tc tools.ToolContext, streams commandprogram.Streams) *invocation {
-	inv := &invocation{ctx: ctx, owners: p.owners, tc: tc, paths: p.program.Paths, request: p.request, spec: p.spec, argv: p.Argv,
+	inv := &invocation{ctx: ctx, owners: p.owners, tc: tc, paths: p.program.Paths, request: p.request, spec: p.spec, argv: p.Argv, operands: p.operands,
 		input: streams.Input, stderr: streams.Error}
 	if inv.input == nil {
 		inv.input = commandprogram.NullInput()
@@ -81,8 +83,7 @@ func (inv *invocation) valueField(key string) (commandprogram.Field, bool) {
 }
 
 func (inv *invocation) usage(word, reason string) error {
-	return &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{
-		"command": inv.name(), "word": word, "expected": reason, "reason": reason, "expected_form": inv.spec.Argv}}
+	return projectpaths.RefuseOperand(inv.name(), inv.spec.Argv, word, reason)
 }
 
 // fail reports an ordinary input or query failure on stderr: jq's status 2.

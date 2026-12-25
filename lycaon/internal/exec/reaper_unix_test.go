@@ -9,16 +9,20 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/osprocess"
+	"github.com/lycaon/lycaon/internal/sandboxmark"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -26,17 +30,77 @@ import (
 const reaperRoleEnv = "PW_TEST_REAPER_ROLE"
 
 // startGroup starts a leader in its own process group with one background
-// descendant, returning both pids once the descendant has reported itself.
+// sleep descendant. The leader explicitly retains the reaper role via Wait on
+// its child while staying alive until stdin closes or it is killed, and
+// ownership-aware cleanup is registered before waiting for the PID file.
 func startGroup(t *testing.T) (leader, descendant int) {
 	t.Helper()
+	self, err := os.Executable()
+	testutil.FailErr(t, "locate test binary", err)
 	pidFile := filepath.Join(t.TempDir(), "descendant.pid")
-	cmd := exec.Command("sh", "-c", fmt.Sprintf("sleep 30 & echo $! > %s; sleep 30", strconv.Quote(pidFile)))
+	cmd := exec.Command(self, "-test.run=^TestReaperHelperProcess$", "-test.v=false")
+	cmd.Env = append(os.Environ(), reaperRoleEnv+"=group-leader:"+pidFile)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	stdin, err := cmd.StdinPipe()
+	testutil.FailErr(t, "group leader stdin", err)
 	testutil.FailErr(t, "start group leader", cmd.Start())
-	go func() { _ = cmd.Wait() }()
+	leaderInc, ok := osprocess.IncarnationOf(cmd.Process.Pid)
+	if !ok {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		t.Fatal("failed to read group leader incarnation")
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
+	var descendantInc atomic.Pointer[osprocess.Incarnation]
+	t.Cleanup(func() {
+		_ = stdin.Close()
+		_ = osprocess.SignalGroup(leaderInc, syscall.SIGKILL)
+		if d := descendantInc.Load(); d != nil {
+			_ = osprocess.Signal(*d, syscall.SIGKILL)
+		}
+		select {
+		case <-waited:
+		case <-time.After(5 * time.Second):
+			t.Errorf("group leader %d did not exit during cleanup", leaderInc.PID)
+		}
+		if d := descendantInc.Load(); d != nil {
+			deadline := time.Now().Add(5 * time.Second)
+			for !d.Ended() && time.Now().Before(deadline) {
+				time.Sleep(10 * time.Millisecond)
+			}
+			if !d.Ended() {
+				t.Errorf("group descendant %d remained alive after cleanup", d.PID)
+			}
+		}
+	})
 	descendant = waitForPIDFile(t, pidFile)
-	t.Cleanup(func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+	if inc, ok := osprocess.IncarnationOf(descendant); ok {
+		descendantInc.Store(&inc)
+	}
 	return cmd.Process.Pid, descendant
+}
+
+func runGroupLeaderHelper(pidFile string) {
+	child := exec.Command("sleep", "30")
+	if err := child.Start(); err != nil {
+		fmt.Fprintf(os.Stderr, "start descendant: %v\n", err)
+		os.Exit(1)
+	}
+	childDone := make(chan struct{})
+	go func() {
+		defer close(childDone)
+		_ = child.Wait()
+	}()
+	if err := os.WriteFile(pidFile, []byte(strconv.Itoa(child.Process.Pid)+"\n"), 0o600); err != nil {
+		_ = child.Process.Kill()
+		<-childDone
+		os.Exit(1)
+	}
+	_, _ = io.Copy(io.Discard, os.Stdin)
+	_ = child.Process.Kill()
+	<-childDone
+	os.Exit(0)
 }
 
 func reapLines(lines ...string) {
@@ -167,9 +231,9 @@ func TestReaperKillsWhatRunsUnderTheSandboxMarkAndRemovesIt(t *testing.T) {
 	}
 	var asked []string
 	ops := defaultReaperOps()
-	ops.markedProcesses = func(dir string) []osprocess.Incarnation {
+	ops.markedProcesses = func(dir string) ([]osprocess.Incarnation, error) {
 		asked = append(asked, dir)
-		return []osprocess.Incarnation{marked}
+		return []osprocess.Incarnation{marked}, nil
 	}
 	reapWithOps(strings.NewReader("+b"+mark+"\n+b"+mark+"\n+brelative/mark\n"), ops)
 	waitForProcessGone(t, descendant)
@@ -246,8 +310,14 @@ func TestReaperHelperProcess(t *testing.T) {
 	role, dir, _ := strings.Cut(os.Getenv(reaperRoleEnv), ":")
 	switch role {
 	case "engine", "engine-group":
+	case "group-leader":
+		runGroupLeaderHelper(dir)
+		return
 	case "action-workspace":
 		runActionWorkspaceReaperHelper(dir)
+		return
+	case "setsid-member":
+		runSetsidMemberHelper(dir)
 		return
 	default:
 		t.Skip("helper process for reaper cross-process tests")
@@ -307,6 +377,38 @@ func TestReaperRemovesOnlyTheTrackedActionWorkspace(t *testing.T) {
 	}
 	_, err = os.Stat(other.Path())
 	testutil.FailErr(t, "untracked action directory must remain", err)
+}
+
+func TestEndedWorkIsRemovedAndThisBootsWorkStays(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", state)
+	live, err := confine.NewActionWorkspace()
+	testutil.FailErr(t, "create action directory", err)
+	marks := filepath.Join(state, sandboxmark.DirectoryName)
+	liveMark := filepath.Join(marks, osprocess.TagWithBoot("")+"42-0011")
+	ended := []string{
+		filepath.Join(filepath.Dir(live.Path()), enginepaths.ActionWorkPrefix+"00000000-1"),
+		filepath.Join(marks, "00000000-42-0011"),
+	}
+	for _, dir := range append(ended, liveMark) {
+		testutil.FailErr(t, "create "+dir, os.MkdirAll(dir, 0o700))
+		testutil.FailErr(t, "fill "+dir, os.WriteFile(filepath.Join(dir, "own"), nil, 0o400))
+	}
+	for _, want := range []int{len(ended), 0} {
+		if removed, err := RemoveEndedWork(); err != nil || removed != want {
+			t.Fatalf("removed = %d, %v want %d", removed, err, want)
+		}
+	}
+	for _, dir := range ended {
+		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s of an earlier boot remains: %v", dir, err)
+		}
+	}
+	for _, dir := range []string{live.Path(), liveMark} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Errorf("%s of this boot is gone: %v", dir, err)
+		}
+	}
 }
 
 func TestReaperDirPathStaysInsideTheTempRoot(t *testing.T) {
@@ -547,4 +649,178 @@ func TestGuardedLaunchCountsItsProgram(t *testing.T) {
 	if got := programLaunches.Count("true") - before; got != 1 {
 		t.Fatalf("one launch of true counted %d", got)
 	}
+}
+
+func runSetsidMemberHelper(dir string) {
+	signal.Ignore(syscall.SIGTERM)
+	if err := os.WriteFile(filepath.Join(dir, "ready.pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600); err != nil {
+		os.Exit(1)
+	}
+	goFile := filepath.Join(dir, "go")
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(goFile); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	sid, err := syscall.Setsid()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "setsid: %v\n", err)
+		os.Exit(1)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "detached.pid"), []byte(strconv.Itoa(sid)+"\n"), 0o600); err != nil {
+		os.Exit(1)
+	}
+	time.Sleep(60 * time.Second)
+	os.Exit(0)
+}
+
+func startSessionWithSetsidMember(t *testing.T) (*exec.Cmd, string) {
+	t.Helper()
+	self, err := os.Executable()
+	testutil.FailErr(t, "locate test binary", err)
+	memberDir := t.TempDir()
+	script := fmt.Sprintf("%s -test.run=^TestReaperHelperProcess$ -test.v=false & sleep 60", strconv.Quote(self))
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", script)
+	cmd.Env = append(os.Environ(), reaperRoleEnv+"=setsid-member:"+memberDir)
+	return cmd, memberDir
+}
+
+func triggerSetsid(t *testing.T, memberDir string, memberPID int) {
+	t.Helper()
+	testutil.FailErr(t, "signal member to call setsid", os.WriteFile(filepath.Join(memberDir, "go"), []byte("1"), 0o600))
+	newSID := waitForPIDFile(t, filepath.Join(memberDir, "detached.pid"))
+	if newSID != memberPID {
+		t.Fatalf("setsid returned sid %d, want %d", newSID, memberPID)
+	}
+}
+
+func TestKnownMemberCallingSetsidEndsThroughGuardAndCompanion(t *testing.T) {
+	startBystander := func(t *testing.T) osprocess.Incarnation {
+		t.Helper()
+		bystander := exec.Command("sleep", "60")
+		testutil.FailErr(t, "start bystander", bystander.Start())
+		t.Cleanup(func() {
+			if bystander.ProcessState == nil {
+				_ = bystander.Process.Kill()
+				_ = bystander.Wait()
+			}
+		})
+		inc, ok := osprocess.IncarnationOf(bystander.Process.Pid)
+		if !ok {
+			t.Fatal("failed to read bystander incarnation")
+		}
+		return inc
+	}
+
+	t.Run("guard", func(t *testing.T) {
+		cmd, memberDir := startSessionWithSetsidMember(t)
+		guard, err := newRunGuard(ProcessPriorityNormal)
+		testutil.FailErr(t, "newRunGuard", err)
+		ug := guard.(*unixGuard)
+		ug.configure(cmd)
+		testutil.FailErr(t, "start guarded leader", cmd.Start())
+		t.Cleanup(func() {
+			if cmd.ProcessState == nil {
+				_ = cmd.Process.Kill()
+				_ = cmd.Wait()
+			}
+		})
+		testutil.FailErr(t, "guard onStarted", ug.onStarted(cmd))
+
+		memberPID := waitForPIDFile(t, filepath.Join(memberDir, "ready.pid"))
+		t.Cleanup(func() { _ = syscall.Kill(memberPID, syscall.SIGKILL) })
+		memberInc, ok := osprocess.IncarnationOf(memberPID)
+		if !ok {
+			t.Fatal("failed to read member incarnation")
+		}
+
+		// List session members before the child calls setsid.
+		ug.snapshotBeforeReap()
+		triggerSetsid(t, memberDir, memberPID)
+
+		bystander := startBystander(t)
+		ug.mu.Lock()
+		ug.snapshot = appendIncarnation(ug.snapshot, osprocess.Incarnation{PID: bystander.PID, Start: bystander.Start - 1})
+		ug.mu.Unlock()
+
+		ug.terminate(cmd)
+		_ = ug.wait(cmd)
+		ug.kill(cmd)
+		ug.release()
+
+		if ug.unresolved {
+			t.Fatal("guard left session unresolved after known member called setsid")
+		}
+		waitForProcessGone(t, memberPID)
+		if memberInc.Alive() {
+			t.Fatal("known member that called setsid survived guard cleanup")
+		}
+		if !bystander.Alive() {
+			t.Fatal("guard signalled bystander whose start time differed")
+		}
+	})
+
+	t.Run("companion", func(t *testing.T) {
+		cmd, memberDir := startSessionWithSetsidMember(t)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		testutil.FailErr(t, "start session leader", cmd.Start())
+		leaderInc, ok := osprocess.IncarnationOf(cmd.Process.Pid)
+		if !ok {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			t.Fatal("failed to read leader incarnation")
+		}
+
+		memberPID := waitForPIDFile(t, filepath.Join(memberDir, "ready.pid"))
+		t.Cleanup(func() { _ = syscall.Kill(memberPID, syscall.SIGKILL) })
+		memberInc, ok := osprocess.IncarnationOf(memberPID)
+		if !ok {
+			t.Fatal("failed to read member incarnation")
+		}
+
+		triggerSetsid(t, memberDir, memberPID)
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+
+		bystander := startBystander(t)
+		scratch := filepath.Join(t.TempDir(), "scratch")
+		testutil.FailErr(t, "create scratch", os.Mkdir(scratch, 0o700))
+
+		var dirMissingWhileAlive atomic.Bool
+		ops := defaultReaperOps()
+		baseAlive := ops.incarnationAlive
+		ops.incarnationAlive = func(inc osprocess.Incarnation) bool {
+			alive := baseAlive(inc)
+			if inc == memberInc && alive {
+				if _, err := os.Stat(scratch); err != nil {
+					dirMissingWhileAlive.Store(true)
+				}
+			}
+			return alive
+		}
+
+		input := strings.Join([]string{
+			fmt.Sprintf("+g%d:%d\n", leaderInc.PID, leaderInc.Start),
+			fmt.Sprintf("+m%d:%d:%d\n", leaderInc.PID, memberInc.PID, memberInc.Start),
+			fmt.Sprintf("+m%d:%d:%d\n", leaderInc.PID, bystander.PID, bystander.Start-1),
+			fmt.Sprintf("-g%d\n", leaderInc.PID),
+			"+d" + scratch + "\n",
+		}, "")
+		reapWithOps(strings.NewReader(input), ops)
+
+		if memberInc.Alive() {
+			t.Fatal("known member that called setsid survived companion reap")
+		}
+		if dirMissingWhileAlive.Load() {
+			t.Fatal("companion removed tracked directory while killed member was still alive")
+		}
+		if _, err := os.Stat(scratch); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("tracked directory survived companion reap: %v", err)
+		}
+		if !bystander.Alive() {
+			t.Fatal("companion signalled bystander whose start time differed")
+		}
+	})
 }

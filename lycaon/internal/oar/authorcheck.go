@@ -472,5 +472,6 @@ func hintEntryForRule(rule *Rule) guidance.HintEntry {
 		Why:     rule.Copy.Why,
 		Fix:     rule.Copy.Fix,
 		Instead: rule.Copy.Instead,
+		Reasons: rule.Reasons,
 	}
 }

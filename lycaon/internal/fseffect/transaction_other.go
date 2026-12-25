@@ -13,9 +13,10 @@ func OpenWrite(Location, bool, os.FileMode) (*os.File, error) { return nil, ErrU
 func stageReplace(ReplaceRequest, func(stage) error) (*Replacement, Result, error) {
 	return nil, Result{}, ErrUnsupported
 }
-func Remove(RemoveRequest) error                  { return ErrUnsupported }
-func Rename(string, string, string) error         { return ErrUnsupported }
-func MkdirAll(Location, os.FileMode) (int, error) { return 0, ErrUnsupported }
+func Remove(RemoveRequest) error                   { return ErrUnsupported }
+func Rename(string, string, string) error          { return ErrUnsupported }
+func RenameNoReplace(string, string, string) error { return ErrUnsupported }
+func MkdirAll(Location, os.FileMode) (int, error)  { return 0, ErrUnsupported }
 func UpdateMode(ModeUpdateRequest) (ModeUpdateResult, error) {
 	return ModeUpdateResult{}, ErrUnsupported
 }
@@ -25,7 +26,7 @@ func platformTimes(TimesRequest) error { return ErrUnsupported }
 
 func RenameGuarded(string, string, string, string) error { return ErrUnsupported }
 
-func RemoveTreeGuarded(Location, string) error { return ErrUnsupported }
+func (TreeRemoval) Remove(Location, string) error { return ErrUnsupported }
 
 func SyncDirectory(*os.Root, string) error { return ErrUnsupported }
 

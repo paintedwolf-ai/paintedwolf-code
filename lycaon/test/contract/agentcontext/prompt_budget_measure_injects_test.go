@@ -26,7 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolsurface"
-	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/worker/taskbrief"
 	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
 	"github.com/lycaon/lycaon/internal/workflow/verdictcall"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -147,7 +147,7 @@ func measureCoordinatorInjectBlock(
 			}
 			// The widest ledger mixes running jobs with unobserved exits.
 			if i >= 6 {
-				job.Exited, job.ExitCode, job.Refusals = true, 1, 3
+				job.Exited, job.ExitCode, job.Refusals = true, 1, new(3)
 			}
 			jobs = append(jobs, job)
 		}
@@ -263,7 +263,7 @@ func measureCoordinatorInjectBlock(
 	case "worker_task_preamble":
 		workerReader, err := prompts.DeclaredReader(nil, "implement")
 		contractcheck.FailErr(t, "DeclaredReader worker_task_preamble", err)
-		block, err := worker.RenderWorkerTaskPreamble(ctx, renderer, workerReader, "sess-inject-test", lycaonRoot,
+		block, err := taskbrief.RenderPreamble(ctx, renderer, workerReader, "sess-inject-test", lycaonRoot,
 			[]string{"internal/**", "lycaon/**"},
 			&api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"internal/auth/**"}},
 		)

@@ -81,16 +81,17 @@ Performance cases judge countable work, not elapsed time or rates. The engine co
 
 ## Shared test infrastructure
 
-Repository-wide source assertions read one corpus snapshot
-(`lycaon/pkg/testcorpus`, and `lycaon-den/src/test/source-corpus.ts` for Den)
-instead of each test walking and parsing the tree. The invariants contract,
+Repository-wide source assertions read one shared corpus snapshot
+(`lycaon/pkg/testcorpus`, and `lycaon-den/src/test/source-corpus.ts` for Den).
+The invariants contract,
 `lycaon/test/contract/invariants/`, loads the Go tree, its type-checked program,
-`schema.sql` and the catalogs once. Each invariant is a row in its family's
-table, naming anchors that must exist, exemptions that must each match and
-selections that must not be empty. Exercise each rule against the production source or catalog it governs.
-A violation, missing anchor, stale exemption, empty required selection or
-unreadable input fails the contract. Do not add fixture suites that test the
-invariant tests themselves.
+`schema.sql` and the catalogs once. Each invariant states one repository
+property, names its anchors and reports violations at source. Exemptions have a
+key and a reason. A missing anchor or path, stale exemption, unresolved
+reference, empty selection or unreadable input fails the contract. Each rule
+needs an example that violates it beside one that passes; a full run fails
+without them. No other test may have tests as its subject;
+[snib](https://github.com/paintedwolf-ai/snib) tests the engine.
 
 ### Contract organization
 
@@ -179,8 +180,8 @@ are local reports; changed coverage is the gate.
 ### Structural defects
 
 `arch-lint:changes` fails on defects a change adds that compile and pass tests:
-code no shipped program reaches, context keys read but never set, tables no
-reachable query reads, forwarders and aliases, struct copies that drop a shared
+code no shipped program reaches, context keys read but never set, tables and
+columns no reachable query reads, forwarders and aliases, struct copies that drop a shared
 field, and production imports of test support. Findings are keyed by symbol and
 compared with the change base, so deleting a function's last caller fails like
 adding a dead function. `den:knip:changes` does the same for unused Den files

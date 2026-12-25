@@ -177,7 +177,7 @@ func utilityPathError(operand string, err error) error {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		message = UtilityMessage(syscall.ENOENT)
-	case errors.Is(err, syscall.ENOTDIR), errors.Is(err, errNotDirectory):
+	case errors.Is(err, syscall.ENOTDIR):
 		message = UtilityMessage(syscall.ENOTDIR)
 	case errors.Is(err, fs.ErrPermission):
 		message = UtilityMessage(syscall.EACCES)

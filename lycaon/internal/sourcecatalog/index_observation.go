@@ -239,10 +239,11 @@ func (w *indexWalk) readObservedIndexNodes(ctx context.Context, dir string, sequ
 	if err != nil || len(nodes) == 0 {
 		return nodes, next, err
 	}
-	finishMetadata, err := w.store.stores.broker.Acquire(ctx, backgroundwork.Request{
+	within := filepath.Join(w.store.root.Path, filepath.FromSlash(dir))
+	ctx, finishMetadata, err := admitMetadata(ctx, w.store.stores.broker, backgroundwork.Request{
 		Lane: w.store.root.Path, Priority: backgroundwork.PriorityProactive,
 		Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
-	})
+	}, w.store.volumes.current(w.store.stores, w.store.root.Path), within)
 	if err != nil {
 		return nil, "", err
 	}
@@ -254,6 +255,9 @@ func (w *indexWalk) readObservedIndexNodes(ctx context.Context, dir string, sequ
 	defer func() { _ = directory.Close() }()
 	observed := nodes[:0]
 	for _, structural := range nodes {
+		if err := nextMetadataEntry(ctx, filepath.Join(within, path.Base(structural.path))); err != nil {
+			return nil, "", err
+		}
 		info, err := directory.Lstat(path.Base(structural.path))
 		w.store.work.metadataReads.Add(1)
 		if errors.Is(err, os.ErrNotExist) {

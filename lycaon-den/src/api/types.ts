@@ -513,6 +513,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sessions/{id}/archives": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Inspect or approve a scoped database export, import or checkpoint restoration */
+        post: operations["reviewSessionDatabaseArchive"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/{id}/investigations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find committed tables eligible for a worker handoff */
+        get: operations["listSessionInvestigations"];
+        put?: never;
+        /** Copy one reviewed investigation into a new table */
+        post: operations["transferSessionInvestigation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sessions/{id}/rewind": {
         parameters: {
             query?: never;
@@ -809,6 +844,40 @@ export interface paths {
         get: operations["getSessionProgress"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/{id}/databases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List authorized chat database metadata and source preview dispositions */
+        get: operations["listSessionDatabases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/{id}/databases/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Inspect, apply, cancel or reconcile one source proposal, or authorize or decline one SQL command, by digest */
+        post: operations["reviewSessionDatabase"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6079,6 +6148,81 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        InvestigationOffer: {
+            owner: string;
+            digest: string;
+            worker: string;
+            /** @description The worker round that holds or receives the table. */
+            round?: number;
+            table: string;
+            adopt: boolean;
+            /** Format: int64 */
+            source_generation: number;
+            /** Format: int64 */
+            destination_generation: number;
+            partial: boolean;
+        };
+        /** @description The workers whose tables this page could not offer. */
+        InvestigationCoverage: {
+            gaps: components["schemas"]["InvestigationGap"][];
+        };
+        /** @description A worker of this chat whose tables could not be read, reported on the page that reaches it. */
+        InvestigationGap: {
+            worker: string;
+            reason: components["schemas"]["DatabaseGapReason"];
+        };
+        InvestigationOptions: {
+            coverage: components["schemas"]["InvestigationCoverage"];
+            next_cursor?: string;
+            offers: components["schemas"]["InvestigationOffer"][];
+        };
+        InvestigationTransfer: {
+            /** @enum {string} */
+            action: "copy" | "check";
+            /** Format: uuid */
+            root_id: string;
+            adopt: boolean;
+            /** Format: uuid */
+            operation_id: string;
+            owner: string;
+            digest: string;
+            destination: string;
+        };
+        InvestigationReceipt: {
+            /** Format: int64 */
+            generation: number;
+            partial: boolean;
+        };
+        DatabaseArchiveRequest: {
+            /** @enum {string} */
+            action: "export" | "import" | "restore";
+            /** @enum {string} */
+            mode: "inspect" | "apply" | "check";
+            /** Format: uuid */
+            root_id: string;
+            /** Format: int64 */
+            generation: number;
+            /** Format: uuid */
+            operation_id: string;
+            table: string;
+            digest: string;
+            /** @description Base64 of the approved SQLite file for import */
+            image: string;
+        };
+        DatabaseArchiveResult: {
+            /** Format: int64 */
+            generation: number;
+            /** Format: int64 */
+            source_generation: number;
+            digest: string;
+            tables: string[];
+            sources: string[];
+            /** Format: int64 */
+            replaced_rows: number;
+            partial: boolean;
+            /** @description Base64 SQLite image only on approved export */
+            image: string;
+        };
         /** @description A human who acts on this host. Durable authorship names a person by id; the window or tab they used is a separate client id. */
         Person: {
             /** Format: uuid */
@@ -6237,7 +6381,10 @@ export interface components {
             checked_at: string;
             fingerprint: string;
         };
-        /** @enum {string} */
+        /**
+         * @description How much board detail a read renders.
+         * @enum {string}
+         */
         BoardDetailLevel: "status" | "compact" | "full" | "forensic";
         /** @description Present only when detail_level is forensic. Full worker job records for host debugging — not for routine coordination. */
         BoardForensicWorkers: {
@@ -7407,6 +7554,8 @@ export interface components {
             is_draft: boolean;
             /** @description Durable save-to-folder progress, or null when no transition is active. */
             promotion: components["schemas"]["ProjectPromotion"] | null;
+            /** @description A folder that can hold files of the person after a save to a folder: the old draft folder once the project is saved, absent when it is known to be gone or empty; or the prepared copy of a save that stopped while the chosen folder was set aside. */
+            leftover_draft_path?: string;
             /**
              * Format: date-time
              * @description Newest activity_at among the project's sessions; null when it has none.
@@ -9529,6 +9678,104 @@ export interface components {
             /** @description Producer session IDs for live artifacts in the project, newest first. */
             session_ids: string[];
         };
+        SessionDatabases: {
+            coverage: components["schemas"]["DatabaseCoverage"];
+            entries: components["schemas"]["SessionDatabase"][];
+        };
+        /** @description What the list left out. No gaps means every database the caller may see was read in full. */
+        DatabaseCoverage: {
+            gaps: components["schemas"]["DatabaseGap"][];
+        };
+        /** @description A database this caller may see that the list could not read in full. Databases the caller may not see are never reported. */
+        DatabaseGap: {
+            /** Format: uuid */
+            root_id: string;
+            label: string;
+            name: string;
+            scope: components["schemas"]["DatabaseGapScope"];
+            reason: components["schemas"]["DatabaseGapReason"];
+        };
+        /** @enum {string} */
+        DatabaseGapReason: "recovery" | "limit" | "busy" | "writing" | "changed" | "unavailable";
+        /** @enum {string} */
+        DatabaseGapScope: "database" | "plans";
+        SessionDatabase: {
+            /** Format: uuid */
+            root_id: string;
+            label: string;
+            name: string;
+            /** Format: int64 */
+            generation: number;
+            /** Format: int64 */
+            bytes: number;
+            last_commit: string;
+            partial: boolean;
+            read_only: boolean;
+            plans: components["schemas"]["DatabasePlan"][];
+        };
+        DatabaseImpact: {
+            table: string;
+            effect: components["schemas"]["DatabaseWriteEffect"];
+            /** Format: int64 */
+            existing_rows: number;
+        };
+        DatabasePlan: {
+            proposal_id: string;
+            digest: string;
+            operation: components["schemas"]["DatabaseReviewOperation"];
+            state: components["schemas"]["DatabaseReviewState"];
+            files: number;
+            reason?: components["schemas"]["DatabaseReviewReason"];
+            /** @description What became of each file, when some were not saved or it is not known whether they were. */
+            outcomes?: components["schemas"]["DatabaseFileOutcome"][];
+            /** @description What this caller can do with the proposal now. The review route refuses anything else. */
+            allowed_actions: components["schemas"]["DatabaseReviewAction"][];
+            /** Format: int64 */
+            generation: number;
+            parameter_count: number;
+            impacts: components["schemas"]["DatabaseImpact"][];
+        };
+        /**
+         * @description What a person can do with a proposal.
+         * @enum {string}
+         */
+        DatabaseReviewAction: "inspect" | "apply" | "cancel" | "reconcile" | "authorize" | "decline";
+        /**
+         * @description What an approved proposal did to one of its files.
+         * @enum {string}
+         */
+        DatabaseFileResult: "saved" | "not_saved" | "unknown";
+        /**
+         * @description What a proposal waiting for a person would do.
+         * @enum {string}
+         */
+        DatabaseReviewOperation: "rename" | "retarget" | "sql";
+        /**
+         * @description Why a source proposal came to nothing, or to less than it proposed.
+         * @enum {string}
+         */
+        DatabaseReviewReason: "stale_snapshot" | "incomplete_inventory" | "incomplete_source" | "unsafe_rename" | "unsafe_retarget" | "result_too_large" | "binding_changed" | "incomplete_recheck" | "preview_too_large" | "reviews_full" | "cannot_validate_source" | "destination_scope" | "destination_read_only" | "destination_too_large" | "destination_unavailable" | "source_changed" | "no_publication" | "inspect_source_ledger";
+        /**
+         * @description How far a proposal has come.
+         * @enum {string}
+         */
+        DatabaseReviewState: "pending" | "ready" | "refused" | "canceled" | "applying" | "applied" | "partial" | "unconfirmed" | "failed" | "awaiting_approval" | "authorized" | "declined";
+        /**
+         * @description What a statement does to one table.
+         * @enum {string}
+         */
+        DatabaseWriteEffect: "drop_table" | "drop_view" | "drop_index" | "drop_column" | "alter_table" | "create_table" | "create_view" | "create_index" | "insert_or_update" | "replace" | "delete_or_update" | "delete_all" | "delete_filtered" | "delete" | "update_or_replace" | "update_all" | "update_filtered" | "update" | "insert" | "schema_change";
+        DatabaseReviewRequest: {
+            /** Format: uuid */
+            root_id: string;
+            proposal_id: string;
+            digest: string;
+            action: components["schemas"]["DatabaseReviewAction"];
+        };
+        DatabaseReviewResult: {
+            plan: components["schemas"]["DatabasePlan"];
+            changes: components["schemas"]["ApprovalFileChange"][];
+        };
         ArtifactListResponse: {
             artifacts: components["schemas"]["ArtifactListItem"][];
             /** @description Opaque cursor for the next project artifact page; empty at the end. */
@@ -11078,7 +11325,7 @@ export interface components {
          * @description What qualifies a worker's state.
          * @enum {string}
          */
-        WorkerStateReason: "queued" | "parked" | "approval_wait" | "prerequisite" | "result_unaccounted" | "changes_unresolved" | "no_report" | "recovery_required" | "withdrawn" | "session_unusable";
+        WorkerStateReason: "queued" | "parked" | "approval_wait" | "prerequisite" | "run_paused" | "result_unaccounted" | "changes_unresolved" | "no_report" | "recovery_required" | "withdrawn" | "session_unusable";
         /**
          * @description What became of a worker's latest result.
          * @enum {string}
@@ -12068,7 +12315,7 @@ export interface components {
          * @description Closed machine-readable error identity emitted by the private Den-sidecar API.
          * @enum {string}
          */
-        ApiErrorCode: "approval_capacity_exceeded" | "source_view_not_found" | "source_view_revision_changed" | "source_view_capacity" | "source_view_frame_too_large" | "source_view_preparing" | "trust_review_changed" | "project_inventory_unavailable" | "source_analysis_incomplete" | "source_analysis_unavailable" | "invalid_page_cursor" | "unsupported_media_type" | "method_not_allowed" | "background_process_not_found" | "body_too_large" | "prompt_text_too_large" | "diagnostics_export_failed" | "pricing_no_source" | "backup_invalid" | "backup_incomplete" | "backup_incompatible" | "backup_unavailable" | "store_incompatible" | "export_format_invalid" | "checkpoint_not_found" | "approval_grant_not_found" | "session_not_idle" | "prompt_recovery_stale" | "rewind_anchor_not_found" | "rewind_anchor_ineligible" | "rewind_blocked" | "rewind_plan_changed" | "rewind_mode_unsupported" | "clone_failed" | "folder_exists" | "folder_not_empty" | "project_mutation_in_progress" | "promotion_conflict" | "promotion_not_found" | "project_not_draft" | "draft_root_immutable" | "project_busy" | "checkpoint_not_pending" | "feedback_not_pending" | "feedback_response_required" | "briefing_disabled" | "briefing_target_unavailable" | "briefing_busy" | "briefing_unavailable" | "briefing_record_not_found" | "file_briefing_disabled" | "file_briefing_not_found" | "file_briefing_unavailable" | "source_version_unavailable" | "choice_transition_not_found" | "choice_transition_actor_denied" | "choice_transition_not_armed" | "choice_transition_pending_input" | "decision_choice_invalid" | "not_choice_phase" | "git_checkout_failed" | "git_commit_failed" | "git_discard_failed" | "git_init_failed" | "git_pull_failed" | "git_push_failed" | "git_no_changes" | "git_draft_failed" | "git_repo_not_found" | "git_stash_failed" | "worktree_not_bound" | "worktree_already_bound" | "worktree_branch_exists" | "worktree_dirty" | "worktree_stale" | "worktree_land_blocked" | "worktree_not_found" | "worktree_unavailable" | "git_state_changed" | "internal_error" | "invalid_json" | "invalid_path" | "blueprint_content_conflict" | "idempotency_conflict" | "home_start_not_found" | "home_start_conflict" | "home_start_closed" | "home_start_admitted" | "invalid_arguments" | "invalid_query" | "command_disabled" | "choice_source_not_found" | "choice_source_failed" | "choice_source_invalid" | "contribution_source_unavailable" | "search_source_not_found" | "contribution_search_failed" | "contribution_search_invalid" | "operation_output_invalid" | "source_mutation_diverged" | "source_history_changed" | "workflow_run_not_active" | "cursor_generation_expired" | "event_replay_unavailable" | "invalid_request" | "provider_catalog_unavailable" | "invalid_workflow_transition" | "invalid_workflow_target" | "invalid_workflow_revision" | "invalid_workflow_replacement_target" | "message_not_found" | "command_program_not_found" | "not_found" | "path_not_found" | "persist_not_confirmed" | "phase_gate_unmet" | "blueprint_not_draft" | "blueprint_not_editable" | "blueprint_not_found" | "blueprint_path_taken" | "blueprint_run_active" | "detection_pack_not_removable" | "detection_pack_id_collision" | "blueprint_launch_incompatible" | "blueprint_launch_unsupported" | "human_approval_not_ready" | "project_not_found" | "extension_suggestion_changed" | "extension_suggestion_invalid" | "overlay_format_unsupported" | "overlay_format_invalid" | "project_settings_need_repair" | "project_limits_device_only" | "project_spend_looser" | "project_spend_ceiling_required" | "project_approvals_need_repair" | "root_not_found" | "root_busy" | "duplicate_root" | "duplicate_root_label" | "project_removal_assessment_changed" | "extension_state_changed" | "extension_candidate_rejected" | "contributions_unavailable" | "command_not_found" | "invocation_scope_mismatch" | "contribution_frame_changed" | "command_unavailable" | "contribution_not_authorized" | "mcp_call_failed" | "path_missing" | "trust_surface_off" | "artifact_empty" | "artifact_too_large" | "artifact_foreign" | "artifact_unavailable" | "artifact_deleted" | "artifact_not_found" | "backup_restore_pending" | "recording_duration_invalid" | "recording_start_invalid" | "user_image_not_visible" | "unsupported_attachment" | "attachment_too_large" | "attachment_undecodable" | "attachment_not_found" | "attachment_unavailable" | "reference_out_of_jail" | "attachment_scanned_no_text" | "no_project_root" | "source_path_denied" | "source_path_protected" | "source_move_incomplete" | "source_path_busy" | "source_trash_recovery_unavailable" | "source_recovery_failed" | "source_not_found" | "source_binary_denied" | "source_read_only" | "source_binary" | "unsupported_encoding" | "source_raw_not_image" | "source_raw_too_large" | "source_workspace_mismatch" | "source_write_conflict" | "source_permission_change_failed" | "editor_revision_conflict" | "editor_replica_epoch" | "editor_replica_identity" | "editor_root_detached" | "source_presentation_effect_changed" | "source_already_exists" | "source_cross_root" | "source_not_empty" | "source_inventory_pending" | "source_trash_failed" | "source_unavailable" | "worker_workspace_not_found" | "worker_workspace_replaced" | "worker_workspace_cleared" | "worker_workspace_gone" | "worker_workspace_volume_unavailable" | "provider_not_found" | "provider_in_use" | "provider_not_configured" | "provider_credential_rejected" | "provider_configuration_changed" | "provider_empty_completion" | "provider_response_interrupted" | "provider_context_too_small" | "provider_tool_calls_unsupported" | "provider_tool_calls_in_prose" | "provider_rate_limited" | "provider_overloaded" | "provider_server_error" | "thinking_override_unavailable" | "provider_request_rejected" | "provider_unreachable" | "provider_silent" | "model_refused" | "model_catalog_unreachable" | "model_catalog_refresh_failed" | "mcp_provider_unreachable" | "mcp_sync_failed" | "mcp_confinement_unavailable" | "mcp_tool_pin_unreadable" | "mcp_id_required" | "mcp_transport_required" | "mcp_transport_conflict" | "mcp_provider_not_found" | "mcp_update_empty" | "mcp_oauth_unavailable" | "mcp_oauth_failed" | "mcp_oauth_not_supported" | "mcp_oauth_registration_required" | "mcp_recipe_not_found" | "mcp_persist_failed" | "remote_requires_https" | "invalid_url" | "project_stdio_forbidden" | "project_headers_forbidden" | "project_remote_forbidden" | "project_enable_forbidden" | "overlay_unknown_field" | "unreadable_layer" | "rate_limited" | "queue_revision_conflict" | "queue_empty" | "queue_send_pending" | "queue_send_reserved" | "queue_no_send_to_cancel" | "scan_not_complete" | "scan_not_found" | "no_scanner_available" | "invalid_entry" | "community_driver_forbidden" | "community_parser_forbidden" | "mapper_missing" | "project_fields_forbidden" | "argv_project_path_forbidden" | "argv_shell_forbidden" | "duplicate_id" | "search_query_invalid" | "search_pattern_invalid" | "search_export_invalid_format" | "search_export_sarif_scope" | "security_disabled" | "grounding_escalated" | "session_spend_ceiling_reached" | "coordinator_not_continued" | "turn_settlement_pending" | "prompt_file_limit" | "prompt_failed" | "turn_closeout_tool_call" | "host_fault" | "worker_model_timeout" | "worker_execute_failed" | "worker_workspace_disk_full" | "worker_owner_unsettled" | "worker_workspace_unavailable" | "session_archived" | "session_mode_locked" | "session_mode_unavailable" | "session_ask_mode_workflow_requires_agent" | "session_not_found" | "session_not_pinned" | "session_preparation_failed" | "session_preparing" | "session_stopping" | "session_workflow_not_found" | "unauthorized" | "forbidden" | "worker_not_found" | "worker_not_cancelable" | "decision_not_pending" | "workflow_active" | "workflow_revision_conflict" | "workflow_replacement_target_required" | "workflow_start_requires_human_approval" | "blueprint_draft_required" | "workflow_not_found" | "workflow_not_runnable" | "workflow_version_unavailable" | "workflow_run_not_found" | "report_not_found" | "managed_secret_revoked" | "managed_secret_agent_use_expired" | "presence_unavailable" | "presence_denied" | "presence_required" | "presence_not_required" | "presence_challenge_not_found" | "managed_secret_value_changed" | "managed_secret_value_unavailable" | "auth_unavailable" | "recovery_snapshot_invalid" | "source_text_too_large" | "source_content_too_large" | "source_version_changed" | "source_path_ambiguous" | "file_operation_unavailable" | "file_operation_capacity" | "file_operation_not_cancelable" | "ignore_file_changed" | "stock_pack_immutable" | "message_references_changed" | "chat_content_changed" | "history_preview_changed" | "pricing_source_invalid" | "pricing_source_unreachable" | "pricing_source_not_found" | "pricing_source_disabled" | "sandbox_socket_path_invalid" | "sandbox_socket_path_not_found" | "sandbox_socket_path_not_socket" | "sandbox_socket_path_refused" | "sandbox_socket_path_limit" | "sandbox_socket_path_changed" | "confinement_unavailable" | "ask_user_rejected" | "workflow_validation_failed" | "managed_secret_not_found" | "source_history_not_found" | "source_presentation_not_found" | "source_pin_not_found" | "source_effect_not_found" | "source_version_not_found" | "source_commit_not_found" | "source_file_not_found" | "git_movement_not_found" | "editor_document_not_found" | "file_operation_not_found" | "research_provider_not_found" | "research_credential_not_found" | "scanner_not_found" | "scanner_catalog_entry_not_found" | "detection_pack_not_found" | "host_resource_not_found" | "ignore_entry_not_found" | "secret_review_not_found" | "extension_pack_not_found" | "extension_unit_not_found" | "extension_meta_pack_not_found" | "extension_profile_not_found" | "extension_suggestion_not_found" | "project_removal_not_found" | "chat_content_not_found" | "manual_llm_request_not_found" | "preparation_receipt_not_found" | "history_protection_not_found" | "watch_not_found" | "watch_revision_conflict" | "watch_run_active" | "watch_daily_cap_reached" | "watch_name_taken" | "watch_spend_unenforceable" | "watch_not_owner" | "watch_not_person_owned" | "watch_keep_unavailable" | "watch_condition_invalid" | "watch_capacity_reached";
+        ApiErrorCode: "approval_capacity_exceeded" | "source_view_not_found" | "source_view_revision_changed" | "source_view_capacity" | "source_view_frame_too_large" | "source_view_preparing" | "trust_review_changed" | "project_inventory_unavailable" | "source_analysis_incomplete" | "source_analysis_unavailable" | "invalid_page_cursor" | "unsupported_media_type" | "method_not_allowed" | "background_process_not_found" | "body_too_large" | "prompt_text_too_large" | "diagnostics_export_failed" | "pricing_no_source" | "backup_invalid" | "backup_incomplete" | "backup_incompatible" | "backup_unavailable" | "store_incompatible" | "export_format_invalid" | "checkpoint_not_found" | "approval_grant_not_found" | "session_not_idle" | "prompt_recovery_stale" | "rewind_anchor_not_found" | "rewind_anchor_ineligible" | "rewind_blocked" | "rewind_plan_changed" | "rewind_mode_unsupported" | "clone_failed" | "folder_exists" | "folder_not_empty" | "project_mutation_in_progress" | "promotion_conflict" | "promotion_not_found" | "project_not_draft" | "draft_root_immutable" | "project_busy" | "checkpoint_not_pending" | "feedback_not_pending" | "feedback_response_required" | "briefing_disabled" | "briefing_target_unavailable" | "briefing_busy" | "briefing_unavailable" | "briefing_record_not_found" | "file_briefing_disabled" | "file_briefing_not_found" | "file_briefing_unavailable" | "source_version_unavailable" | "choice_transition_not_found" | "choice_transition_actor_denied" | "choice_transition_not_armed" | "choice_transition_pending_input" | "decision_choice_invalid" | "not_choice_phase" | "git_checkout_failed" | "git_commit_failed" | "git_discard_failed" | "git_init_failed" | "git_pull_failed" | "git_push_failed" | "git_no_changes" | "git_draft_failed" | "git_repo_not_found" | "git_stash_failed" | "worktree_not_bound" | "worktree_already_bound" | "worktree_branch_exists" | "worktree_dirty" | "worktree_stale" | "worktree_land_blocked" | "worktree_not_found" | "worktree_unavailable" | "git_state_changed" | "internal_error" | "invalid_json" | "invalid_path" | "blueprint_content_conflict" | "idempotency_conflict" | "home_start_not_found" | "home_start_conflict" | "home_start_closed" | "home_start_admitted" | "invalid_arguments" | "invalid_query" | "command_disabled" | "choice_source_not_found" | "choice_source_failed" | "choice_source_invalid" | "contribution_source_unavailable" | "search_source_not_found" | "contribution_search_failed" | "contribution_search_invalid" | "operation_output_invalid" | "source_mutation_diverged" | "source_history_changed" | "workflow_run_not_active" | "cursor_generation_expired" | "event_replay_unavailable" | "invalid_request" | "provider_catalog_unavailable" | "invalid_workflow_transition" | "invalid_workflow_target" | "invalid_workflow_revision" | "invalid_workflow_replacement_target" | "message_not_found" | "command_program_not_found" | "not_found" | "path_not_found" | "persist_not_confirmed" | "phase_gate_unmet" | "blueprint_not_draft" | "blueprint_not_editable" | "blueprint_not_found" | "blueprint_path_taken" | "blueprint_run_active" | "detection_pack_not_removable" | "detection_pack_id_collision" | "blueprint_launch_incompatible" | "blueprint_launch_unsupported" | "human_approval_not_ready" | "project_not_found" | "extension_suggestion_changed" | "extension_suggestion_invalid" | "overlay_format_unsupported" | "overlay_format_invalid" | "project_settings_need_repair" | "project_limits_device_only" | "project_spend_looser" | "project_spend_ceiling_required" | "project_approvals_need_repair" | "root_not_found" | "root_busy" | "duplicate_root" | "duplicate_root_label" | "project_removal_assessment_changed" | "extension_state_changed" | "extension_candidate_rejected" | "contributions_unavailable" | "command_not_found" | "invocation_scope_mismatch" | "contribution_frame_changed" | "command_unavailable" | "contribution_not_authorized" | "mcp_call_failed" | "path_missing" | "trust_surface_off" | "artifact_empty" | "artifact_too_large" | "artifact_foreign" | "artifact_unavailable" | "artifact_deleted" | "artifact_not_found" | "backup_restore_pending" | "recording_duration_invalid" | "recording_start_invalid" | "user_image_not_visible" | "unsupported_attachment" | "attachment_too_large" | "attachment_undecodable" | "attachment_not_found" | "attachment_unavailable" | "reference_out_of_jail" | "attachment_scanned_no_text" | "no_project_root" | "source_path_denied" | "source_path_protected" | "source_move_incomplete" | "source_path_busy" | "source_trash_recovery_unavailable" | "source_recovery_failed" | "source_not_found" | "source_binary_denied" | "source_read_only" | "source_binary" | "unsupported_encoding" | "source_raw_not_image" | "source_raw_too_large" | "source_workspace_mismatch" | "source_write_conflict" | "source_permission_change_failed" | "editor_revision_conflict" | "editor_replica_epoch" | "editor_replica_identity" | "editor_root_detached" | "source_presentation_effect_changed" | "source_already_exists" | "source_cross_root" | "source_not_empty" | "source_inventory_pending" | "source_trash_failed" | "source_unavailable" | "worker_workspace_not_found" | "worker_workspace_replaced" | "worker_workspace_cleared" | "worker_workspace_gone" | "worker_workspace_volume_unavailable" | "provider_not_found" | "provider_in_use" | "provider_not_configured" | "provider_credential_rejected" | "provider_configuration_changed" | "provider_empty_completion" | "provider_response_interrupted" | "provider_context_too_small" | "provider_tool_calls_unsupported" | "provider_tool_calls_in_prose" | "provider_rate_limited" | "provider_overloaded" | "provider_server_error" | "thinking_override_unavailable" | "provider_request_rejected" | "provider_unreachable" | "provider_silent" | "model_refused" | "model_catalog_unreachable" | "model_catalog_refresh_failed" | "mcp_provider_unreachable" | "mcp_sync_failed" | "mcp_confinement_unavailable" | "mcp_tool_pin_unreadable" | "mcp_id_required" | "mcp_transport_required" | "mcp_transport_conflict" | "mcp_provider_not_found" | "mcp_update_empty" | "mcp_oauth_unavailable" | "mcp_oauth_failed" | "mcp_oauth_not_supported" | "mcp_oauth_registration_required" | "mcp_recipe_not_found" | "mcp_persist_failed" | "remote_requires_https" | "invalid_url" | "project_stdio_forbidden" | "project_headers_forbidden" | "project_remote_forbidden" | "project_enable_forbidden" | "overlay_unknown_field" | "unreadable_layer" | "rate_limited" | "queue_revision_conflict" | "queue_empty" | "queue_send_pending" | "queue_send_reserved" | "queue_no_send_to_cancel" | "scan_not_complete" | "scan_not_found" | "no_scanner_available" | "invalid_entry" | "community_driver_forbidden" | "community_parser_forbidden" | "mapper_missing" | "project_fields_forbidden" | "argv_project_path_forbidden" | "argv_shell_forbidden" | "duplicate_id" | "search_query_invalid" | "search_pattern_invalid" | "search_export_invalid_format" | "search_export_sarif_scope" | "security_disabled" | "grounding_escalated" | "session_spend_ceiling_reached" | "coordinator_not_continued" | "turn_settlement_pending" | "prompt_file_limit" | "prompt_failed" | "turn_closeout_tool_call" | "host_fault" | "worker_model_timeout" | "worker_execute_failed" | "worker_workspace_disk_full" | "worker_owner_unsettled" | "worker_workspace_unavailable" | "session_archived" | "session_mode_locked" | "session_mode_unavailable" | "session_ask_mode_workflow_requires_agent" | "session_not_found" | "session_not_pinned" | "session_preparation_failed" | "session_preparing" | "session_stopping" | "session_workflow_not_found" | "unauthorized" | "forbidden" | "worker_not_found" | "worker_not_cancelable" | "decision_not_pending" | "workflow_active" | "workflow_revision_conflict" | "workflow_replacement_target_required" | "workflow_start_requires_human_approval" | "blueprint_draft_required" | "workflow_not_found" | "workflow_not_runnable" | "workflow_version_unavailable" | "workflow_run_not_found" | "report_not_found" | "managed_secret_revoked" | "managed_secret_agent_use_expired" | "presence_unavailable" | "presence_denied" | "presence_required" | "presence_not_required" | "presence_challenge_not_found" | "managed_secret_value_changed" | "managed_secret_value_unavailable" | "auth_unavailable" | "recovery_snapshot_invalid" | "source_text_too_large" | "source_content_too_large" | "source_version_changed" | "source_path_ambiguous" | "file_operation_unavailable" | "file_operation_capacity" | "file_operation_not_cancelable" | "ignore_file_changed" | "stock_pack_immutable" | "message_references_changed" | "chat_content_changed" | "history_preview_changed" | "pricing_source_invalid" | "pricing_source_unreachable" | "pricing_source_not_found" | "pricing_source_disabled" | "sandbox_socket_path_invalid" | "sandbox_socket_path_not_found" | "sandbox_socket_path_not_socket" | "sandbox_socket_path_refused" | "sandbox_socket_path_limit" | "sandbox_socket_path_changed" | "confinement_unavailable" | "ask_user_rejected" | "workflow_validation_failed" | "managed_secret_not_found" | "source_history_not_found" | "source_presentation_not_found" | "source_pin_not_found" | "source_effect_not_found" | "source_version_not_found" | "source_commit_not_found" | "source_file_not_found" | "git_movement_not_found" | "editor_document_not_found" | "file_operation_not_found" | "research_provider_not_found" | "research_credential_not_found" | "scanner_not_found" | "scanner_catalog_entry_not_found" | "detection_pack_not_found" | "host_resource_not_found" | "ignore_entry_not_found" | "secret_review_not_found" | "extension_pack_not_found" | "extension_unit_not_found" | "extension_meta_pack_not_found" | "extension_profile_not_found" | "extension_suggestion_not_found" | "project_removal_not_found" | "chat_content_not_found" | "manual_llm_request_not_found" | "preparation_receipt_not_found" | "history_protection_not_found" | "watch_not_found" | "watch_revision_conflict" | "watch_run_active" | "watch_daily_cap_reached" | "watch_name_taken" | "watch_spend_unenforceable" | "watch_not_owner" | "watch_not_person_owned" | "watch_keep_unavailable" | "watch_condition_invalid" | "database_access_changed" | "database_busy" | "database_limit_reached" | "database_damaged" | "database_commit_unconfirmed" | "database_source_refused" | "database_unreadable" | "watch_capacity_reached";
         /** @enum {string} */
         NoticeAction: "open_ai_providers" | "retry_contribution_frame" | "prompt_retry" | "prompt_keep_going" | "prompt_rewind_and_retry";
         /** @enum {string} */
@@ -12534,7 +12781,7 @@ export interface components {
          * @description Closed reason why the credential indexer is running the current step.
          * @enum {string}
          */
-        CredentialIndexingStepReason: "cold_admit" | "delta_refresh" | "full_refresh" | "coverage_repair" | "publication_wait";
+        CredentialIndexingStepReason: "cold_admit" | "delta_refresh" | "full_refresh";
         /** @description One attached root's credential-file pass that a session waits on. Counts cover the current pass and are observations, not a completion estimate. */
         CredentialIndexingProgress: {
             /** Format: uuid */
@@ -13789,7 +14036,7 @@ export interface components {
          * @description What one reviewed target of an approval subject is.
          * @enum {string}
          */
-        ApprovalTargetKind: "action" | "action_set" | "tool" | "host_resource" | "package" | "socket" | "destination" | "direct_ip" | "secret" | "secret_recipient" | "process_inventory" | "process" | "process_control" | "credential_store" | "host_execution" | "local_port" | "local_listen" | "loopback_connect" | "path" | "read_path" | "write_root" | "credential_file" | "key_material" | "control_plane_read" | "control_plane_write";
+        ApprovalTargetKind: "action" | "action_set" | "tool" | "host_resource" | "package" | "socket" | "destination" | "direct_ip" | "secret" | "secret_recipient" | "process_inventory" | "process" | "process_control" | "credential_store" | "host_execution" | "local_port" | "local_listen" | "loopback_connect" | "path" | "read_path" | "write_root" | "credential_file" | "key_material" | "control_plane_read" | "control_plane_write" | "records";
         /**
          * @description Registry identity the host resolved for a package target.
          * @enum {string}
@@ -14236,7 +14483,7 @@ export interface components {
             line: number;
             column: number;
             /** @enum {string} */
-            state: "not_started" | "reached" | "untaken";
+            state: "not_started" | "reached";
         };
         CommandProgramReceiptPage: {
             program: components["schemas"]["CommandProgramReceipt"];
@@ -14525,6 +14772,10 @@ export interface components {
             /** @description Successful authenticated human reveals retained for this capability. */
             reveal_count: number;
         };
+        DatabaseFileOutcome: {
+            path: string;
+            result: components["schemas"]["DatabaseFileResult"];
+        };
         /**
          * @description What holds a durable claim on an artifact. Each reference is a row written in the referrer's own transaction and cascaded by it, so retention and delete impact are the same question.
          * @enum {string}
@@ -14600,7 +14851,16 @@ export interface components {
             init_git: boolean;
             /** @enum {string} */
             phase: "queued" | "staged" | "installed" | "committed";
-            last_error: string;
+            /**
+             * @description Typed reason why the promotion stopped and kept its phase.
+             * @enum {string}
+             */
+            recovery_code?: "draft_changed" | "destination_not_empty" | "cleanup_failed" | "step_failed" | "store_failed";
+            /**
+             * @description What the save waits for while the project is in use.
+             * @enum {string}
+             */
+            waiting_for?: "chat" | "worker" | "changes" | "command" | "in_use";
             /** Format: date-time */
             updated_at: string;
         };
@@ -17501,6 +17761,8 @@ export interface components {
             /** @description Host-projected activity label from the active workflow manifest phase. */
             current_phase_label: string;
             human_approval_awaiting?: boolean;
+            /** @description What the current Blueprint still needs before it can be approved. Absent when nothing is missing, or when the phase asks for no approval. */
+            blueprint_missing?: string[];
             request?: components["schemas"]["WorkflowRequestSpec"];
             request_state?: components["schemas"]["WorkflowRequestState"];
             /** @description Host-authorized document download after the workflow stored its enabled report and reached a terminal state: an accepted report completes the run, and one the host did not accept fails it with `REPORT_NOT_ACCEPTED`. */
@@ -18193,13 +18455,15 @@ export interface components {
          */
         SourceVerify: "stat" | "content";
         /**
-         * @description Closed set of rebuildable local-data bucket ids.
+         * @description Closed set of storage groups a person can measure and clear.
          * @enum {string}
          */
-        LocalDataBucketId: "web_index" | "source_observations" | "source_catalog" | "fetch_cache" | "osv_cache" | "modelfeed" | "pricing_cache" | "browser_cache" | "extension_cache" | "debug_logs" | "scan_scratch" | "worker_branches" | "session_scratch";
+        LocalDataBucketId: "web_index" | "source_observations" | "source_catalog" | "fetch_cache" | "osv_cache" | "modelfeed" | "pricing_cache" | "browser_cache" | "extension_cache" | "debug_logs" | "scan_scratch" | "worker_branches" | "session_scratch" | "investigations";
         LocalDataBucketStatus: {
             id: components["schemas"]["LocalDataBucketId"];
             present: boolean;
+            /** @description Whether the host makes this content again after it is cleared. Clearing any other group loses it. */
+            rebuildable: boolean;
             /**
              * Format: int64
              * @description Best-effort on-disk size; may be omitted when unknown
@@ -18246,7 +18510,7 @@ export interface components {
          * @description A store whose retained bytes Storage settings reports.
          * @enum {string}
          */
-        HistoryStorageLaneId: "store.db" | "store.db-wal" | "store.db-shm" | "store.db-journal" | "artifact_cleanup" | "attachments" | "checkpoint_content" | "source_content" | "model_and_evidence" | "recordings" | "artifacts" | "document-outbox" | "upgrade-recovery" | "worker-branches" | "session-checkpoints" | "drafts" | "worker-baselines" | "restore_recovery" | "web_index" | "source_observations" | "source_catalog" | "fetch_cache" | "osv_cache" | "modelfeed" | "pricing_cache" | "browser_cache" | "extension_cache" | "debug_logs" | "scan_scratch" | "session_scratch";
+        HistoryStorageLaneId: "store.db" | "store.db-wal" | "store.db-shm" | "store.db-journal" | "artifact_cleanup" | "attachments" | "checkpoint_content" | "source_content" | "model_and_evidence" | "recordings" | "artifacts" | "document-outbox" | "upgrade-recovery" | "worker-branches" | "session-checkpoints" | "drafts" | "worker-baselines" | "restore_recovery" | "web_index" | "source_observations" | "source_catalog" | "fetch_cache" | "osv_cache" | "modelfeed" | "pricing_cache" | "browser_cache" | "extension_cache" | "debug_logs" | "scan_scratch" | "session_scratch" | "investigations";
         HistoryStorageLane: {
             id: components["schemas"]["HistoryStorageLaneId"];
             /**
@@ -21600,6 +21864,111 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    reviewSessionDatabaseArchive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabaseArchiveRequest"];
+            };
+        };
+        responses: {
+            /** @description Review details or final operation result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseArchiveResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableContent"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listSessionInvestigations: {
+        parameters: {
+            query: {
+                root_id: string;
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized parent and worker transfers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvestigationOptions"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnprocessableContent"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    transferSessionInvestigation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvestigationTransfer"];
+            };
+        };
+        responses: {
+            /** @description Committed destination generation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvestigationReceipt"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableContent"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
     rewindSession: {
         parameters: {
             query?: never;
@@ -22047,6 +22416,70 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listSessionDatabases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Committed metadata without SQL, query rows or private paths */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionDatabases"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnprocessableContent"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    reviewSessionDatabase: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabaseReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Exact source diff for review or settled disposition */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseReviewResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableContent"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Error"];
         };
     };
@@ -34933,6 +35366,14 @@ export interface operations {
 // ---------------------------------------------------------------------------
 // Flat named exports — call sites import these names directly.
 // ---------------------------------------------------------------------------
+export type InvestigationOffer = components["schemas"]["InvestigationOffer"];
+export type InvestigationCoverage = components["schemas"]["InvestigationCoverage"];
+export type InvestigationGap = components["schemas"]["InvestigationGap"];
+export type InvestigationOptions = components["schemas"]["InvestigationOptions"];
+export type InvestigationTransfer = components["schemas"]["InvestigationTransfer"];
+export type InvestigationReceipt = components["schemas"]["InvestigationReceipt"];
+export type DatabaseArchiveRequest = components["schemas"]["DatabaseArchiveRequest"];
+export type DatabaseArchiveResult = components["schemas"]["DatabaseArchiveResult"];
 export type Person = components["schemas"]["Person"];
 export type PersonRole = components["schemas"]["PersonRole"];
 export type HostInfo = components["schemas"]["HostInfo"];
@@ -35246,6 +35687,22 @@ export type ExternalAccessDirectScope = components["schemas"]["ExternalAccessDir
 export type ExternalAccessDetection = components["schemas"]["ExternalAccessDetection"];
 export type ArtifactListItem = components["schemas"]["ArtifactListItem"];
 export type ArtifactListFacets = components["schemas"]["ArtifactListFacets"];
+export type SessionDatabases = components["schemas"]["SessionDatabases"];
+export type DatabaseCoverage = components["schemas"]["DatabaseCoverage"];
+export type DatabaseGap = components["schemas"]["DatabaseGap"];
+export type DatabaseGapReason = components["schemas"]["DatabaseGapReason"];
+export type DatabaseGapScope = components["schemas"]["DatabaseGapScope"];
+export type SessionDatabase = components["schemas"]["SessionDatabase"];
+export type DatabaseImpact = components["schemas"]["DatabaseImpact"];
+export type DatabasePlan = components["schemas"]["DatabasePlan"];
+export type DatabaseReviewAction = components["schemas"]["DatabaseReviewAction"];
+export type DatabaseFileResult = components["schemas"]["DatabaseFileResult"];
+export type DatabaseReviewOperation = components["schemas"]["DatabaseReviewOperation"];
+export type DatabaseReviewReason = components["schemas"]["DatabaseReviewReason"];
+export type DatabaseReviewState = components["schemas"]["DatabaseReviewState"];
+export type DatabaseWriteEffect = components["schemas"]["DatabaseWriteEffect"];
+export type DatabaseReviewRequest = components["schemas"]["DatabaseReviewRequest"];
+export type DatabaseReviewResult = components["schemas"]["DatabaseReviewResult"];
 export type ArtifactListResponse = components["schemas"]["ArtifactListResponse"];
 export type WorkerSummaryStatus = components["schemas"]["WorkerSummaryStatus"];
 export type WorkerBlockerClass = components["schemas"]["WorkerBlockerClass"];
@@ -35719,6 +36176,7 @@ export type PreviewListResponse = components["schemas"]["PreviewListResponse"];
 export type ManagedSecretOrigin = components["schemas"]["ManagedSecretOrigin"];
 export type ManagedSecretFormat = components["schemas"]["ManagedSecretFormat"];
 export type ManagedSecret = components["schemas"]["ManagedSecret"];
+export type DatabaseFileOutcome = components["schemas"]["DatabaseFileOutcome"];
 export type ArtifactReferenceKind = components["schemas"]["ArtifactReferenceKind"];
 export type ArtifactReferenceCount = components["schemas"]["ArtifactReferenceCount"];
 export type QueueMutateOp = components["schemas"]["QueueMutateOp"];

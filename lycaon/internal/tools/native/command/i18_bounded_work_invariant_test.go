@@ -314,3 +314,5 @@ func assertI18CancellationReleasesCharge(t *testing.T) {
 		t.Fatalf("post-cancel reuse = %+v", reuse)
 	}
 }
+
+func (*i18FilteredGlobFiles) ReservedFolder(string) bool { return false }

@@ -123,7 +123,7 @@ type overlayPendingSessionLister struct {
 func (l overlayPendingSessionLister) ListPendingOverlayPromote(_ context.Context, sessionID string) ([]api.WorkerTask, error) {
 	var out []api.WorkerTask
 	for _, id := range l.ids {
-		task, ok := l.queue.Get(id)
+		task, ok := l.queue.reads.Get(id)
 		if !ok || task == nil {
 			continue
 		}
@@ -174,7 +174,7 @@ func TestChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
 		[]string{"rename_old.go", "delete.go"},
 	)
 
-	task, ok := f.svcs.Queue.Get("overlay-proof")
+	task, ok := f.svcs.Queue.reads.Get("overlay-proof")
 	if !ok {
 		t.Fatal("missing overlay-proof")
 	}
@@ -226,7 +226,7 @@ func TestChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 	})
 	testutil.FailErr(t, "enqueue readonly", err)
-	roTask, ok := f.svcs.Queue.Get("overlay-readonly")
+	roTask, ok := f.svcs.Queue.reads.Get("overlay-readonly")
 	if !ok {
 		t.Fatal("missing readonly task")
 	}
@@ -251,7 +251,7 @@ func TestChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
 		t.Fatal("AssessPromotePaths3Way accepted unreadable baseline")
 	}
 	// Work remains pending and primary tree is untouched.
-	stillPending, ok := f.svcs.Queue.Get("overlay-proof")
+	stillPending, ok := f.svcs.Queue.reads.Get("overlay-proof")
 	if !ok || stillPending.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("task status after blocked baseline = %+v, want pending", stillPending)
 	}
@@ -357,15 +357,15 @@ func overlayNewDispositionHarness(t *testing.T, initialFiles map[string][]byte) 
 	records := workerrecords.New(f.sqlDB)
 	decisions := sessiondecisions.NewSQL(f.sqlDB)
 	ops := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: f.svcs.Queue, Decisions: decisions},
+		Reader:     workerops.Reader{Records: records, Jobs: f.svcs.Queue.reads, Decisions: decisions},
 		Agents:     prompts.AgentMutationCapable,
 		WakeParked: func(context.Context, string) error { return nil },
-		Release:    f.svcs.Queue.ReleaseAdmitted,
+		Held:       f.svcs.Queue,
 	}
 	f.merge.Names = records
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "RegisterWorkerTools", RegisterWorkerTools(reg, WorkerToolDeps{
-		Ops: ops, Queue: f.svcs.Queue, Plan: plantest.New(t, plantest.Deps(records)),
+		Ops: ops, Queue: f.svcs.Queue, Tasks: f.svcs.Queue.reads, Plan: plantest.New(t, plantest.Deps(records)),
 	}))
 	testutil.FailErr(t, "RegisterOverlayTools", RegisterOverlayTools(reg, OverlayToolDeps{
 		Merge: f.merge, Results: ops,
@@ -601,7 +601,7 @@ func TestVerificationReceiptsInvalidateOnSourceChange(t *testing.T) {
 		map[string][]byte{"calc.go": []byte("package calc\nfunc Add(a, b int) int { return a + b + 0 }\n")},
 		nil,
 	)
-	task, ok := f.svcs.Queue.Get("overlay-verify")
+	task, ok := f.svcs.Queue.reads.Get("overlay-verify")
 	if !ok {
 		t.Fatal("missing overlay-verify")
 	}
@@ -711,8 +711,8 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 		}, nil)
 		f.merge.Sessions = overlayPendingSessionLister{queue: f.svcs.Queue, ids: []string{"overlay-plan-1", "overlay-plan-2"}}
 
-		t1, _ := f.svcs.Queue.Get("overlay-plan-1")
-		t2, _ := f.svcs.Queue.Get("overlay-plan-2")
+		t1, _ := f.svcs.Queue.reads.Get("overlay-plan-1")
+		t2, _ := f.svcs.Queue.reads.Get("overlay-plan-2")
 		p1, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-plan-1", "summary", nil)
 		testutil.FailErr(t, "preview plan-1", err)
 		p2, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-plan-2", "summary", nil)
@@ -771,8 +771,8 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 			"overlay-ov-2": {Worker: "w-ov-2", Handle: "r-ov-2"},
 		}
 
-		t1, _ := f.svcs.Queue.Get("overlay-ov-1")
-		t2, _ := f.svcs.Queue.Get("overlay-ov-2")
+		t1, _ := f.svcs.Queue.reads.Get("overlay-ov-1")
+		t2, _ := f.svcs.Queue.reads.Get("overlay-ov-2")
 		p1, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-ov-1", "summary", nil)
 		testutil.FailErr(t, "preview ov-1", err)
 		p2, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-ov-2", "summary", nil)

@@ -1438,6 +1438,135 @@ paths:
                 $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
+  /v1/sessions/{id}/archives:
+    post:
+      tags:
+        - sessions
+      operationId: reviewSessionDatabaseArchive
+      x-person-action: record
+      summary: Inspect or approve a scoped database export, import or checkpoint restoration
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DatabaseArchiveRequest'
+      responses:
+        '200':
+          description: Review details or final operation result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatabaseArchiveResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/ContentTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableContent'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/sessions/{id}/investigations:
+    get:
+      tags:
+        - sessions
+      operationId: listSessionInvestigations
+      summary: Find committed tables eligible for a worker handoff
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - name: root_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: cursor
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 256
+            default: 256
+      responses:
+        '200':
+          description: Authorized parent and worker transfers
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvestigationOptions'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableContent'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+        - sessions
+      operationId: transferSessionInvestigation
+      x-person-action: record
+      summary: Copy one reviewed investigation into a new table
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvestigationTransfer'
+      responses:
+        '200':
+          description: Committed destination generation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvestigationReceipt'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/ContentTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableContent'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
   /v1/sessions/{id}/rewind:
     post:
       tags:
@@ -1879,6 +2008,75 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/sessions/{id}/databases:
+    get:
+      tags:
+        - sessions
+      operationId: listSessionDatabases
+      summary: List authorized chat database metadata and source preview dispositions
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: Committed metadata without SQL, query rows or private paths
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionDatabases'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableContent'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/sessions/{id}/databases/review:
+    post:
+      tags:
+        - sessions
+      operationId: reviewSessionDatabase
+      x-person-action: record
+      summary: Inspect, apply, cancel or reconcile one source proposal, or authorize or decline one SQL command, by digest
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DatabaseReviewRequest'
+      responses:
+        '200':
+          description: Exact source diff for review or settled disposition
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatabaseReviewResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/ContentTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableContent'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/Error'
   /v1/sessions/{id}/artifacts:
@@ -16866,6 +17064,221 @@ components:
         API client token from `LYCAON_API_TOKEN` at serve time or `~/.config/paintedwolf/api.token` (mode 0600).
         Not stored in `daemon.json`. Required on all `/v1/*` routes.
   schemas:
+    InvestigationOffer:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - owner
+        - digest
+        - worker
+        - table
+        - adopt
+        - source_generation
+        - destination_generation
+        - partial
+      properties:
+        owner:
+          type: string
+        digest:
+          type: string
+        worker:
+          type: string
+        round:
+          type: integer
+          minimum: 1
+          description: The worker round that holds or receives the table.
+        table:
+          type: string
+        adopt:
+          type: boolean
+        source_generation:
+          type: integer
+          format: int64
+        destination_generation:
+          type: integer
+          format: int64
+        partial:
+          type: boolean
+    InvestigationCoverage:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      description: The workers whose tables this page could not offer.
+      required:
+        - gaps
+      properties:
+        gaps:
+          type: array
+          items:
+            $ref: '#/components/schemas/InvestigationGap'
+    InvestigationGap:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      description: A worker of this chat whose tables could not be read, reported on the page that reaches it.
+      required:
+        - worker
+        - reason
+      properties:
+        worker:
+          type: string
+        reason:
+          $ref: '#/components/schemas/DatabaseGapReason'
+    InvestigationOptions:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - offers
+        - coverage
+      properties:
+        coverage:
+          $ref: '#/components/schemas/InvestigationCoverage'
+        next_cursor:
+          type: string
+        offers:
+          type: array
+          items:
+            $ref: '#/components/schemas/InvestigationOffer'
+    InvestigationTransfer:
+      x-export-bounds: true
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - action
+        - root_id
+        - owner
+        - adopt
+        - operation_id
+        - digest
+        - destination
+      properties:
+        action:
+          type: string
+          enum:
+            - copy
+            - check
+        root_id:
+          type: string
+          format: uuid
+          x-go-name: RootID
+        adopt:
+          type: boolean
+        operation_id:
+          type: string
+          format: uuid
+          x-go-name: OperationID
+        owner:
+          type: string
+        digest:
+          type: string
+          minLength: 64
+          maxLength: 64
+        destination:
+          type: string
+          minLength: 1
+          maxLength: 256
+    InvestigationReceipt:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - generation
+        - partial
+      properties:
+        generation:
+          type: integer
+          format: int64
+        partial:
+          type: boolean
+    DatabaseArchiveRequest:
+      x-export-bounds: true
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - action
+        - mode
+        - root_id
+        - generation
+        - operation_id
+        - table
+        - digest
+        - image
+      properties:
+        action:
+          type: string
+          enum:
+            - export
+            - import
+            - restore
+        mode:
+          type: string
+          enum:
+            - inspect
+            - apply
+            - check
+        root_id:
+          type: string
+          format: uuid
+          x-go-name: RootID
+        generation:
+          type: integer
+          format: int64
+        operation_id:
+          type: string
+          format: uuid
+          x-go-name: OperationID
+        table:
+          type: string
+          maxLength: 256
+        digest:
+          type: string
+          maxLength: 64
+        image:
+          type: string
+          maxLength: 11184812
+          description: Base64 of the approved SQLite file for import
+    DatabaseArchiveResult:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - generation
+        - source_generation
+        - digest
+        - tables
+        - sources
+        - replaced_rows
+        - partial
+        - image
+      properties:
+        generation:
+          type: integer
+          format: int64
+        source_generation:
+          type: integer
+          format: int64
+        digest:
+          type: string
+        tables:
+          type: array
+          items:
+            type: string
+        sources:
+          type: array
+          items:
+            type: string
+        replaced_rows:
+          type: integer
+          format: int64
+        partial:
+          type: boolean
+        image:
+          type: string
+          description: Base64 SQLite image only on approved export
     Person:
       x-go-generate: true
       type: object
@@ -17187,6 +17600,7 @@ components:
       additionalProperties: false
     BoardDetailLevel:
       type: string
+      description: How much board detail a read renders.
       enum:
         - status
         - compact
@@ -20025,6 +20439,7 @@ components:
         - starred
         - is_draft
         - promotion
+        - leftover_draft_path
         - cover_artifact_id
         - cover_root_session_id
         - cover_source
@@ -20081,6 +20496,9 @@ components:
             - $ref: '#/components/schemas/ProjectPromotion'
             - type: 'null'
           description: Durable save-to-folder progress, or null when no transition is active.
+        leftover_draft_path:
+          type: string
+          description: 'A folder that can hold files of the person after a save to a folder: the old draft folder once the project is saved, absent when it is known to be gone or empty; or the prepared copy of a save that stopped while the chosen folder was set aside.'
         last_activity_at:
           type:
             - string
@@ -25199,6 +25617,305 @@ components:
           items:
             type: string
             format: uuid
+    SessionDatabases:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - entries
+        - coverage
+      properties:
+        coverage:
+          $ref: '#/components/schemas/DatabaseCoverage'
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/SessionDatabase'
+    DatabaseCoverage:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      description: What the list left out. No gaps means every database the caller may see was read in full.
+      required:
+        - gaps
+      properties:
+        gaps:
+          type: array
+          items:
+            $ref: '#/components/schemas/DatabaseGap'
+    DatabaseGap:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      description: A database this caller may see that the list could not read in full. Databases the caller may not see are never reported.
+      required:
+        - root_id
+        - label
+        - name
+        - scope
+        - reason
+      properties:
+        root_id:
+          type: string
+          format: uuid
+          x-go-name: RootID
+        label:
+          type: string
+        name:
+          type: string
+        scope:
+          $ref: '#/components/schemas/DatabaseGapScope'
+        reason:
+          $ref: '#/components/schemas/DatabaseGapReason'
+    DatabaseGapReason:
+      type: string
+      enum:
+        - recovery
+        - limit
+        - busy
+        - writing
+        - changed
+        - unavailable
+    DatabaseGapScope:
+      type: string
+      enum:
+        - database
+        - plans
+    SessionDatabase:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - root_id
+        - label
+        - name
+        - generation
+        - bytes
+        - last_commit
+        - partial
+        - read_only
+        - plans
+      properties:
+        root_id:
+          type: string
+          format: uuid
+          x-go-name: RootID
+        label:
+          type: string
+        name:
+          type: string
+        generation:
+          type: integer
+          format: int64
+        bytes:
+          type: integer
+          format: int64
+        last_commit:
+          type: string
+        partial:
+          type: boolean
+        read_only:
+          type: boolean
+        plans:
+          type: array
+          items:
+            $ref: '#/components/schemas/DatabasePlan'
+    DatabaseImpact:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - table
+        - effect
+        - existing_rows
+      properties:
+        table:
+          type: string
+        effect:
+          x-go-type: string
+          $ref: '#/components/schemas/DatabaseWriteEffect'
+        existing_rows:
+          type: integer
+          format: int64
+    DatabasePlan:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - proposal_id
+        - digest
+        - operation
+        - state
+        - files
+        - impacts
+        - generation
+        - parameter_count
+        - allowed_actions
+      properties:
+        proposal_id:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+          x-go-name: ProposalID
+        digest:
+          type: string
+        operation:
+          x-go-type: string
+          $ref: '#/components/schemas/DatabaseReviewOperation'
+        state:
+          x-go-type: string
+          $ref: '#/components/schemas/DatabaseReviewState'
+        files:
+          type: integer
+        reason:
+          x-go-type: string
+          $ref: '#/components/schemas/DatabaseReviewReason'
+        outcomes:
+          type: array
+          description: What became of each file, when some were not saved or it is not known whether they were.
+          items:
+            $ref: '#/components/schemas/DatabaseFileOutcome'
+        allowed_actions:
+          type: array
+          description: What this caller can do with the proposal now. The review route refuses anything else.
+          items:
+            x-go-type: string
+            $ref: '#/components/schemas/DatabaseReviewAction'
+        generation:
+          type: integer
+          format: int64
+        parameter_count:
+          type: integer
+        impacts:
+          type: array
+          items:
+            $ref: '#/components/schemas/DatabaseImpact'
+    DatabaseReviewAction:
+      type: string
+      description: What a person can do with a proposal.
+      enum:
+        - inspect
+        - apply
+        - cancel
+        - reconcile
+        - authorize
+        - decline
+    DatabaseFileResult:
+      type: string
+      description: What an approved proposal did to one of its files.
+      enum:
+        - saved
+        - not_saved
+        - unknown
+    DatabaseReviewOperation:
+      type: string
+      description: What a proposal waiting for a person would do.
+      enum:
+        - rename
+        - retarget
+        - sql
+    DatabaseReviewReason:
+      type: string
+      description: Why a source proposal came to nothing, or to less than it proposed.
+      enum:
+        - stale_snapshot
+        - incomplete_inventory
+        - incomplete_source
+        - unsafe_rename
+        - unsafe_retarget
+        - result_too_large
+        - binding_changed
+        - incomplete_recheck
+        - preview_too_large
+        - reviews_full
+        - cannot_validate_source
+        - destination_scope
+        - destination_read_only
+        - destination_too_large
+        - destination_unavailable
+        - source_changed
+        - no_publication
+        - inspect_source_ledger
+    DatabaseReviewState:
+      type: string
+      description: How far a proposal has come.
+      enum:
+        - pending
+        - ready
+        - refused
+        - canceled
+        - applying
+        - applied
+        - partial
+        - unconfirmed
+        - failed
+        - awaiting_approval
+        - authorized
+        - declined
+    DatabaseWriteEffect:
+      type: string
+      description: What a statement does to one table.
+      enum:
+        - drop_table
+        - drop_view
+        - drop_index
+        - drop_column
+        - alter_table
+        - create_table
+        - create_view
+        - create_index
+        - insert_or_update
+        - replace
+        - delete_or_update
+        - delete_all
+        - delete_filtered
+        - delete
+        - update_or_replace
+        - update_all
+        - update_filtered
+        - update
+        - insert
+        - schema_change
+    DatabaseReviewRequest:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - root_id
+        - proposal_id
+        - digest
+        - action
+      properties:
+        root_id:
+          type: string
+          format: uuid
+          x-go-name: RootID
+        proposal_id:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+          x-go-name: ProposalID
+          minLength: 64
+          maxLength: 64
+        digest:
+          type: string
+          minLength: 64
+          maxLength: 64
+        action:
+          x-go-type: string
+          $ref: '#/components/schemas/DatabaseReviewAction'
+    DatabaseReviewResult:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - plan
+        - changes
+      properties:
+        plan:
+          $ref: '#/components/schemas/DatabasePlan'
+        changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/ApprovalFileChange'
     ArtifactListResponse:
       x-go-generate: true
       type: object
@@ -28904,6 +29621,7 @@ components:
         - parked
         - approval_wait
         - prerequisite
+        - run_paused
         - result_unaccounted
         - changes_unresolved
         - no_report
@@ -31742,6 +32460,13 @@ components:
         - watch_not_person_owned
         - watch_keep_unavailable
         - watch_condition_invalid
+        - database_access_changed
+        - database_busy
+        - database_limit_reached
+        - database_damaged
+        - database_commit_unconfirmed
+        - database_source_refused
+        - database_unreadable
         - watch_capacity_reached
       x-error-recovery:
         provider_catalog_unavailable: provider_setup
@@ -32914,8 +33639,6 @@ components:
         - cold_admit
         - delta_refresh
         - full_refresh
-        - coverage_repair
-        - publication_wait
     CredentialIndexingProgress:
       x-go-generate: true
       type: object
@@ -35602,6 +36325,7 @@ components:
         - key_material
         - control_plane_read
         - control_plane_write
+        - records
     PackageIdentityStatus:
       type: string
       description: Registry identity the host resolved for a package target.
@@ -36738,7 +37462,6 @@ components:
           enum:
             - not_started
             - reached
-            - untaken
     CommandProgramReceiptPage:
       x-go-generate: true
       type: object
@@ -37331,6 +38054,19 @@ components:
           type: integer
           minimum: 0
           description: Successful authenticated human reveals retained for this capability.
+    DatabaseFileOutcome:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - path
+        - result
+      properties:
+        path:
+          type: string
+        result:
+          x-go-type: string
+          $ref: '#/components/schemas/DatabaseFileResult'
     ArtifactReferenceKind:
       type: string
       description: |
@@ -37505,7 +38241,6 @@ components:
         - destination_path
         - init_git
         - phase
-        - last_error
         - updated_at
       additionalProperties: false
       properties:
@@ -37520,8 +38255,24 @@ components:
             - staged
             - installed
             - committed
-        last_error:
+        recovery_code:
           type: string
+          enum:
+            - draft_changed
+            - destination_not_empty
+            - cleanup_failed
+            - step_failed
+            - store_failed
+          description: Typed reason why the promotion stopped and kept its phase.
+        waiting_for:
+          type: string
+          enum:
+            - chat
+            - worker
+            - changes
+            - command
+            - in_use
+          description: What the save waits for while the project is in use.
         updated_at:
           type: string
           format: date-time
@@ -43795,6 +44546,11 @@ components:
           description: Host-projected activity label from the active workflow manifest phase.
         human_approval_awaiting:
           type: boolean
+        blueprint_missing:
+          type: array
+          items:
+            type: string
+          description: What the current Blueprint still needs before it can be approved. Absent when nothing is missing, or when the phase asks for no approval.
         request:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkflowRequestSpec'
@@ -45396,7 +46152,7 @@ components:
         - content
     LocalDataBucketId:
       type: string
-      description: Closed set of rebuildable local-data bucket ids.
+      description: Closed set of storage groups a person can measure and clear.
       enum:
         - web_index
         - source_observations
@@ -45411,6 +46167,7 @@ components:
         - scan_scratch
         - worker_branches
         - session_scratch
+        - investigations
     LocalDataBucketStatus:
       x-go-generate: true
       type: object
@@ -45418,11 +46175,15 @@ components:
       required:
         - id
         - present
+        - rebuildable
       properties:
         id:
           $ref: '#/components/schemas/LocalDataBucketId'
         present:
           type: boolean
+        rebuildable:
+          type: boolean
+          description: Whether the host makes this content again after it is cleared. Clearing any other group loses it.
         bytes:
           type: integer
           format: int64
@@ -45554,6 +46315,7 @@ components:
         - debug_logs
         - scan_scratch
         - session_scratch
+        - investigations
     HistoryStorageLane:
       type: object
       x-go-generate: true

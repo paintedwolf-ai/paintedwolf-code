@@ -20,12 +20,30 @@ const DefaultBelowNormalNice = 5
 // keeps a supervisor that never reports from blocking a caller without a WaitDelay.
 const supervisorLaunchGrace = 10 * time.Second
 
+// processTable is the host's processes as cleanup sees and signals them.
+type processTable struct {
+	sessionMembers       func(int) ([]int, osprocess.SessionListingStatus)
+	incarnationOf        func(int) (osprocess.Incarnation, bool)
+	incarnationAlive     func(osprocess.Incarnation) bool
+	inspectSessionMember func(int, int) (osprocess.Incarnation, osprocess.SessionInspection)
+	signalProcess        func(osprocess.Incarnation, syscall.Signal) error
+	signalGroup          func(osprocess.Incarnation, syscall.Signal) error
+}
+
+func hostProcessTable() processTable {
+	return processTable{
+		sessionMembers:       osprocess.SessionMembers,
+		incarnationOf:        osprocess.IncarnationOf,
+		incarnationAlive:     osprocess.Incarnation.Alive,
+		inspectSessionMember: osprocess.InspectSessionMember,
+		signalProcess:        osprocess.Signal,
+		signalGroup:          osprocess.SignalGroup,
+	}
+}
+
 type guardOps struct {
-	sessionMembers   func(int) []int
-	incarnationOf    func(int) (osprocess.Incarnation, bool)
-	incarnationAlive func(osprocess.Incarnation) bool
-	signalProcess    func(osprocess.Incarnation, syscall.Signal) error
-	signalGroup      func(osprocess.Incarnation, syscall.Signal) error
+	processTable
+	incarnationState func(osprocess.Incarnation) osprocess.ProcessState
 	signalSupervisor func(osprocess.Incarnation, bool) bool
 	// awaitExit reports whether it observed the leader's exit.
 	awaitExit func(int) bool
@@ -33,15 +51,14 @@ type guardOps struct {
 	exited func(int) bool
 	// afterFunc schedules a callback after d and returns its stop function.
 	afterFunc func(time.Duration, func()) func() bool
+	stopPoll  func(time.Duration)
+	now       func() time.Time
 }
 
 func defaultGuardOps() guardOps {
 	return guardOps{
-		sessionMembers:   osprocess.SessionMembers,
-		incarnationOf:    osprocess.IncarnationOf,
-		incarnationAlive: osprocess.Incarnation.Alive,
-		signalProcess:    osprocess.Signal,
-		signalGroup:      osprocess.SignalGroup,
+		processTable:     hostProcessTable(),
+		incarnationState: osprocess.StateOf,
 		signalSupervisor: func(inc osprocess.Incarnation, hard bool) bool {
 			return signalSupervisor(inc.PID, inc.Start, hard)
 		},
@@ -51,6 +68,8 @@ func defaultGuardOps() guardOps {
 			timer := time.AfterFunc(d, fn)
 			return timer.Stop
 		},
+		stopPoll: time.Sleep,
+		now:      time.Now,
 	}
 }
 
@@ -95,6 +114,16 @@ type unixGuard struct {
 	// terminated marks a tree that was asked to exit; release then sweeps
 	// whatever outlived the leader.
 	terminated bool
+	// unresolved records that a post-reap kill sweep hit a delivery error,
+	// stop-observation timeout, listing failure, or pass exhaustion; release
+	// keeps reaper tracking active instead of untracking.
+	unresolved bool
+	// sweeping is non-nil while a post-reap kill sweep is in flight outside mu
+	// and is closed once its snapshot and unresolved state are published.
+	sweeping chan struct{}
+	// reapedSwept records that a post-reap kill sweep has completed so release
+	// does not start a redundant sweep after joining an admitted kill sweep.
+	reapedSwept bool
 	// awaitingLaunch holds termination until a supervised command reports its
 	// launch: before the supervisor installs its handlers a signal kills it,
 	// and the parent would see a failed start instead of a terminated command.
@@ -200,13 +229,13 @@ func (g *unixGuard) wait(cmd *exec.Cmd) error {
 		return nil
 	}
 	exited := cmd.Process != nil && g.ops.awaitExit(cmd.Process.Pid)
-	g.mu.Lock()
-	g.snapshotMembersLocked()
-	if exited && !g.reaped {
+	g.snapshotBeforeReap()
+	if exited {
+		g.mu.Lock()
 		g.reaped = true
 		g.notifyStateLocked()
+		g.mu.Unlock()
 	}
-	g.mu.Unlock()
 	ended, err := waitWithLaunchMark(cmd)
 	g.mu.Lock()
 	g.reaped = true
@@ -228,25 +257,34 @@ func (g *unixGuard) settledProcesses() int {
 	return g.settledCount
 }
 
-// snapshotMembersLocked records the leader's session members while its session
-// ID is still reserved, so members that outlive it can be swept.
-func (g *unixGuard) snapshotMembersLocked() {
+// snapshotBeforeReap records the leader's session members while its session ID
+// is still reserved, so members that outlive it can be swept. It does not mark
+// the leader reaped: a leader whose exit was not observed may still be running.
+func (g *unixGuard) snapshotBeforeReap() {
+	g.mu.Lock()
 	if g.reaped {
+		g.mu.Unlock()
 		return
 	}
-	if g.leader.PID > 0 && !g.supervised {
-		for _, pid := range g.ops.sessionMembers(g.leader.PID) {
-			if pid <= 0 || pid == g.leader.PID {
-				continue
-			}
-			if inc, ok := g.ops.incarnationOf(pid); ok {
-				g.snapshot = appendIncarnation(g.snapshot, inc)
-			}
-		}
-		if len(g.snapshot) > 0 {
-			trackReaperMembers(g.leader.PID, g.snapshot)
-		}
+	leader := g.leader
+	supervised := g.supervised
+	ops := g.ops
+	g.mu.Unlock()
+	if leader.PID <= 0 || supervised {
+		return
 	}
+
+	discovered, unresolved := discoverBeforeReap(leader, ops)
+
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, inc := range discovered {
+		g.snapshot = appendIncarnation(g.snapshot, inc)
+	}
+	if len(g.snapshot) > 0 {
+		trackReaperMembers(g.leader.PID, g.snapshot)
+	}
+	g.unresolved = g.unresolved || unresolved
 }
 
 // terminate sends SIGTERM to the tree and arms a SIGKILL for whatever is still
@@ -295,11 +333,11 @@ func (g *unixGuard) abandonLaunch(cmd *exec.Cmd) {
 }
 
 func (g *unixGuard) deliverTerminateLocked(cmd *exec.Cmd) {
-	if g.signalLocked(cmd, syscall.SIGTERM).leader {
-		g.leaderTermDelivered = true
-	}
 	if g.timers.released {
 		return
+	}
+	if g.signalLocked(cmd, syscall.SIGTERM).leader {
+		g.leaderTermDelivered = true
 	}
 	if g.timers.kill != nil {
 		g.timers.kill()
@@ -309,17 +347,37 @@ func (g *unixGuard) deliverTerminateLocked(cmd *exec.Cmd) {
 
 func (g *unixGuard) kill(cmd *exec.Cmd) {
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.terminated = true
-	g.killAttempted = true
 	if g.timers.kill != nil {
 		g.timers.kill()
 		g.timers.kill = nil
 	}
-	if g.signalLocked(cmd, syscall.SIGKILL).leader {
-		g.leaderKillDelivered = true
+	if g.timers.released {
+		ch := g.sweeping
+		g.mu.Unlock()
+		if ch != nil {
+			<-ch
+		}
+		return
+	}
+	g.terminated = true
+	g.killAttempted = true
+	if !g.reaped || g.leader.PID <= 0 || g.supervised {
+		if g.signalLocked(cmd, syscall.SIGKILL).leader {
+			g.leaderKillDelivered = true
+		}
+		g.notifyStateLocked()
+		g.mu.Unlock()
+		return
 	}
 	g.notifyStateLocked()
+	if ch := g.sweeping; ch != nil {
+		g.mu.Unlock()
+		<-ch
+		return
+	}
+	done, leader, members, ops := g.admitReapedSweepLocked()
+	g.mu.Unlock()
+	g.finishReapedSweep(done, leader, members, ops)
 }
 
 func (g *unixGuard) notifyStateLocked() {
@@ -468,22 +526,7 @@ func (g *unixGuard) signalLocked(cmd *exec.Cmd, sig syscall.Signal) signalDelive
 }
 
 func (g *unixGuard) scanSessionLocked(witness osprocess.Incarnation) []osprocess.Incarnation {
-	if !g.ops.incarnationAlive(witness) {
-		return nil
-	}
-	pids := g.ops.sessionMembers(g.leader.PID)
-	var members []osprocess.Incarnation
-	for _, pid := range pids {
-		if pid <= 0 || pid == g.leader.PID {
-			continue
-		}
-		if inc, ok := g.ops.incarnationOf(pid); ok {
-			members = appendIncarnation(members, inc)
-		}
-	}
-	if !g.ops.incarnationAlive(witness) {
-		return nil
-	}
+	members, _ := scanSession(g.leader.PID, witness, g.ops.processTable)
 	return members
 }
 
@@ -509,27 +552,49 @@ func (g *unixGuard) release() {
 		g.timers.kill()
 		g.timers.kill = nil
 	}
-	if g.terminated {
+	if ch := g.sweeping; ch != nil {
+		g.mu.Unlock()
+		<-ch
+		g.mu.Lock()
+	}
+	if g.terminated && g.reaped && g.leader.PID > 0 && !g.supervised && !g.reapedSwept {
+		done, leader, members, ops := g.admitReapedSweepLocked()
+		g.mu.Unlock()
+		g.finishReapedSweep(done, leader, members, ops)
+		g.mu.Lock()
+	} else if g.terminated && (!g.reaped || g.leader.PID <= 0 || g.supervised) {
 		g.signalLocked(nil, syscall.SIGKILL)
 	}
 	untrack := g.untrack
-	if !g.terminated {
+	if g.unresolved {
+		untrack = nil
+	} else if !g.terminated {
 		if _, alive := g.aliveSnapshotMemberLocked(); alive {
 			untrack = nil
 		}
 	}
 	g.notifyStateLocked()
+	if untrack != nil {
+		g.untrack = nil
+	}
 	g.mu.Unlock()
 	if untrack != nil {
 		untrack()
 	}
 }
 
-func appendIncarnation(list []osprocess.Incarnation, candidate osprocess.Incarnation) []osprocess.Incarnation {
+func hasIncarnation(list []osprocess.Incarnation, candidate osprocess.Incarnation) bool {
 	for _, existing := range list {
 		if existing == candidate {
-			return list
+			return true
 		}
+	}
+	return false
+}
+
+func appendIncarnation(list []osprocess.Incarnation, candidate osprocess.Incarnation) []osprocess.Incarnation {
+	if hasIncarnation(list, candidate) {
+		return list
 	}
 	return append(list, candidate)
 }

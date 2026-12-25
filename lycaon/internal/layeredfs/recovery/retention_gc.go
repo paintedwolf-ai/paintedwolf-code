@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 )
 
 // ClaimKind classifies the holder of a durable retention claim.
@@ -56,11 +58,11 @@ type EvictionReport struct {
 
 // GarbageCollectionReport summarizes retained and collected objects across checkpoint and Git stores.
 type GarbageCollectionReport struct {
-	RetainedCheckpoints        []string
-	RetainedBlobs              []string
-	CollectedBlobs             []string
-	CollectedStagedCheckpoints []string
-	CollectedGitObjects        int
+	RetainedCheckpoints  []string
+	RetainedBlobs        []string
+	CollectedBlobs       []string
+	CollectedCheckpoints []string
+	CollectedGitObjects  int
 }
 
 // CommitCheckpointRetention publishes durable retention claims atomically with checkpoint publication.
@@ -98,7 +100,7 @@ func commitCheckpointRetention(_ context.Context, c *Coordinator, workerID, chec
 	}
 	cpPath := filepath.Join(c.cfg.CheckpointStore.RootDir(), "checkpoints", checkpointID)
 	return c.UpsertInventoryEntry(InventoryEntry{
-		ID:           "inv-checkpoint-" + checkpointID,
+		ID:           checkpointInventoryID(checkpointID),
 		Bucket:       BucketRetainedWorkerResults,
 		WorkerID:     workerID,
 		CheckpointID: checkpointID,
@@ -132,10 +134,10 @@ func (c *Coordinator) ReleaseClaim(claimID string) error {
 
 func releaseClaim(c *Coordinator, claimID string) error {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	p := filepath.Join(c.retentionDir, claimID+".json")
 	raw, err := os.ReadFile(p)
 	if err != nil {
-		c.mu.Unlock()
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
@@ -143,18 +145,60 @@ func releaseClaim(c *Coordinator, claimID string) error {
 	}
 	var claim RetentionClaim
 	if dErr := decodeVersionedJSON(raw, &claim); dErr != nil {
-		c.mu.Unlock()
 		return dErr
 	}
+	if claim.GitLeaseID != "" && c.cfg.GitStore != nil {
+		if lErr := c.cfg.GitStore.ReleaseLease(claim.GitLeaseID); lErr != nil && !errors.Is(lErr, privategit.ErrLeaseNotFound) {
+			return lErr
+		}
+	}
 	if rErr := os.Remove(p); rErr != nil && !errors.Is(rErr, fs.ErrNotExist) {
-		c.mu.Unlock()
 		return rErr
 	}
-	c.mu.Unlock()
-	if claim.GitLeaseID != "" && c.cfg.GitStore != nil {
-		_ = c.cfg.GitStore.ReleaseLease(claim.GitLeaseID)
-	}
 	return nil
+}
+
+// reconcileOrphanedCheckpointLeases releases persisted checkpoint Git leases whose checkpoint no
+// longer exists (or duplicate checkpoint leases superseded by a claim's lease). It fails closed
+// without releasing anything if claims, checkpoints, or any lease file cannot be read.
+func reconcileOrphanedCheckpointLeases(c *Coordinator) error {
+	if c.cfg.GitStore == nil || c.cfg.CheckpointStore == nil {
+		return nil
+	}
+	stored, err := c.cfg.CheckpointStore.CheckpointIDs()
+	if err != nil {
+		return fmt.Errorf("reconcile checkpoint leases: list checkpoints: %w", err)
+	}
+	claims, err := c.ListClaims()
+	if err != nil {
+		return fmt.Errorf("reconcile checkpoint leases: list claims: %w", err)
+	}
+	heldCheckpoints := make(map[string]bool, len(stored))
+	for _, id := range stored {
+		heldCheckpoints[id] = true
+	}
+	heldLeases := make(map[string]bool, len(claims))
+	claimWithLeaseForCP := make(map[string]bool, len(claims))
+	for _, cl := range claims {
+		if cl.GitLeaseID != "" {
+			heldLeases[cl.GitLeaseID] = true
+			if cl.Kind == ClaimCheckpoint && cl.HolderID != "" {
+				claimWithLeaseForCP[cl.HolderID] = true
+			}
+		}
+		for _, cpID := range cl.CheckpointIDs {
+			heldCheckpoints[cpID] = true
+		}
+	}
+	return c.cfg.GitStore.ReleaseOrphanedCheckpointLeases(func(leaseID, checkpointID string) (bool, error) {
+		if heldLeases[leaseID] {
+			return true, nil
+		}
+		if claimWithLeaseForCP[checkpointID] {
+			return false, nil
+		}
+		return heldCheckpoints[checkpointID], nil
+	})
 }
 
 // ListClaims returns all active retention claims.
@@ -180,7 +224,7 @@ func listClaimsLocked(c *Coordinator) ([]RetentionClaim, error) {
 		}
 		var cl RetentionClaim
 		if err := decodeVersionedJSON(raw, &cl); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("claim %s: %w", d.Name(), err)
 		}
 		out = append(out, cl)
 	}
@@ -240,25 +284,4 @@ func evictDisposableWorkingMaterial(ctx context.Context, c *Coordinator, workerI
 		ReclaimedBytes: reclaimed,
 		RemovedPaths:   removed,
 	}, nil
-}
-
-// EvictCheckpoint removes an unreferenced checkpoint only if no active claim or stacked child references it.
-func (c *Coordinator) EvictCheckpoint(ctx context.Context, checkpointID string) error {
-	return evictCheckpoint(ctx, c, checkpointID)
-}
-
-func evictCheckpoint(ctx context.Context, c *Coordinator, checkpointID string) error {
-	referenced, _, err := collectReferencedSets(ctx, c)
-	if err != nil {
-		return err
-	}
-	if referenced[checkpointID] {
-		return fmt.Errorf("%w: %s", ErrEvictReferencedCheckpoint, checkpointID)
-	}
-	cpDir := filepath.Join(c.cfg.CheckpointStore.RootDir(), "checkpoints", checkpointID)
-	if err := os.RemoveAll(cpDir); err != nil {
-		return err
-	}
-	_ = os.Remove(filepath.Join(c.cfg.CheckpointStore.RootDir(), "retention", checkpointID+".json"))
-	return c.RemoveInventoryEntry("inv-checkpoint-" + checkpointID)
 }

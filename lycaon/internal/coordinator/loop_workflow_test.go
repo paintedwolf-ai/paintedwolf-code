@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
-	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -63,8 +62,9 @@ func TestLoopBudgetConsumption(t *testing.T) {
 }
 
 type stubLoopWF struct {
-	run  *api.WorkflowRun
-	vars map[string]any
+	run              *api.WorkflowRun
+	vars             map[string]any
+	awaitingApproval bool
 }
 
 func (s stubLoopWF) ActiveBySession(context.Context, string) (*api.WorkflowRun, error) {
@@ -79,7 +79,7 @@ func (s stubLoopWF) GetScaffoldVars(context.Context, string) (map[string]any, er
 }
 
 func (s stubLoopWF) HumanApprovalAwaiting(context.Context, string) (bool, error) {
-	return scaffoldvars.HumanApprovalAwaiting(s.vars), nil
+	return s.awaitingApproval, nil
 }
 
 func (stubLoopWF) HostObligationHeld(context.Context, string) (bool, error) { return false, nil }
@@ -132,10 +132,8 @@ func TestLoopShouldLoopWakeHumanApprovalAwaiting(t *testing.T) {
 		return &api.Session{Status: api.SessionStatusIdle}, nil
 	}
 	deps.WorkflowSource = loopWorkflowDomains(stubLoopWF{
-		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "decide"},
-		vars: map[string]any{"human_approval": map[string]any{
-			"active": true, "ready": true, "blueprint_path": "review.md",
-		}},
+		run:              &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "decide"},
+		awaitingApproval: true,
 	})
 	engine.SetDeps(deps)
 	allow, reason, err := engine.Admission.ShouldLoopWake(context.Background(), "s1", anchor.LegFinished)

@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/worker/taskbrief"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -75,7 +76,7 @@ func (q SessionPageQuery) page(tasks []api.WorkerTask, p sessionWorkerPosition) 
 	return page, err
 }
 
-func (q *SQLQueue) ListSessionPage(ctx context.Context, query SessionPageQuery) (SessionPage, error) {
+func (r *TaskReads) ListSessionPage(ctx context.Context, query SessionPageQuery) (SessionPage, error) {
 	if query.Limit < 1 || query.Limit > MaxSessionPageSize {
 		return SessionPage{}, ErrInvalidPageLimit
 	}
@@ -88,17 +89,17 @@ func (q *SQLQueue) ListSessionPage(ctx context.Context, query SessionPageQuery) 
 		rootSessionID string
 	)
 	if query.Family {
-		rootSessionID, err = resolveRootSessionID(ctx, q.store.queries, query.SessionID)
+		rootSessionID, err = resolveRootSessionID(ctx, r.store.queries, query.SessionID)
 		if err != nil {
 			return SessionPage{}, err
 		}
-		rows, err = q.store.queries.ListSessionFamilyWorkerPage(ctx, db.ListSessionFamilyWorkerPageParams{
+		rows, err = r.store.queries.ListSessionFamilyWorkerPage(ctx, db.ListSessionFamilyWorkerPageParams{
 			ProjectID: query.ProjectID, RootSessionID: rootSessionID,
 			Status: string(query.Status), BeforeCreatedAt: timelayout.Format(p.Before),
 			AfterCreatedAt: timelayout.Format(p.CreatedAt), AfterID: p.ID, PageLimit: int64(query.Limit + 1),
 		})
 	} else {
-		rows, err = q.store.queries.ListSessionWorkerPage(ctx, db.ListSessionWorkerPageParams{
+		rows, err = r.store.queries.ListSessionWorkerPage(ctx, db.ListSessionWorkerPageParams{
 			ProjectID: query.ProjectID, ParentSessionID: db.NullString(query.SessionID),
 			Status: string(query.Status), BeforeCreatedAt: timelayout.Format(p.Before),
 			AfterCreatedAt: timelayout.Format(p.CreatedAt), AfterID: p.ID, PageLimit: int64(query.Limit + 1),
@@ -110,7 +111,7 @@ func (q *SQLQueue) ListSessionPage(ctx context.Context, query SessionPageQuery) 
 	tasks := make([]api.WorkerTask, 0, len(rows))
 	var parentNames map[string]string
 	for _, row := range rows {
-		task, err := q.store.jobs.FromRow(ctx, q.store.db, row)
+		task, err := r.store.jobs.FromRow(ctx, r.store.db, row)
 		if err != nil {
 			return SessionPage{}, err
 		}
@@ -120,7 +121,7 @@ func (q *SQLQueue) ListSessionPage(ctx context.Context, query SessionPageQuery) 
 			}
 			name, ok := parentNames[task.ParentSessionID]
 			if !ok {
-				name, err = lookupParentWorkerName(ctx, q.store.queries, task.ParentSessionID)
+				name, err = lookupParentWorkerName(ctx, r.store.queries, task.ParentSessionID)
 				if err != nil {
 					return SessionPage{}, err
 				}
@@ -130,7 +131,7 @@ func (q *SQLQueue) ListSessionPage(ctx context.Context, query SessionPageQuery) 
 		}
 		tasks = append(tasks, *task)
 	}
-	q.Branches.decorateWorkspacePreparations(tasks)
+	r.branches.decorateWorkspacePreparations(tasks)
 	return query.page(tasks, p)
 }
 
@@ -174,22 +175,22 @@ func parseAfterWorkers(args map[string]any) ([]string, error) {
 		for _, v := range values {
 			s, ok := v.(string)
 			if !ok {
-				return nil, invalidTaskCharter("after_workers", "expected_worker_names")
+				return nil, taskbrief.Invalid("after_workers", "expected_worker_names")
 			}
 			ids = append(ids, strings.TrimSpace(s))
 		}
 	case []string:
 		ids = append(ids, values...)
 	default:
-		return nil, invalidTaskCharter("after_workers", "expected_worker_names")
+		return nil, taskbrief.Invalid("after_workers", "expected_worker_names")
 	}
 	if len(ids) > MaxWorkerPrerequisites {
-		return nil, invalidTaskCharter("after_workers", "too_many_prerequisites")
+		return nil, taskbrief.Invalid("after_workers", "too_many_prerequisites")
 	}
 	seen := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		if id == "" || seen[id] {
-			return nil, invalidTaskCharter("after_workers", "empty_or_repeated_worker_name")
+			return nil, taskbrief.Invalid("after_workers", "empty_or_repeated_worker_name")
 		}
 		seen[id] = true
 	}
@@ -204,13 +205,13 @@ func validatePrerequisites(ctx context.Context, task api.WorkerTask, get func(st
 		return nil
 	}
 	if len(task.AfterWorkers) > MaxWorkerPrerequisites || task.ChildSessionID != "" || task.EffectiveScope().BaseOverlayID != "" {
-		return invalidTaskCharter("after_workers", "requires_fresh_primary_workspace")
+		return taskbrief.Invalid("after_workers", "requires_fresh_primary_workspace")
 	}
 	seen := make(map[string]bool, len(task.AfterWorkers))
 	for _, id := range task.AfterWorkers {
 		upstream, ok := get(id)
 		if !ok || upstream == nil || id == task.ID || seen[id] || upstream.ParentSessionID != task.ParentSessionID || upstream.ProjectID != task.ProjectID || upstream.WorkspaceRootID != task.WorkspaceRootID || upstream.PrimaryRootPath() != task.PrimaryRootPath() {
-			return invalidTaskCharter("after_workers", "requires_distinct_existing_sibling_jobs_in_same_root")
+			return taskbrief.Invalid("after_workers", "requires_distinct_existing_sibling_jobs_in_same_root")
 		}
 		seen[id] = true
 	}

@@ -1,0 +1,220 @@
+package shell
+
+import (
+	"context"
+	"errors"
+	"sort"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/schema"
+)
+
+const (
+	clearInvestigations       = "DELETE FROM " + schema.CatalogSchema + ".investigations; DELETE FROM " + schema.CatalogSchema + ".investigation_sources"
+	insertInvestigationSource = "INSERT INTO " + schema.CatalogSchema + ".investigation_sources VALUES(?,?,?,?,?,?,?)"
+	insertInvestigation       = "INSERT INTO " + schema.CatalogSchema + ".investigations VALUES(?,?,?,?,?,?)"
+)
+
+func (s *workspaceStore) refresh(ctx context.Context, visible proof) error {
+	if _, err := s.c.ExecContext(ctx, clearInvestigations); err != nil {
+		return err
+	}
+	rows, err := s.c.QueryContext(ctx, "SELECT name,kind,generation FROM main.howl_objects")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var name, kind string
+		var gen int64
+		if err := rows.Scan(&name, &kind, &gen); err != nil {
+			return err
+		}
+		var live proof
+		var evaluated bool
+		if kind == "view" {
+			live, evaluated = s.evaluated[admit.Fold(name)]
+		}
+		deps, shown, err := s.listed(ctx, "main", kind, name, live)
+		if err != nil {
+			return err
+		}
+		if !shown {
+			continue
+		}
+		sources := deps.ordered()
+		// Reading status does not inherit the partial status it describes.
+		for _, src := range deps {
+			visible.add(Source{Root: src.Root, Relation: "workspace"})
+		}
+		var observed any
+		coverage, freshness := "complete", "historical"
+		if kind == "view" {
+			freshness = "live"
+			if !evaluated {
+				coverage = "unevaluated"
+			}
+		}
+		for _, src := range sources {
+			status := "complete"
+			if src.Reason != "" {
+				status = "partial"
+				if coverage != "unevaluated" {
+					coverage = status
+				}
+			}
+			if src.Snapshot != "" {
+				observed = src.Snapshot
+			}
+			if _, err := s.c.ExecContext(ctx, insertInvestigationSource, name, src.Root, src.Snapshot, src.Relation, status, src.Reason, src.Digest); err != nil {
+				return err
+			}
+		}
+		if _, err := s.c.ExecContext(ctx, insertInvestigation, name, kind, gen, observed, coverage, freshness); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+// listed returns the evidence of one object for a listing, with what a live
+// view read. An object the caller cannot use is not shown. A failure to find
+// that out fails the listing.
+func (s *workspaceStore) listed(ctx context.Context, db, kind, name string, live proof) (deps proof, shown bool, err error) {
+	deps, err = s.objects(ctx, db, name)
+	if err != nil {
+		if kind == "view" && omitted(err) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	if len(live) != 0 {
+		deps.merge(live)
+	}
+	if err := s.authorize(ctx, deps); omitted(err) {
+		return nil, false, nil
+	} else if err != nil {
+		return nil, false, err
+	}
+	return deps, true, nil
+}
+
+// omitted reports an object the caller cannot use, which a listing leaves
+// out. A failure to find that out is never a shorter listing.
+func omitted(err error) bool {
+	kind := Kind(err)
+	return kind != "" && kind != Execution && !kind.IsUndecided()
+}
+
+func (s *session) dot(ctx context.Context, line string) error {
+	act, present, parseErr := parseDot(s.store.c, line)
+	if !present {
+		return parseErr
+	}
+	s.statements++
+	if s.statements > MaxStatements {
+		return fail(BudgetExceeded, "statement count exceeded")
+	}
+	if err := s.store.leases["main"].Validate(ctx); err != nil {
+		return err
+	}
+	if err := s.advancePrefix("dot", line, nil); err != nil {
+		return err
+	}
+	if parseErr != nil {
+		return parseErr
+	}
+	switch act.cmd {
+	case ".parameter":
+		switch act.paramOp {
+		case "clear":
+			clear(s.bindings)
+		case "set":
+			s.bindings[act.paramName] = act.paramValue
+		}
+		return nil
+	case ".tables", ".indexes", ".schema":
+		return s.list(ctx, act.cmd, act.pattern)
+	case ".mode":
+		return s.opts.setMode(act.mode)
+	case ".nullvalue":
+		s.opts.null = act.nullValue
+	case ".separator":
+		s.opts.sep = act.separator
+	case ".headers":
+		if act.header {
+			s.opts.headers = headersWithRows
+		} else {
+			s.opts.headers = headersNever
+		}
+	}
+	return nil
+}
+
+func (s *session) list(ctx context.Context, cmd, pattern string) error {
+	var lines []string
+	combined := proof{}
+	scanSchema := func(db string) (err error) {
+		// #nosec G202 -- quote escapes schema identifiers. LIKE patterns are bound.
+		query := "SELECT type,name,tbl_name,coalesce(sql,'') FROM " + quote(db) + ".sqlite_schema WHERE name LIKE ? OR tbl_name LIKE ? ORDER BY rowid"
+		rows, err := s.store.c.QueryContext(ctx, query, pattern, pattern)
+		if err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, rows.Close()) }()
+		for rows.Next() {
+			var kind, name, table, ddl string
+			if err := rows.Scan(&kind, &name, &table, &ddl); err != nil {
+				return err
+			}
+			if strings.HasPrefix(table, "howl_") || strings.HasPrefix(name, "sqlite_") {
+				continue
+			}
+			if allowed, _ := s.store.policy.MayRead(db, table); !allowed {
+				continue
+			}
+			deps, shown, err := s.store.listed(ctx, db, kind, table, nil)
+			if err != nil {
+				return err
+			}
+			if !shown {
+				continue
+			}
+			combined.merge(deps)
+			if db != "main" && db != "temp" {
+				name = db + "." + name
+			}
+			switch cmd {
+			case ".tables":
+				if kind == "table" || kind == "view" {
+					lines = append(lines, name)
+				}
+			case ".indexes":
+				if kind == "index" {
+					lines = append(lines, name)
+				}
+			case ".schema":
+				if o := s.store.policy.Object(db, table); o.Kind == schema.Graph || o.Kind == schema.Record {
+					ddl = o.SQL
+				}
+				if ddl != "" {
+					lines = append(lines, ddl+";")
+				}
+			}
+		}
+		return rows.Err()
+	}
+	for db := range s.store.policy.Schemas {
+		if err := scanSchema(db); err != nil {
+			return err
+		}
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	if cmd != ".schema" {
+		sort.Strings(lines)
+	}
+	return s.emit(ctx, combined, []byte(strings.Join(lines, "\n")+"\n"), nil)
+}

@@ -3,21 +3,29 @@ id: SCAN_COMPARE_FINGERPRINT_SCHEME_MISMATCH
 kind: schema
 on: tool.rejected
 selector:
-  tools:
-    - scan_compare
-requires_facts: [paintedwolf.rejection_code]
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {argument: new_scan_id}
+requires_facts: [paintedwolf.database_query, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_COMPARE_FINGERPRINT_SCHEME_MISMATCH"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scan_compare
 message: Finding identity scheme changed — comparison is incompatible
-what: The two scans use different finding fingerprint schemes.
+what: '{% if paintedwolf.database_query %}The two scans passed to scan_comparison() use different finding fingerprint schemes.{% else %}The two scans use different finding fingerprint schemes.{% endif %}'
 cause: Their finding identities were generated under incompatible normalization rules.
 why: Cross-scheme matching would misclassify persisted, introduced, or resolved findings.
-fix: Compare scans with the same fingerprint scheme, or establish a new baseline under the current scheme.
+fix: '{% if paintedwolf.database_query %}Query scan_runs for scans sharing the same fingerprint_scheme before calling scan_comparison(), or establish a new baseline under the current scheme.{% else %}Compare scans with the same fingerprint scheme, or establish a new baseline under the current scheme.{% endif %}'
 instead: Branch on Code; keep comparison within one fingerprint scheme
 x-paintedwolf-scenarios:
   - id: default
+    vars:
+      database_query: true
+      detail: incompatible scans
+      path: src/main.go
+      profile: coordinator
+      tool: command
+  - id: scan_tool
     vars:
       detail: incompatible scans
       path: src/main.go

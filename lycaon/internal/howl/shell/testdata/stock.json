@@ -1,0 +1,1339 @@
+{
+  "version": "3.55.0 2026-12-07 14:18:39 c63252be05c68d554991a6c822b67595ea358916c16f2c27d1c611000e56a985 (64-bit)",
+  "cases": [
+    {
+      "flags": [],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": true,
+      "out": "a,b||Ω|\n\"quoted\"| leading |row;2|2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": false,
+      "out": "a,b||Ω|\n\"quoted\"| leading |row;2|2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-list"
+      ],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": true,
+      "out": "a,b||Ω|\n\"quoted\"| leading |row;2|2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-list"
+      ],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": false,
+      "out": "a,b||Ω|\n\"quoted\"| leading |row;2|2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-header"
+      ],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": true,
+      "out": "x|y|u|blank\na,b||Ω|\n\"quoted\"| leading |row;2|2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-header"
+      ],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": false,
+      "out": "x|y|u|blank\na,b||Ω|\n\"quoted\"| leading |row;2|2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-line"
+      ],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": true,
+      "out": "    x: a,b\n    y: \n    u: Ω\nblank: \n\n    x: \"quoted\"\n    y:  leading \n    u: row;2\nblank: 2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-line"
+      ],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": false,
+      "out": "    x: a,b\n    y: \n    u: Ω\nblank: \n\n    x: \"quoted\"\n    y:  leading \n    u: row;2\nblank: 2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-column"
+      ],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": true,
+      "out": "   x          y        u    blank\n--------  ---------  -----  -----\na,b                  Ω\n\"quoted\"   leading   row;2  2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-column"
+      ],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": false,
+      "out": "   x          y        u    blank\n--------  ---------  -----  -----\na,b                  Ω\n\"quoted\"   leading   row;2  2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-column",
+        "-noheader"
+      ],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": true,
+      "out": "a,b                  Ω\n\"quoted\"   leading   row;2  2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-column",
+        "-noheader"
+      ],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": false,
+      "out": "a,b                  Ω\n\"quoted\"   leading   row;2  2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-csv"
+      ],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": true,
+      "out": "\"a,b\",,\"Ω\",\"\"\r\n\"\"\"quoted\"\"\",\" leading \",row;2,2\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-csv"
+      ],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": false,
+      "out": "\"a,b\",,\"Ω\",\"\"\r\n\"\"\"quoted\"\"\",\" leading \",row;2,2\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-csv",
+        "-header"
+      ],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": true,
+      "out": "x,y,u,blank\r\n\"a,b\",,\"Ω\",\"\"\r\n\"\"\"quoted\"\"\",\" leading \",row;2,2\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-csv",
+        "-header"
+      ],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": false,
+      "out": "x,y,u,blank\r\n\"a,b\",,\"Ω\",\"\"\r\n\"\"\"quoted\"\"\",\" leading \",row;2,2\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-header",
+        "-csv"
+      ],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": true,
+      "out": "x,y,u,blank\r\n\"a,b\",,\"Ω\",\"\"\r\n\"\"\"quoted\"\"\",\" leading \",row;2,2\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-header",
+        "-csv"
+      ],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": false,
+      "out": "x,y,u,blank\r\n\"a,b\",,\"Ω\",\"\"\r\n\"\"\"quoted\"\"\",\" leading \",row;2,2\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-json"
+      ],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": true,
+      "out": "[{\"x\":\"a,b\",\"y\":null,\"u\":\"Ω\",\"blank\":\"\"},\n{\"x\":\"\\\"quoted\\\"\",\"y\":\" leading \",\"u\":\"row;2\",\"blank\":\"2\"}]\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-json"
+      ],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": false,
+      "out": "[{\"x\":\"a,b\",\"y\":null,\"u\":\"Ω\",\"blank\":\"\"},\n{\"x\":\"\\\"quoted\\\"\",\"y\":\" leading \",\"u\":\"row;2\",\"blank\":\"2\"}]\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-batch",
+        "-bail",
+        "-header",
+        "-list"
+      ],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": true,
+      "out": "x|y|u|blank\na,b||Ω|\n\"quoted\"| leading |row;2|2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-batch",
+        "-bail",
+        "-header",
+        "-list"
+      ],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": false,
+      "out": "x|y|u|blank\na,b||Ω|\n\"quoted\"| leading |row;2|2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-separator",
+        ":",
+        "-nullvalue",
+        "NA",
+        "-header"
+      ],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": true,
+      "out": "x:y:u:blank\na,b:NA:Ω:\n\"quoted\": leading :row;2:2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-separator",
+        ":",
+        "-nullvalue",
+        "NA",
+        "-header"
+      ],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": false,
+      "out": "x:y:u:blank\na,b:NA:Ω:\n\"quoted\": leading :row;2:2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-header",
+        "-noheader"
+      ],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": true,
+      "out": "a,b||Ω|\n\"quoted\"| leading |row;2|2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-header",
+        "-noheader"
+      ],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": false,
+      "out": "a,b||Ω|\n\"quoted\"| leading |row;2|2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-readonly"
+      ],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": true,
+      "out": "a,b||Ω|\n\"quoted\"| leading |row;2|2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-readonly"
+      ],
+      "sql": "SELECT 'a,b' AS x, NULL AS y, 'Ω' AS u, '' AS blank\nUNION ALL SELECT '\"quoted\"', ' leading ', 'row;2', '2' ORDER BY x DESC;",
+      "stdin": false,
+      "out": "a,b||Ω|\n\"quoted\"| leading |row;2|2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-json"
+      ],
+      "sql": "SELECT 1 AS x, NULL AS x, 'x'||char(10)||'y' AS y, 'A&B' AS amp;",
+      "stdin": false,
+      "out": "[{\"x\":1,\"x\":null,\"y\":\"x\\ny\",\"amp\":\"A&B\"}]\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-json"
+      ],
+      "sql": "SELECT 1 WHERE 0; SELECT 'quoted;''ok' AS q; SELECT 2;",
+      "stdin": false,
+      "out": "[{\"q\":\"quoted;'ok\"}]\n[{\"2\":2}]\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-list",
+        "-header"
+      ],
+      "sql": "SELECT 1 AS x, NULL AS x, 'x'||char(10)||'y' AS y, 'A&B' AS amp;",
+      "stdin": false,
+      "out": "x|x|y|amp\n1||x\ny|A&B\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-list",
+        "-header"
+      ],
+      "sql": "SELECT 1 WHERE 0; SELECT 'quoted;''ok' AS q; SELECT 2;",
+      "stdin": false,
+      "out": "1\nq\nquoted;'ok\n2\n2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-csv",
+        "-header"
+      ],
+      "sql": "SELECT 1 AS x, NULL AS x, 'x'||char(10)||'y' AS y, 'A&B' AS amp;",
+      "stdin": false,
+      "out": "x,x,y,amp\r\n1,,\"x\ny\",A&B\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-csv",
+        "-header"
+      ],
+      "sql": "SELECT 1 WHERE 0; SELECT 'quoted;''ok' AS q; SELECT 2;",
+      "stdin": false,
+      "out": "1\r\nq\r\n\"quoted;'ok\"\r\n2\r\n2\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [],
+      "sql": "SELECT 1 WHERE 0;",
+      "stdin": false,
+      "out": "",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [],
+      "sql": "SELECT * FROM no_such_table;",
+      "stdin": false,
+      "out": "",
+      "diagnostic": true,
+      "status": 1
+    },
+    {
+      "flags": [],
+      "sql": "SELECT 'unterminated",
+      "stdin": false,
+      "out": "",
+      "diagnostic": true,
+      "status": 1
+    },
+    {
+      "flags": [],
+      "sql": ".mode csv\n.headers on\nSELECT char(97,34,98) AS q, NULL AS n;\n",
+      "stdin": true,
+      "out": "q,n\r\n\"a\"\"b\",\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-json"
+      ],
+      "sql": "SELECT 1.0 AS x, -10.5 AS big, 'A B' AS q, 'a'||char(10)||'b' AS line, '中' AS u, '🔎' AS emoji;",
+      "stdin": false,
+      "out": "[{\"x\":1.0,\"big\":-10.5,\"q\":\"A B\",\"line\":\"a\\nb\",\"u\":\"中\",\"emoji\":\"🔎\"}]\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-json"
+      ],
+      "sql": "SELECT 1.0 a, 1e-10 b,1e10 c, 0.123456789012345678 d;",
+      "stdin": false,
+      "out": "[{\"a\":1.0,\"b\":1.0e-10,\"c\":10000000000.0,\"d\":0.12345678901234568}]\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-json"
+      ],
+      "sql": "SELECT 'a'||char(10)||'b' AS s,'x' AS t UNION ALL SELECT 'hi', '1'||char(10)||'2' ORDER BY 1;",
+      "stdin": false,
+      "out": "[{\"s\":\"a\\nb\",\"t\":\"x\"},\n{\"s\":\"hi\",\"t\":\"1\\n2\"}]\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-json"
+      ],
+      "sql": "SELECT char(9)||'a'||char(10)||'b' q, 2 n;",
+      "stdin": false,
+      "out": "[{\"q\":\"\\ta\\nb\",\"n\":2}]\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-json"
+      ],
+      "sql": "SELECT x'004162' b, '1'||char(0)||'z' t;",
+      "stdin": false,
+      "out": "[{\"b\":\"\\u0000\\u0041\\u0062\",\"t\":\"1\"}]\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-json"
+      ],
+      "sql": "SELECT 9e999 a, -9e999 b;",
+      "stdin": false,
+      "out": "[{\"a\":9.0e+999,\"b\":-9.0e+999}]\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-list"
+      ],
+      "sql": "SELECT 1.0 AS x, -10.5 AS big, 'A B' AS q, 'a'||char(10)||'b' AS line, '中' AS u, '🔎' AS emoji;",
+      "stdin": false,
+      "out": "1.0|-10.5|A B|a\nb|中|🔎\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-list"
+      ],
+      "sql": "SELECT 1.0 a, 1e-10 b,1e10 c, 0.123456789012345678 d;",
+      "stdin": false,
+      "out": "1.0|1.0e-10|10000000000.0|0.12345678901234568\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-list"
+      ],
+      "sql": "SELECT 'a'||char(10)||'b' AS s,'x' AS t UNION ALL SELECT 'hi', '1'||char(10)||'2' ORDER BY 1;",
+      "stdin": false,
+      "out": "a\nb|x\nhi|1\n2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-list"
+      ],
+      "sql": "SELECT char(9)||'a'||char(10)||'b' q, 2 n;",
+      "stdin": false,
+      "out": "\ta\nb|2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-list"
+      ],
+      "sql": "SELECT x'004162' b, '1'||char(0)||'z' t;",
+      "stdin": false,
+      "out": "^@Ab|1\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-list"
+      ],
+      "sql": "SELECT 9e999 a, -9e999 b;",
+      "stdin": false,
+      "out": "Inf|-Inf\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-csv"
+      ],
+      "sql": "SELECT 1.0 AS x, -10.5 AS big, 'A B' AS q, 'a'||char(10)||'b' AS line, '中' AS u, '🔎' AS emoji;",
+      "stdin": false,
+      "out": "1.0,-10.5,\"A B\",\"a\nb\",\"中\",\"🔎\"\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-csv"
+      ],
+      "sql": "SELECT 1.0 a, 1e-10 b,1e10 c, 0.123456789012345678 d;",
+      "stdin": false,
+      "out": "1.0,1.0e-10,10000000000.0,0.12345678901234568\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-csv"
+      ],
+      "sql": "SELECT 'a'||char(10)||'b' AS s,'x' AS t UNION ALL SELECT 'hi', '1'||char(10)||'2' ORDER BY 1;",
+      "stdin": false,
+      "out": "\"a\nb\",x\r\nhi,\"1\n2\"\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-csv"
+      ],
+      "sql": "SELECT char(9)||'a'||char(10)||'b' q, 2 n;",
+      "stdin": false,
+      "out": "\"\ta\nb\",2\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-csv"
+      ],
+      "sql": "SELECT x'004162' b, '1'||char(0)||'z' t;",
+      "stdin": false,
+      "out": "\"\u0000Ab\",1\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-csv"
+      ],
+      "sql": "SELECT 9e999 a, -9e999 b;",
+      "stdin": false,
+      "out": "Inf,-Inf\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-column"
+      ],
+      "sql": "SELECT 1.0 AS x, -10.5 AS big, 'A B' AS q, 'a'||char(10)||'b' AS line, '中' AS u, '🔎' AS emoji;",
+      "stdin": false,
+      "out": " x    big    q   line  u   emoji\n---  -----  ---  ----  --  -----\n1.0  -10.5  A B  a     中  🔎\n                 b\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-column"
+      ],
+      "sql": "SELECT 1.0 a, 1e-10 b,1e10 c, 0.123456789012345678 d;",
+      "stdin": false,
+      "out": " a      b           c                 d\n---  -------  -------------  -------------------\n1.0  1.0e-10  10000000000.0  0.12345678901234568\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-column"
+      ],
+      "sql": "SELECT 'a'||char(10)||'b' AS s,'x' AS t UNION ALL SELECT 'hi', '1'||char(10)||'2' ORDER BY 1;",
+      "stdin": false,
+      "out": "s   t\n--  -\na   x\nb\n\nhi  1\n    2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-column"
+      ],
+      "sql": "SELECT char(9)||'a'||char(10)||'b' q, 2 n;",
+      "stdin": false,
+      "out": "    q      n\n---------  -\n        a  2\nb\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-column"
+      ],
+      "sql": "SELECT x'004162' b, '1'||char(0)||'z' t;",
+      "stdin": false,
+      "out": " b    t\n----  -\n^@Ab  1\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-column"
+      ],
+      "sql": "SELECT 9e999 a, -9e999 b;",
+      "stdin": false,
+      "out": " a    b\n---  ----\nInf  -Inf\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-column",
+        "-noheader"
+      ],
+      "sql": "SELECT 1.0 AS x, -10.5 AS big, 'A B' AS q, 'a'||char(10)||'b' AS line, '中' AS u, '🔎' AS emoji;",
+      "stdin": false,
+      "out": "1.0  -10.5  A B  a  中  🔎\n                 b\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-column",
+        "-noheader"
+      ],
+      "sql": "SELECT 1.0 a, 1e-10 b,1e10 c, 0.123456789012345678 d;",
+      "stdin": false,
+      "out": "1.0  1.0e-10  10000000000.0  0.12345678901234568\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-column",
+        "-noheader"
+      ],
+      "sql": "SELECT 'a'||char(10)||'b' AS s,'x' AS t UNION ALL SELECT 'hi', '1'||char(10)||'2' ORDER BY 1;",
+      "stdin": false,
+      "out": "a   x\nb\n\nhi  1\n    2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-column",
+        "-noheader"
+      ],
+      "sql": "SELECT char(9)||'a'||char(10)||'b' q, 2 n;",
+      "stdin": false,
+      "out": "        a  2\nb\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-column",
+        "-noheader"
+      ],
+      "sql": "SELECT x'004162' b, '1'||char(0)||'z' t;",
+      "stdin": false,
+      "out": "^@Ab  1\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-column",
+        "-noheader"
+      ],
+      "sql": "SELECT 9e999 a, -9e999 b;",
+      "stdin": false,
+      "out": "Inf  -Inf\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-line"
+      ],
+      "sql": "SELECT 1.0 AS x, -10.5 AS big, 'A B' AS q, 'a'||char(10)||'b' AS line, '中' AS u, '🔎' AS emoji;",
+      "stdin": false,
+      "out": "    x: 1.0\n  big: -10.5\n    q: A B\n line: a\n       b\n    u: 中\nemoji: 🔎\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-line"
+      ],
+      "sql": "SELECT 1.0 a, 1e-10 b,1e10 c, 0.123456789012345678 d;",
+      "stdin": false,
+      "out": "a: 1.0\nb: 1.0e-10\nc: 10000000000.0\nd: 0.12345678901234568\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-line"
+      ],
+      "sql": "SELECT 'a'||char(10)||'b' AS s,'x' AS t UNION ALL SELECT 'hi', '1'||char(10)||'2' ORDER BY 1;",
+      "stdin": false,
+      "out": "s: a\n   b\nt: x\n\ns: hi\nt: 1\n   2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-line"
+      ],
+      "sql": "SELECT char(9)||'a'||char(10)||'b' q, 2 n;",
+      "stdin": false,
+      "out": "q: \ta\n   b\nn: 2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-line"
+      ],
+      "sql": "SELECT x'004162' b, '1'||char(0)||'z' t;",
+      "stdin": false,
+      "out": "b: ^@Ab\nt: 1\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-line"
+      ],
+      "sql": "SELECT 9e999 a, -9e999 b;",
+      "stdin": false,
+      "out": "a: Inf\nb: -Inf\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-header"
+      ],
+      "sql": "SELECT 1 AS a, 2 AS b WHERE 0;\n",
+      "stdin": false,
+      "out": "a|b\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-header"
+      ],
+      "sql": "SELECT 1 AS a, 2 AS b;",
+      "stdin": false,
+      "out": "a|b\n1|2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-csv",
+        "-header"
+      ],
+      "sql": "SELECT 1 AS a, 2 AS b WHERE 0;\n",
+      "stdin": false,
+      "out": "a,b\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-csv",
+        "-header"
+      ],
+      "sql": "SELECT 1 AS a, 2 AS b;",
+      "stdin": false,
+      "out": "a,b\r\n1,2\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-column"
+      ],
+      "sql": "SELECT 1 AS a, 2 AS b WHERE 0;\n",
+      "stdin": false,
+      "out": "a  b\n-  -\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-column"
+      ],
+      "sql": "SELECT 1 AS a, 2 AS b;",
+      "stdin": false,
+      "out": "a  b\n-  -\n1  2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-header",
+        "-column"
+      ],
+      "sql": "SELECT 1 AS a, 2 AS b WHERE 0;\n",
+      "stdin": false,
+      "out": "a  b\n-  -\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-header",
+        "-column"
+      ],
+      "sql": "SELECT 1 AS a, 2 AS b;",
+      "stdin": false,
+      "out": "a  b\n-  -\n1  2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-noheader",
+        "-column"
+      ],
+      "sql": "SELECT 1 AS a, 2 AS b WHERE 0;\n",
+      "stdin": false,
+      "out": "",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-noheader",
+        "-column"
+      ],
+      "sql": "SELECT 1 AS a, 2 AS b;",
+      "stdin": false,
+      "out": "1  2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-column",
+        "-list"
+      ],
+      "sql": "SELECT 1 AS a, 2 AS b WHERE 0;\n",
+      "stdin": false,
+      "out": "",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-column",
+        "-list"
+      ],
+      "sql": "SELECT 1 AS a, 2 AS b;",
+      "stdin": false,
+      "out": "1|2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-header",
+        "-line"
+      ],
+      "sql": "SELECT 1 AS a, 2 AS b WHERE 0;\n",
+      "stdin": false,
+      "out": "",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-header",
+        "-line"
+      ],
+      "sql": "SELECT 1 AS a, 2 AS b;",
+      "stdin": false,
+      "out": "a: 1\nb: 2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-header",
+        "-json"
+      ],
+      "sql": "SELECT 1 AS a, 2 AS b WHERE 0;\n",
+      "stdin": false,
+      "out": "",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-header",
+        "-json"
+      ],
+      "sql": "SELECT 1 AS a, 2 AS b;",
+      "stdin": false,
+      "out": "[{\"a\":1,\"b\":2}]\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-header",
+        "-csv",
+        "-noheader"
+      ],
+      "sql": "SELECT 1 AS a, 2 AS b WHERE 0;\n",
+      "stdin": false,
+      "out": "",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-header",
+        "-csv",
+        "-noheader"
+      ],
+      "sql": "SELECT 1 AS a, 2 AS b;",
+      "stdin": false,
+      "out": "1,2\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [],
+      "sql": ".headers on\nSELECT 1 AS a, 2 AS b WHERE 0;\nSELECT NULL AS a, 2 AS b;\n",
+      "stdin": true,
+      "out": "a|b\n|2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [],
+      "sql": ".mode column\nSELECT 1 AS a, 2 AS b WHERE 0;\nSELECT NULL AS a, 2 AS b;\n",
+      "stdin": true,
+      "out": "a  b\n-  -\na  b\n-  -\n   2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [],
+      "sql": ".mode column\n.headers on\nSELECT 1 AS a, 2 AS b WHERE 0;\nSELECT NULL AS a, 2 AS b;\n",
+      "stdin": true,
+      "out": "a  b\n-  -\n   2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [],
+      "sql": ".headers off\n.mode column\nSELECT 1 AS a, 2 AS b WHERE 0;\nSELECT NULL AS a, 2 AS b;\n",
+      "stdin": true,
+      "out": "  2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [],
+      "sql": ".headers on\n.mode csv\nSELECT 1 AS a, 2 AS b WHERE 0;\nSELECT NULL AS a, 2 AS b;\n",
+      "stdin": true,
+      "out": "a,b\r\n,2\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [],
+      "sql": ".mode csv\n.mode column\nSELECT 1 AS a, 2 AS b WHERE 0;\nSELECT NULL AS a, 2 AS b;\n",
+      "stdin": true,
+      "out": "a  b\n-  -\na  b\n-  -\n   2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-header"
+      ],
+      "sql": ".mode csv\nSELECT 1 AS a, 2 AS b WHERE 0;\nSELECT NULL AS a, 2 AS b;\n",
+      "stdin": true,
+      "out": "a,b\r\na,b\r\n,2\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-header"
+      ],
+      "sql": ".headers on\nSELECT 1 AS a, 2 AS b WHERE 0;\nSELECT NULL AS a, 2 AS b;\n",
+      "stdin": true,
+      "out": "a|b\n|2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-header"
+      ],
+      "sql": ".headers off\nSELECT 1 AS a, 2 AS b WHERE 0;\nSELECT NULL AS a, 2 AS b;\n",
+      "stdin": true,
+      "out": "|2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-column"
+      ],
+      "sql": ".mode list\nSELECT 1 AS a, 2 AS b WHERE 0;\nSELECT NULL AS a, 2 AS b;\n",
+      "stdin": true,
+      "out": "|2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-csv"
+      ],
+      "sql": ".headers on\nSELECT 1 AS a, 2 AS b WHERE 0;\nSELECT NULL AS a, 2 AS b;\n",
+      "stdin": true,
+      "out": "a,b\r\n,2\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-separator",
+        ":"
+      ],
+      "sql": ".mode csv\nSELECT 1 AS a, 2 AS b WHERE 0;\nSELECT NULL AS a, 2 AS b;\n",
+      "stdin": true,
+      "out": ",2\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-nullvalue",
+        "NA"
+      ],
+      "sql": ".mode csv\nSELECT 1 AS a, 2 AS b WHERE 0;\nSELECT NULL AS a, 2 AS b;\n",
+      "stdin": true,
+      "out": ",2\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [],
+      "sql": ".separator :\n.mode csv\nSELECT 1 AS a, 2 AS b WHERE 0;\nSELECT NULL AS a, 2 AS b;\n",
+      "stdin": true,
+      "out": ",2\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-separator",
+        ":",
+        "-csv"
+      ],
+      "sql": "SELECT NULL AS a, 2 AS b;",
+      "stdin": false,
+      "out": ",2\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-csv",
+        "-separator",
+        ":"
+      ],
+      "sql": "SELECT NULL AS a, 2 AS b;",
+      "stdin": false,
+      "out": ":2\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-nullvalue",
+        "NA",
+        "-csv"
+      ],
+      "sql": "SELECT NULL AS a, 2 AS b;",
+      "stdin": false,
+      "out": ",2\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-nullvalue",
+        "NA",
+        "-list"
+      ],
+      "sql": "SELECT NULL AS a, 2 AS b;",
+      "stdin": false,
+      "out": "|2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-nullvalue",
+        "NA",
+        "-json"
+      ],
+      "sql": "SELECT NULL AS a, 2 AS b;",
+      "stdin": false,
+      "out": "[{\"a\":null,\"b\":2}]\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-nullvalue",
+        "NA",
+        "-column"
+      ],
+      "sql": "SELECT NULL AS a, 2 AS b;",
+      "stdin": false,
+      "out": "a  b\n-  -\n   2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-nullvalue",
+        "NA",
+        "-line"
+      ],
+      "sql": "SELECT NULL AS a, 2 AS b;",
+      "stdin": false,
+      "out": "a: \nb: 2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-separator",
+        ":",
+        "-list"
+      ],
+      "sql": "SELECT NULL AS a, 2 AS b;",
+      "stdin": false,
+      "out": "|2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-separator",
+        ":",
+        "-column"
+      ],
+      "sql": "SELECT NULL AS a, 2 AS b;",
+      "stdin": false,
+      "out": "a  b\n-  -\n   2\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-header"
+      ],
+      "sql": "CREATE TEMP TABLE t(a); INSERT INTO t VALUES(1) RETURNING a; UPDATE t SET a=2 WHERE a>9 RETURNING a; DELETE FROM t;",
+      "stdin": false,
+      "out": "a\n1\na\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-column"
+      ],
+      "sql": "SELECT abs(-9223372036854775808) AS a;",
+      "stdin": false,
+      "out": "",
+      "diagnostic": true,
+      "status": 1
+    },
+    {
+      "flags": [
+        "-json"
+      ],
+      "sql": "SELECT abs(-9223372036854775808) AS a;",
+      "stdin": false,
+      "out": "",
+      "diagnostic": true,
+      "status": 1
+    },
+    {
+      "flags": [
+        "-line"
+      ],
+      "sql": "SELECT abs(-9223372036854775808) AS a;",
+      "stdin": false,
+      "out": "",
+      "diagnostic": true,
+      "status": 1
+    },
+    {
+      "flags": [
+        "-csv"
+      ],
+      "sql": "SELECT char(1)||'a' AS t, char(27)||'[0m' AS e, char(13)||'x' AS c, char(127) AS d, 3 AS \"k\u0001\";",
+      "stdin": false,
+      "out": "\"\u0001a\",\"\u001b[0m\",\"\rx\",\"\",3\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-csv"
+      ],
+      "sql": "SELECT x'01' AS a, x'2c' AS b, x'20' AS c, x'22' AS d, x'' AS e, x'c3a9' AS f, x'0a41' AS g;",
+      "stdin": false,
+      "out": "\"\u0001\",\",\",\" \",\"\"\"\",,\"é\",\"\nA\"\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-csv",
+        "-header"
+      ],
+      "sql": "SELECT char(1)||'a' AS t, char(27)||'[0m' AS e, char(13)||'x' AS c, char(127) AS d, 3 AS \"k\u0001\";",
+      "stdin": false,
+      "out": "t,e,c,d,\"k\u0001\"\r\n\"\u0001a\",\"\u001b[0m\",\"\rx\",\"\",3\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-csv",
+        "-header"
+      ],
+      "sql": "SELECT x'01' AS a, x'2c' AS b, x'20' AS c, x'22' AS d, x'' AS e, x'c3a9' AS f, x'0a41' AS g;",
+      "stdin": false,
+      "out": "a,b,c,d,e,f,g\r\n\"\u0001\",\",\",\" \",\"\"\"\",,\"é\",\"\nA\"\r\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-list"
+      ],
+      "sql": "SELECT char(1)||'a' AS t, char(27)||'[0m' AS e, char(13)||'x' AS c, char(127) AS d, 3 AS \"k\u0001\";",
+      "stdin": false,
+      "out": "^Aa|^[[0m|^Mx||3\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-list"
+      ],
+      "sql": "SELECT x'01' AS a, x'2c' AS b, x'20' AS c, x'22' AS d, x'' AS e, x'c3a9' AS f, x'0a41' AS g;",
+      "stdin": false,
+      "out": "^A|,| |\"||é|\nA\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-line"
+      ],
+      "sql": "SELECT char(1)||'a' AS t, char(27)||'[0m' AS e, char(13)||'x' AS c, char(127) AS d, 3 AS \"k\u0001\";",
+      "stdin": false,
+      "out": "t: ^Aa\ne: ^[[0m\nc: ^Mx\nd: \nk\u0001: 3\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-line"
+      ],
+      "sql": "SELECT x'01' AS a, x'2c' AS b, x'20' AS c, x'22' AS d, x'' AS e, x'c3a9' AS f, x'0a41' AS g;",
+      "stdin": false,
+      "out": "a: ^A\nb: ,\nc:  \nd: \"\ne: \nf: é\ng: \n   A\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-json"
+      ],
+      "sql": "SELECT char(1)||'a' AS t, char(27)||'[0m' AS e, char(13)||'x' AS c, char(127) AS d, 3 AS \"k\u0001\";",
+      "stdin": false,
+      "out": "[{\"t\":\"\\u0001a\",\"e\":\"\\u001b[0m\",\"c\":\"\\rx\",\"d\":\"\",\"k\\u0001\":3}]\n",
+      "diagnostic": false,
+      "status": 0
+    },
+    {
+      "flags": [
+        "-json"
+      ],
+      "sql": "SELECT x'01' AS a, x'2c' AS b, x'20' AS c, x'22' AS d, x'' AS e, x'c3a9' AS f, x'0a41' AS g;",
+      "stdin": false,
+      "out": "[{\"a\":\"\\u0001\",\"b\":\"\\u002c\",\"c\":\"\\u0020\",\"d\":\"\\u0022\",\"e\":\"\",\"f\":\"\\u00c3\\u00a9\",\"g\":\"\\u000a\\u0041\"}]\n",
+      "diagnostic": false,
+      "status": 0
+    }
+  ]
+}

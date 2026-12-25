@@ -1,5 +1,6 @@
-import type { HistoryRetentionPolicy, HistoryRetentionRule, HistoryStorageLane, HistoryStorageLaneId } from "../../api/types.ts";
+import type { HistoryRetentionPolicy, HistoryRetentionRule, HistoryStorageLane, HistoryStorageLaneId, LocalDataBucketId } from "../../api/types.ts";
 import { HISTORY_STORAGE_LANE_ID } from "../../api/vocab.generated.ts";
+import { cacheBucketCopy, isCacheBucket } from "./cache-settings-copy.ts";
 
 export const HISTORY_CLASSES = [
   { id: "recordings", label: "Recordings", loss: "Replay of removed recordings" },
@@ -49,16 +50,14 @@ const STORAGE_LANES = {
   checkpoint_content: "Checkpoint content", source_content: "File revision content",
   model_and_evidence: "Model responses and evidence", recordings: "Recordings",
   artifacts: "Saved artifacts", artifact_cleanup: "Artifact cleanup pending", "upgrade-recovery": "Upgrade recovery snapshots",
-  "document-outbox": "Preserved editor work", debug_logs: "Diagnostic logs", "worker-branches": "Worker branches",
+  "document-outbox": "Preserved editor work", "worker-branches": cacheBucketCopy("worker_branches").label,
   "worker-baselines": "Worker baselines", attachments: "Attachments", drafts: "Draft workspaces",
-  restore_recovery: "Backup restore recovery",
-  web_index: "Web search index", source_observations: "Source observations", source_catalog: "Source catalog",
-  fetch_cache: "Downloaded page cache", osv_cache: "Vulnerability cache", modelfeed: "Model catalog cache",
-  pricing_cache: "Pricing cache", browser_cache: "Browser cache", extension_cache: "Extension cache", scan_scratch: "Temporary scan files",
-  "session-checkpoints": "Chat checkpoint storage", session_scratch: "Session scratch files",
-} as const satisfies Record<HistoryStorageLaneId, string>;
+  restore_recovery: "Backup restore recovery", "session-checkpoints": "Chat checkpoint storage",
+} as const satisfies Record<Exclude<HistoryStorageLaneId, LocalDataBucketId>, string>;
 
+/** A storage group has one name wherever Settings lists it. */
 export function historyLaneLabel(id: HistoryStorageLaneId): string {
+  if (isCacheBucket(id)) return cacheBucketCopy(id).label;
   return Object.hasOwn(STORAGE_LANES, id) ? STORAGE_LANES[id] : "Unrecognized retained data";
 }
 

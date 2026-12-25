@@ -225,7 +225,7 @@ func isStringLike(t types.Type) bool {
 }
 
 func nonEmptyConstString(info *types.Info, expr ast.Expr) (string, bool) {
-	if value, ok := invariants.StringLit(expr); ok {
+	if value, ok := invariants.LiteralString(expr); ok {
 		return value, value != ""
 	}
 	tv, ok := info.Types[expr]

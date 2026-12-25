@@ -2,8 +2,6 @@ package projectpaths
 
 import (
 	"context"
-	"errors"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"os"
 )
 
@@ -16,7 +14,7 @@ func (p *ProgramPaths) OpenExecutable(ctx context.Context, operand string) (*os.
 		return nil, err
 	}
 	if bound.Null {
-		return nil, &PathError{Code: policycode.CommandOperandInvalid, Operand: operand, Cause: errors.New("null device is not an executable input")}
+		return nil, invalidOperand(operand, OperandNullDevice)
 	}
 	file, err := bound.OpenLaunchMetadata(false)
 	if err != nil {

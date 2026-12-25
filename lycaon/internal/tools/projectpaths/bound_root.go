@@ -14,7 +14,7 @@ import (
 // OpenSharedRoot validates and opens the held directory root for reuse across a walk.
 func (p BoundPath) OpenSharedRoot() (*fseffect.ReadRoot, error) {
 	if p.Null {
-		return nil, invalidOperand(p.Resolved.DisplayPath, "null device is not a directory entry")
+		return nil, invalidOperand(p.Resolved.DisplayPath, OperandNullDevice)
 	}
 	return p.openRoot()
 }
@@ -22,7 +22,7 @@ func (p BoundPath) OpenSharedRoot() (*fseffect.ReadRoot, error) {
 // AdmitPathRead rechecks read admission for actual under the bound authority.
 func (p BoundPath) AdmitPathRead(actual string) error {
 	if p.Null {
-		return invalidOperand(p.Resolved.DisplayPath, "null input is an empty stream, not a file")
+		return invalidOperand(p.Resolved.DisplayPath, OperandNullDevice)
 	}
 	if err := p.Validate(); err != nil {
 		return err
@@ -36,7 +36,7 @@ func (p BoundPath) AdmitPathRead(actual string) error {
 // OpenWithRoot reads through shared when non-nil, rechecking bound identity and read admission.
 func (p BoundPath) OpenWithRoot(shared *fseffect.ReadRoot) (*os.File, error) {
 	if p.Null {
-		return nil, &PathError{Code: policycode.CommandOperandInvalid, Cause: errors.New("null input is an empty stream, not a file")}
+		return nil, invalidOperand(p.Resolved.DisplayPath, OperandNullDevice)
 	}
 	if settingsoverlay.IsRecoveryRelPath(p.Resolved.ScopeRel) || settingsoverlay.HasRecoverySegment(p.Resolved.Abs) || settingsoverlay.IsRecoveryOnlyDir(p.Resolved.Abs) {
 		return nil, PathOperationError(p.Resolved.DisplayPath, &os.PathError{Op: "open", Path: p.Resolved.DisplayPath, Err: os.ErrNotExist})
@@ -59,6 +59,10 @@ func (p BoundPath) OpenWithRoot(shared *fseffect.ReadRoot) (*os.File, error) {
 		if ownsRoot {
 			_ = root.Close()
 		}
+	}
+	if err := p.checkDatabaseLink(root); err != nil {
+		closeRoot()
+		return nil, err
 	}
 	file, err := root.OpenExact(p.exactRelative)
 	if err != nil {
@@ -92,7 +96,7 @@ func (p BoundPath) openRoot() (*fseffect.ReadRoot, error) {
 	info, err := file.Stat()
 	err = errors.Join(err, file.Close())
 	if err == nil && !os.SameFile(info, p.rootInfo) {
-		err = invalidOperand(p.Resolved.DisplayPath, "held root identity changed")
+		err = invalidOperand(p.Resolved.DisplayPath, OperandFolderChanged)
 	}
 	if err == nil {
 		err = p.Validate()
@@ -115,7 +119,7 @@ func PathOperationError(operand string, err error) error {
 	}
 	var scope *sandbox.ScopeError
 	if errors.Is(err, fseffect.ErrSymlink) || errors.Is(err, sandbox.ErrPathEscape) || errors.As(err, &scope) {
-		return errors.Join(err, &toolrejection.ToolReject{Code: policycode.SurveyPathEscape, Data: map[string]any{"path": operand, "reason": err.Error()}})
+		return errors.Join(err, &toolrejection.ToolReject{Code: policycode.SurveyPathEscape, Data: map[string]any{"path": operand}})
 	}
 	return err
 }
@@ -123,7 +127,7 @@ func PathOperationError(operand string, err error) error {
 // OpenLaunchMetadata retains executable or cwd identity without source reads.
 func (p BoundPath) OpenLaunchMetadata(directory bool) (*os.File, error) {
 	if p.Null {
-		return nil, invalidOperand(p.Resolved.DisplayPath, "null is not a metadata file")
+		return nil, invalidOperand(p.Resolved.DisplayPath, OperandNullDevice)
 	}
 	if err := p.Validate(); err != nil {
 		return nil, err
@@ -143,7 +147,7 @@ func (p BoundPath) OpenLaunchMetadata(directory bool) (*os.File, error) {
 		return nil, err
 	}
 	if !os.SameFile(info, p.rootInfo) {
-		return nil, invalidOperand(p.Resolved.DisplayPath, "held root identity changed")
+		return nil, invalidOperand(p.Resolved.DisplayPath, OperandFolderChanged)
 	}
 	if err := p.Validate(); err != nil {
 		return nil, err

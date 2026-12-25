@@ -32,14 +32,22 @@ type handlerErrorTree struct {
 	errorBody string
 }
 
+// Keep the source position after releasing the SSA program.
+type handlerIssue struct {
+	pos     token.Pos
+	key     string
+	message string
+}
+
 // handlerErrors is what one registered handler can answer.
 type handlerErrors struct {
+	site      token.Pos
 	operation string // the operation variable's name
 	handler   string
 	roots     []*ssa.Function
 	codes     map[string]bool
 	// unresolved are the code values the scan could not trace to constants.
-	unresolved []string
+	unresolved map[handlerIssue]bool
 }
 
 // handlerErrorProgram is the SSA program of one module with the indexes the
@@ -102,11 +110,11 @@ type storedValue struct {
 // the scan could not trace.
 type codeSet struct {
 	codes      map[string]bool
-	unresolved map[string]bool
+	unresolved map[handlerIssue]bool
 }
 
 func newCodeSet() *codeSet {
-	return &codeSet{codes: map[string]bool{}, unresolved: map[string]bool{}}
+	return &codeSet{codes: map[string]bool{}, unresolved: map[handlerIssue]bool{}}
 }
 
 func (c *codeSet) merge(other *codeSet) {
@@ -431,7 +439,8 @@ func (p *handlerErrorProgram) isCodeType(t types.Type) bool {
 }
 
 // indexStores records every value the program stores into a code-typed field,
-// map, or package variable, so a code read back from one resolves to them.
+// map, or package variable, so a code read back from one resolves to them. It
+// also records what function a package variable holds.
 func (p *handlerErrorProgram) indexStores() {
 	for fn := range p.funcs {
 		for _, block := range fn.Blocks {
@@ -442,6 +451,12 @@ func (p *handlerErrorProgram) indexStores() {
 						p.callSites[callee] = append(p.callSites[callee], callSite{in.Common(), fn})
 					}
 				case *ssa.Store:
+					if _, ok := in.Val.Type().Underlying().(*types.Signature); ok {
+						if global, ok := in.Addr.(*ssa.Global); ok {
+							p.globalStores[global] = append(p.globalStores[global], storedValue{in.Val, fn})
+						}
+						continue
+					}
 					if !p.isCodeType(in.Val.Type()) {
 						continue
 					}
@@ -468,9 +483,9 @@ func fieldKey(structType types.Type, field int) string {
 }
 
 // scan maps every registered handler to the codes it can answer.
-func (p *handlerErrorProgram) scan() ([]*handlerErrors, []string) {
+func (p *handlerErrorProgram) scan() ([]*handlerErrors, []handlerIssue) {
 	var out []*handlerErrors
-	var problems []string
+	var problems []handlerIssue
 	for fn := range p.funcs {
 		if !p.inLayer(fnPackage(fn)) {
 			continue
@@ -487,7 +502,7 @@ func (p *handlerErrorProgram) scan() ([]*handlerErrors, []string) {
 				}
 				entry, err := p.registration(call)
 				if err != nil {
-					problems = append(problems, fmt.Sprintf("%s: %v", p.position(call.Pos()), err))
+					problems = append(problems, handlerIssue{call.Pos(), "registration:" + fn.Name(), err.Error()})
 					continue
 				}
 				out = append(out, entry)
@@ -495,7 +510,6 @@ func (p *handlerErrorProgram) scan() ([]*handlerErrors, []string) {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].operation < out[j].operation })
-	sort.Strings(problems)
 	return out, problems
 }
 
@@ -530,14 +544,9 @@ func (p *handlerErrorProgram) registration(call *ssa.Call) (*handlerErrors, erro
 		}
 		codes.merge(p.emitted[fn])
 	}
-	unresolved := make([]string, 0, len(codes.unresolved))
-	for site := range codes.unresolved {
-		unresolved = append(unresolved, site)
-	}
-	sort.Strings(unresolved)
 	module := strings.TrimSuffix(p.tree.httpLayer, "/internal/api") + "/"
 	handler := strings.ReplaceAll(strings.TrimSuffix(root.String(), "$bound"), module, "")
-	return &handlerErrors{operation: operation, handler: handler, roots: roots, codes: codes.codes, unresolved: unresolved}, nil
+	return &handlerErrors{site: call.Pos(), operation: operation, handler: handler, roots: roots, codes: codes.codes, unresolved: codes.unresolved}, nil
 }
 
 // handlerRoots are the functions a handler argument runs: the function value
@@ -628,12 +637,12 @@ func (p *handlerErrorProgram) reachWithoutFallbacks(roots ...*ssa.Function) map[
 	return seen
 }
 
-func (p *handlerErrorProgram) reachWithFallbacks(roots ...*ssa.Function) (map[*ssa.Function]bool, []string) {
+func (p *handlerErrorProgram) reachWithFallbacks(roots ...*ssa.Function) (map[*ssa.Function]bool, []handlerIssue) {
 	seen := p.reachWithoutFallbacks(roots...)
 	if p.sentinels == nil || len(p.sentinels.fallbacks) == 0 {
 		return seen, nil
 	}
-	var unresolved []string
+	var unresolved []handlerIssue
 	for caller, edges := range p.sentinels.fallbacks {
 		if !seen[caller] {
 			continue

@@ -2,6 +2,8 @@
 package tools
 
 import (
+	"github.com/lycaon/lycaon/internal/howl/workspace"
+
 	"sync"
 	"sync/atomic"
 
@@ -26,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
@@ -119,6 +122,8 @@ type ToolInvocationOut struct {
 	CommandDeliveryReject *toolrejection.ToolReject
 	// SourceDeliveries lists the source deliveries confirmed during the call.
 	SourceDeliveries []SourceDeliveryTag
+	// RecordDeliveries is what the call's record reads earned as evidence.
+	RecordDeliveries RecordDeliveries
 	// Listener is Den UI and wire metadata for loopback listener attribution on http_request.
 	Listener *api.LoopbackListenerFact
 	// CardFacts are facts the handler states for its action card; the model never sees them.
@@ -196,8 +201,11 @@ type InvocationIdentity struct {
 	ToolCallID string
 	Agent      string
 	// UserTurn attributes writes to a user-turn ordinal.
-	UserTurn         int
-	WorkerJobID      string
+	UserTurn    int
+	WorkerJobID string
+	// WorkerRecordID names the worker across its rounds; WorkerJobID names one round.
+	WorkerRecordID   string
+	WorkerLegID      string
 	ParentSessionID  string
 	RootSessionID    string
 	HandoffSessionID string
@@ -207,6 +215,73 @@ type InvocationIdentity struct {
 // SourceDeliveryTag is a delivery's handle and the coverage its tag states.
 type SourceDeliveryTag struct {
 	Handle, Coverage string
+}
+
+// RecordDeliveries is what a call's record reads earned as evidence.
+type RecordDeliveries struct {
+	// Uncredited lists evidence relations read without earning credit.
+	Uncredited []UncreditedRecordRead
+	// Emitted lists the record pins sqlite3 emitted, before later pipeline
+	// stages, screening or redirection.
+	Emitted []EmittedRecordPin
+}
+
+// UncreditedRecordRead records an evidence relation read that did not earn
+// delivery credit and its typed citation_uncredited_reason value.
+type UncreditedRecordRead struct {
+	Relation     string
+	EvidenceKind string
+	Reason       string
+	RecordID     string
+	DirectQuery  string
+	RootID       string
+}
+
+// RecordSink classifies the immediate stdout destination of a sqlite3 stage.
+type RecordSink string
+
+const (
+	RecordSinkUnknown    RecordSink = ""
+	RecordSinkStdout     RecordSink = "stdout"
+	RecordSinkRedirected RecordSink = "redirected"
+	RecordSinkPiped      RecordSink = "piped"
+)
+
+type recordSinkContextKey struct{}
+
+type recordSinkContextValue struct {
+	sink RecordSink
+	pipe any
+}
+
+// WithRecordSink attaches a stage's stdout sink classification and pipe token to ctx.
+func WithRecordSink(ctx context.Context, sink RecordSink, pipe any) context.Context {
+	if ctx == nil || (sink == RecordSinkUnknown && pipe == nil) {
+		return ctx
+	}
+	return context.WithValue(ctx, recordSinkContextKey{}, recordSinkContextValue{sink: sink, pipe: pipe})
+}
+
+// RecordSinkFromContext returns the stage's stdout sink classification and pipe token, if any.
+func RecordSinkFromContext(ctx context.Context) (RecordSink, any) {
+	if ctx == nil {
+		return RecordSinkUnknown, nil
+	}
+	val, _ := ctx.Value(recordSinkContextKey{}).(recordSinkContextValue)
+	return val.sink, val.pipe
+}
+
+// EmittedRecordPin records a record:<relation>/<identity> pin emitted by
+// sqlite3 before downstream pipeline stages, screening, or redirection.
+type EmittedRecordPin struct {
+	SourceID     string
+	Relation     string
+	EvidenceKind string
+	RecordID     string
+	DirectQuery  string
+	RootID       string
+	Sink         RecordSink
+	Pipe         any
 }
 
 // InvocationSource carries the source workspace and mutation services.
@@ -353,6 +428,17 @@ type InvocationFiles struct {
 
 // InvocationHost carries host realization and scratch paths.
 type InvocationHost struct {
+	Databases *workspace.Frame `json:"-"`
+	// DatabaseFault is why Databases is nil although this caller may have
+	// databases. Nil means that it has none.
+	DatabaseFault error `json:"-"`
+	// BindRecords attaches record readers and worker lineage when an invocation
+	// opens a managed database, after its worker identity and roots are final.
+	BindRecords   func(context.Context, *ToolContext) error `json:"-"`
+	RecordReaders *recordrelations.Readers                  `json:"-"`
+	// RootRecordReaders returns the readers of one root's database, by logical
+	// root and roots generation.
+	RootRecordReaders func(rootID, incarnation string) *recordrelations.Readers `json:"-"`
 	// HostDataDir contains readable project-scoped host data.
 	HostDataDir string
 	// SessionScratchDir contains writable session-scoped scratch data.
@@ -382,6 +468,18 @@ type InvocationHost struct {
 	// BoundPython preserves host-bound Python cwd and script targets across the
 	// approval pause so execution revalidates the exact reviewed identity.
 	BoundPython any `json:"-"`
+	// RecordsApprovalGate evaluates per-kind records approval rules (deny/ask).
+	RecordsApprovalGate hitl.ApprovalGate `json:"-"`
+	// RecordsAdmitAsk raises one interactive approval card for the requested record kinds.
+	RecordsAdmitAsk func(context.Context, []recordrelations.Kind, []recordrelations.Name) error `json:"-"`
+	// SandboxID is the authoritative sandbox isolation identity for records topology filtering.
+	// It stays empty unless bound by the actual isolation owner (never populated from runner ID).
+	SandboxID string `json:"-"`
+	// ReviewAssignments pins authoritative review assignment IDs for a reviewer worker.
+	ReviewAssignments map[string]bool `json:"-"`
+	// ChildWorkerSessions maps each authoritative descendant worker ID to its paired
+	// child session ID (empty when no child session is bound).
+	ChildWorkerSessions map[string]string `json:"-"`
 }
 
 // InvocationSocket carries socket permits.
@@ -486,6 +584,10 @@ type InvocationEffects struct {
 	RetainGitTransport func(context.Context, confine.GitTransportObservation) error
 	// GrepStops receives multi-file grep inputs stopped on a record budget.
 	GrepStops *GrepStops
+	// DatabaseLimits collects files that this program's completed database
+	// statements left out at the resource limit and whether any omission was
+	// unscoped.
+	DatabaseLimits *workspace.StatementLimits
 	// Presence receives what this call does to project files as the handler
 	// resolves it: targets, resolved mutations, approval holds, and landings.
 	Presence PresenceReporter
@@ -501,6 +603,22 @@ func (tc ToolContext) ChatSessionID() string {
 		return parent
 	}
 	return strings.TrimSpace(tc.Identity.SessionID)
+}
+
+// ApprovalScope says where an action of this call takes place. The approval
+// rules of a project are read from its folder, so an action without one is
+// judged by the device's rules alone. The roots of a worker with its own branch
+// are the project's folders, so its copy of the rules judges nothing.
+func (tc ToolContext) ApprovalScope(grantedWriteRoots ...string) hitl.ActionScope {
+	return hitl.ActionScope{
+		ProjectID:          tc.Identity.ProjectID,
+		ProjectDir:         tc.ActiveRootPath(),
+		SessionID:          tc.Identity.SessionID,
+		RootSessionID:      tc.ChatSessionID(),
+		SessionScratchRoot: tc.Host.SessionScratchDir,
+		SessionOutputRoot:  tc.Host.SessionOutputDir,
+		GrantedWriteRoots:  append([]string(nil), grantedWriteRoots...),
+	}
 }
 
 // ProfileID is the calling agent's tool profile, defaulting an unspecified

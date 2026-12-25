@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"gopkg.in/yaml.v3"
 )
@@ -42,6 +43,8 @@ const (
 	ApprovalCategoryHostResource = ApprovalCategory(hitl.ApprovalGrantCategoryHostResource)
 	// ApprovalCategoryHost gates outbound hostnames.
 	ApprovalCategoryHost = ApprovalCategory(hitl.ApprovalGrantCategoryHost)
+	// ApprovalCategoryRecords gates host record kinds (session, sandbox, root, coordination, review).
+	ApprovalCategoryRecords ApprovalCategory = recordrelations.ApprovalCategory
 	// ApprovalCategorySocketPath is a durable exact AF_UNIX local-service lease.
 	ApprovalCategorySocketPath = ApprovalCategory(hitl.ApprovalGrantCategorySocketPath)
 	// ApprovalCategorySecret grants exact secret identities.
@@ -89,7 +92,7 @@ type ApprovalRuleLayers struct {
 }
 
 // legacyGrantedPath decodes the v1.0.3-rc1 granted_path YAML shape so
-// normalizeApprovalConfig can rewrite it into ApprovalGrant.Path (D11).
+// normalizeApprovalConfig can rewrite it into ApprovalGrant.Path.
 type legacyGrantedPath struct {
 	Path  string `yaml:"path" json:"path"`
 	Write bool   `yaml:"write,omitempty" json:"write,omitempty"`
@@ -116,9 +119,12 @@ type ApprovalGrant struct {
 	Path *pathgrant.Path `yaml:"path,omitempty" json:"path,omitempty"`
 	// LocalPort stores durable local-network port access.
 	LocalPort *hitl.LocalPort `yaml:"local_port,omitempty" json:"local_port,omitempty"`
-	// LegacyGrantedPath decodes pre-UA03 granted_path YAML entries; cleared on load.
+	// LegacyGrantedPath decodes granted_path, the key that held a path grant
+	// before path; loading moves it to Path.
 	LegacyGrantedPath *legacyGrantedPath `yaml:"granted_path,omitempty" json:"-"`
-	// ApprovedPath and ResolvedPath are first-class socket_path fields.
+	// ApprovedPath preserves the user-approved path spelling for display on path
+	// and socket_path grants; ResolvedPath stores the canonical target for
+	// socket_path grants.
 	ApprovedPath     string            `yaml:"approved_path,omitempty" json:"approved_path,omitempty"`
 	ResolvedPath     string            `yaml:"resolved_path,omitempty" json:"resolved_path,omitempty"`
 	Unavailable      bool              `json:"-" yaml:"-"`
@@ -866,6 +872,7 @@ var allowedPolicyCategories = map[ApprovalCategory]bool{
 	ApprovalCategoryPath:         true,
 	ApprovalCategoryHost:         true,
 	ApprovalCategoryHostResource: true,
+	ApprovalCategoryRecords:      true,
 }
 
 var allowedDurableGrantCategories = map[ApprovalCategory]bool{
@@ -908,6 +915,11 @@ func validateApprovalConfig(cfg ApprovalConfig) error {
 		}
 		if r.Pattern == "" {
 			return fmt.Errorf("approval pattern is required")
+		}
+		if r.Category == ApprovalCategoryRecords {
+			if _, ok := recordrelations.ParseKind(r.Pattern); !ok {
+				return fmt.Errorf("invalid records approval kind %q", r.Pattern)
+			}
 		}
 	}
 	for _, grant := range cfg.Grants {

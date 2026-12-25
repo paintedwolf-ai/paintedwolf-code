@@ -28,8 +28,8 @@ func (s *Server) StopBackground(ctx context.Context) {
 		s.repoProvider.Stop()
 	}
 	s.Sources.Watch.Stop(ctx)
-	if s.releaseCatalogAttachments != nil {
-		s.releaseCatalogAttachments()
+	if s.releaseWatchAttachments != nil {
+		s.releaseWatchAttachments()
 	}
 }
 

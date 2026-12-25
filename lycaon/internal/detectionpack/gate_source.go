@@ -111,7 +111,17 @@ func (s *GateSource) observationFor(action hitl.ProposedAction) ActionObservatio
 		ProcessEffectReach: processReach,
 	}
 	if len(action.Invocation.BoundStages) > 0 {
-		evObs.EffectReach = "unproven"
+		evObs.EffectReach = EffectReachUnproven
+		for _, stage := range evObs.BoundStages {
+			reach := EffectReachUnproven
+			if stage.SessionDatabase() {
+				reach = EffectReachLocal
+			}
+			evObs.ProcessEffectReach = append(evObs.ProcessEffectReach, reach)
+		}
+		if len(evObs.BoundStages) == 1 {
+			evObs.EffectReach = evObs.ProcessEffectReach[0]
+		}
 	}
 	return evObs
 }
@@ -140,11 +150,6 @@ func effectReachRoots(contained hitl.Contained) []string {
 		return contained.WriteRoots
 	}
 	return contained.Roots
-}
-
-// Escalates reports whether the match applies to the posture.
-func (s *GateSource) Escalates(match hitl.DetectionMatch, posture gate.Posture) bool {
-	return Escalates(Level(match.Level), posture)
 }
 
 // EgressSource adapts a Matcher to confine.EgressDetectionSource via citation fields.
@@ -205,9 +210,4 @@ func uniqueStrings(values []string) []string {
 		out = append(out, value)
 	}
 	return out
-}
-
-// Escalates reports whether the match applies to the posture.
-func (s *EgressSource) Escalates(match hitl.DetectionMatch, posture gate.Posture) bool {
-	return Escalates(Level(match.Level), posture)
 }

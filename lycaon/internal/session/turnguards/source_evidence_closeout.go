@@ -2,6 +2,7 @@ package turnguards
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
@@ -34,11 +35,18 @@ func (m *Service) SourceEvidence(
 	if surfaceID == spawn.SurfaceImplementSynthesis || !guard.SurfaceFinishesWithUserProse(surfaceID) {
 		return nil, false
 	}
-	if !m.Verification.RequiresPhaseVerify(ctx, sess.ID) {
+	blocked := assessment.Valid() && assessment.Method == verification.Blocked
+	if required, err := m.Verification.RequiresPhaseVerify(ctx, sess.ID); err != nil && !blocked {
+		return refuseUnread(err)
+	} else if !required {
 		return nil, false
 	}
-	passed, _, exhausted := m.Verification.GateState(ctx, sess, history)
-	if passed || exhausted || assessment.Valid() && assessment.Method == verification.Blocked {
+	passed, _, exhausted, err := m.Verification.GateState(ctx, sess, history)
+	if err != nil {
+		// A new check can still settle this, so the refusal asks for one.
+		slog.ErrorContext(ctx, "Read verification evidence", "session_id", sess.ID, "error", err)
+	}
+	if passed || exhausted || blocked {
 		return nil, false
 	}
 	return m.ToolPolicy.FinishBlock(ctx, sess, func(gc *oar.GuardContext) error {

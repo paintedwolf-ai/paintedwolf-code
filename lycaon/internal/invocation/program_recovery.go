@@ -117,22 +117,6 @@ func (r *SQLRecorder) interruptModelAndPrograms(ctx context.Context, sessionID s
 	return count, nil
 }
 
-// MarkUntaken records only known syntax proven untaken by the evaluator. It
-// cannot erase a reached node, or enumerate future loop executions.
-func (r *SQLRecorder) MarkUntaken(ctx context.Context, programID, nodeID string) error {
-	if r == nil || r.database == nil {
-		return fmt.Errorf("invocation recorder is not configured")
-	}
-	result, err := r.database.ExecContext(ctx, markUntakenSQL, programID, nodeID)
-	if err != nil {
-		return err
-	}
-	return oneProgramTransition(result)
-}
-
-//go:embed mark_untaken.sql
-var markUntakenSQL string
-
 //go:embed interrupt_program.sql
 var interruptProgramSQL string
 

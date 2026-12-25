@@ -120,7 +120,7 @@ func (m *Manager) openLayeredServices() (*layeredServices, error) {
 	}
 	return &layeredServices{
 		privateGit: gitManager, recovery: claims, retention: durableRetention{claims: claims},
-		coordinator: claim.NewCoordinator(m.selector),
+		coordinator: claim.NewCoordinator(),
 	}, nil
 }
 
@@ -369,7 +369,7 @@ func privateGitSnapshot(ctx context.Context, mgr *privategit.Manager, viewID, ch
 		if metrics, initialized := mgr.RepoMetrics(secondary, "."); !initialized || metrics.State != privategit.StateReady {
 			continue
 		}
-		state, err := mgr.CaptureCheckpointGitState(ctx, secondary, checkpointID+"-"+secondary)
+		state, err := mgr.CaptureCheckpointGitState(ctx, secondary, checkpointID)
 		if err != nil {
 			return checkpoint.PrivateGitSnapshot{}, err
 		}

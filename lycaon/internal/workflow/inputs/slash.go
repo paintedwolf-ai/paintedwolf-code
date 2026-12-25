@@ -3,9 +3,6 @@ package inputs
 import (
 	"context"
 	"errors"
-	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
-	"github.com/lycaon/lycaon/internal/workflow/lifecycle"
-	"github.com/lycaon/lycaon/internal/workflow/publication"
 	"strings"
 	"time"
 
@@ -13,7 +10,10 @@ import (
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/slash"
+	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/lifecycle"
+	"github.com/lycaon/lycaon/internal/workflow/publication"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -75,7 +75,7 @@ func (m *SlashCommands) trySlashExit(ctx context.Context, sessionID, text, submi
 		return nil, true, err
 	}
 	if !run.Status.IsTerminal() {
-		run, err = m.Controls.Exit(ctx, sessionID, run.ID, run.Revision, "user_exit")
+		run, err = m.Controls.ExitCurrent(ctx, sessionID, run.ID, "user_exit")
 		if err != nil {
 			return nil, true, err
 		}

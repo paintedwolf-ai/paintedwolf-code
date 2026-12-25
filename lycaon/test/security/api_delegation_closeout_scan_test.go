@@ -79,7 +79,7 @@ func TestDelegationCloseoutWithoutSecurityEvidenceGatePending(t *testing.T) {
 	testutil.FailErr(t, "SetChange landed", err)
 
 	planDeps := plantest.Deps(records)
-	planDeps.Jobs = worker.NewSQLServices(sqlDB, 1).Queue
+	planDeps.Jobs = worker.NewSQLServices(sqlDB, 1).Tasks
 	planDeps.Security = checker
 	planDeps.HostDataDir = func(context.Context, string) (string, error) { return projectDir, nil }
 	planSvc := plantest.New(t, planDeps)

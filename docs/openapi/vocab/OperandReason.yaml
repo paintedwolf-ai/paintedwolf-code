@@ -1,0 +1,29 @@
+# OperandReason: why an operand of a command was refused.
+name: OperandReason
+go_package: lycaon/internal/tools/projectpaths
+go_type: OperandReason
+go_const_prefix: Operand
+description: Why an operand could not be used. A refusal about folders or databases has its own code.
+tool_schemas:
+  - lycaon/config/packs/painted-wolf/platform/policy/COMMAND_OPERAND_INVALID.yaml
+values:
+  - id: arguments
+    comment: is a command whose arguments do not fit its form.
+  - id: expected
+    comment: is a word in place of something else, which the refusal names.
+  - id: empty_or_nul
+    go: EmptyOrNUL
+  - id: not_utf8
+    go: NotUTF8
+    comment: is a name this platform, or a text result, cannot hold.
+  - id: line_break
+    comment: is a path that a command substitution would shorten.
+  - id: windows_path
+    comment: is a Windows path that names no place by itself.
+  - id: windows_name
+    comment: is a name Windows does not give to a file.
+  - id: null_device
+    comment: is the null device where a file or folder is needed.
+  - id: folder_changed
+    comment: is a folder that was replaced after the command started to use it.
+  - id: read_only_file

@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -204,7 +203,7 @@ func (o *Owners) Prepare(paths *projectpaths.ProgramPaths, dispatch commandprogr
 	var bindErr *commandprogram.ArgvError
 	if err != nil {
 		if !errors.As(err, &bindErr) || bindErr.Code != policycode.CommandOperandInvalid {
-			return Prepared{}, argvRejection(err, spec)
+			return Prepared{}, projectpaths.RefuseArgv(err, spec)
 		}
 	}
 	review := bound.Review(o.ops[spec.Name])
@@ -212,54 +211,28 @@ func (o *Owners) Prepare(paths *projectpaths.ProgramPaths, dispatch commandprogr
 	return Prepared{Operation: o.ops[spec.Name], Argv: bound, Review: review, owners: o, paths: paths, dispatch: dispatch, request: request, spec: spec, run: utilities[spec.Name], bindErr: bindErr}, nil
 }
 
-// searchPathTargets mirrors each owner's typed operand grammar. Patterns,
-// expressions and find primaries are data, not filesystem authority.
+// searchPathTargets reviews the operands each utility opens, as the utility
+// itself splits them. Patterns, expressions and find primaries are data, not
+// filesystem authority.
 func searchPathTargets(bound commandprogram.BoundArgv) []commandprogram.PathTarget {
 	targets := []commandprogram.PathTarget{}
-	add := func(path string, write bool) {
-		if path != "" && path != "-" {
-			targets = append(targets, commandprogram.PathTarget{Path: path, Write: write})
-		}
-	}
 	for _, item := range bound.Items {
 		if item.Option != nil && item.Option.ValueRole == "path" {
 			for _, value := range item.Option.Values {
-				add(value.Value, false)
+				projectpaths.AddFileTarget(&targets, value, false)
 			}
 		}
 	}
-	if bound.Command == "find" {
-		_, deletes := bound.Last("-delete")
-		items := bound.Items
-		for len(items) > 0 && items[0].Option != nil {
-			items = items[1:]
-		}
-		for len(items) > 0 && items[0].Operand != nil && !expressionWord(items[0].Operand.Value) {
-			add(items[0].Operand.Value, deletes)
-			items = items[1:]
-		}
-		return targets
+	paths, write := bound.Operands(), false
+	switch bound.Command {
+	case "find":
+		paths = splitFind(bound).starts
+		_, write = bound.Last("-delete")
+	case "grep", "rg":
+		_, paths = grepOperands(bound)
 	}
-	operands := bound.Operands().Values()
-	if bound.Command == "rg" {
-		if _, files := bound.Last("--files"); files {
-			for _, path := range operands {
-				add(path, false)
-			}
-			return targets
-		}
-	}
-	explicit := false
-	for _, item := range bound.Items {
-		if item.Option != nil && (item.Option.Key == "-e" || item.Option.Key == "-f") {
-			explicit = true
-		}
-	}
-	if !explicit && len(operands) > 0 {
-		operands = operands[1:]
-	}
-	for _, path := range operands {
-		add(path, false)
+	for _, path := range paths {
+		projectpaths.AddFileTarget(&targets, path, write)
 	}
 	return targets
 }
@@ -339,16 +312,4 @@ func (o *Owners) catalogLimit(id string) (toolcontract.ResourceLimit, bool) {
 		}
 	}
 	return toolcontract.ResourceLimit{}, false
-}
-
-// argvRejection maps a binder error to its catalog rejection.
-func argvRejection(err error, spec toolcontract.CommandSpecification) error {
-	var argvErr *commandprogram.ArgvError
-	if !errors.As(err, &argvErr) {
-		return err
-	}
-	return errors.Join(err, &toolrejection.ToolReject{Code: argvErr.Code, Data: map[string]any{
-		"command": spec.Name, "word": argvErr.Word, "expected": argvErr.Expected, "expected_form": spec.Argv,
-		"source_start_byte": argvErr.Span.StartByte, "source_end_byte": argvErr.Span.EndByte, "source_line": argvErr.Span.Line, "source_column": argvErr.Span.Column,
-	}})
 }

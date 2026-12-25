@@ -47,7 +47,7 @@ func TestResumeReconcilesTopologyCompletedWhilePaused(t *testing.T) {
 				}
 				if restart {
 					fresh := workflow.NewManager(mgr.Store, repositories, mgr.Resolver.Overlay, nil)
-					fresh.SetConditionRegistry(mgr.Policy.Registry)
+					fresh.SetConditionRegistry(mgr.Phases.Registry)
 					fresh.Blueprints.Getter = mgr.Blueprints.Getter
 					fresh.Presentation.BlueprintGetter = mgr.Blueprints.Getter
 					fresh.Approvals.Getter = mgr.Approvals.Getter

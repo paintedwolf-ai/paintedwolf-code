@@ -16,9 +16,11 @@ import (
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/hostprocess"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
@@ -166,12 +168,7 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 	}
 	recordDirectPythonPlaces(tc.Effects.Out, resp)
 	recordPythonOutsidePaths(tc.Effects.Out, resp, pythonUsableFolderVars(layout))
-	var terminalReject *toolrejection.ToolReject
-	stopCode := ""
-	if resp.Stop != nil {
-		terminalReject = pythonTerminalRejectionForTurn(resp, tc)
-		stopCode = terminalReject.Code.String()
-	}
+	terminalReject, stopCode := resolvePythonTerminalReject(resp, tc, boundary)
 	statePythonCardFactsWithCode(tc.Effects.Out, resp, stopCode)
 	encoded, err := json.Marshal(resp)
 	if err != nil {
@@ -181,6 +178,27 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		tc.Effects.ReportTerminalStop(terminalReject)
 	}
 	return string(encoded), nil
+}
+
+// resolvePythonTerminalReject maps only host-proven stops (latched CopyRefused
+// or runtime TerminalStop) to a causal terminal rejection. A refusal the guest
+// saw as an exception is not the cause of whatever the program did next.
+func resolvePythonTerminalReject(resp *portablepython.ToolResponse, tc tools.ToolContext, boundary *sandbox.Boundary) (*toolrejection.ToolReject, string) {
+	if resp == nil {
+		return nil, ""
+	}
+	if resp.CopyRefused != nil {
+		tr := pythonRecordsStop(tc, boundary, shell.RecordsCopyRefused, resp.CopyRefused)
+		return tr, tr.Code.String()
+	}
+	if resp.Stop != nil {
+		tr := pythonTerminalRejectionForTurn(resp, tc)
+		if resp.Stop.Code == policycode.PythonDatabaseProtected {
+			tr.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, nil, "")
+		}
+		return tr, tr.Code.String()
+	}
+	return nil, ""
 }
 
 func statePythonCardFactsWithCode(out *tools.ToolInvocationOut, resp *portablepython.ToolResponse, overrideStopCode string) {
@@ -282,9 +300,14 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	recordCommandPythonPlaces(cmdReq.ToolCtx.Effects.Out, resp)
 	recordPythonOutsidePaths(cmdReq.ToolCtx.Effects.Out, resp, pythonUsableFolderVars(layout))
 	out := command.PythonExecutionResponse{
-		ExitCode: resp.ExitCode,
-		Stdout:   resp.Stdout,
-		Stderr:   resp.Stderr,
+		ExitCode:  resp.ExitCode,
+		Stdout:    resp.Stdout,
+		Stderr:    resp.Stderr,
+		Untrusted: resp.Untrusted,
+	}
+	if resp.CopyRefused != nil {
+		out.CopyRelations = resp.CopyRefused.Relations
+		out.CopyTarget = resp.CopyRefused.Target
 	}
 	if resp.Stop != nil {
 		out.HTTPRequest = stoppedPythonAdmission(resp).Family == pythonruntime.EffectHTTP
@@ -392,6 +415,7 @@ func buildPortablePythonRequest(
 
 	http.Tool = tc
 	return portablepython.ToolRequest{
+		Databases:          portablepython.DatabaseAccess{Open: pythonDatabases(ctx, boundary, tc, roots, initiatingTool), Help: databaseHelp(tc.Host.Databases)},
 		ManagedRequestHelp: authority.ResolvesSecrets,
 		HTTP:               http,
 		CallID:             tc.Identity.ToolCallID,
@@ -413,6 +437,10 @@ func buildPortablePythonRequest(
 		Editor:       editorBridge,
 		MutationDoor: mutationDoor,
 	}, layout
+}
+
+func renderWorkspaceHelp(ctx context.Context, namespace, basename string) (string, error) {
+	return guidance.RenderGuidanceWithReach(ctx, toolreach.FromContext(ctx), "enrich/workspace-python", prompts.WorkspacePythonFacts(namespace, basename))
 }
 
 func buildPythonSessionPolicy(tc tools.ToolContext, readOnly, unresolvedProfile bool) pythonadmission.PolicyEvaluator {

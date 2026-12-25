@@ -46,7 +46,6 @@ const (
 	fuseOpBatchForget = 42
 	fuseOpReaddirplus = 44
 	fuseOpRename2     = 45
-	fuseOpLseek       = 46
 )
 
 // requestLane says how the single /dev/fuse reader admits a request.

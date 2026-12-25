@@ -10,10 +10,9 @@ import (
 type TopologyBatchStatus string
 
 const (
-	TopologyBatchActive  TopologyBatchStatus = "active"
-	TopologyBatchDone    TopologyBatchStatus = "done"
-	TopologyBatchFailed  TopologyBatchStatus = "failed"
-	TopologyBatchAborted TopologyBatchStatus = "aborted"
+	TopologyBatchActive TopologyBatchStatus = "active"
+	TopologyBatchDone   TopologyBatchStatus = "done"
+	TopologyBatchFailed TopologyBatchStatus = "failed"
 )
 
 // TopologyBatch groups the planned worker units of one topology run.
@@ -29,7 +28,6 @@ type TopologyBatch struct {
 	WorkflowRunID   string
 	BlueprintPath   string
 	Status          TopologyBatchStatus
-	Reason          string
 }
 
 // TopologyUnit is one worker-backed unit in a topology batch.
@@ -48,7 +46,7 @@ type TopologyUnit struct {
 	Summary       string
 }
 
-// TopologyWorkers plans, dispatches, observes, and cancels worker-backed topology batches.
+// TopologyWorkers plans, dispatches and observes worker-backed topology batches.
 type TopologyWorkers interface {
 	CreateBatch(ctx context.Context, batch TopologyBatch, units []TopologyUnit) (*TopologyBatch, []TopologyUnit, error)
 	BatchBySession(ctx context.Context, sessionID string) (string, bool, error)
@@ -58,7 +56,6 @@ type TopologyWorkers interface {
 	ListUnits(ctx context.Context, batchID string) ([]TopologyUnit, error)
 	UpdateUnit(ctx context.Context, batchID string, unit TopologyUnit) error
 	DispatchUnit(ctx context.Context, batchID, unitID string) (*TopologyUnit, error)
-	AbortBatch(ctx context.Context, batchID, reason string) error
 }
 
 // RunWorkerStore reads the statuses of workers bound to a workflow run.

@@ -87,6 +87,18 @@ func deadBranchCases() []hoststate.CustomizationCase {
 			WorkerAgents: []string{"implementer"},
 			Workers:      []hoststate.WorkerSeed{overrideWorkerSeed(hoststate.WorkerLoadingAllLoaded, false)},
 		},
+		{
+			ID: "own-without-python-programs", Packs: []string{deadBranchFixture("packs", "without-python-programs")},
+			Own: map[string]string{
+				"tools/profiles/coordinator": "fixture/without-python-programs",
+				"tools/profiles/implement":   "fixture/without-python-programs",
+			},
+			Coordinator: func() ([]hoststate.CustomizationSeed, error) {
+				return []hoststate.CustomizationSeed{investigateAllLoadedSeed()}, nil
+			},
+			WorkerAgents: []string{"implementer"},
+			Workers:      []hoststate.WorkerSeed{overrideWorkerSeed(hoststate.WorkerLoadingAllLoaded, false)},
+		},
 	}
 }
 

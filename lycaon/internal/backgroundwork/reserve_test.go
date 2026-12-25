@@ -2,7 +2,6 @@ package backgroundwork
 
 import (
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -26,7 +25,7 @@ func TestLongBackgroundWorkLeavesInteractiveCapacity(t *testing.T) {
 	}()
 	waitForPending(t, broker, 1)
 	interactive, err := broker.Acquire(t.Context(), Request{
-		Priority: PriorityInteractive, Resources: []Resource{ResourceCPU}, MaxWait: time.Second,
+		Priority: PriorityInteractive, Resources: []Resource{ResourceCPU},
 	})
 	testutil.FailErr(t, "admit interactive work without finishing the background job", err)
 	interactive()
@@ -52,7 +51,7 @@ func TestPromotionAndReleaseKeepReservationAccountingStable(t *testing.T) {
 	release()
 	broker.mu.Lock()
 	defer broker.mu.Unlock()
-	if broker.used[ResourceCPU] != 0 || broker.backgroundUsed[ResourceCPU] != 0 {
-		t.Fatalf("release changed its admitted weight: total=%d background=%d", broker.used[ResourceCPU], broker.backgroundUsed[ResourceCPU])
+	if broker.used[pool{resource: ResourceCPU}] != 0 || broker.backgroundUsed[pool{resource: ResourceCPU}] != 0 {
+		t.Fatalf("release changed its admitted weight: total=%d background=%d", broker.used[pool{resource: ResourceCPU}], broker.backgroundUsed[pool{resource: ResourceCPU}])
 	}
 }

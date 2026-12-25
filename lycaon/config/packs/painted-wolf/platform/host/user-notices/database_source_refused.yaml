@@ -1,0 +1,10 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+title: Source files not changed
+message: The source files of this proposal cannot be changed now.
+suggested_action: Open the proposal to see its state.
+context_schema:
+  optional: [reason]
+scenarios:
+  - id: default
+    vars: {}

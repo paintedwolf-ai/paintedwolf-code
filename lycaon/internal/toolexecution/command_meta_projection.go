@@ -31,7 +31,7 @@ func mustCommandEffect(classes ...toolcontract.CommandEffectClass) toolcontract.
 // ProjectCommandMeta returns a projected copy of meta with its description and
 // argument schema narrowed to the admitted command effects, without mutating
 // the input ToolMeta.
-func ProjectCommandMeta(meta tools.ToolMeta, effects toolcontract.CommandEffects, externalHidden bool) tools.ToolMeta {
+func ProjectCommandMeta(meta tools.ToolMeta, effects toolcontract.CommandEffects, externalHidden, canPipeRead bool) tools.ToolMeta {
 	out := meta
 	out.DescriptionEffects = maps.Clone(meta.DescriptionEffects)
 	out.Tags = slices.Clone(meta.Tags)
@@ -52,6 +52,9 @@ func ProjectCommandMeta(meta tools.ToolMeta, effects toolcontract.CommandEffects
 	}
 	if effects.Allows(commandEffectExternalExec) {
 		appendFragment("external_exec")
+		if canPipeRead {
+			appendFragment("external_exec_read")
+		}
 		if !externalHidden {
 			appendFragment("external_exec_selector")
 		}

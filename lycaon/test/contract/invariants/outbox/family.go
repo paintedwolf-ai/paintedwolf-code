@@ -9,9 +9,9 @@ import (
 // Family is the outbox-closure rule table: every durable transition that
 // carries an event is enqueued inside the transaction that makes it durable.
 var Family = invariants.Family{Name: "outbox-closure", Invariants: []invariants.Invariant{
-	{Name: "mutators-announce-their-transition", Anchors: []invariants.Anchor{outboxDoor}, Exempt: silentMutators, Check: mutatorsAnnounceTheirTransition},
-	{Name: "enqueues-take-a-mutation-transaction", Anchors: []invariants.Anchor{outboxDoor}, Check: enqueuesTakeAMutationTransaction},
-	{Name: "outbox-bearing-stores-are-wired", Anchors: []invariants.Anchor{invariants.Package("internal/app")}, Check: everyOutboxBearingStoreIsWired},
+	{Name: "mutators-announce-their-transition", Claim: "Every event table mutation announces the transition in the transaction making it durable.", Anchors: []invariants.Anchor{outboxDoor}, Exempt: silentMutators, Check: mutatorsAnnounceTheirTransition},
+	{Name: "enqueues-take-a-mutation-transaction", Claim: "EnqueueTx receives a transaction held by its enclosing mutation.", Anchors: []invariants.Anchor{outboxDoor}, Check: enqueuesTakeAMutationTransaction},
+	{Name: "outbox-bearing-stores-are-wired", Claim: "The application wires each concrete store that declares an outbox setter.", Anchors: []invariants.Anchor{invariants.Package("internal/app")}, Check: everyOutboxBearingStoreIsWired},
 }}
 
 var outboxDoor = invariants.Decl("internal/eventoutbox", "Outbox.EnqueueTx")
@@ -126,18 +126,19 @@ func mutatorsAnnounceTheirTransition(r *invariants.Run) {
 	scan := scanOf(r, lycaonOutbox)
 	silent := scan.silentMutators()
 	for _, key := range sortedKeys(silent) {
-		if !r.Exempt(key) {
-			r.Report("%s writes %s and announces nothing; enqueue the transition with EnqueueTx in the transaction that makes it durable", key, scan.describeTables(silent[key]))
-		}
+		fn := silent[key]
+		r.ReportAt(fn.pos, key, "%s writes %s and announces nothing; enqueue the transition in the transaction that makes it durable", key, scan.describeTables(fn.tableNames(scan.eventTables)))
 	}
 }
 
+// This lexical check follows the transaction binding up to each enqueue.
+// It does not analyze control flow or prove that the transaction is still open.
 func enqueuesTakeAMutationTransaction(r *invariants.Run) {
 	scan := scanOf(r, lycaonOutbox)
 	r.Expect(len(scan.enqueueSites), "EnqueueTx call sites")
 	for _, site := range scan.enqueueSites {
 		if !site.heldTx {
-			r.Report("%s: enqueues through %s, not a transaction the function holds", site.where, site.arg)
+			r.ReportAt(site.pos, site.key, "enqueue uses %s outside the transaction held by this function", site.arg)
 		}
 	}
 }

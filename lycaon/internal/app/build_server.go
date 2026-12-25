@@ -51,7 +51,7 @@ import (
 func (b *serveBuilder) wireRuntimeServices() error {
 	b.events.Publisher.Board = b.boards.Snapshot
 	b.interactions = *interactions.New(b.events.Publisher, b.startup.resources)
-	if err := b.interactions.Build(b.sessions.Manager.Processes.HandleCommandCompletion, b.sessions.Manager.Processes.HandleCommandRefusal, b.sessions.Manager.Processes.HandleHeldCallSettled, b.sessions.Manager.Resources.RegisterCleanup); err != nil {
+	if err := b.interactions.Build(b.sessions.Manager.Processes.HandleCommandCompletion, b.sessions.Manager.Processes.HandleCommandRefusal, b.sessions.Manager.Processes.HandleHeldCallSettled, b.sessions.Manager.Processes.Runs, b.sessions.Manager.Resources.RegisterCleanup); err != nil {
 		return err
 	}
 	b.execution.Host.Commands.SetBackgroundRegistry(b.interactions.Processes)
@@ -97,7 +97,7 @@ func (b *serveBuilder) wireServer() error {
 		GateRepeatLedger: b.sessions.GateRepeat, PublishDetections: b.security.Detections.Publish}, Workflow: api.WorkflowDependencies{Branches: b.workerRuntime.Queue.Branches, BranchIncarnations: b.workerRuntime.Incarnations,
 		Workflows: b.workflows.Manager, WorkflowCatalog: b.workflows.Resolver,
 		WorkflowRuns: b.workflows.Store, WorkflowComposer: b.workflows.Composer, WorkflowPersister: b.workflows.Persister,
-		Blueprints: b.workflows.Blueprints, Orchestrator: b.server.Orchestrator, Workers: b.workerRuntime.Queue,
+		Blueprints: b.workflows.Blueprints, Orchestrator: b.server.Orchestrator, Workers: b.workerRuntime.Queue, Tasks: b.workerRuntime.Tasks,
 		WorkerCancel: b.workerRuntime.Cancel, Board: b.boards.Snapshot, RepoSetCache: b.git.repoSets}, Source: api.SourceDependencies{
 		AgentPresence: b.events.Agents, ProjectRules: b.workflows.ProjectRules, HintConfig: b.execution.Hints, RepoProvider: b.boards.RepoProvider,
 		VisualStore: b.boards.Visual, ProgressStore: b.boards.Progress,
@@ -237,6 +237,12 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 		}); err != nil {
 			return err
 		}
+		if err := b.registerRecovery(bootrecovery.Entry{
+			Name: "held-worker-jobs", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseBuild,
+			After: []string{"worker-views"}, Run: b.workerRuntime.Queue.SettleLeftHeldJobs,
+		}); err != nil {
+			return err
+		}
 	}
 	// Serve recovery begins after runtime gates are sealed.
 	if err := b.registerRecovery(bootrecovery.Entry{
@@ -264,8 +270,11 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 		return err
 	}
 	if err := b.registerRecovery(bootrecovery.Entry{
-		Name: "project-promotions", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
-		Run: b.server.Server.Admin.Project.Promotion.RecoverPromotions,
+		// A save waits for what uses its project, so it asks once the chats and
+		// merges of the last engine are settled.
+		Name: "project-promotions", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
+		After: []string{"session-turns", "worker-merge-applies"},
+		Run:   b.server.Server.Admin.Project.Promotion.RecoverPromotions,
 	}); err != nil {
 		return err
 	}
@@ -344,10 +353,10 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 	b.events.Agents.SetAnchors(presenceAnchors{service: editorDocuments})
 	b.events.Agents.SetDrafts(presenceDrafts{projects: b.storage.Projects, documents: editorDocuments,
 		tasks: func(jobID string) (*wire.WorkerTask, bool) {
-			if b.workerRuntime == nil || b.workerRuntime.Queue == nil {
+			if b.workerRuntime == nil || b.workerRuntime.Tasks == nil {
 				return nil, false
 			}
-			return b.workerRuntime.Queue.Get(jobID)
+			return b.workerRuntime.Tasks.Get(jobID)
 		}})
 	if err := b.registerRecovery(bootrecovery.Entry{
 		// Presence starts empty; drafts awaiting promotion outlive it.
@@ -371,6 +380,7 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 	})
 	// A file the person has open is the document, for reads and writes alike.
 	b.sessions.Manager.ToolContext.SetEditorDocuments(editorDocumentsAdapter{service: editorDocuments})
+	b.wireRecordReaders()
 	projectViews := viewstate.New(nil)
 	deps.Source.ProjectViews = projectViews
 	b.sessions.Manager.ViewContexts.SetSources(projectViews, visibleEditorsAdapter{service: editorDocuments})
@@ -427,14 +437,14 @@ func (b *serveBuilder) wireOrchestrator() error {
 	bindWorkerOutcomeWatches(b, workerOutcomes)
 	var executor worker.WorkerExecutor = b.workerRuntime.Executor
 	if configdir.IsHarnessChannel() {
-		scripted, err := harnessfixture.NewWorkers(b.storage.Directory, b.storage.Sessions, b.workerRuntime.Queue, b.workerRuntime.Queue.Branches, b.sessions.Manager.Workers.Harness.Verify, b.sessions.Manager.Workers.Harness.Read, b.sessions.Decisions, b.workerRuntime.Executor)
+		scripted, err := harnessfixture.NewWorkers(b.storage.Directory, b.storage.Sessions, b.workerRuntime.Queue, b.workerRuntime.Tasks, b.workerRuntime.Queue.Branches, b.sessions.Manager.Workers.Harness.Verify, b.sessions.Manager.Workers.Harness.Read, b.sessions.Decisions, b.workerRuntime.Executor)
 		if err != nil {
 			return err
 		}
 		b.worker.harnessWorkers = scripted
 		executor = scripted
 	}
-	b.worker.poller = worker.NewLocalWorkerPoller(b.workerRuntime.Queue, executor, b.worker.cfg, workerOutcomes)
+	b.worker.poller = worker.NewLocalWorkerPoller(b.workerRuntime.Queue, b.workerRuntime.Tasks, executor, b.worker.cfg, workerOutcomes)
 	b.workerRuntime.Queue.SetRunningCancel(b.worker.poller.Abort)
 	b.worker.poller.Quiet = b.quietRounds()
 	b.worker.poller.Blocked = b.blockedPrerequisites()
@@ -455,7 +465,7 @@ func (b *serveBuilder) blockedPrerequisites() *worker.BlockedPrerequisites {
 			}
 			return out, err
 		},
-		Jobs:   b.workerRuntime.Queue,
+		Jobs:   b.workerRuntime.Tasks,
 		Notify: b.sessions.Manager.Coordinator.Workers.PrerequisiteBlocked,
 	}
 }
@@ -465,7 +475,7 @@ func (b *serveBuilder) quietRounds() *worker.QuietRounds {
 	queries := db.New(b.storage.Database)
 	quiet := &worker.QuietRounds{
 		Jobs: func(ctx context.Context) ([]wire.WorkerTask, error) {
-			return b.workerRuntime.Queue.List(ctx, "", wire.WorkerStatusPending, wire.WorkerStatusRunning)
+			return b.workerRuntime.Tasks.List(ctx, "", wire.WorkerStatusPending, wire.WorkerStatusRunning)
 		},
 		Progress: func(ctx context.Context, childSessionID string) (time.Time, error) {
 			raw, err := queries.GetLatestTurnProgressForSession(ctx, childSessionID)
@@ -488,7 +498,7 @@ func (b *serveBuilder) quietRounds() *worker.QuietRounds {
 		Notify: b.sessions.Manager.Coordinator.Workers.RoundNotice,
 		After:  b.worker.cfg.RoundPolicy().QuietNoticeAfter,
 		Waiting: func(ctx context.Context, task *wire.WorkerTask) bool {
-			pending, err := workerops.PrerequisitePending(ctx, queries.LatestRoundJobForJob, b.workerRuntime.Queue.Get, *task)
+			pending, err := workerops.PrerequisitePending(ctx, queries.LatestRoundJobForJob, b.workerRuntime.Tasks.Get, *task)
 			return err == nil && pending
 		},
 	}

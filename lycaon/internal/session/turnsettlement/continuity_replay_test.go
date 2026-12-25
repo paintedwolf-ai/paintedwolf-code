@@ -107,14 +107,6 @@ func (replayWorkflowObligations) HostObligationHoldKinds(context.Context, string
 	return nil
 }
 
-type replayWorkerJobs struct {
-	queue *worker.SQLQueue
-}
-
-func (j replayWorkerJobs) Get(id string) (*api.WorkerTask, bool) {
-	return j.queue.Get(id)
-}
-
 type replayFixture struct {
 	t            *testing.T
 	sessionStore *store.Repositories
@@ -199,10 +191,10 @@ func (f *replayFixture) mountHostServices() {
 	svcs := worker.NewSQLServices(f.sqlDB, 8)
 	f.queue = svcs.Queue
 	f.records = workerrecords.New(f.sqlDB)
-	f.opsReader = workerops.NewReader(f.records, replayWorkerJobs{queue: f.queue}, nil, nil)
+	f.opsReader = workerops.NewReader(f.records, svcs.Tasks, nil, nil)
 	f.progressStore = progress.NewSQLStore(f.sqlDB, f.sessionStore)
 	f.workerState = workeroutcomes.NewState(workeroutcomes.StatePorts{
-		Workers:         f.queue,
+		Workers:         svcs.Tasks,
 		WorkerFacts:     workeroutcomes.WorkerFactsPort{Records: f.records},
 		WorkerEnabled:   true,
 		SessionStore:    f.sessionStore.Sessions,
@@ -301,7 +293,7 @@ func (f *replayFixture) admitRound(w workerrecords.Worker, jobID, opID string, s
 	})
 	testutil.FailErr(f.t, "enqueue "+jobID, err)
 	if status != api.WorkerStatusPending {
-		_, err = f.sqlDB.ExecContext(f.t.Context(), `UPDATE worker_jobs SET status = ? WHERE id = ?`, string(status), id)
+		_, err = f.sqlDB.ExecContext(f.t.Context(), `UPDATE worker_jobs SET status = ?1, hold_reason = iif(?1 = 'held', 'decision', '') WHERE id = ?2`, string(status), id)
 		testutil.FailErr(f.t, "set status "+jobID, err)
 	}
 	round, err := f.records.AdmitRound(f.t.Context(), f.actor, workerrecords.Op{ID: opID}, w.ID, workerrecords.RoundSpec{
@@ -325,7 +317,7 @@ func (f *replayFixture) settleRound(w workerrecords.Worker, ordinal int64, jobID
 	testutil.FailErr(f.t, "marshal worker result", err)
 	resStr := string(raw)
 	_, err = f.sqlDB.ExecContext(f.t.Context(),
-		`UPDATE worker_jobs SET status = ?, result_json = ?, completed_at = ? WHERE id = ?`,
+		`UPDATE worker_jobs SET status = ?, hold_reason = '', result_json = ?, completed_at = ? WHERE id = ?`,
 		string(api.WorkerStatusComplete), resStr, now, jobID)
 	testutil.FailErr(f.t, "update worker_jobs terminal "+jobID, err)
 	_, err = f.sqlDB.ExecContext(f.t.Context(),

@@ -1,0 +1,10 @@
+# GraphSupport: stored in the workspace graph's capabilities.support.
+name: GraphSupport
+go_package: lycaon/internal/sourcegraph/relation
+go_untyped: true
+go_const_prefix: Support
+description: How completely a graph relation covers one language construct.
+values:
+  - id: supported
+  - id: partial
+  - id: inapplicable

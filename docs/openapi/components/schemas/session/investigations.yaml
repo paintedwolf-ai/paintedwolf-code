@@ -1,0 +1,69 @@
+components:
+  schemas:
+    InvestigationOffer:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required: [owner, digest, worker, table, adopt, source_generation, destination_generation, partial]
+      properties:
+        owner: {type: string}
+        digest: {type: string}
+        worker: {type: string}
+        round: {type: integer, minimum: 1, description: The worker round that holds or receives the table.}
+        table: {type: string}
+        adopt: {type: boolean}
+        source_generation: {type: integer, format: int64}
+        destination_generation: {type: integer, format: int64}
+        partial: {type: boolean}
+    InvestigationGap:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      description: A worker of this chat whose tables could not be read, reported on the page that reaches it.
+      required: [worker, reason]
+      properties:
+        worker: {type: string}
+        reason: {$ref: ../database-gap-reason.generated.yaml#/components/schemas/DatabaseGapReason}
+    InvestigationCoverage:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      description: The workers whose tables this page could not offer.
+      required: [gaps]
+      properties:
+        gaps:
+          type: array
+          items: {$ref: '#/components/schemas/InvestigationGap'}
+    InvestigationOptions:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required: [offers, coverage]
+      properties:
+        coverage: {$ref: '#/components/schemas/InvestigationCoverage'}
+        next_cursor: {type: string}
+        offers:
+          type: array
+          items: {$ref: '#/components/schemas/InvestigationOffer'}
+    InvestigationTransfer:
+      x-export-bounds: true
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required: [action, root_id, owner, adopt, operation_id, digest, destination]
+      properties:
+        action: {type: string, enum: [copy, check]}
+        root_id: {type: string, format: uuid, x-go-name: RootID}
+        adopt: {type: boolean}
+        operation_id: {type: string, format: uuid, x-go-name: OperationID}
+        owner: {type: string}
+        digest: {type: string, minLength: 64, maxLength: 64}
+        destination: {type: string, minLength: 1, maxLength: 256}
+    InvestigationReceipt:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required: [generation, partial]
+      properties:
+        generation: {type: integer, format: int64}
+        partial: {type: boolean}

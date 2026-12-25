@@ -8,7 +8,6 @@ import (
 )
 
 const (
-	seamContextRadius  = 2
 	seamContextMaxLine = 160
 )
 

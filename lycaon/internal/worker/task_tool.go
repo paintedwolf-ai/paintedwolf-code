@@ -20,9 +20,11 @@ import (
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/worker/taskbrief"
 	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -101,7 +103,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 				Data: map[string]any{"agent_type": agentType, "reason": "unknown_agent_type"},
 			}
 		}
-		brief, err := plannedTaskCharter(identity.Charter, args)
+		brief, err := taskbrief.Planned(identity.Charter, args)
 		if err != nil {
 			return "", err
 		}
@@ -182,7 +184,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		task.SourceArgsDigest = sourceDigest
 		created, discardOnFail, err := ensureTaskWorker(ctx, deps, tctx, task, name, brief, plannedWorker)
 		if err != nil {
-			return "", err
+			return "", runstate.RefuseToolCall("task", err)
 		}
 		enqueuedID, err := deps.Queue.Enqueue(ctx, task)
 		if err != nil {
@@ -195,22 +197,13 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 			if errors.As(err, &active) {
 				return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": "task", "field": "workflow_work_id", "reason": "review_assignment_already_active", "action": "wait_for_work", "job_ids": []string{active.JobID}, "workflow_work_id": task.WorkflowWorkID}}
 			}
-			return "", err
+			return "", runstate.RefuseToolCall("task", err)
 		}
 		task.ID = enqueuedID
-		workerName, err := startWorkerRound(ctx, deps, tctx, task, &created, subject)
-		if err != nil {
-			return "", err
+		if err := startTaskJob(ctx, deps, tctx, task, &created, subject, discardOnFail); err != nil {
+			return "", runstate.RefuseToolCall("task", err)
 		}
-		if subject != nil {
-			if err := deps.Reviews.ReviewStarted(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "review"), *subject); err != nil {
-				return "", err
-			}
-		}
-		if err := deps.Queue.ReleaseAdmitted(ctx, task.ID); err != nil {
-			return "", err
-		}
-		return taskEnqueueOutput(tctx, projScope, task, workerName)
+		return taskEnqueueOutput(tctx, projScope, task, created.Name)
 	})
 }
 
