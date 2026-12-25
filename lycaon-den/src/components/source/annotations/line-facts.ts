@@ -4,7 +4,8 @@ import type { FindingLevel, SecurityFinding } from "../../../api/types.ts";
 import { relativeTimeLabel } from "../../../time/time-copy.ts";
 import type { PaintedAgentMark } from "../../../files/documents/agent-paint-lifetime.ts";
 import { attributionForLine, findingLevelLabel, type AttributionMark, type FindingLineMark } from "./knowing-gutter-model.ts";
-import { AGENT_INTENT_STATE, AGENT_WORKER_DRAFT_STATE } from "../../../api/vocab.generated.ts";
+import { AGENT_INTENT_STATE } from "../../../api/vocab.generated.ts";
+import { SHOWN_DRAFT_TEXT } from "../../../files/components/agent-presence.ts";
 
 export type LineFactTarget =
   | { kind: "chat"; sessionId: string; toolCallId: string; jobId?: string; checkpointId?: string }
@@ -63,10 +64,10 @@ function currentFact(painted: PaintedAgentMark, doc: Text): LineFactRow {
     target: { kind: "chat", sessionId: mark.chat.sessionId, toolCallId: source.item.tool_call_id, jobId: source.item.worker_id },
   };
   if (source.kind === "draft") {
-    const item = source.item;
+    const item = source.item, text = SHOWN_DRAFT_TEXT[item.state] ?? "";
     const counts = item.insertions != null && item.deletions != null ? ` · +${item.insertions} −${item.deletions}` : "";
     return { ...base, key: `${mark.chat.sessionId}:draft:${item.worker_id}`,
-      fact: `${item.state === AGENT_WORKER_DRAFT_STATE.LANDING ? "Landing a worker draft" : "Worker draft ready to land"}${counts}`,
+      fact: `${text[0]!.toUpperCase()}${text.slice(1)}${counts}`,
       target: { kind: "worker", sessionId: mark.chat.sessionId, jobId: item.worker_id } };
   }
   const item = source.item, waiting = item.state === AGENT_INTENT_STATE.AWAITING_APPROVAL;

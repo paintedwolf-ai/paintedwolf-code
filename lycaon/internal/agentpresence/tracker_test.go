@@ -309,6 +309,45 @@ func verifyWorkerDraftLifecycle(t *testing.T, landing, end api.WorkerMergeStatus
 	}
 }
 
+// A finished draft is ready only while the host would land its result, also when the
+// host said so before the job's completion arrived.
+func TestAFinishedDraftFollowsHowItsResultLands(t *testing.T) {
+	tracker, _, rec := newFixture()
+	ctx := t.Context()
+	clash, own := Target{RootID: "root", Path: "a.go"}, Target{RootID: "root", Path: "own.go"}
+	tracker.SetDrafts(fakeDrafts{"job-1": {{Target: clash}, {Target: own}}})
+	complete := func(status api.WorkerMergeStatus) {
+		deliver(t, tracker, api.EventTopicWorker, api.WorkerEvent{WorkerID: "job-1", ParentSessionID: "chat", Status: api.WorkerStatusComplete, MergeStatus: status})
+	}
+	check := func(when string, wantClash, wantOwn api.AgentWorkerDraftState) {
+		t.Helper()
+		states := map[string]api.AgentWorkerDraftState{}
+		for _, draft := range rec.last(t).Presence.WorkerDrafts {
+			states[draft.Path] = draft.State
+		}
+		if len(states) != 2 || states[clash.Path] != wantClash || states[own.Path] != wantOwn {
+			t.Fatalf("%s the drafts stand as %v, want %s and %s", when, states, wantClash, wantOwn)
+		}
+	}
+	const ready, blocked, conflicting = api.AgentWorkerDraftStateReady, api.AgentWorkerDraftStateBlocked, api.AgentWorkerDraftStateConflicting
+	refused := map[string]Refusal{"job-1": {Conflicts: []Target{clash}}}
+
+	tracker.ResultsJudged(ctx, "chat", refused, nil)
+	complete(api.WorkerMergeStatusPending)
+	check("judged before it completed", conflicting, blocked)
+	tracker.ResultsJudged(ctx, "chat", nil, []string{"job-1"})
+	check("while it is judged again", conflicting, blocked)
+	tracker.ResultsJudged(ctx, "chat", nil, nil)
+	check("once it lands", ready, ready)
+	tracker.ResultsJudged(ctx, "chat", map[string]Refusal{"job-1": {}}, nil)
+	check("without a conflict of its own", blocked, blocked)
+	complete(api.WorkerMergeStatusApplying)
+	tracker.ResultsJudged(ctx, "chat", refused, nil)
+	check("while it lands", api.AgentWorkerDraftStateLanding, api.AgentWorkerDraftStateLanding)
+	complete(api.WorkerMergeStatusRebasing)
+	check("after a landing that conflicted", conflicting, blocked)
+}
+
 // A promotion that was pending when the host stopped still shows its drafts.
 func TestRestoredReadyDraftsMatchALiveCompletion(t *testing.T) {
 	a := Target{RootID: "root", Path: "a.go"}

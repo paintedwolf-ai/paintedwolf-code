@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/httpaction"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/projectsource"
@@ -91,6 +92,10 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 	promotion := r.deps.Sessions.Manager.Promotion
 	promotion.SetRepublish(func(ctx context.Context, projectID, sessionID string) {
 		r.deps.Events.Publisher.PublishBoard(ctx, projectID, sessionID)
+	})
+	promotion.SetObserver(func(ctx context.Context, sessionID string, plan overlayplan.Plan) {
+		refused, unknown := refusals(plan)
+		r.deps.Events.Agents.ResultsJudged(ctx, sessionID, refused, unknown)
 	})
 	r.deps.Resources.Track("result-looks", 65, func(context.Context) error { promotion.Close(); return nil })
 	r.Snapshot = &board.SnapshotBuilder{

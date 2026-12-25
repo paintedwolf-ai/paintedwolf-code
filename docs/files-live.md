@@ -92,7 +92,7 @@ Nothing the host reads on its own initiative may cost more than the tree it admi
 
 ## Presence
 
-Presence shows what each chat read this turn and what it is about to change, from structured facts only: a tool's catalog identity, the text a read returned, the lines a write resolved, approval checkpoints and worker drafts. It is ephemeral, bounded per chat and cleared when the turn ends; only worker drafts awaiting promotion survive a restart. A pending change is matched to the write that lands it by tool call or worker job, never by path.
+Presence shows what each chat read this turn and what it is about to change, from structured facts only: a tool's catalog identity, the text a read returned, the lines a write resolved, approval checkpoints and worker drafts. It is ephemeral, bounded per chat and cleared when the turn ends; only worker drafts awaiting promotion survive a restart. A finished draft says ready only while the host would land its result as it stands; it follows the same landing plan as the board, which also names the files that conflict. A pending change is matched to the write that lands it by tool call or worker job, never by path.
 
 ## The open document is the file
 

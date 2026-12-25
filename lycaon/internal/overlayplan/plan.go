@@ -283,6 +283,24 @@ func (p Plan) Admitted() (jobIDs []string) {
 // Waits is why a result cannot land now or, when it can, why it has no place.
 func (e Entry) Waits() Reason { return cmp.Or(e.Needs, e.Reason) }
 
+// Outlook says whether the host would refuse to land the result as it stands and,
+// when somebody has to choose, which of its files conflict. known is false until
+// how it merges was judged.
+func (e Entry) Outlook() (refused bool, conflicts []Path, known bool) {
+	if e.Promotable {
+		return false, nil, e.Merge == api.WorkerMergeOutlookJudged
+	}
+	if e.Needs == ReasonTooManyFiles {
+		return false, nil, false
+	}
+	if e.Needs == NeedsResolution {
+		conflicts = slices.DeleteFunc(slices.Clone(e.Paths), func(path Path) bool {
+			return !slices.Contains(e.ConflictPaths, path.Display)
+		})
+	}
+	return true, conflicts, true
+}
+
 func (p Plan) listed(keep func(Entry) bool) []Entry {
 	return slices.DeleteFunc(slices.Clone(p.Entries), func(e Entry) bool { return !keep(e) })
 }

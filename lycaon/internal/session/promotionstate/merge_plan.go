@@ -69,7 +69,26 @@ func (m *Service) MergePlan(ctx context.Context, sessionID string, tasks []api.W
 
 // PublishedMergePlan is the landing plan for a board that is published.
 func (m *Service) PublishedMergePlan(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan {
-	return m.wire(ctx, sessionID, tasks, func(_ context.Context, open Open) (overlayplan.Plan, error) { return m.Published(open), nil })
+	return m.wire(ctx, sessionID, tasks, func(ctx context.Context, open Open) (overlayplan.Plan, error) {
+		plan := m.Published(open)
+		if m.observe != nil {
+			m.observe(ctx, sessionID, plan)
+		}
+		return plan, nil
+	})
+}
+
+// Announce tells the observer how a chat's open results land, as a published board does.
+func (m *Service) Announce(ctx context.Context, sessionID string) error {
+	if m.planSources.Tasks == nil {
+		return nil
+	}
+	tasks, err := m.planSources.Tasks(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	m.PublishedMergePlan(ctx, sessionID, tasks)
+	return nil
 }
 
 func (m *Service) wire(ctx context.Context, sessionID string, tasks []api.WorkerTask, planned func(context.Context, Open) (overlayplan.Plan, error)) *api.OverlayMergePlan {

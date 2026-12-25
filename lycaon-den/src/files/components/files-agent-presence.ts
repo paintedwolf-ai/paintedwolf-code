@@ -155,7 +155,8 @@ export function createFilesAgentPresence(options: {
 export function agentChipClasses(state: AgentFileState): Record<string, boolean> {
   return {
     "den-files-presence--waiting": state === "waiting",
-    "den-files-presence--editing": state === "editing" || state === "landing" || state === "ready",
+    "den-files-presence--editing": state === "editing" || state === "landing" || state === "ready"
+      || state === "blocked" || state === "conflicting",
     "den-files-presence--reading": state === "reading",
     "den-files-presence--sandbox": state === "sandbox",
   };

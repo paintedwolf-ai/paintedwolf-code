@@ -15699,10 +15699,10 @@ export interface components {
             ranges: components["schemas"]["AgentTextRange"][];
         };
         /**
-         * @description Where a worker's change to a primary file stands. `reserved` is a declared path reservation with no draft yet; `drafting` means the worker has written the file in its private branch; `ready` means the job completed and its draft waits to land; `landing` means the coordinator is promoting it.
+         * @description Where a worker's change to a primary file stands. `reserved` is a declared path reservation with no draft yet; `drafting` means the worker has written the file in its private branch; `ready` means the job completed and its draft waits to land; `blocked` means the host would refuse to land the completed job's result as it stands; `conflicting` means that and that this file conflicts, so somebody has to choose; `landing` means the coordinator is promoting it.
          * @enum {string}
          */
-        AgentWorkerDraftState: "reserved" | "drafting" | "ready" | "landing";
+        AgentWorkerDraftState: "reserved" | "drafting" | "ready" | "blocked" | "conflicting" | "landing";
         /** @description A worker job's pending change to one primary-tree file. Ranges are the changed lines of the current document and appear once the draft is ready. */
         AgentWorkerDraft: {
             worker_id: string;

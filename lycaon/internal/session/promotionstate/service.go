@@ -13,6 +13,7 @@ type Service struct {
 	planSources PlanSources
 	storedPaths scopedstore.LRU[map[storedKey][]overlayplan.Path]
 	looks       *looks
+	observe     func(ctx context.Context, sessionID string, plan overlayplan.Plan)
 }
 
 func New() *Service { return &Service{looks: newLooks()} }
@@ -23,6 +24,11 @@ func (m *Service) SetLanding(landing Landing) { m.looks.landing = landing }
 // SetRepublish names what publishes a chat's board again once its results were judged.
 func (m *Service) SetRepublish(publish func(ctx context.Context, projectID, sessionID string)) {
 	m.looks.republish = publish
+}
+
+// SetObserver names what follows the plan of every published board.
+func (m *Service) SetObserver(observe func(ctx context.Context, sessionID string, plan overlayplan.Plan)) {
+	m.observe = observe
 }
 
 // Forget ends the looks at a chat and drops what is known of its results.

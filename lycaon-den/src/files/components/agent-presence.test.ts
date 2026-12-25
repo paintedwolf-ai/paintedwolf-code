@@ -73,6 +73,19 @@ describe("agent files", () => {
     expect(draftOnly.get(key)?.lingers).toBe(false);
   });
 
+  it("tells a draft that conflicts from one that lands", () => {
+    const states = ["ready", "blocked", "conflicting"] as const;
+    const files = projectAgentFiles(sessions(chat("a", {
+      title: "Docs",
+      worker_drafts: states.map((state) => ({ worker_id: "j", state, root_id: "r1", path: `${state}.go`, extent: "whole_file" as const, ranges: [], insertions: 3, deletions: 1 })),
+    })), ALL, undefined);
+    expect(states.map((state) => files.get(agentFileKey("r1", `${state}.go`))?.labels[0])).toEqual([
+      "Docs: worker draft ready to land (+3 −1)",
+      "Docs: worker draft can’t land as it is (+3 −1)",
+      "Docs: worker draft conflicts with the project (+3 −1)",
+    ]);
+  });
+
   it("follows the kinds setting and prefers the open chat for the name highlight", () => {
     const reader = chat("a", { title: "Reader", reads: [read("r", 1, { path: "shared.go" })] });
     const editor = chat("b", {
