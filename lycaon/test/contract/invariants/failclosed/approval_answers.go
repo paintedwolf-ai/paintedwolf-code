@@ -12,9 +12,10 @@ import (
 const checkpointDir = "internal/hitl"
 
 // approvalCardsDeliverTheirAnswer requires production code that opens an
-// approval card to wait for its answer: the function that opens it, or a caller
-// in the same package, also calls WaitForCheckpoint. A card opened without a
-// wait leaves the blocked agent acting on a result the person has not decided.
+// approval card to wait for its answer: the function that opens it, a function
+// it calls directly, or a caller in the same package calls WaitForCheckpoint.
+// A longer path to a wait is another card's. A card opened without a wait
+// leaves the blocked agent acting on a result the person has not decided.
 func approvalCardsDeliverTheirAnswer(r *invariants.Run) {
 	scope := r.TypedPackage(checkpointDir).Types.Scope()
 	wait, ok := scope.Lookup("WaitForCheckpoint").(*types.Func)
@@ -61,7 +62,8 @@ func approvalCardsDeliverTheirAnswer(r *invariants.Run) {
 		waits := waitingFunctions(calls, wait)
 		for opener, call := range openers {
 			key := files[opener] + ":" + opener.Name()
-			if !waits[opener] && !r.Exempt(key) {
+			settles := slices.ContainsFunc(calls[opener], func(callee *types.Func) bool { return slices.Contains(calls[callee], wait) })
+			if !waits[opener] && !settles && !r.Exempt(key) {
 				r.ReportAt(call.Pos(), "%s opens an approval card and nothing in its package waits for the answer", key)
 			}
 		}

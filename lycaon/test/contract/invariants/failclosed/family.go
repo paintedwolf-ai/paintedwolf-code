@@ -53,6 +53,7 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 		Anchors: []invariants.Anchor{invariants.Func("internal/hitl", "WaitForCheckpoint")},
 		Exempt: []invariants.Exemption{
 			{Key: "internal/api/harness_approval.go:handleHarnessToolApprovalCheckpoint", Reason: "the test harness opens a card with no agent call behind it"},
+			{Key: "internal/api/contractfixture/approval_checkpoints_fixtures.go:RequestExplicitAPIApprovalCheckpoint", Reason: "the fixture hands its open card to the contract test that answers it"},
 		},
 		Check: approvalCardsDeliverTheirAnswer,
 	},

@@ -26,9 +26,11 @@ func TestApprovalCardAnswersFailClosed(t *testing.T) {
 	failureModes{
 		rule:  rule,
 		clean: clean,
-		// Another function in the package waiting on its own card covers nothing here.
+		// Reaching another card's wait through a second function covers nothing here.
 		seeded: invariantstest.With(clean, map[string]string{
-			caller: header + "func Review(c hitl.Cards) { _ = open(c) }\n\nfunc other(id string) bool { return hitl.WaitForCheckpoint(id) }\n",
+			caller: "package review\n\nimport \"github.com/lycaon/lycaon/internal/hitl\"\n\n" +
+				"func Review(c hitl.Cards) { _ = c.RequestCheckpoint(); authorize() }\n\n" +
+				"func authorize() bool { return other(\"\") }\n\nfunc other(id string) bool { return hitl.WaitForCheckpoint(id) }\n",
 		}),
 		renamed:         invariantstest.With(clean, map[string]string{checkpointFixture: checkpointSource("Await"), caller: header}),
 		empty:           tree(map[string]string{checkpointFixture: checkpointSource("WaitForCheckpoint")}),
