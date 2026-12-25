@@ -16,6 +16,9 @@ type ContentApplyPayload struct {
 	Path       string
 	Before     *string
 	After      string
+	Target     ContentReviewTarget
+	// Workflow names the workflow whose review asks, if one does.
+	Workflow string
 }
 
 // ContentApplyResolve captures human resolution for content_apply.
@@ -24,6 +27,10 @@ type ContentApplyResolve struct {
 	ApprovedHunks []string                 `json:"approved_hunks,omitempty"`
 	// FinalAfter is composed from the immutable plan.
 	FinalAfter string `json:"final_after"`
+	// SkipReview leaves the reviewed file out of later reviews; it accompanies an approval.
+	SkipReview api.ContentReviewSkipDuration `json:"skip_review,omitempty"`
+	// skip is stored in the transaction that records the decision.
+	skip *ContentReviewSkip
 	// Guidance accompanies a rejection.
 	Guidance string `json:"guidance,omitempty"`
 }

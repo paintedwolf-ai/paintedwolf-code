@@ -10,7 +10,7 @@ export const PROJECT_SETTINGS_REJECTED_COPY = {
   verify:
     "This project's verify.yaml could not be applied, so no test command is declared. Fix the file to set one here.",
   review:
-    "This project's review.yaml could not be applied, so every edit asks for review until it is fixed. Fix the file to change this project's review paths here.",
+    "This project's review.yaml could not be applied, so no edit lands until it is fixed. Fix the file to change this project's review paths here.",
 } as const;
 
 /** What applies when a project's limits.yaml was not fully applied, by why. */

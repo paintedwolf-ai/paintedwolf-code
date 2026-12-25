@@ -56,11 +56,14 @@ func (g *RuleApprovalGate) Evaluate(ctx context.Context, action hitl.ProposedAct
 	}
 
 	promptsDisabled := confine.BypassEnabled() || (cfg.NeverAsk != nil && *cfg.NeverAsk)
-	if promptsDisabled {
+	if promptsDisabled && len(action.Mutations.ContentReviews) == 0 {
 		return &hitl.ApprovalResult{}, nil
 	}
 	uncovered := withoutReviewedControlPlaneReads(ctx, action)
 	facts, citation, matchedRules := g.factsForAction(uncovered, cfg, layers)
+	if promptsDisabled {
+		facts.PromptsDisabled, citation, matchedRules = true, nil, nil
+	}
 	verdict, decision := gate.Evaluate(facts, cfg.Posture)
 	res := &hitl.ApprovalResult{DetectionCitation: citation}
 	matches := approvalRuleMatches(matchedRules, commandTextForAction(action))

@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -57,7 +58,6 @@ func (m *Service) evaluateFinishEligibility(
 	implState := sr.State
 
 	snap := sr.Progress
-	progressReadFailed := sr.ProgressErr != nil
 
 	runID := strings.TrimSpace(snap.RunID)
 	if runID == "" && m.workflows != nil && m.workflows.Runs != nil {
@@ -67,10 +67,7 @@ func (m *Service) evaluateFinishEligibility(
 	}
 	intentID := currentIntentID(history)
 
-	progressVersion, progressVersionOK := progressVersionInt64(snap.DocumentVersion())
-	if !progressVersionOK {
-		progressReadFailed = true
-	}
+	progressVersion, _ := progressVersionInt64(snap.DocumentVersion())
 
 	var inputs workeroutcomes.EligibilityInputs
 	if m.state == nil {
@@ -88,14 +85,14 @@ func (m *Service) evaluateFinishEligibility(
 				Detail:    "turnguards state reader is not configured",
 			},
 		}
-	} else if sr.ParentErr != nil {
-		unknownErr, ok := workeroutcomes.IsReadUnknown(sr.ParentErr)
+	} else if implState.WorkersUnread != nil {
+		unknownErr, ok := workeroutcomes.IsReadUnknown(implState.WorkersUnread)
 		if !ok {
 			unknownErr = &workeroutcomes.ReadUnknownError{
 				Kind:      workeroutcomes.ReadUnknownReadFailed,
 				ProjectID: sess.ProjectID,
 				SessionID: sess.ID,
-				Err:       sr.ParentErr,
+				Err:       implState.WorkersUnread,
 			}
 		}
 		inputs = workeroutcomes.EligibilityInputs{
@@ -111,10 +108,10 @@ func (m *Service) evaluateFinishEligibility(
 		inputs = sr.Parent.EligibilityInputs(progressVersion, runID, intentID)
 	}
 
-	var reportPhaseActive bool
+	var reportPhase workflowfacts.ReportPhase
+	var reportPhaseErr error
 	if m.workflows != nil && m.workflows.Policy != nil {
-		phaseState := m.workflows.Policy.ActivePhaseGuardState(ctx, sess.ID)
-		reportPhaseActive = phaseState.ReportPhaseDeclared && !phaseState.ReportCloseoutPending
+		reportPhase, reportPhaseErr = m.workflows.Policy.ReportPhase(ctx, sess.ID)
 	}
 	var blockedVerificationRowIDs map[string]struct{}
 	if m.Verification != nil {
@@ -130,14 +127,15 @@ func (m *Service) evaluateFinishEligibility(
 	req := workeroutcomes.ReportEligibilityRequest{
 		Inputs:                    inputs,
 		Progress:                  snap,
-		ProgressReadFailed:        progressReadFailed,
+		ProgressUnread:            sr.ProgressErr,
 		SurfaceMayFinish:          surfaceMayFinish,
 		HostCycleTurn:             hostCycleTurn,
 		DirectUserSideReply:       directSideReply,
 		WorkerChild:               sess.IsWorkerChild(),
 		AskMode:                   sess.Mode == api.SessionModeAsk,
 		PendingUserInput:          implState.PendingUserInput,
-		ReportPhaseActive:         reportPhaseActive,
+		ReportPhaseActive:         reportPhase.Declared && !reportPhase.Ahead,
+		ReportPhaseUnread:         reportPhaseErr,
 		BlockedVerificationRowIDs: blockedVerificationRowIDs,
 	}
 	decision := workeroutcomes.EvaluateReportEligibility(req)

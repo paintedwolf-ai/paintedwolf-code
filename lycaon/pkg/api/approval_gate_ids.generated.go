@@ -40,6 +40,13 @@ const (
 	GateSecretExposedOutbound ApprovalGate = "secret_exposed_outbound"
 	// GateUserRule fires on an ask authored by the user or project.
 	GateUserRule ApprovalGate = "user_rule"
+	// GateContentReview fires on a change to a file that a review rule or the
+	// running workflow asks a person to review. It asks at every posture and also
+	// while approval questions are turned off.
+	GateContentReview ApprovalGate = "content_review"
+	// GateReviewUnread fires on a change to a whole folder that cannot be read
+	// through while review rules are in force. It asks as content_review does.
+	GateReviewUnread ApprovalGate = "review_unread"
 	// GateOutsideRootsWrite fires on a filesystem write or mutation outside the
 	// attached roots.
 	GateOutsideRootsWrite ApprovalGate = "outside_roots_write"
@@ -75,6 +82,8 @@ var allApprovalGateValues = []ApprovalGate{
 	GateAgentChosenOutbound,
 	GateSecretExposedOutbound,
 	GateUserRule,
+	GateContentReview,
+	GateReviewUnread,
 	GateOutsideRootsWrite,
 	GateOutsideRootsRead,
 	GateUnobservedChannel,

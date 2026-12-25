@@ -563,6 +563,9 @@ func TestOrdinaryCardHasNoOptionNote(t *testing.T) {
 func TestGateReuseCeilings(t *testing.T) {
 	t.Parallel()
 	for _, g := range api.AllApprovalGateValues() {
+		if !gate.ReuseFor(g).Offered() {
+			continue
+		}
 		scope := gate.ReuseFor(g).Scope
 		if g == api.GateCapabilityWidening || g == api.GateAgentPolicyChange {
 			if scope != gate.ScopeChat {

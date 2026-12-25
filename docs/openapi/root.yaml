@@ -551,6 +551,8 @@ paths:
     $ref: paths/settings/preferences.yaml#/paths/~1v1~1settings~1limits
   /v1/settings/review:
     $ref: paths/settings/preferences.yaml#/paths/~1v1~1settings~1review
+  /v1/settings/review/skips/{skip_id}:
+    $ref: paths/settings/preferences.yaml#/paths/~1v1~1settings~1review~1skips~1{skip_id}
   /v1/settings/file-summaries:
     $ref: paths/settings/preferences.yaml#/paths/~1v1~1settings~1file-summaries
   /v1/settings/power:
@@ -1035,6 +1037,8 @@ components:
       $ref: components/schemas/checkpoint.yaml#/components/schemas/CheckpointResponse
     CheckpointStatus:
       $ref: components/schemas/checkpoint.yaml#/components/schemas/CheckpointStatus
+    ContentReviewSkipDuration:
+      $ref: components/schemas/content-review-skip-duration.generated.yaml#/components/schemas/ContentReviewSkipDuration
     ContentApplyDecision:
       $ref: components/schemas/checkpoint.yaml#/components/schemas/ContentApplyDecision
     ApprovalDecisionAction:
@@ -1559,6 +1563,10 @@ components:
       $ref: components/schemas/settings/preferences.yaml#/components/schemas/SettingsLimitsResponse
     ContentReviewRule:
       $ref: components/schemas/settings/review.yaml#/components/schemas/ContentReviewRule
+    InheritedContentReviewRule:
+      $ref: components/schemas/settings/review.yaml#/components/schemas/InheritedContentReviewRule
+    ContentReviewSkip:
+      $ref: components/schemas/settings/review.yaml#/components/schemas/ContentReviewSkip
     ReviewSettingsResponse:
       $ref: components/schemas/settings/review.yaml#/components/schemas/ReviewSettingsResponse
     UpdateReviewSettingsRequest:

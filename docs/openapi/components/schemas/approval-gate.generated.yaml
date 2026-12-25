@@ -16,6 +16,8 @@ components:
         - agent_chosen_outbound
         - secret_exposed_outbound
         - user_rule
+        - content_review
+        - review_unread
         - outside_roots_write
         - outside_roots_read
         - unobserved_channel

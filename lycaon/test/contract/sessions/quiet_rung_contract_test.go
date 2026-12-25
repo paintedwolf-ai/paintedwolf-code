@@ -14,9 +14,9 @@ func TestEveryDiscretionaryGateProducesAQuietSubject(t *testing.T) {
 	for _, g := range api.AllApprovalGateValues() {
 		decision := &gate.Decision{Primary: g, ReasonKey: string(g) + ":subject"}
 		subjects := hitl.QuietSubjectsFromDecision(decision, nil, "digest")
-		if g == api.GateAgentPolicyChange {
+		if !decision.OffersQuiet() {
 			if len(subjects) != 0 {
-				t.Errorf("%s: agent-policy review exposes quiet subjects: %+v", g, subjects)
+				t.Errorf("%s: a review of each change exposes quiet subjects: %+v", g, subjects)
 			}
 			continue
 		}

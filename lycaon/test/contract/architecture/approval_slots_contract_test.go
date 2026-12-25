@@ -140,9 +140,9 @@ func TestQuietIsOneRowOnEveryDiscretionaryGate(t *testing.T) {
 	for _, g := range api.AllApprovalGateValues() {
 		decision := &gate.Decision{Primary: g, ReasonKey: string(g) + ":subject"}
 		quiet := hitl.QuietOptions(action, decision, nil, nil)
-		if g == api.GateAgentPolicyChange {
+		if !decision.OffersQuiet() {
 			if len(quiet) != 0 {
-				t.Errorf("%s: agent-policy review offers quiet options: %+v", g, quiet)
+				t.Errorf("%s: a review of each change offers quiet options: %+v", g, quiet)
 			}
 			continue
 		}

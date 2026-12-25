@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 var implicitTextEncodings = testutil.SelfIdentifyingTextEncodings()
@@ -177,7 +178,7 @@ type racingContentApplyGate struct {
 	newer []byte
 }
 
-func (g racingContentApplyGate) GateApply(context.Context, string, string, *string, string, tools.ToolContext) (string, error) {
+func (g racingContentApplyGate) GateApply(context.Context, string, projectpaths.Resolved, *string, string, tools.ToolContext) (string, error) {
 	if err := os.WriteFile(g.path, g.newer, 0o644); err != nil {
 		return "", err
 	}

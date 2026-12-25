@@ -46,6 +46,17 @@ A review loop declares who reviews, what evidence they owe, and which verdicts r
 
 Repair is separate from adjudication: rejected submissions spend a bounded repair allowance, not review rounds, and an exhausted allowance pauses the run as `review_blocked` with a retained snapshot. That snapshot's report says the review is incomplete and assigns no rating. A committed verdict retains its exact inputs, so the report reads what was accepted rather than a later roster.
 
+### Content review
+
+`content_review` names the changes a person reviews before they land. No `tools` means every tool, and no `paths` means every path. Paths are root-relative files, folders or globs, absolute paths, or a file name such as `*.pem` that applies in any folder; project review rules read the same patterns with the same matcher ([`path_rule.go`](../lycaon/internal/settings/path_rule.go)).
+
+- Under the workflow's `controls`, the review holds in every phase. A phase's own `controls.content_review` replaces it while the run is in that phase, and `content_review: {none: true}` lifts it there.
+- A workflow keeps the review of the workflow it extends, and a called workflow keeps its caller's, unless it states its own or `none`.
+- Workers' changes follow the workflow of the chat they work for.
+- A workflow the host attaches to new chats (`attach.policy: session_create`) has no workflow-wide review, because nobody chose it, and a workflow that extends it does not inherit one. Review rules still apply in those chats.
+
+The host reads the review from the run's stored definition for each change. If it cannot be read, or the run is in a phase its workflow does not have, the change is refused with `WORKFLOW_REVIEW_UNREAD` and the turn is held: nobody is asked, and the next message reads again. The review card names the workflow that asks. Skipping review for a file does not lift a workflow's review.
+
 ## Custom workflows
 
 A project workflow lives at `.paintedwolf/workflows/<id>/workflow.yaml`, and the same shape moves into an extension pack without translation. It is user-repo content: it composes the public phase, gate, agent, prompt, and tool-surface vocabulary, but cannot register a new host fact or bypass effect approval. The `overlay` field in `schemas/workflow_vocabulary.json` marks the generic gate kit; a bundled-only leaf in a project workflow fails with `domain_leaf_on_overlay`, wherever it appears. Diagnostics carry stable codes; callers branch on the code, never the copy.

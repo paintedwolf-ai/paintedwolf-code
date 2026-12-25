@@ -43,6 +43,9 @@ type WriteInput struct {
 	// Mode is the permission an exact pinned write gives a file it creates;
 	// zero uses the ordinary write mode. A replaced file keeps its own.
 	Mode os.FileMode
+	// replacesUnread marks a destination whose bytes have no text to show beside
+	// the new text; the write door reviews that change by its size and hash.
+	replacesUnread bool
 }
 
 type WriteAdmission uint8
@@ -223,9 +226,9 @@ func (t *WriteTool) writeText(ctx context.Context, tctx tools.ToolContext, resol
 	}
 	finalContent := proposed
 	reportTextIntent(tctx, resolved, st, before != nil, proposed)
-	if t.ContentApply != nil {
+	if t.ContentApply != nil && !input.replacesUnread {
 		var err error
-		finalContent, err = t.ContentApply.GateApply(ctx, input.operation(), path, before, proposed, tctx)
+		finalContent, err = t.ContentApply.GateApply(ctx, input.operation(), resolved, before, proposed, tctx)
 		if err != nil {
 			return WriteResult{}, err
 		}

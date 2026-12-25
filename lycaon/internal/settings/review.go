@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
-	"github.com/lycaon/lycaon/pkg/pathglob"
 	"gopkg.in/yaml.v3"
 )
 
@@ -79,7 +78,7 @@ func (s *ReviewStore) reloadBundled() error {
 		}
 		return err
 	}
-	s.bundled = cfg
+	s.bundled = normalizeReviewConfig(cfg)
 	return nil
 }
 
@@ -109,34 +108,81 @@ func normalizeReviewConfig(cfg ReviewConfig) ReviewConfig {
 	return cfg
 }
 
+// ReviewOrigin names the settings layer that holds a rule.
+type ReviewOrigin string
+
+const (
+	ReviewOriginBundled ReviewOrigin = "bundled"
+	ReviewOriginGlobal  ReviewOrigin = "global"
+)
+
+// InheritedReviewRule is a rule of a layer below the one being read.
+type InheritedReviewRule struct {
+	Rule   ContentReviewRule
+	Origin ReviewOrigin
+	// File holds a global rule; bundled rules have none.
+	File string
+}
+
+// ReviewLayers separates the rules a scope holds itself from those it inherits.
+type ReviewLayers struct {
+	Own       ReviewConfig
+	Inherited []InheritedReviewRule
+	// Rejected reports a project file the host could not read.
+	Rejected []ProjectRejection
+}
+
+func (l ReviewLayers) effective() ReviewConfig {
+	rules := make([]ContentReviewRule, 0, len(l.Inherited)+len(l.Own.ReviewPaths))
+	for _, inherited := range l.Inherited {
+		rules = append(rules, inherited.Rule)
+	}
+	return ReviewConfig{ReviewPaths: append(rules, l.Own.ReviewPaths...)}
+}
+
 // Get returns effective review config for scope.
 func (s *ReviewStore) Get(scope llm.SettingsScope, projectDir string) ReviewConfig {
+	return s.Layers(scope, projectDir).effective()
+}
+
+// Layers returns the rules of scope, split by where they are held.
+func (s *ReviewStore) Layers(scope llm.SettingsScope, projectDir string) ReviewLayers {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	cfg := s.bundled
-	if s.global != nil {
-		cfg = mergeReviewConfig(cfg, *s.global)
+	var layers ReviewLayers
+	for _, rule := range s.bundled.ReviewPaths {
+		layers.Inherited = append(layers.Inherited, InheritedReviewRule{Rule: rule, Origin: ReviewOriginBundled})
 	}
-	if scope == llm.SettingsScopeProject && projectDir != "" {
-		if cached, ok := s.projectCache[projectDir]; ok {
-			cfg = mergeReviewConfig(cfg, cached)
-		} else {
-			proj, ok, rejected := readProjectFile(projectDir, settingsoverlay.BasenameReview, loadReviewFile)
-			switch {
-			case ok:
-				cfg = mergeReviewConfig(cfg, proj)
-			case rejected != nil:
-				cfg = mergeReviewConfig(cfg, ReviewConfig{ReviewPaths: []ContentReviewRule{reviewEverythingRule(*rejected)}})
-			}
+	if scope != llm.SettingsScopeProject || projectDir == "" {
+		if s.global != nil {
+			layers.Own = *s.global
+		}
+		return layers
+	}
+	if s.global != nil {
+		for _, rule := range s.global.ReviewPaths {
+			layers.Inherited = append(layers.Inherited, InheritedReviewRule{Rule: rule, Origin: ReviewOriginGlobal, File: s.globalPath})
 		}
 	}
-	return cfg
+	if cached, ok := s.projectCache[projectDir]; ok {
+		layers.Own = cached
+		return layers
+	}
+	proj, ok, rejected := readProjectFile(projectDir, settingsoverlay.BasenameReview, loadReviewFile)
+	switch {
+	case ok:
+		layers.Own = proj
+	case rejected != nil:
+		layers.Rejected = rejections(rejected)
+		layers.Own = ReviewConfig{ReviewPaths: []ContentReviewRule{reviewEverythingRule(*rejected)}}
+	}
+	return layers
 }
 
 // reviewEverythingRule stands in for a project review.yaml the host could not
-// read: the paths it protected are unknown, so every edit asks for review.
+// read: the paths it protected are unknown, so no edit lands.
 func reviewEverythingRule(rejected ProjectRejection) ContentReviewRule {
-	return ContentReviewRule{Path: "**", Reason: "Every edit asks for review until this project's review settings can be read (" + rejected.Detail + ")."}
+	return ContentReviewRule{Path: "**", Reason: "No edit lands until this project's review settings can be read (" + rejected.Detail + ")."}
 }
 
 // ProjectRejected reports a project review.yaml the host could not apply.
@@ -149,14 +195,6 @@ func (s *ReviewStore) ProjectRejected(projectDir string) []ProjectRejection {
 	}
 	_, _, rejected := readProjectFile(projectDir, settingsoverlay.BasenameReview, loadReviewFile)
 	return rejections(rejected)
-}
-
-func mergeReviewConfig(base, overlay ReviewConfig) ReviewConfig {
-	out := base
-	if len(overlay.ReviewPaths) > 0 {
-		out.ReviewPaths = append(append([]ContentReviewRule(nil), out.ReviewPaths...), overlay.ReviewPaths...)
-	}
-	return normalizeReviewConfig(out)
 }
 
 // MergedFrom reports which layers contributed.
@@ -213,36 +251,6 @@ func (s *ReviewStore) PutProject(projectDir string, cfg ReviewConfig) error {
 	s.projectCache[projectDir] = cfg
 	s.mu.Unlock()
 	return nil
-}
-
-// MatchesReviewPath reports whether tool/path requires human edit review.
-// A rule paused by DisabledUntil is inert until that instant passes.
-func (cfg ReviewConfig) MatchesReviewPath(tool, path string) bool {
-	now := time.Now()
-	for _, r := range cfg.ReviewPaths {
-		if r.Tool != "" && r.Tool != tool {
-			continue
-		}
-		if r.DisabledUntil != nil && r.DisabledUntil.After(now) {
-			continue
-		}
-		if reviewPathCovers(r.Path, path) {
-			return true
-		}
-	}
-	return false
-}
-
-// reviewPathCovers reports whether a review rule's path glob covers path. A bare
-// `*` or `**` names the whole tree; everything else is repo-relative coverage,
-// where a plain directory names its descendants. An empty pattern cannot arrive
-// here — normalizeReviewConfig drops a rule that names no path.
-func reviewPathCovers(pattern, path string) bool {
-	pattern = strings.TrimSpace(pattern)
-	if pattern == "*" || pattern == "**" {
-		return true
-	}
-	return pathglob.Covers(pattern, path)
 }
 
 func userReviewPath() (string, error) {

@@ -20,13 +20,47 @@ components:
           description: >-
             Optional pause on this rule. While this instant is in the future,
             edits matching the rule apply without content review; afterwards the
-            rule asks again. Set by the edit-review card's time-boxed skip.
+            rule asks again.
+    InheritedContentReviewRule:
+      x-go-generate: true
+      type: object
+      required:
+      - rule
+      - origin
+      additionalProperties: false
+      properties:
+        rule:
+          $ref: "#/components/schemas/ContentReviewRule"
+        origin:
+          type: string
+          enum:
+          - bundled
+          - global
+          description: The settings layer that holds the rule.
+        file:
+          type: string
+          description: Host path of the file that holds a global rule.
+    ContentReviewSkip:
+      x-go-generate: true
+      type: object
+      required:
+      - id
+      - path
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        path:
+          type: string
     ReviewSettingsResponse:
       x-go-generate: true
       type: object
       required:
       - scope
       - review_paths
+      - inherited_review_paths
+      - skips
       - merged_from
       additionalProperties: false
       properties:
@@ -34,8 +68,22 @@ components:
           $ref: preferences.yaml#/components/schemas/SettingsScope
         review_paths:
           type: array
+          description: >
+            The rules this scope holds itself, which an update replaces.
           items:
             $ref: "#/components/schemas/ContentReviewRule"
+        inherited_review_paths:
+          type: array
+          description: Rules of the layers below, which also apply.
+          items:
+            $ref: "#/components/schemas/InheritedContentReviewRule"
+        skips:
+          type: array
+          description: >
+            Files a person left out of review from an edit's card. Empty on
+            global scope.
+          items:
+            $ref: "#/components/schemas/ContentReviewSkip"
         merged_from:
           type: array
           items:
@@ -46,7 +94,7 @@ components:
             $ref: preferences.yaml#/components/schemas/ProjectSettingsRejectedRow
           description: >
             Present on project scope when the project's review.yaml could not be
-            applied. Every edit asks for review until it is fixed, and the
+            applied. No edit lands until it is fixed, and the
             project's review settings cannot be saved until then.
     UpdateReviewSettingsRequest:
       x-go-generate: true

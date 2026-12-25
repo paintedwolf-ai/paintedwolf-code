@@ -11,18 +11,16 @@ type MutationServices struct {
 	restoreVersionTool *native.RestoreVersionTool
 }
 
-func (r *MutationServices) SetContentApply(contentApply native.ContentApplyGate) {
-	if r == nil {
-		return
+// SetContentReview holds every prepared change to the service's review rules.
+// The tools that write text ask first, so that a person can take part of it.
+func (r *Runtime) SetContentReview(service *ContentApplyService) {
+	r.Executor.Boundary.SetContentReview(service.ReviewsFileChanges)
+	if tool := r.Mutations.writeTool; tool != nil {
+		tool.ContentApply = service
 	}
-	if r.writeTool != nil {
-		r.writeTool.ContentApply = contentApply
+	if tool := r.Mutations.restoreVersionTool; tool != nil {
+		tool.ContentApply = service
 	}
-
-	if r.restoreVersionTool != nil {
-		r.restoreVersionTool.ContentApply = contentApply
-	}
-
 }
 
 func (r *MutationServices) SetBlueprintWriteObserver(o native.BlueprintWriteObserver) func(context.Context) error {

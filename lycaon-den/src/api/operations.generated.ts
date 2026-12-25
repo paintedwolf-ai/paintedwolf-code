@@ -137,6 +137,9 @@ export const API_OPERATIONS = {
   deleteProjectSourcePin: { method: "DELETE", path: "/v1/projects/{id}/source/pins/{pin_id}" },
   deleteProvider: { method: "DELETE", path: "/v1/providers/{provider_id}" },
   deleteProviderCredential: { method: "DELETE", path: "/v1/providers/{provider_id}/credential" },
+  deleteReviewSkip: { method: "DELETE", path: "/v1/settings/review/skips/{skip_id}", query: [
+    {"name":"project_id","type":"string","required":true},
+  ] },
   deleteScanner: { method: "DELETE", path: "/v1/scanners/{scanner_id}" },
   deleteSession: { method: "DELETE", path: "/v1/sessions/{id}" },
   deleteStandingWatch: { method: "DELETE", path: "/v1/projects/{id}/watches/{watch_id}", query: [
@@ -957,6 +960,7 @@ export type OperationPathParameters = {
   deleteProjectSourcePin: { id: string | number; pin_id: string | number; };
   deleteProvider: { provider_id: string | number; };
   deleteProviderCredential: { provider_id: string | number; };
+  deleteReviewSkip: { skip_id: string | number; };
   deleteScanner: { scanner_id: string | number; };
   deleteSession: { id: string | number; };
   deleteStandingWatch: { id: string | number; watch_id: string | number; };

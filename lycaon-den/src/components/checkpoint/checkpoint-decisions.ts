@@ -1,6 +1,6 @@
 import { createCheckpointSubmission } from "./checkpoint-submission.ts";
 import type { LycaonClient } from "../../api/client.ts";
-import type { ContentReviewRule } from "../../api/types.ts";
+import type { ContentReviewSkipDuration } from "../../api/types.ts";
 import type { PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.ts";
 import { sessionScope } from "../../notices/notice-scope.ts";
 import { resolveContentApply, resolveToolApproval } from "../../chat/checkpoint/checkpoint-actions.ts";
@@ -9,24 +9,8 @@ import { pendingAttachmentsForSession } from "../../chat/composer/composer-attac
 import { promptPartsFromPendingAttachments } from "../../chat/composer/prompt-parts.ts";
 import { removeComposerDocumentAttachment, replaceComposerDocumentDraft } from "../../chat/composer/composer-document-store.ts";
 
-/** Review rules match an exact path or a directory subtree. */
-function reviewRuleMatches(
-  rule: ContentReviewRule,
-  tool: string,
-  path: string,
-): boolean {
-  if (rule.tool && rule.tool !== tool) return false;
-  const p = rule.path.trim();
-  if (p === "" || p === "*" || p === "**") return true;
-  if (p.endsWith("/**")) {
-    const prefix = p.slice(0, -3);
-    return path === prefix || path.startsWith(prefix + "/");
-  }
-  return p === path;
-}
-
 type Dependencies = {
-  client: Pick<LycaonClient, "resolveCheckpoint" | "getReviewSettings" | "updateReviewSettings">;
+  client: Pick<LycaonClient, "resolveCheckpoint">;
   sessionId: () => string;
   projectId: () => string | undefined;
   onStart: (checkpointId: string) => void;
@@ -95,24 +79,10 @@ export function createCheckpointDecisions(dependencies: Dependencies) {
       }),
     );
 
-  const skipReviewPath = async (checkpoint: PendingCheckpoint, mode: "day" | "always") => {
-    if (submissions.pending(checkpoint.checkpointId)) return;
-    const path = checkpoint.content_apply?.path?.trim();
-    const tool = checkpoint.content_apply?.tool?.trim() || "write";
-    const projectId = dependencies.projectId();
-    if (!path || !projectId) return;
-    dependencies.onStart(checkpoint.checkpointId);
-    await submissions.run(checkpoint.checkpointId, scope(checkpoint, projectId), async () => {
-      const current = await dependencies.client.getReviewSettings(projectId);
-      const review_paths = mode === "always"
-        ? (current.review_paths ?? []).filter((rule) => !reviewRuleMatches(rule, tool, path))
-        : (current.review_paths ?? []).map((rule) => reviewRuleMatches(rule, tool, path)
-          ? { ...rule, disabled_until: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() }
-          : rule);
-      await dependencies.client.updateReviewSettings({ review_paths }, projectId);
-      await resolveContentApply(dependencies.client, checkpoint, "approve");
-    });
-  };
+  const skipReviewPath = (checkpoint: PendingCheckpoint, skipReview: ContentReviewSkipDuration) =>
+    submit(checkpoint, false, () =>
+      resolveContentApply(dependencies.client, checkpoint, "approve", { skipReview }),
+    );
 
   return { ...submissions, onToolApproval, onContentApply, skipReviewPath };
 }

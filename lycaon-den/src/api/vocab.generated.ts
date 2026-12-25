@@ -71,6 +71,7 @@ import type {
   ConsequenceCode,
   ContentApplyDecision,
   ContentAuthority,
+  ContentReviewSkipDuration,
   ContentTrustTier,
   ContinuationAction,
   ContinuationReason,
@@ -857,6 +858,8 @@ export const APPROVAL_GATE = {
   AGENT_CHOSEN_OUTBOUND: "agent_chosen_outbound",
   SECRET_EXPOSED_OUTBOUND: "secret_exposed_outbound",
   USER_RULE: "user_rule",
+  CONTENT_REVIEW: "content_review",
+  REVIEW_UNREAD: "review_unread",
   OUTSIDE_ROOTS_WRITE: "outside_roots_write",
   OUTSIDE_ROOTS_READ: "outside_roots_read",
   UNOBSERVED_CHANNEL: "unobserved_channel",
@@ -1281,6 +1284,11 @@ export const CONTENT_AUTHORITY = {
   NONE: "none",
   UNKNOWN: "unknown",
 } as const satisfies Record<string, ContentAuthority>;
+
+export const CONTENT_REVIEW_SKIP_DURATION = {
+  DAY: "day",
+  ALWAYS: "always",
+} as const satisfies Record<string, ContentReviewSkipDuration>;
 
 export const CONTENT_TRUST_TIER = {
   TRUSTED: "trusted",

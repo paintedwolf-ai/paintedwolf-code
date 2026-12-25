@@ -276,7 +276,7 @@ func (t *RestoreVersionTool) restoreContent(
 		reportTextIntent(tctx, resolved, st, before != nil, finalContent)
 		if t.ContentApply != nil {
 			var err error
-			finalContent, err = t.ContentApply.GateApply(ctx, "restore_version", path, before, targetContent, tctx)
+			finalContent, err = t.ContentApply.GateApply(ctx, "restore_version", resolved, before, targetContent, tctx)
 			if err != nil {
 				return "", err
 			}

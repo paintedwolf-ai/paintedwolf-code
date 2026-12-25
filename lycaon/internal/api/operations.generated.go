@@ -106,6 +106,7 @@ var (
 	operationDeleteProjectSourcePin             = generatedOperation{ID: "deleteProjectSourcePin", Method: "DELETE", Path: "/v1/projects/{id}/source/pins/{pin_id}", Params: []string{"id", "pin_id"}, RecordsPersonAction: true}
 	operationDeleteProvider                     = generatedOperation{ID: "deleteProvider", Method: "DELETE", Path: "/v1/providers/{provider_id}", Params: []string{"provider_id"}, RecordsPersonAction: true}
 	operationDeleteProviderCredential           = generatedOperation{ID: "deleteProviderCredential", Method: "DELETE", Path: "/v1/providers/{provider_id}/credential", Params: []string{"provider_id"}, RecordsPersonAction: true}
+	operationDeleteReviewSkip                   = generatedOperation{ID: "deleteReviewSkip", Method: "DELETE", Path: "/v1/settings/review/skips/{skip_id}", Params: []string{"skip_id"}, RecordsPersonAction: true}
 	operationDeleteScanner                      = generatedOperation{ID: "deleteScanner", Method: "DELETE", Path: "/v1/scanners/{scanner_id}", Params: []string{"scanner_id"}, RecordsPersonAction: true}
 	operationDeleteSession                      = generatedOperation{ID: "deleteSession", Method: "DELETE", Path: "/v1/sessions/{id}", Params: []string{"id"}, RecordsPersonAction: true}
 	operationDeleteStandingWatch                = generatedOperation{ID: "deleteStandingWatch", Method: "DELETE", Path: "/v1/projects/{id}/watches/{watch_id}", Params: []string{"id", "watch_id"}, RecordsPersonAction: true}
@@ -482,6 +483,7 @@ var allGeneratedOperations = []generatedOperation{
 	operationDeleteProjectSourcePin,
 	operationDeleteProvider,
 	operationDeleteProviderCredential,
+	operationDeleteReviewSkip,
 	operationDeleteScanner,
 	operationDeleteSession,
 	operationDeleteStandingWatch,

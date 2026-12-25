@@ -218,6 +218,9 @@ func savedOptionElevatedEffects(options []ApprovalOption) []api.ElevatedAccessEf
 	return slices.Compact(effects)
 }
 
+// contentApplyWorkflowKey sits beside the plan, whose identity covers the edit alone.
+const contentApplyWorkflowKey = "content_apply_workflow"
+
 func contentApplyFromPayload(row StoredCheckpoint) *api.ContentApplyPayload {
 	raw, _ := row.Payload["content_apply_plan"].(map[string]any)
 	plan, err := contentApplyPlanFromMap(raw)
@@ -239,6 +242,7 @@ func contentApplyFromPayload(row StoredCheckpoint) *api.ContentApplyPayload {
 		Tool: observability.RedactCaptureText(plan.Tool), ToolCallID: plan.ToolCallID,
 		Path: observability.RedactCaptureText(plan.Path), Before: before,
 		After: observability.RedactCaptureText(plan.After), Hunks: hunks,
+		Workflow: stringField(row.Payload, contentApplyWorkflowKey),
 	}
 }
 

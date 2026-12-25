@@ -123,7 +123,7 @@ func landPinnedText(ctx context.Context, tctx tools.ToolContext, resolved projec
 			return landing{}, err
 		}
 	}
-	if err := tctx.ReviewFileChanges(ctx, editorFileChange(tctx, resolved, preview)); err != nil {
+	if err := tctx.ReviewFileChanges(ctx, editorFileChange(tctx, resolved, preview, newContent)); err != nil {
 		return landing{}, err
 	}
 	if tctx.Effects.CheckMutationProgress != nil && resolved.Root.ID != "" {
@@ -157,7 +157,7 @@ func landPinnedText(ctx context.Context, tctx tools.ToolContext, resolved projec
 // An open document still owns its path and receives the bytes as text; other
 // destinations land byte for byte through the reviewed, recoverable stream
 // door. Text output keeps the write gates (content review, syntax health);
-// binary output is reviewed by size and hash, never by its raw bytes.
+// the write door reviews every other output by size and hash.
 func (t *WriteTool) applyPinnedBytes(ctx context.Context, input WriteInput, tctx tools.ToolContext, resolved projectpaths.Resolved) (WriteResult, error) {
 	if !capturedPin(input.Destination, toolcontract.DestinationRevision) || !sameLocation(resolved, input.Destination) {
 		return WriteResult{}, unsupportedWriteAdmission()
@@ -254,7 +254,7 @@ func (t *WriteTool) applyPinnedBytes(ctx context.Context, input WriteInput, tctx
 			text := st.Content
 			before = &text
 		}
-		return t.writeText(ctx, tctx, resolved, st, before, WriteInput{Path: input.Path, Content: string(proposed), Destination: input.Destination}, func(final string) (landing, error) {
+		return t.writeText(ctx, tctx, resolved, st, before, WriteInput{Path: input.Path, Content: string(proposed), Destination: input.Destination, replacesUnread: exists && st.Disk == nil}, func(final string) (landing, error) {
 			return land([]byte(final))
 		})
 	}

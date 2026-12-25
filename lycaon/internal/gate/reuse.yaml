@@ -30,6 +30,9 @@ gates:
   outside_roots_write: {shape: predicate, scope: device, quiet: reason}
   outside_roots_read: {shape: predicate, scope: device, quiet: reason}
   user_rule: {shape: predicate, scope: device, quiet: reason}
+  # A review covers the one change the person saw.
+  content_review: {shape: none, quiet: none}
+  review_unread: {shape: none, quiet: none}
   explicit_approval_request:
     # Explicit requests reuse only the enumerated action set.
     {shape: exact_action, scope: project, quiet: exact_action}

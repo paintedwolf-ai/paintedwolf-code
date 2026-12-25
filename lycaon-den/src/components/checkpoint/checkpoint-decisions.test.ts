@@ -1,6 +1,7 @@
 import { createRoot } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LycaonApiError } from "../../api/http.ts";
+import { CONTENT_REVIEW_SKIP_DURATION } from "../../api/vocab.generated.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { checkpoint, contentCheckpoint } from "./approval-card-test-fixtures.ts";
 import { createCheckpointDecisions } from "./checkpoint-decisions.ts";
@@ -114,29 +115,12 @@ describe("checkpoint decisions", () => {
     dispose();
   });
 
-  it.each(["day", "always"] as const)("applies the selected %s review preference before answering", async (mode) => {
-    const updateReviewSettings = vi.fn().mockResolvedValue(undefined);
+  it.each(Object.values(CONTENT_REVIEW_SKIP_DURATION))("approves and leaves the file out with one %s answer", async (duration) => {
     const resolveCheckpoint = vi.fn().mockResolvedValue(undefined);
-    const client = stubClient({
-      getReviewSettings: vi.fn(async () => ({ review_paths: [{ path: "**" }, { tool: "other", path: "**" }, { path: "/elsewhere/**" }] })),
-      updateReviewSettings,
-      resolveCheckpoint,
-    });
-    const { owner, dispose } = decisions(client);
-    await owner.skipReviewPath(contentCheckpoint(), mode);
+    const { owner, dispose } = decisions(stubClient({ resolveCheckpoint }));
+    await owner.skipReviewPath(contentCheckpoint(), duration);
     expect(resolveCheckpoint).toHaveBeenCalledOnce();
-    const rules = updateReviewSettings.mock.calls[0]?.[0].review_paths;
-    if (mode === "day") expect(rules?.[0]?.disabled_until).toEqual(expect.any(String));
-    else expect(rules).toHaveLength(2);
-    dispose();
-  });
-
-  it("leaves unavailable review-preference operations alone", async () => {
-    const resolveCheckpoint = vi.fn().mockResolvedValue(undefined);
-    const { owner, dispose } = decisions(stubClient({ resolveCheckpoint }), null);
-    await owner.skipReviewPath(contentCheckpoint(), "always");
-    await owner.skipReviewPath(checkpoint(), "day");
-    expect(resolveCheckpoint).not.toHaveBeenCalled();
+    expect(resolveCheckpoint.mock.calls[0]?.[2]).toEqual({ kind: "content_apply", decision: "approve", skip_review: duration });
     dispose();
   });
 });

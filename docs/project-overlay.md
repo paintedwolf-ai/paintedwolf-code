@@ -74,6 +74,12 @@ A repository `approvals.yaml` may add ask and deny rules, raise the posture, tur
 
 The host reads the file at every decision. A part that tries to grant or loosen (`grants`, an `allow` rule, `never_ask: true`) is refused as `project_fields_forbidden`, and a malformed rule or posture as `invalid_entry`; the rules beside it still apply. Because the file can only tighten, what the host cannot apply fails closed: an unknown posture applies Strict, and an unreadable file (`project_unreadable`) applies Strict with approvals on and none of its rules. The host will not save project approvals over refused parts, so a write never erases what a person wrote.
 
+### `review.yaml` — changes a person looks at first
+
+Each path under `review_paths` asks a person to look at a change of that file before it lands, whichever tool or command makes it. Moving or removing a file is a change; for a folder the files inside it count. Creating a folder and staging are not. The primary folder's rules hold in every attached folder, another folder's for its own files.
+
+A review is a step of the work, not a question about authority, so it also comes while approvals are off. When the host cannot read the file, a change it may cover is refused with `REVIEW_SETTINGS_UNREADABLE`, naming the file and what is wrong with it. Nobody is asked, because an answer would not repair it.
+
 ### `limits.yaml` — spend tightening only
 
 A project `limits.yaml` holds only a spend guardrail (`session_spend_ceiling_usd`, `spend_ceiling_enabled`, `spend_warning_ratio`, `spend_soft_stop`) and can only tighten the device's: arm or lower a ceiling, set the warning share, or turn the soft landing off. Other limits are device settings. An earlier release's file that sets them still loads with its guardrail; those keys are ignored and reported as `project_fields_forbidden`, and the host will not save over them.

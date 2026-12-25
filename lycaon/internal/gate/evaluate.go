@@ -133,8 +133,10 @@ func scopeRank(s Scope) int {
 
 // definition binds a gate to its stages, required producers, and predicate.
 type definition struct {
-	gate             api.ApprovalGate
-	stages           []Stage
+	gate   api.ApprovalGate
+	stages []Stage
+	// unprompted gates ask also while approval questions are turned off.
+	unprompted       bool
 	when             func(Facts) bool
 	requires         Producer
 	predicate        func(Facts) (bool, []Fact, string)
@@ -149,6 +151,22 @@ func definitions() []definition {
 			when:      func(f Facts) bool { return len(f.AgentPolicyPaths) > 0 },
 			requires:  ProducerFilePath,
 			predicate: agentPolicyChange,
+		},
+		{
+			gate:       api.GateContentReview,
+			stages:     []Stage{StagePreSpawn},
+			unprompted: true,
+			when:       func(f Facts) bool { return len(f.ContentReviews) > 0 },
+			requires:   ProducerFilePath,
+			predicate:  func(f Facts) (bool, []Fact, string) { return contentReviews(f, false) },
+		},
+		{
+			gate:       api.GateReviewUnread,
+			stages:     []Stage{StagePreSpawn},
+			unprompted: true,
+			when:       func(f Facts) bool { return len(f.ContentReviews) > 0 },
+			requires:   ProducerFilePath,
+			predicate:  func(f Facts) (bool, []Fact, string) { return contentReviews(f, true) },
 		},
 		{
 			gate:             api.GateSecretOutbound,
@@ -352,7 +370,7 @@ func Evaluate(f Facts, p Posture) (Verdict, *Decision) {
 	var missing []Fact
 
 	for _, d := range definitions() {
-		if !d.appliesAt(f.Stage) || !p.Enables(d.gate) {
+		if !d.appliesAt(f.Stage) || !p.Enables(d.gate) || f.PromptsDisabled && !d.unprompted {
 			continue
 		}
 		if d.when != nil && !d.when(f) {
@@ -448,6 +466,20 @@ func agentPolicyChange(f Facts) (bool, []Fact, string) {
 		cited = append(cited, fact("file.path", path, "agent_policy_target"))
 	}
 	return len(cited) > 0, cited, "project_agent_policy"
+}
+
+func contentReviews(f Facts, unread bool) (bool, []Fact, string) {
+	var cited []Fact
+	for _, review := range f.ContentReviews {
+		if review.Unread != unread {
+			continue
+		}
+		cited = append(cited, fact("file.path", review.Path, "content_review"))
+		if review.Workflow != "" {
+			cited = append(cited, fact("workflow.name", review.Workflow, "content_review"))
+		}
+	}
+	return len(cited) > 0, cited, "change"
 }
 
 func explicitApprovalRequest(f Facts) (bool, []Fact, string) {

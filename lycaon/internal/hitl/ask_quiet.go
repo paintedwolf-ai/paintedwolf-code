@@ -130,7 +130,7 @@ func quietLabel(reason gate.Reason, secret *SecretScreen) string {
 			return secretQuietLabel(secret)
 		}
 		return reason.Subject
-	case api.GateAgentPolicyChange, api.GateConsentDrift,
+	case api.GateAgentPolicyChange, api.GateContentReview, api.GateReviewUnread, api.GateConsentDrift,
 		api.GateRemotePackageExecution, api.GateRemotePackageExecutionKnown,
 		api.GateSecretExposedOutbound, api.GateAgentChosenOutbound,
 		api.GateFirstHost, api.GateMCPUnleased,

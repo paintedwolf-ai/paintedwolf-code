@@ -36,7 +36,11 @@ func (m *Checkpoints) resolveContentApply(ctx context.Context, sessionID, checkp
 
 	resolved := &ContentApplyResolve{
 		Decision: requested.Decision, ApprovedHunks: append([]string(nil), requested.ApprovedHunks...),
-		Guidance: requested.Guidance,
+		Guidance: requested.Guidance, SkipReview: requested.SkipReview,
+	}
+	now := time.Now().UTC()
+	if requested.SkipReview != "" && requested.Decision != api.ContentApplyApprove {
+		return nil, ErrContentApplySelectionInvalid
 	}
 	status := DecisionStatusApproved
 	switch requested.Decision {
@@ -55,6 +59,11 @@ func (m *Checkpoints) resolveContentApply(ctx context.Context, sessionID, checkp
 		if err != nil {
 			return nil, err
 		}
+		if requested.SkipReview != "" {
+			if resolved.skip, err = newContentReviewSkip(plan.Target, requested.SkipReview, now); err != nil {
+				return nil, err
+			}
+		}
 	default:
 		return nil, ErrContentApplySelectionInvalid
 	}
@@ -63,7 +72,6 @@ func (m *Checkpoints) resolveContentApply(ctx context.Context, sessionID, checkp
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC()
 	viaOutbox, err := m.Store.resolveCheckpoint(ctx, *row, status, nil, resolved, now, resolution,
 		m.Authority.resolutionSeal(ctx, status))
 	if err != nil {
@@ -82,7 +90,7 @@ func contentApplyReplayMatches(row *StoredCheckpoint, requested *ContentApplyRes
 		return false
 	}
 	stored := row.ContentResult
-	if stored.Decision != requested.Decision || stored.Guidance != requested.Guidance || len(stored.ApprovedHunks) != len(requested.ApprovedHunks) {
+	if stored.Decision != requested.Decision || stored.Guidance != requested.Guidance || stored.SkipReview != requested.SkipReview || len(stored.ApprovedHunks) != len(requested.ApprovedHunks) {
 		return false
 	}
 	for i := range stored.ApprovedHunks {

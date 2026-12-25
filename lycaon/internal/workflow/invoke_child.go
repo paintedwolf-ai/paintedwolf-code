@@ -110,9 +110,6 @@ func (m *Children) InvokeChild(ctx context.Context, parentRunID string, spec wor
 	if err != nil {
 		return nil, err
 	}
-	if childManifest.Controls.ContentReview != nil {
-		vars = runstate.ApplyPhaseContentReviewVars(vars, workflowdef.PhaseDef{ContentReview: childManifest.Controls.ContentReview})
-	}
 	if childManifest.Request != nil {
 		inherited := "Complete the work delegated by the parent workflow."
 		if parentVars, varsErr := m.Runs.GetScaffoldVars(ctx, parent.ID); varsErr == nil {

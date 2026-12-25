@@ -2,9 +2,11 @@ package definition
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
@@ -180,12 +182,11 @@ func parseWorkflowControls(workflowID string, raw workflowControls) (ManifestCon
 			SessionAbort:    raw.OnStop.SessionAbort,
 		}
 	}
-	if raw.ContentReview != nil {
-		controls.ContentReview = &PhaseContentReview{
-			Tools: append([]string(nil), raw.ContentReview.Tools...),
-			Paths: append([]string(nil), raw.ContentReview.Paths...),
-		}
+	review, err := parseContentReviewYAML(raw.ContentReview)
+	if err != nil {
+		return ManifestControls{}, fmt.Errorf("workflow manifest %s: %w", workflowID, err)
 	}
+	controls.ContentReview = review
 	if dem := strings.TrimSpace(raw.DefaultExecutionMode); dem != "" {
 		if err := ValidateExecutionModeField("controls.default_execution_mode", dem); err != nil {
 			return ManifestControls{}, fmt.Errorf("workflow manifest %s: %w", workflowID, err)
@@ -342,4 +343,19 @@ func uniqueAgentIDs(ids []string) []string {
 		out = append(out, id)
 	}
 	return out
+}
+
+func parseContentReviewYAML(raw *contentReviewYAML) (*PhaseContentReview, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	if raw.None && len(raw.Tools)+len(raw.Paths) > 0 {
+		return nil, errors.New("controls.content_review: none cannot be combined with tools or paths")
+	}
+	blank := func(name string) bool { return strings.TrimSpace(name) == "" }
+	return &PhaseContentReview{
+		None:  raw.None,
+		Tools: slices.DeleteFunc(slices.Clone(raw.Tools), blank),
+		Paths: slices.DeleteFunc(slices.Clone(raw.Paths), blank),
+	}, nil
 }
