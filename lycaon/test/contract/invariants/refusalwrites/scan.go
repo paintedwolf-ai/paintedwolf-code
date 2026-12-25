@@ -246,14 +246,12 @@ func (t *tracer) hasUnbuiltLocalCallee(callees []*ssa.Function) bool {
 }
 
 func (t *tracer) memberStructBase(address ssa.Value) ssa.Value {
+	base := address
 	if field, ok := address.(*ssa.FieldAddr); ok {
-		if t.isMemberStruct(field.X.Type()) {
-			return field.X
-		}
+		base = field.X
+	}
+	if _, local := base.(*ssa.Alloc); local || !t.isMemberStruct(base.Type()) {
 		return nil
 	}
-	if t.isMemberStruct(address.Type()) {
-		return address
-	}
-	return nil
+	return base
 }
