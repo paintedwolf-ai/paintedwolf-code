@@ -4,7 +4,10 @@ import { clientHost } from "../../platform/connection/host-identity.ts";
 
 /** Where one request stands. */
 export type RequestProgress = {
-  /** Only `committing` can save anything. It is `unconfirmed` once its answer is lost, and `checking` asks for it again. */
+  /**
+   * Only `committing` can save anything. It is `unconfirmed` once its answer is
+   * lost, and `checking` asks for it again.
+   */
   state: "reviewing" | "reviewed" | "exporting" | "committing" | "unconfirmed" | "checking" | "ended";
   /** What the person is told about it. */
   message: string;
