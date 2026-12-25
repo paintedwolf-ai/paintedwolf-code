@@ -93,6 +93,8 @@ type RoundJob struct {
 	Goal         string
 	AgentType    string
 	ScopeMode    string
+	// LatestJobID is the job of the worker's latest round, empty before the first.
+	LatestJobID string
 }
 
 // Enqueuer enqueues a round's job on the worker's child session and returns
@@ -244,7 +246,10 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 			return Receipt{}, refusal(snap, workerstate.OpInstruct)
 		}
 	}
-	jobID, target, err := enqueue(ctx, RoundJob{Worker: w, Instructions: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope})
+	latest, _ := snap.Latest()
+	jobID, target, err := enqueue(ctx, RoundJob{
+		Worker: w, Instructions: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope, LatestJobID: latest.JobID,
+	})
 	if err != nil {
 		return Receipt{}, err
 	}

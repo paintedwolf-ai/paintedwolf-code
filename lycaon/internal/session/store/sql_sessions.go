@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -349,6 +350,9 @@ func (s *sqlSessions) Delete(ctx context.Context, id string) error {
 		return fmt.Errorf("list session spill references: %w", err)
 	}
 	spillRefs := spillRefsFromTreeRows(spillRows)
+	if err := workerrecords.CloseForDeletedChat(ctx, qtx, id, time.Now().UTC()); err != nil {
+		return fmt.Errorf("close the chat's worker: %w", err)
+	}
 	removed, projectID, err := db.DeleteSessionTreeOnly(ctx, tx, id)
 	if err != nil {
 		return err

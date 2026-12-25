@@ -105,9 +105,10 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 		snap.Dispositions[d.ResultID] = d
 	}
 	f := workerstate.Facts{
-		Closed:  w.ClosedAt != "",
-		Planned: w.LegID != "" && len(rounds) == 0,
-		Role:    workerstate.RoleUnbound,
+		Closed:          w.ClosedAt != "",
+		SessionUnusable: w.ClosedReason == workerrecords.CloseChatDeleted,
+		Planned:         w.LegID != "" && len(rounds) == 0,
+		Role:            workerstate.RoleUnbound,
 	}
 	if w.LegID != "" || w.WorkflowWorkID != "" {
 		f.Role = workerstate.RolePlanned
@@ -134,12 +135,6 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 			case workerrecords.ChangeShelved:
 				f.ShelvedChanges = true
 			}
-		}
-	}
-	// A worker that has run but lost its child session cannot work again.
-	if !f.Closed && w.ChildSessionID == "" {
-		for _, round := range rounds {
-			f.SessionUnusable = f.SessionUnusable || round.SettledAt != ""
 		}
 	}
 	if latest, ok := snap.Latest(); ok {
@@ -191,11 +186,12 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 		snap.Rounds = []workerrecords.Round{*summary.LatestRound}
 	}
 	f := workerstate.Facts{
-		Closed:         w.ClosedAt != "",
-		Planned:        w.LegID != "" && !summary.HasRounds,
-		Role:           workerstate.RoleUnbound,
-		OpenChanges:    summary.HasOpenChanges,
-		ShelvedChanges: summary.HasShelvedChanges,
+		Closed:          w.ClosedAt != "",
+		SessionUnusable: w.ClosedReason == workerrecords.CloseChatDeleted,
+		Planned:         w.LegID != "" && !summary.HasRounds,
+		Role:            workerstate.RoleUnbound,
+		OpenChanges:     summary.HasOpenChanges,
+		ShelvedChanges:  summary.HasShelvedChanges,
 	}
 	if w.LegID != "" || w.WorkflowWorkID != "" {
 		f.Role = workerstate.RolePlanned
@@ -212,9 +208,6 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 			f.UnaccountedComplete = true
 			break
 		}
-	}
-	if !f.Closed && w.ChildSessionID == "" && summary.HasSettledRound {
-		f.SessionUnusable = true
 	}
 	if summary.LatestRound != nil {
 		f.Latest, err = r.round(ctx, w, *summary.LatestRound, snap.Dispositions)

@@ -7,11 +7,13 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -330,8 +332,9 @@ type CloseReceipt struct {
 
 // Close reasons the host writes itself.
 const (
-	CloseSuperseded = "superseded"
-	CloseWithdrawn  = "withdrawn"
+	CloseSuperseded  = "superseded"
+	CloseWithdrawn   = "withdrawn"
+	CloseChatDeleted = "chat_deleted"
 )
 
 // Close ends a worker's use: a withdrawn plan leg, or a worker whose session
@@ -347,23 +350,42 @@ func (s *Store) Close(ctx context.Context, actor Actor, op Op, workerID, reason 
 		if err != nil {
 			return CloseReceipt{}, err
 		}
-		if _, err := q.GetUnsettledWorkerRound(ctx, w.ID); err == nil {
-			return CloseReceipt{}, ErrRoundUnsettled
-		} else if !db.IsNoRows(err) {
-			return CloseReceipt{}, err
-		}
-		if err := q.DeleteRoundlessWorkerProducerDependencies(ctx, w.ID); err != nil {
-			return CloseReceipt{}, err
-		}
 		now := s.stamp()
-		if _, err := q.CloseWorker(ctx, db.CloseWorkerParams{ClosedAt: nullString(now), ClosedReason: reason, ID: w.ID}); err != nil {
-			return CloseReceipt{}, err
-		}
-		if _, err := q.EndWorkerReplyRequests(ctx, db.EndWorkerReplyRequestsParams{ClosedBy: actor.PrincipalID, ClosedAt: nullString(now), WorkerID: w.ID}); err != nil {
+		if err := closeWorker(ctx, q, w.ID, actor.PrincipalID, reason, now); err != nil {
 			return CloseReceipt{}, err
 		}
 		return CloseReceipt{WorkerID: w.ID, ClosedAt: now}, nil
 	})
+}
+
+// CloseForDeletedChat closes the worker whose chat childID is, in the
+// transaction that deletes the chat. A worker without a chat opens one with its
+// next round, so only this record says that a chat was lost.
+func CloseForDeletedChat(ctx context.Context, q *db.Queries, childID string, at time.Time) error {
+	w, err := q.GetWorkerByChildSession(ctx, nullString(childID))
+	if db.IsNoRows(err) {
+		return nil
+	}
+	if err != nil || w.ClosedAt.Valid {
+		return err
+	}
+	return closeWorker(ctx, q, w.ID, w.SessionID, CloseChatDeleted, timelayout.Format(at))
+}
+
+func closeWorker(ctx context.Context, q *db.Queries, workerID, closedBy, reason, now string) error {
+	if _, err := q.GetUnsettledWorkerRound(ctx, workerID); err == nil {
+		return ErrRoundUnsettled
+	} else if !db.IsNoRows(err) {
+		return err
+	}
+	if err := q.DeleteRoundlessWorkerProducerDependencies(ctx, workerID); err != nil {
+		return err
+	}
+	if _, err := q.CloseWorker(ctx, db.CloseWorkerParams{ClosedAt: nullString(now), ClosedReason: reason, ID: workerID}); err != nil {
+		return err
+	}
+	_, err := q.EndWorkerReplyRequests(ctx, db.EndWorkerReplyRequestsParams{ClosedBy: closedBy, ClosedAt: nullString(now), WorkerID: workerID})
+	return err
 }
 
 // Withdraw closes a planned worker that is no longer wanted and reports whether

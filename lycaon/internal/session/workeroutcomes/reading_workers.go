@@ -23,11 +23,12 @@ func buildRecordWorkerReading(
 	pendingOverlayByJob map[string]api.WorkerTask,
 ) (WorkerReading, error) {
 	f := workerstate.Facts{
-		Closed:         w.ClosedAt != "",
-		Planned:        w.LegID != "" && !summary.HasRounds,
-		Role:           workerstate.RoleUnbound,
-		OpenChanges:    summary.HasOpenChanges,
-		ShelvedChanges: summary.HasShelvedChanges,
+		Closed:          w.ClosedAt != "",
+		SessionUnusable: w.ClosedReason == workerrecords.CloseChatDeleted,
+		Planned:         w.LegID != "" && !summary.HasRounds,
+		Role:            workerstate.RoleUnbound,
+		OpenChanges:     summary.HasOpenChanges,
+		ShelvedChanges:  summary.HasShelvedChanges,
 	}
 	if w.LegID != "" || w.WorkflowWorkID != "" {
 		f.Role = workerstate.RolePlanned
@@ -48,9 +49,6 @@ func buildRecordWorkerReading(
 			f.UnaccountedComplete = true
 			break
 		}
-	}
-	if !f.Closed && w.ChildSessionID == "" && summary.HasSettledRound {
-		f.SessionUnusable = true
 	}
 
 	var latestJob *api.WorkerTask
@@ -93,9 +91,9 @@ func buildRecordWorkerReading(
 		Reason:           view.Reason,
 		Ops:              append([]workerstate.Operation(nil), view.Ops...),
 		RecoveryRequired: f.Recovery,
-		Closed:           f.Closed || f.SessionUnusable,
+		Closed:           f.Closed,
 		Planned:          f.Planned,
-		Reusable:         !f.Closed && !f.SessionUnusable,
+		Reusable:         !f.Closed,
 	}
 
 	if summary.LatestRound != nil {

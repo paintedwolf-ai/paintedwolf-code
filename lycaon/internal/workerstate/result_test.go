@@ -26,7 +26,7 @@ func TestDeriveResultMatrix(t *testing.T) {
 		{"waiting", Facts{Latest: &Round{Held: true}, OpenChanges: true}, false, true},
 		{"recovering", Facts{Recovery: true, Latest: settled, OpenChanges: true}, true, false},
 		{"closed", Facts{Closed: true, Latest: settled, OpenChanges: true}, true, false},
-		{"session_unusable", Facts{SessionUnusable: true, Latest: settled, OpenChanges: true}, true, false},
+		{"session_unusable", Facts{Closed: true, SessionUnusable: true, Latest: settled, OpenChanges: true}, true, false},
 	}
 
 	for _, wc := range workerCases {

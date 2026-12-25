@@ -16,7 +16,7 @@ func TestDeriveStatesAndAdmittedOperations(t *testing.T) {
 		ops    []Operation
 	}{
 		{"closed", Facts{Closed: true, Latest: running}, Closed, ReasonWithdrawn, []Operation{OpHistory}},
-		{"unusable session", Facts{SessionUnusable: true}, Closed, ReasonSessionUnusable, []Operation{OpHistory}},
+		{"unusable session", Facts{Closed: true, SessionUnusable: true}, Closed, ReasonSessionUnusable, []Operation{OpHistory}},
 		{"recovering", Facts{Recovery: true, Latest: running}, Recovering, ReasonRecovery, []Operation{OpRecover, OpHistory}},
 		{"planned", Facts{Planned: true, Role: RolePlanned}, Planned, ReasonNone, []Operation{OpStart, OpWithdraw, OpHistory}},
 		{"waiting", Facts{Latest: &Round{Held: true}}, Waiting, ReasonPrerequisite, []Operation{OpWithdraw, OpHistory}},

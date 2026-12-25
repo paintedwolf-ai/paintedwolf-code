@@ -580,7 +580,6 @@ func latestSettledResult(ctx context.Context, q *db.Queries, workerID string) (R
 // derive from without scanning every historical round.
 type StateSummary struct {
 	HasRounds            bool
-	HasSettledRound      bool
 	HasReviewerRound     bool
 	HasOpenChanges       bool
 	HasShelvedChanges    bool
@@ -607,7 +606,6 @@ func (s *Store) ReadStateSummary(ctx context.Context, actor Actor, workerID stri
 	}
 	out := StateSummary{
 		HasRounds:         raw.HasRounds != 0,
-		HasSettledRound:   raw.HasSettledRound != 0,
 		HasReviewerRound:  raw.HasReviewerRound != 0,
 		HasOpenChanges:    raw.HasOpenChanges != 0,
 		HasShelvedChanges: raw.HasShelvedChanges != 0,

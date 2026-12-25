@@ -21,7 +21,7 @@ type ResultFacts struct {
 // DeriveResult returns the operations admitted on one result given the
 // worker's facts and that result's own facts.
 //
-// A closed, unusable, or recovering worker admits no result operations. An
+// A closed or recovering worker admits no result operations. An
 // earlier settled result with open or shelved changes admits preview, review,
 // and (when no promotion is in flight on its lineage) promote even while a
 // later round is unsettled, including when the worker is asking. Reject and
@@ -29,7 +29,7 @@ type ResultFacts struct {
 // strand the workspace that round uses. Accounting is admitted whenever the
 // result is unaccounted, with or without changes.
 func DeriveResult(w Facts, r ResultFacts) []Operation {
-	if w.Closed || w.SessionUnusable || w.Recovery || !r.Settled {
+	if w.Closed || w.Recovery || !r.Settled {
 		return nil
 	}
 	laterUnsettled := r.LaterRoundUnsettled || (w.Latest != nil && !w.Latest.Settled)

@@ -526,7 +526,6 @@ ORDER BY r.ordinal DESC LIMIT sqlc.arg(page_limit);
 
 -- name: GetWorkerStateSummary :one
 SELECT CAST(EXISTS (SELECT 1 FROM worker_rounds r WHERE r.worker_id = w.id) AS INTEGER) AS has_rounds,
-       CAST(EXISTS (SELECT 1 FROM worker_rounds r WHERE r.worker_id = w.id AND r.settled_at IS NOT NULL) AS INTEGER) AS has_settled_round,
        CAST(EXISTS (SELECT 1 FROM worker_rounds r WHERE r.worker_id = w.id AND r.review_subject_json != '') AS INTEGER) AS has_reviewer_round,
        CAST(EXISTS (
            SELECT 1 FROM worker_rounds r

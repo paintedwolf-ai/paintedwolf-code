@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -156,14 +157,9 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 			return "", "", err
 		}
 		scope := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
-		// The paths a worker was scoped to carry over while its mode holds.
-		taskScope := &api.TaskScope{Mode: api.TaskScopeMode(mode)}
-		if prior, ok := deps.Tasks.GetLatestByChildSessionID(ctx, w.ChildSessionID); ok && prior.EffectiveScope().Mode == taskScope.Mode {
-			priorScope := prior.EffectiveScope()
-			taskScope.Paths = append([]string(nil), priorScope.Paths...)
-			taskScope.BaseOverlayID = priorScope.BaseOverlayID
-		} else if len(w.Files) > 0 && taskScope.Mode == api.TaskScopeMode(w.ScopeMode) {
-			taskScope.Paths = append([]string(nil), w.Files...)
+		taskScope, err := nextRoundScope(ctx, deps.Tasks, job, api.TaskScopeMode(mode))
+		if err != nil {
+			return "", "", err
 		}
 		outcome, err := deps.Plan.CheckRoundAdmission(ctx, workerplan.RoundAdmissionRequest{
 			Actor:      coordinatorActor(tctx),
@@ -222,6 +218,31 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 		*started = task
 		return id, string(task.ExecutionTarget), nil
 	}
+}
+
+// nextRoundScope carries the scope of the worker's latest round over while its
+// mode holds. A round whose job cannot be read leaves the scope unknown, and an
+// unknown scope starts nothing. An empty path list is known: it sets no focus.
+func nextRoundScope(ctx context.Context, tasks WorkerTasks, job workerops.RoundJob, mode api.TaskScopeMode) (*api.TaskScope, error) {
+	scope := &api.TaskScope{Mode: mode}
+	if job.LatestJobID != "" {
+		prior, found, err := tasks.ReadTask(ctx, job.LatestJobID)
+		if err != nil {
+			return nil, fmt.Errorf("read the scope of the worker's latest round: %w", err)
+		}
+		if !found {
+			return nil, fmt.Errorf("the job %s of the worker's latest round is missing, so its scope is unknown", job.LatestJobID)
+		}
+		if priorScope := prior.EffectiveScope(); priorScope.Mode == mode {
+			scope.Paths = slices.Clone(priorScope.Paths)
+			scope.BaseOverlayID = priorScope.BaseOverlayID
+			return scope, nil
+		}
+	}
+	if mode == api.TaskScopeMode(job.Worker.ScopeMode) {
+		scope.Paths = slices.Clone(job.Worker.Files)
+	}
+	return scope, nil
 }
 
 func instructArgsDigest(args map[string]any, tctx tools.ToolContext) (string, error) {

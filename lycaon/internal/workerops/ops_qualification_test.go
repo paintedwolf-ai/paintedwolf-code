@@ -173,8 +173,7 @@ func stateMatrixCells() []stateCell {
 				aff, err := f.svc.Reader.SessionAffordances(t.Context(), f.coord, workerops.AffordanceScope{})
 				testutil.FailErr(t, "observe roster before close", err)
 				f.observedRounds = aff.ObservedRounds
-				_, err = f.db.ExecContext(t.Context(), `UPDATE workers SET child_session_id = NULL WHERE id = ?`, f.workerID)
-				testutil.FailErr(t, "clear child session", err)
+				f.deleteChat(t)
 				return f, "result-job-1"
 			},
 		},

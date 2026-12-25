@@ -1162,3 +1162,22 @@ func (f *workerToolsFixture) restarted(t *testing.T) *workerToolsFixture {
 	next.wireOps(t)
 	return &next
 }
+
+// Without the job of the latest round its scope is unknown, so no next round
+// starts; the scope is never replaced by a wider or an empty one.
+func TestANextRoundNeedsTheScopeOfTheLatestOne(t *testing.T) {
+	f := newWorkerToolsFixture(t)
+	job := workerops.RoundJob{
+		Worker:      workerrecords.Worker{ScopeMode: workerrecords.ScopeWrite, Files: []string{"docs/**"}},
+		LatestJobID: "gone",
+	}
+	if scope, err := nextRoundScope(t.Context(), f.queue.reads, job, api.TaskScopeModeWrite); err == nil || scope != nil {
+		t.Fatalf("scope without its job = %+v, %v, want a refusal", scope, err)
+	}
+	job.LatestJobID = ""
+	scope, err := nextRoundScope(t.Context(), f.queue.reads, job, api.TaskScopeModeWrite)
+	testutil.FailErr(t, "scope before the first round", err)
+	if !reflect.DeepEqual(scope.Paths, job.Worker.Files) {
+		t.Fatalf("scope before the first round = %+v, want the worker's files", scope)
+	}
+}
