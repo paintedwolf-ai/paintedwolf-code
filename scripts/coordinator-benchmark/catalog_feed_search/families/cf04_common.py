@@ -21,6 +21,8 @@ import urllib.parse
 import urllib.request
 import uuid
 
+from harness_requests import folder_removal_request
+
 from ..driver_provenance import RunProvenance, file_sha256, write_evidence_manifest
 from ..driver_sidecar import HTTPTransport, SidecarDriver
 
@@ -292,10 +294,7 @@ class CF04SidecarClient:
         if not root_id:
             raise ValueError("a folder removal needs the folder's id")
         path = f"/v1/projects/{project_id}/removals"
-        operation_id = str(uuid.uuid4())
-        answer = self.raw_call("POST", path, {
-            "operation_id": operation_id, "root_id": root_id, "assessment_token": "", "remove_extensions": [], "force": force,
-        })
+        answer = self.raw_call("POST", path, folder_removal_request(operation_id=str(uuid.uuid4()), root_id=root_id, force=force))
         deadline = time.monotonic() + max_wait_s
         while root_removal_answered(answer) and answer.json_body.get("progress") and time.monotonic() < deadline:
             time.sleep(0.05)

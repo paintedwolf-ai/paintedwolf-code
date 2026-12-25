@@ -36,6 +36,7 @@ if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 from capture_storage import config_directory, ledger_path
+from harness_requests import folder_removal_request
 from vocab_catalog import worker_unsuccessful
 from wea.evidence_records import RewindRequest
 from wea.checker import check_evidence, record_family_verdict
@@ -196,10 +197,7 @@ def _http_call(app: Any, path: str, body: dict[str, Any] | None = None, *, metho
 def _remove_folder(app: Any, project_id: str, root_id: str, *, max_wait_s: float = 60.0) -> dict[str, Any]:
     """Removes a folder and returns the outcome once it settles; any other answer comes back as an error."""
     path = f"/v1/projects/{project_id}/removals"
-    operation_id = str(uuid.uuid4())
-    status, answer = _http_call(app, path, {
-        "operation_id": operation_id, "root_id": root_id, "assessment_token": "", "remove_extensions": [], "force": False,
-    })
+    status, answer = _http_call(app, path, folder_removal_request(operation_id=str(uuid.uuid4()), root_id=root_id, force=False))
     deadline = time.monotonic() + max_wait_s
     # _http_call reports every success with a body as 200.
     while status == 200 and isinstance(answer, dict) and answer.get("progress") and time.monotonic() < deadline:
