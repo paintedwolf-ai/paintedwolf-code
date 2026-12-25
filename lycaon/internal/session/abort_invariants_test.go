@@ -40,6 +40,10 @@ func (c *capturingWorkerAbort) AbortAllWorkers(_ context.Context, sessionID, pro
 	return c.err
 }
 
+func (c *capturingWorkerAbort) AbortWorkersForProject(ctx context.Context, projectID, reason string) error {
+	return c.AbortWorkersForRoot(ctx, projectID, "", nil, reason)
+}
+
 func (c *capturingWorkerAbort) AbortWorkersForRoot(_ context.Context, _, _ string, _ []projectroot.RootRef, reason string) error {
 	c.called.Store(true)
 	if c.calledCh != nil {
@@ -223,6 +227,10 @@ func (d *deadlineAwareWorkerAbort) AbortAllWorkers(ctx context.Context, _, _, _ 
 	}
 	<-ctx.Done()
 	return nil
+}
+
+func (d *deadlineAwareWorkerAbort) AbortWorkersForProject(ctx context.Context, projectID, reason string) error {
+	return d.AbortWorkersForRoot(ctx, projectID, "", nil, reason)
 }
 
 func (d *deadlineAwareWorkerAbort) AbortWorkersForRoot(ctx context.Context, _, _ string, _ []projectroot.RootRef, _ string) error {

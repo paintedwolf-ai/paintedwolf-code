@@ -82,7 +82,7 @@ func TestProtectedAttachmentsAppearWithoutExpandingStandingScope(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+h.APIToken)
 		w := httptest.NewRecorder()
 		h.Server.ServeHTTP(w, req)
-		if w.Code != http.StatusNoContent {
+		if w.Code != http.StatusOK {
 			t.Fatalf("detach protected root %s: status %d body %s", attached.Label, w.Code, w.Body.String())
 		}
 		if _, err := os.Stat(filepath.Join(attached.Path, "AGENTS.md")); err != nil {

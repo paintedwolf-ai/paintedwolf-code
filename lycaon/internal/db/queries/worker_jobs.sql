@@ -415,6 +415,14 @@ WHERE id = sqlc.arg(id) AND merge_status = 'applying'
   AND (merge_claim_token IS NULL OR merge_lease_expires_at IS NULL
        OR merge_lease_expires_at < sqlc.arg(expired_before));
 
+-- CountLapsedWorkerJobMergeApply counts the job when
+-- ReclaimExpiredWorkerJobMergeApply would take it over.
+-- name: CountLapsedWorkerJobMergeApply :one
+SELECT COUNT(*) FROM worker_jobs
+WHERE id = sqlc.arg(id) AND merge_status = 'applying'
+  AND (merge_claim_token IS NULL OR merge_lease_expires_at IS NULL
+       OR merge_lease_expires_at < sqlc.arg(expired_before));
+
 -- name: ListMergeApplyingWorkerJobIDs :many
 SELECT id FROM worker_jobs WHERE merge_status = 'applying' ORDER BY created_at, id;
 

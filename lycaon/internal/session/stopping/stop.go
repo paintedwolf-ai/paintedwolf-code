@@ -20,6 +20,7 @@ import (
 type WorkerAbort interface {
 	AbortAllWorkers(ctx context.Context, sessionID, projectID, reason string) error
 	AbortWorkersForRoot(ctx context.Context, projectID, rootID string, projectRoots []projectroot.RootRef, reason string) error
+	AbortWorkersForProject(ctx context.Context, projectID, reason string) error
 }
 
 type WorkflowStop interface {

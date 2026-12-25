@@ -3,6 +3,7 @@ import type {
   ProjectRemovalAssessment,
   ProjectRemovalRequest,
   ProjectRemovalResult,
+  ProjectRootRemovalResult,
   ProjectCostReport,
   CreateBlueprintRequest,
   UpdateBlueprintRequest,
@@ -59,7 +60,7 @@ export interface ProjectsClient {
     id: string,
     rootId: string,
     opts?: { force?: boolean },
-  ): Promise<Project>;
+  ): Promise<ProjectRootRemovalResult>;
   updateProjectRoot(id: string, rootId: string, req: UpdateProjectRootRequest): Promise<Project>;
   getProjectAgentContext(
     projectId: string,

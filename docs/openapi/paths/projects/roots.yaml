@@ -66,8 +66,12 @@ paths:
         description: When true, cancel in-flight dependents then detach; otherwise bound work refuses the detach with
           root_busy. The folder stays when some of that work does not end.
       responses:
-        '204':
+        '200':
           description: Root detached
+          content:
+            application/json:
+              schema:
+                $ref: ../../components/schemas/project/removal.yaml#/components/schemas/ProjectRootRemovalResult
         '409':
           description: Folder has in-flight dependents, or a forced removal could not end them all (root_busy)
           content:

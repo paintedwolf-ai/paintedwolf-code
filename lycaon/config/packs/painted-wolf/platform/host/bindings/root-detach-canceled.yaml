@@ -8,5 +8,5 @@ tier: builtin
 invariants:
   trigger_class: host_api
   fires_in:
-  - DELETE /projects/{id}/roots/{root_id}?force=true when workers, overlays, or busy
-    sessions were stopped
+  - DELETE /projects/{id}/roots/{root_id}?force=true when workers or open
+    changes were ended

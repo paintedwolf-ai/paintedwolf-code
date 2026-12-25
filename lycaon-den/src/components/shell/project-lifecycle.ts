@@ -2,7 +2,7 @@ import { withdrawNotice } from "../../notices/notice-store.ts";
 import { CLIENT_NOTICES } from "../../notices/client-notices.generated.ts";
 import { type ShellProps } from "./shell-scope.ts";
 import { createProjectRemovalReview } from "./ProjectRemovalDialog.tsx";
-import { createProjectRemoval, removalWorkSummary } from "./project-removal.ts";
+import { createProjectRemoval, mergedFilesNotice, removalWorkSummary } from "./project-removal.ts";
 import { createSignal } from "solid-js";
 import { invalidateContributionFrame } from "../../contributions/contribution-store.ts";
 import { forgetProjectThumbnail } from "../../home/thumbnail-store.ts";
@@ -47,6 +47,11 @@ export function extractRootBusyBackgroundProcesses(
     }));
 }
 
+function mergedFilesOf(details: Record<string, unknown> | undefined): string[] {
+  const files = details?.merged_files;
+  return Array.isArray(files) ? files.filter((file) => typeof file === "string") : [];
+}
+
 export function formatForcedLifecycleMessage(
   details: Record<string, unknown> | undefined,
   kept = false,
@@ -63,6 +68,7 @@ export function formatForcedLifecycleMessage(
     workers: count("workers"),
     overlays: count("overlays"),
     commands: bgProcesses.length,
+    merged_files: mergedFilesOf(record),
   }, kept ? "folder" : undefined);
   if (bgProcesses.length === 0) {
     return summary;
@@ -188,7 +194,7 @@ export function createProjectLifecycle(options: {
   };
 
   let projectRootMutation = Promise.resolve();
-  const mutateProjectRoots = async (operation: () => Promise<Project>) => {
+  const mutateProjectRoots = async <T>(operation: () => Promise<T>) => {
     const pending = projectRootMutation.then(operation, operation);
     projectRootMutation = pending.then(
       () => undefined,
@@ -279,22 +285,26 @@ export function createProjectLifecycle(options: {
     const client = getLycaonClient();
     if (!client) return;
     await prepareFilesRootDetach(projectId, rootId);
-    let updated: Project | undefined;
     let force = false;
-    while (!updated) {
+    const told = new Set<string>();
+    for (;;) {
       try {
         const attempt = force ? { force } : undefined;
-        updated = await mutateProjectRoots(() =>
+        const removal = await mutateProjectRoots(() =>
           client.detachProjectRoot(projectId, rootId, attempt),
         );
+        dropFilesBuffersForRoot(projectId, rootId);
+        options.projects.upsert(removal.project);
+        const mergedFiles = mergedFilesNotice(removal.merged_files, told);
+        if (mergedFiles) noticeReporterFor(APP_SCOPE).publish(mergedFiles);
+        return;
       } catch (err) {
         if (!(err instanceof LycaonApiError) || err.code !== API_ERROR_CODE.ROOT_BUSY) throw err;
+        mergedFilesOf(err.details).forEach((file) => told.add(file));
         if (!(await confirmBusyDetach(client, projectId, rootId, err, force))) return;
         force = true;
       }
     }
-    dropFilesBuffersForRoot(projectId, rootId);
-    options.projects.upsert(updated);
   }
 
   return {

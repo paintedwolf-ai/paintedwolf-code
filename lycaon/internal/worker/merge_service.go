@@ -38,6 +38,8 @@ type MergeStore interface {
 	RenewMergeApply(ctx context.Context, jobID, claimToken string) (bool, error)
 	ReleaseMergeApply(ctx context.Context, jobID, claimToken string) error
 	ReclaimExpiredMergeApply(ctx context.Context, jobID string) (claimToken string, ok bool, err error)
+	// MergeApplyLapsed reports whether the job's merge lost its owner.
+	MergeApplyLapsed(ctx context.Context, jobID string) (bool, error)
 	ListMergeApplying(ctx context.Context) ([]string, error)
 	SetMergeStatus(ctx context.Context, jobID string, status api.WorkerMergeStatus) error
 	SetMergeStatuses(ctx context.Context, updates []MergeStatusUpdate) error
@@ -51,6 +53,8 @@ type MergeStore interface {
 type MergeStatusUpdate struct {
 	JobID  string
 	Status api.WorkerMergeStatus
+	// ClaimToken ends the merge that holds the job under this claim.
+	ClaimToken string
 }
 
 type PromotionCommit struct {

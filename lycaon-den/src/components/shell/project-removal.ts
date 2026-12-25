@@ -32,30 +32,65 @@ type RemovalClient = Pick<
 > &
   Partial<Pick<LycaonClient, "listProjectBackgroundProcesses">>;
 
-type RemovalWork = Pick<ProjectRemovalResult, "documents" | "sessions" | "workers" | "overlays"> & {
+type RemovalWork = Pick<
+  ProjectRemovalResult,
+  "documents" | "sessions" | "workers" | "overlays" | "merged_files"
+> & {
   commands: number;
 };
 
+const NAMED_FILES = 10;
+
+/** Says which files an interrupted merge changed, or nothing when there are none. */
+export function mergedFilesSentence(files: readonly string[] | undefined): string {
+  if (!files?.length) return "";
+  const more = files.length - NAMED_FILES;
+  const named = files.slice(0, NAMED_FILES).join(", ") + (more > 0 ? `, and ${more} more` : "");
+  return `An interrupted merge changed files that cannot be restored. They stay as they are now: ${named}.`;
+}
+
+/** Reports changed files that no question of the same removal has named. */
+export function mergedFilesNotice(files: readonly string[] | undefined, told: ReadonlySet<string>): NoticeInput | null {
+  const message = mergedFilesSentence(files?.filter((file) => !told.has(file)));
+  return message
+    ? { code: "removal_left_merged_files", title: CLIENT_NOTICES.removal_left_merged_files.title, message, severity: "warning" }
+    : null;
+}
+
+const counted = (count: number, label: string) => `${count} ${label}${count === 1 ? "" : "s"}`;
+
 /** Names the work a removal would end, or what an earlier attempt left in `kept`. */
 export function removalWorkSummary(work: RemovalWork, kept?: "folder" | "project"): string {
-  const named = ([
-    [work.documents, "open or unsaved file"],
+  const running = ([
     [work.sessions, "active turn"],
     [work.workers, "worker"],
     [work.overlays, "unmerged worker result"],
     [work.commands, "background command"],
   ] as const)
     .filter(([count]) => Number(count) > 0)
-    .map(([count, label]) => `${count} ${label}${count === 1 ? "" : "s"}`)
-    .join(", ");
+    .map(([count, label]) => counted(count, label));
+  const files = work.documents > 0 ? [counted(work.documents, "open or unsaved file")] : [];
+  const merged = mergedFilesSentence(work.merged_files);
   const loss = "Any edits made before removal completes may also be lost. This cannot be undone.";
-  return kept
-    ? `The ${kept} was not removed, because this could not be stopped or discarded: ${named || "in-flight project work"}. You can try again to stop or discard it. ${loss}`
-    : `${named || "In-flight project work"} will be discarded or stopped. ${loss}`;
+  const sentences = kept
+    ? [
+        running.length > 0
+          ? `The ${kept} was not removed, because this could not be stopped or discarded: ${running.join(", ")}.`
+          : `The ${kept} was not removed.`,
+        merged,
+        files.length > 0 ? `You can try again, which also discards ${files.join("")}.` : "You can try again.",
+        loss,
+      ]
+    : [
+        `${[...files, ...running].join(", ") || "In-flight project work"} will be discarded or stopped.`,
+        merged,
+        loss,
+      ];
+  return sentences.filter(Boolean).join(" ");
 }
 
 export function forceRemovalMessage(
-  result: Pick<ProjectRemovalResult, "documents" | "sessions" | "workers" | "overlays"> & {
+  result: Omit<RemovalWork, "commands"> & {
     background_processes?: readonly RunningCommandSummary[];
   },
   fallbackProcesses?: readonly RunningCommandSummary[],
@@ -212,6 +247,7 @@ export function createProjectRemoval(options: {
       options.report(clientNoticeError("offline"));
       return;
     }
+    const told = new Set<string>();
     try {
       let request = pending.get(projectId);
       let reviewedAssessment: ProjectRemovalAssessment | null = null;
@@ -224,6 +260,7 @@ export function createProjectRemoval(options: {
       let result = await settle(client, projectId, request);
       while (result.failure_code === "root_busy") {
         const kept = request.force;
+        result.merged_files?.forEach((file) => told.add(file));
         pending.delete(projectId);
         let fallbackBg: readonly RunningCommandSummary[] | undefined =
           result.background_processes ?? reviewedAssessment?.background_processes;
@@ -274,6 +311,8 @@ export function createProjectRemoval(options: {
           options.report(error);
         }
       }
+      const mergedFiles = mergedFilesNotice(result.merged_files, told);
+      if (mergedFiles) options.notify(mergedFiles);
       const managedFilesMessage = result.managed_files_state === MANAGED_FILES_STATE.PENDING
         ? "The project was removed. Cleanup of its managed files is pending."
         : result.managed_files_state === MANAGED_FILES_STATE.RETAINED && result.project_state === "deleted"

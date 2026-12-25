@@ -297,6 +297,9 @@ type OverlayRejectOutcome struct {
 	Later []string `json:"later_overlay_ids,omitempty"`
 	// Orphaned names the stacked results the rejection orphaned.
 	Orphaned []string `json:"orphaned_overlay_ids,omitempty"`
+	// MergedFiles names files that an interrupted merge of these changes left
+	// changed and that could not be restored.
+	MergedFiles []string `json:"merged_files,omitempty"`
 }
 
 // WorkspaceNotClonableReason says why a worker branch cannot clone its source.

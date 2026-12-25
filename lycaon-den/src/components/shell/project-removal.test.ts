@@ -86,12 +86,16 @@ describe("project removal controller",()=>{
   it("names what a forced removal left and lets the person try again",async()=>{
     const f=setup();
     const busy={...result,project_state:"retained",cleanup_state:"retained",failure_code:"root_busy"} as const;
-    f.client.createProjectRemoval.mockResolvedValueOnce({...busy,workers:2}).mockResolvedValueOnce({...busy,overlays:1}).mockResolvedValueOnce(result);
+    f.client.createProjectRemoval.mockResolvedValueOnce({...busy,workers:2}).mockResolvedValueOnce({...busy,overlays:1,documents:2,merged_files:["asked.txt"]}).mockResolvedValueOnce({...result,merged_files:["asked.txt","later.txt"]});
     await f.remove("p");
     const asked=f.confirm.mock.calls.map(([question])=>question);
     expect(asked).toHaveLength(2);
     expect(asked[0]?.okLabel).not.toBe(asked[1]?.okLabel);
-    expect(asked[1]?.message).toContain("1 unmerged worker result");
+    const [cause,rest]=(asked[1]?.message??"").split(/(?<=\.) /);
+    expect(cause).toContain("1 unmerged worker result");expect(cause).not.toContain("file");
+    expect(rest).toBeTruthy();expect(asked[1]?.message).toContain("asked.txt");
+    expect(f.notify).toHaveBeenCalledOnce();
+    expect(f.notify.mock.calls[0]?.[0].message).toContain("later.txt");expect(f.notify.mock.calls[0]?.[0].message).not.toContain("asked.txt");
     expect(f.client.createProjectRemoval.mock.calls.map(([,request])=>[request.force,request.operation_id])).toEqual([[false,"op-1"],[true,"op-2"],[true,"op-3"]]);
     expect(f.retire).toHaveBeenCalledOnce();
   });

@@ -27,6 +27,7 @@ type Workers interface {
 }
 type WorkerAbort interface {
 	AbortWorkersForRoot(context.Context, string, string, []projectroot.RootRef, string) error
+	AbortWorkersForProject(ctx context.Context, projectID, reason string) error
 }
 type Stops interface {
 	Abort(context.Context, string, string) error
@@ -48,9 +49,13 @@ type Transcript interface {
 type Anchors interface {
 	Emit(context.Context, string, anchor.ID, anchor.Envelope)
 }
-type OverlayRejecter interface {
-	RejectOverlay(context.Context, string, string, string) (api.OverlayRejectOutcome, error)
+
+// OpenChanges ends the changes of workers whose folder or project goes.
+type OpenChanges interface {
+	GiveUpOverlay(ctx context.Context, overlayID, reason string) (api.OverlayRejectOutcome, error)
+	LeftByInterruptedMerge(ctx context.Context, overlayID string) ([]string, error)
 }
+
 type Service struct {
 	sessionStore              Sessions
 	projects                  Projects
@@ -63,7 +68,7 @@ type Service struct {
 	instructions              Instructions
 	transcript                Transcript
 	anchors                   Anchors
-	overlays                  OverlayRejecter
+	changes                   OpenChanges
 	rootHistory               *projectroot.History
 	pendingRootBaselines      sync.Map
 	lastSessionPosture        sync.Map

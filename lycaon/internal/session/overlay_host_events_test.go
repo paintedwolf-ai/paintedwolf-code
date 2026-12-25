@@ -23,10 +23,15 @@ type stubOverlayRejecter struct {
 	rejectErr error
 }
 
-func (s *stubOverlayRejecter) RejectOverlay(_ context.Context, _, _, _ string) (api.OverlayRejectOutcome, error) {
+func (s *stubOverlayRejecter) GiveUpOverlay(context.Context, string, string) (api.OverlayRejectOutcome, error) {
 	return s.rejectOut, s.rejectErr
 }
-func setupHostEventManager(t *testing.T, rejecter projectcontrol.OverlayRejecter) (*Host, string) {
+
+func (*stubOverlayRejecter) LeftByInterruptedMerge(context.Context, string) ([]string, error) {
+	return nil, nil
+}
+
+func setupHostEventManager(t *testing.T, rejecter projectcontrol.OpenChanges) (*Host, string) {
 	t.Helper()
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	store := storetest.New(t, testdbseed.DefaultProjectID)
@@ -35,7 +40,7 @@ func setupHostEventManager(t *testing.T, rejecter projectcontrol.OverlayRejecter
 		t.Fatalf("create session: %v", err)
 	}
 	mgr := NewHost(store, Models{Client: nil, Provider: nil, Limits: settings.SessionLimits{}, Cost: nil}, nil)
-	mgr.ProjectControl.SetOverlayRejecter(rejecter)
+	mgr.ProjectControl.SetOpenChanges(rejecter)
 	return mgr, sess.ID
 }
 
@@ -62,7 +67,7 @@ func TestManagerRejectOverlayAppendsHostEventAndParentRejectedBanner(t *testing.
 	}
 	mgr, sessionID := setupHostEventManager(t, stub)
 
-	out, err := mgr.ProjectControl.RejectOverlay(context.Background(), sessionID, "ov-grep", "superseded")
+	out, err := mgr.ProjectControl.GiveUpChange(context.Background(), sessionID, "ov-grep", "superseded")
 	if err != nil {
 		t.Fatalf("RejectOverlay: %v", err)
 	}
@@ -96,7 +101,7 @@ func TestManagerRejectOverlayRetriesProjectPromotion(t *testing.T) {
 		retriedProjectID = projectID
 	})
 
-	_, err := mgr.ProjectControl.RejectOverlay(context.Background(), sessionID, "overlay-1", "not needed")
+	_, err := mgr.ProjectControl.GiveUpChange(context.Background(), sessionID, "overlay-1", "not needed")
 	testutil.FailErr(t, "resolve overlay", err)
 	if retriedProjectID != testdbseed.DefaultProjectID {
 		t.Fatalf("retried project = %q want %q", retriedProjectID, testdbseed.DefaultProjectID)

@@ -35,7 +35,7 @@ func (s *detachSessions) UpdateSession(_ context.Context, id string, fn func(*ap
 type detachActions struct {
 	sessions             *detachSessions
 	stopped, idle, kicks []string
-	roots                []string
+	roots, projects      []string
 }
 
 func (a *detachActions) Abort(_ context.Context, id, _ string) error {
@@ -58,6 +58,11 @@ func (a *detachActions) AbortWorkersForRoot(_ context.Context, _, root string, _
 	return nil
 }
 
+func (a *detachActions) AbortWorkersForProject(_ context.Context, project, _ string) error {
+	a.projects = append(a.projects, project)
+	return nil
+}
+
 type detachProjects struct{ p *project.Project }
 
 func (p detachProjects) Get(context.Context, string) (*project.Project, error) { return p.p, nil }
@@ -76,12 +81,17 @@ func TestProjectDeleteStopsDependenciesAndRetargetsDetachedSessions(t *testing.T
 	if !deps.HasAny() || len(deps.Details()["sessions"].([]map[string]any)) != 1 {
 		t.Fatal("dependency details lost busy session")
 	}
-	if err = s.ForceCancelForProjectDelete(t.Context(), "project", deps); err != nil {
+	if _, err = s.ForceCancelForProjectDelete(t.Context(), "project", deps); err != nil {
 		t.Fatalf("s.ForceCancelForProjectDelete failed: %v", err)
 	}
-	if !reflect.DeepEqual(actions.stopped, []string{"busy"}) || !reflect.DeepEqual(actions.idle, actions.stopped) || !reflect.DeepEqual(actions.roots, []string{"one", "two"}) {
+	if !reflect.DeepEqual(actions.stopped, []string{"busy"}) || !reflect.DeepEqual(actions.idle, actions.stopped) || !reflect.DeepEqual(actions.projects, []string{"project"}) {
 		t.Fatalf("actions=%+v", actions)
 	}
+	testutil.FailErr(t, "report only a stopped turn", s.EnqueueRootDetachCanceledKick(t.Context(), "project", "one", "One", deps))
+	if len(actions.kicks) != 0 {
+		t.Fatalf("a stopped turn alone told %v", actions.kicks)
+	}
+	deps.Workers = []RootDependentWorker{{JobID: "worker", SessionID: "busy"}}
 	testutil.FailErr(t, "report the ended work", s.EnqueueRootDetachCanceledKick(t.Context(), "project", "one", "One", deps))
 	if !reflect.DeepEqual(actions.kicks, []string{"busy", "idle"}) {
 		t.Fatalf("kicks=%v", actions.kicks)
@@ -117,17 +127,5 @@ func TestProjectPromotionWaitsForIdleCompletedRounds(t *testing.T) {
 				t.Fatalf("promotion readiness=%v err=%v", got, err)
 			}
 		})
-	}
-}
-
-func TestRootDependencyMergeKeepsDistinctResourcesAndDeduplicatesSharedWork(t *testing.T) {
-	shared := RootDependents{Workers: []RootDependentWorker{{JobID: "shared", SessionID: "parent"}, {JobID: "shared", SessionID: "parent"}}, Overlays: []RootDependentOverlay{{OverlayID: "overlay", JobID: "shared", SessionID: "parent"}}, Documents: []RootDependentDocument{{DocumentID: "doc", Path: "one"}}}
-	merged := shared.merge(RootDependents{Workers: []RootDependentWorker{{JobID: "shared"}, {JobID: "second"}}, Overlays: []RootDependentOverlay{{OverlayID: "duplicate", JobID: "shared"}, {OverlayID: "second", JobID: "second"}}, Documents: []RootDependentDocument{{DocumentID: "doc", Path: "duplicate"}, {DocumentID: "next", Path: "two"}}})
-	details := merged.Details()
-	if len(merged.Workers) != 2 || len(merged.Overlays) != 2 || len(merged.Documents) != 2 || len(details["workers"].([]map[string]any)) != 2 || len(details["overlays"].([]map[string]any)) != 2 || len(details["documents"].([]map[string]any)) != 2 {
-		t.Fatalf("merged dependencies=%+v details=%v", merged, details)
-	}
-	if merged.Overlays[0].OverlayID != "overlay" || merged.Documents[0].Path != "one" {
-		t.Fatalf("original resource identity replaced=%+v", merged)
 	}
 }

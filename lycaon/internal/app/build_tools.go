@@ -309,7 +309,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	}); err != nil {
 		return fmt.Errorf("worker_cancel tool: %w", err)
 	}
-	b.sessions.Manager.ProjectControl.SetOverlayRejecter(workerMergeSvc)
+	b.sessions.Manager.ProjectControl.SetOpenChanges(workerMergeSvc)
 	if err := worker.RegisterOverlayTools(b.execution.Host.Registry, worker.OverlayToolDeps{
 		Merge:   workerMergeSvc,
 		Results: workerOps,

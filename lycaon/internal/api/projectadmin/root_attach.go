@@ -106,7 +106,7 @@ func (s *Roots) ensureProjectRootsMutable(w http.ResponseWriter, r *http.Request
 		return false
 	}
 	if len(dependents.Workers) > 0 || len(dependents.Overlays) > 0 || len(dependents.Sessions) > 0 || len(dependents.Documents) > 0 {
-		s.Projects.writeRootBusy(w, dependents)
+		s.Projects.writeRootBusy(w, dependents.Details())
 		return false
 	}
 	return true

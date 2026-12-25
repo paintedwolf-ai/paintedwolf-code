@@ -59,8 +59,6 @@ func (s *Projects) queryForce(w http.ResponseWriter, r *http.Request) (bool, boo
 	return force, true
 }
 
-func (s *Projects) writeRootBusy(w http.ResponseWriter, dependents projectcontrol.RootDependents) {
-	details := dependents.Details()
-
+func (s *Projects) writeRootBusy(w http.ResponseWriter, details map[string]any) {
 	s.responses.FailDetails(w, wire.ApiErrorCodeRootBusy, details, "folder has in-flight dependents")
 }

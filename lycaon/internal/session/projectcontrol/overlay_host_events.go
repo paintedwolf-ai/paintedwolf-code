@@ -3,6 +3,7 @@ package projectcontrol
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -12,26 +13,26 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// SetOverlayRejecter wires the giving up of open changes.
-func (m *Service) SetOverlayRejecter(r OverlayRejecter) {
+// SetOpenChanges wires the giving up of open changes.
+func (m *Service) SetOpenChanges(changes OpenChanges) {
 	if m == nil {
 		return
 	}
-	m.overlays = r
+	m.changes = changes
 }
 
-// RejectOverlay closes an overlay and records affected children.
-func (m *Service) RejectOverlay(ctx context.Context, sessionID, overlayID, reason string) (api.OverlayRejectOutcome, error) {
-	if m == nil || m.overlays == nil || m.sessionStore == nil {
-		return api.OverlayRejectOutcome{}, nil
+// GiveUpChange closes an open change and records it, with the changes built on
+// it, in the chat it came from. A change whose chat is deleted has no sessionID.
+func (m *Service) GiveUpChange(ctx context.Context, sessionID, overlayID, reason string) (api.OverlayRejectOutcome, error) {
+	if m == nil || m.changes == nil {
+		return api.OverlayRejectOutcome{}, fmt.Errorf("giving up changes not configured")
 	}
-	sessionID = strings.TrimSpace(sessionID)
-	overlayID = strings.TrimSpace(overlayID)
-	if sessionID == "" || overlayID == "" {
-		return api.OverlayRejectOutcome{}, nil
+	sessionID, overlayID = strings.TrimSpace(sessionID), strings.TrimSpace(overlayID)
+	if sessionID == "" {
+		return m.changes.GiveUpOverlay(ctx, overlayID, reason)
 	}
 	m.batch.Reconcile(ctx, sessionID)
-	out, err := m.overlays.RejectOverlay(ctx, sessionID, overlayID, reason)
+	out, err := m.changes.GiveUpOverlay(ctx, overlayID, reason)
 	if err != nil {
 		return out, err
 	}

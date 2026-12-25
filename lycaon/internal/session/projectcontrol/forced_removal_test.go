@@ -44,7 +44,11 @@ func (w *removalWorld) AbortWorkersForRoot(context.Context, string, string, []pr
 	return w.abortErr
 }
 
-func (w *removalWorld) RejectOverlay(_ context.Context, _, id, _ string) (api.OverlayRejectOutcome, error) {
+func (w *removalWorld) AbortWorkersForProject(ctx context.Context, project, _ string) error {
+	return w.AbortWorkersForRoot(ctx, project, "", nil, "")
+}
+
+func (w *removalWorld) GiveUpOverlay(_ context.Context, id, _ string) (api.OverlayRejectOutcome, error) {
 	if w.rejectErr != nil {
 		return api.OverlayRejectOutcome{}, w.rejectErr
 	}
@@ -118,7 +122,7 @@ func TestForcedRemovalEndsWorkOrNamesIt(t *testing.T) {
 			s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: []project.Root{{ID: "root", Path: t.TempDir(), IsPrimary: true}}}})
 			s.SetWorkers(w)
 			s.SetWorkerAbort(w)
-			s.SetOverlayRejecter(w)
+			s.SetOpenChanges(w)
 			before, err := s.RootDependents(t.Context(), "project", "root")
 			if err != nil || !before.HasAny() {
 				t.Fatalf("dependents = %+v, %v; want the work of the folder", before, err)

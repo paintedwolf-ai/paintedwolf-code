@@ -12,10 +12,13 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func (s *Removal) deleteProject(ctx context.Context, id string, force bool, report func(wire.ProjectRemovalProgress)) error {
+// deleteProject deletes a project with its chats. While work is left that would
+// refuse the deletion, the chats stay too.
+func (s *Removal) deleteProject(ctx context.Context, id string, force bool, report func(wire.ProjectRemovalProgress)) (projectremoval.Outcome, error) {
+	var outcome projectremoval.Outcome
 	release, waitForDrain, err := s.acquireProjectDeletion(ctx, id)
 	if err != nil {
-		return err
+		return outcome, err
 	}
 	var resumeWatch func()
 	deleted := false
@@ -30,54 +33,55 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, repo
 	}()
 	p, err := project.GetForRemoval(ctx, s.Registry, id)
 	if err != nil {
-		return err
+		return outcome, err
 	}
 	removedRootPaths := rootPathsOf(p)
 	dependents, err := s.Sessions.ProjectControl.ProjectDependents(ctx, id)
 	if err != nil {
-		return err
+		return outcome, err
 	}
 	dependents, err = s.Roots.withEditorDocumentDependents(ctx, dependents, id, "")
 	if err != nil {
-		return err
+		return outcome, err
 	}
 	if dependents.HasAny() && !force {
-		return s.stillInUse(ctx, id, dependents)
+		return outcome, s.stillInUse(ctx, id, projectcontrol.StillInUseError{Dependents: dependents})
 	}
 	resumeCatalog, err := sourcecatalog.Process().Trees.FenceBindings(ctx, id, removedRootPaths)
 	if err != nil {
-		return err
+		return outcome, err
 	}
 	defer resumeCatalog()
 	if force && dependents.HasAny() {
-		err := s.Sessions.ProjectControl.ForceCancelForProjectDelete(ctx, id, dependents)
+		ended, err := s.Sessions.ProjectControl.ForceCancelForProjectDelete(ctx, id, dependents)
 		if left, ok := errors.AsType[*projectcontrol.StillInUseError](err); ok {
 			slog.WarnContext(ctx, "project kept after a forced deletion", "project_id", id, "error", err)
 			left.Dependents.Documents = dependents.Documents
-			return s.stillInUse(ctx, id, left.Dependents)
+			return outcome, s.stillInUse(ctx, id, *left)
 		}
 		if err != nil {
-			return err
+			return outcome, err
 		}
+		outcome.MergedFiles = ended.MergedFiles()
 	}
 	if err := s.Sessions.ProjectControl.StopProjectBackground(ctx, id); err != nil {
-		return err
+		return outcome, err
 	}
 	if force {
 		if err := waitForDrain(ctx); err != nil {
-			return err
+			return outcome, err
 		}
 	} else if !s.MutationGate.MutationDrained(id) {
-		return project.ErrProjectBusy
+		return outcome, project.ErrProjectBusy
 	}
 	resumeWatch, err = s.sourceWatch.SuspendProjectWatch(ctx, id)
 	if err != nil {
-		return err
+		return outcome, err
 	}
 	if err := s.Sessions.Chats.RetireForProjectDelete(ctx, id, func(completed, total int) {
 		report(wire.ProjectRemovalProgress{Phase: "chats", Completed: completed, Total: total})
 	}); err != nil {
-		return err
+		return outcome, err
 	}
 	mutationCtx := ctx
 	if force {
@@ -85,11 +89,11 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, repo
 	}
 	removeSecretValues, err := s.ManagedSecrets.ProjectRemoval(ctx, id)
 	if err != nil {
-		return err
+		return outcome, err
 	}
 	report(wire.ProjectRemovalProgress{Phase: "project_data"})
 	if err := s.Registry.Delete(mutationCtx, id); err != nil {
-		return err
+		return outcome, err
 	}
 	deleted = true
 	if files := s.Sessions.ToolContext.CredentialFiles; files != nil {
@@ -104,15 +108,16 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, repo
 	}
 	report(wire.ProjectRemovalProgress{Phase: "files"})
 	s.finishProjectDeletion(ctx, p, dependents, removedRootPaths)
-	return nil
+	return outcome, nil
 }
 
-func (s *Removal) stillInUse(ctx context.Context, id string, dependents projectcontrol.RootDependents) error {
+func (s *Removal) stillInUse(ctx context.Context, id string, left projectcontrol.StillInUseError) error {
+	dependents := left.Dependents
 	commands, err := s.Sessions.ProjectControl.RunningProjectBackground(ctx, id)
 	if err != nil {
 		return err
 	}
-	return &projectremoval.Failure{Code: wire.ApiErrorCodeRootBusy, Details: dependents.Details(), Message: "The project has in-flight dependents.", Documents: len(dependents.Documents), Sessions: len(dependents.Sessions), Workers: len(dependents.Workers), Overlays: len(dependents.Overlays), BackgroundProcesses: commands}
+	return &projectremoval.Failure{Code: wire.ApiErrorCodeRootBusy, Details: dependents.Details(), Message: "The project has in-flight dependents.", Documents: len(dependents.Documents), Sessions: len(dependents.Sessions), Workers: len(dependents.Workers), Overlays: len(dependents.Overlays), MergedFiles: left.MergedFiles(), BackgroundProcesses: commands}
 }
 
 func (s *Removal) finishProjectDeletion(ctx context.Context, p *project.Project, dependents projectcontrol.RootDependents, removedRootPaths []string) {

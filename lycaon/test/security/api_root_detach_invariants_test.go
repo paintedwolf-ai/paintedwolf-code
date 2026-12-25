@@ -2,7 +2,6 @@ package security
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,9 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
-	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/worker"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -58,7 +55,7 @@ func TestI13ForcedDetachLeavesNoRootDependents(t *testing.T) {
 	req := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+project.ID+"/roots/"+rootID+"?force=true", nil)
 	w := httptest.NewRecorder()
 	h.Server.ServeHTTP(w, req)
-	if w.Code != http.StatusNoContent {
+	if w.Code != http.StatusOK {
 		t.Fatalf("force detach status = %d body = %s", w.Code, w.Body.String())
 	}
 
@@ -123,7 +120,7 @@ func TestDetachHeedsEveryUnsettledWorker(t *testing.T) {
 			guarded := detach("")
 			requireStatus(status)
 			if !status.IsUnsettled() {
-				if guarded.Code != http.StatusNoContent {
+				if guarded.Code != http.StatusOK {
 					t.Fatalf("status = %d body = %s; want the folder detached", guarded.Code, guarded.Body.String())
 				}
 				return
@@ -142,120 +139,11 @@ func TestDetachHeedsEveryUnsettledWorker(t *testing.T) {
 			if body.Code != "root_busy" || len(body.Details.Workers) != 1 || body.Details.Workers[0].JobID != jobID {
 				t.Errorf("status = %d body = %s; want root_busy that names the worker", guarded.Code, guarded.Body.String())
 			}
-			if forced := detach("?force=true"); forced.Code != http.StatusNoContent {
+			if forced := detach("?force=true"); forced.Code != http.StatusOK {
 				t.Fatalf("forced status = %d body = %s", forced.Code, forced.Body.String())
 			}
 			requireStatus(wire.WorkerStatusCanceled)
 		})
-	}
-}
-
-// A folder stays until the changes workers made to it have landed or been given
-// up, however the worker ended and with other folders in the project or without.
-// A forced detach gives up the ones no merge holds and otherwise names them.
-func TestDetachHeedsEveryUnsettledWorkersChange(t *testing.T) {
-	h := wiring.BuildForTest(t)
-	httpSrv := httptest.NewServer(h.Server)
-	t.Cleanup(httpSrv.Close)
-	jobs := worker.NewSQLStore(h.Store.DB())
-	detach := func(t *testing.T, path string) *httptest.ResponseRecorder {
-		w := httptest.NewRecorder()
-		h.Server.ServeHTTP(w, AuthedRequest(t, http.MethodDelete, path, nil))
-		return w
-	}
-
-	type detachCase struct {
-		status  wire.WorkerStatus
-		folders int
-	}
-	var detachCases []detachCase
-	for _, status := range wire.WorkerStatusTerminalValues() {
-		detachCases = append(detachCases, detachCase{status, 1}, detachCase{status, 2})
-	}
-	for _, merge := range wire.AllWorkerMergeStatusValues() {
-		for _, tc := range detachCases {
-			t.Run(fmt.Sprintf("%s/%s/%d", merge, tc.status, tc.folders), func(t *testing.T) {
-				dir := t.TempDir()
-				project := CreateAPIProjectAtPath(t, httpSrv.URL, dir)
-				for range tc.folders - 1 {
-					req := AuthedRequest(t, http.MethodPost, "/v1/projects/"+project.ID+"/roots",
-						strings.NewReader(`{"path":`+strconvQuote(t.TempDir())+`,"label":"other"}`))
-					req.Header.Set("Content-Type", "application/json")
-					w := httptest.NewRecorder()
-					h.Server.ServeHTTP(w, req)
-					if w.Code != http.StatusCreated {
-						t.Fatalf("attach status = %d body = %s", w.Code, w.Body.String())
-					}
-				}
-				rootPath := "/v1/projects/" + project.ID + "/roots/" + project.Roots[0].ID
-				sess, err := h.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, project.ID)
-				testutil.FailErr(t, "create session", err)
-				jobID := fmt.Sprintf("job-%s-%s-%d", merge, tc.status, tc.folders)
-				_, err = h.Workers.Queue.Enqueue(t.Context(), wire.WorkerTask{
-					Prompt:          "fixture",
-					Brief:           "fixture",
-					ID:              jobID,
-					ParentSessionID: sess.ID,
-					ProjectID:       project.ID,
-					WorkspaceRootID: project.Roots[0].ID,
-					WorkspacePath:   dir,
-					AgentType:       "implementer",
-					Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"note.txt"}},
-					Status:          tc.status,
-				})
-				testutil.FailErr(t, "enqueue", err)
-				bound, err := jobs.SetWorkerWorkspace(t.Context(), jobID, filepath.Join(testbaseline.DataDir(t, h.Store.DB()), "worker-branches", jobID),
-					testbaseline.Durable(t, "root", h.Store.DB(), jobID, dir))
-				if err != nil || !bound {
-					t.Fatalf("bind the worker's workspace = %v, %v", bound, err)
-				}
-				testutil.FailErr(t, "set merge status", jobs.SetMergeStatus(t.Context(), jobID, merge))
-
-				guarded := detach(t, rootPath)
-				if !merge.IsInFlight() {
-					if guarded.Code != http.StatusNoContent {
-						t.Fatalf("status = %d body = %s; want the folder detached", guarded.Code, guarded.Body.String())
-					}
-					return
-				}
-				var body struct {
-					Code    string `json:"code"`
-					Details struct {
-						Overlays []struct {
-							JobID string `json:"job_id"`
-						} `json:"overlays"`
-					} `json:"details"`
-				}
-				if guarded.Code == http.StatusConflict {
-					testutil.FailErr(t, "decode body", json.Unmarshal(guarded.Body.Bytes(), &body))
-				}
-				if body.Code != "root_busy" || len(body.Details.Overlays) != 1 || body.Details.Overlays[0].JobID != jobID {
-					t.Errorf("status = %d body = %s; want root_busy that names the change", guarded.Code, guarded.Body.String())
-				}
-				wantCode, want := http.StatusNoContent, wire.WorkerMergeStatusRejected
-				if !merge.IsUnclaimed() {
-					wantCode, want = http.StatusConflict, merge
-				}
-				forced := detach(t, rootPath+"?force=true")
-				if forced.Code != wantCode {
-					t.Fatalf("forced status = %d body = %s; want %d", forced.Code, forced.Body.String(), wantCode)
-				}
-				if wantCode == http.StatusConflict && !strings.Contains(forced.Body.String(), jobID) {
-					t.Errorf("body = %s; want the change that is left", forced.Body.String())
-				}
-				if got, ok := h.Workers.Queue.Get(jobID); !ok || got.MergeStatus != want {
-					t.Errorf("change after a forced detach = %+v, found %v; want %q", got, ok, want)
-				}
-				kept := OpenAPIGetJSON[wire.Project](t, httpSrv.URL, "/v1/projects/{id}", map[string]string{"id": project.ID}, http.StatusOK)
-				wantFolders := tc.folders
-				if wantCode == http.StatusNoContent {
-					wantFolders--
-				}
-				if len(kept.Roots) != wantFolders {
-					t.Errorf("folders = %d; want %d", len(kept.Roots), wantFolders)
-				}
-			})
-		}
 	}
 }
 
@@ -339,7 +227,7 @@ func TestRootDetachDirectAPIStopsIdleAndArchivedBackgroundCommandsUnderDetachedR
 	forceReq := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+project.ID+"/roots/"+rootAID+"?force=true", nil)
 	forceW := httptest.NewRecorder()
 	h.Server.ServeHTTP(forceW, forceReq)
-	if forceW.Code != http.StatusNoContent {
+	if forceW.Code != http.StatusOK {
 		t.Fatalf("forced detach status = %d want 204; body=%s", forceW.Code, forceW.Body.String())
 	}
 
