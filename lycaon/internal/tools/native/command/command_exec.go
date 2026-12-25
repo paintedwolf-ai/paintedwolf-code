@@ -224,6 +224,9 @@ func runCommandForeground(
 		releaseHistory()
 		index.Release()
 		bound.close(ctx)
+		if reject := projectpaths.StartFolderReject(ctx, err, cwdDisplay); reject != nil {
+			return RunOutcome{}, reject
+		}
 		return RunOutcome{}, nameCatalogAlternates(commandStartError(err), tctx.Host.ExecutableAlternates)
 	}
 	registry.Lifecycle.OnExit(tctx.Identity.SessionID, handle, releaseHistory)
