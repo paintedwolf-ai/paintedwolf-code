@@ -148,6 +148,9 @@ type repositoryChange struct {
 	kind, action string
 	// unchanged marks a request that ends without its change.
 	unchanged bool
+	// fetches marks a request that brings objects and remote refs before its
+	// change begins.
+	fetches bool
 }
 
 func operation(name string, prepare func(*testing.T, changeScene), req OperationRequest) repositoryChange {
@@ -181,7 +184,7 @@ var repositoryChanges = []repositoryChange{
 	{name: "create branch", prepare: dirty, run: func(ctx context.Context, s changeScene) error { return s.mgr.CreateBranch(ctx, s.repo, "topic") }},
 	{name: "stash everything", prepare: dirty, run: func(ctx context.Context, s changeScene) error { return s.mgr.Stash(ctx, s.repo, "Work") }},
 	{name: "discard everything", prepare: dirty, run: func(ctx context.Context, s changeScene) error { return s.mgr.DiscardAll(ctx, s.repo) }},
-	{name: "pull", prepare: behindUpstream, run: func(ctx context.Context, s changeScene) error { return s.mgr.Pull(ctx, s.repo) }},
+	{name: "pull", prepare: behindUpstream, fetches: true, run: func(ctx context.Context, s changeScene) error { return s.mgr.Pull(ctx, s.repo) }},
 	{name: "restore reviewed files", prepare: dirty, run: func(ctx context.Context, s changeScene) error {
 		return s.mgr.Restore(ctx, s.repo, GitRestoreOpts{Paths: []string{"shared.txt"}, Source: "HEAD", Staged: true, Worktree: true,
 			Review: func(context.Context, []RestoreFile) error { return nil }})
@@ -255,7 +258,7 @@ var repositoryChanges = []repositoryChange{
 		_, _, err := s.mgr.InitCommand(ctx, s.root, target, nil, nil, io.Discard)
 		return err
 	}},
-	{name: "clone", run: func(ctx context.Context, s changeScene) error {
+	{name: "clone", fetches: true, run: func(ctx context.Context, s changeScene) error {
 		return s.mgr.Clone(ctx, s.repo, filepath.Join(s.root, "cloned"))
 	}},
 }
@@ -332,8 +335,13 @@ func (c repositoryChange) check(t *testing.T, begun *begunChanges) {
 	}
 	s := start()
 	before := s.state(t)
-	result := c.run(begun.watch(t.Context()), s)
+	untouched := withoutObjects(fileStamps(s.root))
+	atBegin := sync.OnceValue(func() string { return withoutObjects(fileStamps(s.root)) })
+	result := c.run(begun.watch(t.Context(), func() { atBegin() }), s)
 	completed := s.state(t)
+	if got := atBegin(); !c.fetches && got != untouched {
+		t.Errorf("before the change began the files were\n%s\nwant\n%s", got, untouched)
+	}
 	if changed := before != completed; changed == c.unchanged {
 		t.Fatalf("changed the repository: %v (%v)\n%s", changed, result, completed)
 	}
@@ -360,8 +368,9 @@ type begunChanges struct {
 	functions map[string]bool
 }
 
-func (b *begunChanges) watch(ctx context.Context) context.Context {
+func (b *begunChanges) watch(ctx context.Context, begins func()) context.Context {
 	return gitstate.WithMutationObserver(ctx, func(context.Context, string, []string) (func(context.Context) error, error) {
+		begins()
 		callers := make([]uintptr, 16)
 		frames := runtime.CallersFrames(callers[:runtime.Callers(1, callers)])
 		b.mu.Lock()
@@ -484,6 +493,17 @@ func fileStamps(root string) string {
 		}
 		return nil
 	})
+	return out.String()
+}
+
+// withoutObjects leaves out Git's objects. One that nothing names yet harms nobody.
+func withoutObjects(stamps string) string {
+	var out strings.Builder
+	for line := range strings.Lines(stamps) {
+		if !strings.Contains(filepath.ToSlash(line), "/objects/") {
+			out.WriteString(line)
+		}
+	}
 	return out.String()
 }
 

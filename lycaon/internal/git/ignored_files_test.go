@@ -77,6 +77,40 @@ func TestNoOperationTakesAnIgnoredFile(t *testing.T) {
 	}
 }
 
+// Conflicts that already stand are not the result of a step Git refuses, so
+// the step ends in its rehearsal.
+func TestARefusedStepOfAnInterruptedOperationNeverStarts(t *testing.T) {
+	t.Parallel()
+	interrupted := map[string]string{"merge": "conflicting", "cherry-pick": "conflicting", "revert": "HEAD~1", "rebase": "conflicting"}
+	for kind, actions := range operationActions {
+		for _, action := range actions {
+			req := OperationRequest{Kind: kind, Action: action}
+			if !req.continuing() {
+				continue
+			}
+			t.Run(kind+" "+action, func(t *testing.T) {
+				t.Parallel()
+				if interrupted[kind] == "" {
+					t.Fatalf("no interrupted %s to try %s on", kind, action)
+				}
+				s := newChangeScene(t)
+				conflicted(kind, interrupted[kind])(t, s)
+				gittest.Run(t, s.repo, "rm", "--cached", "--ignore-unmatch", "--", "kept.txt")
+				s.ignore(t, "kept.txt")
+				s.write(t, "kept.txt", private)
+				before := s.state(t)
+				result, err := s.mgr.Operate(t.Context(), s.repo, req)
+				if result.Attempted || err == nil && result.Status != OperationFailed {
+					t.Errorf("attempted %v, status %q (%v), want a failure before it starts", result.Attempted, result.Status, err)
+				}
+				if after := s.state(t); after != before {
+					t.Errorf("the repository is\n%s\nwant\n%s", after, before)
+				}
+			})
+		}
+	}
+}
+
 // Landing writes what the session's branch brings, with or without a conflict.
 func TestLandingKeepsAnIgnoredFileInTheProjectFolder(t *testing.T) {
 	t.Parallel()

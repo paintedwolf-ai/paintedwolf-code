@@ -36,8 +36,15 @@ func lockIndex(dir string) (*indexLock, error) {
 
 // copyTo writes the current index to path; a repository without one starts empty.
 func (l *indexLock) copyTo(path string) error {
-	current, err := os.ReadFile(l.index)
+	return copyIndexFile(l.index, path)
+}
+
+func copyIndexFile(index, path string) error {
+	current, err := os.ReadFile(index)
 	if os.IsNotExist(err) {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 		return nil
 	}
 	if err != nil {
