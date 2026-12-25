@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/branchretention"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
@@ -459,11 +460,19 @@ func TestARoundsChangesSurviveAFailedReadOfItsJob(t *testing.T) {
 					if kept := f.keptChange(task, "app.txt"); kept != edit {
 						t.Fatalf("kept %q", kept)
 					}
-					// Nothing names an ended round's workspace unless its result is pending. One that a failed read
-					// left behind goes at the next start, which moves its changes.
+					// A result that waits for a decision can still be opened after the next start, also once its
+					// space was reclaimed. Any other workspace that a failed read left behind goes then, and its
+					// changes move.
 					f.boot()
 					f.reconcile()
-					if _, err := os.Lstat(task.WorkspaceRoot); err == nil && got.MergeStatus != api.WorkerMergeStatusPending {
+					if got.MergeStatus == api.WorkerMergeStatusPending {
+						if report, err := branchretention.ReclaimSealed(t.Context(), f.engine.BranchRetentionDeps()); err != nil || report.EvictedIdle+report.EvictedBudget != 1 {
+							t.Fatalf("reclaim: %+v, %v", report, err)
+						}
+						_, lease, _, err := f.engine.Queue.Branches.EnsureWorkerBranch(t.Context(), task.ID)
+						testutil.FailErr(t, "open the undecided result", err)
+						defer lease.Release()
+					} else if _, err := os.Lstat(task.WorkspaceRoot); err == nil {
 						t.Fatalf("the workspace of a round with merge status %q stays", got.MergeStatus)
 					}
 					if kept := f.keptChange(task, "app.txt"); kept != edit {

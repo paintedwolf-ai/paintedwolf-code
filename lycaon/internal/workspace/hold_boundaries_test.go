@@ -277,7 +277,8 @@ func TestForgetRemovedBranchBoundaries(t *testing.T) {
 	placedFolder := filepath.Join(t.TempDir(), enginepaths.WorkerPlacementDirName(os.Getuid(), stateRoot))
 	placedBranch := filepath.Join(placedFolder, "proj-a", "job-1")
 	testutil.FailErr(t, "mkdir logical tree", os.MkdirAll(logical, 0o755))
-	testutil.FailErr(t, "mkdir placement folder", os.MkdirAll(placedFolder, 0o755))
+	testutil.FailErr(t, "mkdir placement folder", os.MkdirAll(placedFolder, 0o700))
+	testutil.FailErr(t, "mark placement folder", os.WriteFile(filepath.Join(placedFolder, "placement.json"), []byte(`{"format_version":1}`), 0o600))
 	testutil.FailErr(t, "forget with logical present", forgetRemovedBranch(ctx, stateRoot, placedBranch))
 	if _, err := os.Stat(logicalMeta); err != nil {
 		t.Fatalf("forgetRemovedBranch removed meta while logical tree exists: %v", err)
