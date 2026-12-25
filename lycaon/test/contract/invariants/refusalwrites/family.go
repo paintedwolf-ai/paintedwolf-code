@@ -4,7 +4,6 @@ package refusalwrites
 
 import (
 	"go/types"
-	"runtime/debug"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -17,14 +16,27 @@ var Family = invariants.Family{Name: "refusalwrites", Invariants: []invariants.I
 	Claim:   "A function writes facts only into a refusal it made or cloned, because whoever raised or keeps the other one still reads it.",
 	Anchors: []invariants.Anchor{invariants.Decl(refusalPackage, "ToolReject"), invariants.Func(refusalPackage, "Amend")},
 	Check: func(r *invariants.Run) {
-		reject := r.TypedPackage(refusalPackage).Types.Scope().Lookup("ToolReject").Type().(*types.Named)
+		rejectPkg := r.TypedPackage(refusalPackage).Types
+		reject := rejectPkg.Scope().Lookup("ToolReject").Type().(*types.Named)
+		reaches := map[*types.Package]bool{rejectPkg: true}
+		var importsRefusal func(*types.Package) bool
+		importsRefusal = func(tp *types.Package) bool {
+			if seen, ok := reaches[tp]; ok {
+				return seen
+			}
+			reaches[tp] = false
+			for _, imp := range tp.Imports() {
+				if importsRefusal(imp) {
+					reaches[tp] = true
+					return true
+				}
+			}
+			return false
+		}
 		prog, _ := invariants.BuildSSA(r.Types(), func(pkg *invariants.TypedPackage) bool {
-			return pkg != nil && pkg.Types != nil && pkg.Info != nil
+			return pkg != nil && pkg.Types != nil && pkg.Info != nil && importsRefusal(pkg.Types)
 		})
-		writes := Scan(prog, reject)
-		prog = nil
-		debug.FreeOSMemory()
-		for _, write := range writes {
+		for _, write := range Scan(prog, reject) {
 			r.ReportAt(write.Pos, write.Func, "%s changes a refusal %s", write.Func, write.Origin)
 		}
 	},

@@ -38,12 +38,35 @@ func Scan(prog *ssa.Program, reject *types.Named) []Write {
 		methods: map[string][]*ssa.Function{},
 	}
 	var functions []*ssa.Function
-	for fn := range ssautil.AllFunctions(prog) {
-		if fn.Blocks == nil || fn.Synthetic != "" && fn.Origin() == nil {
-			continue
+	seenFn := map[*ssa.Function]bool{}
+	var addFn func(*ssa.Function)
+	addFn = func(fn *ssa.Function) {
+		if fn == nil || seenFn[fn] || fn.Blocks == nil || fn.Synthetic != "" && fn.Origin() == nil {
+			return
 		}
+		seenFn[fn] = true
 		functions = append(functions, fn)
 		t.index(fn)
+		for _, anon := range fn.AnonFuncs {
+			addFn(anon)
+		}
+	}
+	for fn := range ssautil.AllFunctions(prog) {
+		addFn(fn)
+	}
+	for _, pkg := range prog.AllPackages() {
+		for _, member := range pkg.Members {
+			typ, ok := member.(*ssa.Type)
+			if !ok {
+				continue
+			}
+			for _, candidate := range []types.Type{typ.Type(), types.NewPointer(typ.Type())} {
+				mset := prog.MethodSets.MethodSet(candidate)
+				for i := range mset.Len() {
+					addFn(prog.MethodValue(mset.At(i)))
+				}
+			}
+		}
 	}
 	written := t.parameterWriters(functions)
 	var changes []change
