@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -315,6 +316,19 @@ func TestAHeldFolderTakesTheNextRoundOnceItsProgramsHaveEnded(t *testing.T) {
 			testutil.FailErr(t, "end the program", syscall.Kill(writer.PID, syscall.SIGKILL))
 			testutil.FailErr(t, "mend the record", os.WriteFile(record, raw, 0o600))
 			testutil.WaitFor(t, "no program is left", func() bool { return !fixture.manager.ProgramsLeft(first.WorkspaceRoot) })
+
+			// Reading the worker's state shows that the folder waits, and starts nothing.
+			state := workerlane.NewM14State(fixture.queue)
+			for range 2 {
+				if recovering, _, err := state.Readiness(t.Context(), first.WorkspaceRoot); err != nil || !recovering {
+					t.Errorf("the folder reads as recovering %t with %v before anybody recovered it", recovering, err)
+				}
+			}
+			poller := NewLocalWorkerPoller(fixture.queue, &countingStartExecutor{}, DefaultWorkersConfig(), discardOutcomeRecorder{})
+			testutil.FailErr(t, "one round of maintenance", poller.maintain(t.Context()))
+			if recovering, _, err := state.Readiness(t.Context(), first.WorkspaceRoot); err != nil || recovering {
+				t.Errorf("the folder reads as recovering %t with %v after its recovery", recovering, err)
+			}
 			if _, root, err := next(); err != nil || root != first.WorkspaceRoot {
 				t.Errorf("after the program ended the next round runs in %q with %v, want %s", root, err, first.WorkspaceRoot)
 			}

@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/workcount"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -229,6 +230,9 @@ func (p *LocalWorkerPoller) maintain(ctx context.Context) error {
 	p.renewActiveClaims(ctx)
 	if err := p.deliverPendingOutcomes(ctx); err != nil {
 		workerPollerLog.Warn("worker outcome delivery failed", "error", err)
+	}
+	if err := workspace.RecoverHeldBranches(ctx); err != nil {
+		workerPollerLog.Warn("worker folder stays held", "error", err)
 	}
 	if _, err := p.Queue.ResumeReadyWaits(ctx); err != nil {
 		return fmt.Errorf("resume ready waits: %w", err)

@@ -2,6 +2,8 @@ package workspace
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
 	"sync"
 
@@ -9,36 +11,32 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 )
 
-// heldBranch is a folder that recovery at engine start could not settle: a program
-// of an earlier engine may still use it, or a record of it cannot be read.
-type heldBranch struct {
-	mu      sync.Mutex
-	recover func(context.Context) error
+// heldBranches are the folders that engine start could not settle, each with what
+// recovers it: a program of an earlier engine may still use the folder, or a record
+// of it cannot be read. A folder is held for every job that would run in it, not only
+// for the one that was running.
+var heldBranches sync.Map // branch root -> func(context.Context) error
+
+// BranchHeld reports whether a branch still waits for its recovery. It only looks.
+func BranchHeld(branchRoot string) bool {
+	_, held := heldBranches.Load(filepath.Clean(branchRoot))
+	return held
 }
 
-// heldBranches holds a folder for every job that would run in it, not only for the
-// one that was running.
-var heldBranches sync.Map // branch root -> *heldBranch
-
-// RefuseHeldBranch reports why no job may run in a branch yet. Each call looks
-// again, and recovers and frees the branch once nothing stands in the way.
-func RefuseHeldBranch(ctx context.Context, branchRoot string) error {
-	root := filepath.Clean(branchRoot)
-	found, ok := heldBranches.Load(root)
-	if !ok {
-		return nil
-	}
-	held := found.(*heldBranch)
-	held.mu.Lock()
-	defer held.mu.Unlock()
-	if current, ok := heldBranches.Load(root); !ok || current != found {
-		return nil
-	}
-	if err := held.recover(ctx); err != nil {
-		return err
-	}
-	heldBranches.Delete(root)
-	return nil
+// RecoverHeldBranches recovers and frees every held branch in which no program is
+// left. The queue's maintenance calls it, one round at a time; nobody waits for it.
+func RecoverHeldBranches(ctx context.Context) error {
+	var errs []error
+	heldBranches.Range(func(root, recoverHeld any) bool {
+		err := recoverHeld.(func(context.Context) error)(ctx)
+		if err == nil {
+			heldBranches.Delete(root)
+		} else if !errors.Is(err, ErrBranchInUse) {
+			errs = append(errs, err)
+		}
+		return ctx.Err() == nil
+	})
+	return errors.Join(errs...)
 }
 
 // holdUnrecovered holds the branches that engine start could not recover. recoverHeld
@@ -53,12 +51,15 @@ func holdUnrecovered(trees []JobTree, reports []recovery.WorkerRuntimeReport, re
 		if report.Deletable() || !ok {
 			continue
 		}
-		heldBranches.Store(root, &heldBranch{recover: func(ctx context.Context) error { return recoverHeld(ctx, root) }})
+		heldBranches.Store(root, func(ctx context.Context) error { return recoverHeld(ctx, root) })
 	}
 }
 
 // recoverHeldBranch finishes for one branch what engine start could not.
 func (m *Manager) recoverHeldBranch(ctx context.Context, root string) error {
+	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
+		return nil // it has gone with its job
+	}
 	if m.ProgramsLeft(root) { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 		return ErrBranchInUse
 	}

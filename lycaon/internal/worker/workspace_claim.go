@@ -70,8 +70,8 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 		return task, nil
 	}
 	if strings.TrimSpace(task.WorkspaceRoot) != "" {
-		if err := workspace.RefuseHeldBranch(ctx, task.WorkspaceRoot); err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
+		if workspace.BranchHeld(task.WorkspaceRoot) {
+			return nil, fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, workspace.ErrBranchInUse)
 		}
 		if task.EffectiveScope().IsWrite() {
 			if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
