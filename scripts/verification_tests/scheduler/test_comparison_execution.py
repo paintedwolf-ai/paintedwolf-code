@@ -10,6 +10,8 @@ import sys
 import unittest
 from unittest.mock import patch
 
+import python_coverage
+from toolchain import python_tools
 import verification_plan
 from verification_lifecycle import comparison, provenance
 from verification_tests import support
@@ -453,6 +455,52 @@ else:
         # Combining test:status with another task is still refused.
         code, out, err = self.run_task("test:status", "build")
         self.assertEqual(code, 2, out + err)
+
+    def test_python_coverage_startup_restores_env_while_measuring_children(self):
+        tools = python_tools.prepared(python_coverage.REQUIREMENTS)
+        python, data = python_coverage.environment(
+            self.root / "cov-harness", [tools], ["scripts/verification_lifecycle/comparison.py"],
+        )
+        cov_env = {**self.env, "PATH": f"{python.parent}{os.pathsep}{self.env['PATH']}"}
+        cov_env.pop("COVERAGE_PROCESS_START", None)
+        # Child under coverage venv does not see leaked COVERAGE_PROCESS_START, yet still starts coverage.
+        probe = subprocess.run(
+            [str(python), "-c", "import json, os; print(json.dumps(os.environ.get('COVERAGE_PROCESS_START')))"],
+            cwd=self.repo, env=cov_env, capture_output=True, text=True, check=True,
+        )
+        self.assertIsNone(json.loads(probe.stdout))
+        self.assertTrue(list(data.glob("started.*")), "coverage startup did not run in child")
+
+        # Explicitly set COVERAGE_PROCESS_START is preserved so production still rejects it.
+        explicit = subprocess.run(
+            [str(python), "-c", "import json, os; print(json.dumps(os.environ.get('COVERAGE_PROCESS_START')))"],
+            cwd=self.repo, env={**cov_env, "COVERAGE_PROCESS_START": "/tmp/caller-cov"},
+            capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(json.loads(explicit.stdout), "/tmp/caller-cov")
+
+        # Real receipt + compare running through the coverage venv succeeds and measures child lines.
+        run = subprocess.run(
+            [str(python), str(self.scripts / "test-execution.py"), "task", "--",
+             str(self.repo / "task"), str(self.repo), "test:digest", "--", "./good"],
+            cwd=self.repo, env=cov_env, capture_output=True, text=True,
+        )
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        receipt = sorted(self.receipts(), key=lambda r: r.get("finished_at", 0))[-1]
+        ref = f"{receipt['batch_id']}/{receipt['request']}"
+        cmp_run = subprocess.run(
+            [str(python), str(self.scripts / "test-execution.py"), "task", "--",
+             str(self.repo / "task"), str(self.repo), "test:status", "--", "--compare", ref,
+             "test:digest", "--", "./good"],
+            cwd=self.repo, env=cov_env, capture_output=True, text=True,
+        )
+        self.assertEqual(cmp_run.returncode, 0, cmp_run.stdout + cmp_run.stderr)
+        self.assertEqual(json.loads(cmp_run.stdout)["verdict"], "equivalent")
+        if str(tools) not in sys.path:
+            sys.path.append(str(tools))
+        executed = python_coverage.executed_lines(data, ["scripts/verification_lifecycle/comparison.py"])
+        self.assertTrue(executed["scripts/verification_lifecycle/comparison.py"],
+                        "child comparison execution was not measured by coverage")
 
 
 if __name__ == "__main__":
