@@ -41,9 +41,11 @@ func (s *Service) notify(request Request) {
 }
 
 type Run struct {
-	service          *Service
-	mu               sync.Mutex
-	request          Request
+	service *Service
+	mu      sync.Mutex
+	request Request
+	// saved is the request as the store has it.
+	saved            Request
 	done             chan struct{}
 	canceled         chan struct{}
 	cancelOnce       sync.Once
@@ -89,6 +91,7 @@ func (s *Service) admit(ctx context.Context, request Request, retry bool) (*Run,
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return nil, false, err
 	}
+	stored := held
 	if err == nil {
 		if held.InputDigest != request.InputDigest || held.PersonID != request.PersonID || held.ProjectID != request.ProjectID || held.RootScope != request.RootScope {
 			return nil, false, ErrConflict
@@ -105,9 +108,7 @@ func (s *Service) admit(ctx context.Context, request Request, retry bool) (*Run,
 			}
 		}
 		if !retry || held.State == api.SourceOperationStateCompleted {
-			run := newRun(s, held)
-			close(run.done)
-			return run, false, nil
+			return settledRun(s, held), false, nil
 		}
 		request = held
 	}
@@ -124,7 +125,15 @@ func (s *Service) admit(ctx context.Context, request Request, retry bool) (*Run,
 		request.CreatedAt = now
 		err = s.store.Insert(ctx, request)
 	} else {
-		err = s.store.Update(ctx, request)
+		err = s.store.Update(ctx, stored, request)
+	}
+	if errors.Is(err, ErrChanged) {
+		// Another retry took it up first.
+		held, err := s.store.Get(ctx, request.ID)
+		if err != nil {
+			return nil, false, err
+		}
+		return settledRun(s, held), false, nil
 	}
 	if err != nil {
 		return nil, false, err
@@ -134,10 +143,18 @@ func (s *Service) admit(ctx context.Context, request Request, retry bool) (*Run,
 	return run, true, nil
 }
 
+// settledRun tells how a request stands that has no work here.
+func settledRun(s *Service, r Request) *Run {
+	run := newRun(s, r)
+	close(run.done)
+	return run
+}
+
 func newRun(s *Service, r Request) *Run {
 	run := &Run{
 		service:          s,
 		request:          r,
+		saved:            r,
 		done:             make(chan struct{}),
 		canceled:         make(chan struct{}),
 		firstAnswer:      r.FirstAnswerKind,
@@ -223,6 +240,15 @@ func (s *Service) Cancel(id string) error {
 	return nil
 }
 
+// save stores the request as the run has it now. The caller holds the run's lock.
+func (r *Run) save(ctx context.Context) error {
+	err := r.service.store.Update(ctx, r.saved, r.request)
+	if err == nil {
+		r.saved = r.request
+	}
+	return err
+}
+
 func (r *Run) Report(ctx context.Context, phase api.SourceOperationPhase, entries, bytes int64) {
 	r.mu.Lock()
 	changed := r.request.Phase != phase
@@ -230,7 +256,7 @@ func (r *Run) Report(ctx context.Context, phase api.SourceOperationPhase, entrie
 	persisted := false
 	if changed || time.Since(r.lastSaved) >= time.Second {
 		r.request.UpdatedAt = time.Now().UTC()
-		if r.service.store.Update(ctx, r.request) == nil {
+		if r.save(ctx) == nil {
 			r.lastSaved = r.request.UpdatedAt
 			persisted = true
 		}
@@ -257,7 +283,7 @@ func (r *Run) BeginEffect(ctx context.Context) error {
 	}
 	r.request.Phase, r.request.Cancelable = api.SourceOperationPhaseApplying, false
 	r.request.UpdatedAt = time.Now().UTC()
-	err := r.service.store.Update(ctx, r.request)
+	err := r.save(ctx)
 	snapshot := r.request
 	r.mu.Unlock()
 	if err == nil {
@@ -324,7 +350,7 @@ func (r *Run) finish(ctx, runContext context.Context, outcome Outcome) {
 	now := time.Now().UTC()
 	r.request.UpdatedAt = now
 	r.request.CompletedAt = &now
-	persistErr := r.service.store.Update(ctx, r.request)
+	persistErr := r.save(ctx)
 	if persistErr != nil {
 		r.request.State = api.SourceOperationStateInterrupted
 		r.request.ResponseStatus = 500
