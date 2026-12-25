@@ -349,11 +349,14 @@ func checkLaneWorkspaceForNextRound(
 		return nil
 	}
 	latest, hadLane, err := deps.Ops.Reader.Records.LatestPreparation(ctx, actor, w.ID)
-	if err != nil || !hadLane || strings.TrimSpace(latest.PreparationRef) == "" {
+	if err != nil {
+		return err
+	}
+	if !hadLane || strings.TrimSpace(latest.PreparationRef) == "" {
 		return nil
 	}
-	laneRoots, err := workspace.LoadBranchRoots(latest.PreparationRef)
-	if err != nil || len(laneRoots) == 0 || workerlane.SameRootSet(laneRoots, roots) {
+	laneRoots, _ := workspace.LoadBranchRoots(latest.PreparationRef)
+	if len(laneRoots) == 0 || workerlane.SameRootSet(laneRoots, roots) {
 		return nil
 	}
 	unsettled := prior != nil && prior.MergeStatus == api.WorkerMergeStatusPending
