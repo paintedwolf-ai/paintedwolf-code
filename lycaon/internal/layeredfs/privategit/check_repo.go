@@ -55,10 +55,18 @@ func removeAbandonedCheckRepos(storeDir string) error {
 	return nil
 }
 
-func newCheckRepo(objectsDir string) (_ *checkRepo, err error) {
+func newCheckRepo(objectsDir string) (*checkRepo, error) {
+	return newCheckRepoIn(filepath.Dir(objectsDir), objectsDir)
+}
+
+func newStandaloneCheckRepo(storeDir string) (*checkRepo, error) {
+	return newCheckRepoIn(storeDir, "")
+}
+
+func newCheckRepoIn(storeDir, objectsDir string) (_ *checkRepo, err error) {
 	var name [8]byte
 	_, _ = rand.Read(name[:])
-	dir := filepath.Join(filepath.Dir(objectsDir), checkRepoPrefix+hex.EncodeToString(name[:]))
+	dir := filepath.Join(storeDir, checkRepoPrefix+hex.EncodeToString(name[:]))
 	openCheckRepos.Store(dir, struct{}{})
 	defer func() {
 		if err != nil {
@@ -75,7 +83,11 @@ func newCheckRepo(objectsDir string) (_ *checkRepo, err error) {
 			r.close()
 		}
 	}()
-	if err := gitrepo.CreateBorrowing(dir, objectsDir); err != nil {
+	var borrow []string
+	if objectsDir != "" {
+		borrow = []string{objectsDir}
+	}
+	if err := gitrepo.CreateBorrowing(dir, borrow...); err != nil {
 		return nil, err
 	}
 	return r, nil
@@ -126,13 +138,17 @@ func (r *checkRepo) run(ctx context.Context, args []string, opts gitexec.Opts, s
 	}
 	private := enginepaths.WorkerBranchesRootOf(r.dir)
 	if private == "" {
-		private = filepath.Dir(r.objectsDir)
+		private = filepath.Dir(r.dir)
 	}
 	writable := []string{r.dir}
+	var readPaths []string
+	if r.objectsDir != "" {
+		readPaths = []string{r.objectsDir}
+	}
 	box, applied := confine.DefaultConfinement(confine.Request{
 		Roots: writable, OwnRootsOnly: true, Egress: confine.EgressDeny,
 		View: confine.ViewBoundary{
-			DeniedPaths: []string{private}, ReopenedPaths: writable, ReopenedReadPaths: []string{r.objectsDir},
+			DeniedPaths: []string{private}, ReopenedPaths: writable, ReopenedReadPaths: readPaths,
 		},
 	})
 	if err := confine.RequireApplied(applied); err != nil {

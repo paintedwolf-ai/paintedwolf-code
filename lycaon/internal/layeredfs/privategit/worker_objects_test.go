@@ -39,9 +39,7 @@ func (h *hostileRepo) writeRenamedPack(name, content string) {
 	gittest.Init(h.t, scratch)
 	file := filepath.Join(scratch, "content")
 	testutil.FailErr(h.t, "write", os.WriteFile(file, []byte(content), 0o644))
-	oid := strings.TrimSpace(gittest.Run(h.t, scratch, "hash-object", "-w", file))
-	list := filepath.Join(scratch, "list")
-	testutil.FailErr(h.t, "write", os.WriteFile(list, []byte(oid+"\n"), 0o644))
+	gittest.Run(h.t, scratch, "hash-object", "-w", file)
 	gittest.Run(h.t, scratch, "-c", "gc.auto=0", "repack", "-a", "-d", "-q", "--keep-unreachable")
 	packs, err := filepath.Glob(filepath.Join(scratch, ".git", "objects", "pack", "pack-*.pack"))
 	if err != nil || len(packs) != 1 {
@@ -146,5 +144,25 @@ func TestAWorkersPacksAreKeptUnderTheirChecksum(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(h.mgr.store.ObjectsDir(), "pack", filepath.Base(packs[0]))); err != nil {
 		t.Fatalf("the pack is not kept under its checksum: %v", err)
+	}
+}
+
+func TestMisnamedLooseObjectCannotShadowPackedObject(t *testing.T) {
+	h := newHostileRepo(t)
+	h.run("repack", "-a", "-d", "-q", "-l")
+	testutil.FailErr(t, "import packed commit", h.operation(gitexec.AgentEntry(t.Context())))
+	loosePath := filepath.Join(h.mgr.store.ObjectsDir(), h.head[:2], h.head[2:])
+	if _, err := os.Stat(loosePath); !os.IsNotExist(err) {
+		t.Fatalf("expected %s to be packed only, not loose: %v", h.head, err)
+	}
+	// Plant a misnamed loose object under the already-packed OID and bump HEAD so retain runs.
+	h.writeLoose(h.head, "planted content under packed oid")
+	h.run("update-ref", "HEAD", h.commit("bump", h.head))
+	err := h.operation(gitexec.AgentEntry(t.Context()))
+	if !errors.Is(err, ErrMisnamedObject) || causeOf(err) != CauseCheckFailed {
+		t.Fatalf("misnamed loose object shadowing packed oid: cause=%q err=%v", causeOf(err), err)
+	}
+	if _, statErr := os.Stat(loosePath); !os.IsNotExist(statErr) {
+		t.Fatalf("refused import left misnamed loose object in store: %v", statErr)
 	}
 }

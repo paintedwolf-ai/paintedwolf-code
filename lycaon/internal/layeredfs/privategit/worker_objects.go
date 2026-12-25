@@ -24,7 +24,7 @@ var ErrMisnamedObject = errors.New("privategit: a Git object does not have the c
 // Git name each object by its content, and returns the folder holding the copies. Nothing of the
 // worker's own naming survives: loose objects must match, and packs get an index of our own.
 func checkedWorkerObjects(ctx context.Context, s *RetainedObjectStore, src *os.Root, m *InitMetrics) (_ *os.Root, done func(), err error) {
-	check, err := newCheckRepo(s.objectsDir)
+	check, err := newStandaloneCheckRepo(filepath.Dir(s.objectsDir))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -46,7 +46,7 @@ func checkedWorkerObjects(ctx context.Context, s *RetainedObjectStore, src *os.R
 	}
 	root, err := os.OpenRoot(objects)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, because(CauseStoreFailed, err)
 	}
 	return root, func() { _ = root.Close(); check.close() }, nil
 }
@@ -55,13 +55,13 @@ func copyNewLoose(s *RetainedObjectStore, src *os.Root, objects string, m *InitM
 	budget := &entryBudget{of: EntriesLooseObjects, limit: maxLooseObjectEntries}
 	fanouts, err := collectLooseImportFanouts(src, budget)
 	if err != nil {
-		return nil, err
+		return nil, because(CauseRepositoryUnreadable, err)
 	}
 	var copied []string
 	for _, shard := range fanouts {
 		candidates, err := scanLooseShardCandidates(src, shard, s.objectsDir, budget)
 		if err != nil {
-			return nil, err
+			return nil, because(CauseRepositoryUnreadable, err)
 		}
 		for _, c := range candidates {
 			if info, err := os.Stat(c.dstFile); err == nil {
@@ -71,7 +71,7 @@ func copyNewLoose(s *RetainedObjectStore, src *os.Root, objects string, m *InitM
 			}
 			dst := filepath.Join(objects, c.oid[:2], c.oid[2:])
 			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-				return nil, err
+				return nil, because(CauseStoreFailed, err)
 			}
 			if err := copyBoundedFromRoot(src, c.srcRel, dst); err != nil {
 				return nil, err
@@ -90,18 +90,21 @@ func (r *checkRepo) requireLooseNames(ctx context.Context, oids []string) error 
 	pack := filepath.Join(r.dir, "loose.pack")
 	out, err := os.OpenFile(pack, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		return err
+		return because(CauseStoreFailed, err)
 	}
 	runErr := r.run(ctx, []string{"pack-objects", "--stdout", "-q", "--window=0"}, gitexec.Opts{Input: []byte(strings.Join(oids, "\n") + "\n")}, out)
-	if err := errors.Join(runErr, out.Close()); err != nil {
-		return fmt.Errorf("%w: read new objects: %w", ErrMisnamedObject, err)
+	if closeErr := out.Close(); runErr != nil || closeErr != nil {
+		if runErr != nil {
+			return because(CauseCheckFailed, fmt.Errorf("%w: read new objects: %w", ErrMisnamedObject, errors.Join(runErr, closeErr)))
+		}
+		return because(CauseStoreFailed, closeErr)
 	}
 	if _, err := r.indexPack(ctx, pack); err != nil {
 		return err
 	}
 	rawIdx, err := os.ReadFile(strings.TrimSuffix(pack, ".pack") + ".idx")
 	if err != nil {
-		return err
+		return because(CauseStoreFailed, err)
 	}
 	named, err := r.packIndexOIDs(ctx, rawIdx)
 	if err != nil {
@@ -114,16 +117,16 @@ func (r *checkRepo) requireLooseNames(ctx context.Context, oids []string) error 
 		}
 	}
 	if len(wrong) > 0 {
-		return fmt.Errorf("%w: %s", ErrMisnamedObject, strings.Join(wrong, ", "))
+		return because(CauseCheckFailed, fmt.Errorf("%w: %s", ErrMisnamedObject, strings.Join(wrong, ", ")))
 	}
-	return errors.Join(os.Remove(pack), os.Remove(strings.TrimSuffix(pack, ".pack")+".idx"))
+	return because(CauseStoreFailed, errors.Join(os.Remove(pack), os.Remove(strings.TrimSuffix(pack, ".pack")+".idx")))
 }
 
 // indexPack writes the pack's index from its content and returns the pack's checksum.
 func (r *checkRepo) indexPack(ctx context.Context, pack string) (string, error) {
 	var out bytes.Buffer
 	if err := r.run(ctx, []string{"index-pack", pack}, gitexec.Opts{}, &out); err != nil {
-		return "", fmt.Errorf("%w: %w", ErrMisnamedObject, err)
+		return "", because(CauseCheckFailed, fmt.Errorf("%w: %w", ErrMisnamedObject, err))
 	}
 	return strings.TrimSpace(out.String()), nil
 }
@@ -135,23 +138,23 @@ func (r *checkRepo) adoptNewPacks(ctx context.Context, s *RetainedObjectStore, s
 		return nil
 	}
 	if err != nil {
-		return err
+		return because(CauseRepositoryUnreadable, err)
 	}
 	defer func() { _ = dir.Close() }()
 	entries, err := (&entryBudget{of: EntriesPackFiles, limit: maxPackEntries}).list(dir)
 	if err != nil {
-		return err
+		return because(CauseRepositoryUnreadable, err)
 	}
 	packs := filepath.Join(r.dir, "objects", "pack")
 	if err := os.MkdirAll(packs, 0o755); err != nil {
-		return err
+		return because(CauseStoreFailed, err)
 	}
 	for _, e := range entries {
 		if !strings.HasPrefix(e.Name(), "pack-") || !slices.Contains(packMemberExtensions(), filepath.Ext(e.Name())) {
 			continue
 		}
 		if !e.Type().IsRegular() {
-			return ErrUnauthorizedGitTarget
+			return because(CauseRepositoryUnreadable, ErrUnauthorizedGitTarget)
 		}
 		if filepath.Ext(e.Name()) != ".pack" {
 			continue
@@ -174,7 +177,7 @@ func (r *checkRepo) adoptNewPacks(ctx context.Context, s *RetainedObjectStore, s
 			return err
 		}
 		if actual != sum {
-			return fmt.Errorf("%w: pack %s changed while it was read", ErrMisnamedObject, e.Name())
+			return because(CauseCheckFailed, fmt.Errorf("%w: pack %s changed while it was read", ErrMisnamedObject, e.Name()))
 		}
 	}
 	return nil
@@ -185,15 +188,15 @@ const packChecksumBytes = 20
 func packChecksum(dir *os.Root, name string) (string, int64, error) {
 	in, info, err := openRegularFromRoot(dir, name)
 	if err != nil {
-		return "", 0, err
+		return "", 0, because(CauseRepositoryUnreadable, err)
 	}
 	defer func() { _ = in.Close() }()
 	if info.Size() < packChecksumBytes {
-		return "", 0, fmt.Errorf("%w: pack %s is cut short", ErrMisnamedObject, name)
+		return "", 0, because(CauseCheckFailed, fmt.Errorf("%w: pack %s is cut short", ErrMisnamedObject, name))
 	}
 	sum := make([]byte, packChecksumBytes)
 	if _, err := in.ReadAt(sum, info.Size()-packChecksumBytes); err != nil {
-		return "", 0, err
+		return "", 0, because(CauseRepositoryUnreadable, err)
 	}
 	return hex.EncodeToString(sum), info.Size(), nil
 }
@@ -201,16 +204,16 @@ func packChecksum(dir *os.Root, name string) (string, int64, error) {
 func copyBoundedFromRoot(src *os.Root, rel, dst string) error {
 	in, _, err := openRegularFromRoot(src, rel)
 	if err != nil {
-		return err
+		return because(CauseRepositoryUnreadable, err)
 	}
 	defer func() { _ = in.Close() }()
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		return err
+		return because(CauseStoreFailed, err)
 	}
 	n, copyErr := io.Copy(out, io.LimitReader(in, maxStoreObjectBytes+1))
 	if copyErr == nil && n > maxStoreObjectBytes {
-		copyErr = fmt.Errorf("%w: %s exceeds %d bytes", ErrUnauthorizedGitTarget, rel, maxStoreObjectBytes)
+		copyErr = because(CauseRepositoryUnreadable, fmt.Errorf("%w: %s exceeds %d bytes", ErrUnauthorizedGitTarget, rel, maxStoreObjectBytes))
 	}
-	return errors.Join(copyErr, out.Close())
+	return copyFailed(errors.Join(copyErr, out.Close()), dst)
 }
