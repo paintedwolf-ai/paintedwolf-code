@@ -111,7 +111,8 @@ func TestRenamingAFolderKeepsTheRepositoryInIt(t *testing.T) {
 				if len(objects) < 2 {
 					t.Fatalf("found %d loose objects under %s/.git/objects, want at least 2", len(objects), tc.to)
 				}
-				testutil.FailErr(t, "truncate taken-over read-only object", core.Truncate(at(tc.to+"/"+objects[0]), 0))
+				_, err = core.Truncate(at(tc.to+"/"+objects[0]), 0)
+				testutil.FailErr(t, "truncate taken-over read-only object", err)
 				_, err = core.WriteFile(at(tc.to+"/"+objects[1]), []byte("rewritten\n"), 0o644)
 				testutil.FailErr(t, "write taken-over read-only object", err)
 				got, err := core.ReadFile(at(tc.to + "/" + objects[1]))
