@@ -94,13 +94,14 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor) {
 	}
 	if err != nil {
 		s.usage.Refused++
-		reason := string(shell.Kind(err))
+		kind := shell.Kind(err)
+		reason := string(kind)
 		if errors.Is(err, shell.ErrPartial) {
 			s.usage.Partial++
 			reason = "partial"
 		}
 		var limit *shell.Limit
-		if errors.As(err, &limit) {
+		if kind == shell.BudgetExceeded && errors.As(err, &limit) {
 			reason = pythoncatalog.DatabaseLimit(int64(limit.Time/time.Second), limit.Instructions)
 		}
 		reply = workspaceReply{Error: reason}
