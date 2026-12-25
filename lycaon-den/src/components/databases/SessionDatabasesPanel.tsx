@@ -113,7 +113,16 @@ export function SessionDatabasesPanel(props: Props) {
         await refresh();
       }
     } catch (cause) {
-      if (ticket === sequence) setError(databaseFailureCopy(cause, unavailable, databaseReviewNextStep(plan)));
+      if (ticket !== sequence) return;
+      const failure = databaseFailureCopy(cause, unavailable, databaseReviewNextStep(plan));
+      if (databaseMayHaveSaved(cause)) {
+        // The row shows how far the proposal came, beside what the host said.
+        const read = refresh();
+        const reading = sequence;
+        await read;
+        if (reading !== sequence) return;
+      }
+      setError(failure);
     } finally {
       if (ticket === sequence) setBusy(false);
     }

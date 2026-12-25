@@ -3,6 +3,7 @@ package toolhost
 import (
 	"context"
 	"path/filepath"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
@@ -28,9 +29,7 @@ func hasMatchedDatabaseRoot(f *workspace.Frame, roots []pythondocuments.HostRoot
 	for _, entry := range f.Entries() {
 		for _, root := range roots {
 			if entry.RootID() == root.ID && entry.Name != "" {
-				if _, err := f.Lookup(entry.Name); err == nil {
-					return true
-				}
+				return true
 			}
 		}
 	}
@@ -38,76 +37,69 @@ func hasMatchedDatabaseRoot(f *workspace.Frame, roots []pythondocuments.HostRoot
 }
 
 // Only the intersection of the Python workspace and the managed database
-// snapshot is visible. A raw broker is never copied to the guest.
-func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext, roots []pythondocuments.HostRootConfig, initiatingTool string) func(context.Context, string) (portablepython.Databases, error) {
-	f, fault := tc.Host.Databases, tc.Host.DatabaseFault
+// snapshot is visible. A raw broker is never copied to the guest. Whatever
+// fails is an answer to the run's requests, so that a program never takes a
+// failed read for a missing file.
+func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext, roots []pythondocuments.HostRootConfig, initiatingTool string) func(context.Context, string) portablepython.Databases {
+	f := tc.Host.Databases
 	reach := toolreach.FromContext(ctx)
-	if f == nil && fault == nil || !reach.ProgramMode(toolcontract.SessionDatabaseCommand(), "query") || reach.Status("command") != toolreach.Callable {
+	if f == nil && tc.Host.DatabaseFault == nil || !reach.ProgramMode(toolcontract.SessionDatabaseCommand(), "query") || reach.Status("command") != toolreach.Callable {
 		return nil
 	}
 	if initiatingTool != "python" || reach.Status("python") != toolreach.Callable || !projectpaths.WorkspaceImportAvailable(ctx, tc, b) {
 		return nil
 	}
-	refused := func(err error) (portablepython.Databases, error) {
-		budget, budgetErr := databaseMemory()
-		return portablepython.Databases{Namespace: guestNamespace(tc), Fault: err, Budget: budget, Refusal: databaseGuestRefusal}, budgetErr
+	return func(ctx context.Context, execution string) portablepython.Databases {
+		grant := portablepython.Databases{Refusal: databaseGuestRefusal}
+		if f == nil {
+			grant.Fault = tc.Host.DatabaseFault
+			return grant
+		}
+		grant.Namespace = f.Namespace()
+		grant.Fault = grantDatabases(ctx, b, tc, roots, execution, &grant)
+		return grant
 	}
-	if fault != nil {
-		return func(context.Context, string) (portablepython.Databases, error) { return refused(fault) }
+}
+
+// grantDatabases names the databases one run may open. Each is checked when
+// the run opens or reads it, so a folder that cannot be checked or is being
+// moved closes only its own database.
+func grantDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext, roots []pythondocuments.HostRootConfig, execution string, grant *portablepython.Databases) error {
+	f := tc.Host.Databases
+	records, err := f.Lookup(workspace.RecordsName)
+	if err != nil {
+		return err
 	}
-	bindings := map[string]string{}
-	var keys, order []string
+	grant.Roots = map[string]string{}
+	admit := func(entry workspace.Entry) {
+		grant.Roots[entry.Name] = filepath.Join(projectpaths.DatabaseDir(tc), entry.Name)
+		grant.Order = append(grant.Order, entry.Name)
+	}
 	for _, entry := range f.Entries() {
-		for _, root := range roots {
-			if entry.RootID() != root.ID || entry.Name == "" {
-				continue
-			}
-			if _, err := f.Lookup(entry.Name); err != nil {
-				continue
-			}
-			if bindings[entry.Name] != "" {
-				return nil
-			}
-			bindings[entry.Name] = filepath.Join(projectpaths.DatabaseDir(tc), entry.Name)
-			keys = append(keys, entry.Key)
-			order = append(order, entry.Name)
+		// The caller's reach into a folder that cannot be checked is not known.
+		// Its database says so when it is opened.
+		if entry.Unread() || slices.ContainsFunc(roots, func(root pythondocuments.HostRootConfig) bool { return root.ID == entry.RootID() }) {
+			admit(entry)
 		}
 	}
-	// Admit the read-only records mount alongside workspace-matched roots (and
-	// in no-root sessions) without widening writable authority.
-	if rec, err := f.Lookup(workspace.RecordsName); err == nil && rec.Records() && rec.Name != "" {
-		if bindings[rec.Name] != "" {
-			return nil
-		}
-		bindings[rec.Name] = filepath.Join(projectpaths.DatabaseDir(tc), rec.Name)
-		keys = append(keys, rec.Key)
-		order = append(order, rec.Name)
-	}
-	if len(keys) == 0 {
-		return nil
-	}
-	validate := func(ctx context.Context) error {
+	// The records need no folder and never widen what may be written.
+	admit(records)
+	grant.Validate = func(ctx context.Context) error {
 		if !b.DatabasePythonAllowed(ctx, tc.Identity.SessionID, tc.ProfileID()) {
 			return workspace.ErrStale
 		}
-		return f.Guard(ctx, keys, func() error { return nil })
+		return f.Guard(ctx, []string{records.Key}, func() error { return nil })
 	}
-	return func(ctx context.Context, execution string) (portablepython.Databases, error) {
-		var none portablepython.Databases
-		if err := validate(ctx); err != nil {
-			return refused(err)
-		}
-		budget, err := databaseMemory()
-		if err != nil {
-			return none, err
-		}
-		parser := sourceparse.New()
-		broker, err := databaseBroker(ctx, tc, b, sourcecatalog.Process(), budget.Memory, f, parser, budget, execution, false)
-		if err != nil {
-			return none, err
-		}
-		return portablepython.Databases{Namespace: f.Namespace(), Roots: bindings, Order: order, Budget: budget, Broker: broker, Validate: validate, Refusal: databaseGuestRefusal}, nil
+	if err := grant.Validate(ctx); err != nil {
+		return err
 	}
+	budget, err := databaseMemory()
+	if err != nil {
+		return workspace.Unreadable(err)
+	}
+	grant.Budget = budget
+	grant.Broker, err = databaseBroker(ctx, tc, b, sourcecatalog.Process(), budget.Memory, f, sourceparse.New(), budget, execution, false)
+	return err
 }
 
 // databaseMemory is the memory one run's database work shares.
@@ -118,19 +110,6 @@ func databaseMemory() (projectpaths.DatabaseBudget, error) {
 	}
 	memory, err := toolcontract.NewProgramMemory(limits)
 	return projectpaths.DatabaseBudget{Memory: memory}, err
-}
-
-// guestNamespace names the databases for a run that cannot open them. Without
-// a frame it is the name a new chat with these folders gets.
-func guestNamespace(tc tools.ToolContext) string {
-	if tc.Host.Databases != nil {
-		return tc.Host.Databases.Namespace()
-	}
-	var folders workspace.Inventory
-	for _, root := range tc.Source.Roots {
-		folders.Roots = append(folders.Roots, workspace.Root{ID: root.ID, Label: root.Label, Variable: root.Variable})
-	}
-	return folders.AvailableNamespace()
 }
 
 // databaseGuestRefusal is what a guest exception carries: the database stop's

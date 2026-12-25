@@ -23,6 +23,9 @@ x-paintedwolf-reasons:
     arguments:
       cause: The command does not take these arguments.
       fix: 'Use this form: {{ paintedwolf.expected_form }}.'
+    expected:
+      cause: 'The command expected something else here: {{ paintedwolf.rejection_reason }}.'
+      fix: '{% if paintedwolf.expected_form %}Use this form: {{ paintedwolf.expected_form }}.{% endif %}'
     empty_or_nul:
       cause: The path is empty or contains a NUL byte.
       fix: Give the path of a file or folder. Check that a variable in it has a value.
@@ -59,3 +62,12 @@ x-paintedwolf-scenarios:
       expected_form: 'dirname PATH'
     expect_contains:
       - dirname PATH
+  - id: expected
+    vars:
+      tool: command
+      operand_reason: expected
+      reason: a duration
+      expected_form: 'sleep DURATION'
+    expect_contains:
+      - a duration
+      - sleep DURATION

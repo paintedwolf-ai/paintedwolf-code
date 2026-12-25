@@ -338,7 +338,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	spec := d.run.commands[external]
 	argv := externalArgv(request.Argv.Values())
 	if len(argv) == 0 {
-		return refusedResult(policycode.CommandOperandInvalid), toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": external, "expected_form": spec.Argv, "operand_reason": string(projectpaths.OperandArguments)})
+		return refusedResult(policycode.CommandOperandInvalid), projectpaths.RefuseArguments(external, spec.Argv)
 	}
 	if word, ok := externalDatabaseWord(d.paths, request.Argv, argv); ok {
 		return d.refuseArgv(ctx, spec, request, projectpaths.DatabaseRejection(d.paths, word, projectpaths.DatabaseLaunch), streams)

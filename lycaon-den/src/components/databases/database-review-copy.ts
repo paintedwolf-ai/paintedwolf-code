@@ -1,5 +1,5 @@
 import type {
-  DatabasePlan, DatabaseReviewOperation, DatabaseReviewReason, DatabaseReviewState, DatabaseWriteEffect,
+  DatabaseFileResult, DatabasePlan, DatabaseReviewOperation, DatabaseReviewReason, DatabaseReviewState, DatabaseWriteEffect,
 } from "../../api/types.ts";
 
 /** What a proposal would do. */
@@ -17,7 +17,8 @@ const databaseReviewStateCopy: Record<DatabaseReviewState, string> = {
   canceled: "Canceled.",
   applying: "Applying.",
   applied: "Applied.",
-  partial: "Some source changes may have applied.",
+  partial: "Some files were changed, the others were not.",
+  unconfirmed: "Some source changes may have applied.",
   failed: "Source changes failed.",
   awaiting_approval: "Waiting for your decision.",
   authorized: "Authorized for one matching retry.",
@@ -49,13 +50,30 @@ export const databaseReviewReasonCopy: Record<DatabaseReviewReason, string> = {
 export function databaseReviewNextStep({ state, allowed_actions: actions }: Pick<DatabasePlan, "state" | "allowed_actions">): string {
   if (actions.includes("apply")) return "Review the changes, then apply them.";
   if (actions.includes("reconcile")) return "Check file history to see which files changed.";
-  if (state === "refused" || state === "failed" || actions.includes("cancel")) return "Ask the chat for a new proposal.";
+  if (state === "refused" || state === "partial" || state === "failed" || actions.includes("cancel")) return "Ask the chat for a new proposal.";
   return "";
 }
 
-/** Says how a proposal stands, why, and what can be done next. */
-export function databaseReviewCopy(plan: Pick<DatabasePlan, "state" | "reason" | "allowed_actions">): string {
-  return [databaseReviewStateCopy[plan.state], plan.reason && databaseReviewReasonCopy[plan.reason], databaseReviewNextStep(plan)]
+/** What became of a proposal's files, in the order they are named. */
+const databaseFileResultCopy: Record<DatabaseFileResult, string> = {
+  saved: "Changed:",
+  not_saved: "Not changed:",
+  unknown: "Not confirmed:",
+};
+
+function filesCopy(outcomes: DatabasePlan["outcomes"] = []): string[] {
+  return Object.entries(databaseFileResultCopy).flatMap(([result, label]) => {
+    const paths = outcomes.filter((file) => file.result === result).map((file) => file.path);
+    return paths.length ? [`${label} ${paths.join(", ")}.`] : [];
+  });
+}
+
+/** Says how a proposal stands, why, what became of its files, and what can be done next. */
+export function databaseReviewCopy(plan: Pick<DatabasePlan, "state" | "reason" | "allowed_actions" | "outcomes">): string {
+  return [
+    databaseReviewStateCopy[plan.state], plan.reason && databaseReviewReasonCopy[plan.reason],
+    ...filesCopy(plan.outcomes), databaseReviewNextStep(plan),
+  ]
     .filter(Boolean).join(" ");
 }
 

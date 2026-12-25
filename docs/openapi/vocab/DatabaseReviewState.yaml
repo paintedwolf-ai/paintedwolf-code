@@ -17,7 +17,9 @@ values:
   - id: applying
   - id: applied
   - id: partial
-    comment: is a publication that saved some files, or that may have.
+    comment: is a publication that saved some of its files and not the others.
+  - id: unconfirmed
+    comment: is a publication that may have saved more files than are known.
   - id: failed
     comment: is a proposal that changed no file.
   - id: awaiting_approval

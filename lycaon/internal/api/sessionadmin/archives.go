@@ -87,8 +87,14 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 		deny()
 		return
 	}
-	if req.Mode != "inspect" {
-		end, ok := s.beginDatabaseOperation(w, sess.ID, req.OperationID)
+	// An export saves nothing, so nothing about it is ever unsettled.
+	switch {
+	case req.Mode == "check":
+		if !s.beginDatabaseCheck(w, sess.ID, req.OperationID) {
+			return
+		}
+	case req.Mode == "apply" && req.Action != "export":
+		end, ok := s.beginDatabaseChange(w, sess.ID, req.OperationID)
 		if !ok {
 			return
 		}

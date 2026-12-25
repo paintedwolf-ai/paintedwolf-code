@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
@@ -92,15 +93,15 @@ func TestReviewedIntentDisposition(t *testing.T) {
 		t.Fatal("missing supersession", c, err)
 	}
 	publications := 0
-	apply := func(_ context.Context, _ relation.Intent, _ relation.Preview, _ []string, prepared func([]string) error) (int, bool, error) {
+	apply := func(_ context.Context, _ relation.Intent, _ relation.Preview, _ []string, prepared func([]string) error) ([]workspace.FileResult, error) {
 		if err := prepared([]string{"journal"}); err != nil {
-			return 0, false, err
+			return nil, err
 		}
 		if !errors.Is(d.Close(), workspace.ErrBusy) {
 			t.Fatal("cleared during review")
 		}
 		publications++
-		return 1, false, nil
+		return []workspace.FileResult{workspace.FileSaved}, nil
 	}
 	if _, err := reviews.Decide(ctx, first.Intent.PlanID, first.Digest, true, apply); !errors.Is(err, workspace.ErrStale) {
 		t.Fatal("superseded", err)
@@ -142,13 +143,13 @@ func TestReviewedIntentDisposition(t *testing.T) {
 	}
 	defer d.Close()
 	fourth := submit("V")
-	result, err := reviews.Decide(ctx, fourth.Intent.PlanID, fourth.Digest, true, func(_ context.Context, _ relation.Intent, _ relation.Preview, _ []string, prepared func([]string) error) (int, bool, error) {
+	result, err := reviews.Decide(ctx, fourth.Intent.PlanID, fourth.Digest, true, func(_ context.Context, _ relation.Intent, _ relation.Preview, _ []string, prepared func([]string) error) ([]workspace.FileResult, error) {
 		if err := prepared([]string{"next"}); err != nil {
 			testutil.FailErr(t, "prepared", err)
 		}
-		return 0, true, context.Canceled
+		return []workspace.FileResult{workspace.FileUnknown}, context.Canceled
 	})
-	if err != nil || result.State != workspace.ReviewPartial || result.Reason != relation.ReasonInspectSourceLedger {
+	if err != nil || result.State != workspace.ReviewUnconfirmed || result.Reason != relation.ReasonInspectSourceLedger {
 		t.Fatal("lost uncertainty", result, err)
 	}
 	for _, prepared := range []bool{false, true} {
@@ -166,7 +167,7 @@ func TestReviewedIntentDisposition(t *testing.T) {
 					t.Fatal("did not interrupt")
 				}
 			}()
-			_, _ = reviews.Decide(ctx, item.Intent.PlanID, item.Digest, true, func(_ context.Context, _ relation.Intent, _ relation.Preview, _ []string, record func([]string) error) (int, bool, error) {
+			_, _ = reviews.Decide(ctx, item.Intent.PlanID, item.Digest, true, func(_ context.Context, _ relation.Intent, _ relation.Preview, _ []string, record func([]string) error) ([]workspace.FileResult, error) {
 				if _, err := contender.Reconcile(ctx, item.Intent.PlanID, item.Digest, observe); !errors.Is(err, workspace.ErrBusy) {
 					t.Fatal("active decision reclaimed", err)
 				}
@@ -240,14 +241,14 @@ func TestReviewEndsOnlyWhenTheSourceChanged(t *testing.T) {
 		return submitIntent(t, ctx, reviews, in)
 	}
 	publish := func(failure error, journaled bool) workspace.Publish {
-		return func(_ context.Context, _ relation.Intent, _ relation.Preview, _ []string, prepared func([]string) error) (int, bool, error) {
+		return func(_ context.Context, _ relation.Intent, _ relation.Preview, _ []string, prepared func([]string) error) ([]workspace.FileResult, error) {
 			if journaled {
 				testutil.FailErr(t, "prepare", prepared([]string{"journal"}))
 			}
 			if failure != nil {
-				return 0, false, failure
+				return nil, failure
 			}
-			return 1, false, nil
+			return []workspace.FileResult{workspace.FileSaved}, nil
 		}
 	}
 	apply := func(item workspace.Review, p workspace.Publish) (workspace.Review, error) {
@@ -322,26 +323,98 @@ func TestReviewEndsOnlyWhenTheSourceChanged(t *testing.T) {
 	// changed, the change may be saved.
 	granted := r.Roots[0].Authority
 	for _, end := range []struct {
-		committed int
-		uncertain bool
-		failure   error
-		want      shell.ErrorKind
+		result  workspace.FileResult
+		failure error
+		want    shell.ErrorKind
 	}{
-		{1, false, nil, shell.Uncertain},
-		{1, false, context.Canceled, shell.Uncertain},
-		{0, true, workspace.ErrSourceChanged, shell.Uncertain},
-		{0, false, workspace.ErrSourceChanged, shell.Stale},
+		{workspace.FileSaved, nil, shell.Uncertain},
+		{workspace.FileSaved, context.Canceled, shell.Uncertain},
+		{workspace.FileUnknown, workspace.ErrSourceChanged, shell.Uncertain},
+		{workspace.FileNotSaved, workspace.ErrSourceChanged, shell.Stale},
 	} {
 		item = submit()
-		ended, err := apply(item, func(_ context.Context, _ relation.Intent, _ relation.Preview, _ []string, prepared func([]string) error) (int, bool, error) {
+		ended, err := apply(item, func(_ context.Context, _ relation.Intent, _ relation.Preview, _ []string, prepared func([]string) error) ([]workspace.FileResult, error) {
 			testutil.FailErr(t, "prepare", prepared([]string{"journal"}))
 			r.Roots[0].Authority = "revoked"
-			return end.committed, end.uncertain, end.failure
+			return []workspace.FileResult{end.result}, end.failure
 		})
 		if shell.Kind(err) != end.want || ended.State != "" {
 			t.Errorf("unsaved end %+v answered %q, %v", end, ended.State, err)
 		}
 		r.Roots[0].Authority = granted
+	}
+}
+
+// What became of each file decides the end, whether the publication or a later
+// check says it: a known result is final and an unknown one can be checked.
+func TestReviewEndNamesWhatBecameOfEachFile(t *testing.T) {
+	ctx := t.Context()
+	_, _, d, f, key := reviewFixture(t)
+	defer d.Close()
+	files := []string{"a.go", "b.go"}
+	reviews, err := f.Reviews(key, reviewBudget{}, func(_ context.Context, in relation.Intent) (relation.Preview, []string, error) {
+		p := relation.Preview{Digest: "proof"}
+		for _, path := range files {
+			for start := range 2 {
+				p.Hunks = append(p.Hunks, relation.Hunk{Path: path, Start: start, End: start + 1, Original: "X", Replacement: in.Rename.NewName, Digest: path})
+			}
+		}
+		return p, []string{"base a", "base b"}, nil
+	})
+	testutil.FailErr(t, "reviews", err)
+	number := 0
+	publish := func(results []workspace.FileResult) workspace.Review {
+		t.Helper()
+		number++
+		in := relation.Intent{Origin: relation.Origin{SessionID: "session", Agent: "worker", Turn: 1, MessageID: "message", ToolCallID: "call"}, RootID: key, OperationID: "exec", Statement: 1, Ordinal: number, SnapshotID: "exec", Rename: &relation.Rename{DefinitionID: "x", NewName: fmt.Sprintf("Y%d", number)}}
+		in.PlanID, _, err = in.Outbox()
+		testutil.FailErr(t, "encode", err)
+		item := submitIntent(t, ctx, reviews, in)
+		item, err = reviews.Decide(ctx, in.PlanID, item.Digest, true, func(_ context.Context, _ relation.Intent, _ relation.Preview, _ []string, prepared func([]string) error) ([]workspace.FileResult, error) {
+			testutil.FailErr(t, "prepare", prepared(files))
+			return results, workspace.ErrSourceChanged
+		})
+		testutil.FailErr(t, "decide", err)
+		return item
+	}
+	check := func(route string, results []workspace.FileResult, item workspace.Review) {
+		t.Helper()
+		var outcomes []workspace.Outcome
+		for i, path := range files {
+			outcomes = append(outcomes, workspace.Outcome{Path: path, Result: results[i]})
+		}
+		want := workspace.ReviewPartial
+		switch {
+		case slices.Contains(results, workspace.FileUnknown):
+			want = workspace.ReviewUnconfirmed
+		case !slices.Contains(results, workspace.FileNotSaved):
+			want, outcomes = workspace.ReviewApplied, nil
+		case !slices.Contains(results, workspace.FileSaved):
+			want, outcomes = workspace.ReviewFailed, nil
+		}
+		listed, err := reviews.List(ctx)
+		testutil.FailErr(t, "list", err)
+		for from, got := range map[string]workspace.Review{route: item, route + " saved": listed[0]} {
+			if got.State != want || !slices.Equal(got.Outcomes(), outcomes) {
+				t.Errorf("%s of %v ended %q with %v, want %q with %v", from, results, got.State, got.Outcomes(), want, outcomes)
+			}
+		}
+		if item.State.Offers(workspace.ActionReconcile) != (want == workspace.ReviewUnconfirmed) {
+			t.Errorf("%s of %v offers %v", route, results, item.State.Actions())
+		}
+	}
+	for _, first := range workspace.AllFileResultValues() {
+		for _, second := range workspace.AllFileResultValues() {
+			results := []workspace.FileResult{first, second}
+			check("publication", results, publish(results))
+			open := publish([]workspace.FileResult{workspace.FileUnknown, workspace.FileUnknown})
+			checked, err := reviews.Reconcile(ctx, open.Intent.PlanID, open.Digest, func(_ context.Context, id string) (bool, bool) {
+				result := results[slices.Index(files, id)]
+				return result == workspace.FileSaved, result != workspace.FileUnknown
+			})
+			testutil.FailErr(t, "reconcile", err)
+			check("check", results, checked)
+		}
 	}
 }
 
