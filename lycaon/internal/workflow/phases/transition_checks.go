@@ -30,7 +30,7 @@ func (c childRunRead) open() bool {
 }
 
 // runChecks verifies the run itself: its revision, status, and child run. A
-// person may advance a paused run; a choice or the host may not.
+// person may advance a paused run; a coordinator, a choice, or the host may not.
 func runChecks(run *api.WorkflowRun, child childRunRead, request TransitionRequest) []TransitionCheck {
 	var checks []TransitionCheck
 	if request.ExpectedRevision > 0 {
@@ -43,7 +43,7 @@ func runChecks(run *api.WorkflowRun, child childRunRead, request TransitionReque
 	notRunnable := &runstate.NotRunnableError{RunID: run.ID, Status: run.Status, Reason: string(run.Status)}
 	status := metCheck(CheckRunStatus, run.ID)
 	runnable := run.Status == api.WorkflowRunStatusRunning
-	if !request.Automatic && request.EdgeID == "" {
+	if request.Actor == workflowdef.TransitionActorHuman && request.EdgeID == "" {
 		runnable = run.Status.IsControllable()
 	}
 	// A parent paused on its open child is held by that child, not by its status.
@@ -135,7 +135,13 @@ func (m *Service) phaseGateChecks(ctx context.Context, run *api.WorkflowRun, man
 	}
 	checks := make([]TransitionCheck, 0, len(leaves)+1)
 	for _, leaf := range leaves {
-		checks = append(checks, gateLeafCheck(run, def, leaf, refusal))
+		leafRefusal := refusal
+		if err != nil && leaf.Err == nil && !leaf.Met {
+			leafRefusal = gateRejection(run.CurrentPhase, workflowgates.GateCheckResult{
+				Reason: leaf.Name, FailedGate: leaf.Name, FailedLeaves: []string{leaf.Name},
+			})
+		}
+		checks = append(checks, gateLeafCheck(run, def, leaf, leafRefusal))
 	}
 	if def.TopologyBound() {
 		topology := metCheck(CheckObligation, TopologyObligation)
@@ -206,8 +212,9 @@ func (m *Service) PhaseGates(ctx context.Context, run *api.WorkflowRun, def work
 }
 
 // entryChecks evaluates the target phase's entry condition over the variables
-// the run would leave its current phase with.
-func (m *Service) entryChecks(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, target string, vars map[string]any) []TransitionCheck {
+// the run would enter the target phase with. On a choice route, leaving-phase
+// gates stay skipped and target proofs are cleared just as FireTransition does.
+func (m *Service) entryChecks(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, target string, vars map[string]any, choiceEntry bool) []TransitionCheck {
 	def, ok := manifest.PhaseByID(target)
 	if !ok {
 		return nil
@@ -216,9 +223,14 @@ func (m *Service) entryChecks(ctx context.Context, run *api.WorkflowRun, manifes
 	if when == "" {
 		return nil
 	}
-	leaving := runstate.RecordGateFailure(runstate.DeepCloneVars(vars), nil)
-	if previous, ok := manifest.PhaseForRun(run, run.CurrentPhase); ok {
-		leaving = stampPhaseGatesOnLeave(leaving, previous)
+	var leaving map[string]any
+	if choiceEntry {
+		leaving = clearChoiceEntryProofs(runstate.DeepCloneVars(vars), def)
+	} else {
+		leaving = runstate.RecordGateFailure(runstate.DeepCloneVars(vars), nil)
+		if previous, ok := manifest.PhaseForRun(run, run.CurrentPhase); ok {
+			leaving = stampPhaseGatesOnLeave(leaving, previous)
+		}
 	}
 	result := workflowgates.GateCheckResult{Reason: when, FailedGate: when, FailedLeaves: []string{when}, Leaves: []workflowgates.GateLeaf{{Name: when}}}
 	met := false
@@ -243,7 +255,13 @@ func (m *Service) entryChecks(ctx context.Context, run *api.WorkflowRun, manifes
 		case leaf.Err != nil:
 			checks = append(checks, unmetCheck(CheckEntry, leaf.Name, ReasonEvaluationFailed, leaf.Err))
 		case !leaf.Met:
-			checks = append(checks, unmetCheck(CheckEntry, leaf.Name, ReasonTargetEntryUnmet, refusal))
+			leafRefusal := refusal
+			if err != nil {
+				leafRefusal = gateRejection(run.CurrentPhase, workflowgates.GateCheckResult{
+					Reason: leaf.Name, FailedGate: leaf.Name, FailedLeaves: []string{leaf.Name},
+				})
+			}
+			checks = append(checks, unmetCheck(CheckEntry, leaf.Name, ReasonTargetEntryUnmet, leafRefusal))
 		default:
 			checks = append(checks, metCheck(CheckEntry, leaf.Name))
 		}

@@ -245,7 +245,7 @@ func (m *Service) TryAutoAdvanceThroughCommittedGates(ctx context.Context, runID
 	}
 	for i := 0; i < maxHops; i++ {
 		prev := run.CurrentPhase
-		run, err = m.tryAutoAdvanceOne(ctx, run.ID)
+		run, err = m.tryAutoAdvanceOne(ctx, run.ID, "")
 		if err != nil {
 			return nil, err
 		}
@@ -268,7 +268,7 @@ func (m *Service) convergeEnteredPhases(ctx context.Context, run *api.WorkflowRu
 		}
 		previousPhase := run.CurrentPhase
 		var err error
-		run, err = m.tryAutoAdvanceOne(ctx, run.ID)
+		run, err = m.tryAutoAdvanceOne(ctx, run.ID, "")
 		if err != nil {
 			return nil, err
 		}
@@ -281,7 +281,11 @@ func (m *Service) convergeEnteredPhases(ctx context.Context, run *api.WorkflowRu
 
 // TryAutoAdvance commits Advance when all complete_when leaves for the current phase are satisfied.
 func (m *Service) TryAutoAdvance(ctx context.Context, runID string) (*api.WorkflowRun, error) {
-	run, err := m.tryAutoAdvanceOne(ctx, runID)
+	return m.tryAutoAdvance(ctx, runID, "")
+}
+
+func (m *Service) tryAutoAdvance(ctx context.Context, runID, settledTopologyStage string) (*api.WorkflowRun, error) {
+	run, err := m.tryAutoAdvanceOne(ctx, runID, settledTopologyStage)
 	if err != nil || run == nil || run.Status.IsTerminal() {
 		return run, err
 	}
@@ -292,7 +296,23 @@ func (m *Service) TryAutoAdvance(ctx context.Context, runID string) (*api.Workfl
 	return m.convergeEnteredPhases(ctx, run, manifest)
 }
 
-func (m *Service) tryAutoAdvanceOne(ctx context.Context, runID string) (*api.WorkflowRun, error) {
+func phaseBoundToTopologyStage(def workflowdef.PhaseDef, stage string) bool {
+	stage = strings.TrimSpace(stage)
+	if stage == "" {
+		return false
+	}
+	if strings.TrimSpace(def.BindTopologyStage) == stage {
+		return true
+	}
+	for _, name := range def.BindParallelGroup {
+		if strings.TrimSpace(name) == stage {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Service) tryAutoAdvanceOne(ctx context.Context, runID, settledTopologyStage string) (*api.WorkflowRun, error) {
 	unlockVars := m.Vars.LockOnce(runID)
 	defer unlockVars()
 	run, err := m.Runs.Get(ctx, runID)
@@ -309,7 +329,8 @@ func (m *Service) tryAutoAdvanceOne(ctx context.Context, runID string) (*api.Wor
 	}
 	if def, ok := evaluation.manifest.PhaseForRun(run, run.CurrentPhase); ok {
 		if workflowdef.EffectiveAdvancePolicy(evaluation.manifest, def) == api.AdvanceWhenGateMetCoordinator {
-			if !conditions.DotPathTruthy(evaluation.vars, "phase_skipped."+run.CurrentPhase) {
+			if !conditions.DotPathTruthy(evaluation.vars, "phase_skipped."+run.CurrentPhase) &&
+				!phaseBoundToTopologyStage(def, settledTopologyStage) {
 				return run, nil
 			}
 		}
