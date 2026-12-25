@@ -164,8 +164,8 @@ func WithAutoCompleteLegs() Option {
 	}
 }
 
-// withScanner replaces the harness's mock scanner.
-func withScanner(scanner scan.CodeScanner) Option {
+// WithScanner replaces the harness's mock scanner.
+func WithScanner(scanner scan.CodeScanner) Option {
 	return func(o *options) { o.scanner = scanner }
 }
 

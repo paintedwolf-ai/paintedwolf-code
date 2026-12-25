@@ -1,4 +1,4 @@
-package wiring
+package recovery
 
 import (
 	"fmt"
@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/wiring"
 )
 
 // Scans the host started for an idle session end without waking it, and the
@@ -18,20 +19,20 @@ import (
 func TestScansTheHostStartedAreShownWithTheNextTurn(t *testing.T) {
 	const scans = 3
 	mock := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{
-		{Pattern: "first ask", FollowUpText: MockCoordinatorCloseoutMarkdown("Did the first ask.", "")},
-		{Pattern: "second ask", FollowUpText: MockCoordinatorCloseoutMarkdown("Did the second ask.", "")},
+		{Pattern: "first ask", FollowUpText: wiring.MockCoordinatorCloseoutMarkdown("Did the first ask.", "")},
+		{Pattern: "second ask", FollowUpText: wiring.MockCoordinatorCloseoutMarkdown("Did the second ask.", "")},
 	}})
-	h := BuildForTest(t, WithLLMClient(mock))
+	h := wiring.BuildForTest(t, wiring.WithLLMClient(mock))
 	h.Start(t)
 	project := h.ProjectDir(t, "project")
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, project)
 	testutil.FailErr(t, "create session", err)
-	AttachDefaultAmbient(t, h, t.Context(), sess.ID)
+	wiring.AttachDefaultAmbient(t, h, t.Context(), sess.ID)
 	prompt := func(text string) {
 		t.Helper()
 		_, err := h.Sessions.Manager.Submissions.Prompt(h.OwnerCtx(t, t.Context()), sess.ID, text)
 		testutil.FailErr(t, text, err)
-		WaitForSessionIdleGate(t, h, t.Context(), sess.ID)
+		wiring.WaitForSessionIdleGate(t, h, t.Context(), sess.ID)
 	}
 	prompt("first ask")
 	for i := range scans {

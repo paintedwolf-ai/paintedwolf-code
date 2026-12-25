@@ -1,9 +1,10 @@
-package wiring
+package recovery
 
 import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/test/wiring"
 )
 
 // A worker that carries on by itself leaves its idle session alone until it is
@@ -13,7 +14,7 @@ func TestAWorkersPartsAreShownWithItsLastRound(t *testing.T) {
 	model := newOwedModel(owedWorker, owedIdle)
 	const parts = 2
 	model.parts.Store(parts)
-	h := BuildForTest(t, model.options()...)
+	h := wiring.BuildForTest(t, model.options()...)
 	h.Start(t)
 	session := startOwedWork(t, h, model)
 	model.work.Open()

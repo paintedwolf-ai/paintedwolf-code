@@ -15,10 +15,11 @@ import (
 // test that rewinds or mutates right after a prompt must wait here first.
 func WaitForSessionIdleGate(t *testing.T, h *Harness, ctx context.Context, sessionID string) {
 	t.Helper()
-	testutil.WaitFor(t, "the session is quiescent", func() bool { return sessionQuiescent(ctx, h, sessionID) })
+	testutil.WaitFor(t, "the session is quiescent", func() bool { return SessionQuiescent(ctx, h, sessionID) })
 }
 
-func sessionQuiescent(ctx context.Context, h *Harness, sessionID string) bool {
+// SessionQuiescent reports whether the session can pass an idle gate now.
+func SessionQuiescent(ctx context.Context, h *Harness, sessionID string) bool {
 	loop := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop()
 	if loop.Admission.PromptExecutionActive(sessionID) || loop.Nudges.HasPendingLoopWakes(sessionID) || loop.Turns.Active(sessionID) {
 		return false

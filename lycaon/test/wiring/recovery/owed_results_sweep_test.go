@@ -1,4 +1,4 @@
-package wiring
+package recovery
 
 import (
 	"fmt"
@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/test/wiring"
 )
 
 const (
@@ -125,7 +126,7 @@ func TestFinishReachesItsSessionOnceAcrossKills(t *testing.T) {
 		for _, name := range []string{crashBoot1, crashBoot2} {
 			var dump storeDump
 			readCrashJSON(t, filepath.Join(r.dir, name), &dump)
-			checkOwedShownOnce(t, dump, string(session))
+			checkOwedShownOnce(t, dump, string(session), r.scenario.kind)
 		}
 	}
 
@@ -172,7 +173,7 @@ func runOwedChild(t *testing.T, scenario owedScenario, dir, killAt string) {
 	tracer := newCommitTracer(t, killAt, filepath.Join(dir, crashLog))
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	model := newOwedModel(scenario.kind, scenario.state)
-	h := BuildForTestAt(t, dir, model.options(WithStoreCommitObserver(tracer.observe))...)
+	h := wiring.BuildForTestAt(t, dir, model.options(wiring.WithStoreCommitObserver(tracer.observe))...)
 	h.Start(t)
 	session := startOwedWork(t, h, model)
 	testutil.FailErr(t, "record session", os.WriteFile(filepath.Join(dir, crashSession), []byte(session), 0o600))
@@ -206,7 +207,7 @@ func runOwedBootChild(t *testing.T, scenario owedScenario, dir string) {
 			model := newOwedModel(scenario.kind, scenario.state)
 			model.work.Open()
 			model.turn.Open()
-			h := BuildForTestAt(t, dir, model.options()...)
+			h := wiring.BuildForTestAt(t, dir, model.options()...)
 			h.Start(t)
 			continueOwed(t, h, string(session), scenario.kind.last())
 		})

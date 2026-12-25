@@ -114,7 +114,7 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 	t.Cleanup(func() { restoreTreePermissions(filepath.Join(testDir, "source-snapshots")) })
 	dbPath := filepath.Join(testDir, "wiring-test.db")
 	if _, err := os.Stat(dbPath); errors.Is(err, fs.ErrNotExist) {
-		cloneDatabaseBaseline(t, dbPath)
+		CloneDatabaseBaseline(t, dbPath)
 	} else {
 		testutil.FailErr(t, "inspect store", err)
 	}
