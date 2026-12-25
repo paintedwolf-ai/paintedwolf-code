@@ -241,10 +241,10 @@ func TestPendingMutationsIsolatesDamagedRow(t *testing.T) {
 	badDoc := f.open(t, "damaged.txt")
 	goodDoc := f.open(t, "healthy.txt")
 	for _, m := range []*Mutation{
-		{ID: "mut-bad", InputDigest: "d1", DocumentID: badDoc.ID, ProjectID: badDoc.ProjectID, RootID: badDoc.RootID, Path: badDoc.Path, Status: MutationPending, Content: "new-bad"},
-		{ID: "mut-good", InputDigest: "d2", DocumentID: goodDoc.ID, ProjectID: goodDoc.ProjectID, RootID: goodDoc.RootID, Path: goodDoc.Path, Status: MutationPending, Content: "new-good"},
+		{ID: "mut-bad", InputDigest: "d1", DocumentID: badDoc.ID, ProjectID: badDoc.ProjectID, RootID: badDoc.RootID, Path: badDoc.Path, Status: MutationPrepared, Content: "new-bad"},
+		{ID: "mut-good", InputDigest: "d2", DocumentID: goodDoc.ID, ProjectID: goodDoc.ProjectID, RootID: goodDoc.RootID, Path: goodDoc.Path, Status: MutationPrepared, Content: "new-good"},
 	} {
-		testutil.FailErr(t, "create mutation "+m.ID, f.store.CreateMutation(ctx, m))
+		testutil.FailErr(t, "create mutation "+m.ID, f.store.InsertMutation(ctx, m))
 	}
 	database := f.store.db.(*db.Store)
 	_, err := database.ExecContext(ctx, `UPDATE editor_mutations SET content = ? WHERE id = ?`, sealedEditor+"corrupt-payload", "mut-bad")
