@@ -471,9 +471,7 @@ func openObservedBoardDB(t *testing.T, dbPath string, rowsRead *atomic.Int64, on
 
 func TestBoardCountsIsolateConcurrentQuestion(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "roster-concurrent.db")
-	sqlDB, err := db.Open(dbPath)
-	testutil.FailErr(t, "open db", err)
-	t.Cleanup(func() { _ = sqlDB.Close() })
+	sqlDB := testdbfixture.OpenPath(t, dbPath)
 	testdbseed.InsertSession(t, sqlDB, "coord", testdbseed.DefaultProjectID)
 	f := &fixture{
 		db: sqlDB, records: workerrecords.New(sqlDB), jobs: jobs{}, dec: decisions{}, touches: touches{},
@@ -532,9 +530,7 @@ func TestBoardCountsIsolateConcurrentQuestion(t *testing.T) {
 
 func TestBoardReadsConstantRowsWithLongHistory(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "roster-long-history.db")
-	sqlDB, err := db.Open(dbPath)
-	testutil.FailErr(t, "open db", err)
-	t.Cleanup(func() { _ = sqlDB.Close() })
+	sqlDB := testdbfixture.OpenPath(t, dbPath)
 	testdbseed.InsertSession(t, sqlDB, "coord", testdbseed.DefaultProjectID)
 	f := &fixture{
 		db: sqlDB, records: workerrecords.New(sqlDB), jobs: jobs{}, dec: decisions{}, touches: touches{},
