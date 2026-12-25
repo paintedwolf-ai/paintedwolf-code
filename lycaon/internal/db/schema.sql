@@ -2077,7 +2077,7 @@ CREATE TABLE IF NOT EXISTS invocation_program_nodes (
     column_number INTEGER NOT NULL CHECK (column_number > 0),
     state TEXT NOT NULL DEFAULT 'not_started' CHECK (state IN (
         -- codegen:InvocationProgramNodeState:start
-        'not_started', 'reached', 'untaken'
+        'not_started', 'reached'
         -- codegen:InvocationProgramNodeState:end
     )),
     PRIMARY KEY (program_id, node_id),

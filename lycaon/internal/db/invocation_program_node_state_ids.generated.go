@@ -9,13 +9,11 @@ type InvocationProgramNodeState string
 const (
 	InvocationProgramNodeStateNotStarted InvocationProgramNodeState = "not_started"
 	InvocationProgramNodeStateReached    InvocationProgramNodeState = "reached"
-	InvocationProgramNodeStateUntaken    InvocationProgramNodeState = "untaken"
 )
 
 var allInvocationProgramNodeStateValues = []InvocationProgramNodeState{
 	InvocationProgramNodeStateNotStarted,
 	InvocationProgramNodeStateReached,
-	InvocationProgramNodeStateUntaken,
 }
 
 // AllInvocationProgramNodeStateValues returns every InvocationProgramNodeState in vocab order.

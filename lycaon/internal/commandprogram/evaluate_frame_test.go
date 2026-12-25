@@ -52,6 +52,9 @@ type capturedSettlementRecorder struct {
 	settlements       int
 }
 
+func (r *capturedSettlementRecorder) BeginStatement(context.Context, commandsurface.NodeID) error {
+	return nil
+}
 func (r *capturedSettlementRecorder) BeginExecution(ctx context.Context, invocation toolcontract.OperationInvocation, _ string) error {
 	r.admitted, r.identity = ctx, invocation.Identity
 	return nil

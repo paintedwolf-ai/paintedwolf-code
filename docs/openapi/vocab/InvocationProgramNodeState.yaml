@@ -6,4 +6,3 @@ description: Whether a command program reached a statement.
 values:
   - id: not_started
   - id: reached
-  - id: untaken

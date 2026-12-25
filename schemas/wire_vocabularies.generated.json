@@ -1950,8 +1950,7 @@
     "InvocationProgramNodeState": {
       "values": [
         "not_started",
-        "reached",
-        "untaken"
+        "reached"
       ]
     },
     "InvocationProgramState": {

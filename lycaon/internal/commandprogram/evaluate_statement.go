@@ -54,7 +54,9 @@ func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig 
 	if err := f.e.charge(f, s.SyntaxLocation, "statement_visits", 1); err != nil {
 		return signal{}, err
 	}
-	f.markBegun(s)
+	if err := f.markBegun(ctx, s); err != nil {
+		return signal{}, err
+	}
 	if s.Background {
 		return signal{}, f.background(ctx, s)
 	}
