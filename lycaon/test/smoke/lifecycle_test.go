@@ -31,7 +31,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const daemonToolCallID = "call_daemon"
+const engineToolCallID = "call_command"
 
 // A command whose tree holds a detached, SIGTERM-ignoring daemon is running
 // and an event subscriber is connected when the engine is told to stop.
@@ -49,34 +49,56 @@ func TestServeDiesWithItsParent(t *testing.T) {
 }
 
 type loadedEngine struct {
+	runningEngine
+	owned      []osprocess.Incarnation
+	subscriber <-chan struct{}
+}
+
+// runningEngine is an engine with its own config, store and temporary folder, a
+// stand-in parent, and one session on a project.
+type runningEngine struct {
 	process    *os.Process
 	done       *smokeProcess
 	parent     *exec.Cmd
 	parentDone *smokeProcess
 	dbPath     string
 	tmpDir     string
-	owned      []osprocess.Incarnation
-	subscriber <-chan struct{}
+	baseURL    string
+	apiToken   string
+	projectID  string
+	sessionID  string
 }
 
 func startLoadedEngine(t *testing.T) *loadedEngine {
 	t.Helper()
 	testutil.SkipIfShort(t, "starts the real engine")
-	token := uuid.NewString()
-	work := t.TempDir()
-	project := filepath.Join(work, "project")
-	configRoot := filepath.Join(work, "engine-root")
-	tmpDir := filepath.Join(work, "tmp")
-	fixtures := filepath.Join(configRoot, config.ConfigDirName, "fixtures")
-	for _, dir := range []string{project, fixtures, tmpDir} {
-		testutil.FailErr(t, "create engine directory", os.MkdirAll(dir, 0o700))
-	}
+	token, project := uuid.NewString(), t.TempDir()
 	daemonPID := filepath.Join(project, "daemon.pid")
 	testutil.FailErr(t, "write daemon program", os.WriteFile(filepath.Join(project, "daemon.py"),
 		[]byte(testutil.DetachedDaemonScript("daemon.pid", true)), 0o600))
 	// The fixture needs the host's fork and session APIs, so request the native interpreter explicitly.
-	mock := fmt.Sprintf("responses:\n  - pattern: \"lifecycle daemon\"\n    tool_calls:\n      - id: %s\n"+
-		"        name: command\n        args:\n          command: external -- python3 daemon.py %s\n  - pattern: \".*\"\n    text: done\n", daemonToolCallID, token)
+	running := startEngine(t, project, "external -- python3 daemon.py "+token, nil)
+	subscriber := openEventSubscriber(t, running.baseURL, running.apiToken, running.projectID)
+
+	submitPrompt(t, running.baseURL, running.apiToken, running.sessionID, "run the command")
+	runApprovedCommand(t, running.baseURL, running.apiToken, running.sessionID, daemonPID)
+	return &loadedEngine{runningEngine: running, subscriber: subscriber, owned: ownedProcesses(t, running.process.Pid, token)}
+}
+
+// startEngine runs the real engine with a model that answers "run the command"
+// with command. adjust may change the process before it starts.
+func startEngine(t *testing.T, project, command string, adjust func(*exec.Cmd)) runningEngine {
+	t.Helper()
+	token := uuid.NewString()
+	work := t.TempDir()
+	configRoot := filepath.Join(work, "engine-root")
+	tmpDir := filepath.Join(work, "tmp")
+	fixtures := filepath.Join(configRoot, config.ConfigDirName, "fixtures")
+	for _, dir := range []string{fixtures, tmpDir} {
+		testutil.FailErr(t, "create engine directory", os.MkdirAll(dir, 0o700))
+	}
+	mock := fmt.Sprintf("responses:\n  - pattern: \"run the command\"\n    tool_calls:\n      - id: %s\n"+
+		"        name: command\n        args:\n          command: %q\n  - pattern: \".*\"\n    text: done\n", engineToolCallID, command)
 	testutil.FailErr(t, "write mock model", os.WriteFile(filepath.Join(fixtures, "mock_llm.yaml"), []byte(mock), 0o600))
 
 	parent := exec.CommandContext(t.Context(), "cat")
@@ -113,6 +135,9 @@ func startLoadedEngine(t *testing.T) *loadedEngine {
 	proc.Env = env
 	stdin, err := proc.StdinPipe()
 	testutil.FailErr(t, "open engine input", err)
+	if adjust != nil {
+		adjust(proc)
+	}
 	done := startSmokeProcess(t, proc)
 	frame := binary.BigEndian.AppendUint32(nil, uint32(len(apiToken)))
 	_, err = stdin.Write(append(frame, apiToken...))
@@ -122,15 +147,8 @@ func startLoadedEngine(t *testing.T) *loadedEngine {
 	done.waitForHealth(t, baseURL)
 	projectID := createSmokeProject(t, baseURL, apiToken, project)
 	sessionID := createSmokeSession(t, baseURL, apiToken, projectID)
-	subscriber := openEventSubscriber(t, baseURL, apiToken, projectID)
-
-	submitPrompt(t, baseURL, apiToken, sessionID, "start the lifecycle daemon")
-	runApprovedCommand(t, baseURL, apiToken, sessionID, daemonPID)
-
-	engine := &loadedEngine{process: proc.Process, done: done, parent: parent, parentDone: parentDone,
-		dbPath: dbPath, tmpDir: tmpDir, subscriber: subscriber}
-	engine.owned = ownedProcesses(t, proc.Process.Pid, token)
-	return engine
+	return runningEngine{process: proc.Process, done: done, parent: parent, parentDone: parentDone,
+		dbPath: dbPath, tmpDir: tmpDir, baseURL: baseURL, apiToken: apiToken, projectID: projectID, sessionID: sessionID}
 }
 
 func openEventSubscriber(t *testing.T, baseURL, apiToken, projectID string) <-chan struct{} {
@@ -174,11 +192,11 @@ func submitPrompt(t *testing.T, baseURL, apiToken, sessionID, text string) {
 }
 
 // runApprovedCommand approves the command when the host's policy asks, and
-// returns once the daemon has written its pid.
-func runApprovedCommand(t *testing.T, baseURL, apiToken, sessionID, pidPath string) {
+// returns once its program has written the report.
+func runApprovedCommand(t *testing.T, baseURL, apiToken, sessionID, reportPath string) {
 	t.Helper()
-	testutil.WaitFor(t, "the daemon reports its pid", func() bool {
-		if _, err := os.Stat(pidPath); err == nil {
+	testutil.WaitFor(t, "the command's program reports", func() bool {
+		if _, err := os.Stat(reportPath); err == nil {
 			return true
 		}
 		var list struct {
@@ -204,9 +222,9 @@ func runApprovedCommand(t *testing.T, baseURL, apiToken, sessionID, pidPath stri
 		}
 		for _, msg := range smokeListMessages(t, baseURL, apiToken, sessionID) {
 			result := msg.ToolResult
-			if result != nil && result.ToolCallID == daemonToolCallID &&
+			if result != nil && result.ToolCallID == engineToolCallID &&
 				(result.Outcome == api.ToolResultOutcomeRejected || result.Outcome == api.ToolResultOutcomeError) {
-				t.Fatalf("daemon command ended before reporting its pid: %s %v", result.Outcome, result.Codes)
+				t.Fatalf("command ended before its program reported: %s %v", result.Outcome, result.Codes)
 			}
 		}
 		return false
