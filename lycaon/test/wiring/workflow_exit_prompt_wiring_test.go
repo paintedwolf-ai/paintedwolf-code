@@ -184,9 +184,9 @@ func TestRestartBetweenExitAndNextPrompt(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			storeDir := t.TempDir()
 			var (
-				watchMu      sync.Mutex
-				watchExit    bool
-				cancelDrain  context.CancelFunc
+				watchMu     sync.Mutex
+				watchExit   bool
+				cancelDrain context.CancelFunc
 			)
 			h := BuildForTestAt(t, storeDir, WithAutoCompleteLegs(), WithoutCoordinatorLoop(), WithStoreCommitObserver(func(writes []db.TableWrite) {
 				watchMu.Lock()
