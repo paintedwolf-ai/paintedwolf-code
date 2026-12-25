@@ -23,11 +23,8 @@ func (s *SourceMutationService) Recover(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
-	rows, err := s.Journal.pending(ctx)
-	if err != nil {
-		return err
-	}
-	var recoveryErr error
+	// An operation that cannot be read does not keep the others from ending.
+	rows, recoveryErr := s.Journal.pending(ctx)
 	for _, row := range rows {
 		if err := s.recoverOne(ctx, row, memory); err != nil {
 			recoveryErr = errors.Join(recoveryErr, fmt.Errorf("recover source mutation %s: %w", row.ID, err))

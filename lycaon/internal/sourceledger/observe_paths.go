@@ -133,15 +133,28 @@ func (s *Inventory) recordPathDrift(ctx context.Context, projectID string, roots
 	if err != nil {
 		return 0, err
 	}
+	// Files can change places with each other, so every head is compared before
+	// the first record changes one.
+	holds := make([]bool, len(prepared))
+	for i, item := range prepared {
+		if holds[i], err = item.holds(ctx, tx, scope); err != nil {
+			return 0, fmt.Errorf("compare %s: %w", item.head.Path, err)
+		}
+	}
+	cache := NewTxBatchCache(false)
+	cache.BindTx(tx)
 	var recorded []pathDrift
 	for i, item := range prepared {
-		landed, err := item.commit(ctx, tx, scope)
-		if err != nil {
+		if !holds[i] {
+			continue
+		}
+		if _, err := item.recording.CommitTxWithCache(ctx, tx, cache); err != nil {
 			return 0, fmt.Errorf("record %s: %w", item.head.Path, err)
 		}
-		if landed {
-			recorded = append(recorded, drifts[i])
-		}
+		recorded = append(recorded, drifts[i])
+	}
+	if err := cache.Flush(ctx, tx); err != nil {
+		return 0, fmt.Errorf("move documents: %w", err)
 	}
 	delivery, err := sourcefeed.EmitProjectBatchTx(ctx, tx, projectID, rootRefsOf(roots), observedMoves(recorded))
 	if err != nil {

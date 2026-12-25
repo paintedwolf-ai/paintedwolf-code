@@ -104,7 +104,7 @@ export function editorDocumentFixtureFor(projectId: string, rootId: string, path
     const buffer = Object.values(projectFilesState(projectId).byKey).find((b) => b.rootId === rootId && b.path === path);
     const served = servedSource(projectId, rootId, path);
     const content = served?.content ?? (buffer ? filesBufferText(buffer) : undefined) ?? "placeholder";
-    fixture = new DocumentFixture(content, { id, project_id: projectId, root_id: rootId, path, file_id: served?.file_id ?? "" });
+    fixture = new DocumentFixture(content, { id, project_id: projectId, root_id: rootId, path, file_id: served?.file_id || fileIdAt(path) });
     editorFixtures.set(id, fixture);
   }
   return fixture;
@@ -126,7 +126,7 @@ vi.mock("../../platform/connection/app-connection.ts", async (importOriginal) =>
     getLycaonClient: () =>
       defaultClient ??= stubFilesClient({
         getProjectSource: vi.fn(async (_projectId: string, path: string) => ({
-          file_id: "", version_id: "",
+          file_id: fileIdAt(path), version_id: "",
           workspace_id: "workspace-1",
           workspace_kind: "project" as const,
           root_id: "r1",
@@ -432,6 +432,11 @@ export const ROOTS: ProjectRoot[] = [
   },
 ];
 
+/** The id the host gives a project file; every opened project file has one. */
+export function fileIdAt(path: string): string {
+  return `file-${path}`;
+}
+
 export function loadedBuffer(args?: {
   path?: string;
   content?: string;
@@ -447,10 +452,11 @@ export function loadedBuffer(args?: {
     rootId: "r1",
     rootLabel: "repo",
     path,
+    fileId: args?.jobId ? undefined : fileIdAt(path),
     jobId: args?.jobId,
   });
   applyFilesBufferLoad(PROJECT, key, {
-    file_id: "",
+    file_id: args?.jobId ? "" : fileIdAt(path),
     version_id: "",
     workspace_id: args?.jobId ? "workspace-worker" : "workspace-1",
     workspace_kind: args?.jobId ? "worker" : "project",

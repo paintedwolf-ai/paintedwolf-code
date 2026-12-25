@@ -240,7 +240,7 @@ func withStayingDocuments(ctx context.Context, tx *sql.Tx, changes []Change) ([]
 		if from.RootID == "" {
 			from.RootID = change.RootID
 		}
-		paths, err := db.EditorDocumentPathsAt(ctx, tx, from)
+		paths, err := db.EditorDocumentsLeftAt(ctx, db.New(tx), from)
 		if err != nil {
 			return nil, err
 		}

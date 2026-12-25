@@ -6,7 +6,7 @@ import { applyFilesBufferLoad } from "../files/documents/project-files-buffer-io
 import { projectFilesState } from "../files/documents/files-buffer-state.ts";
 
 export function controllerSource(content = "original", partial: Partial<ProjectSourceReadResponse> = {}): ProjectSourceReadResponse {
-  return { file_id: "", version_id: "version", workspace_id: "workspace", workspace_kind: "project",
+  return { file_id: `file-${partial.path ?? "file.ts"}`, version_id: "version", workspace_id: "workspace", workspace_kind: "project",
     path: "file.ts", content, over_limit: false, writable: true, binary: false,
     size_bytes: content.length, sha256: content, ...partial } as ProjectSourceReadResponse;
 }
@@ -16,7 +16,7 @@ export function filesControllerFixture(projectId: string) {
   const root = { id: "root", label: "Root", path: "/project", kind: "attached", is_primary: true, added_at: "2026-10-11T00:00:00Z" } satisfies ProjectRoot;
   const state = () => projectFilesState(projectId);
   const open = (path = "file.ts") => {
-    const key = openFilesBuffer(projectId, { rootId: root.id, rootLabel: root.label, path, intent: "permanent" });
+    const key = openFilesBuffer(projectId, { rootId: root.id, rootLabel: root.label, path, fileId: `file-${path}`, intent: "permanent" });
     applyFilesBufferLoad(projectId, key, controllerSource("original", { path }));
     return key;
   };

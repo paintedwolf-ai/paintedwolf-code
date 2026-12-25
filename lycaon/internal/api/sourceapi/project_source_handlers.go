@@ -389,6 +389,7 @@ func (s *Workspace) WriteProjectSourceError(w http.ResponseWriter, r *http.Reque
 	}
 	var incomplete *projectsource.SourceMoveIncompleteError
 	var unsaved *projectsource.UnsavedTextError
+	var unfinished *projectsource.UnfinishedOperationError
 	switch {
 	case errors.As(err, &unsaved):
 		s.responses.FailDetails(w, wire.ApiErrorCodeSourceHasUnsavedText,
@@ -398,6 +399,8 @@ func (s *Workspace) WriteProjectSourceError(w http.ResponseWriter, r *http.Reque
 		s.responses.FailDetails(w, wire.ApiErrorCodeSourceMoveIncomplete,
 			map[string]any{"held_path": incomplete.HeldPath, "reason": "The source is retained at " + incomplete.HeldPath + "."},
 			"the move needs recovery")
+	case errors.As(err, &unfinished):
+		s.responses.FailDetails(w, wire.ApiErrorCodeSourcePathBusy, map[string]any{"path": unfinished.Path}, unfinished.Error())
 	case errors.Is(err, projectsource.ErrSourceBusy):
 		s.responses.Fail(w, wire.ApiErrorCodeSourcePathBusy, "a file operation is using this path; try again after it completes")
 	case errors.Is(err, projectsource.ErrSourceMutationConflict):

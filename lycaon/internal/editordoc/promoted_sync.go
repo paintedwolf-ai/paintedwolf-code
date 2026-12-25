@@ -102,8 +102,9 @@ func (f filesystemSynchronizer) holdPromotedDocuments(ctx context.Context, p *pr
 			return nil, err
 		}
 		release, err := s.reserveDocumentSource(ctx, p, d)
-		// Another file operation owns the path; observation settles the document after it.
-		if errors.Is(err, projectsource.ErrSourceBusy) {
+		// The document has left the path, or another operation has the file;
+		// observation settles the document after it.
+		if errors.Is(err, projectsource.ErrSourceBusy) || errors.Is(err, ErrNotFound) {
 			continue
 		}
 		if err != nil {

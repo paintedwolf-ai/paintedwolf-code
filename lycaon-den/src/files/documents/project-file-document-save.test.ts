@@ -24,8 +24,8 @@ beforeEach(() => { resetEditorDocumentsForTests(); resetProjectFilesForTests(); 
 afterEach(() => { resetEditorDocumentsForTests(); resetProjectFilesForTests(); });
 
 function loaded(path: string, content: string) {
-  const key = openFilesBuffer(projectId, { rootId: "root-1", rootLabel: "repo", path, intent: "permanent" });
-  return applyFilesBufferLoad(projectId, key, { file_id: "", version_id: "", workspace_id: "workspace-1", workspace_kind: "project",
+  const key = openFilesBuffer(projectId, { rootId: "root-1", rootLabel: "repo", fileId: `file-${path}`, path, intent: "permanent" });
+  return applyFilesBufferLoad(projectId, key, { file_id: `file-${path}`, version_id: "", workspace_id: "workspace-1", workspace_kind: "project",
     root_id: "root-1", path, content, sha256: "base-sha", encoding: "utf-8", writable: true,
     over_limit: false, binary: false, size_bytes: content.length });
 }

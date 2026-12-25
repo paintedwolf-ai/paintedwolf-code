@@ -115,10 +115,10 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 				continue
 			}
 		}
+		if err := checkMoveDestination(ctx, tctx, srcResolved, dstResolved); err != nil {
+			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
+		}
 		if crossRoot && !canRenameOutsideFile(tctx, srcResolved.Abs, dstResolved.Abs) {
-			if err := checkCopiedMove(ctx, tctx, srcResolved, dstResolved); err != nil {
-				return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
-			}
 			// The copy operation stages and reviews the destination before publication.
 			// Remove the source only after that publication succeeds.
 			copyOperation, err := (&CopyTool{Boundary: t.Boundary}).Begin(CopyInput{
@@ -204,8 +204,9 @@ func (t *MoveTool) moveSource(ctx context.Context, tctx tools.ToolContext, from 
 	return resolved, nil
 }
 
-// checkCopiedMove refuses a move that copies before it could overwrite unsaved text.
-func checkCopiedMove(ctx context.Context, tc tools.ToolContext, from, to projectpaths.Resolved) error {
+// checkMoveDestination refuses a move onto unsaved text before the move sets
+// aside an entry at the destination or copies anything there.
+func checkMoveDestination(ctx context.Context, tc tools.ToolContext, from, to projectpaths.Resolved) error {
 	if tc.Source.SourceMutations == nil {
 		return nil
 	}
@@ -213,7 +214,7 @@ func checkCopiedMove(ctx context.Context, tc tools.ToolContext, from, to project
 	if !recorded {
 		return nil
 	}
-	return tc.Source.SourceMutations.CheckMove(ctx, record, to.Root.Path)
+	return sourceRefusal(tc.Source.SourceMutations.CheckMove(ctx, record, to.Abs))
 }
 
 // Only a rename on one physical history branch can keep the original file ID.

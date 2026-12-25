@@ -45,7 +45,7 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, repo
 		if s.Sessions != nil && s.Sessions.ProjectControl != nil {
 			bgProcs, _ = s.Sessions.ProjectControl.RunningProjectBackground(ctx, id)
 		}
-		return &projectremoval.Failure{Code: wire.ApiErrorCodeRootBusy, Details: dependents.Details(), Message: "The project has in-flight dependents.", Documents: len(dependents.Documents), Sessions: len(dependents.Sessions), Workers: len(dependents.Workers), Overlays: len(dependents.Overlays), BackgroundProcesses: bgProcs}
+		return dependentsFailure(dependents, bgProcs)
 	}
 	resumeCatalog, err := sourcecatalog.Process().Trees.FenceBindings(ctx, id, removedRootPaths)
 	if err != nil {
@@ -86,6 +86,9 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, repo
 	}
 	report(wire.ProjectRemovalProgress{Phase: "project_data"})
 	if err := s.Registry.Delete(mutationCtx, id); err != nil {
+		if unsaved, ok := unsavedTextDependents(err); ok {
+			return dependentsFailure(unsaved, nil)
+		}
 		return err
 	}
 	deleted = true
@@ -141,4 +144,8 @@ func (s *Removal) acquireProjectDeletion(ctx context.Context, id string) (func()
 		return nil, nil, err
 	}
 	return finish, drain, nil
+}
+
+func dependentsFailure(dependents projectcontrol.RootDependents, background []wire.ProjectBackgroundProcess) *projectremoval.Failure {
+	return &projectremoval.Failure{Code: wire.ApiErrorCodeRootBusy, Details: dependents.Details(), Message: "The project has in-flight dependents.", Documents: len(dependents.Documents), Sessions: len(dependents.Sessions), Workers: len(dependents.Workers), Overlays: len(dependents.Overlays), BackgroundProcesses: background}
 }

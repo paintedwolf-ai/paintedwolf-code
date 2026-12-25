@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 )
 
@@ -136,6 +138,37 @@ func (o documentOpener) reserveDocumentSource(ctx context.Context, p *project.Pr
 	return release, nil
 }
 
+// settlePlace ends an operation that moves the file at the path, so that opening
+// or changing a document finds it with its own file. It waits for one that still runs
+// and finishes one that stopped, and reports whether there was any. The caller
+// holds no document and no file.
+func (o documentOpener) settlePlace(ctx context.Context, p *project.Project, rootID, path string) (bool, error) {
+	operations := o.s.operations
+	if operations == nil {
+		return false, nil
+	}
+	branch := p.BranchForRoot(rootID)
+	ended := ""
+	for {
+		held, err := operations.UnsettledOperation(ctx, p.ID, branch, rootID, path)
+		if err != nil || held == "" {
+			return ended != "", err
+		}
+		if held == ended {
+			return false, &projectsource.UnfinishedOperationError{Path: path}
+		}
+		err = operations.SettleOperation(ctx, held)
+		var reserved *projectsource.PathReserved
+		if errors.As(err, &reserved) {
+			return false, err
+		}
+		if err != nil {
+			slog.WarnContext(ctx, "finish an earlier file operation", "operation_id", held, "err", err)
+		}
+		ended = held
+	}
+}
+
 func (o documentOpener) requireDocumentPlace(ctx context.Context, d *Document) error {
 	s := o.s
 	if s.operations != nil {
@@ -144,7 +177,7 @@ func (o documentOpener) requireDocumentPlace(ctx context.Context, d *Document) e
 			return err
 		}
 		if unsettled != "" {
-			return &moveUnsettled{operationID: unsettled, document: d}
+			return &moveUnsettled{document: d}
 		}
 	}
 	var rootID, path string

@@ -4,12 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -20,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/projectsource"
@@ -31,6 +35,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -47,13 +52,16 @@ type movedDocuments struct {
 	project   *project.Project
 }
 
-func newMovedDocuments(t *testing.T) *movedDocuments {
+func newMovedDocuments(t *testing.T, opts ...contractfixture.TestDeps) *movedDocuments {
 	t.Helper()
 	repochangetest.Acquire(t)
 	f := &movedDocuments{}
 	ledger, database, withLedger := contractfixture.TestSourceLedger(t)
 	f.ledger, f.database = ledger, database
 	f.srv = contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sessionstore.NewSQL(database)), contractfixture.WithTestUserNotices(t), func(d *hostapi.Dependencies) {
+		for _, opt := range opts {
+			opt(d)
+		}
 		f.editors = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects, documentcore.New)
 		f.mutations = d.Source.SourceMutations
 		f.editors.SetSourceMutations(f.mutations)
@@ -237,6 +245,34 @@ func (f *movedDocuments) workerLands(t *testing.T, from, to string, creationFirs
 	testutil.FailErr(t, "record the landing", f.ledger.RecordBatch(t.Context(), records))
 }
 
+// observe looks at the named files, or at the whole project, and returns how
+// many changes that recorded.
+func (f *movedDocuments) observe(t *testing.T, inventory bool, paths ...string) (int, error) {
+	t.Helper()
+	contractfixture.DrainBackground(t, f.srv)
+	effects := func() (count int) {
+		testutil.FailErr(t, "count the recorded changes", f.database.QueryRowContext(t.Context(), `SELECT count(*) FROM source_effects WHERE project_id=?`, f.project.ID).Scan(&count))
+		return count
+	}
+	roots := make([]sourceledger.RootSpec, len(f.project.Roots))
+	for i, root := range f.project.Roots {
+		roots[i] = sourceledger.RootSpec{ID: root.ID, Path: root.Path}
+	}
+	before := effects()
+	if inventory {
+		err := f.ledger.Inventory.EnsureInventory(t.Context(), sourceledger.InventoryRequest{
+			ProjectID: f.project.ID, RootsGeneration: f.project.RootsGeneration, Roots: roots, Force: true, Wait: true,
+		})
+		return effects() - before, err
+	}
+	refs := make([]sourceledger.PathRef, len(paths))
+	for i, path := range paths {
+		refs[i] = sourceledger.PathRef{RootID: roots[0].ID, Path: path}
+	}
+	_, err := f.ledger.Inventory.ObservePaths(t.Context(), f.project.ID, roots, refs)
+	return effects() - before, err
+}
+
 func (f *movedDocuments) documentAtOrBelow(t *testing.T, root int, path string) bool {
 	t.Helper()
 	var found bool
@@ -385,6 +421,16 @@ func TestMoveOntoUnsavedTextLosesNeitherText(t *testing.T) {
 		}
 		return false
 	}
+	agentRefusal := func(t *testing.T, err error, waiting string) bool {
+		t.Helper()
+		if err == nil {
+			return true
+		}
+		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.MoveUnsavedText || reject.Data["path"] != waiting {
+			t.Fatalf("the agent is refused with %v, want a code that names %s", err, waiting)
+		}
+		return false
+	}
 	// Each mover brings the text typed in a.txt to another path and back or on.
 	movers := map[string]struct {
 		prepare func(*testing.T, *movedDocuments)
@@ -393,6 +439,8 @@ func TestMoveOntoUnsavedTextLosesNeitherText(t *testing.T) {
 		at, to  string
 		root    int
 		outside bool
+		// recorded is set when the mover only writes the record, without an event.
+		recorded bool
 	}{
 		"person": {at: "a.txt", to: "b.txt", move: func(t *testing.T, f *movedDocuments, waiting string) bool {
 			return refusal(t, f.tryPersonRename(t, "a.txt", "b.txt"), waiting)
@@ -407,11 +455,11 @@ func TestMoveOntoUnsavedTextLosesNeitherText(t *testing.T) {
 		}, move: func(t *testing.T, f *movedDocuments, waiting string) bool {
 			return refusal(t, f.tryPersonTravel(t, "redo"), waiting)
 		}},
-		"agent": {at: "a.txt", to: "b.txt", move: func(t *testing.T, f *movedDocuments, _ string) bool {
-			return f.agentMoves(t, 0, "a.txt", 0, "b.txt") == nil
+		"agent": {at: "a.txt", to: "b.txt", move: func(t *testing.T, f *movedDocuments, waiting string) bool {
+			return agentRefusal(t, f.agentMoves(t, 0, "a.txt", 0, "b.txt"), waiting)
 		}},
-		"agent to the other folder": {at: "a.txt", to: "b.txt", root: 1, move: func(t *testing.T, f *movedDocuments, _ string) bool {
-			moved := f.agentMoves(t, 0, "a.txt", 1, "b.txt") == nil
+		"agent to the other folder": {at: "a.txt", to: "b.txt", root: 1, move: func(t *testing.T, f *movedDocuments, waiting string) bool {
+			moved := agentRefusal(t, f.agentMoves(t, 0, "a.txt", 1, "b.txt"), waiting)
 			if _, err := os.Lstat(f.abs(1, "b.txt")); !moved && !os.IsNotExist(err) {
 				t.Fatalf("the refused move left a copy: %v", err)
 			}
@@ -419,6 +467,14 @@ func TestMoveOntoUnsavedTextLosesNeitherText(t *testing.T) {
 		}},
 		"program": {at: "a.txt", to: "b.txt", outside: true, move: func(t *testing.T, f *movedDocuments, _ string) bool {
 			f.programMoves(t, 0, "a.txt", 0, "b.txt", os.Rename)
+			return true
+		}},
+		"worker landing": {at: "a.txt", to: "b.txt", outside: true, recorded: true, move: func(t *testing.T, f *movedDocuments, _ string) bool {
+			f.workerLands(t, "a.txt", "b.txt", false)
+			return true
+		}},
+		"worker landing, creation first": {at: "a.txt", to: "b.txt", outside: true, recorded: true, move: func(t *testing.T, f *movedDocuments, _ string) bool {
+			f.workerLands(t, "a.txt", "b.txt", true)
 			return true
 		}},
 	}
@@ -437,7 +493,7 @@ func TestMoveOntoUnsavedTextLosesNeitherText(t *testing.T) {
 			events := &moveEvents{}
 			t.Cleanup(sourcefeed.Bind(events))
 			if m.move(t, f, m.to) != m.outside {
-				t.Fatal("only a program outside the host may move a file onto unsaved text")
+				t.Fatal("only a program or a worker may move a file onto unsaved text")
 			}
 			if got := f.current(t, moving.ID); got.Draft != "unsaved a\n" || got.Path != m.at || got.Absent != m.outside {
 				t.Fatalf("the moving document is at %s with %q, absent %v", got.Path, got.Draft, got.Absent)
@@ -447,7 +503,9 @@ func TestMoveOntoUnsavedTextLosesNeitherText(t *testing.T) {
 				t.Fatalf("the waiting document is at %s with %q", got.Path, got.Draft)
 			}
 			if m.outside {
-				events.requireStaying(t, m.at)
+				if !m.recorded {
+					events.requireStaying(t, m.at)
+				}
 				return
 			}
 			_, err := f.editors.Discard(t.Context(), waiting.ID, f.project.ID, editordoc.DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: got.Revision})
@@ -488,10 +546,24 @@ func TestInterruptedMoveKeepsDocumentAndFileTogether(t *testing.T) {
 			if _, err := os.Lstat(f.abs(0, "a.txt")); !os.IsNotExist(err) {
 				t.Fatalf("the old path was written: %v", err)
 			}
+			// Another file at the old path must not become the waiting document.
+			f.seed(t, 0, "a.txt", "another file\n")
+			for _, path := range []string{"a.txt", "b.txt"} {
+				_, err := f.editors.Open(t.Context(), f.project, path, f.project.Roots[0].ID, "", "window", nil)
+				var unfinished *projectsource.UnfinishedOperationError
+				if !errors.As(err, &unfinished) || unfinished.Path != path {
+					t.Fatalf("%s opened during an unsettled move: %v", path, err)
+				}
+			}
 
 			_, err = f.database.ExecContext(t.Context(), `DROP TRIGGER interrupt_move`)
 			testutil.FailErr(t, "end the interruption", err)
-			testutil.FailErr(t, "recover", f.mutations.Recover(t.Context()))
+			// Opening either path finishes the move first, as the next start would.
+			another, err := f.editors.Open(t.Context(), f.project, "a.txt", f.project.Roots[0].ID, "", "window", nil)
+			testutil.FailErr(t, "open the old path", err)
+			if another.ID == document.ID || another.Draft != "another file\n" {
+				t.Fatalf("the old path opened document %s with %q", another.ID, another.Draft)
+			}
 			got = f.current(t, document.ID)
 			if got.Path != "b.txt" || got.Draft != "unsaved\n" {
 				t.Fatalf("after recovery the document is at %s with %q", got.Path, got.Draft)
@@ -499,5 +571,170 @@ func TestInterruptedMoveKeepsDocumentAndFileTogether(t *testing.T) {
 			_, err = f.editors.Save(t.Context(), f.project, got.ID, "window", uuid.NewString(), "", 0, got.Revision)
 			testutil.FailErr(t, "save after recovery", err)
 		})
+	}
+}
+
+// While a move of one file is unsettled, a folder above it does not move
+// either, and the refusal names the file.
+func TestAnUnsettledMoveKeepsTheFoldersAboveItInPlace(t *testing.T) {
+	f := newMovedDocuments(t)
+	f.seed(t, 0, "src/a.txt", "saved\n")
+	document := f.typed(t, 0, "src/a.txt", "unsaved\n")
+	_, err := f.database.ExecContext(t.Context(), `CREATE TRIGGER interrupt_move BEFORE UPDATE OF path ON editor_documents BEGIN SELECT RAISE(ABORT,'interrupted'); END`)
+	testutil.FailErr(t, "interrupt the record", err)
+	f.tryPersonRename(t, "src/a.txt", "src/b.txt")
+
+	w := f.tryPersonRename(t, "src", "lib")
+	var refused wire.ErrorResponse
+	testutil.FailErr(t, "decode the refusal", json.Unmarshal(w.Body.Bytes(), &refused))
+	if held, _ := refused.Details["path"].(string); refused.Code != wire.ApiErrorCodeSourcePathBusy || filepath.Dir(held) != "src" {
+		t.Fatalf("the folder's rename answers %d %+v", w.Code, refused)
+	}
+	if reject := toolrejection.AsToolReject(f.agentMoves(t, 0, "src", 0, "lib")); reject == nil || reject.Code != policycode.SourceOperationUnfinished {
+		t.Fatalf("the agent is refused with %v", reject)
+	}
+
+	_, err = f.database.ExecContext(t.Context(), `DROP TRIGGER interrupt_move`)
+	testutil.FailErr(t, "end the interruption", err)
+	f.personRenames(t, "src", "lib")
+	if got := f.current(t, document.ID); got.Path != "lib/b.txt" || got.Draft != "unsaved\n" || got.Absent {
+		t.Fatalf("the document is at %s with %q, absent %v", got.Path, got.Draft, got.Absent)
+	}
+}
+
+// A program can do several things to files in one observed step.
+func TestDocumentsFollowWhatAProgramDoesInOneStep(t *testing.T) {
+	const aside = "aside.tmp"
+	rename := func(from, to string) func(*movedDocuments) error {
+		return func(f *movedDocuments) error { return os.Rename(f.abs(0, from), f.abs(0, to)) }
+	}
+	write := func(path, text string) func(*movedDocuments) error {
+		return func(f *movedDocuments) error { return os.WriteFile(f.abs(0, path), []byte(text), 0o644) }
+	}
+	remove := func(path string) func(*movedDocuments) error {
+		return func(f *movedDocuments) error { return os.Remove(f.abs(0, path)) }
+	}
+	away := filepath.Join(t.TempDir(), "away")
+	leave := func(f *movedDocuments) error { return os.Rename(f.abs(0, "a.txt"), away) }
+	comeBack := func(f *movedDocuments) error { return os.Rename(away, f.abs(0, "c.txt")) }
+	programs := map[string]struct {
+		steps []func(*movedDocuments) error
+		// a and b are where the documents of a.txt and b.txt belong afterwards.
+		a, b string
+	}{
+		"trade places":              {[]func(*movedDocuments) error{rename("a.txt", aside), rename("b.txt", "a.txt"), rename(aside, "b.txt")}, "b.txt", "a.txt"},
+		"move up a chain":           {[]func(*movedDocuments) error{rename("b.txt", "c.txt"), rename("a.txt", "b.txt")}, "b.txt", "c.txt"},
+		"save through another file": {[]func(*movedDocuments) error{write(aside, "saved elsewhere\n"), rename(aside, "a.txt")}, "a.txt", "b.txt"},
+		"save and keep a backup": {[]func(*movedDocuments) error{
+			rename("a.txt", "a.txt~"), write(aside, "saved elsewhere\n"), rename(aside, "a.txt"),
+		}, "a.txt", "b.txt"},
+		"save and drop the backup": {[]func(*movedDocuments) error{
+			rename("a.txt", "a.txt~"), write(aside, "saved elsewhere\n"), rename(aside, "a.txt"), remove("a.txt~"),
+		}, "a.txt", "b.txt"},
+		"bring a file back while another takes its place": {[]func(*movedDocuments) error{comeBack, rename("b.txt", "a.txt")}, "c.txt", "a.txt"},
+	}
+	// before runs in a look of its own.
+	before := map[string]func(*movedDocuments) error{"bring a file back while another takes its place": leave}
+	for name, program := range programs {
+		for _, inventory := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, whole inventory %v", name, inventory), func(t *testing.T) {
+				f := newMovedDocuments(t)
+				f.seed(t, 0, "a.txt", "saved a\n")
+				f.seed(t, 0, "b.txt", "saved b, longer\n")
+				a, b := f.typed(t, 0, "a.txt", "unsaved a\n"), f.typed(t, 0, "b.txt", "unsaved b\n")
+				// The first look only marks where observation starts.
+				_, err := f.observe(t, true)
+				testutil.FailErr(t, "start observing", err)
+				if leaves := before[name]; leaves != nil {
+					testutil.FailErr(t, "leave the folder", leaves(f))
+					_, err := f.observe(t, inventory, "a.txt")
+					testutil.FailErr(t, "see the file gone", err)
+				}
+				for i, step := range program.steps {
+					testutil.FailErr(t, fmt.Sprintf("step %d", i), step(f))
+				}
+				observe := func() int {
+					recorded, err := f.observe(t, inventory, "a.txt", "b.txt", "c.txt", "a.txt~", aside)
+					testutil.FailErr(t, "observe the folder", err)
+					return recorded
+				}
+				observe()
+				for id, want := range map[string]string{a.ID: program.a, b.ID: program.b} {
+					if got := f.current(t, id); got.Path != want || got.Absent || !strings.HasPrefix(got.Draft, "unsaved ") {
+						t.Errorf("a document is at %s with %q, absent %v; want %s", got.Path, got.Draft, got.Absent, want)
+					}
+				}
+				if again := observe(); again != 0 {
+					t.Errorf("observing the same files again recorded %d changes", again)
+				}
+			})
+		}
+	}
+}
+
+// A document that unsaved text kept behind has lost its file. Looking at the
+// folder again finds nothing new.
+func TestADocumentLeftBehindIsNotMovedAgain(t *testing.T) {
+	f := newMovedDocuments(t)
+	f.seed(t, 0, "a.txt", "saved a\n")
+	f.seed(t, 0, "b.txt", "saved b\n")
+	left, waiting := f.typed(t, 0, "a.txt", "unsaved a\n"), f.typed(t, 0, "b.txt", "unsaved b\n")
+	_, err := f.observe(t, true)
+	testutil.FailErr(t, "start observing", err)
+	testutil.FailErr(t, "remove the target file", os.Remove(f.abs(0, "b.txt")))
+	testutil.FailErr(t, "move onto it", os.Rename(f.abs(0, "a.txt"), f.abs(0, "b.txt")))
+	for round := range 3 {
+		recorded, err := f.observe(t, true, "a.txt", "b.txt")
+		testutil.FailErr(t, "observe the folder", err)
+		if (recorded != 0) != (round == 0) {
+			t.Fatalf("round %d recorded %d changes", round, recorded)
+		}
+		for id, want := range map[string]string{left.ID: "a.txt", waiting.ID: "b.txt"} {
+			if got := f.current(t, id); got.Path != want || !strings.HasPrefix(got.Draft, "unsaved ") {
+				t.Fatalf("round %d: a document is at %s with %q, want %s", round, got.Path, got.Draft, want)
+			}
+		}
+	}
+}
+
+// A look at the folder can fall between the two renames of a program's save. The
+// text then goes with the file it was typed in, which is now the backup, and
+// the program's new file gets a document of its own.
+func TestASaveSeenHalfwayKeepsTheTextWithItsFile(t *testing.T) {
+	for _, inventory := range []bool{false, true} {
+		t.Run(fmt.Sprintf("whole inventory %v", inventory), func(t *testing.T) { saveSeenHalfway(t, inventory) })
+	}
+}
+
+func saveSeenHalfway(t *testing.T, inventory bool) {
+	f := newMovedDocuments(t)
+	f.seed(t, 0, "a.txt", "saved a\n")
+	typed := f.typed(t, 0, "a.txt", "unsaved a\n")
+	look := func() int {
+		t.Helper()
+		recorded, err := f.observe(t, inventory, "a.txt", "a.txt~")
+		testutil.FailErr(t, "observe the folder", err)
+		return recorded
+	}
+	look()
+	testutil.FailErr(t, "set the file aside", os.Rename(f.abs(0, "a.txt"), f.abs(0, "a.txt~")))
+	look()
+	f.seed(t, 0, "a.txt", "saved elsewhere\n")
+	look()
+	if got := f.current(t, typed.ID); got.Path != "a.txt~" || got.Draft != "unsaved a\n" || got.Absent {
+		t.Fatalf("the text is at %s with %q, absent %v", got.Path, got.Draft, got.Absent)
+	}
+	saved, err := f.editors.Open(t.Context(), f.project, "a.txt", f.project.Roots[0].ID, "", "window", nil)
+	testutil.FailErr(t, "open the saved file", err)
+	if saved.ID == typed.ID || saved.Draft != "saved elsewhere\n" {
+		t.Fatalf("the new file opened document %s with %q", saved.ID, saved.Draft)
+	}
+	testutil.FailErr(t, "drop the backup", os.Remove(f.abs(0, "a.txt~")))
+	look()
+	if got := f.current(t, typed.ID); got.Path != "a.txt" || got.Draft != "unsaved a\n" || got.Absent {
+		t.Fatalf("after the backup was dropped the text is at %s with %q, absent %v", got.Path, got.Draft, got.Absent)
+	}
+	if again := look(); again != 0 {
+		t.Fatalf("observing the same files again recorded %d changes", again)
 	}
 }

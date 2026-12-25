@@ -28,9 +28,9 @@ const selection: TrashConfirmState = {
 };
 
 function dirtyFile(path: string) {
-  const key = openFilesBuffer(project, { intent: "permanent", rootId: root, rootLabel: "repo", path });
+  const key = openFilesBuffer(project, { intent: "permanent", rootId: root, rootLabel: "repo", fileId: `file-${path}`, path });
   applyFilesBufferLoad(project, key, {
-    file_id: "", version_id: "", workspace_id: "workspace", workspace_kind: "project",
+    file_id: `file-${path}`, version_id: "", workspace_id: "workspace", workspace_kind: "project",
     path, content: "base", writable: true, size_bytes: 4, sha256: "base",
     over_limit: false, binary: false,
   });

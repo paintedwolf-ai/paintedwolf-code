@@ -166,7 +166,7 @@ func TestAPartlyDoneMoveIsNamedAndTheTextIsKept(t *testing.T) {
 	_, err := f.store.db.ExecContext(t.Context(), `UPDATE source_mutations SET status=?, plan_json=json_set(plan_json,'$.hold_started',json('true'))`, projectsource.SourceMutationFailed)
 	testutil.FailErr(t, "leave a part of the move", err)
 	for name, change := range waitingChanges() {
-		var unfinished *UnfinishedMove
+		var unfinished *projectsource.UnfinishedOperationError
 		if err := change(t.Context(), f, t); !errors.As(err, &unfinished) || unfinished.Path != "a.txt" {
 			t.Fatalf("%s reports %v", name, err)
 		}

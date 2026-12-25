@@ -10,11 +10,13 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -111,7 +113,7 @@ func (s *SourceMutationService) prepareAgentEffectOpt(ctx context.Context, effec
 			return nil, err
 		}
 	}
-	if err := s.CheckMove(ctx, effect.Record, effect.Target.Root); err != nil {
+	if err := s.CheckMove(ctx, effect.Record, effectPath(effect.Target)); err != nil {
 		return nil, err
 	}
 	effect.Change.BranchID = effect.Record.BranchID
@@ -142,6 +144,11 @@ func (s *SourceMutationService) prepareAgentEffectOpt(ctx context.Context, effec
 		}
 	}
 	effect.Record.OperationID = id
+	if effect.Record.Op == api.SourceChangeOpRename {
+		if effect.MovedEntry, err = fspath.EntryIdentity(effectPath(effect.From)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
 	effect.Record.TS = now
 	effect.Change.TS = now
 	// Each source change op names the plan kind that records it.
@@ -204,6 +211,10 @@ func (s *SourceMutationService) recoverAgentEffect(ctx context.Context, row *sou
 	return s.settlement.commit(ctx, row)
 }
 
+func effectPath(at fseffect.Location) string {
+	return filepath.Join(at.Root, filepath.FromSlash(at.Rel))
+}
+
 func observeAgentEffect(effect *sourceeffect.Plan) error {
 	if effect.MetadataOnly {
 		return fmt.Errorf("metadata effect has no durable completion marker")
@@ -236,12 +247,11 @@ func observeAgentEffect(effect *sourceeffect.Plan) error {
 		return err
 	}
 	if effect.Record.Op == api.SourceChangeOpRename {
-		file, err := fseffect.OpenRead(effect.From)
-		if err == nil {
-			_ = file.Close()
+		identity, err := fspath.EntryIdentity(effectPath(effect.From))
+		if err == nil && (effect.MovedEntry == "" || fspath.SameEntryAcrossRestart(effect.MovedEntry, identity)) {
 			return fmt.Errorf("rename source still exists")
 		}
-		if !errors.Is(err, os.ErrNotExist) {
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}

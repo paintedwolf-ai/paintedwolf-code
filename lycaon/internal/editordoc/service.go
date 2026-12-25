@@ -238,17 +238,22 @@ func (s *Service) CurrentSnapshot(ctx context.Context, projectID, documentID str
 	return s.withParticipants(ctx, &copy), nil
 }
 
-// Open admits an editable document with optional client replica state;
-// source viewers use OpenObserved for all file kinds. A deleted path opens
-// its document in the absent state.
+// Open admits an editable document with optional client replica state. A deleted
+// path opens its document in the absent state.
 func (o documentOpener) Open(ctx context.Context, p *project.Project, path, rootID, decodeAs, clientID string, retained *Retained) (*Document, error) {
 	s := o.s
 	p = documentProject(p, rootID)
-	options := documentOpenOptions{join: true, retained: retained}
 	for attempt := 0; ; attempt++ {
 		observation, err := projectsource.ObserveProjectSource(p, projectsource.SourceReadRequest{Path: path, RootID: rootID, DecodeAs: decodeAs})
 		if errors.Is(err, projectsource.ErrSourceNotFound) {
-			d, absentErr := s.openAbsentDocument(ctx, p, path, rootID, clientID, options)
+			if rel, relErr := projectsource.ResolveAbsentSourcePath(p, rootID, path); relErr == nil {
+				if settled, err := s.settlePlace(ctx, p, rootID, rel); err != nil {
+					return nil, err
+				} else if settled {
+					continue
+				}
+			}
+			d, absentErr := s.openAbsentDocument(ctx, p, path, rootID, clientID, retained)
 			if errors.Is(absentErr, projectsource.ErrSourceExists) && attempt == 0 {
 				continue
 			}
@@ -261,17 +266,16 @@ func (o documentOpener) Open(ctx context.Context, p *project.Project, path, root
 		if err != nil {
 			return nil, err
 		}
+		if settled, err := s.settlePlace(ctx, p, read.RootID, read.Path); err != nil {
+			return nil, err
+		} else if settled {
+			continue
+		}
 		if err := validateDocumentAdmission(read); err != nil {
 			return nil, err
 		}
-		return s.openObservedDocument(ctx, p, observation, read, decodeAs, clientID, options)
+		return s.openObservedDocument(ctx, p, observation, read, decodeAs, clientID, retained)
 	}
-}
-
-// OpenedSource pairs the saved observation with the authoritative live draft.
-type OpenedSource struct {
-	Source   *projectsource.SourceReadResult
-	Document *Document
 }
 
 // Retained identifies a replica the client already holds for the document it expects to open.
@@ -281,32 +285,12 @@ type Retained struct {
 	Vector     []byte
 }
 
-// OpenObserved projects an observed source and opens its live document when the text is editable.
-func (o documentOpener) OpenObserved(ctx context.Context, p *project.Project, observation *projectsource.SourceReadObservation, decodeAs, clientID string, retained *Retained) (*OpenedSource, error) {
-	read, err := observation.Project()
-	if err != nil {
-		return nil, err
-	}
-	opened := &OpenedSource{Source: read}
-	if read.OverLimit || read.Binary || read.Encoding == "" || !read.Writable {
-		return opened, nil
-	}
-	opened.Document, err = o.s.openObservedDocument(ctx, p, observation, read, decodeAs, clientID, documentOpenOptions{requireWritable: true, retained: retained})
-	return opened, err
-}
-
-type documentOpenOptions struct {
-	requireWritable bool
-	join            bool
-	retained        *Retained
-}
-
-func (o documentOpenOptions) projectionVector(d *Document) func(head *ReplicaHead) []byte {
+func (r *Retained) projectionVector(d *Document) func(head *ReplicaHead) []byte {
 	return func(head *ReplicaHead) []byte {
-		if o.retained == nil || o.retained.DocumentID != d.ID || o.retained.Epoch != head.Epoch {
+		if r == nil || r.DocumentID != d.ID || r.Epoch != head.Epoch {
 			return nil
 		}
-		return o.retained.Vector
+		return r.Vector
 	}
 }
 

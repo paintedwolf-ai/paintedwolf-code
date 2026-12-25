@@ -12,48 +12,28 @@ import (
 // ErrServiceClosed ends a wait for a file when the service closes.
 var ErrServiceClosed = errors.New("the editor documents are closed")
 
-var errMoveUnsettled = errors.New("a move of the file is not settled")
-
 // errDocumentMoved refuses a document that was read before its file moved.
 var errDocumentMoved = fmt.Errorf("the file of the document has moved: %w", projectsource.ErrSourceBusy)
 
-// moveUnsettled names an operation that moves the document's file and is not
-// recorded yet.
-type moveUnsettled struct {
-	operationID string
-	document    *Document
+// moveUnsettled refuses a document whose file an unrecorded operation moves. The
+// change goes on once settleMove has ended that operation.
+type moveUnsettled struct{ document *Document }
+
+func (e *moveUnsettled) Error() string { return e.Unwrap().Error() }
+func (e *moveUnsettled) Unwrap() error {
+	return &projectsource.UnfinishedOperationError{Path: e.document.Path}
 }
 
-func (*moveUnsettled) Error() string   { return errMoveUnsettled.Error() }
-func (*moveUnsettled) Unwrap() []error { return []error{errMoveUnsettled, projectsource.ErrSourceBusy} }
-
-// UnfinishedMove is a move that needs a person: a part of it is done, and it can
-// neither end nor be taken back until its cause is gone.
-type UnfinishedMove struct {
-	RootID, Path string
-	Cause        error
-}
-
-func (e *UnfinishedMove) Error() string { return "the move of " + e.Path + " is not finished" }
-func (e *UnfinishedMove) Unwrap() error { return e.Cause }
-
-// settleMove ends a move, which takes its documents along. It waits for a move
-// that still runs and finishes one that stopped, as the next start would. The
-// caller holds no lock and no file.
+// settleMove ends the operation, which takes its documents along. The caller
+// holds no lock and no file.
 func (r externalReconciler) settleMove(ctx context.Context, move *moveUnsettled) error {
-	operations, d := r.s.operations, move.document
-	cause := operations.SettleOperation(ctx, move.operationID)
-	if ctx.Err() != nil || errors.Is(cause, projectsource.ErrSourceBusy) {
-		return errors.Join(cause, ctx.Err())
-	}
-	remaining, err := operations.UnsettledOperation(ctx, d.ProjectID, d.BranchID, d.RootID, d.Path)
+	d := move.document
+	p, err := r.s.projectBranch(ctx, d.ProjectID, d.BranchID)
 	if err != nil {
 		return err
 	}
-	if remaining == move.operationID {
-		return &UnfinishedMove{RootID: d.RootID, Path: d.Path, Cause: cause}
-	}
-	return nil
+	_, err = r.s.settlePlace(ctx, p, d.RootID, d.Path)
+	return err
 }
 
 // followedMoves holds the revisions at which a document only followed its file.

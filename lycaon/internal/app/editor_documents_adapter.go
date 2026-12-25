@@ -101,16 +101,16 @@ func executionPin(pin *tools.EditorDocumentPin) *editordoc.ExecutionPin {
 func documentEditError(err error) error {
 	var changed *editordoc.ExecutionConflict
 	var unread *editordoc.UnreadFile
-	var unfinished *editordoc.UnfinishedMove
+	var unfinished *projectsource.UnfinishedOperationError
 	switch {
 	case errors.As(err, &changed):
 		return &tools.EditorFileChanged{RootID: changed.RootID, Path: changed.Path,
 			BaseSHA256: changed.Pinned.DiskSHA256, BaseAbsent: changed.Pinned.Absent,
 			DiskSHA256: changed.Current.DiskSHA256, DiskAbsent: changed.Current.Absent}
 	case errors.As(err, &unread):
-		return &tools.EditorFileUnavailable{Code: policycode.EditorDocumentFileUnread, RootID: unread.RootID, Path: unread.Path, Cause: err}
+		return &tools.EditorFileUnavailable{Code: policycode.EditorDocumentFileUnread, Path: unread.Path, Cause: err}
 	case errors.As(err, &unfinished):
-		return &tools.EditorFileUnavailable{Code: policycode.EditorDocumentMoveUnfinished, RootID: unfinished.RootID, Path: unfinished.Path, Cause: err}
+		return &tools.EditorFileUnavailable{Code: policycode.SourceOperationUnfinished, Path: unfinished.Path, Cause: err}
 	case errors.Is(err, editordoc.ErrRevisionConflict), errors.Is(err, projectsource.ErrSourceBusy):
 		return tools.ErrEditorDocumentMoved
 	}

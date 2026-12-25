@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/lycaon/lycaon/internal/projectsource"
 )
 
 // Recover finishes pending saves. The moves of their files have ended before.
@@ -35,10 +37,11 @@ func (c saveCommitter) Recover(ctx context.Context) error {
 			continue
 		}
 		recovered[mutation.DocumentID] = true
+		var unfinished *projectsource.UnfinishedOperationError
 		held, err := s.holdDocument(ctx, p, mutation.DocumentID)
 		if err == nil {
 			held.release()
-		} else if !errors.Is(err, ErrRecoveryUnavailable) && !errors.Is(err, ErrFileUnread) && !errors.Is(err, errMoveUnsettled) {
+		} else if !errors.Is(err, ErrRecoveryUnavailable) && !errors.Is(err, ErrFileUnread) && !errors.As(err, &unfinished) {
 			failures = append(failures, fmt.Errorf("editor document %s: %w", mutation.DocumentID, err))
 		}
 	}

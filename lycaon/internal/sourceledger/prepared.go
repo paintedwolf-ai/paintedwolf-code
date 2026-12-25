@@ -57,6 +57,17 @@ type TxBatchCache struct {
 	heads         []db.UpsertSourceHeadEntryParams
 	presentations []db.InsertSourceAgentPresentationParams
 	lineAttrs     []db.InsertSourceLineAttrParams
+
+	// moves belongs to the first recording of the transaction, which announces
+	// what became of the documents of all of them.
+	moves *movedDocuments
+}
+
+func (c *TxBatchCache) sharedMoves(documents *movedDocuments) *movedDocuments {
+	if c.moves == nil {
+		c.moves = documents
+	}
+	return c.moves
 }
 
 // NewTxBatchCache constructs a transaction-scoped cache for batch settlements.
@@ -322,13 +333,19 @@ func (c *TxBatchCache) flushBufferedInserts(ctx context.Context, tx *sql.Tx) err
 	return nil
 }
 
-// Flush writes any buffered inserts and project ordinal increments to tx before commit.
+// Flush writes any buffered inserts and project ordinal increments to tx before
+// commit, and takes the documents of the recorded moves along.
 func (c *TxBatchCache) Flush(ctx context.Context, tx *sql.Tx) error {
 	if c == nil {
 		return nil
 	}
 	if err := c.flushBufferedInserts(ctx, tx); err != nil {
 		return err
+	}
+	if c.moves != nil {
+		if err := c.moves.settle(ctx, db.New(tx)); err != nil {
+			return err
+		}
 	}
 	for projectID, dirty := range c.dirtyOrdinal {
 		if !dirty {

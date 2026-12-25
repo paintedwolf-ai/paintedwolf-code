@@ -26,10 +26,10 @@ function load(path: string, intent: "transient" | "permanent" = "permanent") {
     intent,
     rootId: "r1",
     rootLabel: "repo",
-    path,
+    fileId: `file-${path}`, path,
   });
   applyFilesBufferLoad(PROJECT, key, {
-    file_id: "",
+    file_id: `file-${path}`,
     version_id: "",
     workspace_id: "workspace-1",
     workspace_kind: "project",
@@ -111,7 +111,7 @@ describe("FilesOpenList", () => {
     const label = () => screen.getByTestId("files-open-list-row").querySelector(".den-files-open-list__kind")?.textContent;
     expect(label()).toBeUndefined();
     const source = {
-      file_id: "", version_id: "", workspace_id: "workspace-1", workspace_kind: "project" as const,
+      file_id: "file-Cargo.toml", version_id: "", workspace_id: "workspace-1", workspace_kind: "project" as const,
       path: "Cargo.toml", content: "", binary: false, over_limit: true, writable: true, size_bytes: 5_000_000,
     };
     applyFilesBufferLoad(PROJECT, key, source);

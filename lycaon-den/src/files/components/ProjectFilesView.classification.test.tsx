@@ -1,7 +1,7 @@
 import "../../test/document-outbox-fixture.ts";
 import { required } from "../../test/at.ts";
 import { filesBufferText } from "../documents/files-buffer-state.ts";
-import { PROJECT, ROOTS, loadedBuffer, editorDocumentFixtureFor, resetProjectFilesViewTest } from "./project-files-view-test-harness.ts";
+import { PROJECT, ROOTS, fileIdAt, loadedBuffer, editorDocumentFixtureFor, resetProjectFilesViewTest } from "./project-files-view-test-harness.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import type { LycaonClient } from "../../api/client.ts";
@@ -22,7 +22,7 @@ const PATH = "crates/hello_registry/Cargo.toml";
 function source(overrides: Partial<ProjectSourceReadResponse> = {}): ProjectSourceReadResponse {
   return {
     workspace_id: "workspace-1", workspace_kind: "project", root_id: "r1",
-    file_id: "", version_id: "", path: PATH, content: "[package]\n",
+    file_id: fileIdAt(PATH), version_id: "", path: PATH, content: "[package]\n",
     binary: false, over_limit: false, writable: true, encoding: "utf-8",
     mime: "text/plain", size_bytes: 10, sha256: "new-sha", ...overrides,
   };
@@ -78,7 +78,7 @@ describe("File classification lifecycle", () => {
   it("reclassifies an unsupported preview that retains its host document", async () => {
     const buf = loadedBuffer({ path: PATH });
     applyFilesBufferEditorDocument(PROJECT, buf.key, {
-      fileId: "", documentId: "retained-document", revision: 1,
+      fileId: fileIdAt(PATH), documentId: "retained-document", revision: 1,
       diverged: false, absent: false, heldAgentVersionId: null, encoding: "utf-8",
       localGeneration: 1, dirty: false, baseSha256: "base-sha", sizeBytes: 4,
       eol: "lf", baseEol: "lf", mixedEol: false, baseMixedEol: false,
@@ -109,7 +109,7 @@ describe("File classification lifecycle", () => {
   });
 
   it("recovers from an encoding refusal on the initial read", async () => {
-    const key = openFilesBuffer(PROJECT, { rootId: "r1", rootLabel: "repo", path: PATH, intent: "permanent" });
+    const key = openFilesBuffer(PROJECT, { rootId: "r1", rootLabel: "repo", path: PATH, fileId: fileIdAt(PATH), intent: "permanent" });
     const openEditorDocument = vi.fn().mockRejectedValue(new LycaonApiError("Unsupported encoding", 415, "unsupported_encoding"));
     const getSource = vi.fn().mockResolvedValue(source());
     await mount(getSource, { openEditorDocument });

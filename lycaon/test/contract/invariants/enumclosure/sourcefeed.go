@@ -13,7 +13,7 @@ const sourcefeedDir = "internal/sourcefeed"
 type emitSite struct{ dir, function, call string }
 
 var userMutationSites = []emitSite{
-	{"internal/projectsource", "commitSourceMutationTxWithCache", "EmitBatchTx"},
+	{"internal/projectsource", "stageMutationEvent", "EmitBatchTx"},
 	{"internal/projectsource", "sourceSettlement.commitWithoutStore", "EmitBatch"},
 }
 

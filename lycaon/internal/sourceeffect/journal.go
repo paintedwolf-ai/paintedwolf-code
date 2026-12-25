@@ -24,8 +24,8 @@ type Journal interface {
 	RecoveryQuotaBytes() int64
 	CanMoveAside(context.Context, fseffect.Location) (bool, error)
 	InspectRemoval(context.Context, fseffect.Location, Memory) (RemovalSnapshot, error)
-	// CheckMove refuses a move onto unsaved text. root holds its destination.
-	CheckMove(ctx context.Context, record sourceledger.RecordInput, root string) error
+	// CheckMove refuses a move onto unsaved text. target is its destination on disk.
+	CheckMove(ctx context.Context, record sourceledger.RecordInput, target string) error
 	PrepareEffect(context.Context, Plan) (Pending, error)
 	PrepareEffects(context.Context, Memory, []Plan) (PendingEffects, error)
 	SettleEffects(context.Context, []PendingEffects) error
@@ -110,6 +110,9 @@ type Plan struct {
 	Change sourcefeed.Change        `json:"change"`
 	Target fseffect.Location        `json:"target"`
 	From   fseffect.Location        `json:"from,omitempty"`
+	// MovedEntry identifies the entry a rename takes from From, because another
+	// file can take that path before recovery looks. The journal fills it in.
+	MovedEntry string `json:"moved_entry,omitempty"`
 	// MetadataOnly effects cannot be inferred from content after interruption.
 	MetadataOnly bool `json:"metadata_only,omitempty"`
 }

@@ -657,7 +657,7 @@ func publishAgentStreams(ctx context.Context, tc tools.ToolContext, memory *tool
 	}
 	pending, err := tc.Source.SourceMutations.PrepareEffects(ctx, memory, plans)
 	if err != nil {
-		return completions, nil, err
+		return completions, nil, sourceRefusal(err)
 	}
 	ids := pending.IDs()
 	reported := false
