@@ -558,6 +558,7 @@ func TestSettleOperateReportsOperationEffect(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			var outBuf, errBuf bytes.Buffer
 			got, _ := settleOperate(t.Context(), Prepared{command: &command{}}, tc.res, &meteredOutput{ctx: t.Context(), w: &outBuf}, &errBuf, false, tc.err)
 			if got.EffectCertainty != tc.want {

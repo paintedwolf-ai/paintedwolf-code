@@ -99,6 +99,14 @@ func (r OperationResult) Effect() toolcontract.EffectCertainty {
 		return toolcontract.EffectCompleted
 	case OperationNoOp:
 		return toolcontract.EffectNone
+	case OperationFailed:
+	default:
+		if !r.AfterObserved {
+			if effect, known := r.stashEffect(); known && effect == toolcontract.EffectCompleted {
+				return toolcontract.EffectCompleted
+			}
+		}
+		return toolcontract.EffectUnknown
 	}
 	if !r.AfterObserved {
 		if effect, known := r.stashEffect(); known && effect == toolcontract.EffectCompleted {

@@ -26,7 +26,7 @@ type operationPlan struct {
 	// stashEntry is the reflog selector of the entry to drop.
 	stashEntry    string
 	stashReviewed []StashEntry
-	stashResult StashResult
+	stashResult   StashResult
 }
 
 func planOperation(ctx context.Context, dir string, req OperationRequest) (operationPlan, error) {

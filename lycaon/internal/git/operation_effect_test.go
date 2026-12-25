@@ -55,9 +55,18 @@ func TestOperationResultEffect(t *testing.T) {
 			res:  OperationResult{Attempted: true, Status: OperationFailed, Before: before, After: before, AfterObserved: true, Stash: StashResult{Step: StashUntouched, PutBack: "deadbeef"}},
 			want: toolcontract.EffectCompleted,
 		},
+		"undeclared status": {
+			res:  OperationResult{Attempted: true, Status: OperationStatus("undeclared"), Before: before, After: before, AfterObserved: true},
+			want: toolcontract.EffectUnknown,
+		},
+		"empty status with unreadable post-state after stash applied": {
+			res:  OperationResult{Attempted: true, Before: before, AfterObserved: false, Stash: StashResult{Step: StashApplied}},
+			want: toolcontract.EffectCompleted,
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			if got := tc.res.Effect(); got != tc.want {
 				t.Fatalf("Effect() = %q, want %q", got, tc.want)
 			}
