@@ -2,6 +2,7 @@ package privategit
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -82,7 +83,7 @@ func (s *RetainedObjectStore) CollectGarbage(ctx context.Context) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if err := loadPersistedLeasesFromDiskLocked(ctx, s); err != nil {
+	if err := loadPersistedLeasesStrictLocked(s, ctx.Err); err != nil {
 		return 0, err
 	}
 
@@ -411,6 +412,46 @@ func copyFileAtomicReadOnlyFromRoot(ctx context.Context, srcRoot *os.Root, rel, 
 		return 0, true, err
 	}
 	return n, true, nil
+}
+
+// ReleaseOrphanedCheckpointLeases reloads persisted leases from disk and releases every
+// checkpoint lease for which hasHolder returns false. Any unreadable or invalid lease file
+// fails closed with ErrCorruptObjectStore before releasing anything.
+func (s *RetainedObjectStore) ReleaseOrphanedCheckpointLeases(
+	hasHolder func(leaseID, checkpointID string) (bool, error),
+) error {
+	if hasHolder == nil {
+		return fmt.Errorf("privategit: hasHolder callback is required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := loadPersistedLeasesStrictLocked(s, nil); err != nil {
+		return err
+	}
+	var ids []string
+	for id, rec := range s.leases {
+		if rec != nil && rec.kind == LeaseCheckpoint {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	var errs []error
+	for _, id := range ids {
+		rec := s.leases[id]
+		held, err := hasHolder(id, rec.holder)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if held {
+			continue
+		}
+		if err := releaseLeaseLocked(s, id); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func isHexString(s string) bool {
