@@ -18,6 +18,7 @@ EVENTS = {"pull_request", "merge_group", "schedule", "push"}
 QUALIFICATION = "qualification.yml"
 RUNNERS = {"macos": ("darwin", "arm64"), "ubuntu-24.04-arm": ("linux", "arm64"), "ubuntu": ("linux", "amd64"),
            "windows": ("windows", "amd64")}
+RUNNER_OS = {"darwin": "macOS", "linux": "Linux", "windows": "Windows"}
 # A shell expansion, or an element a list literal computes; regex anchors stay literal.
 DYNAMIC = re.compile(r"\$[{(A-Za-z_]")
 # The bundled-scanner wrapper exports its variables inside the stage, after the scheduler's environment filter.
@@ -112,12 +113,6 @@ def stage_runs(label, stage, goos, goarch, environment, module):
     return Run(f"{label}: {stage['name']}", goos, goarch, frozenset(tags),
                "--full" not in options and "-short=false" not in stage["flags"], environment,
                list(stage["packages"]), stage.get("exclude", ""), flags.get("-run"), flags.get("-skip"), module)
-
-
-def declared(environment):
-    """What the scheduler hands a test; an unresolved workflow expression is set to an unknown value."""
-    return execution_environment({k: (None if isinstance(v, str) and "${{" in v else str(v))
-                                  for k, v in environment.items()})
 
 
 def go_runs(names, cli, label, goos, goarch, environment, module, taskfile):
@@ -255,12 +250,14 @@ def lane_environments(workflows):
     for profile in sorted(PROFILES):
         for row in matrix(profile)["include"]:
             goos, _ = platform(row["runner"])
-            values = Values(row, {"profile": profile}, {"darwin": "macOS", "linux": "Linux"}[goos], job["steps"])
+            values = Values(row, {"profile": profile}, RUNNER_OS[goos], job["steps"])
+            known = environments.setdefault(row["lane"], [])
+            if values.runs(job) is False or values.runs(takers[0]) is False:
+                continue
             assigned = {}
             for source in (document, job, takers[0]):
                 assigned.update(values.environment(source))
             environment = execution_environment(assigned)
-            known = environments.setdefault(row["lane"], [])
             if environment not in known:
                 known.append(environment)
     return environments
@@ -290,7 +287,7 @@ def tier_workflows(workflows):
     while pending:
         for job in workflows[pending.pop()].get("jobs", {}).values():
             called = str(job.get("uses", ""))
-            if called.startswith("./.github/workflows/"):
+            if called.startswith("./.github/workflows/") and Values(None, {}, None, []).runs(job) is not False:
                 name = called.rsplit("/", 1)[-1]
                 if name in workflows and name not in selected:
                     selected.add(name)
@@ -329,10 +326,18 @@ def workflow_runs(workflows, module, taskfile):
             target = platform(str(job.get("runs-on", "")))
             if target is None:
                 continue
-            base = {**document.get("env", {}), **job.get("env", {})}
-            for step in job.get("steps", []):
+            steps = job.get("steps", [])
+            values = Values(None, {}, RUNNER_OS[target[0]], steps)
+            if values.runs(job) is False:
+                continue
+            for step in steps:
+                if "./task " not in str(step.get("run", "")) or values.runs(step) is False:
+                    continue
                 for assignments, names, cli in task_invocations(str(step.get("run", ""))):
-                    environment = declared({**base, **step.get("env", {}), **assignments})
+                    environment = {}
+                    for source in (document, job, step, {"env": assignments}):
+                        environment.update(values.environment(source))
+                    environment = execution_environment(environment)
                     label = f"{name} {job_name}: {step.get('name', names)}"
                     runs += go_runs(names, cli, label, *target, environment, module, taskfile)
     return runs
