@@ -136,7 +136,7 @@ export function createSessionCoordinationActions(state: AppState, setState: Stor
       if (!run && event.run_unread) {
         setState((draft) => {
           for (const known of [...draft.workflowRuns, draft.activeWorkflowRun]) {
-            if (known?.id !== event.workflow_run_id) continue;
+            if (!known || known.id !== event.workflow_run_id) continue;
             known.ui = { current_phase_label: "", ...known.ui, waits_for_unread: "run" };
           }
         });
