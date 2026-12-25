@@ -369,6 +369,7 @@ SET status = 'failed', result_json = ?1, error = ?2, failure_json = ?3,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
 WHERE id = ?6 AND status = 'running'
   AND claim_token = ?7 AND cancel_requested_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_stops s WHERE s.worker_job_id = worker_jobs.id)
 `
 
 type FailWorkerJobParams struct {
@@ -382,6 +383,7 @@ type FailWorkerJobParams struct {
 }
 
 // A failed write round with changes keeps them pending on its branch.
+// A stopped round ends as canceled, however its turn ended.
 func (q *Queries) FailWorkerJob(ctx context.Context, arg FailWorkerJobParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, failWorkerJob,
 		arg.PartialResult,

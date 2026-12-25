@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
@@ -42,8 +44,19 @@ func (f *settlementFixture) requestStop(t *testing.T) {
 // personStops records a new stop by a person, which fences the job.
 func (f *settlementFixture) personStops(t *testing.T) {
 	t.Helper()
-	_, err := f.q.RequestCancellation(t.Context(), "job-1", askedByPerson())
+	_, err := f.q.RequestCancellation(t.Context(), "job-1", workerrecords.NewStop(workerrecords.StopByPerson, stopReason))
 	testutil.FailErr(t, "request cancellation", err)
+}
+
+// hideStops makes every read of a recorded stop fail, or work again.
+func (f *settlementFixture) hideStops(t *testing.T, hidden bool) {
+	t.Helper()
+	statement := `ALTER TABLE hidden_stops RENAME TO worker_stops`
+	if hidden {
+		statement = `ALTER TABLE worker_stops RENAME TO hidden_stops`
+	}
+	_, err := f.db.ExecContext(t.Context(), statement)
+	testutil.FailErr(t, "rename the stops", err)
 }
 
 // fence interrupts the job for the stop it already has.
@@ -359,7 +372,8 @@ const (
 )
 
 // roundEnding is how the round's turn ends after those events. A restart ends
-// it without a word from the worker.
+// it without a word from the worker. In the last two the events happen while
+// the host already ends the round as failed.
 type roundEnding string
 
 const (
@@ -370,17 +384,26 @@ const (
 	endsWaiting  roundEnding = "waiting for a command"
 	endsAsking   roundEnding = "question"
 	endsRestart  roundEnding = "restart"
+	endsForGood  roundEnding = "failure that is not tried again"
+	endsUnread   roundEnding = "failure while stops cannot be read"
 )
+
+func (e roundEnding) duringFailure() bool { return e == endsForGood || e == endsUnread }
 
 // historyExecutor runs a round's events and ends it.
 type historyExecutor struct {
 	during func()
 	ending roundEnding
+	aborts int
 }
 
 func (e *historyExecutor) Execute(context.Context, api.WorkerTask, WorkerRunContext) (api.WorkerResult, error) {
-	e.during()
+	if !e.ending.duringFailure() {
+		e.during()
+	}
 	switch e.ending {
+	case endsForGood, endsUnread:
+		return api.WorkerResult{}, &PermanentExecutionError{Err: errors.New("the round cannot go on")}
 	case endsPartial:
 		return partialDeliveredResult("part 1"), nil
 	case endsComplete:
@@ -398,7 +421,13 @@ func (e *historyExecutor) Execute(context.Context, api.WorkerTask, WorkerRunCont
 	}
 }
 
-func (*historyExecutor) AbortWorkerRuntime(context.Context, api.WorkerTask) error { return nil }
+func (e *historyExecutor) AbortWorkerRuntime(context.Context, api.WorkerTask) error {
+	e.aborts++
+	if e.aborts == 1 && e.ending.duringFailure() {
+		e.during()
+	}
+	return nil
+}
 
 // stopHistories lists every order of up to three events.
 func stopHistories() [][]stopEvent {
@@ -418,19 +447,21 @@ func stopHistories() [][]stopEvent {
 }
 
 // A stop ends the job it was given for, whoever asked, however often, and
-// however that job's turn ends: the job never runs again. What follows depends
-// only on the last stop: every instruction accepted after it opens a round,
-// and nothing else does.
+// however that job's turn ends: the job never runs again. Unless its result
+// overtook the stop, it is canceled and says why once. What follows depends only
+// on the last stop: every instruction accepted after it opens a round, and
+// nothing else does.
 func TestAStopEndsItsJobAndNotWhatWasAskedAfterIt(t *testing.T) {
 	for _, history := range stopHistories() {
-		for _, ending := range []roundEnding{endsPartial, endsComplete, endsReported, endsFailing, endsWaiting, endsAsking, endsRestart} {
-			stopped, after := false, 0
+		for _, ending := range []roundEnding{endsPartial, endsComplete, endsReported, endsFailing, endsWaiting, endsAsking, endsRestart, endsForGood, endsUnread} {
+			stopped, fenced, after := false, false, 0
 			for _, e := range history {
 				switch e {
 				case instructed:
 					after++
 				default:
 					stopped, after = true, 0
+					fenced = fenced || e == personStop
 				}
 			}
 			if !stopped {
@@ -457,12 +488,22 @@ func TestAStopEndsItsJobAndNotWhatWasAskedAfterIt(t *testing.T) {
 							f.personStops(t)
 						}
 					}
+					if ending == endsUnread {
+						f.hideStops(t, true)
+					}
 				}
 				if ending == endsRestart {
 					during()
 				} else {
 					poller := NewLocalWorkerPoller(f.q, f.q.reads, &historyExecutor{during: during, ending: ending}, DefaultWorkersConfig(), discardOutcomeRecorder{})
+					poller.terminalRetryMin = time.Millisecond
 					poller.execute(t.Context(), task)
+				}
+				if ending == endsUnread {
+					if job, ok := f.q.reads.Get("job-1"); !ok || job.Status != api.WorkerStatusRunning {
+						t.Fatalf("the job is %+v, want it left until its stop can be read", job)
+					}
+					f.hideStops(t, false)
 				}
 				// A new host knows only what is recorded.
 				expireCancellationClaim(t, f.q, "job-1")
@@ -471,8 +512,17 @@ func TestAStopEndsItsJobAndNotWhatWasAskedAfterIt(t *testing.T) {
 				_, err := restarted.RecoverExpiredClaims(t.Context())
 				testutil.FailErr(t, "recover after a restart", err)
 
-				if job, ok := restarted.reads.Get("job-1"); !ok || !job.Status.IsTerminal() {
-					t.Fatalf("the stopped job is %+v, want it ended", job)
+				want := api.WorkerStatusCanceled
+				if !fenced && (ending == endsPartial || ending == endsComplete) {
+					want = api.WorkerStatusComplete
+				}
+				job, ok := restarted.reads.Get("job-1")
+				if !ok || job.Status != want || job.Result == nil {
+					t.Fatalf("the stopped job is %+v, want it %s with a result", job, want)
+				}
+				// The worker's own report of a stopped round takes the place of the host's.
+				if want == api.WorkerStatusCanceled && ending != endsReported && strings.Count(job.Result.Summary, stopReason) != 1 {
+					t.Fatalf("the canceled job says %q, want its reason once", job.Result.Summary)
 				}
 				if after == 0 {
 					f.assertNoNextRound(t, "")

@@ -6,9 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -126,44 +128,58 @@ func TestAWorkerStoppedAtALimitKeepsItsChanges(t *testing.T) {
 	assertChangesKept(t, f, id)
 }
 
-// stopAcrossRestart requests a stop that only the next engine gets to finish.
-func stopAcrossRestart(t *testing.T, f *engineFixture, task *api.WorkerTask) {
-	t.Helper()
-	requested, err := f.engine.Queue.RequestCancellation(t.Context(), task.ID, workerrecords.NewStop(workerrecords.StopByPerson, ""))
-	if err != nil || !requested {
-		t.Fatalf("request stop: %t %v", requested, err)
-	}
-	_, err = f.database.ExecContext(t.Context(), `UPDATE worker_jobs SET lease_expires_at = ? WHERE id = ?`,
-		timelayout.Format(time.Now().Add(-time.Minute).UTC()), task.ID)
-	testutil.FailErr(t, "expire claim", err)
-	engine := f.boot()
-	testutil.FailErr(t, "startup recovery", engine.RecoverWorkerViews(t.Context()))
-	_, err = engine.Queue.RecoverExpiredClaims(t.Context())
-	testutil.FailErr(t, "finish the stop", err)
-}
-
+// A stop that only the next host finishes ends the round as canceled and loses none of its changes,
+// whoever asked and whether the first host was still there. A view that ended with its host has
+// nothing left to publish, so its changes are in the recovery folder and the result says so. Its round
+// ends as the next host starts, so no stop can follow.
 func TestAStopFinishedAfterARestartKeepsTheChanges(t *testing.T) {
-	f := newEngineFixture(t)
-	task := f.claimMaterializedWorker()
-	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "edit\n")
-	stopAcrossRestart(t, f, task)
-	assertChangesKept(t, f, task.ID)
-}
+	const reason = "no longer needed"
+	for _, by := range []workerrecords.StopRequester{workerrecords.StopByPerson, workerrecords.StopByCoordinator} {
+		for name, c := range map[string]struct{ mounted, late bool }{
+			"materialized, before": {}, "materialized, after": {late: true}, "mounted, before": {mounted: true},
+		} {
+			t.Run(string(by)+"/"+name, func(t *testing.T) {
+				f := newEngineFixture(t)
+				var task *api.WorkerTask
+				if c.mounted {
+					task = f.claimMountedWorker()
+					mutate(t, f.liveView(task.WorkspaceRoot), "edit\n")
+				} else {
+					task = f.claimMaterializedWorker()
+					writeTreeFile(t, task.WorkspaceRoot, "app.txt", "edit\n")
+				}
+				stop := func() {
+					_, err := workerrecords.RecordStopTx(t.Context(), db.New(f.database), task.ID, workerrecords.NewStop(by, reason), timelayout.Format(time.Now().UTC()))
+					testutil.FailErr(t, "stop", err)
+				}
+				if !c.late {
+					stop()
+				}
+				engine := f.boot()
+				testutil.FailErr(t, "startup recovery", engine.RecoverWorkerViews(t.Context()))
+				if c.late {
+					stop()
+				}
+				_, err := f.database.ExecContext(t.Context(), `UPDATE worker_jobs SET lease_expires_at = ? WHERE id = ?`,
+					timelayout.Format(time.Now().Add(-time.Minute).UTC()), task.ID)
+				testutil.FailErr(t, "expire claim", err)
+				_, err = engine.Queue.RecoverExpiredClaims(t.Context())
+				testutil.FailErr(t, "finish the stop", err)
 
-// A view that ended with its engine has nothing left to publish, so its changes are in the recovery
-// folder and the result says so.
-func TestAStopFinishedAfterItsViewWasLostNamesTheRecoveryFolder(t *testing.T) {
-	f := newEngineFixture(t)
-	task := f.claimMountedWorker()
-	mutate(t, f.liveView(task.WorkspaceRoot), "edit\n")
-	stopAcrossRestart(t, f, task)
-	got, _ := f.engine.Tasks.Get(task.ID)
-	if got.Status != api.WorkerStatusCanceled || got.Result == nil || got.Result.ChangeReport == nil ||
-		!got.Result.ChangeReport.ChangesInRecoveryFolder || !slices.Contains(got.Result.ChangeReport.ChangedPaths, "app.txt") {
-		t.Fatalf("stopped worker = %+v result %+v", got, got.Result)
-	}
-	if record := onlyRecord(t, f.engine, task.ID); !quarantineHolds(t, record.QuarantineDir, "edit\n") {
-		t.Fatalf("record %+v", record)
+				got, _ := engine.Tasks.Get(task.ID)
+				if got.Status != api.WorkerStatusCanceled || got.Result == nil || strings.Count(got.Result.Summary, reason) != 1 {
+					t.Fatalf("stopped worker = %+v result %+v", got, got.Result)
+				}
+				if !c.mounted {
+					assertChangesKept(t, f, task.ID)
+					return
+				}
+				assertNamesRecoveryFolder(t, got)
+				if record := onlyRecord(t, engine, task.ID); !quarantineHolds(t, record.QuarantineDir, "edit\n") {
+					t.Fatalf("record %+v", record)
+				}
+			})
+		}
 	}
 }
 

@@ -297,6 +297,7 @@ WHERE id = sqlc.arg(id) AND status = 'running'
   AND NOT EXISTS (SELECT 1 FROM worker_stops s WHERE s.worker_job_id = worker_jobs.id);
 
 -- A failed write round with changes keeps them pending on its branch.
+-- A stopped round ends as canceled, however its turn ended.
 -- name: FailWorkerJob :execrows
 UPDATE worker_jobs
 SET status = 'failed', result_json = sqlc.narg(partial_result), error = sqlc.arg(error), failure_json = sqlc.arg(failure_json),
@@ -306,7 +307,8 @@ SET status = 'failed', result_json = sqlc.narg(partial_result), error = sqlc.arg
     workspace_relpath = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' THEN workspace_relpath ELSE NULL END,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
 WHERE id = sqlc.arg(id) AND status = 'running'
-  AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL;
+  AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_stops s WHERE s.worker_job_id = worker_jobs.id);
 
 -- Retry preserves the child session and workspace. A stopped job is never repeated.
 -- name: RetryWorkerJob :execrows
