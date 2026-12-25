@@ -1046,7 +1046,7 @@ func TestPlannedNameOccupantBeforeRenameIsPreserved(t *testing.T) {
 }
 
 func TestStageDetectsPreparedCopyCorruptionDuringGitInit(t *testing.T) {
-	for _, kind := range []string{"removes_copied_file", "modifies_copied_file"} {
+	for _, kind := range []string{"removes_copied_file", "modifies_copied_file", "changes_root_mode"} {
 		t.Run(kind, func(t *testing.T) {
 			f, reg := newPromotionCrashFixture(t)
 			_, err := reg.CancelPromotion(t.Context(), f.projectID)
@@ -1059,10 +1059,18 @@ func TestStageDetectsPreparedCopyCorruptionDuringGitInit(t *testing.T) {
 				testutil.FailErr(t, "create temp .git", os.MkdirAll(filepath.Join(tempDir, ".git"), 0o700))
 				testutil.FailErr(t, "write temp .git/HEAD", os.WriteFile(filepath.Join(tempDir, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o600))
 				copied := filepath.Join(stage, "idea.txt")
-				if kind == "removes_copied_file" {
+				switch kind {
+				case "removes_copied_file":
 					return os.Remove(copied)
+				case "changes_root_mode":
+					info, statErr := os.Stat(stage)
+					if statErr != nil {
+						return statErr
+					}
+					return os.Chmod(stage, info.Mode().Perm()^0o050)
+				default:
+					return os.WriteFile(copied, []byte("corrupted during git init"), 0o600)
 				}
-				return os.WriteFile(copied, []byte("corrupted during git init"), 0o600)
 			}
 			if _, err := NewPromotionEngine(reg, corruptInit).Run(t.Context(), f.projectID); !errors.Is(err, errPreparedCopyChanged) {
 				t.Fatalf("run with %s error = %v want errPreparedCopyChanged", kind, err)
