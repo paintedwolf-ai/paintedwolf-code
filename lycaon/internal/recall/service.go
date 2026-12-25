@@ -113,7 +113,7 @@ func (s *Service) Answer(ctx context.Context, req Request) (*Result, error) {
 	if len(out.Issues) > 0 {
 		// Partial rows are kept; only the completeness claim is withdrawn.
 		out.Resolution = ResolutionExecutorDegraded
-		out.NextAction = "The index did not fully answer. Do not read this as absence — retry, or ask the leg that would know."
+		out.IndexIncomplete = true
 		var bodyIssues []string
 		out.Hits, bodyIssues = s.decorate(ctx, req.Caller, scope, live)
 		out.Issues = append(out.Issues, bodyIssues...)
@@ -138,16 +138,9 @@ func (s *Service) Answer(ctx context.Context, req Request) (*Result, error) {
 	out.Hits = hits
 	out.Count = Count{Value: len(hits), Relation: relationFor(truncated)}
 	out.Facets = facetsFor(hits, truncated)
-	if truncated {
-		out.NextAction = "More rows matched than were returned. Narrow with worker:, agent:, leg:, tool:, or after: rather than repeating this query."
-	}
-	if removed > 0 {
-		out.NextAction = strings.TrimSpace(out.NextAction + " Some matching records were removed and carry no content.")
-	}
 	if len(bodyIssues) > 0 {
 		out.Resolution = ResolutionExecutorDegraded
 		out.Issues = append(out.Issues, bodyIssues...)
-		out.NextAction = "Some recorded bodies could not be loaded. Returned excerpts are partial evidence, not proof that a detail was never observed."
 	}
 	out.Receipt = receiptFor(req, scope, len(hits), bodyBytes(hits), truncated)
 	return out, nil
@@ -160,7 +153,6 @@ func (s *Service) emptyResult(ctx context.Context, req Request, scope Scope, out
 
 	if removed > 0 {
 		out.Resolution = ResolutionRecordDeleted
-		out.NextAction = "That record existed and was removed with its message or session; the content is gone. Re-observe it directly, or proceed without it."
 		return out, nil
 	}
 	populated, err := s.scopePopulated(ctx, scope)
@@ -169,11 +161,9 @@ func (s *Service) emptyResult(ctx context.Context, req Request, scope Scope, out
 	}
 	if !populated {
 		out.Resolution = ResolutionScopeEmpty
-		out.NextAction = "Nothing in this scope is indexed yet — no leg here has observed anything. Dispatch the work rather than searching for it again."
 		return out, nil
 	}
 	out.Resolution = ResolutionNoMatchInScope
-	out.NextAction = "This scope holds records; none matched. Try different terms once, then dispatch a leg or state the gap — repeating this query will not change the answer."
 	return out, nil
 }
 

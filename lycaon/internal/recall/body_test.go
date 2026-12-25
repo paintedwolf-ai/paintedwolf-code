@@ -53,7 +53,7 @@ func TestRecallBodyBoundsAndStorageFailure(t *testing.T) {
 	if result.Resolution != recall.ResolutionExecutorDegraded || len(result.Issues) == 0 || len(result.Hits) != 1 {
 		t.Fatalf("body storage failure disguised as a match: %+v", result)
 	}
-	if len(result.Hits[0].Body) != 0 || result.NextAction == "" {
-		t.Fatalf("degraded answer must preserve excerpt and state recovery: %+v", result)
+	if len(result.Hits[0].Body) != 0 || result.IndexIncomplete {
+		t.Fatalf("a missing body must leave the excerpt and not blame the index: %+v", result)
 	}
 }

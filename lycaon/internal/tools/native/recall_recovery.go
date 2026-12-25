@@ -9,7 +9,17 @@ import (
 	"github.com/lycaon/lycaon/internal/toolreach"
 )
 
-func addRecallRecoveryAction(ctx context.Context, result *recall.Result) {
+// addRecallNextAction says what a search answer leaves open and how to reach
+// the records it names.
+func addRecallNextAction(ctx context.Context, result *recall.Result) {
+	if result.History == nil {
+		if action, err := guidance.RenderGuidance(ctx, "recall/search-answer", map[string]any{
+			"resolution": string(result.Resolution), "index_incomplete": result.IndexIncomplete,
+			"truncated": result.Truncated, "removed": result.Removed,
+		}); err == nil {
+			result.NextAction = action
+		}
+	}
 	ref := ""
 	switch {
 	case result.History != nil && len(result.History.Entries) == 0 && result.History.Format != "" && result.Resolution == recall.ResolutionNoMatchInScope:

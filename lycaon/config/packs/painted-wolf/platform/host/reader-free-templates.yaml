@@ -26,6 +26,7 @@ templates:
   utility/worker-result-user: utility
   enrich/overlay-parent-rejected: structural_guidance
   enrich/sqlite3-incomplete: structural_guidance
+  recall/search-answer: structural_guidance
   reject/_reject: structural_guidance
   reject/spec-posture-block: structural_guidance
   survey/grep-empty-structural: structural_guidance

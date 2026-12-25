@@ -5,7 +5,6 @@ import (
 	"errors"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -317,9 +316,6 @@ func TestTruncationIsStatedNotImplied(t *testing.T) {
 	if res.Facets != nil && res.Facets.Exhaustive {
 		t.Error("facets counted over a truncated generation are not exhaustive")
 	}
-	if res.NextAction == "" {
-		t.Error("a truncated answer must name how to narrow it")
-	}
 }
 
 // Changed files mark earlier observations stale.
@@ -376,14 +372,14 @@ func TestWorkerFilterAttributesAcrossRoundsAndRoleChanges(t *testing.T) {
 		t.Fatalf("worker:surveyor res = hits:%+v facets:%+v", res.Hits, res.Facets)
 	}
 
-	// Truncated NextAction names worker: narrowing.
+	// A search with more matches than fit says so.
 	var bulk []search.IndexRow
 	for i := range 35 {
 		bulk = append(bulk, evidenceRow("bulk-"+string(rune('a'+i%26))+string(rune('0'+i/26)), workerSession, "read#x", "pkg/x.go", "overflow match token"))
 	}
 	f.seed(t, bulk...)
 	trunc := f.answer(t, coordinator(), "overflow match token", recall.WidenDefault)
-	if !strings.Contains(trunc.NextAction, "worker:") {
-		t.Fatalf("NextAction = %q, want worker: narrowing hint", trunc.NextAction)
+	if !trunc.Truncated {
+		t.Fatalf("a search with 35 matches did not say that rows are missing: %+v", trunc.Count)
 	}
 }

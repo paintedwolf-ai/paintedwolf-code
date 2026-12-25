@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -405,6 +406,15 @@ func renderStructuralGuidanceVariants(
 		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": true, "truncated_output": false, "unresolved_calls": int64(0)}},
 		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": true, "truncated_output": true, "unresolved_calls": int64(3)}},
 		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": false, "truncated_output": true, "unresolved_calls": int64(0)}},
+		{"recall/search-answer", map[string]any{"resolution": string(recall.ResolutionExecutorDegraded), "index_incomplete": true}},
+		{"recall/search-answer", map[string]any{"resolution": string(recall.ResolutionExecutorDegraded)}},
+		{"recall/search-answer", map[string]any{"resolution": string(recall.ResolutionRecordDeleted), "removed": 1}},
+		{"recall/search-answer", map[string]any{"resolution": string(recall.ResolutionScopeEmpty)}},
+		{"recall/search-answer", map[string]any{"resolution": string(recall.ResolutionNoMatchInScope)}},
+		{"recall/search-answer", map[string]any{"resolution": string(recall.ResolutionMatched)}},
+		{"recall/search-answer", map[string]any{"resolution": string(recall.ResolutionMatched), "truncated": true}},
+		{"recall/search-answer", map[string]any{"resolution": string(recall.ResolutionMatched), "removed": 2}},
+		{"recall/search-answer", map[string]any{"resolution": string(recall.ResolutionMatched), "truncated": true, "removed": 2}},
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectWarn), "code": "W1", "what": "Warn", "cause": "Cause", "why": "Why", "fix": "Adjust.", "instead": "Stop.", "execution": map[string]any{"not_started": true}}},
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectBlock), "code": "B1", "what": "Same", "cause": "Same", "why": "Same", "fix": "", "instead": "", "execution": map[string]any{"active": true}}},
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectBlock), "code": "B2", "what": "What", "execution": map[string]any{"observed": true}}},

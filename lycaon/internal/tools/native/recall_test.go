@@ -93,7 +93,7 @@ func TestRecallHistoryAndCoordinateReject(t *testing.T) {
 	}
 }
 
-func TestRecallRecoveryActionExplainsRecordRequestsAndPreservesExistingAction(t *testing.T) {
+func TestRecallRecoveryActionExplainsRecordRequests(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	recallCtx := toolreach.WithRequest(t.Context(), promptstest.StockToolReach(t, "recall"))
 	for _, tc := range []struct {
@@ -103,30 +103,65 @@ func TestRecallRecoveryActionExplainsRecordRequestsAndPreservesExistingAction(t 
 	}{
 		{"missing body", recall.Result{Resolution: recall.ResolutionNoMatchInScope, History: &recall.HistoryPage{Format: "text"}}, "message_id"},
 		{"index", recall.Result{History: &recall.HistoryPage{Format: "index", Entries: []recall.HistoryEntry{{MessageID: "m"}}}}, "record_request"},
-		{"hit", recall.Result{NextAction: "Narrow the query.", Hits: []recall.Hit{{Record: &recall.HistoryRequest{MessageID: "m"}}}}, "record_request"},
+		{"hit", recall.Result{Resolution: recall.ResolutionMatched, Truncated: true, Hits: []recall.Hit{{Record: &recall.HistoryRequest{MessageID: "m"}}}}, "record_request"},
 		{"body", recall.Result{Hits: []recall.Hit{{Body: []string{"already observed"}}}}, ""},
 		{"body with record", recall.Result{Hits: []recall.Hit{{Record: &recall.HistoryRequest{MessageID: "m"}, Body: []string{"already observed"}}}}, "record_request"},
 		{"page", recall.Result{NextRequest: &recall.HistoryContinuation{History: recall.HistoryRequest{MessageID: "m", Offset: 5}}}, "next_request"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			before := tc.result.NextAction
-			addRecallRecoveryAction(recallCtx, &tc.result)
+			addRecallNextAction(recallCtx, &tc.result)
 			if tc.want == "" {
 				if tc.result.NextAction != "" {
 					t.Fatal("complete observation acquired needless recovery guidance")
 				}
 				return
 			}
-			if !strings.Contains(tc.result.NextAction, tc.want) || before != "" && !strings.Contains(tc.result.NextAction, before) {
-				t.Fatalf("lost reachable or existing action: %s", tc.result.NextAction)
+			if !strings.Contains(tc.result.NextAction, tc.want) {
+				t.Fatalf("lost reachable action: %s", tc.result.NextAction)
 			}
 		})
 	}
 
 	unprojected := recall.Result{NextRequest: &recall.HistoryContinuation{History: recall.HistoryRequest{MessageID: "m", Offset: 5}}}
-	addRecallRecoveryAction(t.Context(), &unprojected)
+	addRecallNextAction(t.Context(), &unprojected)
 	if !strings.Contains(unprojected.NextAction, "Additional recorded content remains") || strings.Contains(unprojected.NextAction, "calling `recall`") {
 		t.Fatalf("unprojected context must retain occurrence details and omit recall call: %q", unprojected.NextAction)
+	}
+}
+
+// Every way a search can leave something open has its own next action, and a
+// whole answer has none.
+func TestRecallNextActionTellsEveryOpenAnswerApart(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	seen := map[string]string{}
+	for _, tc := range []struct {
+		name   string
+		result recall.Result
+	}{
+		{"index incomplete", recall.Result{Resolution: recall.ResolutionExecutorDegraded, IndexIncomplete: true}},
+		{"body missing", recall.Result{Resolution: recall.ResolutionExecutorDegraded}},
+		{"deleted", recall.Result{Resolution: recall.ResolutionRecordDeleted, Removed: 1}},
+		{"scope empty", recall.Result{Resolution: recall.ResolutionScopeEmpty}},
+		{"no match", recall.Result{Resolution: recall.ResolutionNoMatchInScope}},
+		{"truncated", recall.Result{Resolution: recall.ResolutionMatched, Truncated: true}},
+		{"some removed", recall.Result{Resolution: recall.ResolutionMatched, Removed: 2}},
+		{"truncated and some removed", recall.Result{Resolution: recall.ResolutionMatched, Truncated: true, Removed: 2}},
+	} {
+		addRecallNextAction(t.Context(), &tc.result)
+		if other, ok := seen[tc.result.NextAction]; ok || tc.result.NextAction == "" {
+			t.Errorf("%s reads like %q: %q", tc.name, other, tc.result.NextAction)
+		}
+		seen[tc.result.NextAction] = tc.name
+	}
+	listed := recall.Result{Resolution: recall.ResolutionMatched, Truncated: true, Hits: []recall.Hit{{Record: &recall.HistoryRequest{MessageID: "m"}}}}
+	addRecallNextAction(t.Context(), &listed)
+	if first, rest, _ := strings.Cut(listed.NextAction, "\n"); seen[first] != "truncated" || rest == "" {
+		t.Errorf("records to open replaced what the answer leaves open: %q", listed.NextAction)
+	}
+	whole := recall.Result{Resolution: recall.ResolutionMatched}
+	addRecallNextAction(t.Context(), &whole)
+	if whole.NextAction != "" {
+		t.Errorf("a whole answer asks for more: %q", whole.NextAction)
 	}
 }
 

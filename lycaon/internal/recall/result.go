@@ -22,8 +22,10 @@ type Result struct {
 	Truncated bool `json:"truncated,omitempty"`
 	// Issues names executor failures. Present only with a degraded resolution.
 	Issues []string `json:"issues,omitempty"`
+	// IndexIncomplete separates a degraded index from bodies that did not load.
+	IndexIncomplete bool `json:"-"`
 	// NextAction names a reachable exit when the answer was not what the caller
-	// wanted.
+	// wanted. The tool renders it from the facts above.
 	NextAction  string               `json:"next_action,omitempty"`
 	Receipt     Receipt              `json:"receipt"`
 	NextRequest *HistoryContinuation `json:"next_request,omitempty"`
