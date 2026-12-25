@@ -270,7 +270,7 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 			if err := s.store.record(ctx, p, deps); err != nil {
 				return err
 			}
-			return s.noteTemp(ctx, p)
+			return s.connected.noteTemp(ctx, &s.store, p)
 		}
 		return nil
 	}); err != nil {
