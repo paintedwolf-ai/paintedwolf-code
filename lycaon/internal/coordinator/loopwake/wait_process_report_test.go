@@ -74,6 +74,38 @@ func TestRefusalEndsTheProcessWaitWithItsReport(t *testing.T) {
 	}
 }
 
+func TestWorkerOwnedWaitBuildsRefusalReportOnlyOnMatch(t *testing.T) {
+	loop, store, _ := completionWaitFixture(t)
+	_, err := store.Arm(t.Context(), awaitstore.Lease{
+		SessionID:   "s1",
+		ProjectID:   testdbseed.DefaultProjectID,
+		WorkerJobID: "job-1",
+		Conditions:  []awaitstore.Condition{{Kind: "process_done", Handles: []string{"command-1"}}},
+	})
+	testutil.FailErr(t, "arm worker-owned wait", err)
+
+	var unmatchedRendered atomic.Bool
+	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "unrelated", anchor.Envelope{CommandRefusal: func(context.Context) string {
+		unmatchedRendered.Store(true)
+		return "other job"
+	}})
+	if unmatchedRendered.Load() {
+		t.Fatal("unmatched worker-owned wait invoked CommandRefusal before matching")
+	}
+
+	var matchedRendered atomic.Bool
+	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "command-1", anchor.Envelope{CommandRefusal: func(context.Context) string {
+		matchedRendered.Store(true)
+		return "handle=command-1 state=running"
+	}})
+	if !matchedRendered.Load() {
+		t.Fatal("matched worker-owned wait did not build refusal report")
+	}
+	if _, active, err := store.ForSession(t.Context(), "s1"); err != nil || active {
+		t.Fatalf("worker-owned wait still active after matched refusal: active=%v err=%v", active, err)
+	}
+}
+
 func TestCompletionWakeCarriesTheCompletionReport(t *testing.T) {
 	loop, _, reg := completionWaitFixture(t)
 	delivered := recordDeliveries(loop)
