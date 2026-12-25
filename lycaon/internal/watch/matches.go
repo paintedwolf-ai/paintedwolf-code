@@ -85,41 +85,66 @@ func observe(ctx context.Context, s *Store, watchID string, judge func(stored Re
 	if !s.Configured() {
 		return RecordedMatch{}, false, fmt.Errorf("watch store is not configured")
 	}
-	// Worktree validation can invoke git. Keep it outside the writer transaction.
-	watchID = strings.TrimSpace(watchID)
-	checked, err := loadRegistrationByIDTx(ctx, s.db, watchID)
+	watch, err := checkWatch(ctx, s, strings.TrimSpace(watchID))
 	if err != nil {
 		return RecordedMatch{}, false, err
 	}
-	allowed, _, authorityErr := checkWatchAuthority(s, ctx, checked)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return RecordedMatch{}, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-
-	preReg, err := loadRegistrationByIDTx(ctx, tx, watchID)
+	stored, err := loadRegistrationByIDTx(ctx, tx, watch.reg.WatchID)
 	if err != nil {
 		return RecordedMatch{}, false, err
 	}
 	now := s.clock.Now()
-	if expiredAgent(preReg, now) {
-		return RecordedMatch{}, false, commitExpiry(ctx, s, tx, preReg, now)
+	if expiredAgent(stored, now) {
+		return RecordedMatch{}, false, commitExpiry(ctx, s, tx, stored, now)
 	}
-	seen := judge(preReg)
+	seen := judge(stored)
 	if seen.match == nil {
-		return RecordedMatch{}, false, commitCursors(ctx, tx, preReg, seen, now)
+		return RecordedMatch{}, false, commitCursors(ctx, tx, stored, seen, now)
+	}
+	return commitMatch(ctx, s, tx, watch, seen, presentation, now)
+}
+
+// checkedWatch is a watch whose authority was checked. Checking a worktree can
+// invoke git, so it happens before the writer transaction.
+type checkedWatch struct {
+	reg     Registration
+	allowed bool
+	err     error
+}
+
+func checkWatch(ctx context.Context, s *Store, watchID string) (checkedWatch, error) {
+	reg, err := loadRegistrationByIDTx(ctx, s.db, watchID)
+	if err != nil {
+		return checkedWatch{}, err
+	}
+	allowed, _, err := checkWatchAuthority(s, ctx, reg)
+	return checkedWatch{reg: reg, allowed: allowed, err: err}, nil
+}
+
+// commitMatch stores a match with its cursors, ends the transaction and wakes
+// whoever waits for it.
+func commitMatch(ctx context.Context, s *Store, tx *sql.Tx, watch checkedWatch, seen observation, presentation *PresentationDecision, now time.Time) (RecordedMatch, bool, error) {
+	watchID := watch.reg.WatchID
+	preReg, err := loadRegistrationByIDTx(ctx, tx, watchID)
+	if err != nil {
+		return RecordedMatch{}, false, err
 	}
 	input, cursorUpdates := *seen.match, seen.cursors
-	if (preReg.Lifecycle.State != StateLive && input.SourceKind != "process_output") || !acceptsObservation(preReg, cursorUpdates) {
+	if preReg.Lifecycle.State != StateLive && input.SourceKind != "process_output" {
 		return RecordedMatch{}, false, nil
 	}
-	if preReg.Owner != checked.Owner || !reflect.DeepEqual(preReg.Authority, checked.Authority) || !reflect.DeepEqual(preReg.Conditions, checked.Conditions) {
+	if preReg.Owner != watch.reg.Owner || !reflect.DeepEqual(preReg.Authority, watch.reg.Authority) || !reflect.DeepEqual(preReg.Conditions, watch.reg.Conditions) {
 		return RecordedMatch{}, false, fmt.Errorf("watch changed during authority validation")
 	}
-	if authorityErr != nil {
-		return RecordedMatch{}, false, authorityErr
+	if watch.err != nil {
+		return RecordedMatch{}, false, watch.err
 	}
+	allowed := watch.allowed
 	if allowed && preReg.Owner.Kind == OwnerJob {
 		retired, err := workerRetired(ctx, tx, preReg.Owner.SessionID, preReg.Owner.WorkerJobID)
 		if err != nil {
@@ -158,7 +183,7 @@ func observe(ctx context.Context, s *Store, watchID string, judge func(stored Re
 			return RecordedMatch{}, false, nil
 		}
 	}
-	recorded, inserted, err := insertMatchTx(ctx, tx, strings.TrimSpace(watchID), input, cursorUpdates, now)
+	recorded, inserted, err := insertMatchTx(ctx, tx, watchID, input, cursorUpdates, now)
 	if err != nil || !inserted {
 		if err != nil {
 			return RecordedMatch{}, false, err
