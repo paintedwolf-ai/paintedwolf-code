@@ -35,8 +35,13 @@ func (e execution) neutralizeArgs(sshCommand string) ([]string, error) {
 		"-c", "log.showSignature=false",
 		"-c", "merge.verifySignatures=false",
 		"-c", "advice.detachedHead=false",
+		// Git takes a folder laid out like a repository for one. Its
+		// configuration is read only when the caller names it with --git-dir.
+		"-c", explicitBareRepositoryConfig,
 	}, nil
 }
+
+const explicitBareRepositoryConfig = "safe.bareRepository=explicit"
 
 // agentTransportArgs admit only Git's own transports to an agent's Git: a
 // remote helper (<transport>::) runs a local program the agent named by URL.
@@ -89,6 +94,7 @@ var neutralizePrefixKeys = []string{
 	"log.showSignature",
 	"merge.verifySignatures",
 	"advice.detachedHead",
+	"safe.bareRepository",
 }
 
 // Empty config values still execute drivers, so command flags disable them.

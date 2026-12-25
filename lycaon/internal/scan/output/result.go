@@ -1,6 +1,7 @@
 package output
 
 import (
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -42,6 +43,38 @@ func SecurityCategories(primary api.ScanCategory) []api.ScanCategory {
 	return []api.ScanCategory{primary, api.ScanCategorySecurity}
 }
 
+// RetainUnfinished keeps what an unfinished run found as partial evidence. A
+// run that neither finished nor found anything is a failure. An empty target
+// stands for the whole scan.
+func (r *Result) RetainUnfinished(target, reason string) error {
+	if len(r.Findings) == 0 {
+		return errors.New(reason)
+	}
+	r.Warnings = append(r.Warnings, api.ScanWarning{
+		Kind: api.ScanWarningRunUnfinished, File: target, Message: reason,
+	})
+	return nil
+}
+
+// ReadFiles are the files the scanner names as read and left without a gap. A
+// gap that names no file, or a rule that never ran, leaves none.
+func (r *Result) ReadFiles() map[string]bool {
+	if r == nil {
+		return nil
+	}
+	read := make(map[string]bool, len(r.ScannedPaths))
+	for _, path := range r.ScannedPaths {
+		read[path] = true
+	}
+	for _, warning := range r.Warnings {
+		if warning.File == "" || warning.Kind == api.ScanWarningRuleParseError {
+			return nil
+		}
+		delete(read, warning.File)
+	}
+	return read
+}
+
 // CoverageForResult combines engine gaps with the structured source admission facts.
 func CoverageForResult(result *Result, sourceQuality, admissionMode string) api.ScanCoverageStatus {
 	if result == nil {
@@ -53,7 +86,7 @@ func CoverageForResult(result *Result, sourceQuality, admissionMode string) api.
 	for _, warning := range result.Warnings {
 		switch warning.Kind {
 		case api.ScanWarningRuleParseError, api.ScanWarningFilePartialParse, api.ScanWarningFilePartialSemantics,
-			api.ScanWarningTargetUnscanned, api.ScanWarningSourceMoved:
+			api.ScanWarningTargetUnscanned, api.ScanWarningSourceMoved, api.ScanWarningRunUnfinished:
 			return api.ScanCoveragePartial
 		}
 	}

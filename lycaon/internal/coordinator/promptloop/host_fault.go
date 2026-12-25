@@ -70,6 +70,6 @@ func (l *toolBatch) closeBatchForHostFault(
 	history []api.Message, calls []api.ToolCall, turnTools []string,
 	lastToolTS *time.Time, st *promptLoopTurnState, fault error,
 ) ([]api.Message, []string, error) {
-	history, turnTools, err := l.settleUnattemptedCalls(ctx, sess, sessionID, assistantID, history, calls, turnTools, lastToolTS, st)
+	history, turnTools, err := l.settleUnattemptedCalls(ctx, sess, sessionID, assistantID, history, calls, turnTools, lastToolTS, st, nil)
 	return history, turnTools, errors.Join(fault, err)
 }

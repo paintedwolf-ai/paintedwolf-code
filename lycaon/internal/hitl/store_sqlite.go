@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -174,17 +173,8 @@ func (s *SQLStore) resolveCheckpoint(ctx context.Context, row StoredCheckpoint, 
 	committed.ContentResult = contentResult
 	committed.ResolvedAt = &resolvedAt
 	committed.Resolution = &resolution
-	if err := stageCheckpointDecisionTx(ctx, tx, committed, status); err != nil {
+	if err := recordCheckpointDecisionTx(ctx, tx, committed, status); err != nil {
 		return false, err
-	}
-	applied, err := patchCheckpointDecisionTx(ctx, tx, committed, status)
-	if err != nil {
-		return false, err
-	}
-	if applied {
-		if err := deleteCheckpointDecisionStampTx(ctx, tx, committed); err != nil {
-			return false, err
-		}
 	}
 	if seal != nil {
 		if err := seal(tx, committed); err != nil {
@@ -446,13 +436,6 @@ func resolutionPersonID(r *Resolution) string {
 		return ""
 	}
 	return r.PersonID
-}
-
-func resolutionPolicy(r *Resolution) *authzledger.PolicyIdentity {
-	if r == nil {
-		return nil
-	}
-	return r.Policy
 }
 
 // MaxConsequence merges two band/code pairs for coalesced cards. Band never lowers;

@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/rules"
@@ -23,7 +24,7 @@ import (
 
 // Engine answers whether a tool may appear in the LLM schema and whether it may run.
 type Engine interface {
-	ListForPrompt(ctx context.Context, sess *api.Session, profileID string) []tools.ToolMeta
+	ListForPrompt(ctx context.Context, sess *api.Session, profileID string) ([]tools.ToolMeta, error)
 	EvaluateInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error
 }
 
@@ -42,13 +43,13 @@ type EngineDeps struct {
 	Rules            RuleEvaluator
 	Workflows        WorkflowSource
 	Postures         func(context.Context, *api.Session) (PostureRegistry, error)
-	ToolAccess       func(context.Context, *api.Session) sandbox.ToolAccess
+	ToolAccess       func(context.Context, *api.Session) (sandbox.ToolAccess, error)
 	RejectFormatter  *guidance.ToolRejectFormatter
 	BlockPlane       *toolfeedback.BlockPlane
 	PreInvoke        PreInvokeGuard
-	ProjectRootCount func(context.Context, *api.Session) int
-	ProjectChat      func(context.Context, *api.Session) bool
-	OverlayRootPaths func(context.Context, *api.Session) []string
+	ProjectRootCount func(context.Context, *api.Session) (int, error)
+	ProjectChat      func(context.Context, *api.Session) (bool, error)
+	OverlayRootPaths func(context.Context, *api.Session) ([]string, error)
 	WorkspaceRoots   func(context.Context, *api.Session) ([]projectroot.RootRef, error)
 }
 
@@ -61,9 +62,9 @@ func NewEngine(deps EngineDeps) Engine {
 	return &engine{deps: deps}
 }
 
-func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID string) []tools.ToolMeta {
+func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID string) ([]tools.ToolMeta, error) {
 	if e == nil || e.deps.ToolLister == nil {
-		return nil
+		return nil, nil
 	}
 	if sess != nil && strings.TrimSpace(sess.ID) != "" {
 		ctx = sandbox.WithSessionID(ctx, sess.ID)
@@ -74,19 +75,31 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 	}
 	filter := platform.ToolFilter{ProfileID: profileID, SurfaceID: coordinatorSurfaceFromContext(ctx), PythonSession: toolcontract.SessionPythonSource(sess, pythonSource)}
 	if e.deps.ToolAccess != nil {
-		filter.ToolAccess = e.deps.ToolAccess(ctx, sess)
+		access, err := e.deps.ToolAccess(ctx, sess)
+		if err != nil {
+			return nil, err
+		}
+		filter.ToolAccess = access
 	}
 	if roots, ok := coordinatorTurnFrameProjectRootCount(ctx); ok {
 		filter.ProjectRootCount = roots
 		filter.Rootless = roots == 0
 	} else if e.deps.ProjectRootCount != nil && sess != nil {
-		filter.ProjectRootCount = e.deps.ProjectRootCount(ctx, sess)
+		count, err := e.deps.ProjectRootCount(ctx, sess)
+		if err != nil {
+			return nil, err
+		}
+		filter.ProjectRootCount = count
 		filter.Rootless = filter.ProjectRootCount == 0
 	}
 	if profileID != toolcontract.CoordinatorProfileID {
 		filter.OmitStandingDraft = true
 	} else if e.deps.ProjectChat != nil && sess != nil {
-		filter.OmitStandingDraft = !e.deps.ProjectChat(ctx, sess)
+		projectChat, err := e.deps.ProjectChat(ctx, sess)
+		if err != nil {
+			return nil, err
+		}
+		filter.OmitStandingDraft = !projectChat
 	} else if sess != nil && strings.TrimSpace(sess.ProjectID) == "" {
 		filter.OmitStandingDraft = true
 	}
@@ -108,16 +121,20 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 			continue
 		}
 		_, outcome, err := e.checkInvocation(ctx, sess, meta.Name, nil, facts)
+		var unread *noticeerr.UnreadError
+		if errors.As(err, &unread) {
+			return nil, err
+		}
 		if err != nil || (outcome != nil && !outcome.Allowed) {
 			continue
 		}
 		out = append(out, meta)
 	}
-	return out
+	return out, nil
 }
 
 func (e *engine) EvaluateInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error {
-	evalCtx, outcome, err := e.checkInvocation(ctx, sess, toolName, args, func() (policyFacts, error) { return capturePolicyFacts(ctx, e.deps, sess) })
+	evalCtx, outcome, err := unreadProject(e.checkInvocation(ctx, sess, toolName, args, func() (policyFacts, error) { return capturePolicyFacts(ctx, e.deps, sess) }))
 	if err != nil {
 		return err
 	}
@@ -146,6 +163,16 @@ func (e *engine) checkInvocation(ctx context.Context, sess *api.Session, tool st
 	outcome, err := e.deps.Rules.Evaluate(ctx, eval)
 	if err != nil && errors.Is(err, settingsoverlay.ErrFormatInvalid) && isOverlayRemediationWrite(ctx, e.deps, sess, eval, tool, args) {
 		return eval, outcome, nil
+	}
+	return eval, outcome, err
+}
+
+// unreadProject refuses the call with its own code when the project's rules,
+// postures or roots could not be read.
+func unreadProject(eval rules.EvalContext, outcome *rules.RuleOutcome, err error) (rules.EvalContext, *rules.RuleOutcome, error) {
+	var unread *noticeerr.UnreadError
+	if errors.As(err, &unread) && unread.Notice == api.NoticeCodeProjectSettingsUnreadable {
+		return eval, &rules.RuleOutcome{Code: policycode.ProjectSettingsUnreadable, Message: "the project's settings could not be read"}, nil
 	}
 	return eval, outcome, err
 }

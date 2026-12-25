@@ -8,15 +8,13 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestRestoreProgressBoundsRepeatedFilesAndBytes(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "pending.json")
-	restore := &pendingRestore{markerPath: path, marker: PendingMarker{StagingDir: t.TempDir()}, appliedSet: map[string]struct{}{}}
+	restore := &pendingRestore{markerPath: path, marker: PendingMarker{StagingDir: t.TempDir()}}
 	testutil.FailErr(t, "seed pending decision", writeMarker(path, restore.marker))
 	read := func() int {
 		raw, err := os.ReadFile(filepath.Join(restore.marker.StagingDir, restoreProgressName))
@@ -28,36 +26,36 @@ func TestRestoreProgressBoundsRepeatedFilesAndBytes(t *testing.T) {
 		testutil.FailErr(t, "decode durable cursor", json.Unmarshal(raw, &progress))
 		return progress.Completed
 	}
-	for i := range restoreProgressFiles - 1 {
-		testutil.FailErr(t, "record bounded small file", restore.recordApplied(fmt.Sprint(i), 1, i+1))
+	for range restoreProgressFiles - 1 {
+		testutil.FailErr(t, "record bounded small file", restore.recordCompleted(1))
 		if read() != 0 {
 			t.Fatal("rewrote complete manifest for an individual small file")
 		}
 	}
-	testutil.FailErr(t, "checkpoint file-count boundary", restore.recordApplied("count-boundary", 1, restore.completed+1))
+	testutil.FailErr(t, "checkpoint file-count boundary", restore.recordCompleted(1))
 	if read() != restoreProgressFiles {
 		t.Fatal("file-count progress was not durable")
 	}
-	testutil.FailErr(t, "record partial byte batch", restore.recordApplied("first-half", restoreProgressBytes/2, restore.completed+1))
+	testutil.FailErr(t, "record partial byte batch", restore.recordCompleted(restoreProgressBytes/2))
 	if read() != restoreProgressFiles {
 		t.Fatal("partial byte batch forced a checkpoint")
 	}
-	testutil.FailErr(t, "checkpoint byte boundary", restore.recordApplied("second-half", restoreProgressBytes/2, restore.completed+1))
+	testutil.FailErr(t, "checkpoint byte boundary", restore.recordCompleted(restoreProgressBytes/2))
 	if read() != restoreProgressFiles+2 {
 		t.Fatal("byte-bound progress was not durable")
 	}
-	testutil.FailErr(t, "checkpoint large file immediately", restore.recordApplied("large", restoreProgressBytes*4, restore.completed+1))
+	testutil.FailErr(t, "checkpoint large file immediately", restore.recordCompleted(restoreProgressBytes*4))
 	if read() != restoreProgressFiles+3 {
 		t.Fatal("large file left for avoidable replay")
 	}
-	testutil.FailErr(t, "record final partial batch", restore.recordApplied("partial", 1, restore.completed+1))
-	restore.recordFailure(errors.New("interrupted operation"))
+	testutil.FailErr(t, "record final partial batch", restore.recordCompleted(1))
+	testutil.FailErr(t, "record failure", restore.recordFailure(errors.New("interrupted operation")))
 	raw, err := os.ReadFile(path)
 	testutil.FailErr(t, "read failed marker", err)
 	var marker PendingMarker
 	testutil.FailErr(t, "decode failed marker", json.Unmarshal(raw, &marker))
-	if len(marker.Applied) != restoreProgressFiles+4 || marker.FailedAt == "" {
-		t.Fatal("reported failure lost completed progress")
+	if marker.FailedAt == "" || marker.FailureDetail != "interrupted operation" || read() != restoreProgressFiles+3 {
+		t.Fatal("reported failure changed the recorded progress")
 	}
 }
 
@@ -77,19 +75,7 @@ func TestRestoreCompletesWithUnusableProgress(t *testing.T) {
 
 func testRestoreReplayPrefix(t *testing.T, prefix int, damage string) {
 	t.Helper()
-	root := t.TempDir()
-	path := filepath.Join(root, storeRelPath)
-	database := testdbfixture.OpenPath(t, path)
-	testutil.FailErr(t, "create retained drafts", os.Mkdir(filepath.Join(root, "drafts"), 0o700))
-	for i := range restoreProgressFiles + 1 {
-		testutil.FailErr(t, "seed retained body", os.WriteFile(filepath.Join(root, "drafts", fmt.Sprint(i)), []byte(fmt.Sprint(i)), 0o600))
-	}
-	plan, err := db.PlanUpgrade(t.Context(), database)
-	testutil.FailErr(t, "plan fixture recovery", err)
-	testutil.FailErr(t, "capture fixture recovery", CaptureUpgradeRecovery(t.Context(), CreateOpts{ConfigDir: root, DBPath: path, SQLDB: database, SchemaUserVersion: db.SchemaVersion}, plan, "test"))
-	_, err = StageLatestUpgradeRecovery(t.Context(), StageOpts{ConfigDir: root, DBPath: path, SQLDB: database, SchemaVersion: db.SchemaVersion})
-	testutil.FailErr(t, "stage fixture recovery", err)
-	testutil.FailErr(t, "close source", database.Close())
+	root, _ := stageDraftRestore(t, restoreProgressFiles+1)
 	restore, err := loadPendingRestore(root)
 	testutil.FailErr(t, "load pending restore", err)
 	testutil.FailErr(t, "prepare destinations", restore.prepareFileDestinations(root))
@@ -122,7 +108,7 @@ func testRestoreReplayPrefix(t *testing.T, prefix int, damage string) {
 	if damage != "" {
 		expected = 0
 	}
-	if len(resumed.applied) != expected {
+	if resumed.completed != expected {
 		t.Fatal("durable cursor did not preserve exactly the checkpointed prefix")
 	}
 	testutil.FailErr(t, "replay durable files and complete", ApplyPending(t.Context(), root))
@@ -163,7 +149,7 @@ func TestRestoreProgressReplaysUnusableCursor(t *testing.T) {
 	for _, invalid := range []string{"identity", "count", "version", "absent", "json"} {
 		t.Run(invalid, func(t *testing.T) {
 			t.Parallel()
-			restore := &pendingRestore{marker: PendingMarker{StagingDir: t.TempDir(), Files: []PendingFile{{RelPath: "drafts/body"}}}, appliedSet: map[string]struct{}{}}
+			restore := &pendingRestore{marker: PendingMarker{StagingDir: t.TempDir(), Files: []PendingFile{{RelPath: "drafts/body"}}}}
 			identity, err := restore.progressBinding()
 			testutil.FailErr(t, "bind decision", err)
 			progress := restoreProgress{Version: 1, Identity: identity, Completed: 1}
@@ -181,7 +167,8 @@ func TestRestoreProgressReplaysUnusableCursor(t *testing.T) {
 				raw = []byte("{broken")
 			}
 			testutil.FailErr(t, "seed invalid cursor", os.WriteFile(filepath.Join(restore.marker.StagingDir, restoreProgressName), raw, 0o600))
-			if err := restore.loadProgress(); err != nil || len(restore.applied) != 0 {
+			restore.loadProgress()
+			if restore.completed != 0 {
 				t.Fatal("invalid cursor skipped work")
 			}
 		})
@@ -191,28 +178,18 @@ func TestRestoreProgressReplaysUnusableCursor(t *testing.T) {
 func TestRestoreProgressChecksCheckpointedDeletion(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	restore := &pendingRestore{markerPath: filepath.Join(root, "pending.json"), marker: PendingMarker{StagingDir: t.TempDir(), DeleteRelPaths: []string{"approvals.yaml"}}, appliedSet: map[string]struct{}{}, completed: 1}
-	testutil.FailErr(t, "checkpoint deletion", restore.checkpointProgress())
+	recorded := &pendingRestore{markerPath: filepath.Join(root, "pending.json"), marker: PendingMarker{StagingDir: t.TempDir(), DeleteRelPaths: []string{"approvals.yaml"}}, completed: 1}
+	testutil.FailErr(t, "checkpoint deletion", recorded.checkpointProgress())
 	path := filepath.Join(root, "approvals.yaml")
 	testutil.FailErr(t, "seed incomplete deletion", os.WriteFile(path, []byte("retained"), 0o600))
-	if err := restore.loadProgress(); err != nil || len(restore.applied) != 0 {
+	resumed := &pendingRestore{markerPath: recorded.markerPath, marker: recorded.marker}
+	resumed.loadProgress()
+	if resumed.completed != 0 {
 		t.Fatal("cursor prevented replay of a deletion still present")
 	}
 	testutil.FailErr(t, "finish deletion", os.Remove(path))
-	testutil.FailErr(t, "resume completed deletion", restore.loadProgress())
-	if len(restore.applied) != 1 {
+	resumed.loadProgress()
+	if resumed.completed != 1 {
 		t.Fatal("completed deletion not resumed")
-	}
-}
-
-func TestRestoreProgressPreservesDeletionInspectionError(t *testing.T) {
-	t.Parallel()
-	root := filepath.Join(t.TempDir(), "not-a-directory")
-	testutil.FailErr(t, "seed invalid destination parent", os.WriteFile(root, []byte("kept"), 0o600))
-	restore := &pendingRestore{markerPath: filepath.Join(root, "pending.json"), marker: PendingMarker{StagingDir: t.TempDir(), DeleteRelPaths: []string{"approvals.yaml"}}, appliedSet: map[string]struct{}{}, completed: 1}
-	testutil.FailErr(t, "checkpoint deletion", restore.checkpointProgress())
-	var pathError *os.PathError
-	if err := restore.loadProgress(); !errors.As(err, &pathError) {
-		t.Fatalf("lost deletion inspection cause: %v", err)
 	}
 }

@@ -51,7 +51,7 @@ rules:
 	testutil.FailErr(t, "new approval store", err)
 	service, err := hostresources.NewService(t.TempDir())
 	testutil.FailErr(t, "new host resource service", err)
-	service.SetPolicyBinder(func(_ context.Context, project hostresources.ProjectContext) hostresources.PolicyEvaluator {
+	service.SetPolicyBinder(func(_ context.Context, project hostresources.ProjectContext) (hostresources.PolicyEvaluator, error) {
 		rules := approvalStore.Get(llm.SettingsScopeGlobal, settings.ProjectRef{Dir: project.Dir}).Rules
 		return func(id, _ string) hostresources.PolicyDecision {
 			effect, _, matched := settings.EvaluateHostResourceSubjects(
@@ -69,7 +69,7 @@ rules:
 			return hostresources.PolicyDecision{
 				Access: hostresources.Access(effect), Setting: setting,
 			}
-		}
+		}, nil
 	})
 	deps.Core.Settings.Approvals = approvalStore
 	deps.Host.HostResources = service

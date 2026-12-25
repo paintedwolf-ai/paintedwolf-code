@@ -413,10 +413,37 @@ func (s *Store) SetCharter(ctx context.Context, actor Actor, op Op, workerID str
 	})
 }
 
-// OpenLaneRoots lists the current lane of every open worker, for the host
-// paths that keep branch trees on disk.
-func (s *Store) OpenLaneRoots(ctx context.Context) ([]string, error) {
-	return s.q.ListOpenWorkerLaneRefs(ctx)
+// LaneState is what the store knows of a worker's lanes.
+type LaneState struct {
+	// Generation is the current lane; earlier ones were left.
+	Generation int64
+	// Ended is true once the worker was closed or removed.
+	Ended bool
+}
+
+// LaneStates returns the lanes of the workers among ids that the store holds
+// or removed. A worker it has never held is absent.
+func (s *Store) LaneStates(ctx context.Context, ids []string) (map[string]LaneState, error) {
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.q.ListWorkerLaneStates(ctx, string(raw))
+	if err != nil {
+		return nil, err
+	}
+	removed, err := s.q.RemovedRecords(ctx, db.RemovedWorker, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]LaneState, len(rows)+len(removed))
+	for id := range removed {
+		out[id] = LaneState{Ended: true}
+	}
+	for _, row := range rows {
+		out[row.ID] = LaneState{Generation: row.Generation, Ended: row.Closed != 0}
+	}
+	return out, nil
 }
 
 // ByWorkflowRun lists all workers bound to runID in creation order.

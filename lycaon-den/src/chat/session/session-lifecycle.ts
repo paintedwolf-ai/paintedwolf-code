@@ -165,6 +165,7 @@ export async function enrichCreatedSession(
     projectDir,
     transcript,
     projects,
+    shouldApply,
   );
   if (!shouldApply()) return;
   applySessionBootstrapAuxiliaryChrome(appStore, bootstrap, installedSession);
@@ -307,7 +308,6 @@ export async function resumeChatSession(
       if (appStore.state.currentSession?.id?.trim() === sid) {
         if (recents) registerRecentTitle(recents, cached.session);
         const reconciled = await reconcileActiveScope(appStore, client, projects, {
-          resumeVisible: true,
           fromSessionSwitch: true,
           shouldApply,
           signal: opts?.signal,
@@ -334,7 +334,6 @@ export async function resumeChatSession(
   }
   const projectDir = session.workspace_path?.trim() ?? "";
   installSessionBootstrapChrome(appStore, bootstrap);
-  resumeProjectEventsAfter(bootstrap.event_cursor);
   // Registration preserves recent ordering.
   if (recents) registerRecentTitle(recents, session);
   await yieldUiThreadIfNeeded(transcript.messages);
@@ -346,8 +345,10 @@ export async function resumeChatSession(
     projectDir,
     transcript,
     projects,
+    shouldApply,
   );
   if (!shouldApply()) return;
+  resumeProjectEventsAfter(bootstrap.event_cursor);
   applySessionBootstrapAuxiliaryChrome(appStore, bootstrap);
   if (scope) rememberSessionChatFromStore(appStore, scope);
 }

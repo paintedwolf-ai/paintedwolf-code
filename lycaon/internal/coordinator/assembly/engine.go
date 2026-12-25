@@ -41,7 +41,7 @@ type ActiveWorkflowManifest struct {
 
 // WorkflowManifestSource supplies active workflow manifest fields for assembly.
 type WorkflowManifestSource interface {
-	ActiveManifest(ctx context.Context, sessionID string) (ActiveWorkflowManifest, bool)
+	ActiveManifest(ctx context.Context, sessionID string) (ActiveWorkflowManifest, error)
 }
 
 // ScanGuidanceHook prepends ephemeral scan guidance before LLM completion.
@@ -62,10 +62,10 @@ type BoardOrientReadyRecorder interface {
 }
 
 // WorkspaceRootsLoader supplies prompt workspace root rows for a session.
-type WorkspaceRootsLoader func(ctx context.Context, sess *api.Session) (roots []map[string]any, rootCount int, activePath string, omittedCount int)
+type WorkspaceRootsLoader func(ctx context.Context, sess *api.Session) (roots []map[string]any, rootCount int, activePath string, omittedCount int, err error)
 
 // ProjectOverlayRootPaths resolves ordered overlay root paths for prompt/rules warm.
-type ProjectOverlayRootPaths func(ctx context.Context, sess *api.Session) []string
+type ProjectOverlayRootPaths func(ctx context.Context, sess *api.Session) ([]string, error)
 
 // SessionView resolves the catalog-derived registries for a session turn.
 // When wired its answer is authoritative; unwired means device (Active) loaders.
@@ -135,7 +135,7 @@ type AssemblyDeps struct {
 	ProjectOverlayRootPaths ProjectOverlayRootPaths
 	SessionView             SessionView
 	AgentsMD                AgentsMD
-	Limits                  func(context.Context, *api.Session) settings.SessionLimits
+	Limits                  func(context.Context, *api.Session) (settings.SessionLimits, error)
 	WorkerSummaryMaxChars   func(context.Context, *api.Session) (int, error)
 	Agents                  AgentProfileResolver
 	Workflows               WorkflowManifestSource
@@ -256,6 +256,9 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	}
 
 	turn := e.cache.LoadTurn(sess.ID)
+	if err := prompt.loadWorkspaceRoots(ctx, sess, turn); err != nil {
+		return nil, err
+	}
 	if err := contextAssembler.prepareWatchDelivery(ctx, sess, turn); err != nil {
 		return nil, err
 	}

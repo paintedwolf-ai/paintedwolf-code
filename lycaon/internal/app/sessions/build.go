@@ -181,12 +181,15 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 
 func wireSessionToolSources(mgr *session.Host, host *toolhost.Runtime, hostResources *hostresources.Service) {
 	if host != nil && host.Boundary != nil {
-		host.Boundary.SetProfileSource(func(ctx context.Context, sessionID string) []sandbox.ToolProfile {
+		host.Boundary.SetProfileSource(func(ctx context.Context, sessionID string) ([]sandbox.ToolProfile, error) {
 			view := mgr.Catalog.ViewForSessionID(ctx, sessionID)
 			if view == nil {
-				return nil
+				return nil, nil
 			}
-			return mgr.Profiles.ConstrainCommandProfiles(ctx, sessionID, view.ToolProfiles)
+			if view.Unavailable != nil {
+				return nil, view.Unavailable
+			}
+			return mgr.Profiles.ConstrainCommandProfiles(ctx, sessionID, view.ToolProfiles), nil
 		})
 		if host.Executor != nil {
 			host.Executor.Metadata.SetListingProfile(host.Boundary.WithListingProfile)

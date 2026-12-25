@@ -281,7 +281,7 @@ func TestDetectionCardsNeverMintAFamilyPredicate(t *testing.T) {
 		if offer.Subject != gate.ReuseExactAction {
 			t.Fatalf("offer subject = %q, want exact_action: %+v", offer.Subject, offer)
 		}
-		if len(offer.Grant.ExactActionSet) == 0 {
+		if (len(offer.Grant.ExactActionSet) == 0) != offer.Disabled {
 			t.Fatalf("detection offer missing ExactActionSet: %+v", offer)
 		}
 	}

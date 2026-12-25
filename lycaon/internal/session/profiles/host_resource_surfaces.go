@@ -110,7 +110,7 @@ func (m *Service) ToolProfile(ctx context.Context, sess *api.Session, profileID 
 		return sandbox.ToolProfile{}, false
 	}
 	view := m.catalog.ViewForSession(ctx, sess)
-	if view == nil {
+	if view == nil || view.Unavailable != nil {
 		return sandbox.ToolProfile{}, false
 	}
 	for _, profile := range view.ToolProfiles {

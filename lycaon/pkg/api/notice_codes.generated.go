@@ -8,7 +8,9 @@ const (
 	NoticeCodeGroundingEscalated           NoticeCode = "grounding_escalated"
 	NoticeCodeHostFault                    NoticeCode = "host_fault"
 	NoticeCodeModelRefused                 NoticeCode = "model_refused"
+	NoticeCodePolicyRulesUnreadable        NoticeCode = "policy_rules_unreadable"
 	NoticeCodeProjectMutationInProgress    NoticeCode = "project_mutation_in_progress"
+	NoticeCodeProjectSettingsUnreadable    NoticeCode = "project_settings_unreadable"
 	NoticeCodePromptFailed                 NoticeCode = "prompt_failed"
 	NoticeCodePromptFileLimit              NoticeCode = "prompt_file_limit"
 	NoticeCodeProviderContextTooSmall      NoticeCode = "provider_context_too_small"
@@ -31,6 +33,7 @@ const (
 	NoticeCodeUserImageNotVisible          NoticeCode = "user_image_not_visible"
 	NoticeCodeWorkflowActive               NoticeCode = "workflow_active"
 	NoticeCodeWorkflowNotRunnable          NoticeCode = "workflow_not_runnable"
+	NoticeCodeWorkflowPhaseMissing         NoticeCode = "workflow_phase_missing"
 	NoticeCodeWorkflowVersionUnavailable   NoticeCode = "workflow_version_unavailable"
 	NoticeCodeWorktreeStale                NoticeCode = "worktree_stale"
 )

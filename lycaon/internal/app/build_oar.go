@@ -76,12 +76,12 @@ func (b *serveBuilder) wireOARBlockPlane() error {
 	pipeline.EnableAnchor(oar.AnchorContentToolResult)
 
 	mgr := b.sessions.Manager
-	pipeline.SetRuleSetFor(func(ctx context.Context, sessionID string) *oar.RuleSet {
+	pipeline.SetRuleSetFor(func(ctx context.Context, sessionID string) (*oar.RuleSet, error) {
 		view := mgr.Catalog.ViewForSessionID(ctx, sessionID)
 		if view == nil {
-			return nil
+			return nil, nil
 		}
-		return view.Rules
+		return view.Rules, view.Unavailable
 	})
 	releaseAnchors := anchor.SetAnchorsFor(func(ctx context.Context, sessionID string) *anchor.Registry {
 		view := mgr.Catalog.ViewForSessionID(ctx, sessionID)

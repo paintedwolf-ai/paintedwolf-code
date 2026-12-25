@@ -40,11 +40,6 @@ func (findingsJSONParser) Parse(raw []byte) (*Result, error) {
 		Findings:   make([]api.SecurityFinding, 0, len(*payload.Findings)),
 	}
 	for _, row := range *payload.Findings {
-		ruleID := strings.TrimSpace(row.RuleID)
-		if ruleID == "" {
-			// Skip rows with no rule id; keep the rest of the report.
-			continue
-		}
 		locs := make([]api.SecurityFindingLocation, 0, len(row.Locations))
 		for _, loc := range row.Locations {
 			startLine := loc.StartLine
@@ -58,7 +53,7 @@ func (findingsJSONParser) Parse(raw []byte) (*Result, error) {
 		}
 		result.Findings = append(result.Findings, scanfindings.BuildSecurityFinding(scanfindings.FindingBuildOpts{
 			DriverID:   OutputParserFindingsJSON,
-			RuleID:     ruleID,
+			RuleID:     row.RuleID,
 			Level:      normalizeFindingsJSONLevel(row.Level),
 			Message:    row.Message,
 			Kind:       api.FindingKindCustom,

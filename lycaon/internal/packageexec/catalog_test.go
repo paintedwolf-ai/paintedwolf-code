@@ -71,7 +71,7 @@ func TestCatalogCoversHighRiskPackageActions(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.command, func(t *testing.T) {
 			service := offlineService(cat)
-			execution, err := service.Preflight(t.Context(), map[string]any{"command": test.command}, "")
+			execution, err := service.Preflight(t.Context(), map[string]any{"command": test.command}, "", "")
 			testutil.FailErr(t, "preflight package command", err)
 			if execution == nil || execution.Manager != test.manager || len(execution.Packages) == 0 {
 				t.Fatalf("execution = %#v", execution)
@@ -88,7 +88,7 @@ func TestCatalogLeavesOrdinaryDependencyWorkQuiet(t *testing.T) {
 	testutil.FailErr(t, "load package execution catalog", err)
 	service := offlineService(cat)
 	for _, command := range []string{
-		"npm ci", "npm install", "pnpm install --frozen-lockfile",
+		"npm ci", "npm install", "npm --prefix web ci", "npm --prefix web install", "npm install --prefix web", "yarn", "timeout 60 npm ci", "nice -n 5 npm install", "bash -xc 'npm ci'", "pnpm install --frozen-lockfile",
 		"pip install -r requirements.txt", "uv sync --frozen", "bundle install",
 		"cargo build --locked", "go mod download", "dotnet restore", "mvn package",
 		"go run ./cmd/local-tool", "uv run script.py",
@@ -96,7 +96,7 @@ func TestCatalogLeavesOrdinaryDependencyWorkQuiet(t *testing.T) {
 		"dart pub get", "mix deps.get", "luarocks make", "conan install .", "scarb build",
 		"dotnet add reference ../Lib/Lib.csproj",
 	} {
-		execution, preflightErr := service.Preflight(t.Context(), map[string]any{"command": command}, "")
+		execution, preflightErr := service.Preflight(t.Context(), map[string]any{"command": command}, "", "")
 		testutil.FailErr(t, "preflight ordinary dependency command", preflightErr)
 		if execution != nil {
 			t.Errorf("%q classified as %#v", command, execution)
@@ -113,7 +113,7 @@ func TestCampaignStyleUnclaimedInstallStillGetsTheBoundary(t *testing.T) {
 		"npm install internal-tool-that-does-not-exist",
 		"npx internal-tool-that-does-not-exist",
 	} {
-		execution, preflightErr := service.Preflight(t.Context(), map[string]any{"command": command}, "")
+		execution, preflightErr := service.Preflight(t.Context(), map[string]any{"command": command}, "", "")
 		testutil.FailErr(t, "preflight unclaimed package command", preflightErr)
 		if execution == nil {
 			t.Fatalf("%q boundary = %#v", command, execution)
@@ -170,7 +170,7 @@ func TestRegistryPreflightCarriesAgeSourceAndAttestation(t *testing.T) {
 	service := &Service{catalog: cat, client: client, now: func() time.Time {
 		return time.Date(2026, 8, 27, 0, 0, 0, 0, time.UTC)
 	}}
-	execution, err := service.Preflight(context.Background(), map[string]any{"command": "npx create-vite@6.1.0 demo"}, "")
+	execution, err := service.Preflight(context.Background(), map[string]any{"command": "npx create-vite@6.1.0 demo"}, "", "")
 	testutil.FailErr(t, "preflight resolved package", err)
 	pkg := execution.Packages[0]
 	if pkg.Status != api.PackageIdentityResolved || pkg.ResolvedVersion != "6.1.0" || pkg.AgeDays == nil || *pkg.AgeDays != 7 {
@@ -196,7 +196,7 @@ func TestRegistryPreflightDistinguishesNotFoundFromUnavailable(t *testing.T) {
 		now: time.Now,
 	}
 	execution, preflightErr := service.Preflight(
-		t.Context(), map[string]any{"command": "npm install unclaimed-company-tool"}, "",
+		t.Context(), map[string]any{"command": "npm install unclaimed-company-tool"}, "", "",
 	)
 	testutil.FailErr(t, "preflight not-found package", preflightErr)
 	if execution == nil || len(execution.Packages) != 1 || execution.Packages[0].Status != api.PackageIdentityNotFound {
@@ -276,7 +276,7 @@ func TestPipCacheAndCertificateOptionsPreservePackageIdentity(t *testing.T) {
 			"--cache-dir=/tmp/package-cache --cert=/tmp/cacert.pem --timeout=30",
 		} {
 			for _, command := range []string{executable + " install " + options + " colorama==0.4.6", executable + " install colorama==0.4.6 " + options} {
-				got, preflightErr := service.Preflight(t.Context(), map[string]any{"command": command}, "")
+				got, preflightErr := service.Preflight(t.Context(), map[string]any{"command": command}, "", "")
 				testutil.FailErr(t, "classify pip options", preflightErr)
 				if got == nil || len(got.Packages) != 1 || got.Packages[0].Name != "colorama" || got.Packages[0].RequestedVersion != "0.4.6" {
 					t.Fatalf("%q execution=%+v", command, got)
@@ -291,10 +291,41 @@ func TestBunRuntimeFlagDoesNotConsumePackage(t *testing.T) {
 	testutil.FailErr(t, "load package catalog", err)
 	service := offlineService(cat)
 	for _, command := range []string{"bunx --bun cowsay@1.6.0 hello", "bun x --bun cowsay@1.6.0 hello", "bunx -p cowsay@1.6.0 cowsay hello", "bun x -p cowsay@1.6.0 cowsay hello"} {
-		got, preflightErr := service.Preflight(t.Context(), map[string]any{"command": command}, "")
+		got, preflightErr := service.Preflight(t.Context(), map[string]any{"command": command}, "", "")
 		testutil.FailErr(t, "classify bun runtime option", preflightErr)
 		if got == nil || len(got.Packages) != 1 || got.Packages[0].Name != "cowsay" {
 			t.Fatalf("%q execution=%+v", command, got)
+		}
+	}
+}
+
+// A package run is the same action behind a program that only starts another
+// one, and with the tool's own options before the verb.
+func TestPackageRunIsRecognizedBehindEveryWrapper(t *testing.T) {
+	cat, err := loadCatalog()
+	testutil.FailErr(t, "load package execution catalog", err)
+	service := offlineService(cat)
+	starts := []string{"env CI=1 %s", "env -C web %s", "timeout -k 5 -- 60 %s", "nice -n 5 %s", "xargs -n 1 %s", "bash -xc '%s'", "bash -eo pipefail -c '%s'"}
+	for name, w := range cat.wrappers {
+		switch w.Mode {
+		case "module_command":
+		case "shell_command", "posix_shell_command":
+			starts = append(starts, name+" "+w.CommandFlags[0]+" '%s'")
+		default:
+			starts = append(starts, name+" "+strings.Repeat("60 ", w.Operands)+"%s")
+		}
+	}
+	for _, run := range []string{
+		"npx cowsay@1.6.0", "npm --prefix web install cowsay@1.6.0", "npm --prefix=web install cowsay@1.6.0",
+		"npm install --prefix web cowsay@1.6.0", "pnpm -C web add cowsay@1.6.0", "yarn --cwd web dlx cowsay@1.6.0",
+	} {
+		for _, start := range append(starts, "%s") {
+			command := fmt.Sprintf(start, run)
+			execution, err := service.Preflight(t.Context(), map[string]any{"command": command}, "", "")
+			testutil.FailErr(t, "preflight "+command, err)
+			if execution == nil || len(execution.Packages) != 1 || execution.Packages[0].Name != "cowsay" {
+				t.Errorf("%q: %+v", command, execution)
+			}
 		}
 	}
 }

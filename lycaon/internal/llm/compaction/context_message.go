@@ -105,7 +105,7 @@ func ContextMessageFromAPI(m api.Message) ContextMessage {
 		if out.Content == "" {
 			out.Content = m.ToolResult.Content
 		}
-		out.CheckpointDecision = m.ToolResult.CheckpointDecision
+		out.CheckpointDecision = m.ToolResult.AsModelReads().CheckpointDecision
 		out.ToolFeedback = append([]api.ToolFeedback(nil), m.ToolResult.Feedback...)
 		out.ToolCallID = m.ToolResult.ToolCallID
 		out.ToolName = m.ToolResult.Tool

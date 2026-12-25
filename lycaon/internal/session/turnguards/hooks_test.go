@@ -61,7 +61,7 @@ func (s stubState) ForSessionWithReading(ctx context.Context, sess *api.Session)
 func readingFromImplementState(state surface.ImplementSessionState) workeroutcomes.ParentReading {
 	reading := workeroutcomes.ParentReading{
 		Generation:         state.WorkerGeneration,
-		Known:              !state.WorkerReadUnknown,
+		Known:              state.WorkersUnread == nil,
 		PendingOverlayJobs: append([]string(nil), state.PendingOverlayIDs...),
 	}
 	for i := 0; i < state.WorkersInFlight; i++ {
@@ -114,7 +114,8 @@ func (stubFeedback) DeliverPostToolResult(_ context.Context, _ string, output st
 	return output, guidance.ToolResultFacts{}
 }
 
-func TestBeforeToolObservesWaitVisibility(t *testing.T) {
+func preInvokeService(t *testing.T, state State) *Service {
+	t.Helper()
 	testutil.FailErr(t, "install anchors", anchorcatalog.InstallBundled())
 	loader, err := oar.NewLoader(filepath.Join("..", "..", "..", "..", "schemas"))
 	testutil.FailErr(t, "oar.NewLoader", err)
@@ -127,9 +128,23 @@ func TestBeforeToolObservesWaitVisibility(t *testing.T) {
 	policy.SetSources(nil, nil, nil, stubFeedback{}, nil)
 	policy.SetPipeline(pipeline)
 
-	svc := New(nil, policy, nil, nil, stubState{}, nil, nil, nil, nil, nil, nil, nil)
+	svc := New(nil, policy, nil, nil, state, nil, nil, nil, nil, nil, nil, nil)
 	svc.SetSurface(stubSurface{})
+	return svc
+}
 
+// No worker goes out while it is unknown whether the run waits for a person.
+func TestBeforeToolHoldsATaskWhileItsWorkflowIsUnread(t *testing.T) {
+	unread := errors.New("run cannot be read")
+	svc := preInvokeService(t, stubState{state: surface.ImplementSessionState{WorkflowUnread: unread}})
+	sess := &api.Session{ID: "coord-1", Posture: api.SessionPostureBuild}
+	if _, _, err := svc.BeforeTool(t.Context(), sess, nil, "task", map[string]any{"prompt": "work", "agent_type": "path-explorer"}); !errors.Is(err, unread) {
+		t.Fatalf("task while the workflow is unread = %v", err)
+	}
+}
+
+func TestBeforeToolObservesWaitVisibility(t *testing.T) {
+	svc := preInvokeService(t, stubState{})
 	sess := &api.Session{ID: "coord-1", Posture: api.SessionPostureBuild}
 	history := []api.Message{{
 		Role:      api.MessageRoleAssistant,
@@ -138,7 +153,7 @@ func TestBeforeToolObservesWaitVisibility(t *testing.T) {
 	}}
 
 	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"wait"}))
-	_, _, err = svc.BeforeTool(ctx, sess, history, "wait", map[string]any{"timeout_ms": 60000})
+	_, _, err := svc.BeforeTool(ctx, sess, history, "wait", map[string]any{"timeout_ms": 60000})
 	refusal, rejected := guidance.RefusalFromError(err)
 	if !rejected || refusal.Code().String() != policycode.WaitHiddenText.String() {
 		t.Fatalf("expected %s refusal, got %v", policycode.WaitHiddenText, err)
@@ -293,9 +308,13 @@ func (s stubPlanCloseout) CheckSessionCloseout(context.Context, string, string) 
 type stubWorkspace struct{ path string }
 
 func (w stubWorkspace) ActivePath(context.Context, *api.Session) (string, error) { return w.path, nil }
-func (w stubWorkspace) SettingsPath(context.Context, *api.Session) string        { return w.path }
-func (w stubWorkspace) RootCount(context.Context, *api.Session) int              { return 1 }
-func (w stubWorkspace) SettingsRoots(context.Context, *api.Session) []string     { return []string{w.path} }
+func (w stubWorkspace) SettingsPath(context.Context, *api.Session) (string, error) {
+	return w.path, nil
+}
+func (w stubWorkspace) RootCount(context.Context, *api.Session) (int, error) { return 1, nil }
+func (w stubWorkspace) SettingsRoots(context.Context, *api.Session) ([]string, error) {
+	return []string{w.path}, nil
+}
 
 func TestPlanCloseoutBlocksUnmetCriteriaAndAssertCompletion(t *testing.T) {
 	testutil.FailErr(t, "install anchors", anchorcatalog.InstallBundled())

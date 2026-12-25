@@ -184,9 +184,6 @@ func TestRevokeChatGrantAfterRecoveryKeepsBackgroundWarning(t *testing.T) {
 		Scope:            hitl.ApprovalGrantScopeChat,
 		ChatSessionID:    "sess-rev",
 		Predicate:        hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: grant.ApprovedPath, Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{target}}},
-		ApprovedPath:     grant.ApprovedPath,
-		ResolvedPath:     grant.ResolvedPath,
-		Binding:          grant.Binding,
 		OwnerOperationID: "cp",
 	}); err != nil || !created {
 		t.Fatalf("actual socket grant was not installed: created=%v err=%v", created, err)

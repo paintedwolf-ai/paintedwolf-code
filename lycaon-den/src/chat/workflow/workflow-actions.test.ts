@@ -137,6 +137,24 @@ describe("refreshWorkflowState", () => {
     expect(store.state.transcriptWatermark).toBe(1);
   });
 
+  it("shows a run whose record cannot be read as waiting until the run comes again", () => {
+    const store = createAppStore();
+    store.actions.setCurrentSession({
+      mode: "agent" as const, started: true, root_session_id: "s1",
+      id: "s1", owner_person_id: "00000000-0000-4000-8000-000000000002", project_id: "p1", posture: "build", status: "idle", created_at: "t", activity_at: "t", updated_at: "t",
+    });
+    const known: WorkflowRun = { ...terminalRun, status: "running", ui: { current_phase_label: "Hunting bugs" } };
+    store.actions.setWorkflowState("s1", store.state.sessionViewEpoch, {
+      activeWorkflowRun: known, workflowRuns: [known], workflowCatalog: [], blueprints: [],
+    });
+    store.actions.applyWorkflowRunEvent({ workflow_run_id: known.id, run_unread: true });
+    for (const run of [store.state.activeWorkflowRun, store.state.workflowRuns[0]]) {
+      expect(run?.ui).toEqual({ current_phase_label: "Hunting bugs", waits_for_unread: "run" });
+    }
+    store.actions.applyWorkflowRunEvent({ run: known });
+    expect(store.state.activeWorkflowRun?.ui?.waits_for_unread).toBeUndefined();
+  });
+
   it("keeps a newer streamed run while still committing fresh catalog on refreshWorkflowState", async () => {
     const store = createAppStore();
     store.actions.setCurrentSession({

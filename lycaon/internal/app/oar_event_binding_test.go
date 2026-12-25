@@ -29,7 +29,7 @@ func TestBuildPublishesDeclaredOAREventThroughAcquiredStream(t *testing.T) {
 	defer unsubscribe()
 	rule := &oar.Rule{SpecVersion: "1.0", Namespace: "bootstrap.test", ID: "PUBLISH_EVENT", Code: policycodetest.Declare(t, "PUBLISH_EVENT"), Kind: oar.KindPolicy, Anchor: oar.AnchorCoordinatorPostTurn, When: "true", Effect: oarcore.EffectWarn, Enforcement: "enforce", OnError: "fail_closed", OnFire: []oar.OnFireAction{oar.OnFirePublishEvent}}
 	pipeline := app.Sessions.Manager.ToolPolicy.Pipeline
-	pipeline.SetRuleSetFor(func(_ context.Context, _ string) *oar.RuleSet { return oar.NewRuleSet([]*oar.Rule{rule}) })
+	pipeline.SetRuleSetFor(func(_ context.Context, _ string) (*oar.RuleSet, error) { return oar.NewRuleSet([]*oar.Rule{rule}), nil })
 	facts := oar.NewGuardContext()
 	facts.Session.SessionID = session.ID
 	result, err := pipeline.Evaluate(t.Context(), oar.StagePostTurn, facts)

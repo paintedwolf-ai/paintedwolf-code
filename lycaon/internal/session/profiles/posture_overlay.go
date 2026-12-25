@@ -41,10 +41,10 @@ func (m *Service) EffectivePostures(ctx context.Context, sess *api.Session) (*Po
 	if sess == nil {
 		return m.postures, nil
 	}
-	if !m.workspace.Applies(ctx, projectcontrib.SurfaceProjectSettings, sess) {
-		return m.postures, nil
+	projectDirs, err := m.workspace.SettingsRoots(ctx, sess)
+	if err != nil {
+		return nil, err
 	}
-	projectDirs := m.workspace.SettingsRoots(ctx, sess)
 	if len(projectDirs) == 0 {
 		return m.postures, nil
 	}

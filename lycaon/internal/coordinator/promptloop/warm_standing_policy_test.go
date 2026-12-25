@@ -87,10 +87,10 @@ type mutablePolicyStub struct {
 	metas []tools.ToolMeta
 }
 
-func (p *mutablePolicyStub) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
+func (p *mutablePolicyStub) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return append([]tools.ToolMeta(nil), p.metas...)
+	return append([]tools.ToolMeta(nil), p.metas...), nil
 }
 
 func (*mutablePolicyStub) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
@@ -210,7 +210,7 @@ func newWarmStandingHarness(t *testing.T) *warmStandingHarness {
 		Context: ContextDeps{
 			Tools:            reg,
 			Policy:           policy,
-			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
 			LoadedTools:      ledger.Active,
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
@@ -519,10 +519,12 @@ func TestCoordinatorWarmStandingMidTurnFailoverAndTurnOpenPromotion(t *testing.T
 	var routes [][4]string
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
-			Tools:            reg,
-			Policy:           policy,
-			Limits:           func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+			Tools:  reg,
+			Policy: policy,
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
 			LoadedTools:      ledger.Active,
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
@@ -669,7 +671,7 @@ func TestClosedSurfacePolicyRevocationWithdrawsStillRegisteredNonCatalogTool(t *
 		Context: ContextDeps{
 			Tools:            reg,
 			Policy:           policy,
-			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
 			LoadedTools:      ledger.Active,
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil

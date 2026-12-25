@@ -117,7 +117,6 @@ func (l *Ledger) eventWith(ctx context.Context, in RecordInput, latestContext fu
 		ExternalAccess:      in.Detail.ExternalAccess,
 		ExternalAccessInput: in.Detail.ExternalAccessInput,
 		ApprovalRules:       in.Detail.ApprovalRules,
-		ResolverPolicy:      in.Detail.ResolverPolicy,
 	})
 	detailJSON, err := marshalEventDetail(detail)
 	if err != nil {

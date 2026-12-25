@@ -479,18 +479,22 @@ func (g *RuleApprovalGate) ApplyGrant(grant hitl.ApprovalGrant) (bool, error) {
 		Pattern: grant.Predicate.Pattern, ProjectID: grant.ProjectID, ProjectDir: grant.ProjectDir, Title: grant.Title,
 		Coverage: grant.Coverage, GrantedAt: grant.GrantedAt, ExpiresAt: grant.ExpiresAt,
 		ExpiresWhen: grant.ExpiresWhen, ReaskWhen: grant.ReaskWhen, Witness: grant.Witness,
-		Path:         clonePathPredicate(grant.Predicate.Path),
-		LocalPort:    grant.Predicate.LocalPort.Clone(),
-		ApprovedPath: grant.ApprovedPath, ResolvedPath: grant.ResolvedPath, Binding: grant.Binding, Unavailable: grant.Unavailable, Source: grant.Source,
+		Path:        clonePathPredicate(grant.Predicate.Path),
+		LocalPort:   grant.Predicate.LocalPort.Clone(),
+		Unavailable: grant.Unavailable, Source: grant.Source,
 		OwnerOperationID:    grant.OwnerOperationID,
 		GrantedByPersonID:   grant.GrantedByPersonID,
-		GrantedByPolicy:     grant.GrantedByPolicy,
 		SecretFingerprints:  append([]string(nil), grant.SecretFingerprints...),
 		SecretDestinationID: grant.SecretDestinationID,
 		SecretRecipients:    append([]secretmatch.Recipient(nil), grant.SecretRecipients...),
 		SecretNames:         append([]string(nil), grant.SecretNames...),
 		ExactActionSet:      append([]string(nil), grant.ExactActionSet...),
 		ElevatedEffects:     slices.Clone(grant.ElevatedEffects),
+	}
+	if targets := grant.SocketTargets(); len(targets) == 1 {
+		persisted.ApprovedPath, persisted.ResolvedPath, persisted.Binding = targets[0].ApprovedPath, targets[0].ResolvedPath, targets[0].Binding
+	} else if len(targets) > 1 {
+		return false, fmt.Errorf("a durable socket_path grant names one socket, got %d", len(targets))
 	}
 	return g.store.UpsertGlobalGrant(persisted)
 }
@@ -775,10 +779,9 @@ func (grant ApprovalGrant) ToDomain() hitl.ApprovalGrant {
 		ProjectID: grant.ProjectID, ProjectDir: grant.ProjectDir, Title: grant.Title, Coverage: grant.Coverage,
 		GrantedAt: grant.GrantedAt, ExpiresAt: grant.ExpiresAt, ExpiresWhen: grant.ExpiresWhen,
 		ReaskWhen: grant.ReaskWhen, Witness: grant.Witness,
-		ApprovedPath: grant.ApprovedPath, ResolvedPath: grant.ResolvedPath, Binding: grant.Binding, Unavailable: grant.Unavailable, Source: grant.Source,
+		Unavailable: grant.Unavailable, Source: grant.Source,
 		OwnerOperationID:    grant.OwnerOperationID,
 		GrantedByPersonID:   grant.GrantedByPersonID,
-		GrantedByPolicy:     grant.GrantedByPolicy,
 		SecretFingerprints:  append([]string(nil), grant.SecretFingerprints...),
 		SecretDestinationID: grant.SecretDestinationID,
 		SecretRecipients:    append([]secretmatch.Recipient(nil), grant.SecretRecipients...),

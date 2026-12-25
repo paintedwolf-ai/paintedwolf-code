@@ -67,15 +67,15 @@ func TestProgramSurfaceFreezesProductionProfileAndWorkerOverlayTogether(t *testi
 	all, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)
 	boundary := sandbox.NewBoundary(sandbox.Config{}, nil)
 	lookups := 0
-	boundary.SetProfileSource(func(_ context.Context, sessionID string) []sandbox.ToolProfile {
+	boundary.SetProfileSource(func(_ context.Context, sessionID string) ([]sandbox.ToolProfile, error) {
 		lookups++
 		if sessionID != "worker-session" {
 			t.Fatalf("lost worker session %q", sessionID)
 		}
 		if lookups > 1 {
-			return []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"read": true, "write": true}, CommandEffects: all}}
+			return []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"read": true, "write": true}, CommandEffects: all}}, nil
 		}
-		return []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"read": true}, DenyTools: []string{"write"}, CommandEffects: readOnly}}
+		return []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"read": true}, DenyTools: []string{"write"}, CommandEffects: readOnly}}, nil
 	})
 	registry := tools.NewDefaultRegistry()
 	for _, name := range []string{"read", "write"} {

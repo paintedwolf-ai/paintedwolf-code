@@ -2,11 +2,14 @@ package contract
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -107,6 +110,21 @@ func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		policycode.RemotePackageExecutionCapabilityDenied.String(),
 		"field github.com/lycaon/lycaon/internal/tools.InvocationFiles.PackageExecution",
+	)
+
+	privateRoot := t.TempDir()
+	testutil.FailErr(t, "name a private registry", os.WriteFile(filepath.Join(privateRoot, ".npmrc"), []byte("registry=https://packages.example.test/\n"), 0o600))
+	execPkgRegistry := newBatch5Executor(t)
+	pkgRegistryTC := baseCmdTC
+	pkgRegistryTC.Source.Roots = []projectroot.RootRef{{ID: "root", Path: privateRoot, IsPrimary: true}}
+	_, err = execPkgRegistry.Invoke(ctx, "command", map[string]any{
+		"command": "npx report-tool",
+	}, pkgRegistryTC)
+	witnesses.record(t,
+		"package execution refuses a registry the command does not name",
+		err,
+		policycode.RemotePackageRegistryNotSettled.String(),
+		"field github.com/lycaon/lycaon/internal/packageexec.Execution.RegistryRefusal",
 	)
 
 	listenArgs := map[string]any{

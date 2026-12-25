@@ -30,6 +30,21 @@ func TestScanRecoveryRequiresSameScannerAndFullTarget(t *testing.T) {
 	}
 }
 
+func TestRunThatEndedEarlyIsAFailedScanUntilOneFinishes(t *testing.T) {
+	early := scanAt("early", "sast", time.Unix(1, 0), api.CodeScanStatusComplete, api.ScanCoveragePartial, api.ScanWarning{Kind: api.ScanWarningRunUnfinished})
+	again := scanAt("again", "sast", time.Unix(2, 0), api.CodeScanStatusComplete, api.ScanCoveragePartial, api.ScanWarning{Kind: api.ScanWarningRunUnfinished})
+	finished := scanAt("finished", "sast", time.Unix(3, 0), api.CodeScanStatusComplete, api.ScanCoverageComplete)
+	if got := UnrecoveredScans([]api.CodeScan{early, again}); len(got) != 2 {
+		t.Fatalf("%d failed scans, want both", len(got))
+	}
+	if got := UnrecoveredScans([]api.CodeScan{early, again, finished}); len(got) != 0 {
+		t.Fatalf("%d failed scans after a finished one", len(got))
+	}
+	if gap := RunCoverageGaps([]api.CodeScan{early})[0]; gap.Open() || gap.Standing != 0 {
+		t.Fatalf("an early end also counts as %+v", gap)
+	}
+}
+
 func TestPathlessSourceFailureNeedsFullRecovery(t *testing.T) {
 	old := scanAt("old", "sast", time.Unix(1, 0), api.CodeScanStatusComplete, api.ScanCoveragePartial, api.ScanWarning{Kind: api.ScanWarningSourceMoved})
 	retry := scanAt("retry", "sast", time.Unix(2, 0), api.CodeScanStatusComplete, api.ScanCoverageComplete)

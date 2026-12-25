@@ -316,11 +316,7 @@ func (e *Capabilities) awaitDirectIPCapability(
 	}
 	leaseForPermit := lease
 	leaseForPermit.ActionDigest = actionDigest
-	permit := hitl.DirectIPOnceGrantDelta(hitl.EffectPermitIdentity{
-		SessionID:   action.Scope.SessionID,
-		ToolCallID:  tc.Identity.ToolCallID,
-		ExecutionID: tc.PermitIdentity().ExecutionID,
-	}, leaseForPermit)
+	permit := directIPPermitDelta(action, leaseForPermit, tc)
 	options := []hitl.ApprovalOption{{
 		ID: "approve_direct_ip_once", Kind: hitl.ApprovalOptionCurrentAction, Rung: hitl.ApprovalRungOnce,
 		Title: hitl.TitleAllowOnce, Coverage: "only this exact direct-network action",

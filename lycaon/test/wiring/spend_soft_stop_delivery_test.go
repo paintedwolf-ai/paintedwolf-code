@@ -71,8 +71,8 @@ type spendSoftStopToolPolicy struct {
 	metas []tools.ToolMeta
 }
 
-func (p spendSoftStopToolPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return slices.Clone(p.metas)
+func (p spendSoftStopToolPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return slices.Clone(p.metas), nil
 }
 
 func (spendSoftStopToolPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
@@ -187,8 +187,8 @@ func newSpendSoftStopLoopFixture(
 	loop := promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
 			ResolveEffectiveMode: repos.ResolveEffectiveMode,
-			Limits: func(context.Context, *api.Session) settings.SessionLimits {
-				return settings.DefaultSessionLimits()
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
 			},
 			Tools:  registry,
 			Policy: spendSoftStopToolPolicy{metas: metas},
@@ -198,7 +198,7 @@ func newSpendSoftStopLoopFixture(
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
 			},
-			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
 			HostFacts: func(context.Context, *api.Session) (prompts.HostFacts, error) {
 				profiles, err := sandbox.LoadToolProfiles()
 				return prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true, SpawnAllowlist: spawn.AmbientAllowedAgents()}, err

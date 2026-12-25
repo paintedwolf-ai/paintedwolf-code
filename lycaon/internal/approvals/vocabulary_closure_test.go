@@ -75,11 +75,9 @@ func TestApprovalGrantsWireProjectionEnforcesInternalBoundary(t *testing.T) {
 		ChatSessionID: "chat-1",
 		Predicate: hitl.ApprovalGrantPredicate{
 			Category: hitl.ApprovalGrantCategorySocketCapability,
-			Pattern:  "/tmp/test.sock",
+			Pattern:  "/tmp/test.sock", Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{{ApprovedPath: "/tmp/test.sock", ResolvedPath: "/tmp/test.sock"}}},
 		},
-		ApprovedPath: "/tmp/test.sock",
-		ResolvedPath: "/tmp/test.sock",
-		GrantedAt:    now,
+		GrantedAt: now,
 	}
 	rows := approvals.ApprovalGrants([]hitl.ApprovalGrant{sockCap})
 	if len(rows) != 1 || rows[0].Category != wire.ApprovalGrantCategorySocketPath {

@@ -409,7 +409,8 @@ func TestWindowDerivationAutoAndExplicit(t *testing.T) {
 			svc := limits.New(settings.DefaultSessionLimits(), nil)
 			svc.SetProvider(stubSettingsProvider{lim: stored})
 			svc.SetModelSources(nil, lookup)
-			eff := svc.Effective(context.Background(), &api.Session{ID: "s1", ProviderID: "p", Model: "m"})
+			eff, err := svc.Effective(context.Background(), &api.Session{ID: "s1", ProviderID: "p", Model: "m"})
+			testutil.FailErr(t, "session limits", err)
 			if eff.MaxToolResultBytes != tc.wantToolResultCap {
 				t.Fatalf("effective MaxToolResultBytes = %d want %d", eff.MaxToolResultBytes, tc.wantToolResultCap)
 			}
@@ -422,7 +423,8 @@ func TestWindowDerivationAutoAndExplicit(t *testing.T) {
 			svcSmall := limits.New(settings.DefaultSessionLimits(), nil)
 			svcSmall.SetProvider(stubSettingsProvider{lim: settings.SessionLimits{MaxToolResultBytes: smallerTool}})
 			svcSmall.SetModelSources(nil, lookup)
-			effSmall := svcSmall.Effective(context.Background(), &api.Session{ID: "s1", ProviderID: "p", Model: "m"})
+			effSmall, err := svcSmall.Effective(context.Background(), &api.Session{ID: "s1", ProviderID: "p", Model: "m"})
+			testutil.FailErr(t, "session limits", err)
 			if effSmall.MaxToolResultBytes != smallerTool {
 				t.Fatalf("smaller explicit MaxToolResultBytes = %d want %d", effSmall.MaxToolResultBytes, smallerTool)
 			}
@@ -1113,7 +1115,8 @@ func TestExplicitWindowAboveLiveMaximumWithExcessiveInlineToolResult(t *testing.
 	testutil.FailErr(t, "seed prior >196608 history", h.Store.Transcript.AppendMessages(ctx, sess.ID, priorMsgs...))
 
 	// Verify effective session limits on the real host derive 524,288 bytes under 1M explicit.
-	effLim := h.Sessions.Manager.Limits.Effective(ctx, sess)
+	effLim, err := h.Sessions.Manager.Limits.Effective(ctx, sess)
+	testutil.FailErr(t, "session limits", err)
 	if effLim.MaxToolResultBytes != derivedToolCapBytes {
 		t.Fatalf("real host effective MaxToolResultBytes = %d want %d", effLim.MaxToolResultBytes, derivedToolCapBytes)
 	}

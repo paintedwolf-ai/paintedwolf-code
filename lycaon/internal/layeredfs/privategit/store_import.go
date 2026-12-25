@@ -558,7 +558,7 @@ func verifyStoreConnectivity(ctx context.Context, objectsDir string, tipOIDs []s
 	for _, t := range uniqueTips {
 		revSink.seen[t] = struct{}{}
 	}
-	out, code, err := gitexec.RunTo(ctx, tmpRepo, []string{"rev-list", "--objects", "--stdin"}, gitexec.Opts{
+	out, code, err := gitexec.RunTo(ctx, tmpRepo, []string{"--git-dir=" + tmpRepo, "rev-list", "--objects", "--stdin"}, gitexec.Opts{
 		Profile: gitexec.ProfileHermetic,
 		Input:   stdinBuf.Bytes(),
 	}, revSink)

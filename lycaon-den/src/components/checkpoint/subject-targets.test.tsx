@@ -27,7 +27,7 @@ function destinationSetCheckpoint(hostCount: number): PendingCheckpoint {
   };
 }
 
-function packageCheckpoint(identityStatus: string | undefined): PendingCheckpoint {
+function packageCheckpoint(identityStatus: string | undefined, details?: Record<string, unknown>): PendingCheckpoint {
   return {
     checkpointId: "checkpoint-package-identity",
     sessionId: "session-package",
@@ -40,7 +40,7 @@ function packageCheckpoint(identityStatus: string | undefined): PendingCheckpoin
       subject: {
         kind: "package_set",
         title: "Run downloaded package code",
-        targets: [{ kind: "package", label: "create-vite@6.1.0", identity_status: identityStatus as never }],
+        targets: [{ kind: "package", label: "create-vite@6.1.0", identity_status: identityStatus as never, details }],
       },
     }),
   };
@@ -59,6 +59,12 @@ function renderCard(checkpoint: PendingCheckpoint) {
 }
 
 describe("set subjects stay answerable", () => {
+  it("shows which private registry a package comes from", () => {
+    const registry = "https://packages.example.test/";
+    const card = renderCard(packageCheckpoint("private_registry", { registry }));
+    expect(card.container.textContent).toContain(registry);
+  });
+
   it.each([
     { readPaths: [] },
     { readPaths: ["/fixture/cacert.pem"] },

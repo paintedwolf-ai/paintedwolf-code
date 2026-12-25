@@ -137,7 +137,9 @@ func TestLoopRecoversOllamaDroppedToolCall(t *testing.T) {
 			client := &unparsedRequestRecorder{LLMClient: ollama.New("desktop", srv.URL+"/v1", "", []modelinfo.Entry{{ID: "ministral-3:3b", ContextLength: 32768}}).WithToolCallRejections(rejections)}
 			var drafts []string
 			deps := PromptLoopDeps{
-				Context: ContextDeps{Tools: reg, Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() }, BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+				Context: ContextDeps{Tools: reg, Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+					return settings.DefaultSessionLimits(), nil
+				}, BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 					return api.FilterPromptHistory(h), nil
 				}},
 				Model:    ModelDeps{LLM: client},
@@ -188,9 +190,8 @@ func TestLoopRecoversOllamaDroppedToolCall(t *testing.T) {
 						}
 					}
 				}
-				// A repeated drop supersedes the earlier host nudge.
-				if feedback != min(i, 1) {
-					t.Fatalf("request %d carries %d feedback messages, want %d", i, feedback, min(i, 1))
+				if feedback != i {
+					t.Fatalf("request %d carries %d feedback messages, want one for each drop", i, feedback)
 				}
 			}
 			wantDraft := "Writing the page."
@@ -447,8 +448,10 @@ func TestLoopAnthropicOmittedThinkingMultiTurnToolContinuation(t *testing.T) {
 	}
 	deps := PromptLoopDeps{
 		Context: ContextDeps{
-			Tools:  reg,
-			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Tools: reg,
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
 			BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return h, nil
 			},

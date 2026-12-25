@@ -1,7 +1,8 @@
-package surface
+package surface_test
 
 import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -17,7 +18,7 @@ func visibleTurnMessage(content string) api.Message {
 func hostLoopTurnMessage() api.Message {
 	return api.Message{
 		Role:       api.MessageRoleUser,
-		Content:    HostLoopWakeSentinel,
+		Content:    surface.HostLoopWakeSentinel,
 		Origin:     api.MessageOriginHost,
 		Visibility: api.MessageVisibilityInternal,
 		Kind:       api.MessageKindHostLoopWake,

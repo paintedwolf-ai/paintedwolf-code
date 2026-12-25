@@ -742,6 +742,7 @@ export const API_ERROR_CODE = {
   WORKFLOW_NOT_FOUND: "workflow_not_found",
   WORKFLOW_NOT_RUNNABLE: "workflow_not_runnable",
   WORKFLOW_VERSION_UNAVAILABLE: "workflow_version_unavailable",
+  WORKFLOW_PHASE_MISSING: "workflow_phase_missing",
   WORKFLOW_RUN_NOT_FOUND: "workflow_run_not_found",
   REPORT_NOT_FOUND: "report_not_found",
   MANAGED_SECRET_REVOKED: "managed_secret_revoked",
@@ -2060,6 +2061,7 @@ export const MESSAGE_KIND = {
   USER_CONTINUATION: "user_continuation",
   WORKER_ASSIGNMENT: "worker_assignment",
   WORKER_DECISION_ANSWER: "worker_decision_answer",
+  PERSON_DECISION: "person_decision",
   CLOSEOUT_BLOCKED: "closeout_blocked",
 } as const satisfies Record<string, MessageKind>;
 
@@ -2144,7 +2146,9 @@ export const NOTICE_CODE = {
   GROUNDING_ESCALATED: "grounding_escalated",
   HOST_FAULT: "host_fault",
   MODEL_REFUSED: "model_refused",
+  POLICY_RULES_UNREADABLE: "policy_rules_unreadable",
   PROJECT_MUTATION_IN_PROGRESS: "project_mutation_in_progress",
+  PROJECT_SETTINGS_UNREADABLE: "project_settings_unreadable",
   PROMPT_FAILED: "prompt_failed",
   PROMPT_FILE_LIMIT: "prompt_file_limit",
   PROVIDER_CONTEXT_TOO_SMALL: "provider_context_too_small",
@@ -2167,6 +2171,7 @@ export const NOTICE_CODE = {
   USER_IMAGE_NOT_VISIBLE: "user_image_not_visible",
   WORKFLOW_ACTIVE: "workflow_active",
   WORKFLOW_NOT_RUNNABLE: "workflow_not_runnable",
+  WORKFLOW_PHASE_MISSING: "workflow_phase_missing",
   WORKFLOW_VERSION_UNAVAILABLE: "workflow_version_unavailable",
   WORKTREE_STALE: "worktree_stale",
 } as const satisfies Record<string, NoticeCode>;
@@ -2192,6 +2197,7 @@ export const PACKAGE_IDENTITY_STATUS = {
   NOT_FOUND: "not_found",
   UNAVAILABLE: "unavailable",
   UNSUPPORTED: "unsupported",
+  PRIVATE_REGISTRY: "private_registry",
 } as const satisfies Record<string, PackageIdentityStatus>;
 
 export const PERSON_ROLE = {
@@ -2358,6 +2364,7 @@ export const SCAN_WARNING_KIND = {
   FILE_PARTIAL_SEMANTICS: "file_partial_semantics",
   TARGET_UNSCANNED: "target_unscanned",
   SOURCE_MOVED: "source_moved",
+  RUN_UNFINISHED: "run_unfinished",
 } as const satisfies Record<string, ScanWarningKind>;
 
 export const SEARCH_BUDGET = {

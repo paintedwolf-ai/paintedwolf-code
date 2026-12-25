@@ -141,14 +141,14 @@ func TestMapJSONParserRowCoercion(t *testing.T) {
 	testutil.FailErr(t, "scan.LoadMapper failed", err)
 	p := scanoutput.NewMapJSONParser(m)
 
-	// A row with no rule id is skipped; a valid row alongside it survives.
+	// A row with no rule id is still a finding.
 	res, err := p.Parse([]byte(`{"results":[
 		{"path":"f","extra":{"severity":"ERROR"}},
 		{"check_id":"real","path":"g","start":{"line":9},"extra":{"severity":"ERROR"}}
 	]}`))
-	testutil.FailErr(t, "skip parse", err)
-	if res.FindingsCount != 1 || res.Findings[0].RuleID != "real" {
-		t.Fatalf("skip: findings = %+v", res.Findings)
+	testutil.FailErr(t, "nameless parse", err)
+	if res.FindingsCount != 2 || res.Findings[0].Locations[0].URI != "f" || res.Findings[1].RuleID != "real" {
+		t.Fatalf("nameless: findings = %+v", res.Findings)
 	}
 
 	// Unmapped severities stay unknown.

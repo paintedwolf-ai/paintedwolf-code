@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -427,6 +429,63 @@ func TestLoadMergedScannerConfigRejectsProjectCommand(t *testing.T) {
 	for _, s := range cfg.Scanners {
 		if s.ID == "lycaon-sca" && s.EnabledOrDefault() {
 			t.Fatal("expected lycaon-sca disabled via project enable-only")
+		}
+	}
+}
+
+// A person's entry copied from any release's catalog row follows the row, and
+// one they changed in any part stays theirs.
+func TestCopiedScannersFollowTheirCatalogRow(t *testing.T) {
+	known, err := scancatalog.LoadScannerCatalog()
+	testutil.FailErr(t, "load scanner catalog", err)
+	configDir := t.TempDir()
+	mapper := scanoutput.MapperPath(configDir, "own")
+	testutil.FailErr(t, "create mapper directory", os.MkdirAll(filepath.Dir(mapper), 0o700))
+	testutil.FailErr(t, "write mapper", os.WriteFile(mapper, []byte("id: own\nstdout_format: json\nitems_path: /results\nfields:\n  rule_id: /id\n  level: /level\n"), 0o600))
+	runOf := func(entry scancatalog.ScannerEntry) scancatalog.ScannerRun {
+		return scancatalog.ScannerRun{
+			Command: entry.Command, OutputParser: entry.OutputParser,
+			OkExitCodes: entry.OkExitCodes, FindingsExitCodes: entry.FindingsExitCodes, ErrorsOnStderr: entry.ErrorsOnStderr,
+		}
+	}
+	merge := func(entry scancatalog.ScannerEntry) scancatalog.ScannerEntry {
+		t.Helper()
+		merged, rejected, err := scancatalog.MergeScannerCatalog(nil, &scancatalog.ScannerConfig{Scanners: []scancatalog.ScannerEntry{entry}}, nil,
+			scancatalog.MergeOptions{Known: known, UserConfigDir: configDir})
+		testutil.FailErr(t, "merge", err)
+		if len(merged) != 1 {
+			t.Fatalf("%s: rejected %+v", entry.ID, rejected)
+		}
+		return merged[0]
+	}
+	changes := map[string]func(*scancatalog.ScannerEntry){
+		"command": func(e *scancatalog.ScannerEntry) { e.Command = append(slices.Clone(e.Command), "--own") },
+		"parser":  func(e *scancatalog.ScannerEntry) { e.OutputParser = scanoutput.OutputParserFindingsJSON },
+		"mapper": func(e *scancatalog.ScannerEntry) {
+			e.OutputParser, e.MapperID = scanoutput.OutputParserMapJSON, "own"
+		},
+		"exit codes": func(e *scancatalog.ScannerEntry) { e.OkExitCodes, e.FindingsExitCodes = []int{0, 7}, nil },
+	}
+	for _, row := range known.Entries() {
+		current, _ := known.ScannerEntryFor(row.ID)
+		copies := []scancatalog.ScannerEntry{current}
+		for _, former := range row.FormerRows {
+			copied := current
+			copied.Command, copied.OutputParser = former.Command, former.OutputParser
+			copied.OkExitCodes, copied.FindingsExitCodes, copied.ErrorsOnStderr = former.OkExitCodes, former.FindingsExitCodes, former.ErrorsOnStderr
+			copies = append(copies, copied)
+		}
+		for i, copied := range copies {
+			if got := runOf(merge(copied)); !reflect.DeepEqual(got, runOf(current)) {
+				t.Errorf("%s copy %d: got %+v, want the current row", row.ID, i, got)
+			}
+			for name, change := range changes {
+				own := copied
+				change(&own)
+				if got := merge(own); !reflect.DeepEqual(runOf(got), runOf(own)) || got.MapperID != own.MapperID {
+					t.Errorf("%s copy %d: the person's own %s became %+v", row.ID, i, name, runOf(got))
+				}
+			}
 		}
 	}
 }

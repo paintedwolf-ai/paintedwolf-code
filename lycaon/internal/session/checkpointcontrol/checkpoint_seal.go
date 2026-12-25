@@ -107,32 +107,3 @@ func (m *Capture) RecordPromotedPrimaryPaths(ctx context.Context, sessionID stri
 		m.RecordPrimaryMutation(ctx, sessionID, p.RootID, p.RelPath)
 	}
 }
-
-// RemoveOrphanCheckpoints deletes checkpoint trees without live sessions.
-func (m *Capture) RemoveOrphanCheckpoints(ctx context.Context, projectDir string) int {
-	if m == nil || (m.sessionStore == nil || m.references == nil) {
-		return 0
-	}
-	store := sessioncheckpoint.New(m.dataDir, projectDir, m.references)
-	if store == nil {
-		return 0
-	}
-	stored, err := store.ListSessions()
-	if err != nil || len(stored) == 0 {
-		return 0
-	}
-	live, err := m.sessionStore.ExistingSessionIDs(ctx, stored)
-	if err != nil {
-		return 0
-	}
-	removed := 0
-	for _, sessionID := range stored {
-		if _, ok := live[sessionID]; ok {
-			continue
-		}
-		if err := store.DropSession(ctx, sessionID); err == nil {
-			removed++
-		}
-	}
-	return removed
-}

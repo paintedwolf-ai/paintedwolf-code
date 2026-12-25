@@ -58,9 +58,12 @@ func (m *Service) forceCompact(ctx context.Context, sessionID string) (compactio
 	if len(originals) == 0 {
 		return compaction.CompactionReport{CompactionGeneration: sess.CompactionGeneration}, nil
 	}
-	base := api.DropDerivedMidTurnNotes(api.FilterPromptHistory(promptassembly.MarkContextPins(sess, originals, min(8192, max(256, cfg.HardCeilingTokens/5)))))
+	base := api.FilterSummaryHistory(promptassembly.MarkContextPins(sess, originals, min(8192, max(256, cfg.HardCeilingTokens/5))))
 	ctxMsgs := compaction.ContextMessagesFromAPI(base)
-	info := m.sessionInfo(ctx, sess, originals)
+	info, err := m.sessionInfo(ctx, sess, originals)
+	if err != nil {
+		return compaction.CompactionReport{}, err
+	}
 	if priorOK {
 		info.PriorContinuation = effectivePriorContinuation(priorView, priorPending)
 	}

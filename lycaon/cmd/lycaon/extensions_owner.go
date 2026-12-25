@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extensionstate"
+	"github.com/lycaon/lycaon/internal/localdata"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -25,7 +26,10 @@ func cliExtensionOwner(ctx context.Context) (*extensionstate.Owner, func(context
 	if err != nil {
 		return nil, nil, err
 	}
-	sqlDB, err := db.Open(dbPath) //nolint:contextcheck // Open creates its boot context.
+	if err := localdata.RefuseStoreLoss(dbPath); err != nil {
+		return nil, nil, err
+	}
+	sqlDB, err := db.OpenWithOptions(ctx, dbPath, db.UpgradeHooks{}, db.StoreOptions{})
 	if err != nil {
 		return nil, nil, err
 	}

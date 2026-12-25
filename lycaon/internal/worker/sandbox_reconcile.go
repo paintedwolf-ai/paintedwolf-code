@@ -7,18 +7,27 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// ReconcileProjectSandboxes retains live branches and settles stale trees before removal.
+// ReconcileProjectSandboxes settles and removes the trees of a project's ended
+// jobs and those ended reports: trees of removed jobs and of lanes left behind.
+// A tree an active or pending job names stays.
 func ReconcileProjectSandboxes(
 	ctx context.Context,
 	sandboxRoot, primaryDir string,
 	settle workspace.SandboxSettler,
 	loadTasks func(context.Context) ([]api.WorkerTask, error),
-	laneRoots func(context.Context) ([]string, error),
+	ended workspace.EndedBranches,
 ) (removed int, err error) {
-	return workspace.ReconcileStaleSandboxes(ctx, sandboxRoot, primaryDir, settle, func(ctx context.Context) (map[string]struct{}, error) {
+	return workspace.ReconcileStaleSandboxes(ctx, sandboxRoot, primaryDir, settle, func(ctx context.Context, names []string) (map[string]struct{}, error) {
+		over, loadErr := ended(ctx, names)
+		if loadErr != nil {
+			return nil, loadErr
+		}
 		tasks, loadErr := loadTasks(ctx)
 		if loadErr != nil {
 			return nil, loadErr
+		}
+		for _, task := range tasks {
+			over[task.ID] = struct{}{}
 		}
 		retained := ActiveSandboxBranches(tasks)
 		for _, task := range tasks {
@@ -26,28 +35,11 @@ func ReconcileProjectSandboxes(
 				retainTaskBranch(retained, task)
 			}
 		}
-		if err := RetainLanes(ctx, retained, laneRoots); err != nil {
-			return nil, err
+		for name := range retained {
+			delete(over, name)
 		}
-		return retained, nil
+		return over, nil
 	})
-}
-
-// RetainLanes adds every open worker's current lane to retained branch names.
-func RetainLanes(ctx context.Context, retained map[string]struct{}, laneRoots func(context.Context) ([]string, error)) error {
-	if laneRoots == nil {
-		return nil
-	}
-	roots, err := laneRoots(ctx)
-	if err != nil {
-		return err
-	}
-	for _, root := range roots {
-		if name := branchName(root); name != "" {
-			retained[name] = struct{}{}
-		}
-	}
-	return nil
 }
 
 func retainTaskBranch(retained map[string]struct{}, task api.WorkerTask) {

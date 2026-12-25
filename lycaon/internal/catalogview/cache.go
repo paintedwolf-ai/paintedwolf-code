@@ -84,7 +84,8 @@ func (c *Cache) Len() int {
 	return n
 }
 
-// For caches successful and failed compilations by revision; a nil catalog is invalid.
+// For caches compiled views by revision; a nil catalog is invalid. A failure goes
+// to the callers that waited for it, and the next call compiles again.
 func (c *Cache) For(ctx context.Context, eff *extpacks.EffectiveCatalog) (*View, error) {
 	if c == nil {
 		return nil, fmt.Errorf("catalogview: nil cache")
@@ -97,56 +98,51 @@ func (c *Cache) For(ctx context.Context, eff *extpacks.EffectiveCatalog) (*View,
 		return nil, fmt.Errorf("catalogview: empty catalog revision")
 	}
 
-	for {
-		c.mu.Lock()
-		if e, ok := c.entries[key]; ok {
-			if e.view != nil {
-				c.touchLocked(key)
-				v := e.view
-				c.mu.Unlock()
-				return v, nil
-			}
-			if e.err != nil {
-				c.mu.Unlock()
-				return nil, e.err
-			}
-			if e.done != nil {
-				done := e.done
-				c.mu.Unlock()
-				select {
-				case <-ctx.Done():
-					return nil, ctx.Err()
-				case <-done:
-				}
-				continue
-			}
-		}
-
-		e := &cacheEntry{done: make(chan struct{})}
-		c.entries[key] = e
-		c.mu.Unlock()
-
-		view, err := Build(ctx, c.moduleRoot, eff)
-
-		c.mu.Lock()
-		c.attempts++
-		if err != nil {
-			e.err = err
-			c.logFailOnceLocked(key, err)
+	c.mu.Lock()
+	if e, ok := c.entries[key]; ok {
+		if e.view != nil {
 			c.touchLocked(key)
-			c.evictLocked()
-			close(e.done)
+			v := e.view
 			c.mu.Unlock()
-			return nil, err
+			return v, nil
 		}
-		e.view = view
-		c.builds++
-		c.touchLocked(key)
-		c.evictLocked()
+		c.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-e.done:
+		}
+		if e.err != nil {
+			return nil, e.err
+		}
+		return e.view, nil
+	}
+
+	e := &cacheEntry{done: make(chan struct{})}
+	c.entries[key] = e
+	c.mu.Unlock()
+
+	view, err := Build(ctx, c.moduleRoot, eff)
+
+	c.mu.Lock()
+	c.attempts++
+	if err != nil {
+		e.err = err
+		c.logFailOnceLocked(key, err)
+		if c.entries[key] == e {
+			delete(c.entries, key)
+		}
 		close(e.done)
 		c.mu.Unlock()
-		return view, nil
+		return nil, err
 	}
+	e.view = view
+	c.builds++
+	c.touchLocked(key)
+	c.evictLocked()
+	close(e.done)
+	c.mu.Unlock()
+	return view, nil
 }
 
 func (c *Cache) touchLocked(key string) {

@@ -125,10 +125,8 @@ const restoreProgressBytes int64 = 16 << 20
 // Files are durably installed before progress is checkpointed. A crash can
 // replay the partial batch and the file being checkpointed. Large files
 // checkpoint immediately; small files are bounded by count and bytes.
-func (r *pendingRestore) recordApplied(rel string, size int64, completed int) error {
-	r.applied = append(r.applied, rel)
-	r.appliedSet[rel] = struct{}{}
-	r.completed = completed
+func (r *pendingRestore) recordCompleted(size int64) error {
+	r.completed++
 	r.progressFiles++
 	if size > 0 {
 		r.progressBytes += min(size, restoreProgressBytes)
@@ -144,11 +142,13 @@ func (r *pendingRestore) recordApplied(rel string, size int64, completed int) er
 }
 
 // The failure marker allows an explicit recovery action to replace the transaction.
-func (r *pendingRestore) recordFailure(cause error) {
-	r.marker.Applied = r.applied
+func (r *pendingRestore) recordFailure(cause error) error {
 	r.marker.FailedAt = time.Now().UTC().Format(time.RFC3339)
 	r.marker.FailureDetail = cause.Error()
-	_ = writeMarker(r.markerPath, r.marker)
+	if err := writeMarker(r.markerPath, r.marker); err != nil {
+		return fmt.Errorf("record failed restore: %w", err)
+	}
+	return nil
 }
 
 func writeMarker(path string, marker PendingMarker) error {

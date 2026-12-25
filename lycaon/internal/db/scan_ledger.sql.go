@@ -178,6 +178,23 @@ func (q *Queries) PutScanSecretIdentity(ctx context.Context, arg PutScanSecretId
 	return err
 }
 
+const returnScanFindingLedgerUnseen = `-- name: ReturnScanFindingLedgerUnseen :exec
+UPDATE scan_finding_ledger SET state = 'open'
+WHERE canonical_path = ? AND scanner_id = ? AND fingerprint = ? AND state = 'fixed'
+`
+
+type ReturnScanFindingLedgerUnseenParams struct {
+	CanonicalPath string `json:"canonical_path"`
+	ScannerID     string `json:"scanner_id"`
+	Fingerprint   string `json:"fingerprint"`
+}
+
+// An absence that proved nothing never closed the finding.
+func (q *Queries) ReturnScanFindingLedgerUnseen(ctx context.Context, arg ReturnScanFindingLedgerUnseenParams) error {
+	_, err := q.db.ExecContext(ctx, returnScanFindingLedgerUnseen, arg.CanonicalPath, arg.ScannerID, arg.Fingerprint)
+	return err
+}
+
 const setScanFindingLedgerIgnore = `-- name: SetScanFindingLedgerIgnore :exec
 UPDATE scan_finding_ledger
 SET ignore_entry_id = ?1,

@@ -26,23 +26,55 @@ func SortFindingsByIdentity(findings []api.SecurityFinding) {
 	})
 }
 
-// History, ledger projection, and notification commit together.
-func (s *FindingStore) RecordFindingEvents(ctx context.Context, scan *api.CodeScan, introduced, fixed []api.SecurityFinding, at time.Time) error {
-	if s == nil || scan == nil || (len(introduced) == 0 && len(fixed) == 0) {
+// FindingHistory is what one scan changes in a series' history. Only
+// Introduced and Fixed are events: they are counted, listed and announced. The
+// others move the ledger row alone.
+type FindingHistory struct {
+	Introduced []api.SecurityFinding
+	// Fixed are findings the scan proves gone.
+	Fixed []api.SecurityFinding
+	// Unseen are findings the scan did not report and cannot speak for.
+	Unseen []api.SecurityFinding
+	// Returned are findings reported again after they were only unseen.
+	Returned []api.SecurityFinding
+	// Confirmed are fixed findings proven gone again, under a new execution
+	// identity.
+	Confirmed []api.SecurityFinding
+}
+
+// RecordFindingHistory commits history, ledger projection, and notification
+// together.
+func (s *FindingStore) RecordFindingHistory(ctx context.Context, scan *api.CodeScan, history FindingHistory, at time.Time) error {
+	batches := []struct {
+		event    string
+		findings []api.SecurityFinding
+		project  func(context.Context, *db.Queries, *api.CodeScan, api.SecurityFinding, string) error
+	}{
+		{findingEventIntroduced, history.Introduced, projectIntroduced},
+		{"", history.Returned, projectReturned},
+		{findingEventFixed, history.Fixed, projectFixed},
+		{"", history.Confirmed, projectFixed},
+		{"", history.Unseen, projectUnseen},
+	}
+	total := 0
+	for _, batch := range batches {
+		total += len(batch.findings)
+	}
+	if s == nil || scan == nil || total == 0 {
 		return nil
 	}
 	stamp := timelayout.Format(at.UTC())
 	return s.tx.inTx(ctx, func(qtx *db.Queries, tx *sql.Tx) error {
-		for _, batch := range []struct {
-			event    string
-			findings []api.SecurityFinding
-		}{
-			{findingEventIntroduced, introduced},
-			{findingEventFixed, fixed},
-		} {
+		for _, batch := range batches {
 			for _, finding := range batch.findings {
 				id := FindingIdentity(finding)
 				if id == "" {
+					continue
+				}
+				if err := batch.project(ctx, qtx, scan, finding, stamp); err != nil {
+					return err
+				}
+				if batch.event == "" {
 					continue
 				}
 				raw, err := literaljson.Marshal(finding)
@@ -53,14 +85,6 @@ func (s *FindingStore) RecordFindingEvents(ctx context.Context, scan *api.CodeSc
 					CanonicalPath: scan.CanonicalPath, ScannerID: scan.ScannerID, Fingerprint: id,
 					Event: batch.event, SnapshotID: scan.SourceSnapshotID, ScanID: scan.ID, ObservedAt: stamp, FindingJson: string(raw),
 				}); err != nil {
-					return err
-				}
-				if batch.event == findingEventIntroduced {
-					err = projectIntroduced(ctx, qtx, scan, finding, stamp)
-				} else {
-					err = projectFixed(ctx, qtx, scan, finding, stamp)
-				}
-				if err != nil {
 					return err
 				}
 			}

@@ -414,8 +414,8 @@ type staticApprovalRuleSource struct {
 	layers settings.ApprovalRuleLayers
 }
 
-func (s staticApprovalRuleSource) RuleLayers(context.Context, string) settings.ApprovalRuleLayers {
-	return s.layers
+func (s staticApprovalRuleSource) RuleLayers(context.Context, string) (settings.ApprovalRuleLayers, error) {
+	return s.layers, nil
 }
 
 func TestRuleApprovalGateCommandFallsBackToToolRule(t *testing.T) {

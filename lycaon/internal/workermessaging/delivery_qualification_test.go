@@ -264,8 +264,10 @@ func TestFindingsAndMessagesStreamsNeverStarveOrCrossAcknowledge(t *testing.T) {
 		Prompts:    pe,
 		Injects:    inj,
 		TurnReader: turnreadertest.Fixture{}.TurnReader,
-		Limits:     func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-		Workers:    assembly.Workers{Leg: staticWorkerLegCtx{leg: inject.WorkerLegContext{LegID: "job-alpha-1", Checklist: []string{"step"}}}},
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
+		Workers: assembly.Workers{Leg: staticWorkerLegCtx{leg: inject.WorkerLegContext{LegID: "job-alpha-1", Checklist: []string{"step"}}}},
 		Deliveries: assembly.Deliveries{
 			SiblingNotes: findings,
 			Messages:     delivery,

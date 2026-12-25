@@ -29,7 +29,9 @@ func prefixStabilityEngine(t *testing.T) *AssemblyEngine {
 	deps := AssemblyDeps{
 		Prompts: pe,
 		Injects: prompts.NewInjectRenderer(pe),
-		Limits:  func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		CoordinatorFrame: prefixStabilityCoordCtx{ctx: api.CoordinatorRunContext{
 			WorkflowID:    "implement",
 			CurrentPhase:  "work",
@@ -43,9 +45,9 @@ func prefixStabilityEngine(t *testing.T) *AssemblyEngine {
 }
 
 func prefixStabilityWorkspaceRoots() WorkspaceRootsLoader {
-	return func(_ context.Context, sess *api.Session) ([]map[string]any, int, string, int) {
+	return func(_ context.Context, sess *api.Session) ([]map[string]any, int, string, int, error) {
 		if sess == nil || strings.TrimSpace(sess.WorkspacePath) == "" {
-			return nil, 0, "", 0
+			return nil, 0, "", 0, nil
 		}
 		path := sess.WorkspacePath
 		return []map[string]any{{
@@ -53,7 +55,7 @@ func prefixStabilityWorkspaceRoots() WorkspaceRootsLoader {
 			"path":       path,
 			"is_primary": true,
 			"is_active":  true,
-		}}, 1, path, 0
+		}}, 1, path, 0, nil
 	}
 }
 
@@ -127,7 +129,7 @@ func TestPromptTurnReadsWorkspaceRootsOnce(t *testing.T) {
 	deps := eng.deps()
 	reads := 0
 	base := deps.WorkspaceRoots
-	deps.WorkspaceRoots = func(ctx context.Context, sess *api.Session) ([]map[string]any, int, string, int) {
+	deps.WorkspaceRoots = func(ctx context.Context, sess *api.Session) ([]map[string]any, int, string, int, error) {
 		reads++
 		return base(ctx, sess)
 	}

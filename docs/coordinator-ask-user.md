@@ -1,6 +1,6 @@
 # Coordinator ask user
 
-`ask_user` is the coordinator's host-mediated channel for a decision that must interrupt the current turn. It parks the coordinator, renders a bounded form in Den, and returns the person's answer as the tool result.
+`ask_user` is the coordinator's host-mediated channel for a decision that must interrupt the current turn. It parks the coordinator, renders a bounded form in Den, and gives the person's answer to the model as a message of its own.
 
 **See also:** [Coordination](coordination.md) · [Workflows](workflows.md) · [Session](session.md) · [Authorization](authorization.md) · [Secrets and redaction](secrets.md#protected-user-responses) · [Den](den.md)
 
@@ -22,7 +22,7 @@ stateDiagram-v2
     Running --> [*]
 ```
 
-Admission persists the request before the turn counts as parked. Each ask has one host-assigned identity, the key for admission, replay, answer routing and the original tool result. An answer is accepted only for that request while its run is active, with the revision the person reviewed; the durable answer is committed before the waiting invocation is released. A reconnect projects the existing request and never creates another, and only one ask may be pending at a time. A canceled or superseded request is terminal and is never rebased onto a newer workflow revision.
+Admission persists the request before the turn counts as parked. Each ask has one host-assigned identity, the key for admission, replay and answer routing. An answer is accepted only for that request while its run is active, with the revision the person reviewed; the durable answer is committed before the coordinator wakes. The call's result says that the question is pending and stays that way, because a request may already have carried it. A reconnect projects the existing request and never creates another, and only one ask may be pending at a time. A canceled or superseded request is terminal and is never rebased onto a newer workflow revision.
 
 After a successful ask the coordinator's turn stops. It cannot issue more tools or give a final answer that implies the question was answered. The host enforces this from tool state, not from the assistant's prose.
 
@@ -32,7 +32,7 @@ An ask holds one concise decision: a prompt, a response type (text, single choic
 
 Artifacts select the mode. With none, the ask clarifies and the coordinator supplies any choices. With artifacts, it asks for review, and the host composes the choices (approve, request changes, reject) or takes free text. Comparing artifacts is never inferred; it is requested explicitly, and the host labels one choice per artifact. Review and compare answers are host-composed because the answer vocabulary must be predictable, so coordinator-supplied choices there are rejected.
 
-`ask_user` shares presentation with workflow checkpoints, not state. Authorization decisions enter the authorization ledger, checkpoint answers enter workflow human state, and an ask's answer returns to its original invocation.
+`ask_user` shares presentation with workflow checkpoints, not state. Authorization decisions enter the authorization ledger, checkpoint answers enter workflow human state, and an ask's answer returns to the coordinator that asked.
 
 ## Artifact refs
 
@@ -48,17 +48,17 @@ A run executing under an inherited Blueprint approval may not ask at all, and th
 
 ## Answer channel
 
-A text or choice answer is the tool result of the original invocation, not a new user message. Den may make submission feel like a reply, but it submits the request's identity instead of asking the host to infer that later prose is an answer. That keeps call and result paired, makes retries idempotent, and lets assembly place the answer beside the question. The result carries option ids or text, the answer time and the run revision; the coordinator branches on ids and treats free text as user-authority content.
+The host gives a text or choice answer to the model in a message of its own with the identity and purpose of the request; it is not a message the person typed. Den may make submission feel like a reply, but it submits the request's identity instead of asking the host to infer that later prose is an answer. That makes retries idempotent and leaves everything the model has read as it was sent. A question that a rewind removed takes its answer with it. An answer to a question that a workflow asks takes the same way and names the question, because the model did not ask it. The message carries option ids or text and the answer time; the coordinator branches on ids and treats free text as user-authority content.
 
 ### Protected secret responses
 
-A secret answer never becomes ordinary feedback. Den sends the raw value to a dedicated write-only endpoint for the exact pending ask and reviewed revision; the general feedback endpoint refuses it. The host stores the bytes in the encrypted vault and records only value-free origin, scope and lifecycle metadata. The original invocation resumes with the managed secret reference, and the transcript says a protected value was supplied without showing it. Workflow variables, messages, events and tool results never receive the value ([Secrets and redaction](secrets.md)).
+A secret answer never becomes ordinary feedback. Den sends the raw value to a dedicated write-only endpoint for the exact pending ask and reviewed revision; the general feedback endpoint refuses it. The host stores the bytes in the encrypted vault and records only value-free origin, scope and lifecycle metadata. The coordinator wakes with the managed secret reference, and the transcript says a protected value was supplied without showing it. Workflow variables, messages, events and tool results never receive the value ([Secrets and redaction](secrets.md)).
 
 ## Invariants
 
 - One admitted ask creates one durable request and one deterministic transcript projection.
 - The coordinator parks immediately after admission.
-- Text and choice answers return through the original tool call; a secret answer returns only its managed reference.
+- Text and choice answers reach the model in a message of their own, whole and once; a secret answer brings only its managed reference.
 - Raw secret values never enter feedback, workflow variables, events, transcripts or tool results.
 - Workers relay human dependencies through the coordinator, and an inherited Blueprint approval forbids the ask.
 - Artifacts select review, compare is explicit, and review and compare choices are host-composed.

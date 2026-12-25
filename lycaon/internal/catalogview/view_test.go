@@ -272,7 +272,7 @@ func TestFailureIsTotal(t *testing.T) {
 		t.Fatalf("first compile attempts=%d want 1", cache.AttemptCount())
 	}
 
-	// Same revision returns the compile error without rebuilding.
+	// A failure is not kept: what could not be read may be readable now.
 	_, err = cache.For(t.Context(), bad)
 	if err == nil {
 		t.Fatal("retry must still fail")
@@ -280,8 +280,8 @@ func TestFailureIsTotal(t *testing.T) {
 	if cache.Len() != 0 {
 		t.Fatal("failed compile must not serve a view")
 	}
-	if cache.AttemptCount() != 1 {
-		t.Fatalf("same revision rebuilt: attempts=%d want 1", cache.AttemptCount())
+	if cache.AttemptCount() != 2 {
+		t.Fatalf("failed revision attempts=%d want 2", cache.AttemptCount())
 	}
 
 	good, _ := deviceCatalog(t)

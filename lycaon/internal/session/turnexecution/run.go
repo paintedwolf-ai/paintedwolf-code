@@ -7,13 +7,16 @@ import (
 	"log/slog"
 	"runtime/debug"
 	"strings"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	sessionexecution "github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
@@ -43,30 +46,12 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 		return nil, err
 	}
 	defer releaseRuntime()
-	if m.llmSvc != nil && m.llmSvc.Policy != nil {
-		policy, policyErr := m.llmSvc.Policy.GetForProjectRoots(m.Workspace.SettingsRoots(ctx, sess))
-		if policyErr != nil {
-			return nil, policyErr
-		}
-		ctx = llm.WithThinkingPolicy(ctx, policy)
-	}
-
-	if err := m.checkTurnAdmission(ctx, id, sess, in); err != nil {
-		return nil, err
-	}
-
-	text := in.UserInstruction()
 	hostTurn := in.IsHostTurn()
-	if in.IsUserTurn() {
-		routed, handled, err := m.routeUserRequest(ctx, id, sess, in, text)
-		if handled || err != nil {
-			return routed.response, err
-		}
-		sess, in, text = routed.sess, routed.in, routed.text
+	ctx, routed, runnable, handled, err := m.prepareTurnRouting(ctx, id, sess, in)
+	if handled || err != nil {
+		return routed.response, err
 	}
-	if err := m.assertRunnable(ctx, id); err != nil {
-		return nil, err
-	}
+	sess, in, text := routed.sess, routed.in, routed.text
 	turnExecution, err := m.Turns.Begin(ctx, sess, in)
 	if err != nil {
 		return nil, err
@@ -147,8 +132,17 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 			resp = nil
 			runErr = errors.Join(runErr, err)
 		}
+		if held := m.holdUnread(ctx, sess, runErr); held != nil {
+			resp, runErr = held, nil
+		}
 	}()
 	finishPromptRegistered = true
+	if runnable != nil {
+		if err := m.Transcript.KeepUserMessage(context.WithoutCancel(ctx), id, in); err != nil {
+			return nil, err
+		}
+		return nil, runnable
+	}
 	openingMessageID, err := m.Instructions.Apply(ctx, id, in)
 	if err != nil {
 		return nil, err
@@ -182,6 +176,57 @@ type routedRequest struct {
 	sess     *api.Session
 	in       promptinput.Input
 	text     string
+}
+
+// prepareTurnRouting attaches thinking policy, checks turn admission, routes
+// user requests, and verifies workflow runnability. A person's message is
+// stored before its turn is held on an unread error; a wake is kept by the
+// caller, and a worker's round by its attempts.
+func (m *Service) prepareTurnRouting(ctx context.Context, id string, sess *api.Session, in promptinput.Input) (context.Context, routedRequest, error, bool, error) {
+	var unreadErr error
+	if m.llmSvc != nil && m.llmSvc.Policy != nil {
+		roots, rootsErr := m.Workspace.SettingsRoots(ctx, sess)
+		if rootsErr != nil {
+			if !isUnread(rootsErr) {
+				return ctx, routedRequest{}, nil, false, rootsErr
+			}
+			unreadErr = rootsErr
+		} else {
+			policy, policyErr := m.llmSvc.Policy.GetForProjectRoots(roots)
+			if policyErr != nil {
+				return ctx, routedRequest{}, nil, false, policyErr
+			}
+			ctx = llm.WithThinkingPolicy(ctx, policy)
+		}
+	}
+	if unreadErr == nil {
+		if err := m.checkTurnAdmission(ctx, id, sess, in); err != nil {
+			if !isUnread(err) {
+				return ctx, routedRequest{}, nil, false, err
+			}
+			unreadErr = err
+		}
+	}
+	out := routedRequest{sess: sess, in: in, text: in.UserInstruction()}
+	if unreadErr == nil && in.IsUserTurn() {
+		routed, handled, err := m.routeUserRequest(ctx, id, sess, in, out.text)
+		if handled || (err != nil && !isUnread(err)) {
+			return ctx, routed, nil, handled, err
+		}
+		if err != nil {
+			unreadErr = err
+		} else {
+			out = routed
+		}
+	}
+	runnable := unreadErr
+	if runnable == nil {
+		runnable = m.assertRunnable(ctx, id)
+	}
+	if runnable != nil && (in.IsHostTurn() || out.sess.IsWorkerChild() || !isUnread(runnable)) {
+		return ctx, routedRequest{}, nil, false, runnable
+	}
+	return ctx, out, runnable, false, nil
 }
 
 // routeUserRequest offers a user prompt to slash commands, then to workflow
@@ -345,6 +390,34 @@ func (m *Service) executePromptRun(
 	m.Status.PublishAssistant(ctx, sessionID, result.LastAssistantContent)
 	execution.Response = m.recordPromptOutcome(ctx, sessionID, result)
 	return execution, nil
+}
+
+func isUnread(err error) bool {
+	var unread *noticeerr.UnreadError
+	return errors.As(err, &unread)
+}
+
+// holdUnread ends a coordinator's turn as held when a fact it depends on could
+// not be read: a failed read is no failed turn, so the next wake may open
+// another. A worker's failed round has its own attempts.
+func (m *Service) holdUnread(ctx context.Context, sess *api.Session, runErr error) *promptresult.Result {
+	var unread *noticeerr.UnreadError
+	if !errors.As(runErr, &unread) || sess.IsWorkerChild() || ctx.Err() != nil {
+		return nil
+	}
+	ctx = context.WithoutCancel(ctx)
+	slog.WarnContext(ctx, "turn held: a fact could not be read", "session_id", sess.ID, "error", runErr)
+	blocked := m.Settlement.Hold(ctx, sess.ID, unread)
+	notice, err := m.Transcript.AppendMessage(ctx, sess.ID, api.Message{
+		ID: uuid.NewString(), Role: api.MessageRoleSystem, Origin: api.MessageOriginHost,
+		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
+		Kind: api.MessageKindCloseoutBlocked, HostSignalID: blocked.Code,
+		Visibility: api.MessageVisibilityTranscript, Content: blocked.Notice, CreatedAt: time.Now().UTC(),
+	})
+	if err != nil {
+		slog.WarnContext(ctx, "write notice of held turn", "session_id", sess.ID, "error", err)
+	}
+	return &promptresult.Result{MessageID: notice.ID, Outcome: promptresult.OutcomeCloseoutBlocked, CloseoutBlocked: blocked}
 }
 
 // recordNoAssistantOutcome carries typed outcome fields for truncated or

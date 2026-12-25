@@ -367,7 +367,6 @@ func approvalRecordFromWire(rec authzledger.ApprovalDecisionRecord) RecordInput 
 			Gate:             rec.Gate,
 			Reasons:          rec.Reasons,
 			ApprovalRules:    rec.ApprovalRules,
-			ResolverPolicy:   rec.ResolverPolicy,
 		},
 	}
 	switch rec.Outcome {

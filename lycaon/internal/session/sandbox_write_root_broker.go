@@ -46,7 +46,7 @@ type WriteRootCheckpointBroker struct {
 	// Posture reads the ask-line for a project.
 	Posture func(projectDir string) gate.Posture
 	// Rule returns the effective exact write-root rule.
-	Rule func(ctx context.Context, projectID, projectDir, proposedRoot string) (settings.ApprovalRule, bool)
+	Rule func(ctx context.Context, projectID, projectDir, proposedRoot string) (settings.ApprovalRule, bool, error)
 	// Locations supplies sensitive-path matches.
 	Locations *sensitivepath.Catalog
 	Authz     authzledger.Recorder
@@ -164,7 +164,10 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 	var userRule *gate.UserRule
 	var approvalMatches []hitl.ApprovalRuleMatch
 	if b.Rule != nil {
-		rule, matched := b.Rule(ctx, in.ProjectID, projectDir, proposed)
+		rule, matched, err := b.Rule(ctx, in.ProjectID, projectDir, proposed)
+		if err != nil {
+			return out, err
+		}
 		if matched && rule.Effect == settings.ApprovalEffectDeny {
 			matches := []hitl.ApprovalRuleMatch{approvalRuleMatch(rule)}
 			b.recordRuleDeny(ctx, invokingSessionID, in.ProjectDir, "write_root", map[string]any{"proposed_write_root": proposed}, matches)

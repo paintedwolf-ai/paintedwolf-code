@@ -18,6 +18,8 @@ Large bytes are content-addressed objects beside SQLite, not table rows. A rebui
 
 The claim (`internal/hostlock`) records the identity of the engine's lock file and store file. A job that judges files by database rows is only correct while the store path still names the same files; a renamed or replaced data directory breaks that pairing. The serve loop stops the engine when the claim is lost, and destructive maintenance (blob reclaim, orphan sweep, source object maintenance, store-coupled reconcile) verifies the claim first and refuses without it.
 
+A missing row proves nothing: the store may be new or older than files beside it. External files are removed only when the store records that their subject ended, or holds a `removed_records` row written by delete triggers (cascades included). Unrecorded subjects stay.
+
 ## Driver and connection policy
 
 The repository uses one SQLite driver and one store handle, so pragmas do not vary by package. No package opens its own connection to the store: a second opener would bypass transaction composition, schema checks and maintenance coordination.
@@ -31,6 +33,8 @@ The writer runs `synchronous=FULL`: each commit is synced before it is acknowled
 Startup checks schema and recorded health without scanning history; SQLite recovers committed transactions from its WAL, so a force quit alone does not establish corruption. After an unclean shutdown, integrity and foreign-key checks run in the background once serving starts. An interrupted audit stays pending; it never counts as a pass.
 
 Confirmed damage writes a quarantine record bound to the physical database file, so it survives restart and a replaced store does not inherit it, and the app restarts into the recovery surface. The tradeoff is deliberate: the app serves before a whole-file audit completes, relying on SQLite's crash guarantees rather than treating a full scan as crash recovery.
+
+A missing or empty `store.db` is damage when store-coupled directories still hold files or a journal remains without its store; startup refuses to create a fresh database and opens recovery. New or config-only installations start normally.
 
 ## Schema
 
@@ -140,9 +144,9 @@ Every durable-history class defaults to keeping history forever. Age and byte-bu
 
 Backups use SQLite's online backup API and are verified before publication; WAL sidecars are never copied. Before an application or schema change, startup captures a self-contained recovery point; a capture failure leaves the live store untouched.
 
-A backup is the durable installation minus what must be reacquired or configured separately: credentials, MCP definitions and OAuth state, extension desired state, live process tokens, caches and code-loading control files. Durable user choices such as approvals, limits and preferences are restored. The manifest records the format, product and schema identity, exact replacement scope and file hashes; a manifest is a claim, and the extracted bytes are validated independently.
+A backup is the durable installation minus what must be reacquired or configured separately: credentials, MCP definitions and OAuth state, extension desired state, live process tokens, caches and code-loading control files. Durable user choices—approvals, limits, preferences, imported detection packs, and personal rule lists—are restored; earlier-format backups leave device files they could not hold untouched. The manifest records format, product and schema identity, exact replacement scope, and file hashes; extracted bytes are validated independently.
 
-Restore never replaces blindly. The host stages and validates the whole archive, including SQLite integrity and retained references, upgrades only the staged copy from a recognized released schema, creates a recovery copy, and applies the snapshot at the next startup. A failed apply is recoverable: recovery offers restore, a recovery snapshot or a fresh start, and keeps the pre-image the transaction displaced. Which builds can restore a backup: [Compatibility](compatibility.md#backup--restore).
+Restore never replaces blindly. The host stages and validates the whole archive, including SQLite integrity and retained references, upgrades only the staged copy from a recognized released schema, creates a recovery copy, and applies the snapshot at the next startup. An interrupted apply resumes at the next startup from the staged decision and disk state, using recorded progress only where disk confirms it. Restore completes once marker removal is durable; leftover staging clears on a later startup. A failed apply is recoverable: recovery offers restore, a recovery snapshot or a fresh start, and keeps the pre-image the transaction displaced. Which builds can restore a backup: [Compatibility](compatibility.md#backup--restore).
 
 The application captures recovery snapshots for upgrades; it does not schedule backups. Device backup belongs to the operating system or the person's backup service.
 
@@ -159,4 +163,5 @@ Generated query code (`./task db:sqlc`) serves static SQL that maps cleanly to d
 - Store shape, not the marker, decides whether a store is served; unknown shapes are refused without mutation.
 - Durable facts and rebuildable projections stay distinguishable; deletes follow declared lifetimes.
 - Files are deleted on the strength of database rows only while the store claim verifies.
+- Project files and drafts are deleted only by recorded removal; absence from the database proves nothing.
 - Maintenance and in-process filtering are bounded before reading user-scale data.

@@ -14,7 +14,7 @@ import (
 
 type SessionFactsDeps struct {
 	GetSession              func(ctx context.Context, sessionID string) (*api.Session, error)
-	Limits                  func(context.Context, *api.Session) settings.SessionLimits
+	Limits                  func(context.Context, *api.Session) (settings.SessionLimits, error)
 	WorkflowObligationsOpen func(ctx context.Context, sessionID string) bool
 	WorkflowSource          *WorkflowDomains
 }
@@ -108,7 +108,11 @@ func (l *SessionFacts) sessionLimits(ctx context.Context, sessionID string) sett
 	if err != nil || sess == nil {
 		return settings.DefaultSessionLimits()
 	}
-	return deps.Limits(ctx, sess)
+	limits, err := deps.Limits(ctx, sess)
+	if err != nil {
+		return settings.DefaultSessionLimits()
+	}
+	return limits
 }
 func (l *SessionFacts) activeRunAndVars(ctx context.Context, sessionID string) (*api.WorkflowRun, map[string]any, bool) {
 	deps := l.loopDeps()

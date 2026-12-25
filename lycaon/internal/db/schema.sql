@@ -2943,13 +2943,16 @@ CREATE TABLE IF NOT EXISTS approval_operations (
     authority_body TEXT NOT NULL DEFAULT '' CHECK ((authority_format = '') = (authority_body = '') AND (authority_body = '' OR json_valid(authority_body)))
 ) STRICT;
 
--- Resolved checkpoint metadata awaiting its tool row.
+-- A person's decisions about a call that the model has not been given. The
+-- first goes with the call's result; a later one gets its own message.
 CREATE TABLE IF NOT EXISTS checkpoint_decision_stamps (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    checkpoint_id TEXT NOT NULL,
     tool_call_id TEXT NOT NULL,
-    decision_json TEXT NOT NULL CHECK (decision_json = '' OR json_valid(decision_json)),
+    decision_json TEXT NOT NULL CHECK (json_valid(decision_json)),
+    after_result INTEGER NOT NULL CHECK (after_result IN (0, 1)),
     created_at TEXT NOT NULL,
-    PRIMARY KEY (session_id, tool_call_id)
+    PRIMARY KEY (session_id, checkpoint_id)
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS idx_approval_operations_status
@@ -6607,3 +6610,31 @@ CREATE TABLE worker_result_presentations (
     CHECK ((notice_id != '') != (lease_id != ''))
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX idx_worker_result_presentations_output ON worker_result_presentations(output_id);
+
+-- What the store once held and removed. Files kept outside the store are
+-- cleaned up only with a row here: a store that merely lacks a record may be
+-- new, or older than the files.
+CREATE TABLE removed_records (
+    kind TEXT NOT NULL CHECK (kind IN (
+        -- values:internal/db.RemovedKind
+        'session', 'worker_job', 'worker', 'scan'
+    )),
+    id TEXT NOT NULL,
+    PRIMARY KEY (kind, id)
+) STRICT, WITHOUT ROWID;
+CREATE TRIGGER removed_records_sessions AFTER DELETE ON sessions
+BEGIN
+    INSERT OR IGNORE INTO removed_records(kind, id) VALUES ('session', OLD.id);
+END;
+CREATE TRIGGER removed_records_worker_jobs AFTER DELETE ON worker_jobs
+BEGIN
+    INSERT OR IGNORE INTO removed_records(kind, id) VALUES ('worker_job', OLD.id);
+END;
+CREATE TRIGGER removed_records_workers AFTER DELETE ON workers
+BEGIN
+    INSERT OR IGNORE INTO removed_records(kind, id) VALUES ('worker', OLD.id);
+END;
+CREATE TRIGGER removed_records_code_scans AFTER DELETE ON code_scans
+BEGIN
+    INSERT OR IGNORE INTO removed_records(kind, id) VALUES ('scan', OLD.id);
+END;

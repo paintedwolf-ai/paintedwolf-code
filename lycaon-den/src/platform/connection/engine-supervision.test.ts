@@ -16,10 +16,13 @@ describe("engine supervision state", () => {
       .toEqual({ state: "stopped", exit, failure: "another engine is already serving this store" });
   });
 
-  it("preserves the native restart requirement", () => {
-    expect(parseEngineState({ state: "stopped", exit, restart_required: true }))
-      .toEqual({ state: "stopped", exit, restart_required: true });
-    expect(parseEngineState({ state: "stopped", exit, restart_required: "yes" })).toBeNull();
+  it.each(["desktop_restart_required", "desktop_reinstall_required"] as const)("keeps %s as the reason no engine can start", (installation) => {
+    expect(parseEngineState({ state: "stopped", exit, installation })).toEqual({ state: "stopped", exit, installation });
+  });
+
+  it("reports a stopped engine whose reason it does not know", () => {
+    expect(parseEngineState({ state: "stopped", exit, failure: "refused", installation: "unknown_reason" }))
+      .toEqual({ state: "stopped", exit, failure: "refused" });
   });
 
   it("refuses shapes the shell does not publish", () => {

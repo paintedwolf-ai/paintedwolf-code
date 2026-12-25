@@ -22,6 +22,9 @@ type Part struct {
 //go:embed worker_presentations.sql
 var workerPresentationsSQL []byte
 
+//go:embed removed_records.sql
+var removedRecordsSQL []byte
+
 // Revision5 composes the transformations to revision 5. Until a published
 // build holds revision 5, a schema change appends its part here.
 func Revision5() Step {
@@ -29,7 +32,23 @@ func Revision5() Step {
 		RecoveryFormat(), ProgressVerification(), SecretVariables(), PythonReceipts(), FolderVariables(), SessionDeleteReclamations(),
 		WatchMatchReceipt(), CheckpointFamilyScopes(), PathGrantRecord(), LocalPortGrant(), CapabilityGrantStore(), AuthorityKinds(), WorkerRoundBrief(), SessionEntrySlots(), NoteCarrier(),
 		DeclaredVocabularyLists(), DraftStepVisibility(), WorkerChangeSummary(), ScanFindingLedgerView(), JournalDiscriminators(),
-		VerificationBindings(), MidTurnNoteRepairs(), WorkerParentGenerations(), PendingCompactionEnrichment(), sqlPart(workerPresentationsSQL, recoveryStorageWriteBytes))
+		VerificationBindings(), MidTurnNoteRepairs(), WorkerParentGenerations(), PendingCompactionEnrichment(), CheckpointDecisionStamps(), sqlPart(workerPresentationsSQL, recoveryStorageWriteBytes), sqlPart(removedRecordsSQL, recoveryStorageWriteBytes), UnnamedChatGrants())
+}
+
+//go:embed unnamed_chat_grants.sql
+var unnamedChatGrantsSQL []byte
+
+// UnnamedChatGrants removes chat leases that the card granting them did not name.
+func UnnamedChatGrants() Part {
+	return Part{Source: unnamedChatGrantsSQL, Apply: func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, string(unnamedChatGrantsSQL))
+		return err
+	}, Writes: func(ctx context.Context, store DBTX, _ uint64) (uint64, error) {
+		var bytes uint64
+		err := store.QueryRowContext(ctx, `SELECT COALESCE(SUM(pgsize), 0)
+FROM dbstat WHERE name IN ('chat_grants', 'idx_chat_grants_id')`).Scan(&bytes)
+		return bytes, err
+	}}
 }
 
 func composeStep(step Step, parts ...Part) Step {

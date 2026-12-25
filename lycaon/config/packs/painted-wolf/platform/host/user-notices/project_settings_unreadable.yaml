@@ -1,0 +1,11 @@
+surfaces: [closeout_blocked]
+notification: { tier: non_catastrophic, scope: session }
+title: Project settings could not be read
+message: >-
+  Painted Wolf Code could not read this project's settings. It stopped, because
+  the project's own rules and limits may apply here.
+suggested_action: >-
+  Try again. If this keeps happening, restart Painted Wolf Code.
+scenarios:
+  - id: default
+    vars: {}

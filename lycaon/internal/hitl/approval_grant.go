@@ -2,11 +2,10 @@ package hitl
 
 import (
 	"fmt"
-	"github.com/lycaon/lycaon/internal/socketref"
+	"slices"
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -113,16 +112,10 @@ type ApprovalGrant struct {
 	// SecretRecipients is the complete reviewed set for a secret-use permission.
 	SecretRecipients []secretmatch.Recipient `json:"secret_recipients,omitempty"`
 	SecretNames      []string                `json:"secret_names,omitempty"`
-	// Socket fields retain the approved and resolved targets.
-	ApprovedPath string            `json:"approved_path,omitempty"`
-	ResolvedPath string            `json:"resolved_path,omitempty"`
-	Unavailable  bool              `json:"-"`
-	Binding      socketref.Binding `json:"socket_binding,omitempty,omitzero" yaml:"socket_binding,omitempty"`
-	Source       string            `json:"source,omitempty"`
-	// GrantedByPersonID and GrantedByPolicy name whoever approved the grant:
-	// exactly one is set once the grant is installed.
-	GrantedByPersonID string                      `json:"granted_by_person_id,omitempty"`
-	GrantedByPolicy   *authzledger.PolicyIdentity `json:"granted_by_policy,omitempty"`
+	Unavailable      bool                    `json:"-"`
+	Source           string                  `json:"source,omitempty"`
+	// GrantedByPersonID names the person who approved the grant, once it is installed.
+	GrantedByPersonID string `json:"granted_by_person_id,omitempty"`
 	// OwnerOperationID confines rollback to the operation that installed the grant.
 	OwnerOperationID string `json:"-"`
 	// DirectoryIdentity binds a created-directory chat grant to its realized inode.
@@ -131,26 +124,17 @@ type ApprovalGrant struct {
 	Permit *PermitBinding `json:"permit,omitempty,omitzero" yaml:"-"`
 }
 
-// SocketTargets returns the grant's socket targets from Predicate.Socket or legacy top-level fields.
+// SocketTargets returns the sockets the grant covers.
 func (g ApprovalGrant) SocketTargets() []ApprovalSocketTarget {
-	if g.Predicate.Socket != nil && len(g.Predicate.Socket.Targets) > 0 {
-		out := make([]ApprovalSocketTarget, len(g.Predicate.Socket.Targets))
-		copy(out, g.Predicate.Socket.Targets)
-		return out
+	if g.Predicate.Socket == nil {
+		return nil
 	}
-	if strings.TrimSpace(g.ApprovedPath) != "" && strings.TrimSpace(g.ResolvedPath) != "" {
-		return []ApprovalSocketTarget{{
-			ApprovedPath: strings.TrimSpace(g.ApprovedPath),
-			ResolvedPath: strings.TrimSpace(g.ResolvedPath),
-			Binding:      g.Binding,
-		}}
-	}
-	return nil
+	return slices.Clone(g.Predicate.Socket.Targets)
 }
 
-// Granted reports whether the grant names the person or policy that approved it.
+// Granted reports whether the grant names the person who approved it.
 func (g ApprovalGrant) Granted() bool {
-	return (strings.TrimSpace(g.GrantedByPersonID) != "") != (g.GrantedByPolicy != nil && g.GrantedByPolicy.Complete())
+	return strings.TrimSpace(g.GrantedByPersonID) != ""
 }
 
 // DayRungTTLSeconds is the one-day rung lifetime.
@@ -164,9 +148,6 @@ func (g ApprovalGrant) TimeBounded() bool {
 // ValidateDurableIdentity requires project_id on a project-scoped grant.
 func (g ApprovalGrant) ValidateDurableIdentity() error {
 	if g.Predicate.Category == ApprovalGrantCategorySocketPath {
-		if err := g.Binding.ValidateShape(); err != nil {
-			return err
-		}
 		if g.Predicate.Socket != nil {
 			for _, target := range g.Predicate.Socket.Targets {
 				if err := target.Binding.ValidateShape(); err != nil {
@@ -234,14 +215,17 @@ type ApprovalGrantOffer struct {
 	// Authority lists runtime-specific deltas installed with the lease.
 	Authority []ApprovalAuthorityDelta `json:"authority,omitempty"`
 	// Disabled keeps the offer in its ladder slot without making it selectable;
-	// Note says why, in host copy.
+	// Note says why, in host copy. A disabled offer holds no authority.
 	Disabled bool   `json:"disabled,omitempty"`
 	Note     string `json:"note,omitempty"`
 }
 
-// DisabledOffer marks an offer as present-but-unavailable with its reason.
+// DisabledOffer keeps an offer's place and copy, says why it cannot be chosen,
+// and takes away everything it would have granted.
 func DisabledOffer(offer ApprovalGrantOffer, note string) ApprovalGrantOffer {
 	offer.Disabled = true
 	offer.Note = note
+	offer.Grant = ApprovalGrant{}
+	offer.Authority = nil
 	return offer
 }

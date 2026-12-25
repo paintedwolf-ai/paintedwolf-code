@@ -99,14 +99,37 @@ func RunCannotContinue(err error) bool {
 	if _, ok := IsNotRunnable(err); ok {
 		return true
 	}
+	return definitionLost(err)
+}
+
+// definitionLost reports a run that its workflow no longer describes: the
+// version is gone, or it lacks the phase the run is in.
+func definitionLost(err error) bool {
 	var unavailable *WorkflowVersionUnavailableError
-	return errors.As(err, &unavailable)
+	var missing *workflowdef.PhaseMissingError
+	return errors.As(err, &unavailable) || errors.As(err, &missing)
 }
 
 // NoticeCode reports the workflow-not-runnable notice.
 func (e *NotRunnableError) NoticeCode() api.NoticeCode {
 	return api.NoticeCodeWorkflowNotRunnable
 }
+
+// Unread marks a failed read of a workflow fact. That the workflow no longer
+// describes the run is a known answer and stays as it is.
+func Unread(fact string, err error) error {
+	if err == nil || definitionLost(err) {
+		return err
+	}
+	return &noticeerr.UnreadError{Fact: fact, Cause: err}
+}
+
+// HostHoldUnreadError reports a run that was read, without whether the host
+// holds its phase. No turn may go by such a run; the chat can still show it.
+type HostHoldUnreadError struct{ Cause error }
+
+func (e *HostHoldUnreadError) Error() string { return e.Cause.Error() }
+func (e *HostHoldUnreadError) Unwrap() error { return e.Cause }
 
 // StoredDefinitionUnusable reports a run whose own stored definition can never
 // be read again. A version missing from the catalog can still come back.

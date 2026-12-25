@@ -139,8 +139,8 @@ func DeviceStatePath(configDir string) string {
 
 // LoadCatalog merges the packs the extension catalog contributed with the device
 // folder under ConfigDir, applies the disabled-pack state file and then the
-// project's enable-only overlay, and never returns an error for bad content —
-// unreadable packs become Warnings.
+// project's enable-only overlay. Bad content of one pack becomes a warning; a
+// device folder that cannot be read is an error, because its packs are unknown.
 //
 // ProjectDir is non-empty only when project scan configuration applies.
 func LoadCatalog(in Input) (*Catalog, error) {
@@ -181,7 +181,7 @@ func LoadCatalog(in Input) (*Catalog, error) {
 				packs = append(packs, *p)
 			}
 		} else if !os.IsNotExist(err) {
-			cat.Warnings = append(cat.Warnings, fmt.Sprintf("read device packs: %v", err))
+			return nil, fmt.Errorf("read device packs: %w", err)
 		}
 	}
 

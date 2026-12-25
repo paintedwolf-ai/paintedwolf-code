@@ -22,15 +22,10 @@ func DirectIPExecutionGrantOffers(action hitl.ProposedAction, lease hitl.DirectI
 	day.Authority = directIPChatAuthority(action, lease, &day.Grant, day.TTLSeconds)
 	project := task
 	project.ID = task.ID + "-project"
-	project.Grant.ID = project.ID
 	project.Rung = hitl.ApprovalRungProject
 	project.Scope = hitl.ApprovalGrantScopeProject
-	project.Grant.Scope = hitl.ApprovalGrantScopeProject
 	project.Title = hitl.TitleAllowForThisProject
-	project.Grant.Title = project.Title
 	project.ExpiresWhen = hitl.ExpiresIn7DaysOrRevoked
-	project.Grant.ExpiresWhen = project.ExpiresWhen
-	project.Authority = directIPChatAuthority(action, lease, &project.Grant, 0)
 	return []hitl.ApprovalGrantOffer{day, task, hitl.DisabledOffer(project, hitl.NoteEndsWithChat)}
 }
 

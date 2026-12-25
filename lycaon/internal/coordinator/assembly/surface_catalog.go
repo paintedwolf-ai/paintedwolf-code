@@ -32,11 +32,14 @@ type promptSurface struct {
 }
 
 func (e *promptSurface) resolveSystemPromptRef(ctx context.Context, sess *api.Session) (string, error) {
-	coordinatorProfile := ""
-	if e != nil && e.deps.CoordinatorProfile != nil {
-		coordinatorProfile = e.deps.CoordinatorProfile(ctx, sess.ID)
+	var manifest ActiveWorkflowManifest
+	if e != nil && e.deps.Workflows != nil {
+		var err error
+		if manifest, err = e.deps.Workflows.ActiveManifest(ctx, sess.ID); err != nil {
+			return "", err
+		}
 	}
-	return ResolveSystemPromptTemplate(sess, e.agentsForSession(ctx, sess), coordinatorProfile), nil
+	return ResolveSystemPromptTemplate(sess, e.agentsForSession(ctx, sess), manifest.CoordinatorProfile), nil
 }
 func (e *promptSurface) agentsForSession(ctx context.Context, sess *api.Session) AgentProfileResolver {
 	if view := e.sessionCatalogView(ctx, sess); view != nil {
@@ -44,29 +47,37 @@ func (e *promptSurface) agentsForSession(ctx context.Context, sess *api.Session)
 	}
 	return e.deps.Agents
 }
-func (e *promptSurface) projectPrompts(ctx context.Context, sess *api.Session) prompts.PromptTemplateEngine {
+func (e *promptSurface) projectPrompts(ctx context.Context, sess *api.Session) (prompts.PromptTemplateEngine, error) {
 	pe := e.deps.Prompts
 	fe, ok := pe.(*prompts.FileTemplateEngine)
 	if !ok || fe == nil || sess == nil {
-		return pe
+		return pe, nil
 	}
-	if archive := e.deps.WorkflowArchive; archive != nil {
-		fe = fe.WithWorkflowArchive(archive(ctx, sess.ID))
+	if e.deps.Workflows != nil {
+		// A retired run reads guidance from its sealed version.
+		manifest, err := e.deps.Workflows.ActiveManifest(ctx, sess.ID)
+		if err != nil {
+			return nil, err
+		}
+		fe = fe.WithWorkflowArchive(manifest.Archive)
 	}
 	// Empty trusted roots disable project prompt layers.
 	if resolve := e.deps.ProjectOverlayRootPaths; resolve != nil {
-		paths := resolve(ctx, sess)
-		if len(paths) == 0 {
-			return e.attachSessionCatalog(ctx, sess, fe)
+		paths, err := resolve(ctx, sess)
+		if err != nil {
+			return nil, err
 		}
-		return e.attachSessionCatalog(ctx, sess, fe.WithProjectOverlays(paths))
+		if len(paths) == 0 {
+			return e.attachSessionCatalog(ctx, sess, fe), nil
+		}
+		return e.attachSessionCatalog(ctx, sess, fe.WithProjectOverlays(paths)), nil
 	}
-	return e.attachSessionCatalog(ctx, sess, fe.WithProjectOverlay(sess.WorkspacePath))
+	return e.attachSessionCatalog(ctx, sess, fe.WithProjectOverlay(sess.WorkspacePath)), nil
 }
 func (e *promptSurface) projectPromptsSnapshot(ctx context.Context, sess *api.Session) (prompts.PromptTemplateEngine, string, error) {
-	pe := e.projectPrompts(ctx, sess)
-	if pe == nil {
-		return nil, "", nil
+	pe, err := e.projectPrompts(ctx, sess)
+	if err != nil || pe == nil {
+		return nil, "", err
 	}
 	fe, ok := pe.(*prompts.FileTemplateEngine)
 	if !ok {

@@ -12,14 +12,14 @@ func TestCompileReadFilterFreezesEffectiveProfile(t *testing.T) {
 	root := t.TempDir()
 	boundary := testBoundary(t)
 	lookups := 0
-	boundary.SetProfileSource(func(_ context.Context, sessionID string) []ToolProfile {
+	boundary.SetProfileSource(func(_ context.Context, sessionID string) ([]ToolProfile, error) {
 		lookups++
 		if sessionID != "session-1" {
-			return nil
+			return nil, nil
 		}
 		return []ToolProfile{{
 			ID: "implement", Tools: map[string]bool{"read": true}, ReadGlobs: []string{"src/**"},
-		}}
+		}}, nil
 	})
 	ctx := WithSessionID(context.Background(), "session-1")
 	filter, err := boundary.CompileReadFilter(ctx, root, "implement")
@@ -54,9 +54,9 @@ func TestToolProfileSnapshotPinsEveryPathCheck(t *testing.T) {
 	root := t.TempDir()
 	boundary := testBoundary(t)
 	lookups := 0
-	boundary.SetProfileSource(func(_ context.Context, sessionID string) []ToolProfile {
+	boundary.SetProfileSource(func(_ context.Context, sessionID string) ([]ToolProfile, error) {
 		lookups++
-		return []ToolProfile{{ID: "implement", ReadGlobs: []string{"src/**"}}}
+		return []ToolProfile{{ID: "implement", ReadGlobs: []string{"src/**"}}}, nil
 	})
 	ctx := WithSessionID(context.Background(), "session-1")
 	ctx, err := boundary.WithToolProfileSnapshot(ctx, "implement")
@@ -73,7 +73,7 @@ func TestCompiledReadScopeKeyTracksEffectivePolicy(t *testing.T) {
 	root := t.TempDir()
 	boundary := testBoundary(t)
 	profile := ToolProfile{ID: "implement", ReadGlobs: []string{"src/**"}}
-	boundary.SetProfileSource(func(context.Context, string) []ToolProfile { return []ToolProfile{profile} })
+	boundary.SetProfileSource(func(context.Context, string) ([]ToolProfile, error) { return []ToolProfile{profile}, nil })
 	ctx := WithSessionID(context.Background(), "session-1")
 	first, err := boundary.CompileReadScope(ctx, root, "implement")
 	testutil.FailErr(t, "compile first scope", err)

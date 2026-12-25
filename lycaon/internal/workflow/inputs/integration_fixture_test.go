@@ -2,6 +2,7 @@ package inputs_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
@@ -18,6 +19,7 @@ import (
 	workflow "github.com/lycaon/lycaon/internal/workflow"
 	workflowblueprintfiles "github.com/lycaon/lycaon/internal/workflow/blueprintfiles"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -125,4 +127,36 @@ func testWorkflowManager(t *testing.T) (*workflow.RunManager, string, string, *s
 	testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
 	mgr.SetConditionRegistry(reg)
 	return mgr, sess.ID, projectDir, sessStore
+}
+
+// takeAnswer records the one waiting answer as a turn does. The call's own
+// result keeps the words the model has read, and no host gives the answer twice.
+func takeAnswer(t *testing.T, mgr *workflow.RunManager, repositories *store.Repositories, sessionID, toolCallID string) workflowinputs.AskUserAnswerBody {
+	t.Helper()
+	ctx := t.Context()
+	answers, err := mgr.Asks.UndeliveredAnswers(ctx, sessionID)
+	testutil.FailErr(t, "read waiting answer", err)
+	if len(answers) != 1 {
+		t.Fatalf("waiting answers = %d, want 1", len(answers))
+	}
+	testutil.FailErr(t, "record answer", repositories.Transcript.AppendMessages(ctx, sessionID, answers...))
+	mgr.Asks.ForgetSession(sessionID)
+	for _, host := range []string{"after a restart", "again"} {
+		left, err := mgr.Asks.UndeliveredAnswers(ctx, sessionID)
+		testutil.FailErr(t, "read answers "+host, err)
+		if len(left) != 0 {
+			t.Fatalf("answer waits %s although it is recorded", host)
+		}
+	}
+	resultID, err := repositories.Transcript.ToolResultMessageID(ctx, sessionID, toolCallID)
+	testutil.FailErr(t, "find question result", err)
+	result, err := repositories.Transcript.GetMessage(ctx, sessionID, resultID)
+	testutil.FailErr(t, "read question result", err)
+	var asked, answered workflowinputs.AskUserAnswerBody
+	testutil.FailErr(t, "decode question result", json.Unmarshal([]byte(result.Content), &asked))
+	testutil.FailErr(t, "decode answer", json.Unmarshal([]byte(answers[0].Content), &answered))
+	if asked.Status != "pending" || answered.Status != "answered" || answered.PhaseID != asked.PhaseID {
+		t.Fatalf("question = %+v, answer = %+v", asked, answered)
+	}
+	return answered
 }

@@ -11,13 +11,18 @@ pub(crate) struct Retention {
     _lock: Option<File>,
 }
 
+fn unverified(cause: String) -> String {
+    crate::sidecar::installation::record_refusal(&cause);
+    super::UNVERIFIED_GUIDANCE.into()
+}
+
 /// A dedicated package helper holds the shared Go root policy for this shell.
 /// Closing stdin releases it on orderly shutdown or an unexpected shell exit.
 pub(crate) fn retain() -> Result<Option<Retention>, String> {
-    let Some(generation) = super::running()? else {
+    let Some(generation) = super::running().map_err(unverified)? else {
         return Ok(None);
     };
-    let image = generation.helper("pw")?;
+    let image = generation.helper("pw").map_err(unverified)?;
     let mut command = Command::new(&image.path);
     #[cfg(target_os = "linux")]
     crate::protected_launch::hand_broker_to(&mut command);

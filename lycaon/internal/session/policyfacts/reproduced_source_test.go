@@ -39,8 +39,8 @@ func (f *fakeReproducedDeps) Get(context.Context, string) (*api.Session, error) 
 	return nil, nil
 }
 
-func (f *fakeReproducedDeps) SettingsPath(context.Context, *api.Session) string {
-	return ""
+func (f *fakeReproducedDeps) SettingsPath(context.Context, *api.Session) (string, error) {
+	return "", nil
 }
 
 func (f *fakeReproducedDeps) Roots(context.Context, *api.Session) ([]projectroot.RootRef, error) {

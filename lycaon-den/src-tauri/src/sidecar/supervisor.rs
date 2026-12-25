@@ -50,8 +50,27 @@ pub enum EngineState {
         exit: EngineExit,
         #[serde(skip_serializing_if = "Option::is_none")]
         failure: Option<String>,
-        restart_required: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        installation: Option<InstallationStop>,
     },
+}
+
+/// The installation has to change before any engine can start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstallationStop {
+    DesktopRestartRequired,
+    DesktopReinstallRequired,
+}
+
+impl InstallationStop {
+    fn of(error: &SidecarStartError) -> Option<Self> {
+        match error {
+            SidecarStartError::DesktopRestartRequired(_) => Some(Self::DesktopRestartRequired),
+            SidecarStartError::DesktopReinstallRequired(_) => Some(Self::DesktopReinstallRequired),
+            _ => None,
+        }
+    }
 }
 
 /// How an engine process ended.
@@ -102,7 +121,7 @@ where
     state.retire();
     let attempt = state.record_crash(Instant::now(), policy.crash_window);
     let Some(delay) = policy.delays.get(attempt as usize - 1).copied() else {
-        state.publish(EngineState::Stopped { exit, failure: None, restart_required: false });
+        state.publish(EngineState::Stopped { exit, failure: None, installation: None });
         return;
     };
     state.publish(EngineState::Restarting {
@@ -122,7 +141,7 @@ where
         state.publish(EngineState::Stopped {
             exit,
             failure: Some(err.message().to_string()),
-            restart_required: matches!(&err, SidecarStartError::DesktopRestartRequired(_)),
+            installation: InstallationStop::of(&err),
         });
     }
 }

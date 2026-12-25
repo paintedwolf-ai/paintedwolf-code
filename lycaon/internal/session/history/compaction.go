@@ -76,12 +76,15 @@ func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID str
 	if err != nil {
 		return false, false, nil
 	}
-	info := m.sessionInfo(ctx, sess, originals)
+	info, err := m.sessionInfo(ctx, sess, originals)
+	if err != nil {
+		return false, false, nil
+	}
 	if priorOK {
 		info.PriorContinuation = effectivePriorContinuation(priorView, priorPending)
 	}
 	sc = sc.WithConfig(cfg)
-	base := api.DropDerivedMidTurnNotes(api.FilterPromptHistory(promptassembly.MarkContextPins(sess, originals, min(8192, max(256, sc.Config().HardCeilingTokens/5)))))
+	base := api.FilterSummaryHistory(promptassembly.MarkContextPins(sess, originals, min(8192, max(256, sc.Config().HardCeilingTokens/5))))
 	ctxMsgs := compaction.ContextMessagesFromAPI(base)
 	report := compaction.CompactionReport{TokensBefore: compaction.EstimateMessagesTokens(ctxMsgs)}
 
@@ -174,7 +177,10 @@ func (m *Service) continueSynthesis(ctx context.Context, sc *compaction.SimpleCo
 			return
 		}
 	}
-	info := m.sessionInfo(ctx, sess, view.Messages)
+	info, err := m.sessionInfo(ctx, sess, view.Messages)
+	if err != nil {
+		return
+	}
 	info.PriorContinuation = snapshot.Continuation
 	m.continuationEnricher().schedule(ctx, sc.WithConfig(m.compactionConfig(ctx, sess)), info, nil, snapshot)
 }
@@ -268,7 +274,11 @@ func (m *Service) writeCompactionView(ctx context.Context, sess *api.Session, or
 			view.Continuation = prior.Continuation
 			if pending != nil {
 				if candidate, replaced := replaceCarriedCompactionSummary(view.Messages, prior.Messages, pending.Messages); replaced {
-					fits, fitErr := compaction.ProjectionDoesNotGrow(m.sessionInfo(ctx, sess, originals), view.Messages, candidate)
+					info, infoErr := m.sessionInfo(ctx, sess, originals)
+					if infoErr != nil {
+						return infoErr
+					}
+					fits, fitErr := compaction.ProjectionDoesNotGrow(info, view.Messages, candidate)
 					if fitErr != nil {
 						return fitErr
 					}
@@ -308,17 +318,28 @@ func (m *Service) Wait() {
 	}
 }
 
-func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals []api.Message) compaction.SessionInfo {
-	projectDir, _ := m.Workspace.ActivePath(ctx, sess)
+func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals []api.Message) (compaction.SessionInfo, error) {
+	projectDir, err := m.Workspace.ActivePath(ctx, sess)
+	if err != nil {
+		return compaction.SessionInfo{}, err
+	}
+	settingsRoots, err := m.Workspace.SettingsRoots(ctx, sess)
+	if err != nil {
+		return compaction.SessionInfo{}, err
+	}
+	limits, err := m.Limits.Effective(ctx, sess)
+	if err != nil {
+		return compaction.SessionInfo{}, err
+	}
 	info := compaction.SessionInfo{
 		ID:                   sess.ID,
 		AgentType:            sess.AgentType,
 		ParentSessionID:      sess.ParentSessionID,
 		ProjectID:            sess.ProjectID,
 		ProjectDir:           projectDir,
-		SettingsRoots:        m.Workspace.SettingsRoots(ctx, sess),
+		SettingsRoots:        settingsRoots,
 		HostDataDir:          project.HostDataDir(m.dataDir, sess.ProjectID),
-		MaxToolSpillBytes:    m.Limits.Effective(ctx, sess).MaxToolSpillBytes,
+		MaxToolSpillBytes:    limits.MaxToolSpillBytes,
 		Posture:              sess.Posture,
 		CompactionGeneration: sess.CompactionGeneration,
 		RecallAvailable:      m.recallAvailable(ctx, sess),
@@ -328,8 +349,28 @@ func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals 
 		ProviderID:           sess.ProviderID,
 		WorkingSetStartOrd:   activeWorkingSetStart(originals, activeTurnAllocation(m.compactionConfig(ctx, sess)), m.cutoffs.heldWorkingSet(sess.ID)),
 	}
+	bindTranscriptSourceReaders(m.transcriptStore, sess.ID, &info)
+	info.ProviderID, info.Model = m.Model(ctx, sess)
+	info.ModelIDNamespace, info.ProviderNamespaceKnown = m.Limits.ProviderNamespace(info.ProviderID)
+	if m.scratch != nil {
+		areasFor := projectroot.MemoizeSessionAreas(func(id string) projectroot.SessionAreas {
+			areas, _ := m.scratch.SessionAreasFor(ctx, id)
+			return areas
+		})
+		info.SessionAreas = areasFor(sess.ID)
+		info.AreasForSession = areasFor
+	}
+	if boundary := api.UserIntentBoundary(originals); boundary > 0 {
+		request := originals[boundary-1] //nolint:gosec // UserIntentBoundary returns an index within originals.
+		info.CurrentRequest = &request
+		info.LatestUserRequestID = request.ID
+	}
+	return info, nil
+}
+
+func bindTranscriptSourceReaders(transcriptStore Transcript, sessionID string, info *compaction.SessionInfo) {
 	info.ReadSource = func(ctx context.Context, messageID string) (api.Message, bool, error) {
-		row, err := m.transcriptStore.GetMessage(ctx, sess.ID, messageID)
+		row, err := transcriptStore.GetMessage(ctx, sessionID, messageID)
 		if errors.Is(err, store.ErrMessageNotFound) {
 			return api.Message{}, false, nil
 		}
@@ -339,7 +380,7 @@ func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals 
 		if limit <= 0 {
 			limit = UncompactedLimit
 		}
-		page, err := m.transcriptStore.ReadMessageWindow(ctx, sess.ID, messageview.MessageWindow{
+		page, err := transcriptStore.ReadMessageWindow(ctx, sessionID, messageview.MessageWindow{
 			After:    true,
 			AfterOrd: afterOrd,
 			Limit:    limit + 1,
@@ -359,22 +400,6 @@ func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals 
 		}
 		return out, 0, nil
 	}
-	info.ProviderID, info.Model = m.Model(ctx, sess)
-	info.ModelIDNamespace, info.ProviderNamespaceKnown = m.Limits.ProviderNamespace(info.ProviderID)
-	if m.scratch != nil {
-		areasFor := projectroot.MemoizeSessionAreas(func(id string) projectroot.SessionAreas {
-			areas, _ := m.scratch.SessionAreasFor(ctx, id)
-			return areas
-		})
-		info.SessionAreas = areasFor(sess.ID)
-		info.AreasForSession = areasFor
-	}
-	if boundary := api.UserIntentBoundary(originals); boundary > 0 {
-		request := originals[boundary-1] //nolint:gosec // UserIntentBoundary returns an index within originals.
-		info.CurrentRequest = &request
-		info.LatestUserRequestID = request.ID
-	}
-	return info
 }
 
 // model uses the same routed selection as the receiving coordinator.
@@ -385,7 +410,10 @@ func (m *Service) Model(ctx context.Context, sess *api.Session) (string, string)
 	if m.router != nil {
 		var roots []string
 		if m.Workspace != nil {
-			roots = m.Workspace.SettingsRoots(ctx, sess)
+			var err error
+			if roots, err = m.Workspace.SettingsRoots(ctx, sess); err != nil {
+				return sess.ProviderID, sess.Model
+			}
 		}
 		selection, err := m.router.WithOverlayRoots(roots).ResolveSession(ctx, sess)
 		if err == nil && selection != nil {

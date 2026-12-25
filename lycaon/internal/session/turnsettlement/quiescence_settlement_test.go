@@ -90,8 +90,8 @@ func newQuiescenceHarness(
 		ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
 			return workeroutcomes.ParentReading{Known: true}, nil
 		},
-		Limits: func(context.Context, *api.Session) settings.SessionLimits {
-			return settings.DefaultSessionLimits()
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
 		},
 		WorkflowSource: &loopwake.WorkflowDomains{
 			Runs:        stubQuiescenceWorkflow{},
@@ -193,7 +193,7 @@ func (h hookWorkflowReports) MaybeDeliverTopologyReport(ctx context.Context, ses
 type noopWorkflowPolicy struct{}
 
 func (noopWorkflowPolicy) AssertSessionCompletion(context.Context, string) error { return nil }
-func (noopWorkflowPolicy) CurrentPhase(context.Context, string) string           { return "" }
+func (noopWorkflowPolicy) CurrentPhase(context.Context, string) (string, error)  { return "", nil }
 
 func TestQuiescenceSettlement_StaleWakeDropsAfterDeferredRegistration(t *testing.T) {
 	ctx := t.Context()

@@ -17,8 +17,8 @@ type hostResourceApprovalRules struct {
 	layers settings.ApprovalRuleLayers
 }
 
-func (s hostResourceApprovalRules) RuleLayers(context.Context, string) settings.ApprovalRuleLayers {
-	return s.layers
+func (s hostResourceApprovalRules) RuleLayers(context.Context, string) (settings.ApprovalRuleLayers, error) {
+	return s.layers, nil
 }
 
 func TestHostResourcePolicyIncludesExtensionRules(t *testing.T) {
@@ -36,7 +36,8 @@ func TestHostResourcePolicyIncludesExtensionRules(t *testing.T) {
 		}},
 	}}
 	policy := configuration.HostResourcePolicyBinder(store, source)
-	decide := policy(context.Background(), hostresources.ProjectContext{ID: "project-1", Dir: t.TempDir()})
+	decide, err := policy(context.Background(), hostresources.ProjectContext{ID: "project-1", Dir: t.TempDir()})
+	testutil.FailErr(t, "bind policy", err)
 	decision := decide("local-db", "data")
 
 	if decision.Access != hostresources.AccessDeny {

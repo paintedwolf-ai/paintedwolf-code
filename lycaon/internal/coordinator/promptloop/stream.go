@@ -52,6 +52,9 @@ func (l *modelTurn) runAssistantStreamTurn(
 	modelIteration := nextModelIteration(st)
 	messageID := uuid.NewString()
 	if st != nil && coordinatorDraftSlotEligible(sess, profileID) {
+		if err := l.Nudges.releaseOvertakenDraft(ctx, sessionID, st, history); err != nil {
+			return api.Message{}, nil, err
+		}
 		messageID = st.ensureCoordinatorDraftSlot()
 	}
 	outputID := uuid.NewString()
@@ -460,6 +463,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		return nil, nil, context.Cause(gateCtx)
 	}
 	initialProvider, initialModel := callProvider, callModel
+	st.markCarried(history)
 	collected, collectErr := l.collectPromptStream(ctx, sess, client, req, onProgress, llmCallID, callProvider, callModel)
 	gateMon.Stop()
 	if !dispatched.Load() && gateCtx.Err() != nil {
@@ -756,7 +760,10 @@ func (l *modelTurn) collectPromptStream(
 	// The turn budget starts at send; pending approval time is excluded.
 	var budget *llm.CallBudget
 	if l.Context.Deps.Limits != nil {
-		lim := l.Context.Deps.Limits(ctx, sess)
+		lim, err := l.Context.Deps.Limits(ctx, sess)
+		if err != nil {
+			return result, err
+		}
 		budget = llm.NewCallBudget(lim.LLMTurnTimeout())
 		streamCtx = llm.WithCallBudget(ctx, budget)
 		stall = lim.LLMStreamStallTimeout()

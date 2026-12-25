@@ -28,6 +28,7 @@ export type ClientNoticeKind =
   | "credential_vault_identity_missing"
   | "credential_vault_launcher_refused"
   | "den_version_skew"
+  | "desktop_reinstall_required"
   | "desktop_restart_required"
   | "engine_not_started"
   | "engine_restarting"
@@ -123,6 +124,12 @@ export const CLIENT_NOTICES: Readonly<Record<ClientNoticeKind, ClientNoticeCopy>
   den_version_skew: {
     title: "Update Painted Wolf Code",
     message: "This version is older than the rest of the app expects. Update for full compatibility.",
+    scope: "app",
+  },
+  desktop_reinstall_required: {
+    title: "This installation can't be verified",
+    message: "Painted Wolf Code can't verify this installation. Quit, finish any package operation, then open it. If this comes back, install the current package again. Your saved credentials are preserved.",
+    suggestedAction: "Quit the app from its menu, finish any package operation, then open it.",
     scope: "app",
   },
   desktop_restart_required: {
@@ -257,12 +264,12 @@ export const CLIENT_NOTICES: Readonly<Record<ClientNoticeKind, ClientNoticeCopy>
   },
   store_incompatible_integrity: {
     title: "Your data needs attention",
-    message: "Your conversation history did not pass its integrity check. A recovery snapshot from {time} is available. We will verify it before restoring your data.",
+    message: "Your conversation history is missing or did not pass its integrity check. A recovery snapshot from {time} is available. We will verify it before restoring your data.",
     scope: "app",
   },
   store_incompatible_integrity_no_snapshot: {
     title: "Your data needs attention",
-    message: "Your conversation history did not pass its integrity check, and no recovery snapshot is available. Restore a backup to continue.",
+    message: "Your conversation history is missing or did not pass its integrity check, and no recovery snapshot is available. Restore a backup to continue.",
     scope: "app",
   },
   store_incompatible_restart: {
@@ -385,6 +392,7 @@ export type SidecarStartFailure =
   | "credential_vault_custodian_unavailable"
   | "credential_vault_identity_missing"
   | "credential_vault_launcher_refused"
+  | "desktop_reinstall_required"
   | "desktop_restart_required"
   | "engine_not_started"
   | "installation_unverified"
@@ -397,8 +405,9 @@ export const START_FAILURES: Readonly<Record<SidecarStartFailure, StartFailureFa
   credential_vault_custodian_unavailable: { recovery: "reconnect", resettable: false, showDiagnostic: false },
   credential_vault_identity_missing: { recovery: "reconnect", resettable: true, showDiagnostic: false },
   credential_vault_launcher_refused: { recovery: "reconnect", resettable: false, showDiagnostic: false },
-  desktop_restart_required: { recovery: "quit_desktop", resettable: false, showDiagnostic: true },
+  desktop_reinstall_required: { recovery: "quit_desktop", resettable: false, showDiagnostic: false },
+  desktop_restart_required: { recovery: "quit_desktop", resettable: false, showDiagnostic: false },
   engine_not_started: { recovery: "reconnect", resettable: false, showDiagnostic: true },
-  installation_unverified: { recovery: "reconnect", resettable: false, showDiagnostic: true },
+  installation_unverified: { recovery: "reconnect", resettable: false, showDiagnostic: false },
   store_locked: { recovery: "reconnect", resettable: false, showDiagnostic: false },
 };

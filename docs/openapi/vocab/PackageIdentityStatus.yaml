@@ -13,3 +13,5 @@ values:
     comment: means the registry could not be asked.
   - id: unsupported
     comment: means the host does not resolve identity for this package system.
+  - id: private_registry
+    comment: means the package comes from a private registry and nobody was asked about it.

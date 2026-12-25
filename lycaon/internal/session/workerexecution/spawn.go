@@ -73,7 +73,11 @@ func (m *Service) assignWorkerModel(ctx context.Context, parent, child *api.Sess
 	if m.router == nil {
 		return nil
 	}
-	selection, err := m.router.WithOverlayRoots(m.workspace.SettingsRoots(ctx, parent)).Select(ctx)
+	roots, err := m.workspace.SettingsRoots(ctx, parent)
+	if err != nil {
+		return fmt.Errorf("select worker model: %w", err)
+	}
+	selection, err := m.router.WithOverlayRoots(roots).Select(ctx)
 	if err != nil {
 		return fmt.Errorf("select worker model: %w", err)
 	}

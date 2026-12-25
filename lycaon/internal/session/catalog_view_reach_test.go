@@ -264,8 +264,8 @@ func TestW13NoSharedMutation(t *testing.T) {
 
 	pipeline := oar.NewGuardPipeline(m.Catalog.DeviceView(ctx).Rules, nil, oar.NewCounterStore())
 	pipeline.EnableAnchor(oar.AnchorToolPreInvoke)
-	pipeline.SetRuleSetFor(func(ctx context.Context, sessionID string) *oar.RuleSet {
-		return m.Catalog.ViewForSessionID(ctx, sessionID).Rules
+	pipeline.SetRuleSetFor(func(ctx context.Context, sessionID string) (*oar.RuleSet, error) {
+		return m.Catalog.ViewForSessionID(ctx, sessionID).Rules, nil
 	})
 	var wg sync.WaitGroup
 	errs := make(chan error, 32)

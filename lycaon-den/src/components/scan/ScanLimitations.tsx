@@ -16,6 +16,7 @@ const labels: Record<ScanWarningKind, string> = {
   file_partial_semantics: "Some language constructs could not be analyzed",
   target_unscanned: "Targets could not be scanned",
   source_moved: "Files changed while the scan ran",
+  run_unfinished: "The scanner ended before it was done",
 };
 
 export function ScanLimitations(props: {

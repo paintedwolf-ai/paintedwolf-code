@@ -341,6 +341,7 @@ var (
 	PlanOutcomeCoverage                         = Code{"PLAN_OUTCOME_COVERAGE", api.ToolResultUiVisibilityBenign}
 	PolicyContextChanged                        = Code{"POLICY_CONTEXT_CHANGED", api.ToolResultUiVisibilityBenign}
 	PolicyContextUnavailable                    = Code{"POLICY_CONTEXT_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
+	PolicyRulesUnreadable                       = Code{"POLICY_RULES_UNREADABLE", api.ToolResultUiVisibilityNormal}
 	PolicyWriteRequiresCommand                  = Code{"POLICY_WRITE_REQUIRES_COMMAND", api.ToolResultUiVisibilityBenign}
 	PostureUnknown                              = Code{"POSTURE_UNKNOWN", api.ToolResultUiVisibilityNormal}
 	PresentImageUnobserved                      = Code{"PRESENT_IMAGE_UNOBSERVED", api.ToolResultUiVisibilityBenign}
@@ -363,6 +364,7 @@ var (
 	ProgressSynthesisReconcileOnly              = Code{"PROGRESS_SYNTHESIS_RECONCILE_ONLY", api.ToolResultUiVisibilityBenign}
 	ProgressTooManyRows                         = Code{"PROGRESS_TOO_MANY_ROWS", api.ToolResultUiVisibilityBenign}
 	ProjectHasNoRoots                           = Code{"PROJECT_HAS_NO_ROOTS", api.ToolResultUiVisibilityNormal}
+	ProjectSettingsUnreadable                   = Code{"PROJECT_SETTINGS_UNREADABLE", api.ToolResultUiVisibilityNormal}
 	PythonCancelled                             = Code{"PYTHON_CANCELLED", api.ToolResultUiVisibilityBenign}
 	PythonMemoryLimitExceeded                   = Code{"PYTHON_MEMORY_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign}
 	PythonOutputLimitExceeded                   = Code{"PYTHON_OUTPUT_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign}
@@ -383,6 +385,7 @@ var (
 	RemotePackageExecutionCapabilityDenied      = Code{"REMOTE_PACKAGE_EXECUTION_CAPABILITY_DENIED", api.ToolResultUiVisibilityBenign}
 	RemotePackageExecutionDestinationDenied     = Code{"REMOTE_PACKAGE_EXECUTION_DESTINATION_DENIED", api.ToolResultUiVisibilityBenign}
 	RemotePackageExecutionRequiresFreshBoundary = Code{"REMOTE_PACKAGE_EXECUTION_REQUIRES_FRESH_BOUNDARY", api.ToolResultUiVisibilityBenign}
+	RemotePackageRegistryNotSettled             = Code{"REMOTE_PACKAGE_REGISTRY_NOT_SETTLED", api.ToolResultUiVisibilityBenign}
 	RenderAssetDenied                           = Code{"RENDER_ASSET_DENIED", api.ToolResultUiVisibilityBenign}
 	RenderAssetNotFound                         = Code{"RENDER_ASSET_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	RenderAssetTooLarge                         = Code{"RENDER_ASSET_TOO_LARGE", api.ToolResultUiVisibilityBenign}

@@ -10,15 +10,14 @@ import (
 
 const legacyCategoryWriteRoot ApprovalCategory = "write_root"
 
+// normalizeApprovalConfig keeps every entry: what a rule or grant lacks is for
+// validateApprovalConfig to refuse, not to drop.
 func normalizeApprovalConfig(cfg ApprovalConfig) ApprovalConfig {
 	out := make([]ApprovalRule, 0, len(cfg.Rules))
 	for _, r := range cfg.Rules {
 		r.Category = ApprovalCategory(strings.TrimSpace(string(r.Category)))
 		r.Pattern = strings.TrimSpace(r.Pattern)
 		r.Effect = ApprovalEffect(strings.TrimSpace(string(r.Effect)))
-		if r.Category == "" || r.Pattern == "" || r.Effect == "" {
-			continue
-		}
 		if r.Category == legacyCategoryWriteRoot && filepath.IsAbs(r.Pattern) {
 			if canonical := pathgrant.Canonical(r.Pattern); canonical != "" {
 				r.Category = ApprovalCategoryPath
@@ -39,11 +38,7 @@ func normalizeApprovalConfig(cfg ApprovalConfig) ApprovalConfig {
 		grant.ProjectDir = strings.TrimSpace(grant.ProjectDir)
 		grant.OwnerOperationID = strings.TrimSpace(grant.OwnerOperationID)
 		grant.GrantedByPersonID = strings.TrimSpace(grant.GrantedByPersonID)
-		grant = normalizePathGrant(grant)
-		if grant.ID == "" || grant.Category == "" || grant.Pattern == "" || grant.Scope == "" {
-			continue
-		}
-		grants = append(grants, grant)
+		grants = append(grants, normalizePathGrant(grant))
 	}
 	cfg.Grants = grants
 	return cfg

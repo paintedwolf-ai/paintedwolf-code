@@ -81,7 +81,9 @@ func verifyScanWake(t *testing.T, terminal api.CodeScanStatus) {
 					return &api.Session{ID: id, Status: api.SessionStatusIdle}, nil
 				},
 				IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
-				Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+				Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+					return settings.DefaultSessionLimits(), nil
+				},
 				ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
 					return workeroutcomes.ParentReading{Known: true}, nil
 				},

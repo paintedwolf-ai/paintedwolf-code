@@ -42,8 +42,10 @@ BOOTSTRAP = PAYLOAD["setuid_bootstrap"]
 LAUNCH_CATALOG = "protected-launch.json"
 ARCHITECTURES = {"x86_64-unknown-linux-gnu": "x86_64", "aarch64-unknown-linux-gnu": "aarch64"}
 HEX_DIGEST = re.compile(r"^[0-9a-f]{64}$")
-# Must match pkgmanifest.MaxManifestBytes (Go) and MANIFEST_LIMIT (Rust).
-MAX_MANIFEST_BYTES = 16 << 20
+# The desktop refuses a manifest beyond these limits; Go's MaxManifestBytes is tested against them.
+LIMITS = json.loads((Path(__file__).resolve().parent.parent / "packaging/linux/manifest/limits.json").read_text())
+MAX_MANIFEST_BYTES = LIMITS["max_bytes"]
+MAX_EXECUTABLES = LIMITS["max_executables"]
 
 
 def encode_manifest(manifest: dict) -> bytes:
@@ -136,6 +138,8 @@ def validate(manifest: dict) -> None:
     rows = manifest["executables"]
     if not isinstance(rows, list) or not rows:
         raise ValueError("manifest lists no executables")
+    if len(rows) > MAX_EXECUTABLES:
+        raise ValueError(f"manifest lists {len(rows)} executables, limit {MAX_EXECUTABLES}")
     seen: set[str] = set()
     for row in rows:
         if not isinstance(row, dict) or set(row) != Executable.__required_keys__:

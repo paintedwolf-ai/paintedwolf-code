@@ -301,7 +301,7 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 			}
 		}
 	}
-	rt.Host.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return profiles })
+	rt.Host.Boundary.SetProfileSource(func(context.Context, string) ([]sandbox.ToolProfile, error) { return profiles, nil })
 
 	outsideDir := t.TempDir()
 	outsideTarget := filepath.Join(outsideDir, "outside.txt")

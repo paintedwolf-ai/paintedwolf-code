@@ -239,9 +239,6 @@ func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
 				testutil.FailErr(t, "revocation reference", err)
 				t.Cleanup(owner.Close)
 				socket.Binding = owner.Binding()
-				grant.ApprovedPath = socket.ApprovedPath
-				grant.ResolvedPath = socket.ResolvedPath
-				grant.Binding = socket.Binding
 				grant.Predicate = hitl.ApprovalGrantPredicate{
 					Category: hitl.ApprovalGrantCategorySocketPath, Pattern: socket.ApprovedPath,
 					Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{{

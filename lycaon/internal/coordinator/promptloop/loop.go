@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/hostctx"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -181,7 +183,7 @@ loop:
 		}
 		if l.Control.Deps.AssertRunnable != nil {
 			if err := l.Control.Deps.AssertRunnable(turnCtx, id); err != nil {
-				if st.lastAssistantID != "" {
+				if stopsAnsweredTurn(st.lastAssistantID, err) {
 					loopExit = loopExitAssertRunnable
 					break
 				}
@@ -262,6 +264,13 @@ loop:
 	return l.finalizePromptLoopRun(closeoutCtx, sess, id, profileID, userPrompt, maxIter, closeoutNudgeSent, loopExit, in, st)
 }
 
+// stopsAnsweredTurn reports whether a turn that has an answer ends with it: its
+// run was stopped. A run that could not be read was not, and ends the turn held.
+func stopsAnsweredTurn(assistantMessageID string, err error) bool {
+	var unread *noticeerr.UnreadError
+	return strings.TrimSpace(assistantMessageID) != "" && !errors.As(err, &unread)
+}
+
 // handleInterveningUserSend drains any queued user send that arrived during a
 // model or tool step, retiring any pending mid-turn note repair target and
 // optionally withdrawing an uncommitted coordinator draft.
@@ -293,10 +302,25 @@ func (l *turnInbox) takeTurnInput(ctx context.Context, id string, st *promptLoop
 	if err != nil {
 		return false, err
 	}
+	if err := l.takeDecisions(ctx, id, st); err != nil {
+		return sent, err
+	}
 	if err := l.takePolicyFeedback(ctx, id, st); err != nil {
 		return sent, err
 	}
 	return sent, l.takePhaseGuidance(ctx, id, st)
+}
+
+func (l *turnInbox) takeDecisions(ctx context.Context, sessionID string, state *promptLoopTurnState) error {
+	if l.Deps.TakeDecisions == nil {
+		return nil
+	}
+	messages, err := l.Deps.TakeDecisions(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	state.history = append(state.history, messages...)
+	return nil
 }
 
 func (l *turnInbox) takeUserSend(
@@ -352,11 +376,7 @@ func (l *PromptLoop) preparePromptLoop(ctx context.Context, in PromptRunInput) (
 	if err := l.Projection.seedModelIteration(ctx, in.AttemptID, setup.state); err != nil {
 		return nil, err
 	}
-	history, err := l.Nudges.expireSettledRepairs(ctx, in.SessionID, in.History)
-	if err != nil {
-		return nil, err
-	}
-	setup.state.history = history
+	setup.state.markCarried(in.History)
 	if err := l.reconcileMidTurnNoteRepairOnStart(ctx, setup.sess, setup.sessionID, setup.state); err != nil {
 		return nil, err
 	}
@@ -368,9 +388,13 @@ func (l *PromptLoop) preparePromptLoop(ctx context.Context, in PromptRunInput) (
 	}
 	setup.limits = settings.DefaultSessionLimits()
 	if l.Context.Deps.Limits != nil {
-		setup.limits = l.Context.Deps.Limits(ctx, setup.sess)
+		limits, err := l.Context.Deps.Limits(ctx, setup.sess)
+		if err != nil {
+			return nil, err
+		}
+		setup.limits = limits
 	}
-	err = l.Context.refreshCoordinatorSurface(
+	err := l.Context.refreshCoordinatorSurface(
 		ctx, setup.sess, setup.sessionID, setup.profileID, setup.state)
 	if err != nil {
 		return nil, err
@@ -422,10 +446,16 @@ func (l *promptContext) refreshCoordinatorSurface(
 		}
 		st.coordinatorFrame.PostureRules = append([]string(nil), paths...)
 	}
-	st.coordinatorFrame.ProjectRootCount = l.projectRootCount(ctx, sess)
-	if l.Deps.OverlayRootPaths != nil {
-		st.coordinatorFrame.OverlayRootPaths = append([]string(nil), l.Deps.OverlayRootPaths(ctx, sess)...)
+	rootCount, err := l.projectRootCount(ctx, sess)
+	if err != nil {
+		return err
 	}
+	st.coordinatorFrame.ProjectRootCount = rootCount
+	overlayRoots, err := l.overlayRootPaths(ctx, sess)
+	if err != nil {
+		return err
+	}
+	st.coordinatorFrame.OverlayRootPaths = append([]string(nil), overlayRoots...)
 	profile, _ := l.resolveTurnProfile(ctx, sess, st.history, st.coordinatorFrame)
 	l.pinTurnSurface(st, sessionID, profile.SurfaceID)
 	return nil
