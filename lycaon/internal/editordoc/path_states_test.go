@@ -91,13 +91,24 @@ func TestUnsavedPathPagesMatchScopeModel(t *testing.T) {
 		testutil.FailErr(t, "seed path boundary", f.store.Insert(t.Context(), &d))
 		documents = append(documents, d)
 	}
+	// Every combination answers in SQL as the document itself does.
+	for i := range 16 {
+		d := *seed
+		d.ID, d.Path = uuid.NewString(), fmt.Sprintf("scope/state-%02d", i)
+		d.Dirty, d.Diverged, d.Absent = i&1 != 0, i&2 != 0, i&4 != 0
+		if i&8 != 0 {
+			d.HeldAgentVersionID = "held"
+		}
+		testutil.FailErr(t, "seed document state", f.store.Insert(t.Context(), &d))
+		documents = append(documents, d)
+	}
 	for _, root := range []string{"", f.rootID, otherRoot, "missing"} {
 		for _, branch := range branches {
 			for _, path := range []string{"", "scope", "scope/002", "scope/%_", "missing"} {
 				for _, descendants := range []bool{false, true} {
 					var want, got []string
 					for _, d := range documents {
-						if (!d.Dirty && !d.Diverged) || root != "" && (d.RootID != root || d.BranchID != branch) {
+						if (!d.holdsUnsavedText() && !d.Diverged) || root != "" && (d.RootID != root || d.BranchID != branch) {
 							continue
 						}
 						if path == "" || d.Path == path || descendants && strings.HasPrefix(d.Path, path+"/") {

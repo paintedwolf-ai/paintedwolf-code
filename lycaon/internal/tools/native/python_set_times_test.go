@@ -126,7 +126,7 @@ func (s *stubSetTimesEditor) OpenDocument(_ context.Context, _ string, _ sourceb
 }
 
 func (s *stubSetTimesEditor) VisitUnsavedDocuments(_ context.Context, _ string, _ sourcebranch.ID, _, _ string, _ bool, fn func(tools.EditorDocumentState) error) error {
-	if s.found && (s.doc.Dirty || s.doc.Diverged) {
+	if s.found && !s.doc.IsItsFile {
 		return fn(tools.EditorDocumentState{
 			ID:       s.doc.ID,
 			RootID:   s.doc.RootID,
@@ -193,12 +193,12 @@ func TestPythonMutationDoorSetTimesReplacedBackingFileAndEditorIdentity(t *testi
 		editor := &stubSetTimesEditor{
 			found: true,
 			doc: tools.EditorDocumentText{
-				ID:       "doc-v1",
-				RootID:   "r1",
-				Path:     "doc.txt",
-				Revision: 3,
-				Text:     "same-bytes\n",
-				Dirty:    false,
+				ID:        "doc-v1",
+				RootID:    "r1",
+				Path:      "doc.txt",
+				Revision:  3,
+				Text:      "same-bytes\n",
+				IsItsFile: true,
 			},
 		}
 		tc := tools.ToolContext{
@@ -243,7 +243,7 @@ func TestPythonMutationDoorSetTimesReplacedBackingFileAndEditorIdentity(t *testi
 		}
 
 		editor.doc.ID = "doc-v1"
-		editor.doc.Dirty = true
+		editor.doc.IsItsFile = false
 		wantTime3 := wantTime.Add(2 * time.Hour)
 		if _, err := door.SetTimesPath(ctx, pythondocuments.PublishSetTimesRequest{
 			Target:       target,

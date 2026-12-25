@@ -52,7 +52,7 @@ func TestEditorDocumentsAdapterServesAndLandsDocuments(t *testing.T) {
 
 	doc, ok, err := adapter.OpenDocument(ctx, p.ID, p.SourceBranch, rootID, "a.txt")
 	testutil.FailErr(t, "open document", err)
-	if !ok || doc.Text != "typed\n" || !doc.Dirty || doc.Revision != typed.Revision || doc.SHA256 == typed.BaseSHA256 {
+	if !ok || doc.Text != "typed\n" || doc.IsItsFile || doc.Revision != typed.Revision || doc.SHA256 == typed.BaseSHA256 {
 		t.Fatalf("document = %+v", doc)
 	}
 	dirty, err := adapter.DirtyDocuments(ctx, p.ID, p.SourceBranch)
@@ -72,7 +72,7 @@ func TestEditorDocumentsAdapterServesAndLandsDocuments(t *testing.T) {
 		SessionID: "chat", Turn: 2, ToolCallID: "call", ToolName: "edit",
 	})
 	testutil.FailErr(t, "apply", err)
-	if !applied.Saved || applied.Document.Dirty || applied.Document.Text != "typed agent\n" {
+	if !applied.Saved || !applied.Document.IsItsFile || applied.Document.Text != "typed agent\n" {
 		t.Fatalf("applied = %+v", applied)
 	}
 	raw, err := os.ReadFile(filepath.Join(p.Roots[0].Path, "a.txt"))

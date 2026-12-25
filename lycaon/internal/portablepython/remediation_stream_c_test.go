@@ -287,7 +287,6 @@ func checkPythonEditorDraftAndAttachedRoot(t *testing.T, svc *portablepython.Ser
 				Path:     "notes.txt",
 				Revision: 7,
 				Text:     "UNSAVED_LIVE_EDITOR_DRAFT\n",
-				Dirty:    true,
 			},
 		},
 	}

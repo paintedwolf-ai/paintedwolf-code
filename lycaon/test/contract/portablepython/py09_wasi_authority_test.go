@@ -432,7 +432,7 @@ func (e *py09RevisionEditorBridge) SetDraft(rootID, relPath, docID, rev string, 
 		Revision:   rev,
 		Bytes:      append([]byte(nil), data...),
 		BaseSHA256: baseSHA,
-		Dirty:      true,
+		Unsaved:    true,
 	}
 	e.history[key] = append(e.history[key], rev)
 }

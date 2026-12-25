@@ -45,6 +45,7 @@ func (s *stubEditorDocs) addOpen(rootID, relPath, absPath, id, content string) {
 		Revision:   1,
 		Text:       content,
 		BaseSHA256: sum,
+		IsItsFile:  true,
 		Encoding:   textfile.UTF8,
 		EOL:        "lf",
 	}

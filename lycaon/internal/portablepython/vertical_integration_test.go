@@ -68,7 +68,7 @@ func (e *fakeEditorBridge) SetDraft(relPath, docID, rev string, content []byte, 
 		Revision:   rev,
 		Bytes:      append([]byte(nil), content...),
 		BaseSHA256: pythondocuments.SHA256Hex(content),
-		Dirty:      dirty,
+		Unsaved:    dirty,
 	}
 }
 
@@ -120,7 +120,7 @@ func (e *fakeEditorBridge) PublishDraft(
 	d.Revision = nextRev
 	d.Bytes = append([]byte(nil), data...)
 	d.BaseSHA256 = pythondocuments.SHA256Hex(data)
-	d.Dirty = true
+	d.Unsaved = true
 	e.drafts[relPath] = d
 	e.publishCount++
 	return pythondocuments.DocumentRevision{

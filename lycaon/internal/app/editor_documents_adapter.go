@@ -22,7 +22,7 @@ func (a editorDocumentsAdapter) OpenDocument(ctx context.Context, projectID stri
 	if err != nil || !ok {
 		return tools.EditorDocumentText{}, false, err
 	}
-	if !d.Dirty {
+	if d.IsItsFile() {
 		text := editorDocumentText(d)
 		text.SHA256 = d.BaseSHA256
 		return text, true, nil
@@ -134,7 +134,7 @@ func editorDocumentText(d *editordoc.Document) tools.EditorDocumentText {
 	}
 	return tools.EditorDocumentText{
 		ID: d.ID, FileID: d.FileID, RootID: d.RootID, Path: d.Path,
-		Revision: d.Revision, Text: d.Draft, BaseSHA256: base, Encoding: d.Encoding, EOL: d.EOL, Dirty: d.Dirty, Diverged: d.Diverged, Absent: d.Absent, IsItsFile: d.IsItsFile(), ReadWhole: true,
+		Revision: d.Revision, Text: d.Draft, BaseSHA256: base, Encoding: d.Encoding, EOL: d.EOL, Diverged: d.Diverged, Absent: d.Absent, IsItsFile: d.IsItsFile(), ReadWhole: true,
 	}
 }
 

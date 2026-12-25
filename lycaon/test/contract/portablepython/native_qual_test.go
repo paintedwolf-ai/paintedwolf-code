@@ -274,7 +274,7 @@ func TestNativeQual_SixFrozenWorkloads(t *testing.T) {
 		wsDir := t.TempDir()
 		contractcheck.FailErr(t, "write disk sentinel", os.WriteFile(filepath.Join(wsDir, "draft.txt"), []byte("DISK_STALE"), 0o644))
 		editor := &qualEditorBridge{drafts: map[string]pythondocuments.EditorDraft{
-			"draft.txt": {DocumentID: "doc-1", Revision: "rev-3", Bytes: []byte("UNSAVED_DRAFT_42"), BaseSHA256: pythondocuments.SHA256Hex([]byte("UNSAVED_DRAFT_42")), Dirty: true},
+			"draft.txt": {DocumentID: "doc-1", Revision: "rev-3", Bytes: []byte("UNSAVED_DRAFT_42"), BaseSHA256: pythondocuments.SHA256Hex([]byte("UNSAVED_DRAFT_42")), Unsaved: true},
 		}}
 		roots := []pythondocuments.HostRootConfig{{ID: "ws-worker", Branch: "worker-qual-1", Dir: wsDir}}
 		resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{

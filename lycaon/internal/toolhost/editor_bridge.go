@@ -65,7 +65,7 @@ func (b *editorDocumentsBridge) CaptureDraft(ctx context.Context, rootID, branch
 		Revision:   strconv.FormatInt(doc.Revision, 10),
 		Bytes:      file.Bytes,
 		BaseSHA256: doc.BaseSHA256,
-		Dirty:      doc.Dirty,
+		Unsaved:    !doc.IsItsFile,
 		Absent:     doc.Absent,
 	}, true, nil
 }

@@ -852,7 +852,7 @@ func TestPY10_AuthoritySettlementCancelAndLimits(t *testing.T) {
 					Revision:   "rev-draft-9",
 					Bytes:      draftData,
 					BaseSHA256: pythondocuments.SHA256Hex(draftData),
-					Dirty:      true,
+					Unsaved:    true,
 				},
 			},
 		}

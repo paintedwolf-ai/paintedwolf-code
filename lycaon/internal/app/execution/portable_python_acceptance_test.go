@@ -182,7 +182,7 @@ func (e *acceptanceEditorStub) ApplyAgentEdit(_ context.Context, _ string, edit 
 			}
 			d.Revision++
 			d.Text = edit.Content
-			d.Dirty = true
+			d.IsItsFile = false
 			e.docs[k] = d
 			e.pubCount++
 			return tools.EditorDocumentApplied{Document: d, Saved: false}, nil
@@ -552,7 +552,6 @@ func checkInstalledCalculatedEditorWrite(t *testing.T, ctx context.Context, rt e
 				Path:     "draft.txt",
 				Revision: 3,
 				Text:     "EDITOR_UNSAVED_REV3\n",
-				Dirty:    true,
 			},
 		},
 	}

@@ -120,7 +120,7 @@ func (f *fakeEditorDocuments) VisitUnsavedDocuments(_ context.Context, _ string,
 		return f.dirtyErr
 	}
 	for key, doc := range f.docs {
-		if !doc.Dirty && !doc.Diverged {
+		if doc.IsItsFile {
 			continue
 		}
 		r, p, _ := strings.Cut(key, "/")
@@ -148,7 +148,7 @@ func (f *fakeEditorDocuments) SaveForAgentOperation(ctx context.Context, project
 		if doc.Diverged {
 			return &tools.EditorFileChanged{RootID: state.RootID, Path: state.Path, BaseSHA256: doc.BaseSHA256, DiskAbsent: true}
 		}
-		doc.Dirty, doc.BaseSHA256, doc.Revision = false, doc.SHA256, doc.Revision+1
+		doc.IsItsFile, doc.BaseSHA256, doc.Revision = true, doc.SHA256, doc.Revision+1
 		return nil
 	})
 }
@@ -171,7 +171,7 @@ func (f *fakeEditorDocuments) SaveForAgentLaunch(ctx context.Context, projectID 
 			save.Unsaved = append(save.Unsaved, tools.EditorUnsavedDocument{RootID: state.RootID, Path: state.Path, Cause: toolcontract.UnsavedChangedOutside})
 			return nil
 		}
-		doc.Dirty, doc.BaseSHA256, doc.Revision = false, doc.SHA256, doc.Revision+1
+		doc.IsItsFile, doc.BaseSHA256, doc.Revision = true, doc.SHA256, doc.Revision+1
 		save.Published = true
 		return nil
 	})
@@ -184,7 +184,7 @@ func (f *fakeEditorDocuments) DirtyDocuments(_ context.Context, _ string, _ sour
 	}
 	var out []tools.EditorDocumentPath
 	for key, doc := range f.docs {
-		if !doc.Dirty {
+		if doc.IsItsFile {
 			continue
 		}
 		rootID, path, _ := strings.Cut(key, "/")
@@ -218,7 +218,7 @@ func (f *fakeEditorDocuments) ApplyAgentEdit(_ context.Context, _ string, edit t
 	}
 	doc.Text = edit.Content
 	doc.Revision++
-	doc.Dirty = f.unsaved
+	doc.IsItsFile = !f.unsaved
 	return tools.EditorDocumentApplied{Document: *doc, Saved: !f.unsaved}, nil
 }
 
@@ -238,7 +238,7 @@ func editorCtx(dir string, documents tools.EditorDocuments) tools.ToolContext {
 }
 
 func openDoc(id, text string, dirty bool) *tools.EditorDocumentText {
-	return &tools.EditorDocumentText{ID: id, Revision: 4, Text: text, SHA256: strings.Repeat("d", 64), Dirty: dirty}
+	return &tools.EditorDocumentText{ID: id, Revision: 4, Text: text, SHA256: strings.Repeat("d", 64), IsItsFile: !dirty}
 }
 
 // An edit to an open file lands in the document, not on disk, and the
@@ -484,7 +484,7 @@ func (f *fakeEditorDocuments) FreezeAgentReads(_ string, sessionID string) map[s
 func TestRewritePreviewDoesNotRequireOrAuthorizeAnAgentRead(t *testing.T) {
 	dir := t.TempDir()
 	fake := &fakeEditorDocuments{docs: map[string]*tools.EditorDocumentText{
-		"r1/a.go": {ID: "doc", Revision: 1, Text: "package main\nfunc f() { println(1) }\n"},
+		"r1/a.go": {ID: "doc", Revision: 1, IsItsFile: true, Text: "package main\nfunc f() { println(1) }\n"},
 	}}
 	tctx := editorCtx(dir, fake)
 	fake.reads = nil

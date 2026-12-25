@@ -83,6 +83,12 @@ type DocumentReplica struct {
 // HoldsDraft reports whether the document carries text the file does not.
 func (d *Document) HoldsDraft() bool { return d.Dirty || d.HeldAgentVersionID != "" }
 
+// unsavedText selects the documents whose text no file holds: typed text, and
+// an agent edit held for a path whose file is gone. It is holdsUnsavedText in SQL.
+const unsavedText = `(dirty=1 OR (absent=1 AND held_agent_version_id<>''))`
+
+func (d *Document) holdsUnsavedText() bool { return d.Dirty || d.Absent && d.HoldsDraft() }
+
 // IsItsFile reports whether the document's text is the file on disk as saved.
 func (d *Document) IsItsFile() bool { return !d.Dirty && !d.Diverged && !d.Absent }
 

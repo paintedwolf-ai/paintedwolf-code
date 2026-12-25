@@ -33,7 +33,7 @@ func openPinnedFile(ctx context.Context, tctx tools.ToolContext, resolved projec
 func OpenPinnedDraft(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved) (tools.EditorDraftFile, bool, error) {
 	defer tools.ReadingDrafts(ctx)()
 	file, open, err := openFile(ctx, tctx, resolved)
-	if err != nil || !open || !file.Document.Dirty {
+	if err != nil || !open || file.Document.IsItsFile {
 		return tools.EditorDraftFile{}, false, err
 	}
 	tools.PinDraft(ctx, file.Document.ID, file.Document.Revision)
@@ -44,7 +44,7 @@ func OpenPinnedDraft(ctx context.Context, tctx tools.ToolContext, resolved proje
 // save in between cannot separate them.
 func openFile(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved) (tools.EditorDraftFile, bool, error) {
 	doc, open, err := openDocument(ctx, tctx, resolved)
-	if err != nil || !open || !doc.Dirty {
+	if err != nil || !open || doc.IsItsFile {
 		return tools.EditorDraftFile{Document: doc}, open, err
 	}
 	documents, _, ok := DocumentsFor(tctx, resolved)

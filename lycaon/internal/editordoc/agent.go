@@ -61,7 +61,7 @@ func (s *Service) OpenText(ctx context.Context, projectID string, branch sourceb
 		return nil, false, err
 	}
 	d := snapshot.Document
-	if d == nil || (d.Absent && !d.HoldsDraft()) {
+	if d == nil || (d.Absent && !d.holdsUnsavedText()) {
 		return nil, false, nil
 	}
 	return d, true, nil
@@ -111,7 +111,7 @@ func (s *Service) DirtyDraftsForRoot(ctx context.Context, projectID string, bran
 	defer func() { _ = tx.Rollback() }()
 
 	metaRows, err := tx.QueryContext(ctx,
-		`SELECT id, path, length(CAST(draft AS BLOB)) FROM editor_documents WHERE project_id = ? AND branch_id = ? AND root_id = ? AND dirty = 1 ORDER BY path, id`,
+		`SELECT id, path, length(CAST(draft AS BLOB)) FROM editor_documents WHERE project_id = ? AND branch_id = ? AND root_id = ? AND `+unsavedText+` ORDER BY path, id`,
 		p.ID, targetBranch, rootID,
 	)
 	if err != nil {
@@ -186,7 +186,8 @@ func (s *Service) DirtyDraftsForRoot(ctx context.Context, projectID string, bran
 	return out, nil
 }
 
-// DirtyDocuments lists documents holding unsaved edits, including deleted files.
+// DirtyDocuments lists the unsaved texts an agent reads instead of a file,
+// including deleted ones. A diverged document's file is read as it is.
 func (s *Service) DirtyDocuments(ctx context.Context, projectID string, branch sourcebranch.ID) ([]*Document, error) {
 	if s == nil || s.store == nil {
 		return nil, nil
@@ -195,13 +196,13 @@ func (s *Service) DirtyDocuments(ctx context.Context, projectID string, branch s
 	if err != nil {
 		return nil, err
 	}
-	documents, err := s.store.queryDocuments(ctx, `SELECT `+documentColumns+` FROM editor_documents WHERE project_id=? AND dirty=1 ORDER BY path,id`, p.ID)
+	documents, err := s.store.queryDocuments(ctx, `SELECT `+documentColumns+` FROM editor_documents WHERE project_id=? AND diverged=0 AND `+unsavedText+` ORDER BY path,id`, p.ID)
 	if err != nil {
 		return nil, err
 	}
 	result := make([]*Document, 0)
 	for _, d := range documents {
-		if d.Dirty && d.BranchID == p.BranchForRoot(d.RootID) {
+		if d.BranchID == p.BranchForRoot(d.RootID) {
 			result = append(result, d)
 		}
 	}

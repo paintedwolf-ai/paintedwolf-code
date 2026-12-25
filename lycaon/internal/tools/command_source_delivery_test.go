@@ -55,7 +55,7 @@ func TestRememberCommandDeliveryCreditsOnlyExactPinnedDraftBytes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reader := &commandDraftReader{content: string(draft), doc: EditorDocumentText{
-				ID: "fixture-document", Revision: 7, Text: string(draft), Encoding: textfile.UTF8, EOL: "lf", Dirty: true,
+				ID: "fixture-document", Revision: 7, Text: string(draft), Encoding: textfile.UTF8, EOL: "lf",
 			}}
 			tcCtx := ToolContext{
 				Identity: InvocationIdentity{ProjectID: "fixture-project", SessionID: "fixture-session"},

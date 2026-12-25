@@ -58,7 +58,7 @@ func (s *pythonEditorDocsStub) ApplyAgentEdit(_ context.Context, _ string, edit 
 		}
 		doc.Revision++
 		doc.Text = edit.Content
-		doc.Dirty = !s.saved
+		doc.IsItsFile = s.saved
 		s.applied++
 		return tools.EditorDocumentApplied{Document: *doc, Saved: s.saved}, nil
 	}
@@ -144,7 +144,6 @@ func TestEditorBridgeAndMutationDoorA15A16(t *testing.T) {
 			Path:     "draft.txt",
 			Revision: 5,
 			Text:     "unsaved-buffer-v1\n",
-			Dirty:    true,
 		}
 
 		out := &tools.ToolInvocationOut{}
@@ -203,12 +202,12 @@ func TestEditorBridgeAndMutationDoorA15A16(t *testing.T) {
 
 		docs := newPythonEditorDocsStub()
 		docs.docs["r1/empty.txt"] = &tools.EditorDocumentText{
-			ID:       "doc-empty",
-			RootID:   "r1",
-			Path:     "empty.txt",
-			Revision: 1,
-			Text:     "",
-			Absent:   false,
+			ID:        "doc-empty",
+			RootID:    "r1",
+			Path:      "empty.txt",
+			Revision:  1,
+			Text:      "",
+			IsItsFile: true,
 		}
 		docs.docs["r1/absent.txt"] = &tools.EditorDocumentText{
 			ID:       "doc-absent",
@@ -287,7 +286,6 @@ func TestEditorBridgeA16ConflictAndPublicationError(t *testing.T) {
 					Path:     "draft.txt",
 					Revision: 3,
 					Text:     "user-v1\n",
-					Dirty:    true,
 				}
 				out := &tools.ToolInvocationOut{}
 				tc := tools.ToolContext{

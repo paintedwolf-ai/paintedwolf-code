@@ -31,7 +31,7 @@ type EditorDraft struct {
 	Revision   string
 	Bytes      []byte
 	BaseSHA256 string
-	Dirty      bool
+	Unsaved    bool
 	Absent     bool
 }
 
@@ -252,7 +252,7 @@ func snapshotFromEditorDraft(target pythonruntime.CanonicalTarget, draft EditorD
 		DocumentID:       draft.DocumentID,
 		DocumentRevision: draft.Revision,
 		DiskSHA256:       diskSHA,
-		UnsavedDraft:     draft.Dirty,
+		UnsavedDraft:     draft.Unsaved,
 		Absent:           draft.Absent,
 	}
 	var mode fs.FileMode = 0o644

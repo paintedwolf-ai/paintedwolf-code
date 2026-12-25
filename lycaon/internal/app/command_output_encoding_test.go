@@ -95,7 +95,7 @@ func TestCommandOutputLandsTheSameInOpenAndClosedFiles(t *testing.T) {
 				}
 				doc, ok, err := f.adapter.OpenDocument(t.Context(), f.project.ID, f.project.SourceBranch, f.rootID, file.name)
 				testutil.FailErr(t, "document "+file.name, err)
-				if !ok || doc.Dirty || doc.Diverged || doc.Encoding != file.encoding || doc.Text != strings.ReplaceAll(file.text, "\r\n", "\n") {
+				if !ok || !doc.IsItsFile || doc.Encoding != file.encoding || doc.Text != strings.ReplaceAll(file.text, "\r\n", "\n") {
 					t.Errorf("%s is open as %+v", file.name, doc)
 				}
 			}

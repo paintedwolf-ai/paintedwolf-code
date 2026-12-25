@@ -83,7 +83,7 @@ func (d *draftTestDocuments) OpenDocument(_ context.Context, _ string, _ sourceb
 }
 func (d *draftTestDocuments) VisitUnsavedDocuments(_ context.Context, _ string, _ sourcebranch.ID, rootID, path string, descendants bool, visit func(tools.EditorDocumentState) error) error {
 	for key, doc := range d.docs {
-		if !doc.Dirty {
+		if doc.IsItsFile {
 			continue
 		}
 		prefix := rootID + "/"
@@ -287,7 +287,6 @@ func TestWorktreeLiteralRevisionCorrectnessAndEditorDrafts(t *testing.T) {
 				SHA256:   textfile.StringSHA256(editText),
 				Encoding: textfile.UTF8,
 				EOL:      "lf",
-				Dirty:    true,
 			},
 		},
 	}

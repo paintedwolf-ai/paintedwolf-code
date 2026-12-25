@@ -219,7 +219,6 @@ func runStagedA14(t *testing.T, ctx context.Context, rt execution.Runtime, sessi
 				Path:     "z_conflict.txt",
 				Revision: 3,
 				Text:     "editor-v3\n",
-				Dirty:    true,
 			},
 		},
 	}
@@ -260,7 +259,6 @@ func runStagedA15(t *testing.T, ctx context.Context, rt execution.Runtime, sessi
 				Path:     "open.txt",
 				Revision: 4,
 				Text:     "unsaved-draft-before\n",
-				Dirty:    true,
 			},
 		},
 	}
@@ -337,7 +335,6 @@ func runStagedA16Core(t *testing.T, ctx context.Context, rt execution.Runtime, s
 				Path:     "conflict.txt",
 				Revision: 2,
 				Text:     "editor-v2\n",
-				Dirty:    true,
 			},
 		},
 	}

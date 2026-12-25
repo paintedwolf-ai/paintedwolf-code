@@ -374,7 +374,7 @@ func (e ExecutionRevisions) captureDestinationBytes(ctx context.Context, tctx to
 	if err != nil || !appendExisting || revision.Mode == toolcontract.AbsentRevision || (st.Editor == nil && st.Disk == nil) {
 		return st, revision, nil, empty, err
 	}
-	if doc := st.Editor; doc != nil && doc.Dirty {
+	if doc := st.Editor; doc != nil && !doc.IsItsFile {
 		release, err := e.reserveWorking(ctx, 4*int64(len(doc.Text)))
 		if err != nil {
 			return st, revision, nil, empty, err

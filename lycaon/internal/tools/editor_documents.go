@@ -72,10 +72,11 @@ type EditorDocumentText struct {
 	BaseSHA256 string
 	// Encoding and EOL are the recorded representation a save writes.
 	Encoding, EOL string
-	Dirty         bool
-	Diverged      bool
-	// IsItsFile says the text is the file on disk as saved.
+	// IsItsFile says the text is the file on disk as saved; otherwise the
+	// document's file is what a save would write.
 	IsItsFile bool
+	// Diverged says the file changed outside in a way the text could not take in.
+	Diverged bool
 	// Absent says the path has no file on disk; the document holds a draft
 	// for it, and a write recreates the file.
 	Absent bool

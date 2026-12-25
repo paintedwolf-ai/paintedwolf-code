@@ -34,7 +34,7 @@ func (a jqEditorAdapter) OpenDocument(ctx context.Context, projectID string, bra
 	if err != nil || !ok {
 		return tools.EditorDocumentText{}, false, err
 	}
-	return tools.EditorDocumentText{ID: d.ID, FileID: d.FileID, RootID: d.RootID, Path: d.Path, Revision: d.Revision, Text: d.Draft, BaseSHA256: d.BaseSHA256, Encoding: d.Encoding, EOL: d.EOL, Dirty: d.Dirty, ReadWhole: true}, true, nil
+	return tools.EditorDocumentText{ID: d.ID, FileID: d.FileID, RootID: d.RootID, Path: d.Path, Revision: d.Revision, Text: d.Draft, BaseSHA256: d.BaseSHA256, Encoding: d.Encoding, EOL: d.EOL, IsItsFile: d.IsItsFile(), ReadWhole: true}, true, nil
 }
 func (a jqEditorAdapter) FreezeAgentReads(projectID, sessionID string) map[string]documentcore.ReadBasis {
 	return a.service.FreezeAgentReads(projectID, sessionID)
@@ -70,7 +70,7 @@ func (a jqEditorAdapter) AgentReadBase(ctx context.Context, projectID, sessionID
 	if err != nil {
 		return tools.EditorDocumentText{}, err
 	}
-	return tools.EditorDocumentText{ID: d.ID, FileID: d.FileID, RootID: d.RootID, Path: d.Path, Revision: d.Revision, Text: d.Draft, BaseSHA256: d.BaseSHA256, Encoding: d.Encoding, EOL: d.EOL, Dirty: d.Dirty, ReadWhole: d.ReadWhole, ReadSpans: d.ReadSpans}, nil
+	return tools.EditorDocumentText{ID: d.ID, FileID: d.FileID, RootID: d.RootID, Path: d.Path, Revision: d.Revision, Text: d.Draft, BaseSHA256: d.BaseSHA256, Encoding: d.Encoding, EOL: d.EOL, IsItsFile: d.IsItsFile(), ReadWhole: d.ReadWhole, ReadSpans: d.ReadSpans}, nil
 }
 func (a jqEditorAdapter) PreviewAgentEdits(ctx context.Context, projectID string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
 	in := make([]editordoc.AgentEdit, len(edits))
@@ -98,7 +98,7 @@ func (a jqEditorAdapter) ApplyAgentEdit(ctx context.Context, projectID string, e
 		}
 		return tools.EditorDocumentApplied{}, err
 	}
-	return tools.EditorDocumentApplied{Saved: res.Saved, Document: tools.EditorDocumentText{ID: res.Document.ID, FileID: res.Document.FileID, RootID: res.Document.RootID, Path: res.Document.Path, Revision: res.Document.Revision, Text: res.Document.Draft, BaseSHA256: res.Document.BaseSHA256, Encoding: res.Document.Encoding, EOL: res.Document.EOL, Dirty: res.Document.Dirty}}, nil
+	return tools.EditorDocumentApplied{Saved: res.Saved, Document: tools.EditorDocumentText{ID: res.Document.ID, FileID: res.Document.FileID, RootID: res.Document.RootID, Path: res.Document.Path, Revision: res.Document.Revision, Text: res.Document.Draft, BaseSHA256: res.Document.BaseSHA256, Encoding: res.Document.Encoding, EOL: res.Document.EOL, IsItsFile: res.Document.IsItsFile()}}, nil
 }
 func (a jqEditorAdapter) ApplyAgentEdits(context.Context, string, []tools.EditorDocumentEdit) ([]tools.EditorDocumentApplied, error) {
 	return nil, nil
@@ -116,7 +116,7 @@ func (a jqEditorAdapter) DraftFile(ctx context.Context, projectID, documentID st
 		return tools.EditorDraftFile{}, err
 	}
 	d := file.Document
-	return tools.EditorDraftFile{Document: tools.EditorDocumentText{ID: d.ID, Revision: d.Revision, Text: d.Draft, BaseSHA256: d.BaseSHA256, Dirty: d.Dirty}, Content: file.Content, Bytes: file.Bytes}, nil
+	return tools.EditorDraftFile{Document: tools.EditorDocumentText{ID: d.ID, Revision: d.Revision, Text: d.Draft, BaseSHA256: d.BaseSHA256, IsItsFile: d.IsItsFile()}, Content: file.Content, Bytes: file.Bytes}, nil
 }
 func (a jqEditorAdapter) SaveForAgentLaunch(context.Context, string, sourcebranch.ID, tools.EditorAgentCall, func(string, int64) bool) (tools.EditorLaunchSave, error) {
 	return tools.EditorLaunchSave{}, nil
