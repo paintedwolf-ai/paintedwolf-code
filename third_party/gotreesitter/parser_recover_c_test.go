@@ -3155,7 +3155,9 @@ func TestRecoveryMemoTelemetryPreservesAMD64HotLayouts(t *testing.T) {
 		t.Skip("amd64 layout ratchet")
 	}
 	// The internal range cursor adds one range slice and two indexes: 40 bytes.
-	if got, want := unsafe.Sizeof(Parser{}), uintptr(2224); got != want {
+	// Counting the work adds the counter and the probe lexer's pointer: 32 bytes,
+	// in the same allocation size class.
+	if got, want := unsafe.Sizeof(Parser{}), uintptr(2256); got != want {
 		t.Fatalf("Parser size = %d, want %d", got, want)
 	}
 	// Compact incremental results add 48 bytes of route, reuse, and work telemetry.

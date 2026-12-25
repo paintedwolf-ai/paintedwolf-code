@@ -28,6 +28,29 @@ type ExternalLexer struct {
 	// lookaheadEndByte records the largest lexer frontier observed while this
 	// scanner attempt ran. The token source carries it across scanner retries.
 	lookaheadEndByte uint32
+
+	// unread is how much may be read until work hears of it.
+	unread int32
+	work   *parseWork
+}
+
+const externalLexerWorkBatch = 4096
+
+// settle reports what was read. The text ends here once the parse is stopped,
+// which ends any scanner that reads on.
+func (l *ExternalLexer) settle() {
+	l.work.add(externalLexerWorkBatch - int(l.unread))
+	l.unread = externalLexerWorkBatch
+	if l.work.stopped() {
+		l.source = l.source[:l.pos]
+	}
+}
+
+func (l *ExternalLexer) read(n int) {
+	l.unread -= int32(n)
+	if l.unread <= 0 {
+		l.settle()
+	}
 }
 
 func (l *ExternalLexer) reset(source []byte, pos int, row, col uint32) {
@@ -124,6 +147,7 @@ func (l *ExternalLexer) Advance(skip bool) {
 	} else {
 		l.advancedContent = true
 	}
+	l.read(size)
 }
 
 // AdvanceSpaces consumes consecutive ASCII spaces and returns the number of
@@ -146,6 +170,7 @@ func (l *ExternalLexer) AdvanceSpaces(skip bool) int {
 	} else {
 		l.advancedContent = true
 	}
+	l.read(n)
 	return n
 }
 
@@ -169,6 +194,7 @@ func (l *ExternalLexer) AdvanceUntilNewline(skip bool) int {
 	} else {
 		l.advancedContent = true
 	}
+	l.read(n)
 	return n
 }
 

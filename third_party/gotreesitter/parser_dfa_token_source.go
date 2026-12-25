@@ -4228,6 +4228,14 @@ func (d *dfaTokenSource) debugExternalValidNames(valid []bool) string {
 	return strings.Join(names, ",")
 }
 
+// runExternalScanner is RunExternalScanner with what it reads counted.
+func (d *dfaTokenSource) runExternalScanner(el *ExternalLexer, valid []bool) bool {
+	el.unread, el.work = externalLexerWorkBatch, d.lexer.work
+	found := RunExternalScanner(d.language, d.externalPayload, el, valid)
+	el.settle()
+	return found
+}
+
 func (d *dfaTokenSource) runExternalScannerWithRetry(el *ExternalLexer, valid []bool) bool {
 	if d == nil || d.language == nil || d.language.ExternalScanner == nil || el == nil {
 		return false
@@ -4251,7 +4259,7 @@ func (d *dfaTokenSource) runExternalScannerWithRetry(el *ExternalLexer, valid []
 		}
 	}
 	if preserveFailureState {
-		foundToken := RunExternalScanner(d.language, d.externalPayload, el, valid)
+		foundToken := d.runExternalScanner(el, valid)
 		recordFrontier(el)
 		if foundToken {
 			return true
@@ -4263,7 +4271,7 @@ func (d *dfaTokenSource) runExternalScannerWithRetry(el *ExternalLexer, valid []
 		snapshot = d.captureExternalScannerStateInto(&d.externalRetrySnap)
 	} else {
 		snapshot = d.captureExternalScannerStateInto(&d.externalRetrySnap)
-		foundToken := RunExternalScanner(d.language, d.externalPayload, el, valid)
+		foundToken := d.runExternalScanner(el, valid)
 		recordFrontier(el)
 		if foundToken {
 			return true
@@ -4303,7 +4311,7 @@ func (d *dfaTokenSource) runExternalScannerWithRetry(el *ExternalLexer, valid []
 		d.restoreExternalScannerState(snapshot)
 		retryLexer := &d.externalRetryLexer
 		retryLexer.reset(d.lexer.source, d.lexer.pos, d.lexer.row, d.lexer.col)
-		foundToken := RunExternalScanner(d.language, d.externalPayload, retryLexer, masked)
+		foundToken := d.runExternalScanner(retryLexer, masked)
 		recordFrontier(retryLexer)
 		if foundToken {
 			*el = *retryLexer

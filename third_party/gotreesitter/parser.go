@@ -414,6 +414,7 @@ type Parser struct {
 	// to match this file's existing arena != nil && arena.budgetExhausted()
 	// convention at the same call site (parser_result.go).
 	budgetScratch *parserScratch
+	work          parseWork
 	// goCompatFrames points at the active parser scratch's reusable result-tree
 	// traversal stack. It is nil outside parseInternal.
 	goCompatFrames                     *[]goCompatSubtreeFrame
@@ -1615,6 +1616,7 @@ type parseReuseState struct {
 func NewParser(lang *Language) *Parser {
 	p := &Parser{language: lang}
 	p.activeParseStopCheckFn = p.activeParseStopReason
+	p.work.parser = p
 	if lang != nil {
 		p.forceRawSpanAll = lang.Name == "yaml"
 		p.leafInternByLang = languageWantsLeafInterning(lang.Name)
@@ -2961,7 +2963,14 @@ func (p *Parser) tryRecoverTrailingEOFSuffix(s *glrStack, tok Token, nodeCount *
 		return nil, false
 	}
 
+	// Each prefix is cut from the last one, not from the whole stack.
+	s.ensureGSS(gssScratch)
+	shorter := *s
+	shorter.entries = nil
 	for firstDrop := len(entries) - 1; firstDrop >= 0; firstDrop-- {
+		if p.work.stopped() {
+			return nil, false
+		}
 		node := stackEntryNode(entries[firstDrop])
 		if node == nil || node.isExtra() {
 			continue
@@ -2970,10 +2979,11 @@ func (p *Parser) tryRecoverTrailingEOFSuffix(s *glrStack, tok Token, nodeCount *
 			continue
 		}
 		for _, cut := range trailingEOFSuffixCuts(entries, firstDrop, node) {
-			prefix := s.cloneWithScratch(gssScratch)
+			prefix := shorter.cloneWithScratch(gssScratch)
 			if workCountInstrumentationEnabled {
 				workCountTopologyRecordVersionCopy(s, &prefix)
 			}
+			p.work.add(prefix.depth() - cut + 1)
 			if !prefix.truncate(cut) {
 				if workCountInstrumentationEnabled {
 					workCountTopologyRetireVersionIfActive(&prefix)
@@ -3003,6 +3013,10 @@ func (p *Parser) tryRecoverTrailingEOFSuffix(s *glrStack, tok Token, nodeCount *
 			if recovered || insertedMissing || cut > firstDrop {
 				return nodes, true
 			}
+		}
+		// No cut further down keeps more than this.
+		if !shorter.truncate(firstDrop) {
+			return nil, false
 		}
 	}
 	return nil, false

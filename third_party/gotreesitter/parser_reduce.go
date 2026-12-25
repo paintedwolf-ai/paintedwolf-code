@@ -2021,7 +2021,7 @@ func (p *Parser) chainSingleReduceActions(source []byte, s *glrStack, tok Token,
 			p.noteStopActionDiagnostic("reduce-chain", s, tok, next, 0, 1, true, chainLen, repeatedSigCount, false)
 			p.applyReduceActionDispatch(source, s, next, tok, anyReduced, nodeCount, arena, entryScratch, gssScratch, tmpEntries, deferParentLinks, trackChildErrors)
 			p.noteStopActionResult(s)
-			if s.dead || s.accepted || s.shifted {
+			if s.dead || s.accepted || s.shifted || p.work.stopped() {
 				return false
 			}
 		case ParseActionShift:
@@ -2203,7 +2203,7 @@ func (p *Parser) chainSingleReduceActionsClassifiedDefault(source []byte, s *glr
 			p.noteStopActionDiagnostic("reduce-chain", s, tok, next, 0, 1, true, chainLen, repeatedSigCount, false)
 			p.applyReduceActionDispatch(source, s, next, tok, anyReduced, nodeCount, arena, entryScratch, gssScratch, tmpEntries, deferParentLinks, trackChildErrors)
 			p.noteStopActionResult(s)
-			if s.dead || s.accepted || s.shifted {
+			if s.dead || s.accepted || s.shifted || p.work.stopped() {
 				return false
 			}
 		case classifiedParseActionSingleShift:
@@ -6325,6 +6325,7 @@ type reduceBuildScratch struct {
 	repeatSource      []uint8
 	repeatTouched     []FieldID
 	repeatEpoch       uint32
+	work              *parseWork
 	transientParents  *transientParentScratch
 	transientChildren *transientChildScratch
 }
@@ -6505,6 +6506,7 @@ func appendFlattenedHiddenChildrenWithFieldScratch(scratch *reduceBuildScratch, 
 			applyRepeatedDirectFieldToFlattenedSpan(scratch.nodes, scratch.fieldIDs, scratch.fieldSources, nodeStart, len(scratch.nodes), fid, scratch.repeatSource[idx])
 		}
 		scratch.repeatTouched = scratch.repeatTouched[:touchedStart]
+		scratch.work.add(len(scratch.nodes) - nodeStart)
 		normalizeMixedSourceFieldSpan(scratch.fieldIDs, scratch.fieldSources, nodeStart, len(scratch.nodes))
 	}
 }
@@ -6833,6 +6835,9 @@ func (p *Parser) newReduceBuildScratch(rawFieldIDs []FieldID) *reduceBuildScratc
 		scratch = &reduceBuildScratch{}
 	}
 	scratch.reset()
+	if p != nil {
+		scratch.work = &p.work
+	}
 	if rawFieldIDs != nil {
 		scratch.ensureFieldStorage()
 	}
@@ -9097,61 +9102,65 @@ func flattenedVisibleAliasTarget(n *Node, symbolMeta []SymbolMetadata, preserved
 	if n == nil || hiddenTreeHasFieldIDs(n) {
 		return nil
 	}
-	if countFlattenedHiddenChildren(n, symbolMeta, preservedHidden) != 1 {
+	root := n
+	n, _ = loneStructuralDescendant(root, symbolMeta, preservedHidden)
+	if n == nil {
 		return nil
 	}
-	root := n
-	for n != nil {
-		visible := true
-		if idx := int(n.symbol); idx < len(symbolMeta) {
-			visible = symbolMeta[n.symbol].Visible
-		}
-		if visible {
-			// Rename-through is only sound when the lone visible descendant is a
-			// LEAF (a token-shaped wrapper the alias relabels in place, e.g.
-			// alias($._hidden_token, $.name) -> (name)). When the descendant is an
-			// internal node with its own children (a real visible wrapper such as a
-			// single list_item produced by repeat1(alias($._x, $.y)) reduced once),
-			// upstream tree-sitter NESTS it under the new alias rather than
-			// collapsing the layer. Returning nil routes the caller to
-			// materializeHiddenNodeForAlias, which builds the proper wrapper.
-			if len(n.children) != 0 {
-				return nil
-			}
-			// A NAMED visible leaf is a real grammar node (e.g. lua's
-			// escape_sequence inside the hidden repeat aliased to
-			// string_content). Upstream tree-sitter keeps the wrapper and
-			// nests the leaf under the alias: (string_content
-			// (escape_sequence)). Only anonymous token-shaped leaves are
-			// relabeled in place.
-			if idx := int(n.symbol); idx < len(symbolMeta) && symbolMeta[n.symbol].Named {
-				return nil
-			}
-			if shouldAliasPreserveAnonymousLeafWrapper(n.symbol, alias, symbolMeta, tokenCount) {
-				return nil
-			}
-			// Rename-through is also only sound when the leaf covers the whole
-			// hidden wrapper. When the wrapper carries extra HIDDEN tokens
-			// alongside the lone visible leaf, C tree-sitter keeps the
-			// wrapper's span. Relabeling the leaf would shrink the node to
-			// the leaf's span, so route to materializeHiddenNodeForAlias
-			// instead.
-			if n.startByte != root.startByte || n.endByte != root.endByte {
-				return nil
-			}
-			return n
-		}
-		var next *Node
-		for _, child := range n.children {
-			if countFlattenedHiddenChildren(child, symbolMeta, preservedHidden) == 0 {
-				continue
-			}
-			next = child
-			break
-		}
-		n = next
+	// Rename-through is only sound when the lone visible descendant is a
+	// LEAF (a token-shaped wrapper the alias relabels in place, e.g.
+	// alias($._hidden_token, $.name) -> (name)). When the descendant is an
+	// internal node with its own children (a real visible wrapper such as a
+	// single list_item produced by repeat1(alias($._x, $.y)) reduced once),
+	// upstream tree-sitter NESTS it under the new alias rather than
+	// collapsing the layer. Returning nil routes the caller to
+	// materializeHiddenNodeForAlias, which builds the proper wrapper.
+	if len(n.children) != 0 {
+		return nil
 	}
-	return nil
+	// A NAMED visible leaf is a real grammar node (e.g. lua's
+	// escape_sequence inside the hidden repeat aliased to
+	// string_content). Upstream tree-sitter keeps the wrapper and
+	// nests the leaf under the alias: (string_content
+	// (escape_sequence)). Only anonymous token-shaped leaves are
+	// relabeled in place.
+	if idx := int(n.symbol); idx < len(symbolMeta) && symbolMeta[n.symbol].Named {
+		return nil
+	}
+	if shouldAliasPreserveAnonymousLeafWrapper(n.symbol, alias, symbolMeta, tokenCount) {
+		return nil
+	}
+	// Rename-through is also only sound when the leaf covers the whole
+	// hidden wrapper. When the wrapper carries extra HIDDEN tokens
+	// alongside the lone visible leaf, C tree-sitter keeps the
+	// wrapper's span. Relabeling the leaf would shrink the node to
+	// the leaf's span, so route to materializeHiddenNodeForAlias
+	// instead.
+	if n.startByte != root.startByte || n.endByte != root.endByte {
+		return nil
+	}
+	return n
+}
+
+// loneStructuralDescendant returns the only node that flattening n leaves. It
+// visits each node once: hidden repeats nest as deep as they are long.
+func loneStructuralDescendant(n *Node, symbolMeta []SymbolMetadata, preservedHidden []bool) (lone *Node, several bool) {
+	if n == nil {
+		return nil, false
+	}
+	if symbolStructuralForHiddenFlattening(n.symbol, symbolMeta, preservedHidden) {
+		return n, false
+	}
+	for _, child := range n.children {
+		found, more := loneStructuralDescendant(child, symbolMeta, preservedHidden)
+		if more || found != nil && lone != nil {
+			return nil, true
+		}
+		if found != nil {
+			lone = found
+		}
+	}
+	return lone, false
 }
 
 func shouldAliasPreserveAnonymousLeafWrapper(child, alias Symbol, symbolMeta []SymbolMetadata, tokenCount int) bool {

@@ -864,6 +864,7 @@ func (p *Parser) cRecoverResumeLookahead(ts TokenSource, source []byte, s *glrSt
 		// lexes something — or cleanly reaches EOF — C's pause lookahead is a
 		// normal-mode token and the source's token stands.
 		probe := Lexer{
+			work:            &p.work,
 			states:          lang.LexStates,
 			asciiTable:      lang.LexAsciiTable(),
 			source:          source,
@@ -908,6 +909,7 @@ func (p *Parser) cRecoverResumeLookahead(ts TokenSource, source []byte, s *glrSt
 	}
 	pt := cStackPosPoint(s)
 	lx := Lexer{
+		work:                &p.work,
 		states:              lang.LexStates,
 		asciiTable:          lang.LexAsciiTable(),
 		source:              source,
@@ -1033,6 +1035,7 @@ func (p *Parser) cRecoverInternalErrorModeToken(ts TokenSource, stacks []glrStac
 		return Token{}, false
 	}
 	lx := Lexer{
+		work:                &p.work,
 		states:              lang.LexStates,
 		asciiTable:          lang.LexAsciiTable(),
 		source:              source,
@@ -4140,6 +4143,7 @@ func (p *Parser) cRecoverElectionLookaheadSymbol(source []byte, member *glrStack
 		return tok.Symbol
 	}
 	lx := Lexer{
+		work:                &p.work,
 		states:              lang.LexStates,
 		asciiTable:          lang.LexAsciiTable(),
 		source:              source,
@@ -5592,6 +5596,7 @@ func (p *Parser) relexTokenForStackLexState(source []byte, state StateID, tok To
 	// javascript allocate byte-identically with the probe in place.
 	probe := &p.relexProbeLexer
 	*probe = Lexer{
+		work:            &p.work,
 		states:          lang.LexStates,
 		asciiTable:      lang.LexAsciiTable(),
 		source:          source,
