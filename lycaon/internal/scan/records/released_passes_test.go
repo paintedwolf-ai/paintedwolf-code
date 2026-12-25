@@ -152,7 +152,7 @@ func TestReleasedScansCompare(t *testing.T) {
 		INSERT INTO scan_finding_entries VALUES ('set-0', 0, '{"rule_id":"rule.old","level":"high","message":"unsafe","fingerprints":{"primary":"fp-0"},"tool":{"driver_id":"opengrep","name":"opengrep"},"locations":[{"uri":"pkg/old.go","start_line":2}]}');`
 	for _, tc := range []struct {
 		name, seed string
-		uncertain  int
+		uncertain  int64
 	}{
 		{"folder known", earlier, 0},
 		{"folder attached after both passes", earlier + `UPDATE project_roots SET added_at = '2026-10-22T00:00:00Z';`, 2},
@@ -172,9 +172,9 @@ func TestReleasedScansCompare(t *testing.T) {
 				if gap.Reason != recordrelations.ReasonUnrecordedHistory {
 					t.Errorf("unexpected gap %+v", gap)
 				}
-				uncertain += int64(gap.Count)
+				uncertain += gap.Count
 			}
-			if uncertain != int64(tc.uncertain) {
+			if uncertain != tc.uncertain {
 				t.Errorf("gaps = %+v, want %d uncertain passes", res.Coverage, tc.uncertain)
 			}
 		})
