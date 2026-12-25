@@ -258,7 +258,7 @@ const declarationStoreDirName = "declarations-v1"
 // FileRevisionKey returns the canonical revision key (size:mtime:ctime:mode:dev:ino)
 // for a live os.FileInfo so callers can verify cached declaration freshness.
 func FileRevisionKey(info os.FileInfo) string {
-	return declindex.FormatRevisionKey(info, fileStampOf(info))
+	return declindex.FormatRevisionKey(info, declindex.FileStampOf(info))
 }
 
 // DeclarationQuery selects declarations from a root's declaration inventory.
@@ -313,7 +313,6 @@ func (c *TreeStores) declManager() *declindex.Manager {
 				})
 			},
 			YieldBackground: yieldProactiveBatch,
-			StampOf:         fileStampOf,
 			PathAllowed: func(rel string, scope declindex.Scope) bool {
 				if skippedIndexPath(rel) {
 					return false

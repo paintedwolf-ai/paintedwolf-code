@@ -14,6 +14,7 @@ import (
 	"time"
 
 	catalogdb "github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pagedview"
 )
 
@@ -69,14 +70,14 @@ func (m *Manager) stampOf(info os.FileInfo) FileStamp {
 	if m != nil && m.host.StampOf != nil {
 		return m.host.StampOf(info)
 	}
-	return defaultFileStamp(info)
+	return FileStampOf(info)
 }
 
-func (m *Manager) changeFloor(file *os.File) (int64, bool) {
+func (m *Manager) changeFloor(file *os.File) ChangeFloor {
 	if m != nil && m.host.ChangeFloor != nil {
 		return m.host.ChangeFloor(file)
 	}
-	return defaultChangeFloor(file)
+	return fspath.FileChangeFloor(file)
 }
 
 func (m *Manager) yieldBackground(ctx context.Context) error {

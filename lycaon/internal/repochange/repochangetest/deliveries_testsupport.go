@@ -212,7 +212,7 @@ func (f *Fixture) awaitErr(t testing.TB, settleFn func(context.Context, testing.
 				}
 			case repochange.SettleInterrupted:
 				return &fixtureAwaitError{cause: errFixtureStreamInterrupted, root: f.d.root, missing: missing}
-			case repochange.SettleUnproven, repochange.SettleStatusCount:
+			case repochange.SettleUnproven:
 			}
 		}
 		select {

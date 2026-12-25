@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -242,7 +243,7 @@ func TestTreeEvictionCancelsQueuedCheckpointAndRestoresTheLastWrite(t *testing.T
 		for _, dir := range dirs {
 			observation, err := store.readObservation(t.Context(), dir)
 			testutil.FailErr(t, "read observation", err)
-			if !observation.Stamp.known() {
+			if !observation.Stamp.Known {
 				return false
 			}
 		}
@@ -307,7 +308,7 @@ func TestTreeEvictionCancelsQueuedCheckpointAndRestoresTheLastWrite(t *testing.T
 		testutil.FailErr(t, "add a file while the root is retired", os.WriteFile(added, []byte("content"), 0o600))
 		info, err := os.Stat(otherDir)
 		testutil.FailErr(t, "stat the changed directory", err)
-		return directoryStampOf(info) != before["other"].Stamp
+		return fspath.ObserveFile(info) != before["other"].Stamp
 	})
 
 	testutil.FailErr(t, "restart inventory", catalog.Directories.WarmNavigation(t.Context(), "p", root))

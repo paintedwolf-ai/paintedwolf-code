@@ -185,7 +185,7 @@ func (c *sharedStructureCoordinator) adoptPeerCompleted(ctx context.Context, s *
 		epochVerified := rootDir.observation.Epoch == currentEpoch || (currentEpoch != (repochange.Epoch{}) && candidate.verifiedEpoch == currentEpoch)
 		if err != nil || !found || !rootDir.observation.Complete || rootDir.observation.Failure != "" ||
 			rootDir.observation.Invalidation < peerFullMark || !repochange.DirWatched(s.root.Path, ".") ||
-			(!epochVerified && !c.reverifyPeer(ctx, s, peer, candidate)) {
+			(!epochVerified && !c.reverifyPeer(ctx, s, candidate)) {
 			candidate.close()
 			continue
 		}
@@ -202,16 +202,10 @@ func (c *sharedStructureCoordinator) adoptPeerCompleted(ctx context.Context, s *
 }
 
 // reverifyPeer vouches for a peer head observed before the current epoch as
-// restoreStructure vouches for a checkpoint: the head must have a persisted
-// record, which supplies the racily-clean reference, and every directory stamp
-// must still hold. The epoch is read before the stats, so an advance during
-// them leaves the head verified only at the earlier epoch.
-func (c *sharedStructureCoordinator) reverifyPeer(ctx context.Context, dst, peer *indexStore, candidate *structuralGeneration) bool {
-	recorded, ok := peer.checkpoint.recordedAt(ctx, peer.structureFile, candidate)
-	if !ok {
-		return false
-	}
-	candidate.recorded = recorded
+// restoreStructure vouches for a checkpoint: every directory stamp must still
+// hold. The epoch is read before the stats, so an advance during them leaves
+// the head verified only at the earlier epoch.
+func (c *sharedStructureCoordinator) reverifyPeer(ctx context.Context, dst *indexStore, candidate *structuralGeneration) bool {
 	verifyEpoch := repochange.CurrentEpoch(dst.root.Path)
 	if verifyEpoch == (repochange.Epoch{}) {
 		return false

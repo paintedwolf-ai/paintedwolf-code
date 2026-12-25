@@ -229,7 +229,8 @@ func (p *fileProvider) stale(ctx context.Context, projectDir string, brief *Brie
 	}
 	files, err := p.indexGeneration(ctx, projectDir)
 	if err != nil {
-		return false
+		// An index that cannot be read says nothing about the measurement.
+		return true
 	}
 	return briefStale(brief, files, p.now())
 }

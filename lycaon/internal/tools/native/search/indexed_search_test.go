@@ -970,3 +970,20 @@ func TestIndexedRgMultiOperandPrunedLimitAndResumedLimit(t *testing.T) {
 		})
 	}
 }
+
+// A version control entry that cannot be inspected is walked live, where the
+// failure is reported. Only one that does not exist is left out.
+func TestUninspectableVCSEntryIsWalkedLive(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every directory")
+	}
+	root := t.TempDir()
+	closed := filepath.Join(root, "closed")
+	testutil.FailErr(t, "create directory", os.Mkdir(closed, 0o000))
+	testutil.FailErr(t, "create file", os.WriteFile(filepath.Join(root, "file"), nil, 0o600))
+	for rel, walked := range map[string]bool{"closed": true, ".": false, "file": false} {
+		if got := appendRootVCSFrontier(nil, root, rel); (len(got) != 0) != walked {
+			t.Errorf("%s: frontiers = %+v, want one %t", rel, got, walked)
+		}
+	}
+}

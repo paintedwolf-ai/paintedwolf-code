@@ -234,3 +234,36 @@ func TestReadtagsScopedReuseAlongsideCatalog(t *testing.T) {
 		}
 	}
 }
+
+// One file that cannot be used takes away its own declarations only. The rest is
+// printed, and the status says that the list is not complete.
+func TestReadtagsProjectTagsPrintsWhatIsKnown(t *testing.T) {
+	large := strings.Repeat("// padding\n", 5<<20/len("// padding\n"))
+	h := newHarness(t, map[string]string{
+		"good.go":   "package p\n\nfunc UsableGood() {}\n",
+		"broken.go": "package p\n\nfunc UsableBefore() {}\n\nfunc (\n",
+		"huge.go":   "package p\n\nfunc UsableHuge() {}\n" + large,
+		"video.bin": "\x00\x01" + large,
+	})
+	cat := sourcecatalog.New()
+	t.Cleanup(func() { _ = cat.Drain(context.Background()) })
+	h.owners.Catalog = cat
+	scanned := workcount.For("catalog_declaration_files_scanned")
+	rootID := h.tc.Source.Roots[0].ID
+	for _, scans := range []int64{4, 0} {
+		before := scanned.Count(rootID)
+		got := h.exec("", "readtags", "--project-tags", "-l")
+		if got.err != nil || got.result.Status == 0 {
+			t.Fatalf("status = %d (%v), want an incomplete list", got.result.Status, got.err)
+		}
+		if !strings.Contains(got.stdout, "UsableGood") || !strings.Contains(got.stdout, "UsableBefore") || strings.Contains(got.stdout, "UsableHuge") {
+			t.Fatalf("tags:\n%s", got.stdout)
+		}
+		if !strings.Contains(got.stderr, "broken.go") || !strings.Contains(got.stderr, "huge.go") || strings.Contains(got.stderr, "video.bin") {
+			t.Fatalf("files named as incomplete:\n%s", got.stderr)
+		}
+		if n := scanned.Count(rootID) - before; n != scans {
+			t.Fatalf("scanned %d files, want %d", n, scans)
+		}
+	}
+}

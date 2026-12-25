@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pagedview"
 )
 
@@ -92,7 +93,7 @@ func scanBatches(
 	// Overlap one completed batch's pre-publish recheck and SQLite commit with
 	// the next batch's parallel file scan, preserving strict batch order,
 	// writeMu serialization, retirement/fencing checks, and cancellation recovery.
-	usePipeline := existingEmpty && !backgroundWarm && store.beforePublish == nil && len(stale) > batchSize
+	usePipeline := existingEmpty && !backgroundWarm && len(stale) > batchSize
 	var (
 		pubCh     chan []fileUpdate
 		pubDone   chan error
@@ -218,7 +219,7 @@ func recheckChunk(
 	recheckReasons := make([]string, len(updates))
 	fsIndexes := make([]int, 0, len(updates))
 	for i, u := range updates {
-		if u.openedInfo == nil || (u.state != DeclarationStateComplete && u.state != DeclarationStateEmpty) {
+		if u.openedInfo == nil {
 			continue
 		}
 		if !admit.file(u.path) {
@@ -240,7 +241,7 @@ func recheckChunk(
 	var pubReasons []string
 	for i, u := range updates {
 		if recheckErrs[i] != nil {
-			pubErrors = append(pubErrors, DeclarationFileError{Path: u.path, Error: recheckErrs[i].Error()})
+			pubErrors = append(pubErrors, DeclarationFileError{Path: u.path, State: DeclarationStateError, Error: failureText(recheckErrs[i])})
 			pubReasons = appendUniqueReason(pubReasons, recheckReasons[i])
 			continue
 		}
@@ -266,10 +267,10 @@ func recheckFileBeforePublish(osRoot *os.Root, opener *rootFileOpener, u fileUpd
 		return "concurrent_modification", err
 	}
 	if lstatInfo.Mode()&os.ModeSymlink != 0 || !lstatInfo.Mode().IsRegular() {
-		return "symlink_or_nonregular", fmt.Errorf("file replaced by symlink or non-regular entry before publication: %s", u.path)
+		return "symlink_or_nonregular", errors.New("file replaced by symlink or non-regular entry before publication")
 	}
 	if !sameRootFile(u.openedInfo, lstatInfo) {
-		return "concurrent_modification", fmt.Errorf("file identity changed before publication: %s", u.path)
+		return "concurrent_modification", errors.New("file identity changed before publication")
 	}
 	// Re-open to verify read permission has not been revoked and validate
 	// bounded content bytes on the held descriptor before SQLite publication.
@@ -289,23 +290,23 @@ func recheckFileBeforePublish(osRoot *os.Root, opener *rootFileOpener, u fileUpd
 		return "concurrent_modification", statErr
 	}
 	if !fInfo.Mode().IsRegular() {
-		return "symlink_or_nonregular", fmt.Errorf("reopened entry is not a regular file before publication: %s", u.path)
+		return "symlink_or_nonregular", errors.New("reopened entry is not a regular file before publication")
 	}
 	if !os.SameFile(u.openedInfo, fInfo) {
-		return "concurrent_modification", fmt.Errorf("opened identity changed before publication: %s", u.path)
+		return "concurrent_modification", errors.New("opened identity changed before publication")
 	}
-	if reason, err := validateRecheckedMetadata(u.path, u.openedInfo, u.readBytes, lstatInfo, fInfo, stampOf); err != nil {
+	if reason, err := validateRecheckedMetadata(u.openedInfo, u.readBytes, lstatInfo, fInfo, stampOf); err != nil {
 		return reason, err
 	}
 	if u.contentSHA256 == "" {
-		return "concurrent_modification", fmt.Errorf("missing content digest before publication: %s", u.path)
+		return "concurrent_modification", errors.New("missing content digest before publication")
 	}
 	data, readErr := readFileBounded(f, fInfo.Size(), maxBytes)
 	if readErr != nil {
 		return "concurrent_modification", readErr
 	}
 	if int64(len(data)) != u.readBytes || contentSHA256Hex(data) != u.contentSHA256 {
-		return "concurrent_modification", fmt.Errorf("file content modified before publication: %s", u.path)
+		return "concurrent_modification", errors.New("file content modified before publication")
 	}
 	return "", nil
 }
@@ -315,7 +316,6 @@ func recheckFileBeforePublish(osRoot *os.Root, opener *rootFileOpener, u fileUpd
 // stamp so a same-inode edit occurring between Lstat and f.Stat cannot publish
 // stale declarations.
 func validateRecheckedMetadata(
-	path string,
 	openedInfo os.FileInfo,
 	readBytes int64,
 	lstatInfo os.FileInfo,
@@ -324,17 +324,17 @@ func validateRecheckedMetadata(
 ) (string, error) {
 	openedStamp := stampOf(openedInfo)
 	if lstatInfo.Size() != readBytes || stampOf(lstatInfo) != openedStamp {
-		return "concurrent_modification", fmt.Errorf("file modified before publication: %s", path)
+		return "concurrent_modification", errors.New("file modified before publication")
 	}
 	if fInfo.Size() != readBytes || stampOf(fInfo) != openedStamp {
-		return "concurrent_modification", fmt.Errorf("reopened file modified before publication: %s", path)
+		return "concurrent_modification", errors.New("reopened file modified before publication")
 	}
 	return "", nil
 }
 
 // scanOneFile performs a root-relative held read bounded by maxBytes, verifying
-// non-symlink regular file identity and never certifying oversized or errored
-// files as empty/complete.
+// non-symlink regular file identity and never certifying a source file that is
+// too large or cannot be analyzed as empty or complete.
 func scanOneFile(
 	ctx context.Context,
 	stored persistedRows,
@@ -351,7 +351,7 @@ func scanOneFile(
 	fsPath := filepath.FromSlash(f.Path)
 	lstatInfo, err := lstatInRoot(osRoot, opener, fsPath)
 	if err != nil {
-		return failed(err.Error())
+		return failed(failureText(err))
 	}
 	u.revisionKey = FormatRevisionKey(lstatInfo, stampOf(lstatInfo))
 	if lstatInfo.Mode()&os.ModeSymlink != 0 || !lstatInfo.Mode().IsRegular() {
@@ -359,19 +359,18 @@ func scanOneFile(
 	}
 	file, err := openRegularInRoot(osRoot, opener, fsPath)
 	if err != nil {
-		return failed(err.Error())
+		return failed(failureText(err))
 	}
 	defer func() { _ = file.Close() }()
 
 	// Taken before the stamp and the read, so it bounds every change after them.
-	floor, known := stored.floorOf(file)
+	floor := stored.floorOf(file)
 	openedInfo, err := file.Stat()
 	if err != nil {
-		return failed(err.Error())
+		return failed(failureText(err))
 	}
-	openedStamp := stampOf(openedInfo)
-	settled := settledBy(openedStamp, floor, known)
-	u.revisionKey = FormatRevisionKey(openedInfo, openedStamp)
+	settled := floor.Settles(fspath.ObserveFile(openedInfo))
+	u.revisionKey = FormatRevisionKey(openedInfo, stampOf(openedInfo))
 	if !openedInfo.Mode().IsRegular() || !sameRootFile(lstatInfo, openedInfo) {
 		return failed("file identity changed during open")
 	}
@@ -379,13 +378,19 @@ func scanOneFile(
 	// The limit applies to the bytes read, since a file can grow after its stat.
 	data, err := readFileBounded(file, openedInfo.Size(), maxBytes)
 	if err != nil {
-		return failed(err.Error())
+		return failed(failureText(err))
 	}
-	contentDigest := contentSHA256Hex(data)
+	digest := contentSHA256Hex(data)
 	if int64(len(data)) > maxBytes {
-		// The digest covers the bytes read, so an unchanged oversized file can settle.
-		u.state, u.contentSHA256, u.settled = DeclarationStateOversized, contentDigest, settled
-		u.errorMsg = fmt.Sprintf("file exceeds declaration byte ceiling (%d bytes)", maxBytes)
+		// The digest covers the bytes read, so an unchanged file can settle.
+		u.state = DeclarationStateEmpty
+		if extractor.Provides(ctx, f.Path, data) {
+			u.state, u.errorMsg = DeclarationStateOversized, fmt.Sprintf("larger than %d bytes", maxBytes)
+		}
+		if ctx.Err() != nil {
+			return fileUpdate{}
+		}
+		u.contentSHA256, u.settled = digest, settled
 		return u
 	}
 
@@ -393,21 +398,18 @@ func scanOneFile(
 	if ctx.Err() != nil {
 		return fileUpdate{}
 	}
-	if failure := ext.failure(); failure != "" {
-		// Without a digest the row is never reused, so the file is tried again.
-		if ext.SyntaxError {
-			u.contentSHA256, u.settled = contentDigest, settled
-		}
-		return failed(failure)
+	u.state, u.errorMsg = ext.outcome()
+	if u.state == DeclarationStateError {
+		// Without a digest a scan tries the file again.
+		return u
 	}
-	u.contentSHA256, u.settled = contentDigest, settled
+	u.contentSHA256, u.settled = digest, settled
 	u.openedInfo, u.readBytes = openedInfo, int64(len(data))
-	u.state = DeclarationStateEmpty
 	if ext.Supported {
 		u.rows = buildExtractedRows(f.Path, u.revisionKey, ext.Declarations)
 	}
-	if len(u.rows) > 0 {
-		u.state = DeclarationStateComplete
+	if u.state == DeclarationStateComplete && len(u.rows) == 0 {
+		u.state = DeclarationStateEmpty
 	}
 	return u
 }
@@ -433,6 +435,15 @@ func buildExtractedRows(relPath, revKey string, decls []ExtractedDeclaration) []
 		})
 	}
 	return rows
+}
+
+// failureText leaves out the path, which the report carries beside the message.
+func failureText(err error) string {
+	var onPath *os.PathError
+	if errors.As(err, &onPath) {
+		return onPath.Err.Error()
+	}
+	return err.Error()
 }
 
 func readFileBounded(file *os.File, sizeHint, maxBytes int64) ([]byte, error) {

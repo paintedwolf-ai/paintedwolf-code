@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -134,7 +135,8 @@ func appendRootVCSFrontier(frontiers []sourcecatalog.LiveFrontierScope, catPath,
 		}
 	}
 	gitAbs := filepath.Join(catPath, filepath.FromSlash(gitRel))
-	if _, err := os.Lstat(gitAbs); err != nil {
+	// The live walk of an entry that cannot be inspected reports why.
+	if _, err := os.Lstat(gitAbs); errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return frontiers
 	}
 	out := append(slices.Clone(frontiers), sourcecatalog.LiveFrontierScope{

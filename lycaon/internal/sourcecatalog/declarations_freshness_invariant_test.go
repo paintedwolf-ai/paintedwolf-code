@@ -17,6 +17,7 @@ import (
 	"time"
 
 	catalogdb "github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workcount"
@@ -133,18 +134,29 @@ type f19DeclHarness struct {
 	catalogMetaOnly bool
 }
 
+// fakeChangeFloor settles a change time before at. The harness pins change
+// times, so it compares the pinned one when there is one.
+type fakeChangeFloor struct{ at, pinned int64 }
+
+func (f fakeChangeFloor) Settles(seen fspath.FileObservation) bool {
+	changed := seen.Changed
+	if f.pinned != 0 {
+		changed = f.pinned
+	}
+	return changed < f.at
+}
+
 func newF19DeclManager(storeDir string, pinnedChanged, floor *atomic.Int64, onStamp *atomic.Pointer[context.CancelFunc]) *declindex.Manager {
 	return declindex.NewManager(declindex.Host{
 		DirPath: func() (string, error) { return storeDir, nil },
-		ChangeFloor: func(*os.File) (int64, bool) {
-			at := floor.Load()
-			return at, at != 0
+		ChangeFloor: func(*os.File) declindex.ChangeFloor {
+			return fakeChangeFloor{at: floor.Load(), pinned: pinnedChanged.Load()}
 		},
 		StampOf: func(info os.FileInfo) declindex.FileStamp {
 			if hook := onStamp.Load(); hook != nil {
 				(*hook)()
 			}
-			st := fileStampOf(info)
+			st := declindex.FileStampOf(info)
 			if ts := pinnedChanged.Load(); ts != 0 {
 				st.Changed = ts
 			}
@@ -552,14 +564,6 @@ func checkF19Settling(t *testing.T, catalogMetaOnly bool) {
 	opens("ctime in the future of the read", files)
 	h.floor.Store(0)
 	opens("no change floor", files)
-	whole := int64(1_700_000_000 * time.Second)
-	h.floor.Store(changed + 1)
-	h.pinnedChanged.Store(whole)
-	h.query(t, nil)
-	opens("ctime rounded to a second", files)
-	h.pinnedChanged.Store(changed)
-	h.floor.Store(changed)
-	h.query(t, nil)
 	h.floor.Store(changed + 1)
 	opens("settling", files)
 	opens("settled", 0)

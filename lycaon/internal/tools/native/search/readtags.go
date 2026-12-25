@@ -644,14 +644,14 @@ func loadProjectTags(inv *invocation, opts readtagsOptions, ledger *rtMemoryLedg
 	if err != nil {
 		return nil, err
 	}
-	if res.Incomplete || len(res.Errors) > 0 {
-		for _, fe := range res.Errors {
-			inv.fail(false, "declaration analysis failed for %s: %s", fe.Path, fe.Error)
+	// The declarations that are known are printed. The status says that others
+	// are missing, and each line which file they belong to.
+	for _, file := range res.Errors {
+		if file.State == declindex.DeclarationStatePartial {
+			inv.fail(false, "%s: declarations can be missing: %s", file.Path, file.Error)
+			continue
 		}
-		if len(res.Errors) == 0 {
-			inv.fail(false, "declaration inventory is incomplete for checkout")
-		}
-		return nil, errUsage
+		inv.fail(false, "%s: no declarations: %s", file.Path, file.Error)
 	}
 
 	cwdSlash := filepath.ToSlash(cwd.Abs)

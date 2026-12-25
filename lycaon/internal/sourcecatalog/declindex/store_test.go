@@ -24,6 +24,8 @@ type testVersionedExtractor struct {
 
 func (e *testVersionedExtractor) ParserVersion() string { return e.version }
 
+func (e *testVersionedExtractor) Provides(context.Context, string, []byte) bool { return true }
+
 func (e *testVersionedExtractor) ExtractDeclarations(_ context.Context, _ string, content []byte) DeclarationExtraction {
 	var decls []ExtractedDeclaration
 	for idx, line := range strings.Split(string(content), "\n") {
@@ -479,8 +481,8 @@ func TestFinalizeResultReportsUncoveredOnConcurrentRemovalAndExtraDrafts(t *test
 		ctx, db, store,
 		Query{Extractor: &testVersionedExtractor{version: "v1"}},
 		&testVersionedExtractor{version: "v1"},
-		"v1", rev, 2, ".", extraDrafts, draftPaths, admittedSet,
-		nil, false, nil, 1, 0, false, mgr.admission(Query{}),
+		"v1", reconciled{revision: rev, scanned: 1}, 2, ".", extraDrafts, draftPaths, admittedSet,
+		nil, false, mgr.admission(Query{}),
 	)
 	testutil.FailErr(t, "finalizeResult", err)
 	if !res.Incomplete {
@@ -620,7 +622,8 @@ type testCancelExtractor struct {
 	onExtract func(path string)
 }
 
-func (e *testCancelExtractor) ParserVersion() string { return e.version }
+func (e *testCancelExtractor) ParserVersion() string                         { return e.version }
+func (e *testCancelExtractor) Provides(context.Context, string, []byte) bool { return true }
 func (e *testCancelExtractor) ExtractDeclarations(ctx context.Context, path string, data []byte) DeclarationExtraction {
 	if e.onExtract != nil {
 		e.onExtract(path)
@@ -766,7 +769,7 @@ func TestRecheckFileBeforePublishSameInodeReopenedChangePreventsPublication(t *t
 	mgr := NewManager(Host{})
 
 	// Unchanged control passes with real *os.fileStat snapshots.
-	if reason, valErr := validateRecheckedMetadata(staleRel, openedStale, int64(len(origContent)), openedStale, openedStale, mgr.stampOf); reason != "" || valErr != nil {
+	if reason, valErr := validateRecheckedMetadata(openedStale, int64(len(origContent)), openedStale, openedStale, mgr.stampOf); reason != "" || valErr != nil {
 		t.Fatalf("unchanged metadata = (%q, %v), want (\"\", nil)", reason, valErr)
 	}
 
@@ -829,7 +832,7 @@ func TestRecheckFileBeforePublishSameInodeReopenedChangePreventsPublication(t *t
 	if !os.SameFile(openedStale, diffSizeFInfo) {
 		t.Fatalf("expected same-inode overwrite to preserve os.SameFile identity")
 	}
-	if reason, valErr := validateRecheckedMetadata(staleRel, openedStale, int64(len(origContent)), openedStale, diffSizeFInfo, mgr.stampOf); reason != "concurrent_modification" || valErr == nil {
+	if reason, valErr := validateRecheckedMetadata(openedStale, int64(len(origContent)), openedStale, diffSizeFInfo, mgr.stampOf); reason != "concurrent_modification" || valErr == nil {
 		t.Fatalf("differing reopened size = (%q, %v), want (concurrent_modification, non-nil)", reason, valErr)
 	}
 	verified, pubErrs, pubReasons := recheckChunk(stored, []fileUpdate{staleUpdate, validUpdate}, mgr.admission(Query{}), 1)
@@ -858,7 +861,7 @@ func TestRecheckFileBeforePublishSameInodeReopenedChangePreventsPublication(t *t
 	if diffStampFInfo.Size() != openedStale.Size() {
 		t.Fatalf("expected same size (%d == %d) for stamp-only check", diffStampFInfo.Size(), openedStale.Size())
 	}
-	if reason, valErr := validateRecheckedMetadata(staleRel, openedStale, int64(len(origContent)), openedStale, diffStampFInfo, mgr.stampOf); reason != "concurrent_modification" || valErr == nil {
+	if reason, valErr := validateRecheckedMetadata(openedStale, int64(len(origContent)), openedStale, diffStampFInfo, mgr.stampOf); reason != "concurrent_modification" || valErr == nil {
 		t.Fatalf("differing reopened stamp = (%q, %v), want (concurrent_modification, non-nil)", reason, valErr)
 	}
 	verified2, pubErrs2, pubReasons2 := recheckChunk(stored, []fileUpdate{staleUpdate, validUpdate}, mgr.admission(Query{}), 1)

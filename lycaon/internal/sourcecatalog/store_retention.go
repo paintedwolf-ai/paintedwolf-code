@@ -562,6 +562,4 @@ type TreeStores struct {
 	coverage        atomic.Pointer[func(CoverageChange)]
 	declOnce        sync.Once
 	decl            *declindex.Manager
-	// sharesKernelClock replaces the platform filesystem fact in tests.
-	sharesKernelClock func(path string) bool
 }

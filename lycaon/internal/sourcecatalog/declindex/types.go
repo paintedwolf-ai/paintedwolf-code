@@ -10,14 +10,21 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
-// DeclarationState records whether a file's persisted declarations are complete.
+// DeclarationState records what is known of one file's declarations.
 type DeclarationState string
 
 const (
-	DeclarationStateComplete  DeclarationState = "complete"
-	DeclarationStateEmpty     DeclarationState = "empty"
+	DeclarationStateComplete DeclarationState = "complete"
+	// DeclarationStateEmpty also covers a file whose language has no
+	// declarations, whatever its size.
+	DeclarationStateEmpty DeclarationState = "empty"
+	// DeclarationStatePartial has the declarations that were recognised in a
+	// file with a syntax error. Others can be missing.
+	DeclarationStatePartial   DeclarationState = "partial"
 	DeclarationStateError     DeclarationState = "error"
 	DeclarationStateOversized DeclarationState = "oversized"
 )
@@ -35,24 +42,25 @@ type DeclarationExtraction struct {
 	Declarations []ExtractedDeclaration
 	// Supported is false when the file format has no declaration provider.
 	Supported bool
-	// Partial indicates a parse error occurred even if partial declarations
-	// were produced; partial parses must NOT certify completeness.
-	Partial bool
 	// SyntaxError reports that the bytes themselves do not parse, so unchanged
-	// bytes fail again. Other failures, such as a parse timeout, are retried.
+	// bytes give the same declarations and the same error again. After any other
+	// failure, such as a parse timeout, there are none and the file is retried.
 	SyntaxError bool
 	Err         error
 }
 
-// failure says why the extraction has no usable declarations, if it does not.
-func (e DeclarationExtraction) failure() string {
+// outcome names the state these declarations leave a file in, and why some are
+// missing.
+func (e DeclarationExtraction) outcome() (DeclarationState, string) {
 	switch {
+	case e.SyntaxError && e.Err == nil:
+		return DeclarationStatePartial, "syntax error"
+	case e.SyntaxError:
+		return DeclarationStatePartial, e.Err.Error()
 	case e.Err != nil:
-		return e.Err.Error()
-	case e.Partial:
-		return "partial or failed parse"
+		return DeclarationStateError, e.Err.Error()
 	}
-	return ""
+	return DeclarationStateComplete, ""
 }
 
 // DeclarationExtractor extracts verified source declarations from file bytes.
@@ -60,6 +68,9 @@ func (e DeclarationExtraction) failure() string {
 // ExtractDeclarations is called from several goroutines at once.
 type DeclarationExtractor interface {
 	ParserVersion() string
+	// Provides reports whether files in this file's language have declarations.
+	// The first bytes of a file that is too large to analyze are enough.
+	Provides(ctx context.Context, relPath string, content []byte) bool
 	ExtractDeclarations(ctx context.Context, relPath string, content []byte) DeclarationExtraction
 }
 
@@ -80,16 +91,24 @@ type DeclarationRow struct {
 	FromDraft   bool
 }
 
-// DeclarationFileError reports a read, parse, or discovery error for an admitted file or directory.
+// DeclarationFileError names an admitted file or directory whose declarations
+// are not all known. The message does not repeat the path.
 type DeclarationFileError struct {
-	Path  string
+	Path string
+	// State is partial when the file's recognised declarations are among the
+	// rows, and otherwise says why it has none.
+	State DeclarationState
 	Error string
 }
 
-// DeclarationResult is the output of Enumerate.
+// DeclarationResult is the output of Enumerate. A file that cannot be used takes
+// away its own declarations only: Rows has those of every other file.
 type DeclarationResult struct {
-	Rows              []DeclarationRow
-	Errors            []DeclarationFileError
+	Rows   []DeclarationRow
+	Errors []DeclarationFileError
+	// Unscanned means that files were left out because no scan has settled them
+	// yet, so another scan would find more. Errors do not need one.
+	Unscanned         bool
 	Incomplete        bool
 	IncompleteReasons []string
 	Limited           bool
@@ -161,16 +180,21 @@ type Host struct {
 	DirPath         func() (string, error)
 	IsRootFenced    func(projectID, rootPath string) bool
 	AdmitBackground func(ctx context.Context, projectID, rootID, rootPath string) (context.Context, func(), error)
-	StampOf         func(os.FileInfo) FileStamp
-	PathAllowed     func(rel string, scope Scope) bool
-	MaxOpenStores   int
+	// StampOf replaces the platform's own stamp.
+	StampOf       func(os.FileInfo) FileStamp
+	PathAllowed   func(rel string, scope Scope) bool
+	MaxOpenStores int
 	// YieldBackground runs before each background warm batch with the context
 	// AdmitBackground returned and waits while foreground work takes priority.
 	YieldBackground func(ctx context.Context) error
-	// ChangeFloor returns a time that ctime must reach on any later change to
-	// the open file, or false when the platform cannot promise one. Nil uses
-	// the platform's own answer.
-	ChangeFloor func(*os.File) (int64, bool)
+	// ChangeFloor replaces the platform's own promise about later changes.
+	ChangeFloor func(*os.File) ChangeFloor
+}
+
+// ChangeFloor is what the platform promised just before a file was read.
+type ChangeFloor interface {
+	// Settles reports whether an unchanged observation proves unchanged bytes.
+	Settles(seen fspath.FileObservation) bool
 }
 
 // Query selects declarations from a root's declaration inventory.
@@ -241,16 +265,13 @@ type fileUpdate struct {
 type DiscoveredFile struct {
 	Path        string
 	RevisionKey string
-	// ContentSHA256 optionally carries a proven content digest for the file
-	// when discovery already verified bytes (empty for stat/catalog discovery).
-	ContentSHA256 string
 	// CatalogMetaOnly is true when discovered from an index (size:mtime prefix)
 	// rather than live os.Lstat (size:mtime:ctime:mode:dev:ino).
 	CatalogMetaOnly bool
 	Size            int64
 }
 
-// fileIssue records an errored or oversized file entry from decl_files_issues.
+// fileIssue is an entry of decl_files_issues.
 type fileIssue struct {
 	path     string
 	state    DeclarationState

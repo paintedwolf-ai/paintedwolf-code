@@ -761,7 +761,7 @@ func TestPathCandidatesMidIterationRevalidationBarrier(t *testing.T) {
 			seen[e.Path] = struct{}{}
 		}
 		merged := append([]orderedEntry(nil), emitted...)
-		err := it.VisitFrontier(t.Context(), func(f LiveFrontierScope) error {
+		for _, f := range it.Frontier() {
 			if f.ResumeAfter != last {
 				t.Errorf("frontier scope %+v missing ResumeAfter=%q", f, last)
 			}
@@ -772,9 +772,7 @@ func TestPathCandidatesMidIterationRevalidationBarrier(t *testing.T) {
 				seen[e.Path] = struct{}{}
 				merged = append(merged, e)
 			}
-			return nil
-		})
-		testutil.FailErr(t, "visit resumed frontier", err)
+		}
 		// Assert exact un-sorted ordered delivery (page 1 followed directly by resumed frontier).
 		want := walkAuthorizedOrdered(rootPath, FileScope{Audience: HumanAudience, IncludeHidden: true}, ".", "")
 		if !slices.Equal(merged, want) {
@@ -865,16 +863,14 @@ func TestPathCandidatesDisjointOrderedSequenceAcrossMutations(t *testing.T) {
 		}
 
 		var live []orderedEntry
-		err = it.VisitFrontier(t.Context(), func(f LiveFrontierScope) error {
+		for _, f := range it.Frontier() {
 			for _, e := range walkAuthorizedOrdered(rootPath, scope, f.Path, f.ResumeAfter) {
 				if len(live) > 0 && CompareTraversalOrder(live[len(live)-1].Path, e.Path) >= 0 {
 					t.Errorf("%s: live frontier stream out of traversal order or duplicate at %q -> %q", stage, live[len(live)-1].Path, e.Path)
 				}
 				live = append(live, e)
 			}
-			return nil
-		})
-		testutil.FailErr(t, stage+": visit frontier", err)
+		}
 
 		// Perform an exact two-way ordered merge (NO post-hoc sorting!) and assert
 		// strict disjointness + exact un-sorted sequence equality.
@@ -1136,7 +1132,7 @@ func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
 		Unrepresentable: true,
 	})
 	testutil.FailErr(t, "open frontier visit", err)
-	testutil.FailErr(t, "visit frontier", itUnrep.VisitFrontier(t.Context(), func(LiveFrontierScope) error { return nil }))
+	itUnrep.RecordFrontierVisit(1)
 	testutil.FailErr(t, "close frontier visit", itUnrep.Close())
 	if catalogFrontierVisits.Count(root.ID) <= beforeFrontier {
 		t.Fatal("expected catalog_frontier_visits to increment")

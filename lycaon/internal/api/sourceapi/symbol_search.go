@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/symbolsearch"
 )
 
@@ -161,7 +162,7 @@ func (e *SymbolExecutor) settleFederatedProgress(ctx context.Context, legTimedOu
 		if !projects[i].retainProgress {
 			continue
 		}
-		if (result.err != nil && legTimedOut) || hasResumableDeclarationGap(result.coverage.Gaps) {
+		if (result.err != nil && legTimedOut) || slices.ContainsFunc(result.coverage.Gaps, func(gap projectsource.DeclarationGap) bool { return gap.Reason.Retryable() }) {
 			return
 		}
 	}
@@ -285,9 +286,10 @@ func (e *SymbolExecutor) searchProjectSlice(ctx context.Context, leg *search.Sym
 	}
 	var completedEntry *symbolProgressEntry
 	var completedGeneration uint64
-	if !result.Incomplete {
-		// Completed searches do not retain disposable resume state; subsequent
-		// requests re-validate live file bytes instead of replaying stale hits.
+	if !result.Incomplete || entry.state.Complete() {
+		// A finished search leaves nothing to resume, even when files are missing
+		// from its answer. The next request searches again, so that it reads live
+		// bytes and can use the declaration index.
 		// In a multi-project federated leg, defer clearing completed retained
 		// entries until no retained project still has resumable work, so
 		// out-of-phase projects do not reset and oscillate indefinitely.
@@ -381,6 +383,10 @@ func logSymbolSearchDone(projectID string, result symbolsearch.Result, started t
 	)
 }
 
+// namedSkippedFiles bounds how many skipped files one issue names. Its count
+// covers them all.
+const namedSkippedFiles = 20
+
 func indexedDeclarationsForProject(projectID string, scope sourcecatalog.FileScope, leg *search.SymbolPlanLeg, onColdRoot func(sourcecatalog.Root)) symbolsearch.IndexedDeclarationLookup {
 	// A warm inventory proves completeness only within its own scope.
 	// Wider requests must keep the live discovery path, even on zero hits.
@@ -409,16 +415,17 @@ func indexedDeclarationsForProject(projectID string, scope sourcecatalog.FileSco
 			}
 		}
 	}
-	return func(ctx context.Context, roots []projectsource.DeclarationSearchRoot, query string, exact, caseSensitive bool) ([]symbolsearch.IndexedDeclaration, bool, error) {
+	return func(ctx context.Context, roots []projectsource.DeclarationSearchRoot, query string, exact, caseSensitive bool) (symbolsearch.IndexedDeclarations, bool, error) {
+		var found symbolsearch.IndexedDeclarations
 		cat := sourcecatalog.Process()
 		trees := cat.Trees
 		if trees == nil {
-			return nil, false, nil
+			return found, false, nil
 		}
-		var out []symbolsearch.IndexedDeclaration
+		var unread []string
 		for _, root := range roots {
 			if leg.TargetsBoundaryPaths(ctx, cat, root.Path) {
-				return nil, false, nil
+				return found, false, nil
 			}
 			catRoot := sourcecatalog.Root{ID: root.ID, Path: root.Path}
 			q := sourcecatalog.DeclarationQuery{
@@ -438,16 +445,21 @@ func indexedDeclarationsForProject(projectID string, scope sourcecatalog.FileSco
 			}
 			res, err := trees.EnumerateDeclarations(ctx, q)
 			if err != nil {
-				return nil, false, err
+				return found, false, err
 			}
-			if res.Incomplete {
+			if res.Unscanned {
 				if onColdRoot != nil && !slices.Contains(res.IncompleteReasons, "warm_only_warming") {
 					onColdRoot(catRoot)
 				}
-				return nil, false, nil
+				return found, false, nil
+			}
+			for _, file := range res.Errors {
+				if file.State != declindex.DeclarationStatePartial {
+					unread = append(unread, file.Path+": "+file.Error)
+				}
 			}
 			for _, row := range res.Rows {
-				out = append(out, symbolsearch.IndexedDeclaration{
+				found.Rows = append(found.Rows, symbolsearch.IndexedDeclaration{
 					RootID:      root.ID,
 					Path:        row.Path,
 					Line:        row.Line,
@@ -457,6 +469,11 @@ func indexedDeclarationsForProject(projectID string, scope sourcecatalog.FileSco
 				})
 			}
 		}
-		return out, true, nil
+		if len(unread) > 0 {
+			found.Coverage.Gaps = []projectsource.DeclarationGap{{
+				Reason: projectsource.DeclarationFilesSkipped, Count: len(unread), Message: strings.Join(unread[:min(len(unread), namedSkippedFiles)], "\n"),
+			}}
+		}
+		return found, true, nil
 	}
 }

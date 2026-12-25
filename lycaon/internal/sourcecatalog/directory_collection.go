@@ -24,11 +24,11 @@ func collectDirectoryObservation(ctx context.Context, store *indexStore, dir str
 		return observation, false, err
 	}
 	defer directory.close()
-	observation.Stamp = directory.stamp
+	observation.Stamp, observation.Settled = directory.stamp, directory.settled
 	if store.root.Only != "" {
 		return observeExactEntry(ctx, store, root, dir, directory, observation, consume)
 	}
-	candidate := cached.Complete && cached.Failure == "" && cached.Stamp.known() && cached.Stamp == observation.Stamp && cached.Invalidation >= observation.Invalidation && cached.Epoch == observation.Epoch
+	candidate := cached.Complete && cached.Failure == "" && cached.Stamp.Known && cached.Stamp == observation.Stamp && cached.Invalidation >= observation.Invalidation && cached.Epoch == observation.Epoch
 	if candidate && store.observationFresh(cached) {
 		return cached, true, nil
 	}
@@ -140,7 +140,7 @@ func openObservationDirectory(ctx context.Context, store *indexStore, root *os.R
 	if file == nil {
 		return nil, os.ErrInvalid
 	}
-	info, err := file.Stat()
+	stamp, settled, err := listingStamp(file)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +148,7 @@ func openObservationDirectory(ctx context.Context, store *indexStore, root *os.R
 	if err != nil {
 		return nil, err
 	}
-	return &observationDirectory{entries: entries, resolved: dir, stamp: directoryStampOf(info), privateFilter: repochange.NewPrivateDirectoryFilter(filepath.Join(root.Name(), filepath.FromSlash(dir)))}, nil
+	return &observationDirectory{entries: entries, resolved: dir, stamp: stamp, settled: settled, privateFilter: repochange.NewPrivateDirectoryFilter(filepath.Join(root.Name(), filepath.FromSlash(dir)))}, nil
 }
 
 func acquireObservationRoot(ctx context.Context, store *indexStore) (*os.Root, func(), error) {

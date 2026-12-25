@@ -40,10 +40,18 @@ type IndexedDeclaration struct {
 	RevisionKey string
 }
 
+// IndexedDeclarations is an answer from the persistent declaration inventory.
+type IndexedDeclarations struct {
+	Rows []IndexedDeclaration
+	// Coverage names what the inventory could not read. Rows leaves out only
+	// that, and live discovery could not read it either.
+	Coverage projectsource.DeclarationCoverage
+}
+
 // IndexedDeclarationLookup queries verified persisted declarations for the
-// requested roots. Returning complete=false tells Run to fall back to live
-// content discovery and outlining for uncovered roots.
-type IndexedDeclarationLookup func(ctx context.Context, roots []projectsource.DeclarationSearchRoot, query string, exact, caseSensitive bool) (rows []IndexedDeclaration, complete bool, err error)
+// requested roots. Returning scanned=false tells Run to fall back to live
+// content discovery, because files are left that no scan has settled.
+type IndexedDeclarationLookup func(ctx context.Context, roots []projectsource.DeclarationSearchRoot, query string, exact, caseSensitive bool) (found IndexedDeclarations, scanned bool, err error)
 
 // Request names declarations to find in a project's roots.
 type Request struct {
@@ -386,7 +394,7 @@ func (r *symbolSearchRun) tryIndexedDeclarations(
 	started := time.Now()
 	discoveryDeadline := started.Add(wall)
 	lookupCtx, lookupCancel := context.WithDeadline(ctx, discoveryDeadline)
-	rows, complete, err := lookup(lookupCtx, r.discoveryRoots(), query, r.exact, r.caseSensitive)
+	found, scanned, err := lookup(lookupCtx, r.discoveryRoots(), query, r.exact, r.caseSensitive)
 	lookupErr := lookupCtx.Err()
 	lookupCancel()
 	if ctx.Err() != nil {
@@ -407,9 +415,11 @@ func (r *symbolSearchRun) tryIndexedDeclarations(
 			}},
 		}, true, nil
 	}
-	if err != nil || !complete {
+	if err != nil || !scanned {
 		return Result{}, false, nil //nolint:nilerr // fall back to live discovery on lookup failure
 	}
+
+	rows := found.Rows
 
 	type dedupKey struct {
 		rootID string
@@ -497,8 +507,10 @@ func (r *symbolSearchRun) tryIndexedDeclarations(
 	}
 	// Retain only verified hits; never publish an unverified suffix after wall/cap stop.
 	matches = matches[:verified]
+	incomplete = incomplete || found.Coverage.Incomplete()
 	return Result{
 		Symbols:    matches,
+		Coverage:   found.Coverage,
 		Limited:    limited && !incomplete,
 		Incomplete: incomplete,
 		Passes: []Pass{{

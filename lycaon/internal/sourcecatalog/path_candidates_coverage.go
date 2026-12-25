@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -690,9 +691,9 @@ func (it *PathCandidateIterator) validateOneDirectory(ctx context.Context, osRoo
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return FrontierInvalidated, "directory replaced mid-iteration: " + dir
 	}
-	if obs.Stamp.known() {
-		liveStamp := directoryStampOf(info)
-		if !liveStamp.known() || liveStamp != obs.Stamp {
+	if obs.Stamp.Known {
+		liveStamp := fspath.ObserveFile(info)
+		if !liveStamp.Known || liveStamp != obs.Stamp {
 			return FrontierInvalidated, "directory stamp changed mid-iteration: " + dir
 		}
 	}

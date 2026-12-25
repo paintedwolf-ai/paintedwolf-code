@@ -9,6 +9,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -138,7 +139,7 @@ func TestUnwatchedDirectoryWithEqualStampsVerifiesNamesAndKinds(t *testing.T) {
 			info, err := os.Stat(root.Path)
 			testutil.FailErr(t, "stat renamed namespace", err)
 			// Model a filesystem that gave the old and new namespaces the same stamp.
-			cached.Stamp = directoryStampOf(info)
+			cached.Stamp = fspath.ObserveFile(info)
 			var names []string
 			result, reused, err := collectDirectoryObservation(t.Context(), reader.store, ".", cached, nil, func() int { return len(tc.names) + 1 }, func(batch directoryDiscovery) error {
 				for _, node := range batch.nodes {

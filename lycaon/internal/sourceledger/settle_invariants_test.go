@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 )
 
 // TestCommandWindowStartInventoryContainsEveryEarlierWrite verifies I2 (and I1)
@@ -576,13 +577,12 @@ func (r *recordingInventoryPort) lastRequest() InventoryRequest {
 }
 
 // TestCommandWindowFailsClosedAcrossAllNonQuietSettleStatuses proves that every
-// non-quiet repochange.SettleStatus in [0, repochange.SettleStatusCount) fails
+// non-quiet repochange.SettleStatus fails
 // closed in both anchorStart (Force + VerifyContent) and settleWindowObservations
 // (Force), while SettleQuiet trusts watched coverage without forcing.
 func TestCommandWindowFailsClosedAcrossAllNonQuietSettleStatuses(t *testing.T) {
-	if repochange.SettleStatusCount <= 1 {
-		t.Fatalf("incomplete SettleStatus domain discovery: count=%d", repochange.SettleStatusCount)
-	}
+	statuses, err := enumvalues.Of[repochange.SettleStatus]()
+	testutil.FailErr(t, "enumerate SettleStatus", err)
 	ctx := t.Context()
 	ledger := openDiskLedger(t)
 	store := ledger.store
@@ -598,8 +598,7 @@ func TestCommandWindowFailsClosedAcrossAllNonQuietSettleStatuses(t *testing.T) {
 	roots := onDiskRoots(root)
 	trusted := sourcesnapshot.ChangeTokenTrusted(snapshotRoots(roots))
 
-	checkedNonQuiet := 0
-	for status := repochange.SettleStatus(0); status < repochange.SettleStatusCount; status++ {
+	for _, status := range statuses {
 		store.Commands.settleRoot = func(context.Context, string, time.Duration) repochange.SettleStatus {
 			return status
 		}
@@ -628,15 +627,11 @@ func TestCommandWindowFailsClosedAcrossAllNonQuietSettleStatuses(t *testing.T) {
 			}
 			continue
 		}
-		checkedNonQuiet++
 		if !anchorReq.Force || anchorReq.Verify != sourcesnapshot.VerifyContent {
 			t.Fatalf("non-quiet status %d anchorStart failed open: Force=%v Verify=%v", status, anchorReq.Force, anchorReq.Verify)
 		}
 		if !settleReq.Force {
 			t.Fatalf("non-quiet status %d settleWindowObservations failed open: Force=%v", status, settleReq.Force)
 		}
-	}
-	if checkedNonQuiet != int(repochange.SettleStatusCount)-1 {
-		t.Fatalf("checked %d non-quiet SettleStatus values, want %d", checkedNonQuiet, int(repochange.SettleStatusCount)-1)
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 // Symbol is one structural entry with a 1-based line number.
@@ -132,6 +133,25 @@ func AnalyzeDeclarations(ctx context.Context, filenameHint string, src []byte) R
 	})
 }
 
+// DeclarationGrammar returns the grammar whose definitions AnalyzeDeclarations
+// reports for these bytes. It is nil for a diff, a log, a Markdown document and
+// a file of no known language. The first bytes of a larger file are enough.
+func DeclarationGrammar(ctx context.Context, filenameHint string, src []byte) *grammars.LangEntry {
+	found, diff := detect(ctx, filepath.Base(strings.TrimSpace(filenameHint)), src)
+	if diff || found.Grammar == nil || found.Grammar.Name == "markdown" {
+		return nil
+	}
+	return found.Grammar
+}
+
+func detect(ctx context.Context, base string, src []byte) (found filekind.DetectResult, diff bool) {
+	if ext := strings.ToLower(filepath.Ext(base)); ext == ".diff" || ext == ".patch" {
+		return filekind.DetectResult{}, true
+	}
+	found = filekind.Detect(ctx, filekind.DetectReq{Filename: base, HeadSample: src, Mode: filekind.DepthDeep})
+	return found, found.Grammar != nil && found.Grammar.Name == "diff"
+}
+
 func analyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 	return analyzeScope(ctx, filenameHint, src, repomap.NavigationFacts)
 }
@@ -145,16 +165,8 @@ func analyzeScope(ctx context.Context, filenameHint string, src []byte, scope re
 		Symbols:    []Symbol{},
 	}
 	base := filepath.Base(strings.TrimSpace(filenameHint))
-	if ext := strings.ToLower(filepath.Ext(base)); ext == ".diff" || ext == ".patch" {
-		outlineDiff(&res, text)
-		return res
-	}
-	detectRes := filekind.Detect(ctx, filekind.DetectReq{
-		Filename:   base,
-		HeadSample: src,
-		Mode:       filekind.DepthDeep,
-	})
-	if detectRes.Grammar != nil && detectRes.Grammar.Name == "diff" {
+	detectRes, diff := detect(ctx, base, src)
+	if diff {
 		outlineDiff(&res, text)
 		return res
 	}
