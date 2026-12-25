@@ -28,7 +28,10 @@ func (j *journey) runDue() {
 		at, ok := j.engine.NextStep()
 		wait := at.Sub(j.clock.Now())
 		if !ok || wait > time.Minute {
-			for j.take() {
+			// A fire of another view is replaced by the next look, so the engine runs
+			// after each one.
+			if j.take() {
+				continue
 			}
 			if again, found := j.engine.NextStep(); found == ok && again.Equal(at) {
 				return
