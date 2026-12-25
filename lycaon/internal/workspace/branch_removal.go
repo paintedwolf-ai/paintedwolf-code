@@ -80,5 +80,8 @@ func removeRecordPart(root, name string) error {
 	return os.RemoveAll(filepath.Join(enginepaths.MetaDirForBranchRoot(root), name))
 }
 
+// removeEvictedStorage deletes the storage of an evicted copy's view, which released it last.
+func removeEvictedStorage(dir string) error { return os.RemoveAll(dir) }
+
 // discardUnfinishedCopy deletes a copy that this process began and could not finish.
 func discardUnfinishedCopy(destination string) { _ = os.RemoveAll(destination) }

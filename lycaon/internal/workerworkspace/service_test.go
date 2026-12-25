@@ -937,7 +937,7 @@ func TestDescriptorLabelNamesTheWorkspaceForPeople(t *testing.T) {
 // A branch whose record cannot be read is reported neither ready, cleared nor
 // gone, and its files are the same once the record is readable.
 func TestAnUnreadBranchIsNotReportedGone(t *testing.T) {
-	database, repos, projects, q, p, primary, sess := newTestEnv(t)
+	database, repos, projects, q, tasks, p, primary, sess := newTestEnv(t)
 	branch := workertest.NewBranch(t, database)
 	writeBranchMeta(t, branch, p, true)
 	id, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
@@ -949,7 +949,7 @@ func TestAnUnreadBranchIsNotReportedGone(t *testing.T) {
 	edited := filepath.Join(branch, "edited.txt")
 	testutil.FailErr(t, "worker edit", os.WriteFile(edited, []byte("edited\n"), 0o600))
 	svc := workerworkspace.New(workerworkspace.Dependencies{
-		Database: database, Sessions: repos.Sessions, Workers: q, Branches: q.Branches, Projects: projects, Incarnations: branchgen.New(),
+		Database: database, Sessions: repos.Sessions, Tasks: tasks, Branches: q.Branches, Projects: projects, Incarnations: branchgen.New(),
 	})
 	owner := people.Person{ID: sess.OwnerPersonID}
 	state := func() workerworkspace.State {
@@ -968,7 +968,7 @@ func TestAnUnreadBranchIsNotReportedGone(t *testing.T) {
 	if got := state(); got != workerworkspace.StateRecovering {
 		t.Fatalf("an unread branch is reported %s", got)
 	}
-	task, _ := q.Get(id)
+	task, _ := tasks.Get(id)
 	_, leaseErr := worker.LeaseExistingBranch(t.Context(), task, worker.BranchLeaseOptions{})
 	_, _, _, ensureErr := q.Branches.EnsureWorkerBranch(t.Context(), id)
 	for _, err := range []error{leaseErr, ensureErr} {

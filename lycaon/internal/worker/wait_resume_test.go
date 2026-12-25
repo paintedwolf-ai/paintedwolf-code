@@ -260,7 +260,7 @@ func TestAWaitingWorkerIsNotPromptedAgainAfterAFailedRead(t *testing.T) {
 		testutil.FailErr(t, "claim the worker", err)
 		result, err := executor.Execute(t.Context(), *claimed, WorkerRunContext{ProjectDir: "/p"})
 		if err != nil {
-			_, _, settleErr := settleFailedClaim(t.Context(), queue, claimed, err)
+			_, _, settleErr := settleFailedClaim(t.Context(), queue, queue.reads, claimed, err, func() error { return nil })
 			testutil.FailErr(t, "settle the attempt", settleErr)
 		}
 		return result, err

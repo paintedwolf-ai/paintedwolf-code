@@ -255,7 +255,7 @@ var workerViews = []invariants.Invariant{{
 		for _, f := range r.GoFiles(invariants.Production, "internal/workspace") {
 			if f.Rel != removal {
 				r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-					r.ReportAt(ref.Pos, "deletes a tree outside the branch removal; take the gate's RemovalConsent")
+					r.ReportAt(ref.Pos, f.Site(ref.Pos), "deletes a tree outside the branch removal; take the gate's RemovalConsent")
 				}, invariants.Identity{Pkg: "os", Name: "RemoveAll"}, invariants.Identity{Pkg: "os", Recv: "Root", Name: "RemoveAll"})
 			}
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
@@ -267,7 +267,7 @@ var workerViews = []invariants.Invariant{{
 					return true
 				}
 				if name, ok := lit.Type.(*ast.Ident); ok && name.Name == "RemovalConsent" {
-					r.ReportAt(lit.Pos(), "gives a RemovalConsent without the check for work that nothing else holds")
+					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "gives a RemovalConsent without the check for work that nothing else holds")
 				}
 				return true
 			})

@@ -79,7 +79,7 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string) erro
 		return err
 	}
 	if storageAfterRelease != "" {
-		if err := os.RemoveAll(storageAfterRelease); err != nil {
+		if err := removeEvictedStorage(storageAfterRelease); err != nil {
 			return err
 		}
 	}

@@ -384,11 +384,11 @@ func TestOnWorkerCompletePartCausesZeroTurnsAcrossWorkerKinds(t *testing.T) {
 		Results: mock,
 		State:   mock,
 		Closure: mock,
-		OnWorkerWatchTerminal: func(_ context.Context, _, jobID, _, _ string) bool {
+		OnWorkerWatchTerminal: func(_ context.Context, _, jobID, _, _ string) (bool, error) {
 			mock.mu.Lock()
 			mock.watchWakes = append(mock.watchWakes, jobID)
 			mock.mu.Unlock()
-			return false
+			return false, nil
 		},
 	}
 
