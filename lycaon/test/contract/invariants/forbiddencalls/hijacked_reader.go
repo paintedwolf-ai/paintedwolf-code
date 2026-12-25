@@ -13,7 +13,7 @@ var hijackedReader = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Func("internal/connio", "EarlyReader")},
 	Check: func(r *invariants.Run) {
 		calls := 0
-		for _, f := range r.GoFiles(invariants.Production) {
+		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
 			kept := make(map[*ast.CallExpr]bool)
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				switch node := n.(type) {
