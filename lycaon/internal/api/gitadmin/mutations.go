@@ -56,12 +56,21 @@ func (s *Handler) gitCommandFailed(w http.ResponseWriter, r *http.Request, code 
 			return
 		}
 	}
-	if code == wire.ApiErrorCodeGitPullFailed ||
-		code == wire.ApiErrorCodeGitCheckoutFailed ||
-		code == wire.ApiErrorCodeGitDiscardFailed ||
-		code == wire.ApiErrorCodeGitStashFailed {
-		if details := operationNoticeDetails(err); details != nil {
-			s.responses.FailDetails(w, code, details, message)
+	if details := operationNoticeDetails(err); details != nil {
+		if code == wire.ApiErrorCodeGitPullFailed {
+			s.responses.FailDetails(w, wire.ApiErrorCodeGitPullFailed, details, message)
+			return
+		}
+		if code == wire.ApiErrorCodeGitCheckoutFailed {
+			s.responses.FailDetails(w, wire.ApiErrorCodeGitCheckoutFailed, details, message)
+			return
+		}
+		if code == wire.ApiErrorCodeGitDiscardFailed {
+			s.responses.FailDetails(w, wire.ApiErrorCodeGitDiscardFailed, details, message)
+			return
+		}
+		if code == wire.ApiErrorCodeGitStashFailed {
+			s.responses.FailDetails(w, wire.ApiErrorCodeGitStashFailed, details, message)
 			return
 		}
 	}
