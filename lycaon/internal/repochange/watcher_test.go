@@ -40,6 +40,9 @@ func ensureLiveRoot(t *testing.T, dir string) {
 	})
 	defer unbind()
 	repochange.EnsureRoot(t.Context(), dir)
+	testutil.WaitFor(t, "watch root finishes initial registration", func() bool {
+		return repochange.Coverage(dir).Complete
+	})
 	testutil.FailErr(t, "write the watch barrier", os.WriteFile(filepath.Join(dir, watchBarrier), nil, 0o644))
 	deadline := time.NewTimer(15 * time.Second)
 	defer deadline.Stop()
