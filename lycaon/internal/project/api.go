@@ -26,7 +26,7 @@ func ToAPI(p *Project) api.Project {
 			InitGit:         p.Promotion.InitGit,
 			Phase:           string(p.Promotion.Phase),
 			RecoveryCode:    reportedRecoveryCode(p.Promotion),
-			WaitingFor:      string(p.Promotion.Outcome.WaitingFor),
+			WaitingFor:      string(reportedWaitingFor(p.Promotion)),
 			UpdatedAt:       p.Promotion.UpdatedAt,
 		}
 	}
@@ -91,11 +91,20 @@ func ToFolderDetectProject(p *Project, resolved string) api.FolderDetectProject 
 // is never one of them: the store is what failed.
 const storeFailedCode = "store_failed"
 
+// reportedWaitingFor returns what a promotion waits for, derived from the row
+// first: once cancel is requested, no wait to save exists.
+func reportedWaitingFor(promotion *Promotion) PromotionWait {
+	if promotion == nil || promotion.CancelRequested {
+		return PromotionWaitNone
+	}
+	return promotion.Outcome.WaitingFor
+}
+
 // reportedRecoveryCode is the reason a promotion stopped. One that waits has not
 // stopped.
 func reportedRecoveryCode(promotion *Promotion) string {
 	switch {
-	case promotion.Outcome.WaitingFor != PromotionWaitNone:
+	case reportedWaitingFor(promotion) != PromotionWaitNone:
 		return ""
 	case promotion.RecoveryCode == PromotionRecoveryNone && promotion.Outcome.StoreFailed:
 		return storeFailedCode

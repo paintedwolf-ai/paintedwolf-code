@@ -309,6 +309,63 @@ func TestTryRunAndRecoverContinueCanceledPromotionInsteadOfSaving(t *testing.T) 
 	}
 }
 
+func TestCanceledPromotionOnBusyProjectNeverReportsWaitingForAndShowsReason(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	srv, reg := contractfixture.NewProjectOverlayTestServer(t)
+	ctx := t.Context()
+	p, dest := queuePromotion(t, srv, reg)
+	promotion := srv.Admin.Project.Promotion
+
+	// Advance to installed, then modify the installed copy so cancel stops with a reason.
+	promotion.Registry = writeHookRegistry{Registry: reg, before: func(at string) error {
+		if at == string(project.PromotionCommitted) {
+			return sql.ErrConnDone
+		}
+		return nil
+	}}
+	if err := promotion.RecoverPromotions(ctx); !errors.Is(err, sql.ErrConnDone) {
+		t.Fatalf("advance to installed error = %v want ErrConnDone", err)
+	}
+	promotion.Registry = reg
+	testutil.FailErr(t, "write file into installed copy", os.WriteFile(filepath.Join(dest, "theirs.txt"), []byte("keep"), 0o600))
+	if _, err := promotion.PromotionEngine().Cancel(ctx, p.ID); err == nil {
+		t.Fatal("cancel accepted changed copy")
+	}
+
+	// Hold an active runtime so the project is busy.
+	release, err := promotion.MutationGate.BeginRuntime(p.ID)
+	testutil.FailErr(t, "begin active runtime", err)
+	defer release()
+
+	// Running TryRunPromotion while busy must not mark the canceled promotion as waiting
+	// and must keep its stop reason visible.
+	promotion.TryRunPromotion(ctx, p.ID)
+	testutil.FailErr(t, "wait for background", srv.WaitForBackground(ctx))
+
+	got := readProject(t, srv, p.ID)
+	if got.Promotion == nil {
+		t.Fatal("expected canceled promotion to remain while modified copy exists")
+	}
+	if got.Promotion.WaitingFor != "" {
+		t.Fatalf("waiting_for = %q want empty for canceled promotion on busy project", got.Promotion.WaitingFor)
+	}
+	if got.Promotion.RecoveryCode != string(project.PromotionRecoveryStepFailed) {
+		t.Fatalf("recovery_code = %q want %q", got.Promotion.RecoveryCode, project.PromotionRecoveryStepFailed)
+	}
+	if got.LeftoverDraftPath == "" {
+		t.Fatal("expected leftover_draft_path to name preserved copy")
+	}
+
+	// Clearing the preserved copy lets TryRunPromotion finish the cancel even while busy.
+	testutil.FailErr(t, "remove named prepared copy", os.RemoveAll(got.LeftoverDraftPath))
+	promotion.TryRunPromotion(ctx, p.ID)
+	testutil.FailErr(t, "wait for background", srv.WaitForBackground(ctx))
+	after := readProject(t, srv, p.ID)
+	if !after.IsDraft || after.Promotion != nil || after.LeftoverDraftPath != "" {
+		t.Fatalf("project after cancel on busy project = %#v want canceled draft", after)
+	}
+}
+
 // writeHookRegistry calls before ahead of every durable promotion write; an
 // error it returns is that write's failure.
 type writeHookRegistry struct {
