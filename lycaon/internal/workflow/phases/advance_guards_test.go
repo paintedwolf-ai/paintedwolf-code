@@ -120,6 +120,51 @@ func TestPauseBetweenTopologyStageSettleAndAdvanceHoldsRun(t *testing.T) {
 	}
 }
 
+func TestPhaseChangeBetweenTopologyStageSettleAndAdvanceHoldsNewPhase(t *testing.T) {
+	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID: "topo-phase-move-race", Version: "1.0.0",
+		Phases: []string{"build", "review", "done"},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID:                 "build",
+				BindTopologyStage:  "implement",
+				CompleteWhen:       "var_truthy:ready",
+				AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
+			},
+			{
+				ID:                 "review",
+				CompleteWhen:       "var_truthy:ready",
+				AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
+			},
+			{ID: "done", Terminal: true},
+		},
+	})
+	h := newTransitionHarness(t, manifest)
+	route := transitionRoute{manifest: manifest, phase: manifest.PhaseDefs[0], target: "review"}
+	run := h.start(t, route)
+
+	// Move the run to another coordinator-gated phase right before tryAutoAdvanceOne
+	// reads the run under the lock; the settled stage of build must not advance review.
+	baseRuns := h.mgr.Phases.Runs
+	hooked := &pauseBeforeNextReadRuns{
+		RunsRepository: baseRuns,
+		pause: func() {
+			stored, getErr := baseRuns.Get(t.Context(), run.ID)
+			testutil.FailErr(t, "read run before phase move", getErr)
+			stored.CurrentPhase = "review"
+			testutil.FailErr(t, "move run to review before locked read", h.mgr.Store.State.Update(t.Context(), stored))
+		},
+	}
+	h.mgr.Phases.Runs = hooked
+	hooked.armed = true
+
+	testutil.FailErr(t, "MarkTopologyStageComplete", h.mgr.Phases.MarkTopologyStageComplete(t.Context(), run.ID, "implement", "done", ""))
+	after, _ := h.stored(t, run.ID)
+	if after.Status != api.WorkflowRunStatusRunning || after.CurrentPhase != "review" {
+		t.Fatalf("new coordinator phase advanced by earlier topology stage: phase=%s status=%s", after.CurrentPhase, after.Status)
+	}
+}
+
 func TestChoiceEntryConditionClearsTargetProofsAndSkipsLeavingGates(t *testing.T) {
 	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
 		ID: "choice-entry-proofs", Version: "1.0.0",

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -298,18 +299,7 @@ func (m *Service) tryAutoAdvance(ctx context.Context, runID, settledTopologyStag
 
 func phaseBoundToTopologyStage(def workflowdef.PhaseDef, stage string) bool {
 	stage = strings.TrimSpace(stage)
-	if stage == "" {
-		return false
-	}
-	if strings.TrimSpace(def.BindTopologyStage) == stage {
-		return true
-	}
-	for _, name := range def.BindParallelGroup {
-		if strings.TrimSpace(name) == stage {
-			return true
-		}
-	}
-	return false
+	return stage != "" && slices.Contains(def.BoundStages(), stage)
 }
 
 func (m *Service) tryAutoAdvanceOne(ctx context.Context, runID, settledTopologyStage string) (*api.WorkflowRun, error) {
