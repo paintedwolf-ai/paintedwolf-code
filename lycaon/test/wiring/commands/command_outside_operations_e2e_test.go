@@ -81,7 +81,7 @@ func TestApprovedOutsideOperationsActAsInsideTheProject(t *testing.T) {
 				t.Run(answer, func(t *testing.T) {
 					got, cards, entries := run(t, op, outsideCommandFolder(t), answer)
 					if got.Status != want.Status || !maps.Equal(entries, wantEntries) {
-						t.Fatalf("status %d entries %v, want %d %v; outcome %+v", got.Status, entries, want.Status, wantEntries, got)
+						t.Fatalf("%d approval cards, status %d, entries %v; want %d %v; stderr %q", cards, got.Status, entries, want.Status, wantEntries, got.Stderr)
 					}
 					if cards != 1 {
 						t.Fatalf("approval cards = %d, want 1", cards)
