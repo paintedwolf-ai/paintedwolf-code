@@ -175,8 +175,8 @@ func TestBatchReleaseOfSharedTextFreesAllRowsAndFiles(t *testing.T) {
 			testutil.FailErr(t, "settle program", err)
 			for step := 1; step <= 2; step++ {
 				_, err := f.database.ExecContext(t.Context(),
-					`INSERT INTO messages (session_id, ord, role, content, tool_calls_json, ts) VALUES (?, ?, 'assistant', '', '[{}]', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+' || ? || ' minutes'))`,
-					f.session, step, step)
+					`INSERT INTO messages (id, session_id, ord, role, content, tool_calls_json, ts) VALUES ('step-' || ?, ?, ?, 'assistant', '', '[{}]', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+' || ? || ' minutes'))`,
+					step, f.session, step, step)
 				testutil.FailErr(t, "insert model step", err)
 			}
 			var keptBefore int64
