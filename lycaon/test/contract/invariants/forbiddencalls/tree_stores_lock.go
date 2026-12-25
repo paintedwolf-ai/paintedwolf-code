@@ -59,7 +59,7 @@ func checkPhysicalDirSingleOwner(r *invariants.Run, pkg *invariants.TypedPackage
 		if f.IsTest {
 			continue
 		}
-		for _, decl := range f.File.Decls {
+		for _, decl := range f.Syntax().Decls {
 			gen, ok := decl.(*ast.GenDecl)
 			if !ok {
 				continue
