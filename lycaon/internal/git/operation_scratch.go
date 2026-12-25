@@ -13,10 +13,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 )
 
 var repoConversionConfigCache sync.Map // string -> map[string]string
@@ -90,29 +92,41 @@ func repoConversionConfigCacheKey(repo gitrepo.Repo) string {
 	return hex.EncodeToString(sum.Sum(nil))
 }
 
-func (p *preparedOperation) copyIndex(ctx context.Context, repo gitrepo.Repo, scratch string) error {
+func (p *preparedOperation) copyIndex(effect gitstate.Effect, repo gitrepo.Repo, scratch string) error {
 	if shared, err := filepath.Glob(filepath.Join(repo.GitDir, "sharedindex.*")); err == nil && len(shared) == 0 {
-		return p.copyFile(filepath.Join(repo.GitDir, "index"), filepath.Join(scratch, ".git", "index"))
+		return p.copyIndexFile(filepath.Join(repo.GitDir, "index"), filepath.Join(scratch, ".git", "index"))
 	}
 	// The private index expands shared-index objects without changing the live index.
 	tempIndex := filepath.Join(p.scratch, "source.index")
-	if err := p.copyFile(filepath.Join(repo.GitDir, "index"), tempIndex); err != nil {
+	if err := p.copyIndexFile(filepath.Join(repo.GitDir, "index"), tempIndex); err != nil {
 		return err
 	}
 	opts := p.opts
 	opts.IndexFile = tempIndex
-	if _, err := restoreGit(ctx, repo.Root, opts, "update-index", "--no-split-index"); err != nil {
+	if _, err := changeGit(effect, repo.Root, opts, "update-index", "--no-split-index"); err != nil {
 		return err
 	}
-	return p.copyFile(tempIndex, filepath.Join(scratch, ".git", "index"))
+	return p.copyIndexFile(tempIndex, filepath.Join(scratch, ".git", "index"))
 }
 
-func (p *preparedOperation) copyStashes(ctx context.Context, source, scratch string) error {
+// copyIndexFile is copyFile for an index, which keeps its time.
+func (p *preparedOperation) copyIndexFile(source, dest string) error {
+	info, err := os.Stat(source)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err := p.copyFile(source, dest); err != nil || info == nil {
+		return err
+	}
+	return os.Chtimes(dest, time.Time{}, info.ModTime())
+}
+
+func (p *preparedOperation) copyStashes(effect gitstate.Effect, source, scratch string) error {
 	if p.result.Before.Stash == "" {
 		return nil
 	}
 	if err := writeScratchRef(scratch, "refs/stash", p.result.Before.Stash); err != nil {
-		if _, err := restoreGit(ctx, scratch, p.opts, "update-ref", "refs/stash", p.result.Before.Stash); err != nil {
+		if _, err := changeGit(effect, scratch, p.opts, "update-ref", "refs/stash", p.result.Before.Stash); err != nil {
 			return err
 		}
 	}

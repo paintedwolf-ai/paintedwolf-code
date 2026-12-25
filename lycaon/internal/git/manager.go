@@ -3,6 +3,7 @@ package git
 
 import (
 	"context"
+	"io"
 	"time"
 )
 
@@ -177,6 +178,7 @@ type GitManager interface {
 	DiscardAll(ctx context.Context, projectDir string) error
 	Push(ctx context.Context, projectDir string) error
 	Pull(ctx context.Context, projectDir string) error
+	FetchPull(ctx context.Context, dir string, operands []string, quiet bool, stdout io.Writer) (PullSource, []byte, int, error)
 	Branch(ctx context.Context, projectDir string) (string, error)
 	CreateBranch(ctx context.Context, projectDir string, branch string) error
 	Checkout(ctx context.Context, projectDir string, branch string) error

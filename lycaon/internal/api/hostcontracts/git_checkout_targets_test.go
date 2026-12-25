@@ -377,6 +377,17 @@ func TestGitWorktreeSharedStashRemoteRefsAndBoundBranchProtection(t *testing.T) 
 		t.Fatalf("expected pulled feature.txt in primary, got %q", string(pulledBytes))
 	}
 
+	// A branch without an upstream has nothing to pull, whatever the fetch brought.
+	pullSibW := contractfixture.PostWorktreeJSON(t, srv, fmt.Sprintf("/v1/projects/%s/git/repos/%s/pull?worktree_id=%s", projectID, repoID, idSibling), nil)
+	if pullSibW.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("pull without an upstream = %d body=%s", pullSibW.Code, pullSibW.Body.String())
+	}
+	var pullRefusal wire.ErrorResponse
+	testutil.FailErr(t, "decode the refused pull", json.Unmarshal(pullSibW.Body.Bytes(), &pullRefusal))
+	if branch, _ := pullRefusal.Details["git_pull_branch"].(string); branch == "" || !strings.Contains(pullRefusal.Message, branch) {
+		t.Fatalf("the refused pull does not name its branch: %+v", pullRefusal)
+	}
+
 	// 3. Bound session refuses branch switch on its bound checkout, while allowing an unbound sibling.
 	boundSess, _, boundView := contractfixture.CreateBoundSession(t, srv, projectID)
 	refusedLegacyW := contractfixture.PostWorktreeJSON(t, srv, fmt.Sprintf("/v1/projects/%s/git/repos/%s/checkout?session_id=%s", projectID, repoID, boundSess.ID), map[string]any{
