@@ -345,4 +345,41 @@ describe("QueuePopover", () => {
     // This action prioritizes the message without sending it.
     assertNamedControl(screen.getByTestId("queue-fire-now"), "button");
   });
+
+  it("keeps the editor open with user text when update fails, and keeps B open when A's delayed save resolves", async () => {
+    let resolveA!: (ok: boolean) => void;
+    const h = handlers();
+    h.onUpdate = vi.fn(() => new Promise<boolean>((resolve) => { resolveA = resolve; }));
+    render(() => (
+      <QueuePopover
+        items={[item("a", "first"), item("b", "second")]}
+        running={false}
+        paused={false}
+        {...h}
+      />
+    ));
+
+    // Edit A, submit with Enter (delayed), and reject: editor stays open with edited text and no endArrange.
+    const editButtons = screen.getAllByTestId("queue-edit");
+    flush(() => fireEvent.click(editButtons[0]!));
+    const inputA = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
+    inputA.value = "first-edited";
+    fireEvent.keyDown(inputA, { key: "Enter" });
+    resolveA(false);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect((screen.getByTestId("queue-edit-input") as HTMLTextAreaElement).value).toBe("first-edited");
+    expect(h.onEndArrange).not.toHaveBeenCalled();
+
+    // Retry Enter (delayed), then click edit on B while A's save is still in flight.
+    fireEvent.keyDown(screen.getByTestId("queue-edit-input"), { key: "Enter" });
+    flush(() => fireEvent.click(screen.getAllByTestId("queue-edit")[0]!));
+    expect(h.onBeginArrange).toHaveBeenCalledTimes(2);
+    expect(h.onEndArrange).toHaveBeenCalledTimes(1);
+
+    // When A's save resolves, B's editor stays open and endArrange is not called a second time.
+    resolveA(true);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect((screen.getByTestId("queue-edit-input") as HTMLTextAreaElement).value).toBe("second");
+    expect(h.onEndArrange).toHaveBeenCalledTimes(1);
+  });
 });

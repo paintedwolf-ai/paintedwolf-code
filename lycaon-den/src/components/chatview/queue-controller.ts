@@ -44,6 +44,8 @@ type QueueActionOptions = {
   targetSessionId?: string;
   /** When true, skips execution if an earlier step in the active chain failed. */
   dependsOnChain?: boolean;
+  /** Marks an arrange mutation whose in-flight status keeps the transient hold active. */
+  arrangeMutation?: boolean;
   /** Called only when this step actually runs and succeeds. */
   onSuccess?: () => void;
 };
@@ -51,13 +53,50 @@ type QueueActionOptions = {
 /** Controls persistent pauses and transient arrangement holds. */
 export function createQueueController(deps: QueueControllerDeps): QueueController {
   const [arranging, setArranging] = createSignal(false);
+  // Three separate facts govern the transient arrange hold:
+  // 1. open editors/drags (arrangeDepth),
+  // 2. arrange mutations currently in flight (savingCount),
+  // 3. a hold retained after a failed arrange mutation (failedHold).
   let arrangeDepth = 0;
-  let ownsArrangeHold = false;
+  let savingCount = 0;
+  let failedHold = false;
+  let hostArrangeHeld = false;
   let arrangeSessionId = "";
+  let holdEpoch = 0;
+
   let pending: Promise<void> = Promise.resolve();
   let chainCount = 0;
   let chainFailed = false;
   let chainRevision: number | undefined;
+
+  const needsArrangeHold = () => arrangeDepth > 0 || savingCount > 0 || failedHold;
+
+  const syncArrangeHold = (dependsOnChain = true) => {
+    const wantHold = needsArrangeHold();
+    if (wantHold && !hostArrangeHeld) {
+      hostArrangeHeld = true;
+      arrangeSessionId = deps.sessionId();
+      const targetId = arrangeSessionId;
+      void runQueueAction(
+        (s, c, sid, rev) => setQueueHold(s, c, sid, true, true, rev),
+        { targetSessionId: targetId, dependsOnChain: false },
+      );
+      return;
+    }
+    if (!wantHold && hostArrangeHeld) {
+      hostArrangeHeld = false;
+      const targetId = arrangeSessionId;
+      arrangeSessionId = "";
+      const releaseEpoch = holdEpoch;
+      void runQueueAction(
+        (s, c, sid, rev) => {
+          if (releaseEpoch !== holdEpoch) return Promise.resolve(undefined);
+          return setQueueHold(s, c, sid, false, true, rev);
+        },
+        { targetSessionId: targetId, dependsOnChain },
+      );
+    }
+  };
 
   const runQueueAction = (
     action: (
@@ -72,7 +111,11 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     const projectId = deps.appStore.state.currentSession?.project_id ?? "";
     const seenRevision = deps.appStore.state.queueDraft?.revision ?? 0;
     const dependsOnChain = options.dependsOnChain ?? true;
+    const arrangeMutation = options.arrangeMutation ?? false;
     chainCount += 1;
+    if (arrangeMutation) {
+      savingCount += 1;
+    }
 
     let resolveResult!: (ok: boolean) => void;
     const result = new Promise<boolean>((resolve) => {
@@ -97,20 +140,32 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
         if (draft && typeof draft.revision === "number") {
           chainRevision = draft.revision;
         }
+        if (arrangeMutation) {
+          failedHold = false;
+        }
         options.onSuccess?.();
         resolveResult(true);
       } catch (err: unknown) {
         if (dependsOnChain) {
           chainFailed = true;
         }
+        if (arrangeMutation && hostArrangeHeld) {
+          failedHold = true;
+        }
         // Queue failures have no inline status surface.
         reportSessionNoticeError(err, projectId, sessionId);
         resolveResult(false);
       } finally {
+        if (arrangeMutation) {
+          savingCount -= 1;
+        }
         chainCount -= 1;
         if (chainCount === 0) {
           chainFailed = false;
           chainRevision = undefined;
+        }
+        if (arrangeMutation) {
+          syncArrangeHold(true);
         }
       }
     };
@@ -118,70 +173,26 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     return result;
   };
 
-  const releaseArrangeHold = (dependsOnChain: boolean) => {
-    if (!ownsArrangeHold) return;
-    const targetId = arrangeSessionId;
-    if (!dependsOnChain) {
-      ownsArrangeHold = false;
-      arrangeSessionId = "";
-      void runQueueAction(
-        (s, c, sid, rev) => setQueueHold(s, c, sid, false, true, rev),
-        { targetSessionId: targetId, dependsOnChain: false },
-      );
-      return;
-    }
-    void runQueueAction(
-      (s, c, sid, rev) => {
-        if (!ownsArrangeHold || arrangeSessionId !== targetId) {
-          return Promise.resolve(undefined);
-        }
-        return setQueueHold(s, c, sid, false, true, rev);
-      },
-      {
-        targetSessionId: targetId,
-        dependsOnChain: true,
-        onSuccess: () => {
-          if (arrangeSessionId === targetId) {
-            ownsArrangeHold = false;
-            arrangeSessionId = "";
-            arrangeDepth = 0;
-            setArranging(false);
-          }
-        },
-      },
-    );
-  };
-
   const beginArrange = () => {
     arrangeDepth += 1;
-    if (arrangeDepth > 1) return;
-    setArranging(true);
-    ownsArrangeHold = true;
-    arrangeSessionId = deps.sessionId();
-    void runQueueAction(
-      (s, c, sid, rev) => setQueueHold(s, c, sid, true, true, rev),
-      { targetSessionId: arrangeSessionId, dependsOnChain: false },
-    );
+    setArranging(arrangeDepth > 0);
+    syncArrangeHold(false);
   };
 
   const endArrange = () => {
     if (arrangeDepth === 0) return;
-    if (arrangeDepth > 1) {
-      arrangeDepth -= 1;
-      return;
-    }
-    if (chainCount === 0) {
-      arrangeDepth = 0;
-      setArranging(false);
-    }
-    releaseArrangeHold(true);
+    arrangeDepth -= 1;
+    setArranging(arrangeDepth > 0);
+    syncArrangeHold(true);
   };
 
   // Release transient holds when the card unmounts.
   onCleanup(() => {
     arrangeDepth = 0;
+    savingCount = 0;
+    failedHold = false;
     setArranging(false);
-    releaseArrangeHold(false);
+    syncArrangeHold(false);
   });
 
   return {
@@ -189,28 +200,49 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     beginArrange,
     endArrange,
     setPaused: (paused) =>
-      runQueueAction((s, c, sid, rev) => setQueueHold(s, c, sid, paused, false, rev)),
+      runQueueAction((s, c, sid, rev) => setQueueHold(s, c, sid, paused, false, rev), {
+        onSuccess: () => {
+          if (!paused) {
+            failedHold = false;
+            hostArrangeHeld = false;
+            arrangeSessionId = "";
+            holdEpoch += 1;
+          }
+        },
+      }),
     fireNow: (id) =>
       runQueueAction((s, c, sid, rev) => fireQueueItemNow(s, c, sid, id, rev), {
         onSuccess: () => deps.onSend?.(),
       }),
     remove: (id) =>
-      runQueueAction((s, c, sid, rev) => removeQueueItems(s, c, sid, [id], rev)),
+      runQueueAction((s, c, sid, rev) => removeQueueItems(s, c, sid, [id], rev), {
+        arrangeMutation: true,
+      }),
     link: (ids) =>
-      runQueueAction((s, c, sid, rev) => linkQueueItems(s, c, sid, ids, rev)),
+      runQueueAction((s, c, sid, rev) => linkQueueItems(s, c, sid, ids, rev), {
+        arrangeMutation: true,
+      }),
     unlink: (ids) =>
-      runQueueAction((s, c, sid, rev) => unlinkQueueItems(s, c, sid, ids, rev)),
+      runQueueAction((s, c, sid, rev) => unlinkQueueItems(s, c, sid, ids, rev), {
+        arrangeMutation: true,
+      }),
     reorder: (ids) =>
-      runQueueAction((s, c, sid, rev) => reorderQueue(s, c, sid, ids, rev)),
+      runQueueAction((s, c, sid, rev) => reorderQueue(s, c, sid, ids, rev), {
+        arrangeMutation: true,
+      }),
     update: (id, text) =>
-      runQueueAction((s, c, sid, rev) => updateQueueItem(s, c, sid, id, text, rev)),
+      runQueueAction((s, c, sid, rev) => updateQueueItem(s, c, sid, id, text, rev), {
+        arrangeMutation: true,
+      }),
     send: () =>
       runQueueAction((s, c, sid, rev) => sendQueue(s, c, sid, rev), {
         onSuccess: () => {
           deps.onSend?.();
           arrangeDepth = 0;
-          ownsArrangeHold = false;
+          failedHold = false;
+          hostArrangeHeld = false;
           arrangeSessionId = "";
+          holdEpoch += 1;
           setArranging(false);
         },
       }),

@@ -199,13 +199,14 @@ describe("createQueueController with real store and queue actions", () => {
       expect(await sendPromise).toBe(false);
       await flushPromises();
 
-      // Neither endArrange's hold release nor send ran; arrange hold remains active.
+      // Neither endArrange's hold release nor send ran; arrange hold remains active on host,
+      // while arranging() reflects open editors/drags (false) so the user can still act.
       expect(calls.map((c) => c.op)).toEqual([
         "hold",
         kind === "edit" ? "update" : kind === "remove" ? "remove" : "reorder",
       ]);
       expect(hostArranging).toBe(true);
-      expect(queue.arranging()).toBe(true);
+      expect(queue.arranging()).toBe(false);
       expect(onSend).not.toHaveBeenCalled();
 
       // After refresh to revision 7, a new explicit Send click succeeds with revision 7.
@@ -268,9 +269,152 @@ describe("createQueueController with real store and queue actions", () => {
     expect(calls).toEqual([
       { op: "hold", hold: true, transient: true, expected_revision: 5 },
       { op: "update", item_ids: ["p1"], text: "edited", expected_revision: 6 },
-      { op: "hold", hold: false, transient: true, expected_revision: 7 },
-      { op: "send", expected_revision: 8 },
+      { op: "send", expected_revision: 7 },
     ]);
+    expect(queue.arranging()).toBe(false);
+
+    dispose();
+  });
+
+  it("keeps host hold active when editing B opens while A is saving", async () => {
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession(makeSession("chat-a"));
+    const items = [
+      { id: "a", submitted_by: "u1", text: "first", created_at: "2026-01-01T00:00:00Z" },
+      { id: "b", submitted_by: "u1", text: "second", created_at: "2026-01-01T00:00:01Z" },
+    ];
+    appStore.actions.setQueueDraft("chat-a", appStore.state.sessionViewEpoch, {
+      queue_items: items,
+      hold: false,
+      sending: false,
+      revision: 5,
+    });
+
+    let hostRevision = 5;
+    let hostArranging = false;
+    const calls: QueueMutateRequest[] = [];
+    let resolveA!: (draft: QueueDraft) => void;
+    const client = {
+      getSessionQueue: vi.fn(),
+      updateSessionQueue: vi.fn(async (_sessionId: string, body: QueueMutateRequest): Promise<QueueDraft> => {
+        calls.push(body);
+        if (body.op === "hold" && body.transient) {
+          hostArranging = Boolean(body.hold);
+          hostRevision += 1;
+          return { queue_items: items, hold: hostArranging, sending: false, revision: hostRevision };
+        }
+        if (body.op === "update" && body.item_ids?.[0] === "a") {
+          return await new Promise<QueueDraft>((resolve) => {
+            resolveA = resolve;
+          });
+        }
+        hostRevision += 1;
+        return { queue_items: items, hold: hostArranging, sending: false, revision: hostRevision };
+      }),
+    };
+    activeClient = client as unknown as LycaonClient;
+
+    const [sessionId] = createSignal("chat-a");
+    let dispose!: () => void;
+    const queue = createRoot((d) => {
+      dispose = d;
+      return createQueueController({ appStore, sessionId });
+    });
+
+    // Open editor A, save A (delayed), close A and immediately open editor B.
+    flush(() => queue.beginArrange());
+    await flushPromises();
+    const saveA = queue.update("a", "first-edited");
+    flush(() => queue.endArrange());
+    flush(() => queue.beginArrange());
+    expect(queue.arranging()).toBe(true);
+
+    // Resolve A's save while B is still open: host hold must NOT be released.
+    hostRevision += 1;
+    resolveA({ queue_items: items, hold: hostArranging, sending: false, revision: hostRevision });
+    expect(await saveA).toBe(true);
+    await flushPromises();
+    expect(hostArranging).toBe(true);
+    expect(queue.arranging()).toBe(true);
+    expect(calls.filter((c) => c.op === "hold" && c.hold === false)).toHaveLength(0);
+
+    // Closing B now releases the hold cleanly.
+    flush(() => queue.endArrange());
+    await flushPromises();
+    expect(hostArranging).toBe(false);
+    expect(queue.arranging()).toBe(false);
+    expect(calls.filter((c) => c.op === "hold" && c.hold === false)).toHaveLength(1);
+
+    dispose();
+  });
+
+  it("allows subsequent drag and release after a conflicted drag", async () => {
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession(makeSession("chat-a"));
+    const items = [
+      { id: "a", submitted_by: "u1", text: "first", created_at: "2026-01-01T00:00:00Z" },
+      { id: "b", submitted_by: "u1", text: "second", created_at: "2026-01-01T00:00:01Z" },
+    ];
+    appStore.actions.setQueueDraft("chat-a", appStore.state.sessionViewEpoch, {
+      queue_items: items,
+      hold: false,
+      sending: false,
+      revision: 5,
+    });
+
+    let hostRevision = 5;
+    let hostArranging = false;
+    let failFirstReorder = true;
+    const calls: QueueMutateRequest[] = [];
+    const client = {
+      getSessionQueue: vi.fn(async (): Promise<QueueDraft> => ({
+        queue_items: items,
+        hold: hostArranging,
+        sending: false,
+        revision: hostRevision,
+      })),
+      updateSessionQueue: vi.fn(async (_sessionId: string, body: QueueMutateRequest): Promise<QueueDraft> => {
+        calls.push(body);
+        if (body.op === "hold" && body.transient) {
+          hostArranging = Boolean(body.hold);
+          hostRevision += 1;
+          return { queue_items: items, hold: hostArranging, sending: false, revision: hostRevision };
+        }
+        if (body.op === "reorder" && failFirstReorder) {
+          failFirstReorder = false;
+          hostRevision += 1;
+          throw new LycaonApiError("stale revision", 409, API_ERROR_CODE.QUEUE_REVISION_CONFLICT);
+        }
+        hostRevision += 1;
+        return { queue_items: items, hold: hostArranging, sending: false, revision: hostRevision };
+      }),
+    };
+    activeClient = client as unknown as LycaonClient;
+
+    const [sessionId] = createSignal("chat-a");
+    let dispose!: () => void;
+    const queue = createRoot((d) => {
+      dispose = d;
+      return createQueueController({ appStore, sessionId });
+    });
+
+    // First drag conflicts: hold stays active on host, arranging() returns to false.
+    flush(() => queue.beginArrange());
+    await flushPromises();
+    const firstDrag = queue.reorder(["b", "a"]);
+    flush(() => queue.endArrange());
+    expect(await firstDrag).toBe(false);
+    await flushPromises();
+    expect(hostArranging).toBe(true);
+    expect(queue.arranging()).toBe(false);
+
+    // Second drag succeeds and releases the hold cleanly.
+    flush(() => queue.beginArrange());
+    expect(queue.arranging()).toBe(true);
+    const secondDrag = queue.reorder(["b", "a"]);
+    flush(() => queue.endArrange());
+    expect(await secondDrag).toBe(true);
+    await flushPromises();
     expect(hostArranging).toBe(false);
     expect(queue.arranging()).toBe(false);
 

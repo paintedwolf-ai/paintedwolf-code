@@ -49,6 +49,7 @@ describe("createQueueController", () => {
       "sess-1",
       true,
       true,
+      1,
     );
     flush(() => queue.endArrange());
     await flushPromises();
@@ -59,6 +60,7 @@ describe("createQueueController", () => {
       "sess-1",
       false,
       true,
+      1,
     );
   });
 
@@ -75,6 +77,7 @@ describe("createQueueController", () => {
       "sess-1",
       true,
       true,
+      1,
     );
     expect(mocks.setQueueHold).toHaveBeenNthCalledWith(
       2,
@@ -83,6 +86,7 @@ describe("createQueueController", () => {
       "sess-1",
       false,
       true,
+      1,
     );
   });
 
@@ -104,6 +108,7 @@ describe("createQueueController", () => {
       "sess-1",
       false,
       true,
+      1,
     );
   });
 
@@ -145,6 +150,7 @@ describe("createQueueController", () => {
       "sess-1",
       true,
       true,
+      1,
     );
     expect(mocks.setQueueHold).toHaveBeenNthCalledWith(
       2,
@@ -152,6 +158,8 @@ describe("createQueueController", () => {
       expect.anything(),
       "sess-1",
       true,
+      false,
+      1,
     );
     expect(mocks.setQueueHold).toHaveBeenNthCalledWith(
       3,
@@ -160,6 +168,7 @@ describe("createQueueController", () => {
       "sess-1",
       false,
       true,
+      1,
     );
   });
 
@@ -205,12 +214,12 @@ describe("createQueueController", () => {
     mocks.setQueueHold.mockImplementation(async () => undefined);
   });
 
-  it("send reports intent once before reservation, and cancel does not report it", () => {
+  it("send reports intent once when dispatched, and cancel does not report it", async () => {
     const onSend = vi.fn();
     const queue = makeController(false, onSend);
-    queue.send();
+    await queue.send();
     expect(onSend).toHaveBeenCalledTimes(1);
-    queue.cancelSend();
+    await queue.cancelSend();
     expect(onSend).toHaveBeenCalledTimes(1);
   });
 
