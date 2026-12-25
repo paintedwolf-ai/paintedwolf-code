@@ -211,7 +211,7 @@ schema:
 		session = toolschema.ConfigFromEntries(map[string]toolschema.Entry{})
 		action := proposedActionFromPolicy(b.preInvokePolicyContext(test.name, "", args, tc, confine.Request{}))
 		direct, _ := DirectIPReview(test.name, args, tc, nil, nil)
-		socket := socketCapabilityProposedAction(test.name, args, tc, tc.ChatSessionID(), nil, confine.Request{})
+		socket := socketCapabilityProposedAction(test.name, args, tc, nil, confine.Request{})
 		var resolved []string
 		for _, file := range test.want {
 			resolved = append(resolved, fspath.CanonicalPath(filepath.Join(root, file)))
