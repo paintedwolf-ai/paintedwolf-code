@@ -65,6 +65,11 @@ func resolveUnderBranch(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 	if op == sandbox.PathOpRead && settingsoverlay.IsRecoveryOnlyDir(abs) {
 		return Resolved{}, &os.PathError{Op: "stat", Path: modelPath, Err: os.ErrNotExist}
 	}
+	if op == sandbox.PathOpRead {
+		if err := leftOut(ctx, modelPath, abs); err != nil {
+			return Resolved{}, err
+		}
+	}
 	var root projectroot.RootRef
 	if len(tctx.Source.Roots) > 1 {
 		// Validate root-scoped branch locations structurally against the branch

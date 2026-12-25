@@ -1,0 +1,19 @@
+spec_version: "1.0"
+id: COVERED_FILES_LEFT_OUT
+kind: policy
+on: tool.post_invoke
+selector: {}
+requires_facts: [paintedwolf.left_out_count, paintedwolf.left_out_rules]
+when: paintedwolf.left_out_count > 0
+effect: warn
+x-paintedwolf-category: informational
+x-paintedwolf-emit: guard:covered_files_left_out
+message: Files covered by a path rule were left out
+what: "Files and folders left out of this result because a path rule covers them: {{ paintedwolf.left_out_count }}. Rules: {{ paintedwolf.left_out_rules }}."
+fix: If the work needs one of them, name its path in a call. The user is asked then, or the call is refused where the rule denies.
+x-paintedwolf-scenarios:
+  - id: left_out
+    vars:
+      tool: command
+      left_out_count: 3
+      left_out_rules: ["secrets/**"]

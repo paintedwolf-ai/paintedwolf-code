@@ -292,27 +292,33 @@ func (e *Executor) applyPreInvokePolicy(
 	// The call's one card carried every tool-policy reason decided before the
 	// run. A reached stage may run under a different identity than the one
 	// decided, so its review records all of them; coverage still requires each
-	// reason the stage cites to have been on that card.
-	if approvedByTool, ok := ctx.Value(preInvokeToolPolicyApprovedKey{}).(map[string]preInvokeToolPolicyApproved); ok {
+	// reason the stage cites, and each file it changes, to have been on that card.
+	if approved, ok := ctx.Value(preInvokeToolPolicyApprovedKey{}).([]preInvokeToolPolicyApproved); ok {
 		var final *hitl.CheckpointResponse
 		fileAccess := slices.Clone(tc.Files.ApprovedFileAccess)
-		for _, key := range slices.Sorted(maps.Keys(approvedByTool)) {
-			preApproved := approvedByTool[key]
+		for _, preApproved := range approved {
 			if !hitl.CheckpointAuthorizes(preApproved.final) || preApproved.approval == nil {
 				continue
 			}
 			fileAccess = append(fileAccess, preApproved.approval.FileAccess...)
 			tc.Files.ApprovedFileAccess = fileAccess
-			priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
-			tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(priorEval), preApproved.approval)
+			confReq = e.approvedConfineRequest(ctx, *tc, confReq)
+			priorEval := e.Boundary.preInvokePolicyContext(ctx, tool, profileID, args, *tc, confReq)
+			tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(priorEval), preApproved.shownTo(tool, *tc))
 			final = preApproved.final
 		}
+		tc.AcceptOwnRevisions(ctx)
 		if final != nil {
-			priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
+			priorEval := e.Boundary.preInvokePolicyContext(ctx, tool, profileID, args, *tc, confReq)
 			recordAuthorizedCheckpoint(ctx, proposedActionFromPolicy(priorEval), final)
 		}
 	}
-	policyEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
+	if output := tc.Files.OutputApproval; output != nil && output.ExecutionID == tc.Invocation.ID {
+		confReq = e.approvedConfineRequest(ctx, *tc, confReq)
+		priorEval := e.Boundary.preInvokePolicyContext(ctx, tool, profileID, args, *tc, confReq)
+		tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(priorEval), output.Shown)
+	}
+	policyEval := e.Boundary.preInvokePolicyContext(ctx, tool, profileID, args, *tc, confReq)
 	policyEval.CurrentActionReview = tc.CurrentActionReview(args, confReq)
 	policyEval.BoundaryApprovalSatisfied = boundaryApprovalSatisfied
 	policyEval.PolicyWritesReviewed = boundaryApprovalSatisfied &&
@@ -328,7 +334,10 @@ func (e *Executor) applyPreInvokePolicy(
 	if len(tc.Files.PolicyWriteGrants) != 0 && (e.Approvals.approvalGate == nil || e.Approvals.checkpointMgr == nil) {
 		return nil, fmt.Errorf("agent policy write requires the approval gate")
 	}
-	if tc.Invocation.Contract.Supports(toolcontract.CapabilityFileChange) {
+	// A file change is asked when it is prepared, with its content. What the
+	// action reads is opened before that, so such an action asks first.
+	asksToRead := decision.RequiresApproval && decision.Approval != nil && decision.Approval.Decision.ReadsFile()
+	if tc.Invocation.Contract.Supports(toolcontract.CapabilityFileChange) && !asksToRead {
 		if decision.RequiresApproval && (e.Approvals.approvalGate == nil || e.Approvals.checkpointMgr == nil) {
 			return nil, fmt.Errorf("file change approval checkpoints not configured")
 		}
@@ -366,7 +375,8 @@ func (e *Executor) applyPreInvokePolicy(
 		if e.Boundary.pathGrantsSource != nil {
 			tc.Files.PathGrants = e.Boundary.pathGrants(*tc)
 		}
-		policyEval = e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
+		confReq = e.approvedConfineRequest(ctx, *tc, confReq)
+		policyEval = e.Boundary.preInvokePolicyContext(ctx, tool, profileID, args, *tc, confReq)
 		tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(policyEval), reviewedApproval)
 		policyEval.CurrentActionReview = tc.CurrentActionReview(args, confReq)
 		policyEval.BoundaryApprovalSatisfied = boundaryApprovalSatisfied
@@ -382,6 +392,16 @@ func (e *Executor) applyPreInvokePolicy(
 		}
 	}
 	return args, nil
+}
+
+// approvedConfineRequest is the boundary the action runs under once an approval
+// opened its files, so the approval's receipt still matches at the launch and at
+// the write. An execution permit already fixed its own boundary.
+func (e *Executor) approvedConfineRequest(ctx context.Context, tc tools.ToolContext, reviewed confine.Request) confine.Request {
+	if tc.HasExecutionApproval() {
+		return reviewed
+	}
+	return e.Boundary.actionConfineRequest(ctx, tc)
 }
 
 func (b *Boundary) preflightFileAccess(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext) error {

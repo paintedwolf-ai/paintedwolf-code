@@ -81,7 +81,7 @@ func (p *ApprovalPolicyEngine) Evaluate(ctx context.Context, eval platform.Polic
 	if approval.Denied {
 		return ruleDenyDecision(eval, approval)
 	}
-	if approval.Required() && !hitl.CurrentActionReviewCovers(action, approval.Decision, approval.DetectionCitation, approval.MatchedRules) {
+	if approval.Required() && !hitl.CurrentActionReviewCovers(action, approval) {
 		return &platform.PolicyDecision{
 			Allowed:            false,
 			RequiresApproval:   true,
@@ -113,7 +113,7 @@ func (e *Executor) stageDenyRule(ctx context.Context, tool, profileID string, ar
 	if e.Approvals.approvalGate == nil {
 		return nil
 	}
-	eval := e.Boundary.preInvokePolicyContext(tool, profileID, args, tc, confReq)
+	eval := e.Boundary.preInvokePolicyContext(ctx, tool, profileID, args, tc, confReq)
 	// A deny on the entry that reaches the stage refuses it too, whether or
 	// not the stage binds a native operation.
 	eval.EntryTool = tc.Invocation.EntryTool
@@ -241,6 +241,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 			Args:                eval.ToolArgs,
 			Files:               append(filesFromArgs(eval.ToolName, eval.ToolArgs, eval.PathArguments, eval.NativeOperation), policyWritePaths(confReq)...),
 			ResolvedFiles:       append(append([]string(nil), eval.ResolvedFiles...), policyWritePaths(confReq)...),
+			Places:              eval.Places,
 			NativePathTargets:   append([]hitl.NativePathTarget(nil), eval.NativePathTargets...),
 			ApprovedFileAccess:  append([]pathgrant.Path(nil), eval.ApprovedFileAccess...),
 			CurrentActionReview: eval.CurrentActionReview,
@@ -255,6 +256,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 		Scope: hitl.ActionScope{
 			ProjectID:          eval.ProjectID,
 			ProjectDir:         eval.ProjectDir,
+			Folders:            eval.Folders,
 			SessionID:          eval.SessionID,
 			RootSessionID:      eval.ChatSessionID(),
 			SessionScratchRoot: confReq.SessionScratchRoot,

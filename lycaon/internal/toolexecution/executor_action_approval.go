@@ -39,6 +39,7 @@ func (e *Approvals) awaitApproval(
 			Args:               args,
 			Files:              append(filesFromArgs(tool, args, tc.Invocation.PathArguments, tc.Invocation.NativeOperation), policyWritePaths(confReq)...),
 			ResolvedFiles:      append(ResolvedApprovalFiles(tool, args, tc), policyWritePaths(confReq)...),
+			Places:             approvalPlaces(ctx, tool, args, tc, policyWritePaths(confReq)),
 			NativePathTargets:  nativePathTargetsFromArgs(tool, args, tc.Invocation.NativeOperation),
 			ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 			ActionID:           tc.EffectActionID(),
@@ -50,6 +51,7 @@ func (e *Approvals) awaitApproval(
 		Scope: hitl.ActionScope{
 			ProjectID:          tc.Identity.ProjectID,
 			ProjectDir:         tc.ActiveRootPath(),
+			Folders:            tools.ProjectFolders(tc),
 			SessionID:          tc.Identity.SessionID,
 			RootSessionID:      tc.ChatSessionID(),
 			SessionScratchRoot: tc.Host.SessionScratchDir,

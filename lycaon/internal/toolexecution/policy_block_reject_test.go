@@ -351,6 +351,8 @@ type fixedDenyGate struct {
 	result *hitl.ApprovalResult
 }
 
+func (fixedDenyGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds { return nil }
+
 func (g fixedDenyGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	return g.result, nil
 }

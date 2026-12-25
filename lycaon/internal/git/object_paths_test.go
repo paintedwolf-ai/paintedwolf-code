@@ -1,0 +1,69 @@
+package git
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
+)
+
+// Contents a commit, the index or a file holds are found wherever they lie, and
+// contents that lie nowhere are never taken for known ones.
+func TestObjectPathsFindEveryHolder(t *testing.T) {
+	root := t.TempDir()
+	gittest.Init(t, root)
+	write := func(name, body string) {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		testutil.FailErr(t, "create a folder", os.MkdirAll(filepath.Dir(path), 0o755))
+		testutil.FailErr(t, "write a file", os.WriteFile(path, []byte(body), 0o600))
+	}
+	run := func(args ...string) string { return strings.TrimSpace(gittest.Run(t, root, args...)) }
+	stored := func(body string) string {
+		write("loose", body)
+		object := run("hash-object", "-w", "loose")
+		testutil.FailErr(t, "remove the file", os.Remove(filepath.Join(root, "loose")))
+		return object
+	}
+	want := func(state, selector string, unplaced bool, paths ...string) {
+		t.Helper()
+		got, object, err := ObjectPaths(t.Context(), root, selector)
+		testutil.FailErr(t, "find "+state, err)
+		slices.Sort(got)
+		if !slices.Equal(got, paths) || (object != "") != unplaced {
+			t.Errorf("%s: paths = %q, unplaced = %q, want %q, %v", state, got, object, paths, unplaced)
+		}
+	}
+	write(".gitignore", "ignored\n")
+	write("a/key", "first\n")
+	gittest.CommitAll(t, root, "first")
+	first := run("rev-parse", "HEAD:a/key")
+	write("a/key", "second\n")
+	write("b/key", "second\n")
+	gittest.CommitAll(t, root, "second")
+	want("a current version in two files", run("rev-parse", "HEAD:a/key"), false, "a/key", "b/key")
+	want("a folder", run("rev-parse", "HEAD:a"), false, "a")
+	want("an earlier version", first, false, "a/key")
+	want("the tree of an earlier commit", run("rev-parse", "HEAD~1^{tree}"), false)
+	want("a commit", "HEAD~1", false)
+	want("an empty file", stored(""), false)
+
+	write("ignored", "ignored contents\n")
+	want("an ignored file", stored("ignored contents\n"), false, "ignored")
+	write("b/key", "staged\n")
+	run("add", "b/key")
+	staged := run("rev-parse", ":b/key")
+	want("a staged version", staged, false, "b/key")
+	run("reset", "-q", "--hard")
+	want("a version left over from staging", staged, true)
+
+	// The history read above no longer holds.
+	write("c/key", "third\n")
+	gittest.CommitAll(t, root, "third")
+	third := run("rev-parse", "HEAD:c/key")
+	run("reset", "-q", "--hard", "HEAD~1")
+	want("a version only the reflog holds", third, false, "c/key")
+}

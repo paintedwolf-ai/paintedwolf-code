@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 	"unicode"
@@ -215,12 +214,11 @@ func filesystemPathSubjects(action ProposedAction, req CheckpointRequest) ([]pat
 	if PayloadAs[*DeclaredEndpoints](req.Payload) != nil || hasSpecializedExecutionSubject(action, req) || !gate.IsFilesystem(req.Decision.Primary) {
 		return nil, nil
 	}
-	if selected := req.Decision.File; selected != nil && filepath.IsAbs(selected.Path) {
-		subject, ok := SelectedFileSubject(action, *selected)
-		if !ok {
-			return nil, errors.New("selected file no longer matches the reviewed action")
+	if req.Decision.File != nil {
+		subjects, err := SelectedFileSubjects(action, *req.Decision.File)
+		if err != nil || len(subjects) > 0 {
+			return subjects, err
 		}
-		return []pathgrant.Subject{subject}, nil
 	}
 	for _, offer := range req.GrantOffers {
 		if offer.Grant.Predicate.Path != nil {

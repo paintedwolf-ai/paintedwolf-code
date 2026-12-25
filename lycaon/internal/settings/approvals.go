@@ -2,11 +2,10 @@ package settings
 
 import (
 	"fmt"
-	"github.com/lycaon/lycaon/internal/socketref"
-	"github.com/lycaon/lycaon/pkg/api"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -14,11 +13,15 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/socketref"
+	"github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
 )
 
@@ -72,6 +75,9 @@ type ApprovalRuleSource struct {
 	UnitID string
 	PackID string
 	Scope  ApprovalRuleScope
+	// Folder is the ID of the attached folder whose files alone the rule covers;
+	// empty covers every folder.
+	Folder string
 }
 
 // ApprovalRuleScope identifies the policy layer that supplied a rule.
@@ -292,6 +298,44 @@ type ProjectRef struct {
 	ID string
 	// Dir is the active folder the committed <overlay>/approvals.yaml is read from.
 	Dir string
+	// Folders are the project's attached folders when the caller knows them.
+	Folders []projectroot.RootRef
+}
+
+// projectPolicy is the committed policy of one folder and how far it reaches.
+type projectPolicy struct {
+	ProjectApprovals
+	folder string
+	// whole says that all of it holds, and otherwise its path rules alone.
+	whole bool
+}
+
+// projectPolicies reads the committed policy that holds for ref. The primary
+// folder's holds in every folder, whichever one is active. Another folder's
+// path rules hold for its own files; the rest of it holds while it is active.
+func (ref ProjectRef) projectPolicies() []projectPolicy {
+	primary := ""
+	if root, err := projectroot.PrimaryRoot(ref.Folders); err == nil {
+		primary = root.ID
+	}
+	var out []projectPolicy
+	activeRead := false
+	for _, folder := range ref.Folders {
+		active := ref.Dir != "" && fspath.CanonicalPath(folder.Path) == fspath.CanonicalPath(ref.Dir)
+		activeRead = activeRead || active
+		policy := projectPolicy{ProjectApprovals: readProjectApprovals(folder.Path)}
+		// What cannot be read may hold for any file, and tightens the whole project.
+		unread := slices.ContainsFunc(policy.Rejected, func(r ProjectApprovalRejection) bool { return r.Code == ProjectApprovalsUnreadable })
+		policy.whole = active || unread || folder.ID == primary
+		if folder.ID != primary {
+			policy.folder = folder.ID
+		}
+		out = append(out, policy)
+	}
+	if ref.Dir != "" && !activeRead {
+		out = append(out, projectPolicy{ProjectApprovals: readProjectApprovals(ref.Dir), whole: true})
+	}
+	return out
 }
 
 // ScopeForProjectRef resolves the settings scope and cleaned reference for ref.
@@ -341,18 +385,23 @@ func (s *ApprovalStore) Get(scope llm.SettingsScope, ref ProjectRef) ApprovalCon
 	posture := s.postureLocked()
 	enabled := s.aiRationaleEnabledLocked()
 	neverAsk := s.neverAskLocked()
-	if scope == llm.SettingsScopeProject && ref.Dir != "" {
-		proj := readProjectApprovals(ref.Dir).Config
-		rules = mergeProjectApprovalRules(rules, proj.Rules)
-		// Repository posture can only tighten device posture.
-		posture = gate.Stricter(posture, proj.Posture)
-		// Repository policy may suppress generated rationale.
-		if proj.AIRationale != nil {
-			enabled = enabled && *proj.AIRationale
-		}
-		// Repository policy may restore approval prompts.
-		if proj.NeverAsk != nil {
-			neverAsk = neverAsk && *proj.NeverAsk
+	if scope == llm.SettingsScopeProject {
+		for _, policy := range ref.projectPolicies() {
+			if !policy.whole {
+				continue
+			}
+			proj := policy.Config
+			rules = mergeProjectApprovalRules(rules, proj.Rules)
+			// Repository posture can only tighten device posture.
+			posture = gate.Stricter(posture, proj.Posture)
+			// Repository policy may suppress generated rationale.
+			if proj.AIRationale != nil {
+				enabled = enabled && *proj.AIRationale
+			}
+			// Repository policy may restore approval prompts.
+			if proj.NeverAsk != nil {
+				neverAsk = neverAsk && *proj.NeverAsk
+			}
 		}
 	}
 	return ApprovalConfig{
@@ -376,10 +425,17 @@ func (s *ApprovalStore) RuleLayers(scope llm.SettingsScope, ref ProjectRef) Appr
 		device[i].Source.Scope = ApprovalRuleScopeDevice
 	}
 	var projectRules []ApprovalRule
-	if scope == llm.SettingsScopeProject && ref.Dir != "" {
-		projectRules = append(projectRules, readProjectApprovals(ref.Dir).Config.Rules...)
-		for i := range projectRules {
-			projectRules[i].Source.Scope = ApprovalRuleScopeProject
+	if scope == llm.SettingsScopeProject {
+		for _, policy := range ref.projectPolicies() {
+			for _, rule := range policy.Config.Rules {
+				rule.Source.Scope = ApprovalRuleScopeProject
+				if rule.Category == ApprovalCategoryPath {
+					rule.Source.Folder = policy.folder
+				} else if !policy.whole {
+					continue
+				}
+				projectRules = append(projectRules, rule)
+			}
 		}
 	}
 	return ApprovalRuleLayers{Device: device, Project: projectRules}

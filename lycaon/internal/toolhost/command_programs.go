@@ -53,10 +53,12 @@ type programOwnerTools struct {
 }
 
 func directProgramOutputAdmission(current *tools.ToolContext) tools.CommandOutputAdmission {
-	return tools.CommandOutputAdmission{Begin: func(context.Context, commandprogram.OutputDestination, tools.CommandOutputTarget) (tools.CommandOutputWrite, error) {
+	return tools.CommandOutputAdmission{Begin: func(_ context.Context, _ commandprogram.OutputDestination, target tools.CommandOutputTarget) (tools.CommandOutputWrite, error) {
 		return tools.CommandOutputWrite{
 			Publish: func(ctx context.Context, apply func(context.Context, tools.ToolContext) (commandprogram.OutputPublished, error)) (commandprogram.OutputPublished, error) {
-				return apply(ctx, *current)
+				tc := *current
+				tc.Files.ApprovedFileAccess = target.Approved
+				return apply(ctx, tc)
 			},
 			Abandon: func(context.Context, error) error { return nil },
 		}, nil
@@ -277,9 +279,9 @@ func (t programOwnerTools) gitOperation() (func(*mutation.Owners) command.Native
 		}
 	}
 	return func(filesystem *mutation.Owners) command.NativeOperation {
-		return command.NativeOperation{Tools: identities, DisallowGap: func(argv commandprogram.Fields) bool { return gitcmd.ValidateGlobalConfig(argv) != nil }, Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+		return command.NativeOperation{Tools: identities, DisallowGap: func(argv commandprogram.Fields) bool { return gitcmd.ValidateGlobalConfig(argv) != nil }, Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 			nested, _ := dispatch.(commandprogram.NestedCommand)
-			prepared, err := owners.PrepareGit(frame, filesystem, nested, request)
+			prepared, err := owners.PrepareGit(ctx, frame, filesystem, nested, request)
 			if err != nil {
 				return command.NativePrepared{}, err
 			}

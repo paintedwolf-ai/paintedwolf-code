@@ -70,9 +70,10 @@ func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode toolcon
 		for _, path := range parsed.afterDash {
 			addOperand(path, true)
 		}
-	case "git diff", "git status", "git ls-files":
-		for _, path := range parsed.afterDash {
-			addOperand(path, false)
+	}
+	if _, reads := readForms[argv.Command]; reads {
+		for _, path := range namedFiles(argv.Command, parsed, directory) {
+			add(path, false)
 		}
 	}
 	return targets

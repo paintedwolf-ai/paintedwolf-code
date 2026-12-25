@@ -64,6 +64,35 @@ func (g *summaryTrees) openSummaryTree(ctx context.Context, root sourcecatalog.R
 	return r, status, nil
 }
 
+// storedScope is scope as a tree rooted at base stores it. The tree outlives the
+// call, so it marks what the call leaves out instead of reporting it.
+func storedScope(scope sandbox.CompiledReadScope, base string, pruneNested bool) sourcecatalog.TreeScope {
+	stored := sourcecatalog.TreeScope{Key: scope.Key, PruneNestedVCS: pruneNested}
+	if scope.Profile != nil {
+		stored.Filter = func(rel string, isDir bool) bool { return scope.Profile(path.Join(base, rel), isDir) }
+	}
+	if scope.Held != nil {
+		stored.Held = func(rel string) bool { return scope.Held(path.Join(base, rel)) }
+	}
+	return stored
+}
+
+// noteLeftOut reports what a stored tree at root left out at or below base.
+func noteLeftOut(ctx context.Context, r *sourcecatalog.SummaryReader, root, base string) error {
+	files := sandbox.LeftOutFilesFrom(ctx)
+	if files == nil {
+		return nil
+	}
+	paths, err := r.LeftOut(ctx, base)
+	if err != nil {
+		return err
+	}
+	for _, rel := range paths {
+		files.Leave(filepath.Join(root, filepath.FromSlash(rel)))
+	}
+	return nil
+}
+
 func (g *summaryTrees) buildSubtreeDir(ctx context.Context, resolved projectpaths.Resolved, maxDepth int) *summarize.SubtreeNode {
 	scope, err := g.access.boundary.CompileReadScope(ctx, resolved.Root.Path, g.access.profileID)
 	if err != nil {
@@ -76,7 +105,7 @@ func (g *summaryTrees) buildSubtreeDir(ctx context.Context, resolved projectpath
 		g.indexWaitUsed = true
 	}
 	r, status, err := g.openSummaryTree(ctx, sourcecatalog.Root{ID: resolved.Root.ID, Path: resolved.Root.Path},
-		sourcecatalog.TreeScope{Key: scope.Key, Filter: scope.Filter, PruneNestedVCS: g.caps.Gather.PruneNestedVCS}, wait)
+		storedScope(scope, ".", g.caps.Gather.PruneNestedVCS), wait)
 	if err != nil {
 		g.treeErr = err
 		return nil
@@ -104,6 +133,10 @@ func (g *summaryTrees) buildSubtreeDir(ctx context.Context, resolved projectpath
 		return g.nestedTree(ctx, resolved, base, scope, maxDepth)
 	}
 	if err != nil {
+		g.treeErr = err
+		return nil
+	}
+	if err := noteLeftOut(ctx, r, resolved.Root.Path, base); err != nil {
 		g.treeErr = err
 		return nil
 	}
@@ -240,10 +273,7 @@ func (g *summaryTrees) warmingSubtree(ctx context.Context, resolved projectpaths
 }
 
 func (g *summaryTrees) nestedTree(ctx context.Context, resolved projectpaths.Resolved, base string, scope sandbox.CompiledReadScope, maxDepth int) *summarize.SubtreeNode {
-	filter := func(rel string, isDir bool) bool {
-		return scope.Filter == nil || scope.Filter(path.Join(base, rel), isDir)
-	}
-	r, status, err := g.openSummaryTree(ctx, sourcecatalog.Root{ID: resolved.Root.ID + ":" + base, Path: resolved.Abs, Within: resolved.Root.Path}, sourcecatalog.TreeScope{Key: scope.Key, Filter: filter, PruneNestedVCS: true}, 0)
+	r, status, err := g.openSummaryTree(ctx, sourcecatalog.Root{ID: resolved.Root.ID + ":" + base, Path: resolved.Abs, Within: resolved.Root.Path}, storedScope(scope, base, true), 0)
 	if err != nil {
 		g.treeErr = err
 		return nil
@@ -258,6 +288,9 @@ func (g *summaryTrees) nestedTree(ctx context.Context, resolved projectpaths.Res
 		return g.warmingSubtree(ctx, resolved)
 	}
 	n, err := r.Node(ctx, ".")
+	if err == nil {
+		err = noteLeftOut(ctx, r, resolved.Abs, ".")
+	}
 	if err != nil {
 		g.treeErr = err
 		return nil
