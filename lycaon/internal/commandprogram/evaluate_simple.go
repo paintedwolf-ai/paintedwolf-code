@@ -150,6 +150,9 @@ func (f *frame) simple(ctx context.Context, s commandsurface.Statement, c comman
 	if fn, ok := f.state.functions[fields[0].Value]; ok {
 		return signal{}, f.call(ctx, s, fn, fields, assigns)
 	}
+	if scope := f.io.scope; scope != nil && scope.statementID == s.ID {
+		scope.reader, scope.readerStreams = fields, f.io.RequiredEffects()
+	}
 	return signal{}, f.dispatch(ctx, s, fields, assigns)
 }
 

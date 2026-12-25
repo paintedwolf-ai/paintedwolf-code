@@ -74,7 +74,7 @@ func (p preInvokeToolPolicyApproved) accessFor(tool string, tc tools.ToolContext
 	if op == nil || len(p.nodes) == 0 || op.OnlyReads() || p.isAbout(tool, tc) {
 		return p.approval.FileAccess
 	}
-	if op.Sends() {
+	if op.ReadUse().MaySend {
 		return nil
 	}
 	sensitive := hitl.SensitiveSubjects(p.approval.Decision)

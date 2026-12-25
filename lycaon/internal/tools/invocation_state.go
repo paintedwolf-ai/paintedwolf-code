@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // BeginInvocation clears inherited reviews and opens one-call capability state.
@@ -84,6 +85,23 @@ func CommandEgressIdentity(tctx ToolContext, toolName, commandLine string) confi
 	return identity
 }
 
+// RedirectRead is an input redirect or sourced script that the host opens.
+// Closed says that the call may not open the file yet.
+type RedirectRead struct {
+	Operator string
+	Path     string
+	Closed   bool
+	Use      toolcontract.ReadUse
+}
+
+// ReadUse is what the current operation does with a file it reads.
+func (tc ToolContext) ReadUse() toolcontract.ReadUse {
+	if tc.Invocation.NativeOperation == nil {
+		return toolcontract.ReadUse{}
+	}
+	return tc.Invocation.NativeOperation.ReadUse()
+}
+
 // ProgramReads holds the places a person allowed one program to read. Its
 // commands share it, and it ends with the call that ran the program.
 type ProgramReads struct {
@@ -123,22 +141,18 @@ func (r *ProgramReads) Open(places []hitl.ProgramRead) {
 
 // AdoptProgramReads adds what the program may read by now to this command and
 // reports whether that is more than it had. The answers were about reading: a
-// command that sends takes none. A sensitive file goes only to an operation that
-// declares it reads, so not to a redirect, whose reader is not known here.
-func (tc *ToolContext) AdoptProgramReads() bool {
+// command that sends takes none, and a sensitive file goes only to one that
+// declares it reads.
+func (tc *ToolContext) AdoptProgramReads(use toolcontract.ReadUse) bool {
 	r := tc.Files.ProgramReads
-	if r == nil {
-		return false
-	}
-	op := tc.Invocation.NativeOperation
-	if op != nil && op.Sends() {
+	if r == nil || use.MaySend {
 		return false
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	access := slices.Clone(tc.Files.ApprovedFileAccess)
 	for _, place := range r.opened {
-		if place.Sensitive && (op == nil || !op.OnlyReads()) || slices.Contains(access, place.Place) {
+		if place.Sensitive && !use.OnlyReads || slices.Contains(access, place.Place) {
 			continue
 		}
 		access = append(access, place.Place)

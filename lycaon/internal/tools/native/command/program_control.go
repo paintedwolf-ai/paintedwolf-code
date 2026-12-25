@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 type programControlDefinition struct {
@@ -100,7 +101,9 @@ func (d *ProgramDispatcher) InvokeEvaluator(ctx context.Context, request command
 }
 
 // invokeHosted admits a catalog command without a registered structured owner.
-func (d *ProgramDispatcher) invokeHosted(ctx context.Context, spec toolcontract.CommandSpecification, prepared NativePrepared, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+// Files it reads by name are asked about first; prepare then binds the command
+// again with what the answer opened.
+func (d *ProgramDispatcher) invokeHosted(ctx context.Context, spec toolcontract.CommandSpecification, prepared NativePrepared, request commandprogram.OperationRequest, streams commandprogram.Streams, prepare func(context.Context, *projectpaths.ProgramPaths) (NativePrepared, error)) (toolcontract.ProducerResult, error) {
 	if prepared.CheckAdmission != nil {
 		if err := prepared.CheckAdmission(ctx); err != nil {
 			return d.refuseArgv(ctx, spec, request, err, streams)
@@ -110,16 +113,31 @@ func (d *ProgramDispatcher) invokeHosted(ctx context.Context, spec toolcontract.
 	if prepared.Mode != "" {
 		request.EffectMode = prepared.Mode
 	}
-	var exactReads []string
-	if tools.SupportsNativeControlPlaneRead(spec.Name) {
-		tc := d.paths.ToolContext()
-		for _, target := range prepared.Review.PathTargets {
-			if !target.Write && confine.ControlPlanePathDenied(target.Path, false, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir) {
-				exactReads = append(exactReads, target.Path)
-			}
+	var reads []string
+	for _, target := range prepared.Review.PathTargets {
+		if !target.Write {
+			reads = append(reads, target.Path)
 		}
 	}
-	return d.invokeHost(ctx, request, streams, prepared.LaunchesConfined, exactReads, func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+	return d.invokeHost(ctx, request, streams, prepared.LaunchesConfined, reads, func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		if len(reads) > 0 {
+			frame, err := d.paths.Rebind(ctx, tc)
+			if err != nil {
+				return ownerFailure(err), err
+			}
+			targets := prepared.Review.PathTargets
+			if prepared, err = prepare(ctx, frame); err != nil {
+				return ownerFailure(err), err
+			}
+			if prepared.Release != nil {
+				defer prepared.Release()
+			}
+			prepared.Review.PathTargets = nativeReviewPathTargets(ctx, tc, spec.Name, frame.Cwd().Abs, prepared.Review.PathTargets)
+			if !slices.Equal(prepared.Review.PathTargets, targets) {
+				err := errors.New("native source binding changed after approval")
+				return ownerFailure(err), err
+			}
+		}
 		if err := d.checkPreparedPolicy(ctx, tc, spec, request.EffectMode, request, d.paths.Cwd(), prepared.Review); err != nil {
 			return ownerFailure(err), err
 		}
@@ -132,7 +150,7 @@ func (d *ProgramDispatcher) invokeHosted(ctx context.Context, spec toolcontract.
 	})
 }
 
-func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, launches bool, exactReads []string, body func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error) {
+func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, launches bool, reads []string, body func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error) {
 	spec, ok := d.run.commands[request.OperationID]
 	if !ok {
 		return refusedResult(policycode.CommandNativeFormUnsupported), fmt.Errorf("evaluator operation is not catalogued")
@@ -148,8 +166,8 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 		return ownerFailure(err), err
 	}
 	arguments := map[string]any{"argv": request.Argv.Values(), "source_unit_id": request.Invocation.SourceUnitID, "source_start_byte": request.Invocation.Span.StartByte, "source_end_byte": request.Invocation.Span.EndByte}
-	if len(exactReads) > 0 {
-		(toolcontract.CommandPaths{Reads: exactReads}).Put(arguments)
+	if len(reads) > 0 {
+		(toolcontract.CommandPaths{Reads: reads}).Put(arguments)
 	}
 	if launches {
 		arguments = d.run.nativeArguments(arguments, definition.ReadOnlyFacts().Contract, nil)

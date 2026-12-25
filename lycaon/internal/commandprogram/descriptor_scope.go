@@ -190,6 +190,8 @@ type descriptorScope struct {
 	err            error
 	inputs         []io.ReadCloser
 	input          InputRedirection
+	reader         Fields
+	readerStreams  toolcontract.CommandEffects
 	output         OutputPublication
 	releases       []func()
 }

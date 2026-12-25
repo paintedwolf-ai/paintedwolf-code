@@ -359,7 +359,7 @@ func (e *Executor) applyPreInvokePolicy(
 			if answered, err = tc.Files.ProgramReads.Ask(ctx); err != nil {
 				return nil, err
 			}
-			if tc.AdoptProgramReads() {
+			if tc.AdoptProgramReads(tc.ReadUse()) {
 				answered()
 				confReq = e.Boundary.approvedConfineRequest(ctx, *tc, confReq)
 				if policyEval, decision, err = e.decideInvocation(ctx, tool, profileID, args, tc, confReq, boundaryApprovalSatisfied, nil); err != nil {

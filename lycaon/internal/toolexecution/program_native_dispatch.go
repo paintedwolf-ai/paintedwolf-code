@@ -185,7 +185,7 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 		return result, err
 	}
 	tc.Invocation.NativeOperation, tc.Invocation.NativeStages = &bound, projection.BoundStages
-	tc.AdoptProgramReads()
+	tc.AdoptProgramReads(tc.ReadUse())
 	tc.Invocation.NativeReview = hitl.NewNativeActionReview(ctx, admission, effect.Inspection)
 	defer tc.Invocation.NativeReview.Close()
 	ctx = invocationContext(ctx, tc)

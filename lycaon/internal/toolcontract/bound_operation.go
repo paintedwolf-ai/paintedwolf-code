@@ -83,10 +83,25 @@ func (b BoundOperation) Effects() CommandEffects         { return b.effects }
 
 // OnlyReads reports an operation that changes nothing, starts no program outside
 // the host and sends nothing.
-func (b BoundOperation) OnlyReads() bool { return b.effects == commandEffectBit(CommandReadOnly) }
+func (b BoundOperation) OnlyReads() bool { return b.ReadUse().OnlyReads }
 
-// Sends reports an operation that may send what it reads.
-func (b BoundOperation) Sends() bool { return b.effects&commandEffectBit(CommandNetworkEgress) != 0 }
+// ReadUse is what the operation does with a file it reads.
+func (b BoundOperation) ReadUse() ReadUse { return ReadUseOf(b.effects) }
+
+// ReadUse is what the reader of a file declares about itself. The zero value
+// keeps the content in the program and may change files.
+type ReadUse struct {
+	OnlyReads bool
+	MaySend   bool
+}
+
+// ReadUseOf derives a command's use from its declared effects.
+func ReadUseOf(effects CommandEffects) ReadUse {
+	return ReadUse{
+		OnlyReads: effects == commandEffectBit(CommandReadOnly),
+		MaySend:   effects&commandEffectBit(CommandNetworkEgress) != 0,
+	}
+}
 
 // NamesOnly reports whether the operation shows files without their content.
 func (b BoundOperation) NamesOnly() bool { return b.namesOnly }

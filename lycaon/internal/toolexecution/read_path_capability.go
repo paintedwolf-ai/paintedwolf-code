@@ -45,18 +45,19 @@ func (e *Boundary) preflightReadPath(ctx context.Context, tool string, args map[
 // ReviewRedirectRead asks for an input redirect or sourced script the way a
 // native read of the same file asks, then for protected-read access when the
 // call may not open the file yet. A refusal returns tc unchanged.
-func (e *Boundary) ReviewRedirectRead(ctx context.Context, tc tools.ToolContext, operator, path string, closed bool) (tools.ToolContext, error) {
-	if !closed && e.Approvals.approvalGate == nil {
+func (e *Boundary) ReviewRedirectRead(ctx context.Context, tc tools.ToolContext, read tools.RedirectRead) (tools.ToolContext, error) {
+	if !read.Closed && e.Approvals.approvalGate == nil {
 		return tc, nil
 	}
-	args := map[string]any{"command": operator + " " + path}
-	access, err := e.reviewOutsideRead(ctx, tc, operator, path)
+	path := read.Path
+	args := map[string]any{"command": read.Operator + " " + path}
+	access, err := e.reviewOutsideRead(ctx, tc, read)
 	if err != nil {
 		return tc, err
 	}
 	reviewed := tc
 	reviewed.Files.ApprovedFileAccess = access
-	if !closed {
+	if !read.Closed {
 		return reviewed, nil
 	}
 	if err := e.authorizeReadPath(ctx, "command", args, &reviewed, path); err != nil {
@@ -72,15 +73,16 @@ func (e *Boundary) ReviewRedirectRead(ctx context.Context, tc tools.ToolContext,
 
 // reviewOutsideRead evaluates one outside file read through the action gate
 // and returns the exact access this invocation has once it is allowed.
-func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, operator, path string) ([]pathgrant.Path, error) {
+func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, read tools.RedirectRead) ([]pathgrant.Path, error) {
 	if e.Approvals.approvalGate == nil {
-		return nil, e.Rejections.rejectBeforeInvoke(ctx, toolcontract.ToolRead, tc.Identity.Agent, map[string]any{"path": path}, &toolrejection.ToolReject{
+		return nil, e.Rejections.rejectBeforeInvoke(ctx, toolcontract.ToolRead, tc.Identity.Agent, map[string]any{"path": read.Path}, &toolrejection.ToolReject{
 			Code: policycode.SandboxApprovalUnavailable, Data: map[string]any{"reason": "file approval is not configured"},
 		})
 	}
-	tc.AdoptProgramReads()
+	tc.AdoptProgramReads(read.Use)
 	for {
-		action := e.outsideFileAction(ctx, tc, tc.EffectActionID(), operator, hitl.NativePathTarget{Path: path})
+		action := e.outsideFileAction(ctx, tc, tc.EffectActionID(), read.Operator, hitl.NativePathTarget{Path: read.Path})
+		action.Invocation.OnlyReads = !read.Use.MaySend
 		result, err := e.evaluateOutsideFile(ctx, tc, action)
 		if err != nil {
 			return nil, err
@@ -93,7 +95,7 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 			if err != nil {
 				return nil, err
 			}
-			if tc.AdoptProgramReads() {
+			if tc.AdoptProgramReads(read.Use) {
 				answered()
 				continue
 			}
@@ -137,7 +139,6 @@ func (e *Boundary) outsideFileAction(ctx context.Context, tc tools.ToolContext, 
 	action.Invocation.Files = []string{target.Path}
 	action.Invocation.ResolvedFiles = []string{fspath.CanonicalPath(target.Path)}
 	action.Invocation.NativePathTargets = []hitl.NativePathTarget{target}
-	action.Invocation.OnlyReads = !target.Write
 	return action
 }
 

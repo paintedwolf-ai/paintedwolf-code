@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -19,9 +20,8 @@ import (
 type RedirectRootReview func(ctx context.Context, tc tools.ToolContext, executionID, operator string, subject pathgrant.Subject) (tools.ToolContext, error)
 
 // RedirectReadReview asks for read access to an input redirect or sourced
-// script where the file needs an answer. closed says that the call may not open
-// the file yet.
-type RedirectReadReview func(ctx context.Context, tc tools.ToolContext, operator, path string, closed bool) (tools.ToolContext, error)
+// script where the file needs an answer.
+type RedirectReadReview func(ctx context.Context, tc tools.ToolContext, read tools.RedirectRead) (tools.ToolContext, error)
 
 // bindOutput carries the reviewed location into both the binding and the revision capture.
 func (p *Publication) bindOutput(ctx context.Context, destination commandprogram.OutputDestination) (projectpaths.BoundPath, tools.ToolContext, error) {
@@ -74,7 +74,7 @@ func withExplicitRedirectTarget(tc tools.ToolContext, abs string) tools.ToolCont
 }
 
 // bindInput carries reviewed read access into both the binding and the stream open.
-func (p *Publication) bindInput(ctx context.Context, operator, path string) (projectpaths.BoundPath, tools.ToolContext, error) {
+func (p *Publication) bindInput(ctx context.Context, operator, path string, use toolcontract.ReadUse) (projectpaths.BoundPath, tools.ToolContext, error) {
 	tc := p.Tools
 	bound, err := p.Program.Paths.Bind(ctx, path, false)
 	if err != nil && filepath.IsAbs(path) {
@@ -88,14 +88,14 @@ func (p *Publication) bindInput(ctx context.Context, operator, path string) (pro
 		if p.ReviewRead == nil || !p.reviewable(err, path, false) || subErr != nil {
 			return bound, tc, err
 		}
-		tc, err = p.ReviewRead(ctx, tc, operator, subject.Path, true)
+		tc, err = p.ReviewRead(ctx, tc, tools.RedirectRead{Operator: operator, Path: subject.Path, Closed: true, Use: use})
 		if err != nil {
 			return bound, tc, err
 		}
 		return p.rebind(ctx, tc, subject.Path, false)
 	}
 	if err == nil && p.ReviewRead != nil && !bound.Null && !bound.Resolved.External {
-		tc, err = p.ReviewRead(ctx, tc, operator, bound.Resolved.Abs, false)
+		tc, err = p.ReviewRead(ctx, tc, tools.RedirectRead{Operator: operator, Path: bound.Resolved.Abs, Use: use})
 	}
 	return bound, tc, err
 }

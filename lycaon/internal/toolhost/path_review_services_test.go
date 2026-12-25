@@ -69,7 +69,7 @@ func TestRedirectReviewsCarrySubjectScopeAndSingleUseAccess(t *testing.T) {
 		t.Fatalf("write review = %+v, installed access = %+v", gate.write, written.Files.ApprovedFileAccess)
 	}
 
-	read, err := executor.Boundary.ReviewRedirectRead(t.Context(), tc, "<", target, true)
+	read, err := executor.Boundary.ReviewRedirectRead(t.Context(), tc, tools.RedirectRead{Operator: "<", Path: target, Closed: true})
 	testutil.FailErr(t, "review read", err)
 	wantRead := command.SandboxReadPathAsk{
 		SessionID: "session", ParentSessionID: "parent", ProjectID: "project", ToolCallID: "call", ProjectDir: root,

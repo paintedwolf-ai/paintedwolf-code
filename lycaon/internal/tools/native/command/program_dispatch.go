@@ -464,7 +464,9 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		tool = operation.Tool
 	}
 	if tool == "" {
-		return d.invokeHosted(ctx, spec, prepared, request, streams)
+		return d.invokeHosted(ctx, spec, prepared, request, streams, func(ctx context.Context, frame *projectpaths.ProgramPaths) (NativePrepared, error) {
+			return operation.Prepare(ctx, frame, d, prepareReq)
+		})
 	}
 	var operationDef toolcontract.OperationDefinition
 	if definition, ok := d.run.registry.ProgramStageOperation(tool, spec.Name); ok {
