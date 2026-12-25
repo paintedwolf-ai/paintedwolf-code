@@ -12,7 +12,7 @@ import (
 )
 
 // maxVerdicts holds what a few results of several thousand files bring. A verdict
-// keeps at most maxDiagnostics faults and no source text.
+// keeps at most maxDiagnostics faults, each with a clamped line of the source.
 const maxVerdicts = 30_000
 
 // verdicts remembers how contents parse. A verdict depends on the language and the
