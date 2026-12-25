@@ -192,8 +192,7 @@ func (o *OrchestratorImpl) settleRunFailure(ctx context.Context, wf *workflowRun
 	if runErr == nil || wf == nil || o.workflows == nil || errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) {
 		return runErr
 	}
-	var advanceErr *advancePhaseError
-	if errors.As(runErr, &advanceErr) {
+	if IsAdvancePhaseError(runErr) {
 		return runErr
 	}
 	if _, err := o.workflows.Controls.Fail(ctx, wf.runID, workflowFailureFor(runErr, phase)); err != nil {

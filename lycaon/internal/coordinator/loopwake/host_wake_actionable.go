@@ -96,9 +96,19 @@ func BuildHostWakeActionable(deps HostWakeActionableDeps) func(ctx context.Conte
 		if deps.HasRequest != nil && !deps.HasRequest(ctx, in.SessionID, msgs) {
 			return api.WakeReasonNoRequest
 		}
-		// A host-held phase whose automatic advance failed must wake the coordinator so it can finish the move.
+		// A host-held phase whose automatic advance failed must wake the coordinator
+		// only while that run is still running in the held phase.
 		if in.Wake == anchor.PhaseAdvanced && in.Env.Vars != nil {
 			if phase, _ := in.Env.Vars["advance_held_phase"].(string); strings.TrimSpace(phase) != "" {
+				if deps.ActiveRun != nil {
+					run, err := deps.ActiveRun(ctx, in.SessionID)
+					if err != nil {
+						return api.WakeReasonLookupFailed
+					}
+					if run == nil || run.Status != api.WorkflowRunStatusRunning || run.CurrentPhase != strings.TrimSpace(phase) {
+						return api.WakeReasonNonActionable
+					}
+				}
 				return ""
 			}
 		}
