@@ -52,6 +52,9 @@ func changeNotice(event api.SourceChangesEvent) Notice {
 var sourceObservers observerset.Set[func(project, workspace string, notice Notice)]
 
 func Subscribe(project, workspace string, changed func(Notice)) func() {
+	if changed == nil {
+		return func() {}
+	}
 	return sourceObservers.Add(func(changedProject, changedWorkspace string, notice Notice) {
 		if changedProject == project && changedWorkspace == workspace {
 			changed(notice)
