@@ -97,9 +97,10 @@ func (s *Service) Answer(ctx context.Context, req Request) (*Result, error) {
 	}
 
 	out := &Result{
-		ScopeStated: scope.Stated,
-		QueryStated: statedQuery(result.Interpretation),
-		Issues:      issueStrings(result.Issues),
+		ScopeStated:     scope.Stated,
+		QueryStated:     statedQuery(result.Interpretation),
+		Issues:          issueStrings(result.Issues),
+		SeveralSessions: len(scope.Sessions) != 1,
 	}
 	if len(out.Issues) > 0 {
 		// The store is the only executor, and it returns no rows when it fails.

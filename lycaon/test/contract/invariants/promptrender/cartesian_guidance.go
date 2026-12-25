@@ -286,6 +286,7 @@ func openSearchAnswers() []recall.Result {
 			recall.Result{Resolution: recall.ResolutionNoMatchInScope, Truncated: truncated})
 		for _, removed := range []int{0, 2} {
 			out = append(out,
+				recall.Result{Resolution: recall.ResolutionMatched, Hits: hits, Truncated: truncated, Removed: removed, SeveralSessions: true},
 				recall.Result{Resolution: recall.ResolutionMatched, Hits: hits, Truncated: truncated, Removed: removed},
 				recall.Result{Resolution: recall.ResolutionExecutorDegraded, Hits: hits, Truncated: truncated, Removed: removed})
 		}

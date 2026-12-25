@@ -163,6 +163,12 @@ func TestRecallNextActionSaysEverythingLeftOpen(t *testing.T) {
 			t.Errorf("%+v says %q, want %q", tc.result.OpenFacts(), got, tc.want)
 		}
 	}
+	alone := recall.Result{Resolution: recall.ResolutionMatched, Hits: hits, Truncated: true}
+	several := alone
+	several.SeveralSessions = true
+	if action(t.Context(), alone) == action(t.Context(), several) {
+		t.Error("a search of one session and one of several are narrowed alike")
+	}
 	dispatcher := toolreach.WithRequest(t.Context(), promptstest.StockToolReach(t, "recall", "task"))
 	for _, result := range []recall.Result{
 		{Resolution: recall.ResolutionExecutorDegraded}, {Resolution: recall.ResolutionScopeEmpty}, {Resolution: recall.ResolutionNoMatchInScope},
