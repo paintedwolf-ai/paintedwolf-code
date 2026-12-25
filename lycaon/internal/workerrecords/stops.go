@@ -80,16 +80,35 @@ func ReadJobStop(ctx context.Context, q *db.Queries, jobID string) (*JobStop, er
 type StopReceipt struct {
 	WorkerID string `json:"worker_id"`
 	JobID    string `json:"job_id,omitempty"`
+	Withdraw bool   `json:"withdraw,omitempty"`
+	Reason   string `json:"reason,omitempty"`
 }
 
 // RequestStop records the coordinator's stop for the worker's unsettled round
 // and binds the operation ID to the chosen job so repeating the call never
 // stops a later round.
 func (s *Store) RequestStop(ctx context.Context, actor Actor, op Op, workerID, reason string) (string, error) {
+	return s.requestStop(ctx, actor, op, workerID, reason, false)
+}
+
+// RequestWithdrawStop records a stop that also closes the worker once its
+// unsettled round settles, so repeating the operation ID finishes or replays
+// the withdrawal.
+func (s *Store) RequestWithdrawStop(ctx context.Context, actor Actor, op Op, workerID, reason string) (string, error) {
+	return s.requestStop(ctx, actor, op, workerID, reason, true)
+}
+
+func (s *Store) requestStop(ctx context.Context, actor Actor, op Op, workerID, reason string, withdraw bool) (string, error) {
+	trimmedReason := strings.TrimSpace(reason)
+	closeReason := trimmedReason
+	if withdraw && closeReason == "" {
+		closeReason = "withdrawn"
+	}
 	req := struct {
 		WorkerID string `json:"worker_id"`
 		Reason   string `json:"reason"`
-	}{WorkerID: strings.TrimSpace(workerID), Reason: strings.TrimSpace(reason)}
+		Withdraw bool   `json:"withdraw,omitempty"`
+	}{WorkerID: strings.TrimSpace(workerID), Reason: trimmedReason, Withdraw: withdraw}
 	rec, err := run(ctx, s, actor, op, "request_stop", req, func(q *db.Queries, _ *sql.Tx) (StopReceipt, error) {
 		w, err := coordinatorWorker(ctx, q, actor, workerID)
 		if err != nil {
@@ -97,7 +116,7 @@ func (s *Store) RequestStop(ctx context.Context, actor Actor, op Op, workerID, r
 		}
 		round, err := q.GetUnsettledWorkerRound(ctx, w.ID)
 		if db.IsNoRows(err) {
-			return StopReceipt{WorkerID: w.ID}, nil
+			return StopReceipt{WorkerID: w.ID, Withdraw: withdraw, Reason: closeReason}, nil
 		}
 		if err != nil {
 			return StopReceipt{}, err
@@ -105,7 +124,7 @@ func (s *Store) RequestStop(ctx context.Context, actor Actor, op Op, workerID, r
 		if _, err := RecordStopTx(ctx, q, round.JobID, Stop{ID: op.ID, By: StopByCoordinator, Reason: reason}, s.stamp()); err != nil {
 			return StopReceipt{}, err
 		}
-		return StopReceipt{WorkerID: w.ID, JobID: round.JobID}, nil
+		return StopReceipt{WorkerID: w.ID, JobID: round.JobID, Withdraw: withdraw, Reason: closeReason}, nil
 	})
 	if err != nil {
 		return "", err

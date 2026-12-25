@@ -600,7 +600,7 @@ func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op worker
 	case snap.View.Admits(workerstate.OpWithdraw):
 		closeOp := op
 		if hasRound && latest.SettledAt == "" {
-			jobID, err := s.Reader.Records.RequestStop(ctx, actor, op, snap.Worker.ID, reason)
+			jobID, err := s.Reader.Records.RequestWithdrawStop(ctx, actor, op, snap.Worker.ID, reason)
 			if err != nil {
 				return Stop{}, err
 			}
@@ -640,19 +640,29 @@ func (s *Service) replayStop(ctx context.Context, actor workerrecords.Actor, op 
 			return Stop{}, false, workerrecords.ErrOperationConflict
 		}
 		out.JobID = rec.JobID
-		if rec.JobID == "" {
-			return out, true, nil
+		if rec.JobID != "" {
+			job, found, err := s.Reader.readJob(ctx, rec.JobID)
+			if err != nil {
+				return Stop{}, false, err
+			}
+			if found && job.Status.IsTerminal() {
+				out.Status = job.Status
+				out.Result = job.Result
+			} else if err := cancel(ctx, rec.JobID); err != nil {
+				return out, true, err
+			}
 		}
-		job, found, err := s.Reader.readJob(ctx, rec.JobID)
-		if err != nil {
-			return Stop{}, false, err
+		if rec.Withdraw {
+			closeReason := strings.TrimSpace(rec.Reason)
+			if closeReason == "" {
+				closeReason = "withdrawn"
+			}
+			if _, err := s.Reader.Records.Close(ctx, actor, workerrecords.Op{ID: op.ID + ":close"}, snap.Worker.ID, closeReason); err != nil {
+				return Stop{}, true, err
+			}
+			out.Withdrawn = true
 		}
-		if found && job.Status.IsTerminal() {
-			out.Status = job.Status
-			out.Result = job.Result
-			return out, true, nil
-		}
-		return out, true, cancel(ctx, rec.JobID)
+		return out, true, nil
 	case "close":
 		var rec workerrecords.CloseReceipt
 		if err := json.Unmarshal(raw, &rec); err != nil {

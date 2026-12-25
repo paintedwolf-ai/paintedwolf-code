@@ -884,3 +884,67 @@ func TestRepeatedStopNeverHitsLaterRound(t *testing.T) {
 		t.Fatalf("job-b stop = %+v err=%v, want nil", stopB, err)
 	}
 }
+
+// Withdrawing a waiting worker with an unsettled round records the withdrawal
+// on the stop operation: if Close is interrupted after cancel settles the round,
+// replaying the operation finishes Close and returns Withdrawn=true, and a
+// further replay after Close still returns Withdrawn=true without re-canceling.
+func TestRepeatedWithdrawStopFinishesInterruptedCloseAndPreservesWithdrawn(t *testing.T) {
+	f := newFixture(t)
+	f.job(t, "producer-job", api.WorkerStatusRunning, "")
+	f.job(t, "job-wait", api.WorkerStatusPending, "")
+	f.jobs["job-wait"].AfterWorkers = []string{"producer-job"}
+	_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit-wait"), f.workerID, workerrecords.RoundSpec{
+		JobID: "job-wait", ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit waiting round", err)
+	if v := f.state(t); v.State != workerstate.Waiting {
+		t.Fatalf("initial state = %+v, want waiting", v)
+	}
+
+	// Interrupt Close after cancel settles the round.
+	_, err = f.db.ExecContext(t.Context(), `CREATE TRIGGER refuse_close BEFORE UPDATE OF closed_at ON workers BEGIN SELECT RAISE(ABORT, 'close interrupted'); END`)
+	testutil.FailErr(t, "install close interruption trigger", err)
+
+	var canceled []string
+	cancel := func(_ context.Context, jobID string) error {
+		canceled = append(canceled, jobID)
+		f.settle(t, jobID, "canceled", "")
+		f.jobs[jobID].Status = api.WorkerStatusCanceled
+		return nil
+	}
+
+	if _, err := f.svc.Stop(t.Context(), f.coord, op("withdraw-wait"), "surveyor", "no longer needed", cancel); err == nil {
+		t.Fatal("first withdraw succeeded despite interrupted Close, want error")
+	}
+	w, err := f.records.Worker(t.Context(), f.coord, f.workerID)
+	testutil.FailErr(t, "read worker after interrupted close", err)
+	if w.ClosedAt != "" {
+		t.Fatalf("worker closed_at = %q after interrupted Close, want open", w.ClosedAt)
+	}
+
+	// Remove the failure and replay the same stop operation: must finish Close.
+	_, err = f.db.ExecContext(t.Context(), `DROP TRIGGER refuse_close`)
+	testutil.FailErr(t, "drop close trigger", err)
+
+	replayed, err := f.svc.Stop(t.Context(), f.coord, op("withdraw-wait"), "surveyor", "no longer needed", cancel)
+	testutil.FailErr(t, "replay interrupted withdraw", err)
+	if !replayed.Withdrawn || replayed.JobID != "job-wait" || replayed.Status != api.WorkerStatusCanceled {
+		t.Fatalf("replayed withdraw = %+v, want Withdrawn=true JobID=job-wait Status=canceled", replayed)
+	}
+	w, err = f.records.Worker(t.Context(), f.coord, f.workerID)
+	testutil.FailErr(t, "read worker after replay", err)
+	if w.ClosedAt == "" {
+		t.Fatal("worker remained open after replaying interrupted withdraw")
+	}
+
+	// Replaying again after Close already succeeded preserves Withdrawn=true without re-canceling.
+	again, err := f.svc.Stop(t.Context(), f.coord, op("withdraw-wait"), "surveyor", "no longer needed", cancel)
+	testutil.FailErr(t, "replay completed withdraw", err)
+	if !again.Withdrawn || again.JobID != "job-wait" || again.Status != api.WorkerStatusCanceled {
+		t.Fatalf("second replay = %+v, want Withdrawn=true JobID=job-wait Status=canceled", again)
+	}
+	if !slices.Equal(canceled, []string{"job-wait"}) {
+		t.Fatalf("canceled = %v, want only one cancel of job-wait", canceled)
+	}
+}
