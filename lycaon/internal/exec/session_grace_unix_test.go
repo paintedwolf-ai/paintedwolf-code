@@ -279,6 +279,54 @@ func TestKillAndReleaseShareOneEnd(t *testing.T) {
 	}
 }
 
+// One command that is slow to end holds up nobody but those who ask for its
+// result: a caller that stops several commands gets on to the next.
+func TestAnEndInProgressHoldsUpNoOtherCaller(t *testing.T) {
+	leader, member := osprocess.Incarnation{PID: trackedSession, Start: 1}, osprocess.Incarnation{PID: 101, Start: 2}
+	table := newMortalProcesses()
+	table.sessions[member] = trackedSession
+	ops := table.companion().sessionOps
+	ending, proceed := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	list := ops.sessionMembers
+	ops.sessionMembers = func(sid int) ([]osprocess.Incarnation, error) {
+		once.Do(func() { close(ending); <-proceed })
+		return list(sid)
+	}
+	signals := recordSignals(&ops)
+	guard := &unixGuard{ops: guardOps{sessionOps: ops}, leader: leader, reaped: true, terminated: true, snapshot: []osprocess.Incarnation{member}}
+	cmd := &exec.Cmd{}
+	go guard.kill(cmd)
+	testutil.AwaitClosed(t, "the end begins", ending)
+
+	others := make(chan struct{})
+	go func() {
+		defer close(others)
+		guard.terminate(cmd)
+		guard.kill(cmd)
+		guard.relay(cmd, syscall.SIGTERM)
+		guard.settledProcesses()
+		guard.confirmEnding(cmd, nil)
+	}()
+	testutil.AwaitClosed(t, "the other callers return", others)
+	if got := signals.to(member.PID); len(got) > 0 {
+		t.Errorf("the other callers sent %v beside the end", got)
+	}
+	released := make(chan struct{})
+	var err error
+	var running bool
+	go func() {
+		defer close(released)
+		err = guard.release()
+		_, running = table.sessions[member]
+	}()
+	close(proceed)
+	testutil.AwaitClosed(t, "the command settles", released)
+	if err != nil || running {
+		t.Errorf("the command settled with %v while its program ran: %t", err, running)
+	}
+}
+
 // waitForSessionEmpty waits until no process of the session can run any more.
 func waitForSessionEmpty(t *testing.T, sid int) {
 	t.Helper()

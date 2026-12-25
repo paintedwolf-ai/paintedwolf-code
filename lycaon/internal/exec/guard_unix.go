@@ -96,6 +96,8 @@ type unixGuard struct {
 	// end is the session's one end. Programs that outlived its whole time limit do
 	// not get another one; release only looks at them again.
 	end *sessionEnd
+	// ended is closed when end has run. Until then its fields belong to it alone.
+	ended chan struct{}
 	// sessionLeft is what the end of the session left running, launchLeft what the
 	// supervisor or the sandbox's own end did.
 	sessionLeft, launchLeft error
@@ -232,6 +234,7 @@ func (g *unixGuard) wait(cmd *exec.Cmd) error {
 // g.mu, so waiting releases it.
 func (g *unixGuard) finishSessionLocked(held bool) {
 	if g.end != nil {
+		g.endSessionLocked(held)
 		return
 	}
 	grace := g.ops.newSessionEnd(g.leader, held, g.snapshot)
@@ -247,15 +250,25 @@ func (g *unixGuard) finishSessionLocked(held bool) {
 	g.endSessionLocked(held)
 }
 
-// endSessionLocked kills the rest of the session and reports whether it killed any.
+// endSessionLocked kills the rest of the session and reports whether it killed
+// any. The end runs without g.mu: it can take its whole limit, and a caller that
+// stops several commands must get on to the next. A second call waits for it.
 func (g *unixGuard) endSessionLocked(held bool) bool {
 	if g.end != nil {
+		g.mu.Unlock()
+		<-g.ended
+		g.mu.Lock()
 		return false
 	}
 	g.end = g.ops.newSessionEnd(g.leader, held, g.snapshot)
 	g.end.unlisted = g.snapshotErr
-	g.sessionLeft = g.end.run()
+	g.ended = make(chan struct{})
+	g.mu.Unlock()
+	left := g.end.run()
+	g.mu.Lock()
+	g.sessionLeft = left
 	g.snapshot, g.snapshotErr = g.end.known, g.end.unlisted
+	close(g.ended)
 	return len(g.end.killed) > 0
 }
 
@@ -450,6 +463,9 @@ func (g *unixGuard) confirmEnding(cmd *exec.Cmd, waitDone <-chan struct{}) bool 
 // the scan) are signalled. A SIGKILL then ends the session; before the reap, wait
 // does that once the leader has exited.
 func (g *unixGuard) signalLocked(cmd *exec.Cmd, sig syscall.Signal) signalDelivery {
+	if g.end != nil {
+		return signalDelivery{} // the end signals whom it must
+	}
 	if g.supervised {
 		if g.reaped {
 			return signalDelivery{}
