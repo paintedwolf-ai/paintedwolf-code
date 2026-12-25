@@ -184,8 +184,9 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([
 		PrincipalID: sessionID,
 	}
 
+	scopeToSelf := s.isWorker && sessionID != strings.TrimSpace(s.childSessionID)
 	var authorizedHandles map[string]bool
-	if s.isWorker && sessionID != strings.TrimSpace(s.childSessionID) {
+	if scopeToSelf {
 		workerActor := actor
 		if s.childSessionID != "" {
 			workerActor = workerrecords.Actor{
@@ -233,11 +234,11 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([
 		}
 		// Prove worker ownership from positive task/round bindings before calling
 		// Result so denied peers neither leak nor affect completeness.
-		if s.isWorker && !authorizedHandles[overlayID] {
+		if scopeToSelf && !authorizedHandles[overlayID] {
 			continue
 		}
 		resRef, err := s.records.Result(ctx, actor, overlayID)
-		if err != nil || strings.TrimSpace(resRef.WorkerID) == "" || strings.TrimSpace(resRef.JobID) == "" || (s.isWorker && resRef.WorkerID != s.workerID) {
+		if err != nil || strings.TrimSpace(resRef.WorkerID) == "" || strings.TrimSpace(resRef.JobID) == "" || (scopeToSelf && resRef.WorkerID != s.workerID) {
 			return nil, &coordinationrecords.OverlayDataUnavailableError{
 				OverlayID: overlayID,
 				Stage:     "result",
