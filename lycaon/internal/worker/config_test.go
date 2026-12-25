@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -54,6 +56,13 @@ func TestWorkerHonorsProviderEmptyCompletionRetryability(t *testing.T) {
 	}
 	if executionErrorRetryable(&providerretry.ProviderRequestRejectedError{Status: 400}) {
 		t.Fatal("worker retried request rejection")
+	}
+}
+
+func TestAWorkerThatCannotBeReadBackIsNotTriedAgain(t *testing.T) {
+	err := fmt.Errorf("publish checkpoint: %w", &workspace.BranchUnreadableError{Root: "/workers/job", Err: errors.New("damaged")})
+	if workerAttemptRetryable(&api.WorkerTask{Attempt: 1}, err) {
+		t.Fatal("another attempt would run the model again and end the same way")
 	}
 }
 

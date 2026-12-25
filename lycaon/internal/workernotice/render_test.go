@@ -3,6 +3,7 @@ package workernotice_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -83,5 +84,13 @@ func TestRenderExecuteFailureNamesTheFolderObjectsAreBorrowedFrom(t *testing.T) 
 	out := renderer.RenderExecuteFailure(errors.Join(worker.ErrWorkerBranchClaimFailed, &privategit.BorrowedObjectsError{Folder: "/library/objects"}))
 	if !strings.Contains(out.Message, "/library/objects") || !strings.Contains(out.SuggestedAction, "/library/objects") {
 		t.Fatalf("the folder to attach is not named: %+v", out)
+	}
+}
+
+func TestRenderExecuteFailureNamesTheFolderOfAWorkerThatCannotBeReadBack(t *testing.T) {
+	renderer := workernotice.NewRenderer(loadWorkerFailureNoticeCatalog(t))
+	out := renderer.RenderExecuteFailure(fmt.Errorf("publish: %w", &workspace.BranchUnreadableError{Root: "/workers/job", Err: errors.New("damaged")}))
+	if out.Code != "worker_workspace_unavailable" || !strings.Contains(out.Message, "/workers/job") {
+		t.Fatalf("the folder with the worker's files is not named: %+v", out)
 	}
 }

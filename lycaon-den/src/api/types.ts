@@ -17530,7 +17530,7 @@ export interface components {
          * @description Derived workspace state for this worker.
          * @enum {string}
          */
-        WorkerRosterWorkspaceState: "shared" | "retained" | "preparing" | "refreshed" | "reset" | "recovering";
+        WorkerRosterWorkspaceState: "shared" | "retained" | "preparing" | "refreshed" | "reset" | "recovering" | "unreadable";
         OverlayMergeSharedPath: {
             path: string;
             /** @description Handles of the pending results that change this path. */
