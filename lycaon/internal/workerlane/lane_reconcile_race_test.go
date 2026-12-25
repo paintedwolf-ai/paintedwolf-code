@@ -445,7 +445,7 @@ func (w *barrierWorkspaces) BranchUsable(branchRoot string) (bool, error) {
 // leaves the branch alone, and it is gone after the next clean-up at the latest.
 func TestAGivenUpLaneAndTheCleanUpDoNotWaitForEachOther(t *testing.T) {
 	f := newRealReconcileFixture(t)
-	wantViewID := laneViewID(f.workerID, 1)
+	wantViewID := workeridentity.LaneName(f.workerID, 1)
 	createdRoot := ""
 	reconcileDone := make(chan error, 1)
 	f.ws.onCreated = func(viewID string, binding *workspace.Binding) error {
