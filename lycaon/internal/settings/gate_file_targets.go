@@ -163,7 +163,7 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 }
 
 // storedPath follows links to the file an action reaches through declared[i].
-func storedPath(action hitl.ProposedAction, declared []hitl.FileTarget, i int) string {
+func storedPath(action hitl.ProposedAction, declared []hitl.NativePathTarget, i int) string {
 	path := strings.TrimSpace(declared[i].Path)
 	if resolved := action.Invocation.ResolvedFiles; len(resolved) == len(declared) && strings.TrimSpace(resolved[i]) != "" {
 		path = strings.TrimSpace(resolved[i])
