@@ -14416,7 +14416,7 @@ export interface components {
             line: number;
             column: number;
             /** @enum {string} */
-            state: "not_started" | "reached" | "untaken";
+            state: "not_started" | "reached";
         };
         CommandProgramReceiptPage: {
             program: components["schemas"]["CommandProgramReceipt"];
