@@ -230,6 +230,9 @@ const (
 	// ApiErrorCodeWorktreeUnavailable named worktree checkout is retired, missing
 	// on disk, or failed registration verification
 	ApiErrorCodeWorktreeUnavailable ApiErrorCode = "worktree_unavailable"
+	// ApiErrorCodeWorktreeUnreadable stored worktree records could not be read;
+	// says nothing about the checkout itself
+	ApiErrorCodeWorktreeUnreadable ApiErrorCode = "worktree_unreadable"
 	// ApiErrorCodeGitStateChanged checkout HEAD or working-tree state changed
 	// since preview; refresh before retrying
 	ApiErrorCodeGitStateChanged ApiErrorCode = "git_state_changed"
@@ -1144,6 +1147,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeWorktreeLandBlocked,
 	ApiErrorCodeWorktreeNotFound,
 	ApiErrorCodeWorktreeUnavailable,
+	ApiErrorCodeWorktreeUnreadable,
 	ApiErrorCodeGitStateChanged,
 	ApiErrorCodeInternalError,
 	ApiErrorCodeInvalidJson,
@@ -2242,6 +2246,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeFileOperationCapacity:
 		return 429
 	case ApiErrorCodeDiagnosticsExportFailed,
+		ApiErrorCodeWorktreeUnreadable,
 		ApiErrorCodeInternalError,
 		ApiErrorCodeSourceMoveIncomplete,
 		ApiErrorCodeSourceRecoveryFailed,

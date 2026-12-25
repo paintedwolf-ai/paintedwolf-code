@@ -366,6 +366,10 @@ values:
     comment: >-
       named worktree checkout is retired, missing on disk, or failed registration verification
     groups: [worktree_missing]
+  - id: worktree_unreadable
+    status: 500
+    comment: >-
+      stored worktree records could not be read; says nothing about the checkout itself
   - id: git_state_changed
     status: 409
     comment: >-

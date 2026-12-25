@@ -7,4 +7,6 @@ const (
 	BlockerActiveWork = "active_work"
 	// BlockerBoundElsewhere is another chat that uses the worktree.
 	BlockerBoundElsewhere = "bound_elsewhere"
+	// BlockerOwnWorktree is the asking chat's own worktree.
+	BlockerOwnWorktree = "own_worktree"
 )

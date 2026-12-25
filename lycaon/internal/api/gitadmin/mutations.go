@@ -4,11 +4,13 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -91,6 +93,28 @@ func operationNoticeDetails(err error) map[string]any {
 	}
 }
 
+func (s *Handler) failOwnWorktreeBranch(w http.ResponseWriter) {
+	s.responses.FailDetails(w, wire.ApiErrorCodeGitCheckoutFailed, map[string]any{"blocker": httpio.BlockerOwnWorktree},
+		"This chat stays on its worktree branch. Return to the project folder before switching branches.")
+}
+
+// failWorktreeInUse names the chat that works in the folder to a person who may
+// open that chat.
+func (s *Handler) failWorktreeInUse(w http.ResponseWriter, r *http.Request, repoID, worktreeID, sessionID string) {
+	details := map[string]any{
+		"blocker":          httpio.BlockerBoundElsewhere,
+		"repo_id":          repoID,
+		"worktree_id":      worktreeID,
+		"actor_session_id": sessionID,
+	}
+	if people.MayInvoke(requestscope.Caller(r), "getSession") {
+		if chat, err := s.SessionStore.Get(r.Context(), sessionID); err == nil && chat != nil && strings.TrimSpace(chat.Title) != "" {
+			details["chat_title"] = strings.TrimSpace(chat.Title)
+		}
+	}
+	s.responses.FailDetails(w, wire.ApiErrorCodeSessionNotIdle, details, "Another chat is using this worktree.")
+}
+
 // HandleGitBranches lists the repository's local branches for the Git tab picker.
 func (s *Handler) HandleGitBranches(w http.ResponseWriter, r *http.Request) {
 	mgr := s.git
@@ -129,7 +153,7 @@ func (s *Handler) HandleGitCheckout(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if bound {
-				s.responses.Fail(w, wire.ApiErrorCodeGitCheckoutFailed, "This chat stays on its worktree branch. Return to the project folder before switching branches.")
+				s.failOwnWorktreeBranch(w)
 				return
 			}
 		}
@@ -138,8 +162,17 @@ func (s *Handler) HandleGitCheckout(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if target.BoundToSession || target.BoundToAny {
-		s.responses.Fail(w, wire.ApiErrorCodeGitCheckoutFailed, "This chat stays on its worktree branch. Return to the project folder before switching branches.")
+	bound, err := s.Worktrees.SessionsBoundTo(r.Context(), target.Repo.Toplevel)
+	if err != nil {
+		requestscope.FailCheckout(s.responses, w, r, err)
+		return
+	}
+	switch {
+	case slices.Contains(bound, target.SessionID):
+		s.failOwnWorktreeBranch(w)
+		return
+	case len(bound) > 0:
+		s.failWorktreeInUse(w, r, target.BaseRepo.ID, target.Checkout.ID, bound[0])
 		return
 	}
 	if strings.TrimSpace(req.Branch) == "" {
@@ -152,7 +185,6 @@ func (s *Handler) HandleGitCheckout(w http.ResponseWriter, r *http.Request) {
 		expectedHead = &v
 	}
 	ctx := s.lockedMutationContext(r.Context(), target, expectedHead, 0)
-	var err error
 	if req.Create {
 		err = mgr.CreateBranch(ctx, target.Repo.Toplevel, req.Branch)
 	} else {
