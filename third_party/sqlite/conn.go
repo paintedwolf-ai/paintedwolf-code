@@ -40,6 +40,7 @@ type conn struct {
 	canceled           atomic.Int32
 	canceledRegistered bool
 	progress           func() bool
+	onColumns          func([]ColumnInfo)
 	rowLimit           int
 
 	// waitingForLock is set while retry waits for a shared-cache lock, so
@@ -414,6 +415,10 @@ func (c *conn) ColumnInfo(query string) (_ []ColumnInfo, err error) {
 		}
 	}()
 
+	return c.stmtColumnInfo(pstmt)
+}
+
+func (c *conn) stmtColumnInfo(pstmt uintptr) ([]ColumnInfo, error) {
 	n, err := c.columnCount(pstmt)
 	if err != nil {
 		return nil, err

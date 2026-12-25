@@ -28,7 +28,7 @@ func TestPythonManagedHTTPStopFacts(t *testing.T) {
 		{"unrelated stop", pythonruntime.TerminalStop{Code: policycode.CommandRevisionConflict}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			reject := pythonTerminalRejectionForTurn(&portablepython.ToolResponse{Stop: &tc.stop}, tools.ToolContext{})
+			reject := pythonTerminalRejectionForTurn(&portablepython.ToolResponse{Stop: &tc.stop}, tools.ToolContext{}, nil)
 			if reject.Code.String() != tc.stop.Code.String() || reject.Data["python_guest"] != true {
 				t.Fatal("terminal refusal lost its code or Python provenance")
 			}
@@ -50,7 +50,7 @@ func TestWorkerHTTPFailureMatchesPythonOwner(t *testing.T) {
 		ExecutionID: "worker-execution", Backend: pythonruntime.BackendNativeAOT, ExitCode: 1, AdmissionEvidence: evidence,
 		Stop: &pythonruntime.TerminalStop{OperationID: "request-1", Code: policycode.HttpRequestFailed, Reason: "response ended before completion"},
 	}
-	got := pythonTerminalRejectionForTurn(response, tools.ToolContext{})
+	got := pythonTerminalRejectionForTurn(response, tools.ToolContext{}, nil)
 	if !reflect.DeepEqual(got, pyhttpfixture.WorkerHTTPFailure()) {
 		t.Fatalf("worker render fixture differs from direct Python terminal observation: %+v", got)
 	}

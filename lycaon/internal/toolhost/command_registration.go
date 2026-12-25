@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/hostprocess"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
@@ -170,7 +171,7 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 	}
 	recordDirectPythonPlaces(tc.Effects.Out, resp)
 	recordPythonOutsidePaths(tc.Effects.Out, resp, pythonUsableFolderVars(layout))
-	terminalReject := pythonTerminalRejectionForTurn(resp, tc)
+	terminalReject := pythonTerminalRejectionForTurn(resp, tc, boundary)
 	stopCode := ""
 	if terminalReject != nil {
 		stopCode = terminalReject.Code.String()
@@ -286,9 +287,14 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	recordCommandPythonPlaces(cmdReq.ToolCtx.Effects.Out, resp)
 	recordPythonOutsidePaths(cmdReq.ToolCtx.Effects.Out, resp, pythonUsableFolderVars(layout))
 	out := command.PythonExecutionResponse{
-		ExitCode: resp.ExitCode,
-		Stdout:   resp.Stdout,
-		Stderr:   resp.Stderr,
+		ExitCode:  resp.ExitCode,
+		Stdout:    resp.Stdout,
+		Stderr:    resp.Stderr,
+		Untrusted: resp.Untrusted,
+	}
+	if resp.CopyRefused != nil {
+		out.CopyRelations = resp.CopyRefused.Relations
+		out.CopyTarget = resp.CopyRefused.Target
 	}
 	completed, uncertain := pythonEffects(resp)
 	out.CompletedEffects, out.UncertainEffects = int(completed), int(uncertain)
@@ -393,9 +399,13 @@ func buildPortablePythonRequest(
 	door := native.NewPythonMutationDoor(tc, roots)
 	editorBridge := newEditorDocumentsBridge(ctx, tc, roots)
 
+	var workspaceHelp func(context.Context, string, string) (string, error)
+	if hasMatchedDatabaseRoot(tc.Host.Databases, roots) {
+		workspaceHelp = renderWorkspaceHelp
+	}
 	http.Tool = tc
 	return portablepython.ToolRequest{
-		Databases:          portablepython.DatabaseAccess{Open: pythonDatabases(ctx, boundary, tc, roots, initiatingTool, !readOnly && runnerEffects.AllowMutation), Help: renderWorkspaceHelp},
+		Databases:          portablepython.DatabaseAccess{Open: pythonDatabases(ctx, boundary, tc, roots, initiatingTool, !readOnly && runnerEffects.AllowMutation), Help: workspaceHelp},
 		Settlement:         pythonSettlement(tc, door, editorBridge),
 		ManagedRequestHelp: authority.ResolvesSecrets,
 		HTTP:               http,

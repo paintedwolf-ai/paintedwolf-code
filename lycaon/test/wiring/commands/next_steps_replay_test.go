@@ -2,6 +2,7 @@ package commands
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -17,6 +18,7 @@ import (
 type replaySession struct {
 	*commandProgramSession
 	config *llm.MockConfig
+	calls  int
 }
 
 // replay starts a session whose model calls whatever tool the test names next.
@@ -31,7 +33,8 @@ func (p *programHost) replay(t *testing.T) *replaySession {
 // call submits one tool call and returns its delivered result message.
 func (s *replaySession) call(t *testing.T, tool string, args map[string]any) *wire.ToolResult {
 	t.Helper()
-	s.config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: t.Name() + tool, Name: tool, Args: args}}
+	s.calls++
+	s.config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: fmt.Sprintf("%s%s%d", t.Name(), tool, s.calls), Name: tool, Args: args}}
 	testutil.FailErr(t, "prompt", s.prompt(t.Context()))
 	msgs, err := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
 	testutil.FailErr(t, "read transcript", err)

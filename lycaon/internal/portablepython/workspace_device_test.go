@@ -59,7 +59,7 @@ func (p *deviceProbe) Open(ctx context.Context, path string, ro bool) (*shell.Le
 	}
 	p.leases.Add(1)
 	return &shell.Lease{RootID: "root", New: true, ReadOnly: true, Memory: true, Source: p,
-		Validate:  func(ctx context.Context) error { return ctx.Err() },
+		Validate:  func(ctx context.Context, _ ...string) error { return ctx.Err() },
 		Authorize: func(ctx context.Context, id string) error { return ctx.Err() },
 		Close:     func() error { p.leases.Add(-1); return nil }}, nil
 }
@@ -67,7 +67,7 @@ func (p *deviceProbe) Open(ctx context.Context, path string, ro bool) (*shell.Le
 func newDeviceProbe(t *testing.T) (*workspaceDevice, *deviceProbe) {
 	t.Helper()
 	p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
-	s := newWorkspaceSession(t.Context(), Databases{Namespace: "db", Order: []string{"src.db"}, Roots: map[string]string{"src.db": "private"}, Broker: p, Budget: p, Validate: func(ctx context.Context, _ ...string) error { return ctx.Err() }}, pythonruntime.NewStopLatch(nil), p)
+	s := newWorkspaceSession(t.Context(), Databases{Namespace: "db", Order: []string{"src.db"}, Roots: map[string]string{"src.db": "private"}, Broker: p, Budget: p, Validate: func(ctx context.Context, _ ...string) error { return ctx.Err() }, Refusal: testRefusal}, pythonruntime.NewStopLatch(nil), p)
 	d := &workspaceDevice{session: s}
 	t.Cleanup(func() {
 		_ = d.end()
@@ -112,7 +112,7 @@ func TestWorkspaceDeviceBounds(t *testing.T) {
 		t.Fatal(errno)
 	}
 	refusal := make([]byte, 64)
-	if n, errno := f.Read(refusal); errno != 0 || string(refusal[:n]) != `{"error":"limit"}` || len(d.session.connections) != 0 {
+	if n, errno := f.Read(refusal); errno != 0 || string(refusal[:n]) != limitReply || len(d.session.connections) != 0 {
 		t.Fatalf("oversized frame: errno=%v reply=%s", errno, refusal[:n])
 	}
 	if errno := f.Close(); errno != 0 || p.held.Load() != 0 {

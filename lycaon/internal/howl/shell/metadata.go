@@ -130,6 +130,9 @@ func (s *session) listObjects(ctx context.Context, db string) (proof, error) {
 		if strings.HasPrefix(schema.Fold(table), "howl_") || strings.HasPrefix(schema.Fold(table), "sqlite_") {
 			continue
 		}
+		if allowed, _ := s.store.policy.MayRead(db, table); !allowed {
+			continue
+		}
 		visible, err := s.store.objects(ctx, db, table)
 		if err != nil {
 			if kind == "view" {

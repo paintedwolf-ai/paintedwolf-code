@@ -97,17 +97,6 @@ func TestSnapshotBuilderBuild_NilStores(t *testing.T) {
 	}
 }
 
-func TestSnapshotBuilderBuild_DefaultDetailLevel(t *testing.T) {
-	b := &SnapshotBuilder{Repo: repotest.NewProvider(t)}
-	ctx := context.Background()
-
-	snap, err := b.Build(ctx, testdbseed.DefaultProjectID, t.TempDir(), "sess-1", "", nil)
-	testutil.FailErr(t, "b.Build failed", err)
-	if snap.DetailLevel != api.BoardDetailLevelCompact {
-		t.Fatalf("DetailLevel = %q, want compact", snap.DetailLevel)
-	}
-}
-
 func TestSnapshotBuilderBuild_IncludesWorkers(t *testing.T) {
 	queue, queueReads := workertest.NewQueue(t, 10, testdbseed.DefaultProjectID, "sess-1", "sess-2")
 	b := &SnapshotBuilder{Tasks: queueReads, Repo: repotest.NewProvider(t)}

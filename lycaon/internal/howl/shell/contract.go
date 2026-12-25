@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -24,6 +25,9 @@ type Invocation struct {
 	Binding    string
 	Previews   Previews
 	AdmitWrite func(context.Context, Write) error
+	// CopyState optionally shares host-invocation copy-refusal and untrusted
+	// state across multiple connections or readers in one invocation.
+	CopyState *CopyState
 }
 
 // Broker resolves operands by identity and supplies private, non-agent paths.
@@ -39,9 +43,14 @@ type Broker interface {
 // session, scope and attachment incarnation. Authorize checks historical
 // dependencies by opaque ID, including peers absent from the SQL connection.
 type Lease struct {
-	RootID   string
-	Path     string
-	Source   relation.Source
+	RootID string
+	Path   string
+	Source relation.Source
+	// RecordReaders binds the record relations this root serves. Nil binds none.
+	RecordReaders *recordrelations.Readers
+	// Reach pins per-relation reach, execution-capability and topology rules
+	// for this lease. Nil means unrestricted.
+	Reach    *recordrelations.Reach
 	ReadOnly bool
 	// New grants exclusive bootstrap authority. Memory additionally
 	// forbids disk creation and requires a read-only user connection.
@@ -150,6 +159,10 @@ type Result struct {
 	Status             int
 	IncompleteEvidence bool
 	OutputTruncated    bool
+	// Untrusted is true when any cursor fetched a row with its untrusted flag
+	// set while an untrusted column of that relation was in the statement's
+	// read set.
+	Untrusted bool
 	// UnresolvedCalls counts call sites that incomplete reads of calls
 	// omitted because no unique callee was proven. They are listed in
 	// unresolved_calls.
@@ -164,6 +177,17 @@ type Result struct {
 	// Statements records each completed statement's typed status and
 	// resource-limit attribution before stderr formatting.
 	Statements []StatementResult
+	// Coverage holds typed incompleteness entries reported by record readers.
+	Coverage              []recordrelations.CoverageEntry
+	UncreditedRecordReads []UncreditedRecordRead
+}
+
+// UncreditedRecordRead records an evidence relation read that did not earn
+// delivery credit and the typed reason why.
+type UncreditedRecordRead struct {
+	Relation     string
+	EvidenceKind string
+	Reason       string
 }
 
 // StatementResult holds one completed statement's typed identity, status,

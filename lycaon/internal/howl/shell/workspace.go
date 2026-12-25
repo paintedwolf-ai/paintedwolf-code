@@ -12,8 +12,10 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/graphsql"
+	"github.com/lycaon/lycaon/internal/howl/internal/recordsql"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"modernc.org/sqlite"
 )
 
@@ -59,19 +61,17 @@ type session struct {
 	opts                         Options
 	bindings                     map[string]any
 	delivered, bytes, statements int
-	// unresolved counts call sites in the current statement's scope that
-	// are listed in unresolved_calls instead of calls.
-	unresolved int64
-	// limited counts files the current statement's reads left out at the
-	// resource limit; unscoped marks such a read of a relation a path prefix
-	// does not narrow.
-	limited  int64
-	unscoped bool
-	retired  map[string]bool
-	result   Result
-	module   *graphsql.Module
-	spent    time.Duration
-	release  func()
+	retired                      map[string]bool
+	result                       Result
+	module                       *graphsql.Module
+	records                      *recordsql.Module
+	copyState                    *CopyState
+	// scripts holds the invocation's whole input, when it is known.
+	scripts []string
+	// askPlanned is the last statement whose approvals were requested.
+	askPlanned int
+	spent      time.Duration
+	release    func()
 }
 
 func privatePath(path string, readonly, create bool) (string, error) {
@@ -120,9 +120,14 @@ func openWorkspace(ctx context.Context, in Invocation, operand string, readonly 
 
 func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (*session, error) {
 	var err error
+	cs := in.CopyState
+	if cs == nil {
+		cs = NewCopyState()
+	}
 	s := &session{
-		retired: map[string]bool{},
-		store:   workspaceStore{in: in, driver: sqlite.NewPrivateDriver(), leases: map[string]*Lease{"main": main}, generations: map[string]int64{}},
+		retired:   map[string]bool{},
+		copyState: cs,
+		store:     workspaceStore{in: in, driver: sqlite.NewPrivateDriver(), leases: map[string]*Lease{"main": main}, generations: map[string]int64{}},
 	}
 	ok := false
 	defer func() {
@@ -149,10 +154,24 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 			return nil, err
 		}
 	}
-	s.store.policy = admit.Policy{ReadOnly: readonly || main.ReadOnly, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, schema.CatalogSchema: true}, Sourceless: map[string]bool{"main": main.Records}}
+	s.records, err = recordsql.Register(s.store.driver)
+	if err != nil {
+		return nil, err
+	}
+	s.records.SetBudget(in.Budget)
+	if err := s.records.Bind("main", main.RecordReaders); err != nil {
+		return nil, err
+	}
+	s.records.BindReach("main", main.Reach)
+	ro := readonly || main.ReadOnly
+	if main.Reach != nil && main.Reach.CommandScope == recordrelations.CommandScopeRecords {
+		ro = true
+	}
+	s.store.policy = admit.Policy{ReadOnly: ro, Records: main.Records, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, schema.CatalogSchema: true}, Sourceless: map[string]bool{"main": main.Records}, Reach: main.Reach}
 	if err := s.store.openMain(ctx, main); err != nil {
 		return nil, err
 	}
+	s.records.SetOrigin("main", main.RootID, "")
 	if main.Staged != nil {
 		if s.store.policy.ReadOnly {
 			return nil, fail(Admission, "read-only staged lease")
@@ -280,6 +299,10 @@ func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 	if err != nil {
 		return err
 	}
+	records, err := schema.Records()
+	if err != nil {
+		return err
+	}
 	for _, o := range objects {
 		s.policy.Objects[o.Qualified()] = o
 		if o.Kind == schema.Catalog {
@@ -288,12 +311,19 @@ func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 			}
 		}
 	}
+	for _, o := range records {
+		s.policy.Objects[o.Qualified()] = o
+	}
 	var n int
 	if err := s.c.QueryRowContext(ctx, "SELECT count(*) FROM main.sqlite_schema").Scan(&n); err != nil {
 		return err
 	}
 	if n == 0 && bootstrap {
-		if err := s.create(ctx, objects); err != nil {
+		layout := objects
+		if s.leases["main"].Records {
+			layout = records
+		}
+		if err := s.create(ctx, layout); err != nil {
 			return err
 		}
 	}
@@ -351,12 +381,15 @@ func (s *workspaceStore) createLayout(ctx context.Context, alias string, objects
 			}
 		}
 	}
-	if s.leases[alias].Records {
-		// The records entry holds only the private schema.
-		objects = nil
-	}
 	for _, o := range objects {
 		if o.Kind == schema.Catalog || o.Kind == schema.Index {
+			continue
+		}
+		if s.leases[alias].Records {
+			if o.Kind != schema.Record || !o.Records {
+				continue
+			}
+		} else if o.Records {
 			continue
 		}
 		if _, err := s.c.ExecContext(ctx, qualify(o.PhysicalSQL())); err != nil {

@@ -109,7 +109,7 @@ func TestEveryPythonChangeIsSavedOrNamed(t *testing.T) {
 				saved++
 			}
 		}
-		stop := pythonTerminalRejectionForTurn(&portablepython.ToolResponse{Databases: ds, Settlement: files}, tools.ToolContext{})
+		stop := pythonTerminalRejectionForTurn(&portablepython.ToolResponse{Databases: ds, Settlement: files}, tools.ToolContext{}, nil)
 		if len(want) == 0 {
 			if stop != nil {
 				t.Fatalf("everything was saved: %+v", stop)
@@ -176,7 +176,7 @@ func TestRefusedPythonFileChangeKeepsItsOwnRefusal(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			stop := pythonTerminalRejectionForTurn(&portablepython.ToolResponse{
 				Databases: databases, Settlement: &pythonruntime.SettlementReport{PartialFailure: declined},
-			}, tools.ToolContext{})
+			}, tools.ToolContext{}, nil)
 			if stop == nil || stop.Code != policycode.FileChangeApprovalUnavailable || stop.Data["path"] != "b.txt" || stop.Data["program_completed_effects"] != int64(0) {
 				t.Fatalf("stop %+v", stop)
 			}

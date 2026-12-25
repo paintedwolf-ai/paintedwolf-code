@@ -82,6 +82,7 @@
       "lint:vuln:vendor:check",
       "codegen:native-tool-contracts:check",
       "codegen:worker-branch-tools:check",
+      "codegen:record-relations:check",
       "codegen:approval-explanations:check",
       "codegen:tool-presentation:check",
       "codegen:den-types:check",
@@ -535,6 +536,9 @@
     ],
     "codegen:worker-branch-tools:check": [
       "codegen:worker-branch-tools:check"
+    ],
+    "codegen:record-relations:check": [
+      "codegen:record-relations:check"
     ],
     "comments:check": [
       "comments:check"
@@ -1022,6 +1026,10 @@
       "locks": [],
       "workers": "shared"
     },
+    "codegen:record-relations:check": {
+      "locks": [],
+      "workers": "shared"
+    },
     "comments:check": {
       "locks": [],
       "workers": 1
@@ -1108,7 +1116,6 @@
     },
     "gocache:trim": {
       "locks": [
-        "gocache",
         "lint"
       ],
       "workers": 1
@@ -2145,6 +2152,20 @@
         "lycaon/config/packs/painted-wolf/platform/tools/native-*.yaml",
         "lycaon/internal/nativemanifest/*",
         "lycaon/internal/tools/worker_branch_tools.generated.go"
+      ]
+    },
+    "codegen:record-relations:check": {
+      "run": [
+        "codegen:record-relations:check"
+      ],
+      "generators": ["./cmd/codegen-record-relations"],
+      "inputs": [
+        "lycaon/config/packs/painted-wolf/platform/tools/record-relations.yaml",
+        "lycaon/config/packs/painted-wolf/platform/tools/native-*.yaml",
+        "lycaon/config/packs/painted-wolf/platform/guidance/evidence-kinds.yaml",
+        "lycaon/internal/howl/schema/schema.sql",
+        "lycaon/internal/recordrelations/*",
+        "lycaon/cmd/codegen-record-relations/*"
       ]
     },
     "codegen:approval-explanations:check": {

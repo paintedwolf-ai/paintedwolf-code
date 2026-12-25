@@ -147,16 +147,121 @@ func unescape(word string) string {
 	return string(out)
 }
 
-func (s *session) dot(ctx context.Context, line string) error {
+type dotAction struct {
+	cmd        string
+	pattern    string
+	mode       string
+	nullValue  string
+	separator  string
+	header     bool
+	paramOp    string
+	paramName  string
+	paramValue any
+}
+
+// parseDot validates one dot command line without mutating session state so
+// preflight and execution share the exact same admission and stop outcomes.
+func (s *session) parseDot(line string) (dotAction, bool, error) {
 	if len(line) > sqlconn.MaxSQL {
-		return fail(Unsupported, "oversized dot command")
+		return dotAction{}, false, fail(Unsupported, "oversized dot command")
 	}
 	fields, err := dotArguments(line)
 	if err != nil {
-		return err
+		return dotAction{}, false, err
 	}
 	if len(fields) == 0 {
-		return nil
+		return dotAction{}, false, nil
+	}
+	cmd := fields[0]
+	switch cmd {
+	case ".quit":
+		return dotAction{cmd: cmd}, true, errQuit
+	case ".parameter":
+		act, err := s.parseParameter(line)
+		return act, true, err
+	case ".tables", ".indexes", ".schema":
+		if len(fields) > 2 {
+			return dotAction{cmd: cmd}, true, errors.New("unexpected metadata arguments")
+		}
+		pattern := "%"
+		if len(fields) > 1 {
+			pattern = fields[1]
+		}
+		return dotAction{cmd: cmd, pattern: pattern}, true, nil
+	}
+	if len(fields) != 2 {
+		return dotAction{cmd: cmd}, true, errors.New("invalid dot arguments")
+	}
+	switch cmd {
+	case ".mode":
+		var probe Options
+		if err := probe.setMode(fields[1]); err != nil {
+			return dotAction{cmd: cmd}, true, err
+		}
+		return dotAction{cmd: cmd, mode: fields[1]}, true, nil
+	case ".nullvalue":
+		return dotAction{cmd: cmd, nullValue: fields[1]}, true, nil
+	case ".separator":
+		return dotAction{cmd: cmd, separator: fields[1]}, true, nil
+	case ".headers":
+		switch fields[1] {
+		case "on", "1":
+			return dotAction{cmd: cmd, header: true}, true, nil
+		case "off", "0":
+			return dotAction{cmd: cmd, header: false}, true, nil
+		default:
+			return dotAction{cmd: cmd}, true, errors.New("expected on or off")
+		}
+	default:
+		return dotAction{cmd: cmd}, true, fail(Unsupported, "unsupported managed dot command")
+	}
+}
+
+func (s *session) parseParameter(line string) (dotAction, error) {
+	toks, _, err := sqlconn.Lex(s.store.c, line)
+	if err != nil {
+		return dotAction{cmd: ".parameter"}, err
+	}
+	if len(toks) == 3 {
+		switch toks[2] {
+		case "init", "clear":
+			return dotAction{cmd: ".parameter", paramOp: toks[2]}, nil
+		}
+	}
+	sign := ""
+	if len(toks) == 6 && (toks[4] == "-" || toks[4] == "+") {
+		sign, toks = toks[4], append(toks[:4:4], toks[5])
+	}
+	if len(toks) != 5 || toks[2] != "set" || !strings.ContainsAny(toks[3][:1], ":@$") {
+		return dotAction{cmd: ".parameter"}, errors.New("expected a named literal parameter")
+	}
+	value := toks[4]
+	var literal any
+	switch {
+	case sign != "" || value[0] == '.' || value[0] >= '0' && value[0] <= '9':
+		if n, err := strconv.ParseInt(sign+value, 10, 64); err == nil {
+			literal = n
+		} else if n, err := strconv.ParseFloat(sign+value, 64); err == nil && value[0] <= '9' {
+			literal = n
+		} else {
+			return dotAction{cmd: ".parameter"}, errors.New("expected a literal, expressions disabled")
+		}
+	case len(value) >= 2 && value[0] == '\'' && value[len(value)-1] == '\'':
+		literal = strings.ReplaceAll(value[1:len(value)-1], "''", "'")
+	case len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"':
+		literal = strings.ReplaceAll(value[1:len(value)-1], "\"\"", "\"")
+	case strings.EqualFold(value, "NULL"):
+		literal = nil
+	default:
+		return dotAction{cmd: ".parameter"}, errors.New("expected a literal, expressions disabled")
+	}
+	return dotAction{cmd: ".parameter", paramOp: "set", paramName: toks[3], paramValue: literal}, nil
+}
+
+func (s *session) dot(ctx context.Context, line string) error {
+	act, present, parseErr := s.parseDot(line)
+	if !present {
+		return parseErr
 	}
 	s.statements++
 	if s.statements > MaxStatements {
@@ -168,87 +273,29 @@ func (s *session) dot(ctx context.Context, line string) error {
 	if err := s.advancePrefix("dot", line, nil); err != nil {
 		return err
 	}
-	switch fields[0] {
-	case ".quit":
-		return errQuit
+	if parseErr != nil {
+		return parseErr
+	}
+	switch act.cmd {
 	case ".parameter":
-		return s.parameter(line)
-	case ".tables", ".indexes", ".schema":
-		if len(fields) > 2 {
-			return errors.New("unexpected metadata arguments")
-		}
-		pattern := "%"
-		if len(fields) > 1 {
-			pattern = fields[1]
-		}
-		return s.list(ctx, fields[0], pattern)
-	}
-	if len(fields) != 2 {
-		return errors.New("invalid dot arguments")
-	}
-	switch fields[0] {
-	case ".mode":
-		return s.opts.setMode(fields[1])
-	case ".nullvalue":
-		s.opts.null = fields[1]
-	case ".separator":
-		s.opts.sep = fields[1]
-	case ".headers":
-		switch fields[1] {
-		case "on", "1":
-			s.opts.header = true
-		case "off", "0":
-			s.opts.header = false
-		default:
-			return errors.New("expected on or off")
-		}
-	default:
-		return fail(Unsupported, "unsupported managed dot command")
-	}
-	return nil
-}
-func (s *session) parameter(line string) error {
-	toks, _, err := sqlconn.Lex(s.store.c, line)
-	if err != nil {
-		return err
-	}
-	if len(toks) == 3 {
-		switch toks[2] {
-		case "init":
-			return nil
+		switch act.paramOp {
 		case "clear":
 			clear(s.bindings)
-			return nil
+		case "set":
+			s.bindings[act.paramName] = act.paramValue
 		}
+		return nil
+	case ".tables", ".indexes", ".schema":
+		return s.list(ctx, act.cmd, act.pattern)
+	case ".mode":
+		return s.opts.setMode(act.mode)
+	case ".nullvalue":
+		s.opts.null = act.nullValue
+	case ".separator":
+		s.opts.sep = act.separator
+	case ".headers":
+		s.opts.header = act.header
 	}
-	sign := ""
-	if len(toks) == 6 && (toks[4] == "-" || toks[4] == "+") {
-		sign, toks = toks[4], append(toks[:4:4], toks[5])
-	}
-	if len(toks) != 5 || toks[2] != "set" || !strings.ContainsAny(toks[3][:1], ":@$") {
-		return errors.New("expected a named literal parameter")
-	}
-	value := toks[4]
-	var literal any
-	switch {
-	case sign != "" || value[0] == '.' || value[0] >= '0' && value[0] <= '9':
-		if n, err := strconv.ParseInt(sign+value, 10, 64); err == nil {
-			literal = n
-		} else if n, err := strconv.ParseFloat(sign+value, 64); err == nil && value[0] <= '9' {
-			literal = n
-		} else {
-			return errors.New("expected a literal, expressions disabled")
-		}
-	case len(value) >= 2 && value[0] == '\'' && value[len(value)-1] == '\'':
-		literal = strings.ReplaceAll(value[1:len(value)-1], "''", "'")
-	case len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"':
-		literal = strings.ReplaceAll(value[1:len(value)-1], "\"\"", "\"")
-	case strings.EqualFold(value, "NULL"):
-		literal = nil
-	default:
-		return errors.New("expected a literal, expressions disabled")
-	}
-	s.bindings[toks[3]] = literal
 	return nil
 }
 
@@ -269,6 +316,9 @@ func (s *session) list(ctx context.Context, cmd, pattern string) error {
 				return err
 			}
 			if strings.HasPrefix(table, "howl_") || strings.HasPrefix(name, "sqlite_") {
+				continue
+			}
+			if allowed, _ := s.store.policy.MayRead(db, table); !allowed {
 				continue
 			}
 			deps, err := s.store.objects(ctx, db, table)
@@ -295,7 +345,7 @@ func (s *session) list(ctx context.Context, cmd, pattern string) error {
 					lines = append(lines, name)
 				}
 			case ".schema":
-				if o := s.store.policy.Objects[table]; o.Kind == schema.Graph {
+				if o := s.store.policy.Object(db, table); o.Kind == schema.Graph || o.Kind == schema.Record {
 					ddl = o.SQL
 				}
 				if ddl != "" {
@@ -316,5 +366,5 @@ func (s *session) list(ctx context.Context, cmd, pattern string) error {
 	if cmd != ".schema" {
 		sort.Strings(lines)
 	}
-	return s.emit(ctx, combined, []byte(strings.Join(lines, "\n")+"\n"))
+	return s.emit(ctx, combined, []byte(strings.Join(lines, "\n")+"\n"), nil)
 }

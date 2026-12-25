@@ -74,7 +74,7 @@ func (s *settlement) settle(ctx context.Context, clean bool) (*DatabaseSettlemen
 	if s.session != nil {
 		defer s.session.closeStages()
 	}
-	if !clean {
+	if !clean || s.copyRefused() {
 		databases, report := s.discard()
 		return databases, report, nil
 	}
@@ -101,6 +101,17 @@ func (s *settlement) settle(ctx context.Context, clean bool) (*DatabaseSettlemen
 		return s.refuse(ctx, plan, err)
 	}
 	return s.carryOut(ctx, plan, record)
+}
+
+// copyRefused reports a refused copy of protected records. The program may have
+// caught the refusal and ended cleanly, and still saves nothing. Its connections
+// are closed by now, so no later copy can be refused.
+func (s *settlement) copyRefused() bool {
+	if s.session == nil {
+		return false
+	}
+	_, refused := s.session.copyState.Refused()
+	return refused
 }
 
 // unchanged ends a program that finished cleanly and saved nothing. Rows it

@@ -273,33 +273,26 @@ func (s *session) finishStaged(ctx context.Context, sql string) error {
 	if err := s.store.validateSchema(ctx, "main"); err != nil {
 		return err
 	}
-	ids := s.store.tx.deps.roots(s.store.leases["main"].RootID)
 	inputs := s.store.inputGenerations(s.store.tx.deps)
 	delete(inputs, s.store.leases["main"].RootID)
-	err := s.store.publish(ctx, ids, func() error {
-		err := s.store.boundary(ctx, sql)
-		if err == nil {
-			if s.store.tx.writes > 0 {
-				s.store.stagedWritten = true
-			}
-			for id, generation := range inputs {
-				if s.store.stagedInputs == nil {
-					s.store.stagedInputs = map[string]int64{}
-				}
-				s.store.stagedInputs[id] = generation
-			}
-			for name := range s.store.tx.dropped {
-				if s.store.stagedDropped == nil {
-					s.store.stagedDropped = map[string]bool{}
-				}
-				s.store.stagedDropped[name] = true
-			}
-			s.store.tx = transaction{}
+	if err := s.commit(ctx, sql, func() {
+		if s.store.tx.writes > 0 {
+			s.store.stagedWritten = true
 		}
+		for id, generation := range inputs {
+			if s.store.stagedInputs == nil {
+				s.store.stagedInputs = map[string]int64{}
+			}
+			s.store.stagedInputs[id] = generation
+		}
+		for name := range s.store.tx.dropped {
+			if s.store.stagedDropped == nil {
+				s.store.stagedDropped = map[string]bool{}
+			}
+			s.store.stagedDropped[name] = true
+		}
+	}); err != nil {
 		return err
-	})
-	if err != nil {
-		return fmt.Errorf("staged commit: %w", err)
 	}
 	s.store.stagedCommitted = true
 	flushErr := s.store.flushStagedCommit(context.WithoutCancel(ctx))

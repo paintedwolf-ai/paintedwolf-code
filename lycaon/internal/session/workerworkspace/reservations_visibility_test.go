@@ -2,21 +2,32 @@ package workerworkspace
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/call"
-	"github.com/lycaon/lycaon/internal/session/workercontext"
-	"github.com/lycaon/lycaon/pkg/api"
+	"errors"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/call"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type reservationRows struct {
 	Calls
 	rows    []call.ActiveReservation
+	err     error
 	session string
+}
+
+type reservationRoots []projectroot.RootRef
+
+func (r reservationRoots) Roots(context.Context, *api.Session) ([]projectroot.RootRef, error) {
+	return r, nil
 }
 
 func (r *reservationRows) ListActiveReservations(_ context.Context, id string) ([]call.ActiveReservation, error) {
 	r.session = id
-	return r.rows, nil
+	return r.rows, r.err
 }
 
 type reservationJobs struct {
@@ -38,21 +49,28 @@ func (reservationSessions) Get(context.Context, string) (*api.Session, error) {
 }
 
 func TestPeerReservationsHideOwnHoldsAndRetainSiblingLabels(t *testing.T) {
-	rows := &reservationRows{rows: []call.ActiveReservation{{Path: " own.txt ", Agent: " own "}, {Path: "peer.txt", Agent: "peer"}, {Path: "brief.txt", Agent: "brief"}, {Path: "invalid.txt"}, {Agent: "peer"}}}
-	jobs := reservationJobs{jobs: map[string]*api.WorkerTask{"own": {ID: "own", LegID: "local"}, "peer": {ID: "peer", LegID: "review"}, "brief": {ID: "brief", Brief: "inspect changed bytes\nmore details"}}}
-	service := New(reservationSessions{}, nil, nil)
+	rows := &reservationRows{rows: []call.ActiveReservation{{Path: " own.txt ", Agent: " own "}, {Path: "peer.txt", Agent: "peer"}, {Path: "other.txt", Agent: "elsewhere"}, {Path: "brief.txt", Agent: "brief"}, {Path: "invalid.txt"}, {Agent: "peer"}}}
+	jobs := reservationJobs{jobs: map[string]*api.WorkerTask{"own": {ID: "own", LegID: "local", WorkspaceRootID: "app"}, "peer": {ID: "peer", LegID: "review", WorkspaceRootID: "app"}, "elsewhere": {ID: "elsewhere", WorkspaceRootID: "docs"}, "brief": {ID: "brief", WorkspaceRootID: "app", Brief: "inspect changed bytes\nmore details"}}}
+	service := New(reservationSessions{}, reservationRoots{{ID: "app", Label: "app", Path: t.TempDir()}}, nil)
 	service.calls = rows
 	service.SetTasks(jobs)
 	service.SetWorkerNames(func(_ context.Context, jobID string) (string, bool, error) {
 		return map[string]string{"peer": "reviewer"}[jobID], jobID == "peer", nil
 	})
 	ctx := workercontext.WithJob(t.Context(), "own")
-	peers := service.PeerReservations(ctx, "child")
+	peers, err := service.PeerReservations(ctx, "child")
+	testutil.FailErr(t, "peer holds", err)
 	if rows.session != "parent" || len(peers) != 2 || peers[0].Path != "peer.txt" || peers[0].Worker != "reviewer" || peers[0].LegLabel != "review" || peers[1].LegLabel != "inspect changed bytes" {
 		t.Fatalf("peer holds=%+v lookup=%q", peers, rows.session)
 	}
 	board := service.ReservationEntries(" parent ")
-	if rows.session != "parent" || len(board) != 3 || board[0].Path != "own.txt" || board[0].JobID != "own" || board[0].LegLabel != "local" {
+	if rows.session != "parent" || len(board) != 4 || board[0].Path != "own.txt" || board[0].JobID != "own" || board[0].LegLabel != "local" {
 		t.Fatalf("board holds=%+v lookup=%q", board, rows.session)
+	}
+
+	// Holds that cannot be read are not the same as no holds.
+	rows.err = errors.New("store unread")
+	if peers, err := service.PeerReservations(ctx, "child"); !errors.Is(err, rows.err) || peers != nil {
+		t.Fatalf("unread holds = %+v, %v", peers, err)
 	}
 }
