@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hostfact"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/httpevidence"
 	"github.com/lycaon/lycaon/internal/isolation"
@@ -252,12 +253,22 @@ func RenderRejectBlock(
 	return guidance.NewRefusal(code, block).WithDetails(data, nil).WithCause(cause)
 }
 
-// Clone returns a refusal whose facts can change without the original's. Its
-// Data is never nil.
+// Clone returns a refusal that shares nothing changeable with the original.
+// Its Data is never nil.
 func (e *ToolReject) Clone() *ToolReject {
 	clone := *e
 	clone.Data = map[string]any{}
-	maps.Copy(clone.Data, e.Data)
+	for name, value := range e.Data {
+		clone.Data[name] = hostfact.CloneValue(value)
+	}
+	if e.ProtectedRedirect != nil {
+		redirect, _ := hostfact.CloneValue(*e.ProtectedRedirect).(ProtectedRedirect)
+		clone.ProtectedRedirect = &redirect
+	}
+	if e.CapabilityContract != nil {
+		contract := *e.CapabilityContract
+		clone.CapabilityContract = &contract
+	}
 	return &clone
 }
 
