@@ -1,4 +1,4 @@
-package wiring
+package workflows
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/wiring"
 )
 
 // A prompt that ends its own session's workflow is carried out, not stopped by
@@ -19,7 +20,7 @@ func TestAPromptThatEndsItsWorkflowIsCarriedOut(t *testing.T) {
 	for _, start := range []string{"/options pick postgres over sqlite", "/plan split the parser"} {
 		for _, exit := range []string{"/exit", "/stop"} {
 			t.Run(start+" "+exit, func(t *testing.T) {
-				h := BuildForTest(t, WithAutoCompleteLegs(), WithoutCoordinatorLoop())
+				h := wiring.BuildForTest(t, wiring.WithAutoCompleteLegs(), wiring.WithoutCoordinatorLoop())
 				ctx := h.OwnerCtx(t, context.Background())
 				sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureOrchestrate}, h.ProjectDir(t, "exit"))
 				testutil.FailErr(t, "create session", err)
@@ -60,16 +61,16 @@ func TestAPromptThatEndsItsWorkflowIsCarriedOut(t *testing.T) {
 // request, whatever it carries and however it was sent.
 func TestAPromptBehindAnExitIsTheNextRequest(t *testing.T) {
 	const next = "Now split the tests."
-	carries := map[string]func(*testing.T, *Harness, string, *promptinput.Input){
-		"text": func(*testing.T, *Harness, string, *promptinput.Input) {},
-		"a file": func(_ *testing.T, _ *Harness, _ string, in *promptinput.Input) {
+	carries := map[string]func(*testing.T, *wiring.Harness, string, *promptinput.Input){
+		"text": func(*testing.T, *wiring.Harness, string, *promptinput.Input) {},
+		"a file": func(_ *testing.T, _ *wiring.Harness, _ string, in *promptinput.Input) {
 			in.ContentParts = []api.MessageContentPart{{
 				Content: next, Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser, TrustTier: api.ContentTrustTierTrusted,
 			}, {
 				Content: "attached", Origin: api.MessageOriginAttachment, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierUntrusted,
 			}}
 		},
-		"a place": func(t *testing.T, h *Harness, session string, in *promptinput.Input) {
+		"a place": func(t *testing.T, h *wiring.Harness, session string, in *promptinput.Input) {
 			sess, err := h.Store.Sessions.Get(t.Context(), session)
 			testutil.FailErr(t, "read the session", err)
 			target := api.NavigationTarget{ProjectID: sess.ProjectID, Path: "main.go", EntryKind: api.NavigationEntryKindFile}
@@ -85,12 +86,12 @@ func TestAPromptBehindAnExitIsTheNextRequest(t *testing.T) {
 					continue
 				}
 				t.Run(exit+" "+name+" "+sent, func(t *testing.T) {
-					h := BuildForTest(t, WithAutoCompleteLegs(), WithoutCoordinatorLoop())
+					h := wiring.BuildForTest(t, wiring.WithAutoCompleteLegs(), wiring.WithoutCoordinatorLoop())
 					ctx := h.OwnerCtx(t, context.Background())
 					sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureOrchestrate}, h.ProjectDir(t, "exit"))
 					testutil.FailErr(t, "create session", err)
 					submissions, drafts := h.Sessions.Manager.Submissions, h.Sessions.Manager.Chats.Drafts
-					admit := func(text string, carry func(*testing.T, *Harness, string, *promptinput.Input)) *store.PromptSubmission {
+					admit := func(text string, carry func(*testing.T, *wiring.Harness, string, *promptinput.Input)) *store.PromptSubmission {
 						in := promptinput.Input{TurnKind: turnkind.User, Text: text}
 						carry(t, h, sess.ID, &in)
 						row, _, err := submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), text, in)
