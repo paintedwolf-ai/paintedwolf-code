@@ -53,3 +53,18 @@ var allReviewStateValues = []ReviewState{
 func AllReviewStateValues() []ReviewState {
 	return append([]ReviewState(nil), allReviewStateValues...)
 }
+
+// IsAnswered reports whether the value is in the answered group: Publishing
+// the proposal has a result, and approving it again returns that result.
+func (v ReviewState) IsAnswered() bool {
+	switch v {
+	case ReviewApplied, ReviewPartial, ReviewUnconfirmed, ReviewFailed:
+		return true
+	}
+	return false
+}
+
+// ReviewStateAnsweredValues returns the answered group in vocab order.
+func ReviewStateAnsweredValues() []ReviewState {
+	return []ReviewState{ReviewApplied, ReviewPartial, ReviewUnconfirmed, ReviewFailed}
+}
