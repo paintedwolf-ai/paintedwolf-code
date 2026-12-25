@@ -66,7 +66,11 @@ func (b *reservationBench) commit(t *testing.T, job string, requests ...recordre
 	b.n++
 	id := fmt.Sprintf("call-%d", b.n)
 	c := b.records.Begin("sess-b", id, "sess-b")
-	p, err := c.Propose(t.Context(), "op-"+id, requests, b.preparers(job))
+	p, err := c.Propose(t.Context(), "op-"+id, requests, recordcommits.Admission{
+		Admit: func(context.Context, []recordrelations.WriteRequest) (map[string]recordcommits.Preparer, error) {
+			return b.preparers(job), nil
+		},
+	})
 	if err != nil {
 		return nil, err
 	}

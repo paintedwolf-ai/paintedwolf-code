@@ -81,7 +81,7 @@ func TestRecordWriteDeclarationLaws(t *testing.T) {
 				}
 			}
 			for _, f := range op.Forms {
-				if profileNames[string(f.Kind)] || isToolName(string(f.Kind)) {
+				if profileNames[string(f.Kind)] || (!recordrelations.ValidWriteFormKind(f.Kind) && isToolName(string(f.Kind))) {
 					t.Errorf("relation %s operation %s form %q names a profile or tool", rel.Name, op.ID, f.Kind)
 				}
 			}

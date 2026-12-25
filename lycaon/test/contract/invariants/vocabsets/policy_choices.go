@@ -55,5 +55,6 @@ func independentConfiguration() []invariants.Exemption {
 	add(root+"implement/agents/prompts/_persona-contract.yaml", "/agents/implementer/delta/process/2/variants/0/tools", "ApprovalSecretSurface", "This persona variant gates on web tool availability, independent of outbound secret-screening surfaces.", "fetch_url", "web_search")
 	add(root+"web-research/agents/prompts/_persona-contract.yaml", "/agents/web-researcher/delta/process/0/variants/0/tools", "ApprovalSecretSurface", "This persona variant gates on web tool availability, independent of outbound secret-screening surfaces.", "fetch_url", "web_search")
 	add(root+"web-research/host/next-steps/WEB_SEARCH_DISABLED.yaml", "/mentions", "ApprovalSecretSurface", "This next-step guidance names web tools, independent of outbound secret-screening surfaces.", "fetch_url", "web_search")
+	add(platform+"tools/record-relations.yaml", "/relations/path_reservations/write/operations/1/released_tools", "tool-names", "This operation declares the two released v1.0.2 reservation-release tools it replaces, independent of the full registered tool catalog.", "handoff_release", "handoff_release_all")
 	return rows
 }
