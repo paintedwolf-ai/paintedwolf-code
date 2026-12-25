@@ -41,14 +41,6 @@ func (e *IndexLockedError) Error() string {
 	return "unable to create '" + e.LockFile + "': file exists"
 }
 
-// Data are the facts the refusal is told from.
-func (e *IndexLockedError) Data() map[string]any {
-	if e.Unfinished != 0 {
-		return map[string]any{"reason": "commit_unfinished", "process_id": e.Unfinished}
-	}
-	return map[string]any{"reason": "index_locked", "lock_file": e.LockFile}
-}
-
 // indexLock holds Git's own lock on a checkout's index while a commit is made
 // from a private one, and ends with the index the commit calls for.
 type indexLock struct {
@@ -129,7 +121,7 @@ func (m *gitCommitManager) lockIndex(dir string) (*indexLock, error) {
 // waits for, or 0.
 func (m *gitCommitManager) unfinishedCommit(lockPath string) int {
 	token, err := os.ReadFile(lockPath)
-	if err != nil || len(token) == 0 || strings.ContainsAny(string(token), "/\\.\x00") {
+	if err != nil || len(token) == 0 || bytes.ContainsAny(token, "/\\.\x00") {
 		return 0
 	}
 	lock, err := m.readRecord(string(token))
@@ -347,8 +339,8 @@ func samePathEntries(a, b operationIndex, path string) bool {
 	return true
 }
 
-// giveBack removes what this claim made, its record last, and never the lock of
-// anybody else.
+// giveBack removes what this claim made — staged files and our lock first, then
+// the record and its index copies — and never the lock of anybody else.
 func (l *indexLock) giveBack() error {
 	for _, path := range []string{l.stagedPath(), l.mergedPath()} {
 		if err := l.step(removeIfThere(path)); err != nil {
