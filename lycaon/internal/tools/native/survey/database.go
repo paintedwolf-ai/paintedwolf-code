@@ -207,8 +207,12 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 			}
 		}
 	}
-	completeListing := selected == "" && !res.partial && res.walkErr == nil
-	if confirmErr := v.confirmRead(ctx, initial, selected, res.added, res.moduleItem, res.manifests, completeListing); confirmErr != nil {
+	complete := !res.partial && res.walkErr == nil
+	confirmSelected := ""
+	if complete {
+		confirmSelected = selected
+	}
+	if confirmErr := v.confirmRead(ctx, initial, confirmSelected, res.added, res.moduleItem, res.manifests, complete && selected == ""); confirmErr != nil {
 		res.closeTentative()
 		return nil, confirmErr
 	}
