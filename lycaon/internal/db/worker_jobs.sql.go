@@ -11,7 +11,12 @@ import (
 )
 
 const amendWorkerJobResult = `-- name: AmendWorkerJobResult :exec
-UPDATE worker_jobs SET result_json = ? WHERE id = ? AND status IN ('complete', 'failed', 'canceled')
+UPDATE worker_jobs SET result_json = ?
+WHERE id = ? AND status IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+)
 `
 
 type AmendWorkerJobResultParams struct {

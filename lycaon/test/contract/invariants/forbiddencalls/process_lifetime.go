@@ -242,7 +242,8 @@ var workerViews = []invariants.Invariant{{
 	// A worker's branch can hold the only copy of its work. One function runs
 	// that check under the branch's locks and gives the consent, and the
 	// removal takes nothing else, so neither can be written a second time.
-	Name: "worker-branches-are-removed-with-consent",
+	Name:  "worker-branches-are-removed-with-consent",
+	Claim: "A worker's tree goes only with a consent that the check for work nothing else holds has given.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/workspace", "RemovalConsent.removeTree"),
 		invariants.Func("internal/workspace", "checkedRemoval"),
