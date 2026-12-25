@@ -20,16 +20,19 @@ func (b *Runtime) BindTranscript(matcher *secretmatch.Matcher, service *transcri
 	if b.releaseMessageRedactor != nil {
 		b.releaseMessageRedactor()
 	}
-	b.releaseMessageRedactor = sessionstore.SetMessageRedactor(redact)
-	b.sweep = nil
+	b.releaseMessageRedactor = sessionstore.SetMessageRedactor(redact, storedTextRedactor(matcher))
 	if service == nil {
+		b.transcript.Store(nil)
 		return
 	}
 	service.SetRedactor(redact)
-	b.sweep = service.SweepSessionTree
-	if b.Capabilities != nil {
-		service.SetSweepEvidence(b.Capabilities.ScreeningValues)
-		b.Capabilities.AddScreeningInvalidationObserver(func(_ context.Context, projectID string) {
+	capabilities := b.Capabilities()
+	if capabilities != nil {
+		service.SetSweepEvidence(capabilities.ScreeningValues)
+	}
+	b.transcript.Store(service)
+	if capabilities != nil {
+		capabilities.AddScreeningInvalidationObserver(func(_ context.Context, projectID string) {
 			// Scheduling runs after writer release and completes within the request drain.
 			b.sweepManagedSecretTrees(b.ctx, projectID) //nolint:contextcheck // Committed protection survives request cancellation.
 		})
@@ -47,8 +50,12 @@ func (b *Runtime) sweepManagedSecretTrees(ctx context.Context, projectID string)
 		if row.ParentSessionID.Valid || (projectID != "" && row.ProjectID != projectID) {
 			continue
 		}
-		if len(b.Capabilities.DurableScreeningValues(row.ProjectID)) > 0 {
+		if len(b.Capabilities().DurableScreeningValues(row.ProjectID)) > 0 {
 			b.Harvest.Invalidate(row.ID)
 		}
 	}
+}
+
+func storedTextRedactor(matcher *secretmatch.Matcher) sessionstore.TextRedactor {
+	return func(ctx context.Context) func(string) string { return llm.StorageTextRedactor(ctx, matcher) }
 }

@@ -50,10 +50,11 @@ func TestReviewedIntentDisposition(t *testing.T) {
 	ctx := t.Context()
 	r, dir, d, f, key := reviewFixture(t)
 	base := "v1"
+	var failure error
 	calls := 0
 	proposal := func(ctx context.Context, in relation.Intent) (relation.Preview, []string, error) {
 		calls++
-		return relation.Preview{Digest: "proof", Hunks: []relation.Hunk{{Path: "a.go", Start: 0, End: 1, Original: "X", Replacement: in.Rename.NewName, Digest: "source"}}}, []string{base}, nil
+		return relation.Preview{Digest: "proof", Hunks: []relation.Hunk{{Path: "a.go", Start: 0, End: 1, Original: "X", Replacement: in.Rename.NewName, Digest: "source"}}}, []string{base}, failure
 	}
 	reviews, err := f.Reviews(key, reviewBudget{}, proposal)
 	testutil.FailErr(t, "reviews", err)
@@ -103,6 +104,15 @@ func TestReviewedIntentDisposition(t *testing.T) {
 	}
 	if _, err := reviews.Decide(ctx, second.Intent.PlanID, first.Digest, true, apply); err == nil {
 		t.Fatal("forged")
+	}
+	unread := errors.New("source unread")
+	failure = unread
+	if _, err := reviews.Decide(ctx, second.Intent.PlanID, second.Digest, true, apply); !errors.Is(err, unread) {
+		t.Fatal("failed read settled the proposal", err)
+	}
+	failure = nil
+	if list, err := reviews.List(ctx); err != nil || list[0].State != "ready" {
+		t.Fatal("proposal lost after a failed read", list, err)
 	}
 	base = "v2"
 	if _, err := reviews.Decide(ctx, second.Intent.PlanID, second.Digest, true, apply); !errors.Is(err, workspace.ErrStale) {

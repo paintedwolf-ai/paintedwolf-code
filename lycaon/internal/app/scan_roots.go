@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -52,13 +53,13 @@ func (a workflowAccountingAdapter) PreviewAccounting(ctx context.Context, sessio
 		})
 	}
 	return scanrecords.AccountingPreview{
-		PassID:            res.PassID,
 		InventoryRevision: res.Revision,
 		WorkflowRevision:  strconv.FormatInt(res.WorkflowRevision, 10),
 		ScopeComplete:     res.ScopeComplete,
 		Withheld:          res.Withheld,
 		IsSubtotal:        res.IsSubtotal,
 		Rows:              rows,
+		Scans:             res.Scans,
 	}, nil
 }
 
@@ -72,29 +73,22 @@ type scanRoots struct {
 }
 
 // identity resolves the one project root at canonicalPath. Without a
-// project it fails when several projects share the path.
-func (r scanRoots) identity(ctx context.Context, projectID, canonicalPath string) (scanbase.RequiredRoot, bool) {
-	matched := slices.DeleteFunc(r.identities(ctx, canonicalPath), func(root scanbase.RequiredRoot) bool {
-		return projectID != "" && root.ProjectID != projectID
-	})
-	if len(matched) != 1 {
-		return scanbase.RequiredRoot{}, false
-	}
-	return matched[0], true
-}
-
-func (r scanRoots) identities(ctx context.Context, canonicalPath string) []scanbase.RequiredRoot {
+// project it finds none when several projects share the path.
+func (r scanRoots) identity(ctx context.Context, projectID, canonicalPath string) (scanbase.RequiredRoot, bool, error) {
 	projects, err := r.projects.List(ctx)
 	if err != nil {
-		return nil
+		return scanbase.RequiredRoot{}, false, err
 	}
-	var out []scanbase.RequiredRoot
+	var matched []scanbase.RequiredRoot
 	for _, p := range projects {
+		if projectID != "" && p.ID != projectID {
+			continue
+		}
 		for _, root := range p.Roots {
 			if root.ID == "" || root.Kind == project.RootKindOutside || scanRootPath(root.Path) != canonicalPath {
 				continue
 			}
-			out = append(out, scanbase.RequiredRoot{
+			matched = append(matched, scanbase.RequiredRoot{
 				RootID:        root.ID,
 				Incarnation:   root.Incarnation(),
 				ProjectID:     p.ID,
@@ -102,7 +96,10 @@ func (r scanRoots) identities(ctx context.Context, canonicalPath string) []scanb
 			})
 		}
 	}
-	return out
+	if len(matched) != 1 {
+		return scanbase.RequiredRoot{}, false, nil
+	}
+	return matched[0], true, nil
 }
 
 func scanRootPath(path string) string {
@@ -141,46 +138,47 @@ func (r scanRoots) scope(ctx context.Context, tctx tools.ToolContext, rootID, ep
 }
 
 // visible reports whether a session may read the folder rootID at all.
-func (r scanRoots) visible(ctx context.Context, sessionID, rootID string) bool {
+func (r scanRoots) visible(ctx context.Context, sessionID, rootID string) (bool, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	rootID = strings.TrimSpace(rootID)
 	if sessionID == "" || rootID == "" || r.sessions == nil || r.manager == nil || r.manager.Workspace == nil {
-		return false
+		return false, nil
 	}
 	sess, err := r.sessions.Get(ctx, sessionID)
-	if err != nil || sess == nil {
-		return false
+	if errors.Is(err, store.ErrSessionNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
 	}
 	// Worker/child sessions pinned to a specific workspace root cannot
 	// claim visibility of sibling roots outside their assignment.
 	if sess.ParentSessionID != "" && strings.TrimSpace(sess.WorkspaceRootID) != "" && strings.TrimSpace(sess.WorkspaceRootID) != rootID {
-		return false
+		return false, nil
 	}
 	refs, err := r.manager.Workspace.Roots(ctx, sess)
 	if err != nil {
-		return false
+		return false, err
 	}
-	for _, ref := range refs {
-		if ref.ID != rootID || ref.Outside || strings.TrimSpace(ref.Path) == "" {
-			continue
-		}
-		if confine.PathObservationRestricted(ref.Path) {
-			return false
-		}
-		if r.host != nil && r.host.Boundary != nil {
-			profile := "coordinator"
-			if r.manager.Profiles != nil {
-				if profs := r.manager.Profiles.ForSession(ctx, sess); len(profs) > 0 && strings.TrimSpace(profs[0].ID) != "" {
-					profile = strings.TrimSpace(profs[0].ID)
-				}
-			}
-			if _, cErr := r.host.Boundary.CompileReadScope(ctx, ref.Path, profile); cErr != nil {
-				return false
-			}
-		}
-		return true
+	i := slices.IndexFunc(refs, func(ref projectroot.RootRef) bool {
+		return ref.ID == rootID && !ref.Outside && strings.TrimSpace(ref.Path) != ""
+	})
+	if i < 0 || confine.PathObservationRestricted(refs[i].Path) {
+		return false, nil
 	}
-	return false
+	if r.host == nil || r.host.Boundary == nil {
+		return true, nil
+	}
+	profile := "coordinator"
+	if r.manager.Profiles != nil {
+		if profs := r.manager.Profiles.ForSession(ctx, sess); len(profs) > 0 && strings.TrimSpace(profs[0].ID) != "" {
+			profile = strings.TrimSpace(profs[0].ID)
+		}
+	}
+	if _, err := r.host.Boundary.CompileReadScope(ctx, refs[i].Path, profile); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // projectPaths lists the folders a project scans.
@@ -198,29 +196,47 @@ func (r scanRoots) projectPaths(ctx context.Context, projectID string) ([]string
 	return out, nil
 }
 
-func (r scanRoots) ids(ctx context.Context, canonicalPath string) []string {
-	matched := r.identities(ctx, canonicalPath)
-	out := make([]string, 0, len(matched))
-	for _, root := range matched {
-		out = append(out, root.RootID)
-	}
-	return out
-}
-
 // sessionScope admits a session's own summary only while the session is still
 // in the project its call names.
-func (r scanRoots) sessionScope(ctx context.Context, identity tools.InvocationIdentity) scanrecords.SessionSummaryScope {
+func (r scanRoots) sessionScope(ctx context.Context, tctx tools.ToolContext) (scanrecords.SessionSummaryScope, error) {
+	identity := tctx.Identity
 	scope := scanrecords.SessionSummaryScope{
 		ProjectID: strings.TrimSpace(identity.ProjectID), SessionID: strings.TrimSpace(identity.SessionID),
 	}
-	scope.Authorized = scope.ProjectID != "" && scope.SessionID != ""
-	if scope.Authorized && r.sessions != nil {
+	if scope.ProjectID == "" || scope.SessionID == "" {
+		return scope, nil
+	}
+	if r.sessions != nil {
 		sess, err := r.sessions.Get(ctx, scope.SessionID)
-		scope.Authorized = err == nil && sess != nil && sess.ProjectID == scope.ProjectID
+		if errors.Is(err, store.ErrSessionNotFound) {
+			return scope, nil
+		}
+		if err != nil {
+			return scope, err
+		}
+		if sess.ProjectID != scope.ProjectID {
+			return scope, nil
+		}
 	}
-	if scope.Authorized && r.projects != nil {
+	if r.projects != nil {
 		p, err := r.projects.Get(ctx, scope.ProjectID)
-		scope.Authorized = err == nil && p != nil
+		if errors.Is(err, project.ErrNotFound) {
+			return scope, nil
+		}
+		if err != nil {
+			return scope, err
+		}
+		for _, root := range p.Roots {
+			if root.Kind == project.RootKindOutside || strings.TrimSpace(root.Path) == "" {
+				continue
+			}
+			readable, err := rootReadable(r.host, tctx, projectroot.RootRef{ID: root.ID, Path: root.Path})(ctx)
+			if err != nil {
+				return scope, err
+			}
+			scope.Folders = append(scope.Folders, scanfindings.InventoryScope{RootPath: scanRootPath(root.Path), Readable: readable})
+		}
 	}
-	return scope
+	scope.Authorized = true
+	return scope, nil
 }

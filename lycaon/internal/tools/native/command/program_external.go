@@ -113,16 +113,11 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 		}
 		return externalLaunchFailure(err, refusedResult(policycode.CommandExecDenied)), err
 	}
-	launchArgv, cleanupProcSubst, err := materializeExternalArgv(tctx.Host.SessionScratchDir, fields)
+	launchArgv, cleanupArgv, refused, err := l.launchArgv(ctx, tctx, fields)
 	if err != nil {
-		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
+		return refused, err
 	}
-	defer cleanupProcSubst()
-	launchArgv, cleanupVersions, err := sourcerelations.StageExternalVersionArgs(ctx, l.Boundary, tctx, launchArgv)
-	if err != nil {
-		return externalLaunchFailure(err, refusedResult(policycode.CommandRecordsNotAvailable)), err
-	}
-	defer cleanupVersions()
+	defer cleanupArgv()
 	if _, err := tools.SaveLaunchDrafts(ctx, tctx); err != nil {
 		if ctx.Err() != nil {
 			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, errors.Join(ctx.Err(), err)
@@ -149,14 +144,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	opts.Started = func(pid int) { noteJobProcess(ctx, pid, launchArgv) }
 	async, err := lycexec.StartPipelineAsync(ctx, []lycexec.Stage{{Name: launchArgv[0], Args: launchArgv[1:]}}, opts, nonNilWriter(streams.Output), nonNilWriter(streams.Error))
 	if err != nil {
-		if ctx.Err() != nil {
-			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectUnknown}, errors.Join(ctx.Err(), err)
-		}
-		if errors.Is(err, exec.ErrNotFound) || confine.IsCommandNotFound(err) {
-			_, _ = fmt.Fprintf(nonNilWriter(streams.Error), "bash: %s: command not found\n", argv[0])
-			return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
-		}
-		return externalLaunchFailure(err, toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}), err
+		return l.startFailure(ctx, err, argv[0], nonNilWriter(streams.Error))
 	}
 	logExternalLaunchProvenance(ctx, request.Invocation.Identity.ExecutionID, async.ExecutablePath())
 	if bound.directIPApplied {
@@ -215,6 +203,21 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	return result, waitErr
 }
 
+// startFailure settles a launch whose program did not start.
+func (l ExternalStages) startFailure(ctx context.Context, err error, program string, stderr io.Writer) (toolcontract.ProducerResult, error) {
+	if ctx.Err() != nil {
+		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectUnknown}, errors.Join(ctx.Err(), err)
+	}
+	if reject := projectpaths.StartFolderReject(ctx, err, l.Cwd.DisplayPath); reject != nil {
+		return externalLaunchFailure(reject, refusedResult(policycode.CwdOutOfScope)), reject
+	}
+	if errors.Is(err, exec.ErrNotFound) || confine.IsCommandNotFound(err) {
+		_, _ = fmt.Fprintf(stderr, "bash: %s: command not found\n", program)
+		return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
+	}
+	return externalLaunchFailure(err, toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}), err
+}
+
 // Installed reports whether the confined launch would find name: the same
 // final PATH, launch directory and environment as Launch.
 func (l ExternalStages) Installed(name string, environment []string) bool {
@@ -252,6 +255,21 @@ func externalFields(argv commandprogram.Fields) commandprogram.Fields {
 		return argv[2:]
 	}
 	return argv
+}
+
+// launchArgv gives every argument the path the process opens: a FIFO for a
+// process substitution, a staged copy for a retained version.
+func (l ExternalStages) launchArgv(ctx context.Context, tctx tools.ToolContext, fields commandprogram.Fields) ([]string, func(), toolcontract.ProducerResult, error) {
+	argv, closeFIFOs, err := materializeExternalArgv(tctx.Host.SessionScratchDir, fields)
+	if err != nil {
+		return nil, nil, toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
+	}
+	argv, removeVersions, err := sourcerelations.StageExternalVersionArgs(ctx, l.Boundary, tctx, argv)
+	if err != nil {
+		closeFIFOs()
+		return nil, nil, externalLaunchFailure(err, refusedResult(policycode.CommandRecordsNotAvailable)), err
+	}
+	return argv, func() { removeVersions(); closeFIFOs() }, toolcontract.ProducerResult{}, nil
 }
 
 // materializeExternalArgv creates one FIFO per distinct ProcessSubstitution

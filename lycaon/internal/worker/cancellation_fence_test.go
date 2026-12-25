@@ -91,7 +91,8 @@ func TestCancellationFencesOutcomesBeforeRuntimeJoin(t *testing.T) {
 func TestBatchStopFencesEveryWorkerBeforeJoining(t *testing.T) {
 	for _, scope := range []string{"session", "workflow"} {
 		t.Run(scope, func(t *testing.T) {
-			q := newTestQueue(t, 2, testdbseed.DefaultProjectID, "parent")
+			q := newTestQueue(t, 2, testdbseed.DefaultProjectID)
+			testdbseed.InsertWorkflowRun(t, q.store.db, "run", "parent", testdbseed.DefaultProjectID)
 			q.SetWorkflowDomains(&WorkflowDomains{Runs: allowAllWorkflowRuns{}, Tasks: allowAllWorkflowRuns{}})
 			for range 2 {
 				_, err := q.Enqueue(t.Context(), api.WorkerTask{
@@ -527,4 +528,11 @@ func TestInvestigationAssignmentTransaction(t *testing.T) {
 	stale = current
 	stale.Attempt++
 	require(stale, result, false)
+	// The worker goes on with the same session. Its finished round keeps its
+	// result, and the assignment that ended cannot be provisioned again.
+	next := enqueue()
+	require(current, result, true)
+	require(current, "", false)
+	require(next, "", true)
+	require(next, result, false)
 }

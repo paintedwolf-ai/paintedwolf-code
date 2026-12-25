@@ -3,6 +3,7 @@ package cadence
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -140,33 +141,6 @@ func (c *Service) reconcilePendingProofs(ctx context.Context) {
 	}
 }
 
-func (c *Service) resolveRootForFrozenPass(ctx context.Context, canonicalPath string, frozen []scanbase.RequiredRoot) (scanbase.RequiredRoot, bool) {
-	frozenByID := make(map[string]scanbase.RequiredRoot, len(frozen))
-	for _, r := range frozen {
-		frozenByID[r.RootID] = r
-	}
-	if c.RootIdentities != nil {
-		var matched []scanbase.RequiredRoot
-		for _, cand := range c.RootIdentities(ctx, canonicalPath) {
-			if fr, ok := frozenByID[cand.RootID]; ok {
-				matched = append(matched, fr)
-			}
-		}
-		if len(matched) == 1 {
-			return matched[0], true
-		}
-		return scanbase.RequiredRoot{}, false
-	}
-	if c.RootIdentity != nil {
-		if cand, ok := c.RootIdentity(ctx, "", canonicalPath); ok {
-			if fr, exists := frozenByID[cand.RootID]; exists {
-				return fr, true
-			}
-		}
-	}
-	return scanbase.RequiredRoot{}, false
-}
-
 // recordProofsForPassPath stores one root's proof for the host and for each
 // recipient once no scan of the root is running. With keepSettled, complete and
 // withheld proofs already stored are kept.
@@ -175,7 +149,7 @@ func (c *Service) recordProofsForPassPath(ctx context.Context, passID, canonical
 	if err != nil || !hasFrozen {
 		return err
 	}
-	root, ok := c.resolveRootForFrozenPass(ctx, canonicalPath, frozenRoots)
+	root, ok := scanbase.FrozenRootAt(frozenRoots, canonicalPath)
 	if !ok {
 		return nil
 	}
@@ -204,11 +178,7 @@ func (c *Service) recordProofsForPassPath(ctx context.Context, passID, canonical
 			}
 		}
 	}
-	recipients, err := c.proofRecipients(ctx, passID, root.RootID, fallbackSessionID)
-	if err != nil {
-		return err
-	}
-	var firstErr error
+	recipients, firstErr := c.proofRecipients(ctx, passID, root.RootID, fallbackSessionID)
 	for _, recipient := range recipients {
 		row := passRootProof(passID, root, answer, recipient)
 		if prev, found := stored[recipient.audience]; found &&
@@ -228,6 +198,7 @@ type proofRecipient struct {
 }
 
 // proofRecipients starts with the host, so passes no session asked for settle too.
+// With an error it still returns the recipients that could be read.
 func (c *Service) proofRecipients(ctx context.Context, passID, rootID, fallbackSessionID string) ([]proofRecipient, error) {
 	sessions, err := c.fullPasses.SessionIDsForPass(ctx, passID)
 	if err != nil {
@@ -237,12 +208,22 @@ func (c *Service) proofRecipients(ctx context.Context, passID, rootID, fallbackS
 		sessions = append(sessions, sid)
 	}
 	out := []proofRecipient{{audience: scanbase.PassCompletionAudience, visible: true}}
+	var unread error
 	for _, sid := range sessions {
-		if audience := scanbase.SessionProofAudience(sid); audience != "" {
-			out = append(out, proofRecipient{audience: audience, visible: c.RootVisible == nil || c.RootVisible(ctx, sid, rootID)})
+		audience := scanbase.SessionProofAudience(sid)
+		if audience == "" {
+			continue
 		}
+		visible := false
+		if c.RootVisible != nil {
+			if visible, err = c.RootVisible(ctx, sid, rootID); err != nil {
+				unread = errors.Join(unread, fmt.Errorf("read what session %s may see: %w", sid, err))
+				continue
+			}
+		}
+		out = append(out, proofRecipient{audience: audience, visible: visible})
 	}
-	return out, nil
+	return out, unread
 }
 
 func passRootProof(passID string, root scanbase.RequiredRoot, answer scanbase.PassRootAnswer, recipient proofRecipient) scanbase.PassRootProof {

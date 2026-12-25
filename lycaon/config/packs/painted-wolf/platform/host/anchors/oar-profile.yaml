@@ -722,6 +722,21 @@ host_facts:
  - name: paintedwolf.records_example
    type: string
    diagnostic: true
+ - name: paintedwolf.records_approval_denied
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_approval_in_transaction
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_approval_other_kinds
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_approval_required
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_approval_unanswered
+   type: bool
+   diagnostic: true
  - name: paintedwolf.records_kind
    type: string
    diagnostic: true
@@ -740,7 +755,16 @@ host_facts:
  - name: paintedwolf.records_scope
    type: string
    diagnostic: true
+ - name: paintedwolf.records_version
+   type: string
+   diagnostic: true
+ - name: paintedwolf.records_version_lost
+   type: bool
+   diagnostic: true
  - name: paintedwolf.records_write_target
+   type: string
+   diagnostic: true
+ - name: paintedwolf.citation_file
    type: string
    diagnostic: true
  - name: paintedwolf.citation_uncredited_reason
@@ -1076,9 +1100,6 @@ host_facts:
    type: string
    diagnostic: true
  - name: paintedwolf.scan_new_status
-   type: string
-   diagnostic: true
- - name: paintedwolf.scan_wait_command
    type: string
    diagnostic: true
  - name: paintedwolf.can_stat

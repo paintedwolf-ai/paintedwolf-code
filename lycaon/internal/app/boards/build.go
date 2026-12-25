@@ -124,7 +124,7 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 		RootSession:        r.rootSessionKey,
 		PromotePaths:       r.deps.Sessions.Manager.Promotion.PromotePathBoardLines,
 		OverlayMergePlan:   r.deps.Sessions.Manager.Promotion.MergePlan(),
-		ActiveReservations: r.deps.Sessions.Manager.Workers.Workspaces.ReservationEntries,
+		ActiveReservations: r.deps.Sessions.Manager.Workers.Workspaces.Reservations,
 		ChangedSummary:     r.deps.Sessions.Manager.Workers.Digests.ChangedSummary,
 	}); err != nil {
 		return fmt.Errorf("board tools: %w", err)
@@ -210,7 +210,7 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 		return fmt.Errorf("web research tools: %w", err)
 	}
 	httpDeps := httpaction.Deps{Boundary: r.deps.Execution.Host.Boundary, SecretMatcher: deps.SecretMatcher, SecretAsk: deps.SecretAsk}
-	if capabilities := r.deps.Security.Capabilities; capabilities != nil {
+	if capabilities := r.deps.Security.Capabilities(); capabilities != nil {
 		httpDeps.Secrets, httpDeps.Jars = capabilities, capabilities.Jars
 		httpDeps.ResolveSecrets = capabilities.Resolve
 	}

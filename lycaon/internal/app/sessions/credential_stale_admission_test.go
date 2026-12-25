@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -835,7 +836,7 @@ func TestCredentialPinnedRootReplacementRealWatcherContinuity(t *testing.T) {
 	var armRotation atomic.Bool
 	rotObserved := make(chan struct{}, 1)
 	onNativeEvent := func(_ context.Context, ev repochange.Event) {
-		if !armRotation.Load() || ev.Source != repochange.SourceWatcher {
+		if !armRotation.Load() || !slices.Contains(ev.Sources(), repochange.SourceWatcher) {
 			return
 		}
 		if !sameCredentialRootDir(ev.ProjectDir, attachedRoot) && !sameCredentialRootDir(ev.ProjectDir, root) {

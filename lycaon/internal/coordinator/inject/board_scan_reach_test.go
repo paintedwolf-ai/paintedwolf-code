@@ -50,7 +50,7 @@ func makeBoardScanReader(t *testing.T, mutate func(p *sandbox.ToolProfile), acti
 	for i, ref := range refs {
 		rows[i]["database_root_generation"] = int64(1)
 		rows[i]["database_candidate"] = prompts.DatabaseCandidate{
-			FolderBinding: prompts.BindFolder(ref, r.ProfileID()), Operand: "$db/" + ref.Label + ".db", RootGeneration: 1,
+			FolderBinding: prompts.BindFolder(ref, r.ProfileID()), Operand: "$db/" + ref.Label + ".db", Records: "$db/records.db", RootGeneration: 1,
 		}
 	}
 	return r.WithWorkspaceRoots(rows)

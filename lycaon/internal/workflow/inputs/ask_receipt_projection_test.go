@@ -49,7 +49,10 @@ func TestAskReceiptReplayPreservesPromptAndRejectsChangedInput(t *testing.T) {
 	}
 }
 
-type scaffoldFixture struct{ vars map[string]any }
+type scaffoldFixture struct {
+	runstate.ScaffoldRepository
+	vars map[string]any
+}
 
 func (s *scaffoldFixture) GetVars(context.Context, string) (map[string]any, error) {
 	return s.vars, nil

@@ -134,18 +134,6 @@ const (
 
 var drops = []Drop{DropDerived, DropEcho, DropPaging, DropProse, DropReceipt, DropRelated, DropUnhomed}
 
-// Card names the card that gives a map-built reader its typed result.
-type Card string
-
-const (
-	// SD10 rebuilds the worker, findings and review readers.
-	SD10 Card = "SD10"
-	// SD11 rebuilds the scan query reader.
-	SD11 Card = "SD11"
-)
-
-var untypedUntil = []Card{SD10, SD11}
-
 // Reader marks a relation that no current tool reads.
 type Reader string
 
@@ -164,11 +152,8 @@ type Entry struct {
 	Completeness        Completeness        `yaml:"completeness"`
 	Requires            []Require           `yaml:"requires,omitempty"`
 	Fields              []Field             `yaml:"fields,omitempty"`
-	// ResultUntypedUntil marks a relation whose reader builds its result from
-	// maps, so no field can be accounted until that card types it.
-	ResultUntypedUntil Card `yaml:"result_untyped_until,omitempty"`
 	// Reader is none for a relation that no current tool reads. Every entry
-	// states exactly one of fields, result_untyped_until or reader none.
+	// states either fields or reader none.
 	Reader Reader `yaml:"reader,omitempty"`
 }
 
@@ -264,11 +249,8 @@ func (e Entry) validate() error {
 	if e.Reader != "" && e.Reader != ReaderNone {
 		return fmt.Errorf("unknown reader %q", e.Reader)
 	}
-	if e.ResultUntypedUntil != "" && !slices.Contains(untypedUntil, e.ResultUntypedUntil) {
-		return fmt.Errorf("result_untyped_until %q names no card that types the reader", e.ResultUntypedUntil)
-	}
-	if states := btoi(len(e.Fields) > 0) + btoi(e.ResultUntypedUntil != "") + btoi(e.Reader != ""); states != 1 {
-		return errors.New("state exactly one of fields, result_untyped_until or reader none")
+	if (len(e.Fields) > 0) == (e.Reader != "") {
+		return errors.New("state either fields or reader none")
 	}
 	seen := map[string]bool{}
 	for _, f := range e.Fields {
@@ -284,11 +266,4 @@ func (e Entry) validate() error {
 		seen[f.Field] = true
 	}
 	return nil
-}
-
-func btoi(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }

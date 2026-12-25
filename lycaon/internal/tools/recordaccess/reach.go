@@ -19,7 +19,8 @@ type Profiles interface {
 	RecordsReach(ctx context.Context, sessionID, profileID string, denied, asked map[recordrelations.Kind]bool, top recordrelations.Topology) (recordrelations.Reach, bool)
 }
 
-// Reach is the one decision on which host records this invocation may read. SQL, Python and version files all take it from here.
+// Reach is the one decision on which host records this invocation may read.
+// SQL, Python and version files all take it from here.
 func Reach(ctx context.Context, tc tools.ToolContext, profiles Profiles) (recordrelations.Reach, error) {
 	if profiles == nil || tc.Host.RecordsApprovalGate == nil {
 		return recordrelations.Reach{}, ErrUnavailable

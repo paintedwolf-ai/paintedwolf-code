@@ -57,9 +57,11 @@ type session struct {
 	module                       *graphsql.Module
 	records                      *recordsql.Module
 	copyState                    *CopyState
-	unregister                   func()
-	deadlineAfter                sqlconn.After
-	release                      func()
+	// scripts holds the invocation's whole input, when it is known.
+	scripts []string
+	// askPlanned is the last statement whose approvals were requested.
+	askPlanned int
+	release    func()
 }
 
 func privatePath(path string, readonly, create bool) (string, error) {
@@ -117,10 +119,6 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 		copyState: cs,
 		store:     workspaceStore{in: in, driver: sqlite.NewPrivateDriver(), leases: map[string]*Lease{"main": main}, generations: map[string]int64{}},
 	}
-	s.unregister = cs.RegisterDiscard(func() {
-		// The refusal that triggers this also stops finish, which reports a failed rollback.
-		_ = s.rollbackUncommitted(ctx)
-	})
 	ok := false
 	defer func() {
 		if !ok {
@@ -150,6 +148,7 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if err != nil {
 		return nil, err
 	}
+	s.records.SetBudget(in.Budget)
 	if err := s.records.Bind("main", main.RecordReaders); err != nil {
 		return nil, err
 	}
@@ -215,10 +214,7 @@ func (s *session) closeConnection(ctx context.Context) error {
 	defer s.store.releaseWriter()
 	var err error
 	if s.store.c != nil {
-		if !s.store.autocommit() {
-			_, err = s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
-		}
-		err = errors.Join(err, s.store.c.Close(), s.store.db.Close())
+		err = errors.Join(s.store.rollback(ctx), s.store.c.Close(), s.store.db.Close())
 	}
 	s.store.driver.ReleasePrivateModules()
 	if s.module != nil {
@@ -244,9 +240,9 @@ CREATE TABLE howl_outbox(id TEXT NOT NULL PRIMARY KEY,payload TEXT NOT NULL);
 CREATE TABLE howl_commits(operation TEXT NOT NULL,ordinal INTEGER NOT NULL,generation INTEGER NOT NULL,partial INTEGER NOT NULL,binding TEXT NOT NULL,inputs TEXT NOT NULL,PRIMARY KEY(operation,ordinal));
 CREATE TABLE howl_objects(name TEXT COLLATE NOCASE NOT NULL PRIMARY KEY,kind TEXT NOT NULL,generation INTEGER NOT NULL,evidence TEXT NOT NULL);`
 
-const sessionSetup = `PRAGMA trusted_schema=OFF;PRAGMA temp_store=MEMORY;PRAGMA foreign_keys=ON;
- PRAGMA synchronous=FULL;PRAGMA cache_size=-2048;
- ATTACH DATABASE ':memory:' AS ` + schema.CatalogSchema + `; CREATE TEMP TABLE howl_metadata(type TEXT,name TEXT,tbl_name TEXT,rootpage INTEGER,sql TEXT); CREATE TEMP TABLE howl_objects(name TEXT COLLATE NOCASE PRIMARY KEY,kind TEXT,generation INTEGER,evidence TEXT);`
+var sessionSetup = fmt.Sprintf(`PRAGMA trusted_schema=OFF;PRAGMA temp_store=MEMORY;PRAGMA foreign_keys=ON;
+ PRAGMA synchronous=FULL;PRAGMA cache_size=-%d;
+ ATTACH DATABASE ':memory:' AS %s; CREATE TEMP TABLE howl_metadata(type TEXT,name TEXT,tbl_name TEXT,rootpage INTEGER,sql TEXT); CREATE TEMP TABLE howl_objects(name TEXT COLLATE NOCASE PRIMARY KEY,kind TEXT,generation INTEGER,evidence TEXT);`, mainCacheBytes>>10, schema.CatalogSchema)
 
 func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 	if err := sqlconn.Limits(s.c); err != nil {
@@ -325,7 +321,7 @@ func (s *workspaceStore) create(ctx context.Context, objects []schema.Object) (e
 			}
 		}()
 	}
-	if _, err := s.c.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+	if err := sqlconn.Change(ctx, s.c, "BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
 	var n int
@@ -333,14 +329,13 @@ func (s *workspaceStore) create(ctx context.Context, objects []schema.Object) (e
 		return err
 	}
 	if n != 0 {
-		_, err := s.c.ExecContext(ctx, "ROLLBACK")
-		return err
+		return s.rollback(ctx)
 	}
 	if err := s.createLayout(ctx, "main", objects); err != nil {
 		return err
 	}
 	root := s.leases["main"].RootID
-	return s.publish(ctx, []string{root}, func() error { _, err := s.c.ExecContext(ctx, "COMMIT"); return err })
+	return s.publish(ctx, []string{root}, func() error { return sqlconn.Change(ctx, s.c, "COMMIT") })
 }
 
 // createLayout is shared between the durable owner and transient read-only
@@ -399,10 +394,6 @@ func (s *workspaceStore) identity(ctx context.Context, alias string) error {
 }
 
 func (s *session) close(ctx context.Context) error {
-	if s.unregister != nil {
-		s.unregister()
-		s.unregister = nil
-	}
 	err := s.closeConnection(ctx)
 	for _, lease := range s.store.leases {
 		err = errors.Join(err, lease.Close())

@@ -16,6 +16,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 )
 
 // Serial tests share compiled Wasm. Each invocation gets a fresh guest.
@@ -44,8 +45,10 @@ func loadRealCPythonRuntime(t *testing.T) Runtime {
 	return loadCPythonBackend(t, BackendWazeroCompiler)
 }
 
+// realPathBackends includes the native engine whenever the run must cover
+// Python, so a run that names no engine fails there.
 func realPathBackends() []BackendKind {
-	if strings.TrimSpace(os.Getenv(EnvEngineDir)) != "" {
+	if bundledpython.Required() {
 		return []BackendKind{BackendNativeAOT, BackendWazeroCompiler}
 	}
 	return []BackendKind{BackendWazeroCompiler}
@@ -53,9 +56,10 @@ func realPathBackends() []BackendKind {
 
 func loadCPythonBackend(t *testing.T, backend BackendKind) Runtime {
 	t.Helper()
-	imageDir := strings.TrimSpace(os.Getenv("PW_PORTABLE_PYTHON_IMAGE_DIR"))
-	if imageDir == "" {
-		t.Skip("PW_PORTABLE_PYTHON_IMAGE_DIR not set")
+	imageDir := bundledpython.ImageDir(t)
+	var engineDir string
+	if backend == BackendNativeAOT {
+		engineDir = bundledpython.EngineDir(t)
 	}
 	t.Cleanup(debug.FreeOSMemory)
 	if backend == BackendWazeroCompiler && sharedCPython.runtime != nil {
@@ -65,7 +69,7 @@ func loadCPythonBackend(t *testing.T, backend BackendKind) Runtime {
 	testutil.FailErr(t, "load real image manifest", err)
 	cfg := RuntimeConfig{
 		Backend:             backend,
-		EngineDir:           strings.TrimSpace(os.Getenv(EnvEngineDir)),
+		EngineDir:           engineDir,
 		ImageDir:            imageDir,
 		Manifest:            manifest,
 		EnforceImportAudit:  true,
@@ -74,25 +78,33 @@ func loadCPythonBackend(t *testing.T, backend BackendKind) Runtime {
 		Entropy:             CryptoEntropy{},
 	}
 	if backend == BackendWazeroCompiler {
-		// Explicit invocation mounts and absolute working directories take precedence.
-		cfg.WorkspaceMount = "/test-ws"
-		cfg.ScratchRoot, err = os.MkdirTemp("", "pw-cpython-shared-scratch-*") //nolint:usetesting // TestMain removes it; the shared runtime outlives this test.
-		testutil.FailErr(t, "create shared scratch root", err)
-	} else {
-		cfg.ScratchRoot = t.TempDir()
+		rt, err := openSharedCPythonRuntime(t.Context(), cfg)
+		testutil.FailErr(t, "create shared CPython runtime", err)
+		return rt
 	}
+	cfg.ScratchRoot = t.TempDir()
 	rt, err := NewVerifiedRuntime(t.Context(), cfg)
-	if err != nil {
-		_ = os.RemoveAll(cfg.ScratchRoot)
-		testutil.FailErr(t, "create verified CPython runtime", err)
-	}
-	if backend == BackendWazeroCompiler {
-		sharedCPython.runtime = rt
-		sharedCPython.scratch = cfg.ScratchRoot
-	} else {
-		t.Cleanup(func() { _ = rt.Close(context.Background()) })
-	}
+	testutil.FailErr(t, "create verified CPython runtime", err)
+	t.Cleanup(func() { _ = rt.Close(context.Background()) })
 	return rt
+}
+
+// The compiled runtime and its scratch root outlive the test that opens them.
+func openSharedCPythonRuntime(ctx context.Context, cfg RuntimeConfig) (Runtime, error) {
+	scratch, err := os.MkdirTemp("", "pw-cpython-shared-scratch-*")
+	if err != nil {
+		return nil, err
+	}
+	cfg.WorkspaceMount = "/test-ws"
+	cfg.ScratchRoot = scratch
+	rt, err := NewVerifiedRuntime(ctx, cfg)
+	if err != nil {
+		_ = os.RemoveAll(scratch)
+		return nil, err
+	}
+	sharedCPython.runtime = rt
+	sharedCPython.scratch = scratch
+	return rt, nil
 }
 
 func TestCPythonWASIManifestAndImportAudit(t *testing.T) {
@@ -389,10 +401,7 @@ print("ALL_BUNDLED_OK")
 }
 
 func TestCPythonWASIImageTamperNegativeControls(t *testing.T) {
-	imageDir := strings.TrimSpace(os.Getenv("PW_PORTABLE_PYTHON_IMAGE_DIR"))
-	if imageDir == "" {
-		t.Skip("PW_PORTABLE_PYTHON_IMAGE_DIR not set; skipping image tamper negative controls")
-	}
+	imageDir := bundledpython.ImageDir(t)
 
 	copyDir := func(t *testing.T, src, dst string) {
 		t.Helper()

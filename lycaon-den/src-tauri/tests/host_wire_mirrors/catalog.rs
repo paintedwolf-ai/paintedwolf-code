@@ -60,7 +60,7 @@ pub(super) const MIRRORS: &[Entry] = &[
                 ("name", "file commands need only the project's identity and attached root paths"),
                 ("outside_root_id", "file commands need only the project's identity and attached root paths"),
                 ("promotion", "file commands need only the project's identity and attached root paths"),
-                ("promotion_residual", "file commands need only the project's identity and attached root paths"),
+                ("leftover_draft_path", "file commands need only the project's identity and attached root paths"),
                 ("roots_generation", "file commands need only the project's identity and attached root paths"),
                 ("session_count", "file commands need only the project's identity and attached root paths"),
                 ("starred", "file commands need only the project's identity and attached root paths"),
