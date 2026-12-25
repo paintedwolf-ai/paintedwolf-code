@@ -72,7 +72,8 @@ func newWorkerFolder(t *testing.T, mounted bool, sourceIDs ...string) *workerFol
 	})
 	testutil.FailErr(t, "open recovery", err)
 	manager := workspace.NewManager(branches, selector, workspace.Filesystem{}).WithRecovery(coordinator).WithPrivateGit(privateGit)
-	const folder, job = "job-folder", "job-folder"
+	// A worker keeps one folder over its rounds, and each round runs under a job of its own.
+	const folder, job = "worker.1", "job-of-a-round"
 	binding, layout, err := manager.CreateWorkerBranch(t.Context(), sources, sourceIDs[0], folder)
 	testutil.FailErr(t, "create worker folder", err)
 	t.Cleanup(func() {
