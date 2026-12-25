@@ -474,7 +474,7 @@ func TestShelvedResultNotifiesOnceAndLandingReleasesDependent(t *testing.T) {
 			}
 			return out, err
 		},
-		Jobs: q,
+		Jobs: svc.Tasks,
 		Notify: func(_ context.Context, _, consumer, _, reason string) {
 			notices = append(notices, consumer+":"+reason)
 		},

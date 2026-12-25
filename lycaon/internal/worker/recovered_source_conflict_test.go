@@ -28,7 +28,7 @@ func assertRecoveredSourceConflict(t *testing.T, service *MergeService, task *ap
 	if got := strings.TrimSpace(gittest.Run(t, task.WorkspaceRoot, "rev-parse", "HEAD")); got != commit {
 		t.Fatalf("rejected promotion changed worker Git history: %s", got)
 	}
-	retained, ok := service.Queue.reads.Get(task.ID)
+	retained, ok := service.Queue.Get(task.ID)
 	if !ok {
 		t.Fatal("rejected promotion removed worker")
 	}

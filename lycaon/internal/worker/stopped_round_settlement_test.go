@@ -471,7 +471,7 @@ func TestAStopEndsItsJobAndNotWhatWasAskedAfterIt(t *testing.T) {
 				_, err := restarted.RecoverExpiredClaims(t.Context())
 				testutil.FailErr(t, "recover after a restart", err)
 
-				if job, ok := restarted.Get("job-1"); !ok || !job.Status.IsTerminal() {
+				if job, ok := restarted.reads.Get("job-1"); !ok || !job.Status.IsTerminal() {
 					t.Fatalf("the stopped job is %+v, want it ended", job)
 				}
 				if after == 0 {

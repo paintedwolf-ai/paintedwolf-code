@@ -250,10 +250,8 @@ func TestTaskRefusedItsFirstRoundEndsTheQueuedJob(t *testing.T) {
 	sqlDB := taskStore(t, dir, "parent-1")
 	records := workerrecords.New(sqlDB)
 	actor := workerrecords.Actor{SessionID: "parent-1", Role: workerrecords.RoleCoordinator, PrincipalID: "parent-1"}
-	var queue worker.WorkerQueue
 	var queued string
 	reg := taskTool(t, sqlDB, func(q worker.WorkerQueue) worker.WorkerQueue {
-		queue = q
 		return closeWhenQueued{q, func(jobID string) {
 			queued = jobID
 			w, err := records.Resolve(t.Context(), actor, "surveyor")
@@ -270,11 +268,12 @@ func TestTaskRefusedItsFirstRoundEndsTheQueuedJob(t *testing.T) {
 	if !errors.Is(err, workerrecords.ErrWorkerClosed) {
 		t.Fatalf("task err = %v, want the closed worker's refusal", err)
 	}
-	job, ok := queue.reads.Get(queued)
+	tasks := worker.NewSQLServices(sqlDB, 4).Tasks
+	job, ok := tasks.Get(queued)
 	if !ok || job.Status != api.WorkerStatusCanceled {
 		t.Fatalf("queued job = %+v, want it ended", job)
 	}
-	pending, err := queue.reads.ListPendingOutcomes(t.Context())
+	pending, err := tasks.ListPendingOutcomes(t.Context())
 	testutil.FailErr(t, "pending outcomes", err)
 	if len(pending) != 0 {
 		t.Fatalf("pending outcomes = %+v, want none", pending)
