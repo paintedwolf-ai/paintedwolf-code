@@ -1,4 +1,5 @@
 import type { ApprovalGrantCategory, ApprovalGrantReach } from "../../api/types.ts";
+import { APPROVAL_GRANT_REACH } from "../../api/vocab.generated.ts";
 
 /** Shared labels for lease rows and filters. */
 export const GRANT_KIND_LABELS: Record<ApprovalGrantCategory, string> = {
@@ -37,7 +38,7 @@ export const SAVED_APPROVALS_COPY = {
   revokedNotice: "Saved approval revoked.",
   summaryError: "Could not check all approvals for this chat. Some worker approvals may be missing from this view.",
   scopeLabel: (scope: "chat" | "project" | "device", reach: ApprovalGrantReach) =>
-    scope === "chat" ? "This chat" : scope === "project" ? "This project" : reach === "project" ? "Device · This project only" : "Device · Every project",
+    scope === "chat" ? "This chat" : scope === "project" ? "This project" : reach === APPROVAL_GRANT_REACH.PROJECT ? "Device · This project only" : "Device · Every project",
   chickletTip:
     "Every row here also shows Revoke on its original decision card. Revoking in either place takes effect in both.",
   searchPlaceholder: "Search by name, path, or host",
