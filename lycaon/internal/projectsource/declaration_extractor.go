@@ -17,12 +17,11 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/tsparse"
-	"github.com/odvcencio/gotreesitter"
 )
 
 // declarationRules counts the changes to the code that turns query matches into
 // declarations: which matches count, and the name, kind and line of each.
-const declarationRules = 4
+const declarationRules = 5
 
 // declarationVersion names everything that decides a stored declaration or fact,
 // so a build that would answer differently does not read the rows of another one.
@@ -73,8 +72,8 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 		return declindex.DeclarationExtraction{Facts: facts, Err: ctx.Err()}
 	}
 	var facts *filefacts.File
-	symbols, broken, err := declarationsOf(fileoutline.AnalyzeDeclarations(ctx, relPath, content, func(tree *gotreesitter.Tree, definitions []repomap.DefinitionSpan) {
-		facts = e.parser.FactsOf(ctx, relPath, content, tree, definitions)
+	symbols, broken, err := declarationsOf(fileoutline.AnalyzeDeclarations(ctx, relPath, content, func(doc *repomap.Document) {
+		facts = e.parser.FactsOf(ctx, relPath, content, doc)
 	}))
 	if err == nil && facts == nil {
 		facts = e.parser.Facts(ctx, relPath, content)
@@ -113,8 +112,12 @@ func contentDeclarations(ctx context.Context, relPath string, content []byte) (s
 
 func declarationsOf(analysis fileoutline.Result) (symbols []SourceSymbol, broken, err error) {
 	symbols, err = sourceSymbolsFromAnalysis(analysis)
-	if err == nil && analysis.Parses != nil && !*analysis.Parses {
+	switch {
+	case err != nil:
+	case analysis.Parses != nil && !*analysis.Parses:
 		broken = syntaxError(analysis.Errors)
+	case len(analysis.UnreadScripts) > 0:
+		broken = fmt.Errorf("script at line %d is not read", analysis.UnreadScripts[0])
 	}
 	return symbols, broken, err
 }

@@ -235,7 +235,7 @@ var languageFixtures = []languageFixture{
 	{
 		lang: "vue", filename: "App.vue",
 		src:  "<template>\n  <div>hello</div>\n</template>\n<script lang=\"ts\">\nfunction run() {\n  helper(1);\n}\n</script>\n",
-		name: "template", kind: "tag", first: 1, last: 1,
+		name: "run", kind: "function", first: 5, last: 7,
 	},
 	{
 		lang: "xml", filename: "config.xml",

@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/tsparse"
-	ts "github.com/odvcencio/gotreesitter"
 )
 
 // Language recognizes a file's language as an outline does.
@@ -24,12 +23,12 @@ func (p *Parser) Facts(ctx context.Context, name string, src []byte) *filefacts.
 	return p.facts(ctx, name, src, nil)
 }
 
-// FactsOf is Facts of a file whose tree the caller holds.
-func (p *Parser) FactsOf(ctx context.Context, name string, src []byte, tree *ts.Tree, definitions []repomap.DefinitionSpan) *filefacts.File {
-	return p.facts(ctx, name, src, &heldTree{tree, definitions})
+// FactsOf is Facts of a file whose parse the caller holds.
+func (p *Parser) FactsOf(ctx context.Context, name string, src []byte, doc *repomap.Document) *filefacts.File {
+	return p.facts(ctx, name, src, doc)
 }
 
-func (p *Parser) facts(ctx context.Context, name string, src []byte, held *heldTree) *filefacts.File {
+func (p *Parser) facts(ctx context.Context, name string, src []byte, held *repomap.Document) *filefacts.File {
 	head := src[:min(len(src), filekind.HeadBytes)]
 	f := graph.File{Path: name, Lang: filekind.Language(ctx, filekind.DetectReq{Filename: name, HeadSample: head}), Size: int64(len(src))}
 	if f.Lang == "" {
@@ -39,7 +38,7 @@ func (p *Parser) facts(ctx context.Context, name string, src []byte, held *heldT
 }
 
 // readFacts is nil when reading stopped before it ended.
-func (p *Parser) readFacts(ctx context.Context, f graph.File, src []byte, held *heldTree) *filefacts.File {
+func (p *Parser) readFacts(ctx context.Context, f graph.File, src []byte, held *repomap.Document) *filefacts.File {
 	facts, err := p.fileFacts(ctx, f, src, held)
 	var stopped *tsparse.Failure
 	switch {
@@ -67,7 +66,7 @@ func (p *Parser) readFacts(ctx context.Context, f graph.File, src []byte, held *
 	return facts
 }
 
-func (p *Parser) fileFacts(ctx context.Context, f graph.File, src []byte, held *heldTree) (*filefacts.File, error) {
+func (p *Parser) fileFacts(ctx context.Context, f graph.File, src []byte, held *repomap.Document) (*filefacts.File, error) {
 	syn, err := p.parse(ctx, f, src, held)
 	if err != nil {
 		return nil, err

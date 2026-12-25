@@ -173,7 +173,7 @@ func TestSourceSymbolKindCoversDefinitionVocabulary(t *testing.T) {
 	}
 }
 
-func TestSourceSymbolsUsesOutlineFallback(t *testing.T) {
+func TestSourceSymbolsOfAFileWithoutAGrammar(t *testing.T) {
 	analysis := fileoutline.Result{Symbols: []fileoutline.Symbol{
 		{Kind: "const", Name: "Limit", Line: 2},
 		{Kind: "function", Name: "Visible", Line: 4},

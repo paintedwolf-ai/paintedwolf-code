@@ -106,7 +106,8 @@ func parseCandidates(ctx context.Context, absRoot string, cands []candidate, lan
 			skip.LangFiltered++
 			continue
 		}
-		outcome, _ := tagSourceWithGrammarTree(ctx, c.rel, src, *entry, false)
+		outcome, doc := DocumentTags(ctx, c.rel, src, entry)
+		doc.Release()
 		if outcome.Failure != nil && len(failures) < tsparse.MaxFailureExamples {
 			failures = append(failures, tsparse.FileFailure{Path: c.rel, Phase: "source", Failure: outcome.Failure})
 		}

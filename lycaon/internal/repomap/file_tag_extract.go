@@ -1,12 +1,10 @@
 package repomap
 
 import (
-	"context"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 // FileTagOutcome contains definitions or analysis failures for one source file.
@@ -18,9 +16,8 @@ type FileTagOutcome struct {
 	Skip        SkipStats
 }
 
-func definitionTags(rel, langName string, raw []gotreesitter.Tag, src []byte) []Tag {
+func definitionTags(rel, langName string, raw []gotreesitter.Tag, lines []string) []Tag {
 	out := make([]Tag, 0, len(raw))
-	lines := strings.Split(string(src), "\n")
 	for _, t := range raw {
 		if !strings.HasPrefix(t.Kind, "definition.") {
 			continue
@@ -36,7 +33,6 @@ func definitionTags(rel, langName string, raw []gotreesitter.Tag, src []byte) []
 			Doc:       leadingComment(lines, line),
 		})
 	}
-	sortTags(out)
 	return out
 }
 
@@ -167,29 +163,26 @@ func trimName(tag *gotreesitter.Tag) {
 	}
 }
 
-func tagSourceWithGrammarTree(ctx context.Context, rel string, src []byte, entry grammars.LangEntry, retainTree bool) (FileTagOutcome, *gotreesitter.Tree) {
-	parsed := defaultTaggerCache.tagWithOptions(ctx, entry, src, retainTree)
-	if parsed.failure != nil {
-		skip := SkipStats{ParseFailed: 1}
-		if parsed.failure.Incomplete() {
-			skip = SkipStats{ParseIncomplete: 1}
-		}
-		return FileTagOutcome{Language: entry.Name, Skip: skip, Failure: parsed.failure}, nil
+func failedTags(language string, failure *tsparse.Failure) FileTagOutcome {
+	skip := SkipStats{ParseFailed: 1}
+	if failure.Incomplete() {
+		skip = SkipStats{ParseIncomplete: 1}
 	}
-	return parsed.facts.FileTags(rel, entry.Name, src), parsed.tree
+	return FileTagOutcome{Language: language, Skip: skip, Failure: failure}
 }
 
 // FileTags projects successful extraction into the file-relative result of
-// TagsFromBytesWithGrammar. Pass the original source bytes.
+// DocumentTags. Pass the original source bytes.
 func (f TreeFacts) FileTags(rel, language string, src []byte) FileTagOutcome {
 	if !f.HasTagger {
 		return FileTagOutcome{Language: language, Skip: SkipStats{NoTagger: 1}}
 	}
 	out := FileTagOutcome{
-		Tags:        definitionTags(rel, language, f.Tags, src),
+		Tags:        definitionTags(rel, language, f.Tags, strings.Split(string(src), "\n")),
 		Definitions: f.Definitions,
 		Language:    language,
 	}
+	sortTags(out.Tags)
 	if len(out.Tags) == 0 {
 		out.Skip.NoTags = 1
 	}

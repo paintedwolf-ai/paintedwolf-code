@@ -56,7 +56,7 @@ var sampleDefinitionSites = map[string]int{
 	"solidity":   4, // library A, f, contract B, g
 	"swift":      2, // f, g
 	"typescript": 1, // g
-	"vue":        4, // template, button, script, f
+	"vue":        1, // f
 	"xml":        2, // tag a, xmlns:b
 	"yaml":       3, // field a, &base, field b
 }
