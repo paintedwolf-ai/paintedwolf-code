@@ -125,7 +125,8 @@ func TestAWorkersQueryLeavesItsInstructionsToItsRound(t *testing.T) {
 	for i := range 2 * workerrecords.MaxPageMessages {
 		bodies = append(bodies, fmt.Sprintf("instruction %d", i))
 	}
-	long := strings.Repeat("\na line of this instruction", 200)
+	const line, lines = "a line of this instruction", 200
+	long := strings.Repeat("\n"+line, lines)
 	bodies = append(bodies, "read whole", "sign in with "+sinkSentinel+" now", "read in part"+long)
 	first := int64(len(bodies)) - 2
 	instruct := func(modelcall.CompletionRequest) string {
@@ -170,7 +171,7 @@ func TestAWorkersQueryLeavesItsInstructionsToItsRound(t *testing.T) {
 		}
 	}
 	if len(shown) < 3 || !strings.Contains(shown[0], "read whole") || !strings.Contains(shown[1], "sign in with ") || strings.Contains(shown[1], sinkSentinel) ||
-		!strings.Contains(shown[2], "read in part") || strings.Contains(shown[2], long) {
+		!strings.Contains(shown[2], "read in part") || strings.Count(shown[2], line) == lines {
 		t.Fatalf("the worker's commands did not show an instruction whole, screened and cut: %d results", len(shown))
 	}
 	reads, err := records.Messages.Reads(ctx, coord, made.WorkerID, child.ID)
