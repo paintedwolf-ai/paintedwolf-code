@@ -71,6 +71,9 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					if variant.kind == shell.RecordsCopyRefused {
 						cause = errors.Join(cause, &shell.CopyRefusedError{Relations: []string{"messages"}, Target: "saved_notes"})
 					}
+					if variant.refusal != nil {
+						cause = errors.Join(cause, variant.refusal)
+					}
 					if !variant.coded.IsZero() {
 						cause = errors.Join(cause, &scan.DrilldownReject{Code: variant.coded})
 						if _, ok := shell.RecoveryTarget(shell.Kind(cause), cause); !ok {
@@ -113,6 +116,9 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					}
 					if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != rejection.Code.String() || len(obs.NextCalls) != want || obs.Historical == "" {
 						return fmt.Errorf("%s: incomplete or actionable protected refusal %+v", label, obs)
+					}
+					if variant.refusal != nil && !strings.Contains(obs.Body, variant.relation) {
+						return fmt.Errorf("%s: the refusal does not name its relation", label)
 					}
 					expectRoots := canSave && len(variant.roots) > 0 && !variant.revoked && discoverable && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramMode("sqlite3", "session")
 					if want == 0 && !expectRoots && strings.Contains(obs.Body, "visible.db") {
@@ -171,6 +177,9 @@ type databaseStopCase struct {
 	required string
 	// coded is the code a record relation refused the read with.
 	coded policycode.Code
+	// refusal is the typed error that refused a record relation, which the
+	// delivered text names when relation is set.
+	refusal error
 	// fallback simulates a recovery projection that fell back to another root
 	// (Discovery set, Relation cleared).
 	fallback bool
@@ -205,7 +214,20 @@ func databaseStops() ([]databaseStopCase, error) {
 		databaseStopCase{kind: shell.RecordsReadOnly, roots: []string{visibleDatabase}, revoked: true},
 	)
 	records, err := recordsStops()
-	return append(cases, records...), err
+	return append(append(cases, records...), relationRefusals()...), err
+}
+
+// relationRefusals refuses a read and a write of a record relation, each with
+// the relation known and unknown. No recovery supplies the name.
+func relationRefusals() []databaseStopCase {
+	var cases []databaseStopCase
+	for _, relation := range []recordrelations.Name{recordrelations.Workers, ""} {
+		cases = append(cases,
+			databaseStopCase{kind: shell.RecordsNotAvailable, relation: string(relation), refusal: &recordrelations.NotAvailableError{Relation: relation, Kind: recordrelations.CoordinationKind}},
+			databaseStopCase{kind: shell.DatabaseHostOwned, relation: string(relation), refusal: &recordrelations.HostOwnedError{Table: string(relation), Column: "round"}},
+		)
+	}
+	return cases
 }
 
 // recordsStops takes from the record catalog one required value with its

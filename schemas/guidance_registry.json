@@ -429,7 +429,7 @@
     "COMMAND_DATABASE_HOST_OWNED": {
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
-      "summary": "{% if paintedwolf.database_statement %}Statement {{ paintedwolf.database_statement }}{% else %}The statement{% endif %} gave a value for {% if paintedwolf.database_column %}{{ paintedwolf.database_column }} in {% endif %}{% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}a record relation{% endif %} and did not run."
+      "summary": "{% if paintedwolf.database_statement %}Statement {{ paintedwolf.database_statement }}{% else %}The statement{% endif %} gave a value for {% if paintedwolf.database_column %}{{ paintedwolf.database_column }} in {% endif %}{% if paintedwolf.record_relation %}{{ paintedwolf.record_relation }}{% else %}a record relation{% endif %} and did not run."
     },
     "COMMAND_DATABASE_LIMITED_FILES": {
       "category": "informational",
@@ -554,7 +554,7 @@
     "COMMAND_PLAN_INVALID": {
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
-      "summary": "{% if paintedwolf.database_statement %}Statement {{ paintedwolf.database_statement }}{% else %}The statement{% endif %} tried to change {% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}a record relation{% endif %}{% if paintedwolf.database_trigger %} through the trigger {{ paintedwolf.database_trigger }}{% endif %} and made no change."
+      "summary": "{% if paintedwolf.database_statement %}Statement {{ paintedwolf.database_statement }}{% else %}The statement{% endif %} tried to change {% if paintedwolf.record_relation %}{{ paintedwolf.record_relation }}{% else %}a record relation{% endif %}{% if paintedwolf.database_trigger %} through the trigger {{ paintedwolf.database_trigger }}{% endif %} and made no change."
     },
     "COMMAND_PLATFORM_UNAVAILABLE": {
       "category": "recoverable",
@@ -584,7 +584,7 @@
     "COMMAND_RECORDS_NOT_AVAILABLE": {
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
-      "summary": "{% if paintedwolf.database_statement %}Statement {{ paintedwolf.database_statement }}{% else %}The statement{% endif %} requested {% if paintedwolf.records_scope %}scope {{ paintedwolf.records_scope }} on {% endif %}{% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}host records{% endif %}{% if paintedwolf.records_kind %} ({{ paintedwolf.records_kind }} records){% endif %} and did not run."
+      "summary": "{% if paintedwolf.database_statement %}Statement {{ paintedwolf.database_statement }}{% else %}The statement{% endif %} requested {% if paintedwolf.records_scope %}scope {{ paintedwolf.records_scope }} on {% endif %}{% if paintedwolf.record_relation %}{{ paintedwolf.record_relation }}{% else %}host records{% endif %}{% if paintedwolf.records_kind %} ({{ paintedwolf.records_kind }} records){% endif %} and did not run."
     },
     "COMMAND_RECORDS_READ_ONLY": {
       "category": "recoverable",

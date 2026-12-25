@@ -612,6 +612,7 @@ var (
 	KeyRecallWidenInvalid                       = NewFactKey[bool]("paintedwolf.recall_widen_invalid", oarcore.TypeBool)
 	KeyReceiptToken                             = NewFactKey[string]("paintedwolf.receipt_token", oarcore.TypeString)
 	KeyReceivingToolSummarize                   = NewFactKey[bool]("paintedwolf.receiving_tool_summarize", oarcore.TypeBool)
+	KeyRecordRelation                           = NewFactKey[string]("paintedwolf.record_relation", oarcore.TypeString)
 	KeyRecordsApprovalDenied                    = NewFactKey[bool]("paintedwolf.records_approval_denied", oarcore.TypeBool)
 	KeyRecordsApprovalInTransaction             = NewFactKey[bool]("paintedwolf.records_approval_in_transaction", oarcore.TypeBool)
 	KeyRecordsApprovalOtherKinds                = NewFactKey[bool]("paintedwolf.records_approval_other_kinds", oarcore.TypeBool)
