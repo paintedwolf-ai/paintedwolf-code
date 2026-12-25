@@ -48,8 +48,7 @@ func (s *Service) Publish(ctx context.Context, sessionID string, revision uint64
 // One that opened a turn, whose message is stored, or that carries more than
 // text cannot be edited, linked, or removed there.
 func (m *Service) WaitsAsDraft(ctx context.Context, row *store.PromptSubmission) (bool, error) {
-	var in promptinput.Input
-	if in.ReadJournal(row.InputJSON) != nil || !in.RidesQueue() {
+	if !promptinput.JournalRidesQueue(row.InputJSON) {
 		return false, nil
 	}
 	opened, err := m.submissionStore.OpenedReceipts(ctx, row.SessionID, row.ID)
