@@ -184,7 +184,8 @@ func collectManifestBlobs(m checkpoint.Manifest, refBlobs map[string]bool) {
 	}
 }
 
-func hasUnsealedMutationsBeyondCheckpoint(backingDir string, m checkpoint.Manifest) bool {
+// StorageHoldsMore reports whether a view's storage holds changes that its checkpoint m does not.
+func StorageHoldsMore(backingDir string, m checkpoint.Manifest) bool {
 	if strings.TrimSpace(backingDir) == "" {
 		return false
 	}

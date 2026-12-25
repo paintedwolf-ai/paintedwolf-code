@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 )
 
@@ -67,7 +68,7 @@ func validateWorkerCheckpoints(ctx context.Context, snapshot db.DBTX, files map[
 		}
 		cid := strings.TrimSpace(meta.LastPublishedCheckpointID)
 		if cid == "" {
-			if !archiveHasBranchTreeFiles(root, files) {
+			if !archiveHasBranchTreeFiles(root, files) && meta.PreparationKind != adapter.PreparationMounted {
 				return &InvalidError{Detail: "archive omits unsealed worker tree and published checkpoint: " + root}
 			}
 			continue

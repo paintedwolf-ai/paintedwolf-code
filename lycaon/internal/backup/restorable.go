@@ -20,7 +20,7 @@ func RestorableRelPath(rel string) bool {
 		return durableWorkerRecoveryPath(rel, false)
 	}
 	if strings.HasPrefix(rel, enginepaths.WorkerBranchesDirName+"/") {
-		return durableWorkerAdapterPath(rel, false) || workerMetadataPath(rel, false) || materializedBaseJobID(rel) != ""
+		return durableWorkerAdapterPath(rel, false) || workerMetadataPath(rel, false) || materializedBaseJobID(rel) != "" || mountStorageRoot(rel) != "" && mountStorageRoot(rel) != rel
 	}
 	for _, allowed := range localdata.BackupRelPaths() {
 		if cleaned == filepath.ToSlash(filepath.Clean(allowed)) {

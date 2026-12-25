@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
@@ -131,6 +132,11 @@ type branchLayeredView struct {
 	services  *layeredServices
 	workerID  string
 	viewID    string
+	// claimed and roots are what another publisher over the same view needs.
+	claimed *claim.ClaimedView
+	roots   []layeredfs.RootSpec
+	// publishing admits one publication at a time: a view has one barrier.
+	publishing sync.Mutex
 }
 
 // bindViewConsumer creates the view's one consumer Engine and its checkpoint publisher. The Engine
@@ -168,7 +174,7 @@ func bindViewConsumer(
 		consumer.UnregisterEngine(engine)
 		return nil, err
 	}
-	return &branchLayeredView{engine: engine, publisher: publisher, services: services, workerID: cv.Identity.WorkerID, viewID: prepared.ViewID}, nil
+	return &branchLayeredView{engine: engine, publisher: publisher, services: services, workerID: cv.Identity.WorkerID, viewID: prepared.ViewID, claimed: cv, roots: roots}, nil
 }
 
 // adoptClaimedView gives recovery the view's journal and identity before any process can enter it, so
@@ -257,7 +263,7 @@ func PublishBranchCheckpoint(ctx context.Context, branchRoot string) (handled bo
 	}
 	if materializedBranchLostItsView(branchRoot) {
 		// An empty baseline would seal the whole tree as this worker's change.
-		return true, fmt.Errorf("%w: %s", errBranchWithoutBase, branchRoot)
+		return true, fmt.Errorf("worker branch %s has no view to capture through", branchRoot)
 	}
 	return false, nil
 }
@@ -299,13 +305,55 @@ func recordBranchCheckpoint(branchRoot string, store *checkpoint.Store, checkpoi
 }
 
 func publishWithPrivateGit(ctx context.Context, view *branchLayeredView, checkpointID string) (checkpoint.PublishResult, error) {
-	git, err := privateGitSnapshot(ctx, view.services.privateGit, view.viewID, checkpointID, view.services.recovery.CheckpointStore().RootDir())
+	view.publishing.Lock()
+	defer view.publishing.Unlock()
+	git, _, err := privateGitSnapshot(ctx, view.services.privateGit, view.viewID, checkpointID, view.services.recovery.CheckpointStore().RootDir())
 	if err != nil {
 		return checkpoint.PublishResult{}, err
 	}
 	return view.publisher.Publish(ctx, checkpoint.PublishRequest{
 		CheckpointID: checkpointID, Trigger: checkpoint.TriggerWorkerCompletion, PrivateGit: git,
 	})
+}
+
+// SaveMountedBranch publishes the current changes of a mounted branch into store, for a caller that
+// keeps the copy itself. The branch records nothing of it, so the checkpoint is no result of the
+// worker. served is false when this process serves no mounted view of the branch. release gives up
+// the Git objects the copy holds in the shared store, and is safe to call after an error.
+func SaveMountedBranch(ctx context.Context, branchRoot string, store *checkpoint.Store) (checkpointID string, served bool, release func() error, err error) {
+	release = func() error { return nil }
+	branchClaimsMu.RLock()
+	view := branchClaimStates[filepath.Clean(branchRoot)].layered
+	branchClaimsMu.RUnlock()
+	if view == nil || view.engine == nil {
+		return "", false, release, nil
+	}
+	view.publishing.Lock()
+	defer view.publishing.Unlock()
+	publisher, err := checkpoint.NewPublisher(viewPublisherConfig(view.claimed, store, view.roots))
+	if err != nil {
+		return "", true, release, err
+	}
+	checkpointID = fmt.Sprintf("%s-%s", view.viewID, uuid.NewString()[:8])
+	git, leases, err := privateGitSnapshot(ctx, view.services.privateGit, view.viewID, checkpointID, store.RootDir())
+	release = func() error {
+		var errs []error
+		for _, lease := range leases {
+			errs = append(errs, view.services.privateGit.Store().ReleaseLease(lease))
+		}
+		leases = nil
+		return errors.Join(errs...)
+	}
+	if err != nil {
+		return "", true, release, err
+	}
+	// A caller that gives up must not leave the view's barrier to a publication nobody waits for.
+	if _, err := publisher.Publish(context.WithoutCancel(ctx), checkpoint.PublishRequest{
+		CheckpointID: checkpointID, Trigger: checkpoint.TriggerExplicitCapture, PrivateGit: git,
+	}); err != nil {
+		return "", true, release, err
+	}
+	return checkpointID, true, release, nil
 }
 
 func checkpointManifestExists(storeDir, checkpointID string) bool {
@@ -352,16 +400,17 @@ func BranchCheckpoint(branchRoot string) (storeDir, checkpointID string, ok bool
 // privateGitSnapshot captures each root's private refs and exports the objects those refs add, beside
 // the checkpoint, where promotion imports them from. It captures only once a repository was
 // initialized: a view whose worker never touched Git has none, and capturing must not initialize it.
-func privateGitSnapshot(ctx context.Context, mgr *privategit.Manager, viewID, checkpointID, storeDir string) (checkpoint.PrivateGitSnapshot, error) {
-	snapshot := checkpoint.PrivateGitSnapshot{}
+// leases hold the captured objects in the shared store.
+func privateGitSnapshot(ctx context.Context, mgr *privategit.Manager, viewID, checkpointID, storeDir string) (snapshot checkpoint.PrivateGitSnapshot, leases []string, err error) {
 	metrics, initialized := mgr.RepoMetrics(viewID, ".")
 	if initialized && metrics.State == privategit.StateReady {
 		state, err := mgr.CaptureCheckpointGitState(ctx, viewID, checkpointID)
 		if err != nil {
-			return checkpoint.PrivateGitSnapshot{}, err
+			return checkpoint.PrivateGitSnapshot{}, leases, err
 		}
+		leases = append(leases, state.Artifact.LeaseID)
 		if err := mgr.ExportCheckpointObjects(ctx, viewID, state, checkpoint.CheckpointGitObjectsDir(storeDir, checkpointID, "")); err != nil {
-			return checkpoint.PrivateGitSnapshot{}, err
+			return checkpoint.PrivateGitSnapshot{}, leases, err
 		}
 		snapshot.HeadRef, snapshot.Refs, snapshot.RetainedObjects = state.HeadSymbolic, state.Refs, state.Artifact.ReachableOIDs
 	}
@@ -371,11 +420,12 @@ func privateGitSnapshot(ctx context.Context, mgr *privategit.Manager, viewID, ch
 		}
 		state, err := mgr.CaptureCheckpointGitState(ctx, secondary, checkpointID+"-"+secondary)
 		if err != nil {
-			return checkpoint.PrivateGitSnapshot{}, err
+			return checkpoint.PrivateGitSnapshot{}, leases, err
 		}
 		rootID := strings.TrimPrefix(secondary, viewID+"-")
+		leases = append(leases, state.Artifact.LeaseID)
 		if err := mgr.ExportCheckpointObjects(ctx, secondary, state, checkpoint.CheckpointGitObjectsDir(storeDir, checkpointID, rootID)); err != nil {
-			return checkpoint.PrivateGitSnapshot{}, err
+			return checkpoint.PrivateGitSnapshot{}, leases, err
 		}
 		if snapshot.Roots == nil {
 			snapshot.Roots = map[string]checkpoint.RootGitRefs{}
@@ -383,7 +433,7 @@ func privateGitSnapshot(ctx context.Context, mgr *privategit.Manager, viewID, ch
 		snapshot.Roots[rootID] = checkpoint.RootGitRefs{HeadRef: state.HeadSymbolic, Refs: state.Refs}
 		snapshot.RetainedObjects = append(snapshot.RetainedObjects, state.Artifact.ReachableOIDs...)
 	}
-	return snapshot, nil
+	return snapshot, leases, nil
 }
 
 // PathInvalidator drops what a mounted view's kernel cache holds for one path.

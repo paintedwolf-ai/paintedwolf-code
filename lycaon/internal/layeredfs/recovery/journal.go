@@ -131,6 +131,16 @@ func ReadWorkerJournal(rootDir, workerID string) (WorkerLifecycleJournal, error)
 	return readWorkerJournal(filepath.Join(rootDir, journalsDirName), workerID)
 }
 
+// MarshalAtCheckpoint encodes the journal for a copy that holds checkpointID and none of the view's
+// own storage, and names the file it belongs in under the coordinator's storage.
+func (j WorkerLifecycleJournal) MarshalAtCheckpoint(checkpointID string) (rel string, raw []byte, err error) {
+	j.LastPublishedCheckpointID = checkpointID
+	j.ViewID, j.BackingDir, j.BootID = "", "", ""
+	j.ActivePhase, j.ActiveOperation, j.ActivePaths, j.ActiveUnknownScope = "", "", nil, false
+	raw, err = json.MarshalIndent(j, "", "  ")
+	return journalsDirName + "/" + j.WorkerID + ".json", raw, err
+}
+
 func readWorkerJournal(journalsDir, workerID string) (WorkerLifecycleJournal, error) {
 	p := filepath.Join(journalsDir, workerID+".json")
 	raw, err := os.ReadFile(p)

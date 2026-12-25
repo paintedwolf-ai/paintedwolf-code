@@ -67,7 +67,7 @@ func salvageIfInterruptedOrUnsealed(
 	prevViewID, prevBacking string,
 	manifest checkpoint.Manifest,
 ) (*InterruptedWorkingRecord, error) {
-	hasUnsealed := hasUnsealedMutationsBeyondCheckpoint(prevBacking, manifest)
+	hasUnsealed := StorageHoldsMore(prevBacking, manifest)
 	if j.ActivePhase == "" && !hasUnsealed && !j.ActiveUnknownScope {
 		if existing, _ := c.ListInterruptedRecords(j.WorkerID); len(existing) > 0 {
 			last := existing[len(existing)-1]

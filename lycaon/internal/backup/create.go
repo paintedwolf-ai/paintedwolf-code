@@ -80,6 +80,12 @@ func Create(ctx context.Context, opts CreateOpts, destPath string) (Manifest, er
 	}
 	defer func() { _ = snapshot.Close() }()
 
+	mounted, err := saveMountedRounds(ctx, opts.ConfigDir, tmpDir, snapshot)
+	defer mounted.release()
+	if err != nil {
+		return Manifest{}, err
+	}
+
 	files := map[string]archiveSource{
 		storeRelPath: {path: snapshotPath, kind: fileKindRegular, mode: fileMode},
 	}
@@ -115,12 +121,19 @@ func Create(ctx context.Context, opts CreateOpts, destPath string) (Manifest, er
 	if err := pinWorkerRecoveryClosure(ctx, tmpDir, files); err != nil {
 		return Manifest{}, err
 	}
+	if err := mounted.addTo(ctx, tmpDir, files); err != nil {
+		return Manifest{}, err
+	}
 
 	ctx, closeClosureSession := ensureGitClosureSession(ctx)
 	defer closeClosureSession()
 	branches, err := unsealedBranchTreesInFiles(ctx, opts.ConfigDir, snapshot, files)
 	if err != nil {
 		return Manifest{}, err
+	}
+	for _, round := range mounted.rounds {
+		// Its checkpoint holds every change, and the tree is only readable through the mount.
+		delete(branches.roots, round.root)
 	}
 	if err := branches.verifyPresent(opts.ConfigDir); err != nil {
 		return Manifest{}, err
@@ -136,9 +149,6 @@ func Create(ctx context.Context, opts CreateOpts, destPath string) (Manifest, er
 	}
 	// A volume can leave while its trees are read.
 	if err := branches.verifyPresent(opts.ConfigDir); err != nil {
-		return Manifest{}, err
-	}
-	if err := describeMountedTrees(opts.ConfigDir, tmpDir, files, branches); err != nil {
 		return Manifest{}, err
 	}
 

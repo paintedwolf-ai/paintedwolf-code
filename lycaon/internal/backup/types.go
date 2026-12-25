@@ -136,6 +136,18 @@ func (e *VolumeUnavailableError) Error() string {
 
 func (e *VolumeUnavailableError) Unwrap() error { return ErrCaptureIncomplete }
 
+// WorkerUnsavedError names the worker whose unfinished changes the backup could not save.
+type WorkerUnsavedError struct {
+	Worker string
+	Err    error
+}
+
+func (e *WorkerUnsavedError) Error() string {
+	return fmt.Sprintf("unfinished changes of worker %s could not be saved: %v", e.Worker, e.Err)
+}
+
+func (e *WorkerUnsavedError) Unwrap() []error { return []error{ErrCaptureIncomplete, e.Err} }
+
 // InvalidError wraps ErrInvalid with detail.
 type InvalidError struct {
 	Detail string

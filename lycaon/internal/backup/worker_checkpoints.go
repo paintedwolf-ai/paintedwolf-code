@@ -14,14 +14,16 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
 type workerCheckpointMeta struct {
-	LastPublishedCheckpointID string   `json:"last_published_checkpoint_id"`
-	CheckpointStoreDir        string   `json:"checkpoint_store_dir"`
-	ParentCheckpointIDs       []string `json:"parent_checkpoint_ids"`
+	LastPublishedCheckpointID string                  `json:"last_published_checkpoint_id"`
+	CheckpointStoreDir        string                  `json:"checkpoint_store_dir"`
+	ParentCheckpointIDs       []string                `json:"parent_checkpoint_ids"`
+	PreparationKind           adapter.PreparationKind `json:"preparation_kind"`
 }
 
 // branchTreeKept reports a branch whose tree is there or cannot be looked for. Only a tree that is

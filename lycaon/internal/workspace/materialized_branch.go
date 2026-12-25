@@ -33,11 +33,8 @@ func BranchUsesCheckpoints(branchRoot string) bool {
 	return err == nil && (meta.PreparationKind == adapter.PreparationMounted || meta.SelectionReason != "")
 }
 
-// errBranchWithoutBase reports a branch whose own changes cannot be told from its sources.
-var errBranchWithoutBase = errors.New("worker branch has no view to capture through")
-
 // materializedBranchLostItsView reports a materialized branch with no manifest to capture through,
-// as a backup of a mounted branch leaves one: its tree comes back without a base.
+// as a restored backup leaves one: its metadata comes back without its base.
 func materializedBranchLostItsView(branchRoot string) bool {
 	if adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(branchRoot)) {
 		return true
@@ -176,8 +173,18 @@ func viewRootSpecs(prepared *adapter.PreparedView) []layeredfs.RootSpec {
 }
 
 func newViewPublisher(cv *claim.ClaimedView, store *checkpoint.Store, services *layeredServices, roots []layeredfs.RootSpec) (*checkpoint.Publisher, error) {
+	config := viewPublisherConfig(cv, store, roots)
+	config.Callbacks.CommitRetention = func(ctx context.Context, checkpointID string, blobs, gitObjects []string) error {
+		return services.recovery.CommitCheckpointRetention(ctx, cv.Identity.WorkerID, checkpointID, blobs, gitObjects, cv.Metadata.Checkpoints.ParentCheckpointIDs)
+	}
+	return checkpoint.NewPublisher(config)
+}
+
+// viewPublisherConfig describes publication of a view's changes into store under its adapter's
+// barrier, without a record that the worker published them.
+func viewPublisherConfig(cv *claim.ClaimedView, store *checkpoint.Store, roots []layeredfs.RootSpec) checkpoint.PublisherConfig {
 	prepared := cv.Prepared
-	return checkpoint.NewPublisher(checkpoint.PublisherConfig{
+	return checkpoint.PublisherConfig{
 		Core: prepared.Core, Store: store, WorkerID: cv.Identity.WorkerID, TaskID: cv.Identity.WorkerID,
 		ProjectID: cv.Identity.ProjectID, SourceGeneration: fmt.Sprint(cv.Identity.SourceGeneration), SelectedRoots: roots,
 		ParentCheckpoints: cv.Metadata.Checkpoints.ParentCheckpointIDs,
@@ -189,11 +196,8 @@ func newViewPublisher(cv *claim.ClaimedView, store *checkpoint.Store, services *
 				}
 				return receipt.Token, release, nil
 			},
-			CommitRetention: func(ctx context.Context, checkpointID string, blobs, gitObjects []string) error {
-				return services.recovery.CommitCheckpointRetention(ctx, cv.Identity.WorkerID, checkpointID, blobs, gitObjects, cv.Metadata.Checkpoints.ParentCheckpointIDs)
-			},
 		},
-	})
+	}
 }
 
 // settleMaterializedBranchView releases a materialized view. Nothing else holds its state, so there
@@ -550,10 +554,6 @@ func reopenForRead(ctx context.Context, branchRoot, manifest string) (*adapter.P
 
 func materializedDivergencePaths(ctx context.Context, branchRoot string) ([]string, bool, error) {
 	view, ok, err := materializedViewOf(ctx, branchRoot)
-	if !ok && err == nil && materializedBranchLostItsView(branchRoot) {
-		// Unknown changes must not read as none: a round without changes gives its branch up.
-		return nil, true, fmt.Errorf("%w: %s", errBranchWithoutBase, branchRoot)
-	}
 	if !ok || err != nil {
 		return nil, ok, err
 	}

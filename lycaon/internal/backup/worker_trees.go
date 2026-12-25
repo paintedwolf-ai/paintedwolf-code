@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,12 +12,91 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/workerplacement"
+	"github.com/lycaon/lycaon/internal/workspace"
 )
 
 type branchCapture struct {
 	all   bool
 	roots map[string]bool
+	// mounts are branches whose files are only readable through a mount, which a copy taken at
+	// start does not have. storage is where those mounts keep their workers' changes.
+	mounts  map[string]bool
+	storage map[string]bool
+}
+
+// everyBranch selects all that a copy of the whole state folder holds of its worker branches.
+func everyBranch(configDir string) (branchCapture, error) {
+	capture := branchCapture{all: true, roots: map[string]bool{}, mounts: map[string]bool{}, storage: map[string]bool{}}
+	metaDirs, err := branchMetaDirs(filepath.Join(configDir, enginepaths.WorkerBranchesDirName))
+	if err != nil {
+		return capture, err
+	}
+	for _, metaDir := range metaDirs {
+		meta, err := workspace.LoadJobMeta(metaDir)
+		// Only a record that names a mount changes what is copied.
+		if err != nil || meta.PreparationKind != adapter.PreparationMounted {
+			continue
+		}
+		rel, err := filepath.Rel(configDir, strings.TrimSuffix(metaDir, enginepaths.JobMetaDirSuffix))
+		if err != nil {
+			return capture, err
+		}
+		capture.mounts[filepath.ToSlash(rel)] = true
+		if meta.JournalPath == "" {
+			continue
+		}
+		if rel, err = filepath.Rel(configDir, filepath.Dir(meta.JournalPath)); err == nil && mountStorageRoot(filepath.ToSlash(rel)) == filepath.ToSlash(rel) {
+			capture.storage[filepath.ToSlash(rel)] = true
+		}
+	}
+	return capture, nil
+}
+
+// branchMetaDirs lists the record folder of every branch under branches without looking into a tree.
+func branchMetaDirs(branches string) ([]string, error) {
+	projects, err := os.ReadDir(branches)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var metaDirs []string
+	for _, project := range projects {
+		if !project.IsDir() || !isLowerHex16(project.Name()) {
+			continue
+		}
+		entries, err := os.ReadDir(filepath.Join(branches, project.Name()))
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range entries {
+			if entry.IsDir() && enginepaths.IsJobMetaDirName(entry.Name()) {
+				metaDirs = append(metaDirs, filepath.Join(branches, project.Name(), entry.Name()))
+			}
+		}
+	}
+	return metaDirs, nil
+}
+
+// mountStorageRoot names the private storage of a mounted view that rel lies in: beside the branch
+// for the view a claim prepared, and among the runtime files for one that recovery rebuilt.
+func mountStorageRoot(rel string) string {
+	if rel != filepath.ToSlash(filepath.Clean(rel)) {
+		return ""
+	}
+	parts := strings.Split(rel, "/")
+	if len(parts) < 4 || parts[0] != enginepaths.WorkerBranchesDirName {
+		return ""
+	}
+	beside := isLowerHex16(parts[1]) && enginepaths.IsJobMetaDirName(parts[2]) && parts[2] != enginepaths.JobMetaDirSuffix && parts[3] == "backing"
+	rebuilt := parts[1] == ".adapter" && isLowerHex16(parts[2]) && strings.HasSuffix(parts[3], ".backing") && parts[3] != ".backing"
+	if !beside && !rebuilt {
+		return ""
+	}
+	return strings.Join(parts[:4], "/")
 }
 
 // unsealedBranch is a worker branch a job without a captured overlay names.
@@ -157,6 +237,9 @@ func (s branchCapture) includes(rel string, directory bool) bool {
 	if rel == enginepaths.WorkerRecoveryDirName || strings.HasPrefix(rel, enginepaths.WorkerRecoveryDirName+"/") {
 		return durableWorkerRecoveryPath(rel, directory)
 	}
+	if storage := mountStorageRoot(rel); storage != "" && s.storage[storage] {
+		return true
+	}
 	if rel == enginepaths.WorkerBranchesDirName+"/.adapter" || strings.HasPrefix(rel, enginepaths.WorkerBranchesDirName+"/.adapter/") {
 		return durableWorkerAdapterPath(rel, directory)
 	}
@@ -174,7 +257,7 @@ func (s branchCapture) includes(rel string, directory bool) bool {
 		if s.roots != nil {
 			s.roots[root] = true
 		}
-		return true
+		return !s.mounts[root]
 	}
 	return s.roots[root]
 }

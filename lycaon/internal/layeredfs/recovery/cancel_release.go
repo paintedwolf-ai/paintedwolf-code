@@ -159,7 +159,7 @@ func captureOrPreserveBeforeRelease(
 	if j.LastPublishedCheckpointID != "" {
 		lastManifest, _ = c.cfg.CheckpointStore.LoadManifest(j.LastPublishedCheckpointID)
 	}
-	if hasUnsealedMutationsBeyondCheckpoint(backingDir, lastManifest) {
+	if StorageHoldsMore(backingDir, lastManifest) {
 		rec, qErr := c.PreserveInterruptedWorkingStorage(
 			req.WorkerID, viewID, j.LastPublishedCheckpointID, backingDir,
 			PhaseRelease, "cancel_preserve_unsealed", nil, false,

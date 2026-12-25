@@ -204,7 +204,7 @@ func rebuildWithAdapter(ctx context.Context, c *Coordinator, req RebuildAdapterR
 			}
 		} else if cpID != "" {
 			if m, vErr := c.VerifyCheckpointReconstructible(ctx, cpID); vErr == nil {
-				if hasUnsealedMutationsBeyondCheckpoint(req.CurrentView.BackingDir, m) {
+				if StorageHoldsMore(req.CurrentView.BackingDir, m) {
 					return nil, fmt.Errorf("%w: view %s has unsealed working mutations beyond %s",
 						ErrActiveUnsealedWork, req.CurrentView.ViewID, cpID)
 				}
