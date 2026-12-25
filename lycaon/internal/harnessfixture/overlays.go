@@ -212,12 +212,16 @@ func sendFixtureWorker(ctx context.Context, queue worker.WorkerQueue, records *w
 	if err != nil {
 		return err
 	}
-	_, err = worker.SendRound(ctx, queue, records, api.WorkerTask{
-		ID: id, ProjectID: parent.ProjectID, ParentSessionID: parent.ID,
-		WorkspaceRootID: root.ID, WorkspacePath: root.Path, AgentType: fixtureAgentType,
+	task := api.WorkerTask{
+		ID: id, ParentSessionID: parent.ID, AgentType: fixtureAgentType,
 		ExecutionTarget: api.ExecutionTargetRunner, RunnerID: "local", Prompt: fixturePrompt(overlay),
 		Brief: overlay.Label, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: paths}, SpawnReason: api.SpawnReasonHumanRequest,
-	}, worker.RoundAdmission{
+	}
+	scope := project.ProjectScope{ProjectID: parent.ProjectID, WorkspaceRootID: root.ID, WorkspacePath: root.Path, HasRoots: true}
+	if err := worker.ApplyEnqueueDefaults(&task, scope, worker.DefaultWorkersConfig()); err != nil {
+		return err
+	}
+	_, err = worker.SendRound(ctx, queue, records, task, worker.RoundAdmission{
 		Actor: actor, Op: workerrecords.Op{ID: "fixture:" + id + ":round"}, WorkerID: created.WorkerID,
 		Spec: workerrecords.RoundSpec{ExecutionTarget: string(api.ExecutionTargetRunner)},
 	}, nil)
