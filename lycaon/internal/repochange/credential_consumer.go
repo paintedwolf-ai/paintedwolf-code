@@ -93,6 +93,9 @@ type watchStartup struct {
 	ready          chan struct{}
 	openingPending bool
 	openingReady   chan struct{}
+	opened         Epoch
+	// openingDelivered closes once every observer has the resync at opened.
+	openingDelivered <-chan struct{}
 }
 
 func (s *watchStartup) begin() {

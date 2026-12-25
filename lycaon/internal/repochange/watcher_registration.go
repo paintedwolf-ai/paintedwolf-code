@@ -22,6 +22,8 @@ import (
 // had a watch sends no event. Reading the parent after its watch began finds it.
 // The watcher's mu guards the fields.
 type folderRegistration struct {
+	// registering lets one registration pass run at a time.
+	registering sync.Mutex
 	// unread folders keep the event loop starting passes.
 	unread map[string]struct{}
 	// refused folders lacked capacity or permission. The next pass retries them,
@@ -92,8 +94,8 @@ type registrationPass struct {
 // list only sets the order: an old, moving or missing one costs no coverage,
 // and folders that change during the pass report it through their own watch.
 func (w *worktreeWatcher) registerFolders(ctx context.Context, listed []seedCandidate) {
-	w.registering.Lock()
-	defer w.registering.Unlock()
+	w.folders.registering.Lock()
+	defer w.folders.registering.Unlock()
 	pass := &registrationPass{w: w, refused: map[string]struct{}{}}
 	pass.register(w.root, func() addOutcome { return w.addMeasuredDir(w.root) })
 	for i, folder := range listed {
@@ -267,15 +269,15 @@ func (w *worktreeWatcher) noteOpeningLocked(delivered <-chan struct{}, reserved 
 		w.lossEpoch++
 		return
 	}
-	w.opened, w.openingDelivered = reserved, delivered
+	w.startup.opened, w.startup.openingDelivered = reserved, delivered
 }
 
 func (w *worktreeWatcher) openingDeliveredLocked() bool {
-	if w.openingDelivered == nil {
+	if w.startup.openingDelivered == nil {
 		return true
 	}
 	select {
-	case <-w.openingDelivered:
+	case <-w.startup.openingDelivered:
 		return true
 	default:
 		return false

@@ -43,13 +43,8 @@ type worktreeWatcher struct {
 	reported        bool
 	faulted         bool
 	closed          bool
-	startup         watchStartup
-	opened          Epoch
-	// openingDelivered closes once every observer has the resync at opened.
-	openingDelivered <-chan struct{}
-	folders          folderRegistration
-	// registering lets one registration pass run at a time.
-	registering sync.Mutex
+	startup  watchStartup
+	folders  folderRegistration
 	// overflowed holds between a dropped event window and the resync that
 	// closes it; overflows counts the windows for diagnostics.
 	overflowed bool
@@ -488,7 +483,7 @@ func (w *worktreeWatcher) coverageLocked() WatchCoverage {
 		Truncated: w.truncated, PolicyUnwatched: w.policyUnwatched,
 		Complete:  w.truncated == 0 && !w.unregisteredLocked() && w.openingDeliveredLocked() && !w.startup.starting && !w.startup.openingPending && !w.faulted && !w.overflowed,
 		Recursive: w.recursive, Faulted: w.faulted, Overflows: w.overflows, WatchLimit: w.watchLimit,
-		Incarnation: w.incarnation, Opened: w.opened,
+		Incarnation: w.incarnation, Opened: w.startup.opened,
 	}
 }
 
