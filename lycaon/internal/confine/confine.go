@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -438,24 +439,10 @@ func writeProcessAllows(b *strings.Builder, processControl bool) {
 	b.WriteString("(allow pseudo-tty)\n")
 }
 
+// writeBrowserAllows adds the Mach rendezvous port Chromium processes use to
+// find each other on macOS.
 func writeBrowserAllows(b *strings.Builder) {
-	b.WriteString("(allow process*)\n")
-	b.WriteString("(allow process-info-pidinfo)\n")
-	b.WriteString("(allow sysctl*)\n")
-	b.WriteString("(allow mach*)\n")
-	b.WriteString("(allow iokit*)\n")
-	b.WriteString("(allow ipc*)\n")
-	b.WriteString("(allow system-socket)\n")
-	b.WriteString("(allow user-preference-read)\n")
-	b.WriteString("(allow distributed-notification-post)\n")
-	b.WriteString("(allow dynamic-code-generation)\n")
-	b.WriteString("(allow hid-control)\n")
-	b.WriteString("(allow file-map-executable)\n")
-	b.WriteString("(allow file-clone)\n")
-	b.WriteString("(allow nvram-get)\n")
-	b.WriteString("(allow appleevent-send)\n")
-	b.WriteString("(allow device-microphone)\n")
-	b.WriteString("(allow device-camera)\n")
+	b.WriteString("(allow mach-register (global-name-regex " + sbplString(`^[A-Za-z0-9.-]+\.MachPortRendezvousServer\.[0-9]+$`) + "))\n")
 }
 
 func writeFilesystemRules(b *strings.Builder, c Confinement, deny, denyDir string) error {
@@ -544,6 +531,15 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 	)
 	rules.add(fsRule{op: opWrite, allow: true, matches: sinks})
 	rules.closeTemporaryCacheOverlap(c, writeRoots)
+	if c.Browser {
+		// On macOS NSTemporaryDirectory() (_CS_DARWIN_USER_TEMP_DIR) ignores TMPDIR
+		// when Chromium stages download files; admit only Chromium's own temp pattern.
+		if tmp := strings.TrimRight(fspath.CanonicalPath(platformUserTemp()), "/"); tmp != "" {
+			rules.add(fsRule{op: opWrite, allow: true, matches: []fsMatch{
+				{regex: "^" + regexp.QuoteMeta(tmp) + `/\.org\.chromium\.Chromium\.[^/]+$`},
+			}})
+		}
+	}
 
 	specs, err := HardDenyWriteSpecs(c)
 	if err != nil {

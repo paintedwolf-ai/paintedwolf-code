@@ -960,12 +960,6 @@ func TestBrowserConfinementIsLoopbackOnly(t *testing.T) {
 	p, err := confine.BuildSeatbeltProfile(*c)
 	testutil.FailErr(t, "confine.BuildSeatbeltProfile failed", err)
 	for _, want := range []string{
-		"(allow process-info-pidinfo)",
-		"(allow iokit*)",
-		"(allow mach*)",
-		"(allow hid-control)",
-		"(allow file-map-executable)",
-		"(allow device-microphone)",
 		`(allow network-outbound (remote ip "localhost:*"))`,
 		"(deny default)",
 	} {
