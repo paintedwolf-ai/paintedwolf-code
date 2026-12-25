@@ -58,8 +58,7 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 }
 
 // grantDatabases names the databases one run may open. Each is checked when
-// the run opens or reads it, so a folder that cannot be checked or is being
-// moved closes only its own database.
+// the run opens or reads it, so one that is closed does not close the others.
 func grantDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext, roots []pythondocuments.HostRootConfig, execution string, grant *portablepython.Databases) error {
 	f := tc.Host.Databases
 	records, err := f.Lookup(workspace.RecordsName)
