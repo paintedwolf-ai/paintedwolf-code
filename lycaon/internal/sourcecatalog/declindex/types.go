@@ -247,7 +247,7 @@ type fileUpdate struct {
 	hasContentHash bool
 	// transient marks a read/inspect failure that is not a property of the
 	// file's content. Transient failures are reported to the caller without
-	// being persisted under the file's revision or certifying coverage.
+	// being persisted under the file's revision or marking the file covered.
 	transient       bool
 	transientReason IncompleteReason
 }
