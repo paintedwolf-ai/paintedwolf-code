@@ -52,14 +52,8 @@ func (m *Service) PolicyDependencies() toolpolicy.EngineDeps {
 		ToolAccess:       m.Profiles.ResolveToolAccess,
 		RejectFormatter:  m.toolRejectFormatter,
 		BlockPlane:       &toolfeedback.BlockPlane{Pipeline: m.ToolPolicy.Pipeline, Renderer: m.Feedback.Renderer()},
-		PreInvoke: m.BeforeInvoke,
-		ProjectRootCount: func(ctx context.Context, sess *api.Session) int {
-			n, err := m.Workspace.RootCount(ctx, sess)
-			if err != nil {
-				return 0
-			}
-			return n
-		},
+		PreInvoke:        m.BeforeInvoke,
+		ProjectRootCount: m.Workspace.RootCount,
 		ProjectChat:      projectChat,
 		OverlayRootPaths: m.Workspace.SettingsRoots,
 		WorkspaceRoots:   workspaceRoots,

@@ -3,11 +3,13 @@ package toolpolicy
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
+	"sync"
+
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"strings"
-	"sync"
 
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -46,7 +48,7 @@ type EngineDeps struct {
 	RejectFormatter  *guidance.ToolRejectFormatter
 	BlockPlane       *toolfeedback.BlockPlane
 	PreInvoke        PreInvokeGuard
-	ProjectRootCount func(context.Context, *api.Session) int
+	ProjectRootCount func(context.Context, *api.Session) (int, error)
 	ProjectChat      func(context.Context, *api.Session) bool
 	OverlayRootPaths func(context.Context, *api.Session) []string
 	WorkspaceRoots   func(context.Context, *api.Session) ([]projectroot.RootRef, error)
@@ -80,8 +82,13 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 		filter.ProjectRootCount = roots
 		filter.Rootless = roots == 0
 	} else if e.deps.ProjectRootCount != nil && sess != nil {
-		filter.ProjectRootCount = e.deps.ProjectRootCount(ctx, sess)
-		filter.Rootless = filter.ProjectRootCount == 0
+		count, err := e.deps.ProjectRootCount(ctx, sess)
+		if err != nil {
+			slog.WarnContext(ctx, "toolpolicy: project root count unreadable for prompt listing; omitting rootless filter", "session_id", sess.ID, "project_id", sess.ProjectID, "error", err)
+		} else {
+			filter.ProjectRootCount = count
+			filter.Rootless = count == 0
+		}
 	}
 	if profileID != toolcontract.CoordinatorProfileID {
 		filter.OmitStandingDraft = true
