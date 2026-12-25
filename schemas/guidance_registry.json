@@ -3357,6 +3357,12 @@
       "emit": "guard:terminal_session",
       "summary": "This session has reached its limit of {{ paintedwolf.background_limit }} live background processes, including terminals."
     },
+    "TERMINAL_COMMAND_TOO_LONG": {
+      "branch_instruction": "Type one command at a time and end it with {Enter}",
+      "category": "recoverable",
+      "emit": "guard:terminal_session",
+      "summary": "With this input, the unfinished command in the terminal would be longer than {{ paintedwolf.max_bytes }} bytes. Nothing was typed."
+    },
     "TERMINAL_CONTROL_UNKNOWN": {
       "branch_instruction": "Branch on Code TERMINAL_CONTROL_UNKNOWN; use a locked control token",
       "category": "recoverable",
@@ -3368,6 +3374,12 @@
       "category": "recoverable",
       "emit": "guard:terminal_session",
       "summary": "id was missing or empty."
+    },
+    "TERMINAL_LINE_UNKNOWN": {
+      "branch_instruction": "Type whole commands at a shell prompt; use these keys in programs that react to single keys",
+      "category": "recoverable",
+      "emit": "guard:terminal_session",
+      "summary": "A shell may read this input, now or after the running program ends, and {Enter} would run a line that a key such as {Tab} or {Up} may have changed. Nothing was typed."
     },
     "TERMINAL_NOT_FOUND": {
       "branch_instruction": "Keep command handles and terminal ids on their corresponding tools",

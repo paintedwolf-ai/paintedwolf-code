@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -54,6 +55,9 @@ func (e *Executor) applyPreInvokeBoundary(
 	// Pre-run readers inspect proven folder-variable values as data while the
 	// executable command source stays intact for the evaluator.
 	inspectArgs := e.Boundary.inspectionArgsForFolderVariables(ctx, tool, args, tc)
+	if reject := e.Boundary.continueTypedLine(inspectArgs, &tc); reject != nil {
+		return nil, tc, false, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
+	}
 	if err := e.Boundary.preflightPackageExecution(ctx, tool, profileID, inspectArgs, &tc); err != nil {
 		return nil, tc, false, err
 	}
@@ -105,6 +109,10 @@ func (e *Executor) applyPreInvokeBoundary(
 	}
 	if request != nil {
 		tc.Execution.ProcessControl, tc.Execution.CredentialStore, tc.Execution.HostExecution = request.ProcessControl, request.CredentialStore, request.HostExecution
+	}
+	if tc.Invocation.Typed != nil {
+		// The input is sent as given; what is judged is the line it makes.
+		inspectArgs = tc.Invocation.Typed.Args
 	}
 	ctx = egressgate.WithReviewedRecipients(ctx)
 	ctx, err = reviewPreInvokeApprovals(e, ctx, tool, profileID, args, inspectArgs, tc, request, true)
@@ -172,6 +180,9 @@ func (e *Executor) applyPreInvokeBoundary(
 	// Socket/direct outer actions reach profile policy.Evaluate with BoundaryApprovalSatisfied via applyPreInvokePolicy.
 	if _, err := e.applyPreInvokePolicy(ctx, tool, profileID, inspectArgs, &tc, confReq, boundaryApproved); err != nil {
 		return nil, tc, boundaryApproved, err
+	}
+	if typed := tc.Invocation.Typed; typed != nil && typed.Next.Line.Text != "" {
+		typed.Next.Review = tc.CurrentActionReview(inspectArgs, confReq)
 	}
 	return args, tc, boundaryApproved, nil
 }
@@ -313,6 +324,9 @@ func (e *Executor) applyPreInvokePolicy(
 		}
 	}
 	policyEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
+	if typed := tc.Invocation.Typed; typed != nil && typed.Review != nil {
+		tc.ContinueReview(args, confReq, proposedActionFromPolicy(policyEval), typed.Review)
+	}
 	policyEval.CurrentActionReview = tc.CurrentActionReview(args, confReq)
 	policyEval.BoundaryApprovalSatisfied = boundaryApprovalSatisfied
 	policyEval.PolicyWritesReviewed = boundaryApprovalSatisfied &&
@@ -439,4 +453,42 @@ func applyLocalNetworkPreflight(tc *tools.ToolContext, listen *tools.LocalListen
 	}
 	tc.Local.LoopbackConnectGranted = true
 	tc.Local.LoopbackConnectPorts = append([]uint16(nil), connect.Ports...)
+}
+
+// TypingTerminals answers what the host knows of a session's terminals.
+type TypingTerminals interface {
+	// Typing returns the unfinished line.
+	Typing(sessionID, terminalID string) hitl.HeldTyping
+	// MayReachShell reports whether a shell may read what is typed now.
+	MayReachShell(sessionID, terminalID string) bool
+}
+
+// SetTypingTerminals supplies the terminals that earlier calls typed into.
+func (e *Boundary) SetTypingTerminals(terminals TypingTerminals) {
+	if e != nil {
+		e.typingTerminals = terminals
+	}
+}
+
+// continueTypedLine joins terminal input to the line it continues, so a command
+// typed in parts is judged as the command that runs.
+func (e *Boundary) continueTypedLine(args map[string]any, tc *tools.ToolContext) *toolrejection.ToolReject {
+	arg := tc.Invocation.Contract.KeystrokeArg
+	if arg == "" || e.typingTerminals == nil {
+		return nil
+	}
+	id, _ := args["id"].(string)
+	id = strings.TrimSpace(id)
+	typed := e.typingTerminals.Typing(tc.Identity.SessionID, id).Continue(arg, args)
+	if typed.RunsChanged && e.typingTerminals.MayReachShell(tc.Identity.SessionID, id) {
+		return &toolrejection.ToolReject{Code: policycode.TerminalLineUnknown}
+	}
+	if typed.Next.Line.TooLong() {
+		return &toolrejection.ToolReject{
+			Code: policycode.TerminalCommandTooLong,
+			Data: map[string]any{"max_bytes": commandsurface.MaxTypedCommandBytes},
+		}
+	}
+	tc.Invocation.Typed = &typed
+	return nil
 }

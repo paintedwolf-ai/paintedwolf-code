@@ -74,6 +74,7 @@ type ApprovalPresentation struct {
 	Action            string                      `json:"action"`
 	Tool              string                      `json:"tool,omitempty"`
 	Command           string                      `json:"command,omitempty"`
+	CommandAdded      string                      `json:"command_added,omitempty"`
 	Location          *api.ApprovalSecretLocation `json:"location,omitempty"`
 	Impact            string                      `json:"impact"`
 	Who               string                      `json:"who,omitempty"`

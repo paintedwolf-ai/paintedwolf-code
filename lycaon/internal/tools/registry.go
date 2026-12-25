@@ -635,7 +635,8 @@ type Invocation struct {
 	NativeInputs    *hitl.NativeActionInputs
 	NativeOperation *toolcontract.BoundOperation
 	NativeStages    []toolcontract.ExecutionStage
-	EntryTool       string // the program entry, such as verify, that reached this child
+	EntryTool       string            // the program entry, such as verify, that reached this child
+	Typed           *hitl.TypedAction // the joined line of a terminal input
 	ID              string
 	ProjectID       string
 	SessionID       string

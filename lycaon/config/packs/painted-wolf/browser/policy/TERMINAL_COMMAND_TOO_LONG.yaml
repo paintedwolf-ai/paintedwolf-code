@@ -1,0 +1,24 @@
+spec_version: "1.0"
+id: TERMINAL_COMMAND_TOO_LONG
+kind: schema
+on: tool.rejected
+selector:
+  tools:
+    - terminal_send
+requires_facts: [paintedwolf.max_bytes, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "TERMINAL_COMMAND_TOO_LONG"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:terminal_session
+message: the command typed into the terminal is too long
+what: With this input, the unfinished command in the terminal would be longer than {{ paintedwolf.max_bytes }} bytes. Nothing was typed.
+cause: No {Enter} has ended the command yet.
+why: A command has to be read as a whole before it runs, and a longer one cannot be.
+fix: Discard it with {Ctrl-C}, save the text to a file and use that file in the command.
+instead: Type one command at a time and end it with {Enter}
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      max_bytes: 65536
+      profile: implement
+      tool: terminal_send

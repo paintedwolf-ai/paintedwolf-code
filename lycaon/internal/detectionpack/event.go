@@ -118,8 +118,8 @@ type ActionObservation struct {
 	// ProcessEffectReach is indexed like the process events, so one stage's
 	// local proof never covers a neighboring process.
 	ProcessEffectReach []string
-	// Plan is the executor's resolved argv, one entry of stage lines per
-	// execution group; it splits processes instead of CommandLine. Empty for pty keystrokes.
+	// Plan is the resolved argv per execution group; it splits processes
+	// instead of CommandLine for both command tools and typed terminal lines.
 	Plan [][]string
 }
 
@@ -316,7 +316,7 @@ func newCommandEvent(
 }
 
 // commandEventGroups builds one event per process from the resolved plan, or
-// from the tokenized text when no argv exists (pty keystrokes).
+// from the tokenized text when no plan is provided.
 func commandEventGroups(
 	tool, rawCommand, projectDir string, contained bool, egressMode, sessionID string, plan [][]string,
 ) []Event {
@@ -366,18 +366,13 @@ func expandInlineShellScripts(processes []commandProcess, depth int) []commandPr
 	return out
 }
 
-// shellInterpreters are the supported inline-script interpreters.
-var shellInterpreters = map[string]struct{}{
-	"sh": {}, "bash": {}, "zsh": {}, "dash": {}, "ksh": {}, "ash": {}, "fish": {},
-}
-
 // inlineShellScript returns the script selected by a short `-c` option.
 func inlineShellScript(commandLine string) (string, bool) {
 	stages := resolveStages(commandLine)
 	if len(stages) != 1 {
 		return "", false
 	}
-	if _, ok := shellInterpreters[stages[0].image]; !ok {
+	if !commandsurface.IsShell(stages[0].image) {
 		return "", false
 	}
 	argv := stages[0].argv
@@ -420,17 +415,27 @@ func hostCommandProcesses(rawCommand string, plan [][]string) []commandProcess {
 		}
 		return out
 	}
-	for _, line := range commandsurface.SplitCommandLines(rawCommand) {
+	if groups := textPlan(rawCommand); len(groups) > 0 {
+		return hostCommandProcesses("", groups)
+	}
+	return nil
+}
+
+// textPlan reads the pipelines a shell finds in text.
+func textPlan(text string) [][]string {
+	var plan [][]string
+	for _, line := range commandsurface.SplitCommandLines(text) {
 		for _, pipeline := range commandsurface.SplitExecutionGroups(line) {
-			pipelineLine := NormalizeCommandLine(strings.Join(pipeline, " "))
+			var group []string
 			for _, stage := range commandsurface.SplitPipelineStages(pipeline) {
-				out = append(out, commandProcess{
-					commandLine: strings.Join(stage, " "), pipelineLine: pipelineLine,
-				})
+				group = append(group, strings.Join(stage, " "))
+			}
+			if len(group) > 0 {
+				plan = append(plan, group)
 			}
 		}
 	}
-	return out
+	return plan
 }
 
 func newCommandEventFields(tool, rawCommand, projectDir string, contained bool, egressMode, sessionID string) Event {

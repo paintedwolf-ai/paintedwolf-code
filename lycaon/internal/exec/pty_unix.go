@@ -3,12 +3,14 @@
 package exec
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"syscall"
 
 	"github.com/creack/pty"
+	"golang.org/x/sys/unix"
 )
 
 // resizePTY sets the main window size.
@@ -34,6 +36,29 @@ func startWithPTY(cmd *exec.Cmd, size WinSize) (*os.File, error) {
 		return nil, fmt.Errorf("start pty: %w", err)
 	}
 	return main, nil
+}
+
+func (p *ptySession) Reader() (PTYReader, error) {
+	conn, err := p.main.SyscallConn()
+	if err != nil {
+		return PTYReader{}, fmt.Errorf("terminal reader: %w", err)
+	}
+	var reader PTYReader
+	var readErr error
+	err = conn.Control(func(fd uintptr) {
+		reader.Group, readErr = unix.IoctlGetInt(int(fd), unix.TIOCGPGRP)
+		if readErr != nil {
+			return
+		}
+		var mode *unix.Termios
+		if mode, readErr = unix.IoctlGetTermios(int(fd), readTermios); readErr == nil {
+			reader.LineMode = mode.Lflag&unix.ICANON != 0
+		}
+	})
+	if err := errors.Join(err, readErr); err != nil {
+		return PTYReader{}, fmt.Errorf("terminal reader: %w", err)
+	}
+	return reader, nil
 }
 
 func (p *ptySession) Resize(size WinSize) error {

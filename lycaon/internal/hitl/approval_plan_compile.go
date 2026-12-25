@@ -79,9 +79,10 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 	presentation := ApprovalPresentation{
 		FileChanges: fileChanges,
 		Action:      actionLabel(displayAction), Tool: firstNonEmpty(displayAction.Presentation.PresentationTool, displayAction.Invocation.Tool), Command: displayAction.Presentation.Command,
-		Impact: firstNonEmpty(displayAction.Presentation.EstimatedImpact, "Allow the agent to perform this exact action."),
-		Lead:   leadFact(primaryGate, cited),
-		Gate:   primaryGate, Cited: cited, GrantDelta: req.GrantDelta,
+		CommandAdded: addedCommand(displayAction.Presentation),
+		Impact:       firstNonEmpty(displayAction.Presentation.EstimatedImpact, "Allow the agent to perform this exact action."),
+		Lead:         leadFact(primaryGate, cited),
+		Gate:         primaryGate, Cited: cited, GrantDelta: req.GrantDelta,
 		ConsequenceBand: string(req.ConsequenceBand), ConsequenceCode: string(req.ConsequenceCode),
 		Detection:     req.Detection,
 		ApprovalRules: text.rules,
@@ -267,6 +268,16 @@ func sentenceCase(s string) string {
 	return string(unicode.ToUpper(r)) + s[size:]
 }
 
+// addedCommand returns the end of the command that this call adds to what
+// earlier calls typed, or nothing when the whole command is new.
+func addedCommand(presentation ActionPresentation) string {
+	added, continues := strings.CutPrefix(presentation.Command, presentation.CommandBefore)
+	if !continues || strings.TrimSpace(presentation.CommandBefore) == "" {
+		return ""
+	}
+	return added
+}
+
 func redactedApprovalAction(action ProposedAction) (ProposedAction, error) {
 	if action.Invocation.NativeInputs != nil {
 		return action.Invocation.NativeInputs.inspectAction(action)
@@ -274,6 +285,7 @@ func redactedApprovalAction(action ProposedAction) (ProposedAction, error) {
 	action.Invocation.Tool = observability.RedactCaptureText(action.Invocation.Tool)
 	action.Presentation.PresentationTool = observability.RedactCaptureText(action.Presentation.PresentationTool)
 	action.Presentation.Command = observability.RedactCaptureText(action.Presentation.Command)
+	action.Presentation.CommandBefore = observability.RedactCaptureText(action.Presentation.CommandBefore)
 	action.Presentation.EstimatedImpact = observability.RedactCaptureText(action.Presentation.EstimatedImpact)
 	action.Scope.ProjectDir = observability.RedactCaptureText(action.Scope.ProjectDir)
 	action.Invocation.Files = append([]string(nil), action.Invocation.Files...)

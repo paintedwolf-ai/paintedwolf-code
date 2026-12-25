@@ -16,7 +16,9 @@ var ErrInvalidLinuxStat = errors.New("invalid Linux process stat")
 type LinuxStat struct {
 	PID       int
 	ParentPID int
+	GroupID   int
 	SessionID int
+	Zombie    bool
 	StartTime uint64
 	Command   string
 }
@@ -47,6 +49,10 @@ func ParseLinuxStat(raw []byte) (LinuxStat, error) {
 	if err != nil {
 		return LinuxStat{}, err
 	}
+	group, err := linuxStatNumber(fields[2], strconv.IntSize-1, "process group id")
+	if err != nil {
+		return LinuxStat{}, err
+	}
 	session, err := linuxStatNumber(fields[3], strconv.IntSize-1, "session id")
 	if err != nil {
 		return LinuxStat{}, err
@@ -55,8 +61,8 @@ func ParseLinuxStat(raw []byte) (LinuxStat, error) {
 	if err != nil {
 		return LinuxStat{}, err
 	}
-	return LinuxStat{PID: int(pid), ParentPID: int(parent), SessionID: int(session), // #nosec G115 -- parsed with strconv.IntSize-1 bits
-		StartTime: start, Command: string(raw[open+1 : close])}, nil
+	return LinuxStat{PID: int(pid), ParentPID: int(parent), GroupID: int(group), SessionID: int(session), // #nosec G115 -- parsed with strconv.IntSize-1 bits
+		Zombie: fields[0][0] == 'Z', StartTime: start, Command: string(raw[open+1 : close])}, nil
 }
 
 func linuxStatNumber(raw []byte, bits int, field string) (uint64, error) {

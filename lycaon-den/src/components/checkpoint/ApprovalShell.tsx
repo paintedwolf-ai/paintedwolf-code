@@ -466,13 +466,26 @@ function approvalTextPreview(text: string): string {
   return preview.length < text.length ? `${preview}…` : text;
 }
 
-export function SubjectBlock(p: { text: string; testid?: string; pane?: string }) {
-  const preview = () => approvalTextPreview(p.text);
+/** The end of a text, so a long start never pushes what follows it out of view. */
+function approvalTextTail(text: string): string {
+  const tail = text.split("\n").slice(-2).join("\n").slice(-160);
+  return tail.length < text.length ? `…${tail}` : text;
+}
+
+/** `added` is the end of `text` that is new to the person, marked as such. */
+export function SubjectBlock(p: { text: string; added?: string; testid?: string; pane?: string }) {
+  const added = () => (p.added && p.text.endsWith(p.added) ? p.added : "");
+  const before = () => (added() ? approvalTextTail(p.text.slice(0, -added().length)) : "");
+  const preview = () => approvalTextPreview(added() || p.text);
   return <>
     <pre class="den-approval-card-command" data-testid={p.testid ?? "approval-command"}>
-      <code class="den-approval-card-command-code">{preview()}</code>
+      <code class="den-approval-card-command-code">
+        <Show when={added()} fallback={preview()}>
+          {before()}<mark class="den-approval-card-command-added">{preview()}</mark>
+        </Show>
+      </code>
     </pre>
-    <Show when={preview() !== p.text}>
+    <Show when={before() + preview() !== p.text}>
       <ApprovalContentLink label="Full action" pane={p.pane ?? p.testid ?? "subject"} text={() => p.text} />
     </Show>
   </>;
