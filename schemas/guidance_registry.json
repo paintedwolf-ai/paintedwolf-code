@@ -746,6 +746,11 @@
       "emit": "guard:copy",
       "summary": "The copy source link {{ paintedwolf.path }} resolves outside the permitted scope."
     },
+    "COVERED_FILES_LEFT_OUT": {
+      "category": "informational",
+      "emit": "guard:covered_files_left_out",
+      "summary": "Files and folders left out of this result because a path rule covers them: {{ paintedwolf.left_out_count }}. Rules: {{ paintedwolf.left_out_rules }}."
+    },
     "CREDENTIAL_LITERAL": {
       "branch_instruction": "Check whether this value is a credential. Use protected generation or input when needed; continue when the value is ordinary data or an intentionally weak fixture.",
       "category": "informational",

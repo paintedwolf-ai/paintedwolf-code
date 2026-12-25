@@ -151,6 +151,7 @@ var stock = map[string]Code{
 	"COPY_PATH_DENIED":                                 {"COPY_PATH_DENIED", api.ToolResultUiVisibilityBenign},
 	"COPY_SIZE_EXCEEDED":                               {"COPY_SIZE_EXCEEDED", api.ToolResultUiVisibilityBenign},
 	"COPY_SYMLINK_ESCAPE":                              {"COPY_SYMLINK_ESCAPE", api.ToolResultUiVisibilityBenign},
+	"COVERED_FILES_LEFT_OUT":                           {"COVERED_FILES_LEFT_OUT", api.ToolResultUiVisibilityBenign},
 	"CREDENTIAL_LITERAL":                               {"CREDENTIAL_LITERAL", api.ToolResultUiVisibilityBenign},
 	"CWD_NOT_DIRECTORY":                                {"CWD_NOT_DIRECTORY", api.ToolResultUiVisibilityBenign},
 	"CWD_OUT_OF_SCOPE":                                 {"CWD_OUT_OF_SCOPE", api.ToolResultUiVisibilityBenign},
