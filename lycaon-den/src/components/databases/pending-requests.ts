@@ -4,42 +4,51 @@ import { clientHost } from "../../platform/connection/host-identity.ts";
 
 /** Where one request stands. */
 export type RequestProgress = {
-  /** Only `committing` can save anything. It is `unconfirmed` once its answer is lost. */
-  state: "reviewing" | "reviewed" | "exporting" | "committing" | "unconfirmed" | "ended";
+  /** Only `committing` can save anything. It is `unconfirmed` once its answer is lost, and `checking` asks for it again. */
+  state: "reviewing" | "reviewed" | "exporting" | "committing" | "unconfirmed" | "checking" | "ended";
   /** What the person is told about it. */
   message: string;
+  /** What it does while it waits for its answer. */
+  running?: string;
+  /** The generation it saved. Only the host's receipt gives it. */
+  generation?: number;
   /** The client whose answer it waits for. */
   sender: object;
 };
 
-const waiting: ReadonlySet<RequestProgress["state"]> = new Set(["reviewing", "exporting", "committing"]);
+/** A request with what it works on, which it lets go once it ends. */
+export type RequestValue<W> = RequestProgress & { work: W | undefined };
+
+const waiting: ReadonlySet<RequestProgress["state"]> = new Set(["reviewing", "exporting", "committing", "checking"]);
+const open: ReadonlySet<RequestProgress["state"]> = new Set(["committing", "unconfirmed", "checking"]);
 
 // Entries are current at once; the revision only tells the views.
 type Revision = { read: () => number; changed: () => void };
 
 /** One request. It changes and removes only its own entry, however late it ends. */
-export class PendingRequest<T extends RequestProgress> {
-  private readonly entries: Map<string, PendingRequest<T>>;
+export class PendingRequest<W> {
+  private readonly entries: Map<string, PendingRequest<W>>;
   private readonly key: string;
   private readonly revision: Revision;
-  private kept: T;
+  private kept: RequestValue<W>;
 
-  constructor(entries: Map<string, PendingRequest<T>>, key: string, kept: T, revision: Revision) {
+  constructor(entries: Map<string, PendingRequest<W>>, key: string, kept: RequestValue<W>, revision: Revision) {
     this.entries = entries;
     this.key = key;
     this.kept = kept;
     this.revision = revision;
   }
 
-  get value(): T {
+  get value(): RequestValue<W> {
     void this.revision.read();
     return this.kept;
   }
 
-  /** Records progress. A request that ended keeps its result. */
-  update(progress: Partial<T>) {
-    if (this.kept.state === "ended") return;
-    this.kept = { ...this.kept, ...progress };
+  /** Records progress. A request that ended keeps its result, unless a receipt proves that it saved something. */
+  update(progress: Partial<RequestValue<W>>) {
+    if (this.kept.state === "ended" && progress.generation === undefined) return;
+    const next = { ...this.kept, ...progress };
+    this.kept = next.state === "ended" ? { ...next, work: undefined } : next;
     this.revision.changed();
   }
 
@@ -49,7 +58,7 @@ export class PendingRequest<T extends RequestProgress> {
   }
 
   /** True while the request may have saved something that nobody has confirmed. */
-  get open(): boolean { return this.value.state === "committing" || this.value.state === "unconfirmed"; }
+  get open(): boolean { return open.has(this.value.state); }
 
   remove() {
     if (this.entries.get(this.key) !== this) return;
@@ -59,8 +68,8 @@ export class PendingRequest<T extends RequestProgress> {
 }
 
 /** The requests of this window, one for each key, whichever view shows them. */
-export class PendingRequests<T extends RequestProgress> {
-  private readonly entries = new Map<string, PendingRequest<T>>();
+export class PendingRequests<W> {
+  private readonly entries = new Map<string, PendingRequest<W>>();
   private readonly revision: Revision;
 
   constructor() {
@@ -68,18 +77,24 @@ export class PendingRequests<T extends RequestProgress> {
     this.revision = { read, changed: () => { bump((count) => count + 1); } };
   }
 
-  at(key: string): PendingRequest<T> | undefined {
+  at(key: string): PendingRequest<W> | undefined {
     void this.revision.read();
     return this.entries.get(key);
   }
 
   /** Starts a request, unless the one under the key is still open. The views show that one. */
-  start(key: string, value: T): PendingRequest<T> | undefined {
+  start(key: string, value: RequestValue<W>): PendingRequest<W> | undefined {
     if (this.entries.get(key)?.open) return undefined;
     const request = new PendingRequest(this.entries, key, value, this.revision);
     this.entries.set(key, request);
     this.revision.changed();
     return request;
+  }
+
+  /** Lets the request under the key go if it ended. */
+  forgetEnded(key: string) {
+    const request = this.entries.get(key);
+    if (request?.value.state === "ended") request.remove();
   }
 }
 
