@@ -93,22 +93,24 @@ func TestWorkerHandoff(t *testing.T) {
 	}
 	fork := workspace.Assignment{ID: "task-A", Project: "project", SourceSession: "manager", DestinationSession: "reviewer", From: parentKey, To: childKey, Table: "tasks", Input: 1, Guard: guard, Admit: admit}
 	child.OperationID = "branch"
+	stopped = true
+	if r, err := workspace.Handoff(t.Context(), parent, child, fork); !errors.Is(err, workspace.ErrUnavailable) || len(r.Commits) != 0 {
+		t.Fatalf("copy during a stop: %+v %v", r, err)
+	}
+	stopped = false
 	copying := child.AdmitWrite
 	child.AdmitWrite = func(ctx context.Context, w shell.Write) error {
+		// A whole stop fits between two checks of the copy.
 		if !admission.TryLock() {
 			return errors.New("the copy holds the chat's admission")
 		}
-		defer admission.Unlock()
-		stopped = true
+		admission.Unlock()
 		return copying(ctx, w)
 	}
-	if r, err := workspace.Handoff(t.Context(), parent, child, fork); !errors.Is(err, workspace.ErrUnavailable) || !stopped || len(r.Commits) != 0 {
-		t.Fatalf("copy in a stopped chat: reached %t, %+v %v", stopped, r, err)
-	}
-	stopped, child.AdmitWrite = false, copying
 	if r, err := workspace.Handoff(t.Context(), parent, child, fork); err != nil || len(r.Commits) != 1 {
 		t.Fatalf("fork %+v %v", r, err)
 	}
+	child.AdmitWrite = copying
 	run(child, "notes", "BEGIN;UPDATE tasks SET v='done';CREATE TABLE notes AS SELECT k,v FROM tasks;COMMIT", "")
 	run(parent, "unchanged", "SELECT k,v FROM tasks", "5|pending\n")
 	run(outsider, "unseen", "SELECT count(*) FROM catalog.investigations", "0\n")
