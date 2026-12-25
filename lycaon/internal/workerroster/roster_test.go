@@ -405,10 +405,9 @@ func TestLatestResultsKeepsFailedRoundOpenAfterChangeFreeRound(t *testing.T) {
 	f.admit(t, w, "job-r1", api.WorkerStatusRunning)
 	_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'failed', merge_status = 'pending' WHERE id = 'job-r1'`)
 	testutil.FailErr(t, "mark job-r1 failed", err)
+	f.settle(t, w, "job-r1", "cp-r1", []string{"pkg/a.go"})
 	f.jobs["job-r1"].Status = api.WorkerStatusFailed
 	f.jobs["job-r1"].MergeStatus = api.WorkerMergeStatusPending
-	f.jobs["job-r1"].Result = &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"pkg/a.go"}}}
-	f.settle(t, w, "job-r1", "cp-r1", []string{"pkg/a.go"})
 	const res1 = "result-job-r1"
 
 	// Round 2 starts running, then completes without recording any changes (no checkpoint).
@@ -422,8 +421,13 @@ func TestLatestResultsKeepsFailedRoundOpenAfterChangeFreeRound(t *testing.T) {
 	testutil.FailErr(t, "admit r2", err)
 	_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete' WHERE id = 'job-r2'`)
 	testutil.FailErr(t, "mark job-r2 complete", err)
-	f.jobs["job-r2"].Status = api.WorkerStatusComplete
 	f.settle(t, w, "job-r2", "", nil)
+
+	boardRows, err := f.source.Board(t.Context(), "coord")
+	testutil.FailErr(t, "board", err)
+	if len(boardRows) != 1 || boardRows[0].Name != "fixer" || !boardRows[0].OpenChanges {
+		t.Fatalf("board = %+v, want fixer with OpenChanges=true", boardRows)
+	}
 
 	latestMap, err := f.source.LatestResults(t.Context(), "coord")
 	testutil.FailErr(t, "latest results", err)
