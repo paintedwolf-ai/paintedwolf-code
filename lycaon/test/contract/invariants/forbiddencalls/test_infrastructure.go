@@ -60,7 +60,7 @@ var testInfrastructure = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/internal/testsetup")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Tests, testDirs...) {
-			if !f.Imports("testing") || !bytes.Contains(f.Bytes(), []byte("TestMain")) {
+			if !bytes.Contains(f.Bytes(), []byte("TestMain")) {
 				continue
 			}
 			f.Funcs(func(fn *ast.FuncDecl) {

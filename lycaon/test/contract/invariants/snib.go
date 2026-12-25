@@ -112,39 +112,35 @@ func FilePackageRefs(r *Run, f *GoFile, pkg string, visit func(Reference)) {
 
 // FileRefsTo visits references in f to any of targets. Files that cannot
 // reference any target (by package import for package-level targets, or by
-// identifier presence in source bytes) are skipped without parsing their AST.
+// identifier presence in source bytes) are skipped without parsing their AST,
+// while still delegating target validation to r.RefsTo.
 func FileRefsTo(r *Run, f *GoFile, visit func(Reference), targets ...Identity) {
-	if len(targets) == 0 {
-		r.RefsTo(f, nil, visit)
+	if f == nil || !fileMayReferenceTargets(f, targets) {
+		r.RefsTo(f, nil, visit, targets...)
 		return
 	}
-	if f == nil {
-		return
-	}
-	if fileMayReferenceTargets(f, targets) {
-		r.RefsTo(f, f.Syntax(), visit, targets...)
-	}
+	r.RefsTo(f, f.Syntax(), visit, targets...)
 }
 
 func fileMayReferenceTargets(f *GoFile, targets []Identity) bool {
+	if len(targets) == 0 {
+		return false
+	}
 	pkgMatch := false
 	for _, t := range targets {
-		if t.Name == "" || t.Recv != "" || t.Pkg == "" {
+		if t.Name == "" {
+			return false
+		}
+		if t.Recv != "" || t.Pkg == "" {
 			pkgMatch = true
-			break
+			continue
 		}
 		if f.Pkg == t.Pkg || f.Imports(t.Pkg) {
 			pkgMatch = true
-			break
 		}
 	}
 	if !pkgMatch {
 		return false
-	}
-	for _, t := range targets {
-		if t.Name == "" {
-			return true
-		}
 	}
 	src := f.Bytes()
 	for _, t := range targets {

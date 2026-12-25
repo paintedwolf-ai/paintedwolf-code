@@ -366,8 +366,27 @@ func TestFileRefsGuardedASTLoading(t *testing.T) {
 				invariants.FileRefsTo(r, r.GoFile("internal/app/clean.go"), nil, invariants.Identity{Pkg: "os", Name: ""})
 			},
 		}
+		invalidTargetOnSkippedFile := invariants.Invariant{
+			Name:    "invalid-target-on-skipped-file",
+			Anchors: []invariants.Anchor{invariants.Func("internal/door", "Exit")},
+			Check: func(r *invariants.Run) {
+				invariants.FileRefsTo(r, r.GoFile("internal/app/clean.go"), nil, invariants.Identity{Pkg: "os", Name: "init"})
+			},
+		}
+		invalidTargetOnNilFile := invariants.Invariant{
+			Name:    "invalid-target-on-nil-file",
+			Anchors: []invariants.Anchor{invariants.Func("internal/door", "Exit")},
+			Check: func(r *invariants.Run) {
+				invariants.FileRefsTo(r, nil, nil, invariants.Identity{Pkg: "os", Name: "init"})
+			},
+		}
 		invariantstest.Expect(t, invariants.Evaluate(corpus, emptyPkg), invariantstest.Fails, 0)
 		invariantstest.Expect(t, invariants.Evaluate(corpus, emptyTargets), invariantstest.Fails, 0)
 		invariantstest.Expect(t, invariants.Evaluate(corpus, emptyNameTarget), invariantstest.Fails, 0)
+		invariantstest.Expect(t, invariants.Evaluate(corpus, invalidTargetOnSkippedFile), invariantstest.Fails, 0)
+		invariantstest.Expect(t, invariants.Evaluate(corpus, invalidTargetOnNilFile), invariantstest.Fails, 0)
+		if base := corpus.Go().Fset.Base(); base != 1 {
+			t.Fatalf("Fset.Base() = %d, want 1 (invalid targets on skipped or nil files must not parse ASTs)", base)
+		}
 	})
 }
