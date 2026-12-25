@@ -77,26 +77,16 @@ func (s *Trees) chatWorkerWorkspaces(ctx context.Context, scope pagedview.Scope,
 	return out, nil
 }
 
-// treeWorkerResolver binds a sourceView to workerworkspace.Service.Resolve(IntentLive).
+// treeWorkerResolver leases worker workspaces for a tree without renewing or rebuilding them.
 type treeWorkerResolver struct {
 	service *workerworkspace.Service
-	view    *sourceView
 }
 
-func (r *treeWorkerResolver) ResolveLive(ctx context.Context, workspaceKey, expectedIncarnation string) (*sourcetree.MountedWorkerWorkspace, error) {
-	if r == nil || r.service == nil || r.view == nil {
-		return nil, &workerworkspace.Fault{Kind: workerworkspace.FaultNotFound, Message: "worker workspace not found"}
-	}
-	r.view.mu.Lock()
-	chatID := r.view.navigation.treeIntent.ChatID
-	scope := r.view.scope
-	r.view.mu.Unlock()
-
-	resolved, err := r.service.Resolve(ctx, people.Person{ID: scope.Person}, scope.Project, chatID, workspaceKey, expectedIncarnation, workerworkspace.IntentLive)
+func (r treeWorkerResolver) ResolveLive(ctx context.Context, scope pagedview.Scope, chatID string, workspace sourcetree.WorkerWorkspace) (*sourcetree.MountedWorkerWorkspace, error) {
+	resolved, err := r.service.Resolve(ctx, people.Person{ID: scope.Person}, scope.Project, chatID, workspace.WorkspaceKey, workspace.Incarnation, workerworkspace.IntentLive)
 	if err != nil {
 		return nil, err
 	}
-	svc := r.service
 	branchRoot := resolved.Lease.Root
 	rootMap := resolved.RootMap
 	return &sourcetree.MountedWorkerWorkspace{
@@ -105,7 +95,7 @@ func (r *treeWorkerResolver) ResolveLive(ctx context.Context, workspaceKey, expe
 		Roots:       rootMap,
 		Release:     resolved.Release,
 		Compute: func(cctx context.Context) (*workerworkspace.ChangeMarks, error) {
-			return svc.ComputeChangeMarks(cctx, branchRoot, rootMap)
+			return r.service.ComputeChangeMarks(cctx, branchRoot, rootMap)
 		},
 	}, nil
 }
@@ -118,7 +108,7 @@ func (view *sourceView) showWorkers(ctx context.Context, chatID string, workers 
 	nav := &view.navigation
 	changed := false
 	if !workers.unavailable || nav.treeIntent.ChatID != chatID {
-		replaced, err := nav.tree.ReplaceWorkerWorkspaces(ctx, workers.tree)
+		replaced, err := nav.tree.ReplaceWorkerWorkspaces(ctx, chatID, workers.tree)
 		if err != nil {
 			slog.WarnContext(ctx, "Workers could not be shown in Files", "chat", chatID, "error", err)
 			workers.unavailable = true

@@ -84,17 +84,6 @@ func TestWorkerWorkspaceHelpersAndDescriptorMapping(t *testing.T) {
 	if len(secs) != 3 || secs[0].Kind != wire.SourceTreeSectionKindProject || secs[1].Start != 3 || secs[2].Kind != wire.SourceTreeSectionKindWorkers {
 		t.Fatalf("wireTreeSections = %+v", secs)
 	}
-
-	// treeWorkerResolver nil guard
-	var nilResolver *treeWorkerResolver
-	if _, err := nilResolver.ResolveLive(t.Context(), "k1", ""); err == nil {
-		t.Fatal("expected error from nil treeWorkerResolver")
-	}
-	var fault *workerworkspace.Fault
-	_, err := (&treeWorkerResolver{}).ResolveLive(t.Context(), "k1", "")
-	if !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
-		t.Fatalf("ResolveLive(empty) err = %v, want FaultNotFound", err)
-	}
 }
 
 func TestChatWorkerWorkspacesGuardsAndSelectTreeChat(t *testing.T) {
@@ -137,14 +126,14 @@ func TestChatWorkerWorkspacesGuardsAndSelectTreeChat(t *testing.T) {
 	err = server.Trees.selectTreeChat(t.Context(), view, "")
 	testutil.FailErr(t, "selectTreeChat identical", err)
 
-	// Seed a worker on the view, then switch to empty chat -> hits !workersSame and clears workers.
+	// Seed a worker on the view, then switch to empty chat -> clears workers.
 	key1 := uuid.NewString()
 	view.mu.Lock()
 	view.navigation.workers = []wire.WorkerWorkspaceDescriptor{
 		{WorkspaceKey: key1, BindingJobID: "job-1", State: wire.WorkerWorkspaceStateReady, Incarnation: "inc-1"},
 	}
 	view.mu.Unlock()
-	_, err = view.navigation.tree.ReplaceWorkerWorkspaces(t.Context(), []sourcetree.WorkerWorkspace{
+	_, err = view.navigation.tree.ReplaceWorkerWorkspaces(t.Context(), "", []sourcetree.WorkerWorkspace{
 		{WorkspaceKey: key1, BindingJobID: "job-1", Label: "alpha", State: workerworkspace.StateReady, Incarnation: "inc-1"},
 	})
 	testutil.FailErr(t, "seed worker on tree", err)
@@ -197,7 +186,7 @@ type testStaticWorkerResolver struct {
 	resolves    atomic.Int64
 }
 
-func (r *testStaticWorkerResolver) ResolveLive(_ context.Context, _, _ string) (*sourcetree.MountedWorkerWorkspace, error) {
+func (r *testStaticWorkerResolver) ResolveLive(context.Context, pagedview.Scope, string, sourcetree.WorkerWorkspace) (*sourcetree.MountedWorkerWorkspace, error) {
 	r.resolves.Add(1)
 	return &sourcetree.MountedWorkerWorkspace{
 		BranchRoot:  r.branchRoot,
