@@ -20,6 +20,7 @@ type Sessions interface {
 type Submissions interface {
 	CancelQueuedPromptSubmissions(ctx context.Context, ids []string) error
 	GetPromptSubmission(ctx context.Context, id string) (*store.PromptSubmission, error)
+	OpenedReceipts(ctx context.Context, sessionID, submissionID string) ([]string, error)
 	UpdateQueuedPromptSubmissionInputs(
 		ctx context.Context,
 		updates []store.PromptSubmissionInputUpdate,
@@ -41,6 +42,18 @@ func (s *Service) Publish(ctx context.Context, sessionID string, revision uint64
 	if s.publisher != nil {
 		s.publisher.PublishQueue(ctx, sessionID, revision)
 	}
+}
+
+// WaitsAsDraft reports whether a waiting prompt belongs in the editable draft.
+// One that opened a turn, whose message is stored, or that carries more than
+// text cannot be edited, linked, or removed there.
+func (m *Service) WaitsAsDraft(ctx context.Context, row *store.PromptSubmission) (bool, error) {
+	var in promptinput.Input
+	if in.ReadJournal(row.InputJSON) != nil || !in.RidesQueue() {
+		return false, nil
+	}
+	opened, err := m.submissionStore.OpenedReceipts(ctx, row.SessionID, row.ID)
+	return len(opened) == 0, err
 }
 
 // Snapshot returns the session's current next-turn draft.
@@ -189,6 +202,16 @@ func (m *Service) CancelSend(ctx context.Context, id string, expectedRevision ui
 	m.Publish(ctx, id, draft.Revision)
 	m.publishState(context.WithoutCancel(ctx), id)
 	return draft, nil
+}
+
+// TakeBack makes the prompts that a stopped session had begun to send, and those
+// of a turn that never opened, ordinary drafts of the next turn.
+func (m *Service) TakeBack(ctx context.Context, id string, unopened []string) error {
+	draft, err := m.queue.TakeBack(id, unopened, func(begun []api.QueueItem) error {
+		return m.setContinuation(context.WithoutCancel(ctx), begun, false)
+	})
+	m.Publish(ctx, id, draft.Revision)
+	return err
 }
 
 func (m *Service) setContinuation(ctx context.Context, items []api.QueueItem, continuation bool) error {

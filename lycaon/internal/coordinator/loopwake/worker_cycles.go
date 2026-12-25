@@ -104,6 +104,13 @@ func (l *WorkerCycles) WorkerCycleIsIdle(ctx context.Context, sessionID string) 
 	return l.workerCycleIdle(ctx, sessionID, "")
 }
 
+// WorkerCycleAdmitsTurn reports whether the worker cycle is idle or waits on a
+// coordinator decision or prerequisite action.
+func (l *WorkerCycles) WorkerCycleAdmitsTurn(ctx context.Context, sessionID string) bool {
+	admissible, err := l.wakeAdmissionState(ctx, sessionID, "")
+	return err == nil && admissible
+}
+
 // workerWakeProjectionAdmissible reports whether a whole-set projection admits
 // ordinary coordinator wakes (either the cycle is satisfied or an actionable
 // decision or prerequisite interrupt is open). Strict idle checks (quiescence

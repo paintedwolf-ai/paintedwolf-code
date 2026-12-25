@@ -12,11 +12,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (m *Service) RunLocked(ctx context.Context, id string, in promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
-	turn, err := m.Gate.Capture(ctx, id)
-	if err != nil {
+// RunLocked runs a prompt in the turn it was taken for. A stop that began since
+// then refuses it.
+func (m *Service) RunLocked(ctx context.Context, turn lifecycle.Turn, id string, in promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
+	if !m.Gate.MayDrain(turn) {
 		lock.Unlock()
-		return nil, err
+		return nil, lifecycle.ErrStopping
 	}
 	if err := m.Workspace.CheckReady(ctx, id); err != nil {
 		lock.Unlock()
@@ -58,6 +59,20 @@ func LogTurnFailure(ctx context.Context, sessionID string, err error) {
 }
 
 func (m *Service) RoundComplete(ctx context.Context, sessionID string) bool {
+	return m.roundReady(ctx, sessionID, func(cycles Cycles) bool {
+		return cycles.WorkerCycleIsIdle(ctx, sessionID)
+	})
+}
+
+// RoundAdmitsResumedTurn reports whether an already-begun turn may run now
+// because the worker round is idle or waits on the coordinator to answer it.
+func (m *Service) RoundAdmitsResumedTurn(ctx context.Context, sessionID string) bool {
+	return m.roundReady(ctx, sessionID, func(cycles Cycles) bool {
+		return cycles.WorkerCycleAdmitsTurn(ctx, sessionID)
+	})
+}
+
+func (m *Service) roundReady(ctx context.Context, sessionID string, check func(Cycles) bool) bool {
 	if m == nil {
 		return true
 	}
@@ -68,5 +83,5 @@ func (m *Service) RoundComplete(ctx context.Context, sessionID string) bool {
 	if nudges.HasPendingLoopWakes(sessionID) && !m.Turns.HostTurnBlocked(ctx, sessionID) {
 		return false
 	}
-	return cycles.WorkerCycleIsIdle(ctx, sessionID)
+	return check(cycles)
 }

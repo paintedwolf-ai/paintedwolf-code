@@ -2,6 +2,7 @@ package submissions
 
 import (
 	"context"
+	"database/sql"
 
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/promptresult"
@@ -28,7 +29,9 @@ type Submissions interface {
 	FinishPromptSubmission(ctx context.Context, id, claimToken string, status store.PromptSubmissionStatus, resultJSON string, failure store.PromptSubmissionFailure) error
 	GetPromptSubmission(ctx context.Context, id string) (*store.PromptSubmission, error)
 	ListQueuedUserPromptSubmissions(ctx context.Context, sessionID string) ([]store.PromptSubmission, error)
+	OpenedReceipts(ctx context.Context, sessionID, submissionID string) ([]string, error)
 	PutPromptSubmission(ctx context.Context, in store.PromptSubmission) (*store.PromptSubmission, bool, error)
+	SettleSentPromptsTx(ctx context.Context, tx *sql.Tx, ids []string) error
 	RecoverPromptSubmissions(ctx context.Context) ([]string, error)
 }
 
@@ -36,9 +39,12 @@ type People interface {
 	HostOwner(context.Context) (people.Person, error)
 }
 
-type Execute func(context.Context, string, promptinput.Input, *promptstate.Lock) (*promptresult.Result, error)
-type ContinueUser func(context.Context, string, promptinput.Input) (api.Message, error)
-type RoundComplete func(context.Context, string) bool
+type Execute func(context.Context, lifecycle.Turn, string, promptinput.Input, *promptstate.Lock) (*promptresult.Result, error)
+type ContinueUser func(context.Context, string, promptinput.Input, func(*sql.Tx) error) (api.Message, error)
+type Round interface {
+	RoundComplete(context.Context, string) bool
+	RoundAdmitsResumedTurn(context.Context, string) bool
+}
 type HostBlocked func(context.Context, string) bool
 
 // Service owns receipt admission, ordered dispatch, and atomic draft settlement.
@@ -59,13 +65,13 @@ type Service struct {
 	operations      promptstate.MutexRegistry
 	execute         Execute
 	continueUser    ContinueUser
-	roundComplete   RoundComplete
+	round           Round
 	hostBlocked     HostBlocked
 	observeProcess  func(sessionID, handle string)
 }
 
-func New(sessionStore Sessions, submissionStore Submissions, people People, q *queue.Store, gate *lifecycle.State, recovery *recovery.Service, spend *spendguard.Service, drafts *draftqueue.Service, state *submissionstate.Service, locks *promptstate.MutexRegistry, execute Execute, continuation ContinueUser, round RoundComplete, blocked HostBlocked) *Service {
-	return &Service{sessionStore: sessionStore, submissionStore: submissionStore, people: people, queue: q, Gate: gate, Recovery: recovery, Spend: spend, Drafts: drafts, SubmissionState: state, promptLocks: locks, execute: execute, continueUser: continuation, roundComplete: round, hostBlocked: blocked}
+func New(sessionStore Sessions, submissionStore Submissions, people People, q *queue.Store, gate *lifecycle.State, recovery *recovery.Service, spend *spendguard.Service, drafts *draftqueue.Service, state *submissionstate.Service, locks *promptstate.MutexRegistry, execute Execute, continuation ContinueUser, round Round, blocked HostBlocked) *Service {
+	return &Service{sessionStore: sessionStore, submissionStore: submissionStore, people: people, queue: q, Gate: gate, Recovery: recovery, Spend: spend, Drafts: drafts, SubmissionState: state, promptLocks: locks, execute: execute, continueUser: continuation, round: round, hostBlocked: blocked}
 }
 
 func (m *Service) SetProcessObserver(observe func(string, string)) { m.observeProcess = observe }
