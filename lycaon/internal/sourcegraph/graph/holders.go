@@ -1,10 +1,6 @@
 package graph
 
-import (
-	"slices"
-	"strconv"
-	"strings"
-)
+import "strconv"
 
 // holding lists the nodes of a grammar that hold declarations of their own. What
 // a name means by where it stands and which declarations have a scope both come
@@ -22,7 +18,8 @@ type holding struct {
 	// belongs to is not already a holder or a function.
 	unnamed string
 	// bases are the parts of a holder, by node or field, that name where it
-	// inherits members from.
+	// inherits members from. Languages in which a bare name never means an
+	// inherited member, or means one only after every name of the file, have none.
 	bases string
 }
 
@@ -59,7 +56,7 @@ var holdings = map[string]holding{
 	"rust":   {open: "mod_item", closed: "impl_item trait_item", sealed: "mod_item"},
 	"scala": {
 		open:    "class_definition object_definition trait_definition enum_definition package_object given_definition extension_definition template_body",
-		unnamed: "extension_definition template_body", bases: "extends_clause",
+		unnamed: "extension_definition template_body", bases: "extends_clause self_type",
 	},
 	"solidity":   {open: "contract_declaration interface_declaration library_declaration", bases: "inheritance_specifier"},
 	"swift":      {open: "class_declaration protocol_declaration", bases: "inheritance_specifier"},
@@ -194,37 +191,6 @@ func (d *document) binds(i int, name string) symbol {
 		return symbol{unreachable, name}
 	}
 	return symbol{d.scope[i], name}
-}
-
-// inherits reports a scope whose members come partly from elsewhere.
-func (d *document) inherits(scope int) bool {
-	u := d.unit
-	bases := holdings[u.file.Lang].bases
-	if bases == "" || scope <= 0 {
-		return false
-	}
-	if _, unnamed := d.unnamed[scope]; unnamed {
-		return has("class_body object_literal template_body", u.nodes[scope].Kind)
-	}
-	b := d.definitions[scope]
-	if u.file.Lang == "cpp" && b.kind == "function" {
-		return strings.Contains(b.name, "::")
-	}
-	if !b.container() {
-		return false
-	}
-	for j := u.first[scope]; j != 0; j = u.next[j] {
-		if n := u.nodes[j]; has(bases, n.Kind) || has(bases, n.Field) {
-			return true
-		}
-	}
-	return false
-}
-
-// inherited reports a name that the use may take from a base instead of from this
-// frame, since a holder other than this one has a member of that name.
-func (f frame) inherited(name string) bool {
-	return f.inherits && slices.ContainsFunc(f.doc.members[name], func(holder int) bool { return holder != f.owner })
 }
 
 // reaches reports whether the use sees this declaration of the frame. A bare name

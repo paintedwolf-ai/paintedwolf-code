@@ -222,7 +222,7 @@ func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, 
 			return nil, relation.ReasonLexicalBinding
 		}
 		imp, ok := f.imported(head)
-		if !qualified && (ok || len(local) > 0) && f.inherited(head) {
+		if !qualified && (ok || slices.ContainsFunc(local, func(b binding) bool { return b.kind != callform.Macro })) && d.inherits(i, f.owner, head) {
 			return nil, relation.ReasonAmbiguousTarget
 		}
 		if ok && len(local) > 0 {

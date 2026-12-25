@@ -37,8 +37,6 @@ type document struct {
 	following map[int]int
 	// globs are the modules that import every name of the module around them.
 	globs map[int]bool
-	// members are the holders that have a member of a name.
-	members map[string][]int
 
 	flowRemaining      int
 	candidateRemaining int
@@ -118,7 +116,7 @@ func dotted(f File, p string) string {
 func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 	n := len(u.nodes)
 	d := &document{py: u.pythonModule(), unit: u, analysis: a, provider: providers[u.file.Lang], ids: make([]string, n), owner: make([]int, n), scope: make([]int, n), part: make([]int, n),
-		unnamed: map[int]string{}, following: map[int]int{}, globs: map[int]bool{}, members: map[string][]int{},
+		unnamed: map[int]string{}, following: map[int]int{}, globs: map[int]bool{},
 		flowRemaining: n, candidateRemaining: max(n, MaxCandidates), names: map[int]string{}, definitions: map[int]binding{}, decls: map[int]decl{}, symbols: map[symbol][]binding{}, imports: map[symbol]imported{}, masks: map[symbol][]int{}, parameters: map[int][]int{}, returns: map[int][]int{}}
 	a.docs = append(a.docs, d)
 	a.docByPath[u.file.Path] = d
@@ -327,9 +325,6 @@ func (d *document) define(i int, kind, name, qualified string, at place) {
 	if i != 0 {
 		k := d.binds(i, name)
 		d.symbols[k] = append(d.symbols[k], b)
-		if k.scope > 0 && !has("function macro", d.definitions[k.scope].kind) {
-			d.members[name] = append(d.members[name], k.scope)
-		}
 	}
 	d.analysis.definition(d.ids[i], name, qualified, kind, d.unit.file, v)
 }

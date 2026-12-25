@@ -133,9 +133,6 @@ type frame struct {
 	at int
 	// sealed means that the use does not see the functions of this scope.
 	sealed bool
-	// inherits means that a holder between the use and this scope has members
-	// from elsewhere, which hide the names of this one.
-	inherits bool
 }
 
 // frames yields the scopes whose names a bare name at node i can mean, from the
@@ -152,7 +149,6 @@ func (d *document) frames(i int) iter.Seq[frame] {
 				return
 			}
 			f.sealed = f.sealed || has(holders.sealed, kind) && !d.globs[f.owner] && !has("function macro", d.definitions[f.owner].kind)
-			f.inherits = f.inherits || d.inherits(f.owner)
 		}
 	}
 }
