@@ -109,12 +109,21 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 		return nil
 	}
 	b.mu.Lock()
-	ws, projects, baselines, lanes := b.workerWorkspace, b.projects, b.baselines, b.lanes
+	ws, projects, sessionRoots, baselines, lanes := b.workerWorkspace, b.projects, b.sessionRoots, b.baselines, b.lanes
 	b.mu.Unlock()
 	if ws == nil || baselines == nil {
 		return ErrWorkerBranchClaimFailed
 	}
 	roots := TaskRootRefs(ctx, task, projects)
+	if len(task.WorkspaceRoots) == 0 && strings.TrimSpace(task.ParentSessionID) != "" && sessionRoots != nil {
+		resolved, err := sessionRoots(ctx, task.ParentSessionID)
+		if err != nil {
+			return fmt.Errorf("%w: resolve chat workspace roots: %w", ErrWorkerBranchClaimFailed, err)
+		}
+		if len(resolved) > 0 {
+			roots = resolved
+		}
+	}
 	if len(roots) == 0 {
 		return ErrWorkerBranchClaimFailed
 	}

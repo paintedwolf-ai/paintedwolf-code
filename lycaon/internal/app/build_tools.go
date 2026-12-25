@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -279,6 +280,13 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		Reconcile: b.sessions.Manager.Promotion, Captures: b.sessions.Manager.Chats.Captures,
 		Coord:      b.sessions.Manager.Workers.Workspaces,
 		OnPromoted: b.workerRuntime.NotifyPromotedTask, Projects: b.storage.Projects, Scans: b.scanning.Triggers,
+		SessionRoots: func(ctx context.Context, sessionID string) ([]projectroot.RootRef, error) {
+			sess, err := b.storage.Sessions.Sessions.Get(ctx, sessionID)
+			if err != nil || sess == nil {
+				return nil, err
+			}
+			return b.sessions.Manager.Scope.Roots(ctx, sess)
+		},
 		SourceLedger: b.storage.SourceLedger, SourceHistory: b.storage.SourceLedger.Walk,
 		DataDir: b.storage.Directory, Accounted: b.boards.ReleaseAccounted,
 		Reports: worker.ChangeReportDeps{

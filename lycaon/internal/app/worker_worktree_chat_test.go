@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
+	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -503,6 +505,184 @@ func TestWorktreeChatWorker_RealPath(t *testing.T) {
 		}
 		if fileExists(filepath.Join(f.repoDir, "stayed-on-wt1.txt")) {
 			t.Errorf("stayed-on-wt1.txt wrongly landed in project folder %s", f.repoDir)
+		}
+	})
+
+	t.Run("worker_second_round_stays_on_worktree", func(t *testing.T) {
+		f := newWorktreeChatWorkerFixture(t, false)
+		_, eff1, err := f.runTool(t, "task", "call-r2-1", map[string]any{
+			"agent_type": "implementer",
+			"name":       "two-round-writer",
+			"scope":      map[string]any{"mode": "write"},
+			"brief":      worktreeBrief("write round1.txt"),
+		})
+		testutil.FailErr(t, "spawn round 1", err)
+		r1 := f.claimNextAndBranch(t, eff1.Dispatch.WorkerID)
+		if !fileExists(filepath.Join(r1.WorkspaceRoot, "wt-only.txt")) {
+			t.Errorf("round 1 did NOT see wt-only.txt")
+		}
+		testutil.FailErr(t, "write round1.txt", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "round1.txt"), []byte("r1\n"), 0o644))
+		h1 := f.completeAndHandle(t, r1)
+		_, _, err = f.runTool(t, "promote_overlay", "call-r2-prom1", map[string]any{"overlay_id": h1})
+		testutil.FailErr(t, "promote round 1", err)
+
+		// Round 2 via instruct_worker.
+		_, eff2, err := f.runTool(t, "instruct_worker", "call-r2-2", map[string]any{
+			"worker":       "two-round-writer",
+			"instructions": "Now write round2.txt alongside round1.txt.",
+		})
+		testutil.FailErr(t, "instruct_worker round 2", err)
+		r2 := f.claimNextAndBranch(t, eff2.Dispatch.WorkerID)
+		if !fileExists(filepath.Join(r2.WorkspaceRoot, "wt-only.txt")) {
+			t.Errorf("round 2 did NOT see wt-only.txt")
+		}
+		if !fileExists(filepath.Join(r2.WorkspaceRoot, "round1.txt")) {
+			t.Errorf("round 2 did NOT see round1.txt landed in worktree")
+		}
+		testutil.FailErr(t, "write round2.txt", os.WriteFile(filepath.Join(r2.WorkspaceRoot, "round2.txt"), []byte("r2\n"), 0o644))
+		h2 := f.completeAndHandle(t, r2)
+		_, _, err = f.runTool(t, "promote_overlay", "call-r2-prom2", map[string]any{"overlay_id": h2})
+		testutil.FailErr(t, "promote round 2", err)
+
+		if !fileExists(filepath.Join(f.wtPath, "round2.txt")) {
+			t.Errorf("round2.txt did NOT land in chat worktree %s", f.wtPath)
+		}
+		if fileExists(filepath.Join(f.repoDir, "round2.txt")) {
+			t.Errorf("round2.txt wrongly landed in project folder %s", f.repoDir)
+		}
+	})
+
+	t.Run("removed_worktree_meanwhile_keeps_result_and_refuses_landing", func(t *testing.T) {
+		f := newWorktreeChatWorkerFixture(t, false)
+		_, eff, err := f.runTool(t, "task", "call-rmwt-1", map[string]any{
+			"agent_type": "implementer",
+			"name":       "rmwt-writer",
+			"scope":      map[string]any{"mode": "write"},
+			"brief":      worktreeBrief("write rmwt-edit.txt"),
+		})
+		testutil.FailErr(t, "spawn", err)
+		claimed := f.claimNextAndBranch(t, eff.Dispatch.WorkerID)
+		testutil.FailErr(t, "write rmwt-edit.txt", os.WriteFile(filepath.Join(claimed.WorkspaceRoot, "rmwt-edit.txt"), []byte("kept\n"), 0o644))
+		handle := f.completeAndHandle(t, claimed)
+
+		// Capture a ToolContext before removal to exercise promote_overlay directly too.
+		tctxBeforeRemoval, err := f.app.Sessions.Manager.ToolContext.Build(t.Context(), f.sess, toolprofiles.DefaultToolProfileID, inject.Machine{})
+		testutil.FailErr(t, "ToolContext.Build before removal", err)
+		tctxBeforeRemoval.Identity.ToolCallID = "call-rmwt-promote"
+		tctxBeforeRemoval.Effects.Out = &tools.ToolInvocationOut{}
+
+		// Remove the chat's worktree before promotion.
+		testutil.FailErr(t, "remove worktree", os.RemoveAll(f.wtPath))
+
+		// 1. Fresh ToolContext.Build refuses with ErrWorktreeStale.
+		if _, err := f.app.Sessions.Manager.ToolContext.Build(t.Context(), f.sess, toolprofiles.DefaultToolProfileID, inject.Machine{}); !errors.Is(err, sessionscope.ErrWorktreeStale) {
+			t.Errorf("ToolContext.Build after worktree removal = %v, want ErrWorktreeStale", err)
+		}
+		// 2. Even with a prior ToolContext, promote_overlay refuses cleanly and keeps the result.
+		_, promErr := f.app.ToolRegistry.Run(t.Context(), "promote_overlay", map[string]any{"overlay_id": handle}, tctxBeforeRemoval)
+		if !errors.Is(promErr, worker.ErrPromoteTargetUnavailable) {
+			t.Errorf("promote_overlay after worktree removal = %v, want ErrPromoteTargetUnavailable", promErr)
+		}
+		if fileExists(f.wtPath) {
+			t.Errorf("promote_overlay recreated removed worktree %s", f.wtPath)
+		}
+		if fileExists(filepath.Join(f.repoDir, "rmwt-edit.txt")) {
+			t.Errorf("rmwt-edit.txt wrongly landed in project folder %s", f.repoDir)
+		}
+		kept, ok := f.app.Workers.Queue.Get(claimed.ID)
+		if !ok || kept == nil || kept.MergeStatus != wire.WorkerMergeStatusPending {
+			t.Errorf("worker result was not kept pending: ok=%v task=%+v", ok, kept)
+		}
+	})
+
+	t.Run("pre_repair_unstarted_job_corrected_at_claim", func(t *testing.T) {
+		f := newWorktreeChatWorkerFixture(t, false)
+		_, eff, err := f.runTool(t, "task", "call-prerep-unstarted", map[string]any{
+			"agent_type": "implementer",
+			"name":       "prerep-unstarted",
+			"scope":      map[string]any{"mode": "write"},
+			"brief":      worktreeBrief("write prerep-unstarted.txt"),
+		})
+		testutil.FailErr(t, "spawn", err)
+		jobID := eff.Dispatch.WorkerID
+
+		// Simulate a row created before the repair: empty workspace_roots_json and project folder path.
+		_, err = f.app.DB.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_roots_json = '', workspace_path = ? WHERE id = ?`, f.repoDir, jobID)
+		testutil.FailErr(t, "simulate pre-repair row", err)
+
+		claimed := f.claimNextAndBranch(t, jobID)
+		if !fileExists(filepath.Join(claimed.WorkspaceRoot, "wt-only.txt")) {
+			t.Errorf("unstarted pre-repair job was not corrected at claim to see wt-only.txt")
+		}
+		testutil.FailErr(t, "write prerep-unstarted.txt", os.WriteFile(filepath.Join(claimed.WorkspaceRoot, "prerep-unstarted.txt"), []byte("ok\n"), 0o644))
+		handle := f.completeAndHandle(t, claimed)
+		_, _, err = f.runTool(t, "promote_overlay", "call-prerep-unstarted-prom", map[string]any{"overlay_id": handle})
+		testutil.FailErr(t, "promote corrected pre-repair job", err)
+
+		if !fileExists(filepath.Join(f.wtPath, "prerep-unstarted.txt")) {
+			t.Errorf("prerep-unstarted.txt did NOT land in worktree %s", f.wtPath)
+		}
+		if fileExists(filepath.Join(f.repoDir, "prerep-unstarted.txt")) {
+			t.Errorf("prerep-unstarted.txt wrongly landed in project folder %s", f.repoDir)
+		}
+	})
+
+	t.Run("pre_repair_finished_job_refuses_wrong_folder_landing", func(t *testing.T) {
+		f := newWorktreeChatWorkerFixture(t, false)
+		// Create a second session initially unbound, run a job to completion (branch records repoDir),
+		// clear workspace_roots_json to match pre-repair storage, then bind the session to a worktree.
+		sess2, err := f.app.Sessions.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{
+			Posture:   wire.SessionPostureBuild,
+			ProjectID: f.proj.ID,
+		}, f.proj.ID)
+		testutil.FailErr(t, "create session 2", err)
+		f.sess = sess2
+
+		_, eff, err := f.runTool(t, "task", "call-prerep-fin", map[string]any{
+			"agent_type": "implementer",
+			"name":       "prerep-finished",
+			"scope":      map[string]any{"mode": "write"},
+			"brief":      worktreeBrief("write prerep-finished.txt"),
+		})
+		testutil.FailErr(t, "spawn", err)
+		claimed := f.claimNextAndBranch(t, eff.Dispatch.WorkerID)
+		testutil.FailErr(t, "write prerep-finished.txt", os.WriteFile(filepath.Join(claimed.WorkspaceRoot, "prerep-finished.txt"), []byte("pre-repair\n"), 0o644))
+		handle := f.completeAndHandle(t, claimed)
+
+		// Clear workspace_roots_json (pre-repair row) and bind session 2 to a worktree.
+		_, err = f.app.DB.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_roots_json = '' WHERE id = ?`, claimed.ID)
+		testutil.FailErr(t, "clear workspace_roots_json", err)
+		gm := git.NewManager()
+		base, err := gm.Branch(t.Context(), f.repoDir)
+		testutil.FailErr(t, "base branch", err)
+		wt2Parent, err := filepath.EvalSymlinks(t.TempDir())
+		testutil.FailErr(t, "eval wt parent", err)
+		wt2 := filepath.Join(wt2Parent, "wt-"+sess2.ID)
+		branch2 := "session/" + sess2.ID
+		testutil.FailErr(t, "AddWorktree", gm.AddWorktree(t.Context(), f.repoDir, wt2, branch2, base))
+		testutil.FailErr(t, "PutWorktreeBinding", f.app.Sessions.Store.Sessions.PutWorktreeBinding(t.Context(), store.WorktreeBinding{
+			SessionID:    sess2.ID,
+			ProjectID:    f.proj.ID,
+			RepoID:       "r-test",
+			Toplevel:     f.repoDir,
+			WorktreePath: wt2,
+			Branch:       branch2,
+			BaseBranch:   base,
+		}))
+
+		_, _, promErr := f.runTool(t, "promote_overlay", "call-prerep-fin-prom", map[string]any{"overlay_id": handle})
+		if !errors.Is(promErr, worker.ErrPromoteTargetMismatch) {
+			t.Errorf("promote_overlay on pre-repair finished job = %v, want ErrPromoteTargetMismatch", promErr)
+		}
+		if fileExists(filepath.Join(f.repoDir, "prerep-finished.txt")) {
+			t.Errorf("prerep-finished.txt silently landed in project folder %s", f.repoDir)
+		}
+		if fileExists(filepath.Join(wt2, "prerep-finished.txt")) {
+			t.Errorf("prerep-finished.txt unexpectedly landed in %s", wt2)
+		}
+		kept, ok := f.app.Workers.Queue.Get(claimed.ID)
+		if !ok || kept == nil || kept.MergeStatus != wire.WorkerMergeStatusPending {
+			t.Errorf("pre-repair finished result was not kept pending: ok=%v task=%+v", ok, kept)
 		}
 	})
 }

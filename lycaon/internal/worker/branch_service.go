@@ -10,6 +10,9 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// SessionRootsResolver resolves a chat session's current folders, including any worktree binding.
+type SessionRootsResolver func(ctx context.Context, sessionID string) ([]projectroot.RootRef, error)
+
 // BranchService prepares, retains, and reconstructs worker branch state.
 type BranchService struct {
 	store           *SQLStore
@@ -19,6 +22,7 @@ type BranchService struct {
 	preparations    map[string]*api.WorkspacePreparation
 	workerWorkspace WorkerWorkspaceManager
 	projects        ProjectStore
+	sessionRoots    SessionRootsResolver
 	baselines       *workspacebaseline.Store
 	lanes           *WorkerLanes
 }
@@ -55,6 +59,14 @@ func (b *BranchService) SetProjectStore(store ProjectStore) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.projects = store
+}
+
+// SetSessionRootsResolver supplies a chat's resolved folders for unstarted jobs
+// created before jobs recorded their own roots.
+func (b *BranchService) SetSessionRootsResolver(fn SessionRootsResolver) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sessionRoots = fn
 }
 
 func (b *BranchService) SetBaselineStore(store *workspacebaseline.Store) {

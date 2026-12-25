@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/localdata"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -68,6 +69,13 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 	r.Queue.Branches.SetWorkerWorkspaceManager(r.Workspace)
 	r.Queue.Branches.SetBaselineStore(deps.Storage.SourceLedger.Baselines)
 	r.Queue.Branches.SetProjectStore(deps.Storage.Projects)
+	r.Queue.Branches.SetSessionRootsResolver(func(ctx context.Context, sessionID string) ([]projectroot.RootRef, error) {
+		sess, err := deps.Storage.Sessions.Sessions.Get(ctx, sessionID)
+		if err != nil || sess == nil {
+			return nil, err
+		}
+		return deps.Sessions.Manager.Scope.Roots(ctx, sess)
+	})
 
 	r.Cancel = &worker.CancelService{
 		Queue:         r.Queue,
