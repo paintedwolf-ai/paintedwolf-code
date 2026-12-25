@@ -10,7 +10,7 @@ import (
 
 func TestFromRowRejectsMalformedWorkspaceRootsJSON(t *testing.T) {
 	ctx := t.Context()
-	sqlDB := testdbfixture.Open(t)
+	sqlDB := testdbfixture.Open(t, "store.db")
 	reader := Reader{}
 
 	t.Run("malformed object shape returns error", func(t *testing.T) {
