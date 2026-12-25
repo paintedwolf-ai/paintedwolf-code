@@ -137,12 +137,12 @@ func Read(ctx context.Context, entry grammars.LangEntry, src []byte, purpose tsp
 	faults := treeFaults(ctx, root, lang, src)
 	read.FaultLine = faults.line
 	if supported(entry.Name) {
-		found := append(faults.found, structuralFaults(ctx, entry.Name, root, lang, src)...)
-		read.Report = judge(entry.Name, src, lang, found)
+		faults.found = append(faults.found, structuralFaults(ctx, entry.Name, root, lang, src)...)
+		read.Report = judge(entry.Name, src, lang, faults.found)
 		// The report can name other lines: it is cut, and markup around a
 		// stylesheet is no fault of the tree.
 		var lines []int
-		for _, item := range found {
+		for _, item := range faults.found {
 			lines = append(lines, int(item.from.Row)+1)
 		}
 		for _, diagnostic := range read.Report.Diagnostics {

@@ -173,7 +173,8 @@ func (r *boundText) FindClosure(opener, closer byte, opts text.FindClosureOption
 				i++
 				continue
 			}
-			if c == closer {
+			switch c {
+			case closer:
 				opened--
 				if opened == 0 {
 					if ret == nil {
@@ -184,7 +185,7 @@ func (r *boundText) FindClosure(opener, closer byte, opts text.FindClosureOption
 					closed = true
 					goto done
 				}
-			} else if c == opener {
+			case opener:
 				if !opts.Nesting {
 					goto done
 				}
