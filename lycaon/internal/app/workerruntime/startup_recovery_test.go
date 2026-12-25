@@ -10,25 +10,27 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
 
 func seedOrphanedCheckpointLease(t *testing.T, stateRoot string) (gitBackingDir, storeRoot, leaseID string) {
 	t.Helper()
-	ctx := t.Context()
-	trunkDir := filepath.Join(t.TempDir(), "trunk")
-	testutil.FailErr(t, "mkdir trunk", os.MkdirAll(trunkDir, 0o755))
-	gittest.Init(t, trunkDir)
-	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(trunkDir, "a.txt"), []byte("hello\n"), 0o644))
-	commitOID := gittest.CommitAll(t, trunkDir, "init")
+	const oid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 	gitBackingDir = filepath.Join(stateRoot, "privategit")
+	initMgr, err := privategit.NewManager(privategit.ManagerConfig{BackingDir: gitBackingDir})
+	testutil.FailErr(t, "init privategit manager", err)
+	storeRoot = initMgr.Store().RootDir()
+	shardDir := filepath.Join(storeRoot, "objects", oid[:2])
+	testutil.FailErr(t, "mkdir object shard", os.MkdirAll(shardDir, 0o755))
+	testutil.FailErr(t, "write loose object", os.WriteFile(filepath.Join(shardDir, oid[2:]), []byte("object-bytes"), 0o444))
+
+	// Reopen manager so retained stock counts the loose object on disk.
 	gitMgr, err := privategit.NewManager(privategit.ManagerConfig{BackingDir: gitBackingDir})
-	testutil.FailErr(t, "new privategit manager", err)
-	storeRoot = gitMgr.Store().RootDir()
-	_, oids, err := gitMgr.Store().ImportRepositoryObjects(ctx, []string{filepath.Join(trunkDir, ".git", "objects")}, []string{commitOID})
-	testutil.FailErr(t, "import objects", err)
-	leaseID, err = gitMgr.Store().RetainForCheckpoint("cp-orphan", oids)
+	testutil.FailErr(t, "open privategit manager", err)
+	if got := gitMgr.Store().Metrics().RetainedObjects; got != 1 {
+		t.Fatalf("seeded RetainedObjects = %d, want 1", got)
+	}
+	leaseID, err = gitMgr.Store().RetainForCheckpoint("cp-orphan", []string{oid})
 	testutil.FailErr(t, "retain orphan checkpoint", err)
 	// Ensure recovery directories exist under stateRoot.
 	_, err = newWorkerRecovery(stateRoot, nil)
@@ -55,7 +57,7 @@ func TestWorkerStartupSurvivesDamagedRetentionRecordsAndRecoversNextStart(t *tes
 
 	for _, tc := range []struct {
 		name   string
-		inject func(t *testing.T, stateRoot, gitBackingDir string) (repair func())
+		inject func(t *testing.T, stateRoot, storeRoot string) (repair func())
 	}{
 		{
 			name: "unreadable_claim",
