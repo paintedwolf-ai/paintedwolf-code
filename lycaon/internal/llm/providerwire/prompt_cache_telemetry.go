@@ -178,7 +178,7 @@ func (t *promptCacheHitTracker) note(scope observability.PromptCacheScope, req m
 			if !failed && usage.Reported() && !usage.Incomplete {
 				st.ledger = newBreakBaseline(curSources, wireBlocks, namespace, identity.controls)
 				st.selection = maps.Clone(selection)
-				st.standingState = standingState.Clone()
+				st.standingState = standingState.Baseline()
 				st.hasLedger = true
 				if dispatchSeq > 0 {
 					st.dispatchSeq = dispatchSeq
