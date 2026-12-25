@@ -348,7 +348,7 @@ func coordinatorSeam(t *testing.T, st hoststate.CoordinatorState, recorder *reco
 	policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{
 		ToolLister:       exec.Metadata,
 		ProjectRootCount: func(context.Context, *api.Session) (int, error) { return st.RootCount, nil },
-		ProjectChat:      func(context.Context, *api.Session) bool { return st.ProjectChat },
+		ProjectChat:      func(context.Context, *api.Session) (bool, error) { return st.ProjectChat, nil },
 	})
 	deps := promptloop.PromptLoopDeps{
 		Model: promptloop.ModelDeps{LLM: recorder},

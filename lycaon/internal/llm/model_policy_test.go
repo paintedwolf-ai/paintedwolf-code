@@ -350,7 +350,7 @@ func TestProjectOverlayInheritsAndTracksGlobal(t *testing.T) {
 	if err := store.Update(SettingsScopeProject, projectDir, testutil.SetTo(ModelPolicy{})); err != nil {
 		t.Fatalf("PutProject clear: %v", err)
 	}
-	if _, err := os.Stat(projectModelPolicyPath(projectDir)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(projectDir, settingsoverlay.DirName(), "model-policy.yaml")); !os.IsNotExist(err) {
 		t.Fatalf("empty project overlay must delete file: err=%v", err)
 	}
 	if policyHasContent(mustPolicyOverlay(t, store, SettingsScopeProject, projectDir)) {
@@ -478,7 +478,8 @@ func TestProjectPolicyReturnsConfigurationErrors(t *testing.T) {
 
 // The wire selection is always concrete.
 func TestModelPolicyToDTONormalizesSelection(t *testing.T) {
-	dto := ModelPolicyToDTO(ModelPolicy{})
+	dto, err := ModelPolicyToDTO(ModelPolicy{})
+	testutil.FailErr(t, "empty ModelPolicyToDTO", err)
 	if dto.AgentPool.Selection != string(PoolSelectionRoundRobin) {
 		t.Fatalf("empty policy selection = %q, want %q",
 			dto.AgentPool.Selection, PoolSelectionRoundRobin)
@@ -486,7 +487,8 @@ func TestModelPolicyToDTONormalizesSelection(t *testing.T) {
 	if dto.AgentPool.Models == nil {
 		t.Fatal("models must serialize as [], not null")
 	}
-	set := ModelPolicyToDTO(ModelPolicy{AgentPool: AgentPool{Selection: PoolSelectionFirst}})
+	set, err := ModelPolicyToDTO(ModelPolicy{AgentPool: AgentPool{Selection: PoolSelectionFirst}})
+	testutil.FailErr(t, "explicit ModelPolicyToDTO", err)
 	if set.AgentPool.Selection != string(PoolSelectionFirst) {
 		t.Fatalf("explicit selection = %q, want %q",
 			set.AgentPool.Selection, PoolSelectionFirst)

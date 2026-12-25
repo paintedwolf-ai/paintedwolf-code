@@ -40,7 +40,7 @@ func TestThinkingPolicyLayersAndRemoval(t *testing.T) {
 	if got.ThinkingOverrides[0].Effort != "high" {
 		t.Fatalf("removal did not inherit device: %+v", got)
 	}
-	reopened, err := NewPolicyStoreAt(store.globalPath)
+	reopened, err := NewPolicyStoreAt(store.file.Path)
 	testutil.FailErr(t, "reopen device policy", err)
 	if !reflect.DeepEqual(mustPolicy(t, reopened, SettingsScopeGlobal, "").ThinkingOverrides, []modelcall.ThinkingOverride{global, other}) {
 		t.Fatal("thinking policy did not survive disk round trip")
@@ -78,7 +78,7 @@ func TestThinkingPolicyRejectsAmbiguousYAML(t *testing.T) {
 		"mode: fixed, effort: HIGH",
 		"mode: fixed, budget_tokens: 9223372036854775807",
 	} {
-		if _, err := decodePolicy([]byte("thinking_overrides: [{provider_id: p, model: m, "+fields+"}]"), "fixture"); err == nil {
+		if _, err := decodePolicy([]byte("thinking_overrides: [{provider_id: p, model: m, " + fields + "}]")); err == nil {
 			t.Fatalf("accepted ambiguous override: %s", fields)
 		}
 	}
