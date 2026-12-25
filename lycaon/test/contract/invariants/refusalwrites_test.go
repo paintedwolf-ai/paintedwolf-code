@@ -93,7 +93,7 @@ func (writer) note(facts map[string]any) { facts["place"] = 1 }
 	if inner, ok := s.Data["inner"].(map[string]any); ok {
 		inner["place"] = 1
 	}
-}`, sites: 1, line: 30},
+}`, sites: 1, line: 29},
 		"facts given to a function that writes": {source: `func f(r *toolrejection.ToolReject) { note(r.Data) }`, sites: 1},
 		"facts given through an interface":      {source: `func f(n noter, r *toolrejection.ToolReject) { n.note(r.Data) }`, sites: 1},
 		"a function value":                      {source: `func f(g func(map[string]any), r *toolrejection.ToolReject) { g(r.Data) }`, sites: 1},
@@ -115,7 +115,7 @@ func (writer) note(facts map[string]any) { facts["place"] = 1 }
 			if outcome == invariantstest.Violates {
 				line := tc.line
 				if line == 0 {
-					line = 26
+					line = 25
 				}
 				key := tc.key
 				if key == "" {
