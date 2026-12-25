@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
@@ -170,6 +171,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
 	if result.Stdout != "source.go\n" || result.Workspace.Rows != 3 || result.Workspace.Refused == 0 {
 		t.Fatalf("guest disagrees with command %+v", result)
 	}
+	verifyPythonLimits(t, ctx, f)
 	verifyPythonCollision(t, f, run, ordinaryHelp.Stdout)
 	verifyPythonDrafts(t, f, run, renderedPythonFolder(t, renderPrompt()))
 	verifyPythonStandardLibrary(t, f, run)
@@ -194,6 +196,38 @@ with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
 	profile.Tools["python"] = false
 	if strings.Contains(renderPrompt(), "`os.environ[") {
 		t.Fatal("revoked Python route remained visible")
+	}
+}
+
+// verifyPythonLimits runs a query without an end through the agent's own tool.
+// The result names the limit that ended it, whether the program handles the
+// error or not. The speed of the machine decides which limit comes first.
+func verifyPythonLimits(t *testing.T, ctx context.Context, f *databaseFixture) {
+	t.Helper()
+	const query = `import sqlite3
+with sqlite3.connect("$db/root.db") as db:
+    db.execute("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n) SELECT count(*) FROM n").fetchall()
+`
+	handled := "try:\n    " + strings.ReplaceAll(strings.TrimSpace(query), "\n", "\n    ") + "\nexcept sqlite3.DatabaseError as e:\n    print(e)\n"
+	limits := []string{pythoncatalog.DatabaseLimit(15, 0), pythoncatalog.DatabaseLimit(0, 25_000_000)}
+	for _, tc := range []struct {
+		code   string
+		exit   int
+		answer func(portablepython.ToolResponse) string
+	}{
+		{query, 1, func(out portablepython.ToolResponse) string {
+			_, message, _ := strings.Cut(out.Stderr, "DatabaseError: ")
+			return message
+		}},
+		{handled, 0, func(out portablepython.ToolResponse) string { return out.Stdout }},
+	} {
+		raw, err := f.Invoke(t, ctx, "python", map[string]any{"code": tc.code})
+		testutil.FailErr(t, "query without an end", err)
+		var out portablepython.ToolResponse
+		testutil.FailErr(t, "decode the limited query", json.Unmarshal([]byte(raw), &out))
+		if out.ExitCode != tc.exit || !slices.Contains(limits, strings.TrimSpace(tc.answer(out))) {
+			t.Fatalf("the agent does not see which limit ended the query, exit %d: %s", out.ExitCode, raw)
+		}
 	}
 }
 
