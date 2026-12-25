@@ -108,7 +108,11 @@ func (s *Inventory) recordPathDrift(ctx context.Context, projectID string, roots
 		return 0, nil
 	}
 	cause := observationCause{actor: actor, batchID: newID(), window: s.commands.attributionWindow(projectID, roots)}
-	prepared := make([]*preparedObservation, 0, len(drifts))
+	type preparedDrift struct {
+		*preparedObservation
+		drift pathDrift
+	}
+	prepared := make([]preparedDrift, 0, len(drifts))
 	defer func() {
 		for _, item := range prepared {
 			item.recording.Close()
@@ -120,7 +124,7 @@ func (s *Inventory) recordPathDrift(ctx context.Context, projectID string, roots
 		if err != nil {
 			return 0, fmt.Errorf("prepare %s: %w", drift.head.Path, err)
 		}
-		prepared = append(prepared, item)
+		prepared = append(prepared, preparedDrift{preparedObservation: item, drift: drift})
 	}
 	s.recordMu.Lock()
 	defer s.recordMu.Unlock()
@@ -151,7 +155,7 @@ func (s *Inventory) recordPathDrift(ctx context.Context, projectID string, roots
 		if _, err := item.recording.CommitTxWithCache(ctx, tx, cache); err != nil {
 			return 0, fmt.Errorf("record %s: %w", item.head.Path, err)
 		}
-		recorded = append(recorded, drifts[i])
+		recorded = append(recorded, item.drift)
 	}
 	if err := cache.Flush(ctx, tx); err != nil {
 		return 0, fmt.Errorf("move documents: %w", err)

@@ -228,7 +228,7 @@ func (s *Inventory) recordObservedBatch(ctx context.Context, inputs []RecordInpu
 	if err != nil {
 		return 0, err
 	}
-	defer prepared.Close()
+	defer prepared.closeWithContext(ctx)
 	s.recordMu.Lock()
 	defer s.recordMu.Unlock()
 	tx, err := s.sqlDB.BeginTx(ctx, nil)

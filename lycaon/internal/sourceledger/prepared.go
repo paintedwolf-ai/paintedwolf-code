@@ -419,7 +419,7 @@ func (s *Store) prepareWithCache(ctx context.Context, inputs []RecordInput, shar
 	for _, raw := range inputs {
 		norm, err := normalizedInput(raw)
 		if err != nil {
-			p.Close()
+			p.closeWithContext(ctx)
 			return nil, err
 		}
 		in := preparedRecord{RecordInput: norm}
@@ -441,7 +441,7 @@ func (s *Store) prepareWithCache(ctx context.Context, inputs []RecordInput, shar
 			}
 			object, err := prepareContent(ctx, s.Content, content.sha, content.bytes, in.EntryKind)
 			if err != nil {
-				p.Close()
+				p.closeWithContext(ctx)
 				return nil, err
 			}
 			if object != nil {
@@ -524,7 +524,18 @@ func (p *preparedRecording) CommitTxWithCache(ctx context.Context, tx *sql.Tx, c
 }
 
 func (p *preparedRecording) Close() {
+	documents := p.releaseLease()
+	documents.publish(p.store)
+}
+
+func (p *preparedRecording) closeWithContext(ctx context.Context) {
+	documents := p.releaseLease()
+	documents.publishWith(ctx, p.store)
+}
+
+func (p *preparedRecording) releaseLease() movedDocuments {
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	documents := p.documents
 	p.documents = movedDocuments{}
 	if p.release != nil {
@@ -532,8 +543,7 @@ func (p *preparedRecording) Close() {
 		p.release = nil
 		p.inputs = nil
 	}
-	p.mu.Unlock()
-	documents.publish(p.store)
+	return documents
 }
 
 type preparedTrack struct {

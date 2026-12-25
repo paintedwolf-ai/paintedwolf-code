@@ -101,11 +101,18 @@ func EntryPath(ctx context.Context, q *db.Queries, projectID, rootID, rel string
 // publish reports the moves that the database holds, so a transaction that
 // was rolled back reports none.
 func (d movedDocuments) publish(s *Store) {
+	if len(d.documents) == 0 {
+		return
+	}
+	d.publishWith(d.ctx(), s)
+}
+
+func (d movedDocuments) publishWith(ctx context.Context, s *Store) {
 	fn := s.documentsMoved.Load()
 	if len(d.documents) == 0 || fn == nil {
 		return
 	}
-	ctx := d.ctx()
+	ctx = context.WithoutCancel(ctx)
 	var kept []db.MovedEditorDocument
 	for _, moved := range d.documents {
 		held, err := s.holdsMove(ctx, moved)
