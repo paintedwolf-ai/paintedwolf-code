@@ -13,6 +13,9 @@ const (
 	RunFailureCodePipelineStalled = "TOPOLOGY_PIPELINE_STALLED"
 	RunFailureCodeStageMissing    = "TOPOLOGY_STAGE_MISSING"
 	RunFailureCodeStageFailed     = "TOPOLOGY_STAGE_FAILED"
+	// RunFailureCodeStartNotAsked says that a rule asks before workers start, and
+	// that no person started the workflow.
+	RunFailureCodeStartNotAsked = "TOPOLOGY_START_NOT_ASKED"
 )
 
 // RunFailure describes why topology settlement could not reach completion.

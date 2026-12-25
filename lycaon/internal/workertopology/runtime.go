@@ -27,6 +27,9 @@ type Runtime struct {
 	// ResolveCallerProfile resolves the coordinator session's active tool profile
 	// for CoordinationGate checks.
 	ResolveCallerProfile func(ctx context.Context, sessionID string) (string, bool)
+	// StartedByPerson reports whether a person started a workflow run. That start
+	// answers a rule that asks before workers start.
+	StartedByPerson func(ctx context.Context, workflowRunID string) (bool, error)
 
 	mu             sync.Mutex
 	batches        map[string]*orchestration.TopologyBatch
@@ -50,6 +53,28 @@ func (r *Runtime) CallerProfile(ctx context.Context, sessionID string) (string, 
 		return "", &workeradmission.CoordinationAuthorityUnavailableError{Reason: "caller_profile_unresolved", Profile: profile}
 	}
 	return profile, nil
+}
+
+// requirePersonsStart refuses the workers of a workflow that no person started
+// while a rule on coordination records asks.
+func (r *Runtime) requirePersonsStart(ctx context.Context, batch orchestration.TopologyBatch) error {
+	asks, err := r.CoordinationGate.AsksPerson(ctx, batch.ProjectID, batch.SessionID, batch.SessionID)
+	if err != nil || !asks {
+		return err
+	}
+	started := false
+	if runID := strings.TrimSpace(batch.WorkflowRunID); runID != "" && r.StartedByPerson != nil {
+		if started, err = r.StartedByPerson(ctx, runID); err != nil {
+			return fmt.Errorf("read who started workflow run %s: %w", runID, err)
+		}
+	}
+	if started {
+		return nil
+	}
+	return &orchestration.RunFailure{
+		Code: orchestration.RunFailureCodeStartNotAsked,
+		Err:  fmt.Errorf("a rule on coordination records asks, and no person started topology batch %q", batch.ID),
+	}
 }
 
 type batchCoord struct {

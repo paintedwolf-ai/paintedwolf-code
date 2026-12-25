@@ -31,8 +31,9 @@ func TestDispatchUnitEnforcesCoordinationGateAndPreservesAdmittedWork(t *testing
 	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: allowWorkflow{}, Tasks: allowWorkflow{}})
 	rt := workertopology.New(records, queue, tasks)
 
-	denied := false
+	denied, asks := false, false
 	var backendErr error
+	rt.StartedByPerson = func(context.Context, string) (bool, error) { return false, backendErr }
 	profiles := map[string]bool{"coordinator": true, "explore_readonly": true}
 	rt.ResolveCallerProfile = func(context.Context, string) (string, bool) { return "coordinator", true }
 	rt.CoordinationGate = &workeradmission.CoordinationRecordsGate{
@@ -50,10 +51,11 @@ func TestDispatchUnitEnforcesCoordinationGateAndPreservesAdmittedWork(t *testing
 			if backendErr != nil {
 				return nil, backendErr
 			}
-			if !denied {
+			if !denied && !asks {
 				return nil, nil
 			}
 			return &workeradmission.CoordinationRule{
+				Asks:    !denied,
 				Pattern: "coordination",
 				UnitID:  "approvals/rules/deny-coordination",
 				Scope:   "project",
@@ -118,6 +120,14 @@ func TestDispatchUnitEnforcesCoordinationGateAndPreservesAdmittedWork(t *testing
 		t.Fatalf("DispatchUnit profile omission = %v, want %s", err, policycode.CoordinationRecordsProfileRequired)
 	}
 	profiles["explore_readonly"] = true
+
+	// A rule that asks is answered by the person's start alone.
+	asks = true
+	_, err = rt.DispatchUnit(ctx, batch.ID, units[1].ID)
+	var failure *orchestration.RunFailure
+	if !errors.As(err, &failure) || failure.Code != orchestration.RunFailureCodeStartNotAsked {
+		t.Fatalf("DispatchUnit under a rule that asks and with no person = %v, want %s", err, orchestration.RunFailureCodeStartNotAsked)
+	}
 
 	// 5. Missing gate, missing resolver, and failed resolution (even with a nonempty
 	//    profile string) all fail closed with ErrCoordinationAuthorityUnavailable and zero mutation.

@@ -95,14 +95,61 @@ func TestACoordinationRuleAsksOnceForEachCall(t *testing.T) {
 	}
 }
 
+// A workflow whose workers the host starts is started by the person, who has said
+// yes with that: a rule that asks raises no card, and one that denies holds. The
+// agent only proposes a workflow, and the one that the host attaches by itself
+// starts no worker.
+func TestThePersonsStartOfAWorkflowAnswersTheCoordinationRule(t *testing.T) {
+	for effect, runs := range map[string]bool{"": true, "ask": true, "deny": false} {
+		t.Run("rule="+effect, func(t *testing.T) {
+			f := newAskedCoordinator(t, wiring.WithAutoCompleteLegs())
+			if effect != "" {
+				f.setRules("rules:\n  - category: records\n    pattern: coordination\n    effect: " + effect + "\n")
+			}
+
+			result := f.step("propose", "state_start", map[string]any{"workflow_id": "options", "workflow_version": "1.0.1"}, 0, true)
+			if !slices.Contains(result.Codes, policycode.WorkflowStartRequiresHumanApproval.String()) {
+				t.Fatalf("the agent's proposal: %+v", result)
+			}
+			if n := f.workerCount(); n != 0 {
+				t.Fatalf("%d workers before the person started the workflow", n)
+			}
+
+			_, handled, err := f.h.Workflows.Manager.Slash.TrySlashPrompt(f.ctx, f.sess.ID, "/options pick postgres over sqlite", "")
+			testutil.FailErr(t, "start the workflow", err)
+			if !handled {
+				t.Fatal("the person's start is not taken")
+			}
+			run, err := f.h.Workflows.Manager.Store.Runs.ActiveBySession(f.ctx, f.sess.ID)
+			testutil.FailErr(t, "read the run", err)
+			testutil.FailErr(t, "run the workflow's workers", f.h.Server.WaitForBackground(f.ctx))
+			workers, err := f.h.Workers.Records.ByWorkflowRun(f.ctx, run.ID)
+			testutil.FailErr(t, "read the workflow's workers", err)
+			if len(workers) == 0 {
+				t.Fatal("the workflow planned no worker")
+			}
+			for _, w := range workers {
+				rounds, err := f.h.Workers.Records.Rounds(f.ctx, f.actor, w.ID)
+				testutil.FailErr(t, "read the worker's rounds", err)
+				if (len(rounds) > 0) != runs {
+					t.Fatalf("worker %s has %d rounds", w.Name, len(rounds))
+				}
+			}
+			if open := f.openCards(); len(open) != 0 {
+				t.Fatalf("the person's start raised %d cards", len(open))
+			}
+		})
+	}
+}
+
 type askedCoordinator struct{ *workerFlow }
 
 // newAskedCoordinator is a worker flow whose approval rules hold.
-func newAskedCoordinator(t *testing.T) askedCoordinator {
+func newAskedCoordinator(t *testing.T, opts ...wiring.Option) askedCoordinator {
 	t.Helper()
 	var h *wiring.Harness
 	scripts := wiring.NewQueuedWorkerScripts()
-	h = wiring.BuildForTest(t, wiring.WithLLMClient(scripts.Mock(&h)), wiring.WithoutCoordinatorLoop())
+	h = wiring.BuildForTest(t, append(opts, wiring.WithLLMClient(scripts.Mock(&h)), wiring.WithoutCoordinatorLoop())...)
 	off := false
 	testutil.FailErr(t, "disable scanners", h.Boards.Snapshot.SecurityScanners.PutGlobal(settings.SecurityScannersUserOverlay{Enabled: &off}))
 	ctx := h.OwnerCtx(t, t.Context())
@@ -136,7 +183,8 @@ func (f askedCoordinator) openCards() []api.CheckpointEvent {
 
 // step has the coordinator make one call in a turn of its own, answers every
 // card with allow, and holds the number of cards and the result to what is due.
-func (f askedCoordinator) step(name, tool string, args map[string]any, wantCards int, allow bool) {
+// It returns the result.
+func (f askedCoordinator) step(name, tool string, args map[string]any, wantCards int, allow bool) *api.ToolResult {
 	f.t.Helper()
 	call := api.ToolCall{ID: uuid.NewString(), Name: tool, Args: args}
 	f.scripts.Push("coordinator", call)
@@ -182,12 +230,13 @@ func (f askedCoordinator) step(name, tool string, args map[string]any, wantCards
 			if out := f.h.SettledCommandOutcome(f.t, f.sess.ID, msg.ToolResult.Content); (out.Status == 0) != allow {
 				f.t.Fatalf("%s: allowed = %v, ended with %+v", name, allow, out)
 			}
-			return
+			return msg.ToolResult
 		}
 		if refused := slices.Contains(msg.ToolResult.Codes, policycode.ApprovalDenied.String()); refused == allow {
 			f.t.Fatalf("%s: allowed = %v, result %+v", name, allow, msg.ToolResult)
 		}
-		return
+		return msg.ToolResult
 	}
 	f.t.Fatalf("%s: the call has no result", name)
+	return nil
 }

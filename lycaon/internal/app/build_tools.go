@@ -39,6 +39,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -251,6 +252,9 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		if b.workerRuntime.Topology != nil {
 			b.workerRuntime.Topology.CoordinationGate = coordGate
 			b.workerRuntime.Topology.ResolveCallerProfile = b.resolveSessionToolProfile
+			b.workerRuntime.Topology.StartedByPerson = func(ctx context.Context, runID string) (bool, error) {
+				return runstate.StartedByPerson(ctx, b.workflows.Store.Runs, runID)
+			}
 		}
 	}
 	taskDeps := taskToolDeps(b)

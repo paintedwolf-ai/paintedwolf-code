@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/hostctx"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/session"
@@ -134,7 +135,7 @@ func runBugbashToExpand(
 	dir string,
 ) *orchestration.RunResult {
 	t.Helper()
-	result, err := orch.Run(ctx, orchestration.RunRequest{
+	result, err := orch.Run(hostctx.WithHumanWorkflowStart(ctx), orchestration.RunRequest{
 		SessionID:       sess.ID,
 		WorkflowID:      "bugbash",
 		WorkflowVersion: "1.1.1",
@@ -185,7 +186,7 @@ func TestOrchestratorFailureSettlesWorkflowRun(t *testing.T) {
 	orch, wfMgr, sessMgr, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, spy)
 	sess := createOrchestrateSession(t, sqlDB, sessMgr, dir)
 
-	_, err := orch.Run(ctx, orchestration.RunRequest{
+	_, err := orch.Run(hostctx.WithHumanWorkflowStart(ctx), orchestration.RunRequest{
 		SessionID: sess.ID, WorkflowID: "bugbash", WorkflowVersion: "1.1.1",
 		Input: map[string]any{"project_dir": dir, "project_id": testdbseed.DefaultProjectID},
 	})

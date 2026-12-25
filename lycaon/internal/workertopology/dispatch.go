@@ -89,6 +89,9 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 	}); err != nil {
 		return nil, err
 	}
+	if err := r.requirePersonsStart(ctx, batchCopy); err != nil {
+		return nil, err
+	}
 
 	task := buildDispatchTask(batchCopy, unitCopy)
 	jobID, err := r.Queue.Enqueue(ctx, task)
