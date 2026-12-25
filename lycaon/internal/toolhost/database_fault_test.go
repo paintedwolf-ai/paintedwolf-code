@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -100,14 +101,14 @@ func TestDatabaseRoutesReportAFailedOpen(t *testing.T) {
 	type fault struct {
 		name    string
 		failure failure
-		// closes is the one database the fault concerns, by its command route.
-		closes     string
+		// closes are the databases the fault concerns, by their command routes.
+		closes     []string
 		start, end func()
 	}
 	queries := db.New(n.f.Database)
-	faults := []fault{{"the chat's records", unreadable, "", func() {
+	faults := []fault{{"the chat's records", unreadable, nil, func() {
 		n.recordsFault = errors.New("worker lineage unread")
-	}, func() { n.recordsFault = nil }}, {"a folder that is not being moved", busy, "read-only", func() {
+	}, func() { n.recordsFault = nil }}, {"a project that is not being moved", busy, []string{"read-only", "peer"}, func() {
 		testutil.FailErr(t, "start move", queries.CreateProjectPromotion(t.Context(), db.CreateProjectPromotionParams{
 			ProjectID: testdbseed.DefaultProjectID, RootID: "django", SourcePath: n.f.Dir, DestinationPath: "/moved", StagePath: "/stage",
 			ReservationPath: "/reservation", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z",
@@ -115,14 +116,14 @@ func TestDatabaseRoutesReportAFailedOpen(t *testing.T) {
 	}, func() {
 		_, err := n.f.Database.ExecContext(t.Context(), "DELETE FROM project_promotions")
 		testutil.FailErr(t, "end move", err)
-	}}, {"a second folder that can be checked", unreadable, "peer", func() {
+	}}, {"a second folder that can be checked", unreadable, []string{"peer"}, func() {
 		// A link that leads to itself keeps the folder from being read.
 		testutil.FailErr(t, "set the folder aside", os.Rename(n.peer, n.peer+"_moved"))
 		testutil.FailErr(t, "loop", os.Symlink(n.peer, n.peer))
 	}, func() {
 		testutil.FailErr(t, "remove the loop", os.Remove(n.peer))
 		testutil.FailErr(t, "bring the folder back", os.Rename(n.peer+"_moved", n.peer))
-	}}, {"the database folder", unreadable, "", func() {
+	}}, {"the database folder", unreadable, nil, func() {
 		testutil.FailErr(t, "move folder", os.Rename(private, private+"_moved"))
 		testutil.FailErr(t, "replace folder", os.Mkdir(private, 0o700))
 	}, func() {
@@ -132,7 +133,7 @@ func TestDatabaseRoutesReportAFailedOpen(t *testing.T) {
 	for rows.Next() {
 		var name string
 		testutil.FailErr(t, "scan ledger", rows.Scan(&name))
-		faults = append(faults, fault{name, unreadable, "", func() { rename(name, name+"_moved") }, func() { rename(name+"_moved", name) }})
+		faults = append(faults, fault{name, unreadable, nil, func() { rename(name, name+"_moved") }, func() { rename(name+"_moved", name) }})
 	}
 	testutil.FailErr(t, "read ledger", errors.Join(rows.Err(), rows.Close()))
 	reached := map[string]bool{}
@@ -152,7 +153,7 @@ func TestDatabaseRoutesReportAFailedOpen(t *testing.T) {
 			if answers[python].failed != answers[asked].failed {
 				t.Errorf("without %s %s says %+v and the command %+v", fault.name, python, answers[python], answers[asked])
 			}
-			if want := map[bool]failure{true: fault.failure}[asked == fault.closes]; fault.closes != "" && answers[asked].failed != want {
+			if want := map[bool]failure{true: fault.failure}[slices.Contains(fault.closes, asked)]; fault.closes != nil && answers[asked].failed != want {
 				t.Errorf("without %s %s says %+v, want %+v", fault.name, asked, answers[asked], want)
 			}
 		}
