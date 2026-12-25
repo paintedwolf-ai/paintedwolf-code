@@ -344,15 +344,16 @@ func (r *openedRepo) indexOIDs(ctx context.Context, store *RetainedObjectStore) 
 // retain copies the repository's objects into the store and returns what tips reach there. borrowed
 // names further stores the host itself gave the repository; its own alternates are not read.
 func (r *openedRepo) retain(ctx context.Context, store *RetainedObjectStore, tips []string, borrowed ...string) (InitMetrics, []string, error) {
-	metrics, reachable, err := importRepositoryObjectsWithOpener(ctx, store, 1+len(borrowed), func(i int) (*os.Root, bool, error) {
-		if i > 0 {
-			return openHostObjectRoot(borrowed[i-1])
-		}
+	sources := []objectSource{{workerWritten: true, open: func() (*os.Root, bool, error) {
 		objects, err := openFolderIn(r.root, "objects")
 		return objects, err == nil, err
-	}, tips)
+	}}}
+	for _, dir := range borrowed {
+		sources = append(sources, objectSource{open: func() (*os.Root, bool, error) { return openHostObjectRoot(dir) }})
+	}
+	metrics, reachable, err := importObjects(ctx, store, sources, tips)
 	if err != nil {
-		return metrics, nil, err
+		return metrics, nil, fmt.Errorf("objects of %s: %w", r.path, err)
 	}
 	return metrics, reachable, because(CauseRepositoryUnreadable, r.unchanged())
 }

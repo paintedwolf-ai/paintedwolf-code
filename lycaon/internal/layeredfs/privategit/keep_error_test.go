@@ -30,7 +30,14 @@ func TestWhatKeepsAWorkersObjectsFromTheStoreIsNamed(t *testing.T) {
 			pack := "objects/pack/pack-" + strings.Repeat("a", 40)
 			h.write(pack+".pack", strings.Repeat("not a pack ", 8))
 			h.write(pack+".idx", strings.Repeat("not an index ", 8))
-		}},
+		}, want: CauseCheckFailed},
+		"a misnamed loose object": {change: func(h *hostileRepo) {
+			h.writeLoose(blobName("expected"), "different")
+		}, want: CauseCheckFailed},
+		"a symlinked worker object": {change: func(h *hostileRepo) {
+			name := blobName("symlinked")
+			h.link("objects/"+name[:2]+"/"+name[2:], h.secret)
+		}, want: CauseRepositoryUnreadable},
 		"a check that was stopped": {ctx: func(t *testing.T) context.Context {
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()

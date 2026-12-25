@@ -25,9 +25,18 @@ func (s *RetainedObjectStore) ImportRepositoryObjects(
 	srcObjectDirs []string,
 	tipOIDs []string,
 ) (InitMetrics, []string, error) {
-	return importRepositoryObjectsWithOpener(ctx, s, len(srcObjectDirs), func(i int) (*os.Root, bool, error) {
-		return openHostObjectRoot(srcObjectDirs[i])
-	}, tipOIDs)
+	sources := make([]objectSource, 0, len(srcObjectDirs))
+	for _, dir := range srcObjectDirs {
+		sources = append(sources, objectSource{open: func() (*os.Root, bool, error) { return openHostObjectRoot(dir) }})
+	}
+	return importObjects(ctx, s, sources, tipOIDs)
+}
+
+// objectSource is one object folder an import reads. Objects a worker wrote are named by their
+// content first.
+type objectSource struct {
+	open          func() (*os.Root, bool, error)
+	workerWritten bool
 }
 
 func openHostObjectRoot(srcDir string) (*os.Root, bool, error) {
@@ -108,20 +117,20 @@ func importRepositoryObjectsAuthorized(
 	srcObjects []authorizedObjectDir,
 	tipOIDs []string,
 ) (InitMetrics, []string, error) {
-	return importRepositoryObjectsWithOpener(ctx, s, len(srcObjects), func(i int) (*os.Root, bool, error) {
-		root, err := openAuthorizedObjectRoot(srcObjects[i])
-		if err != nil {
-			return nil, false, err
-		}
-		return root, true, nil
-	}, tipOIDs)
+	sources := make([]objectSource, 0, len(srcObjects))
+	for _, src := range srcObjects {
+		sources = append(sources, objectSource{open: func() (*os.Root, bool, error) {
+			root, err := openAuthorizedObjectRoot(src)
+			return root, err == nil, err
+		}})
+	}
+	return importObjects(ctx, s, sources, tipOIDs)
 }
 
-func importRepositoryObjectsWithOpener(
+func importObjects(
 	ctx context.Context,
 	s *RetainedObjectStore,
-	count int,
-	openAt func(i int) (*os.Root, bool, error),
+	sources []objectSource,
 	tipOIDs []string,
 ) (InitMetrics, []string, error) {
 	start := time.Now()
@@ -149,26 +158,35 @@ func importRepositoryObjectsWithOpener(
 		return s.rollbackImportLocked(ctx, packDstDir, preexistingPackBases, addedPackBases, addedPaths)
 	}
 
-	for i := 0; i < count; i++ {
+	for _, source := range sources {
 		if err := ctx.Err(); err != nil {
 			return InitMetrics{}, nil, errors.Join(err, rollback())
 		}
-		srcRoot, exists, err := openAt(i)
+		srcRoot, exists, err := source.open()
 		if err != nil {
 			return InitMetrics{}, nil, errors.Join(because(CauseRepositoryUnreadable, err), rollback())
 		}
 		if !exists {
 			continue
 		}
+		closeSource := func() { _ = srcRoot.Close() }
+		if source.workerWritten {
+			checked, done, err := checkedWorkerObjects(ctx, s, srcRoot, &metrics)
+			closeSource()
+			if err != nil {
+				return InitMetrics{}, nil, errors.Join(err, rollback())
+			}
+			srcRoot, closeSource = checked, done
+		}
 		looseAdded, looseErr := importStoreLooseFromRoot(ctx, s, srcRoot, &metrics, looseAddedSizes)
 		addedPaths = append(addedPaths, looseAdded...)
 		if looseErr != nil {
-			_ = srcRoot.Close()
+			closeSource()
 			return InitMetrics{}, nil, errors.Join(looseErr, rollback())
 		}
 
 		packsAdded, pNames, newBases, packErr := importStorePacksFromRoot(ctx, s, srcRoot, &metrics)
-		_ = srcRoot.Close()
+		closeSource()
 		addedPaths = append(addedPaths, packsAdded...)
 		addedPackBases = append(addedPackBases, newBases...)
 		if packErr != nil {
@@ -459,8 +477,12 @@ func listPackIndexOIDsFromBytes(ctx context.Context, rootDir string, rawIdx []by
 		return nil, err
 	}
 	defer check.close()
+	return check.packIndexOIDs(ctx, rawIdx)
+}
+
+func (r *checkRepo) packIndexOIDs(ctx context.Context, rawIdx []byte) (map[string]struct{}, error) {
 	var out bytes.Buffer
-	if err := check.run(ctx, []string{"show-index"}, gitexec.Opts{Input: rawIdx}, &out); err != nil {
+	if err := r.run(ctx, []string{"show-index"}, gitexec.Opts{Input: rawIdx}, &out); err != nil {
 		return nil, err
 	}
 	res := make(map[string]struct{})
