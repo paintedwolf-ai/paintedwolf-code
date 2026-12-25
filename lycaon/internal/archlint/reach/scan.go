@@ -38,6 +38,9 @@ func relPath(dir, path string) string {
 func scanFunction(fset *token.FileSet, fn *ssa.Function, cfg Config, p *pass) {
 	for _, b := range fn.Blocks {
 		for _, instr := range b.Instrs {
+			if isVTabDeclare(instr) {
+				continue
+			}
 			for _, op := range instr.Operands(nil) {
 				switch v := (*op).(type) {
 				case *ssa.Const:
@@ -70,6 +73,25 @@ func scanFunction(fset *token.FileSet, fn *ssa.Function, cfg Config, p *pass) {
 			}
 		}
 	}
+}
+
+// isVTabDeclare reports a SQLite virtual-table schema declaration, which
+// describes a module's columns to SQLite rather than a stored table.
+func isVTabDeclare(instr ssa.Instruction) bool {
+	call, ok := instr.(*ssa.Call)
+	if !ok {
+		return false
+	}
+	common := call.Common()
+	if common.IsInvoke() {
+		return common.Method.FullName() == "(modernc.org/sqlite/vtab.Context).Declare"
+	}
+	callee := common.StaticCallee()
+	if callee == nil {
+		return false
+	}
+	name := callee.String()
+	return name == "(modernc.org/sqlite/vtab.Context).Declare" || name == "(*modernc.org/sqlite/vtab.Context).Declare"
 }
 
 // recordSQL notes a string fn holds, and each table it reads as SQL.
