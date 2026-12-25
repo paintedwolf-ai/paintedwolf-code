@@ -76,6 +76,7 @@ type programTableKey struct {
 	profileID string
 	surfaceID string
 	rootCount int
+	workers   int
 }
 
 type executorBundle struct {
@@ -328,7 +329,7 @@ func executorBundleForOverlayWithStore(
 }
 
 func (b executorBundle) programReach(ctx context.Context, filter platform.ToolFilter) (toolreach.Programs, error) {
-	key := programTableKey{profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount}
+	key := programTableKey{profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount, workers: len(filter.RecordTopology.ChildWorkerSessions)}
 	b.tablesMu.Lock()
 	if cached, ok := b.reaches[key]; ok {
 		b.tablesMu.Unlock()
@@ -346,7 +347,7 @@ func (b executorBundle) programReach(ctx context.Context, filter platform.ToolFi
 }
 
 func (b executorBundle) programTable(ctx context.Context, filter platform.ToolFilter) (*toolreach.ProgramTable, error) {
-	key := programTableKey{profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount}
+	key := programTableKey{profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount, workers: len(filter.RecordTopology.ChildWorkerSessions)}
 	b.tablesMu.Lock()
 	if cached, ok := b.tables[key]; ok {
 		b.tablesMu.Unlock()
@@ -512,7 +513,7 @@ func FreezeTurnAuthorityWithResources(
 				strings.Join(state.SpawnAllowlist, ","), state.ImplementState, sortedBoolKeys(state.Loaded),
 			)
 		}
-		cacheKey += fmt.Sprintf("|project-chat=%t|resources=%+v|python-host=%+v|records-denied=%t", state.ProjectChat, resources, state.PythonHost, state.RecordsDenied)
+		cacheKey += fmt.Sprintf("|project-chat=%t|resources=%+v|python-host=%+v|records-denied=%t|workers=%d", state.ProjectChat, resources, state.PythonHost, state.RecordsDenied, len(coordinatorTopology(state).ChildWorkerSessions))
 		fullKey = fmt.Sprintf(
 			"%s|git=%t/%t|appr=%s|scratch=%s|vision=%t|allowed=%s|roots=%+v",
 			cacheKey, state.HasGit, state.HasAnyGitRoot, state.ApprovalPosture,
@@ -551,6 +552,7 @@ func FreezeTurnAuthorityWithResources(
 			ProjectRootCount: state.RootCount,
 			Rootless:         state.RootCount == 0,
 			RecordsDatabase:  recordsOperand,
+			RecordTopology:   coordinatorTopology(state),
 		}
 		progReach, rErr := bundle.programReach(ctx, filter)
 		if rErr != nil {
@@ -739,6 +741,19 @@ func deniedRecordKinds(denied bool) map[recordrelations.Kind]bool {
 	return nil
 }
 
+// coordinatorTopology is the session position of a coordinator with the workers
+// the state counts.
+func coordinatorTopology(state CoordinatorState) recordrelations.Topology {
+	top := recordrelations.Topology{SessionID: coordinatorFixtureSession(state).ID}
+	for i := range state.ImplementState.WorkersInFlight + state.ImplementState.WorkersDelivered {
+		if top.ChildWorkerSessions == nil {
+			top.ChildWorkerSessions = map[string]string{}
+		}
+		top.ChildWorkerSessions[fmt.Sprintf("worker-%d", i+1)] = fmt.Sprintf("worker-session-%d", i+1)
+	}
+	return top
+}
+
 // CoordinatorHostFacts derives state's host facts through the production
 // derivation from the observation the generated state describes.
 func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile, schemas *toolschema.Config) (prompts.HostFacts, error) {
@@ -759,6 +774,7 @@ func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile
 		ApprovalPosture:       state.ApprovalPosture,
 		CommandExternalHidden: state.CommandExternalHidden,
 		DeniedRecordKinds:     deniedRecordKinds(state.RecordsDenied),
+		RecordTopology:        coordinatorTopology(state),
 		SessionScratchDir:     state.SessionScratchDir,
 		AllowedAgents:         state.RunContext.AllowedAgents,
 		IsRepo:                rootRepoProbe(roots),

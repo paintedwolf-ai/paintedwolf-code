@@ -523,15 +523,14 @@ func buildOverlayAndEnvSeeds(
 		}
 	}
 	// Rules can deny the records to a coordinator that keeps command and recall,
-	// while it works and when it writes its report.
+	// with and without workers, and when it writes its report.
 	for _, mode := range modes {
-		for _, surfaceID := range []string{"", "implement_synthesis"} {
-			wf := WorkflowAmbientIdle
-			if surfaceID != "" {
-				wf = WorkflowActivePhase
-			}
+		for _, at := range []struct {
+			wf        WorkflowState
+			surfaceID string
+		}{{wf: WorkflowAmbientIdle}, {wf: WorkflowWorkersInFlight}, {WorkflowActivePhase, "implement_synthesis"}} {
 			seeds = append(seeds, coordinatorSeed{
-				mode: mode, posture: api.SessionPostureBuild, wf: wf, surfaceID: surfaceID, roots: RootsSingleGit,
+				mode: mode, posture: api.SessionPostureBuild, wf: at.wf, surfaceID: at.surfaceID, roots: RootsSingleGit,
 				loading: LoadingFloorOnly, web: true, recordsDenied: true,
 				approval: gate.PostureBalanced, temp: TempScratchOnly, mcp: MCPNone,
 			})

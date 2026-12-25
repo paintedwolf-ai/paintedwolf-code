@@ -72,6 +72,7 @@ type Observation struct {
 	PythonSource          toolcontract.PythonSource
 	CommandExternalHidden bool
 	DeniedRecordKinds     map[recordrelations.Kind]bool
+	RecordTopology        recordrelations.Topology
 	RecordsDatabase       string
 	SessionScratchDir     string
 	// AllowedAgents is the run's declared roster; nil uses the ambient roster.
@@ -112,6 +113,7 @@ func Derive(obs Observation) (prompts.HostFacts, error) {
 		PythonServices:        obs.PythonServices,
 		CommandExternalHidden: obs.CommandExternalHidden,
 		DeniedRecordKinds:     obs.DeniedRecordKinds,
+		RecordTopology:        obs.RecordTopology,
 		RecordsDatabase:       obs.RecordsDatabase,
 		SessionScratchDir:     strings.TrimSpace(obs.SessionScratchDir),
 	}
@@ -182,6 +184,9 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation,
 		DeniedRecordKinds:     src.Profiles.DeniedRecordKinds(ctx, sess),
 		RecordsDatabase:       src.Workspace.DatabaseFrame(ctx, sess, "").RecordsOperand(),
 		IsRepo:                isRepo,
+	}
+	if obs.RecordTopology, err = src.Workspaces.RecordTopology(ctx, sess); err != nil {
+		return Observation{}, fmt.Errorf("reader facts: record topology: %w", err)
 	}
 	if r.PythonServices != nil {
 		obs.PythonServices = r.PythonServices()

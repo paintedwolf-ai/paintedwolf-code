@@ -36,6 +36,9 @@ type Calls interface {
 type ReviewAssignments interface {
 	ReviewBinding(context.Context, string) (*reviewcoverage.Binding, error)
 }
+
+// ChildWorkers maps the workers below a session to their sessions.
+type ChildWorkers func(context.Context, *api.Session) (map[string]string, error)
 type Service struct {
 	WorkspaceTrackerRegistry
 	WorkspaceObservationOps
@@ -45,6 +48,7 @@ type Service struct {
 	branches               Branches
 	calls                  Calls
 	reviewAssignments      ReviewAssignments
+	childWorkers           ChildWorkers
 	events                 *events.Publisher
 	Touches                *TouchLedger
 	branchState            func(string) (tools.BranchWorkspace, error)
@@ -75,6 +79,8 @@ func (m *Service) SetTasks(tasks Tasks)                     { m.tasks = tasks }
 func (m *Service) SetPublisher(publisher *events.Publisher) { m.events = publisher }
 
 func (m *Service) SetBranches(branches Branches) { m.branches = branches }
+
+func (m *Service) SetChildWorkers(workers ChildWorkers) { m.childWorkers = workers }
 
 func (m *Service) SetReviewAssignments(assignments ReviewAssignments) {
 	if m != nil {

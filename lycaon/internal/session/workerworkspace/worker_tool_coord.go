@@ -46,15 +46,22 @@ func (m *Service) heldReviewAssignments(ctx context.Context, jobID string) (map[
 	return map[string]bool{strings.TrimSpace(binding.ID): true}, nil
 }
 
-// RecordTopology is what decides which record relations a session can have rows
-// of before any call runs: whether it is a worker, and the reviews it holds.
+// RecordTopology is what decides which record relations a session can read
+// before any call runs: whether it is a worker, the reviews it holds and the
+// workers below it.
 func (m *Service) RecordTopology(ctx context.Context, sess *api.Session) (recordrelations.Topology, error) {
 	top := recordrelations.Topology{SessionID: sess.ID, IsWorker: sess.IsWorkerChild()}
+	var err error
+	if !top.IsWorker {
+		if m.childWorkers != nil {
+			top.ChildWorkerSessions, err = m.childWorkers(ctx, sess)
+		}
+		return top, err
+	}
 	jobID := workercontext.Job(ctx)
-	if !top.IsWorker || jobID == "" {
+	if jobID == "" {
 		return top, nil
 	}
-	var err error
 	top.ReviewAssignments, err = m.heldReviewAssignments(ctx, jobID)
 	return top, err
 }
