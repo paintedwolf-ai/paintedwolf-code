@@ -126,6 +126,34 @@ func TestIgnoredFilesRuleFindsAChangeThatNeverAsks(t *testing.T) {
 	}
 }
 
+// A checkout-writing change must pre-fetch large files before BeginMutation.
+func TestLargeFilesRuleFindsAChangeThatNeverBrings(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "git-changes-bring-large-files")
+	rule.Exempt = nil
+	for name, tc := range map[string]struct {
+		body string
+		want invariantstest.Outcome
+	}{
+		"fetches before begin":        {"bringLargeFiles()\n\tgitstate.BeginMutation()\n\tgitexec.Change(dir, dir, []string{\"checkout\"})", invariantstest.Passes},
+		"helper fetches before begin": {"bringHelper()\n\tgitstate.BeginMutation()\n\tgitexec.Change(dir, dir, []string{\"merge\"})", invariantstest.Passes},
+		"index-only change":           {"gitstate.BeginMutation()\n\tgitexec.Change(dir, dir, []string{\"add\"})", invariantstest.Passes},
+		"never fetches":               {"gitstate.BeginMutation()\n\tgitexec.Change(dir, dir, []string{\"checkout\"})", invariantstest.Violates},
+		"fetches after begin":         {"gitstate.BeginMutation()\n\tbringLargeFiles()\n\tgitexec.Change(dir, dir, []string{\"checkout\"})", invariantstest.Violates},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
+				"lycaon/internal/gitstate/mutation.go": "package gitstate\n\nfunc BeginMutation() {}\n",
+				"lycaon/internal/gitexec/gitexec.go":   "package gitexec\n\nfunc Change(string, string, []string) {}\n",
+				"lycaon/internal/git/change.go": "package git\n\nimport (\n\t\"github.com/lycaon/lycaon/internal/gitexec\"\n\t\"github.com/lycaon/lycaon/internal/gitstate\"\n)\n\n" +
+					"var _ = gitexec.Change\n\nfunc bringLargeFiles() {}\nfunc bringHelper() { bringLargeFiles() }\n\n" +
+					"func change(dir string) {\n\t" + tc.body + "\n}\n",
+			}), rule), tc.want, 0)
+		})
+	}
+}
+
 var execStub = "package exec\n\ntype ExecOpts struct {\n\tDir    string\n\tLaunch any\n}\n\n" +
 	"type Prepared struct{}\n\nfunc (Prepared) Start() error { return nil }\nfunc (Prepared) Run() error { return nil }\n" +
 	"func (Prepared) Output() ([]byte, error) { return nil, nil }\nfunc (Prepared) CombinedOutput() ([]byte, error) { return nil, nil }\n" +

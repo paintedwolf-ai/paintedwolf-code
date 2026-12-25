@@ -16,6 +16,8 @@ import (
 // gitBranchListMax caps the branch picker list.
 const gitBranchListMax = 200
 
+const reasonLargeFilesUnavailable = "large_files_unavailable"
+
 // gitCommandFailed answers a refused git command with the code's notice, which
 // holds the words for each reason; an error that knows its facts hands over
 // only the keys declared by that notice. Git's own output stays in the log
@@ -72,6 +74,12 @@ func (s *Handler) gitCommandFailed(w http.ResponseWriter, r *http.Request, code 
 }
 
 func operationNoticeDetails(err error) map[string]any {
+	var large *git.LargeFilesError
+	if errors.As(err, &large) {
+		return map[string]any{
+			"reason": reasonLargeFilesUnavailable,
+		}
+	}
 	var opErr *git.OperationError
 	if !errors.As(err, &opErr) {
 		return nil

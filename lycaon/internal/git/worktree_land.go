@@ -75,6 +75,9 @@ func (m *Manager) LandWorktree(ctx context.Context, req WorktreeLandRequest) (in
 	if err := refuseReplacingIgnored(ctx, dir, writes); err != nil {
 		return 0, err
 	}
+	if err := bringMergeLargeFiles(ctx, dir, source); err != nil {
+		return 0, err
+	}
 	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
 	if err != nil {
 		return 0, err

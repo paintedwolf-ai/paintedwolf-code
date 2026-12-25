@@ -460,6 +460,13 @@ func (m *gitBranchManager) Stash(ctx context.Context, projectDir string, message
 	if err := refuseReplacingIgnored(ctx, dir, writes); err != nil {
 		return err
 	}
+	head, err := ResolveOptionalObject(ctx, dir, "HEAD^{commit}")
+	if err != nil {
+		return err
+	}
+	if err := bringCommittedLargeFiles(ctx, dir, head); err != nil {
+		return err
+	}
 	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
 	if err != nil {
 		return err
@@ -507,6 +514,9 @@ func (m *gitBranchManager) DiscardAll(ctx context.Context, projectDir string) er
 		if err := refuseReplacingIgnored(ctx, dir, writes); err != nil {
 			return err
 		}
+	}
+	if err := bringCommittedLargeFiles(ctx, dir, head); err != nil {
+		return err
 	}
 	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
 	if err != nil {
@@ -611,6 +621,9 @@ func (m *gitBranchManager) Checkout(ctx context.Context, projectDir string, bran
 		return err
 	}
 	if err := refuseReplacingIgnored(ctx, dir, writes); err != nil {
+		return err
+	}
+	if err := bringLargeFilesForBranch(ctx, dir, branch); err != nil {
 		return err
 	}
 	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
