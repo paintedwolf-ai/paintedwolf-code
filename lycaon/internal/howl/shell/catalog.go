@@ -128,9 +128,9 @@ func (s *session) dot(ctx context.Context, line string) error {
 	case ".headers":
 		switch fields[1] {
 		case "on", "1":
-			s.opts.header = true
+			s.opts.headers = headersWithRows
 		case "off", "0":
-			s.opts.header = false
+			s.opts.headers = headersNever
 		default:
 			return errors.New("expected on or off")
 		}
