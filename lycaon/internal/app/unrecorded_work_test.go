@@ -114,7 +114,7 @@ func TestReconcileRemovesWorkOfRemovedRecords(t *testing.T) {
 		`INSERT INTO workers (id, project_id, session_id, name, agent_type, scope_mode, operation_id, created_at, updated_at)
 		 SELECT 'worker', project_id, id, 'worker', 'implementer', 'write', 'create', created_at, created_at FROM sessions WHERE id = 'chat'`,
 		`INSERT INTO code_scans (id, canonical_path, categories_json, reuse_key, created_at)
-		 SELECT 'scan', path, '[]', '', added_at FROM project_roots`,
+		 SELECT 'scan', path, '[]', '', added_at FROM project_roots WHERE kind != 'outside'`,
 	} {
 		_, err := database.ExecContext(t.Context(), insert)
 		testutil.FailErr(t, "insert record", err)
