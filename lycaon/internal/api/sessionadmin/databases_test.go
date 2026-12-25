@@ -377,7 +377,7 @@ func TestPersonCancelsStoredRename(t *testing.T) {
 	entry := frame.Entries()[0]
 	budget, err := databaseBudget()
 	testutil.FailErr(t, "budget", err)
-	operand, err := frame.ReviewOperand(entry, budget, false)
+	operand, err := frame.ReviewOperand(entry, budget, true)
 	testutil.FailErr(t, "review operand", err)
 	_, err = shell.Inspect(ctx, operand)
 	testutil.FailErr(t, "inspect database", err)
