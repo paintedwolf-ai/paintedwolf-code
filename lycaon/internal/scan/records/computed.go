@@ -145,7 +145,7 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, c
 		return nil, nil, err
 	}
 	passID := reqString(req, "pass_id")
-	passes, _, err := p.statementPasses(ctx, scope, cache)
+	passes, err := p.statementPasses(ctx, scope, cache)
 	if err != nil {
 		return nil, nil, err
 	}
