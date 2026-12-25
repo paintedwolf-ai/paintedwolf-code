@@ -20,15 +20,6 @@ var (
 	sqlBlockCommentRe   = regexp.MustCompile(`(?s)/\*.*?\*/`)
 )
 
-// undecidedOverlayPartAExemptions names the root-removal sites handled by #4287
-// (ruling 1136 part a) until that PR lands alongside this branch.
-var undecidedOverlayPartAExemptions = map[string]bool{
-	"lycaon/internal/project/root_blockers.sql":                true,
-	"lycaon/internal/db/queries/projects.sql":                  true,
-	"lycaon/internal/session/projectcontrol/root_dependents.go": true,
-	"lycaon/internal/harnessfixture/overlays.go":               true,
-}
-
 func undecidedChangesIgnoreRoundOutcome(r *invariants.Run) {
 	checkSQLUndecidedOverlay(r, invariants.SchemaPath, r.Text(invariants.SchemaPath))
 	for _, f := range r.Tree("lycaon", ".sql") {
@@ -37,7 +28,7 @@ func undecidedChangesIgnoreRoundOutcome(r *invariants.Run) {
 			continue
 		}
 		rel := path.Join("lycaon", f.Rel)
-		if rel == invariants.SchemaPath || strings.Contains(rel, "/migrations/") || undecidedOverlayPartAExemptions[rel] {
+		if rel == invariants.SchemaPath || strings.Contains(rel, "/migrations/") {
 			continue
 		}
 		checkSQLUndecidedOverlay(r, rel, f.Text())
@@ -46,9 +37,6 @@ func undecidedChangesIgnoreRoundOutcome(r *invariants.Run) {
 		return !f.IsTest && !strings.HasSuffix(f.Rel, ".sql.go") && !strings.Contains(f.Rel, "/migrations/")
 	}, invariants.Source...)
 	for _, f := range files {
-		if undecidedOverlayPartAExemptions[f.Rel] {
-			continue
-		}
 		invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, text string) {
 			if finding := findSQLCompletePendingJoin(text); finding != "" {
 				r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "SQL joins complete worker status with pending merge_status; query undecided_worker_overlays instead")

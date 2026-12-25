@@ -239,8 +239,11 @@ func prepareOverlay(ctx context.Context, queue worker.WorkerQueue, tasks worker.
 		return PreparedOverlay{}, fmt.Errorf("fixture lost its worker claim")
 	}
 	settled, ok := tasks.Get(id)
-	if !ok || settled.Status != api.WorkerStatusComplete || settled.MergeStatus != api.WorkerMergeStatusPending || settled.Result == nil || settled.Result.Status != string(status) || settled.Result.CompletionReport == nil || settled.Result.CompletionReport.LegStatus != status {
-		return PreparedOverlay{}, fmt.Errorf("prepared worker did not retain its declared terminal result and pending overlay")
+	if !ok || settled.Status != api.WorkerStatusComplete || settled.Result == nil || settled.Result.Status != string(status) || settled.Result.CompletionReport == nil || settled.Result.CompletionReport.LegStatus != status {
+		return PreparedOverlay{}, fmt.Errorf("prepared worker did not retain its declared terminal result")
+	}
+	if settled.MergeStatus != api.WorkerMergeStatusPending {
+		return PreparedOverlay{}, fmt.Errorf("prepared worker did not retain its pending overlay")
 	}
 
 	base, err := baseDigest(ctx, branch)
