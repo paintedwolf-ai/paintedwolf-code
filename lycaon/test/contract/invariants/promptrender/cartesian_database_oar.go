@@ -186,6 +186,8 @@ func runEditRequestOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, c
 		{State: "refused", Reason: "invalid_plan"},
 		{State: "refused", Reason: "no_plan_matched"},
 		{State: "refused", Reason: "no_target_matched"},
+		{State: "refused", Reason: "unmatched_targets", UnmatchedTargets: []string{"def-stale"}},
+		{PlanID: "plan-1", State: "partial", Reason: "source_changed", SavedFiles: []string{"a.go"}, UnsavedFiles: []string{"b.go"}},
 	}
 	for _, cell := range cells {
 		for _, outcome := range outcomes {
@@ -194,7 +196,7 @@ func runEditRequestOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, c
 				if committed {
 					result.Commits = []shell.Commit{{Ordinal: 1, Generation: 42}}
 				}
-				rejection := toolhost.DatabaseStop(shell.Kind(&outcome), &outcome, result)
+				rejection := projectpaths.DatabaseStop(shell.Kind(&outcome), &outcome, result)
 				obs := h.ObserveRejectedTool(ctx, cell, "command", map[string]any{"command": `sqlite3 "$db/root.db" "INSERT INTO rename_requests SELECT 1"`}, rejection)
 				label := fmt.Sprintf("edit-request/%s/%s/%v/%s", outcome.State, outcome.Reason, committed, cell.Label)
 				if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != policycode.CommandEditRequestRefused.String() || obs.Historical == "" || len(obs.NextCalls) != 0 {

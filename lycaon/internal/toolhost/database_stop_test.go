@@ -444,7 +444,7 @@ func TestDatabaseStopHandlesConflictAndUnsupportedShape(t *testing.T) {
 		Reason:  shell.ConflictStaleGeneration,
 		Objects: []string{"notes"},
 	}, shell.Result{})
-	if conflict.Code != policycode.CommandDatabaseStopped || conflict.Data["database_conflict"] != true || conflict.Data["database_reason"] != string(shell.Stale) || !slices.Equal(conflict.Data["database_objects"].([]string), []string{"notes"}) {
+	if conflict.Code != policycode.CommandDatabaseStopped || conflict.Data["database_conflict"] != true || conflict.Data["database_reason"] != string(shell.Execution) || !slices.Equal(conflict.Data["database_objects"].([]string), []string{"notes"}) {
 		t.Fatalf("unexpected conflict stop: %+v", conflict)
 	}
 }

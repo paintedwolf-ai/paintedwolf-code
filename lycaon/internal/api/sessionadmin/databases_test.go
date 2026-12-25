@@ -391,7 +391,9 @@ func TestDatabasePlanNamesItsOperation(t *testing.T) {
 		"rename":   {PlanID: "plan", Rename: []relation.Rename{{DefinitionID: "d", NewName: "n"}}},
 		"retarget": {PlanID: "plan", Retarget: []relation.Retarget{{SiteID: "s"}}},
 	} {
-		if plan := databasePlan(workspace.Review{Intent: intent, Digest: "digest"}); plan.Operation != want || plan.ProposalID != "plan" || plan.Digest != "digest" {
+		plan, err := (databaseReviewer{}).sourcePlan(t.Context(), workspace.Review{Intent: intent, Digest: "digest"})
+		testutil.FailErr(t, "sourcePlan", err)
+		if plan.Operation != want || plan.ProposalID != "plan" || plan.Digest != "digest" {
 			t.Fatalf("%s plan: %+v", want, plan)
 		}
 	}
@@ -416,7 +418,8 @@ func TestPersonCancelsStoredRename(t *testing.T) {
 	in := relation.Intent{RootID: entry.Key, OperationID: "receipt", SnapshotID: "now", PreviewOnly: true, Rename: []relation.Rename{{DefinitionID: "x", NewName: "Y"}}}
 	in.PlanID, _, err = in.Outbox()
 	testutil.FailErr(t, "encode", err)
-	testutil.FailErr(t, "store", reviews.Enqueue(ctx, in))
+	left := reviews.Enqueue(ctx, in)
+	testutil.FailErr(t, "store", left[in.PlanID])
 	items, err := reviews.List(ctx)
 	testutil.FailErr(t, "list", err)
 	if len(items) != 1 || items[0].State != "ready" {

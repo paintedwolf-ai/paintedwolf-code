@@ -101,7 +101,7 @@ func TestExecutableEditObligations(t *testing.T) {
 			stale.SourceDigests = map[string]string{tc.Path: "prior"}
 			refused, err := src.Preview(t.Context(), stale)
 			testutil.FailErr(t, "stale selection", err)
-			if refused.Reason != "stale_source" || len(refused.Hunks) != 0 {
+			if refused.Reason != relation.ReasonStaleSnapshot || len(refused.Hunks) != 0 {
 				t.Fatalf("accepted stale selection: %+v", refused)
 			}
 			if op == "retarget" {
