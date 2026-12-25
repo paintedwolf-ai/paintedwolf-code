@@ -149,7 +149,7 @@ func TestHeldJobIsReportedOnlyWhileItWaitsForADecision(t *testing.T) {
 		poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), recorder)
 		task := api.WorkerTask{
 			ID: "job", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "parent", AgentType: "implementer", Prompt: "work", Brief: "work",
-			Status: api.WorkerStatusHeld, HoldReason: string(reason), Result: &api.WorkerResult{Status: string(api.WorkerSummaryStatusNeedsDecision)},
+			ExecutionTarget: api.ExecutionTargetLocal, Status: api.WorkerStatusHeld, HoldReason: string(reason), Result: &api.WorkerResult{Status: string(api.WorkerSummaryStatusNeedsDecision)},
 		}
 		testutil.FailErr(t, "insert held job", queue.store.InsertTask(t.Context(), task))
 		testutil.FailErr(t, "deliver", poller.deliverOutcome(t.Context(), task))
