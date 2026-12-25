@@ -101,6 +101,16 @@ func (s *stubPassStore) PassScans(_ context.Context, passID string) ([]api.CodeS
 	return append([]api.CodeScan(nil), s.passScans[passID]...), nil
 }
 
+func (s *stubPassStore) PassIDsForScan(_ context.Context, scanID string) ([]string, error) {
+	var out []string
+	for passID, scans := range s.passScans {
+		if slices.ContainsFunc(scans, func(sc api.CodeScan) bool { return sc.ID == scanID }) {
+			out = append(out, passID)
+		}
+	}
+	return out, nil
+}
+
 func (s *stubPassStore) ListPassesForScope(_ context.Context, projectID, rootID, incarnation, canonicalPath string) ([]scanbase.PassRecord, error) {
 	source := s.passes
 	if s.rootScope != nil {
