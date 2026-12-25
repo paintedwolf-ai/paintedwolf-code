@@ -75,7 +75,7 @@ func (s *Handler) HandleDeleteReviewSkip(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	projectview.PublishSettings(s.Events, s.Projects, r.Context(), wire.SettingsAreaReview, string(scope), ref.Dir, "updated")
-	s.writeReview(w, r, scope, ref)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Handler) HandleUpdateReview(w http.ResponseWriter, r *http.Request) {

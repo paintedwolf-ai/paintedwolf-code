@@ -61,11 +61,12 @@ describe("edit review drafts", () => {
     };
     store.actions.setReview(review);
     const updateReviewSettings = vi.fn().mockResolvedValue(review);
-    const deleteReviewSkip = vi.fn().mockResolvedValue({ ...review, skips: [] });
+    const deleteReviewSkip = vi.fn().mockResolvedValue(undefined);
+    const getReviewSettings = vi.fn().mockResolvedValue({ ...review, skips: [] });
     const project = wireProject("/fixture", "project");
     const projects = mockProjectsStore([project]);
     const view = render(() => <EditReviewSettingsPanel alwaysProjectScope projectDir={project.roots?.[0]?.path}
-      client={{ updateReviewSettings, deleteReviewSkip } as never}
+      client={{ updateReviewSettings, deleteReviewSkip, getReviewSettings } as never}
       settingsStore={store} appStore={createAppStore()} projects={projects} />);
     for (const row of screen.getAllByTestId("edit-review-inherited")) {
       for (const input of row.querySelectorAll("input")) expect(input.disabled).toBe(true);
