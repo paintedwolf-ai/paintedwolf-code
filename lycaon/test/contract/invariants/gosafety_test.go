@@ -37,7 +37,9 @@ func open(base func()) (release func(), err error) {
 `,
 	}
 
-	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, failing), check), invariantstest.Violates, 1)
+	res := invariants.Evaluate(invariantstest.Fixture(t, failing), check)
+	invariantstest.Expect(t, res, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, res.Violations, "internal/fixture/example.go", 8, "")
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, passing), check), invariantstest.Passes, 0)
 }
 
@@ -61,8 +63,12 @@ type Saved struct {
 	FollowUp string ` + "`json:\"follow_up\"`" + `
 }
 
+func writeAny(v any) ([]byte, error) {
+	return json.Marshal(v)
+}
+
 func encode(s Saved) ([]byte, error) {
-	return json.Marshal(s)
+	return writeAny(s)
 }
 `,
 	}
@@ -82,12 +88,18 @@ type Saved struct {
 	FollowUp string ` + "`json:\"follow_up\"`" + `
 }
 
+func writeAny(v any) ([]byte, error) {
+	return json.Marshal(v)
+}
+
 func encode(s Saved) ([]byte, error) {
-	return json.Marshal(s)
+	return writeAny(s)
 }
 `,
 	}
 
-	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, failing), check), invariantstest.Violates, 1)
+	res := invariants.Evaluate(invariantstest.Fixture(t, failing), check)
+	invariantstest.Expect(t, res, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, res.Violations, "internal/fixture/example.go", 11, "")
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, passing), check), invariantstest.Passes, 0)
 }
