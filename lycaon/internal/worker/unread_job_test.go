@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -442,6 +443,81 @@ func TestANextRoundDoesNotStartWithoutItsPaths(t *testing.T) {
 			}
 			if n := countJobs(t, f.db); n != 2 {
 				t.Fatalf("%d jobs for two rounds", n)
+			}
+		})
+	}
+}
+
+// Each damaged JSON field (files, scope, result, failure) keeps a terminal
+// job from being delivered or ticked off as a failure; after repair, its real
+// outcome is delivered.
+func TestDamagedWorkerJSONFieldsAreNotTickedOffUntilRepaired(t *testing.T) {
+	cases := []struct {
+		column   string
+		damaged  string
+		repaired string
+	}{
+		{column: "files_json", damaged: `{}`, repaired: `["a.go"]`},
+		{column: "scope_json", damaged: `[]`, repaired: `{"mode":"read","paths":["docs"]}`},
+		{column: "result_json", damaged: `[]`, repaired: `{"status":"complete","summary":"real result"}`},
+		{column: "failure_json", damaged: `[]`, repaired: `{"code":"worker_execute_failed","message":"boom"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.column, func(t *testing.T) {
+			q, _ := queueThatFailsOnce(t)
+			id := enqueueCancellationWorker(t, q)
+			won, err := q.Complete(t.Context(), claimCancellationWorker(t, q), api.WorkerResult{Status: "complete", Summary: "real result"})
+			if err != nil || !won {
+				t.Fatalf("complete: won=%v err=%v", won, err)
+			}
+			_, err = q.db.ExecContext(t.Context(), `UPDATE worker_jobs SET `+tc.column+` = ? WHERE id = ?`, tc.damaged, id)
+			testutil.FailErr(t, "damage "+tc.column, err)
+
+			// Direct read reports db.ErrDamaged.
+			if _, _, readErr := q.ReadTask(t.Context(), id); !errors.Is(readErr, db.ErrDamaged) {
+				t.Fatalf("ReadTask(%s) err=%v, want db.ErrDamaged", tc.column, readErr)
+			}
+
+			poller, view := tellingPoller(q)
+			entries := errorEntries(t, id)
+			for range 3 {
+				testutil.FailErr(t, "deliver while damaged", poller.deliverPendingOutcomes(t.Context()))
+			}
+			if len(view.told) != 0 {
+				t.Fatalf("damaged %s was delivered: %v", tc.column, view.told)
+			}
+			if entries() != 1 {
+				t.Fatalf("three passes logged %d entries, want 1", entries())
+			}
+			var delivered int
+			testutil.FailErr(t, "count deliveries", q.db.QueryRowContext(t.Context(),
+				`SELECT COUNT(*) FROM worker_outcome_deliveries WHERE worker_job_id = ?`, id).Scan(&delivered))
+			if delivered != 0 {
+				t.Fatalf("damaged %s was ticked off (%d deliveries)", tc.column, delivered)
+			}
+
+			// Repair and run another pass: outcome is delivered and ticked off.
+			_, err = q.db.ExecContext(t.Context(), `UPDATE worker_jobs SET `+tc.column+` = ? WHERE id = ?`, tc.repaired, id)
+			testutil.FailErr(t, "repair "+tc.column, err)
+			testutil.FailErr(t, "deliver after repair", poller.deliverPendingOutcomes(t.Context()))
+			if !slices.Equal(view.told, []string{id}) {
+				t.Fatalf("after repair told=%v, want [%s]", view.told, id)
+			}
+			testutil.FailErr(t, "count deliveries after repair", q.db.QueryRowContext(t.Context(),
+				`SELECT COUNT(*) FROM worker_outcome_deliveries WHERE worker_job_id = ?`, id).Scan(&delivered))
+			if delivered != 1 {
+				t.Fatalf("after repair deliveries=%d, want 1", delivered)
+			}
+		})
+	}
+	for _, timeCol := range []string{"created_at", "started_at", "heartbeat_at", "lease_expires_at", "completed_at"} {
+		t.Run(timeCol, func(t *testing.T) {
+			q, _ := queueThatFailsOnce(t)
+			id := enqueueCancellationWorker(t, q)
+			_, err := q.db.ExecContext(t.Context(), `UPDATE worker_jobs SET `+timeCol+` = 'not-a-time' WHERE id = ?`, id)
+			testutil.FailErr(t, "damage "+timeCol, err)
+			if _, _, readErr := q.ReadTask(t.Context(), id); !errors.Is(readErr, db.ErrDamaged) {
+				t.Fatalf("ReadTask(%s) err=%v, want db.ErrDamaged", timeCol, readErr)
 			}
 		})
 	}

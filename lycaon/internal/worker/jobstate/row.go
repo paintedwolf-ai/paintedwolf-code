@@ -42,15 +42,31 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	if r.SpawnReason.Valid {
 		task.SpawnReason = api.SpawnReason(r.SpawnReason.String)
 	}
-	_ = db.UnmarshalJSON(r.FilesJson, &task.Files)
-	var scope api.TaskScope
-	if err := db.UnmarshalJSON(r.ScopeJson, &scope); err == nil && r.ScopeJson.Valid && r.ScopeJson.String != "" && r.ScopeJson.String != "null" {
+	if r.FilesJson.Valid && r.FilesJson.String != "" && r.FilesJson.String != "null" {
+		if err := db.UnmarshalJSON(r.FilesJson, &task.Files); err != nil {
+			return nil, fmt.Errorf("worker job %s files: %w: %w", r.ID, db.ErrDamaged, err)
+		}
+	}
+	if r.ScopeJson.Valid && r.ScopeJson.String != "" && r.ScopeJson.String != "null" {
+		var scope api.TaskScope
+		if err := db.UnmarshalJSON(r.ScopeJson, &scope); err != nil {
+			return nil, fmt.Errorf("worker job %s scope: %w: %w", r.ID, db.ErrDamaged, err)
+		}
 		n := scope.Normalized()
 		task.Scope = &n
 	}
-	_ = db.UnmarshalJSON(r.ResultJson, &task.Result)
-	var failure api.WorkerFailure
-	if err := db.UnmarshalJSON(r.FailureJson, &failure); err == nil && r.FailureJson.Valid && r.FailureJson.String != "" && r.FailureJson.String != "null" {
+	if r.ResultJson.Valid && r.ResultJson.String != "" && r.ResultJson.String != "null" {
+		var result api.WorkerResult
+		if err := db.UnmarshalJSON(r.ResultJson, &result); err != nil {
+			return nil, fmt.Errorf("worker job %s result: %w: %w", r.ID, db.ErrDamaged, err)
+		}
+		task.Result = &result
+	}
+	if r.FailureJson.Valid && r.FailureJson.String != "" && r.FailureJson.String != "null" {
+		var failure api.WorkerFailure
+		if err := db.UnmarshalJSON(r.FailureJson, &failure); err != nil {
+			return nil, fmt.Errorf("worker job %s failure: %w: %w", r.ID, db.ErrDamaged, err)
+		}
 		task.Failure = &failure
 	}
 	if err := reader.resolveWorkerWorkspace(r, &task); err != nil {
@@ -79,22 +95,25 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	task.Label = workeridentity.DisplayLabel(task.WorkerName, task.AgentType, workeridentity.WorkspaceKey(task.ProjectID, task.WorkerRecordID, task.ID))
 	task.CreatedAt, err = db.ParseTime(r.CreatedAt)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("worker job %s created_at: %w: %w", r.ID, db.ErrDamaged, err)
 	}
 	task.StartedAt, err = db.TimePtrFromNull(r.StartedAt)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("worker job %s started_at: %w: %w", r.ID, db.ErrDamaged, err)
 	}
 	task.HeartbeatAt, err = db.TimePtrFromNull(r.HeartbeatAt)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("worker job %s heartbeat_at: %w: %w", r.ID, db.ErrDamaged, err)
 	}
 	task.LeaseExpiresAt, err = db.TimePtrFromNull(r.LeaseExpiresAt)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("worker job %s lease_expires_at: %w: %w", r.ID, db.ErrDamaged, err)
 	}
 	task.CompletedAt, err = db.TimePtrFromNull(r.CompletedAt)
-	return &task, err
+	if err != nil {
+		return nil, fmt.Errorf("worker job %s completed_at: %w: %w", r.ID, db.ErrDamaged, err)
+	}
+	return &task, nil
 }
 
 func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.WorkerTask) error {
@@ -109,10 +128,10 @@ func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.Wo
 		}
 		upstream := api.WorkerTask{Status: api.WorkerStatus(row.Status), MergeStatus: mergeStatus}
 		if err := db.UnmarshalJSON(row.ScopeJson, &upstream.Scope); err != nil {
-			return err
+			return fmt.Errorf("worker prerequisite %s scope: %w: %w", row.ID, db.ErrDamaged, err)
 		}
 		if err := db.UnmarshalJSON(row.ResultJson, &upstream.Result); err != nil {
-			return err
+			return fmt.Errorf("worker prerequisite %s result: %w: %w", row.ID, db.ErrDamaged, err)
 		}
 		task.AfterWorkers = append(task.AfterWorkers, row.ID)
 		task.Dependencies = append(task.Dependencies, api.WorkerDependency{WorkerID: row.ID, State: api.WorkerOutputState(&upstream)})
@@ -137,7 +156,10 @@ func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.Worker
 			var subject struct {
 				ResultID string `json:"result_id"`
 			}
-			if json.Unmarshal([]byte(round.ReviewSubjectJson), &subject) == nil && subject.ResultID != "" {
+			if err := json.Unmarshal([]byte(round.ReviewSubjectJson), &subject); err != nil {
+				return fmt.Errorf("worker job %s review subject: %w: %w", task.ID, db.ErrDamaged, err)
+			}
+			if subject.ResultID != "" {
 				task.ReviewOf = subject.ResultID
 			}
 		}
