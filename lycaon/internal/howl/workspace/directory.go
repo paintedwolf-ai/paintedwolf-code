@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -245,8 +246,9 @@ func (d *Directory) persisted() bool { d.mu.Lock(); defer d.mu.Unlock(); return 
 func (d *Directory) pin(ctx context.Context, write bool) (func(), error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	path := filepath.Join(d.dir, ledgerName)
 	if err := d.validLocked(); err != nil {
-		return nil, Unreadable(err)
+		return nil, Unreadable(fmt.Errorf("%s: %w", path, err))
 	}
 	if write {
 		if d.info == nil {
@@ -261,25 +263,24 @@ func (d *Directory) pin(ctx context.Context, write bool) (func(), error) {
 				d.info = info
 			}
 			if created != nil || err != nil {
-				return nil, Unreadable(cmp.Or(created, err))
+				return nil, Unreadable(fmt.Errorf("%s: %w", path, cmp.Or(created, err)))
 			}
 			if d.info == nil {
-				return nil, unreadable("database folder is not a directory")
+				return nil, Unreadable(fmt.Errorf("%s: database folder is not a directory", path))
 			}
 		}
 		if d.stored == nil {
 			created := d.inTurn(ctx, "rw", func() error { return createLedger(ctx, d.dir) })
-			path := filepath.Join(d.dir, ledgerName)
 			stored, err := os.Lstat(path)
 			if err == nil && privateFile(path, stored) {
 				d.stored = stored
 			}
 			if created != nil || err != nil {
-				return nil, Unreadable(cmp.Or(created, err))
+				return nil, Unreadable(fmt.Errorf("%s: %w", path, cmp.Or(created, err)))
 			}
 		}
 		if err := d.transfer(ctx, d.ledger.db, false); err != nil {
-			return nil, Unreadable(err)
+			return nil, Unreadable(fmt.Errorf("%s: %w", path, err))
 		}
 	}
 	d.holds++
