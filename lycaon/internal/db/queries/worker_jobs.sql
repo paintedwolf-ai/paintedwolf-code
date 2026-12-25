@@ -447,7 +447,7 @@ WHERE status = 'running' AND lease_expires_at IS NOT NULL
 ORDER BY created_at, id;
 
 -- name: ListPendingWorkerOutcomeIDs :many
-SELECT id FROM worker_jobs
+SELECT id, CAST(COALESCE(completed_at, '') AS TEXT) AS completed_at_key, created_at FROM worker_jobs
 WHERE (
     status IN (
         -- codegen:WorkerStatus.terminal:start
@@ -460,8 +460,14 @@ WHERE (
     SELECT 1 FROM worker_outcome_deliveries delivery
     WHERE delivery.worker_job_id = worker_jobs.id
   )
-ORDER BY completed_at, created_at, id
-LIMIT 256;
+  AND (
+    CAST(sqlc.arg(after_id) AS TEXT) = ''
+    OR COALESCE(completed_at, '') > CAST(sqlc.arg(after_completed_at) AS TEXT)
+    OR (COALESCE(completed_at, '') = CAST(sqlc.arg(after_completed_at) AS TEXT) AND created_at > CAST(sqlc.arg(after_created_at) AS TEXT))
+    OR (COALESCE(completed_at, '') = CAST(sqlc.arg(after_completed_at) AS TEXT) AND created_at = CAST(sqlc.arg(after_created_at) AS TEXT) AND id > CAST(sqlc.arg(after_id) AS TEXT))
+  )
+ORDER BY COALESCE(completed_at, ''), created_at, id
+LIMIT sqlc.arg(page_limit);
 
 -- name: ListPendingWorkerOutcomeIDsByParent :many
 SELECT id FROM worker_jobs

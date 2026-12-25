@@ -37,23 +37,53 @@ func (s *SQLStore) ListByWorkspacePath(ctx context.Context, workspacePath string
 	return s.list(ctx, workerListScope{workspaceKey: enginepaths.ProjectKey(workspacePath)}, statuses...)
 }
 
+const defaultPendingOutcomePageLimit = 256
+
 // ListPendingOutcomes returns terminal or suspended jobs whose side effects are
-// unacknowledged. The error names each one that could not be read; the others
-// are returned with it.
+// unacknowledged. It paginates through all pages so unreadable jobs at the front
+// never hide later ones; the next pass begins at the front again so repaired
+// jobs are picked up. The error names each job that could not be read; the
+// others are returned with it.
 func (s *SQLStore) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error) {
-	ids, err := s.queries.ListPendingWorkerOutcomeIDs(ctx)
-	if err != nil {
-		return nil, err
+	limit := s.outcomePageLimit
+	if limit <= 0 {
+		limit = defaultPendingOutcomePageLimit
 	}
-	out := make([]api.WorkerTask, 0, len(ids))
-	var unread unreadOutcomesError
-	for _, id := range ids {
-		task, ok, err := s.readTask(ctx, id)
+	var (
+		out      []api.WorkerTask
+		unread   unreadOutcomesError
+		afterID  string
+		afterCmp string
+		afterCrt string
+	)
+	for {
+		page, err := s.queries.ListPendingWorkerOutcomeIDs(ctx, db.ListPendingWorkerOutcomeIDsParams{
+			AfterID:          afterID,
+			AfterCompletedAt: afterCmp,
+			AfterCreatedAt:   afterCrt,
+			PageLimit:        int64(limit),
+		})
 		if err != nil {
-			unread = append(unread, unreadOutcome{jobID: id, cause: err})
-		} else if ok {
-			out = append(out, *task)
+			if len(out) > 0 || len(unread) > 0 {
+				return out, errors.Join(unread, err)
+			}
+			return nil, err
 		}
+		for _, row := range page {
+			task, ok, readErr := s.readTask(ctx, row.ID)
+			if readErr != nil {
+				unread = append(unread, unreadOutcome{jobID: row.ID, cause: readErr})
+			} else if ok {
+				out = append(out, *task)
+			}
+		}
+		if len(page) < limit {
+			break
+		}
+		last := page[len(page)-1]
+		afterID = last.ID
+		afterCmp = last.CompletedAtKey
+		afterCrt = last.CreatedAt
 	}
 	if len(unread) > 0 {
 		return out, unread

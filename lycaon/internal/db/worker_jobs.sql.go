@@ -1214,7 +1214,7 @@ func (q *Queries) ListPendingOverlayWorkerJobs(ctx context.Context) ([]ListPendi
 }
 
 const listPendingWorkerOutcomeIDs = `-- name: ListPendingWorkerOutcomeIDs :many
-SELECT id FROM worker_jobs
+SELECT id, CAST(COALESCE(completed_at, '') AS TEXT) AS completed_at_key, created_at FROM worker_jobs
 WHERE (
     status IN (
         -- codegen:WorkerStatus.terminal:start
@@ -1227,23 +1227,47 @@ WHERE (
     SELECT 1 FROM worker_outcome_deliveries delivery
     WHERE delivery.worker_job_id = worker_jobs.id
   )
-ORDER BY completed_at, created_at, id
-LIMIT 256
+  AND (
+    CAST(?1 AS TEXT) = ''
+    OR COALESCE(completed_at, '') > CAST(?2 AS TEXT)
+    OR (COALESCE(completed_at, '') = CAST(?2 AS TEXT) AND created_at > CAST(?3 AS TEXT))
+    OR (COALESCE(completed_at, '') = CAST(?2 AS TEXT) AND created_at = CAST(?3 AS TEXT) AND id > CAST(?1 AS TEXT))
+  )
+ORDER BY COALESCE(completed_at, ''), created_at, id
+LIMIT ?4
 `
 
-func (q *Queries) ListPendingWorkerOutcomeIDs(ctx context.Context) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listPendingWorkerOutcomeIDs)
+type ListPendingWorkerOutcomeIDsParams struct {
+	AfterID          string `json:"after_id"`
+	AfterCompletedAt string `json:"after_completed_at"`
+	AfterCreatedAt   string `json:"after_created_at"`
+	PageLimit        int64  `json:"page_limit"`
+}
+
+type ListPendingWorkerOutcomeIDsRow struct {
+	ID             string `json:"id"`
+	CompletedAtKey string `json:"completed_at_key"`
+	CreatedAt      string `json:"created_at"`
+}
+
+func (q *Queries) ListPendingWorkerOutcomeIDs(ctx context.Context, arg ListPendingWorkerOutcomeIDsParams) ([]ListPendingWorkerOutcomeIDsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPendingWorkerOutcomeIDs,
+		arg.AfterID,
+		arg.AfterCompletedAt,
+		arg.AfterCreatedAt,
+		arg.PageLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []ListPendingWorkerOutcomeIDsRow
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var i ListPendingWorkerOutcomeIDsRow
+		if err := rows.Scan(&i.ID, &i.CompletedAtKey, &i.CreatedAt); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

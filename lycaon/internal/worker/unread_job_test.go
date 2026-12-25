@@ -523,6 +523,56 @@ func TestDamagedWorkerJSONFieldsAreNotTickedOffUntilRepaired(t *testing.T) {
 	}
 }
 
+// When the entire first page of pending outcomes is unreadable, pagination
+// still reaches and delivers later pages, and a later pass starting from the
+// front delivers the first page once repaired.
+func TestPendingOutcomesPaginatePastUnreadableFirstPage(t *testing.T) {
+	q, _ := queueThatFailsOnce(t)
+	q.store.outcomePageLimit = 2
+	var ids []string
+	base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	for i := range 5 {
+		id := enqueueCancellationWorker(t, q)
+		won, err := q.Complete(t.Context(), claimCancellationWorker(t, q), api.WorkerResult{Status: "complete", Summary: fmt.Sprintf("done-%d", i)})
+		if err != nil || !won {
+			t.Fatalf("complete %d: won=%v err=%v", i, won, err)
+		}
+		stamp := base.Add(time.Duration(i) * time.Second).Format(time.RFC3339Nano)
+		_, err = q.db.ExecContext(t.Context(), `UPDATE worker_jobs SET created_at = ?, completed_at = ? WHERE id = ?`, stamp, stamp, id)
+		testutil.FailErr(t, "order job", err)
+		ids = append(ids, id)
+	}
+	// Damage the entire first page (ids[0], ids[1]).
+	for _, id := range ids[:2] {
+		_, err := q.db.ExecContext(t.Context(), `UPDATE worker_jobs SET result_json = '[]' WHERE id = ?`, id)
+		testutil.FailErr(t, "damage first page", err)
+	}
+
+	poller, view := tellingPoller(q)
+	testutil.FailErr(t, "pass 1 across pages", poller.deliverPendingOutcomes(t.Context()))
+	if !slices.Equal(view.told, ids[2:]) {
+		t.Fatalf("pass 1 told=%v, want later pages %v", view.told, ids[2:])
+	}
+
+	// Pass 2 while first page is still damaged: nothing more delivered.
+	testutil.FailErr(t, "pass 2 while damaged", poller.deliverPendingOutcomes(t.Context()))
+	if !slices.Equal(view.told, ids[2:]) {
+		t.Fatalf("pass 2 told=%v, want unchanged %v", view.told, ids[2:])
+	}
+
+	// Repair first page and run pass 3: starts at the front and delivers them.
+	for i, id := range ids[:2] {
+		_, err := q.db.ExecContext(t.Context(), `UPDATE worker_jobs SET result_json = ? WHERE id = ?`,
+			fmt.Sprintf(`{"status":"complete","summary":"repaired-%d"}`, i), id)
+		testutil.FailErr(t, "repair first page", err)
+	}
+	testutil.FailErr(t, "pass 3 after repair", poller.deliverPendingOutcomes(t.Context()))
+	wantAll := append(slices.Clone(ids[2:]), ids[:2]...)
+	if !slices.Equal(view.told, wantAll) {
+		t.Fatalf("pass 3 told=%v, want %v", view.told, wantAll)
+	}
+}
+
 func TestALandingThatCannotBeReadIsNotSettled(t *testing.T) {
 	eachFailedRead(t, func(t *testing.T, q *SQLQueue, during func(func()) bool) {
 		id := enqueueCancellationWorker(t, q)
