@@ -1286,18 +1286,20 @@ func testWorktreeChatPlannedWorkerWithBaseKeepsBase(t *testing.T) {
 
 	actor := workerrecords.Actor{SessionID: f.sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: f.sess.ID}
 	_, err := f.app.Workers.Records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "plan-worker-1"}, workerrecords.WorkerSpec{
-		Name:      "planned-stacked",
-		AgentType: "implementer",
-		ScopeMode: workerrecords.ScopeWrite,
-		Charter:   wire.WorkerTaskCharter{Goal: "planned work on base"},
+		Name:           "planned-stacked",
+		AgentType:      "implementer",
+		ScopeMode:      workerrecords.ScopeWrite,
+		WorkflowWorkID: "plan-leg-1",
+		Charter:        wire.WorkerTaskCharter{Goal: "planned work on base"},
 	})
 	testutil.FailErr(t, "create planned worker", err)
 
 	_, eff1, err := f.runTool(t, "task", "call-plan-r1", map[string]any{
-		"agent_type": "implementer",
-		"name":       "planned-stacked",
-		"scope":      map[string]any{"mode": "write", "base_overlay_id": baseHandle},
-		"brief":      worktreeBrief("planned round 1 on base"),
+		"agent_type":       "implementer",
+		"name":             "planned-stacked",
+		"workflow_work_id": "plan-leg-1",
+		"scope":            map[string]any{"mode": "write", "base_overlay_id": baseHandle},
+		"brief":            worktreeBrief("planned round 1 on base"),
 	})
 	testutil.FailErr(t, "start planned worker with base", err)
 	c1 := f.claimNextAndBranch(t, eff1.Dispatch.WorkerID)
