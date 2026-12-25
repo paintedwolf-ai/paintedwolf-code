@@ -16,9 +16,9 @@ type ResourceLimit struct {
 	Soft, Hard uint64
 }
 
-// ProcessAttributes are what the helper sets in its own process immediately
-// before it becomes the target, so the target and everything it starts
-// inherit them: resource limits, an ignored SIGHUP, and its starting terminal.
+// ProcessAttributes describes per-process launch context for the target:
+// Limits and IgnoreHangup are applied by the helper immediately before exec,
+// while Terminal names the starting terminal for confinement rules.
 type ProcessAttributes struct {
 	Limits       []ResourceLimit
 	IgnoreHangup bool
