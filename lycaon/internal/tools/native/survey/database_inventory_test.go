@@ -2,6 +2,7 @@ package survey
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
@@ -119,43 +121,169 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 	}
 }
 
-func TestDatabaseInventoryDelayedEpochAdvanceRetriesOnceThenRevokes(t *testing.T) {
+func notifyWatcherChange(ctx context.Context, root string, paths ...string) {
+	repochange.Notify(ctx, repochange.Event{
+		ProjectDir: root,
+		Kind:       repochange.WorktreeChanged,
+		Source:     repochange.SourceWatcher,
+		Paths:      paths,
+	})
+}
+
+func TestDatabaseInventoryConfirmReadVerifiesDisk(t *testing.T) {
+	t.Run("late notices without disk change succeed without retrying", func(t *testing.T) {
+		for _, watched := range []bool{false, true} {
+			name := "unwatched"
+			if watched {
+				name = "watched"
+			}
+			t.Run(name, func(t *testing.T) {
+				root := t.TempDir()
+				ctx := t.Context()
+				testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, "a.go"), []byte("package p\n"), 0o600))
+				if watched {
+					repochangetest.Watch(t, root)
+				}
+				tc := testfixture.Context(root)
+				tc.Identity.ProjectID = "p"
+				v, _, _ := scopedSource(t, root, tc)
+				defer v.Close()
+				v.Catalog = sourcecatalog.New()
+				baseCapture := v.Capture
+				var notifications int
+				v.Capture = func(c context.Context, p string) (string, func(), error) {
+					// Repeated late notices — including during verification — must
+					// not cause a retry or revoke an unchanged snapshot.
+					for range 3 {
+						notifications++
+						notifyWatcherChange(c, root)
+					}
+					return baseCapture(c, p)
+				}
+				files, err := v.Files(ctx)
+				testutil.FailErr(t, "late notices should not revoke unchanged scan", err)
+				if len(files) != 1 || files[0].Path != "a.go" {
+					t.Fatalf("files=%+v, want [a.go]", files)
+				}
+				if notifications == 0 {
+					t.Fatal("expected late notices to fire during scan")
+				}
+			})
+		}
+	})
+
+	t.Run("modified file already read revokes", func(t *testing.T) {
+		root := t.TempDir()
+		ctx := t.Context()
+		target := filepath.Join(root, "a.go")
+		testutil.FailErr(t, "write", os.WriteFile(target, []byte("package p\n"), 0o600))
+		tc := testfixture.Context(root)
+		tc.Identity.ProjectID = "p"
+		v, _, _ := scopedSource(t, root, tc)
+		defer v.Close()
+		v.Catalog = sourcecatalog.New()
+		baseCapture := v.Capture
+		changed := false
+		v.Capture = func(c context.Context, p string) (string, func(), error) {
+			text, release, err := baseCapture(c, p)
+			if err == nil && !changed {
+				changed = true
+				testutil.FailErr(t, "modify", os.WriteFile(target, []byte("package p // changed\n"), 0o600))
+				notifyWatcherChange(c, root, "a.go")
+			}
+			return text, release, err
+		}
+		if _, err := v.Files(ctx); !errors.Is(err, graph.ErrRevoked) {
+			t.Fatalf("Files() after modifying read file = %v, want ErrRevoked", err)
+		}
+	})
+
+	t.Run("new file in listed folder revokes", func(t *testing.T) {
+		root := t.TempDir()
+		ctx := t.Context()
+		sub := filepath.Join(root, "sub")
+		testutil.FailErr(t, "mkdir", os.MkdirAll(sub, 0o700))
+		testutil.FailErr(t, "write", os.WriteFile(filepath.Join(sub, "a.go"), []byte("package sub\n"), 0o600))
+		tc := testfixture.Context(root)
+		tc.Identity.ProjectID = "p"
+		v, _, _ := scopedSource(t, root, tc)
+		defer v.Close()
+		v.Catalog = sourcecatalog.New()
+		baseCapture := v.Capture
+		created := false
+		v.Capture = func(c context.Context, p string) (string, func(), error) {
+			text, release, err := baseCapture(c, p)
+			if err == nil && !created {
+				created = true
+				testutil.FailErr(t, "create new file", os.WriteFile(filepath.Join(sub, "new.go"), []byte("package sub\n"), 0o600))
+				notifyWatcherChange(c, root, "sub/new.go")
+			}
+			return text, release, err
+		}
+		if _, err := v.Files(ctx); !errors.Is(err, graph.ErrRevoked) {
+			t.Fatalf("Files() after creating file in listed folder = %v, want ErrRevoked", err)
+		}
+	})
+
+	t.Run("removed file in listed folder revokes", func(t *testing.T) {
+		for _, target := range []string{"a.go", "b.go"} {
+			t.Run("remove-"+target, func(t *testing.T) {
+				root := t.TempDir()
+				ctx := t.Context()
+				sub := filepath.Join(root, "sub")
+				testutil.FailErr(t, "mkdir", os.MkdirAll(sub, 0o700))
+				testutil.FailErr(t, "write a", os.WriteFile(filepath.Join(sub, "a.go"), []byte("package sub\n"), 0o600))
+				testutil.FailErr(t, "write b", os.WriteFile(filepath.Join(sub, "b.go"), []byte("package sub\n"), 0o600))
+				tc := testfixture.Context(root)
+				tc.Identity.ProjectID = "p"
+				v, _, _ := scopedSource(t, root, tc)
+				defer v.Close()
+				v.Catalog = sourcecatalog.New()
+				baseCapture := v.Capture
+				removed := false
+				v.Capture = func(c context.Context, p string) (string, func(), error) {
+					text, release, err := baseCapture(c, p)
+					if err == nil && !removed && filepath.Base(p) == "a.go" {
+						removed = true
+						testutil.FailErr(t, "remove", os.Remove(filepath.Join(sub, target)))
+						notifyWatcherChange(c, root, "sub/"+target)
+					}
+					return text, release, err
+				}
+				if _, err := v.Files(ctx); !errors.Is(err, graph.ErrRevoked) {
+					t.Fatalf("Files() after removing %s = %v, want ErrRevoked", target, err)
+				}
+			})
+		}
+	})
+}
+
+func TestDatabaseInventoryContinuationVerifiesPriorReads(t *testing.T) {
 	root := t.TempDir()
 	ctx := t.Context()
-	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, "a.go"), []byte("package p\n"), 0o600))
+	testutil.FailErr(t, "write a", os.WriteFile(filepath.Join(root, "a.go"), []byte("package p\n"), 0o600))
+	testutil.FailErr(t, "write b", os.WriteFile(filepath.Join(root, "b.go"), []byte("package p\n"), 0o600))
 	tc := testfixture.Context(root)
 	tc.Identity.ProjectID = "p"
-
-	// A single delayed pre-scan watcher epoch advance during an unsettled live
-	// scan triggers one bounded confirming rescan and succeeds cleanly.
 	v, _, _ := scopedSource(t, root, tc)
 	defer v.Close()
 	v.Catalog = sourcecatalog.New()
-	baseCapture := v.Capture
-	var passes int
-	v.Capture = func(c context.Context, p string) (string, func(), error) {
-		passes++
-		if passes == 1 {
-			repochange.Notify(c, repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher})
-		}
-		return baseCapture(c, p)
-	}
-	files, err := v.Files(ctx)
-	testutil.FailErr(t, "single delayed epoch advance should confirm on retry", err)
-	if len(files) != 1 || files[0].Path != "a.go" || passes != 2 {
-		t.Fatalf("files=%+v passes=%d, want [a.go] and 2 passes", files, passes)
-	}
 
-	// Continuous epoch advances across both passes still fail closed.
-	v2, _, _ := scopedSource(t, root, tc)
-	defer v2.Close()
-	v2.Catalog = sourcecatalog.New()
-	baseCapture2 := v2.Capture
-	v2.Capture = func(c context.Context, p string) (string, func(), error) {
-		repochange.Notify(c, repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher})
-		return baseCapture2(c, p)
+	got, err := v.FilesAt(ctx, "sub/missing.go")
+	testutil.FailErr(t, "absent narrow path", err)
+	if len(got) != 0 {
+		t.Fatalf("expected absent path, got %+v", got)
 	}
-	if _, err := v2.Files(ctx); err == nil {
-		t.Fatal("expected continuous epoch advances to fail closed with ErrRevoked")
+	notifyWatcherChange(ctx, root)
+	got, err = v.FilesAt(ctx, "a.go")
+	testutil.FailErr(t, "continuation after late notice", err)
+	if len(got) != 1 || got[0].Path != "a.go" {
+		t.Fatalf("FilesAt(a.go) = %+v", got)
+	}
+	testutil.FailErr(t, "mkdir sub", os.MkdirAll(filepath.Join(root, "sub"), 0o700))
+	testutil.FailErr(t, "create missing", os.WriteFile(filepath.Join(root, "sub", "missing.go"), []byte("package sub\n"), 0o600))
+	notifyWatcherChange(ctx, root, "sub/missing.go")
+	if _, err := v.Files(ctx); !errors.Is(err, graph.ErrRevoked) {
+		t.Fatalf("Files() after creating absent narrow path = %v, want ErrRevoked", err)
 	}
 }
