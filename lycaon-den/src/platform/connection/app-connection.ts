@@ -305,7 +305,6 @@ async function connectAppBackendInner(
     if (appStore.state.currentSession?.id) {
       await reconcileActiveScope(appStore, client, projectsRegistry(), {
         onSessionGone: handleSessionGone,
-        resumeVisible: true,
         shouldApply: () => generation === host.generation && host.client === client,
       });
       host.assertCurrent(generation, client);
