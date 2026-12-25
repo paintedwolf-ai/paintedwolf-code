@@ -466,7 +466,6 @@ func TestPollerTransitionsToFailureWhenCompletionCommitFailsExhausted(t *testing
 	id := sendWorker(t, queue.SQLQueue, api.WorkerTask{AgentType: "implementer",
 		Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
-		Attempt: 3,
 	})
 
 	cfg := DefaultWorkersConfig()
@@ -483,6 +482,9 @@ func TestPollerTransitionsToFailureWhenCompletionCommitFailsExhausted(t *testing
 	task, ok := queue.reads.Get(id)
 	if !ok || task.Status != api.WorkerStatusFailed {
 		t.Fatalf("task status = %v want failed", task.Status)
+	}
+	if task.Attempt != maxWorkerExecutionAttempts {
+		t.Fatalf("task attempt = %d want the last, %d", task.Attempt, maxWorkerExecutionAttempts)
 	}
 	if !strings.Contains(task.Error, "terminal completion failure") {
 		t.Fatalf("task error = %q want to contain 'terminal completion failure'", task.Error)
