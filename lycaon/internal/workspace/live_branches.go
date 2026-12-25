@@ -45,6 +45,22 @@ func (c *branchClaims) of(branchRoot string) (branchClaimRecord, bool) {
 	return rec, ok
 }
 
+// offer records a claim for branchRoot when none is known yet.
+func (c *branchClaims) offer(branchRoot string, build func() (branchClaimRecord, error)) error {
+	clean := filepath.Clean(branchRoot)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, known := c.byRoot[clean]; known {
+		return nil
+	}
+	rec, err := build()
+	if err != nil {
+		return err
+	}
+	c.byRoot[clean] = rec
+	return nil
+}
+
 // forgetSettled drops the live records of a view another path settled through its adapter.
 func (c *branchClaims) forgetSettled(branchRoot string) {
 	rec, _ := c.of(branchRoot)

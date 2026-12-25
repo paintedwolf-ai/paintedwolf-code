@@ -34,10 +34,10 @@ func (b *serveBuilder) wireWorkers() error {
 			}
 			return nil
 		},
+		TrackResource: b.startup.resources.Track,
 	})
 	if err != nil {
 		return err
 	}
-	b.startup.resources.Track("worker-branch-root", 160, func(context.Context) error { b.workerRuntime.Workspace.GiveUpBranchRoot(); return nil })
 	return nil
 }

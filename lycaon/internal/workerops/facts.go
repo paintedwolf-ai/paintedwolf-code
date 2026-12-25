@@ -329,12 +329,17 @@ func (r Reader) roundFact(ctx context.Context, w workerrecords.Worker, dispositi
 	if err != nil {
 		return workeroutcomes.WorkerRoundFact{}, err
 	}
+	agentType := job.AgentType
+	if agentType == "" {
+		agentType = w.AgentType
+	}
 	disp := dispositions[round.ResultID]
 	return workeroutcomes.WorkerRoundFact{
 		WorkerRecordID: w.ID,
 		WorkerHandle:   w.Name,
 		WorkerClosed:   w.ClosedAt != "",
 		JobID:          round.JobID,
+		AgentType:      agentType,
 		Round:          int(round.Ordinal),
 		Settled:        round.SettledAt != "",
 		JobStatus:      job.Status,

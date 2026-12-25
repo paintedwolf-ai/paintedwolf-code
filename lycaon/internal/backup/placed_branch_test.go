@@ -156,10 +156,3 @@ func TestRecoveryPointLeavesAPlacedTreeWhereItIs(t *testing.T) {
 		t.Fatalf("placed tree changed: %v", err)
 	}
 }
-
-func branchPresent(t *testing.T, root string) bool {
-	t.Helper()
-	present, err := workspace.BranchTreePresent(root)
-	testutil.FailErr(t, "read branch", err)
-	return present
-}

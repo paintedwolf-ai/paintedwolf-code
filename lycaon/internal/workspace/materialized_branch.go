@@ -354,22 +354,18 @@ func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context) erro
 
 // offerMaterializedBranch lets the next capture of a materialized branch with no live view reopen it.
 func (m *Manager) offerMaterializedBranch(root string) error {
-	m.claims.mu.Lock()
-	defer m.claims.mu.Unlock()
-	if _, known := m.claims.byRoot[root]; known {
-		return nil
-	}
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
-	if err != nil {
-		return err
-	}
-	m.claims.byRoot[root] = branchClaimRecord{
-		state: snapshotFromJobMeta(root, meta),
-		reopen: func(c context.Context) (*branchLayeredView, error) {
-			return m.reopenMaterializedBranch(c, root, jobIDForBranch(root))
-		},
-	}
-	return nil
+	return m.claims.offer(root, func() (branchClaimRecord, error) {
+		meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+		if err != nil {
+			return branchClaimRecord{}, err
+		}
+		return branchClaimRecord{
+			state: snapshotFromJobMeta(root, meta),
+			reopen: func(c context.Context) (*branchLayeredView, error) {
+				return m.reopenMaterializedBranch(c, root, jobIDForBranch(root))
+			},
+		}, nil
+	})
 }
 
 // republishLostCheckpoint serves a branch whose metadata names a checkpoint no store holds: if the

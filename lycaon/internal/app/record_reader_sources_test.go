@@ -320,65 +320,7 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 		}
 	}
 
-	// Build 105 bindings to prove pagination past 100 and keyed lookup on binding #105.
-	bindings := make([]reviewcoverage.Binding, 0, 105)
-	byID := make(map[string]reviewcoverage.Binding, 105)
-	for i := 1; i <= 104; i++ {
-		id := fmt.Sprintf("job-%03d", i)
-		b := reviewcoverage.Binding{
-			ID: id, RunID: run.ID, Phase: run.CurrentPhase, WorkID: "wk-" + id, Agent: "reviewer",
-			Purpose: reviewcoverage.IndependentReview,
-		}
-		bindings = append(bindings, b)
-		byID[id] = b
-	}
-	targetBinding := reviewcoverage.Binding{
-		ID:      "job-105",
-		RunID:   run.ID,
-		Phase:   run.CurrentPhase,
-		WorkID:  "wk-105",
-		Agent:   "reviewer",
-		Purpose: reviewcoverage.IndependentReview,
-		Subject: reviewcoverage.Assignment{
-			Facts: reviewcoverage.Facts{
-				Revision: "rev-105",
-				Obligations: []reviewcoverage.Fact{
-					{ID: "ob-vis", Kind: "worker_scope", Subject: "opaque-visible-subject-leaking-secret.go", Paths: []string{"main.go", "dir/file:v2.go"}, Tasks: []string{"task-vis"}},
-					{ID: "ob-hid", Kind: "worker_scope", Subject: "opaque-hidden-subject", Paths: []string{"main.go"}, Tasks: []string{"task-hid"}},
-					{ID: "ob-unresolved-task", Kind: "worker_scope", Subject: "unresolved-task-subject", Paths: []string{"partial.go"}, Tasks: []string{"task-vis", "task-missing"}},
-					{ID: "ob-shared", Kind: "worker_scope", Subject: "shared-with-hidden-must-fail-closed", Paths: []string{"shared.go"}, Tasks: []string{"task-vis", "task-hid", "task-missing"}},
-					{ID: "ob-unbound-qual", Kind: "worker_scope", Subject: "unbound-qualified-must-fail-closed", Paths: []string{"@unknown/escape.go"}, Tasks: []string{"task-vis"}},
-					{ID: "ob-escape", Kind: "worker_scope", Subject: "traversal-must-fail-closed", Paths: []string{"../outside.go"}, Tasks: []string{"task-vis"}},
-					{ID: "ob-unbound", Kind: "worker_scope", Subject: "opaque-unbound-subject", Paths: []string{"unbound.go"}},
-					{ID: "ob-scan-vis", Kind: "source_changed", Paths: []string{"scanned.go"}, Scans: []string{"scan-vis"}},
-					{ID: "ob-scan-hid", Kind: "source_changed", Paths: []string{"far.go"}, Scans: []string{"scan-hid"}},
-					{ID: "ob-scan-both", Kind: "source_changed", Paths: []string{"both.go"}, Scans: []string{"scan-vis", "scan-hid"}},
-					{ID: "ob-scan-denied", Kind: "source_changed", Paths: []string{"denied.go"}, Scans: []string{"scan-vis"}},
-					{ID: "ob-scan-gone", Kind: "source_changed", Paths: []string{"gone.go"}, Scans: []string{"scan-gone"}},
-					{ID: "ob-scan-at", Kind: "source_changed", Paths: []string{"@types/a.d.ts"}, Scans: []string{"scan-vis"}},
-					{ID: "ob-scan-label", Kind: "source_changed", Paths: []string{"@vis/closed.go"}, Scans: []string{"scan-hid"}},
-					{ID: "ob-scan-labels", Kind: "source_changed", Paths: []string{"@vis/half-open.go"}, Scans: []string{"scan-vis", "scan-hid"}},
-					{ID: "ob-scan-folder", Kind: "source_changed", Paths: []string{"."}, Scans: []string{"scan-vis"}},
-					{ID: "ob-rootless", Kind: "policy", Subject: "legitimate rootless policy check"},
-				},
-			},
-			Candidate: api.CoverageReview{
-				Revision: "cand-rev-105",
-				Assessments: []api.CoverageAssessment{
-					{ID: "ob-vis", Disposition: "satisfied", Reason: "visible reason"},
-					{ID: "ob-hid", Disposition: "material_open", Reason: "hidden reason must not leak"},
-					{ID: "ob-unresolved-task", Disposition: "material_open", Reason: "unresolved task reason must not leak"},
-					{ID: "ob-scan-vis", Disposition: "satisfied"},
-					{ID: "ob-scan-hid", Disposition: "satisfied"},
-					{ID: "ob-scan-denied", Disposition: "satisfied"},
-					{ID: "ob-rootless", Disposition: "satisfied", Reason: "rootless reason survives"},
-				},
-			},
-		},
-	}
-	bindings = append(bindings, targetBinding)
-	bindings[0].Subject.Facts.Obligations = []reviewcoverage.Fact{{ID: "ob-nowhere", Kind: "worker_scope", Paths: []string{"../outside.go"}}}
-	byID[targetBinding.ID] = targetBinding
+	bindings, byID := reviewProjectionTestBindings(run)
 
 	assigns := &workflowreview.Assignments{
 		Runs:    stubWorkflowRunRepo{run: run},
@@ -488,6 +430,69 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 			t.Errorf("%s with an unknown run: %v", name, err)
 		}
 	}
+}
+
+// reviewProjectionTestBindings builds 105 bindings to exercise pagination past 100 and keyed lookup on binding #105.
+func reviewProjectionTestBindings(run *api.WorkflowRun) ([]reviewcoverage.Binding, map[string]reviewcoverage.Binding) {
+	bindings := make([]reviewcoverage.Binding, 0, 105)
+	byID := make(map[string]reviewcoverage.Binding, 105)
+	for i := 1; i <= 104; i++ {
+		id := fmt.Sprintf("job-%03d", i)
+		b := reviewcoverage.Binding{
+			ID: id, RunID: run.ID, Phase: run.CurrentPhase, WorkID: "wk-" + id, Agent: "reviewer",
+			Purpose: reviewcoverage.IndependentReview,
+		}
+		bindings = append(bindings, b)
+		byID[id] = b
+	}
+	targetBinding := reviewcoverage.Binding{
+		ID:      "job-105",
+		RunID:   run.ID,
+		Phase:   run.CurrentPhase,
+		WorkID:  "wk-105",
+		Agent:   "reviewer",
+		Purpose: reviewcoverage.IndependentReview,
+		Subject: reviewcoverage.Assignment{
+			Facts: reviewcoverage.Facts{
+				Revision: "rev-105",
+				Obligations: []reviewcoverage.Fact{
+					{ID: "ob-vis", Kind: "worker_scope", Subject: "opaque-visible-subject-leaking-secret.go", Paths: []string{"main.go", "dir/file:v2.go"}, Tasks: []string{"task-vis"}},
+					{ID: "ob-hid", Kind: "worker_scope", Subject: "opaque-hidden-subject", Paths: []string{"main.go"}, Tasks: []string{"task-hid"}},
+					{ID: "ob-unresolved-task", Kind: "worker_scope", Subject: "unresolved-task-subject", Paths: []string{"partial.go"}, Tasks: []string{"task-vis", "task-missing"}},
+					{ID: "ob-shared", Kind: "worker_scope", Subject: "shared-with-hidden-must-fail-closed", Paths: []string{"shared.go"}, Tasks: []string{"task-vis", "task-hid", "task-missing"}},
+					{ID: "ob-unbound-qual", Kind: "worker_scope", Subject: "unbound-qualified-must-fail-closed", Paths: []string{"@unknown/escape.go"}, Tasks: []string{"task-vis"}},
+					{ID: "ob-escape", Kind: "worker_scope", Subject: "traversal-must-fail-closed", Paths: []string{"../outside.go"}, Tasks: []string{"task-vis"}},
+					{ID: "ob-unbound", Kind: "worker_scope", Subject: "opaque-unbound-subject", Paths: []string{"unbound.go"}},
+					{ID: "ob-scan-vis", Kind: "source_changed", Paths: []string{"scanned.go"}, Scans: []string{"scan-vis"}},
+					{ID: "ob-scan-hid", Kind: "source_changed", Paths: []string{"far.go"}, Scans: []string{"scan-hid"}},
+					{ID: "ob-scan-both", Kind: "source_changed", Paths: []string{"both.go"}, Scans: []string{"scan-vis", "scan-hid"}},
+					{ID: "ob-scan-denied", Kind: "source_changed", Paths: []string{"denied.go"}, Scans: []string{"scan-vis"}},
+					{ID: "ob-scan-gone", Kind: "source_changed", Paths: []string{"gone.go"}, Scans: []string{"scan-gone"}},
+					{ID: "ob-scan-at", Kind: "source_changed", Paths: []string{"@types/a.d.ts"}, Scans: []string{"scan-vis"}},
+					{ID: "ob-scan-label", Kind: "source_changed", Paths: []string{"@vis/closed.go"}, Scans: []string{"scan-hid"}},
+					{ID: "ob-scan-labels", Kind: "source_changed", Paths: []string{"@vis/half-open.go"}, Scans: []string{"scan-vis", "scan-hid"}},
+					{ID: "ob-scan-folder", Kind: "source_changed", Paths: []string{"."}, Scans: []string{"scan-vis"}},
+					{ID: "ob-rootless", Kind: "policy", Subject: "legitimate rootless policy check"},
+				},
+			},
+			Candidate: api.CoverageReview{
+				Revision: "cand-rev-105",
+				Assessments: []api.CoverageAssessment{
+					{ID: "ob-vis", Disposition: "satisfied", Reason: "visible reason"},
+					{ID: "ob-hid", Disposition: "material_open", Reason: "hidden reason must not leak"},
+					{ID: "ob-unresolved-task", Disposition: "material_open", Reason: "unresolved task reason must not leak"},
+					{ID: "ob-scan-vis", Disposition: "satisfied"},
+					{ID: "ob-scan-hid", Disposition: "satisfied"},
+					{ID: "ob-scan-denied", Disposition: "satisfied"},
+					{ID: "ob-rootless", Disposition: "satisfied", Reason: "rootless reason survives"},
+				},
+			},
+		},
+	}
+	bindings = append(bindings, targetBinding)
+	bindings[0].Subject.Facts.Obligations = []reviewcoverage.Fact{{ID: "ob-nowhere", Kind: "worker_scope", Paths: []string{"../outside.go"}}}
+	byID[targetBinding.ID] = targetBinding
+	return bindings, byID
 }
 
 // boundWorkerFixture runs SQL as a worker through the readers and reach the

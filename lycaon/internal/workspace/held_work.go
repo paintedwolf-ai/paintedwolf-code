@@ -27,7 +27,7 @@ func (m *Manager) SettleForRemoval(ctx context.Context, hold *BranchHold, unseal
 	if _, err := m.SettleBranchRuntime(ctx, hold.Root()); err != nil {
 		return RemovalConsent{}, err
 	}
-	return m.workKeeper().keepUnheldWork(ctx, hold, branchRemoval{unsealed: unsealed}) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	return m.workKeeper().keepUnheldWork(ctx, hold, branchRemoval{unsealed: unsealed})
 }
 
 // workKeeper checks a tree before it is deleted, and moves what nothing else holds to the recovery folder.
@@ -122,8 +122,11 @@ func (k workKeeper) keepWorkOf(ctx context.Context, root string, removal branchR
 // checkpointHolds reports that every change of a tree is in a checkpoint, and that this checkpoint was
 // decided on or is still named by something after the removal.
 func (k workKeeper) checkpointHolds(root string, removal branchRemoval, delta treeDelta) (bool, error) {
-	if delta.unlisted != nil || len(delta.changed) == 0 {
-		return delta.unlisted == nil, nil
+	if delta.unlisted != nil {
+		return false, nil //nolint:nilerr // Unlisted changes are not proven checkpointed; keepTree preserves the whole tree.
+	}
+	if len(delta.changed) == 0 {
+		return true, nil
 	}
 	checkpointed, ok := loadCheckpointedFiles(root, delta.meta)
 	if !ok || !checkpointed.hold(delta.changed) {
@@ -132,7 +135,7 @@ func (k workKeeper) checkpointHolds(root string, removal branchRemoval, delta tr
 	if removal.decidedOn(delta.meta) {
 		return true, nil
 	}
-	coord, err := k.coordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	coord, err := k.coordinator()
 	if err != nil {
 		return false, err
 	}
@@ -149,7 +152,7 @@ func (k workKeeper) keepReleasedCheckpoint(name string) (*recovery.InterruptedWo
 	if !k.releases {
 		return nil, nil
 	}
-	coord, err := k.coordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	coord, err := k.coordinator()
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +161,7 @@ func (k workKeeper) keepReleasedCheckpoint(name string) (*recovery.InterruptedWo
 
 // keepTree moves a tree's changes to the recovery folder, or the whole tree if they could not be listed.
 func (k workKeeper) keepTree(ctx context.Context, jobID, root string, delta treeDelta) (*recovery.InterruptedWorkingRecord, error) {
-	coord, err := k.coordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	coord, err := k.coordinator()
 	if err != nil {
 		return nil, unresolvedRetention(jobID, delta.viewID, root, err)
 	}

@@ -213,6 +213,19 @@ func (s *SQLStore) settleWorkerRoundTx(
 		return settlementOutcome{nextRefused: decision.Refused}, nil
 	}
 
+	return s.admitContinuationRoundTx(ctx, tx, q, w, roundRow, settledTask, jobID, checkpointID, completedAt, decision.StartedBy)
+}
+
+func (s *SQLStore) admitContinuationRoundTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	q *db.Queries,
+	w db.Worker,
+	roundRow db.WorkerRound,
+	settledTask api.WorkerTask,
+	jobID, checkpointID, completedAt string,
+	startedBy api.WorkerRoundStartedBy,
+) (settlementOutcome, error) {
 	nextJobID := NextRoundJobID(jobID)
 	expectedOrdinal := w.NextRoundOrdinal
 
@@ -242,7 +255,7 @@ func (s *SQLStore) settleWorkerRoundTx(
 	}
 	receipt, err := s.records.AdmitRoundTx(ctx, tx, hostActor, "settlement:"+jobID, w.ID, workerrecords.RoundSpec{
 		JobID:           nextJobID,
-		StartedBy:       decision.StartedBy,
+		StartedBy:       startedBy,
 		ExecutionTarget: string(nextTask.ExecutionTarget),
 		ReviewSubject:   reviewSubject,
 	})

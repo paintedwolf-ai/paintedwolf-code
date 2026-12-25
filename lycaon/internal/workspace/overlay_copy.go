@@ -64,7 +64,7 @@ func (m *Manager) destroyHeldBranch(ctx context.Context, hold *BranchHold, bindi
 	if err := m.releaseBranchRuntime(binding, root, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 		return err
 	}
-	consent, err := m.workKeeper().keepUnheldWork(ctx, hold, removal) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	consent, err := m.workKeeper().keepUnheldWork(ctx, hold, removal)
 	if err != nil {
 		return err
 	}
