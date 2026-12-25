@@ -130,7 +130,7 @@ func TestCanceledApplyReopensReviewAtEveryStep(t *testing.T) {
 		if len(items) != 1 || items[0].State != workspace.ReviewReady {
 			t.Fatalf("prepared reviews = %+v", items)
 		}
-		id, digest := items[0].Intent.PlanID, items[0].Preview.Digest
+		id, digest := items[0].Intent.PlanID, items[0].Digest
 
 		publish := func(ctx context.Context, _ relation.Intent, _ relation.Preview, bases []string, record func([]string) error) ([]workspace.FileResult, error) {
 			if err := ctx.Err(); err != nil {
