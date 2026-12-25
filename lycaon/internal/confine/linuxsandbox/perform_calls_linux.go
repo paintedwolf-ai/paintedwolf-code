@@ -242,8 +242,10 @@ func errnoResult(err error) pathResult {
 
 // readableHandle exchanges a path handle for one that also reads. The kernel
 // gives a caller no path handle that another process opened. A folder or file
-// serves the same uses through a readable one; for anything else openat2
-// answers as on a kernel that lacks it.
+// serves the same uses through a readable one. This process opens it under the
+// caller's own mounts and Landlock rules, so what the caller may not read is
+// refused here too. For anything else openat2 answers as on a kernel that
+// lacks it.
 func readableHandle(fd int) (int, error) {
 	defer func() { _ = unix.Close(fd) }()
 	var st unix.Stat_t
@@ -253,11 +255,7 @@ func readableHandle(fd int) (int, error) {
 	if kind := st.Mode & unix.S_IFMT; kind != unix.S_IFDIR && kind != unix.S_IFREG {
 		return -1, unix.ENOSYS
 	}
-	opened, err := unix.Open("/proc/self/fd/"+strconv.Itoa(fd), unix.O_RDONLY|unix.O_CLOEXEC, 0)
-	if errors.Is(err, unix.EACCES) {
-		return -1, unix.ENOSYS
-	}
-	return opened, err
+	return unix.Open("/proc/self/fd/"+strconv.Itoa(fd), unix.O_RDONLY|unix.O_CLOEXEC, 0)
 }
 
 func (f creationFloors) open(dirfd int, call pathCall) (pathResult, int) {
