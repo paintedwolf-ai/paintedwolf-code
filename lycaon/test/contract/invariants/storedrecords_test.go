@@ -187,6 +187,7 @@ const writtenInCode = `package written
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"errors"
 	"strings"
 )
@@ -221,10 +222,7 @@ func run(ctx context.Context, x execer, statement string, args ...any) error {
 	return err
 }
 
-func setColumn(ctx context.Context, x execer, column, value, id string) error {
-	_, err := x.ExecContext(ctx, "UPDATE widgets SET "+column+" = ? WHERE id = ?", value, id)
-	return err
-}
+EXTRA
 
 func Change(ctx context.Context, database *sql.DB, id string) error {
 	tx, err := database.BeginTx(ctx, nil)
@@ -242,9 +240,24 @@ func TestStoredRecordsReadStatementsWrittenInCode(t *testing.T) {
 	const file = "lycaon/internal/written/written.go"
 	const change = "internal/written/written.go:Change statement on widgets"
 	rule := invariantstest.Rule(t, storedrecords.Family, "what-is-written-back-was-read-in-its-transaction")
+	const setColumn = `func setColumn(ctx context.Context, x execer, column, value, id string) error {
+	_, err := x.ExecContext(ctx, "UPDATE widgets SET "+column+" = ? WHERE id = ?", value, id)
+	return err
+}`
+	const embedded = `//go:embed rename.sql
+var renameSQL string`
+	const listed = `var changes = []struct{ name, statement string }{
+	{"rename", "UPDATE widgets SET name = ? WHERE id = ?"},
+}`
+	const readFirst = `w, err := read(ctx, database, id)
+	if err != nil {
+		return err
+	}
+	`
 	for _, tc := range []struct {
 		name, body string
 		violation  string
+		extra      string
 	}{
 		{"read in the transaction", `w, err := read(ctx, tx, id)
 	if err != nil {
@@ -252,21 +265,21 @@ func TestStoredRecordsReadStatementsWrittenInCode(t *testing.T) {
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE widgets SET name = ? WHERE id = ?", w.name+"!", id); err != nil {
 		return err
-	}`, ""},
+	}`, "", ""},
 		{"read before the transaction", `w, err := read(ctx, database, id)
 	if err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE widgets SET name = ? WHERE id = ?", w.name+"!", id); err != nil {
 		return err
-	}`, change},
+	}`, change, ""},
 		{"written through a helper", `w, err := read(ctx, database, id)
 	if err != nil {
 		return err
 	}
 	if err := run(ctx, tx, "UPDATE widgets SET name = ? WHERE id = ?", Shorten(w.name), id); err != nil {
 		return err
-	}`, change},
+	}`, change, ""},
 		{"written with a prepared statement", `var name string
 	if err := database.QueryRowContext(ctx, "SELECT name FROM widgets WHERE id = ?", id).Scan(&name); err != nil {
 		return err
@@ -277,14 +290,14 @@ func TestStoredRecordsReadStatementsWrittenInCode(t *testing.T) {
 	}
 	if _, err := stmt.ExecContext(ctx, id, name); err != nil {
 		return err
-	}`, change},
+	}`, change, ""},
 		{"only the key was read", `var found string
 	if err := database.QueryRowContext(ctx, "SELECT id FROM widgets WHERE id = ?", id).Scan(&found); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE widgets SET name = 'new' WHERE id = ?", found); err != nil {
 		return err
-	}`, ""},
+	}`, "", ""},
 		{"a condition refuses a changed row", `w, err := read(ctx, database, id)
 	if err != nil {
 		return err
@@ -295,23 +308,34 @@ func TestStoredRecordsReadStatementsWrittenInCode(t *testing.T) {
 	}
 	if n, err := result.RowsAffected(); err != nil || n == 0 {
 		return errors.Join(err, errChanged)
-	}`, ""},
+	}`, "", ""},
 		{"nobody reads that the row was refused", `w, err := read(ctx, database, id)
 	if err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE widgets SET name = ?, revision = revision + 1 WHERE id = ? AND revision = ?", w.name+"!", id, w.revision); err != nil {
 		return err
-	}`, change},
+	}`, change, ""},
 		{"a column named by its callers", `if err := setColumn(ctx, tx, "name", "new", id); err != nil {
 		return err
-	}`, ""},
+	}`, "", setColumn},
 		{"a column known only at run time", `if err := setColumn(ctx, tx, id, "new", id); err != nil {
 		return err
-	}`, "internal/written/written.go:setColumn statement on widgets"},
+	}`, "internal/written/written.go:setColumn statement on widgets", setColumn},
+		{"written with an embedded file", readFirst + `if _, err := tx.ExecContext(ctx, renameSQL, w.name+"!", id); err != nil {
+		return err
+	}`, change, embedded},
+		{"written with a listed statement", readFirst + `for _, one := range changes {
+		if _, err := tx.ExecContext(ctx, one.statement, w.name+"!", id); err != nil {
+			return err
+		}
+	}`, change, listed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			files := invariantstest.With(storedRecordsFixture, map[string]string{file: strings.Replace(writtenInCode, "BODY", tc.body, 1)})
+			files := invariantstest.With(storedRecordsFixture, map[string]string{
+				file:                                 strings.NewReplacer("BODY", tc.body, "EXTRA", tc.extra).Replace(writtenInCode),
+				"lycaon/internal/written/rename.sql": "UPDATE widgets SET name = ? WHERE id = ?;\n",
+			})
 			res := invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Bare(rule))
 			if tc.violation == "" {
 				invariantstest.Expect(t, res, invariantstest.Passes, 0)

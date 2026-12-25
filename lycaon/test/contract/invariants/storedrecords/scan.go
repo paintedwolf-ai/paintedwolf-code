@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"path"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -63,6 +64,10 @@ type scanner struct {
 	// doors are the module's functions that run a statement they are handed.
 	doors map[*types.Func]door
 	runs  map[*ast.CallExpr][]executed
+	// globals are the package-level variables; reassigned are those that a
+	// function sets.
+	globals    map[types.Object]global
+	reassigned map[types.Object]bool
 }
 
 func scan(r *invariants.Run) (map[string]string, int) {
@@ -75,7 +80,7 @@ func scan(r *invariants.Run) (map[string]string, int) {
 	s := &scanner{
 		fset: prog.Fset, queries: queries, columns: columns, funcs: map[*types.Func]*function{}, callers: map[*types.Func][]site{},
 		records: map[string]map[string]bool{}, loads: map[string]map[*types.Func]bool{}, found: map[string]string{},
-		doors: map[*types.Func]door{}, runs: map[*ast.CallExpr][]executed{},
+		doors: map[*types.Func]door{}, runs: map[*ast.CallExpr][]executed{}, globals: map[types.Object]global{}, reassigned: map[types.Object]bool{},
 	}
 	for _, pkg := range productPackages(r, prog) {
 		for i, file := range pkg.Syntax() {
@@ -84,9 +89,21 @@ func scan(r *invariants.Run) (map[string]string, int) {
 				continue
 			}
 			for _, decl := range file.Decls {
-				if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil {
-					s.index(r, prog, pkg, pkg.Files[i], fn)
+				switch decl := decl.(type) {
+				case *ast.FuncDecl:
+					if decl.Body != nil {
+						s.index(r, prog, pkg, pkg.Files[i], decl)
+					}
+				case *ast.GenDecl:
+					s.indexGlobals(r, prog, pkg, pkg.Files[i], decl)
 				}
+			}
+		}
+	}
+	for _, fn := range s.order {
+		for obj := range fn.values {
+			if g, ok := s.globals[obj]; ok && g.in != fn {
+				s.reassigned[obj] = true
 			}
 		}
 	}
@@ -124,9 +141,9 @@ func productPackages(r *invariants.Run, prog *callgraph.Program) []*invariants.T
 		}
 	}
 	typed := r.Types()
-	for _, path := range typed.Order {
-		if strings.HasPrefix(path, module+"/cmd/") {
-			out = append(out, typed.Packages[path])
+	for _, name := range typed.Order {
+		if strings.HasPrefix(name, module+"/cmd/") {
+			out = append(out, typed.Packages[name])
 		}
 	}
 	return out
@@ -158,13 +175,68 @@ func (s *scanner) index(r *invariants.Run, prog *callgraph.Program, pkg *invaria
 	if !ok {
 		r.Fatalf("%s: %s has no function object", file.Rel, decl.Name.Name)
 	}
-	fn := &function{obj: obj, rel: file.Rel, info: pkg.Info, decl: decl, values: map[types.Object][]ast.Expr{}, calls: map[*ast.CallExpr][]*types.Func{},
-		appended: map[types.Object][]ast.Expr{}, scanned: map[types.Object][]scanned{}, bound: map[*ast.CallExpr][]ast.Expr{}}
+	fn := newFunction(obj, pkg, file, decl)
 	for i := range obj.Signature().Params().Len() {
 		fn.params = append(fn.params, obj.Signature().Params().At(i))
 	}
 	fn.returned = returnedBy(decl.Body)
-	ast.Inspect(decl.Body, func(n ast.Node) bool {
+	s.indexValues(r, prog, file, fn, decl.Body)
+	s.funcs[obj] = fn
+	s.order = append(s.order, fn)
+}
+
+func newFunction(obj *types.Func, pkg *invariants.TypedPackage, file *invariants.GoFile, decl *ast.FuncDecl) *function {
+	return &function{obj: obj, rel: file.Rel, info: pkg.Info, decl: decl, values: map[types.Object][]ast.Expr{}, calls: map[*ast.CallExpr][]*types.Func{},
+		appended: map[types.Object][]ast.Expr{}, scanned: map[types.Object][]scanned{}, bound: map[*ast.CallExpr][]ast.Expr{}}
+}
+
+// indexGlobals records what the variables of a package hold from the start. A
+// variable that holds functions is read like one.
+func (s *scanner) indexGlobals(r *invariants.Run, prog *callgraph.Program, pkg *invariants.TypedPackage, file *invariants.GoFile, decl *ast.GenDecl) {
+	if decl.Tok != token.VAR {
+		return
+	}
+	for _, spec := range decl.Specs {
+		spec := spec.(*ast.ValueSpec)
+		for i, name := range spec.Names {
+			obj := pkg.Info.Defs[name]
+			if obj == nil {
+				continue
+			}
+			g := global{in: newFunction(types.NewFunc(name.Pos(), obj.Pkg(), name.Name, types.NewSignatureType(nil, nil, nil, nil, nil, false)), pkg, file, &ast.FuncDecl{Name: name})}
+			if embedded := embeddedFile(decl.Doc, spec.Doc); embedded != "" && !isNamed(obj.Type(), "embed", "FS") {
+				text := r.Text(path.Join("lycaon", path.Dir(file.Rel), embedded))
+				g.embedded = &text
+			}
+			if len(spec.Values) == len(spec.Names) {
+				g.value = spec.Values[i]
+				s.indexValues(r, prog, file, g.in, g.value)
+			}
+			s.globals[obj] = g
+			if len(g.in.calls) > 0 {
+				s.order = append(s.order, g.in)
+			}
+		}
+	}
+}
+
+// embeddedFile is the SQL file that a declaration embeds.
+func embeddedFile(docs ...*ast.CommentGroup) string {
+	for _, doc := range docs {
+		if doc == nil {
+			continue
+		}
+		for _, comment := range doc.List {
+			if name, ok := strings.CutPrefix(comment.Text, "//go:embed "); ok && strings.HasSuffix(name, ".sql") {
+				return strings.TrimSpace(name)
+			}
+		}
+	}
+	return ""
+}
+
+func (s *scanner) indexValues(r *invariants.Run, prog *callgraph.Program, file *invariants.GoFile, fn *function, node ast.Node) {
+	ast.Inspect(node, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.AssignStmt:
 			if call, ok := ast.Unparen(n.Rhs[0]).(*ast.CallExpr); ok && len(n.Rhs) == 1 {
@@ -193,7 +265,7 @@ func (s *scanner) index(r *invariants.Run, prog *callgraph.Program, pkg *invaria
 				fn.assign(n.Value, n.X)
 			}
 		case *ast.CallExpr:
-			targets := prog.Targets(r, file, pkg.Info, n)
+			targets := prog.Targets(r, file, fn.info, n)
 			fn.calls[n] = targets
 			for _, target := range targets {
 				s.callers[target] = append(s.callers[target], site{fn, n})
@@ -202,8 +274,6 @@ func (s *scanner) index(r *invariants.Run, prog *callgraph.Program, pkg *invaria
 		}
 		return true
 	})
-	s.funcs[obj] = fn
-	s.order = append(s.order, fn)
 }
 
 // returnedBy lists what a body returns first, without its function literals.
