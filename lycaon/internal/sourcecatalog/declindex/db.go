@@ -25,9 +25,8 @@ var (
 	issueStateList    = sqlStateList(issueStates)
 	withIssueStates   = strings.NewReplacer("{issue_states}", issueStateList)
 
-	// The issue queries read through the partial decl_files_issues index.
+	// It reads through the partial decl_files_issues index.
 	selectFileIssuesSQL = withIssueStates.Replace(`SELECT path, state, error_msg FROM decl_files INDEXED BY decl_files_issues WHERE state IN ({issue_states}) ORDER BY path`)
-	countFileIssuesSQL  = withIssueStates.Replace(`SELECT COUNT(*) FROM decl_files INDEXED BY decl_files_issues WHERE state IN ({issue_states})`)
 )
 
 // sqlStateList renders states as a SQL literal list such as 'error','oversized'.
