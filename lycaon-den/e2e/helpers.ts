@@ -20,6 +20,7 @@ import type {
   CreateBlueprintRequest,
   Message,
   ModelPolicy,
+  ModelPolicyPatch,
   ProjectRemovalAssessment,
   ProjectRemovalResult,
   Project,
@@ -1001,7 +1002,7 @@ export async function apiEnsureDefaultModel(
       const providerId = preferred.id;
       const model = [...preferred.models!]
         .sort((left, right) => left.id.localeCompare(right.id))[0]!.id;
-      const policy: ModelPolicy = {
+      const policy: ModelPolicyPatch = {
         coordinator: { provider_id: providerId, model },
         lite: { provider_id: providerId, model },
         agent_pool: {
@@ -1036,7 +1037,7 @@ export async function apiEnsureDefaultModel(
 export async function apiClearDefaultModel(
   request: APIRequestContext,
 ): Promise<void> {
-  const empty: ModelPolicy = {
+  const empty: ModelPolicyPatch = {
     coordinator: { provider_id: "", model: "" },
     lite: { provider_id: "", model: "" },
     agent_pool: { selection: "first", models: [] },
