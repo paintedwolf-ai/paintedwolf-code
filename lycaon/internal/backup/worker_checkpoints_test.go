@@ -391,12 +391,12 @@ func TestBackupPackedWorkerGitHistoryRestoresWithoutOriginalTrunkOrStore(t *test
 	verifyRepo := t.TempDir()
 	gittest.Run(t, verifyRepo, "init", "--bare", "-q")
 	copyGitObjectsDir(t, filepath.Join(restoredRoot, "worker-branches", ".adapter", "privategit", "retained-store", "objects"), filepath.Join(verifyRepo, "objects"))
-	gittest.Run(t, verifyRepo, "fsck", "--full", "--strict")
-	gotTree := strings.TrimSpace(gittest.Run(t, verifyRepo, "rev-parse", workerOID+"^{tree}"))
+	gittest.Run(t, verifyRepo, "--git-dir=.", "fsck", "--full", "--strict")
+	gotTree := strings.TrimSpace(gittest.Run(t, verifyRepo, "--git-dir=.", "rev-parse", workerOID+"^{tree}"))
 	if gotTree == "" {
 		t.Fatal("expected readable tree from restored packed commit")
 	}
-	gotBlob := gittest.Run(t, verifyRepo, "cat-file", "-p", workerOID+":main.go")
+	gotBlob := gittest.Run(t, verifyRepo, "--git-dir=.", "cat-file", "-p", workerOID+":main.go")
 	if gotBlob != "package after\n" {
 		t.Fatalf("restored packed blob content = %q, want %q", gotBlob, "package after\n")
 	}

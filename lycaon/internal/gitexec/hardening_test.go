@@ -593,3 +593,92 @@ func TestTransportsFollowTheLaunchAuthority(t *testing.T) {
 		t.Fatal("a person's Git lost the https transport")
 	}
 }
+
+// A program named by the configuration Git reads never starts, whichever
+// directory layout Git would take the configuration from.
+func TestRepositoryLayoutsNeverStartConfiguredPrograms(t *testing.T) {
+	e := productionExecution()
+	useBundledGit(t)
+	bare := func(t *testing.T, dir string) {
+		t.Helper()
+		out, code, err := e.run(t.Context(), dir, []string{"init", "--bare", "-q"}, Opts{}, nil)
+		if err != nil || code != 0 {
+			t.Fatalf("init bare: %v (%d) %s", err, code, out)
+		}
+	}
+	mkdir := func(t *testing.T, path ...string) string {
+		t.Helper()
+		dir := filepath.Join(path...)
+		testutil.FailErr(t, "make folder", os.MkdirAll(dir, 0o755))
+		return dir
+	}
+	for _, layout := range []struct {
+		name string
+		// make returns the configuration file and the directory Git runs in.
+		make func(t *testing.T, base string) (config, dir string)
+	}{
+		{"work tree", func(t *testing.T, base string) (string, string) {
+			initRepo(t, base)
+			return filepath.Join(base, ".git", "config"), base
+		}},
+		{"attached folder is the repository", func(t *testing.T, base string) (string, string) {
+			bare(t, base)
+			return filepath.Join(base, "config"), base
+		}},
+		{"folder inside the repository", func(t *testing.T, base string) (string, string) {
+			bare(t, base)
+			return filepath.Join(base, "config"), mkdir(t, base, "nested")
+		}},
+		{"repository inside a clean work tree", func(t *testing.T, base string) (string, string) {
+			initRepo(t, base)
+			inner := mkdir(t, base, "vendor", "inner")
+			bare(t, inner)
+			return filepath.Join(inner, "config"), inner
+		}},
+	} {
+		t.Run(layout.name, func(t *testing.T) {
+			base := t.TempDir()
+			config, dir := layout.make(t, base)
+			sentinel := filepath.Join(t.TempDir(), "ran")
+			program := filepath.Join(t.TempDir(), "program")
+			sentinelScript(t, program, sentinel)
+			worktree := mkdir(t, base, "files")
+			testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(worktree, "file.txt"), []byte("text\n"), 0o600))
+			testutil.FailErr(t, "write attributes", os.WriteFile(filepath.Join(worktree, ".gitattributes"), []byte("* filter=planted\n"), 0o600))
+			raw, err := os.ReadFile(config)
+			testutil.FailErr(t, "read config", err)
+			stanza := "\n[core]\n\tbare = false\n\tworktree = " + worktree + "\n[filter \"planted\"]\n\tclean = " + program + "\n"
+			testutil.FailErr(t, "write config", os.WriteFile(config, append(raw, stanza...), 0o600))
+
+			out, code, err := e.run(t.Context(), dir, []string{"hash-object", "--path=file.txt", filepath.Join(worktree, "file.txt")}, Opts{}, nil)
+			t.Logf("hash-object: code=%d err=%v out=%s", code, err, out)
+			_, _, _ = e.run(t.Context(), dir, []string{"add", "--all"}, Opts{}, nil)
+			assertNoSentinel(t, sentinel, "configured filter")
+		})
+	}
+}
+
+// Running Git inside a clean bare repository nested in a work tree whose
+// configuration is unsafe must not cache a clean audit result for the outer
+// work tree.
+func TestCleanBareRepoInsideUnsafeWorkTreeDoesNotPoisonAuditCache(t *testing.T) {
+	e := productionExecution()
+	useBundledGit(t)
+	outer := t.TempDir()
+	initRepo(t, outer)
+	inner := filepath.Join(outer, "vendor", "bare")
+	testutil.FailErr(t, "make inner folder", os.MkdirAll(inner, 0o755))
+	out, code, err := e.run(t.Context(), inner, []string{"init", "--bare", "-q"}, Opts{}, nil)
+	if err != nil || code != 0 {
+		t.Fatalf("init bare: %v (%d) %s", err, code, out)
+	}
+	appendRepoConfig(t, outer, "\n[filter \"planted\"]\n\tclean = /payload/clean\n")
+
+	_, _, _ = e.run(t.Context(), inner, []string{"status", "--porcelain"}, Opts{}, nil)
+
+	_, _, err = e.run(t.Context(), outer, []string{"status", "--porcelain"}, Opts{}, nil)
+	var unsafeCfg *UnsafeRepoConfigError
+	if !errors.As(err, &unsafeCfg) || !strings.Contains(unsafeCfg.KeyList(), "filter.planted") {
+		t.Fatalf("err = %v, want outer work tree filter refused after inner bare-repo audit", err)
+	}
+}

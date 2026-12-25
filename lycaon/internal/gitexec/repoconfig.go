@@ -196,9 +196,10 @@ func (e execution) unsafeRepoConfigKeys(ctx context.Context, dir string) ([]stri
 }
 
 // repoConfigAuditArgv constructs the local configuration query. Every Git
-// invocation follows include directives, so the audit does too.
+// invocation follows include directives and refuses implicit bare repositories,
+// so the audit does too.
 func repoConfigAuditArgv() []string {
-	return []string{"config", "--local", "--includes", "--list", "--name-only", "--null"}
+	return []string{"-c", explicitBareRepositoryConfig, "config", "--local", "--includes", "--list", "--name-only", "--null"}
 }
 
 func classifyRepoConfigKeys(out []byte) []string {

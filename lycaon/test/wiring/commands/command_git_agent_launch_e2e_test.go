@@ -40,7 +40,7 @@ func TestCommandProgramGitRunsUnderTheAgentLaunch(t *testing.T) {
 		t.Fatalf("program receipt state = %q, executions %v", state, s.executions(t))
 	}
 	head := strings.TrimSpace(gittest.Run(t, s.dir, "rev-parse", "HEAD"))
-	pushed := strings.TrimSpace(gittest.Run(t, filepath.Join(s.dir, "remote.git"), "rev-parse", "refs/heads/main"))
+	pushed := strings.TrimSpace(gittest.Run(t, filepath.Join(s.dir, "remote.git"), "--git-dir=.", "rev-parse", "refs/heads/main"))
 	if pushed != head || !slices.Contains(strings.Split(outcome.Stdout, "\n"), head) {
 		t.Fatalf("remote main %q, local HEAD %q, stdout %q", pushed, head, outcome.Stdout)
 	}
