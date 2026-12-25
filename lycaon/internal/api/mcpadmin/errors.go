@@ -98,14 +98,28 @@ func (s *Handler) writeMCPAdminCode(w http.ResponseWriter, ae *mcp.AdminError) {
 		s.responses.Fail(w, wire.ApiErrorCodeInternalError, "internal server error")
 		return
 	}
-	s.responses.FailDetails(w, code, failureContext(ae.ProviderID, ae.Address), "the MCP settings request was not applied")
+	switch code {
+	case wire.ApiErrorCodeEndpointRedirected:
+		s.responses.FailDetails(w, wire.ApiErrorCodeEndpointRedirected, failureContext(ae.ProviderID, ae.Address), "the MCP settings request was not applied")
+	case wire.ApiErrorCodeMcpSignInAddressRefused:
+		s.responses.FailDetails(w, wire.ApiErrorCodeMcpSignInAddressRefused, failureContext(ae.ProviderID, ae.Address), "the MCP settings request was not applied")
+	case wire.ApiErrorCodeMcpSignInAddressUnknown:
+		s.responses.FailDetails(w, wire.ApiErrorCodeMcpSignInAddressUnknown, failureContext(ae.ProviderID, ae.Address), "the MCP settings request was not applied")
+	default:
+		s.responses.FailDetails(w, code, providerContext(ae.ProviderID), "the MCP settings request was not applied")
+	}
 }
 
-func failureContext(providerID, address string) map[string]any {
+func providerContext(providerID string) map[string]any {
 	ctx := map[string]any{}
 	if id := strings.TrimSpace(providerID); id != "" {
 		ctx["provider_id"] = id
 	}
+	return ctx
+}
+
+func failureContext(providerID, address string) map[string]any {
+	ctx := providerContext(providerID)
 	if address != "" {
 		ctx["address"] = address
 	}

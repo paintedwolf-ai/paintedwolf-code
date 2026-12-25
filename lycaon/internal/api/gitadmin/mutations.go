@@ -21,12 +21,14 @@ const gitBranchListMax = 200
 // over. Git's own output stays in the log because it can carry remote URLs.
 func (s *Handler) gitCommandFailed(w http.ResponseWriter, r *http.Request, code wire.ApiErrorCode, message string, err error) {
 	s.responses.Logger.WarnContext(r.Context(), "git command failed", "code", code, "path", r.URL.Path, "err", err)
-	var facts interface{ Data() map[string]any }
-	var details map[string]any
-	if errors.As(err, &facts) {
-		details = facts.Data()
+	if code == wire.ApiErrorCodeGitPullFailed {
+		var facts interface{ Data() map[string]any }
+		if errors.As(err, &facts) {
+			s.responses.FailDetails(w, wire.ApiErrorCodeGitPullFailed, facts.Data(), message)
+			return
+		}
 	}
-	s.responses.FailDetails(w, code, details, message)
+	s.responses.Fail(w, code, message)
 }
 
 // HandleGitBranches lists the repository's local branches for the Git tab picker.
