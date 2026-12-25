@@ -44,7 +44,7 @@ func (t *VerifyTool) verifyObjective(ctx context.Context, id string, args map[st
 		return t.verifyChild(ctx, tc, resolved, ref)
 	}
 	if source, ok := args["command"].(string); ok && source != "" && objective.Predicate.Checker != "" {
-		return t.runObjectiveChecker(ctx, tc, objective, args, source)
+		return t.runObjectiveChecker(ctx, tc, resolved, args, source)
 	}
 	if objective.Predicate.Kind != progress.VerificationPredicatePageCount {
 		return "", fmt.Errorf("objective requires a scoped %s observation", objective.Predicate.Kind)
@@ -90,7 +90,10 @@ func (t *VerifyTool) publishVerification(ctx context.Context, actual progress.Ve
 	if err != nil {
 		return "", err
 	}
-	observed := applied.ObservedCheck
+	return marshalVerificationResult(applied.ObservedCheck)
+}
+
+func marshalVerificationResult(observed progress.Check) (string, error) {
 	raw, err := literaljson.Marshal(struct {
 		CheckID uint64 `json:"check_id"`
 		// SupersededBy is set when the item has another check by now, which

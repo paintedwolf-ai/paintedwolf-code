@@ -568,19 +568,21 @@ func TestBuildVerificationSummaryRefusesValuesOutsideVocabulary(t *testing.T) {
 	}
 }
 
-// Beside the item's check, a run of one it had before decides nothing.
+// Beside the item's check, a run of one it had before (or of a removed item) decides nothing.
 func TestARunOfAReplacedCheckIsOnlyRelated(t *testing.T) {
 	row := makeObjectiveRow("p1", "Gate", "turn-1", "root", "rev-1", "exit_status", "gate", "0", "unverified", "awaiting_receipt")
 	for name, tc := range map[string]struct {
+		objectives  []progress.Row
 		check       uint64
 		disposition api.VerificationRunDisposition
 		decision    api.VerificationDecision
 	}{
-		"current":  {row.Verification.CheckID, api.VerificationRunDispositionExact, api.VerificationDecisionVerified},
-		"replaced": {row.Verification.CheckID + 1, api.VerificationRunDispositionRelated, ""},
+		"current":  {[]progress.Row{row}, row.Verification.CheckID, api.VerificationRunDispositionExact, api.VerificationDecisionVerified},
+		"replaced": {[]progress.Row{row}, row.Verification.CheckID + 1, api.VerificationRunDispositionRelated, ""},
+		"removed":  {nil, row.Verification.CheckID, api.VerificationRunDispositionRelated, ""},
 	} {
 		summary := BuildVerificationSummary(SummaryInput{
-			Objectives: []progress.Row{row},
+			Objectives: tc.objectives,
 			Settlements: []invocation.VerificationSettlement{{
 				ProgramID: "ended", TerminalOccurrenceID: "program_settled:ended", ToolCallID: "call-ended",
 				SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: "p1", CheckID: tc.check,
