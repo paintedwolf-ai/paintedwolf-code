@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -321,7 +322,10 @@ func (g *gitGrep) readWorktree(rel string) ([]byte, bool, error) {
 	if !linfo.Mode().IsRegular() {
 		return nil, false, nil
 	}
-	f, err := root.Open(relPath)
+	f, err := gitrepo.OpenFileIn(root, relPath)
+	if errors.Is(err, gitrepo.ErrNotAFile) {
+		return nil, false, nil
+	}
 	if err != nil {
 		return nil, false, err
 	}
@@ -330,7 +334,7 @@ func (g *gitGrep) readWorktree(rel string) ([]byte, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	if !info.Mode().IsRegular() || !os.SameFile(linfo, info) {
+	if !os.SameFile(linfo, info) {
 		return nil, false, nil
 	}
 	content, err := io.ReadAll(io.LimitReader(f, g.limit+1))

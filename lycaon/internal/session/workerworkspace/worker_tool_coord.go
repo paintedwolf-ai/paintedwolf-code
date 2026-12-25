@@ -105,7 +105,7 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 		tctx.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
 		tctx.Source.WorkerSourceRoots = workerSourceRootPaths(layout.Roots)
 		tctx.Source.Roots = layout.Roots
-		tctx.Source.WorkerBranchRoot = root
+		tctx.Source.WorkerBranchRoot, tctx.Source.WorkerBranchName = root, workspace.BranchName(root)
 		tctx.Source.RecordViewProcess = workspace.BranchProcessRecorder(root)
 		tctx.Source.WorkerViewBoundary = workspace.BranchViewBoundary(root)
 		tctx.Source.WorkerBaselinePath = task.WorkspaceBaselinePath
@@ -282,7 +282,7 @@ func (m *Service) EnsureBranch(ctx context.Context, tctx tools.ToolContext) (too
 		return tctx, fmt.Errorf("worker branch claim returned empty root")
 	}
 	tctx.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
-	tctx.Source.WorkerBranchRoot = root
+	tctx.Source.WorkerBranchRoot, tctx.Source.WorkerBranchName = root, workspace.BranchName(root)
 	tctx.Source.RecordViewProcess = workspace.BranchProcessRecorder(root)
 	tctx.Source.WorkerViewBoundary = workspace.BranchViewBoundary(root)
 	tctx.Source.WorkerBaselinePath = task.WorkspaceBaselinePath

@@ -2,8 +2,10 @@ import contextlib
 import errno
 import fcntl
 import io
+import itertools
 import os
 from pathlib import Path
+import resource
 import shutil
 import socket
 import stat
@@ -174,12 +176,13 @@ class TestRunPruneExecution(unittest.TestCase):
         self.without_mounts()
         stuck = self.run_dir("go-test.lease.stuck")
         other = self.run_dir("go-test.lease.other")
+        failing = os.lstat(stuck / "tmp" / "mounts" / "primary")
         real_chmod = os.chmod
 
-        def chmod(path, mode):
-            if Path(path).name == "primary" and stuck in Path(path).parents:
+        def chmod(path, mode, **arguments):
+            if os.path.samestat(os.lstat(path, **arguments), failing):
                 raise TimeoutError(60, "Operation timed out", str(path))
-            real_chmod(path, mode)
+            real_chmod(path, mode, **arguments)
 
         with mock.patch.object(self.lease.os, "chmod", chmod):
             report = self.prune()
@@ -191,7 +194,7 @@ class TestRunPruneExecution(unittest.TestCase):
     def test_a_partial_removal_is_retried_by_the_next_prune(self):
         self.without_mounts()
         run = self.run_dir("go-test.lease.partial")
-        with mock.patch.object(self.lease.shutil, "rmtree", side_effect=OSError("busy")):
+        with mock.patch.object(self.lease.os, "rmdir", side_effect=OSError("busy")):
             self.assertIn(f"keeping {run}", self.prune())
         self.assertTrue((run / ".lease").exists())
         self.assertEqual(self.prune(), "")
@@ -228,11 +231,14 @@ class TestRunPruneExecution(unittest.TestCase):
         run = self.run_dir("go-test.lease.dead")
         other = self.run_dir("go-test.lease.other")
         mount = str(run / "tmp" / "mounts" / "primary")
+        mounted = os.lstat(mount)
         real_chmod = os.chmod
 
-        def chmod(path, mode):
-            self.assertNotEqual(str(path), mount, "must not touch a mount it could not detach")
-            real_chmod(path, mode)
+        def chmod(path, mode, **arguments):
+            self.assertFalse(
+                os.path.samestat(os.lstat(path, **arguments), mounted), "must not touch a mount it could not detach"
+            )
+            real_chmod(path, mode, **arguments)
 
         with mock.patch.object(self.lease, "mount_points", return_value=[mount]), mock.patch.object(
             self.lease, "force_unmount"
@@ -353,12 +359,12 @@ class PruneExecution(unittest.TestCase):
         return errors.getvalue()
 
     def chmod_times_out(self, failing: Path):
-        chmod = os.chmod
+        chmod, held = os.chmod, os.lstat(failing)
 
-        def fake(path, mode):
-            if Path(path) == failing:
-                raise TimeoutError(errno.ETIMEDOUT, "Operation timed out", str(path))
-            chmod(path, mode)
+        def fake(path, mode, **arguments):
+            if os.path.samestat(os.lstat(path, **arguments), held):
+                raise TimeoutError(errno.ETIMEDOUT, "Operation timed out", str(failing))
+            chmod(path, mode, **arguments)
 
         return mock.patch.object(self.helper.os, "chmod", fake)
 
@@ -389,17 +395,92 @@ class PruneExecution(unittest.TestCase):
         self.assertTrue((stuck / ".lease").exists())
         self.assertIn(str(stuck), report)
 
-    def test_mount_inside_a_stale_run_is_never_changed_or_crossed(self):
-        mounted_run = self.run_dir("go-test.lease.mounted")
+    def test_a_failed_final_rmdir_restores_the_lease_for_the_next_prune(self):
+        run = self.run_dir("go-test.lease.final-rmdir")
+        real_rmdir = Path.rmdir
+        failed_once = False
+
+        def fail_top_rmdir(path):
+            nonlocal failed_once
+            if path == run and not failed_once:
+                failed_once = True
+                raise OSError(errno.ENOTEMPTY, "Directory not empty", str(path))
+            return real_rmdir(path)
+
+        with mock.patch.object(Path, "rmdir", fail_top_rmdir):
+            report = self.prune(run)
+        self.assertIn(f"keeping {run}", report)
+        self.assertTrue((run / ".lease").exists())
+        self.assertEqual(self.prune(run), "")
+        self.assertFalse(run.exists())
+
+    def test_folders_too_deep_to_spell_and_closed_to_their_owner_are_removed(self):
+        run = self.root / "stale"
+        run.mkdir()
+        (run / ".lease").touch()
+        self.addCleanup(self.remove_from_the_top, run)
+        held = os.open(run, os.O_RDONLY)
+        name = "d" * 20
+        for _ in range(sys.getrecursionlimit() + 100):
+            os.mkdir(name, dir_fd=held)
+            below = os.open(name, os.O_RDONLY, dir_fd=held)
+            os.close(held)
+            held = below
+        os.mkdir("closed", dir_fd=held)
+        os.mkdir("closed/content", dir_fd=held)
+        os.chmod("closed", 0o600, dir_fd=held)
+        os.close(held)
+        few, most = resource.getrlimit(resource.RLIMIT_NOFILE)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (held + 32, most))
+        self.addCleanup(resource.setrlimit, resource.RLIMIT_NOFILE, (few, most))
+        self.assertEqual(self.prune(), "")
+        self.assertFalse(run.exists())
+
+    def remove_from_the_top(self, top: Path):
+        """Remove a chain of folders by moving each one up, however deep it is."""
+        for step in itertools.count():
+            if not top.exists():
+                return
+            top.chmod(0o700)
+            below = self.root / f"below-{step}"
+            for child in top.iterdir():
+                child.chmod(0o700)
+                child.rename(below)
+            top.rmdir()
+            top = below
+
+    def test_a_folder_that_cannot_be_opened_keeps_its_run(self):
+        run, other = self.run_dir("go-test.lease.shut"), self.run_dir("go-test.lease.other")
+        shut, real_open = run / "tmp" / "runtime" / "dead", os.open
+        held = os.lstat(shut)
+
+        def fake(path, flags, *mode, **arguments):
+            if path == shut.name and os.path.samestat(os.lstat(path, **arguments), held):
+                raise PermissionError(errno.EACCES, "Permission denied", path)
+            return real_open(path, flags, *mode, **arguments)
+
+        with mock.patch.object(self.helper.os, "open", fake):
+            report = self.prune()
+        self.assertIn(str(shut), report)
+        self.assertTrue((shut / "served").exists())
+        self.assertFalse(other.exists())
+
+    def test_mount_on_or_inside_a_stale_run_is_never_changed_or_crossed(self):
+        for place in (".", "tmp/runtime/dead"):
+            with self.subTest(place=place):
+                self.check_mount_stays(place)
+
+    def check_mount_stays(self, place: str):
+        mounted_run = self.run_dir(f"go-test.lease.mounted-{len(place)}")
         stale = self.run_dir("go-test.lease.stale")
-        mount = mounted_run / "tmp" / "runtime" / "dead"
+        mount = mounted_run / place
         mount.chmod(0o500)
-        self.addCleanup(mount.chmod, 0o700)
-        lstat = os.lstat
+        self.addCleanup(lambda p=mount: p.exists() and p.chmod(0o700))
+        lstat, held = os.lstat, os.lstat(mount)
 
         def fake(path, **arguments):
             status = lstat(path, **arguments)
-            if Path(path) != mount:
+            if not os.path.samestat(status, held):
                 return status
             fields = list(status)
             fields[stat.ST_DEV] = status.st_dev + 1
@@ -410,9 +491,58 @@ class PruneExecution(unittest.TestCase):
 
         self.assertIn(str(mount), report)
         self.assertEqual(stat.S_IMODE(lstat(mount).st_mode), 0o500)
-        self.assertTrue((mount / "served").exists())
+        self.assertTrue((mounted_run / "tmp" / "runtime" / "dead" / "served").exists())
         self.assertTrue((mounted_run / ".lease").exists())
         self.assertFalse(stale.exists())
+
+    def test_a_mount_that_appears_after_the_look_at_its_name_is_not_emptied(self):
+        run, other = self.run_dir("go-test.lease.late"), self.run_dir("go-test.lease.other")
+        late = run / "tmp" / "runtime" / "dead"
+        held, mount_of, fstat = os.lstat(late), run_lease.mount_of, os.fstat
+
+        def another_disk(descriptor):
+            status = fstat(descriptor)
+            if not os.path.samestat(status, held):
+                return status
+            fields = list(status)
+            fields[stat.ST_DEV] = status.st_dev + 1
+            return os.stat_result(fields)
+
+        def another_mount(descriptor):
+            device, mount = mount_of(descriptor)
+            return device, mount + ("another" if os.path.samestat(fstat(descriptor), held) else "")
+
+        for name, change in {
+            "another disk": mock.patch.object(self.helper.os, "fstat", another_disk),
+            "the same disk": mock.patch.object(self.helper, "mount_of", another_mount),
+        }.items():
+            with self.subTest(name), mock.patch.object(self.helper, "mount_points", return_value=[]), change:
+                report = self.prune()
+                self.assertIn(str(late), report)
+                self.assertTrue((late / "served").exists())
+                self.assertFalse(other.exists())
+
+    def test_a_folder_moved_away_while_it_is_emptied_leaves_its_new_neighbours(self):
+        run = self.run_dir("go-test.lease.moved")
+        moved = run / "tmp" / "runtime" / "dead"
+        held, scandir, visits = os.lstat(moved), os.scandir, itertools.count(1)
+        with tempfile.TemporaryDirectory(prefix="test-run-lease-", dir=self.root.parent) as outside:
+            neighbour = Path(outside) / moved.name
+            neighbour.mkdir()
+
+            def fake(folder):
+                # Looked at first, emptied second.
+                if os.path.samestat(os.stat(folder), held) and next(visits) == 2:
+                    moved.rename(Path(outside) / "elsewhere")
+                return scandir(folder)
+
+            with mock.patch.object(self.helper, "mount_points", return_value=[]), mock.patch.object(
+                self.helper.os, "scandir", fake
+            ):
+                report = self.prune()
+            self.assertIn("folder moved", report)
+            self.assertTrue(neighbour.exists())
+        self.assertTrue((run / ".lease").exists())
 
 
 if __name__ == "__main__":

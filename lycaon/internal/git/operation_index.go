@@ -9,13 +9,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/sourceblob"
 	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/lycaon/lycaon/internal/sourceblob"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
@@ -176,7 +177,7 @@ func readOperationIndexFastWithLimit(dir string, maxBytes int64) (operationIndex
 	if linfo.Size() > maxBytes {
 		return nil, false, nil
 	}
-	f, err := gitRoot.Open("index")
+	f, err := gitrepo.OpenFileIn(gitRoot, "index")
 	if err != nil {
 		if os.IsNotExist(err) {
 			return operationIndex{}, true, nil
@@ -185,7 +186,7 @@ func readOperationIndexFastWithLimit(dir string, maxBytes int64) (operationIndex
 	}
 	defer func() { _ = f.Close() }()
 	openedInfo, err := f.Stat()
-	if err != nil || !openedInfo.Mode().IsRegular() || !os.SameFile(linfo, openedInfo) {
+	if err != nil || !os.SameFile(linfo, openedInfo) {
 		return nil, false, fmt.Errorf("%w: index", ErrUnsafeGitStorage)
 	}
 	if openedInfo.Size() > maxBytes {
@@ -261,7 +262,10 @@ func readLooseGitObject(dir, oid string) (string, []byte, bool, error) {
 		if os.IsNotExist(dErr) {
 			return "", nil, false, nil
 		}
-		if dErr != nil || dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() {
+		if dErr != nil {
+			return "", nil, false, fmt.Errorf("%w: %s: %w", ErrUnsafeGitStorage, dirRel, dErr)
+		}
+		if dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() {
 			return "", nil, false, fmt.Errorf("%w: %s", ErrUnsafeGitStorage, dirRel)
 		}
 	}
@@ -270,18 +274,21 @@ func readLooseGitObject(dir, oid string) (string, []byte, bool, error) {
 	if os.IsNotExist(err) {
 		return "", nil, false, nil
 	}
-	if err != nil || leafInfo.Mode()&os.ModeSymlink != 0 || !leafInfo.Mode().IsRegular() {
+	if err != nil {
+		return "", nil, false, fmt.Errorf("%w: %s: %w", ErrUnsafeGitStorage, objRel, err)
+	}
+	if leafInfo.Mode()&os.ModeSymlink != 0 || !leafInfo.Mode().IsRegular() {
 		return "", nil, false, fmt.Errorf("%w: %s", ErrUnsafeGitStorage, objRel)
 	}
-	f, err := commonRoot.Open(objRel)
+	f, err := gitrepo.OpenFileIn(commonRoot, objRel)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", nil, false, nil
 		}
-		return "", nil, false, fmt.Errorf("%w: %s", ErrUnsafeGitStorage, objRel)
+		return "", nil, false, fmt.Errorf("%w: %s: %w", ErrUnsafeGitStorage, objRel, err)
 	}
 	openedInfo, err := f.Stat()
-	if err != nil || !openedInfo.Mode().IsRegular() || !os.SameFile(leafInfo, openedInfo) {
+	if err != nil || !os.SameFile(leafInfo, openedInfo) {
 		_ = f.Close()
 		return "", nil, false, fmt.Errorf("%w: %s", ErrUnsafeGitStorage, objRel)
 	}

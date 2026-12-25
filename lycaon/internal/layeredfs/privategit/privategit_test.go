@@ -27,6 +27,7 @@ func TestOperationSuiteMountedAndMaterialized(t *testing.T) {
 			mgr := newTestManager(t, fix.tmpDir)
 			var core *layeredfs.Core
 			viewID := "view-" + mode
+			folder := copiedWorktree(mgr, viewID)
 
 			if mode == "mounted" {
 				core = newMountedViewWithManager(t, mgr, viewID, fix.trunkDir)
@@ -40,6 +41,7 @@ func TestOperationSuiteMountedAndMaterialized(t *testing.T) {
 				}
 			} else {
 				targetDir := filepath.Join(fix.tmpDir, "mat-target")
+				folder = targetDir
 				backing := filepath.Join(fix.tmpDir, "mat-core-backing")
 				testutil.FailErr(t, "mkdir mat-target", os.MkdirAll(targetDir, 0o755))
 				testutil.FailErr(t, "mkdir mat-core-backing", os.MkdirAll(backing, 0o700))
@@ -123,10 +125,10 @@ func TestOperationSuiteMountedAndMaterialized(t *testing.T) {
 			_, err = exec.Run(t.Context(), ".", "stash", "pop")
 			testutil.FailErr(t, "git stash pop", err)
 
-			// 4. revert HEAD (reverts the worker commit and updates staged.txt in Core).
+			// 4. revert HEAD (reverts the worker commit and updates staged.txt).
 			_, err = exec.Run(t.Context(), ".", "revert", "--no-edit", "HEAD")
 			testutil.FailErr(t, "git revert HEAD", err)
-			revertedBytes, err := core.ReadFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "staged.txt"})
+			revertedBytes, err := os.ReadFile(filepath.Join(folder, "staged.txt"))
 			testutil.FailErr(t, "read staged.txt after revert", err)
 			if string(revertedBytes) != "staged-base\n" {
 				t.Fatalf("expected reverted staged.txt content, got %q", string(revertedBytes))
@@ -135,8 +137,7 @@ func TestOperationSuiteMountedAndMaterialized(t *testing.T) {
 			// 5. switch & checkout across branches.
 			_, err = exec.Run(t.Context(), ".", "switch", "-c", "worker-feature")
 			testutil.FailErr(t, "git switch -c worker-feature", err)
-			_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "feature.txt"}, []byte("feature-work\n"), 0o644)
-			testutil.FailErr(t, "write feature.txt", err)
+			testutil.FailErr(t, "write feature.txt", os.WriteFile(filepath.Join(folder, "feature.txt"), []byte("feature-work\n"), 0o644))
 			_, err = exec.Run(t.Context(), ".", "add", "feature.txt")
 			testutil.FailErr(t, "git add feature.txt", err)
 			_, err = exec.Run(t.Context(), ".", "commit", "-m", "add feature.txt")

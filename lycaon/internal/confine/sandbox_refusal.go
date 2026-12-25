@@ -27,6 +27,9 @@ type SandboxRefusal struct {
 	ControlPlaneSubject ControlPlaneSubject `json:"-"`
 	// CreatesDirectory records observed directory creation intent.
 	CreatesDirectory bool `json:"-"`
+	// ProjectFolder is set when only the name was refused, as project
+	// configuration is read through it.
+	ProjectFolder *ProjectFolderRefusal `json:"-"`
 	// OwnSocketReferenceAvailable reports that a refused raw-path connect targeted
 	// a socket in the launch's OwnSockets that can be reached by reference without review.
 	OwnSocketReferenceAvailable bool `json:"own_socket_reference_available,omitempty"`
@@ -268,7 +271,7 @@ func routeRefusal(rules FilesystemRules, operation, target string, truncated boo
 
 func routeOperation(rules FilesystemRules, operation, target string) SandboxRefusal {
 	r := SandboxRefusal{Operation: operation, Target: target}
-	if isBenignRuntimeProbe(operation, target) {
+	if isHarmlessRefusal(operation, target) {
 		r.Recovery = RecoverNone
 		return r
 	}
@@ -331,67 +334,6 @@ func routeControlPlaneFileRefusal(r SandboxRefusal, access FilesystemAccess) San
 	}
 	r.Recovery, r.Grant, r.ControlPlaneSubject = recovery, binding.Path, binding.Subject
 	return r
-}
-
-// isBenignRuntimeProbe identifies opportunistic OS and runtime startup probes
-// (system resolver/NSS sockets, Git's fsmonitor daemon, Linux /proc/<pid>/coredump_filter
-// tuning, and HotSpot's /tmp/hsperfdata_<user>/<pid> perf-data file) that the
-// confinement boundary keeps refusing and that programs ignore when refused.
-func isBenignRuntimeProbe(operation, target string) bool {
-	if operation == "network-outbound" {
-		return isBenignSocketProbe(target)
-	}
-	if operation == fileWriteCreateOperation {
-		return isProcCoredumpFilter(target) || isJVMPerfDataPath(target)
-	}
-	return false
-}
-
-// isBenignSocketProbe identifies local sockets that confined processes probe
-// opportunistically (system DNS/NSS resolvers and Git's fsmonitor daemon) and
-// that cannot be opened via socket_paths.
-func isBenignSocketProbe(target string) bool {
-	return slices.Contains(systemResolverSocketPaths, target) ||
-		target == "/run/nscd/socket" ||
-		target == "/var/run/nscd/socket" ||
-		target == "fsmonitor--daemon.ipc" ||
-		strings.HasSuffix(target, "/fsmonitor--daemon.ipc")
-}
-
-func isProcCoredumpFilter(target string) bool {
-	rest, ok := strings.CutPrefix(target, "/proc/")
-	if !ok {
-		return false
-	}
-	pid, ok := strings.CutSuffix(rest, "/coredump_filter")
-	return ok && isASCIIDigits(pid)
-}
-
-func isJVMPerfDataPath(target string) bool {
-	rest, ok := strings.CutPrefix(target, "/tmp/hsperfdata_")
-	if !ok || rest == "" {
-		return false
-	}
-	user, pid, hasSlash := strings.Cut(rest, "/")
-	if user == "" {
-		return false
-	}
-	if !hasSlash {
-		return true
-	}
-	return isASCIIDigits(pid)
-}
-
-func isASCIIDigits(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
 }
 
 // The kernel answers a refused system-info query with redacted values instead

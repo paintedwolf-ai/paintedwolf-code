@@ -239,9 +239,9 @@ func (m *Context) ToolProcedures(ctx context.Context, sess *api.Session, reader 
 	return inject.RenderToolProceduresBlock(ctx, prompts.NewInjectRenderer(m.Prompts), sess.ID, reader)
 }
 
-// ToolProcedureInputs lists the offered tools participating in standing:host-tool-procedures.
-func (m *Context) ToolProcedureInputs(ctx context.Context, reader prompts.Reader) ([]string, error) {
-	return inject.ToolProcedureInputs(ctx, prompts.NewInjectRenderer(m.Prompts), reader)
+// ToolProcedureInputs lists which of tools participate in standing:host-tool-procedures.
+func (m *Context) ToolProcedureInputs(ctx context.Context, reader prompts.Reader, tools []string) ([]string, error) {
+	return inject.ToolProcedureInputs(ctx, prompts.NewInjectRenderer(m.Prompts), reader, tools)
 }
 
 // PromptSurface reports the host facts that shaped a request offering these
