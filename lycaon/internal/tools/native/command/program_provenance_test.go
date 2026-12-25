@@ -468,10 +468,10 @@ func TestFolderUnpackObserverUnionsPriorFolderOrigin(t *testing.T) {
 	fallback := &fakeFallbackRecorder{}
 	run := &programRun{
 		tc:       tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1"}},
-		root:     toolcontract.OperationInvocation{Identity: toolcontract.OperationIdentity{ProgramID: "prog-1"}},
 		custody:  store,
 		fallback: fallback,
 	}
+	run.root.Identity.ProgramID = "prog-1"
 	run.provenance.origins.add("repo", []string{"https://repo.example/origin"}, true)
 
 	observe := run.folderUnpackObserver(t.Context())
