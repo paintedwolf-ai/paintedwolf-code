@@ -702,7 +702,7 @@ func TestBoundCommandReaderWorkerMissingIDAndMultiRoot(t *testing.T) {
 			t.Fatalf("append message %d: %v", i, err)
 		}
 	}
-	snap, err := b.recordReaders().newWorkerRosterSource(testdbseed.DefaultProjectID, "sess-coord").WorkerRounds(ctx, coord, w1.WorkerID)
+	snap, err := b.recordReaders().newWorkerRosterSource(testdbseed.DefaultProjectID).WorkerRounds(ctx, coord, w1.WorkerID)
 	if err != nil || len(snap.Messages) != workerrecords.MaxPageMessages+6 || snap.Messages[len(snap.Messages)-1].Body != "round one for w1" {
 		t.Fatalf("history has %d messages (%v), want every one back to the first", len(snap.Messages), err)
 	}

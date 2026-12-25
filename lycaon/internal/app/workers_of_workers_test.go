@@ -240,19 +240,18 @@ func assertNestedChatDelivery(t *testing.T, tree *nestedWorkerTree) {
 	if len(afterCommit) != 0 {
 		t.Fatalf("w1 messages replayed after commit: %+v", afterCommit)
 	}
-
-	// Verify coordination records (workers, worker_rounds, worker_reports, worker_paths,
-	// overlay_paths) across root, middle workers, and leaf workers.
 }
 
+// assertNestedCoordinationRecords verifies coordination records (workers,
+// worker_rounds, worker_reports, worker_paths, overlay_paths) across root,
+// middle workers, and leaf workers.
 func assertNestedCoordinationRecords(t *testing.T, tree *nestedWorkerTree) {
 	t.Helper()
 	ctx := t.Context()
 	sqlDB, recStore, nodes, byName, manifests := tree.sqlDB, tree.recStore, tree.nodes, tree.byName, tree.manifests
 	services := worker.NewSQLServices(sqlDB, 2)
 	roster := appWorkerRosterSource{
-		projectID:   testdbseed.DefaultProjectID,
-		rootSession: "sess-root",
+		projectID: testdbseed.DefaultProjectID,
 		tasks:       services.Tasks,
 		records:     recStore,
 		namedWorkers: func(ctx context.Context, sessionID string) ([]api.BoardWorker, error) {

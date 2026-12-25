@@ -131,7 +131,7 @@ func (w *readStateWorld) admit(worker *readStateWorker) {
 
 // roster is the board's worker list for sessionID, counted by the store.
 func (w *readStateWorld) roster() appWorkerRosterSource {
-	return appWorkerRosterSource{rootSession: "sess-coord", records: w.store, namedWorkers: func(ctx context.Context, sessionID string) ([]api.BoardWorker, error) {
+	return appWorkerRosterSource{records: w.store, namedWorkers: func(ctx context.Context, sessionID string) ([]api.BoardWorker, error) {
 		coord := coordinating(sessionID)
 		var out []api.BoardWorker
 		for _, worker := range w.coordinatedBy(sessionID) {

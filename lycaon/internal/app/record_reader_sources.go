@@ -21,14 +21,13 @@ import (
 
 type appWorkerRosterSource struct {
 	projectID    string
-	rootSession  string
 	namedWorkers func(ctx context.Context, sessionID string) ([]api.BoardWorker, error)
 	tasks        *worker.TaskReads
 	records      *workerrecords.Store
 	reservations func(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
 }
 
-func (r recordReaders) newWorkerRosterSource(projectID, rootSession string) coordinationrecords.WorkerRosterSource {
+func (r recordReaders) newWorkerRosterSource(projectID string) coordinationrecords.WorkerRosterSource {
 	var named func(context.Context, string) ([]api.BoardWorker, error)
 	if r.boards != nil && r.boards.Snapshot != nil {
 		named = r.boards.Snapshot.NamedWorkers
@@ -48,7 +47,6 @@ func (r recordReaders) newWorkerRosterSource(projectID, rootSession string) coor
 	}
 	return appWorkerRosterSource{
 		projectID:    projectID,
-		rootSession:  strings.TrimSpace(rootSession),
 		namedWorkers: named,
 		tasks:        tasks,
 		records:      records,

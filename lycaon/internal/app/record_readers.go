@@ -175,7 +175,7 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 			deps.Secrets = service
 		}
 	}
-	if roster := r.newWorkerRosterSource(tctx.Identity.ProjectID, rootSession); roster != nil {
+	if roster := r.newWorkerRosterSource(tctx.Identity.ProjectID); roster != nil {
 		deps.Workers = roster
 	}
 	if overlays := r.newOverlaySource(tctx, top); overlays != nil {
