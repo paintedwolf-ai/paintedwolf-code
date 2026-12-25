@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -87,15 +88,25 @@ func TestWorkerOwnedWaitBuildsRefusalReportOnlyOnMatch(t *testing.T) {
 	store := &awaitstore.Store{DB: database}
 	loop := NewLoopEngine()
 	loop.Subscriptions.SetWaitStore(store)
+	deps := loopDepsForTest()
+	deps.GetSession = func(context.Context, string) (*api.Session, error) {
+		return &api.Session{ID: "s1", Status: api.SessionStatusBusy}, nil
+	}
+	loop.SetDeps(deps)
 	t.Cleanup(func() { loop.ForgetSession(context.Background(), "s1") })
 
+	conditions := []awaitstore.Condition{{Kind: "process_done", Handles: []string{"command-1"}}}
+	deadline := time.Now().Add(time.Hour)
 	_, err = store.Arm(t.Context(), awaitstore.Lease{
 		SessionID:   "s1",
 		ProjectID:   testdbseed.DefaultProjectID,
 		WorkerJobID: "job-1",
-		Conditions:  []awaitstore.Condition{{Kind: "process_done", Handles: []string{"command-1"}}},
+		Deadline:    deadline,
+		Conditions:  conditions,
 	})
 	testutil.FailErr(t, "arm worker-owned wait", err)
+	triggers, handles := triggersFromConditions(conditions)
+	loop.Waits.EnterSleep(t.Context(), "s1", deadline, "fixture", triggers, handles, SleepMoverHost, SleepHoldExplicitWait)
 
 	var unmatchedRendered atomic.Bool
 	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "unrelated", anchor.Envelope{CommandRefusal: func(context.Context) string {
