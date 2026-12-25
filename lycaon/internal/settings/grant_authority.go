@@ -767,11 +767,22 @@ func (grant ApprovalGrant) ToDomain() hitl.ApprovalGrant {
 
 func matchingDurableGrant(grants []ApprovalGrant, action hitl.ProposedAction, witness hitl.ApprovalGrantWitness) (ApprovalGrant, bool) {
 	for _, grant := range grants {
-		if hitl.WitnessEqual(grant.Witness, witness) && grantMatchesAction(grant.ToDomain(), action) {
+		if durableWitnessMatches(grant, witness) && grantMatchesAction(grant.ToDomain(), action) {
 			return grant, true
 		}
 	}
 	return ApprovalGrant{}, false
+}
+
+// durableWitnessMatches compares a saved grant's jail witness against the
+// action's boundary. A grant saved from Settings has no project root to pin, so
+// it matches any roots under the same filesystem and egress containment.
+func durableWitnessMatches(grant ApprovalGrant, witness hitl.ApprovalGrantWitness) bool {
+	if hitl.WitnessEqual(grant.Witness, witness) {
+		return true
+	}
+	return grant.Source == "settings" && grant.Witness.RootsDigest == "" &&
+		grant.Witness.FSJailed == witness.FSJailed && grant.Witness.Egress == witness.Egress
 }
 
 // withinReuse applies the decision's subject and scope ceilings.

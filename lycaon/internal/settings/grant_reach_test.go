@@ -33,13 +33,14 @@ func TestDeviceGrantsHoldWhereTheirReachSays(t *testing.T) {
 		return action
 	}
 	mcp := registeredMCPAction()
+	egress := requestEgressAction("docs.example.com")
 	port := hitl.LocalPort{Port: 4321, Connect: true}
 	readers := map[hitl.ApprovalGrantCategory]reader{
-		hitl.ApprovalGrantCategoryMCP: {ApprovalGrant{Pattern: mcp.Resources.ApprovalSubject}, func(g *RuleApprovalGate, projectID string) bool {
+		hitl.ApprovalGrantCategoryMCP: {ApprovalGrant{Pattern: mcp.Resources.ApprovalSubject, Witness: hitl.BoundaryWitness(mcp.Execution.Contained)}, func(g *RuleApprovalGate, projectID string) bool {
 			return g.GrantCovers(scoped(mcp, projectID))
 		}},
-		hitl.ApprovalGrantCategoryHost: {ApprovalGrant{Pattern: "docs.example.com"}, func(g *RuleApprovalGate, projectID string) bool {
-			return g.GrantCovers(scoped(requestEgressAction("docs.example.com"), projectID))
+		hitl.ApprovalGrantCategoryHost: {ApprovalGrant{Pattern: "docs.example.com", Witness: hitl.BoundaryWitness(egress.Execution.Contained)}, func(g *RuleApprovalGate, projectID string) bool {
+			return g.GrantCovers(scoped(egress, projectID))
 		}},
 		hitl.ApprovalGrantCategoryHostResource: {ApprovalGrant{Pattern: "docker"}, func(g *RuleApprovalGate, projectID string) bool {
 			return g.HostResourceLeaseCovers(scoped(hitl.ProposedAction{Resources: hitl.ActionResources{HostResources: []string{"docker"}}}, projectID))
@@ -96,7 +97,7 @@ func TestDeviceGrantsHoldWhereTheirReachSays(t *testing.T) {
 					approvals.store = store
 					grant, _ = capture("service")
 				}
-				grant.ID, grant.Category, grant.Scope, grant.ProjectID = "saved", ApprovalCategory(category), hitl.ApprovalGrantScopeDevice, tc.project
+				grant.ID, grant.Title, grant.Category, grant.Scope, grant.ProjectID = "saved", "saved", ApprovalCategory(category), hitl.ApprovalGrantScopeDevice, tc.project
 				grant.GrantedByPersonID, grant.GrantedAt = testutil.HostOwner().ID, time.Now().UTC()
 				if tc.onDisk {
 					data, err := yaml.Marshal(ApprovalConfig{Grants: []ApprovalGrant{grant}})
