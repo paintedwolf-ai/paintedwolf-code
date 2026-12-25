@@ -324,7 +324,7 @@ func (f creationFloors) open(dirfd int, call pathCall) (pathResult, int) {
 	if call.Flags&unix.O_CREAT == 0 && !writes {
 		// An openat2 that neither creates nor writes is the caller's own open.
 		fd, wait, err := openOrWait(dirfd, call.Path, &how)
-		if err == nil && !wait && call.Flags&unix.O_PATH != 0 {
+		if err == nil && wait == nil && call.Flags&unix.O_PATH != 0 {
 			fd, err = f.readableHandle(fd)
 		}
 		return errnoResult(err).waitingFor(wait), fd
