@@ -16,10 +16,10 @@ import {
 } from "../documents/editor-document.ts";
 import { connectFilesEditorDocuments } from "../documents/files-document-opening.ts";
 import { applyFilesBufferDraft, applyFilesBufferEditorDocument, applyFilesBufferLoad } from "../documents/project-files-buffer-io.ts";
-import { closeFilesBuffer, closeFilesBuffers, FILES_CLOSE_FAILED_MESSAGE, FILES_PLACE_TAKEN_MESSAGE, openFilesBuffer, prepareFilesRootDetach, resetProjectFilesForTests, type FilesBufferRelease } from "../documents/project-files-buffer-lifecycle.ts";
+import { closeFilesBuffer, closeFilesBuffers, FILES_CLOSE_FAILED_MESSAGE, openFilesBuffer, prepareFilesRootDetach, resetProjectFilesForTests, type FilesBufferRelease } from "../documents/project-files-buffer-lifecycle.ts";
 import { focusedFilesBufferKey, setFilesActiveBuffer } from "../documents/project-files-buffers.ts";
 import { projectFilesState } from "../documents/files-buffer-state.ts";
-import { applyBufferSourceChanged } from "../documents/buffer-live.ts";
+import { applyBufferSourceChanges } from "../documents/buffer-live.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import type { FileBufferKey } from "../components/project-files-model.ts";
 
@@ -384,9 +384,9 @@ describe("closing files tabs", () => {
       const taken = await openJoined("b.ts");
       required(editorReplica(documentId("b.ts"))).replaceLocal("typed in b");
       applyFilesBufferDraft(PROJECT, taken, "typed in b");
-      applyBufferSourceChanged(PROJECT, "project", {
+      applyBufferSourceChanges(PROJECT, "project", [{
         root_id: "root-1", op: "rename", path: "b.ts", from_path: "a.ts", origin: "external", changed_at: "2026-10-11T00:00:00Z",
-      });
+      }]);
       expect(projectFilesState(PROJECT).byKey[arriving]!.path).toBe("b.ts");
       return { arriving, taken };
     }
@@ -406,7 +406,7 @@ describe("closing files tabs", () => {
 
     it("stays with the typed text when the host has ended its document", async () => {
       const { arriving, taken } = await moveOntoTypedTab(async () => { throw new LycaonApiError("No document", 404, "editor_document_not_found"); });
-      await vi.waitFor(() => expect(projectFilesState(PROJECT).byKey[taken]!.closeError).toBe(FILES_PLACE_TAKEN_MESSAGE));
+      await vi.waitFor(() => expect(projectFilesState(PROJECT).byKey[taken]!.closeError).toBe("Another file is at this place now, and your latest edits couldn't be sent. This tab stays open so you can copy them."));
 
       expect(projectFilesState(PROJECT).order).toEqual([arriving, taken]);
       expect(required(editorReplica(documentId("b.ts"))).text.toString()).toBe("typed in b");

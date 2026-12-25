@@ -292,7 +292,7 @@ export type FilesBufferRelease = "released" | "superseded" | "restored";
 export const FILES_CLOSE_FAILED_MESSAGE =
   "Couldn't close this tab safely, so it was kept open with its draft. Close it again to retry.";
 
-export const FILES_PLACE_TAKEN_MESSAGE =
+const FILES_PLACE_TAKEN_MESSAGE =
   "Another file is at this place now, and your latest edits couldn't be sent. This tab stays open so you can copy them.";
 
 type ClosingBuffer = {

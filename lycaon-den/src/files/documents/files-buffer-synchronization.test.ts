@@ -3,7 +3,7 @@ import { createRoot } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import { stubClient } from "../../test/client-fixture.ts";
 import type { ProjectSourceReadResponse, SourceChange } from "../../api/types.ts";
-import { applyBufferSourceChanged, setBufferLiveHandlers } from "./buffer-live.ts";
+import { applyBufferSourceChanges, setBufferLiveHandlers } from "./buffer-live.ts";
 import { bindFilesBufferSynchronization } from "./files-buffer-synchronization.ts";
 import { observeEditorDocument } from "./editor-document.ts";
 import { projectFilesState, setFilesStore } from "./files-buffer-state.ts";
@@ -51,7 +51,7 @@ function bind(read = vi.fn().mockResolvedValue(source("current"))) {
   disposers.push(stop);
   return stop;
 }
-const emit = () => applyBufferSourceChanged(projectId, "project", change);
+const emit = () => applyBufferSourceChanges(projectId, "project", [change]);
 async function settle() { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); }
 
 afterEach(() => {

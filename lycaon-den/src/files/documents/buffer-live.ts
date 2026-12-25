@@ -142,7 +142,7 @@ export function applyBufferSourceChanges(
 }
 
 /** Applies a source change to matching open buffers. */
-export function applyBufferSourceChanged(
+function applyBufferSourceChanged(
   projectId: string,
   workspaceKind: SourceWorkspaceKind,
   event: SourceChange,

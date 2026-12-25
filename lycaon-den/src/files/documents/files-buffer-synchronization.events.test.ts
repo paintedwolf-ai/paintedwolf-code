@@ -2,7 +2,7 @@
 import { createRoot } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import { filesControllerFixture, controllerSource } from "../../test/files-controller-fixture.ts";
-import { applyBufferSourceChanged, setBufferLiveHandlers } from "./buffer-live.ts";
+import { applyBufferSourceChanges, setBufferLiveHandlers } from "./buffer-live.ts";
 import { bindFilesBufferSynchronization } from "./files-buffer-synchronization.ts";
 import { observeEditorDocument } from "./editor-document.ts";
 import { refreshOpenFormatSettings, loadFormatSettingsForBuffer } from "../../components/source/editor/format-settings-load.ts";
@@ -23,8 +23,9 @@ function fixture() {
       dropFileVersionState: vi.fn(), loadVersionHistory: vi.fn(), setSaveError: vi.fn(), flashUpdatedNote: vi.fn(), setBulkClose, setConfirm });
     return stop;
   }); disposers.push(dispose);
-  const emit = (path = "file.ts", op: "write" | "delete" = "write") => applyBufferSourceChanged(f.projectId, "project",
-    { root_id: "root", path, op, origin: "agent", changed_at: "2026-10-11T00:00:00Z" });
+  const emit = (path = "file.ts", op: "write" | "delete" = "write") => applyBufferSourceChanges(f.projectId, "project", [
+    { root_id: "root", path, op, origin: "agent", changed_at: "2026-10-11T00:00:00Z" },
+  ]);
   return { ...f, key, emit, setBulkClose, setConfirm, dispose };
 }
 

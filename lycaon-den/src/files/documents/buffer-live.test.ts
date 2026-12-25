@@ -2,7 +2,7 @@ import { filesBufferText } from "./files-buffer-state.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SourceChange } from "../../api/types.ts";
 import {
-  applyBufferSourceChanged as applyBufferSourceChangedImpl,
+  applyBufferSourceChanges,
   applyBufferSourceChanges,
   applyBufferSourceResync,
   setBufferLiveHandlers,
@@ -26,7 +26,7 @@ function evt(
 }
 
 function applyBufferSourceChanged(projectId: string, event: SourceChange): void {
-  applyBufferSourceChangedImpl(projectId, "project", event);
+  applyBufferSourceChanges(projectId, "project", [event]);
 }
 
 function openLoaded(path: string, content: string, sha = "sha-a") {

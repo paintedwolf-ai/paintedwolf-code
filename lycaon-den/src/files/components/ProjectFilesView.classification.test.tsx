@@ -12,7 +12,7 @@ import { createNoticeStore, registerNoticePublisher } from "../../notices/notice
 import { selectProjectNoticeGroups } from "../../notices/notice-select.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { ProjectFilesView } from "./ProjectFilesView.tsx";
-import { applyBufferSourceChanged } from "../documents/buffer-live.ts";
+import { applyBufferSourceChanges } from "../documents/buffer-live.ts";
 import { editorReplica, resolveEditorDocument } from "../documents/editor-document.ts";
 import { applyFilesBufferDraft, applyFilesBufferEditorDocument, applyFilesBufferLoad, applyFilesBufferUnsupportedEncoding } from "../documents/project-files-buffer-io.ts";
 import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
@@ -29,9 +29,9 @@ function source(overrides: Partial<ProjectSourceReadResponse> = {}): ProjectSour
 }
 
 function changed() {
-  applyBufferSourceChanged(PROJECT, "project", {
+  applyBufferSourceChanges(PROJECT, "project", [{
     root_id: "r1", path: PATH, op: "write", origin: "external", changed_at: "2026-09-02T00:00:00Z",
-  });
+  }]);
 }
 
 async function mount(
