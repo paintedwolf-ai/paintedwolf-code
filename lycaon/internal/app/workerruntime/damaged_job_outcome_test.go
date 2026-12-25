@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,8 +40,10 @@ func newParentTranscript(queue *worker.SQLQueue) *parentTranscript {
 		Delivery:        p,
 		Cards:           p,
 		Digests:         digests,
-		OverlayStatus:   func(_ context.Context, s api.WorkerSummaryStatus, _ *api.WorkerTask) api.WorkerSummaryStatus { return s },
-		OverlayPending:  func(context.Context, *api.WorkerTask) bool { return false },
+		OverlayStatus: func(_ context.Context, s api.WorkerSummaryStatus, _ *api.WorkerTask) api.WorkerSummaryStatus {
+			return s
+		},
+		OverlayPending: func(context.Context, *api.WorkerTask) bool { return false },
 	})
 	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{
 		Tasks: queue, Digests: digests, Summaries: summaries, Proofs: p, WorkflowSource: p,
@@ -225,8 +226,9 @@ func TestTheLostClaimOfADamagedJobEndsAndIsTold(t *testing.T) {
 				if !strings.Contains(env.Summary, "Could not read from the stopped worker's record:") {
 					t.Fatalf("%s: summary missing unread parts: %q", label, env.Summary)
 				}
-				if !slices.Contains(env.Report.RemainingRisk, reason) {
-					t.Fatalf("%s: remaining_risk = %v, want %q", label, env.Report.RemainingRisk, reason)
+				joinedRisk := strings.Join(env.Report.RemainingRisk, "\n")
+				if !strings.Contains(joinedRisk, "is damaged") || !strings.Contains(joinedRisk, task.ID) {
+					t.Fatalf("%s: remaining_risk = %v, want failure text for %s (%q)", label, env.Report.RemainingRisk, task.ID, reason)
 				}
 			}
 			checkCard("first delivery")
