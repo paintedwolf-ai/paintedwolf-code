@@ -27,7 +27,7 @@ var joiningForms = []string{
 	"trap 'E' 0; R; F", "R > out; E", "{ echo \"$(E)\"; F; } > refused; G", "{ E; F; } > refused; G", "( E ) > refused || F",
 	"for x in 1 2; do { [[ $x = 1 ]] || R; E; } & done; G", "for x in 1 2; do { [[ $x = 2 ]] || R; E; F; } & done; R; G",
 	"f() { [[ $1 = go ]] || R; E; }; f go; f x & G", "f() { [[ $1 = go ]] || R; E; }; f go & f x; G",
-	"{ E & } > refused; F", "{ { E; F; } & } > refused", "{ E & F; } & R; G", "( E & R; F ) & G",
+	"{ E & } > refused; F", "for x in 1 2; do [[ $x = 1 ]] || R; E & done; F", "{ for x in 1 2; do [[ $x = 1 ]] || R; E & done; F; } & G", "{ { E; F; } & } > refused", "{ E & F; } & R; G", "( E & R; F ) & G",
 	"for x in 1 2; do eval '[[ $x = 1 ]] || R; E'; done; F", "for x in 1 2; do eval '[[ $x = 1 ]] || R; E' & done; F",
 	"for x in 1 2; do if [[ $x = 1 ]]; then E; else R; F; fi; done", "eval \"trap 'E' 0\"; R; F", "( trap 'E' 0; R ); F", "trap 'E; R; F' 0; G", `trap "E; [[ x = \"x\" ]]; R; F" 0; G`,
 }
