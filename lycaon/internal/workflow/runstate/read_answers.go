@@ -27,7 +27,7 @@ func (e *NotWrittenError) Unwrap() error { return e.Cause }
 // NotWritten marks a failed read before a write. An answer about the run and a
 // refusal are known, and stay as they are.
 func NotWritten(err error) error {
-	if _, notRunnable := IsNotRunnable(err); err == nil || notRunnable || EndsRun(err) || toolrejection.AsToolReject(err) != nil {
+	if err == nil || RunCannotContinue(err) || EndsRun(err) || toolrejection.AsToolReject(err) != nil {
 		return err
 	}
 	return &NotWrittenError{Cause: err}
