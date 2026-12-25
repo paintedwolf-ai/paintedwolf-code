@@ -16,11 +16,11 @@ type ChownTool struct {
 }
 
 type chownResult struct {
-	Path      string `json:"path"`
-	UIDBefore int    `json:"uid_before"`
-	GIDBefore int    `json:"gid_before"`
-	UIDAfter  int    `json:"uid_after"`
-	GIDAfter  int    `json:"gid_after"`
+	Path      string
+	UIDBefore int
+	GIDBefore int
+	UIDAfter  int
+	GIDAfter  int
 }
 
 // ChownInput is one ownership change. UID and GID are resolved identities;

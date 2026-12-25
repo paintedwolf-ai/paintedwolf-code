@@ -2,6 +2,7 @@ package native
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -93,6 +94,13 @@ func TestMutationBatchesRetainCommittedItemsOnLaterRefusal(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestInterruptedMutationReceiptRetainsCancellation(t *testing.T) {
+	output, err := interruptedMutationBatch(mkdirResponse{Created: []string{"done"}}, context.Canceled)
+	if !errors.Is(err, context.Canceled) || output == "" {
+		t.Fatalf("interruption lost receipt or identity: %q %v", output, err)
 	}
 }
 

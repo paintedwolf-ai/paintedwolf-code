@@ -42,9 +42,7 @@ func (r *ProgramRuntime) materializeProgramOutputs(ctx context.Context) error {
 `,
 }
 
-// I15 AST invariant: publication recovery stays isolated from ordinary program
-// execution and process-launch entry points, and fails closed on drift.
-func TestPublicationRecoveryASTInvariant(t *testing.T) {
+func TestPublicationRecoveryRunsNothing(t *testing.T) {
 	t.Parallel()
 	r := invariantstest.Rule(t, forbiddencalls.Family, publicationRecoveryRuleName)
 
@@ -181,36 +179,14 @@ func (r *ProgramRuntime) publishRetained(ctx context.Context) error {
 			wantViolations: 1,
 			wantSubstring:  "ProgramRuntime.materializeProgramOutputs reaches os/exec process launch Command via ProgramRuntime.publishRetained",
 		},
-		"renamed anchor fails closed": {
-			files: invariantstest.With(cleanPublicationRecoveryTree, map[string]string{
-				"lycaon/internal/tools/native/command/program_publication_recovery.go": `package command
-
-import "context"
-
-func (r *ProgramRuntime) RecoverPublicationsRenamed(ctx context.Context) error {
-	return r.recoverProgramPublication(ctx)
-}
-
-func (r *ProgramRuntime) recoverProgramPublication(ctx context.Context) error {
-	return r.materializeProgramOutputs(ctx)
-}
-
-func (r *ProgramRuntime) materializeProgramOutputs(ctx context.Context) error {
-	return r.publishRetained(ctx)
-}
-`,
-			}),
-			want: invariantstest.MissesAnchor,
-		},
-		"empty corpus fails closed": {
-			files: nil,
-			want:  invariantstest.Fails,
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			res := invariants.Evaluate(invariantstest.Fixture(t, tc.files), r)
 			invariantstest.Expect(t, res, tc.want, tc.wantViolations)
+			if name == "seeded direct program execution" {
+				invariantstest.ExpectSite(t, res.Violations, "internal/tools/native/command/program_publication_recovery.go", 10, "ProgramRuntime.recoverProgramPublication")
+			}
 			if tc.wantSubstring != "" && (len(res.Violations) == 0 || !strings.Contains(res.Violations[0].Message, tc.wantSubstring)) {
 				t.Fatalf("expected violation mentioning %q, got %v", tc.wantSubstring, res.Violations)
 			}

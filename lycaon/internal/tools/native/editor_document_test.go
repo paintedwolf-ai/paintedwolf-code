@@ -28,7 +28,6 @@ type fakeEditorDocuments struct {
 	docs  map[string]*tools.EditorDocumentText // rootID/path
 	// applied records every apply the tools asked for.
 	applied []tools.EditorDocumentEdit
-	batches [][]tools.EditorDocumentEdit
 	// moveOnce makes the first apply report a moved document and advance
 	// the text, the way a keystroke between read and apply does.
 	moveOnce func(doc *tools.EditorDocumentText)

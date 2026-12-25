@@ -46,8 +46,15 @@ func validateHintSuccessors(code string, entry guidance.HintEntry, codes map[str
 			return fmt.Errorf("%s: successor %q is not a known hint code", code, successor)
 		}
 	}
-	if strings.TrimSpace(entry.Status) == "deprecated" && successor == "" {
+	if strings.TrimSpace(entry.Status) != "deprecated" {
+		return nil
+	}
+	if successor == "" {
 		return fmt.Errorf("%s: deprecated hint requires x-paintedwolf-successor naming the replacement", code)
+	}
+	// Only a hint is never evaluated, so any other kind still decides.
+	if entry.Kind != "hint" {
+		return fmt.Errorf("%s: a deprecated code must be a hint, but its %s rule still decides", code, entry.Kind)
 	}
 	return nil
 }

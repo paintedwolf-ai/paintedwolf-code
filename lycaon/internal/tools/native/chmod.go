@@ -23,9 +23,9 @@ type ChmodTool struct {
 }
 
 type chmodResult struct {
-	Path       string `json:"path"`
-	ModeBefore string `json:"mode_before"`
-	ModeAfter  string `json:"mode_after"`
+	Path       string
+	ModeBefore string
+	ModeAfter  string
 }
 
 // Chmod applies one mode specification to each path under scope, review and

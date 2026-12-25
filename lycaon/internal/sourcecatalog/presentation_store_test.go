@@ -1,6 +1,7 @@
 package sourcecatalog
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -46,7 +47,7 @@ func TestPresentationPagerSharesBoundsAndDiscardsReleasedState(t *testing.T) {
 func TestProjectionRowsPropagatesPagerStorageFull(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
 	catalog := New()
-	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(t.Context())) })
+	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.WithoutCancel(t.Context()))) })
 	projection, err := catalog.Directories.NewProjectionRows(t.Context(), "project", Root{ID: "root", Path: t.TempDir()})
 	testutil.FailErr(t, "create projection", err)
 	defer projection.Close()
