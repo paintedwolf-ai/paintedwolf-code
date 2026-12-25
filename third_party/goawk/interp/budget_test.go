@@ -115,7 +115,8 @@ func TestBudgetMetersFieldsBeforeCreatingThem(t *testing.T) {
 // once for each holder. A program that lets go of each one pays for one.
 func TestBudgetMetersTheRecordsAProgramKeeps(t *testing.T) {
 	const size, records = 10000, 100
-	record := fmt.Sprintf(`$0 = sprintf("%%%ds", "")`, size)
+	// The second field holds the bytes, so that a new first one keeps them.
+	record := fmt.Sprintf(`$0 = sprintf("x %%0%dd", 1)`, size)
 	loop := func(body string) string {
 		return fmt.Sprintf(`BEGIN { %s; for (i = 0; i < %d; i++) a[i] = ""; for (i = 0; i < %d; i++) { $1 = i; %s } }`, record, records, records, body)
 	}
