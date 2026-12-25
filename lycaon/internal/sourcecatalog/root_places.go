@@ -203,6 +203,7 @@ func (p *rootPlaces) resolveWithin(ctx context.Context, roots []Root, resolveAnd
 		return false
 	}
 }
+
 // resolvePhysicalDir resolves rootPath's physical directory outside store and
 // delivery locks. When resolution fails it reports ("", false) so an unknown
 // place is never cached as known and is retried once the drive answers.
