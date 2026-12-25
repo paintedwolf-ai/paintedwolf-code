@@ -67,33 +67,37 @@ type writer struct{}
 func (writer) note(facts map[string]any) { facts["place"] = 1 }
 `
 	rule := invariantstest.Rule(t, refusalwrites.Family, "refusals-are-changed-only-as-copies")
+	const ownerFile = "internal/owner/owner.go"
+	const defaultFuncKey = "github.com/lycaon/lycaon/internal/owner.f"
 	for name, tc := range map[string]struct {
 		source string
 		sites  int
+		line   int
+		key    string
 	}{
-		"made here":                            {`func f() { r := fresh(); r.Data["place"] = 1 }`, 0},
-		"cloned here":                          {`func f(r *toolrejection.ToolReject) { r = r.Clone(); r.Data["place"] = 1; r.Code = "x" }`, 0},
-		"a parameter":                          {`func f(r *toolrejection.ToolReject) { r.Data["place"] = 1 }`, 1},
-		"a parameter's field":                  {`func f(r *toolrejection.ToolReject) { r.Code = "x" }`, 1},
-		"taken from an error":                  {`func f(err error) { var r *toolrejection.ToolReject; if errors.As(err, &r) { r.Data["place"] = 1 } }`, 1},
-		"amended from an error":                {`func f(err error) { if r, _ := toolrejection.Amend(err); r != nil { r.Data["place"] = 1 } }`, 0},
-		"passed on by a helper":                {`func f(r *toolrejection.ToolReject) { given(r).Data["place"] = 1 }`, 1},
-		"a copy passed on by a helper":         {`func f(r *toolrejection.ToolReject) { given(r.Clone()).Data["place"] = 1 }`, 0},
-		"kept in a field":                      {`func (k *keeper) f() { k.kept.Data["place"] = 1 }`, 1},
-		"a copy of a kept one":                 {`func (k *keeper) f() { r := k.kept.Clone(); r.Data["place"] = 1 }`, 0},
-		"a shallow copy":                       {`func f(r *toolrejection.ToolReject) { s := *r; s.Data["place"] = 1 }`, 1},
-		"a shallow copy with a map of its own": {`func f(r *toolrejection.ToolReject) { s := *r; s.Data = maps.Clone(r.Data); s.Data["place"] = 1 }`, 0},
-		"a nested map of a shallow copy": {`func f(r *toolrejection.ToolReject) {
+		"made here":                            {source: `func f() { r := fresh(); r.Data["place"] = 1 }`},
+		"cloned here":                          {source: `func f(r *toolrejection.ToolReject) { r = r.Clone(); r.Data["place"] = 1; r.Code = "x" }`},
+		"a parameter":                          {source: `func f(r *toolrejection.ToolReject) { r.Data["place"] = 1 }`, sites: 1},
+		"a parameter's field":                  {source: `func f(r *toolrejection.ToolReject) { r.Code = "x" }`, sites: 1},
+		"taken from an error":                  {source: `func f(err error) { var r *toolrejection.ToolReject; if errors.As(err, &r) { r.Data["place"] = 1 } }`, sites: 1},
+		"amended from an error":                {source: `func f(err error) { if r, _ := toolrejection.Amend(err); r != nil { r.Data["place"] = 1 } }`},
+		"passed on by a helper":                {source: `func f(r *toolrejection.ToolReject) { given(r).Data["place"] = 1 }`, sites: 1},
+		"a copy passed on by a helper":         {source: `func f(r *toolrejection.ToolReject) { given(r.Clone()).Data["place"] = 1 }`},
+		"kept in a field":                      {source: `func (k *keeper) f() { k.kept.Data["place"] = 1 }`, sites: 1, key: "(*github.com/lycaon/lycaon/internal/owner.keeper).f"},
+		"a copy of a kept one":                 {source: `func (k *keeper) f() { r := k.kept.Clone(); r.Data["place"] = 1 }`},
+		"a shallow copy":                       {source: `func f(r *toolrejection.ToolReject) { s := *r; s.Data["place"] = 1 }`, sites: 1},
+		"a shallow copy with a map of its own": {source: `func f(r *toolrejection.ToolReject) { s := *r; s.Data = maps.Clone(r.Data); s.Data["place"] = 1 }`},
+		"a nested map of a shallow copy": {source: `func f(r *toolrejection.ToolReject) {
 	s := *r
 	s.Data = maps.Clone(r.Data)
 	if inner, ok := s.Data["inner"].(map[string]any); ok {
 		inner["place"] = 1
 	}
-}`, 1},
-		"facts given to a function that writes": {`func f(r *toolrejection.ToolReject) { note(r.Data) }`, 1},
-		"facts given through an interface":      {`func f(n noter, r *toolrejection.ToolReject) { n.note(r.Data) }`, 1},
-		"a function value":                      {`func f(g func(map[string]any), r *toolrejection.ToolReject) { g(r.Data) }`, 1},
-		"returned by a function value":          {`func f(g func() *toolrejection.ToolReject) { g().Data["place"] = 1 }`, 1},
+}`, sites: 1, line: 30},
+		"facts given to a function that writes": {source: `func f(r *toolrejection.ToolReject) { note(r.Data) }`, sites: 1},
+		"facts given through an interface":      {source: `func f(n noter, r *toolrejection.ToolReject) { n.note(r.Data) }`, sites: 1},
+		"a function value":                      {source: `func f(g func(map[string]any), r *toolrejection.ToolReject) { g(r.Data) }`, sites: 1},
+		"returned by a function value":          {source: `func f(g func() *toolrejection.ToolReject) { g().Data["place"] = 1 }`, sites: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -101,11 +105,24 @@ func (writer) note(facts map[string]any) { facts["place"] = 1 }
 			if tc.sites > 0 {
 				outcome = invariantstest.Violates
 			}
-			result := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
+			corpus := invariantstest.Fixture(t, map[string]string{
 				"lycaon/internal/toolrejection/tool_reject.go": refusalFixture,
-				"lycaon/internal/owner/owner.go":               head + "\n" + tc.source + "\n",
-			}), rule)
+				"lycaon/" + ownerFile:                          head + "\n" + tc.source + "\n",
+			})
+			defer corpus.Close()
+			result := invariants.Evaluate(corpus, rule)
 			invariantstest.Expect(t, result, outcome, tc.sites)
+			if outcome == invariantstest.Violates {
+				line := tc.line
+				if line == 0 {
+					line = 26
+				}
+				key := tc.key
+				if key == "" {
+					key = defaultFuncKey
+				}
+				invariantstest.ExpectSite(t, result.Violations, ownerFile, line, key)
+			}
 		})
 	}
 }
