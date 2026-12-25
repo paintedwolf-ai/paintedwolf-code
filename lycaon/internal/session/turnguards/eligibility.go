@@ -3,7 +3,6 @@ package turnguards
 import (
 	"context"
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 
@@ -57,7 +56,6 @@ func (m *Service) evaluateFinishEligibility(
 	implState := sr.State
 
 	snap := sr.Progress
-	progressReadFailed := sr.ProgressErr != nil
 
 	runID := strings.TrimSpace(snap.RunID)
 	if runID == "" && m.workflows != nil && m.workflows.Runs != nil {
@@ -67,10 +65,8 @@ func (m *Service) evaluateFinishEligibility(
 	}
 	intentID := currentIntentID(history)
 
-	progressVersion, progressVersionOK := progressVersionInt64(snap.DocumentVersion())
-	if !progressVersionOK {
-		progressReadFailed = true
-	}
+	// The evaluation judges a version that cannot be read.
+	progressVersion, _ := snap.StoredVersion()
 
 	var inputs workeroutcomes.EligibilityInputs
 	if m.state == nil {
@@ -130,7 +126,7 @@ func (m *Service) evaluateFinishEligibility(
 	req := workeroutcomes.ReportEligibilityRequest{
 		Inputs:                    inputs,
 		Progress:                  snap,
-		ProgressReadFailed:        progressReadFailed,
+		ProgressUnread:            sr.ProgressErr,
 		SurfaceMayFinish:          surfaceMayFinish,
 		HostCycleTurn:             hostCycleTurn,
 		DirectUserSideReply:       directSideReply,
@@ -142,13 +138,6 @@ func (m *Service) evaluateFinishEligibility(
 	}
 	decision := workeroutcomes.EvaluateReportEligibility(req)
 	return decision, implState
-}
-
-func progressVersionInt64(v uint64) (int64, bool) {
-	if v > math.MaxInt64 {
-		return 0, false
-	}
-	return int64(v), true
 }
 
 func currentIntentID(history []api.Message) string {

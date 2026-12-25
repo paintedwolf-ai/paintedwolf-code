@@ -2,11 +2,8 @@ package worker
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session"
@@ -79,10 +76,14 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
-	msg, failure := q.executionFailure(claimed, runErr, false)
+	msg, failure, _ := executionFailure(q.failureCatalog, runErr)
 	task := claimed
 	if strings.TrimSpace(task.WorkspaceRoot) == "" {
-		if loaded, ok := q.store.getTask(ctx, claimed.ID); ok && loaded != nil {
+		loaded, ok, err := q.store.readTask(ctx, claimed.ID)
+		if err != nil {
+			return false, fmt.Errorf("read worker %s to keep its changes: %w", claimed.ID, err)
+		}
+		if ok {
 			loaded.ClaimToken = claimed.ClaimToken
 			task = loaded
 		}
@@ -115,7 +116,14 @@ func (q *SQLQueue) retryAdmitted(ctx context.Context, claimed *api.WorkerTask, r
 	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
-	msg, failure := q.executionFailure(claimed, runErr, true)
+	msg, failure, outage := executionFailure(q.failureCatalog, runErr)
+	if outage {
+		spent, _, err := q.AttemptsSpent(ctx, claimed.ID)
+		if err != nil {
+			return false, err
+		}
+		failure.RetryNotBeforeMs = q.store.now().Add(outagePause(claimed, spent, runErr)).UnixMilli()
+	}
 	won, err := q.store.RetryJob(ctx, claimed, msg, failure)
 	if err != nil || !won {
 		return won, err
@@ -125,62 +133,23 @@ func (q *SQLQueue) retryAdmitted(ctx context.Context, claimed *api.WorkerTask, r
 	return true, nil
 }
 
+func (q *SQLQueue) AttemptsSpent(ctx context.Context, jobID string) (int, bool, error) {
+	report, acceptedAt, err := latestAcceptedReport(ctx, q.store.queries, jobID)
+	if err != nil {
+		return 0, false, err
+	}
+	spent, err := q.store.queries.CountWorkerAttemptsAfter(ctx, db.CountWorkerAttemptsAfterParams{WorkerJobID: jobID, After: acceptedAt})
+	return int(spent), report != nil, err
+}
+
 func (q *SQLQueue) Park(ctx context.Context, claimed *api.WorkerTask) (bool, error) {
 	return admitWorkerTransition(ctx, q, claimed, func() (bool, error) {
-		return q.parkAdmitted(ctx, claimed)
+		won, err := q.store.ParkJob(ctx, claimed)
+		if err == nil && won {
+			q.changes.byID(ctx, claimed.ID)
+		}
+		return won, err
 	})
-}
-
-func (q *SQLQueue) parkAdmitted(ctx context.Context, claimed *api.WorkerTask) (bool, error) {
-	won, err := q.store.ParkJob(ctx, claimed)
-	if err == nil && won {
-		q.changes.byID(ctx, claimed.ID)
-	}
-	return won, err
-}
-
-// ResumeReadyWaits atomically expires deadlines and makes every resolved worker runnable.
-func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
-	now := timelayout.Format(time.Now().UTC())
-	tx, err := q.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	queries := q.store.queries.WithTx(tx)
-	if _, err := queries.ExpireWorkerWaitLeases(ctx, db.ExpireWorkerWaitLeasesParams{
-		UpdatedAt: now, ResolvedAt: sql.NullString{String: now, Valid: true}, ExpiredBefore: sql.NullString{String: now, Valid: true},
-	}); err != nil {
-		return 0, err
-	}
-	ready, err := queries.ListReadyWaitingWorkerJobIDs(ctx)
-	if err != nil {
-		return 0, err
-	}
-	jobIDs := make([]string, 0, len(ready))
-	for _, value := range ready {
-		if jobID := db.StringFromNull(value); jobID != "" {
-			jobIDs = append(jobIDs, jobID)
-		}
-	}
-	for _, jobID := range jobIDs {
-		changed, err := queries.ResumeWaitingWorkerJob(ctx, jobID)
-		if err != nil {
-			return 0, err
-		}
-		if changed == 1 {
-			if err := q.store.jobs.EnqueueJobEventTx(ctx, tx, q.store.outbox, jobID); err != nil {
-				return 0, err
-			}
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
-	if len(jobIDs) > 0 {
-		q.NotifyRunnable()
-	}
-	return len(jobIDs), nil
 }
 
 // hasLayeredOverlayDivergence answers from a branch's view when it has one: whether the worker changed

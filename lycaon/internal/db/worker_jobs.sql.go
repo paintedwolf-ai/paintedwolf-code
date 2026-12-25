@@ -268,6 +268,23 @@ func (q *Queries) CountRunningWorkerJobs(ctx context.Context, executionTarget st
 	return count, err
 }
 
+const countWorkerAttemptsAfter = `-- name: CountWorkerAttemptsAfter :one
+SELECT COUNT(*) FROM worker_attempts
+WHERE worker_job_id = ?1 AND status != 'suspended' AND started_at > ?2
+`
+
+type CountWorkerAttemptsAfterParams struct {
+	WorkerJobID string `json:"worker_job_id"`
+	After       string `json:"after"`
+}
+
+func (q *Queries) CountWorkerAttemptsAfter(ctx context.Context, arg CountWorkerAttemptsAfterParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countWorkerAttemptsAfter, arg.WorkerJobID, arg.After)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const expireWorkerWaitLeases = `-- name: ExpireWorkerWaitLeases :execrows
 UPDATE wait_leases
 SET status = 'timed_out', winner_json = '{"kind":"timer"}',
@@ -809,8 +826,8 @@ func (q *Queries) InsertWorkerResult(ctx context.Context, arg InsertWorkerResult
 	return err
 }
 
-const lastFailedWorkerAcceptedReport = `-- name: LastFailedWorkerAcceptedReport :one
-SELECT CAST(json_extract(m.tool_result_json,'$.worker_report') AS TEXT) AS acceptance
+const latestAcceptedWorkerReport = `-- name: LatestAcceptedWorkerReport :one
+SELECT CAST(json_extract(m.tool_result_json,'$.worker_report') AS TEXT) AS acceptance, m.ts AS accepted_at
 FROM messages m JOIN worker_jobs w ON m.session_id = w.child_session_id AND m.worker_job_id = w.id
 WHERE w.id = ?1 AND m.role = 'tool'
   AND json_extract(m.tool_result_json, '$.tool') = 'complete_leg'
@@ -819,11 +836,16 @@ WHERE w.id = ?1 AND m.role = 'tool'
 ORDER BY m.ord DESC LIMIT 1
 `
 
-func (q *Queries) LastFailedWorkerAcceptedReport(ctx context.Context, jobID string) (string, error) {
-	row := q.db.QueryRowContext(ctx, lastFailedWorkerAcceptedReport, jobID)
-	var acceptance string
-	err := row.Scan(&acceptance)
-	return acceptance, err
+type LatestAcceptedWorkerReportRow struct {
+	Acceptance string `json:"acceptance"`
+	AcceptedAt string `json:"accepted_at"`
+}
+
+func (q *Queries) LatestAcceptedWorkerReport(ctx context.Context, jobID string) (LatestAcceptedWorkerReportRow, error) {
+	row := q.db.QueryRowContext(ctx, latestAcceptedWorkerReport, jobID)
+	var i LatestAcceptedWorkerReportRow
+	err := row.Scan(&i.Acceptance, &i.AcceptedAt)
+	return i, err
 }
 
 const listBlockedWorkerPrerequisites = `-- name: ListBlockedWorkerPrerequisites :many
@@ -1132,6 +1154,50 @@ func (q *Queries) ListMergeApplyingWorkerJobIDs(ctx context.Context) ([]string, 
 	return items, nil
 }
 
+const listParkedWorkerWaits = `-- name: ListParkedWorkerWaits :many
+SELECT wl.id, wl.session_id, w.id AS worker_job_id, wl.conditions_json
+FROM wait_leases wl
+JOIN worker_jobs w ON w.id = wl.worker_job_id
+WHERE wl.status = 'armed' AND w.status = 'waiting'
+ORDER BY wl.id
+`
+
+type ListParkedWorkerWaitsRow struct {
+	ID             string `json:"id"`
+	SessionID      string `json:"session_id"`
+	WorkerJobID    string `json:"worker_job_id"`
+	ConditionsJson string `json:"conditions_json"`
+}
+
+// The armed waits of jobs that are parked on them. A job still running is not parked yet.
+func (q *Queries) ListParkedWorkerWaits(ctx context.Context) ([]ListParkedWorkerWaitsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listParkedWorkerWaits)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListParkedWorkerWaitsRow
+	for rows.Next() {
+		var i ListParkedWorkerWaitsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.WorkerJobID,
+			&i.ConditionsJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPendingOverlayWorkerJobs = `-- name: ListPendingOverlayWorkerJobs :many
 SELECT id, parent_session_id FROM worker_jobs
 WHERE status = 'complete' AND merge_status = 'pending'
@@ -1384,8 +1450,8 @@ func (q *Queries) ListProjectWorkerJobs(ctx context.Context, arg ListProjectWork
 	return items, nil
 }
 
-const listReadyWaitingWorkerJobIDs = `-- name: ListReadyWaitingWorkerJobIDs :many
-SELECT DISTINCT wl.worker_job_id
+const listReadyWaitingWorkerJobs = `-- name: ListReadyWaitingWorkerJobs :many
+SELECT DISTINCT w.id AS worker_job_id, wl.session_id
 FROM wait_leases wl
 JOIN worker_jobs w ON w.id = wl.worker_job_id
 WHERE wl.status IN (
@@ -1395,22 +1461,27 @@ WHERE wl.status IN (
 )
   AND wl.resume_delivered_at IS NULL
   AND w.status = 'waiting'
-ORDER BY wl.worker_job_id
+ORDER BY w.id
 `
 
-func (q *Queries) ListReadyWaitingWorkerJobIDs(ctx context.Context) ([]sql.NullString, error) {
-	rows, err := q.db.QueryContext(ctx, listReadyWaitingWorkerJobIDs)
+type ListReadyWaitingWorkerJobsRow struct {
+	WorkerJobID string `json:"worker_job_id"`
+	SessionID   string `json:"session_id"`
+}
+
+func (q *Queries) ListReadyWaitingWorkerJobs(ctx context.Context) ([]ListReadyWaitingWorkerJobsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listReadyWaitingWorkerJobs)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []sql.NullString
+	var items []ListReadyWaitingWorkerJobsRow
 	for rows.Next() {
-		var worker_job_id sql.NullString
-		if err := rows.Scan(&worker_job_id); err != nil {
+		var i ListReadyWaitingWorkerJobsRow
+		if err := rows.Scan(&i.WorkerJobID, &i.SessionID); err != nil {
 			return nil, err
 		}
-		items = append(items, worker_job_id)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

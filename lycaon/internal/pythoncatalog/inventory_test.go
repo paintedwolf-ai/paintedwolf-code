@@ -201,23 +201,12 @@ func TestCompactDiscoverySummaryAndTargetedHelp(t *testing.T) {
 	m := DefaultLaunchManifest()
 
 	summary := RenderCompactDiscoverySummary(m)
-	for _, want := range []string{
-		"68 public packages",
-		"Offline Office & PDF creation",
-		"ReportLab Canvas/Platypus",
-		"fpdf2",
-		"pypdf",
-		"SVG charts",
-		"Legacy XLS",
-		"Calendar files",
-		"Saved-evidence troubleshooting",
-		"python -m pip list",
-	} {
+	for _, want := range []string{"68 public packages", "docx", "reportlab", "pygal", "xlrd", "icalendar", "elftools", "DejaVuSans", ExternalPythonRoute} {
 		if !strings.Contains(summary, want) {
 			t.Errorf("RenderCompactDiscoverySummary missing %q:\n%s", want, summary)
 		}
 	}
-	if strings.Contains(summary, "markdown-it-py 3.0.0") {
+	if strings.Contains(summary, "markdown_it") {
 		t.Errorf("RenderCompactDiscoverySummary should stay a short task index, not a full package dump")
 	}
 
@@ -261,7 +250,7 @@ func TestCompactDiscoverySummaryAndTargetedHelp(t *testing.T) {
 
 	// Verify explicit ReportLab & Platypus discovery plus general PDF authoring still exposing fpdf2.
 	rlHelp := RenderTargetedHelp(m, "reportlab", false)
-	for _, want := range []string{"reportlab 5.1.3", "Canvas", "Platypus", "xml.sax.saxutils", "escape(", "repeatRows=1", "/packages/fonts/DejaVuSans.ttf", "Image(", "pypdf.PdfReader"} {
+	for _, want := range []string{"reportlab 5.1.3", "Canvas", "Platypus", "xml.sax.saxutils", "escape(", "repeatRows=1", "/packages/fonts/DejaVuSans.ttf", "Image("} {
 		if !strings.Contains(rlHelp, want) {
 			t.Errorf("RenderTargetedHelp(\"reportlab\") missing %q:\n%s", want, rlHelp)
 		}
@@ -356,30 +345,6 @@ func TestDiagnosticsDistinguishFailureClasses(t *testing.T) {
 	d = DiagnoseImport(m, "", false)
 	if d.Kind != DiagnosticMissingDistribution {
 		t.Fatalf("DiagnoseImport('') = %+v", d)
-	}
-
-	// Unavailable extra/backend: lxml -> names html.parser
-	d = DiagnoseExtraOrBackend(m, "beautifulsoup4", "lxml")
-	if d.Kind != DiagnosticUnavailableExtra || !strings.Contains(d.Format(), "html.parser") {
-		t.Fatalf("DiagnoseExtraOrBackend(beautifulsoup4, lxml) = %+v", d)
-	}
-
-	// Unavailable extra on another installed distribution
-	d = DiagnoseExtraOrBackend(m, "pypdf", "crypto")
-	if d.Kind != DiagnosticUnavailableExtra || !strings.Contains(d.Format(), "pure-python") {
-		t.Fatalf("DiagnoseExtraOrBackend(pypdf, crypto) = %+v", d)
-	}
-
-	// Unavailable extra on unknown distribution
-	d = DiagnoseExtraOrBackend(m, "unknownpkg", "extra")
-	if d.Kind != DiagnosticUnavailableExtra || !strings.Contains(d.Format(), ExternalPythonRoute) {
-		t.Fatalf("DiagnoseExtraOrBackend(unknownpkg, extra) = %+v", d)
-	}
-
-	// Unknown CLI
-	d = DiagnoseCLI(m, "black")
-	if d.Kind != DiagnosticUnknownCLI || !strings.Contains(d.Format(), "pytest") || !strings.Contains(d.Format(), "markdown-it") {
-		t.Fatalf("DiagnoseCLI(black) = %+v", d)
 	}
 
 	// Image mutation

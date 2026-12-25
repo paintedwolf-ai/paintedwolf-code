@@ -35,7 +35,7 @@ type SelectResult struct {
 	OverflowNotice *OverflowSummary     `json:"overflow,omitempty"`
 }
 
-// TerminalSelection reports a selected handle that ended without undelivered matches.
+// TerminalSelection reports a selected handle that ended with no match to tell.
 type TerminalSelection struct {
 	Handle    string          `json:"handle"`
 	Outcome   TerminalOutcome `json:"outcome"`
@@ -193,6 +193,7 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 	usedBytes := 0
 	var overflow *OverflowSummary
 
+	heldBack := map[string]bool{}
 	nowStr := now.UTC().Format(time.RFC3339Nano)
 	for i := range regs {
 		reg := &regs[i]
@@ -207,7 +208,17 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 			continue
 		}
 		watchClaimed := false
+		may := matchAuthority(ctx, s, *reg)
 		for _, m := range pending {
+			// What cannot be checked now stays pending and holds back nothing else.
+			answer := may(m.SourceKind)
+			if errors.Is(answer.err, ErrSourceUnchecked) {
+				heldBack[reg.WatchID] = true
+				continue
+			}
+			if answer.err != nil {
+				return SelectResult{}, false, answer.err
+			}
 			hasClaim, alreadyAdmitted, existingReceipt, err := presentationClaimStateTx(ctx, tx, owner, m.OccurrenceID)
 			if err != nil {
 				return SelectResult{}, false, err
@@ -220,6 +231,9 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 			}
 			m.Handle = reg.Handle
 			m.SharedPresentation = hasClaim
+			if !answer.allowed || m.Restricted {
+				m = redactRecordedMatch(m, reg.WatchID, answer.reason)
+			}
 			entryBytes := len(m.Evidence) + 64
 			if len(claimed) > 0 && usedBytes+entryBytes > MaxBatchBytes {
 				break
@@ -231,7 +245,11 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 		}
 		if watchClaimed {
 			if reg.Lifecycle.Overflow != nil {
-				overflow = reg.Lifecycle.Overflow
+				if allowed, _, err := everyCondition(*reg, may); err != nil {
+					return SelectResult{}, false, err
+				} else if allowed {
+					overflow = reg.Lifecycle.Overflow
+				}
 			}
 			watchIDs = append(watchIDs, reg.WatchID)
 		}
@@ -241,11 +259,6 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 		projectID := owner.ProjectID
 		if projectID == "" && len(regs) > 0 {
 			projectID = regs[0].Owner.ProjectID
-		}
-		if hidden, err := filterDeliveryTx(ctx, s, tx, owner, claimed, nil); err != nil {
-			return SelectResult{}, false, err
-		} else if hidden {
-			overflow = nil
 		}
 		if err := acknowledgeOverflowTx(ctx, tx, overflow); err != nil {
 			return SelectResult{}, false, err
@@ -291,6 +304,10 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 
 	for _, reg := range regs {
 		if reg.Lifecycle.State != StateTerminal {
+			continue
+		}
+		// A wait goes on for what is held back, but not past the watch's own expiry.
+		if heldBack[reg.WatchID] && reg.Lifecycle.ExpiresAt.After(now) {
 			continue
 		}
 		receiptID := reg.Lifecycle.FinalReceiptID

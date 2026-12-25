@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -114,9 +115,10 @@ type Service struct {
 	// Release makes a round's job, enqueued held, claimable once the round
 	// is recorded.
 	Release func(ctx context.Context, jobID string) error
-	// WakeParked settles a parked round's wait because an instruction
-	// arrived; the worker resumes and reads it at its next model call.
-	WakeParked func(ctx context.Context, jobID string) error
+	// ResumeReadyWaits resumes workers whose waits are over, which an unread
+	// instruction makes them. The queue asks on its own; asking after a stored
+	// instruction only has the worker read it sooner.
+	ResumeReadyWaits func(ctx context.Context) (int, error)
 
 	// locks serializes operations on one worker so admission and result
 	// disposition observe one consistent state.
@@ -212,11 +214,7 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 			return Receipt{}, err
 		}
 		latest, _ := snap.Latest()
-		if snap.Facts.Latest != nil && snap.Facts.Latest.Parked {
-			if err := s.WakeParked(ctx, latest.JobID); err != nil {
-				return Receipt{}, err
-			}
-		}
+		s.askForReadyWaits(ctx)
 		return Receipt{Worker: w.Name, Outcome: api.WorkerInstructOutcomeQueued, State: view.State, Round: latest.Ordinal, JobID: latest.JobID, AgentType: w.AgentType, InstructionSeq: m.Seq}, nil
 	}
 	jobID, target, err := enqueue(ctx, RoundJob{Worker: w, Instructions: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope})
@@ -289,9 +287,18 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 				receipt.JobID = r.JobID
 			}
 		}
+		s.askForReadyWaits(ctx)
 		return receipt, true, nil
 	}
 	return Receipt{}, false, workerrecords.ErrOperationConflict
+}
+
+// askForReadyWaits follows a stored instruction. The instruction stands whether
+// or not the queue can answer now.
+func (s *Service) askForReadyWaits(ctx context.Context) {
+	if _, err := s.ResumeReadyWaits(ctx); err != nil {
+		slog.WarnContext(ctx, "waits not checked after an instruction; the queue asks again", "error", err)
+	}
 }
 
 // Shelve leaves a result's changes unlanded on purpose and accounts for it.
