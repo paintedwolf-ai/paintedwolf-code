@@ -50,7 +50,7 @@ type record struct {
 	// Empty entries mean unknown and are resolved by the background build.
 	rootPhys []string
 	scoped   bool
-	snapshot  Snapshot
+	snapshot Snapshot
 	// bytes is the retained size of the published generation, zero while cold.
 	bytes               int64
 	stale               bool

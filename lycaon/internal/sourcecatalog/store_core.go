@@ -595,6 +595,19 @@ func (c *TreeStores) invalidateTrees(rootPath string, paths []string, through re
 			core.mu.Unlock()
 			continue
 		}
+		if _, ok := s.(*indexStore); ok && len(changed) > 0 {
+			filtered := changed[:0]
+			for _, rel := range changed {
+				if !skippedIndexPath(rel) {
+					filtered = append(filtered, rel)
+				}
+			}
+			if len(filtered) == 0 {
+				core.mu.Unlock()
+				continue
+			}
+			changed = filtered
+		}
 		swept := len(changed) == 0 && core.sweptThrough(rootPath, through)
 		if index, ok := s.(*indexStore); ok && !swept {
 			index.invalidateObservationsLocked(changed)

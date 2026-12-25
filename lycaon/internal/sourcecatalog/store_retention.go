@@ -556,8 +556,8 @@ type TreeStores struct {
 	// watch opens a root's change watch; nil leaves roots unwatched.
 	watch func(context.Context, string) error
 	// resolveRoot overrides filepath.EvalSymlinks in tests; nil uses filepath.EvalSymlinks.
-	resolveRoot func(string) (string, error)
-	Directories *Directories
+	resolveRoot     func(string) (string, error)
+	Directories     *Directories
 	scopesMu        sync.RWMutex
 	scopes          ScopeProvider
 	sharedStructure sharedStructureCoordinator

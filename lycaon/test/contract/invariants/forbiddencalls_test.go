@@ -186,7 +186,7 @@ const changeTokenAPI = "package sourcesnapshot\nfunc ChangeToken() string { retu
 func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
 	t.Parallel()
 	const file = "internal/probe/probe.go"
-	const watchAPI = "package repochange\ntype Epoch struct{ Value uint64 }\nfunc CurrentEpoch() Epoch { return Epoch{} }\nfunc EpochCurrent(Epoch) bool { return true }\nfunc Coverage() bool { return true }\nfunc DirWatched() bool { return true }\n"
+	const watchAPI = "package repochange\ntype Epoch struct{ Value uint64 }\nfunc CurrentEpoch() Epoch { return Epoch{} }\nfunc EpochCurrent(Epoch) bool { return true }\nfunc EpochCurrentByKey(Epoch) bool { return true }\nfunc Coverage() bool { return true }\nfunc CoverageByKey() bool { return true }\nfunc DirWatched() bool { return true }\n"
 	const imports = "package probe\nimport watch \"github.com/lycaon/lycaon/internal/repochange\"\n"
 	const source = imports +
 		"type editor struct { epoch int }\n" +
@@ -243,7 +243,7 @@ func TestInventoryTokenNeedsWatchTrust(t *testing.T) {
 		tc := argumentCase{
 			"epoch-fast-paths-consult-watch-coverage", "internal/probe/probe.go", head + body,
 			"", " && snapshot.ChangeTokenTrusted()", 5, map[string]string{
-				"lycaon/internal/repochange/notify.go":    "package repochange\ntype Epoch struct{}\nfunc EpochCurrent(Epoch) bool { return true }\nfunc Coverage() bool { return true }\nfunc DirWatched() bool { return true }\n",
+				"lycaon/internal/repochange/notify.go":    "package repochange\ntype Epoch struct{}\nfunc EpochCurrent(Epoch) bool { return true }\nfunc EpochCurrentByKey(Epoch) bool { return true }\nfunc Coverage() bool { return true }\nfunc CoverageByKey() bool { return true }\nfunc DirWatched() bool { return true }\n",
 				"lycaon/internal/sourcesnapshot/store.go": "package sourcesnapshot\nimport watch \"github.com/lycaon/lycaon/internal/repochange\"\nfunc ChangeToken() string { return \"stored\" }\nfunc ChangeTokenTrusted() bool { return watch.Coverage() }\n",
 				"lycaon/internal/db/rows.go":              "package db\ntype SaveParams struct{ Seen string `json:\"seen\"` }\ntype Row struct{ Seen string `json:\"seen\"` }\n",
 			},
@@ -257,7 +257,7 @@ func TestInventoryTokenNeedsWatchTrust(t *testing.T) {
 func TestUnbuiltFilesNeedWatchTrust(t *testing.T) {
 	t.Parallel()
 	support := map[string]string{
-		"lycaon/internal/repochange/notify.go":    "package repochange\n\ntype Epoch struct{}\n\nfunc CurrentEpoch() bool { return true }\nfunc EpochCurrent() bool { return true }\nfunc Coverage() bool { return true }\nfunc DirWatched() bool { return true }\n",
+		"lycaon/internal/repochange/notify.go":    "package repochange\n\ntype Epoch struct{}\n\nfunc CurrentEpoch() bool { return true }\nfunc EpochCurrent() bool { return true }\nfunc EpochCurrentByKey() bool { return true }\nfunc Coverage() bool { return true }\nfunc CoverageByKey() bool { return true }\nfunc DirWatched() bool { return true }\n",
 		"lycaon/internal/sourcesnapshot/token.go": changeTokenAPI,
 	}
 	const key = "internal/probe/probe.go:watcher.probe"
@@ -296,7 +296,7 @@ func TestEpochCoverageCallResolutionIgnoresUnimportedMethods(t *testing.T) {
 	t.Parallel()
 	rule := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "epoch-fast-paths-consult-watch-coverage"))
 	base := map[string]string{
-		"lycaon/internal/repochange/notify.go":    "package repochange\n\ntype Epoch struct{}\n\nfunc EpochCurrent(root string, epoch any) bool { return false }\nfunc Coverage(root string) bool { return false }\nfunc DirWatched(root string) bool { return false }\n",
+		"lycaon/internal/repochange/notify.go":    "package repochange\n\ntype Epoch struct{}\n\nfunc EpochCurrent(root string, epoch any) bool { return false }\nfunc EpochCurrentByKey(key string, epoch any) bool { return false }\nfunc Coverage(root string) bool { return false }\nfunc CoverageByKey(key string) bool { return false }\nfunc DirWatched(root string) bool { return false }\n",
 		"lycaon/internal/sourcesnapshot/token.go": changeTokenAPI,
 		"lycaon/internal/hooks/hooks.go": "package hooks\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
 			"type Service struct{}\n\nfunc (*Service) After() { _ = repochange.Coverage(\"\") }\n",
