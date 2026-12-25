@@ -29,15 +29,7 @@ An inform binding may name a `hint_code` so its static message comes from the pa
 
 Post-turn nudges carry decisions that could not reject a finished generation. Tool post-invoke warnings stay on the tool result; everything else enters an acknowledged policy queue, separate from lifecycle kicks, drained on every loop iteration so feedback raised during a tool call reaches the next request without waiting for a user turn. Persistence precedes acknowledgement, every occurrence is kept, and repetition policy belongs to OAR conditions and counters, not the queue. Lifecycle teaching (phase state, progress, roster, closeout) belongs to the informational anchor and current turn frame, not a nudge.
 
-Success is never inferred from a friendly message. The producer states success, failure or a no-op in the result envelope, and the host persists that state before rendering copy. A result that the agent must branch on carries a structured discriminator, not text such as "nothing changed".
-
-## Reasons
-
-One code can have several causes that need different words. The host then gives one value from a declared [vocabulary](openapi/vocab/README.md), and the policy has an entry with a cause and a fix for each value in `x-paintedwolf-reasons`. Its copy binds `paintedwolf.reason_cause` and `paintedwolf.reason_fix`, which resolve to the entry of the occurrence. Loading refuses a value without an entry, an entry without a value and a scenario with a value that the vocabulary does not have.
-
-A set of booleans, or a sentence as a fact, would let two causes be true at once and put words into Go. A new cause is one line in the vocabulary and one entry in the policy, and a test must reach it through a real host path.
-
-Text that a program inside the runtime shows, such as the exceptions of Python's `sqlite3` module about a session database, also comes from the pack: the module names an entry by key.
+Success is never inferred from a friendly message. The producer states success, failure or a no-op in the result envelope, and the host persists that state before rendering copy. A result that the agent must branch on carries a structured [discriminator](openapi/vocab/README.md#reasons-of-a-policy-code), not text such as "nothing changed".
 
 ## Reachable remedies
 
