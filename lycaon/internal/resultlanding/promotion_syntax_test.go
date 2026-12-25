@@ -2,9 +2,13 @@ package resultlanding
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -475,5 +479,38 @@ func TestUniquePromotePlanKeyFallbackAndRenderedSyntaxRefusal(t *testing.T) {
 	}
 	if len(timeoutSteps.Calls) != 0 {
 		t.Fatalf("ResolveNextSteps (offered, timeout) Calls = %+v, want none", timeoutSteps.Calls)
+	}
+}
+
+// Files are parsed side by side, and the answer is the one that parsing them in turn gives.
+func TestFilesAreParsedSideBySide(t *testing.T) {
+	var plans []promoteMutation
+	for i := range 12 {
+		plans = append(plans, promoteMutation{path: fmt.Sprintf("f%02d.go", i), targetExists: true})
+	}
+	paths := func(plans []promoteMutation) (out []string) {
+		for _, plan := range plans {
+			out = append(out, plan.path)
+		}
+		return out
+	}
+	for at, stops := range plans {
+		synctest.Test(t, func(t *testing.T) {
+			second := make(chan struct{})
+			var begun atomic.Int32
+			issue := validatePromoteSyntaxWith(t.Context(), plans, nil, func(_ context.Context, file string, _ []byte) syntaxhealth.Change {
+				if begun.Add(1) == 2 {
+					close(second)
+				}
+				<-second
+				if file == stops.path {
+					return syntaxhealth.Change{Transition: syntaxhealth.TransitionParseIncomplete, After: syntaxhealth.Report{Failure: &tsparse.Failure{}}}
+				}
+				return syntaxhealth.Change{Transition: syntaxhealth.TransitionFinalBroken}
+			})
+			if issue == nil || issue.path != stops.path || !slices.Equal(issue.broken, paths(plans[:at])) || !slices.Equal(issue.unchecked, paths(plans[at:])) {
+				t.Errorf("with %s unfinished: %+v", stops.path, issue)
+			}
+		})
 	}
 }

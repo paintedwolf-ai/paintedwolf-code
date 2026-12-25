@@ -9,8 +9,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
@@ -318,21 +321,21 @@ func validatePromoteSyntaxWith(
 	scopePaths []string,
 	eval func(context.Context, string, []byte) syntaxhealth.Change,
 ) *promoteSyntaxIssue {
-
+	changes := evaluateSideBySide(ctx, plans, eval)
 	var issue *promoteSyntaxIssue
 	seenUnhealthy := make(map[string]struct{})
 	for i, plan := range plans {
 		if !plan.targetExists {
 			continue
 		}
-		change := eval(ctx, plan.path, plan.target)
+		change := changes[i]
 		if change.Transition == syntaxhealth.TransitionAllowed {
 			continue
 		}
 		// Any host parser failure, timeout, or cancellation prevents an
 		// exhaustive syntax assessment; fail closed to that failure instead of
 		// presenting partial syntax counts.
-		if change.Transition != syntaxhealth.TransitionFinalBroken || change.After.Failure != nil {
+		if unfinished(change) {
 			stopped := &promoteSyntaxIssue{path: plan.path, change: change}
 			if issue != nil {
 				stopped.broken, stopped.unhealthyInScopeCount = issue.broken, issue.unhealthyInScopeCount
@@ -358,6 +361,41 @@ func validatePromoteSyntaxWith(
 		}
 	}
 	return issue
+}
+
+// evaluateSideBySide parses the files that plans leave, as many at a time as the
+// host gives processors to expensive work. It takes no further file once a parse
+// did not finish, so every file before that one has its answer.
+func evaluateSideBySide(ctx context.Context, plans []promoteMutation, eval func(context.Context, string, []byte) syntaxhealth.Change) []syntaxhealth.Change {
+	changes := make([]syntaxhealth.Change, len(plans))
+	var next atomic.Int64
+	var stopped atomic.Bool
+	var working sync.WaitGroup
+	processors := backgroundwork.Process().Capacity()[string(backgroundwork.ResourceCPU)]
+	for range min(int64(len(plans)), processors) {
+		working.Go(func() {
+			for !stopped.Load() {
+				i := next.Add(1) - 1
+				if i >= int64(len(plans)) {
+					return
+				}
+				if !plans[i].targetExists {
+					continue
+				}
+				if changes[i] = eval(ctx, plans[i].path, plans[i].target); unfinished(changes[i]) {
+					stopped.Store(true)
+				}
+			}
+		})
+	}
+	working.Wait()
+	return changes
+}
+
+// unfinished reports a parse that says nothing about the file.
+func unfinished(change syntaxhealth.Change) bool {
+	return change.Transition != syntaxhealth.TransitionAllowed &&
+		(change.Transition != syntaxhealth.TransitionFinalBroken || change.After.Failure != nil)
 }
 
 func uniquePromotePlanKey(plan promoteMutation) string {
