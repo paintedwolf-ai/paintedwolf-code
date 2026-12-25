@@ -213,22 +213,41 @@ func TestRefWatchFollowsARepositoryThatWasReplaced(t *testing.T) {
 	dir := t.TempDir()
 	seedBareGitLayout(t, dir)
 	root := canonicalTestDir(t, dir)
+	var headMoved, tagged atomic.Int32
+	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+		if ev.ProjectDir != root {
+			return
+		}
+		switch ev.Kind {
+		case repochange.HeadMoved:
+			headMoved.Add(1)
+		case repochange.RefsChanged:
+			tagged.Add(1)
+		}
+	}))
 	ensureLiveRoot(t, dir)
+	beforeReplace := headMoved.Load()
 	testutil.FailErr(t, "remove repository", os.RemoveAll(filepath.Join(dir, ".git")))
 	seedBareGitLayout(t, dir)
+	testutil.FailErr(t, "advance replaced branch", os.WriteFile(filepath.Join(dir, ".git", "refs", "heads", "main"), []byte("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"), 0o644))
 	tags := filepath.Join(dir, ".git", "refs", "tags")
 	testutil.FailErr(t, "make tag folder", os.MkdirAll(tags, 0o755))
-	// A moved head includes a changed tag, so the replacement is reported first.
+	// A moved head includes a changed tag, so wait until the replacement is reported.
+	waitForRefEvent(t, "the replacement is reported", 15*time.Second,
+		func() bool { return headMoved.Load() > beforeReplace && !repochange.RefReportPendingForTest(root) },
+		func() string {
+			return fmt.Sprintf("beforeReplace=%d headMoved=%d pending=%t coverage=%+v", beforeReplace, headMoved.Load(), repochange.RefReportPendingForTest(root), repochange.Coverage(root))
+		},
+	)
 	if status := repochange.SettleRootStatus(t.Context(), root, time.Minute); status == repochange.SettleUnsettled {
 		t.Fatal("the replacement did not settle")
 	}
-	testutil.WaitFor(t, "the replacement is reported", func() bool { return !repochange.RefReportPendingForTest(root) })
-	tagged := make(chan struct{}, 16)
-	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
-		if ev.ProjectDir == root && ev.Kind == repochange.RefsChanged {
-			tagged <- struct{}{}
-		}
-	}))
+	beforeTag := tagged.Load()
 	testutil.FailErr(t, "write tag", os.WriteFile(filepath.Join(tags, "v1"), []byte("cccccccccccccccccccccccccccccccccccccccc\n"), 0o644))
-	testutil.Receive(t, "the tag of the new repository is reported", tagged)
+	waitForRefEvent(t, "the tag of the new repository is reported", 15*time.Second,
+		func() bool { return tagged.Load() > beforeTag },
+		func() string {
+			return fmt.Sprintf("beforeTag=%d tagged=%d headMoved=%d coverage=%+v", beforeTag, tagged.Load(), headMoved.Load(), repochange.Coverage(root))
+		},
+	)
 }

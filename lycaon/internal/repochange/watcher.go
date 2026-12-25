@@ -513,9 +513,7 @@ func (w *worktreeWatcher) loop(ctx context.Context, initial <-chan struct{}) {
 			if !ok {
 				return
 			}
-			w.bumpLossEpoch()
-			w.refs.arm(ctx)
-			w.debounce.NotifyWorktreeChangesWithCause(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseWatcherResync)
+			w.handleWatcherResync(ctx)
 		case ack := <-w.syncCh:
 			status := w.drainPending(ctx)
 			ack <- status
@@ -524,6 +522,12 @@ func (w *worktreeWatcher) loop(ctx context.Context, initial <-chan struct{}) {
 			}
 		}
 	}
+}
+
+func (w *worktreeWatcher) handleWatcherResync(ctx context.Context) {
+	w.bumpLossEpoch()
+	w.refs.arm(ctx)
+	w.debounce.NotifyWorktreeChangesWithCause(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseWatcherResync)
 }
 
 func (w *worktreeWatcher) handleWatcherError(ctx context.Context, err error) {
