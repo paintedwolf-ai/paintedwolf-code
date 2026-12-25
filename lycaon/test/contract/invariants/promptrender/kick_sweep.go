@@ -469,6 +469,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"command_external_changed": true,
 		"command_external_shown":   false,
 		"advance_when_gate_met":    "host",
+		"leg_id":                   "leg-alpha",
 	}
 	extraC := map[string]any{
 		"after_count":            1,

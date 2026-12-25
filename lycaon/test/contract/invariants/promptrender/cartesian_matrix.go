@@ -422,6 +422,17 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 		fmt.Sprintf(coordinatorFloorOnly, "source_history"))
 	tracker.ExpectZeroTemplateBranch("guidance/source-changes@L7:C454:elif", hoststate.ExpectedZeroTrue,
 		fmt.Sprintf(coordinatorFloorOnly, "source_history")+" (inject-source-changes.yaml selects surface: coordinator)")
+	const coordinatorRecallFloor = "coordinator-surfaces.yaml lists recall on every stock coordinator surface floor and stock coordinator.yaml holds recall sticky"
+	for _, id := range []string{
+		"guidance/coordinator-citation-grounding@L26:C320:elif",
+		"guidance/coordinator-leg-finished@L6:C4:elif",
+		"shared/partials/coordinator-synthesis-wrapup@L35:C4:elif",
+	} {
+		tracker.ExpectZeroTemplateBranch(id, hoststate.ExpectedZeroFalse, coordinatorRecallFloor)
+	}
+	const composeCatalogFloor = "coordinator-surfaces.yaml lists workflow_catalog_summaries on workflow_compose's floor and stock coordinator.yaml holds it sticky"
+	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-mode-compose@L11:C218:elif", hoststate.ExpectedZeroFalse, composeCatalogFloor)
+	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-mode-compose@L11:C333:else", hoststate.ExpectedZeroTrue, composeCatalogFloor)
 	tracker.ExpectZeroTemplateBranch("shared/partials/agent-tool-surface@L33:C4:if", hoststate.ExpectedZeroFalse,
 		"prompts.fillWorkerReaderFacts sets reject_codes from recoverableRejectCodes over the host's shipped hint catalog, which is never empty")
 	runnerReach := "native-tools.yaml: command and verify each accept capability_request.socket_paths, " +

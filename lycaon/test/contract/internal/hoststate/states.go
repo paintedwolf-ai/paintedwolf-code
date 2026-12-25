@@ -525,15 +525,17 @@ func buildOverlayAndEnvSeeds(
 	// Rules can deny the records to a coordinator that keeps command and recall,
 	// with and without workers, and when it writes its report.
 	for _, mode := range modes {
-		for _, at := range []struct {
-			wf        WorkflowState
-			surfaceID string
-		}{{wf: WorkflowAmbientIdle}, {wf: WorkflowWorkersInFlight}, {WorkflowActivePhase, "implement_synthesis"}} {
-			seeds = append(seeds, coordinatorSeed{
-				mode: mode, posture: api.SessionPostureBuild, wf: at.wf, surfaceID: at.surfaceID, roots: RootsSingleGit,
-				loading: LoadingFloorOnly, web: true, recordsDenied: true,
-				approval: gate.PostureBalanced, temp: TempScratchOnly, mcp: MCPNone,
-			})
+		for _, load := range []LoadingMode{LoadingFloorOnly, LoadingAllLoaded} {
+			for _, at := range []struct {
+				wf        WorkflowState
+				surfaceID string
+			}{{wf: WorkflowAmbientIdle}, {wf: WorkflowWorkersInFlight}, {WorkflowActivePhase, "implement_synthesis"}} {
+				seeds = append(seeds, coordinatorSeed{
+					mode: mode, posture: api.SessionPostureBuild, wf: at.wf, surfaceID: at.surfaceID, roots: RootsSingleGit,
+					loading: load, web: true, recordsDenied: true,
+					approval: gate.PostureBalanced, temp: TempScratchOnly, mcp: MCPNone,
+				})
+			}
 		}
 	}
 	// Sweep all PythonHost domain classes across Ask/Agent and Build/Spec so
