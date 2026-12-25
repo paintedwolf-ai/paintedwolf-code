@@ -233,7 +233,7 @@ func TestStopThatRanOutOfTimeIsNotRepeated(t *testing.T) {
 }
 
 // The end of the grace and the settling of the command can meet in any order.
-// They share one end, and once the command is settled nobody is signalled.
+// They share one end.
 func TestKillAndReleaseShareOneEnd(t *testing.T) {
 	leader, member := osprocess.Incarnation{PID: trackedSession, Start: 1}, osprocess.Incarnation{PID: 101, Start: 2}
 	for order, meet := range map[string]func(kill, release func()){
@@ -267,14 +267,46 @@ func TestKillAndReleaseShareOneEnd(t *testing.T) {
 				if len(kills) != 1 {
 					t.Errorf("the program was killed %d times, want once", len(kills))
 				}
-				settled := len(signals.to(member.PID))
-				guard.mu.Lock()
-				guard.deliverTerminateLocked(nil)
-				guard.mu.Unlock()
-				if after := signals.to(member.PID); len(after) != settled {
-					t.Errorf("the settled command got %v", after[settled:])
-				}
 			})
+		}
+	}
+}
+
+// Whoever still holds a settled command reaches none of its programs, however it
+// ended and whatever is asked for.
+func TestASettledCommandIsNotSignalled(t *testing.T) {
+	leader, member := osprocess.Incarnation{PID: trackedSession, Start: 1}, osprocess.Incarnation{PID: 101, Start: 2}
+	calls := map[string]func(*unixGuard, *exec.Cmd){
+		"terminate": (*unixGuard).terminate,
+		"kill":      (*unixGuard).kill,
+		"relay":     func(guard *unixGuard, cmd *exec.Cmd) { guard.relay(cmd, syscall.SIGINT) },
+		"its held stop is delivered": func(guard *unixGuard, cmd *exec.Cmd) {
+			guard.mu.Lock()
+			defer guard.mu.Unlock()
+			guard.deliverTerminateLocked(cmd)
+		},
+	}
+	for name, call := range calls {
+		for _, stopped := range []bool{false, true} {
+			for _, supervised := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/stopped %t/supervised %t", name, stopped, supervised), func(t *testing.T) {
+					table := newMortalProcesses()
+					// The leader's entry stays for as long as somebody could take it for alive.
+					table.sessions[leader], table.sessions[member] = trackedSession, trackedSession
+					table.answers[member] = func(syscall.Signal) error { return nil }
+					companion := table.companion()
+					signals := recordSignals(&companion.sessionOps)
+					guard := &unixGuard{ops: guardOps{sessionOps: companion.sessionOps, signalSupervisor: companion.signalSupervisor},
+						leader: leader, supervised: supervised, reaped: true, terminated: stopped, snapshot: []osprocess.Incarnation{member}}
+					guard.ops.afterFunc = func(time.Duration, func()) func() bool { return func() bool { return true } }
+					_ = guard.release()
+					before := len(signals.to(member.PID)) + len(signals.to(leader.PID))
+					call(guard, &exec.Cmd{})
+					if after := len(signals.to(member.PID)) + len(signals.to(leader.PID)); after != before {
+						t.Errorf("the settled command got %d signals", after-before)
+					}
+				})
+			}
 		}
 	}
 }

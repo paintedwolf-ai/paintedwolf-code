@@ -263,3 +263,30 @@ func TestReaperEndsWhatAnIncompleteListingFound(t *testing.T) {
 		})
 	}
 }
+
+// A debugger can let a program go that it holds. So a session is trusted only
+// while the end's own stop holds its keeper.
+func TestReaperStopsAProgramThatADebuggerHolds(t *testing.T) {
+	leader, child := osprocess.Incarnation{PID: trackedSession, Start: 1}, osprocess.Incarnation{PID: 101, Start: 2}
+	table := newMortalProcesses()
+	table.sessions[leader] = trackedSession
+	table.phases[leader] = osprocess.PhaseStopped
+	ops := table.companion()
+	list, signal := ops.sessionMembers, ops.signalProcess
+	held := false // by the end's own stop
+	ops.sessionMembers = func(sid int) ([]osprocess.Incarnation, error) {
+		found, err := list(sid)
+		if _, running := table.sessions[leader]; running && !held {
+			// Let go during the listing, it starts a program that the listing misses.
+			table.sessions[child] = trackedSession
+		}
+		return found, err
+	}
+	ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
+		held = held || inc == leader && sig == syscall.SIGSTOP
+		return signal(inc, sig)
+	}
+	if !removesDirectory(t, trackedGroup(leader), ops) || len(table.sessions) > 0 {
+		t.Errorf("processes %v survived, or the directory did", table.sessions)
+	}
+}

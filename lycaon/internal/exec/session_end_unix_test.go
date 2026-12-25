@@ -233,6 +233,34 @@ func TestStoppedCommandEndsASessionWhoseLeaderExitedAtOnce(t *testing.T) {
 	waitForProcessGone(t, job)
 }
 
+// A command that ends by itself is listed until a listing succeeds, before its
+// leader is collected and the session's ID proves nothing any more.
+func TestAFailedListingIsNotAnEmptyOne(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "job.pid")
+	raw, err := newRunGuard(ProcessPriorityNormal)
+	testutil.FailErr(t, "newRunGuard", err)
+	guard := raw.(*unixGuard)
+	list, failures := guard.ops.sessionMembers, 3
+	guard.ops.sessionMembers = func(sid int) ([]osprocess.Incarnation, error) {
+		if failures > 0 {
+			failures--
+			return nil, syscall.EMFILE
+		}
+		return list(sid)
+	}
+	cmd := exec.CommandContext(context.WithoutCancel(t.Context()), "sh", "-c",
+		fmt.Sprintf("sleep 30 & echo $! > %s", strconv.Quote(pidFile)))
+	guard.configure(cmd)
+	testutil.FailErr(t, "start leader", cmd.Start())
+	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd))
+	job := waitForPIDFile(t, pidFile)
+	t.Cleanup(func() { _ = syscall.Kill(job, syscall.SIGKILL) })
+	testutil.FailErr(t, "guard wait", guard.wait(cmd))
+	guard.kill(cmd)
+	testutil.FailErr(t, "stop what the command left", guard.release())
+	waitForProcessGone(t, job)
+}
+
 func TestReaperLeavesNoProgramStartedWhileItSignals(t *testing.T) {
 	for _, test := range []struct {
 		name, rest string

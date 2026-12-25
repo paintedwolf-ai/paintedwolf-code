@@ -3,8 +3,10 @@
 package exec
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -89,6 +91,58 @@ func TestSupervisorEngineSIGKILLRemovesOnlyItsOwnCommands(t *testing.T) {
 				t.Fatal("engine loss affected an unrelated command")
 			}
 		})
+	}
+}
+
+// Without an engine nobody hears what a supervisor could not end. It stays until
+// that has ended, and the companion keeps the directories as long as it does.
+func TestSupervisorOutlivesEveryProgramOnceTheEngineIsGone(t *testing.T) {
+	const program = `echo $$; exec tail -f "$FAILS/ready"`
+	for name, script := range map[string]string{
+		"a program with a session of its own": "setsid sh -c '" + program + "' & wait",
+		"the command itself":                  program,
+	} {
+		for _, way := range []string{stopRefused, stopIgnored} {
+			t.Run(name+"/"+way, func(t *testing.T) {
+				t.Parallel()
+				dir, scratch := filepath.Join(t.TempDir(), way), filepath.Join(t.TempDir(), "scratch")
+				testutil.FailErr(t, "create folder", os.Mkdir(dir, 0o700))
+				testutil.FailErr(t, "create scratch", os.Mkdir(scratch, 0o700))
+				testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(dir, "ready"), nil, 0o600))
+				target := exec.Command("sh", "-c", script)
+				target.Env = append(os.Environ(), "FAILS="+dir)
+				cmd, cleanup, err := superviseCommand(target, func() {}, ProcessPriorityNormal)
+				testutil.FailErr(t, "supervise", err)
+				defer cleanup()
+				out, err := cmd.StdoutPipe()
+				testutil.FailErr(t, "pipe the command's output", err)
+				cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+				testutil.FailErr(t, "start supervisor", cmd.Start())
+				_, _, err = supervisorLaunch(cmd)
+				testutil.FailErr(t, "launch", err)
+				supervisor, ok := osprocess.IncarnationOf(cmd.Process.Pid)
+				lines := bufio.NewScanner(out)
+				if !ok || !lines.Scan() {
+					t.Fatal("the command started no program")
+				}
+				pid, err := strconv.Atoi(lines.Text())
+				testutil.FailErr(t, "read the program's pid", err)
+				testutil.WaitFor(t, "the program runs", func() bool { return bytes.Contains(processArguments(pid), []byte(way)) })
+				inc, ok := osprocess.IncarnationOf(pid)
+				if !ok {
+					t.Fatal("the program is gone before the engine is")
+				}
+				defer func() { _ = osprocess.Signal(inc, syscall.SIGKILL) }()
+
+				cleanup() // the engine's end of the lifetime pipe closes
+				reapLines(fmt.Sprintf("+s%d:%d\n", supervisor.PID, supervisor.Start), "+d"+scratch+"\n")
+				if _, err := os.Stat(scratch); err != nil {
+					t.Errorf("the directory went while the program ran: %v", err)
+				}
+				testutil.FailErr(t, "end the program", osprocess.Signal(inc, syscall.SIGKILL))
+				_ = cmd.Wait() // returns only if the supervisor ends as well
+			})
+		}
 	}
 }
 
