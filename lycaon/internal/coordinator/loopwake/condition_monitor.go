@@ -2,19 +2,12 @@ package loopwake
 
 import (
 	"context"
-	"net"
-	"net/netip"
-	"net/url"
-	"strconv"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/descriptors"
-	"github.com/lycaon/lycaon/internal/egressclass"
-	"github.com/lycaon/lycaon/internal/egressgate"
-	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/readiness"
 )
 
 const (
@@ -118,59 +111,33 @@ func conditionOutcome(ctx context.Context, lease awaitstore.Lease, condition awa
 }
 
 func httpConditionOutcome(ctx context.Context, lease awaitstore.Lease, condition awaitstore.Condition) (awaitstore.Condition, bool) {
-	cmd := confine.EgressCommand{
-		SessionID: lease.SessionID, RootSessionID: lease.RootSessionID, ProjectID: lease.ProjectID,
-		ProjectDir: lease.ProjectDir, ToolCallID: lease.ToolCallID, Image: "wait",
-	}
-	requestCtx := egressgate.WithAttribution(ctx, cmd)
-	response, err := outboundhttp.Do(requestCtx, outboundhttp.Request{
-		Class: egressclass.AgentHTTPRequest, Method: condition.Method, URL: condition.URL,
-		Timeout: 2 * time.Second, Redirects: outboundhttp.RedirectNone, DiscardBody: true,
-		AllowAddress: loopbackAddressPolicy(lease.LoopbackPorts),
-		BeforeHop: func(hopCtx context.Context, hopURL *url.URL) error {
-			return egressgate.AwaitHTTPRequest(hopCtx, hopURL, condition.Method)
-		},
-	})
-	if err == nil && response.Status >= condition.StatusMin && response.Status <= condition.StatusMax {
+	result := readiness.HTTP(ctx, leaseAccess(lease), condition.Method, condition.URL)
+	switch result.Verdict {
+	case readiness.Answered:
+		if result.Status < condition.StatusMin || result.Status > condition.StatusMax {
+			return awaitstore.Condition{}, false
+		}
 		condition.Outcome = awaitstore.OutcomeSatisfied
-		return condition, true
-	}
-	if _, denied := egressgate.Denied(requestCtx); denied {
+	case readiness.HostDenied:
 		condition.Outcome = awaitstore.OutcomeDenied
 		condition.Code = policycode.HttpRequestHostDenied.String()
-		return condition, true
+	case readiness.Unknown, readiness.Silent, readiness.OutOfReach:
+		return awaitstore.Condition{}, false
 	}
-	return awaitstore.Condition{}, false
+	return condition, true
 }
 
 func portConditionSatisfied(ctx context.Context, lease awaitstore.Lease, condition awaitstore.Condition) bool {
-	if !portCovered(lease.LoopbackPorts, condition.Port) {
-		return false
-	}
-	lookupCtx, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
-	addrs, err := net.DefaultResolver.LookupNetIP(lookupCtx, "ip", condition.Host)
-	if err != nil || len(addrs) == 0 {
-		return false
-	}
-	dialer := net.Dialer{Timeout: 500 * time.Millisecond}
-	dial := descriptors.Process().Dial(dialer.DialContext)
-	for _, addr := range addrs {
-		if !addr.IsLoopback() {
-			return false
-		}
-		conn, dialErr := dial(ctx, "tcp", net.JoinHostPort(addr.String(), strconv.Itoa(int(condition.Port))))
-		if dialErr == nil {
-			_ = conn.Close()
-			return true
-		}
-	}
-	return false
+	return readiness.TCP(ctx, leaseAccess(lease), condition.Host, condition.Port).Verdict == readiness.Answered
 }
 
-func loopbackAddressPolicy(ports []uint16) func(netip.Addr, uint16) bool {
-	return func(addr netip.Addr, port uint16) bool {
-		return addr.IsLoopback() && portCovered(ports, port)
+func leaseAccess(lease awaitstore.Lease) readiness.Access {
+	return readiness.Access{
+		Command: confine.EgressCommand{
+			SessionID: lease.SessionID, RootSessionID: lease.RootSessionID, ProjectID: lease.ProjectID,
+			ProjectDir: lease.ProjectDir, ToolCallID: lease.ToolCallID, Image: "wait",
+		},
+		Loopback: func(port uint16) bool { return portCovered(lease.LoopbackPorts, port) },
 	}
 }
 

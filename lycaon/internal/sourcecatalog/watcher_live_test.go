@@ -41,7 +41,7 @@ func TestLiveWatcherRefreshesCatalogForExternalFileLifecycle(t *testing.T) {
 		t.Helper()
 		var got []string
 		testutil.WaitFor(t, "the catalog shows the expected files", func() bool {
-			snapshot, err := catalog.Snapshot(t.Context(), "project", []Root{{ID: "root", Path: root}})
+			snapshot, err := readList(t.Context(), catalog, "project", []Root{{ID: "root", Path: root}})
 			testutil.FailErr(t, "read live catalog", err)
 			got = got[:0]
 			for _, entry := range snapshot.Entries {
@@ -66,7 +66,7 @@ func TestLiveCatalogKeepsChangedContentAsCandidateWithUnchangedMetadata(t *testi
 	info, err := os.Stat(filepath.Join(root, "source.txt"))
 	testutil.FailErr(t, "stat initial file", err)
 	catalog := liveTestCatalog(t, root)
-	snapshot, err := catalog.Snapshot(t.Context(), "project", []Root{{ID: "root", Path: root}})
+	snapshot, err := readList(t.Context(), catalog, "project", []Root{{ID: "root", Path: root}})
 	testutil.FailErr(t, "initial catalog", err)
 	if len(snapshot.Entries) != 1 {
 		t.Fatalf("initial entries=%v", snapshot.Entries)
@@ -88,7 +88,7 @@ func TestLiveCatalogKeepsChangedContentAsCandidateWithUnchangedMetadata(t *testi
 	writeLiteralFixture(t, root, "source.txt", "OmegaNeedle")
 	testutil.FailErr(t, "preserve external timestamp", os.Chtimes(filepath.Join(root, "source.txt"), info.ModTime(), info.ModTime()))
 	testutil.WaitFor(t, "the catalog holds the changed content as a candidate", func() bool {
-		current, err := catalog.Snapshot(t.Context(), "project", []Root{{ID: "root", Path: root}})
+		current, err := readList(t.Context(), catalog, "project", []Root{{ID: "root", Path: root}})
 		testutil.FailErr(t, "refresh catalog", err)
 		return len(current.Entries) == 1 && !catalog.Literals.CanPrune(root, require, current.Entries[0])
 	})

@@ -204,20 +204,13 @@ func AccountInventory(groups []InventoryGroup, linked []string, setAsides []SetA
 		}
 	}
 	for i, sa := range setAsides {
-		named := map[string]bool{}
 		for _, id := range sa.GroupIDs {
-			id = strings.TrimSpace(id)
-			if id == "" {
-				continue
-			}
-			if known[id] {
-				named[id] = true
-			} else {
+			if id = strings.TrimSpace(id); id != "" && !known[id] {
 				unknown[id] = true
 			}
 		}
 		for _, g := range groups {
-			if !named[g.ID] && !sa.Selects(g) {
+			if !sa.Covers(g) {
 				continue
 			}
 			out.SetAsideCounts[i]++

@@ -2,20 +2,16 @@ package shell
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"iter"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
-	"github.com/lycaon/lycaon/internal/howl/internal/evidence"
+	"github.com/lycaon/lycaon/internal/howl/internal/recordsql"
 	"github.com/lycaon/lycaon/internal/howl/schema"
-	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 type Source struct {
@@ -72,6 +68,18 @@ func (p proof) roots(main string) []string {
 }
 func (s *workspaceStore) authorize(ctx context.Context, p proof) error {
 	return classify(UnknownObject, s.in.Broker.Guard(ctx, p.roots(s.leases["main"].RootID), func() error { return nil }))
+}
+
+// addCoverage adds the coverage rows a statement read, each from the root that
+// reported it.
+func (p proof) addCoverage(reads []recordsql.CoverageRecord) error {
+	for _, cov := range reads {
+		if cov.RootID == "" {
+			return fail(UnknownObject, "unresolved coverage authority")
+		}
+		p.add(Source{Root: cov.RootID, Snapshot: cov.Snapshot, Relation: string(cov.Entry.Relation)})
+	}
+	return nil
 }
 func (s *workspaceStore) objects(ctx context.Context, db, name string) (proof, error) {
 	return s.objectEvidence(ctx, db, name, true)
@@ -132,14 +140,14 @@ func (s *workspaceStore) objectEvidence(ctx context.Context, db, name string, ex
 // acquires new provenance, even if no columns of this view are read.
 func (s *workspaceStore) viewEvidence(ctx context.Context, db, name string, deps proof) error {
 	text := "SELECT * FROM " + quote(db) + "." + quote(name) + " LIMIT 0"
-	plan, err := s.policy.Compile(s.c, text, []string{"SELECT"})
+	plan, err := s.policy.Compile(ctx, s.c, text, []string{"SELECT"})
 	if err != nil {
 		return err
 	}
 	if db == "main" && s.tracing != nil {
 		used := map[string]bool{}
 		for o := range plan.Reads {
-			if (o.DB == "main" || o.DB == "") && s.policy.Objects[o.Name].Kind == schema.Graph {
+			if (o.DB == "main" || o.DB == "") && s.policy.Object(o.DB, o.Name).Kind == schema.Graph {
 				used[o.Name] = true
 			}
 		}
@@ -161,125 +169,6 @@ func (s *workspaceStore) viewEvidence(ctx context.Context, db, name string, deps
 		}
 	}
 	return s.authorize(ctx, deps)
-}
-
-func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error) {
-	deps := proof{}
-	s.unresolved, s.limited, s.unscoped = 0, 0, false
-	demands := map[string][]string{}
-	reads := maps.Clone(p.Reads)
-	for o := range p.Writes {
-		if _, ok := reads[o]; !ok {
-			reads[o] = nil
-		}
-	}
-	catalog, capabilities, plans := false, false, false
-	metadataOnly := p.Explain != 0 || strings.EqualFold(p.Tokens[0], "pragma")
-	if !metadataOnly && !p.DDL && len(p.Writes) == 0 {
-		s.store.tracing = &viewTrace{views: map[string]map[string]bool{}, graph: map[string]Source{}}
-	}
-	for o := range reads {
-		if !metadataOnly && (o.DB == schema.CatalogSchema || o.DB == "") && s.store.policy.Objects[schema.CatalogSchema+"."+o.Name].Kind == schema.Catalog {
-			switch o.Name {
-			case "edit_plans", "edit_hunks":
-				plans = true
-			case "edit_capabilities":
-				capabilities = true
-			default:
-				catalog = true
-			}
-		}
-		if o.DB == schema.CatalogSchema {
-			continue
-		}
-		if s.store.policy.Objects[o.Name].Kind == schema.Graph {
-			if metadataOnly {
-				for alias, l := range s.store.leases {
-					if o.DB == "" || o.DB == alias {
-						deps.add(Source{Root: l.RootID, Relation: "workspace"})
-					}
-				}
-				continue
-			}
-			demands[o.DB] = append(demands[o.DB], o.Name)
-			continue
-		}
-		for db := range s.store.policy.Schemas {
-			if db == schema.CatalogSchema || o.DB != "" && o.DB != db {
-				continue
-			}
-			src, err := s.store.objects(ctx, db, o.Name)
-			if err != nil {
-				return nil, err
-			}
-			deps.merge(src)
-		}
-	}
-	if p.Intent != "" && !slices.Contains(demands["main"], "snapshot") {
-		demands["main"] = append(demands["main"], "snapshot")
-	}
-	if catalog || capabilities || plans {
-		s.store.tracing = nil
-	}
-	if err := s.store.refreshEdits(ctx, capabilities, plans); err != nil {
-		return nil, err
-	}
-	if catalog {
-		if err := s.store.refresh(ctx, deps); err != nil {
-			return nil, err
-		}
-	}
-	if err := s.store.authorize(ctx, deps); err != nil {
-		return nil, err
-	}
-	scope := evidence.Recognize(p, s.bindings)
-	for alias, names := range demands {
-		lease := s.store.leases[alias]
-		if err := validLease(ctx, lease); err != nil {
-			return nil, err
-		}
-		data, err := s.module.Load(alias, names, scope)
-		if err != nil {
-			return nil, err
-		}
-		limited := int64(-1)
-		for _, name := range names {
-			cols := p.Reads[admit.Object{DB: alias, Name: name}]
-			why := evidence.Reason(data, name, cols, scope)
-			if name == "calls" && why != "" {
-				s.unresolved += evidence.Unresolved(data, scope)
-			}
-			// The relations of one alias share a load and its omissions.
-			if why != "" && limited < 0 {
-				limited = evidence.LimitedFiles(data, scope)
-				s.limited += limited
-			}
-			if why != "" && limited > 0 && !relation.PrefixLocal(name) {
-				s.unscoped = true
-			}
-			inputs := data.ID
-			if data.ContentDigest != "" && !s.store.policy.ReadOnly {
-				inputs, err = s.module.EvidenceDigest(alias, name, cols)
-				if err != nil {
-					return nil, err
-				}
-			}
-			body, err := json.Marshal([]any{sha256.Sum256([]byte(p.SQL)), inputs, scope, slices.Sorted(maps.Keys(cols))})
-			if err != nil {
-				return nil, err
-			}
-			digest := fmt.Sprintf("%x", sha256.Sum256(body))
-			src := Source{lease.RootID, data.ID, name, why, digest}
-			deps.add(src)
-			if alias == "main" && s.store.tracing != nil {
-				s.store.tracing.graph[name] = src
-			}
-		}
-	}
-	if err := s.store.authorize(ctx, deps); err != nil {
-		return nil, err
-	}
-	return deps, nil
 }
 
 func (s *workspaceStore) userObjects(ctx context.Context, db string) (result map[string]string, err error) {

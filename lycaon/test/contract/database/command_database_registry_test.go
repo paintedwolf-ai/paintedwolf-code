@@ -9,8 +9,10 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/limits"
@@ -162,7 +164,7 @@ func exerciseFreshAsk(t *testing.T, ctx context.Context, f *databaseFixture, hom
 	t.Helper()
 	registryStockCLI(t, f)
 	for _, probe := range []struct{ script, want string }{
-		{`ls @db`, "peer.db\nroot.db\n"},
+		{`ls @db`, "peer.db\nrecords.db\nroot.db\n"},
 		{`stat -c '%s' @db/peer.db "$db/root.db"`, "0\n0\n"},
 		{`cd @db && stat -c '%s' root.db peer.db`, "0\n0\n"},
 		{`cd @db && sqlite3 root.db 'select 6*7'`, "42\n"},
@@ -307,14 +309,14 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 	testutil.FailErr(t, "primary identity", err)
 	other, err := frame.Lookup("peer.db")
 	testutil.FailErr(t, "peer identity", err)
-	if len(listed) != 2 || primary.RootID() != candidate.RootID || other.RootID() != "peer" || !slices.Contains(listed, primary) || !slices.Contains(listed, other) {
+	if len(listed) != 3 || primary.RootID() != candidate.RootID || other.RootID() != "peer" || !slices.Contains(listed, primary) || !slices.Contains(listed, other) {
 		t.Fatal("listing drift", listed)
 	}
 	rawList, err := f.Call(t, ctx, `ls "$db"`)
 	testutil.FailErr(t, "list root entries", err)
 	var names command.ProgramOutcome
 	testutil.FailErr(t, "list names", json.Unmarshal([]byte(rawList), &names))
-	if names.Status != 0 || !slices.Equal(strings.Fields(names.Stdout), []string{other.Name, primary.Name}) {
+	if names.Status != 0 || !slices.Equal(strings.Fields(names.Stdout), []string{other.Name, workspace.RecordsName, primary.Name}) {
 		t.Fatalf("listing %s", rawList)
 	}
 	checkIdentity := func() {
@@ -376,7 +378,7 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 		testutil.FailErr(t, "typed refusal", err)
 		var denied command.ProgramOutcome
 		testutil.FailErr(t, "decode denial", json.Unmarshal([]byte(raw), &denied))
-		if denied.Status == 0 || denied.CompletedEffects != 0 || denied.UncertainEffects != 0 || denied.Refusal == nil || denied.Refusal.Code != "COMMAND_DATABASE_STOPPED" || denied.Refusal.Details["database_kind"] != string(shell.ReadOnly) {
+		if denied.Status == 0 || denied.CompletedEffects != 0 || denied.UncertainEffects != 0 || denied.Refusal == nil || denied.Refusal.Code != policycode.CommandDatabaseStopped.String() || denied.Refusal.Details["database_kind"] != string(shell.ReadOnly) {
 			t.Fatalf("read-only %s: %s", route, raw)
 		}
 	}
@@ -669,7 +671,7 @@ func (j *databaseReviewJourney) graphAuthorization(t *testing.T, ctx context.Con
 		testutil.FailErr(t, "dispatch unapproved change", err)
 		var denied command.ProgramOutcome
 		testutil.FailErr(t, "decode graph refusal", json.Unmarshal([]byte(raw), &denied))
-		if denied.Status == 0 || denied.CompletedEffects != 0 || denied.UncertainEffects != 0 || denied.StopCode != "COMMAND_DATABASE_STOPPED" {
+		if denied.Status == 0 || denied.CompletedEffects != 0 || denied.UncertainEffects != 0 || denied.StopCode != policycode.CommandDatabaseStopped.String() {
 			t.Fatal("unexpected graph disposition", denied)
 		}
 		if got := run("SELECT value FROM names").Stdout; got != before {
@@ -691,6 +693,7 @@ func (j *databaseReviewJourney) graphAuthorization(t *testing.T, ctx context.Con
 	blocked(change, "original\n")
 	authorize()
 	testutil.FailErr(t, "replace source", os.WriteFile(source, []byte("package src\nfunc Caller(){ Updated() }\nfunc Updated(){}\n"), 0600))
+	repochangetest.Touch(t, filepath.Dir(source))
 	if _, err := mutations.Versions.Restore(ctx, uuid.NewString(), current, request); err == nil {
 		t.Fatal("stale inverse overwrote an intervening edit")
 	}

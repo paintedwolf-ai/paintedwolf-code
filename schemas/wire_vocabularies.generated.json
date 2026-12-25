@@ -718,7 +718,8 @@
         "credential_file",
         "key_material",
         "control_plane_read",
-        "control_plane_write"
+        "control_plane_write",
+        "records"
       ]
     },
     "ArtifactRetentionClass": {
@@ -746,6 +747,21 @@
         "session_deleted",
         "blueprint_deleted"
       ]
+    },
+    "BoardDetailLevel": {
+      "values": [
+        "status",
+        "compact",
+        "full",
+        "forensic"
+      ],
+      "groups": {
+        "lists_workers": [
+          "compact",
+          "full",
+          "forensic"
+        ]
+      }
     },
     "BriefingAttemptStatus": {
       "values": [
@@ -2644,6 +2660,12 @@
         "error",
         "warning",
         "info"
+      ]
+    },
+    "ScanPassState": {
+      "values": [
+        "running",
+        "settled"
       ]
     },
     "ScanSourceSnapshot": {

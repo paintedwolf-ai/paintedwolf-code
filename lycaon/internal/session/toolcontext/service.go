@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
 	"github.com/lycaon/lycaon/internal/session/execution"
@@ -28,36 +29,43 @@ type Transcript interface {
 type Projects interface {
 	Get(context.Context, string) (*project.Project, error)
 }
+type Workers interface {
+	ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
+}
 
 // Service binds invocation context to structured session and source facts.
 type Service struct {
-	sessionStore    Sessions
-	transcriptStore Transcript
-	workspace       *sessionscope.Service
-	limits          *limits.Service
-	profiles        *profiles.Service
-	captures        *checkpointcontrol.Capture
-	execution       *execution.Lifetime
-	projects        Projects
-	loopbackProv    tools.LoopbackEndpointObserver
-	SourceLedger    sourceledger.Recorder
-	outsideReads    sourceledger.ChatFileRecorder
-	history         tools.SourceHistory
-	commands        sourceledger.CommandWindowOpener
-	gitMutations    tools.SourceGitMutations
-	observations    *sourceledger.Inventory
-	sourceMutations sourceeffect.Journal
-	checkoutUsage   tools.CheckoutUsageRecorder
-	editorDocuments tools.EditorDocuments
-	CredentialFiles tools.CredentialFiles
-	repoProvider    repoinfo.Provider
-	dataDir         string
+	sessionStore        Sessions
+	transcriptStore     Transcript
+	workspace           *sessionscope.Service
+	limits              *limits.Service
+	profiles            *profiles.Service
+	captures            *checkpointcontrol.Capture
+	execution           *execution.Lifetime
+	projects            Projects
+	workers             Workers
+	loopbackProv        tools.LoopbackEndpointObserver
+	SourceLedger        sourceledger.Recorder
+	outsideReads        sourceledger.ChatFileRecorder
+	history             tools.SourceHistory
+	commands            sourceledger.CommandWindowOpener
+	gitMutations        tools.SourceGitMutations
+	observations        *sourceledger.Inventory
+	sourceMutations     sourceeffect.Journal
+	checkoutUsage       tools.CheckoutUsageRecorder
+	editorDocuments     tools.EditorDocuments
+	CredentialFiles     tools.CredentialFiles
+	repoProvider        repoinfo.Provider
+	recordReaderBinders []func(context.Context, tools.ToolContext, *recordrelations.Readers)
+	rootRecordBinders   []RootRecordReaderBinder
+	dataDir             string
 }
 
 func New(sessionStore Sessions, transcriptStore Transcript, workspace *sessionscope.Service, limits *limits.Service, profiles *profiles.Service, captures *checkpointcontrol.Capture, execution *execution.Lifetime) *Service {
 	return &Service{sessionStore: sessionStore, transcriptStore: transcriptStore, workspace: workspace, limits: limits, profiles: profiles, captures: captures, execution: execution}
 }
 func (m *Service) SetProjects(projects Projects) { m.projects = projects }
+func (m *Service) SetWorkers(workers Workers)    { m.workers = workers }
 
 // ScratchDir is the session's scratch folder, as tool contexts carry it.
 func (m *Service) ScratchDir(ctx context.Context, sess *api.Session) string {
@@ -88,3 +96,26 @@ func (m *Service) SetSourceMutations(source sourceeffect.Journal)     { m.source
 func (m *Service) SetCheckoutUsage(usage tools.CheckoutUsageRecorder) { m.checkoutUsage = usage }
 func (m *Service) SetEditorDocuments(documents tools.EditorDocuments) { m.editorDocuments = documents }
 func (m *Service) SetRepoProvider(provider repoinfo.Provider)         { m.repoProvider = provider }
+
+// AddRecordReaderBinder registers an additive binder that attaches record
+// relation readers onto the invocation's shared *recordrelations.Readers
+// without replacing sibling readers.
+func (m *Service) AddRecordReaderBinder(fn func(context.Context, tools.ToolContext, *recordrelations.Readers)) {
+	if m == nil || fn == nil {
+		return
+	}
+	m.recordReaderBinders = append(m.recordReaderBinders, fn)
+}
+
+// RootRecordReaderBinder attaches one root database's readers. rootID and
+// incarnation are the project's logical root and roots generation.
+type RootRecordReaderBinder func(ctx context.Context, tctx tools.ToolContext, rootID, incarnation string, readers *recordrelations.Readers)
+
+// AddRootRecordReaderBinder registers readers for the relations each root
+// database carries.
+func (m *Service) AddRootRecordReaderBinder(fn RootRecordReaderBinder) {
+	if m == nil || fn == nil {
+		return
+	}
+	m.rootRecordBinders = append(m.rootRecordBinders, fn)
+}

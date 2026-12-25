@@ -3,21 +3,29 @@ id: SCAN_COMPARE_PROJECT_MISMATCH
 kind: schema
 on: tool.rejected
 selector:
-  tools:
-    - scan_compare
-requires_facts: [paintedwolf.rejection_code]
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {argument: new_scan_id}
+requires_facts: [paintedwolf.database_kind, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_COMPARE_PROJECT_MISMATCH"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scan_compare
-message: Scan ids must belong to the active project
-what: old_scan_id or new_scan_id is not keyed to the session folder.
-cause: Scan tools are host-bound — ids from another checkout or project cannot be compared here.
-why: Compare enforces same canonical_path as this session.
-fix: Use scans belonging to this session and the intended comparison. Preserve assigned IDs and report the mismatch for bound work; choosing another project or arbitrary new scans would change the task.
-instead: Branch on Code; use scan ids from this session only
+message: '{% if paintedwolf.database_kind %}Scan ids must belong to the active root{% else %}Scan ids must belong to the active project{% endif %}'
+what: '{% if paintedwolf.database_kind %}old_scan_id or new_scan_id does not belong to this root database.{% else %}old_scan_id or new_scan_id is not keyed to the session folder.{% endif %}'
+cause: '{% if paintedwolf.database_kind %}Scan relations are root-scoped — ids from another root or project cannot be compared in this database.{% else %}Scan tools are host-bound — ids from another checkout or project cannot be compared here.{% endif %}'
+why: '{% if paintedwolf.database_kind %}scan_comparison() enforces the same root canonical path for both scans.{% else %}Compare enforces same canonical_path as this session.{% endif %}'
+fix: '{% if paintedwolf.database_kind %}Query scan_runs in the matching root database and use scans belonging to that root. Preserve assigned IDs and report the mismatch for bound work; choosing another root or arbitrary new scans would change the task.{% else %}Use scans belonging to this session and the intended comparison. Preserve assigned IDs and report the mismatch for bound work; choosing another project or arbitrary new scans would change the task.{% endif %}'
+instead: 'Branch on Code; {% if paintedwolf.database_kind %}use scan ids from this root database only{% else %}use scan ids from this session only{% endif %}'
 x-paintedwolf-scenarios:
   - id: default
+    vars:
+      database_kind: records_coded
+      detail: bad args
+      path: src/main.go
+      profile: coordinator
+      tool: command
+  - id: scan_tool
     vars:
       detail: bad args
       path: src/main.go

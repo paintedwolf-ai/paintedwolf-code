@@ -111,6 +111,14 @@ func lookupGrantedAccess(tctx tools.ToolContext, abs string, write bool) (Access
 		}
 		return Access{Path: pathgrant.Canonical(grant.Path), Tree: grant.Tree}, true
 	}
+	if !write {
+		for _, root := range tctx.Files.ReadRoots {
+			canonicalRoot := pathgrant.Canonical(root)
+			if canonicalRoot != "" && confine.PathAtOrUnder(abs, canonicalRoot) {
+				return Access{Path: canonicalRoot, Tree: true}, true
+			}
+		}
+	}
 	return Access{}, false
 }
 

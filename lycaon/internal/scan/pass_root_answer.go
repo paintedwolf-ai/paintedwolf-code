@@ -1,0 +1,129 @@
+package scan
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// PassRootAnswer is what one pass established about one of its roots.
+type PassRootAnswer struct {
+	// Running reports that a scan bound to the pass has not finished.
+	Running bool
+	// Complete means every wanted scanner completed with complete coverage.
+	Complete          bool
+	ResultDigest      string
+	InventoryRevision string
+}
+
+// AnswerPassRoot is the only place that decides whether a pass covered a root.
+// wanted is the pass's scanners for the root; scans are the pass's scans of it,
+// newest first, and the newest scan of each scanner decides.
+func AnswerPassRoot(passID string, wanted []string, scans []api.CodeScan) (PassRootAnswer, error) {
+	revision, err := scanfindings.InventoryRevision(scans)
+	if err != nil {
+		return PassRootAnswer{}, err
+	}
+	out := PassRootAnswer{
+		ResultDigest:      ComputePassRootResultDigest(passID, scans),
+		InventoryRevision: revision,
+	}
+	out.Running = slices.ContainsFunc(scans, func(s api.CodeScan) bool { return s.Status.IsActive() })
+	results, missing := passRootResults(wanted, scans)
+	out.Complete = len(wanted) > 0 && len(missing) == 0 && !out.Running &&
+		!slices.ContainsFunc(results, func(s api.CodeScan) bool { return s.CoverageStatus != api.ScanCoverageComplete })
+	return out, nil
+}
+
+// MissingPassResults lists the wanted scanners that owe the pass a result for a
+// root, given the pass's scans of it, newest first.
+func MissingPassResults(wanted []string, scans []api.CodeScan) []string {
+	_, missing := passRootResults(wanted, scans)
+	return missing
+}
+
+// OwedScans stands in for the scans the pass owes rootID and never began, given
+// its scans of that root: each covers the whole root since the pass started, is
+// pending while the pass runs, and was canceled once it settled.
+func (p PassRecord) OwedScans(rootID string, scans []api.CodeScan) ([]api.CodeScan, error) {
+	var out []api.CodeScan
+	for _, scannerID := range MissingPassResults(p.WantedScanners(rootID), scans) {
+		if slices.ContainsFunc(scans, func(s api.CodeScan) bool { return s.ScannerID == scannerID }) {
+			continue
+		}
+		since, err := p.start()
+		if err != nil {
+			return nil, err
+		}
+		status := api.CodeScanStatusCanceled
+		if p.State == PassStateRunning {
+			status = api.CodeScanStatusPending
+		}
+		out = append(out, api.CodeScan{ScannerID: scannerID, AssessmentID: p.PassID, Status: status, TargetKind: api.ScanTargetFull, CreatedAt: since})
+	}
+	return out, nil
+}
+
+// Confirm dates a scan by when the pass that lists it took it for the present
+// tree, which is later than the scan itself when the pass reused it.
+func (p PassRecord) Confirm(s api.CodeScan) (api.CodeScan, error) {
+	since, err := p.start()
+	if err != nil {
+		return s, err
+	}
+	if s.CreatedAt.Before(since) {
+		s.CreatedAt = since
+	}
+	return s, nil
+}
+
+func (p PassRecord) start() (time.Time, error) {
+	since, err := time.Parse(time.RFC3339, p.StartedAt)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("start of pass %s: %w", p.PassID, err)
+	}
+	return since, nil
+}
+
+func passRootResults(wanted []string, scans []api.CodeScan) (results []api.CodeScan, missing []string) {
+	for _, scannerID := range wanted {
+		i := slices.IndexFunc(scans, func(s api.CodeScan) bool { return s.ScannerID == scannerID })
+		if i < 0 || scans[i].Status != api.CodeScanStatusComplete {
+			missing = append(missing, scannerID)
+			continue
+		}
+		results = append(results, scans[i])
+	}
+	return results, missing
+}
+
+// WantedScanners are the scanners a pass owes this root.
+func (r RequiredRoot) WantedScanners(passScanners []string) []string {
+	if len(r.Scanners) > 0 {
+		return r.Scanners
+	}
+	return passScanners
+}
+
+// WantedScanners are the scanners the pass owes rootID.
+func (p PassRecord) WantedScanners(rootID string) []string {
+	i := slices.IndexFunc(p.RequiredRoots, func(r RequiredRoot) bool { return r.RootID == rootID })
+	if i < 0 {
+		return nil
+	}
+	return p.RequiredRoots[i].WantedScanners(p.Scanners)
+}
+
+// SessionProofAudience is the recipient a session's pass proofs are bound to.
+// Durable proofs, SQL answers and the workflow gate all name it.
+func SessionProofAudience(sessionID string) string {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return ""
+	}
+	return sessionID + ":workflow"
+}

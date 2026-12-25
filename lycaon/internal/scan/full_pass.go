@@ -171,6 +171,8 @@ type FullPassDraft struct {
 	Scanners      []string
 	Trigger       api.ScanTrigger
 	RequestedAt   time.Time
+	RequiredRoots []RequiredRoot
+	StartOrder    int64
 }
 
 func (s *FullPassStore) InsertFullPass(ctx context.Context, draft FullPassDraft) error {
@@ -178,9 +180,30 @@ func (s *FullPassStore) InsertFullPass(ctx context.Context, draft FullPassDraft)
 	if err != nil {
 		return err
 	}
-	return s.tx.queries.InsertFullPass(ctx, db.InsertFullPassParams{
-		ID: draft.ID, CanonicalPath: draft.CanonicalPath, ScannersJson: string(scannersJSON),
-		Trigger: string(draft.Trigger), RequestedAt: timelayout.Format(draft.RequestedAt.UTC()),
+	roots, err := ValidateRequiredRoots(draft.RequiredRoots)
+	if err != nil {
+		return err
+	}
+	rootsJSON, err := literaljson.Marshal(roots)
+	if err != nil {
+		return err
+	}
+	return s.tx.inTx(ctx, func(qtx *db.Queries, _ *sql.Tx) error {
+		if err := qtx.InsertFullPass(ctx, db.InsertFullPassParams{
+			ID: draft.ID, CanonicalPath: draft.CanonicalPath, ScannersJson: string(scannersJSON),
+			Trigger: string(draft.Trigger), RequestedAt: timelayout.Format(draft.RequestedAt.UTC()),
+		}); err != nil {
+			return err
+		}
+		startOrder := draft.StartOrder
+		if startOrder <= 0 {
+			if startOrder, err = qtx.NextFullPassStartOrder(ctx); err != nil {
+				return err
+			}
+		}
+		return qtx.SetFullPassStart(ctx, db.SetFullPassStartParams{
+			RequiredRootsJson: string(rootsJSON), StartOrder: startOrder, ID: draft.ID,
+		})
 	})
 }
 
@@ -195,7 +218,7 @@ func (s *FullPassStore) ReadFullPassRequest(ctx context.Context, id string) (Ful
 	}
 	return FullPassDraft{
 		ID: row.ID, CanonicalPath: row.CanonicalPath, Scanners: scanners,
-		Trigger: api.ScanTrigger(row.Trigger), RequestedAt: parseCadenceTime(row.RequestedAt),
+		Trigger: api.ScanTrigger(row.Trigger), RequestedAt: parseCadenceTime(row.RequestedAt), StartOrder: row.StartOrder,
 	}, nil
 }
 
@@ -335,6 +358,51 @@ func (s *FullPassStore) FullPassOwed(ctx context.Context, canonicalPath string) 
 	return owed != 0, err
 }
 
+// PassScans returns all durable code_scans rows linked to passID across all
+// roots, newest first.
+func (s *FullPassStore) PassScans(ctx context.Context, passID string) ([]api.CodeScan, error) {
+	if s == nil || s.tx.queries == nil || strings.TrimSpace(passID) == "" {
+		return nil, nil
+	}
+	passID = strings.TrimSpace(passID)
+	rows, err := s.tx.queries.ListFullPassScans(ctx, passID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.CodeScan, 0, len(rows))
+	for _, row := range rows {
+		scan := codeScanFromRow(row)
+		if s.reads != nil {
+			if _, err := s.reads.hydrateScan(ctx, scan); err != nil {
+				return nil, err
+			}
+		} else if err := hydrateScanFacts(ctx, s.tx.db, scan); err != nil {
+			return nil, err
+		}
+		scan.AssessmentID = passID
+		out = append(out, *scan)
+	}
+	return out, nil
+}
+
+// PassIDsForScan returns the passes a scan answers, including passes that
+// reused it.
+func (s *FullPassStore) PassIDsForScan(ctx context.Context, scanID string) ([]string, error) {
+	if s == nil || s.tx.db == nil || strings.TrimSpace(scanID) == "" {
+		return nil, nil
+	}
+	return s.tx.queries.ScanAssessmentIDs(ctx, strings.TrimSpace(scanID))
+}
+
+// SessionIDsForPass returns the bound session IDs for passID in deterministic
+// binding order.
+func (s *FullPassStore) SessionIDsForPass(ctx context.Context, passID string) ([]string, error) {
+	if s == nil || s.tx.db == nil || strings.TrimSpace(passID) == "" {
+		return nil, nil
+	}
+	return s.tx.queries.ListFullPassSessionsInBindingOrder(ctx, strings.TrimSpace(passID))
+}
+
 // FullPassOwedForSession reports whether a full pass the session requested still has
 // scanners waiting to start or finish.
 func (s *FullPassStore) FullPassOwedForSession(ctx context.Context, sessionID string) (bool, error) {
@@ -436,8 +504,11 @@ var ErrNoScannerAvailable = errors.New("no selected scanner is available for thi
 
 // FullScanContext binds a full pass to who asked for it.
 type FullScanContext struct {
-	SessionID     string
-	WorkflowRunID string
+	SessionID           string
+	WorkflowRunID       string
+	ProjectID           string
+	RequiredRoots       []RequiredRoot
+	AdditionalRootPaths []string
 }
 
 type FullScanRequester interface {

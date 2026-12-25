@@ -21,6 +21,12 @@ from artifact_paths import artifact_root, run_root
 from verification_state import read_json, read_optional, write_json
 from verification_lifecycle.terminal import Capability, TerminalSettlement
 from verification_lifecycle.completion import Witness, recovered_outcome, sealed_receipt
+from verification_lifecycle.provenance import (
+    capture_submission_provenance,
+    completion_notice,
+    historical_evidence_record,
+    request_selection,
+)
 
 
 MAX_REQUESTS = 32
@@ -45,6 +51,8 @@ def unfinished_receipt(directory, request, reason):
     progress = read_optional(directory / (request["ticket"] + ".progress.json")) or {}
     completed = set(progress.get("completed", []))
     return {"request": request["ticket"], "names": request["plan"]["names"], "batch_id": directory.name,
+            "arguments": list(request.get("arguments") or []),
+            "selection": request_selection(request.get("arguments") or []),
             "source_root": request["source"], **source, "status": "unverified", "exit_code": 2,
             "reason": reason, "finished_at": time.time(), "evidence": progress.get("evidence", []),
             "unverified_stages": [stage["name"] for index, stage in enumerate(request["plan"]["stages"])
@@ -66,7 +74,8 @@ def recover_abandoned(entry):
     outcome = ({"status": "unverified", "exit_code": 2} if
                entry.get("terminal_settlement", {}).get("unverified") is True else
                recovered_outcome(directory, plan["requests"]))
-    write_json(directory / "finished.json", {"finished_at": time.time(), **outcome})
+    write_json(directory / "finished.json", {"finished_at": time.time(), **outcome,
+               "supervised": False, "cleanup_verified": False, "witness_completed": False})
 
 
 def active_members(queue, members):
@@ -291,7 +300,8 @@ def subscribe(queue, lease_class, lock_file, root, binary, arguments, plan, envi
     admissions = request_admissions(queue, plan, requested, environment)
     descriptor = {"kind": "request", "source": str(Path(root).resolve()), "binary": str(Path(binary).resolve()),
                   "arguments": arguments, "plan": plan, "admissions": admissions, "admission": admissions[0],
-                  "compatibility": compatibility(root, binary, environment)}
+                  "compatibility": compatibility(root, binary, environment),
+                  "provenance": capture_submission_provenance(root, binary, arguments, plan, environment)}
     name = ", ".join(plan["names"])
     supervisor = None
     assignment = None
@@ -351,7 +361,16 @@ def subscribe(queue, lease_class, lock_file, root, binary, arguments, plan, envi
                         sys.stdout.buffer.write(preview.feed(log.read()) + preview.finish())
                         sys.stdout.buffer.flush()
                         result = value
-                        notice = f"test execution: {name}: {result['status']} (source {result.get('source_commit') or 'uncaptured'}; receipt {receipt})"
+                        evidence_path = os.environ.get("PW_TEST_JOB_EVIDENCE_PATH")
+                        if evidence_path:
+                            write_json(evidence_path, historical_evidence_record(
+                                result.get("names") or list(plan["names"]),
+                                result.get("selection") or request_selection(arguments),
+                                source_commit=result.get("source_commit"),
+                                source_tree=result.get("source_tree"),
+                                receipt=f"{result['batch_id']}/{result['request']}",
+                            ))
+                        notice = completion_notice(result, receipt)
                         print(notice, file=sys.stderr, flush=True)
                         final = read_optional(directory / "finished.json") or {}
                         # The receipt keeps the tool's own code; the caller gets
@@ -540,6 +559,8 @@ def supervise(queue, directory, inherited_fd):
     child = None
     witness = Witness(directory)
     cleanup_blocked = False
+    normal = False
+    commit = None
     code = 2
     try:
         with queue.locked():
@@ -592,9 +613,16 @@ def supervise(queue, directory, inherited_fd):
         witness.close()
         with queue.locked():
             # Publish the live owner's verdict before empty-custody recovery can run.
-            write_json(directory / "finished.json", {"finished_at": time.time(),
-                       "status": "unverified" if cleanup_blocked or code in {2, 130, 143} else "completed",
-                       "exit_code": 2 if cleanup_blocked else code})
+            finished = {"finished_at": time.time(),
+                        "status": "unverified" if cleanup_blocked or code in {2, 130, 143} else "completed",
+                        "exit_code": 2 if cleanup_blocked else code,
+                        "supervised": True, "cleanup_verified": not cleanup_blocked,
+                        "witness_completed": bool(normal), "source_commit": commit,
+                        "batch_directory": str(directory.resolve()),
+                        "witness_seals": dict(witness.requests)}
+            if os.name != "nt":
+                finished["uid"] = os.getuid()
+            write_json(directory / "finished.json", finished)
             capability.file.close()
             queue.entries()
         prune(queue, Path(entry["source"]))
