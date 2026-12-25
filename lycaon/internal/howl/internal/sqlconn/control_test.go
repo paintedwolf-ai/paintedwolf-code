@@ -39,7 +39,7 @@ func checkProgressUntilClose(t *testing.T) {
 	}
 	for _, q := range []string{"SELECT sum(i) FROM seq", "SELECT i FROM seq"} {
 		seen := 0
-		err := meter(context.Background(), c, 12, func(_ context.Context) error {
+		err := meter(context.Background(), c, StatementDeadline, 12, func(_ context.Context) error {
 			rows, err := c.QueryContext(context.Background(), series+q)
 			if err != nil {
 				return err

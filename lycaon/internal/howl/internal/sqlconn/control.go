@@ -94,14 +94,19 @@ func LimitRows(c *sql.Conn, limit int) error {
 // A transfer of a table the person asked for is not metered. The size of what it
 // copies bounds it, and it ends when its caller leaves.
 func Meter(ctx context.Context, c *sql.Conn, fn func(context.Context) error) error {
-	return meter(ctx, c, MaxTicks, fn)
+	return meter(ctx, c, StatementDeadline, MaxTicks, fn)
 }
 
-func meter(ctx context.Context, c *sql.Conn, ticks int32, fn func(context.Context) error) (err error) {
+// MeterLimit bounds one statement with an explicit time limit.
+func MeterLimit(ctx context.Context, c *sql.Conn, limit time.Duration, fn func(context.Context) error) error {
+	return meter(ctx, c, limit, MaxTicks, fn)
+}
+
+func meter(ctx context.Context, c *sql.Conn, limit time.Duration, ticks int32, fn func(context.Context) error) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	limited, cancel := context.WithTimeout(ctx, StatementDeadline)
+	limited, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	var spent atomic.Int32
 	spent.Store(1)

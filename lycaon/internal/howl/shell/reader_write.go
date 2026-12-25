@@ -158,7 +158,7 @@ func (r *Reader) openManyLocked(text string) (*ManyStmt, error) {
 		return nil, &diagnostic{err}
 	}
 	var plan *admit.Plan
-	err = sqlconn.Meter(r.ctx, s.store.c, sqlconn.StatementDeadline, func(ctx context.Context) error {
+	err = sqlconn.Meter(r.ctx, s.store.c, func(ctx context.Context) error {
 		p, err := s.store.policy.Compile(ctx, s.store.c, text, toks)
 		if err != nil {
 			return prepareError(toks, err)
@@ -187,7 +187,7 @@ func (m *ManyStmt) Step(params Parameters) (int64, error) {
 		return 0, &diagnostic{err}
 	}
 	var changes int64
-	err := sqlconn.Meter(r.ctx, r.s.store.c, sqlconn.StatementDeadline, func(ctx context.Context) error {
+	err := sqlconn.Meter(r.ctx, r.s.store.c, func(ctx context.Context) error {
 		return r.stepManyLocked(ctx, m.plan, params, &changes)
 	})
 	if err != nil {
@@ -231,7 +231,7 @@ func (r *Reader) ExecuteMany(text string, paramSets []Parameters) (int64, error)
 		return 0, nil
 	}
 	var total int64
-	err = sqlconn.Meter(r.ctx, r.s.store.c, sqlconn.StatementDeadline, func(ctx context.Context) error {
+	err = sqlconn.Meter(r.ctx, r.s.store.c, func(ctx context.Context) error {
 		for _, params := range paramSets {
 			var n int64
 			if err := r.stepManyLocked(ctx, m.plan, params, &n); err != nil {

@@ -500,13 +500,13 @@ func (in *stagedInspect) keptUnderNewName(ctx context.Context, dt tableInfo) (bo
 func buildStagedWrite(summary StagedChangeSummary) Write {
 	effects := map[string]schema.WriteEffect{}
 	for _, name := range summary.Created {
-		effects[name] = schema.EffectCreate
+		effects[name] = schema.EffectCreateTable
 	}
 	for _, name := range summary.Changed {
 		effects[name] = schema.EffectUpdate
 	}
 	for _, name := range summary.Dropped {
-		effects[name] = schema.EffectDrop
+		effects[name] = schema.EffectDropTable
 	}
 	peers := map[string]int64{}
 	for id, gen := range summary.Review.InvocationBases {

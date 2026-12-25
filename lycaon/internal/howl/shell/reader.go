@@ -262,9 +262,9 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 			report(r.ctx, &cur.err)
 			return
 		}
-		cur.LastRowID = s.rowID
+		cur.LastRowID = s.connected.rowID
 		if cur.isDML {
-			cur.RowCount = s.changes
+			cur.RowCount = s.connected.changes
 		}
 	}()
 	select {
@@ -332,7 +332,7 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 	defer func() { c.captureCoverage(c.owner.s.records.StatementCoverage()) }()
 	if !c.isDML {
 		c.HasRows = true
-		c.LastRowID = c.owner.s.rowID
+		c.LastRowID = c.owner.s.connected.rowID
 		close(c.ready)
 		for {
 			select {
@@ -371,7 +371,7 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 		return c.Guard(func() error { return nil })
 	}
 	c.HasRows = true
-	c.LastRowID = c.owner.s.rowID
+	c.LastRowID = c.owner.s.connected.rowID
 	if c.isDML {
 		c.RowCount = 0
 	}

@@ -209,7 +209,7 @@ func (s *session) meter(ctx context.Context, fn func(context.Context) error) err
 		start := time.Now()
 		defer func() { s.spent += time.Since(start) }()
 	}
-	return sqlconn.Meter(ctx, s.store.c, limit, fn)
+	return sqlconn.MeterLimit(ctx, s.store.c, limit, fn)
 }
 
 // executePlan runs one compiled statement for the command and the guest reader.
