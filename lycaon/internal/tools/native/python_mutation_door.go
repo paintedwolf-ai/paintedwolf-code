@@ -40,7 +40,9 @@ func (d *PythonMutationDoor) SetOperationLedger(ledger pythondocuments.Operation
 	d.ops = ledger
 }
 
-func (d *PythonMutationDoor) opCommitted(ctx context.Context, want pythondocuments.OperationRecord) (bool, error) {
+// opMade reports whether a part of a move is made: recorded so, or begun before
+// a stop and landed.
+func (d *PythonMutationDoor) opMade(ctx context.Context, want pythondocuments.OperationRecord, landed func() bool) (bool, error) {
 	if want.OperationID == "" || d.ops == nil {
 		return false, nil
 	}
@@ -54,7 +56,7 @@ func (d *PythonMutationDoor) opCommitted(ctx context.Context, want pythondocumen
 	if err := rec.VerifyMatch(want); err != nil {
 		return false, err
 	}
-	return rec.Status == pythondocuments.OperationCommitted, nil
+	return rec.Status == pythondocuments.OperationCommitted || rec.Status == pythondocuments.OperationPending && landed(), nil
 }
 
 // NewPythonMutationDoor constructs a MutationDoor that routes all Portable
@@ -263,7 +265,10 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 			Mode:          req.Mode,
 			Create:        req.TargetBaseRevision.Absent,
 		}
-		writeDone, err := d.opCommitted(ctx, writeReq.Operation())
+		writeDone, err := d.opMade(ctx, writeReq.Operation(), func() bool {
+			_, landed := d.WriteLanded(writeReq)
+			return landed
+		})
 		if err != nil {
 			return pythondocuments.PublishResult{}, err
 		}
@@ -273,7 +278,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 			Target:        req.Source,
 			BaseRevision:  req.SourceBaseRevision,
 		}
-		deleteDone, err := d.opCommitted(ctx, deleteReq.Operation())
+		deleteDone, err := d.opMade(ctx, deleteReq.Operation(), func() bool { return entryAbsent(root, req.Source) })
 		if err != nil {
 			return pythondocuments.PublishResult{}, err
 		}
@@ -512,7 +517,7 @@ func (d *PythonMutationDoor) SetTimesPath(ctx context.Context, req pythondocumen
 	if err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
-	return pythondocuments.RunOperation(ctx, d.ops, req.Operation(), nil, func(markEffectStarted func()) (pythondocuments.PublishResult, error) {
+	return pythondocuments.RunOperation(ctx, d.ops, req.Operation(), func() (pythondocuments.PublishResult, bool) { return timesLanded(root, req) }, func(markEffectStarted func()) (pythondocuments.PublishResult, error) {
 		target := d.mutationTargetFor(root, req.Target.RelPath)
 		var conflict *pythonruntime.RevisionConflict
 		err := timesAgentPathChecked(ctx, d.decided(false), target, req.Access, req.Modify, func(current fseffect.Target) error {
@@ -526,21 +531,7 @@ func (d *PythonMutationDoor) SetTimesPath(ctx context.Context, req pythondocumen
 		if err != nil {
 			return pythondocuments.PublishResult{Conflict: conflict}, err
 		}
-		backingID, modNano, hasMod := observeBackingMeta(target.Abs)
-		return pythondocuments.PublishResult{
-			CommittedRevision: pythondocuments.DocumentRevision{
-				RootID:          req.Target.RootID,
-				Branch:          req.Target.Branch,
-				DocumentID:      req.BaseRevision.DocumentID,
-				Version:         req.BaseRevision.Version,
-				DiskSHA256:      req.BaseRevision.DiskSHA256,
-				BackingIdentity: backingID,
-				ModTimeUnixNano: modNano,
-				HasModTime:      hasMod,
-				UnsavedDraft:    req.BaseRevision.UnsavedDraft,
-			},
-			BytesWritten: 0,
-		}, nil
+		return pythondocuments.PublishResult{CommittedRevision: timedRevision(root, req)}, nil
 	})
 }
 

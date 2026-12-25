@@ -142,6 +142,7 @@ func copyTree(t *testing.T, src, dst string) {
 	testutil.FailErr(t, "copy tree "+src, err)
 }
 
+// acceptanceEditorStub is an editor that saves each edit.
 type acceptanceEditorStub struct {
 	tools.EditorDocuments
 	mu       sync.Mutex
@@ -188,10 +189,10 @@ func (e *acceptanceEditorStub) ApplyAgentEdit(_ context.Context, _ string, edit 
 			}
 			d.Revision++
 			d.Text = edit.Content
-			d.Dirty = true
+			d.Dirty = false
 			e.docs[k] = d
 			e.pubCount++
-			return tools.EditorDocumentApplied{Document: d, Saved: false}, nil
+			return tools.EditorDocumentApplied{Document: d, Saved: true}, nil
 		}
 	}
 	return tools.EditorDocumentApplied{}, tools.ErrEditorDocumentMoved

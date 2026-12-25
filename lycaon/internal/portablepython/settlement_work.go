@@ -27,7 +27,7 @@ type settlementWork struct {
 
 // finish makes every change that has not ended and saves what became of all. A
 // failure of one change never stops the others. The error is a record that could
-// not be saved: then the changes are finished later from what is recorded.
+// not be saved: then the settlement is finished later from what is recorded.
 func (w settlementWork) finish(ctx context.Context, record *SettlementRecord, steps []settlementStep) error {
 	ctx = context.WithoutCancel(ctx)
 	first := w.placeRoots(ctx, record, func(RecordedRoot) bool { return w.place != nil })
@@ -43,15 +43,10 @@ func (w settlementWork) finish(ctx context.Context, record *SettlementRecord, st
 func (w settlementWork) end(ctx context.Context, record *SettlementRecord, steps []settlementStep, first error) error {
 	record.Files = reportSteps(steps)
 	record.settle(openSteps(steps))
-	err := w.store.Save(ctx, *record)
-	if err != nil {
-		record.Outcome = DatabaseDecided
-		first = errors.Join(first, err)
-	}
 	if first != nil {
 		record.Files.PartialFailure, record.Files.PartialFailureError = first, first.Error()
 	}
-	return err
+	return w.store.Save(ctx, *record)
 }
 
 // placeRoots puts the selected databases in place. One that cannot be locked or
