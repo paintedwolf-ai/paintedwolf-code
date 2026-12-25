@@ -2971,7 +2971,7 @@
       "branch_instruction": "Branch on Code; work on files outside that path",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "An earlier move or removal of `{{ paintedwolf.path }}` stopped partway, so this call changed nothing."
+      "summary": "An earlier file operation at `{{ paintedwolf.path }}` stopped before it was finished, so this call changed nothing."
     },
     "SOURCE_PARSE_FAILED": {
       "branch_instruction": "Preserve the work and report the host failure with these diagnostics",
