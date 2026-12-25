@@ -176,6 +176,9 @@ describe("worker-state-presentation", () => {
       "Waiting on prerequisites",
     );
     expect(
+      workerFactActivityLine(undefined, boardWorker({ state: "waiting", reason: "run_paused", state_label: "waiting (run paused)" })),
+    ).toBe("Held while the workflow is paused");
+    expect(
       workerFactActivityLine(
         worker({ status: "running", round: 2 }),
         boardWorker({ state: "working", round: 2, about: "Tightening token validation" }),

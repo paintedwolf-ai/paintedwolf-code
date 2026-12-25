@@ -62,9 +62,6 @@ var queueStatusTransitions = map[string]queueStatusTransition{
 	"FinishCanceled": func(ctx context.Context, q worker.WorkerQueue, jobID string, _ *api.WorkerTask) (bool, error) {
 		return false, q.FinishCanceled(ctx, jobID, &api.WorkerResult{Status: "canceled"})
 	},
-	"Hold": func(ctx context.Context, q worker.WorkerQueue, jobID string, _ *api.WorkerTask) (bool, error) {
-		return false, q.Hold(ctx, jobID)
-	},
 	"ReleaseAdmitted": func(ctx context.Context, q worker.WorkerQueue, jobID string, _ *api.WorkerTask) (bool, error) {
 		return false, q.ReleaseAdmitted(ctx, jobID)
 	},
@@ -110,7 +107,12 @@ func seedTaskWithStatus(t *testing.T, status api.WorkerStatus) (worker.WorkerQue
 	t.Helper()
 	ctx := t.Context()
 	queue, tasks := newMatrixQueue(t)
+	admitted := api.WorkerStatusPending
+	if status == api.WorkerStatusHeld {
+		admitted = status
+	}
 	jobID, err := queue.Enqueue(ctx, api.WorkerTask{
+		Status:          admitted,
 		ParentSessionID: "parent-1",
 		ProjectID:       testdbseed.DefaultProjectID,
 		AgentType:       "implementer",
@@ -133,9 +135,7 @@ func seedTaskWithStatus(t *testing.T, status api.WorkerStatus) (worker.WorkerQue
 		}
 	}
 	switch status {
-	case api.WorkerStatusPending:
-	case api.WorkerStatusHeld:
-		testutil.FailErr(t, "hold", queue.Hold(ctx, jobID))
+	case api.WorkerStatusPending, api.WorkerStatusHeld:
 	case api.WorkerStatusRunning:
 		claim()
 	case api.WorkerStatusWaiting:

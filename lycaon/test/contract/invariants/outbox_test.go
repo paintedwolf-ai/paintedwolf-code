@@ -274,3 +274,60 @@ func (*Second) SetEventOutbox() {}`, "", "s.child.SetEventOutbox()"},
 		})
 	}
 }
+
+func TestOpenRunExamples(t *testing.T) {
+	t.Parallel()
+	const store = "internal/store/store.go"
+	base := map[string]string{
+		"lycaon/internal/db/schema.sql": `CREATE TABLE workflow_runs (id TEXT PRIMARY KEY);
+CREATE TABLE jobs (id TEXT PRIMARY KEY, name TEXT, workflow_run_id TEXT);`,
+		"lycaon/internal/db/queries/jobs.sql": `-- name: InsertJob :exec
+INSERT INTO jobs (id, workflow_run_id) VALUES (?, ?);
+
+-- name: MoveJob :exec
+UPDATE jobs SET workflow_run_id = ? WHERE id = ?;
+
+-- name: RenameJob :exec
+UPDATE jobs SET name = ? WHERE workflow_run_id = ?;`,
+		"lycaon/internal/db/db.go": `package db
+type Queries struct{}
+func (*Queries) InsertJob() {}
+func (*Queries) MoveJob() {}
+func (*Queries) RenameJob() {}`,
+		"lycaon/internal/workflow/runstate/open.go": `package runstate
+import "github.com/lycaon/lycaon/internal/db"
+func RequireOpenRun(q *db.Queries) {}
+func RefuseEnded() {}`,
+		"lycaon/internal/workflow/persistence/transactions.go": `package persistence
+type Transactions struct{}
+func (*Transactions) revisionConflict() {}`,
+	}
+	const ask = "runstate.RequireOpenRun(q)\n\t"
+	for _, tc := range []struct{ name, bad, good string }{
+		{"a new row", "q.InsertJob()", ask + "q.InsertJob()"},
+		{"a row that changes its run", "q.MoveJob()", ask + "q.MoveJob()"},
+		{"a row that keeps its run", "q.InsertJob()", "q.RenameJob()"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rule := invariantstest.Bare(invariantstest.Rule(t, outbox.RunFamily, "additions-ask-their-run"))
+			for body, want := range map[string]invariantstest.Outcome{tc.bad: invariantstest.Violates, tc.good: invariantstest.Passes} {
+				corpus := invariantstest.Fixture(t, invariantstest.With(base, map[string]string{"lycaon/" + store: `package store
+import (
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
+)
+var _ = runstate.RequireOpenRun
+func save(q *db.Queries) {
+	` + body + `
+}`}))
+				res := invariants.Evaluate(corpus, rule)
+				corpus.Close()
+				invariantstest.Expect(t, res, want, 1)
+				if want == invariantstest.Violates {
+					invariantstest.ExpectSite(t, res.Violations, store, 7, store+":save")
+				}
+			}
+		})
+	}
+}

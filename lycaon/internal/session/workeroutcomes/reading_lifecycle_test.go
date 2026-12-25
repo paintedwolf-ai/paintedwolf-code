@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -159,7 +160,7 @@ func (f *lifecycleFixture) enqueueAndAdmit(t *testing.T, w workerrecords.Worker,
 	})
 	testutil.FailErr(t, "enqueue "+jobID, err)
 	if status != api.WorkerStatusPending {
-		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = ? WHERE id = ?`, string(status), id)
+		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = ?1, hold_reason = iif(?1 = 'held', 'decision', '') WHERE id = ?2`, string(status), id)
 		testutil.FailErr(t, "set status "+jobID, err)
 	}
 	if workspaceRoot != "" {
@@ -191,7 +192,7 @@ func (f *lifecycleFixture) settleJob(t *testing.T, w workerrecords.Worker, ordin
 		resJSON = &s
 	}
 	_, err := f.db.ExecContext(t.Context(),
-		`UPDATE worker_jobs SET status = ?, merge_status = ?, result_json = ?, completed_at = ? WHERE id = ?`,
+		`UPDATE worker_jobs SET status = ?, hold_reason = '', merge_status = ?, result_json = ?, completed_at = ? WHERE id = ?`,
 		string(status), string(mergeStatus), resJSON, now, jobID)
 	testutil.FailErr(t, "update worker_jobs terminal "+jobID, err)
 
@@ -344,6 +345,42 @@ func TestParentReadingPrerequisitesAndDeliveryExclusion(t *testing.T) {
 		ws := r.WholeSetWait("")
 		if ws.Satisfied || ws.InterruptReason != workeroutcomes.WaitInterruptPrerequisiteAction || len(ws.ActionableDependents) != 1 {
 			t.Fatalf("failed producer must prompt prerequisite action, got %+v", ws)
+		}
+	})
+
+	t.Run("work_held_by_a_paused_run_is_outstanding", func(t *testing.T) {
+		f := newLifecycleFixture(t)
+		done := f.createWorker(t, "done", "c-done", "path-explorer", "read", "")
+		finished := f.enqueueAndAdmit(t, done, "job-done", api.WorkerStatusRunning, readScope, "", nil)
+		f.settleJob(t, done, 1, finished, api.WorkerStatusComplete, "complete", api.WorkerMergeStatus(""), "", true)
+		again := f.createWorker(t, "again", "c-again", "path-explorer", "read", "")
+		held := f.enqueueAndAdmit(t, again, "job-again", api.WorkerStatusHeld, readScope, "", nil)
+		for _, reason := range []workerstate.HoldReason{workerstate.HeldByPause, workerstate.HeldForRound} {
+			_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET hold_reason = ? WHERE id = ?`, string(reason), held)
+			testutil.FailErr(t, "set the hold", err)
+			r := f.read(t)
+			if ws := r.WholeSetWait(""); ws.Satisfied || ws.InterruptReason != workeroutcomes.WaitInterruptNone {
+				t.Errorf("held for %s: whole-set = %+v, want it to stay open", reason, ws)
+			}
+			work := r.Work()
+			wantPaused := reason == workerstate.HeldByPause
+			wantQueued := 0
+			if !wantPaused {
+				wantQueued = 1
+			}
+			var gotPaused bool
+			for _, w := range r.Workers {
+				if w.Key.WorkerID == again.ID {
+					gotPaused = w.Reason == workerstate.ReasonRunPaused
+				}
+			}
+			if work.OutstandingCount != 1 || work.HeldOnPrerequisiteCount != 0 || work.QueuedCount != wantQueued || gotPaused != wantPaused {
+				t.Errorf("held for %s: work = %+v gotPaused = %t wantPaused = %t", reason, work, gotPaused, wantPaused)
+			}
+		}
+		f.settleJob(t, again, 1, held, api.WorkerStatusComplete, "complete", api.WorkerMergeStatus(""), "", true)
+		if ws := f.read(t).WholeSetWait(""); !ws.Satisfied {
+			t.Errorf("after the held work ended: whole-set = %+v, want it satisfied", ws)
 		}
 	})
 

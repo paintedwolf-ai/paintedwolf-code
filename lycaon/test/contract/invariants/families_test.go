@@ -30,6 +30,7 @@ var families = []invariants.Family{
 	specsync.Family,
 	sqlschema.Family,
 	outbox.Family,
+	outbox.RunFamily,
 	enumclosure.Family,
 	closure.Family,
 	failclosed.Family,

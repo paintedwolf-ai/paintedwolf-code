@@ -2321,6 +2321,9 @@ host_facts:
  - name: paintedwolf.worker
    type: string
    diagnostic: true
+ - name: paintedwolf.worker_run_paused
+   type: bool
+   diagnostic: true
  - name: paintedwolf.worker_leg
    type: bool
  - name: paintedwolf.workflow_id
