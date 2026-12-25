@@ -295,7 +295,7 @@ func workspaceRootLabel(i, rootCount int) string {
 
 // workspaceRootsContractFixture attaches rootCount real folders to one project
 // through the registry.
-func workspaceRootsContractFixture(t *testing.T, rootCount int) (scope.Projects, string, []projectroot.RootRef, projectroot.RootRef) {
+func workspaceRootsContractFixture(t *testing.T, rootCount int) (project.Getter, string, []projectroot.RootRef, projectroot.RootRef) {
 	t.Helper()
 	base := t.TempDir()
 	roots := make([]project.AttachRootParams, rootCount)
@@ -313,7 +313,7 @@ func workspaceRootsContractFixture(t *testing.T, rootCount int) (scope.Projects,
 
 // workspaceRootsReferenceFixture names rootCount roots of one project that no
 // directory backs.
-func workspaceRootsReferenceFixture(t *testing.T, rootCount int) (scope.Projects, string, []projectroot.RootRef, projectroot.RootRef) {
+func workspaceRootsReferenceFixture(t *testing.T, rootCount int) (project.Getter, string, []projectroot.RootRef, projectroot.RootRef) {
 	t.Helper()
 	base := t.TempDir()
 	p := &project.Project{ID: "workspace-roots-project", Roots: make([]project.Root, rootCount)}

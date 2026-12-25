@@ -104,7 +104,11 @@ func (f Fixture) hostFacts(ctx context.Context, sess *api.Session) (prompts.Host
 		host.WebSearch = f.WebSearch()
 	}
 	if f.Roots != nil {
-		_, host.RootCount, _, _ = f.Roots(ctx, sess)
+		var rootsErr error
+		_, host.RootCount, _, _, rootsErr = f.Roots(ctx, sess)
+		if rootsErr != nil {
+			return prompts.HostFacts{}, rootsErr
+		}
 	} else if strings.TrimSpace(sess.WorkspacePath) != "" {
 		host.RootCount = 1
 	}

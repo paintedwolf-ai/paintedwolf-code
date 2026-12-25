@@ -104,10 +104,11 @@ func TestTurnHeldByAnUnreadProjectGoesOnWithTheNextWake(t *testing.T) {
 		projects.armed.Store(true)
 		return []api.ToolCall{{ID: "call-refused", Name: "read", Args: map[string]any{"paths": []any{"README.md"}}}}
 	}}}}
-	h := BuildForTest(t, WithLLMClient(script))
+	h := BuildForTest(t, WithLLMClient(script), WithoutCoordinatorLoop())
 	ctx := h.OwnerCtx(t, t.Context())
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, h.ProjectDir(t, "unread"))
 	testutil.FailErr(t, "create session", err)
+	AttachDefaultAmbient(t, h, ctx, sess.ID)
 	projects.Getter = project.NewSQLRegistry(h.DB)
 	host := h.Sessions.Manager
 	host.Workspace.SetProjects(projects)
