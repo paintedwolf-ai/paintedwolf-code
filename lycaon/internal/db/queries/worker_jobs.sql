@@ -544,16 +544,9 @@ WHERE worker_job_id = sqlc.arg(worker_job_id)
   AND claim_token = sqlc.arg(claim_token)
   AND status = 'running';
 
--- name: ExpireWorkerWaitLeases :execrows
-UPDATE wait_leases
-SET status = 'timed_out', winner_json = '{"kind":"timer"}',
-    updated_at = sqlc.arg(updated_at), resolved_at = sqlc.arg(resolved_at)
-WHERE status = 'armed' AND worker_job_id IS NOT NULL
-  AND deadline_at <= sqlc.arg(expired_before);
-
 -- name: ListParkedWorkerWaits :many
 -- The armed waits of jobs that are parked on them. A job still running is not parked yet.
-SELECT wl.id, wl.session_id, w.id AS worker_job_id, wl.conditions_json
+SELECT wl.id, wl.session_id, w.id AS worker_job_id, wl.conditions_json, wl.deadline_at
 FROM wait_leases wl
 JOIN worker_jobs w ON w.id = wl.worker_job_id
 WHERE wl.status = 'armed' AND w.status = 'waiting'

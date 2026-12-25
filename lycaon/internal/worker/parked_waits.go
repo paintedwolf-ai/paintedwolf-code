@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"time"
 
@@ -31,9 +30,10 @@ func (q *SQLQueue) SetWaitLoop(loop WaitLoop) {
 }
 
 // ResumeReadyWaits asks which waits are over and makes their workers runnable.
-// Everything that ends a wait is a state it can read: an ending the wait loop
-// holds, a deadline that has passed, an instruction the worker has not been
-// shown. A caller that knows of such an event only asks sooner.
+// Each worker settles in a transaction of its own: wait, transition, and event
+// together. A job that cannot be read is left out until repaired; a database
+// error ends the pass. Commands are stopped and workers told only for what was
+// committed.
 func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
 	q.mu.Lock()
 	loop := q.waitLoop
@@ -42,81 +42,143 @@ func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
 		loop.AskAgain(ctx)
 	}
 	now := timelayout.Format(time.Now().UTC())
-	tx, err := q.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	queries := q.store.queries.WithTx(tx)
-	if _, err := queries.ExpireWorkerWaitLeases(ctx, db.ExpireWorkerWaitLeasesParams{
-		UpdatedAt: now, ResolvedAt: sql.NullString{String: now, Valid: true}, ExpiredBefore: sql.NullString{String: now, Valid: true},
-	}); err != nil {
-		return 0, err
-	}
-	stop, err := endInstructedWaits(ctx, tx, queries)
-	if err != nil {
-		return 0, err
-	}
-	ready, err := queries.ListReadyWaitingWorkerJobs(ctx)
-	if err != nil {
-		return 0, err
-	}
-	resumed := make([]string, 0, len(ready))
-	for _, job := range ready {
-		changed, err := queries.ResumeWaitingWorkerJob(ctx, job.WorkerJobID)
-		if err != nil {
-			return 0, err
+	var (
+		resumed     []string
+		stop        []string
+		settledJobs = map[string]bool{}
+	)
+	notify := func() {
+		if len(resumed) > 0 {
+			if q.store.outbox != nil {
+				q.store.outbox.Notify()
+			}
+			q.NotifyRunnable()
 		}
-		if changed == 1 {
-			resumed = append(resumed, job.SessionID)
-			if err := q.store.jobs.EnqueueJobEventTx(ctx, tx, q.store.outbox, job.WorkerJobID); err != nil {
-				return 0, err
+		if loop != nil {
+			if len(stop) > 0 {
+				loop.StopCommands(ctx, stop)
+			}
+			if len(resumed) > 0 {
+				loop.Resumed(ctx, resumed)
 			}
 		}
 	}
-	if err := tx.Commit(); err != nil {
+
+	parked, err := q.store.queries.ListParkedWorkerWaits(ctx)
+	if err != nil {
 		return 0, err
 	}
-	if loop != nil {
-		loop.StopCommands(ctx, stop)
-		loop.Resumed(ctx, resumed)
-	}
-	if len(ready) > 0 {
-		q.NotifyRunnable()
-	}
-	return len(ready), nil
-}
-
-// endInstructedWaits ends the wait of each parked worker whose round holds an
-// instruction it has not been shown. A command has to stop before its wait can
-// end, so the sessions parked on one are returned.
-func endInstructedWaits(ctx context.Context, tx *sql.Tx, queries *db.Queries) ([]string, error) {
-	parked, err := queries.ListParkedWorkerWaits(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var stop []string
 	for _, wait := range parked {
-		unread, err := queries.ListUnreadRoundInstructions(ctx, wait.WorkerJobID)
+		if wait.DeadlineAt.Valid && wait.DeadlineAt.String != "" && wait.DeadlineAt.String <= now {
+			won, err := q.settleAndResumeWait(ctx, wait.WorkerJobID, wait.ID, "timed_out", awaitstore.Condition{Kind: "timer"})
+			if err != nil {
+				if db.IsDamaged(err) {
+					q.damaged.LeaveOut(ctx, wait.WorkerJobID, "a waiting worker job cannot be read and is left out until it is repaired",
+						"job_id", wait.WorkerJobID, "error", err)
+					continue
+				}
+				notify()
+				return len(resumed), err
+			}
+			if won {
+				q.damaged.Read(wait.WorkerJobID)
+				resumed = append(resumed, wait.SessionID)
+				settledJobs[wait.WorkerJobID] = true
+			}
+			continue
+		}
+		unread, err := q.store.queries.ListUnreadRoundInstructions(ctx, wait.WorkerJobID)
 		if err != nil {
-			return nil, err
+			notify()
+			return len(resumed), err
 		}
 		if len(unread) == 0 {
 			continue
 		}
 		lease := awaitstore.Lease{ID: wait.ID}
 		if err := json.Unmarshal([]byte(wait.ConditionsJson), &lease.Conditions); err != nil {
-			// The other waits are still asked; this one stays as it is.
-			workerPollerLog.Warn("a parked wait's conditions cannot be read", "lease_id", wait.ID, "job_id", wait.WorkerJobID, "error", err)
+			q.damaged.LeaveOut(ctx, wait.ID, "a parked wait's conditions cannot be read and is left out until it is repaired",
+				"lease_id", wait.ID, "job_id", wait.WorkerJobID, "error", err)
 			continue
 		}
+		q.damaged.Read(wait.ID)
 		if _, command := lease.Program(); command {
 			stop = append(stop, wait.SessionID)
 			continue
 		}
-		if _, err := awaitstore.SettleLeaseIn(ctx, tx, wait.ID, "resolved", awaitstore.Condition{Kind: "instruction", Outcome: "received"}); err != nil {
-			return nil, err
+		won, err := q.settleAndResumeWait(ctx, wait.WorkerJobID, wait.ID, "resolved", awaitstore.Condition{Kind: "instruction", Outcome: "received"})
+		if err != nil {
+			if db.IsDamaged(err) {
+				q.damaged.LeaveOut(ctx, wait.WorkerJobID, "a waiting worker job cannot be read and is left out until it is repaired",
+					"job_id", wait.WorkerJobID, "error", err)
+				continue
+			}
+			notify()
+			return len(resumed), err
+		}
+		if won {
+			q.damaged.Read(wait.WorkerJobID)
+			resumed = append(resumed, wait.SessionID)
+			settledJobs[wait.WorkerJobID] = true
 		}
 	}
-	return stop, nil
+
+	ready, err := q.store.queries.ListReadyWaitingWorkerJobs(ctx)
+	if err != nil {
+		notify()
+		return len(resumed), err
+	}
+	for _, job := range ready {
+		if settledJobs[job.WorkerJobID] {
+			continue
+		}
+		won, err := q.settleAndResumeWait(ctx, job.WorkerJobID, "", "", awaitstore.Condition{})
+		if err != nil {
+			if db.IsDamaged(err) {
+				q.damaged.LeaveOut(ctx, job.WorkerJobID, "a waiting worker job cannot be read and is left out until it is repaired",
+					"job_id", job.WorkerJobID, "error", err)
+				continue
+			}
+			notify()
+			return len(resumed), err
+		}
+		if won {
+			q.damaged.Read(job.WorkerJobID)
+			resumed = append(resumed, job.SessionID)
+		}
+	}
+	notify()
+	return len(resumed), nil
+}
+
+// settleAndResumeWait settles one worker's wait (when leaseID is non-empty),
+// moves the job back to pending, and stages its job event in one transaction.
+func (q *SQLQueue) settleAndResumeWait(ctx context.Context, jobID, leaseID, leaseStatus string, winner awaitstore.Condition) (bool, error) {
+	tx, err := q.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if leaseID != "" {
+		won, err := awaitstore.SettleLeaseIn(ctx, tx, leaseID, leaseStatus, winner)
+		if err != nil {
+			return false, err
+		}
+		if !won {
+			return false, nil
+		}
+	}
+	changed, err := q.store.queries.WithTx(tx).ResumeWaitingWorkerJob(ctx, jobID)
+	if err != nil {
+		return false, err
+	}
+	if changed == 1 {
+		if err := q.store.jobs.EnqueueJobEventTx(ctx, tx, q.store.outbox, jobID); err != nil {
+			return false, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return changed == 1, nil
 }

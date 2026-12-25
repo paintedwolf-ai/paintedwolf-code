@@ -218,8 +218,8 @@ func (p *LocalWorkerPoller) askAgain(ctx context.Context, interval time.Duration
 	tick := workcount.StartPeriodic("worker.LocalWorkerPoller.askAgain", interval)
 	defer tick.Stop()
 	ctx = tick.Context(ctx)
-	// An idle round runs four reads and the wait-lease expiry.
-	tick.DeclareStatements(5)
+	// An idle round runs four reads.
+	tick.DeclareStatements(4)
 	for {
 		if err := p.settlePending(ctx); err != nil && ctx.Err() == nil {
 			workerPollerLog.Warn("worker outcomes and waits are asked for again", "error", err)

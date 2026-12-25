@@ -285,28 +285,6 @@ func (q *Queries) CountWorkerAttemptsAfter(ctx context.Context, arg CountWorkerA
 	return count, err
 }
 
-const expireWorkerWaitLeases = `-- name: ExpireWorkerWaitLeases :execrows
-UPDATE wait_leases
-SET status = 'timed_out', winner_json = '{"kind":"timer"}',
-    updated_at = ?1, resolved_at = ?2
-WHERE status = 'armed' AND worker_job_id IS NOT NULL
-  AND deadline_at <= ?3
-`
-
-type ExpireWorkerWaitLeasesParams struct {
-	UpdatedAt     string         `json:"updated_at"`
-	ResolvedAt    sql.NullString `json:"resolved_at"`
-	ExpiredBefore sql.NullString `json:"expired_before"`
-}
-
-func (q *Queries) ExpireWorkerWaitLeases(ctx context.Context, arg ExpireWorkerWaitLeasesParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, expireWorkerWaitLeases, arg.UpdatedAt, arg.ResolvedAt, arg.ExpiredBefore)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const failWorkerJob = `-- name: FailWorkerJob :execrows
 UPDATE worker_jobs
 SET status = 'failed', result_json = ?1, error = ?2, failure_json = ?3,
@@ -1155,7 +1133,7 @@ func (q *Queries) ListMergeApplyingWorkerJobIDs(ctx context.Context) ([]string, 
 }
 
 const listParkedWorkerWaits = `-- name: ListParkedWorkerWaits :many
-SELECT wl.id, wl.session_id, w.id AS worker_job_id, wl.conditions_json
+SELECT wl.id, wl.session_id, w.id AS worker_job_id, wl.conditions_json, wl.deadline_at
 FROM wait_leases wl
 JOIN worker_jobs w ON w.id = wl.worker_job_id
 WHERE wl.status = 'armed' AND w.status = 'waiting'
@@ -1163,10 +1141,11 @@ ORDER BY wl.id
 `
 
 type ListParkedWorkerWaitsRow struct {
-	ID             string `json:"id"`
-	SessionID      string `json:"session_id"`
-	WorkerJobID    string `json:"worker_job_id"`
-	ConditionsJson string `json:"conditions_json"`
+	ID             string         `json:"id"`
+	SessionID      string         `json:"session_id"`
+	WorkerJobID    string         `json:"worker_job_id"`
+	ConditionsJson string         `json:"conditions_json"`
+	DeadlineAt     sql.NullString `json:"deadline_at"`
 }
 
 // The armed waits of jobs that are parked on them. A job still running is not parked yet.
@@ -1184,6 +1163,7 @@ func (q *Queries) ListParkedWorkerWaits(ctx context.Context) ([]ListParkedWorker
 			&i.SessionID,
 			&i.WorkerJobID,
 			&i.ConditionsJson,
+			&i.DeadlineAt,
 		); err != nil {
 			return nil, err
 		}
