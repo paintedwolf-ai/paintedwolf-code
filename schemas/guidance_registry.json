@@ -1834,11 +1834,29 @@
       "severity": "info",
       "summary": "Overlay {{ paintedwolf.overlay_id }} was orphaned because its base {{ paintedwolf.base_overlay_id }} was rejected."
     },
+    "OVERLAY_PROMOTE_CHECKPOINT_UNAVAILABLE": {
+      "branch_instruction": "Reject the unusable result and run a fresh worker round instead of retrying landing.",
+      "category": "recoverable",
+      "emit": "guard:coordinator",
+      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has an unusable checkpoint"
+    },
     "OVERLAY_PROMOTE_CONFLICT": {
       "branch_instruction": "Reconcile current conflict paths explicitly and preserve already accepted work",
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has {{ paintedwolf.conflict_count }} unresolved path conflict(s){% if paintedwolf.paths %}: {{ paintedwolf.paths }}{% if paintedwolf.paths_omitted %} and {{ paintedwolf.paths_omitted }} more{% endif %}{% else %}{% if paintedwolf.paths_omitted %} ({{ paintedwolf.paths_omitted }} omitted from inline list){% endif %}{% endif %}.{% if paintedwolf.spill_path %} Complete assessment is retained at {{ paintedwolf.spill_path }}.{% endif %}"
+    },
+    "OVERLAY_PROMOTE_GIT_DIR_UNAUTHORIZED": {
+      "branch_instruction": "Do not retry landing against an unauthorized Git directory.",
+      "category": "blocked",
+      "emit": "guard:coordinator",
+      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} references an unauthorized Git directory"
+    },
+    "OVERLAY_PROMOTE_GIT_REF_CONFLICT": {
+      "branch_instruction": "Check the destination Git refs, preview the result again, then land it.",
+      "category": "recoverable",
+      "emit": "guard:coordinator",
+      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} hit a destination Git ref conflict"
     },
     "OVERLAY_PROMOTE_NOT_FOUND": {
       "branch_instruction": "Branch on Code; check the handle against the roster",
@@ -1857,6 +1875,12 @@
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has no applicable paths for this operation."
+    },
+    "OVERLAY_PROMOTE_PREVIEW_STALE": {
+      "branch_instruction": "Preview the result again against the current project state, then land it.",
+      "category": "recoverable",
+      "emit": "guard:coordinator",
+      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has a stale preview"
     },
     "OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED": {
       "branch_instruction": "Preview first, then give tier-appropriate resolutions for every conflict path, then promote.",

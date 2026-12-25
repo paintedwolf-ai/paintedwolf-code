@@ -1,0 +1,23 @@
+spec_version: "1.0"
+id: OVERLAY_PROMOTE_GIT_DIR_UNAUTHORIZED
+kind: policy
+on: tool.rejected
+selector:
+  x-paintedwolf-tools:
+    - {class: overlay_promote}
+requires_facts: [paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.rejection_code, paintedwolf.worker]
+when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_GIT_DIR_UNAUTHORIZED"
+effect: block
+x-paintedwolf-category: blocked
+x-paintedwolf-emit: guard:coordinator
+message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} was refused because its Git metadata points outside the authorized project roots'
+what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} references an unauthorized Git directory'
+cause: 'A `.git` directory or common Git directory resolved outside the project roots authorized for this session.'
+why: 'Landing Git changes outside authorized roots would cross the project boundary.'
+fix: 'Discard this result or ask the user to attach the required repository root. {{ paintedwolf.next_steps }}'
+instead: 'Do not retry landing against an unauthorized Git directory.'
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      overlay_id: result-git-dir
+      worker: parser-fix
