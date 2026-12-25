@@ -79,6 +79,7 @@ var (
 	ErrRoundNotFound       = errors.New("round not found")
 	ErrInvalidRound        = errors.New("round needs a job, an execution target and a valid instruction range")
 	ErrJobBinding          = errors.New("job belongs to another worker")
+	ErrJobHasRound         = errors.New("job already has a round")
 	ErrJobEnded            = errors.New("the worker's job was stopped before its round began")
 	ErrInvalidMessage      = errors.New("message needs a body or an artifact and valid roles")
 	ErrMessageTooLarge     = errors.New("message exceeds size limit")

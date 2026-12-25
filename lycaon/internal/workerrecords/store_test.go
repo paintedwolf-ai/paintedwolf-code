@@ -203,6 +203,8 @@ func TestRoundsAdmitOneUnsettledRound(t *testing.T) {
 	f.insertJob(t, "job-2", coordSession, "child-1", "pending")
 	_, err := f.store.AdmitRound(t.Context(), f.coord, op("admit-2"), w.WorkerID, workerrecords.RoundSpec{JobID: "job-2", ExecutionTarget: "local"})
 	wantErr(t, "second unsettled round", err, workerrecords.ErrRoundUnsettled)
+	_, err = f.store.AdmitRound(t.Context(), f.coord, op("admit-1-again"), w.WorkerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
+	wantErr(t, "a second round for the job of the running one", err, workerrecords.ErrJobHasRound)
 	_, err = f.store.Close(t.Context(), f.coord, op("close-early"), w.WorkerID, "withdrawn")
 	wantErr(t, "close while working", err, workerrecords.ErrRoundUnsettled)
 
@@ -221,11 +223,17 @@ func TestRoundsAdmitOneUnsettledRound(t *testing.T) {
 
 	f.settle(t, "job-2", "")
 	_, err = f.store.AdmitRound(t.Context(), f.coord, op("admit-2-again"), w.WorkerID, workerrecords.RoundSpec{JobID: "job-2", ExecutionTarget: "local"})
-	wantErr(t, "a job in two rounds", err, workerrecords.ErrJobBinding)
+	wantErr(t, "a job in two rounds", err, workerrecords.ErrJobHasRound)
+	if workerrecords.AdmissionRefused(err) {
+		t.Fatal("a refused second round says that its job has none, which would end the first")
+	}
 	insertSession(t, f.db, "foreign-child", otherSession)
 	f.insertJob(t, "job-foreign", otherSession, "foreign-child", "pending")
 	_, err = f.store.AdmitRound(t.Context(), f.coord, op("admit-foreign"), w.WorkerID, workerrecords.RoundSpec{JobID: "job-foreign", ExecutionTarget: "local"})
 	wantErr(t, "another session's job", err, workerrecords.ErrJobBinding)
+	if !workerrecords.AdmissionRefused(err) {
+		t.Fatal("a refused job that has no round stays queued")
+	}
 	f.insertJob(t, "job-sibling", coordSession, "", "pending")
 	_, err = f.store.AdmitRound(t.Context(), f.coord, op("admit-range"), w.WorkerID, workerrecords.RoundSpec{JobID: "job-sibling", ExecutionTarget: "local", InstructionFirstSeq: 1, InstructionLastSeq: 9})
 	wantErr(t, "instructions not yet written", err, workerrecords.ErrInvalidRound)

@@ -155,6 +155,19 @@ func (r *failingReads) ReadTask(ctx context.Context, jobID string) (*api.WorkerT
 	return r.WorkerTasks.ReadTask(ctx, jobID)
 }
 
+// unreadableJob fails every read of one job.
+type unreadableJob struct {
+	WorkerTasks
+	id string
+}
+
+func (r unreadableJob) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
+	if jobID == r.id {
+		return nil, false, errJobUnreadable
+	}
+	return r.WorkerTasks.ReadTask(ctx, jobID)
+}
+
 type recordedCancellations []string
 
 func (r *recordedCancellations) Append(_ context.Context, _ string, in workeroutcomes.CancellationInput) error {
