@@ -217,7 +217,7 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 	err := sqlconn.Access(c, func(raw sqlconn.Control) error {
 		if err := raw.RegisterAuthorizer(func(code sqlite.AuthorizerActionCode, x, y, db, origin string) sqlite.AuthorizerReturnCode {
 			action := Action{code, x, y, db, origin}
-			if db == "" && !a.metadata && (code == sqlite.AuthRead || code == sqlite.AuthPragma) {
+			if db == "" && !a.metadata && a.needsSchema(action) {
 				unqualified = append(unqualified, action)
 				p.actions[action] = true
 				return sqlite.AuthorizerOK
@@ -281,6 +281,13 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 		return nil, err
 	}
 	return p, nil
+}
+
+// needsSchema reports whether only the schema of an unqualified read is still
+// open. A PRAGMA that changes a setting does so while SQLite prepares it, so
+// one that no schema would allow is refused at once.
+func (a Policy) needsSchema(v Action) bool {
+	return v.Code == sqlite.AuthRead || v.Code == sqlite.AuthPragma && a.pragma(Fold(v.X), Fold(v.Y), "")
 }
 
 func (a Policy) record(p *Plan, v Action) bool {

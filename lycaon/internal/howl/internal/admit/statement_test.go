@@ -95,6 +95,38 @@ func TestPreparedActions(t *testing.T) {
 	}
 }
 
+// SQLite applies some settings while it prepares the PRAGMA that names them.
+func TestARefusedSettingKeepsItsValue(t *testing.T) {
+	ctx := t.Context()
+	db, c, err := sqlconn.Open(ctx, sqlite.NewPrivateDriver(), ":memory:")
+	testutil.FailErr(t, "open", err)
+	defer db.Close()
+	defer c.Close()
+	read := func(name string) (value string) {
+		testutil.FailErr(t, "read "+name, c.QueryRowContext(ctx, "PRAGMA "+name).Scan(&value))
+		return value
+	}
+	a := Policy{Schemas: map[string]bool{"main": true, "temp": true}}
+	for _, name := range []string{"foreign_keys", "temp_store", "trusted_schema", "recursive_triggers", "writable_schema", "cell_size_check"} {
+		for _, prefix := range []string{"", "main."} {
+			before := read(name)
+			changed := "1"
+			if before == "1" {
+				changed = "0"
+			}
+			query := "PRAGMA " + prefix + name + "=" + changed
+			toks, _, err := sqlconn.Lex(c, query)
+			testutil.FailErr(t, "lex "+query, err)
+			if _, err := a.Compile(ctx, c, query, toks); err == nil {
+				t.Errorf("admitted %q", query)
+			}
+			if after := read(name); after != before {
+				t.Errorf("%q was refused and changed the value from %s to %s", query, before, after)
+			}
+		}
+	}
+}
+
 // Keep the driver statement alive while SQLite's schema cookie changes.
 // The next step must automatically reprepare under the frozen authority.
 func TestAutomaticReprepare(t *testing.T) {
