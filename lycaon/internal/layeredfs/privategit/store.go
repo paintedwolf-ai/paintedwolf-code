@@ -455,6 +455,10 @@ func bindLeaseRecordPacksToStockLocked(s *RetainedObjectStore, rec *leaseRecord)
 }
 
 func loadPersistedLeasesFromDiskLocked(ctx context.Context, s *RetainedObjectStore) error {
+	return loadPersistedLeasesLocked(s, ctx.Err)
+}
+
+func loadPersistedLeasesLocked(s *RetainedObjectStore, checkCancel func() error) error {
 	if s == nil || s.rootDir == "" {
 		return nil
 	}
@@ -464,8 +468,8 @@ func loadPersistedLeasesFromDiskLocked(ctx context.Context, s *RetainedObjectSto
 		return fmt.Errorf("%w: read store leases dir %s: %w", ErrCorruptObjectStore, leasesDir, err)
 	}
 	for _, entry := range entries {
-		if ctx != nil {
-			if err := ctx.Err(); err != nil {
+		if checkCancel != nil {
+			if err := checkCancel(); err != nil {
 				return err
 			}
 		}
