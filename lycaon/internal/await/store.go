@@ -376,26 +376,6 @@ func (s *Store) settleLeaseWithGuard(ctx context.Context, leaseID, status string
 	return n == 1, nil
 }
 
-// SettleWorkerWait resolves the armed wait of a parked worker's job with
-// winner, so the worker resumes with that outcome.
-func (s *Store) SettleWorkerWait(ctx context.Context, workerJobID string, winner Condition) (bool, error) {
-	if s == nil || s.DB == nil {
-		return false, nil
-	}
-	encoded, err := json.Marshal(winner)
-	if err != nil {
-		return false, err
-	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	result, err := s.DB.ExecContext(ctx, `UPDATE wait_leases SET status = 'resolved', winner_json = ?, updated_at = ?, resolved_at = ? WHERE worker_job_id = ? AND status = 'armed'`,
-		string(encoded), now, now, strings.TrimSpace(workerJobID))
-	if err != nil {
-		return false, err
-	}
-	n, err := result.RowsAffected()
-	return n > 0, err
-}
-
 const leaseColumns = `id, session_id, root_session_id, project_id, project_dir, tool_call_id,
 	COALESCE(worker_job_id, ''), profile_id, status, deadline_at, until_complete, conditions_json, loopback_ports_json, reason`
 
@@ -448,6 +428,24 @@ func (s *Store) ForSession(ctx context.Context, sessionID string) (Lease, bool, 
 		return Lease{}, false, nil
 	}
 	lease, err := scanLease(s.DB.QueryRowContext(ctx, `SELECT `+leaseColumns+` FROM wait_leases WHERE session_id = ? AND status = 'armed'`, strings.TrimSpace(sessionID)))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Lease{}, false, nil
+	}
+	if err != nil {
+		return Lease{}, false, err
+	}
+	return lease, true, nil
+}
+
+// ParkedWorkerWait returns the armed wait of a parked worker job. A job that is
+// still running is not parked yet and has none.
+func (s *Store) ParkedWorkerWait(ctx context.Context, workerJobID string) (Lease, bool, error) {
+	if s == nil || s.DB == nil {
+		return Lease{}, false, nil
+	}
+	lease, err := scanLease(s.DB.QueryRowContext(ctx, `SELECT `+leaseColumns+` FROM wait_leases
+		WHERE worker_job_id = ? AND status = 'armed'
+		  AND EXISTS (SELECT 1 FROM worker_jobs j WHERE j.id = wait_leases.worker_job_id AND j.status = 'waiting')`, strings.TrimSpace(workerJobID)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Lease{}, false, nil
 	}
