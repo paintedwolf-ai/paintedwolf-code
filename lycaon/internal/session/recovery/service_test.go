@@ -74,7 +74,7 @@ func TestRecordedIdleDispositionOverridesTerminalSubmissionReceipts(t *testing.T
 			stubSessions{
 				session: &api.Session{ID: chatID, Status: api.SessionStatusIdle, IdleDisposition: api.SessionIdleDispositionCompleted},
 				state: store.ExecutionState{
-					Submissions: []store.PromptSubmission{{SessionID: chatID, Status: store.PromptSubmissionFailed}},
+					Submissions: []store.ExecutionSubmission{{SessionID: chatID, Status: store.PromptSubmissionFailed}},
 				},
 			},
 			stubTranscript{messages: history},
@@ -92,7 +92,7 @@ func TestRecordedIdleDispositionOverridesTerminalSubmissionReceipts(t *testing.T
 			stubSessions{
 				session: &api.Session{ID: chatID, Status: api.SessionStatusIdle, IdleDisposition: api.SessionIdleDispositionTurnError},
 				state: store.ExecutionState{
-					Submissions: []store.PromptSubmission{{SessionID: chatID, Status: store.PromptSubmissionComplete}},
+					Submissions: []store.ExecutionSubmission{{SessionID: chatID, Status: store.PromptSubmissionComplete}},
 				},
 			},
 			stubTranscript{messages: history},
@@ -112,7 +112,7 @@ func TestRecordedIdleDispositionOverridesTerminalSubmissionReceipts(t *testing.T
 			stubSessions{
 				session: &api.Session{ID: chatID, Status: api.SessionStatusIdle, IdleDisposition: api.SessionIdleDispositionTurnError},
 				state: store.ExecutionState{
-					Submissions: []store.PromptSubmission{{SessionID: chatID, Status: store.PromptSubmissionQueued}},
+					Submissions: []store.ExecutionSubmission{{SessionID: chatID, Status: store.PromptSubmissionQueued}},
 				},
 			},
 			stubTranscript{messages: history},
