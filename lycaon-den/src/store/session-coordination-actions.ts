@@ -142,7 +142,7 @@ export function createSessionCoordinationActions(state: AppState, setState: Stor
           draft.workflowRuns = draft.workflowRuns.map((known) =>
             known.id === event.workflow_run_id ? markUnread(known) : known,
           );
-          if (draft.activeWorkflowRun?.id === event.workflow_run_id) {
+          if (draft.activeWorkflowRun && draft.activeWorkflowRun.id === event.workflow_run_id) {
             draft.activeWorkflowRun = markUnread(draft.activeWorkflowRun);
           }
         });
