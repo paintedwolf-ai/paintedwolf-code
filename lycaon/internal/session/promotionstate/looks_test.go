@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -54,6 +55,17 @@ func (*looker) Compose(context.Context, promotionstate.Open, []string) (promotio
 }
 
 func (*looker) Reviewed(string) string { return "" }
+
+// inBubble runs a test that fails at once when a look never ends.
+func inBubble(t *testing.T, run func(t *testing.T)) {
+	t.Helper()
+	now := time.Now()
+	synctest.Test(t, func(t *testing.T) {
+		// The clock starts in 2000, and only a file older than now is settled.
+		time.Sleep(time.Until(now) + time.Hour)
+		run(t)
+	})
+}
 
 // looked is a chat with one stored result that changes a file of the project.
 func looked(t *testing.T, l *looker) (service *promotionstate.Service, open promotionstate.Open, file string) {
@@ -128,61 +140,63 @@ func TestAnAnswerHoldsUntilAFileIsReplaced(t *testing.T) {
 
 // Who asks while a look runs waits for that one. It ends with the last of them.
 func TestALookEndsWithTheLastWhoWaitsForIt(t *testing.T) {
-	l := &looker{hold: make(chan struct{})}
-	service, open, _ := looked(t, l)
-	ask := func() (stop context.CancelFunc, answered chan error) {
-		ctx, cancel := context.WithCancel(t.Context())
-		answered = make(chan error, 1)
-		go func() {
-			_, err := service.Plan(ctx, open)
-			answered <- err
-		}()
-		return cancel, answered
-	}
-	stopFirst, first := ask()
-	<-l.started
-	stopSecond, second := ask()
-	for service.Waiting(lookedChat) < 2 {
-		time.Sleep(time.Millisecond)
-	}
-	stopFirst()
-	if err := <-first; !errors.Is(err, context.Canceled) {
-		t.Fatalf("the first got %v", err)
-	}
-	stopSecond()
-	if err := <-second; !errors.Is(err, context.Canceled) {
-		t.Fatalf("the second got %v", err)
-	}
-	<-l.ended
-	if looks := l.looks.Load(); looks != 1 {
-		t.Fatalf("two who asked at once took %d looks", looks)
-	}
+	inBubble(t, func(t *testing.T) {
+		l := &looker{hold: make(chan struct{})}
+		service, open, _ := looked(t, l)
+		ask := func() (stop context.CancelFunc, answered chan error) {
+			ctx, cancel := context.WithCancel(t.Context())
+			answered = make(chan error, 1)
+			go func() {
+				_, err := service.Plan(ctx, open)
+				answered <- err
+			}()
+			return cancel, answered
+		}
+		stopFirst, first := ask()
+		<-l.started
+		stopSecond, second := ask()
+		synctest.Wait()
+		stopFirst()
+		if err := <-first; !errors.Is(err, context.Canceled) {
+			t.Fatalf("the first got %v", err)
+		}
+		stopSecond()
+		if err := <-second; !errors.Is(err, context.Canceled) {
+			t.Fatalf("the second got %v", err)
+		}
+		<-l.ended
+		if looks := l.looks.Load(); looks != 1 {
+			t.Fatalf("two who asked at once took %d looks", looks)
+		}
 
-	stopThird, third := ask()
-	defer stopThird()
-	<-l.started
-	l.hold <- struct{}{}
-	testutil.FailErr(t, "answer the third", <-third)
+		stopThird, third := ask()
+		defer stopThird()
+		<-l.started
+		l.hold <- struct{}{}
+		testutil.FailErr(t, "answer the third", <-third)
+	})
 }
 
 // A board is published without waiting. It says that the result is not judged yet,
 // and is published again once, with the answer.
 func TestPublishingWaitsForNoLook(t *testing.T) {
-	l := &looker{hold: make(chan struct{})}
-	service, open, _ := looked(t, l)
-	again := make(chan struct{}, 4)
-	service.SetRepublish(func(context.Context, string, string) { again <- struct{}{} })
-	for range 3 {
-		if plan := service.Published(open); len(plan.Entries) != 1 || plan.Entries[0].Merge != api.WorkerMergeOutlookPending {
-			t.Fatalf("before the look ended the board shows %+v", plan)
+	inBubble(t, func(t *testing.T) {
+		l := &looker{hold: make(chan struct{})}
+		service, open, _ := looked(t, l)
+		again := make(chan struct{}, 4)
+		service.SetRepublish(func(context.Context, string, string) { again <- struct{}{} })
+		for range 3 {
+			if plan := service.Published(open); len(plan.Entries) != 1 || plan.Entries[0].Merge != api.WorkerMergeOutlookPending {
+				t.Fatalf("before the look ended the board shows %+v", plan)
+			}
 		}
-	}
-	<-l.started
-	close(l.hold)
-	<-again
-	if plan := service.Published(open); plan.Entries[0].Merge != api.WorkerMergeOutlookJudged || l.looks.Load() != 1 {
-		t.Fatalf("after %d looks the board shows %+v", l.looks.Load(), plan)
-	}
+		<-l.started
+		close(l.hold)
+		<-again
+		if plan := service.Published(open); plan.Entries[0].Merge != api.WorkerMergeOutlookJudged || l.looks.Load() != 1 {
+			t.Fatalf("after %d looks the board shows %+v", l.looks.Load(), plan)
+		}
+	})
 }
 
 // A look for a board ends with its chat, and with the engine.
@@ -192,12 +206,14 @@ func TestALookForABoardEndsWithItsChat(t *testing.T) {
 		"engine": func(s *promotionstate.Service) { s.Close() },
 	} {
 		t.Run(name, func(t *testing.T) {
-			l := &looker{hold: make(chan struct{})}
-			service, open, _ := looked(t, l)
-			service.Published(open)
-			<-l.started
-			end(service)
-			<-l.ended
+			inBubble(t, func(t *testing.T) {
+				l := &looker{hold: make(chan struct{})}
+				service, open, _ := looked(t, l)
+				service.Published(open)
+				<-l.started
+				end(service)
+				<-l.ended
+			})
 		})
 	}
 }
