@@ -215,8 +215,8 @@ var refusedLaunches = []struct {
 	{name: "external execution not allowed", source: diskReader + " a.txt", stopCode: "COMMAND_EFFECT_NOT_ALLOWED", arrange: func(t *testing.T, f *programtest.Fixture) {
 		effects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)
 		testutil.FailErr(t, "restricted effects", err)
-		f.Runtime.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
-			return []sandbox.ToolProfile{{ID: "fixture", CommandEffects: effects}}
+		f.Runtime.Boundary.SetProfileSource(func(context.Context, string) ([]sandbox.ToolProfile, error) {
+			return []sandbox.ToolProfile{{ID: "fixture", CommandEffects: effects}}, nil
 		})
 	}},
 }

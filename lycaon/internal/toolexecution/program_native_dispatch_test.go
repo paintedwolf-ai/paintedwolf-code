@@ -349,7 +349,9 @@ func TestNativePreparationRechecksAuthorityAfterApproval(t *testing.T) {
 			testutil.FailErr(t, "read effect class", err)
 			profile := sandbox.ToolProfile{ID: "fixture", CommandEffects: classes}
 			boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{profile})
-			boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{profile} })
+			boundary.SetProfileSource(func(context.Context, string) ([]sandbox.ToolProfile, error) {
+				return []sandbox.ToolProfile{profile}, nil
+			})
 			store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 			testutil.FailErr(t, "create policy store", err)
 			testutil.FailErr(t, "require read review", store.PutProject(tc.ActiveRootPath(), settings.ApprovalConfig{Rules: []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "read", Effect: settings.ApprovalEffectAsk}}}))

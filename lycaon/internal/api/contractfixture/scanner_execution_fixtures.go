@@ -12,7 +12,6 @@ import (
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/configlayout"
-	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
@@ -54,17 +53,13 @@ func (c *FixedScanCoordinator) SnapshotStore() *sourcesnapshot.Store { return ni
 func NewDetectionsTestServer(t *testing.T) (*hostapi.Server, string) {
 	t.Helper()
 	cfgDir := t.TempDir()
-	var last *detectionpack.Matcher
-	rewire := func(m *detectionpack.Matcher) { last = m }
 	srv, _, _ := NewSettingsTestServer(t, func(d *hostapi.Dependencies) {
 		d.Storage.DataDir = cfgDir
-		d.Scans.PublishDetections = rewire
 	})
 	root := configlayout.FindModuleRoot()
 	boot := extpackstest.StockCatalog(t)
 	srv.Admin.SessionAdmin.Lifecycle.Sessions.SetEffectiveCatalogDeps(root, boot, nil)
 	srv.Admin.SessionAdmin.Lifecycle.Sessions.Catalog.SetCatalogViewCache(catalogview.NewCache(root, slog.Default()))
-	_ = last
 	return srv, cfgDir
 }
 

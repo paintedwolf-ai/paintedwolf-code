@@ -175,12 +175,7 @@ func TestDetectedUnsupportedRouteCannotResolve(t *testing.T) {
 		state.Reason != "host_boundary_unsupported" {
 		t.Fatalf("state = %+v", state)
 	}
-	resolved, unmet := service.ResolveForSurfaces(
-		context.Background(),
-		[]string{"daemon"},
-		ProjectContext{},
-		[]ExecutionSurface{SurfaceProcessExec},
-	)
+	resolved, unmet := ResolveIDs(snapshot, []string{"daemon"}, []ExecutionSurface{SurfaceProcessExec})
 	if len(resolved) != 0 || !reflect.DeepEqual(unmet, []string{"daemon"}) {
 		t.Fatalf("resolved=%+v unmet=%v", resolved, unmet)
 	}
@@ -343,13 +338,13 @@ func TestSnapshotForComposesLivePolicyAndTrustedPromptGuidance(t *testing.T) {
 		ttl:          time.Minute,
 		now:          func() time.Time { return now },
 		routeSupport: fixtureSupportedRoutes,
-		policyBinder: func(_ context.Context, _ ProjectContext) PolicyEvaluator {
+		policyBinder: func(_ context.Context, _ ProjectContext) (PolicyEvaluator, error) {
 			return func(id, _ string) PolicyDecision {
 				if id == "local-db" {
 					return PolicyDecision{Access: access, Setting: AccessSetting(access)}
 				}
 				return PolicyDecision{Access: AccessAllow, Setting: AccessSettingInherit}
-			}
+			}, nil
 		},
 	}
 	project := t.TempDir()
@@ -414,11 +409,11 @@ func TestSnapshotForBindsPolicyOnce(t *testing.T) {
 		ttl:          time.Minute,
 		now:          func() time.Time { return time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC) },
 		routeSupport: fixtureSupportedRoutes,
-		policyBinder: func(_ context.Context, _ ProjectContext) PolicyEvaluator {
+		policyBinder: func(_ context.Context, _ ProjectContext) (PolicyEvaluator, error) {
 			binds++
 			return func(string, string) PolicyDecision {
 				return PolicyDecision{Access: AccessAllow, Setting: AccessSettingInherit}
-			}
+			}, nil
 		},
 	}
 	snap := service.SnapshotFor(context.Background(), true, ProjectContext{ID: "p"}, nil)
@@ -666,5 +661,37 @@ func TestResourceProbePathsRequireBoundCatalogTokens(t *testing.T) {
 	env.homeDir = "{config_dir}"
 	if _, ok := expandPath("{home}/probe", env); ok {
 		t.Error("environment supplied a second template expansion")
+	}
+}
+
+// Host resources stay closed while the rules on access cannot be read.
+func TestUnreadPolicyClosesHostResources(t *testing.T) {
+	outage := errors.New("rules are unreadable")
+	service := &Service{
+		defs: []Definition{{
+			ID: "local-db", Family: "data-tools", Label: "Local database", Category: "Data", Description: "A local database.",
+			Surfaces:     []ExecutionSurface{SurfaceProcessExec},
+			Realizations: []Realization{{Discover: Expression{Executable: &ExecutableProbe{Names: []string{"db"}}}}},
+			prompt:       PromptAdvertise, origin: "test",
+		}},
+		env:          discoveryEnvironment{platform: "macos", lookPath: func(string) (string, error) { return "/usr/bin/db", nil }},
+		ttl:          time.Minute,
+		now:          time.Now,
+		routeSupport: fixtureSupportedRoutes,
+		policyBinder: func(context.Context, ProjectContext) (PolicyEvaluator, error) { return nil, outage },
+	}
+	resolve := func() ActionResolution {
+		resolution, _ := service.ResolveAction(t.Context(), []string{"local-db"}, ProjectContext{ID: "p"}, []ExecutionSurface{SurfaceProcessExec})
+		return resolution
+	}
+	if got := resolve(); !got.PolicyUnread || !reflect.DeepEqual(got.Deny, []string{"local-db"}) {
+		t.Fatalf("unread policy = %+v", got)
+	}
+	if snapshot := service.SnapshotFor(t.Context(), false, ProjectContext{ID: "p"}, nil); len(snapshot.Diagnostics) != 1 || snapshot.Resources[0].Access != AccessDeny {
+		t.Fatalf("unread policy is not shown: %+v", snapshot)
+	}
+	outage = nil
+	if got := resolve(); got.PolicyUnread || len(got.Deny) != 0 {
+		t.Fatalf("policy stayed closed after it was read: %+v", got)
 	}
 }

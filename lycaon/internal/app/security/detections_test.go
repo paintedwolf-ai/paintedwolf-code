@@ -1,14 +1,17 @@
 package security
 
 import (
-	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/detectionpack"
-	"github.com/lycaon/lycaon/internal/testutil"
+	"errors"
 	"runtime"
 	"slices"
 	"sync"
 	"testing"
 	"weak"
+
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/detectionpack"
+	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestDetectionPublicationRetainsCompleteGenerations(t *testing.T) {
@@ -75,5 +78,43 @@ func TestCredentialFloorDoesNotRetainItsParentRuntime(t *testing.T) {
 	}
 	if after := confine.CredentialStorePaths(); !slices.Equal(before, after) {
 		t.Fatalf("collecting the parent changed the credential floor: before=%v after=%v", before, after)
+	}
+}
+
+// Packs that cannot be read leave the ones in force, and the next check reads
+// them again. With none in force, both consumers learn that nothing was matched.
+func TestUnreadDetectionPacksAreReadAgainByTheNextCheck(t *testing.T) {
+	t.Parallel()
+	var packs Detections
+	var outage error
+	loaded := detectionpack.NewMatcher(&detectionpack.Catalog{})
+	load := func() (*detectionpack.Matcher, error) { return loaded, outage }
+	connections := egressDetectionAdapter{source: packs.EgressSource}
+
+	outage = errors.New("packs are unreadable")
+	if err := packs.Reload(load); !errors.Is(err, outage) {
+		t.Fatalf("failed load reported %v", err)
+	}
+	citation, matched := connections.Match(confine.EgressDetectionObservation{})
+	if packs.GateSource() != nil || !matched || !citation.Unread || !connections.Escalates(citation, gate.PostureLight) {
+		t.Fatalf("unread packs passed for an answer: %+v, %t", citation, matched)
+	}
+
+	outage = nil
+	first := packs.GateSource()
+	if first == nil {
+		t.Fatal("the next check did not read the packs again")
+	}
+	if citation, matched := connections.Match(confine.EgressDetectionObservation{}); matched {
+		t.Fatalf("empty packs matched %+v", citation)
+	}
+
+	outage, loaded = errors.New("packs are unreadable"), detectionpack.NewMatcher(&detectionpack.Catalog{})
+	if err := packs.Reload(load); err == nil || packs.GateSource() != first {
+		t.Fatalf("a failed reload withdrew the packs in force: %v", err)
+	}
+	outage = nil
+	if next := packs.GateSource(); next == nil || next == first || packs.current.Load().matcher != loaded {
+		t.Fatal("the change never came into force")
 	}
 }

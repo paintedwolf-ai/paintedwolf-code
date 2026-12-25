@@ -41,13 +41,16 @@ func (g *RuleApprovalGate) Evaluate(ctx context.Context, action hitl.ProposedAct
 
 	scope, ref := approvalScopeRef(action)
 	cfg := g.store.EffectiveConfig(ref)
-	layers := EffectiveApprovalRuleLayers(ctx, g.store, g.sources.ApprovalRules, scope, ref)
 
 	// The path resolver applies the same predicate, so no card offers what it refuses.
 	if res := controlPlaneDenyResult(ctx, action); res != nil {
 		return res, nil
 	}
 
+	layers, err := EffectiveApprovalRuleLayers(ctx, g.store, g.sources.ApprovalRules, scope, ref)
+	if err != nil {
+		return nil, err
+	}
 	// Deny rules remain active when prompts are disabled.
 	if rule, ok := denyRuleForLayers(layers, action); ok {
 		return deniedByRules(

@@ -52,13 +52,13 @@ func newListingFixture(t *testing.T, host *programHost, sessionID string) *listi
 	deps := mgr.Coordinator.Guards.PolicyDependencies()
 	deps.ToolLister = metadata
 	f := &listingFixture{host: host, boundary: boundary, metadata: metadata, policy: policy, engine: toolpolicy.NewEngine(deps)}
-	boundary.SetProfileSource(func(ctx context.Context, id string) []sandbox.ToolProfile {
+	boundary.SetProfileSource(func(ctx context.Context, id string) ([]sandbox.ToolProfile, error) {
 		f.profileCalls++
 		view := mgr.Catalog.ViewForSessionID(ctx, id)
 		if view == nil {
-			return nil
+			return nil, nil
 		}
-		return mgr.Profiles.ConstrainCommandProfiles(ctx, id, view.ToolProfiles)
+		return mgr.Profiles.ConstrainCommandProfiles(ctx, id, view.ToolProfiles), nil
 	})
 	metadata.SetToolSchemaSource(func(ctx context.Context, id string) *toolschema.Config {
 		f.schemaCalls++

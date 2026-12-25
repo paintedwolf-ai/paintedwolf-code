@@ -32,11 +32,11 @@ func TestProfileDenialsAtNativeBoundary(t *testing.T) {
 		overlay := p
 		overlay.Tools = maps.Clone(p.Tools)
 		overlay.Tools["*"] = true
-		boundary.SetProfileSource(func(_ context.Context, sid string) []sandbox.ToolProfile {
+		boundary.SetProfileSource(func(_ context.Context, sid string) ([]sandbox.ToolProfile, error) {
 			if sid == "expanded" {
-				return []sandbox.ToolProfile{overlay}
+				return []sandbox.ToolProfile{overlay}, nil
 			}
-			return nil
+			return nil, nil
 		})
 		for _, name := range tools {
 			denied := false

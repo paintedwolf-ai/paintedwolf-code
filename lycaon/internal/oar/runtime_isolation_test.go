@@ -19,11 +19,11 @@ func TestConcurrentEvaluationsKeepRulesSessionAndSnapshotTogether(t *testing.T) 
 	testutil.FailErr(t, "create loader", err)
 	pipeline := NewGuardPipeline(rulesA, loader, NewCounterStore())
 	pipeline.EnableAnchor(AnchorToolPreInvoke)
-	pipeline.SetRuleSetFor(func(_ context.Context, sessionID string) *RuleSet {
+	pipeline.SetRuleSetFor(func(_ context.Context, sessionID string) (*RuleSet, error) {
 		if sessionID == "session-b" {
-			return rulesB
+			return rulesB, nil
 		}
-		return rulesA
+		return rulesA, nil
 	})
 	pipeline.Counters().Increment("session-a", "publisher.a/READ", CounterFire, 1)
 

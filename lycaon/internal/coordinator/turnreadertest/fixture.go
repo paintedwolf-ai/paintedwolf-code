@@ -91,6 +91,9 @@ func (f Fixture) hostFacts(ctx context.Context, sess *api.Session) (prompts.Host
 	host := prompts.HostFacts{Profiles: profiles, WebSearch: true}
 	if f.View != nil {
 		if view := f.View(ctx, sess); view != nil {
+			if view.Unavailable != nil {
+				return prompts.HostFacts{}, view.Unavailable
+			}
 			if len(view.ToolProfiles) > 0 {
 				host.Profiles = view.ToolProfiles
 			}

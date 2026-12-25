@@ -44,7 +44,7 @@ func installedPythonOnlyProfile(t *testing.T) (execution.Runtime, tools.ToolCont
 			profiles[i].Tools = map[string]bool{"python": true}
 		}
 	}
-	rt.Host.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return profiles })
+	rt.Host.Boundary.SetProfileSource(func(context.Context, string) ([]sandbox.ToolProfile, error) { return profiles, nil })
 	testutil.FailErr(t, "profile offers Python", rt.Host.Boundary.AssertToolAllowed(ctx, tc.ProfileID(), "python", sandbox.ToolAccessProfile))
 	if rt.Host.Boundary.AssertToolAllowed(ctx, tc.ProfileID(), "http_request", sandbox.ToolAccessProfile) == nil {
 		t.Fatal("profile unexpectedly offers the stand-alone HTTP tool")

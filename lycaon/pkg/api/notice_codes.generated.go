@@ -8,6 +8,7 @@ const (
 	NoticeCodeGroundingEscalated           NoticeCode = "grounding_escalated"
 	NoticeCodeHostFault                    NoticeCode = "host_fault"
 	NoticeCodeModelRefused                 NoticeCode = "model_refused"
+	NoticeCodePolicyRulesUnreadable        NoticeCode = "policy_rules_unreadable"
 	NoticeCodeProjectMutationInProgress    NoticeCode = "project_mutation_in_progress"
 	NoticeCodePromptFailed                 NoticeCode = "prompt_failed"
 	NoticeCodePromptFileLimit              NoticeCode = "prompt_file_limit"

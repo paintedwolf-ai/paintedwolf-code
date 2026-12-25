@@ -322,12 +322,12 @@ func TestSummarizePinsAuthorizationAndKeepsReferenceLeadsAtScale(t *testing.T) {
 		RejectSymlinkEscape: true,
 	}, []sandbox.ToolProfile{profile})
 	var profileLookups atomic.Int64
-	boundary.SetProfileSource(func(_ context.Context, sessionID string) []sandbox.ToolProfile {
+	boundary.SetProfileSource(func(_ context.Context, sessionID string) ([]sandbox.ToolProfile, error) {
 		if sessionID != "large-session" {
 			t.Fatalf("profile source session = %q", sessionID)
 		}
 		profileLookups.Add(1)
-		return []sandbox.ToolProfile{profile}
+		return []sandbox.ToolProfile{profile}, nil
 	})
 	tctx := testCtxSession(dir, "large-session")
 	ctx := tools.SandboxScopeContext(context.Background(), tctx)

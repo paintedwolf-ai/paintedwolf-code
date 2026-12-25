@@ -49,11 +49,11 @@ func TestReferencePublicationRespectsSessionPolicies(t *testing.T) {
 			}
 			rules := append([]*oar.Rule{post, publication}, mgr.Catalog.ViewForSessionID(t.Context(), run.session).Rules.All()...)
 			scoped := oar.NewRuleSet(rules)
-			pipeline.SetRuleSetFor(func(ctx context.Context, sessionID string) *oar.RuleSet {
+			pipeline.SetRuleSetFor(func(ctx context.Context, sessionID string) (*oar.RuleSet, error) {
 				if sessionID == run.session {
-					return scoped
+					return scoped, nil
 				}
-				return nil
+				return nil, nil
 			})
 			out := runRecordSteps(t, run, recordScript("import os\nv=os.environ['GRAFANA_PASS']\nprint(v)\nprint(v)"))[0]
 			for _, rule := range []*oar.Rule{post, publication} {
