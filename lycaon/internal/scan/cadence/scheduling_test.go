@@ -171,8 +171,16 @@ func TestCadenceResumeRecoversWhenSelectionBecomesReadableWithoutWrite(t *testin
 	}
 
 	reg.setUnread(nil)
-	testutil.WaitFor(t, "baseline scans scheduled once selection becomes readable", func() bool {
-		rows, err := store.Reads.ListByCanonicalPath(t.Context(), canonical)
-		return err == nil && len(rows) > 0
+	testutil.WaitFor(t, "baseline recorded once selection becomes readable", func() bool {
+		rows, err := store.Series.ListSeriesForPath(t.Context(), canonical)
+		if err != nil || len(rows) == 0 {
+			return false
+		}
+		for _, row := range rows {
+			if row.LastCoveredSnapshotID == "" {
+				return false
+			}
+		}
+		return true
 	})
 }
