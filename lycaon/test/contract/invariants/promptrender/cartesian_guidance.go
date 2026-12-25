@@ -424,6 +424,7 @@ func renderStructuralGuidanceVariants(
 		{"utility/catalog-discovery", map[string]any{"total": 3, "has_more": false}},
 		{"utility/command-result-missing", map[string]any{"completed": false}},
 		{"utility/command-result-missing", map[string]any{"completed": true}},
+		{"utility/reserved-paths-unread", nil},
 		{"utility/source-remove-permanent", map[string]any{"files": 1, "recovery_known": false, "recovery_bytes": 0, "content_bytes": 100}},
 		{"utility/source-remove-permanent", map[string]any{"files": 2, "recovery_known": true, "recovery_bytes": 50, "content_bytes": 100}},
 		{"utility/source-remove-permanent", map[string]any{"files": 2, "recovery_known": true, "recovery_bytes": 100, "content_bytes": 100}},

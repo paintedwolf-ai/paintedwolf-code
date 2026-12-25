@@ -6152,6 +6152,8 @@ export interface components {
             owner: string;
             digest: string;
             worker: string;
+            /** @description The worker round that holds or receives the table. */
+            round?: number;
             table: string;
             adopt: boolean;
             /** Format: int64 */
@@ -6369,7 +6371,10 @@ export interface components {
             checked_at: string;
             fingerprint: string;
         };
-        /** @enum {string} */
+        /**
+         * @description How much board detail a read renders.
+         * @enum {string}
+         */
         BoardDetailLevel: "status" | "compact" | "full" | "forensic";
         /** @description Present only when detail_level is forensic. Full worker job records for host debugging — not for routine coordination. */
         BoardForensicWorkers: {
@@ -14015,7 +14020,7 @@ export interface components {
          * @description What one reviewed target of an approval subject is.
          * @enum {string}
          */
-        ApprovalTargetKind: "action" | "action_set" | "tool" | "host_resource" | "package" | "socket" | "destination" | "direct_ip" | "secret" | "secret_recipient" | "process_inventory" | "process" | "process_control" | "credential_store" | "host_execution" | "local_port" | "local_listen" | "loopback_connect" | "path" | "read_path" | "write_root" | "credential_file" | "key_material" | "control_plane_read" | "control_plane_write";
+        ApprovalTargetKind: "action" | "action_set" | "tool" | "host_resource" | "package" | "socket" | "destination" | "direct_ip" | "secret" | "secret_recipient" | "process_inventory" | "process" | "process_control" | "credential_store" | "host_execution" | "local_port" | "local_listen" | "loopback_connect" | "path" | "read_path" | "write_root" | "credential_file" | "key_material" | "control_plane_read" | "control_plane_write" | "records";
         /**
          * @description Registry identity the host resolved for a package target.
          * @enum {string}

@@ -30,14 +30,20 @@ type workspaceRequestFrame struct {
 	Values     []wireValue          `json:"values"`
 	Named      map[string]wireValue `json:"named"`
 	Count      int                  `json:"count"`
+	Operation  string               `json:"operation"`
 }
 type workspaceReply struct {
 	Error      string        `json:"error,omitempty"`
+	Code       string        `json:"code,omitempty"`
 	Connection string        `json:"connection,omitempty"`
 	Cursor     string        `json:"cursor,omitempty"`
 	Columns    []string      `json:"columns,omitempty"`
 	Rows       [][]wireValue `json:"rows,omitempty"`
 	Done       bool          `json:"done,omitempty"`
+	// Incomplete marks rows that a record source could not fully cover.
+	Incomplete bool     `json:"incomplete,omitempty"`
+	Names      []string `json:"names,omitempty"`
+	Kind       string   `json:"kind,omitempty"`
 }
 
 // Read exact keys once. The default struct decoder folds case and silently
@@ -96,7 +102,7 @@ func parseWorkspaceFrame(b []byte) (workspaceRequestFrame, error) {
 		return q, errWorkspace
 	}
 	d := json.NewDecoder(bytes.NewReader(b))
-	fields := map[string]*string{"action": &q.Action, "connection": &q.Connection, "root": &q.Root, "cursor": &q.Cursor, "sql": &q.SQL}
+	fields := map[string]*string{"action": &q.Action, "connection": &q.Connection, "root": &q.Root, "cursor": &q.Cursor, "sql": &q.SQL, "operation": &q.Operation}
 	got := map[string]bool{}
 	err := readFields(d, 4, func(k string) error {
 		got[k] = true
@@ -143,7 +149,7 @@ func parseWorkspaceFrame(b []byte) (workspaceRequestFrame, error) {
 	required, ok := map[string][]string{
 		"connect": {"root"}, "rollback": {"connection"}, "close": {"connection"},
 		"execute": {"connection", "sql"}, "fetch": {"connection", "cursor", "count"},
-		"close_cursor": {"connection", "cursor"},
+		"close_cursor": {"connection", "cursor"}, "list": {"root"}, "stat": {"root"}, "protected": {"root", "operation"},
 	}[q.Action]
 	if !ok {
 		return q, errWorkspace

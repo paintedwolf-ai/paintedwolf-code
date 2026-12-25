@@ -36,7 +36,7 @@ type WorkerTouchEnricher interface {
 }
 
 // ActiveReservationLister returns handoff_reserve holds for a coordinator session.
-type ActiveReservationLister func(sessionID string) []api.BoardReservationEntry
+type ActiveReservationLister func(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
 
 type WorkflowRuns interface {
 	ActiveBySession(context.Context, string) (*api.WorkflowRun, error)
@@ -109,9 +109,6 @@ func (b *SnapshotBuilder) Build(ctx context.Context, projectID, workspacePath, s
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if level == "" {
-		level = api.BoardDetailLevelCompact
-	}
 	sessionID = strings.TrimSpace(sessionID)
 
 	var tasks []api.WorkerTask
@@ -168,7 +165,7 @@ func (b *SnapshotBuilder) Build(ctx context.Context, projectID, workspacePath, s
 	}
 	packboard.EnrichSnapshotStandingFlags(snap, facts.flags)
 	if b.ActiveReservations != nil && sessionID != "" {
-		packboard.EnrichSnapshotReservationsForSession(sessionID, snap, b.ActiveReservations)
+		packboard.EnrichSnapshotReservationsForSession(ctx, sessionID, snap, b.ActiveReservations)
 	}
 	snap.PackContentHash = PackContentHash(*snap, now)
 	observability.LogLatency("board_snapshot", "board snapshot built", buildStart,

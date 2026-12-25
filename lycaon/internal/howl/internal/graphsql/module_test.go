@@ -71,8 +71,9 @@ func setup(t *testing.T, f bound) (*Module, *sql.Conn) {
 	if err != nil {
 		t.Fatalf("schema: %v", err)
 	}
+	// Record relations belong to the record module, which this package does not register.
 	for _, o := range objects {
-		if o.Kind == schema.Catalog || o.Kind == schema.Index {
+		if o.Kind == schema.Catalog || o.Kind == schema.Index || o.Kind == schema.Record {
 			continue
 		}
 		if _, err := c.ExecContext(t.Context(), o.PhysicalSQL()); err != nil {
