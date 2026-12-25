@@ -2,6 +2,8 @@ package editordoc
 
 import (
 	"context"
+	"crypto/sha256"
+	"database/sql"
 	"errors"
 	"fmt"
 	"maps"
@@ -9,11 +11,14 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type stepFixture struct {
@@ -296,5 +301,116 @@ func TestUnsavedTextIsTheSameInAQuery(t *testing.T) {
 				t.Fatalf("dirty %v, held version %q: the query says %v, the document %v", dirty, held, unsaved, d.HoldsDraft())
 			}
 		}
+	}
+}
+
+// Whether a name in other letter case is the same file is a fact of the
+// destination folder. Where it is, unsaved text under that name is in the way.
+func TestUnsavedTextInOtherLetterCaseHoldsItsPlaceWhereNamesFold(t *testing.T) {
+	for _, folds := range []bool{false, true} {
+		for name, paths := range map[string]struct{ waiting, asked, arriving string }{
+			"a file":   {"B.txt", "b.txt", "b.txt"},
+			"a folder": {"Später/b.txt", "später", "später/b.txt"},
+		} {
+			t.Run(fmt.Sprintf("%s, names fold %v", name, folds), func(t *testing.T) {
+				f := newStepFixture(t)
+				testutil.FailErr(t, "make the folder", os.MkdirAll(filepath.Dir(filepath.Join(f.root, paths.waiting)), 0o755))
+				f.write(t, paths.waiting, "file\n")
+				waiting := f.typeInto(t, f.open(t, paths.waiting).ID, "waiting\n")
+				place := func(path string) db.EditorPlace {
+					return db.EditorPlace{ProjectID: f.project.ID, RootID: f.rootID, Path: path, FoldsCase: folds}
+				}
+				held, err := db.UnsavedTextAt(t.Context(), f.store.db, place(paths.asked), "a.txt")
+				testutil.FailErr(t, "ask for unsaved text", err)
+				if found := slices.Equal(held, []string{paths.waiting}); found != folds || !folds && len(held) != 0 {
+					t.Fatalf("unsaved text at %s: %q", paths.asked, held)
+				}
+
+				testutil.FailErr(t, "move the document", f.store.Tx(t.Context(), func(tx *sql.Tx) error {
+					_, err := db.MoveEditorDocuments(t.Context(), db.New(tx), db.EditorDocumentMove{From: place("a.txt"), To: place(paths.arriving), At: time.Now()})
+					return err
+				}))
+				want := paths.arriving
+				if folds {
+					want = "a.txt"
+				}
+				if d := f.document(t); d.Path != want || d.Absent != folds || d.Draft != "base\nmine\n" {
+					t.Fatalf("the moving document is at %s with %q, absent %v; want %s", d.Path, d.Draft, d.Absent, want)
+				}
+				d, err := f.store.Get(t.Context(), waiting)
+				testutil.FailErr(t, "read the waiting document", err)
+				if d.Path != paths.waiting || d.Draft != "waiting\n" {
+					t.Fatalf("the waiting document is at %s with %q", d.Path, d.Draft)
+				}
+			})
+		}
+	}
+}
+
+// A document whose text is all saved gives its place to the file that arrives,
+// and leaves nothing that would be read as part of the arriving one.
+func TestASavedDocumentGivesWayToAnArrivingFile(t *testing.T) {
+	f := newStepFixture(t)
+	f.write(t, "b.txt", "file\n")
+	occupant := f.typeInto(t, f.open(t, "b.txt").ID, "typed and saved\n")
+	d, err := f.store.Get(t.Context(), occupant)
+	testutil.FailErr(t, "read the occupant", err)
+	_, err = f.service.Save(t.Context(), f.project, occupant, "window", uuid.NewString(), "", 0, d.Revision)
+	testutil.FailErr(t, "save the occupant", err)
+	if contributionCount(t, f.externalFixture, occupant) == 0 {
+		t.Fatal("the saved typing has no authorship")
+	}
+	own := contributionCount(t, f.externalFixture, f.id)
+	testutil.FailErr(t, "remove the destination", os.Remove(filepath.Join(f.root, "b.txt")))
+
+	testutil.FailErr(t, "rename", f.rename(t.Context(), uuid.NewString(), "a.txt", "b.txt"))
+	if _, err := f.store.Get(t.Context(), occupant); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("the occupant is still there: %v", err)
+	}
+	if left := contributionCount(t, f.externalFixture, occupant); left != 0 {
+		t.Fatalf("%d records of the occupant's authorship remain", left)
+	}
+	if kept := contributionCount(t, f.externalFixture, f.id); kept != own {
+		t.Fatalf("the arriving document has %d records of authorship, had %d", kept, own)
+	}
+	if arrived := f.open(t, "b.txt"); arrived.ID != f.id || arrived.Draft != "base\nmine\n" || !arrived.Dirty {
+		t.Fatalf("b.txt opens as %s with %q, dirty %v", arrived.ID, arrived.Draft, arrived.Dirty)
+	}
+}
+
+// Only a move that the store holds is announced.
+func TestARolledBackMoveIsNotAnnounced(t *testing.T) {
+	for _, committed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("committed %v", committed), func(t *testing.T) {
+			f := newStepFixture(t)
+			var announced []db.MovedEditorDocument
+			f.service.ledger.OnDocumentsMoved(func(_ context.Context, moved []db.MovedEditorDocument) { announced = append(announced, moved...) })
+			content := []byte("base\n")
+			digest := fmt.Sprintf("%x", sha256.Sum256(content))
+			prepared, err := f.service.ledger.Prepare(t.Context(), []sourceledger.RecordInput{{
+				RecordLocation: sourceledger.RecordLocation{RootID: f.rootID, Path: "b.txt", FromPath: "a.txt", EntryKind: sourceledger.EntryKindFile},
+				ProjectID:      f.project.ID, Op: api.SourceChangeOpRename, Origin: api.SourceChangeOriginUser,
+				Before: content, After: content, BeforeSHA256: digest, AfterSHA256: digest, BeforeSize: int64(len(content)), AfterSize: int64(len(content)),
+			}})
+			testutil.FailErr(t, "prepare the record", err)
+			tx, err := f.store.db.BeginTx(t.Context(), nil)
+			testutil.FailErr(t, "begin", err)
+			_, err = prepared.CommitTx(t.Context(), tx)
+			testutil.FailErr(t, "record the move", err)
+			if committed {
+				testutil.FailErr(t, "commit", tx.Commit())
+			} else {
+				testutil.FailErr(t, "roll back", tx.Rollback())
+			}
+			prepared.Close()
+
+			want := "a.txt"
+			if committed {
+				want = "b.txt"
+			}
+			if d := f.document(t); d.Path != want || committed != (len(announced) == 1 && announced[0].ID == f.id && announced[0].Place.Path == "b.txt") || !committed && len(announced) != 0 {
+				t.Fatalf("the document is at %s and %+v was announced", d.Path, announced)
+			}
+		})
 	}
 }

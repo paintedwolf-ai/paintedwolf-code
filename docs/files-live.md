@@ -108,7 +108,7 @@ Tool contract: [tools.md § The open document is the file](tools.md#the-open-doc
 
 ### Live buffers
 
-There is one document per branch path. An outside change becomes edits against the document's saved checkpoint and merges with unsaved typing, without asking the person to manage a second draft. A file deleted underneath keeps its document as **absent**, and a save recreates it; a rename underneath is followed. Every window joins the same document through its own replica, so a second window never forks a draft and peers never move each other's selection or undo.
+There is one document per branch path. An outside change becomes edits against the document's saved checkpoint and merges with unsaved typing, without asking the person to manage a second draft. A file deleted underneath keeps its document as **absent**, and a save recreates it; a rename underneath is followed. When unsaved text already waits at the new path, both texts stay: the renamed file's document is then absent at its old path. Every window joins the same document through its own replica, so a second window never forks a draft and peers never move each other's selection or undo.
 
 ### Document residency and recovery
 
