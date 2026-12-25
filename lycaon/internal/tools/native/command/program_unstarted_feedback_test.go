@@ -44,7 +44,7 @@ func TestRefusalStatesWhatItKeptFromStarting(t *testing.T) {
 				t.Fatalf("no refusal: %+v", out)
 			}
 			if got := out.Refusal.Details["program_unstarted"]; fmt.Sprint(got) != fmt.Sprint(tc.count) {
-				t.Errorf("count = %v, want %v", got, tc.count)
+				t.Errorf("count = %v, want %v:\n%s", got, tc.count, out.Refusal.Feedback)
 			}
 			first, _ := out.Refusal.Details["program_unstarted_first"].(string)
 			if !strings.HasPrefix(first, tc.first) || (tc.first == "") != (first == "") || len(first) > 90 {

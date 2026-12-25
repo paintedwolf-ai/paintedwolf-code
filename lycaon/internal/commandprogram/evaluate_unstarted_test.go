@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
-	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -30,7 +29,7 @@ var joiningForms = []string{
 	"f() { [[ $1 = go ]] || R; E; }; f go; f x & G", "f() { [[ $1 = go ]] || R; E; }; f go & f x; G",
 	"{ E & } > refused; F", "{ { E; F; } & } > refused", "{ E & F; } & R; G", "( E & R; F ) & G",
 	"for x in 1 2; do eval '[[ $x = 1 ]] || R; E'; done; F", "for x in 1 2; do eval '[[ $x = 1 ]] || R; E' & done; F",
-	"for x in 1 2; do if [[ $x = 1 ]]; then E; else R; F; fi; done", "eval \"trap 'E' 0\"; R; F", "( trap 'E' 0; R ); F",
+	"for x in 1 2; do if [[ $x = 1 ]]; then E; else R; F; fi; done", "eval \"trap 'E' 0\"; R; F", "( trap 'E' 0; R ); F", "trap 'E; R; F' 0; G", `trap "E; [[ x = \"x\" ]]; R; F" 0; G`,
 }
 
 // unitRecorder keeps the text of every source unit the program reaches.
@@ -139,6 +138,9 @@ func TestUnstartedStatementsAreComplete(t *testing.T) {
 		"case a in b) echo one;; a) rm x; echo two;; esac; echo three":                              {"echo two", "echo three"},
 		"echo one & rm x; echo two":                                                                 {"echo two"},
 		"rm x":                                                                                      {},
+		"trap 'echo one; echo two' 0; rm x":                                                         {"echo one", "echo two"},
+		"trap 'echo one; rm x; echo two' 0; echo three":                                             {"echo two"},
+		`trap "echo \"one\"; rm x; echo two" 0; echo three`:                                         {},
 		"trap 'echo one' 0; rm x; echo two":                                                         {"echo two", "echo one"},
 		"for x in 1 2; do if [[ $x = 1 ]] || rm x; then echo one; else echo two; fi; done":          {"echo two"},
 		"for x in 1 2; do case $x$([[ $x = 1 ]] || rm x) in 1) echo one;; *) echo two;; esac; done": {"echo two"},
@@ -173,9 +175,9 @@ func TestJobNamesItsOwnRest(t *testing.T) {
 		t.Run(source, func(t *testing.T) {
 			t.Parallel()
 			f := newEvalFixture(t)
-			out, err := f.run(t, t.Context(), source)
-			testutil.FailErr(t, "run the program", err)
-			if _, err = f.jobs.runs[0](t.Context(), Streams{}); err == nil {
+			// A group's refused file stops the program too, once the job started.
+			out, _ := f.run(t, t.Context(), source)
+			if _, err := f.jobs.runs[0](t.Context(), Streams{}); err == nil {
 				t.Fatal("the job was not refused")
 			}
 			job := JobStarts{Starts: f.jobs.starts[0], Ended: true}
