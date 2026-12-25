@@ -144,16 +144,12 @@ func (q *SQLQueue) AttemptsSpent(ctx context.Context, jobID string) (int, bool, 
 
 func (q *SQLQueue) Park(ctx context.Context, claimed *api.WorkerTask) (bool, error) {
 	return admitWorkerTransition(ctx, q, claimed, func() (bool, error) {
-		return q.parkAdmitted(ctx, claimed)
+		won, err := q.store.ParkJob(ctx, claimed)
+		if err == nil && won {
+			q.changes.byID(ctx, claimed.ID)
+		}
+		return won, err
 	})
-}
-
-func (q *SQLQueue) parkAdmitted(ctx context.Context, claimed *api.WorkerTask) (bool, error) {
-	won, err := q.store.ParkJob(ctx, claimed)
-	if err == nil && won {
-		q.changes.byID(ctx, claimed.ID)
-	}
-	return won, err
 }
 
 // hasLayeredOverlayDivergence answers from a branch's view when it has one: whether the worker changed

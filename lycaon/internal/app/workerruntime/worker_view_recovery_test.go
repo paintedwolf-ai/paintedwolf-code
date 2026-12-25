@@ -353,7 +353,7 @@ func TestRestartGivesAReviewerItsSubjectBack(t *testing.T) {
 	if err != nil || !usable {
 		t.Fatalf("usable=%v err=%v", usable, err)
 	}
-	rebuilt, err := engine.Workspace.RebuildRecoveredBranch(t.Context(), binding.Root, "reviewer.1")
+	rebuilt, err := engine.Workspace.RebuildRecoveredBranch(t.Context(), binding.Root)
 	if err != nil || !rebuilt {
 		t.Fatalf("rebuilt=%v err=%v", rebuilt, err)
 	}

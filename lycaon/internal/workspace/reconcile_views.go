@@ -325,7 +325,7 @@ func (m *Manager) BranchUsable(root string) (bool, error) {
 	if err != nil || present {
 		return present, err
 	}
-	coord, journal, err := m.recoveryCoordinatorForJob(filepath.Base(filepath.Clean(root)))
+	coord, journal, err := m.recoveryCoordinatorForJob(jobIDForBranch(root))
 	if errors.Is(err, os.ErrNotExist) || coord == nil {
 		return false, nil
 	}
@@ -335,7 +335,8 @@ func (m *Manager) BranchUsable(root string) (bool, error) {
 // RebuildRecoveredBranch reconstructs a branch from its checkpoint on whichever adapter selection
 // now chooses. It reports false when no checkpoint could apply, so the caller's other rebuild
 // source still gets its turn.
-func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string) (bool, error) {
+func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool, error) {
+	jobID := jobIDForBranch(root)
 	coord, journal, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if errors.Is(err, os.ErrNotExist) || coord == nil {
 		return false, nil

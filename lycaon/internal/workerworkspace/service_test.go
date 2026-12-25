@@ -448,7 +448,7 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 	if tokEvict2 == tokRebuild {
 		t.Fatalf("second evict did not advance incarnation: %q", tokEvict2)
 	}
-	rebuilt, err := mgr.RebuildRecoveredBranch(t.Context(), b.Root, "job-inc")
+	rebuilt, err := mgr.RebuildRecoveredBranch(t.Context(), b.Root)
 	testutil.FailErr(t, "recovered rebuild", err)
 	if !rebuilt {
 		t.Fatal("expected RebuildRecoveredBranch to rebuild from checkpoint")

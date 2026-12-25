@@ -42,6 +42,31 @@ func (f *engineFixture) openProject() {
 	testutil.FailErr(f.t, "clean up when the project opens", err)
 }
 
+// opensWith opens the project and requires that it keeps the round's workspace, or drops it. A
+// workspace whose folder was cleared is kept as its record.
+func (f *engineFixture) opensWith(round *api.WorkerTask, kept bool) {
+	f.t.Helper()
+	f.openProject()
+	record := enginepaths.MetaDirForBranchRoot(round.WorkspaceRoot)
+	if _, err := os.Lstat(record); (err == nil) != kept {
+		f.t.Fatalf("workspace kept = %t, want %t: %v", err == nil, kept, err)
+	}
+	if _, err := os.Lstat(round.WorkspaceRoot); !kept && !os.IsNotExist(err) {
+		f.t.Fatalf("the folder is left after the decision: %v", err)
+	}
+}
+
+// shelve sets the round's result aside, which decides nothing about its changes.
+func (f *engineFixture) shelve(round *api.WorkerTask) {
+	f.t.Helper()
+	var result string
+	testutil.FailErr(f.t, "find the result", f.database.QueryRowContext(f.t.Context(),
+		`SELECT id FROM worker_results WHERE worker_job_id = ?`, round.ID).Scan(&result))
+	_, err := workerrecords.New(f.database).SetChange(f.t.Context(), workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}, workerrecords.Op{ID: "shelve"}, result,
+		workerrecords.Change{State: workerrecords.ChangeShelved, ShelveReason: "later"})
+	testutil.FailErr(f.t, "shelve", err)
+}
+
 // The changes of a failed round wait for a decision like those of a finished one: opening the
 // project leaves them, wherever the worker has moved since, and the decision releases the workspace.
 func TestUndecidedChangesOutliveOpeningTheProject(t *testing.T) {
@@ -110,24 +135,28 @@ func TestUndecidedChangesOutliveOpeningTheProject(t *testing.T) {
 					f.bindWorkspace(adapter.NewSelector("", nil, nil, adapter.NewEagerCopyAdapter()))
 					round, lanes := leave(f, ending)
 
-					f.openProject()
+					f.opensWith(round, true)
 					decide(f, lanes, round)
-					f.openProject()
-					for _, left := range []string{round.WorkspaceRoot, enginepaths.MetaDirForBranchRoot(round.WorkspaceRoot)} {
-						if _, err := os.Lstat(left); !os.IsNotExist(err) {
-							t.Fatalf("%s is left after the decision: %v", left, err)
-						}
-					}
+					f.opensWith(round, false)
 				})
 			}
 		}
+		t.Run(ending+" in one its worker left, shelved, then landed", func(t *testing.T) {
+			f := newEngineFixture(t)
+			f.bindWorkspace(adapter.NewSelector("", nil, nil, adapter.NewEagerCopyAdapter()))
+			round, lanes := workspaces["one its worker left"](f, ending)
+			f.shelve(round)
+			f.opensWith(round, true)
+			decisions["landed"](f, lanes, round)
+			f.opensWith(round, false)
+		})
 		t.Run(ending+" gives up its space and is rebuilt", func(t *testing.T) {
 			f := newEngineFixture(t)
 			round, lanes := workspaces["the round's own"](f, ending)
 			_, err := branchretention.ReclaimSealed(t.Context(), f.engine.BranchRetentionDeps())
 			testutil.FailErr(t, "reclaim", err)
 			if present, err := workspace.BranchTreePresent(round.WorkspaceRoot); err != nil || present {
-				t.Fatal("the workspace still takes up space")
+				t.Fatalf("the workspace still takes up space: %v", err)
 			}
 			f.openProject()
 			if got := f.land(lanes, round); got != edit {

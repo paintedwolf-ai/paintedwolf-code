@@ -105,7 +105,7 @@ func TestAStopIsRefusedOnlyUntilItIsRecorded(t *testing.T) {
 				}
 				testutil.FailErr(t, "stop", err)
 				if got.Status != api.WorkerStatusCanceled {
-					_, err := q.recoverCancellations(t.Context())
+					_, err := recoverCancellations(t.Context(), q)
 					testutil.FailErr(t, "finish the accepted stop", err)
 					if jobStatus(t, q, id) != api.WorkerStatusCanceled || executor.stopped != "child" {
 						t.Fatalf("the accepted stop left the worker %s, released=%q", jobStatus(t, q, id), executor.stopped)

@@ -181,7 +181,9 @@ func waitSources() []waitSource {
 			arm: func(t *testing.T, s *clockedSession) {
 				parked, err := ProgramParking{Subscriptions: s.loop.Subscriptions}.ParkProgram(t.Context(), s.toolContext("call-program"), tools.ProgramPark{
 					ProgramID: "program-1", Reason: "sleep 60", Claim: func() bool { return true },
-					Interrupt: func(context.Context) string { return `{"state":"interrupted"}` },
+					Interrupt: func(context.Context) tools.ProgramReceipt {
+						return tools.ProgramReceipt{State: api.CommandProgramStateInterrupted, Result: `{"state":"interrupted"}`}
+					},
 				})
 				testutil.FailErr(t, "park program", err)
 				programs.Store(s.id, parked)
