@@ -1,0 +1,249 @@
+package workflowadmin_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/agents"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
+	"github.com/lycaon/lycaon/internal/testutil/workertopologytest"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workertopology"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+type recordingTopologyWorkers struct {
+	orchestration.TopologyWorkers
+	dispatchAndSettle func(context.Context, string, string, wire.WorkerResult) (*orchestration.TopologyUnit, error)
+	mu                sync.Mutex
+	order             []string
+}
+
+func (r *recordingTopologyWorkers) DispatchUnit(ctx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
+	unit, err := r.GetUnit(ctx, batchID, unitID)
+	if err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	r.order = append(r.order, unit.WorkID)
+	r.mu.Unlock()
+	return r.dispatchAndSettle(ctx, batchID, unitID, wire.WorkerResult{
+		Status:  "complete",
+		Summary: "output:" + unit.WorkID,
+	})
+}
+
+func (r *recordingTopologyWorkers) dispatched() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]string, len(r.order))
+	copy(out, r.order)
+	return out
+}
+
+type failOnceAdvanceTopology struct {
+	inner           *workflowphases.Service
+	mu              sync.Mutex
+	failNextAdvance error
+	recordCalls     int
+}
+
+func (f *failOnceAdvanceTopology) RecordTopologyStages(ctx context.Context, runID string, outputs map[string]string, designForkCriterion string) error {
+	f.mu.Lock()
+	f.recordCalls++
+	f.mu.Unlock()
+	return f.inner.RecordTopologyStages(ctx, runID, outputs, designForkCriterion)
+}
+
+func (f *failOnceAdvanceTopology) TryAutoAdvance(ctx context.Context, runID string) (*wire.WorkflowRun, error) {
+	f.mu.Lock()
+	err := f.failNextAdvance
+	f.failNextAdvance = nil
+	f.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return f.inner.TryAutoAdvance(ctx, runID)
+}
+
+func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testing.T) {
+	f := newRoutesFixture(t, nil)
+	ctx := t.Context()
+	wfMgr := f.handler.RunControl.Workflows
+	sess := f.createSession(t)
+
+	sqlDB := f.sessions.DB()
+	records := workerrecords.NewSQL(sqlDB)
+	queue := worker.NewSQLQueue(sqlDB)
+	tasks := worker.NewTaskService(queue)
+	topoRuntime := workertopology.New(records, queue, tasks)
+
+	rec := &recordingTopologyWorkers{
+		TopologyWorkers: topoRuntime,
+		dispatchAndSettle: func(ctx context.Context, batchID, unitID string, result wire.WorkerResult) (*orchestration.TopologyUnit, error) {
+			return workertopologytest.DispatchAndSettle(ctx, topoRuntime, queue, tasks, batchID, unitID, result)
+		},
+	}
+
+	rawErrText := "synthetic-secret-storage-failure-xyz"
+	spyTopo := &failOnceAdvanceTopology{
+		inner:           wfMgr.Phases,
+		failNextAdvance: errors.New(rawErrText),
+	}
+
+	stock := extpackstest.StockCatalog(t)
+	agentReg := agents.NewRegistry()
+	testutil.FailErr(t, "load agent registry", agentReg.LoadCatalog(stock))
+
+	orch := orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{
+		Workers: rec,
+		Agents:  agentReg,
+		Workflows: &orchestration.WorkflowRunLifecycle{
+			Runs:     wfMgr.Store.Runs,
+			Starts:   wfMgr.Starts,
+			Controls: wfMgr.Controls,
+			Policy:   wfMgr.Policy,
+			Topology: spyTopo,
+		},
+		Catalog: func() (*extpacks.EffectiveCatalog, error) { return stock, nil },
+	})
+	f.handler.Topology.Orchestrator = orch
+
+	// Mirror production PhaseEnterHook so advancing to triage starts its pipeline.
+	wfMgr.Phases.PhaseEnterHook = func(enterCtx context.Context, rc *workflowphases.RunContext, _ workflowdef.PhaseDef) error {
+		if rc == nil {
+			return nil
+		}
+		current, err := wfMgr.Store.Runs.Get(enterCtx, rc.RunID)
+		if err != nil || current == nil {
+			return err
+		}
+		f.handler.Topology.StartOrchestratedTopologyForRun(enterCtx, rc.SessionID, current)
+		return nil
+	}
+
+	var (
+		mu             sync.Mutex
+		informedAnchor anchor.ID
+		informedEnv    anchor.Envelope
+		turnWake       anchor.ID
+		turnHeldPhase  string
+		turnErr        error
+		turnDone       = make(chan struct{})
+	)
+
+	loop := f.handler.Topology.Sessions.Coordinator.Runtime.CoordinatorLoop()
+	loop.SetDeps(loopwake.LoopDeps{
+		GetSession: f.sessions.Sessions.Get,
+		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		IsCoordinatorSession: func(s *wire.Session) bool {
+			return s != nil && !s.IsWorkerChild()
+		},
+		WorkflowSource: &loopwake.WorkflowDomains{
+			Runs:        wfMgr.Store.Runs,
+			Approvals:   wfMgr.Approvals,
+			Obligations: wfMgr.Obligations,
+		},
+		HostWakeActionable: loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
+			GetMessages: f.sessions.Transcript.ListMessages,
+			ActiveRun:   wfMgr.Store.Runs.ActiveBySession,
+		}),
+		QueueInform: func(informCtx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) {
+			mu.Lock()
+			informedAnchor = inform
+			informedEnv = env
+			mu.Unlock()
+			f.handler.Topology.Sessions.Coordinator.Guidance.Emit(informCtx, sessionID, inform, env)
+		},
+		RunPrompt: func(promptCtx context.Context, in loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+			defer close(turnDone)
+			phase, _ := in.Env.Vars["advance_held_phase"].(string)
+			mu.Lock()
+			turnWake = in.Wake
+			turnHeldPhase = phase
+			mu.Unlock()
+
+			// Ordinary coordinator advance moves hunt -> triage and starts triage's pipeline.
+			active, err := wfMgr.Store.Runs.ActiveBySession(promptCtx, in.SessionID)
+			if err == nil && active != nil {
+				_, err = wfMgr.Phases.Advance(promptCtx, active.ID)
+			}
+			mu.Lock()
+			turnErr = err
+			mu.Unlock()
+			return &promptresult.Result{}, err
+		},
+	})
+
+	run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
+		WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "check bugs",
+	})
+	testutil.FailErr(t, "StartHuman bugbash", err)
+
+	loop.Waits.ParkForHostObligation(ctx, sess.ID)
+	recBefore, armedBefore := loop.Waits.ActiveSleepRecord(sess.ID)
+	if !armedBefore || recBefore.Kind != loopwake.SleepHoldHostObligation {
+		t.Fatalf("expected coordinator parked on host obligation before start, got armed=%v rec=%+v", armedBefore, recBefore)
+	}
+
+	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
+
+	testutil.WaitFor(t, "awakened coordinator turn finishes advancing hunt to triage", func() bool {
+		select {
+		case <-turnDone:
+			return true
+		default:
+			return false
+		}
+	})
+
+	mu.Lock()
+	gotInform, gotEnv, gotWake, gotHeldPhase, gotTurnErr := informedAnchor, informedEnv, turnWake, turnHeldPhase, turnErr
+	mu.Unlock()
+	testutil.FailErr(t, "coordinator advance after wake", gotTurnErr)
+	if gotWake != anchor.PhaseAdvanced || gotInform != anchor.PhaseAdvanced {
+		t.Fatalf("wake/inform = %q/%q, want %q", gotWake, gotInform, anchor.PhaseAdvanced)
+	}
+	if gotHeldPhase != "hunt" {
+		t.Fatalf("advance_held_phase = %q, want hunt", gotHeldPhase)
+	}
+	if envPhase, _ := gotEnv.Vars["advance_held_phase"].(string); envPhase != "hunt" {
+		t.Fatalf("informed advance_held_phase = %q, want hunt", envPhase)
+	}
+	for _, v := range gotEnv.Vars {
+		if s, ok := v.(string); ok && strings.Contains(s, rawErrText) {
+			t.Fatalf("raw error text leaked into wake envelope: %q", s)
+		}
+	}
+
+	// Wait for triage pipeline (started by PhaseEnterHook on advance) to finish and move to expand.
+	testutil.WaitFor(t, "triage pipeline completes and advances run to expand", func() bool {
+		cur, getErr := wfMgr.Store.Runs.Get(ctx, run.ID)
+		return getErr == nil && cur != nil && cur.CurrentPhase == "expand"
+	})
+
+	vars, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
+	testutil.FailErr(t, "get final scaffold vars", err)
+	for _, stage := range []string{"hunt_correctness", "hunt_edges", "hunt_races", "triage"} {
+		if !runstate.TopologyStageComplete(vars, stage) {
+			t.Fatalf("stage %s missing from topology_stages: %v", stage, vars["topology_stages"])
+		}
+	}
+	if got := rec.dispatched(); len(got) != 4 {
+		t.Fatalf("dispatched stages = %d (%v), want 4 (hunt must not re-run)", len(got), got)
+	}
+}
