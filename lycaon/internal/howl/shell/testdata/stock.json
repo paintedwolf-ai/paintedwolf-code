@@ -1197,7 +1197,7 @@
       "flags": [
         "-header"
       ],
-      "sql": "CREATE TABLE t(a); INSERT INTO t VALUES(1) RETURNING a; UPDATE t SET a=2 WHERE a>9 RETURNING a; DELETE FROM t;",
+      "sql": "CREATE TEMP TABLE t(a); INSERT INTO t VALUES(1) RETURNING a; UPDATE t SET a=2 WHERE a>9 RETURNING a; DELETE FROM t;",
       "stdin": false,
       "out": "a\n1\na\n",
       "diagnostic": false,
