@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -55,6 +56,8 @@ type keptWorker struct {
 	result  map[string]string
 	results []string
 	refused map[string]bool
+	// full is a volume with no room for a file of the recovery folder.
+	full bool
 }
 
 func newKeptWorker(t *testing.T, kind workspaceKind) *keptWorker {
@@ -68,6 +71,12 @@ func newKeptWorker(t *testing.T, kind workspaceKind) *keptWorker {
 	w := &keptWorker{
 		engineFixture: f, kind: kind, actor: workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"},
 		written: map[string]string{}, result: map[string]string{}, refused: map[string]bool{},
+	}
+	f.writeHook = func(_, name string, _ []byte) error {
+		if w.full && strings.HasPrefix(name, "intr-") {
+			return syscall.ENOSPC
+		}
+		return nil
 	}
 	w.start()
 	created, err := f.engine.Records.CreateWorker(t.Context(), w.actor, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{Name: "fixer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child"})
@@ -132,6 +141,9 @@ func (w *keptWorker) startRound() *api.WorkerTask {
 	task, err := w.engine.Queue.Branches.ClaimWorkerBranch(ctx, claimed.ID)
 	var unsaved *recovery.RuntimeBlockedError
 	if errors.Is(err, worker.ErrWorkerBranchGone) || errors.As(err, &unsaved) {
+		if code := worker.ExecuteFailureCode(err); w.full && unsaved != nil && code != string(api.ApiErrorCodeWorkerWorkspaceDiskFull) {
+			w.t.Fatalf("a round refused for lack of room fails as %s: %v", code, err)
+		}
 		_, err = w.engine.Queue.Fail(ctx, claimed, err)
 		testutil.FailErr(w.t, "fail the refused "+id, err)
 		return nil
@@ -282,7 +294,7 @@ func (w *keptWorker) step(op byte) {
 		reopen()
 		testutil.FailErr(w.t, "stop "+task.ID, err)
 		w.assertEnded(task.ID)
-	case 'E': // As D, for a round that had published its changes and gone on.
+	case 'E': // As D, on a full volume and for a round that had published its changes and gone on.
 		task := w.startRound()
 		if task == nil {
 			return
@@ -291,16 +303,16 @@ func (w *keptWorker) step(op byte) {
 		testutil.FailErr(w.t, "publish "+task.ID, err)
 		w.write(task, "shared.txt", "changed again by "+task.ID+"\n")
 		w.write(task, task.ID+".late", "written late by "+task.ID+"\n")
-		reopen := w.closeDirs(filepath.Join(w.engine.Recovery.RootDir(), "interrupted"))
+		w.full = true
 		w.start()
 		err = w.engine.Queue.Cancel(ctx, task.ID, nil)
-		reopen()
+		w.full = false
 		testutil.FailErr(w.t, "stop "+task.ID, err)
 		w.assertEnded(task.ID)
-	case 'N': // A round is asked for while no file can be saved.
-		reopen := w.closeDirs(filepath.Join(w.engine.Recovery.RootDir(), "interrupted"))
+	case 'N': // A round is asked for while the volume is full.
+		w.full = true
 		task := w.startRound()
-		reopen()
+		w.full = false
 		if task == nil {
 			return
 		}

@@ -259,7 +259,7 @@ func (m *Manager) createBranchSkeleton(
 	}
 	consent, err := m.consentToRemoval(ctx, hold, nil, branchRemoval{})
 	if err != nil {
-		return nil, RemovalConsent{}, err
+		return nil, RemovalConsent{}, classifyProvisionError(err)
 	}
 	if err := consent.removeBranch(); err != nil {
 		return nil, RemovalConsent{}, classifyProvisionError(err)
