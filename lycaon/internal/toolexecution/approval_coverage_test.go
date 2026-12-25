@@ -17,8 +17,16 @@ import (
 // structured producer fact, not a simulated gate verdict or an OS-boundary claim.
 type reviewDetectionSource struct{ matches []hitl.DetectionMatch }
 
-func (s reviewDetectionSource) ActionMatches(hitl.ProposedAction, gate.Posture) []hitl.DetectionMatch {
-	return s.matches
+func (s reviewDetectionSource) ActionMatches(action hitl.ProposedAction, _ gate.Posture) []hitl.ActionDetection {
+	var out []hitl.ActionDetection
+	for _, match := range s.matches {
+		detection := hitl.ActionDetection{DetectionMatch: match}
+		for i := range action.Invocation.Files {
+			detection.Files = append(detection.Files, i)
+		}
+		out = append(out, detection)
+	}
+	return out
 }
 
 // An approval holds for the rules and the files it named. The severity of a rule

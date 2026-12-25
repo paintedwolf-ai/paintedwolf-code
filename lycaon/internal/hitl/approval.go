@@ -34,6 +34,13 @@ type DetectionMatch struct {
 	CorrelationID string // informational related-alert grouping; never authorization identity
 }
 
+// ActionDetection is a rule that matched an action and the positions of the
+// files it matched. It has none when it holds whatever the files are.
+type ActionDetection struct {
+	DetectionMatch
+	Files []int
+}
+
 // ApprovalResult is the outcome of approval evaluation.
 type ApprovalResult struct {
 	Denied bool
@@ -54,6 +61,8 @@ type ApprovalResult struct {
 	// FileAccess freezes exact canonical paths before review. It becomes
 	// invocation-local authority only after this action is approved.
 	FileAccess []pathgrant.Path
+	// Shown is what the approval covers beyond its reasons, taken when asked.
+	Shown ShownAction
 }
 
 // Required reports whether a human must answer before this action proceeds.

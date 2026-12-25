@@ -25,9 +25,25 @@ type FileChange struct {
 	Preview      api.ApprovalFileChange
 	Path         string
 	FromPath     string
-	// Folder is the destination the call named, when it named a folder and the
-	// tool chose this file's name.
-	Folder string
+	// Kind says what happens to the files. Empty means the preview's content.
+	Kind hitl.FileChangeKind
+}
+
+// Target states what the change does to one of its paths, exactly enough that
+// another change of the same file is not mistaken for it.
+func (c FileChange) Target(path string) hitl.NativePathTarget {
+	kind := c.Kind
+	switch {
+	case c.Preview.Target == FileChangeTargetIndex:
+		kind = hitl.FileStaging
+	case kind == "":
+		kind = hitl.FileContent
+	}
+	result := c.Preview.Operation + ":" + c.Preview.AfterSHA256 + ":" + c.Preview.PreviewNote
+	if c.FromPath != "" {
+		result += ":" + c.FromPath + ":" + c.Path
+	}
+	return hitl.NativePathTarget{Path: path, Write: true, Change: kind, Result: result, RecoveryLoss: c.RecoveryLoss}
 }
 
 // FileChangeReviewer runs the ordinary approval gate with prepared file evidence.
@@ -209,6 +225,9 @@ func (tc ToolContext) ConsumeContentApproval(changes []FileChange) bool {
 	return tc.Files.contentReviews.consume(changes)
 }
 
+// PreviewOmitted stands in for text that a review has no room for.
+const PreviewOmitted = "Text preview omitted to keep this review within its content limit. The change identifies its size and content hash."
+
 // FileChangeText returns the text a review shows for one side of a change, or the
 // note that stands in for bytes it cannot show.
 func FileChangeText(raw []byte, size int64) (string, string) {
@@ -216,7 +235,7 @@ func FileChangeText(raw []byte, size int64) (string, string) {
 		return "", "This file is too large for a text preview. The change identifies its size and content hash."
 	}
 	if size > int64(len(raw)) {
-		return "", "Text preview omitted to keep this review within its content limit. The change identifies its size and content hash."
+		return "", PreviewOmitted
 	}
 	if len(raw) == 0 {
 		return "", ""

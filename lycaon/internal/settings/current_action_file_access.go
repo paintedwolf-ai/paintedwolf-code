@@ -53,19 +53,21 @@ func currentActionCoversTarget(action hitl.ProposedAction, target *gate.FileTarg
 }
 
 // pathAuthorityCoversTarget reports whether this call's approval or a standing
-// grant covers the target. The folder a call named as its destination covers an
-// ordinary file created directly inside it; a sensitive or protected file needs
-// authority for its own path.
+// grant covers the target. Authority for a folder the call named as its
+// destination holds for the ordinary files the call creates in it. A sensitive or
+// protected file needs authority for its own path.
 func (g *RuleApprovalGate) pathAuthorityCoversTarget(durable []ApprovalGrant, action hitl.ProposedAction, target *gate.FileTarget) bool {
-	if currentActionCoversTarget(action, target) || grantedPathCoversTarget(g, durable, action, target) {
+	covered := func(target *gate.FileTarget) bool {
+		return currentActionCoversTarget(action, target) || grantedPathCoversTarget(g, durable, action, target)
+	}
+	if covered(target) {
 		return true
 	}
-	if target.Folder == "" || target.Sensitive || target.ProtectedSubject ||
-		pathgrant.Canonical(filepath.Dir(target.Path)) != pathgrant.Canonical(target.Folder) {
+	if target.Mode != gate.ModeWrite || target.Sensitive || target.ProtectedSubject {
 		return false
 	}
-	folder := &gate.FileTarget{Path: target.Folder, Mode: target.Mode}
-	return currentActionCoversTarget(action, folder) || grantedPathCoversTarget(g, durable, action, folder)
+	folder, ok := action.Invocation.CallFolderFor(target.Path)
+	return ok && covered(&gate.FileTarget{Path: folder, Mode: target.Mode})
 }
 
 func (g *RuleApprovalGate) fileAccessCoversTargets(durable []ApprovalGrant, action hitl.ProposedAction) bool {

@@ -3,7 +3,6 @@ package hitl
 
 import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
-	"slices"
 	"strings"
 	"time"
 
@@ -60,6 +59,9 @@ type ActionInvocation struct {
 	// NativePathTargets are the bound command owner's file operands. A present
 	// empty slice means the native form has no file operand.
 	NativePathTargets []NativePathTarget
+	// CallFiles are the files the call itself names, when this action is a change
+	// the call prepared.
+	CallFiles []ActionFile `json:"-"`
 	// ApprovedFileAccess carries exact authority already approved for this invocation.
 	ApprovedFileAccess []pathgrant.Path `json:"-"`
 	// CurrentActionReview carries the exact reasons approved by a human checkpoint for this invocation.
@@ -68,158 +70,27 @@ type ActionInvocation struct {
 	ActionID            string
 }
 
-// CurrentActionReview records the exact policy reasons and subjects reviewed
-// and approved by a human checkpoint for the current invocation.
-type CurrentActionReview struct {
-	SessionID      string
-	ToolCallID     string
-	InvocationID   string
-	ActionID       string
-	ActionKey      string
-	Cited          []gate.Fact
-	ReasonSegments []string
-	Detections     []DetectionMatch
-	MatchedRules   []ApprovalRuleMatch
-	AgentPolicy    []AgentPolicyTarget
-	// Files are the files the card named and what it said happens to them.
-	Files []NativePathTarget
-}
-
-// ReviewedFiles returns the files an action names, each once and at its physical
-// path. ResolvedFiles lists those paths in the same order, policy writes last.
-func ReviewedFiles(action ProposedAction) []NativePathTarget {
-	targets := action.Invocation.NativePathTargets
-	if targets == nil {
-		for _, path := range action.Invocation.Files {
-			targets = append(targets, NativePathTarget{Path: path})
-		}
-	}
-	var files []NativePathTarget
-	resolved := action.Invocation.ResolvedFiles
-	for i, target := range targets {
-		if i < len(resolved) && resolved[i] != "" {
-			target.Path = resolved[i]
-		} else if canonical := pathgrant.Canonical(target.Path); canonical != "" {
-			target.Path = canonical
-		}
-		if !slices.Contains(files, target) {
-			files = append(files, target)
-		}
-	}
-	return files
-}
-
-// ActionKeyForCurrentReview returns the action identity for current-call review
-// matching; ExecutionBoundaryDigest is verified separately against confine.Request.
-func ActionKeyForCurrentReview(action ProposedAction) string {
-	action.Execution.ExecutionBoundaryDigest = ""
-	return GrantKey(action).String()
-}
-
-// CurrentActionReviewCovers reports whether the current invocation's human
-// review already covers the evaluated decision, every detection, and the rule matches.
-func CurrentActionReviewCovers(
-	action ProposedAction,
-	decision *gate.Decision,
-	detections []DetectionMatch,
-	matchedRules []ApprovalRuleMatch,
-) bool {
-	review := action.Invocation.CurrentActionReview
-	if review == nil || decision == nil {
-		return false
-	}
-	if review.SessionID == "" || review.SessionID != action.Scope.SessionID ||
-		review.ActionID != action.Invocation.ActionID {
-		return false
-	}
-	actionKey := ActionKeyForCurrentReview(action)
-	if actionKey == "" || review.ActionKey != actionKey {
-		return false
-	}
-	gates := decision.Gates()
-	if len(gates) == 0 || len(decision.Cited) == 0 || len(review.Cited) == 0 {
-		return false
-	}
-	for _, fact := range decision.Cited {
-		if fact.IsExecutionBoundary() || !slices.Contains(review.Cited, fact) {
-			return false
-		}
-	}
-	segments := decision.ReasonSegments()
-	if strings.TrimSpace(decision.ReasonKey) != "" && len(segments) == 0 {
-		return false
-	}
-	for _, segment := range segments {
-		if !comparedInFull(segment) && !slices.Contains(review.ReasonSegments, segment) {
-			return false
-		}
-	}
-	if slices.Contains(gates, api.GateAgentPolicyChange) {
-		if len(action.Mutations.AgentPolicy) == 0 {
-			return false
-		}
-		for _, target := range action.Mutations.AgentPolicy {
-			if !slices.Contains(review.AgentPolicy, target) {
-				return false
-			}
-		}
-	}
-	if len(detections) == 0 && slices.Contains(gates, api.GateAuthorityMisuse) {
-		return false
-	}
-	for _, detection := range detections {
-		if !slices.ContainsFunc(review.Detections, func(reviewed DetectionMatch) bool {
-			return detectionIdentityEqual(reviewed, detection)
-		}) {
-			return false
-		}
-	}
-	for _, match := range matchedRules {
-		if !slices.Contains(review.MatchedRules, match) {
-			return false
-		}
-	}
-	for _, file := range ReviewedFiles(action) {
-		named := file
-		named.Folder = ""
-		if slices.Contains(review.Files, named) {
-			continue
-		}
-		// The approval named the folder, not this file. It holds for the file
-		// only when nothing is asked about the file itself.
-		folder := NativePathTarget{Path: pathgrant.Canonical(file.Folder), Write: file.Write}
-		if file.Folder == "" || !slices.Contains(review.Files, folder) || len(detections) != 0 ||
-			slices.ContainsFunc(matchedRules, func(m ApprovalRuleMatch) bool { return m.Category == string(ApprovalGrantCategoryPath) }) {
-			return false
-		}
-	}
-	return true
-}
-
-// comparedInFull reports a reason that names only the first of its subjects. Its
-// facts and its detections or files are each compared with the review.
-func comparedInFull(segment string) bool {
-	reason, ok := gate.ParseReasonSegment(segment)
-	return ok && (reason.Gate == api.GateAuthorityMisuse || gate.IsFilesystem(reason.Gate))
-}
-
-func detectionIdentityEqual(a, b DetectionMatch) bool {
-	return a.PackID == b.PackID &&
-		a.RuleID == b.RuleID &&
-		a.RuleTitle == b.RuleTitle &&
-		a.Level == b.Level &&
-		a.External == b.External &&
-		a.Local == b.Local &&
-		a.Unrecoverable == b.Unrecoverable &&
-		a.Tagged == b.Tagged
-}
-
+// NativePathTarget is one file of an action and what happens to it. A prepared
+// change states the change exactly; a launch knows only whether it writes.
 type NativePathTarget struct {
 	Path  string
 	Write bool
-	// Folder is the destination the call named, when Path is a file the call
-	// creates directly inside it. Approval of the folder covers an ordinary file.
-	Folder string
+	// Change is the prepared change's kind, and Result its exact outcome.
+	Change FileChangeKind
+	Result string
+	// RecoveryLoss marks a prepared removal the host cannot undo.
+	RecoveryLoss bool
+}
+
+// And joins a second change of the same file in one prepared action. A change
+// to the file includes staging it.
+func (t NativePathTarget) And(next NativePathTarget) NativePathTarget {
+	if next.Change != FileStaging {
+		t.Change = next.Change
+	}
+	t.Result += "\n" + next.Result
+	t.RecoveryLoss = t.RecoveryLoss || next.RecoveryLoss
+	return t
 }
 
 // ActionScope binds an action to its project and session context.

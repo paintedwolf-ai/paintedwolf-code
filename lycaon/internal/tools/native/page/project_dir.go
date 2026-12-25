@@ -80,7 +80,7 @@ func downloadAdmission(tctx tools.ToolContext, dir projectpaths.Resolved) browse
 			}
 			preview.After, preview.PreviewNote = tools.FileChangeText(file.Content, file.Bytes)
 			targets[i] = target
-			changes[i] = tools.FileChange{Preview: preview, Path: target.Abs, Folder: dir.Abs}
+			changes[i] = tools.FileChange{Preview: preview, Path: target.Abs}
 		}
 		outcomes := tctx.ReviewSeparateFileChanges(ctx, changes)
 		for i, refusal := range outcomes {

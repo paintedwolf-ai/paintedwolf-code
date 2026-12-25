@@ -31,7 +31,11 @@ flowchart TD
     decision -->|"reject, stop, or expiry"| reject
 ```
 
-**One card per tool call.** Every pre-run gate contributes its items to one plan and the host asks once. A command program's declarations are reviewed once per call, not per step. The card names every reason, every matched rule and every file, and the answer holds for exactly those until the call has ended, also at the review of the prepared change. Only what the card did not name, such as an unseen host or another file, asks later.
+**One card per tool call.** Every pre-run gate contributes its items to one plan and the host asks once. A command program's declarations are reviewed once per call, not per step.
+
+The host records what a card shows before it opens: every reason, every matched rule with the files it matched, and for each file its physical path, what happens to it and its content at that moment. Whatever starts afterwards is compared with that record, never with itself. The answer holds until the call has ended, also at the review of the prepared change. A file repointed, rewritten or replaced while the card is open asks again. Content the approved command wrote itself does not.
+
+Before a program runs, a command can name only the files in its own literal words. A word known only when the command is reached, such as a variable, a glob or `~`, is not approved in advance: a file it leads to asks when it is known. For the same reason two commands of one program that match a rule on *files* or on a *command* line ask one after the other, each naming its own files. A rule on a *tool* is known in advance and is answered once for the whole program. A command that removes several files, or changes the mode, owner or times of several, asks for all of them together.
 
 **Coalescing and suppression.** An open card joins only actions with the same opaque grant key and held subject, and its answer covers exactly the actions it held when the person answered. A rejection stops the held action and suppresses another ask for the same operation under the same user intent. New visible user input, including direction attached to a rejection, ends that suppression. Direction never installs authority.
 

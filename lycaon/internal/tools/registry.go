@@ -326,6 +326,9 @@ type InvocationFiles struct {
 	ApprovedFileAccess []pathgrant.Path
 	// PreparedFileAccess permits staging; FileChangeReview authorizes the mutation.
 	PreparedFileAccess []pathgrant.Path
+	// OutputApproval is the answer a redirect's destination got before its
+	// command started.
+	OutputApproval *OutputApproval
 	// GrantedWriteRoots holds this invocation’s reviewed write roots.
 	GrantedWriteRoots []string
 	// StandingWriteRoots holds write roots inherited from prior-call standing

@@ -5,12 +5,17 @@ approval_explanations:
     path_outside_project:
         tool: path_outside_project
         tier_hint: irreversible
-        what_changes: Change files outside attached folders at {{ path }}.
+        what_changes: '{% if only_read %}Read{% else %}Change{% endif %} files outside attached folders at {{ path }}.'
         who_affected: Paths outside the attached folder boundary.
         if_wrong: Not confined to project undo — may affect other repos or system files.
-        allow_line: changing files outside attached folders
+        allow_line: '{% if only_read %}reading{% else %}changing{% endif %} files outside attached folders'
         scenarios:
             - id: default
               vars:
+                path: /etc/hosts
+                project: my-app
+            - id: read
+              vars:
+                only_read: true
                 path: /etc/hosts
                 project: my-app

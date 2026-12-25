@@ -25,6 +25,21 @@ func (e *Boundary) fileChangeReviews(tool string, args map[string]any, tc tools.
 		})
 		return classifyPolicy(path)
 	}
+	// Answered changes join the call's record, so each is asked once whether it
+	// was shown alone or with others.
+	var recording sync.Mutex
+	current := func() tools.ToolContext {
+		recording.Lock()
+		defer recording.Unlock()
+		return tc
+	}
+	callFiles := sync.OnceValue(func() []hitl.ActionFile {
+		return hitl.ActionInvocation{
+			Files:             filesFromArgs(tool, args, tc.Invocation.PathArguments, tc.Invocation.NativeOperation),
+			ResolvedFiles:     ResolvedApprovalFiles(tool, args, tc),
+			NativePathTargets: nativePathTargetsFromArgs(tool, args, tc.Invocation.NativeOperation),
+		}.ActionFiles()
+	})
 	evaluate := func(ctx context.Context, changes []tools.FileChange) (hitl.ProposedAction, *hitl.ApprovalResult, error) {
 		if e.Approvals.approvalGate == nil {
 			return hitl.ProposedAction{}, nil, refuseUngatedChanges(ctx, changes, policyTarget)
@@ -38,6 +53,7 @@ func (e *Boundary) fileChangeReviews(tool string, args map[string]any, tc tools.
 				Tool:               tool,
 				EntryTool:          tc.Invocation.EntryTool,
 				Args:               args,
+				CallFiles:          callFiles(),
 				ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 				ActionID:           tc.EffectActionID(),
 			},
@@ -54,14 +70,19 @@ func (e *Boundary) fileChangeReviews(tool string, args map[string]any, tc tools.
 				Contained: hitl.ContainedForRequest(confReq),
 			},
 		}
-		files, policies := map[string]bool{}, map[string]bool{}
+		files, policies := map[string]int{}, map[string]bool{}
 		for _, change := range changes {
 			action.Mutations.RecoveryLoss = action.Mutations.RecoveryLoss || change.RecoveryLoss
 			for _, path := range []string{change.Path, change.FromPath} {
-				if path != "" && !files[path] {
-					files[path] = true
+				if path == "" {
+					continue
+				}
+				if at, seen := files[path]; seen {
+					action.Invocation.NativePathTargets[at] = action.Invocation.NativePathTargets[at].And(change.Target(path))
+				} else {
+					files[path] = len(action.Invocation.Files)
 					action.Invocation.Files = append(action.Invocation.Files, path)
-					action.Invocation.NativePathTargets = append(action.Invocation.NativePathTargets, hitl.NativePathTarget{Path: path, Write: true, Folder: change.Folder})
+					action.Invocation.NativePathTargets = append(action.Invocation.NativePathTargets, change.Target(path))
 					action.Invocation.ResolvedFiles = append(action.Invocation.ResolvedFiles, fspath.CanonicalPath(path))
 				}
 				if change.Preview.Target == tools.FileChangeTargetIndex || policies[path] {
@@ -77,7 +98,7 @@ func (e *Boundary) fileChangeReviews(tool string, args map[string]any, tc tools.
 		// The tool call's receipt already matches this invocation, its arguments
 		// and its boundary. The changes are part of that action, so its approval
 		// holds for them as far as it named their files and reasons.
-		if review := tc.CurrentActionReview(args, confReq); review != nil {
+		if review := current().CurrentActionReview(args, confReq); review != nil {
 			review.ActionKey = hitl.ActionKeyForCurrentReview(action)
 			action.Invocation.CurrentActionReview = review
 		}
@@ -95,8 +116,13 @@ func (e *Boundary) fileChangeReviews(tool string, args map[string]any, tc tools.
 		if e.Approvals.checkpointMgr == nil {
 			return fmt.Errorf("file change approval checkpoints not configured")
 		}
-		_, err = e.Approvals.awaitActionApproval(ctx, action, args, tc, result)
-		return err
+		if _, err = e.Approvals.awaitActionApproval(ctx, action, args, tc, result); err != nil {
+			return err
+		}
+		recording.Lock()
+		defer recording.Unlock()
+		tc.RecordCurrentActionReview(args, e.actionConfineRequest(ctx, tc), action, result)
+		return nil
 	}
 	asks := func(ctx context.Context, change tools.FileChange) (bool, error) {
 		_, result, err := evaluate(ctx, []tools.FileChange{change})
