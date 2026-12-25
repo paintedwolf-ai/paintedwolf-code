@@ -180,4 +180,24 @@ describe("worker investigations", () => {
     await vi.waitFor(() => expect(screen.getByRole("textbox").hasAttribute("disabled")).toBe(!checkSettled));
     expect(kept()).toBe(!checkSettled);
   });
+
+  it("closing the form keeps an open copy and settles it when the worker is gone", async () => {
+    let calls = 0;
+    const kept = mount(async () => {
+      if (calls++ === 0) throw new Error("reply lost");
+      throw new LycaonApiError("", 400, "invalid_request", { details: { field: "owner" } });
+    });
+    await copy();
+    const cancel = await screen.findByRole("button", { name: "Cancel" });
+    await vi.waitFor(() => expect(cancel.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(cancel);
+    flush();
+    expect(kept()).toBe(true);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+    const check = await screen.findByRole("button", { name: "Check previous receipt" });
+    fireEvent.click(check);
+    await vi.waitFor(() => expect(kept()).toBe(false));
+    expect(screen.getByRole("status").textContent).toContain("worker's database is no longer available");
+  });
 });
