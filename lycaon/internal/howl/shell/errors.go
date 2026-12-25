@@ -20,6 +20,7 @@ import (
 
 // Limit is the bound of the host that ended a statement.
 type Limit = sqlconn.Limit
+
 // ErrUnknownName reports an operand that names no database in the caller's
 // view. Hidden, detached and nonexistent names are indistinguishable.
 var ErrUnknownName = errors.New("no database with that name in this view")

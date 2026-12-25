@@ -253,8 +253,6 @@ func TestReviewedIntentDisposition(t *testing.T) {
 	}
 }
 
-
-
 type reviewBudget struct{}
 
 func (reviewBudget) Reserve(context.Context, string, int64) (func(), error) { return func() {}, nil }
