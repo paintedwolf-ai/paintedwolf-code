@@ -65,7 +65,7 @@ func TestEveryEndOfASignInIsReported(t *testing.T) {
 			t.Cleanup(tokens.Close)
 			store, err := OpenOAuthTokenStore(credentialstore.Slot{Path: t.TempDir() + "/oauth.yaml", Namespace: credentialstore.NamespaceMCPOAuth, Context: oauthRecordContext})
 			testutil.FailErr(t, "open OAuth credentials", err)
-			s.client = NewOAuthClient(store, "", nil)
+			s.client = NewOAuthClient(store, "")
 			s.client.now = func() time.Time { return s.now }
 			listener, redirect, err := s.client.bindCallback(t.Context(), "remote", "", "issued", nil)
 			testutil.FailErr(t, "wait for the answer", err)
