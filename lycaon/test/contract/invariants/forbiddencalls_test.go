@@ -582,20 +582,28 @@ func TestAnActionNamesItsProjectWithTheFolder(t *testing.T) {
 		`ProjectID: "p", ProjectDir: "/p", SessionID: "s"`: invariantstest.Passes,
 		`ProjectID: "p", SessionID: "s"`:                   invariantstest.Violates,
 	} {
-		for place, files := range map[string]map[string]string{
-			"in its package": {"lycaon/internal/hitl/scope.go": hitl + "\nvar scope = ActionScope{" + fields + "}\n"},
-			"elsewhere": {
+		for _, place := range []struct {
+			name, file string
+			line       int
+			files      map[string]string
+		}{
+			{"in its package", "internal/hitl/scope.go", 9, map[string]string{
+				"lycaon/internal/hitl/scope.go": hitl + "\nvar scope = ActionScope{" + fields + "}\n",
+			}},
+			{"elsewhere", "internal/records/reach.go", 5, map[string]string{
 				"lycaon/internal/hitl/scope.go":    hitl,
 				"lycaon/internal/records/reach.go": "package records\n\nimport \"github.com/lycaon/lycaon/internal/hitl\"\n\nvar scope = hitl.ActionScope{" + fields + "}\n",
-			},
+			}},
 		} {
-			t.Run(place+"/"+fields, func(t *testing.T) {
+			t.Run(place.name+"/"+fields, func(t *testing.T) {
 				t.Parallel()
-				count := 0
+				result := invariants.Evaluate(invariantstest.Fixture(t, place.files), rule)
 				if want == invariantstest.Violates {
-					count = 1
+					invariantstest.Expect(t, result, want, 1)
+					invariantstest.ExpectSite(t, result.Violations, place.file, place.line, place.file+":<package>")
+					return
 				}
-				invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), want, count)
+				invariantstest.Expect(t, result, want, 0)
 			})
 		}
 	}
