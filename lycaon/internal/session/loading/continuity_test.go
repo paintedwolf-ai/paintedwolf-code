@@ -262,7 +262,7 @@ func TestBeginOpensNoTurnWithoutItsTools(t *testing.T) {
 func TestAWorkerWithoutItsAssignmentKeepsItsTools(t *testing.T) {
 	repo := &decisionReceiptStore{}
 	svc := &Service{
-		sessionStore: repo, compactionStore: repo, turnStore: repo,
+		sessionStore: repo, turnStore: repo,
 		Ledger: turnload.NewLedger(),
 		policy: func() toolpolicy.Engine {
 			return staticPolicy{metas: []tools.ToolMeta{{Name: "read"}, {Name: "web_search", Deferred: true}}}

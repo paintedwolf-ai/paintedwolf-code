@@ -242,11 +242,10 @@ func TestReviewStaysWhenItsPolicyCannotBeRead(t *testing.T) {
 		workflow toolhost.WorkflowReviewSource
 		asks     bool
 	}{
-		"skipped":                    {skips: s.skips},
-		"no workflow review":         {skips: s.skips, workflow: workflowReview{}},
-		"skips unreadable":           {skips: failingSkips{}, asks: true},
-		"workflow review":            {skips: s.skips, workflow: workflowReview{review: &workflowdef.PhaseContentReview{Paths: []string{"src/**"}}}, asks: true},
-		"workflow review unreadable": {skips: s.skips, workflow: workflowReview{err: errors.New("run unavailable")}, asks: true},
+		"skipped":            {skips: s.skips},
+		"no workflow review": {skips: s.skips, workflow: workflowReview{}},
+		"skips unreadable":   {skips: failingSkips{}, asks: true},
+		"workflow review":    {skips: s.skips, workflow: workflowReview{review: &workflowdef.PhaseContentReview{Paths: []string{"src/**"}}}, asks: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s.gate.Skips, s.gate.Workflow = tc.skips, tc.workflow
@@ -254,6 +253,10 @@ func TestReviewStaysWhenItsPolicyCannotBeRead(t *testing.T) {
 				t.Fatalf("asks = %v, want %v", got, tc.asks)
 			}
 		})
+	}
+	s.gate.Skips, s.gate.Workflow = s.skips, workflowReview{err: errors.New("run unavailable")}
+	if need, err := s.gate.RequiresReview(s.ctx, "write", s.resolve(t, s.tctx, "src/a.go"), s.tctx); err == nil {
+		t.Fatalf("a workflow review that cannot be read decided %+v for a skipped file", need)
 	}
 	if rules := s.gate.Review.Get(llm.SettingsScopeProject, s.dir).ReviewPaths; len(rules) != 1 {
 		t.Fatalf("review rules = %+v", rules)
