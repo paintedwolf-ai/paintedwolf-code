@@ -36,43 +36,6 @@ func (m *Service) MarkTopologyStageComplete(ctx context.Context, runID, stage, o
 	if run == nil {
 		return runstate.ErrNotFound
 	}
-	_, _ = m.TryAutoAdvance(ctx, runID)
-	_, _ = m.advanceTopologyBoundPhaseIfReady(ctx, runID, stage)
-	return nil
-}
-
-// advanceTopologyBoundPhaseIfReady advances a satisfied topology phase.
-func (m *Service) advanceTopologyBoundPhaseIfReady(ctx context.Context, runID, stage string) (*api.WorkflowRun, error) {
-	run, err := m.Runs.Get(ctx, runID)
-	if err != nil {
-		return nil, err
-	}
-	if run.Status.IsTerminal() || run.Status == api.WorkflowRunStatusPaused {
-		return run, nil
-	}
-	manifest, err := m.Resolver.ForRun(ctx, run)
-	if err != nil {
-		return nil, err
-	}
-	def, ok := manifest.PhaseByID(run.CurrentPhase)
-	if !ok {
-		return run, nil
-	}
-	bound := strings.TrimSpace(def.BindTopologyStage) == stage
-	if !bound && len(def.BindParallelGroup) > 0 {
-		for _, name := range def.BindParallelGroup {
-			if strings.TrimSpace(name) == stage {
-				bound = true
-				break
-			}
-		}
-	}
-	if !bound {
-		return run, nil
-	}
-	evaluation := m.EvaluateTransition(ctx, run, TransitionRequest{Actor: TransitionActorHost, AskRound: inAskRound(ctx)})
-	if check, refused := evaluation.refusal(); refused && check.Kind.IsPhaseGate() {
-		return run, nil
-	}
-	return m.advance(ctx, runID, TransitionActorHost)
+	_, err = m.TryAutoAdvance(ctx, runID)
+	return err
 }
