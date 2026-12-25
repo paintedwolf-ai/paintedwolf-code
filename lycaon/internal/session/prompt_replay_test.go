@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -26,16 +27,29 @@ type crash struct {
 	linked, sent int
 	// stored reports whether the opening message was written.
 	stored bool
+	// end is how the turn had ended, empty while it was open, and closed how
+	// many of its linked prompts had been closed by then.
+	end    store.TurnStatus
+	closed int
 }
 
 func everyCrash(prompts int) []crash {
 	var crashes []crash
 	for linked := range prompts + 1 {
 		for sent := range prompts - linked + 1 {
-			crashes = append(crashes, crash{linked, sent, true})
+			crashes = append(crashes, crash{linked: linked, sent: sent, stored: true})
 		}
-		if linked > 0 {
-			crashes = append(crashes, crash{linked, 0, false})
+		if linked == 0 {
+			continue
+		}
+		crashes = append(crashes, crash{linked: linked})
+		for _, end := range store.AllTurnStatusValues() {
+			if end.IsUnpublished() {
+				continue
+			}
+			for closed := range linked + 1 {
+				crashes = append(crashes, crash{linked: linked, stored: true, end: end, closed: closed})
+			}
 		}
 	}
 	return crashes
@@ -46,7 +60,8 @@ type restarted struct {
 	repos   *store.Repositories
 	session string
 	workers *queueRoundWorkerQueue
-	// ids are the prompts in order, the asked ones first.
+	// ids are the prompts in order: the asked ones, the drafts, and one that
+	// points at a file and so is never a draft.
 	ids   []string
 	asked int
 	// want is what the asked prompts say in the transcript.
@@ -64,24 +79,36 @@ func (c crash) restart(t *testing.T, texts []string) *restarted {
 	testdbseed.BindSessionWorkspace(t, repos.DB(), sess.ID, dir)
 	after := &restarted{repos: repos, session: sess.ID, asked: c.linked + c.sent}
 	var inputs []promptinput.Input
-	for _, text := range texts {
+	for i, text := range append(slices.Clone(texts), pointingText) {
 		in := promptinput.Input{TurnKind: turnkind.User, Text: text}
+		if i == len(texts) {
+			in.SourceContext = &api.SourceContext{Locations: []api.NavigationTarget{{
+				ProjectID: testdbseed.DefaultProjectID, Path: "main.go", EntryKind: api.NavigationEntryKindFile,
+			}}}
+		}
 		row, _, err := before.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), text, in)
 		testutil.FailErr(t, "admit the prompt", err)
 		in.SubmissionID = row.ID
 		after.ids, inputs = append(after.ids, row.ID), append(inputs, in)
 	}
 	if c.linked > 0 {
-		_, _, err = repos.Submissions.ClaimPromptSubmissions(ctx, after.ids[:c.linked])
+		claims, _, err := repos.Submissions.ClaimPromptSubmissions(ctx, after.ids[:c.linked])
 		testutil.FailErr(t, "claim the opening prompts", err)
 		opening := promptinput.Coalesce(inputs[:c.linked])
-		_, err = before.Runner.Turns.Begin(ctx, sess, opening)
+		turn, err := before.Runner.Turns.Begin(ctx, sess, opening)
 		testutil.FailErr(t, "begin the turn", err)
 		if c.stored {
 			_, err = before.Runner.Instructions.Apply(ctx, sess.ID, opening)
 			testutil.FailErr(t, "store the opening message", err)
 		}
 		after.want = append(after.want, opening.Text)
+		if c.end != "" {
+			testutil.FailErr(t, "end the turn", repos.Turns.SettleTurn(ctx, turn.Turn.ID, turn.Attempt.ID, c.end, "", "", ""))
+			for _, claim := range claims[:c.closed] {
+				testutil.FailErr(t, "close a prompt", repos.Submissions.FinishPromptSubmission(ctx, claim.ID, claim.ClaimToken,
+					store.PromptSubmissionStatus(c.end), "", store.PromptSubmissionFailure{}))
+			}
+		}
 	}
 	for _, in := range inputs[c.linked:after.asked] {
 		in.Continuation = true
@@ -100,8 +127,12 @@ func (c crash) restart(t *testing.T, texts []string) *restarted {
 	after.SetWorkerQueue(after.workers, nil)
 	recovered, err := after.Submissions.RecoverPromptSubmissions(ctx)
 	testutil.FailErr(t, "recover the prompts", err)
-	if !slices.Equal(recovered, after.ids) {
-		t.Fatalf("recovered %v, want %v", recovered, after.ids)
+	waiting := after.ids
+	if c.end != "" {
+		waiting = after.ids[c.linked:]
+	}
+	if !slices.Equal(recovered, waiting) {
+		t.Fatalf("recovered %v, want the prompts whose turn had not ended %v", recovered, waiting)
 	}
 	testutil.FailErr(t, "drain while a worker runs", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
 	return after
@@ -119,6 +150,30 @@ func (r *restarted) receipts(t *testing.T) []store.PromptSubmissionStatus {
 }
 
 var replayTexts = []string{"Read main.go.", "Then go.mod.", "Then the tests."}
+
+const pointingText = "Look at this file."
+
+// drafts are the prompts that a person can still change.
+func (r *restarted) drafts() []string { return r.ids[r.asked : len(r.ids)-1] }
+
+// wantReceipts lists each prompt's status: how an ended turn left its own, and
+// for the others the given one.
+func (c crash) wantReceipts(r *restarted, asked, draft, pointing store.PromptSubmissionStatus) []store.PromptSubmissionStatus {
+	want := make([]store.PromptSubmissionStatus, len(r.ids))
+	for i := range want {
+		switch {
+		case i < c.linked && c.end != "":
+			want[i] = store.PromptSubmissionStatus(c.end)
+		case i < r.asked:
+			want[i] = asked
+		case i < len(want)-1:
+			want[i] = draft
+		default:
+			want[i] = pointing
+		}
+	}
+	return want
+}
 
 // After a restart each prompt is a draft or was already asked, never both: a
 // change made to a draft always counts, and what was asked is asked once, as sent.
@@ -138,9 +193,10 @@ func TestARecoveredPromptIsEitherADraftOrAlreadyAsked(t *testing.T) {
 				draft, err = after.Chats.Drafts.UpdateText(ctx, after.session, draft.Revision, item.ID, changed)
 				testutil.FailErr(t, "change the draft", err)
 			}
-			if !slices.Equal(drafts, after.ids[after.asked:]) {
-				t.Errorf("drafts = %v, want the prompts not asked yet %v", drafts, after.ids[after.asked:])
+			if !slices.Equal(drafts, after.drafts()) {
+				t.Errorf("drafts = %v, want the prompts not asked yet %v", drafts, after.drafts())
 			}
+			want = append(want, pointingText)
 
 			after.workers.jobs = nil
 			testutil.FailErr(t, "drain after the worker", after.Submissions.DrainPromptSubmissions(ctx, after.session))
@@ -155,10 +211,9 @@ func TestARecoveredPromptIsEitherADraftOrAlreadyAsked(t *testing.T) {
 			if !slices.Equal(got, want) {
 				t.Errorf("prompts asked = %q, want %q", got, want)
 			}
-			for i, status := range after.receipts(t) {
-				if status != store.PromptSubmissionComplete {
-					t.Errorf("prompt %d ended %s", i, status)
-				}
+			done := store.PromptSubmissionComplete
+			if got, want := after.receipts(t), crash.wantReceipts(after, done, done, done); !slices.Equal(got, want) {
+				t.Errorf("the prompts ended %v, want %v", got, want)
 			}
 		})
 	}
@@ -172,14 +227,68 @@ func TestAStopTakesBackEveryPromptThatIsNotADraft(t *testing.T) {
 			after := crash.restart(t, replayTexts)
 			after.workers.jobs = nil
 			testutil.FailErr(t, "stop", after.Stops.Abort(t.Context(), after.session, "user stopped"))
-			for i, status := range after.receipts(t) {
-				want := store.PromptSubmissionQueued
-				if i < after.asked {
-					want = store.PromptSubmissionCanceled
-				}
-				if status != want {
-					t.Errorf("prompt %d is %s after the stop, want %s", i, status, want)
-				}
+			taken := store.PromptSubmissionCanceled
+			if got, want := after.receipts(t), crash.wantReceipts(after, taken, store.PromptSubmissionQueued, taken); !slices.Equal(got, want) {
+				t.Errorf("after the stop the prompts are %v, want %v", got, want)
+			}
+			var open int
+			testutil.FailErr(t, "count the turns still to run", after.repos.DB().QueryRowContext(t.Context(),
+				`SELECT count(*) FROM turns WHERE session_id = ? AND status = 'recovering'`, after.session).Scan(&open))
+			if open != 0 {
+				t.Errorf("%d turns still wait to run after the stop", open)
+			}
+		})
+	}
+}
+
+// heldClaim stops the first claim after it is stored until release closes.
+type heldClaim struct {
+	store.SubmissionRepository
+	taken, release chan struct{}
+	once           sync.Once
+}
+
+func (h *heldClaim) ClaimPromptSubmission(ctx context.Context, id string) (*store.PromptSubmission, bool, error) {
+	row, claimed, err := h.SubmissionRepository.ClaimPromptSubmission(ctx, id)
+	h.once.Do(func() {
+		close(h.taken)
+		<-h.release
+	})
+	return row, claimed, err
+}
+
+// The sender of a prompt and the dispatcher of a turn that is ending can both
+// pick it up. Whichever is first, a prompt that is run is not a draft as well.
+func TestAPromptTakenForATurnIsNotADraftAsWell(t *testing.T) {
+	for _, draftFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("draftFirst=%v", draftFirst), func(t *testing.T) {
+			ctx := t.Context()
+			repos := storetest.New(t, testdbseed.DefaultProjectID)
+			held := &heldClaim{SubmissionRepository: repos.Submissions, taken: make(chan struct{}), release: make(chan struct{})}
+			repos.Submissions = held
+			mgr := newTestManagerWithStore(t, repos)
+			sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "prompt", promptinput.Input{TurnKind: turnkind.User, Text: "Read main.go."})
+			testutil.FailErr(t, "admit the prompt", err)
+			if draftFirst {
+				testutil.FailErr(t, "place the draft", mgr.Submissions.RouteDraft(ctx, row, "Read main.go."))
+			}
+
+			ran, placed := make(chan error, 1), make(chan error, 1)
+			go func() {
+				lock := mgr.Runner.Execution.Prompt.Acquire(sess.ID)
+				lock.Lock()
+				_, err := mgr.Submissions.RunClaimedLocked(ctx, row.ID, lock)
+				ran <- err
+			}()
+			<-held.taken
+			go func() { placed <- mgr.Submissions.RouteDraft(ctx, row, "Read main.go.") }()
+			close(held.release)
+			testutil.FailErr(t, "run the prompt", <-ran)
+			testutil.FailErr(t, "send the prompt", <-placed)
+			if items := mgr.Chats.Drafts.Snapshot(sess.ID).QueueItems; len(items) != 0 {
+				t.Errorf("a prompt that was run is still a draft: %+v", items)
 			}
 		})
 	}
