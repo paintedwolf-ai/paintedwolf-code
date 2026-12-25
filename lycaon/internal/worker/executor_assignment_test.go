@@ -339,7 +339,7 @@ func TestResultOfAnEndedRunIsRecordedWithoutANextRound(t *testing.T) {
 			f := newSettlementFixture(t, 4)
 			testdbseed.InsertWorkflowRun(t, f.db, "run-1", "coord", testdbseed.DefaultProjectID)
 			claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", WorkflowRunID: "run-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, nil)
-			_, err := f.db.ExecContext(t.Context(), `UPDATE workflow_runs SET status = ?, completed_at = updated_at WHERE id = 'run-1'`, string(status))
+			_, err := f.db.ExecContext(t.Context(), `UPDATE workflow_runs SET status = ?, completed_at = updated_at, failure_json = CASE WHEN ? = 'failed' THEN '{"code":"test","message":"failed"}' ELSE NULL END WHERE id = 'run-1'`, string(status), string(status))
 			testutil.FailErr(t, "end the run", err)
 			comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, api.WorkerResult{
 				Status:           string(api.WorkerSummaryStatusPartial),

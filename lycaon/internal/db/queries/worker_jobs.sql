@@ -574,7 +574,11 @@ ON CONFLICT(worker_job_id) DO NOTHING;
 DELETE FROM worker_outcome_deliveries WHERE worker_job_id = ?;
 
 -- name: AmendWorkerJobResult :exec
-UPDATE worker_jobs SET result_json = ? WHERE id = ? AND status IN ('complete', 'failed', 'canceled');
+UPDATE worker_jobs SET result_json = ? WHERE id = ? AND status IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+);
 
 -- name: AmendWorkerResult :exec
 UPDATE worker_results SET result_json = ? WHERE worker_job_id = ?;

@@ -126,7 +126,7 @@ func TestUnreadableScopeOnLatestJobStartsNoRound(t *testing.T) {
 	if len(rounds) != 1 {
 		t.Fatalf("initial rounds = %d, want 1", len(rounds))
 	}
-	_, err := f.h.Store.DB().ExecContext(f.ctx, "UPDATE worker_jobs SET scope_json = '{bad' WHERE id = ?", rounds[0].JobID)
+	_, err := f.h.Store.DB().ExecContext(f.ctx, `UPDATE worker_jobs SET scope_json = '{"mode":"unknown"}' WHERE id = ?`, rounds[0].JobID)
 	testutil.FailErr(t, "corrupt scope_json", err)
 
 	_, instructErr := f.invoke("instruct_worker", map[string]any{"worker": "reader", "instructions": "Second pass."}, tools.TurnWorkerRoster{})
