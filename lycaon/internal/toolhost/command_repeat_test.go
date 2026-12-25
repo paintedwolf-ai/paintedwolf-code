@@ -211,7 +211,12 @@ func TestRepeatedPytestFollowsWhatItImports(t *testing.T) {
 	for run, status := range []int{1, 0} {
 		before := folderContent(t, f.Dir)
 		var reads pathreads.Set
-		ran := f.repeat(t, pathreads.WithObserver(t.Context(), reads.Add), "pytest -q test_answer.py")
+		ran := f.repeat(t, pathreads.WithObserver(t.Context(), func(kind pathreads.Kind, path string) error {
+			if kind == pathreads.Unknown {
+				t.Errorf("run %d reads %q, which nothing follows", run, path)
+			}
+			return reads.Add(kind, path)
+		}), "pytest -q test_answer.py")
 		if ran.Outcome != commandrun.OutcomeCompleted || ran.Result == nil || ran.Result.ExitStatus != status {
 			t.Fatalf("run %d = %+v, want exit status %d", run, ran, status)
 		}

@@ -65,7 +65,8 @@ func (o Observer) report(kind Kind, path string) error {
 	if refused != nil {
 		return refused
 	}
-	if err != nil {
+	// Nothing exists below a file until that file becomes a folder.
+	if err != nil && !Missing(err) {
 		return refusal(o(Unknown, path))
 	}
 	return refusal(o(kind, target))

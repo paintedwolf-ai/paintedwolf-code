@@ -9,7 +9,8 @@ import (
 )
 
 // FollowLinks resolves every link on the way to an absolute address and shows
-// each to visit. What the address names may be missing.
+// each to visit. What the address names may be missing. An error comes with
+// the address as far as it was resolved.
 func FollowLinks(address string, visit func(link string)) (string, error) {
 	if !filepath.IsAbs(address) {
 		return "", fmt.Errorf("symbolic link target must resolve to an absolute path")
@@ -35,7 +36,7 @@ func FollowLinks(address string, visit func(link string)) (string, error) {
 			return filepath.Join(append([]string{candidate}, remaining...)...), nil
 		}
 		if err != nil {
-			return "", err
+			return filepath.Join(append([]string{candidate}, remaining...)...), err
 		}
 		if info.Mode()&os.ModeSymlink == 0 {
 			current = candidate

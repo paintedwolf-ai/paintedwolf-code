@@ -28,7 +28,7 @@ func TestARecordOfReadsKnowsEveryChangeThatAltersTheResult(t *testing.T) {
 		{"ls", "-R", "docs"},
 		{"du", "-a", "docs"},
 		{"stat", "-c", "%n %s %a %Y", "docs/a.txt"},
-		{"stat", "-c", "%n %s %a %Y", pathreadstest.Link},
+		{"stat", "-c", "%N %s %a %Y", pathreadstest.Link},
 		{"file", "docs/a.txt"},
 		{"sha256sum", "docs/a.txt", pathreadstest.Link},
 	} {

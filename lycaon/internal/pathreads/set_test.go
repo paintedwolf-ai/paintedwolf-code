@@ -1,10 +1,25 @@
 package pathreads
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+func TestAPathBelowAFileIsFollowed(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve root", err)
+	file := filepath.Join(root, "test_a.py")
+	testutil.FailErr(t, "write file", os.WriteFile(file, nil, 0o600))
+	testutil.FailErr(t, "link it", os.Symlink("test_a.py", filepath.Join(root, "link")))
+	var s Set
+	testutil.FailErr(t, "record", Observer(s.Add).Entry(filepath.Join(root, "link", "conftest.py")))
+	if !s.Complete() || !s.Written(filepath.Join(file, "conftest.py")) || !s.Replaced(file) || !s.Replaced(filepath.Join(root, "link")) {
+		t.Error("the path below a file, that file or the link to it is not followed")
+	}
+}
 
 func TestSetRecognizesWhatCanChangeAResult(t *testing.T) {
 	var s Set
