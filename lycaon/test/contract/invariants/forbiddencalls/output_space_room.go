@@ -13,7 +13,7 @@ const (
 var outputSpaceRoom = []invariants.Invariant{{
 	// One place outside outputspace (tooloutput.Room.Grow) decides how much
 	// room is reserved ahead of present bytes. Growing working files use
-	// tooloutput.NewSpillRoom; only sortSpillRun (whose run size is already
+	// tooloutput.NewSpillRoom; only sorter.newRun (whose run size is already
 	// known) calls ReserveSpill directly.
 	Name: "output-space-ahead-grows-through-room",
 	Anchors: []invariants.Anchor{
