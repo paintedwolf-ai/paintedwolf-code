@@ -496,7 +496,7 @@ type storedWriter struct {
 func (w storedWriter) Open(context.Context, string, bool) (*shell.Lease, error) {
 	return &shell.Lease{RootID: "private-a", Path: w.path, New: w.create, Source: w,
 		Initialized: func(context.Context) error { return nil },
-		Validate:    func(ctx context.Context, _ ...string) error { return ctx.Err() },
+		Validate:    func(ctx context.Context) error { return ctx.Err() },
 		Authorize:   func(ctx context.Context, _ string) error { return ctx.Err() },
 		Acquire:     func(ctx context.Context) (func(), error) { return func() {}, ctx.Err() },
 		Publish:     func(_ context.Context, _ int64, commit func() error) error { return commit() },

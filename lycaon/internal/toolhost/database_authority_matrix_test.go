@@ -306,7 +306,7 @@ func verifyAuthorityMatrixCell(
 	// 1. Independently provisioned command route via databaseOperation + databaseBroker.
 	paths, err := projectpaths.NewProgramPaths(reachCtx, boundary, tc, workDir)
 	testutil.FailErr(t, "program paths", err)
-	op := databaseOperation(boundary, nil, memory, paths)
+	op := databaseOperation(boundary, nil, memory, paths, shell.NewCopyState())
 	budget := projectpaths.DatabaseBudget{Memory: memory}
 	targets := []authorityMatrixTarget{
 		{rwEntry.Name, wantCmdRW, wantPyRW, "rw"},

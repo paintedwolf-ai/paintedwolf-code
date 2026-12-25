@@ -41,7 +41,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/internal/toolsurface"
 )
 
 // The records entry is in every frame, whatever roots it holds. It resolves
