@@ -2,9 +2,12 @@ package workers
 
 import (
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/session/chats"
@@ -23,16 +26,16 @@ func TestAStopEndsTheRoundOfADamagedWorkerChat(t *testing.T) {
 		for name, stop := range map[string]func(*workerFlow, string){
 			"by a person": func(f *workerFlow, jobID string) {
 				_, err := f.h.Workers.Cancel.CancelJob(f.ctx, jobID, "")
-				testutil.FailErr(t, "stop the round", err)
+				testutil.FailErr(f.t, "stop the round", err)
 			},
 			"after the app closed": func(f *workerFlow, jobID string) {
 				_, err := f.h.Workers.Queue.RequestCancellation(f.ctx, jobID, workerrecords.NewStop(workerrecords.StopByPerson, ""))
-				testutil.FailErr(t, "record the stop", err)
+				testutil.FailErr(f.t, "record the stop", err)
 				_, err = f.h.Store.DB().ExecContext(f.ctx, "UPDATE worker_jobs SET lease_expires_at = ? WHERE id = ? AND status = 'running'",
 					timelayout.Format(time.Now().UTC().Add(-time.Hour)), jobID)
-				testutil.FailErr(t, "end the lease of the closed app", err)
+				testutil.FailErr(f.t, "end the lease of the closed app", err)
 				_, err = f.h.Workers.Queue.RecoverExpiredClaims(f.ctx)
-				testutil.FailErr(t, "recover after the start", err)
+				testutil.FailErr(f.t, "recover after the start", err)
 			},
 		} {
 			t.Run(string(status)+" "+name, func(t *testing.T) {
@@ -64,8 +67,78 @@ func TestAStopEndsTheRoundOfADamagedWorkerChat(t *testing.T) {
 	}
 }
 
+// Deleting an unrelated chat whose ID was stored as the root of another tree's
+// damaged worker chat must refuse and name that chat, both while the worker's
+// round is open and once it is settled. Deleting the damaged chat by itself
+// closes its worker and then lets the unrelated chat delete cleanly.
+func TestDeletingAnotherChatRefusesDamagedWorkerChatFromAnotherTree(t *testing.T) {
+	f := newWorkerFlow(t, "cross-tree-damaged-chat")
+	f.scripts.Push(orchestration.ProfileRepoResearcher, delivers("complete", "Read the project."))
+	f.start("reader", orchestration.ProfileRepoResearcher, "Inspect the project.")
+	f.drain()
+	chat := f.worker("reader").Worker.ChildSessionID
+	f.run("instruct_worker", map[string]any{"worker": "reader", "instructions": "Look again."})
+	rounds := f.worker("reader").Rounds
+	jobID := rounds[len(rounds)-1].JobID
+	otherID := f.damageChat(chat)
+
+	chatService := f.h.Sessions.Manager.Chats
+	assertCrossTreeRefusal := func(stage string) {
+		t.Helper()
+		err := chatService.Delete(f.ctx, otherID)
+		var crossTree *db.CrossTreeSessionDeleteError
+		if !errors.As(err, &crossTree) || !slices.Contains(crossTree.ForeignIDs, chat) || !strings.Contains(err.Error(), chat) {
+			t.Fatalf("delete unrelated chat (%s) err = %v, want CrossTreeSessionDeleteError naming %s", stage, err, chat)
+		}
+		if _, getErr := f.h.Store.Sessions.Get(f.ctx, otherID); getErr != nil {
+			t.Fatalf("unrelated chat missing after refused delete (%s): %v", stage, getErr)
+		}
+		if _, getErr := f.h.Store.Sessions.Get(f.ctx, chat); getErr != nil {
+			t.Fatalf("damaged worker chat missing after refused delete (%s): %v", stage, getErr)
+		}
+		if w := f.worker("reader").Worker; w.ChildSessionID != chat || w.ClosedReason != "" {
+			t.Fatalf("worker changed after refused delete (%s): %+v", stage, w)
+		}
+	}
+
+	assertCrossTreeRefusal("round open")
+
+	_, err := f.h.Workers.Cancel.CancelJob(f.ctx, jobID, "")
+	testutil.FailErr(t, "stop open round", err)
+	assertCrossTreeRefusal("round settled")
+
+	testutil.FailErr(t, "delete damaged worker chat by itself", chatService.Delete(f.ctx, chat))
+	if w := f.worker("reader").Worker; w.ClosedReason != workerrecords.CloseChatDeleted {
+		t.Fatalf("worker after deleting damaged chat = %+v, want closed (%s)", w, workerrecords.CloseChatDeleted)
+	}
+	testutil.FailErr(t, "delete unrelated chat after damaged chat removed", chatService.Delete(f.ctx, otherID))
+}
+
+// A worker whose latest round job has an unreadable scope_json must not start
+// a new round under a fabricated read scope.
+func TestUnreadableScopeOnLatestJobStartsNoRound(t *testing.T) {
+	f := newWorkerFlow(t, "unreadable-latest-scope")
+	f.scripts.Push(orchestration.ProfileRepoResearcher, delivers("complete", "First pass."))
+	f.start("reader", orchestration.ProfileRepoResearcher, "Inspect the project.")
+	f.drain()
+	rounds := f.worker("reader").Rounds
+	if len(rounds) != 1 {
+		t.Fatalf("initial rounds = %d, want 1", len(rounds))
+	}
+	_, err := f.h.Store.DB().ExecContext(f.ctx, "UPDATE worker_jobs SET scope_json = '{bad' WHERE id = ?", rounds[0].JobID)
+	testutil.FailErr(t, "corrupt scope_json", err)
+
+	_, instructErr := f.invoke("instruct_worker", map[string]any{"worker": "reader", "instructions": "Second pass."}, nil)
+	if !errors.Is(instructErr, db.ErrDamaged) {
+		t.Fatalf("instruct_worker with unreadable scope err = %v, want ErrDamaged", instructErr)
+	}
+	if got := len(f.worker("reader").Rounds); got != 1 {
+		t.Fatalf("rounds after damaged scope = %d, want 1 (no new round started)", got)
+	}
+}
+
 // damageChat gives the chat a root that is not its parent's, so its mode cannot be read.
-func (f *workerFlow) damageChat(chat string) {
+func (f *workerFlow) damageChat(chat string) string {
 	f.t.Helper()
 	other, err := f.h.Store.Sessions.Create(f.ctx, api.CreateSessionRequest{ProjectID: f.sess.ProjectID, Posture: api.SessionPostureBuild}, f.sess.ProjectID)
 	testutil.FailErr(f.t, "create an unrelated chat", err)
@@ -76,6 +149,7 @@ func (f *workerFlow) damageChat(chat string) {
 	if _, err := f.h.Store.ResolveEffectiveMode(f.ctx, chat); err == nil {
 		f.t.Fatal("the damaged chat still has a mode")
 	}
+	return other.ID
 }
 
 // bringRoundTo moves the pending job to status. A running one has an unanswered command in its chat.

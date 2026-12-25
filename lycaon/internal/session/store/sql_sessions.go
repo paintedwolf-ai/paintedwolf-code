@@ -325,7 +325,7 @@ func (s *sqlSessions) Delete(ctx context.Context, id string) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	qtx := core.queries.WithTx(tx)
-	treeIDs, err := db.SessionTreeIDs(ctx, tx, id)
+	treeIDs, err := db.SessionDeleteSet(ctx, tx, id)
 	if err != nil {
 		return fmt.Errorf("list session tree: %w", err)
 	}
@@ -349,10 +349,13 @@ func (s *sqlSessions) Delete(ctx context.Context, id string) error {
 		return fmt.Errorf("list session spill references: %w", err)
 	}
 	spillRefs := spillRefsFromTreeRows(spillRows)
-	if err := workerrecords.CloseForDeletedChat(ctx, qtx, id, time.Now().UTC()); err != nil {
-		return fmt.Errorf("close the chat's worker: %w", err)
+	now := time.Now().UTC()
+	for _, treeID := range treeIDs {
+		if err := workerrecords.CloseForDeletedChat(ctx, qtx, treeID, now); err != nil {
+			return fmt.Errorf("close the chat's worker: %w", err)
+		}
 	}
-	removed, projectID, err := db.DeleteSessionTreeOnly(ctx, tx, id)
+	removed, projectID, err := db.DeleteSessionTreeIDs(ctx, tx, id, treeIDs)
 	if err != nil {
 		return err
 	}

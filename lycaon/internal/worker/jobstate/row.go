@@ -2,14 +2,53 @@ package jobstate
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// DamagedError is a job that was read but holds a value the host cannot use. Another read gives
+// the same answer. Task carries what is readable: enough to show the worker and to stop it, not
+// to decide anything about its result.
+type DamagedError struct {
+	Task *api.WorkerTask
+	Err  error
+}
+
+func (e *DamagedError) Error() string {
+	return fmt.Sprintf("worker job %s is damaged: %v", e.Task.ID, e.Err)
+}
+func (e *DamagedError) Unwrap() error { return e.Err }
+
+// Is reports the job as a damaged stored value, whichever of its values it is.
+func (e *DamagedError) Is(target error) bool { return target == db.ErrDamaged }
+
+// Readable gives the readable part of a damaged job, and passes on every other answer.
+func Readable(task *api.WorkerTask, err error) (*api.WorkerTask, error) {
+	var damaged *DamagedError
+	if errors.As(err, &damaged) {
+		return damaged.Task, nil
+	}
+	return task, err
+}
+
+// Ended gives the readable part of a damaged job that failed or was stopped, and passes on every other
+// answer. Its round is settled, so nothing is left to decide about it unless its landing state is what
+// cannot be read.
+func Ended(task *api.WorkerTask, found bool, err error) (*api.WorkerTask, bool, error) {
+	var damaged *DamagedError
+	if errors.As(err, &damaged) && damaged.Task.Status.IsUnsuccessful() && damaged.Task.MergeStatus != "" {
+		return damaged.Task, true, nil
+	}
+	return task, found, err
+}
 
 // FromRow maps a generated worker_jobs row onto the wire type.
 func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJobs) (*api.WorkerTask, error) {
@@ -43,11 +82,8 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		task.SpawnReason = api.SpawnReason(r.SpawnReason.String)
 	}
 	_ = db.UnmarshalJSON(r.FilesJson, &task.Files)
-	var scope api.TaskScope
-	if err := db.UnmarshalJSON(r.ScopeJson, &scope); err == nil && r.ScopeJson.Valid && r.ScopeJson.String != "" && r.ScopeJson.String != "null" {
-		n := scope.Normalized()
-		task.Scope = &n
-	}
+	scope, damage := scopeFromRow(r.ScopeJson)
+	task.Scope = scope
 	_ = db.UnmarshalJSON(r.ResultJson, &task.Result)
 	var failure api.WorkerFailure
 	if err := db.UnmarshalJSON(r.FailureJson, &failure); err == nil && r.FailureJson.Valid && r.FailureJson.String != "" && r.FailureJson.String != "null" {
@@ -94,7 +130,29 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		return nil, err
 	}
 	task.CompletedAt, err = db.TimePtrFromNull(r.CompletedAt)
-	return &task, err
+	if err != nil {
+		return nil, err
+	}
+	if damage != nil {
+		return nil, &DamagedError{Task: &task, Err: damage}
+	}
+	return &task, nil
+}
+
+// scopeFromRow reports a scope that does not say whether the worker may write as damage.
+func scopeFromRow(raw sql.NullString) (*api.TaskScope, error) {
+	var scope *api.TaskScope
+	if err := db.UnmarshalJSON(raw, &scope); err != nil {
+		return nil, fmt.Errorf("worker scope: %w", err)
+	}
+	if scope == nil {
+		return nil, nil
+	}
+	if scope.Mode != "" && !slices.Contains(api.AllTaskScopeModeValues(), scope.Mode) {
+		return nil, fmt.Errorf("worker scope: unknown mode %q", scope.Mode)
+	}
+	normalized := scope.Normalized()
+	return &normalized, nil
 }
 
 func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.WorkerTask) error {
@@ -108,7 +166,7 @@ func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.Wo
 			return fmt.Errorf("worker prerequisite %s: %w", row.ID, err)
 		}
 		upstream := api.WorkerTask{Status: api.WorkerStatus(row.Status), MergeStatus: mergeStatus}
-		if err := db.UnmarshalJSON(row.ScopeJson, &upstream.Scope); err != nil {
+		if upstream.Scope, err = scopeFromRow(row.ScopeJson); err != nil {
 			return err
 		}
 		if err := db.UnmarshalJSON(row.ResultJson, &upstream.Result); err != nil {

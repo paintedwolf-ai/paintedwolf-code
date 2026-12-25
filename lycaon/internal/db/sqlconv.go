@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -82,3 +83,6 @@ func INPlaceholders(n int) string {
 	}
 	return string(b)
 }
+
+// ErrDamaged marks a stored value that was read and that no reader can use.
+var ErrDamaged = errors.New("damaged stored value")

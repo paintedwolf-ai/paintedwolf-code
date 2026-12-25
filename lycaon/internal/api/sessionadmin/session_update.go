@@ -101,6 +101,11 @@ func (s *Lifecycle) writeSessionLifecycleError(w http.ResponseWriter, r *http.Re
 	case errors.Is(err, store.ErrSessionNotFound):
 		s.responses.Fail(w, wire.ApiErrorCodeSessionNotFound, "chat not found")
 	default:
+		var crossTree *store.CrossTreeSessionDeleteError
+		if errors.As(err, &crossTree) {
+			s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, crossTree.Error())
+			return
+		}
 		s.responses.InternalError(w, r, err)
 	}
 }
