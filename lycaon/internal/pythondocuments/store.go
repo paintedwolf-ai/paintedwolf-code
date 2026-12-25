@@ -149,14 +149,25 @@ func (r DocumentRevision) Matches(other DocumentRevision) bool {
 	if r.Absent {
 		return r.Version == 0 || other.Version == 0 || r.Version == other.Version
 	}
+	if r.UnsavedDraft != other.UnsavedDraft {
+		return false
+	}
 	if r.DocumentID != "" && other.DocumentID != "" && r.DocumentID != other.DocumentID {
 		return false
 	}
-	if r.Version != other.Version {
+	if r.Version != 0 && other.Version != 0 && r.Version != other.Version {
 		return false
 	}
 	if r.DiskSHA256 != "" && other.DiskSHA256 != "" && r.DiskSHA256 != other.DiskSHA256 {
 		return false
+	}
+	if (r.Version == 0 || other.Version == 0) && (r.DiskSHA256 == "" || other.DiskSHA256 == "") {
+		if r.BackingIdentity != "" && other.BackingIdentity != "" && r.BackingIdentity != other.BackingIdentity {
+			return false
+		}
+		if r.HasModTime && other.HasModTime && r.ModTimeUnixNano != other.ModTimeUnixNano {
+			return false
+		}
 	}
 	return true
 }

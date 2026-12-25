@@ -12,10 +12,13 @@ import (
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -176,5 +179,117 @@ func TestEditorDocumentInventoryMatchesPinnedRevisions(t *testing.T) {
 			return nil
 		})
 		testutil.FailErr(t, "check publication candidates", err)
+	}
+}
+
+func TestPythonStatUsesProductionEditorAdapterWithoutOpeningDocuments(t *testing.T) {
+	adapter, service, p, rootID := newAdapterFixture(t)
+	ctx := t.Context()
+	rootDir := p.Roots[0].Path
+
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{
+			ProjectID:  p.ID,
+			SessionID:  "sess-stat",
+			UserTurn:   1,
+			ToolCallID: "call-stat",
+		},
+		Source: tools.InvocationSource{
+			ProjectSourceBranch: p.SourceBranch,
+			ActiveRootID:        rootID,
+			EditorDocuments:     adapter,
+		},
+	}
+	roots := []pythondocuments.HostRootConfig{{ID: rootID, Branch: string(p.SourceBranch), Dir: rootDir}}
+	bridge := toolhost.NewEditorDocumentsBridge(ctx, tc, roots)
+	store := pythondocuments.NewHostDocumentStore(roots, bridge, nil)
+	overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
+		ExecutionID: "exec-stat",
+		Store:       store,
+		Roots: []pythondocuments.RootSpec{{
+			ID:          rootID,
+			Label:       "main",
+			Branch:      string(p.SourceBranch),
+			GuestPath:   "/workspace",
+			PhysicalDir: rootDir,
+			Default:     true,
+		}},
+		CWD: "/workspace",
+	})
+	defer overlay.Close()
+
+	// 1. Stat on a file not open in the editor leaves no document behind.
+	info, errno := overlay.Stat(ctx, "/workspace/a.txt")
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Stat(a.txt): %v", errno)
+	}
+	if info.Size != int64(len("base\n")) {
+		t.Fatalf("Stat(a.txt) size = %d, want %d", info.Size, len("base\n"))
+	}
+	revs, err := adapter.DocumentRevisions(ctx, p.ID)
+	testutil.FailErr(t, "list document revisions after stat", err)
+	if len(revs) != 0 {
+		t.Fatalf("Stat opened documents in editor: %+v", revs)
+	}
+
+	// 2. Opening a.txt right after Stat must not look like two versions in Matches.
+	target := pythonruntime.CanonicalTarget{
+		Namespace: pythonruntime.NamespaceWorkspace,
+		RootID:    rootID,
+		Branch:    string(p.SourceBranch),
+		RelPath:   "a.txt",
+	}
+	statSnap, errno := store.StatDocument(ctx, target)
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("StatDocument(a.txt): %v", errno)
+	}
+	readSnap, errno := store.ReadDocument(ctx, target)
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("ReadDocument(a.txt): %v", errno)
+	}
+	defer func() { _ = readSnap.Text.Close() }()
+	if !statSnap.Revision.Matches(readSnap.Revision) {
+		t.Fatalf("stat revision %+v did not match subsequent read revision %+v", statSnap.Revision, readSnap.Revision)
+	}
+
+	// 3. An unsaved draft reports its own size on Stat.
+	opened, err := service.Open(ctx, p, "a.txt", rootID, "", "window", nil)
+	testutil.FailErr(t, "open a.txt in editor", err)
+	draftContent := "typed longer unsaved draft\n"
+	_, err = service.ReplaceSnapshot(ctx, opened.ID, p.ID, editordoc.SnapshotReplacement{
+		DocumentCommand: editordoc.DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: opened.Revision},
+		Content:         draftContent,
+		EOL:             "lf",
+	})
+	testutil.FailErr(t, "edit a.txt draft", err)
+	draftSnap, errno := store.StatDocument(ctx, target)
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("StatDocument(a.txt draft): %v", errno)
+	}
+	if draftSnap.Size != int64(len(draftContent)) || !draftSnap.Revision.UnsavedDraft {
+		t.Fatalf("unsaved draft stat = size:%d unsaved:%t, want size:%d unsaved:true", draftSnap.Size, draftSnap.Revision.UnsavedDraft, len(draftContent))
+	}
+
+	// 4. An unsaved new file (absent on disk) exists on Stat with its draft size.
+	newOpened, err := service.Open(ctx, p, "new.txt", rootID, "", "window", nil)
+	testutil.FailErr(t, "open new.txt in editor", err)
+	newContent := "hello unsaved new file\n"
+	_, err = service.ReplaceSnapshot(ctx, newOpened.ID, p.ID, editordoc.SnapshotReplacement{
+		DocumentCommand: editordoc.DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: newOpened.Revision},
+		Content:         newContent,
+		EOL:             "lf",
+	})
+	testutil.FailErr(t, "edit new.txt draft", err)
+	newSnap, errno := store.StatDocument(ctx, pythonruntime.CanonicalTarget{
+		Namespace: pythonruntime.NamespaceWorkspace,
+		RootID:    rootID,
+		Branch:    string(p.SourceBranch),
+		RelPath:   "new.txt",
+	})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("StatDocument(new.txt): %v", errno)
+	}
+	if newSnap.Size != int64(len(newContent)) || !newSnap.Revision.UnsavedDraft || !newSnap.Revision.Absent {
+		t.Fatalf("unsaved new file stat = %+v, want size=%d unsaved=true absent=true", newSnap.Revision, len(newContent))
 	}
 }

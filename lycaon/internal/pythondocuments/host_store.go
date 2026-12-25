@@ -37,17 +37,14 @@ type EditorDraft struct {
 	Absent     bool
 }
 
-// EditorDraftStatter is optionally implemented by EditorBridge values that can
-// report an open document's size and revision metadata without copying its text.
-type EditorDraftStatter interface {
-	StatDraft(ctx context.Context, rootID, branch, relPath string) (EditorDraft, bool, error)
-}
-
 func (d EditorDraft) identity() string { return fmt.Sprintf("doc=%s|rev=%d", d.DocumentID, d.Revision) }
 
-// EditorBridge reads and changes open documents. When CaptureDraft fails, the
-// text is unknown: the file on disk may be older and is no substitute.
+// EditorBridge reads and changes open documents. When StatDraft or CaptureDraft
+// fails, the state is unknown: the file on disk may be older and is no substitute.
 type EditorBridge interface {
+	// StatDraft reports an unsaved editor document's metadata without opening
+	// any document or materializing its text.
+	StatDraft(ctx context.Context, rootID, branch, relPath string) (EditorDraft, bool, error)
 	CaptureDraft(ctx context.Context, rootID, branch, relPath string) (EditorDraft, bool, error)
 	// PublishDraft calls begin immediately before the edit reaches the document.
 	// An error before begin leaves the document unchanged. An UnsavedEditError
@@ -215,11 +212,7 @@ func (s *HostDocumentStore) lookAt(ctx context.Context, target pythonruntime.Can
 			err   error
 		)
 		if !read {
-			if statter, canStat := s.editor.(EditorDraftStatter); canStat {
-				draft, ok, err = statter.StatDraft(ctx, target.RootID, target.Branch, rel)
-			} else {
-				draft, ok, err = s.editor.CaptureDraft(ctx, target.RootID, target.Branch, rel)
-			}
+			draft, ok, err = s.editor.StatDraft(ctx, target.RootID, target.Branch, rel)
 		} else {
 			draft, ok, err = s.editor.CaptureDraft(ctx, target.RootID, target.Branch, rel)
 		}

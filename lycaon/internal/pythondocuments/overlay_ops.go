@@ -105,6 +105,7 @@ func (a *OverlayAdapter) openScratchLocked(ctx context.Context, parentOpID strin
 		createdInOverlay: true,
 		parentOpID:       parentOpID,
 		writeOriginFrame: req.OriginFrame,
+		openHandles:      1,
 	}
 	a.scratch[k] = n
 	return &overlayFile{adapter: a, node: n, flags: req.Flags, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame}, pythonruntime.ErrnoSuccess
@@ -161,6 +162,7 @@ func (a *OverlayAdapter) openExistingOverlayNodeLocked(parentOpID string, ov *ov
 		if isWrite {
 			return nil, pythonruntime.ErrnoEISDIR
 		}
+		ov.openHandles++
 		return &overlayFile{adapter: a, node: ov, flags: req.Flags, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame}, pythonruntime.ErrnoSuccess
 	}
 	if req.Flags&pythonruntime.OpenDirectory != 0 {
@@ -183,6 +185,7 @@ func (a *OverlayAdapter) openExistingOverlayNodeLocked(parentOpID string, ov *ov
 		ov.mutationSeq = a.allocSeqLocked()
 		a.recordOverlayEventLocked(parentOpID, "truncate", ov.target, nil, 0, req.OriginFrame)
 	}
+	ov.openHandles++
 	return &overlayFile{adapter: a, node: ov, flags: req.Flags, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame}, pythonruntime.ErrnoSuccess
 }
 
@@ -246,14 +249,14 @@ func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKe
 		}
 		if snap.Target.Namespace == pythonruntime.NamespaceWorkspace {
 			if existing, ok := a.readObjects[k]; ok && !existing.unlinked {
-				existing.openReadHandles++
+				existing.openHandles++
 				return &overlayFile{adapter: a, node: existing, flags: req.Flags, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame}, pythonruntime.ErrnoSuccess
 			}
 		}
 		dirNode := newNodeFromSnapshot(snap, nodeDir, a.now().UTC(), snap.Inode, nil)
 		hydrateOverlayDirModTime(a.dirModTime, k, dirNode)
 		if snap.Target.Namespace == pythonruntime.NamespaceWorkspace {
-			dirNode.openReadHandles = 1
+			dirNode.openHandles = 1
 			a.readObjects[k] = dirNode
 		}
 		return &overlayFile{adapter: a, node: dirNode, flags: req.Flags, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame}, pythonruntime.ErrnoSuccess
@@ -269,12 +272,12 @@ func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKe
 	if !isWrite {
 		if snap.Target.Namespace == pythonruntime.NamespaceWorkspace {
 			if existing, ok := a.readObjects[k]; ok && !existing.unlinked {
-				existing.openReadHandles++
+				existing.openHandles++
 				_ = snap.Text.Close()
 				return &overlayFile{adapter: a, node: existing, flags: req.Flags, readOpID: readOpID, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame, readText: existing.text.Retain()}, pythonruntime.ErrnoSuccess
 			}
 			roNode := newNodeFromSnapshot(snap, nodeFile, a.now().UTC(), snap.Inode, a.keepTextLocked(snap.Text))
-			roNode.openReadHandles = 1
+			roNode.openHandles = 1
 			a.readObjects[k] = roNode
 			return &overlayFile{adapter: a, node: roNode, flags: req.Flags, readOpID: readOpID, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame, readText: roNode.text.Retain()}, pythonruntime.ErrnoSuccess
 		}
@@ -301,6 +304,7 @@ func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKe
 			existing.writeOriginFrame = req.OriginFrame
 			existing.mu.Unlock()
 			a.releaseTextLocked(oldText)
+			existing.openHandles++
 			node = existing
 		}
 	}
@@ -312,6 +316,7 @@ func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKe
 		node.mutationSeq = a.allocSeqLocked()
 		node.parentOpID = parentOpID
 		node.writeOriginFrame = req.OriginFrame
+		node.openHandles = 1
 	}
 	a.overlay[k] = node
 	if req.Flags&pythonruntime.OpenTruncate != 0 {
@@ -345,6 +350,7 @@ func (a *OverlayAdapter) createOverlayFileLocked(ctx context.Context, parentOpID
 		mutationSeq:      a.allocSeqLocked(),
 		parentOpID:       parentOpID,
 		writeOriginFrame: req.OriginFrame,
+		openHandles:      1,
 	}
 	a.overlay[k] = node
 	touchOverlayParentDir(ctx, a, target, now)
