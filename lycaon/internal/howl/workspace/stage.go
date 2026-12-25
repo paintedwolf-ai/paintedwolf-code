@@ -474,14 +474,12 @@ func (d *Directory) sweepStaged(ctx context.Context) error {
 		if _, live := liveStages.Load(path); live {
 			continue
 		}
-		if d.decisions != nil {
-			waiting, err := d.decisions.Waiting(ctx, strings.TrimSuffix(image, ".sqlite"))
-			if err != nil {
-				return errors.Join(append(errs, err)...)
-			}
-			if waiting {
-				continue
-			}
+		needed, err := d.needed(ctx, strings.TrimSuffix(image, ".sqlite"))
+		if err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+		if needed {
+			continue
 		}
 		errs = append(errs, removeImage(filepath.Join(dir, stagedDir, name)))
 	}
