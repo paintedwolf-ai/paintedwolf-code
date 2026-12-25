@@ -23,18 +23,18 @@ type databaseAxis struct {
 
 var databaseTopologies = [][]databaseAxis{
 	nil,
-	{{"Draft", "db", "Draft.db", `"$db/Draft.db"`, true, false}},
-	{{"Agent Folder", "db", "Agent Folder.db", `"$db/Agent Folder.db"`, true, false}},
-	{{"restricted", "db", "restricted.db", `"$db/restricted.db"`, false, true}, {"src", "db", "src.db", `"$db/src.db"`, false, false}, {"lib", "db", "lib.db", `"$db/lib.db"`, true, false}},
-	{{"lib", "db", "lib.db", `"$db/lib.db"`, true, false}, {"src", "db", "src.db", `"$db/src.db"`, false, false}},
-	{{"lib", "db", "lib.db", `"$db/lib.db"`, true, false}, {"src", "db", "src.db", `"$db/src.db"`, true, false}},
-	{{"reassigned", "db", "reassigned~291294a6.db", `"$db/reassigned~291294a6.db"`, true, false}},
-	{{strings.Repeat("long", 22), "db", strings.Repeat("long", 22) + ".db", `"$db/` + strings.Repeat("long", 22) + `.db"`, true, false}},
-	{{"$x%", "db_2", "$x%25.db", `"$db_2/\$x%25.db"`, false, false}},
+	{{"Draft", "db", "Draft.db", `"$db/Draft.db"`, true, false, ""}},
+	{{"Agent Folder", "db", "Agent Folder.db", `"$db/Agent Folder.db"`, true, false, ""}},
+	{{"restricted", "db", "restricted.db", `"$db/restricted.db"`, false, true, ""}, {"src", "db", "src.db", `"$db/src.db"`, false, false, ""}, {"lib", "db", "lib.db", `"$db/lib.db"`, true, false, ""}},
+	{{"lib", "db", "lib.db", `"$db/lib.db"`, true, false, ""}, {"src", "db", "src.db", `"$db/src.db"`, false, false, ""}},
+	{{"lib", "db", "lib.db", `"$db/lib.db"`, true, false, ""}, {"src", "db", "src.db", `"$db/src.db"`, true, false, ""}},
+	{{"reassigned", "db", "reassigned~291294a6.db", `"$db/reassigned~291294a6.db"`, true, false, ""}},
+	{{strings.Repeat("long", 22), "db", strings.Repeat("long", 22) + ".db", `"$db/` + strings.Repeat("long", 22) + `.db"`, true, false, ""}},
+	{{"$x%", "db_2", "$x%25.db", `"$db_2/\$x%25.db"`, false, false, ""}},
 	{{label: "restricted", hidden: true, unread: prompts.DatabaseChanging}, {label: "src", unread: prompts.DatabaseChanging}, {label: "lib", unread: prompts.DatabaseChanging}},
 	{{label: "src", unread: prompts.DatabaseDamaged}},
 	{{label: "src", unread: prompts.DatabaseReadFailed}},
-	{{"名", "db_27", "%E5%90%8D.db", `"$db_27/%E5%90%8D.db"`, true, false}},
+	{{"名", "db_27", "%E5%90%8D.db", `"$db_27/%E5%90%8D.db"`, true, false, ""}},
 }
 
 // Check each frozen request against its independent program-mode table,
