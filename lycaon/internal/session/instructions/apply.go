@@ -76,7 +76,7 @@ func (m *Service) Apply(ctx context.Context, id string, in promptinput.Input) (s
 	}
 	if err := m.transcript.Append(ctx, id, userMsg); err != nil {
 		// The admission ID makes a replayed append idempotent.
-		if strings.TrimSpace(in.SubmissionID) == "" || !errors.Is(err, store.ErrDuplicateMessageID) {
+		if in.SubmissionMessageID() == "" || !errors.Is(err, store.ErrDuplicateMessageID) {
 			return "", err
 		}
 	}

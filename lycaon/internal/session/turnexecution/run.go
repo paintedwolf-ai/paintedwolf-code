@@ -189,7 +189,7 @@ type routedRequest struct {
 // workflow may also rewrite its text or change the session posture.
 func (m *Service) routeUserRequest(ctx context.Context, id string, sess *api.Session, in promptinput.Input, text string) (routedRequest, bool, error) {
 	if m.slash != nil {
-		if resp, handled, err := m.slash.TrySlashPrompt(ctx, id, text, in.SubmissionID); handled {
+		if resp, handled, err := m.slash.TrySlashPrompt(ctx, id, text, in.SubmissionMessageID()); handled {
 			return routedRequest{response: resp}, true, err
 		}
 	}
