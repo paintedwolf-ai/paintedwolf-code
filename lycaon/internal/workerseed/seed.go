@@ -79,6 +79,20 @@ func Finish(t testing.TB, database db.ReadHandle, queue *worker.SQLQueue, claime
 	t.Helper()
 	won, err := queue.Complete(t.Context(), claimed, result)
 	requireWon(t, "complete worker job", won, err)
+	return settledRound(t, database, claimed)
+}
+
+// FinishWithChanges settles a claimed job whose round published checkpointID,
+// for tests that keep no worker tree to publish one from.
+func FinishWithChanges(t testing.TB, database db.ReadHandle, claimed *api.WorkerTask, result api.WorkerResult, checkpointID string) workerrecords.Round {
+	t.Helper()
+	completion, err := worker.NewSQLStore(database).CompleteJob(t.Context(), claimed.ID, result, claimed.ClaimToken, api.WorkerMergeStatusPending, false, "", checkpointID, "")
+	requireWon(t, "complete worker job with changes", completion.Committed, err)
+	return settledRound(t, database, claimed)
+}
+
+func settledRound(t testing.TB, database db.ReadHandle, claimed *api.WorkerTask) workerrecords.Round {
+	t.Helper()
 	records := workerrecords.New(database)
 	round, found, err := records.RoundByJob(t.Context(), claimed.ID)
 	if err != nil || !found {

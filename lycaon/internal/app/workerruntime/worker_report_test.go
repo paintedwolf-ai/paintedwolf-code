@@ -80,12 +80,10 @@ func TestWorkerReportAssemblesSummaryInputFromDurableChild(t *testing.T) {
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 	store := sessionstore.NewSQL(database)
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
-	child, err := store.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create child session", err)
 	host := session.NewHost(store, session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
 	runtime := New(database, nil, worker.WorkersConfig{})
 	id := workerseed.Send(t, database, runtime.Queue, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "Inspect source", Brief: "Inspect source", ExecutionTarget: api.ExecutionTargetLocal}).JobID
-	testutil.FailErr(t, "bind child session", runtime.Queue.SetChildSessionID(t.Context(), id, child.ID))
+	child := workerseed.OpenChat(t, database, runtime.Queue, id)
 	runtime.SetDependencies(Dependencies{
 		Storage:  persistence.Runtime{Sessions: store},
 		Sessions: &sessions.Runtime{Manager: host},

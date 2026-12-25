@@ -43,11 +43,10 @@ func TestMaterializedWorkerPromotesThreeWayFromItsPristineBase(t *testing.T) {
 	queue := queueServices.Queue
 	queue.Branches.SetBaselineStore(sourceledger.New(database, filepath.Join(dataDir, "source-content"), sourceledger.Timing{}).Baselines)
 	queue.Branches.SetWorkerWorkspaceManager(manager)
-	id, err := queue.Enqueue(ctx, api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: source, WorkspaceRootID: "root-id",
+	id := sendWorker(t, queue, api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: source, WorkspaceRootID: "root-id",
 		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
 		AgentType: "implementer", Prompt: "edit", Brief: "edit",
 	})
-	testutil.FailErr(t, "enqueue", err)
 
 	next, err := queue.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim next", err)
@@ -119,7 +118,7 @@ func setupLinkedWorktreePromoteFixture(t *testing.T, editWorker bool) linkedWork
 	queue.Branches.SetBaselineStore(sourceledger.New(database, filepath.Join(dataDir, "source-content"), sourceledger.Timing{}).Baselines)
 	queue.Branches.SetWorkerWorkspaceManager(manager)
 
-	jobID, err := queue.Enqueue(ctx, api.WorkerTask{ParentSessionID: "parent",
+	jobID := sendWorker(t, queue, api.WorkerTask{ParentSessionID: "parent",
 		ProjectID:       testdbseed.DefaultProjectID,
 		WorkspacePath:   worktreeDir,
 		WorkspaceRootID: "root-wt",
@@ -128,7 +127,6 @@ func setupLinkedWorktreePromoteFixture(t *testing.T, editWorker bool) linkedWork
 		Prompt:          "edit in linked worktree",
 		Brief:           "edit in linked worktree",
 	})
-	testutil.FailErr(t, "enqueue", err)
 
 	next, err := queue.ClaimNext(ctx, ClaimRequest{
 		ProjectID:       testdbseed.DefaultProjectID,

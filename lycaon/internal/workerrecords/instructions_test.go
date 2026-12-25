@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -13,8 +14,8 @@ import (
 // with StartRound.
 func TestInstructionsNeedARunningRound(t *testing.T) {
 	f := newFixture(t)
-	w, _ := f.workerWithRound(t, "fixer", "child-1", "job-1")
-	f.settle(t, "job-1", "")
+	w, _ := f.send(t, "fixer", "job-1")
+	f.finish(t, "job-1")
 	_, err := f.store.AppendMessage(t.Context(), f.coord, op("late"), w.WorkerID, workerrecords.MessageSpec{Body: "also the caller"})
 	wantErr(t, "instruct a stopped worker", err, workerrecords.ErrNoRunningRound)
 }
@@ -24,10 +25,10 @@ func TestInstructionsNeedARunningRound(t *testing.T) {
 // round is not applied and never reaches a later round.
 func TestRoundsCarryOnlyTheirOwnInstructions(t *testing.T) {
 	f := newFixture(t)
-	w, child := f.workerWithRound(t, "fixer", "child-1", "job-1")
+	w, child := f.send(t, "fixer", "job-1")
 	_, err := f.store.AppendMessage(t.Context(), f.coord, op("queued"), w.WorkerID, workerrecords.MessageSpec{Body: "check the encoder too"})
 	testutil.FailErr(t, "queue instruction", err)
-	f.settle(t, "job-1", "")
+	f.finish(t, "job-1")
 
 	missed, err := f.store.NotApplied(t.Context(), f.coord, w.WorkerID, 1)
 	testutil.FailErr(t, "not applied", err)
@@ -40,7 +41,7 @@ func TestRoundsCarryOnlyTheirOwnInstructions(t *testing.T) {
 		t.Fatalf("stopped worker got a page: %+v", page.Messages)
 	}
 
-	f.insertJob(t, "job-2", coordSession, "child-1", "pending")
+	f.insertJob(t, "job-2", coordSession, child.SessionID, "pending")
 	start, err := f.store.StartRound(t.Context(), f.coord, op("start-2"), w.WorkerID, workerrecords.RoundStart{JobID: "job-2", ExecutionTarget: "local", Instruction: "add empty-input coverage"})
 	testutil.FailErr(t, "start round", err)
 	if start.Ordinal != 2 || start.InstructionSeq != 2 {
@@ -66,9 +67,9 @@ func TestRoundsCarryOnlyTheirOwnInstructions(t *testing.T) {
 // agent changes with the worker's.
 func TestStartRoundAppliesProfileChanges(t *testing.T) {
 	f := newFixture(t)
-	w, _ := f.workerWithRound(t, "fixer", "child-1", "job-1")
-	f.settle(t, "job-1", "")
-	f.insertJob(t, "job-2", coordSession, "child-1", "pending")
+	w, child := f.send(t, "fixer", "job-1")
+	f.finish(t, "job-1")
+	f.insertJob(t, "job-2", coordSession, child.SessionID, "pending")
 	start := workerrecords.RoundStart{JobID: "job-2", ExecutionTarget: "local", Instruction: "implement what you found",
 		Goal: "Survey the parser", AgentType: "repo-researcher", ScopeMode: "read"}
 	first, err := f.store.StartRound(t.Context(), f.coord, op("start-2"), w.WorkerID, start)
@@ -83,7 +84,7 @@ func TestStartRoundAppliesProfileChanges(t *testing.T) {
 	if got.AgentType != "repo-researcher" || got.ScopeMode != "read" || got.Charter.Goal != "Survey the parser" {
 		t.Fatalf("worker = %+v", got)
 	}
-	if n := countRows(t, f.db, `SELECT COUNT(*) FROM sessions WHERE id = 'child-1' AND agent_type = 'repo-researcher'`); n != 1 {
+	if n := countRows(t, f.db, `SELECT COUNT(*) FROM sessions WHERE id = ? AND agent_type = 'repo-researcher'`, child.SessionID); n != 1 {
 		t.Fatal("child session kept its old agent")
 	}
 	_, err = f.store.StartRound(t.Context(), f.coord, op("start-3"), w.WorkerID, workerrecords.RoundStart{JobID: "job-2", ExecutionTarget: "local", Instruction: "x"})
@@ -96,17 +97,16 @@ func TestStartRoundAppliesProfileChanges(t *testing.T) {
 // a job that runs no worker round names nothing.
 func TestNamesByJobFollowsTheRound(t *testing.T) {
 	f := newFixture(t)
-	f.workerWithRound(t, "fixer", "child-1", "job-1")
+	f.send(t, "fixer", "job-1")
 	names, ok, err := f.store.NamesByJob(t.Context(), "job-1")
 	testutil.FailErr(t, "names while running", err)
 	if !ok || names.Worker != "fixer" || names.Handle != "" {
 		t.Fatalf("running names = %+v ok=%v", names, ok)
 	}
-	f.insertResult(t, "result-1", "job-1")
-	f.settle(t, "job-1", "")
+	result := f.finish(t, "job-1")
 	names, ok, err = f.store.NamesByJob(t.Context(), "job-1")
 	testutil.FailErr(t, "names once settled", err)
-	if !ok || names.Worker != "fixer" || names.Handle != "result-1" {
+	if !ok || names.Worker != "fixer" || names.Handle != result {
 		t.Fatalf("settled names = %+v ok=%v", names, ok)
 	}
 	if _, ok, err := f.store.NamesByJob(t.Context(), "job-other"); ok || err != nil {
@@ -120,7 +120,7 @@ func TestNamesByJobFollowsTheRound(t *testing.T) {
 // replaces the whole charter.
 func TestRoundFrameCarriesTheRoundsStartingPoint(t *testing.T) {
 	f := newFixture(t)
-	w, child := f.workerWithRound(t, "fixer", "child-1", "job-1")
+	w, child := f.send(t, "fixer", "job-1")
 	charter := api.WorkerTaskCharter{Goal: "Fix the parser", DoneWhen: []string{"The parser tests pass"}}
 	_, err := f.store.SetCharter(t.Context(), f.coord, op("charter"), w.WorkerID, charter)
 	testutil.FailErr(t, "set charter", err)
@@ -129,11 +129,10 @@ func TestRoundFrameCarriesTheRoundsStartingPoint(t *testing.T) {
 	if !ok || first.Ordinal != 1 || !reflect.DeepEqual(first.Charter, charter) || first.Workspace != "" || len(first.Instructions) != 0 || len(first.EarlierResults) != 0 {
 		t.Fatalf("first frame = %+v ok=%v", first, ok)
 	}
-	f.insertResult(t, "result-1", "job-1")
-	f.settle(t, "job-1", "cp-1")
-	_, err = f.store.SetChange(t.Context(), f.coord, op("reject-1"), "result-1", workerrecords.Change{State: workerrecords.ChangeRejected})
+	result := workerseed.FinishWithChanges(t, f.db, f.started["job-1"], completeResult, "cp-1").ResultID
+	_, err = f.store.SetChange(t.Context(), f.coord, op("reject-1"), result, workerrecords.Change{State: workerrecords.ChangeRejected})
 	testutil.FailErr(t, "reject", err)
-	f.insertJob(t, "job-2", coordSession, "child-1", "pending")
+	f.insertJob(t, "job-2", coordSession, child.SessionID, "pending")
 	_, err = f.store.StartRound(t.Context(), f.coord, op("start-2"), w.WorkerID, workerrecords.RoundStart{JobID: "job-2", ExecutionTarget: "local", Instruction: "try the other parser", Goal: "Switch parsers"})
 	testutil.FailErr(t, "start round 2", err)
 	_, err = f.store.RecordPreparation(t.Context(), f.coord, op("prep-2"), w.WorkerID, workerrecords.Preparation{PreparationRef: "/lanes/fixer.2", BindingGeneration: 2})
@@ -149,19 +148,19 @@ func TestRoundFrameCarriesTheRoundsStartingPoint(t *testing.T) {
 		t.Fatalf("instructions = %+v", frame.Instructions)
 	}
 	// A settled result stays citable whatever became of its changes.
-	if len(frame.EarlierResults) != 1 || frame.EarlierResults[0] != "result-1" {
+	if len(frame.EarlierResults) != 1 || frame.EarlierResults[0] != result {
 		t.Fatalf("earlier results in frame = %v", frame.EarlierResults)
 	}
 	earlier, err := f.store.EarlierResults(t.Context(), child)
 	testutil.FailErr(t, "earlier results", err)
-	if len(earlier) != 1 || earlier[0] != "result-1" {
+	if len(earlier) != 1 || earlier[0] != result {
 		t.Fatalf("earlier results = %v", earlier)
 	}
 }
 
 func TestRoundProvenanceNamesTheWorkersLatestMessageToItsCoordinator(t *testing.T) {
 	f := newFixture(t)
-	w, child := f.workerWithRound(t, "fixer", "child-1", "job-1")
+	w, child := f.send(t, "fixer", "job-1")
 	prov, ok, err := f.store.RoundProvenanceByJob(t.Context(), "job-1")
 	testutil.FailErr(t, "provenance before any message", err)
 	if !ok || prov.Worker != "fixer" || prov.LatestSentSeq != 0 {

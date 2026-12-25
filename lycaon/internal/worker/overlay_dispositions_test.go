@@ -220,12 +220,11 @@ func TestChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
 	}
 
 	// Read-only / empty no-op leg has zero changed paths and is not dirty.
-	_, err = f.svcs.Queue.Enqueue(ctx, api.WorkerTask{
+	sendWorker(t, f.svcs.Queue, api.WorkerTask{
 		ID: "overlay-readonly", ParentSessionID: f.parent, ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath: f.primary, AgentType: "repo-researcher", Prompt: "read only", Brief: "read only",
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 	})
-	testutil.FailErr(t, "enqueue readonly", err)
 	roTask, ok := f.svcs.Queue.reads.Get("overlay-readonly")
 	if !ok {
 		t.Fatal("missing readonly task")
@@ -390,31 +389,12 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 	t.Helper()
 	ctx := t.Context()
 	scope := &api.TaskScope{Mode: api.TaskScopeMode(scopeMode), Paths: scopePaths}
-	_, err := h.svcs.Queue.Enqueue(ctx, api.WorkerTask{
-		ID: jobID, ParentSessionID: h.parent, ProjectID: testdbseed.DefaultProjectID,
+	workerID, _ = Seed.Send(t, h.sqlDB, h.svcs.Queue, api.WorkerTask{
+		ID: jobID, WorkerName: workerName, ParentSessionID: h.parent, ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath: h.primary, AgentType: agentType, Prompt: "prompt " + jobID, Brief: "brief " + jobID,
 		Scope: scope,
 	})
-	testutil.FailErr(t, "Enqueue "+jobID, err)
-
-	repos := sessionstore.NewSQL(h.sqlDB)
-	parent, err := repos.Sessions.Get(ctx, h.parent)
-	testutil.FailErr(t, "get parent", err)
-	child, err := repos.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{
-		AgentType: agentType, Prompt: "work " + jobID, WorkerJobID: jobID,
-	})
-	testutil.FailErr(t, "CreateChild "+workerName, err)
-	testutil.FailErr(t, "SetChildSessionID "+jobID, h.svcs.Queue.store.SetChildSessionID(ctx, jobID, child.ID))
-
-	w, err := h.records.CreateWorker(ctx, h.coord, workerrecords.Op{ID: "create-" + workerName}, workerrecords.WorkerSpec{
-		Name: workerName, AgentType: agentType, ScopeMode: scopeMode, ChildSessionID: child.ID,
-	})
-	testutil.FailErr(t, "CreateWorker "+workerName, err)
-
-	_, err = h.records.AdmitRound(ctx, h.coord, workerrecords.Op{ID: "admit-" + jobID}, w.WorkerID, workerrecords.RoundSpec{
-		JobID: jobID, ExecutionTarget: "local",
-	})
-	testutil.FailErr(t, "AdmitRound "+jobID, err)
+	childID = openWorkerChat(t, h.svcs.Queue, jobID)
 
 	claimed, err := h.svcs.Queue.ClaimNext(ctx, ClaimRequest{
 		ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "overlay-poller", ExecutionTarget: api.ExecutionTargetLocal,
@@ -452,7 +432,7 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 			t.Fatalf("Complete(%s) did not commit", jobID)
 		}
 	}
-	return w.WorkerID, child.ID, overlaySingleResultID(t, h.sqlDB, jobID)
+	return workerID, childID, overlaySingleResultID(t, h.sqlDB, jobID)
 }
 
 func (h *overlayDispositionHarness) runTool(t *testing.T, toolName, callID string, args map[string]any) (string, error) {
@@ -605,14 +585,7 @@ func TestVerificationReceiptsInvalidateOnSourceChange(t *testing.T) {
 	if !ok {
 		t.Fatal("missing overlay-verify")
 	}
-	repos := sessionstore.NewSQL(f.sqlDB)
-	parentSess, err := repos.Sessions.Get(ctx, f.parent)
-	testutil.FailErr(t, "get parent session", err)
-	childSess, err := repos.Sessions.CreateChild(ctx, parentSess, api.SpawnChildRequest{
-		AgentType: "implementer", Prompt: "verify", WorkerJobID: task.ID,
-	})
-	testutil.FailErr(t, "CreateChild verify", err)
-	testutil.FailErr(t, "bind child session", f.svcs.Queue.store.SetChildSessionID(ctx, task.ID, childSess.ID))
+	openWorkerChat(t, f.svcs.Queue, task.ID)
 
 	// Compute the exact revision & root digest of the worker branch at verification time.
 	origRev, origDigest := invocation.SourceRevisionForRoot(branch)

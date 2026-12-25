@@ -67,7 +67,7 @@ type scriptedHarness struct {
 	manager   *workspace.Manager
 	ledger    *sourceledger.Store
 	decisions sessiondecisions.Store
-	database  db.Handle
+	database  *db.Store
 	fallback  *countingFallback
 	verified  []string
 	reads     []string

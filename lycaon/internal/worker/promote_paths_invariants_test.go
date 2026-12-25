@@ -56,7 +56,7 @@ func newDropTestHarness(t *testing.T, seedSource func(source string), mutateWork
 	queue.Branches.SetBaselineStore(sourceledger.New(database, filepath.Join(dataDir, "source-content"), sourceledger.Timing{}).Baselines)
 	queue.Branches.SetWorkerWorkspaceManager(manager)
 
-	id, err := queue.Enqueue(ctx, api.WorkerTask{ParentSessionID: "parent",
+	id := sendWorker(t, queue, api.WorkerTask{ParentSessionID: "parent",
 		ProjectID:       testdbseed.DefaultProjectID,
 		WorkspacePath:   source,
 		WorkspaceRootID: "root-id",
@@ -65,7 +65,6 @@ func newDropTestHarness(t *testing.T, seedSource func(source string), mutateWork
 		Prompt:          "work",
 		Brief:           "work",
 	})
-	testutil.FailErr(t, "enqueue", err)
 
 	next, err := queue.ClaimNext(ctx, ClaimRequest{
 		ProjectID:       testdbseed.DefaultProjectID,
