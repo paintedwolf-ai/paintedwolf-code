@@ -2,6 +2,7 @@ package inputs
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
@@ -64,15 +65,18 @@ func (m *Requests) PrepareUserRequest(ctx context.Context, sessionID, text strin
 		return text, nil, false, nil
 	}
 	if run, err := m.Ambient.EnsureSessionWorkflow(ctx, sessionID); err != nil || run == nil {
+		if err != nil && !errors.Is(err, runstate.ErrNoActiveRun) {
+			err = runstate.Unread("active workflow run", err)
+		}
 		return text, nil, false, err
 	}
 	run, vars, err := m.Runs.ActiveStateBySession(ctx, sessionID)
 	if err != nil || run == nil {
-		return text, nil, false, err
+		return text, nil, false, runstate.Unread("active workflow run", err)
 	}
 	manifest, err := m.Resolver.ForRun(ctx, run)
 	if err != nil || manifest.Request == nil {
-		return text, nil, false, err
+		return text, nil, false, runstate.Unread("workflow of run", err)
 	}
 	if runstate.RequestPending(vars) {
 		return text, nil, false, nil

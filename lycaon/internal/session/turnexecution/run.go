@@ -60,16 +60,24 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 
 	text := in.UserInstruction()
 	hostTurn := in.IsHostTurn()
+	var unreadErr error
 	if in.IsUserTurn() {
 		routed, handled, err := m.routeUserRequest(ctx, id, sess, in, text)
-		if handled || err != nil {
+		if handled || (err != nil && !isUnread(err)) {
 			return routed.response, err
 		}
-		sess, in, text = routed.sess, routed.in, routed.text
+		if err != nil {
+			unreadErr = err
+		} else {
+			sess, in, text = routed.sess, routed.in, routed.text
+		}
 	}
 	// A person's message is stored before its turn is held. A wake is kept by the
 	// caller, and a worker's round by its attempts, so neither opens a turn.
-	runnable := m.assertRunnable(ctx, id)
+	runnable := unreadErr
+	if runnable == nil {
+		runnable = m.assertRunnable(ctx, id)
+	}
 	if runnable != nil && (hostTurn || sess.IsWorkerChild() || !isUnread(runnable)) {
 		return nil, runnable
 	}
