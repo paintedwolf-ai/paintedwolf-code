@@ -339,6 +339,14 @@ func (v value) uncharged() int {
 	return len(v.s)
 }
 
+// asText is v once converted: a number's text s is storage of its own.
+func (v value) asText(s string) value {
+	if v.typ == typeNum {
+		return str(s)
+	}
+	return v
+}
+
 func transformedString(text string, source value) value {
 	if text == source.s {
 		return borrowedString(text, source)

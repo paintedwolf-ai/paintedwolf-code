@@ -654,11 +654,25 @@ func validCSVSeparator(r rune) bool {
 	return r != 0 && r != '"' && r != '\r' && r != '\n' && utf8.ValidRune(r) && r != utf8.RuneError
 }
 
-func (p *interp) executeAll() (int, error) {
+func (p *interp) executeAll() (status int, err error) {
+	defer func() {
+		if stopped := recover(); stopped != nil {
+			refused, ok := stopped.(refusal)
+			if !ok {
+				panic(stopped)
+			}
+			status, err = 0, refused.cause
+			if p.checkCtx {
+				if ctxErr := p.checkContextNow(); ctxErr != nil {
+					err = ctxErr
+				}
+			}
+		}
+	}()
 	defer p.closeAll()
 
 	// Execute the program: BEGIN, then pattern/actions, then END
-	err := p.execute(p.program.Compiled.Begin)
+	err = p.execute(p.program.Compiled.Begin)
 	if err != nil && err != errExit {
 		if p.checkCtx {
 			ctxErr := p.checkContextNow()
@@ -1154,6 +1168,10 @@ func (p *interp) numToString(n float64, f numFormat) string {
 		// A format such as "%d" or "%c" that needs the number converted to
 		// something other than a float: hand it to sprintf.
 		return p.formatNum(f, num(n))
+	}
+	if needsNumFormat(n) {
+		// The number itself is short; the format sets the length.
+		p.mustAllocate(formatBound(f.goFormat, nil))
 	}
 	return numToStr(n, f.goFormat)
 }

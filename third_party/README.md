@@ -297,7 +297,8 @@ host-facing entry points:
   unbounded execution path; loops test their condition at the bottom, so `n`
   iterations take `n-1` steps. `Allocate` runs before concatenation,
   `sprintf`/`printf` (bounded by literal bytes, widths, precisions and argument
-  sizes before formatting), fields and record text a field number asks for
+  sizes before formatting), a number that `CONVFMT` or `OFMT` turns into text,
+  fields and record text a field number asks for
   (`NF = n`, `$n = value`), `sub`/`gsub` results, `toupper`/`tolower`, `split`
   and new array elements. A record is replaced, not added, so a rebuilt one is
   charged for growth only; whatever goes on holding a record is charged for it:

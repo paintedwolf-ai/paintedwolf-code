@@ -428,6 +428,9 @@ func (p *interp) parseNumFormat(format string) numFormat {
 func (p *interp) formatNum(f numFormat, v value) string {
 	s, err := p.sprintf(f.format, []value{v})
 	if err != nil {
+		if _, invalid := err.(*Error); !invalid {
+			panic(refusal{err})
+		}
 		// Format is invalid or needs more than one argument. Other AWKs
 		// raise an error here; we use the format as a literal string, which
 		// is what Gawk does for an invalid conversion.

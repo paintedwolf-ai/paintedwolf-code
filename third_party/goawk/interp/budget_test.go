@@ -158,6 +158,25 @@ func TestBudgetMetersTheRecordsAProgramKeeps(t *testing.T) {
 	}
 }
 
+// CONVFMT and OFMT set the length of a number's text, so a program pays for it
+// wherever a number becomes text, and a refusal ends the program.
+func TestBudgetMetersNumbersThatBecomeText(t *testing.T) {
+	const size, texts = 10000, 100
+	for _, format := range []string{"%%%df", "%%.%df", "%%%dd", "%%%dc"} {
+		format = fmt.Sprintf(format, size)
+		for _, use := range []string{
+			`x = n ""`, `print n`, `x = length(n)`, `x = tolower(n)`, `b[n]`, `$1 = n`,
+			`a[i] = substr(n, 1)`, `a[i] = substr(n, 1, 1)`, `b[i] = substr(n, 1, 1)`,
+		} {
+			src := fmt.Sprintf(`BEGIN { CONVFMT = OFMT = "%s"; for (i = 0; i < %d; i++) a[i] = ""; for (i = 0; i < %d; i++) { n = i + .5; %s }; print "end" }`, format, texts, texts, use)
+			out, err := run(t, src, &countingBudget{maxSteps: 1 << 20, maxBytes: size * texts / 2})
+			if !errors.Is(err, errBudget) || strings.Contains(out, "end") {
+				t.Errorf("%s made %d texts of %d bytes on half of that: %v", src, texts, size, err)
+			}
+		}
+	}
+}
+
 func TestBudgetReconcilesOnlyDeadRecordTemporaries(t *testing.T) {
 	cases := []struct {
 		source string

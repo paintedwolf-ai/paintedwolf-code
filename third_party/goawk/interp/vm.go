@@ -1189,7 +1189,7 @@ func (p *interp) callBuiltin(builtinOp compiler.BuiltinOp) error {
 			length := len(s) - pos + 1
 			substr = s[pos-1 : pos-1+length]
 		}
-		p.replaceTop(borrowedString(substr, sValue))
+		p.replaceTop(borrowedString(substr, sValue.asText(s)))
 
 	case compiler.BuiltinSubstrLength:
 		posValue, lengthValue := p.popTwo()
@@ -1216,7 +1216,7 @@ func (p *interp) callBuiltin(builtinOp compiler.BuiltinOp) error {
 			}
 			substr = s[pos-1 : pos-1+length]
 		}
-		p.replaceTop(borrowedString(substr, sValue))
+		p.replaceTop(borrowedString(substr, sValue.asText(s)))
 
 	case compiler.BuiltinSystem:
 		if p.noExec {

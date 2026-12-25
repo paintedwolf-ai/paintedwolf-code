@@ -27,6 +27,16 @@ func (p *interp) allocate(n int) error {
 	return p.budget.Allocate(n)
 }
 
+// refusal carries a budget error out of a place that returns no error.
+// executeAll recovers it and ends the program with its cause.
+type refusal struct{ cause error }
+
+func (p *interp) mustAllocate(n int) {
+	if err := p.allocate(n); err != nil {
+		panic(refusal{err})
+	}
+}
+
 // assignElement charges a new element's key and value before storing it. In an
 // element that exists, a record takes the place of the value before, so only
 // growth is charged; any other string was charged when it was made.

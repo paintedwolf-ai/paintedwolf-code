@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/interp/budget.go
-@@ -0,0 +1,189 @@
+@@ -0,0 +1,199 @@
 +package interp
 +
 +import "strings"
@@ -28,6 +28,16 @@
 +		return nil
 +	}
 +	return p.budget.Allocate(n)
++}
++
++// refusal carries a budget error out of a place that returns no error.
++// executeAll recovers it and ends the program with its cause.
++type refusal struct{ cause error }
++
++func (p *interp) mustAllocate(n int) {
++	if err := p.allocate(n); err != nil {
++		panic(refusal{err})
++	}
 +}
 +
 +// assignElement charges a new element's key and value before storing it. In an
@@ -192,7 +202,7 @@
 +}
 --- /dev/null
 +++ b/interp/budget_test.go
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,234 @@
 +package interp_test
 +
 +import (
@@ -353,6 +363,25 @@
 +	}
 +}
 +
++// CONVFMT and OFMT set the length of a number's text, so a program pays for it
++// wherever a number becomes text, and a refusal ends the program.
++func TestBudgetMetersNumbersThatBecomeText(t *testing.T) {
++	const size, texts = 10000, 100
++	for _, format := range []string{"%%%df", "%%.%df", "%%%dd", "%%%dc"} {
++		format = fmt.Sprintf(format, size)
++		for _, use := range []string{
++			`x = n ""`, `print n`, `x = length(n)`, `x = tolower(n)`, `b[n]`, `$1 = n`,
++			`a[i] = substr(n, 1)`, `a[i] = substr(n, 1, 1)`, `b[i] = substr(n, 1, 1)`,
++		} {
++			src := fmt.Sprintf(`BEGIN { CONVFMT = OFMT = "%s"; for (i = 0; i < %d; i++) a[i] = ""; for (i = 0; i < %d; i++) { n = i + .5; %s }; print "end" }`, format, texts, texts, use)
++			out, err := run(t, src, &countingBudget{maxSteps: 1 << 20, maxBytes: size * texts / 2})
++			if !errors.Is(err, errBudget) || strings.Contains(out, "end") {
++				t.Errorf("%s made %d texts of %d bytes on half of that: %v", src, texts, size, err)
++			}
++		}
++	}
++}
++
 +func TestBudgetReconcilesOnlyDeadRecordTemporaries(t *testing.T) {
 +	cases := []struct {
 +		source string
@@ -478,7 +507,17 @@
  }
  
  type cachedFormat struct {
-@@ -515,6 +484,9 @@
+@@ -459,6 +428,9 @@
+ func (p *interp) formatNum(f numFormat, v value) string {
+ 	s, err := p.sprintf(f.format, []value{v})
+ 	if err != nil {
++		if _, invalid := err.(*Error); !invalid {
++			panic(refusal{err})
++		}
+ 		// Format is invalid or needs more than one argument. Other AWKs
+ 		// raise an error here; we use the format as a literal string, which
+ 		// is what Gawk does for an invalid conversion.
+@@ -515,6 +487,9 @@
  		}
  		converted = append(converted, v)
  	}
@@ -572,7 +611,35 @@
  	p.noFileWrites = config.NoFileWrites
  	p.noFileReads = config.NoFileReads
  	p.stdin = config.Stdin
-@@ -704,6 +720,9 @@
+@@ -638,11 +654,25 @@
+ 	return r != 0 && r != '"' && r != '\r' && r != '\n' && utf8.ValidRune(r) && r != utf8.RuneError
+ }
+ 
+-func (p *interp) executeAll() (int, error) {
++func (p *interp) executeAll() (status int, err error) {
++	defer func() {
++		if stopped := recover(); stopped != nil {
++			refused, ok := stopped.(refusal)
++			if !ok {
++				panic(stopped)
++			}
++			status, err = 0, refused.cause
++			if p.checkCtx {
++				if ctxErr := p.checkContextNow(); ctxErr != nil {
++					err = ctxErr
++				}
++			}
++		}
++	}()
+ 	defer p.closeAll()
+ 
+ 	// Execute the program: BEGIN, then pattern/actions, then END
+-	err := p.execute(p.program.Compiled.Begin)
++	err = p.execute(p.program.Compiled.Begin)
+ 	if err != nil && err != errExit {
+ 		if p.checkCtx {
+ 			ctxErr := p.checkContextNow()
+@@ -704,6 +734,9 @@
  	var inRange []bool
  lineLoop:
  	for {
@@ -582,7 +649,7 @@
  		// Read and setup next line of input
  		line, err := p.nextLine()
  		if err == io.EOF {
-@@ -842,6 +861,14 @@
+@@ -842,6 +875,14 @@
  
  // Set special variable by index to given value
  func (p *interp) setSpecial(index int, v value) error {
@@ -597,7 +664,7 @@
  	switch index {
  	case ast.V_NF:
  		numFields := int(v.num())
-@@ -854,14 +881,20 @@
+@@ -854,14 +895,20 @@
  		p.ensureFields()
  		p.numFields = v
  		if numFields < len(p.fields) {
@@ -622,7 +689,7 @@
  		p.lineIsTrueStr = true
  	case ast.V_NR:
  		p.lineNum = v
-@@ -983,9 +1016,9 @@
+@@ -983,9 +1030,9 @@
  func (p *interp) getField(index int) value {
  	if index == 0 {
  		if p.lineIsTrueStr {
@@ -634,7 +701,7 @@
  		}
  	}
  	p.ensureFields()
-@@ -999,9 +1032,12 @@
+@@ -999,9 +1046,12 @@
  		return str("")
  	}
  	if p.fieldsIsTrueStr[index-1] {
@@ -649,7 +716,7 @@
  	}
  }
  
-@@ -1026,6 +1062,10 @@
+@@ -1026,6 +1076,10 @@
  
  // Sets a single field, equivalent to "$index = value"
  func (p *interp) setField(index int, value string) error {
@@ -660,7 +727,7 @@
  	if index == 0 {
  		p.setLine(value, true)
  		return nil
-@@ -1041,28 +1081,46 @@
+@@ -1041,28 +1095,46 @@
  			return nil
  		}
  	}
@@ -714,7 +781,18 @@
  	}
  }
  
-@@ -1112,7 +1170,7 @@
+@@ -1097,6 +1169,10 @@
+ 		// something other than a float: hand it to sprintf.
+ 		return p.formatNum(f, num(n))
+ 	}
++	if needsNumFormat(n) {
++		// The number itself is short; the format sets the length.
++		p.mustAllocate(formatBound(f.goFormat, nil))
++	}
+ 	return numToStr(n, f.goFormat)
+ }
+ 
+@@ -1112,7 +1188,7 @@
  	re.Longest() // other awks use leftmost-longest matching
  	// Dumb, non-LRU cache: just cache the first N regexes
  	if len(p.regexCache) < maxCachedRegexes {
@@ -893,32 +971,14 @@
  	p.haveFields = false
 --- /dev/null
 +++ b/interp/replacement.go
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,68 @@
 +package interp
-+
-+type replacementAbort struct{ cause error }
 +
 +// Guts of the sub() and gsub() functions
 +func (p *interp) sub(regex, repl, in string, global bool) (out string, num int, err error) {
-+	// Only this callback's admission abort is recovered. No result is assigned
-+	// by the VM until this complete replacement returns successfully.
-+	defer func() {
-+		if stopped := recover(); stopped != nil {
-+			if refused, ok := stopped.(replacementAbort); ok {
-+				out, num, err = "", 0, refused.cause
-+				return
-+			}
-+			panic(stopped)
-+		}
-+	}()
-+	admit := func(n int) {
-+		if err := p.allocate(n); err != nil {
-+			panic(replacementAbort{err})
-+		}
-+	}
 +	// Unmatched bytes and old/new result growth overlap; callback-local small
 +	// replacement scratch is reused. Expansion is admitted at each match.
-+	admit(4*len(in) + 64)
++	p.mustAllocate(4*len(in) + 64)
 +	re, err := p.compileRegex(regex)
 +	if err != nil {
 +		return "", 0, err
@@ -930,7 +990,7 @@
 +			return s
 +		}
 +		if err := p.step(); err != nil {
-+			panic(replacementAbort{err})
++			panic(refusal{err})
 +		}
 +		count++
 +		size := 0
@@ -951,7 +1011,7 @@
 +		}
 +		// Replacement builder capacity, conversion and aggregate result growth
 +		// may overlap. This conservative charge precedes every such allocation.
-+		admit(8 * size)
++		p.mustAllocate(8 * size)
 +		// Handle & (ampersand) properly in replacement string
 +		r := make([]byte, 0, 64) // Up to 64 byte replacement won't require heap allocation
 +		for i := 0; i < len(repl); i++ {
@@ -997,7 +1057,7 @@
  }
  
  // Create a new null value
-@@ -304,3 +306,42 @@
+@@ -304,3 +306,50 @@
  func isHexDigit(c byte) bool {
  	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
  }
@@ -1032,6 +1092,14 @@
 +		return len(v.backing)
 +	}
 +	return len(v.s)
++}
++
++// asText is v once converted: a number's text s is storage of its own.
++func (v value) asText(s string) value {
++	if v.typ == typeNum {
++		return str(s)
++	}
++	return v
 +}
 +
 +func transformedString(text string, source value) value {
@@ -1381,7 +1449,7 @@
  			substr = s[pos-1 : pos-1+length]
  		}
 -		p.replaceTop(str(substr))
-+		p.replaceTop(borrowedString(substr, sValue))
++		p.replaceTop(borrowedString(substr, sValue.asText(s)))
  
  	case compiler.BuiltinSubstrLength:
  		posValue, lengthValue := p.popTwo()
@@ -1398,7 +1466,7 @@
  			substr = s[pos-1 : pos-1+length]
  		}
 -		p.replaceTop(str(substr))
-+		p.replaceTop(borrowedString(substr, sValue))
++		p.replaceTop(borrowedString(substr, sValue.asText(s)))
  
  	case compiler.BuiltinSystem:
  		if p.noExec {

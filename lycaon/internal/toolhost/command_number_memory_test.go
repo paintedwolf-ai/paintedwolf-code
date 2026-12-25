@@ -50,6 +50,7 @@ var numberPrograms = []string{
 	"printf 'a b\\n' | awk '{ printf \"%NUMBERd\", 1 }'",
 	"printf 'a b\\n' | awk '{ printf \"%*d\", NUMBER, 1 }'",
 	"printf 'a b\\n' | awk '{ print substr($0, 1, NUMBER) }'",
+	"printf 'a b\\n' | awk '{ CONVFMT = \"%NUMBERf\"; x = .5 \"\" }'",
 	"printf 'a\\n' | sed -n 'NUMBERp'",
 	"printf 'a\\n' | sed 's/a/b/NUMBER'",
 	"printf 'a\\n' | sed -n '1~NUMBERp'",
