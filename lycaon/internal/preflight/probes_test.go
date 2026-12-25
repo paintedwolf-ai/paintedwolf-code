@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/userpath"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
