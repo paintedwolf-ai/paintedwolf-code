@@ -133,6 +133,11 @@ func (h *terminalWaitHarness) Emit(_ context.Context, _ string, id anchor.ID, _ 
 	}
 }
 
+func (h *terminalWaitHarness) EmitQueued(ctx context.Context, sessionID string, id anchor.ID, env anchor.Envelope) bool {
+	h.Emit(ctx, sessionID, id, env)
+	return true
+}
+
 func newTerminalWaitHarness(t *testing.T) *terminalWaitHarness {
 	t.Helper()
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))

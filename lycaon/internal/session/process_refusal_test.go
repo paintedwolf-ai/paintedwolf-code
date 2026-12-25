@@ -45,10 +45,10 @@ func refusalObservation() confine.Observation {
 	}}
 }
 
-func assertRefusalDigest(t *testing.T, digest string) {
+func assertRefusalDigest(t *testing.T, handle, digest string) {
 	t.Helper()
 	for _, want := range []string{
-		"handle=command-1", "tool=command", "command=vm start", "sandbox_refusals:",
+		"handle=" + handle, "tool=command", "command=vm start", "sandbox_refusals:",
 		"network-bind /tmp/user.sock (limactl) count=2 recovery=host_execution",
 		"file-write-create /outside/file (touch) count=1 recovery=write_root grant=/outside",
 		"sandbox_refusals_omitted=4", "sandbox_refusal_witness=incomplete",
@@ -118,7 +118,7 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 			t.Fatal("refusal envelope omitted CommandRefusal")
 		}
 		digest := env.CommandRefusal(ctx)
-		assertRefusalDigest(t, digest)
+		assertRefusalDigest(t, handle, digest)
 		profiles, err := sandbox.LoadToolProfiles()
 		testutil.FailErr(t, "LoadToolProfiles", err)
 		reader, err := prompts.NewReader(prompts.HostFacts{
@@ -166,7 +166,7 @@ func TestCommandCompletionDigestIncludesRefusalsAndTimeout(t *testing.T) {
 		TerminationReason: bgprocess.TerminationTimedOut, ExitCode: -1,
 		Stages: []hostcmd.StageResult{{Command: "vm start"}}, Observation: refusalObservation(), Tail: "still waiting"}
 	digest := processcontrol.CommandCompletionDigest(completion)
-	assertRefusalDigest(t, digest)
+	assertRefusalDigest(t, "command-1", digest)
 	for _, want := range []string{"termination=timed_out", "exit_code=-1", "tail:\nstill waiting"} {
 		if !strings.Contains(digest, want) {
 			t.Errorf("completion missing %q: %s", want, digest)

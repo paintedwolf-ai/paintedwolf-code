@@ -228,6 +228,10 @@ func (m *Service) HandleCommandRefusal(ctx context.Context, notice bgprocess.Ref
 					if reason == api.WakeReasonUserStopped || reason == api.WakeReasonSessionClosed {
 						return false
 					}
+				case api.WakeStateReceived, api.WakeStateHeld, api.WakeStateSkipped, api.WakeStateDenied, api.WakeStateSuperseded:
+					// Not taken by a wait; fall through to queue guidance.
+				default:
+					return false
 				}
 			}
 		}
