@@ -13,7 +13,6 @@ import (
 func TestUnixScratchLeaseOrphanCollisionPreservesExistingLease(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	ent := &countingDeterministicEntropy{}
 
 	// Seed a lease-only orphan at slot 0 (no directory, only sibling .lease file).
 	slot0 := scratchCandidatePath(root, 0, 0)
@@ -24,9 +23,9 @@ func TestUnixScratchLeaseOrphanCollisionPreservesExistingLease(t *testing.T) {
 
 	// Allocator skips slot 0 without touching the orphan lease, removes the empty
 	// directory it tried at slot 0, and lands cleanly on slot 1.
-	lease1, err := createLeasedScratchDir(root, ent)
+	lease1, err := leaseScratchDir(root, 0)
 	if err != nil {
-		t.Fatalf("createLeasedScratchDir (slot 1): %v", err)
+		t.Fatalf("leaseScratchDir (slot 1): %v", err)
 	}
 	defer lease1.Release()
 	if lease1.Dir() != scratchCandidatePath(root, 0, 1) {
@@ -41,9 +40,6 @@ func TestUnixScratchLeaseOrphanCollisionPreservesExistingLease(t *testing.T) {
 	}
 	if err := os.WriteFile(filepath.Join(lease1.Dir(), "ok.txt"), []byte("ok"), 0o600); err != nil {
 		testutil.FailErr(t, "write file", err)
-	}
-	if ent.reads != 0 {
-		t.Fatalf("deterministic scratch naming consumed %d Entropy.Reader() calls, want 0", ent.reads)
 	}
 }
 
@@ -69,9 +65,9 @@ func TestUnixScratchLeaseReplacementAndStaleCleanupIsolation(t *testing.T) {
 		t.Fatalf("seed outside sentinel: %v", err)
 	}
 
-	lease1, err := createLeasedScratchDir(root, &countingDeterministicEntropy{})
+	lease1, err := leaseScratchDir(root, 0)
 	if err != nil {
-		t.Fatalf("createLeasedScratchDir(lease1): %v", err)
+		t.Fatalf("leaseScratchDir(lease1): %v", err)
 	}
 	activeFile := filepath.Join(lease1.Dir(), "active.txt")
 	if err := os.WriteFile(activeFile, []byte("live-data"), 0o600); err != nil {
@@ -111,9 +107,9 @@ func TestUnixScratchLeaseReplacementAndStaleCleanupIsolation(t *testing.T) {
 	if _, err := os.Stat(oldDir); !os.IsNotExist(err) {
 		t.Fatalf("released lease1 dir should be removed, stat err=%v", err)
 	}
-	lease2, err := createLeasedScratchDir(root, &countingDeterministicEntropy{})
+	lease2, err := leaseScratchDir(root, 0)
 	if err != nil {
-		t.Fatalf("createLeasedScratchDir(lease2): %v", err)
+		t.Fatalf("leaseScratchDir(lease2): %v", err)
 	}
 	defer lease2.Release()
 	if _, err := os.Stat(filepath.Join(lease2.Dir(), "active.txt")); !os.IsNotExist(err) {

@@ -4,30 +4,16 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
-	"io"
 	"path/filepath"
 )
 
 const maxScratchDirAttempts = 64
 
-type scratchDirSeeder interface {
-	ScratchDirSeed() uint64
-}
-
-// scratchDirSeed returns a single 64-bit starting seed for per-invocation
-// scratch directory naming. Callers that explicitly implement
-// ScratchDirSeed() uint64 opt into deterministic naming without consuming
-// guest WASI random_get bytes; all other callers draw one random seed from
-// crypto/rand.
-func scratchDirSeed(entropy Entropy) (uint64, error) {
-	if seeder, ok := entropy.(scratchDirSeeder); ok {
-		return seeder.ScratchDirSeed(), nil
-	}
+// scratchDirSeed starts the names of one invocation's scratch candidates.
+func scratchDirSeed() uint64 {
 	var buf [8]byte
-	if _, err := io.ReadFull(rand.Reader, buf[:]); err != nil {
-		return 0, err
-	}
-	return binary.BigEndian.Uint64(buf[:]), nil
+	_, _ = rand.Read(buf[:]) // never fails: it stops the process instead
+	return binary.BigEndian.Uint64(buf[:])
 }
 
 func scratchCandidatePath(scratchRoot string, seed, attempt uint64) string {

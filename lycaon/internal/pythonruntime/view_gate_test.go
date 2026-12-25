@@ -2,7 +2,6 @@ package pythonruntime
 
 import (
 	"context"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -172,7 +171,7 @@ func TestValidateInvocationMounts(t *testing.T) {
 func TestCleanupStaleScratchRespectsOSHeldLease(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	lease, err := createLeasedScratchDir(root, nil)
+	lease, err := createLeasedScratchDir(root)
 	if err != nil {
 		t.Fatalf("createLeasedScratchDir: %v", err)
 	}
@@ -392,45 +391,21 @@ func TestSharedAccountingSpansMultiRootMountsForBudgetAndUnclosedWriters(t *test
 	})
 }
 
-type countingDeterministicEntropy struct {
-	reads int
-}
-
-func (e *countingDeterministicEntropy) Reader() io.Reader {
-	e.reads++
-	return zeroReader{}
-}
-
-func (*countingDeterministicEntropy) ScratchDirSeed() uint64 { return 0 }
-
-type zeroReader struct{}
-
-func (zeroReader) Read(p []byte) (int, error) {
-	clear(p)
-	return len(p), nil
-}
-
-type plainCustomEntropy struct{}
-
-func (plainCustomEntropy) Reader() io.Reader { return zeroReader{} }
-
 func TestDeterministicScratchCollisionsIsolationAndDisposal(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	ent := &countingDeterministicEntropy{}
 
-	// 1. Occupied directory collision under explicit ScratchDirSeed opt-in:
-	//    two concurrent allocations land on distinct slots (0 and 1).
-	lease1, err := createLeasedScratchDir(root, ent)
+	// Occupied directory collision: two concurrent allocations land on distinct slots (0 and 1).
+	lease1, err := leaseScratchDir(root, 0)
 	if err != nil {
-		t.Fatalf("createLeasedScratchDir (slot 0): %v", err)
+		t.Fatalf("leaseScratchDir (slot 0): %v", err)
 	}
 	if lease1.Dir() != scratchCandidatePath(root, 0, 0) {
 		t.Fatalf("lease1.Dir() = %q, want slot 0", lease1.Dir())
 	}
-	lease2, err := createLeasedScratchDir(root, ent)
+	lease2, err := leaseScratchDir(root, 0)
 	if err != nil {
-		t.Fatalf("createLeasedScratchDir (slot 1): %v", err)
+		t.Fatalf("leaseScratchDir (slot 1): %v", err)
 	}
 	if lease2.Dir() != scratchCandidatePath(root, 0, 1) {
 		t.Fatalf("lease2.Dir() = %q, want slot 1", lease2.Dir())
@@ -456,26 +431,5 @@ func TestDeterministicScratchCollisionsIsolationAndDisposal(t *testing.T) {
 	lease2.Release()
 	if _, statErr := os.Stat(lease2.Dir()); !os.IsNotExist(statErr) {
 		t.Fatalf("lease2 dir still exists after Release: %v", statErr)
-	}
-
-	// No guest WASI random_get bytes were consumed by scratch naming.
-	if ent.reads != 0 {
-		t.Fatalf("deterministic scratch naming consumed %d Entropy.Reader() calls, want 0", ent.reads)
-	}
-
-	// Custom Entropy without ScratchDirSeed (and &CryptoEntropy{}) still uses
-	// independent random seeds rather than deterministic slot 0.
-	for _, nonSeeder := range []Entropy{&CryptoEntropy{}, plainCustomEntropy{}} {
-		seedA, err := scratchDirSeed(nonSeeder)
-		if err != nil {
-			t.Fatalf("scratchDirSeed(%T): %v", nonSeeder, err)
-		}
-		seedB, err := scratchDirSeed(nonSeeder)
-		if err != nil {
-			t.Fatalf("scratchDirSeed(%T) second: %v", nonSeeder, err)
-		}
-		if seedA == 0 && seedB == 0 {
-			t.Fatalf("expected random seeds for %T, got two zeros", nonSeeder)
-		}
 	}
 }

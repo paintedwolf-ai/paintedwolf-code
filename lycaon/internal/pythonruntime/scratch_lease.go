@@ -38,7 +38,12 @@ func lockScratchParent(scratchRoot string) (*fseffect.FileLock, error) {
 // createLeasedScratchDir atomically creates a per-invocation scratch directory
 // and, on platforms supporting OS-held advisory locks, acquires its sibling
 // lease outside the guest-writable directory while holding the parent lock.
-func createLeasedScratchDir(scratchRoot string, entropy Entropy) (*scratchLease, error) {
+func createLeasedScratchDir(scratchRoot string) (*scratchLease, error) {
+	return leaseScratchDir(scratchRoot, scratchDirSeed())
+}
+
+// leaseScratchDir takes the first free candidate that follows seed.
+func leaseScratchDir(scratchRoot string, seed uint64) (*scratchLease, error) {
 	scratchRoot = strings.TrimSpace(scratchRoot)
 	if scratchRoot == "" {
 		scratchRoot = os.TempDir()
@@ -46,10 +51,6 @@ func createLeasedScratchDir(scratchRoot string, entropy Entropy) (*scratchLease,
 	if !fseffect.SupportsFileLock() {
 		if err := os.MkdirAll(scratchRoot, 0o700); err != nil {
 			return nil, err
-		}
-		seed, err := scratchDirSeed(entropy)
-		if err != nil {
-			return nil, fmt.Errorf("seed per-invocation scratch dir: %w", err)
 		}
 		for attempt := uint64(0); attempt < maxScratchDirAttempts; attempt++ {
 			invScratch := scratchCandidatePath(scratchRoot, seed, attempt)
@@ -70,10 +71,6 @@ func createLeasedScratchDir(scratchRoot string, entropy Entropy) (*scratchLease,
 	}
 	defer func() { _ = parentLock.Unlock() }()
 
-	seed, err := scratchDirSeed(entropy)
-	if err != nil {
-		return nil, fmt.Errorf("seed per-invocation scratch dir: %w", err)
-	}
 	for attempt := uint64(0); attempt < maxScratchDirAttempts; attempt++ {
 		invScratch := scratchCandidatePath(scratchRoot, seed, attempt)
 		if err := os.Mkdir(invScratch, 0o700); err != nil {
