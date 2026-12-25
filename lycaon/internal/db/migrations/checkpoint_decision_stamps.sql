@@ -12,6 +12,3 @@ INSERT INTO checkpoint_decision_stamps_new (session_id, checkpoint_id, tool_call
 SELECT session_id, json_extract(decision_json, '$.checkpoint_id'), tool_call_id, decision_json, 0, created_at
 FROM checkpoint_decision_stamps
 WHERE decision_json != '';
-
-DROP TABLE checkpoint_decision_stamps;
-ALTER TABLE checkpoint_decision_stamps_new RENAME TO checkpoint_decision_stamps;

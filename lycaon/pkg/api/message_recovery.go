@@ -91,7 +91,7 @@ func isHostGuidance(message Message) bool {
 // DraftRecoveryTarget returns the draft message ID targeted by a draft-recovery
 // host guidance row, or empty when message is not a draft-recovery signal.
 func DraftRecoveryTarget(message Message) string {
-	if !IsInternalHostUserNudge(message) {
+	if !isHostGuidance(message) {
 		return ""
 	}
 	draftTarget, _, _ := ParseHostSignal(message.HostSignalID)

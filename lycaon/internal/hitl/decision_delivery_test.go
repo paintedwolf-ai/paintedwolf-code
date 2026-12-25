@@ -96,6 +96,20 @@ func (c *decisionCall) request(t *testing.T) []api.Message {
 	return carried
 }
 
+func (c *decisionCall) rewind(t *testing.T, anchor string) {
+	t.Helper()
+	storetest.Rewind(t, c.repos.Rewind, c.sessionID, anchor)
+	kept := map[string]bool{}
+	for _, message := range c.chat(t) {
+		kept[message.ID] = true
+	}
+	for id := range c.sent {
+		if !kept[id] {
+			delete(c.sent, id)
+		}
+	}
+}
+
 func (c *decisionCall) chat(t *testing.T) []api.Message {
 	t.Helper()
 	messages, err := c.repos.Transcript.GetMessages(c.ctx, c.sessionID)
@@ -179,7 +193,7 @@ func TestDecisionLastsAsLongAsItsCall(t *testing.T) {
 				if removed {
 					anchor = "result"
 				}
-				storetest.Rewind(t, call.repos.Rewind, call.sessionID, anchor)
+				call.rewind(t, anchor)
 				reads := false
 				for _, message := range llmtranscript.Project(call.request(t)) {
 					reads = reads || strings.Contains(message.Content, call.decided[0])
