@@ -130,8 +130,8 @@ func wireProcessOutputWatchProducer(b *serveBuilder, watchStore *watch.Store) {
 		return
 	}
 	bg := b.sessions.Manager.Processes.Background
-	watchStore.SetProcessOutputLookup(func(ctx context.Context, sessionID, handle string, since int64) (bgprocess.ProcessOutputState, error) {
-		return bg.Output.InspectProcessOutput(ctx, sessionID, handle, since)
+	watchStore.SetProcessOutputLookup(func(ctx context.Context, sessionID, handle string) (bgprocess.ProcessOutputState, error) {
+		return bg.Output.InspectProcessOutput(ctx, sessionID, handle)
 	})
 	bg.Output.SetWatchOutputHook(b.startup.ctx, func(ctx context.Context, sessionID, handle string) {
 		_ = watchStore.NotifyProcessOutput(ctx, sessionID, handle)

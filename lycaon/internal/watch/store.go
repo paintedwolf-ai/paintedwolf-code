@@ -106,14 +106,14 @@ func (s *Store) SetProcessOutputLookup(fn ProcessOutputLookup) {
 	s.mu.Unlock()
 }
 
-func lookupProcessOutput(s *Store, ctx context.Context, sessionID, handle string, since int64) (bgprocess.ProcessOutputState, bool, error) {
+func lookupProcessOutput(s *Store, ctx context.Context, sessionID, handle string) (bgprocess.ProcessOutputState, bool, error) {
 	s.mu.RLock()
 	fn := s.processOutputLookup
 	s.mu.RUnlock()
 	if fn == nil {
 		return bgprocess.ProcessOutputState{}, false, nil
 	}
-	st, err := fn(ctx, sessionID, handle, since)
+	st, err := fn(ctx, sessionID, handle)
 	return st, true, err
 }
 
