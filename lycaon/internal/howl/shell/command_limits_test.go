@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -18,7 +19,7 @@ import (
 func TestCommandSharesOneDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		_, h, _ := measuredSession(t)
-		h.pause = sqlconn.StatementDeadline * 3 / 5
+		h.onLoad = func(context.Context) { time.Sleep(sqlconn.StatementDeadline * 3 / 5) }
 		statements := []string{"SELECT count(*) FROM calls", "SELECT count(*) FROM definitions"}
 		in := Invocation{Broker: h, Budget: h, Args: []string{"-readonly", mainPath}, Stdin: strings.NewReader(strings.Join(statements, ";"))}
 		if _, err := Run(t.Context(), in); !errors.Is(err, context.DeadlineExceeded) {
