@@ -242,10 +242,8 @@ func TestProtectedDescendantExcludedAndSameBasenameElsewhereRecorded(t *testing.
 	testutil.FailErr(t, "user config dir", err)
 
 	protectedVault := filepath.Join(home, "vault-root", "secrets")
-	overlayDir := t.TempDir()
 	overlayYAML := "version: 1\nlocations:\n  - id: synthetic-vault\n    title: Synthetic vault\n    mode: any\n    protected: true\n    paths: [" + protectedVault + "]\n"
-	testutil.FailErr(t, "write overlay", os.WriteFile(filepath.Join(overlayDir, "paths.yaml"), []byte(overlayYAML), 0o600))
-	cat, err := sensitivepath.Load(sensitivepath.Bundled(), sensitivepath.Dir(overlayDir))
+	cat, err := sensitivepath.Load(sensitivepath.Bundled(), sensitivepath.File("paths.yaml", []byte(overlayYAML)))
 	testutil.FailErr(t, "load sensitivepath", err)
 	releaseProtected := sourcescope.RegisterProtectedObservationPathsSource(cat.ProtectedPaths)
 	t.Cleanup(func() { _ = releaseProtected(context.Background()) })
@@ -306,7 +304,6 @@ func TestRuntimePolicyAndPlatformRootPropagation(t *testing.T) {
 	t.Setenv("HOME", home)
 	xdgData := filepath.Join(home, "runtime-xdg-data")
 	t.Setenv("XDG_DATA_HOME", xdgData)
-	overlayDir := t.TempDir()
 
 	protectedA := filepath.Join(xdgData, "vault-a")
 	protectedB := filepath.Join(xdgData, "vault-b")
@@ -317,8 +314,7 @@ func TestRuntimePolicyAndPlatformRootPropagation(t *testing.T) {
 
 	writeOverlay := func(path string) {
 		yaml := "version: 1\nlocations:\n  - id: synthetic-vault\n    title: Synthetic vault\n    mode: any\n    protected: true\n    paths: [" + path + "]\n"
-		testutil.FailErr(t, "write overlay", os.WriteFile(filepath.Join(overlayDir, "paths.yaml"), []byte(yaml), 0o600))
-		cat, err := sensitivepath.Load(sensitivepath.Bundled(), sensitivepath.Dir(overlayDir))
+		cat, err := sensitivepath.Load(sensitivepath.Bundled(), sensitivepath.File("paths.yaml", []byte(yaml)))
 		testutil.FailErr(t, "reload sensitivepath", err)
 		release := sourcescope.RegisterProtectedObservationPathsSource(cat.ProtectedPaths)
 		t.Cleanup(func() { _ = release(context.Background()) })
@@ -471,11 +467,10 @@ func assertBlobAbsent(t *testing.T, store *Store, ctx context.Context, payload s
 }
 
 func TestMidCommandPolicyChangeProtectsRootWithZeroSnapshotOrBlobRetention(t *testing.T) {
-	setupOverlay := func(t *testing.T, overlayDir string, protectedPath string) {
+	setupOverlay := func(t *testing.T, protectedPath string) {
 		t.Helper()
 		yaml := "version: 1\nlocations:\n  - id: dynamic-vault\n    title: Dynamic vault\n    mode: any\n    protected: true\n    paths: [" + protectedPath + "]\n"
-		testutil.FailErr(t, "write overlay", os.WriteFile(filepath.Join(overlayDir, "paths.yaml"), []byte(yaml), 0o600))
-		cat, err := sensitivepath.Load(sensitivepath.Bundled(), sensitivepath.Dir(overlayDir))
+		cat, err := sensitivepath.Load(sensitivepath.Bundled(), sensitivepath.File("paths.yaml", []byte(yaml)))
 		testutil.FailErr(t, "reload sensitivepath", err)
 		release := sourcescope.RegisterProtectedObservationPathsSource(cat.ProtectedPaths)
 		t.Cleanup(func() { _ = release(context.Background()) })
@@ -489,14 +484,13 @@ func TestMidCommandPolicyChangeProtectsRootWithZeroSnapshotOrBlobRetention(t *te
 		t.Setenv("HOME", home)
 		xdgData := filepath.Join(home, "xdg-data")
 		t.Setenv("XDG_DATA_HOME", xdgData)
-		overlayDir := t.TempDir()
 		releaseProtected := sourcescope.RegisterProtectedObservationPathsSource(nil)
 		t.Cleanup(func() { _ = releaseProtected(context.Background()) })
 
 		target := filepath.Join(xdgData, "my-project")
 		otherProtected := filepath.Join(xdgData, "other-vault")
 		testutil.FailErr(t, "mkdir target", os.MkdirAll(target, 0o700))
-		setupOverlay(t, overlayDir, otherProtected)
+		setupOverlay(t, otherProtected)
 
 		fault := installSnapshots(store, &faultySnapshots{})
 		window := openExplicitOutsideWindow(t, store, ctx, root, target)
@@ -505,7 +499,7 @@ func TestMidCommandPolicyChangeProtectsRootWithZeroSnapshotOrBlobRetention(t *te
 		}
 		secretPayload := "MID-COMMAND-PROTECTED-ROOT-SECRET-9911\n"
 		testutil.FailErr(t, "write secret", os.WriteFile(filepath.Join(target, "secret.txt"), []byte(secretPayload), 0o600))
-		setupOverlay(t, overlayDir, target)
+		setupOverlay(t, target)
 		closeAndSettle(t, ctx, window)
 
 		if fault.captures() != 1 {
@@ -529,20 +523,19 @@ func TestMidCommandPolicyChangeProtectsRootWithZeroSnapshotOrBlobRetention(t *te
 		t.Setenv("HOME", home)
 		xdgData := filepath.Join(home, "xdg-data")
 		t.Setenv("XDG_DATA_HOME", xdgData)
-		overlayDir := t.TempDir()
 		releaseProtected := sourcescope.RegisterProtectedObservationPathsSource(nil)
 		t.Cleanup(func() { _ = releaseProtected(context.Background()) })
 
 		testutil.FailErr(t, "mkdir xdgData", os.MkdirAll(xdgData, 0o700))
 		target := filepath.Join(xdgData, "late-vault")
-		setupOverlay(t, overlayDir, filepath.Join(xdgData, "other-vault"))
+		setupOverlay(t, filepath.Join(xdgData, "other-vault"))
 
 		fault := installSnapshots(store, &faultySnapshots{})
 		window := openExplicitOutsideWindow(t, store, ctx, root, target)
 		testutil.FailErr(t, "mkdir target", os.MkdirAll(target, 0o700))
 		secretPayload := "MID-COMMAND-ABSENT-ROOT-SECRET-7722\n"
 		testutil.FailErr(t, "write secret", os.WriteFile(filepath.Join(target, "secret.txt"), []byte(secretPayload), 0o600))
-		setupOverlay(t, overlayDir, target)
+		setupOverlay(t, target)
 		closeAndSettle(t, ctx, window)
 
 		if fault.captures() != 0 {
@@ -565,14 +558,13 @@ func TestMidCommandPolicyChangeProtectsRootWithZeroSnapshotOrBlobRetention(t *te
 		t.Setenv("HOME", home)
 		xdgData := filepath.Join(home, "xdg-data")
 		t.Setenv("XDG_DATA_HOME", xdgData)
-		overlayDir := t.TempDir()
 		releaseProtected := sourcescope.RegisterProtectedObservationPathsSource(nil)
 		t.Cleanup(func() { _ = releaseProtected(context.Background()) })
 
 		target := filepath.Join(xdgData, "my-project")
 		vault := filepath.Join(target, "vault")
 		testutil.FailErr(t, "mkdir vault", os.MkdirAll(vault, 0o700))
-		setupOverlay(t, overlayDir, filepath.Join(xdgData, "other-vault"))
+		setupOverlay(t, filepath.Join(xdgData, "other-vault"))
 
 		window := openExplicitOutsideWindow(t, store, ctx, root, target)
 		secretPayload := "MID-COMMAND-DESCENDANT-SECRET-5533\n"
@@ -580,7 +572,7 @@ func TestMidCommandPolicyChangeProtectsRootWithZeroSnapshotOrBlobRetention(t *te
 		secretFile := filepath.Join(vault, "secret.txt")
 		testutil.FailErr(t, "write ok", os.WriteFile(okFile, []byte("ok\n"), 0o600))
 		testutil.FailErr(t, "write secret", os.WriteFile(secretFile, []byte(secretPayload), 0o600))
-		setupOverlay(t, overlayDir, vault)
+		setupOverlay(t, vault)
 		closeAndSettle(t, ctx, window)
 
 		got := walkEffectCounts(sessionWalk(t, store, ctx))

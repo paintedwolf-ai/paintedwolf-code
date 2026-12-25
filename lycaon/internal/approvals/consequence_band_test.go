@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/approvals"
+	"github.com/lycaon/lycaon/internal/securityoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -92,14 +93,14 @@ func TestLoadMergedConsequenceBandPathsDeviceAddsEntries(t *testing.T) {
 `)
 
 	deviceDir := t.TempDir()
-	if err := os.WriteFile(approvals.UserConsequenceBandPath(deviceDir), []byte(`consequence_band_paths:
+	if err := os.WriteFile(filepath.Join(deviceDir, string(securityoverlay.HighRiskDestinations)), []byte(`consequence_band_paths:
   device:
     - /device/only
 `), 0o644); err != nil {
 		testutil.FailErr(t, "write device", err)
 	}
 
-	merged, err := approvals.LoadMergedConsequenceBandPaths(deviceDir)
+	merged, err := approvals.LoadMergedConsequenceBandPaths(securityoverlay.NewDeviceFiles(deviceDir))
 	testutil.FailErr(t, "LoadMergedConsequenceBandPaths", err)
 	if !merged.Intersects("/host/only") || !merged.Intersects("/device/only") {
 		t.Fatalf("device layer entries missing from merge")

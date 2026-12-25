@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/securityoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -56,7 +57,7 @@ func TestStructuredRegistryIdentityReachesProductionDetection(t *testing.T) {
 	}
 
 	catalog := loadShippedDetectionCatalog(t)
-	semantics, err := detectionpack.LoadActionSemantics("")
+	semantics, err := detectionpack.LoadActionSemantics(securityoverlay.NewDeviceFiles(""))
 	testutil.FailErr(t, "LoadActionSemantics", err)
 	source := detectionpack.NewGateSource(detectionpack.NewMatcher(catalog), semantics)
 	hit, ok := source.MatchAction(proposedActionFromPolicy(policy.eval), "balanced")
@@ -68,7 +69,7 @@ func TestStructuredRegistryIdentityReachesProductionDetection(t *testing.T) {
 func TestNativeTargetFilesReachProductionDetection(t *testing.T) {
 	schemas := approvalCatalog(t)
 	catalog := loadShippedDetectionCatalog(t)
-	semantics, err := detectionpack.LoadActionSemantics("")
+	semantics, err := detectionpack.LoadActionSemantics(securityoverlay.NewDeviceFiles(""))
 	testutil.FailErr(t, "LoadActionSemantics", err)
 	source := detectionpack.NewGateSource(detectionpack.NewMatcher(catalog), semantics)
 
