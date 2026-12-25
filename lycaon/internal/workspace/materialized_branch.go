@@ -335,7 +335,7 @@ func adoptGitView(ctx context.Context, services *layeredServices, gitView materi
 }
 
 // offerMaterializedBranchesForRecovery makes each materialized branch an earlier process left ready to
-// be reopened. Nothing is read until a worker's completion or a capture asks, because that re-derives
+// be reopened, and ends what that process left running there. Nothing is read until a worker's completion or a capture asks, because that re-derives
 // the worker's changes with the same stat-and-hash capture any other capture uses.
 func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context) error {
 	trees, err := ListJobTrees(ctx, m.branchRoot)
@@ -343,6 +343,10 @@ func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context) erro
 		return err
 	}
 	for _, tree := range trees {
+		// A program the earlier engine left writes into the tree until it is ended.
+		if err := endBranchWriters(ctx, tree.Root); err != nil {
+			slog.WarnContext(ctx, "programs of an earlier engine may still use a worker's folder", "job_id", tree.JobID, "err", err)
+		}
 		if !tree.Present || !adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(tree.Root)) {
 			continue
 		}

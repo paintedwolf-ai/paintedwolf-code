@@ -250,7 +250,7 @@ func markBranchNeedsRebuild(root string) error {
 // SettleBranchRuntime proves a worker's runtime is gone before its data may be deleted. A view
 // this process serves releases through its adapter; anything else settles by recorded identity.
 func (m *Manager) SettleBranchRuntime(ctx context.Context, jobID, root string) error {
-	if err := endBranchWriters(root); err != nil {
+	if err := endBranchWriters(ctx, root); err != nil {
 		return err
 	}
 	if m.recovery == nil {

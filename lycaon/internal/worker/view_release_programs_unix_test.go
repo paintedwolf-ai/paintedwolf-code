@@ -107,6 +107,26 @@ func TestAWorkersFolderOutlivesEveryProgramStartedThere(t *testing.T) {
 	}
 }
 
+// After an engine was killed its companion may have failed too. The next engine
+// knows only what is on disk, and ends the programs left in a copied folder when
+// it starts. The folder and what it holds stay for the worker.
+func TestTheNextEngineEndsProgramsLeftInAWorkersFolder(t *testing.T) {
+	fixture := newLayeredWorkerFixture(t, nil)
+	task := fixture.claim(t)
+	cmd, writer := startWriter(t, task.WorkspaceRoot, "wait")
+	testutil.FailErr(t, "record command", workspace.BranchProcessRecorder(task.WorkspaceRoot)(cmd.Process.Pid))
+	go func() { _ = cmd.Wait() }()
+
+	_, err := fixture.manager.RecoverWorkerViews(t.Context())
+	testutil.FailErr(t, "start the next engine", err)
+	if writer.Phase().MayRun() {
+		t.Error("the program still writes into the worker's folder")
+	}
+	if _, err := os.Stat(filepath.Join(task.WorkspaceRoot, "written")); err != nil {
+		t.Errorf("the worker's folder lost what was written: %v", err)
+	}
+}
+
 // Whoever ends a worker's jobs learns when a program of theirs may be left, and
 // the worker's folder stays exactly as long as that program does.
 func TestEveryStopOfAWorkersJobsSaysWhatItLeft(t *testing.T) {

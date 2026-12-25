@@ -36,7 +36,7 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 	if err := branchVolumeAvailable(root); err != nil {
 		return err
 	}
-	if err := endBranchWriters(root); err != nil {
+	if err := endBranchWriters(ctx, root); err != nil {
 		return err
 	}
 	jobID := jobIDForBranch(root)

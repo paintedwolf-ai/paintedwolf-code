@@ -214,7 +214,7 @@ func settleBranchLayeredView(ctx context.Context, branchRoot string, view *branc
 }
 
 // BranchProcessRecorder returns the launch hook naming each process started in branchRoot, so that the
-// folder stays until it has ended: in the recovery record of a mounted view, else in memory. The view is
+// folder stays until it has ended: in the recovery record of a mounted view, else in the branch's metadata. The view is
 // looked up at each start because recovery can rebuild it on another adapter.
 func BranchProcessRecorder(branchRoot string) func(pid int) error {
 	clean := filepath.Clean(branchRoot)

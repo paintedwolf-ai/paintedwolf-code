@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/exec"
@@ -154,14 +153,19 @@ func (c *Coordinator) RecordWorkerProcess(workerID, viewID string, process adapt
 	if !ok {
 		return fmt.Errorf("%w: no recorded view %s for worker %s", ErrCorruptRecoveryMetadata, viewID, workerID)
 	}
-	live := ident.RecordedProcesses[:0]
-	for _, recorded := range ident.RecordedProcesses {
-		if first, thisBoot := recorded.Incarnation(); thisBoot && exec.RecordedMayRun(first) {
-			live = append(live, recorded)
+	ident.RecordedProcesses = append(StillRunning(ident.RecordedProcesses), process)
+	return c.RecordMountIdentity(ident)
+}
+
+// StillRunning returns the recorded commands of which a program may still run.
+func StillRunning(recorded []adapter.ProcessIdentity) []adapter.ProcessIdentity {
+	var running []adapter.ProcessIdentity
+	for _, process := range recorded {
+		if first, thisBoot := process.Incarnation(); thisBoot && exec.RecordedMayRun(first) {
+			running = append(running, process)
 		}
 	}
-	ident.RecordedProcesses = slices.Concat(live, []adapter.ProcessIdentity{process})
-	return c.RecordMountIdentity(ident)
+	return running
 }
 
 // SettleRecordedWriters stops the recorded writers of a view this engine is about to release.
