@@ -7544,7 +7544,7 @@ export interface components {
             is_draft: boolean;
             /** @description Durable save-to-folder progress, or null when no transition is active. */
             promotion: components["schemas"]["ProjectPromotion"] | null;
-            /** @description The project's old draft folder after saving to a folder. Absent once it is known to be gone or empty. */
+            /** @description A folder that can hold files of the person after a save to a folder: the old draft folder once the project is saved, absent when it is known to be gone or empty; or the prepared copy of a save that stopped while the chosen folder was set aside. */
             leftover_draft_path?: string;
             /**
              * Format: date-time

@@ -221,6 +221,7 @@ func promotionFromRow(row db.ProjectPromotions) (*Promotion, error) {
 		SourceSHA256:        row.SourceSha256,
 		ManifestSHA256:      row.ManifestSha256,
 		DestinationIdentity: row.DestinationIdentity,
+		CancelRequested:     row.CancelRequested != 0,
 		RecoveryCode:        PromotionRecoveryCode(row.RecoveryCode),
 		CreatedAt:           createdAt,
 		UpdatedAt:           updatedAt,

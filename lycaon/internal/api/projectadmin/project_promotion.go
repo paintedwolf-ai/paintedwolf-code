@@ -111,6 +111,10 @@ func (s *Promotion) executeDraftPromote(ctx context.Context, id string) (_ *proj
 	if before.Promotion == nil {
 		return nil, fmt.Errorf("%w: %s", project.ErrPromotionNotFound, id)
 	}
+	if before.Promotion.CancelRequested {
+		s.Registry.SetPromotionOutcome(id, outcome)
+		return s.PromotionEngine().Cancel(ctx, id)
+	}
 	outcome.WaitingFor, err = s.Sessions.ProjectControl.PromotionWaitsFor(ctx, id)
 	if err != nil {
 		return nil, err
@@ -122,6 +126,9 @@ func (s *Promotion) executeDraftPromote(ctx context.Context, id string) (_ *proj
 	p, err := s.PromotionEngine().Run(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	if p.IsDraft {
+		return p, nil
 	}
 	if s.sourceViews != nil {
 		s.sourceViews.InvalidateProjectSourceViews(id)

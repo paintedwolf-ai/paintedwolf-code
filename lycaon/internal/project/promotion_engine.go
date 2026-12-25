@@ -195,6 +195,9 @@ func (e *PromotionEngine) Run(ctx context.Context, projectID string) (*Project, 
 			return nil, err
 		}
 		var p *Project
+		if promotion.CancelRequested {
+			return e.Cancel(ctx, projectID)
+		}
 		if err = validatePromotionPaths(promotion); err == nil {
 			switch promotion.Phase {
 			case PromotionQueued:
@@ -210,26 +213,39 @@ func (e *PromotionEngine) Run(ctx context.Context, projectID string) (*Project, 
 			}
 		}
 		if err != nil {
-			if ctx.Err() != nil {
-				// The engine ends. The step itself has not failed.
-				err = errors.Join(ctx.Err(), err)
-			}
-			if isPromotionStoreFailure(err) {
-				return nil, err
-			}
-			code := promotionRecoveryCode(err)
-			if _, advErr := e.registry.AdvancePromotion(
-				context.WithoutCancel(ctx), projectID, promotion.Phase, promotion.Phase,
-				promotion.SourceSHA256, promotion.ManifestSHA256, code,
-			); advErr != nil && !isWhollyExemptBookkeepingError(advErr) {
-				return nil, fmt.Errorf("record promotion failure (%w): %w", err, advErr)
-			}
-			return nil, &PromotionStepError{Phase: promotion.Phase, Code: code, Err: err}
+			return nil, e.recordStop(ctx, promotion, err)
 		}
 		if p != nil && p.Promotion == nil {
 			return p, nil
 		}
 	}
+}
+
+// recordStop keeps the phase of a promotion that a step could not finish, with
+// the reason, and returns the error its caller reports.
+func (e *PromotionEngine) recordStop(ctx context.Context, promotion *Promotion, err error) error {
+	if ctx.Err() != nil {
+		// The engine ends. The step itself has not failed.
+		err = errors.Join(ctx.Err(), err)
+	}
+	var storeErr *promotionStoreError
+	if errors.As(err, &storeErr) {
+		return err
+	}
+	canceled := errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+	if canceled && !promotion.CancelRequested {
+		return err
+	}
+	code := promotionRecoveryCode(err)
+	if _, advErr := e.registry.RecordPromotionStop(
+		context.WithoutCancel(ctx), promotion.ProjectID, promotion.Phase, code,
+	); advErr != nil && !isWhollyExemptBookkeepingError(advErr) {
+		return fmt.Errorf("record promotion failure (%w): %w", err, advErr)
+	}
+	if canceled {
+		return err
+	}
+	return &PromotionStepError{Phase: promotion.Phase, Code: code, Err: err}
 }
 
 // Cancel removes an uncommitted intent and restores the chosen empty folder.
@@ -241,24 +257,33 @@ func (e *PromotionEngine) Cancel(ctx context.Context, projectID string) (*Projec
 	if err := validatePromotionPaths(promotion); err != nil {
 		return nil, err
 	}
+	if promotion.Phase == PromotionCommitted {
+		return nil, fmt.Errorf("%w: committed promotion cannot be canceled", ErrPromotionPhase)
+	}
+	// Record the wish to cancel before moving any folder so later hooks and
+	// restarts continue the cancel and never advance or commit the save.
+	if !promotion.CancelRequested {
+		updated, reqErr := e.registry.RequestPromotionCancel(context.WithoutCancel(ctx), projectID)
+		if reqErr != nil {
+			return nil, wrapPromotionStoreError("record promotion cancel", reqErr)
+		}
+		promotion = updated
+	}
 	switch promotion.Phase {
 	case PromotionQueued:
-		if err := restoreDestinationAfterInterruptedStage(promotion); err != nil {
-			return nil, err
-		}
-		if err := os.RemoveAll(promotion.StagePath); err != nil {
-			return nil, err
+		err = restoreDestinationAfterInterruptedStage(promotion)
+		if err == nil {
+			err = os.RemoveAll(promotion.StagePath)
 		}
 	case PromotionStaged, PromotionInstalled:
-		if err := rollbackInstall(ctx, promotion); err != nil {
-			return nil, err
-		}
-	case PromotionCommitted:
-		return nil, fmt.Errorf("%w: committed promotion cannot be canceled", ErrPromotionPhase)
+		err = rollbackInstall(ctx, promotion)
 	default:
 		return nil, fmt.Errorf("%w: unknown phase %q", ErrPromotionPhase, promotion.Phase)
 	}
-	return e.registry.CancelPromotion(ctx, projectID)
+	if err != nil {
+		return nil, e.recordStop(ctx, promotion, err)
+	}
+	return e.registry.CancelPromotion(context.WithoutCancel(ctx), projectID)
 }
 
 func (e *PromotionEngine) stage(ctx context.Context, promotion *Promotion) error {
@@ -581,7 +606,9 @@ func restoreDestinationAfterInterruptedStage(promotion *Promotion) error {
 }
 
 // rollbackInstall returns the chosen folder to its state before the install. It
-// goes on from whatever an interrupted install or rollback left on disk.
+// goes on from whatever an interrupted install or rollback left on disk. Files
+// in the prepared copy that the host did not write are kept and named, and do
+// not block putting the chosen folder back.
 func rollbackInstall(ctx context.Context, promotion *Promotion) error {
 	stageExists, err := promotionPathExists(promotion.StagePath)
 	if err != nil {
@@ -592,28 +619,33 @@ func rollbackInstall(ctx context.Context, promotion *Promotion) error {
 		return err
 	}
 	// The original folder waits at the reservation from the first rename of the
-	// install until the last one of the rollback.
+	// install until the chosen folder is put back.
 	if reservationExists {
 		destinationExists, err := promotionPathExists(promotion.DestinationPath)
 		if err != nil {
 			return err
 		}
-		if stageExists == destinationExists {
+		if stageExists && destinationExists {
 			return fmt.Errorf("installed promotion cannot restore its destination")
 		}
 		if destinationExists {
 			if err := os.Rename(promotion.DestinationPath, promotion.StagePath); err != nil {
 				return fmt.Errorf("uninstall promoted workspace: %w", err)
 			}
-		}
-		if err := verifyUninstalled(ctx, promotion); err != nil {
-			// A rename replaces no folder that holds files.
-			return errors.Join(err, os.Rename(promotion.StagePath, promotion.DestinationPath))
+			stageExists = true
 		}
 		if err := os.Rename(promotion.ReservationPath, promotion.DestinationPath); err != nil {
-			_ = os.Rename(promotion.StagePath, promotion.DestinationPath)
+			if destinationExists {
+				return errors.Join(fmt.Errorf("restore chosen folder: %w", err), os.Rename(promotion.StagePath, promotion.DestinationPath))
+			}
 			return fmt.Errorf("restore chosen folder: %w", err)
 		}
+	}
+	if !stageExists {
+		return nil
+	}
+	if err := verifyUninstalled(ctx, promotion); err != nil {
+		return err
 	}
 	if err := os.RemoveAll(promotion.StagePath); err != nil {
 		return fmt.Errorf("remove canceled stage: %w", err)
@@ -629,7 +661,7 @@ func verifyUninstalled(ctx context.Context, promotion *Promotion) error {
 		return fmt.Errorf("hash uninstalled workspace: %w", err)
 	}
 	if digest != promotion.ManifestSHA256 {
-		return fmt.Errorf("installed workspace changed; it was preserved")
+		return fmt.Errorf("prepared workspace changed; it was preserved")
 	}
 	return nil
 }
