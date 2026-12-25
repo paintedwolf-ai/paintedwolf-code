@@ -93,7 +93,7 @@ type programFallbackRecorder interface {
 // leaves unpacked files without an origin.
 func (r *programRun) folderUnpackObserver(ctx context.Context) func(archivePath, destFolder string) error {
 	return func(archivePath, destFolder string) error {
-		if r.fallback == nil || r.root.Identity.ProgramID == "" {
+		if r.provenance.fallback == nil || r.root.Identity.ProgramID == "" {
 			return nil
 		}
 		stored, err := r.storedCustody(ctx)
@@ -110,7 +110,7 @@ func (r *programRun) folderUnpackObserver(ctx context.Context) func(archivePath,
 		}
 		combined := appendUniqueProvenanceStrings(nil, r.provenance.origins.of(normDest, stored)...)
 		combined = appendUniqueProvenanceStrings(combined, urls...)
-		return r.fallback.RecordProgramPublicationFallback(ctx, evidence.ProgramProvenanceTarget{
+		return r.provenance.fallback.RecordProgramPublicationFallback(ctx, evidence.ProgramProvenanceTarget{
 			SessionID:     r.tc.Identity.SessionID,
 			ChatSessionID: r.tc.ChatSessionID(),
 			ProjectDir:    r.projectDir(),

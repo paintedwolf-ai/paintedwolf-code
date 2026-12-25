@@ -41,6 +41,7 @@ type programProvenanceState struct {
 	areas                [2]projectroot.SessionAreas
 	activeTrackers       []*opProvenanceTracker
 	custodyErr           error
+	fallback             programFallbackRecorder
 	printedPages         []evidence.DeliveredPage
 }
 

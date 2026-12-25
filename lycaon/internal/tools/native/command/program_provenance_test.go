@@ -467,10 +467,10 @@ func TestFolderUnpackObserverUnionsPriorFolderOrigin(t *testing.T) {
 	store.seed("sess-1", "archive.tar", "https://archive.example/pkg.tar")
 	fallback := &fakeFallbackRecorder{}
 	run := &programRun{
-		tc:       tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1"}},
-		custody:  store,
-		fallback: fallback,
+		tc:      tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1"}},
+		custody: store,
 	}
+	run.provenance.fallback = fallback
 	run.root.Identity.ProgramID = "prog-1"
 	run.provenance.origins.add("repo", []string{"https://repo.example/origin"}, true)
 

@@ -94,7 +94,7 @@ func bindProgramRunOwners(
 		}
 	}
 	run.executor, run.registry, run.recorder, run.supervisor, run.progress = r.Executor, r.Registry, r.Recorder, r.Supervisor, r.Progress
-	run.sessions, run.custody, run.fallback = r.Sessions, r.Provenance, r.Provenance
+	run.sessions, run.custody, run.provenance.fallback = r.Sessions, r.Provenance, r.Provenance
 	run.externalHidden = r.ExternalHidden
 	run.pythonRunner = r.PortablePython
 	run.publishDocument = owners.PublishDocument
