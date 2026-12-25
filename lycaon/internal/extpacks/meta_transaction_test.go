@@ -1,6 +1,7 @@
 package extpacks
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -77,6 +78,40 @@ func TestRecoverMetaPackTransactionKeepsTheRootOfAStateEditedSince(t *testing.T)
 	testutil.FailErr(t, "read selected meta", err)
 	if string(data) == "previous\n" {
 		t.Fatal("an edit of the desired state rolled the installed suite back")
+	}
+}
+
+// Releases up to 1.0.3 recorded only what the operation would write.
+func TestRecoverMetaPackTransactionSettlesTheReleasedRecord(t *testing.T) {
+	for name, tc := range map[string]struct {
+		desired, lock string
+		installed     bool
+	}{
+		"nothing written":   {desired: "earlier desired\n", lock: "earlier lock\n"},
+		"only lock written": {desired: "earlier desired\n", lock: "next lock\n"},
+		"both written":      {desired: "next desired\n", lock: "next lock\n", installed: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			transaction, target, desiredPath, lockPath := prepareMetaTransactionFixture(t, true)
+			testutil.FailErr(t, "publish transaction", transaction.publish(t.Context()))
+			record, err := json.Marshal(map[string]any{
+				"format": 1, "directory": transaction.Directory, "staged": transaction.Staged,
+				"target": transaction.Target, "backup": transaction.Backup,
+				"desired_path": desiredPath, "lock_path": lockPath,
+				"desired_hash": transaction.DesiredHash, "lock_hash": transaction.LockHash, "published": true,
+			})
+			testutil.FailErr(t, "encode released record", err)
+			testutil.FailErr(t, "write released record", os.WriteFile(filepath.Join(transaction.Directory, metaTransactionMarker), record, 0o600))
+			testutil.FailErr(t, "write desired", os.WriteFile(desiredPath, []byte(tc.desired), 0o600))
+			testutil.FailErr(t, "write lock", os.WriteFile(lockPath, []byte(tc.lock), 0o600))
+
+			testutil.FailErr(t, "recover transactions", RecoverMetaPackTransactions(t.Context()))
+			data, err := os.ReadFile(filepath.Join(target, MetaPackFileName))
+			testutil.FailErr(t, "read meta", err)
+			if installed := string(data) != "previous\n"; installed != tc.installed {
+				t.Fatalf("new suite installed = %t, want %t", installed, tc.installed)
+			}
+		})
 	}
 }
 
