@@ -177,16 +177,13 @@ func normalizePlanPaths(paths []string) []string {
 	return out
 }
 
-func promoteSequence(
+// pruneBlockedPromoteCandidates removes any entry whose PromoteAfter names an
+// overlay outside pending, iterating to a fixed point so transitive dependents
+// are excluded as well.
+func pruneBlockedPromoteCandidates(
 	entries []api.OverlayMergePlanEntry,
 	pending map[string]struct{},
-	shared []api.OverlayMergeSharedPath,
-) []string {
-	if len(entries) == 0 {
-		return nil
-	}
-	// An entry that waits on a result outside the recommendation cannot be
-	// recommended ahead of it; prune transitively until fixed point.
+) ([]api.OverlayMergePlanEntry, map[string]struct{}) {
 	allowed := make(map[string]struct{}, len(pending))
 	for id := range pending {
 		allowed[id] = struct{}{}
@@ -211,7 +208,7 @@ func promoteSequence(
 		}
 	}
 	if len(allowed) == 0 {
-		return nil
+		return nil, nil
 	}
 	filtered := make([]api.OverlayMergePlanEntry, 0, len(allowed))
 	for _, entry := range entries {
@@ -219,8 +216,21 @@ func promoteSequence(
 			filtered = append(filtered, entry)
 		}
 	}
-	entries = filtered
-	pending = allowed
+	return filtered, allowed
+}
+
+func promoteSequence(
+	entries []api.OverlayMergePlanEntry,
+	pending map[string]struct{},
+	shared []api.OverlayMergeSharedPath,
+) []string {
+	if len(entries) == 0 {
+		return nil
+	}
+	entries, pending = pruneBlockedPromoteCandidates(entries, pending)
+	if len(pending) == 0 {
+		return nil
+	}
 	inDegree := map[string]int{}
 	blockedBy := map[string][]string{}
 	for id := range pending {
