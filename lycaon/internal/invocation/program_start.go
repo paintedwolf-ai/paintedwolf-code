@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -108,7 +109,7 @@ func insertProgram(ctx context.Context, tx *sql.Tx, in toolcontract.ProgramStart
 	if state != api.InvocationStatusRunning {
 		return fmt.Errorf("program parent is not running")
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE invocation_receipts SET owner_started = 1, invoked = NULL WHERE id = ? AND status = 'running'`, in.Version.ParentReceiptID); err != nil {
+	if _, err := db.New(tx).MarkInvocationReceiptStarted(ctx, in.Version.ParentReceiptID); err != nil {
 		return fmt.Errorf("mark program parent started: %w", err)
 	}
 	events, bytes := programTraceFootprint(in)

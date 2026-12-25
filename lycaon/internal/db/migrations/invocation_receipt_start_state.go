@@ -32,7 +32,7 @@ const (
 	invocationReceiptInvokedNext     = "owner_started INTEGER NOT NULL DEFAULT 0 CHECK (owner_started IN (0,1)),\n    invoked INTEGER CHECK (invoked IN (0,1)),"
 	invocationReceiptSettledAt       = "settled_at TEXT,"
 	invocationReceiptStartCheck      = "settled_at TEXT,\n    CHECK (invoked IS NOT NULL OR owner_started = 1),"
-	invocationReceiptOwnerBackfill   = "CASE WHEN invoked = 1 THEN 1 ELSE 0 END"
+	invocationReceiptOwnerBackfill   = "CASE WHEN invoked = 1 OR status = 'running' OR (status = 'interrupted' AND invoked = 0) THEN 1 ELSE 0 END"
 )
 
 func applyInvocationReceiptStartState(ctx context.Context, tx *sql.Tx) error {
