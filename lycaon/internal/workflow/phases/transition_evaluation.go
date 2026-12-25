@@ -72,15 +72,15 @@ type TransitionEvaluation struct {
 
 // Met reports whether the transition may be taken.
 func (e TransitionEvaluation) Met() bool {
-	_, refused := e.refusal()
+	_, refused := e.Refusal()
 	return !refused && len(e.Checks) > 0
 }
 
-// refusal is the first check that stops the transition, in evaluation order.
+// Refusal is the first check that stops the transition, in evaluation order.
 // Within a contiguous group of phase-gate or entry checks, a failed read
 // takes precedence over an unmet gate regardless of order while each single
 // check keeps its own result in Checks.
-func (e TransitionEvaluation) refusal() (TransitionCheck, bool) {
+func (e TransitionEvaluation) Refusal() (TransitionCheck, bool) {
 	for i, check := range e.Checks {
 		if check.State == CheckMet {
 			continue

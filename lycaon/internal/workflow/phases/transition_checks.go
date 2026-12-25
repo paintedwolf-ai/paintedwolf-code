@@ -3,8 +3,10 @@ package phases
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowgates "github.com/lycaon/lycaon/internal/workflow/gates"
@@ -103,7 +105,7 @@ func (m *Service) choiceChecks(ctx context.Context, run *api.WorkflowRun, manife
 	if when == "" {
 		return nil
 	}
-	armed, err := m.ChoiceTransitionArmed(ctx, run, manifest, edge, vars)
+	armed, err := m.evaluateChoiceWhen(ctx, run, manifest, when, vars)
 	switch {
 	case err != nil:
 		return []TransitionCheck{unmetCheck(CheckEntry, when, ReasonEvaluationFailed, err)}
@@ -112,6 +114,26 @@ func (m *Service) choiceChecks(ctx context.Context, run *api.WorkflowRun, manife
 	default:
 		return []TransitionCheck{metCheck(CheckEntry, when)}
 	}
+}
+
+func (m *Service) evaluateChoiceWhen(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, when string, vars map[string]any) (bool, error) {
+	var sess *api.Session
+	if m.Sessions != nil {
+		var err error
+		if sess, err = m.Sessions.Get(ctx, run.SessionID); err != nil {
+			return false, fmt.Errorf("read session for workflow choice: %w", err)
+		}
+	}
+	ec := conditions.EvalContextFromRun(ctx, sess, run, vars)
+	ec.PhaseDeclaresHumanApproval = declaresHumanApproval(manifest, run.CurrentPhase)
+	if m.Registry == nil {
+		return false, nil
+	}
+	node, err := m.Registry.ParseExpression(when)
+	if err != nil {
+		return false, err
+	}
+	return m.Registry.EvaluateExpression(node, ec)
 }
 
 // phaseGateChecks evaluates what the current phase needs to complete. The

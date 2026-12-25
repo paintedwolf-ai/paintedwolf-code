@@ -4,6 +4,7 @@ import (
 	"context"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowgates "github.com/lycaon/lycaon/internal/workflow/gates"
+	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -21,7 +22,7 @@ type ObligationStatus interface {
 	Status(context.Context, *api.WorkflowRun, workflowdef.PhaseDef) []api.WorkflowRunObligation
 }
 type ChoiceTransitions interface {
-	ChoiceTransitionArmed(context.Context, *api.WorkflowRun, workflowdef.Manifest, workflowdef.PhaseTransitionDef, map[string]any) (bool, error)
+	EvaluateTransition(context.Context, *api.WorkflowRun, workflowphases.TransitionRequest) workflowphases.TransitionEvaluation
 }
 
 type StartProposal interface {

@@ -48,7 +48,7 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 	evaluation := m.EvaluateTransition(ctx, run, TransitionRequest{
 		ExpectedRevision: runstate.ExpectedRevision(ctx), EdgeID: transitionID, Actor: actor, AskRound: inAskRound(ctx),
 	})
-	if check, refused := evaluation.refusal(); refused {
+	if check, refused := evaluation.Refusal(); refused {
 		if errors.Is(check.refusal, runstate.ErrTransitionUnknown) || errors.Is(check.refusal, runstate.ErrTransitionNotArmed) {
 			return nil, fmt.Errorf("%w: %q", check.refusal, transitionID)
 		}
@@ -129,30 +129,6 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 	return m.convergeEnteredPhases(ctx, run, manifest)
 }
 
-func (m *Service) ChoiceTransitionArmed(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, edge workflowdef.PhaseTransitionDef, vars map[string]any) (bool, error) {
-	when := strings.TrimSpace(edge.When)
-	if when == "" {
-		return true, nil
-	}
-	var sess *api.Session
-	if m.Sessions != nil {
-		var err error
-		if sess, err = m.Sessions.Get(ctx, run.SessionID); err != nil {
-			return false, fmt.Errorf("read session for workflow choice: %w", err)
-		}
-	}
-	ec := conditions.EvalContextFromRun(ctx, sess, run, vars)
-	ec.PhaseDeclaresHumanApproval = declaresHumanApproval(manifest, run.CurrentPhase)
-	if m.Registry == nil {
-		return false, nil
-	}
-	node, err := m.Registry.ParseExpression(when)
-	if err != nil {
-		return false, err
-	}
-	return m.Registry.EvaluateExpression(node, ec)
-}
-
 // clearChoiceEntryProofs resets evidence scoped to the target phase.
 func clearChoiceEntryProofs(vars map[string]any, target workflowdef.PhaseDef) map[string]any {
 	vars = runstate.CloneVars(vars)
@@ -163,6 +139,7 @@ func clearChoiceEntryProofs(vars map[string]any, target workflowdef.PhaseDef) ma
 		}
 		vars = runstate.SetGateSatisfied(vars, gate, false)
 	}
+	vars = runstate.ClearTopologyStages(vars, target.BoundStages())
 	conditions.DeleteDotPath(vars, "phase_skipped."+target.ID)
 	vars = runstate.SetHostVar(vars, runstate.ReviewLoopAttemptPath(target.ID), "0")
 	return vars
