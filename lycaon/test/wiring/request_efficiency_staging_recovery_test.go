@@ -195,6 +195,63 @@ func verifyRecalledRetainedSource(t *testing.T, h *Harness, ownerCtx context.Con
 	}
 }
 
+// verifyDerivedRecentSeededSourceRecall derives the newest seeded tool record
+// at or below the proven summarized boundary from canonical storage
+// independently of continuation source survival, requires its exact ID and
+// handle in the bounded continuation, and verifies recall recovers its body.
+func verifyDerivedRecentSeededSourceRecall(t *testing.T, h *Harness, ownerCtx context.Context, sess *wire.Session, workspace string, cont *messageview.Continuation) {
+	t.Helper()
+	canonical, err := h.Store.Transcript.GetMessages(ownerCtx, sess.ID)
+	testutil.FailErr(t, "read canonical transcript for recall target", err)
+	var target *wire.Message
+	for i := len(canonical) - 1; i >= 0; i-- {
+		m := &canonical[i]
+		if m.Ord > 0 && m.Ord <= cont.SummaryThroughOrd &&
+			strings.HasPrefix(m.ID, "seed-tool-") && len(m.EvidenceHandles) > 0 && m.ToolResult != nil {
+			target = m
+			break
+		}
+	}
+	if target == nil {
+		t.Fatalf("no seeded tool record found at or below SummaryThroughOrd=%d", cont.SummaryThroughOrd)
+	}
+	wantHandle := target.EvidenceHandles[0]
+	found := false
+	for _, src := range cont.Sources {
+		if src.MessageID == target.ID && slices.Contains(src.Handles, wantHandle) {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("durable continuation missing derived recent summarized source %s (%s) at ord %d (SummaryThroughOrd=%d)",
+			target.ID, wantHandle, target.Ord, cont.SummaryThroughOrd)
+	}
+	rawRecall, err := h.ToolRegistry.Run(
+		ownerCtx,
+		recall.ToolName,
+		map[string]any{
+			"history": map[string]any{
+				"through_ord": cont.ThroughOrd,
+				"message_id":  target.ID,
+				"format":      "record",
+			},
+		},
+		h.CoordinatorToolContext(t, ownerCtx, sess, workspace),
+	)
+	testutil.FailErr(t, "recall derived recent compacted source", err)
+	var recalled recall.Result
+	testutil.FailErr(t, "decode recall result", json.Unmarshal([]byte(rawRecall), &recalled))
+	wantPrefix := target.ToolResult.Content
+	if idx := strings.Index(wantPrefix, ":"); idx > 0 {
+		wantPrefix = wantPrefix[:idx+1]
+	}
+	if recalled.Resolution != recall.ResolutionMatched || recalled.History == nil || len(recalled.History.Entries) != 1 ||
+		!strings.Contains(recalled.History.Entries[0].Content, wantPrefix) {
+		t.Fatalf("recall did not recover underlying evidence for %s (want prefix %q): %+v", target.ID, wantPrefix, recalled)
+	}
+}
+
 func testRequestEfficiencyStagedRecovery(t *testing.T) {
 	ctx := t.Context()
 

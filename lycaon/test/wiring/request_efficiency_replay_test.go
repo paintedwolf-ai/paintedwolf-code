@@ -23,7 +23,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/programtest"
-	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -747,42 +746,14 @@ waitPark:
 	if !ok || validBeforeClose.Continuation == nil {
 		t.Fatal("expected valid continuation view before close")
 	}
-	if validBeforeClose.Continuation.SummaryThroughOrd <= 0 {
-		t.Fatal("durable view lost summary coverage")
+	if validBeforeClose.Continuation.SummaryThroughOrd < settled.SummaryThroughOrd {
+		t.Fatalf("durable view dropped staged summary watermark: got %d, want >= %d",
+			validBeforeClose.Continuation.SummaryThroughOrd, settled.SummaryThroughOrd)
 	}
 	if len(validBeforeClose.Continuation.Summary.Facts) != 8 {
 		t.Fatalf("durable continuation facts = %d, want 8", len(validBeforeClose.Continuation.Summary.Facts))
 	}
-	var retainedSource *messageview.ContinuationSource
-	for i := range validBeforeClose.Continuation.Sources {
-		src := &validBeforeClose.Continuation.Sources[i]
-		if src.MessageID == "seed-tool-26" && slices.Contains(src.Handles, "command#25") {
-			retainedSource = src
-			break
-		}
-	}
-	if retainedSource == nil {
-		t.Fatal("durable continuation record missing seeded source seed-tool-26 (command#25)")
-	}
-	rawRecall, err := h.ToolRegistry.Run(
-		ownerCtx,
-		recall.ToolName,
-		map[string]any{
-			"history": map[string]any{
-				"through_ord": validBeforeClose.Continuation.ThroughOrd,
-				"message_id":  retainedSource.MessageID,
-				"format":      "record",
-			},
-		},
-		h.CoordinatorToolContext(t, ownerCtx, sess, workspace),
-	)
-	testutil.FailErr(t, "recall retained compacted source", err)
-	var recalled recall.Result
-	testutil.FailErr(t, "decode recall result", json.Unmarshal([]byte(rawRecall), &recalled))
-	if recalled.Resolution != recall.ResolutionMatched || recalled.History == nil || len(recalled.History.Entries) != 1 ||
-		!strings.Contains(recalled.History.Entries[0].Content, "File 26 body:") {
-		t.Fatalf("recall did not recover underlying evidence for %s: %+v", retainedSource.MessageID, recalled)
-	}
+	verifyDerivedRecentSeededSourceRecall(t, h, ownerCtx, sess, workspace, validBeforeClose.Continuation)
 	testutil.FailErr(t, "close initial host", h.Close())
 
 	reopen1 := BuildForTestAt(t, storeDir, WithLLMClient(client))
