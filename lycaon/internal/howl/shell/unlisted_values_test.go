@@ -148,6 +148,9 @@ func TestUnlistedValueParameterMustCompareToColumn(t *testing.T) {
 		if err := cur.Close(); err != nil {
 			t.Fatalf("%s close: %v", query, err)
 		}
+		if err := reader.Close(); err != nil {
+			t.Fatalf("%s reader close: %v", query, err)
+		}
 		return reader.UnlistedValues()
 	}
 	if found := runWithParam("SELECT body FROM messages WHERE role = ?", Parameters{Positional: []any{"model"}}); len(found) != 1 || found[0].Column != "role" {
