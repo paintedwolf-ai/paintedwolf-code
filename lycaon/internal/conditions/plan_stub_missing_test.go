@@ -35,3 +35,26 @@ func TestPlanStubMissingRequiredComplete(t *testing.T) {
 		t.Fatalf("complete stub missing=%v", got)
 	}
 }
+
+// A plan section is a heading of its level outside a code block, with its own
+// text: a subsection of the same name or an example in a fence is none.
+func TestPlanSectionsAreHeadingsOfTheirLevel(t *testing.T) {
+	cases := []struct {
+		name, plan, want string
+	}{
+		{"own text up to the next section", "## Goal\n\nship\n\n### Detail\n\nmore\n\n## Approach\n\nx\n", "ship\n\n### Detail\n\nmore"},
+		{"subsection", "## Notes\n\n### Goal\n\nship\n", ""},
+		{"longer heading", "## Goals and more\n\nship\n", ""},
+		{"mentioned in a sentence", "Write ## Goal\n\nship\n", ""},
+		{"fenced", "```\n## Goal\n\nship\n```\n", ""},
+		{"fence inside the section", "## Goal\n\n```\n## Approach\n```\n", "```\n## Approach\n```"},
+		{"title ends the section", "## Goal\n\n# Plan\n\nship\n", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := (conditions.PlanSection{Heading: "## Goal"}).Content(tc.plan); got != tc.want {
+				t.Fatalf("content = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

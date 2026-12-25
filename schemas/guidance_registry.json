@@ -3015,17 +3015,11 @@
       "emit": "guard:source_history",
       "summary": "Content for source version is unavailable{% if paintedwolf.side %} on the {{ paintedwolf.side }} side ({{ paintedwolf.state }}){% endif %} — {{ paintedwolf.detail }}."
     },
-    "SPEC_POSTURE_BREAKING_REQUIRED": {
-      "branch_instruction": "Capture breaking policy in Phase 0",
-      "category": "recoverable",
-      "emit": "rule:spec",
-      "summary": "Breaking-change policy required before research or critic Tasks"
-    },
     "SPEC_POSTURE_DELEGATION_FORBIDDEN": {
-      "branch_instruction": "Finish plan workflow before delegation tools",
+      "branch_instruction": "While planning, start a new worker for each research question or critique",
       "category": "recoverable",
       "emit": "rule:spec",
-      "summary": "Delegation/implement tools are forbidden until the plan workflow is complete"
+      "summary": "Delegation waits for the handoff of the approved plan"
     },
     "SPEC_POSTURE_HANDOFF_FORBIDDEN": {
       "branch_instruction": "Advance through the remaining blueprint workflow phases before handoff",
@@ -3064,18 +3058,6 @@
       "emit": "rule:spec",
       "summary": "Critic tasks are blocked until research is satisfied and you have left research."
     },
-    "SPEC_POSTURE_REVIEW_DEPTH_REQUIRED": {
-      "branch_instruction": "Complete Phase 4 review depth before critics",
-      "category": "recoverable",
-      "emit": "rule:spec",
-      "summary": "## Plan review depth required before critic Tasks"
-    },
-    "SPEC_POSTURE_SCOPE_REQUIRED": {
-      "branch_instruction": "Capture scope in Phase 0 before spawning agents",
-      "category": "recoverable",
-      "emit": "rule:spec",
-      "summary": "Plan scope section required before research or critic Tasks"
-    },
     "SPEC_POSTURE_STATE_FORBIDDEN": {
       "branch_instruction": "Keep plan progress in the blueprint workflow; state tracking tools are build-only",
       "category": "recoverable",
@@ -3083,10 +3065,10 @@
       "summary": "State tracking tools are forbidden in spec posture"
     },
     "SPEC_POSTURE_STUB_REQUIRED": {
-      "branch_instruction": "Complete the Phase 1 blueprint stub before starting research workers",
+      "branch_instruction": "Complete the Phase 1 blueprint stub before critics; research workers can start without it",
       "category": "recoverable",
       "emit": "rule:spec",
-      "summary": "Phase 1 plan stub required before starting a plan-writer worker"
+      "summary": "Phase 1 plan stub required before starting a critic"
     },
     "SPEC_POSTURE_UNRESOLVED": {
       "branch_instruction": "Establish spec posture before high-risk tools",

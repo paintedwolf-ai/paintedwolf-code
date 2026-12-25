@@ -81,6 +81,8 @@ var readerScalarBehavioralFamily = map[string]string{
 	"native_edit_limit_mib":            "catalog_and_runner",
 	"runner_inline_wait_seconds":       "catalog_and_runner",
 	"runner_park_seconds":              "catalog_and_runner",
+	"plan_research_depths":             "catalog_and_runner",
+	"plan_stub_headings":               "catalog_and_runner",
 	"profile_can_park_command":         "catalog_and_runner",
 	"profile_command_external_exec":    "catalog_and_runner",
 	"profile_command_mutation":         "catalog_and_runner",

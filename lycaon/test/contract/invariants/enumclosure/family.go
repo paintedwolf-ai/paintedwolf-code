@@ -24,6 +24,8 @@ var Family = invariants.Family{Name: "enum-closure", Invariants: []invariants.In
 	executionCapabilitiesRule,
 	approvalTargetKindsRule,
 	verificationVocabularyRule,
+	commandEffectClassesRule,
+	commandEffectSetsRule,
 }}
 
 // consts returns the constants of a package that keep selects, by name.

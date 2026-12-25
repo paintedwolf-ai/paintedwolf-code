@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -26,12 +25,14 @@ import (
 func TestMockLLMReceivesWorkflowFilteredTools(t *testing.T) {
 	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "ok"}}}))
 	specFix := setupContextualToolsFixtureWithLLM(t, api.SessionPostureSpec, rec)
-	specManifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
-		ID: "spec-tools", Version: "1.0.0", InitialPosture: "spec",
-		PhaseDefs: []workflowdef.PhaseDef{{ID: "work", CompleteWhen: vocabulary.CompleteWhenGatesSatisfied, Gates: []string{"research_satisfied"}}},
-	})
-	specFix.Workflow.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"spec-tools@1.0.0": specManifest})
-	_, err := specFix.Workflow.Starts.StartHuman(t.Context(), specFix.Sess.ID, api.StartWorkflowRunRequest{WorkflowID: specManifest.ID, WorkflowVersion: specManifest.Version})
+	workflows, err := workflowdef.RegistryFromDirs("")
+	testutil.FailErr(t, "load bundled workflows", err)
+	specFix.Workflow.Resolver.Overlay = workflows
+	plan, ok := workflows.FindTriggerMatch("/plan")
+	if !ok {
+		t.Fatal("no bundled workflow starts from /plan")
+	}
+	_, err = specFix.Workflow.Starts.StartHuman(t.Context(), specFix.Sess.ID, api.StartWorkflowRunRequest{WorkflowID: plan.Manifest.ID, WorkflowVersion: plan.Manifest.Version})
 	testutil.FailErr(t, "start spec workflow", err)
 	specFix.Mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
 	if _, err := specFix.Mgr.Submissions.Prompt(context.Background(), specFix.Sess.ID, "hello"); err != nil {
@@ -39,13 +40,12 @@ func TestMockLLMReceivesWorkflowFilteredTools(t *testing.T) {
 	}
 	specSession, err := specFix.Store.Sessions.Get(t.Context(), specFix.Sess.ID)
 	testutil.FailErr(t, "read spec workflow posture", err)
-	if specSession.Posture != api.SessionPostureSpec || !hasTool(rec.LastRequest().Tools, "command") {
-		t.Fatalf("spec workflow lost its reading posture: posture=%s tools=%v", specSession.Posture, toolNames(rec.LastRequest().Tools))
+	// Planning begins with research, before there is a plan: its workers can start.
+	if specSession.Posture != api.SessionPostureSpec || !hasTool(rec.LastRequest().Tools, "command") || !hasTool(rec.LastRequest().Tools, "task") {
+		t.Fatalf("research phase cannot read and start workers: posture=%s tools=%v", specSession.Posture, toolNames(rec.LastRequest().Tools))
 	}
-	for _, tool := range rec.LastRequest().Tools {
-		if tool.Name == "task" {
-			t.Fatalf("spec prompt must not send task: %v", toolNames(rec.LastRequest().Tools))
-		}
+	if hasTool(rec.LastRequest().Tools, "instruct_worker") {
+		t.Fatalf("plan session offers a tool that waits for the handoff: %v", toolNames(rec.LastRequest().Tools))
 	}
 
 	buildRec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "ok"}}}))

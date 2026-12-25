@@ -65,3 +65,9 @@ type RuleOutcome struct {
 	MinRequired       string
 	MaxPlaybook       string
 }
+
+func (o RuleOutcome) GetRejectCode() string        { return o.RejectCode.String() }
+func (o RuleOutcome) GetPhaseRequired() string     { return o.PhaseRequired }
+func (o RuleOutcome) GetPhaseRequiredName() string { return o.PhaseRequiredName }
+func (o RuleOutcome) GetMinRequired() string       { return o.MinRequired }
+func (o RuleOutcome) GetMaxPlaybook() string       { return o.MaxPlaybook }

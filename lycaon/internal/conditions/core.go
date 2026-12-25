@@ -168,6 +168,14 @@ func registerCorePosture(reg *ConditionRegistry) error {
 	}); err != nil {
 		return err
 	}
+	// Project rules may also write a posture as one bare condition name.
+	for _, posture := range api.AllSessionPostureValues() {
+		if err := reg.Register("posture_is_"+string(posture), func(ec EvalContext) (bool, error) {
+			return ec.SessionPosture == posture, nil
+		}); err != nil {
+			return err
+		}
+	}
 	return reg.RegisterParameterized("posture_is:", func(ec EvalContext) (bool, error) {
 		want := suffixAfter(ec.ConditionID, "posture_is:")
 		return want != "" && string(ec.SessionPosture) == want, nil
@@ -431,18 +439,6 @@ func registerCoreRuleFacts(reg *ConditionRegistry) error {
 		name string
 		fn   ConditionFunc
 	}{
-		{"posture_is_spec", func(ec EvalContext) (bool, error) {
-			return ec.SessionPosture == api.SessionPostureSpec, nil
-		}},
-		{"posture_is_build", func(ec EvalContext) (bool, error) {
-			return ec.SessionPosture == api.SessionPostureBuild, nil
-		}},
-		{"posture_is_orchestrate", func(ec EvalContext) (bool, error) {
-			return ec.SessionPosture == api.SessionPostureOrchestrate, nil
-		}},
-		{"posture_is_vet", func(ec EvalContext) (bool, error) {
-			return ec.SessionPosture == api.SessionPostureVet, nil
-		}},
 		{"posture_unresolved", func(ec EvalContext) (bool, error) {
 			return ec.SessionPosture == "", nil
 		}},

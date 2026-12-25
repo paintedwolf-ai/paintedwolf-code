@@ -9,14 +9,17 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
+	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/scan"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -450,29 +453,39 @@ func executionStateCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase,
 	}}, nil
 }
 
-// specPostureOutcome is a posture-rule deny as rules.outcomeFromThen reads
-// it from the bundled host/posture-rules.
-type specPostureOutcome struct{ code, phase, name string }
-
-func (o specPostureOutcome) GetRejectCode() string        { return o.code }
-func (o specPostureOutcome) GetPhaseRequired() string     { return o.phase }
-func (o specPostureOutcome) GetPhaseRequiredName() string { return o.name }
-func (o specPostureOutcome) GetMinRequired() string       { return "" }
-func (o specPostureOutcome) GetMaxPlaybook() string       { return "" }
-
-// specPostureCases render guidance.RenderSpecPostureRejectBlock for denies
-// that name their required phase, as most spec rules do, and one that gives
-// only its number (host/posture-rules/spec.yaml declares both).
+// specPostureCases render guidance.RenderSpecPostureRejectBlock for every
+// bundled rule that names a phase, with and without a bound plan.
 func specPostureCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, error) {
-	knobs := []casegen.Knob{indexKnob("phase", []string{"phase_required", "phase_name"}, []string{"named", "numbered"})}
+	packs, err := rules.LoadBundledRuleConfigs()
+	if err != nil {
+		return nil, err
+	}
+	var phased []rules.RuleEntry
+	var labels []string
+	for _, pack := range packs {
+		for _, rule := range pack.Rules {
+			if rule.Then.Deny.PhaseRequired != "" {
+				phased = append(phased, rule)
+				labels = append(labels, rule.ID)
+			}
+		}
+	}
+	knobs := []casegen.Knob{
+		indexKnob("rule", []string{"phase_required", "phase_name", "required"}, labels),
+		indexKnob("bound", []string{"blueprint_path"}, []string{"", "bound"}),
+	}
 	return []guidanceCase{{
 		unit: "guidance/reject/spec-posture-block", recipient: unscopedRecipient, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
-			out, tool := specPostureOutcome{code: "SPEC_POSTURE_UNRESOLVED", phase: "1", name: "Research depth (stub blueprint)"}, "write"
-			if knobValue[int](knobs, set, "phase") == 1 {
-				out, tool = specPostureOutcome{code: "SPEC_POSTURE_DELEGATION_FORBIDDEN", phase: "1"}, "instruct_worker"
+			eval := rules.EvalContext{EvalContext: conditions.EvalContext{Ctx: ctx}}
+			if knobValue[int](knobs, set, "bound") == 1 {
+				eval.BlueprintPath = settingsoverlay.DirName() + "/blueprints/ship-it.md"
 			}
-			text, err := guidance.RenderSpecPostureRejectBlock(ctx, "sess-spec", tool, out, guidance.PlanProgress{},
+			out, err := phased[knobValue[int](knobs, set, "rule")].Deny(eval)
+			if err != nil {
+				return guidanceRender{}, err
+			}
+			text, err := guidance.RenderSpecPostureRejectBlock(ctx, "sess-spec", "task", *out, guidance.PlanProgress{},
 				map[string]string{"what": "Writes wait for the research phase.", "fix": "Finish the research phase first."}, nil)
 			if err != nil {
 				return guidanceRender{}, err

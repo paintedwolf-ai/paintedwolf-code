@@ -24,11 +24,7 @@ func TestCommandEffectAdmissionRequiresEveryClassAndBoundChildren(t *testing.T) 
 	readonly, _ := NewCommandEffects(CommandReadOnly)
 	mutation, _ := NewCommandEffects(CommandMutation)
 	all := AllCommandEffects()
-	declared, err := NewCommandEffects(CommandReadOnly, CommandMutation, CommandExternalExec, CommandNetworkEgress)
-	if err != nil || all != declared {
-		t.Fatalf("all command effects = %v, want declared %v: %v", all.Classes(), declared.Classes(), err)
-	}
-	for _, class := range declared.Classes() {
+	for _, class := range all.Classes() {
 		bit, err := NewCommandEffects(class)
 		if err != nil || !all.Allows(bit) || (all &^ bit).Allows(all) {
 			t.Fatalf("removing %s did not restrict the full effect set: %v", class, err)

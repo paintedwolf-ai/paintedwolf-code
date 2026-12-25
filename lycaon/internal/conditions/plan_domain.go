@@ -80,13 +80,13 @@ func RegisterPlanDomain(reg *ConditionRegistry, deps RegistryDeps) error {
 			return ctx.ReviewLoopActive, nil
 		}},
 		{"scope_missing", func(ctx EvalContext) (bool, error) {
-			return planSectionMissingEval(ctx, deps, "## Scope", "## Plan implementation scope"), nil
+			return planSectionMissingEval(ctx, deps, PlanScope), nil
 		}},
 		{"breaking_missing", func(ctx EvalContext) (bool, error) {
-			return planSectionMissingEval(ctx, deps, "## Breaking changes", "## Breaking", "## Plan breaking changes"), nil
+			return planSectionMissingEval(ctx, deps, PlanBreaking), nil
 		}},
 		{"review_depth_missing", func(ctx EvalContext) (bool, error) {
-			return planSectionMissingEval(ctx, deps, "## Plan review depth"), nil
+			return planSectionMissingEval(ctx, deps, PlanReviewDepth), nil
 		}},
 		{"implement_workflow_ready", func(ctx EvalContext) (bool, error) {
 			return implementWorkflowReady(ctx, deps)
@@ -103,12 +103,12 @@ func RegisterPlanDomain(reg *ConditionRegistry, deps RegistryDeps) error {
 	return nil
 }
 
-func planSectionMissingEval(ctx EvalContext, deps RegistryDeps, headings ...string) bool {
+func planSectionMissingEval(ctx EvalContext, deps RegistryDeps, section PlanSection) bool {
 	text, ok := planContent(ctx, deps)
 	if !ok {
 		return true
 	}
-	return PlanSectionMissing(text, headings...)
+	return section.Missing(text)
 }
 
 func planContent(ctx EvalContext, deps RegistryDeps) (string, bool) {
@@ -145,17 +145,8 @@ func validatePlanTasks(content string) bool {
 }
 
 func planTechnicallyReady(ctx EvalContext, deps RegistryDeps) (bool, error) {
-	if BoolVar(ctx.Vars, "decomposition_validated") {
-		return true, nil
-	}
 	text, ok := planContent(ctx, deps)
-	if !ok {
-		return false, nil
-	}
-	if !PlanStubValidText(text) {
-		return false, nil
-	}
-	return validatePlanTasks(text), nil
+	return ok && PlanStubValidText(text) && validatePlanTasks(text), nil
 }
 
 func implementWorkflowReady(ctx EvalContext, deps RegistryDeps) (bool, error) {

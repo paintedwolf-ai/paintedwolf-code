@@ -39,6 +39,9 @@ retired_codes:
   READ_OFFSET_BEYOND_EOF: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.read_offset_beyond_eof, version: 1}}
   REQUEST_BUDGET_ADDRESSED_SESSION: {ui_visibility: benign, successors: [COMPLETE_LEG_ADDRESSED_SESSION]}
   SANDBOX_REFUSAL_REPORT_SILENT: {ui_visibility: benign, successors: [SANDBOX_BOUNDARY_REFUSED]}
+  SPEC_POSTURE_BREAKING_REQUIRED: {ui_visibility: normal, successors: [SPEC_POSTURE_STUB_REQUIRED]}
+  SPEC_POSTURE_REVIEW_DEPTH_REQUIRED: {ui_visibility: normal, successors: [SPEC_POSTURE_STUB_REQUIRED]}
+  SPEC_POSTURE_SCOPE_REQUIRED: {ui_visibility: normal, successors: [SPEC_POSTURE_STUB_REQUIRED]}
   SURFACE_NOTE_ARTIFACT_UNKNOWN: {ui_visibility: benign, successors: [MID_TURN_NOTE_ARTIFACT_UNKNOWN]}
   SURFACE_NOTE_HANDLE_UNGROUND: {ui_visibility: benign, successors: [MID_TURN_NOTE_HANDLE_UNGROUND]}
   SURFACE_NOTE_INVALID_ARGS: {ui_visibility: benign, successors: [MID_TURN_NOTE_INVALID_SYNTAX]}
