@@ -671,7 +671,7 @@ func (o *OrchestratorImpl) executePipelineStage(
 		}
 		if unit.Status == api.LegStatusPending {
 			unit.Prompt = buildStagePrompt(req.Topology, stage, state.outputs, state.blueprintPath)
-			if err := o.workers.UpdateUnit(ctx, batchID, *unit); err != nil {
+			if err := o.updateUnit(ctx, state.workflowRunID, batchID, *unit); err != nil {
 				return pipelineStageResult{}, err
 			}
 		}

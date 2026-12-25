@@ -747,6 +747,15 @@ components:
             The current phase is the workflow's last. A run rests here with status
             still "running" until the next advance finds no target, so a client that
             paints activity from the phase label must stop when this is true.
+        waits_for_unread:
+          type: string
+          enum:
+          - run
+          - workers
+          description: >-
+            The run waits because this part of its data cannot be read: its own
+            state or its workers. Absent once a read works again. The run can be
+            canceled meanwhile.
         plan_revision_at:
           x-go-pointer: true
           type: string

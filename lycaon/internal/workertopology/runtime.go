@@ -272,7 +272,7 @@ func (r *Runtime) ListUnits(ctx context.Context, batchID string) ([]orchestratio
 	return snapshot, nil
 }
 
-func (r *Runtime) UpdateUnit(ctx context.Context, batchID string, unit orchestration.TopologyUnit) error {
+func (r *Runtime) UpdateUnit(ctx context.Context, operationID, batchID string, unit orchestration.TopologyUnit) error {
 	r.mu.Lock()
 	b, ok := r.batches[strings.TrimSpace(batchID)]
 	list := r.units[batchID]
@@ -295,8 +295,12 @@ func (r *Runtime) UpdateUnit(ctx context.Context, batchID string, unit orchestra
 	}
 	if strings.TrimSpace(unit.Prompt) != "" && unit.Prompt != prevPrompt && unit.WorkerID != "" {
 		actor := coordinatorActorForSession(sessionID)
-		op := workerrecords.Op{ID: "topology:" + batchID + ":brief:" + unit.ID + ":" + uuid.NewString()}
+		op := workerrecords.Op{ID: "topology:" + batchID + ":brief:" + unit.ID + ":" + operationID}
 		if _, err := r.Records.SetCharter(ctx, actor, op, unit.WorkerID, api.WorkerTaskCharter{Goal: unit.Prompt}); err != nil {
+			var refusal workerrecords.RefusalError
+			if errors.As(err, &refusal) {
+				return fmt.Errorf("%w: %w", orchestration.ErrTopologyChangeRefused, err)
+			}
 			return err
 		}
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -87,4 +88,53 @@ func TestAmbientStartPublishesTheEnrichedRun(t *testing.T) {
 	if event.Run.UI == nil {
 		t.Fatal("event run has no ui — the stream projection must match what REST returns")
 	}
+}
+
+// The stream, the run a client loads and the agent's workflow context tell the
+// same state of a run that waits, and all of them drop it when the wait ends.
+func TestAWaitForUnreadDataIsOneStateForEveryReader(t *testing.T) {
+	mgr, hub, sessions, sqlDB := newRunManagerForEvents(t, "run-waits.db")
+	ctx := t.Context()
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
+	sess, err := sessions.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	run, err := mgr.Ambient.StartAmbient(ctx, sess.ID, "implement", "1.0.0")
+	testutil.FailErr(t, "start run", err)
+	manifest, err := mgr.Resolver.ForRun(ctx, run)
+	testutil.FailErr(t, "read workflow", err)
+	ch, unsub, err := hub.Subscribe(ctx, events.Subscription{Project: sess.ProjectID, Viewer: testutil.HostOwner()})
+	testutil.FailErr(t, "subscribe", err)
+	defer unsub()
+
+	same := func(want runstate.UnreadFact) {
+		t.Helper()
+		mgr.UnreadWaits.Show(ctx, run.ID)
+		for {
+			var env api.EventEnvelope
+			select {
+			case env = <-ch:
+			case <-ctx.Done():
+				t.Fatalf("no event tells that the run waits for %q", want)
+			}
+			if env.Topic != api.EventTopicWorkflow {
+				continue
+			}
+			var ev api.WorkflowEvent
+			testutil.FailErr(t, "read event", json.Unmarshal(env.Data, &ev))
+			if ev.Run == nil || ev.Run.UI == nil || ev.Run.UI.WaitsForUnread != string(want) {
+				t.Fatalf("event of a run that waits for %q = %s", want, env.Data)
+			}
+			break
+		}
+		loaded, err := mgr.Presentation.ComputeRunUI(ctx, run)
+		testutil.FailErr(t, "load run", err)
+		agent := mgr.Snapshots.Project(ctx, run, manifest, nil)
+		if loaded.WaitsForUnread != string(want) || agent.WaitsForUnread != string(want) {
+			t.Fatalf("loaded run waits for %q and the agent's for %q, want %q", loaded.WaitsForUnread, agent.WaitsForUnread, want)
+		}
+	}
+	end := mgr.UnreadWaits.Begin(run.ID, runstate.UnreadWorkers)
+	same(runstate.UnreadWorkers)
+	end()
+	same("")
 }

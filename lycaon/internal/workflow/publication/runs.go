@@ -34,6 +34,15 @@ func (m *Runs) publishedRun(ctx context.Context, run *api.WorkflowRun) *api.Work
 	return &projected
 }
 
+func (m *Runs) projectOf(ctx context.Context, run *api.WorkflowRun) string {
+	if run.ProjectID == "" {
+		if sess, err := m.Sessions.Get(ctx, run.SessionID); err == nil && sess != nil {
+			return sess.ProjectID
+		}
+	}
+	return run.ProjectID
+}
+
 func (m *Runs) mutationEventsOutboxed() bool {
 	return m != nil && m.Transactions != nil && m.Transactions.MutationEventsOutboxed()
 }
@@ -42,12 +51,7 @@ func (m *Runs) PublishSession(ctx context.Context, run *api.WorkflowRun) {
 	if m == nil || m.Events == nil || run == nil {
 		return
 	}
-	key := run.ProjectID
-	if key == "" {
-		if sess, err := m.Sessions.Get(ctx, run.SessionID); err == nil && sess != nil {
-			key = sess.ProjectID
-		}
-	}
+	key := m.projectOf(ctx, run)
 	if m.mutationEventsOutboxed() {
 		m.Events.RefreshWorkflowDerived(ctx, key, run.SessionID)
 		return
@@ -60,6 +64,24 @@ func (m *Runs) PublishSession(ctx context.Context, run *api.WorkflowRun) {
 		Phase:         run.CurrentPhase,
 		Status:        string(run.Status),
 	})
+}
+
+// PublishProjection shows a run whose projection changed while its revision did
+// not, so no outboxed event carries it.
+func (m *Runs) PublishProjection(ctx context.Context, run *api.WorkflowRun) error {
+	projected := *run
+	if err := m.Projector.AttachRunUI(ctx, &projected); err != nil {
+		return err
+	}
+	m.Events.PublishWorkflow(ctx, m.projectOf(ctx, run), run.SessionID, api.WorkflowEvent{
+		Event:         api.WorkflowEventKindRunUpdated,
+		WorkflowID:    run.WorkflowID,
+		WorkflowRunID: run.ID,
+		Run:           &projected,
+		Phase:         run.CurrentPhase,
+		Status:        string(run.Status),
+	})
+	return nil
 }
 
 func (m *Runs) Publish(ctx context.Context, sess *api.Session, run *api.WorkflowRun) {
@@ -91,12 +113,7 @@ func (m *Runs) PublishPhaseAdvanced(ctx context.Context, run *api.WorkflowRun, p
 	if m.OnPhaseAutoAdvanced != nil && run.Status == api.WorkflowRunStatusRunning {
 		m.OnPhaseAutoAdvanced(ctx, run.SessionID, run.ID, previousPhase, run.CurrentPhase)
 	}
-	key := run.ProjectID
-	if key == "" {
-		if sess, err := m.Sessions.Get(ctx, run.SessionID); err == nil && sess != nil {
-			key = sess.ProjectID
-		}
-	}
+	key := m.projectOf(ctx, run)
 	if m.Events == nil {
 		return
 	}

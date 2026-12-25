@@ -3,6 +3,7 @@ package orchestration
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -12,6 +13,8 @@ type WorkflowRunLifecycle struct {
 	Controls WorkflowControls
 	Policy   WorkflowPolicy
 	Topology WorkflowTopology
+	// UnreadWaits is where a run says that its data cannot be read.
+	UnreadWaits WorkflowUnreadWaits
 }
 type WorkflowRuns interface {
 	Get(context.Context, string) (*api.WorkflowRun, error)
@@ -25,6 +28,10 @@ type WorkflowControls interface {
 }
 type WorkflowPolicy interface {
 	AssertRunnable(context.Context, string) error
+}
+type WorkflowUnreadWaits interface {
+	Begin(runID string, fact runstate.UnreadFact) (end func())
+	Show(ctx context.Context, runID string)
 }
 type WorkflowTopology interface {
 	MarkTopologyStageComplete(context.Context, string, string, string, string) error
