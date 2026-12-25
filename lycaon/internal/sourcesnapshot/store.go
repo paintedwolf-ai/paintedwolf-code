@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/db"
@@ -54,10 +53,7 @@ type Store struct {
 	onCapture func(abs string)
 	// onSurvey reports roots walked in full.
 	onSurvey func(root string)
-	// settleRoot, ensureRoot, and coverageComplete override repochange calls in white-box tests.
-	settleRoot       func(ctx context.Context, root string, maxWait time.Duration) repochange.SettleStatus
-	ensureRoot       func(ctx context.Context, root string)
-	coverageComplete func(root string) bool
+	watcher  *sourceWatcher
 
 	mu   sync.Mutex
 	jobs map[string]*buildJob
@@ -84,10 +80,11 @@ func New(sqlDB db.Handle, blobs *sourceblob.Store, observationPath string, broke
 	if sqlDB == nil {
 		return nil
 	}
+	watcher := processWatcher()
 	s := &Store{
 		db: sqlDB, queries: db.New(sqlDB), blobs: blobs, gitObject: gitBlob, observations: sourceobservation.New(observationPath), broker: broker,
 		jobs:   make(map[string]*buildJob),
-		scopes: defaultScopes(), deltas: newDeltaTracker(), pins: newPinSet(),
+		scopes: defaultScopes(), watcher: watcher, deltas: newDeltaTracker(watcher), pins: newPinSet(),
 	}
 	s.deltas.admit = func(ctx context.Context, root string) func(string) bool {
 		scope := s.scopeFor(ctx, Request{}, Root{Path: root})
@@ -275,7 +272,7 @@ func jobResultFresh(ctx context.Context, s *Store, req Request, expectedScopeKey
 		return true
 	}
 	for _, root := range req.Roots {
-		if finished.exact && !storeCoverageComplete(s, root.Path) {
+		if finished.exact && !s.watcher.complete(root.Path) {
 			return false
 		}
 		if s.deltas.moved(root.Path, deltaPlan{upTo: finished.coveredUpTo}) {
