@@ -263,6 +263,32 @@ pub(crate) struct PickedFileBytes {
     pub bytes: Vec<u8>,
 }
 
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct PickedFileError {
+    pub code: &'static str,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit_bytes: Option<u64>,
+}
+
+impl PickedFileError {
+    fn read_failed(message: impl Into<String>) -> Self {
+        Self {
+            code: "read_failed",
+            message: message.into(),
+            limit_bytes: None,
+        }
+    }
+
+    fn too_large(limit: u64) -> Self {
+        Self {
+            code: "too_large",
+            message: format!("Selected file exceeds the {limit} byte limit"),
+            limit_bytes: Some(limit),
+        }
+    }
+}
+
 /// Hard ceiling on a single redeemed read transfer to prevent unbounded memory allocation.
 const MAX_PICKED_READ_BYTES: usize = 64 * 1024 * 1024;
 
@@ -271,33 +297,35 @@ const MAX_PICKED_READ_BYTES: usize = 64 * 1024 * 1024;
 pub(crate) fn read_picked_file(
     grant: String,
     max_bytes: usize,
-) -> Result<PickedFileBytes, String> {
+) -> Result<PickedFileBytes, PickedFileError> {
     use std::io::Read;
-    let source = redeem(&grant, GrantMode::Read)?;
+    let source = redeem(&grant, GrantMode::Read).map_err(PickedFileError::read_failed)?;
     let name = source
         .file_name()
         .and_then(|n| n.to_str())
         .filter(|n| !n.is_empty())
-        .ok_or_else(|| "The selected file has no valid name".to_string())?
+        .ok_or_else(|| PickedFileError::read_failed("The selected file has no valid name"))?
         .to_string();
-    let file =
-        std::fs::File::open(&source).map_err(|e| format!("Could not open selected file: {e}"))?;
+    let file = std::fs::File::open(&source)
+        .map_err(|e| PickedFileError::read_failed(format!("Could not open selected file: {e}")))?;
     let meta = file
         .metadata()
-        .map_err(|e| format!("Could not inspect selected file: {e}"))?;
+        .map_err(|e| PickedFileError::read_failed(format!("Could not inspect selected file: {e}")))?;
     if !meta.is_file() {
-        return Err("The selected location is not a regular file".to_string());
+        return Err(PickedFileError::read_failed(
+            "The selected location is not a regular file",
+        ));
     }
     let limit = max_bytes.min(MAX_PICKED_READ_BYTES) as u64;
     if meta.len() > limit {
-        return Err(format!("Selected file exceeds the {limit} byte limit"));
+        return Err(PickedFileError::too_large(limit));
     }
     let mut bytes = Vec::with_capacity(meta.len().min(limit) as usize);
     file.take(limit.saturating_add(1))
         .read_to_end(&mut bytes)
-        .map_err(|e| format!("Could not read selected file: {e}"))?;
+        .map_err(|e| PickedFileError::read_failed(format!("Could not read selected file: {e}")))?;
     if (bytes.len() as u64) > limit {
-        return Err(format!("Selected file exceeds the {limit} byte limit"));
+        return Err(PickedFileError::too_large(limit));
     }
     Ok(PickedFileBytes { name, bytes })
 }
@@ -371,9 +399,12 @@ mod command_tests {
         // Single-use: replay must be refused.
         read_picked_file(read_grant, 1024).expect_err("read grant is single-use");
 
-        // Size limit enforced.
+        // Size limit enforced with typed error.
         let small_grant = mint(&target, GrantMode::Read).expect("mint read grant");
-        read_picked_file(small_grant, 4).expect_err("must enforce max_bytes limit");
+        let too_large =
+            read_picked_file(small_grant, 4).expect_err("must enforce max_bytes limit");
+        assert_eq!(too_large.code, "too_large");
+        assert_eq!(too_large.limit_bytes, Some(4));
 
         // Directories refused even if somehow minted.
         let dir_grant = mint(&dir, GrantMode::Read).expect("mint dir grant");

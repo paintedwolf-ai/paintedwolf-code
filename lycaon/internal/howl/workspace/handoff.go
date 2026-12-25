@@ -92,6 +92,16 @@ func Handoff(ctx context.Context, from, to shell.Invocation, a Assignment) (shel
 		return denied, err
 	}
 	to.Broker = &target
+	copyPath, cleanupCopy, err := src.frame.area.directory.snapshotSource(ctx, a.From)
+	if err != nil {
+		return denied, err
+	}
+	defer cleanupCopy()
+	if copyPath != "" {
+		copied := *src
+		copied.copyOf = map[string]string{a.From: copyPath}
+		from.Broker = &copied
+	}
 	return shell.CopyInvestigation(ctx, from, to, h)
 }
 

@@ -35,8 +35,9 @@ func (b *sharedBudget) open() (projectpaths.DatabaseBudget, error) {
 	return b.budget, b.err
 }
 
-// The wire bound is the base64 length of the largest transfer image.
+// The wire bounds match the transfer image size and its base64 encoding.
 var _ [wire.DatabaseArchiveRequestImageMaxLength]struct{} = [(shell.ImageBytes + 2) / 3 * 4]struct{}{}
+var _ [wire.DatabaseArchiveRequestImageMaxBytes]struct{} = [shell.ImageBytes]struct{}{}
 
 func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -45,9 +46,22 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 		return
 	}
 	deny := func() { s.responses.InvalidField(w, "digest", "database transfer unavailable or changed") }
+	refuseTransfer := func(reason wire.DatabaseTransferReason) {
+		details := map[string]any{"reason": string(reason)}
+		if reason == wire.DatabaseTransferReasonTooLarge {
+			details["limit_bytes"] = int64(shell.ImageBytes)
+		}
+		s.responses.FailDetails(w, wire.ApiErrorCodeDatabaseTransferRefused, details, "the database transfer was refused")
+	}
 	var req wire.DatabaseArchiveRequest
 	// Losing the view of a database settles nothing about a commit made in it.
 	fail := func(err error) {
+		if req.Mode != "check" {
+			if reason, ok := classifyTransferRefusal(string(req.Action), err); ok {
+				refuseTransfer(reason)
+				return
+			}
+		}
 		switch {
 		case s.databaseFailure(w, r, err):
 		case req.Mode == "check" && !errors.Is(err, workspace.ErrNoReceipt):
@@ -80,29 +94,34 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 		return
 	}
 	if sess.Mode == wire.SessionModeAsk {
-		fail(workspace.ErrUnavailable)
+		if req.Mode != "check" {
+			refuseTransfer(wire.DatabaseTransferReasonReadOnly)
+		} else {
+			fail(workspace.ErrUnavailable)
+		}
 		return
 	}
-	if uuid.Validate(req.OperationID) != nil || len(req.RootID) > 256 || utf8.RuneCountInString(req.Table) > wire.DatabaseArchiveRequestTableMaxLength || len(req.Digest) > wire.DatabaseArchiveRequestDigestMaxLength || len(req.Image) > wire.DatabaseArchiveRequestImageMaxLength {
+	if len(req.Image) > wire.DatabaseArchiveRequestImageMaxLength {
+		refuseTransfer(wire.DatabaseTransferReasonTooLarge)
+		return
+	}
+	if uuid.Validate(req.OperationID) != nil || len(req.RootID) > 256 || utf8.RuneCountInString(req.Table) > wire.DatabaseArchiveRequestTableMaxLength || len(req.Digest) > wire.DatabaseArchiveRequestDigestMaxLength {
 		deny()
 		return
 	}
 	// An export saves nothing, so nothing about it is ever unsettled.
-	switch {
-	case req.Mode == "check":
-		if !s.beginDatabaseCheck(w, sess.ID, req.OperationID) {
-			return
-		}
-	case req.Mode == "apply" && req.Action != "export":
-		end, ok := s.beginDatabaseChange(w, sess.ID, req.OperationID)
-		if !ok {
-			return
-		}
-		defer end()
+	endOp, ok := s.beginArchiveOperation(w, sess.ID, req)
+	if !ok {
+		return
 	}
+	defer endOp()
 	data, err := base64.StdEncoding.Strict().DecodeString(req.Image)
-	if err != nil || len(data) > shell.ImageBytes {
+	if err != nil {
 		deny()
+		return
+	}
+	if len(data) > shell.ImageBytes {
+		refuseTransfer(wire.DatabaseTransferReasonTooLarge)
 		return
 	}
 	budget, err := archiveSQLite.open()
@@ -124,7 +143,11 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 		}
 	}
 	if entry.Key == "" {
-		fail(workspace.ErrUnavailable)
+		if req.Mode == "check" {
+			fail(workspace.ErrUnavailable)
+		} else {
+			deny()
+		}
 		return
 	}
 	// Reserve the response before any publication. Export bodies carry
@@ -151,6 +174,9 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 	if err != nil {
 		fail(err)
 		return
+	}
+	if req.Mode == "check" {
+		s.clearDatabaseChecked(sess.ID, req.OperationID)
 	}
 	defer result.Close()
 	out := wire.DatabaseArchiveResult{Generation: result.Generation, SourceGeneration: result.SourceGeneration, Digest: result.Digest, Tables: result.Tables, Partial: result.Partial}
@@ -207,4 +233,58 @@ func (d *archiveDelivery) Write(data []byte) (int, error) {
 		data = data[n:]
 	}
 	return written, nil
+}
+
+func (s *Lifecycle) beginArchiveOperation(w http.ResponseWriter, sessionID string, req wire.DatabaseArchiveRequest) (func(), bool) {
+	if req.Mode == "check" {
+		if !s.beginDatabaseCheck(w, sessionID, req.OperationID) {
+			return nil, false
+		}
+		return func() {}, true
+	}
+	if req.Mode == "apply" && req.Action != "export" {
+		return s.beginDatabaseChange(w, sessionID, req.OperationID)
+	}
+	return func() {}, true
+}
+
+func classifyTransferRefusal(action string, err error) (wire.DatabaseTransferReason, bool) {
+	kind := shell.Kind(err)
+	if kind == shell.BudgetExceeded && errors.Is(err, shell.ErrImageTooLarge) {
+		return wire.DatabaseTransferReasonTooLarge, true
+	}
+	if !refusedDatabase(err) {
+		return "", false
+	}
+	if errors.Is(err, workspace.ErrNothingToTransfer) {
+		return wire.DatabaseTransferReasonNothingToTransfer, true
+	}
+	if errors.Is(err, shell.ErrTableExists) {
+		return wire.DatabaseTransferReasonTableExists, true
+	}
+	if errors.Is(err, workspace.ErrStale) {
+		return wire.DatabaseTransferReasonChanged, true
+	}
+	if errors.Is(err, workspace.ErrUnavailable) {
+		return wire.DatabaseTransferReasonUnavailable, true
+	}
+	if kind == shell.UnknownObject {
+		return wire.DatabaseTransferReasonTableNotFound, true
+	}
+	if kind == shell.Stale {
+		return wire.DatabaseTransferReasonChanged, true
+	}
+	if kind == shell.ReadOnly {
+		return wire.DatabaseTransferReasonReadOnly, true
+	}
+	if kind == shell.Admission {
+		return wire.DatabaseTransferReasonProtectedTable, true
+	}
+	if kind == shell.Unsupported {
+		if action == "import" {
+			return wire.DatabaseTransferReasonInvalidFile, true
+		}
+		return wire.DatabaseTransferReasonProtectedTable, true
+	}
+	return "", false
 }

@@ -27,7 +27,22 @@ paths:
         '404':
           $ref: ../../components/responses.yaml#/components/responses/NotFound
         '409':
-          $ref: ../../components/responses.yaml#/components/responses/Conflict
+          description: The transfer was refused, conflicted with current database state, or remained unconfirmed.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: ../../components/schemas/common.yaml#/components/schemas/Error
+                  - type: object
+                    properties:
+                      details:
+                        type: object
+                        properties:
+                          reason:
+                            $ref: ../../components/schemas/database-transfer-reason.generated.yaml#/components/schemas/DatabaseTransferReason
+                          limit_bytes:
+                            type: integer
+                            format: int64
         '413':
           $ref: ../../components/responses.yaml#/components/responses/ContentTooLarge
         '415':

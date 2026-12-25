@@ -11,15 +11,20 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"modernc.org/sqlite"
+	lib "modernc.org/sqlite/lib"
 )
 
 // A transfer image is a small ordinary SQLite database with one user table and
 // its indexes. Never deserialize one from outside before OpenTransfer verified it.
 const ImageBytes = 8 << 20
 
+// ErrImageTooLarge reports that a table transfer image exceeds ImageBytes.
+// It wraps ErrQuota so callers that check storage limits still recognize it.
+var ErrImageTooLarge = fmt.Errorf("transfer image exceeds %d bytes: %w", ImageBytes, ErrQuota)
+
 func (s *workspaceStore) withImage(ctx context.Context, b []byte, fn func(context.Context, *sql.Conn) error) (err error) {
 	if len(b) > ImageBytes {
-		return ErrQuota
+		return ErrImageTooLarge
 	}
 	d := sqlite.NewPrivateDriver()
 	defer d.ReleasePrivateModules()
@@ -52,6 +57,14 @@ func (s *workspaceStore) withImage(ctx context.Context, b []byte, fn func(contex
 	return fn(ctx, c)
 }
 
+func imageFull(err error) error {
+	var sqErr *sqlite.Error
+	if errors.As(err, &sqErr) && sqErr.Code()&0xff == lib.SQLITE_FULL {
+		return errors.Join(ErrImageTooLarge, err)
+	}
+	return err
+}
+
 func (s *workspaceStore) snapshotTable(ctx context.Context, name string) (image []byte, canonical string, deps proof, err error) {
 	if s.policy.Reserved(name) {
 		return nil, "", nil, fail(Unsupported, "protected table")
@@ -70,7 +83,7 @@ func (s *workspaceStore) snapshotTable(ctx context.Context, name string) (image 
 	}
 	err = s.withImage(ctx, nil, func(ctx context.Context, c *sql.Conn) error {
 		if _, err := copyTable(ctx, s.c, c, canonical, s.policy); err != nil {
-			return err
+			return imageFull(err)
 		}
 		return c.Raw(func(raw any) error {
 			var err error
@@ -79,7 +92,7 @@ func (s *workspaceStore) snapshotTable(ctx context.Context, name string) (image 
 				return err
 			}
 			if len(image) == 0 || len(image) > ImageBytes {
-				return ErrQuota
+				return ErrImageTooLarge
 			}
 			return nil
 		})

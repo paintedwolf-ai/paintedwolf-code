@@ -377,6 +377,9 @@ func (s *Lifecycle) HandleTransferSessionInvestigation(w http.ResponseWriter, r 
 		return false
 	})
 	if c := choice.received; c != nil {
+		if req.Action == "check" {
+			s.clearDatabaseChecked(session.ID, req.OperationID)
+		}
 		httpio.WriteJSON(w, http.StatusOK, wire.InvestigationReceipt{Generation: c.Generation, Partial: c.Partial})
 		return
 	}

@@ -119,7 +119,7 @@ export interface SessionsClient {
   /** Stamps the session read as of now, clearing its finished attention row. */
   markSessionSeen(sessionId: string): Promise<Session>;
   previewSessionRewind(sessionId: string, req: RewindPreviewRequest): Promise<RewindPreviewResponse>;
-  reviewSessionDatabaseArchive(sessionId: string, req: DatabaseArchiveRequest): Promise<DatabaseArchiveResult>;
+  reviewSessionDatabaseArchive(sessionId: string, req: DatabaseArchiveRequest, signal?: AbortSignal): Promise<DatabaseArchiveResult>;
   listSessionInvestigations(sessionId: string, rootId: string, cursor?: string): Promise<InvestigationOptions>;
   transferSessionInvestigation(sessionId: string, req: InvestigationTransfer): Promise<InvestigationReceipt>;
   /** Reverses the reviewed source suffix and removes its transcript rows. */
@@ -272,8 +272,8 @@ export function createSessionsClient(j: JsonRequester, connection: BackendConnec
       j(`/v1/sessions/${sessionId}/abort`, jsonRequest("POST", req ?? {})),
     previewSessionRewind: (sessionId, req) =>
       j(`/v1/sessions/${sessionId}/rewind/preview`, jsonRequest("POST", req)),
-    reviewSessionDatabaseArchive: (sessionId, req) =>
-      j(`/v1/sessions/${sessionId}/archives`, jsonRequest("POST", req)),
+    reviewSessionDatabaseArchive: (sessionId, req, signal) =>
+      j(`/v1/sessions/${sessionId}/archives`, { ...jsonRequest("POST", req), signal }),
     listSessionInvestigations: (sessionId, rootId, cursor) =>
       j(`/v1/sessions/${sessionId}/investigations${formatQuery({ root_id: rootId, cursor })}`),
     transferSessionInvestigation: (sessionId, req) =>

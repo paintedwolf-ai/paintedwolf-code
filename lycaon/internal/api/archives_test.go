@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -78,4 +79,89 @@ func TestArchiveRoute(t *testing.T) {
 	send(e.sessionID, imp, false)
 	export.Mode, export.Digest, export.Generation = "inspect", "", 5
 	send(e.sessionID, export, false)
+}
+
+func TestArchiveRouteReturnsTypedTransferRefusalReasons(t *testing.T) {
+	e, root, _ := investigationFixture(t)
+	post := func(req wire.DatabaseArchiveRequest) (int, wire.ErrorResponse) {
+		t.Helper()
+		body, err := json.Marshal(req)
+		testutil.FailErr(t, "encode archive", err)
+		w := httptest.NewRecorder()
+		e.srv.ServeHTTP(w, newAuthedRequest(http.MethodPost, "/v1/sessions/"+e.sessionID+"/archives", bytes.NewReader(body)))
+		var errResp wire.ErrorResponse
+		_ = json.Unmarshal(w.Body.Bytes(), &errResp)
+		return w.Code, errResp
+	}
+	assertReason := func(name string, req wire.DatabaseArchiveRequest, wantReason wire.DatabaseTransferReason, wantLimit int64) {
+		t.Helper()
+		code, resp := post(req)
+		if code != http.StatusConflict || resp.Code != wire.ApiErrorCodeDatabaseTransferRefused {
+			t.Fatalf("%s: status=%d code=%q want 409 %q", name, code, resp.Code, wire.ApiErrorCodeDatabaseTransferRefused)
+		}
+		if got, _ := resp.Details["reason"].(string); got != string(wantReason) {
+			t.Fatalf("%s: reason=%q want %q (details=%v)", name, got, wantReason, resp.Details)
+		}
+		if wantLimit > 0 {
+			got, _ := resp.Details["limit_bytes"].(float64)
+			if int64(got) != wantLimit {
+				t.Fatalf("%s: limit_bytes=%v want %d", name, resp.Details["limit_bytes"], wantLimit)
+			}
+		}
+	}
+
+	assertReason("table_not_found", wire.DatabaseArchiveRequest{
+		RootID: root, Action: "export", Mode: "inspect", Generation: 1, Table: "no_such_table", OperationID: uuid.NewString(),
+	}, wire.DatabaseTransferReasonTableNotFound, 0)
+
+	assertReason("protected_table", wire.DatabaseArchiveRequest{
+		RootID: root, Action: "export", Mode: "inspect", Generation: 1, Table: "howl_objects", OperationID: uuid.NewString(),
+	}, wire.DatabaseTransferReasonProtectedTable, 0)
+
+	assertReason("changed", wire.DatabaseArchiveRequest{
+		RootID: root, Action: "export", Mode: "inspect", Generation: 99, Table: "tasks", OperationID: uuid.NewString(),
+	}, wire.DatabaseTransferReasonChanged, 0)
+
+	assertReason("invalid_file", wire.DatabaseArchiveRequest{
+		RootID: root, Action: "import", Mode: "inspect", Generation: 1, Image: base64.StdEncoding.EncodeToString([]byte("not-an-export")), OperationID: uuid.NewString(),
+	}, wire.DatabaseTransferReasonInvalidFile, 0)
+
+	// Export tasks, then try importing it while tasks still exists -> table_exists.
+	exp := wire.DatabaseArchiveRequest{RootID: root, Action: "export", Mode: "inspect", Generation: 1, Table: "tasks", OperationID: uuid.NewString()}
+	body, err := json.Marshal(exp)
+	testutil.FailErr(t, "encode inspect", err)
+	w := httptest.NewRecorder()
+	e.srv.ServeHTTP(w, newAuthedRequest(http.MethodPost, "/v1/sessions/"+e.sessionID+"/archives", bytes.NewReader(body)))
+	var preview wire.DatabaseArchiveResult
+	testutil.FailErr(t, "decode preview", json.Unmarshal(w.Body.Bytes(), &preview))
+	exp.Mode, exp.Digest = "apply", preview.Digest
+	body, err = json.Marshal(exp)
+	testutil.FailErr(t, "encode apply", err)
+	w = httptest.NewRecorder()
+	e.srv.ServeHTTP(w, newAuthedRequest(http.MethodPost, "/v1/sessions/"+e.sessionID+"/archives", bytes.NewReader(body)))
+	var exported wire.DatabaseArchiveResult
+	testutil.FailErr(t, "decode export", json.Unmarshal(w.Body.Bytes(), &exported))
+
+	impInspect := wire.DatabaseArchiveRequest{RootID: root, Action: "import", Mode: "inspect", Generation: 1, Image: exported.Image, OperationID: uuid.NewString()}
+	body, err = json.Marshal(impInspect)
+	testutil.FailErr(t, "encode imp inspect", err)
+	w = httptest.NewRecorder()
+	e.srv.ServeHTTP(w, newAuthedRequest(http.MethodPost, "/v1/sessions/"+e.sessionID+"/archives", bytes.NewReader(body)))
+	var impPreview wire.DatabaseArchiveResult
+	testutil.FailErr(t, "decode imp preview", json.Unmarshal(w.Body.Bytes(), &impPreview))
+	impInspect.Mode, impInspect.Digest = "apply", impPreview.Digest
+	assertReason("table_exists", impInspect, wire.DatabaseTransferReasonTableExists, 0)
+
+	assertReason("too_large", wire.DatabaseArchiveRequest{
+		RootID: root, Action: "import", Mode: "inspect", Generation: 1,
+		Image:       base64.StdEncoding.EncodeToString(make([]byte, shell.ImageBytes+1)),
+		OperationID: uuid.NewString(),
+	}, wire.DatabaseTransferReasonTooLarge, shell.ImageBytes)
+
+	// Ask mode -> read_only.
+	_, err = e.store.Sessions.SetMode(t.Context(), e.sessionID, wire.SessionModeAsk)
+	testutil.FailErr(t, "set Ask mode", err)
+	assertReason("read_only", wire.DatabaseArchiveRequest{
+		RootID: root, Action: "export", Mode: "inspect", Generation: 1, Table: "tasks", OperationID: uuid.NewString(),
+	}, wire.DatabaseTransferReasonReadOnly, 0)
 }

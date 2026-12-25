@@ -11,17 +11,18 @@ import (
 )
 
 // boundKeywords are the exported JSON Schema bounds, in output order, with
-// the suffix each takes in a Go constant name.
-var boundKeywords = []struct{ keyword, goSuffix string }{
-	{"minimum", "Min"},
-	{"maximum", "Max"},
-	{"minLength", "MinLength"},
-	{"maxLength", "MaxLength"},
-	{"minItems", "MinItems"},
-	{"maxItems", "MaxItems"},
+// the TypeScript key and Go constant suffix each takes.
+var boundKeywords = []struct{ keyword, tsKey, goSuffix string }{
+	{"minimum", "minimum", "Min"},
+	{"maximum", "maximum", "Max"},
+	{"minLength", "minLength", "MinLength"},
+	{"maxLength", "maxLength", "MaxLength"},
+	{"minItems", "minItems", "MinItems"},
+	{"maxItems", "maxItems", "MaxItems"},
+	{"x-max-bytes", "maxBytes", "MaxBytes"},
 }
 
-type schemaBound struct{ keyword, goSuffix, value string }
+type schemaBound struct{ tsKey, goSuffix, value string }
 
 type propertyBounds struct {
 	key, goField string
@@ -76,7 +77,7 @@ func loadSchemaBounds(raw []byte) ([]boundedSchema, error) {
 				if _, err := strconv.ParseFloat(value.Value, 64); err != nil {
 					return nil, fmt.Errorf("%s.%s: %s %q is not a number", name, key, keyword.keyword, value.Value)
 				}
-				row.bounds = append(row.bounds, schemaBound{keyword.keyword, keyword.goSuffix, value.Value})
+				row.bounds = append(row.bounds, schemaBound{keyword.tsKey, keyword.goSuffix, value.Value})
 			}
 			if len(row.bounds) > 0 {
 				bounded.properties = append(bounded.properties, row)
@@ -109,7 +110,7 @@ func renderSchemaBounds(raw []byte) ([]byte, error) {
 				if k > 0 {
 					b.WriteString(", ")
 				}
-				fmt.Fprintf(&b, "%s: %s", bound.keyword, bound.value)
+				fmt.Fprintf(&b, "%s: %s", bound.tsKey, bound.value)
 			}
 			b.WriteString(" },\n")
 		}

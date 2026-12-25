@@ -14076,6 +14076,7 @@ const (
 	DatabaseArchiveRequestTableMaxLength              = 256
 	DatabaseArchiveRequestDigestMaxLength             = 64
 	DatabaseArchiveRequestImageMaxLength              = 11184812
+	DatabaseArchiveRequestImageMaxBytes               = 8388608
 	WatchCalendarScheduleDaysMinItems                 = 1
 	WatchCalendarScheduleDaysMaxItems                 = 7
 	WatchCalendarScheduleTimesMinItems                = 1

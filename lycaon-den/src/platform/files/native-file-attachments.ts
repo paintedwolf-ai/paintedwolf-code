@@ -11,6 +11,27 @@ type PickedFileBytes = {
   bytes: number[];
 };
 
+export class NativeFileReadError extends Error {
+  readonly code: "too_large" | "read_failed";
+  readonly limitBytes?: number;
+
+  constructor(code: "too_large" | "read_failed", message: string, limitBytes?: number) {
+    super(message);
+    this.name = "NativeFileReadError";
+    this.code = code;
+    this.limitBytes = limitBytes;
+  }
+}
+
+function asNativeFileReadError(error: unknown): NativeFileReadError | null {
+  if (typeof error !== "object" || error === null) return null;
+  const record = error as Record<string, unknown>;
+  if (typeof record.code !== "string" || typeof record.message !== "string") return null;
+  const code = record.code === "too_large" ? "too_large" : "read_failed";
+  const limitBytes = typeof record.limit_bytes === "number" ? record.limit_bytes : undefined;
+  return new NativeFileReadError(code, record.message, limitBytes);
+}
+
 const EXT_MIME: Record<string, string> = {
   png: "image/png",
   jpg: "image/jpeg",
@@ -89,10 +110,17 @@ export async function pickNativeAttachmentFiles(options: {
     if (!pick.grant) {
       throw new Error("Selected file did not include a read grant");
     }
-    const read = await invoke<PickedFileBytes>("read_picked_file", {
-      grant: pick.grant,
-      maxBytes,
-    });
+    let read: PickedFileBytes;
+    try {
+      read = await invoke<PickedFileBytes>("read_picked_file", {
+        grant: pick.grant,
+        maxBytes,
+      });
+    } catch (error) {
+      const typed = asNativeFileReadError(error);
+      if (typed) throw typed;
+      throw error;
+    }
     const payload = Uint8Array.from(read.bytes);
     files.push(
       new File([payload], read.name, {

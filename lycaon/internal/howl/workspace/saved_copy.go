@@ -11,8 +11,10 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/fssync"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
@@ -255,4 +257,143 @@ func copyBytes(from, to string) (err error) {
 		return err
 	}
 	return fssync.File(out)
+}
+
+// snapshotSource copies one database under a short file claim using SQLite's
+// online backup, counts the copy in the chat's disk budget, and returns a
+// cleanup function that removes the copy and releases its budget.
+func (d *Directory) snapshotSource(ctx context.Context, key string) (copyPath string, cleanup func(), err error) {
+	if err := ctx.Err(); err != nil {
+		return "", nil, err
+	}
+	src := filepath.Join(d.dir, key+".sqlite")
+	free, err := claimFile(ctx, src, true)
+	if err != nil {
+		return "", nil, err
+	}
+	defer free()
+	info, err := os.Lstat(src)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", func() {}, nil
+	}
+	if err != nil {
+		return "", nil, Unreadable(err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", nil, unreadable("database is not a file")
+	}
+	charge := info.Size()
+	f, base, err := d.reserveCopyFile(ctx, charge)
+	if err != nil {
+		return "", nil, err
+	}
+	copyPath = f.Name()
+	if err := errors.Join(f.Chmod(0o600), f.Close()); err != nil {
+		remaining := removeCopyFiles(copyPath, charge)
+		d.releaseCopyBudget(base, charge, remaining)
+		return "", nil, Unreadable(err)
+	}
+	cleanup = sync.OnceFunc(func() {
+		remaining := removeCopyFiles(copyPath, charge)
+		d.releaseCopyBudget(base, charge, remaining)
+	})
+	if err := copyDatabase(ctx, src, copyPath); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	return copyPath, cleanup, nil
+}
+
+func (d *Directory) exportInvocation(ctx context.Context, key string, in shell.Invocation) (shell.Invocation, func(), error) {
+	copyPath, cleanupCopy, err := d.snapshotSource(ctx, key)
+	if err != nil {
+		return in, nil, err
+	}
+	if d.afterTransferCopy != nil {
+		d.afterTransferCopy()
+	}
+	if copyPath != "" {
+		if b, ok := in.Broker.(*broker); ok {
+			copied := *b
+			copied.copyOf = map[string]string{key: copyPath}
+			in.Broker = &copied
+		}
+	}
+	return in, cleanupCopy, nil
+}
+
+func (d *Directory) reserveCopyFile(ctx context.Context, charge int64) (*os.File, string, error) {
+	d.publishMu.Lock()
+	defer d.publishMu.Unlock()
+	u := &d.usage
+	if u.files == nil && len(u.writers) == 0 {
+		if err := d.audit(ctx); err != nil {
+			return nil, "", err
+		}
+	}
+	if charge > SessionBytes-u.reserved || charge > SessionBytes-u.total-u.reserved {
+		return nil, "", shell.ErrQuota
+	}
+	f, err := os.CreateTemp(d.dir, ".transfer-copy-*")
+	if err != nil {
+		return nil, "", Unreadable(err)
+	}
+	base := filepath.Base(f.Name())
+	if u.copies == nil {
+		u.copies = map[string]int64{}
+	}
+	u.copies[base] = charge
+	u.reserved += charge
+	return f, base, nil
+}
+
+func (d *Directory) releaseCopyBudget(base string, charge, remaining int64) {
+	d.publishMu.Lock()
+	if base != "" {
+		delete(d.usage.copies, base)
+	}
+	d.usage.reserved -= charge
+	if remaining > 0 {
+		d.usage.total += remaining
+		d.usage.files = nil
+	}
+	d.publishMu.Unlock()
+}
+
+// sweepOrphanTransferCopies removes unowned transfer copies left by a stopped
+// process when the directory is opened, leaving any unremovable files counted
+// on the next audit.
+func (d *Directory) sweepOrphanTransferCopies() {
+	d.publishMu.Lock()
+	defer d.publishMu.Unlock()
+	entries, err := os.ReadDir(d.dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		base, ok := transferCopyBase(name)
+		if !ok || d.usage.copies[base] > 0 {
+			continue
+		}
+		_ = os.Remove(filepath.Join(d.dir, name))
+	}
+}
+
+func removeCopyFiles(path string, fallback int64) int64 {
+	if path == "" {
+		return 0
+	}
+	var remaining int64
+	for _, target := range enginepaths.SQLiteFiles(path) {
+		if err := os.Remove(target); err == nil || errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if info, statErr := os.Lstat(target); statErr == nil {
+			remaining += info.Size()
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			remaining += fallback
+		}
+	}
+	return remaining
 }

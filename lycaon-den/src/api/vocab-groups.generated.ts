@@ -433,6 +433,7 @@ export const API_ERROR_CODE_GROUPS = {
   database_damaged: ["database_failure"],
   database_commit_unconfirmed: ["database_commit_unsettled", "database_failure"],
   database_source_refused: ["database_failure"],
+  database_transfer_refused: ["database_failure"],
   database_unreadable: ["database_failure"],
   watch_capacity_reached: [],
 } as const satisfies Record<ApiErrorCode, readonly ApiErrorCodeGroup[]>;
