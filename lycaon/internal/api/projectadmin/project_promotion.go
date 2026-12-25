@@ -83,8 +83,19 @@ func logStoppedPromotion(ctx context.Context, projectID string, err error) {
 
 // executeDraftPromote runs the stored promotion of a free project. While the
 // project is in use it records what the promotion waits for; whatever ends that
-// use calls TryRunPromotion.
+// use calls TryRunPromotion. Once cancel is requested, no wait to save exists
+// and the cancellation runs without waiting for active work.
 func (s *Promotion) executeDraftPromote(ctx context.Context, id string) (_ *project.Project, err error) {
+	before, err := s.Registry.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if before.Promotion == nil {
+		return nil, fmt.Errorf("%w: %s", project.ErrPromotionNotFound, id)
+	}
+	if before.Promotion.CancelRequested {
+		return s.executeCancelPromote(ctx, id)
+	}
 	inUse, waitErr := s.Sessions.ProjectControl.PromotionWaitsFor(ctx, id)
 	if waitErr != nil || inUse == project.PromotionWaitNone {
 		inUse = project.PromotionWaitInUse
@@ -104,7 +115,7 @@ func (s *Promotion) executeDraftPromote(ctx context.Context, id string) (_ *proj
 		outcome.StoreFailed = err != nil && !confined
 		s.Registry.SetPromotionOutcome(id, outcome)
 	}()
-	before, err := s.Registry.Get(ctx, id)
+	before, err = s.Registry.Get(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -138,6 +149,21 @@ func (s *Promotion) executeDraftPromote(ctx context.Context, id string) (_ *proj
 	s.Verification.detectVerifyAsync(ctx, id)
 	s.Sessions.Chats.ReopenOrientation(ctx, id, s.Roots.Sessions.Coordinator.Runtime.Board())
 	return p, nil
+}
+
+func (s *Promotion) executeCancelPromote(ctx context.Context, id string) (_ *project.Project, err error) {
+	if _, gateErr := s.MutationGate.BeginDrainingMutation(id); gateErr != nil {
+		return nil, gateErr
+	}
+	defer s.MutationGate.EndMutation(id)
+	var outcome project.PromotionOutcome
+	defer func() {
+		_, confined := project.ClassifyPromotionRecoveryError(err)
+		outcome.StoreFailed = err != nil && !confined
+		s.Registry.SetPromotionOutcome(id, outcome)
+	}()
+	s.Registry.SetPromotionOutcome(id, outcome)
+	return s.PromotionEngine().Cancel(ctx, id)
 }
 
 func (s *Promotion) PromotionEngine() *project.PromotionEngine {

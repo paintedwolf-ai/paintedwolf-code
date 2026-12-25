@@ -124,7 +124,7 @@ func strandedCopy(promotion *Promotion) string {
 	if errors.Is(stage, os.ErrNotExist) {
 		return ""
 	}
-	if promotion.CancelRequested {
+	if promotion.CancelRequested || promotion.RecoveryCode == PromotionRecoveryStepFailed {
 		return promotion.StagePath
 	}
 	_, reservation := os.Lstat(promotion.ReservationPath)

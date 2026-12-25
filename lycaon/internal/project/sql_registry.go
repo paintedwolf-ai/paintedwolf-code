@@ -290,7 +290,7 @@ func (r *SQLRegistry) List(ctx context.Context) ([]Project, error) {
 		if parseErr != nil {
 			return nil, parseErr
 		}
-		promotion.Outcome = r.promotionOutcome(promotion.ProjectID)
+		promotion.Outcome = r.promotionOutcomeFor(promotion)
 		promotions[promotion.ProjectID] = promotion
 	}
 	out := make([]Project, 0, len(rows))

@@ -132,6 +132,17 @@ func (r *SQLRegistry) promotionOutcome(projectID string) PromotionOutcome {
 	return known
 }
 
+func (r *SQLRegistry) promotionOutcomeFor(promotion *Promotion) PromotionOutcome {
+	if promotion == nil {
+		return PromotionOutcome{}
+	}
+	outcome := r.promotionOutcome(promotion.ProjectID)
+	if promotion.CancelRequested {
+		outcome.WaitingFor = PromotionWaitNone
+	}
+	return outcome
+}
+
 func (r *SQLRegistry) GetPromotion(ctx context.Context, projectID string) (*Promotion, error) {
 	row, err := r.queries.GetProjectPromotion(ctx, projectID)
 	if errors.Is(err, sql.ErrNoRows) {
