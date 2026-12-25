@@ -18,9 +18,8 @@ import (
 )
 
 type fakeProvenanceStore struct {
-	mu        sync.Mutex
-	custody   map[string][]string
-	lookupErr error
+	mu      sync.Mutex
+	custody map[string][]string
 }
 
 func newFakeProvenanceStore() *fakeProvenanceStore {
@@ -33,22 +32,22 @@ func (f *fakeProvenanceStore) seed(sessionID, path string, urls ...string) {
 	f.custody[sessionID+"\x00"+path] = append([]string(nil), urls...)
 }
 
-func (f *fakeProvenanceStore) ExternalCustodyURLsForPaths(_ context.Context, sessionID, _ string, paths []string) ([]string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.lookupErr != nil {
-		return nil, f.lookupErr
-	}
-	var urls []string
-	for _, p := range paths {
-		for _, u := range f.custody[sessionID+"\x00"+p] {
-			if !slices.Contains(urls, u) {
-				urls = append(urls, u)
-			}
-		}
-	}
-	return urls, nil
+func (f *fakeProvenanceStore) ExternalCustody(_ context.Context, sessionID, _ string) (evidence.RecordedOrigins, error) {
+	return fakeOrigins{store: f, session: sessionID}, nil
 }
+
+type fakeOrigins struct {
+	store   *fakeProvenanceStore
+	session string
+}
+
+func (o fakeOrigins) Of(path string) []string {
+	o.store.mu.Lock()
+	defer o.store.mu.Unlock()
+	return slices.Clone(o.store.custody[o.session+"\x00"+path])
+}
+
+func (fakeOrigins) Within(string) []evidence.FileOrigin { return nil }
 
 func TestOpTrackerContextAndNilSafety(t *testing.T) {
 	//nolint:staticcheck // SA1012: nil Context is the case under test.
@@ -112,10 +111,10 @@ func TestProgramRunProjectDirAndPathNormalization(t *testing.T) {
 	}
 
 	bare := &programRun{}
-	if got := bare.normalizeProvenancePath("", "  "); got != "" {
+	if got := bare.normalizeProvenancePath("  "); got != "" {
 		t.Fatalf("blank path normalized = %q, want empty", got)
 	}
-	if got := bare.normalizeProvenancePath("", "sub/file.txt"); got != "sub/file.txt" {
+	if got := bare.normalizeProvenancePath("sub/file.txt"); got != "sub/file.txt" {
 		t.Fatalf("bare run normalization = %q, want sub/file.txt", got)
 	}
 
@@ -123,11 +122,8 @@ func TestProgramRunProjectDirAndPathNormalization(t *testing.T) {
 		Roots:        []projectroot.RootRef{{ID: "root-b", Path: dirB}},
 		ActiveRootID: "root-b",
 	}}}
-	if got := rooted.normalizeProvenancePath("root-b", "sub/file.txt"); got != "sub/file.txt" {
+	if got := rooted.normalizeProvenancePath(filepath.Join(dirB, "sub", "file.txt")); got != "sub/file.txt" {
 		t.Fatalf("root-qualified normalization = %q, want sub/file.txt", got)
-	}
-	if got := rooted.normalizeProvenancePath("root-unknown", filepath.Join(dirB, "sub", "file.txt")); got != "sub/file.txt" {
-		t.Fatalf("unknown-root normalization = %q, want sub/file.txt", got)
 	}
 	twoRoots := &programRun{tc: tools.ToolContext{Source: tools.InvocationSource{
 		Roots: []projectroot.RootRef{
@@ -136,34 +132,40 @@ func TestProgramRunProjectDirAndPathNormalization(t *testing.T) {
 		},
 		ActiveRootID: "root-a",
 	}}}
-	if got := twoRoots.normalizeProvenancePath("root-b", "pkg/file.txt"); got != "@vendor/pkg/file.txt" {
+	if got := twoRoots.normalizeProvenancePath(filepath.Join(dirB, "pkg", "file.txt")); got != "@vendor/pkg/file.txt" {
 		t.Fatalf("other-folder normalization = %q, want @vendor/pkg/file.txt", got)
 	}
-	if got := twoRoots.normalizeProvenancePath("root-a", "pkg/file.txt"); got != "pkg/file.txt" {
+	if got := twoRoots.normalizeProvenancePath(filepath.Join(dirA, "pkg", "file.txt")); got != "pkg/file.txt" {
 		t.Fatalf("session-folder normalization = %q, want pkg/file.txt", got)
 	}
-	if got := rooted.normalizeProvenancePath("", "outside.txt"); got != "outside.txt" {
+	branch := t.TempDir()
+	worker := &programRun{tc: rooted.tc}
+	worker.tc.Source.WorkerBranchRoot = branch
+	if got := worker.normalizeProvenancePath(filepath.Join(branch, "sub", "file.txt")); got != "sub/file.txt" {
+		t.Fatalf("worker copy normalization = %q, want sub/file.txt", got)
+	}
+	if got := rooted.normalizeProvenancePath("outside.txt"); got != "outside.txt" {
 		t.Fatalf("relative path normalization = %q, want outside.txt", got)
 	}
-	if got := rooted.normalizeProvenancePath("", filepath.Join(dirA, "outside.txt")); got != filepath.ToSlash(filepath.Clean(filepath.Join(dirA, "outside.txt"))) {
+	if got := rooted.normalizeProvenancePath(filepath.Join(dirA, "outside.txt")); got != filepath.ToSlash(filepath.Clean(filepath.Join(dirA, "outside.txt"))) {
 		t.Fatalf("absolute path outside projectDir normalized = %q, want the cleaned fallback path", got)
 	}
 }
 
 func TestObserveProvenanceFileReadTrackers(t *testing.T) {
 	var nilRun *programRun
-	nilRun.observeProvenanceFileRead(context.Background(), "", "a.txt")
+	nilRun.observeProvenanceFileRead(context.Background(), "a.txt")
 
 	run := &programRun{}
 	ctxTracker := &opProvenanceTracker{}
 	ctx := withOpTracker(context.Background(), ctxTracker)
-	run.observeProvenanceFileRead(ctx, "", "a.txt")
+	run.observeProvenanceFileRead(ctx, "a.txt")
 	if !slices.Equal(ctxTracker.readPaths, []string{"a.txt"}) {
 		t.Fatalf("ctx tracker readPaths = %v, want [a.txt]", ctxTracker.readPaths)
 	}
 
 	active := run.beginOpTracker()
-	run.observeProvenanceFileRead(ctx, "", "b.txt")
+	run.observeProvenanceFileRead(ctx, "b.txt")
 	if !slices.Equal(active.readPaths, []string{"b.txt"}) {
 		t.Fatalf("active tracker readPaths = %v, want [b.txt]", active.readPaths)
 	}
@@ -293,44 +295,77 @@ func TestFinishOpTrackerRouting(t *testing.T) {
 	if !slices.Equal(run.provenance.externalURLs, wantURLs) {
 		t.Fatalf("externalURLs = %v, want %v", run.provenance.externalURLs, wantURLs)
 	}
-	if got := run.provenance.custodyFiles["dl.txt"]; !slices.Equal(got, []string{"https://ext.example/dl.txt"}) {
-		t.Fatalf("custodyFiles[dl.txt] = %v, want the exchange URLs", got)
+	if got := run.provenance.origins.entries["dl.txt"].urls; !slices.Equal(got, []string{"https://ext.example/dl.txt"}) {
+		t.Fatalf("origin of dl.txt = %v, want the exchange URLs", got)
 	}
-	if run.provenance.clearedFiles["local.txt"] != true {
-		t.Fatalf("clearedFiles = %v, want local.txt cleared by non-external exchange", run.provenance.clearedFiles)
-	}
+	requireNoOutsideOrigin(t, run, "local.txt")
 }
 
-func TestFinishOpTrackerRedirectFallback(t *testing.T) {
+type publishedOutput struct {
+	commandprogram.StagedOutput
+	published commandprogram.OutputPublished
+	err       error
+}
+
+func (o publishedOutput) Publish(context.Context) (commandprogram.OutputPublished, error) {
+	return o.published, o.err
+}
+
+// A redirect gives its file the origin of all that was written into it, also
+// through a pipe. Only once it is published does the earlier content go.
+func TestARedirectReplacesOrJoinsTheOriginOfItsFile(t *testing.T) {
+	const before, first, second = "https://ext.example/before", "https://ext.example/first", "https://ext.example/second"
+	failed := errors.New("not published")
+	for name, tc := range map[string]struct {
+		appends  bool
+		revision string
+		err      error
+		writes   [][]string
+		want     []string
+	}{
+		"nothing":            {want: nil},
+		"local content":      {writes: [][]string{nil}},
+		"outside then local": {writes: [][]string{{first}, nil}, want: []string{first}},
+		"two origins":        {writes: [][]string{{first}, {second}}, want: []string{first, second}},
+		"append nothing":     {appends: true, want: []string{before}},
+		"append":             {appends: true, writes: [][]string{{first}, nil}, want: []string{before, first}},
+		"not published":      {err: failed, writes: [][]string{{first}}, want: []string{before}},
+		"published, failed":  {revision: "sha", err: failed, writes: [][]string{{first}}, want: []string{first}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run := &programRun{}
+			run.provenance.origins.replace("out.txt", []string{before}, false)
+			redirect := &trackedStagedOutput{StagedOutput: publishedOutput{published: commandprogram.OutputPublished{PublishedRevision: tc.revision, Appended: tc.appends}, err: tc.err}, run: run, path: "out.txt"}
+			for _, urls := range tc.writes {
+				tracker := run.beginOpTracker()
+				tracker.addNetworkRead(urls)
+				run.finishOpTracker(t.Context(), tracker, outputStreamClass{redirect: redirect}, true, outputStreamClass{}, false)
+			}
+			if got := run.provenance.origins.entries["out.txt"].urls; !slices.Equal(got, []string{before}) {
+				t.Fatalf("origin before publication = %v", got)
+			}
+			if _, err := redirect.Publish(t.Context()); !errors.Is(err, tc.err) {
+				t.Fatalf("publish: %v", err)
+			}
+			if got := run.provenance.origins.entries["out.txt"].urls; !slices.Equal(got, tc.want) {
+				t.Fatalf("origin = %v, want %v", got, tc.want)
+			}
+		})
+	}
+
 	run := &programRun{}
-	tracker := run.beginOpTracker()
-	redirect := outputStreamClass{redirectPath: "out.txt", redirectOperator: ">"}
-
-	run.finishOpTracker(context.Background(), tracker, redirect, true, outputStreamClass{}, false)
-	if run.provenance.clearedFiles["out.txt"] != true {
-		t.Fatalf("clearedFiles = %v, want out.txt cleared by > redirect", run.provenance.clearedFiles)
-	}
-
-	run2 := &programRun{}
-	run2.markPipedExternalOutput([]string{"https://piped.example/x.txt"})
-	tracker2 := run2.beginOpTracker()
-	run2.finishOpTracker(context.Background(), tracker2, redirect, true, outputStreamClass{}, false)
-	if got := run2.provenance.custodyFiles["out.txt"]; !slices.Equal(got, []string{"https://piped.example/x.txt"}) {
-		t.Fatalf("custodyFiles[out.txt] = %v, want piped URLs attached", got)
-	}
-
-	run3 := &programRun{}
-	tracker3 := run3.beginOpTracker()
-	run3.finishOpTracker(context.Background(), tracker3, redirect, false, outputStreamClass{}, false)
-	if _, ok := run3.provenance.clearedFiles["out.txt"]; ok {
-		t.Fatal("silent redirect must not clear custody")
+	run.markPipedExternalOutput([]string{first})
+	redirect := &trackedStagedOutput{StagedOutput: publishedOutput{}, run: run, path: "out.txt"}
+	run.finishOpTracker(t.Context(), run.beginOpTracker(), outputStreamClass{redirect: redirect}, true, outputStreamClass{}, false)
+	if !slices.Equal(redirect.urls, []string{first}) {
+		t.Fatalf("piped content brought %v", redirect.urls)
 	}
 }
 
 func TestRouteExternalStreamClasses(t *testing.T) {
 	run := &programRun{}
 	run.routeExternalStream(outputStreamClass{}, []string{"https://x.example"})
-	if run.provenance.directExternalOutput || run.provenance.pipedExternalOutput || len(run.provenance.custodyFiles) != 0 {
+	if run.provenance.directExternalOutput || run.provenance.pipedExternalOutput || len(run.provenance.origins.entries) != 0 {
 		t.Fatal("unclassified stream with URLs must not route anywhere")
 	}
 
@@ -339,9 +374,10 @@ func TestRouteExternalStreamClasses(t *testing.T) {
 		t.Fatalf("top-level routing = direct:%v urls:%v", run.provenance.directExternalOutput, run.provenance.externalURLs)
 	}
 
-	run.routeExternalStream(outputStreamClass{redirectPath: "out.bin"}, []string{"https://x.example/bin"})
-	if got := run.provenance.custodyFiles["out.bin"]; !slices.Equal(got, []string{"https://x.example/bin"}) {
-		t.Fatalf("redirect routing custody = %v", got)
+	redirect := &trackedStagedOutput{run: run, path: "out.bin"}
+	run.routeExternalStream(outputStreamClass{redirect: redirect}, []string{"https://x.example/bin"})
+	if !slices.Equal(redirect.urls, []string{"https://x.example/bin"}) {
+		t.Fatalf("redirect routing custody = %v", redirect.urls)
 	}
 
 	run.routeExternalStream(outputStreamClass{piped: true}, []string{"https://x.example/pipe"})
@@ -350,33 +386,25 @@ func TestRouteExternalStreamClasses(t *testing.T) {
 	}
 }
 
-func TestCustodyFileStateAndLookup(t *testing.T) {
+func TestFileOriginStateAndLookup(t *testing.T) {
 	run := &programRun{}
-	run.addCustodyFile("", []string{"https://x.example"})
-	run.addCustodyFile("f.txt", nil)
-	if len(run.provenance.custodyFiles) != 0 {
-		t.Fatalf("empty-path/URL adds must be no-ops, got %v", run.provenance.custodyFiles)
+	origins := &run.provenance.origins
+	origins.add("", []string{"https://x.example"}, false)
+	origins.add("f.txt", nil, false)
+	if len(origins.entries) != 0 {
+		t.Fatalf("empty-path/URL adds must be no-ops, got %v", origins.entries)
 	}
 
-	run.addCustodyFile("f.txt", []string{"https://x.example/1"})
-	run.addCustodyFile("f.txt", []string{"https://x.example/1", " https://x.example/2 "})
-	if got := run.provenance.custodyFiles["f.txt"]; !slices.Equal(got, []string{"https://x.example/1", "https://x.example/2"}) {
-		t.Fatalf("custodyFiles[f.txt] = %v, want deduped trimmed URLs", got)
+	origins.add("f.txt", []string{"https://x.example/1"}, false)
+	origins.add("f.txt", []string{"https://x.example/1", " https://x.example/2 "}, false)
+	if got := origins.entries["f.txt"].urls; !slices.Equal(got, []string{"https://x.example/1", "https://x.example/2"}) {
+		t.Fatalf("origin of f.txt = %v, want deduped trimmed URLs", got)
 	}
 
-	run.clearCustodyFile("")
-	run.clearCustodyFile("f.txt")
-	if _, ok := run.provenance.custodyFiles["f.txt"]; ok {
-		t.Fatal("cleared file must leave custodyFiles")
-	}
-	if run.provenance.clearedFiles["f.txt"] != true {
-		t.Fatal("cleared file must be recorded in clearedFiles")
-	}
-	run.addCustodyFile("f.txt", []string{"https://x.example/3"})
-	if run.provenance.clearedFiles["f.txt"] {
-		t.Fatal("re-adding custody must clear the cleared flag")
-	}
-
+	origins.replace("", nil, false)
+	origins.replace("f.txt", nil, false)
+	requireNoOutsideOrigin(t, run, "f.txt")
+	origins.add("f.txt", []string{"https://x.example/3"}, false)
 	if got := mustLookupCustody(t, run, []string{"f.txt", ""}); !slices.Equal(got, []string{"https://x.example/3"}) {
 		t.Fatalf("in-process lookup = %v, want [https://x.example/3]", got)
 	}
@@ -394,64 +422,20 @@ func TestCustodyFileStateAndLookup(t *testing.T) {
 	}
 
 	cleared := &programRun{custody: store}
-	cleared.clearCustodyFile("alpha.txt")
+	cleared.provenance.origins.replace("alpha.txt", nil, false)
 	if got := mustLookupCustody(t, cleared, []string{"alpha.txt"}); len(got) != 0 {
 		t.Fatalf("cleared path lookup = %v, want empty (cleared paths skip the store)", got)
 	}
+	cleared.provenance.origins.add("alpha.txt", []string{"https://ext.example/new.txt"}, false)
+	if got := mustLookupCustody(t, cleared, []string{"alpha.txt"}); !slices.Equal(got, []string{"https://ext.example/new.txt"}) {
+		t.Fatalf("new content after local content: origin %v", got)
+	}
 }
 
-func TestNoteNativeFileMutationCustody(t *testing.T) {
-	var nilRun *programRun
-	applyFixtureCustody(t, nilRun, "rm", nil)
-
-	catalog, err := toolcontract.ReadOnlyLanguageV1()
-	testutil.FailErr(t, "catalog", err)
-	store := newFakeProvenanceStore()
-	store.seed("sess-1", "src.txt", "https://ext.example/src.txt")
-	rmRun := &programRun{
-		tc:      tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1"}},
-		catalog: catalog,
-		custody: store,
-	}
-	applyFixtureCustody(t, rmRun, "rm", []commandprogram.PathTarget{{Path: "src.txt"}})
-	if rmRun.provenance.clearedFiles["src.txt"] != true {
-		t.Fatal("rm must clear custody for the removed path")
-	}
-
-	cpRun := &programRun{
-		tc:      tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1"}},
-		catalog: catalog,
-		custody: store,
-	}
-	applyFixtureCustody(t, cpRun, "cp", []commandprogram.PathTarget{
-		{Path: "src.txt"}, {Path: "copy.txt", Write: true},
-	})
-	if got := cpRun.provenance.custodyFiles["copy.txt"]; !slices.Equal(got, []string{"https://ext.example/src.txt"}) {
-		t.Fatalf("cp custody = %v, want source URLs carried to the destination", got)
-	}
-
-	applyFixtureCustody(t, cpRun, "mv", []commandprogram.PathTarget{
-		{Path: "copy.txt"}, {Path: "moved.txt", Write: true},
-	})
-	if got := cpRun.provenance.custodyFiles["moved.txt"]; !slices.Equal(got, []string{"https://ext.example/src.txt"}) {
-		t.Fatalf("mv custody = %v, want source URLs carried to the destination", got)
-	}
-	if cpRun.provenance.clearedFiles["copy.txt"] != true {
-		t.Fatal("mv must clear custody at the source path")
-	}
-
-	applyFixtureCustody(t, cpRun, "cp", []commandprogram.PathTarget{
-		{Path: "clean.txt"}, {Path: "fresh.txt", Write: true},
-	})
-	if cpRun.provenance.clearedFiles["fresh.txt"] != true {
-		t.Fatal("cp from a clean source must clear destination custody")
-	}
-
-	applyFixtureCustody(t, cpRun, "cp", []commandprogram.PathTarget{
-		{Path: "one.txt"}, {Path: "two.txt"}, {Path: "three.txt"},
-	})
-	if cpRun.provenance.clearedFiles["three.txt"] != true {
-		t.Fatal("multi-target cp without write flags must treat the last path as destination")
+func requireNoOutsideOrigin(t *testing.T, run *programRun, path string) {
+	t.Helper()
+	if entry, stated := run.provenance.origins.entries[path]; !stated || len(entry.urls) != 0 {
+		t.Fatalf("%s: stated=%t origin %v, want none", path, stated, entry.urls)
 	}
 }
 
@@ -469,31 +453,36 @@ func mustLookupCustody(t *testing.T, run *programRun, paths []string) []string {
 	return urls
 }
 
-func applyFixtureCustody(t *testing.T, run *programRun, action string, targets []commandprogram.PathTarget) {
-	t.Helper()
-	plan, err := run.prepareNativeFileCustody(t.Context(), action, targets)
-	testutil.FailErr(t, "prepare file custody", err)
-	plan.apply(run)
+type fakeFallbackRecorder struct {
+	recorded []evidence.ProgramHTTPProvenance
 }
 
-func TestCopyAndMoveRequireSourceCustodyBeforeChangingDestination(t *testing.T) {
-	catalog, err := toolcontract.ReadOnlyLanguageV1()
-	testutil.FailErr(t, "catalog", err)
-	for _, action := range []string{"cp", "mv"} {
-		t.Run(action, func(t *testing.T) {
-			fault := errors.New("custody store unavailable")
-			store := newFakeProvenanceStore()
-			store.lookupErr = fault
-			run := &programRun{tc: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "worker"}}, catalog: catalog, custody: store}
-			run.addCustodyFile("destination", []string{"https://example.invalid/previous"})
-			targets := []commandprogram.PathTarget{{Path: "source"}, {Path: "destination", Write: true}}
-			result, err := run.invokeWithFileCustody(t.Context(), action, targets, func() (toolcontract.ProducerResult, error) {
-				t.Fatal("file operation started without source custody")
-				return toolcontract.ProducerResult{}, nil
-			})
-			if result.EffectCertainty != toolcontract.EffectNone || !errors.Is(err, fault) || run.provenance.clearedFiles["destination"] || len(run.provenance.custodyFiles["destination"]) != 1 {
-				t.Fatalf("failed custody lookup altered destination: %v", err)
-			}
-		})
+func (f *fakeFallbackRecorder) RecordProgramPublicationFallback(_ context.Context, _ evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) error {
+	f.recorded = append(f.recorded, prov)
+	return nil
+}
+
+func TestFolderUnpackObserverUnionsPriorFolderOrigin(t *testing.T) {
+	store := newFakeProvenanceStore()
+	store.seed("sess-1", "archive.tar", "https://archive.example/pkg.tar")
+	fallback := &fakeFallbackRecorder{}
+	run := &programRun{
+		tc:      tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1"}},
+		custody: store,
+	}
+	run.provenance.fallback = fallback
+	run.root.Identity.ProgramID = "prog-1"
+	run.provenance.origins.add("repo", []string{"https://repo.example/origin"}, true)
+
+	observe := run.folderUnpackObserver(t.Context())
+	testutil.FailErr(t, "record unpack fallback", observe("archive.tar", "repo"))
+	if len(fallback.recorded) != 1 || len(fallback.recorded[0].Origins) != 1 {
+		t.Fatalf("recorded fallbacks = %+v, want 1 entry", fallback.recorded)
+	}
+	got := slices.Clone(fallback.recorded[0].Origins[0].URLs)
+	slices.Sort(got)
+	want := []string{"https://archive.example/pkg.tar", "https://repo.example/origin"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("fallback origins for repo = %v, want %v", got, want)
 	}
 }

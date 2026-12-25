@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -43,6 +44,7 @@ type extractBudget struct {
 	entries    int
 	bytes      int64
 	out        []extractEntryResult
+	made       []evidence.FileChange
 	skipped    []string
 	maxEntries int
 	maxBytes   int64
@@ -409,6 +411,9 @@ func writeExtractFile(sink extractSink, target mutationTarget, r io.Reader, budg
 			}
 		},
 	})
+	if result.Publication.Committed() {
+		budget.made = append(budget.made, evidence.FileChange{Path: target.Abs})
+	}
 	if err != nil {
 		return 0, err
 	}

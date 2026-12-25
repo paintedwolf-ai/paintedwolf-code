@@ -349,6 +349,7 @@ func (b *bisect) first(oid string) error {
 
 func (b *bisect) checkout(req git.OperationRequest) (int, error) {
 	res, err := b.p.mutations().Operate(b.ctx, b.tc, req)
+	reportPlacedFiles(b.ctx, res)
 	if res.Attempted {
 		b.effects = true
 	}

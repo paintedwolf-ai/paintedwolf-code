@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -146,7 +148,11 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 		}
 		var displacedBytes int64
 		var reviewDisplacedPolicy func() ([]sourceeffect.ReviewedFile, error)
-		if srcInfo, srcErr := os.Lstat(srcResolved.Abs); srcErr == nil && srcInfo.IsDir() {
+		srcInfo, err := os.Lstat(srcResolved.Abs)
+		if err != nil {
+			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
+		}
+		if srcInfo.IsDir() {
 			if dstInfo, dstErr := os.Lstat(dstResolved.Abs); dstErr == nil && dstInfo.IsDir() {
 				summary, inspectErr := inspectDeleteTree(ctx, t.Boundary, tctx, dstResolved, prof, in.Memory, nil, false)
 				if inspectErr != nil {
@@ -169,7 +175,23 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 				}
 			}
 		}
-		if err := renameAgentEntry(ctx, tctx, resolvedMutationTarget(srcResolved), resolvedMutationTarget(dstResolved), displacedBytes, in.Memory, reviewDisplacedPolicy); err != nil {
+		recordOrigins, err := evidence.BeginFileChanges(ctx)
+		if err != nil {
+			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
+		}
+		done, err := renameAgentEntry(ctx, tctx, resolvedMutationTarget(srcResolved), resolvedMutationTarget(dstResolved), displacedBytes, in.Memory, reviewDisplacedPolicy)
+		change := evidence.FileChange{Path: dstResolved.Abs, From: []string{srcResolved.Abs}, Folder: srcInfo.IsDir()}
+		switch {
+		case done.moved == fseffect.Made:
+			change.Kind = evidence.FileMoved
+			recordOrigins(change)
+		case done.moved == fseffect.PerhapsMade:
+			change.Kind = evidence.FileJoined
+			recordOrigins(change)
+		case done.displaced == fseffect.Made:
+			recordOrigins(evidence.FileChange{Kind: evidence.FileRemoved, Path: dstResolved.Abs, Folder: srcInfo.IsDir()})
+		}
+		if err != nil {
 			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 		}
 		result.Moved = append(result.Moved, FilePair{From: fromSlash, To: toSlash})

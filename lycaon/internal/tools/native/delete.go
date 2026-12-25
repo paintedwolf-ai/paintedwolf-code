@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -103,83 +104,102 @@ func (t *DeleteTool) Delete(ctx context.Context, in DeleteInput, tctx tools.Tool
 			return result, err
 		}
 	}
-	prof := tctx.ProfileID()
 	for _, path := range in.Paths {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		relSlash := filepath.ToSlash(path)
-		resolved, err := assertDeleteWritePath(ctx, t.Boundary, tctx, path, prof)
-		if err != nil {
+		if err := t.deletePath(ctx, in, tctx, path, &result); err != nil {
 			return result, err
 		}
-		info, err := os.Lstat(resolved.Abs)
-		if err != nil {
-			if os.IsNotExist(err) {
-				if in.Force {
-					continue
-				}
-				return result, &toolrejection.ToolReject{Code: policycode.DeleteNotFound, Data: map[string]any{"path": relSlash}}
-			}
-			return result, fmt.Errorf("delete %s: %w", path, err)
-		}
-		if info.IsDir() {
-			if in.FilesOnly {
-				return result, &toolrejection.ToolReject{Code: policycode.DeleteIsDirectory, Data: map[string]any{"path": relSlash}}
-			}
-			if !in.Recursive {
-				children, readErr := countMutationChildren(ctx, resolved.EffectLocation(), in.Memory)
-				if readErr != nil {
-					return result, fmt.Errorf("delete %s: %w", relSlash, readErr)
-				}
-				if children > 0 {
-					return result, &toolrejection.ToolReject{Code: policycode.DeleteNotEmpty, Data: map[string]any{"path": relSlash, "entries": children}}
-				}
-			}
-			if in.Recursive {
-				summary, inspectErr := inspectDeleteTree(ctx, t.Boundary, tctx, resolved, prof, in.Memory, nil, true)
-				if inspectErr != nil {
-					return result, inspectErr
-				}
-				displayPath := relSlash
-				if resolved.DisplayPath != "" {
-					displayPath = filepath.ToSlash(resolved.DisplayPath)
-				} else if resolved.ScopeRel != "" {
-					displayPath = filepath.ToSlash(resolved.ScopeRel)
-				}
-				if err := removeAgentTree(ctx, tctx, resolvedMutationTarget(resolved), displayPath, summary.bytes, in.Memory, func() ([]sourceeffect.ReviewedFile, error) {
-					if len(summary.policyTargets) == 0 {
-						return nil, nil
-					}
-					reviewed := make([]sourceeffect.ReviewedFile, 0, len(summary.policyTargets))
-					for _, target := range summary.policyTargets {
-						item, err := reviewAgentTreePolicyRemoval(ctx, tctx, target, in.Memory)
-						if err != nil {
-							return nil, err
-						}
-						reviewed = append(reviewed, item)
-					}
-					return reviewed, nil
-				}); err != nil {
-					return result, fmt.Errorf("delete %s: %w", relSlash, err)
-				}
-				result.Deleted = append(result.Deleted, summary.deleted...)
-				result.Deleted = append(result.Deleted, relSlash)
-				afterSuccessfulMutationResolved(ctx, tctx, resolved)
-				continue
-			}
-		}
-		removed := removedText(ctx, tctx, resolved, info)
-		if err := removeAgentPath(ctx, tctx, resolvedMutationTarget(resolved), in.Memory); err != nil {
-			return result, fmt.Errorf("delete %s: %w", relSlash, err)
-		}
-		if removed != nil {
-			captureFileEdit(tctx, resolved, textEdit{before: removed, deleted: true})
-		}
-		result.Deleted = append(result.Deleted, relSlash)
-		afterSuccessfulMutationResolved(ctx, tctx, resolved)
 	}
 	return result, nil
+}
+
+func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, tctx tools.ToolContext, path string, result *DeleteResult) error {
+	relSlash := filepath.ToSlash(path)
+	resolved, err := assertDeleteWritePath(ctx, t.Boundary, tctx, path, tctx.ProfileID())
+	if err != nil {
+		return err
+	}
+	recordOrigins, err := evidence.BeginFileChanges(ctx)
+	if err != nil {
+		return fmt.Errorf("delete %s: %w", path, err)
+	}
+	info, err := os.Lstat(resolved.Abs)
+	if err != nil {
+		if os.IsNotExist(err) {
+			if in.Force {
+				return nil
+			}
+			return &toolrejection.ToolReject{Code: policycode.DeleteNotFound, Data: map[string]any{"path": relSlash}}
+		}
+		return fmt.Errorf("delete %s: %w", path, err)
+	}
+	recordRemoval := func(err error) {
+		if fseffect.OutcomeOf(err) == fseffect.Made {
+			recordOrigins(evidence.FileChange{Kind: evidence.FileRemoved, Path: resolved.Abs, Folder: info.IsDir()})
+		}
+	}
+	if info.IsDir() {
+		if in.FilesOnly {
+			return &toolrejection.ToolReject{Code: policycode.DeleteIsDirectory, Data: map[string]any{"path": relSlash}}
+		}
+		if !in.Recursive {
+			children, readErr := countMutationChildren(ctx, resolved.EffectLocation(), in.Memory)
+			if readErr != nil {
+				return fmt.Errorf("delete %s: %w", relSlash, readErr)
+			}
+			if children > 0 {
+				return &toolrejection.ToolReject{Code: policycode.DeleteNotEmpty, Data: map[string]any{"path": relSlash, "entries": children}}
+			}
+		}
+		if in.Recursive {
+			summary, inspectErr := inspectDeleteTree(ctx, t.Boundary, tctx, resolved, tctx.ProfileID(), in.Memory, nil, true)
+			if inspectErr != nil {
+				return inspectErr
+			}
+			displayPath := relSlash
+			if resolved.DisplayPath != "" {
+				displayPath = filepath.ToSlash(resolved.DisplayPath)
+			} else if resolved.ScopeRel != "" {
+				displayPath = filepath.ToSlash(resolved.ScopeRel)
+			}
+			err := removeAgentTree(ctx, tctx, resolvedMutationTarget(resolved), displayPath, summary.bytes, in.Memory, func() ([]sourceeffect.ReviewedFile, error) {
+				if len(summary.policyTargets) == 0 {
+					return nil, nil
+				}
+				reviewed := make([]sourceeffect.ReviewedFile, 0, len(summary.policyTargets))
+				for _, target := range summary.policyTargets {
+					item, err := reviewAgentTreePolicyRemoval(ctx, tctx, target, in.Memory)
+					if err != nil {
+						return nil, err
+					}
+					reviewed = append(reviewed, item)
+				}
+				return reviewed, nil
+			})
+			recordRemoval(err)
+			if err != nil {
+				return fmt.Errorf("delete %s: %w", relSlash, err)
+			}
+			result.Deleted = append(result.Deleted, summary.deleted...)
+			result.Deleted = append(result.Deleted, relSlash)
+			afterSuccessfulMutationResolved(ctx, tctx, resolved)
+			return nil
+		}
+	}
+	removed := removedText(ctx, tctx, resolved, info)
+	err = removeAgentPath(ctx, tctx, resolvedMutationTarget(resolved), in.Memory)
+	recordRemoval(err)
+	if err != nil {
+		return fmt.Errorf("delete %s: %w", relSlash, err)
+	}
+	if removed != nil {
+		captureFileEdit(tctx, resolved, textEdit{before: removed, deleted: true})
+	}
+	result.Deleted = append(result.Deleted, relSlash)
+	afterSuccessfulMutationResolved(ctx, tctx, resolved)
+	return nil
 }
 
 type deleteTreeSummary struct {

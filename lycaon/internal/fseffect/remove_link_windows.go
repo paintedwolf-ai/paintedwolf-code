@@ -40,9 +40,9 @@ func removeWindowsLinkConditionally(parent *windowsParent, wantSHA string) error
 		return err
 	}
 	if err := windows.CloseHandle(handle); err != nil {
-		return err
+		return WithOutcome(PerhapsMade, err)
 	}
-	return windows.FlushFileBuffers(parent.handle)
+	return WithOutcome(Made, windows.FlushFileBuffers(parent.handle))
 }
 
 func readWindowsSymlinkTarget(handle windows.Handle) (string, error) {

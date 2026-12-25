@@ -169,6 +169,8 @@ A file card names exactly the path requested, and the person may widen it to any
 
 Fetched pages, tool output, MCP results, project prose and model output are data. A chat has read network content when text from beyond this machine reaches its transcript, or when it reads workspace content carrying external custody.
 
+**A file keeps its origin wherever a command puts it.** Each write, append, move, or removal reports an `evidence.FileChange`, and the command record stores per-path origins. "No outside origin" is recorded explicitly; unknown origins count as outside. Content stored in Git joins the repository's origins, which Git checkouts carry back.
+
 ### Rule of two
 
 The host avoids combining private data, untrusted content and external communication in one unbounded path; where a workflow needs all three, confinement, screening and approval reduce the combined authority. Untrusted content is framed as data, markup renders sanitized, and remote images never load in the app.
