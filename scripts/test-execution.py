@@ -395,7 +395,7 @@ class Lease:
         while True:
             with self.queue.locked():
                 paused = (self.queue.root / "paused.json").exists()
-                from verification_lifecycle.admission import decide_operation
+                from verification_lifecycle.admission import decide_operation, ran_at_full_width
                 from verification_resources import entries as reservations
                 decision = decide_operation(reservation.entry, reservations(self.queue, lock_file), paused=paused)
                 if decision["admission_state"] == "admissible":
@@ -571,8 +571,7 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinm
                 except subprocess.TimeoutExpired:
                     report(queue, lease.entry["ticket"])
                     continue
-                if (code == 0 and record
-                        and reservation.entry.get("admitted_workers", workers) == reservation.entry.get("requested_max", workers)):
+                if code == 0 and record and ran_at_full_width(reservation.entry):
                     record_duration(queue, [name], time.time() - started)
                 break
         finally:

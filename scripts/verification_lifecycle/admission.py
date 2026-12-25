@@ -84,6 +84,15 @@ def serial_phase_admission(spec):
     return phase_spec(spec, serial=True)
 
 
+def ran_at_full_width(entry):
+    """Return True when a reservation was not narrowed below its requested maximum width."""
+    requested = entry.get("requested_max")
+    admitted = entry.get("admitted_workers")
+    if requested is None or admitted is None:
+        return True
+    return admitted >= requested
+
+
 def effective_operation_resources(operation):
     """Return effective floor, requested maximum, and active grant for one operation."""
     requested_max = operation.get("requested_max", operation.get("workers"))

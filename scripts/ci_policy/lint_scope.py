@@ -47,8 +47,6 @@ def commands(mode, binary, arguments):
     if options.concurrency is not None:
         if options.concurrency < 0:
             raise ValueError('lint concurrency cannot be negative')
-        if options.concurrency > granted:
-            raise ValueError(f'lint concurrency {options.concurrency} exceeds granted workers ({granted})')
         if options.concurrency > 0:
             width = min(width, options.concurrency)
     return [[binary, 'run', f'--concurrency={width}', *flags, *packages]]

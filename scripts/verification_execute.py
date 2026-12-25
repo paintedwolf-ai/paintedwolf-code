@@ -20,7 +20,7 @@ from verification_plan import catalog, digest_command, expand, flag_tags, resolv
 from verification_resources import (Reservation, allocated_resources, bounded_environment, capacity,
                                     demand, entries, go_stage_environment, order_of, profile, stage_profile)
 from verification_health import identity
-from verification_lifecycle.admission import decide_operation, serial_phase_admission
+from verification_lifecycle.admission import decide_operation, ran_at_full_width, serial_phase_admission
 from verification_lifecycle.grants import limited_git
 from verification_lifecycle.tier_exclusion import excluded_tier_tests, exclusion_notice, tier_tags
 from verification_lifecycle.go_flags import go_flags
@@ -707,11 +707,8 @@ class Executor:
         if prior is not None and "started_at" in result:
             result["continued_from"] = prior["stage_id"]
             result["continuation_wait"] = round(max(0.0, result["started_at"] - prior["finished_at"]), 3)
-        entry = job["reservation"].entry
-        narrowed = (entry.get("requested_max") is not None
-                    and entry.get("admitted_workers") is not None
-                    and entry["admitted_workers"] < entry["requested_max"])
-        prior_narrowed = bool(prior.get("narrowed")) if prior is not None else False
+        full_width = ran_at_full_width(job["reservation"].entry)
+        prior_full_width = bool(prior.get("full_width", True)) if prior is not None else True
         continuation_path = job.get("continuation_path")
         if first["kind"] == "task" and continuation_path is not None and continuation_path.exists() and code == 0:
             try:
@@ -724,13 +721,13 @@ class Executor:
                     elapsed = (result["finished_at"] - result["started_at"]) if "started_at" in result else 0.0
                     self.continuations[key] = {"path": continuation_path, "stage_id": stage_id, "log": str(log),
                                                "elapsed": elapsed, "finished_at": result["finished_at"],
-                                               "narrowed": narrowed}
+                                               "full_width": full_width}
                 self.stages.append(result)
                 write_json(self.directory / "stages.json", self.stages)
                 return
             code = 1
             result["exit_code"] = 1
-        if code == 0 and "started_at" in result and unscoped(first) and not narrowed and not prior_narrowed:
+        if code == 0 and "started_at" in result and unscoped(first) and full_width and prior_full_width:
             elapsed = (result["finished_at"] - result["started_at"]) + (prior["elapsed"] if prior is not None else 0.0)
             record_duration(self.queue, result["names"], elapsed)
         if code == 130 and all(c in self.finished for c in consumers):
@@ -771,7 +768,8 @@ class Executor:
             if scans:
                 print(f"test execution: {stage_id}: child process scans took {sum(scans):.1f} s over "
                       f"{len(scans)} packages", flush=True)
-            record_package_durations(self.queue, key, outcomes)
+            if full_width:
+                record_package_durations(self.queue, key, outcomes)
             result["packages"] = packages
             if "planned_packages" in job:
                 result["planned_packages"] = job["planned_packages"]

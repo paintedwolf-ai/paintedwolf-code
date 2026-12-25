@@ -1,7 +1,6 @@
-"""Stage and phase grant boundaries: flexible full lint, serial preparation, handoff, and coexistence."""
+"""Stage and phase grant boundaries: full lint waiting, serial preparation, handoff, and coexistence."""
 
 import ast
-import copy
 import json
 import os
 from pathlib import Path
@@ -9,15 +8,18 @@ import shlex
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 from unittest.mock import Mock, patch
 
 from ci_policy import lint_scope
-import verification_batch as batch
 from verification_execute import Executor
-from verification_lifecycle.admission import decide_operation, decide_request, serial_phase_admission
+from verification_lifecycle.admission import (
+    decide_operation,
+    decide_request,
+    ran_at_full_width,
+    serial_phase_admission,
+)
 from verification_lifecycle.grants import phase_spec, useful_width
 import verification_plan as plan
 import verification_resources as resources
@@ -25,71 +27,43 @@ from verification_tests.scheduler.test_terminal_settlement_execution import Term
 from verification_tests.support import execution
 
 
-class LintFullFlexibleGrantTests(unittest.TestCase):
-    def test_catalog_declares_lint_full_floor_two_and_rejects_invalid_floors(self):
+class LintFullGrantAndConcurrencyTests(unittest.TestCase):
+    def test_lint_full_has_no_floor_and_waits_next_to_running_test_stage(self):
         catalog = plan.catalog()
         lint_spec = catalog["resources"]["lint:full"]
-        self.assertEqual(lint_spec, {"locks": ["lint"], "workers": "shared", "floor": 2})
+        self.assertEqual(lint_spec, {"locks": ["lint"], "workers": "shared"})
+        self.assertNotIn("floor", lint_spec)
 
-        base = json.loads(plan.CATALOG.read_text())
-        with tempfile.TemporaryDirectory() as root:
-            path = Path(root) / "verification-plan.json"
-
-            def load(mutated):
-                path.write_text(json.dumps(mutated))
-                with patch.object(plan, "CATALOG", path):
-                    return plan.catalog()
-
-            for invalid in (0, -2, True, 2.0, "2", None):
-                mutated = copy.deepcopy(base)
-                mutated["resources"]["lint:full"]["floor"] = invalid
-                with self.subTest(floor=invalid), self.assertRaises(ValueError):
-                    load(mutated)
-
-    def test_lint_full_admits_down_to_floor_retaining_exclusive_lint_lock_and_fixed_overrides(self):
-        catalog = plan.catalog()
         stage = {"kind": "task", "name": "lint:full", "arguments": ["lint:full"]}
         with patch.object(resources, "capacity", return_value=12), \
                 patch.object(resources, "dedicated_host", return_value=False):
             spec = resources.stage_profile(None, stage, catalog, 12, {})
-            self.assertEqual(spec["floor"], 2)
+            self.assertNotIn("floor", spec)
             self.assertEqual(spec["locks"], ["lint"])
 
-            # Fixed flags and dedicated hosts strip the floor to keep explicit widths.
-            for flags in ("-p=4", "-cpu=2", "-race", "-parallel=3"):
-                with self.subTest(goflags=flags):
-                    fixed = resources.stage_profile(None, stage, catalog, 12, {"GOFLAGS": flags})
-                    self.assertNotIn("floor", fixed)
-
-            # 9 workers held -> 3 free: lint:full admits at 3 workers, clearing stale estimate.
+            # 9 of 12 workers held by a running test stage -> 3 free: lint:full waits for its full 6-worker share.
             busy = [{"ticket": "busy-1", "name": "test:short", "state": "running", "order": 1,
                      "locks": ["go"], "shared_locks": ["go"], "workers": 9}]
             lint_cand = {"ticket": "lint-1", "name": "lint:full", "state": "queued", "order": 2,
-                         "locks": ["lint"], "shared_locks": [], "workers": 6, "floor": 2, "estimate": 600.0}
+                         "locks": ["lint"], "shared_locks": [], "workers": 6, "estimate": 600.0}
             decision = decide_operation(lint_cand, busy, capacity_limit=12)
-            self.assertEqual(decision["admission_state"], "admissible")
-            self.assertEqual(decision["planned_grant"], 3)
+            self.assertEqual(decision["admission_state"], "blocked")
+            self.assertEqual(decision["first_blocker"]["kind"], "capacity")
 
-            # Once lint:full is running at 3, a second lint:full is blocked by the exclusive lint lock.
-            running_lint = {**lint_cand, "state": "running", "workers": 3, "estimate": None}
+            # Once 6 workers are free, lint:full admits at its full 6-worker share and holds the exclusive lint lock.
+            busy6 = [{**busy[0], "workers": 6}]
+            admit = decide_operation(lint_cand, busy6, capacity_limit=12)
+            self.assertEqual(admit["admission_state"], "admissible")
+            self.assertEqual(admit["planned_grant"], 6)
+
+            running_lint = {**lint_cand, "state": "running", "workers": 6}
             second_lint = {**lint_cand, "ticket": "lint-2", "order": 3}
             second_dec = decide_operation(second_lint, [running_lint], capacity_limit=12)
             self.assertEqual(second_dec["admission_state"], "blocked")
             self.assertEqual(second_dec["first_blocker"]["kind"], "lock")
             self.assertEqual(second_dec["first_blocker"]["relevant_lock"], "lint")
 
-            # 11 workers held -> 1 free: below floor 2, so lint:full waits on capacity.
-            busy11 = [{**busy[0], "workers": 11}]
-            blocked_dec = decide_operation(lint_cand, busy11, capacity_limit=12)
-            self.assertEqual(blocked_dec["admission_state"], "blocked")
-            self.assertEqual(blocked_dec["first_blocker"]["kind"], "capacity")
-
-        with patch.object(resources, "capacity", return_value=12), \
-                patch.object(resources, "dedicated_host", return_value=True):
-            dedicated = resources.stage_profile(None, stage, catalog, 12, {})
-            self.assertNotIn("floor", dedicated)
-
-    def test_lint_scope_passes_actual_grant_and_rejects_unsafe_overrides(self):
+    def test_lint_scope_caps_explicit_concurrency_to_grant_and_rejects_invalid_values(self):
         for workers, expected_conc in [(2, 1), (3, 1), (5, 1), (6, 2), (8, 7)]:
             env = resources.bounded_environment({}, workers)
             with self.subTest(workers=workers), patch.dict(os.environ, env, clear=False), \
@@ -102,12 +76,20 @@ class LintFullFlexibleGrantTests(unittest.TestCase):
                 self.assertIn(f"-p={workers}", shlex.split(child_env["GOFLAGS"]))
                 self.assertEqual(child_env["GOMAXPROCS"], "1")
 
-        # Unsafe concurrency override exceeding granted workers is rejected.
+        # On a busy host, explicit --concurrency above the grant runs narrower instead of failing.
         with patch.dict(os.environ, {"PW_TEST_WORKERS": "2"}, clear=False):
-            with self.assertRaises(ValueError):
-                lint_scope.commands("full", "/bin/golangci-lint", ["--concurrency=3"])
+            self.assertEqual(
+                lint_scope.commands("full", "/bin/golangci-lint", ["--concurrency=8"]),
+                [["/bin/golangci-lint", "run", "--concurrency=1", "./..."]],
+            )
+            self.assertEqual(
+                lint_scope.commands("full", "/bin/golangci-lint", ["-j", "3"]),
+                [["/bin/golangci-lint", "run", "--concurrency=1", "./..."]],
+            )
             with self.assertRaises(ValueError):
                 lint_scope.commands("full", "/bin/golangci-lint", ["-j", "-1"])
+            with self.assertRaises(SystemExit):
+                lint_scope.commands("full", "/bin/golangci-lint", ["--concurrency=abc"])
 
         # Non-positive or non-integer PW_TEST_WORKERS is rejected.
         for bad_workers in ("0", "-2", "invalid"):
@@ -284,33 +266,51 @@ class StageBoundaryExecutionTests(TerminalFixture):
             lease_doc = json.loads(lease_path.read_text(encoding="utf-8"))
             self.assertEqual(lease_doc.get("operation_pids", {}), {})
 
-    def test_narrowed_flexible_grant_skips_duration_history_recording(self):
-        batch_dir, lease_path, req_lease, plan_doc = self._make_executor(name="lint:full", workers=6)
+    def test_narrowed_flexible_grant_skips_stage_and_package_duration_recording(self):
+        self.assertTrue(ran_at_full_width({"requested_max": 6, "admitted_workers": 6}))
+        self.assertTrue(ran_at_full_width({"admitted_workers": 6}))
+        self.assertFalse(ran_at_full_width({"requested_max": 6, "admitted_workers": 2}))
+
+        batch_dir, lease_path, req_lease, plan_doc = self._make_executor(name="test:short", workers=6)
         req_ticket = plan_doc["requests"][0]["ticket"]
-        stage = {"kind": "task", "name": "lint:full", "arguments": ["lint:full"]}
+        go_stage = plan.expand(["test:short"])[0]
         log = batch_dir / "stage-narrow.log"
-        log.write_text("lint ok\n", encoding="utf-8")
+        log.write_text("ok\n", encoding="utf-8")
+        result_path = batch_dir / "stage-narrow.json"
+        result_path.write_text(json.dumps({
+            "completed": True, "process_exit_code": 0, "digest_exit_code": 0,
+            "packages": {"github.com/lycaon/lycaon/internal/demo": "pass"},
+        }), encoding="utf-8")
+        events_path = batch_dir / "stage-narrow-events.jsonl"
+        events_path.write_text(json.dumps({
+            "package": "github.com/lycaon/lycaon/internal/demo", "elapsed": 4.2,
+        }) + "\n", encoding="utf-8")
 
         with lease_path.open("r+") as b_lease, req_lease.open("r+") as r_lease, \
                 patch.dict(os.environ, {"PW_SOURCE_SNAPSHOT_COMMIT": "0" * 40}), \
-                patch("verification_execute.record_duration") as rec:
+                patch("verification_execute.record_duration") as rec_stage, \
+                patch("verification_execute.record_package_durations") as rec_pkgs:
             execution.lock_file(b_lease)
             execution.lock_file(r_lease)
             executor = Executor(self.queue, batch_dir, (b_lease.fileno(),))
             future, res = Mock(), Mock()
             future.result.return_value = 0
             res.entry = {"started_at": 100.0, "requested_max": 6, "admitted_workers": 2}
+            watcher = Mock()
+            watcher.failures.return_value = {}
             job = {
-                "future": future, "first": stage, "key": "lint-narrow", "packages": ["task"],
-                "reservation": res, "result_path": batch_dir / "stage-narrow.json",
-                "result": {"stage_id": "stage-narrow", "names": ["lint:full"], "consumers": [req_ticket],
+                "future": future, "first": go_stage, "key": "go-narrow",
+                "packages": ["github.com/lycaon/lycaon/internal/demo"],
+                "reservation": res, "result_path": result_path,
+                "result": {"stage_id": "stage-narrow", "names": ["test:short"], "consumers": [req_ticket],
                            "log": str(log), "workers": 6},
-                "events_path": batch_dir / "stage-narrow-events.jsonl",
-                "needs": [(plan_doc["requests"][0], 0, stage, ["task"])],
+                "events_path": events_path, "events": watcher, "failures": {},
+                "needs": [(plan_doc["requests"][0], 0, go_stage, ["github.com/lycaon/lycaon/internal/demo"])],
             }
             executor.publish_stage(job)
-            rec.assert_not_called()
-            self.assertEqual(executor.cache["lint-narrow"]["task"]["status"], "passed")
+            rec_stage.assert_not_called()
+            rec_pkgs.assert_not_called()
+            self.assertEqual(executor.cache["go-narrow"]["github.com/lycaon/lycaon/internal/demo"]["status"], "passed")
 
     def test_cancellation_between_phases_starts_no_second_phase_and_leaves_no_orphan_grant(self):
         stage = {"kind": "task", "name": "coverage:changes", "arguments": ["coverage:changes"]}
@@ -359,10 +359,10 @@ class StageBoundaryExecutionTests(TerminalFixture):
             self.assertEqual(receipt["status"], "cancelled")
             self.assertEqual(resources.entries(self.queue, self.queue.lock_file), [])
 
-    def test_waiting_compatible_lint_consumes_released_capacity_before_first_stage_completes(self):
-        lint_stage = {"kind": "task", "name": "lint:full", "arguments": ["lint:full"]}
+    def test_waiting_compatible_flexible_stage_consumes_released_capacity_before_first_completes(self):
+        cov_stage = {"kind": "task", "name": "coverage:changes", "arguments": ["coverage:changes"]}
         batch_dir, lease_path, req_lease, plan_doc = self._make_executor(
-            name="lint:full", workers=6, stages=[lint_stage])
+            name="coverage:changes", workers=6, stages=[cov_stage])
         with lease_path.open("r+") as b_lease, req_lease.open("r+") as r_lease, \
                 patch("verification_resources.capacity", return_value=6), \
                 patch("verification_resources.dedicated_host", return_value=False), \
@@ -372,27 +372,27 @@ class StageBoundaryExecutionTests(TerminalFixture):
             executor = Executor(self.queue, batch_dir, (b_lease.fileno(),))
             with resources.Reservation(self.queue, self.queue.lock_file, "other-batch", "test:short",
                                        {"locks": ["go"], "shared_locks": ["go"], "workers": 6}, 6) as first, \
-                    resources.Reservation(self.queue, self.queue.lock_file, plan_doc["batch"]["ticket"], "lint:full",
-                                          plan.catalog()["resources"]["lint:full"], 6, flexible=True) as waiting:
+                    resources.Reservation(self.queue, self.queue.lock_file, plan_doc["batch"]["ticket"], "coverage:changes",
+                                          plan.catalog()["resources"]["coverage:changes"], 6, flexible=True) as waiting:
                 self.assertTrue(first.try_acquire())
-                # All 6 workers held -> waiting lint:full cannot start.
+                # All 6 workers held -> waiting coverage:changes cannot start.
                 self.assertFalse(waiting.try_acquire())
                 # First stage releases 2 tail workers while still running and holding its go lock.
                 self.assertIsNotNone(first.release_excess(4))
-                # Waiting compatible lint:full immediately consumes the 2 released workers before first finishes.
+                # Waiting compatible coverage:changes immediately consumes the 2 released workers before first finishes.
                 self.assertTrue(waiting.try_acquire())
                 self.assertEqual(waiting.entry["workers"], 2)
-                self.assertEqual(waiting.entry["locks"], ["lint"])
+                self.assertEqual(waiting.entry["locks"], ["go"])
                 self.assertEqual(first.entry["workers"], 4)
                 self.assertEqual(first.entry["locks"], ["go"])
                 # next_stages also routes through decide_operation and sees no free workers left.
-                chosen = executor.next_stages([(plan_doc["requests"][0], lint_stage, ["task"], 0)], {})
+                chosen = executor.next_stages([(plan_doc["requests"][0], cov_stage, ["task"], 0)], {})
                 self.assertEqual(len(chosen), 1)
 
 
 class MixedVersionAndCrashRecoveryTests(TerminalFixture):
-    def test_mixed_old_fixed_and_new_flexible_lint_entries_coexist_cleanly(self):
-        # Old scheduler entry: fixed 6-worker lint:full without floor or scheduler_revision.
+    def test_mixed_old_fixed_and_new_flexible_entries_coexist_cleanly(self):
+        # Old scheduler entry: fixed 6-worker lint:full without scheduler_revision.
         old_req = {
             "ticket": "00000000000000000001-old-lint",
             "kind": "request",
@@ -404,18 +404,18 @@ class MixedVersionAndCrashRecoveryTests(TerminalFixture):
             "admission": {"locks": ["lint"], "shared_locks": [], "workers": 6},
             "admissions": [{"locks": ["lint"], "shared_locks": [], "workers": 6}],
         }
-        # New scheduler entry: flexible lint:full with floor: 2.
+        # New scheduler entry: flexible coverage:changes with floor: 2.
         new_req = {
-            "ticket": "00000000000000000002-new-lint",
+            "ticket": "00000000000000000002-new-cov",
             "kind": "request",
-            "name": "lint:full",
+            "name": "coverage:changes",
             "state": "queued",
             "queued_at": 11.0,
             "workers": 12,
             "compatibility": "new-compat",
             "scheduler_revision": "new-rev",
-            "admission": {"locks": ["lint"], "shared_locks": [], "workers": 6, "floor": 2},
-            "admissions": [{"locks": ["lint"], "shared_locks": [], "workers": 6, "floor": 2}],
+            "admission": {"locks": ["go"], "shared_locks": ["go"], "workers": 6, "floor": 2},
+            "admissions": [{"locks": ["go"], "shared_locks": ["go"], "workers": 6, "floor": 2}],
         }
         # Running serial 1-worker preparation from new scheduler + running 7-worker stage from old scheduler (8 used, 4 free).
         ops = [
@@ -424,7 +424,7 @@ class MixedVersionAndCrashRecoveryTests(TerminalFixture):
             {"ticket": "00000000000000000000-new-prep", "name": "selection-0", "state": "running",
              "order": 2, "locks": ["go"], "shared_locks": ["go"], "workers": 1},
         ]
-        # Old fixed lint:full (needs 6, only 4 free) is blocked by capacity; new lint:full respects FIFO behind old.
+        # Old fixed lint:full (needs 6, only 4 free) is blocked by capacity; new flexible entry respects FIFO behind old.
         old_dec = decide_request(old_req, [old_req, new_req], ops, capacity_limit=12, now=100.0)
         new_dec = decide_request(new_req, [old_req, new_req], ops, capacity_limit=12, now=100.0)
         self.assertEqual(old_dec["admission_state"], "blocked")
@@ -433,7 +433,7 @@ class MixedVersionAndCrashRecoveryTests(TerminalFixture):
         self.assertEqual(new_dec["first_blocker"]["kind"], "earlier_operation")
         self.assertEqual(new_dec["first_blocker"]["blocking_ticket"], old_req["ticket"])
 
-        # When only new flexible lint:full is queued with 4 free, it is admissible at 4 workers.
+        # When only new flexible coverage:changes is queued with 4 free, it is admissible at 4 workers.
         solo_new = decide_request(new_req, [new_req], ops, capacity_limit=12, now=100.0)
         self.assertEqual(solo_new["admission_state"], "admissible")
         self.assertIsNone(solo_new["first_blocker"])
