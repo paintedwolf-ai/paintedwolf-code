@@ -8,6 +8,7 @@ import { memoryDocumentOutbox } from "../../test/memory-document-outbox.ts";
 import { DocumentReplica } from "../documents/document-replica.ts";
 import { beginFilesEditorAttach, completeFilesEditorAttach, resetFilesEditorHostForTests } from "../editor/files-editor-host.ts";
 import { restorableAtCaret } from "../../components/source/annotations/line-gutter.ts";
+import { shortcutPlatform } from "../../shortcuts/platform.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { loadedBuffer, resetProjectFilesViewTest } from "../components/project-files-view-test-harness.ts";
 import { createFileRestoration } from "./file-restoration-commands.ts";
@@ -216,8 +217,9 @@ describe("restoring lines in an open document", () => {
     restore();
     button.remove();
     expect(document.activeElement).toBe(view.contentDOM);
+    const mac = shortcutPlatform() === "macos";
     document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", {
-      key: "z", code: "KeyZ", ctrlKey: true, bubbles: true, cancelable: true,
+      key: "z", code: "KeyZ", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true,
     }));
     expect(view.state.doc.toString()).toBe("first\nSECOND\nthird\n");
     expect(replica.text.toString()).toBe("first\nSECOND\nthird\n");
