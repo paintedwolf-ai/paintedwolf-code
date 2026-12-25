@@ -17,6 +17,9 @@ import (
 
 const heldJobCleanupTimeout = 5 * time.Second
 
+// errAbortUnderway stops a dispatch whose batch began to abort before its job was released.
+var errAbortUnderway = errors.New("topology batch abort underway")
+
 func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
 	if r == nil || r.Records == nil || r.Queue == nil {
 		return nil, fmt.Errorf("topology runtime not configured")
@@ -75,83 +78,71 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 		return nil, fmt.Errorf("topology batch %q: %w", batchID, orchestration.ErrTopologyBatchAborted)
 	}
 
-	task := buildDispatchTask(batchCopy, unitCopy)
-	jobID, err := r.Queue.Enqueue(ctx, task)
-	if err != nil {
+	sent, err := worker.SendRound(ctx, r.Queue, r.Records, buildDispatchTask(batchCopy, unitCopy), worker.RoundAdmission{
+		Actor: coordinatorActorForSession(batchCopy.SessionID), Op: workerrecords.Op{ID: "topology:" + batchID + ":round:" + unitID},
+		WorkerID: unitCopy.WorkerID, Spec: workerrecords.RoundSpec{ExecutionTarget: string(api.ExecutionTargetLocal)},
+	}, func(_ context.Context, jobID string) error {
+		r.mu.Lock()
+		afterAdmit := r.onAfterAdmit
+		r.mu.Unlock()
+		if afterAdmit != nil {
+			afterAdmit(batchID, unitID, jobID)
+		}
+		if coord.isAborting() {
+			return errAbortUnderway
+		}
+		return nil
+	})
+	switch {
+	case errors.Is(err, errAbortUnderway):
+		if err := r.cancelAbortedDispatch(ctx, coord, batchCopy.SessionID, batchID, unitID, sent.JobID); err != nil {
+			return nil, err
+		}
+		releaseDispatch()
+		return nil, abortOutcome(ctx, coord, batchID)
+	case err != nil && sent.JobID == "":
 		return nil, err
-	}
-	if coord.isAborting() {
-		cancelCtx := withBatchAbortHeldCancelOwnership(ctx, batchCopy.SessionID, batchID, unitID)
-		won, cancelErr := r.cancelHeldJob(cancelCtx, jobID)
-		if cancelErr != nil {
-			coord.addPendingJob(jobID)
-			return nil, fmt.Errorf("cancel held job %s during batch %q abort: %w", jobID, batchID, cancelErr)
-		}
-		if won {
-			coord.markAbortCancel()
-		}
-		releaseDispatch()
-		confirmed, waitErr := coord.waitAbortOutcome(ctx)
-		if waitErr != nil {
-			return nil, waitErr
-		}
-		if confirmed {
-			return nil, fmt.Errorf("topology batch %q: %w", batchID, orchestration.ErrTopologyBatchAborted)
-		}
-		return nil, fmt.Errorf("topology batch %q abort incomplete", batchID)
-	}
-	actor := coordinatorActorForSession(batchCopy.SessionID)
-	roundOp := workerrecords.Op{ID: "topology:" + batchID + ":round:" + unitID}
-	if _, err := r.Records.AdmitRound(ctx, actor, roundOp, unitCopy.WorkerID, workerrecords.RoundSpec{
-		JobID:           jobID,
-		ExecutionTarget: string(api.ExecutionTargetLocal),
-	}); err != nil {
-		_, cancelErr := r.cancelHeldJob(ctx, jobID)
-		if cancelErr != nil {
-			coord.addPendingJob(jobID)
-		}
-		return nil, errors.Join(err, cancelErr)
-	}
-	r.mu.Lock()
-	afterAdmit := r.onAfterAdmit
-	r.mu.Unlock()
-	if afterAdmit != nil {
-		afterAdmit(batchID, unitID, jobID)
-	}
-	if coord.isAborting() {
-		cancelCtx := withBatchAbortCancelOwnership(ctx, batchCopy.SessionID, batchID, jobID)
-		won, cancelErr := r.cancelHeldJob(cancelCtx, jobID)
-		if cancelErr != nil {
-			r.recordDispatchedUnit(batchID, unitID, jobID, api.LegStatusDispatched)
-			return nil, fmt.Errorf("cancel admitted job %s during batch %q abort: %w", jobID, batchID, cancelErr)
-		}
-		if won {
-			coord.markAbortCancel()
-			r.recordDispatchedUnit(batchID, unitID, jobID, api.LegStatusCanceled)
-		} else {
-			r.recordDispatchedUnit(batchID, unitID, jobID, api.LegStatusDispatched)
-		}
-		releaseDispatch()
-		confirmed, waitErr := coord.waitAbortOutcome(ctx)
-		if waitErr != nil {
-			return nil, waitErr
-		}
-		if confirmed {
-			return nil, fmt.Errorf("topology batch %q: %w", batchID, orchestration.ErrTopologyBatchAborted)
-		}
-		return nil, fmt.Errorf("topology batch %q abort incomplete", batchID)
-	}
-	if err := r.Queue.ReleaseAdmitted(ctx, jobID); err != nil {
-		_, cancelErr := r.cancelHeldJob(ctx, jobID)
-		if cancelErr != nil {
-			r.recordDispatchedUnit(batchID, unitID, jobID, api.LegStatusDispatched)
+	case err != nil:
+		_, cancelErr := r.cancelHeldJob(ctx, sent.JobID)
+		if cancelErr != nil && sent.Admitted {
+			r.recordDispatchedUnit(batchID, unitID, sent.JobID, api.LegStatusDispatched)
+		} else if cancelErr != nil {
+			coord.addPendingJob(sent.JobID)
 		}
 		return nil, errors.Join(err, cancelErr)
 	}
 
-	r.recordDispatchedUnit(batchID, unitID, jobID, api.LegStatusDispatched)
+	r.recordDispatchedUnit(batchID, unitID, sent.JobID, api.LegStatusDispatched)
 	releaseDispatch()
 	return r.GetUnit(ctx, batchID, unitID)
+}
+
+// cancelAbortedDispatch cancels the held job of a unit whose batch is being
+// aborted, on the abort's behalf.
+func (r *Runtime) cancelAbortedDispatch(ctx context.Context, coord *batchCoord, sessionID, batchID, unitID, jobID string) error {
+	won, err := r.cancelHeldJob(withBatchAbortCancelOwnership(ctx, sessionID, batchID, jobID), jobID)
+	if err != nil {
+		r.recordDispatchedUnit(batchID, unitID, jobID, api.LegStatusDispatched)
+		return fmt.Errorf("cancel admitted job %s during batch %q abort: %w", jobID, batchID, err)
+	}
+	status := api.LegStatusDispatched
+	if won {
+		coord.markAbortCancel()
+		status = api.LegStatusCanceled
+	}
+	r.recordDispatchedUnit(batchID, unitID, jobID, status)
+	return nil
+}
+
+func abortOutcome(ctx context.Context, coord *batchCoord, batchID string) error {
+	confirmed, err := coord.waitAbortOutcome(ctx)
+	if err != nil {
+		return err
+	}
+	if confirmed {
+		return fmt.Errorf("topology batch %q: %w", batchID, orchestration.ErrTopologyBatchAborted)
+	}
+	return fmt.Errorf("topology batch %q abort incomplete", batchID)
 }
 
 func (r *Runtime) cancelHeldJob(ctx context.Context, jobID string) (bool, error) {
@@ -212,7 +203,6 @@ func buildDispatchTask(batchCopy orchestration.TopologyBatch, unitCopy orchestra
 		WorkflowPhase:   workflowPhase,
 		WorkflowWorkID:  workflowWorkID,
 		SpawnReason:     api.SpawnReasonInitial,
-		Status:          api.WorkerStatusHeld,
 		ExecutionTarget: api.ExecutionTargetLocal,
 	}
 }
@@ -437,22 +427,9 @@ func batchAbortJobCancelOpID(batchID, jobID string) string {
 	return "topology:" + strings.TrimSpace(batchID) + ":abort:job:" + strings.TrimSpace(jobID)
 }
 
-func batchAbortHeldCancelOpID(batchID, unitID string) string {
-	return "topology:" + strings.TrimSpace(batchID) + ":abort:held:" + strings.TrimSpace(unitID)
-}
-
 func withBatchAbortCancelOwnership(ctx context.Context, sessionID, batchID, jobID string) context.Context {
 	return worker.WithCancelOwnership(ctx, worker.CancelOwnership{
 		OperationID: batchAbortJobCancelOpID(batchID, jobID),
-		SessionID:   strings.TrimSpace(sessionID),
-		Kind:        db.WorkerOperationBatchAbortJob,
-		BatchID:     strings.TrimSpace(batchID),
-	})
-}
-
-func withBatchAbortHeldCancelOwnership(ctx context.Context, sessionID, batchID, unitID string) context.Context {
-	return worker.WithCancelOwnership(ctx, worker.CancelOwnership{
-		OperationID: batchAbortHeldCancelOpID(batchID, unitID),
 		SessionID:   strings.TrimSpace(sessionID),
 		Kind:        db.WorkerOperationBatchAbortJob,
 		BatchID:     strings.TrimSpace(batchID),
@@ -472,15 +449,6 @@ func (r *Runtime) abortWonInStorage(
 	for _, u := range units {
 		if u.JobID != "" && !slices.Contains(intent.PreCanceledJobIDs, u.JobID) {
 			kind, _, ok, err := r.Records.Operation(ctx, actor, batchAbortJobCancelOpID(batchID, u.JobID))
-			if err != nil {
-				return false, err
-			}
-			if ok && kind == db.WorkerOperationBatchAbortJob {
-				return true, nil
-			}
-		}
-		if u.ID != "" {
-			kind, _, ok, err := r.Records.Operation(ctx, actor, batchAbortHeldCancelOpID(batchID, u.ID))
 			if err != nil {
 				return false, err
 			}
