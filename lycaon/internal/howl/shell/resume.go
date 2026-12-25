@@ -97,13 +97,13 @@ type connected struct {
 
 // noteTemp records what a completed statement left in temporary tables inside
 // the active transaction. A dropped temporary table takes its entry with it.
-func (s *session) noteTemp(ctx context.Context, p *admit.Plan) error {
+func (c *connected) noteTemp(ctx context.Context, store *workspaceStore, p *admit.Plan) error {
 	if p.Explain != 0 {
 		return nil
 	}
 	var tempWrites []string
 	for o := range p.Writes {
-		if o.DB == "temp" && !s.store.policy.Reserved(o.Name) {
+		if o.DB == "temp" && !store.policy.Reserved(o.Name) {
 			tempWrites = append(tempWrites, admit.Fold(o.Name))
 		}
 	}
@@ -111,9 +111,9 @@ func (s *session) noteTemp(ctx context.Context, p *admit.Plan) error {
 		return nil
 	}
 	if p.DDL {
-		s.connected.tempDefined = true
+		c.tempDefined = true
 	}
-	cur := s.store.tx.tempFilled
+	cur := store.tx.tempFilled
 	filled := slices.ContainsFunc(hardening.ConnectionFunctions(), p.Calls)
 	if !filled {
 		for o := range p.Reads {
@@ -124,7 +124,7 @@ func (s *session) noteTemp(ctx context.Context, p *admit.Plan) error {
 				}
 				continue
 			}
-			switch s.store.policy.Object(o.DB, o.Name).Kind {
+			switch store.policy.Object(o.DB, o.Name).Kind {
 			case schema.Graph, schema.Record, schema.Intent:
 			default:
 				filled = true
@@ -152,7 +152,7 @@ func (s *session) noteTemp(ctx context.Context, p *admit.Plan) error {
 		}
 	}
 	if p.DDL && (len(cur) > 0 || len(next) > 0) {
-		objects, err := s.store.userObjects(ctx, "temp")
+		objects, err := store.userObjects(ctx, "temp")
 		if err != nil {
 			return err
 		}
@@ -173,7 +173,7 @@ func (s *session) noteTemp(ctx context.Context, p *admit.Plan) error {
 		}
 	}
 	if next != nil {
-		s.store.tx.tempFilled = next
+		store.tx.tempFilled = next
 	}
 	return nil
 }
