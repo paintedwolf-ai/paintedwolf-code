@@ -241,7 +241,7 @@ type DirectoryFrame interface {
 
 func (f *frame) Variable(name string) (string, bool) {
 	if value, ok := f.prefix[name]; ok {
-		return value, true
+		return value.value, true
 	}
 	return f.state.vars.Variable(name)
 }

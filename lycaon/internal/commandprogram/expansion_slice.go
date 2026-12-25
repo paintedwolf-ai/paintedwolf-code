@@ -37,7 +37,7 @@ func scopeArrayElement(scope ExpansionScope, name string, index int64) (string, 
 	if f, ok := scope.(*frame); ok {
 		if value, ok := f.prefix[name]; ok {
 			if index == 0 {
-				return value, true
+				return value.value, true
 			}
 			return "", false
 		}
@@ -67,7 +67,7 @@ func scopeArrayElement(scope ExpansionScope, name string, index int64) (string, 
 func scopeArrayElements(scope ExpansionScope, name string) ([]string, bool) {
 	if f, ok := scope.(*frame); ok {
 		if value, ok := f.prefix[name]; ok {
-			return []string{value}, true
+			return []string{value.value}, true
 		}
 		return f.state.vars.VariableElements(name)
 	}
