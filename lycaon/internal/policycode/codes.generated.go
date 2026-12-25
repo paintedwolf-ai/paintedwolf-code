@@ -139,6 +139,8 @@ var (
 	CopyPathDenied                              = Code{"COPY_PATH_DENIED", api.ToolResultUiVisibilityBenign}
 	CopySizeExceeded                            = Code{"COPY_SIZE_EXCEEDED", api.ToolResultUiVisibilityBenign}
 	CopySymlinkEscape                           = Code{"COPY_SYMLINK_ESCAPE", api.ToolResultUiVisibilityBenign}
+	CoveredCommitsLeftOut                       = Code{"COVERED_COMMITS_LEFT_OUT", api.ToolResultUiVisibilityBenign}
+	CoveredFilesLeftOut                         = Code{"COVERED_FILES_LEFT_OUT", api.ToolResultUiVisibilityBenign}
 	CredentialLiteral                           = Code{"CREDENTIAL_LITERAL", api.ToolResultUiVisibilityBenign}
 	CwdNotDirectory                             = Code{"CWD_NOT_DIRECTORY", api.ToolResultUiVisibilityBenign}
 	CwdOutOfScope                               = Code{"CWD_OUT_OF_SCOPE", api.ToolResultUiVisibilityBenign}

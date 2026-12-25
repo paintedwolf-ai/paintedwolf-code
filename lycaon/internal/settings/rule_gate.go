@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -11,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
@@ -33,48 +35,67 @@ func NewRuleApprovalGate(store *ApprovalStore, sources Sources) hitl.ApprovalGat
 	}
 }
 
+// actionPolicy is the settings one action is judged by.
+type actionPolicy struct {
+	config          ApprovalConfig
+	layers          ApprovalRuleLayers
+	promptsDisabled bool
+}
+
+func (g *RuleApprovalGate) policyFor(ctx context.Context, action hitl.ProposedAction) actionPolicy {
+	scope, ref := approvalScopeRef(action)
+	cfg := g.store.EffectiveConfig(ref)
+	return actionPolicy{
+		config: cfg, layers: EffectiveApprovalRuleLayers(ctx, g.store, g.sources.ApprovalRules, scope, ref),
+		promptsDisabled: confine.BypassEnabled() || (cfg.NeverAsk != nil && *cfg.NeverAsk),
+	}
+}
+
 // Evaluate applies enforcement before discretionary approval policy.
 func (g *RuleApprovalGate) Evaluate(ctx context.Context, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	if g.store == nil {
 		return &hitl.ApprovalResult{}, nil
 	}
+	return g.evaluate(ctx, action, g.policyFor(ctx, action)), nil
+}
 
-	scope, ref := approvalScopeRef(action)
-	cfg := g.store.EffectiveConfig(ref)
-	layers := EffectiveApprovalRuleLayers(ctx, g.store, g.sources.ApprovalRules, scope, ref)
+func (g *RuleApprovalGate) evaluate(ctx context.Context, action hitl.ProposedAction, policy actionPolicy) *hitl.ApprovalResult {
+	cfg, layers := policy.config, policy.layers
 
 	// The path resolver applies the same predicate, so no card offers what it refuses.
 	if res := controlPlaneDenyResult(ctx, action); res != nil {
-		return res, nil
+		return res
 	}
 
 	// Deny rules remain active when prompts are disabled.
 	if rule, ok := denyRuleForLayers(layers, action); ok {
 		return deniedByRules(
 			matchingDenyRules(layers, action), rule, commandTextForAction(action),
-		), nil
+		)
 	}
 
-	promptsDisabled := confine.BypassEnabled() || (cfg.NeverAsk != nil && *cfg.NeverAsk)
-	if promptsDisabled {
-		return &hitl.ApprovalResult{}, nil
+	if policy.promptsDisabled {
+		return &hitl.ApprovalResult{}
 	}
 	uncovered := withoutReviewedControlPlaneReads(ctx, action)
-	facts, citation, matchedRules := g.factsForAction(uncovered, cfg, layers)
+	facts, detections, matchedRules := g.factsForAction(uncovered, cfg, layers)
 	verdict, decision := gate.Evaluate(facts, cfg.Posture)
-	res := &hitl.ApprovalResult{DetectionCitation: citation}
+	res := &hitl.ApprovalResult{Detections: detections}
 	matches := approvalRuleMatches(matchedRules, commandTextForAction(action))
-	if verdict != gate.Ask || hitl.CurrentActionReviewCovers(action, decision, citation, matches) {
-		return res, nil
+	if verdict != gate.Ask {
+		return res
 	}
-	res.Decision = decision
+	asked := &hitl.ApprovalResult{Detections: detections, Decision: decision, MatchedRules: matches, Shown: hitl.ShowAction(uncovered)}
+	if hitl.CurrentActionReviewCovers(action, asked) {
+		return res
+	}
+	res = asked
 	res.FileAccess = g.currentActionFileAccess(uncovered)
-	res.MatchedRules = matches
 	res.HostResourceApproval = hostResourceAskPending(g, cfg, layers, action)
 	if !facts.Leased && g.grants != nil && g.grants.hasExactActionSet(action.Scope.ChatSession()) {
 		res.GrantDelta = "This action was not in the approved action set."
 	}
-	return res, nil
+	return res
 }
 
 // deniedByRules renders an enforcement block with rule citations.
@@ -353,12 +374,11 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 		}
 		return false
 	case ApprovalCategoryPath:
-		for _, f := range action.Invocation.Files {
-			if matchGlob(r.Pattern, f) || matchGlob(r.Pattern, filepath.Base(f)) {
-				return true
-			}
-		}
-		return false
+		rule := r.pathRule(action.Scope.Folders)
+		return slices.ContainsFunc(action.FilePlaces(), func(file projectroot.FilePlaces) bool {
+			_, covered := file.Find(rule.Covers)
+			return covered
+		})
 	case ApprovalCategoryHostResource:
 		for _, id := range append(append([]string(nil), action.Resources.HostResources...), action.Resources.HostResourceFamilies...) {
 			if matchGlob(r.Pattern, id) {
@@ -369,6 +389,15 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 	default:
 		return false
 	}
+}
+
+// pathRule binds a path pattern to the folders it holds in.
+func (r ApprovalRule) pathRule(folders []projectroot.RootRef) PathRule {
+	at := slices.IndexFunc(folders, func(folder projectroot.RootRef) bool { return folder.ID == r.Source.Folder })
+	if r.Source.Folder == "" || at < 0 {
+		return PathRuleEverywhere(r.Pattern, folders)
+	}
+	return PathRuleIn(r.Pattern, folders[at])
 }
 
 func matchToolPattern(pattern, tool string) bool {

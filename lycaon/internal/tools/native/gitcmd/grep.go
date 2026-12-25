@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -54,6 +55,7 @@ type grepFile struct {
 type gitGrep struct {
 	ctx      context.Context
 	p        Prepared
+	dir      string
 	root     string
 	prefix   string
 	matcher  *textsearch.Matcher
@@ -84,7 +86,7 @@ func (p Prepared) grep(ctx context.Context, tc tools.ToolContext, streams comman
 	if out.w == nil {
 		out.w = io.Discard
 	}
-	g := &gitGrep{ctx: ctx, p: p, root: repo.Root, out: out, stderr: stderr, limit: p.owners.limit("stream_bytes"), nul: ':',
+	g := &gitGrep{ctx: ctx, p: p, dir: dir, root: repo.Root, out: out, stderr: stderr, limit: p.owners.limit("stream_bytes"), nul: ':',
 		numbers: has(p.Argv, "-n"), names: !has(p.Argv, "-h"), invert: has(p.Argv, "-v")}
 	if has(p.Argv, "-z") {
 		g.nul = 0
@@ -274,6 +276,10 @@ func (g *gitGrep) files(source grepSource) ([]grepFile, error) {
 	if source.prefix {
 		args = append(args, g.pathspec...)
 	}
+	leftOut, base := sandbox.LeftOutFilesFrom(g.ctx), g.root
+	if named, ok := revisionPath(strings.TrimSuffix(source.label, ":")); ok && !source.prefix {
+		base = revisionFile(g.dir, g.root, named)
+	}
 	var files []grepFile
 	err := gitexec.RunRecords(g.ctx, g.root, args, gitexec.Opts{Profile: gitexec.ProfileHermetic}, func(raw []byte) error {
 		meta, name, ok := strings.Cut(string(raw), "\t")
@@ -291,7 +297,7 @@ func (g *gitGrep) files(source grepSource) ([]grepFile, error) {
 		} else {
 			oid = fields[2]
 		}
-		if mode == "160000" {
+		if mode == "160000" || leftOut != nil && leftOut.Leave(filepath.Join(base, filepath.FromSlash(name))) {
 			return nil
 		}
 		files = append(files, grepFile{path: name, oid: oid})

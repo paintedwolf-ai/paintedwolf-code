@@ -72,6 +72,9 @@ func (s *ReadSession) resolveBeneathRoot(ctx context.Context, modelPath string) 
 			return Resolved{}, true, err
 		}
 	}
+	if err := leftOut(ctx, modelPath, abs); err != nil {
+		return Resolved{}, true, err
+	}
 	return Resolved{
 		Abs:         abs,
 		DisplayPath: projectroot.Qualify(s.tctx.Source.Roots, s.tctx.Source.ActiveRootID, root, abs),

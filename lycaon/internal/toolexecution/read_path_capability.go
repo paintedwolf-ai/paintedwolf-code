@@ -2,15 +2,15 @@ package toolexecution
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/pathgrant"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
-
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -70,41 +70,11 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 			Code: policycode.SandboxApprovalUnavailable, Data: map[string]any{"reason": "file approval is not configured"},
 		})
 	}
-	confReq := e.actionConfineRequest(ctx, tc)
-	action := hitl.ProposedAction{
-		Invocation: hitl.ActionInvocation{
-			NativeInputs:       tc.Invocation.NativeInputs,
-			BoundStages:        toolcontract.CloneExecutionStages(tc.Invocation.NativeStages),
-			Tool:               "command",
-			EntryTool:          tc.Invocation.EntryTool,
-			Args:               args,
-			Files:              []string{path},
-			ResolvedFiles:      []string{fspath.CanonicalPath(path)},
-			NativePathTargets:  []hitl.NativePathTarget{{Path: path}},
-			ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
-			ActionID:           tc.EffectActionID(),
-		},
-		Scope: hitl.ActionScope{
-			ProjectID:          tc.Identity.ProjectID,
-			ProjectDir:         tc.ActiveRootPath(),
-			SessionID:          tc.Identity.SessionID,
-			RootSessionID:      tc.ChatSessionID(),
-			SessionScratchRoot: tc.Host.SessionScratchDir,
-			SessionOutputRoot:  tc.Host.SessionOutputDir,
-			GrantedWriteRoots:  append([]string(nil), confReq.GrantedWriteRoots...),
-		},
-		Execution: hitl.ActionExecution{Contained: hitl.ContainedForRequest(confReq)},
-	}
+	action := e.outsideFileAction(ctx, tc, "command", args, hitl.NativePathTarget{Path: path})
 	action.Presentation.Command = args["command"].(string)
-	result, err := e.Approvals.approvalGate.Evaluate(ctx, action)
-	if err != nil {
+	result, err := e.evaluateOutsideFile(ctx, action)
+	if err != nil || result == nil {
 		return nil, err
-	}
-	if result == nil {
-		return nil, nil
-	}
-	if result.Denied {
-		return nil, &toolrejection.ToolReject{Code: result.DenyCode, Data: map[string]any{"path": result.DenySubject, "tool": "command"}}
 	}
 	if result.Required() {
 		if _, err := e.Approvals.awaitActionApproval(ctx, action, args, tc, result); err != nil {
@@ -112,6 +82,29 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 		}
 	}
 	return result.FileAccess, nil
+}
+
+// evaluateOutsideFile puts the opening of one file before the action gate.
+func (e *Boundary) evaluateOutsideFile(ctx context.Context, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
+	result, err := e.Approvals.approvalGate.Evaluate(ctx, action)
+	if err != nil || result == nil {
+		return nil, err
+	}
+	if result.Denied {
+		return nil, &toolrejection.ToolReject{Code: result.DenyCode, Data: map[string]any{"path": result.DenySubject, "tool": action.Invocation.Tool}}
+	}
+	return result, nil
+}
+
+// outsideFileAction is the action of opening one file for a redirect or a
+// sourced script.
+func (e *Boundary) outsideFileAction(ctx context.Context, tc tools.ToolContext, tool string, args map[string]any, target hitl.NativePathTarget) hitl.ProposedAction {
+	action := callAction(tool, args, tc, e.actionConfineRequest(ctx, tc))
+	action.Invocation.Files = []string{target.Path}
+	action.Invocation.ResolvedFiles = []string{fspath.CanonicalPath(target.Path)}
+	action.Invocation.Places = []projectroot.FilePlaces{{Own: tools.NewFilePlacer(tc).Of(target.Path)}}
+	action.Invocation.NativePathTargets = []hitl.NativePathTarget{target}
+	return action
 }
 
 func (e *Boundary) authorizeReadPath(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, path string) error {

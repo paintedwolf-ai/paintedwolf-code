@@ -1,0 +1,93 @@
+package gitcmd
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/gitrepo"
+)
+
+// namedFiles are the files a read form's operands name: those Git takes as
+// paths, and the PATH of a REV:PATH.
+func namedFiles(name string, parsed *command, directory string) []string {
+	before, after := parsed.beforeDash, parsed.afterDash
+	switch name {
+	case "git status", "git ls-files":
+		before, after = nil, append(slices.Clone(before), after...)
+	case "git blame":
+		if len(after) == 0 && len(before) > 0 {
+			before, after = before[:len(before)-1], before[len(before)-1:]
+		}
+	case "git ls-tree":
+		if len(before) > 1 {
+			before, after = before[:1], append(slices.Clone(before[1:]), after...)
+		}
+	case "git diff", "git log", "git show", "git shortlog", "git grep", "git cat-file", "git rev-parse":
+	default:
+		return nil
+	}
+	at := func(path string) string {
+		if filepath.IsAbs(path) {
+			return filepath.Clean(path)
+		}
+		return filepath.Join(directory, path)
+	}
+	var files []string
+	for _, operand := range before {
+		if named, ok := revisionPath(operand); ok {
+			if root := gitrepo.FindRoot(directory); root != "" && named != "" {
+				files = append(files, revisionFile(directory, root, named))
+			}
+			continue
+		}
+		// Without --, Git takes an operand as a path when the file exists.
+		if _, err := os.Lstat(at(operand)); err == nil && len(after) == 0 {
+			files = append(files, at(operand))
+		}
+	}
+	for _, path := range after {
+		if !strings.HasPrefix(path, ":") {
+			files = append(files, at(path))
+		}
+	}
+	return files
+}
+
+// revisionFile resolves the PATH of REV:PATH: from dir when it starts with a dot
+// segment, else from the repository's root.
+func revisionFile(dir, root, named string) string {
+	if named == "." || named == ".." || strings.HasPrefix(named, "./") || strings.HasPrefix(named, "../") {
+		return filepath.Join(dir, filepath.FromSlash(named))
+	}
+	return filepath.Join(root, filepath.FromSlash(named))
+}
+
+// revisionPath returns the PATH of a REV:PATH or :[STAGE:]PATH operand. A colon
+// inside braces belongs to the revision, and one that starts a commit search or
+// a pathspec's magic names no revision's file.
+func revisionPath(operand string) (string, bool) {
+	depth := 0
+	for i, char := range operand {
+		switch char {
+		case '{':
+			depth++
+		case '}':
+			depth--
+		case ':':
+			if depth > 0 {
+				continue
+			}
+			rest := operand[i+1:]
+			if i > 0 {
+				return rest, true
+			}
+			if len(rest) > 1 && rest[0] >= '0' && rest[0] <= '3' && rest[1] == ':' {
+				return rest[2:], true
+			}
+			return rest, rest != "" && !strings.ContainsRune("/(!^:", rune(rest[0]))
+		}
+	}
+	return "", false
+}

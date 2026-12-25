@@ -331,6 +331,17 @@ func assertCopyWritePath(
 	})
 }
 
+// assertCopySourcePath resolves what a copy reads. The copy leaves it as it is,
+// so read access is enough.
+func assertCopySourcePath(
+	ctx context.Context,
+	boundary *sandbox.Boundary,
+	tctx tools.ToolContext,
+	path, _ string,
+) (projectpaths.Resolved, error) {
+	return projectpaths.ResolveRead(ctx, boundary, tctx, path)
+}
+
 func assertMoveWritePath(
 	ctx context.Context,
 	boundary *sandbox.Boundary,

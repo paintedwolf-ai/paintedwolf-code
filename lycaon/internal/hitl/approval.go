@@ -34,6 +34,13 @@ type DetectionMatch struct {
 	CorrelationID string // informational related-alert grouping; never authorization identity
 }
 
+// ActionDetection is a rule that matched an action and the positions of the
+// files it matched. It has none when it holds whatever the files are.
+type ActionDetection struct {
+	DetectionMatch
+	Files []int
+}
+
 // ApprovalResult is the outcome of approval evaluation.
 type ApprovalResult struct {
 	Denied bool
@@ -47,13 +54,15 @@ type ApprovalResult struct {
 	MatchedRules []ApprovalRuleMatch
 	// HostResourceApproval records an independent host-resource ask.
 	HostResourceApproval bool
-	// DetectionCitation preserves structured rule identity for the ledger.
-	DetectionCitation *DetectionMatch
+	// Detections are the matched rules in force, most severe first.
+	Detections []DetectionMatch
 	// GrantDelta explains why exact-action authority did not cover this action.
 	GrantDelta string
 	// FileAccess freezes exact canonical paths before review. It becomes
 	// invocation-local authority only after this action is approved.
 	FileAccess []pathgrant.Path
+	// Shown is what the approval covers beyond its reasons, taken when asked.
+	Shown ShownAction
 }
 
 // Required reports whether a human must answer before this action proceeds.
@@ -73,6 +82,9 @@ func (r *ApprovalResult) Gate() api.ApprovalGate {
 // ApprovalGate evaluates whether an action requires human approval.
 type ApprovalGate interface {
 	Evaluate(ctx context.Context, action ProposedAction) (*ApprovalResult, error)
+	// ReadHolds tells a search or listing which files to leave out; nil leaves
+	// out none.
+	ReadHolds(ctx context.Context, action ProposedAction) *ReadHolds
 	// GrantOffers returns reusable choices for the gated action.
 	GrantOffers(action ProposedAction, result *ApprovalResult) []ApprovalGrantOffer
 	// AbsorbedGrantOffers omits the time rung already supplied by the card.

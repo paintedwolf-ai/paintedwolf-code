@@ -1,0 +1,18 @@
+spec_version: "1.0"
+id: COVERED_COMMITS_LEFT_OUT
+kind: policy
+on: tool.post_invoke
+selector: {}
+requires_facts: [paintedwolf.left_out_commits]
+when: paintedwolf.left_out_commits > 0
+effect: warn
+x-paintedwolf-category: informational
+x-paintedwolf-emit: guard:covered_commits_left_out
+message: Commits were left out of this history
+what: "Commits left out because they change nothing but files a path rule covers: {{ paintedwolf.left_out_commits }}."
+fix: The same git log without -p, --stat, --name-only or --name-status lists them.
+x-paintedwolf-scenarios:
+  - id: left_out
+    vars:
+      tool: command
+      left_out_commits: 2

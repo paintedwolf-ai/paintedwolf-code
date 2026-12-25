@@ -2,10 +2,12 @@ package gitcmd
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -64,6 +66,27 @@ func TestPreparedGitCloneScopesOnlyLocalSourcePaths(t *testing.T) {
 			}
 			if !foundDestination || test.local == "" && len(sourcePaths) != 0 || test.local != "" && (len(sourcePaths) != 1 || sourcePaths[0] != test.local) {
 				t.Fatalf("clone scopes = %+v", prepared.Review.PathTargets)
+			}
+		})
+	}
+}
+
+// A file inside a revision is named by the same path as the file in the
+// checkout, however the revision spells it.
+func TestRevisionOperandsNameTheirFile(t *testing.T) {
+	h := newHarness(t)
+	want := fspath.CanonicalPath(filepath.Join(h.root, "sub/key.txt"))
+	for operand, names := range map[string]bool{
+		"HEAD:sub/key.txt": true, "HEAD:./key.txt": true, ":sub/key.txt": true, ":2:sub/key.txt": true, "HEAD^{/fix: it}:sub/key.txt": true,
+		"HEAD": false, "HEAD^{/fix: sub/key.txt}": false, ":/sub/key.txt": false,
+	} {
+		t.Run(operand, func(t *testing.T) {
+			prepared := preparePolicyGit(t, h, "git", "-C", "sub", "show", operand)
+			found := slices.ContainsFunc(prepared.Review.PathTargets, func(target commandprogram.PathTarget) bool {
+				return !target.Write && fspath.CanonicalPath(target.Path) == want
+			})
+			if found != names {
+				t.Errorf("names the file = %v, want %v: %+v", found, names, prepared.Review.PathTargets)
 			}
 		})
 	}
