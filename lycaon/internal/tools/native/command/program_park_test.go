@@ -509,3 +509,45 @@ func TestAParkedCommandAnswersForItsForeground(t *testing.T) {
 		}
 	}
 }
+
+// A command that runs on under a handle is shown to the person as its foreground
+// ended, also while an & job of it runs.
+func TestAContinuedCommandIsShownAsItsForegroundEnded(t *testing.T) {
+	const foreground, lasts = 300 * time.Second, 900 * time.Second
+	for source, want := range map[string]api.CommandActivityState{
+		"sleep 900 & sleep 300":        api.CommandActivityStateCompleted,
+		"sleep 900 & sleep 300; false": api.CommandActivityStateFailed,
+	} {
+		t.Run(source, func(t *testing.T) {
+			f, _, _, _, _ := newDerivedWatchProgramHarness(t)
+			clock := programtest.NewManualClock()
+			f.Runtime.Clock = clock
+			done := make(chan callResult, 1)
+			go func() {
+				content, err := f.Call(t, t.Context(), source)
+				done <- callResult{content, err}
+			}()
+			testutil.WaitFor(t, "the foreground, the job and the budget are timed", func() bool {
+				due := clock.TimersDue()
+				return slices.Contains(due, foreground) && slices.Contains(due, lasts) && slices.Contains(due, toolcontract.ProgramInlineWait)
+			})
+			clock.Advance(toolcontract.ProgramInlineWait)
+			continued := <-done
+			testutil.FailErr(t, "continue the command", continued.err)
+			var running command.RunningProgramResult
+			testutil.FailErr(t, "decode the continued command", json.Unmarshal([]byte(continued.content), &running))
+			clock.Advance(foreground - toolcontract.ProgramInlineWait)
+			_, _, err := f.Background.Lifecycle.Wait(t.Context(), f.Session, running.Handle)
+			testutil.FailErr(t, "wait for the command", err)
+
+			listed := f.Background.Output.List(t.Context(), f.Session)
+			at := slices.IndexFunc(listed, func(process api.BackgroundProcess) bool { return process.ProcessID == running.Handle })
+			if at < 0 || listed[at].Activity == nil || listed[at].Activity.State != want {
+				t.Fatalf("the command %s is listed in %+v, want %s", running.Handle, listed, want)
+			}
+			if active := f.Background.ActiveJobs(f.Session); len(active) != 1 {
+				t.Fatalf("%d jobs run on", len(active))
+			}
+		})
+	}
+}

@@ -35,7 +35,7 @@ func (r *ProgramRuntime) SetDerivedWatches(registrar DerivedWatchRegistrar) {
 	}
 }
 
-// handoffBackgroundJobs names the jobs the program left running. With watched
+// handoffBackgroundJobs names the jobs the program did not wait for. With watched
 // set, each has the watch that tells of its end. A job whose watch cannot be
 // registered is still named.
 func handoffBackgroundJobs(ctx context.Context, supervisor *ProgramSupervisor, registrar DerivedWatchRegistrar, e *programEvaluation, watched bool) []ProgramBackgroundJob {

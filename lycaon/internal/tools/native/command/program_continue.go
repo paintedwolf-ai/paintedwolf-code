@@ -177,7 +177,7 @@ func (e *programEnding) jobResult(run *programRun) bgprocess.ProgramJobResult {
 	if e.err != nil && status == 0 {
 		status = 1
 	}
-	state := outcome.State.SettledActivityState()
+	state := foregroundEnd(outcome.State, e.settlement.foreground).SettledActivityState()
 	if state == api.CommandActivityStateCompleted && (e.err != nil || (status != 0 && !e.settlement.comparison)) {
 		state = api.CommandActivityStateFailed
 	}
