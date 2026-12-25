@@ -18,7 +18,7 @@ import (
 // missing; those it could read are listed all the same.
 func SessionMembers(sid int) ([]Incarnation, error) {
 	if sid <= 0 {
-		return nil, nil
+		return nil, fmt.Errorf("list session %d: %w", sid, syscall.EINVAL)
 	}
 	table, err := readLinuxProcesses()
 	if err != nil {

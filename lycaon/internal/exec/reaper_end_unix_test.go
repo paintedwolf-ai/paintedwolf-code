@@ -310,3 +310,31 @@ func TestReaperStopsAProgramThatADebuggerHolds(t *testing.T) {
 		t.Errorf("processes %v survived, or the directory did", table.sessions)
 	}
 }
+
+// A process that was never identified, or whose arguments cannot be read, has not
+// ended for that. Nobody is signalled without knowing whom.
+func TestAnUnidentifiedProcessHasNotEnded(t *testing.T) {
+	target := osprocess.Incarnation{PID: 101}
+	for _, kind := range []string{"g", "p", "s"} {
+		for phase, ends := range map[osprocess.Phase]bool{osprocess.PhaseUnknown: false, osprocess.PhaseGone: true} {
+			table := newMortalProcesses()
+			ops := table.companion()
+			ops.incarnationOf = func(int) (osprocess.Incarnation, bool) { return osprocess.Incarnation{}, false }
+			table.phases[target] = phase
+			if removed := removesDirectory(t, fmt.Sprintf("+%s%d\n", kind, target.PID), ops); removed != ends {
+				t.Errorf("entry %s with phase %v: the directory was removed: %t, want %t", kind, phase, removed, ends)
+			}
+		}
+	}
+	first := osprocess.Incarnation{PID: 101, Start: 1}
+	table := newMortalProcesses()
+	table.sessions[first] = first.PID
+	ops := table.companion()
+	ops.supervises = func(osprocess.Incarnation) (bool, error) { return false, syscall.EMFILE }
+	if err := ops.endRecorded(first); !errors.Is(err, ErrStopIncomplete) || !errors.Is(err, syscall.EMFILE) {
+		t.Errorf("the end of a command that could not be read returned %v", err)
+	}
+	if _, running := table.sessions[first]; !running {
+		t.Error("a command was killed though nobody knew whether it is a supervisor")
+	}
+}

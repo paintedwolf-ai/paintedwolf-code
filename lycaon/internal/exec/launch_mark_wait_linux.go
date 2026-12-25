@@ -9,7 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandboxmark"
 )
 
-func waitWithLaunchMark(cmd *exec.Cmd) (ended int, stopErr, waitErr error) {
+func waitWithLaunchMark(cmd *exec.Cmd, _ sandboxmark.Launch) (ended int, stopErr, waitErr error) {
 	waitErr = cmd.Wait()
 	return confine.SettledProcesses(cmd), nil, waitErr
 }

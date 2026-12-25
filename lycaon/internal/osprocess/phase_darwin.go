@@ -16,7 +16,7 @@ const (
 
 // Phase reads the recorded process's identity and state in one lookup.
 func (inc Incarnation) Phase() Phase {
-	if inc.PID <= 0 || inc.Start <= 0 {
+	if inc.PID <= 0 {
 		return PhaseGone
 	}
 	info, err := unix.SysctlKinfoProc("kern.proc.pid", inc.PID)
@@ -24,7 +24,13 @@ func (inc Incarnation) Phase() Phase {
 	if err != nil && !errors.Is(err, unix.EIO) {
 		return PhaseUnknown
 	}
-	if err != nil || int(info.Proc.P_pid) != inc.PID || darwinStart(info) != inc.Start {
+	if err != nil || int(info.Proc.P_pid) != inc.PID {
+		return PhaseGone
+	}
+	if inc.Start <= 0 {
+		return PhaseUnknown
+	}
+	if darwinStart(info) != inc.Start {
 		return PhaseGone
 	}
 	switch info.Proc.P_stat {

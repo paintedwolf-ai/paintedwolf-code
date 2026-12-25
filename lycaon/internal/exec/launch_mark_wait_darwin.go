@@ -10,11 +10,10 @@ import (
 	"github.com/lycaon/lycaon/internal/sandboxmark"
 )
 
-// waitWithLaunchMark reaps cmd and ends what still runs under its launch mark. It
+// waitWithLaunchMark reaps cmd and ends what still runs under its mark. It
 // returns how many processes that were, what it could not end, and the wait's own
 // error.
-func waitWithLaunchMark(cmd *exec.Cmd) (ended int, stopErr, waitErr error) {
-	mark := launchMark(cmd)
+func waitWithLaunchMark(cmd *exec.Cmd, mark sandboxmark.Launch) (ended int, stopErr, waitErr error) {
 	if mark == (sandboxmark.Launch{}) || cmd.Process == nil {
 		return 0, nil, cmd.Wait()
 	}

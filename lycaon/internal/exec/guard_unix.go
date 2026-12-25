@@ -73,6 +73,7 @@ type signalDelivery struct {
 type unixGuard struct {
 	belowNormal bool
 	supervised  bool
+	mark        sandboxmark.Launch
 	leader      osprocess.Incarnation
 	// untrack releases the group from the reaper that kills it if the engine dies.
 	untrack func()
@@ -154,6 +155,7 @@ func (g *unixGuard) onStarted(cmd *exec.Cmd, record func(pid int) error) error {
 	countLaunch(cmd)
 	g.mu.Lock()
 	g.record = record
+	g.mark = launchMark(cmd)
 	g.supervised = commandSupervisor(cmd)
 	g.recordSessionLocked(cmd)
 	g.mu.Unlock()
@@ -215,7 +217,7 @@ func (g *unixGuard) wait(cmd *exec.Cmd) error {
 	}
 	exited := cmd.Process != nil && g.ops.awaitExit(cmd.Process.Pid)
 	g.mu.Lock()
-	g.snapshotMembersLocked()
+	g.snapshotMembersLocked(cmd)
 	if exited {
 		g.askRestLocked(cmd)
 	}
@@ -227,7 +229,7 @@ func (g *unixGuard) wait(cmd *exec.Cmd) error {
 		g.notifyStateLocked()
 	}
 	g.mu.Unlock()
-	ended, stopErr, waitErr := waitWithLaunchMark(cmd)
+	ended, stopErr, waitErr := waitWithLaunchMark(cmd, g.mark)
 	g.mu.Lock()
 	supervisorEnd := g.supervisorEnd
 	g.mu.Unlock()
@@ -240,16 +242,28 @@ func (g *unixGuard) wait(cmd *exec.Cmd) error {
 	g.settledCount = ended
 	g.launchLeft = stopErr
 	if !exited {
+		g.lookAfterReapLocked()
 		g.askRestLocked(cmd) // release waits for them and ends them
 	}
 	g.notifyStateLocked()
 	return waitErr
 }
 
+// lookAfterReapLocked lists the session of a command whose exit nobody observed: it
+// may have started a program after the listing before that.
+func (g *unixGuard) lookAfterReapLocked() {
+	if g.supervised || g.leader.PID <= 0 || g.end != nil || g.mark != (sandboxmark.Launch{}) {
+		return
+	}
+	if err := g.ops.newSessionEnd(g.leader, false, g.snapshot).lookAgain(); err != nil {
+		g.snapshotErr = errors.Join(g.snapshotErr, err)
+	}
+}
+
 // askRestLocked asks the programs that a command left to exit, once the command
 // has ended by itself. They have the time that a stop gives, as under a supervisor.
 func (g *unixGuard) askRestLocked(cmd *exec.Cmd) {
-	if g.terminated || g.supervised || g.leader.PID <= 0 || launchMark(cmd) != (sandboxmark.Launch{}) {
+	if g.terminated || g.supervised || g.leader.PID <= 0 || g.mark != (sandboxmark.Launch{}) {
 		return // the end of a sandboxed launch is found by its mark
 	}
 	if len(g.snapshot) == 0 && g.snapshotErr == nil {
@@ -321,9 +335,15 @@ func (g *unixGuard) settledProcesses() int {
 // ID is still reserved, so members that outlive it can be swept. A listing that
 // failed is no empty one: it is repeated for as long as an end may take, unless the
 // command is being stopped, whose end lists again by itself.
-func (g *unixGuard) snapshotMembersLocked() {
+func (g *unixGuard) snapshotMembersLocked(cmd *exec.Cmd) {
 	if g.reaped {
 		return
+	}
+	if g.leader.PID <= 0 && cmd.Process != nil {
+		// It still reserves its ID, by which the session can be listed all the same.
+		if g.recordSessionLocked(cmd); g.leader.PID <= 0 && cmd.SysProcAttr != nil && cmd.SysProcAttr.Setsid {
+			g.leader = osprocess.Incarnation{PID: cmd.Process.Pid}
+		}
 	}
 	if g.leader.PID > 0 && !g.supervised {
 		for deadline := time.Now().Add(g.ops.endLimit); ; {

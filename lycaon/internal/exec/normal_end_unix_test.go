@@ -8,7 +8,9 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"testing"
 
@@ -87,5 +89,57 @@ while [ ! -f program.pid ]; do sleep 0.01; done; exit 3`
 				}
 			})
 		}
+	}
+}
+
+// Where the guard could not look, it does not say that nobody is left: an end is
+// complete exactly when the programs that the command left have ended.
+func TestAnEndThatCouldNotLookIsNotComplete(t *testing.T) {
+	for fault, apply := range map[string]func(ops *guardOps, cmd *exec.Cmd, letGo func()){
+		"its first process cannot be identified": func(ops *guardOps, cmd *exec.Cmd, letGo func()) {
+			identify, await := ops.incarnationOf, ops.awaitExit
+			ops.incarnationOf = func(pid int) (osprocess.Incarnation, bool) {
+				if pid == cmd.Process.Pid {
+					return osprocess.Incarnation{}, false
+				}
+				return identify(pid)
+			}
+			ops.awaitExit = func(pid int) bool {
+				letGo()
+				return await(pid)
+			}
+		},
+		"nobody saw it exit, and it started a program after the listing": func(ops *guardOps, _ *exec.Cmd, letGo func()) {
+			members, first := ops.sessionMembers, sync.OnceFunc(letGo)
+			ops.awaitExit = func(int) bool { return false }
+			ops.sessionMembers = func(sid int) ([]osprocess.Incarnation, error) {
+				defer first()
+				return members(sid)
+			}
+		},
+	} {
+		t.Run(fault, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			cmd := exec.Command("/bin/sh", "-c", `read go; sleep 30 </dev/null & echo $! > next && mv next program.pid`)
+			cmd.Dir = dir
+			input, err := cmd.StdinPipe()
+			testutil.FailErr(t, "open the command's input", err)
+			group, err := guardProcessGroup(cmd, func() {})
+			testutil.FailErr(t, "guard the command", err)
+			program := 0
+			apply(&group.guard.(*unixGuard).ops, cmd, func() {
+				_, err := io.WriteString(input, "\n")
+				testutil.FailErr(t, "let the command go on", err)
+				program = waitForPIDFile(t, filepath.Join(dir, "program.pid"))
+			})
+			testutil.FailErr(t, "start", group.start())
+			err = group.Wait()
+			running := osprocess.Alive(program)
+			defer func() { _ = syscall.Kill(program, syscall.SIGKILL) }()
+			if errors.Is(err, ErrStopIncomplete) != running {
+				t.Errorf("the end returned %v and the program runs: %t", err, running)
+			}
+		})
 	}
 }

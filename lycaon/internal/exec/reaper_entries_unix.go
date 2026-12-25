@@ -21,7 +21,7 @@ type reaperOps struct {
 	markedProcesses  func(sandboxmark.Launch) ([]osprocess.Incarnation, error)
 	signalSupervisor func(osprocess.Incarnation, bool) bool
 	// supervises reports that a recorded process is a command supervisor.
-	supervises func(osprocess.Incarnation) bool
+	supervises func(osprocess.Incarnation) (bool, error)
 	// everyoneListed says why a listing could leave out a process.
 	everyoneListed func() error
 	drainLimit     time.Duration
@@ -157,10 +157,9 @@ func parseReaperEntry(kind byte, payload string, ops reaperOps) (string, *reaper
 			}
 			inc = osprocess.Incarnation{PID: id, Start: start}
 		} else {
-			var alive bool
-			inc, alive = ops.incarnationOf(id)
-			if !alive {
-				return "", nil
+			var known bool
+			if inc, known = ops.incarnationOf(id); !known {
+				inc = osprocess.Incarnation{PID: id} // gone, or not to be identified
 			}
 		}
 		return fmt.Sprintf("%c%d", kind, id), &reaperEntry{kind: kind, leader: inc}

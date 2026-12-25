@@ -15,9 +15,9 @@ func superviseCommand(cmd *exec.Cmd, cleanup func(), _ ProcessPriority) (*exec.C
 	}
 	return cmd, cleanup, nil
 }
-func commandSupervisor(*exec.Cmd) bool          { return false }
-func runsSupervisor(osprocess.Incarnation) bool { return false }
-func signalSupervisor(int, int64, bool) bool    { return false }
+func commandSupervisor(*exec.Cmd) bool                   { return false }
+func runsSupervisor(osprocess.Incarnation) (bool, error) { return false, nil }
+func signalSupervisor(int, int64, bool) bool             { return false }
 
 func supervisorLaunch(*exec.Cmd) (int, func() error, error) { return 0, nil, nil }
 

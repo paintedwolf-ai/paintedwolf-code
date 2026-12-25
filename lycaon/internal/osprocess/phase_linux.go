@@ -4,7 +4,7 @@ package osprocess
 
 // Phase reads the recorded process's identity and state in one lookup.
 func (inc Incarnation) Phase() Phase {
-	if inc.PID <= 0 || inc.Start <= 0 {
+	if inc.PID <= 0 {
 		return PhaseGone
 	}
 	record, err := readLinuxStat(inc.PID)
@@ -17,7 +17,7 @@ func phaseOf(inc Incarnation, record LinuxStat, err error, answers func(pid int)
 	if processGone(err) && !answers(inc.PID) {
 		return PhaseGone
 	}
-	if err != nil {
+	if err != nil || inc.Start <= 0 {
 		return PhaseUnknown
 	}
 	if record.StartTime != uint64(inc.Start) { // #nosec G115 -- clock ticks since boot

@@ -14,7 +14,8 @@ const (
 	PhaseStopped
 	// PhaseExited means only the parent's wait is outstanding.
 	PhaseExited
-	// PhaseUnknown means the process table could not be read; the process may run.
+	// PhaseUnknown means the process table could not be read, or that a process has
+	// the PID and the recorded one has no start to compare. It may run.
 	PhaseUnknown
 )
 

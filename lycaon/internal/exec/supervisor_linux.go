@@ -158,9 +158,12 @@ func supervisorArguments(args []string) bool {
 
 // runsSupervisor reports that inc is a command supervisor by the arguments it was
 // started with, which no program below it can change.
-func runsSupervisor(inc osprocess.Incarnation) bool {
+func runsSupervisor(inc osprocess.Incarnation) (bool, error) {
 	arguments, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", inc.PID))
-	return err == nil && supervisorArguments(strings.Split(string(arguments), "\x00")) && inc.Phase().MayRun()
+	if !inc.Phase().MayRun() {
+		return false, nil
+	}
+	return err == nil && supervisorArguments(strings.Split(string(arguments), "\x00")), err
 }
 
 func signalSupervisor(pid int, start int64, hard bool) bool {

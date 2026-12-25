@@ -33,7 +33,13 @@ func TestPhaseFollowsAProcessToItsEnd(t *testing.T) {
 	if got := (Incarnation{PID: inc.PID, Start: inc.Start + 1}).Phase(); got != PhaseGone {
 		t.Fatalf("another incarnation's phase = %v, want gone", got)
 	}
+	if got := (Incarnation{PID: inc.PID}).Phase(); got != PhaseUnknown {
+		t.Fatalf("phase of a PID in use without a recorded start = %v, want unknown", got)
+	}
 	_ = cmd.Wait()
+	if got := (Incarnation{PID: inc.PID}).Phase(); got != PhaseGone {
+		t.Fatalf("phase of a free PID = %v, want gone", got)
+	}
 	if got := inc.Phase(); got != PhaseGone {
 		t.Fatalf("reaped process phase = %v, want gone", got)
 	}
@@ -52,6 +58,9 @@ func TestSessionMembersNameTheSessionTheyAreIn(t *testing.T) {
 	}
 	members, err := SessionMembers(leader.PID)
 	testutil.FailErr(t, "list the session", err)
+	if members, err := SessionMembers(0); err == nil {
+		t.Fatalf("a listing without a session answered %v", members)
+	}
 	if len(members) != 1 || members[0] != leader {
 		t.Fatalf("session members = %v, want only %v", members, leader)
 	}

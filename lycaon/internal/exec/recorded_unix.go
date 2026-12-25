@@ -3,6 +3,8 @@
 package exec
 
 import (
+	"fmt"
+
 	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
@@ -11,11 +13,18 @@ import (
 // waited for; without one its session is ended. It returns nil only when nothing
 // of the command is known to be left, and otherwise ErrStopIncomplete.
 func EndRecorded(first osprocess.Incarnation) error {
-	ops := defaultReaperOps()
+	return defaultReaperOps().endRecorded(first)
+}
+
+func (ops reaperOps) endRecorded(first osprocess.Incarnation) error {
 	var look func() error
-	if ops.supervises(first) {
+	supervised, err := ops.supervises(first)
+	switch {
+	case err != nil:
+		return stopIncomplete(fmt.Errorf("read what process %d runs: %w", first.PID, err))
+	case supervised:
 		look = ops.askSupervisor(first)
-	} else {
+	default:
 		end := ops.newSessionEnd(first, false, []osprocess.Incarnation{first})
 		_ = end.run() // lookAgain has the last word
 		look = end.lookAgain

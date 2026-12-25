@@ -14,7 +14,7 @@ import (
 // missing whose parent started it and exited in between.
 func SessionMembers(sid int) ([]Incarnation, error) {
 	if sid <= 0 {
-		return nil, nil
+		return nil, fmt.Errorf("list session %d: %w", sid, unix.EINVAL)
 	}
 	procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
 	if err != nil {

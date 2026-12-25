@@ -109,6 +109,7 @@ static struct pw_unix_socket_path *pw_unix_listening_sockets(int pid, int *out_c
 import "C"
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -274,8 +275,14 @@ func create() (string, error) {
 }
 
 // Processes finds what runs under the profile that carries mark. Only
-// an empty answer without an error proves that nothing does.
+// an empty answer without an error proves that nothing does. No profile admits a
+// marker that is not there, so asking for one would find nobody, whoever runs.
 func Processes(mark Launch) ([]osprocess.Incarnation, error) {
+	for _, name := range []string{ownName, foreignName} {
+		if _, err := os.Lstat(filepath.Join(mark.dir, name)); mark.dir == "" || err != nil {
+			return nil, fmt.Errorf("sandbox mark %q cannot be asked for: %w", mark.dir, cmp.Or(err, os.ErrInvalid))
+		}
+	}
 	return processesUnderMarks([]string{mark.dir})
 }
 
