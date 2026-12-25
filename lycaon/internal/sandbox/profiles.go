@@ -103,9 +103,7 @@ func LoadToolProfilesWithCatalog(catalog *extpacks.EffectiveCatalog) ([]ToolProf
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", at, err)
 			}
-			if len(deniedOps) > 0 {
-				p.DenyRecordWriteOperations = mergeUniqueSorted(p.DenyRecordWriteOperations, deniedOps)
-			}
+			p.DenyRecordWriteOperations = deniedOps
 		}
 		id := strings.TrimSpace(p.ID)
 		if id == "" {

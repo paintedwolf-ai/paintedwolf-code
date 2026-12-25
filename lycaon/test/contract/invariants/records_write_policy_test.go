@@ -2,8 +2,6 @@ package invariants_test
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -13,10 +11,10 @@ import (
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
-// TestRecordWritePolicyAndOverlays verifies explicit shipped profile write
+// TestRecordWritePolicyAndReleasedDenials verifies explicit shipped profile write
 // grants, catalog-joined released v1.0.2 handoff_* and retired-tool selector
 // translation, and in-flight worker preservation under a coordination deny rule.
-func TestRecordWritePolicyAndOverlays(t *testing.T) {
+func TestRecordWritePolicyAndReleasedDenials(t *testing.T) {
 	t.Parallel()
 
 	bundled, err := sandbox.LoadToolProfiles()
@@ -34,7 +32,7 @@ func TestRecordWritePolicyAndOverlays(t *testing.T) {
 	fullBoundary := sandbox.NewBoundary(sandbox.Config{}, bundled)
 	workerTopo := recordrelations.Topology{SessionID: "s1", WorkerID: "w1", LegID: "leg-1", IsWorker: true}
 
-	// Catalog-joined v1.0.2 overlay: handoff_* and delegate_dispatch remove their
+	// Catalog-joined released denials: handoff_* and delegate_dispatch remove their
 	// catalog-declared operations while retaining deliveries.insert and shared_findings.insert.
 	catalog := append(slices.Clone(recordrelations.All()),
 		recordrelations.Relation{
@@ -67,27 +65,23 @@ func TestRecordWritePolicyAndOverlays(t *testing.T) {
 		},
 	)
 
-	ovRaw, err := os.ReadFile(filepath.Join(contractcheck.RepoRoot(t),
-		"lycaon", "internal", "sandbox", "testdata", "v1.0.2", "overlay_retired_denials.yaml"))
-	contractcheck.FailErr(t, "read v1.0.2 overlay fixture", err)
-	ov, err := sandbox.ParseRecordsOverlay(ovRaw)
-	contractcheck.FailErr(t, "ParseRecordsOverlay", err)
+	denied, err := sandbox.TranslateReleasedSelectors([]string{"delegate_dispatch", "delegate_status", "handoff_*"}, nil, catalog, toolcontract.Retired)
+	contractcheck.FailErr(t, "TranslateReleasedSelectors", err)
+	narrowed := implProf
+	narrowed.DenyRecordWriteOperations = denied
 
-	narrowed, err := sandbox.NarrowProfileRecordsWithCatalog(implProf, ov, nil, catalog, toolcontract.Retired)
-	contractcheck.FailErr(t, "NarrowProfileRecordsWithCatalog", err)
-
-	ovBoundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{narrowed})
-	reach, ok := ovBoundary.RecordsReach(context.Background(), "s1", narrowed.ID, nil, nil, workerTopo)
+	narrowedBoundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{narrowed})
+	reach, ok := narrowedBoundary.RecordsReach(context.Background(), "s1", narrowed.ID, nil, nil, workerTopo)
 	if !ok {
 		t.Fatal("RecordsReach returned !ok for narrowed implement")
 	}
 	if reach.AllowedWriteOperation(recordrelations.CoordinationKind, "path_reservations.reserve") ||
 		reach.AllowedWriteOperation(recordrelations.CoordinationKind, "workers.start") {
-		t.Fatal("v1.0.2 overlay must remove path_reservations.reserve and workers.start")
+		t.Fatal("released denials must remove path_reservations.reserve and workers.start")
 	}
 	if !reach.AllowedWriteOperation(recordrelations.CoordinationKind, "deliveries.insert") ||
 		!reach.AllowedWriteOperation(recordrelations.CoordinationKind, "shared_findings.insert") {
-		t.Fatal("v1.0.2 overlay must retain deliveries.insert and shared_findings.insert")
+		t.Fatal("released denials must retain deliveries.insert and shared_findings.insert")
 	}
 
 	// Approval-rule denial on coordination preserves an in-flight worker's

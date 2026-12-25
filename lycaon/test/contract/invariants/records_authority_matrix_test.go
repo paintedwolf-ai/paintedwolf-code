@@ -2,8 +2,6 @@ package invariants_test
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -295,8 +293,8 @@ func independentWriteOracle(
 }
 
 // TestAuthorityMatrixW1CatalogSweep sweeps every compiled relation from
-// recordrelations.All() × every bundled profile + v1.0.2 released overlay
-// profile × every topology × every write form × columns × contexts × modes
+// recordrelations.All() × every bundled profile + one with a released
+// denial × every topology × every write form × columns × contexts × modes
 // (including Ask mode and denied coordination rule) against the independent
 // oracle.
 func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
@@ -305,14 +303,11 @@ func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
 	bundled, err := sandbox.LoadToolProfiles()
 	contractcheck.FailErr(t, "LoadToolProfiles", err)
 
-	ovRaw, err := os.ReadFile(filepath.Join(contractcheck.RepoRoot(t),
-		"lycaon", "internal", "sandbox", "testdata", "v1.0.2", "overlay_retired_denials.yaml"))
-	contractcheck.FailErr(t, "read v1.0.2 overlay fixture", err)
-	ov, err := sandbox.ParseRecordsOverlay(ovRaw)
-	contractcheck.FailErr(t, "ParseRecordsOverlay", err)
-	narrowedProfile, err := sandbox.NarrowProfileRecords(bundled[0], ov)
-	contractcheck.FailErr(t, "NarrowProfileRecords", err)
-	narrowedProfile.ID = bundled[0].ID + "_v102_overlay"
+	denied, err := sandbox.TranslateReleasedSelectors([]string{"record_finding"}, nil, nil, nil)
+	contractcheck.FailErr(t, "TranslateReleasedSelectors", err)
+	narrowedProfile := bundled[0]
+	narrowedProfile.ID += "_released_denials"
+	narrowedProfile.DenyRecordWriteOperations = denied
 
 	profiles := append(slices.Clone(bundled), narrowedProfile)
 	boundary := sandbox.NewBoundary(sandbox.Config{}, profiles)
