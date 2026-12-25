@@ -2,7 +2,6 @@ package orchestration
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -71,9 +70,6 @@ func (o *OrchestratorImpl) runPack(ctx context.Context, req RunRequest, wf *work
 	if err != nil {
 		return nil, err
 	}
-	if err := o.bindRunBatch(ctx, state, batchID); err != nil {
-		return nil, err
-	}
 
 	bindings, err := o.bindUnitWorkspacesIfIsolated(ctx, req.Topology, projectDir, batchID, unitIDs)
 	if err != nil {
@@ -88,13 +84,6 @@ func (o *OrchestratorImpl) runPack(ctx context.Context, req RunRequest, wf *work
 	settled, err := o.settleUnits(ctx, batchID, unitIDs)
 	if err != nil {
 		return nil, err
-	}
-	batch, err := o.workers.GetBatch(ctx, batchID)
-	if err != nil {
-		return nil, err
-	}
-	if batch.Status == TopologyBatchAborted {
-		return nil, newRunFailure(RunFailureCodeStageFailed, TopologyBindStagePack, fmt.Errorf("pack batch %q aborted", batchID))
 	}
 	results := make([]packLegResult, count)
 	for i, unit := range settled {
@@ -240,8 +229,5 @@ func (o *OrchestratorImpl) dispatchPackUnit(
 		return err
 	}
 	_, err = o.workers.DispatchUnit(ctx, batchID, unitID)
-	if errors.Is(err, ErrTopologyBatchAborted) {
-		return nil
-	}
 	return err
 }

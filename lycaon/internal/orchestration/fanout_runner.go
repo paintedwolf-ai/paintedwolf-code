@@ -2,7 +2,6 @@ package orchestration
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -66,9 +65,6 @@ func (o *OrchestratorImpl) runFanOut(ctx context.Context, req RunRequest, wf *wo
 
 	batchID, unitIDs, err := o.setupFanOutBatch(ctx, req, wf, sessionID, projectDir, task, profileID, fanSpec, state)
 	if err != nil {
-		return nil, err
-	}
-	if err := o.bindRunBatch(ctx, state, batchID); err != nil {
 		return nil, err
 	}
 
@@ -236,8 +232,5 @@ func (o *OrchestratorImpl) dispatchFanOutUnit(
 		return err
 	}
 	_, err = o.workers.DispatchUnit(ctx, batchID, unitID)
-	if errors.Is(err, ErrTopologyBatchAborted) {
-		return nil
-	}
 	return err
 }
