@@ -102,18 +102,32 @@ func MatchesPrefix(path, prefix string) bool {
 		return false
 	}
 	for i := range len(prefix) {
-		a, b := path[i], prefix[i]
-		if 'A' <= a && a <= 'Z' {
-			a += 'a' - 'A'
-		}
-		if 'A' <= b && b <= 'Z' {
-			b += 'a' - 'A'
-		}
-		if a != b {
+		if fold(path[i]) != fold(prefix[i]) {
 			return false
 		}
 	}
 	return true
+}
+
+// FoldCase gives the prefixes that match the same paths the same spelling.
+func FoldCase(prefix string) string {
+	for i := range len(prefix) {
+		if fold(prefix[i]) != prefix[i] {
+			folded := []byte(prefix)
+			for i, c := range folded {
+				folded[i] = fold(c)
+			}
+			return string(folded)
+		}
+	}
+	return prefix
+}
+
+func fold(c byte) byte {
+	if 'A' <= c && c <= 'Z' {
+		return c + 'a' - 'A'
+	}
+	return c
 }
 
 // CalleeSource may specialize a proven exact qualified-name predicate on

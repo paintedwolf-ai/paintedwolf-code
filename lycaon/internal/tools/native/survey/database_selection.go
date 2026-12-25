@@ -68,7 +68,7 @@ func (s scanSelection) key() string {
 	if s.unlisted || s.refused {
 		return "\x00" + s.prefix
 	}
-	return asciiLower(s.prefix)
+	return relation.FoldCase(s.prefix)
 }
 
 // acceptsEntry reports whether an entry lies on the way to what is selected. A

@@ -954,52 +954,64 @@ func TestDatabaseInventoryOrderedQuietUsesCatalog(t *testing.T) {
 	}
 }
 
-// A watcher can report a write long after it happened. Such a report changes no
-// file that a view read, so it refuses nothing, whichever statement it reaches
-// and however the listing was made. A file that did change refuses the view.
+// A watcher can report a write long after it happened. Such a report changes
+// nothing that a view read, so it refuses nothing, whichever statement it reaches
+// and however the listing was made. A file that did change refuses the view, and
+// a new one refuses a view that has listed the project without it.
 func TestLateReportsRefuseNothing(t *testing.T) {
+	statements := map[string]func(context.Context, *DatabaseView) error{
+		"a path":    func(ctx context.Context, v *DatabaseView) error { _, err := v.FilesAt(ctx, "a.go"); return err },
+		"a hidden":  func(ctx context.Context, v *DatabaseView) error { _, err := v.FilesAt(ctx, ".hidden.go"); return err },
+		"a listing": func(ctx context.Context, v *DatabaseView) error { _, err := v.Files(ctx); return err },
+	}
 	for _, status := range []repochange.SettleStatus{repochange.SettleUnproven, repochange.SettleQuiet} {
 		for _, reported := range []string{"first statement", "between statements", "later statement"} {
-			for _, changed := range []bool{false, true} {
-				if changed && reported == "first statement" {
-					continue // The first statement reads again: see the retry test.
-				}
-				t.Run(fmt.Sprintf("%v/%s/changed=%v", status, reported, changed), func(t *testing.T) {
-					ctx, root := t.Context(), t.TempDir()
-					for _, name := range []string{"a.go", "b.go"} {
-						testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, name), []byte("package p\n"), 0o600))
+			for _, order := range [][2]string{{"a path", "a listing"}, {"a listing", "a hidden"}} {
+				for _, written := range []string{"", "a.go", "new.go"} {
+					if written != "" && reported == "first statement" {
+						continue // The first statement reads again: see the retry test.
 					}
-					repochangetest.Watch(t, root)
-					tc := testfixture.Context(root)
-					tc.Identity.ProjectID = "p"
-					v, _, _ := scopedSource(t, root, tc)
-					defer v.Close()
-					v.Catalog = sourcecatalog.New()
-					v.settleWatch = func(context.Context, string, time.Duration) repochange.SettleStatus { return status }
-					report := func() {
-						if changed {
-							testutil.FailErr(t, "change", os.WriteFile(filepath.Join(root, "a.go"), []byte("package p // changed\n"), 0o600))
+					refused := written == "a.go" || written == "new.go" && order[0] == "a listing"
+					t.Run(fmt.Sprintf("%v/%s/%s first/written=%s", status, reported, order[0], written), func(t *testing.T) {
+						ctx, root := t.Context(), t.TempDir()
+						for _, name := range []string{"a.go", "b.go", ".hidden.go"} {
+							testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, name), []byte("package p\n"), 0o600))
 						}
-						repochange.Notify(ctx, repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher})
-					}
-					capture, during := v.Capture, false
-					v.Capture = func(ctx context.Context, name string) (sourceview.InventoryCapture, error) {
-						if during {
+						repochangetest.Watch(t, root)
+						tc := testfixture.Context(root)
+						tc.Identity.ProjectID = "p"
+						v, _, _ := scopedSource(t, root, tc)
+						defer v.Close()
+						catalog := sourcecatalog.New()
+						v.Catalog = catalog
+						v.settleWatch = func(context.Context, string, time.Duration) repochange.SettleStatus { return status }
+						report := func() {
+							event := repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher}
+							if written != "" {
+								event.Paths = []string{written}
+								testutil.FailErr(t, "change", os.WriteFile(filepath.Join(root, written), []byte("package p // changed\n"), 0o600))
+							}
+							repochange.Notify(ctx, event)
+							catalog.InvalidateRootChange(root, event.Paths, repochange.StructuralPaths(event))
+						}
+						capture, during := v.Capture, false
+						v.Capture = func(ctx context.Context, name string) (sourceview.InventoryCapture, error) {
+							if during {
+								report()
+							}
+							return capture(ctx, name)
+						}
+						during = reported == "first statement"
+						testutil.FailErr(t, "first statement", statements[order[0]](ctx, v))
+						if reported == "between statements" {
 							report()
 						}
-						return capture(ctx, name)
-					}
-					during = reported == "first statement"
-					_, err := v.FilesAt(ctx, "a.go")
-					testutil.FailErr(t, "first statement", err)
-					if reported == "between statements" {
-						report()
-					}
-					during = reported == "later statement"
-					if _, err := v.Files(ctx); errors.Is(err, graph.ErrRevoked) != changed {
-						t.Fatalf("later statement: %v, want refused %v", err, changed)
-					}
-				})
+						during = reported == "later statement"
+						if err := statements[order[1]](ctx, v); errors.Is(err, graph.ErrRevoked) != refused {
+							t.Fatalf("later statement: %v, want refused %v", err, refused)
+						}
+					})
+				}
 			}
 		}
 	}

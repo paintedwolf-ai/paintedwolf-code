@@ -156,8 +156,8 @@ func (v *DatabaseView) confirmRead(ctx context.Context, initial bool, added map[
 	return nil
 }
 
-// verifyRead compares every file, absent path and complete prefix listing of
-// this view with the disk.
+// verifyRead compares every file, absent path and complete listing of this view
+// with the disk.
 func (v *DatabaseView) verifyRead(ctx context.Context, added map[string]*databaseCapture) error {
 	currentDrafts, currentBlocked, err := v.drafts(ctx)
 	if err != nil || currentBlocked != v.blockedAtPin || !maps.Equal(currentDrafts, v.draftsAtPin) {
@@ -214,11 +214,14 @@ func (v *DatabaseView) verifyPinned(ctx context.Context, root *os.Root, name str
 	return nil
 }
 
-// verifyListings proves that no file has joined a prefix that was listed
-// completely. Files that left or changed are caught by their own pins.
+// verifyListings proves that no file has joined what was listed completely, the
+// whole project or a prefix. Files that left or changed are caught by their own pins.
 func (v *DatabaseView) verifyListings(ctx context.Context) error {
 	var complete []scanSelection
 	unlisted := false
+	if v.loaded && v.indexErr == nil {
+		complete = append(complete, scanSelection{})
+	}
 	for _, listing := range v.prefixes {
 		if listing.err == nil {
 			complete = append(complete, listing.sel)

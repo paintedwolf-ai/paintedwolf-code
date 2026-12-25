@@ -64,26 +64,6 @@ type prefixListing struct {
 	err   error
 }
 
-func asciiLower(s string) string {
-	var b strings.Builder
-	for i := range len(s) {
-		c := s[i]
-		if 'A' <= c && c <= 'Z' {
-			if b.Len() == 0 {
-				b.Grow(len(s))
-				b.WriteString(s[:i])
-			}
-			b.WriteByte(c + ('a' - 'A'))
-		} else if b.Len() > 0 {
-			b.WriteByte(c)
-		}
-	}
-	if b.Len() == 0 {
-		return s
-	}
-	return b.String()
-}
-
 func (v *DatabaseView) fileCap() int {
 	if v.MaxFiles > 0 {
 		return v.MaxFiles
