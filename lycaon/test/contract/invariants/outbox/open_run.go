@@ -13,7 +13,8 @@ import (
 // asks in its own transaction whether the run still takes work.
 var RunFamily = invariants.Family{Name: "open-run", Invariants: []invariants.Invariant{
 	{
-		Name: "additions-ask-their-run",
+		Name:  "additions-ask-their-run",
+		Claim: "What gives a workflow run another row asks in the same transaction whether the run still takes work.",
 		Anchors: []invariants.Anchor{
 			invariants.Decl("internal/workflow/runstate", "RequireOpenRun"),
 			invariants.Decl("internal/workflow/runstate", "RefuseEnded"),
@@ -61,8 +62,8 @@ func additionsAskTheirRun(r *invariants.Run) {
 			}
 		}
 		slices.Sort(added)
-		if len(added) > 0 && !r.Exempt(fn.key) {
-			r.Report("%s adds %s to a workflow run without asking whether the run still takes work; call runstate.RequireOpenRun in the transaction that writes, or record here why an ended run may still get it", fn.key, strings.Join(added, ", "))
+		if len(added) > 0 {
+			r.ReportAt(fn.pos, fn.key, "%s adds %s to a workflow run without asking whether the run still takes work; call runstate.RequireOpenRun in the transaction that writes, or record here why an ended run may still get it", fn.key, strings.Join(added, ", "))
 		}
 	}
 }
