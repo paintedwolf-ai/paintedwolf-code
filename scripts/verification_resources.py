@@ -9,7 +9,7 @@ import uuid
 from ci_policy.resources import race_worker_cap
 from verification_health import owner_identity
 from verification_lifecycle.go_flags import go_flags
-from verification_lifecycle.grants import allocated, minimum, useful_width
+from verification_lifecycle.grants import grant, minimum, useful_width
 from verification_lifecycle.terminal import UNSETTLED, retained
 from verification_history import estimate, package_durations, read_history
 from verification_plan import stage_key
@@ -295,6 +295,41 @@ def precedes(entry, candidate):
     return (order_of(entry), entry["ticket"]) < (candidate["order"], candidate["ticket"])
 
 
+def room_beside(waiter, running):
+    """Workers that stay free once `waiter` holds its own. Running work it conflicts with ends before it starts."""
+    beside = sum(entry["workers"] for entry in running if not resource_conflict(waiter, entry))
+    return capacity() - beside - waiter["workers"]
+
+
+def delays(candidate, waiter, running, now):
+    if not resource_conflict(candidate, waiter) and candidate["workers"] <= room_beside(waiter, running):
+        return False
+    start, estimate = shadow_start(waiter, running, now), candidate.get("estimate")
+    return estimate is None or start is None or now + estimate > start
+
+
+def earlier_waiters(candidate, records):
+    return sorted((entry for entry in records if entry["state"] == "queued" and precedes(entry, candidate)),
+                  key=lambda entry: (order_of(entry), entry["ticket"]))
+
+
+def allocated(candidate, records, limit, now=None):
+    """The width to start with now. A flexible stage narrows to the free workers, and further where an
+    earlier waiter would otherwise have to wait for it."""
+    now = time.time() if now is None else now
+    workers = grant(candidate, records, limit)
+    # A forecast for a higher parallelism cannot justify backfill at a smaller grant.
+    granted = candidate if workers == candidate["workers"] else {**candidate, "workers": workers, "estimate": None}
+    running = [entry for entry in records if entry["state"] == "running"]
+    waiters = earlier_waiters(candidate, records)
+    if not any(delays(granted, waiter, running, now) for waiter in waiters):
+        return granted
+    room = min(room_beside(waiter, running) for waiter in waiters)
+    if minimum(candidate) <= room < workers:
+        return {**candidate, "workers": room, "estimate": None}
+    return granted
+
+
 def _conflict_lock(left, right):
     if "*" in left["locks"] or "*" in right["locks"]:
         return "*"
@@ -324,7 +359,7 @@ def _entry_lock_source(entry):
 def explain_block(candidate, records, now=None):
     """Structured admission check shared by execution and status. Returns None when admissible."""
     now = time.time() if now is None else now
-    candidate = allocated(candidate, records, capacity())
+    candidate = allocated(candidate, records, capacity(), now)
     running = [entry for entry in records if entry["state"] == "running"]
     used = sum(entry["workers"] for entry in running)
     free = max(0, capacity() - used)
@@ -342,16 +377,8 @@ def explain_block(candidate, records, now=None):
             "required_workers": candidate["workers"],
             "free_workers": free,
         }
-    estimate = candidate.get("estimate")
-    for entry in sorted(records, key=lambda item: (order_of(item), item["ticket"])):
-        if entry["state"] != "queued" or not precedes(entry, candidate):
-            continue
-        # Running work the waiter conflicts with must finish before it starts, freeing those workers.
-        beside = sum(other["workers"] for other in running if not resource_conflict(entry, other))
-        if not (resource_conflict(candidate, entry) or beside + entry["workers"] + candidate["workers"] > capacity()):
-            continue
-        start = shadow_start(entry, running, now)
-        if estimate is None or start is None or now + estimate > start:
+    for entry in earlier_waiters(candidate, records):
+        if delays(candidate, entry, running, now):
             detail = {
                 "reason": f"earlier operation: {entry['name']} ({entry['ticket']})",
                 "blocking_ticket": entry["ticket"],
@@ -370,8 +397,8 @@ def explain_block(candidate, records, now=None):
 
 
 def blocked_reason(candidate, records, now=None):
-    """Admission is FIFO per conflict. Later work passes an earlier waiter it would delay only when its
-    estimated completion falls before that waiter could start anyway."""
+    """Admission is FIFO per conflict. Later work passes an earlier waiter when it leaves that waiter its
+    workers and locks, or when its estimated completion falls before that waiter could start anyway."""
     detail = explain_block(candidate, records, now)
     return detail["reason"] if detail is not None else None
 

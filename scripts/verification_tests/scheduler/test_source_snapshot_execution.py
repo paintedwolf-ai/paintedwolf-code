@@ -86,7 +86,7 @@ cache="$(bash scripts/checkout-cache-dir.sh)"
 [[ "$GOCACHE" == "$1/compiled-cache" && -f "$GOCACHE/object" ]]
 [[ ! -e previous-run ]]
 touch previous-run
-[[ "$PW_BIN_DIR" == "$1/tools" && "$OPENGREP_STAGE_DIR" == "$1/build/opengrep-bundle" ]]
+[[ "$PW_BIN_DIR" == "$1/tools" && "$OPENGREP_STAGE_DIR" == "$1"/*/"$(basename "$PWD")/opengrep-bundle" ]]
 [[ "$PW_BUILD_DIR" != "$1/build" && "$PW_BUILD_DIR" != "$PWD"/* ]]
 mkdir -p "$PW_BUILD_DIR" "$cache/golangci-cache-test"
 touch "$PW_BUILD_DIR/lycaon-dev"

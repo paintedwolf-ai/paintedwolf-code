@@ -11,7 +11,6 @@ from unittest.mock import patch
 import verification_batch as batch
 import verification_plan as planning
 import verification_resources as resources
-from verification_lifecycle.grants import allocated
 from verification_results import package_results
 from verification_execute import shared_peers
 from verification_state import read_json, write_json
@@ -117,6 +116,14 @@ class PlanningTests(unittest.TestCase):
             with self.subTest(invocation=name):
                 self.assertNotIn(name, planning.declared_names(catalog))
 
+    def test_no_go_run_keeps_another_from_starting(self):
+        catalog = planning.catalog()
+        profiles = {name: resources.profile({"kind": "go", **recipe}, catalog) for name, recipe in catalog["go"].items()}
+        for left in profiles:
+            for right in profiles:
+                with self.subTest(left=left, right=right):
+                    self.assertFalse(resources.resource_conflict(profiles[left], profiles[right]))
+
     def test_invocations_hold_what_their_stages_declare(self):
         catalog = planning.catalog()
         with patch.object(resources, "capacity", return_value=6):
@@ -174,7 +181,7 @@ class PlanningTests(unittest.TestCase):
                     self.assertEqual(resources.blocked_reason(fixed, running), "worker capacity")
                     if name in lightweight:
                         self.assertIsNone(resources.blocked_reason(go, running))
-                        self.assertEqual(allocated(go, running, 6)["workers"], 2)
+                        self.assertEqual(resources.allocated(go, running, 6)["workers"], 2)
                     else:
                         self.assertEqual(resources.blocked_reason(go, running), "worker capacity")
                     below_floor = [harness, {**check, "workers": 2}]

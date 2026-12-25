@@ -118,9 +118,12 @@ func execute(opts options) (string, error) {
 		if rootErr != nil {
 			return "", rootErr
 		}
-		if opts.mode == "verify" {
+		switch opts.mode {
+		case "verify":
 			path, err = bundled.VerifyStagedArtifact(m, root, goos, goarch)
-		} else {
+		case "resolve":
+			path, err = bundled.StageSharedArtifact(context.Background(), m, root, goos, goarch)
+		default:
 			path, err = bundled.StageArtifact(context.Background(), m, root, goos, goarch)
 		}
 	}

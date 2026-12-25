@@ -74,6 +74,21 @@ func StageArtifact(ctx context.Context, m *Manifest, root, goos, goarch string) 
 	return VerifyStagedArtifact(m, root, goos, goarch)
 }
 
+// StageSharedArtifact stages into a root that stages of the same run share. They take turns, so all but
+// the first find the payload in place.
+func StageSharedArtifact(ctx context.Context, m *Manifest, root, goos, goarch string) (string, error) {
+	// #nosec G301 -- the staging root's parent is readable like the root.
+	if err := os.MkdirAll(filepath.Dir(root), 0o755); err != nil {
+		return "", err
+	}
+	lock, err := lockFile(ctx, root+".lock")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = lock.Close() }()
+	return StageArtifact(ctx, m, root, goos, goarch)
+}
+
 func copyArtifactFile(root, path, sourcePath string, part PayloadIdentity, mode os.FileMode) error {
 	// #nosec G304 -- fixed artifact payload name verified before staging.
 	source, err := os.Open(sourcePath)

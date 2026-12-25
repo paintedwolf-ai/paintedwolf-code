@@ -17,10 +17,10 @@ from ci_policy.timings import measured_packages, valid_seconds
 from verification_batch import active_members, child_options, stop_child, write_lease
 from verification_history import estimate, package_durations, read_history, record_duration, record_package_durations
 from verification_plan import catalog, digest_command, expand, flag_tags, resolve_request, stage_key, unscoped
-from verification_resources import (Reservation, allocated_resources, blocked_reason, bounded_environment, capacity,
+from verification_resources import (Reservation, allocated, allocated_resources, blocked_reason, bounded_environment, capacity,
                                     demand, entries, go_stage_environment, order_of, profile, bounded_profile, stage_profile)
 from verification_health import identity
-from verification_lifecycle.grants import allocated, limited_git
+from verification_lifecycle.grants import limited_git
 from verification_lifecycle.go_flags import go_flags
 from verification_lifecycle import go_scratch, wait_advisory
 from verification_lifecycle.package_workers import PackageTail, allocate

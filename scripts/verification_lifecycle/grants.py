@@ -24,14 +24,6 @@ def limited_git(environment):
     return env
 
 
-def allocated(candidate, records, capacity):
-    """A forecast for a higher parallelism cannot justify backfill at a smaller grant."""
-    workers = grant(candidate, records, capacity)
-    if workers == candidate["workers"]:
-        return candidate
-    return {**candidate, "workers": workers, "estimate": None}
-
-
 def useful_width(workers, packages, bounds, durations):
     """Release rounding slack only when no measured package could use a wider share."""
     slots = min(len(packages), int(bounds["GO_TEST_P"]))

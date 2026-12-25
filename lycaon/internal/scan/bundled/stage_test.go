@@ -33,6 +33,29 @@ func TestStagePreservesFinalizedExecutableAndCompletePayload(t *testing.T) {
 	}
 }
 
+func TestStagesOfOneRunShareTheirEngine(t *testing.T) {
+	f := newBuildFixture(t)
+	root := filepath.Join(t.TempDir(), "slot", "engine")
+	manifests := make([]*bundled.Manifest, 8)
+	for i := range manifests {
+		manifests[i] = f.selectArtifact(t)
+	}
+	start, results := make(chan struct{}), make(chan error, len(manifests))
+	for _, m := range manifests {
+		go func() {
+			<-start
+			_, err := bundled.StageSharedArtifact(t.Context(), m, root, f.goos, f.goarch)
+			results <- err
+		}()
+	}
+	close(start)
+	for range manifests {
+		testutil.FailErr(t, "stage beside other stages", <-results)
+	}
+	_, err := bundled.VerifyStagedArtifact(f.runtimeManifest(t), root, f.goos, f.goarch)
+	testutil.FailErr(t, "verify the shared engine", err)
+}
+
 func TestRuntimeRejectsTamperedPayloadAndExplicitStagingRepairsIt(t *testing.T) {
 	for _, name := range []string{"opengrep", "provenance.json", "source-lock.json", "opengrep-source.tar.gz", "LICENSE", "contracts.jsonl", "platform-checks.json", "runtime.json", "NOTICES-opengrep.md"} {
 		t.Run(name, func(t *testing.T) {

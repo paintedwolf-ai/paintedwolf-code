@@ -32,8 +32,7 @@ class GrantTests(unittest.TestCase):
         self.assertEqual(inherited["GIT_CONFIG_COUNT"], "1")
 
     def test_shrinking_cannot_borrow_an_estimate_for_more_workers(self):
-        from verification_lifecycle.grants import allocated
-        from verification_resources import blocked_reason, shadow_start
+        from verification_resources import allocated, blocked_reason, shadow_start
         from unittest.mock import patch
 
         active = {"ticket": "a", "name": "build", "locks": ["build"], "state": "running", "order": 1,
@@ -53,6 +52,43 @@ class GrantTests(unittest.TestCase):
             protected = {**older, "workers": 12, "locks": ["*"], "floor": 12}
             self.assertIsNotNone(blocked_reason(later, [active, protected], 100))
             self.assertIsNone(blocked_reason({**later, "workers": 5}, [active, protected], 100))
+
+    def test_a_stream_of_flexible_work_uses_free_workers_without_delaying_an_earlier_waiter(self):
+        import verification_resources as resources
+        from unittest.mock import patch
+
+        def simulate(cap, wide_locks, floor, stream):
+            """Later requests arrive at every step. Returns when the waiter started and what had run beside it."""
+            holder = {"ticket": "a", "name": "holder", "locks": ["rust"], "state": "running", "order": 1,
+                      "workers": 1, "started_at": 0}
+            wide = {"ticket": "b", "name": "wide", "locks": wide_locks, "state": "queued", "order": 2,
+                    "workers": max(1, cap // 2)}
+            running, queued, beside = [(20, holder)], [wide], 0
+            for now in range(100):
+                running = [(end, entry) for end, entry in running if end > now]
+                if stream:
+                    queued.append({"ticket": f"c{now:03}", "name": "later", "locks": ["go"], "shared_locks": ["go"],
+                                   "state": "queued", "order": 3 + now, "workers": max(1, cap // 2), "floor": floor})
+                for entry in list(queued):
+                    records = [held for _, held in running] + queued
+                    if resources.blocked_reason(entry, records, now) is not None:
+                        continue
+                    chosen = resources.allocated(entry, records, cap, now)
+                    queued.remove(entry)
+                    running.append((now + 7, {**chosen, "state": "running", "started_at": now}))
+                    if entry is wide:
+                        return now, chosen["workers"], beside
+                    beside += 1
+                self.assertLessEqual(sum(entry["workers"] for _, entry in running), cap)
+            self.fail("later work kept the earlier waiter from starting")
+
+        for cap in (4, 6, 12, 48):
+            for locks in (["rust"], ["rust", "go"], ["*"]):
+                with self.subTest(capacity=cap, locks=locks), patch.object(resources, "capacity", return_value=cap):
+                    alone = simulate(cap, locks, 2, stream=False)
+                    started, workers, beside = simulate(cap, locks, 2, stream=True)
+                    self.assertEqual((started, workers), alone[:2])
+                    self.assertEqual(beside > 0, locks == ["rust"])
 
     def test_package_bounds_preserve_single_package_and_weighted_work(self):
         from verification_lifecycle.grants import useful_width

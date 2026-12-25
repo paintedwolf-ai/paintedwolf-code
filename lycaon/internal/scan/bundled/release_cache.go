@@ -40,7 +40,7 @@ func FetchReleaseArtifact(ctx context.Context, source *Manifest, goos, goarch st
 	if err != nil {
 		return nil, err
 	}
-	lock, err := lockReleaseCache(ctx, root, pin.SHA256)
+	lock, err := lockFile(ctx, filepath.Join(root, pin.SHA256+".lock"))
 	if err != nil {
 		return nil, err
 	}
@@ -80,8 +80,7 @@ func releaseCacheRoot(path string) (string, error) {
 	return filepath.EvalSymlinks(absolute)
 }
 
-func lockReleaseCache(ctx context.Context, root, digest string) (*os.File, error) {
-	path := filepath.Join(root, digest+".lock")
+func lockFile(ctx context.Context, path string) (*os.File, error) {
 	if _, err := candidateRegularFile(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
@@ -91,7 +90,7 @@ func lockReleaseCache(ctx context.Context, root, digest string) (*os.File, error
 	}
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
-	tick := workcount.StartPoll(ctx, "scan/bundled.lockReleaseCache", 100*time.Millisecond)
+	tick := workcount.StartPoll(ctx, "scan/bundled.lockFile", 100*time.Millisecond)
 	defer tick.Stop()
 	for {
 		if err := ctx.Err(); err != nil {

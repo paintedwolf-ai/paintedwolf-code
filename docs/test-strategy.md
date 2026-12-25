@@ -221,15 +221,14 @@ Local verification shares one queue across checkouts and agents
   produce a mixed build and a receipt names exactly what it verified
   ([digest captures and locking](dev-tasks.md#digest-captures-and-locking)).
 - **Share only identical work.** Compatible requests from one checkout and one
-  declared environment join a batch and share stage results. Only variables the
-  catalog's `environment` section declares reach shared execution, and each must
-  be a function of the checkout: a per-invocation value would give every request
-  its own digest and silently end sharing. Nothing is reused across batches, and
-  Go runs with `-count=1`, because Go's result cache cannot see what a test's
+  declared environment join a batch and share stage results. Only the
+  catalog's declared `environment` reaches shared execution; a variable that
+  differs by call instead of by checkout would silently end sharing.
+  Nothing is reused across batches, and Go runs with `-count=1`, because Go's result cache cannot see what a test's
   child processes read.
-- **First in, first out per conflict.** Later work passes an earlier waiter only
-  when its estimated completion falls before that waiter could start. Work
-  without a history of completed runs backfills nothing.
+- **First in, first out per conflict.** Later work passes an earlier waiter when
+  it leaves that waiter its workers and locks, if need be narrowed to its stage's
+  `floor`, or when its estimated completion falls before that waiter could start.
 - **Declared resources, not guesses.** Every stage declares its locks and
   worker reservation; a `"shared"` resource may declare an integer `ceiling`
   (>= 2) to cap its grant on larger hosts. Undeclared operations hold the host,
