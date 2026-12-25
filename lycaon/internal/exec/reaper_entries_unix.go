@@ -4,7 +4,6 @@ package exec
 
 import (
 	"bufio"
-	"fmt"
 	"io"
 	"path/filepath"
 	"slices"
@@ -39,6 +38,12 @@ func defaultReaperOps() reaperOps {
 	}
 }
 
+type reaperKey struct {
+	kind byte
+	inc  osprocess.Incarnation
+	path string
+}
+
 type reaperEntry struct {
 	kind    byte
 	leader  osprocess.Incarnation
@@ -48,10 +53,11 @@ type reaperEntry struct {
 }
 
 // readReaperEntriesWithOps replays the engine's registrations until in closes
-// and returns what is still tracked. A group whose leader exited while
-// transferred members remain alive stays tracked until those members are gone.
-func readReaperEntriesWithOps(in io.Reader, ops reaperOps) map[string]*reaperEntry {
-	entries := map[string]*reaperEntry{}
+// and returns what is still tracked. Entries are keyed by full incarnation so a
+// reused PID stands beside an earlier one without replacing it or its living
+// members.
+func readReaperEntriesWithOps(in io.Reader, ops reaperOps) map[reaperKey]*reaperEntry {
+	entries := map[reaperKey]*reaperEntry{}
 	scanner := bufio.NewScanner(in)
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -69,10 +75,9 @@ func readReaperEntriesWithOps(in io.Reader, ops reaperOps) map[string]*reaperEnt
 			if entry == nil {
 				continue
 			}
-			if prior := entries[key]; prior != nil && prior.leader.Start == entry.leader.Start {
+			if prior := entries[key]; prior != nil {
 				entry = prior
 			}
-			// A reused pid replaces the stale incarnation.
 			entries[key] = entry
 			entry.count++
 		case '-':
@@ -96,73 +101,82 @@ func readReaperEntriesWithOps(in io.Reader, ops reaperOps) map[string]*reaperEnt
 	return entries
 }
 
-func recordReaperMember(entries map[string]*reaperEntry, payload string) {
+func recordReaperMember(entries map[reaperKey]*reaperEntry, payload string) {
 	parts := strings.Split(payload, ":")
-	if len(parts) != 3 {
+	if len(parts) != 4 {
 		return
 	}
 	leaderID, err1 := strconv.Atoi(parts[0])
-	memberID, err2 := strconv.Atoi(parts[1])
-	memberStart, err3 := strconv.ParseInt(parts[2], 10, 64)
-	if err1 != nil || err2 != nil || err3 != nil || leaderID <= 0 || memberID <= 0 || memberStart <= 0 {
+	leaderStart, err2 := strconv.ParseInt(parts[1], 10, 64)
+	memberID, err3 := strconv.Atoi(parts[2])
+	memberStart, err4 := strconv.ParseInt(parts[3], 10, 64)
+	if err1 != nil || err2 != nil || err3 != nil || err4 != nil || leaderID <= 0 || leaderStart < 0 || memberID <= 0 || memberStart <= 0 {
 		return
 	}
-	key := fmt.Sprintf("%c%d", reaperGroup, leaderID)
+	leader := osprocess.Incarnation{PID: leaderID, Start: leaderStart}
+	key := reaperKey{kind: reaperGroup, inc: leader}
 	entry := entries[key]
 	if entry == nil {
 		entry = &reaperEntry{
 			kind:   reaperGroup,
-			leader: osprocess.Incarnation{PID: leaderID},
+			leader: leader,
 		}
 		entries[key] = entry
 	}
 	entry.members = appendIncarnation(entry.members, osprocess.Incarnation{PID: memberID, Start: memberStart})
 }
 
-func reaperEntryKey(kind byte, payload string) (string, bool) {
-	if kind == reaperDir || kind == reaperMark {
-		return string(kind) + payload, true
-	}
-	idText, _, _ := strings.Cut(payload, ":")
+func parseReaperIncarnation(payload string) (osprocess.Incarnation, bool, bool) {
+	idText, startText, hasStart := strings.Cut(payload, ":")
 	id, err := strconv.Atoi(idText)
 	if err != nil || id <= 0 {
-		return "", false
+		return osprocess.Incarnation{}, false, false
 	}
-	return fmt.Sprintf("%c%d", kind, id), true
+	if !hasStart {
+		return osprocess.Incarnation{PID: id}, false, true
+	}
+	start, startErr := strconv.ParseInt(startText, 10, 64)
+	if startErr != nil || start <= 0 {
+		return osprocess.Incarnation{}, false, false
+	}
+	return osprocess.Incarnation{PID: id, Start: start}, true, true
 }
 
-func parseReaperEntry(kind byte, payload string, ops reaperOps) (string, *reaperEntry) {
+func reaperEntryKey(kind byte, payload string) (reaperKey, bool) {
+	if kind == reaperDir || kind == reaperMark {
+		return reaperKey{kind: kind, path: payload}, true
+	}
+	inc, _, ok := parseReaperIncarnation(payload)
+	if !ok {
+		return reaperKey{}, false
+	}
+	return reaperKey{kind: kind, inc: inc}, true
+}
+
+func parseReaperEntry(kind byte, payload string, ops reaperOps) (reaperKey, *reaperEntry) {
 	switch kind {
 	case reaperDir:
 		if !reaperDirPath(payload) {
-			return "", nil
+			return reaperKey{}, nil
 		}
-		return string(kind) + payload, &reaperEntry{kind: kind, path: payload}
+		return reaperKey{kind: kind, path: payload}, &reaperEntry{kind: kind, path: payload}
 	case reaperMark:
 		if !filepath.IsAbs(payload) || filepath.Clean(payload) != payload {
-			return "", nil
+			return reaperKey{}, nil
 		}
-		return string(kind) + payload, &reaperEntry{kind: kind, path: payload}
+		return reaperKey{kind: kind, path: payload}, &reaperEntry{kind: kind, path: payload}
 	case reaperGroup, reaperProcess, reaperSupervisor:
-		idText, startText, hasStart := strings.Cut(payload, ":")
-		id, err := strconv.Atoi(idText)
-		if err != nil || id <= 0 {
-			return "", nil
+		wireInc, hasStart, ok := parseReaperIncarnation(payload)
+		if !ok {
+			return reaperKey{}, nil
 		}
-		var inc osprocess.Incarnation
-		if hasStart {
-			start, startErr := strconv.ParseInt(startText, 10, 64)
-			if startErr != nil || start <= 0 {
-				return "", nil
-			}
-			inc = osprocess.Incarnation{PID: id, Start: start}
-		} else {
-			var known bool
-			if inc, known = ops.incarnationOf(id); !known {
-				inc = osprocess.Incarnation{PID: id} // gone, or not to be identified
+		leader := wireInc
+		if !hasStart {
+			if resolved, known := ops.incarnationOf(wireInc.PID); known {
+				leader = resolved
 			}
 		}
-		return fmt.Sprintf("%c%d", kind, id), &reaperEntry{kind: kind, leader: inc}
+		return reaperKey{kind: kind, inc: wireInc}, &reaperEntry{kind: kind, leader: leader}
 	}
-	return "", nil
+	return reaperKey{}, nil
 }

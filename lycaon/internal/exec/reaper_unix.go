@@ -116,15 +116,11 @@ func reaperChildEnv() []string {
 }
 
 func track(kind byte, payload string) func() {
-	return trackWithRemovePayload(kind, payload, payload)
-}
-
-func trackWithRemovePayload(kind byte, addPayload, removePayload string) func() {
-	if !sendReaper('+', kind, addPayload) {
+	if !sendReaper('+', kind, payload) {
 		return func() {}
 	}
 	var once sync.Once
-	return func() { once.Do(func() { sendReaper('-', kind, removePayload) }) }
+	return func() { once.Do(func() { sendReaper('-', kind, payload) }) }
 }
 
 func sendReaper(op, kind byte, payload string) bool {

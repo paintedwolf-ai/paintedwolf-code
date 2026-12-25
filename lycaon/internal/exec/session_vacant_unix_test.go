@@ -153,7 +153,7 @@ func TestAProgramIsForgottenOnlyWhenItHasEnded(t *testing.T) {
 				t.Errorf("a command that was not stopped reported %v", err)
 			}
 
-			group := trackedGroup(leader, member) + fmt.Sprintf("-g%d\n", leader.PID)
+			group := trackedGroup(leader, member) + fmt.Sprintf("-g%d:%d\n", leader.PID, leader.Start)
 			entries := readReaperEntriesWithOps(strings.NewReader(group), reaperOps{sessionOps: table.ops()})
 			forgotten["companion"] = len(entries) == 0
 
@@ -323,4 +323,52 @@ func TestGuardAndCompanionEndSessionsAcrossEdgeCases(t *testing.T) {
 			})
 		}
 	}
+}
+
+// The companion's register is keyed by full incarnation across add, member, and
+// release: a reused PID stands beside an earlier one without replacing it or
+// dropping its living members, and a late release for the earlier incarnation
+// never removes the later one.
+func TestReaperRegisterKeysByFullIncarnation(t *testing.T) {
+	first := osprocess.Incarnation{PID: 100, Start: 1}
+	second := osprocess.Incarnation{PID: 100, Start: 9}
+	livingMember := osprocess.Incarnation{PID: 101, Start: 2}
+	endedMember := osprocess.Incarnation{PID: 102, Start: 3}
+
+	t.Run("late release keeps reused PID and old living members", func(t *testing.T) {
+		table := &fakeProcesses{
+			sessions: map[osprocess.Incarnation]int{
+				second:       second.PID,
+				livingMember: first.PID,
+			},
+			phases: map[osprocess.Incarnation]osprocess.Phase{
+				endedMember: osprocess.PhaseGone,
+			},
+		}
+		lines := trackedGroup(first, livingMember, endedMember) +
+			trackedGroup(second) +
+			fmt.Sprintf("-g%d:%d\n", first.PID, first.Start)
+		entries := readReaperEntriesWithOps(strings.NewReader(lines), reaperOps{sessionOps: table.ops()})
+
+		secondEntry := entries[reaperKey{kind: reaperGroup, inc: second}]
+		if secondEntry == nil || secondEntry.leader != second || secondEntry.count != 1 {
+			t.Fatalf("second incarnation entry = %+v, want active entry for %+v", secondEntry, second)
+		}
+		firstEntry := entries[reaperKey{kind: reaperGroup, inc: first}]
+		if firstEntry == nil || len(firstEntry.members) != 1 || firstEntry.members[0] != livingMember {
+			t.Fatalf("first incarnation entry = %+v, want living member %+v retained", firstEntry, livingMember)
+		}
+	})
+
+	t.Run("release without start time removes only the matching unstarted entry", func(t *testing.T) {
+		table := &fakeProcesses{sessions: map[osprocess.Incarnation]int{second: second.PID}}
+		lines := fmt.Sprintf("+p%d\n+p%d:%d\n-p%d\n", first.PID, second.PID, second.Start, first.PID)
+		entries := readReaperEntriesWithOps(strings.NewReader(lines), reaperOps{sessionOps: table.ops()})
+		if entries[reaperKey{kind: reaperProcess, inc: osprocess.Incarnation{PID: first.PID}}] != nil {
+			t.Fatal("unstarted entry was not removed by its matching release")
+		}
+		if entries[reaperKey{kind: reaperProcess, inc: second}] == nil {
+			t.Fatal("release without start time removed entry with a recorded start time")
+		}
+	})
 }

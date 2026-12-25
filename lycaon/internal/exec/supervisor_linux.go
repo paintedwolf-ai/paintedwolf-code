@@ -89,7 +89,11 @@ func (s supervisorStart) takeEnd(cmd *exec.Cmd, reports *json.Decoder) error {
 		return nil
 	}
 	if cmd.Process != nil {
-		trackReaperMembers(cmd.Process.Pid, leftPrograms(left))
+		leader, ok := osprocess.IncarnationOf(cmd.Process.Pid)
+		if !ok {
+			leader = osprocess.Incarnation{PID: cmd.Process.Pid}
+		}
+		trackReaperMembers(leader, leftPrograms(left))
 	}
 	_, _ = s.lifetime.Write([]byte{1}) // one that is gone needs no answer
 	return left

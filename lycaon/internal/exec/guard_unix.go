@@ -410,7 +410,7 @@ func (g *unixGuard) snapshotMembersLocked(cmd *exec.Cmd) {
 			g.mu.Lock()
 		}
 		if len(g.snapshot) > 0 {
-			trackReaperMembers(g.leader.PID, g.snapshot)
+			trackReaperMembers(g.leader, g.snapshot)
 		}
 	}
 }
@@ -691,7 +691,7 @@ func (g *unixGuard) listLocked() bool {
 	}
 	members = slices.DeleteFunc(members, func(inc osprocess.Incarnation) bool { return inc.PID == g.leader.PID })
 	if g.reaped && !g.supervised {
-		trackReaperMembers(g.leader.PID, members)
+		trackReaperMembers(g.leader, members)
 	}
 	for _, inc := range members {
 		g.snapshot = appendIncarnation(g.snapshot, inc)

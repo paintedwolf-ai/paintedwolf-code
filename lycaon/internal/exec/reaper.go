@@ -88,25 +88,28 @@ func countLaunch(cmd *exec.Cmd) {
 	countProgramLaunch(launchTarget(cmd))
 }
 
+func reaperIncarnationPayload(inc osprocess.Incarnation) string {
+	if inc.Start > 0 {
+		return fmt.Sprintf("%d:%d", inc.PID, inc.Start)
+	}
+	return strconv.Itoa(inc.PID)
+}
+
 func trackIncarnation(kind byte, inc osprocess.Incarnation) func() {
 	if inc.PID <= 0 {
 		return func() {}
 	}
 	processLaunches.Inc("launches")
-	addPayload := strconv.Itoa(inc.PID)
-	if inc.Start > 0 {
-		addPayload = fmt.Sprintf("%d:%d", inc.PID, inc.Start)
-	}
-	return trackWithRemovePayload(kind, addPayload, strconv.Itoa(inc.PID))
+	return track(kind, reaperIncarnationPayload(inc))
 }
 
-func trackReaperMembers(leaderPID int, members []osprocess.Incarnation) {
-	if leaderPID <= 0 {
+func trackReaperMembers(leader osprocess.Incarnation, members []osprocess.Incarnation) {
+	if leader.PID <= 0 {
 		return
 	}
 	for _, member := range members {
 		if member.PID > 0 && member.Start > 0 {
-			_ = sendReaper('+', reaperMember, fmt.Sprintf("%d:%d:%d", leaderPID, member.PID, member.Start))
+			_ = sendReaper('+', reaperMember, fmt.Sprintf("%d:%d:%d:%d", leader.PID, leader.Start, member.PID, member.Start))
 		}
 	}
 }

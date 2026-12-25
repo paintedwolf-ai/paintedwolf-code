@@ -129,10 +129,10 @@ func TestReaperKillsSurvivingSessionMembersAfterLeaderExitsAndSparesMismatchedSt
 	// mismatched start timestamp.
 	reapLines(
 		fmt.Sprintf("+g%d:%d\n", leaderInc.PID, leaderInc.Start),
-		fmt.Sprintf("+m%d:%d:%d\n", leaderInc.PID, memberInc.PID, memberInc.Start),
-		fmt.Sprintf("-g%d\n", leaderInc.PID),
+		fmt.Sprintf("+m%d:%d:%d:%d\n", leaderInc.PID, leaderInc.Start, memberInc.PID, memberInc.Start),
+		fmt.Sprintf("-g%d:%d\n", leaderInc.PID, leaderInc.Start),
 		fmt.Sprintf("+p%d:%d\n", bystanderInc.PID, bystanderInc.Start-1),
-		fmt.Sprintf("+m%d:%d:%d\n", leaderInc.PID, bystanderInc.PID, bystanderInc.Start-1),
+		fmt.Sprintf("+m%d:%d:%d:%d\n", leaderInc.PID, leaderInc.Start, bystanderInc.PID, bystanderInc.Start-1),
 	)
 
 	for _, pid := range []int{memberPID, grandchildPID} {

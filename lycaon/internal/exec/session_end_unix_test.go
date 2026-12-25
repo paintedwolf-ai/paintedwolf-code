@@ -187,7 +187,7 @@ func (r *signalRecord) to(pid int) []syscall.Signal {
 func trackedGroup(leader osprocess.Incarnation, members ...osprocess.Incarnation) string {
 	lines := fmt.Sprintf("+g%d:%d\n", leader.PID, leader.Start)
 	for _, member := range members {
-		lines += fmt.Sprintf("+m%d:%d:%d\n", leader.PID, member.PID, member.Start)
+		lines += fmt.Sprintf("+m%d:%d:%d:%d\n", leader.PID, leader.Start, member.PID, member.Start)
 	}
 	return lines
 }
