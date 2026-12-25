@@ -14,6 +14,7 @@ import uuid
 
 from artifact_paths import artifact_root
 from verification_lifecycle.digest import deliver, job_digest
+from verification_lifecycle.provenance import historical_evidence_record
 from verification_plan import EXIT_UNVERIFIED, outcome_exit
 from verification_state import read_json, read_optional, write_json
 
@@ -106,8 +107,7 @@ def supervise(directory, binary, root, arguments, script, lock_file):
             selection = arguments[sep + 1:] if sep < len(arguments) else []
             evidence = read_optional(evidence_path)
             if not isinstance(evidence, dict):
-                evidence = {"names": names, "selection": selection, "source_commit": None,
-                            "source_tree": None, "receipt": None, "historical": True}
+                evidence = historical_evidence_record(names, selection)
             result = {"job_id": directory.name, "state": "completed" if error is None else "unverified",
                       "exit_code": code if code >= 0 else 128 - code,
                       "finished_at": time.time(), "log": str(directory / "output.log"), **evidence}

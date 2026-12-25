@@ -64,6 +64,17 @@ def source_summary_line(receipt):
     return f"Tested (historical): tree {tree}, commit {commit}, selection {selection}"
 
 
+def historical_evidence_record(names, selection, *, source_commit=None, source_tree=None, receipt=None):
+    return {
+        "names": list(names),
+        "selection": list(selection),
+        "source_commit": source_commit,
+        "source_tree": source_tree,
+        "receipt": receipt,
+        "historical": True,
+    }
+
+
 def git_output(root, *args):
     try:
         return subprocess.run(
