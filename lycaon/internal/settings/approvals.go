@@ -890,7 +890,7 @@ var allowedEffects = map[ApprovalEffect]bool{
 // ValidatePolicyRules validates client-authored deny/ask policy without treating
 // malformed authority as an internal persistence failure.
 func ValidatePolicyRules(rules []ApprovalRule) error {
-	return validateApprovalConfig(ApprovalConfig{Rules: rules})
+	return validateApprovalConfig(normalizeApprovalConfig(ApprovalConfig{Rules: rules}))
 }
 
 func validateApprovalConfig(cfg ApprovalConfig) error {
