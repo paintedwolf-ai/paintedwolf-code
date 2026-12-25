@@ -9198,10 +9198,12 @@ export interface components {
             file_edits_omitted?: number;
             overlay_promotion?: components["schemas"]["OverlayPromotion"];
             visual?: components["schemas"]["VisualArtifact"];
-            /** @description The decision the result was recorded with. The model reads it here. */
+            /** @description The newest decision on the call. */
             checkpoint_decision?: components["schemas"]["CheckpointDecisionMeta"];
-            /** @description The newest further decision on the call, shown to people. The model reads every further decision in its own person_decision message. */
-            later_decision?: components["schemas"]["CheckpointDecisionMeta"];
+            /** @description True when checkpoint_decision came after the decision the result was recorded with, or after a result recorded without one. The model reads every further decision in its own person_decision message. */
+            further_decision?: boolean;
+            /** @description With further_decision, the decision the result was recorded with. */
+            recorded_decision?: components["schemas"]["CheckpointDecisionMeta"];
             /** @description Bounded exceptional external-access detail for this tool result when the host recorded mediated endpoints, local-socket authority, direct IP, or detection citations on the action. */
             external_access?: components["schemas"]["ExternalAccess"];
             /** @description Resolved skill behind a skills_read activation. The host stamps every field from the same catalog entry the activation envelope was rendered from, so the skill chicklet never parses that envelope's prose. */

@@ -12139,10 +12139,12 @@ type ToolResult struct {
 	FileEditsOmitted int               `json:"file_edits_omitted,omitempty"`
 	OverlayPromotion *OverlayPromotion `json:"overlay_promotion,omitempty"`
 	Visual           *VisualArtifact   `json:"visual,omitempty"`
-	// The decision the result was recorded with. The model reads it here.
+	// The newest decision on the call.
 	CheckpointDecision *CheckpointDecisionMeta `json:"checkpoint_decision,omitempty"`
-	// The newest further decision on the call, shown to people. The model reads every further decision in its own person_decision message.
-	LaterDecision *CheckpointDecisionMeta `json:"later_decision,omitempty"`
+	// True when checkpoint_decision came after the decision the result was recorded with, or after a result recorded without one. The model reads every further decision in its own person_decision message.
+	FurtherDecision bool `json:"further_decision,omitempty"`
+	// With further_decision, the decision the result was recorded with.
+	RecordedDecision *CheckpointDecisionMeta `json:"recorded_decision,omitempty"`
 	// Bounded exceptional external-access detail for this tool result when the host recorded mediated endpoints, local-socket authority, direct IP, or detection citations on the action.
 	ExternalAccess *ExternalAccess `json:"external_access,omitempty"`
 	// Resolved skill behind a skills_read activation. The host stamps every field from the same catalog entry the activation envelope was rendered from, so the skill chicklet never parses that envelope's prose.

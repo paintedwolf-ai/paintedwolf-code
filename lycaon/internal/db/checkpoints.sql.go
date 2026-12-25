@@ -331,7 +331,7 @@ func (q *Queries) ListChatGrants(ctx context.Context) ([]ListChatGrantsRow, erro
 }
 
 const listLateCheckpointDecisions = `-- name: ListLateCheckpointDecisions :many
-SELECT checkpoint_id, tool_call_id, decision_json FROM checkpoint_decision_stamps
+SELECT checkpoint_id, tool_call_id, decision_json, created_at FROM checkpoint_decision_stamps
 WHERE session_id = ? AND after_result = 1
 ORDER BY created_at, checkpoint_id
 `
@@ -340,6 +340,7 @@ type ListLateCheckpointDecisionsRow struct {
 	CheckpointID string `json:"checkpoint_id"`
 	ToolCallID   string `json:"tool_call_id"`
 	DecisionJson string `json:"decision_json"`
+	CreatedAt    string `json:"created_at"`
 }
 
 func (q *Queries) ListLateCheckpointDecisions(ctx context.Context, sessionID string) ([]ListLateCheckpointDecisionsRow, error) {
@@ -351,7 +352,12 @@ func (q *Queries) ListLateCheckpointDecisions(ctx context.Context, sessionID str
 	var items []ListLateCheckpointDecisionsRow
 	for rows.Next() {
 		var i ListLateCheckpointDecisionsRow
-		if err := rows.Scan(&i.CheckpointID, &i.ToolCallID, &i.DecisionJson); err != nil {
+		if err := rows.Scan(
+			&i.CheckpointID,
+			&i.ToolCallID,
+			&i.DecisionJson,
+			&i.CreatedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
