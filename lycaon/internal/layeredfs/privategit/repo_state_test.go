@@ -780,7 +780,7 @@ func TestExclusiveLeaseCreationPreservesExistingRecordWhenStartupListingFails(t 
 	ctx := t.Context()
 
 	storeRoot := filepath.Join(t.TempDir(), "retained-store")
-	store1, err := NewRetainedObjectStoreContext(ctx, storeRoot)
+	_, err := NewRetainedObjectStoreContext(ctx, storeRoot)
 	testutil.FailErr(t, "open store1", err)
 
 	oidA := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -790,7 +790,7 @@ func TestExclusiveLeaseCreationPreservesExistingRecordWhenStartupListingFails(t 
 		testutil.FailErr(t, "mkdir object dir", os.MkdirAll(filepath.Dir(objPath), 0o755))
 		testutil.FailErr(t, "write loose object", os.WriteFile(objPath, []byte("obj-"+oid), 0o644))
 	}
-	store1, err = NewRetainedObjectStoreContext(ctx, storeRoot)
+	store1, err := NewRetainedObjectStoreContext(ctx, storeRoot)
 	testutil.FailErr(t, "reopen store1 with objects", err)
 
 	lease1, err := store1.RetainForCheckpoint("cp-existing", []string{oidA})
