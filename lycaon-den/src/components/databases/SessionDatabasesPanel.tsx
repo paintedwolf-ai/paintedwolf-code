@@ -6,7 +6,7 @@ import { DATABASE_GAP_SCOPE, DATABASE_REVIEW_ACTION, DATABASE_REVIEW_OPERATION }
 import { ApprovalFileChanges } from "../checkpoint/ApprovalFileChanges.tsx";
 import { formatBytes } from "../../format/format-bytes.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
-import { databaseFailureCopy } from "./database-failure-copy.ts";
+import { databaseFailureCopy, databaseMayHaveSaved } from "./database-failure-copy.ts";
 import { databaseGapCopy } from "./database-gap-copy.ts";
 import {
   databaseReviewCopy, databaseReviewNextStep, databaseReviewOperationCopy, databaseWriteEffectCopy,
