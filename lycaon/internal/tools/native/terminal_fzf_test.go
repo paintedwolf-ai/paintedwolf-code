@@ -74,7 +74,7 @@ func TestTerminalFzfDecision216HelpAndRefusedOptions(t *testing.T) {
 			if rej == nil || rej.Code != policycode.CommandOptionUnsupported {
 				t.Fatalf("command %q err = %v, want %s", tc.cmd, err, policycode.CommandOptionUnsupported)
 			}
-			if got, _ := rej.Data["option"].(string); got != tc.option {
+			if got, _ := rej.Data["word"].(string); got != tc.option {
 				t.Fatalf("command %q rejected option = %q, want %q", tc.cmd, got, tc.option)
 			}
 		})
