@@ -47,9 +47,9 @@ func TestRenamingAFolderKeepsTheRepositoryInIt(t *testing.T) {
 		repo, from, to string
 		touch          bool
 	}{
-		"the repository's folder":   {"lib", "lib", "moved", true},
-		"a folder above it":         {"libs/one", "libs", "moved", true},
-		"untouched repository":      {"lib", "lib", "moved", false},
+		"the repository's folder": {"lib", "lib", "moved", true},
+		"a folder above it":       {"libs/one", "libs", "moved", true},
+		"untouched repository":    {"lib", "lib", "moved", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tmp, err := filepath.EvalSymlinks(t.TempDir())

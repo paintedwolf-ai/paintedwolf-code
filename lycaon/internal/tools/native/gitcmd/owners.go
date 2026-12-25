@@ -422,9 +422,38 @@ func (p Prepared) keepFacts(keepErr error) map[string]any {
 	tooMany := (*privategit.TooManyEntriesError)(nil)
 	switch {
 	case errors.As(kept.Objects, &tooMany):
-		facts[tooManyFacts[tooMany.Kind]], facts["limit"] = true, tooMany.Limit
+		facts["limit"] = tooMany.Limit
+		switch tooMany.Kind {
+		case privategit.EntriesRefs:
+			facts["git_too_many_refs"] = true
+		case privategit.EntriesRefNameParts:
+			facts["git_too_many_ref_name_parts"] = true
+		case privategit.EntriesLooseObjects:
+			facts["git_too_many_loose_objects"] = true
+		case privategit.EntriesPackFiles:
+			facts["git_too_many_pack_files"] = true
+		default:
+			if name := tooManyFacts[tooMany.Kind]; name != "" {
+				facts[name] = true
+			}
+		}
 	case kept.Cause != "":
-		facts[keepCauseFacts[kept.Cause]] = true
+		switch kept.Cause {
+		case privategit.CauseCheckTimedOut:
+			facts["git_check_timed_out"] = true
+		case privategit.CauseCheckNotConfined:
+			facts["git_check_not_confined"] = true
+		case privategit.CauseCheckFailed:
+			facts["git_check_failed"] = true
+		case privategit.CauseStoreFailed:
+			facts["git_store_failed"] = true
+		case privategit.CauseRepositoryUnreadable:
+			facts["git_repository_unreadable"] = true
+		default:
+			if name := keepCauseFacts[kept.Cause]; name != "" {
+				facts[name] = true
+			}
+		}
 	}
 	return facts
 }

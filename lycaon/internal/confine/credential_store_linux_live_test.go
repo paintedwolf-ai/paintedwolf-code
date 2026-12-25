@@ -135,5 +135,7 @@ func TestLinuxCredentialReadMediationWorksThroughTheAppliedSandbox(t *testing.T)
 }
 
 func init() {
-	exchangeNames = func(a, b string) error { return unix.Renameat2(unix.AT_FDCWD, a, unix.AT_FDCWD, b, unix.RENAME_EXCHANGE) }
+	exchangeNames = func(a, b string) error {
+		return unix.Renameat2(unix.AT_FDCWD, a, unix.AT_FDCWD, b, unix.RENAME_EXCHANGE)
+	}
 }

@@ -233,7 +233,7 @@ func retainAdoptedMaterializedRepo(ctx context.Context, m *Manager, view *manage
 	if err != nil {
 		return "", "", nil, err
 	}
-	_, reachable, err := opened.retain(ctx, m.store, tipOIDs, borrowed...)
+	reachable, err := opened.retain(ctx, m.store, tipOIDs, borrowed...)
 	if err != nil {
 		return "", "", nil, err
 	}

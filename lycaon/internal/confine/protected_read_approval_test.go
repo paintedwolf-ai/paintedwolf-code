@@ -152,13 +152,6 @@ func arrivals(t *testing.T) map[string]func(path, next string) {
 // exchangeNames swaps two names in one step.
 var exchangeNames func(a, b string) error
 
-func resolvedTempDir(t *testing.T) string {
-	t.Helper()
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	testutil.FailErr(t, "resolve the fixture folder", err)
-	return dir
-}
-
 func copyFixture(from, to string) error {
 	if info, err := os.Stat(from); err != nil || !info.IsDir() {
 		raw, readErr := os.ReadFile(from)
@@ -168,15 +161,6 @@ func copyFixture(from, to string) error {
 		return os.WriteFile(to, raw, 0o600)
 	}
 	return os.CopyFS(to, os.DirFS(from))
-}
-
-func errFirst(errs ...error) error {
-	for _, err := range errs {
-		if err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 const lateSecret = "late-secret"

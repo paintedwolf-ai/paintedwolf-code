@@ -12,6 +12,10 @@ import (
 func TestRepositoryReaderRules(t *testing.T) {
 	t.Parallel()
 	clean := map[string]string{
+		"lycaon/internal/git/stub.go":        "package git\n",
+		"lycaon/internal/gitexec/stub.go":    "package gitexec\n",
+		"lycaon/internal/indexwatch/stub.go": "package indexwatch\n",
+		"lycaon/internal/repochange/stub.go": "package repochange\n",
 		"lycaon/internal/gitrepo/repository_file.go": "package gitrepo\n\nimport \"os\"\n\ntype File string\n\n" +
 			"func OpenFileIn(root *os.Root, name string) (*os.File, error) { return root.Open(name) }\n",
 		"lycaon/internal/tools/native/gitcmd/grep.go": "package gitcmd\n\nfunc grep() {}\n\nvar _ = grep\n",
@@ -25,8 +29,10 @@ func TestRepositoryReaderRules(t *testing.T) {
 	}
 	files := invariantstest.Rule(t, forbiddencalls.Family, "repository-files-are-read-by-one-reader")
 	folders := invariantstest.Rule(t, forbiddencalls.Family, "worker-repositories-are-opened-by-one-reader")
-	// The fixture holds one of the places the rules exempt.
-	files.Exempt = nil
+	// The fixture holds one of the places each rule exempts.
+	files.Exempt = slices.DeleteFunc(slices.Clone(files.Exempt), func(e invariants.Exemption) bool {
+		return e.Key != "internal/gitrepo/repository_file.go:OpenFileIn"
+	})
 	folders.Exempt = slices.DeleteFunc(slices.Clone(folders.Exempt), func(e invariants.Exemption) bool {
 		return e.Key != "internal/layeredfs/privategit/private_repo.go:openPrivateRepo"
 	})

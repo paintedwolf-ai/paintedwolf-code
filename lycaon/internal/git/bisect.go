@@ -119,7 +119,7 @@ func readBisectRefsFast(dir string, state *BisectState) (bool, error) {
 		return false, nil
 	}
 	if hasBisect, err := packedRefsHave(repo.CommonDir, "refs/bisect/"); err != nil || hasBisect {
-		return false, nil
+		return false, nil //nolint:nilerr // Fall back to Git when packed-refs cannot be read directly.
 	}
 	refsDir := filepath.Join(repo.CommonDir, "refs", "bisect")
 	entries, err := os.ReadDir(refsDir)
@@ -127,7 +127,7 @@ func readBisectRefsFast(dir string, state *BisectState) (bool, error) {
 		return true, nil
 	}
 	if err != nil {
-		return false, nil
+		return false, nil //nolint:nilerr // Fall back to Git when refs/bisect cannot be read directly.
 	}
 	for _, entry := range entries {
 		if entry.IsDir() {

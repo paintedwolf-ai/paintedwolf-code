@@ -277,7 +277,7 @@ func releaseHandleRef(c *Core, h *openHandle) error {
 	if unlinkOrphan != "" && workDirFD >= 0 && node != nil {
 		// The record that drops its last name may still be on its way into the log.
 		c.wal.mu.Lock()
-		c.wal.mu.Unlock() //nolint:staticcheck // Waiting is the purpose.
+		c.wal.mu.Unlock() //nolint:staticcheck,gocritic // Waiting is the purpose.
 		node.flags.ioMu.Lock()
 		uErr := unlinkBackingFile(workDirFD, unlinkOrphan)
 		node.flags.ioMu.Unlock()

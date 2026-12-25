@@ -171,7 +171,7 @@ func (r *openedRepo) checkpointState(ctx context.Context, store *RetainedObjectS
 			state.Refs[ref] = oid
 		}
 	}
-	_, reachable, err := r.retain(ctx, store, tips)
+	reachable, err := r.retain(ctx, store, tips)
 	return state, reachable, err
 }
 

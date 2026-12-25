@@ -241,7 +241,7 @@ func retainNewPrivateObjects(ctx context.Context, mgr *Manager, view *managedVie
 	if len(tipOIDs) == 0 || slices.Equal(tipOIDs, kept) {
 		return nil
 	}
-	_, reachable, err := opened.retain(ctx, mgr.store, tipOIDs)
+	reachable, err := opened.retain(ctx, mgr.store, tipOIDs)
 	if err != nil {
 		return err
 	}

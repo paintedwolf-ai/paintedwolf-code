@@ -46,6 +46,7 @@ func RequireOrdinaryFile(t *testing.T, path string, limit int64, read func() str
 		return
 	}
 	testutil.FailErr(t, "remove the device link", os.Remove(path))
+	// #nosec G703 -- test fixture path created by the caller's test.
 	testutil.FailErr(t, "write the long file", os.WriteFile(path, content, 0o600))
 	testutil.FailErr(t, "lengthen the file", os.Truncate(path, limit+1))
 	if got := read(); got != "" {

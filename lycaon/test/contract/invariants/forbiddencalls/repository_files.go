@@ -14,7 +14,12 @@ import (
 
 // repositoryReaders read the files of a Git repository, which whoever can write the project controls.
 var repositoryReaders = []string{
+	"internal/git",
+	"internal/gitexec",
+	"internal/gitrepo",
+	"internal/indexwatch",
 	"internal/layeredfs/privategit",
+	"internal/repochange",
 	"internal/tools/native/gitcmd",
 }
 
@@ -39,11 +44,18 @@ var repositoryFiles = []invariants.Invariant{{
 	Name:    "repository-files-are-read-by-one-reader",
 	Anchors: []invariants.Anchor{invariants.Func("internal/gitrepo", "OpenFileIn")},
 	Exempt: []invariants.Exemption{
+		{Key: "internal/gitexec/env.go:firstReadableFile", Reason: "probes system CA bundle files, not repository files"},
+		{Key: "internal/gitexec/hostconfig.go:fileFingerprint", Reason: "hashes the user's host Git configuration, not a repository file"},
+		{Key: "internal/gitrepo/repository_file.go:Open", Reason: "the safe repository-file reader itself"},
+		{Key: "internal/gitrepo/repository_file.go:OpenFileIn", Reason: "the safe repository-file reader itself"},
 		{Key: "internal/layeredfs/privategit/repo_state.go:readDurableRepoRecord", Reason: "the host's own record of a view"},
 		{Key: "internal/layeredfs/privategit/store.go:decodeAndValidatePersistedLeaseFile", Reason: "the retained store's own lease record"},
 		{Key: "internal/layeredfs/privategit/store_gc.go:syncStoreDirectory", Reason: "a folder of the retained store, opened to sync it"},
 		{Key: "internal/layeredfs/privategit/store_stock.go:scanStoreDiskState", Reason: "objects of the retained store, which only the host writes"},
 		{Key: "internal/layeredfs/privategit/worker_objects.go:requireLooseNames", Reason: "an index the host's own Git wrote into the host's own folder"},
+		{Key: "internal/repochange/credential_consumer.go:openAnchoredDir", Reason: "opens a directory handle with DirectoryOpenFlags"},
+		{Key: "internal/repochange/watcher.go:watchMountPoint", Reason: "opens a mount root directory with DirectoryOpenFlags"},
+		{Key: "internal/repochange/watcher_adopt.go:adoptCreatedTreeInternal", Reason: "opens a watched directory with DirectoryOpenFlags"},
 	},
 	Check: func(r *invariants.Run) {
 		eachUse(r, repositoryReaders, func(f *invariants.GoFile, call *ast.CallExpr, ident *ast.Ident, name string, info *types.Info) {

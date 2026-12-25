@@ -342,7 +342,7 @@ func verifyEstablishedPrivateRepo(
 		if err != nil || len(tipOIDs) == 0 {
 			return "", "", "", fmt.Errorf("%w: %w: recover private repository refs for %q: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, repoRel, err)
 		}
-		_, reachable, err := opened.retain(context.Background(), mgr.store, tipOIDs)
+		reachable, err := opened.retain(context.Background(), mgr.store, tipOIDs)
 		if err != nil {
 			return "", "", "", fmt.Errorf("%w: %w: recover private repository objects for %q: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, repoRel, err)
 		}

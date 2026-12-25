@@ -61,7 +61,7 @@ func TestWorkerHonorsProviderEmptyCompletionRetryability(t *testing.T) {
 
 func TestAWorkerThatCannotBeReadBackIsNotTriedAgain(t *testing.T) {
 	err := fmt.Errorf("publish checkpoint: %w", &workspace.BranchUnreadableError{Root: "/workers/job", Err: errors.New("damaged")})
-	if workerAttemptRetryable(&api.WorkerTask{Attempt: 1}, err) {
+	if executionErrorRetryable(err) {
 		t.Fatal("another attempt would run the model again and end the same way")
 	}
 }
