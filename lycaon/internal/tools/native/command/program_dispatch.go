@@ -134,8 +134,8 @@ type dispatchShared struct {
 
 // note keeps the program's first refusal and returns it with the command and
 // the place it refused. A refusal that names them already, as one a wait passes
-// on from its job, keeps them. The value given is never changed: a job's
-// refusal is also the job's record.
+// on from its job, keeps them. The program keeps a copy of its own, because
+// commands that ran the refused one may still add to what is returned.
 func (s *dispatchShared) note(operation toolcontract.BoundOperation, cause error) error {
 	reject := toolrejection.AsToolReject(cause)
 	if reject == nil {
@@ -143,13 +143,12 @@ func (s *dispatchShared) note(operation toolcontract.BoundOperation, cause error
 	}
 	complete := reject.Clone()
 	enrichProgramReject(complete, operation.Command(), operation.Invocation().Span)
-	cause = restate(cause, complete)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.rejected == nil {
-		s.rejected = &nativeRejection{operation: operation, cause: cause}
+		s.rejected = &nativeRejection{operation: operation, cause: restate(cause, complete.Clone())}
 	}
-	return cause
+	return restate(cause, complete)
 }
 
 // restatedRefusal is an error read through a changed copy of its refusal.
