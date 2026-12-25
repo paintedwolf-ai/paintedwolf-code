@@ -45,7 +45,6 @@ type extractBudget struct {
 	bytes      int64
 	out        []extractEntryResult
 	made       []evidence.FileChange
-	newFolders map[string]bool
 	skipped    []string
 	maxEntries int
 	maxBytes   int64
@@ -97,36 +96,6 @@ func (b *extractBudget) checkEntry() error {
 		}}
 	}
 	return nil
-}
-
-// makeFolder creates a folder and its missing parents. The topmost new one
-// stands for everything that is extracted into it.
-func (b *extractBudget) makeFolder(ctx context.Context, tctx tools.ToolContext, target mutationTarget) error {
-	created, err := mkdirAgentPath(ctx, tctx, target, 0o755)
-	if err != nil || created == 0 {
-		return err // An extraction that stops here has put nothing in the folder.
-	}
-	top := target.Abs
-	for range created - 1 {
-		top = filepath.Dir(top)
-	}
-	if !b.inNewFolder(top) {
-		if b.newFolders == nil {
-			b.newFolders = map[string]bool{}
-		}
-		b.newFolders[top] = true
-		b.made = append(b.made, evidence.FileChange{Path: top, Folder: true})
-	}
-	return nil
-}
-
-func (b *extractBudget) inNewFolder(path string) bool {
-	for dir := filepath.Dir(path); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
-		if b.newFolders[dir] {
-			return true
-		}
-	}
-	return false
 }
 
 func (b *extractBudget) addEntry(relDest string, n int64) {
@@ -397,7 +366,7 @@ func (s extractSink) entry(name string, isDir, isLink bool, budget *extractBudge
 		return err
 	}
 	if isDir {
-		if err := budget.makeFolder(s.ctx, s.tctx, target); err != nil {
+		if _, err := mkdirAgentPath(s.ctx, s.tctx, target, 0o755); err != nil {
 			return fmt.Errorf("mkdir %s: %w", rel, err)
 		}
 		budget.addEntry(rel, 0)
@@ -409,7 +378,7 @@ func (s extractSink) entry(name string, isDir, isLink bool, budget *extractBudge
 			return nil
 		}
 	}
-	if err := budget.makeFolder(s.ctx, s.tctx, s.target(filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel))))); err != nil {
+	if _, err := mkdirAgentPath(s.ctx, s.tctx, s.target(filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel)))), 0o755); err != nil {
 		return fmt.Errorf("mkdir parent %s: %w", rel, err)
 	}
 	rc, err := open()
@@ -442,7 +411,7 @@ func writeExtractFile(sink extractSink, target mutationTarget, r io.Reader, budg
 			}
 		},
 	})
-	if result.Publication.Committed() && !budget.inNewFolder(target.Abs) {
+	if result.Publication.Committed() {
 		budget.made = append(budget.made, evidence.FileChange{Path: target.Abs})
 	}
 	if err != nil {

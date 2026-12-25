@@ -3,6 +3,8 @@
 package toolhost
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"errors"
 	"io/fs"
@@ -132,10 +134,11 @@ func TestArchivesCarryTheOriginOfTheirFiles(t *testing.T) {
 		`tar -cf page.txt local.txt; tar -cf repo/code.txt local.txt`:                                               {"page.txt": "", "repo/code.txt": "", "repo/new.txt": repoURL},
 		"mkdir empty; tar -cf page.txt empty\ncp page.txt copy.txt":                                                 {"copy.txt": ""},
 		"tar -cf a.tar page.txt local.txt; mkdir out\ntar -xf a.tar -C out":                                         {"out/page.txt": pageURL, "out/local.txt": pageURL},
-		"cp page.txt local.txt shelf; tar -cf a.tar shelf; rm -r shelf\ntar -xf a.tar\nmv shelf rack":               {"shelf/page.txt": "", "rack/page.txt": pageURL, "rack/local.txt": pageURL},
+		"cp page.txt local.txt shelf; tar -cf a.tar shelf; rm -r shelf\ntar -xf a.tar\nmv shelf rack":               {"shelf/page.txt": "", "rack/page.txt": pageURL, "rack/local.txt": pageURL, "rack/new.txt": ""},
 		`cp page.txt other.txt shelf; tar -cf a.tar local.txt; tar -xf a.tar -C repo; cp repo/local.txt copy.txt`:   {"shelf/page.txt": pageURL, "shelf/other.txt": otherURL, "repo/local.txt": "", "repo/code.txt": repoURL, "copy.txt": ""},
-		`tar -cf a.tar sub; tar -xf a.tar -C repo; cp page.txt repo/sub`:                                            {"repo/sub/new.txt": "", "repo/sub/page.txt": pageURL, "repo/code.txt": repoURL},
-		`zip -q a.zip page.txt; unzip -q a.zip -d out/deep; cp local.txt out`:                                       {"out/new.txt": pageURL, "out/deep/page.txt": pageURL, "out/local.txt": ""},
+		`tar -cf a.tar sub; tar -xf a.tar -C repo; cp page.txt repo/sub`:                                            {"repo/sub/new.txt": repoURL, "repo/sub/page.txt": pageURL, "repo/code.txt": repoURL},
+		`zip -q a.zip page.txt; unzip -q a.zip -d out/deep; cp local.txt out`:                                       {"out/new.txt": "", "out/deep/new.txt": "", "out/deep/page.txt": pageURL, "out/local.txt": ""},
+		`mkdir empty; tar -cf e.tar empty; rm -r empty; tar -xf e.tar`:                                              {"empty/new.txt": ""},
 		`tar -cf a.tar page.txt other.txt; head -c 1600 a.tar > cut.tar; mkdir out; tar -xf cut.tar -C out || true`: {"cut.tar": both, "out/page.txt": both},
 	} {
 		t.Run(source, func(t *testing.T) {
@@ -150,6 +153,25 @@ func TestArchivesCarryTheOriginOfTheirFiles(t *testing.T) {
 			assertFileOrigins(t, f, want)
 		})
 	}
+}
+
+func TestEmptyDownloadedArchiveLeavesDestinationLocal(t *testing.T) {
+	f := originFixture(t)
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	testutil.FailErr(t, "close empty zip", zw.Close())
+	testutil.FailErr(t, "write empty.zip", os.WriteFile(filepath.Join(f.Dir, "empty.zip"), buf.Bytes(), 0o600))
+	recordOrigin(t, f, "empty.zip", pageURL, false)
+
+	raw, err := f.Call(t, t.Context(), `unzip -q empty.zip -d out/deep`)
+	testutil.FailErr(t, "unzip empty.zip", err)
+	if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+		t.Fatalf("unzip empty.zip: status %d, stderr %q", out.Status, out.Stderr)
+	}
+	assertFileOrigins(t, f, map[string]string{
+		"out/notes.txt":      "",
+		"out/deep/notes.txt": "",
+	})
 }
 
 // Between folders of different file systems a move is a copy and a removal.

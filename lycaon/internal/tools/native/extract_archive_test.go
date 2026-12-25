@@ -330,7 +330,7 @@ func TestExtractEntryLimitPrecedesCommit(t *testing.T) {
 			tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
 			archive, _, _, err := tool.loadArchive(t.Context(), tctx, name)
 			testutil.FailErr(t, "load archive", err)
-			dest, _, err := tool.prepareDest(t.Context(), tctx, "out", tctx.ProfileID(), &extractBudget{})
+			dest, _, err := tool.prepareDest(t.Context(), tctx, "out", tctx.ProfileID())
 			testutil.FailErr(t, "prepare destination", err)
 			sink := extractSink{ctx: t.Context(), tctx: tctx, dest: resolvedMutationTarget(dest)}
 			budget := &extractBudget{entries: int(archiveLimit("archive_extract_entries")) - 1}
@@ -357,7 +357,7 @@ func TestExtractSizeLimitPrecedesCommit(t *testing.T) {
 	tmpDir := t.TempDir()
 	tctx := nativefixture.Context(tmpDir)
 	tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
-	dest, _, err := tool.prepareDest(context.Background(), tctx, "out", tctx.ProfileID(), &extractBudget{})
+	dest, _, err := tool.prepareDest(context.Background(), tctx, "out", tctx.ProfileID())
 	testutil.FailErr(t, "prepare destination", err)
 	sink := extractSink{ctx: context.Background(), tctx: tctx, dest: resolvedMutationTarget(dest)}
 	existing := filepath.Join(tmpDir, "out", "existing.txt")
