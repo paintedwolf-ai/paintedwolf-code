@@ -75,6 +75,7 @@ func (e *Executor) prepareOwnerDispatch(ctx context.Context, qualifiedName, prof
 	}
 	tc.Execution.ProcessReview = e.Process.processReviewer(qualifiedName, canonicalArgs, *tc)
 	tc.Files.FileChangeReview = e.Boundary.fileChangeReviewer(qualifiedName, canonicalArgs, *tc)
+	tc.Files.WriteScope = e.Boundary.writeScopeCheck(qualifiedName)
 	if e.Rejections.blockPlane != nil {
 		for _, anchor := range []string{oar.AnchorToolPreInvoke, oar.AnchorToolHandler} {
 			var err error

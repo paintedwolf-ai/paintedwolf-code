@@ -30,6 +30,16 @@ func (p *ProfilePolicyEngine) SetRuntimeToolDeny(deny func(toolName string) bool
 	p.runtimeToolDeny = deny
 }
 
+// WriteBoundary returns the boundary that holds each profile's write scope, or
+// nil when the engine has none.
+func (p *ProfilePolicyEngine) WriteBoundary() *sandbox.Boundary {
+	if p == nil {
+		return nil
+	}
+	boundary, _ := p.boundary.(*sandbox.Boundary)
+	return boundary
+}
+
 func (p *ProfilePolicyEngine) WaitConditions(profileID string) []string {
 	if p == nil {
 		return nil
