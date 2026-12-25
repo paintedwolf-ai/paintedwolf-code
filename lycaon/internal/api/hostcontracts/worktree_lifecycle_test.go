@@ -187,19 +187,20 @@ func TestWorktreeRemovalRefusesUnavailableBlockerEvidence(t *testing.T) {
 
 	database, inventory := srv.Admin.Git.Database, srv.Admin.Git.Worktrees
 	t.Cleanup(func() { srv.Admin.Git.Database, srv.Admin.Git.Worktrees = database, inventory })
-	for _, query := range []string{
-		"FROM source_worktrees",
-		"WITH RECURSIVE descendants",
-		"FROM source_worktree_usages",
-		"FROM session_worktrees",
-		"FROM editor_mutations",
-		"FROM editor_documents",
+	for query, want := range map[string]wire.ApiErrorCode{
+		"FROM source_worktrees":       wire.ApiErrorCodeInternalError,
+		"WITH RECURSIVE descendants":  wire.ApiErrorCodeInternalError,
+		"FROM source_worktree_usages": wire.ApiErrorCodeInternalError,
+		"FROM session_worktrees":      wire.ApiErrorCodeWorktreeUnreadable,
+		"FROM editor_mutations":       wire.ApiErrorCodeInternalError,
+		"FROM editor_documents":       wire.ApiErrorCodeInternalError,
+		"name: GetSourceWorktreeByID": wire.ApiErrorCodeWorktreeUnreadable,
 	} {
 		t.Run(query, func(t *testing.T) {
 			srv.Admin.Git.Database = unavailableWorktreeLookup{Handle: database, query: query}
 			srv.Admin.Git.Worktrees = worktrees.New(srv.Admin.Git.Database, worktrees.Options{Git: srv.Admin.Git.ConcreteManager()})
 			response := contractfixture.RemoveWorktree(t, srv, sess.ID)
-			if response.Code != http.StatusInternalServerError || contractfixture.DecodeErr(t, response).Code != wire.ApiErrorCodeInternalError {
+			if response.Code != http.StatusInternalServerError || contractfixture.DecodeErr(t, response).Code != want {
 				t.Fatalf("removal status=%d body=%s", response.Code, response.Body.String())
 			}
 			if _, err := os.Stat(binding.WorktreePath); err != nil {

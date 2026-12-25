@@ -1,12 +1,16 @@
 package editordoc
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	storedb "github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/worktrees"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -187,4 +191,28 @@ func withRootRefs(p *project.Project, roots []projectroot.RootRef) *project.Proj
 		}
 	}
 	return &out
+}
+
+// A checkout record that cannot be read does not make a document's folder gone.
+func TestStatusesOfAnUnreadCheckoutSayNothingIsMissing(t *testing.T) {
+	f, _ := newLedgerAgentFixture(t, map[string]string{"a.txt": "base\n"})
+	worktree := withRootRefs(f.project, []projectroot.RootRef{{ID: f.rootID, Path: f.root}})
+	worktree.SourceBranch = sourcebranch.ForWorktree(uuid.NewString())
+	document, err := f.service.Open(t.Context(), worktree, "a.txt", f.rootID, "", "window-1", nil)
+	testutil.FailErr(t, "open the worktree document", err)
+
+	f.store.db = unreadCheckouts{Handle: f.store.db}
+	statuses, err := f.service.Statuses(t.Context(), f.project.ID, []string{document.ID})
+	if !errors.Is(err, worktrees.ErrCheckoutUnread) {
+		t.Fatalf("statuses = %+v, %v", statuses, err)
+	}
+}
+
+type unreadCheckouts struct{ storedb.Handle }
+
+func (s unreadCheckouts) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	if strings.Contains(query, "FROM source_worktrees") {
+		query = "SELECT id FROM unread_checkouts"
+	}
+	return s.Handle.QueryRowContext(ctx, query, args...)
 }

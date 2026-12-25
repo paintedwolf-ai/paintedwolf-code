@@ -93,10 +93,8 @@ func resolveCheckoutProject(
 	}
 	checkout, err := s.Worktrees.VerifyLive(ctx, baseProject.ID, checkoutID)
 	if err != nil {
-		if errors.Is(err, worktrees.ErrCheckoutNotFound) {
-			return nil, worktrees.Checkout{}, wire.ApiErrorCodeWorktreeNotFound, WorktreeNotFoundMsg, false
-		}
-		return nil, worktrees.Checkout{}, wire.ApiErrorCodeWorktreeUnavailable, WorktreeUnavailableMsg, false
+		code, message, _ := requestscope.CheckoutRefusal(ctx, err)
+		return nil, worktrees.Checkout{}, code, message, false
 	}
 	if !CheckoutAdmitted(checkout.WorktreePath) {
 		return nil, worktrees.Checkout{}, wire.ApiErrorCodeWorktreeUnavailable, WorktreeUnavailableMsg, false
@@ -222,7 +220,7 @@ func resolveImplicitCheckoutTarget(
 			}
 			checkout, err := lookupImplicitCheckout(s, r.Context(), p.ID, baseRepo, repo.Toplevel, scope.Binding)
 			if err != nil {
-				s.responses.InternalError(w, r, err)
+				requestscope.FailCheckout(s.responses, w, r, err)
 				return CheckoutTarget{}, false
 			}
 			return CheckoutTarget{
@@ -329,14 +327,13 @@ func writeCheckoutMutationError(
 	fallbackMessage string,
 	err error,
 ) {
-	switch {
-	case errors.Is(err, worktrees.ErrCheckoutNotFound):
-		s.responses.Fail(w, wire.ApiErrorCodeWorktreeNotFound, WorktreeNotFoundMsg)
-	case errors.Is(err, worktrees.ErrCheckoutRetired), errors.Is(err, worktrees.ErrCheckoutUnavailable):
-		s.responses.Fail(w, wire.ApiErrorCodeWorktreeUnavailable, WorktreeUnavailableMsg)
-	case errors.Is(err, git.ErrExpectedHeadMismatch):
+	if errors.Is(err, git.ErrExpectedHeadMismatch) {
 		s.responses.Fail(w, wire.ApiErrorCodeGitStateChanged, GitStateChangedMsg)
-	default:
-		s.gitCommandFailed(w, r, fallbackCode, fallbackMessage, err)
+		return
 	}
+	if code, message, ok := requestscope.CheckoutRefusal(r.Context(), err); ok {
+		s.responses.Fail(w, code, message)
+		return
+	}
+	s.gitCommandFailed(w, r, fallbackCode, fallbackMessage, err)
 }

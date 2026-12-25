@@ -22,6 +22,8 @@ var (
 	ErrCheckoutNotFound    = errors.New("checkout registration not found")
 	ErrCheckoutRetired     = errors.New("checkout registration retired")
 	ErrCheckoutUnavailable = errors.New("checkout directory unavailable")
+	// ErrCheckoutUnread means that nothing is known about the checkout.
+	ErrCheckoutUnread = errors.New("checkout records could not be read")
 )
 
 // CheckoutState is whether a registered checkout is still in use.
@@ -189,6 +191,8 @@ func (inv *Inventory) RecordVerifiedMove(receipt MoveReceipt) {
 	inv.mu.Unlock()
 }
 
+func unread(err error) error { return fmt.Errorf("%w: %w", ErrCheckoutUnread, err) }
+
 // Get returns a stored checkout by ID without triggering a Git refresh.
 func (inv *Inventory) Get(ctx context.Context, projectID, checkoutID string) (Checkout, error) {
 	row, err := db.New(inv.database).GetSourceWorktreeByID(ctx, db.GetSourceWorktreeByIDParams{
@@ -199,9 +203,13 @@ func (inv *Inventory) Get(ctx context.Context, projectID, checkoutID string) (Ch
 		if db.IsNoRows(err) {
 			return Checkout{}, ErrCheckoutNotFound
 		}
-		return Checkout{}, err
+		return Checkout{}, unread(err)
 	}
-	return checkoutFromRow(row)
+	c, err := checkoutFromRow(row)
+	if err != nil {
+		return Checkout{}, unread(err)
+	}
+	return c, nil
 }
 
 // ListStored returns currently active stored checkouts for a repository without refreshing Git.
@@ -211,13 +219,13 @@ func (inv *Inventory) ListStored(ctx context.Context, projectID, repoID string) 
 		RepoID:    strings.TrimSpace(repoID),
 	})
 	if err != nil {
-		return nil, err
+		return nil, unread(err)
 	}
 	out := make([]Checkout, 0, len(rows))
 	for _, row := range rows {
 		c, err := checkoutFromRow(row)
 		if err != nil {
-			return nil, err
+			return nil, unread(err)
 		}
 		out = append(out, c)
 	}
@@ -262,7 +270,7 @@ func (inv *Inventory) SessionsBoundTo(ctx context.Context, folder string) ([]str
 	}
 	rows, err := db.New(inv.database).ListSessionWorktreePaths(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read which chats work in worktrees: %w", err)
+		return nil, unread(err)
 	}
 	folder = canonicalPath(folder)
 	var sessions []string
@@ -275,6 +283,7 @@ func (inv *Inventory) SessionsBoundTo(ctx context.Context, folder string) ([]str
 }
 
 // VerifyLiveCheckout loads checkoutID and verifies its live registration and incarnation continuity on disk.
+// Every failure is one of the ErrCheckout values.
 func VerifyLiveCheckout(ctx context.Context, database db.Handle, projectID, checkoutID string) (Checkout, error) {
 	row, err := db.New(database).GetSourceWorktreeByID(ctx, db.GetSourceWorktreeByIDParams{
 		ProjectID: strings.TrimSpace(projectID),
@@ -284,11 +293,11 @@ func VerifyLiveCheckout(ctx context.Context, database db.Handle, projectID, chec
 		if db.IsNoRows(err) {
 			return Checkout{}, ErrCheckoutNotFound
 		}
-		return Checkout{}, err
+		return Checkout{}, unread(err)
 	}
 	c, err := checkoutFromRow(row)
 	if err != nil {
-		return Checkout{}, err
+		return Checkout{}, unread(err)
 	}
 	if c.State != CheckoutActive {
 		return c, ErrCheckoutRetired

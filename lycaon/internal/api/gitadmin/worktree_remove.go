@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -81,7 +82,7 @@ func deleteSessionWorktree(s *Handler, w http.ResponseWriter, r *http.Request) {
 
 	checkoutIDs, err := collectBindingCheckoutIDs(r.Context(), s, scope.project.ID, b)
 	if err != nil {
-		s.responses.InternalError(w, r, err)
+		requestscope.FailCheckout(s.responses, w, r, err)
 		return
 	}
 	primaryCheckoutID := strings.TrimSpace(b.WorktreeID)
@@ -107,16 +108,11 @@ func deleteSessionWorktree(s *Handler, w http.ResponseWriter, r *http.Request) {
 
 	bound, err := s.Worktrees.SessionsBoundTo(r.Context(), b.WorktreePath)
 	if err != nil {
-		s.responses.InternalError(w, r, err)
+		requestscope.FailCheckout(s.responses, w, r, err)
 		return
 	}
 	if others := slices.DeleteFunc(bound, func(id string) bool { return id == sessionID }); len(others) > 0 {
-		s.responses.FailDetails(w, wire.ApiErrorCodeSessionNotIdle, map[string]any{
-			"blocker":          httpio.BlockerBoundElsewhere,
-			"repo_id":          b.RepoID,
-			"worktree_id":      primaryCheckoutID,
-			"actor_session_id": others[0],
-		}, "Another chat is bound to this worktree.")
+		s.failWorktreeInUse(w, r, b.RepoID, primaryCheckoutID, others[0])
 		return
 	}
 
@@ -162,8 +158,11 @@ func applyWorktreeDiskRemoval(
 	}
 
 	if pathExists && s.Worktrees != nil && strings.TrimSpace(b.WorktreeID) != "" {
-		if _, _, errCode, _, okLive := resolveCheckoutProject(s, r.Context(), proj, b.WorktreeID); !okLive && errCode.IsWorktreeMissing() {
-			s.responses.Fail(w, wire.ApiErrorCodeWorktreeStale, "The directory at this worktree path was replaced outside Painted Wolf Code and will not be deleted automatically.")
+		if _, _, errCode, errMsg, live := resolveCheckoutProject(s, r.Context(), proj, b.WorktreeID); !live {
+			if errCode.IsWorktreeMissing() {
+				errCode, errMsg = wire.ApiErrorCodeWorktreeStale, "The directory at this worktree path was replaced outside Painted Wolf Code and will not be deleted automatically."
+			}
+			s.responses.Fail(w, errCode, errMsg)
 			return false
 		}
 	}
@@ -331,7 +330,7 @@ func collectBindingCheckoutIDs(ctx context.Context, s *Handler, projectID string
 		`SELECT id FROM source_worktrees WHERE project_id = ? AND repo_id = ? AND worktree_path = ?`,
 		projectID, b.RepoID, filepath.Clean(b.WorktreePath))
 	if err != nil {
-		return nil, fmt.Errorf("list checkout registrations for removal: %w", err)
+		return nil, fmt.Errorf("%w: %w", worktrees.ErrCheckoutUnread, err)
 	}
 	for _, id := range persisted {
 		add(id)

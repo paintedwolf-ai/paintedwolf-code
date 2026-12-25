@@ -22,7 +22,11 @@ import (
 // whether a chat works there.
 func TestTheBranchUnderAChatStays(t *testing.T) {
 	srv, _, projectID := contractfixture.NewWorktreeTestServer(t)
-	_, repoID, view := contractfixture.CreateBoundSession(t, srv, projectID)
+	chat, repoID, view := contractfixture.CreateBoundSession(t, srv, projectID)
+	title := "Rework the parser"
+	if w := contractfixture.SendWorktreeJSON(t, srv, http.MethodPatch, "/v1/sessions/"+chat.ID, wire.UpdateSessionRequest{Title: &title}); w.Code != http.StatusOK {
+		t.Fatalf("name the chat = %d %s", w.Code, w.Body.String())
+	}
 	folder := gitrepo.CanonicalDir(view.Path)
 	attached, err := projecttest.CreateWithRoot(t.Context(), srv.Sources.Workspace.ProjectRegistry, folder)
 	testutil.FailErr(t, "attach the worktree as a project", err)
@@ -53,6 +57,15 @@ func TestTheBranchUnderAChatStays(t *testing.T) {
 					now := strings.TrimSpace(gittest.Run(t, folder, "branch", "--show-current"))
 					if w.Code == http.StatusOK || now != branch {
 						t.Errorf("%+v = %d, the chat's folder is on %q, want %q", request, w.Code, now, branch)
+						continue
+					}
+					refusal := contractfixture.DecodeErr(t, w)
+					if query != "" {
+						if refusal.Code != wire.ApiErrorCodeWorktreeUnreadable {
+							t.Errorf("a failed read answered %s: %s", refusal.Code, refusal.Message)
+						}
+					} else if refusal.Details["actor_session_id"] != chat.ID || !strings.Contains(refusal.Message, title) {
+						t.Errorf("the refusal does not name the chat: %+v", refusal)
 					}
 				}
 			})
