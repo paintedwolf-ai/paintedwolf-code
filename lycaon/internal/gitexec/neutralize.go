@@ -37,9 +37,11 @@ func (e execution) neutralizeArgs(sshCommand string) ([]string, error) {
 		"-c", "advice.detachedHead=false",
 		// Git takes a folder laid out like a repository for one. Its
 		// configuration is read only when the caller names it with --git-dir.
-		"-c", "safe.bareRepository=explicit",
+		"-c", explicitBareRepositoryConfig,
 	}, nil
 }
+
+const explicitBareRepositoryConfig = "safe.bareRepository=explicit"
 
 // agentTransportArgs admit only Git's own transports to an agent's Git: a
 // remote helper (<transport>::) runs a local program the agent named by URL.

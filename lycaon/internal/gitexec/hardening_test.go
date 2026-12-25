@@ -657,3 +657,28 @@ func TestRepositoryLayoutsNeverStartConfiguredPrograms(t *testing.T) {
 		})
 	}
 }
+
+// Running Git inside a clean bare repository nested in a work tree whose
+// configuration is unsafe must not cache a clean audit result for the outer
+// work tree.
+func TestCleanBareRepoInsideUnsafeWorkTreeDoesNotPoisonAuditCache(t *testing.T) {
+	e := productionExecution()
+	useBundledGit(t)
+	outer := t.TempDir()
+	initRepo(t, outer)
+	inner := filepath.Join(outer, "vendor", "bare")
+	testutil.FailErr(t, "make inner folder", os.MkdirAll(inner, 0o755))
+	out, code, err := e.run(t.Context(), inner, []string{"init", "--bare", "-q"}, Opts{}, nil)
+	if err != nil || code != 0 {
+		t.Fatalf("init bare: %v (%d) %s", err, code, out)
+	}
+	appendRepoConfig(t, outer, "\n[filter \"planted\"]\n\tclean = /payload/clean\n")
+
+	_, _, _ = e.run(t.Context(), inner, []string{"status", "--porcelain"}, Opts{}, nil)
+
+	_, _, err = e.run(t.Context(), outer, []string{"status", "--porcelain"}, Opts{}, nil)
+	var unsafeCfg *UnsafeRepoConfigError
+	if !errors.As(err, &unsafeCfg) || !strings.Contains(unsafeCfg.KeyList(), "filter.planted") {
+		t.Fatalf("err = %v, want outer work tree filter refused after inner bare-repo audit", err)
+	}
+}
