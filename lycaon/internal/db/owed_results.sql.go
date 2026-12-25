@@ -47,11 +47,17 @@ const deleteOwedResultsCutByRewind = `-- name: DeleteOwedResultsCutByRewind :exe
 DELETE FROM owed_results
 WHERE owed_results.session_id = ?1
   AND (SELECT anchor.created_at FROM session_entries anchor
-       WHERE anchor.session_id = ?1 AND anchor.ord = ?2) <= CASE
-      WHEN owed_results.kind = 'scan' THEN (
+       WHERE anchor.session_id = ?1 AND anchor.ord = ?2) <= CASE owed_results.kind
+      WHEN 'scan' THEN (
           SELECT binding.created_at FROM session_scan_bindings binding
           WHERE binding.session_id = owed_results.session_id AND binding.scan_id = owed_results.source_id)
-      WHEN owed_results.kind IN ('worker_question', 'worker_result') THEN (
+      WHEN 'worker_question' THEN (
+          SELECT CASE WHEN job.source_tool_call_id != '' THEN job.created_at ELSE COALESCE((
+              SELECT first_round.created_at FROM worker_rounds this_round
+              JOIN worker_rounds first_round ON first_round.worker_id = this_round.worker_id AND first_round.ordinal = 1
+              WHERE this_round.job_id = job.id), job.created_at) END
+          FROM worker_jobs job WHERE job.id = owed_results.source_id)
+      WHEN 'worker_result' THEN (
           SELECT CASE WHEN job.source_tool_call_id != '' THEN job.created_at ELSE COALESCE((
               SELECT first_round.created_at FROM worker_rounds this_round
               JOIN worker_rounds first_round ON first_round.worker_id = this_round.worker_id AND first_round.ordinal = 1

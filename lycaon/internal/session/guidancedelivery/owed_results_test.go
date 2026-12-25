@@ -76,16 +76,13 @@ func TestDeliverOwedSkipsGoneAndUnreadableWorkerRounds(t *testing.T) {
 	database := testdbfixture.Open(t, "deliver_owed.db")
 	testdbseed.InsertSession(t, database, "session", testdbseed.DefaultProjectID)
 	testdbseed.InsertWorkerJob(t, database, "job-good", "child-1")
-	testdbseed.InsertWorkerJob(t, database, "job-bad", "child-2")
-	_, err := database.ExecContext(ctx, `UPDATE worker_jobs SET parent_session_id = 'session', status = 'complete', result_json = '{}' WHERE id = 'job-good'`)
-	testutil.FailErr(t, "mark good job", err)
-	_, err = database.ExecContext(ctx, `UPDATE worker_jobs SET parent_session_id = 'session', status = 'complete', result_json = '{}' WHERE id = 'job-bad'`)
-	testutil.FailErr(t, "mark bad job", err)
-	_, err = database.ExecContext(ctx, `
-		INSERT INTO worker_rounds (worker_id, ordinal, job_id, created_at, settled_at, brief, started_by)
-		VALUES ('worker-a', 1, 'job-good', '2026-01-01T00:00:01Z', '2026-01-01T00:00:02Z', 'r1', 'dispatch'),
-		       ('worker-a', 2, 'job-bad', '2026-01-01T00:00:03Z', NULL, 'r2', 'dispatch')`)
-	testutil.FailErr(t, "seed worker rounds", err)
+	testdbseed.InsertWorkerJob(t, database, "job-bad", "child-1")
+	_, err := database.ExecContext(ctx, `UPDATE worker_jobs SET parent_session_id = 'session', status = 'complete', result_json = '{}' WHERE id IN ('job-good', 'job-bad')`)
+	testutil.FailErr(t, "mark jobs", err)
+	testdbseed.InsertWorkerRound(t, database, "job-good")
+	testdbseed.InsertWorkerRound(t, database, "job-bad")
+	_, err = database.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = '2026-01-01T00:00:02Z' WHERE job_id = 'job-good'`)
+	testutil.FailErr(t, "settle good round", err)
 
 	tx, err := database.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin", err)

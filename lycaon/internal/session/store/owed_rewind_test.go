@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -17,7 +18,7 @@ type owedRewindState struct {
 	startsTurn bool
 }
 
-func readOwedRewindState(t *testing.T, database *sql.DB, sessionID string, occ owedresults.Occurrence) owedRewindState {
+func readOwedRewindState(t *testing.T, database db.DBTX, sessionID string, occ owedresults.Occurrence) owedRewindState {
 	t.Helper()
 	var closedAt sql.NullString
 	var startsTurn int
