@@ -212,68 +212,109 @@ func TestSpendingBlockedInputPreservesAttachmentAuthorityAndSkipsHostTurns(t *te
 	}
 }
 
+// A prompt that the spending limit refuses stands in the chat once, as it was
+// sent, and never runs later: on its first run, when it runs again after a
+// restart, and when its turn cannot open.
 func TestAcceptedPromptsSurviveCeilingReachedBeforeExecution(t *testing.T) {
+	type refusal string
+	const firstRun, runAgain, turnCannotOpen refusal = "first run", "run again", "turn cannot open"
 	for _, mode := range []string{"direct", "queued", "linked"} {
-		t.Run(mode, func(t *testing.T) {
-			tracker := costtest.NewTracker(t, stubSpendPricer{})
-			manager, sqlStore := spendRunwayHost(t, tracker, 5, true)
-			sess, err := sqlStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, "project")
-			testutil.FailErr(t, "create session", err)
-			texts := []string{"Keep the café water log.\nSummarize only the requested checks."}
-			if mode == "linked" {
-				texts = append(texts, "Include the evening inspection.")
-			}
-			var rows []*store.PromptSubmission
-			for _, text := range texts {
-				row, _, err := manager.Submissions.AdmitPrompt(t.Context(), sess.ID, uuid.NewString(), text, promptinput.Input{TurnKind: turnkind.User, Text: text})
-				testutil.FailErr(t, "admit before ceiling", err)
-				rows = append(rows, row)
-				if mode != "direct" {
-					manager.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, text, row.AdmissionSeq, row.CreatedAt, nil)
+		for _, refused := range []refusal{firstRun, runAgain, turnCannotOpen} {
+			t.Run(mode+"/"+string(refused), func(t *testing.T) {
+				ctx := t.Context()
+				tracker := costtest.NewTracker(t, stubSpendPricer{})
+				manager, sqlStore := spendRunwayHost(t, tracker, 5, true)
+				sess, err := sqlStore.Sessions.Create(ctx, api.CreateSessionRequest{}, "project")
+				testutil.FailErr(t, "create session", err)
+				texts := []string{"Keep the café water log.\nSummarize only the requested checks."}
+				if mode == "linked" {
+					texts = append(texts, "Include the evening inspection.")
 				}
-			}
-			if mode == "linked" {
-				_, err := manager.Chats.Drafts.Link(t.Context(), sess.ID, manager.Chats.Drafts.Snapshot(sess.ID).Revision, []string{rows[0].ID, rows[1].ID})
-				testutil.FailErr(t, "link queued messages", err)
-			}
-			recordSessionSpend(t, tracker, sess.ID, 6)
-			if mode == "direct" {
-				_, err = manager.Submissions.RunPromptSubmission(t.Context(), rows[0].ID)
-				if !errors.Is(err, spendguard.ErrCeiling) {
-					t.Fatalf("execution after ceiling = %v", err)
+				var rows []*store.PromptSubmission
+				var ids []string
+				var inputs []promptinput.Input
+				for _, text := range texts {
+					in := promptinput.Input{TurnKind: turnkind.User, Text: text}
+					row, _, err := manager.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), text, in)
+					testutil.FailErr(t, "admit before ceiling", err)
+					in.SubmissionID = row.ID
+					rows, ids, inputs = append(rows, row), append(ids, row.ID), append(inputs, in)
+					if mode != "direct" && refused != runAgain {
+						manager.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, text, row.AdmissionSeq, row.CreatedAt, nil)
+					}
 				}
-			} else {
-				drained, err := manager.Submissions.DrainNext(t.Context(), sess.ID)
-				testutil.FailErr(t, "settle blocked queue", err)
-				if !drained {
-					t.Fatal("queued input did not reach the spending gate")
+				switch {
+				case refused == runAgain:
+					_, _, err = sqlStore.Submissions.ClaimPromptSubmissions(ctx, ids)
+					testutil.FailErr(t, "claim the prompts", err)
+					_, err = manager.Runner.Turns.Begin(ctx, sess, promptinput.Coalesce(inputs))
+					testutil.FailErr(t, "open the turn", err)
+					_, err = sqlStore.Turns.RecoverTurns(ctx)
+					testutil.FailErr(t, "recover the turn", err)
+					waiting, err := sqlStore.Submissions.RecoverPromptSubmissions(ctx)
+					testutil.FailErr(t, "recover the prompts", err)
+					if !slices.Equal(waiting, ids) {
+						t.Fatalf("recovered %v, want %v", waiting, ids)
+					}
+				case mode == "linked":
+					_, err := manager.Chats.Drafts.Link(ctx, sess.ID, manager.Chats.Drafts.Snapshot(sess.ID).Revision, ids)
+					testutil.FailErr(t, "link queued messages", err)
 				}
-			}
-			for _, row := range rows {
-				stored, err := sqlStore.Submissions.GetPromptSubmission(t.Context(), row.ID)
-				testutil.FailErr(t, "read blocked receipt", err)
-				if stored.Status != store.PromptSubmissionFailed {
-					t.Fatalf("blocked receipt status = %s", stored.Status)
+				if refused == turnCannotOpen {
+					_, err = sqlStore.DB().ExecContext(ctx, `CREATE TRIGGER no_turn BEFORE INSERT ON turns BEGIN SELECT RAISE(ABORT, 'no turn opens'); END`)
+					testutil.FailErr(t, "keep turns from opening", err)
 				}
-				_, _ = manager.Submissions.RunPromptSubmission(t.Context(), row.ID)
-			}
-			// The host may die after the text was kept and before the receipts closed.
-			_, err = sqlStore.DB().ExecContext(t.Context(), `UPDATE prompt_submissions SET status = 'running', completed_at = NULL`)
-			testutil.FailErr(t, "reopen the receipts", err)
-			_, err = sqlStore.Turns.RecoverTurns(t.Context())
-			testutil.FailErr(t, "recover the turns", err)
-			if waiting, err := sqlStore.Submissions.RecoverPromptSubmissions(t.Context()); err != nil || len(waiting) != 0 {
-				t.Fatalf("a refused prompt waits again after a restart: %v, %v", waiting, err)
-			}
-			messages, err := sqlStore.Transcript.GetMessages(t.Context(), sess.ID)
-			testutil.FailErr(t, "read retained input", err)
-			if len(messages) != 1 || messages[0].ID != rows[0].ID || messages[0].Content != strings.Join(texts, "\n\n") {
-				t.Fatalf("accepted input lost, duplicated, or changed: %+v", messages)
-			}
-			if messages[0].AuthorPersonID != rows[0].SubmittedBy || !api.IsUserInstructionMessage(messages[0]) {
-				t.Fatalf("retained prompt lost its sender or instruction authority: %+v", messages[0])
-			}
-		})
+				recordSessionSpend(t, tracker, sess.ID, 6)
+				switch {
+				case refused == runAgain:
+					testutil.FailErr(t, "run the prompts again", manager.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+				case mode == "direct":
+					_, err = manager.Submissions.RunPromptSubmission(ctx, ids[0])
+					if !errors.Is(err, spendguard.ErrCeiling) {
+						t.Fatalf("execution after ceiling = %v", err)
+					}
+				default:
+					drained, err := manager.Submissions.DrainNext(ctx, sess.ID)
+					testutil.FailErr(t, "settle blocked queue", err)
+					if !drained {
+						t.Fatal("queued input did not reach the spending gate")
+					}
+				}
+				for _, id := range ids {
+					stored, err := sqlStore.Submissions.GetPromptSubmission(ctx, id)
+					testutil.FailErr(t, "read blocked receipt", err)
+					if stored.Status != store.PromptSubmissionFailed {
+						t.Fatalf("blocked receipt status = %s", stored.Status)
+					}
+					_, _ = manager.Submissions.RunPromptSubmission(ctx, id)
+				}
+				// The host may die after the text was kept and before the receipts
+				// closed. Without a turn nothing links them to their message.
+				if refused != turnCannotOpen {
+					_, err = sqlStore.DB().ExecContext(ctx, `UPDATE prompt_submissions SET status = 'running', completed_at = NULL`)
+					testutil.FailErr(t, "reopen the receipts", err)
+				}
+				_, err = sqlStore.Turns.RecoverTurns(ctx)
+				testutil.FailErr(t, "recover the turns", err)
+				if waiting, err := sqlStore.Submissions.RecoverPromptSubmissions(ctx); err != nil || len(waiting) != 0 {
+					t.Fatalf("a refused prompt waits again after a restart: %v, %v", waiting, err)
+				}
+				var open int
+				testutil.FailErr(t, "count the turns still to run", sqlStore.DB().QueryRowContext(ctx,
+					`SELECT count(*) FROM turns WHERE status IN ('running', 'recovering')`).Scan(&open))
+				if open != 0 {
+					t.Fatalf("%d refused turns still wait to run", open)
+				}
+				messages, err := sqlStore.Transcript.GetMessages(ctx, sess.ID)
+				testutil.FailErr(t, "read retained input", err)
+				if len(messages) != 1 || messages[0].ID != ids[0] || messages[0].Content != strings.Join(texts, "\n\n") {
+					t.Fatalf("accepted input lost, duplicated, or changed: %+v", messages)
+				}
+				if messages[0].AuthorPersonID != rows[0].SubmittedBy || !api.IsUserInstructionMessage(messages[0]) {
+					t.Fatalf("retained prompt lost its sender or instruction authority: %+v", messages[0])
+				}
+			})
+		}
 	}
 }
 

@@ -240,16 +240,17 @@ func (m *Service) checkTurnAdmission(ctx context.Context, id string, sess *api.S
 }
 
 // refuseTurn keeps a refused prompt in the chat. It opens the turn first, because
-// only a turn tells which prompts one message was sent with, and ends it.
+// only a turn tells which prompts one message was sent with, and ends it. The text
+// stays when the turn cannot open.
 func (m *Service) refuseTurn(ctx context.Context, id string, sess *api.Session, in promptinput.Input, refusal error) error {
 	if in.IsHostTurn() || in.SubmissionMessageID() == "" {
 		return refusal
 	}
 	turn, err := m.Turns.Begin(ctx, sess, in)
+	refusal = errors.Join(refusal, err, m.Transcript.PreserveAcceptedPrompt(ctx, id, in))
 	if err != nil {
-		return errors.Join(refusal, err)
+		return refusal
 	}
-	refusal = errors.Join(refusal, m.Transcript.PreserveAcceptedPrompt(ctx, id, in))
 	return errors.Join(refusal, m.Turns.Finish(ctx, turn, "", nil, refusal))
 }
 
