@@ -41,6 +41,17 @@ func (a *Mounted) CommandAccess(viewID string) (adapter.CommandAccessSpec, error
 		DenyDirectSource: append([]string(nil), state.deny...), Facts: a.facts, AccessCount: state.access.Add(1)}, nil
 }
 
+func (a *Mounted) SetBarrierHooks(viewID string, quiesce, flush func(context.Context, string) error) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	state := a.views[viewID]
+	if state == nil {
+		return a.failure("set_barrier_hooks", adapter.ReasonViewNotFound, fmt.Errorf("fixture view %s is absent", viewID))
+	}
+	state.quiesce, state.flush = quiesce, flush
+	return nil
+}
+
 func (a *Mounted) CheckpointBarrier(ctx context.Context, viewID string) (adapter.BarrierReceipt, func() error, error) {
 	state, err := a.find(viewID, "checkpoint_barrier")
 	if err != nil {

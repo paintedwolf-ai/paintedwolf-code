@@ -270,8 +270,6 @@ func buildPrepareRequest(req ClaimRequest, kind adapter.PreparationKind) adapter
 		TaskPathHints:    append([]string(nil), req.FocusPathHints...),
 		ParentLayers:     req.ParentLayers,
 		ObservationSink:  req.Hooks.Observations,
-		QuiesceHook:      req.Hooks.Quiesce,
-		FlushClientHook:  req.Hooks.FlushClient,
 		SelectionFacts:   req.SelectionFacts,
 		PristineDir:      req.Materialization.PristineDir,
 		StatManifestPath: req.Materialization.StatManifestPath,

@@ -133,7 +133,18 @@ type branchLayeredView struct {
 	viewID    string
 }
 
-// bindViewConsumer creates the view's one consumer Engine and its checkpoint publisher. The Engine
+// barrierHookHolder is a mounted adapter. It takes no checkpoint of a view without its hooks.
+type barrierHookHolder interface {
+	SetBarrierHooks(viewID string, quiesce, flush func(context.Context, string) error) error
+}
+
+// viewWritersHeldByBarrier is the barrier's writer step for an engine-served view. The server holds
+// every mutation at the gate for the barrier's whole span, including from a worker's background
+// process, so there is nothing further to stop and no writable mapping the engine holds.
+func viewWritersHeldByBarrier(context.Context, string) error { return nil }
+
+// bindViewConsumer creates the view's one consumer Engine and its checkpoint publisher, with the
+// hooks a checkpoint needs. Claimed and rebuilt views both get theirs here. The Engine
 // registers itself for every path of the view, and its settlement unregisters all of them.
 func bindViewConsumer(
 	branchRoot string,
@@ -143,6 +154,13 @@ func bindViewConsumer(
 	services *layeredServices,
 ) (*branchLayeredView, error) {
 	prepared := cv.Prepared
+	holder, ok := cv.Adapter.(barrierHookHolder)
+	if !ok {
+		return nil, fmt.Errorf("adapter %s cannot hold back the writers of view %s", cv.Adapter.ID(), prepared.ViewID)
+	}
+	if err := holder.SetBarrierHooks(prepared.ViewID, viewWritersHeldByBarrier, viewWritersHeldByBarrier); err != nil {
+		return nil, err
+	}
 	store := services.recovery.CheckpointStore()
 	if err := adoptClaimedView(cv, projectID, services.recovery); err != nil {
 		return nil, err

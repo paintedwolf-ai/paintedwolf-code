@@ -188,8 +188,6 @@ func prepareMountedWorkspaceView(ctx context.Context, m *Manager, binding *Bindi
 			Retention:         services.retention,
 			VerifyConfinement: m.selector.VerifyViewConfinement,
 			PrivateGit:        services.privateGit,
-			Quiesce:           viewWritersHeldByBarrier,
-			FlushClient:       viewWritersHeldByBarrier,
 			Observations:      tracker,
 		},
 	}, choice.Adapter, choice.Probe)
@@ -245,11 +243,6 @@ func (m *Manager) adoptRecoveredMountedView(ctx context.Context, branchRoot, job
 	recordBranchClaimState(branchRoot, cv, cv.State, layered)
 	return nil
 }
-
-// viewWritersHeldByBarrier is the barrier's writer step for an engine-served view. The server holds
-// every mutation at the gate for the barrier's whole span, including from a worker's background
-// process, so there is nothing further to stop and no writable mapping the engine holds.
-func viewWritersHeldByBarrier(context.Context, string) error { return nil }
 
 // refuseLiveBranchView stops a rebuild from recursing through a mount or discarding an unsettled
 // view. A record whose view something else settled, such as recovery, no longer holds the branch.
