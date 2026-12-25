@@ -224,6 +224,9 @@ func TestForestDeclineMemoWarmSemanticDeclineMatchesProduction(t *testing.T) {
 	// against production, and observes production-internal decline-memo state.
 	productionParser := NewParser(lang)
 	productionParser.SetAdmissionCandidateRoute(false)
+	// Pooled scratch keeps capacity from earlier parses, which would reach the
+	// compared runtime counters. Both compared parsers use empty scratch.
+	productionParser.unpooledParseScratch = true
 	production, err := productionParser.Parse(source)
 	if err != nil || production == nil || production.RootNode() == nil {
 		t.Fatalf("production parse: tree_nil=%t err=%v", production == nil, err)
@@ -237,6 +240,7 @@ func TestForestDeclineMemoWarmSemanticDeclineMatchesProduction(t *testing.T) {
 	// Pin to production: this test observes production-internal forest decline
 	// reason and memo state, which the compact candidate route does not produce.
 	parser.SetAdmissionCandidateRoute(false)
+	parser.unpooledParseScratch = true
 	first, err := parser.Parse(source)
 	if err != nil || first == nil || first.RootNode() == nil {
 		t.Fatalf("first automatic parse: tree_nil=%t err=%v", first == nil, err)
