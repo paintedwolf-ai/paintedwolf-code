@@ -4,28 +4,45 @@ package exec
 
 import (
 	"os/exec"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
-// waitWithLaunchMark reaps cmd and settles its launch mark. It returns how many
-// processes that ended, what it could not end, and the wait's own error.
+// waitWithLaunchMark reaps cmd and ends what still runs under its launch mark. It
+// returns how many processes that were, what it could not end, and the wait's own
+// error.
 func waitWithLaunchMark(cmd *exec.Cmd) (ended int, stopErr, waitErr error) {
 	value, ok := preparedLifecycles.Load(cmd)
 	if !ok {
 		return 0, nil, cmd.Wait()
 	}
-	mark := value.(*preparedLifecycle).launchMark
-	if mark.Path() == "" || cmd.Process == nil {
+	mark := value.(*preparedLifecycle).launchMark.Path()
+	if mark == "" || cmd.Process == nil {
 		return 0, nil, cmd.Wait()
 	}
 	if !osprocess.Exited(cmd.Process.Pid) {
 		// A failed observation cannot authorize settling a still-running launch.
 		waitErr = cmd.Wait()
-		ended, stopErr = mark.Settle()
+		ended, stopErr = defaultReaperOps().endMarked(mark)
 		return ended, stopErr, waitErr
 	}
 	// Release inherited output descriptors before native Wait starts draining.
-	ended, stopErr = mark.Settle()
+	ended, stopErr = defaultReaperOps().endMarked(mark)
 	return ended, stopErr, cmd.Wait()
+}
+
+// endMarked ends what runs under mark, within the time any end has.
+func (ops reaperOps) endMarked(mark string) (int, error) {
+	killed := map[osprocess.Incarnation]bool{}
+	signal := ops.signalProcess
+	ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
+		err := signal(inc, sig)
+		if err == nil {
+			killed[inc] = true
+		}
+		return err
+	}
+	err := awaitEnd([]func() error{func() error { return ops.killMarked(mark) }}, ops.endLimit)
+	return len(killed), err
 }

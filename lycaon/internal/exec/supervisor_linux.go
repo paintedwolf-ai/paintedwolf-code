@@ -10,12 +10,14 @@ import (
 	"os/exec"
 	"os/signal"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/lycaon/lycaon/internal/exec/internal/procsignal"
 	"github.com/lycaon/lycaon/internal/helperprocess"
 	"github.com/lycaon/lycaon/internal/osprocess"
 )
@@ -36,9 +38,10 @@ type supervisorLaunchResult struct {
 }
 
 // supervisorEndResult is a supervisor's last report. Left says what it could not
-// end of its command.
+// end of its command, Programs who that is.
 type supervisorEndResult struct {
-	Left string `json:"left,omitempty"`
+	Left     string                  `json:"left,omitempty"`
+	Programs []osprocess.Incarnation `json:"programs,omitempty"`
 }
 
 // supervisorStart is the parent's view of one supervisor's reports.
@@ -76,7 +79,7 @@ func supervisorLeft(reports *json.Decoder) error {
 		return fmt.Errorf("the command supervisor ended without a report: %w", err)
 	}
 	if result.Left != "" {
-		return errors.New(result.Left)
+		return &unended{cause: errors.New(result.Left), programs: result.Programs}
 	}
 	return nil
 }
@@ -146,11 +149,18 @@ func superviseCommand(cmd *exec.Cmd, cleanup func(), priority ProcessPriority) (
 // commandSupervisor reports a supervised command: its supervisor, or the
 // broker relay standing in for a supervisor started outside the protected
 // namespace, which forwards the same signals.
-func commandSupervisor(cmd *exec.Cmd) bool {
-	if cmd == nil || len(cmd.Args) < 2 {
-		return false
-	}
-	return cmd.Args[1] == supervisorCommand || cmd.Args[1] == relayCommand && len(cmd.Args) > 2 && cmd.Args[2] == supervisorCommand
+func commandSupervisor(cmd *exec.Cmd) bool { return cmd != nil && supervisorArguments(cmd.Args) }
+
+func supervisorArguments(args []string) bool {
+	return len(args) > 1 && args[1] == supervisorCommand ||
+		len(args) > 2 && args[1] == relayCommand && args[2] == supervisorCommand
+}
+
+// runsSupervisor reports that inc is a command supervisor by the arguments it was
+// started with, which no program below it can change.
+func runsSupervisor(inc osprocess.Incarnation) bool {
+	arguments, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", inc.PID))
+	return err == nil && supervisorArguments(strings.Split(string(arguments), "\x00")) && inc.Phase().MayRun()
 }
 
 func signalSupervisor(pid int, start int64, hard bool) bool {
@@ -158,7 +168,7 @@ func signalSupervisor(pid int, start int64, hard bool) bool {
 	if hard {
 		sig = syscall.SIGUSR2
 	}
-	return osprocess.Signal(osprocess.Incarnation{PID: pid, Start: start}, sig) == nil
+	return procsignal.Signal(osprocess.Incarnation{PID: pid, Start: start}, sig) == nil
 }
 
 // supervisorTarget is the command the parent asked the supervisor to start.
@@ -233,7 +243,7 @@ func reportLaunch(reports *json.Encoder, started error) error {
 func reportEnd(reports *json.Encoder, left error) {
 	var result supervisorEndResult
 	if left != nil {
-		result.Left = left.Error()
+		result.Left, result.Programs = left.Error(), leftPrograms(left)
 	}
 	_ = reports.Encode(result) //nolint:errchkjson // An engine still there takes a missing report as an incomplete stop.
 }

@@ -40,7 +40,7 @@ func TestUnixGuardTerminateEndsJobsOutsideTheLeadersGroup(t *testing.T) {
 	cmd := exec.CommandContext(ctx, "sh", "-c", jobControlScript(pidFile))
 	guard.configure(cmd)
 	testutil.FailErr(t, "start leader", cmd.Start())
-	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd))
+	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd, nil))
 	job := waitForPIDFile(t, pidFile)
 	requireOwnGroup(t, cmd.Process.Pid, job)
 
@@ -66,7 +66,7 @@ func TestUnixGuardTerminateEndsJobsOutsideTheLeadersGroupAfterLeaderExits(t *tes
 	cmd := exec.CommandContext(ctx, "sh", "-c", script)
 	guard.configure(cmd)
 	testutil.FailErr(t, "start leader", cmd.Start())
-	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd))
+	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd, nil))
 	job := waitForPIDFile(t, pidFile)
 	requireOwnGroup(t, cmd.Process.Pid, job)
 
@@ -88,7 +88,7 @@ func TestUnixGuardTerminateKillsATreeIgnoringTerm(t *testing.T) {
 		fmt.Sprintf("trap '' TERM; set -m; sleep 30 & echo $! > %s; wait", strconv.Quote(pidFile)))
 	guard.configure(cmd)
 	testutil.FailErr(t, "start leader", cmd.Start())
-	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd))
+	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd, nil))
 	job := waitForPIDFile(t, pidFile)
 
 	guard.terminate(cmd)

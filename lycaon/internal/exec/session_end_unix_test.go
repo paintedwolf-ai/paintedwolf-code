@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/exec/internal/procsignal"
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -138,7 +139,7 @@ func endGraceWithLeader(guard *unixGuard) {
 // shells start a job in a process group of its own and some do not; the tests
 // need the guard to reach every job by itself.
 func keepJobsOutOfTheGroupSignal(guard *unixGuard) {
-	guard.ops.signalGroup = osprocess.Signal
+	guard.ops.signalGroup = procsignal.Signal
 }
 
 // signalRecord keeps the signals sent to each process by its own identity.
@@ -183,7 +184,7 @@ func TestStoppedCommandLeavesNoProgramStartedWhileItIsSignalled(t *testing.T) {
 		cmd := exec.CommandContext(context.WithoutCancel(t.Context()), "sh", "-c", member.sessionScript(rest))
 		guard.configure(cmd)
 		testutil.FailErr(t, "start leader", cmd.Start())
-		testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd))
+		testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd, nil))
 		member.ready()
 		guard.ops.sessionMembers = member.members(guard.ops.sessionMembers)
 		guard.ops.signalProcess = member.signal(guard.ops.signalProcess)
@@ -223,7 +224,7 @@ func TestStoppedCommandEndsASessionWhoseLeaderExitedAtOnce(t *testing.T) {
 	if !osprocess.AwaitExit(cmd.Process.Pid) {
 		t.Fatal("leader exit not observed")
 	}
-	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd))
+	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd, nil))
 	guard.terminate(cmd)
 	_ = guard.wait(cmd)
 	guard.release()
@@ -252,7 +253,7 @@ func TestAFailedListingIsNotAnEmptyOne(t *testing.T) {
 		fmt.Sprintf("sleep 30 & echo $! > %s", strconv.Quote(pidFile)))
 	guard.configure(cmd)
 	testutil.FailErr(t, "start leader", cmd.Start())
-	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd))
+	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd, nil))
 	job := waitForPIDFile(t, pidFile)
 	t.Cleanup(func() { _ = syscall.Kill(job, syscall.SIGKILL) })
 	testutil.FailErr(t, "guard wait", guard.wait(cmd))

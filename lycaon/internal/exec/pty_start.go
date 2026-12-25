@@ -54,10 +54,7 @@ func StartPTY(ctx context.Context, name string, args []string, opts PTYOpts) (PT
 		cleanup()
 		return nil, errors.Join(err, guard.release())
 	}
-	err = guard.onStarted(cmd)
-	if record := opts.Launch.startRecorder(opts.Dir); err == nil && record != nil {
-		err = record(cmd.Process.Pid)
-	}
+	err = guard.onStarted(cmd, opts.Launch.startRecorder(opts.Dir))
 	if err == nil {
 		err = opts.Launch.confirmStage(ctx, cmd, 0)
 	}

@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/exec/internal/procsignal"
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -132,18 +134,76 @@ func TestSupervisorOutlivesEveryProgramOnceTheEngineIsGone(t *testing.T) {
 				if !ok {
 					t.Fatal("the program is gone before the engine is")
 				}
-				defer func() { _ = osprocess.Signal(inc, syscall.SIGKILL) }()
+				defer func() { _ = procsignal.Signal(inc, syscall.SIGKILL) }()
 
 				cleanup() // the engine's end of the lifetime pipe closes
 				reapLines(fmt.Sprintf("+s%d:%d\n", supervisor.PID, supervisor.Start), "+d"+scratch+"\n")
 				if _, err := os.Stat(scratch); err != nil {
 					t.Errorf("the directory went while the program ran: %v", err)
 				}
-				testutil.FailErr(t, "end the program", osprocess.Signal(inc, syscall.SIGKILL))
+				testutil.FailErr(t, "end the program", procsignal.Signal(inc, syscall.SIGKILL))
 				_ = cmd.Wait() // returns only if the supervisor ends as well
 			})
 		}
 	}
+}
+
+// A record can name a supervisor that is still at work. It ends its programs by
+// itself, those with a session of their own too, and so the end asks it.
+func TestARecordedSupervisorEndsItsOwnPrograms(t *testing.T) {
+	for _, way := range []string{"plain", stopRefused} {
+		t.Run(way, func(t *testing.T) {
+			t.Parallel()
+			dir := filepath.Join(t.TempDir(), way)
+			testutil.FailErr(t, "create folder", os.Mkdir(dir, 0o700))
+			testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(dir, "file"), nil, 0o600))
+			target := exec.Command("sh", "-c", `setsid sh -c 'echo $$; exec tail -f "$FILE"' & wait`)
+			target.Env = append(os.Environ(), "FILE="+filepath.Join(dir, "file"))
+			cmd, cleanup, err := superviseCommand(target, func() {}, ProcessPriorityNormal)
+			testutil.FailErr(t, "supervise", err)
+			defer cleanup()
+			out, err := cmd.StdoutPipe()
+			testutil.FailErr(t, "pipe the command's output", err)
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+			testutil.FailErr(t, "start supervisor", cmd.Start())
+			_, _, err = supervisorLaunch(cmd)
+			testutil.FailErr(t, "launch", err)
+			supervisor, ok := osprocess.IncarnationOf(cmd.Process.Pid)
+			lines := bufio.NewScanner(out)
+			if !ok || !lines.Scan() {
+				t.Fatal("the command started no program")
+			}
+			pid, err := strconv.Atoi(lines.Text())
+			testutil.FailErr(t, "read the program's pid", err)
+			testutil.WaitFor(t, "the program runs", func() bool { return bytes.Contains(processArguments(pid), []byte(way)) })
+			program, ok := osprocess.IncarnationOf(pid)
+			if !ok {
+				t.Fatal("the program ended at once")
+			}
+			defer func() { _ = procsignal.Signal(program, syscall.SIGKILL) }()
+			ends := way == "plain"
+			if !ends {
+				cleanup() // with an engine there it would report the program and go
+			}
+			waited := make(chan struct{})
+			go func() { _ = cmd.Wait(); close(waited) }()
+
+			err = EndRecorded(supervisor)
+			if errors.Is(err, ErrStopIncomplete) == ends || program.Phase().MayRun() == ends {
+				t.Errorf("the end returned %v and the program runs: %t, want all ended: %t", err, program.Phase().MayRun(), ends)
+			}
+			testutil.FailErr(t, "end the program", ignoreEnded(procsignal.Signal(program, syscall.SIGKILL)))
+			testutil.AwaitClosed(t, "the supervisor ends", waited)
+			testutil.FailErr(t, "end again", EndRecorded(supervisor))
+		})
+	}
+}
+
+func ignoreEnded(err error) error {
+	if errors.Is(err, os.ErrProcessDone) {
+		return nil
+	}
+	return err
 }
 
 func awaitEngineDaemon(t *testing.T, path string, engine *exec.Cmd, done <-chan struct{}, output *bytes.Buffer) {
@@ -180,6 +240,6 @@ func waitForFixtureDescendantsGone(t testing.TB, owned []osprocess.Incarnation) 
 
 func killFixtureDescendants(owned []osprocess.Incarnation) {
 	for _, inc := range owned {
-		_ = osprocess.Signal(inc, syscall.SIGKILL)
+		_ = procsignal.Signal(inc, syscall.SIGKILL)
 	}
 }

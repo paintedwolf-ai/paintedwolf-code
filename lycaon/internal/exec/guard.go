@@ -30,7 +30,9 @@ type runGuard interface {
 	// so the command must come from exec.CommandContext — os/exec rejects a
 	// Cancel hook on a context-free command at Start.
 	configure(*exec.Cmd)
-	onStarted(*exec.Cmd) error
+	// onStarted takes over a started command and hands its process to record, if
+	// there is one. release hands over what a stop has left running.
+	onStarted(cmd *exec.Cmd, record func(pid int) error) error
 	// wait snapshots surviving session members before reaping the leader. After a
 	// stop it first gives them the rest of TerminateGrace and ends what remains.
 	// Its error is the command's own outcome; release tells what a stop left.

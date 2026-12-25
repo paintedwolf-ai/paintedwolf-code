@@ -13,7 +13,7 @@ const signalLintConfig = "lycaon/.golangci.yml"
 var processSignals = []invariants.Invariant{{
 	Name: "raw-process-signals-stay-in-platform-adapters",
 	Anchors: []invariants.Anchor{
-		invariants.Package("internal/osprocess"),
+		invariants.Package("internal/exec/internal/procsignal"),
 		invariants.File(signalLintConfig),
 	},
 	Exempt: rawSignalAdapters,
@@ -29,7 +29,7 @@ var processSignals = []invariants.Invariant{{
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				if !rawSignalAdapter(r, f) {
-					r.ReportAt(ref.Pos, "raw %s outside a process adapter; use osprocess", ref.Object)
+					r.ReportAt(ref.Pos, "raw %s outside a process adapter; end programs through internal/exec", ref.Object)
 				}
 			}, targets...)
 		}
@@ -37,12 +37,12 @@ var processSignals = []invariants.Invariant{{
 }}
 
 var rawSignalAdapters = []invariants.Exemption{
-	{Key: "internal/osprocess", Reason: "owns typed process identity and signaling"},
+	{Key: "internal/exec/internal/procsignal", Reason: "sends the signals of internal/exec, the one package that can import it"},
+	{Key: "internal/osprocess", Reason: "asks with signal 0 whether a PID answers"},
 	{Key: "internal/hostprocess", Reason: "owns platform process handles"},
 	{Key: "internal/launchguard", Reason: "owns raw launch guardian process handles"},
 	{Key: "internal/confine/linuxsandbox", Reason: "owns namespace relay and target handles"},
 	{Key: "internal/exec/supervisor_linux.go", Reason: "process supervisor mirrors the child's exit signal"},
-	{Key: "internal/exec/supervisor_tree_linux.go", Reason: "process supervisor signals identified descendants"},
 	{Key: "internal/exec/relay_linux.go", Reason: "process supervisor relays signals to its child"},
 }
 

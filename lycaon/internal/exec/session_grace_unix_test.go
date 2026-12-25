@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/exec/internal/procsignal"
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -36,12 +37,12 @@ func startStoppable(t *testing.T, script, rest string) (*unixGuard, *exec.Cmd, o
 	guard.configure(cmd)
 	keepJobsOutOfTheGroupSignal(guard)
 	testutil.FailErr(t, "start leader", cmd.Start())
-	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd))
+	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd, nil))
 	inc, ok := osprocess.IncarnationOf(waitForPIDFile(t, pidFile))
 	if !ok {
 		t.Fatal("child incarnation unreadable")
 	}
-	t.Cleanup(func() { _ = osprocess.Signal(inc, syscall.SIGKILL) })
+	t.Cleanup(func() { _ = procsignal.Signal(inc, syscall.SIGKILL) })
 	return guard, cmd, inc
 }
 
@@ -162,7 +163,7 @@ func TestStopSparesASessionThatTookOverTheID(t *testing.T) {
 			cmd := exec.CommandContext(context.WithoutCancel(t.Context()), "true")
 			guard.configure(cmd)
 			testutil.FailErr(t, "start leader", cmd.Start())
-			testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd))
+			testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd, nil))
 			testutil.FailErr(t, "guard wait", guard.wait(cmd))
 			if name == "guard" {
 				signals = recordSignals(&guard.ops.sessionOps)
@@ -216,7 +217,7 @@ func TestStopThatRanOutOfTimeIsNotRepeated(t *testing.T) {
 				t.Fatalf("the child got only %v before its command settled", ended)
 			}
 			if endsLate {
-				testutil.FailErr(t, "end the child", osprocess.Signal(child, syscall.SIGKILL))
+				testutil.FailErr(t, "end the child", procsignal.Signal(child, syscall.SIGKILL))
 				waitForSessionEmpty(t, guard.leader.PID)
 			}
 			if err := guard.release(); errors.Is(err, ErrStopIncomplete) == endsLate {

@@ -5,12 +5,14 @@ package exec
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os/exec"
 	"slices"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/exec/internal/procsignal"
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
@@ -42,7 +44,7 @@ var platformOps = defaultGuardOps
 func defaultGuardOps() guardOps {
 	return guardOps{
 		sessionOps:  defaultSessionOps(),
-		signalGroup: osprocess.SignalGroup,
+		signalGroup: procsignal.SignalGroup,
 		signalSupervisor: func(inc osprocess.Incarnation, hard bool) bool {
 			return signalSupervisor(inc.PID, inc.Start, hard)
 		},
@@ -91,6 +93,8 @@ type unixGuard struct {
 	// stateChanged is closed under mu whenever exit or escalation state advances.
 	stateChanged chan struct{}
 	settledCount int
+	// record names a process to whoever settles its folder later.
+	record func(pid int) error
 	// supervisorEnd reads what a supervisor's own end left running.
 	supervisorEnd func() error
 	// end is the session's one end. Programs that outlived its whole time limit do
@@ -142,22 +146,28 @@ func (g *unixGuard) configure(cmd *exec.Cmd) {
 	}
 }
 
-func (g *unixGuard) onStarted(cmd *exec.Cmd) error {
+func (g *unixGuard) onStarted(cmd *exec.Cmd, record func(pid int) error) error {
 	if cmd == nil || cmd.Process == nil {
 		return nil
 	}
 	countLaunch(cmd)
 	g.mu.Lock()
+	g.record = record
 	g.supervised = commandSupervisor(cmd)
 	g.recordSessionLocked(cmd)
 	g.mu.Unlock()
 	if err := g.confirmLaunch(cmd); err != nil {
 		return err
 	}
-	if !g.belowNormal {
+	if g.belowNormal {
+		if err := osprocess.RaiseNice(cmd.Process.Pid, DefaultBelowNormalNice); err != nil {
+			return err
+		}
+	}
+	if record == nil {
 		return nil
 	}
-	return osprocess.RaiseNice(cmd.Process.Pid, DefaultBelowNormalNice)
+	return record(cmd.Process.Pid)
 }
 
 // recordSessionLocked stores the session leader's incarnation. A leader that has
@@ -586,12 +596,27 @@ func (g *unixGuard) release() error {
 		g.sessionLeft = g.end.lookAgain()
 	}
 	untrack := g.untrack
-	if !g.supervised && !g.endedLocked() {
+	programs := slices.Concat(leftPrograms(g.sessionLeft), leftPrograms(g.launchLeft))
+	if g.supervised {
+		// The supervisor is gone, so the companion gets the programs that it named.
+		trackReaperMembers(g.leader.PID, programs)
+		if g.launchLeft != nil && len(programs) == 0 {
+			untrack = nil // whom it left is not known
+		}
+	} else if !g.endedLocked() {
 		untrack = nil
 	}
+	record := g.record
 	g.notifyStateLocked()
 	left := stopIncomplete(errors.Join(g.sessionLeft, g.launchLeft))
 	g.mu.Unlock()
+	if record != nil {
+		for _, inc := range programs {
+			if err := record(inc.PID); err != nil && g.ops.phase(inc).MayRun() {
+				slog.Warn("a program that a stop left running could not be recorded", "err", err)
+			}
+		}
+	}
 	if untrack != nil {
 		untrack()
 	}

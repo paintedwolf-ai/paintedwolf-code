@@ -41,3 +41,26 @@ func TestAliveReportsAnExitedChild(t *testing.T) {
 		t.Fatalf("reaped child %d reported alive", pid)
 	}
 }
+
+func TestIncarnationAliveRequiresMatchingStart(t *testing.T) {
+	self, ok := IncarnationOf(os.Getpid())
+	if !ok {
+		t.Fatal("failed to read current process incarnation")
+	}
+	if !self.Alive() {
+		t.Fatal("current process incarnation reported dead")
+	}
+	for _, invalid := range []Incarnation{
+		{},
+		{PID: 0, Start: self.Start},
+		{PID: -self.PID, Start: self.Start},
+		{PID: self.PID, Start: 0},
+		{PID: self.PID, Start: -1},
+		{PID: self.PID, Start: self.Start + 1},
+		{PID: 999999999, Start: self.Start},
+	} {
+		if invalid.Alive() {
+			t.Fatalf("invalid incarnation %+v reported alive", invalid)
+		}
+	}
+}

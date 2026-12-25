@@ -54,7 +54,7 @@ type LaunchPlan struct {
 var viewProcessRecorders atomic.Pointer[func(dir string) func(pid int) error]
 
 // SetViewProcessRecorder installs the lookup naming the recorder for a working directory inside a
-// mounted view, so every process started there is recorded whatever launched it.
+// worker's view, so every process started there is recorded whatever launched it.
 func SetViewProcessRecorder(lookup func(dir string) func(pid int) error) {
 	viewProcessRecorders.Store(&lookup)
 }

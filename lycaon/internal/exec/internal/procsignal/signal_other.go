@@ -1,14 +1,16 @@
 //go:build !darwin && !linux
 
-package osprocess
+package procsignal
 
 import (
 	"errors"
 	"syscall"
+
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 // Signal has no start-time incarnation check on this platform.
-func Signal(Incarnation, syscall.Signal) error { return errors.ErrUnsupported }
+func Signal(osprocess.Incarnation, syscall.Signal) error { return errors.ErrUnsupported }
 
 // SignalGroup has no start-time incarnation check on this platform.
-func SignalGroup(Incarnation, syscall.Signal) error { return errors.ErrUnsupported }
+func SignalGroup(osprocess.Incarnation, syscall.Signal) error { return errors.ErrUnsupported }

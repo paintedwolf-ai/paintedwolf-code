@@ -394,6 +394,19 @@ die "empty reply" unless defined $line;
 print $line;
 `
 
+// endMarked kills what still runs under mark, until a search finds nobody.
+func endMarked(mark sandboxmark.Launch) {
+	for {
+		running, _ := sandboxmark.Processes(mark.Path())
+		if len(running) == 0 {
+			return
+		}
+		for _, inc := range running {
+			_ = syscall.Kill(inc.PID, syscall.SIGKILL)
+		}
+	}
+}
+
 type confinedServerHandle struct {
 	cmd     *exec.Cmd
 	mark    sandboxmark.Launch
@@ -410,7 +423,7 @@ func (h *confinedServerHandle) stop(ctx context.Context) {
 		_ = h.cmd.Process.Kill()
 		_ = h.cmd.Wait()
 	}
-	_, _ = h.mark.Settle()
+	endMarked(h.mark)
 	h.mark.Remove()
 	if h.cleanup != nil {
 		h.cleanup()
@@ -477,7 +490,7 @@ func runConfinedSocketClient(t *testing.T, self string, c *confine.Confinement, 
 	mark, err := sandboxmark.NewLaunch()
 	testutil.FailErr(t, "create client launch mark", err)
 	defer func() {
-		_, _ = mark.Settle()
+		endMarked(mark)
 		mark.Remove()
 	}()
 	cmd, cleanup, err := confine.CommandWithLaunchMark(t.Context(), self, "/usr/bin/perl", resolvedArgs, *c, mark)

@@ -18,7 +18,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/lycaon/lycaon/internal/osprocess"
+	hostexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -126,12 +126,12 @@ func copyFile(t *testing.T, source, target string) {
 	}
 }
 
-func (f *fakeDesktop) start(ctx context.Context, timeout time.Duration) (net.Conn, *desktopStart, error) {
-	var started *desktopStart
+func (f *fakeDesktop) start(ctx context.Context, timeout time.Duration) (net.Conn, *hostexec.Detached, error) {
+	var started *hostexec.Detached
 	conn, err := dialOrStartAt(ctx, f.socket, func(context.Context) (appStart, error) {
 		start, err := startDesktop(f.launch)
 		if start != nil {
-			started = start.(*desktopStart)
+			started = start.(*hostexec.Detached)
 			f.t.Cleanup(started.Stop)
 			if f.started != nil {
 				f.started()
@@ -154,7 +154,7 @@ func TestColdStartReachesTheStartedDesktopInItsOwnSession(t *testing.T) {
 	conn, started, err := fake.start(context.Background(), 20*time.Second)
 	testutil.FailErr(t, "fake.start failed", err)
 	_ = conn.Close()
-	pid := started.cmd.Process.Pid
+	pid := started.PID()
 	if sid, err := unix.Getsid(pid); err != nil || sid != pid {
 		t.Fatalf("desktop session = %d, %v; want its own session %d", sid, err, pid)
 	}
@@ -208,7 +208,7 @@ func TestATimedOutStartStopsOnlyTheSessionItStarted(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "did not finish starting") {
 		t.Fatalf("timeout = %v", err)
 	}
-	groupGone(t, started.cmd.Process.Pid)
+	groupGone(t, started.PID())
 	raw, err := os.ReadFile(childPID)
 	testutil.FailErr(t, "read file", err)
 	child, _ := strconv.Atoi(string(raw))
@@ -228,7 +228,7 @@ func TestCancellationKillsAStartThatIgnoresTermination(t *testing.T) {
 	if err == nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancel = %v", err)
 	}
-	groupGone(t, started.cmd.Process.Pid)
+	groupGone(t, started.PID())
 }
 
 func TestNoGraphicalSessionStartsNothing(t *testing.T) {
@@ -277,51 +277,4 @@ func TestOnlyAnInstallerControlledLauncherStarts(t *testing.T) {
 	if linuxDesktopLauncher != "/usr/libexec/painted-wolf-code/pw-launch" {
 		t.Fatalf("installed launcher %q is not the desktop file's program", linuxDesktopLauncher)
 	}
-}
-
-func TestStoppingAReapedDesktopNeverSignalsItsReleasedGroup(t *testing.T) {
-	fake := newFakeDesktop(t, "fail")
-	owned, err := startDesktop(fake.launch)
-	testutil.FailErr(t, "start failed", err)
-	started := owned.(*desktopStart)
-	<-started.done
-	if started.cmd.ProcessState == nil || !started.reaped {
-		t.Fatal("desktop leader was not actually reaped")
-	}
-	bystander := exec.Command("sleep", "60")
-	testutil.FailErr(t, "bystander start", bystander.Start())
-	defer func() { _ = bystander.Process.Kill(); _ = bystander.Wait() }()
-	started.signalGroup = func(osprocess.Incarnation, syscall.Signal) error {
-		t.Error("Stop tried to signal a group after releasing its leader")
-		return nil
-	}
-	started.Stop()
-	if err := bystander.Process.Signal(syscall.Signal(0)); err != nil {
-		t.Fatalf("unrelated process did not survive post-exit cleanup: %v", err)
-	}
-}
-
-func TestStoppingKeepsTheExitedLeaderUntilItsStubbornChildIsKilled(t *testing.T) {
-	fake := newFakeDesktop(t, "stubborn-family")
-	owned, err := startDesktop(fake.launch)
-	testutil.FailErr(t, "start failed", err)
-	started := owned.(*desktopStart)
-	t.Cleanup(started.Stop)
-	testutil.WaitFor(t, "the stubborn descendant is ready", func() bool {
-		_, err := os.Stat(filepath.Join(fake.base, "child.ready"))
-		return err == nil
-	})
-	var signals []syscall.Signal
-	started.signalGroup = func(leader osprocess.Incarnation, sig syscall.Signal) error {
-		if _, err := os.Stat("/proc/" + strconv.Itoa(started.cmd.Process.Pid)); err != nil {
-			t.Errorf("leader identity was released before group signal %v: %v", sig, err)
-		}
-		signals = append(signals, sig)
-		return osprocess.SignalGroup(leader, sig)
-	}
-	started.Stop()
-	if len(signals) != 2 || signals[0] != syscall.SIGTERM || signals[1] != syscall.SIGKILL {
-		t.Fatalf("group settlement signals = %v", signals)
-	}
-	groupGone(t, started.cmd.Process.Pid)
 }

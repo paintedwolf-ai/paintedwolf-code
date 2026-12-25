@@ -567,7 +567,7 @@ func TestGuardedLaunchCountsItsProgram(t *testing.T) {
 	before := programLaunches.Count("true")
 	guard.configure(cmd)
 	testutil.FailErr(t, "start true", cmd.Start())
-	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd))
+	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd, nil))
 	_ = guard.wait(cmd)
 	if got := programLaunches.Count("true") - before; got != 1 {
 		t.Fatalf("one launch of true counted %d", got)

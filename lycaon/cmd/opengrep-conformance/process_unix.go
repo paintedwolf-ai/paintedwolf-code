@@ -6,87 +6,37 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"sync"
 	"syscall"
 
-	"github.com/lycaon/lycaon/internal/osprocess"
+	hostexec "github.com/lycaon/lycaon/internal/exec"
 )
 
 type evaluationProcess struct {
-	mu      sync.Mutex
-	leader  osprocess.Incarnation
-	members []osprocess.Incarnation
-	cmd     *exec.Cmd
+	cmd   *exec.Cmd
+	group *hostexec.ProcessGroup
 }
 
 func newEvaluationProcess(cmd *exec.Cmd) (*evaluationProcess, error) {
-	process := &evaluationProcess{cmd: cmd}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Cancel = func() error { process.kill(); return nil }
-	return process, nil
+	return &evaluationProcess{cmd: cmd}, nil
 }
 
-func (p *evaluationProcess) started(pid int) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if inc, ok := osprocess.IncarnationOf(pid); ok {
-		p.leader = inc
-	} else {
-		p.leader = osprocess.Incarnation{PID: pid}
-	}
-	return nil
+func (p *evaluationProcess) start() (err error) {
+	p.group, err = hostexec.StartHostGroup(p.cmd)
+	return err
 }
 
-func (p *evaluationProcess) close() {}
+// wait returns once the scanner and every worker it left have ended.
+func (p *evaluationProcess) wait() error { return p.group.Wait() }
 
-func (p *evaluationProcess) kill() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.leader.PID <= 0 && p.cmd.Process != nil {
-		if inc, ok := osprocess.IncarnationOf(p.cmd.Process.Pid); ok {
-			p.leader = inc
-		}
-	}
-	if p.leader.PID <= 0 {
-		return
-	}
-	if p.leader.Alive() {
-		p.snapshotSessionLocked()
-		_ = osprocess.SignalGroup(p.leader, syscall.SIGKILL)
-		_ = osprocess.Signal(p.leader, syscall.SIGKILL)
-	}
-	for _, member := range p.members {
-		_ = osprocess.Signal(member, syscall.SIGKILL)
+func (p *evaluationProcess) close() {
+	if p.group != nil {
+		p.group.Stop()
+		_ = p.group.Wait()
 	}
 }
 
 func (p *evaluationProcess) sample() (processMemorySample, error) {
-	p.mu.Lock()
-	pid := p.leader.PID
-	if p.leader.Alive() {
-		p.snapshotSessionLocked()
-	}
-	p.mu.Unlock()
-	return processGroupMemory(pid)
-}
-
-func (p *evaluationProcess) snapshotSessionLocked() {
-	members, _ := osprocess.SessionMembers(p.leader.PID)
-	for _, inc := range members {
-		if inc.PID == p.leader.PID {
-			continue
-		}
-		seen := false
-		for _, existing := range p.members {
-			if existing == inc {
-				seen = true
-				break
-			}
-		}
-		if !seen {
-			p.members = append(p.members, inc)
-		}
-	}
+	return processGroupMemory(p.cmd.Process.Pid)
 }
 
 func vanishedProcess(err error) bool { return os.IsNotExist(err) || errors.Is(err, syscall.ESRCH) }

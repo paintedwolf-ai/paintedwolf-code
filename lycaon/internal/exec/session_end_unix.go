@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/exec/internal/procsignal"
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
@@ -38,7 +39,7 @@ func defaultSessionOps() sessionOps {
 		inSession:      osprocess.Incarnation.InSession,
 		incarnationOf:  osprocess.IncarnationOf,
 		phase:          osprocess.Incarnation.Phase,
-		signalProcess:  osprocess.Signal,
+		signalProcess:  procsignal.Signal,
 		endLimit:       sessionEndLimit,
 	}
 }
@@ -289,5 +290,33 @@ func (e *sessionEnd) refusing() []error {
 
 // err names what the end left running, or could not look for.
 func (e *sessionEnd) err() error {
-	return errors.Join(append(e.refusing(), e.overdue, e.unlisted, e.unproven)...)
+	cause := errors.Join(append(e.refusing(), e.overdue, e.unlisted, e.unproven)...)
+	if cause == nil {
+		return nil
+	}
+	left := &unended{cause: cause}
+	for _, inc := range e.known {
+		if e.mayRun(inc) {
+			left.programs = append(left.programs, inc)
+		}
+	}
+	return left
+}
+
+// unended is an incomplete end together with the command's programs that it is
+// known to have left. Whom an end only suspects is not among them.
+type unended struct {
+	cause    error
+	programs []osprocess.Incarnation
+}
+
+func (u *unended) Error() string { return u.cause.Error() }
+func (u *unended) Unwrap() error { return u.cause }
+
+func leftPrograms(err error) []osprocess.Incarnation {
+	var left *unended
+	if errors.As(err, &left) {
+		return left.programs
+	}
+	return nil
 }

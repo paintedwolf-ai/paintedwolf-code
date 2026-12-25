@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/exec/internal/procsignal"
 	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
@@ -52,7 +53,7 @@ func read(ctx context.Context, program string) ([]byte, int, error) {
 	var identity osprocess.Incarnation
 	command.Cancel = func() error {
 		<-identityReady
-		return osprocess.SignalGroup(identity, syscall.SIGKILL)
+		return procsignal.SignalGroup(identity, syscall.SIGKILL)
 	}
 	command.WaitDelay = 250 * time.Millisecond
 	output := &boundedOutput{}

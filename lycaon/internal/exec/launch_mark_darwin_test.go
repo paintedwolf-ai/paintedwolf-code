@@ -17,6 +17,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/exec/internal/procsignal"
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/sandboxmark"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -78,7 +79,7 @@ func resolvedDaemonPID(t *testing.T, pidPath string) int {
 		return err == nil && pid > 1
 	})
 	if incarnation, ok := osprocess.IncarnationOf(pid); ok {
-		t.Cleanup(func() { _ = osprocess.Signal(incarnation, syscall.SIGKILL) })
+		t.Cleanup(func() { _ = procsignal.Signal(incarnation, syscall.SIGKILL) })
 	}
 	return pid
 }

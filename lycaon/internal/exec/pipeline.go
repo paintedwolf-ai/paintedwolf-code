@@ -419,10 +419,7 @@ func startWiredStages(ctx context.Context, wired []wiredStage, plan LaunchPlan, 
 			_ = wired[i].pipeWriter.Close()
 			wired[i].pipeWriter = nil
 		}
-		err = wired[i].guard.onStarted(wired[i].cmd)
-		if err == nil && record != nil {
-			err = record(wired[i].cmd.Process.Pid)
-		}
+		err = wired[i].guard.onStarted(wired[i].cmd, record)
 		if err == nil {
 			err = plan.confirmStage(ctx, wired[i].cmd, firstStage+i)
 		}

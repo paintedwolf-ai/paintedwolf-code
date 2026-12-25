@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/exec/internal/procsignal"
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -41,7 +42,7 @@ func TestUnixGuardKillsGroupAfterLeaderIsReaped(t *testing.T) {
 	cmd := exec.CommandContext(ctx, "sh", "-c", script)
 	guard.configure(cmd)
 	testutil.FailErr(t, "start leader", cmd.Start())
-	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd))
+	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd, nil))
 
 	grandchild := waitForPIDFile(t, pidFile)
 
@@ -80,7 +81,7 @@ func TestReapedSessionReuseNeverSignalsStandInProcess(t *testing.T) {
 		cmd := exec.CommandContext(ctx, "true")
 		g.configure(cmd)
 		testutil.FailErr(t, "start leader", cmd.Start())
-		testutil.FailErr(t, "onStarted", g.onStarted(cmd))
+		testutil.FailErr(t, "onStarted", g.onStarted(cmd, nil))
 		testutil.FailErr(t, "guard wait", g.wait(cmd))
 
 		// Simulate the emptied session ID being reused by bystander after reap.
@@ -90,7 +91,7 @@ func TestReapedSessionReuseNeverSignalsStandInProcess(t *testing.T) {
 		}
 		g.ops.signalGroup = func(leader osprocess.Incarnation, sig syscall.Signal) error {
 			groupSignals = append(groupSignals, leader)
-			return osprocess.SignalGroup(leader, sig)
+			return procsignal.SignalGroup(leader, sig)
 		}
 
 		// Simulate the TerminateGrace fallback timer firing after reap, then release.
@@ -125,7 +126,7 @@ func TestReapedSessionReuseNeverSignalsStandInProcess(t *testing.T) {
 		cmd0 := exec.CommandContext(ctx, "true")
 		g0.configure(cmd0)
 		testutil.FailErr(t, "start stage 0", cmd0.Start())
-		testutil.FailErr(t, "onStarted stage 0", g0.onStarted(cmd0))
+		testutil.FailErr(t, "onStarted stage 0", g0.onStarted(cmd0, nil))
 
 		rawGuard1, err := newRunGuard(ProcessPriorityNormal)
 		testutil.FailErr(t, "newRunGuard 1", err)
@@ -135,7 +136,7 @@ func TestReapedSessionReuseNeverSignalsStandInProcess(t *testing.T) {
 		defer func() { _ = stdin1.Close() }()
 		rawGuard1.configure(cmd1)
 		testutil.FailErr(t, "start stage 1", cmd1.Start())
-		testutil.FailErr(t, "onStarted stage 1", rawGuard1.onStarted(cmd1))
+		testutil.FailErr(t, "onStarted stage 1", rawGuard1.onStarted(cmd1, nil))
 
 		// Stage 0 finishes and is reaped while stage 1 is still running; its
 		// session ID is then taken by bystander before terminateWired runs.
@@ -211,7 +212,7 @@ func TestMemberReplacedBetweenScanAndSignalReceivesNoSignal(t *testing.T) {
 	cmd := exec.CommandContext(ctx, "true")
 	g.configure(cmd)
 	testutil.FailErr(t, "start leader", cmd.Start())
-	testutil.FailErr(t, "onStarted", g.onStarted(cmd))
+	testutil.FailErr(t, "onStarted", g.onStarted(cmd, nil))
 
 	// During the pre-reap snapshot, the member PID was observed with an earlier
 	// start timestamp; before signal delivery it exited and bystander took its PID.
@@ -401,14 +402,14 @@ func startGuardedPTY(t *testing.T, child closeChild) (*ptySession, *unixGuard, o
 	cmd := exec.Command("/bin/sh", "-c", child.script)
 	main, err := startWithPTY(cmd, normalizeWinSize(WinSize{}))
 	testutil.FailErr(t, "start pty", err)
-	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd))
+	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd, nil))
 	leader, ok := osprocess.IncarnationOf(cmd.Process.Pid)
 	if !ok {
 		t.Fatal("leader incarnation unreadable")
 	}
 	session := &ptySession{main: main, cmd: cmd, guard: guard}
 	t.Cleanup(func() {
-		_ = osprocess.Signal(leader, syscall.SIGKILL)
+		_ = procsignal.Signal(leader, syscall.SIGKILL)
 		_ = session.Wait()
 		_ = main.Close()
 	})
@@ -451,13 +452,13 @@ func refusedTermination(_ *testing.T, s *ptySession, g *unixGuard) func() {
 	signalProcess, signalGroup := g.ops.signalProcess, g.ops.signalGroup
 	g.ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
 		if !accept.Load() {
-			return osprocess.ErrUnidentified
+			return procsignal.ErrUnidentified
 		}
 		return signalProcess(inc, sig)
 	}
 	g.ops.signalGroup = func(inc osprocess.Incarnation, sig syscall.Signal) error {
 		if !accept.Load() {
-			return osprocess.ErrUnidentified
+			return procsignal.ErrUnidentified
 		}
 		return signalGroup(inc, sig)
 	}
@@ -470,7 +471,7 @@ func refusedTermination(_ *testing.T, s *ptySession, g *unixGuard) func() {
 
 // failedLookup refuses every signal and every incarnation lookup.
 func failedLookup(_ *testing.T, _ *ptySession, g *unixGuard) func() {
-	refuse := func(osprocess.Incarnation, syscall.Signal) error { return osprocess.ErrUnidentified }
+	refuse := func(osprocess.Incarnation, syscall.Signal) error { return procsignal.ErrUnidentified }
 	g.ops.signalProcess = refuse
 	g.ops.signalGroup = refuse
 	g.ops.incarnationOf = func(int) (osprocess.Incarnation, bool) { return osprocess.Incarnation{}, false }
@@ -544,7 +545,7 @@ func TestPTYCloseReturnsUnconfirmedOnPartialDescendantDelivery(t *testing.T) {
 		t.Fatal("leader ended despite refused leader signals")
 	}
 
-	testutil.FailErr(t, "kill leader for background settlement", osprocess.Signal(leader, syscall.SIGKILL))
+	testutil.FailErr(t, "kill leader for background settlement", procsignal.Signal(leader, syscall.SIGKILL))
 	_ = session.Wait()
 	if !leader.Ended() {
 		t.Fatal("leader still exists after background settlement")
@@ -615,7 +616,7 @@ func TestPTYCloseAwaitsEscalationAfterAcceptedTerm(t *testing.T) {
 			t.Fatal("leader ended despite rejected SIGKILL")
 		}
 
-		testutil.FailErr(t, "kill leader for background settlement", osprocess.Signal(leader, syscall.SIGKILL))
+		testutil.FailErr(t, "kill leader for background settlement", procsignal.Signal(leader, syscall.SIGKILL))
 		_ = session.Wait()
 		if !leader.Ended() {
 			t.Fatal("leader still exists after background settlement")
@@ -656,7 +657,7 @@ func TestPTYCloseAwaitsEscalationAfterAcceptedTerm(t *testing.T) {
 			t.Fatal("leader ended despite rejected supervised escalation")
 		}
 
-		testutil.FailErr(t, "kill leader for background settlement", osprocess.Signal(leader, syscall.SIGKILL))
+		testutil.FailErr(t, "kill leader for background settlement", procsignal.Signal(leader, syscall.SIGKILL))
 		_ = session.Wait()
 		if !leader.Ended() {
 			t.Fatal("leader still exists after background settlement")
@@ -679,7 +680,7 @@ func TestPTYCloseAwaitsEscalationAfterAcceptedTerm(t *testing.T) {
 				termOnce.Do(func() { close(termDelivered) })
 				return true
 			}
-			return osprocess.Signal(inc, syscall.SIGKILL) == nil
+			return procsignal.Signal(inc, syscall.SIGKILL) == nil
 		}
 
 		closeErr := make(chan error, 1)

@@ -111,15 +111,12 @@ import "C"
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"sync"
-	"syscall"
-	"time"
 	"unsafe"
 
 	"github.com/lycaon/lycaon/internal/configdir"
@@ -239,39 +236,6 @@ func NewLaunch() (Launch, error) {
 	return Launch{dir: dir}, nil
 }
 
-// Settle kills only live processes with this launch's mark after its leader exits
-// and returns the count of distinct processes ended.
-func (m Launch) Settle() (int, error) {
-	if m.dir == "" {
-		return 0, nil
-	}
-	seen := make(map[osprocess.Incarnation]struct{})
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		procs, searchErr := Processes(m.dir)
-		if searchErr == nil && len(procs) == 0 {
-			return len(seen), nil
-		}
-		var signalErr error
-		for _, inc := range procs {
-			switch err := osprocess.Signal(inc, syscall.SIGKILL); {
-			case err == nil:
-				seen[inc] = struct{}{}
-			case !errors.Is(err, os.ErrProcessDone):
-				signalErr = errors.Join(signalErr, err)
-			}
-		}
-		if signalErr != nil {
-			return len(seen), fmt.Errorf("stop marked sandbox processes: %w", signalErr)
-		}
-		// Search again for a child forked before the preceding signal took effect.
-		if time.Now().After(deadline) {
-			return len(seen), errors.Join(errors.New("marked sandbox processes did not settle"), searchErr)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-}
-
 func create() (string, error) {
 	root, err := configdir.Root()
 	if err != nil {
@@ -349,10 +313,9 @@ func ListeningUnixSockets(owner Owner) []string {
 	if len(dirs) == 0 {
 		return nil
 	}
-	procs, err := processesUnderMarks(dirs)
-	if err != nil || len(procs) == 0 {
-		return nil
-	}
+	// A search that missed a process has still found others, and each socket's
+	// process is checked again by its audit token.
+	procs, _ := processesUnderMarks(dirs)
 	seen := make(map[string]struct{})
 	var out []string
 	for _, inc := range procs {

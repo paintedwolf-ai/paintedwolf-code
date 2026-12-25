@@ -24,7 +24,7 @@ func TestPhaseFollowsAProcessToItsEnd(t *testing.T) {
 		t.Fatalf("started process phase = %v, want running", got)
 	}
 	reach := func(sig syscall.Signal, want Phase) {
-		testutil.FailErr(t, "signal the process", Signal(inc, sig))
+		testutil.FailErr(t, "signal the process", cmd.Process.Signal(sig))
 		testutil.WaitFor(t, "the signal takes effect", func() bool { return inc.Phase() == want })
 	}
 	reach(syscall.SIGSTOP, PhaseStopped)

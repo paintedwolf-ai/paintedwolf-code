@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/exec/internal/procsignal"
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -116,7 +117,7 @@ func TestReaperKeepsDirectoriesUntilEveryProgramHasEnded(t *testing.T) {
 		}, false},
 		"it cannot be read": {func(m *mortalProcesses, inc osprocess.Incarnation) {
 			m.phases[inc] = osprocess.PhaseUnknown
-			m.answers[inc] = func(syscall.Signal) error { return osprocess.ErrUnidentified }
+			m.answers[inc] = func(syscall.Signal) error { return procsignal.ErrUnidentified }
 		}, false},
 		"it ended before": {(*mortalProcesses).end, true},
 	}
@@ -233,6 +234,24 @@ func TestReaperKillsEveryMarkedProcessBeforeItRemovesDirectories(t *testing.T) {
 	}
 	if !removesDirectory(t, "+b/nowhere/mark\n", ops) || len(table.sessions) > 0 {
 		t.Errorf("processes %v survived, or the directory did", table.sessions)
+	}
+}
+
+// Not finding anybody because no search works proves nothing. The mark stays with
+// the directories, so that a later look can still find who ran under it.
+func TestReaperKeepsTheMarkOfASearchThatNeverWorks(t *testing.T) {
+	for _, fails := range []bool{false, true} {
+		mark := filepath.Join(t.TempDir(), "mark")
+		testutil.FailErr(t, "create mark", os.Mkdir(mark, 0o700))
+		ops := newMortalProcesses().companion()
+		if fails {
+			ops.markedProcesses = func(string) ([]osprocess.Incarnation, error) { return nil, syscall.ENOMEM }
+		}
+		removed := removesDirectory(t, "+b"+mark+"\n", ops)
+		_, err := os.Stat(mark)
+		if removed == fails || errors.Is(err, os.ErrNotExist) == fails {
+			t.Errorf("every search fails: %t; the directory was removed: %t, looking for the mark returned %v", fails, removed, err)
+		}
 	}
 }
 

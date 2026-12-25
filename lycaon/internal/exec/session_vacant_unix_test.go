@@ -105,6 +105,36 @@ func TestSessionIsOverOnlyWhenItsListingShowsNobody(t *testing.T) {
 	}
 }
 
+// A listing during which the keeper ended does not count: the session ID may have
+// been given away. The end goes on with another member as the keeper, and only
+// without one does it leave a program that it never listed.
+func TestAKeeperThatEndsDuringAListingIsReplaced(t *testing.T) {
+	leader, member := osprocess.Incarnation{PID: trackedSession, Start: 1}, osprocess.Incarnation{PID: 101, Start: 2}
+	unlisted := osprocess.Incarnation{PID: 102, Start: 3}
+	for _, another := range []bool{true, false} {
+		t.Run(fmt.Sprintf("another member runs %t", another), func(t *testing.T) {
+			table := newMortalProcesses()
+			table.sessions[leader], table.sessions[unlisted] = trackedSession, trackedSession
+			known := []osprocess.Incarnation{leader}
+			if another {
+				table.sessions[member] = trackedSession
+				known = append(known, member)
+			}
+			table.listed = func() { table.end(leader) }
+			ops := table.companion().sessionOps
+			signals := recordSignals(&ops)
+			err := ops.newSessionEnd(leader, false, known).run()
+			_, left := table.sessions[unlisted]
+			if left == another || (err == nil) != another {
+				t.Errorf("the end returned %v and left the unlisted program: %t", err, left)
+			}
+			if !another && len(signals.to(unlisted.PID)) > 0 {
+				t.Errorf("the unlisted program got %v", signals.to(unlisted.PID))
+			}
+		})
+	}
+}
+
 // The guard and the companion forget a program only when it is proven to have
 // ended, whatever a look at it returns.
 func TestAProgramIsForgottenOnlyWhenItHasEnded(t *testing.T) {

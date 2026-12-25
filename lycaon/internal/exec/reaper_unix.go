@@ -243,19 +243,7 @@ func reapWithOps(in io.Reader, ops reaperOps) {
 			marks = append(marks, entry.path)
 			looks = append(looks, func() error { return ops.killMarked(entry.path) })
 		case reaperSupervisor:
-			// It ends the programs below it by itself and stays until the kernel knows
-			// none of them any more. Should it have been gone before, only a listing of
-			// its session shows who is left, except programs that started a session of
-			// their own.
-			asked := ops.signalSupervisor(entry.leader, true)
-			end := ops.newSessionEnd(entry.leader, false, []osprocess.Incarnation{entry.leader})
-			looks = append(looks, func() error {
-				err := end.lookAgain()
-				if err == nil && !asked {
-					err = ops.everyoneListed()
-				}
-				return err
-			})
+			looks = append(looks, ops.askSupervisor(entry.leader))
 		case reaperProcess:
 			_ = ops.signalProcess(entry.leader, syscall.SIGKILL)
 			looks = append(looks, func() error {
@@ -283,6 +271,23 @@ func reapWithOps(in io.Reader, ops reaperOps) {
 	}
 	for _, mark := range marks {
 		sandboxmark.Remove(mark)
+	}
+}
+
+// askSupervisor asks a supervisor to end its command and returns the look that
+// says why it may not have. It ends the programs below it by itself and stays until
+// the kernel knows none of them any more. Should it have been gone before, only a
+// listing of its session shows who is left, except programs that started a session
+// of their own.
+func (ops reaperOps) askSupervisor(leader osprocess.Incarnation) func() error {
+	asked := ops.signalSupervisor(leader, true)
+	end := ops.newSessionEnd(leader, false, []osprocess.Incarnation{leader})
+	return func() error {
+		err := end.lookAgain()
+		if err == nil && !asked {
+			err = ops.everyoneListed()
+		}
+		return err
 	}
 }
 

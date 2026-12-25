@@ -23,7 +23,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"unsafe"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -44,11 +43,11 @@ type recordedStream struct {
 // logStreamSource reads kernel sandbox reports from the unified log.
 type logStreamSource struct {
 	stateRoot string
-	track     ProcessTracker
+	custody   ProcessCustody
 }
 
-func newRefusalSource(stateRoot string, track ProcessTracker) refusalSource {
-	return logStreamSource{stateRoot: stateRoot, track: track}
+func newRefusalSource(stateRoot string, custody ProcessCustody) refusalSource {
+	return logStreamSource{stateRoot: stateRoot, custody: custody}
 }
 
 func (s logStreamSource) open(ctx context.Context, selfPID int) (io.ReadCloser, func() error, error) {
@@ -71,8 +70,8 @@ func (s logStreamSource) open(ctx context.Context, selfPID int) (io.ReadCloser, 
 	}
 	s.record(cmd.Process.Pid)
 	forget := func() {}
-	if s.track != nil {
-		forget = s.track(cmd.Process.Pid)
+	if s.custody.Track != nil {
+		forget = s.custody.Track(cmd.Process.Pid)
 	}
 	wait := func() error {
 		err := cmd.Wait()
@@ -92,7 +91,7 @@ func (logStreamSource) mark(message string) {
 	C.confine_refusal_mark(cMessage)
 }
 
-// reclaim stops a recorded stream only when its PID and start time match.
+// reclaim ends the stream of an earlier engine, whose record goes with it.
 func (s logStreamSource) reclaim() {
 	path := s.path()
 	if path == "" {
@@ -103,11 +102,12 @@ func (s logStreamSource) reclaim() {
 		return
 	}
 	var prior recordedStream
-	if json.Unmarshal(data, &prior) != nil || prior.PID <= 0 || prior.PID == os.Getpid() {
+	if json.Unmarshal(data, &prior) != nil || prior.PID <= 0 || prior.PID == os.Getpid() || s.custody.End == nil {
 		return
 	}
-	_ = osprocess.Signal(osprocess.Incarnation{PID: prior.PID, Start: prior.Start}, syscall.SIGTERM)
-	_ = os.Remove(path)
+	if s.custody.End(osprocess.Incarnation{PID: prior.PID, Start: prior.Start}) == nil {
+		_ = os.Remove(path)
+	}
 }
 
 func (s logStreamSource) record(pid int) {

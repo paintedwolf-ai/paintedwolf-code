@@ -121,7 +121,7 @@ func TestPreparedGroupRefusesRemovedCaptureAfterOwnerRegistration(t *testing.T) 
 			_ = cmd.Wait()
 		}
 	}()
-	testutil.FailErr(t, "register native owner without releasing payload", guard.onStarted(cmd))
+	testutil.FailErr(t, "register native owner without releasing payload", guard.onStarted(cmd, nil))
 	if _, err := os.Stat(filepath.Join(root, "effect")); !os.IsNotExist(err) {
 		t.Fatal("owner registration released payload")
 	}
