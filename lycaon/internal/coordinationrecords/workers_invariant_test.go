@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -24,7 +25,7 @@ type realRosterSource struct {
 }
 
 func (s *realRosterSource) BoardWorkers(ctx context.Context, sessionID string) ([]api.BoardWorker, error) {
-	return s.roster.Workers(ctx, sessionID)
+	return s.roster.Board(ctx, sessionID)
 }
 
 func (s *realRosterSource) WorkerTasks(context.Context, string) ([]api.WorkerTask, error) {
@@ -95,7 +96,7 @@ func TestRecordsWorkerIDsAlwaysAppearInWorkers(t *testing.T) {
 		Charter: api.WorkerTaskCharter{Goal: "coordinate nested work"},
 	})
 	testutil.FailErr(t, "create open worker", err)
-	_, err = records.Messages.Send(ctx, rootCoord, workerrecords.Op{ID: "msg-open"}, wOpen.WorkerID, workerrecords.MessageSpec{
+	_, err = records.AppendMessage(ctx, rootCoord, workerrecords.Op{ID: "msg-open"}, wOpen.WorkerID, workerrecords.MessageSpec{
 		Body: "please start",
 	})
 	testutil.FailErr(t, "send to open worker", err)
@@ -105,7 +106,7 @@ func TestRecordsWorkerIDsAlwaysAppearInWorkers(t *testing.T) {
 		Charter: api.WorkerTaskCharter{Goal: "finished audit"},
 	})
 	testutil.FailErr(t, "create closed worker", err)
-	_, err = records.Messages.Send(ctx, rootCoord, workerrecords.Op{ID: "msg-closed"}, wClosed.WorkerID, workerrecords.MessageSpec{
+	_, err = records.AppendMessage(ctx, rootCoord, workerrecords.Op{ID: "msg-closed"}, wClosed.WorkerID, workerrecords.MessageSpec{
 		Body: "audit done",
 	})
 	testutil.FailErr(t, "send to closed worker", err)
@@ -118,16 +119,15 @@ func TestRecordsWorkerIDsAlwaysAppearInWorkers(t *testing.T) {
 		Charter: api.WorkerTaskCharter{Goal: "inspect submodule"},
 	})
 	testutil.FailErr(t, "create nested worker", err)
-	_, err = records.Messages.Send(ctx, openCoord, workerrecords.Op{ID: "msg-nested"}, wNested.WorkerID, workerrecords.MessageSpec{
+	_, err = records.AppendMessage(ctx, openCoord, workerrecords.Op{ID: "msg-nested"}, wNested.WorkerID, workerrecords.MessageSpec{
 		Body: "check submodule",
 	})
 	testutil.FailErr(t, "send to nested worker", err)
 
 	roster := workerroster.Source{
-		Records:   records,
-		Jobs:      noopJobs{},
-		Decisions: noopDecisions{},
-		Touches:   noopTouches{},
+		Reader:  workerops.Reader{Records: records, Jobs: noopJobs{}, Decisions: noopDecisions{}},
+		Touches: noopTouches{},
+		Shown:   workerroster.NewShownQuestions(),
 	}
 	src := &realRosterSource{records: records, roster: roster, sessionProject: testdbseed.DefaultProjectID}
 	overlays := staticOverlaySource{
@@ -161,26 +161,26 @@ func TestRecordsWorkerIDsAlwaysAppearInWorkers(t *testing.T) {
 		{
 			name: "coordinating_worker",
 			deps: coordinationrecords.Deps{
-				SessionID:        "sess-open",
-				ParentSessionID:  "root",
-				HandoffSessionID: "root",
-				IsWorker:         true,
-				WorkerID:         wOpen.WorkerID,
-				Workers:          src,
-				Overlays:         overlays,
+				SessionID:       "sess-open",
+				ParentSessionID: "root",
+				RootSessionID:   "root",
+				IsWorker:        true,
+				WorkerID:        wOpen.WorkerID,
+				Workers:         src,
+				Overlays:        overlays,
 			},
 			wantWorkers: []string{wOpen.WorkerID, wNested.WorkerID},
 		},
 		{
 			name: "nested_leaf_worker",
 			deps: coordinationrecords.Deps{
-				SessionID:        "sess-nested",
-				ParentSessionID:  "root",
-				HandoffSessionID: "sess-open",
-				IsWorker:         true,
-				WorkerID:         wNested.WorkerID,
-				Workers:          src,
-				Overlays:         overlays,
+				SessionID:       "sess-nested",
+				ParentSessionID: "sess-open",
+				RootSessionID:   "root",
+				IsWorker:        true,
+				WorkerID:        wNested.WorkerID,
+				Workers:         src,
+				Overlays:        overlays,
 			},
 			wantWorkers: []string{wNested.WorkerID},
 		},
