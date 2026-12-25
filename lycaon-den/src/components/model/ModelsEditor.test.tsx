@@ -4,11 +4,14 @@ import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { ModelsEditor } from "./ModelsEditor.tsx";
 import { createAppStore } from "../../store/app-state.ts";
 import { createSettingsStore } from "../../store/settings-store.ts";
+import { LycaonApiError } from "../../api/http.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import type { ModelPolicy, ModelPolicyPatch, ProviderMeta } from "../../api/types.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { mockProjectsStore } from "../../test/projects-fixture.ts";
 import { providerModel } from "../../test/provider-fixtures.ts";
 import { wireProject } from "../../api/mocks/project-fixture.ts";
+import { assertNamedControl } from "../../test/controls.ts";
 
 const catalog: ProviderMeta[] = [
   {
@@ -336,5 +339,76 @@ describe("ModelsEditor", () => {
     settingsStore.actions.setProviders({ providers: [] });
     await vi.advanceTimersByTimeAsync(400);
     expect(client.updateModelPolicySettings).not.toHaveBeenCalled();
+  });
+
+  it("reloads stored project settings when auto-save or override clear conflicts", async () => {
+    const fresher: ModelPolicy = {
+      ...policy,
+      coordinator: { provider_id: "ollama", model: "llama3.1" },
+      lists_version: "v2",
+    };
+    const settingsStore = createSettingsStore({
+      providers: catalog,
+      modelPolicy: { ...policy },
+    });
+    const conflict = new LycaonApiError("changed", 409, API_ERROR_CODE.SETTINGS_CHANGED);
+    const getModelPolicySettings = vi.fn(async (projectId?: string) => (
+      projectId ? fresher : policy
+    ));
+    const updateModelPolicySettings = vi.fn().mockRejectedValue(conflict);
+    const client = mockClient({ getModelPolicySettings, updateModelPolicySettings });
+
+    const { getByTestId } = renderEditor(settingsStore, client);
+
+    await waitFor(() => getByTestId("lite-model-picker"));
+    fireEvent.click(getByTestId("lite-model-picker"));
+    await waitFor(() => screen.getByTestId("lite-model-picker-list"));
+    fireEvent.click(screen.getByTestId("lite-model-picker-option-ollama-llama3.1"));
+
+    await waitFor(() => expect(settingsStore.state.modelPolicy?.lists_version).toBe("v2"));
+    expect(settingsStore.state.error).toBe("changed");
+
+    fireEvent.click(getByTestId("project-override-toggle"));
+    await waitFor(() => expect(updateModelPolicySettings).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(getModelPolicySettings).toHaveBeenCalledWith(expect.any(String)));
+  });
+
+  it("saves thinking overrides with lists_version and reloads on conflict", async () => {
+    const ref = { provider_id: "openai", model: "gpt-4o-mini" };
+    const withThinking: ModelPolicy = {
+      ...policy,
+      thinking_overrides: [{ ...ref, mode: "application" }],
+    };
+    const cleared: ModelPolicy = {
+      ...policy,
+      thinking_overrides: [],
+      lists_version: "v2",
+    };
+    const settingsStore = createSettingsStore({
+      providers: catalog,
+      modelPolicy: withThinking,
+    });
+    const updateModelPolicySettings = vi.fn()
+      .mockResolvedValueOnce(cleared)
+      .mockRejectedValueOnce(new LycaonApiError("changed", 409, API_ERROR_CODE.SETTINGS_CHANGED));
+    const getModelPolicySettings = vi.fn(async (projectId?: string) => (
+      projectId ? { ...cleared, lists_version: "v3" } : policy
+    ));
+    const client = mockClient({ getModelPolicySettings, updateModelPolicySettings });
+
+    renderEditor(settingsStore, client);
+
+    await waitFor(() => screen.getByTestId("thinking-overrides-toggle"));
+    fireEvent.click(assertNamedControl(screen.getByTestId("thinking-overrides-toggle"), "checkbox"));
+    await waitFor(() => expect(updateModelPolicySettings).toHaveBeenCalledWith(
+      { thinking_overrides: [], lists_version: "v1" },
+      expect.any(String),
+    ));
+    expect(settingsStore.state.modelPolicy?.lists_version).toBe("v2");
+
+    settingsStore.actions.setModelPolicy({ ...withThinking, lists_version: "v2" });
+    await waitFor(() => screen.getByTestId("thinking-overrides-toggle"));
+    fireEvent.click(assertNamedControl(screen.getByTestId("thinking-overrides-toggle"), "checkbox"));
+    await waitFor(() => expect(settingsStore.state.modelPolicy?.lists_version).toBe("v3"));
   });
 });
