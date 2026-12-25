@@ -107,7 +107,7 @@ func TestListActiveReservations(t *testing.T) {
 func TestReserveLetsAWorkerKeepItsPathsAcrossRounds(t *testing.T) {
 	ctx := context.Background()
 	sqlDB := openCallTestDB(t)
-	queue := worker.NewSQLServices(sqlDB, 1).Queue
+	queue := worker.NewSQLServices(sqlDB, 0).Queue
 	task := func(id string) api.WorkerTask {
 		return api.WorkerTask{ID: id, ParentSessionID: "sess-a", AgentType: "implementer", Prompt: "p", Brief: "b"}
 	}

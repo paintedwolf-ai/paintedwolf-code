@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -35,7 +36,6 @@ func TestDelegationCloseoutWithoutSecurityEvidenceGatePending(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	testdbseed.InsertChildSession(t, sqlDB, "child-closeout", "sess-closeout")
 	records := workerrecords.New(sqlDB)
 	actor := workerrecords.Actor{SessionID: "sess-closeout", Role: workerrecords.RoleCoordinator, PrincipalID: "sess-closeout"}
 	planned, err := records.CreateWorker(ctx, actor, workerrecords.Op{ID: "create-leg-1"}, workerrecords.WorkerSpec{
@@ -43,7 +43,6 @@ func TestDelegationCloseoutWithoutSecurityEvidenceGatePending(t *testing.T) {
 		AgentType:      "implementer",
 		ScopeMode:      workerrecords.ScopeWrite,
 		Charter:        api.WorkerTaskCharter{Goal: "implement landed change"},
-		ChildSessionID: "child-closeout",
 		BlueprintPath:  "plans/test.md",
 		WorkflowWorkID: "leg-1",
 		Criteria:       []string{"job:complete"},
@@ -51,29 +50,20 @@ func TestDelegationCloseoutWithoutSecurityEvidenceGatePending(t *testing.T) {
 	testutil.FailErr(t, "CreateWorker", err)
 	jobID := "job-closeout-plan"
 	now := timelayout.Format(time.Now().UTC())
-	_, err = sqlDB.ExecContext(
-		ctx,
-		`INSERT INTO worker_jobs (id, project_id, workspace_path, parent_session_id, child_session_id, agent_type, prompt, brief, execution_target, status, created_at)
-		 VALUES (?, ?, ?, 'sess-closeout', 'child-closeout', 'implementer', 'fixture', 'fixture', 'local', 'complete', ?)`,
-		jobID, testdbseed.DefaultProjectID, projectDir, now,
-	)
-	testutil.FailErr(t, "insert settled plan job", err)
-	_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "round-leg-1"}, planned.WorkerID, workerrecords.RoundSpec{
-		JobID: jobID, ExecutionTarget: "local",
+	queue := worker.NewSQLServices(sqlDB, 1).Queue
+	workerseed.SendNext(t, sqlDB, queue, planned.WorkerID, api.WorkerTask{
+		ID: jobID, ParentSessionID: "sess-closeout", WorkspacePath: projectDir, WorkflowWorkID: "leg-1",
+		AgentType: "implementer", Prompt: "fixture", Brief: "fixture",
 	})
-	testutil.FailErr(t, "AdmitRound", err)
-	_, err = sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('res-closeout-1', ?, 'complete', ?)`, jobID, now)
-	testutil.FailErr(t, "insert worker_results", err)
-	_, err = db.New(sqlDB).SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now), JobID: jobID})
-	testutil.FailErr(t, "SettleWorkerRoundByJob", err)
+	round := workerseed.Finish(t, sqlDB, queue, workerseed.Claim(t, queue, jobID), api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)})
 	_, err = db.New(sqlDB).RecordWorkerResultCriteriaOutcomes(ctx, db.RecordWorkerResultCriteriaOutcomesParams{
 		CriteriaOutcomesJson: workerrecords.EncodeCriteriaOutcomes([]workerrecords.CriterionOutcome{{Criterion: "job:complete", Passed: true}}),
-		ResultID:             "res-closeout-1",
+		ResultID:             round.ResultID,
 	})
 	testutil.FailErr(t, "RecordWorkerResultCriteriaOutcomes", err)
 	_, err = sqlDB.ExecContext(ctx, `INSERT INTO landed_changes (id, worker_job_id, canonical_path, created_at) VALUES ('land-closeout-1', ?, ?, ?)`, jobID, projectDir, now)
 	testutil.FailErr(t, "insert landed_changes", err)
-	_, err = records.SetChange(ctx, actor, workerrecords.Op{ID: "land-leg-1"}, "res-closeout-1", workerrecords.Change{
+	_, err = records.SetChange(ctx, actor, workerrecords.Op{ID: "land-leg-1"}, round.ResultID, workerrecords.Change{
 		State: workerrecords.ChangeLanded, LandedChangeID: "land-closeout-1",
 	})
 	testutil.FailErr(t, "SetChange landed", err)

@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 	"pgregory.net/rapid"
@@ -248,12 +249,11 @@ func (r *convergeRun) step(rt *rapid.T) {
 			&hitl.ContentApplyResolve{Decision: wire.ContentApplyReject})
 		testutil.FailErr(t, "resolve checkpoint", err)
 	case kind == "worker":
-		id, err := r.world.h.Workers.Queue.Enqueue(ctx, wire.WorkerTask{
+		id := workerseed.Send(t, r.world.h.DB, r.world.h.Workers.Queue, wire.WorkerTask{
 			Prompt: "converge", Brief: "converge", ParentSessionID: chat, ProjectID: r.world.project.ID,
 			WorkspaceRootID: r.world.project.Roots[0].ID, WorkspacePath: r.world.dir, AgentType: "implementer",
 			Scope: &wire.TaskScope{Mode: wire.TaskScopeModeRead},
-		})
-		testutil.FailErr(t, "enqueue worker", err)
+		}).JobID
 		r.workers[chat] = append(r.workers[chat], id)
 	case kind == "cancel" && len(r.workers[chat]) > 0:
 		id := r.workers[chat][0]

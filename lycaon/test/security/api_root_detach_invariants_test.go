@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -38,7 +39,7 @@ func TestI13ForcedDetachLeavesNoRootDependents(t *testing.T) {
 	sess := OpenAPIPostJSON[wire.Session](t, base, "/v1/sessions", nil,
 		`{"project_id":"`+project.ID+`","posture":"build"}`, http.StatusAccepted)
 
-	_, err := h.Workers.Queue.Enqueue(ctx, wire.WorkerTask{
+	workerseed.Send(t, h.DB, h.Workers.Queue, wire.WorkerTask{
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ID:              "job-detach-i13",
@@ -47,10 +48,9 @@ func TestI13ForcedDetachLeavesNoRootDependents(t *testing.T) {
 		WorkspaceRootID: rootID,
 		WorkspacePath:   dir,
 		AgentType:       "implementer",
-		Status:          wire.WorkerStatusRunning,
 		Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeRead},
 	})
-	testutil.FailErr(t, "enqueue worker", err)
+	workerseed.Claim(t, h.Workers.Queue, "job-detach-i13")
 
 	req := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+project.ID+"/roots/"+rootID+"?force=true", nil)
 	w := httptest.NewRecorder()
@@ -83,7 +83,6 @@ func TestGuardedDetachReturnsRootBusy(t *testing.T) {
 	httpSrv := httptest.NewServer(h.Server)
 	t.Cleanup(httpSrv.Close)
 	base := httpSrv.URL
-	ctx := t.Context()
 
 	dir := t.TempDir()
 	project := CreateAPIProjectAtPath(t, base, dir)
@@ -92,7 +91,7 @@ func TestGuardedDetachReturnsRootBusy(t *testing.T) {
 	sess := OpenAPIPostJSON[wire.Session](t, base, "/v1/sessions", nil,
 		`{"project_id":"`+project.ID+`","posture":"build"}`, http.StatusAccepted)
 
-	_, err := h.Workers.Queue.Enqueue(ctx, wire.WorkerTask{
+	workerseed.Send(t, h.DB, h.Workers.Queue, wire.WorkerTask{
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ID:              "job-busy",
@@ -101,9 +100,8 @@ func TestGuardedDetachReturnsRootBusy(t *testing.T) {
 		WorkspaceRootID: rootID,
 		WorkspacePath:   dir,
 		AgentType:       "implementer",
-		Status:          wire.WorkerStatusRunning,
 	})
-	testutil.FailErr(t, "enqueue", err)
+	workerseed.Claim(t, h.Workers.Queue, "job-busy")
 
 	req := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+project.ID+"/roots/"+rootID, nil)
 	w := httptest.NewRecorder()

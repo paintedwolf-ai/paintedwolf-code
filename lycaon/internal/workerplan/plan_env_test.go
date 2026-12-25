@@ -13,8 +13,10 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -96,6 +98,8 @@ func (s *fakeSecurity) CheckSession(context.Context, string, string) error { ret
 type planEnv struct {
 	db        *db.Store
 	records   *workerrecords.Store
+	queue     *worker.SQLQueue
+	running   map[string]*api.WorkerTask
 	coord     workerrecords.Actor
 	plans     *fakePlans
 	approvals *fakeApprovals
@@ -126,6 +130,8 @@ func newPlanEnv(t *testing.T) *planEnv {
 	e := &planEnv{
 		db:        sqlDB,
 		records:   workerrecords.New(sqlDB),
+		queue:     worker.NewSQLServices(sqlDB, 0).Queue,
+		running:   map[string]*api.WorkerTask{},
 		coord:     workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID},
 		plans:     &fakePlans{docs: map[string]*api.Blueprint{}},
 		approvals: &fakeApprovals{approved: true},
@@ -183,32 +189,19 @@ func (e *planEnv) workflowRun(t *testing.T, runID, phase string) {
 	e.runs.active = &api.WorkflowRun{ID: runID, CurrentPhase: phase}
 }
 
-// startRound admits a round of workerID on a new job.
+// startRound sends workerID a round whose job runs.
 func (e *planEnv) startRound(t *testing.T, workerID, jobID string) {
 	t.Helper()
-	now := timelayout.Format(time.Now().UTC())
-	_, err := e.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (
-			id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at
-		) VALUES (?, ?, ?, 'implementer', 'running', 'prompt', 'brief', ?)`,
-		jobID, testdbseed.DefaultProjectID, e.coord.SessionID, now)
-	testutil.FailErr(t, "insert job "+jobID, err)
-	_, err = e.records.AdmitRound(t.Context(), e.coord, workerrecords.Op{ID: "round:" + jobID}, workerID, workerrecords.RoundSpec{
-		JobID: jobID, ExecutionTarget: "local",
+	workerseed.SendNext(t, e.db, e.queue, workerID, api.WorkerTask{
+		ID: jobID, ParentSessionID: e.coord.SessionID, AgentType: "implementer", Prompt: "prompt", Brief: "brief",
 	})
-	testutil.FailErr(t, "admit round "+jobID, err)
+	e.running[jobID] = workerseed.Claim(t, e.queue, jobID)
 }
 
-// settleRound delivers jobID's result and returns the result id.
+// settleRound completes jobID and returns the result id.
 func (e *planEnv) settleRound(t *testing.T, jobID string) string {
 	t.Helper()
-	now := timelayout.Format(time.Now().UTC())
-	resultID := "res-" + jobID
-	_, err := e.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`,
-		resultID, jobID, now)
-	testutil.FailErr(t, "insert result "+jobID, err)
-	_, err = db.New(e.db).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now), JobID: jobID})
-	testutil.FailErr(t, "settle round "+jobID, err)
-	return resultID
+	return workerseed.Finish(t, e.db, e.queue, e.running[jobID], api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)}).ResultID
 }
 
 func (e *planEnv) recordOutcomes(t *testing.T, resultID string, outcomes ...workerrecords.CriterionOutcome) {

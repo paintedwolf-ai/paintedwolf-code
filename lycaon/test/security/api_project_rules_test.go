@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -65,8 +66,7 @@ rules:
 	}
 	testutil.FailErr(t, "enqueue defaults", worker.ApplyEnqueueDefaults(&task,
 		project.ProjectScope{ProjectID: p.ID, WorkspacePath: projectDir}, worker.DefaultWorkersConfig()))
-	jobID, err := h.Workers.Queue.Enqueue(ctx, task)
-	testutil.FailErr(t, "enqueue worker job", err)
+	jobID := workerseed.Send(t, h.DB, h.Workers.Queue, task).JobID
 	child, err := h.Sessions.Manager.Workers.SpawnChild(ctx, parent.ID, wire.SpawnChildRequest{
 		AgentType:   "implementer",
 		Prompt:      "attempt project write",

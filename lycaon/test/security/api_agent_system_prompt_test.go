@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -26,7 +27,7 @@ func TestWorkerSpawnUsesAgentSystemPrompt(t *testing.T) {
 	dir := t.TempDir()
 	parent, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
 	testutil.FailErr(t, "create session in store", err)
-	jobID, err := h.Workers.Queue.Enqueue(ctx, api.WorkerTask{
+	jobID := workerseed.Send(t, h.DB, h.Workers.Queue, api.WorkerTask{
 		ProjectID:       testdbseed.DefaultProjectID,
 		WorkspacePath:   dir,
 		ParentSessionID: parent.ID,
@@ -34,8 +35,7 @@ func TestWorkerSpawnUsesAgentSystemPrompt(t *testing.T) {
 		Prompt:          "add handler",
 		Brief:           "add handler",
 		ExecutionTarget: api.ExecutionTargetLocal,
-	})
-	testutil.FailErr(t, "Enqueue failed", err)
+	}).JobID
 	child, err := mgr.Workers.SpawnChild(ctx, parent.ID, api.SpawnChildRequest{
 		AgentType:   orchestration.ProfileImplementer,
 		Prompt:      "add handler",

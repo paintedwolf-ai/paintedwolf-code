@@ -20,7 +20,7 @@ func open(t testing.TB, handle db.Handle) (db.ReadHandle, *worker.SQLQueue) {
 	if !ok {
 		t.Fatalf("test database %T has no read snapshots", handle)
 	}
-	return database, worker.NewSQLServices(database, 1).Queue
+	return database, worker.NewSQLServices(database, 0).Queue
 }
 
 func (linkedSeeder) Send(t testing.TB, handle db.Handle, task api.WorkerTask) (string, string) {

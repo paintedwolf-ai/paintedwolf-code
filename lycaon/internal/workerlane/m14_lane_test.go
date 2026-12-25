@@ -60,12 +60,12 @@ func TestLaneKeepsWorkAcrossRoundsOnARealBranch(t *testing.T) {
 		t.Fatalf("work did not survive the correction round: %v", err)
 	}
 
-	f.round(t, "job-2", "result-2", "")
+	f.round(t, "job-2", "")
 	_, err := f.db.ExecContext(t.Context(), `INSERT INTO landed_changes (id, worker_job_id, canonical_path, created_at) VALUES ('landed-job-1', 'job-1', '/repo', '2026-11-12T00:00:00Z')`)
 	testutil.FailErr(t, "landing receipt", err)
-	_, err = f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "land-real"}, "result-1", workerrecords.Change{State: workerrecords.ChangeLanded, LandedChangeID: "landed-job-1"})
+	_, err = f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "land-real"}, f.first, workerrecords.Change{State: workerrecords.ChangeLanded, LandedChangeID: "landed-job-1"})
 	testutil.FailErr(t, "land", err)
-	refreshed := admit("real-3", workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeLanded, LastResultID: "result-1"})
+	refreshed := admit("real-3", workerlane.Facts{Write: true, HasLane: true, LastChange: workerlane.ChangeLanded, LastResultID: f.first})
 	if refreshed.Root == first.Root || refreshed.Action != workerlane.ActionRefresh {
 		t.Fatalf("landing lane = %+v", refreshed)
 	}

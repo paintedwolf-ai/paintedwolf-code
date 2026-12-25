@@ -90,7 +90,7 @@ func TestWatchCoordinatorRecoveryProjectsDurableFactsBySession(t *testing.T) {
 	scans := scan.NewSQLStore(database)
 	decisions := sessiondecisions.NewSQL(database)
 	now := time.Date(2026, 5, 1, 16, 0, 0, 0, time.UTC)
-	workers := worker.NewSQLServices(database, 1).Queue
+	workers := worker.NewSQLServices(database, 0).Queue
 	parents, children := map[string]string{}, map[string]string{}
 	for _, key := range []string{"first", "second"} {
 		sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{}, projectID)

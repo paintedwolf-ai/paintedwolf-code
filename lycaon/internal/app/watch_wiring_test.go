@@ -96,7 +96,7 @@ func TestCoordinatorWatchStoreAndSchedulerWiring(t *testing.T) {
 		t.Fatal("expected session lease to park")
 	}
 
-	workers := worker.NewSQLServices(database, 1).Queue
+	workers := worker.NewSQLServices(database, 0).Queue
 	workerseed.Send(t, database, workers, wire.WorkerTask{ID: "job-w1", ParentSessionID: "sess-1", AgentType: "implementer", Prompt: "work", Brief: "work"})
 	workerseed.Claim(t, workers, "job-w1")
 	child := workerseed.OpenChat(t, database, workers, "job-w1")
