@@ -57,16 +57,38 @@ func (s *Lifecycle) accessChanged(w http.ResponseWriter) {
 // databaseOperation names one change that a person approved.
 type databaseOperation struct{ session, id string }
 
-// beginDatabaseOperation admits one request at a time for an operation. Only
-// its commit writes a receipt, so while the operation runs, a missing receipt
-// does not mean that nothing was saved.
-func (s *Lifecycle) beginDatabaseOperation(w http.ResponseWriter, session, id string) (end func(), ok bool) {
+// databaseOperationState is what this process knows of an operation.
+type databaseOperationState int
+
+const (
+	operationRunning databaseOperationState = iota
+	operationChecked
+)
+
+// beginDatabaseChange admits an operation's change once. Until end, a missing
+// receipt does not mean that nothing was saved.
+func (s *Lifecycle) beginDatabaseChange(w http.ResponseWriter, session, id string) (end func(), ok bool) {
 	key := databaseOperation{session: session, id: id}
-	if _, running := s.databaseOperations.LoadOrStore(key, struct{}{}); running {
-		s.responses.Fail(w, wire.ApiErrorCodeDatabaseCommitUnconfirmed, "the change may still be saved; check it before starting another one")
+	if _, known := s.databaseOperations.LoadOrStore(key, operationRunning); known {
+		s.commitUnconfirmed(w)
 		return nil, false
 	}
 	return func() { s.databaseOperations.Delete(key) }, true
+}
+
+// beginDatabaseCheck closes the operation to a change that has not arrived
+// yet, so that a missing receipt stays the last word on it.
+func (s *Lifecycle) beginDatabaseCheck(w http.ResponseWriter, session, id string) (ok bool) {
+	state, _ := s.databaseOperations.LoadOrStore(databaseOperation{session: session, id: id}, operationChecked)
+	if state == operationRunning {
+		s.commitUnconfirmed(w)
+		return false
+	}
+	return true
+}
+
+func (s *Lifecycle) commitUnconfirmed(w http.ResponseWriter) {
+	s.responses.Fail(w, wire.ApiErrorCodeDatabaseCommitUnconfirmed, "the change may still be saved; check it before starting another one")
 }
 
 // withoutDatabase reports an answer about the caller's authority: it has no

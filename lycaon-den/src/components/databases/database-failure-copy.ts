@@ -22,11 +22,16 @@ export function databaseFailureCopy(error: unknown, otherwise: string, next = ""
   return [error.message, error.suggestedAction].filter(Boolean).join(" ") || otherwise;
 }
 
+/** True when the host says that a change may be saved although the request failed. */
+export function databaseMayHaveSaved(error: unknown): boolean {
+  return error instanceof LycaonApiError && isApiErrorCodeDatabaseCommitUnsettled(error.code);
+}
+
 /**
  * True when the host's answer settles that nothing was saved. A receipt check
  * is settled only by an answer about the receipt itself.
  */
 export function nothingSaved(error: unknown, checking: boolean): boolean {
   if (!(error instanceof LycaonApiError)) return false;
-  return checking ? isApiErrorCodeDatabaseReceiptRefusal(error.code) : !isApiErrorCodeDatabaseCommitUnsettled(error.code);
+  return checking ? isApiErrorCodeDatabaseReceiptRefusal(error.code) : !databaseMayHaveSaved(error);
 }

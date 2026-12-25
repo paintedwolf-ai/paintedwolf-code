@@ -20,6 +20,7 @@ import (
 // operandReasonPrograms holds a program for each reason one command can cause.
 var operandReasonPrograms = map[projectpaths.OperandReason]string{
 	projectpaths.OperandArguments:    `dirname one two`,
+	projectpaths.OperandExpected:     `sleep soon`,
 	projectpaths.OperandEmptyOrNUL:   `cat ""`,
 	projectpaths.OperandLineBreak:    "native_path -- \"name\n\"",
 	projectpaths.OperandNullDevice:   `readlink /dev/null`,
@@ -79,6 +80,38 @@ func TestEveryOperandReasonHasARealProducer(t *testing.T) {
 			out := callComposedProgram(t, f, program)
 			if out.Refusal == nil || out.Refusal.Code != policycode.CommandOperandInvalid.String() || out.Refusal.DeliveryFailure != nil || out.Refusal.Details["operand_reason"] != string(reason) {
 				t.Fatalf("outcome=%+v refusal=%+v", out, out.Refusal)
+			}
+		})
+	}
+}
+
+// A command that checks its words itself says why it refused one, like the
+// commands whose grammar refuses it.
+func TestCommandsSayWhyTheyRefuseAWord(t *testing.T) {
+	for program, reason := range map[string]projectpaths.OperandReason{
+		"sleep":                          projectpaths.OperandArguments,
+		"sleep 99999999999h":             projectpaths.OperandExpected,
+		"kill":                           projectpaths.OperandArguments,
+		"kill -s HUP %1":                 projectpaths.OperandExpected,
+		"pkill":                          projectpaths.OperandArguments,
+		"pgrep '('":                      projectpaths.OperandExpected,
+		"lsof -i nowhere":                projectpaths.OperandExpected,
+		"curl --max-time soon localhost": projectpaths.OperandExpected,
+		"head -n few x.txt":              projectpaths.OperandExpected,
+		"git diff --unified=few":         projectpaths.OperandExpected,
+		"mkdir -m few folder":            projectpaths.OperandExpected,
+		"jq --indent few . x.json":       projectpaths.OperandExpected,
+		"read 1bad <<< x":                projectpaths.OperandExpected,
+		"git -C":                         projectpaths.OperandArguments,
+	} {
+		t.Run(program, func(t *testing.T) {
+			f := newComposedProgramFixture(t)
+			out := callComposedProgram(t, f, program)
+			if out.Refusal == nil || out.Refusal.Code != policycode.CommandOperandInvalid.String() || out.Refusal.DeliveryFailure != nil || out.Refusal.Details["operand_reason"] != string(reason) {
+				t.Fatalf("outcome=%+v refusal=%+v", out, out.Refusal)
+			}
+			if expected, ok := out.Refusal.Details["reason"].(string); reason == projectpaths.OperandExpected && (!ok || expected == "") {
+				t.Fatalf("does not say what was expected: %+v", out.Refusal)
 			}
 		})
 	}

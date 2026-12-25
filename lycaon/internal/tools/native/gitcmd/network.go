@@ -260,7 +260,7 @@ func authorizeRepoNetwork(ctx context.Context, p Prepared, tc tools.ToolContext,
 	urls, err := gitexec.ResolveRemoteURLs(ctx, repoRoot, intent)
 	if err != nil {
 		writeLine(stderr, fmt.Sprintf("fatal: %s: '%s' does not appear to be a git repository [COMMAND_OPERAND_INVALID]", p.command.spec.Name, intent.Remote))
-		return admittedRemotes{}, &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{"command": p.command.spec.Name, "word": intent.Remote, "expected": "a configured remote or a repository URL", "reason": "Git cannot resolve the remote to a URL."}}
+		return admittedRemotes{}, operandInvalid(p.command.spec, intent.Remote, "a configured remote or a repository URL")
 	}
 	admitted := admittedRemotes{urls: urls}
 	for _, rawURL := range urls {
@@ -523,19 +523,19 @@ func authorizeRemote(ctx context.Context, p Prepared, dir, rawURL string, push b
 	}
 	if err := gitargv.ValidateCloneURL(rawURL); err != nil {
 		writeLine(stderr, fmt.Sprintf("fatal: %s: invalid remote '%s' [COMMAND_OPERAND_INVALID]", p.command.spec.Name, rawURL))
-		return &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{"command": p.command.spec.Name, "word": rawURL, "expected": "a safe remote URL", "reason": "The remote is not a URL or path Git can fetch from safely."}}
+		return operandInvalid(p.command.spec, rawURL, "a remote URL or a repository path that Git can fetch from safely")
 
 	}
 	if remoteHelperURL.MatchString(rawURL) {
 		writeLine(stderr, fmt.Sprintf("fatal: %s: remote helper '%s' is not available [COMMAND_OPERAND_INVALID]", p.command.spec.Name, rawURL))
-		return &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{"command": p.command.spec.Name, "word": rawURL, "expected": "a remote over https, http, ssh or git, or a local repository", "reason": "A remote helper runs a local program the URL names."}}
+		return operandInvalid(p.command.spec, rawURL, "a remote over https, http, ssh or git, or a local repository")
 	}
 	host := remoteNetworkHost(rawURL)
 	if host == "" {
 		local, ok := gitargv.LocalCloneSourcePath(rawURL)
 		if !ok {
 			writeLine(stderr, fmt.Sprintf("fatal: %s: invalid remote '%s' [COMMAND_OPERAND_INVALID]", p.command.spec.Name, rawURL))
-			return &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{"command": p.command.spec.Name, "word": rawURL, "expected": "a local repository path or file:// URL", "reason": "Git cannot name a local repository from the remote."}}
+			return operandInvalid(p.command.spec, rawURL, "a local repository path or file:// URL")
 		}
 		if !filepath.IsAbs(local) {
 			local = filepath.Join(dir, local)

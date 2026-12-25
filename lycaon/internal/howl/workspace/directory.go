@@ -189,7 +189,7 @@ func (d *Directory) transfer(ctx context.Context, db *sql.DB, load bool) (result
 		return err
 	}
 	defer func() {
-		if _, err := conn.ExecContext(context.WithoutCancel(ctx), "DETACH DATABASE durable"); err != nil {
+		if err := sqlconn.Change(context.WithoutCancel(ctx), conn, "DETACH DATABASE durable"); err != nil {
 			d.closed = true
 			_ = conn.Close()
 			_ = db.Close()

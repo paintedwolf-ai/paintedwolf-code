@@ -18,6 +18,7 @@ import (
 
 // Review is the immutable proposal and its disposition. JournalIDs are
 // references into the host source ledger, never a second source recovery log.
+// Results says what became of each file when not all of them were saved.
 type Review struct {
 	Intent     relation.Intent
 	Preview    relation.Preview
@@ -26,6 +27,7 @@ type Review struct {
 	State      ReviewState
 	Reason     relation.ReviewReason
 	JournalIDs []string
+	Results    []FileResult
 }
 type Propose func(context.Context, relation.Intent) (relation.Preview, []string, error)
 

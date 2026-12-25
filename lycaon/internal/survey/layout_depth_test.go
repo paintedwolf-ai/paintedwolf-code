@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func TestLayoutDepthBoundsTheMetadataWalk(t *testing.T) {
@@ -40,7 +41,7 @@ func TestRepoRequestRejectsNegativeDepthBeforeAnyProbe(t *testing.T) {
 	depth := int64(-1)
 	_, err := (&RepoTool{}).Survey(t.Context(), RepoRequest{Bundle: "layout_overview", LayoutDepth: &depth}, tools.ToolContext{})
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != policycode.CommandOperandInvalid || reject.Data["minimum"] != int64(0) {
+	if reject == nil || reject.Code != policycode.CommandOperandInvalid || reject.Data["operand_reason"] != string(projectpaths.OperandExpected) {
 		t.Fatalf("negative depth refusal = %+v (%v)", reject, err)
 	}
 }

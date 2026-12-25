@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -545,25 +546,30 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 
 // jobSignal maps the catalog's TERM/INT/KILL, by name or number, to the
 // status a stopped job settles with and the signal's name.
-func jobSignal(signal string) (status int, name string, err error) {
+func jobSignal(signal string) (status int, name string, ok bool) {
 	switch signal {
 	case "TERM", "15":
-		return 143, "TERM", nil
+		return 143, "TERM", true
 	case "INT", "2":
-		return 130, "INT", nil
+		return 130, "INT", true
 	case "KILL", "9":
-		return 137, "KILL", nil
+		return 137, "KILL", true
 	}
-	return 0, "", toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"signal": signal, "expected": "TERM, INT or KILL"})
+	return 0, "", false
+}
+
+// refuseSignal refuses a signal that a job does not take.
+func refuseSignal(command, form, signal string) error {
+	return projectpaths.RefuseOperandEarly(command, form, signal, "TERM, INT or KILL")
 }
 
 // Signal accepts the catalog's TERM/INT/KILL. A job's signal requests the
 // job's stop; a process descended from a job is signaled itself, by its
 // kernel instance. Acknowledgement is not proof of exit.
 func (j *SessionJobs) Signal(ctx context.Context, reference, signal string) error {
-	status, name, err := jobSignal(signal)
-	if err != nil {
-		return err
+	status, name, ok := jobSignal(signal)
+	if !ok {
+		return refuseSignal("kill", "", signal)
 	}
 	handle, err := j.Resolve(reference)
 	if err != nil {

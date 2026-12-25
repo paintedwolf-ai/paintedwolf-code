@@ -31,19 +31,19 @@ func OwnsEnvironmentName(name string) bool {
 // zero unclosed workspace write descriptors) — no guest-visible completion
 // nonce or marker is used.
 type BootstrapConfig struct {
-	Mode              ExecutionMode
-	Code              string
-	Script            string
-	Module            string
-	CLI               string
-	ConsoleEntry      string
-	CWD               string
-	Args              []string
-	PackagesMount     string
-	ScratchMount      string
-	ActivatePath      string
-	HTTPBridgePath    string
-	DatabaseNamespace string
+	Mode           ExecutionMode
+	Code           string
+	Script         string
+	Module         string
+	CLI            string
+	ConsoleEntry   string
+	CWD            string
+	Args           []string
+	PackagesMount  string
+	ScratchMount   string
+	ActivatePath   string
+	HTTPBridgePath string
+	DatabaseNames  string
 }
 
 // BuildBootstrapArgv returns the isolated CPython argv (`python3 -I -B -c <bootstrap>`)
@@ -61,16 +61,16 @@ func BuildBootstrapArgv(cfg BootstrapConfig) ([]string, error) {
 // TrustedBootstrapSource renders the trusted Python bootstrap preamble for cfg.
 func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 	inv := Invocation{
-		DatabaseNamespace: cfg.DatabaseNamespace,
-		Mode:              cfg.Mode,
-		Code:              cfg.Code,
-		Script:            cfg.Script,
-		Module:            cfg.Module,
-		CLI:               cfg.CLI,
-		ConsoleEntry:      cfg.ConsoleEntry,
-		CWD:               cfg.CWD,
-		Args:              cfg.Args,
-		HTTPBridgePath:    cfg.HTTPBridgePath,
+		DatabaseNames:  cfg.DatabaseNames,
+		Mode:           cfg.Mode,
+		Code:           cfg.Code,
+		Script:         cfg.Script,
+		Module:         cfg.Module,
+		CLI:            cfg.CLI,
+		ConsoleEntry:   cfg.ConsoleEntry,
+		CWD:            cfg.CWD,
+		Args:           cfg.Args,
+		HTTPBridgePath: cfg.HTTPBridgePath,
 	}
 	if err := inv.Validate(); err != nil {
 		return "", err
@@ -88,35 +88,35 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 	}
 
 	payload := struct {
-		MaxBodyBytes      int      `json:"max_body_bytes"`
-		Mode              string   `json:"mode"`
-		Code              string   `json:"code"`
-		Script            string   `json:"script"`
-		Module            string   `json:"module"`
-		CLI               string   `json:"cli"`
-		ConsoleEntry      string   `json:"console_entry,omitempty"`
-		CWD               string   `json:"cwd"`
-		Args              []string `json:"args"`
-		PackagesMount     string   `json:"packages_mount"`
-		ScratchMount      string   `json:"scratch_mount"`
-		DatabaseNamespace string   `json:"database_namespace,omitempty"`
-		ActivatePath      string   `json:"activate_path,omitempty"`
-		HTTPBridgePath    string   `json:"http_bridge_path,omitempty"`
+		MaxBodyBytes   int      `json:"max_body_bytes"`
+		Mode           string   `json:"mode"`
+		Code           string   `json:"code"`
+		Script         string   `json:"script"`
+		Module         string   `json:"module"`
+		CLI            string   `json:"cli"`
+		ConsoleEntry   string   `json:"console_entry,omitempty"`
+		CWD            string   `json:"cwd"`
+		Args           []string `json:"args"`
+		PackagesMount  string   `json:"packages_mount"`
+		ScratchMount   string   `json:"scratch_mount"`
+		DatabaseNames  string   `json:"database_names,omitempty"`
+		ActivatePath   string   `json:"activate_path,omitempty"`
+		HTTPBridgePath string   `json:"http_bridge_path,omitempty"`
 	}{
-		MaxBodyBytes:      limits.HTTPRequestBodyBytes,
-		Mode:              string(cfg.Mode),
-		Code:              cfg.Code,
-		Script:            cfg.Script,
-		Module:            cfg.Module,
-		CLI:               cfg.CLI,
-		ConsoleEntry:      cfg.ConsoleEntry,
-		CWD:               cwd,
-		Args:              cfg.Args,
-		PackagesMount:     pkgMount,
-		ScratchMount:      scratch,
-		DatabaseNamespace: inv.DatabaseNamespace,
-		ActivatePath:      activatePath,
-		HTTPBridgePath:    inv.HTTPBridgePath,
+		MaxBodyBytes:   limits.HTTPRequestBodyBytes,
+		Mode:           string(cfg.Mode),
+		Code:           cfg.Code,
+		Script:         cfg.Script,
+		Module:         cfg.Module,
+		CLI:            cfg.CLI,
+		ConsoleEntry:   cfg.ConsoleEntry,
+		CWD:            cwd,
+		Args:           cfg.Args,
+		PackagesMount:  pkgMount,
+		ScratchMount:   scratch,
+		DatabaseNames:  inv.DatabaseNames,
+		ActivatePath:   activatePath,
+		HTTPBridgePath: inv.HTTPBridgePath,
 	}
 	if payload.Args == nil {
 		payload.Args = []string{}
@@ -385,25 +385,35 @@ def _pw_install_interruptible_sleep():
 
     time.sleep = _pw_sleep
 
-def _pw_install_database_paths(namespace):
+def _pw_install_database_paths(names_pattern):
     # Route managed namespace directory listings through the host bridge and
     # stop direct file operations on those operands with a typed host stop.
-    import builtins, io, json, stat as _stat
+    import builtins, io, json, re, stat as _stat
     device = "/.pw_workspace/query"
     raw_open = builtins.open
-    labels = ("@" + namespace, "$" + namespace)
+    address = re.compile(rf"[@$](?:({names_pattern})/?|((?:{names_pattern})/.+))", re.DOTALL)
+    variable = re.compile(names_pattern)
+
+    class _Variables(dict):
+        def __missing__(self, key):
+            if variable.fullmatch(os.fsdecode(key)):
+                return b"@" + os.fsencode(key)
+            raise KeyError(key)
+
+    # The variable reads as its address. If the host could not read which name
+    # the databases have, each form of it does.
+    if names_pattern.isidentifier():
+        os.environ[names_pattern] = "@" + names_pattern
+    else:
+        os.environ._data = _Variables(os.environ._data)
 
     def managed(path):
         try:
             name = os.fsdecode(os.fspath(path))
         except TypeError:
             return None
-        for label in labels:
-            if name == label or name == label + "/":
-                return "@" + namespace
-            if name.startswith(label + "/"):
-                return "@" + namespace + name[len(label):]
-        return None
+        found = address.fullmatch(name)
+        return "@" + (found[1] or found[2]) if found else None
 
     def request(**fields):
         payload = json.dumps(fields).encode()
@@ -413,11 +423,13 @@ def _pw_install_database_paths(namespace):
             return json.loads(channel.read().decode())
 
     def refuse(target, operation):
-        request(action="protected", root=target, operation=operation)
+        err = request(action="protected", root=target, operation=operation).get("error")
+        if err:
+            raise OSError(err)
         raise PermissionError(1, "PYTHON_DATABASE_PROTECTED", target)
 
-    def names():
-        reply = request(action="list", root="@" + namespace)
+    def names(target):
+        reply = request(action="list", root=target)
         err = reply.get("error")
         if err:
             raise OSError(err)
@@ -459,8 +471,8 @@ def _pw_install_database_paths(namespace):
             return self.path
 
     class _Listing:
-        def __init__(self, folder):
-            self._items = iter([_Entry(folder, n) for n in names()])
+        def __init__(self, target, folder):
+            self._items = iter([_Entry(folder, n) for n in names(target)])
 
         def __iter__(self):
             return self
@@ -496,7 +508,7 @@ def _pw_install_database_paths(namespace):
             return raw_listdir(path)
         if entry(target) != "dir":
             raise NotADirectoryError(20, "Not a directory", path)
-        return names()
+        return names(target)
 
     def scandir(path="."):
         target = managed(path)
@@ -504,7 +516,7 @@ def _pw_install_database_paths(namespace):
             return raw_scandir(path)
         if entry(target) != "dir":
             raise NotADirectoryError(20, "Not a directory", path)
-        return _Listing(os.fsdecode(os.fspath(path)))
+        return _Listing(target, os.fsdecode(os.fspath(path)))
 
     def stat_of(original):
         def call(*args, **kwargs):
@@ -537,9 +549,8 @@ def _pw_bootstrap():
     cfg = json.loads(%[1]q)
     for _k in ("%[3]s",):
         os.environ.pop(_k, None)
-    if cfg.get("database_namespace"):
-        os.environ[cfg["database_namespace"]] = "@" + cfg["database_namespace"]
-        _pw_install_database_paths(cfg["database_namespace"])
+    if cfg.get("database_names"):
+        _pw_install_database_paths(cfg["database_names"])
     scratch = cfg["scratch_mount"]
     for _k in ("%[4]s",):
         os.environ[_k] = scratch

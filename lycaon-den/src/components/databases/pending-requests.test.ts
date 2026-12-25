@@ -46,20 +46,14 @@ describe.each(Object.entries(states))("a request that is %s", (name, { open, wai
   it("cannot follow the end of the same request", () => {
     const request = new PendingRequests<string>().start("key", at("committing"));
     request?.update({ state: "ended", message: "saved" });
-    request?.update({ state, message: "late" });
-    expect(request?.value).toMatchObject({ state: "ended", message: "saved" });
+    request?.update({ state, message: "late", generation: 4 });
+    expect(request?.value).toEqual({ ...at("ended"), message: "saved", work: undefined });
   });
 
   it("holds what it works on until it ends", () => {
     const request = new PendingRequests<string>().start("key", at("reviewing"));
     request?.update({ state });
     expect(request?.value.work).toBe(state === "ended" ? undefined : "file");
-  });
-
-  it("gives way to a receipt, whatever was said before", () => {
-    const request = new PendingRequests<string>().start("key", at(state));
-    request?.update({ state: "ended", message: "saved", generation: 4 });
-    expect(request?.value).toMatchObject({ state: "ended", message: "saved", generation: 4 });
   });
 
   it("is let go once it was seen only if it ended", () => {
