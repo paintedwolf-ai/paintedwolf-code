@@ -56,7 +56,7 @@ type keptWorker struct {
 	result  map[string]string
 	results []string
 	refused map[string]bool
-	// full is a volume with no room for a file of the recovery folder.
+	// full is a volume with no room for a copy in the recovery folder.
 	full bool
 }
 
@@ -72,8 +72,8 @@ func newKeptWorker(t *testing.T, kind workspaceKind) *keptWorker {
 		engineFixture: f, kind: kind, actor: workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"},
 		written: map[string]string{}, result: map[string]string{}, refused: map[string]bool{},
 	}
-	f.writeHook = func(_, name string, _ []byte) error {
-		if w.full && strings.HasPrefix(name, "intr-") {
+	f.faults = func(_ recovery.TransitionPhase, at string) error {
+		if w.full && at == "copy_changed_file" {
 			return syscall.ENOSPC
 		}
 		return nil

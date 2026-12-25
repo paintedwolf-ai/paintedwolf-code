@@ -218,11 +218,10 @@ func settleBranchLayeredView(ctx context.Context, branchRoot string, view *branc
 func BranchProcessRecorder(branchRoot string) func(pid int) error {
 	clean := filepath.Clean(branchRoot)
 	return func(pid int) error {
-		raw, ok := sharedBranchViews.Load(clean)
+		st, ok := liveViews(clean)
 		if !ok {
 			return nil
 		}
-		st := raw.(branchViewState)
 		if st.selection.Facts.PreparationKind != adapter.PreparationMounted || len(st.views) == 0 || st.views[0] == nil {
 			return nil
 		}
@@ -241,9 +240,7 @@ func BranchProcessRecorder(branchRoot string) func(pid int) error {
 // worker completion, the boundary every view shares; only a mounted view has any other. The checkpoint is
 // empty only for a branch of an earlier format, whose changes its baseline captures instead.
 func PublishBranchCheckpoint(ctx context.Context, branchRoot string) (checkpointID string, err error) {
-	branchClaimsMu.RLock()
-	rec, ok := branchClaimStates[filepath.Clean(branchRoot)]
-	branchClaimsMu.RUnlock()
+	rec, ok := liveClaim(branchRoot)
 	if ok && rec.layered == nil && rec.reopen != nil {
 		layered, err := rec.reopen(ctx)
 		if err != nil {
@@ -404,11 +401,10 @@ type PathInvalidator interface {
 func BranchPathInvalidator(branchRoot string) func(layeredfs.QualifiedPath) {
 	clean := filepath.Clean(branchRoot)
 	return func(qpath layeredfs.QualifiedPath) {
-		raw, ok := sharedBranchViews.Load(clean)
+		st, ok := liveViews(clean)
 		if !ok {
 			return
 		}
-		st := raw.(branchViewState)
 		invalidator, ok := st.selection.Adapter.(PathInvalidator)
 		if !ok || st.selection.Facts.PreparationKind != adapter.PreparationMounted {
 			return

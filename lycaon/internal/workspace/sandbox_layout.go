@@ -301,7 +301,7 @@ func snapshotSourceRoots(ctx context.Context, m *Manager, binding *Binding, sour
 			UnreadableEntries: view.Materialize.UnreadableEntries, NotClonableReason: decision.Reason,
 		})
 		m.recordBranchViews(binding.Root, choice, view)
-		err = markSnapshotCompleteWithClaim(binding.Root, choice, view, cv, hints)
+		err = m.markSnapshotCompleteWithClaim(binding.Root, choice, view, cv, hints)
 		if err == nil {
 			m.advanceIncarnation(binding.Root)
 		}

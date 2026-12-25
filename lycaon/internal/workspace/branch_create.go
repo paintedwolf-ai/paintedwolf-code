@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -19,52 +18,18 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
-type branchClaimRecord struct {
-	claimed *claim.ClaimedView
-	state   claim.WorkspaceStateSnapshot
-	layered *branchLayeredView
-	// reopen rebuilds the view of a materialized branch an earlier process left.
-	reopen func(context.Context) (*branchLayeredView, error)
-}
-
-var (
-	branchClaimsMu    sync.RWMutex
-	branchClaimStates = make(map[string]branchClaimRecord)
-)
-
-func recordBranchClaimState(branchRoot string, cv *claim.ClaimedView, snap claim.WorkspaceStateSnapshot, layered *branchLayeredView) {
-	branchClaimsMu.Lock()
-	branchClaimStates[filepath.Clean(branchRoot)] = branchClaimRecord{claimed: cv, state: snap, layered: layered}
-	branchClaimsMu.Unlock()
-}
-
-func releaseBranchClaimState(branchRoot string) {
-	branchClaimsMu.Lock()
-	delete(branchClaimStates, filepath.Clean(branchRoot))
-	branchClaimsMu.Unlock()
-}
-
 // BranchViewBoundary reads what a process of this branch must not reach, as of each launch: its own
 // view's boundary and every live view's listener, since another view's may start after this worker did.
 func BranchViewBoundary(branchRoot string) func() confine.ViewBoundary {
 	clean := filepath.Clean(branchRoot)
 	return func() confine.ViewBoundary {
-		branchClaimsMu.RLock()
-		defer branchClaimsMu.RUnlock()
 		var ports []uint16
 		var boundary confine.ViewBoundary
-		for root, rec := range branchClaimStates {
-			if rec.claimed == nil || rec.claimed.Prepared == nil {
-				continue
-			}
-			view := viewconfine.Boundary(rec.claimed.Prepared)
-			ports = append(ports, view.DeniedLoopbackPorts...)
-			if root == clean {
-				boundary = view
-				if len(view.ReopenedPaths) > 0 {
-					// A multi-root branch holds its mounts below this directory.
-					boundary.ReopenedPaths = append(boundary.ReopenedPaths, clean)
-				}
+		for _, m := range liveManagers() {
+			viewPorts, own, held := m.viewBoundary(clean)
+			ports = append(ports, viewPorts...)
+			if held {
+				boundary = own
 			}
 		}
 		boundary.DeniedLoopbackPorts = ports
@@ -72,12 +37,32 @@ func BranchViewBoundary(branchRoot string) func() confine.ViewBoundary {
 	}
 }
 
+// viewBoundary lists the listeners of this manager's live views, and the boundary of branchRoot's own
+// view when it has one.
+func (m *Manager) viewBoundary(branchRoot string) (ports []uint16, own confine.ViewBoundary, held bool) {
+	m.claimsMu.RLock()
+	defer m.claimsMu.RUnlock()
+	for root, rec := range m.claims {
+		if rec.claimed == nil || rec.claimed.Prepared == nil {
+			continue
+		}
+		view := viewconfine.Boundary(rec.claimed.Prepared)
+		ports = append(ports, view.DeniedLoopbackPorts...)
+		if root == branchRoot {
+			own, held = view, true
+			if len(view.ReopenedPaths) > 0 {
+				// A multi-root branch holds its mounts below this directory.
+				own.ReopenedPaths = append(own.ReopenedPaths, branchRoot)
+			}
+		}
+	}
+	return ports, own, held
+}
+
 // BranchWorkspaceState returns the typed WorkspaceStateSnapshot and DispatchWorkspaceReceipt for a branch.
 func BranchWorkspaceState(branchRoot string) (claim.WorkspaceStateSnapshot, claim.DispatchWorkspaceReceipt, bool) {
 	clean := filepath.Clean(branchRoot)
-	branchClaimsMu.RLock()
-	rec, ok := branchClaimStates[clean]
-	branchClaimsMu.RUnlock()
+	rec, ok := liveClaim(clean)
 	if ok {
 		return rec.state, claim.BuildReceipt(rec.state), true
 	}
@@ -138,7 +123,7 @@ func prepareMountedWorkspaceView(ctx context.Context, m *Manager, binding *Bindi
 		},
 	}, choice.Adapter, choice.Probe)
 	if err != nil {
-		recordBranchClaimState(binding.Root, nil, snap, nil)
+		m.recordClaim(binding.Root, branchClaimRecord{state: snap})
 		return nil, nil, err
 	}
 	if len(sources) > 1 {
@@ -150,7 +135,7 @@ func prepareMountedWorkspaceView(ctx context.Context, m *Manager, binding *Bindi
 	if err != nil {
 		return nil, nil, errors.Join(err, rollBackClaim(ctx, services, binding.ID, binding.ID))
 	}
-	recordBranchClaimState(binding.Root, cv, snap, layered)
+	m.recordClaim(binding.Root, branchClaimRecord{claimed: cv, state: snap, layered: layered})
 	return cv.Prepared, cv, nil
 }
 
@@ -186,7 +171,7 @@ func (m *Manager) adoptRecoveredMountedView(ctx context.Context, branchRoot, job
 	if err != nil {
 		return errors.Join(err, rollBackClaim(ctx, services, jobID, view.ViewID))
 	}
-	recordBranchClaimState(branchRoot, cv, cv.State, layered)
+	m.recordClaim(branchRoot, branchClaimRecord{claimed: cv, state: cv.State, layered: layered})
 	return nil
 }
 
@@ -208,9 +193,7 @@ func (m *Manager) refuseLiveBranchView(branchRoot, jobID string) error {
 	if services.coordinator.SettlementUnresolved(jobID) {
 		return fmt.Errorf("%w: view %q", claim.ErrSettlementUnresolved, jobID)
 	}
-	branchClaimsMu.RLock()
-	rec := branchClaimStates[filepath.Clean(branchRoot)]
-	branchClaimsMu.RUnlock()
+	rec, _ := m.claimOf(branchRoot)
 	if rec.layered == nil {
 		return nil
 	}
@@ -219,28 +202,26 @@ func (m *Manager) refuseLiveBranchView(branchRoot, jobID string) error {
 			return err
 		}
 		m.forgetBranchViews(branchRoot)
-		releaseBranchClaimState(branchRoot)
+		m.forgetClaim(branchRoot)
 		return nil
 	}
 	if supervisor, ok := rec.claimed.Adapter.(adapter.MountSupervisor); ok && rec.layered.services == services && supervisor.IsViewActive(rec.layered.viewID) {
 		return ErrBranchInUse
 	}
-	forgetSettledBranchClaim(branchRoot)
+	m.forgetSettledBranchClaim(branchRoot)
 	return nil
 }
 
 // forgetSettledBranchClaim drops the live records of a view another path settled through its adapter.
-func forgetSettledBranchClaim(branchRoot string) {
-	branchClaimsMu.RLock()
-	rec := branchClaimStates[filepath.Clean(branchRoot)]
-	branchClaimsMu.RUnlock()
+func (m *Manager) forgetSettledBranchClaim(branchRoot string) {
+	rec, _ := m.claimOf(branchRoot)
 	if rec.layered != nil {
 		if rec.layered.engine != nil {
 			consumer.UnregisterEngine(rec.layered.engine)
 		}
 		rec.layered.services.coordinator.ForgetSettledView(rec.layered.viewID)
 	}
-	releaseBranchClaimState(branchRoot)
+	m.forgetClaim(branchRoot)
 }
 
 // createBranchSkeleton replaces what is at the held place by an empty branch. The consent it returns lets

@@ -246,8 +246,6 @@ func TestRestartReDerivesChangesAndRepositoryState(t *testing.T) {
 	commit := strings.TrimSpace(gittest.Run(t, root, "rev-parse", "HEAD"))
 
 	// Nothing in memory crosses a restart.
-	releaseBranchClaimState(root)
-	sharedBranchViews.Delete(filepath.Clean(root))
 	next := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
 	_, err = next.RecoverWorkerViews(t.Context())
 	testutil.FailErr(t, "startup recovery", err)
@@ -462,8 +460,6 @@ func TestMaterializedBranchRecoveryFailsClosedOnMissingGitObjectsOrSymlinkEscape
 	makeAllWritable(filepath.Join(branches, adapterRuntimeDirName))
 	testutil.FailErr(t, "remove adapter runtime stores", os.RemoveAll(filepath.Join(branches, adapterRuntimeDirName)))
 
-	releaseBranchClaimState(root)
-	sharedBranchViews.Delete(filepath.Clean(root))
 	next := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
 	_, err = next.RecoverWorkerViews(t.Context())
 	if !errors.Is(err, recovery.ErrIncompleteCheckpoint) {

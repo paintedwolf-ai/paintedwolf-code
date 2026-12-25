@@ -350,7 +350,7 @@ func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root str
 		}
 	}
 	m.forgetBranchViews(key)
-	forgetSettledBranchClaim(key)
+	m.forgetSettledBranchClaim(key)
 	return nil
 }
 
@@ -417,7 +417,7 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool
 			return true, nil
 		}
 		m.recordBranchViews(root, choice, result.PreparedView)
-		if err := markSnapshotCompleteWithClaim(root, choice, result.PreparedView, nil, nil); err != nil {
+		if err := m.markSnapshotCompleteWithClaim(root, choice, result.PreparedView, nil, nil); err != nil {
 			return false, err
 		}
 		if journal.LastPublishedCheckpointID != "" {

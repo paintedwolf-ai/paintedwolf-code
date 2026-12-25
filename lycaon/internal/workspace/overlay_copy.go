@@ -59,7 +59,7 @@ func (m *Manager) destroyHeldBranch(ctx context.Context, hold *BranchHold, bindi
 	if err := m.releaseBranchRetention(jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 		return err
 	}
-	releaseBranchClaimState(root)
+	m.forgetClaim(root)
 	if err := consent.removeBranch(); err != nil {
 		return err
 	}
@@ -102,9 +102,7 @@ func (m *Manager) releaseBranchRetention(jobID string) error {
 // settleMountedBranch releases the branch's mounted view when it has one. On failure the caller must
 // keep the branch and its metadata: the view is still in custody, and the directory may still be a mount.
 func (m *Manager) settleMountedBranch(branchRoot, jobID string) (bool, error) {
-	branchClaimsMu.RLock()
-	rec, ok := branchClaimStates[filepath.Clean(branchRoot)]
-	branchClaimsMu.RUnlock()
+	rec, ok := m.claimOf(branchRoot)
 	if ok && rec.layered != nil {
 		return true, settleBranchLayeredView(context.Background(), branchRoot, rec.layered)
 	}
@@ -121,7 +119,7 @@ func (m *Manager) settleMountedBranch(branchRoot, jobID string) (bool, error) {
 	return true, services.coordinator.ReleaseWorkerView(context.Background(), jobID, services.retention)
 }
 
-func markSnapshotCompleteWithClaim(branchRoot string, choice WorkspaceStrategySelection, view *adapter.PreparedView, cv *claim.ClaimedView, hints []string) error {
+func (m *Manager) markSnapshotCompleteWithClaim(branchRoot string, choice WorkspaceStrategySelection, view *adapter.PreparedView, cv *claim.ClaimedView, hints []string) error {
 	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)
 	meta, err := LoadJobMeta(metaDir)
 	if err != nil {
@@ -150,7 +148,7 @@ func markSnapshotCompleteWithClaim(branchRoot string, choice WorkspaceStrategySe
 			meta.ParentCheckpointIDs = append([]string(nil), cv.Metadata.Checkpoints.ParentCheckpointIDs...)
 		}
 	} else {
-		recordBranchClaimState(branchRoot, nil, snapshotFromJobMeta(branchRoot, meta), nil)
+		m.recordClaim(branchRoot, branchClaimRecord{state: snapshotFromJobMeta(branchRoot, meta)})
 	}
 	return WriteJobMeta(metaDir, meta)
 }

@@ -18,8 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
-var sharedBranchViews sync.Map // map[string]branchViewState
-
 // ErrWorkspaceStorageExhausted identifies a branch write that failed because
 // the central application-data volume cannot accept more data.
 var ErrWorkspaceStorageExhausted = errors.New("worker workspace storage exhausted")
@@ -196,6 +194,8 @@ type Manager struct {
 	incarnations *branchgen.Registry
 	viewsMu      sync.Mutex
 	views        map[string]branchViewState
+	claimsMu     sync.RWMutex
+	claims       map[string]branchClaimRecord
 	privateGit   *privategit.Manager
 
 	layeredOnce sync.Once
@@ -216,14 +216,17 @@ func NewManager(branchRoot string, selector *adapter.Selector, filesystem Filesy
 	if registry, err := workerplacement.Load(stateRoot); err == nil {
 		workerplacement.Publish(registry)
 	}
-	return &Manager{
+	m := &Manager{
 		branchRoot:   branchRoot,
 		stateRoot:    stateRoot,
 		selector:     selector,
 		filesystem:   filesystem,
 		incarnations: branchgen.New(),
 		views:        make(map[string]branchViewState),
+		claims:       make(map[string]branchClaimRecord),
 	}
+	m.takeBranchRoot()
+	return m
 }
 
 // BranchBase is the directory this manager keeps branches under.
@@ -273,7 +276,6 @@ func (m *Manager) recordBranchViews(branchRoot string, sel WorkspaceStrategySele
 		}
 	}
 	m.views[clean] = st
-	sharedBranchViews.Store(clean, st)
 }
 
 func (m *Manager) lookupBranchViews(branchRoot string) (WorkspaceStrategySelection, *adapter.PreparedView, bool) {
@@ -292,7 +294,6 @@ func (m *Manager) forgetBranchViews(branchRoot string) {
 	m.viewsMu.Lock()
 	delete(m.views, key)
 	m.viewsMu.Unlock()
-	sharedBranchViews.Delete(key)
 }
 
 // releaseBranchViews releases the adapter views recorded for a branch and names the ones it settled.
@@ -329,11 +330,9 @@ func (m *Manager) releaseBranchViews(branchRoot string) (map[string]bool, error)
 	if len(remaining) > 0 {
 		st.views = remaining
 		m.views[key] = st
-		sharedBranchViews.Store(key, st)
 		return settled, errors.Join(errs...)
 	}
 	delete(m.views, key)
-	sharedBranchViews.Delete(key)
 	return settled, errors.Join(errs...)
 }
 
@@ -361,8 +360,7 @@ func LookupBranchPreparedView(branchRoot string) (*adapter.PreparedView, adapter
 	if err != nil {
 		return nil, adapter.AdapterFacts{}, "", false
 	}
-	if raw, ok := sharedBranchViews.Load(clean); ok {
-		st := raw.(branchViewState)
+	if st, ok := liveViews(clean); ok {
 		if len(st.views) > 0 && st.views[0] != nil {
 			v := st.views[0]
 			facts := v.Facts
