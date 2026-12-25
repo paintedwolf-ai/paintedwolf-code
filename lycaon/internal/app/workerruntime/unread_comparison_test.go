@@ -36,7 +36,7 @@ func TestARoundEndsAndItsFilesStayHeldWhateverCannotBeRead(t *testing.T) {
 		}
 	}
 	type trouble struct {
-		// links is the error of every move into the recovery folder; copying a closed file fails too.
+		// copies is the error of every copy into the recovery folder.
 		copies error
 		// during is what is wrong while the round ends.
 		during func(t *testing.T, w *keptWorker, task *api.WorkerTask, end func())

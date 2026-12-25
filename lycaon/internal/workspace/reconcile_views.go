@@ -231,10 +231,11 @@ func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRunt
 		}
 		report := coord.RecoverWorkerRuntime(ctx, workerID)
 		report.HadRuntime = report.HadRuntime || released[workerID]
-		if report.Deletable() && report.HadRuntime {
+		// The view is gone as well when only its files could not be saved.
+		if report.Deletable() && report.HadRuntime || report.Reason == recovery.ReasonSalvageFailed {
 			if root, ok := roots[workerID]; ok {
 				if err := markBranchNeedsRebuild(root); err != nil {
-					report.Disposition, report.Reason, report.Err = recovery.RuntimeUnresolved, recovery.ReasonSalvageFailed, err
+					report.Disposition, report.Reason, report.Err = recovery.RuntimeUnresolved, recovery.ReasonSalvageFailed, errors.Join(report.Err, err)
 				}
 			}
 		}
@@ -263,14 +264,15 @@ func logWorkerRecovery(ctx context.Context, report recovery.WorkerRuntimeReport)
 		"disposition", report.Disposition, "reason", report.Reason, "err", report.Err)
 }
 
-// markBranchNeedsRebuild records that a mounted tree's content left with its mount.
+// markBranchNeedsRebuild records that a mounted tree's content left with its mount. Any other tree holds
+// its own content and is never rebuilt over.
 func markBranchNeedsRebuild(root string) error {
 	metaDir := enginepaths.MetaDirForBranchRoot(root)
 	meta, err := LoadJobMeta(metaDir)
 	if err != nil {
 		return err
 	}
-	if !meta.SnapshotComplete {
+	if !meta.SnapshotComplete || meta.PreparationKind != adapter.PreparationMounted {
 		return nil
 	}
 	meta.SnapshotComplete = false
@@ -307,8 +309,13 @@ func (m *Manager) SettleBranchRuntime(ctx context.Context, root string) error {
 	if !recorded {
 		return nil
 	}
-	// The content left with the view, so whoever uses the branch next rebuilds it.
-	err = markBranchNeedsRebuild(root)
+	return m.leaveForRebuild(root)
+}
+
+// leaveForRebuild makes whoever uses a branch next rebuild it, because its content left with its view. The
+// mark gets the reserve if the volume is full.
+func (m *Manager) leaveForRebuild(root string) error {
+	err := markBranchNeedsRebuild(root)
 	if errors.Is(err, syscall.ENOSPC) && m.ReleaseSpaceReserve() {
 		err = markBranchNeedsRebuild(root)
 	}

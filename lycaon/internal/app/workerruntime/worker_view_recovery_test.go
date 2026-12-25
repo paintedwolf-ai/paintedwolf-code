@@ -620,6 +620,9 @@ func TestAStopWaitsForRecordsThatWereNotRead(t *testing.T) {
 	}
 	for name, pattern := range records {
 		t.Run(name+" not read", func(t *testing.T) {
+			if os.Geteuid() == 0 {
+				t.Skip("root reads a closed file")
+			}
 			f, task, paths := setup(t, pattern)
 			for _, path := range paths {
 				testutil.FailErr(t, "close "+path, os.Chmod(path, 0))
@@ -645,6 +648,10 @@ func TestAStopWaitsForRecordsThatWereNotRead(t *testing.T) {
 			testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 			if got, _ := f.engine.Queue.Get(task.ID); got.Status != api.WorkerStatusCanceled {
 				t.Fatalf("the stopped worker is %s", got.Status)
+			}
+			// The view is gone, so what is left of the workspace is no workspace for a next round.
+			if present, err := workspace.BranchTreePresent(task.WorkspaceRoot); present && err == nil {
+				t.Fatal("the folder of the lost view passes for the workspace")
 			}
 		})
 	}

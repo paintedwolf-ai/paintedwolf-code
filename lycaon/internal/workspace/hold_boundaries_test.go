@@ -117,8 +117,12 @@ func TestNothingComesBetweenTheCheckAndTheRemoval(t *testing.T) {
 			testutil.FailErr(t, "hold", err)
 			consent, err := mgr.SettleForRemoval(t.Context(), hold, nil)
 			testutil.FailErr(t, "check", err)
-			done := make(chan error, 1)
-			go func() { done <- c.run(t, mgr, source, binding.Root) }()
+			started, done := make(chan struct{}), make(chan error, 1)
+			go func() {
+				close(started)
+				done <- c.run(t, mgr, source, binding.Root)
+			}()
+			<-started
 			if !c.waits {
 				testutil.FailErr(t, name, <-done)
 			}

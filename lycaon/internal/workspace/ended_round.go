@@ -23,7 +23,8 @@ var errNoRecoveryCoordinator = errors.New("no recovery coordinator to retain wor
 // ReleaseStoppedBranch proves that a stopped worker's view and programs are gone. Files that cannot be
 // read or moved do not hold up the stop: they stay in the branch, and its removal asks again. A record
 // that was not read does: its view or programs may still run, so the stop stays open and is tried again.
-// A branch that stays is offered to its next round, which could not publish otherwise.
+// A branch that stays is offered to its next round, or rebuilt for it if its view is gone, because the
+// round could not publish otherwise.
 func (m *Manager) ReleaseStoppedBranch(ctx context.Context, jobID, root string, stays bool) error {
 	if err := m.SettleBranchRuntime(ctx, root); err != nil {
 		var blocked *recovery.RuntimeBlockedError
@@ -31,7 +32,14 @@ func (m *Manager) ReleaseStoppedBranch(ctx context.Context, jobID, root string, 
 			return err
 		}
 		slog.WarnContext(ctx, "a stopped round's files stay in its workspace", "job_id", jobID, "workspace", root, "err", err)
-		return RefuseMountedBranch(root)
+		if err := RefuseMountedBranch(root); err != nil {
+			return err
+		}
+		err := m.leaveForRebuild(root)
+		if errors.Is(err, recovery.ErrCorruptRecoveryMetadata) {
+			return nil // The next round reads the same damaged record and is refused.
+		}
+		return err
 	}
 	if err := RefuseMountedBranch(root); err != nil {
 		return err

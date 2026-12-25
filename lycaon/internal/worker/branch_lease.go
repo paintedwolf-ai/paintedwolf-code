@@ -400,7 +400,8 @@ func (s *MergeService) releaseMergeClaim(ctx context.Context, claim *mergeApplyC
 }
 
 // teardownBranch removes the branch of a job whose checkpoint was landed or rejected. A worker's lane
-// stays, and so does what the branch has beyond that checkpoint. The caller has given its lease back.
+// stays, and so does what the branch has beyond that checkpoint. The caller has given its lease back. A
+// removal that has begun runs to its end, however long the tree takes to compare.
 func (s *MergeService) teardownBranch(ctx context.Context, task *api.WorkerTask, decided string) error {
 	if s == nil || s.Workspace == nil || task == nil {
 		return nil
@@ -408,12 +409,10 @@ func (s *MergeService) teardownBranch(ctx context.Context, task *api.WorkerTask,
 	if held, err := s.Lanes.Holds(ctx, task); err != nil || held {
 		return err
 	}
-	cleanupCtx, cancel := promoteCleanupContext(ctx)
-	defer cancel()
 	if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
-		slog.WarnContext(cleanupCtx, "failed to clear workspace checkpoint mark before teardown", "job_id", task.ID, "error", err)
+		slog.WarnContext(ctx, "failed to clear workspace checkpoint mark before teardown", "job_id", task.ID, "error", err)
 	}
-	return s.Workspace.DestroyWorkerWorkspace(cleanupCtx, &workspace.Binding{
+	return s.Workspace.DestroyWorkerWorkspace(context.WithoutCancel(ctx), &workspace.Binding{
 		ID:   task.ID,
 		Root: task.WorkspaceRoot,
 		Removal: func(ctx context.Context) (workspace.RemovalGrounds, error) {

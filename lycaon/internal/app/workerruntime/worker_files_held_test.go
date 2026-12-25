@@ -104,7 +104,8 @@ func (w *keptWorker) useLanes() {
 }
 
 // startRound gives the next round its workspace and lets it work there. It returns nil for a round that
-// was refused because its workspace is gone; that round wrote nothing.
+// was refused because its workspace is gone; that round wrote nothing. However the last round ended, a
+// round that is not refused can deliver, for which a mounted workspace needs its view.
 func (w *keptWorker) startRound() *api.WorkerTask {
 	w.t.Helper()
 	ctx := w.t.Context()
@@ -134,6 +135,9 @@ func (w *keptWorker) startRound() *api.WorkerTask {
 	}
 	testutil.FailErr(w.t, "claim branch "+id, err)
 	task.ClaimToken = claimed.ClaimToken
+	if w.kind.mounted && w.view(task) == nil {
+		w.t.Fatalf("%s got a mounted workspace without its view", id)
+	}
 	w.work(task)
 	return task
 }
@@ -193,10 +197,15 @@ func (w *keptWorker) remove(task *api.WorkerTask, name string) {
 func (w *keptWorker) closeStore() (reopen func()) {
 	w.t.Helper()
 	root := filepath.Join(enginepaths.WorkerRecoveryRootUnder(w.stateRoot), "checkpoints")
-	dirs := []string{filepath.Join(root, "blobs"), filepath.Join(root, "checkpoints")}
+	return w.closeDirs(filepath.Join(root, "blobs"), filepath.Join(root, "checkpoints"))
+}
+
+// closeDirs refuses every write to the folders until it is undone.
+func (w *keptWorker) closeDirs(dirs ...string) (reopen func()) {
+	w.t.Helper()
 	set := func(mode os.FileMode) {
 		for _, dir := range dirs {
-			testutil.FailErr(w.t, "set mode of the checkpoint store", os.Chmod(dir, mode))
+			testutil.FailErr(w.t, "set mode of "+dir, os.Chmod(dir, mode))
 		}
 	}
 	set(0o500)
@@ -230,10 +239,6 @@ func (w *keptWorker) step(op byte) {
 			return
 		}
 		won, err := queue.Complete(ctx, task, api.WorkerResult{Status: "complete", Summary: "done"})
-		if err != nil && w.kind.mounted && w.view(task) == nil {
-			// The executor fails a round whose changes could not be published.
-			won, err = queue.Fail(ctx, task, err)
-		}
 		if err != nil || !won {
 			w.t.Fatalf("complete %s: won=%v err=%v", task.ID, won, err)
 		}
@@ -263,15 +268,24 @@ func (w *keptWorker) step(op byte) {
 		reopen()
 		testutil.FailErr(w.t, "end "+task.ID, err)
 		w.assertEnded(task.ID)
+	case 'D': // The engine ends during a round, which is stopped after the next start; no file can be saved then.
+		task := w.startRound()
+		if task == nil {
+			return
+		}
+		reopen := w.closeDirs(filepath.Join(w.engine.Recovery.RootDir(), "interrupted"))
+		w.start()
+		err := w.engine.Queue.Cancel(ctx, task.ID, nil)
+		reopen()
+		testutil.FailErr(w.t, "stop "+task.ID, err)
+		w.assertEnded(task.ID)
 	case 'P': // A round's changes are published, and it is stopped before its result is recorded.
 		task := w.startRound()
 		if task == nil {
 			return
 		}
 		_, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceRoot)
-		if err != nil && (!w.kind.mounted || w.view(task) != nil) {
-			testutil.FailErr(w.t, "publish "+task.ID, err)
-		}
+		testutil.FailErr(w.t, "publish "+task.ID, err)
 		testutil.FailErr(w.t, "stop "+task.ID, queue.Cancel(ctx, task.ID, nil))
 		w.assertEnded(task.ID)
 	case 'U': // A round fails and leaves a file nothing can read, so nothing can be published either.
@@ -306,12 +320,30 @@ func (w *keptWorker) step(op byte) {
 	case 'B':
 		w.start()
 	case 'T':
-		if _, err := branchretention.ReclaimSealed(ctx, w.engine.BranchRetentionDeps()); err != nil {
-			w.t.Fatalf("reclaim: %v", err)
+		want := w.reclaimable()
+		if report, err := branchretention.ReclaimSealed(ctx, w.engine.BranchRetentionDeps()); err != nil || report.EvictedIdle+report.EvictedBudget != want {
+			w.t.Fatalf("reclaimed %+v, want %d: %v", report, want, err)
 		}
 	default:
 		w.t.Fatalf("unknown step %q", op)
 	}
+}
+
+// reclaimable counts the workspaces that wait only for a decision on their result. Retention finds a
+// workspace by its job, so it leaves the one a worker keeps, and it leaves one with a live view.
+func (w *keptWorker) reclaimable() int {
+	w.t.Helper()
+	count := 0
+	for step := range w.steps {
+		task, ok := w.engine.Queue.Get(fmt.Sprintf("job-%d", step+1))
+		if !ok || !w.kind.ownWorkspace || w.kind.mounted || task.MergeStatus != api.WorkerMergeStatusPending {
+			continue
+		}
+		if _, err := os.Lstat(task.WorkspaceRoot); err == nil {
+			count++
+		}
+	}
+	return count
 }
 
 // delivered reports that a round has a result to decide on. Only a mounted workspace that lost its view
@@ -379,12 +411,12 @@ func TestNothingAWorkerWroteIsRemovedUnheld(t *testing.T) {
 	}{
 		{
 			kind:   workspaceKind{name: "copied"},
-			rounds: []string{"W", "F", "X", "S", "P", "WX", "WS", "WP", "XW", "SW", "WXX", "WXW", "WSX", "U", "WU"},
+			rounds: []string{"W", "F", "X", "S", "P", "WX", "WS", "WP", "XW", "SW", "WXX", "WXW", "WSX", "U", "WU", "D", "WDW"},
 			ends:   []string{"W", "XB", "CB", "BT", "TW"},
 		},
 		{
 			kind:   workspaceKind{name: "mounted", mounted: true},
-			rounds: []string{"W", "F", "X", "S", "P", "WX", "WS", "XW", "SW", "SX", "WSW", "WPW"},
+			rounds: []string{"W", "F", "X", "S", "P", "WX", "WS", "XW", "SW", "SX", "WSW", "WPW", "D", "WD", "WDW"},
 			ends:   []string{"W", "CB", "BT", "BW", "SCB"},
 		},
 		{
@@ -404,7 +436,7 @@ func TestNothingAWorkerWroteIsRemovedUnheld(t *testing.T) {
 				if s != "" && last < 0 {
 					continue
 				}
-				if s == "L" && strings.ContainsAny(r[last+1:], "XSU") {
+				if s == "L" && strings.ContainsAny(r[last+1:], "XSUD") {
 					continue // Landing writes the landed files back over what a later round could not publish.
 				}
 				for _, e := range c.ends {
