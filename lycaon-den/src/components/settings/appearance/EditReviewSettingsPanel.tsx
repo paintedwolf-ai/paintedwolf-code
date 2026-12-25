@@ -141,9 +141,9 @@ export function EditReviewSettingsPanel(props: Props) {
                 <div class="den-settings-rules-row">
                   <DenInput kind="rules" aria-label="Tool" placeholder="any" disabled value={inherited.rule.tool ?? ""} />
                   <DenInput kind="rules" aria-label="Path glob" disabled value={inherited.rule.path} />
-                  <Show when={inherited.file} fallback={<span>{EDIT_REVIEW_ORIGIN_COPY[inherited.origin]}</span>}>
+                  <Show when={inherited.file} keyed fallback={<span>{EDIT_REVIEW_ORIGIN_COPY[inherited.origin]}</span>}>
                     {(file) => (
-                      <DenButton variant="secondary" onClick={() => void revealTypedPathInFileManager(file())}>
+                      <DenButton variant="secondary" onClick={() => void revealTypedPathInFileManager(file)}>
                         {EDIT_REVIEW_ORIGIN_COPY[inherited.origin]}
                       </DenButton>
                     )}
