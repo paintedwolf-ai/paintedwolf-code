@@ -370,7 +370,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 				return toolexecution.PreparedNativeEffect{}, err
 			}
 			return toolexecution.PreparedNativeEffect{Operation: bound, InvokeOwner: func(ctx context.Context, admitted tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-				return d.runProducer(ctx, request, streams, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+				return d.runProducer(ctx, request, admitted, streams, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					observe := func(stage tools.ToolContext, stamped confine.StampedRefusal, hosts []confine.EgressHost, directIPApplied bool) {
 						d.recordExternalStage(stage, stamped, hosts, directIPApplied)
 						opTrackerFromContext(ctx).addNetworkRead(reachedNetworkURLs(hosts))
@@ -485,6 +485,8 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	review := prepared.Review
 	review.OperationID = operationDef.Facts().Identity
 	review.PathTargets = nativeReviewPathTargets(ctx, d.run.tc, spec.Name, d.paths.Cwd().Abs, review.PathTargets)
+	request.ReviewedInputs = d.reviewableInputs(ctx, operationDef.Facts().Contract, request)
+	review.Inputs = d.absoluteInputs(request.ReviewedInputs)
 	tracker := &trackingWriter{w: nonNilWriter(streams.Error)}
 	runStreams := streams
 	runStreams.Error = tracker
@@ -521,6 +523,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 					return toolexecution.PreparedNativeEffect{}, err
 				}
 				actual.Review.OperationID = operationDef.Facts().Identity
+				actual.Review.Inputs = review.Inputs
 				actual.Review.PathTargets = nativeReviewPathTargets(ctx, admitted, spec.Name, frame.Cwd().Abs, actual.Review.PathTargets)
 			}
 			actualMode := actual.Mode
@@ -586,7 +589,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 				if err := d.checkPreparedPolicy(ctx, tc, spec, actualMode, request, frame.Cwd(), actual.Review); err != nil {
 					return ownerFailure(err), err
 				}
-				return d.runProducer(ctx, request, streams, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+				return d.runProducer(ctx, request, tc, streams, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					streams.Error = markingWriter{w: nonNilWriter(streams.Error), tracker: tracker}
 					return d.run.invokeWithFileCustody(ctx, spec.Name, actual.Review.PathTargets, func() (toolcontract.ProducerResult, error) {
 						noteJobNative(ctx, request.Argv.Values())

@@ -201,6 +201,8 @@ type RefusalWriter func(io.Writer, RefusalReport)
 type StreamPreparation interface {
 	RequiredEffects() toolcontract.CommandEffects
 	CheckOutputAdmission(context.Context) error
+	// InputFiles names the files that statement's own redirects feed it.
+	InputFiles(statement commandsurface.NodeID) []string
 	PrepareStreams(context.Context) (Streams, error)
 }
 
@@ -215,6 +217,8 @@ type OperationRequest struct {
 	Argv        Fields
 	Environment []string
 	EffectMode  string
+	// ReviewedInputs are the InputFiles that the command's own review covers.
+	ReviewedInputs []string
 	// Gap is set when a native name's form has no native owner and the
 	// launch would run the installed program; dispatch decides whether it may.
 	Gap *toolcontract.NativeGap
@@ -228,6 +232,15 @@ func (r OperationRequest) CheckOutputAdmission(ctx context.Context) error {
 		return nil
 	}
 	return r.StreamPreparation.CheckOutputAdmission(ctx)
+}
+
+// InputFiles names the files the command's own "<" redirects open for it. A
+// redirect of an enclosing group, loop or function is not the command's.
+func (r OperationRequest) InputFiles() []string {
+	if r.StreamPreparation == nil {
+		return nil
+	}
+	return r.StreamPreparation.InputFiles(r.Statement.ID)
 }
 
 // Validate binds the plan node to the child invocation it is dispatched as.
@@ -437,8 +450,10 @@ type FrameRedirections interface {
 // InputDestination is one reached `<` redirection after target expansion.
 type InputDestination struct {
 	Invocation toolcontract.OperationInvocation
-	Redirect   commandsurface.ProgramRedirect
-	Target     Field
+	// Statement is the command, group or loop the redirect stands at.
+	Statement commandsurface.NodeID
+	Redirect  commandsurface.ProgramRedirect
+	Target    Field
 }
 
 // InputRedirection opens a `<` operand through the read owner. The returned

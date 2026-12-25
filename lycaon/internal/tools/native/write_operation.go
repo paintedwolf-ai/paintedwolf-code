@@ -103,6 +103,7 @@ func (t *WriteTool) Apply(ctx context.Context, input WriteInput, tctx tools.Tool
 	defer func() {
 		if err == nil && result.Saved {
 			tools.RecordOwnRevision(ctx, resolved.Abs, result.PublishedSHA256)
+			tctx.Files.ProgramReads.Rewritten(resolved.Abs)
 		}
 	}()
 	if input.Admission == WriteExecutionPinned {

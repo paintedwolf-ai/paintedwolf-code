@@ -5,8 +5,10 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 )
 
@@ -84,13 +86,55 @@ func CommandEgressIdentity(tctx ToolContext, toolName, commandLine string) confi
 	return identity
 }
 
+// RedirectRead is an input redirect or sourced script that no command's own
+// review answers for. At places it in the program, and Closed says that the
+// call may not open the file yet.
+type RedirectRead struct {
+	Operator, Path, At string
+	Closed             bool
+}
+
+type reviewedInputsKey struct{}
+
+type reviewedInputs struct {
+	statement commandsurface.NodeID
+	paths     []string
+	tc        ToolContext
+}
+
+// WithReviewedInputs carries what a command was admitted with to the opening of
+// the files its own redirects name.
+func WithReviewedInputs(ctx context.Context, statement commandsurface.NodeID, paths []string, tc ToolContext) context.Context {
+	if len(paths) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, reviewedInputsKey{}, reviewedInputs{statement: statement, paths: paths, tc: tc})
+}
+
+// ReviewedInput returns the files the command at statement may use, when its
+// review covered path.
+func ReviewedInput(ctx context.Context, statement commandsurface.NodeID, path string) (InvocationFiles, bool) {
+	inputs, ok := ctx.Value(reviewedInputsKey{}).(reviewedInputs)
+	if !ok || inputs.statement != statement || !slices.Contains(inputs.paths, path) {
+		return InvocationFiles{}, false
+	}
+	return inputs.tc.Files, true
+}
+
 // ProgramReads holds the places a person allowed one program to read. Its
 // commands share it, and it ends with the call that ran the program.
 type ProgramReads struct {
 	asking chan struct{}
 
 	mu     sync.Mutex
-	opened []hitl.ProgramRead
+	opened []openedRead
+}
+
+// openedRead is one place and, when only the redirect of one group or loop may
+// use the answer again, where that stands.
+type openedRead struct {
+	hitl.ProgramRead
+	at string
 }
 
 func newProgramReads() *ProgramReads {
@@ -112,20 +156,42 @@ func (r *ProgramReads) Ask(ctx context.Context) (done func(), err error) {
 }
 
 // Open lets the program's later commands read the places the card named.
-func (r *ProgramReads) Open(places []hitl.ProgramRead) {
+func (r *ProgramReads) Open(places []hitl.ProgramRead) { r.OpenAt(places, "") }
+
+// OpenAt opens the places for the redirect that stands at one group or loop.
+func (r *ProgramReads) OpenAt(places []hitl.ProgramRead, at string) {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.opened = append(r.opened, places...)
+	for _, place := range places {
+		r.opened = append(r.opened, openedRead{ProgramRead: place, at: at})
+	}
+}
+
+// Rewritten keeps the answers about a file whose content the host replaced for
+// this program. Another file put in its place is not that file.
+func (r *ProgramReads) Rewritten(path string) {
+	if r == nil {
+		return
+	}
+	path = pathgrant.Canonical(path)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := range r.opened {
+		if r.opened[i].Place.Path == path {
+			r.opened[i].ProgramRead = r.opened[i].Again()
+		}
+	}
 }
 
 // AdoptProgramReads adds what the program may read by now to this command and
 // reports whether that is more than it had. The answers were about reading: a
-// command that sends takes none. A sensitive file goes only to an operation that
-// declares it reads, so not to a redirect, whose reader is not known here.
-func (tc *ToolContext) AdoptProgramReads() bool {
+// command that sends takes none, and a sensitive file goes only to one that
+// declares it reads. at places the redirect of a group or loop, which has no
+// such command.
+func (tc *ToolContext) AdoptProgramReads(at string) bool {
 	r := tc.Files.ProgramReads
 	if r == nil {
 		return false
@@ -138,7 +204,10 @@ func (tc *ToolContext) AdoptProgramReads() bool {
 	defer r.mu.Unlock()
 	access := slices.Clone(tc.Files.ApprovedFileAccess)
 	for _, place := range r.opened {
-		if place.Sensitive && (op == nil || !op.OnlyReads()) || slices.Contains(access, place.Place) {
+		if place.at != "" && place.at != at || slices.Contains(access, place.Place) {
+			continue
+		}
+		if place.Sensitive && place.at == "" && (op == nil || !op.OnlyReads()) || !place.Unchanged() {
 			continue
 		}
 		access = append(access, place.Place)

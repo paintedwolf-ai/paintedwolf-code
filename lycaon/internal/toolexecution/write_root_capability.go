@@ -141,12 +141,11 @@ func (e *Boundary) reviewOutsideOutput(ctx context.Context, tc tools.ToolContext
 	if e.Approvals.approvalGate == nil {
 		return nil, nil
 	}
-	action := e.outsideFileAction(ctx, tc, executionID, operator, hitl.NativePathTarget{Path: path, Write: true})
-	args := action.Invocation.Args
-	result, err := e.evaluateOutsideFile(ctx, tc, action)
-	if err != nil || !result.Required() {
+	action, result, err := e.decideRedirect(ctx, &tc, executionID, operator, hitl.NativePathTarget{Path: path, Write: true})
+	if err != nil || result == nil || !result.Required() {
 		return nil, err
 	}
+	args := action.Invocation.Args
 	final, err := e.Approvals.answerForAction(ctx, action, args, tc, result)
 	if err != nil {
 		return nil, err

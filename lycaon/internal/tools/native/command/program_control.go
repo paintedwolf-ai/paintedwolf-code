@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcommand"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -148,8 +149,9 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 		return ownerFailure(err), err
 	}
 	arguments := map[string]any{"argv": request.Argv.Values(), "source_unit_id": request.Invocation.SourceUnitID, "source_start_byte": request.Invocation.Span.StartByte, "source_end_byte": request.Invocation.Span.EndByte}
-	if len(exactReads) > 0 {
-		(toolcontract.CommandPaths{Reads: exactReads}).Put(arguments)
+	request.ReviewedInputs = d.reviewableInputs(ctx, definition.ReadOnlyFacts().Contract, request)
+	if len(exactReads) > 0 || len(request.ReviewedInputs) > 0 {
+		(toolcontract.CommandPaths{Reads: exactReads, Inputs: d.absoluteInputs(request.ReviewedInputs)}).Put(arguments)
 	}
 	if launches {
 		arguments = d.run.nativeArguments(arguments, definition.ReadOnlyFacts().Contract, nil)
@@ -166,7 +168,7 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 		return d.validateCandidateAlternative(ctx, request, argv)
 	}, PrepareReviewed: func(context.Context, map[string]any, tools.ToolContext) (toolexecution.PreparedNativeEffect, error) {
 		return toolexecution.PreparedNativeEffect{Operation: bound, InvokeOwner: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-			return d.runProducer(ctx, request, streams, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+			return d.runProducer(ctx, request, tc, streams, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 				streams.Error = markingWriter{w: nonNilWriter(streams.Error), tracker: tracker}
 				return body(ctx, tc, streams)
 			})
@@ -187,9 +189,49 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 	return result.Producer, joinSettle(runErr, d.settle(ctx, child, result.Producer, result.OwnerInvoked || marker.OwnerStartRecorded, result.HostStopCode))
 }
 
+// reviewableInputs are the files behind the command's own "<" redirects that its
+// review can answer for. A command that changes files is reviewed for its change,
+// so its redirect asks for itself. Host state, and for a worker a file outside
+// its branch, stays with the redirect too, which refuses it.
+func (d *ProgramDispatcher) reviewableInputs(ctx context.Context, contract toolcontract.Contract, request commandprogram.OperationRequest) []string {
+	if contract.Supports(toolcontract.CapabilityFileChange) {
+		return nil
+	}
+	tc := d.paths.ToolContext()
+	var inputs []string
+	for _, input := range request.InputFiles() {
+		path := d.absoluteInputs([]string{input})[0]
+		if _, err := pathgrant.InputRedirectSubject(path); err != nil {
+			continue
+		}
+		if confine.ControlPlanePathDenied(path, false, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir) {
+			continue
+		}
+		if tc.Source.WorkerBranchRoot != "" {
+			if _, err := d.paths.Bind(ctx, input, false); err != nil {
+				continue
+			}
+		}
+		inputs = append(inputs, input)
+	}
+	return inputs
+}
+
+func (d *ProgramDispatcher) absoluteInputs(inputs []string) []string {
+	targets := make([]commandprogram.PathTarget, len(inputs))
+	for i, input := range inputs {
+		targets[i].Path = input
+	}
+	paths := make([]string, len(inputs))
+	for i, target := range absolutePathTargets(d.paths.Cwd().Abs, d.run.tc.Host.SessionScratchDir, targets) {
+		paths[i] = target.Path
+	}
+	return paths
+}
+
 // runProducer opens the evaluator's descriptor scope only after reached-owner
 // admission and accepted-draft preparation. Capture then owns the actual streams.
-func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (result toolcontract.ProducerResult, err error) {
+func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprogram.OperationRequest, admitted tools.ToolContext, streams commandprogram.Streams, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (result toolcontract.ProducerResult, err error) {
 	if err := d.publishAcceptedDocuments(ctx, request.Invocation); err != nil {
 		result := ownerFailure(err)
 		// Preparation has its own child receipt; this producer never ran.
@@ -204,7 +246,7 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 	ctx = evidence.WithContentFlowObserver(ctx, func(flow evidence.ContentFlow) { d.run.observeContentFlow(ctx, tracker, flow) })
 	if request.StreamPreparation != nil {
 		var err error
-		streams, err = request.StreamPreparation.PrepareStreams(ctx)
+		streams, err = request.StreamPreparation.PrepareStreams(tools.WithReviewedInputs(ctx, request.Statement.ID, request.ReviewedInputs, admitted))
 		if err != nil {
 			d.run.finishOpTracker(ctx, tracker, outputStreamClass{}, false, outputStreamClass{}, false)
 			return ownerFailure(err), err

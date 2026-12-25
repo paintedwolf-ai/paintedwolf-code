@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -677,6 +678,27 @@ type ProgramRead struct {
 	// Sensitive marks a file that asks wherever it lies. Its answer holds for
 	// commands that only read.
 	Sensitive bool
+	// entry is the file that stood there when the card was prepared.
+	entry string
+}
+
+// Unchanged reports whether the place still is what the card showed. A folder
+// stands for whatever it holds, and a file may have other content by now.
+func (r ProgramRead) Unchanged() bool { return r.Place.Tree || entryAt(r.Place.Path) == r.entry }
+
+// Again returns the read for the file that stands at the place now.
+func (r ProgramRead) Again() ProgramRead {
+	r.entry = entryAt(r.Place.Path)
+	return r
+}
+
+// entryAt identifies the file at path; a missing one has no identity.
+func entryAt(path string) string {
+	identity, err := fspath.EntryIdentity(path)
+	if err != nil {
+		return ""
+	}
+	return identity
 }
 
 // ProgramReads names the places a yes to this decision opens for the rest of
@@ -702,23 +724,46 @@ func ProgramReads(action ProposedAction, decision *gate.Decision) []ProgramRead 
 			return nil
 		}
 	}
-	sensitive := SensitiveSubjects(decision)
-	subjects, err := SelectedFileSubjects(action, *decision.File)
-	if err != nil {
+	reads, complete := namedReads(action, decision)
+	if !complete {
 		return nil
 	}
-	reads := make([]ProgramRead, 0, len(subjects))
+	return reads
+}
+
+// NamedReads names the places a card shows for reading, whatever else it asks
+// about. Another command may take these over from it and nothing more.
+func NamedReads(action ProposedAction, decision *gate.Decision) []ProgramRead {
+	reads, _ := namedReads(action, decision)
+	return reads
+}
+
+// namedReads leaves out a sensitive place that the card's own command does not
+// read as one file and nothing else; complete reports that there was none.
+func namedReads(action ProposedAction, decision *gate.Decision) (reads []ProgramRead, complete bool) {
+	if decision == nil || decision.File == nil {
+		return nil, true
+	}
+	subjects, err := SelectedFileSubjects(action, *decision.File)
+	if err != nil {
+		return nil, false
+	}
+	sensitive, complete := SensitiveSubjects(decision), true
 	for _, subject := range subjects {
+		if subject.Access != pathgrant.AccessRead {
+			continue
+		}
 		read := ProgramRead{
 			Place:     pathgrant.Path{Path: subject.Path, Access: pathgrant.AccessRead, Tree: subject.Folder},
 			Sensitive: slices.Contains(sensitive, subject.Path),
 		}
-		if read.Sensitive && subject.Folder {
-			return nil
+		if read.Sensitive && (subject.Folder || !action.Invocation.OnlyReads || !readsContent(action, subject.Path)) {
+			complete = false
+			continue
 		}
-		reads = append(reads, read)
+		reads = append(reads, read.Again())
 	}
-	return reads
+	return reads, complete
 }
 
 // asksItself reports a target that a sensitive place names, rather than one
@@ -745,6 +790,7 @@ func SensitiveSubjects(decision *gate.Decision) []string {
 // readsContent reports whether the action reads what the named file holds.
 func readsContent(action ProposedAction, path string) bool {
 	return !slices.ContainsFunc(action.Invocation.NativePathTargets, func(target NativePathTarget) bool {
-		return target.NamesOnly && strings.TrimSpace(target.Path) == path
+		named := strings.TrimSpace(target.Path)
+		return target.NamesOnly && (named == path || pathgrant.Canonical(named) == path)
 	})
 }
