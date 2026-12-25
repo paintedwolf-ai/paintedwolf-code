@@ -72,8 +72,9 @@ func AttachAnalysisScope(child, owner context.Context, version string) (context.
 }
 
 // BorrowFacts reads one text, without the scripts in it, and lends its tree to
-// visit, which must not edit, release or keep it. Facts are detached. Readers of one analysis scope share a parse and a tags
-// query. A grammar without a tags query still visits the tree.
+// visit, which must not edit, release or keep it. Facts are detached. Readers of
+// one analysis scope share a parse and a tags query. A grammar without a tags
+// query still visits the tree.
 func BorrowFacts(ctx context.Context, entry grammars.LangEntry, src []byte, visit func(*gotreesitter.Tree, TreeFacts) error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
