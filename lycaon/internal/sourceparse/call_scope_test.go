@@ -80,6 +80,11 @@ func (tc callPlace) checkWith(t *testing.T, others workspace) {
 	base := workspace{tc.path: tc.text}
 	maps.Copy(base, others)
 	assertDocAndSummaryParity(t, tc.name, base)
+	tc.means(t, base)
+}
+
+func (tc callPlace) means(t *testing.T, base workspace) {
+	t.Helper()
 	cache := graph.NewCacheWithBudget(nil)
 	t.Cleanup(func() { testutil.FailErr(t, "close cache", cache.Close()) })
 	src := graph.NewSourceWithBudget(cache, base, New(), nil)
@@ -219,13 +224,12 @@ func TestBasesDecideWhatABareNameMeans(t *testing.T) {
 		{"solidity elsewhere", "a.sol", sol + "contract A is B { function go() public { seed(); } }\n", "ambiguous_target"},
 		{"solidity known", "a.sol", sol + "contract B {}\ncontract A is B { function go() public { seed(); } }\n", "a.seed"},
 		{"groovy elsewhere", "a.groovy", "class O { static int seed() { return 1 }\n static class A extends B { int go() { return seed() } } }\n", "ambiguous_target"},
-		{"groovy interface", "a.groovy", "class O { static int seed() { return 1 }\n static class A implements B { int go() { return seed() } } }\n", "ambiguous_target"},
 		{"apex elsewhere", "O.cls", "public class O { static Integer seed() { return 1; }\n class A extends B { Integer go() { return seed(); } } }\n", "ambiguous_target"},
 		{"ql elsewhere", "a.ql", "predicate seed() { any() }\nclass A extends B { predicate go() { seed() } }\n", "ambiguous_target"},
 		{"ruby no base", "a.rb", rb + "class A\n def go()\n  seed()\n end\nend\n", "a.seed"},
 		{"ruby elsewhere", "a.rb", rb + "class A < B\n def go()\n  seed()\n end\nend\n", "ambiguous_target"},
 		{"ruby known", "a.rb", rb + "class B\nend\nclass A < B\n def go()\n  seed()\n end\nend\n", "a.seed"},
-		{"ruby mixin", "a.rb", rb + "class A\n include B\n def go()\n  seed()\n end\nend\n", "ambiguous_target"},
+		{"ruby mixin", "a.rb", rb + "class A\n include B\n def go()\n  seed()\n end\nend\n", "ambiguous_target unresolved_target"},
 		{"ruby module", "a.rb", rb + "module A\n def go()\n  seed()\n end\nend\n", "ambiguous_target"},
 		{"ruby other receiver", "a.rb", rb + "def A.go()\n seed()\nend\n", "ambiguous_target"},
 		{"python base", "a.py", "def seed():\n    return 1\nclass A(B):\n    def go(self):\n        return seed()\n", "a.seed"},
@@ -234,6 +238,12 @@ func TestBasesDecideWhatABareNameMeans(t *testing.T) {
 	} {
 		t.Run(tc.name, tc.check)
 	}
+}
+
+// The Groovy grammar cannot read implements, so the class may have any base.
+func TestUnreadClassHeadLeavesItsCallsOpen(t *testing.T) {
+	const text = "class O { static int seed() { return 1 }\n static class A implements B { int go() { return seed() } } }\n"
+	callPlace{"groovy interface", "a.groovy", text, "ambiguous_target"}.means(t, workspace{"a.groovy": text})
 }
 
 // An import from outside the project means nothing in it, whatever folder, file

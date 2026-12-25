@@ -3,6 +3,8 @@ package graph
 import (
 	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/callform"
 )
 
 // roots are the names that every class of a language has without writing a base.
@@ -143,8 +145,11 @@ func (d *document) bases(scope, at int) []string {
 		return u.receiverBases(scope, b.name)
 	}
 	var list []string
+	if n.Damage&callform.Header != 0 {
+		list = append(list, elsewhere) // What could not be read may name a base.
+	}
 	if u.file.Lang == "swift" && u.extends(scope) {
-		list = u.leaves(u.field(scope, "name"))
+		list = append(list, u.leaves(u.field(scope, "name"))...)
 	}
 	method := has("method singleton_method", u.nodes[at].Kind)
 	if n.Kind == "module" && u.file.Lang == "ruby" && method || n.Kind == "do_block" && method {
