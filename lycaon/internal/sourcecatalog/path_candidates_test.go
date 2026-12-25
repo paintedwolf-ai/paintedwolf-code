@@ -29,6 +29,7 @@ func newTestCatalogWithWatch(t *testing.T, rootID string) (*Catalog, Root, func(
 			}
 		})
 		t.Cleanup(unbind)
+		t.Cleanup(repochange.RegisterDelivered(c.adoptEpoch))
 		repochangetest.ControlStream(t, rootPath, repochange.SettleQuiet)
 		repochangetest.Watch(t, rootPath)
 		testutil.WaitFor(t, "watcher coverage complete", func() bool {
@@ -70,7 +71,7 @@ func TestScopeCoverageIsCleanOnlyWhileWatchedCurrentAndAttached(t *testing.T) {
 	deliver := repochange.UseDebounce(t.Context(), time.Hour)
 	t.Cleanup(deliver)
 	repochange.NotifyWorktreeDebounced(t.Context(), root.Path, []string{"src"}, repochange.SourceWatcher)
-	c.observeEpoch(root.Path)
+	c.adoptEpoch(root.Path)
 	if proof, frontier = validate("validate while a change is under way", reader, "."); proof.Clean() || !hasFrontier(frontier, ".", FrontierInvalidated) {
 		t.Fatalf("root with a change under way: proof=%+v frontier=%+v", proof, frontier)
 	}

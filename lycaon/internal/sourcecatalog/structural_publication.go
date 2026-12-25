@@ -473,7 +473,7 @@ func (s *indexStore) buildStructure(ctx context.Context, dirty map[string]struct
 		options.onDirectoryScanned = sharedFlight.markDirectoryScanned
 	}
 	options.request = func(dir string) backgroundwork.Request {
-		request := s.observationRequest(dir)
+		request := observationRequest(s, dir)
 		request.Interests = &s.inventory.interests
 		return request
 	}

@@ -54,23 +54,28 @@ func (c *Catalog) InvalidateRootChange(rootPath string, contentPaths []string, s
 		return
 	}
 	c.invalidateRootStructure(rootPath, structural)
-	c.observeRecords(rootPath)
+	c.adoptEpoch(rootPath)
 }
 
-// observeEpoch classifies an epoch advance that left rootPath's tree unchanged.
-func (c *Catalog) observeEpoch(rootPath string) {
+// adoptEpoch takes over rootPath's current epoch for each generation with
+// nothing pending. While a change that may touch it is on its way, a
+// generation keeps its epoch; the end of the delivery calls again.
+func (c *Catalog) adoptEpoch(rootPath string) {
 	rootPath = cleanAbs(rootPath)
 	if c == nil || rootPath == "" {
 		return
 	}
 	c.observeRecords(rootPath)
-	c.Trees.observeTreeEpoch(rootPath)
+	c.Trees.adoptTreeEpoch(rootPath)
 }
 
 // observeRecords marks rootPath's current epoch classified. A generation with
 // nothing pending adopts it, so a change that left the tree alone costs no walk.
 func (c *Catalog) observeRecords(rootPath string) {
 	epoch := repochange.CurrentEpoch(rootPath)
+	if repochange.Delivering(rootPath, rootPath) {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, rec := range c.records {
@@ -103,9 +108,7 @@ func (c *Catalog) invalidateRootStructure(rootPath string, structural repochange
 	}
 	if len(structural.Paths) > 0 {
 		c.Trees.invalidateTrees(rootPath, structural.Paths, structural.Through)
-		return
 	}
-	c.Trees.observeTreeEpoch(rootPath)
 }
 
 // requestReconcile asks for root's next generation. A full request re-walks

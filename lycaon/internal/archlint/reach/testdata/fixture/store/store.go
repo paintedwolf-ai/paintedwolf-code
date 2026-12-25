@@ -26,13 +26,39 @@ func WithTenant(ctx context.Context, id string) context.Context {
 
 const insertAudit = "INSERT INTO audit (id) VALUES (?)"
 const pruneEvents = "DELETE FROM events WHERE id IN (SELECT id FROM archived)"
+const saveTag = "INSERT INTO tags (item, note) VALUES (?, ?) ON CONFLICT DO UPDATE SET note = excluded.note"
+const createCache = `
+CREATE TABLE IF NOT EXISTS cache (
+	path TEXT PRIMARY KEY,
+	size INTEGER NOT NULL, -- read
+	hits INTEGER NOT NULL,
+	stamp INTEGER NOT NULL CHECK (stamp > 0),
+	parent TEXT NOT NULL
+)`
+const touchCache = "UPDATE cache SET stamp = ?, hits = max(hits, 1) WHERE path = ?"
+const readCache = "SELECT size, "
 const listItems = "SELECT id FROM items JOIN tags ON tags.item = items.id"
+const rebuildTags = "CREATE TABLE tags_rebuild (item TEXT, note TEXT, extra TEXT); ALTER TABLE tags_rebuild RENAME TO tags"
+const migrateTags = "ALTER TABLE tags RENAME TO tags_old"
 
 func exec(string) {}
 
-func Save() { exec(insertAudit); exec(pruneEvents) }
+func Save() {
+	for _, statement := range []string{insertAudit, pruneEvents, saveTag, createCache, touchCache, rebuildTags, migrateTags} {
+		exec(statement)
+	}
+}
 
-func Load() string { exec(listItems); return "" }
+func Load() string { exec(listItems); return Cached("") }
+
+// Cached reads a column that only a part of its statement names.
+func Cached(column string) string {
+	if column == "" {
+		column = "parent"
+	}
+	exec(readCache + column + " FROM cache")
+	return column
+}
 
 // ledgerTable names the table a statement in ledger.sql reads.
 var ledgerTable = "ledger"

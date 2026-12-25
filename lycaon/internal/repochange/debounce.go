@@ -149,7 +149,7 @@ func (d *debouncer) NotifyOpeningResync(ctx context.Context, dir string, incarna
 	ent := d.pending[key]
 	if ent == nil {
 		done := make(chan struct{})
-		first := d.bus.epochs.begin(key)
+		first := d.bus.epochs.begin(key, done)
 		flushCtx := context.WithoutCancel(ctx)
 		var opening OpeningProvenance
 		if incarnation != 0 {
@@ -210,7 +210,7 @@ func (d *debouncer) NotifyWorktreeChangesWithCause(ctx context.Context, dir stri
 	ent := d.pending[key]
 	if ent == nil {
 		done := make(chan struct{})
-		first := d.bus.epochs.begin(key)
+		first := d.bus.epochs.begin(key, done)
 		// Preserve context values after the mutating call returns.
 		flushCtx := context.WithoutCancel(ctx)
 		ent = &debounceEntry{ctx: flushCtx, root: key, projectDir: projectDir, done: done, changes: map[reportedPath]WorktreeChangeKind{}, cause: cause, firstEpoch: first, epoch: first}
@@ -288,10 +288,9 @@ func (d *debouncer) deliver(ctx context.Context, key string, ent *debounceEntry)
 	delete(d.pending, key)
 	d.mu.Unlock()
 	defer func() {
+		d.bus.finish(ent.projectDir, key, ent.firstEpoch, ent.done)
 		d.mu.Lock()
 		delete(d.active, ent)
-		d.bus.epochs.finish(key, ent.firstEpoch)
-		close(ent.done)
 		d.mu.Unlock()
 	}()
 	first := ent.firstEpoch.Value
@@ -379,10 +378,10 @@ func (d *debouncer) expedite(dir string) []<-chan struct{} {
 // asks where pending changes are. A larger burst counts for every directory.
 const maxInspectedPaths = 256
 
-// delivering reports whether a change of key that may touch the directory rel
-// is pending or running. Changes accepted without a burst name no paths here,
+// delivery returns the end of a pending or running change of key that may touch
+// the directory rel, or nil. Changes accepted without a burst name no paths here,
 // so they count for every directory.
-func (d *debouncer) delivering(key, rel string) bool {
+func (d *debouncer) delivery(key, rel string) <-chan struct{} {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var elsewhere []uint64
@@ -391,7 +390,7 @@ func (d *debouncer) delivering(key, rel string) bool {
 			elsewhere = append(elsewhere, ent.firstEpoch.Value)
 		}
 	}
-	return d.bus.epochs.delivering(key, elsewhere)
+	return d.bus.epochs.delivery(key, elsewhere)
 }
 
 // touches reports whether the burst may change the directory rel.
