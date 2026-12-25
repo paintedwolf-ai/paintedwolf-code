@@ -84,9 +84,9 @@ The reference is stable while values are versioned: replacing a value keeps the 
 
 Credential files (`.env`, keys, cloud and registry configuration) are indexed per root, and their values become exact screening evidence for the project. A value the model wrote into one from its own arguments, recorded at the write, is not harvested back, because a card would ask the person to approve the model's own output.
 
-- **Current as of the call.** Admission compares every folder it listed and every file it read with the disk ([`Evidence.Confirm`](../lycaon/internal/repochange/confirm.go)) and reads again only what differs. File events do not take part, because macOS can lose them without saying so. While files keep changing, a pass that began after the request is enough.
+- **Current as of the call.** Admission compares every folder it listed and every file it read with the disk ([`Evidence.Confirm`](../lycaon/internal/repochange/confirm.go)) and reads again only what differs. File events do not take part, because macOS can lose them silently. While files keep changing, a pass that began after the request is enough.
 - **File systems.** An unchanged file can be skipped only on file systems whose change times were measured and hold: APFS, Btrfs, ext4, tmpfs and XFS. On others each admission walks the project and reads its credential files again. That includes overlay, the usual root of a container, where a program can change a mapped file without moving its change time.
-- **Memory-mapped writes.** On macOS a program that changes a file through a memory mapping is noticed when it flushes or closes the mapping.
+- **Memory-mapped writes.** On macOS a change through a memory mapping is noticed when the program flushes or closes the mapping.
 - **Traversal.** Directory and file operations use the attached root’s handle to guard against path replacement and symlink escapes.
 - **Unreadable folders.** A folder that cannot be read stops admission with a retryable error.
 
