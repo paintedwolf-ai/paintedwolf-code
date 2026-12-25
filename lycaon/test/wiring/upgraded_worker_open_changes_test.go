@@ -89,7 +89,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 	insertJob("j-promote", "child-promote", "complete", `{"mode":"write"}`, t1, "pending", "worker-branches/j-promote", nil, nil, completeJSON, 1)
 	execSrc("insert r-promote", `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('r-promote', 'j-promote', 'complete', ?)`, t1)
 
-	insertJob("j-dep", nil, "held", `{"mode":"read"}`, nil, nil, nil, nil, nil, nil, 0)
+	insertJob("j-dep", nil, "pending", `{"mode":"read"}`, nil, nil, nil, nil, nil, nil, 0)
 	execSrc("insert dep prereq", `INSERT INTO worker_prerequisites (worker_job_id, prerequisite_id) VALUES ('j-dep', 'j-promote')`)
 
 	insertJob("j-reject", "child-reject", "complete", `{"mode":"write"}`, t1, "pending", "worker-branches/j-reject", nil, nil, completeJSON, 1)
