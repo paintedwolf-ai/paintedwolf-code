@@ -31,16 +31,16 @@ type Dependencies struct {
 	OnDocumentOpened func(context.Context, *project.Project)
 }
 type Handler struct {
-	EditorClients    *editordoc.ClientLiveness
-	ProjectViews     *viewstate.Service
-	EditorDocuments  *editordoc.Service
-	Events           events.ReplayHub
-	ManagedSecrets   *secretcap.Service
-	MutationGate     *project.MutationGate
-	ProjectRegistry  project.Registry
-	SecretSpans      *secretspan.Screener
-	SessionStore     requestscope.Sessions
-	SourceLedger     *sourceledger.Store
+	EditorClients     *editordoc.ClientLiveness
+	ProjectViews      *viewstate.Service
+	EditorDocuments   *editordoc.Service
+	Events            events.ReplayHub
+	ManagedSecrets    *secretcap.Service
+	MutationGate      *project.MutationGate
+	ProjectRegistry   project.Registry
+	SecretSpans       *secretspan.Screener
+	SessionStore      requestscope.Sessions
+	SourceLedger      *sourceledger.Store
 	TryRunPromotion   func(context.Context, string)
 	OnDocumentOpened  func(context.Context, *project.Project)
 	editorScreens     editorScreenMemo
