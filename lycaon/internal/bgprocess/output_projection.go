@@ -26,6 +26,8 @@ type safeProjection struct {
 	// Empty is true when the buffer holds nothing to project.
 	Empty bool
 	Limit *captureprojection.LimitError
+	// retained is the raw window the projection was made from.
+	retained []OutputChunk
 }
 
 // projectWindow screens retained bytes together and drops masked tails.
@@ -36,11 +38,13 @@ func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64)
 	if len(chunks) == 0 {
 		return safeProjection{Next: next, Truncated: truncated, Screened: true, Empty: true}
 	}
+	// A window that cannot be screened is never shown, so it need not be kept.
+	defer proc.buffer.markScreened(next)
 	head := chunks[0].Cursor
 	r.jobs.mu.Lock()
 	projector := r.projector
 	r.jobs.mu.Unlock()
-	out := safeProjection{Head: head, Next: next, Truncated: truncated}
+	out := safeProjection{Head: head, Next: next, Truncated: truncated, retained: chunks}
 	if projector == nil {
 		return out
 	}
@@ -135,10 +139,7 @@ func (r *Output) publishStream(ctx context.Context, proc *Process, stream string
 	if !silent {
 		r.notifyWatchOutput(ctx, proc.SessionID, proc.Handle)
 	}
-	if r.publish == nil {
-		return
-	}
-	if silent {
+	if silent || r.publish == nil {
 		// Screen before eviction to retain masked ranges that cross writes.
 		if proc.buffer.Overflowing() {
 			proc.publishMu.Lock()

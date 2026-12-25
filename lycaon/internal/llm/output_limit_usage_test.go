@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	anthropicprovider "github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -48,7 +49,7 @@ func TestCloudflareOutputLimitRecoversOnceAndPreservesUsage(t *testing.T) {
 					"data: [DONE]\n\n")
 			}))
 			defer server.Close()
-			inner := openaicompat.NewCloudflare("cf-fixture", server.URL+"/accounts/account/ai/v1", nil, "fixture", nil, server.Client())
+			inner := openaicompat.New("cf-fixture", server.URL+"/accounts/account/ai/v1", "fixture", nil).WithProfile(providerprofile.CloudflareWorkersAI())
 			provider := &responseRetryProvider{inner: inner, policy: retryEmptyOncePolicy()}
 			req := modelcall.CompletionRequest{Model: "@cf/zai-org/glm-5.3-flash", Think: modelcall.ThinkHigh, Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hello"}}}
 			var completion *modelcall.Completion

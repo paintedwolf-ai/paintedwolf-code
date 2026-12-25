@@ -8,9 +8,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -19,7 +19,7 @@ func outsideAttempts(t *testing.T, out *api.ToolResult) int {
 	t.Helper()
 	count := 0
 	for _, fb := range out.Feedback {
-		if fb.Code != toolrejection.PythonPathOutsideFoldersCode {
+		if fb.Code != policycode.PythonPathOutsideFolders.String() {
 			continue
 		}
 		raw, err := json.Marshal(fb.Details["python_outside_attempts"])
@@ -42,7 +42,7 @@ func completedProbeStdout(t *testing.T, out *api.ToolResult, tool string) string
 	if tool == "command" {
 		result, ok := probeOutcome(t, out)
 		if !ok || result.State != "completed" || result.Status != 0 || result.Refusal != nil || len(result.NonzeroExecutions) > 0 || result.OmittedNonzeroExecutions != 0 {
-			t.Fatal("expected every command stage to complete successfully")
+			t.Fatalf("expected every command stage to complete successfully, got %+v", result)
 		}
 		return result.Stdout
 	}

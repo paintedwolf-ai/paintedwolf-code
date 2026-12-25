@@ -2,6 +2,7 @@ package pythonruntime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -165,6 +166,7 @@ type WorkspaceSysFSConfig struct {
 	Meter       *WorkMeter
 	ViewGate    *ViewGate
 	Accounting  *ExecutionAccounting
+	Materialize func(ctx context.Context, relPath string) error
 }
 
 // WorkspaceSysFS implements wazero's experimental/sys.FS, routing every guest
@@ -184,6 +186,7 @@ type WorkspaceSysFS struct {
 	meter       *WorkMeter
 	gate        *ViewGate
 	accounting  *ExecutionAccounting
+	prepare     func(ctx context.Context, relPath string) error
 }
 
 // OpenWriteDescriptors returns the count of host-tracked workspace write
@@ -222,7 +225,29 @@ func NewWorkspaceSysFS(cfg WorkspaceSysFSConfig) *WorkspaceSysFS {
 		meter:       cfg.Meter,
 		gate:        cfg.ViewGate,
 		accounting:  acc,
+		prepare:     cfg.Materialize,
 	}
+}
+
+// materialize lets the mount's host put a file in place before the guest
+// reads it. Only a file the host does not have reads as absent.
+func (w *WorkspaceSysFS) materialize(opID, rel string) experimentalsys.Errno {
+	if w.prepare == nil {
+		return 0
+	}
+	err := w.prepare(w.ctx, rel)
+	if err == nil {
+		return 0
+	}
+	errno := ErrnoEIO
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		errno = ErrnoENOENT
+	case errors.Is(err, fs.ErrPermission):
+		errno = ErrnoEACCES
+	}
+	w.recordOutcome(opID, errno)
+	return ErrnoToSys(errno)
 }
 
 type parentOpIDContextKey struct{}
@@ -361,6 +386,11 @@ func (w *WorkspaceSysFS) OpenFile(p string, flag experimentalsys.Oflag, perm fs.
 	if sysErr != 0 {
 		return nil, sysErr
 	}
+	if !isWrite {
+		if vErr := w.materialize(opID, rel); vErr != 0 {
+			return nil, vErr
+		}
+	}
 
 	gf, errno := w.adapter.Open(WithParentOperationID(w.ctx, opID), OpenRequest{
 		Path:  rel,
@@ -400,6 +430,9 @@ func (w *WorkspaceSysFS) Stat(p string) (sys.Stat_t, experimentalsys.Errno) {
 	if sysErr != 0 {
 		return sys.Stat_t{}, sysErr
 	}
+	if vErr := w.materialize(opID, rel); vErr != 0 {
+		return sys.Stat_t{}, vErr
+	}
 	st, errno := w.adapter.Stat(w.ctx, rel)
 	w.recordOutcome(opID, errno)
 	if errno != ErrnoSuccess {
@@ -423,6 +456,9 @@ func (w *WorkspaceSysFS) Lstat(p string) (sys.Stat_t, experimentalsys.Errno) {
 	opID, sysErr := w.admit(EffectFilesystemMetadata, "lstat", rel, nil)
 	if sysErr != 0 {
 		return sys.Stat_t{}, sysErr
+	}
+	if vErr := w.materialize(opID, rel); vErr != 0 {
+		return sys.Stat_t{}, vErr
 	}
 	st, errno := w.adapter.Lstat(w.ctx, rel)
 	w.recordOutcome(opID, errno)

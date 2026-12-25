@@ -12,9 +12,8 @@ type LaneState interface {
 	// PromotionUnsettled reports a landing of the job's changes that is
 	// applying or failed without its recovery finishing.
 	PromotionUnsettled(ctx context.Context, jobID string) (bool, error)
-	// Readiness reports a lane branch that needs recovery, and one whose
-	// processes, mounts or other writers were not released.
-	Readiness(ctx context.Context, root string) (recoveryRequired, holdersUnresolved bool, err error)
+	// Readiness reports a lane branch that needs recovery.
+	Readiness(ctx context.Context, root string) (recoveryRequired bool, err error)
 }
 
 // Assignment is what the next round is asked to be.
@@ -53,7 +52,7 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 	}
 	f.HasLane = hasLane
 	if hasLane {
-		if f.RecoveryRequired, f.HoldersUnresolved, err = state.Readiness(ctx, prep.PreparationRef); err != nil {
+		if f.RecoveryRequired, err = state.Readiness(ctx, prep.PreparationRef); err != nil {
 			return Facts{}, err
 		}
 	}

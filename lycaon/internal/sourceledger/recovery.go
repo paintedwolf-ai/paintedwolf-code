@@ -43,6 +43,12 @@ func (s *Retention) readVerifiedBlob(ctx context.Context, sha256 string) ([]byte
 	return raw, true, nil
 }
 
+// holdsObject reports whether an object's bytes are on disk, without reading or
+// verifying them. An error means that this is not known.
+func (s *Retention) holdsObject(storageRelpath string) (bool, error) {
+	return s.objects.Exists(storageRelpath)
+}
+
 // Retention manages recoverable content and reference-aware collection.
 type Retention struct {
 	baselines *workspacebaseline.Store

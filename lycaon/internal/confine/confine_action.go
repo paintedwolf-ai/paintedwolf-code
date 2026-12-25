@@ -23,6 +23,8 @@ type ActionLease struct {
 	mediated bool
 	once     sync.Once
 	hosts    []EgressHost
+	// hostsOmitted is what hosts does not name once the lease is closed.
+	hostsOmitted int
 	// refusalTag names the action in its profile's deny rules.
 	refusalTag   string
 	refusals     *refusalFeed
@@ -215,6 +217,17 @@ func (l *ActionLease) ObservedHosts() []EgressHost {
 	return append([]EgressHost(nil), l.hosts...)
 }
 
+// HostsOmitted counts connections to destinations that ObservedHosts had no
+// room for.
+func (l *ActionLease) HostsOmitted() int {
+	if l == nil || !l.mediated {
+		return 0
+	}
+	egressBroker.mu.Lock()
+	defer egressBroker.mu.Unlock()
+	return max(l.hostsOmitted, egressBroker.egressOmitted[l.LineageID()])
+}
+
 // Survivors reports descendants still running as the action ends.
 func (l *ActionLease) Survivors() ([]int, error) {
 	if l == nil {
@@ -237,7 +250,9 @@ func (l *ActionLease) Close(ctx context.Context) []EgressHost {
 			key := l.LineageID()
 			egressBroker.mu.Lock()
 			l.hosts = append([]EgressHost(nil), egressBroker.egress[key]...)
+			l.hostsOmitted = egressBroker.egressOmitted[key]
 			delete(egressBroker.egress, key)
+			delete(egressBroker.egressOmitted, key)
 			delete(egressBroker.tokens, key)
 			delete(egressBroker.loopback, key)
 			egressBroker.forgetActionLocked(l.cmd.SessionID, key)

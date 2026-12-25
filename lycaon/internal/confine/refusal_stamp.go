@@ -45,8 +45,24 @@ type StampedRefusal struct {
 	Observation   Observation
 }
 
-// StampRefusal records denials the kernel and the host's egress broker observed.
+// StampRefusal records and logs denials the kernel and the host's egress broker observed.
 func StampRefusal(tool, sessionID string, b Boundary, context RefusalContext) StampedRefusal {
+	out := AttributeRefusal(b, context)
+	if !out.Observation.Applied {
+		return out
+	}
+	if len(context.Refusals.Refusals) > 0 {
+		logSandboxRefusals(tool, sessionID, context.Refusals)
+	}
+	if out.Attribution != "" {
+		logRefusal(tool, sessionID, out.Observation)
+	}
+	return out
+}
+
+// AttributeRefusal derives a denial's attribution from its observations. It
+// records nothing, so a read may call it.
+func AttributeRefusal(b Boundary, context RefusalContext) StampedRefusal {
 	out := StampedRefusal{Observation: Observation{Applied: b.Applied}}
 	if !b.Applied {
 		return out
@@ -70,14 +86,10 @@ func StampRefusal(tool, sessionID string, b Boundary, context RefusalContext) St
 			out.Observation.SSHRecoveries[i] = sr.Clone()
 		}
 	}
-	if len(context.Refusals.Refusals) > 0 {
-		logSandboxRefusals(tool, sessionID, context.Refusals)
-	}
 	if b.SocksProxyEnv {
 		out.Observation.add(SignalSocksProxy)
 	}
 	if stampRemotePackageDestination(context, &out) {
-		logRefusal(tool, sessionID, out.Observation)
 		return out
 	}
 	for _, host := range context.MediatedNetwork {
@@ -89,7 +101,6 @@ func StampRefusal(tool, sessionID string, b Boundary, context RefusalContext) St
 		out.Observation.add(SignalBoundaryRefused)
 		out.Observation.Destination = deniedDestination(host)
 		out.Observation.Port = int(host.Port)
-		logRefusal(tool, sessionID, out.Observation)
 		break
 	}
 	return out

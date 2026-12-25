@@ -1,7 +1,6 @@
 package native
 
 import (
-	"context"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -11,7 +10,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 )
 
@@ -56,9 +54,6 @@ func TestNativePathRefusalsNameNoProjectRoot(t *testing.T) {
 	testutil.FailErr(t, "write outside", os.WriteFile(target, []byte("outside"), 0o644))
 	testutil.FailErr(t, "link outside", os.Symlink(outside, filepath.Join(projectDir, "link")))
 	boundary := nativefixture.Boundary(t)
-	type tool interface {
-		Run(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error)
-	}
 	// The absolute target lies outside the project, scratch and every default write root.
 	home, err := os.UserHomeDir()
 	testutil.FailErr(t, "read home directory", err)
@@ -70,15 +65,15 @@ func TestNativePathRefusalsNameNoProjectRoot(t *testing.T) {
 	for _, path := range []string{filepath.Join("..", "outside", "secret.txt"), filepath.Join("link", "secret.txt"), absTarget} {
 		for name, run := range map[string]func() error{
 			"write": func() error {
-				_, err := (&WriteTool{Boundary: boundary}).Run(t.Context(), map[string]any{"path": path, "content": "x"}, nativefixture.AgentContext(projectDir, "implement"))
+				_, err := (&WriteTool{Boundary: boundary}).Apply(t.Context(), WriteInput{Path: path, Content: "x"}, nativefixture.AgentContext(projectDir, "implement"))
 				return err
 			},
 			"chmod": func() error {
-				_, err := tool(&ChmodTool{Boundary: boundary}).Run(t.Context(), map[string]any{"paths": []any{path}, "mode": "+x"}, nativefixture.AgentContext(projectDir, "implement"))
+				_, err := (&ChmodTool{Boundary: boundary}).Chmod(t.Context(), []string{path}, "+x", nativefixture.AgentContext(projectDir, "implement"))
 				return err
 			},
 			"delete": func() error {
-				_, err := tool(&DeleteTool{Boundary: boundary}).Run(t.Context(), map[string]any{"paths": []any{path}}, nativefixture.AgentContext(projectDir, "implement"))
+				_, err := (&DeleteTool{Boundary: boundary}).Delete(t.Context(), DeleteInput{Paths: []string{path}}, nativefixture.AgentContext(projectDir, "implement"))
 				return err
 			},
 		} {

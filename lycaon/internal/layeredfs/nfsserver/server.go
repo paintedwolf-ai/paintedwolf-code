@@ -144,47 +144,9 @@ func coreForIncarnation(s *Server, vHash uint64, viewID ViewID) *layeredfs.Core 
 	return nil
 }
 
-// RegisterExport registers an immediately activated per-mount capability export for viewID and root
-// using the server's configured ExpectedUID and ExpectedGID.
-func (s *Server) RegisterExport(viewID ViewID, root RootID, token string) (ExportCapability, error) {
-	return s.RegisterExportWithUID(viewID, root, token, s.cfg.ExpectedUID, s.cfg.ExpectedGID)
-}
-
-// RegisterExportWithUID registers an immediately activated per-mount capability export bound to allowedUID/allowedGID.
-func (s *Server) RegisterExportWithUID(
-	viewID ViewID, root RootID, token string, allowedUID, allowedGID uint32,
-) (ExportCapability, error) {
-	return s.registerExport(viewID, root, token, allowedUID, allowedGID, true)
-}
-
-// RegisterStagedExport registers a staged per-mount capability export that permits only root-bootstrap
-// RPCs until ActivateExport is called after verified OS mount completion.
-func (s *Server) RegisterStagedExport(viewID ViewID, root RootID, token string) (ExportCapability, error) {
-	return s.RegisterStagedExportWithUID(viewID, root, token, s.cfg.ExpectedUID, s.cfg.ExpectedGID)
-}
-
 // RegisterStagedExportWithUID registers a staged per-mount capability export bound to allowedUID/allowedGID.
 func (s *Server) RegisterStagedExportWithUID(
 	viewID ViewID, root RootID, token string, allowedUID, allowedGID uint32,
-) (ExportCapability, error) {
-	return s.registerExport(viewID, root, token, allowedUID, allowedGID, false)
-}
-
-// ActivateExport transitions a mounted staged export into full active state after verified mount completion.
-func (s *Server) ActivateExport(exportPath string) error {
-	exportPath = "/" + strings.Trim(exportPath, "/")
-	s.state.mu.Lock()
-	defer s.state.mu.Unlock()
-	entry, ok := s.state.exportsByID[exportPath]
-	if !ok || !entry.mounted {
-		return ErrUnauthorizedRPC
-	}
-	entry.activated = true
-	return nil
-}
-
-func (s *Server) registerExport(
-	viewID ViewID, root RootID, token string, allowedUID, allowedGID uint32, activated bool,
 ) (ExportCapability, error) {
 	if viewID == "" {
 		return ExportCapability{}, layeredfs.ErrInvalidRoot
@@ -218,11 +180,24 @@ func (s *Server) registerExport(
 		return ExportCapability{}, err
 	}
 	_, _ = s.handles.Ensure(vHash, viewID, rootQPath, meta, 0, true)
-	entry := &exportEntry{cap: capCfg, core: viewCore, viewHash: vHash, activated: activated}
+	entry := &exportEntry{cap: capCfg, core: viewCore, viewHash: vHash}
 	s.state.exportsByID[exportPath] = entry
 	s.state.exportsByVH[vHash] = append(s.state.exportsByVH[vHash], entry)
 	s.state.mu.Unlock()
 	return capCfg, nil
+}
+
+// ActivateExport transitions a mounted staged export into full active state after verified mount completion.
+func (s *Server) ActivateExport(exportPath string) error {
+	exportPath = "/" + strings.Trim(exportPath, "/")
+	s.state.mu.Lock()
+	defer s.state.mu.Unlock()
+	entry, ok := s.state.exportsByID[exportPath]
+	if !ok || !entry.mounted {
+		return ErrUnauthorizedRPC
+	}
+	entry.activated = true
+	return nil
 }
 
 // ReleaseExport revokes all capability exports for viewID and invalidates all handles and cached listings.
@@ -260,39 +235,6 @@ func (s *Server) FlushForCheckpoint(ctx context.Context, viewID ViewID) error {
 
 // IsAlive reports whether the server is still accepting and serving requests.
 func (s *Server) IsAlive() bool { return !s.state.closed.Load() }
-
-// ResetUnstableState discards uncommitted UNSTABLE write buffers and rotates the 8-byte
-// write verifier to simulate a server restart between UNSTABLE writes and COMMIT.
-func (s *Server) ResetUnstableState() [8]byte { return s.stability.ResetUnstableState() }
-
-// WriteVerifier returns the server's current 8-byte NFSv3 write verifier.
-func (s *Server) WriteVerifier() [8]byte { return s.stability.WriteVerifier() }
-
-// HandleCount returns the current number of cached handles in the bounded handle table.
-func (s *Server) HandleCount() int { return s.handles.Count() }
-
-// ActiveConnections returns the current number of admitted client TCP connections.
-func (s *Server) ActiveConnections() int {
-	s.state.mu.RLock()
-	defer s.state.mu.RUnlock()
-	return len(s.state.conns)
-}
-
-// ResolveHandleForView resolves a raw wire handle in O(1) and verifies it belongs to expectedView.
-func (s *Server) ResolveHandleForView(raw []byte, expectedView ViewID) (layeredfs.QualifiedPath, error) {
-	var expHash uint64
-	if expectedView != "" {
-		expHash = s.handles.ViewHash(expectedView)
-		if expHash == 0 {
-			return layeredfs.QualifiedPath{}, ErrStaleHandle
-		}
-	}
-	rec, err := s.handles.Resolve(raw, expHash)
-	if err != nil {
-		return layeredfs.QualifiedPath{}, err
-	}
-	return rec.qpath, nil
-}
 
 // Close stops accepting connections, closes active client sockets, and releases resources.
 func (s *Server) Close() error {

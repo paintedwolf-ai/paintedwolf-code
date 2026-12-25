@@ -1,0 +1,278 @@
+package sourcerelations
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/linediff"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+func (b *rootBinder) readSourceDiff(ctx context.Context, req recordrelations.Request) ([]recordrelations.SourceDiffRow, []recordrelations.Incomplete, error) {
+	before := b.settle(ctx)
+	rows, gaps, err := b.diffRows(ctx, req)
+	if err != nil {
+		return nil, nil, err
+	}
+	_, open := b.windowGaps(before)
+	return rows, append(gaps, open...), nil
+}
+
+func (b *rootBinder) diffRows(ctx context.Context, req recordrelations.Request) ([]recordrelations.SourceDiffRow, []recordrelations.Incomplete, error) {
+	relPath, _ := req.Equal["path"].(string)
+	baseSel, _ := req.Equal["base_version_id"].(string)
+	headSel, _ := req.Equal["head_version_id"].(string)
+	relPath = strings.TrimSpace(relPath)
+	baseSel = strings.TrimSpace(baseSel)
+	headSel = strings.TrimSpace(headSel)
+	if relPath == "" {
+		return nil, nil, &recordrelations.FilterRequiredError{Relation: recordrelations.SourceDiff, Column: "path"}
+	}
+	readable, err := b.cfg.Readable(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !readable(relPath) {
+		return nil, []recordrelations.Incomplete{b.withheld()}, nil
+	}
+	if b.cfg.History.Comparison == nil {
+		return nil, []recordrelations.Incomplete{{Reason: recordrelations.ReasonLedgerUnavailable, Subject: relPath, Count: 1}}, nil
+	}
+
+	baseVID, err := b.resolveDiffSelector(ctx, relPath, baseSel, readable)
+	if err != nil {
+		return b.unresolvedDiff(ctx, relPath, baseSel, headSel, err)
+	}
+	headVID, err := b.resolveDiffSelector(ctx, relPath, headSel, readable)
+	if err != nil {
+		return b.unresolvedDiff(ctx, relPath, baseSel, headSel, err)
+	}
+	comp, err := b.cfg.History.Comparison.CompareVersionPair(ctx, b.cfg.ProjectID, baseVID, headVID)
+	if err != nil {
+		return b.unresolvedDiff(ctx, relPath, baseSel, headSel, err)
+	}
+	for _, side := range []sourceledger.ComparisonSide{comp.Before, comp.After} {
+		// A file moved this session has its old path on one side.
+		if side.RootID != "" && side.RootID != b.cfg.Root.ID || side.Path != "" && !readable(side.Path) {
+			return nil, []recordrelations.Incomplete{b.withheld()}, nil
+		}
+		if !hasComparableText(side) {
+			return nil, []recordrelations.Incomplete{{Reason: recordrelations.ReasonLedgerUnavailable, Subject: relPath, Count: 1}}, nil
+		}
+	}
+	actors, err := b.lineActors(ctx, headVID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return diffRowsOf(relPath, comp.Before.Content, comp.After.Content, actors)
+}
+
+// unresolvedDiff answers a read whose version could not be read. The worker's
+// own tree answers only for the states it is: baseline and head.
+func (b *rootBinder) unresolvedDiff(ctx context.Context, relPath, baseSel, headSel string, err error) ([]recordrelations.SourceDiffRow, []recordrelations.Incomplete, error) {
+	if !isHistoryMissing(err) {
+		return nil, nil, fmt.Errorf("source_diff versions: %w", err)
+	}
+	base, head := diffSelectorOf(baseSel), diffSelectorOf(headSel)
+	if b.cfg.WorkspaceKind != api.SourceWorkspaceKindWorker || b.cfg.History.Tree == nil || base == "" || head == "" {
+		return nil, []recordrelations.Incomplete{unrecorded(relPath)}, nil
+	}
+	if base == head {
+		return nil, nil, nil
+	}
+	return b.workerTreeDiffRows(ctx, relPath, base == VersionSelectorHead)
+}
+
+// diffSelectorOf is the state a selector names, or empty for a version id.
+func diffSelectorOf(sel string) string {
+	switch sel {
+	case "", "current", VersionSelectorHead:
+		return VersionSelectorHead
+	case VersionSelectorBaseline:
+		return VersionSelectorBaseline
+	}
+	return ""
+}
+
+// hasComparableText is false for a side whose bytes are binary or not kept,
+// which would otherwise compare as an empty file.
+func hasComparableText(side sourceledger.ComparisonSide) bool {
+	switch side.Availability {
+	case api.SourceContentAvailabilityAvailable, api.SourceContentAvailabilityAbsent, api.SourceContentAvailabilityDirectory:
+		return true
+	case api.SourceContentAvailabilityUnavailable, api.SourceContentAvailabilityNotCaptured,
+		api.SourceContentAvailabilityBinary, api.SourceContentAvailabilityUnresolved:
+	}
+	return false
+}
+
+// resolveDiffSelector names the version one side of a diff compares. It is
+// empty for a side on which the file did not exist.
+func (b *rootBinder) resolveDiffSelector(ctx context.Context, relPath, sel string, readable func(string) bool) (string, error) {
+	switch diffSelectorOf(sel) {
+	case VersionSelectorHead:
+		current, err := resolveRecordedFile(ctx, b.cfg.History.Files, b.cfg.ProjectID, b.cfg.Branch, b.cfg.Root.ID, relPath)
+		return current.versionID, err
+	case VersionSelectorBaseline:
+		floor, known, err := b.sessionFloor(ctx)
+		if err != nil {
+			return "", err
+		}
+		if !known {
+			return "", sourceledger.ErrHistoryNotFound
+		}
+		return sessionBaselineVersion(ctx, b.cfg.History.Files, b.cfg.ProjectID, b.cfg.Branch, b.cfg.Root.ID, relPath, floor)
+	}
+	version, err := b.cfg.History.Files.ReadRestorableVersion(ctx, b.cfg.ProjectID, sel)
+	if errors.Is(err, sourceledger.ErrVersionUnavailable) {
+		// Only a version of this path may be told to exist.
+		visible, visErr := b.versionVisible(ctx, relPath, sel)
+		if visErr != nil {
+			return "", visErr
+		}
+		if !visible {
+			err = sourceledger.ErrHistoryNotFound
+		}
+	}
+	if isHistoryMissing(err) {
+		return "", versionError(relPath, sel, err)
+	}
+	if err != nil {
+		return "", err
+	}
+	ofPath, err := b.versionOfPath(ctx, relPath, version, readable)
+	if err != nil {
+		return "", err
+	}
+	if !ofPath {
+		return "", versionError(relPath, sel, sourceledger.ErrHistoryNotFound)
+	}
+	return sel, nil
+}
+
+// versionOfPath reports whether a version belongs to the file at relPath,
+// also under the path it had before a move.
+func (b *rootBinder) versionOfPath(ctx context.Context, relPath string, version sourceledger.RestorableVersion, readable func(string) bool) (bool, error) {
+	if version.RootID != b.cfg.Root.ID || !readable(version.Path) {
+		return false, nil
+	}
+	if version.Path != relPath {
+		current, err := resolveRecordedFile(ctx, b.cfg.History.Files, b.cfg.ProjectID, b.cfg.Branch, b.cfg.Root.ID, relPath)
+		if isHistoryMissing(err) || err == nil && current.fileID != version.FileID {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	return b.versionVisible(ctx, version.Path, version.ID)
+}
+
+func (b *rootBinder) versionVisible(ctx context.Context, relPath, versionID string) (bool, error) {
+	return b.cfg.History.Files.IsVersionVisibleOnBranch(ctx, b.cfg.ProjectID, b.cfg.Branch, b.cfg.Root.ID, relPath, versionID,
+		b.cfg.WorkerTree.BaselinePath, b.cfg.WorkerTree.BranchRoot, b.cfg.AllRoots)
+}
+
+// lineActors names who wrote each line of a version. It is nil when the
+// version's authors are not recorded.
+func (b *rootBinder) lineActors(ctx context.Context, versionID string) (func(line int) string, error) {
+	res, known, err := b.cfg.History.Files.VersionAttribution(ctx, b.cfg.ProjectID, versionID)
+	if err != nil {
+		return nil, fmt.Errorf("source_diff attribution: %w", err)
+	}
+	if !known {
+		return nil, nil
+	}
+	actors := map[int]string{}
+	for _, iv := range res.Intervals {
+		actor := string(sourceledger.ClassifyActor(iv.Origin, iv.SessionID, b.cfg.SessionID))
+		for line := iv.StartLine; line <= iv.EndLine; line++ {
+			actors[line] = actor
+		}
+	}
+	return func(line int) string {
+		if actor := actors[line]; actor != "" {
+			return actor
+		}
+		return string(sourceledger.ActorUnknown)
+	}, nil
+}
+
+func (b *rootBinder) workerTreeDiffRows(ctx context.Context, relPath string, reversed bool) ([]recordrelations.SourceDiffRow, []recordrelations.Incomplete, error) {
+	budget := b.cfg.TreeBudget
+	if budget == 0 {
+		budget = sourceledger.WindowSettleBudget
+	}
+	tctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	key := projectroot.DisplayPath(b.cfg.AllRoots, "", b.cfg.Root.ID, relPath)
+	cmp, err := b.cfg.History.Tree.TreePathChange(tctx, b.cfg.WorkerTree, key)
+	if err != nil {
+		gaps, err := treeGap(ctx, err, relPath)
+		return nil, gaps, err
+	}
+	if cmp.Absent {
+		return nil, nil, nil
+	}
+	if reversed {
+		cmp.Before, cmp.After = cmp.After, cmp.Before
+	}
+	return diffRowsOf(relPath, cmp.Before, cmp.After, nil)
+}
+
+// diffRowsOf compares two texts line by line and numbers each run of changed
+// lines as one hunk. Only an added line has an author: a removed one is not in
+// the compared version.
+func diffRowsOf(relPath, before, after string, actors func(line int) string) ([]recordrelations.SourceDiffRow, []recordrelations.Incomplete, error) {
+	oldLines, newLines := diffLines(before), diffLines(after)
+	script, err := linediff.Script(oldLines, newLines, nil, linediff.MaxCells)
+	if errors.Is(err, linediff.ErrTooLarge) {
+		return nil, []recordrelations.Incomplete{{Reason: recordrelations.ReasonBudget, Subject: relPath, Count: 1}}, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("source_diff lines: %w", err)
+	}
+	var rows []recordrelations.SourceDiffRow
+	hunk, inHunk := int64(0), false
+	for _, op := range script {
+		if op.Tag == ' ' {
+			inHunk = false
+			continue
+		}
+		if !inHunk {
+			hunk++
+			inHunk = true
+		}
+		row := recordrelations.SourceDiffRow{Hunk: hunk, Op: string(op.Tag)}
+		if op.Tag == '-' {
+			row.OldLine, row.Text = lineNumber(op.Old), strings.TrimSuffix(oldLines[op.Old], "\n")
+		} else {
+			row.NewLine, row.Text = lineNumber(op.New), strings.TrimSuffix(newLines[op.New], "\n")
+			if actors != nil {
+				row.Actor = optString(actors(op.New + 1))
+			}
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil, nil
+}
+
+func lineNumber(index int) *int64 {
+	line := int64(index) + 1
+	return &line
+}
+
+// diffLines keeps each line's newline, so a last line that only gained or lost
+// its newline is a changed line.
+func diffLines(text string) []string {
+	lines := strings.SplitAfter(text, "\n")
+	if lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
+}

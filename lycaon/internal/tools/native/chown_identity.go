@@ -20,8 +20,6 @@ type chownAccounts interface {
 	FileOwner(path string) (uid, gid int, err error)
 }
 
-func chownSupported() bool { return hostos.Host{}.Capabilities().NumericOwnership }
-
 func fileOwnership(path string) (uid, gid int, err error) {
 	return ownershipOf(hostos.Host{}, path)
 }

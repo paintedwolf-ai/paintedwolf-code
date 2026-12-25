@@ -334,8 +334,10 @@ func sandboxRefusalLines(obs confine.Observation) string {
 				b.WriteString(" grant=" + r.Grant)
 			}
 		}
-		if refusals.Omitted > 0 {
-			fmt.Fprintf(&b, "\nsandbox_refusals_omitted=%d", refusals.Omitted)
+		if refusals.Lost {
+			b.WriteString("\nsandbox_refusals_omitted=unknown")
+		} else if len(refusals.Omitted) > 0 {
+			fmt.Fprintf(&b, "\nsandbox_refusals_omitted=%d", len(refusals.Omitted))
 		}
 	}
 	if refusals.Witness != "" && refusals.Witness != confine.WitnessKernel {

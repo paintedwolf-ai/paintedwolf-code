@@ -62,7 +62,8 @@ CREATE TABLE IF NOT EXISTS projects (
         -- codegen:StorageTier:start
         'hot', 'cold'
         -- codegen:StorageTier:end
-    ))
+    )),
+    source_history_epoch TEXT NOT NULL DEFAULT ''
 ) STRICT;
 
 -- Retained configuration bytes are loaded only for Trust, never the project list.
@@ -1339,6 +1340,8 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
     -- When the run reached its terminal status; set exactly when it has one.
     completed_at TEXT,
     review_revision INTEGER NOT NULL DEFAULT 0 CHECK (review_revision >= 0),
+    -- Set by a pause that lets no worker start until the run goes on.
+    holds_workers INTEGER NOT NULL DEFAULT 0 CHECK (holds_workers IN (0, 1)),
     CHECK (
         (completed_at IS NOT NULL) = (status IN (
             -- codegen:WorkflowRunStatus.terminal:start
@@ -2076,7 +2079,7 @@ CREATE TABLE IF NOT EXISTS invocation_program_nodes (
     column_number INTEGER NOT NULL CHECK (column_number > 0),
     state TEXT NOT NULL DEFAULT 'not_started' CHECK (state IN (
         -- codegen:InvocationProgramNodeState:start
-        'not_started', 'reached', 'untaken'
+        'not_started', 'reached'
         -- codegen:InvocationProgramNodeState:end
     )),
     PRIMARY KEY (program_id, node_id),
@@ -2352,7 +2355,12 @@ CREATE TABLE IF NOT EXISTS worker_jobs (
     cancel_requested_at TEXT,
     merge_claim_token TEXT,
     merge_heartbeat_at TEXT,
-    merge_lease_expires_at TEXT
+    merge_lease_expires_at TEXT,
+    -- What a held job waits for; '' exactly when the job is not held.
+    hold_reason TEXT NOT NULL DEFAULT '' CHECK (hold_reason IN ('',
+        -- values:internal/workerstate.HoldReason
+        'round', 'pause', 'decision'
+    )) CHECK ((hold_reason != '') = (status = 'held'))
 ) STRICT;
 
 CREATE INDEX idx_worker_jobs_cancellation ON worker_jobs(status, lease_expires_at)
@@ -2617,8 +2625,25 @@ CREATE TABLE IF NOT EXISTS security_full_passes (
     scanners_json TEXT NOT NULL CHECK (json_valid(scanners_json)),
     trigger TEXT NOT NULL,
     requested_at TEXT NOT NULL,
-    started_at TEXT NOT NULL DEFAULT ''
+    started_at TEXT NOT NULL DEFAULT '',
+    required_roots_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(required_roots_json)),
+    start_order INTEGER NOT NULL DEFAULT 0
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS scan_pass_root_proofs (
+    pass_id TEXT NOT NULL REFERENCES security_full_passes(id) ON DELETE CASCADE,
+    root_id TEXT NOT NULL,
+    incarnation TEXT NOT NULL DEFAULT '',
+    operation TEXT NOT NULL DEFAULT 'scan_totals_for_pass',
+    result_digest TEXT NOT NULL DEFAULT '',
+    inventory_revision TEXT NOT NULL DEFAULT '',
+    audience TEXT NOT NULL DEFAULT '',
+    complete INTEGER NOT NULL CHECK (complete IN (0, 1)),
+    withheld INTEGER NOT NULL DEFAULT 0 CHECK (withheld IN (0, 1)),
+    proof_digest TEXT NOT NULL DEFAULT '',
+    recorded_at TEXT NOT NULL,
+    PRIMARY KEY (pass_id, root_id, audience)
+) STRICT, WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS idx_security_full_passes_path
     ON security_full_passes(canonical_path, requested_at DESC, id DESC);
@@ -4167,9 +4192,11 @@ CREATE TABLE IF NOT EXISTS source_effects (
     )),
     ordinal INTEGER NOT NULL,
     walk_visible INTEGER NOT NULL DEFAULT 1 CHECK (walk_visible IN (0, 1)),
-    created_ts TEXT NOT NULL
+    created_ts TEXT NOT NULL,
+    epoch TEXT NOT NULL DEFAULT '',
+    change_class TEXT NOT NULL DEFAULT ''
 ) STRICT;
-CREATE UNIQUE INDEX IF NOT EXISTS idx_source_effects_project_ordinal ON source_effects(project_id, ordinal);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_source_effects_project_ordinal ON source_effects(project_id, epoch, ordinal);
 CREATE INDEX IF NOT EXISTS idx_source_effects_file ON source_effects(file_id, ordinal DESC);
 CREATE INDEX IF NOT EXISTS idx_source_effects_operation ON source_effects(operation_id, ordinal);
 CREATE INDEX IF NOT EXISTS idx_source_effects_session_lens ON source_effects(project_id, ordinal DESC, file_id);
@@ -6611,3 +6638,56 @@ CREATE TABLE worker_result_presentations (
     CHECK ((notice_id != '') != (lease_id != ''))
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX idx_worker_result_presentations_output ON worker_result_presentations(output_id);
+
+CREATE TABLE IF NOT EXISTS process_runs (
+    handle TEXT NOT NULL CHECK (handle != ''),
+    attempt INTEGER NOT NULL CHECK (attempt >= 1),
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    incarnation TEXT NOT NULL CHECK (incarnation != ''),
+    mode TEXT NOT NULL CHECK (mode IN (
+        -- values:internal/bgprocess.JobMode
+        'awaited', 'background'
+    )),
+    command TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    outcome TEXT CHECK (outcome IN (
+        -- values:internal/processruns.Outcome
+        'succeeded', 'failed', 'canceled', 'lost'
+    )),
+    sub_state TEXT CHECK (sub_state IN (
+        -- values:internal/processruns.SubState
+        'exited', 'stopped', 'unavailable', 'lost'
+    )),
+    reason TEXT CHECK (reason != ''),
+    failure TEXT CHECK (failure != ''),
+    exit_code INTEGER,
+    signal TEXT CHECK (signal != ''),
+    refusals INTEGER CHECK (refusals >= 0),
+    PRIMARY KEY (handle, attempt),
+    CHECK ((outcome IS NULL) = (sub_state IS NULL)),
+    CHECK (outcome IS NOT NULL OR (reason IS NULL AND failure IS NULL AND exit_code IS NULL AND signal IS NULL)),
+    -- Nobody saw a lost run end.
+    CHECK ((ended_at IS NOT NULL) = (outcome IS NOT NULL AND outcome != 'lost')),
+    CHECK (refusals IS NULL OR ended_at IS NOT NULL)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_process_runs_session ON process_runs(session_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_process_runs_open ON process_runs(incarnation) WHERE outcome IS NULL;
+
+-- A run whose pause holds its workers has no pending job: whatever makes a job
+-- ready meanwhile leaves it held for the pause.
+CREATE TRIGGER worker_jobs_held_by_pause_insert AFTER INSERT ON worker_jobs
+WHEN NEW.status = 'pending' AND EXISTS (SELECT 1 FROM workflow_runs WHERE id = NEW.workflow_run_id AND holds_workers = 1)
+BEGIN UPDATE worker_jobs SET status = 'held', hold_reason = 'pause' WHERE id = NEW.id; END;
+CREATE TRIGGER worker_jobs_held_by_pause_update AFTER UPDATE OF status ON worker_jobs
+WHEN NEW.status = 'pending' AND EXISTS (SELECT 1 FROM workflow_runs WHERE id = NEW.workflow_run_id AND holds_workers = 1)
+BEGIN UPDATE worker_jobs SET status = 'held', hold_reason = 'pause' WHERE id = NEW.id; END;
+-- Only a paused run holds its workers. Whatever ends the pause, the run going on
+-- or ending, lets them go in the same write.
+CREATE TRIGGER workflow_runs_release_workers AFTER UPDATE OF status, holds_workers ON workflow_runs
+WHEN NEW.holds_workers = 1 AND NEW.status != 'paused'
+BEGIN
+    UPDATE workflow_runs SET holds_workers = 0 WHERE id = NEW.id;
+    UPDATE worker_jobs SET status = 'pending', hold_reason = ''
+    WHERE workflow_run_id = NEW.id AND hold_reason = 'pause' AND cancel_requested_at IS NULL;
+END;

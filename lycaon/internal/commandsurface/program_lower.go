@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -157,16 +158,26 @@ func (c *programCompiler) word(w *syntax.Word) DeferredWord {
 	if split == nil {
 		return DeferredWord{SyntaxLocation: loc, Parts: c.parts(w.Parts)}
 	}
-	// Split literals keep their whole original literal's offsets, so every
-	// node of a brace word carries the word's span.
-	prev := c.spanOverride
-	c.spanOverride = &loc.Span
-	defer func() { c.spanOverride = prev }()
+	outer, within := c.spanOverride, c.braceWord
+	c.spanOverride, c.braceWord = &loc.Span, &braceWord{outer: outer}
+	defer func() { c.spanOverride, c.braceWord = outer, within }()
 	return DeferredWord{SyntaxLocation: loc, Parts: c.parts(nonEmptyParts(split.Parts))}
 }
+
+// braceWord is a word being lowered from its split parts. The braces and
+// literals that splitting makes have no offsets of their own and take the
+// word's span; what the program wrote inside them has its own.
+type braceWord struct{ outer *toolcontract.SourceSpan }
+
 func (c *programCompiler) parts(parts []syntax.WordPart) []WordNode {
 	out := make([]WordNode, 0, len(parts))
+	span, word := c.spanOverride, c.braceWord
+	defer func() { c.spanOverride, c.braceWord = span, word }()
 	for _, part := range parts {
+		c.spanOverride, c.braceWord = span, word
+		if word != nil && !madeBySplitting(part) {
+			c.spanOverride, c.braceWord = word.outer, nil
+		}
 		loc := c.location(part)
 		switch p := part.(type) {
 		case *syntax.Lit:
@@ -189,6 +200,15 @@ func (c *programCompiler) parts(parts []syntax.WordPart) []WordNode {
 	}
 	return out
 }
+
+func madeBySplitting(part syntax.WordPart) bool {
+	switch part.(type) {
+	case *syntax.Lit, *syntax.BraceExp:
+		return true
+	}
+	return false
+}
+
 func (c *programCompiler) parameter(p *syntax.ParamExp, loc SyntaxLocation) ParameterPart {
 	out := ParameterPart{SyntaxLocation: loc, Name: strings.Clone(p.Param.Value), Length: p.Length}
 	if p.Index != nil {

@@ -207,6 +207,7 @@ type programCompiler struct {
 	traps             map[*syntax.CallExpr]*syntax.File
 	trapSpans         map[*syntax.CallExpr]nestedText
 	spanOverride      *toolcontract.SourceSpan
+	braceWord         *braceWord
 	// origin is where a nested text parsed on its own begins in source.
 	origin       *toolcontract.SourceSpan
 	nodeCount    int64

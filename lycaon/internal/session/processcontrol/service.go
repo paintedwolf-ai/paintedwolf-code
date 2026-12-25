@@ -6,11 +6,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/heldcall"
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -52,11 +55,23 @@ type Service struct {
 	watches      *watch.Store
 	database     db.Handle
 	commandEnded func(ctx context.Context, projectID string)
+	Runs         *processruns.Store
 }
 
 func New(database db.Handle, sessions Sessions, verification Verification, policy ToolPolicy, guidance Guidance) *Service {
-	return &Service{database: database, store: sessions, Verification: verification, ToolPolicy: policy, Guidance: guidance}
+	s := &Service{database: database, store: sessions, Verification: verification, ToolPolicy: policy, Guidance: guidance}
+	s.Runs = processruns.New(database, actionoutcome.BootID(), s.screenRunCommand)
+	return s
 }
+
+func (s *Service) screenRunCommand(ctx context.Context, start processruns.Start) string {
+	var output *bgprocess.Output
+	if s.Background != nil {
+		output = s.Background.Output
+	}
+	return output.ScreenCommand(ctx, captureprojection.ScopeFor(start.ProjectID, start.RootSessionID, start.SessionID), start.Command)
+}
+
 func (s *Service) Observe(sessionID, handle string) {
 	s.observe(context.Background(), sessionID, handle)
 }

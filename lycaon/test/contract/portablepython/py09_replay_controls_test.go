@@ -90,7 +90,10 @@ func newPY09CommandFixture(t *testing.T, runner command.PythonRunner, directOffe
 	})
 	fx.Runtime.PortablePython = runner
 	if directOffered {
-		fx.Configure = func(tc *tools.ToolContext) { tc.Turn.TurnOfferedToolNames = []string{"python", "command"} }
+		fx.Configure = func(tc *tools.ToolContext) {
+			tc.Turn.TurnOfferedToolNames = []string{"python", "command"}
+			tc.Turn.TurnOfferedToolBindings = map[string]string{"python": "", "command": ""}
+		}
 	}
 	return fx
 }

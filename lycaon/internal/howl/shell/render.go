@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/rivo/uniseg"
 )
 
@@ -206,7 +207,7 @@ func (f format) line(cols []string, values []any) (string, error) {
 	return b.String(), nil
 }
 
-func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int, delivery *rowDelivery) (*output, error) {
+func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int, delivery *rowDelivery, credit *rowCreditPlan) (*output, error) {
 	cols, err := rows.Columns()
 	if err != nil {
 		return nil, err
@@ -216,14 +217,35 @@ func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int,
 		return out, rows.Err()
 	}
 	if f.mode == "column" {
-		out, err := f.columns(ctx, rows, cols, left, remaining)
+		out, mappings, err := f.columns(ctx, rows, cols, left, remaining, credit)
 		if err != nil {
 			return nil, err
 		}
+		var pos int64
 		for line := range bytes.Lines(out.Bytes()) {
-			if err := delivery.row(line); err != nil {
+			lineEnd := pos + int64(len(line))
+			var lineMappings []toolcontract.StreamSourceMapping
+			for _, m := range mappings {
+				if m.OutputEndByte <= pos || m.OutputStartByte >= lineEnd {
+					continue
+				}
+				overlapStart := max(m.OutputStartByte, pos)
+				overlapEnd := min(m.OutputEndByte, lineEnd)
+				if overlapStart >= overlapEnd {
+					continue
+				}
+				lineMappings = append(lineMappings, toolcontract.StreamSourceMapping{
+					Source:          m.Source,
+					SourceStartByte: m.SourceStartByte + (overlapStart - m.OutputStartByte),
+					SourceEndByte:   m.SourceStartByte + (overlapEnd - m.OutputStartByte),
+					OutputStartByte: overlapStart - pos,
+					OutputEndByte:   overlapEnd - pos,
+				})
+			}
+			if err := delivery.row(line, lineMappings...); err != nil {
 				return nil, err
 			}
+			pos = lineEnd
 		}
 		return out, nil
 	}
@@ -277,7 +299,17 @@ func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int,
 			break
 		}
 		chunk := []byte(prefix + row)
-		if err := delivery.row(chunk); err != nil {
+		var mappings []toolcontract.StreamSourceMapping
+		if pin, ok := credit.rowPin(f.mode, values, []byte(row)); ok {
+			mappings = []toolcontract.StreamSourceMapping{{
+				Source:          pin,
+				SourceStartByte: 0,
+				SourceEndByte:   int64(len(row)),
+				OutputStartByte: int64(len(prefix)),
+				OutputEndByte:   int64(len(prefix) + len(row)),
+			}}
+		}
+		if err := delivery.row(chunk, mappings...); err != nil {
 			return nil, err
 		}
 		left -= len(chunk)
@@ -298,7 +330,7 @@ func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int,
 	return out, rows.Err()
 }
 
-func (f format) columns(ctx context.Context, rows *sql.Rows, cols []string, left, remaining int) (*output, error) {
+func (f format) columns(ctx context.Context, rows *sql.Rows, cols []string, left, remaining int, credit *rowCreditPlan) (*output, []toolcontract.StreamSourceMapping, error) {
 	out := &output{}
 	widths := make([]int, len(cols))
 	values := make([]any, len(cols))
@@ -311,18 +343,24 @@ func (f format) columns(ctx context.Context, rows *sql.Rows, cols []string, left
 	}
 	var cells [][]string
 	var align [][]bool
+	var rawRows [][]any
 	charge := 0
 	multiline := false
 	for rows.Next() {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if len(cells) >= remaining {
 			out.truncated = true
 			break
 		}
 		if err := rows.Scan(ptrs...); err != nil {
-			return nil, err
+			return nil, nil, err
+		}
+		if credit.active() {
+			cloned := make([]any, len(values))
+			copy(cloned, values)
+			rawRows = append(rawRows, cloned)
 		}
 		row := make([]string, len(cols))
 		numeric := make([]bool, len(cols))
@@ -357,7 +395,7 @@ func (f format) columns(ctx context.Context, rows *sql.Rows, cols []string, left
 		align = append(align, numeric)
 	}
 	if len(cells) == 0 && (out.truncated || !f.headerAlone() || rows.Err() != nil) {
-		return out, rows.Err()
+		return out, nil, rows.Err()
 	}
 	render := func(row []string, numeric []bool) bool {
 		start := out.Len()
@@ -392,15 +430,17 @@ func (f format) columns(ctx context.Context, rows *sql.Rows, cols []string, left
 		}
 		if !render(cols, nil) || !render(under, nil) {
 			out.Reset()
-			return out, rows.Err()
+			return out, nil, rows.Err()
 		}
 	}
+	var mappings []toolcontract.StreamSourceMapping
 	parts := make([]string, len(cols))
 	for i, row := range cells {
 		start := out.Len()
 		if i > 0 && multiline {
 			_ = out.WriteByte('\n')
 		}
+		rowStart := out.Len()
 		for {
 			more := false
 			for j, s := range row {
@@ -410,15 +450,27 @@ func (f format) columns(ctx context.Context, rows *sql.Rows, cols []string, left
 			}
 			if !render(parts, align[i]) {
 				out.Truncate(start)
-				return out, rows.Err()
+				return out, mappings, rows.Err()
 			}
 			if !more {
 				break
 			}
 		}
+		if i < len(rawRows) {
+			rowBytes := out.Bytes()[rowStart:out.Len()]
+			if pin, ok := credit.rowPin(f.mode, rawRows[i], rowBytes); ok {
+				mappings = append(mappings, toolcontract.StreamSourceMapping{
+					Source:          pin,
+					SourceStartByte: 0,
+					SourceEndByte:   int64(len(rowBytes)),
+					OutputStartByte: int64(rowStart),
+					OutputEndByte:   int64(out.Len()),
+				})
+			}
+		}
 		out.rows++
 	}
-	return out, rows.Err()
+	return out, mappings, rows.Err()
 }
 func expandTabs(s string, limit int) (string, bool) {
 	var b strings.Builder
