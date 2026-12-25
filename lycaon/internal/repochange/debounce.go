@@ -489,13 +489,13 @@ func (ent *debounceEntry) touches(rel string) bool {
 	if rel == "." || len(ent.changes)+len(ent.after) > maxPendingInspectPaths {
 		return true
 	}
-	for _, reports := range []map[reportedPath]WorktreeChangeKind{ent.changes, ent.after} {
-		for report := range reports {
-			if report.path == "." || filepath.IsAbs(report.path) {
+	for _, reports := range []map[string]WorktreeChangeKind{ent.changes, ent.after} {
+		for path := range reports {
+			if path == "." || filepath.IsAbs(path) {
 				return true
 			}
-			_, below := relWithinRoot(rel, report.path)
-			_, above := relWithinRoot(report.path, rel)
+			_, below := relWithinRoot(rel, path)
+			_, above := relWithinRoot(path, rel)
 			if below || above {
 				return true
 			}
