@@ -175,7 +175,7 @@ func runCp(inv *invocation) error {
 		return err
 	}
 	defer operation.Close()
-	return inv.each(sources, func(operand string) (int, error) {
+	err = inv.each(sources, func(operand string) (int, error) {
 		source, err := inv.bindInput(operand)
 		if err != nil {
 			return 0, err
@@ -203,6 +203,7 @@ func runCp(inv *invocation) error {
 		}
 		return result.Effects, err
 	})
+	return inv.copied(err, 1)
 }
 
 func runMkdir(inv *invocation) error {

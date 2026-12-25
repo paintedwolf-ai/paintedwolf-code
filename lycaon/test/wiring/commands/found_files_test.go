@@ -3,6 +3,7 @@
 package commands
 
 import (
+	"encoding/pem"
 	"os"
 	"path/filepath"
 	"slices"
@@ -124,16 +125,16 @@ func TestAWalkOfTheProjectLeavesOutSensitiveFiles(t *testing.T) {
 	content := foundFilesWalk{shows: []string{"b.txt"}, hides: []string{".env", "server.pem"}, leavesOut: true}
 	names := foundFilesWalk{shows: []string{"b.txt", ".env", "server.pem", "known"}}
 	for command, want := range map[string]foundFilesWalk{
-		"grep -rn alpha work":                                            content,
-		"rg -n --hidden -uu alpha work":                                  content,
-		"find work -type f -exec grep -H alpha {} +":                     content,
-		"cp -r work copy && ls -aR copy":                                 content,
-		"rm work/settings && tar -cf all.tar work && tar -tf all.tar":    content,
-		"rm work/settings && zip -q -r all.zip work && unzip -l all.zip": content,
-		"mkdir empty && diff -r work empty":                              {shows: []string{"a.txt"}, hides: []string{".env"}, leavesOut: true},
-		"ls -aR work":                                                    names,
-		"find work":                                                      names,
-		"tree -a work":                                                   names,
+		"grep -rn alpha work":                                          content,
+		"rg -n --hidden -uu alpha work":                                content,
+		"find work -type f -exec grep -H alpha {} +":                   content,
+		"cp -r work copy; ls -aR copy":                                 content,
+		"rm work/settings && tar -cf all.tar work; tar -tf all.tar":    content,
+		"rm work/settings && zip -q -r all.zip work; unzip -l all.zip": content,
+		"mkdir empty && diff -r work empty":                            {shows: []string{"a.txt"}, hides: []string{".env"}, leavesOut: true},
+		"ls -aR work":                                                  names,
+		"find work":                                                    names,
+		"tree -a work":                                                 names,
 		"ls -l work/.env work/sub/server.pem && stat work/.env && [ -f work/.env ]": {shows: []string{".env", "server.pem"}},
 	} {
 		t.Run(command, func(t *testing.T) {
@@ -144,12 +145,45 @@ func TestAWalkOfTheProjectLeavesOutSensitiveFiles(t *testing.T) {
 			want.require(t, s)
 		})
 	}
+	// A next step that runs only after a complete copy does not run.
+	for command, status := range map[string]int{"cp -r work kept": 1, "tar -cf kept work": 2, "zip -q -r kept work": 18, "grep -rn alpha work": 0} {
+		t.Run(command+"/ends with its status", func(t *testing.T) {
+			folder, s := project(t, command+" && rm -r work")
+			testutil.FailErr(t, "drop the link", os.Remove(filepath.Join(folder, "work", "settings")))
+			if plans := allowEveryCard(t, s); status != 0 && len(plans) != 0 {
+				t.Errorf("%d approvals for a copy in the project, want none", len(plans))
+			}
+			foundFilesWalk{leavesOut: true}.require(t, s)
+			if got := s.outcome(t, "program-1").Status; got != status {
+				t.Errorf("status %d, want %d", got, status)
+			}
+			left := "alpha\n"
+			if status == 0 {
+				left = gone
+			}
+			requireFileState(t, filepath.Join(folder, "work", "sub", "server.pem"), left)
+			if _, err := os.Stat(filepath.Join(folder, "kept")); status != 0 && err != nil && !strings.HasPrefix(command, "zip") {
+				t.Errorf("the rest was not copied: %v", err)
+			}
+		})
+	}
 	t.Run("a file named for its content asks and is read", func(t *testing.T) {
 		_, s := project(t, "grep -rn alpha work work/.env")
 		if plans := allowEveryCard(t, s); len(plans) != 1 {
 			t.Errorf("%d approvals, want one for the named file", len(plans))
 		}
 		foundFilesWalk{shows: []string{"work/.env:1:alpha"}, hides: []string{"server.pem"}, leavesOut: true}.require(t, s)
+	})
+	t.Run("a name that holds no secret asks nothing", func(t *testing.T) {
+		folder, s := savedFolder(t, p, "cat chain.pem credentials/store.go; grep -rn CERTIFICATE .; grep -rn alpha credentials", "")
+		certificate := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("body")})
+		testutil.FailErr(t, "seed the certificate", os.WriteFile(filepath.Join(folder, "chain.pem"), certificate, 0o644))
+		testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(folder, "credentials"), 0o755))
+		testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(folder, "credentials", "store.go"), []byte("alpha\n"), 0o644))
+		if plans := allowEveryCard(t, s); len(plans) != 0 {
+			t.Errorf("%d approvals, want none", len(plans))
+		}
+		foundFilesWalk{shows: []string{"chain.pem:1:", "credentials/store.go:1:alpha"}}.require(t, s)
 	})
 	for command, moved := range map[string]string{"rm -r work": "", "mv work moved": "moved"} {
 		t.Run(command, func(t *testing.T) {
