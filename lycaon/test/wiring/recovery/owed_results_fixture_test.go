@@ -423,8 +423,9 @@ func continueOwed(t *testing.T, h *wiring.Harness, sessionID string, last owedre
 var owedSignals = []string{anchor.WorkerTaskFinished.String(), anchor.LegFinished.String(), anchor.ScanFinished.String()}
 
 // endedWell names the jobs whose worker reported their end itself and the scans
-// that ran to theirs.
-func endedWell(t *testing.T, dump storeDump) map[string]bool {
+// that ran to theirs. A scan does not run again after a kill, so one the kill
+// cut off ends when its lease runs out.
+func endedWell(t *testing.T, dump storeDump, killed bool) map[string]bool {
 	t.Helper()
 	ended := map[string]bool{}
 	for _, row := range rowsOf(t, dump, "worker_results") {
@@ -434,8 +435,12 @@ func endedWell(t *testing.T, dump storeDump) map[string]bool {
 		}
 		ended[row["worker_job_id"].(string)] = row["status"] == "complete" && result.Provenance == wire.WorkerResultProvenanceCompleteLeg
 	}
+	cutOff := map[any]bool{}
+	for _, row := range rowsOf(t, dump, "scan_run_facts") {
+		cutOff[row["scan_id"]] = killed && row["failure_code"] == "SCAN_LEASE_EXPIRED"
+	}
 	for _, row := range rowsOf(t, dump, "code_scans") {
-		ended[row["id"].(string)] = row["status"] == "complete"
+		ended[row["id"].(string)] = row["status"] == "complete" || row["status"] == "failed" && cutOff[row["id"]]
 	}
 	return ended
 }
@@ -454,9 +459,9 @@ func workerAsked(t *testing.T, dump storeDump) bool {
 // are counted without reading what the rows say about them. The work must have
 // ended as its kind says: a report the host refused also leaves a finish, but
 // not the one under test.
-func checkOwedShownOnce(t *testing.T, dump storeDump, sessionID string, work owedKind) {
+func checkOwedShownOnce(t *testing.T, dump storeDump, sessionID string, work owedKind, killed bool) {
 	t.Helper()
-	ended := endedWell(t, dump)
+	ended := endedWell(t, dump, killed)
 	if work == owedQuestion && !workerAsked(t, dump) {
 		t.Error("the worker never asked its question")
 	}

@@ -126,7 +126,7 @@ func TestFinishReachesItsSessionOnceAcrossKills(t *testing.T) {
 		for _, name := range []string{crashBoot1, crashBoot2} {
 			var dump storeDump
 			readCrashJSON(t, filepath.Join(r.dir, name), &dump)
-			checkOwedShownOnce(t, dump, string(session), r.scenario.kind)
+			checkOwedShownOnce(t, dump, string(session), r.scenario.kind, r.kill.code == crashExit)
 		}
 	}
 

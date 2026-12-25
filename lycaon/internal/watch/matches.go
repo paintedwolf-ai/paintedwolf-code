@@ -139,7 +139,7 @@ func observeTx(ctx context.Context, s *Store, tx *sql.Tx, checked checkedWatch, 
 		return observation{}, false, err
 	}
 	seen := observation{match: match}
-	if _, seen.shown, err = retireIfShownTx(ctx, tx, match.WatchID, match, now.UTC().Format(time.RFC3339Nano)); err != nil {
+	if seen.shown, err = retireIfShownTx(ctx, tx, match.WatchID, match, now.UTC().Format(time.RFC3339Nano)); err != nil {
 		return observation{}, false, err
 	}
 	if seen.woke, err = settleSelectedLeasesForWatchTx(ctx, s, tx, match.WatchID, now); err != nil {

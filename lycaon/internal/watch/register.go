@@ -378,7 +378,7 @@ func registerWatchTx(ctx context.Context, tx *sql.Tx, req RegisterRequest, now t
 		if !inserted {
 			continue
 		}
-		if _, _, err := retireIfShownTx(ctx, tx, watchID, recorded, nowStr); err != nil {
+		if _, err := retireIfShownTx(ctx, tx, watchID, recorded, nowStr); err != nil {
 			return RegisterReceipt{}, Registration{}, false, err
 		}
 	}

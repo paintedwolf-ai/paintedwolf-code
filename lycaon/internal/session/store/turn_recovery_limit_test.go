@@ -17,6 +17,7 @@ import (
 // it. Only the app's own exit and a person going on leave its recovery intact.
 // The turn that runs again is the same one, found by its receipt or its job.
 func TestTurnRunsAgainAfterOneLoss(t *testing.T) {
+	t.Parallel()
 	type step string
 	const (
 		loss      step = "loss"
@@ -140,6 +141,7 @@ func TestTurnRunsAgainAfterOneLoss(t *testing.T) {
 // any number of restarts. What a worker's round, a watch run or a worker's
 // closing steps asked ends, because their own recovery starts them.
 func TestPromptThatOpenedNothingWaitsAfterRestart(t *testing.T) {
+	t.Parallel()
 	const (
 		chat   = "chat"
 		worker = "worker"

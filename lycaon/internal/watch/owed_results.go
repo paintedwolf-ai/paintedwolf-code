@@ -69,17 +69,18 @@ func shownTx(ctx context.Context, tx *sql.Tx, owner Owner, m RecordedMatch) (str
 }
 
 // retireIfShownTx settles a match recorded for a finish its owner already knows
-// and returns the watch as it stands after.
-func retireIfShownTx(ctx context.Context, tx *sql.Tx, watchID string, m RecordedMatch, now string) (Registration, bool, error) {
+// and reports whether it did.
+func retireIfShownTx(ctx context.Context, tx *sql.Tx, watchID string, m RecordedMatch, now string) (bool, error) {
 	reg, err := loadRegistrationByIDTx(ctx, tx, watchID)
 	if err != nil {
-		return Registration{}, false, err
+		return false, err
 	}
 	receipt, shown, err := shownTx(ctx, tx, reg.Owner, m)
 	if err != nil || !shown {
-		return reg, false, err
+		return false, err
 	}
-	return reg, true, retireShownMatchTx(ctx, tx, &reg, m.MatchID, receipt, now)
+	err = retireShownMatchTx(ctx, tx, &reg, m.MatchID, receipt, now)
+	return err == nil, err
 }
 
 func retireShownMatchTx(ctx context.Context, tx *sql.Tx, reg *Registration, matchID, receipt, now string) error {
