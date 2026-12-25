@@ -4,16 +4,11 @@
 # runs the engine. Build inputs and notices live in the producer repository;
 # binary, trained-data, and archive values come from the release's attested
 # release.json. Runtime never downloads or selects system data.
-#
-# PENDING v5.5.5+paintedwolf.2 release.json: update producer.commit and the
-# platforms.* archive/binary digests and sizes once v5.5.5+paintedwolf.2 is
-# published.
 engine_version: "5.5.5+paintedwolf.2"
 producer:
   repository: "paintedwolf-ai/paintedwolf-tesseract"
   tag: "v5.5.5+paintedwolf.2"
-  # PENDING v5.5.5+paintedwolf.2 release.json: replace commit below.
-  commit: "454a97765a63379a0c58ffa5d2beb37e309ac808"
+  commit: "10cc16f6b25689dd745a7f4274af7aadcb345950"
 recognition_languages: [eng, deu, fra, spa, rus, ara, chi_sim, jpn]
 trained_data:
   eng_traineddata:
@@ -44,16 +39,15 @@ trained_data:
     sha256: "1f5de9236d2e85f5fdf4b3c500f2d4926f8d9449f28f5394472d9e8d83b91b4d"
     bytes: 2471260
 platforms:
-  # PENDING v5.5.5+paintedwolf.2 release.json: replace archive and binary digests/sizes below.
   linux-amd64:
     url: "https://github.com/paintedwolf-ai/paintedwolf-tesseract/releases/download/v{engine_version}/paintedwolf-tesseract-{engine_version}-linux-amd64.tar.gz"
-    sha256: "5644e7edaaf23bb0dbca57e59a5888c9ed93668fc4e2793c2a5a14c5ce2d740e"
-    bytes: 9275688
+    sha256: "e9ed9bb5034b491ea31fbb2353b0c5344798b403c7edcd2ce81acd854434124c"
+    bytes: 17450809
     binary_sha256: "95f3a54f8d7e14114956cf76945bfd55f952bfb2e28c0a0e432aad7a2fec6362"
     binary_bytes: 6622000
   linux-arm64:
     url: "https://github.com/paintedwolf-ai/paintedwolf-tesseract/releases/download/v{engine_version}/paintedwolf-tesseract-{engine_version}-linux-arm64.tar.gz"
-    sha256: "735879c7e6d139f6ef40e36b28a132595b51dd7432d688a5790ce6cc52bcf61c"
-    bytes: 9161572
+    sha256: "5711c956da0ad63152ab9367dc7ea9d4eeb9d3a0edce5a3861db0776770fb07a"
+    bytes: 17338186
     binary_sha256: "c69ad3fa11def8ce8a566cd47ca1a29d7e946fa02dafce105dc6780b51f7ca4e"
     binary_bytes: 6371904
