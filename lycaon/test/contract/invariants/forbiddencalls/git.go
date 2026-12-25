@@ -250,6 +250,7 @@ var gitChanges = []invariants.Invariant{{
 		{Key: "internal/git:gitBranchManager.CreateBranch", Reason: "checks out the current commit under a new name, so no file changes"},
 		{Key: "internal/git:gitBranchManager.InitCommand", Reason: "its arguments are built step by step; init writes only the new Git folder"},
 		{Key: "internal/git:gitBranchManager.AddWorktree", Reason: "its arguments are built elsewhere; Git refuses a target folder that holds anything"},
+		{Key: "internal/git:gitBranchManager.RemoveWorktree", Reason: "deletes the folder with the ignored files in it; docs/git.md names it as the exception"},
 		{Key: "internal/git:changeBisect", Reason: "runs the change it is given; both callers write only session files and refs"},
 	},
 	Check: func(r *invariants.Run) {
@@ -315,7 +316,7 @@ func folderFunctionOf(r *invariants.Run, f *invariants.GoFile, fn *ast.FuncDecl)
 				return
 			}
 			words := argvWords(fn, call.Args[first:])
-			out.writes = out.writes || len(words) == 0 || !slices.Contains(gitLeavesFolder, words[0])
+			out.writes = out.writes || len(words) == 0 || !slices.Contains(gitLeavesFolder, words[0]) || slices.Equal(words, []string{"worktree", "remove"})
 		}, door)
 	}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {

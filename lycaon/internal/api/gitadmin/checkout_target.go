@@ -367,8 +367,6 @@ func writeCheckoutMutationError(
 		s.responses.Fail(w, wire.ApiErrorCodeWorktreeUnavailable, WorktreeUnavailableMsg)
 	case errors.Is(err, git.ErrExpectedHeadMismatch):
 		s.responses.Fail(w, wire.ApiErrorCodeGitStateChanged, GitStateChangedMsg)
-	case len(ignoredInTheWay(err)) > 0:
-		s.gitCommandFailed(w, r, fallbackCode, "Nothing was changed. Git ignores "+strings.Join(ignoredInTheWay(err), ", ")+", and this would replace it. Move it, then try again.", err)
 	default:
 		s.gitCommandFailed(w, r, fallbackCode, fallbackMessage, err)
 	}

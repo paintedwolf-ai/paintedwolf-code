@@ -3,6 +3,7 @@ notification: { tier: non_catastrophic, scope: session }
 context_schema:
   optional:
     - reason
+    - path
     - git_pull_branch
     - git_pull_remote
     - git_pull_named_remote
@@ -21,6 +22,8 @@ message: >-
   Several remote branches are set to be pulled at once, so nothing was pulled.
   {%- elif reason == "pull_branches_diverged" -%}
   The local branch and the remote branch each have commits the other lacks, so nothing was pulled.
+  {%- elif reason == "ignored_files_in_the_way" -%}
+  This would replace files that Git ignores: {{ path }}. Nothing was changed.
   {%- else -%}
   Git could not bring in the remote changes.
   {%- endif %}
@@ -37,6 +40,8 @@ suggested_action: >-
   Set one upstream branch, then pull again.
   {%- elif reason == "pull_branches_diverged" -%}
   Merge the remote branch, or rebase the local commits onto it.
+  {%- elif reason == "ignored_files_in_the_way" -%}
+  Move them to a place that Git ignores as well, then try again.
   {%- else -%}
   Check remote access, and commit or stash local changes before retrying.
   {%- endif %}
@@ -68,5 +73,9 @@ scenarios:
       reason: pull_branches_diverged
       git_pull_branch: main
       git_pull_remote: origin
+  - id: ignored_files_in_the_way
+    vars:
+      reason: ignored_files_in_the_way
+      path: .env
   - id: other
     vars: {}

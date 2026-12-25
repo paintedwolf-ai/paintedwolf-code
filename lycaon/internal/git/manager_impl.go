@@ -442,7 +442,7 @@ func (m *gitBranchManager) Stash(ctx context.Context, projectDir string, message
 	if err := checkLockedVerify(ctx); err != nil {
 		return err
 	}
-	writes, err := overwrites(ctx, dir, "")
+	writes, err := stashWrites(ctx, dir)
 	if err != nil {
 		return err
 	}

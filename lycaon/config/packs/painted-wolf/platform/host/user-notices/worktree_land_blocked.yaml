@@ -8,6 +8,7 @@ notification:
     - { id: base_missing, when: base_missing, tier: non_catastrophic, scope: session }
     - { id: detached_head, when: detached_head, tier: non_catastrophic, scope: session }
     - { id: conflict, when: conflict, tier: non_catastrophic, scope: session }
+    - { id: merge_failed, when: merge_failed, tier: non_catastrophic, scope: session }
     - { id: ignored_files_in_the_way, when: ignored_files_in_the_way, tier: non_catastrophic, scope: session }
 context_schema:
   required:
@@ -34,6 +35,8 @@ message: >-
   The merge conflicts and was not applied. Nothing changed.
   {%- elif reason == "ignored_files_in_the_way" -%}
   The merge would replace files in your project folder that Git ignores. Nothing changed.
+  {%- elif reason == "merge_failed" -%}
+  Git could not complete the merge, so nothing was merged.
   {%- else -%}
   Landing this worktree is blocked.
   {%- endif %}
@@ -43,7 +46,9 @@ suggested_action: >-
   {%- elif reason == "detached_head" -%}
   Check out a branch in the project folder, then try again.
   {%- elif reason == "ignored_files_in_the_way" -%}
-  Move the listed files, then land again.
+  Move the listed files to a place that Git ignores as well, then land again.
+  {%- elif reason == "merge_failed" -%}
+  Check that the project folder can be written to and its disk has free space, then land again.
   {%- else -%}
   Fix the project folder state, then land again.
   {%- endif %}
@@ -80,6 +85,11 @@ scenarios:
       reason: conflict
       base_branch: main
       conflicts: ["README.md"]
+  - id: merge_failed
+    resolution: merge_failed
+    vars:
+      reason: merge_failed
+      base_branch: main
   - id: ignored_files_in_the_way
     resolution: ignored_files_in_the_way
     vars:

@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/gitrepo"
 )
@@ -39,8 +40,10 @@ func (l *indexLock) copyTo(path string) error {
 	return copyIndexFile(l.index, path)
 }
 
+// copyIndexFile keeps the time of the index: Git reads the files again that
+// are not older than it, and a newer copy would hide an edit made just before.
 func copyIndexFile(index, path string) error {
-	current, err := os.ReadFile(index)
+	source, err := os.Open(index)
 	if os.IsNotExist(err) {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return err
@@ -50,20 +53,39 @@ func copyIndexFile(index, path string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, current, 0o600)
+	defer func() { _ = source.Close() }()
+	info, err := source.Stat()
+	if err != nil {
+		return err
+	}
+	current, err := io.ReadAll(source)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, current, 0o600); err != nil {
+		return err
+	}
+	return os.Chtimes(path, time.Time{}, info.ModTime())
 }
 
-// replaceWith makes the index at path the checkout's index.
+// replaceWith makes the index at path the checkout's index, with its time.
 func (l *indexLock) replaceWith(path string) error {
 	prepared, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = prepared.Close() }()
+	info, err := prepared.Stat()
+	if err != nil {
+		return err
+	}
 	if _, err := io.Copy(l.next, prepared); err != nil {
 		return err
 	}
 	if err := l.next.Close(); err != nil {
+		return err
+	}
+	if err := os.Chtimes(l.next.Name(), time.Time{}, info.ModTime()); err != nil {
 		return err
 	}
 	if err := os.Rename(l.next.Name(), l.index); err != nil {
