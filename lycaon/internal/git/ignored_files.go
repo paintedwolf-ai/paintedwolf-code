@@ -219,10 +219,13 @@ func filesInFolder(root, folder string) ([]string, error) {
 		}
 		nested := false
 		if entry.IsDir() {
-			if _, err := os.Lstat(filepath.Join(full, ".git")); err != nil {
+			if _, statErr := os.Lstat(filepath.Join(full, ".git")); statErr == nil {
+				nested = true
+			} else if errors.Is(statErr, fs.ErrNotExist) {
 				return nil
+			} else {
+				return statErr
 			}
-			nested = true
 		}
 		rel, err := filepath.Rel(root, full)
 		if err != nil {

@@ -22,8 +22,7 @@ const gitBranchListMax = 200
 // because it can carry remote URLs.
 func (s *Handler) gitCommandFailed(w http.ResponseWriter, r *http.Request, code wire.ApiErrorCode, message string, err error) {
 	s.responses.Logger.WarnContext(r.Context(), "git command failed", "code", code, "path", r.URL.Path, "err", err)
-	switch {
-	case code == wire.ApiErrorCodeGitCommitFailed:
+	if code == wire.ApiErrorCodeGitCommitFailed {
 		var locked *git.IndexLockedError
 		if errors.As(err, &locked) {
 			details := map[string]any{"reason": "index_locked", "lock_file": locked.LockFile}
@@ -33,7 +32,8 @@ func (s *Handler) gitCommandFailed(w http.ResponseWriter, r *http.Request, code 
 			s.responses.FailDetails(w, wire.ApiErrorCodeGitCommitFailed, details, message)
 			return
 		}
-	case code == wire.ApiErrorCodeGitPullFailed:
+	}
+	if code == wire.ApiErrorCodeGitPullFailed {
 		var pullRefusal *git.PullRefusal
 		if errors.As(err, &pullRefusal) {
 			data := pullRefusal.Data()
@@ -49,23 +49,13 @@ func (s *Handler) gitCommandFailed(w http.ResponseWriter, r *http.Request, code 
 			s.responses.FailDetails(w, wire.ApiErrorCodeGitPullFailed, details, message)
 			return
 		}
+	}
+	if code == wire.ApiErrorCodeGitPullFailed ||
+		code == wire.ApiErrorCodeGitCheckoutFailed ||
+		code == wire.ApiErrorCodeGitDiscardFailed ||
+		code == wire.ApiErrorCodeGitStashFailed {
 		if details := operationNoticeDetails(err); details != nil {
-			s.responses.FailDetails(w, wire.ApiErrorCodeGitPullFailed, details, message)
-			return
-		}
-	case code == wire.ApiErrorCodeGitCheckoutFailed:
-		if details := operationNoticeDetails(err); details != nil {
-			s.responses.FailDetails(w, wire.ApiErrorCodeGitCheckoutFailed, details, message)
-			return
-		}
-	case code == wire.ApiErrorCodeGitDiscardFailed:
-		if details := operationNoticeDetails(err); details != nil {
-			s.responses.FailDetails(w, wire.ApiErrorCodeGitDiscardFailed, details, message)
-			return
-		}
-	case code == wire.ApiErrorCodeGitStashFailed:
-		if details := operationNoticeDetails(err); details != nil {
-			s.responses.FailDetails(w, wire.ApiErrorCodeGitStashFailed, details, message)
+			s.responses.FailDetails(w, code, details, message)
 			return
 		}
 	}

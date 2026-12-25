@@ -305,27 +305,27 @@ func land(branch string) func(context.Context, changeScene) error {
 func TestAStoppedRequestLeavesNoHalfMadeChange(t *testing.T) {
 	t.Parallel()
 	var begun begunChanges
-	t.Run("operations", func(t *testing.T) {
-		for _, change := range repositoryChanges {
-			t.Run(change.name, func(t *testing.T) {
-				t.Parallel()
-				change.check(t, &begun)
-			})
-		}
-	})
-	// The list above is complete when every function that begins a change, and
-	// every action an operation knows, was run by it.
-	for _, name := range changingFunctions(t) {
-		if !begun.functions[name] {
-			t.Errorf("%s changes a repository and no operation here runs it", name)
-		}
-	}
-	for kind, actions := range operationActions {
-		for _, action := range actions {
-			if !slices.ContainsFunc(repositoryChanges, func(c repositoryChange) bool { return c.kind == kind && c.action == action }) {
-				t.Errorf("operation %q with action %q is not run here", kind, action)
+	t.Cleanup(func() {
+		// The list above is complete when every function that begins a change, and
+		// every action an operation knows, was run by it.
+		for _, name := range changingFunctions(t) {
+			if !begun.functions[name] {
+				t.Errorf("%s changes a repository and no operation here runs it", name)
 			}
 		}
+		for kind, actions := range operationActions {
+			for _, action := range actions {
+				if !slices.ContainsFunc(repositoryChanges, func(c repositoryChange) bool { return c.kind == kind && c.action == action }) {
+					t.Errorf("operation %q with action %q is not run here", kind, action)
+				}
+			}
+		}
+	})
+	for _, change := range repositoryChanges {
+		t.Run(change.name, func(t *testing.T) {
+			t.Parallel()
+			change.check(t, &begun)
+		})
 	}
 }
 
