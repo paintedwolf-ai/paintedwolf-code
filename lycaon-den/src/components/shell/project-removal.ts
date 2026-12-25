@@ -42,7 +42,7 @@ type RemovalWork = Pick<
 const NAMED_FILES = 10;
 
 /** Says which files an interrupted merge was changing, or nothing when there are none. */
-export function mergedFilesSentence(files: readonly string[] | undefined): string {
+function mergedFilesSentence(files: readonly string[] | undefined): string {
   if (!files?.length) return "";
   const more = files.length - NAMED_FILES;
   const named = files.slice(0, NAMED_FILES).join(", ") + (more > 0 ? `, and ${more} more` : "");

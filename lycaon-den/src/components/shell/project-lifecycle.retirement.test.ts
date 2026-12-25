@@ -200,4 +200,44 @@ describe("workspace root detach running commands", () => {
     expect(attempts()).toEqual([false, true]);
     expect(upsert).not.toHaveBeenCalled();
   });
+
+  it("forces a removal only for a folder in use, by the commands that were confirmed", async () => {
+    vi.clearAllMocks();
+    // A command in a folder inside this one is listed under the inner folder.
+    const inner = { process_id: "bg_1", handle: "bg_1", session_id: "s", command: "serve", root_id: "inner", running: true };
+    const other = { ...inner, process_id: "bg_2", handle: "bg_2", root_id: "elsewhere" };
+    const upsert = vi.fn();
+    const lifecycle = createRoot((dispose) => {
+      onTestFinished(dispose);
+      return createProjectLifecycle({
+        projects: { byId: () => undefined, upsert, applyPatch: vi.fn() },
+        activeProjectId: () => "project",
+        activeProject: () => null,
+        report: seams.report,
+      });
+    });
+    const lists = [
+      () => seams.listBg.mockReset().mockResolvedValue({ processes: [inner, other] }),
+      () => seams.listBg.mockReset().mockRejectedValue(new Error("unreadable")),
+    ];
+    for (const list of lists) {
+      list();
+      seams.confirm.mockReset().mockResolvedValue(true);
+      seams.detachRoot.mockReset()
+        .mockRejectedValueOnce(new LycaonApiError("Folder is in use", 409, "root_busy", { details: { background_processes: [inner] } }))
+        .mockResolvedValueOnce({ project: { id: "project", roots: [] }, merged_files: [] });
+      await lifecycle.detachProjectRoot("project", "root-2");
+      expect(seams.confirm).toHaveBeenCalledOnce();
+      expect(seams.detachRoot).toHaveBeenLastCalledWith("project", "root-2", { force: true });
+    }
+
+    upsert.mockClear();
+    seams.confirm.mockReset().mockResolvedValue(true);
+    const failure = new LycaonApiError("Project not found", 404, "project_not_found");
+    seams.detachRoot.mockReset().mockRejectedValue(failure);
+    await lifecycle.detachFolderFromActiveProject("root-2");
+    expect(seams.detachRoot).toHaveBeenCalledOnce();
+    expect(seams.report).toHaveBeenCalledWith("project", failure);
+    expect(upsert).not.toHaveBeenCalled();
+  });
 });

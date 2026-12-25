@@ -259,7 +259,6 @@ export function createProjectLifecycle(options: {
     let busyError = error;
     for (;;) {
       if (!(await confirmForcedLifecycle(busyError, projectId, kept))) return false;
-      if (typeof client.listProjectBackgroundProcesses !== "function") return true;
       const currentBg = extractRootBusyBackgroundProcesses(busyError.details);
       let liveForRoot: RunningCommandSummary[];
       try {
