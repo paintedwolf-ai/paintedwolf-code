@@ -43,7 +43,7 @@ func enrichNativeEffectRejection(ctx context.Context, surface ProgramSurface, ef
 		rejected.Data = map[string]any{}
 	}
 	if strings.TrimSpace(tc.Identity.ParentSessionID) != "" {
-		rejected.Data["worker_leg"] = true
+		rejected.Data[commandsurface.RejectWorkerLeg] = true
 	}
 	if tc.Source.AskMode {
 		if _, ok := rejected.Data[commandsurface.RejectSessionMode]; !ok {
