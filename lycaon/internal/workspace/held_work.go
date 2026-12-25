@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	pathpkg "path"
 	"path/filepath"
@@ -19,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
 // SettleForRemoval settles a branch's runtime and keeps what only its tree holds. Reconciliation deletes
@@ -206,7 +206,7 @@ func treeDeltaOf(ctx context.Context, root string) (treeDelta, error) {
 			return treeDelta{}, err
 		}
 		// Whatever wrote here after the view was gone wrote past every record of the worker.
-		plain, err := holdsFiles(root)
+		plain, err := holdsFiles(ctx, root)
 		if err != nil {
 			return treeDelta{}, err
 		}
@@ -228,17 +228,14 @@ func treeDeltaOf(ctx context.Context, root string) (treeDelta, error) {
 }
 
 // holdsFiles reports that a tree has any entry besides directories.
-func holdsFiles(root string) (bool, error) {
+func holdsFiles(ctx context.Context, root string) (bool, error) {
 	found := false
-	err := filepath.WalkDir(root, func(_ string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if entry.IsDir() {
-			return nil
+	err := sandbox.WalkEntireTree(ctx, root, func(entry sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
+		if entry.IsDir {
+			return sandbox.SurveyContinue, nil
 		}
 		found = true
-		return filepath.SkipAll
+		return sandbox.SurveyStop, nil
 	})
 	return found, err
 }
