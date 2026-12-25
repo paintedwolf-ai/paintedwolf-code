@@ -94,7 +94,7 @@ func TestEveryCommandAsksOnceForAFileOutside(t *testing.T) {
 				example.seed(t, outside)
 				example.seed(t, project)
 				if strings.Contains(example.Program, "./origin") {
-					testutil.FailErr(t, "create repository", os.Rename(newSeededGitWorkDir(t), filepath.Join(outside, "origin")))
+					testutil.FailErr(t, "create repository", os.CopyFS(filepath.Join(outside, "origin"), os.DirFS(newSeededGitWorkDir(t))))
 				}
 				model := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
 					Pattern: "run the program", ToolCalls: []llm.MockToolCall{{ID: "program-1", Name: "command", Args: map[string]any{"command": strings.ReplaceAll(example.Program, "./", outside+"/")}}}, FollowUpText: "Done.",
