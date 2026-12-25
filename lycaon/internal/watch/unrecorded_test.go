@@ -182,8 +182,8 @@ func TestAnUncheckedFolderKeepsNothingFromTheOtherConditions(t *testing.T) {
 	}
 }
 
-// What a request has taken is told again without what cannot be checked, and so
-// is what a canceled watch leaves.
+// What a request has taken is told again without what cannot be checked. So is
+// what a canceled watch leaves, which includes what no turn has confirmed.
 func TestWhatWasTakenIsToldAgainWithoutAnUncheckedFolder(t *testing.T) {
 	f := newUncheckedFolder(t, awaitstore.Condition{Kind: "scan_done"}, DeliveryCollect)
 	if got := f.read("request", "first"); len(got) != 1 || got[0].Restricted {
@@ -198,7 +198,7 @@ func TestWhatWasTakenIsToldAgainWithoutAnUncheckedFolder(t *testing.T) {
 	}
 	receipt, err := f.store.Cancel(t.Context(), f.owner, f.watch.Handle)
 	testutil.FailErr(t, "cancel the watch", err)
-	if len(receipt.UnclaimedMatches) != 2 {
+	if len(receipt.UnclaimedMatches) != 3 {
 		t.Fatalf("the final receipt holds %+v", receipt.UnclaimedMatches)
 	}
 	for _, m := range receipt.UnclaimedMatches {
@@ -289,7 +289,7 @@ func TestAnUnansweredProducerKeepsNothingFromTheOthers(t *testing.T) {
 		t.Run(producer.Kind, func(t *testing.T) {
 			store, _, _, owner := openTestWatchStore(t)
 			registered, err := store.Register(t.Context(), RegisterRequest{
-				Owner: owner, Repeat: true, Conditions: []awaitstore.Condition{producer, {Kind: "scan_done"}},
+				Owner: owner, Repeat: true, Conditions: []awaitstore.Condition{producer, {Kind: "scan_done"}, {Kind: "all_workers_idle"}},
 			})
 			testutil.FailErr(t, "register the watch", err)
 			store.SetProcessLookup(func(context.Context, string, string) (ProcessCompletionFact, bool, error) {
