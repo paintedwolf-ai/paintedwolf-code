@@ -146,18 +146,20 @@ x-paintedwolf-scenarios:
   - id: time-limit
     vars:
       tool: command
-      database_limit: true
+      database_reason: budget_exceeded
       database_limit_seconds: 15
-      database_statement: 1
+      database_line: 1
+      database_text: '`SELECT count(*) FROM n`'
       program_effects_final: true
       program_completed_effects: 0
       program_uncertain_effects: 0
   - id: work-limit
     vars:
       tool: command
-      database_limit: true
+      database_reason: budget_exceeded
       database_limit_instructions: 25000000
-      database_statement: 1
+      database_line: 1
+      database_text: '`SELECT count(*) FROM n`'
       program_effects_final: true
       program_completed_effects: 0
       program_uncertain_effects: 0
