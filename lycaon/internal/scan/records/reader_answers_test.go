@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
@@ -16,7 +15,6 @@ import (
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/recordtest"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -54,11 +52,8 @@ func (r runAccounting) PreviewAccounting(ctx context.Context, sessionID string, 
 	if err != nil {
 		return scanrecords.AccountingPreview{}, err
 	}
-	if expected != run.Revision {
-		return scanrecords.AccountingPreview{}, &toolrejection.ToolReject{Code: policycode.ScanInventoryStale}
-	}
 	kept, withheld := scope.Scans(r.scans)
-	out := scanrecords.AccountingPreview{InventoryRevision: run.Revision, Withheld: withheld, ScopeComplete: !withheld, IsSubtotal: withheld, Scans: kept}
+	out := scanrecords.AccountingPreview{InventoryRevision: run.Revision, RevisionMoved: expected != run.Revision, Withheld: withheld, ScopeComplete: !withheld, IsSubtotal: withheld, Scans: kept}
 	for _, g := range scanfindings.InventoryGroups(scanfindings.InventoryFindings(kept)) {
 		out.Rows = append(out.Rows, scanrecords.AccountingRow{GroupID: g.ID, Status: "unaccounted", Selected: selector.Covers(g)})
 	}
@@ -311,6 +306,28 @@ func TestScanGroupsFeedScanAccounting(t *testing.T) {
 			if selected != id {
 				t.Errorf("scan_accounting selected %q for %s", selected, id)
 			}
+		}
+	}
+}
+
+// A statement that names an earlier inventory gets the rows of the current one,
+// marked incomplete with the revision to ask for.
+func TestScanAccountingOfAMovedInventoryIsIncomplete(t *testing.T) {
+	run := []api.CodeScan{answerScan("scan-run", "pass-run", "opengrep", findingstest.Finding("r.1", api.FindingLevelHigh, "r.1", "a.go", 1))}
+	readers := answerReaders(answerProvider(run, answerPass{id: "pass-run", state: "settled", scans: run}), allPaths)
+	inventory, err := runAccounting{scans: run}.RunInventory(t.Context(), "", scanfindings.InventoryScope{})
+	testutil.FailErr(t, "inventory", err)
+	for _, tc := range []struct {
+		revision string
+		want     []recordrelations.Incomplete
+	}{
+		{inventory.Revision, nil},
+		{"earlier", []recordrelations.Incomplete{{Reason: recordrelations.ReasonInventoryRevisionMoved, Subject: inventory.Revision, Count: 1}}},
+	} {
+		rows, gaps, err := readers.ScanAccounting(t.Context(), recordrelations.Request{Equal: map[string]any{"selector": "", "inventory_revision": tc.revision}})
+		testutil.FailErr(t, "account at "+tc.revision, err)
+		if len(rows) != 1 || !slices.Equal(gaps, tc.want) {
+			t.Errorf("revision %q: %d rows, gaps %+v, want 1 row and %+v", tc.revision, len(rows), gaps, tc.want)
 		}
 	}
 }

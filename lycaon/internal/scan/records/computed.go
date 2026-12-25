@@ -342,8 +342,9 @@ func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, cach
 }
 
 // readScanAccounting is a pure read-only preview of workflow scan accounting
-// scoped to this root before computing rows. It records nothing; accounting is
-// recorded only by the workflow gate's host action.
+// scoped to this root before computing rows. Rows describe the inventory as it
+// is now; asking about an earlier revision marks them incomplete and names the
+// current one. It records nothing; only the workflow gate's host action does.
 func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, cache *statementScopeCache, sessionID string, req recordrelations.Request) ([]recordrelations.ScanAccountingRow, []recordrelations.Incomplete, error) {
 	if p.Accounting == nil || strings.TrimSpace(sessionID) == "" {
 		return nil, nil, ErrScanAccountingNotInWorkflow
@@ -402,7 +403,11 @@ func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, cach
 	if err != nil {
 		return nil, nil, err
 	}
-	return rows, append(gaps, detailGaps(scope.RootID, preview.Withheld, preview.Scans)...), nil
+	gaps = append(gaps, detailGaps(scope.RootID, preview.Withheld, preview.Scans)...)
+	if preview.RevisionMoved {
+		gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonInventoryRevisionMoved, Subject: preview.InventoryRevision, Count: 1})
+	}
+	return rows, gaps, nil
 }
 
 // AccountingNotInWorkflowError is a typed coded error for scan_accounting()

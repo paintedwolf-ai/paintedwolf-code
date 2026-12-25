@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -92,5 +93,55 @@ func TestATableOfAnAttachedFolderNamedLikeARecordRelation(t *testing.T) {
 	}
 	if _, _, err := runSQL(t, b, nil, "relation", "root.db", attachRecords+attachPeer+"CREATE TABLE copied AS SELECT count(*) AS n FROM messages"); Kind(err) != RecordsCopyRefused {
 		t.Errorf("records first: kind=%q err=%v, want %q", Kind(err), err, RecordsCopyRefused)
+	}
+}
+
+// A statement that earns no credit names the folder whose database served the
+// relation: the named one, or the first in SQLite's order that serves it. It makes
+// no difference whether the statement reads a column.
+func TestAnUncreditedReadNamesTheDatabaseThatServedIt(t *testing.T) {
+	readers := copyTestReaders()
+	readers.SourceChanges = func(context.Context, recordrelations.Request) ([]recordrelations.SourceChangesRow, []recordrelations.Incomplete, error) {
+		return []recordrelations.SourceChangesRow{{Seq: 1, Path: "a.go"}}, nil, nil
+	}
+	b := peerBroker{newCopyFixtureBroker(t, "root-A", "rec", readers), newCopyFixtureBroker(t, "root-B", "rec", readers)}
+	for _, folder := range []*copyFixtureBroker{b.own, b.peer} {
+		_, _, err := runSQL(t, folder, nil, "create", "root.db", "CREATE TABLE notes(n)")
+		testutil.FailErr(t, "create "+folder.rootID, err)
+	}
+	// SQLite connects a stored database's relation on its first use, so whether
+	// both folders serve it depends on the statements before.
+	const attachPeer = "ATTACH 'peer.db' AS peer; "
+	const bothUsed = attachPeer + "SELECT count(*) FROM main.source_changes; SELECT count(*) FROM peer.source_changes; "
+	for _, c := range []struct{ name, first, attach, table, column, want string }{
+		{"one folder", "root.db", "", "source_changes", "path", "root-A"},
+		{"one folder, named", "root.db", "", "main.source_changes", "path", "root-A"},
+		{"both serve it", "root.db", attachPeer, "source_changes", "path", "root-A"},
+		{"both serve it, first named", "root.db", attachPeer, "main.source_changes", "path", "root-A"},
+		{"both serve it, second named", "root.db", attachPeer, "peer.source_changes", "path", "root-B"},
+		{"both used before", "root.db", bothUsed, "source_changes", "path", "root-A"},
+		{"both used before, first named", "root.db", bothUsed, "main.source_changes", "path", "root-A"},
+		{"both used before, second named", "root.db", bothUsed, "peer.source_changes", "path", "root-B"},
+		{"the first serves it", "root.db", attachRecords, "source_changes", "path", "root-A"},
+		{"the second serves it", "records.db", attachPeer, "source_changes", "path", "root-B"},
+		{"the second serves it, named", "records.db", attachPeer, "peer.source_changes", "path", "root-B"},
+		{"records, second", "root.db", attachRecords, "messages", "body", "rec"},
+		{"records, second, named", "root.db", attachRecords, "records.messages", "body", "rec"},
+		{"records, between two folders", "root.db", attachRecords + attachPeer, "messages", "body", "rec"},
+		{"records, first", "records.db", attachPeer, "messages", "body", "rec"},
+		{"the user's own TEMP table", "records.db", "CREATE TEMP TABLE messages(body); ", "messages", "body", ""},
+		{"the user's own TEMP table beside a folder", "root.db", attachRecords + "CREATE TEMP TABLE messages(body); ", "messages", "body", ""},
+	} {
+		for _, read := range []string{"count(*)", "count(" + c.column + ")"} {
+			res, _, err := runSQL(t, b, nil, c.name+read, c.first, c.attach+"SELECT "+read+" FROM "+c.table)
+			testutil.FailErr(t, c.name, err)
+			var got []string
+			for _, uncredited := range res.UncreditedRecordReads[strings.Count(c.attach, "SELECT"):] {
+				got = append(got, uncredited.Root)
+			}
+			if strings.Join(got, ",") != c.want || (c.want != "") != (len(got) == 1) {
+				t.Errorf("%s, %s: folders %q, want %q", c.name, read, got, c.want)
+			}
+		}
 	}
 }

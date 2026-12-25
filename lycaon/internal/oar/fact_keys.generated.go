@@ -216,6 +216,8 @@ var (
 	KeyDatabaseKind                             = NewFactKey[string]("paintedwolf.database_kind", oarcore.TypeString)
 	KeyDatabaseLaunch                           = NewFactKey[bool]("paintedwolf.database_launch", oarcore.TypeBool)
 	KeyDatabaseLimit                            = NewFactKey[bool]("paintedwolf.database_limit", oarcore.TypeBool)
+	KeyDatabaseLimitFilters                     = NewFactKey[[]string]("paintedwolf.database_limit_filters", oarcore.TypeListString)
+	KeyDatabaseLimitRelation                    = NewFactKey[string]("paintedwolf.database_limit_relation", oarcore.TypeString)
 	KeyDatabaseLimitedFiles                     = NewFactKey[int64]("paintedwolf.database_limited_files", oarcore.TypeInt)
 	KeyDatabaseLimitedPrefix                    = NewFactKey[bool]("paintedwolf.database_limited_prefix", oarcore.TypeBool)
 	KeyDatabaseMetadata                         = NewFactKey[bool]("paintedwolf.database_metadata", oarcore.TypeBool)

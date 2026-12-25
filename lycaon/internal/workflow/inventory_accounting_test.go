@@ -187,9 +187,10 @@ func TestAccountingFollowsTheReadersInventory(t *testing.T) {
 			t.Errorf("%s and %s share a revision but not their contents", tc.name, same)
 		}
 		revisions[inventory.Revision] = tc.name
-		_, err = mgr.Inventory.PreviewAccounting(t.Context(), run.SessionID, tc.scope, scanfindings.SetAside{}, "stale")
-		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.ScanInventoryStale {
-			t.Errorf("%s: stale revision err = %v", tc.name, err)
+		moved, err := mgr.Inventory.PreviewAccounting(t.Context(), run.SessionID, tc.scope, scanfindings.SetAside{}, "earlier")
+		testutil.FailErr(t, tc.name+" accounting at an earlier revision", err)
+		if preview.RevisionMoved || !moved.RevisionMoved || moved.Revision != inventory.Revision || len(moved.Groups) != tc.rows {
+			t.Errorf("%s: at its own revision moved %v, at an earlier one %+v", tc.name, preview.RevisionMoved, moved)
 		}
 	}
 }

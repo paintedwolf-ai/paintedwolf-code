@@ -612,7 +612,16 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 			}
 		}
 		if reach := t.m.reach[t.alias]; reach != nil {
+			// A reader leaves out what its caller may not see and says so. A row
+			// that still has to be dropped here makes the answer incomplete. How
+			// many there are is not for the caller to know.
+			read := len(rows)
 			rows = reach.FilterReadRows(t.rel.catalog.Name, rows, scopeVal)
+			if len(rows) < read {
+				t.m.recordCoverage(t.alias, []recordrelations.CoverageEntry{{
+					Relation: t.rel.catalog.Name, Reason: recordrelations.ReasonWithheld, Subject: string(t.rel.catalog.Name), Count: 1,
+				}})
+			}
 		}
 		if err := t.m.hold(ctx, t.alias, rows); err != nil {
 			return err

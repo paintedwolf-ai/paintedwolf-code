@@ -377,6 +377,17 @@ func ObserveGrepStoppedFiles(gc *oar.GuardContext, raised guidance.ToolResultFac
 	gc.PutRejectData(policycode.GrepStoppedFiles.String(), raised.FeedbackFor(policycode.GrepStoppedFiles).Details)
 }
 
+// ObserveLostVersion publishes the version file a program could not
+// open because its bytes are not kept.
+func ObserveLostVersion(gc *oar.GuardContext, lost *guidance.LostVersion) {
+	if gc == nil || lost == nil {
+		return
+	}
+	gc.PutRejectData(policycode.VersionFileNotRetained.String(), map[string]any{
+		"path": lost.Path, "version_path": lost.VersionPath, "version_not_retained": true,
+	})
+}
+
 // ObserveDatabaseLimitedFiles publishes the files a program's database
 // statements left out at the resource limit to post-tool policy.
 func ObserveDatabaseLimitedFiles(gc *oar.GuardContext, raised guidance.ToolResultFacts) {

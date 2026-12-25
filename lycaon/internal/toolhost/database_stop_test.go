@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 )
 
 func TestDatabaseStopRecordsNotAvailable(t *testing.T) {
@@ -57,5 +58,19 @@ func TestDatabaseStopRecordsCopyRefused(t *testing.T) {
 	}
 	if got := databaseGuestRefusal(cause); got != "COMMAND_RECORDS_COPY_REFUSED" {
 		t.Fatalf("databaseGuestRefusal = %q, want COMMAND_RECORDS_COPY_REFUSED", got)
+	}
+}
+
+func TestDatabaseStopNamesTheFiltersThatHelp(t *testing.T) {
+	limit := func(filters ...string) error {
+		return &recordrelations.WorkLimitError{Relation: "git_commit_files", NarrowBy: filters, Err: graph.ErrLimit}
+	}
+	stop := DatabaseStop(shell.BudgetExceeded, limit("sha", "path"), shell.Result{})
+	filters, _ := stop.Data["database_limit_filters"].([]string)
+	if stop.Data["database_limit"] != true || stop.Data["database_limit_relation"] != "git_commit_files" || !slices.Equal(filters, []string{"sha", "path"}) {
+		t.Fatalf("limit facts %v", stop.Data)
+	}
+	if _, set := DatabaseStop(shell.BudgetExceeded, limit(), shell.Result{}).Data["database_limit_relation"]; set {
+		t.Fatal("a read already filtered by every helpful column was told to filter")
 	}
 }

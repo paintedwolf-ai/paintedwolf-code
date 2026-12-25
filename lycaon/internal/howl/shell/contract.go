@@ -5,9 +5,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // Invocation carries the fully expanded argv excluding the command name.
@@ -91,16 +93,32 @@ type Result struct {
 	// resource-limit attribution before stderr formatting.
 	Statements []StatementResult
 	// Coverage holds typed incompleteness entries reported by record readers.
-	Coverage              []recordrelations.CoverageEntry
+	Coverage []recordrelations.CoverageEntry
+	// CoverageTable names the table a later statement of the invocation can read
+	// Coverage from, or is empty when no records database is attached.
+	CoverageTable         string
 	UncreditedRecordReads []UncreditedRecordRead
+	// RecordPins lists the records whose rows were written to stdout.
+	RecordPins []RecordPin
+}
+
+// RecordPin names one delivered record and the key of the root whose database
+// served it.
+type RecordPin struct {
+	Source toolcontract.SourcePin
+	Root   string
 }
 
 // UncreditedRecordRead records an evidence relation read that did not earn
-// delivery credit and the typed reason why.
+// delivery credit and the typed reason why. Root is the key of the root whose
+// database served it, or empty when several did.
 type UncreditedRecordRead struct {
 	Relation     string
 	EvidenceKind string
 	Reason       string
+	Root         string
+
+	servedBy string
 }
 
 // StatementResult holds one completed statement's typed identity, status,
@@ -118,6 +136,18 @@ type StatementResult struct {
 // of relations that a path LIKE 'dir/%' statement analyzes for dir alone.
 func (r Result) PrefixNarrows() bool {
 	return r.LimitedFiles > 0 && !r.LimitedUnscoped
+}
+
+// CoverageGaps lists each relation and reason of Coverage once, in order.
+func (r Result) CoverageGaps() []recordrelations.CoverageEntry {
+	var gaps []recordrelations.CoverageEntry
+	for _, entry := range r.Coverage {
+		gap := recordrelations.CoverageEntry{Relation: entry.Relation, Reason: entry.Reason}
+		if !slices.Contains(gaps, gap) {
+			gaps = append(gaps, gap)
+		}
+	}
+	return gaps
 }
 
 // Partial describes delivery completeness independently of exit status. A

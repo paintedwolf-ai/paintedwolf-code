@@ -3,6 +3,7 @@ package shell
 import (
 	"bytes"
 	"context"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -11,19 +12,27 @@ import (
 // claim work that is later rolled back. Hold only this output until commit.
 // Normal SELECT output retains direct backpressure and first-row cancellation.
 type pendingOutput struct {
-	data     []byte
-	mappings []toolcontract.StreamSourceMapping
-	deps     proof
-	release  func()
+	data    []byte
+	sources rowSources
+	deps    proof
+	release func()
 }
 
-func (s *session) hold(ctx context.Context, deps proof, b []byte, mappings []toolcontract.StreamSourceMapping) error {
+// rowSources ties delivered bytes to the records they came from and to the
+// root whose database served them.
+type rowSources struct {
+	root     string
+	mappings []toolcontract.StreamSourceMapping
+}
+
+func (s *session) hold(ctx context.Context, deps proof, b []byte, sources rowSources) error {
 	// Account for the slice, reservation and frame alongside the bytes.
 	release, err := s.store.in.Budget.Reserve(ctx, s.store.leases["main"].RootID, int64(len(b)+192))
 	if err != nil {
 		return err
 	}
-	s.pending = append(s.pending, pendingOutput{bytes.Clone(b), append([]toolcontract.StreamSourceMapping(nil), mappings...), deps, release})
+	sources.mappings = slices.Clone(sources.mappings)
+	s.pending = append(s.pending, pendingOutput{bytes.Clone(b), sources, deps, release})
 	s.bytes += len(b)
 	return nil
 }
@@ -42,7 +51,7 @@ func (s *session) flush(ctx context.Context) error {
 	for i, packet := range s.pending {
 		s.bytes -= len(packet.data)
 		s.pending[i].data = nil
-		if err := s.emit(ctx, packet.deps, packet.data, packet.mappings); err != nil {
+		if err := s.emit(ctx, packet.deps, packet.data, packet.sources); err != nil {
 			return err
 		}
 	}

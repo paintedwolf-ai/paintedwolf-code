@@ -180,7 +180,9 @@ class _Cursor(_Resource):
     def _note(self, reply):
         if reply.get("incomplete") and not self.incomplete:
             self.incomplete = True
-            _warnings.warn("Incomplete rows. A missing row does not prove absence. Read coverage for the reason.",
+            reasons = ", ".join(reply.get("incomplete_reasons", ()))
+            _warnings.warn(f"Incomplete rows ({reasons}). A missing row does not prove absence." if reasons else
+                           "Incomplete rows. A missing row does not prove absence. Read coverage for the reason.",
                            PartialResultWarning, skip_file_prefixes=(__file__,))
 
     def execute(self, sql, parameters=()):

@@ -3602,6 +3602,12 @@
       "emit": "guard:verify",
       "summary": "verify settled as unverifiable. Confinement stopped the check, so the host has no verdict about the work."
     },
+    "VERSION_FILE_NOT_RETAINED": {
+      "branch_instruction": "List retained versions in source_changes for this path",
+      "category": "informational",
+      "emit": "guard:version_file",
+      "summary": "The program could not open {{ paintedwolf.version_path }} — the source ledger did not retain bytes for that version of {{ paintedwolf.path }}."
+    },
     "VET_POSTURE_DELEGATION_FORBIDDEN": {
       "branch_instruction": "Review and report; delegate changes from a build session.",
       "category": "recoverable",

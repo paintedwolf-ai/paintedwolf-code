@@ -163,6 +163,10 @@ func (f *Frame) Epoch() int64      { return f.epoch }
 
 // Entries lists root entries only. The records entry is reached by name.
 func (f *Frame) Entries() []Entry { return append([]Entry(nil), f.entries...) }
+
+// databases lists every database of the frame, the records entry first.
+func (f *Frame) databases() []Entry { return append([]Entry{f.records}, f.entries...) }
+
 func (f *Frame) Lookup(name string) (Entry, error) {
 	if strings.EqualFold(f.records.Name, name) {
 		return f.records, nil
@@ -224,7 +228,7 @@ func (f *Frame) guard(ctx context.Context, inv Inventory, keys []string, publish
 		current[r.ID] = r
 	}
 	selected := make(map[string]Entry, len(f.entries)+1)
-	for _, e := range append([]Entry{f.records}, f.entries...) {
+	for _, e := range f.databases() {
 		selected[e.Key] = e
 	}
 	for _, k := range keys {

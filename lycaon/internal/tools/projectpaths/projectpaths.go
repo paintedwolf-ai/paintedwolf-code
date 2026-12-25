@@ -558,6 +558,7 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 		auth := sourcerelations.ResolveVersionAuthority(ctx, b, tctx)
 		if _, _, mErr := sourcerelations.MaterializeVersionFile(ctx, tctx, auth, dir, scopeRel); mErr != nil {
 			if vnr, ok := sourcerelations.IsVersionNotRetained(mErr); ok {
+				vnr.Report(tctx)
 				return Resolved{}, true, vnr.ToolReject("read")
 			}
 			if errors.Is(mErr, os.ErrNotExist) {

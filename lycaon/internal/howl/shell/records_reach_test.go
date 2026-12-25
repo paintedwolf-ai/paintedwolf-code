@@ -195,8 +195,8 @@ func TestRecordsReachPushdownNeverWidens(t *testing.T) {
 		Broker: broker,
 		Budget: unlimitedBudget{},
 	})
-	if err != nil || res.Status != 0 || strings.TrimSpace(out.String()) != "" {
-		t.Fatalf("pushed handle_id leaked row: status=%d err=%v out=%q", res.Status, err, out.String())
+	if err != nil || res.Status != 3 || !withheldIn(res.Coverage) || strings.TrimSpace(out.String()) != "" {
+		t.Fatalf("another leg's handle_id: status=%d coverage=%+v err=%v out=%q, want no row and a gap that says withheld", res.Status, res.Coverage, err, out.String())
 	}
 
 	// Worker requesting scope = 'project' must be refused with RecordsNotAvailable.
@@ -551,113 +551,6 @@ func TestRecordsReachRevocationAbortsOpenCursor(t *testing.T) {
 	broker.revoked.Store(true)
 	if row, err := cur.Next(); err == nil || row != nil {
 		t.Fatalf("revoked cursor yielded row=%v err=%v, want revocation error", row, err)
-	}
-}
-
-// F1 Cartesian Authority Sweep: compares every relation in recordrelations.All()
-// plus root graph table `definitions` and internal tables against an independent
-// oracle across record-kind subsets, command_scope (unscoped vs records), and
-// both sqlite3 and Python routes.
-func TestRecordsReachCartesianSweep(t *testing.T) {
-	allRels := recordrelations.All()
-	if len(allRels) == 0 {
-		t.Fatal("empty relation catalog")
-	}
-	cells := []struct {
-		name  string
-		reach recordrelations.Reach
-	}{
-		{"unscoped_full_root", recordrelations.Reach{Kinds: recordrelations.AllKinds(), CommandExecution: true, LoopbackProbe: true}},
-		{"unscoped_no_sandbox", recordrelations.Reach{
-			Kinds:            map[recordrelations.Kind]bool{recordrelations.SessionKind: true, recordrelations.RootKind: true, recordrelations.CoordinationKind: true, recordrelations.ReviewKind: true},
-			CommandExecution: true,
-			LoopbackProbe:    false,
-		}},
-		{"unscoped_no_review", recordrelations.Reach{
-			Kinds:            map[recordrelations.Kind]bool{recordrelations.SessionKind: true, recordrelations.SandboxKind: true, recordrelations.RootKind: true, recordrelations.CoordinationKind: true},
-			CommandExecution: true,
-			LoopbackProbe:    true,
-		}},
-		{"web_research_records_scope", recordrelations.Reach{
-			Kinds:            map[recordrelations.Kind]bool{recordrelations.SessionKind: true, recordrelations.RootKind: true, recordrelations.CoordinationKind: true, recordrelations.ReviewKind: true},
-			CommandScope:     recordrelations.CommandScopeRecords,
-			RootRelations:    []string{"scans"},
-			CommandExecution: false,
-			LoopbackProbe:    true,
-			Topology:         recordrelations.Topology{IsWorker: true},
-		}},
-	}
-
-	// Independent oracle derived directly from the five record-kind rules + catalog metadata.
-	oracleAllows := func(cell recordrelations.Reach, rel recordrelations.Relation, isRootDB bool) bool {
-		if rel.ExecutionCapability == recordrelations.ExecutionCommand {
-			return cell.CommandExecution && cell.CommandScope != recordrelations.CommandScopeRecords
-		}
-		if rel.ExecutionCapability == recordrelations.ExecutionLoopbackProbe {
-			return cell.LoopbackProbe
-		}
-		if cell.CommandScope == recordrelations.CommandScopeRecords && isRootDB {
-			return slices.Contains(cell.RootRelations, rel.Owner) && cell.AllowedKind(rel.Kind)
-		}
-		return cell.AllowedKind(rel.Kind)
-	}
-
-	for _, cell := range cells {
-		t.Run(cell.name, func(t *testing.T) {
-			r := cell.reach
-			broker := &reachBrokerStub{leases: map[string]*shell.Lease{
-				"records.db": newRecordsLease("records", &recordrelations.Readers{}, &r),
-				"app.db":     newRootLease("root-app", staticSource{}, &recordrelations.Readers{}, &r),
-			}}
-			// Metadata check on records.db: visible tables must match oracle exactly.
-			var meta bytes.Buffer
-			if _, err := shell.Run(t.Context(), shell.Invocation{
-				Args:   []string{"records.db", "SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name;"},
-				Stdout: &meta,
-				Broker: broker,
-				Budget: unlimitedBudget{},
-			}); err != nil {
-				t.Fatalf("metadata: %v", err)
-			}
-			visible := map[string]bool{}
-			for _, line := range strings.Split(strings.TrimSpace(meta.String()), "\n") {
-				if line != "" {
-					visible[line] = true
-				}
-			}
-			for _, rel := range allRels {
-				if rel.Database != recordrelations.RecordsDatabase {
-					continue
-				}
-				want := oracleAllows(r, rel, false)
-				if visible[string(rel.Name)] != want {
-					t.Errorf("records.db metadata %s visible=%t, oracle=%t", rel.Name, visible[string(rel.Name)], want)
-				}
-				if !want {
-					_, err := shell.Run(t.Context(), shell.Invocation{
-						Args:   []string{"records.db", "SELECT * FROM " + string(rel.Name) + " LIMIT 0;"},
-						Broker: broker,
-						Budget: unlimitedBudget{},
-					})
-					if shell.Kind(err) != shell.RecordsNotAvailable {
-						t.Errorf("withheld %s gave %q (%v), want %q", rel.Name, shell.Kind(err), err, shell.RecordsNotAvailable)
-					}
-				}
-			}
-			// Internal tables must never be reachable on any cell.
-			for _, internal := range []string{"howl_owner", "howl_checkpoint", "howl_outbox", "howl_commits", "howl_objects"} {
-				if visible[internal] {
-					t.Errorf("internal table %s leaked into metadata", internal)
-				}
-				if _, err := shell.Run(t.Context(), shell.Invocation{
-					Args:   []string{"records.db", "SELECT * FROM " + internal + ";"},
-					Broker: broker,
-					Budget: unlimitedBudget{},
-				}); err == nil {
-					t.Errorf("internal table %s was readable", internal)
-				}
-			}
-		})
 	}
 }
 

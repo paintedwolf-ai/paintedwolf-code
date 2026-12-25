@@ -622,6 +622,7 @@ var (
 	VerifyCommandUndeclared                     = Code{"VERIFY_COMMAND_UNDECLARED", api.ToolResultUiVisibilityBenign}
 	VerifyDeclaredCommandOverride               = Code{"VERIFY_DECLARED_COMMAND_OVERRIDE", api.ToolResultUiVisibilityBenign}
 	VerifyUnverifiable                          = Code{"VERIFY_UNVERIFIABLE", api.ToolResultUiVisibilityBenign}
+	VersionFileNotRetained                      = Code{"VERSION_FILE_NOT_RETAINED", api.ToolResultUiVisibilityBenign}
 	VetPostureDelegationForbidden               = Code{"VET_POSTURE_DELEGATION_FORBIDDEN", api.ToolResultUiVisibilityNormal}
 	VideoBytesExceeded                          = Code{"VIDEO_BYTES_EXCEEDED", api.ToolResultUiVisibilityBenign}
 	VideoFormatUnsupported                      = Code{"VIDEO_FORMAT_UNSUPPORTED", api.ToolResultUiVisibilityBenign}

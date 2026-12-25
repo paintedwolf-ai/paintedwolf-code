@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
 type workspaceSession struct {
@@ -176,6 +177,7 @@ func (s *workspaceSession) noteIncomplete(reply *workspaceReply, c *shell.Cursor
 		return
 	}
 	reply.Incomplete = true
+	reply.IncompleteReasons = recordrelations.DistinctReasons(c.Coverage())
 	if s.partialCursor != c {
 		s.partialCursor = c
 		s.usage.Partial++

@@ -54,6 +54,7 @@ func (a workflowAccountingAdapter) PreviewAccounting(ctx context.Context, sessio
 	}
 	return scanrecords.AccountingPreview{
 		InventoryRevision: res.Revision,
+		RevisionMoved:     res.RevisionMoved,
 		WorkflowRevision:  strconv.FormatInt(res.WorkflowRevision, 10),
 		ScopeComplete:     res.ScopeComplete,
 		Withheld:          res.Withheld,

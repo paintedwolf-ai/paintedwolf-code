@@ -70,6 +70,9 @@ func versionFileMaterializer(boundary *sandbox.Boundary, tc tools.ToolContext) f
 		if errors.As(err, &refused) {
 			return fmt.Errorf("%w: %w", fs.ErrPermission, err)
 		}
+		if lost, ok := sourcerelations.IsVersionNotRetained(err); ok {
+			lost.Report(tc)
+		}
 		return err
 	}
 }

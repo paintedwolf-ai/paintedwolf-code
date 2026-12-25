@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitstate"
@@ -66,9 +67,15 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 		return nil, gaps, nil
 	}
 
+	// A pattern also matches the refs below it. Git keeps none below a ref that
+	// exists, so the first match is the named ref or there is none.
+	count := r.cfg.MaxRefs + 1
+	if hasNameFilter {
+		count = 1
+	}
 	args := []string{
 		"for-each-ref",
-		fmt.Sprintf("--count=%d", r.cfg.MaxRefs+1),
+		fmt.Sprintf("--count=%d", count),
 		"--format=%(refname)%00%(objectname)%00%(HEAD)%00",
 	}
 	if hasNameFilter {
@@ -100,6 +107,9 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 	}
 
 	rows, malformed := parseForEachRefZ(r.cfg.RootID, out, view)
+	if hasNameFilter {
+		rows = slices.DeleteFunc(rows, func(row recordrelations.GitRefsRow) bool { return row.Name != nameFilter })
+	}
 	if len(rows) > r.cfg.MaxRefs {
 		return nil, nil, ErrWorkBudget
 	}

@@ -676,6 +676,7 @@ var stock = map[string]Code{
 	"VERIFY_COMMAND_UNDECLARED":                        {"VERIFY_COMMAND_UNDECLARED", api.ToolResultUiVisibilityBenign},
 	"VERIFY_DECLARED_COMMAND_OVERRIDE":                 {"VERIFY_DECLARED_COMMAND_OVERRIDE", api.ToolResultUiVisibilityBenign},
 	"VERIFY_UNVERIFIABLE":                              {"VERIFY_UNVERIFIABLE", api.ToolResultUiVisibilityBenign},
+	"VERSION_FILE_NOT_RETAINED":                        {"VERSION_FILE_NOT_RETAINED", api.ToolResultUiVisibilityBenign},
 	"VET_POSTURE_DELEGATION_FORBIDDEN":                 {"VET_POSTURE_DELEGATION_FORBIDDEN", api.ToolResultUiVisibilityNormal},
 	"VIDEO_BYTES_EXCEEDED":                             {"VIDEO_BYTES_EXCEEDED", api.ToolResultUiVisibilityBenign},
 	"VIDEO_FORMAT_UNSUPPORTED":                         {"VIDEO_FORMAT_UNSUPPORTED", api.ToolResultUiVisibilityBenign},
