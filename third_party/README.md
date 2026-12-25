@@ -426,6 +426,9 @@ work limit active through prepare, stepping and finalization alongside normal
 context cancellation. Workspace connections opt into raw text and a row byte
 limit before copying variable-width results. Their private virtual table
 registrations must be released after closing all statements and connections.
+Connecting a virtual table presents no reads to the authorizer: SQLite reports
+the key columns of its declaration as reads of `main`, which the statement never
+made.
 Ordinary application connections retain their conversions and module namespace.
 
 To refresh, verify the selected release with `go mod download -json` outside
