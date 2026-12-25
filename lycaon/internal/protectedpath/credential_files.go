@@ -40,6 +40,7 @@ var (
 	credentialRules    = pathglob.Compile(anywhere(credentialCatalog.credentials()))
 	notCredentialRules = pathglob.Compile(anywhere(credentialCatalog.exemptions()))
 	keyStoreRules      = pathglob.Compile(anywhere(credentialCatalog.KeyStores))
+	keyRules           = pathglob.Compile(anywhere(credentialCatalog.PrivateKeys))
 	publicKeyRules     = pathglob.Compile(anywhere(credentialCatalog.PublicKeys))
 	authorityRules     = pathglob.Compile(anywhere(credentialCatalog.CertificateAuthorities))
 )
@@ -116,11 +117,22 @@ func CredentialNames(group CredentialGroup) ([]string, error) {
 	return nil, fmt.Errorf("credential file group %q is not one of %s, %s", group, PrivateKeys, Credentials)
 }
 
-// MatchesCredentialName reports whether a credential file matches one glob from
-// CredentialNames.
-func MatchesCredentialName(glob, file string) bool {
-	rel, ok := normalizeCredentialRel(file)
-	return ok && pathglob.Match("**/"+glob, strings.ToLower(rel)) && IsCredentialFile(file)
+// HeldCredentialFile reports whether the file at path asks before it is read
+// because its name matches glob, one of CredentialNames. A folder never does,
+// and a file named like a key says itself whether it holds one.
+func HeldCredentialFile(glob, path string) bool {
+	rel, ok := normalizeCredentialRel(path)
+	if !ok || !pathglob.Match("**/"+glob, strings.ToLower(rel)) {
+		return false
+	}
+	cand := pathglob.PrepareCandidate(strings.ToLower(rel))
+	if publicKeyRules.MatchCandidate(cand) {
+		return StoresPrivateKey(path)
+	}
+	if !IsCredentialFile(path) || isFolder(path) {
+		return false
+	}
+	return !keyRules.MatchCandidate(cand) || !StoresOnlyPublicBlocks(path)
 }
 
 // IsPublicCredentialField reports a JSON key whose value is no credential.
@@ -148,8 +160,24 @@ func IsKeyStore(path string) bool {
 	return ok && keyStoreRules.MatchCandidate(cand)
 }
 
+// HoldsCredentials reports whether content delivered from a file counts as
+// credentials: the file's name decides, except where a key file shows that it
+// is a certificate or public key.
+func HoldsCredentials(path, content string) bool {
+	cand, ok := prepareCredentialCandidate(path)
+	switch {
+	case !ok:
+		return false
+	case publicKeyRules.MatchCandidate(cand):
+		return HoldsPrivateKey(content)
+	case !IsCredentialFile(path):
+		return false
+	}
+	return !keyRules.MatchCandidate(cand) || !OnlyPublicBlocks(content)
+}
+
 // IsPublicKeyFile reports a name used for the public half of a key pair. Its
-// content decides whether that is true: see HoldsPrivateKey.
+// content decides whether that is true: see StoresPrivateKey.
 func IsPublicKeyFile(path string) bool {
 	cand, ok := prepareCredentialCandidate(path)
 	return ok && publicKeyRules.MatchCandidate(cand)
@@ -159,11 +187,6 @@ func IsPublicKeyFile(path string) bool {
 // register its values.
 func MayHoldReadableCredentials(path string) bool {
 	return IsPublicKeyFile(path) || IsCredentialFile(path) && !IsKeyStore(path)
-}
-
-// HoldsPrivateKey reports whether text contains a PEM private key.
-func HoldsPrivateKey(text string) bool {
-	return strings.Contains(text, "PRIVATE KEY-----")
 }
 
 func prepareCredentialCandidate(path string) (pathglob.Candidate, bool) {

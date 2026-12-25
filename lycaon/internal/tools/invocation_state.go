@@ -9,12 +9,13 @@ func (tc *ToolContext) BeginInvocation() {
 	tc.Execution.currentActionReview = nil
 	tc.Effects.Secrets = nil
 	tc.Files.ApprovedFileAccess = nil
+	tc.Files.ProgramReads = newProgramReads()
 	tc.Files.PreparedFileAccess = nil
 	tc.Files.ExplicitWriteTargets = nil
 	tc.Files.StandingWriteRoots = nil
 	tc.Files.PolicyWriteGrants = nil
 	tc.Execution.ProcessReview = nil
-	tc.Files.FileChangeReview = nil
+	tc.Files.FileChangeReview, tc.Files.FileChangeAsks = nil, nil
 	tc.Files.contentReviews = &contentReviews{}
 }
 

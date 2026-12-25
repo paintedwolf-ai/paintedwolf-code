@@ -326,6 +326,8 @@ var (
 	KeyLargeReadFormsLoadableWithoutSchema      = NewFactKey[bool]("paintedwolf.large_read_forms_loadable_without_schema", oarcore.TypeBool)
 	KeyLastAssistant                            = NewFactKey[string]("paintedwolf.last_assistant", oarcore.TypeString)
 	KeyLastAuditUngrounded                      = NewFactKey[bool]("paintedwolf.last_audit_ungrounded", oarcore.TypeBool)
+	KeyLeftOutCount                             = NewFactKey[int64]("paintedwolf.left_out_count", oarcore.TypeInt)
+	KeyLeftOutLocations                         = NewFactKey[[]string]("paintedwolf.left_out_locations", oarcore.TypeListString)
 	KeyLegID                                    = NewFactKey[string]("paintedwolf.leg_id", oarcore.TypeString)
 	KeyLimit                                    = NewFactKey[int64]("paintedwolf.limit", oarcore.TypeInt)
 	KeyLimitID                                  = NewFactKey[string]("paintedwolf.limit_id", oarcore.TypeString)

@@ -78,8 +78,7 @@ func (tc ToolContext) ObserveCredentialDelivery(ctx context.Context, absPath, di
 	if root, path, ok := tc.SourceLocation(absPath); ok {
 		read.RootID, read.Path, classified = root.ID, path, path
 	}
-	if !protectedpath.IsCredentialFile(classified) &&
-		(!protectedpath.IsPublicKeyFile(classified) || !protectedpath.HoldsPrivateKey(content)) {
+	if !protectedpath.HoldsCredentials(classified, content) {
 		return nil
 	}
 	return tc.Effects.CredentialFiles.Delivered(ctx, read)

@@ -92,9 +92,9 @@ func (ev *sqlEvidence) MarkSecretExposureOnRead(ctx context.Context, sessionID, 
 	return upsertEvidenceRecordSQL(ctx, ev.core, sessionID, rec)
 }
 
-func secretExposureReadRecord(relPath string) (evidence.Record, bool) {
+func secretExposureReadRecord(relPath, content string) (evidence.Record, bool) {
 	rel := filepath.ToSlash(strings.TrimSpace(relPath))
-	if rel == "" || !protectedpath.IsCredentialFile(rel) {
+	if rel == "" || !protectedpath.HoldsCredentials(rel, content) {
 		return evidence.Record{}, false
 	}
 	return secretExposureRecord(rel), true

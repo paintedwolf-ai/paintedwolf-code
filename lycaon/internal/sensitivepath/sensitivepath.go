@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -299,18 +300,9 @@ func (c *Catalog) Match(path string, mode Mode) (Match, bool) {
 	if clean == "" {
 		return Match{}, false
 	}
-	var fallback Match
-	for _, entry := range c.prefixes {
-		if !entry.loc.Mode.covers(mode) || !confine.PathAtOrUnder(clean, entry.prefix) {
-			continue
-		}
-		if !entry.loc.ExistingFallback {
-			return entry.match(), true
-		}
-		if !pathAbsent(clean) {
-			fallback = entry.match()
-		}
-		break
+	match, ok := c.matchPlace(clean, mode)
+	if ok && !match.fallback {
+		return match, true
 	}
 	base := filepath.Base(clean)
 	for _, entry := range c.names {
@@ -321,12 +313,39 @@ func (c *Catalog) Match(path string, mode Mode) (Match, bool) {
 			return Match{ID: entry.loc.ID, Title: entry.loc.Title, Pattern: entry.glob, Protected: entry.loc.Protected}, true
 		}
 	}
-	return fallback, fallback.ID != ""
+	return match, ok
+}
+
+// MatchName reports the entry that speaks for showing a file's name and
+// attributes: the place that holds the file, not what the file itself is. A
+// relative path lies in the project, which no place speaks for.
+func (c *Catalog) MatchName(path string, mode Mode) (Match, bool) {
+	if c == nil || !filepath.IsAbs(path) {
+		return Match{}, false
+	}
+	return c.matchPlace(fspath.CanonicalPath(filepath.Dir(path)), mode)
+}
+
+// matchPlace reports the most specific path entry covering a canonical path.
+func (c *Catalog) matchPlace(clean string, mode Mode) (Match, bool) {
+	for _, entry := range c.prefixes {
+		if !entry.loc.Mode.covers(mode) || !confine.PathAtOrUnder(clean, entry.prefix) {
+			continue
+		}
+		if !entry.loc.ExistingFallback {
+			return entry.match(), true
+		}
+		if pathAbsent(clean) {
+			break
+		}
+		return entry.match(), true
+	}
+	return Match{}, false
 }
 
 func (e nameEntry) matches(path, base string) bool {
 	if e.loc.CredentialFiles != "" {
-		return protectedpath.MatchesCredentialName(e.glob, path)
+		return protectedpath.HeldCredentialFile(e.glob, path)
 	}
 	return confine.GlobMatchesName(path, e.glob, base)
 }
@@ -411,4 +430,55 @@ func expand(raw, home string) string {
 	default:
 		return fspath.CanonicalPath(raw)
 	}
+}
+
+// Entries judges the entries of one directory without touching the filesystem.
+type Entries struct {
+	all   bool
+	below []string
+	names []nameEntry
+}
+
+// EntriesOf returns the judge for reads of what is in dir, a canonical path.
+// Opened is the folder a person allowed for reading, or empty: a location that
+// already covers opened was on the card, so it says nothing new about what is
+// in it. ProtectedOnly leaves out the locations that attached folders suppress.
+func (c *Catalog) EntriesOf(dir, opened string, protectedOnly bool) Entries {
+	var out Entries
+	if c == nil {
+		return out
+	}
+	namesKnown := false
+	for _, entry := range c.prefixes {
+		if !entry.loc.Mode.covers(ModeRead) || protectedOnly && !entry.loc.Protected {
+			continue
+		}
+		switch {
+		case opened != "" && confine.PathAtOrUnder(opened, entry.prefix):
+			// Inside a protected place, a file's name adds nothing.
+			namesKnown = namesKnown || entry.loc.Protected
+		case confine.PathAtOrUnder(dir, entry.prefix):
+			out.all = true
+		case confine.PathAtOrUnder(entry.prefix, dir):
+			out.below = append(out.below, entry.prefix)
+		}
+	}
+	if namesKnown {
+		return out
+	}
+	for _, entry := range c.names {
+		if entry.loc.Mode.covers(ModeRead) && (!protectedOnly || entry.loc.Protected) {
+			out.names = append(out.names, entry)
+		}
+	}
+	return out
+}
+
+// Match reports whether a location says something about the entry at path.
+func (e Entries) Match(path string) bool {
+	if e.all || slices.ContainsFunc(e.below, func(prefix string) bool { return confine.PathAtOrUnder(path, prefix) }) {
+		return true
+	}
+	base := filepath.Base(path)
+	return slices.ContainsFunc(e.names, func(entry nameEntry) bool { return entry.matches(path, base) })
 }

@@ -31,6 +31,10 @@ type ApprovalPathSubject struct {
 	Create    []string         `json:"create,omitempty"`
 }
 
+// maxLastingPathSubjects bounds the files a card offers to keep open. A larger
+// action is allowed once; nobody chooses a folder for each of its files.
+const maxLastingPathSubjects = 32
+
 // PathAccessPlanOption configures optional presentation and gate metadata on
 // PathAccessPlan without complicating the canonical two-argument signature.
 type PathAccessPlanOption func(*pathAccessPlanConfig)
@@ -47,6 +51,15 @@ type pathAccessPlanConfig struct {
 	creations       map[string][]ApprovedWriteRootCreation
 	quietOptions    []ApprovalOption
 	afterRefusal    bool
+	programRead     *OptionCopy
+}
+
+// WithPathProgramRead words "Allow once" for a read that the later commands of
+// the program share. It applies only where ProgramReads names such a read.
+func WithPathProgramRead(copy *OptionCopy) PathAccessPlanOption {
+	return func(cfg *pathAccessPlanConfig) {
+		cfg.programRead = copy
+	}
 }
 
 // WithPathDecision attaches the gate decision that raised the path_access card.
@@ -180,6 +193,9 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 		ceiling = cfg.reuseCeiling
 	}
 	options := pathAccessDurationOptions(wireSubjects, action, ceiling, cfg.creations)
+	if len(wireSubjects) > maxLastingPathSubjects {
+		options = options[:1]
+	}
 	if cfg.afterRefusal {
 		for i := range options {
 			if options[i].Rung == ApprovalRungOnce {
@@ -187,6 +203,9 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 				options[i].Note = "This command has already finished; choose a duration for future commands."
 			}
 		}
+	}
+	if cfg.programRead != nil && len(ProgramReads(action, cfg.decision)) > 0 {
+		options[0].Coverage, options[0].ExpiresWhen, options[0].ReaskWhen = cfg.programRead.Coverage, cfg.programRead.ExpiresWhen, cfg.programRead.ReaskWhen
 	}
 	options = append(options, cfg.quietOptions...)
 
@@ -252,8 +271,10 @@ func pathAccessTitle(subjects []ApprovalPathSubject) string {
 		return "Read a key or credential file"
 	case hasRead && !hasWrite:
 		return "Read outside the project"
+	case hasExact:
+		return "Read and write files, including a key or credential file"
 	default:
-		return "Access files outside the project"
+		return "Read and write files outside the project"
 	}
 }
 
@@ -592,8 +613,35 @@ func materializePathRungs(plan *ApprovalPlan, option ApprovalOption, rungs []int
 	return out, nil
 }
 
-// SelectedFileSubject binds a filesystem decision to the reviewed operand.
-func SelectedFileSubject(action ProposedAction, target gate.FileTarget) (pathgrant.Subject, bool) {
+// SelectedFileSubjects binds every crossing a filesystem decision asks about to
+// its reviewed operand. It returns none when one of them has no absolute path.
+func SelectedFileSubjects(action ProposedAction, file gate.FileTarget) ([]pathgrant.Subject, error) {
+	var subjects []pathgrant.Subject
+	for _, target := range append([]gate.FileTarget{file}, file.Others...) {
+		if !filepath.IsAbs(target.Path) {
+			return nil, nil
+		}
+		subject, ok := selectedFileSubject(action, target)
+		if !ok {
+			return nil, errors.New("selected file no longer matches the reviewed action")
+		}
+		subjects = append(subjects, subject)
+	}
+	var out []pathgrant.Subject
+	for i, subject := range subjects {
+		// Writing a file includes reading it.
+		if !slices.ContainsFunc(subjects, func(other pathgrant.Subject) bool {
+			return other.Path == subject.Path && other.Access != subject.Access && other.Access.Permits(subject.Access)
+		}) && !slices.ContainsFunc(subjects[:i], func(other pathgrant.Subject) bool {
+			return other.Path == subject.Path && other.Access == subject.Access
+		}) {
+			out = append(out, subject)
+		}
+	}
+	return out, nil
+}
+
+func selectedFileSubject(action ProposedAction, target gate.FileTarget) (pathgrant.Subject, bool) {
 	var access pathgrant.Access
 	switch target.Mode {
 	case gate.ModeRead:

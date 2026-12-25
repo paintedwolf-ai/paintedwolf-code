@@ -1,8 +1,8 @@
 package settings
 
 import (
+	"cmp"
 	"context"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -33,7 +33,7 @@ func (g *RuleApprovalGate) declaredFileTarget(cfg ApprovalConfig, action hitl.Pr
 	}
 	pool := make([]*gate.FileTarget, 0, len(targets))
 	for _, target := range targets {
-		if !currentActionCoversTarget(action, target) && !grantedPathCoversTarget(g, cfg.Grants, action, target) {
+		if !g.currentActionCoversTarget(action, target) && !grantedPathCoversTarget(g, cfg.Grants, action, target) {
 			pool = append(pool, target)
 		}
 	}
@@ -41,13 +41,17 @@ func (g *RuleApprovalGate) declaredFileTarget(cfg ApprovalConfig, action hitl.Pr
 		pool = targets
 	}
 	worst := worstFileTarget(pool)
-	if len(targets) == 1 {
+	if len(pool) == 1 {
 		return worst
 	}
-	// Copy the target before adding batch display metadata.
-	withCount := *worst
-	withCount.OtherTargetCount = len(targets) - 1
-	return &withCount
+	// Copy the target before adding the rest that needs an answer.
+	batch := *worst
+	for _, target := range pool {
+		if target != worst {
+			batch.Others = append(batch.Others, *target)
+		}
+	}
+	return &batch
 }
 
 // worstFileTarget picks the highest-risk crossing among candidates.
@@ -86,6 +90,15 @@ func declaredFileWrites(action hitl.ProposedAction) (write, declared bool) {
 		return true, len(action.Mutations.FileChanges) > 0
 	}
 	return IsPathMutatingTool(action.Invocation.Tool), true
+}
+
+// declaredFileWrite reports whether the action writes its i-th file.
+func declaredFileWrite(action hitl.ProposedAction, i int) bool {
+	if targets := action.Invocation.NativePathTargets; targets != nil {
+		return i < len(targets) && targets[i].Write
+	}
+	write, _ := declaredFileWrites(action)
+	return write
 }
 
 // declaredFileTargets returns every declared path crossing.
@@ -137,26 +150,29 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 					probe = path
 				}
 				if probe != "" {
-					_, err := os.Lstat(pathgrant.Canonical(probe))
-					exists := err == nil
-					target.Exists = &exists
+					target.Exists = entryExists(pathgrant.Canonical(probe))
 				}
 			}
 		}
 		target.WithinConfinement = pathWithinFileAuthority(action, roots, path, pathWrite)
 		// ClassifyResolved covers sensitive descendants and path aliases.
-		if m, ok := g.sources.Locations.ClassifyResolved(path, catalogMode); ok {
+		stored := storedPath(action, paths, i)
+		classify, classified := g.sources.Locations.ClassifyResolved, cmp.Or(stored, path)
+		if bound := action.Invocation.NativePathTargets; bound != nil && bound[i].NamesOnly && !isFolder(action.Scope.ProjectDir, path) {
+			classify, classified = g.sources.Locations.MatchName, path
+		}
+		if m, ok := classify(classified, catalogMode); ok {
 			target.Sensitive = true
 			target.CatalogID = m.ID
 			target.CatalogTitle = m.Title
 			target.ProtectedSubject = m.Protected
 		}
 		// Credential files ask on write inside roots too; overlays cannot remove the class.
-		stored := storedPath(action, paths, i)
-		if mode == gate.ModeWrite && (protectedpath.AsksWhenWritten(path) || protectedpath.AsksWhenWritten(stored)) {
+		if mode == gate.ModeWrite && (protectedpath.AsksWhenWritten(path) || protectedpath.AsksWhenWritten(stored)) &&
+			!isFolder(action.Scope.ProjectDir, stored) {
 			target.ProtectedSubject = true
 		}
-		if protectedpath.IsPublicKeyFile(stored) && storesPrivateKey(stored) {
+		if protectedpath.IsPublicKeyFile(stored) && protectedpath.StoresPrivateKey(stored) {
 			target.ProtectedSubject = true
 		}
 		// Protected writes and key material remain reviewable inside roots.
@@ -184,18 +200,27 @@ func storedPath(action hitl.ProposedAction, paths []string, i int) string {
 	return pathgrant.Canonical(path)
 }
 
-// storesPrivateKey reports a private key saved in the file, whatever its name says.
-func storesPrivateKey(path string) bool {
-	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
-		return false
+// isFolder reports whether path, relative to root when it is not absolute, is a
+// folder or leads to one.
+func isFolder(root, path string) bool {
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(root, path)
 	}
-	file, err := os.Open(path)
-	if err != nil {
-		return false
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// entryExists is nil when the host could not look.
+func entryExists(path string) *bool {
+	if path == "" {
+		return nil
 	}
-	defer func() { _ = file.Close() }()
-	head, err := io.ReadAll(io.LimitReader(file, 64<<10))
-	return err == nil && protectedpath.HoldsPrivateKey(string(head))
+	_, err := os.Lstat(path)
+	if err != nil && !os.IsNotExist(err) {
+		return nil
+	}
+	exists := err == nil
+	return &exists
 }
 
 func pathWithinFileAuthority(action hitl.ProposedAction, roots []string, path string, write bool) bool {

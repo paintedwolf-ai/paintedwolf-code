@@ -146,19 +146,61 @@ func TestCredentialFileQuestionsFollowThePosture(t *testing.T) {
 	}
 }
 
-// The name of a public key promises nothing about its content.
-func TestPrivateKeyUnderAPublicNameAsks(t *testing.T) {
+func keyBlock(label string) string {
+	return "-----BEGIN " + label + "-----\nMIIB\n-----END " + label + "-----\n"
+}
+
+// What a file named like a key holds decides whether reading it asks. A file
+// that does not show what it is asks as its name says.
+func TestKeyFilesAreJudgedByWhatTheyHold(t *testing.T) {
 	asks := credentialFileGate(t, gate.PostureBalanced)
 	project := t.TempDir()
-	for _, glob := range credentialCatalogBlocks(t)["public_keys"] {
-		path := filepath.Join(project, strings.ReplaceAll(glob, "*", "ed25519"))
-		saveFile(t, path, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexample someone@example.test\n")
-		if asks(project, path, false) || asks(project, path, true) {
-			t.Errorf("%s asks although it holds a public key", path)
+	const sshPublic = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexample someone@example.test\n"
+	blocks := credentialCatalogBlocks(t)
+	for _, block := range []string{"private_keys", "public_keys"} {
+		public := block == "public_keys"
+		for i, glob := range blocks[block] {
+			path := filepath.Join(project, block+string(rune('a'+i)), strings.ReplaceAll(glob, "*", "prod"))
+			for content, want := range map[string]bool{
+				keyBlock("CERTIFICATE"):                                                    false,
+				keyBlock("DH PARAMETERS") + keyBlock("PUBLIC KEY"):                         false,
+				keyBlock("PRIVATE KEY"):                                                    true,
+				keyBlock("ENCRYPTED PRIVATE KEY"):                                          true,
+				keyBlock("OPENSSH PRIVATE KEY"):                                            true,
+				keyBlock("PGP PRIVATE KEY BLOCK"):                                          true,
+				strings.Repeat(keyBlock("CERTIFICATE"), 4000) + keyBlock("EC PRIVATE KEY"): true,
+				keyBlock("CERTIFICATE") + "MIIB\n-----END RSA PRIVATE KEY-----\n":          true,
+				sshPublic:          !public,
+				"\x30\x82\x04\xa3": !public,
+			} {
+				saveFile(t, path, content)
+				if got := asks(project, path, false); got != want {
+					t.Errorf("%s holding %.40q: asks %t, want %t", path, content, got, want)
+				}
+				if got := asks(project, path, true); got != (want || !public) {
+					t.Errorf("writing %s holding %.40q: asks %t, want %t", path, content, got, want || !public)
+				}
+				if got := protectedpath.HoldsCredentials(path, content); got != want {
+					t.Errorf("%s delivering %.40q counts as credentials: %t, want %t", path, content, got, want)
+				}
+			}
 		}
-		saveFile(t, path, "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNz\n-----END OPENSSH PRIVATE KEY-----\n")
-		if !asks(project, path, false) || !asks(project, path, true) {
-			t.Errorf("%s holds a private key and does not ask", path)
+	}
+}
+
+// A folder may carry any listed name: only files hold credentials.
+func TestFoldersWithACredentialNameAskForNothing(t *testing.T) {
+	asks := credentialFileGate(t, gate.PostureBalanced)
+	project := t.TempDir()
+	for _, group := range []protectedpath.CredentialGroup{protectedpath.PrivateKeys, protectedpath.Credentials} {
+		globs, err := protectedpath.CredentialNames(group)
+		testutil.FailErr(t, "names of "+string(group), err)
+		for _, glob := range globs {
+			folder := filepath.Join(project, "src", filepath.FromSlash(strings.ReplaceAll(strings.ReplaceAll(glob, "**", "*"), "*", "prod")))
+			testutil.FailErr(t, "create "+folder, os.MkdirAll(folder, 0o700))
+			if read, write := asks(project, folder, false), asks(project, folder, true); read || write {
+				t.Errorf("folder %s: read asks %t, write asks %t", folder, read, write)
+			}
 		}
 	}
 }

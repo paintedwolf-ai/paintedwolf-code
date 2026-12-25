@@ -88,6 +88,8 @@ Credential files (`.env`, keys, cloud and registry configuration) are indexed pe
 
 - Writing any listed file asks, also inside a project. Reading a private key, a key store or a credential file asks as well, `.kube/config` and `.docker/config.json` included. Reading `.npmrc` or `.pypirc` does not, because tools read them on ordinary runs and their values are screened.
 - Examples without values ask for nothing. Only a `.env` name may carry `example` or `sample` in its middle; `www.example.com.pem` is a key.
+- A `.pem` or `id_*` file that holds only certificates, public keys or parameters is read without a question. One that holds a private key, or that does not show what it is, asks.
+- A folder with a listed name, such as `src/credentials`, asks for nothing.
 - A public key such as `id_ed25519.pub` asks for nothing unless a private key is stored under that name.
 - `certifi/cacert.pem` is read freely. Writing it asks, because it decides which servers a program trusts.
 
