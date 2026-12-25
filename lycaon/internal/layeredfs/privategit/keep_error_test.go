@@ -30,7 +30,7 @@ func TestWhatKeepsAWorkersObjectsFromTheStoreIsNamed(t *testing.T) {
 			pack := "objects/pack/pack-" + strings.Repeat("a", 40)
 			h.write(pack+".pack", strings.Repeat("not a pack ", 8))
 			h.write(pack+".idx", strings.Repeat("not an index ", 8))
-		}},
+		}, want: CauseCheckFailed},
 		"a check that was stopped": {ctx: func(t *testing.T) context.Context {
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
