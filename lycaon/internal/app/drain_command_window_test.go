@@ -80,13 +80,13 @@ func TestQuitEndsTheWindowPassATurnWaitsFor(t *testing.T) {
 	rootID := testdbseed.InsertProjectRoot(t, app.DB, testdbseed.DefaultProjectID, root)
 	chat, err := app.Sessions.Manager.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, wire.SessionPostureBuild)
 	testutil.FailErr(t, "create chat", err)
-	model.window, err = app.sourceLedger.Commands.OpenCommandWindow(t.Context(), sourceledger.CommandWindowInput{
+	model.window, err = app.Server.Sources.Workspace.SourceLedger.Commands.OpenCommandWindow(t.Context(), sourceledger.CommandWindowInput{
 		ProjectID: testdbseed.DefaultProjectID, Roots: []sourceledger.RootSpec{{ID: rootID, Path: root}},
 		SessionID: chat.ID, ToolName: "command", CommandLine: "make",
 	})
 	testutil.FailErr(t, "open command window", err)
 	held := &heldWindowPass{entered: make(chan struct{}, 1)}
-	app.sourceLedger.Git.SetGitReader(held)
+	app.Server.Sources.Workspace.SourceLedger.Git.SetGitReader(held)
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/sessions/"+chat.ID+"/prompts",
 		strings.NewReader(`{"operation_id":"00000000-0000-4000-8000-0000000000e1","text":"Run make."}`))

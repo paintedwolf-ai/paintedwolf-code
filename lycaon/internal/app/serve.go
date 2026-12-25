@@ -21,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/projectliveness"
-	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/startupprotocol"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -76,9 +75,8 @@ type ServeApp struct {
 	// recovery holds every registered startup recovery entry.
 	recovery *bootrecovery.Registry
 
-	projects     clisocket.Projects
-	eventPub     *events.Publisher
-	sourceLedger *sourceledger.Store
+	projects clisocket.Projects
+	eventPub *events.Publisher
 }
 
 const (
@@ -108,8 +106,8 @@ func (a *ServeApp) Close() error {
 			slog.Warn("background work did not reach a fixed point during serve drain", "err", err)
 			// An interrupted command's turn waits for its window's last pass, which may use the
 			// drain but not the release. The next start ends the window.
-			if a.sourceLedger != nil {
-				a.sourceLedger.Commands.Stop()
+			if a.Server.Sources != nil && a.Server.Sources.Workspace != nil && a.Server.Sources.Workspace.SourceLedger != nil {
+				a.Server.Sources.Workspace.SourceLedger.Commands.Stop()
 			}
 		}
 	}
