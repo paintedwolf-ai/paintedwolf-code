@@ -18,7 +18,7 @@ import (
 // SandboxSettler proves nothing recorded can still reach a worker's data and that its
 // work is held outside the sandbox. An error keeps the sandbox, and the settler retains the
 // state a later retry resumes from.
-type SandboxSettler func(ctx context.Context, jobID, root string) (RemovalConsent, error)
+type SandboxSettler func(ctx context.Context, hold *BranchHold) (RemovalConsent, error)
 
 // ReconcileStaleSandboxes removes branch trees whose directory name current state does not
 // retain, settling each one first. A blocked candidate is kept and reported; the rest proceed.
@@ -82,58 +82,29 @@ func reconcileStaleSandboxCandidate(
 	settle SandboxSettler,
 	loadRetainedBranches func(context.Context) (map[string]struct{}, error),
 ) (removed bool, blockedErr error, fatalErr error) {
-	releaseLifecycle, err := acquireBranchReconcile(ctx, dir.jobID)
+	hold, err := tryHoldBranch(ctx, dir.root)
+	if errors.Is(err, ErrBranchInUse) {
+		return false, nil, nil
+	}
 	if err != nil {
 		return false, nil, err
 	}
-	defer releaseLifecycle()
+	defer hold.Release()
 	if _, err := adapter.BoundedLstat(dir.root); errors.Is(err, os.ErrNotExist) {
+		hold.gone = true
 		return false, nil, nil
 	}
-	releaseUse, err := tryExclusiveBranchUse(dir.root)
-	if errors.Is(err, ErrBranchInUse) {
-		return false, nil, nil
-	}
-	if err != nil {
-		return false, nil, err
-	}
-	releaseProvision, err := tryWorkspaceProvisionLock(dir.root)
-	if errors.Is(err, ErrBranchInUse) {
-		releaseUse()
-		return false, nil, nil
-	}
-	if err != nil {
-		releaseUse()
-		return false, nil, err
-	}
-	releaseFileLocks := func() {
-		releaseProvision()
-		releaseUse()
-	}
-	// Revalidate eligibility under the lifecycle owner so a retention snapshot
-	// taken before preparation committed cannot authorize settlement or removal.
+	// Revalidate eligibility under the hold so a retention snapshot taken before
+	// preparation committed cannot authorize settlement or removal.
 	latestRetained, err := loadRetainedBranches(ctx)
 	if err != nil {
-		releaseFileLocks()
 		return false, nil, err
 	}
 	if _, keep := latestRetained[dir.jobID]; keep && !placedTreeSuperseded(stateRoot, dir.root) {
-		releaseFileLocks()
 		return false, nil, nil
 	}
-	consent, err := settleBeforeRemoval(ctx, settle, dir.jobID, dir.root)
-	if err != nil {
-		releaseFileLocks()
-		return false, err, nil
-	}
-	if err := consent.removeBranch(); err != nil {
-		releaseFileLocks()
-		return false, nil, err
-	}
-	releaseFileLocks()
-	removeBranchLocks(dir.root)
-	if err := forgetPlacedBranch(ctx, stateRoot, dir.root); err != nil {
-		return false, nil, err
+	if blockedErr, fatalErr := removeSettledBranch(ctx, stateRoot, hold, settle); blockedErr != nil || fatalErr != nil {
+		return false, blockedErr, fatalErr
 	}
 	slog.InfoContext(ctx, "removed stale worker sandbox",
 		"project_dir", strings.TrimSpace(primaryDir),
@@ -143,18 +114,25 @@ func reconcileStaleSandboxCandidate(
 	return true, nil, nil
 }
 
-func settleBeforeRemoval(ctx context.Context, settle SandboxSettler, jobID, root string) (RemovalConsent, error) {
+// removeSettledBranch removes a held branch that no state retains. blockedErr says why the branch stays.
+func removeSettledBranch(ctx context.Context, stateRoot string, hold *BranchHold, settle SandboxSettler) (blockedErr, fatalErr error) {
 	consent, err := RemovalConsent{}, errNoRemovalConsent
 	if settle != nil {
-		consent, err = settle(ctx, jobID, root)
+		consent, err = settle(ctx, hold)
+	}
+	if err == nil && consent.hold != hold {
+		err = errNoRemovalConsent
 	}
 	if err == nil {
-		err = RefuseMountedBranch(root)
+		err = RefuseMountedBranch(hold.Root())
 	}
 	if err != nil {
-		return RemovalConsent{}, fmt.Errorf("settle worker %s before removal: %w", jobID, err)
+		return fmt.Errorf("settle worker %s before removal: %w", hold.JobID(), err), nil
 	}
-	return consent, nil
+	if err := consent.removeBranch(); err != nil {
+		return nil, err
+	}
+	return nil, forgetRemovedBranch(ctx, stateRoot, hold)
 }
 
 // ErrBranchMounted refuses to delete through a filesystem still mounted in a branch tree.
@@ -288,48 +266,36 @@ func reconcileOrphanMetaCandidate(
 	meta sandboxDir,
 	loadRetainedBranches func(context.Context) (map[string]struct{}, error),
 ) (bool, error) {
-	releaseLifecycle, err := acquireBranchReconcile(ctx, meta.jobID)
-	if err != nil {
-		return false, err
-	}
-	defer releaseLifecycle()
-	if _, err := os.Lstat(meta.root); errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
 	jobRoot := filepath.Join(filepath.Dir(meta.root), meta.jobID)
-	if _, err := os.Lstat(jobRoot); !errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if enginepaths.WorkerPlacementFolderOf(jobRoot) == "" && branchIsPlaced(stateRoot, jobRoot) {
-		return false, nil
-	}
-	releaseProvision, err := tryWorkspaceProvisionLock(jobRoot)
+	hold, err := tryHoldBranch(ctx, jobRoot)
 	if errors.Is(err, ErrBranchInUse) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
+	defer hold.Release()
+	if _, err := os.Lstat(jobRoot); !errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if _, err := os.Lstat(meta.root); errors.Is(err, os.ErrNotExist) {
+		hold.gone = true
+		return false, nil
+	}
+	if enginepaths.WorkerPlacementFolderOf(jobRoot) == "" && branchIsPlaced(stateRoot, jobRoot) {
+		return false, nil
+	}
 	latestRetained, err := loadRetainedBranches(ctx)
 	if err != nil {
-		releaseProvision()
 		return false, err
 	}
 	if _, keep := latestRetained[meta.jobID]; keep {
-		releaseProvision()
-		return false, nil
-	}
-	if _, err := os.Lstat(jobRoot); !errors.Is(err, os.ErrNotExist) {
-		releaseProvision()
 		return false, nil
 	}
 	if err := removeBranchRecord(jobRoot); err != nil {
-		releaseProvision()
 		return false, err
 	}
-	releaseProvision()
-	removeBranchLocks(jobRoot)
-	if err := forgetPlacedBranch(ctx, stateRoot, jobRoot); err != nil {
+	if err := forgetRemovedBranch(ctx, stateRoot, hold); err != nil {
 		return false, err
 	}
 	slog.InfoContext(ctx, "removed orphan worker sandbox meta",

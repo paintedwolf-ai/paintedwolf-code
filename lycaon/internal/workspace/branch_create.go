@@ -7,11 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/viewconfine"
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
@@ -19,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/observation"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 type branchClaimRecord struct {
@@ -90,58 +87,6 @@ func BranchWorkspaceState(branchRoot string) (claim.WorkspaceStateSnapshot, clai
 	}
 	snap := snapshotFromJobMeta(clean, meta)
 	return snap, claim.BuildReceipt(snap), true
-}
-
-const provisionLockSuffix = ".provision.lock"
-
-func tryWorkspaceProvisionLock(branchRoot string) (func(), error) {
-	file, err := filelock.Open(branchRoot + provisionLockSuffix)
-	if err != nil {
-		return nil, err
-	}
-	held, err := filelock.TryExclusive(file)
-	if err != nil || !held {
-		_ = file.Close()
-		if err != nil {
-			return nil, err
-		}
-		return nil, ErrBranchInUse
-	}
-	return func() {
-		_ = filelock.Unlock(file)
-		_ = file.Close()
-	}, nil
-}
-
-func acquireWorkspaceProvisionLock(ctx context.Context, branchRoot string) (func(), error) {
-	file, err := filelock.Open(branchRoot + provisionLockSuffix)
-	if err != nil {
-		return nil, err
-	}
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	tick := workcount.StartPoll(ctx, "workspace.acquireWorkspaceProvisionLock", 10*time.Millisecond)
-	defer tick.Stop()
-	for {
-		held, lockErr := filelock.TryExclusive(file)
-		if lockErr != nil {
-			_ = file.Close()
-			return nil, lockErr
-		}
-		if held {
-			return func() {
-				_ = filelock.Unlock(file)
-				_ = file.Close()
-			}, nil
-		}
-		select {
-		case <-ctx.Done():
-			_ = file.Close()
-			return nil, ctx.Err()
-		case <-ticker.C:
-			tick.Wake()
-		}
-	}
 }
 
 func prepareMountedWorkspaceView(ctx context.Context, m *Manager, binding *Binding, sources []projectroot.RootRef, choice WorkspaceStrategySelection, parents recovery.StackedParents) (*adapter.PreparedView, *claim.ClaimedView, error) {
@@ -298,21 +243,21 @@ func forgetSettledBranchClaim(branchRoot string) {
 	releaseBranchClaimState(branchRoot)
 }
 
-// createBranchSkeleton replaces what is at branchRoot by an empty branch. The consent it returns lets
+// createBranchSkeleton replaces what is at the held place by an empty branch. The consent it returns lets
 // the caller take that branch back.
 func (m *Manager) createBranchSkeleton(
 	ctx context.Context,
-	branchRoot string,
+	hold *BranchHold,
 	layout SandboxLayout,
-	jobID string,
 ) (*Binding, RemovalConsent, error) {
+	branchRoot, jobID := hold.Root(), hold.JobID()
 	if err := m.refuseLiveBranchView(branchRoot, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 		return nil, RemovalConsent{}, err
 	}
 	if err := os.MkdirAll(filepath.Dir(branchRoot), 0o700); err != nil {
 		return nil, RemovalConsent{}, classifyProvisionError(err)
 	}
-	consent, err := m.workKeeper().keepUnheldWork(ctx, branchRemoval{root: branchRoot}) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	consent, err := m.workKeeper().keepUnheldWork(ctx, hold, branchRemoval{}) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if err != nil {
 		return nil, RemovalConsent{}, err
 	}

@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -22,53 +23,56 @@ func (m *Manager) CreateWorkerWorkspace(ctx context.Context, primaryDir, jobID s
 	return binding, err
 }
 
-// DestroyWorkerWorkspace releases a branch's views, keeps what only its tree holds, proves no mount
-// remains in it, drops its retention, deletes it and forgets its placement. Any failure keeps the branch
-// and its metadata: the view is still in custody, and recursive removal through a live mount would delete
-// the worker's result. A branch on an absent volume keeps its record until the volume returns.
+// DestroyWorkerWorkspace takes the branch from everyone else, settles its runtime, keeps what only its
+// tree holds, drops its retention, deletes it and forgets its placement. Any failure keeps the branch and
+// its record, and reconciliation removes it later. A branch on an absent volume keeps its record until the
+// volume returns.
 func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) error {
 	if binding == nil || strings.TrimSpace(binding.Root) == "" {
 		return nil
 	}
-	root := strings.TrimSpace(binding.Root)
-	if err := branchVolumeAvailable(root); err != nil {
-		return err
-	}
-	jobID := jobIDForBranch(root)
-	materialized := isMaterializedBranch(root)
-	if !materialized {
-		// Settling a mounted view keeps the work that only its storage has. The tree can be judged once
-		// nothing is mounted there.
-		if err := m.SettleBranchRuntime(ctx, root); err != nil {
-			return err
-		}
-		if err := m.releaseBranchRuntime(binding, root, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
-			return err
-		}
-	}
-	consent, err := m.workKeeper().keepUnheldWork(ctx, branchRemoval{root: root, unsealed: binding.Unsealed, releases: true, decided: binding.Decided}) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	hold, err := HoldBranch(ctx, binding.Root)
 	if err != nil {
 		return err
 	}
-	if materialized {
-		if err := m.releaseBranchRuntime(binding, root, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	defer hold.Release()
+	return m.destroyHeldBranch(ctx, hold, binding)
+}
+
+func (m *Manager) destroyHeldBranch(ctx context.Context, hold *BranchHold, binding *Binding) error {
+	root, jobID := hold.Root(), hold.JobID()
+	removal := branchRemoval{releases: true}
+	if binding.Removal != nil {
+		grounds, err := binding.Removal(ctx)
+		if err != nil {
 			return err
 		}
+		if grounds.InUse {
+			return fmt.Errorf("%w: %s", ErrBranchInUse, jobID)
+		}
+		removal.unsealed, removal.decided = grounds.Unsealed, grounds.DecidedCheckpoint
 	}
-	if err := RefuseMountedBranch(root); err != nil {
+	// Settling first ends whatever could still write to the tree, so the tree that is judged is the one
+	// that goes.
+	if err := m.SettleBranchRuntime(ctx, root); err != nil {
+		return err
+	}
+	if err := m.releaseBranchRuntime(binding, root, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+		return err
+	}
+	consent, err := m.workKeeper().keepUnheldWork(ctx, hold, removal) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	if err != nil {
 		return err
 	}
 	if err := m.releaseBranchRetention(jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 		return err
 	}
 	releaseBranchClaimState(root)
-	err = consent.removeBranch()
-	removeBranchLocks(root)
-	if err != nil {
+	if err := consent.removeBranch(); err != nil {
 		return err
 	}
 	m.advanceIncarnation(root)
-	return forgetPlacedBranch(ctx, m.stateRoot, root)
+	return forgetRemovedBranch(ctx, m.stateRoot, hold)
 }
 
 func (m *Manager) releaseBranchRuntime(binding *Binding, root, jobID string) error {

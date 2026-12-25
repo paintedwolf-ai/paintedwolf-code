@@ -9,22 +9,39 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 )
 
-// RemovalConsent allows the removal of one branch tree. Only the check for work that nothing else holds
-// gives one, so no caller can remove a tree without it.
-type RemovalConsent struct{ root string }
+// RemovalConsent allows the removal of one branch tree for as long as its hold lasts. Only the check for
+// work that nothing else holds gives one, under that hold, so nothing comes between the two.
+type RemovalConsent struct{ hold *BranchHold }
+
+// checkedRemoval runs the check for a removal under the branch's hold. It is the only place that consents.
+func checkedRemoval(hold *BranchHold, check func(root string) error) (RemovalConsent, error) {
+	if hold == nil || hold.released {
+		return RemovalConsent{}, errNoRemovalConsent
+	}
+	if err := check(hold.root); err != nil {
+		return RemovalConsent{}, err
+	}
+	return RemovalConsent{hold: hold}, nil
+}
+
+// place is the branch that the consent is for.
+func (c RemovalConsent) place() (string, error) {
+	if c.hold == nil || c.hold.released {
+		return "", errNoRemovalConsent
+	}
+	return c.hold.root, RefuseMountedBranch(c.hold.root)
+}
 
 var errNoRemovalConsent = errors.New("no consent to remove a worker branch")
 
 // removeTree deletes the branch tree and leaves its record.
 func (c RemovalConsent) removeTree() error {
-	if c.root == "" {
-		return errNoRemovalConsent
-	}
-	if err := RefuseMountedBranch(c.root); err != nil {
+	root, err := c.place()
+	if err != nil {
 		return err
 	}
-	if err := os.RemoveAll(c.root); err != nil {
-		return fmt.Errorf("remove worker branch %s: %w", c.root, err)
+	if err := os.RemoveAll(root); err != nil {
+		return fmt.Errorf("remove worker branch %s: %w", root, err)
 	}
 	return nil
 }
@@ -32,13 +49,11 @@ func (c RemovalConsent) removeTree() error {
 // removeBranch deletes the branch's record and then its tree. A tree without a record is one whose
 // removal began.
 func (c RemovalConsent) removeBranch() error {
-	if c.root == "" {
-		return errNoRemovalConsent
-	}
-	if err := RefuseMountedBranch(c.root); err != nil {
+	root, err := c.place()
+	if err != nil {
 		return err
 	}
-	if err := removeBranchRecord(c.root); err != nil {
+	if err := removeBranchRecord(root); err != nil {
 		return err
 	}
 	return c.removeTree()

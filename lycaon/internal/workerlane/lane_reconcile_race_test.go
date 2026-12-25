@@ -182,11 +182,11 @@ func TestSwitchLaneProtectsTreeAndMetaDuringCreateWorkerBranch(t *testing.T) {
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
 			t.Context(), f.sandboxRoot, f.primaryDir,
-			func(ctx context.Context, jobID, root string) (workspace.RemovalConsent, error) {
+			func(ctx context.Context, hold *workspace.BranchHold) (workspace.RemovalConsent, error) {
 				settledMu.Lock()
-				settled[jobID]++
+				settled[hold.JobID()]++
 				settledMu.Unlock()
-				return f.mgr.SettleForRemoval(ctx, root, nil)
+				return f.mgr.SettleForRemoval(ctx, hold, nil)
 			},
 			func(ctx context.Context) (map[string]struct{}, error) {
 				res, err := f.loadRetainedBranches(ctx)
@@ -292,11 +292,11 @@ func TestSwitchLaneProtectsIntervalBetweenCreateReturnAndRecordPreparation(t *te
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
 			t.Context(), f.sandboxRoot, f.primaryDir,
-			func(ctx context.Context, jobID, root string) (workspace.RemovalConsent, error) {
+			func(ctx context.Context, hold *workspace.BranchHold) (workspace.RemovalConsent, error) {
 				settledMu.Lock()
-				settled[jobID]++
+				settled[hold.JobID()]++
 				settledMu.Unlock()
-				return f.mgr.SettleForRemoval(ctx, root, nil)
+				return f.mgr.SettleForRemoval(ctx, hold, nil)
 			},
 			func(ctx context.Context) (map[string]struct{}, error) {
 				res, err := f.loadRetainedBranches(ctx)
@@ -391,8 +391,8 @@ func TestSwitchLaneInterruptedPreparationIsReclaimedByReconcile(t *testing.T) {
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
 			t.Context(), f.sandboxRoot, f.primaryDir,
-			func(ctx context.Context, _, root string) (workspace.RemovalConsent, error) {
-				return f.mgr.SettleForRemoval(ctx, root, nil)
+			func(ctx context.Context, hold *workspace.BranchHold) (workspace.RemovalConsent, error) {
+				return f.mgr.SettleForRemoval(ctx, hold, nil)
 			},
 			func(ctx context.Context) (map[string]struct{}, error) {
 				res, err := f.loadRetainedBranches(ctx)
@@ -433,4 +433,51 @@ func TestSwitchLaneInterruptedPreparationIsReclaimedByReconcile(t *testing.T) {
 			t.Fatalf("expected live sibling %s to survive: %v", kept, err)
 		}
 	}
+}
+
+// A lane that is given up after its branch was created and the clean-up of branches that no worker names
+// take the same branch from opposite ends. Neither waits for what the other holds, and the branch goes.
+func TestAGivenUpLaneAndTheCleanUpDoNotWaitForEachOther(t *testing.T) {
+	f := newRealReconcileFixture(t)
+	wantViewID := laneViewID(f.workerID, 1)
+	createdRoot := ""
+	reconcileDone := make(chan error, 1)
+	f.ws.onCreated = func(viewID string, binding *workspace.Binding) error {
+		if viewID != wantViewID {
+			return nil
+		}
+		createdRoot = binding.Root
+		if _, err := f.records.Close(t.Context(), f.actor, workerrecords.Op{ID: "close-target"}, f.workerID, "done"); err != nil {
+			return err
+		}
+		snapshotTaken := make(chan struct{})
+		var once sync.Once
+		go func() {
+			_, err := workspace.ReconcileStaleSandboxes(t.Context(), f.sandboxRoot, f.primaryDir,
+				func(ctx context.Context, hold *workspace.BranchHold) (workspace.RemovalConsent, error) {
+					return f.mgr.SettleForRemoval(ctx, hold, nil)
+				},
+				func(ctx context.Context) (map[string]struct{}, error) {
+					defer once.Do(func() { close(snapshotTaken) })
+					return f.loadRetainedBranches(ctx)
+				})
+			reconcileDone <- err
+		}()
+		<-snapshotTaken
+		return nil
+	}
+
+	_, err := f.lanes.Admit(t.Context(), Request{
+		Actor: f.actor, Op: workerrecords.Op{ID: "admit-target"}, WorkerID: f.workerID,
+		Facts: Facts{Write: true}, Roots: f.roots, ActiveRootID: projectroot.SingleRootID,
+	})
+	if !errors.Is(err, ErrClosed) {
+		t.Fatalf("admit a closed worker = %v", err)
+	}
+	testutil.FailErr(t, "clean up", <-reconcileDone)
+	if _, err := os.Lstat(createdRoot); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the given-up branch stays: %v", err)
+	}
+	_, err = os.Lstat(f.siblingRoot)
+	testutil.FailErr(t, "find the sibling's branch", err)
 }

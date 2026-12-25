@@ -35,7 +35,7 @@ func (c *Coordinator) PreserveChangedWorkingFiles(workerID, viewID, diag string,
 	return preserveInQuarantine(c, InterruptedWorkingRecord{
 		WorkerID: workerID, ViewID: viewID, InterruptedPhase: PhaseRelease, Diagnostic: diag,
 	}, func() (salvagedWork, error) {
-		work := salvagedWork{op: treeRemovalOp, paths: make([]layeredfs.QualifiedPath, 0, len(changed)), removedNext: true}
+		work := salvagedWork{op: treeRemovalOp, paths: make([]layeredfs.QualifiedPath, 0, len(changed))}
 		for _, file := range changed {
 			rel, err := changedFilePlace(file.Path)
 			if err != nil {
@@ -67,13 +67,12 @@ func changedFilePlace(path layeredfs.QualifiedPath) (string, error) {
 }
 
 // PreserveWholeWorkingTree retains a tree whose changes cannot be listed, so nothing
-// can say which paths matter. The record says the scope is unknown. Linking costs no file data
-// even though every entry is kept.
+// can say which paths matter. The record says the scope is unknown.
 func (c *Coordinator) PreserveWholeWorkingTree(workerID, viewID, diag, tree string) (*InterruptedWorkingRecord, error) {
 	return preserveInQuarantine(c, InterruptedWorkingRecord{
 		WorkerID: workerID, ViewID: viewID, InterruptedPhase: PhaseRelease, Diagnostic: diag,
 	}, func() (salvagedWork, error) {
 		entries, err := listTree(tree, wholeTreeDirName)
-		return salvagedWork{op: treeRemovalOp, unknownScope: true, entries: entries, removedNext: true}, err
+		return salvagedWork{op: treeRemovalOp, unknownScope: true, entries: entries}, err
 	})
 }

@@ -26,8 +26,8 @@ type placementFixture struct {
 	mgr   *Manager
 }
 
-func (f *placementFixture) settle(ctx context.Context, _, root string) (RemovalConsent, error) {
-	return f.mgr.SettleForRemoval(ctx, root, nil)
+func (f *placementFixture) settle(ctx context.Context, hold *BranchHold) (RemovalConsent, error) {
+	return f.mgr.SettleForRemoval(ctx, hold, nil)
 }
 
 func newPlacementFixture(t *testing.T, filesystem Filesystem) placementFixture {

@@ -260,18 +260,18 @@ var workerViews = []invariants.Invariant{{
 		r.Expect(workerResultsPkgs, "typed package internal/session/workerresults")
 	},
 }, {
-	// A worker's branch can hold the only copy of its work. The gate checks
-	// that and gives the consent, and the removal takes nothing else, so
-	// neither can be written a second time.
+	// A worker's branch can hold the only copy of its work. One function runs
+	// that check under the branch's locks and gives the consent, and the
+	// removal takes nothing else, so neither can be written a second time.
 	Name: "worker-branches-are-removed-with-consent",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/workspace", "RemovalConsent.removeTree"),
-		invariants.Func("internal/workspace", "workKeeper.keepUnheldWork"),
+		invariants.Func("internal/workspace", "checkedRemoval"),
 	},
 	Check: func(r *invariants.Run) {
 		const (
 			removal = "internal/workspace/branch_removal.go"
-			gate    = "internal/workspace/held_work.go"
+			gate    = "checkedRemoval"
 		)
 		for _, f := range r.GoFiles(invariants.Production, "internal/workspace") {
 			if f.Rel != removal {
@@ -279,10 +279,10 @@ var workerViews = []invariants.Invariant{{
 					r.ReportAt(ref.Pos, "deletes a tree outside the branch removal; take the gate's RemovalConsent")
 				}, invariants.Identity{Pkg: "os", Name: "RemoveAll"}, invariants.Identity{Pkg: "os", Recv: "Root", Name: "RemoveAll"})
 			}
-			if f.Rel == gate {
-				continue
-			}
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+				if fn, ok := n.(*ast.FuncDecl); ok && f.Rel == removal && fn.Recv == nil && fn.Name.Name == gate {
+					return false
+				}
 				lit, ok := n.(*ast.CompositeLit)
 				if !ok || len(lit.Elts) == 0 {
 					return true

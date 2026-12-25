@@ -97,12 +97,12 @@ func (r *Runtime) SandboxSettler() workspace.SandboxSettler {
 	if r.Workspace == nil {
 		return nil
 	}
-	return func(ctx context.Context, jobID, root string) (workspace.RemovalConsent, error) {
-		task, _, err := r.Queue.ReadTask(ctx, jobID)
+	return func(ctx context.Context, hold *workspace.BranchHold) (workspace.RemovalConsent, error) {
+		task, _, err := r.Queue.ReadTask(ctx, hold.JobID())
 		if err != nil {
 			return workspace.RemovalConsent{}, err
 		}
-		return r.Workspace.SettleForRemoval(ctx, root, worker.UnsealedBaselineOf(task))
+		return r.Workspace.SettleForRemoval(ctx, hold, worker.UnsealedBaselineOf(task))
 	}
 }
 

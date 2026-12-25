@@ -244,7 +244,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	if entries, entriesErr := session.InspectOverlayChangedEntries(claimCtx, work.task, work.roots, work.checkpointID); entriesErr == nil {
 		attachOverlayChangedEntries(&out, entries, work.paths)
 	}
-	finishIn := promoteFinishInput{sessionID: work.sessionID, task: work.task, checkpointID: work.checkpointID, jobID: work.overlayID, out: &out, resolved: applied, dropped: plans.dropped, landed: promoteMutationPaths(plans.all), detail: in.Detail, claim: claim, facts: facts, childStatuses: childStatuses}
+	finishIn := promoteFinishInput{sessionID: work.sessionID, task: work.task, checkpointID: work.checkpointID, jobID: work.overlayID, out: &out, resolved: applied, dropped: plans.dropped, landed: promoteMutationPaths(plans.all), detail: in.Detail, claim: claim, facts: facts, childStatuses: childStatuses, lease: work.lease}
 	if err := s.finishPromoteState(claimCtx, finishIn); err != nil {
 		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
 	}
@@ -347,7 +347,7 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 	}
 	if err := s.finishPromoteState(claimCtx, promoteFinishInput{
 		sessionID: work.sessionID, task: work.task, checkpointID: work.checkpointID, jobID: work.overlayID, out: &out,
-		detail: detail, claim: claim, childStatuses: childStatuses,
+		detail: detail, claim: claim, childStatuses: childStatuses, lease: work.lease,
 	}); err != nil {
 		return out, failPromoteTransaction(ctx, zeroTx, revertPending, err)
 	}

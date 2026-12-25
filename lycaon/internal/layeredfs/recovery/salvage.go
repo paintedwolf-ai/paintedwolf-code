@@ -48,8 +48,6 @@ type salvagedWork struct {
 	op           string
 	unknownScope bool
 	entries      []salvagedEntry
-	// removedNext says that nothing uses the entries' source again, so linking a file is safe.
-	removedNext bool
 	// sourceGone says that an earlier salvage already took the source, so its record stands.
 	sourceGone bool
 }
@@ -151,7 +149,7 @@ func recordHoldingLocked(c *Coordinator, workerID, viewID string, work salvagedW
 }
 
 // syncStagedTree flushes every staged directory, so what the record will name survives the
-// source being deleted. A staged file is flushed by its copy or is the worker's own inode.
+// source being deleted. Its copy flushes a staged file.
 func syncStagedTree(staging string) error {
 	root, err := os.OpenRoot(staging)
 	if errors.Is(err, fs.ErrNotExist) {

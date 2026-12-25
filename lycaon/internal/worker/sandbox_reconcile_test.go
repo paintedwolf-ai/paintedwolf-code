@@ -19,8 +19,8 @@ func loadTasks(tasks []api.WorkerTask) func(context.Context) ([]api.WorkerTask, 
 
 func settleSandbox(branchRoot string) workspace.SandboxSettler {
 	manager := workspace.NewManager(branchRoot, adapter.NewSelector("", nil, nil, adapter.NewEagerCopyAdapter()), workspace.Filesystem{})
-	return func(ctx context.Context, _, root string) (workspace.RemovalConsent, error) {
-		return manager.SettleForRemoval(ctx, root, nil)
+	return func(ctx context.Context, hold *workspace.BranchHold) (workspace.RemovalConsent, error) {
+		return manager.SettleForRemoval(ctx, hold, nil)
 	}
 }
 

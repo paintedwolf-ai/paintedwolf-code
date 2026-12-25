@@ -195,10 +195,13 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	if s.afterBranchCreated != nil {
 		s.afterBranchCreated(viewID, binding.Root)
 	}
+	// A branch is given back before it is evicted: an eviction waits for its preparation to end.
 	if closed, err := s.isClosed(ctx, req.Actor, req.WorkerID); err != nil {
+		releasePrep()
 		s.evict(ctx, binding.Root)
 		return Binding{}, err
 	} else if closed {
+		releasePrep()
 		s.evict(ctx, binding.Root)
 		return Binding{}, ErrClosed
 	}
@@ -207,6 +210,7 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	}); err != nil {
 		return Binding{}, err
 	}
+	releasePrep()
 	if hadLane && previous.Root != "" && previous.Root != binding.Root {
 		s.evict(ctx, previous.Root)
 	}

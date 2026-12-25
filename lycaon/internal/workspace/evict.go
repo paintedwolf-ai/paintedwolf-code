@@ -17,34 +17,24 @@ import (
 // not. The meta is marked incomplete before the first byte is removed, so an
 // interrupted eviction reads as an evicted tree.
 func EvictJobTree(ctx context.Context, branchRoot string) error {
-	branchRoot, err := cleanBranchRoot(branchRoot)
+	hold, err := tryHoldBranch(ctx, branchRoot)
 	if err != nil {
 		return err
 	}
-	lifecycle := bloblifecycle.ForDevice(branchLifecycleDataDir(branchRoot))
+	defer hold.Release()
+	lifecycle := bloblifecycle.ForDevice(branchLifecycleDataDir(hold.Root()))
 	lifecycle.Lock()
 	defer lifecycle.Unlock()
-	releaseUse, err := tryExclusiveBranchUse(branchRoot)
+	consent, err := refuseUnheldWork(ctx, hold)
 	if err != nil {
 		return err
 	}
-	defer releaseUse()
-	consent, err := refuseUnheldWork(ctx, branchRoot)
-	if err != nil {
-		return err
-	}
-	return removeEvictedTree(ctx, consent)
+	return removeEvictedTree(consent)
 }
 
-// removeEvictedTree requires the caller's exclusive use lease.
-func removeEvictedTree(ctx context.Context, consent RemovalConsent) error {
-	branchRoot := consent.root
-	releaseProvision, err := acquireWorkspaceProvisionLock(ctx, branchRoot)
+func removeEvictedTree(consent RemovalConsent) error {
+	branchRoot, err := consent.place()
 	if err != nil {
-		return err
-	}
-	defer releaseProvision()
-	if err := RefuseMountedBranch(branchRoot); err != nil {
 		return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}
 	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)
@@ -80,16 +70,11 @@ func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	if err != nil {
 		return SandboxLayout{}, err
 	}
-	releasePrep, err := AcquireBranchPreparation(ctx, jobIDForBranch(branchRoot))
+	hold, err := holdForPreparation(ctx, branchRoot)
 	if err != nil {
 		return SandboxLayout{}, err
 	}
-	defer releasePrep()
-	release, err := acquireWorkspaceProvisionLock(ctx, branchRoot)
-	if err != nil {
-		return SandboxLayout{}, err
-	}
-	defer release()
+	defer hold.Release()
 	if layout, err := LoadBranchLayout(branchRoot); err == nil {
 		return layout, nil
 	}
@@ -101,7 +86,7 @@ func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	if err != nil {
 		return SandboxLayout{}, err
 	}
-	binding, consent, err := m.createBranchSkeleton(ctx, branchRoot, layout, jobIDForBranch(branchRoot))
+	binding, consent, err := m.createBranchSkeleton(ctx, hold, layout)
 	if err != nil {
 		return SandboxLayout{}, err
 	}

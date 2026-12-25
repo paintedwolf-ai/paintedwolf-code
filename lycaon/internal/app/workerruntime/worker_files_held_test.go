@@ -1,6 +1,7 @@
 package workerruntime
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -424,5 +425,58 @@ func TestNothingAWorkerWroteIsRemovedUnheld(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// contestedWorkspaces lets others ask for a workspace that is about to go: before its removal has it, and
+// while the removal has it.
+type contestedWorkspaces struct {
+	*workspace.Manager
+	before, during func(root string) error
+}
+
+func (c *contestedWorkspaces) DestroyWorkerWorkspace(ctx context.Context, binding *workspace.Binding) error {
+	contested := *binding
+	contested.Removal = func(ctx context.Context) (workspace.RemovalGrounds, error) {
+		if err := c.during(binding.Root); err != nil {
+			return workspace.RemovalGrounds{}, err
+		}
+		return binding.Removal(ctx)
+	}
+	if err := c.before(binding.Root); err != nil {
+		return err
+	}
+	return c.Manager.DestroyWorkerWorkspace(ctx, &contested)
+}
+
+// Landing or rejecting a result and evicting its workspace start from opposite ends. The first has given
+// its read of the workspace back when the removal begins, and the second gives up while the removal lasts.
+func TestLandingAndEvictionDoNotWaitForEachOther(t *testing.T) {
+	for _, decide := range []byte{'L', 'R'} {
+		t.Run(string(decide), func(t *testing.T) {
+			w := newKeptWorker(t, workspaceKind{name: "copied, one per job", ownWorkspace: true})
+			w.step('W')
+			contested := 0
+			w.merge.Workspace = &contestedWorkspaces{Manager: w.engine.Workspace,
+				before: func(root string) error {
+					contested++
+					hold, err := workspace.HoldBranch(t.Context(), root)
+					hold.Release()
+					return err
+				},
+				during: func(root string) error {
+					contested++
+					if err := w.engine.Workspace.EvictWorkerBranch(t.Context(), root); !errors.Is(err, workspace.ErrBranchInUse) {
+						t.Errorf("evict a workspace that is being removed: %v", err)
+					}
+					return nil
+				},
+			}
+			task, _ := w.engine.Queue.Get(w.results[0])
+			w.step(decide)
+			if _, err := os.Lstat(task.WorkspaceRoot); contested != 2 || !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("asked %d times, and the workspace: %v", contested, err)
+			}
+		})
 	}
 }

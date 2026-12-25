@@ -38,11 +38,11 @@ func TestReconcileStaleSandboxesWaitsAndRevalidatesUnderPreparationGuard(t *test
 
 	var settledMu sync.Mutex
 	settled := map[string]int{}
-	settle := func(ctx context.Context, jobID, root string) (workspace.RemovalConsent, error) {
+	settle := func(ctx context.Context, hold *workspace.BranchHold) (workspace.RemovalConsent, error) {
 		settledMu.Lock()
-		settled[jobID]++
+		settled[hold.JobID()]++
 		settledMu.Unlock()
-		return settler(sandboxRoot)(ctx, jobID, root)
+		return settler(sandboxRoot)(ctx, hold)
 	}
 
 	reconcileDone := make(chan struct{})

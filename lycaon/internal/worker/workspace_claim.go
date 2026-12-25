@@ -365,8 +365,21 @@ func (b *BranchService) destroyWorkerWorkspace(ctx context.Context, task *api.Wo
 	if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
 		workerWorkspaceLog.Warn("failed to clear workspace checkpoint mark before destroy", "job_id", task.ID, "error", err)
 	}
-	if err := ws.DestroyWorkerWorkspace(context.WithoutCancel(ctx), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot, Unsealed: UnsealedBaselineOf(task)}); err != nil {
+	if err := ws.DestroyWorkerWorkspace(context.WithoutCancel(ctx), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot, Removal: b.endedRoundGrounds(task.ID)}); err != nil {
 		workerWorkspaceLog.Warn("worker workspace left in custody", "job_id", task.ID, "error", err)
+	}
+}
+
+// endedRoundGrounds reads an ended round again when its workspace is about to go: another claim may
+// have started it since.
+func (b *BranchService) endedRoundGrounds(jobID string) func(context.Context) (workspace.RemovalGrounds, error) {
+	return func(ctx context.Context) (workspace.RemovalGrounds, error) {
+		task, ok, err := b.store.readTask(ctx, jobID)
+		if err != nil || !ok {
+			return workspace.RemovalGrounds{}, err
+		}
+		held, err := b.holdsLane(ctx, task)
+		return workspace.RemovalGrounds{InUse: held || !task.Status.IsTerminal(), Unsealed: UnsealedBaselineOf(task)}, err
 	}
 }
 

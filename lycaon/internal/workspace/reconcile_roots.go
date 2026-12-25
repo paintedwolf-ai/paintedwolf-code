@@ -188,57 +188,21 @@ func removeUnownedBranch(
 	settle SandboxSettler,
 	loadRetainedJobs func(context.Context) (map[string]struct{}, error),
 ) (removed bool, blockedErr error, fatalErr error) {
-	releaseLifecycle, err := acquireBranchReconcile(ctx, jobID)
-	if err != nil {
-		return false, nil, err
-	}
-	defer releaseLifecycle()
-	releaseUse, err := tryExclusiveBranchUse(root)
+	hold, err := tryHoldBranch(ctx, root)
 	if errors.Is(err, ErrBranchInUse) {
 		return false, nil, nil
 	}
 	if err != nil {
 		return false, nil, err
 	}
-	releaseProvision, err := tryWorkspaceProvisionLock(root)
-	if errors.Is(err, ErrBranchInUse) {
-		releaseUse()
-		return false, nil, nil
-	}
-	if err != nil {
-		releaseUse()
-		return false, nil, err
-	}
-	releaseFileLocks := func() {
-		releaseProvision()
-		releaseUse()
-	}
-	if err := ctx.Err(); err != nil {
-		releaseFileLocks()
-		return false, nil, err
-	}
+	defer hold.Release()
 	latestRetained, err := loadRetainedJobs(ctx)
 	if err != nil {
-		releaseFileLocks()
 		return false, nil, err
 	}
 	if _, keep := latestRetained[jobID]; keep {
-		releaseFileLocks()
 		return false, nil, nil
 	}
-	consent, err := settleBeforeRemoval(ctx, settle, jobID, root)
-	if err != nil {
-		releaseFileLocks()
-		return false, err, nil
-	}
-	if err := consent.removeBranch(); err != nil {
-		releaseFileLocks()
-		return false, nil, err
-	}
-	releaseFileLocks()
-	removeBranchLocks(root)
-	if err := forgetPlacedBranch(ctx, stateRoot, root); err != nil {
-		return false, nil, err
-	}
-	return true, nil, nil
+	blockedErr, fatalErr = removeSettledBranch(ctx, stateRoot, hold, settle)
+	return blockedErr == nil && fatalErr == nil, blockedErr, fatalErr
 }
