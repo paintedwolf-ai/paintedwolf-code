@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
 // TestRefusalStatesWhatItKeptFromStarting runs whole commands: the refusal
@@ -121,6 +122,53 @@ func TestReceiptStatesWhichStatementsBegan(t *testing.T) {
 			for text, state := range want {
 				if got[text] != state {
 					t.Errorf("%q is %q, want %q (all: %v)", text, got[text], state, got)
+				}
+			}
+		})
+	}
+}
+
+// TestWaitPassesOnTheJobsRefusal holds for every kind of refusal: a wait, bare
+// or named, reports what the refused statement itself reports where nothing
+// waits, and a later program still reads the same command from the job.
+func TestWaitPassesOnTheJobsRefusal(t *testing.T) {
+	for kind, refused := range map[string]string{
+		"effect":      "mkdir new",
+		"external":    "wc -l notes.txt",
+		"option":      "cat --no-such-option notes.txt",
+		"redirect":    "cat notes.txt > new.txt",
+		"unknown job": "kill %9",
+		"expansion":   "cat ${missing?}",
+	} {
+		t.Run(kind, func(t *testing.T) {
+			f := newAskComposedFixture(t)
+			testutil.FailErr(t, "write notes", os.WriteFile(filepath.Join(f.Dir, "notes.txt"), []byte("alpha\n"), 0o644))
+			refusal := func(source string) *command.ProgramRefusal {
+				t.Helper()
+				raw, err := f.Call(t, t.Context(), source)
+				testutil.FailErr(t, "call "+source, err)
+				out := decodeOutcome(t, raw)
+				if out.Refusal == nil {
+					t.Fatalf("%s was not refused: %s", source, raw)
+				}
+				return out.Refusal
+			}
+			said := func(r *command.ProgramRefusal) string {
+				first, _, _ := strings.Cut(r.Feedback, "\n")
+				return fmt.Sprintf("%s %v at %v-%v: %s", r.Code, r.Details["command"], r.Details["source_start_byte"], r.Details["source_end_byte"], first)
+			}
+			alone := refusal("{ " + refused + "; }")
+			t.Logf("alone: %s\n%s", said(alone), alone.Feedback)
+			for _, wait := range []string{"wait", "wait $!"} {
+				joined := refusal("{ " + refused + "; } & " + wait)
+				if got, want := said(joined), said(alone); got != want {
+					t.Errorf("%s reports %q, want %q\n%s", wait, got, want, joined.Feedback)
+				}
+			}
+			for _, wait := range []string{"wait %1", "echo; wait %1"} {
+				later := refusal(wait)
+				if later.Code != alone.Code || later.Details["command"] != alone.Details["command"] {
+					t.Errorf("a later %q reports %s\n%s", wait, said(later), later.Feedback)
 				}
 			}
 		})

@@ -529,8 +529,10 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 	}
 	j.mu.Lock()
 	outcome, ok := j.results[handle]
+	started := false
 	if ok {
 		if own, hasOwn := ctx.Value(programJobsKey{}).(*programJobs); hasOwn {
+			started = slices.Contains(own.handles, handle)
 			if own.joined == nil {
 				own.joined = map[string]bool{}
 			}
@@ -564,7 +566,20 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 		// A stopped job's own cancellation is its status, not the waiter's failure.
 		return outcome.result, nil
 	}
+	if reject := toolrejection.AsToolReject(outcome.err); reject != nil && !started {
+		return outcome.result, restate(outcome.err, withoutPlace(reject))
+	}
 	return outcome.result, outcome.err
+}
+
+// withoutPlace is a refusal without its place, which was one in the text of
+// the program that started the job and points nowhere in a later one.
+func withoutPlace(reject *toolrejection.ToolReject) *toolrejection.ToolReject {
+	elsewhere := reject.Clone()
+	for _, key := range []string{"source_unit_id", "source_start_byte", "source_end_byte", "source_line", "source_column"} {
+		delete(elsewhere.Data, key)
+	}
+	return elsewhere
 }
 
 // jobSignal maps the catalog's TERM/INT/KILL, by name or number, to the
