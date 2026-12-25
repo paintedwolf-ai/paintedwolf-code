@@ -45,7 +45,7 @@ func (s ReviewState) ofSource(reason relation.ReviewReason) bool {
 			strings.HasPrefix(raw, "stale_source:") ||
 			raw == "apply_failed" || raw == "apply_busy" || raw == "apply_unavailable" || raw == "quota_exceeded" || raw == "interrupted"
 	case ReviewRefused:
-		if strings.HasPrefix(raw, "stale_source:") || strings.HasPrefix(raw, "plan_already_") || raw == "missing_file" || raw == "apply_unavailable" || raw == "invalid_plan" {
+		if reason == relation.ReasonSourceChanged || strings.HasPrefix(raw, "stale_source:") || strings.HasPrefix(raw, "plan_already_") || raw == "missing_file" || raw == "apply_unavailable" || raw == "invalid_plan" {
 			return true
 		}
 		return slices.Contains(relation.AllReviewReasonValues(), reason) && !ReviewUnconfirmed.ofSource(reason) && !ReviewFailed.ofSource(reason)

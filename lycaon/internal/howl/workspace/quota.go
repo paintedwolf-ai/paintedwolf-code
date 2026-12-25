@@ -78,7 +78,7 @@ func (d *Directory) audit(ctx context.Context) error {
 // A database created here uses 4 KiB pages. Allow one original page per
 // journal record, an aligned header block per page and record overhead.
 func (d *Directory) acquire(ctx context.Context, key string) (func(), error) {
-	return d.reserveWriter(ctx, key, true, func(before int64) (int64, error) {
+	return d.reserveWriter(ctx, key, func(before int64) (int64, error) {
 		charge := int64(shell.RootBytes) + journalBytes(before)
 		if charge > SessionBytes-d.usage.reserved {
 			return 0, noWriterSlot(charge)
@@ -94,7 +94,7 @@ func journalBytes(size int64) int64 { return (size/shell.PageBytes + 1) * (shell
 // is what the program already reserved. Its databases fit the session limit, so
 // only other work can be in the way.
 func (d *Directory) acquireHeld(ctx context.Context, key string, held *int64) (func(), error) {
-	return d.reserveWriter(ctx, key, true, func(before int64) (int64, error) {
+	return d.reserveWriter(ctx, key, func(before int64) (int64, error) {
 		charge := before + journalBytes(before)
 		if d.usage.reserved > *held && charge > SessionBytes-d.usage.reserved {
 			return 0, ErrBusy
@@ -104,20 +104,34 @@ func (d *Directory) acquireHeld(ctx context.Context, key string, held *int64) (f
 	})
 }
 
-// acquireForPlacement takes the writer slot to place an already-decided image
-// without re-entering decided-change recovery.
-func (d *Directory) acquireForPlacement(ctx context.Context, key string, held *int64) (func(), error) {
-	return d.reserveWriter(ctx, key, false, func(before int64) (int64, error) {
+// withPlacementWriter runs fn under the writer slot for key to place an
+// already-decided image. It never returns a writer handle to its caller, so
+// every acquired writer handle must pass through reserveWriter and finish any
+// decided change for key first.
+func (d *Directory) withPlacementWriter(ctx context.Context, key string, fn func() error) error {
+	var held int64
+	free, err := d.takeWriterSlot(ctx, key, false, func(before int64) (int64, error) {
 		charge := before + journalBytes(before)
-		if d.usage.reserved > *held && charge > SessionBytes-d.usage.reserved {
+		if d.usage.reserved > held && charge > SessionBytes-d.usage.reserved {
 			return 0, ErrBusy
 		}
-		*held += charge
+		held += charge
 		return charge, nil
 	})
+	if err != nil {
+		return err
+	}
+	defer free()
+	return fn()
 }
 
-func (d *Directory) reserveWriter(ctx context.Context, key string, finish bool, reserve func(before int64) (int64, error)) (_ func(), err error) {
+// reserveWriter is the sole way to obtain a writer handle for key. It always
+// finishes any decided change for key under the writer slot before returning.
+func (d *Directory) reserveWriter(ctx context.Context, key string, reserve func(before int64) (int64, error)) (func(), error) {
+	return d.takeWriterSlot(ctx, key, true, reserve)
+}
+
+func (d *Directory) takeWriterSlot(ctx context.Context, key string, finish bool, reserve func(before int64) (int64, error)) (_ func(), err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

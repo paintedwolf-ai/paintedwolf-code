@@ -213,13 +213,14 @@ func TestIsDurableOutcomeAndOutboxBoundary(t *testing.T) {
 		t.Fatalf("howl_outbox deleted on mixed wrapped join (storage first): count=%d", n)
 	}
 
-	// Retry on reopen with all-durable wrapped join: outbox drains cleanly.
+	// Retry on reopen with all-durable wrapped join: outbox drains cleanly
+	// without blocking an unrelated operation.
 	q.err = fmt.Errorf("delivery: %w", errors.Join(durableA, durableB))
 	_, err = Run(t.Context(), Invocation{
-		Args: []string{mainPath, "SELECT 1;"}, Broker: h, Budget: h, OperationID: "mixed-durable-first", Previews: q, AdmitWrite: admit,
+		Args: []string{mainPath, "SELECT 1;"}, Broker: h, Budget: h, OperationID: "all-durable", Previews: q, AdmitWrite: admit,
 	})
-	if !IsDurableOutcome(err) {
-		t.Fatalf("all-durable wrapped join = %v, want durable outcome", err)
+	if err != nil {
+		t.Fatalf("all-durable wrapped join = %v, want nil for unrelated operation", err)
 	}
 	if n := countOutbox(); n != 0 {
 		t.Fatalf("howl_outbox not drained on all-durable wrapped join: count=%d", n)

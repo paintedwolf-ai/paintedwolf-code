@@ -308,7 +308,7 @@ func (d *Directory) activation(ctx context.Context, key, mode string) (ready boo
 			return nil
 		}
 		if qErr != nil {
-			return ErrUnavailable
+			return qErr
 		}
 		return nil
 	})

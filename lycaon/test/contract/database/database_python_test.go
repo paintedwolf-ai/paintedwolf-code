@@ -273,7 +273,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
 	}
 	stage("unicode/utf16/utf16.go")
 	partial := callComposedProgram(t, f, `sqlite3 "$db/root.db" "SELECT caller FROM calls WHERE callee='EncodeRune' ORDER BY line"`)
-	if partial.Status != 3 || partial.Stdout != "Encode\nAppendRune\n" || !strings.HasPrefix(partial.Stderr, "sqlite3: statement=1 incomplete_evidence=") || partial.CompletedEffects != 0 {
+	if partial.Status != 3 || partial.Stdout != "Encode\nAppendRune\n" || !strings.HasPrefix(partial.Stderr, "sqlite3: status=3 incomplete_evidence=true") || partial.CompletedEffects != 0 {
 		t.Fatalf("Go utf16 command %+v", partial)
 	}
 	uncertain := run(map[string]any{"code": `import os, sqlite3

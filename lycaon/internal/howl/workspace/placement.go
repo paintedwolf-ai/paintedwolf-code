@@ -229,13 +229,9 @@ func (h *held) Release(ctx context.Context) {
 // PlaceDecided places an image whose program is gone. It returns
 // shell.ErrReplaced when the change can never be placed.
 func (d *Directory) PlaceDecided(ctx context.Context, image shell.PreparedImage) error {
-	var reserved int64
-	free, err := d.acquireForPlacement(ctx, image.RootID, &reserved)
-	if err != nil {
-		return err
-	}
-	defer free()
-	return d.placeUnderWriter(ctx, image)
+	return d.withPlacementWriter(ctx, image.RootID, func() error {
+		return d.placeUnderWriter(ctx, image)
+	})
 }
 
 func (d *Directory) placeUnderWriter(ctx context.Context, image shell.PreparedImage) error {
