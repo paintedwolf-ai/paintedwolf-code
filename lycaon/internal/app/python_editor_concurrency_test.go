@@ -204,6 +204,7 @@ func TestTextWrittenWhilePythonRunsStays(t *testing.T) {
 						happened = true
 						event.happens(t, person)
 					}}
+					var terminalStop *toolrejection.ToolReject
 					raw, runErr := appInst.ToolRegistry.Run(t.Context(), "python", map[string]any{"code": "name = " + strconv.Quote(person.rel) + "\n" + program.code}, tools.ToolContext{
 						Identity: tools.InvocationIdentity{
 							ProjectID: project.ID, SessionID: session.ID, RootSessionID: session.ID,
@@ -213,6 +214,9 @@ func TestTextWrittenWhilePythonRunsStays(t *testing.T) {
 							SourceWorkspaceKind: wire.SourceWorkspaceKindProject, ProjectSourceBranch: sourcebranch.Trunk, ActiveRootID: rootID,
 							SourceLedger: appInst.Server.Sources.Workspace.SourceLedger, EditorDocuments: documents,
 							Roots: []projectroot.RootRef{{ID: rootID, Label: "main", Path: dir}},
+						},
+						Effects: tools.InvocationEffects{
+							ReportTerminalStop: func(r *toolrejection.ToolReject) { terminalStop = r },
 						},
 					})
 					if !happened {
@@ -247,9 +251,12 @@ func TestTextWrittenWhilePythonRunsStays(t *testing.T) {
 						t.Errorf("the program answered saved=%t (%v), the file holds %q", saved, runErr, onDisk)
 					}
 					if !saved && strings.Contains(text, programText) {
-						reject := toolrejection.AsToolReject(runErr)
+						reject := terminalStop
+						if reject == nil {
+							reject = toolrejection.AsToolReject(runErr)
+						}
 						if reject == nil || !slices.Equal(namedUnsaved(reject), []string{person.rel}) || reject.Data["program_completed_effects"] != int64(1) {
-							t.Errorf("only the document holds the change, and the answer is %v", runErr)
+							t.Errorf("only the document holds the change, and the answer is %v (stop=%v)", runErr, terminalStop)
 						}
 					} else if !event.writes && eventName != "sealed" && !(eventName == "opened" && !program.exists) && !saved {
 						t.Errorf("a change that meets nothing is not saved: %v, %s", runErr, raw)
