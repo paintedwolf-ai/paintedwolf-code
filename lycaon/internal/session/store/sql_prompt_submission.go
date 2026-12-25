@@ -283,6 +283,26 @@ func (sub *sqlSubmissions) SettleSentPromptsTx(ctx context.Context, tx *sql.Tx, 
 	return nil
 }
 
+// FailRefusedPromptsTx fails every claimed receipt in ids inside tx so that
+// retaining a refused prompt without an open turn settles all linked receipts
+// atomically with the stored message.
+func (sub *sqlSubmissions) FailRefusedPromptsTx(ctx context.Context, tx *sql.Tx, ids []string, failure PromptSubmissionFailure) error {
+	q := sub.core.queries.WithTx(tx)
+	for _, id := range ids {
+		row, err := q.GetPromptSubmission(ctx, id)
+		if err != nil {
+			return fmt.Errorf("read refused prompt submission %s: %w", id, err)
+		}
+		if PromptSubmissionStatus(row.Status) == PromptSubmissionFailed {
+			continue
+		}
+		if err := finishPromptSubmission(ctx, q, row.ID, row.ClaimToken, PromptSubmissionFailed, "", failure); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // FinishPromptSubmission closes a matching fenced claim.
 func (sub *sqlSubmissions) FinishPromptSubmission(ctx context.Context, id, claimToken string, status PromptSubmissionStatus, resultJSON string, failure PromptSubmissionFailure) error {
 	if status != PromptSubmissionComplete && status != PromptSubmissionFailed && status != PromptSubmissionInterrupted {

@@ -10,6 +10,7 @@ type SubmissionRepository interface {
 	CancelQueuedPromptSubmissions(ctx context.Context, ids []string) error
 	ClaimPromptSubmission(ctx context.Context, id string) (*PromptSubmission, bool, error)
 	ClaimPromptSubmissions(ctx context.Context, ids []string) ([]PromptSubmission, bool, error)
+	FailRefusedPromptsTx(ctx context.Context, tx *sql.Tx, ids []string, failure PromptSubmissionFailure) error
 	FinishPromptSubmission(ctx context.Context, id, claimToken string, status PromptSubmissionStatus, resultJSON string, failure PromptSubmissionFailure) error
 	GetPromptSubmission(ctx context.Context, id string) (*PromptSubmission, error)
 	InterruptPromptSubmissionsBySession(ctx context.Context, sessionID string) error
