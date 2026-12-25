@@ -657,44 +657,58 @@ func shippedDetections(t *testing.T) settings.Sources {
 	return settings.Sources{Detections: func() settings.DetectionSource { return source }}
 }
 
-// TestDeleteCardNamesEveryPathInBraces sends a delete of a session folder and
-// of one more folder through the approval: the card has to show both, and a
-// rule about the second one has to hold.
-func TestDeleteCardNamesEveryPathInBraces(t *testing.T) {
-	for name, deny := range map[string]bool{"card": false, "path rule": true} {
-		t.Run(name, func(t *testing.T) {
-			kept := filepath.Join(t.TempDir(), "kept")
-			testutil.FailErr(t, "create second folder", os.MkdirAll(kept, 0o755))
-			var rules []settings.ApprovalRule
-			if deny {
-				rules = append(rules, settings.ApprovalRule{Category: settings.ApprovalCategoryPath, Pattern: kept, Effect: settings.ApprovalEffectDeny})
-			}
-			af, mgr := newPipelineApprovalFixtureWith(t, shippedDetections(t), rules, []string{"delete"})
-			reached := stubNativeOwners(af)
-			built := filepath.Join(af.ScratchDir, "build")
-			testutil.FailErr(t, "create first folder", os.MkdirAll(built, 0o755))
-			_, err := af.Invoke(t, t.Context(), "command", map[string]any{"command": "rm -rf {$scratch/build," + kept + "}"}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-				return af.Runtime.Executor.Invoke(ctx, "command", args, tc)
-			})
-			if deny {
-				if reached.count("delete") != 0 {
-					t.Fatalf("the delete ran against the path rule: %v, err=%v", reached.argv, err)
-				}
-				return
-			}
-			testutil.FailErr(t, "run the approved delete", err)
-			if want := [][]string{{"rm", "-rf", built, kept}}; !reflect.DeepEqual(reached.argv, want) {
-				t.Fatalf("the delete ran as %v, want %v", reached.argv, want)
-			}
-			if mgr.cardCount() == 0 {
-				t.Fatalf("no card for a delete of %v", reached.argv)
-			}
-			shown, _ := mgr.requests[0].ProposedAction.Invocation.Args["command"].(string)
-			for _, path := range []string{built, kept} {
-				if !strings.Contains(shown, path) {
-					t.Errorf("the card shows %q without %s", shown, path)
-				}
-			}
-		})
+// TestDeletesInBracesAreCheckedWhole sends a delete of a session folder and of
+// one more folder through the approval. A capture runs its command as one
+// process and is reviewed by its text, so its card has to show both paths. A
+// program is reviewed at the delete itself, where a rule about the second path
+// has to hold.
+func TestDeletesInBracesAreCheckedWhole(t *testing.T) {
+	setup := func(t *testing.T, rules func(kept string) []settings.ApprovalRule) (*askComposedFixture, *pipelineCheckpointMgr, *reachedNatives, []string) {
+		t.Helper()
+		kept := filepath.Join(t.TempDir(), "kept")
+		af, mgr := newPipelineApprovalFixtureWith(t, shippedDetections(t), rules(kept), []string{"delete"})
+		af.Runtime.Executor.SetProgramEntry("command", command.CaptureInvocation)
+		paths := []string{filepath.Join(af.ScratchDir, "build"), kept}
+		for _, path := range paths {
+			testutil.FailErr(t, "create folder", os.MkdirAll(path, 0o755))
+		}
+		return af, mgr, stubNativeOwners(af), paths
 	}
+	invoke := func(t *testing.T, af *askComposedFixture, kept string, args map[string]any) error {
+		t.Helper()
+		args["command"] = "rm -rf {$scratch/build," + kept + "}"
+		_, err := af.Invoke(t, t.Context(), "command", args, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+			return af.Runtime.Executor.Invoke(ctx, "command", args, tc)
+		})
+		return err
+	}
+	t.Run("capture", func(t *testing.T) {
+		af, mgr, reached, paths := setup(t, func(string) []settings.ApprovalRule { return nil })
+		mgr.decline = true
+		err := invoke(t, af, paths[1], map[string]any{"terminal_capture": map[string]any{}})
+		if mgr.cardCount() != 1 || reached.count("delete") != 0 {
+			t.Fatalf("%d cards, deletes %v, err=%v; want one declined card and no delete", mgr.cardCount(), reached.argv, err)
+		}
+		shown, _ := mgr.requests[0].ProposedAction.Invocation.Args["command"].(string)
+		for _, path := range paths {
+			if !strings.Contains(shown, path) {
+				t.Errorf("the card shows %q without %s", shown, path)
+			}
+		}
+	})
+	t.Run("program", func(t *testing.T) {
+		af, _, reached, paths := setup(t, func(string) []settings.ApprovalRule { return nil })
+		testutil.FailErr(t, "run the delete", invoke(t, af, paths[1], map[string]any{}))
+		if want := [][]string{append([]string{"rm", "-rf"}, paths...)}; !reflect.DeepEqual(reached.argv, want) {
+			t.Fatalf("the delete ran as %v, want %v", reached.argv, want)
+		}
+	})
+	t.Run("program against a path rule", func(t *testing.T) {
+		af, _, reached, paths := setup(t, func(kept string) []settings.ApprovalRule {
+			return []settings.ApprovalRule{{Category: settings.ApprovalCategoryPath, Pattern: kept, Effect: settings.ApprovalEffectDeny}}
+		})
+		if err := invoke(t, af, paths[1], map[string]any{}); reached.count("delete") != 0 {
+			t.Fatalf("the delete ran against the path rule: %v, err=%v", reached.argv, err)
+		}
+	})
 }
