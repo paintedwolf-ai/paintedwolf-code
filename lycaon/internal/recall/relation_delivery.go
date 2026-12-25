@@ -65,7 +65,8 @@ func (d *delivery) columns() []any {
 	return []any{&d.messageID, &d.createdAt, &d.runID, &d.tool, &d.outcome, &d.code, &d.exitCode}
 }
 
-// settle adds the message that holds a result, or the mark of its removal.
+// settle adds the message that holds a result, or the mark of its removal. A
+// result of an earlier release has no recorded time and takes theirs.
 func (f *statementFacts) settle(ctx context.Context, handle db.ReadHandle, o *observation) error {
 	from, as := o.sessionID, o.handle
 	if o.details.MintedIn != "" {
@@ -95,9 +96,9 @@ func (f *statementFacts) settle(ctx context.Context, handle db.ReadHandle, o *ob
 		by, found = programs[o.details.Program]
 	}
 	mark := session.projected[as]
-	o.removed, o.verified, o.createdAt = mark.removed, mark.verified, mark.removedAt
+	o.removed, o.verified, o.createdAt = mark.removed, mark.verified, firstNonEmpty(o.details.RecordedAt, mark.removedAt)
 	if found {
-		o.messageID, o.createdAt = by.messageID, by.createdAt
+		o.messageID, o.createdAt = by.messageID, firstNonEmpty(o.details.RecordedAt, by.createdAt)
 		o.outcome, o.code, o.exitCode = by.outcome, by.code, by.exitCode
 		o.runID, o.tool = firstNonEmpty(by.runID, o.runID), firstNonEmpty(o.tool, by.tool)
 	}

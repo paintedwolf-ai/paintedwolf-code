@@ -37,6 +37,7 @@ type storedLineRangesPayload struct {
 	MintedWith       string            `json:"minted_with,omitempty"`
 	MintedIn         string            `json:"minted_in,omitempty"`
 	Program          string            `json:"program,omitempty"`
+	RecordedAt       string            `json:"recorded_at,omitempty"`
 }
 
 func evidenceLineRanges(rec evidence.Record) storedLineRangesPayload {

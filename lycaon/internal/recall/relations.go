@@ -32,7 +32,7 @@ func (s *Service) BindRelations(readers *recordrelations.Readers, caller Relatio
 	r := relationReader{db: s.db, dataDir: s.dataDir, caller: caller, work: &statementWork{}}
 	readers.Messages = r.messages
 	readers.MessageParts = r.messageParts
-	readers.Observations = recordrelations.CompleteReader(r.observations)
+	readers.Observations = r.observations
 	readers.ObservationLines = r.observationLines
 }
 
