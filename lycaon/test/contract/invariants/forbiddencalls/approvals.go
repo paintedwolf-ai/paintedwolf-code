@@ -65,6 +65,8 @@ var approvals = []invariants.Invariant{{
 }, {
 	// A project's rules are read from its folder. An action that names the
 	// project alone is judged as if the project had no rules.
+	// The rule reads the fields of a literal. It does not see a scope that is
+	// filled after its literal, nor whether the folder that is named is empty.
 	Name:    "an-action-names-its-project-with-the-folder",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/hitl", "ActionScope.ProjectID"), invariants.Decl("internal/hitl", "ActionScope.ProjectDir")},
 	Check: func(r *invariants.Run) {
