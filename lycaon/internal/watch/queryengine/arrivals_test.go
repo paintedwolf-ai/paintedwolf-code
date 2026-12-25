@@ -103,19 +103,26 @@ func TestARepeatingConditionOnTimeNeverStops(t *testing.T) {
 					if len(j.fires) == 0 {
 						t.Fatalf("step %d: the time was not told", n)
 					}
-					if j.rows > 0 {
-						told := len(j.fires)
-						j.write()
-						j.runDue()
-						j.clock.Advance(2 * period)
-						j.runDue()
-						if len(j.fires) != told {
-							t.Fatalf("step %d: a condition that goes on holding was told %d more times", n, len(j.fires)-told)
-						}
-						j.empty()
-						j.runDue()
-						if len(j.fires) != told+1 {
-							t.Fatalf("step %d: the time that passed meanwhile was told %d times", n, len(j.fires)-told)
+					if !timeOnly {
+						// The other part holds longer than one period, then longer than several.
+						for _, held := range []time.Duration{period + period/2, 5 * period} {
+							if j.rows == 0 {
+								j.write()
+								j.runDue()
+							}
+							told := len(j.fires)
+							j.write()
+							j.runDue()
+							j.clock.Advance(held)
+							j.runDue()
+							if len(j.fires) != told {
+								t.Fatalf("step %d: a condition that goes on holding was told %d more times", n, len(j.fires)-told)
+							}
+							j.empty()
+							j.runDue()
+							if len(j.fires) != told+1 {
+								t.Fatalf("step %d: %v that passed meanwhile were told %d times", n, held, len(j.fires)-told)
+							}
 						}
 					}
 					for range 2 {
