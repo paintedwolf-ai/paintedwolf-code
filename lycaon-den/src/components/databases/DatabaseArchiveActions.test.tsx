@@ -4,6 +4,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { DatabaseArchiveRequest, SessionDatabase } from "../../api/types.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { DatabaseArchiveActions } from "./DatabaseArchiveActions.tsx";
+import { requestKey } from "./pending-requests.ts";
+import { noteHostInfo } from "../../platform/connection/host-identity.ts";
+import { testHostInfo } from "../../platform/connection/host-identity-test.ts";
 
 afterEach(cleanup);
 
@@ -16,7 +19,11 @@ const row: SessionDatabase = {
   root_id: crypto.randomUUID(), name: "app.db", label: "app", read_only: false,
   bytes: 1024, generation: 3, last_commit: "", partial: false, plans: [],
 };
-const click = async (name: string) => fireEvent.click(await screen.findByRole("button", { name }));
+const click = async (name: string) => {
+  const button = await screen.findByRole("button", { name });
+  await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(button);
+};
 
 function mount() {
   const review = vi.fn(async (_session: string, req: DatabaseArchiveRequest) => ({
@@ -26,7 +33,9 @@ function mount() {
     image: req.mode === "apply" && req.action === "export" ? "AAH/" : "",
   }));
   const client = stubClient({ reviewSessionDatabaseArchive: review });
-  render(() => <DatabaseArchiveActions client={client} sessionId={session} row={row} />);
+  noteHostInfo(testHostInfo(), client);
+  const key = requestKey(client, crypto.randomUUID(), session, row.root_id)!;
+  render(() => <DatabaseArchiveActions requestKey={key} client={client} sessionId={session} row={row} />);
   fireEvent.click(screen.getByRole("button", { name: "Files and recovery" }));
   flush();
   return review;

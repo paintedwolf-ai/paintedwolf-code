@@ -180,11 +180,12 @@ func (a Policy) findSaved(ctx context.Context, c *sql.Conn) (found map[string]st
 	if err != nil || len(databases) == 0 {
 		return nil, err
 	}
-	parts := make([]string, len(databases))
+	parts, places := make([]string, len(databases)), make([]any, len(databases))
 	for i, db := range databases {
-		parts[i] = fmt.Sprintf(`SELECT %d,name FROM "%s".sqlite_schema WHERE name=tbl_name`, i, strings.ReplaceAll(db, `"`, `""`))
+		parts[i] = `SELECT ?,name FROM "` + strings.ReplaceAll(db, `"`, `""`) + `".sqlite_schema WHERE name=tbl_name`
+		places[i] = i
 	}
-	rows, err := c.QueryContext(ctx, strings.Join(parts, " UNION ALL ")+" ORDER BY 1")
+	rows, err := c.QueryContext(ctx, strings.Join(parts, " UNION ALL ")+" ORDER BY 1", places...)
 	if err != nil {
 		return nil, err
 	}

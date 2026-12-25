@@ -2,7 +2,6 @@ package portablepython
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 )
 
 type guestCopyBroker struct {
@@ -74,10 +74,7 @@ func guestCopyReaders(secret string) *recordrelations.Readers {
 func TestGuestUntrustedScreeningAndCopyRefusal(t *testing.T) {
 	image, err := DiscoverImageDir()
 	if err != nil {
-		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
-			t.Fatalf("required guest image unavailable: %v", err)
-		}
-		t.Skip("staged portable Python image unavailable")
+		bundledpython.Missing(t, false, err)
 	}
 	svc, err := NewService(context.Background(), ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
 	testutil.FailErr(t, "open guest", err)

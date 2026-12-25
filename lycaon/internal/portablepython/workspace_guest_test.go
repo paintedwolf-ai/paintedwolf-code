@@ -552,7 +552,7 @@ try:
     db.execute("SELECT n FROM saved").fetchall()
     raise AssertionError("read a state that has passed")
 except sqlite3.DatabaseError as e:
-    assert e.args == ("stale",), e
+    assert e.args == ("TEST_REFUSED: stale",), e
 db.close()
 with sqlite3.connect("$db/src.db") as db:
     assert db.execute("SELECT n FROM saved ORDER BY n").fetchall() == [(1,), (2,)]

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -25,10 +26,9 @@ import (
 // any database, nor its files. The same program without the copy saves it all.
 func TestARefusedCopyLeavesNothingOfThePythonProgram(t *testing.T) {
 	image, err := portablepython.DiscoverImageDir()
-	if err != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
-		t.Skip("staged portable Python image unavailable")
+	if err != nil {
+		bundledpython.Missing(t, false, err)
 	}
-	testutil.FailErr(t, "discover guest", err)
 	py, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
 	testutil.FailErr(t, "open guest", err)
 	defer func() { testutil.FailErr(t, "close guest", py.Close(t.Context())) }()

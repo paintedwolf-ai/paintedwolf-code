@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 )
 
 type transaction struct {
@@ -29,36 +30,26 @@ type mark struct {
 	dropped  map[string]bool
 }
 
-// boundary runs a statement that opens, marks or ends a transaction. Once it
-// has begun it runs to its end: the driver answers that the context ended even
-// if the statement took effect, and the host must know which.
-func (s *workspaceStore) boundary(ctx context.Context, sql string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	_, err := s.c.ExecContext(context.WithoutCancel(ctx), sql)
-	return err
-}
-
 // rollback ends an open transaction, also when the context has ended.
 func (s *workspaceStore) rollback(ctx context.Context) error {
 	if s.autocommit() {
 		return nil
 	}
-	return s.boundary(context.WithoutCancel(ctx), "ROLLBACK")
+	return sqlconn.Change(context.WithoutCancel(ctx), s.c, "ROLLBACK")
 }
 
 // transact runs work in the program's transaction, or in one of its own that
 // ends with it. A later statement never runs in what a failed one left open.
+// SQLite itself ends the program's transaction when it interrupts a write.
 func (s *session) transact(ctx context.Context, work func(own bool) error) (err error) {
 	own := s.store.autocommit()
+	defer func() {
+		if err != nil && (own || s.store.autocommit()) {
+			err = s.takeBack(ctx, err)
+		}
+	}()
 	if own {
-		defer func() {
-			if err != nil {
-				err = s.takeBack(ctx, err)
-			}
-		}()
-		if err := s.store.boundary(ctx, "BEGIN"); err != nil {
+		if err := sqlconn.Change(ctx, s.store.c, "BEGIN"); err != nil {
 			return err
 		}
 	}
@@ -104,7 +95,7 @@ func (s *session) admitWrite(ctx context.Context, p *admit.Plan, deps proof, own
 		return err
 	}
 	if own {
-		if err := s.store.boundary(ctx, "COMMIT"); err != nil {
+		if err := sqlconn.Change(ctx, s.store.c, "COMMIT"); err != nil {
 			return err
 		}
 	}
@@ -112,7 +103,7 @@ func (s *session) admitWrite(ctx context.Context, p *admit.Plan, deps proof, own
 		return err
 	}
 	if own {
-		if err := s.store.boundary(ctx, "BEGIN IMMEDIATE"); err != nil {
+		if err := sqlconn.Change(ctx, s.store.c, "BEGIN IMMEDIATE"); err != nil {
 			return err
 		}
 	}
@@ -145,7 +136,7 @@ func (tx *transaction) mark(deps proof) {
 
 func (s *session) finish(ctx context.Context, sql string) error {
 	if !s.store.tx.dirty {
-		if err := s.store.boundary(ctx, sql); err != nil {
+		if err := sqlconn.Change(ctx, s.store.c, sql); err != nil {
 			return err
 		}
 		s.store.tx = transaction{}
@@ -198,7 +189,7 @@ func (s *session) finish(ctx context.Context, sql string) error {
 func (s *session) commit(ctx context.Context, sql string, saved func()) error {
 	ids := s.store.tx.deps.roots(s.store.leases["main"].RootID)
 	err := s.store.publish(ctx, ids, func() error {
-		if err := s.copyState.Commit(func() error { return s.store.boundary(ctx, sql) }); err != nil {
+		if err := s.copyState.Commit(func() error { return sqlconn.Change(ctx, s.store.c, sql) }); err != nil {
 			return err
 		}
 		saved()
@@ -245,7 +236,7 @@ func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
 			return s.finish(ctx, p.SQL)
 		}
 	}
-	if err := s.store.boundary(ctx, p.SQL); err != nil {
+	if err := sqlconn.Change(ctx, s.store.c, p.SQL); err != nil {
 		return err
 	}
 	switch p.Control {

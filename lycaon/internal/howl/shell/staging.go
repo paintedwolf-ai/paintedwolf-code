@@ -214,7 +214,7 @@ func (s *session) admitStaged(ctx context.Context, deps proof, own bool) error {
 		return err
 	}
 	if own {
-		if err := s.store.boundary(ctx, "COMMIT"); err != nil {
+		if err := sqlconn.Change(ctx, s.store.c, "COMMIT"); err != nil {
 			return err
 		}
 	}
@@ -222,7 +222,7 @@ func (s *session) admitStaged(ctx context.Context, deps proof, own bool) error {
 		return err
 	}
 	if own {
-		if err := s.store.boundary(ctx, "BEGIN IMMEDIATE"); err != nil {
+		if err := sqlconn.Change(ctx, s.store.c, "BEGIN IMMEDIATE"); err != nil {
 			return err
 		}
 	}
@@ -308,16 +308,16 @@ var errNotStaged = errors.New("staged lease required")
 const stagedStatement = "howl_staged_statement"
 
 func (s *workspaceStore) openStatement(ctx context.Context) error {
-	return s.boundary(ctx, "SAVEPOINT "+stagedStatement)
+	return sqlconn.Change(ctx, s.c, "SAVEPOINT "+stagedStatement)
 }
 
 func (s *workspaceStore) closeStatement(ctx context.Context, keep bool) error {
 	ctx = context.WithoutCancel(ctx)
 	var err error
 	if !keep {
-		err = s.boundary(ctx, "ROLLBACK TO "+stagedStatement)
+		err = sqlconn.Change(ctx, s.c, "ROLLBACK TO "+stagedStatement)
 	}
-	return errors.Join(err, s.boundary(ctx, "RELEASE "+stagedStatement))
+	return errors.Join(err, sqlconn.Change(ctx, s.c, "RELEASE "+stagedStatement))
 }
 
 // chargeStatement charges the staged image's size after the statement, so
