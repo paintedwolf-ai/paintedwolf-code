@@ -19,7 +19,7 @@ type Transcript interface {
 }
 
 // stoppedPrompts are the prompts that still wait after a stop, all of them
-// drafts, and those among them that the stop took back from a turn.
+// drafts, and those that the stop took back from a turn, which hold the draft.
 type stoppedPrompts struct {
 	drafts   []store.PromptSubmission
 	returned []string
@@ -62,6 +62,7 @@ func (m *Service) settleWaiting(ctx context.Context, sessionID string, keepDraft
 			kept.drafts = append(kept.drafts, waiting[i])
 		default:
 			canceled = append(canceled, waiting[i])
+			kept.returned = slices.DeleteFunc(kept.returned, func(id string) bool { return id == waiting[i].ID })
 		}
 	}
 	if err := errors.Join(append(errs, m.keepText(ctx, sessionID, canceled))...); err != nil {
