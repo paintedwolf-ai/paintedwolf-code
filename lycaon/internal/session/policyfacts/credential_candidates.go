@@ -3,9 +3,11 @@ package policyfacts
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretmint"
@@ -150,14 +152,26 @@ func (m *Service) candidateContext(ctx context.Context, sess *api.Session, tool 
 	return gc
 }
 
+// newTypedCandidates leaves out what an earlier call already typed in full.
+func newTypedCandidates(inspector *secretmint.Inspector, tool string, typed hitl.TypedAction) []secretmint.Candidate {
+	earlier := inspector.Inspect(tool, typed.Earlier)
+	return slices.DeleteFunc(inspector.Inspect(tool, typed.Args), func(candidate secretmint.Candidate) bool {
+		return slices.Contains(earlier, candidate)
+	})
+}
+
 // evaluateCredentialCandidates emits one occurrence per literal assignment.
-func (m *Service) evaluateCredentialCandidates(ctx context.Context, sess *api.Session, tool string, args map[string]any, original, output string) (string, guidance.ToolResultFacts) {
+func (m *Service) evaluateCredentialCandidates(ctx context.Context, sess *api.Session, tool string, args map[string]any, typed *hitl.TypedAction, original, output string) (string, guidance.ToolResultFacts) {
 	facts := guidance.ToolResultFacts{}
 	if m.credentialSlots == nil || m.Pipeline == nil || !m.Pipeline.AnchorEnforced(oar.AnchorCredentialAssignment) {
 		return output, facts
 	}
 	inspector := m.credentialSlots(ctx, sess)
-	for _, candidate := range inspector.Inspect(tool, args) {
+	candidates := inspector.Inspect(tool, args)
+	if typed != nil {
+		args, candidates = typed.Args, newTypedCandidates(inspector, tool, *typed)
+	}
+	for _, candidate := range candidates {
 		gc := m.candidateContext(ctx, sess, tool, args, candidate)
 		gc.SetContentSegments(toolSegments(tool, original))
 		res, err := m.Pipeline.EvaluateBlock(ctx, oar.AnchorCredentialAssignment, gc)

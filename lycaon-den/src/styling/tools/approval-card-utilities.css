@@ -177,6 +177,11 @@
   min-width: 0;
 }
 
+@utility den-approval-card-command-added {
+  color: inherit;
+  background: var(--den-diff-add-word);
+}
+
 
 /* Secondary fact beneath the grant subject. */
 @utility den-approval-card-subject-fact {

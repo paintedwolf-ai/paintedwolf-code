@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -81,7 +82,7 @@ func deleteSessionWorktree(s *Handler, w http.ResponseWriter, r *http.Request) {
 
 	checkoutIDs, err := collectBindingCheckoutIDs(r.Context(), s, scope.project.ID, b)
 	if err != nil {
-		s.responses.InternalError(w, r, err)
+		requestscope.FailCheckout(s.responses, w, r, err)
 		return
 	}
 	primaryCheckoutID := strings.TrimSpace(b.WorktreeID)
@@ -105,18 +106,13 @@ func deleteSessionWorktree(s *Handler, w http.ResponseWriter, r *http.Request) {
 	}
 	defer releaseRelated()
 
-	otherSessionID, err := findOtherBoundSession(r.Context(), s.Database, sessionID, checkoutIDs)
+	bound, err := s.Worktrees.SessionsBoundTo(r.Context(), b.WorktreePath)
 	if err != nil {
-		s.responses.InternalError(w, r, err)
+		requestscope.FailCheckout(s.responses, w, r, err)
 		return
 	}
-	if otherSessionID != "" {
-		s.responses.FailDetails(w, wire.ApiErrorCodeSessionNotIdle, map[string]any{
-			"blocker":          httpio.BlockerBoundElsewhere,
-			"repo_id":          b.RepoID,
-			"worktree_id":      primaryCheckoutID,
-			"actor_session_id": otherSessionID,
-		}, "Another chat is bound to this worktree.")
+	if others := slices.DeleteFunc(bound, func(id string) bool { return id == sessionID }); len(others) > 0 {
+		s.failWorktreeInUse(w, r, b.RepoID, primaryCheckoutID, others[0])
 		return
 	}
 
@@ -131,12 +127,14 @@ func deleteSessionWorktree(s *Handler, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.SessionStore.RetireWorktreeBinding(r.Context(), scope.sess.ID); err != nil {
+	// The folder is gone. A reader who left must not keep the chat bound to it.
+	ctx := context.WithoutCancel(r.Context())
+	if err := s.SessionStore.RetireWorktreeBinding(ctx, scope.sess.ID); err != nil {
 		s.responses.InternalError(w, r, err)
 		return
 	}
 	if s.Worktrees != nil {
-		_, _ = s.Worktrees.Refresh(r.Context(), worktrees.RepoSpec{
+		_, _ = s.Worktrees.Refresh(ctx, worktrees.RepoSpec{
 			ProjectID: scope.project.ID,
 			RepoID:    b.RepoID,
 			Toplevel:  b.Toplevel,
@@ -162,8 +160,11 @@ func applyWorktreeDiskRemoval(
 	}
 
 	if pathExists && s.Worktrees != nil && strings.TrimSpace(b.WorktreeID) != "" {
-		if _, _, errCode, _, okLive := resolveCheckoutProject(s, r.Context(), proj, b.WorktreeID); !okLive && errCode.IsWorktreeMissing() {
-			s.responses.Fail(w, wire.ApiErrorCodeWorktreeStale, "The directory at this worktree path was replaced outside Painted Wolf Code and will not be deleted automatically.")
+		if _, _, errCode, errMsg, live := resolveCheckoutProject(s, r.Context(), proj, b.WorktreeID); !live {
+			if errCode.IsWorktreeMissing() {
+				errCode, errMsg = wire.ApiErrorCodeWorktreeStale, "The directory at this worktree path was replaced outside Painted Wolf Code and will not be deleted automatically."
+			}
+			s.responses.Fail(w, errCode, errMsg)
 			return false
 		}
 	}
@@ -179,54 +180,21 @@ func applyWorktreeDiskRemoval(
 			failDirtyWorktree(s, w, r.Context(), proj, b, primaryCheckoutID, st.Files)
 			return false
 		}
-		return runGuardedWorktreeAdminOp(
-			s, w, r, mgr, b.Toplevel,
-			"repository config changed during worktree remove",
-			func(ctx context.Context) error { return mgr.RemoveWorktree(ctx, b.Toplevel, b.WorktreePath) },
-		)
+		if err := mgr.RemoveWorktree(r.Context(), b.Toplevel, b.WorktreePath); err != nil {
+			s.responses.InternalError(w, r, err)
+			return false
+		}
+		return true
 	}
 	if !pathExists {
-		return runGuardedWorktreeAdminOp(
-			s, w, r, mgr, b.Toplevel,
-			"repository config changed during stale worktree registration cleanup",
-			func(ctx context.Context) error {
-				return mgr.RemoveStaleWorktreeRegistration(ctx, b.Toplevel, b.WorktreePath)
-			},
-		)
+		if err := mgr.RemoveStaleWorktreeRegistration(r.Context(), b.Toplevel, b.WorktreePath); err != nil {
+			s.responses.InternalError(w, r, err)
+			return false
+		}
+		return true
 	}
 	s.responses.Fail(w, wire.ApiErrorCodeWorktreeStale, "This chat's worktree is invalid. Repair or remove the checkout at the shown path before returning to the project folder.")
 	return false
-}
-
-func runGuardedWorktreeAdminOp(
-	s *Handler,
-	w http.ResponseWriter,
-	r *http.Request,
-	mgr *git.Manager,
-	toplevel string,
-	driftMsg string,
-	op func(context.Context) error,
-) bool {
-	ctx := r.Context()
-	before, err := mgr.RepoConfigFingerprint(ctx, toplevel)
-	if err != nil {
-		s.responses.InternalError(w, r, err)
-		return false
-	}
-	if err := op(ctx); err != nil {
-		s.responses.InternalError(w, r, err)
-		return false
-	}
-	after, err := mgr.RepoConfigFingerprint(ctx, toplevel)
-	if err != nil {
-		s.responses.InternalError(w, r, err)
-		return false
-	}
-	if after != before {
-		s.responses.InternalError(w, r, errors.New(driftMsg))
-		return false
-	}
-	return true
 }
 
 func failDirtyWorktree(
@@ -331,7 +299,7 @@ func collectBindingCheckoutIDs(ctx context.Context, s *Handler, projectID string
 		`SELECT id FROM source_worktrees WHERE project_id = ? AND repo_id = ? AND worktree_path = ?`,
 		projectID, b.RepoID, filepath.Clean(b.WorktreePath))
 	if err != nil {
-		return nil, fmt.Errorf("list checkout registrations for removal: %w", err)
+		return nil, fmt.Errorf("%w: %w", worktrees.ErrCheckoutUnread, err)
 	}
 	for _, id := range persisted {
 		add(id)
@@ -423,25 +391,6 @@ func queryWorktreeRemovalIDs(ctx context.Context, database db.Handle, query stri
 		return nil, err
 	}
 	return ids, nil
-}
-
-func findOtherBoundSession(ctx context.Context, database db.Handle, currentSessionID string, checkoutIDs []string) (string, error) {
-	for _, wid := range checkoutIDs {
-		var otherID string
-		err := database.QueryRowContext(ctx,
-			`SELECT session_id FROM session_worktrees WHERE worktree_id = ? AND session_id != ? LIMIT 1`,
-			wid, currentSessionID).Scan(&otherID)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return "", fmt.Errorf("look up another bound checkout session: %w", err)
-		}
-		if id := strings.TrimSpace(otherID); id != "" {
-			return id, nil
-		}
-	}
-	return "", nil
 }
 
 func writeCheckoutEditorBlocker(

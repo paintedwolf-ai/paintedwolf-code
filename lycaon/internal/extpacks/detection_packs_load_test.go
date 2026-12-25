@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/securityoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -83,7 +84,7 @@ func TestShippedDetectionPacksRehearseCleanThroughTheCatalog(t *testing.T) {
 	t.Parallel()
 	eff, err := extpacks.ResolveStockCatalog(t.Context(), nil)
 	testutil.FailErr(t, "ResolveStockCatalog", err)
-	semantics, err := detectionpack.LoadActionSemantics("")
+	semantics, err := detectionpack.LoadActionSemantics(securityoverlay.NewDeviceFiles(""))
 	testutil.FailErr(t, "LoadActionSemantics", err)
 	for _, d := range extpacks.RehearseDetectionPacks(eff, semantics) {
 		t.Errorf("%s: %s", d.UnitID, d.Message)
@@ -389,7 +390,7 @@ func TestRehearsalReportsAClaimThatDoesNotHold(t *testing.T) {
 		Packs:   []extpacks.PackContent{content},
 		Desired: enabledExtensionPacks("acme/a"),
 	})
-	semantics, err := detectionpack.LoadActionSemantics("")
+	semantics, err := detectionpack.LoadActionSemantics(securityoverlay.NewDeviceFiles(""))
 	testutil.FailErr(t, "LoadActionSemantics", err)
 
 	diags := extpacks.RehearseDetectionPacks(eff, semantics)

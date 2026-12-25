@@ -4,6 +4,7 @@ import (
 	"maps"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -21,6 +22,7 @@ func (e *Boundary) preInvokePolicyContext(
 		ToolAccess:                      tc.Turn.ToolAccess,
 		ToolName:                        tool,
 		ToolArgs:                        args,
+		Typed:                           tc.Invocation.Typed,
 		PathArguments:                   tc.Invocation.PathArguments,
 		ResolvedFiles:                   ResolvedApprovalFiles(tool, args, tc),
 		NativePathTargets:               nativePathTargetsFromArgs(tool, args, tc.Invocation.NativeOperation),
@@ -39,11 +41,13 @@ func (e *Boundary) preInvokePolicyContext(
 		AuthorizedSocketDigests:         append([]string(nil), tc.Socket.AuthorizedSocketDigests...),
 		AuthorizedExecutionCapabilities: tc.AuthorizedExecutionCapabilities(args, confReq),
 		CurrentActionReview:             tc.CurrentActionReview(args, confReq),
-		AuthorizedDirectIP:              tc.Direct.DirectIPAuthorized,
-		DirectIPRequested:               tc.Direct.DirectIPRequested,
-		DirectIPVisibility:              directIPVisibility(tc.Direct.DirectIPRequested),
-		DeclaredDestinations:            append([]string(nil), tc.Direct.DirectIPDeclared...),
-		PackageExecution:                tc.Files.PackageExecution,
+		Egress: hitl.ActionEgress{
+			AuthorizedDirectIP:   tc.Direct.DirectIPAuthorized,
+			DirectIPRequested:    tc.Direct.DirectIPRequested,
+			Visibility:           directIPVisibility(tc.Direct.DirectIPRequested),
+			DeclaredDestinations: append([]string(nil), tc.Direct.DirectIPDeclared...),
+		},
+		PackageExecution: tc.Files.PackageExecution,
 	}
 	if tc.Invocation.NativeOperation != nil {
 		policyEval.NativeOperation = tc.Invocation.NativeOperation

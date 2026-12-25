@@ -236,16 +236,12 @@ func writeSessionProjectError(responses *httpio.Responder, w http.ResponseWriter
 		responses.InvalidQueryParam(w, "worktree_id", "must be a valid checkout UUID")
 	case errors.Is(err, ErrConflictingWorktreeIDs):
 		responses.InvalidQueryParam(w, "worktree_id", "cannot select multiple checkouts for the same repository")
-	case errors.Is(err, worktrees.ErrCheckoutNotFound):
-		responses.Fail(w, wire.ApiErrorCodeWorktreeNotFound, "That checkout is not registered for this repository.")
-	case errors.Is(err, worktrees.ErrCheckoutRetired), errors.Is(err, worktrees.ErrCheckoutUnavailable):
-		responses.Fail(w, wire.ApiErrorCodeWorktreeUnavailable, "That checkout is no longer available on disk.")
 	case errors.Is(err, sessionscope.ErrWorktreeStale):
 		responses.Fail(w, wire.ApiErrorCodeWorktreeStale, "This chat's worktree is missing or invalid. Unbind it in the Git tab to continue.")
 	case errors.Is(err, store.ErrSessionNotFound):
 		responses.Fail(w, wire.ApiErrorCodeSessionNotFound, "Session not found.")
 	default:
-		responses.InternalError(w, r, err)
+		FailCheckout(responses, w, r, err)
 	}
 }
 

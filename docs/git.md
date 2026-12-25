@@ -14,7 +14,9 @@ The agent uses Git through `command`. Reads (`git status`, `git diff`, `git log`
 
 **Branch operations are rehearsed and reviewed.** Checkout, merge and stash run first in a private clone that shares objects, the current index and local edits. The rehearsal produces before and after file and index evidence, conflict stages included, for the normal file-change reviewer, so an operation that would change an `AGENTS.md` file still needs instruction approval. The repository lease is released during review and reacquired to recheck HEAD, index, config, refs and affected files; anything that moved refuses the stale review. Sparse checkouts, replacement refs, in-progress rebases, affected LFS files and unsupported file kinds are refused before any live change. An attached subdirectory cannot authorize changes to its siblings.
 
-Results distinguish a rehearsal failure from an attempted live effect, and carry before and after branch, commit, index, merge state and conflict paths. A failed or canceled process still gets a bounded observation of the result. This is an effect attempt, not a filesystem transaction: outside processes can race the lease and disk errors can leave partial effects, so the result says what it observed.
+Results distinguish a rehearsal failure from an attempted live effect, and carry before and after branch, commit, index, merge state and conflict paths. A failed process still gets an observation of the result. This is an effect attempt, not a filesystem transaction: outside processes can race the lease and disk errors can leave partial effects, so the result says what it observed.
+
+**A commit takes what its request names.** Chosen files are committed as they are on disk, except that a staged removal stands; other staged work stays staged. While a merge or a picked commit is open, chosen files alone cannot conclude it, as in Git, because the history would claim the files left out.
 
 **Status lists every file.** The host's status reads list untracked directories one file per entry, because commits, the changed-paths listing and the status cache all address explicit paths and a collapsed directory answers none of them.
 
@@ -58,7 +60,7 @@ flowchart LR
 - **Per-command flags** where a flag disables an open-ended key family: every diff-rendering command passes both `--no-ext-diff` and `--no-textconv`, because each alone leaves the other driver reachable through an in-tree `.gitattributes`.
 - **Refusing the repository** when no flag exists and the key's subsection name is open, such as custom filters, merge drivers and `core.gitProxy` ([`repoconfig.go`](../lycaon/internal/gitexec/repoconfig.go)). The audit follows includes, resolves the repository as Git does from any subdirectory, and is cached against the config files that can change its answer. The refusal is `GIT_REPO_CONFIG_UNSAFE`, naming the keys. Refusing is a real cost, so it is spent only where a program would run on an ordinary read or merge.
 
-**Git LFS is the one host-defined filter.** The prefix binds `filter.lfs.*` to the bundled `git-lfs`, so a repository's own LFS filter is overridden like any other prefix key and pointer files read as content. If the bundled helper is missing, pointer files stay pointers; there is no fallback to `PATH`.
+**Git LFS is the one host-defined filter.** The prefix binds `filter.lfs.*` to the bundled `git-lfs`, overriding repository filters so pointer files read as content; if the helper is missing, pointers stay pointers with no `PATH` fallback. Pull, branch switch, new worktree, worktree merge, stash, restore, and discard fetch required LFS content before changing anything, refusing if the remote cannot deliver it (avoiding Git deleting the file before failing). Local content needs no remote.
 
 **Caller refs are never options.** A ref in an option position is an unrestricted write (`--output=<path>`), so refs are validated and preceded by `--end-of-options`, and pathspecs follow `--`. Clone URLs that are remote-helper command execution (`ext::`, `fd::`) are refused by `gitargv`, shared with extension-pack install so an unsafe transport is blocked once.
 
@@ -68,11 +70,25 @@ flowchart LR
 
 **Signing is explicit.** Signing is pinned off, so a host-made commit never silently claims a signature. **Sign commit** in the Git strip asks for one: the identity and program come only from the person's global Git config, never the repository's, and if signing cannot run the commit fails with `GIT_SIGNING_UNSUPPORTED` instead of being made unsigned. Agent launches never inherit host signing configuration.
 
+## One pull
+
+A person's **Pull** and an agent's `git pull` share one path: fetch, then merge the single commit marked in `FETCH_HEAD` by id (never by name, since `FETCH_HEAD` resolves to its first line regardless of mark). If nothing or several branches are marked (no upstream, detached `HEAD`, missing upstream, or remote without branch), pull refuses with that reason. Marks are read under the repository lease, which external `git fetch` processes do not hold. **Pull** only fast-forwards: it checks whether the branch moves (up-to-date succeeds, diverged refuses) before fetching LFS content. The reflog records the move as a pull.
+
 ## Serialization and worktree state
 
-`gitlease` orders Git work against one repository inside the process, because Git's own locks prevent corruption but not a reader seeing half a write. Mutations lease the common Git directory, so a linked worktree and its checkout share one lease; `init` and clone destinations lease their path; a clone from a local source leases that source first. Clone claims its destination by exclusive creation and never recursively deletes a directory another writer may have filled. Merging a session worktree back is one transaction under the common-directory lease, merging the validated commit id rather than a branch name resolved later. The lease does not cover a repository the person also has open in a terminal.
+**The branch under a chat stays.** A chat in a worktree keeps that worktree's branch. Whether a chat uses a folder is asked by path, since the same folder has another checkout record in every project and repository reaching it. Unreadable checkout records or Git registration files answer `worktree_unreadable`, never "missing": the branch is not switched, a worktree is not removed, an open document is not marked gone, and refresh leaves the record intact. Because Git omits unreadable checkouts while still succeeding, a record is retired only when its registration is proven gone or names another checkout, and an unrecordable use is an error.
 
-Fast in-process reads of HEAD, branch and divergence respect Git's split: `HEAD` and per-worktree refs live in the worktree's Git directory, branches, tags, packed refs and config in the common one. When a `config.worktree` exists the fast path steps aside and Git answers.
+`gitlease` serializes Git work per repository inside the process. Mutations lease the common Git directory so linked worktrees share one lease; `init` and clone destinations lease their path, and local clones lease their source first. Clone claims its destination exclusively and never recursively deletes a directory another writer may have filled. Merging a session worktree back runs under the common-directory lease against the validated commit id rather than a branch name. The lease does not cover a repository open in a person's terminal.
+
+A cancelled request never leaves a change half made. Up to the last check it changes nothing; after `gitstate.BeginMutation` hands out the `Effect` required by changing Git commands, the change finishes or rolls back. Commits prepare in a private index so a failed commit preserves the person's selection. File commits hold Git's `index.lock` with a token recorded alongside the target commit, prior and next index, and Git process identity. After a forced shutdown, the next start waits for that Git process and settles the record: if the branch moved to the commit, unchanged index entries get their new value while externally edited entries stay; otherwise only the lock is removed. Only transfers stop with the request: a stopped fetch changes no branch, index, or file, and a stopped clone removes its claimed folder only if empty.
+
+No change removes an ignored file except deleting a worktree folder. `refuseReplacingIgnored` checks what a merge, switch, rebase, reset, restore, or stash (and each step of a sequence) will write before the change begins and refuses with the affected paths. A file ending with its current content and mode stops nothing unless conflicts occur (since rolling back conflicts would delete it). Landing a worktree detects conflicts from the same tree without touching the folder. External processes writing between check and write remain outside the lease.
+
+A completed change is reported as made even when source-history recording fails: the agent is told not to repeat it, the error is logged, and the next observation records it without its author.
+
+Two things can still cut a change short: per-command timeouts and forced host shutdown.
+
+Fast in-process reads of HEAD, branch, and divergence follow Git's layout (`HEAD` and per-worktree refs in the worktree Git dir; branches, tags, packed refs, and config in the common dir), stepping aside to Git when `config.worktree` exists.
 
 ## Agent Git
 

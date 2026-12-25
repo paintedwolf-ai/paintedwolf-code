@@ -31,7 +31,7 @@ func (b *serveBuilder) wireToolRuntime() error {
 	if err != nil {
 		return err
 	}
-	b.execution, err = execution.Build(b.settings.Service, b.catalog.ModuleRoot, b.catalog.Effective, b.decisions.Rerank, privateGit, matcher)
+	b.execution, err = execution.Build(b.settings.Service, b.catalog.ModuleRoot, b.catalog.Effective, b.decisions.Rerank, privateGit, gitCommitRecords(b.storage.Directory), matcher)
 	if err != nil {
 		return err
 	}
@@ -42,7 +42,7 @@ func (b *serveBuilder) wireToolRuntime() error {
 	b.startup.resources.Track("egress-approvals", 56, b.execution.Host.Authority.ReleaseEgressApprovals)
 	b.startup.resources.Track("egress-policy", 160, func(context.Context) error { b.execution.Host.Authority.ReleaseEgressPolicy(); return nil })
 	b.providers.BindCurator()
-	b.security.Detections.Load(b.storage.Directory, b.catalog.DeviceView.DetectionPacks(), b.execution.Host.Authority)
+	b.security.Detections.Load(b.storage.Directory, b.settings.Service.Protections, b.catalog.DeviceView.DetectionPacks(), b.execution.Host.Authority)
 	return b.execution.LoadGuidance()
 }
 

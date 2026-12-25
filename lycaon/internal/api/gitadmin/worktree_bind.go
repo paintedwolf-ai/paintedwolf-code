@@ -1,6 +1,7 @@
 package gitadmin
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"os"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitargv"
@@ -111,11 +113,6 @@ func bindSessionWorktree(s *Handler, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	before, err := mgr.RepoConfigFingerprint(r.Context(), repo.Toplevel)
-	if err != nil {
-		s.responses.InternalError(w, r, err)
-		return
-	}
 	projectWorktreeDir := enginepaths.ProjectWorktreeDir(worktreeRoot, projectDir)
 	if err := os.MkdirAll(projectWorktreeDir, 0o700); err != nil {
 		s.responses.InternalError(w, r, err)
@@ -134,31 +131,42 @@ func bindSessionWorktree(s *Handler, w http.ResponseWriter, r *http.Request) {
 	}
 	// Persist the binding first so partial creation remains recoverable.
 	if err := s.SessionStore.PutWorktreeBinding(r.Context(), row); err != nil {
-		s.responses.InternalError(w, r, err)
+		requestscope.FailCheckout(s.responses, w, r, err)
 		return
 	}
 	if stored, bound, err := s.SessionStore.GetWorktreeBinding(r.Context(), scope.sess.ID); err == nil && bound && stored != nil {
 		row = *stored
 	}
-	if err := mgr.AddWorktree(r.Context(), repo.Toplevel, path, branch, baseBranch); err != nil {
-		branchExists, branchErr := mgr.LocalBranchExists(r.Context(), repo.Toplevel, branch)
+	addErr := mgr.AddWorktree(r.Context(), repo.Toplevel, path, branch, baseBranch)
+	// The binding must say what is on disk even when the reader has left.
+	ctx := context.WithoutCancel(r.Context())
+	if addErr != nil {
+		branchExists, branchErr := mgr.LocalBranchExists(ctx, repo.Toplevel, branch)
 		_, statErr := os.Stat(path)
 		createdNothing := branchErr == nil && !branchExists && errors.Is(statErr, os.ErrNotExist)
 		if createdNothing {
-			if deleteErr := s.SessionStore.DeleteWorktreeBinding(r.Context(), scope.sess.ID); deleteErr != nil {
-				s.responses.Logger.ErrorContext(r.Context(), "worktree bind row rollback failed", "session_id", scope.sess.ID, "cause", err, "rollback_error", deleteErr)
+			if deleteErr := s.SessionStore.DeleteWorktreeBinding(ctx, scope.sess.ID); deleteErr != nil {
+				s.responses.Logger.ErrorContext(ctx, "worktree bind row rollback failed", "session_id", scope.sess.ID, "cause", addErr, "rollback_error", deleteErr)
 			}
 		} else {
-			s.responses.Logger.ErrorContext(r.Context(), "worktree bind left a durable binding after partial git create", "session_id", scope.sess.ID, "cause", err, "branch_probe_error", branchErr, "path_probe_error", statErr)
+			s.responses.Logger.ErrorContext(ctx, "worktree bind left a durable binding after partial git create", "session_id", scope.sess.ID, "cause", addErr, "branch_probe_error", branchErr, "path_probe_error", statErr)
 		}
-		s.responses.InternalError(w, r, err)
+		var large *git.LargeFilesError
+		if errors.As(addErr, &large) {
+			s.responses.Logger.WarnContext(r.Context(), "worktree bind blocked by large files", "session_id", scope.sess.ID, "err", addErr)
+			s.responses.FailDetails(w, wire.ApiErrorCodeWorktreeLandBlocked, map[string]any{
+				"reason": reasonLargeFilesUnavailable,
+			}, "large files unavailable")
+			return
+		}
+		s.responses.InternalError(w, r, addErr)
 		return
 	}
-	if !finalizeWorktreeBind(s, w, r, mgr, scope.project.ID, repo, before, path, baseBranch, &row) {
+	if !finalizeWorktreeBind(ctx, s, w, r, scope.project.ID, repo, path, baseBranch, &row) {
 		return
 	}
 
-	view, err := s.buildWorktreeView(r.Context(), mgr, &row, scope.repos)
+	view, err := s.buildWorktreeView(ctx, mgr, &row, scope.repos)
 	if err != nil {
 		s.responses.InternalError(w, r, err)
 		return
@@ -167,13 +175,12 @@ func bindSessionWorktree(s *Handler, w http.ResponseWriter, r *http.Request) {
 }
 
 func finalizeWorktreeBind(
+	ctx context.Context,
 	s *Handler,
 	w http.ResponseWriter,
 	r *http.Request,
-	mgr *git.Manager,
 	projectID string,
 	repo git.RepoRef,
-	before string,
 	path string,
 	baseBranch string,
 	row *store.WorktreeBinding,
@@ -183,7 +190,7 @@ func finalizeWorktreeBind(
 		return false
 	}
 	if s.Worktrees != nil {
-		if items, refreshErr := s.Worktrees.Refresh(r.Context(), worktrees.RepoSpec{
+		if items, refreshErr := s.Worktrees.Refresh(ctx, worktrees.RepoSpec{
 			ProjectID: projectID,
 			RepoID:    repo.ID,
 			Toplevel:  repo.Toplevel,
@@ -192,27 +199,18 @@ func finalizeWorktreeBind(
 			for _, item := range items {
 				if gitrepo.CanonicalDir(item.WorktreePath) == wantPath && item.ID != "" {
 					row.WorktreeID = item.ID
-					_ = s.Worktrees.MarkManaged(r.Context(), item.ID, baseBranch)
+					_ = s.Worktrees.MarkManaged(ctx, item.ID, baseBranch)
 					break
 				}
 			}
 		}
 	}
-	if err := s.SessionStore.PutWorktreeBinding(r.Context(), *row); err != nil {
-		s.responses.InternalError(w, r, err)
+	if err := s.SessionStore.PutWorktreeBinding(ctx, *row); err != nil {
+		requestscope.FailCheckout(s.responses, w, r, err)
 		return false
 	}
-	if stored, bound, err := s.SessionStore.GetWorktreeBinding(r.Context(), row.SessionID); err == nil && bound && stored != nil {
+	if stored, bound, err := s.SessionStore.GetWorktreeBinding(ctx, row.SessionID); err == nil && bound && stored != nil {
 		*row = *stored
-	}
-	after, err := mgr.RepoConfigFingerprint(r.Context(), repo.Toplevel)
-	if err != nil {
-		s.responses.InternalError(w, r, err)
-		return false
-	}
-	if after != before {
-		s.responses.InternalError(w, r, errors.New("repository config changed during worktree create"))
-		return false
 	}
 	return true
 }

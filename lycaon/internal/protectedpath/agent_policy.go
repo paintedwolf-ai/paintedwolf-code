@@ -95,7 +95,7 @@ func buildAgentPolicyLocations() []AgentPolicyLocation {
 	for _, base := range settingsoverlay.ScanConfigBasenames() {
 		out = append(out, AgentPolicyLocation{Surface: SurfaceScanConfig, File: settingsoverlay.Rel(base)})
 	}
-	return out
+	return append(out, AgentPolicyLocation{Surface: SurfaceScanConfig, Dir: settingsoverlay.Rel(settingsoverlay.SurveyDirName)})
 }
 
 func overlaySettingsSurface(base string) string {

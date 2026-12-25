@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/securityoverlay"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolhost"
@@ -59,15 +60,10 @@ func (r *Detections) EgressSource() *detectionpack.EgressSource {
 }
 
 // Detection load failures leave approval facts incomplete.
-func (b *Detections) Load(configDir string, contributed []detectionpack.Pack, authority *toolhost.AuthorityServices) {
-	semantics, semanticsErr := detectionpack.LoadActionSemantics(configDir)
-	if semanticsErr != nil {
-		slog.Warn("detection action semantics unavailable", "error", semanticsErr)
-	}
-	if semantics != nil {
-		for _, warning := range semantics.Warnings {
-			slog.Warn("detection action semantics warning", "warning", warning)
-		}
+func (b *Detections) Load(configDir string, protections *securityoverlay.DeviceFiles, contributed []detectionpack.Pack, authority *toolhost.AuthorityServices) {
+	semantics, err := detectionpack.LoadActionSemantics(protections)
+	if err != nil {
+		slog.Warn("detection action semantics unavailable", "error", err)
 	}
 	b.semantics = semantics
 	authority.SetDetectionSource(b.GateSource)

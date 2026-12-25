@@ -18,8 +18,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const coordinatorProfileID = "coordinator"
-
 // WriteTool writes file contents atomically within the sandbox.
 type WriteTool struct {
 	Boundary     *sandbox.Boundary

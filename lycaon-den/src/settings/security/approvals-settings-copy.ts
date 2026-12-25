@@ -5,6 +5,7 @@ import type {
   ApprovalRuleScope,
   DetectionPackRejectCode,
 } from "../../api/types.ts";
+import { APPROVAL_EFFECT } from "../../api/vocab.generated.ts";
 
 /** Per-action consequence copy lives in the registry. */
 
@@ -68,6 +69,7 @@ export const DETECTIONS_COPY = {
     "Critical patterns raise a card or pause a connection at every approval level, including Light — a short list of things that cannot be undone or that change who has access. Balanced adds high, Strict adds medium. Lower levels are ignored.",
   egressNote:
     "One pack watches outbound connections instead of commands, so it catches calls made by scripts rather than by a CLI. Repeated connections to the same destination from one exact action share a decision; another destination or action asks independently, even for a host you already allowed.",
+  approvalsOff: "Approvals are off, so a match raises no card.",
   packsHeading: "Packs",
   rulesLabel: (n: number) => (n === 1 ? "1 rule" : `${n} rules`),
   bundledBadge: "Built in",
@@ -157,6 +159,13 @@ export const APPROVALS_SETTINGS_COPY = {
     Object.hasOwn(APPROVAL_OVERLAY_REJECT_REASON, code)
       ? APPROVAL_OVERLAY_REJECT_REASON[code]
       : "This part was not applied for a reason this version can’t show.",
+  refusedFilesHeading: "Protection files we could not read",
+  refusedFilesHint:
+    "These files are in your configuration folder. Fix them, then restart Painted Wolf Code.",
+  refusedFileEffect: (kept: boolean) =>
+    kept
+      ? "The last version we could read still applies."
+      : "The protections in this file do not apply.",
   optionsHeading: "Options",
   baselineHeading: "Always on",
   baselineLines: [
@@ -173,8 +182,10 @@ export const APPROVALS_SETTINGS_COPY = {
   managedRulesProjectIntro:
     "Read-only device and repository extension policies. Repository rules can add an ask or deny, but can never remove or replace a device rule.",
   managedRulesEmpty: "No extension policies apply here.",
-  managedRuleEffect: (effect: ApprovalEffect) =>
-    Object.hasOwn(MANAGED_RULE_EFFECT, effect) ? MANAGED_RULE_EFFECT[effect] : "Unknown effect",
+  managedRuleEffect: (effect: ApprovalEffect, approvalsOff: boolean) => {
+    if (approvalsOff && effect === APPROVAL_EFFECT.ASK) return "Ask (approvals are off)";
+    return Object.hasOwn(MANAGED_RULE_EFFECT, effect) ? MANAGED_RULE_EFFECT[effect] : "Unknown effect";
+  },
   managedRuleScope: (scope: ApprovalRuleScope) =>
     Object.hasOwn(MANAGED_RULE_SCOPE, scope) ? MANAGED_RULE_SCOPE[scope] : "Unknown scope",
   saveError: "Could not save your approval setting.",
@@ -188,7 +199,7 @@ export const NEVER_ASK_COPY = {
     "Light already limits prompts to actions that could take away your ability to recover — deleting a whole cloud project, switching off an audit log, a credential heading out over the network. This removes those too.",
   dangerTitle: "This removes your last chance to say no",
   dangerBody: [
-    "With device approvals off, approval checks stop pausing. A mistaken or manipulated instruction runs as you, with your access, and the first you hear of it is the result.",
+    "With device approvals off, approval checks stop pausing. Rules you wrote to ask stop asking too; rules that block still block. A mistaken or manipulated instruction runs as you, with your access, and the first you hear of it is the result.",
     "Commands still start in the sandbox, but supported requests for broader write, local-service, direct-network, or outside-the-sandbox access are granted automatically without a card. Hard policy blocks remain enforced.",
     "The sandbox knows nothing about your accounts, so a cloud delete or a publish goes through without a word.",
     "If an outbound request contains a detected secret, it is sent unchanged. You will not get the usual choice to stop it or send a redacted version.",

@@ -162,8 +162,12 @@ func TestSecretScreenOffersProjectBoundReleaseWithoutProjectFolder(t *testing.T)
 		t.Fatalf("project identity without folder produced %d grant offers, want 4: %+v", len(mgr.req.GrantOffers), mgr.req.GrantOffers)
 	}
 	for _, offer := range mgr.req.GrantOffers {
-		if offer.Grant.ProjectID != "project-id" || offer.Grant.ProjectDir != "" {
-			t.Fatalf("offer was not bound to canonical project identity: %+v", offer)
+		wantProjectID := "project-id"
+		if offer.Grant.Scope == hitl.ApprovalGrantScopeDevice && offer.Grant.Predicate.Category == hitl.ApprovalGrantCategorySecretRedact {
+			wantProjectID = ""
+		}
+		if offer.Grant.ProjectID != wantProjectID || offer.Grant.ProjectDir != "" {
+			t.Fatalf("offer was not bound to expected project identity: %+v", offer)
 		}
 	}
 	moved := &secretScreenHITL{status: hitl.DecisionStatusApproved}

@@ -43,6 +43,31 @@ var writeDoor = []invariants.Invariant{{
 			}
 		}
 	},
+}, {
+	// Write-scope checks go through internal/tools/writescope so profile,
+	// coordinator product scope, and link refusals stay in one place.
+	Name:    "write-scope-checks-go-through-writescope",
+	Anchors: []invariants.Anchor{invariants.Package("internal/tools/writescope"), invariants.Package("internal/sandbox")},
+	Check: func(r *invariants.Run) {
+		targets := []invariants.Identity{
+			{Pkg: "github.com/lycaon/lycaon/internal/sandbox", Recv: "Boundary", Name: "AssertWriteScope"},
+			{Pkg: "github.com/lycaon/lycaon/internal/sandbox", Recv: "Boundary", Name: "AssertNamedWriteScope"},
+		}
+		calls := 0
+		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
+			if invariants.Under(f, "internal/sandbox") {
+				continue
+			}
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				calls++
+				if invariants.Under(f, "internal/tools/writescope") {
+					return
+				}
+				r.ReportAt(ref.Pos, "call internal/tools/writescope instead of %s", ref.Object)
+			}, targets...)
+		}
+		r.Expect(calls, "calls to sandbox write-scope checks")
+	},
 }}
 
 // openFileWrites reports OpenFile flags that permit a write.
@@ -75,6 +100,7 @@ func isDoorTestSupport(f *invariants.GoFile) bool {
 var doorExemptions = []invariants.Exemption{
 
 	{Key: "internal/fileclone/probe.go", Reason: "O_EXCL volume-capability probe in a private temporary directory; its fsynced input and clone are removed before return, never published as durable content"},
+	{Key: "internal/git/index_lock.go", Reason: "Git .git/index.lock exclusive creation (Link/O_EXCL) and ModTime-preserving staged swap under the index lock"},
 	{Key: "internal/scan/installed/verify.go", Reason: "ephemeral installed-scanner fixtures in an owned temporary directory removed before return"},
 	// Content-addressed stores determine the destination after streaming.
 	{Key: "internal/sourceblob/store.go", Reason: "stream-then-name: the object's destination is its digest"},
@@ -184,7 +210,7 @@ var doorExemptions = []invariants.Exemption{
 const runVarsHome = "internal/workflow/runstate/variables.go"
 
 // runVarsCallerHoldsLock participates in a wider caller-managed critical section.
-const runVarsCallerHoldsLock = "stampLocked"
+const runVarsCallerHoldsLock = "StampLocked"
 
 var runVars = []invariants.Invariant{{
 	// Scaffold vars are written only by the primitive, which loads the run

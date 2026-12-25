@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
+	"github.com/lycaon/lycaon/internal/testutil/planapproval"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -25,8 +26,8 @@ func TestAdvanceCompoundGateUnmetListsLeaves(t *testing.T) {
 	seedValidPlanContent(t, blueprintMgr, run.BlueprintPath)
 	run, err = advancePlanToApprovePhase(ctx, mgr, run)
 	testutil.FailErr(t, "advancePlanToApprovePhase", err)
-	run, err = mgr.Approvals.SyncHumanApproval(workflowCaller(t, repositories), run.ID, projectDir)
-	testutil.FailErr(t, "SyncHumanApproval", err)
+	run, err = planapproval.AsShown(workflowCaller(t, repositories), mgr.Approvals, mgr.Store.Runs, run.ID, projectDir)
+	testutil.FailErr(t, "approve plan", err)
 	if run.CurrentPhase != "execute" {
 		t.Fatalf("phase = %q want execute", run.CurrentPhase)
 	}

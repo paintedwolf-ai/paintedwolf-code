@@ -23,7 +23,7 @@ components:
       - host_resource
     ApprovalConfigResponse:
       x-go-generate: true
-      x-go-field-order: ["scope", "rules", "merged_from", "managed_rules", "approval_posture", "ai_rationale_enabled", "never_ask", "field_sources", "defaults", "rejected"]
+      x-go-field-order: ["scope", "rules", "merged_from", "managed_rules", "approval_posture", "ai_rationale_enabled", "never_ask", "field_sources", "defaults", "rejected", "refused_protection_files"]
       type: object
       required:
       - scope
@@ -88,6 +88,30 @@ components:
             host did not apply. Repository policy can only tighten, so an
             unreadable file or posture applies as strict with approvals on, and
             the project's settings cannot be saved until the file is fixed.
+        refused_protection_files:
+          type: array
+          items:
+            $ref: "#/components/schemas/RefusedProtectionFile"
+          description: >
+            Present on global scope. Files with the person's own protections that
+            the host could not use when it started.
+    RefusedProtectionFile:
+      x-go-generate: true
+      type: object
+      required: [file, detail, kept]
+      additionalProperties: false
+      properties:
+        file:
+          type: string
+          description: Path below the configuration directory.
+        detail:
+          type: string
+          description: What is wrong and on which line.
+        kept:
+          type: boolean
+          description: >
+            The last version the host could use applies instead. When false, the
+            file's protections do not apply.
     ApprovalOverlayRejectedRow:
       x-go-generate: true
       type: object
@@ -205,6 +229,7 @@ components:
       required:
       - id
       - scope
+      - reach
       - category
       - subject
       - title
@@ -230,6 +255,8 @@ components:
           description: Opaque id bound to the complete authority and security witness.
         scope:
           $ref: "#/components/schemas/ApprovalGrantScope"
+        reach:
+          $ref: "#/components/schemas/ApprovalGrantReach"
         category:
           $ref: "#/components/schemas/ApprovalGrantCategory"
         subject:
@@ -260,7 +287,8 @@ components:
           type: string
           format: uuid
           description: >
-            Canonical identity of the project a project-scoped lease binds to.
+            Canonical identity of the project the lease was given in. It binds
+            the lease only when reach is project.
             Grants group by this, not by folder: attaching, detaching or moving
             a project's folders never moves or invalidates its saved approvals.
         project_dir:
@@ -306,6 +334,16 @@ components:
           description: >
             Host copy for revoke consequences. Socket grants use
             "Applies to the next local-service operation. Already-running processes and admitted requests retain access."
+    ApprovalGrantReach:
+      type: string
+      description: >
+        Where a lease holds. A device lease that names a project holds only
+        there; one without a project holds in every project. Something of the
+        machine is always saved without one.
+      enum:
+      - chat
+      - project
+      - every_project
     ApprovalGrantScope:
       type: string
       enum:

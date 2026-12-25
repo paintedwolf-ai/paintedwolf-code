@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -31,6 +32,11 @@ func invokeMutation(ctx context.Context, p Prepared, tc tools.ToolContext, strea
 		out.w = io.Discard
 	}
 	spec := p.command.spec
+	ctx = gitstate.OnUnrecorded(ctx, func(error) {
+		if out := tc.Effects.Out; out != nil {
+			out.Facts = out.Facts.WithFeedback(policycode.GitChangeNotInHistory, map[string]any{"detail": spec.Name}, nil)
+		}
+	})
 	if p.operationMode.ReadOnly {
 		status, err := p.run(ctx, tc, streams)
 		return settle(status, err, spec.Name)
@@ -140,16 +146,23 @@ func runCommit(ctx context.Context, p Prepared, tc tools.ToolContext, dir string
 	}
 	msg := strings.Join(parts, "\n\n")
 	mut := p.mutations()
-	if !has(p.Argv, "--amend") && len(p.Argv.Operands()) == 0 && !has(p.Argv, "-a") {
+	var edited []string
+	if has(p.Argv, "-a") {
+		var err error
+		if edited, err = editedTracked(ctx, p, repo.Root); err != nil {
+			return settleMutationError(err, toolcontract.EffectNone)
+		}
+	}
+	if !has(p.Argv, "--amend") && len(p.Argv.Operands()) == 0 {
 		if _, err := os.Stat(filepath.Join(repo.GitDir, "MERGE_HEAD")); err == nil {
-			res, opErr := mut.Operate(ctx, tc, git.OperationRequest{Kind: "merge", Action: "continue", Message: msg})
+			res, opErr := mut.Operate(ctx, tc, git.OperationRequest{Kind: "merge", Action: "continue", Message: msg, Paths: edited})
 			if opErr == nil && res.Status == git.OperationCompleted {
 				clearStaged(p.owners, tc.ChatSessionID(), repo.Root)
 			}
 			return settleOperate(ctx, p, res, out, stderr, has(p.Argv, "-q"), opErr)
 		}
 		if seq := activeSequence(repo.GitDir); seq != "" {
-			res, opErr := mut.Operate(ctx, tc, git.OperationRequest{Kind: seq, Action: "continue"})
+			res, opErr := mut.Operate(ctx, tc, git.OperationRequest{Kind: seq, Action: "continue", Paths: edited})
 			if opErr == nil && res.Status == git.OperationCompleted {
 				clearStaged(p.owners, tc.ChatSessionID(), repo.Root)
 			}
@@ -170,19 +183,7 @@ func runCommit(ctx context.Context, p Prepared, tc tools.ToolContext, dir string
 	if err != nil {
 		return settleMutationError(err, toolcontract.EffectNone)
 	}
-	staged := sessionStaged(p.owners, tc.ChatSessionID(), repo.Root)
-	if has(p.Argv, "-a") {
-		if err := p.prepareWorktree(ctx); err != nil {
-			return settleMutationError(err, toolcontract.EffectNone)
-		}
-		if st, sErr := p.owners.Git.Status(ctx, repo.Root); sErr == nil {
-			for _, f := range st.Files {
-				if len(f.Status) >= 2 && f.Status[1] != ' ' && f.Status[1] != '?' && f.Status[1] != '!' {
-					staged = append(staged, f.Path)
-				}
-			}
-		}
-	}
+	staged := append(sessionStaged(p.owners, tc.ChatSessionID(), repo.Root), edited...)
 	hash, staging, err := mut.Commit(ctx, tc, native.GitCommitRequest{Message: msg, Paths: paths, Staged: staged, Amend: has(p.Argv, "--amend"),
 		IdentityName: p.command.configValue("user.name"), IdentityEmail: p.command.configValue("user.email")})
 	if err != nil {
@@ -190,13 +191,13 @@ func runCommit(ctx context.Context, p Prepared, tc tools.ToolContext, dir string
 		if errors.As(err, &cf) {
 			writeLine(stderr, cf.Output)
 			code := max(cf.ExitCode, 1)
-			certainty := toolcontract.EffectNone
-			if len(staging.Paths) > 0 {
-				certainty = toolcontract.EffectCompleted
-			}
-			return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: certainty}, nil
+			return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 		}
-		return settleGitError(err, stderr, toolcontract.EffectNone)
+		certainty := toolcontract.EffectNone
+		if hash != "" {
+			certainty = toolcontract.EffectCompleted
+		}
+		return settleGitError(err, stderr, certainty)
 	}
 	unstageRecorded(p.owners, tc.ChatSessionID(), repo.Root, staging.Paths)
 	if !has(p.Argv, "-q") {
@@ -211,6 +212,25 @@ func runCommit(ctx context.Context, p Prepared, tc tools.ToolContext, dir string
 		}
 	}
 	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectCompleted}, nil
+}
+
+// editedTracked lists the tracked files whose content on disk is not staged,
+// which commit -a adds.
+func editedTracked(ctx context.Context, p Prepared, root string) ([]string, error) {
+	if err := p.prepareWorktree(ctx); err != nil {
+		return nil, err
+	}
+	status, err := p.owners.Git.Status(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	var edited []string
+	for _, f := range status.Files {
+		if len(f.Status) >= 2 && f.Status[1] != ' ' && f.Status[1] != '?' && f.Status[1] != '!' {
+			edited = append(edited, f.Path)
+		}
+	}
+	return edited, nil
 }
 
 func runRestore(ctx context.Context, p Prepared, tc tools.ToolContext, dir string, repo gitrepo.Repo, stderr io.Writer) (toolcontract.ProducerResult, error) {

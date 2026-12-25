@@ -22,6 +22,7 @@ function grant(
   return {
     id,
     scope: "project",
+    reach: "project",
     category,
     subject:
       category === "action_set"

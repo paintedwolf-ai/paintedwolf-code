@@ -1,7 +1,33 @@
 surfaces: [http]
 notification: { tier: non_catastrophic, scope: session }
+context_schema:
+  optional:
+    - reason
+    - path
 title: Could not discard changes
 message: >-
+  {% if reason == "ignored_files_in_the_way" -%}
+  This would replace files that Git ignores: {{ path }}. Nothing was changed.
+  {%- elif reason == "large_files_unavailable" -%}
+  Large files this change needs could not be downloaded. Nothing was changed.
+  {%- else -%}
   Git could not discard all working changes. Inspect the repository because some files may already have changed.
+  {%- endif %}
 suggested_action: >-
+  {% if reason == "ignored_files_in_the_way" -%}
+  Move them to a place that Git ignores as well, then try again.
+  {%- elif reason == "large_files_unavailable" -%}
+  Check the connection to the remote, then try again.
+  {%- else -%}
   Review the remaining changes before retrying.
+  {%- endif %}
+scenarios:
+  - id: ignored_files_in_the_way
+    vars:
+      reason: ignored_files_in_the_way
+      path: .env
+  - id: large_files_unavailable
+    vars:
+      reason: large_files_unavailable
+  - id: other
+    vars: {}

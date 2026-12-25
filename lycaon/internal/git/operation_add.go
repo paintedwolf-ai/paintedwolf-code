@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 )
 
 func (p *preparedOperation) addPaths() []string {
@@ -34,19 +35,19 @@ func (p *preparedOperation) statusArgs() []string {
 	return args
 }
 
-func (p *preparedOperation) copyNestedRepo(ctx context.Context, root, scratch, path string) error {
+func (p *preparedOperation) copyNestedRepo(effect gitstate.Effect, root, scratch, path string) error {
 	clean := filepath.Clean(path)
 	source := filepath.Join(root, clean)
 	nested, ok := gitrepo.Discover(source)
 	if !ok || nested.Root != source {
 		return operationRefusal("unsupported_file_kind", clean)
 	}
-	head, err := ResolveOptionalObject(ctx, source, "HEAD^{commit}")
+	head, err := ResolveOptionalObject(effect, source, "HEAD^{commit}")
 	if err != nil {
 		return err
 	}
 	p.nestedHeads[clean] = head
-	if _, err := restoreGit(ctx, p.scratch, p.opts, "clone", "--shared", "--no-checkout", "--no-hardlinks", "--", source, filepath.Join(scratch, clean)); err != nil {
+	if _, err := changeGit(effect, p.scratch, p.opts, "clone", "--shared", "--no-checkout", "--no-hardlinks", "--", source, filepath.Join(scratch, clean)); err != nil {
 		return operationRefusal("nested_repository_unavailable", clean)
 	}
 	return nil

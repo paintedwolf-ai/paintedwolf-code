@@ -341,3 +341,31 @@ func TestResolveApprovalOptionGrantsPathSubjectsExactly(t *testing.T) {
 		t.Fatalf("granted paths = %v, want exactly %q", granted, crossing)
 	}
 }
+
+// A file card's device option gives access in every project, and its chat and
+// project options only where the card stood.
+func TestPathAccessPlanGrantsHoldWhereTheirOptionSays(t *testing.T) {
+	file := filepath.Join(pathgrant.Canonical(t.TempDir()), "notes.txt")
+	subject, err := pathgrant.FileToolSubject("write", file, pathgrant.AccessWrite, nil)
+	testutil.FailErr(t, "build file subject", err)
+	plan, err := hitl.PathAccessPlan([]pathgrant.Subject{subject}, testPathAction("chat", t.TempDir()))
+	testutil.FailErr(t, "build plan", err)
+	device := 0
+	for _, option := range plan.Options {
+		for _, delta := range option.Authority {
+			if delta.Grant == nil {
+				continue
+			}
+			everywhere := option.Scope == hitl.ApprovalGrantScopeDevice
+			if everywhere {
+				device++
+			}
+			if !delta.Grant.HoldsIn(testdbseed.DefaultProjectID) || delta.Grant.HoldsIn("another-project") != everywhere {
+				t.Errorf("option %s gives %+v", option.ID, delta.Grant)
+			}
+		}
+	}
+	if device == 0 {
+		t.Fatal("the card offers no device approval")
+	}
+}

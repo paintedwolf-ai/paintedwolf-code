@@ -39,7 +39,7 @@ func newComposedProgramFixture(t *testing.T) *programtest.Fixture {
 		summarize: summarizeTool,
 		repo:      surveyRepo,
 		catalog:   catalog,
-		git:       git.NewManager(),
+		git:       git.NewManagerAt(t.TempDir()),
 		registry:  f.Runtime.Registry,
 		operations: mutation.Operations{
 			Write:   &native.WriteTool{Boundary: b},

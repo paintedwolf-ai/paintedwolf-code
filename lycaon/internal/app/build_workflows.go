@@ -3,10 +3,12 @@ package app
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/app/scanning"
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	"github.com/lycaon/lycaon/internal/app/workflows"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/scan"
@@ -49,7 +51,14 @@ func (b *serveBuilder) wireWorkflows() error {
 }
 
 func (b *serveBuilder) wireWorkflowScanServices() error {
-	b.git.mgr = git.NewManager()
+	gitMgr := git.NewManagerAt(gitCommitRecords(b.storage.Directory))
+	b.git.mgr = gitMgr
+	if err := b.registerRecovery(bootrecovery.Entry{
+		Name: "git-commits", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
+		Run: func(ctx context.Context) error { gitMgr.SettleIndexLocks(ctx); return nil },
+	}); err != nil {
+		return err
+	}
 	b.git.status = git.NewStatusCache(b.git.mgr)
 	releaseGitStatus := b.git.status.RegisterRepochangeObserver()
 	b.startup.resources.Track("git-status-observer", 22, func(context.Context) error { releaseGitStatus(); return nil })
@@ -60,6 +69,8 @@ func (b *serveBuilder) wireWorkflowScanServices() error {
 	snapshotStore := b.storage.SourceLedger.Snapshots
 
 	var err error
+	scanConfig := b.settings.ProjectSurfaceGate(projectcontrib.SurfaceScanConfig, b.storage.Projects)
+	b.execution.Host.Survey.ProjectBundles = scanConfig.Applies
 	b.scanning, err = scanning.Build(b.startup.ctx, scanning.Dependencies{
 		Resources:             b.startup.resources,
 		Database:              b.storage.Database,
@@ -71,7 +82,7 @@ func (b *serveBuilder) wireWorkflowScanServices() error {
 		Snapshots:             snapshotStore,
 		Settings:              b.settings.Service,
 		Projects:              b.storage.Projects,
-		SurfaceGate:           b.settings.ProjectSurfaceGate(projectcontrib.SurfaceScanConfig, b.storage.Projects),
+		SurfaceGate:           scanConfig,
 		EvidenceStore:         b.workflows.Evidence,
 		SimpleInspector:       b.workflows.Inspector,
 		FingerprintScannerKey: b.security.Fingerprinter.ScannerKey,
@@ -195,3 +206,6 @@ func (b *serveBuilder) wireWorkflowConditions() error {
 	b.workflows.Manager.Verdicts.Evidence.EvidenceDigests = append(b.workflows.Manager.Verdicts.Evidence.EvidenceDigests, scan.WorkflowEvidenceDigest(b.scanning.Store.Reads))
 	return nil
 }
+
+// gitCommitRecords is the folder that names the commits being made.
+func gitCommitRecords(dataDir string) string { return filepath.Join(dataDir, "git-commits") }

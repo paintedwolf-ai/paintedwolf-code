@@ -192,6 +192,7 @@ var (
 	FindPathNotFound                            = Code{"FIND_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	FindingUngrounded                           = Code{"FINDING_UNGROUNDED", api.ToolResultUiVisibilityBenign}
 	GitBisectDirtyTree                          = Code{"GIT_BISECT_DIRTY_TREE", api.ToolResultUiVisibilityBenign}
+	GitChangeNotInHistory                       = Code{"GIT_CHANGE_NOT_IN_HISTORY", api.ToolResultUiVisibilityBenign}
 	GitCommitBulkDenied                         = Code{"GIT_COMMIT_BULK_DENIED", api.ToolResultUiVisibilityBenign}
 	GitCommitNoSessionAuthorship                = Code{"GIT_COMMIT_NO_SESSION_AUTHORSHIP", api.ToolResultUiVisibilityBenign}
 	GitCommitPathDenied                         = Code{"GIT_COMMIT_PATH_DENIED", api.ToolResultUiVisibilityBenign}
@@ -201,6 +202,7 @@ var (
 	GitNoRepositoryOnWriteLeg                   = Code{"GIT_NO_REPOSITORY_ON_WRITE_LEG", api.ToolResultUiVisibilityBenign}
 	GitOperationPrecondition                    = Code{"GIT_OPERATION_PRECONDITION", api.ToolResultUiVisibilityBenign}
 	GitPathDenied                               = Code{"GIT_PATH_DENIED", api.ToolResultUiVisibilityBenign}
+	GitPullNothingTaken                         = Code{"GIT_PULL_NOTHING_TAKEN", api.ToolResultUiVisibilityBenign}
 	GitRemoteChanged                            = Code{"GIT_REMOTE_CHANGED", api.ToolResultUiVisibilityBenign}
 	GitRemoteHostDenied                         = Code{"GIT_REMOTE_HOST_DENIED", api.ToolResultUiVisibilityBenign}
 	GitRepoConfigUnsafe                         = Code{"GIT_REPO_CONFIG_UNSAFE", api.ToolResultUiVisibilityBenign}
@@ -321,10 +323,14 @@ var (
 	OverlayBaseNotPending                       = Code{"OVERLAY_BASE_NOT_PENDING", api.ToolResultUiVisibilityBenign}
 	OverlayDispositionRequiredBeforeCloseout    = Code{"OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}
 	OverlayParentRejected                       = Code{"OVERLAY_PARENT_REJECTED", api.ToolResultUiVisibilityBenign}
+	OverlayPromoteCheckpointUnavailable         = Code{"OVERLAY_PROMOTE_CHECKPOINT_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteConflict                      = Code{"OVERLAY_PROMOTE_CONFLICT", api.ToolResultUiVisibilityBenign}
+	OverlayPromoteGitDirUnauthorized            = Code{"OVERLAY_PROMOTE_GIT_DIR_UNAUTHORIZED", api.ToolResultUiVisibilityBenign}
+	OverlayPromoteGitRefConflict                = Code{"OVERLAY_PROMOTE_GIT_REF_CONFLICT", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteNoPaths                       = Code{"OVERLAY_PROMOTE_NO_PATHS", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteNotFound                      = Code{"OVERLAY_PROMOTE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteNotPending                    = Code{"OVERLAY_PROMOTE_NOT_PENDING", api.ToolResultUiVisibilityBenign}
+	OverlayPromotePreviewStale                  = Code{"OVERLAY_PROMOTE_PREVIEW_STALE", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteResolutionsRequired           = Code{"OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteSessionMismatch               = Code{"OVERLAY_PROMOTE_SESSION_MISMATCH", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteSpill                         = Code{"OVERLAY_PROMOTE_SPILL", api.ToolResultUiVisibilityBenign}
@@ -579,8 +585,10 @@ var (
 	TaskScopeWriteRequired                      = Code{"TASK_SCOPE_WRITE_REQUIRED", api.ToolResultUiVisibilityBenign}
 	TaskWorkerNameTaken                         = Code{"TASK_WORKER_NAME_TAKEN", api.ToolResultUiVisibilityBenign}
 	TerminalCapReached                          = Code{"TERMINAL_CAP_REACHED", api.ToolResultUiVisibilityBenign}
+	TerminalCommandTooLong                      = Code{"TERMINAL_COMMAND_TOO_LONG", api.ToolResultUiVisibilityBenign}
 	TerminalControlUnknown                      = Code{"TERMINAL_CONTROL_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	TerminalIdRequired                          = Code{"TERMINAL_ID_REQUIRED", api.ToolResultUiVisibilityBenign}
+	TerminalLineUnknown                         = Code{"TERMINAL_LINE_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	TerminalNotFound                            = Code{"TERMINAL_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	TerminalNotRunning                          = Code{"TERMINAL_NOT_RUNNING", api.ToolResultUiVisibilityBenign}
 	TerminalUnsupported                         = Code{"TERMINAL_UNSUPPORTED", api.ToolResultUiVisibilityBenign}

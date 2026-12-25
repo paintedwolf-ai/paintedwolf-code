@@ -5,9 +5,10 @@
 package editorturn
 
 import (
-	"strings"
+	"path"
 
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
 // InspectToolProfileID is the read-only surface for inspect presets.
@@ -64,21 +65,17 @@ func PresetBoundaryFor(preset api.EditorActionPreset) (PresetBoundary, bool) {
 	return boundary, ok
 }
 
-// WritePins returns the maximal write pin for a target path under this
-// boundary: the file itself, plus its containing directory for sibling
-// presets. Nil means no writes at all.
-func (b PresetBoundary) WritePins(path string) []string {
-	path = strings.TrimSpace(path)
-	if !b.Writes || path == "" {
+// WritePins returns the patterns that hold a turn's writes to a target path
+// under this boundary: the file itself, plus its folder for sibling presets.
+// Nil means no writes at all.
+func (b PresetBoundary) WritePins(target string) []string {
+	if !b.Writes || target == "" {
 		return nil
 	}
-	globs := []string{path}
+	pins := []string{pathglob.Literal(target)}
 	if b.SiblingWrites {
-		dir := ""
-		if i := strings.LastIndex(path, "/"); i >= 0 {
-			dir = path[:i+1]
-		}
-		globs = append(globs, dir+"*")
+		folder, _ := path.Split(target)
+		pins = append(pins, pathglob.Literal(folder)+"*")
 	}
-	return globs
+	return pins
 }

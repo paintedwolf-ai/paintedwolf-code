@@ -22,6 +22,7 @@ import type {
   ApprovalFieldSource,
   ApprovalGate,
   ApprovalGrantCategory,
+  ApprovalGrantReach,
   ApprovalGrantScope,
   ApprovalOptionDecision,
   ApprovalOptionKind,
@@ -517,6 +518,7 @@ export const API_ERROR_CODE = {
   WORKTREE_LAND_BLOCKED: "worktree_land_blocked",
   WORKTREE_NOT_FOUND: "worktree_not_found",
   WORKTREE_UNAVAILABLE: "worktree_unavailable",
+  WORKTREE_UNREADABLE: "worktree_unreadable",
   GIT_STATE_CHANGED: "git_state_changed",
   INTERNAL_ERROR: "internal_error",
   INVALID_JSON: "invalid_json",
@@ -884,6 +886,12 @@ export const APPROVAL_GRANT_CATEGORY = {
   AGENT_POLICY: "agent_policy",
   PACKAGE_COORDINATE: "package_coordinate",
 } as const satisfies Record<string, ApprovalGrantCategory>;
+
+export const APPROVAL_GRANT_REACH = {
+  CHAT: "chat",
+  PROJECT: "project",
+  EVERY_PROJECT: "every_project",
+} as const satisfies Record<string, ApprovalGrantReach>;
 
 export const APPROVAL_GRANT_SCOPE = {
   CHAT: "chat",

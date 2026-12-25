@@ -5,7 +5,13 @@ import type {
 } from "../../api/types.ts";
 import { pathScopeLabel } from "./approvals-copy.ts";
 import { SAVED_APPROVALS_COPY } from "./saved-approvals-copy.ts";
-import { APPROVAL_GRANT_CATEGORY, APPROVAL_GRANT_SCOPE, APPROVAL_TARGET_KIND } from "../../api/vocab.generated.ts";
+import { APPROVAL_GRANT_CATEGORY, APPROVAL_GRANT_REACH, APPROVAL_GRANT_SCOPE, APPROVAL_PATH_ACCESS, APPROVAL_TARGET_KIND } from "../../api/vocab.generated.ts";
+
+function pathAccessLabel(access: string | undefined): string | undefined {
+  if (access === APPROVAL_PATH_ACCESS.READ) return SAVED_APPROVALS_COPY.pathReadAccess;
+  if (access === APPROVAL_PATH_ACCESS.WRITE) return SAVED_APPROVALS_COPY.pathWriteAccess;
+  return undefined;
+}
 
 export type GrantCategoryFilter = "all" | ApprovalGrantCategory;
 
@@ -69,13 +75,10 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
   const targets = grant.subject?.targets ?? [];
   const primary = targets[0];
   const secondary = detailString(primary?.details, "command_summary");
-  const scope = SAVED_APPROVALS_COPY.scopeLabel(
-    grant.scope,
-    !!grant.project_id && grant.scope === APPROVAL_GRANT_SCOPE.DEVICE,
-  );
+  const scope = SAVED_APPROVALS_COPY.scopeLabel(grant.scope, grant.reach);
   const withDeviceScope = (detail: string): string => {
     if (grant.scope !== APPROVAL_GRANT_SCOPE.DEVICE) return detail;
-    const deviceScope = grant.project_dir
+    const deviceScope = grant.reach === APPROVAL_GRANT_REACH.PROJECT
       ? SAVED_APPROVALS_COPY.deviceProjectOnly
       : SAVED_APPROVALS_COPY.deviceAllProjects;
     return detail ? `${detail} · ${deviceScope}` : deviceScope;
@@ -84,19 +87,14 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
   if (grant.category === APPROVAL_GRANT_CATEGORY.PATH) {
     const pathTarget = targets.find((t) => t.kind === APPROVAL_TARGET_KIND.PATH) ?? primary;
     const path = detailString(pathTarget?.details, "path") ?? grant.subject.title;
-    const tree =
-      detailBoolean(pathTarget?.details, "tree") ??
-      Boolean(grant.subject.summary?.startsWith("everything in"));
-    const access =
-      detailString(pathTarget?.details, "access") === "read"
-        ? SAVED_APPROVALS_COPY.pathReadAccess
-        : SAVED_APPROVALS_COPY.pathWriteAccess;
-    const reach = pathScopeLabel(path, tree);
+    const tree = detailBoolean(pathTarget?.details, "tree");
+    const access = pathAccessLabel(detailString(pathTarget?.details, "access"));
+    const parts = [access, tree === undefined ? undefined : pathScopeLabel(path, tree)].filter((part) => part !== undefined);
     return {
       subject: path,
       secondary,
       chips: [],
-      allows: withDeviceScope(`${access} · ${reach}`),
+      allows: withDeviceScope(parts.join(" · ")),
       scope,
       recipients: [],
       isActionSet: false,
@@ -251,7 +249,7 @@ export function projectApprovalGrants(
 ): ApprovalGrant[] {
   return grants.filter((grant) => {
     if (grant.scope === APPROVAL_GRANT_SCOPE.PROJECT) return grant.project_id === projectId;
-    if (grant.scope === APPROVAL_GRANT_SCOPE.DEVICE) return !grant.project_id || grant.project_id === projectId;
+    if (grant.scope === APPROVAL_GRANT_SCOPE.DEVICE) return grant.reach === APPROVAL_GRANT_REACH.EVERY_PROJECT || grant.project_id === projectId;
     return (sessionId != null && grant.chat_session_id === sessionId) || applicableIds.has(grant.id);
   });
 }

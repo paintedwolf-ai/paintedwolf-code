@@ -2,6 +2,7 @@ import { flush } from "solid-js";
 import { stubClient } from "../../../test/client-fixture.ts";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
+import { APPROVALS_SETTINGS_COPY } from "../../../settings/security/approvals-settings-copy.ts";
 import { ApprovalsPanel } from "./ApprovalsPanel.tsx";
 import {
   createSettingsStore,
@@ -99,6 +100,28 @@ describe("ApprovalsPanel", () => {
     expect(row.textContent).toContain("Block");
     expect(row.textContent).toContain("Repository");
     expect(row.textContent).toContain("acme/policy");
+  });
+
+  it("shows a rule's effect as it holds while approvals are off", () => {
+    const effects = (neverAsk: boolean) => {
+      const settingsStore = createSettingsStore({
+        ...INITIAL_SETTINGS_STATE,
+        approvals: approvals({
+          never_ask: neverAsk,
+          managed_rules: (["ask", "deny"] as const).map((effect) => ({
+            category: "command", pattern: `${effect}-command`, effect, scope: "device", unit_id: `rules/${effect}`, pack_id: "acme/policy",
+          })),
+        }),
+      });
+      const view = render(() => <ApprovalsPanel client={stubClient({})} settingsStore={settingsStore} />);
+      const shown = (["ask", "deny"] as const).map((effect) => screen.getByTestId(`approval-managed-rule-rules/${effect}`).textContent);
+      view.unmount();
+      return shown;
+    };
+    const [askOn, denyOn] = effects(false);
+    const [askOff, denyOff] = effects(true);
+    expect(askOff).not.toBe(askOn);
+    expect(denyOff).toBe(denyOn);
   });
 
   it("persists the chosen posture without sending rules", async () => {
@@ -526,5 +549,48 @@ describe("ApprovalsPanel", () => {
     ));
 
     expect(screen.queryByTestId("approval-rejected")).toBeNull();
+  });
+
+  it("shows the detections approvals-off notice only while approvals are off", () => {
+    const client = stubClient({ listDetectionPacks: vi.fn().mockResolvedValue({ packs: [] }) });
+    const offStore = createSettingsStore({
+      ...INITIAL_SETTINGS_STATE,
+      approvals: approvals({ never_ask: true }),
+    });
+    const offView = render(() => (
+      <ApprovalsPanel client={client} settingsStore={offStore} initialTab="detections" />
+    ));
+    expect(screen.getByTestId("detections-approvals-off")).toBeTruthy();
+    offView.unmount();
+
+    const onStore = createSettingsStore({
+      ...INITIAL_SETTINGS_STATE,
+      approvals: approvals({ never_ask: false }),
+    });
+    render(() => (
+      <ApprovalsPanel client={client} settingsStore={onStore} initialTab="detections" />
+    ));
+    expect(screen.queryByTestId("detections-approvals-off")).toBeNull();
+  });
+
+  it("names each protection file it could not read and whether its protections still apply", () => {
+    const files = [
+      { file: "ask-triggers/own.yaml", detail: "line 7: other: mode must be read, write, or any", kept: true },
+      { file: "consequence-band.yaml", detail: "line 4: not a list", kept: false },
+    ];
+    const settingsStore = createSettingsStore({
+      ...INITIAL_SETTINGS_STATE,
+      approvals: { ...projectApprovals(), scope: "global", refused_protection_files: files },
+    });
+
+    render(() => <ApprovalsPanel client={stubClient({})} settingsStore={settingsStore} initialTab="ask" />);
+
+    const rows = files.map((_, index) => screen.getByTestId(`protection-files-refused-row-${index}`).textContent);
+    files.forEach((file, index) => {
+      expect(rows[index]).toContain(file.file);
+      expect(rows[index]).toContain(file.detail);
+      expect(rows[index]).toContain(APPROVALS_SETTINGS_COPY.refusedFileEffect(file.kept));
+    });
+    expect(screen.getByTestId("approval-posture-balanced").closest("fieldset")?.disabled).toBe(false);
   });
 });

@@ -79,6 +79,18 @@ func (s RuleSet) MatchCandidate(cand Candidate) bool {
 	return false
 }
 
+// Literal restates a path as a pattern that matches only that path.
+func Literal(path string) string {
+	var b strings.Builder
+	for _, r := range path {
+		if strings.ContainsRune(`*?[]\`, r) {
+			b.WriteRune('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 // Match reports whether relPath matches pattern. Patterns use slash-separated
 // POSIX segments; ** matches zero or more segments, except a trailing ** must
 // consume at least one segment.

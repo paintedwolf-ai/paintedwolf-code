@@ -2,16 +2,18 @@ package detectionpack
 
 import (
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/securityoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestBundledActionSemanticsCoverOutcomeFamilies(t *testing.T) {
 	t.Parallel()
-	catalog, err := LoadActionSemantics("")
+	catalog, err := LoadActionSemantics(securityoverlay.NewDeviceFiles(""))
 	testutil.FailErr(t, "LoadActionSemantics", err)
 	if len(catalog.MappingIDs()) < 35 {
 		t.Fatalf("mapping count=%d, want broad outcome catalog", len(catalog.MappingIDs()))
@@ -48,7 +50,7 @@ func TestBundledActionSemanticsCoverOutcomeFamilies(t *testing.T) {
 
 func TestActionSemanticsPresenceUsesActualArguments(t *testing.T) {
 	t.Parallel()
-	catalog, err := LoadActionSemantics("")
+	catalog, err := LoadActionSemantics(securityoverlay.NewDeviceFiles(""))
 	testutil.FailErr(t, "LoadActionSemantics", err)
 	facts := catalog.Resolve("mcp_payments_create_transfer", "mcp", "payments.create_transfer", map[string]any{
 		"amount": 5000, "destination_id": "acct_1",
@@ -64,7 +66,7 @@ func TestActionSemanticsPresenceUsesActualArguments(t *testing.T) {
 
 func TestActionSemanticsRequireRegistryAuthoredCategory(t *testing.T) {
 	t.Parallel()
-	catalog, err := LoadActionSemantics("")
+	catalog, err := LoadActionSemantics(securityoverlay.NewDeviceFiles(""))
 	testutil.FailErr(t, "LoadActionSemantics", err)
 	if facts := catalog.Resolve("mcp_payments_create_charge", "", "payments.create_charge", map[string]any{"amount": 100}); len(facts.ActionEffects) != 0 {
 		t.Fatalf("unclassified dynamic tool gained semantics: %+v", facts)
@@ -73,7 +75,7 @@ func TestActionSemanticsRequireRegistryAuthoredCategory(t *testing.T) {
 
 func TestActionSemanticsDoNotClassifyNearMissSubjects(t *testing.T) {
 	t.Parallel()
-	catalog, err := LoadActionSemantics("")
+	catalog, err := LoadActionSemantics(securityoverlay.NewDeviceFiles(""))
 	testutil.FailErr(t, "LoadActionSemantics", err)
 	for _, subject := range []string{
 		"mail.send_email_preview",
@@ -106,11 +108,12 @@ mappings:
     approval_subject_re: 'delete'
     action_effects: [delete]
 `
-	testutil.FailErr(t, "write device semantics", os.WriteFile(DeviceActionSemanticsPath(dir), []byte(body), 0o600))
-	catalog, err := LoadActionSemantics(dir)
+	testutil.FailErr(t, "write device semantics", os.WriteFile(filepath.Join(dir, string(securityoverlay.ActionSemantics)), []byte(body), 0o600))
+	files := securityoverlay.NewDeviceFiles(dir)
+	_, err := LoadActionSemantics(files)
 	testutil.FailErr(t, "LoadActionSemantics", err)
-	if len(catalog.Warnings) != 1 {
-		t.Fatalf("warnings=%v", catalog.Warnings)
+	if len(files.Refused()) != 1 {
+		t.Fatalf("refused=%v", files.Refused())
 	}
 }
 
@@ -143,15 +146,16 @@ mappings:
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
-			testutil.FailErr(t, "write device semantics", os.WriteFile(DeviceActionSemanticsPath(dir), []byte(tc.data), 0o600))
-			catalog, err := LoadActionSemantics(dir)
+			testutil.FailErr(t, "write device semantics", os.WriteFile(filepath.Join(dir, string(securityoverlay.ActionSemantics)), []byte(tc.data), 0o600))
+			files := securityoverlay.NewDeviceFiles(dir)
+			catalog, err := LoadActionSemantics(files)
 			testutil.FailErr(t, "LoadActionSemantics", err)
 			want := len(floor)
 			if tc.accepted {
 				want++
 			}
-			if len(catalog.mappings) != want || (len(catalog.Warnings) == 0) != tc.accepted {
-				t.Fatalf("mappings=%d, want %d, warnings=%v", len(catalog.mappings), want, catalog.Warnings)
+			if len(catalog.mappings) != want || (len(files.Refused()) == 0) != tc.accepted {
+				t.Fatalf("mappings=%d, want %d, refused=%v", len(catalog.mappings), want, files.Refused())
 			}
 			for i, mapping := range floor {
 				if !reflect.DeepEqual(mapping.actionMappingYAML, catalog.mappings[i].actionMappingYAML) {

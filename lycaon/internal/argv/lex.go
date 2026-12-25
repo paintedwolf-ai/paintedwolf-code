@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
 // escapableChars lose their meaning after an unquoted backslash; a backslash
@@ -12,19 +14,6 @@ const escapableChars = " \t;|&$`<>'\"\\*?[]#(){}~"
 
 // GlobChars are the pattern characters an unquoted word may carry.
 const GlobChars = "*?["
-
-// EscapeGlob restates literal text as a glob pattern that matches only itself,
-// escaping as a quoted character is in Word.Pattern.
-func EscapeGlob(text string) string {
-	var b strings.Builder
-	for _, r := range text {
-		if strings.ContainsRune(GlobChars+`\]`, r) {
-			b.WriteRune('\\')
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
 
 // Word is one argument after quote removal.
 type Word struct {
@@ -189,7 +178,7 @@ func (l *lexer) lexWord() (Word, bool, error) {
 	addressed := false
 	literal := func(r rune) {
 		text.WriteRune(r)
-		pattern.WriteString(EscapeGlob(string(r)))
+		pattern.WriteString(pathglob.Literal(string(r)))
 	}
 	for !l.eof() {
 		r := l.peek()

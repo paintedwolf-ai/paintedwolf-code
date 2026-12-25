@@ -1,6 +1,7 @@
 package gitrepo_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -72,9 +73,9 @@ func TestVerifyRegisteredCheckoutCoversPrimaryLinkedSpacesRelativeAndRejectsForg
 		{name: "detached", dir: detached, kind: gitrepo.CheckoutLinked},
 		{name: "relative pointers", dir: relativeSibling, kind: gitrepo.CheckoutLinked},
 	} {
-		reg, verified := gitrepo.VerifyRegisteredCheckout(commonDir, tc.dir)
-		if !verified || !reg.Available || reg.Kind != tc.kind || reg.Root != tc.dir || reg.CommonDir != commonDir {
-			t.Fatalf("%s: got (%+v, %v)", tc.name, reg, verified)
+		reg, err := gitrepo.VerifyRegisteredCheckout(commonDir, tc.dir)
+		if err != nil || !reg.Available || reg.Kind != tc.kind || reg.Root != tc.dir || reg.CommonDir != commonDir {
+			t.Fatalf("%s: got (%+v, %v)", tc.name, reg, err)
 		}
 		if reg.AdminIdentity == "" || reg.WorktreeIdentity == "" || reg.CommonIdentity == "" {
 			t.Fatalf("%s: expected filesystem identities on %+v", tc.name, reg)
@@ -87,7 +88,7 @@ func TestVerifyRegisteredCheckoutCoversPrimaryLinkedSpacesRelativeAndRejectsForg
 	markerBytes, err := os.ReadFile(filepath.Join(sibling, ".git"))
 	testutil.FailErr(t, "read sibling .git", err)
 	testutil.FailErr(t, "write bogus .git", os.WriteFile(filepath.Join(bogus, ".git"), markerBytes, 0o644))
-	if reg, verified := gitrepo.VerifyRegisteredCheckout(commonDir, bogus); verified {
+	if reg, err := gitrepo.VerifyRegisteredCheckout(commonDir, bogus); !errors.Is(err, gitrepo.ErrNotRegistered) {
 		t.Fatalf("accepted copied .git marker: %+v", reg)
 	}
 
@@ -98,7 +99,7 @@ func TestVerifyRegisteredCheckoutCoversPrimaryLinkedSpacesRelativeAndRejectsForg
 	testutil.FailErr(t, "mkdir fake admin", os.MkdirAll(fakeAdmin, 0o755))
 	testutil.FailErr(t, "write fake commondir", os.WriteFile(filepath.Join(fakeAdmin, "commondir"), []byte("../..\n"), 0o644))
 	testutil.FailErr(t, "write fake gitdir", os.WriteFile(filepath.Join(fakeAdmin, "gitdir"), []byte(filepath.Join(sibling, ".git")+"\n"), 0o644))
-	if reg, verified := gitrepo.VerifyRegisteredCheckout(filepath.Join(other, ".git"), sibling); verified {
+	if reg, err := gitrepo.VerifyRegisteredCheckout(filepath.Join(other, ".git"), sibling); !errors.Is(err, gitrepo.ErrNotRegistered) {
 		t.Fatalf("accepted fake reverse pointer from unrelated repo: %+v", reg)
 	}
 
@@ -109,13 +110,61 @@ func TestVerifyRegisteredCheckoutCoversPrimaryLinkedSpacesRelativeAndRejectsForg
 	if !ok || !isBare || barePrimary != "" || bareCommon != bareRepo {
 		t.Fatalf("CommonRepository(bare) = (%q, %q, %v, %v)", bareCommon, barePrimary, isBare, ok)
 	}
-	if reg, verified := gitrepo.VerifyRegisteredCheckout(bareCommon, bareRepo); verified {
+	if reg, err := gitrepo.VerifyRegisteredCheckout(bareCommon, bareRepo); !errors.Is(err, gitrepo.ErrNotRegistered) {
 		t.Fatalf("bare repository verified as editable checkout: %+v", reg)
 	}
 	bareLinked := filepath.Join(base, "bare-linked")
 	runGit(t, bareRepo, "worktree", "add", "-q", "-b", "from-bare", bareLinked)
-	if reg, verified := gitrepo.VerifyRegisteredCheckout(bareCommon, bareLinked); !verified || reg.Kind != gitrepo.CheckoutLinked {
-		t.Fatalf("linked worktree of bare repo rejected: %+v, %v", reg, verified)
+	if reg, err := gitrepo.VerifyRegisteredCheckout(bareCommon, bareLinked); err != nil || reg.Kind != gitrepo.CheckoutLinked {
+		t.Fatalf("linked worktree of bare repo rejected: %+v, %v", reg, err)
+	}
+}
+
+// What a registration consists of is there, gone or unreadable, and the three
+// answers stay apart for each of its parts.
+func TestAnUnreadableRegistrationIsNotAMissingOne(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("permissions do not bind this user")
+	}
+	base := canonicalTempDir(t)
+	primary, linked := filepath.Join(base, "primary"), filepath.Join(base, "linked")
+	initCommittedRepo(t, primary)
+	runGit(t, primary, "worktree", "add", "-q", "-b", "linked", linked)
+	common := filepath.Join(primary, ".git")
+	admin := filepath.Join(common, "worktrees", "linked")
+
+	parts := []struct{ checkout, path string }{
+		{linked, linked},
+		{linked, filepath.Join(linked, ".git")},
+		{linked, admin},
+		{linked, filepath.Join(admin, "commondir")},
+		{linked, filepath.Join(admin, "gitdir")},
+		{linked, filepath.Join(common, "worktrees")},
+		{linked, common},
+		{primary, primary},
+		{primary, common},
+	}
+	for _, part := range parts {
+		info, err := os.Lstat(part.path)
+		testutil.FailErr(t, "stat "+part.path, err)
+		testutil.FailErr(t, "take the permissions", os.Chmod(part.path, 0))
+		reg, unreadErr := gitrepo.VerifyRegisteredCheckout(common, part.checkout)
+		listed := gitrepo.InspectListedCheckout(common, part.checkout)
+		testutil.FailErr(t, "give the permissions back", os.Chmod(part.path, info.Mode().Perm()))
+		if !errors.Is(unreadErr, gitrepo.ErrRegistrationUnread) || !listed.Unread {
+			t.Errorf("%s unreadable = %+v, %v; listed %+v", part.path, reg, unreadErr, listed)
+		}
+		testutil.FailErr(t, "move it away", os.Rename(part.path, part.path+"-away"))
+		_, goneErr := gitrepo.VerifyRegisteredCheckout(common, part.checkout)
+		listed = gitrepo.InspectListedCheckout(common, part.checkout)
+		testutil.FailErr(t, "move it back", os.Rename(part.path+"-away", part.path))
+		if !errors.Is(goneErr, gitrepo.ErrNotRegistered) || listed.Unread {
+			t.Errorf("%s missing = %v; listed %+v", part.path, goneErr, listed)
+		}
+		if _, err := gitrepo.VerifyRegisteredCheckout(common, part.checkout); err != nil {
+			t.Errorf("%s restored = %v", part.path, err)
+		}
 	}
 }
 
@@ -128,10 +177,8 @@ func TestInspectListedCheckoutRetainsAdminIdentityWhenWorktreeMissing(t *testing
 	runGit(t, primary, "worktree", "add", "-q", "-b", "gone", sibling)
 
 	commonDir := filepath.Join(primary, ".git")
-	before, ok := gitrepo.VerifyRegisteredCheckout(commonDir, sibling)
-	if !ok {
-		t.Fatal("expected sibling verified before removal")
-	}
+	before, err := gitrepo.VerifyRegisteredCheckout(commonDir, sibling)
+	testutil.FailErr(t, "verify the sibling before removal", err)
 	testutil.FailErr(t, "remove sibling tree without git prune", os.RemoveAll(sibling))
 
 	inspected := gitrepo.InspectListedCheckout(commonDir, sibling)

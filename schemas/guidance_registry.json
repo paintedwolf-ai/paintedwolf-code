@@ -1061,6 +1061,12 @@
       "emit": "guard:git_bisect_dirty_tree",
       "summary": "git bisect start needs a working tree without tracked changes."
     },
+    "GIT_CHANGE_NOT_IN_HISTORY": {
+      "branch_instruction": "Do not repeat {{ paintedwolf.detail }} for the missing history entry",
+      "category": "advisory",
+      "emit": "guard:git_change_unrecorded",
+      "summary": "{{ paintedwolf.detail }} succeeded and changed the repository. The source history could not record this chat as its author."
+    },
     "GIT_COMMIT_BULK_DENIED": {
       "branch_instruction": "Resolve staging scope and commit intent before retrying",
       "category": "recoverable",
@@ -1089,7 +1095,7 @@
       "branch_instruction": "{% if paintedwolf.command_git_config_reachable %}Inspect settings with `git config --list` or `git config --get \u003ckey\u003e` inside command and ask{% else %}Ask{% endif %} the user to apply `.git` changes in their terminal; do not retry the write",
       "category": "recoverable",
       "emit": "guard:git_internals_write",
-      "summary": "Cannot write {{ paintedwolf.path }} — repository git internals ({{ paintedwolf.class }}) are not writable via native tools."
+      "summary": "Cannot write {{ paintedwolf.path }}{% if paintedwolf.link_path %}, the file the link {{ paintedwolf.link_path }} names{% endif %} — repository git internals ({{ paintedwolf.class }}) are not writable via native tools."
     },
     "GIT_MERGE_CONFLICT": {
       "branch_instruction": "Keep the current repository state until the conflicts are resolved.",
@@ -1107,13 +1113,19 @@
       "branch_instruction": "Keep the current repository state until the precondition is resolved.",
       "category": "recoverable",
       "emit": "guard:git_operation_precondition",
-      "summary": "{% if paintedwolf.git_addressed_session_required %}This Git operation requires the user-addressed session.{% else %}The repository does not satisfy this Git operation’s preconditions.{% endif %}"
+      "summary": "{% if paintedwolf.git_addressed_session_required %}This Git operation requires the user-addressed session.{% else %}{% if paintedwolf.git_ignored_files_in_the_way %}This would replace files that only this folder holds. Nothing was changed.{% else %}The repository does not satisfy this Git operation’s preconditions.{% endif %}{% endif %}"
     },
     "GIT_PATH_DENIED": {
       "branch_instruction": "Branch on Code; fix args and retry once",
       "category": "recoverable",
       "emit": "guard:tool",
       "summary": "{{ tool }} refused path {{ paintedwolf.path }} outside the allowed git scope."
+    },
+    "GIT_PULL_NOTHING_TAKEN": {
+      "branch_instruction": "Do not repeat the same command",
+      "category": "recoverable",
+      "emit": "guard:git_pull_nothing_taken",
+      "summary": "{% if paintedwolf.git_pull_branch %}The fetch finished. {{ paintedwolf.git_pull_branch }} and its files are unchanged.{% else %}The fetch finished. The checked-out commit and its files are unchanged.{% endif %}"
     },
     "GIT_REMOTE_CHANGED": {
       "branch_instruction": "Do not reach the remote through another network client or an external git",
@@ -1834,11 +1846,29 @@
       "severity": "info",
       "summary": "Overlay {{ paintedwolf.overlay_id }} was orphaned because its base {{ paintedwolf.base_overlay_id }} was rejected."
     },
+    "OVERLAY_PROMOTE_CHECKPOINT_UNAVAILABLE": {
+      "branch_instruction": "Reject the unusable result and run a fresh worker round instead of retrying landing.",
+      "category": "recoverable",
+      "emit": "guard:coordinator",
+      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has an unusable checkpoint"
+    },
     "OVERLAY_PROMOTE_CONFLICT": {
       "branch_instruction": "Reconcile current conflict paths explicitly and preserve already accepted work",
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has {{ paintedwolf.conflict_count }} unresolved path conflict(s){% if paintedwolf.paths %}: {{ paintedwolf.paths }}{% if paintedwolf.paths_omitted %} and {{ paintedwolf.paths_omitted }} more{% endif %}{% else %}{% if paintedwolf.paths_omitted %} ({{ paintedwolf.paths_omitted }} omitted from inline list){% endif %}{% endif %}.{% if paintedwolf.spill_path %} Complete assessment is retained at {{ paintedwolf.spill_path }}.{% endif %}"
+    },
+    "OVERLAY_PROMOTE_GIT_DIR_UNAUTHORIZED": {
+      "branch_instruction": "Do not retry landing against an unauthorized Git directory.",
+      "category": "blocked",
+      "emit": "guard:coordinator",
+      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} references an unauthorized Git directory"
+    },
+    "OVERLAY_PROMOTE_GIT_REF_CONFLICT": {
+      "branch_instruction": "Check the destination Git refs, preview the result again, then land it.",
+      "category": "recoverable",
+      "emit": "guard:coordinator",
+      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} hit a destination Git ref conflict"
     },
     "OVERLAY_PROMOTE_NOT_FOUND": {
       "branch_instruction": "Branch on Code; check the handle against the roster",
@@ -1857,6 +1887,12 @@
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has no applicable paths for this operation."
+    },
+    "OVERLAY_PROMOTE_PREVIEW_STALE": {
+      "branch_instruction": "Preview the result again against the current project state, then land it.",
+      "category": "recoverable",
+      "emit": "guard:coordinator",
+      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has a stale preview"
     },
     "OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED": {
       "branch_instruction": "Preview first, then give tier-appropriate resolutions for every conflict path, then promote.",
@@ -3357,6 +3393,12 @@
       "emit": "guard:terminal_session",
       "summary": "This session has reached its limit of {{ paintedwolf.background_limit }} live background processes, including terminals."
     },
+    "TERMINAL_COMMAND_TOO_LONG": {
+      "branch_instruction": "Type one command at a time and end it with {Enter}",
+      "category": "recoverable",
+      "emit": "guard:terminal_session",
+      "summary": "With this input, the unfinished command in the terminal would be longer than {{ paintedwolf.max_bytes }} bytes. Nothing was typed."
+    },
     "TERMINAL_CONTROL_UNKNOWN": {
       "branch_instruction": "Branch on Code TERMINAL_CONTROL_UNKNOWN; use a locked control token",
       "category": "recoverable",
@@ -3368,6 +3410,12 @@
       "category": "recoverable",
       "emit": "guard:terminal_session",
       "summary": "id was missing or empty."
+    },
+    "TERMINAL_LINE_UNKNOWN": {
+      "branch_instruction": "Type whole commands at a shell prompt; use these keys in programs that react to single keys",
+      "category": "recoverable",
+      "emit": "guard:terminal_session",
+      "summary": "A shell may read this input, now or after the running program ends, and {Enter} would run a line that a key such as {Tab} or {Up} may have changed. Nothing was typed."
     },
     "TERMINAL_NOT_FOUND": {
       "branch_instruction": "Keep command handles and terminal ids on their corresponding tools",
@@ -3969,7 +4017,7 @@
       "branch_instruction": "Preserve the intended destination and respect the active write scope",
       "category": "recoverable",
       "emit": "guard:write_scope",
-      "summary": "{{ tool }} path {{ paintedwolf.path }} is outside profile {{ paintedwolf.tool_profile }} write scope."
+      "summary": "{{ tool }} path {{ paintedwolf.path }}{% if paintedwolf.link_path %}, the file the link {{ paintedwolf.link_path }} names,{% endif %} is outside profile {{ paintedwolf.tool_profile }} write scope."
     }
   },
   "registry_version": "1",

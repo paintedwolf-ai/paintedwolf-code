@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -18,7 +19,7 @@ func canFastResolveCopyTree(ctx context.Context, b *sandbox.Boundary, tc tools.T
 	if source.External || destination.External {
 		return false
 	}
-	if tc.ProfileID() == coordinatorProfileID {
+	if tc.ProfileID() == toolcontract.CoordinatorProfileID {
 		return false
 	}
 	if _, pinned := sandbox.TurnWritePinFromContext(ctx); pinned {

@@ -125,6 +125,7 @@ export const API_ERROR_CODE_GROUPS = {
   worktree_land_blocked: [],
   worktree_not_found: ["worktree_missing"],
   worktree_unavailable: ["worktree_missing"],
+  worktree_unreadable: [],
   git_state_changed: [],
   internal_error: ["document_command_unsettled", "project_removal_unconfirmed"],
   invalid_json: ["document_update_refusal", "mode_upgrade_refusal"],

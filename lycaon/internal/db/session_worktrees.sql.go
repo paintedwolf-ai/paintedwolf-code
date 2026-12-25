@@ -9,22 +9,6 @@ import (
 	"context"
 )
 
-const countSessionWorktreesByWorktreeID = `-- name: CountSessionWorktreesByWorktreeID :one
-SELECT COUNT(1) FROM session_worktrees WHERE project_id=? AND worktree_id=?
-`
-
-type CountSessionWorktreesByWorktreeIDParams struct {
-	ProjectID  string `json:"project_id"`
-	WorktreeID string `json:"worktree_id"`
-}
-
-func (q *Queries) CountSessionWorktreesByWorktreeID(ctx context.Context, arg CountSessionWorktreesByWorktreeIDParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countSessionWorktreesByWorktreeID, arg.ProjectID, arg.WorktreeID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const deleteSessionWorktree = `-- name: DeleteSessionWorktree :exec
 DELETE FROM session_worktrees WHERE session_id=?
 `
@@ -327,6 +311,40 @@ func (q *Queries) ListActiveSourceWorktreesByRepo(ctx context.Context, arg ListA
 			&i.RetiredAt,
 			&i.SupersededByID,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSessionWorktreePaths = `-- name: ListSessionWorktreePaths :many
+SELECT s.session_id, w.worktree_path
+FROM session_worktrees s JOIN source_worktrees w ON w.project_id=s.project_id AND w.id=s.worktree_id
+ORDER BY s.session_id
+`
+
+type ListSessionWorktreePathsRow struct {
+	SessionID    string `json:"session_id"`
+	WorktreePath string `json:"worktree_path"`
+}
+
+func (q *Queries) ListSessionWorktreePaths(ctx context.Context) ([]ListSessionWorktreePathsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionWorktreePaths)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSessionWorktreePathsRow
+	for rows.Next() {
+		var i ListSessionWorktreePathsRow
+		if err := rows.Scan(&i.SessionID, &i.WorktreePath); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -3,6 +3,7 @@ package gitadmin
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -32,8 +33,6 @@ type CheckoutTarget struct {
 	Repo             git.RepoRef
 	Checkout         worktrees.Checkout
 	SessionID        string
-	BoundToSession   bool
-	BoundToAny       bool
 	Explicit         bool
 }
 
@@ -95,10 +94,8 @@ func resolveCheckoutProject(
 	}
 	checkout, err := s.Worktrees.VerifyLive(ctx, baseProject.ID, checkoutID)
 	if err != nil {
-		if errors.Is(err, worktrees.ErrCheckoutNotFound) {
-			return nil, worktrees.Checkout{}, wire.ApiErrorCodeWorktreeNotFound, WorktreeNotFoundMsg, false
-		}
-		return nil, worktrees.Checkout{}, wire.ApiErrorCodeWorktreeUnavailable, WorktreeUnavailableMsg, false
+		code, message, _ := requestscope.CheckoutRefusal(ctx, err)
+		return nil, worktrees.Checkout{}, code, message, false
 	}
 	if !CheckoutAdmitted(checkout.WorktreePath) {
 		return nil, worktrees.Checkout{}, wire.ApiErrorCodeWorktreeUnavailable, WorktreeUnavailableMsg, false
@@ -131,7 +128,6 @@ func resolveGitCheckoutTarget(s *Handler, w http.ResponseWriter, r *http.Request
 		return CheckoutTarget{}, false
 	}
 
-	var binding *store.WorktreeBinding
 	if sessionID != "" {
 		sess, err := s.SessionStore.Get(r.Context(), sessionID)
 		if err != nil {
@@ -141,14 +137,6 @@ func resolveGitCheckoutTarget(s *Handler, w http.ResponseWriter, r *http.Request
 		if sess == nil || strings.TrimSpace(sess.ProjectID) != strings.TrimSpace(p.ID) {
 			s.responses.Fail(w, wire.ApiErrorCodeSessionNotFound, "session not found")
 			return CheckoutTarget{}, false
-		}
-		b, bound, err := s.SessionStore.GetWorktreeBinding(r.Context(), sessionID)
-		if err != nil {
-			s.responses.InternalError(w, r, err)
-			return CheckoutTarget{}, false
-		}
-		if bound {
-			binding = b
 		}
 	}
 
@@ -195,14 +183,6 @@ func resolveGitCheckoutTarget(s *Handler, w http.ResponseWriter, r *http.Request
 	repo.Toplevel = canonicalGitPath(checkout.WorktreePath)
 	repo.RootIDs = projectedRootIDs
 
-	boundToSession := binding != nil && (binding.WorktreeID == checkout.ID ||
-		(binding.RepoID == baseRepo.ID && canonicalGitPath(binding.WorktreePath) == repo.Toplevel))
-	boundToAny, err := s.Worktrees.IsBoundToAnySession(r.Context(), p.ID, checkout.ID)
-	if err != nil {
-		s.responses.InternalError(w, r, err)
-		return CheckoutTarget{}, false
-	}
-
 	return CheckoutTarget{
 		BaseProject:      p,
 		ProjectedProject: projected,
@@ -210,8 +190,6 @@ func resolveGitCheckoutTarget(s *Handler, w http.ResponseWriter, r *http.Request
 		Repo:             repo,
 		Checkout:         checkout,
 		SessionID:        sessionID,
-		BoundToSession:   boundToSession,
-		BoundToAny:       boundToSession || boundToAny,
 		Explicit:         true,
 	}, true
 }
@@ -241,13 +219,10 @@ func resolveImplicitCheckoutTarget(
 			if baseRepo.ID == "" {
 				baseRepo = repo
 			}
-			boundToSession := scope.Binding != nil && scope.Binding.RepoID == repoID
-			checkout := lookupImplicitCheckout(s, r.Context(), p.ID, baseRepo, repo.Toplevel, scope.Binding)
-			boundToAny := boundToSession
-			if !boundToAny && checkout.ID != "" && s.Worktrees != nil {
-				if anyBound, bErr := s.Worktrees.IsBoundToAnySession(r.Context(), p.ID, checkout.ID); bErr == nil {
-					boundToAny = anyBound
-				}
+			checkout, err := lookupImplicitCheckout(s, r.Context(), p.ID, baseRepo, repo.Toplevel, scope.Binding)
+			if err != nil {
+				requestscope.FailCheckout(s.responses, w, r, err)
+				return CheckoutTarget{}, false
 			}
 			return CheckoutTarget{
 				BaseProject:      p,
@@ -256,8 +231,6 @@ func resolveImplicitCheckoutTarget(
 				Repo:             repo,
 				Checkout:         checkout,
 				SessionID:        sessionID,
-				BoundToSession:   boundToSession,
-				BoundToAny:       boundToAny,
 				Explicit:         false,
 			}, true
 		}
@@ -266,6 +239,8 @@ func resolveImplicitCheckoutTarget(
 	return CheckoutTarget{}, false
 }
 
+// lookupImplicitCheckout returns the record of the target folder, or an empty
+// one for a folder that is no registered checkout.
 func lookupImplicitCheckout(
 	s *Handler,
 	ctx context.Context,
@@ -273,21 +248,24 @@ func lookupImplicitCheckout(
 	baseRepo git.RepoRef,
 	targetToplevel string,
 	binding *store.WorktreeBinding,
-) worktrees.Checkout {
+) (worktrees.Checkout, error) {
 	if s.Worktrees == nil || baseRepo.ID == "" || targetToplevel == "" {
-		return worktrees.Checkout{}
+		return worktrees.Checkout{}, nil
 	}
 	targetCanon := canonicalGitPath(targetToplevel)
 	if binding != nil && binding.RepoID == baseRepo.ID && binding.WorktreeID != "" {
-		if c, err := s.Worktrees.Get(ctx, projectID, binding.WorktreeID); err == nil {
-			return c
+		c, err := s.Worktrees.Get(ctx, projectID, binding.WorktreeID)
+		if !errors.Is(err, worktrees.ErrCheckoutNotFound) {
+			return c, err
 		}
 	}
-	if stored, err := s.Worktrees.ListStored(ctx, projectID, baseRepo.ID); err == nil {
-		for _, item := range stored {
-			if canonicalGitPath(item.WorktreePath) == targetCanon {
-				return item
-			}
+	stored, err := s.Worktrees.ListStored(ctx, projectID, baseRepo.ID)
+	if err != nil {
+		return worktrees.Checkout{}, err
+	}
+	for _, item := range stored {
+		if canonicalGitPath(item.WorktreePath) == targetCanon {
+			return item, nil
 		}
 	}
 	baseCanon := canonicalGitPath(baseRepo.Toplevel)
@@ -296,21 +274,24 @@ func lookupImplicitCheckout(
 	}
 	commonDir, _, bare, ok := gitrepo.CommonRepository(baseCanon)
 	if !ok || bare || commonDir == "" {
-		return worktrees.Checkout{}
+		return worktrees.Checkout{}, nil
 	}
-	reg, ok := gitrepo.VerifyRegisteredCheckout(commonDir, targetCanon)
-	if !ok {
-		return worktrees.Checkout{}
+	reg, err := gitrepo.VerifyRegisteredCheckout(commonDir, targetCanon)
+	if errors.Is(err, gitrepo.ErrNotRegistered) {
+		return worktrees.Checkout{}, nil
+	}
+	if err != nil {
+		return worktrees.Checkout{}, fmt.Errorf("%w: %w", worktrees.ErrCheckoutUnread, err)
 	}
 	c, _, err := s.Worktrees.EnsureRegisteredCheckout(ctx, worktrees.RepoSpec{
 		ProjectID: projectID,
 		RepoID:    baseRepo.ID,
 		Toplevel:  baseCanon,
 	}, reg)
-	if err != nil {
-		return worktrees.Checkout{}
+	if errors.Is(err, worktrees.ErrCheckoutUnavailable) {
+		return worktrees.Checkout{}, nil
 	}
-	return c
+	return c, err
 }
 
 func buildLockedMutationContext(
@@ -342,6 +323,16 @@ func buildLockedMutationContext(
 	})
 }
 
+// ignoredInTheWay are the files that only the folder holds and the refused
+// change would have replaced.
+func ignoredInTheWay(err error) []string {
+	var refused *git.OperationError
+	if errors.As(err, &refused) && refused.Reason == git.ReasonIgnoredFilesInTheWay {
+		return refused.Paths
+	}
+	return nil
+}
+
 func writeCheckoutMutationError(
 	s *Handler,
 	w http.ResponseWriter,
@@ -350,14 +341,13 @@ func writeCheckoutMutationError(
 	fallbackMessage string,
 	err error,
 ) {
-	switch {
-	case errors.Is(err, worktrees.ErrCheckoutNotFound):
-		s.responses.Fail(w, wire.ApiErrorCodeWorktreeNotFound, WorktreeNotFoundMsg)
-	case errors.Is(err, worktrees.ErrCheckoutRetired), errors.Is(err, worktrees.ErrCheckoutUnavailable):
-		s.responses.Fail(w, wire.ApiErrorCodeWorktreeUnavailable, WorktreeUnavailableMsg)
-	case errors.Is(err, git.ErrExpectedHeadMismatch):
+	if errors.Is(err, git.ErrExpectedHeadMismatch) {
 		s.responses.Fail(w, wire.ApiErrorCodeGitStateChanged, GitStateChangedMsg)
-	default:
-		s.gitCommandFailed(w, r, fallbackCode, fallbackMessage, err)
+		return
 	}
+	if code, message, ok := requestscope.CheckoutRefusal(r.Context(), err); ok {
+		s.responses.Fail(w, code, message)
+		return
+	}
+	s.gitCommandFailed(w, r, fallbackCode, fallbackMessage, err)
 }

@@ -8,32 +8,33 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitstate"
 )
 
 // A private index limits stash capture and restoration to the selected paths.
-func (p *operationPlan) runStash(ctx context.Context, dir string) ([]byte, int, error) {
-	paths, err := p.stashPaths(ctx, dir)
+func (p *operationPlan) runStash(effect gitstate.Effect, dir string) ([]byte, int, error) {
+	paths, err := p.stashPaths(effect, dir)
 	if err != nil {
 		return nil, -1, err
 	}
-	scratch, err := gitexec.MakeScratch(ctx, "git-stash-index-*")
+	scratch, err := gitexec.MakeScratch(effect, "git-stash-index-*")
 	if err != nil {
 		return nil, -1, err
 	}
 	defer func() { _ = os.RemoveAll(scratch) }()
 	opts := p.opts
 	opts.IndexFile = filepath.Join(scratch, "index")
-	if _, err := restoreGit(ctx, dir, opts, "read-tree", "HEAD"); err != nil {
+	if _, err := changeGit(effect, dir, opts, "read-tree", "HEAD"); err != nil {
 		return nil, -1, err
 	}
-	headIndex, err := readOperationIndex(ctx, dir, opts)
+	headIndex, err := readOperationIndex(effect, dir, opts)
 	if err != nil {
 		return nil, -1, err
 	}
-	if err := p.stageStashPaths(ctx, dir, opts, paths); err != nil {
+	if err := p.stageStashPaths(effect, dir, opts, paths); err != nil {
 		return nil, -1, err
 	}
-	before, err := readOperationIndex(ctx, dir, opts)
+	before, err := readOperationIndex(effect, dir, opts)
 	if err != nil {
 		return nil, -1, err
 	}
@@ -41,38 +42,38 @@ func (p *operationPlan) runStash(ctx context.Context, dir string) ([]byte, int, 
 	var code int
 	var runErr error
 	if p.request.Action == "save" {
-		out, runErr = p.saveStash(ctx, dir, opts, headIndex, before)
+		runErr = p.saveStash(effect, dir, opts, headIndex, before)
 		if runErr != nil {
 			// Preparing snapshots changes only the temporary index. A failed
 			// save never publishes those staging changes into the live index.
-			return out, -1, runErr
+			return nil, -1, runErr
 		}
 	} else {
-		out, code, runErr = gitexec.Run(ctx, dir, p.args, opts)
+		out, code, runErr = gitexec.Change(effect, dir, p.args, opts)
 	}
-	after, err := readOperationIndex(ctx, dir, opts)
+	after, err := readOperationIndex(effect, dir, opts)
 	if err != nil {
 		return out, code, fmt.Errorf("observe stash index: %w", err)
 	}
-	if err := publishIndexDelta(ctx, dir, p.opts, before, after); err != nil {
+	if err := publishIndexDelta(effect, dir, p.opts, before, after); err != nil {
 		return out, code, fmt.Errorf("publish stash index: %w", err)
 	}
 	return out, code, runErr
 }
 
-func (p *operationPlan) stageStashPaths(ctx context.Context, dir string, opts gitexec.Opts, paths []string) error {
+func (p *operationPlan) stageStashPaths(effect gitstate.Effect, dir string, opts gitexec.Opts, paths []string) error {
 	// An empty scope means no staged entries, not ls-files over the whole index.
 	for start := 0; start < len(paths); start += 32 {
 		batch := paths[start:min(start+32, len(paths))]
-		base, err := readOperationIndex(ctx, dir, opts, batch...)
+		base, err := readOperationIndex(effect, dir, opts, batch...)
 		if err != nil {
 			return err
 		}
-		staged, err := readOperationIndex(ctx, dir, p.opts, batch...)
+		staged, err := readOperationIndex(effect, dir, p.opts, batch...)
 		if err != nil {
 			return err
 		}
-		if err := publishIndexDelta(ctx, dir, opts, base, staged); err != nil {
+		if err := publishIndexDelta(effect, dir, opts, base, staged); err != nil {
 			return err
 		}
 	}
@@ -98,21 +99,26 @@ func (p *operationPlan) stashPaths(ctx context.Context, dir string) ([]string, e
 			return nil, err
 		}
 	}
-	untracked, err := ResolveOptionalObject(ctx, dir, p.stashOID+"^3")
+	untracked, err := p.stashedUntracked(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	if untracked != "" {
-		if err := gitexec.RunRecords(ctx, dir, []string{"ls-tree", "-r", "--name-only", "-z", untracked, "--"}, p.opts, collect); err != nil {
-			return nil, err
-		}
+	return uniquePaths(append(paths, untracked...)), nil
+}
+
+// stashedUntracked are the files the stash holds that no commit had. Git keeps
+// them in a third parent, and only when there are some.
+func (p *operationPlan) stashedUntracked(ctx context.Context, dir string) ([]string, error) {
+	tree, err := ResolveOptionalObject(ctx, dir, p.stashOID+"^3")
+	if err != nil || tree == "" {
+		return nil, err
 	}
-	return uniquePaths(paths), nil
+	return gitPaths(ctx, dir, "ls-tree", "-r", "--full-tree", "--name-only", "-z", tree)
 }
 
 // update-index consumes all removals and replacements under one index lock.
 // NUL records preserve tabs, newlines, and leading dashes in repository paths.
-func publishIndexDelta(ctx context.Context, dir string, opts gitexec.Opts, before, after operationIndex) error {
+func publishIndexDelta(effect gitstate.Effect, dir string, opts gitexec.Opts, before, after operationIndex) error {
 	changed := []string{}
 	for key, entry := range before {
 		if after[key] != entry {
@@ -155,11 +161,17 @@ func publishIndexDelta(ctx context.Context, dir string, opts gitexec.Opts, befor
 		}
 	}
 	opts.Input = []byte(input.String())
-	if _, err := restoreGit(ctx, dir, opts, "update-index", "-z", "--index-info"); err != nil {
+	if _, err := changeGit(effect, dir, opts, "update-index", "-z", "--index-info"); err != nil {
 		return err
 	}
 	if opts.IndexFile == "" {
-		_, _, _ = gitexec.Run(ctx, dir, []string{"update-index", "-q", "--unmerged", "--refresh"}, hermeticOpts(0))
+		refreshIndex(effect, dir, hermeticOpts(0))
 	}
 	return nil
+}
+
+// refreshIndex notes the size and time of the files that hold what the index
+// says, so that Git need not read them again.
+func refreshIndex(effect gitstate.Effect, dir string, opts gitexec.Opts) {
+	_, _, _ = gitexec.Change(effect, dir, []string{"update-index", "-q", "--unmerged", "--refresh"}, opts)
 }

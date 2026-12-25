@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/writescope"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -145,12 +146,9 @@ func (m GitMutations) Commit(ctx context.Context, tc tools.ToolContext, request 
 	hash, err := m.Git.Commit(ctx, cwd, git.GitCommitOpts{Message: request.Message, Paths: staged, Amend: request.Amend,
 		IdentityName: request.IdentityName, IdentityEmail: request.IdentityEmail})
 	if err != nil {
-		return hash, staging, err
+		return hash, staging, preconditionReject(err, "git_commit")
 	}
-	if err := finish(); err != nil {
-		return "", git.CommitStaging{}, err
-	}
-	return hash, staging, nil
+	return hash, staging, finish()
 }
 
 func assertGitCommitPath(
@@ -167,7 +165,7 @@ func assertGitCommitPath(
 	}
 	resolved, err := projectpaths.ResolveGitStage(ctx, boundary, tctx, relPath)
 	if err == nil {
-		err = assertResolvedProfileWriteScope(ctx, boundary, tctx, resolved, relPath, "git_commit")
+		err = writescope.AssertResolved(ctx, boundary, tctx, resolved, relPath, "git_commit")
 	}
 	if err != nil {
 		return writePathReject(ctx, boundary, tctx, filepath.ToSlash(relPath), profileID, "git_commit", err, deny)

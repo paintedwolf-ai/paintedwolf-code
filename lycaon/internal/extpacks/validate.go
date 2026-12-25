@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/detectionpack"
+	"github.com/lycaon/lycaon/internal/securityoverlay"
 )
 
 // ValidateReport summarizes a scoped extension catalog.
@@ -46,7 +47,7 @@ func Validate(
 		}
 	}
 	// Rehearsal checks declared detection coverage during authoring validation.
-	semantics, semanticsErr := detectionpack.LoadActionSemantics("")
+	semantics, semanticsErr := detectionpack.LoadActionSemantics(securityoverlay.NewDeviceFiles(""))
 	if semanticsErr != nil {
 		return nil, fmt.Errorf("detection action semantics: %w", semanticsErr)
 	}

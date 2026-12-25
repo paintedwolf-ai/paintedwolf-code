@@ -564,6 +564,8 @@ type ApprovalConfigResponse struct {
 	Defaults *ApprovalDefaults `json:"defaults,omitempty"`
 	// Present on project scope. Parts of the project's approvals.yaml the host did not apply. Repository policy can only tighten, so an unreadable file or posture applies as strict with approvals on, and the project's settings cannot be saved until the file is fixed.
 	Rejected []ApprovalOverlayRejectedRow `json:"rejected,omitempty"`
+	// Present on global scope. Files with the person's own protections that the host could not use when it started.
+	RefusedProtectionFiles []RefusedProtectionFile `json:"refused_protection_files,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -624,6 +626,7 @@ type ApprovalGrant struct {
 	// Opaque id bound to the complete authority and security witness.
 	ID       string                `json:"id"`
 	Scope    ApprovalGrantScope    `json:"scope"`
+	Reach    ApprovalGrantReach    `json:"reach"`
 	Category ApprovalGrantCategory `json:"category"`
 	// Canonical grant subject rendered by kind (same ApprovalSubject shape as checkpoint plans). Secret fingerprints and exact-action digests stay host-only and never cross the wire.
 	Subject ApprovalSubject `json:"subject"`
@@ -636,7 +639,7 @@ type ApprovalGrant struct {
 	Coverage    string `json:"coverage"`
 	ExpiresWhen string `json:"expires_when"`
 	ReaskWhen   string `json:"reask_when"`
-	// Canonical identity of the project a project-scoped lease binds to. Grants group by this, not by folder: attaching, detaching or moving a project's folders never moves or invalidates its saved approvals.
+	// Canonical identity of the project the lease was given in. It binds the lease only when reach is project. Grants group by this, not by folder: attaching, detaching or moving a project's folders never moves or invalidates its saved approvals.
 	ProjectID string `json:"project_id,omitempty"`
 	// A folder the lease was granted from, for display only. Absent for a project with no folders attached.
 	ProjectDir string `json:"project_dir,omitempty"`
@@ -800,12 +803,14 @@ type ApprovalPlanPresentation struct {
 	Action            string               `json:"action"`
 	Tool              string               `json:"tool,omitempty"`
 	// Argv attributed to this card. When the subject is that same command (ordinary action approvals), it is the reviewed subject. When the subject is a write root, destination, socket, or secret, it is the causing command Den shows under the grant subject. Empty when no argv is known. Secret command cards carry a host-redacted argv here so From can name the send without leaking the match.
-	Command   string                  `json:"command,omitempty"`
-	Location  *ApprovalSecretLocation `json:"location,omitempty"`
-	Impact    string                  `json:"impact"`
-	Who       string                  `json:"who,omitempty"`
-	IfWrong   string                  `json:"if_wrong,omitempty"`
-	AllowLine string                  `json:"allow_line,omitempty"`
+	Command string `json:"command,omitempty"`
+	// The end of command that this call adds to a line earlier calls typed into the same terminal. Absent when the whole command is new.
+	CommandAdded string                  `json:"command_added,omitempty"`
+	Location     *ApprovalSecretLocation `json:"location,omitempty"`
+	Impact       string                  `json:"impact"`
+	Who          string                  `json:"who,omitempty"`
+	IfWrong      string                  `json:"if_wrong,omitempty"`
+	AllowLine    string                  `json:"allow_line,omitempty"`
 	// The one distinguishing fact the card leads with — first contact with this host, what the chat has already read — lifted by the host from the primary gate's citations. Absent when the gate cited no such fact.
 	Lead string `json:"lead,omitempty"`
 	// The primary reason this card exists. Other gates that fired on the same action are listed in the plan reasons.
@@ -5213,10 +5218,8 @@ type GitCommitMessageResponse struct {
 // GitCommitRequest
 type GitCommitRequest struct {
 	Message string `json:"message"`
-	// Paths to stage; all changes are staged when omitted unless staged_only is true.
+	// Files to commit; every change when omitted. Other staged work stays staged.
 	Paths []string `json:"paths,omitempty"`
-	// Commit only changes already staged in the checkout index.
-	StagedOnly bool `json:"staged_only,omitempty"`
 	// Explicitly request a signed commit using the user's configured signing identity. Defaults to false (unsigned).
 	Sign             bool   `json:"sign,omitempty"`
 	ExpectedHead     string `json:"expected_head,omitempty"`
@@ -5474,9 +5477,9 @@ type GitWorktreeLandResult struct {
 	BaseBranch string `json:"base_branch"`
 	// Commits merged; zero when landed is false.
 	Commits int `json:"commits"`
-	// Empty on success. Otherwise one of nothing_to_land, base_missing, base_dirty, base_on_other_branch, base_branch_missing, detached_head, conflict.
+	// Empty on success. Otherwise one of nothing_to_land, base_missing, base_dirty, base_on_other_branch, base_branch_missing, detached_head, conflict, merge_failed, ignored_files_in_the_way.
 	Reason string `json:"reason"`
-	// Repo-toplevel-relative conflict paths when reason is conflict.
+	// Repo-toplevel-relative paths. The conflicts when reason is conflict; the ignored files the merge would replace when reason is ignored_files_in_the_way.
 	Conflicts []string `json:"conflicts"`
 }
 
@@ -8090,6 +8093,16 @@ type RedactedSpan struct {
 	RuleID string `json:"rule_id,omitempty"`
 	// Human-readable rule name for presentation.
 	RuleTitle string `json:"rule_title,omitempty"`
+}
+
+// RefusedProtectionFile
+type RefusedProtectionFile struct {
+	// Path below the configuration directory.
+	File string `json:"file"`
+	// What is wrong and on which line.
+	Detail string `json:"detail"`
+	// The last version the host could use applies instead. When false, the file's protections do not apply.
+	Kept bool `json:"kept"`
 }
 
 // ReissueHomeStartFirstPromptRequest

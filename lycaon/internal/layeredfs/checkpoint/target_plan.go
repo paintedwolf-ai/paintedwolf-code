@@ -16,7 +16,7 @@ import (
 )
 
 // ErrSharedTarget refuses two different changes to one place in the target.
-var ErrSharedTarget = errors.New("checkpoint: two different changes to one target")
+const ErrSharedTarget Error = "checkpoint: two different changes to one target"
 
 // SharedTarget is one place in the target that two different changes reach by two paths.
 type SharedTarget struct {

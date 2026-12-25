@@ -323,12 +323,6 @@ func TestJoinAddressedCommandLineKeepsLiteralAddressesLiteral(t *testing.T) {
 	}
 }
 
-func TestEscapeGlobMatchesOnlyItself(t *testing.T) {
-	if got := EscapeGlob(`/a[1]/b*?\c`); got != `/a\[1\]/b\*\?\\c` {
-		t.Fatalf("EscapeGlob = %q", got)
-	}
-}
-
 func TestRenderedRedirectionsParseBack(t *testing.T) {
 	for _, line := range []string{
 		"cmd > out 2>> err",

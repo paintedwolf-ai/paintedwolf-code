@@ -106,10 +106,8 @@ func TestHardlinkAliasCarriesNoClassification(t *testing.T) {
 
 // TestCatalogRefusesAnUnknownFormatVersion enforces the catalog version.
 func TestCatalogRefusesAnUnknownFormatVersion(t *testing.T) {
-	dir := t.TempDir()
 	body := "version: 99\nlocations:\n  - id: x\n    title: X\n    mode: read\n    paths: [\"/tmp/x\"]\n"
-	testutil.FailErr(t, "write overlay", os.WriteFile(filepath.Join(dir, "over.yaml"), []byte(body), 0o644))
-	if _, err := sensitivepath.Load(sensitivepath.Dir(dir)); err == nil {
+	if _, err := sensitivepath.Load(sensitivepath.File("over.yaml", []byte(body))); err == nil {
 		t.Fatal("an overlay declaring an unknown catalog version loaded instead of being refused")
 	}
 }

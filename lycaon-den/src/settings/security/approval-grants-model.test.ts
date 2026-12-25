@@ -24,6 +24,7 @@ function grant(overrides: Partial<ApprovalGrant> & { id: string }): ApprovalGran
   return {
     title: overrides.title ?? "Grant",
     scope: overrides.scope ?? "project",
+    reach: overrides.reach ?? (overrides.scope === "chat" ? "chat" : overrides.scope === "device" ? "every_project" : "project"),
     category: overrides.category ?? "tool",
     subject: overrides.subject ?? defaultSubject("read"),
     coverage: overrides.coverage ?? "the read tool",
@@ -58,13 +59,14 @@ describe("project approval inventory", () => {
       grant({ id: "project", scope: "project", project_id: "current-project" }),
       grant({ id: "other-project", scope: "project", project_id: "other-project" }),
       grant({ id: "device", scope: "device" }),
-      grant({ id: "project-device", scope: "device", project_id: "current-project" }),
-      grant({ id: "other-project-device", scope: "device", project_id: "other-project" }),
+      grant({ id: "project-device", scope: "device", reach: "project", project_id: "current-project" }),
+      grant({ id: "other-project-device", scope: "device", reach: "project", project_id: "other-project" }),
+      grant({ id: "device-from-other-project", scope: "device", project_id: "other-project" }),
     ];
     expect(projectApprovalGrants(rows, "current-project", "current", new Set(["worker"]))
-      .map((row) => row.id)).toEqual(["chat", "worker", "project", "device", "project-device"]);
+      .map((row) => row.id)).toEqual(["chat", "worker", "project", "device", "project-device", "device-from-other-project"]);
     expect(projectApprovalGrants(rows, "current-project", undefined, new Set())
-      .map((row) => row.id)).toEqual(["project", "device", "project-device"]);
+      .map((row) => row.id)).toEqual(["project", "device", "project-device", "device-from-other-project"]);
   });
 
   it("includes host-selected worker quiets without showing unrelated chats", () => {

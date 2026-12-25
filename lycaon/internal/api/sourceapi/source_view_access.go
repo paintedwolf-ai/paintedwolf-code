@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/project/worktrees"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -198,10 +197,6 @@ func (s *Views) writeSourceViewAddressError(w http.ResponseWriter, r *http.Reque
 		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, handle.Error())
 	case errors.Is(err, requestscope.ErrInvalidWorktreeID), errors.Is(err, requestscope.ErrConflictingWorktreeIDs):
 		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, err.Error())
-	case errors.Is(err, worktrees.ErrCheckoutNotFound):
-		s.responses.Fail(w, wire.ApiErrorCodeWorktreeNotFound, "That checkout is not registered for this repository.")
-	case errors.Is(err, worktrees.ErrCheckoutRetired), errors.Is(err, worktrees.ErrCheckoutUnavailable):
-		s.responses.Fail(w, wire.ApiErrorCodeWorktreeUnavailable, "That checkout is no longer available on disk.")
 	case errors.Is(err, sessionscope.ErrWorktreeStale):
 		s.responses.Fail(w, wire.ApiErrorCodeWorktreeStale, "This chat's worktree is missing or invalid. Unbind it in the Git tab to continue.")
 	case errors.Is(err, store.ErrSessionNotFound):
@@ -214,7 +209,11 @@ func (s *Views) writeSourceViewAddressError(w http.ResponseWriter, r *http.Reque
 		slog.InfoContext(r.Context(), "Source view request named a view the host does not retain", "method", r.Method, "path", r.URL.Path, "error", err)
 		s.responses.Fail(w, wire.ApiErrorCodeSourceViewNotFound, "This source view is no longer open. Reopen it to continue.")
 	default:
-		return false
+		code, message, ok := requestscope.CheckoutRefusal(r.Context(), err)
+		if ok {
+			s.responses.Fail(w, code, message)
+		}
+		return ok
 	}
 	return true
 }

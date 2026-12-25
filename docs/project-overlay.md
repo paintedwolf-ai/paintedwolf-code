@@ -16,7 +16,7 @@ Two consequences follow. Session rewind may restore overlay files a turn changed
 
 ### Agents change the overlay only under review
 
-Every overlay file a trust surface loads (settings, postures, rules, workflows, scan configuration, skills, prompt overrides, the overlay `AGENTS.md`) is agent policy. An agent may read it and propose a change; the change reaches the `agent_policy_change` gate with its exact diff through every write door. The sandbox keeps these files unwritable for commands that did not declare them, including files that do not exist yet. Files no trust surface loads, such as blueprints, are ordinary.
+Every overlay file a trust surface loads (settings, rule settings, postures, rules, workflows, scan configuration, survey bundles, skills, prompt overrides, the overlay `AGENTS.md`) is agent policy. An agent may read it and propose a change; the change reaches the `agent_policy_change` gate with its exact diff through every write door. The sandbox keeps these files unwritable for commands that did not declare them, including files that do not exist yet. Files no trust surface loads, such as blueprints, are ordinary.
 
 Review of the exact bytes is what makes "repository policy may tighten but never grant" hold: an agent editing `approvals.yaml` unreviewed could relax the project's rules, and one editing `extensions.lock.yaml` could change what code loads next turn. The merge algebra below is only the reading half. Explicitly approved [host execution](security.md#host-processes-and-exceptional-execution) removes the command sandbox, this restriction included.
 
@@ -73,6 +73,10 @@ An unknown surface id is refused rather than given a fallback meaning. Read base
 A repository `approvals.yaml` may add ask and deny rules, raise the posture, turn approvals back on when the device has them off, and suppress generated rationale. It cannot grant, allow, lower the posture, or turn approvals off. Saved approvals are path grants held in the device's own configuration; a repository `grants` section is refused.
 
 The host reads the file at every decision. A part that tries to grant or loosen (`grants`, an `allow` rule, `never_ask: true`) is refused as `project_fields_forbidden`, and a malformed rule or posture as `invalid_entry`; the rules beside it still apply. Because the file can only tighten, what the host cannot apply fails closed: an unknown posture applies Strict, and an unreadable file (`project_unreadable`) applies Strict with approvals on and none of its rules. The host will not save project approvals over refused parts, so a write never erases what a person wrote.
+
+### `oar-config.yaml` — which stock rules speak
+
+A project may turn a stock OAR rule off for its chats (`disable`) or lower it to `monitor` (`enforcement`), because these rules guide an agent's work. A rule marked `mandatory` refuses both. Ask mode, approvals, confinement and protected paths do not depend on these rules, so no entry here lifts them. The file applies while the project-settings switches are on, and an agent changes it only under review.
 
 ### `limits.yaml` — spend tightening only
 
