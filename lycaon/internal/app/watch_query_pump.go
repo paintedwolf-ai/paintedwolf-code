@@ -22,8 +22,9 @@ const (
 
 var errWatchEventsClosed = errors.New("watch event subscription closed")
 
-// watchQueries runs the watched queries of all sessions: it carries committed revisions and observed events to the query
-// engine and steps it when a deadline or a retry is due.
+// watchQueries runs the watched queries of all sessions: it carries committed
+// revisions and observed events to the query engine and steps it when a
+// deadline or a retry is due.
 type watchQueries struct {
 	engine     *queryengine.Engine
 	store      *queryengine.SQLStore
