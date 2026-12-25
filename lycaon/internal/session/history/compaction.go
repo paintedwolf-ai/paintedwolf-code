@@ -92,7 +92,7 @@ func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID str
 	changed := chunks > 0
 
 	// Full summaries run only above the session watermark.
-	cfg := sc.Config()
+	cfg = sc.Config()
 	bounds := canonicalTailBounds(cfg)
 	budgetEst := m.BudgetTokens(ctx, sess, compaction.EstimateMessagesTokens(working))
 	rowPressure := hasMore || len(working) > bounds.maxRows
