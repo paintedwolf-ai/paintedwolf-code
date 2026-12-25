@@ -136,3 +136,30 @@ func TestDueWorkOfARootAgentsMayNotUseIsDropped(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordFullPassLeavesNothingWhenNoScannerOwesIt(t *testing.T) {
+	cadence, store, _, canonical := attachedCadence(t)
+	rows, err := store.Series.ListSeriesForPath(t.Context(), canonical)
+	testutil.FailErr(t, "list series", err)
+	if len(rows) == 0 {
+		t.Fatal("expected at least one series row")
+	}
+	id, err := store.FullPasses.RecordFullPass(t.Context(), scanbase.FullPassRequest{
+		Pass: scanbase.FullPassDraft{
+			ID:            "pass-unowed",
+			CanonicalPath: canonical,
+			Scanners:      []string{rows[0].ScannerID},
+			Trigger:       api.ScanTriggerManual,
+			RequestedAt:   cadence.Now(),
+		},
+	}, func(*scanbase.SeriesRow, string) bool { return false }, &rows[0])
+	testutil.FailErr(t, "record unowed full pass", err)
+	if id != "" {
+		t.Fatalf("pass id = %q, want empty when no scanner owes it", id)
+	}
+	passes, err := store.FullPasses.FullPassesForPath(t.Context(), canonical)
+	testutil.FailErr(t, "list full passes", err)
+	if len(passes) != 0 {
+		t.Fatalf("stored %d full passes, want none", len(passes))
+	}
+}

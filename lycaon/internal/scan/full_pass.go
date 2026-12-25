@@ -183,9 +183,12 @@ type FullPassRequest struct {
 	RequestersOf string
 }
 
+var errNoSeriesOwed = errors.New("no series owed full pass")
+
 // RecordFullPass stores the pass, its requesters and the series that owe it, all
 // or nothing, and returns the ID of the pass that took the request. owe changes
-// series for that pass as in ChangeSeries.
+// series for that pass as in ChangeSeries. When series are supplied and none
+// owes the pass, nothing is stored and an empty ID is returned.
 func (s *FullPassStore) RecordFullPass(ctx context.Context, request FullPassRequest, owe func(row *SeriesRow, passID string) bool, series ...*SeriesRow) (string, error) {
 	id := request.Pass.ID
 	change := seriesChange{store: s.series, rows: series}
@@ -208,8 +211,17 @@ func (s *FullPassStore) RecordFullPass(ctx context.Context, request FullPassRequ
 				return err
 			}
 		}
-		return change.applyTx(ctx, qtx, func(row *SeriesRow) bool { return owe(row, id) })
+		if err := change.applyTx(ctx, qtx, func(row *SeriesRow) bool { return owe(row, id) }); err != nil {
+			return err
+		}
+		if len(series) > 0 && len(change.changed) == 0 {
+			return errNoSeriesOwed
+		}
+		return nil
 	})
+	if errors.Is(err, errNoSeriesOwed) {
+		return "", nil
+	}
 	if err != nil {
 		return "", err
 	}

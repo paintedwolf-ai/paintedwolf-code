@@ -110,7 +110,7 @@ func (d rootDispatcher) enqueueCohort(ctx context.Context, generation dispatchGe
 			claims.releaseUndispatched(ctx, generation.canonical, row, enqueueErr)
 			continue
 		}
-		if err := claims.finishDispatch(ctx, row, record); err != nil {
+		if err := claims.finishDispatch(ctx, row, record, cohort.passID == "" && selection.BaseSnapshotID == ""); err != nil {
 			failures = append(failures, newDispatchFailure(row.ScannerID, err))
 			continue
 		}

@@ -103,4 +103,59 @@ func TestChangeBeforeTheFirstBaselineIsScanned(t *testing.T) {
 		testutil.FailErr(t, "canonical root", err)
 		requireScannedBy(t, j.store, canonical, "main.go", []string{"lycaon-sast", "lycaon-sca", "lycaon-secrets"})
 	})
+
+	// If the base snapshot is gone and the scan of pending paths is interrupted,
+	// those paths stay owed instead of being dropped.
+	t.Run("after missing base snapshot and interruption", func(t *testing.T) {
+		clock := newTestClock()
+		cadence, store := newTestCadence(t, clock)
+		dir := t.TempDir()
+		canonical, err := scanbase.CanonicalPath(dir)
+		testutil.FailErr(t, "canonical root", err)
+		j := &journey{cadence: cadence, store: store, clock: clock, dir: dir, canonical: canonical}
+		note("main.go")(t, j)
+		rows, err := store.Series.ListSeriesForPath(t.Context(), canonical)
+		testutil.FailErr(t, "list series", err)
+		for i := range rows {
+			row := rows[i]
+			row.LastCoveredSnapshotID = "missing-base-snapshot"
+			testutil.FailErr(t, "set missing base", store.Series.ChangeSeries(t.Context(), func(r *scanbase.SeriesRow) bool {
+				r.LastCoveredSnapshotID = "missing-base-snapshot"
+				return true
+			}, &row))
+		}
+		tick(t, j)
+		end(api.CodeScanStatusCanceled, scanbase.FailureInterrupted)(t, j)
+		tick(t, j)
+		scans, err := store.Reads.OpenScansForPath(t.Context(), canonical)
+		testutil.FailErr(t, "read scans after interruption", err)
+		if len(scans) != len(defaultTestRegistry().Scanners) {
+			t.Fatalf("%d scans run after interruption, want one of every scanner", len(scans))
+		}
+		for _, scan := range scans {
+			if scan.TargetKind != api.ScanTargetPaths || !slices.Equal(scan.TargetPaths, []string{"main.go"}) {
+				t.Fatalf("%s scans %v, want [main.go]", scan.ScannerID, scan.TargetPaths)
+			}
+		}
+	})
+
+	// Pre-baseline paths that disappeared before dispatch are dropped once baselined.
+	t.Run("deleted pre-baseline path does not linger", func(t *testing.T) {
+		clock := newTestClock()
+		cadence, store := newTestCadence(t, clock)
+		dir := t.TempDir()
+		canonical, err := scanbase.CanonicalPath(dir)
+		testutil.FailErr(t, "canonical root", err)
+		j := &journey{cadence: cadence, store: store, clock: clock, dir: dir, canonical: canonical}
+		note("gone.go")(t, j)
+		testutil.FailErr(t, "remove gone.go", os.Remove(filepath.Join(dir, "gone.go")))
+		tick(t, j)
+		rows, err := store.Series.ListSeriesForPath(t.Context(), canonical)
+		testutil.FailErr(t, "list series", err)
+		for _, row := range rows {
+			if row.LastCoveredSnapshotID == "" || len(row.DesiredPaths) != 0 {
+				t.Fatalf("%s after baseline of absent path = {base:%q paths:%v}, want base set and no desired paths", row.ScannerID, row.LastCoveredSnapshotID, row.DesiredPaths)
+			}
+		}
+	})
 }

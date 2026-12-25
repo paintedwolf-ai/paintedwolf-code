@@ -230,13 +230,16 @@ func restoreFrozenDispatch(row *scanbase.SeriesRow, now time.Time) {
 	row.DueAt = now
 }
 
-func (b claimBook) finishDispatch(ctx context.Context, claimed scanbase.SeriesRow, record *api.CodeScan) error {
+func (b claimBook) finishDispatch(ctx context.Context, claimed scanbase.SeriesRow, record *api.CodeScan, withoutBase bool) error {
 	if record == nil {
 		return fmt.Errorf("scanner %s enqueue returned no scan", claimed.ScannerID)
 	}
 	planner := seriesPlanner(b)
 	b.c.mu.Lock()
 	held, err := b.settleClaim(ctx, claimed, func(row *scanbase.SeriesRow) {
+		if withoutBase {
+			row.LastCoveredSnapshotID = ""
+		}
 		releaseClaim(row)
 		row.ConsecutiveFailures = 0
 		row.ClearUnavailable()

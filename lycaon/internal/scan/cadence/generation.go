@@ -130,13 +130,16 @@ func (b claimBook) finishBaselineDispatches(ctx context.Context, rows []scanbase
 	planner := seriesPlanner(b)
 	for _, frozen := range rows {
 		if _, err := b.settleClaim(ctx, frozen, func(row *scanbase.SeriesRow) {
-			releaseClaim(row)
-			row.ConsecutiveFailures = 0
-			row.ClearUnavailable()
 			row.LastCoveredSnapshotID = snapshot.ID
 			row.LastCoveredExecutionFingerprint = executions[row.ScannerID].Fingerprint
 			row.LastFileCount = snapshot.FileCount
+			releaseClaim(row)
+			row.ConsecutiveFailures = 0
+			row.ClearUnavailable()
 			planner.rearmHeldDesireLocked(row)
+			if !row.WantsDispatch() {
+				dropComparablePaths(row)
+			}
 		}); err != nil {
 			slog.WarnContext(ctx, "record scan series base", "scanner_id", frozen.ScannerID, "error", err)
 		}
