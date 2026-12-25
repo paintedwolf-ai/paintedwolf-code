@@ -40,7 +40,8 @@ func (e Entry) RootID() string { return e.root.ID }
 
 // Visible snapshots only current active identities and the records entry.
 // Listing never opens the storage broker. Direct stat requires the
-// additional dependency check.
+// additional dependency check. A database whose folder is being moved is
+// listed and stays closed.
 func (f *Frame) Visible(ctx context.Context) ([]Entry, error) {
 	if f == nil {
 		return nil, ErrUnavailable
@@ -48,11 +49,13 @@ func (f *Frame) Visible(ctx context.Context) ([]Entry, error) {
 	keys := []string{f.records.Key}
 	entries := []Entry{f.records}
 	for _, entry := range f.entries {
-		if !entry.root.Visible || entry.root.Frozen {
+		if !entry.root.Visible {
 			continue
 		}
 		entries = append(entries, entry)
-		keys = append(keys, entry.Key)
+		if !entry.root.Frozen {
+			keys = append(keys, entry.Key)
+		}
 	}
 	if err := f.Guard(ctx, keys, func() error { return nil }); err != nil {
 		return nil, err

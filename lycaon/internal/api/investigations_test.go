@@ -213,7 +213,8 @@ func TestInvestigationRoute(t *testing.T) {
 	send(e.sessionID, &wrong, false)
 	for _, action := range []string{"", "invalid", "check"} {
 		attempt := fork
-		attempt.Action = action
+		// A check closes its operation, so the transfer below has its own.
+		attempt.Action, attempt.OperationID = action, uuid.NewString()
 		send(e.sessionID, &attempt, false)
 	}
 	if next := review(false, "tasks"); next.Digest != fork.Digest {
