@@ -379,8 +379,9 @@ func TestPersonCancelsStoredRename(t *testing.T) {
 	testutil.FailErr(t, "budget", err)
 	operand, err := frame.ReviewOperand(entry, budget, true)
 	testutil.FailErr(t, "review operand", err)
-	_, err = shell.Inspect(ctx, operand)
-	testutil.FailErr(t, "inspect database", err)
+	lease, err := operand.Broker.Open(ctx, operand.Args[0], false)
+	testutil.FailErr(t, "open database", err)
+	testutil.FailErr(t, "close database", lease.Close())
 	reviews, err := frame.Reviews(entry.Key, budget, func(context.Context, relation.Intent) (relation.Preview, []string, error) {
 		return relation.Preview{Digest: strings.Repeat("d", 64), Hunks: []relation.Hunk{{Path: "a.go", End: 1, Original: "X", Replacement: "Y", Digest: "source"}}}, []string{"v1"}, nil
 	})
