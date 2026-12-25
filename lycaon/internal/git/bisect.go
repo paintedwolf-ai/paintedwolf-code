@@ -116,7 +116,7 @@ func ReadBisect(ctx context.Context, dir string) (BisectState, error) {
 func readBisectRefsFast(dir string, state *BisectState) (bool, error) {
 	repo, err := gitrepo.Discover(dir)
 	if err != nil || repo.CommonDir == "" {
-		return false, nil
+		return false, nil //nolint:nilerr // Fall back to Git when repository discovery fails.
 	}
 	if hasBisect, err := packedRefsHave(repo.CommonDir, "refs/bisect/"); err != nil || hasBisect {
 		return false, nil //nolint:nilerr // Fall back to Git when packed-refs cannot be read directly.
