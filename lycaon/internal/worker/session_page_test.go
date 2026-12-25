@@ -14,7 +14,7 @@ import (
 
 func TestSessionWorkerPagesPreserveScopeAndHistoryBoundary(t *testing.T) {
 
-	queue, tasks := newMatrixQueue(t)
+	_, queue, tasks := newMatrixQueue(t)
 	enqueue := func(created time.Time) string {
 		id, err := queue.Enqueue(t.Context(), api.WorkerTask{
 			ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID, AgentType: "implementer",
@@ -69,7 +69,7 @@ func TestSessionWorkerPagesPreserveScopeAndHistoryBoundary(t *testing.T) {
 
 func TestSessionWorkerPageLimitContract(t *testing.T) {
 
-	queue, tasks := newMatrixQueue(t)
+	_, queue, tasks := newMatrixQueue(t)
 	_, err := queue.Enqueue(t.Context(), api.WorkerTask{
 		ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID, AgentType: "implementer",
 		Prompt: "page fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal,
@@ -95,7 +95,7 @@ func TestSessionWorkerPageLimitContract(t *testing.T) {
 }
 
 func TestSessionWorkerPageFamilyScopeIncludesGrandchildrenAndRejectsMismatchedCursor(t *testing.T) {
-	queue, tasks := newMatrixQueue(t)
+	_, queue, tasks := newMatrixQueue(t)
 	ctx := t.Context()
 	base := time.Now().UTC().Add(-time.Minute)
 

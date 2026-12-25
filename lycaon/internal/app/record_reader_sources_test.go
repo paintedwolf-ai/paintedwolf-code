@@ -111,11 +111,11 @@ func newOverlayFixture(t *testing.T) *overlayFixture {
 	testdbseed.InsertSessionWithRoot(t, sqlDB, "sess-coord", testdbseed.DefaultProjectID, t.TempDir())
 	f := &overlayFixture{workerPair: newWorkerPair(t, sqlDB, api.WorkerTask{}, api.WorkerTask{})}
 	settle := func(chat workerChat, checkpointID string) string {
-		result := f.finish(t, chat)
 		// No branch runs here: the stub below serves the checkpoint.
-		_, err := sqlDB.ExecContext(t.Context(), `UPDATE worker_rounds SET checkpoint_id = ? WHERE job_id = ?`, checkpointID, chat.jobID)
-		testutil.FailErr(t, "name the round's checkpoint", err)
-		return result
+		return workerseed.FinishWithChanges(t, sqlDB, workerseed.Claim(t, f.queue, chat.jobID), api.WorkerResult{
+			Status:           "complete",
+			CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete", Brief: "completed work"},
+		}, checkpointID).ResultID
 	}
 	f.firstResult, f.secondResult = settle(f.first, "ckpt-1"), settle(f.second, "ckpt-missing")
 	next := func(chat workerChat) string {
@@ -456,8 +456,8 @@ func newBoundWorkerFixture(t *testing.T) *boundWorkerFixture {
 		{ID: "root-hid", Label: "hidden", Path: rootHidden, Outside: true},
 	}
 	for _, chat := range []workerChat{f.first, f.second} {
-		f.finish(t, chat)
 		f.message(t, chat.workerID, "op-message-"+chat.jobID, "round one of "+chat.jobID)
+		f.finish(t, chat)
 	}
 
 	findingsStore := findings.NewSQLStore(sqlDB)
@@ -563,6 +563,9 @@ func TestWorkerPathsNameTheRootThatHoldsEachFile(t *testing.T) {
 
 func TestLongWorkerConversationKeepsItsFirstMessage(t *testing.T) {
 	f := newBoundWorkerFixture(t)
+	workerseed.SendNext(t, f.database, f.queue, f.first.workerID, api.WorkerTask{
+		ParentSessionID: "sess-coord", ChildSessionID: f.first.sessionID, AgentType: "implementer", Prompt: "p", Brief: "b",
+	})
 	for i := range workerrecords.MaxPageMessages + 5 {
 		f.message(t, f.first.workerID, fmt.Sprintf("op-long-%d", i), "more")
 	}
