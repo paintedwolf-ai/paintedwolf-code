@@ -19,7 +19,6 @@ import { stubClient, type ClientStubs } from "../../test/client-fixture.ts";
 import { toolApprovalFixture } from "../../chat/checkpoint/approval-test-fixtures.ts";
 import type { PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.ts";
 import { noticeActions, resetNoticeActionSinksForTest } from "../../notices/notice-actions.ts";
-import { applyTurnOutcome, resetTurnOutcomesForTests } from "../../chat/recovery/turn-outcome.ts";
 import { focusRegion } from "../../shortcuts/focus-region.ts";
 import type { Message, PendingFeedback, Session, WorkflowRun, WorkflowSummary } from "../../api/types.ts";
 
@@ -150,7 +149,6 @@ beforeEach(() => {
   syncChatPrefsFromSnapshot();
   runRewind.mockClear();
   alignRevealTarget.mockClear();
-  resetTurnOutcomesForTests();
   resetNoticeActionSinksForTest();
 });
 
@@ -382,12 +380,14 @@ describe("ChatView composer", () => {
 });
 
 describe("ChatView transcript", () => {
-  it("offers retry when an interrupted turn made no progress", async () => {
-    const { appStore, onSend } = mountChat();
+  it.each([
+    ["turn_error", "turn-error-retry"],
+    ["interrupted", "turn-interrupted-retry"],
+  ] as const)("opens on a turn that ended with %s and no progress, and retries it", async (outcome, retry) => {
+    const { appStore, onSend } = mountChat({ session: { idle_disposition: outcome } });
     seedTranscript(appStore, { reply: false });
-    applyTurnOutcome({ id: SESSION, status: "idle", idle_disposition: "interrupted" });
 
-    fireEvent.click(await screen.findByTestId("turn-interrupted-retry"));
+    fireEvent.click(await screen.findByTestId(retry));
     flush();
     await waitFor(() => expect(onSend).toHaveBeenCalledWith(expect.objectContaining({
       text: "Summarize the release notes",
@@ -397,9 +397,8 @@ describe("ChatView transcript", () => {
 
   it("offers to continue or rewind an interrupted turn that made progress", async () => {
     const previewSessionRewind = vi.fn(async () => ({ plan_digest: "digest-1", files: [], issues: [], truncated_message_count: 1 }));
-    const { appStore, onSend } = mountChat({ client: { previewSessionRewind } });
+    const { appStore, onSend } = mountChat({ client: { previewSessionRewind }, session: { idle_disposition: "interrupted" } });
     seedTranscript(appStore);
-    applyTurnOutcome({ id: SESSION, status: "idle", idle_disposition: "interrupted" });
 
     fireEvent.click(await screen.findByTestId("turn-interrupted-keep-going"));
     flush();

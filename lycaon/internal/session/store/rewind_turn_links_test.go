@@ -42,7 +42,13 @@ func TestRewindRemovesTurnsThroughTheirModelOutputs(t *testing.T) {
 					t.Fatalf("rewind from row %d left turns %v, want %v", anchor, got, want)
 				}
 			}
+			testutil.FailErr(t, "record outcome", st.Sessions.SetSessionIdle(t.Context(), sessionID, api.SessionIdleDispositionTurnError))
 			rewindFrom(t, st, sessionID, rows[0].messageID)
+			chat, err := st.Sessions.Get(t.Context(), sessionID)
+			testutil.FailErr(t, "read rewound chat", err)
+			if chat.IdleDisposition != "" {
+				t.Fatalf("rewound chat still states %q for a removed turn", chat.IdleDisposition)
+			}
 			if got := turnsLeftAfterRewind(t, st, sessionID, 1); len(got) != 0 {
 				t.Fatalf("committed rewind left turns %v", got)
 			}

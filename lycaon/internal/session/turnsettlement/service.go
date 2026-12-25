@@ -18,7 +18,7 @@ import (
 
 type Sessions interface {
 	Get(context.Context, string) (*api.Session, error)
-	SetSessionStatus(context.Context, string, api.SessionStatus) error
+	SetSessionIdle(context.Context, string, api.SessionIdleDisposition) error
 }
 type Gate interface {
 	InProgress(context.Context, string) bool

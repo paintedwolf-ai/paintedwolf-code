@@ -18,7 +18,7 @@ SELECT id FROM sessions WHERE scratch_name = ? AND scratch_name != '';
 SELECT s.id, s.title, s.project_id, s.owner_person_id, s.workspace_root_id, s.posture,
        s.workflow_id, s.workflow_version, s.agent_type, s.provider_id, s.model, s.parent_session_id,
        s.compaction_generation, s.status, s.created_at, s.activity_at, s.updated_at, s.archived_at,
-       s.pin_rank, s.seen_at, s.root_session_id,
+       s.pin_rank, s.seen_at, s.root_session_id, s.idle_disposition,
        CAST(COALESCE(root.mode, '') AS TEXT) AS effective_mode,
        CAST(COALESCE(root.started, 0) AS INTEGER) AS effective_started
 FROM sessions s
@@ -29,7 +29,7 @@ WHERE s.id = ?;
 SELECT s.id, s.title, s.project_id, s.owner_person_id, s.workspace_root_id, s.posture,
        s.workflow_id, s.workflow_version, s.agent_type, s.provider_id, s.model, s.parent_session_id,
        s.compaction_generation, s.status, s.created_at, s.activity_at, s.updated_at, s.archived_at,
-       s.pin_rank, s.seen_at, s.root_session_id,
+       s.pin_rank, s.seen_at, s.root_session_id, s.idle_disposition,
        CAST(COALESCE(root.mode, '') AS TEXT) AS effective_mode,
        CAST(COALESCE(root.started, 0) AS INTEGER) AS effective_started
 FROM sessions s
@@ -94,7 +94,8 @@ UPDATE sessions SET activity_at = sqlc.arg(at), updated_at = sqlc.arg(at) WHERE 
 UPDATE sessions SET
     project_id = sqlc.arg(project_id), posture = sqlc.arg(posture), agent_type = sqlc.arg(agent_type),
     provider_id = sqlc.arg(provider_id), model = sqlc.arg(model),
-    title = sqlc.arg(title), status = sqlc.arg(status), compaction_generation = sqlc.arg(compaction_generation),
+    title = sqlc.arg(title), status = sqlc.arg(status),
+    idle_disposition = sqlc.narg(idle_disposition), compaction_generation = sqlc.arg(compaction_generation),
     archived_at = sqlc.narg(archived_at), updated_at = sqlc.arg(updated_at),
     status_changed_at = CASE
         WHEN status = sqlc.arg(status) THEN status_changed_at ELSE sqlc.arg(updated_at)
@@ -141,6 +142,9 @@ UPDATE sessions SET pin_rank = NULL WHERE project_id = ? AND pin_rank IS NOT NUL
 -- name: UpdateSessionTitleIfUnset :execrows
 UPDATE sessions SET title = ?, updated_at = ?
 WHERE id = ? AND (title IS NULL OR TRIM(title) = '');
+
+-- name: ClearSessionIdleDisposition :exec
+UPDATE sessions SET idle_disposition = NULL WHERE id = ?;
 
 -- Permanent opener identities survive earlier rewinds.
 -- name: GetSessionUserTurnOrdinal :one

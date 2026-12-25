@@ -2,6 +2,7 @@ package projectcontrol
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -77,13 +78,23 @@ func (m *Service) forceCancelDependents(ctx context.Context, projectID, rootID s
 		}
 		_, _ = m.RejectOverlay(ctx, sessionID, overlayID, reason)
 	}
+	var errs []error
 	for _, sess := range dependents.Sessions {
 		sessionID := strings.TrimSpace(sess.SessionID)
 		if sessionID == "" {
 			continue
 		}
 		_ = m.stops.Abort(ctx, sessionID, reason)
-		m.status.PublishIdle(ctx, sessionID, api.SessionIdleDispositionTurnError)
+		// The person did not stop this turn; it lost its folder.
+		if err := m.sessionStore.UpdateSession(ctx, sessionID, func(stopped *api.Session) {
+			if stopped.Status == api.SessionStatusIdle {
+				stopped.IdleDisposition = api.SessionIdleDispositionTurnError
+			}
+		}); err != nil {
+			errs = append(errs, fmt.Errorf("record lost folder for session %s: %w", sessionID, err))
+			continue
+		}
+		m.status.PublishIdle(ctx, sessionID)
 	}
 	if m.processes != nil {
 		stopReason := bgprocess.TerminationRootDetached
@@ -99,11 +110,11 @@ func (m *Service) forceCancelDependents(ctx context.Context, projectID, rootID s
 			})
 		}
 		if err := m.processes.Lifecycle.StopUnderRoot(ctx, projectID, m.projectSessionIDs(ctx, projectID), detachedPath, handles, stopReason); err != nil {
-			return err
+			return errors.Join(append(errs, err)...)
 		}
 	}
 	m.enqueueRootDetachCanceledKick(ctx, projectID, rootID, detachedLabel, dependents)
-	return nil
+	return errors.Join(errs...)
 }
 
 func (m *Service) projectSessionIDs(ctx context.Context, projectID string) map[string]struct{} {

@@ -13,7 +13,7 @@ import { TranscriptDayChip } from "../../chat/stream/transcript-day-chip.tsx";
 import type { createChatBlueprintState } from "../blueprint/chat-blueprint-state.ts";
 import type { createChatWorkflowState } from "./chat-workflow-state.ts";
 import { openInSearch } from "../../search/search-nav.ts";
-import { hasTurnOutcome, sessionIdleDisposition } from "../../chat/recovery/turn-outcome.ts";
+import { turnOutcome } from "../../chat/recovery/turn-outcome.ts";
 import { TurnOutcomeMarker } from "../transcript/TurnOutcomeMarker.tsx";
 import type { Accessor } from "solid-js";
 import type { ChatViewProps } from "./chat-view-props.ts";
@@ -106,6 +106,10 @@ export function ChatViewTranscript(options: TranscriptOptions) {
     isBlocked: (host: string) => blockedHosts().has(host.trim()),
   };
 
+  const outcome = () => {
+    const session = props.appStore.state.currentSession;
+    return session?.id === props.sessionId ? turnOutcome(session) : undefined;
+  };
   // Tail slots preserve transcript reading order.
   const transcriptTail: readonly TranscriptTailSlot[] = [
     {
@@ -113,10 +117,10 @@ export function ChatViewTranscript(options: TranscriptOptions) {
       present: () =>
         !chatLive() &&
         (props.appStore.state.pendingSends[props.sessionId]?.length ?? 0) === 0 &&
-        hasTurnOutcome(sessionIdleDisposition(props.sessionId)),
+        outcome() !== undefined,
       children: () => (
         <TurnOutcomeMarker
-          disposition={sessionIdleDisposition(props.sessionId)}
+          disposition={outcome()}
           hasProgress={turnHasProgress()}
           onRetry={() => void retryLastAsk()?.()}
           onKeepGoing={() => void keepGoingLastAsk()?.()}

@@ -77,7 +77,7 @@ components:
             pinned chats are renumbered 1…n.
     Session:
       x-go-generate: true
-      x-go-field-order: ["id", "title", "project_id", "owner_person_id", "workspace_root_id", "workspace_path", "posture", "mode", "started", "root_session_id", "agent_type", "provider_id", "model", "status", "parent_session_id", "compaction_generation", "untrusted_content", "current_turn", "prompt_pending", "ui", "archived_at", "pin_rank", "seen_at", "created_at", "activity_at", "updated_at"]
+      x-go-field-order: ["id", "title", "project_id", "owner_person_id", "workspace_root_id", "workspace_path", "posture", "mode", "started", "root_session_id", "agent_type", "provider_id", "model", "status", "idle_disposition", "parent_session_id", "compaction_generation", "untrusted_content", "current_turn", "prompt_pending", "ui", "archived_at", "pin_rank", "seen_at", "created_at", "activity_at", "updated_at"]
       type: object
       required:
       - id
@@ -136,6 +136,12 @@ components:
           type: string
         status:
           $ref: "#/components/schemas/SessionStatus"
+        idle_disposition:
+          readOnly: true
+          description: >-
+            How the session's last turn ended. Omitted while a turn runs and
+            when no turn has ended since the session was created or rewound.
+          $ref: '../session-idle-disposition.generated.yaml#/components/schemas/SessionIdleDisposition'
         title:
           type: string
           description: Display title (auto until the user renames); omitted until set

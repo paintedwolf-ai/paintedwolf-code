@@ -96,10 +96,10 @@ func (m *Recovery) idleInterruptedSession(ctx context.Context, sessionID string)
 	if err := m.transcript.WithdrawUnsettledDrafts(ctx, sessionID); err != nil {
 		return err
 	}
-	if err := m.sessionStore.SetSessionStatus(ctx, sessionID, api.SessionStatusIdle); err != nil {
+	if err := m.sessionStore.SetSessionIdle(ctx, sessionID, api.SessionIdleDispositionInterrupted); err != nil {
 		return err
 	}
-	m.status.PublishIdle(ctx, sessionID, api.SessionIdleDispositionInterrupted)
+	m.status.PublishIdle(ctx, sessionID)
 	return nil
 }
 

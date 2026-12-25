@@ -101,6 +101,27 @@ func (sub *sqlSubmissions) GetPromptSubmission(ctx context.Context, id string) (
 	return sub.core.promptSubmissionFromRow(ctx, row)
 }
 
+// TurnReceipts returns every receipt linked into the turn the given one opened,
+// in the order they were asked. A receipt that opened no turn stands alone.
+func (sub *sqlSubmissions) TurnReceipts(ctx context.Context, id string) ([]PromptSubmission, error) {
+	ids, err := sub.core.queries.ListTurnReceipts(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("list the receipts of a turn: %w", err)
+	}
+	if len(ids) == 0 {
+		ids = []string{id}
+	}
+	receipts := make([]PromptSubmission, 0, len(ids))
+	for _, linked := range ids {
+		row, err := sub.GetPromptSubmission(ctx, linked)
+		if err != nil {
+			return nil, err
+		}
+		receipts = append(receipts, *row)
+	}
+	return receipts, nil
+}
+
 func (sub *sqlSubmissions) ListQueuedUserPromptSubmissions(ctx context.Context, sessionID string) ([]PromptSubmission, error) {
 	rows, err := sub.core.queries.ListQueuedUserPromptSubmissionsBySession(ctx, sessionID)
 	if err != nil {

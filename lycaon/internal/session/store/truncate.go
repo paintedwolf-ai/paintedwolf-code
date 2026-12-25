@@ -60,6 +60,9 @@ func truncateMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, sessionID, 
 	if err != nil {
 		return 0, nil, nil, err
 	}
+	if err := qtx.ClearSessionIdleDisposition(ctx, sessionID); err != nil {
+		return 0, nil, nil, err
+	}
 	row, err := qtx.GetSession(ctx, sessionID)
 	if err != nil {
 		return 0, nil, nil, err

@@ -33,23 +33,24 @@ func (m *Status) PublishBusy(ctx context.Context, sess *api.Session, preview str
 	m.events.PublishSession(ctx, sess.ProjectID, sess.ID, api.SessionStatusBusy, preview)
 }
 
-func (m *Status) PublishIdle(ctx context.Context, sessionID string, disposition api.SessionIdleDisposition) {
-	m.PublishIdleWithMessage(ctx, sessionID, disposition, "")
+// PublishIdle announces the turn end the session records.
+func (m *Status) PublishIdle(ctx context.Context, sessionID string) {
+	m.PublishIdleWithMessage(ctx, sessionID, "")
 }
 
-func (m *Status) PublishIdleWithMessage(ctx context.Context, sessionID string, disposition api.SessionIdleDisposition, messageOverride string) {
+func (m *Status) PublishIdleWithMessage(ctx context.Context, sessionID, messageOverride string) {
 	if m == nil || m.events == nil || (m.sessionStore == nil || m.transcriptStore == nil) {
 		return
 	}
 	updated, err := m.sessionStore.Get(ctx, sessionID)
-	if err != nil {
+	if err != nil || updated.Status != api.SessionStatusIdle {
 		return
 	}
 	lastMessage := strings.TrimSpace(messageOverride)
 	if lastMessage == "" {
 		lastMessage = LastAssistantMessageContent(ctx, m.transcriptStore, sessionID)
 	}
-	m.events.PublishSessionIdle(ctx, updated.ProjectID, sessionID, lastMessage, disposition)
+	m.events.PublishSessionIdle(ctx, updated.ProjectID, sessionID, lastMessage, updated.IdleDisposition)
 }
 
 // LastAssistantMessageContent is the idle preview. A read failure yields an

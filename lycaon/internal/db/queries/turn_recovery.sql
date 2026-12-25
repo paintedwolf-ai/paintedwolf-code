@@ -133,3 +133,7 @@ WHERE status IN (
       AND t.id = sqlc.arg(turn_id) AND t.active_attempt_id = sqlc.arg(attempt_id)
 );
 
+-- name: ListTurnReceipts :many
+SELECT opening.submission_id FROM turn_submissions member
+JOIN turn_submissions opening ON opening.turn_id = member.turn_id
+WHERE member.submission_id = ? ORDER BY opening.position;

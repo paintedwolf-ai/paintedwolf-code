@@ -257,6 +257,35 @@ func (q *Queries) ListRecoveringTurnsForSession(ctx context.Context, sessionID s
 	return items, nil
 }
 
+const listTurnReceipts = `-- name: ListTurnReceipts :many
+SELECT opening.submission_id FROM turn_submissions member
+JOIN turn_submissions opening ON opening.turn_id = member.turn_id
+WHERE member.submission_id = ? ORDER BY opening.position
+`
+
+func (q *Queries) ListTurnReceipts(ctx context.Context, submissionID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listTurnReceipts, submissionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var submission_id string
+		if err := rows.Scan(&submission_id); err != nil {
+			return nil, err
+		}
+		items = append(items, submission_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUnpublishedTurnAttempts = `-- name: ListUnpublishedTurnAttempts :many
 SELECT t.id AS turn_id, a.id AS attempt_id,
        CASE WHEN json_extract(a.checkpoint_json, '$.provider_completed_attempt_id') = a.id

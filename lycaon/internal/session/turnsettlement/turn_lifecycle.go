@@ -391,21 +391,21 @@ func (m *Service) settleEntry(ctx context.Context, sessionID string, entry defer
 			disposition = m.Disposition(true)
 		}
 	}
-	if err := m.store.SetSessionStatus(ctx, sessionID, api.SessionStatusIdle); err != nil {
+	if err := m.store.SetSessionIdle(ctx, sessionID, disposition); err != nil {
 		return fmt.Errorf("mark user turn idle: %w", err)
 	}
-	m.publishIdle(ctx, sessionID, disposition, entry.closeoutBlocked)
+	m.publishIdle(ctx, sessionID, entry.closeoutBlocked)
 	return nil
 }
 
-func (m *Service) publishIdle(ctx context.Context, sessionID string, disposition api.SessionIdleDisposition, blocked *promptresult.CloseoutBlocked) {
+func (m *Service) publishIdle(ctx context.Context, sessionID string, blocked *promptresult.CloseoutBlocked) {
 	m.deferredTurnSettlement.remove(sessionID)
 	m.Clocks.SessionIdle(ctx, sessionID)
 	messageOverride := ""
 	if blocked != nil {
 		messageOverride = blocked.Notice
 	}
-	m.status.PublishIdleWithMessage(ctx, sessionID, disposition, messageOverride)
+	m.status.PublishIdleWithMessage(ctx, sessionID, messageOverride)
 	m.ReconcileSandbox(ctx, sessionID)
 }
 
