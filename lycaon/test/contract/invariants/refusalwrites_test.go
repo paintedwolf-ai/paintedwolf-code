@@ -15,9 +15,15 @@ import (
 	"maps"
 )
 
+type Redirect struct {
+	Target     string
+	References []string
+}
+
 type ToolReject struct {
-	Code string
-	Data map[string]any
+	Code     string
+	Data     map[string]any
+	Redirect *Redirect
 }
 
 func (e *ToolReject) Error() string { return e.Code }
@@ -25,6 +31,11 @@ func (e *ToolReject) Error() string { return e.Code }
 func (e *ToolReject) Clone() *ToolReject {
 	clone := *e
 	clone.Data = maps.Clone(e.Data)
+	if e.Redirect != nil {
+		cp := *e.Redirect
+		cp.References = append([]string(nil), e.Redirect.References...)
+		clone.Redirect = &cp
+	}
 	return &clone
 }
 
@@ -170,6 +181,86 @@ import (
 			invariantstest.Expect(t, result, tc.outcome, tc.sites)
 			if tc.outcome == invariantstest.Violates {
 				invariantstest.ExpectSite(t, result.Violations, ownerFile, 8, "github.com/lycaon/lycaon/internal/owner.f")
+			}
+		})
+	}
+}
+
+func TestRefusalsThroughReturnedFactsAndNestedLists(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, refusalwrites.Family, "refusals-are-changed-only-as-copies")
+	const head = `package owner
+
+import (
+	"maps"
+
+	"github.com/lycaon/lycaon/internal/toolrejection"
+)
+
+var _ = maps.Clone[map[string]any]
+
+func facts(r *toolrejection.ToolReject) map[string]any { return r.Data }
+`
+	const ownerFile = "internal/owner/owner.go"
+	const funcKey = "github.com/lycaon/lycaon/internal/owner.f"
+	for name, tc := range map[string]struct {
+		source string
+		sites  int
+		line   int
+	}{
+		"returned facts shared": {
+			source: `func f(r *toolrejection.ToolReject) { facts(r)["place"] = 1 }`,
+			sites:  1,
+			line:   13,
+		},
+		"returned facts copied with Clone": {
+			source: `func f(r *toolrejection.ToolReject) { facts(r.Clone())["place"] = 1 }`,
+		},
+		"returned facts copied only on the outside": {
+			source: `func f(r *toolrejection.ToolReject) {
+	s := *r
+	s.Data = maps.Clone(r.Data)
+	if inner, ok := facts(&s)["inner"].(map[string]any); ok {
+		inner["place"] = 1
+	}
+}`,
+			sites: 1,
+			line:  17,
+		},
+		"nested list element shared": {
+			source: `func f(r *toolrejection.ToolReject) { r.Redirect.References[0] = "x" }`,
+			sites:  1,
+			line:   13,
+		},
+		"nested list element copied with Clone": {
+			source: `func f(r *toolrejection.ToolReject) { r = r.Clone(); r.Redirect.References[0] = "x" }`,
+		},
+		"nested list element on shallow refusal copy": {
+			source: `func f(r *toolrejection.ToolReject) { s := *r; s.Redirect.References[0] = "x" }`,
+			sites:  1,
+			line:   13,
+		},
+		"nested list element on shallow nested struct copy": {
+			source: `func f(r *toolrejection.ToolReject) { s := *r; p := *r.Redirect; s.Redirect = &p; s.Redirect.References[0] = "x" }`,
+			sites:  1,
+			line:   13,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			outcome := invariantstest.Passes
+			if tc.sites > 0 {
+				outcome = invariantstest.Violates
+			}
+			corpus := invariantstest.Fixture(t, map[string]string{
+				"lycaon/internal/toolrejection/tool_reject.go": refusalFixture,
+				"lycaon/" + ownerFile:                          head + "\n" + tc.source + "\n",
+			})
+			defer corpus.Close()
+			result := invariants.Evaluate(corpus, rule)
+			invariantstest.Expect(t, result, outcome, tc.sites)
+			if outcome == invariantstest.Violates {
+				invariantstest.ExpectSite(t, result.Violations, ownerFile, tc.line, funcKey)
 			}
 		})
 	}

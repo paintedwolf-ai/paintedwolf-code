@@ -33,8 +33,10 @@ type writers map[*ssa.Function]map[int]bool
 // made nor cloned, and those it cannot follow.
 func Scan(prog *ssa.Program, reject *types.Named, modulePrefix string) []Write {
 	t := &tracer{
-		reject: reject, modulePrefix: modulePrefix, summaries: map[question]origins{},
-		closures: map[*ssa.Function][]*ssa.MakeClosure{}, assigned: map[*ssa.Function][]*ssa.Store{},
+		reject: reject, modulePrefix: modulePrefix,
+		memberStructs: collectMemberStructs(reject, modulePrefix),
+		summaries:     map[question]origins{},
+		closures:      map[*ssa.Function][]*ssa.MakeClosure{}, assigned: map[*ssa.Function][]*ssa.Store{},
 		methods: map[string][]*ssa.Function{},
 	}
 	var functions []*ssa.Function
@@ -80,7 +82,7 @@ func Scan(prog *ssa.Program, reject *types.Named, modulePrefix string) []Write {
 	found := map[Write]bool{}
 	for _, c := range changes {
 		for o := range t.ask(c.target, c.aspect, c.at) {
-			if o.kind != made {
+			if o.isViolation() {
 				found[Write{Pos: c.pos, Func: origin0(c.at.Parent()).String(), Origin: strings.TrimSpace(o.String() + " " + c.through)}] = true
 			}
 		}
@@ -104,8 +106,7 @@ func (t *tracer) index(fn *ssa.Function) {
 				inner := instr.Fn.(*ssa.Function)
 				t.closures[inner] = append(t.closures[inner], instr)
 			case *ssa.Store:
-				_, name, ok := t.factField(instr.Addr)
-				if ok && name == "Data" || t.holdsRefusal(instr.Addr) {
+				if field, _, ok := t.factField(instr.Addr); ok && isMutableType(field.Type()) || t.holdsRefusal(instr.Addr) {
 					t.assigned[fn] = append(t.assigned[fn], instr)
 				}
 			}
@@ -205,14 +206,12 @@ func (t *tracer) changes(fn *ssa.Function, written writers) []change {
 					out = append(out, change{at: instr, pos: store.Pos(), target: field.X, aspect: refusal})
 				} else if t.holdsRefusal(store.Addr) {
 					out = append(out, change{at: instr, pos: store.Pos(), target: store.Addr, aspect: refusal})
-				} else if owner := t.nestedRefusalOwner(store.Addr); owner != nil {
-					out = append(out, change{at: instr, pos: store.Pos(), target: owner, aspect: refusal})
+				} else if base := t.memberStructBase(store.Addr); base != nil {
+					out = append(out, change{at: instr, pos: store.Pos(), target: base, aspect: container})
 				}
 			}
 			for _, target := range t.containerWrites(instr, written) {
-				if t.fromFacts(target, map[ssa.Value]bool{}) {
-					out = append(out, change{at: instr, pos: instr.Pos(), target: target, aspect: container})
-				}
+				out = append(out, change{at: instr, pos: instr.Pos(), target: target, aspect: container})
 			}
 			call, ok := instr.(ssa.CallInstruction)
 			if !ok {
@@ -225,7 +224,7 @@ func (t *tracer) changes(fn *ssa.Function, written writers) []change {
 				continue
 			}
 			for _, arg := range call.Common().Args {
-				if isContainer(arg.Type()) && t.fromFacts(arg, map[ssa.Value]bool{}) {
+				if isContainer(arg.Type()) {
 					out = append(out, change{at: instr, pos: instr.Pos(), target: arg, aspect: container, through: "and gave to " + calleeName(call.Common())})
 				}
 			}
@@ -246,17 +245,15 @@ func (t *tracer) hasUnbuiltLocalCallee(callees []*ssa.Function) bool {
 	return false
 }
 
-func (t *tracer) nestedRefusalOwner(address ssa.Value) ssa.Value {
+func (t *tracer) memberStructBase(address ssa.Value) ssa.Value {
 	if field, ok := address.(*ssa.FieldAddr); ok {
-		address = field.X
-	}
-	load, ok := address.(*ssa.UnOp)
-	if !ok || load.Op != token.MUL {
+		if t.isMemberStruct(field.X.Type()) {
+			return field.X
+		}
 		return nil
 	}
-	owner, _, ok := t.factField(load.X)
-	if !ok {
-		return nil
+	if t.isMemberStruct(address.Type()) {
+		return address
 	}
-	return owner.X
+	return nil
 }

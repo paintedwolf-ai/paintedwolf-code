@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
+	"strings"
 
 	"golang.org/x/tools/go/ssa"
 )
@@ -39,8 +40,13 @@ type origin struct {
 	aspect aspect
 	index  int
 	why    string
-	// deep reports that nothing inside is shared with another refusal.
-	deep bool
+	// shallow reports that the outer container was copied here (such as with
+	// maps.Clone or slices.Clone) while nested values may still be shared.
+	shallow bool
+}
+
+func (o origin) isViolation() bool {
+	return o.kind != made && o.kind != foreign && !(o.kind == param && o.aspect == container)
 }
 
 func (o origin) String() string {
@@ -85,9 +91,10 @@ type visit struct {
 // tracer follows values through one program. What a function returns is
 // answered from summaries that grow until none changes.
 type tracer struct {
-	reject       *types.Named
-	modulePrefix string
-	summaries    map[question]origins
+	reject        *types.Named
+	modulePrefix  string
+	memberStructs map[*types.Struct]bool
+	summaries     map[question]origins
 	closures  map[*ssa.Function][]*ssa.MakeClosure
 	// assigned are the statements of each function that replace a refusal or
 	// the whole map of its facts.
@@ -142,6 +149,70 @@ func (t *tracer) holdsRefusal(address ssa.Value) bool {
 	return !pointer && t.isRefusal(elem)
 }
 
+func collectMemberStructs(reject *types.Named, modulePrefix string) map[*types.Struct]bool {
+	members := map[*types.Struct]bool{}
+	seen := map[types.Type]bool{}
+	var walk func(types.Type)
+	walk = func(typ types.Type) {
+		typ = types.Unalias(typ)
+		if typ == nil || seen[typ] {
+			return
+		}
+		seen[typ] = true
+		switch typ := typ.(type) {
+		case *types.Pointer:
+			walk(typ.Elem())
+		case *types.Slice:
+			walk(typ.Elem())
+		case *types.Array:
+			walk(typ.Elem())
+		case *types.Map:
+			walk(typ.Elem())
+		case *types.Named:
+			if typ.Obj() == reject.Obj() {
+				return
+			}
+			if modulePrefix != "" {
+				pkg := typ.Obj().Pkg()
+				if pkg == nil || !strings.HasPrefix(pkg.Path(), modulePrefix) {
+					return
+				}
+			}
+			if st, ok := typ.Underlying().(*types.Struct); ok {
+				members[st] = true
+				walk(st)
+			}
+		case *types.Struct:
+			for i := range typ.NumFields() {
+				walk(typ.Field(i).Type())
+			}
+		}
+	}
+	if st, ok := reject.Underlying().(*types.Struct); ok {
+		walk(st)
+	}
+	return members
+}
+
+func (t *tracer) isMemberStruct(typ types.Type) bool {
+	if p, ok := types.Unalias(typ).(*types.Pointer); ok {
+		typ = p.Elem()
+	}
+	st, ok := typ.Underlying().(*types.Struct)
+	return ok && t.memberStructs[st]
+}
+
+func isMutableType(typ types.Type) bool {
+	if p, ok := types.Unalias(typ).(*types.Pointer); ok {
+		typ = p.Elem()
+	}
+	switch typ.Underlying().(type) {
+	case *types.Map, *types.Slice, *types.Pointer:
+		return true
+	}
+	return false
+}
+
 // factField returns the refusal and the field the address belongs to.
 func (t *tracer) factField(address ssa.Value) (*ssa.FieldAddr, string, bool) {
 	field, ok := address.(*ssa.FieldAddr)
@@ -171,7 +242,7 @@ func (t *tracer) trace(v ssa.Value, a aspect, at ssa.Instruction, seen map[visit
 	out := origins{}
 	if a == facts {
 		settled := false
-		if out, settled = t.storedFacts(v, at, seen); settled {
+		if out, settled = t.storedFacts(v, "", at, seen); settled {
 			return out
 		}
 	}
@@ -261,12 +332,9 @@ func (t *tracer) found(outer ssa.Value, a aspect, at ssa.Instruction, seen map[v
 	if a != container {
 		return keptIn("a map or a list")
 	}
-	if !t.fromFacts(outer, map[ssa.Value]bool{}) {
-		return one(origin{kind: foreign})
-	}
 	out := origins{}
 	for o := range t.trace(outer, container, at, seen) {
-		if o.kind == made && !o.deep {
+		if o.kind == made && o.shallow {
 			o = origin{kind: held, why: "whose nested values were not copied with Clone"}
 		}
 		out[o] = true
@@ -274,41 +342,13 @@ func (t *tracer) found(outer ssa.Value, a aspect, at ssa.Instruction, seen map[v
 	return out
 }
 
-// fromFacts reports that a container was read out of a refusal.
-func (t *tracer) fromFacts(v ssa.Value, seen map[ssa.Value]bool) bool {
-	if seen[v] {
-		return false
+func (t *tracer) traceField(ownerX ssa.Value, name string, at ssa.Instruction, seen map[visit]bool) origins {
+	out, settled := t.storedFacts(ownerX, name, at, seen)
+	if settled {
+		return out
 	}
-	seen[v] = true
-	switch v := v.(type) {
-	case *ssa.UnOp:
-		_, name, ok := t.factField(v.X)
-		if place, isPlace := v.X.(*ssa.IndexAddr); isPlace {
-			return t.fromFacts(place.X, seen)
-		}
-		return ok && name == "Data"
-	case *ssa.Phi:
-		return slices.ContainsFunc(v.Edges, func(e ssa.Value) bool { return t.fromFacts(e, seen) })
-	case *ssa.TypeAssert:
-		return t.fromFacts(v.X, seen)
-	case *ssa.Lookup:
-		return t.fromFacts(v.X, seen)
-	case *ssa.Slice:
-		return t.fromFacts(v.X, seen)
-	case *ssa.Extract:
-		switch tuple := v.Tuple.(type) {
-		case *ssa.TypeAssert:
-			return t.fromFacts(tuple.X, seen)
-		case *ssa.Lookup:
-			return t.fromFacts(tuple.X, seen)
-		case *ssa.Next:
-			over, ok := tuple.Iter.(*ssa.Range)
-			return ok && t.fromFacts(over.X, seen)
-		}
-	case *ssa.Call:
-		return isStandard(v.Common(), "maps", "Clone") && t.fromFacts(v.Common().Args[0], seen)
-	}
-	return false
+	out.add(t.trace(ownerX, facts, at, seen))
+	return out
 }
 
 func (t *tracer) allocated(v *ssa.Alloc, a aspect, seen map[visit]bool) origins {
@@ -384,8 +424,8 @@ func (t *tracer) loaded(v *ssa.UnOp, a aspect, at ssa.Instruction, seen map[visi
 		return t.captured(address, a, seen)
 	case *ssa.FieldAddr:
 		if owner, name, ok := t.factField(address); ok {
-			if a == container && name == "Data" {
-				return t.trace(owner.X, facts, v, seen)
+			if a == container {
+				return t.traceField(owner.X, name, v, seen)
 			}
 			return t.kept("a refusal", a)
 		}
@@ -393,6 +433,9 @@ func (t *tracer) loaded(v *ssa.UnOp, a aspect, at ssa.Instruction, seen map[visi
 			if out, found := t.localField(local, address.Field, a, seen); found {
 				return out
 			}
+		}
+		if a == container && t.isMemberStruct(address.X.Type()) {
+			return t.trace(address.X, container, v, seen)
 		}
 		return t.kept("the field "+fieldName(address.X.Type(), address.Field), a)
 	case *ssa.Global:
@@ -523,7 +566,7 @@ func (t *tracer) result(call *ssa.Call, index int, a aspect, seen map[visit]bool
 	case fn == nil:
 		return t.unknown("returned by "+calleeName(common), a)
 	case t.isClone(fn):
-		return one(origin{kind: made, deep: true})
+		return one(origin{kind: made})
 	case fn.Blocks == nil:
 		return t.standard(call, a, seen)
 	}
@@ -548,7 +591,12 @@ func (t *tracer) isClone(fn *ssa.Function) bool {
 func (t *tracer) standard(call *ssa.Call, a aspect, seen map[visit]bool) origins {
 	common := call.Common()
 	if a == container {
-		if isStandard(common, "maps", "Clone") || isStandard(common, "slices", "Clone") {
+		if (isStandard(common, "maps", "Clone") || isStandard(common, "slices", "Clone")) && len(common.Args) > 0 {
+			for o := range t.trace(common.Args[0], container, call, seen) {
+				if o.isViolation() || (o.kind == made && o.shallow) {
+					return one(origin{kind: made, shallow: true})
+				}
+			}
 			return one(origin{kind: made})
 		}
 		return one(origin{kind: foreign})
@@ -629,15 +677,18 @@ func (t *tracer) settle() {
 	}
 }
 
-// storedFacts looks for assignments of the whole map in this function. They
-// settle the question once one of them happens on every way to the read.
-func (t *tracer) storedFacts(value ssa.Value, at ssa.Instruction, seen map[visit]bool) (origins, bool) {
+// storedFacts looks for assignments of a refusal field or whole refusal in this
+// function. They settle the question once one of them happens on every way to the read.
+func (t *tracer) storedFacts(value ssa.Value, fieldName string, at ssa.Instruction, seen map[visit]bool) (origins, bool) {
 	out := origins{}
 	var reaching []*ssa.Store
 	settled := false
 	for _, store := range t.assigned[at.Parent()] {
 		target := store.Addr
-		if field, ok := target.(*ssa.FieldAddr); ok {
+		if field, name, ok := t.factField(target); ok {
+			if fieldName == "" || name != fieldName {
+				continue
+			}
 			target = field.X
 		}
 		if variableOf(target) == variableOf(value) && reaches(store, at) {
