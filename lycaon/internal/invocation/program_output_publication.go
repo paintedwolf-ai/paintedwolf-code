@@ -44,5 +44,29 @@ func (r *SQLRecorder) ProgramOutputPublicationFiles(ctx context.Context, session
 	return files, rows.Err()
 }
 
+// ListReleasingOutputSessions returns every session with kept output marked for
+// release, whether or not the session has an unfinished publication.
+func (r *SQLRecorder) ListReleasingOutputSessions(ctx context.Context) ([]string, error) {
+	rows, err := r.database.QueryContext(ctx, `SELECT DISTINCT i.session_id
+		FROM invocation_program_outputs o
+		JOIN invocation_programs p ON p.id = o.program_id
+		JOIN invocation_receipts i ON i.id = p.parent_receipt_id
+		WHERE o.state = 'releasing'
+		ORDER BY i.session_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var sessions []string
+	for rows.Next() {
+		var sessionID string
+		if err := rows.Scan(&sessionID); err != nil {
+			return nil, err
+		}
+		sessions = append(sessions, sessionID)
+	}
+	return sessions, rows.Err()
+}
+
 //go:embed output_publication_files.sql
 var outputPublicationFilesSQL string

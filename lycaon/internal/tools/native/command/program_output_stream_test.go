@@ -45,6 +45,10 @@ func (a *outputSpillAccount) ReserveKept(ctx context.Context, _ tooloutput.KeptP
 	return a.ReserveSpill(ctx, n)
 }
 
+func (a *outputSpillAccount) ReserveFreeKept(ctx context.Context, _ tooloutput.KeptPart, n int64) (func(), error) {
+	return a.ReserveSpill(ctx, n)
+}
+
 func TestProgramStreamPreservesBytesAndSnapshotBeyondFormerCeiling(t *testing.T) {
 	account := &outputSpillAccount{}
 	stream := newProgramStream(t.Context(), 32<<20, account, nil)

@@ -99,25 +99,41 @@ func (s *Space) ReserveRunning(ctx context.Context, bytes int64) (func(), error)
 	if bytes < 0 || s.running+bytes > most {
 		return nil, &LimitError{Maximum: most, Observed: s.running + bytes}
 	}
-	return s.admit(ctx, &s.running, s.limits.Total, bytes)
+	return s.admit(ctx, &s.running, s.limits.Total, bytes, true)
 }
 
-// ReserveText admits text that is cut where the room ends. The room that starts
-// the next command stays free.
+// ReserveText admits text that is cut where the room ends, making room if
+// needed. The room that starts the next command stays free.
 func (s *Space) ReserveText(ctx context.Context, bytes int64) (func(), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.admit(ctx, &s.storing, s.limits.Total-s.limits.Start, bytes)
+	return s.admit(ctx, &s.storing, s.limits.Total-s.limits.Start, bytes, true)
 }
 
-// ReserveEntry admits what a call cannot go on without.
+// ReserveFreeText admits text only from free room, never releasing kept output.
+// The room that starts the next command stays free.
+func (s *Space) ReserveFreeText(ctx context.Context, bytes int64) (func(), error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.admit(ctx, &s.storing, s.limits.Total-s.limits.Start, bytes, false)
+}
+
+// ReserveEntry admits what a call cannot go on without, making room if needed.
 func (s *Space) ReserveEntry(ctx context.Context, bytes int64) (func(), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.admit(ctx, &s.storing, s.limits.Total, bytes)
+	return s.admit(ctx, &s.storing, s.limits.Total, bytes, true)
 }
 
-func (s *Space) admit(ctx context.Context, account *int64, ceiling, bytes int64) (func(), error) {
+// ReserveFreeEntry admits entry bytes only from free room, never releasing kept
+// output.
+func (s *Space) ReserveFreeEntry(ctx context.Context, bytes int64) (func(), error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.admit(ctx, &s.storing, s.limits.Total, bytes, false)
+}
+
+func (s *Space) admit(ctx context.Context, account *int64, ceiling, bytes int64, allowEvict bool) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -125,7 +141,13 @@ func (s *Space) admit(ctx context.Context, account *int64, ceiling, bytes int64)
 	if bytes < 0 || reserved > ceiling {
 		return nil, &LimitError{Maximum: ceiling, Observed: reserved}
 	}
-	if err := s.makeRoom(ctx, ceiling, reserved); err != nil {
+	var err error
+	if allowEvict {
+		err = s.makeRoom(ctx, ceiling, reserved)
+	} else {
+		err = s.freeRoom(ctx, ceiling, reserved)
+	}
+	if err != nil {
 		return nil, err
 	}
 	*account += bytes
@@ -140,6 +162,22 @@ func (s *Space) admit(ctx context.Context, account *int64, ceiling, bytes int64)
 			}
 		})
 	}, nil
+}
+
+// freeRoom reports whether reserved bytes already fit beside kept output
+// without releasing anything.
+func (s *Space) freeRoom(ctx context.Context, ceiling, reserved int64) error {
+	if s.database == nil || s.kept >= 0 && s.kept+reserved <= ceiling {
+		return nil
+	}
+	if err := s.database.QueryRowContext(ctx, keptSQL, s.session).Scan(&s.kept); err != nil {
+		s.kept = -1
+		return fmt.Errorf("count the chat's kept output: %w", err)
+	}
+	if s.kept+reserved <= ceiling {
+		return nil
+	}
+	return &LimitError{Maximum: ceiling, Observed: s.kept + reserved}
 }
 
 // makeRoom gives up the texts kept longest until the rest fits beside reserved

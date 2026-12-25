@@ -273,3 +273,39 @@ func TestAbandonedPublicationOutputAgesWhileLiveAndStagedStay(t *testing.T) {
 		t.Fatal("evicted live or staged publication output")
 	}
 }
+
+func TestReserveFreeNeverDeletesKeptOutput(t *testing.T) {
+	c := newChat(t)
+	c.keep(t, "old", at(0), 60)
+	c.step(t, 1)
+	c.step(t, 2)
+
+	var removed []string
+	space := c.open(t, func(_ context.Context, id string) error {
+		removed = append(removed, id)
+		return nil
+	})
+
+	// Total=100, Start=10 -> text ceiling is 90, entry ceiling is 100, kept is 60.
+	relText, err := space.ReserveFreeText(t.Context(), 30)
+	testutil.FailErr(t, "free text within remaining room", err)
+	relText()
+
+	relEntry, err := space.ReserveFreeEntry(t.Context(), 40)
+	testutil.FailErr(t, "free entry within remaining room", err)
+	relEntry()
+
+	var limit *outputspace.LimitError
+	if _, err := space.ReserveFreeText(t.Context(), 31); !errors.As(err, &limit) {
+		t.Fatalf("ReserveFreeText beyond free room = %v; want *LimitError", err)
+	}
+	if _, err := space.ReserveFreeEntry(t.Context(), 41); !errors.As(err, &limit) {
+		t.Fatalf("ReserveFreeEntry beyond free room = %v; want *LimitError", err)
+	}
+	if len(removed) != 0 {
+		t.Fatalf("ReserveFree deleted outputs: %v", removed)
+	}
+	if got, want := c.states(t), "old present 60"; got != want {
+		t.Fatalf("states after ReserveFree = %s; want %s", got, want)
+	}
+}

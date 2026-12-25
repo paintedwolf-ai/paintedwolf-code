@@ -2,6 +2,7 @@ package invocation_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -216,5 +217,113 @@ func TestBatchReleaseOfSharedTextFreesAllRowsAndFiles(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type spaceAdmission struct{ space *outputspace.Space }
+
+func (a spaceAdmission) ReserveKept(ctx context.Context, part tooloutput.KeptPart, bytes int64) (func(), error) {
+	if part == tooloutput.KeptText {
+		return a.space.ReserveText(ctx, bytes)
+	}
+	return a.space.ReserveEntry(ctx, bytes)
+}
+
+func (a spaceAdmission) ReserveFreeKept(ctx context.Context, part tooloutput.KeptPart, bytes int64) (func(), error) {
+	if part == tooloutput.KeptText {
+		return a.space.ReserveFreeText(ctx, bytes)
+	}
+	return a.space.ReserveFreeEntry(ctx, bytes)
+}
+
+func TestRetainScreenedStreamAtLimitDoesNotDeleteOrCutOnSpeculation(t *testing.T) {
+	cases := []struct {
+		name      string
+		payload   []byte
+		textBytes int64
+	}{
+		{name: "empty", payload: nil, textBytes: 0},
+		{name: "short", payload: bytes.Repeat([]byte("a"), 100), textBytes: 200},
+		{name: "exact_block", payload: bytes.Repeat([]byte("b"), 64<<10), textBytes: 2 * (64 << 10)},
+	}
+	for _, tc := range cases {
+		for _, withOlder := range []bool{false, true} {
+			sub := tc.name + "_without_older"
+			if withOlder {
+				sub = tc.name + "_with_older"
+			}
+			t.Run(sub, func(t *testing.T) {
+				f := newOutputsFixture(t)
+				var olderKept int64
+				if withOlder {
+					_, err := f.outputs.Attach(t.Context(), f.program, invocation.RetainedOutput{
+						ExecutionID: f.call,
+						Stream:      "stdout",
+						Reference:   "output:older",
+						Complete:    true,
+					}, f.store(t, "older kept output"))
+					testutil.FailErr(t, "attach older output", err)
+					_, err = f.database.ExecContext(t.Context(), `UPDATE invocation_programs SET settled_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`, f.program)
+					testutil.FailErr(t, "settle older program", err)
+					for step := 1; step <= 2; step++ {
+						id := fmt.Sprintf("step-%d", step)
+						now := time.Now().UTC().Add(time.Duration(step) * time.Minute).Format(time.RFC3339Nano)
+						_, err := f.database.ExecContext(t.Context(), `INSERT INTO session_entries (id, session_id, ord, created_at) VALUES (?, ?, ?, ?)`, id, f.session, step, now)
+						testutil.FailErr(t, "insert session entry", err)
+						_, err = f.database.ExecContext(t.Context(),
+							`INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, seq, ord, ts, tool_calls_json)
+							VALUES (?, ?, ?, 'assistant', '', 'model', 'none', 'untrusted', ?, ?, ?, '[{}]')`,
+							id, id, f.session, step, step, now)
+						testutil.FailErr(t, "insert model step", err)
+					}
+					testutil.FailErr(t, "sum older kept", f.database.QueryRowContext(t.Context(), `SELECT COALESCE(SUM(retained_bytes), 0) FROM invocation_program_outputs`).Scan(&olderKept))
+					if olderKept <= 0 {
+						t.Fatalf("older kept bytes = %d, want > 0", olderKept)
+					}
+				}
+
+				// Frame bytes for a published entry (2 * RetainedFrameBytes) plus the exact
+				// text bytes the stream actually reads, with zero extra room for a speculative
+				// ahead-of-read block.
+				const entryFrame = 2 * tooloutput.RetainedFrameBytes
+				total := olderKept + entryFrame + tc.textBytes
+				space := f.recorder.OutputSpace(f.session, outputspace.Limits{Total: total, Result: 0, Start: 0})
+				var removed []string
+				testutil.FailErr(t, "connect output space", space.Connect(t.Context(), func(ctx context.Context, id string) error {
+					removed = append(removed, id)
+					return f.outputs.Remove(ctx, id)
+				}))
+
+				out, err := tooloutput.RetainScreenedStream(t.Context(), tooloutput.ScreenedReader(io.NopCloser(bytes.NewReader(tc.payload))), tooloutput.StreamSpillOptions{
+					Store:         blobstore.Store{Root: f.root, Dir: tooloutput.ToolOutputSpillDir},
+					ClaimID:       "stream-at-limit-" + sub,
+					MaximumBytes:  1 << 20,
+					PreviewBytes:  64,
+					Published:     true,
+					Admission:     spaceAdmission{space: space},
+					WorkingMemory: f.quota,
+					RetainedState: f.quota,
+				})
+				testutil.FailErr(t, "retain stream at limit", err)
+				defer func() { _ = out.Close() }()
+
+				if !out.Complete || out.Failure != nil {
+					t.Fatalf("stream at limit was cut: complete=%t failure=%v", out.Complete, out.Failure)
+				}
+				if out.Blob.Size != int64(len(tc.payload)) {
+					t.Fatalf("retained size = %d, want %d", out.Blob.Size, len(tc.payload))
+				}
+				if len(removed) != 0 {
+					t.Fatalf("older output deleted on speculation: removed=%v", removed)
+				}
+				if withOlder {
+					var present int
+					testutil.FailErr(t, "count present older rows", f.database.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM invocation_program_outputs WHERE state = 'present'`).Scan(&present))
+					if present != 1 {
+						t.Fatalf("older output state changed: present=%d, want 1", present)
+					}
+				}
+			})
+		}
 	}
 }

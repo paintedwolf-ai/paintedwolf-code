@@ -37,6 +37,11 @@ func (q *countedInputQuota) ReserveKept(ctx context.Context, part tooloutput.Kep
 	return q.inputCaptureQuota.ReserveKept(ctx, part, n)
 }
 
+func (q *countedInputQuota) ReserveFreeKept(ctx context.Context, part tooloutput.KeptPart, n int64) (func(), error) {
+	q.spillCalls++
+	return q.inputCaptureQuota.ReserveFreeKept(ctx, part, n)
+}
+
 func TestProgramSmallInputIsDurableInlineAndRecoversWithoutBlobClaim(t *testing.T) {
 	f := newProgramReceiptFixture(t)
 	quota := &countedInputQuota{}

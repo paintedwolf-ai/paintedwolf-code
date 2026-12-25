@@ -21,6 +21,9 @@ func (q *referenceQuota) ReserveKept(context.Context, KeptPart, int64) (func(), 
 	q.disk++
 	return func() { q.disk-- }, nil
 }
+func (q *referenceQuota) ReserveFreeKept(ctx context.Context, part KeptPart, n int64) (func(), error) {
+	return q.ReserveKept(ctx, part, n)
+}
 func (q *referenceQuota) ReserveProgramState(context.Context, int64) (func(), error) {
 	q.state++
 	return func() { q.state-- }, nil
@@ -191,6 +194,13 @@ func (a spaceKeptAdmission) ReserveKept(ctx context.Context, part KeptPart, byte
 		return a.space.ReserveText(ctx, bytes)
 	}
 	return a.space.ReserveEntry(ctx, bytes)
+}
+
+func (a spaceKeptAdmission) ReserveFreeKept(ctx context.Context, part KeptPart, bytes int64) (func(), error) {
+	if part == KeptText {
+		return a.space.ReserveFreeText(ctx, bytes)
+	}
+	return a.space.ReserveFreeEntry(ctx, bytes)
 }
 
 func TestLargestPublishedIncompressibleResultFitsBesideRunningPrograms(t *testing.T) {

@@ -7,7 +7,11 @@ import (
 
 // KeptAdmission admits what a stream leaves on disk before it is written.
 type KeptAdmission interface {
+	// ReserveKept admits bytes that are present, making room if needed.
 	ReserveKept(ctx context.Context, part KeptPart, bytes int64) (release func(), err error)
+	// ReserveFreeKept admits bytes in advance from free room only, never
+	// releasing kept output.
+	ReserveFreeKept(ctx context.Context, part KeptPart, bytes int64) (release func(), err error)
 }
 
 // KeptPart says what becomes of a stream that finds no room.
@@ -52,21 +56,27 @@ func newKeptRoom(ctx context.Context, admission KeptAdmission, published bool) (
 }
 
 // Grow makes room for text bytes beside the fixed cost of the entry.
+// Room reserved ahead of bytes comes only from free room; kept output is
+// released only for bytes that are already present.
 func (r *keptRoom) Grow(bytes int64) error {
 	if bytes <= r.reserved {
 		return nil
 	}
 	ahead := max(bytes, min(2*r.reserved, r.reserved+KeptStepBytes), keptFirstStep)
-	err := r.reserve(ahead - r.reserved)
-	if err != nil && ahead > bytes {
-		// The last bytes that fit need no room ahead of them.
-		return r.reserve(bytes - r.reserved)
+	if ahead > bytes {
+		if err := r.reserveWith(ahead-r.reserved, r.admission.ReserveFreeKept); err == nil {
+			return nil
+		}
 	}
-	return err
+	return r.reserve(bytes - r.reserved)
 }
 
 func (r *keptRoom) reserve(bytes int64) error {
-	release, err := r.admission.ReserveKept(r.ctx, r.part, bytes)
+	return r.reserveWith(bytes, r.admission.ReserveKept)
+}
+
+func (r *keptRoom) reserveWith(bytes int64, admit func(context.Context, KeptPart, int64) (func(), error)) error {
+	release, err := admit(r.ctx, r.part, bytes)
 	if err != nil {
 		return err
 	}

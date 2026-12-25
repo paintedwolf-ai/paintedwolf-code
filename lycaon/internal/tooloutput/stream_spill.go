@@ -224,10 +224,6 @@ func (r *spillInput) Read(b []byte) (int, error) {
 		return 0, io.EOF
 	}
 	b = b[:min(int64(len(b)), 64<<10, r.maximum-r.received+1)]
-	if err := r.room.Grow(r.diskBytes(int64(len(b)))); err != nil {
-		r.failure = err
-		return 0, io.EOF
-	}
 	n, err := r.source.Read(b)
 	if canceled := r.ctx.Err(); canceled != nil {
 		r.failure = canceled
@@ -237,9 +233,15 @@ func (r *spillInput) Read(b []byte) (int, error) {
 		r.failure = &StreamSpillLimitError{Maximum: r.maximum, Observed: r.received + int64(n)}
 		return 0, io.EOF
 	}
-	r.received += int64(n)
-	_, _ = r.digest.Write(b[:n])
-	r.display.observe(b[:n])
+	if n > 0 {
+		if growErr := r.room.Grow(r.diskBytes(int64(n))); growErr != nil {
+			r.failure = growErr
+			return 0, io.EOF
+		}
+		r.received += int64(n)
+		_, _ = r.digest.Write(b[:n])
+		r.display.observe(b[:n])
+	}
 	if errors.Is(err, io.EOF) {
 		r.eof = true
 	} else if err != nil {

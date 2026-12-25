@@ -30,9 +30,36 @@ func (r *ProgramRuntime) RecoverProgramPublications(ctx context.Context, outputD
 			after = key.ProgramID
 		}
 		if len(keys) < batchSize {
-			return nil
+			break
 		}
 	}
+	return r.recoverReleasingOutputs(ctx, outputDir)
+}
+
+func (r *ProgramRuntime) recoverReleasingOutputs(ctx context.Context, outputDir func(context.Context, string) (string, error)) error {
+	if r.Recorder == nil {
+		return nil
+	}
+	sessions, err := r.Recorder.ListReleasingOutputSessions(ctx)
+	if err != nil {
+		return err
+	}
+	for _, sessionID := range sessions {
+		dir, err := outputDir(ctx, sessionID)
+		if err != nil {
+			slog.WarnContext(ctx, "releasing command output remains pending", "session_id", sessionID, "error", err)
+			continue
+		}
+		outputs, err := r.sessionOutputs(ctx, sessionID, dir)
+		if err != nil {
+			slog.WarnContext(ctx, "releasing command output remains pending", "session_id", sessionID, "error", err)
+			continue
+		}
+		if err := r.sessionResources(sessionID).space.Connect(ctx, outputs.Remove); err != nil {
+			slog.WarnContext(ctx, "releasing command output remains pending", "session_id", sessionID, "error", err)
+		}
+	}
+	return nil
 }
 
 func (r *ProgramRuntime) recoverProgramPublication(ctx context.Context, key evidence.ProgramPublicationKey, outputDir func(context.Context, string) (string, error)) error {
@@ -107,11 +134,21 @@ func (s *sessionOutputResources) ReserveSpill(ctx context.Context, n int64) (fun
 	return release, spaceLimit(err)
 }
 
-// ReserveKept admits what an output leaves on disk.
+// ReserveKept admits what an output leaves on disk, making room if needed.
 func (s *sessionOutputResources) ReserveKept(ctx context.Context, part tooloutput.KeptPart, n int64) (func(), error) {
 	reserve := s.space.ReserveEntry
 	if part == tooloutput.KeptText {
 		reserve = s.space.ReserveText
+	}
+	release, err := reserve(ctx, n)
+	return release, spaceLimit(err)
+}
+
+// ReserveFreeKept admits bytes in advance from free room only.
+func (s *sessionOutputResources) ReserveFreeKept(ctx context.Context, part tooloutput.KeptPart, n int64) (func(), error) {
+	reserve := s.space.ReserveFreeEntry
+	if part == tooloutput.KeptText {
+		reserve = s.space.ReserveFreeText
 	}
 	release, err := reserve(ctx, n)
 	return release, spaceLimit(err)

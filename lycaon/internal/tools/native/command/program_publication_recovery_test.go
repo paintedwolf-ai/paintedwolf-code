@@ -17,8 +17,10 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/outputspace"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -393,4 +395,67 @@ func TestAbandonedPreparingPublicationAgesOut(t *testing.T) {
 			t.Fatalf("out-crash state = %q; want released", outState)
 		}
 	})
+}
+
+func TestRecoverProgramPublicationsFinishesReleasingOutputsWithoutPublication(t *testing.T) {
+	ctx := t.Context()
+	f := programtest.New(t, programtest.Options{})
+
+	// Run a real command so it produces retained output and published files, then
+	// delete its publication row and mark the output 'releasing' to simulate an
+	// interrupted deletion in a chat with no unfinished publication.
+	out, err := f.Runtime.Run(ctx, f.ToolContext(), command.CommandArgs{Command: "echo interrupted-release-body"})
+	testutil.FailErr(t, "run initial command", err)
+	if !strings.Contains(out, "interrupted-release-body") {
+		t.Fatalf("unexpected command output: %s", out)
+	}
+
+	var outputID, programID, executionID, stream, blobJSON string
+	testutil.FailErr(t, "read retained output row", f.Database.QueryRowContext(ctx,
+		`SELECT id, program_id, COALESCE(execution_id, ''), stream, blob_json FROM invocation_program_outputs WHERE stream = 'stdout' LIMIT 1`).
+		Scan(&outputID, &programID, &executionID, &stream, &blobJSON))
+	var ref tooloutput.RetainedStreamReference
+	testutil.FailErr(t, "decode blob json", json.Unmarshal([]byte(blobJSON), &ref.Blob))
+	blobPath := filepath.Join(f.Blobs.Root, filepath.FromSlash(ref.Blob.Rel))
+	if _, err := os.Lstat(blobPath); err != nil {
+		t.Fatalf("expected stored blob before restart at %s: %v", blobPath, err)
+	}
+	pub := scratch.CommandOutput{ProgramID: programID, ExecutionID: executionID, Stream: stream}
+	relPub, err := pub.Path()
+	testutil.FailErr(t, "published output path", err)
+	pubPath := filepath.Join(f.OutputDir, filepath.FromSlash(relPub))
+	if _, err := os.Lstat(pubPath); err != nil {
+		t.Fatalf("expected published copy before restart at %s: %v", pubPath, err)
+	}
+
+	_, err = f.Database.ExecContext(ctx, `DELETE FROM invocation_program_publications`)
+	testutil.FailErr(t, "remove all publications", err)
+	_, err = f.Database.ExecContext(ctx, `UPDATE invocation_program_outputs SET state = 'releasing' WHERE id = ?`, outputID)
+	testutil.FailErr(t, "mark output releasing", err)
+
+	// Restart without running any command: RecoverProgramPublications must clean
+	// up the releasing output and its files on disk.
+	restarted := &command.ProgramRuntime{
+		Recorder:   f.Recorder,
+		Provenance: f.Provenance,
+		Blobs:      f.Blobs,
+		Projector:  f.Projector,
+	}
+	testutil.FailErr(t, "recover after restart", restarted.RecoverProgramPublications(ctx, func(context.Context, string) (string, error) {
+		return f.OutputDir, nil
+	}))
+
+	var state string
+	var retained int64
+	testutil.FailErr(t, "read output state after restart", f.Database.QueryRowContext(ctx,
+		`SELECT state, retained_bytes FROM invocation_program_outputs WHERE id = ?`, outputID).Scan(&state, &retained))
+	if state != "released" || retained != 0 {
+		t.Fatalf("after restart: state=%q retained_bytes=%d; want released, 0", state, retained)
+	}
+	if _, err := os.Lstat(pubPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("published file still on disk after restart recovery: %v", err)
+	}
+	if _, err := os.Lstat(blobPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stored blob still on disk after restart recovery: %v", err)
+	}
 }

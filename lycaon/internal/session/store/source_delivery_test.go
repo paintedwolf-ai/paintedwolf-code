@@ -153,6 +153,9 @@ func (q *deliveryQuota) ReserveKept(context.Context, tooloutput.KeptPart, int64)
 	q.disk++
 	return func() { q.disk-- }, nil
 }
+func (q *deliveryQuota) ReserveFreeKept(ctx context.Context, part tooloutput.KeptPart, n int64) (func(), error) {
+	return q.ReserveKept(ctx, part, n)
+}
 func (q *deliveryQuota) ReserveBytes(_ context.Context, n int64) error { q.detector += n; return nil }
 func (q *deliveryQuota) ReleaseBytes(n int64)                          { q.detector -= n }
 

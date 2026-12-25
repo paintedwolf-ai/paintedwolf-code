@@ -20,6 +20,10 @@ func (q partialCaptureResources) ReserveKept(ctx context.Context, _ tooloutput.K
 	return q.ReserveProgramState(ctx, n)
 }
 
+func (q partialCaptureResources) ReserveFreeKept(ctx context.Context, _ tooloutput.KeptPart, n int64) (func(), error) {
+	return q.ReserveProgramState(ctx, n)
+}
+
 func partialEffectsCapture(t *testing.T, recorder *invocation.SQLRecorder, database db.Handle, program, session, project string) invocation.ProgramInputCapture {
 	t.Helper()
 	quota := partialCaptureResources{programDoorMemory(t)}
