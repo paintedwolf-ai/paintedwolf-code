@@ -1,6 +1,7 @@
 """Compare admission waits on one trace using two trusted verification checkouts."""
 
 import argparse
+import inspect
 import json
 import math
 from pathlib import Path
@@ -76,7 +77,7 @@ def _blocker_bucket(blocker):
     kind = blocker.get("kind")
     if kind in {"lock", "capture_lock"}:
         return "lock_wait"
-    if kind == "capacity":
+    if kind in {"capacity", "memory"}:
         return "resource_wait"
     if kind == "batch_limit":
         return "batch_limit_wait"
@@ -108,6 +109,16 @@ def replay(trace):
     header, begin, end, events, pressure_samples = read_trace_full(trace)
     limit = header["capacity"]
     batch_ceiling = header.get("batch_limit")
+    replay_memory = (
+        {"total_mib": header["memory_total_mib"], "available_mib": None, "operation_rss_mib": None}
+        if header.get("memory_total_mib") is not None
+        else {"total_mib": None, "available_mib": None, "operation_rss_mib": None}
+    )
+    mem_kw = (
+        {"memory": replay_memory}
+        if admission is not None and "memory" in inspect.signature(admission.decide_operation).parameters
+        else {}
+    )
     leases, jobs = prepare(events)
     grouped = {}
     for job in jobs:
@@ -182,7 +193,8 @@ def replay(trace):
             eligible = []
         elif admission is not None:
             eligible = admission.plan_batch_prefix(all_entries, records, capacity_limit=limit,
-                                                   batch_ceiling=batch_ceiling, pressure=pressure, now=now)
+                                                   batch_ceiling=batch_ceiling,
+                                                   pressure=pressure, now=now, **mem_kw)
         else:
             eligible = batch.batch_prefix(all_entries, records)
         for job in ready:
@@ -190,6 +202,20 @@ def replay(trace):
                 continue
             if job["capture"] and (not eligible or job["ticket"] != eligible[0]["compatibility"]):
                 continue
+            if admission is not None:
+                decision = admission.decide_operation(
+                    job, records, paused=False, capacity_limit=limit,
+                    pressure=pressure, now=now, **mem_kw,
+                )
+                if decision["admission_state"] != "admissible":
+                    continue
+                job["workers"] = decision["planned_grant"]
+                if decision.get("planned_memory_mib") is not None:
+                    job["memory_mib"] = decision["planned_memory_mib"]
+                if decision.get("memory_source") is not None:
+                    job["memory_source"] = decision["memory_source"]
+                launch(job, now)
+                break
             candidate = resources.allocated(job, records, limit)
             if resources.blocked_reason(candidate, records, now) is not None:
                 continue
@@ -206,7 +232,7 @@ def replay(trace):
                     ticket = req["ticket"]
                     decision = admission.decide_request(req, all_entries, records, paused=paused,
                                                         capacity_limit=limit, batch_ceiling=batch_ceiling,
-                                                        pressure=pressure, now=now)
+                                                        pressure=pressure, now=now, **mem_kw)
                     blocker = decision["first_blocker"]
                     if blocker is not None:
                         first_blockers.setdefault(ticket, blocker)
@@ -219,7 +245,8 @@ def replay(trace):
                     if parent.get("kind") == "invocation":
                         ticket = res["batch"]
                         decision = admission.decide_operation(res, records, paused=paused,
-                                                              capacity_limit=limit, now=now)
+                                                              capacity_limit=limit,
+                                                              pressure=pressure, now=now, **mem_kw)
                         blocker = decision["first_blocker"]
                         if blocker is not None:
                             first_blockers.setdefault(ticket, blocker)
@@ -292,23 +319,27 @@ def waits(leases, jobs, transitions, begin, *, events=None, wait_breakdown=None,
 
 
 def replay_snapshot(entries, operations, *, capacity_limit, paused=False, batch_ceiling=None,
-                    pressure=None, now=None):
+                    memory=None, pressure=None, memory_history=None, now=None):
     """Evaluate one frozen queue snapshot through the unified admission decision path."""
     from verification_lifecycle.admission import decide_operation, decide_request, host_snapshot
     snap = host_snapshot(entries, operations, paused=paused, capacity_limit=capacity_limit,
-                         batch_ceiling=batch_ceiling, pressure=pressure, now=now)
+                         batch_ceiling=batch_ceiling, memory=memory, pressure=pressure,
+                         memory_history=memory_history, now=now)
     request_decisions = {}
     for entry in entries:
         if entry.get("kind") == "request":
             request_decisions[entry["ticket"]] = decide_request(
                 entry, entries, operations, paused=paused, capacity_limit=capacity_limit,
-                batch_ceiling=batch_ceiling, pressure=pressure, snapshot=snap, now=snap["sampled_at"])
+                batch_ceiling=batch_ceiling, memory=memory, pressure=pressure,
+                memory_history=memory_history, snapshot=snap, now=snap["sampled_at"])
     operation_decisions = {
         op["ticket"]: decide_operation(op, operations, paused=paused, capacity_limit=capacity_limit,
+                                       memory=memory, pressure=pressure, memory_history=memory_history,
                                        snapshot=snap, now=snap["sampled_at"])
         for op in operations if op.get("ticket")
     }
-    return {"host": snap, "requests": request_decisions, "operations": operation_decisions}
+    public_snap = {k: v for k, v in snap.items() if not k.startswith("_")}
+    return {"host": public_snap, "requests": request_decisions, "operations": operation_decisions}
 
 
 def replay_admissions_snapshot(host_record, *, now=None):

@@ -9,77 +9,35 @@ Request lifecycle sources of truth:
   derived by `Queue.entries()` -> `recover_abandoned()`, `verification_resources.entries()`, and `subscribe()`.
 - done: sealed `<request>.json` receipt (and `finished.json`) in the batch directory with `<request>.lease`
   released; derived by `subscribe()`, `verification_jobs`, and `comparison.py`.
+
+Resource and memory sources of truth:
+- CPU worker capacity: `verification_resources.host_capacity()` (`PW_TEST_CAPACITY` / `PW_TEST_HOST`).
+- Physical RAM, enclosing cgroup limit, system reserve, and live available memory: `verification_lifecycle.memory.host_memory_mib()`.
+- Per-operation memory charge (`max(2 GiB * workers, floor, observed p95 * 1.25)`):
+  `verification_lifecycle.memory.operation_memory_charge()`, persisted on `<stage>.resource` (`memory_mib`,
+  `memory_source`, `memory_floor_mib`) and carried into nested children via `PW_TEST_RESOURCE_FD`.
+- Observed process-tree RSS peaks: `queue.history / "memory-peaks.json"` via `verification_history`.
+- Admission decisions (CPU + memory + locks + fairness + batch ceiling): this module (`choose_grant()`,
+  `check_schedulable()`, `decide_operation()`, `decide_request()`, `plan_batch_prefix()`, `can_start_capture()`,
+  `can_start_batch()`).
 """
 
-import inspect
-import os
-from pathlib import Path
 import time
 
 import verification_resources as resources
-from verification_lifecycle.grants import allocated, minimum
+from verification_lifecycle.grants import minimum
+from verification_lifecycle.memory import (
+    attribute_running_rss,
+    host_memory_mib,
+    is_unclassifiable_legacy,
+    memory_budget_mib,
+    operation_memory_charge,
+    system_reserve_mib,
+)
 from verification_lifecycle.thinmint import scheduler_revision
 
 MAX_REQUESTS = 32
 DEFAULT_MAX_ACTIVE_BATCHES = 8
-
-
-def _explain_block(candidate, records, now=None, *, capacity_limit=None):
-    fn = resources.explain_block
-    if capacity_limit is not None and "capacity_limit" in inspect.signature(fn).parameters:
-        return fn(candidate, records, now, capacity_limit=capacity_limit)
-    return fn(candidate, records, now)
-
-
-def _cgroup_memory_limit_bytes():
-    """Return a finite Linux cgroup memory limit in bytes, or None when unbounded/unavailable."""
-    for path_text in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
-        path = Path(path_text)
-        try:
-            raw = path.read_text(encoding="utf-8").strip()
-        except OSError:
-            continue
-        if not raw or raw == "max" or not raw.isdigit():
-            continue
-        value = int(raw)
-        # cgroup v1 reports values near 2^63 when effectively unlimited.
-        if 0 < value < (1 << 60):
-            return value
-    return None
-
-
-def host_memory_mib():
-    """Read physical/enclosing memory totals and available memory in MiB without raising."""
-    total_bytes = None
-    available_bytes = None
-    meminfo = Path("/proc/meminfo")
-    if meminfo.is_file():
-        try:
-            for line in meminfo.read_text(encoding="utf-8").splitlines():
-                key, _, rest = line.partition(":")
-                parts = rest.split()
-                if not parts or not parts[0].isdigit():
-                    continue
-                if key == "MemTotal":
-                    total_bytes = int(parts[0]) * 1024
-                elif key == "MemAvailable":
-                    available_bytes = int(parts[0]) * 1024
-        except OSError:
-            pass
-    if total_bytes is None:
-        try:
-            total_bytes = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-        except (AttributeError, ValueError, OSError):
-            total_bytes = None
-    cgroup_limit = _cgroup_memory_limit_bytes()
-    if cgroup_limit is not None:
-        total_bytes = cgroup_limit if total_bytes is None else min(total_bytes, cgroup_limit)
-        if available_bytes is not None:
-            available_bytes = min(available_bytes, total_bytes)
-    return {
-        "total_mib": total_bytes // (1 << 20) if total_bytes is not None else None,
-        "available_mib": available_bytes // (1 << 20) if available_bytes is not None else None,
-    }
 
 
 def batch_limit(capacity_limit=None, *, pressure=None):
@@ -88,29 +46,93 @@ def batch_limit(capacity_limit=None, *, pressure=None):
     return DEFAULT_MAX_ACTIVE_BATCHES
 
 
-def effective_operation_resources(operation):
-    """Return effective floor, requested maximum, and active grant for one operation."""
-    requested_max = operation.get("requested_max", operation.get("workers"))
+def memory_context(memory=None, *, pressure=None, dedicated=None, operations=None):
+    """Build one consistent memory accounting view for a frozen admission decision."""
+    is_dedicated = resources.dedicated_host() if dedicated is None else bool(dedicated)
+    if is_dedicated:
+        return {
+            "enforced": False,
+            "total_mib": None,
+            "available_mib": None,
+            "reserve_mib": None,
+            "budget_mib": None,
+            "critical_pressure": False,
+            "operation_rss_mib": None,
+        }
+    mem = host_memory_mib() if memory is None else dict(memory)
+    total_mib = mem.get("total_mib")
+    available_mib = mem.get("available_mib")
+    critical = bool(mem.get("critical_pressure", False))
+    rss_specified = "operation_rss_mib" in mem
+    operation_rss = mem.get("operation_rss_mib") if rss_specified else None
+    if pressure:
+        if pressure.get("memory_total_mib") is not None:
+            total_mib = pressure["memory_total_mib"]
+        if pressure.get("available_memory_mib") is not None:
+            available_mib = pressure["available_memory_mib"]
+        if pressure.get("memory_pressure_critical") is not None:
+            critical = bool(pressure["memory_pressure_critical"])
+        if "operation_rss_mib" in pressure:
+            rss_specified = True
+            operation_rss = pressure["operation_rss_mib"]
+    if not rss_specified and operations is not None:
+        operation_rss = attribute_running_rss(operations)
+    reserve_mib = system_reserve_mib(total_mib)
+    budget_mib = memory_budget_mib(total_mib)
     return {
-        "requested_max": requested_max,
-        "effective_min": minimum(operation) if operation.get("workers") is not None else None,
-        "current_grant": operation.get("workers") if operation.get("state") == "running" else None,
+        "enforced": True,
+        "total_mib": total_mib,
+        "available_mib": available_mib,
+        "reserve_mib": reserve_mib,
+        "budget_mib": budget_mib,
+        "critical_pressure": critical,
+        "operation_rss_mib": operation_rss,
     }
 
 
-def normalize_admission(spec):
-    """Return a normalized admission view with explicit floor and requested maximum."""
+def _snapshot_memory_context(snapshot, memory=None, pressure=None, dedicated=None, operations=None):
+    if snapshot is not None and "_mem_ctx" in snapshot and memory is None and pressure is None and dedicated is None:
+        return snapshot["_mem_ctx"]
+    return memory_context(memory=memory, pressure=pressure, dedicated=dedicated, operations=operations)
+
+
+def effective_operation_resources(operation, *, memory_history=None):
+    """Return effective floor, requested maximum, active grant, and memory charge for one operation."""
+    requested_max = operation.get("requested_max", operation.get("workers"))
+    workers = operation.get("workers")
+    charge_mib = None
+    charge_source = operation.get("memory_source")
+    if type(workers) is int and workers >= 1:
+        charge_mib, charge_source = operation_memory_charge(operation, memory_history=memory_history)
+    return {
+        "requested_max": requested_max,
+        "effective_min": minimum(operation) if workers is not None else None,
+        "current_grant": workers if operation.get("state") == "running" else None,
+        "memory_mib": charge_mib,
+        "memory_source": charge_source,
+    }
+
+
+def normalize_admission(spec, *, memory_history=None):
+    """Return a normalized admission view with explicit floor, requested maximum, and memory charge."""
     workers = spec["workers"]
     requested_max = spec.get("requested_max", workers)
+    charge_mib, charge_source = operation_memory_charge(spec, workers, memory_history=memory_history)
     normalized = {
         "locks": list(spec.get("locks", ())),
         "shared_locks": list(spec.get("shared_locks", ())),
         "workers": workers,
         "requested_max": requested_max,
         "effective_min": minimum(spec),
+        "memory_mib": charge_mib,
+        "memory_source": charge_source,
     }
+    if "name" in spec:
+        normalized["name"] = spec["name"]
     if "floor" in spec:
         normalized["floor"] = spec["floor"]
+    if "memory_floor_mib" in spec:
+        normalized["memory_floor_mib"] = spec["memory_floor_mib"]
     if "estimate" in spec:
         normalized["estimate"] = spec["estimate"]
     return normalized
@@ -125,25 +147,255 @@ def request_admissions_list(entry):
 
 
 def request_waiting_admissions(entry):
-    return [{**spec, "ticket": entry["ticket"], "name": entry["name"], "state": "queued",
-             "order": resources.order_of(entry)}
+    return [{**spec, "ticket": entry["ticket"], "name": spec.get("name") or entry["name"],
+             "state": "queued", "order": resources.order_of(entry)}
             for spec in request_admissions_list(entry)]
 
 
-def admission_block(entry, records, *, capacity_limit=None, now=None):
+def check_schedulable(candidate, *, capacity_limit=None, memory=None, pressure=None,
+                      memory_history=None, dedicated=None, mem_ctx=None):
+    """Return a permanent unschedulable blocker if no eligible width fits even alone, else None."""
+    limit = resources.capacity() if capacity_limit is None else capacity_limit
+    ctx = mem_ctx if mem_ctx is not None else memory_context(
+        memory=memory, pressure=pressure, dedicated=dedicated,
+    )
+    min_w = minimum(candidate)
+    max_w = candidate["workers"]
+    if min_w > limit:
+        min_charge, min_source = operation_memory_charge(candidate, min_w, memory_history=memory_history)
+        return {
+            "kind": "unschedulable",
+            "permanent": True,
+            "reason": f"requires at least {min_w} workers (host capacity {limit})",
+            "required_workers": min_w,
+            "host_workers": limit,
+            "required_memory_mib": min_charge,
+            "memory_source": min_source,
+        }
+    if not ctx["enforced"] or ctx["budget_mib"] is None:
+        return None
+    budget = ctx["budget_mib"]
+    smallest_charge = None
+    smallest_source = None
+    for width in range(min_w, min(max_w, limit) + 1):
+        charge, source = operation_memory_charge(candidate, width, memory_history=memory_history)
+        if smallest_charge is None or charge < smallest_charge:
+            smallest_charge, smallest_source = charge, source
+        if charge <= budget:
+            return None
+    return {
+        "kind": "unschedulable",
+        "permanent": True,
+        "reason": (f"requires {smallest_charge} MiB memory at width {min_w} "
+                   f"(budget {budget} MiB on {ctx['total_mib']} MiB host)"),
+        "required_workers": min_w,
+        "host_workers": limit,
+        "required_memory_mib": smallest_charge,
+        "memory_source": smallest_source,
+        "memory_budget_mib": budget,
+        "memory_total_mib": ctx["total_mib"],
+        "system_reserve_mib": ctx["reserve_mib"],
+    }
+
+
+def check_memory_fit(cand_charge_mib, cand_source, running, mem_ctx, *, memory_history=None):
+    """Enforce static ledger, live attributable available memory, OS critical pressure, and legacy safety."""
+    if not mem_ctx["enforced"]:
+        return None
+    for op in running:
+        if is_unclassifiable_legacy(op):
+            return {
+                "kind": "memory",
+                "memory_reason": "legacy_unclassifiable",
+                "reason": f"unclassifiable legacy operation: {op.get('name') or op.get('ticket')}",
+                "blocking_ticket": op.get("ticket"),
+                "required_memory_mib": cand_charge_mib,
+                "memory_source": cand_source,
+            }
+    running_charges = [
+        (op, operation_memory_charge(op, memory_history=memory_history)[0])
+        for op in running
+    ]
+    charged_mib = sum(charge for _, charge in running_charges)
+    budget = mem_ctx["budget_mib"]
+    if budget is not None and charged_mib + cand_charge_mib > budget:
+        return {
+            "kind": "memory",
+            "memory_reason": "budget",
+            "reason": f"memory budget ({charged_mib + cand_charge_mib} MiB > {budget} MiB)",
+            "required_memory_mib": cand_charge_mib,
+            "memory_source": cand_source,
+            "charged_memory_mib": charged_mib,
+            "memory_budget_mib": budget,
+            "free_memory_mib": max(0, budget - charged_mib),
+        }
+    rss_map = mem_ctx.get("operation_rss_mib")
+    attribution_valid = (
+        rss_map is not None
+        and all(op.get("ticket") in rss_map and rss_map[op["ticket"]] is not None for op in running)
+    )
+    available_mib = mem_ctx.get("available_mib")
+    reserve_mib = mem_ctx.get("reserve_mib")
+    if attribution_valid and available_mib is not None and reserve_mib is not None:
+        unconsumed_mib = sum(max(0, charge - rss_map[op["ticket"]]) for op, charge in running_charges)
+        projected_available = available_mib - unconsumed_mib - cand_charge_mib
+        if projected_available < reserve_mib:
+            return {
+                "kind": "memory",
+                "memory_reason": "available_memory",
+                "reason": (f"available memory ({projected_available} MiB projected < "
+                           f"{reserve_mib} MiB system reserve)"),
+                "required_memory_mib": cand_charge_mib,
+                "memory_source": cand_source,
+                "available_memory_mib": available_mib,
+                "unconsumed_memory_mib": unconsumed_mib,
+                "system_reserve_mib": reserve_mib,
+                "projected_available_mib": projected_available,
+            }
+    elif mem_ctx.get("critical_pressure"):
+        return {
+            "kind": "memory",
+            "memory_reason": "os_critical_pressure",
+            "reason": "critical OS memory pressure",
+            "required_memory_mib": cand_charge_mib,
+            "memory_source": cand_source,
+        }
+    return None
+
+
+def _check_width_blocker(trial, records, running, limit, mem_ctx, memory_history, now):
+    used = sum(entry["workers"] for entry in running)
+    free = max(0, limit - used)
+    for entry in running:
+        if resources.resource_conflict(trial, entry):
+            return {
+                "kind": "lock",
+                "reason": f"resource held by {entry['name']} ({entry['ticket']})",
+                "blocking_ticket": entry["ticket"],
+                "relevant_lock": resources._conflict_lock(trial, entry),
+                "lock_source": resources._entry_lock_source(entry),
+            }
+    if used + trial["workers"] > limit:
+        return {
+            "kind": "capacity",
+            "reason": "worker capacity",
+            "required_workers": trial["workers"],
+            "free_workers": free,
+        }
+    mem_blocker = check_memory_fit(
+        trial["memory_mib"], trial["memory_source"], running, mem_ctx, memory_history=memory_history,
+    )
+    if mem_blocker is not None:
+        return mem_blocker
+
+    budget = mem_ctx["budget_mib"] if mem_ctx["enforced"] else None
+    charge_fn = (
+        (lambda op, w=None: operation_memory_charge(op, w, memory_history=memory_history)[0])
+        if budget is not None else None
+    )
+    estimate = trial.get("estimate")
+    for entry in sorted(records, key=lambda item: (resources.order_of(item), item["ticket"])):
+        if entry["state"] != "queued" or not resources.precedes(entry, trial):
+            continue
+        beside_cpu = sum(other["workers"] for other in running if not resources.resource_conflict(entry, other))
+        cpu_conflict = beside_cpu + entry["workers"] + trial["workers"] > limit
+        mem_conflict = False
+        if budget is not None:
+            beside_mem = sum(
+                charge_fn(other, None) for other in running if not resources.resource_conflict(entry, other)
+            )
+            entry_mem = charge_fn(entry, minimum(entry))
+            mem_conflict = beside_mem + entry_mem + trial["memory_mib"] > budget
+        if not (resources.resource_conflict(trial, entry) or cpu_conflict or mem_conflict):
+            continue
+        start = resources.shadow_start(
+            entry, running, now, capacity_limit=limit,
+            memory_budget_mib=budget, memory_charge_fn=charge_fn,
+        )
+        if estimate is None or start is None or now + estimate > start:
+            detail = {
+                "kind": "earlier_operation",
+                "reason": f"earlier operation: {entry['name']} ({entry['ticket']})",
+                "blocking_ticket": entry["ticket"],
+                "earlier_operation": {"ticket": entry["ticket"], "name": entry["name"]},
+                "required_workers": trial["workers"],
+                "free_workers": free,
+            }
+            lock = resources._conflict_lock(trial, entry)
+            if lock is not None:
+                detail["relevant_lock"] = lock
+                source = resources._entry_lock_source(entry)
+                if source is not None:
+                    detail["lock_source"] = source
+            return detail
+    return None
+
+
+def choose_grant(candidate, operations, *, capacity_limit=None, mem_ctx=None,
+                 memory_history=None, now=None):
+    """Choose the largest legal width satisfying CPU, memory, locks, and fairness."""
+    now = time.time() if now is None else now
+    limit = resources.capacity() if capacity_limit is None else capacity_limit
+    ctx = mem_ctx if mem_ctx is not None else memory_context(operations=operations)
+    permanent = check_schedulable(candidate, capacity_limit=limit, mem_ctx=ctx, memory_history=memory_history)
+    if permanent is not None:
+        return None, permanent
+
+    running = [entry for entry in operations if entry.get("state") == "running"]
+    for entry in running:
+        if resources.resource_conflict(candidate, entry):
+            return None, {
+                "kind": "lock",
+                "reason": f"resource held by {entry['name']} ({entry['ticket']})",
+                "blocking_ticket": entry["ticket"],
+                "relevant_lock": resources._conflict_lock(candidate, entry),
+                "lock_source": resources._entry_lock_source(entry),
+            }
+
+    min_w = minimum(candidate)
+    max_w = candidate["workers"]
+    used = sum(entry["workers"] for entry in running)
+    free = max(0, limit - used)
+    if free < min_w:
+        widths = [max_w]
+    else:
+        widths = list(range(min(max_w, free), min_w - 1, -1))
+
+    last_blocker = None
+    for width in widths:
+        trial = dict(candidate) if width == max_w else {**candidate, "workers": width, "estimate": None}
+        charge_mib, charge_source = operation_memory_charge(trial, width, memory_history=memory_history)
+        trial["memory_mib"] = charge_mib
+        trial["memory_source"] = charge_source
+        blocker = _check_width_blocker(trial, operations, running, limit, ctx, memory_history, now)
+        if blocker is None:
+            return trial, None
+        last_blocker = blocker
+    return None, last_blocker
+
+
+def admission_block(entry, records, *, capacity_limit=None, mem_ctx=None, memory_history=None, now=None):
     """A request can make progress once any of its stages could start; the detail explains its first wait."""
     waiting = request_waiting_admissions(entry)
     if not waiting:
         return None
-    details = [_explain_block({**spec, "ticket": "~"}, records, now, capacity_limit=capacity_limit)
-               for spec in waiting]
+    ctx = mem_ctx if mem_ctx is not None else memory_context(operations=records)
+    details = []
+    for spec in waiting:
+        _, blocker = choose_grant({**spec, "ticket": "~"}, records, capacity_limit=capacity_limit,
+                                  mem_ctx=ctx, memory_history=memory_history, now=now)
+        details.append(blocker)
     return None if None in details else details[0]
 
 
-def plan_batch_prefix(entries, operations, *, capacity_limit=None, batch_ceiling=None, pressure=None, now=None):
+def plan_batch_prefix(entries, operations, *, capacity_limit=None, batch_ceiling=None,
+                      memory=None, pressure=None, memory_history=None, mem_ctx=None, now=None):
     """Batch membership is fixed before source capture. Invocations use their own reservations."""
     limit = resources.capacity() if capacity_limit is None else capacity_limit
     max_batches = batch_limit(limit, pressure=pressure) if batch_ceiling is None else batch_ceiling
+    ctx = mem_ctx if mem_ctx is not None else memory_context(
+        memory=memory, pressure=pressure, operations=operations,
+    )
     running = [e for e in entries if e.get("state") == "running" and e.get("kind") == "batch"]
     if len(running) >= max_batches:
         return []
@@ -152,7 +404,8 @@ def plan_batch_prefix(entries, operations, *, capacity_limit=None, batch_ceiling
                 and e["ticket"] not in assigned]
     older = []
     for start, candidate in enumerate(requests):
-        if admission_block(candidate, [*older, *operations], capacity_limit=limit, now=now) is None:
+        if admission_block(candidate, [*older, *operations], capacity_limit=limit,
+                           mem_ctx=ctx, memory_history=memory_history, now=now) is None:
             break
         older.extend(request_waiting_admissions(candidate))
     else:
@@ -167,47 +420,61 @@ def plan_batch_prefix(entries, operations, *, capacity_limit=None, batch_ceiling
 
 
 def capture_request_spec(entry):
-    return {"ticket": "~", "locks": ["snapshot"], "workers": 1, "order": resources.order_of(entry)}
+    return {"ticket": "~", "name": "Source capture", "locks": ["snapshot"], "workers": 1,
+            "order": resources.order_of(entry)}
 
 
-def can_start_capture(members, operations, *, capacity_limit=None, now=None):
+def can_start_capture(members, operations, *, capacity_limit=None, memory=None, pressure=None,
+                      memory_history=None, mem_ctx=None, now=None):
     """Return True when the batch leader's source capture can start immediately."""
     if not members:
         return False
     limit = resources.capacity() if capacity_limit is None else capacity_limit
-    return _explain_block(capture_request_spec(members[0]), operations, now, capacity_limit=limit) is None
+    ctx = mem_ctx if mem_ctx is not None else memory_context(
+        memory=memory, pressure=pressure, operations=operations,
+    )
+    _, blocker = choose_grant(capture_request_spec(members[0]), operations, capacity_limit=limit,
+                              mem_ctx=ctx, memory_history=memory_history, now=now)
+    return blocker is None
 
 
 def can_start_batch(entries, operations, ticket, *, paused=False, capacity_limit=None,
-                    batch_ceiling=None, pressure=None, now=None):
+                    batch_ceiling=None, memory=None, pressure=None, memory_history=None, now=None):
     """Return the batch prefix to launch when `ticket` is the eligible leader and capture is unblocked."""
     if paused:
         return []
     limit = resources.capacity() if capacity_limit is None else capacity_limit
+    ctx = memory_context(memory=memory, pressure=pressure, operations=operations)
     members = plan_batch_prefix(entries, operations, capacity_limit=limit,
-                                batch_ceiling=batch_ceiling, pressure=pressure, now=now)
+                                batch_ceiling=batch_ceiling, pressure=pressure,
+                                memory_history=memory_history, mem_ctx=ctx, now=now)
     if not members or members[0]["ticket"] != ticket:
         return []
-    if not can_start_capture(members, operations, capacity_limit=limit, now=now):
+    if not can_start_capture(members, operations, capacity_limit=limit,
+                             memory_history=memory_history, mem_ctx=ctx, now=now):
         return []
     return members
 
 
 def host_snapshot(entries, operations, *, paused=False, capacity_limit=None, batch_ceiling=None,
-                  memory=None, pressure=None, now=None, monotonic=None, revision=None):
+                  memory=None, pressure=None, memory_history=None, dedicated=None,
+                  now=None, monotonic=None, revision=None):
     """Capture one consistent host-level resource and backlog snapshot for admission and status."""
     limit = resources.capacity() if capacity_limit is None else capacity_limit
     max_batches = batch_limit(limit, pressure=pressure) if batch_ceiling is None else batch_ceiling
-    reserved = sum(op["workers"] for op in operations if op.get("state") == "running")
+    running_ops = [op for op in operations if op.get("state") == "running"]
+    reserved = sum(op["workers"] for op in running_ops)
     active = [e for e in entries if e.get("state") == "running" and e.get("kind") == "batch"]
     assigned = {member for entry in active for member in entry.get("members", [])}
     queued_requests = [e for e in entries if e.get("kind") == "request" and e.get("state") == "queued"
                        and e["ticket"] not in assigned]
     queued_stages = [op for op in operations if op.get("state") == "queued"]
-    mem = host_memory_mib() if memory is None else memory
-    avail_mem = mem.get("available_mib")
-    if pressure and pressure.get("available_memory_mib") is not None:
-        avail_mem = pressure["available_memory_mib"]
+    ctx = memory_context(memory=memory, pressure=pressure, dedicated=dedicated, operations=operations)
+    charged_mib = sum(
+        operation_memory_charge(op, memory_history=memory_history)[0]
+        for op in running_ops if not is_unclassifiable_legacy(op)
+    )
+    free_memory_mib = max(0, ctx["budget_mib"] - charged_mib) if ctx["budget_mib"] is not None else None
     return {
         "sampled_at": time.time() if now is None else now,
         "sampled_monotonic": time.monotonic() if monotonic is None else monotonic,
@@ -216,22 +483,34 @@ def host_snapshot(entries, operations, *, paused=False, capacity_limit=None, bat
         "workers": limit,
         "reserved_workers": reserved,
         "available_workers": max(0, limit - reserved),
-        "memory_total_mib": mem.get("total_mib"),
-        "available_memory_mib": avail_mem,
+        "memory_total_mib": ctx["total_mib"],
+        "available_memory_mib": ctx["available_mib"],
+        "system_reserve_mib": ctx["reserve_mib"],
+        "memory_budget_mib": ctx["budget_mib"],
+        "charged_memory_mib": charged_mib,
+        "free_memory_mib": free_memory_mib,
+        "memory_pressure_critical": ctx["critical_pressure"],
+        "memory_attribution_available": ctx["operation_rss_mib"] is not None,
         "active_batches": len(active),
         "batch_limit": max_batches,
         "queued_requests": len(queued_requests),
         "queued_stages": len(queued_stages),
+        "_mem_ctx": ctx,
     }
 
 
-def _decision_base(snapshot, *, effective_min, requested_max, current_grant):
+def _decision_base(snapshot, *, effective_min, requested_max, current_grant,
+                   memory_mib=None, memory_source=None):
     return {
         "effective_min": effective_min,
         "requested_max": requested_max,
         "current_grant": current_grant,
+        "memory_mib": memory_mib,
+        "memory_source": memory_source,
         "available_workers": snapshot["available_workers"],
         "available_memory_mib": snapshot["available_memory_mib"],
+        "memory_budget_mib": snapshot.get("memory_budget_mib"),
+        "free_memory_mib": snapshot.get("free_memory_mib"),
         "active_batches": snapshot["active_batches"],
         "batch_limit": snapshot["batch_limit"],
         "sampled_at": snapshot["sampled_at"],
@@ -239,29 +518,43 @@ def _decision_base(snapshot, *, effective_min, requested_max, current_grant):
     }
 
 
-def decide_operation(candidate, operations, *, capacity_limit=None, paused=None, snapshot=None, now=None):
+def decide_operation(candidate, operations, *, capacity_limit=None, paused=None, memory=None,
+                     pressure=None, memory_history=None, dedicated=None, snapshot=None, now=None):
     """Evaluate admission for one stage or invocation reservation at a frozen instant."""
     limit = ((snapshot["workers"] if snapshot is not None else resources.capacity())
              if capacity_limit is None else capacity_limit)
     is_paused = (snapshot["paused"] if snapshot is not None else False) if paused is None else bool(paused)
-    snap = snapshot or host_snapshot([], operations, paused=is_paused, capacity_limit=limit, now=now)
-    op_resources = effective_operation_resources(candidate)
+    snap = snapshot or host_snapshot([], operations, paused=is_paused, capacity_limit=limit,
+                                     memory=memory, pressure=pressure, memory_history=memory_history,
+                                     dedicated=dedicated, now=now)
+    ctx = _snapshot_memory_context(snap, memory=memory, pressure=pressure, dedicated=dedicated,
+                                   operations=operations)
+    op_resources = effective_operation_resources(candidate, memory_history=memory_history)
     base = _decision_base(snap, **op_resources)
     if candidate.get("state") == "running":
         return {"admission_state": "running", "planned_grant": candidate.get("workers"),
-                "first_blocker": None, **base}
+                "planned_memory_mib": op_resources["memory_mib"], "first_blocker": None, **base}
+    permanent = check_schedulable(candidate, capacity_limit=limit, mem_ctx=ctx, memory_history=memory_history)
+    if permanent is not None:
+        return {"admission_state": "unschedulable", "planned_grant": None,
+                "planned_memory_mib": None, "first_blocker": permanent, **base}
     if is_paused:
-        return {"admission_state": "paused", "planned_grant": None,
+        return {"admission_state": "paused", "planned_grant": None, "planned_memory_mib": None,
                 "first_blocker": {"kind": "paused", "reason": "paused"}, **base}
-    planned = allocated(candidate, operations, limit)
-    blocker = _explain_block(candidate, operations, snap["sampled_at"], capacity_limit=limit)
+    chosen, blocker = choose_grant(candidate, operations, capacity_limit=limit, mem_ctx=ctx,
+                                   memory_history=memory_history, now=snap["sampled_at"])
     if blocker is not None:
-        return {"admission_state": "blocked", "planned_grant": None, "first_blocker": blocker, **base}
-    return {"admission_state": "admissible", "planned_grant": planned["workers"], "first_blocker": None, **base}
+        state = "unschedulable" if blocker.get("kind") == "unschedulable" else "blocked"
+        return {"admission_state": state, "planned_grant": None, "planned_memory_mib": None,
+                "first_blocker": blocker, **base}
+    return {"admission_state": "admissible", "planned_grant": chosen["workers"],
+            "planned_memory_mib": chosen["memory_mib"], "first_blocker": None,
+            **{**base, "memory_mib": chosen["memory_mib"], "memory_source": chosen["memory_source"]}}
 
 
-def _request_bounds(entry):
-    normalized = [normalize_admission(spec) for spec in request_admissions_list(entry)]
+def _request_bounds(entry, *, memory_history=None):
+    normalized = [normalize_admission(spec, memory_history=memory_history)
+                  for spec in request_admissions_list(entry)]
     if not normalized:
         workers = entry.get("workers")
         return workers, workers, normalized
@@ -271,13 +564,17 @@ def _request_bounds(entry):
 
 
 def decide_request(entry, entries, operations, *, paused=False, capacity_limit=None, batch_ceiling=None,
-                   pressure=None, snapshot=None, now=None, assigned_batch=None):
+                   memory=None, pressure=None, memory_history=None, dedicated=None,
+                   snapshot=None, now=None, assigned_batch=None):
     """Evaluate admission for one submitted request using the same path as execution and replay."""
     limit = ((snapshot["workers"] if snapshot is not None else resources.capacity())
              if capacity_limit is None else capacity_limit)
     snap = snapshot or host_snapshot(entries, operations, paused=paused, capacity_limit=limit,
-                                     batch_ceiling=batch_ceiling, pressure=pressure, now=now)
-    effective_min, requested_max, normalized = _request_bounds(entry)
+                                     batch_ceiling=batch_ceiling, memory=memory, pressure=pressure,
+                                     memory_history=memory_history, dedicated=dedicated, now=now)
+    ctx = _snapshot_memory_context(snap, memory=memory, pressure=pressure, dedicated=dedicated,
+                                   operations=operations)
+    effective_min, requested_max, normalized = _request_bounds(entry, memory_history=memory_history)
     active = [e for e in entries if e.get("state") == "running" and e.get("kind") == "batch"]
     active_by_ticket = {e["ticket"]: e for e in active}
     assigned_map = {member: e["ticket"] for e in active for member in e.get("members", [])}
@@ -302,7 +599,8 @@ def decide_request(entry, entries, operations, *, paused=False, capacity_limit=N
         first_blocker = None
         for op in batch_ops:
             if op.get("state") == "queued":
-                first_blocker = _explain_block(op, operations, snap["sampled_at"], capacity_limit=limit)
+                _, first_blocker = choose_grant(op, operations, capacity_limit=limit, mem_ctx=ctx,
+                                                memory_history=memory_history, now=snap["sampled_at"])
                 if first_blocker is not None:
                     break
         return {"admission_state": "sharing", "admissions": normalized,
@@ -312,6 +610,11 @@ def decide_request(entry, entries, operations, *, paused=False, capacity_limit=N
                           current_grant=entry.get("workers") if entry.get("state") == "running" else None)
     if entry.get("state") == "running":
         return {"admission_state": "running", "admissions": normalized, "first_blocker": None, **base}
+    for spec in request_waiting_admissions(entry):
+        permanent = check_schedulable(spec, capacity_limit=limit, mem_ctx=ctx, memory_history=memory_history)
+        if permanent is not None:
+            return {"admission_state": "unschedulable", "admissions": normalized,
+                    "first_blocker": permanent, **base}
     if paused or snap["paused"]:
         return {"admission_state": "paused", "admissions": normalized,
                 "first_blocker": {"kind": "paused", "reason": "paused"}, **base}
@@ -321,7 +624,8 @@ def decide_request(entry, entries, operations, *, paused=False, capacity_limit=N
         return {"admission_state": "blocked", "admissions": normalized, "first_blocker": blocker, **base}
 
     eligible = plan_batch_prefix(entries, operations, capacity_limit=limit,
-                                 batch_ceiling=snap["batch_limit"], pressure=pressure, now=snap["sampled_at"])
+                                 batch_ceiling=snap["batch_limit"], pressure=pressure,
+                                 memory_history=memory_history, mem_ctx=ctx, now=snap["sampled_at"])
     eligible_tickets = {item["ticket"] for item in eligible}
     waiting = [e for e in entries if e.get("state") == "queued" and e.get("kind") == "request"
                and e["ticket"] not in assigned_map]
@@ -332,7 +636,8 @@ def decide_request(entry, entries, operations, *, paused=False, capacity_limit=N
                 break
             earlier.append(item)
         older = [spec for run in earlier for spec in request_waiting_admissions(run)]
-        blocker = admission_block(entry, [*older, *operations], capacity_limit=limit, now=snap["sampled_at"])
+        blocker = admission_block(entry, [*older, *operations], capacity_limit=limit,
+                                  mem_ctx=ctx, memory_history=memory_history, now=snap["sampled_at"])
         if blocker is None and earlier:
             first_earlier = earlier[0]
             blocker = {
@@ -343,8 +648,9 @@ def decide_request(entry, entries, operations, *, paused=False, capacity_limit=N
             }
         return {"admission_state": "blocked", "admissions": normalized, "first_blocker": blocker, **base}
 
-    capture_blocker = _explain_block(capture_request_spec(eligible[0]), operations,
-                                     snap["sampled_at"], capacity_limit=limit)
+    _, capture_blocker = choose_grant(capture_request_spec(eligible[0]), operations,
+                                      capacity_limit=limit, mem_ctx=ctx,
+                                      memory_history=memory_history, now=snap["sampled_at"])
     if capture_blocker is not None:
         if capture_blocker.get("relevant_lock") == "snapshot":
             capture_blocker = {**capture_blocker, "kind": "capture_lock"}

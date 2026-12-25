@@ -13,6 +13,11 @@ DURATION_KEYS = 64
 MIN_SAMPLES = 3
 # Backfill and priority plan against a slow run, not a typical one.
 ESTIMATE_QUANTILE = 0.9
+MEMORY_PEAK_SAMPLES = 20
+MEMORY_PEAK_MIN_SAMPLES = 5
+MEMORY_PEAK_KEYS = 256
+MEMORY_PEAK_QUANTILE = 0.95
+MEMORY_PEAK_MULTIPLIER = 1.25
 
 
 def history_path(queue):
@@ -100,3 +105,56 @@ def package_durations(queue, stage_key):
         if values:
             result[package] = values[len(values) // 2]
     return result
+
+
+def memory_peaks_path(queue):
+    return queue.history / "memory-peaks.json"
+
+
+def read_memory_peaks(queue):
+    return read_state(memory_peaks_path(queue))
+
+
+def memory_peak_key(tool, platform_name, width):
+    return f"{tool}|{platform_name}|{int(width)}"
+
+
+def memory_peak_samples(history, tool, platform_name, width):
+    if not isinstance(history, dict) or not tool or not platform_name or type(width) is not int or width < 1:
+        return []
+    record = history.get(memory_peak_key(tool, platform_name, width))
+    values = record.get("samples") if isinstance(record, dict) else None
+    if not isinstance(values, list):
+        return []
+    return [math.ceil(value) for value in values
+            if type(value) in (int, float) and math.isfinite(value) and value > 0]
+
+
+def record_memory_peak(queue, tool, platform_name, width, peak_mib):
+    """Record a clean aggregate process-tree RSS peak in MiB for (tool, platform, width)."""
+    if (not isinstance(tool, str) or not tool.strip()
+            or not isinstance(platform_name, str) or not platform_name.strip()
+            or type(width) is not int or width < 1
+            or type(peak_mib) not in (int, float) or not math.isfinite(peak_mib) or peak_mib <= 0):
+        return
+    key = memory_peak_key(tool.strip(), platform_name.strip(), width)
+    sample = math.ceil(peak_mib)
+    with queue.locked():
+        path = memory_peaks_path(queue)
+        history = read_state(path)
+        previous = memory_peak_samples(history, tool.strip(), platform_name.strip(), width)
+        history[key] = {"samples": [*previous, sample][-MEMORY_PEAK_SAMPLES:],
+                        "updated_at": time.time()}
+        if len(history) > MEMORY_PEAK_KEYS:
+            ranked = sorted(history.items(), key=lambda item: item[1].get("updated_at", 0), reverse=True)
+            history = dict(ranked[:MEMORY_PEAK_KEYS])
+        write_json(path, history)
+
+
+def memory_peak_estimate_mib(history, tool, platform_name, width):
+    """After five clean samples, return ceil(1.25 * nearest-rank p95 of the last 20)."""
+    values = sorted(memory_peak_samples(history, tool, platform_name, width))
+    if len(values) < MEMORY_PEAK_MIN_SAMPLES:
+        return None
+    index = min(len(values) - 1, math.ceil(MEMORY_PEAK_QUANTILE * len(values)) - 1)
+    return math.ceil(MEMORY_PEAK_MULTIPLIER * values[index])

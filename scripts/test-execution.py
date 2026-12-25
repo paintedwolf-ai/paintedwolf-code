@@ -21,9 +21,12 @@ from verification_lifecycle.go_flags import go_flags
 from verification_lifecycle.package_workers import GO_CONCURRENCY_ENV_VARS
 from verification_lifecycle.terminal import TerminalSettlement, retained
 from artifact_paths import run_root, user_cache_base
-from verification_history import record_duration
-from verification_resources import (EXCLUSIVE, Reservation, admission_identity, blocked_reason, bounded_environment,
-                                    foreground_git_environment, inherited_resources, order_of, worker_budget)
+from verification_history import read_memory_peaks, record_duration, record_memory_peak
+from verification_lifecycle.admission import check_schedulable, decide_operation
+from verification_lifecycle.memory import process_tree_rss_mib
+from verification_resources import (EXCLUSIVE, Reservation, UnschedulableError, admission_identity,
+                                    bounded_environment, demand, foreground_git_environment,
+                                    inherited_resources, order_of, worker_budget)
 from verification_health import identity, owner_identity, report, SAMPLE_SECONDS
 
 if os.name == "nt":
@@ -396,15 +399,34 @@ class Lease:
             with self.queue.locked():
                 paused = (self.queue.root / "paused.json").exists()
                 from verification_resources import entries as reservations
-                reason = "paused" if paused else blocked_reason(
-                    reservation.entry, reservations(self.queue, lock_file))
-                if reason is None:
-                    started = time.time()
-                    reservation.entry.update(state="running", started_at=started, blocked_on=None)
+                decision = decide_operation(
+                    reservation.entry, reservations(self.queue, lock_file),
+                    paused=paused, memory_history=read_memory_peaks(self.queue),
+                )
+                blocker = decision["first_blocker"]
+                if decision["admission_state"] == "unschedulable":
+                    reservation.entry["blocked_on"] = blocker["reason"]
+                    reservation.entry["unschedulable"] = blocker
                     reservation.write()
-                    self.entry.update(state="running", started_at=started)
+                    raise UnschedulableError(blocker)
+                if decision["admission_state"] == "admissible":
+                    started = time.time()
+                    workers = decision["planned_grant"]
+                    update = {"workers": workers, "admitted_workers": workers,
+                              "state": "running", "started_at": started, "blocked_on": None}
+                    if workers != reservation.entry["workers"]:
+                        update["estimate"] = None
+                    if decision.get("planned_memory_mib") is not None:
+                        update["memory_mib"] = decision["planned_memory_mib"]
+                        update["admitted_memory_mib"] = decision["planned_memory_mib"]
+                    if decision.get("memory_source") is not None:
+                        update["memory_source"] = decision["memory_source"]
+                    reservation.entry.update(update)
+                    reservation.write()
+                    self.entry.update(workers=workers, state="running", started_at=started)
                     self.write()
                     return
+                reason = blocker["reason"] if blocker is not None else "waiting"
                 reservation.entry["blocked_on"] = reason
                 reservation.write()
             if reason != last_state:
@@ -502,6 +524,15 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinm
     ceiling = worker_budget(os.environ)
     if thinmint_plan is not None:
         ceiling = admission_ceiling(thinmint_plan, ceiling)
+    planned_workers = demand(spec, ceiling)
+    permanent = check_schedulable(
+        {**spec, "name": name, "workers": planned_workers},
+        memory_history=read_memory_peaks(queue),
+    )
+    if permanent is not None:
+        print(f"test execution: {name}: Unschedulable on this host: {permanent['reason']}",
+              file=sys.stderr, flush=True)
+        return 2
     metadata = {"kind": "invocation", "scheduler_revision": scheduler_revision()}
     if label is not None:
         metadata["label"] = label
@@ -518,7 +549,12 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinm
                                admission=admission_identity(reservation.entry))
             lease.write()
         print(admission_notice(queue, queue.status(), name, reservation.entry), file=sys.stderr, flush=True)
-        lease.acquire(reservation)
+        try:
+            lease.acquire(reservation)
+        except UnschedulableError as error:
+            print(f"test execution: {name}: Unschedulable on this host: {error}", file=sys.stderr, flush=True)
+            return 2
+        workers = reservation.entry["workers"]
         if thinmint_plan is not None:
             child_env, command = prepare_execution(thinmint_plan, command, os.environ, workers)
             env = foreground_git_environment(child_env)
@@ -562,15 +598,24 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinm
                 if progress is not None:
                     reservation.entry["activity_paths"] = [str(progress)]
                 reservation.write()
+            peak_rss = None
+            last_report = time.monotonic()
             while True:
+                sample = process_tree_rss_mib(child.pid)
+                if sample is not None:
+                    peak_rss = sample if peak_rss is None else max(peak_rss, sample)
                 try:
-                    code = child.wait(timeout=SAMPLE_SECONDS)
+                    code = child.wait(timeout=1.0)
                     terminal = True
                 except subprocess.TimeoutExpired:
-                    report(queue, lease.entry["ticket"])
+                    if time.monotonic() - last_report >= SAMPLE_SECONDS:
+                        report(queue, lease.entry["ticket"])
+                        last_report = time.monotonic()
                     continue
                 if code == 0 and record:
                     record_duration(queue, [name], time.time() - started)
+                    if peak_rss is not None:
+                        record_memory_peak(queue, name, sys.platform, workers, peak_rss)
                 break
         finally:
             if child is not None and child.poll() is None:

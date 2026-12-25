@@ -109,8 +109,11 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
 
     def test_capacity_lock_batch_limit_and_capture_blockers_match_across_status_execution_and_replay(self):
         # 1. Capacity blocker: 12 workers full (3 + 6 + 3), queued go request (floor 2, max 6).
+        plenty_mem = {"total_mib": 65536, "available_mib": 60000, "reserve_mib": 9831,
+                      "budget_mib": 55705, "critical_pressure": False}
         with tempfile.TemporaryDirectory(prefix="admission-cap-") as tmp, \
-                patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "shared"}):
+                patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "shared"}), \
+                patch("verification_lifecycle.admission.host_memory_mib", return_value=plenty_mem):
             q = execution.Queue(Path(tmp) / "queue", Path(tmp) / "history")
             b1_dir = Path(tmp) / "b1"
             b1_dir.mkdir()
@@ -550,7 +553,8 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
 
         admission_tree = _parse(SCRIPTS / "verification_lifecycle" / "admission.py")
         declared_funcs = {n.name for n in admission_tree.body if isinstance(n, ast.FunctionDef)}
-        for required in ("batch_limit", "plan_batch_prefix", "can_start_batch", "can_start_capture",
+        for required in ("batch_limit", "memory_context", "check_schedulable", "check_memory_fit",
+                         "choose_grant", "plan_batch_prefix", "can_start_batch", "can_start_capture",
                          "decide_operation", "decide_request", "host_snapshot"):
             self.assertIn(required, declared_funcs)
 
@@ -567,7 +571,7 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
         self.assertTrue({"host_snapshot", "decide_operation", "decide_request"}.issubset(status_calls))
         self.assertNotIn("explain_block", status_calls)
         subscribe_calls = _func_calls(batch_tree, "subscribe")
-        self.assertTrue({"batch_prefix", "can_start_capture"}.issubset(subscribe_calls))
+        self.assertTrue({"batch_prefix", "can_start_capture", "check_schedulable"}.issubset(subscribe_calls))
         self.assertNotIn("blocked_reason", subscribe_calls)
 
         # verification_resources.py Reservation.try_acquire must route through decide_operation.
@@ -576,6 +580,21 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
         self.assertIn("decide_operation", try_acq_calls)
         self.assertNotIn("blocked_reason", try_acq_calls)
         self.assertNotIn("allocated", try_acq_calls)
+
+        # verification_execute.py Executor.next_stages must route through decide_operation.
+        exec_tree = _parse(SCRIPTS / "verification_execute.py")
+        next_stage_calls = _func_calls(exec_tree, "next_stages", class_name="Executor")
+        self.assertIn("decide_operation", next_stage_calls)
+        self.assertNotIn("blocked_reason", next_stage_calls)
+        self.assertNotIn("allocated", next_stage_calls)
+
+        # test-execution.py Lease.acquire and run must route through admission.py.
+        runner_tree = _parse(SCRIPTS / "test-execution.py")
+        lease_acq_calls = _func_calls(runner_tree, "acquire", class_name="Lease")
+        self.assertIn("decide_operation", lease_acq_calls)
+        self.assertNotIn("blocked_reason", lease_acq_calls)
+        run_calls = _func_calls(runner_tree, "run")
+        self.assertIn("check_schedulable", run_calls)
 
         # queue_replay.py must isolate target checkout's admission.py and route through it when present.
         replay_tree = _parse(SCRIPTS / "verification_lifecycle" / "queue_replay.py")
