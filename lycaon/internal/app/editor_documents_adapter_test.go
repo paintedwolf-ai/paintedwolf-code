@@ -275,7 +275,8 @@ func TestPythonStatUsesProductionEditorAdapterWithoutOpeningDocuments(t *testing
 		t.Fatalf("unsaved draft stat = size:%d unsaved:%t, want size:%d unsaved:true", draftSnap.Size, draftSnap.Revision.UnsavedDraft, len(draftContent))
 	}
 
-	// 4. An unsaved new file (absent on disk) exists on Stat with its draft size.
+	// 4. An unsaved file absent on disk still exists on Stat with its draft size.
+	testutil.FailErr(t, "seed new.txt", os.WriteFile(filepath.Join(rootDir, "new.txt"), []byte("tmp\n"), 0o644))
 	newOpened, err := service.Open(ctx, p, "new.txt", rootID, "", "window", nil)
 	testutil.FailErr(t, "open new.txt in editor", err)
 	newContent := "hello unsaved new file\n"
@@ -285,6 +286,8 @@ func TestPythonStatUsesProductionEditorAdapterWithoutOpeningDocuments(t *testing
 		EOL:             "lf",
 	})
 	testutil.FailErr(t, "edit new.txt draft", err)
+	testutil.FailErr(t, "remove new.txt from disk", os.Remove(filepath.Join(rootDir, "new.txt")))
+	testutil.FailErr(t, "observe new.txt deletion", service.ObserveExternal(ctx, p, []editordoc.PathRef{{RootID: rootID, Path: "new.txt"}}))
 	newSnap, errno := store.StatDocument(ctx, pythonruntime.CanonicalTarget{
 		Namespace: pythonruntime.NamespaceWorkspace,
 		RootID:    rootID,
