@@ -44,6 +44,9 @@ func securityOverlaysOnlyTighten(r *invariants.Run) {
 				if o.Pkg() != nil && o.Pkg().Path() == "os" && hostFileReads[o.Name()] {
 					readsHost = true
 				}
+				if o.Pkg() == overlay && (o.Name() == "Read" || o.Name() == "ReadFolder") {
+					readsHost = true
+				}
 			}
 		}
 		if !readsHost || len(catalogs) == 0 {

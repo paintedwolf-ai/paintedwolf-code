@@ -106,7 +106,7 @@ func (f *DeviceFiles) Read(list DeviceList, use func(data []byte) error) {
 
 // ReadFolder is Read for each YAML file of a list that is a folder.
 func (f *DeviceFiles) ReadFolder(list DeviceList, use func(name string, data []byte) error) {
-	if f.dir == "" {
+	if f == nil || f.dir == "" {
 		return
 	}
 	folder := string(list)
@@ -132,7 +132,7 @@ func (f *DeviceFiles) ReadFolder(list DeviceList, use func(name string, data []b
 }
 
 func (f *DeviceFiles) read(file string, use func([]byte) error) {
-	if f.dir == "" {
+	if f == nil || f.dir == "" {
 		return
 	}
 	data, err := os.ReadFile(f.current(file))
