@@ -393,7 +393,7 @@ func (p Prepared) keepFacts(keepErr error) map[string]any {
 	}
 	facts["git_objects_not_copied"] = kept.Objects != nil
 	if dir := p.commandDir(); dir != "" {
-		if repo, found := gitrepo.Discover(dir); found && !sameFolder(repo.Root, kept.Worktree) {
+		if repo, err := gitrepo.Discover(dir); err == nil && !sameFolder(repo.Root, kept.Worktree) {
 			facts["git_repository"] = kept.Worktree
 		} else {
 			facts["git_head"] = kept.Head
