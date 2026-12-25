@@ -178,6 +178,7 @@ func newLargeSourceWorkerFixture(t *testing.T, source string) *layeredWorkerFixt
 	admissiontest.Enable(t)
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "root-id", source)
+	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 	branches := filepath.Join(testbaseline.DataDir(t, database), "worker-branches")
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Dir(branches))
 	git, err := workspace.OpenPrivateGit(branches)
@@ -194,11 +195,10 @@ func newLargeSourceWorkerFixture(t *testing.T, source string) *layeredWorkerFixt
 
 func claimLargeSourceWorker(t *testing.T, f *layeredWorkerFixture, name string) *api.WorkerTask {
 	t.Helper()
-	id, err := f.queue.Enqueue(t.Context(), api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.source, WorkspaceRootID: "root-id",
+	id := sendWorker(t, f.queue, api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.source, WorkspaceRootID: "root-id",
 		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{name}},
 		AgentType: "implementer", Prompt: "Create the scoped file", Brief: "Create the scoped file",
 	})
-	testutil.FailErr(t, "enqueue scale worker", err)
 	next, err := f.queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim scale worker", err)
 	if next == nil {

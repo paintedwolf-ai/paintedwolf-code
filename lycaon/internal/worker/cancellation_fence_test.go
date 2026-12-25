@@ -22,15 +22,13 @@ func cancellationQueue(t *testing.T) *SQLQueue {
 	t.Helper()
 
 	database := testdbfixture.Open(t, "store.db")
-	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
+	testdbseed.InsertSessionWithRoot(t, database, "parent", testdbseed.DefaultProjectID, t.TempDir())
 	return NewSQLServices(database, 1).Queue
 }
 
-func enqueueCancellationWorker(t *testing.T, q WorkerQueue) string {
+func enqueueCancellationWorker(t *testing.T, q *SQLQueue) string {
 	t.Helper()
-	id, err := q.Enqueue(t.Context(), api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, AgentType: "implementer", Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal})
-	testutil.FailErr(t, "enqueue cancellation worker", err)
-	return id
+	return sendWorker(t, q, api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, AgentType: "implementer", Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal})
 }
 
 func claimCancellationWorker(t *testing.T, q WorkerQueue) *api.WorkerTask {
@@ -94,11 +92,10 @@ func TestBatchStopFencesEveryWorkerBeforeJoining(t *testing.T) {
 			q := newTestQueue(t, 2, testdbseed.DefaultProjectID, "parent")
 			q.SetWorkflowDomains(&WorkflowDomains{Runs: allowAllWorkflowRuns{}, Tasks: allowAllWorkflowRuns{}})
 			for range 2 {
-				_, err := q.Enqueue(t.Context(), api.WorkerTask{
+				sendWorker(t, q, api.WorkerTask{
 					ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
 					WorkflowRunID: "run", AgentType: "implementer", Prompt: "fixture", Brief: "fixture",
 				})
-				testutil.FailErr(t, "enqueue batch worker", err)
 			}
 			claims := []*api.WorkerTask{claimCancellationWorker(t, q), claimCancellationWorker(t, q)}
 			joins := 0
@@ -349,10 +346,10 @@ func expireCancellationClaim(t *testing.T, q *SQLQueue, id string) {
 }
 
 func TestCancellationReportObservesDrainedRuntime(t *testing.T) {
-	q := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent", "child")
+	q := cancellationQueue(t)
 	id := enqueueCancellationWorker(t, q)
 	claimCancellationWorker(t, q)
-	testutil.FailErr(t, "bind child", q.SetChildSessionID(t.Context(), id, "child"))
+	openWorkerChat(t, q, id)
 	joined := false
 	observed := false
 	q.SetRunningCancel(func(context.Context, string) error { joined = true; return nil })
@@ -371,14 +368,14 @@ func TestCancellationReportObservesDrainedRuntime(t *testing.T) {
 }
 
 func TestSelfCancellationReleasesChildBoundDuringExecution(t *testing.T) {
-	q := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent", "new-child")
+	q := cancellationQueue(t)
 	id := enqueueCancellationWorker(t, q)
 	task := claimCancellationWorker(t, q)
-	testutil.FailErr(t, "bind child after claim", q.SetChildSessionID(t.Context(), id, "new-child"))
+	bound := openWorkerChat(t, q, id)
 	executor := &parkedRuntimeExecutor{}
 	observed := false
 	q.SetCancellationReports(ChangeReportDeps{Messages: func(_ context.Context, child string) ([]api.Message, error) {
-		if child != "new-child" || executor.stopped != child {
+		if child != bound || executor.stopped != child {
 			t.Errorf("observed child %q before runtime release %q", child, executor.stopped)
 		}
 		observed = true
@@ -386,7 +383,7 @@ func TestSelfCancellationReleasesChildBoundDuringExecution(t *testing.T) {
 	}})
 	poller := NewLocalWorkerPoller(q, q.reads, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
 	poller.settleCancellation(t.Context(), task, nil)
-	if executor.stopped != "new-child" {
+	if executor.stopped != bound {
 		t.Fatalf("released child=%q", executor.stopped)
 	}
 	got, _ := q.reads.Get(id)
@@ -433,23 +430,22 @@ func TestCancellationFencesRetainDeadlinesAndSeparateReleaseTimeouts(t *testing.
 
 func TestInvestigationAssignmentTransaction(t *testing.T) {
 	ctx := t.Context()
-	q := newTestQueue(t, 1, testdbseed.DefaultProjectID, "manager", "reviewer", "next")
-	enqueue := func() api.WorkerTask {
+	q := newTestQueue(t, 1, testdbseed.DefaultProjectID, "manager", "next")
+	testdbseed.InsertProjectRoot(t, q.store.db, testdbseed.DefaultProjectID, t.TempDir())
+	round := api.WorkerTask{ParentSessionID: "manager", ProjectID: testdbseed.DefaultProjectID, AgentType: "implementer", Brief: "review", Prompt: "review", ExecutionTarget: api.ExecutionTargetLocal}
+	assignment := func(id string) api.WorkerTask {
 		t.Helper()
-		id, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{ParentSessionID: "manager", AgentType: "implementer", Brief: "review", Prompt: "review", ExecutionTarget: api.ExecutionTargetLocal})
-		testutil.FailErr(t, "q.EnqueueWithProjectID failed", err)
-		_, err = q.ClaimNext(ctx, ClaimRequest{ClaimedBy: "runner", ExecutionTarget: api.ExecutionTargetLocal})
+		_, err := q.ClaimNext(ctx, ClaimRequest{ClaimedBy: "runner", ExecutionTarget: api.ExecutionTargetLocal})
 		testutil.FailErr(t, "q.ClaimNext failed", err)
-		if err = q.SetChildSessionID(ctx, id, "reviewer"); err != nil {
-			testutil.FailErr(t, "q.SetChildSessionID failed", err)
-		}
 		task, ok, err := q.reads.ReadTask(ctx, id)
 		if err != nil || !ok || task.ClaimToken == "" || task.Attempt < 1 {
 			t.Fatalf("missing assignment %v", err)
 		}
 		return *task
 	}
-	current := enqueue()
+	workerID, firstJob := Seed.Send(t, seedDatabase(t, q), q, round)
+	reviewer := openWorkerChat(t, q, firstJob)
+	current := assignment(firstJob)
 	require := func(task api.WorkerTask, result string, want bool) {
 		t.Helper()
 		published := false
@@ -470,7 +466,7 @@ func TestInvestigationAssignmentTransaction(t *testing.T) {
 		testutil.FailErr(t, "q.SetChildSessionID failed", err)
 	}
 	require(current, "", false)
-	if err := q.SetChildSessionID(ctx, current.ID, "reviewer"); err != nil {
+	if err := q.SetChildSessionID(ctx, current.ID, reviewer); err != nil {
 		testutil.FailErr(t, "q.SetChildSessionID failed", err)
 	}
 	// A concurrent completion must see the original claim unmodified and
@@ -510,7 +506,7 @@ func TestInvestigationAssignmentTransaction(t *testing.T) {
 	testutil.FailErr(t, "publish investigation", <-done)
 	testutil.FailErr(t, "replace investigator", <-turnover)
 	require(current, "", false)
-	if err := q.SetChildSessionID(ctx, current.ID, "reviewer"); err != nil {
+	if err := q.SetChildSessionID(ctx, current.ID, reviewer); err != nil {
 		testutil.FailErr(t, "q.SetChildSessionID failed", err)
 	}
 	if ok, err := q.Complete(ctx, &current, api.WorkerResult{Status: "complete"}); !ok || err != nil {
@@ -529,7 +525,8 @@ func TestInvestigationAssignmentTransaction(t *testing.T) {
 	require(stale, result, false)
 	// The worker goes on with the same session. Its finished round keeps its
 	// result, and the assignment that ended cannot be provisioned again.
-	next := enqueue()
+	round.ChildSessionID = reviewer
+	next := assignment(Seed.SendNext(t, seedDatabase(t, q), q, workerID, round))
 	require(current, result, true)
 	require(current, "", false)
 	require(next, "", true)

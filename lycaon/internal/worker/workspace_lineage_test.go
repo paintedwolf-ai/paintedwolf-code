@@ -35,21 +35,19 @@ func TestDecisionBranchStaysAttachedButCannotBePromoted(t *testing.T) {
 	queue := newTestQueueOnDatabase(database, 1)
 	queue.Branches.SetProjectStore(projects)
 	queue.Branches.SetWorkerWorkspaceManager(workspace.NewManager(filepath.Join(db.DataDir(queue.store.db), "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{}))
-	id, err := queue.Enqueue(t.Context(), api.WorkerTask{
+	id := sendWorker(t, queue, api.WorkerTask{
 		ProjectID: p.ID, ParentSessionID: "parent", WorkspaceRootID: p.Roots[0].ID, WorkspacePath: canonical,
 		AgentType: "implementer", Prompt: "choose", Brief: "choose",
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"main.go"}},
 	})
-	testutil.FailErr(t, "enqueue worker", err)
 	_, err = queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: p.ID, ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim worker", err)
 	claimed, err := queue.Branches.ClaimWorkerBranch(t.Context(), id)
 	testutil.FailErr(t, "claim worker branch", err)
 	testutil.FailErr(t, "edit decision branch", os.WriteFile(filepath.Join(claimed.WorkspaceRoot, "main.go"), []byte("package undecided\n"), 0o644))
-	testdbseed.InsertSession(t, queue.store.db, "child", p.ID)
-	testutil.FailErr(t, "bind child", queue.SetChildSessionID(t.Context(), id, "child"))
+	child := openWorkerChat(t, queue, id)
 	testutil.FailErr(t, "request decision", sessiondecisions.NewSQL(queue.store.db).Put(t.Context(), api.WorkerDecisionRequest{
-		ChildSessionID: "child", WorkerID: id, Question: "Choose the implementation", Options: []string{"A", "B"},
+		ChildSessionID: child, WorkerID: id, Question: "Choose the implementation", Options: []string{"A", "B"},
 	}))
 	won, err := queue.Complete(t.Context(), claimed, api.WorkerResult{Status: "needs_decision"})
 	testutil.FailErr(t, "complete decision turn", err)
@@ -90,11 +88,6 @@ func TestWorkerBranchClaimAndReusePreservesSnapshotLineage(t *testing.T) {
 	testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, "root-id", dir)
 	testdbseed.InsertSession(t, sqlDB, "coord", testdbseed.DefaultProjectID)
 	now := time.Date(2026, 12, 22, 2, 30, 0, 0, time.UTC)
-	nowStr := timelayout.Format(now)
-	_, err := sqlDB.ExecContext(ctx, `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
-		VALUES ('child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'implementer', ?, ?, ?, 'coord', NULL)`,
-		testdbseed.DefaultProjectID, nowStr, nowStr, nowStr)
-	testutil.FailErr(t, "insert child", err)
 
 	ledger := sourceledger.New(sqlDB, filepath.Join(testbaseline.DataDir(t, sqlDB), "source-content"), sourceledger.Timing{})
 	testutil.FailErr(t, "record trunk v1 A", ledger.Record(ctx, sourceledger.RecordInput{
@@ -112,20 +105,12 @@ func TestWorkerBranchClaimAndReusePreservesSnapshotLineage(t *testing.T) {
 	records := workerrecords.New(sqlDB)
 	q.Branches.SetWorkerLanes(&WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, State: workerlane.NewM14State(q.reads)})
 
-	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
-	w, err := records.CreateWorker(ctx, coord, workerrecords.Op{ID: "create-worker"}, workerrecords.WorkerSpec{
-		Name: "fixer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child",
-	})
-	testutil.FailErr(t, "create worker", err)
-
-	enqueue := func(id string) {
-		t.Helper()
-		_, err := q.Enqueue(ctx, api.WorkerTask{
-			ID: id, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
+	round := func(id string) api.WorkerTask {
+		return api.WorkerTask{
+			ID: id, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord",
 			WorkspacePath: dir, WorkspaceRootID: "root-id", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
 			AgentType: "implementer", Prompt: "fix main.go", Brief: "fix main.go",
-		})
-		testutil.FailErr(t, "enqueue "+id, err)
+		}
 	}
 	claim := func(id string) *api.WorkerTask {
 		t.Helper()
@@ -141,9 +126,8 @@ func TestWorkerBranchClaimAndReusePreservesSnapshotLineage(t *testing.T) {
 	}
 
 	// 1. Round 1 claims the worker lane at trunk v1 ("A\n"), then fails so the lane is retained unrefreshed.
-	enqueue("job-round-1")
-	_, err = records.AdmitRound(ctx, coord, workerrecords.Op{ID: "admit-1"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-round-1", ExecutionTarget: "local"})
-	testutil.FailErr(t, "admit round 1", err)
+	workerID, _ := Seed.Send(t, seedDatabase(t, q), q, round("job-round-1"))
+	child := openWorkerChat(t, q, "job-round-1")
 	round1 := claim("job-round-1")
 	won, err := q.Fail(ctx, round1, os.ErrDeadlineExceeded)
 	if err != nil || !won {
@@ -170,18 +154,16 @@ func TestWorkerBranchClaimAndReusePreservesSnapshotLineage(t *testing.T) {
 	testutil.FailErr(t, "resolve v3", err)
 
 	// 3. Round 2 reuses the same lane (still holding "A\n" from v1, NOT refreshed).
-	enqueue("job-round-2")
-	_, err = records.StartRound(ctx, coord, workerrecords.Op{ID: "start-2"}, w.WorkerID, workerrecords.RoundStart{
-		JobID: "job-round-2", ExecutionTarget: "local", Instruction: "retry on reused lane",
-	})
-	testutil.FailErr(t, "start round 2", err)
+	second := round("job-round-2")
+	second.ChildSessionID = child
+	Seed.SendNext(t, seedDatabase(t, q), q, workerID, second)
 	round2 := claim("job-round-2")
 	if round2.WorkspaceRoot != round1.WorkspaceRoot {
 		t.Fatalf("expected round 2 to reuse lane root %s, got %s", round1.WorkspaceRoot, round2.WorkspaceRoot)
 	}
 
 	// 4. Fresh worker claims a new branch directly from trunk at v3 ("A\n").
-	enqueue("job-fresh")
+	sendWorker(t, q, round("job-fresh"))
 	fresh := claim("job-fresh")
 	if fresh.WorkspaceRoot == round1.WorkspaceRoot {
 		t.Fatal("fresh worker unexpectedly reused lane root")

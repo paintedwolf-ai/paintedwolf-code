@@ -85,6 +85,7 @@ func newLayeredWorkerFixture(t *testing.T, selector *adapter.Selector) *layeredW
 	gittest.InitCommit(t, source, "initial")
 	sqlDB := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, "root-id", source)
+	testdbseed.InsertSession(t, sqlDB, "parent", testdbseed.DefaultProjectID)
 	branches := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches")
 	privateGit, err := workspace.OpenPrivateGit(branches)
 	testutil.FailErr(t, "open private Git", err)
@@ -102,11 +103,10 @@ func newLayeredWorkerFixture(t *testing.T, selector *adapter.Selector) *layeredW
 // claim runs the ordinary production path: enqueue, ClaimNext, ClaimWorkerBranch.
 func (f *layeredWorkerFixture) claim(t *testing.T) *api.WorkerTask {
 	t.Helper()
-	id, err := f.queue.Enqueue(t.Context(), api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.source, WorkspaceRootID: "root-id",
+	id := sendWorker(t, f.queue, api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.source, WorkspaceRootID: "root-id",
 		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"main.go"}},
 		AgentType: "implementer", Prompt: "Update main.go", Brief: "Update main.go",
 	})
-	testutil.FailErr(t, "Enqueue", err)
 	next, err := f.queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "ClaimNext", err)
 	claimed, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), id)

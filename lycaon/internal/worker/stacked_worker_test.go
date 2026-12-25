@@ -28,11 +28,10 @@ import (
 
 func (f *layeredWorkerFixture) enqueueStacked(t *testing.T, baseID string) (string, error) {
 	t.Helper()
-	id, err := f.queue.Enqueue(t.Context(), api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.source, WorkspaceRootID: "root-id",
+	id := sendWorker(t, f.queue, api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.source, WorkspaceRootID: "root-id",
 		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"main.go", "child.go"}, BaseOverlayID: baseID},
 		AgentType: "implementer", Prompt: "Extend main.go", Brief: "Extend main.go",
 	})
-	testutil.FailErr(t, "enqueue stacked", err)
 	if _, err := f.queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}); err != nil {
 		return id, err
 	}

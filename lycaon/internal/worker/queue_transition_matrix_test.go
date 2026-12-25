@@ -6,19 +6,21 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func newMatrixQueue(t *testing.T) (*worker.SQLQueue, *worker.TaskReads) {
+func newMatrixQueue(t *testing.T) (*db.Store, *worker.SQLQueue, *worker.TaskReads) {
+	t.Helper()
 	database := testdbfixture.Open(t, "matrix.db")
-	testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
-	testdbseed.InsertSession(t, database, "child-1", testdbseed.DefaultProjectID)
+	testdbseed.InsertSessionWithRoot(t, database, "parent-1", testdbseed.DefaultProjectID, t.TempDir())
 	services := worker.NewSQLServices(database, 1)
-	return services.Queue, services.Tasks
+	return database, services.Queue, services.Tasks
 }
 
 var matrixClaim = worker.ClaimRequest{ClaimedBy: "fixture", ExecutionTarget: api.ExecutionTargetLocal}
@@ -113,49 +115,16 @@ func TestQueueStatusTransitionsCoverWorkerQueue(t *testing.T) {
 // seedTaskWithStatus brings one job into status through queue transitions.
 func seedTaskWithStatus(t *testing.T, status api.WorkerStatus) (worker.WorkerQueue, worker.WorkerTasks, string) {
 	t.Helper()
-	ctx := t.Context()
-	queue, tasks := newMatrixQueue(t)
-	jobID, err := queue.Enqueue(ctx, api.WorkerTask{
+	database, queue, tasks := newMatrixQueue(t)
+	jobID := workerseed.Send(t, database, queue, api.WorkerTask{
 		ParentSessionID: "parent-1",
-		ProjectID:       testdbseed.DefaultProjectID,
 		AgentType:       "implementer",
 		Prompt:          "matrix task",
 		Brief:           "fixture",
-		ExecutionTarget: api.ExecutionTargetLocal,
-	})
-	testutil.FailErr(t, "enqueue", err)
-	testutil.FailErr(t, "bind child", queue.SetChildSessionID(ctx, jobID, "child-1"))
-
-	claim := func() *api.WorkerTask {
-		claimed, err := queue.ClaimNext(ctx, matrixClaim)
-		testutil.FailErr(t, "claim", err)
-		return claimed
-	}
-	settle := func(step string, won bool, err error) {
-		testutil.FailErr(t, step, err)
-		if !won {
-			t.Fatalf("%s lost on a freshly claimed job", step)
-		}
-	}
-	switch status {
-	case api.WorkerStatusPending:
-	case api.WorkerStatusHeld:
-		testutil.FailErr(t, "hold", queue.Hold(ctx, jobID))
-	case api.WorkerStatusRunning:
-		claim()
-	case api.WorkerStatusWaiting:
-		won, err := queue.Park(ctx, claim())
-		settle("park", won, err)
-	case api.WorkerStatusComplete:
-		won, err := queue.Complete(ctx, claim(), api.WorkerResult{Status: "complete"})
-		settle("complete", won, err)
-	case api.WorkerStatusFailed:
-		won, err := queue.Fail(ctx, claim(), errors.New("seeded failure"))
-		settle("fail", won, err)
-	case api.WorkerStatusCanceled:
-		testutil.FailErr(t, "cancel", queue.Cancel(ctx, jobID, &api.WorkerResult{Status: "canceled"}))
-	default:
-		t.Fatalf("no seeding path for worker status %s", status)
+	}).JobID
+	workerseed.OpenChat(t, database, queue, jobID)
+	if status != api.WorkerStatusPending {
+		workerseed.Reach(t, database, queue, workerseed.Claim(t, queue, jobID), status)
 	}
 	if task := matrixTask(t, tasks, jobID); task.Status != status {
 		t.Fatalf("seeded status=%s want %s", task.Status, status)
@@ -246,18 +215,11 @@ func TestCompleteSettlesOnlyADeclaredResultStatus(t *testing.T) {
 	for _, status := range resultStatusInputs() {
 		for _, summary := range []string{"", "The worker wrote text."} {
 			t.Run(status+"/"+summary, func(t *testing.T) {
-				project := testdbseed.DefaultProjectID
-				queue, tasks := newMatrixQueue(t)
-				id, err := queue.EnqueueWithProjectID(t.Context(), project, api.WorkerTask{
-					ParentSessionID: "parent-1", ProjectID: project, AgentType: "implementer",
-					Prompt: "work", Brief: "work", ExecutionTarget: api.ExecutionTargetLocal,
-				})
-				testutil.FailErr(t, "enqueue", err)
-				claimed, err := queue.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: project, ClaimedBy: "poller"})
-				testutil.FailErr(t, "claim", err)
-				if claimed == nil || claimed.ID != id {
-					t.Fatalf("claimed %+v, want %s", claimed, id)
-				}
+				database, queue, tasks := newMatrixQueue(t)
+				id := workerseed.Send(t, database, queue, api.WorkerTask{
+					ParentSessionID: "parent-1", AgentType: "implementer", Prompt: "work", Brief: "work",
+				}).JobID
+				claimed := workerseed.Claim(t, queue, id)
 				changes := &api.WorkerChangeReport{ChangedPaths: []string{"kept.txt"}}
 				sent := api.WorkerResult{
 					Status: status, Summary: summary, ChangeReport: changes,

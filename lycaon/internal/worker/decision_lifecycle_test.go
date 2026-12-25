@@ -21,23 +21,22 @@ func TestPendingDecisionControlsDurableWorkerCompletion(t *testing.T) {
 	for _, status := range []string{"partial", "complete", "needs_decision"} {
 		t.Run(status, func(t *testing.T) {
 			database := testdbfixture.Open(t, "store.db")
-			testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
-			testdbseed.InsertSession(t, database, "child", testdbseed.DefaultProjectID)
+			testdbseed.InsertSessionWithRoot(t, database, "parent", testdbseed.DefaultProjectID, t.TempDir())
 			queue := NewSQLServices(database, 1).Queue
-			jobID, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+			jobID := sendWorker(t, queue, api.WorkerTask{
 				ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
 				AgentType: "implementer", Prompt: "Implement the backend", Brief: "Implement the backend",
 				ExecutionTarget: api.ExecutionTargetLocal,
 			})
-			testutil.FailErr(t, "enqueue worker", err)
 			claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 			testutil.FailErr(t, "claim worker", err)
 			branch := filepath.Join(testbaseline.DataDir(t, database), "worker-branches", jobID)
-			_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET child_session_id = ?, workspace_relpath = ? WHERE id = ?`, "child", "worker-branches/"+jobID, jobID)
-			testutil.FailErr(t, "bind child", err)
+			child := openWorkerChat(t, queue, jobID)
+			_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_relpath = ? WHERE id = ?`, "worker-branches/"+jobID, jobID)
+			testutil.FailErr(t, "bind workspace", err)
 			decisions := sessiondecisions.NewSQL(database)
 			testutil.FailErr(t, "request decision", decisions.Put(t.Context(), api.WorkerDecisionRequest{
-				ChildSessionID: "child", WorkerID: jobID, Question: "Choose the contract", Options: []string{"A", "B"},
+				ChildSessionID: child, WorkerID: jobID, Question: "Choose the contract", Options: []string{"A", "B"},
 			}))
 			won, err := queue.Complete(t.Context(), claimed, api.WorkerResult{Status: status, Summary: "Waiting for a decision"})
 			testutil.FailErr(t, "settle worker", err)
@@ -50,7 +49,7 @@ func TestPendingDecisionControlsDurableWorkerCompletion(t *testing.T) {
 			if attemptStatus != "suspended" {
 				t.Fatalf("attempt = %s, want suspended", attemptStatus)
 			}
-			decision, _, err := decisions.Get(t.Context(), "child")
+			decision, _, err := decisions.Get(t.Context(), child)
 			testutil.FailErr(t, "reload decision", err)
 			resolver := NewSQLDecisionResolver(sessionstore.NewSQL(database), queue)
 			verifyResumedOutcome(t, queue, decisions, resolver, decision, job)
@@ -122,15 +121,21 @@ func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisi
 
 func TestDecisionResolutionDistinguishesJobStateFromChangedQuestion(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
-	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
-	testdbseed.InsertSession(t, database, "child", testdbseed.DefaultProjectID)
-	_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at) VALUES ('job', ?, 'parent', 'child', 'implementer', 'complete', 'work', 'work', ?)`, testdbseed.DefaultProjectID, time.Now().UTC().Format(time.RFC3339Nano))
-	testutil.FailErr(t, "insert terminal job", err)
+	testdbseed.InsertSessionWithRoot(t, database, "parent", testdbseed.DefaultProjectID, t.TempDir())
+	queue := NewSQLServices(database, 1).Queue
+	jobID := sendWorker(t, queue, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "work", Brief: "work"})
+	child := openWorkerChat(t, queue, jobID)
+	claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test"})
+	testutil.FailErr(t, "claim worker", err)
+	won, err := queue.Complete(t.Context(), claimed, api.WorkerResult{Status: "complete"})
+	if err != nil || !won {
+		t.Fatalf("complete worker: won=%v err=%v", won, err)
+	}
 	decisions := sessiondecisions.NewSQL(database)
-	testutil.FailErr(t, "store decision", decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: "job", Question: "Choose", Options: []string{"A", "B"}}))
-	decision, _, err := decisions.Get(t.Context(), "child")
+	testutil.FailErr(t, "store decision", decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: child, WorkerID: jobID, Question: "Choose", Options: []string{"A", "B"}}))
+	decision, _, err := decisions.Get(t.Context(), child)
 	testutil.FailErr(t, "read decision", err)
-	resolver := NewSQLDecisionResolver(sessionstore.NewSQL(database), NewSQLServices(database, 1).Queue)
+	resolver := NewSQLDecisionResolver(sessionstore.NewSQL(database), queue)
 	err = resolver.Resolve(t.Context(), decision, api.Message{Role: api.MessageRoleUser, Content: "A"})
 	var stateErr *DecisionStateError
 	if !errors.As(err, &stateErr) || stateErr.Status != "complete" || errors.Is(err, errDecisionChanged) {
