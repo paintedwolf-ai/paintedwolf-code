@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -147,8 +148,7 @@ func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testin
 		turnDone       = make(chan struct{})
 	)
 
-	loop := f.handler.Topology.Sessions.Coordinator.Runtime.CoordinatorLoop()
-	loop.SetDeps(loopwake.LoopDeps{
+	loopDeps := loopwake.LoopDeps{
 		GetSession: f.sessions.Sessions.Get,
 		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
@@ -191,7 +191,11 @@ func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testin
 			mu.Unlock()
 			return &promptresult.Result{}, err
 		},
+	}
+	f.handler.Topology.Sessions.Coordinator.Runtime = coordinator.NewRuntime(coordinator.RuntimeDeps{
+		LoopWakeDeps: func() loopwake.LoopDeps { return loopDeps },
 	})
+	loop := f.handler.Topology.Sessions.Coordinator.Runtime.CoordinatorLoop()
 
 	run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "check bugs",
@@ -222,12 +226,7 @@ func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testin
 	select {
 	case <-turnDone:
 	case <-time.After(5 * time.Second):
-		cur, curErr := wfMgr.Store.Runs.Get(ctx, run.ID)
-		active, actErr := wfMgr.Store.Runs.ActiveBySession(ctx, sess.ID)
-		held, heldErr := wfMgr.Obligations.HostObligationHeld(ctx, sess.ID)
-		allow, reason, wakeErr := loop.Admission.ShouldLoopWake(ctx, sess.ID, anchor.PhaseAdvanced)
-		t.Fatalf("timed out waiting for awakened coordinator turn (dispatched=%v cur=%+v/%v active=%+v/%v held=%v/%v wake=%v/%q/%v)",
-			rec.dispatched(), cur, curErr, active, actErr, held, heldErr, allow, reason, wakeErr)
+		t.Fatalf("timed out waiting for awakened coordinator turn (dispatched=%v)", rec.dispatched())
 	}
 
 	mu.Lock()
