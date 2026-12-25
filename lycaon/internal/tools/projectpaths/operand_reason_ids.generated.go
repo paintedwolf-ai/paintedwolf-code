@@ -3,12 +3,15 @@
 
 package projectpaths
 
-// OperandReason — Why a path operand could not be used. A refusal about folders or databases has its own code.
+// OperandReason — Why an operand could not be used. A refusal about folders or databases has its own code.
 type OperandReason string
 
 const (
-	// OperandArguments is a path command whose arguments do not fit its form.
-	OperandArguments  OperandReason = "arguments"
+	// OperandArguments is a command whose arguments do not fit its form.
+	OperandArguments OperandReason = "arguments"
+	// OperandExpected is a word in place of something else, which the refusal
+	// names.
+	OperandExpected   OperandReason = "expected"
 	OperandEmptyOrNUL OperandReason = "empty_or_nul"
 	// OperandNotUTF8 is a name this platform, or a text result, cannot hold.
 	OperandNotUTF8 OperandReason = "not_utf8"
@@ -28,6 +31,7 @@ const (
 
 var allOperandReasonValues = []OperandReason{
 	OperandArguments,
+	OperandExpected,
 	OperandEmptyOrNUL,
 	OperandNotUTF8,
 	OperandLineBreak,
