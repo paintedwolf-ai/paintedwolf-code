@@ -39891,10 +39891,10 @@ components:
         - reserved
         - drafting
         - ready
-        - blocked
+        - held
         - conflicting
         - landing
-      description: Where a worker's change to a primary file stands. `reserved` is a declared path reservation with no draft yet; `drafting` means the worker has written the file in its private branch; `ready` means the job completed and its draft waits to land; `blocked` means the host would refuse to land the completed job's result as it stands; `conflicting` means that and that this file conflicts, so somebody has to choose; `landing` means the coordinator is promoting it.
+      description: Where a worker's change to a primary file stands. `reserved` is a declared path reservation with no draft yet; `drafting` means the worker has written the file in its private branch; `ready` means the job completed and its draft waits to land; `held` means the host would refuse to land the completed job's result as it stands; `conflicting` means that and that this file conflicts, so somebody has to choose; `landing` means the coordinator is promoting it.
     AgentWorkerDraft:
       x-go-generate: true
       type: object

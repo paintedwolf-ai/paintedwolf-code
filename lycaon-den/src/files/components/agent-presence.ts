@@ -111,7 +111,7 @@ function orderedChats(
 }
 
 /** Live file states in presentation priority order. */
-export type AgentFileState = "waiting" | "editing" | "landing" | "conflicting" | "ready" | "blocked" | "reading" | "sandbox" | "reserved";
+export type AgentFileState = "waiting" | "editing" | "landing" | "conflicting" | "ready" | "held" | "reading" | "sandbox" | "reserved";
 
 export const AGENT_FILE_STATE_RANK: Record<AgentFileState, number> = {
   waiting: 0,
@@ -119,7 +119,7 @@ export const AGENT_FILE_STATE_RANK: Record<AgentFileState, number> = {
   landing: 2,
   conflicting: 3,
   ready: 4,
-  blocked: 5,
+  held: 5,
   reading: 6,
   sandbox: 7,
   reserved: 8,
@@ -131,7 +131,7 @@ export const AGENT_FILE_STATE_TEXT: Record<AgentFileState, string> = {
   landing: "landing",
   conflicting: "conflicts",
   ready: "ready to land",
-  blocked: "can’t land",
+  held: "can’t land",
   reading: "reading",
   sandbox: "sandbox",
   reserved: "reserved",
@@ -173,7 +173,7 @@ function intentFact(intent: AgentIntent): string {
 /** What each state of a completed worker's draft says. */
 export const FINISHED_DRAFT_TEXT = {
   ready: "worker draft ready to land",
-  blocked: "worker draft can’t land as it is",
+  held: "worker draft can’t land as it is",
   conflicting: "worker draft conflicts with the project",
 } as const satisfies Partial<Record<AgentWorkerDraft["state"], string>>;
 
@@ -186,7 +186,7 @@ function draftFact(draft: AgentWorkerDraft): string {
     case AGENT_WORKER_DRAFT_STATE.LANDING:
       return "landing a worker draft";
     case AGENT_WORKER_DRAFT_STATE.READY:
-    case AGENT_WORKER_DRAFT_STATE.BLOCKED:
+    case AGENT_WORKER_DRAFT_STATE.HELD:
     case AGENT_WORKER_DRAFT_STATE.CONFLICTING: {
       const counts = draft.insertions != null && draft.deletions != null ? ` (+${draft.insertions} −${draft.deletions})` : "";
       return `${FINISHED_DRAFT_TEXT[draft.state]}${counts}`;
@@ -198,7 +198,7 @@ export const AGENT_DRAFT_FILE_STATE = {
   reserved: "reserved",
   drafting: "sandbox",
   ready: "ready",
-  blocked: "blocked",
+  held: "held",
   conflicting: "conflicting",
   landing: "landing",
 } as const satisfies Record<AgentWorkerDraft["state"], Exclude<AgentFileState, "reading">>;

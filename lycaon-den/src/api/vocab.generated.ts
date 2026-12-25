@@ -441,7 +441,7 @@ export const AGENT_WORKER_DRAFT_STATE = {
   RESERVED: "reserved",
   DRAFTING: "drafting",
   READY: "ready",
-  BLOCKED: "blocked",
+  HELD: "held",
   CONFLICTING: "conflicting",
   LANDING: "landing",
 } as const satisfies Record<string, AgentWorkerDraftState>;

@@ -329,23 +329,23 @@ func TestAFinishedDraftFollowsHowItsResultLands(t *testing.T) {
 			t.Fatalf("%s the drafts stand as %v, want %s and %s", when, states, wantClash, wantOwn)
 		}
 	}
-	const ready, blocked, conflicting = api.AgentWorkerDraftStateReady, api.AgentWorkerDraftStateBlocked, api.AgentWorkerDraftStateConflicting
+	const ready, held, conflicting = api.AgentWorkerDraftStateReady, api.AgentWorkerDraftStateHeld, api.AgentWorkerDraftStateConflicting
 	refused := map[string]Refusal{"job-1": {Conflicts: []Target{clash}}}
 
 	tracker.ResultsJudged(ctx, "chat", refused, nil)
 	complete(api.WorkerMergeStatusPending)
-	check("judged before it completed", conflicting, blocked)
+	check("judged before it completed", conflicting, held)
 	tracker.ResultsJudged(ctx, "chat", nil, []string{"job-1"})
-	check("while it is judged again", conflicting, blocked)
+	check("while it is judged again", conflicting, held)
 	tracker.ResultsJudged(ctx, "chat", nil, nil)
 	check("once it lands", ready, ready)
 	tracker.ResultsJudged(ctx, "chat", map[string]Refusal{"job-1": {}}, nil)
-	check("without a conflict of its own", blocked, blocked)
+	check("without a conflict of its own", held, held)
 	complete(api.WorkerMergeStatusApplying)
 	tracker.ResultsJudged(ctx, "chat", refused, nil)
 	check("while it lands", api.AgentWorkerDraftStateLanding, api.AgentWorkerDraftStateLanding)
 	complete(api.WorkerMergeStatusRebasing)
-	check("after a landing that conflicted", conflicting, blocked)
+	check("after a landing that conflicted", conflicting, held)
 }
 
 // A promotion that was pending when the host stopped still shows its drafts.

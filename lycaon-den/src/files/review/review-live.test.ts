@@ -86,11 +86,11 @@ describe("projectLiveRows", () => {
 
   it("names worker draft states the way Review reads them", () => {
     const rows = projectLiveRows(sessions(chat("s1", {
-      worker_drafts: (["reserved", "drafting", "ready", "blocked", "conflicting", "landing"] as const).map((state) => ({
+      worker_drafts: (["reserved", "drafting", "ready", "held", "conflicting", "landing"] as const).map((state) => ({
         worker_id: "j", state, root_id: "r1", path: `${state}.ts`, extent: "whole_file" as const, ranges: [],
       })),
     })));
-    expect([...rows.values()].map((row) => row.state)).toEqual(["reserved", "sandbox", "ready", "blocked", "conflicting", "landing"]);
+    expect([...rows.values()].map((row) => row.state)).toEqual(["reserved", "sandbox", "ready", "held", "conflicting", "landing"]);
   });
 });
 

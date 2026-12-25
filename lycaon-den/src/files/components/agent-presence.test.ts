@@ -74,7 +74,7 @@ describe("agent files", () => {
   });
 
   it("tells a draft that conflicts from one that lands", () => {
-    const states = ["ready", "blocked", "conflicting"] as const;
+    const states = ["ready", "held", "conflicting"] as const;
     const files = projectAgentFiles(sessions(chat("a", {
       title: "Docs",
       worker_drafts: states.map((state) => ({ worker_id: "j", state, root_id: "r1", path: `${state}.go`, extent: "whole_file" as const, ranges: [], insertions: 3, deletions: 1 })),

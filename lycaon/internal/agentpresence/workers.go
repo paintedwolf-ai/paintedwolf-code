@@ -160,7 +160,7 @@ func (t *Tracker) resultsJudged(ctx context.Context, sessionID string, refused m
 		changed := false
 		for i, draft := range c.drafts {
 			switch draft.State {
-			case api.AgentWorkerDraftStateReady, api.AgentWorkerDraftStateBlocked, api.AgentWorkerDraftStateConflicting:
+			case api.AgentWorkerDraftStateReady, api.AgentWorkerDraftStateHeld, api.AgentWorkerDraftStateConflicting:
 				c.drafts[i].State = t.finishedState(ref.SessionID, draft)
 				changed = changed || c.drafts[i].State != draft.State
 			case api.AgentWorkerDraftStateReserved, api.AgentWorkerDraftStateDrafting, api.AgentWorkerDraftStateLanding:
@@ -179,7 +179,7 @@ func (t *Tracker) finishedState(sessionID string, draft api.AgentWorkerDraft) ap
 	case slices.Contains(refusal.Conflicts, Target{RootID: draft.RootID, Path: draft.Path}):
 		return api.AgentWorkerDraftStateConflicting
 	}
-	return api.AgentWorkerDraftStateBlocked
+	return api.AgentWorkerDraftStateHeld
 }
 
 func (t *Tracker) workerSourceChanges(ctx context.Context, ev api.SourceChangesEvent) {
