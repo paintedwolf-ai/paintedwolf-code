@@ -706,9 +706,8 @@ func (d *ProgramDispatcher) refuseArgv(ctx context.Context, spec toolcontract.Co
 		defer child.release()
 		return result, joinSettle(cause, d.settle(ctx, child, result, false, ""))
 	}
-	rejection := argvRejection(spec, cause)
+	rejection := projectpaths.RefineDatabaseAccess(argvRejection(spec, cause), spec.Name, spec.Family)
 	reject := toolrejection.AsToolReject(rejection)
-	projectpaths.RefineDatabaseAccess(reject, spec.Name, spec.Family)
 	d.writeStatementRefusal(streams, spec.Name, rejection)
 	result := refusedResult(reject.Code)
 	child, err := d.prepare(ctx, spec, request, nil)
@@ -739,12 +738,15 @@ func (d *ProgramDispatcher) prepareChildFailure(streams commandprogram.Streams, 
 	}
 	if reject != nil {
 		reject.Data["command"] = command
-		if spec, ok := d.run.catalogCommand(command); ok {
-			projectpaths.RefineDatabaseAccess(reject, spec.Name, spec.Family)
-		}
 		span := request.Invocation.Span
 		reject.Data["source_start_byte"], reject.Data["source_end_byte"] = span.StartByte, span.EndByte
 		reject.Data["source_line"], reject.Data["source_column"] = span.Line, span.Column
+		if spec, ok := d.run.catalogCommand(command); ok {
+			cause = projectpaths.RefineDatabaseAccess(cause, spec.Name, spec.Family)
+			if refined := toolrejection.AsToolReject(cause); refined != nil {
+				reject = refined
+			}
+		}
 		d.writeStatementRefusal(streams, command, cause)
 		return refusedResult(reject.Code), cause
 	}

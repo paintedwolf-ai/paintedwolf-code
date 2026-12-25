@@ -87,10 +87,12 @@ func DatabaseRejection(p *ProgramPaths, operand string, access DatabaseAccess) *
 }
 
 // RefineDatabaseAccess narrows a read of an entry by the refusing command's
-// catalog name and family. Write and launch are already decided by the producer.
-func RefineDatabaseAccess(reject *toolrejection.ToolReject, command, family string) {
-	if reject == nil || reject.Code != policycode.CommandDatabaseOperandProtected || reject.Data[string(DatabaseRawRead)] != true {
-		return
+// catalog name and family, returning an amended copy when it changes. Write
+// and launch are already decided by the producer.
+func RefineDatabaseAccess(cause error, command, family string) error {
+	existing := toolrejection.AsToolReject(cause)
+	if existing == nil || existing.Code != policycode.CommandDatabaseOperandProtected || existing.Data[string(DatabaseRawRead)] != true {
+		return cause
 	}
 	var access DatabaseAccess
 	switch family {
@@ -100,16 +102,21 @@ func RefineDatabaseAccess(reject *toolrejection.ToolReject, command, family stri
 		// Commands in the metadata family that read file bytes stay raw reads.
 		switch command {
 		case "wc", "diff", "cmp":
-			return
+			return cause
 		}
 		access = DatabaseMetadata
 	case "paths":
 		access = DatabaseResolve
 	default:
-		return
+		return cause
+	}
+	reject, amended := toolrejection.Amend(cause)
+	if reject == nil {
+		return cause
 	}
 	delete(reject.Data, string(DatabaseRawRead))
 	access.publish(reject.Data)
+	return amended
 }
 
 // DatabasePrivate reports an operand, or a SQLite URI alias, inside the
