@@ -50,9 +50,8 @@ func TestWarmingCapsLoadsScheduledProbeBudget(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "prefs.yaml")
 	store, openErr := OpenConfigStore(path)
 	testutil.FailErr(t, "open web research store", openErr)
-	testutil.FailErr(t, "save warming caps", store.file.Update(func(raw *configFile) error {
+	testutil.FailErr(t, "save warming caps", store.update(func(raw *configFile) {
 		raw.WarmingCaps.ScheduledProbes = 7
-		return nil
 	}))
 
 	loaded, openErr := OpenConfigStore(path)
