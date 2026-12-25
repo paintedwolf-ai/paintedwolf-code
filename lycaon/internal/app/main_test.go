@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/scan/scanworker"
-	"github.com/lycaon/lycaon/internal/testutil/gittestsetup"
+	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 )
 
 // The application builder uses the production resident scanner protocol, whose
