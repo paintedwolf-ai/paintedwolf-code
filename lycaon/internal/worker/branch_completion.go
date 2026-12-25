@@ -156,6 +156,7 @@ func (b *BranchService) recordStoppedChanges(ctx context.Context, task *api.Work
 	if result == nil || result.ChangeReport == nil || strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return
 	}
+	defer restateChanges(result, cancellationChanges(*result.ChangeReport))
 	var entries []workercompletion.ChangedEntry
 	present, err := workspace.BranchTreePresent(task.WorkspaceRoot)
 	switch {
@@ -186,6 +187,7 @@ func (b *BranchService) recordRecoveredChanges(ctx context.Context, task *api.Wo
 	if recovered == nil || result == nil || result.ChangeReport == nil {
 		return
 	}
+	defer restateChanges(result, cancellationChanges(*result.ChangeReport))
 	if len(result.ChangeReport.ChangedPaths) == 0 {
 		roots := b.rootRefs(ctx, task)
 		var entries []workercompletion.ChangedEntry
@@ -200,16 +202,19 @@ func (b *BranchService) recordRecoveredChanges(ctx context.Context, task *api.Wo
 	result.ChangeReport.ChangesInRecoveryFolder = true
 }
 
+// restateChanges makes the summary say what the report says now, in place of what it said before.
+func restateChanges(result *api.WorkerResult, before string) {
+	result.Summary = strings.Replace(result.Summary, before, cancellationChanges(*result.ChangeReport), 1)
+}
+
 func setReportedChanges(task *api.WorkerTask, result *api.WorkerResult, entries []workercompletion.ChangedEntry) {
 	proof, err := workercompletion.BuildWorkerCompletionProofWithEntries(nil, entries, reportedPaths(task), workercompletion.SourceRevision{})
 	if err != nil {
 		workerWorkspaceLog.Warn("stopped round's report has no change summary", "job_id", task.ID, "error", err)
 	}
-	before := cancellationChanges(*result.ChangeReport)
 	result.ChangeReport.ChangedPaths = proof.ChangedPaths
 	result.ChangeReport.Changed = proof.Changed
 	result.ChangeReport.WorkspaceDirty = len(proof.ChangedPaths) > 0
-	result.Summary = strings.Replace(result.Summary, before, cancellationChanges(*result.ChangeReport), 1)
 }
 
 type branchCompletion struct {

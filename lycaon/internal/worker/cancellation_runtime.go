@@ -114,3 +114,22 @@ func (b *BranchService) amendRecoveredChanges(ctx context.Context, task *api.Wor
 		})
 	})
 }
+
+// amendUnsavedChanges makes the recorded result of an ended round say that its changes are still in its
+// workspace.
+func (b *BranchService) amendUnsavedChanges(ctx context.Context, task *api.WorkerTask) error {
+	return b.retryOnFullDisk(func() error {
+		return b.store.amendResult(ctx, task.ID, func(result *api.WorkerResult) bool {
+			if result.ChangeReport == nil {
+				result.ChangeReport = &api.WorkerChangeReport{}
+			}
+			report := result.ChangeReport
+			if report.ChangesInRecoveryFolder || report.ChangesInWorkspace {
+				return false
+			}
+			defer restateChanges(result, cancellationChanges(*report))
+			report.WorkspaceDirty, report.ChangesInWorkspace = true, true
+			return true
+		})
+	})
+}

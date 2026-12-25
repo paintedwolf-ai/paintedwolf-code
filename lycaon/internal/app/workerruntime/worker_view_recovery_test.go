@@ -647,9 +647,11 @@ func TestAStopWaitsForRecordsThatWereNotRead(t *testing.T) {
 				testutil.FailErr(t, "damage "+path, os.WriteFile(path, []byte("{"), 0o600))
 			}
 			testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
-			if got, _ := f.engine.Tasks.Get(task.ID); got.Status != api.WorkerStatusCanceled {
+			got, _ := f.engine.Tasks.Get(task.ID)
+			if got.Status != api.WorkerStatusCanceled {
 				t.Fatalf("the stopped worker is %s", got.Status)
 			}
+			assertChangesAccountedFor(t, got)
 		})
 		t.Run(name+" damaged in a failed round", func(t *testing.T) {
 			f, task, paths := setup(t, pattern)
@@ -659,10 +661,23 @@ func TestAStopWaitsForRecordsThatWereNotRead(t *testing.T) {
 			if won, err := f.engine.Queue.Fail(t.Context(), task, errors.New("the round failed")); err != nil || !won {
 				t.Fatalf("fail: won=%v, %v", won, err)
 			}
-			if got, _ := f.engine.Tasks.Get(task.ID); got.Status != api.WorkerStatusFailed {
+			got, _ := f.engine.Tasks.Get(task.ID)
+			if got.Status != api.WorkerStatusFailed {
 				t.Fatalf("the failed worker is %s", got.Status)
 			}
+			assertChangesAccountedFor(t, got)
 		})
+	}
+}
+
+// assertChangesAccountedFor checks that the result of an ended round holds its changes or says where they are.
+func assertChangesAccountedFor(t *testing.T, task *api.WorkerTask) {
+	t.Helper()
+	if task.MergeStatus == api.WorkerMergeStatusPending {
+		return
+	}
+	if task.Result == nil || task.Result.ChangeReport == nil || !task.Result.ChangeReport.ChangesInWorkspace && !task.Result.ChangeReport.ChangesInRecoveryFolder {
+		t.Fatalf("the result does not say where the changes are: %+v", task.Result)
 	}
 }
 

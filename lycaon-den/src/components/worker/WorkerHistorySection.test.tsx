@@ -284,6 +284,27 @@ describe("WorkerHistorySection", () => {
     expect(screen.getByTestId("worker-history-load-more")).toBeTruthy();
   });
 
+  it("says which ended round left its changes in its workspace", async () => {
+    const failed = { worker_id: "job-1", status: "failed" as const, failure: { message: "Provider unavailable." }, created_at: "2026-11-15T01:01:00Z" };
+    setLycaonClientForTest({
+      getWorkerHistory: vi.fn().mockResolvedValue({
+        worker_id: "rec-1",
+        name: "reviewer-alpha",
+        agent_type: "reviewer",
+        state: "delivered",
+        messages: [],
+        rounds: [
+          { ...failed, ordinal: 1, result: { summary: "", change_report: { changes_in_workspace: true } } },
+          { ...failed, ordinal: 2, worker_id: "job-2", result: { summary: "", change_report: { changed_paths: ["src/a.ts"] } } },
+        ],
+      }),
+    } as never);
+
+    render(() => <WorkerHistorySection worker={() => activeWorker} onSelect={vi.fn()} />);
+    const note = await screen.findByTestId("worker-round-changes-in-workspace");
+    expect(note.closest("[data-round-job-id]")?.getAttribute("data-round-job-id")).toBe("job-1");
+  });
+
   it("loads an earlier round summary by result_handle only when expanded", async () => {
     let time = 0;
     const timers = new Map<number, { at: number; run: () => void }>();

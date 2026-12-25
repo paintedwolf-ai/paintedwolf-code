@@ -377,6 +377,11 @@ export function WorkerHistorySection(props: {
                       <Show when={summaryText()}>
                         {(text) => <p class="den-worker-history-body">{text()}</p>}
                       </Show>
+                      <Show when={round.result?.change_report?.changes_in_workspace}>
+                        <p class="den-worker-history-body" data-testid="worker-round-changes-in-workspace">
+                          Its changes could not be saved with its result. They are still in its workspace.
+                        </p>
+                      </Show>
                       <Show when={canToggleEarlier() && expandedSummaries()[round.ordinal]}>
                         <WorkerSummarySection
                           inline

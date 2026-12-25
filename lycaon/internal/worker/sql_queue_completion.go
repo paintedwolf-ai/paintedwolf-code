@@ -143,7 +143,7 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 		return false, nil
 	}
 	if task != nil && kept.checkpointID == "" {
-		q.Branches.destroyWorkerWorkspace(ctx, task)
+		q.Branches.removeEndedWorkspace(ctx, task, kept)
 	}
 	q.changes.byID(ctx, claimed.ID)
 	if next.nextJobID != "" {
