@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
@@ -56,6 +57,11 @@ func TestResolveOptionalObjectTellsAbsentFromUnreadable(t *testing.T) {
 			gittest.Run(t, dir, "pack-refs", "--all")
 			operationWrite(t, dir, ".git/refs/heads/main", "damaged\n")
 		}},
+		"damaged packed references": {selector: "refs/heads/other", fail: true, prepare: func(t *testing.T, dir string) {
+			gittest.Run(t, dir, "pack-refs", "--all")
+			operationWrite(t, dir, ".git/packed-refs", "damaged\n")
+		}},
+		"revision of a reference": {selector: "refs/heads/main^{tree}", want: "main^{tree}"},
 		"unreadable packed references": {selector: "refs/heads/main", fail: true, prepare: func(t *testing.T, dir string) {
 			gittest.Run(t, dir, "pack-refs", "--all")
 			lockFile(t, dir, ".git/packed-refs")
@@ -105,6 +111,29 @@ func TestResolveOptionalObjectTellsAbsentFromUnreadable(t *testing.T) {
 				t.Fatalf("%s = %q, %v, want %q, failure %t", tc.selector, got, err, want, tc.fail)
 			}
 		})
+	}
+}
+
+// Git packs a reference and then removes its file. A reader that looks into the
+// packed ones first can miss it in both places.
+func TestReferenceIsSeenWhileGitPacksIt(t *testing.T) {
+	t.Parallel()
+	dir := operationFixture(t)
+	want := strings.TrimSpace(gittest.Run(t, dir, "rev-parse", "main"))
+	repo, ok := gitrepo.Discover(dir)
+	if !ok {
+		t.Fatal("no repository")
+	}
+	for range 2 {
+		got, known := looseThenPacked(repo, "refs/heads/main", func(commonDir, ref string) (string, error) {
+			oid, err := resolvePackedRef(commonDir, ref)
+			gittest.Run(t, dir, "pack-refs", "--all")
+			return oid, err
+		})
+		if got != want || !known {
+			t.Fatalf("main = %q, known %t, want %q", got, known, want)
+		}
+		gittest.Run(t, dir, "pack-refs", "--all")
 	}
 }
 

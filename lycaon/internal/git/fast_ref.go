@@ -325,6 +325,13 @@ func scanPackedRefs(commonDir string, visit func(line string) bool) (bool, error
 	}
 	sc := bufio.NewScanner(reader)
 	sc.Buffer(make([]byte, 4096), maxPackedRefsLineBytes)
+	sc.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		advance, token, err := bufio.ScanLines(data, atEOF)
+		if atEOF && len(data) > 0 && !bytes.Contains(data, []byte("\n")) {
+			err = errPackedRefsDamaged
+		}
+		return advance, token, err
+	})
 	for sc.Scan() {
 		if limited != nil && limited.N == 0 {
 			return true, fmt.Errorf("packed-refs exceeds %d bytes", limit)
@@ -354,24 +361,32 @@ func packedRefsHasBisect(commonDir string) (bool, error) {
 	return found, err
 }
 
+// A damaged line can be the one that named the reference sought.
+var errPackedRefsDamaged = errors.New("packed-refs is damaged")
+
 // resolvePackedRef reads the shared packed-refs file, which only the common directory has.
 func resolvePackedRef(commonDir, ref string) (string, error) {
 	var found string
+	damaged := false
 	exists, err := scanPackedRefs(commonDir, func(line string) bool {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "^") {
 			return false
 		}
 		parts := strings.Fields(trimmed)
-		if len(parts) < 2 {
-			return false
+		if len(parts) != 2 || !isObjectName(parts[0]) {
+			damaged = true
+			return true
 		}
-		if parts[1] == ref && isObjectName(parts[0]) {
+		if parts[1] == ref {
 			found = parts[0]
 			return true
 		}
 		return false
 	})
+	if damaged {
+		err = errPackedRefsDamaged
+	}
 	if err != nil {
 		return "", fmt.Errorf("resolve %s: %w", ref, err)
 	}

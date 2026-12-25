@@ -1,8 +1,11 @@
 package git
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -16,82 +19,104 @@ import (
 // and cannot be read is an error.
 func ResolveOptionalObject(ctx context.Context, dir, selector string) (string, error) {
 	if ctx.Err() == nil {
-		oid, err := objectFromFiles(dir, selector)
-		if err != nil || oid != "" {
+		oid, known, err := objectFromFiles(dir, selector)
+		if err != nil || known {
 			return oid, err
 		}
 	}
 	return resolveOptionalObjectWithGit(ctx, dir, selector)
 }
 
-// objectFromFiles reads a selector without Git. An empty identity says only that
-// the files do not show the object, not that it is absent.
-func objectFromFiles(dir, selector string) (string, error) {
+// objectFromFiles reads a selector without Git. Unless the answer is known, only
+// Git can give it.
+func objectFromFiles(dir, selector string) (oid string, known bool, err error) {
 	oid, commitOnly := strings.CutSuffix(selector, "^{commit}")
 	if !validObjectID(oid) {
 		repo, ok := gitrepo.Discover(dir)
-		switch {
-		case !ok || repo.CommonDir == "":
-			return "", nil
-		case oid == "HEAD":
+		if !ok || repo.CommonDir == "" {
+			return "", false, nil
+		}
+		if oid == "HEAD" {
 			// Git says what is wrong with a HEAD that cannot be read here.
-			_, oid, _ = headFromFiles(repo)
-		case strings.HasPrefix(oid, "refs/") && !strings.Contains(oid, ".."):
-			oid = referenceFromFiles(repo, oid)
-		default:
-			return "", nil
+			_, oid, known, _ = headFromFiles(repo)
+		} else {
+			oid, known = referenceFromFiles(repo, oid)
 		}
 		if oid == "" {
-			return "", nil
+			return "", known, nil
 		}
 	}
 	kind, _, ok, err := readLooseGitObject(dir, oid)
 	if err != nil || !ok || commitOnly && kind != "commit" {
-		return "", err
+		return "", false, err
 	}
-	return oid, nil
+	return oid, true, nil
 }
 
-// headFromFiles reads the current branch and commit. An empty commit says only
-// that the files do not show it.
-func headFromFiles(repo gitrepo.Repo) (branch, oid string, err error) {
+// headFromFiles reads the current branch and commit. A commit that is known and
+// empty belongs to a branch without commits.
+func headFromFiles(repo gitrepo.Repo) (branch, oid string, known bool, err error) {
 	content, err := readRestoreContent(filepath.Join(repo.GitDir, "HEAD"))
 	if err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	line := strings.TrimSpace(string(content.Bytes))
 	if ref, ok := strings.CutPrefix(line, "ref:"); ok {
 		ref = strings.TrimSpace(ref)
-		return strings.TrimPrefix(ref, "refs/heads/"), referenceFromFiles(repo, ref), nil
+		oid, known = referenceFromFiles(repo, ref)
+		return strings.TrimPrefix(ref, "refs/heads/"), oid, known, nil
 	}
 	if !validObjectID(line) {
-		return "", "", nil
+		return "", "", false, nil
 	}
-	return "", line, nil
+	return "", line, true, nil
 }
 
-// referenceFromFiles reads the object of a reference. An empty identity says only
-// that the files do not show it: the reference can be damaged, or the repository
-// can keep its references in tables.
-func referenceFromFiles(repo gitrepo.Repo, ref string) string {
-	for _, dir := range []string{repo.GitDir, repo.CommonDir} {
-		content, err := readRestoreContent(filepath.Join(dir, filepath.FromSlash(ref)))
-		if err != nil {
-			return ""
-		}
-		if content.Exists {
-			// A packed value would be older than this file.
-			if oid := strings.TrimSpace(string(content.Bytes)); validObjectID(oid) {
-				return oid
-			}
-			return ""
-		}
+// referenceFromFiles reads the object of a full reference name. An empty identity
+// that is known means that the reference is absent.
+func referenceFromFiles(repo gitrepo.Repo, ref string) (oid string, known bool) {
+	return looseThenPacked(repo, ref, resolvePackedRef)
+}
+
+// looseThenPacked reads in the order in which Git moves references into
+// packed-refs, so that one which is moved meanwhile is seen in one of both places.
+func looseThenPacked(repo gitrepo.Repo, ref string, packed func(commonDir, ref string) (string, error)) (oid string, known bool) {
+	if !strings.HasPrefix(ref, "refs/") || strings.Contains(ref, "..") || strings.Contains(ref, "@{") || strings.ContainsAny(ref, "^~:") {
+		return "", false
 	}
-	oid, err := resolvePackedRef(repo.CommonDir, ref)
-	if err != nil || !validObjectID(oid) {
-		return ""
+	home := repo.CommonDir
+	if isPerWorktreeRef(ref) {
+		home = repo.GitDir
 	}
-	return oid
+	loose, err := readRestoreContent(filepath.Join(home, filepath.FromSlash(ref)))
+	if err != nil {
+		return "", false
+	}
+	if loose.Exists {
+		// A packed value would be older than this file.
+		oid = strings.TrimSpace(string(loose.Bytes))
+		if !validObjectID(oid) {
+			return "", false
+		}
+		return oid, true
+	}
+	oid, err = packed(repo.CommonDir, ref)
+	switch {
+	case err == nil && validObjectID(oid):
+		return oid, true
+	case errors.Is(err, ErrRefNotFound):
+		return "", keepsReferencesInFiles(repo)
+	default:
+		return "", false
+	}
+}
+
+// keepsReferencesInFiles reports whether the repository is known to keep its
+// references in files. The setting that names another storage counts wherever and
+// however it is written; Git then answers.
+func keepsReferencesInFiles(repo gitrepo.Repo) bool {
+	config, err := os.ReadFile(filepath.Join(repo.CommonDir, "config"))
+	return err == nil && !bytes.Contains(bytes.ToLower(config), []byte("refstorage"))
 }
 
 func resolveOptionalObjectWithGit(ctx context.Context, dir, selector string) (string, error) {
