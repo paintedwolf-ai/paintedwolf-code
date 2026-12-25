@@ -528,26 +528,6 @@ func TestDeclarationsAnswerOnlyOutsideAFence(t *testing.T) {
 	}
 }
 
-func inspectDeclDBState(t *testing.T, dbFile string) map[string]struct{} {
-	t.Helper()
-	u := url.URL{Scheme: "file", Path: dbFile}
-	db, err := catalogdb.OpenCatalog(u.String() + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
-	testutil.FailErr(t, "open decl db for inspection", err)
-	defer func() { _ = db.Close() }()
-
-	rows, err := db.QueryContext(t.Context(), "SELECT path FROM decl_files")
-	testutil.FailErr(t, "query decl_files", err)
-	defer func() { _ = rows.Close() }()
-	files := make(map[string]struct{})
-	for rows.Next() {
-		var p string
-		testutil.FailErr(t, "scan decl_files path", rows.Scan(&p))
-		files[p] = struct{}{}
-	}
-	testutil.FailErr(t, "rows.Err", rows.Err())
-	return files
-}
-
 func TestDeclarationsAlternatingHumanAgentScopesNeverTombstone(t *testing.T) {
 	cat := newTestDeclCatalog(t)
 	rootDir := t.TempDir()
@@ -1228,39 +1208,6 @@ func checkWarmDeclarationQueries(t *testing.T, ctx context.Context, cat *Catalog
 		t.Fatalf("250-hit = rows=%d examined=%d walks=%d scanned=%d",
 			len(res250.Rows), res250.RowsExamined, res250.TreeWalks, res250.FilesScanned)
 	}
-}
-
-type recordingDeclExtractor struct {
-	inner declindex.DeclarationExtractor
-	mu    sync.Mutex
-	seen  []string
-}
-
-func (r *recordingDeclExtractor) ParserVersion() string { return r.inner.ParserVersion() }
-
-func (r *recordingDeclExtractor) Provides(ctx context.Context, relPath string, content []byte) bool {
-	return r.inner.Provides(ctx, relPath, content)
-}
-
-func (r *recordingDeclExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
-	r.mu.Lock()
-	r.seen = append(r.seen, relPath)
-	r.mu.Unlock()
-	return r.inner.ExtractDeclarations(ctx, relPath, content)
-}
-
-func (r *recordingDeclExtractor) reset() {
-	r.mu.Lock()
-	r.seen = nil
-	r.mu.Unlock()
-}
-
-func (r *recordingDeclExtractor) snapshot() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	out := make([]string, len(r.seen))
-	copy(out, r.seen)
-	return out
 }
 
 type concurrentStubExtractor struct {
