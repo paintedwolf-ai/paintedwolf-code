@@ -158,3 +158,43 @@ func TestParseCountsScopedPerOperationConcurrently(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// endlessScanner reads on to the end of the text, first past the time limit.
+type endlessScanner struct {
+	wait func()
+	read int
+}
+
+func (*endlessScanner) Create() any               { return nil }
+func (*endlessScanner) Destroy(any)               {}
+func (*endlessScanner) Serialize(any, []byte) int { return 0 }
+func (*endlessScanner) Deserialize(any, []byte)   {}
+
+func (s *endlessScanner) Scan(_ any, lexer *gotreesitter.ExternalLexer, _ []bool) bool {
+	s.wait()
+	for lexer.Lookahead() != 0 {
+		lexer.Advance(false)
+		s.read++
+	}
+	return false
+}
+
+// A grammar's own scanner cannot hold the caller past the limit.
+func TestParseTimeoutEndsAScanner(t *testing.T) {
+	blob, err := gotreesitter.EncodeLanguageBlob(grammars.DetectLanguageByName("python").Language())
+	testutil.FailErr(t, "encode the grammar", err)
+	lang, err := gotreesitter.LoadLanguage(blob)
+	testutil.FailErr(t, "load the grammar", err)
+	const timeout = 20 * time.Millisecond
+	scanner := &endlessScanner{wait: func() { <-time.After(2 * timeout) }}
+	lang.ExternalScanner = scanner
+	src := []byte(strings.Repeat("a = 1\n", 1<<18))
+	tree, err := ParseWithin(t.Context(), lang, src, timeout)
+	var failure *Failure
+	if tree != nil || !errors.As(err, &failure) || failure.Reason != "timeout" {
+		t.Fatalf("scanner past the limit: tree_present=%t error=%v", tree != nil, err)
+	}
+	if scanner.read > len(src)/4 {
+		t.Fatalf("the scanner read %d of %d bytes past the limit", scanner.read, len(src))
+	}
+}
