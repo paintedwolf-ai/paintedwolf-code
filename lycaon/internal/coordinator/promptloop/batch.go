@@ -387,11 +387,10 @@ func (l *toolBatch) executeToolCallsInTurn(
 	}
 	for _, run := range partitionToolBatchRuns(l.Context.Deps.Tools, toolCalls) {
 		if len(run) == 1 {
-			var ended bool
-			result, ended, err = l.executeSingleToolCallInBatch(
+			ended, err := l.executeSingleToolCallInBatch(
 				ctx, sess, sessionID, userPrompt, run[0], baseToolCtx, frame, machine,
 				baseImpl, baseImplLoaded, taskAllowlist, assistantMessageID, startHolds,
-				&lastToolTS, st, result, stopBatch, endBatch,
+				&lastToolTS, st, &result, stopBatch, endBatch,
 			)
 			if err != nil || ended {
 				return result, err
@@ -448,14 +447,15 @@ func (l *toolBatch) executeSingleToolCallInBatch(
 	startHolds batchHolds,
 	lastToolTS *time.Time,
 	st *promptLoopTurnState,
-	result toolBatchOutcome,
+	result *toolBatchOutcome,
 	stopBatch func(error) (toolBatchOutcome, error),
 	endBatch func(error) (toolBatchOutcome, error),
-) (toolBatchOutcome, bool, error) {
+) (bool, error) {
 	tctx, refreshErr := l.toolContextForCall(ctx, sess, baseToolCtx, machine)
 	if refreshErr != nil {
-		out, err := stopBatch(refreshErr)
-		return out, true, err
+		var err error
+		*result, err = stopBatch(refreshErr)
+		return true, err
 	}
 	l.refreshOrchestrateTurnState(ctx, sess, frame.RunContext, result.history, baseImpl, baseImplLoaded, &tctx)
 	out := l.executeOneToolCall(ctx, sess, sessionID, userPrompt, result.history, call, tctx, taskAllowlist, assistantMessageID, frame.RunContext, st != nil && st.proseFinish)
@@ -475,30 +475,30 @@ func (l *toolBatch) executeSingleToolCallInBatch(
 		}, lastToolTS, st,
 	)
 	if err != nil {
-		return result, true, err
+		return true, err
 	}
 	result.turnTools = l.settleToolRow(ctx, sess, sessionID, out.toolName, result.turnTools, st)
 	if out.taskCommitted {
 		result.taskEnqueuedThisTurn++
 	}
 	if out.endTurn != nil {
-		ended, endErr := endBatch(out.endTurn)
-		return ended, true, endErr
+		*result, err = endBatch(out.endTurn)
+		return true, err
 	}
 	ends := out.breakToolLoop || loopwake.ParkedCompletionEndsCycle(out.completion) ||
 		loopwake.AskUserEndsCycle(out.toolName, out.toolMsg.Content, true) ||
 		native.WorkerToolEndsCycle(out.toolName, out.toolMsg.ToolResult)
 	if !ends {
 		if ends, err = l.Control.hostHITLParked(ctx, sessionID, startHolds); err != nil {
-			stopped, stopErr := stopBatch(err)
-			return stopped, true, stopErr
+			*result, err = stopBatch(err)
+			return true, err
 		}
 	}
 	if ends {
-		stopped, stopErr := stopBatch(nil)
-		return stopped, true, stopErr
+		*result, err = stopBatch(nil)
+		return true, err
 	}
-	return result, false, nil
+	return false, nil
 }
 
 // batchHolds are the host-managed waits a batch may run under.
