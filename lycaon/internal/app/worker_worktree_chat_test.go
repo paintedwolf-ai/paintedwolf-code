@@ -654,6 +654,23 @@ func testWorktreeChatPreRepairFinished(t *testing.T) {
 	}
 }
 
+func branchPrimaryAndForeign(t *testing.T, branchRoot string) (primarySub, foreignSub string) {
+	t.Helper()
+	branchRoots, err := workspace.BranchRootRefs(branchRoot)
+	testutil.FailErr(t, "BranchRootRefs", err)
+	for _, r := range branchRoots {
+		if r.IsPrimary {
+			primarySub = r.Path
+		} else {
+			foreignSub = r.Path
+		}
+	}
+	if primarySub == "" || foreignSub == "" {
+		t.Fatalf("expected primary and foreign branch subdirs, got %+v", branchRoots)
+	}
+	return primarySub, foreignSub
+}
+
 func testWorktreeChatTwoFolderUntouchedMissingLands(t *testing.T) {
 	f := newWorktreeChatWorkerFixture(t, true)
 	_, eff, err := f.runTool(t, "task", "call-2f-untouched-missing", map[string]any{
@@ -664,7 +681,7 @@ func testWorktreeChatTwoFolderUntouchedMissingLands(t *testing.T) {
 	})
 	testutil.FailErr(t, "spawn", err)
 	claimed := f.claimNextAndBranch(t, eff.Dispatch.WorkerID)
-	primarySub := filepath.Join(claimed.WorkspaceRoot, workspace.MultiRootSubdir(f.proj.Roots[0]))
+	primarySub, _ := branchPrimaryAndForeign(t, claimed.WorkspaceRoot)
 	testutil.FailErr(t, "write primary-only.txt", os.WriteFile(filepath.Join(primarySub, "primary-only.txt"), []byte("ok\n"), 0o644))
 	handle := f.completeAndHandle(t, claimed)
 
@@ -691,7 +708,7 @@ func testWorktreeChatTwoFolderTouchedMissingRefuses(t *testing.T) {
 	})
 	testutil.FailErr(t, "spawn", err)
 	claimed := f.claimNextAndBranch(t, eff.Dispatch.WorkerID)
-	foreignSub := filepath.Join(claimed.WorkspaceRoot, workspace.MultiRootSubdir(f.proj.Roots[1]))
+	_, foreignSub := branchPrimaryAndForeign(t, claimed.WorkspaceRoot)
 	testutil.FailErr(t, "write foreign-missing.txt", os.WriteFile(filepath.Join(foreignSub, "foreign-missing.txt"), []byte("kept\n"), 0o644))
 	handle := f.completeAndHandle(t, claimed)
 
@@ -721,7 +738,7 @@ func testWorktreeChatTwoFolderLegacyUntouchedChangedLands(t *testing.T) {
 	})
 	testutil.FailErr(t, "spawn", err)
 	claimed := f.claimNextAndBranch(t, eff.Dispatch.WorkerID)
-	foreignSub := filepath.Join(claimed.WorkspaceRoot, workspace.MultiRootSubdir(f.proj.Roots[1]))
+	_, foreignSub := branchPrimaryAndForeign(t, claimed.WorkspaceRoot)
 	testutil.FailErr(t, "write legacy-foreign.txt", os.WriteFile(filepath.Join(foreignSub, "legacy-foreign.txt"), []byte("ok\n"), 0o644))
 	handle := f.completeAndHandle(t, claimed)
 
@@ -765,7 +782,7 @@ func testWorktreeChatTwoFolderLegacyTouchedChangedRefuses(t *testing.T) {
 	})
 	testutil.FailErr(t, "spawn", err)
 	claimed := f.claimNextAndBranch(t, eff.Dispatch.WorkerID)
-	primarySub := filepath.Join(claimed.WorkspaceRoot, workspace.MultiRootSubdir(f.proj.Roots[0]))
+	primarySub, _ := branchPrimaryAndForeign(t, claimed.WorkspaceRoot)
 	testutil.FailErr(t, "write legacy-primary.txt", os.WriteFile(filepath.Join(primarySub, "legacy-primary.txt"), []byte("kept\n"), 0o644))
 	handle := f.completeAndHandle(t, claimed)
 
