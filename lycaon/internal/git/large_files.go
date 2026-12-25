@@ -196,8 +196,10 @@ func bringAllLargeFiles(ctx context.Context, dir, commit string) error {
 	return bringLargeFiles(ctx, dir, "", commit, paths)
 }
 
-// bringLargeFilesForBranch covers a branch that exists only on a remote, which
-// Git creates on checkout.
+// bringLargeFilesForBranch covers a branch that exists only on a single remote,
+// which Git DWIM-creates on checkout. Ambiguous multi-remote matches fail in
+// Git itself without changing files, so only a unique match pre-fetches from
+// its owning remote.
 func bringLargeFilesForBranch(ctx context.Context, dir, branch string) error {
 	commit, err := ResolveOptionalObject(ctx, dir, branch+"^{commit}")
 	if err != nil {
@@ -206,14 +208,30 @@ func bringLargeFilesForBranch(ctx context.Context, dir, branch string) error {
 	if commit != "" {
 		return bringLargeFilesFor(ctx, dir, "", commit)
 	}
-	out, err := restoreGit(ctx, dir, hermeticOpts(0), "for-each-ref", "--format=%(objectname)", "refs/remotes/*/"+branch)
+	out, err := restoreGit(ctx, dir, hermeticOpts(0), "for-each-ref", "--format=%(refname) %(objectname)", "refs/remotes/*/"+branch)
 	if err != nil {
 		return err
 	}
-	for commit := range strings.FieldsSeq(string(out)) {
-		if err := bringLargeFilesFor(ctx, dir, "", commit); err != nil {
-			return err
+	var matchRemote, matchCommit string
+	matches := 0
+	for line := range strings.Lines(string(out)) {
+		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			continue
 		}
+		rest, ok := strings.CutPrefix(fields[0], "refs/remotes/")
+		if !ok {
+			continue
+		}
+		remote, _, ok := strings.Cut(rest, "/")
+		if !ok || remote == "" {
+			continue
+		}
+		matches++
+		matchRemote, matchCommit = remote, fields[1]
 	}
-	return nil
+	if matches != 1 {
+		return nil
+	}
+	return bringLargeFilesFor(ctx, dir, matchRemote, matchCommit)
 }

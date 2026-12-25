@@ -209,6 +209,26 @@ func TestPullThatDoesNotMoveSkipsLargeFiles(t *testing.T) {
 	}
 }
 
+// Checking out a branch that exists only on a non-origin remote fetches its
+// large files from that remote rather than origin.
+func TestCheckoutRemoteOnlyBranchFetchesFromOwningRemote(t *testing.T) {
+	t.Parallel()
+	s := newLargeFileScene(t)
+	// Move the remote to "upstream" and point "origin" at a broken URL so any
+	// query to origin fails.
+	s.git(t, "remote", "add", "upstream", "file://"+s.remote())
+	s.git(t, "fetch", "-q", "upstream")
+	s.git(t, "remote", "set-url", "origin", "file://"+filepath.Join(s.root, "gone.git"))
+	s.git(t, "update-ref", "-d", "refs/remotes/origin/feature")
+
+	testutil.FailErr(t, "checkout from upstream", s.mgr.Checkout(t.Context(), s.repo, "feature"))
+	got, err := os.ReadFile(filepath.Join(s.repo, largeFile))
+	testutil.FailErr(t, "read large file", err)
+	if string(got) != "feature\n" {
+		t.Fatalf("large file = %q, want %q", got, "feature\n")
+	}
+}
+
 // An agent's operation leaves large files as pointers, so one that would write
 // such a file is refused before it changes anything.
 func TestAgentOperationsNeverWriteLargeFiles(t *testing.T) {

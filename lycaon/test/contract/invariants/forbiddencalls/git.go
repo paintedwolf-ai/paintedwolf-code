@@ -276,7 +276,100 @@ var gitChanges = []invariants.Invariant{{
 			})
 		}
 	},
+}, {
+	// Git deletes a tracked LFS file whose content it cannot fetch before
+	// failing. Every checkout-writing mutation must pre-fetch required large
+	// files before BeginMutation.
+	Name: "git-changes-bring-large-files",
+	Anchors: []invariants.Anchor{
+		invariants.Func("internal/gitstate", "BeginMutation"), invariants.Func("internal/git", "bringLargeFiles"),
+	},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/git:gitCommitManager.Commit", Reason: "writes the index and branch, never checks out files"},
+		{Key: "internal/git:gitBranchManager.CreateBranch", Reason: "checks out the current commit under a new name, so no file changes"},
+		{Key: "internal/git:gitBranchManager.InitCommand", Reason: "init writes only the new Git folder"},
+		{Key: "internal/git:gitBranchManager.RemoveWorktree", Reason: "removes a worktree directory, never checks out files"},
+		{Key: "internal/git:changeBisect", Reason: "writes only bisect session files and refs"},
+		{Key: "internal/git:Manager.Operate", Reason: "agent operations leave large files as pointers and refuse operations that would write LFS files"},
+	},
+	Check: func(r *invariants.Run) {
+		begin := invariants.Identity{Pkg: gitstatePkg, Name: "BeginMutation"}
+		bring := invariants.Identity{Pkg: gitPkg, Name: "bringLargeFiles"}
+		files := r.GoFiles(func(f *invariants.GoFile) bool { return !f.IsTest && f.Dir == "internal/git" }, "internal/git")
+		functions := map[string][]folderFunction{}
+		brings := map[string]bool{"bringLargeFiles": true}
+		callNames := map[string][]string{}
+		for _, f := range files {
+			f.Funcs(func(fn *ast.FuncDecl) {
+				functions[fn.Name.Name] = append(functions[fn.Name.Name], folderFunctionOf(r, f, fn))
+				r.RefsTo(f, fn.Body, func(invariants.Reference) { brings[fn.Name.Name] = true }, bring)
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					if name := calledFuncName(call.Fun); name != "" {
+						callNames[fn.Name.Name] = append(callNames[fn.Name.Name], name)
+					}
+					return true
+				})
+			})
+		}
+		for changed := true; changed; {
+			changed = false
+			for caller, callees := range callNames {
+				if brings[caller] {
+					continue
+				}
+				for _, callee := range callees {
+					if brings[callee] {
+						brings[caller] = true
+						changed = true
+						break
+					}
+				}
+			}
+		}
+		for _, f := range files {
+			f.Funcs(func(fn *ast.FuncDecl) {
+				var begun token.Pos
+				r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
+					if !begun.IsValid() || ref.Pos < begun {
+						begun = ref.Pos
+					}
+				}, begin)
+				if !begun.IsValid() || !mayWriteFolder(functions, fn.Name.Name) {
+					return
+				}
+				fetchedBefore := false
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					if call.Pos() < begun && brings[calledFuncName(call.Fun)] {
+						fetchedBefore = true
+					}
+					return true
+				})
+				if !fetchedBefore && !r.Exempt(f.Dir+":"+invariants.FuncName(fn)) {
+					r.ReportAt(begun, "begins a change that can write files in the folder without fetching large files before BeginMutation")
+				}
+			})
+		}
+	},
 }}
+
+func calledFuncName(fun ast.Expr) string {
+	switch f := fun.(type) {
+	case *ast.Ident:
+		return f.Name
+	case *ast.SelectorExpr:
+		return f.Sel.Name
+	default:
+		return ""
+	}
+}
 
 // gitChangeDoors run a changing command, by the position of their argv.
 var gitChangeDoors = map[invariants.Identity]int{

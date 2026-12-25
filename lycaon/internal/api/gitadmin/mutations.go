@@ -16,7 +16,7 @@ import (
 // gitBranchListMax caps the branch picker list.
 const gitBranchListMax = 200
 
-const largeFilesMsg = "Nothing was changed, because large files it needs could not be downloaded. Check the connection to the remote, then try again."
+const reasonLargeFilesUnavailable = "large_files_unavailable"
 
 // gitCommandFailed answers a refused git command with the code's notice, which
 // holds the words for each reason; an error that knows its facts hands over
@@ -24,10 +24,6 @@ const largeFilesMsg = "Nothing was changed, because large files it needs could n
 // because it can carry remote URLs.
 func (s *Handler) gitCommandFailed(w http.ResponseWriter, r *http.Request, code wire.ApiErrorCode, message string, err error) {
 	s.responses.Logger.WarnContext(r.Context(), "git command failed", "code", code, "path", r.URL.Path, "err", err)
-	var large *git.LargeFilesError
-	if errors.As(err, &large) {
-		message += " " + largeFilesMsg
-	}
 	if code == wire.ApiErrorCodeGitCommitFailed {
 		var locked *git.IndexLockedError
 		if errors.As(err, &locked) {
@@ -77,17 +73,13 @@ func (s *Handler) gitCommandFailed(w http.ResponseWriter, r *http.Request, code 
 	s.responses.Fail(w, code, message)
 }
 
-func (s *Handler) answeredLargeFiles(w http.ResponseWriter, r *http.Request, message string, err error) bool {
-	var large *git.LargeFilesError
-	if !errors.As(err, &large) {
-		return false
-	}
-	s.responses.Logger.WarnContext(r.Context(), "git command failed", "code", wire.ApiErrorCodeInternalError, "path", r.URL.Path, "err", err)
-	s.responses.Fail(w, wire.ApiErrorCodeInternalError, message+" "+largeFilesMsg)
-	return true
-}
-
 func operationNoticeDetails(err error) map[string]any {
+	var large *git.LargeFilesError
+	if errors.As(err, &large) {
+		return map[string]any{
+			"reason": reasonLargeFilesUnavailable,
+		}
+	}
 	var opErr *git.OperationError
 	if !errors.As(err, &opErr) {
 		return nil
