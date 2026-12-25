@@ -21,7 +21,7 @@ type Bus struct {
 
 // NewBus creates an inform bus.
 func NewBus(kicks *kick.KickEngine) *Bus {
-	b := &Bus{kicks: kicks, registry: DefaultRegistry()}
+	b := &Bus{kicks: kicks, registry: DefaultRegistry(), sessions: noSessions}
 	b.bindKickHintLookup()
 	return b
 }

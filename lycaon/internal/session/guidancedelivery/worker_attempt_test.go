@@ -92,7 +92,9 @@ func TestWorkerGuidanceRetainsSuccessorAcrossAppendAndAck(t *testing.T) {
 	})
 	svc = New(br07StubSessions{sess: &api.Session{ID: session, ProjectID: "project"}}, br07StubTranscriptStore{}, transcript, &mutableCycleState{}, results, nil)
 	svc.SetRequestReader(func(context.Context, *api.Session, []api.Message) (prompts.Reader, error) { return reader, nil })
-	svc.Bind(kicks, anchor.NewBus(kicks))
+	bus := anchor.NewBus(kicks)
+	bus.SetSessions(testutil.ChatSession)
+	svc.Bind(kicks, bus)
 	testutil.FailErr(t, "install anchor registry", svc.InstallAnchorRegistry())
 	svc.SetKickAdmittedObserver(func(_ context.Context, sid, id, subject, receipt string) {
 		if sid != session || !anchor.SameInform(id, anchor.WorkerTaskFinished) || subject != job || receipt == "" {

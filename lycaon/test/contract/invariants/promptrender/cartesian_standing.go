@@ -594,7 +594,7 @@ func renderWorkerRunnerCapabilities(ctx context.Context, s *Stock, sum *Cartesia
 	if !ok {
 		return fmt.Errorf("missing command schema for worker capability projections")
 	}
-	host := prompts.HostFacts{SessionMode: string(api.SessionModeAgent), Profiles: s.Profiles, Schemas: s.Schemas, RootCount: 1, HasGit: true}
+	host := prompts.HostFacts{SessionMode: string(api.SessionModeAgent), Profiles: s.Profiles, Schemas: s.Schemas, RootCount: 1, HasGit: true, WorkerLeg: true}
 	for _, removed := range [][]string{
 		nil,
 		{"capability_request.local_listen"},

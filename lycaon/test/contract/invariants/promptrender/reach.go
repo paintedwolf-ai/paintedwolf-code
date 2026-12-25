@@ -319,6 +319,7 @@ func closeoutTurnReader(st hoststate.CoordinatorState, worker bool) (prompts.Rea
 		RootCount:             st.RootCount,
 		HasGit:                st.HasGit,
 		HasAnyGitRoot:         st.HasAnyGitRoot,
+		WorkerLeg:             worker,
 		WebSearch:             st.WebSearch,
 		CommandExternalHidden: st.CommandExternalHidden,
 		SessionScratchDir:     st.SessionScratchDir,
@@ -378,6 +379,7 @@ func workerCloseoutReader(ws hoststate.WorkerState) (prompts.Reader, error) {
 		HasGit:                ws.HasGit,
 		HasAnyGitRoot:         ws.HasAnyGitRoot,
 		OnWorkerBranch:        ws.OnWorkerBranch,
+		WorkerLeg:             true,
 		WebSearch:             ws.WebSearch,
 		CommandExternalHidden: ws.CommandExternalHidden,
 	}, prompts.TurnProjection{

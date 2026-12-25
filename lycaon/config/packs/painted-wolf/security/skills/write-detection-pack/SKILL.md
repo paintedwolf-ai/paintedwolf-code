@@ -15,7 +15,7 @@ description: Create and test additive Sigma detections that raise approval asks 
 5. Validate by destination:
    - In-repository: `./task test:digest -- ./internal/detectionpack/...`.
    - Extension pack: `pw extensions validate` — it compiles the graph and rehearses every fixture case through the production adapters.
-   - Device folder: only the user can open Settings → Approvals → **Detections** → **Add pack…**. Ask the user{% if profile_has_message_coordinator %} through your coordinator{% endif %} to choose the folder there and to send you every inactive, unsupported, ignored, and rehearsal line of the preview. The repository digest does not validate that folder.
+   - Device folder: only the user can open Settings → Approvals → **Detections** → **Add pack…**. Ask the user{% if worker_leg %} through your coordinator{% endif %} to choose the folder there and to send you every inactive, unsupported, ignored, and rehearsal line of the preview. The repository digest does not validate that folder.
 6. Report what the rules will and will not do. A pack id already provided by another pack is refused rather than merged, a pack may never contribute a rule into another pack's directory, and nothing here can replace or remove a rule somebody else wrote — additive only, at every scope.
 7. Stop and request a product design when the desired behavior needs automatic allow, an expanded containment floor, a new synthetic event field, cloud action lists in Go, prose classification, or any way for one pack to weaken another's rule.
 

@@ -40,7 +40,9 @@ func TestDeliverPendingObservesOneExitAndKeepsSeparateRefusals(t *testing.T) {
 	kicks.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
 	var signals recordedSignals
 	svc := &Service{transcript: &signals}
-	svc.Bind(kicks, anchor.NewBus(kicks))
+	bus := anchor.NewBus(kicks)
+	bus.SetSessions(testutil.ChatSession)
+	svc.Bind(kicks, bus)
 	testutil.FailErr(t, "install anchor registry", svc.InstallAnchorRegistry())
 
 	// A read shows the first terminal state after its signal queues.
@@ -94,7 +96,9 @@ func TestDropSubjectAndKickAdmittedObserver(t *testing.T) {
 	kicks.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
 	var signals recordedSignals
 	svc := &Service{transcript: &signals}
-	svc.Bind(kicks, anchor.NewBus(kicks))
+	bus := anchor.NewBus(kicks)
+	bus.SetSessions(testutil.ChatSession)
+	svc.Bind(kicks, bus)
 	testutil.FailErr(t, "install anchor registry", svc.InstallAnchorRegistry())
 
 	var admitted []string

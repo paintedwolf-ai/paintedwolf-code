@@ -219,7 +219,7 @@ func (p *skillCaseProducer) Knobs(site, recipient string) []casegen.Knob {
 	if recipient == interactions.RecipientWorker {
 		var scoped []string
 		for _, f := range facts {
-			if slices.ContainsFunc(factTools(f), sessionScoped) {
+			if f == "worker_leg" || slices.ContainsFunc(factTools(f), sessionScoped) {
 				scoped = append(scoped, f)
 			}
 		}
@@ -384,6 +384,7 @@ func (p *skillCaseProducer) reader(recipient string, extra []string, c skillCase
 	host := prompts.HostFacts{
 		SessionMode: string(api.SessionModeAgent), Schemas: p.stock.Schemas, RootCount: c.roots,
 		HasGit: c.git == "primary" && c.roots > 0, HasAnyGitRoot: c.git != "none" && c.roots > 0, WebSearch: true, SessionScratchDir: c.scratch,
+		WorkerLeg: recipient == interactions.RecipientWorker && !c.editorTurn,
 	}
 	if recipient == interactions.RecipientCoordinator {
 		// CompileSurfacePlan keeps only the no-folder allowlist at zero roots.
@@ -607,8 +608,9 @@ const (
 		"capability_request.host_resources (command, terminal_open, verify); native-tools.yaml lists all three under requires_worker_branch, so the agent is " +
 		"mutation-capable and internal/worker/task_tool.go refuses its zero-root spawn (WORKER_WORKSPACE_REQUIRED)"
 	srcWorkerChildTools = "internal/toolpolicy/engine.go:ListForPrompt drops tools whose contract admits only worker children " +
-		"(native-tools.yaml session_scope request_decision, message_coordinator: worker_child) from a coordinator"
-	srcCoordinatorBranch = "internal/session/workerworkspace/worker_tool_coord.go:OnWorkerBranch is false for a session without a parent"
+		"(native-tools.yaml session_scope request_decision: worker_child) from a coordinator"
+	srcCoordinatorNoParent = "internal/session/readerfacts/resolver.go:Derive sets WorkerLeg from the session's parent, which a coordinator has not"
+	srcCoordinatorBranch   = "internal/session/workerworkspace/worker_tool_coord.go:OnWorkerBranch is false for a session without a parent"
 )
 
 var rootAtoms = []string{"root_count", "has_workspace_roots"}

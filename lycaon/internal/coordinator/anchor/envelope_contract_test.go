@@ -97,6 +97,7 @@ func TestEmittedKickRendersConsistentlyAcrossSessions(t *testing.T) {
 	kicks := &kick.KickEngine{}
 	kicks.SetPromptEngine(engine)
 	bus := anchor.NewBus(kicks)
+	bus.SetSessions(testutil.ChatSession)
 	bus.SetRegistry(reg)
 
 	done := time.Now().UTC().Add(-2 * time.Minute)
