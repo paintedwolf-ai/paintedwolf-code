@@ -302,7 +302,7 @@ func TestWaitingChangesOutlastReadOnlyAccess(t *testing.T) {
 func TestOutdatedChangesMakeRoom(t *testing.T) {
 	ctx := t.Context()
 	r := roots(root("one", "A"), root("two", "B"))
-	d := workspace.NewDirectory(filepath.Join(t.TempDir(), "private"), nil)
+	d := workspace.NewDirectory(t.TempDir(), nil)
 	defer func() { testutil.FailErr(t, "close", d.Close()) }()
 	f, err := d.Capture(ctx, r, r.Scope)
 	testutil.FailErr(t, "capture", err)
