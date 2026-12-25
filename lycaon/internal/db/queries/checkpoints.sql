@@ -103,7 +103,7 @@ DELETE FROM checkpoint_decision_stamps
 WHERE session_id = ? AND checkpoint_id = ?;
 
 -- name: ListLateCheckpointDecisions :many
-SELECT decision_json FROM checkpoint_decision_stamps
+SELECT checkpoint_id, tool_call_id, decision_json FROM checkpoint_decision_stamps
 WHERE session_id = ? AND after_result = 1
 ORDER BY created_at, checkpoint_id;
 

@@ -3,27 +3,53 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// LateDecisions returns, oldest first, the decisions that no call result took
-// to the model. Each waits until its own message has.
-func (s *sqlTranscript) LateDecisions(ctx context.Context, sessionID string) ([]api.CheckpointDecisionMeta, error) {
+// DecisionMessageID names the message that takes a checkpoint's decision to
+// the model. The decision is delivered while the chat holds that message.
+func DecisionMessageID(checkpointID string) string {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("late-decision:"+checkpointID)).String()
+}
+
+// UndeliveredDecisions returns, oldest first, the decisions made after their
+// call's result was recorded that no message has taken to the model. A rewind
+// that removes the call leaves nothing to deliver.
+func (s *sqlTranscript) UndeliveredDecisions(ctx context.Context, sessionID string) ([]api.CheckpointDecisionMeta, error) {
 	rows, err := s.core.queries.ListLateCheckpointDecisions(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
-	return decodeDecisions(rows)
+	var waiting []string
+	for _, row := range rows {
+		if _, err := s.GetMessage(ctx, sessionID, DecisionMessageID(row.CheckpointID)); err == nil {
+			continue
+		} else if !errors.Is(err, ErrMessageNotFound) {
+			return nil, err
+		}
+		held, err := s.HoldsToolCall(ctx, sessionID, row.ToolCallID)
+		if err != nil {
+			return nil, err
+		}
+		if held {
+			waiting = append(waiting, row.DecisionJson)
+		}
+	}
+	return decodeDecisions(waiting)
 }
 
-// SettleLateDecision forgets a delivered decision.
-func (s *sqlTranscript) SettleLateDecision(ctx context.Context, sessionID, checkpointID string) error {
-	return s.core.queries.DeleteCheckpointDecisionStamp(ctx, db.DeleteCheckpointDecisionStampParams{
-		SessionID: sessionID, CheckpointID: checkpointID,
+// HoldsToolCall reports whether the chat still stores a tool call or its
+// result. A row that a summary covers is still stored.
+func (s *sqlTranscript) HoldsToolCall(ctx context.Context, sessionID, toolCallID string) (bool, error) {
+	held, err := s.core.queries.SessionHoldsToolCall(ctx, db.SessionHoldsToolCallParams{
+		SessionID: sessionID, ToolCallID: db.NullString(toolCallID),
 	})
+	return held != 0, err
 }
 
 func decodeDecisions(rows []string) ([]api.CheckpointDecisionMeta, error) {

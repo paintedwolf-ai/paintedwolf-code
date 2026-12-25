@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/session/store"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -31,9 +33,9 @@ type AskUserAnswerBody struct {
 	AnsweredAt   string                   `json:"answered_at,omitempty"`
 }
 
-// answeredAsks holds each chat's answers that no message has taken to the
-// model. The asks in the workflow runs are the record; a chat is read from
-// there once, so an answer outlives the host that received it.
+// answeredAsks holds each chat's answered asks. The asks in the workflow runs
+// are the record; a chat is read from there once, so an answer outlives the
+// host that received it.
 type answeredAsks struct {
 	mu    sync.Mutex
 	chats map[string][]runstate.CoordinatorAsk
@@ -42,7 +44,8 @@ type answeredAsks struct {
 func (a *answeredAsks) add(sessionID string, ask runstate.CoordinatorAsk) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if asks, read := a.chats[sessionID]; read {
+	asks, read := a.chats[sessionID]
+	if read && !slices.ContainsFunc(asks, func(known runstate.CoordinatorAsk) bool { return known.RunID == ask.RunID && known.ID == ask.ID }) {
 		a.chats[sessionID] = append(asks, ask)
 	}
 }
@@ -54,7 +57,8 @@ func (a *answeredAsks) forget(sessionID string) {
 }
 
 // UndeliveredAnswers returns the message for each answer the model has not
-// been given. An answer stays undelivered until its message is recorded.
+// been given. An answer stays undelivered while the chat holds its question
+// and no message with it.
 func (m *Asks) UndeliveredAnswers(ctx context.Context, sessionID string) ([]api.Message, error) {
 	answers := &m.Cards.answered
 	answers.mu.Lock()
@@ -65,63 +69,66 @@ func (m *Asks) UndeliveredAnswers(ctx context.Context, sessionID string) ([]api.
 		if asks, err = m.answeredInRuns(ctx, sessionID); err != nil {
 			return nil, err
 		}
+		if answers.chats == nil {
+			answers.chats = make(map[string][]runstate.CoordinatorAsk)
+		}
+		answers.chats[sessionID] = asks
 	}
-	waiting := make([]runstate.CoordinatorAsk, 0, len(asks))
 	var messages []api.Message
 	for _, ask := range asks {
-		delivered, err := m.answerDelivered(ctx, sessionID, ask)
+		waits, err := m.answerWaits(ctx, sessionID, ask)
 		if err != nil {
 			return nil, err
 		}
-		if delivered {
+		if !waits {
 			continue
 		}
 		message, err := answerMessage(ask)
 		if err != nil {
 			return nil, err
 		}
-		waiting = append(waiting, ask)
 		messages = append(messages, message)
 	}
-	if answers.chats == nil {
-		answers.chats = make(map[string][]runstate.CoordinatorAsk)
-	}
-	answers.chats[sessionID] = waiting
 	return messages, nil
 }
 
-// answeredInRuns reads the newest runs. An open question holds its run, so an
-// answer that still waits is in one of them.
+// answeredInRuns reads the answered asks of the chat's runs, oldest first.
 func (m *Asks) answeredInRuns(ctx context.Context, sessionID string) ([]runstate.CoordinatorAsk, error) {
-	runs, err := m.Runs.ListBySession(ctx, sessionID, 0, nil)
-	if err != nil {
-		return nil, fmt.Errorf("list workflow runs for answers: %w", err)
-	}
 	var asks []runstate.CoordinatorAsk
-	for i := len(runs) - 1; i >= 0; i-- {
-		vars, err := m.Runs.GetScaffoldVars(ctx, runs[i].ID)
+	cursor := ""
+	for {
+		page, err := m.Runs.ListPageBySession(ctx, sessionID, 0, nil, cursor)
 		if err != nil {
-			return nil, fmt.Errorf("read answer of workflow run %s: %w", runs[i].ID, err)
+			return nil, fmt.Errorf("list workflow runs for answers: %w", err)
 		}
-		ask, ok := runstate.CoordinatorAskFromVars(vars)
-		if ok && ask.State == runstate.CoordinatorAskAnswered && ask.ToolCallID != "" {
-			asks = append(asks, ask)
+		for _, run := range page.Runs {
+			vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
+			if err != nil {
+				return nil, fmt.Errorf("read answers of workflow run %s: %w", run.ID, err)
+			}
+			asks = append(asks, runstate.AnsweredCoordinatorAsks(vars)...)
+		}
+		if cursor = page.NextCursor; cursor == "" {
+			break
 		}
 	}
+	asks = slices.DeleteFunc(asks, func(ask runstate.CoordinatorAsk) bool { return ask.ToolCallID == "" })
+	slices.SortStableFunc(asks, func(a, b runstate.CoordinatorAsk) int { return a.CreatedAt.Compare(b.CreatedAt) })
 	return asks, nil
 }
 
-// answerDelivered reports whether the model has the answer: in its own
-// message, or in a call's result that was recorded with it.
-func (m *Asks) answerDelivered(ctx context.Context, sessionID string, ask runstate.CoordinatorAsk) (bool, error) {
+// answerWaits reports whether the chat still holds the question and the model
+// has no answer to it: neither in a message of its own, nor in a call's result
+// that was recorded with it.
+func (m *Asks) answerWaits(ctx context.Context, sessionID string, ask runstate.CoordinatorAsk) (bool, error) {
 	if _, err := m.TranscriptStore.GetMessage(ctx, sessionID, answerMessageID(ask)); err == nil {
-		return true, nil
+		return false, nil
 	} else if !errors.Is(err, store.ErrMessageNotFound) {
 		return false, err
 	}
 	id, err := m.TranscriptStore.ToolResultMessageID(ctx, sessionID, ask.ToolCallID)
 	if errors.Is(err, store.ErrMessageNotFound) {
-		return false, nil
+		return m.TranscriptStore.HoldsToolCall(ctx, sessionID, ask.ToolCallID)
 	}
 	if err != nil {
 		return false, err
@@ -131,7 +138,8 @@ func (m *Asks) answerDelivered(ctx context.Context, sessionID string, ask runsta
 		return false, err
 	}
 	var body AskUserAnswerBody
-	return json.Unmarshal([]byte(row.Content), &body) == nil && body.Status == string(runstate.CoordinatorAskAnswered), nil
+	answered := json.Unmarshal([]byte(row.Content), &body) == nil && body.Status == string(runstate.CoordinatorAskAnswered)
+	return !answered, nil
 }
 
 func answerMessageID(ask runstate.CoordinatorAsk) string {
@@ -145,7 +153,7 @@ func answerMessage(ask runstate.CoordinatorAsk) (api.Message, error) {
 		Purpose: ask.Purpose, ResolvedBy: ask.ResolvedBy, OffMenu: answeredAskOffMenu(ask),
 	}
 	if ask.SecretVariable != "" {
-		body.Usage = "Use \"$" + ask.SecretVariable + "\" in supported shell-program secret sinks, or pass the reference token in supported tool arguments; the host resolves it only after policy and approval checks."
+		body.Usage = secretcap.Usage(ask.SecretVariable, nil).AnyTool
 	}
 	if ask.AnsweredAt != nil {
 		body.AnsweredAt = ask.AnsweredAt.UTC().Format(time.RFC3339Nano)
