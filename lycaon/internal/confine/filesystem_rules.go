@@ -200,105 +200,94 @@ func (r FilesystemRules) render(b *strings.Builder, deny, denyDir string) {
 		b.WriteString(")\n")
 	}
 	if denyDir != "" {
-		r.renderDirectories(b, denyDir)
-	}
-	// These come last: an allow of the directory rules would reopen them.
-	r.renderCreations(b, deny, denyDir)
-}
-
-// renderDirectories writes the directory-creation twins of the write rules.
-func (r FilesystemRules) renderDirectories(b *strings.Builder, denyDir string) {
-	// Directory-typed file-write-create twins let macOS reports distinguish a
-	// refused folder creation from a refused file creation. Because a rule on
-	// the exact operation outranks file-write*, the outside-write-roots rule
-	// excludes every write allow with require-not, and write allows after a
-	// write deny emit matching directory-create allows to preserve precedence.
-	trimmedDenyDir := strings.TrimSpace(denyDir)
-	allowEverywhere := false
-	var allowMatches []fsMatch
-	for _, rule := range r.rules {
-		if rule.op != opWrite || !rule.allow {
-			continue
-		}
-		if rule.everywhere {
-			allowEverywhere = true
-			break
-		}
-		for _, m := range rule.matches {
-			if m.literal != "" || m.regex != "" || strings.TrimSpace(m.subpath) != "" {
-				allowMatches = append(allowMatches, m)
+		// Directory-typed file-write-create twins let macOS reports distinguish a
+		// refused folder creation from a refused file creation. Because a rule on
+		// the exact operation outranks file-write*, the outside-write-roots rule
+		// excludes every write allow with require-not, and write allows after a
+		// write deny emit matching directory-create allows to preserve precedence.
+		trimmedDenyDir := strings.TrimSpace(denyDir)
+		allowEverywhere := false
+		var allowMatches []fsMatch
+		for _, rule := range r.rules {
+			if rule.op != opWrite || !rule.allow {
+				continue
+			}
+			if rule.everywhere {
+				allowEverywhere = true
+				break
+			}
+			for _, m := range rule.matches {
+				if m.literal != "" || m.regex != "" || strings.TrimSpace(m.subpath) != "" {
+					allowMatches = append(allowMatches, m)
+				}
 			}
 		}
-	}
-	if !allowEverywhere {
-		b.WriteString("(deny file-write-create\n")
-		if len(allowMatches) == 0 {
-			b.WriteString("  (vnode-type DIRECTORY)\n")
-		} else {
-			b.WriteString("  (require-all\n    (vnode-type DIRECTORY)\n")
-			for _, m := range allowMatches {
-				b.WriteString("    (require-not\n")
-				m.render(b, "      ")
+		if !allowEverywhere {
+			b.WriteString("(deny file-write-create\n")
+			if len(allowMatches) == 0 {
+				b.WriteString("  (vnode-type DIRECTORY)\n")
+			} else {
+				b.WriteString("  (require-all\n    (vnode-type DIRECTORY)\n")
+				for _, m := range allowMatches {
+					b.WriteString("    (require-not\n")
+					m.render(b, "      ")
+					b.WriteString("    )\n")
+				}
+				b.WriteString("  )\n")
+			}
+			b.WriteString("  " + trimmedDenyDir + "\n)\n")
+		}
+		seenWriteDeny := false
+		for _, rule := range r.rules {
+			if rule.op != opWrite {
+				continue
+			}
+			if rule.allow && !seenWriteDeny {
+				continue
+			}
+			effect, modifier := "allow", ""
+			if !rule.allow {
+				seenWriteDeny = true
+				effect, modifier = "deny", trimmedDenyDir
+			}
+			if rule.everywhere {
+				b.WriteString("(" + effect + " file-write-create\n  (vnode-type DIRECTORY)\n")
+				if modifier != "" {
+					b.WriteString("  " + modifier + "\n")
+				}
+				b.WriteString(")\n")
+				continue
+			}
+			var matches []fsMatch
+			for _, m := range rule.matches {
+				if m.literal != "" || m.regex != "" || strings.TrimSpace(m.subpath) != "" {
+					matches = append(matches, m)
+				}
+			}
+			if len(matches) == 0 {
+				continue
+			}
+			b.WriteString("(" + effect + " file-write-create\n  (require-all\n    (vnode-type DIRECTORY)\n")
+			if len(matches) == 1 {
+				matches[0].render(b, "    ")
+			} else {
+				b.WriteString("    (require-any\n")
+				for _, m := range matches {
+					m.render(b, "      ")
+				}
 				b.WriteString("    )\n")
 			}
 			b.WriteString("  )\n")
-		}
-		b.WriteString("  " + trimmedDenyDir + "\n)\n")
-	}
-	seenWriteDeny := false
-	for _, rule := range r.rules {
-		if rule.op != opWrite {
-			continue
-		}
-		if rule.allow && !seenWriteDeny {
-			continue
-		}
-		effect, modifier := "allow", ""
-		if !rule.allow {
-			seenWriteDeny = true
-			effect, modifier = "deny", trimmedDenyDir
-		}
-		if rule.everywhere {
-			b.WriteString("(" + effect + " file-write-create\n  (vnode-type DIRECTORY)\n")
 			if modifier != "" {
 				b.WriteString("  " + modifier + "\n")
 			}
 			b.WriteString(")\n")
-			continue
 		}
-		var matches []fsMatch
-		for _, m := range rule.matches {
-			if m.literal != "" || m.regex != "" || strings.TrimSpace(m.subpath) != "" {
-				matches = append(matches, m)
-			}
-		}
-		if len(matches) == 0 {
-			continue
-		}
-		b.WriteString("(" + effect + " file-write-create\n  (require-all\n    (vnode-type DIRECTORY)\n")
-		if len(matches) == 1 {
-			matches[0].render(b, "    ")
-		} else {
-			b.WriteString("    (require-any\n")
-			for _, m := range matches {
-				m.render(b, "      ")
-			}
-			b.WriteString("    )\n")
-		}
-		b.WriteString("  )\n")
-		if modifier != "" {
-			b.WriteString("  " + modifier + "\n")
-		}
-		b.WriteString(")\n")
 	}
-}
-
-// renderCreations writes the denials of what may take a name. Seatbelt does not
-// tell a new folder from one that is moved, exchanged or cloned to the name, so
-// a name refuses both or neither. Only the rule for folders carries the folder
-// marker: the report's reader takes it as "a folder was to be created here".
-func (r FilesystemRules) renderCreations(b *strings.Builder, deny, denyDir string) {
-	write := func(m fsMatch, kind, modifier string) {
+	// Creation denials come last: an allow of the directory rules would reopen
+	// them. Only the folder rule carries denyDir so reports distinguish folder
+	// creation refusals from file creation refusals.
+	writeCreation := func(m fsMatch, kind, modifier string) {
 		b.WriteString("(deny " + opCreate.sbpl() + "\n  (require-all\n    " + kind + "\n")
 		m.render(b, "    ")
 		b.WriteString("  )\n  " + strings.TrimSpace(modifier) + "\n)\n")
@@ -308,9 +297,9 @@ func (r FilesystemRules) renderCreations(b *strings.Builder, deny, denyDir strin
 			continue
 		}
 		for _, m := range rule.matches {
-			write(m, "(require-not (vnode-type DIRECTORY))", deny)
+			writeCreation(m, "(require-not (vnode-type DIRECTORY))", deny)
 			if !m.newFolder {
-				write(m, "(vnode-type DIRECTORY)", denyDir)
+				writeCreation(m, "(vnode-type DIRECTORY)", denyDir)
 			}
 		}
 	}
