@@ -139,9 +139,7 @@ func TestWorkerBranchEditRecordsAgainstWorkerBranch(t *testing.T) {
 
 			boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true},
 				[]sandbox.ToolProfile{{ID: "implementer", Tools: map[string]bool{"write": true}}})
-			_, err = (&native.WriteTool{Boundary: boundary}).Run(ctx, map[string]any{
-				"path": tc.modelPath, "content": "package routes\n",
-			}, tctx)
+			_, err = (&native.WriteTool{Boundary: boundary}).Apply(ctx, native.WriteInput{Path: tc.modelPath, Content: "package routes\n"}, tctx)
 			testutil.FailErr(t, "worker edit", err)
 
 			wantBranch, err := sourcebranch.ForWorker(jobID)

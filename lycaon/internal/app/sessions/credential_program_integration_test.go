@@ -48,11 +48,11 @@ func TestScratchAndWorkspaceCopiesKeepCredentialIndexReady(t *testing.T) {
 	f := programtest.New(t, programtest.Options{})
 	f.Dir = root
 	copyTool := &native.CopyTool{Boundary: f.Runtime.Boundary}
-	pairs := []any{
-		map[string]any{"from": "fixture.txt", "to": "@scratch/generated.txt"},
-		map[string]any{"from": "fixture.txt", "to": ".env"},
-	}
-	_, err := f.Invoke(t, ctx, "copy", map[string]any{"copies": pairs}, copyTool.Run)
+	pairs := []native.FilePair{{From: "fixture.txt", To: "@scratch/generated.txt"}, {From: "fixture.txt", To: ".env"}}
+	_, err := f.Invoke(t, ctx, "copy", nil, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
+		_, err := copyTool.Copy(ctx, native.CopyInput{Pairs: pairs}, tc)
+		return "", err
+	})
 	testutil.FailErr(t, "copy into scratch and the workspace", err)
 	testutil.FailErr(t, "refresh credential index", awaitCredentials(ctx, files))
 	values := files.harvest.FileValues("proj-1")
