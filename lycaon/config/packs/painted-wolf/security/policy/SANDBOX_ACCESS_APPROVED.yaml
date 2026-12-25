@@ -1,0 +1,35 @@
+spec_version: "1.0"
+id: SANDBOX_ACCESS_APPROVED
+kind: policy
+on: tool.post_invoke
+selector:
+  x-paintedwolf-tools:
+    - {class: program_execution}
+requires_facts: [paintedwolf.approved_read_paths, paintedwolf.approved_write_paths, paintedwolf.declined_read_paths, paintedwolf.declined_write_paths]
+when: size(paintedwolf.approved_write_paths) > 0 || size(paintedwolf.approved_read_paths) > 0
+effect: warn
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-families: [isolation]
+message: file access for this call was approved after it ended
+what: '{% if paintedwolf.approved_write_paths %}Writes to {{ paintedwolf.approved_write_paths }} are now approved.{% endif %}{% if paintedwolf.approved_read_paths %} Reads of {{ paintedwolf.approved_read_paths }} are now approved.{% endif %}'
+cause: 'These paths were refused while `{{ tool }}` ran. The approval applies to later calls in this chat.{% if paintedwolf.declined_write_paths %} Writes to {{ paintedwolf.declined_write_paths }} were declined.{% endif %}{% if paintedwolf.declined_read_paths %} Reads of {{ paintedwolf.declined_read_paths }} were declined.{% endif %}'
+why: ''
+fix: Try the remaining work again in a new call; the approved paths need no capability request. Preserve completed effects and resolve uncertain outcomes before retrying them.
+instead: ''
+x-paintedwolf-scenarios:
+  - id: compiler_output
+    vars:
+      tool: command
+      approved_write_paths: [/private/tmp/app-build]
+    expect_contains:
+      - Writes to /private/tmp/app-build are now approved.
+      - Try the remaining work again
+  - id: read_and_declined_write
+    vars:
+      tool: verify
+      approved_read_paths: [/opt/config/app.key]
+      declined_write_paths: [/opt/output/report]
+    expect_contains:
+      - Reads of /opt/config/app.key are now approved.
+      - Writes to /opt/output/report were declined.
