@@ -6,21 +6,21 @@ selector:
   x-paintedwolf-tools:
     - {class: program_execution}
     - {argument: new_scan_id}
-requires_facts: [paintedwolf.database_kind, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.database_query, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_COMPARE_DEFINITION_MISMATCH"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scan_compare
 message: Scanner definition changed — comparison is incompatible
-what: '{% if paintedwolf.database_kind %}The two scans passed to scan_comparison() have different execution fingerprints.{% else %}The two scans have different execution fingerprints.{% endif %}'
+what: '{% if paintedwolf.database_query %}The two scans passed to scan_comparison() have different execution fingerprints.{% else %}The two scans have different execution fingerprints.{% endif %}'
 cause: Their engine artifact, rules, exclusions, parser, mapper, or runtime definition changed.
 why: A changed scanner definition is not evidence that source findings appeared or disappeared.
-fix: '{% if paintedwolf.database_kind %}Query scan_runs for scans with matching execution_fingerprint before calling scan_comparison(), or establish a new baseline under the current definition.{% else %}Select scans with the same execution fingerprint, or establish a new baseline under the current definition.{% endif %}'
+fix: '{% if paintedwolf.database_query %}Query scan_runs for scans with matching execution_fingerprint before calling scan_comparison(), or establish a new baseline under the current definition.{% else %}Select scans with the same execution fingerprint, or establish a new baseline under the current definition.{% endif %}'
 instead: Branch on Code; do not interpret incompatible scanner definitions as a source diff
 x-paintedwolf-scenarios:
   - id: default
     vars:
-      database_kind: records_coded
+      database_query: true
       detail: incompatible scans
       path: src/main.go
       profile: coordinator

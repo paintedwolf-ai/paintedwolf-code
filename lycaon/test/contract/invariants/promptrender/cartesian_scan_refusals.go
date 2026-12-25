@@ -10,9 +10,9 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scan"
-	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
 )
 
@@ -74,7 +74,7 @@ func runScanRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cel
 				rejection := &toolrejection.ToolReject{Code: refusal.code, Data: refusal.data}
 				if queried {
 					cause := &scan.DrilldownReject{Code: refusal.code, Data: refusal.data}
-					rejection = toolhost.DatabaseStop(shell.RecordsCoded, &shell.StatementError{Index: 1, Err: cause}, shell.Result{Status: 1})
+					rejection = projectpaths.DatabaseStop(shell.RecordsCoded, &shell.StatementError{Index: 1, Err: cause}, shell.Result{Status: 1})
 				}
 				obs := h.ObserveRejectedTool(ctx, cell, tool, nil, rejection)
 				label := fmt.Sprintf("scan/%s/%s/%s", refusal.code, tool, cell.Label)
