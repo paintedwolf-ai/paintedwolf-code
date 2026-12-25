@@ -6,7 +6,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -15,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/testutil/workertopologytest"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -90,6 +93,9 @@ func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testin
 	f := newRoutesFixture(t, nil)
 	ctx := t.Context()
 	wfMgr := f.handler.RunControl.Workflows
+	condReg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
+	testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
+	wfMgr.SetConditionRegistry(condReg)
 	sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureOrchestrate)
 	testutil.FailErr(t, "CreateForProject", err)
 
@@ -129,19 +135,6 @@ func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testin
 		Catalog: func() (*extpacks.EffectiveCatalog, error) { return stock, nil },
 	})
 	f.handler.Topology.Orchestrator = orch
-
-	// Mirror production PhaseEnterHook so advancing to triage starts its pipeline.
-	wfMgr.Phases.PhaseEnterHook = func(enterCtx context.Context, rc *workflowphases.RunContext, _ workflowdef.PhaseDef) error {
-		if rc == nil {
-			return nil
-		}
-		current, err := wfMgr.Store.Runs.Get(enterCtx, rc.RunID)
-		if err != nil || current == nil {
-			return err
-		}
-		f.handler.Topology.StartOrchestratedTopologyForRun(enterCtx, rc.SessionID, current)
-		return nil
-	}
 
 	var (
 		mu             sync.Mutex
@@ -210,16 +203,29 @@ func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testin
 		t.Fatalf("expected coordinator parked on host obligation before start, got armed=%v rec=%+v", armedBefore, recBefore)
 	}
 
+	// Mirror production PhaseEnterHook so advancing to triage starts its pipeline.
+	wfMgr.Phases.PhaseEnterHook = func(enterCtx context.Context, rc *workflowphases.RunContext, _ workflowdef.PhaseDef) error {
+		if rc == nil {
+			return nil
+		}
+		current, getErr := wfMgr.Store.Runs.Get(enterCtx, rc.RunID)
+		if getErr != nil || current == nil {
+			return getErr
+		}
+		f.handler.Topology.StartOrchestratedTopologyForRun(enterCtx, rc.SessionID, current)
+		return nil
+	}
+
 	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
 
-	testutil.WaitFor(t, "awakened coordinator turn finishes advancing hunt to triage", func() bool {
-		select {
-		case <-turnDone:
-			return true
-		default:
-			return false
-		}
-	})
+	select {
+	case <-turnDone:
+	case <-time.After(15 * time.Second):
+		held, heldErr := wfMgr.Obligations.HostObligationHeld(ctx, sess.ID)
+		allow, reason, wakeErr := loop.Admission.ShouldLoopWake(ctx, sess.ID, anchor.PhaseAdvanced)
+		t.Fatalf("timed out waiting for awakened coordinator turn (dispatched=%v held=%v/%v wake=%v/%q/%v)",
+			rec.dispatched(), held, heldErr, allow, reason, wakeErr)
+	}
 
 	mu.Lock()
 	gotInform, gotEnv, gotWake, gotHeldPhase, gotTurnErr := informedAnchor, informedEnv, turnWake, turnHeldPhase, turnErr
