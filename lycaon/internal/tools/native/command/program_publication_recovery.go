@@ -157,7 +157,6 @@ func sessionResourcesLocked(r *ProgramRuntime, sessionID string) *sessionOutputR
 func newSessionOutputResources(recorder *invocation.SQLRecorder, sessionID string) *sessionOutputResources {
 	resources := &sessionOutputResources{}
 	if recorder != nil {
-		if recorder != nil {
 		resources.space = recorder.OutputSpace(sessionID, outputspace.Limits{})
 	}
 	limits, err := toolcontract.CatalogProgramMemoryLimits()
@@ -168,10 +167,10 @@ func newSessionOutputResources(recorder *invocation.SQLRecorder, sessionID strin
 	accounts := toolcontract.MemoryAccountLimits(catalog.Language.Limits)
 	if recorder != nil {
 		resources.space = recorder.OutputSpace(sessionID, outputspace.Limits{
-		Total:  accounts[toolcontract.MemoryAccountSessionSpill].Maximum,
-		Result: languageSpillLimit(catalog.Language),
-		Start:  commandStartBytes,
-	})
+			Total:  accounts[toolcontract.MemoryAccountSessionSpill].Maximum,
+			Result: languageSpillLimit(catalog.Language),
+			Start:  commandStartBytes,
+		})
 	}
 	// Reading one output, screening another and one program's working storage can
 	// happen at once.
