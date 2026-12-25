@@ -68,3 +68,36 @@ func TestSkillFrontmatterRule(t *testing.T) {
 		})
 	}
 }
+
+func TestDetectionPackFileWriteRulesSelectWrittenFile(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, catalogload.Family, "detection-pack-file-write-rules-select-written-file")
+	const rulePath = packs + "security/host/detection-packs/demo/rules/sample.yml"
+	for name, tc := range map[string]struct {
+		body string
+		want invariantstest.Outcome
+	}{
+		"written file": {
+			body: "detection:\n  selection:\n    WrittenFile|re: '^\\.env$'\n  condition: selection\n",
+			want: invariantstest.Passes,
+		},
+		"single tool with target file": {
+			body: "detection:\n  selection:\n    Tool: git_restore\n    TargetFile|re: '.+'\n  condition: selection\n",
+			want: invariantstest.Passes,
+		},
+		"tool list with target file": {
+			body: "detection:\n  selection:\n    Tool: [file_edit, file_write]\n    TargetFile|re: '^\\.env$'\n  condition: selection\n",
+			want: invariantstest.Violates,
+		},
+		"split tool list and target file": {
+			body: "detection:\n  sel_tool:\n    Tool: [file_edit, file_write]\n  sel_path:\n    TargetFile|re: '^\\.env$'\n  condition: sel_tool and sel_path\n",
+			want: invariantstest.Violates,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			files := map[string]string{rulePath: tc.body}
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, 1)
+		})
+	}
+}

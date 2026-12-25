@@ -48,6 +48,17 @@ func newEditorDocumentsBridge(tc tools.ToolContext) pythondocuments.EditorBridge
 	}
 }
 
+func editorDraftFromDocument(doc tools.EditorDocument) pythondocuments.EditorDraft {
+	return pythondocuments.EditorDraft{
+		DocumentID: doc.ID,
+		Revision:   strconv.FormatInt(doc.Revision, 10),
+		Bytes:      []byte(doc.Text),
+		BaseSHA256: doc.BaseSHA256,
+		Dirty:      doc.Dirty,
+		Absent:     doc.Absent,
+	}
+}
+
 func (b *editorDocumentsBridge) CaptureDraft(ctx context.Context, rootID, branch, relPath string) (pythondocuments.EditorDraft, bool, error) {
 	if b == nil || b.docs == nil {
 		return pythondocuments.EditorDraft{}, false, nil
@@ -60,14 +71,7 @@ func (b *editorDocumentsBridge) CaptureDraft(ctx context.Context, rootID, branch
 	if !ok {
 		return pythondocuments.EditorDraft{}, false, nil
 	}
-	return pythondocuments.EditorDraft{
-		DocumentID: doc.ID,
-		Revision:   strconv.FormatInt(doc.Revision, 10),
-		Bytes:      []byte(doc.Text),
-		BaseSHA256: doc.BaseSHA256,
-		Dirty:      doc.Dirty,
-		Absent:     doc.Absent,
-	}, true, nil
+	return editorDraftFromDocument(doc), true, nil
 }
 
 func (b *editorDocumentsBridge) PublishDraft(
@@ -142,14 +146,7 @@ func (b *editorDocumentsBridge) PublishDraft(
 		native.RecordFileEdit(b.tc, rootID, relPath, before, res.Document.Text, false)
 	}
 
-	return pythondocuments.DocumentRevision{
-		RootID:           rootID,
-		Branch:           branch,
-		DocumentID:       res.Document.ID,
-		DocumentRevision: strconv.FormatInt(res.Document.Revision, 10),
-		DiskSHA256:       pythondocuments.SHA256Hex(data),
-		UnsavedDraft:     !res.Saved,
-	}, true, nil
+	return pythondocuments.RevisionFromEditorDraft(rootID, branch, editorDraftFromDocument(res.Document)), true, nil
 }
 
 // applyReviewed puts an edit through the review every other write to an open

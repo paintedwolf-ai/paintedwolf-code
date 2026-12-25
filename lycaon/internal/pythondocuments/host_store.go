@@ -239,22 +239,30 @@ func statBackingMeta(info os.FileInfo) (dev, ino uint64, backingID string, atime
 	return dev, ino, backingID, atime
 }
 
-func snapshotFromEditorDraft(target pythonruntime.CanonicalTarget, draft EditorDraft, linfo os.FileInfo, lstatErr error) DocumentSnapshot {
+// RevisionFromEditorDraft builds the canonical DocumentRevision for an editor
+// draft from the document's own backing state (BaseSHA256, Dirty, Absent),
+// never from bytes supplied by a caller. Both capture and publish receipts use
+// this builder so a fresh capture matches the preceding write receipt.
+func RevisionFromEditorDraft(rootID, branch string, draft EditorDraft) DocumentRevision {
 	diskSHA := draft.BaseSHA256
 	if diskSHA == "" {
 		diskSHA = SHA256Hex(draft.Bytes)
 	}
-	resolved := target
-	resolved.DocumentID = draft.DocumentID
-	rev := DocumentRevision{
-		RootID:           target.RootID,
-		Branch:           target.Branch,
+	return DocumentRevision{
+		RootID:           rootID,
+		Branch:           branch,
 		DocumentID:       draft.DocumentID,
 		DocumentRevision: draft.Revision,
 		DiskSHA256:       diskSHA,
 		UnsavedDraft:     draft.Dirty,
 		Absent:           draft.Absent,
 	}
+}
+
+func snapshotFromEditorDraft(target pythonruntime.CanonicalTarget, draft EditorDraft, linfo os.FileInfo, lstatErr error) DocumentSnapshot {
+	resolved := target
+	resolved.DocumentID = draft.DocumentID
+	rev := RevisionFromEditorDraft(target.RootID, target.Branch, draft)
 	var mode fs.FileMode = 0o644
 	var dev, ino uint64
 	var atime, mtime time.Time

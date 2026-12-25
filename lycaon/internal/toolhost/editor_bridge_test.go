@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -501,5 +502,146 @@ func TestEditorBridgeConflictReportsNewRevisionDuringReview(t *testing.T) {
 	// Bare sentinel without observed current state reports "unknown" instead of the stale pre-review revision.
 	if got := conflictActualRevision("doc-1", tools.ErrEditorDocumentMoved); got != "unknown" {
 		t.Fatalf("bare sentinel ActualRevision = %q, want unknown", got)
+	}
+}
+
+func TestPublishDraftReceiptMatchesCaptureAcrossUnsavedNewFileAndCRLF(t *testing.T) {
+	origDiskSHA := pythondocuments.SHA256Hex([]byte("original on disk\n"))
+	cases := []struct {
+		name      string
+		rel       string
+		initial   tools.EditorDocument
+		write1    []byte
+		write2    []byte
+		afterEdit func(doc *tools.EditorDocument, content string) (saved bool)
+	}{
+		{
+			name: "held_unsaved",
+			rel:  "held.txt",
+			initial: tools.EditorDocument{
+				ID: "doc-held", Revision: 1, Text: "original on disk\n", BaseSHA256: origDiskSHA,
+			},
+			write1: []byte("first draft\n"),
+			write2: []byte("second draft\n"),
+			afterEdit: func(doc *tools.EditorDocument, content string) bool {
+				doc.Revision++
+				doc.Text = content
+				doc.Dirty = true
+				// Disk still holds original bytes; BaseSHA256 does not change.
+				return false
+			},
+		},
+		{
+			name: "new_file_unsaved",
+			rel:  "new.txt",
+			initial: tools.EditorDocument{
+				ID: "doc-new", Revision: 1, Text: "", Absent: true,
+			},
+			write1: []byte("created first\n"),
+			write2: []byte("created second\n"),
+			afterEdit: func(doc *tools.EditorDocument, content string) bool {
+				doc.Revision++
+				doc.Text = content
+				doc.Dirty = true
+				doc.Absent = true
+				return false
+			},
+		},
+		{
+			name: "saved_with_crlf",
+			rel:  "crlf.txt",
+			initial: tools.EditorDocument{
+				ID: "doc-crlf", Revision: 1, Text: "line1\n", BaseSHA256: pythondocuments.SHA256Hex([]byte("line1\r\n")),
+			},
+			write1: []byte("a\nb\n"),
+			write2: []byte("a\nb\nc\n"),
+			afterEdit: func(doc *tools.EditorDocument, content string) bool {
+				doc.Revision++
+				doc.Text = content
+				doc.Dirty = false
+				crlf := strings.ReplaceAll(content, "\n", "\r\n")
+				doc.BaseSHA256 = pythondocuments.SHA256Hex([]byte(crlf))
+				return true
+			},
+		},
+	}
+
+	for _, tcCase := range cases {
+		t.Run(tcCase.name, func(t *testing.T) {
+			dir := t.TempDir()
+			docCopy := tcCase.initial
+			key := "r1/" + tcCase.rel
+			docs := &stubEditorDocuments{
+				docs: map[string]*tools.EditorDocument{key: &docCopy},
+			}
+			docs.apply = func(edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
+				cur := docs.docs[key]
+				if edit.ExpectedRevision != cur.Revision {
+					return tools.EditorDocumentApplied{}, &tools.EditorDocumentMovedError{
+						DocumentID: cur.ID, CurrentRevision: cur.Revision, BaseSHA256: cur.BaseSHA256, Absent: cur.Absent,
+					}
+				}
+				if edit.Pin != nil {
+					wantSHA := cur.BaseSHA256
+					if wantSHA == "" {
+						wantSHA = pythondocuments.SHA256Hex([]byte(cur.Text))
+					}
+					if edit.Pin.BaseSHA256 != wantSHA || edit.Pin.Absent != cur.Absent {
+						return tools.EditorDocumentApplied{}, &tools.EditorFileChanged{
+							DocumentID: cur.ID, CurrentRevision: cur.Revision, DiskSHA256: cur.BaseSHA256, DiskAbsent: cur.Absent,
+						}
+					}
+				}
+				saved := tcCase.afterEdit(cur, edit.Content)
+				return tools.EditorDocumentApplied{Document: *cur, Saved: saved}, nil
+			}
+
+			tc := tools.ToolContext{
+				Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "sess-1", ToolCallID: "call"},
+				Source: tools.InvocationSource{
+					SourceWorkspaceKind: api.SourceWorkspaceKindProject, ActiveRootID: "r1",
+					Roots: []projectroot.RootRef{{ID: "r1", Label: "workspace", Path: dir}}, EditorDocuments: docs,
+				},
+				Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+			}
+			bridge := newEditorDocumentsBridge(tc)
+
+			cap0, ok, err := bridge.CaptureDraft(t.Context(), "r1", "", tcCase.rel)
+			testutil.FailErr(t, "capture initial", err)
+			if !ok {
+				t.Fatal("CaptureDraft initial = false")
+			}
+			base0 := pythondocuments.RevisionFromEditorDraft("r1", "", cap0)
+
+			rev1, handled, err := bridge.PublishDraft(t.Context(), "r1", "", tcCase.rel, base0, tcCase.write1)
+			testutil.FailErr(t, "first publish", err)
+			if !handled {
+				t.Fatal("first PublishDraft handled = false")
+			}
+			cap1, ok, err := bridge.CaptureDraft(t.Context(), "r1", "", tcCase.rel)
+			testutil.FailErr(t, "capture after first write", err)
+			if !ok {
+				t.Fatal("CaptureDraft after first write = false")
+			}
+			fresh1 := pythondocuments.RevisionFromEditorDraft("r1", "", cap1)
+			if rev1 != fresh1 || !rev1.Matches(fresh1) {
+				t.Fatalf("after first write: receipt %+v != capture %+v (Matches=%v)", rev1, fresh1, rev1.Matches(fresh1))
+			}
+
+			rev2, handled, err := bridge.PublishDraft(t.Context(), "r1", "", tcCase.rel, rev1, tcCase.write2)
+			testutil.FailErr(t, "second publish using first receipt", err)
+			if !handled {
+				t.Fatal("second PublishDraft handled = false")
+			}
+			cap2, ok, err := bridge.CaptureDraft(t.Context(), "r1", "", tcCase.rel)
+			testutil.FailErr(t, "capture after second write", err)
+			if !ok {
+				t.Fatal("CaptureDraft after second write = false")
+			}
+			fresh2 := pythondocuments.RevisionFromEditorDraft("r1", "", cap2)
+			if rev2 != fresh2 || !rev2.Matches(fresh2) {
+				t.Fatalf("after second write: receipt %+v != capture %+v (Matches=%v)", rev2, fresh2, rev2.Matches(fresh2))
+			}
+		})
 	}
 }
