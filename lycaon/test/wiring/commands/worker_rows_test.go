@@ -1,7 +1,9 @@
 package commands
 
 import (
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
+	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -185,6 +188,20 @@ func TestAnEditorActionWritesNoWorkers(t *testing.T) {
 	}
 }
 
+// bindProgramWorktree gives the chat a worktree of its project's folder.
+func bindProgramWorktree(t *testing.T, s *commandProgramSession) {
+	t.Helper()
+	recordsGit(t, s.dir, "init")
+	recordsGit(t, s.dir, "add", "--force", ".")
+	recordsGit(t, s.dir, "commit", "-m", "notes")
+	repos := doJSON[wire.GitReposView](t, s.h, http.MethodGet, "/v1/projects/"+s.project+"/git/repos", nil, http.StatusOK)
+	if len(repos.Repos) != 1 {
+		t.Fatalf("repositories = %+v, want the project's folder", repos.Repos)
+	}
+	doJSON[wire.GitWorktreeView](t, s.h, http.MethodPut, "/v1/sessions/"+s.session+"/git-worktree",
+		wire.GitWorktreeBindRequest{RepoID: repos.Repos[0].RepoID, Branch: "session/rows"}, http.StatusOK)
+}
+
 // What the person changes while the card is open holds for the commit that they
 // then approve. Every record operation that the host serves and that stands for
 // a tool has a case here.
@@ -193,10 +210,8 @@ func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 	const started, stopped = `SELECT name FROM workers WHERE session_id = ? ORDER BY rowid`, `SELECT name FROM workers WHERE session_id = ? AND stop_requested_at != '' ORDER BY rowid`
 	cases := map[string]struct {
 		before, program, applied string
-		// needsFolder means that the commit is refused without the project's folder.
-		needsFolder bool
 	}{
-		"workers.insert": {program: insertsWorkers("path-explorer", readScope, "one"), applied: started, needsFolder: true},
+		"workers.insert": {program: insertsWorkers("path-explorer", readScope, "one"), applied: started},
 		"workers.stop": {
 			before:  insertsWorkers("path-explorer", readScope, "one"),
 			program: `sqlite3 "$db/records.db" "UPDATE workers SET stop = 'requested' WHERE name = 'one'"`, applied: stopped,
@@ -219,6 +234,7 @@ func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 				return "  - category: tool\n    pattern: " + op.ReleasedTools[0] + "\n    effect: " + effect + "\n"
 			}
 			for name, change := range map[string]struct {
+				prepare func(*testing.T, *commandProgramSession)
 				make    func(*testing.T, *commandProgramSession)
 				refused bool
 				code    string
@@ -236,15 +252,17 @@ func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 					},
 					refused: true, code: policycode.CommandPlanInvalid.String(),
 				},
-				"the folder is removed": {
+				// A folder of the project stays while its chat works, but the chat's worktree can go.
+				"its worktree disappears": {
+					prepare: bindProgramWorktree,
 					make: func(t *testing.T, s *commandProgramSession) {
-						registry := s.h.Server.Sources.Workspace.ProjectRegistry
-						project, err := registry.Get(t.Context(), s.project)
-						testutil.FailErr(t, "read the project", err)
-						_, err = registry.DetachRoot(t.Context(), s.project, project.Roots[0].ID)
-						testutil.FailErr(t, "detach the folder", err)
+						binding, bound, err := s.h.Store.Sessions.GetWorktreeBinding(t.Context(), s.session)
+						if err != nil || !bound {
+							t.Fatalf("worktree binding: bound=%v err=%v", bound, err)
+						}
+						testutil.FailErr(t, "remove the worktree", os.RemoveAll(binding.WorktreePath))
 					},
-					refused: c.needsFolder,
+					refused: true,
 				},
 			} {
 				t.Run(op.ID+"/"+name, func(t *testing.T) {
@@ -254,6 +272,9 @@ func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 						first, call = c.before, "program-2"
 					}
 					s := p.startsWorkers(t, first, wire.CreateSessionRequest{}, rules)
+					if change.prepare != nil {
+						change.prepare(t, s)
+					}
 					if c.before != "" {
 						testutil.FailErr(t, "prepare", s.prompt(t.Context()))
 						p.models.use(s.session, programModelCall("program-2", map[string]any{"command": c.program}))
@@ -261,7 +282,10 @@ func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 					checkpoint, done := s.promptUntilApproval(t)
 					change.make(t, s)
 					approveCard(t, s, checkpoint)
-					testutil.FailErr(t, "prompt", <-done)
+					// Without its worktree the turn cannot go on after the refusal.
+					if err := <-done; !errors.Is(err, sessionscope.ErrWorktreeStale) {
+						testutil.FailErr(t, "prompt", err)
+					}
 					want, approvals := []string{"one"}, []string{checkpoint.ID}
 					if change.refused {
 						want, approvals = nil, nil
