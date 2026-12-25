@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -58,12 +59,21 @@ func (s *Topology) StartOrchestratedTopologyForRun(ctx context.Context, sessionI
 				"blueprint_path":   run.BlueprintPath,
 			},
 		})
+		// Release activeTopologyRuns before waking so a prompt advance into the
+		// next bound phase can immediately start its pipeline.
+		s.activeTopologyRuns.Delete(run.ID)
 		if runErr != nil && runCtx.Err() == nil {
 			slog.ErrorContext(runCtx, "topology settlement failed", "workflow_run_id", run.ID, "err", runErr)
 			if s.Sessions != nil && s.Sessions.Coordinator != nil && s.Sessions.Coordinator.Runtime != nil {
-				s.Sessions.Coordinator.Runtime.CoordinatorLoop().Waits.BreakSleep(
-					runCtx, sessionID, fmt.Sprintf("topology settlement failed: %v", runErr), false,
-				)
+				heldPhase := run.CurrentPhase
+				if current, getErr := s.Runs.Runs.Get(runCtx, run.ID); getErr == nil && current != nil && strings.TrimSpace(current.CurrentPhase) != "" {
+					heldPhase = current.CurrentPhase
+				}
+				loop := s.Sessions.Coordinator.Runtime.CoordinatorLoop()
+				loop.Waits.BreakSleep(runCtx, sessionID, "topology_advance_failed", false)
+				_ = loop.Nudges.Nudge(runCtx, sessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{
+					Vars: map[string]any{"advance_held_phase": heldPhase},
+				})
 			}
 		}
 	})
