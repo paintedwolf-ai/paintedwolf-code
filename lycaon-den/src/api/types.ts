@@ -7990,10 +7990,10 @@ export interface components {
             start_column?: number;
         };
         /**
-         * @description Analysis diagnostics. target_unscanned is a coverage gap: the engine failed on a target (timeout, out of memory, an internal error) so that target was never analyzed, and its absence from the findings proves nothing. source_moved is a coverage gap: the file changed while the engine read the tree, so its findings describe neither the generation the scan is bound to nor the tree as it is now.
+         * @description Analysis diagnostics. target_unscanned is a coverage gap: the engine failed on a target (timeout, out of memory, an internal error) so that target was never analyzed, and its absence from the findings proves nothing. source_moved is a coverage gap: the file changed while the engine read the tree, so its findings describe neither the generation the scan is bound to nor the tree as it is now. run_unfinished is a coverage gap: the scanner ended before it was done, so only the findings it reported are evidence.
          * @enum {string}
          */
-        ScanWarningKind: "rule_parse_error" | "file_partial_parse" | "file_partial_semantics" | "target_unscanned" | "source_moved";
+        ScanWarningKind: "rule_parse_error" | "file_partial_parse" | "file_partial_semantics" | "target_unscanned" | "source_moved" | "run_unfinished";
         ScanGuidanceSummary: {
             code: string;
             message: string;

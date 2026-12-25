@@ -41,7 +41,11 @@ func (s *ReadStore) FindReusableByPathScanner(ctx context.Context, canonicalPath
 	if err != nil {
 		return nil, err
 	}
-	return s.hydrateScan(ctx, codeScanFromRow(row))
+	scan, err := s.hydrateScan(ctx, codeScanFromRow(row))
+	if err != nil || !AnswersRequest(scan) {
+		return nil, err
+	}
+	return scan, nil
 }
 
 // OpenScansForPath returns pending or running scans for a path across all triggers.

@@ -25,7 +25,7 @@ func TestFindingHistoryAndLedgerRollBackWithoutTheirEvent(t *testing.T) {
 	outbox := &progressOutbox{err: errors.New("outbox unavailable")}
 	store.SetEventOutbox(outbox)
 	at := time.Now().UTC()
-	if err := store.Findings.RecordFindingEvents(t.Context(), &completed, []api.SecurityFinding{finding}, nil, at); !errors.Is(err, outbox.err) {
+	if err := store.Findings.RecordFindingHistory(t.Context(), &completed, FindingHistory{Introduced: []api.SecurityFinding{finding}}, at); !errors.Is(err, outbox.err) {
 		t.Fatalf("history write error = %v, want %v", err, outbox.err)
 	}
 	open, err := store.Findings.OpenFindings(t.Context(), root, "sast")
@@ -36,7 +36,7 @@ func TestFindingHistoryAndLedgerRollBackWithoutTheirEvent(t *testing.T) {
 		t.Fatalf("event failure committed history or ledger: %d/%d", len(open), len(subjects))
 	}
 	outbox.err = nil
-	testutil.FailErr(t, "commit history with event", store.Findings.RecordFindingEvents(t.Context(), &completed, []api.SecurityFinding{finding}, nil, at))
+	testutil.FailErr(t, "commit history with event", store.Findings.RecordFindingHistory(t.Context(), &completed, FindingHistory{Introduced: []api.SecurityFinding{finding}}, at))
 	open, err = store.Findings.OpenFindings(t.Context(), root, "sast")
 	testutil.FailErr(t, "read committed history", err)
 	if len(open) != 1 || len(outbox.events) != 1 || outbox.events[0].ScanID != completed.ID {
@@ -53,7 +53,7 @@ func TestFindingHistoryRecordsIntroductionsAndFixes(t *testing.T) {
 	b := findingstest.Finding("rule-b", api.FindingLevelLow, "b", "a.go", 2)
 	completed := completeNextScan(t, store, a, b)
 	t0 := time.Date(2026, 9, 9, 10, 0, 0, 0, time.UTC)
-	testutil.FailErr(t, "record introductions", store.Findings.RecordFindingEvents(t.Context(), &completed, []api.SecurityFinding{a, b}, nil, t0))
+	testutil.FailErr(t, "record introductions", store.Findings.RecordFindingHistory(t.Context(), &completed, FindingHistory{Introduced: []api.SecurityFinding{a, b}}, t0))
 
 	open, err := store.Findings.OpenFindings(t.Context(), root, "sast")
 	testutil.FailErr(t, "open findings", err)
@@ -65,7 +65,7 @@ func TestFindingHistoryRecordsIntroductionsAndFixes(t *testing.T) {
 	testutil.FailErr(t, "insert second", store.Runs.Insert(t.Context(), second, []string{"a.go"}, "snapshot-1"))
 	done := completeNextScan(t, store, a)
 	t1 := t0.Add(time.Minute)
-	testutil.FailErr(t, "record fix", store.Findings.RecordFindingEvents(t.Context(), &done, nil, []api.SecurityFinding{b}, t1))
+	testutil.FailErr(t, "record fix", store.Findings.RecordFindingHistory(t.Context(), &done, FindingHistory{Fixed: []api.SecurityFinding{b}}, t1))
 
 	open, err = store.Findings.OpenFindings(t.Context(), root, "sast")
 	testutil.FailErr(t, "open findings after fix", err)
@@ -104,11 +104,11 @@ func TestScanQueryReturnsFixesWhenNoCurrentFindingsRemain(t *testing.T) {
 	finding := findingstest.Finding("rule", api.FindingLevelHigh, "finding", "a.go", 1)
 	before := completeNextScan(t, store, finding)
 	since := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)
-	testutil.FailErr(t, "record introduction", store.Findings.RecordFindingEvents(t.Context(), &before, []api.SecurityFinding{finding}, nil, since))
+	testutil.FailErr(t, "record introduction", store.Findings.RecordFindingHistory(t.Context(), &before, FindingHistory{Introduced: []api.SecurityFinding{finding}}, since))
 	second := authorityScan("after", "assessment-after", root, "snapshot-after", "sast", api.ScanTargetFull, nil)
 	testutil.FailErr(t, "insert second scan", store.Runs.Insert(t.Context(), second, nil, ""))
 	after := completeNextScan(t, store)
-	testutil.FailErr(t, "record fix", store.Findings.RecordFindingEvents(t.Context(), &after, nil, []api.SecurityFinding{finding}, since.Add(time.Minute)))
+	testutil.FailErr(t, "record fix", store.Findings.RecordFindingHistory(t.Context(), &after, FindingHistory{Fixed: []api.SecurityFinding{finding}}, since.Add(time.Minute)))
 	coordinator := newTestCoordinator(t, store, nil)
 	out, err := coordinator.Query(t.Context(), QueryRequest{ScanID: after.ID, FixedSince: &since})
 	testutil.FailErr(t, "query empty current findings", err)
@@ -125,13 +125,13 @@ func TestFindingHistoryReintroductionAfterAFixIsANewIntroduction(t *testing.T) {
 	a := findingstest.Finding("rule-a", api.FindingLevelHigh, "a", "a.go", 1)
 	completed := completeNextScan(t, store, a)
 	t0 := time.Date(2026, 9, 9, 10, 0, 0, 0, time.UTC)
-	testutil.FailErr(t, "introduce", store.Findings.RecordFindingEvents(t.Context(), &completed, []api.SecurityFinding{a}, nil, t0))
+	testutil.FailErr(t, "introduce", store.Findings.RecordFindingHistory(t.Context(), &completed, FindingHistory{Introduced: []api.SecurityFinding{a}}, t0))
 	fixedScan := completed
 	fixedScan.SourceSnapshotID = "snapshot-2"
-	testutil.FailErr(t, "fix", store.Findings.RecordFindingEvents(t.Context(), &fixedScan, nil, []api.SecurityFinding{a}, t0.Add(time.Minute)))
+	testutil.FailErr(t, "fix", store.Findings.RecordFindingHistory(t.Context(), &fixedScan, FindingHistory{Fixed: []api.SecurityFinding{a}}, t0.Add(time.Minute)))
 	againScan := completed
 	againScan.SourceSnapshotID = "snapshot-3"
-	testutil.FailErr(t, "reintroduce", store.Findings.RecordFindingEvents(t.Context(), &againScan, []api.SecurityFinding{a}, nil, t0.Add(2*time.Minute)))
+	testutil.FailErr(t, "reintroduce", store.Findings.RecordFindingHistory(t.Context(), &againScan, FindingHistory{Introduced: []api.SecurityFinding{a}}, t0.Add(2*time.Minute)))
 	open, err := store.Findings.OpenFindings(t.Context(), root, "sast")
 	testutil.FailErr(t, "open", err)
 	if len(open) != 1 {

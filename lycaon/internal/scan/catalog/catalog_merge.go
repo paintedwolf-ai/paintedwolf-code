@@ -141,6 +141,7 @@ func (m *catalogMerger) mergeUserLayer(rows []ScannerEntry) {
 			continue
 		}
 
+		e = m.opts.Known.refresh(e)
 		if !m.userFullRowAllowed(e) {
 			continue
 		}
@@ -334,9 +335,14 @@ func LoadMergedScannerCatalog(moduleRoot, projectDir, homeDir string) (*ScannerC
 	if projectDir != "" {
 		roots = append(roots, projectDir)
 	}
+	known, err := LoadScannerCatalog()
+	if err != nil {
+		return nil, nil, err
+	}
 	entries, rejected, err := MergeScannerCatalog(host, userCfg, projectCfg, MergeOptions{
 		WorkspaceRoots: roots,
 		UserConfigDir:  homeDir,
+		Known:          known,
 	})
 	if err != nil {
 		return nil, nil, err
