@@ -5,11 +5,11 @@ import type {
 } from "../../api/types.ts";
 import { pathScopeLabel } from "./approvals-copy.ts";
 import { SAVED_APPROVALS_COPY } from "./saved-approvals-copy.ts";
-import { APPROVAL_GRANT_CATEGORY, APPROVAL_GRANT_REACH, APPROVAL_GRANT_SCOPE, APPROVAL_TARGET_KIND } from "../../api/vocab.generated.ts";
+import { APPROVAL_GRANT_CATEGORY, APPROVAL_GRANT_REACH, APPROVAL_GRANT_SCOPE, APPROVAL_PATH_ACCESS, APPROVAL_TARGET_KIND } from "../../api/vocab.generated.ts";
 
 const PATH_ACCESS_LABEL: Readonly<Record<string, string>> = {
-  read: SAVED_APPROVALS_COPY.pathReadAccess,
-  write: SAVED_APPROVALS_COPY.pathWriteAccess,
+  [APPROVAL_PATH_ACCESS.READ]: SAVED_APPROVALS_COPY.pathReadAccess,
+  [APPROVAL_PATH_ACCESS.WRITE]: SAVED_APPROVALS_COPY.pathWriteAccess,
 };
 
 export type GrantCategoryFilter = "all" | ApprovalGrantCategory;
