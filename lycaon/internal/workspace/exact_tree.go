@@ -337,7 +337,7 @@ func copyPlannedRegularFile(
 		return err
 	}
 	if writeRel != rel {
-		return destination.Rename(writeRel, rel)
+		return fseffect.RenameNoReplace(destination.Name(), writeRel, rel)
 	}
 	return nil
 }

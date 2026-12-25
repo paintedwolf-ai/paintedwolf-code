@@ -981,3 +981,66 @@ func TestInitGitOnDraftWithExistingGitSucceedsWithoutConflict(t *testing.T) {
 		t.Fatalf("installed .git/HEAD = %q want existing HEAD", gotHead)
 	}
 }
+
+func TestPlannedNameOccupantBeforeRenameIsPreserved(t *testing.T) {
+	t.Run("regular_file", func(t *testing.T) {
+		f, reg := newPromotionCrashFixture(t)
+		stage, _ := promotionPaths(f.projectID, f.destination)
+		occupant := filepath.Join(stage, "idea.txt")
+		wroteOccupant := false
+		engine := NewPromotionEngine(reg, nil)
+		engine.stageHooks = &stageTestHooks{
+			afterChunk: func(rel string, _ int64) error {
+				if rel == "idea.txt" && !wroteOccupant {
+					wroteOccupant = true
+					return os.WriteFile(occupant, []byte("person file"), 0o600)
+				}
+				return nil
+			},
+		}
+		if _, err := engine.Run(t.Context(), f.projectID); err == nil {
+			t.Fatal("save succeeded despite occupant at planned name, want error")
+		}
+		got, err := os.ReadFile(occupant)
+		testutil.FailErr(t, "read preserved occupant", err)
+		if string(got) != "person file" {
+			t.Fatalf("occupant content = %q want %q", got, "person file")
+		}
+		if _, err := NewPromotionEngine(f.reopen(t), nil).Cancel(t.Context(), f.projectID); err == nil {
+			t.Fatal("cancel deleted occupant at planned name, want refusal")
+		}
+		if got, err = os.ReadFile(occupant); err != nil || string(got) != "person file" {
+			t.Fatalf("occupant after refused cancel = %q err=%v", got, err)
+		}
+	})
+
+	t.Run("git_dir", func(t *testing.T) {
+		f, reg := newPromotionCrashFixture(t)
+		_, err := reg.CancelPromotion(t.Context(), f.projectID)
+		testutil.FailErr(t, "cancel default promotion", err)
+		_, err = reg.CreatePromotion(t.Context(), f.projectID, f.destination, true)
+		testutil.FailErr(t, "create initGit promotion", err)
+
+		stage, _ := promotionPaths(f.projectID, f.destination)
+		occupantGit := filepath.Join(stage, ".git")
+		engine := NewPromotionEngine(reg, func(_ context.Context, tempDir string) error {
+			testutil.FailErr(t, "create temp .git", os.MkdirAll(filepath.Join(tempDir, ".git"), 0o700))
+			testutil.FailErr(t, "write temp .git/HEAD", os.WriteFile(filepath.Join(tempDir, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o600))
+			// An empty .git directory appears in stage before the final rename.
+			return os.Mkdir(occupantGit, 0o700)
+		})
+		if _, err := engine.Run(t.Context(), f.projectID); err == nil {
+			t.Fatal("save replaced an existing empty .git directory, want error")
+		}
+		info, err := os.Lstat(occupantGit)
+		testutil.FailErr(t, "stat preserved .git", err)
+		if !info.IsDir() {
+			t.Fatalf("preserved .git is not a directory")
+		}
+		entries, err := os.ReadDir(occupantGit)
+		testutil.FailErr(t, "read preserved .git", err)
+		if len(entries) != 0 {
+			t.Fatalf("preserved empty .git was replaced with %d entries", len(entries))
+		}
+	})
+}

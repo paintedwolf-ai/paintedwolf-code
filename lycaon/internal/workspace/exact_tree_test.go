@@ -125,3 +125,32 @@ func TestCopyTreeExactEmptyPlanDoesNotRewalkSource(t *testing.T) {
 		t.Fatalf("unplanned file was copied for empty plan: %v", statErr)
 	}
 }
+
+func TestCopyTreeExactTempRenameNeverReplacesExistingFile(t *testing.T) {
+	parent := t.TempDir()
+	source := filepath.Join(parent, "source")
+	destination := filepath.Join(parent, "destination")
+	testutil.FailErr(t, "create source", os.Mkdir(source, 0o700))
+	testutil.FailErr(t, "write source file", os.WriteFile(filepath.Join(source, "idea.txt"), []byte("from draft"), 0o600))
+	plan, rootMode, err := PlanTreeExact(t.Context(), source)
+	testutil.FailErr(t, "plan source", err)
+
+	occupant := filepath.Join(destination, "idea.txt")
+	err = CopyTreeExact(t.Context(), source, destination, plan, rootMode, &CopyTreeRecorder{
+		TempName: ".paintedwolf-stage-tmp-test",
+		AfterChunk: func(rel string, _ int64) error {
+			if rel == "idea.txt" {
+				return os.WriteFile(occupant, []byte("keep person file"), 0o600)
+			}
+			return nil
+		},
+	})
+	if err == nil {
+		t.Fatal("CopyTreeExact overwrote an existing file at the planned name")
+	}
+	got, readErr := os.ReadFile(occupant)
+	testutil.FailErr(t, "read preserved occupant", readErr)
+	if string(got) != "keep person file" {
+		t.Fatalf("occupant content = %q want %q", got, "keep person file")
+	}
+}

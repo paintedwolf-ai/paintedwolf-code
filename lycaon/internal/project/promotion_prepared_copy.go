@@ -276,7 +276,7 @@ func (e *PromotionEngine) stageGitInit(ctx context.Context, promotion *Promotion
 	if err := writeStageJSON(promotion, stageStateFilename, state, e.stageHooks); err != nil {
 		return fmt.Errorf("record staged repository: %w", err)
 	}
-	if err := os.Rename(gitDir, filepath.Join(promotion.StagePath, ".git")); err != nil {
+	if err := fseffect.RenameNoReplace(promotion.StagePath, filepath.Join(state.TempName, ".git"), ".git"); err != nil {
 		return fmt.Errorf("install staged repository: %w", err)
 	}
 	if err := os.Remove(tempDir); err != nil && !errors.Is(err, os.ErrNotExist) {
