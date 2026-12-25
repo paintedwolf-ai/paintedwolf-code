@@ -16,6 +16,7 @@ var databaseConnections = []invariants.Invariant{{
 	// effect. sqlconn.Change runs it to its end, so the host knows which
 	// transaction and which databases a connection has.
 	Name:    "database-connection-changes-run-to-their-end",
+	Claim:   "Statements that change a database connection's transaction or attached databases run through sqlconn.Change so they finish cleanly.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/howl/internal/sqlconn", "Change")},
 	Check: func(r *invariants.Run) {
 		var statements []invariants.Identity
