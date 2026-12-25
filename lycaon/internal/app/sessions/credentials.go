@@ -33,6 +33,9 @@ func newCredentialFiles(harvest *secretharvest.Runtime, fp *secretmatch.Fingerpr
 	files := &credentialFiles{
 		harvest: harvest, fp: fp, queries: db.New(database),
 		managed: func(projectID string) []secretmatch.Remembered {
+			if capabilities == nil {
+				return nil
+			}
 			service := capabilities()
 			if service == nil {
 				return nil
