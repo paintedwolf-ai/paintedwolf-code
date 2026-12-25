@@ -21,7 +21,7 @@ func (o *evaluatorOperation) invoke(ctx context.Context) (signal, error) {
 	f := o.frame
 	if o.localState() && !f.io.pending() {
 		if f.io.scope != nil {
-			streams, err := f.io.PrepareStreams(ctx)
+			streams, err := f.streamsFor(o.statement).PrepareStreams(ctx)
 			if err != nil {
 				return signal{}, err
 			}

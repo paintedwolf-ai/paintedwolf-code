@@ -26,6 +26,9 @@ func (e *evaluation) Substitute(ctx context.Context, scope ExpansionScope, reque
 		return toolcontract.ProducerResult{}, errors.New("substitution scope is not a frame of this evaluation")
 	}
 	part := request.Unit
+	if err := f.reachPart(ctx, part.SyntaxLocation); err != nil {
+		return toolcontract.ProducerResult{}, err
+	}
 	run, err := f.beginRecorded(ctx, part.SyntaxLocation, "$()")
 	if err != nil {
 		return toolcontract.ProducerResult{}, err

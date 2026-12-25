@@ -121,6 +121,9 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 	if op != "<(" && op != ">(" {
 		op = "<("
 	}
+	if err := f.reachPart(ctx, part.SyntaxLocation); err != nil {
+		return nil, err
+	}
 	run, err := f.beginRecorded(ctx, part.SyntaxLocation, op)
 	if err != nil {
 		return nil, err
