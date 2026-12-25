@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/closure"
 	"github.com/lycaon/lycaon/test/contract/invariants/enumclosure"
 	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
@@ -62,6 +63,109 @@ func TestRulesNameMovedPaths(t *testing.T) {
 				"rules-name-paths-that-exist", file, "package sample\n\n" + tc.source + "\n",
 				tc.bad, tc.good, line, support,
 			}.checkKey(t, closure.Family, tc.key)
+		})
+	}
+}
+
+const commandPlan = "lycaon/internal/commandsurface/plan.go"
+
+// The plan's types decide which fields a walk has to enter: directly, behind
+// a node interface, or through a type of its own.
+func TestPlanWalksEnterWhateverHoldsACommand(t *testing.T) {
+	t.Parallel()
+	const types = `package commandsurface
+
+type Statement struct {
+	Command CommandNode
+	Line    int
+}
+type CommandNode interface{ commandNode() }
+type Simple struct {
+	Name  string
+	Words []Word
+}
+type Test struct{ Operand *Word }
+type Named struct{ Name string }
+type Word struct{ Parts []Part }
+type Part interface{ part() }
+type Substitution struct{ Statements []Statement }
+
+func (Simple) commandNode()  {}
+func (Test) commandNode()    {}
+func (Named) commandNode()   {}
+func (Substitution) part()   {}
+`
+	const clone = `
+func cloneStatements(list []Statement) { WalkPlan(list) }
+`
+	const walk = `
+func WalkPlan(list []Statement) {
+	for _, s := range list {
+		switch c := s.Command.(type) {
+		case Simple:
+			words(c.Words)
+		case Test:
+			words([]Word{*c.Operand})
+		}
+	}
+}
+func words(list []Word) {
+	for _, w := range list {
+		for _, p := range w.Parts {
+			WalkPlan(p.(Substitution).Statements)
+		}
+	}
+}
+`
+	rule := invariantstest.Rule(t, closure.Family, "plan-walks-enter-whatever-holds-a-command")
+	for name, tc := range map[string]struct {
+		source string
+		want   invariantstest.Outcome
+		sites  int
+	}{
+		"every holder entered":       {types + clone + walk, invariantstest.Passes, 0},
+		"a kind left out":            {types + clone + strings.Replace(walk, "words([]Word{*c.Operand})", "", 1), invariantstest.Violates, 2},
+		"a new field of a kind":      {strings.Replace(types, "Name  string\n", "Name  string\n\tArray []Word\n", 1) + clone + walk, invariantstest.Violates, 2},
+		"a copy that shares a field": {types + "\nfunc cloneStatements(list []Statement) { _ = list[0].Command }\n" + walk, invariantstest.Violates, 4},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, map[string]string{commandPlan: tc.source}), rule), tc.want, tc.sites)
+		})
+	}
+}
+
+// A field that no form reaches is reported, whichever type it is on.
+func TestReferenceFormsCoverTheGrammar(t *testing.T) {
+	t.Parallel()
+	const types = `package commandsurface
+
+type Statement struct{ Command CommandNode }
+type CommandNode interface{ commandNode() }
+type SimpleCommand struct{ Words []DeferredWord }
+type DeferredWord struct{ Parts []WordNode }
+type WordNode interface{ wordNode() }
+type ParameterPart struct {
+	Name     string
+	Argument *DeferredWord
+}
+
+func (SimpleCommand) commandNode() {}
+func (ParameterPart) wordNode()    {}
+`
+	rule := invariantstest.Rule(t, closure.Family, "reference-forms-cover-the-grammar")
+	for name, tc := range map[string]struct {
+		source string
+		want   invariantstest.Outcome
+		sites  int
+	}{
+		"places the forms reach": {types, invariantstest.Passes, 0},
+		"a new place":            {strings.Replace(types, "Argument *DeferredWord", "Argument, Default *DeferredWord", 1), invariantstest.Violates, 1},
+		"a new kind":             {types + "\ntype Loop struct{ Until []Statement }\n\nfunc (Loop) commandNode() {}\n", invariantstest.Violates, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, map[string]string{commandPlan: tc.source}), rule), tc.want, tc.sites)
 		})
 	}
 }

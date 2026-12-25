@@ -37246,7 +37246,6 @@ components:
           enum:
             - not_started
             - reached
-            - untaken
     CommandProgramReceiptPage:
       x-go-generate: true
       type: object

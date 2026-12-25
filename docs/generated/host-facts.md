@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 869 |
+| OAR host facts | 870 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 97 |
 | Reader fact families | 6 |
@@ -726,6 +726,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.rule_pattern` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `APPROVAL_RULE_DENIED (copy)` |
 | `paintedwolf.rule_scope` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `APPROVAL_RULE_DENIED (copy)` |
 | `paintedwolf.rule_unit_id` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `APPROVAL_RULE_DENIED (copy)` |
+| `paintedwolf.runs_as_written` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_SCRATCH_OPERAND_RETIRED (copy)`, `ROOT_NOT_ATTACHED (copy)` |
 | `paintedwolf.sample_identifiers` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SUMMARIZE_NO_MATERIAL (copy)` |
 | `paintedwolf.saved_output_paths` | `list<string>` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_OUTPUT_SCREEN_LIMIT (copy)` |
 | `paintedwolf.scan_baseline_missing` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SCAN_COMPARE_OLD_NOT_FOUND (copy)` |
