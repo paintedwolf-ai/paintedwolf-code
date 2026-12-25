@@ -188,7 +188,7 @@ func nativePathTargetsFromArgs(tool string, args map[string]any, native *toolcon
 	targets := []hitl.NativePathTarget{}
 	for _, path := range paths.Reads {
 		if path != "" {
-			targets = append(targets, hitl.NativePathTarget{Path: path})
+			targets = append(targets, hitl.NativePathTarget{Path: path, NamesOnly: native != nil && native.NamesOnly()})
 		}
 	}
 	for _, path := range paths.Writes {

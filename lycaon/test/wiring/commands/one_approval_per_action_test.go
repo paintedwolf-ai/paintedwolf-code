@@ -116,6 +116,7 @@ func TestOneActionAsksOnce(t *testing.T) {
 		"copy onto":                  {command: "cp notes.txt ~/.ssh/config", after: map[string]string{protected: "beta\n"}},
 		"redirect":                   {command: "echo beta > ~/.ssh/config", after: map[string]string{protected: "beta\n"}},
 		"remove":                     {command: "rm ~/.ssh/config", after: map[string]string{protected: gone}},
+		"compress":                   {command: "gzip ~/.ssh/config", after: map[string]string{protected: gone}},
 		"move away":                  {command: "mv ~/.ssh/config moved.txt", after: map[string]string{protected: gone, "moved.txt": "alpha\n"}},
 		"change mode":                {command: "chmod 700 ~/.ssh/config", after: map[string]string{protected: "mode 700"}},
 		"script from a file":         {command: "sed -i -f edit.sed ~/.ssh/config", after: map[string]string{protected: "beta\n"}},

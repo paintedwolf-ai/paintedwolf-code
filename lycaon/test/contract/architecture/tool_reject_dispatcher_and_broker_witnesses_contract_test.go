@@ -34,6 +34,10 @@ type batch4StubApprovalGate struct {
 	result *hitl.ApprovalResult
 }
 
+func (batch4StubApprovalGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
+	return nil
+}
+
 func (g batch4StubApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	return g.result, nil
 }
@@ -206,7 +210,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	execOutputDeclined := toolexecution.NewExecutor(nil, nil, "implement")
 	execOutputDeclined.Approvals.SetCheckpointManager(ctx,
 		batch6StubCheckpointManager{final: &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected, ResolvedBy: authzledger.ResolvedByHuman}},
-		batch4StubApprovalGate{result: &hitl.ApprovalResult{Decision: &gate.Decision{Primary: api.GateOutsideRootsWrite}}},
+		batch6StubApprovalGate{result: &hitl.ApprovalResult{Decision: &gate.Decision{Primary: api.GateOutsideRootsWrite}}},
 	)
 	t.Cleanup(func() { _ = execOutputDeclined.Approvals.ReleaseEgressResolver(context.Background()) })
 	_, err = execOutputDeclined.Boundary.ReviewRedirectRoot(ctx, baseTC, "exec-0", ">", outsideWriteSubject)
@@ -214,8 +218,8 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"redirect write declined by user",
 		err,
 		policycode.SandboxWriteRootDenied.String(),
-		"var github.com/lycaon/lycaon/internal/policycode.ApprovalDenied",
-		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Boundary)(nil), "reviewOutsideOutput"), Target: rejectCarrier},
+		"field github.com/lycaon/lycaon/internal/hitl.CheckpointResponse.Status",
+		rejectinventory.Source{Function: executionPackage + ".reviewedAccessReject", Target: executionPackage + ".isolationCheckpointReject"},
 	)
 
 	execNoWritePreflight := toolexecution.NewExecutor(nil, nil, "implement")

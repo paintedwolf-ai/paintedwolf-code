@@ -74,6 +74,9 @@ type NativePathTarget struct {
 	// Write marks a file the action writes, replaces, removes or changes the
 	// mode of.
 	Write bool
+	// NamesOnly marks a file whose name and attributes are shown, not its
+	// content; for a folder that is what the folder holds.
+	NamesOnly bool
 	// Change is the prepared change's kind, and Result its exact outcome.
 	Change FileChangeKind
 	Result string

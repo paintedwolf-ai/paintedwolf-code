@@ -90,7 +90,7 @@ func (t *ChmodTool) Chmod(ctx context.Context, paths []string, modeSpec string, 
 		afterSuccessfulMutationResolved(ctx, tctx, resolved)
 		return nil
 	}
-	tctx = ReviewPathBatch(ctx, tctx, paths, change)
+	tctx = ReviewBatch(ctx, tctx, paths, change)
 	for _, relPath := range paths {
 		if err := ctx.Err(); err != nil {
 			return results, err
@@ -131,7 +131,7 @@ func (t *TimesTool) SetTimes(ctx context.Context, paths []string, access, modify
 		afterSuccessfulMutationResolved(ctx, tctx, resolved)
 		return nil
 	}
-	tctx = ReviewPathBatch(ctx, tctx, paths, change)
+	tctx = ReviewBatch(ctx, tctx, paths, change)
 	for _, path := range paths {
 		if err := ctx.Err(); err != nil {
 			return changed, err

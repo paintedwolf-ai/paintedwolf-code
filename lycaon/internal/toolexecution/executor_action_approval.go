@@ -113,6 +113,26 @@ func (e *Approvals) awaitApproval(
 }
 
 func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.ProposedAction, args map[string]any, tc tools.ToolContext, approvalResult *hitl.ApprovalResult) (map[string]any, error) {
+	final, err := e.answerForAction(ctx, action, args, tc, approvalResult)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case hitl.CheckpointAuthorizes(final):
+		return args, nil
+	case final.Status == hitl.DecisionStatusRejected || final.Status == hitl.DecisionStatusApproved:
+		return nil, e.approvalRefusal(policycode.ApprovalDenied)
+	case final.Status == hitl.DecisionStatusExpired:
+		return nil, e.approvalRefusal(policycode.ApprovalExpired)
+	case final.Status == hitl.DecisionStatusCanceled:
+		return nil, e.approvalRefusal(policycode.ApprovalCanceled)
+	default:
+		return nil, fmt.Errorf("approval decision unresolved: %s", final.Status)
+	}
+}
+
+// answerForAction asks about one action and returns how the request ended.
+func (e *Approvals) answerForAction(ctx context.Context, action hitl.ProposedAction, args map[string]any, tc tools.ToolContext, approvalResult *hitl.ApprovalResult) (*hitl.CheckpointResponse, error) {
 	tool := action.Invocation.Tool
 	approvalMatches := approvalRuleMatches(approvalResult)
 	decision := approvalDecision(approvalResult)
@@ -132,6 +152,8 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 			Who:       copy.Who,
 			IfWrong:   copy.IfWrong,
 			AllowLine: copy.AllowLine,
+
+			ProgramRead: copy.ProgramRead,
 		}
 	}
 	title := fmt.Sprintf("Approve %s", tool)
@@ -168,18 +190,14 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 	if err != nil {
 		return nil, err
 	}
-	switch {
-	case hitl.CheckpointAuthorizes(final):
+	if hitl.CheckpointAuthorizes(final) {
 		approveSecretPermission(tc.Effects.Secrets, permission)
 		recordAuthorizedCheckpoint(ctx, action, final)
-		return args, nil
-	case final.Status == hitl.DecisionStatusRejected || final.Status == hitl.DecisionStatusApproved:
-		return nil, e.approvalRefusal(policycode.ApprovalDenied)
-	case final.Status == hitl.DecisionStatusExpired:
-		return nil, e.approvalRefusal(policycode.ApprovalExpired)
-	case final.Status == hitl.DecisionStatusCanceled:
-		return nil, e.approvalRefusal(policycode.ApprovalCanceled)
-	default:
-		return nil, fmt.Errorf("approval decision unresolved: %s", final.Status)
+		// A lasting answer installed a grant, which a person can revoke while
+		// the program runs.
+		if review.Plan == nil && len(final.Result.GrantIDs) == 0 && explanation != nil && explanation.ProgramRead != nil {
+			tc.Files.ProgramReads.Open(hitl.ProgramReads(action, decision))
+		}
 	}
+	return final, nil
 }
