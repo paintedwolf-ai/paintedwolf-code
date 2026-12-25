@@ -4,6 +4,8 @@ import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import type { DatabaseArchiveRequest, DatabasePlan, DatabaseReviewResult, SessionDatabase } from "../../api/types.ts";
 import { installLiveRegionBridge } from "../../platform/desktop/live-region-bridge.ts";
 import { stubClient } from "../../test/client-fixture.ts";
+import { noteHostInfo } from "../../platform/connection/host-identity.ts";
+import { testHostInfo } from "../../platform/connection/host-identity-test.ts";
 import { SessionDatabasesPanel } from "./SessionDatabasesPanel.tsx";
 
 afterEach(cleanup);
@@ -89,6 +91,7 @@ it("announces changes from the active database owner and prioritizes lost access
     listSessionInvestigations: async () => ({ offers: [] }),
     reviewSessionDatabaseArchive: async () => { throw new Error("changed"); },
   });
+  noteHostInfo(testHostInfo(), client);
   render(() => <SessionDatabasesPanel client={client} projectId={projectId} sessionId={sessionId} revision="active" review={false} />);
   await click("Databases");
   await click("Files and recovery");
@@ -122,7 +125,9 @@ function mountArchive() {
     listSessionDatabases: async () => ({ entries: [{ ...listed }] }),
     reviewSessionDatabaseArchive: archive,
   });
-  render(() => <SessionDatabasesPanel client={client} projectId={projectId} sessionId={session()} revision="1" review={false} />);
+  noteHostInfo(testHostInfo(), client);
+  const project = crypto.randomUUID();
+  render(() => <SessionDatabasesPanel client={client} projectId={project} sessionId={session()} revision="1" review={false} />);
   const refresh = async (change: Partial<SessionDatabase> = {}, next = sessionId) => {
     listed = { ...listed, ...change };
     setSession(next);

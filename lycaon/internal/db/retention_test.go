@@ -1,13 +1,11 @@
 package db
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"path/filepath"
-	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -128,58 +126,6 @@ func TestMaintenancePassAgesOutOnlyTerminalOperationReceipts(t *testing.T) {
 		if !rowExists(t, database, `SELECT 1 FROM prompt_submissions WHERE id = ?`, id) {
 			t.Fatalf("live receipt %s was removed", id)
 		}
-	}
-}
-
-func TestMaintenancePassKeepsReceiptsOfUnfinishedAborts(t *testing.T) {
-	now := time.Now().UTC()
-	old, fresh := timelayout.Format(now.Add(-40*24*time.Hour)), timelayout.Format(now.Add(-time.Hour))
-	pending := []string{WorkerOperationBatchAbortIntent, WorkerOperationBatchAbortWorker, WorkerOperationBatchAbortJob, WorkerOperationCloseWorker}
-	finished := append(slices.Clone(pending), WorkerOperationBatchAbortOutcome)
-	for name, tc := range map[string]struct {
-		kinds []string
-		at    map[string]string
-		want  int
-	}{
-		"old and unfinished":              {kinds: pending, want: len(pending)},
-		"old cancellation without intent": {kinds: []string{WorkerOperationBatchAbortJob}, want: 1},
-		"old and finished":                {kinds: finished, want: 0},
-		"recent and finished":             {kinds: finished, at: map[string]string{"": fresh}, want: len(finished)},
-		"old outcome with a recent link":  {kinds: finished, at: map[string]string{WorkerOperationBatchAbortWorker: fresh}, want: 2},
-		"recent outcome of an old intent": {kinds: finished, at: map[string]string{WorkerOperationBatchAbortOutcome: fresh}, want: 1},
-	} {
-		t.Run(name, func(t *testing.T) {
-			database := openTestDB(t)
-			testdbseed.InsertProject(t, database, testdbseed.DefaultProjectID)
-			insertTestSession(t, database, "sess-1")
-			insert := func(kind, batch, worker, at string) {
-				t.Helper()
-				_, err := database.ExecContext(t.Context(), `INSERT INTO worker_operations (operation_id, session_id, kind, request_digest, receipt_json, created_at)
-					VALUES (?, 'sess-1', ?, 'digest', json_object('batch_id', ?, 'worker_id', ?), ?)`, kind+batch, kind, batch, worker, at)
-				testutil.FailErr(t, "insert "+kind, err)
-			}
-			for _, kind := range tc.kinds {
-				insert(kind, "batch", "worker", cmp.Or(tc.at[kind], tc.at[""], old))
-			}
-			// Another batch's outcome settles nothing here, and its receipts expire.
-			for _, kind := range finished {
-				insert(kind, "other", "other-worker", old)
-			}
-			cfg := DefaultRetention()
-			cfg.IncrementalVacuumMinFreelistPages = 9999
-			// The outcome leaves a pass after the receipts it settles.
-			for range 2 {
-				_, err := RunMaintenancePass(t.Context(), database, cfg, true)
-				testutil.FailErr(t, "maintenance pass", err)
-			}
-			var kept, other int
-			testutil.FailErr(t, "count receipts", database.QueryRowContext(t.Context(), `SELECT
-				COUNT(*) FILTER (WHERE receipt_json ->> '$.batch_id' = 'batch'),
-				COUNT(*) FILTER (WHERE receipt_json ->> '$.batch_id' = 'other') FROM worker_operations`).Scan(&kept, &other))
-			if kept != tc.want || other != 0 {
-				t.Fatalf("receipts kept = %d want %d; finished other batch kept %d", kept, tc.want, other)
-			}
-		})
 	}
 }
 

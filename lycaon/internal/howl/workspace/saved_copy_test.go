@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"testing/synctest"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -19,11 +20,10 @@ import (
 func saveChat(t *testing.T, dir string, databases ...string) {
 	t.Helper()
 	testutil.FailErr(t, "chat folder", os.MkdirAll(dir, 0o700))
-	ledger, err := privateDB(dir, "rwc")
+	testutil.FailErr(t, "create ledger", createLedger(t.Context(), dir))
+	ledger, err := privateDB(dir, "rw")
 	testutil.FailErr(t, "ledger", err)
 	defer func() { _ = ledger.Close() }()
-	_, err = OpenLedger(t.Context(), ledger)
-	testutil.FailErr(t, "ledger tables", err)
 	for _, name := range databases {
 		_, err := ledger.ExecContext(t.Context(), "INSERT INTO activations VALUES(?,1)", name)
 		testutil.FailErr(t, "record database", err)
@@ -78,15 +78,19 @@ func TestCopyHoldsWhatItsLedgerRecords(t *testing.T) {
 	saveChat(t, filepath.Join(source, "one"), "a", "b")
 	saveChat(t, filepath.Join(source, "two"), "c")
 	savedRows(t, filepath.Join(source, "two", "unrecorded.sqlite"), "CREATE TABLE saved(value)")
-	testutil.FailErr(t, "folder without a ledger", os.Mkdir(filepath.Join(source, "empty"), 0o700))
+	testutil.FailErr(t, "empty folder", os.Mkdir(filepath.Join(source, "empty"), 0o700))
+	saveChat(t, filepath.Join(source, "lost"), "d")
+	testutil.FailErr(t, "lose the ledger", os.Remove(filepath.Join(source, "lost", ledgerName)))
+	saveChat(t, filepath.Join(source, "blank"), "e")
+	testutil.FailErr(t, "blank the ledger", os.WriteFile(filepath.Join(source, "blank", ledgerName), nil, 0o600))
 
 	files, err := copySaved(t.Context(), source, destination)
 	testutil.FailErr(t, "copy", err)
-	want := map[string]bool{"one/bindings.sqlite": true, "one/a.sqlite": true, "one/b.sqlite": true, "two/bindings.sqlite": true, "two/c.sqlite": true}
+	want := map[string]bool{"one/bindings.sqlite": true, "one/a.sqlite": true, "one/b.sqlite": true, "two/bindings.sqlite": true, "two/c.sqlite": true, "lost/d.sqlite": true, "blank/bindings.sqlite": true, "blank/e.sqlite": true}
 	if !maps.Equal(files, want) {
 		t.Fatalf("copied %v, want %v", files, want)
 	}
-	for _, name := range []string{"one/a", "one/b", "two/c"} {
+	for _, name := range []string{"one/a", "one/b", "two/c", "lost/d", "blank/e"} {
 		if got := savedRows(t, filepath.Join(destination, name+".sqlite"), ""); !slices.Equal(got, []string{filepath.Base(name)}) {
 			t.Errorf("%s holds %v", name, got)
 		}
@@ -145,6 +149,87 @@ func TestCopyAndWriteExcludeEachOther(t *testing.T) {
 	}()
 	free()
 	testutil.FailErr(t, "write after a copy", <-acquired)
+}
+
+// A person can keep the data folder behind a link, and only the host's writers
+// resolve it before they open a database.
+func TestClaimHoldsBehindALinkedFolder(t *testing.T) {
+	root := t.TempDir()
+	link := filepath.Join(root, "link")
+	testutil.FailErr(t, "data folder", os.Mkdir(filepath.Join(root, "data"), 0o700))
+	testutil.FailErr(t, "link", os.Symlink("data", link))
+	direct := filepath.Join(root, "data", "saved")
+	linked := filepath.Join(link, "saved")
+	saveChat(t, filepath.Join(direct, "chat"), "a")
+	path := filepath.Join("chat", "a.sqlite")
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	for name, claim := range map[string]struct {
+		held, other string
+		copying     bool
+	}{
+		"a write holds off a copy": {held: direct, other: linked},
+		"a copy holds off a write": {held: linked, other: direct, copying: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			free, err := claimFile(t.Context(), filepath.Join(claim.held, path), claim.copying)
+			testutil.FailErr(t, "claim", err)
+			defer free()
+			if second, err := claimFile(canceled, filepath.Join(claim.other, path), !claim.copying); !errors.Is(err, context.Canceled) {
+				if err == nil {
+					second()
+				}
+				t.Fatalf("claim through the other path = %v, want it to wait", err)
+			}
+		})
+	}
+	files, err := copySaved(t.Context(), linked, t.TempDir())
+	if err != nil || !files[path] {
+		t.Fatalf("copy through the link = %v, %v", files, err)
+	}
+}
+
+// Other databases of the chat are saved while a copy reads one of them.
+func TestWaitForACopyHoldsNoOtherDatabase(t *testing.T) {
+	chat := filepath.Join(t.TempDir(), "chat")
+	saveChat(t, chat, "a", "b")
+	synctest.Test(t, func(t *testing.T) {
+		d := NewDirectory(chat, nil)
+		copied, err := claimFile(t.Context(), filepath.Join(chat, "a.sqlite"), true)
+		testutil.FailErr(t, "copy of a", err)
+		waiting := make(chan error, 1)
+		go func() {
+			release, err := d.acquire(t.Context(), "a")
+			if err == nil {
+				release()
+			}
+			waiting <- err
+		}()
+		synctest.Wait()
+		if !d.publishMu.TryLock() {
+			t.Error("the wait for the copy keeps the chat's other databases from being saved")
+		} else {
+			d.publishMu.Unlock()
+		}
+		copied()
+		testutil.FailErr(t, "write a after its copy", <-waiting)
+	})
+}
+
+// Only damage lets a copy keep more than the ledger records. A ledger that
+// cannot be read for another reason ends the copy.
+func TestCopyReturnsAnUnreadableLedger(t *testing.T) {
+	source := t.TempDir()
+	chat := filepath.Join(source, "chat")
+	saveChat(t, chat, "a")
+	ledger, err := privateDB(chat, "rw")
+	testutil.FailErr(t, "ledger", err)
+	_, err = ledger.ExecContext(t.Context(), "ALTER TABLE activations RENAME COLUMN owner TO other")
+	testutil.FailErr(t, "change the ledger", errors.Join(err, ledger.Close()))
+	if files, err := copySaved(t.Context(), source, t.TempDir()); err == nil {
+		t.Fatalf("copied %v from a ledger that cannot be read", files)
+	}
 }
 
 func TestCopyKeepsDamagedFiles(t *testing.T) {

@@ -67,11 +67,16 @@ func TestWorkflowWorkBindsOneWorker(t *testing.T) {
 		VALUES ('run-1', ?, ?, 'wf', '1.0.0', 'running', 1, 'execute', ?, ?)`, coordSession, testdbseed.DefaultProjectID, stamp(), stamp())
 	testutil.FailErr(t, "insert run", err)
 	spec := workerrecords.WorkerSpec{AgentType: "implementer", ScopeMode: "write", WorkflowRunID: "run-1", WorkflowPhase: "execute", WorkflowWorkID: "leg-1"}
-	f.createWorker(t, "bind-1", spec)
+	first := f.createWorker(t, "bind-1", spec)
 	_, err = f.store.CreateWorker(t.Context(), f.coord, op("bind-2"), spec)
 	wantErr(t, "second worker on the same work", err, workerrecords.ErrBindingTaken)
 	spec.WorkflowPhase = "review"
 	f.createWorker(t, "bind-3", spec)
+
+	_, err = f.store.Close(t.Context(), f.coord, op("bind-4"), first.WorkerID, workerrecords.CloseSuperseded)
+	testutil.FailErr(t, "close the bound worker", err)
+	spec.WorkflowPhase = "execute"
+	f.createWorker(t, "bind-5", spec)
 }
 
 func TestOperationReplayAndMismatch(t *testing.T) {

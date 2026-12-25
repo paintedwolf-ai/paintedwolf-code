@@ -469,6 +469,32 @@ func TestDeclarationsOlderScanFinishingLastCannotOverwriteNewerGeneration(t *tes
 	})
 }
 
+func TestDeclarationsOfARootOfUnknownAttachmentWaitForTheirFirstReader(t *testing.T) {
+	cat, root := indexFixture(t)
+	writeDeclFile(t, root.Path, "a.go", "DECL function Held\n")
+	cat.Trees.SetDeclarationExtractor(&stubDeclExtractor{version: "test-v1"})
+	t.Cleanup(repochange.SetAttachments(func(context.Context, string) (bool, error) {
+		return false, errors.New("projects unreadable")
+	}))
+
+	// The walk is published all the same.
+	reader := waitIndex(t, cat, root)
+	(&indexWalk{store: reader.store}).warmAttached(t.Context())
+
+	q := DeclarationQuery{ProjectID: "p", Root: root, Name: "Held", WarmOnly: true}
+	held, err := cat.Trees.EnumerateDeclarations(t.Context(), q)
+	testutil.FailErr(t, "warm only", err)
+	if !slices.Equal(held.IncompleteReasons, []declindex.IncompleteReason{declindex.ReasonUncovered}) {
+		t.Fatalf("read ahead = %+v, want nothing", held)
+	}
+	q.WarmOnly = false
+	read, err := cat.Trees.EnumerateDeclarations(t.Context(), q)
+	testutil.FailErr(t, "first reader", err)
+	if got := declarationNames(read.Rows); read.Incomplete || !slices.Equal(got, []string{"Held"}) {
+		t.Fatalf("first reader = %+v, want Held", read)
+	}
+}
+
 func TestDeclarationsAttachedRootAutoWarmsAndReadtagsAdmitsEstablishesWarmSnapshot(t *testing.T) {
 	// Part A: Attached root index completion automatically triggers coalesced
 	// background declaration warming when a default extractor is configured.
