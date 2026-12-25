@@ -195,11 +195,8 @@ func (p *LocalWorkerPoller) deliverPendingOutcomes(ctx context.Context) error {
 	if p.Queue == nil {
 		return nil
 	}
-	tasks, err := p.Queue.ListPendingOutcomes(ctx)
-	if err != nil {
-		return err
-	}
-	var failures []error
+	tasks, unread := p.Queue.ListPendingOutcomes(ctx)
+	failures := []error{unread}
 	for i := range tasks {
 		if err := p.deliverOutcome(ctx, tasks[i]); err != nil {
 			failures = append(failures, err)

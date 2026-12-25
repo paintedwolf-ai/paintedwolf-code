@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
@@ -37,21 +38,25 @@ func (s *SQLStore) ListByWorkspacePath(ctx context.Context, workspacePath string
 	return s.list(ctx, workerListScope{workspaceKey: enginepaths.ProjectKey(workspacePath)}, statuses...)
 }
 
-// ListPendingOutcomes returns terminal or suspended jobs whose side effects are unacknowledged.
+// ListPendingOutcomes returns terminal or suspended jobs whose side effects are
+// unacknowledged. The error names each one that could not be read; the others
+// are returned with it.
 func (s *SQLStore) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error) {
 	ids, err := s.queries.ListPendingWorkerOutcomeIDs(ctx)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]api.WorkerTask, 0, len(ids))
+	var unread []error
 	for _, id := range ids {
-		task, ok := s.getTask(ctx, id)
-		if !ok {
-			return nil, fmt.Errorf("pending worker outcome %s missing", id)
+		task, ok, err := s.readTask(ctx, id)
+		if err != nil {
+			unread = append(unread, fmt.Errorf("pending worker outcome %s could not be read: %w", id, err))
+		} else if ok {
+			out = append(out, *task)
 		}
-		out = append(out, *task)
 	}
-	return out, nil
+	return out, errors.Join(unread...)
 }
 
 // MarkOutcomeDelivered acknowledges all post-terminal side effects for a job.

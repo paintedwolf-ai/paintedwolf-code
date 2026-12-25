@@ -216,8 +216,8 @@ func (p *LocalWorkerPoller) askAgain(ctx context.Context, interval time.Duration
 	tick := workcount.StartPeriodic("worker.LocalWorkerPoller.askAgain", interval)
 	defer tick.Stop()
 	ctx = tick.Context(ctx)
-	// An idle round runs three reads and the wait-lease expiry.
-	tick.DeclareStatements(4)
+	// An idle round runs four reads and the wait-lease expiry.
+	tick.DeclareStatements(5)
 	for {
 		if err := p.settlePending(ctx); err != nil && ctx.Err() == nil {
 			workerPollerLog.Warn("worker outcomes and waits are asked for again", "error", err)
@@ -733,8 +733,12 @@ func terminalOutcomeContext(ctx context.Context) (context.Context, context.Cance
 }
 
 func (p *LocalWorkerPoller) publishCommittedOutcome(ctx context.Context, jobID string) {
-	task, ok := p.Queue.Get(jobID)
-	if !ok || task == nil {
+	task, ok, err := p.Queue.ReadTask(ctx, jobID)
+	if err != nil {
+		workerPollerLog.Warn("committed worker outcome could not be read", "job_id", jobID, "error", err)
+		return
+	}
+	if !ok {
 		workerPollerLog.Warn("committed worker outcome missing", "job_id", jobID)
 		return
 	}

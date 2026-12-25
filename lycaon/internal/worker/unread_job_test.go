@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -25,14 +26,18 @@ const (
 )
 
 // eachFailedRead repeats attempt with a different one of its job reads failing
-// each time, until an attempt makes fewer reads than that.
-func eachFailedRead(t *testing.T, attempt func(t *testing.T, q *SQLQueue, during func(operation func()))) {
+// each time, until an attempt makes fewer reads than that. during reports
+// whether a read of operation failed.
+func eachFailedRead(t *testing.T, attempt func(t *testing.T, q *SQLQueue, during func(operation func()) bool)) {
 	t.Helper()
 	for nth, fired := 1, true; fired; nth++ {
 		t.Run(fmt.Sprintf("read %d", nth), func(t *testing.T) {
 			q, database := queueThatFailsOnce(t)
 			defer func() { fired = database.Fired() }()
-			attempt(t, q, func(operation func()) { database.During(jobRead, nth, operation) })
+			attempt(t, q, func(operation func()) bool {
+				database.During(jobRead, nth, operation)
+				return database.Fired()
+			})
 		})
 	}
 }
@@ -81,7 +86,7 @@ func TestAStopIsRefusedWhileItsWorkerCannotBeRead(t *testing.T) {
 	}
 	for name, stop := range stops {
 		t.Run(name, func(t *testing.T) {
-			eachFailedRead(t, func(t *testing.T, q *SQLQueue, during func(func())) {
+			eachFailedRead(t, func(t *testing.T, q *SQLQueue, during func(func()) bool) {
 				id := enqueueCancellationWorker(t, q)
 				testutil.FailErr(t, "bind child", q.SetChildSessionID(t.Context(), id, "child"))
 				_, err := q.db.ExecContext(t.Context(), `UPDATE worker_jobs SET workflow_run_id = 'run' WHERE id = ?`, id)
@@ -147,7 +152,7 @@ func TestAFailedReadDoesNotChangeHowARoundEnds(t *testing.T) {
 		"stopped and panicked": {stopped: true, panics: true, want: api.WorkerStatusCanceled},
 	} {
 		t.Run(name, func(t *testing.T) {
-			eachFailedRead(t, func(t *testing.T, q *SQLQueue, during func(func())) {
+			eachFailedRead(t, func(t *testing.T, q *SQLQueue, during func(func()) bool) {
 				id := enqueueCancellationWorker(t, q)
 				testutil.FailErr(t, "bind child", q.SetChildSessionID(t.Context(), id, "child"))
 				task := claimCancellationWorker(t, q)
@@ -228,7 +233,7 @@ func TestAnExpiredClaimIsLeftWhileItsJobCannotBeRead(t *testing.T) {
 		"stopped":     {stopped: true, want: api.WorkerStatusCanceled},
 	} {
 		t.Run(name, func(t *testing.T) {
-			eachFailedRead(t, func(t *testing.T, q *SQLQueue, during func(func())) {
+			eachFailedRead(t, func(t *testing.T, q *SQLQueue, during func(func()) bool) {
 				id := enqueueCancellationWorker(t, q)
 				claimCancellationWorker(t, q)
 				if c.stopped {
@@ -238,8 +243,8 @@ func TestAnExpiredClaimIsLeftWhileItsJobCannotBeRead(t *testing.T) {
 				expireCancellationClaim(t, q, id)
 
 				var err error
-				during(func() { _, err = q.RecoverExpiredClaims(t.Context()) })
-				if got := jobStatus(t, q, id); got != c.want && (got != api.WorkerStatusRunning || err == nil) {
+				failed := during(func() { _, err = q.RecoverExpiredClaims(t.Context()) })
+				if got := jobStatus(t, q, id); failed != (err != nil) || got != c.want && got != api.WorkerStatusRunning {
 					t.Fatalf("the pass left the round %s and answered %v", got, err)
 				}
 				_, err = q.RecoverExpiredClaims(t.Context())
@@ -290,6 +295,55 @@ func (*coordinatorView) ScaffoldVarsForSession(context.Context, string) (map[str
 	return nil, nil
 }
 
+// tellingPoller delivers the results of q to the coordinator whose view it returns.
+func tellingPoller(q *SQLQueue) (*LocalWorkerPoller, *coordinatorView) {
+	view, sink := &coordinatorView{}, &invariantMockSessions{}
+	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{
+		Tasks: q, Summaries: view, Proofs: view, WorkflowSource: view, Digests: workeroutcomes.NewDigests(),
+	})
+	return NewLocalWorkerPoller(q, &countingStartExecutor{}, DefaultWorkersConfig(),
+		&SessionOutcomeBridge{Workers: sink, State: sink, Closure: sink, Results: results}), view
+}
+
+// A result whose job cannot be read keeps none of the others from the
+// coordinator. It is reported, and told once the job is repaired.
+func TestADamagedResultKeepsNothingFromTheOthers(t *testing.T) {
+	for _, damage := range []string{"created_at", "started_at", "completed_at"} {
+		for damaged := range 2 {
+			t.Run(fmt.Sprintf("%s of result %d", damage, damaged), func(t *testing.T) {
+				q, _ := queueThatFailsOnce(t)
+				var ids []string
+				for range 2 {
+					ids = append(ids, enqueueCancellationWorker(t, q))
+					won, err := q.Complete(t.Context(), claimCancellationWorker(t, q), api.WorkerResult{Status: "complete", Summary: "done"})
+					if err != nil || !won {
+						t.Fatalf("complete: won=%v err=%v", won, err)
+					}
+				}
+				set := func(value string) {
+					_, err := q.db.ExecContext(t.Context(), `UPDATE worker_jobs SET `+damage+` = ? WHERE id = ?`, value, ids[damaged])
+					testutil.FailErr(t, "write "+damage, err)
+				}
+				var stored string
+				testutil.FailErr(t, "read "+damage, q.db.QueryRowContext(t.Context(),
+					`SELECT `+damage+` FROM worker_jobs WHERE id = ?`, ids[damaged]).Scan(&stored))
+				poller, view := tellingPoller(q)
+
+				set("damaged")
+				err := poller.deliverPendingOutcomes(t.Context())
+				if want := []string{ids[1-damaged]}; !db.IsDamaged(err) || !slices.Equal(view.told, want) {
+					t.Fatalf("told=%v, want %v; err=%v", view.told, want, err)
+				}
+				set(stored)
+				testutil.FailErr(t, "deliver after the repair", poller.deliverPendingOutcomes(t.Context()))
+				if want := []string{ids[1-damaged], ids[damaged]}; !slices.Equal(view.told, want) {
+					t.Fatalf("told=%v, want %v", view.told, want)
+				}
+			})
+		}
+	}
+}
+
 // An outcome counts as delivered only after the coordinator has it.
 func TestACoordinatorHearsOfARoundWhoseJobCouldNotBeRead(t *testing.T) {
 	for name, settle := range map[string]func(context.Context, *SQLQueue, *api.WorkerTask) (bool, error){
@@ -301,19 +355,13 @@ func TestACoordinatorHearsOfARoundWhoseJobCouldNotBeRead(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			eachFailedRead(t, func(t *testing.T, q *SQLQueue, during func(func())) {
+			eachFailedRead(t, func(t *testing.T, q *SQLQueue, during func(func()) bool) {
 				id := enqueueCancellationWorker(t, q)
 				won, err := settle(t.Context(), q, claimCancellationWorker(t, q))
 				if err != nil || !won {
 					t.Fatalf("settle: won=%v err=%v", won, err)
 				}
-				view, sink := &coordinatorView{}, &invariantMockSessions{}
-				results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{
-					Tasks: q, Summaries: view, Proofs: view, WorkflowSource: view, Digests: workeroutcomes.NewDigests(),
-				})
-				poller := NewLocalWorkerPoller(q, &countingStartExecutor{}, DefaultWorkersConfig(),
-					&SessionOutcomeBridge{Workers: sink, State: sink, Closure: sink, Results: results})
-
+				poller, view := tellingPoller(q)
 				during(func() { poller.publishCommittedOutcome(t.Context(), id) })
 				testutil.FailErr(t, "deliver pending outcomes", poller.deliverPendingOutcomes(t.Context()))
 				if !slices.Equal(view.told, []string{id}) || !slices.Equal(view.proved, []string{id}) {
@@ -364,7 +412,7 @@ func TestANextRoundDoesNotStartWithoutItsPaths(t *testing.T) {
 }
 
 func TestALandingThatCannotBeReadIsNotSettled(t *testing.T) {
-	eachFailedRead(t, func(t *testing.T, q *SQLQueue, during func(func())) {
+	eachFailedRead(t, func(t *testing.T, q *SQLQueue, during func(func()) bool) {
 		id := enqueueCancellationWorker(t, q)
 		_, err := q.db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'applying' WHERE id = ?`, id)
 		testutil.FailErr(t, "start a landing", err)
