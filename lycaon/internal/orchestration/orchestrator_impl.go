@@ -413,7 +413,11 @@ func (o *OrchestratorImpl) runPipeline(ctx context.Context, req RunRequest, wf *
 			if err := o.workflows.Topology.RecordTopologyStages(ctx, state.workflowRunID, waveOutputs, ""); err != nil {
 				return nil, err
 			}
-			if err := o.advanceAfterTopologyRecord(ctx, state.workflowRunID); err != nil {
+			fallbackPhase := ""
+			if len(results) > 0 {
+				fallbackPhase = state.stagePhases[results[0].stage]
+			}
+			if err := o.advanceAfterTopologyRecord(ctx, state.workflowRunID, fallbackPhase); err != nil {
 				return nil, err
 			}
 		}
@@ -472,7 +476,14 @@ func (o *OrchestratorImpl) markCompletedPipelineStages(ctx context.Context, stag
 	if err := o.workflows.Topology.RecordTopologyStages(ctx, state.workflowRunID, completed, ""); err != nil {
 		return err
 	}
-	return o.advanceAfterTopologyRecord(ctx, state.workflowRunID)
+	fallbackPhase := ""
+	for _, stage := range stages {
+		if state.completed[stage.Name] {
+			fallbackPhase = state.stagePhases[stage.Name]
+			break
+		}
+	}
+	return o.advanceAfterTopologyRecord(ctx, state.workflowRunID, fallbackPhase)
 }
 
 func pipelineProjectDir(req RunRequest) (string, error) {
