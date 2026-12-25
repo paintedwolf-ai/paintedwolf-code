@@ -1220,7 +1220,7 @@ func (f *worktreeChatWorkerFixture) closeWorkerByName(t *testing.T, name string)
 	actor := workerrecords.Actor{SessionID: f.sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: f.sess.ID}
 	w, err := f.app.Workers.Records.Resolve(t.Context(), actor, name)
 	testutil.FailErr(t, "resolve "+name, err)
-	_, err = f.app.Workers.Records.CloseWorker(t.Context(), actor, workerrecords.Op{ID: "close-" + name}, w.ID, "done")
+	_, err = f.app.Workers.Records.Close(t.Context(), actor, workerrecords.Op{ID: "close-" + name}, w.ID, "done")
 	testutil.FailErr(t, "close "+name, err)
 }
 
