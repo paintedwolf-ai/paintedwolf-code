@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/planapproval"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -145,7 +146,7 @@ func TestBugbashApprovedBlueprintRunsImplementChildAndCompletes(t *testing.T) {
 	if parent.CurrentPhase != "approve" {
 		t.Fatalf("phase = %q want approve", parent.CurrentPhase)
 	}
-	parent, err = mgr.Approvals.SyncHumanApproval(ctx, parent.ID, projectDir)
+	parent, err = planapproval.AsShown(ctx, mgr.Approvals, mgr.Store.Runs, parent.ID, projectDir)
 	testutil.FailErr(t, "approve bugbash Blueprint", err)
 	if parent.Status != api.WorkflowRunStatusPausedOnChild || parent.CurrentPhase != "fix" {
 		t.Fatalf("parent = status %q phase %q want paused_on_child/fix", parent.Status, parent.CurrentPhase)

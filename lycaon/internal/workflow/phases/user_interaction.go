@@ -71,12 +71,3 @@ func (m *Service) advanceTopologyBoundPhaseIfReady(ctx context.Context, runID, s
 	}
 	return m.Advance(ctx, runID)
 }
-
-// SyncHumanApproval records approval evidence and advances satisfied gates.
-
-// validateHumanApprovalReady refreshes readiness without satisfying the gate.
-
-// recordHumanApproval persists approval under the run-vars lock, then advances unlocked.
-// It bypasses StampRunVars because a document-bound approval commits vars and the
-// approval record in one transaction (CommitBlueprintApproval); like StampRunVars,
-// it loads the run inside the lock so the compare-and-set carries no pre-lock revision.
