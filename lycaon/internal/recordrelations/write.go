@@ -238,6 +238,10 @@ type WriteOperation struct {
 	StableKey     []string            `yaml:"stable_key,omitempty"`
 	IDColumn      string              `yaml:"id_column,omitempty"`
 	Defaults      map[string]any      `yaml:"defaults,omitempty"`
+	// HostDefaults names NOT NULL agent columns that the service defaults when
+	// omitted on insert. Omitted columns arrive as nil so the service alone owns
+	// their defaults; an explicit NULL is still refused.
+	HostDefaults []string `yaml:"host_defaults,omitempty"`
 	// PermanentRows and ImmutableRows say why the operation has no delete and
 	// no update form.
 	PermanentRows      bool `yaml:"permanent_rows,omitempty"`
@@ -596,6 +600,23 @@ func validateWriteOperation(op *WriteOperation, cols map[string]WriteColumnSpec)
 			op.Defaults[col] = int64(v)
 		default:
 			return fmt.Errorf("write operation %q default for %q is neither text nor an integer", op.ID, col)
+		}
+	}
+	seenHostDefaults := make(map[string]bool, len(op.HostDefaults))
+	for _, col := range op.HostDefaults {
+		spec, ok := cols[col]
+		if !ok {
+			return fmt.Errorf("write operation %q host_defaults names undeclared column %q", op.ID, col)
+		}
+		if spec.Authority != ColumnAgent {
+			return fmt.Errorf("write operation %q host_defaults column %q must be an agent column", op.ID, col)
+		}
+		if seenHostDefaults[col] {
+			return fmt.Errorf("write operation %q host_defaults repeats column %q", op.ID, col)
+		}
+		seenHostDefaults[col] = true
+		if _, hasLiteral := op.Defaults[col]; hasLiteral {
+			return fmt.Errorf("write operation %q column %q cannot appear in both defaults and host_defaults", op.ID, col)
 		}
 	}
 	return nil

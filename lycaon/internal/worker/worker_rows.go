@@ -97,7 +97,7 @@ func (p WorkerRowPreparer) Prepare(ctx context.Context, c recordcommits.Commit, 
 }
 
 func (p WorkerRowPreparer) prepare(ctx context.Context, c recordcommits.Commit, r recordrelations.WriteRequest, earlier []api.WorkerTask) (PreparedStart, error) {
-	args, err := startArgs(r.Values)
+	args, err := startArgs(r)
 	if err != nil {
 		return PreparedStart{}, err
 	}
@@ -111,8 +111,9 @@ func (p WorkerRowPreparer) prepare(ctx context.Context, c recordcommits.Commit, 
 	req.row = fmt.Sprintf("%s/%d/%d", c.OperationID, c.Position, r.Position)
 	req.digest = fmt.Sprintf("%x", sha256.Sum256([]byte(req.digest+"\x00"+req.row)))
 	req.workerID, _ = r.ID.(string)
-	if n, ok := r.Values["results_ahead"].(int64); ok {
-		if n < 0 {
+	if raw, ok := args["results_ahead"]; ok {
+		n, ok := raw.(int64)
+		if !ok || n < 0 {
 			return PreparedStart{}, workerrecords.ErrInvalidResultsAhead
 		}
 		req.resultsAhead = &n
@@ -120,11 +121,12 @@ func (p WorkerRowPreparer) prepare(ctx context.Context, c recordcommits.Commit, 
 	return p.Rows.starts.Prepare(ctx, req)
 }
 
-// startArgs turns a row into the arguments of the task tool. A NULL column is an
-// argument left out.
-func startArgs(row map[string]any) (map[string]any, error) {
+// startArgs turns a row into the arguments of the task tool. A column left out
+// or NULL is an argument left out.
+func startArgs(r recordrelations.WriteRequest) (map[string]any, error) {
+	row := r.Values
 	args := map[string]any{}
-	for _, column := range []string{"name", "agent_type", "shared_context", "workflow_work_id", "review_of"} {
+	for _, column := range []string{"name", "agent_type", "shared_context", "workflow_work_id", "review_of", "results_ahead"} {
 		if v := row[column]; v != nil {
 			args[column] = v
 		}
@@ -185,12 +187,9 @@ func policyRefusal(err error) (policycode.Code, map[string]any) {
 func (w *WorkerRows) Act(r recordrelations.WriteRequest) (string, map[string]any, error) {
 	switch {
 	case r.Op == recordrelations.RequestInsert:
-		args, err := startArgs(r.Values)
+		args, err := startArgs(r)
 		if err != nil {
 			return "", nil, rowRefusal(r, err)
-		}
-		if ahead := r.Values["results_ahead"]; ahead != nil && slices.Contains(r.Columns, "results_ahead") {
-			args["results_ahead"] = ahead
 		}
 		return toolcontract.ToolTask, args, nil
 	case r.Values["stop"] == stopRequested && r.Before["stop"] != stopRequested:

@@ -101,9 +101,17 @@ func (d *Directory) acquireReader(ctx context.Context, key string) (func(), erro
 		if u.files == nil {
 			return
 		}
+		info, err := os.Lstat(filepath.Join(d.dir, key+".sqlite"))
 		var size int64
-		if info, err := os.Lstat(filepath.Join(d.dir, key+".sqlite")); err == nil && info.Mode().IsRegular() {
+		switch {
+		case err == nil && info.Mode().IsRegular():
 			size = info.Size()
+		case errors.Is(err, os.ErrNotExist):
+			size = 0
+		default:
+			// An unreadable or non-regular file leaves the inventory unknown.
+			u.files = nil
+			return
 		}
 		u.total += size - u.files[key]
 		u.files[key] = size

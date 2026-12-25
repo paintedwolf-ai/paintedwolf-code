@@ -293,15 +293,21 @@ func (t *table) authorize(rel recordrelations.Relation, a recordrelations.WriteA
 }
 
 // checkRequired enforces NOT NULL on the columns an agent writes and names the
-// column that has no value.
-func (t *table) checkRequired(rel recordrelations.Relation, values map[string]any) error {
+// column that has no value. Columns in op.HostDefaults may be omitted on insert
+// so the service alone supplies their defaults; an explicit NULL is still
+// refused.
+func (t *table) checkRequired(rel recordrelations.Relation, op recordrelations.WriteOperation, named []string, values map[string]any) error {
 	for _, col := range t.rel.object.Columns {
-		if !col.Hidden && col.Required && !rel.Write.IsHostColumn(col.Name) && values[col.Name] == nil {
-			return t.refuse(&recordrelations.RequestRefusedError{
-				Relation: rel.Name, Position: len(t.m.staging.mutations) + 1, Code: policycode.ToolArgsInvalid,
-				Data: map[string]any{"field": col.Name, "reason": "value_required"},
-			})
+		if col.Hidden || !col.Required || rel.Write.IsHostColumn(col.Name) || values[col.Name] != nil {
+			continue
 		}
+		if slices.Contains(op.HostDefaults, col.Name) && !slices.Contains(named, col.Name) {
+			continue
+		}
+		return t.refuse(&recordrelations.RequestRefusedError{
+			Relation: rel.Name, Position: len(t.m.staging.mutations) + 1, Code: policycode.ToolArgsInvalid,
+			Data: map[string]any{"field": col.Name, "reason": "value_required"},
+		})
 	}
 	return nil
 }
@@ -381,7 +387,7 @@ func (t *table) Insert(cols []vtab.Value, rowid *int64) error {
 		minted = recordrelations.CloneScalar(id)
 		values[op.IDColumn] = minted
 	}
-	if err := t.checkRequired(rel, values); err != nil {
+	if err := t.checkRequired(rel, op, named, values); err != nil {
 		return err
 	}
 	if err := t.checkCopy(named, values); err != nil {
@@ -428,7 +434,7 @@ func (t *table) Update(oldRowid int64, cols []vtab.Value, newRowid *int64) error
 			changed = append(changed, col)
 		}
 	}
-	if err := t.checkRequired(rel, after); err != nil {
+	if err := t.checkRequired(rel, recordrelations.WriteOperation{}, nil, after); err != nil {
 		return err
 	}
 	if err := t.checkCopy(changed, after); err != nil {

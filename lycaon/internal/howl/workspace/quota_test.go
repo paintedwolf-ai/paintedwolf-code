@@ -171,3 +171,50 @@ func TestHoldRootLeavesOtherWritersAlone(t *testing.T) {
 		t.Fatalf("total %d", d.usage.total)
 	}
 }
+
+// Releasing a reader lease only books 0 when the file does not exist; a
+// non-regular file or an Lstat error makes the inventory unknown so the chat
+// cannot exceed its quota.
+func TestAcquireReaderUnknownInventoryOnNonRegularOrLstatError(t *testing.T) {
+	t.Run("non-regular file", func(t *testing.T) {
+		dir := t.TempDir()
+		d := NewDirectory(dir, nil)
+		path := filepath.Join(dir, "root.sqlite")
+		testutil.FailErr(t, "write root", os.WriteFile(path, make([]byte, 8192), 0o600))
+		release, err := d.acquireReader(t.Context(), "root")
+		testutil.FailErr(t, "acquireReader", err)
+		testutil.FailErr(t, "remove root", os.Remove(path))
+		testutil.FailErr(t, "replace with symlink", os.Symlink(filepath.Join(dir, "elsewhere"), path))
+		release()
+		if d.usage.files != nil {
+			t.Fatalf("inventory remained known (%v) after non-regular file", d.usage.files)
+		}
+	})
+
+	t.Run("lstat error", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root ignores directory permissions")
+		}
+		dir := t.TempDir()
+		d := NewDirectory(dir, nil)
+		path := filepath.Join(dir, "root.sqlite")
+		testutil.FailErr(t, "write root", os.WriteFile(path, make([]byte, 8192), 0o600))
+		release, err := d.acquireReader(t.Context(), "root")
+		testutil.FailErr(t, "acquireReader", err)
+		testutil.FailErr(t, "restrict dir", os.Chmod(dir, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+		release()
+		testutil.FailErr(t, "restore dir", os.Chmod(dir, 0o700))
+		if d.usage.files != nil {
+			t.Fatalf("inventory remained known (%v) after Lstat error", d.usage.files)
+		}
+		// Next acquire re-audits and restores the real file size.
+		auditsBefore := d.usage.audits
+		done, err := d.acquire(t.Context(), "other")
+		testutil.FailErr(t, "re-audit acquire", err)
+		done()
+		if d.usage.audits <= auditsBefore || d.usage.total != 8192 {
+			t.Fatalf("audits=%d (was %d), total=%d, want 8192", d.usage.audits, auditsBefore, d.usage.total)
+		}
+	})
+}

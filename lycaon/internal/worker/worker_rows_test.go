@@ -734,3 +734,124 @@ func TestTheGuardOfTheTaskToolJudgesACommit(t *testing.T) {
 		t.Fatalf("start after the guard changed: %v, %d jobs", err, countJobs(t, f.db))
 	}
 }
+
+// A start by row and a start by task with the same wishes produce the same
+// prepared start: omitted name and results_ahead arrive as not given, so a new
+// worker derives its name and default results_ahead, and a planned worker keeps
+// its planned results_ahead unless explicitly overridden.
+func TestRowStartAndTaskStartPrepareIdentically(t *testing.T) {
+	brief := map[string]any{"goal": "look", "done_when": []any{"seen"}}
+	plannedAhead := int64(3)
+	planWorker := func(t *testing.T, f *rowsFixture) {
+		t.Helper()
+		_, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "plan"}, workerrecords.WorkerSpec{
+			Name: "planned", AgentType: "repo-researcher", ScopeMode: workerrecords.ScopeRead,
+			BlueprintPath: "plan.md", WorkflowWorkID: "leg-1", ResultsAhead: &plannedAhead,
+			Charter: api.WorkerTaskCharter{Goal: "look", DoneWhen: []string{"seen"}},
+		})
+		testutil.FailErr(t, "plan worker", err)
+	}
+	normalize := func(p PreparedStart) PreparedStart {
+		p.Task.ID = ""
+		p.Task.SourceArgsDigest = ""
+		p.Task.WorkspaceKey = ""
+		p.New.WorkerID = ""
+		p.opID = ""
+		return p
+	}
+	cases := []struct {
+		name    string
+		planned bool
+		args    map[string]any
+		columns []string
+	}{
+		{
+			name:    "unnamed new worker",
+			args:    map[string]any{"agent_type": "repo-researcher", "brief": brief},
+			columns: []string{"agent_type", "brief"},
+		},
+		{
+			name:    "named new worker",
+			args:    map[string]any{"name": "scout", "agent_type": "repo-researcher", "brief": brief},
+			columns: []string{"name", "agent_type", "brief"},
+		},
+		{
+			name:    "planned worker keeps results_ahead",
+			planned: true,
+			args:    map[string]any{"workflow_work_id": "leg-1"},
+			columns: []string{"workflow_work_id"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRowsFixture(t)
+			if tc.planned {
+				planWorker(t, f)
+			}
+			tctx := f.toolContext("call-parity")
+			taskReq, err := newStartRequest(tc.args, tctx)
+			testutil.FailErr(t, "newStartRequest", err)
+			fromTask, err := f.rows.starts.Prepare(t.Context(), taskReq)
+			testutil.FailErr(t, "prepare from task", err)
+
+			rowValues := rowOf(t, tc.args)
+			// Simulate omitted NOT NULL host-defaulted columns arriving as nil.
+			if _, ok := rowValues["name"]; !ok {
+				rowValues["name"] = nil
+			}
+			if _, ok := rowValues["results_ahead"]; !ok {
+				rowValues["results_ahead"] = nil
+			}
+			req := recordrelations.WriteRequest{
+				Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestInsert,
+				Position: 1, Columns: tc.columns, Values: rowValues, Settles: recordrelations.SettleCommit,
+			}
+			actTool, actArgs, err := f.rows.Act(req)
+			testutil.FailErr(t, "Act", err)
+			if actTool != "task" || !reflect.DeepEqual(actArgs, tc.args) {
+				t.Fatalf("Act = (%q, %#v), want (task, %#v)", actTool, actArgs, tc.args)
+			}
+			preparer := WorkerRowPreparer{Rows: f.rows, Tool: tctx}
+			fromRow, err := preparer.prepare(t.Context(), recordcommits.Commit{SessionID: "coord", OperationID: "op", Position: 1}, req, nil)
+			testutil.FailErr(t, "prepare from row", err)
+			if got, want := normalize(fromRow), normalize(fromTask); !reflect.DeepEqual(got, want) {
+				t.Fatalf("prepared start mismatch:\nrow:  %+v\ntask: %+v", got, want)
+			}
+			if tc.planned {
+				if fromRow.Planned == nil || fromRow.Planned.ResultsAhead != nil {
+					t.Fatalf("planned start overwrote results_ahead: %+v", fromRow.Planned)
+				}
+			}
+		})
+	}
+
+	// Explicit results_ahead on a planned worker row is preserved in both Act
+	// and prepare; invalid or negative values are refused.
+	t.Run("explicit and invalid results_ahead", func(t *testing.T) {
+		f := newRowsFixture(t)
+		planWorker(t, f)
+		req := recordrelations.WriteRequest{
+			Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestInsert,
+			Position: 1, Columns: []string{"workflow_work_id", "results_ahead"},
+			Values: map[string]any{"workflow_work_id": "leg-1", "name": nil, "results_ahead": int64(5)},
+		}
+		_, actArgs, err := f.rows.Act(req)
+		testutil.FailErr(t, "Act explicit results_ahead", err)
+		if actArgs["results_ahead"] != int64(5) {
+			t.Fatalf("Act results_ahead = %#v, want 5", actArgs["results_ahead"])
+		}
+		preparer := WorkerRowPreparer{Rows: f.rows, Tool: f.toolContext("call-explicit")}
+		fromRow, err := preparer.prepare(t.Context(), recordcommits.Commit{SessionID: "coord", OperationID: "op", Position: 1}, req, nil)
+		testutil.FailErr(t, "prepare explicit results_ahead", err)
+		if fromRow.Planned == nil || fromRow.Planned.ResultsAhead == nil || *fromRow.Planned.ResultsAhead != 5 {
+			t.Fatalf("planned results_ahead = %+v, want 5", fromRow.Planned)
+		}
+		for _, bad := range []any{int64(-1), "five"} {
+			badReq := req
+			badReq.Values = map[string]any{"workflow_work_id": "leg-1", "results_ahead": bad}
+			if _, err := preparer.prepare(t.Context(), recordcommits.Commit{SessionID: "coord", OperationID: "op", Position: 1}, badReq, nil); !errors.Is(err, workerrecords.ErrInvalidResultsAhead) {
+				t.Fatalf("prepare(%v) = %v, want ErrInvalidResultsAhead", bad, err)
+			}
+		}
+	})
+}

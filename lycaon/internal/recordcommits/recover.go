@@ -57,15 +57,15 @@ func (s *Store) recoverPrepared(ctx context.Context, r Record) error {
 	err := ErrRootUnbound
 	if s.roots != nil {
 		root, err = s.roots.HoldRoot(ctx, r.SessionID, r.RootID)
+		if err == nil {
+			defer root.Release()
+		}
 	}
 	if errors.Is(err, ErrRootBusy) {
 		return nil
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
-	}
-	if err == nil {
-		defer root.Release()
 	}
 	r, claimErr := s.claim(ctx, r)
 	if claimErr != nil {

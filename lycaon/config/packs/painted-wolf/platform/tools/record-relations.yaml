@@ -324,7 +324,7 @@ relations:
           ask: read_scope
           stable_key: [worker_id]
           id_column: worker_id
-          defaults: { name: "", results_ahead: 8 }
+          host_defaults: [name, results_ahead]
           permanent_rows: true
           opens_new_round: true
           released_tools: [task]

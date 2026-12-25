@@ -349,3 +349,40 @@ func TestAuthorizeWriteCoordinationDenyAndSessionVsWorkerOwnership(t *testing.T)
 		t.Fatalf("coordinator session target = %+v, want OwnerCoordinatorSession", decSessionTarget)
 	}
 }
+
+func TestWriteOperationHostDefaultsValidation(t *testing.T) {
+	t.Parallel()
+	cols := map[string]WriteColumnSpec{
+		"worker_id":     {Authority: ColumnHost},
+		"name":          {Authority: ColumnAgent},
+		"results_ahead": {Authority: ColumnAgent},
+	}
+	base := func(hostDefaults []string, defaults map[string]any) WriteOperation {
+		return WriteOperation{
+			ID:           "workers.insert",
+			Owner:        []WriteOwnerRule{{Role: OwnerCoordinatorSession}},
+			Forms:        []WriteFormSpec{{Kind: WriteFormInsert}},
+			Settles:      SettleCommit,
+			Service:      "github.com/lycaon/lycaon/internal/worker.(*WorkerRows).Apply",
+			Effect:       EffectHostState,
+			IDColumn:     "worker_id",
+			Defaults:     defaults,
+			HostDefaults: hostDefaults,
+		}
+	}
+	if err := validateWriteOperation(base([]string{"name", "results_ahead"}, nil), cols); err != nil {
+		t.Fatalf("valid host_defaults rejected: %v", err)
+	}
+	for name, op := range map[string]WriteOperation{
+		"undeclared":   base([]string{"missing"}, nil),
+		"host column":  base([]string{"worker_id"}, nil),
+		"duplicate":    base([]string{"name", "name"}, nil),
+		"with literal": base([]string{"name"}, map[string]any{"name": ""}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := validateWriteOperation(op, cols); err == nil {
+				t.Fatalf("expected validation error for %s", name)
+			}
+		})
+	}
+}

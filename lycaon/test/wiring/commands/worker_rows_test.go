@@ -355,6 +355,33 @@ func TestStopDuringTheApprovalStartsNoWorker(t *testing.T) {
 	}
 }
 
+// Starting a worker by INSERT without name or results_ahead derives its name
+// and default results_ahead; an explicit NULL in name is still refused.
+func TestInsertedWorkerWithoutNameDerivesOneAndRejectsExplicitNull(t *testing.T) {
+	p := newProgramHost(t)
+	const allow = "  - category: tool\n    pattern: task\n    effect: allow\n"
+	unnamed := `sqlite3 "$db/records.db" "INSERT INTO workers(agent_type, brief, scope) VALUES ('path-explorer', '{\"goal\":\"Read the notes\",\"done_when\":[\"The notes are read\"]}', '{\"mode\":\"read\"}')"`
+	s := p.startsWorkers(t, unnamed, wire.CreateSessionRequest{}, allow)
+	testutil.FailErr(t, "prompt unnamed", s.prompt(t.Context()))
+	names := s.startedWorkers(t)
+	if len(names) != 1 || strings.TrimSpace(names[0]) == "" {
+		t.Fatalf("unnamed insert started %v: %s", names, s.toolText(t))
+	}
+	if got := s.column(t, `SELECT CAST(results_ahead AS TEXT) FROM workers WHERE session_id = ?`); !slices.Equal(got, []string{"8"}) {
+		t.Fatalf("results_ahead = %v, want [8]", got)
+	}
+
+	nullName := `sqlite3 "$db/records.db" "INSERT INTO workers(name, agent_type, brief, scope) VALUES (NULL, 'path-explorer', '{\"goal\":\"Read the notes\",\"done_when\":[\"The notes are read\"]}', '{\"mode\":\"read\"}')"`
+	sNull := p.startsWorkers(t, nullName, wire.CreateSessionRequest{}, allow)
+	testutil.FailErr(t, "prompt null name", sNull.prompt(t.Context()))
+	if got := sNull.startedWorkers(t); len(got) != 0 {
+		t.Fatalf("explicit NULL name started %v", got)
+	}
+	if text := sNull.toolText(t); !strings.Contains(text, policycode.ToolArgsInvalid.String()) {
+		t.Fatalf("explicit NULL name result %s, want %s", text, policycode.ToolArgsInvalid)
+	}
+}
+
 // toolText is what the program's call returned to the model.
 func (s *commandProgramSession) toolText(t *testing.T) string {
 	t.Helper()

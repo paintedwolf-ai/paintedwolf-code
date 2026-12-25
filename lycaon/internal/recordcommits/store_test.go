@@ -168,3 +168,54 @@ func lastStep(end string) int {
 	}
 	return 1
 }
+
+type cancelingRoot struct {
+	cancel   context.CancelFunc
+	held     bool
+	released bool
+	verdict  recordcommits.RootVerdict
+}
+
+func (r *cancelingRoot) HoldRoot(context.Context, string, string) (recordcommits.HeldRoot, error) {
+	if r.held {
+		return nil, recordcommits.ErrRootBusy
+	}
+	r.held = true
+	if r.cancel != nil {
+		cancel := r.cancel
+		r.cancel = nil
+		cancel()
+	}
+	return r, nil
+}
+
+func (r *cancelingRoot) Verdict(context.Context, string, int64) (recordcommits.RootVerdict, error) {
+	return r.verdict, nil
+}
+
+func (r *cancelingRoot) Release() {
+	r.held = false
+	r.released = true
+}
+
+// A recovery canceled just as HoldRoot returns its hold still releases the
+// write lease, so a later recovery can hold the root and settle the record.
+func TestCanceledRecoveryReleasesHeldRoot(t *testing.T) {
+	b := recordcommitstest.New(t, "s")
+	prepare(t, b, "s", "op")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	root := &cancelingRoot{cancel: cancel, verdict: recordcommits.RootCommitted}
+	b.Roots = root
+	store := b.NewStore()
+	if err := store.Recover(ctx, "s"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled recovery: %v, want context.Canceled", err)
+	}
+	if root.held || !root.released {
+		t.Fatalf("after canceled recovery: held=%t released=%t, want released", root.held, root.released)
+	}
+	testutil.FailErr(t, "subsequent recovery", store.Recover(t.Context(), "s"))
+	if got := b.Effects(recordcommitstest.Findings, "op"); !slices.Equal(got, []string{"op"}) || len(b.Unsettled()) != 0 {
+		t.Fatalf("applied %v, unsettled %v", got, b.Unsettled())
+	}
+}
