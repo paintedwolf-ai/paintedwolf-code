@@ -19,7 +19,7 @@ import (
 
 // Whichever step of the store fails and however questions, answers and passes
 // follow each other, a watch takes only the question its worker waits on, takes
-// it once, and says open only while there is one.
+// it once each time it is asked, and says open only while there is one.
 func TestAWatchReportsOnlyTheDecisionItsWorkerWaitsOn(t *testing.T) {
 	database := testdbfixture.Open(t, "decisions.db")
 	plain := NewStore(database, nil, ProjectRootAuthority(database))
@@ -61,7 +61,7 @@ func TestAWatchReportsOnlyTheDecisionItsWorkerWaitsOn(t *testing.T) {
 					job := parent + ":job"
 					req := api.WorkerDecisionRequest{Question: event, Options: []string{"yes", "no"}}
 					child = storeDecision(t, plain, parent, "builder", job, req)
-					stored = DecisionOccurrenceID(job, req)
+					stored = askedOccurrence(t, plain, parent, job)
 				case answer:
 					testutil.FailErr(t, "answer", sessiondecisions.NewSQL(database).Clear(t.Context(), child))
 					stored = ""

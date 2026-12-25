@@ -569,3 +569,34 @@ func TestARecoveryTheStoreRefusedIsFinishedByThePass(t *testing.T) {
 		}
 	})
 }
+
+// Receipts that cannot be read are read again by the next pass and by nothing
+// else. If they still cannot be read, the session hears that the command was lost.
+func TestALostCommandsUnreadReceiptsAreReadOnceMoreByThePass(t *testing.T) {
+	for _, readable := range []bool{true, false} {
+		t.Run(fmt.Sprintf("readable later=%t", readable), func(t *testing.T) {
+			forChatAndWorker(t, func(t *testing.T, f *endingFixture) {
+				leaseID := f.park().LeaseID()
+				f.start()
+				unread := errors.New("the receipts cannot be read")
+				f.loop.Subscriptions.SetLostProgramResult(func(context.Context, string, string) (string, error) { return endingResult, unread })
+				testutil.FailErr(t, "recover the waits", loopwake.RecoverWaitLeases(t.Context(), f.loop.Subscriptions, f.waits))
+				// What ends for another session is no pass for this one.
+				f.loop.Waits.InterruptSleep(t.Context(), "another-session")
+				f.join()
+				if status, _ := f.wait(leaseID); status != "armed" || len(f.resumed) != 0 {
+					t.Fatalf("unread receipts ended the wait: %s", status)
+				}
+				if readable {
+					unread = nil
+				}
+				f.pass()
+				f.pass()
+				winner := f.continues(leaseID)
+				if winner.Outcome != awaitstore.OutcomeInterrupted || strings.Contains(winner.Report, "done") != readable || f.stops != 0 {
+					t.Fatalf("after %d stops the lost command ended with %+v", f.stops, winner)
+				}
+			})
+		})
+	}
+}

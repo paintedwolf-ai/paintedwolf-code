@@ -373,7 +373,7 @@ func TestSW07IntegratedWalkthroughPrivateWorkerOverlayRestartAndJobTeardown(t *t
 	testutil.FailErr(t, "mkdir trunk dist", os.MkdirAll(filepath.Join(trunkDir, "dist"), 0o755))
 	testutil.FailErr(t, "mkdir worker dist", os.MkdirAll(filepath.Join(workerOverlayDir, "dist"), 0o755))
 
-	testdbseed.InsertSession(t, database, "worker-walk", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, database, "worker-walk", "session-1")
 	_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs
 		(id, project_id, parent_session_id, child_session_id, agent_type, prompt, brief, status, created_at)
 		VALUES ('job-walk', ?, 'session-1', 'worker-walk', 'implementer', 'build', 'build', 'running', '2026-11-23T12:00:00Z')`,

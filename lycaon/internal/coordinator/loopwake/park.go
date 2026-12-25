@@ -434,8 +434,8 @@ func (l *WaitSubscriptions) SetLostProgramResult(result func(ctx context.Context
 
 // recoverParkedProgram ends the wait of a program the host lost: the program is
 // never replayed, and the turn resumes with its partial result unless its chat
-// already has it. The wait stays open until the receipts can be read; receipts
-// that hold no result, or need repair, end it without one.
+// already has it. Receipts that cannot be read are read again by the next pass;
+// if they still cannot, hold no result, or need repair, it ends without one.
 func (l *WaitSubscriptions) recoverParkedProgram(ctx context.Context, lease awaitstore.Lease, programID string) {
 	l.depsMu.RLock()
 	lost := l.lostProgramResult

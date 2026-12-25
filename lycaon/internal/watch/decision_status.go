@@ -12,11 +12,10 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/watchkind"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // openDecisionsSQL lists the decisions a coordinator's workers wait on now.
-const openDecisionsSQL = `SELECT d.job_id, COALESCE(w.name, ''), d.child_session_id, d.decision_json
+const openDecisionsSQL = `SELECT d.job_id, COALESCE(w.name, ''), d.created_at, d.child_session_id, d.decision_json
 	FROM worker_decisions d
 	JOIN worker_jobs j ON j.id = d.job_id
 	LEFT JOIN worker_rounds r ON r.job_id = d.job_id
@@ -29,7 +28,7 @@ type decisionRef struct{ childSessionID, occurrenceID string }
 // decisionMatch is the match of an open decision. It is recorded only while
 // that decision is still stored.
 func decisionMatch(kind string, decision OpenWorkerDecisionFact) MatchInput {
-	occurrence := DecisionOccurrenceID(decision.JobID, decision.Request)
+	occurrence := decision.occurrenceID()
 	return MatchInput{
 		SourceKind:   kind,
 		OccurrenceID: occurrence,
@@ -53,23 +52,24 @@ func decisionStandsTx(ctx context.Context, tx *sql.Tx, input MatchInput) (bool, 
 	if input.decision == nil {
 		return true, nil
 	}
-	var jobID, raw string
-	err := tx.QueryRowContext(ctx, `SELECT job_id, decision_json FROM worker_decisions WHERE child_session_id = ?`,
-		input.decision.childSessionID).Scan(&jobID, &raw)
+	var stored OpenWorkerDecisionFact
+	var raw string
+	err := tx.QueryRowContext(ctx, `SELECT job_id, created_at, decision_json FROM worker_decisions WHERE child_session_id = ?`,
+		input.decision.childSessionID).Scan(&stored.JobID, &stored.AskedAt, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	var stored api.WorkerDecisionRequest
-	if err := json.Unmarshal([]byte(raw), &stored); err != nil {
+	if err := json.Unmarshal([]byte(raw), &stored.Request); err != nil {
 		return false, fmt.Errorf("decode decision: %w", err)
 	}
-	return DecisionOccurrenceID(jobID, stored) == input.decision.occurrenceID, nil
+	return stored.occurrenceID() == input.decision.occurrenceID, nil
 }
 
-func openDecisions(ctx context.Context, q db.DBTX, parentSessionID string) ([]OpenWorkerDecisionFact, error) {
+// OpenDecisions reads the decisions a coordinator's workers wait on now.
+func OpenDecisions(ctx context.Context, q db.DBTX, parentSessionID string) ([]OpenWorkerDecisionFact, error) {
 	rows, err := q.QueryContext(ctx, openDecisionsSQL, parentSessionID)
 	if err != nil {
 		return nil, err
@@ -79,7 +79,7 @@ func openDecisions(ctx context.Context, q db.DBTX, parentSessionID string) ([]Op
 	for rows.Next() {
 		var fact OpenWorkerDecisionFact
 		var childSessionID, raw string
-		if err := rows.Scan(&fact.JobID, &fact.WorkerHandle, &childSessionID, &raw); err != nil {
+		if err := rows.Scan(&fact.JobID, &fact.WorkerHandle, &fact.AskedAt, &childSessionID, &raw); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(raw), &fact.Request); err != nil {
@@ -110,7 +110,7 @@ func (s *Store) RecordWorkerDecisions(ctx context.Context, childSessionID string
 	if err != nil {
 		return err
 	}
-	open, err := openDecisions(ctx, s.db, parentID)
+	open, err := OpenDecisions(ctx, s.db, parentID)
 	if err != nil {
 		return err
 	}
@@ -149,7 +149,7 @@ func closeAnsweredDecisions(ctx context.Context, s *Store, sessionID, watchID st
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	open, err := openDecisions(ctx, tx, sessionID)
+	open, err := OpenDecisions(ctx, tx, sessionID)
 	if err != nil {
 		return err
 	}

@@ -225,13 +225,24 @@ type waitOutcome struct {
 	stops int
 }
 
-// storedID is the identity each store gives its own records.
 var storedID = regexp.MustCompile(`[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}`)
+
+// numberIDs replaces the identities a store gave its own records by the order
+// in which they first appear: the same record keeps its number, another gets its own.
+func numberIDs(report string) string {
+	numbers := map[string]int{}
+	return storedID.ReplaceAllStringFunc(report, func(id string) string {
+		if numbers[id] == 0 {
+			numbers[id] = len(numbers) + 1
+		}
+		return fmt.Sprintf("id-%d", numbers[id])
+	})
+}
 
 func (f *endingFixture) outcome(leaseID string) waitOutcome {
 	f.t.Helper()
 	status, winner := f.wait(leaseID)
-	report := storedID.ReplaceAllString(winner.Report, "id")
+	report := numberIDs(winner.Report)
 	got := waitOutcome{status: status, kind: winner.Kind, outcome: winner.Outcome, report: report, told: len(f.resumed) + f.opened, stops: f.stops}
 	if f.worker {
 		job, found, err := f.queue.ReadTask(f.t.Context(), endingJob)

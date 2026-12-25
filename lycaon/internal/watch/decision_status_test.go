@@ -28,10 +28,26 @@ func nameWorker(t *testing.T, store *Store, worker, jobID string) {
 	}
 }
 
-// askDecision stores a decision as storeDecision does and tells the watches.
-func askDecision(t *testing.T, store *Store, parentID, worker, jobID string, req api.WorkerDecisionRequest) {
+// askDecision stores a decision as storeDecision does, tells the watches, and
+// returns the occurrence they report.
+func askDecision(t *testing.T, store *Store, parentID, worker, jobID string, req api.WorkerDecisionRequest) string {
 	t.Helper()
 	testutil.FailErr(t, "tell the watches", store.RecordWorkerDecisions(t.Context(), storeDecision(t, store, parentID, worker, jobID, req)))
+	return askedOccurrence(t, store, parentID, jobID)
+}
+
+// askedOccurrence is the occurrence of the question a job waits on now.
+func askedOccurrence(t *testing.T, store *Store, parentID, jobID string) string {
+	t.Helper()
+	open, err := OpenDecisions(t.Context(), store.db, parentID)
+	testutil.FailErr(t, "read the open decisions", err)
+	for _, decision := range open {
+		if decision.JobID == jobID {
+			return decision.occurrenceID()
+		}
+	}
+	t.Fatalf("job %s waits on no decision", jobID)
+	return ""
 }
 
 // storeDecision stores the question of the named worker's round, which it

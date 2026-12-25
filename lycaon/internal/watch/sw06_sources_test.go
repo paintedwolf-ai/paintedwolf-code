@@ -27,7 +27,7 @@ import (
 
 func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) {
 	store, clock, database, owner := openTestWatchStore(t)
-	testdbseed.InsertSession(t, database, "worker-child-1", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, database, "worker-child-1", "session-1")
 	_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs
 		(id, project_id, parent_session_id, child_session_id, agent_type, prompt, brief, status, created_at)
 		VALUES ('job-1', ?, 'session-1', 'worker-child-1', 'implementer', 'work', 'work', 'running', '2026-11-23T12:00:00Z')`,
@@ -41,16 +41,9 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 	})
 	store.SetCoordinatorStateLookup(func(ctx context.Context, sessionID string) (WorkerWatchStateSnapshot, error) {
 		var snap WorkerWatchStateSnapshot
-		if sessionID == "session-1" {
-			if dec, ok, dErr := decStore.Get(ctx, "worker-child-1"); dErr == nil && ok {
-				snap.OpenDecisions = append(snap.OpenDecisions, OpenWorkerDecisionFact{
-					WorkerHandle: "fixer",
-					JobID:        "job-1",
-					Request:      dec,
-				})
-			}
-		}
-		return snap, nil
+		var err error
+		snap.OpenDecisions, err = OpenDecisions(ctx, database, sessionID)
+		return snap, err
 	})
 
 	// 1. Open a decision before watch registration: initial registration qualifies without clearing the decision.

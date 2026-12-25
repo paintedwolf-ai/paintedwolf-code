@@ -22,6 +22,9 @@ type waitEnding struct {
 	winner awaitstore.Condition
 	// report reads what the winner reports, if that is not known yet.
 	report func(ctx context.Context) (string, error)
+	// unread holds once report has failed. The next pass reads it once more and
+	// then ends the wait without it.
+	unread bool
 	// guard refuses the ending once the session's workers have moved on from
 	// the state it was read from.
 	guard *awaitstore.ParentGenerationGuard
@@ -119,7 +122,7 @@ func (l *WaitSubscriptions) recordEndings(ctx context.Context) {
 	if !l.endings.mu.TryLock() {
 		return
 	}
-	answered := l.recordHeldLocked(ctx)
+	answered := l.recordHeldLocked(ctx, true)
 	l.endings.mu.Unlock()
 	settleAnswered(ctx, answered, nil)
 }
@@ -132,7 +135,7 @@ func (l *WaitSubscriptions) end(ctx context.Context, ending *waitEnding) (answer
 		l.endings.dropUnnamedLocked(ending.lease.SessionID)
 	}
 	l.endings.held = append(l.endings.held, ending)
-	answered := l.recordHeldLocked(ctx)
+	answered := l.recordHeldLocked(ctx, false)
 	l.endings.mu.Unlock()
 	settleAnswered(ctx, answered, ending)
 	for _, a := range answered {
@@ -145,7 +148,7 @@ func (l *WaitSubscriptions) end(ctx context.Context, ending *waitEnding) (answer
 
 // recordHeldLocked asks the store for every held ending and keeps those it
 // cannot answer, with the later ones of the same session behind them.
-func (l *WaitSubscriptions) recordHeldLocked(ctx context.Context) []answeredEnding {
+func (l *WaitSubscriptions) recordHeldLocked(ctx context.Context, pass bool) []answeredEnding {
 	var answered []answeredEnding
 	var kept []*waitEnding
 	refused := map[string]bool{}
@@ -155,7 +158,7 @@ func (l *WaitSubscriptions) recordHeldLocked(ctx context.Context) []answeredEndi
 			kept = append(kept, ending)
 			continue
 		}
-		answer, err := l.recordEnding(ctx, ending)
+		answer, err := l.recordEnding(ctx, ending, pass)
 		if err != nil {
 			slog.WarnContext(ctx, "a wait's end is not recorded yet", "component", loopLogComponent,
 				"session_id", sessionID, "lease_id", ending.lease.ID, "error", err)
@@ -169,7 +172,7 @@ func (l *WaitSubscriptions) recordHeldLocked(ctx context.Context) []answeredEndi
 	return answered
 }
 
-func (l *WaitSubscriptions) recordEnding(ctx context.Context, ending *waitEnding) (waitAnswer, error) {
+func (l *WaitSubscriptions) recordEnding(ctx context.Context, ending *waitEnding, pass bool) (waitAnswer, error) {
 	store, lease := l.durableWaitStore(), ending.lease
 	if store == nil {
 		return waitAnswer{lease: lease}, nil
@@ -195,10 +198,16 @@ func (l *WaitSubscriptions) recordEnding(ctx context.Context, ending *waitEnding
 	}
 	if ending.report != nil {
 		report, err := ending.report(ctx)
-		if err != nil {
+		switch {
+		case err == nil:
+			ending.winner.Report, ending.report = report, nil
+		case !pass || !ending.unread:
+			ending.unread = true
 			return waitAnswer{lease: lease}, err
+		default:
+			slog.ErrorContext(ctx, "a wait ends without its result, which cannot be read", "component", loopLogComponent,
+				"session_id", lease.SessionID, "lease_id", lease.ID, "error", err)
 		}
-		ending.winner.Report, ending.report = report, nil
 	}
 	var won bool
 	var err error
