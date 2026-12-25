@@ -25,6 +25,7 @@ var declaredReachGuidanceFacts = func() map[string]bool {
 		"can_preview_overlay":       true,
 		"can_promote_overlay":       true,
 		"can_instruct_worker":       true,
+		"can_task":                  true,
 	}
 	for _, fact := range recordDatabaseFacts {
 		facts[fact.key.Name] = true
@@ -247,6 +248,7 @@ func (r *GuidanceRenderer) RenderWithReach(ctx context.Context, req toolreach.Re
 		callableField("promote_overlay", "resolutions.content")
 	merged["can_instruct_worker"] = callableField("instruct_worker", "worker") &&
 		callableField("instruct_worker", "instructions")
+	merged["can_task"] = req.Status("task") == toolreach.Callable
 	return r.engine.RenderGuidance(ctx, name, merged)
 }
 

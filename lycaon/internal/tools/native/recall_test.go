@@ -1,6 +1,7 @@
 package native
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -93,7 +94,7 @@ func TestRecallHistoryAndCoordinateReject(t *testing.T) {
 	}
 }
 
-func TestRecallRecoveryActionExplainsRecordRequestsAndPreservesExistingAction(t *testing.T) {
+func TestRecallRecoveryActionExplainsRecordRequests(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	recallCtx := toolreach.WithRequest(t.Context(), promptstest.StockToolReach(t, "recall"))
 	for _, tc := range []struct {
@@ -103,30 +104,72 @@ func TestRecallRecoveryActionExplainsRecordRequestsAndPreservesExistingAction(t 
 	}{
 		{"missing body", recall.Result{Resolution: recall.ResolutionNoMatchInScope, History: &recall.HistoryPage{Format: "text"}}, "message_id"},
 		{"index", recall.Result{History: &recall.HistoryPage{Format: "index", Entries: []recall.HistoryEntry{{MessageID: "m"}}}}, "record_request"},
-		{"hit", recall.Result{NextAction: "Narrow the query.", Hits: []recall.Hit{{Record: &recall.HistoryRequest{MessageID: "m"}}}}, "record_request"},
+		{"hit", recall.Result{Resolution: recall.ResolutionMatched, Truncated: true, Hits: []recall.Hit{{Record: &recall.HistoryRequest{MessageID: "m"}}}}, "record_request"},
 		{"body", recall.Result{Hits: []recall.Hit{{Body: []string{"already observed"}}}}, ""},
 		{"body with record", recall.Result{Hits: []recall.Hit{{Record: &recall.HistoryRequest{MessageID: "m"}, Body: []string{"already observed"}}}}, "record_request"},
 		{"page", recall.Result{NextRequest: &recall.HistoryContinuation{History: recall.HistoryRequest{MessageID: "m", Offset: 5}}}, "next_request"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			before := tc.result.NextAction
-			addRecallRecoveryAction(recallCtx, &tc.result)
+			addRecallNextAction(recallCtx, &tc.result)
 			if tc.want == "" {
 				if tc.result.NextAction != "" {
 					t.Fatal("complete observation acquired needless recovery guidance")
 				}
 				return
 			}
-			if !strings.Contains(tc.result.NextAction, tc.want) || before != "" && !strings.Contains(tc.result.NextAction, before) {
-				t.Fatalf("lost reachable or existing action: %s", tc.result.NextAction)
+			if !strings.Contains(tc.result.NextAction, tc.want) {
+				t.Fatalf("lost reachable action: %s", tc.result.NextAction)
 			}
 		})
 	}
 
 	unprojected := recall.Result{NextRequest: &recall.HistoryContinuation{History: recall.HistoryRequest{MessageID: "m", Offset: 5}}}
-	addRecallRecoveryAction(t.Context(), &unprojected)
+	addRecallNextAction(t.Context(), &unprojected)
 	if !strings.Contains(unprojected.NextAction, "Additional recorded content remains") || strings.Contains(unprojected.NextAction, "calling `recall`") {
 		t.Fatalf("unprojected context must retain occurrence details and omit recall call: %q", unprojected.NextAction)
+	}
+}
+
+// Whatever a search leaves open is said beside everything else it leaves open,
+// and a whole answer asks for nothing.
+func TestRecallNextActionSaysEverythingLeftOpen(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	hits := []recall.Hit{{Handle: "read#1"}}
+	action := func(ctx context.Context, result recall.Result) string {
+		addRecallNextAction(ctx, &result)
+		return result.NextAction
+	}
+	cut := action(t.Context(), recall.Result{Resolution: recall.ResolutionMatched, Hits: hits, Truncated: true})
+	removed := action(t.Context(), recall.Result{Resolution: recall.ResolutionMatched, Hits: hits, Removed: 2})
+	bodies := action(t.Context(), recall.Result{Resolution: recall.ResolutionExecutorDegraded, Hits: hits})
+	failed := action(t.Context(), recall.Result{Resolution: recall.ResolutionExecutorDegraded})
+	seen := map[string]bool{"": true}
+	for _, said := range []string{cut, removed, bodies, failed} {
+		if seen[said] {
+			t.Fatalf("two open states read alike, or one says nothing: %q", said)
+		}
+		seen[said] = true
+	}
+	for _, tc := range []struct {
+		result recall.Result
+		want   []string
+	}{
+		{recall.Result{Resolution: recall.ResolutionMatched, Hits: hits}, nil},
+		{recall.Result{Resolution: recall.ResolutionMatched, Hits: hits, Truncated: true, Removed: 2}, []string{cut, removed}},
+		{recall.Result{Resolution: recall.ResolutionExecutorDegraded, Hits: hits, Truncated: true}, []string{bodies, cut}},
+		{recall.Result{Resolution: recall.ResolutionExecutorDegraded, Hits: hits, Truncated: true, Removed: 2}, []string{bodies, cut, removed}},
+	} {
+		if got := action(t.Context(), tc.result); got != strings.Join(tc.want, " ") {
+			t.Errorf("%+v says %q, want %q", tc.result.OpenFacts(), got, tc.want)
+		}
+	}
+	dispatcher := toolreach.WithRequest(t.Context(), promptstest.StockToolReach(t, "recall", "task"))
+	for _, result := range []recall.Result{
+		{Resolution: recall.ResolutionExecutorDegraded}, {Resolution: recall.ResolutionScopeEmpty}, {Resolution: recall.ResolutionNoMatchInScope},
+	} {
+		if action(dispatcher, result) == action(t.Context(), result) {
+			t.Errorf("%s names the same next step to a reader who can start a worker and to one who cannot", result.Resolution)
+		}
 	}
 }
 
