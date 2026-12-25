@@ -387,6 +387,10 @@ const (
 	// .paintedwolf/limits.yaml, verify.yaml, or review.yaml has content the host
 	// did not apply; saving would replace it, so the file must be fixed first
 	ApiErrorCodeProjectSettingsNeedRepair ApiErrorCode = "project_settings_need_repair"
+	// ApiErrorCodeProjectSettingsUnreadable the project's record could not be
+	// read, so whether its rules, limits and postures apply is unknown; nothing
+	// ran without them
+	ApiErrorCodeProjectSettingsUnreadable ApiErrorCode = "project_settings_unreadable"
 	// ApiErrorCodeProjectLimitsDeviceOnly a project-scope limits patch set limits
 	// that only the device setting holds; details.fields lists them and nothing
 	// was saved
@@ -855,6 +859,9 @@ const (
 	// ApiErrorCodeWorkflowVersionUnavailable the run's pinned workflow version is
 	// no longer in the catalog, live or sealed
 	ApiErrorCodeWorkflowVersionUnavailable ApiErrorCode = "workflow_version_unavailable"
+	// ApiErrorCodeWorkflowPhaseMissing the run is in a phase its workflow does not
+	// have
+	ApiErrorCodeWorkflowPhaseMissing ApiErrorCode = "workflow_phase_missing"
 	// ApiErrorCodeWorkflowRunNotFound workflow run id not found
 	ApiErrorCodeWorkflowRunNotFound ApiErrorCode = "workflow_run_not_found"
 	// ApiErrorCodeReportNotFound workflow run report PDF unavailable (not
@@ -1198,6 +1205,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeOverlayFormatUnsupported,
 	ApiErrorCodeOverlayFormatInvalid,
 	ApiErrorCodeProjectSettingsNeedRepair,
+	ApiErrorCodeProjectSettingsUnreadable,
 	ApiErrorCodeProjectLimitsDeviceOnly,
 	ApiErrorCodeProjectSpendLooser,
 	ApiErrorCodeProjectSpendCeilingRequired,
@@ -1369,6 +1377,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeWorkflowNotFound,
 	ApiErrorCodeWorkflowNotRunnable,
 	ApiErrorCodeWorkflowVersionUnavailable,
+	ApiErrorCodeWorkflowPhaseMissing,
 	ApiErrorCodeWorkflowRunNotFound,
 	ApiErrorCodeReportNotFound,
 	ApiErrorCodeManagedSecretRevoked,
@@ -2166,6 +2175,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeWorkflowReplacementTargetRequired,
 		ApiErrorCodeWorkflowNotRunnable,
 		ApiErrorCodeWorkflowVersionUnavailable,
+		ApiErrorCodeWorkflowPhaseMissing,
 		ApiErrorCodeManagedSecretRevoked,
 		ApiErrorCodeManagedSecretAgentUseExpired,
 		ApiErrorCodePresenceNotRequired,
@@ -2284,6 +2294,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeFileBriefingUnavailable,
 		ApiErrorCodeGitDraftFailed,
 		ApiErrorCodeProviderCatalogUnavailable,
+		ApiErrorCodeProjectSettingsUnreadable,
 		ApiErrorCodeContributionsUnavailable,
 		ApiErrorCodeAttachmentUnavailable,
 		ApiErrorCodeSourceUnavailable,

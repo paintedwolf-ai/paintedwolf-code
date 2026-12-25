@@ -83,26 +83,29 @@ func (e *promptSurface) mergeEffectivePromptSurfaceWithTurn(
 	}
 }
 
-func (e *promptSurface) workspaceRootsForTurn(ctx context.Context, sess *api.Session, turn *TurnAssemblyScratch) ([]map[string]any, int, string, int, bool) {
-	if turn != nil && turn.WorkspaceRootsLoaded {
-		return turn.WorkspaceRoots, turn.WorkspaceRootCount, turn.WorkspaceActivePath, turn.WorkspaceRootsOmittedCount, true
+// loadWorkspaceRoots snapshots the turn's workspace roots before anything of
+// the request is written from them.
+func (e *promptSurface) loadWorkspaceRoots(ctx context.Context, sess *api.Session, turn *TurnAssemblyScratch) error {
+	if e.deps.WorkspaceRoots == nil || turn.WorkspaceRootsLoaded {
+		return nil
 	}
-	load := e.deps.WorkspaceRoots
-	if load == nil {
+	roots, count, activePath, omitted, err := e.deps.WorkspaceRoots(ctx, sess)
+	if err != nil {
+		return err
+	}
+	turn.WorkspaceRoots = roots
+	turn.WorkspaceRootCount = count
+	turn.WorkspaceActivePath = activePath
+	turn.WorkspaceRootsOmittedCount = omitted
+	turn.WorkspaceRootsLoaded = true
+	return nil
+}
+
+func (turn *TurnAssemblyScratch) workspaceRoots() ([]map[string]any, int, string, int, bool) {
+	if turn == nil || !turn.WorkspaceRootsLoaded {
 		return nil, 0, "", 0, false
 	}
-	roots, count, activePath, omitted := load(ctx, sess)
-	if count < 0 {
-		return nil, 0, "", 0, false
-	}
-	if turn != nil {
-		turn.WorkspaceRoots = roots
-		turn.WorkspaceRootCount = count
-		turn.WorkspaceActivePath = activePath
-		turn.WorkspaceRootsOmittedCount = omitted
-		turn.WorkspaceRootsLoaded = true
-	}
-	return roots, count, activePath, omitted, true
+	return turn.WorkspaceRoots, turn.WorkspaceRootCount, turn.WorkspaceActivePath, turn.WorkspaceRootsOmittedCount, true
 }
 
 // mergeWorkspaceRootTurnVars applies the turn's workspace root snapshot to
@@ -127,7 +130,7 @@ func (e *promptSurface) resolveTurnRoster(
 	turn *TurnAssemblyScratch,
 ) *inject.AgentRoster {
 	profile, _ := e.coordinatorProfile(ctx, sess, frame, history, turn)
-	_, rootCount, _, _, _ := e.workspaceRootsForTurn(ctx, sess, turn)
+	_, rootCount, _, _, _ := turn.workspaceRoots()
 	repoKnownEmpty := false
 	if path := strings.TrimSpace(sess.WorkspacePath); path != "" {
 		repoKnownEmpty = e.repoKnownEmpty(ctx, path)
@@ -155,7 +158,7 @@ func (e *promptSurface) toolAddressable(ctx context.Context, sess *api.Session, 
 		return false
 	}
 	profile, _ := e.coordinatorProfile(ctx, sess, frame, history, turn)
-	_, rootCount, _, _, _ := e.workspaceRootsForTurn(ctx, sess, turn)
+	_, rootCount, _, _, _ := turn.workspaceRoots()
 	plan, err := surface.CompileToolPlan(profile, rootCount)
 	return err == nil && plan.Addressable(tool)
 }

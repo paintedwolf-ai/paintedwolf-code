@@ -48,15 +48,25 @@ func (m *Service) BeforeTool(
 		return "", blocked, err
 	}
 	implState := m.state.ForSession(ctx, sess)
+	if tool == "task" && implState.WorkflowUnread != nil {
+		return "", false, implState.WorkflowUnread
+	}
 	surfaceID := m.surface.PromptTurnSurfaceID(sess.ID)
-	progressState, currentProgress := m.progressPrerequisitesWithSnapshot(ctx, sess)
+	progressState, currentProgress, err := m.progressPrerequisitesWithSnapshot(ctx, sess)
+	if err != nil {
+		return "", false, err
+	}
 	root, reviewLoopActive := progressState.RootSessionID, progressState.ReviewLoopActive
 	closureBaseline, closureArmed := m.ProgressClosure.Baseline(root)
 	closureArmed = closureArmed && !m.accountsLatchedResult(ctx, sess, tool, args, closureBaseline)
 	guardDeps := m.WorkerAdmission()
 	declaredVerify := ""
 	if tool == "verify" {
-		declaredVerify = m.Verification.SourceVerifyCommand(ctx, m.Workspace.SettingsPath(ctx, sess))
+		settingsDir, err := m.Workspace.SettingsPath(ctx, sess)
+		if err != nil {
+			return "", false, err
+		}
+		declaredVerify = m.Verification.SourceVerifyCommand(ctx, settingsDir)
 		guard.PrepareVerifyCall(tool, declaredVerify, args)
 	}
 	if reject, skip, err := m.ToolPolicy.Block(ctx, oar.AnchorCoordinatorPreInvoke, sess, tool, args, func(gc *oar.GuardContext) error {

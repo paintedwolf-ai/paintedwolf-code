@@ -71,7 +71,7 @@ func (o *OrchestratorImpl) runFanOut(ctx context.Context, req RunRequest, wf *wo
 		return nil, err
 	}
 
-	bindings, err := o.bindUnitWorkspacesIfIsolated(ctx, req.Topology, projectDir, batchID, unitIDs)
+	bindings, err := o.bindUnitWorkspacesIfIsolated(ctx, req.Topology, state.workflowRunID, projectDir, batchID, unitIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +81,7 @@ func (o *OrchestratorImpl) runFanOut(ctx context.Context, req RunRequest, wf *wo
 		return nil, err
 	}
 
-	settled, err := o.settleUnits(ctx, batchID, unitIDs)
+	settled, err := o.settleUnits(ctx, state.workflowRunID, batchID, unitIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +103,7 @@ func (o *OrchestratorImpl) runFanOut(ctx context.Context, req RunRequest, wf *wo
 	if err != nil {
 		return nil, err
 	}
-	if err := o.markTopologyPatternComplete(ctx, state, TopologyBindStageFanOut, finalOutput, req.Topology.Criterion); err != nil {
+	if err := o.markStageComplete(ctx, state, TopologyBindStageFanOut, finalOutput, req.Topology.Criterion); err != nil {
 		return nil, err
 	}
 	return &RunResult{
@@ -224,16 +224,12 @@ func (o *OrchestratorImpl) dispatchFanOutUnit(
 	ctx context.Context,
 	batchID, unitID, workflowRunID string,
 ) error {
-	unit, err := o.workers.GetUnit(ctx, batchID, unitID)
+	unit, err := o.readUnit(ctx, workflowRunID, batchID, unitID)
 	if err != nil {
 		return err
 	}
 	if unit.Status != api.LegStatusPending {
 		return nil
 	}
-	if err := o.assertWorkflowRunnable(ctx, workflowRunID); err != nil {
-		return err
-	}
-	_, err = o.workers.DispatchUnit(ctx, batchID, unitID)
-	return err
+	return o.dispatchUnit(ctx, workflowRunID, batchID, unitID)
 }

@@ -527,10 +527,10 @@ type mutableTestLimits struct {
 	lim settings.SessionLimits
 }
 
-func (m *mutableTestLimits) Effective(context.Context, *wire.Session) settings.SessionLimits {
+func (m *mutableTestLimits) Effective(context.Context, *wire.Session) (settings.SessionLimits, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.lim
+	return m.lim, nil
 }
 
 func TestCacheRefreshHeadroomGuardConcurrencyAndFailClosed(t *testing.T) {

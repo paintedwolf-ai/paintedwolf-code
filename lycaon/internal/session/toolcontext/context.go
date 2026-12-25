@@ -18,10 +18,14 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string
 	if err := m.profiles.CheckProjectCatalog(ctx, sess); err != nil {
 		return tools.ToolContext{}, err
 	}
+	access, err := m.profiles.ResolveToolAccess(ctx, sess)
+	if err != nil {
+		return tools.ToolContext{}, err
+	}
 	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "",
 		SessionID: "",
 		Agent:     profileID}, Source: tools.InvocationSource{ActiveRootID: "",
-		SourceWorkspaceKind: api.SourceWorkspaceKindProject}, Turn: tools.InvocationTurn{ToolAccess: m.profiles.ResolveToolAccess(ctx, sess)},
+		SourceWorkspaceKind: api.SourceWorkspaceKindProject}, Turn: tools.InvocationTurn{ToolAccess: access},
 	}
 	if sess != nil {
 		tctx.Identity.SessionID = sess.ID
@@ -91,7 +95,11 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string
 		tctx.Host.HostDataDir = project.HostDataDir(m.dataDir, tctx.Identity.ProjectID)
 	}
 	if m != nil {
-		tctx.Host.MaxToolSpillBytes = m.limits.Effective(ctx, sess).MaxToolSpillBytes
+		limits, err := m.limits.Effective(ctx, sess)
+		if err != nil {
+			return tools.ToolContext{}, err
+		}
+		tctx.Host.MaxToolSpillBytes = limits.MaxToolSpillBytes
 		tctx.Host.ModelContextWindow = m.limits.Compaction(ctx, sess).ModelContextWindow
 		tctx.Source.MutationRecorder = m.captures
 		tctx.Source.SourceLedger = m.SourceLedger

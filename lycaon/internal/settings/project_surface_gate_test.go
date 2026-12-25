@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -15,16 +16,20 @@ import (
 type stubProjectLookup struct {
 	projects []project.Project
 	listErr  error
+	getErr   error
 }
 
 func (s stubProjectLookup) Get(_ context.Context, id string) (*project.Project, error) {
+	if s.getErr != nil {
+		return nil, s.getErr
+	}
 	for i := range s.projects {
 		if s.projects[i].ID == id {
 			p := s.projects[i]
 			return &p, nil
 		}
 	}
-	return nil, errors.New("not found")
+	return nil, project.ErrNotFound
 }
 
 func (s stubProjectLookup) List(context.Context) ([]project.Project, error) {
@@ -54,6 +59,43 @@ func newPathGate(t *testing.T, projects ...project.Project) *ProjectSurfaceGate 
 		Surface:  projectcontrib.SurfaceProjectSettings,
 		Surfaces: store,
 		Projects: stubProjectLookup{projects: projects},
+	}
+}
+
+// "No settings" is an answer about a project that was read. A failed read is
+// never one, whatever the project's switch would have said.
+func TestGateAnswersOnlyForAProjectItRead(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	failure := errors.New("disk I/O error")
+	for _, tc := range []struct {
+		name    string
+		id      string
+		getErr  error
+		applies bool
+		unread  bool
+	}{
+		{name: "switch on", id: "on", applies: true},
+		{name: "switch off", id: "off"},
+		{name: "not recorded", id: "gone"},
+		{name: "switch on, read fails", id: "on", getErr: failure, unread: true},
+		{name: "switch off, read fails", id: "off", getErr: failure, unread: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			gate := newPathGate(t)
+			gate.Projects = stubProjectLookup{getErr: tc.getErr, projects: []project.Project{
+				trustProjectAt("on", root, true), trustProjectAt("off", root, false),
+			}}
+			applies, err := gate.Applies(t.Context(), tc.id)
+			if applies != tc.applies || isUnread(err) != tc.unread || (err != nil) != tc.unread {
+				t.Fatalf("applies = %t, %v", applies, err)
+			}
+			dir, err := gate.Dir(t.Context(), tc.id, root)
+			if (dir == root) != tc.applies || isUnread(err) != tc.unread {
+				t.Fatalf("dir = %q, %v", dir, err)
+			}
+		})
 	}
 }
 
@@ -167,4 +209,9 @@ func TestFilterPathsKeepsOnlyOwnedApprovedRoots(t *testing.T) {
 	if len(kept) != 1 || kept[0] != outer {
 		t.Fatalf("FilterPaths = %v, want only %q", kept, outer)
 	}
+}
+
+func isUnread(err error) bool {
+	var unread *noticeerr.UnreadError
+	return errors.As(err, &unread)
 }

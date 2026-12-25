@@ -42,8 +42,12 @@ func (e *turnContextAssembler) prependCoordinatorRunInject(
 		snap := frame.Runtime
 		// The binding selects the template stem.
 		gateFeedback := deps.GateFeedback
-		if archive := deps.WorkflowArchive; archive != nil {
-			gateFeedback = gateFeedback.WithWorkflowArchive(archive(ctx, sess.ID))
+		if deps.Workflows != nil {
+			manifest, err := deps.Workflows.ActiveManifest(ctx, sess.ID)
+			if err != nil {
+				return nil, err
+			}
+			gateFeedback = gateFeedback.WithWorkflowArchive(manifest.Archive)
 		}
 		wfReader, err := e.surface.turnReader(ctx, sess, frame, history, turn)
 		if err != nil {
@@ -145,7 +149,7 @@ func (e *turnContextAssembler) prependTransitionInject(
 		return "", false
 	}
 	occ := map[string]any{"project_dir": sess.WorkspacePath}
-	if roots, _, activePath, omitted, ok := e.surface.workspaceRootsForTurn(ctx, sess, turn); ok {
+	if roots, _, activePath, omitted, ok := turn.workspaceRoots(); ok {
 		mergeWorkspaceRootTurnVars(occ, roots, activePath, omitted)
 	}
 	directWorkReturns := surface.DirectWorkReturns(surface.FlowTable{}, frame.RunContext, history, implState, sess)

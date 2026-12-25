@@ -65,8 +65,8 @@ type staticPolicy struct {
 	metas []tools.ToolMeta
 }
 
-func (p staticPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return p.metas
+func (p staticPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return p.metas, nil
 }
 
 func (p staticPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
@@ -458,8 +458,8 @@ func TestProductionInstructWorkerOneResponseBatchIntegration(t *testing.T) {
 
 	loop := promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
-			Limits: func(context.Context, *api.Session) settings.SessionLimits {
-				return settings.SessionLimits{MaxIterations: 4}
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.SessionLimits{MaxIterations: 4}, nil
 			},
 			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
 				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
@@ -596,8 +596,8 @@ func verifyFailedAffordanceReadBlocksStandingInstruct(t *testing.T, ctx context.
 	}
 	unreadableLoop := promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
-			Limits: func(context.Context, *api.Session) settings.SessionLimits {
-				return settings.SessionLimits{MaxIterations: 4}
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.SessionLimits{MaxIterations: 4}, nil
 			},
 			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
 				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil

@@ -276,7 +276,9 @@ func TestTextActionRecoveryThroughLoop(t *testing.T) {
 				responses = append(responses, &modelcall.Completion{Content: "done"})
 			}
 			deps := PromptLoopDeps{
-				Context: ContextDeps{Tools: reg, Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() }, BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+				Context: ContextDeps{Tools: reg, Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+					return settings.DefaultSessionLimits(), nil
+				}, BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 					return h, nil
 				}},
 				Model:    ModelDeps{LLM: &textActionClient{responses: responses}},
@@ -331,7 +333,7 @@ func TestBlockedTextActionIsNotTheFinalAnswer(t *testing.T) {
 	retracted := false
 	closed := false
 	deps := PromptLoopDeps{
-		Context: ContextDeps{Tools: reg, Limits: func(context.Context, *api.Session) settings.SessionLimits { return limits }, BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+		Context: ContextDeps{Tools: reg, Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) { return limits, nil }, BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 			return h, nil
 		}},
 		Model: ModelDeps{LLM: client},

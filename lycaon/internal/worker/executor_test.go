@@ -114,8 +114,8 @@ func (f *fakePromptRunner) WorkerSummaryFinalizeOpts(context.Context, *api.Sessi
 	return workercloseout.WorkerSummaryFinalizeOpts{}, nil
 }
 
-func (f *fakePromptRunner) ProjectRoots(context.Context, string) []projectroot.RootRef {
-	return nil
+func (f *fakePromptRunner) ProjectRoots(context.Context, string) ([]projectroot.RootRef, error) {
+	return nil, nil
 }
 
 func (f *fakePromptRunner) Closeout(string) (string, string, bool) {
@@ -168,6 +168,30 @@ func TestExecuteUsesPromptRunner(t *testing.T) {
 	if runner.promptCalls[0].sessionID != "child-1" || runner.promptCalls[0].text != "" {
 		t.Fatalf("promptCalls = %+v want empty text (seeded child session)", runner.promptCalls)
 	}
+}
+
+type unreadTouchPaths struct{ err error }
+
+func (p unreadTouchPaths) PhaseTouchPaths(context.Context, string) ([]string, error) {
+	return nil, p.err
+}
+
+// A worker starts only once the paths its phase sets for it are known, and the
+// attempt that could not read them may be repeated.
+func TestExecuteWaitsForThePhasePaths(t *testing.T) {
+	runner := &fakePromptRunner{}
+	exec := newTestWorkerExecutor(t, runner)
+	unread := errors.New("run cannot be read")
+	exec.SetPhaseTouchPaths(unreadTouchPaths{unread})
+	task := api.WorkerTask{ID: "job-1", ParentSessionID: "parent-1", Prompt: "do work", Brief: "fixture", AgentType: "implementer"}
+	_, err := exec.Execute(t.Context(), task, WorkerRunContext{ProjectDir: "/p"})
+	var permanent *PermanentExecutionError
+	if !errors.Is(err, unread) || errors.As(err, &permanent) || len(runner.spawnCalls) != 0 {
+		t.Fatalf("execute = %v after spawning %v", err, runner.spawnCalls)
+	}
+	exec.SetPhaseTouchPaths(unreadTouchPaths{})
+	_, err = exec.Execute(t.Context(), task, WorkerRunContext{ProjectDir: "/p"})
+	testutil.FailErr(t, "execute once the paths are read", err)
 }
 
 func TestExecuteStopsWhenChildBindingFails(t *testing.T) {

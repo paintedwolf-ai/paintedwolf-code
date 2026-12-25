@@ -2,6 +2,7 @@ package promptsource
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -109,9 +110,9 @@ func (m *Context) Build() promptloop.ContextDeps {
 			return sessiontree.RootID(ctx, m.Sessions, sessionID)
 		},
 		Policy: m.Guards.Policy(),
-		ProjectRootCount: func(ctx context.Context, sess *api.Session) int {
-			_, count, _, _ := m.Workspace.PromptRootRows(ctx, sess)
-			return count
+		ProjectRootCount: func(ctx context.Context, sess *api.Session) (int, error) {
+			_, count, _, _, err := m.Workspace.PromptRootRows(ctx, sess)
+			return count, err
 		},
 		CompletionCues: rt.CompletionCues(),
 		CompletionCueRules: func(ctx context.Context, sessionID string) *oar.RuleSet {
@@ -191,9 +192,7 @@ func (m *Context) Build() promptloop.ContextDeps {
 				}
 				return append([]string(nil), paths...), nil
 			},
-			OverlayRootPaths: func(ctx context.Context, sess *api.Session) []string {
-				return m.Workspace.SettingsRoots(ctx, sess)
-			},
+			OverlayRootPaths: m.Workspace.SettingsRoots,
 			ToolObserved:     m.Loading.ObserveToolCall,
 			WebSearchEnabled: m.WebSearchEnabled,
 			CoordinatorFrame: m.Frame,
@@ -222,7 +221,11 @@ func (m *Context) Build() promptloop.ContextDeps {
 		if m.Policy.MCP == nil {
 			return nil
 		}
-		return m.Policy.MCP.ToolLoadingModes(ctx, m.Workspace.SettingsPath(ctx, sess))
+		dir, err := m.Workspace.SettingsPath(ctx, sess)
+		if err != nil {
+			return nil
+		}
+		return m.Policy.MCP.ToolLoadingModes(ctx, dir)
 	}
 
 	if m.Prompts != nil {
@@ -323,8 +326,9 @@ func (m *Context) AllowedAgents(ctx context.Context, sess *api.Session) ([]strin
 	return frame.RunContext.AllowedAgents, nil
 }
 
-// RunContext reports the chat's workflow run. A run that cannot continue is
-// reported as the run it is; only a failed read is an error.
+// RunContext reports the chat's workflow run. A run that cannot continue or
+// whose host hold is unread is reported as the run it is, so that a person can
+// open its chat and leave it; another failed read is an error.
 func (m *Context) RunContext(ctx context.Context, sessionID string) (api.CoordinatorRunContext, error) {
 	if m == nil || m.Sessions == nil {
 		return api.CoordinatorRunContext{}, fmt.Errorf("session store not configured")
@@ -337,7 +341,8 @@ func (m *Context) RunContext(ctx context.Context, sessionID string) (api.Coordin
 		return api.CoordinatorRunContext{}, nil
 	}
 	frame, err := m.Frame.BuildCoordinatorTurnFrame(ctx, sessionID, sess)
-	if err != nil && !runstate.RunCannotContinue(err) {
+	var unreadHold *runstate.HostHoldUnreadError
+	if err != nil && !runstate.RunCannotContinue(err) && !errors.As(err, &unreadHold) {
 		return api.CoordinatorRunContext{}, err
 	}
 	runCtx := frame.RunContext

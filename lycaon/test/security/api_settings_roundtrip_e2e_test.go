@@ -92,7 +92,9 @@ func TestSettingsRoundTripE2E(t *testing.T) {
 	testSettingsModelPolicy(t, base)
 	testSettingsApprovals(t, base)
 	testSettingsLimits(t, base, func() settings.SessionLimits {
-		return h.Sessions.Manager.Limits.Effective(t.Context(), &wire.Session{ID: "settings-roundtrip"})
+		limits, err := h.Sessions.Manager.Limits.Effective(t.Context(), &wire.Session{ID: "settings-roundtrip"})
+		testutil.FailErr(t, "session limits", err)
+		return limits
 	})
 }
 

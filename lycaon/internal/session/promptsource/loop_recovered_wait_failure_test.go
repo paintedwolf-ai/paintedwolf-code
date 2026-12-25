@@ -149,9 +149,11 @@ func TestRecoveredWaitFailurePendingReplayRoutesWithDurableProjectOnFaultedSessi
 	fresh := loopwake.NewLoopEngine()
 	fresh.Subscriptions.SetWaitStore(awaitDB)
 	fresh.SetDeps(loopwake.LoopDeps{
-		GetSession:             faulted.Get,
-		ParentWorkerReading:    prodDeps.ParentWorkerReading,
-		Limits:                 func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		GetSession:          faulted.Get,
+		ParentWorkerReading: prodDeps.ParentWorkerReading,
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		IsCoordinatorSession:   func(context.Context, *api.Session) bool { return true },
 		OnRecoveredWaitFailure: prodDeps.OnRecoveredWaitFailure,
 		RunPrompt: func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
@@ -233,8 +235,10 @@ func TestRecoveredWaitFailureLiveRecheckExhaustionRoutesWithDurableProjectOnFaul
 	fresh := loopwake.NewLoopEngine()
 	fresh.Subscriptions.SetWaitStore(awaitDB)
 	fresh.SetDeps(loopwake.LoopDeps{
-		GetSession:           faulted.Get,
-		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		GetSession: faulted.Get,
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
 			return workeroutcomes.ParentReading{}, errors.New("worker state unavailable")
@@ -342,9 +346,11 @@ func TestRecoveredWaitFailureMissingDurableProjectFallsBackAndPreservesOnLookupF
 	fresh := loopwake.NewLoopEngine()
 	fresh.Subscriptions.SetWaitStore(awaitDB)
 	fresh.SetDeps(loopwake.LoopDeps{
-		GetSession:           faulted.Get,
-		ParentWorkerReading:  prodDeps.ParentWorkerReading,
-		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		GetSession:          faulted.Get,
+		ParentWorkerReading: prodDeps.ParentWorkerReading,
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		OnRecoveredWaitFailure: func(ctx context.Context, failure loopwake.RecoveredWaitFailure) error {
 			hookCalls.Add(1)

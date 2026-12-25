@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/hostctx"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -181,7 +183,7 @@ loop:
 		}
 		if l.Control.Deps.AssertRunnable != nil {
 			if err := l.Control.Deps.AssertRunnable(turnCtx, id); err != nil {
-				if st.lastAssistantID != "" {
+				if stopsAnsweredTurn(st.lastAssistantID, err) {
 					loopExit = loopExitAssertRunnable
 					break
 				}
@@ -260,6 +262,13 @@ loop:
 
 	closeoutCtx := hostctx.WithRoundMode(ctx, id, sess.Mode)
 	return l.finalizePromptLoopRun(closeoutCtx, sess, id, profileID, userPrompt, maxIter, closeoutNudgeSent, loopExit, in, st)
+}
+
+// stopsAnsweredTurn reports whether a turn that has an answer ends with it: its
+// run was stopped. A run that could not be read was not, and ends the turn held.
+func stopsAnsweredTurn(assistantMessageID string, err error) bool {
+	var unread *noticeerr.UnreadError
+	return strings.TrimSpace(assistantMessageID) != "" && !errors.As(err, &unread)
 }
 
 // handleInterveningUserSend drains any queued user send that arrived during a
@@ -368,7 +377,9 @@ func (l *PromptLoop) preparePromptLoop(ctx context.Context, in PromptRunInput) (
 	}
 	setup.limits = settings.DefaultSessionLimits()
 	if l.Context.Deps.Limits != nil {
-		setup.limits = l.Context.Deps.Limits(ctx, setup.sess)
+		if setup.limits, err = l.Context.Deps.Limits(ctx, setup.sess); err != nil {
+			return nil, err
+		}
 	}
 	err = l.Context.refreshCoordinatorSurface(
 		ctx, setup.sess, setup.sessionID, setup.profileID, setup.state)
@@ -422,10 +433,16 @@ func (l *promptContext) refreshCoordinatorSurface(
 		}
 		st.coordinatorFrame.PostureRules = append([]string(nil), paths...)
 	}
-	st.coordinatorFrame.ProjectRootCount = l.projectRootCount(ctx, sess)
-	if l.Deps.OverlayRootPaths != nil {
-		st.coordinatorFrame.OverlayRootPaths = append([]string(nil), l.Deps.OverlayRootPaths(ctx, sess)...)
+	rootCount, err := l.projectRootCount(ctx, sess)
+	if err != nil {
+		return err
 	}
+	st.coordinatorFrame.ProjectRootCount = rootCount
+	overlayRoots, err := l.overlayRootPaths(ctx, sess)
+	if err != nil {
+		return err
+	}
+	st.coordinatorFrame.OverlayRootPaths = append([]string(nil), overlayRoots...)
 	profile, _ := l.resolveTurnProfile(ctx, sess, st.history, st.coordinatorFrame)
 	l.pinTurnSurface(st, sessionID, profile.SurfaceID)
 	return nil

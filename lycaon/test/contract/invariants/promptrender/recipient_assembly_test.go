@@ -113,15 +113,17 @@ func buildRecipientEngine(
 		TurnReader: func(context.Context, *api.Session, []api.Message, inject.CoordinatorTurnFrame) (prompts.Reader, error) {
 			return auth.Reader, nil
 		},
-		Limits:           func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		CoordinatorFrame: staticCoordFrame{ctx: runCtx},
 		Selection:        staticSelection{loaded: loadedSetFromOffered(auth.Offered)},
 		WebSearchEnabled: func() bool { return true },
-		WorkspaceRoots: func(_ context.Context, sess *api.Session) ([]map[string]any, int, string, int) {
+		WorkspaceRoots: func(_ context.Context, sess *api.Session) ([]map[string]any, int, string, int, error) {
 			if sess == nil || strings.TrimSpace(sess.WorkspacePath) == "" {
-				return nil, 0, "", 0
+				return nil, 0, "", 0, nil
 			}
-			return ensureWorkspaceTopologyDirs(sess.WorkspacePath, 1, hasGit, hasGit)
+			return ensureWorkspaceTopologyDirs(sess.WorkspacePath, 1, hasGit, hasGit), nil
 		},
 		CommandJobs: func(string) []bgprocess.JobSnapshot { return slices.Clone(jobs) },
 	}

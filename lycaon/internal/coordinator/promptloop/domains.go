@@ -47,7 +47,7 @@ type WorkerToolAffordances struct {
 }
 
 type ContextDeps struct {
-	Limits                func(context.Context, *api.Session) settings.SessionLimits
+	Limits                func(context.Context, *api.Session) (settings.SessionLimits, error)
 	Tools                 tools.ToolRegistry
 	RootSessionID         func(ctx context.Context, sessionID string) string
 	ResolveEffectiveMode  func(ctx context.Context, sessionID string) (store.RootAuthority, error)
@@ -71,7 +71,7 @@ type ContextDeps struct {
 	// WorkerAffordances derives transient worker-control tools and observed
 	// worker round ordinals from the coordinator session's current workers.
 	WorkerAffordances func(ctx context.Context, sess *api.Session, history []api.Message) WorkerToolAffordances
-	ProjectRootCount  func(ctx context.Context, sess *api.Session) int
+	ProjectRootCount  func(ctx context.Context, sess *api.Session) (int, error)
 	// HostFacts resolves the session facts every request Reader derives from.
 	HostFacts func(ctx context.Context, sess *api.Session) (prompts.HostFacts, error)
 
@@ -96,7 +96,7 @@ type ContextSurfaceDeps struct {
 	WebSearchEnabled                func() bool
 	CoordinatorFrame                inject.CoordinatorTurnFrameSource
 	CoordinatorPostureRules         func(ctx context.Context, sess *api.Session) ([]string, error)
-	OverlayRootPaths                func(ctx context.Context, sess *api.Session) []string
+	OverlayRootPaths                func(ctx context.Context, sess *api.Session) ([]string, error)
 	MCPAlwaysLoad                   func(context.Context, *api.Session) map[string]bool
 	SetPromptTurnSurface            func(sessionID, surfaceID string)
 	ToolObserved                    func(ctx context.Context, sess *api.Session, toolCtx tools.ToolContext, tool string)
@@ -217,8 +217,8 @@ type NudgesDeps struct {
 }
 
 type ControlDeps struct {
-	HumanApprovalAwaiting       func(ctx context.Context, sessionID string) bool
-	HostObligationHeld          func(ctx context.Context, sessionID string) bool
+	HumanApprovalAwaiting       func(ctx context.Context, sessionID string) (bool, error)
+	HostObligationHeld          func(ctx context.Context, sessionID string) (bool, error)
 	ParkBlockedLiveCommands     func(ctx context.Context, sessionID string) bool
 	AssertRunnable              func(ctx context.Context, sessionID string) error
 	WorkerGracefulCancelPending func(ctx context.Context, sess *api.Session) (reason string, pending bool)

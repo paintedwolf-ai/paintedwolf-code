@@ -42,7 +42,10 @@ func (c attemptController) capture(ctx context.Context, sess *api.Session, sc *c
 func (c attemptController) key(ctx context.Context, sess *api.Session, sc *compaction.SimpleCompactor) (string, error) {
 	info := compaction.SessionInfo{}
 	if c.m.Workspace != nil {
-		info.SettingsRoots = c.m.Workspace.SettingsRoots(ctx, sess)
+		var err error
+		if info.SettingsRoots, err = c.m.Workspace.SettingsRoots(ctx, sess); err != nil {
+			return "", err
+		}
 	}
 	revision, err := compaction.AttemptRevision(ctx, sc.WithConfig(c.m.compactionConfig(ctx, sess)), info)
 	if err != nil {

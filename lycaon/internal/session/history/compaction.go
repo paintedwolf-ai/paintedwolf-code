@@ -71,7 +71,10 @@ func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID str
 	if len(originals) == 0 {
 		return false, false, func() { m.continueSynthesis(ctx, sc, sess) }
 	}
-	info := m.sessionInfo(ctx, sess, originals)
+	info, err := m.sessionInfo(ctx, sess, originals)
+	if err != nil {
+		return false, false, nil
+	}
 	sc = sc.WithConfig(m.compactionConfig(ctx, sess))
 	base := api.DropDerivedMidTurnNotes(api.FilterPromptHistory(promptassembly.MarkContextPins(sess, originals, min(8192, max(256, sc.Config().HardCeilingTokens/5)))))
 	ctxMsgs := compaction.ContextMessagesFromAPI(base)
@@ -176,7 +179,11 @@ func (m *Service) continueSynthesis(ctx context.Context, sc *compaction.SimpleCo
 			return
 		}
 	}
-	m.continuationEnricher().schedule(ctx, sc.WithConfig(m.compactionConfig(ctx, sess)), m.sessionInfo(ctx, sess, view.Messages), nil, snapshot)
+	info, err := m.sessionInfo(ctx, sess, view.Messages)
+	if err != nil {
+		return
+	}
+	m.continuationEnricher().schedule(ctx, sc.WithConfig(m.compactionConfig(ctx, sess)), info, nil, snapshot)
 }
 
 func (m *Service) loadCompactionPage(ctx context.Context, sess *api.Session) ([]api.Message, int64, string, int64, bool, error) {
@@ -354,17 +361,28 @@ func (m *Service) Wait() {
 	}
 }
 
-func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals []api.Message) compaction.SessionInfo {
-	projectDir, _ := m.Workspace.ActivePath(ctx, sess)
+func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals []api.Message) (compaction.SessionInfo, error) {
+	projectDir, err := m.Workspace.ActivePath(ctx, sess)
+	if err != nil {
+		return compaction.SessionInfo{}, err
+	}
+	settingsRoots, err := m.Workspace.SettingsRoots(ctx, sess)
+	if err != nil {
+		return compaction.SessionInfo{}, err
+	}
+	limits, err := m.Limits.Effective(ctx, sess)
+	if err != nil {
+		return compaction.SessionInfo{}, err
+	}
 	info := compaction.SessionInfo{
 		ID:                   sess.ID,
 		AgentType:            sess.AgentType,
 		ParentSessionID:      sess.ParentSessionID,
 		ProjectID:            sess.ProjectID,
 		ProjectDir:           projectDir,
-		SettingsRoots:        m.Workspace.SettingsRoots(ctx, sess),
+		SettingsRoots:        settingsRoots,
 		HostDataDir:          project.HostDataDir(m.dataDir, sess.ProjectID),
-		MaxToolSpillBytes:    m.Limits.Effective(ctx, sess).MaxToolSpillBytes,
+		MaxToolSpillBytes:    limits.MaxToolSpillBytes,
 		Posture:              sess.Posture,
 		CompactionGeneration: sess.CompactionGeneration,
 		RecallAvailable:      m.recallAvailable(ctx, sess),
@@ -426,7 +444,7 @@ func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals 
 		info.CurrentRequest = &request
 		info.LatestUserRequestID = request.ID
 	}
-	return info
+	return info, nil
 }
 
 // model uses the same routed selection as the receiving coordinator.
@@ -437,7 +455,10 @@ func (m *Service) Model(ctx context.Context, sess *api.Session) (string, string)
 	if m.router != nil {
 		var roots []string
 		if m.Workspace != nil {
-			roots = m.Workspace.SettingsRoots(ctx, sess)
+			var err error
+			if roots, err = m.Workspace.SettingsRoots(ctx, sess); err != nil {
+				return sess.ProviderID, sess.Model
+			}
 		}
 		selection, err := m.router.WithOverlayRoots(roots).ResolveSession(ctx, sess)
 		if err == nil && selection != nil {

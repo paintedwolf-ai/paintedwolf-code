@@ -30156,6 +30156,9 @@ components:
             applies the run from the stream rather than a refetch that races the
             `message` rows naming it. Absent on events that are not a run
             transition (persisted manifest, gate pending).
+        run_unread:
+          type: boolean
+          description: The record of `workflow_run_id` cannot be read, so the event carries no run. What a client knows of the run is its last known state; an event with the run follows once it can be read.
         previous_phase:
           type: string
         phase:
@@ -31493,6 +31496,7 @@ components:
         - overlay_format_unsupported
         - overlay_format_invalid
         - project_settings_need_repair
+        - project_settings_unreadable
         - project_limits_device_only
         - project_spend_looser
         - project_spend_ceiling_required
@@ -31664,6 +31668,7 @@ components:
         - workflow_not_found
         - workflow_not_runnable
         - workflow_version_unavailable
+        - workflow_phase_missing
         - workflow_run_not_found
         - report_not_found
         - managed_secret_revoked
@@ -32356,6 +32361,7 @@ components:
         - host_fault
         - model_refused
         - project_mutation_in_progress
+        - project_settings_unreadable
         - prompt_failed
         - prompt_file_limit
         - provider_context_too_small
@@ -32378,6 +32384,7 @@ components:
         - user_image_not_visible
         - workflow_active
         - workflow_not_runnable
+        - workflow_phase_missing
         - workflow_version_unavailable
         - worktree_stale
     ActivityKind:
@@ -43806,6 +43813,12 @@ components:
         phase_terminal:
           type: boolean
           description: The current phase is the workflow's last. A run rests here with status still "running" until the next advance finds no target, so a client that paints activity from the phase label must stop when this is true.
+        waits_for_unread:
+          type: string
+          enum:
+            - run
+            - workers
+          description: 'The run waits because this part of its data cannot be read: its own state or its workers. Absent once a read works again. The run can be canceled meanwhile.'
         plan_revision_at:
           x-go-pointer: true
           type: string

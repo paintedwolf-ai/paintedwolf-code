@@ -19,8 +19,8 @@ import (
 
 type nudgeSpendLimits struct{}
 
-func (nudgeSpendLimits) Effective(context.Context, *api.Session) settings.SessionLimits {
-	return settings.SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: 1}
+func (nudgeSpendLimits) Effective(context.Context, *api.Session) (settings.SessionLimits, error) {
+	return settings.SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: 1}, nil
 }
 
 type nudgeSpendCosts struct {

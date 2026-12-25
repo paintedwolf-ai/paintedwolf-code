@@ -314,7 +314,11 @@ func (l *modelTurn) resolveUsageMeta(sess *api.Session, completion *modelcall.Co
 	}
 	if l.Deps.LLMService != nil && l.Deps.LLMService.Registry != nil && l.Deps.LLMService.Router != nil {
 		ctx := context.Background()
-		router := l.Deps.LLMService.Router.WithOverlayRoots(l.Context.overlayRootPaths(ctx, sess))
+		roots, err := l.Context.overlayRootPaths(ctx, sess)
+		if err != nil {
+			return "", ""
+		}
+		router := l.Deps.LLMService.Router.WithOverlayRoots(roots)
 		sel, err := router.ResolveSession(ctx, sess)
 		if err == nil && sel != nil {
 			return sel.ProviderID, sel.Model

@@ -48,7 +48,8 @@ func (m *Service) effectiveSkillsForReach(
 		eff = m.catalog.DeviceCatalog(ctx)
 	}
 	device, diags := extpacks.LoadEffectiveSkills(eff)
-	if m.skillsGate == nil || !m.skillsGate.Applies(ctx, projectID) {
+	// Project skills only add to the device's, so an unread project offers none.
+	if applies, err := m.skillsGate.Applies(ctx, projectID); err != nil || !applies {
 		return applySkillHostResources(ctx, device, diags, snapshot, reach)
 	}
 	if len(roots) == 0 && m.projects != nil && projectID != "" {

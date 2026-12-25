@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WorkflowRun, WorkflowSummary } from "../api/types.ts";
-import { workflowPhaseLabel } from "./workflow-phase-labels.ts";
+import { WAITS_FOR_UNREAD_LABELS, workflowPhaseLabel } from "./workflow-phase-labels.ts";
 import {
   canArmCatalogWorkflow,
   deriveReportAvailable,
@@ -154,6 +154,15 @@ describe("workflows-drawer-model", () => {
         demoCatalog,
       ).stateHint,
     ).toBeUndefined();
+  });
+
+  it("says why a running workflow stands still, and only while it runs", () => {
+    for (const waits_for_unread of ["run", "workers"] as const) {
+      const ui = { current_phase_label: "Hunting bugs", waits_for_unread };
+      const hint = workflowRunHeader(planRun({ ui }), demoCatalog).stateHint;
+      expect(hint).toContain(WAITS_FOR_UNREAD_LABELS[waits_for_unread]);
+      expect(workflowRunHeader(planRun({ status: "canceled", ui }), demoCatalog).stateHint).toBeUndefined();
+    }
   });
 
   it("surfaces a structured workflow failure", () => {

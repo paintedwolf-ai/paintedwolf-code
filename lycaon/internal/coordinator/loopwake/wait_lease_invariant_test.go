@@ -53,8 +53,8 @@ func leaseTestDeps(rec *leaseRecorder) LoopDeps {
 		GetSession: func(context.Context, string) (*api.Session, error) {
 			return &api.Session{ID: "sess", Status: api.SessionStatusIdle}, nil
 		},
-		Limits: func(context.Context, *api.Session) settings.SessionLimits {
-			return settings.DefaultSessionLimits()
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
 		},
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		ParentWorkerReading:  idleParentReading,
