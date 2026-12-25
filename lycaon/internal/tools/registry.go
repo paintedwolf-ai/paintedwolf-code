@@ -360,6 +360,9 @@ type InvocationHost struct {
 	ActionWorkspace   confine.ActionWorkspace `json:"-"`
 	// SessionOutputDir contains host-published session output, never a command write root.
 	SessionOutputDir string
+	// OutputReleased reports whether a missing file of SessionOutputDir made room
+	// for newer output.
+	OutputReleased func(ctx context.Context, rel string) (bool, error) `json:"-"`
 	// MaxToolSpillBytes shares the retention bound with recovery reads.
 	MaxToolSpillBytes int
 	// ModelContextWindow is the active model's context window in tokens.

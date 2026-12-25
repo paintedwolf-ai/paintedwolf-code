@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 )
 
 type countedInputQuota struct {
@@ -31,18 +32,17 @@ func (q *countedInputQuota) Reserve(ctx context.Context, n int64) (func(), error
 	return q.inputCaptureQuota.Reserve(ctx, n)
 }
 
-func (q *countedInputQuota) ReserveSpill(ctx context.Context, n int64) (func(), error) {
+func (q *countedInputQuota) ReserveKept(ctx context.Context, part tooloutput.KeptPart, n int64) (func(), error) {
 	q.spillCalls++
-	return q.inputCaptureQuota.ReserveSpill(ctx, n)
+	return q.inputCaptureQuota.ReserveKept(ctx, part, n)
 }
 
 func TestProgramSmallInputIsDurableInlineAndRecoversWithoutBlobClaim(t *testing.T) {
 	f := newProgramReceiptFixture(t)
 	quota := &countedInputQuota{}
 	store := blobstore.Store{Root: t.TempDir()}
-	outputs, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, store, f.session, quota)
+	outputs, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, store, f.session, "", quota)
 	testutil.FailErr(t, "admit output lifetime", err)
-	testutil.FailErr(t, "restore output lifetime", outputs.Restore(t.Context()))
 	capture := invocation.ProgramInputCapture{Outputs: outputs, State: quota, Projector: captureprojection.New(&secretmatch.Matcher{}, nil), ProgramID: f.program, Scope: captureprojection.Scope{RootSessionID: f.session, SessionID: f.session}, Screening: captureprojection.StreamOptions{WorkingMemory: quota, Bounds: secretmatch.StreamBounds{InputBytes: 1 << 20, OutputBytes: 1 << 20, MemoryBytes: 32 << 20, DetectorWork: 1 << 30}}, MaximumNodes: 1024, MaximumDepth: 64}
 	var firstInlineReference string
 	for _, value := range []string{"small", "tiny", strings.Repeat("x", 17<<10)} {
@@ -82,9 +82,8 @@ func TestProgramSmallInputIsDurableInlineAndRecoversWithoutBlobClaim(t *testing.
 		}
 	}
 	recoveredQuota := &inputCaptureQuota{}
-	recovered, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, store, f.session, recoveredQuota)
+	recovered, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, store, f.session, "", recoveredQuota)
 	testutil.FailErr(t, "admit recovered output lifetime", err)
-	testutil.FailErr(t, "recover mixed inline and blob bodies", recovered.Restore(t.Context()))
 	reader, err := recovered.Open(t.Context(), f.session, f.program, firstInlineReference)
 	testutil.FailErr(t, "open recovered inline body", err)
 	body, err := io.ReadAll(reader.Reader)

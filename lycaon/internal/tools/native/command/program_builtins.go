@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -14,85 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
-
-// sessionOutputResources is session output-lifetime accounting: retained
-// state and codec memory beside a spill quota from the catalog.
-type sessionOutputResources struct {
-	*toolcontract.ProgramMemory
-	mu           sync.Mutex
-	spill, limit int64
-}
-
-func (s *sessionOutputResources) ReserveProgramState(ctx context.Context, n int64) (func(), error) {
-	release, err := s.ProgramMemory.ReserveProgramState(ctx, n)
-	var limit *toolcontract.ProgramMemoryLimitError
-	if errors.As(err, &limit) {
-		return nil, &toolcontract.ProgramMemoryLimitError{LimitID: toolcontract.MemoryAccountLimitID(toolcontract.MemoryAccountSessionState), Maximum: limit.Maximum, Observed: limit.Observed}
-	}
-	return release, err
-}
-
-func (s *sessionOutputResources) ReserveSpill(ctx context.Context, n int64) (func(), error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if n < 0 || n > s.limit-s.spill {
-		return nil, &toolcontract.ProgramMemoryLimitError{LimitID: toolcontract.MemoryAccountLimitID(toolcontract.MemoryAccountSessionSpill), Maximum: s.limit, Observed: s.spill + n}
-	}
-	s.spill += n
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			s.mu.Lock()
-			s.spill -= n
-			s.mu.Unlock()
-		})
-	}, nil
-}
-
-// sessionResources is one session's output-lifetime account; sessions never
-// share a quota, so one session's retained output cannot starve another.
-func (r *ProgramRuntime) sessionResources(sessionID string) *sessionOutputResources {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.sessionResourcesLocked(sessionID)
-}
-
-func (r *ProgramRuntime) sessionResourcesLocked(sessionID string) *sessionOutputResources {
-	if resources, ok := r.resources[sessionID]; ok {
-		return resources
-	}
-	if r.resources == nil {
-		r.resources = map[string]*sessionOutputResources{}
-	}
-	resources := newSessionOutputResources()
-	r.resources[sessionID] = resources
-	return resources
-}
-
-// newSessionOutputResources sizes a session's output account from the
-// catalog's session memory limits. A catalog without them admits nothing.
-func newSessionOutputResources() *sessionOutputResources {
-	resources := &sessionOutputResources{}
-	limits, err := toolcontract.CatalogProgramMemoryLimits()
-	catalog, catalogErr := toolcontract.ReadOnlyLanguageV1()
-	if err != nil || catalogErr != nil {
-		return resources
-	}
-	accounts := toolcontract.MemoryAccountLimits(catalog.Language.Limits)
-	spill, state := accounts[toolcontract.MemoryAccountSessionSpill], accounts[toolcontract.MemoryAccountSessionState]
-	resources.limit = spill.Maximum
-	// A spill read's decoder scratch, its screening window and one program's
-	// working storage can be held at once by the session's output lifetime.
-	limits.Working *= 3
-	// Durable output handles outlive one program, so they charge the session
-	// state account rather than the settled program's.
-	limits.State = state.Maximum
-	resources.ProgramMemory, _ = toolcontract.NewProgramMemory(limits)
-	return resources
-}
 
 // jobBuiltin is a host builtin over the session's job registry.
 type jobBuiltin func(context.Context, commandprogram.OperationRequest, commandprogram.Streams) (toolcontract.ProducerResult, error)

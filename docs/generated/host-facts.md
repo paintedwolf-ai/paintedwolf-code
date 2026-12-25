@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 805 |
+| OAR host facts | 806 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 96 |
 | Reader fact families | 6 |
@@ -475,6 +475,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.ordinary_write_grants` | `list<string>` | `internal/oar.RefusalsFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `SANDBOX_TERMINAL_OPERATION_REFUSED`, `SANDBOX_TERMINAL_OPERATION_REFUSED (copy)`, `SANDBOX_TRY_CAPABILITIES (copy)`, `SANDBOX_TRY_WRITE_ROOT`, `SANDBOX_TRY_WRITE_ROOT (copy)` |
 | `paintedwolf.ordinary_write_paths` | `list<string>` | `internal/oar.RefusalsFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `SANDBOX_TRY_CAPABILITIES (copy)`, `SANDBOX_TRY_WRITE_ROOT (copy)` |
 | `paintedwolf.original_bytes` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | 0 shipped consumers; available to extensions |
+| `paintedwolf.output_released` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SESSION_OUTPUT_UNAVAILABLE (copy)` |
 | `paintedwolf.overlap_overlay_ids` | `list<string>` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `OVERLAY_PROMOTE_CONFLICT (copy)` |
 | `paintedwolf.overlay_id` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COORDINATOR_CRITERIA_UNMET (copy)`, `COORDINATOR_CRITERIA_UNMET (next-steps)`, `COORDINATOR_UNGROUNDED_CLAIM (copy)`, `INSTRUCT_WORKER_AGENT_CHANGES_OPEN`, `INSTRUCT_WORKER_AGENT_CHANGES_OPEN (next-steps)`, `INSTRUCT_WORKER_CLOSED`, `INSTRUCT_WORKER_CLOSED (next-steps)`, `OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT (copy)`, `OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT (next-steps)`, `OVERLAY_PROMOTE_CONFLICT (copy)`, `OVERLAY_PROMOTE_CONFLICT (next-steps)`, `OVERLAY_PROMOTE_NOT_FOUND (copy)`, `OVERLAY_PROMOTE_NOT_PENDING (copy)`, `OVERLAY_PROMOTE_NO_PATHS (copy)`, `OVERLAY_PROMOTE_NO_PATHS (next-steps)`, `OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED (copy)`, `OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED (next-steps)`, `OVERLAY_PROMOTE_SESSION_MISMATCH (copy)`, `OVERLAY_REJECT_WORKER_WORKING (copy)` |
 | `paintedwolf.own_socket_path_references` | `string` | `internal/oarcopy.PublishSocketReferences` (`lycaon/internal/oarcopy/socket_facts.go`, `pure_derivation`) | all applicable anchors | `occurrence` · `explicit_zero_distinct` · `authoritative` | `SANDBOX_TRY_CAPABILITIES (copy)`, `SANDBOX_TRY_SOCKET_PATH (copy)` |

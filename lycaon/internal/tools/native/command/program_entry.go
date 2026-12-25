@@ -226,6 +226,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if err != nil {
 		return "", err
 	}
+	tc.Host.OutputReleased = r.sessionResources(tc.Identity.SessionID).outputReleased
 	run := &programRun{tool: tool, catalog: catalog, commands: commands, envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots, tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock())}
 	paths, err := r.bindProgramFrame(ctx, run, args, snapshot.Plan.CatalogDigest)
 	if err != nil {
@@ -442,7 +443,7 @@ func (r *ProgramRuntime) bindProgramFrame(ctx context.Context, run *programRun, 
 // memory pool and secret-screening scope.
 func (r *ProgramRuntime) bindProgramCapture(ctx context.Context, run *programRun) error {
 	tc, memory, root := run.tc, run.memory, run.root
-	outputs, err := r.sessionOutputs(ctx, tc.Identity.SessionID)
+	outputs, err := r.sessionOutputs(ctx, tc.Identity.SessionID, tc.Host.SessionOutputDir)
 	if err != nil {
 		return err
 	}
@@ -460,7 +461,7 @@ func (r *ProgramRuntime) bindProgramCapture(ctx context.Context, run *programRun
 		defer retainSerial.Unlock()
 		outputScreening := screening
 		outputScreening.Policy = secretmatch.StreamPolicy{ManagedEchoes: true}
-		spill, redacted, err := r.retainScreened(ctx, memory, executionID+":"+stream, data, scope, outputScreening)
+		spill, redacted, err := r.retainScreened(ctx, memory, executionID+":"+stream, data, true, scope, outputScreening)
 		if err != nil {
 			return err
 		}
@@ -686,7 +687,7 @@ func (r *ProgramRuntime) beginProgram(ctx context.Context, run *programRun, outp
 	for _, location := range commandsurface.ExecutionLocations(plan.Statements) {
 		nodes = append(nodes, toolcontract.ProgramNode{ID: string(location.ID), SourceUnitID: "submitted", Span: location.Span})
 	}
-	spill, redacted, err := r.retainScreened(ctx, run.memory, run.root.Identity.ProgramID, []byte(run.source), scope, screening)
+	spill, redacted, err := r.retainScreened(ctx, run.memory, run.root.Identity.ProgramID, []byte(run.source), false, scope, screening)
 	if err != nil {
 		return err
 	}
@@ -696,20 +697,20 @@ func (r *ProgramRuntime) beginProgram(ctx context.Context, run *programRun, outp
 		Sources: []toolcontract.ProgramSource{{UnitID: "submitted", Pin: toolcontract.SourcePin{SourceID: "submitted", Revision: plan.SourceDigest, Representation: toolcontract.UTF8SourceBytes, SHA256: plan.SourceDigest, EndByte: int64(len(run.source))}, DetailReference: sourceRef}},
 		Nodes:   nodes,
 	}
-	if err := outputs.BeginProgram(ctx, start, spill, redacted); err != nil {
+	if err := errors.Join(outputs.BeginProgram(ctx, start, spill, redacted), spill.Close()); err != nil {
 		return err
 	}
 	return r.Provenance.BeginProgramPublication(ctx, run.tc.Identity.SessionID, run.root.Identity.ProgramID)
 }
 
-func (r *ProgramRuntime) retainScreened(ctx context.Context, memory *toolcontract.ProgramMemory, claim string, content []byte, scope captureprojection.Scope, screening captureprojection.StreamOptions) (*tooloutput.StreamSpill, bool, error) {
+func (r *ProgramRuntime) retainScreened(ctx context.Context, memory *toolcontract.ProgramMemory, claim string, content []byte, published bool, scope captureprojection.Scope, screening captureprojection.StreamOptions) (*tooloutput.StreamSpill, bool, error) {
 	var screened bytes.Buffer
 	metadata, err := r.Projector.ScreenStream(ctx, scope, "capture.native", bytes.NewReader(content), &screened, screening)
 	if err != nil {
 		return nil, false, err
 	}
 	spill, err := tooloutput.RetainScreenedStream(ctx, tooloutput.ScreenedReader(io.NopCloser(bytes.NewReader(screened.Bytes()))), tooloutput.StreamSpillOptions{
-		Store: r.Recorder.ProgramBlobStore(ctx, r.Blobs), ClaimID: claim, MaximumBytes: 1 << 20, PreviewBytes: 4 << 10, Admission: r.sessionResources(scope.SessionID), WorkingMemory: memory, RetainedState: r.sessionResources(scope.SessionID),
+		Store: r.Recorder.ProgramBlobStore(ctx, r.Blobs), ClaimID: claim, MaximumBytes: 1 << 20, PreviewBytes: 4 << 10, Published: published, Admission: r.sessionResources(scope.SessionID), WorkingMemory: memory, RetainedState: r.sessionResources(scope.SessionID),
 	})
 	if err != nil {
 		return nil, false, err
@@ -743,17 +744,18 @@ func evaluatedResult(outcome commandprogram.ProgramOutcome) toolcontract.Produce
 	return result
 }
 
-func (r *ProgramRuntime) sessionOutputs(ctx context.Context, sessionID string) (*invocation.ProgramOutputRetention, error) {
+func (r *ProgramRuntime) sessionOutputs(ctx context.Context, sessionID, outputDir string) (*invocation.ProgramOutputRetention, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if outputs, ok := r.outputs[sessionID]; ok {
 		return outputs, nil
 	}
-	outputs, err := invocation.NewProgramOutputRetention(ctx, r.Recorder, r.Blobs, sessionID, r.sessionResourcesLocked(sessionID))
+	resources := sessionResourcesLocked(r, sessionID)
+	outputs, err := invocation.NewProgramOutputRetention(ctx, r.Recorder, r.Blobs, sessionID, outputDir, resources)
 	if err != nil {
 		return nil, err
 	}
-	if err := outputs.Restore(ctx); err != nil {
+	if err := resources.space.Connect(ctx, outputs.Remove); err != nil {
 		return nil, err
 	}
 	if r.outputs == nil {

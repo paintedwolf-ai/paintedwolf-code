@@ -157,10 +157,8 @@ func TestBeginProgramRedactedSourceClearsSourceExact(t *testing.T) {
 		ExecutionID: "exec-root",
 	}
 
-	outputs, err := invocation.NewProgramOutputRetention(t.Context(), recorder, blobs, "sess-redacted", runtime.sessionResources("sess-redacted"))
+	outputs, err := invocation.NewProgramOutputRetention(t.Context(), recorder, blobs, "sess-redacted", "", runtime.sessionResources("sess-redacted"))
 	testutil.FailErr(t, "new program output retention", err)
-	testutil.FailErr(t, "restore output retention", outputs.Restore(t.Context()))
-	defer func() { _ = outputs.Close(t.Context()) }()
 
 	screening := captureprojection.StreamOptions{
 		WorkingMemory: memory,

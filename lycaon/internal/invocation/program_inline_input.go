@@ -16,15 +16,6 @@ import (
 
 const maxInlineProgramInput = 16 << 10
 
-func (r *ProgramOutputRetention) prepareChildInline(ctx context.Context, in toolcontract.ProgramChildStart, body []byte, redacted bool) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !r.ready || r.release == nil {
-		return fmt.Errorf("program output recovery is incomplete")
-	}
-	return r.recorder.prepareChildInline(ctx, in, body, redacted)
-}
-
 // prepareChildInline commits screened input bytes with their prepared child.
 func (r *SQLRecorder) prepareChildInline(ctx context.Context, in toolcontract.ProgramChildStart, body []byte, redacted bool) error {
 	if r == nil || r.database == nil || len(body) > maxInlineProgramInput {

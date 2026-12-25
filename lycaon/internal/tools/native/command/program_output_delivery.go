@@ -197,7 +197,7 @@ func (r *ProgramRuntime) retainScreenedOutput(ctx context.Context, run *programR
 	go func() {
 		spill, err := tooloutput.RetainScreenedStream(ctx, tooloutput.ScreenedReader(input), tooloutput.StreamSpillOptions{
 			Store: r.Recorder.ProgramBlobStore(ctx, r.Blobs), ClaimID: run.root.Identity.ProgramID + ":" + name,
-			MaximumBytes: maximum, PreviewBytes: 4 << 10, Admission: r.sessionResources(scope.SessionID), WorkingMemory: r.sessionResources(scope.SessionID), RetainedState: r.sessionResources(scope.SessionID),
+			MaximumBytes: maximum, PreviewBytes: 4 << 10, Published: true, Admission: r.sessionResources(scope.SessionID), WorkingMemory: r.sessionResources(scope.SessionID), RetainedState: r.sessionResources(scope.SessionID),
 		})
 		_ = input.CloseWithError(err)
 		done <- retained{spill, err}

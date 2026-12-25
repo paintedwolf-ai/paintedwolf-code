@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/navigationref"
+	"github.com/lycaon/lycaon/internal/outputspace"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -285,8 +286,10 @@ func TestWindowStreamOutputQuotesPathAndFollowsConcreteSedReach(t *testing.T) {
 
 func TestRetentionQuotaKeepsTypedScreenedPrefix(t *testing.T) {
 	runtime := &ProgramRuntime{Recorder: invocation.NewSQLRecorder(testdbfixture.Open(t, "output.db")), Blobs: blobstore.Store{Root: t.TempDir()}, Projector: captureprojection.New(&secretmatch.Matcher{}, nil)}
+	// Beside the captured stream and the room for the next command, 1 MiB is free.
+	const total = 7 << 20
+	LimitSessionSpill(runtime, "session", total)
 	account := runtime.sessionResources("session")
-	account.limit = 4 << 20
 	stream := newProgramStream(t.Context(), 256<<20, account, nil)
 	defer stream.Close()
 	body := bytes.Repeat([]byte("screened line\n"), 100000)
@@ -300,7 +303,7 @@ func TestRetentionQuotaKeepsTypedScreenedPrefix(t *testing.T) {
 	testutil.FailErr(t, "retain screened prefix", err)
 	defer spill.Close()
 	limit := outputDeliveryLimit(spill.Failure)
-	if spill.Complete || limit == nil || limit.LimitID != "session_spill_bytes" || limit.Maximum != 4<<20 || limit.Observed <= limit.Maximum {
+	if spill.Complete || limit == nil || limit.LimitID != "session_spill_bytes" || limit.Maximum != total-commandStartBytes || limit.Observed <= limit.Maximum {
 		t.Fatalf("spill=%+v limit=%+v", spill, limit)
 	}
 	reader, err := spill.Open(t.Context())
@@ -313,9 +316,9 @@ func TestRetentionQuotaKeepsTypedScreenedPrefix(t *testing.T) {
 	}
 	testutil.FailErr(t, "release retained prefix", spill.Close())
 	testutil.FailErr(t, "release raw stage", stream.Close())
-	if account.spill != 0 {
-		t.Fatalf("spill quota leaked %d", account.spill)
-	}
+	release, err := account.ReserveKept(t.Context(), tooloutput.KeptEntry, total)
+	testutil.FailErr(t, "reserve the whole space again", err)
+	release()
 }
 
 func TestRejectOutputScreenLimitPreservesExitAndAvailableOutput(t *testing.T) {
@@ -776,10 +779,8 @@ func newChangedFilesFixture(t *testing.T, session, programID string, contextWind
 		}},
 		Nodes: []toolcontract.ProgramNode{{ID: "node-1", SourceUnitID: "submitted", Span: toolcontract.SourceSpan{StartByte: 0, EndByte: 5, Line: 1, Column: 1}}},
 	}))
-	outputs, err := invocation.NewProgramOutputRetention(ctx, recorder, blobs, session, rt.sessionResources(session))
+	outputs, err := invocation.NewProgramOutputRetention(ctx, recorder, blobs, session, folders.Output, rt.sessionResources(session))
 	testutil.FailErr(t, "NewProgramOutputRetention", err)
-	testutil.FailErr(t, "outputs.Restore", outputs.Restore(ctx))
-	t.Cleanup(func() { _ = outputs.Close(context.WithoutCancel(ctx)) })
 	catalog, err := toolcontract.LanguageV1()
 	testutil.FailErr(t, "load command catalog", err)
 
@@ -1068,4 +1069,10 @@ func TestDeliveredProgramReceiptFitsTheOutputBudget(t *testing.T) {
 			}
 		})
 	}
+}
+
+// LimitSessionSpill gives one session a smaller output space than the catalog
+// declares, divided in the same proportions. Call it before the first command.
+func LimitSessionSpill(r *ProgramRuntime, sessionID string, maximum int64) {
+	r.sessionResources(sessionID).space = r.Recorder.OutputSpace(sessionID, outputspace.Limits{Total: maximum, Result: maximum / 4, Start: commandStartBytes})
 }
