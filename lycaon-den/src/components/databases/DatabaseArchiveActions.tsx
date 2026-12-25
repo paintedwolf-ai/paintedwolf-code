@@ -108,8 +108,8 @@ export function DatabaseArchiveActions(props: Props) {
     const value = operation()?.value;
     return value?.state === "reviewed" && (value.work?.name !== props.row.name || value.work.request.generation !== props.row.generation);
   };
-  createEffect(changed, (stale) => {
-    if (stale) operation()?.update({ state: "ended", message: changedSinceReview });
+  createEffect(() => changed() ? operation() : undefined, (stale) => {
+    stale?.update({ state: "ended", message: changedSinceReview });
   });
   /** The reviewed or submitted operation, until it ends. */
   const pending = () => {
