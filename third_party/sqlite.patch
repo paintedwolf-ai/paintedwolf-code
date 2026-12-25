@@ -25,8 +25,12 @@
  
  // interruptOnDone sets up a goroutine to interrupt the provided db when the
  // context is canceled, and returns a function the caller must defer so it
-@@ -93,7 +93,7 @@
- 	// Check every 1000 VM steps; shorter statements may still finish after a
+@@ -90,14 +90,14 @@
+ 		done = &d
+ 	}
+ 	// SQLite clears an interrupt delivered before the first active VM starts.
+-	// Check every 1000 VM steps; shorter statements may still finish after a
++	// Check every ProgressInstructions VM steps; shorter statements may still finish after a
  	// lost interrupt. The driver owns the connection's only progress-handler slot.
  	if !c.canceledRegistered {
 -		cancellationFlags.Store(c.db, &c.canceled)
@@ -34,6 +38,11 @@
  		c.canceledRegistered = true
  	}
  	c.canceled.Store(0)
+-	sqlite3.Xsqlite3_progress_handler(c.tls, c.db, 1000, cFuncPointer(canceledProgress), c.db)
++	sqlite3.Xsqlite3_progress_handler(c.tls, c.db, ProgressInstructions, cFuncPointer(canceledProgress), c.db)
+ 	// donemu prevents a TOCTOU logical race between checking the done flag and
+ 	// calling interrupt in the select statement below.
+ 	var donemu sync.Mutex
 @@ -134,14 +134,20 @@
  		atomic.StoreInt32(done, 1)
  		donemu.Unlock()
@@ -182,7 +191,7 @@
 +}
 --- /dev/null
 +++ b/statement_control.go
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,104 @@
 +package sqlite
 +
 +import (
@@ -199,6 +208,10 @@
 +// values and bounds the variable-width bytes copied out by each Next call.
 +func (c *conn) SetRawRowLimit(n int) { c.rowLimit = n }
 +
++// ProgressInstructions is how many virtual machine instructions SQLite runs
++// between two calls of the statement's progress hook.
++const ProgressInstructions = 1000
++
 +// SetStatementProgress joins the driver's cancellation hook on a dedicated
 +// connection. Return true to interrupt. Pass nil after statement finalization.
 +func (c *conn) SetStatementProgress(stop func() bool) {
@@ -212,7 +225,7 @@
 +		c.canceledRegistered = true
 +	}
 +	c.canceled.Store(0)
-+	sqlite3.Xsqlite3_progress_handler(c.tls, c.db, 1000, cFuncPointer(canceledProgress), c.db)
++	sqlite3.Xsqlite3_progress_handler(c.tls, c.db, ProgressInstructions, cFuncPointer(canceledProgress), c.db)
 +}
 +
 +func (c *conn) StatementEffects() (int64, int64) {
