@@ -63,7 +63,10 @@ describe("ProvidersSettingsPanel", () => {
       modelPolicy: { ...initialPolicy },
     });
     const updateModelPolicySettings = vi.fn().mockResolvedValue(saved);
-    const client = stubClient({ updateModelPolicySettings });
+    const client = stubClient({
+      updateModelPolicySettings,
+      listProviderKinds: vi.fn().mockResolvedValue([]),
+    });
 
     render(() => (
       <ProvidersSettingsPanel client={client} settingsStore={settingsStore} />
@@ -92,7 +95,11 @@ describe("ProvidersSettingsPanel", () => {
       new LycaonApiError("changed", 409, API_ERROR_CODE.SETTINGS_CHANGED),
     );
     const getModelPolicySettings = vi.fn().mockResolvedValue(fresher);
-    const client = stubClient({ updateModelPolicySettings, getModelPolicySettings });
+    const client = stubClient({
+      updateModelPolicySettings,
+      getModelPolicySettings,
+      listProviderKinds: vi.fn().mockResolvedValue([]),
+    });
 
     render(() => (
       <ProvidersSettingsPanel client={client} settingsStore={settingsStore} />

@@ -112,8 +112,8 @@ export function ModelsEditor(props: Props) {
       const policy = draft();
       if (!policy) return;
       props.settingsStore.actions.setError(undefined);
+      const { projectId } = projectScope();
       try {
-        const { projectId } = projectScope();
         const patch = assignmentPatch(policy, props.settingsStore.state.modelPolicy);
         const updated = await props.client.updateModelPolicySettings(
           { ...patch, lists_version: draftState.version() },
