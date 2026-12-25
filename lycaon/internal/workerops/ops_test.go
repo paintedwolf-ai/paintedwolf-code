@@ -249,23 +249,21 @@ func TestInstructQueuesForARunningRound(t *testing.T) {
 	}
 }
 
-// An instruction to a parked worker settles its wait so it resumes and reads
-// the instruction; one to a running worker only queues.
-func TestInstructWakesAParkedWorker(t *testing.T) {
-	f := newFixture(t)
-	f.job(t, "job-1", api.WorkerStatusRunning, "")
-	_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
-	testutil.FailErr(t, "admit", err)
-	_, err = f.instruct(t, "running", workerops.Instruction{Worker: "surveyor", Instructions: "also read the encoder"}, f.enqueue("unused"))
-	testutil.FailErr(t, "instruct running", err)
-	if len(f.woken) != 0 {
-		t.Fatalf("a running worker was woken: %v", f.woken)
-	}
-	f.jobs["job-1"].Status = api.WorkerStatusWaiting
-	receipt, err := f.instruct(t, "parked", workerops.Instruction{Worker: "surveyor", Instructions: "the server is up now"}, f.enqueue("unused"))
-	testutil.FailErr(t, "instruct parked", err)
-	if receipt.Outcome != api.WorkerInstructOutcomeQueued || len(f.woken) != 1 || f.woken[0] != "job-1" {
-		t.Fatalf("receipt = %+v woken = %v", receipt, f.woken)
+// The worker can park between the state an instruction reads and the moment it
+// is stored, so every queued instruction asks for the wake.
+func TestEveryQueuedInstructionAsksForTheWake(t *testing.T) {
+	for _, status := range []api.WorkerStatus{api.WorkerStatusRunning, api.WorkerStatusWaiting} {
+		t.Run(string(status), func(t *testing.T) {
+			f := newFixture(t)
+			f.job(t, "job-1", status, "")
+			_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
+			testutil.FailErr(t, "admit", err)
+			receipt, err := f.instruct(t, "send", workerops.Instruction{Worker: "surveyor", Instructions: "the server is up now"}, f.enqueue("unused"))
+			testutil.FailErr(t, "instruct", err)
+			if receipt.Outcome != api.WorkerInstructOutcomeQueued || !reflect.DeepEqual(f.woken, []string{"job-1"}) {
+				t.Fatalf("receipt = %+v woken = %v", receipt, f.woken)
+			}
+		})
 	}
 }
 
@@ -398,6 +396,10 @@ func TestInstructReplaysItsFirstReceipt(t *testing.T) {
 	testutil.FailErr(t, "replay queued", err)
 	if replayed != queued || queued.JobID != "job-2" {
 		t.Fatalf("queued = %+v, replayed = %+v", queued, replayed)
+	}
+	// The first call may have stopped before it asked.
+	if !reflect.DeepEqual(f.woken, []string{"job-2", "job-2"}) {
+		t.Fatalf("woken = %v", f.woken)
 	}
 }
 
