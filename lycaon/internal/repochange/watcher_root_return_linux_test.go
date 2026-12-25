@@ -37,7 +37,7 @@ func TestLinuxRepeatedRootReturnRebindsAndRetires(t *testing.T) {
 	var mu sync.Mutex
 	var changes []WorktreeChange
 	unbind := RegisterObserver(func(_ context.Context, event Event) {
-		if event.ProjectDir != root || event.Kind != WorktreeChanged || event.Source != SourceWatcher {
+		if event.ProjectDir != root || event.Kind != WorktreeChanged || !slices.Contains(event.Sources(), SourceWatcher) {
 			return
 		}
 		mu.Lock()

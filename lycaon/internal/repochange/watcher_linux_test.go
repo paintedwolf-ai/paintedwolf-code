@@ -44,7 +44,7 @@ func unboundInotifyRoot(t *testing.T, maxDirs int) *inotifyRoot {
 	fixture := &inotifyRoot{t: t, root: root, registry: &watcherRegistry{byDir: map[string]*worktreeWatcher{}, maxDirs: maxDirs, budget: descriptors.NewWatchRegistrations(maxDirs)}}
 	t.Cleanup(fixture.registry.CloseAll)
 	unbind := RegisterObserver(func(_ context.Context, event Event) {
-		if event.ProjectDir != root || event.Kind != WorktreeChanged || event.Source != SourceWatcher {
+		if event.ProjectDir != root || event.Kind != WorktreeChanged || !slices.Contains(event.Sources(), SourceWatcher) {
 			return
 		}
 		fixture.mu.Lock()
@@ -383,7 +383,7 @@ func TestInotifyRealBackendLossFaultsRecoversAndPreservesSurvivor(t *testing.T) 
 	var mu sync.Mutex
 	var targetChanges []WorktreeChange
 	unbind := RegisterObserver(func(_ context.Context, event Event) {
-		if event.ProjectDir == targetRoot && event.Kind == WorktreeChanged && event.Source == SourceWatcher {
+		if event.ProjectDir == targetRoot && event.Kind == WorktreeChanged && slices.Contains(event.Sources(), SourceWatcher) {
 			mu.Lock()
 			targetChanges = append(targetChanges, event.Changes...)
 			mu.Unlock()

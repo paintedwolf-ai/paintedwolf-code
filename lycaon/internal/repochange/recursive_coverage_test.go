@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -88,7 +89,7 @@ func TestRecursiveWatchObservesWritesInUnseededDirectories(t *testing.T) {
 
 	var seen atomic.Bool
 	unregister := RegisterObserver(func(_ context.Context, ev Event) {
-		if ev.ProjectDir != root || ev.Kind != WorktreeChanged || ev.Source != SourceWatcher {
+		if ev.ProjectDir != root || ev.Kind != WorktreeChanged || !slices.Contains(ev.Sources(), SourceWatcher) {
 			return
 		}
 		for _, p := range ev.Paths {

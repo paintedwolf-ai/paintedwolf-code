@@ -202,7 +202,7 @@ func TestWorkspaceReportsFaultedOnRootOutageAndRecoversOnRebind(t *testing.T) {
 	var mu sync.Mutex
 	var observed []string
 	unbind := repochange.RegisterObserver(func(_ context.Context, event repochange.Event) {
-		if event.ProjectDir == mounted && event.Kind == repochange.WorktreeChanged && event.Source == repochange.SourceWatcher {
+		if event.ProjectDir == mounted && event.Kind == repochange.WorktreeChanged && slices.Contains(event.Sources(), repochange.SourceWatcher) {
 			mu.Lock()
 			observed = append(observed, event.Paths...)
 			mu.Unlock()
