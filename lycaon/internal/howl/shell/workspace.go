@@ -70,8 +70,10 @@ type session struct {
 	scripts []string
 	// askPlanned is the last statement whose approvals were requested.
 	askPlanned int
-	spent      time.Duration
-	release    func()
+	// program marks a program's connection, which gets complete rows or an error.
+	program bool
+	spent   time.Duration
+	release func()
 }
 
 func privatePath(path string, readonly, create bool) (string, error) {

@@ -26,9 +26,9 @@ func (b *stagedCopyBroker) Open(ctx context.Context, operand string, readonly bo
 	return lease, err
 }
 
-// Each way a staged write can end, with and without a copy refused on another
-// connection of the same program while the write was open. After a refusal
-// nothing reaches the staged copy.
+// Each way a staged write can end, after each way a program can have a copy
+// refused on another connection while the write was open, and without one. After
+// a refusal nothing reaches the staged copy.
 func TestARefusedCopyStopsAnOpenStagedWrite(t *testing.T) {
 	const write = "INSERT INTO notes VALUES ('open')"
 	execute := func(r *Reader, sql string) error {
@@ -37,6 +37,36 @@ func TestARefusedCopyStopsAnOpenStagedWrite(t *testing.T) {
 			return err
 		}
 		return c.Close()
+	}
+	repeat := func(r *Reader, sql string) error {
+		many, err := r.OpenMany(sql)
+		if err != nil {
+			return err
+		}
+		defer many.Close()
+		_, err = many.Step(Parameters{Positional: []any{int64(0)}})
+		return err
+	}
+	copies := []struct {
+		name string
+		copy func(r *Reader) error
+	}{
+		{"no copy", nil},
+		{"new table", func(r *Reader) error {
+			return execute(r, "CREATE TABLE kept AS SELECT body FROM records.messages")
+		}},
+		{"repeated statement", func(r *Reader) error {
+			return repeat(r, "INSERT INTO notes SELECT body FROM records.messages WHERE ord>?")
+		}},
+		{"read by a repeated statement, then saved", func(r *Reader) error {
+			if err := execute(r, "CREATE TEMP TABLE seen(body TEXT)"); err != nil {
+				return err
+			}
+			if err := repeat(r, "INSERT INTO seen SELECT body FROM records.messages WHERE ord>?"); err != nil {
+				return err
+			}
+			return repeat(r, "INSERT INTO notes SELECT ?")
+		}},
 	}
 	for _, way := range []struct {
 		name       string
@@ -47,12 +77,9 @@ func TestARefusedCopyStopsAnOpenStagedWrite(t *testing.T) {
 		{"released savepoint", func(r *Reader) error { return execute(r, "SAVEPOINT s") }, func(r *Reader) error { return execute(r, "RELEASE s") }},
 		{"statement of its own", nil, nil},
 	} {
-		for _, refused := range []bool{false, true} {
-			name := way.name + "/no refusal"
-			if refused {
-				name = way.name + "/refused"
-			}
-			t.Run(name, func(t *testing.T) {
+		for _, c := range copies {
+			refused := c.copy != nil
+			t.Run(way.name+"/"+c.name, func(t *testing.T) {
 				b := &stagedCopyBroker{copyFixtureBroker: newCopyFixtureBroker(t, "root-A", "rec-actor-1", copyTestReaders())}
 				_, _, err := runSQL(t, b.copyFixtureBroker, nil, "seed", "root.db", "CREATE TABLE notes(val TEXT)")
 				testutil.FailErr(t, "seed", err)
@@ -69,7 +96,7 @@ func TestARefusedCopyStopsAnOpenStagedWrite(t *testing.T) {
 				}
 				if refused {
 					testutil.FailErr(t, "attach", execute(copier, "ATTACH 'records.db' AS records"))
-					if err := execute(copier, "CREATE TABLE kept AS SELECT body FROM records.messages"); Kind(err) != RecordsCopyRefused {
+					if err := c.copy(copier); Kind(err) != RecordsCopyRefused {
 						t.Fatalf("copy: kind=%q err=%v, want %q", Kind(err), err, RecordsCopyRefused)
 					}
 				}

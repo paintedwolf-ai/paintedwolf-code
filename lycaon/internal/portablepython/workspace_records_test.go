@@ -331,7 +331,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			Roots:     map[string]string{"src.db": "private"},
 			Broker:    p,
 			Budget:    p,
-			Validate: func(ctx context.Context) error {
+			Validate: func(ctx context.Context, _ ...string) error {
 				if revoked.Load() {
 					return workspace.ErrUnavailable
 				}
@@ -492,7 +492,7 @@ except sqlite3.DatabaseError as e:
 				Roots:     map[string]string{"records.db": "records.db", "root.db": "root.db"},
 				Broker:    broker,
 				Budget:    p,
-				Validate: func(ctx context.Context) error {
+				Validate: func(ctx context.Context, _ ...string) error {
 					if broker.rootRemoved.Load() {
 						return workspace.ErrUnavailable
 					}

@@ -70,6 +70,7 @@ func openReader(ctx context.Context, in Invocation, readonly bool) (*Reader, err
 			}
 		}
 	}
+	s.program = true
 	child, cancel := context.WithCancel(ctx)
 	r := &Reader{ctx: child, cancel: cancel, parent: ctx, s: s}
 	if err = sqlconn.LimitRows(r.Conn(), ReaderRowLimit); err != nil {

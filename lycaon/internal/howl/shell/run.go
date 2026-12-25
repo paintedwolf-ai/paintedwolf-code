@@ -214,6 +214,17 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 		clear(s.store.evaluated)
 		return s.control(ctx, p)
 	}
+	deps, left, err := s.executeBound(ctx, p)
+	if err != nil {
+		return err
+	}
+	s.report(deps, left)
+	return nil
+}
+
+// executeBound runs one statement whose parameters are bound, also each time a
+// program repeats it with others.
+func (s *session) executeBound(ctx context.Context, p *admit.Plan) (deps proof, left omissions, err error) {
 	s.module.Begin(ctx)
 	defer s.module.End()
 	s.records.BeginStatement(ctx, s.statements)
@@ -221,42 +232,52 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 	s.records.SetReadColumns(recordReadColumns(s.store.policy, p))
 	s.records.SetStated(s.statedText(p))
 	defer func() { s.store.tracing = nil }()
-	if len(p.Writes) != 0 {
-		// Any write may add temp pages: its own, or the evidence the
-		// host records for it.
-		clear(s.store.evaluated)
-		return s.withTemp(ctx, func() error { return s.evaluate(ctx, p) })
+	if len(p.Writes) == 0 {
+		return s.evaluate(ctx, p)
 	}
-	return s.evaluate(ctx, p)
+	// Any write may add temp pages: its own, or the evidence the
+	// host records for it.
+	clear(s.store.evaluated)
+	err = s.withTemp(ctx, func() error {
+		deps, left, err = s.evaluate(ctx, p)
+		return err
+	})
+	return deps, left, err
 }
 
 // evaluate runs one admitted statement and records what it wrote.
-func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
+func (s *session) evaluate(ctx context.Context, p *admit.Plan) (proof, omissions, error) {
+	var none omissions
 	if err := s.requireApproval(p); err != nil {
-		return err
+		return nil, none, err
 	}
 	deps, left, err := sourceDiscovery{store: &s.store, module: s.module, records: s.records, bindings: s.bindings}.find(ctx, p)
 	if err != nil {
-		return err
+		return nil, none, err
 	}
 	metadataOnly := p.Explain != 0 || (len(p.Tokens) > 0 && strings.EqualFold(p.Tokens[0], "pragma"))
 	nonPersistable := nonPersistableRelations(s.store.policy, p, deps)
 	if p.Persistent() {
 		if copyErr := s.copyState.CheckWrite(persistentTarget(p), nonPersistable); copyErr != nil {
-			return s.takeBack(ctx, classify(RecordsCopyRefused, copyErr))
+			return nil, none, s.takeBack(ctx, classify(RecordsCopyRefused, copyErr))
 		}
 	} else if !metadataOnly {
 		for _, rel := range nonPersistable {
 			s.copyState.RecordRead(rel)
 		}
 	}
-	if s.reader != nil && deps.incomplete() {
-		return ErrPartial
+	if s.program && deps.incomplete() {
+		return nil, none, ErrPartial
 	}
 	if err := s.perform(ctx, p, deps); err != nil {
-		return err
+		return nil, none, err
 	}
 	s.store.retainViews()
+	return deps, left, nil
+}
+
+// report adds what one statement read and left out to the result.
+func (s *session) report(deps proof, left omissions) {
 	stmt := StatementResult{Index: s.statements}
 	if reason := s.result.recordSources(deps); reason != "" {
 		stmt.Status = 3
@@ -270,7 +291,6 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 		fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement=%d incomplete_evidence=%s%s\n", s.statements, reason, EvidenceNote(left.unresolved, left.limited))
 	}
 	s.result.Statements = append(s.result.Statements, stmt)
-	return nil
 }
 
 // perform runs one admitted statement in the open transaction, or in one of its

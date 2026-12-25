@@ -366,7 +366,7 @@ func (e *changedEngine) openDatabases(t *testing.T) {
 	testutil.FailErr(t, "broker", err)
 	e.databases = portablepython.Databases{
 		Namespace: frame.Namespace(), Roots: map[string]string{}, Writable: map[string]bool{},
-		Broker: interruptedBroker{broker, e.interruption}, Budget: &stagedBudget{},
+		Broker: interruptedBroker{broker, e.interruption}, Budget: &stagedBudget{}, Refusal: refusalKind,
 	}
 	keys := map[string]string{}
 	for _, entry := range frame.Entries() {
