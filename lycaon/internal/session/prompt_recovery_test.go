@@ -965,6 +965,7 @@ func TestSentContinuationClearsAfterRestartAtEachStep(t *testing.T) {
 				TurnKind:     turnkind.Recovery,
 				Text:         "Keep going",
 				Continuation: true,
+				Recovery:     &api.PromptRecovery{Action: "continue", AfterMessageID: "msg-1"},
 			})
 			testutil.FailErr(t, "admit recovery prompt", err)
 
