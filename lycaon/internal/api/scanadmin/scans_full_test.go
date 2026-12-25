@@ -5,16 +5,20 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/scan"
 	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
 	"github.com/lycaon/lycaon/internal/scan/scantest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -42,4 +46,50 @@ func TestApplyScannerSelectionLogsApplyError(t *testing.T) {
 	}
 	h := Handler{Deps: Deps{Cadence: cad}}
 	h.applyScannerSelection(t.Context())
+}
+
+func TestUpdateAndDeleteScannerApplySelection(t *testing.T) {
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	db := testdbfixture.Open(t, "scanadmin-update.db")
+	store := scan.NewSQLStore(db)
+	coord := scan.NewCoordinator(store, nil, nil)
+	reg := &scantest.MockRegistry{Scanner: &scantest.MockScanner{IDVal: "lycaon-sca"}}
+	cad := scancadence.New(store, coord, reg, nil, scancfg.DefaultGatesConfig(), nil)
+	applied := 0
+	cad.AttachedRoots = func(context.Context) ([]string, error) {
+		applied++
+		return nil, nil
+	}
+	h := Handler{
+		responses: &httpio.Responder{},
+		Deps: Deps{
+			ModuleRoot: filepath.Join(testutil.RepoRoot(t), "lycaon"),
+			Registry:   reg,
+			Cadence:    cad,
+		},
+	}
+
+	withScannerID := func(r *http.Request, id string) *http.Request {
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("scanner_id", id)
+		return r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
+	}
+
+	patchW := httptest.NewRecorder()
+	patchR := withScannerID(httptest.NewRequest(http.MethodPatch, "/v1/scanners/lycaon-sca", strings.NewReader(`{"enabled":false}`)), "lycaon-sca")
+	patchR.Header.Set("Content-Type", "application/json")
+	h.HandleUpdateScanner(patchW, patchR)
+	if patchW.Code != http.StatusOK {
+		t.Fatalf("PATCH status = %d, want 200 (body=%s)", patchW.Code, patchW.Body.String())
+	}
+
+	delW := httptest.NewRecorder()
+	delR := withScannerID(httptest.NewRequest(http.MethodDelete, "/v1/scanners/lycaon-sca", nil), "lycaon-sca")
+	h.HandleDeleteScanner(delW, delR)
+	if delW.Code != http.StatusNoContent {
+		t.Fatalf("DELETE status = %d, want 204 (body=%s)", delW.Code, delW.Body.String())
+	}
+	if applied != 2 {
+		t.Fatalf("ApplySelection calls = %d, want 2", applied)
+	}
 }
