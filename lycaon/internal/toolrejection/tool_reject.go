@@ -309,7 +309,7 @@ func Amend(err error) (*ToolReject, error) {
 		return nil, err
 	}
 	amended := reject.Clone()
-	if direct, ok := err.(*ToolReject); ok && direct == reject {
+	if direct, ok := err.(*ToolReject); ok && direct == reject { //nolint:errorlint // intentionally checks for an unwrapped *ToolReject; wrapped errors are restated
 		return amended, amended
 	}
 	return amended, Restate(err, amended)

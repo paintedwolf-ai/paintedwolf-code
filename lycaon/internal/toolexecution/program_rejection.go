@@ -14,7 +14,7 @@ func completeNativeRejection(bound toolcontract.BoundOperation, err error) error
 		return err
 	}
 	completed := completedNativeRejection(bound, rejected)
-	if direct, ok := err.(*toolrejection.ToolReject); ok && direct == rejected {
+	if direct, ok := err.(*toolrejection.ToolReject); ok && direct == rejected { //nolint:errorlint // intentionally checks for an unwrapped *ToolReject; wrapped errors are restated
 		return completed
 	}
 	return toolrejection.Restate(err, completed)

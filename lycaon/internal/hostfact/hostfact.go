@@ -74,8 +74,9 @@ func cloneNested(value reflect.Value) reflect.Value {
 			}
 		}
 		return out
+	default:
+		return value
 	}
-	return value
 }
 
 // RolesCoverAll reports whether covered includes every declared session role.

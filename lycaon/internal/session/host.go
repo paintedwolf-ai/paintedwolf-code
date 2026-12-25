@@ -140,6 +140,7 @@ func (m *Host) announceEndedWork() {
 	m.Stops.SetStopped(m.Admission.MaybePromote)
 	m.Runner.SubmissionState.SetChanged(m.Admission.MaybePromote)
 }
+
 // NewHost acquires the session domains and binds their shared resources.
 func NewHost(store *sessionstore.Repositories, modelSources Models, registry tools.ToolRegistry) *Host {
 	client, svc, cfg, tracker := modelSources.Client, modelSources.Provider, modelSources.Limits, modelSources.Cost
