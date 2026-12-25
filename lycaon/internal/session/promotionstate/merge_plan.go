@@ -17,10 +17,10 @@ func (m *Service) Overlaps(open Open) overlayplan.Plan {
 // for a look at the files when something changed since the last one.
 func (m *Service) Plan(ctx context.Context, open Open) (overlayplan.Plan, error) {
 	plan := m.Overlaps(open)
-	if m.landing == nil || open.Lineage == nil || len(plan.Admitted()) == 0 {
+	if m.looks.landing == nil || open.Lineage == nil || len(plan.Admitted()) == 0 {
 		return plan, nil
 	}
-	judged, err := m.judge(ctx, open, plan)
+	judged, err := m.looks.judge(ctx, open, plan)
 	if err != nil {
 		return overlayplan.Plan{}, err
 	}
@@ -31,11 +31,10 @@ func (m *Service) Plan(ctx context.Context, open Open) (overlayplan.Plan, error)
 // files were looked at, results say that they are not judged yet.
 func (m *Service) Published(open Open) overlayplan.Plan {
 	plan := m.Overlaps(open)
-	if m.landing == nil || open.Lineage == nil || len(plan.Admitted()) == 0 {
+	if m.looks.landing == nil || open.Lineage == nil || len(plan.Admitted()) == 0 {
 		return plan
 	}
-	judged, _ := m.published(open, plan)
-	return m.with(open, judged)
+	return m.with(open, m.looks.published(open, plan))
 }
 
 func (m *Service) with(open Open, judged map[string]overlayplan.Judged) overlayplan.Plan {
@@ -55,10 +54,10 @@ func (m *Service) Judged(ctx context.Context, sessionID, jobID string) (judged o
 		return judged, false, err
 	}
 	open, err := m.Read(ctx, sessionID, tasks, m.planSources)
-	if err != nil || m.landing == nil || open.Lineage == nil {
+	if err != nil || m.looks.landing == nil || open.Lineage == nil {
 		return judged, false, err
 	}
-	all, err := m.judge(ctx, open, m.Overlaps(open))
+	all, err := m.looks.judge(ctx, open, m.Overlaps(open))
 	judged, ok = all[jobID]
 	return judged, ok, err
 }

@@ -4,7 +4,6 @@ package promotionstate
 
 import (
 	"context"
-	"sync"
 
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/scopedstore"
@@ -12,27 +11,25 @@ import (
 
 type Service struct {
 	planSources PlanSources
-	landing     Landing
-	republish   func(ctx context.Context, projectID, sessionID string)
 	storedPaths scopedstore.LRU[map[storedKey][]overlayplan.Path]
-
-	// life ends with the engine, and looking counts what runs until then.
-	life    context.Context
-	end     context.CancelFunc
-	looking sync.WaitGroup
-
-	mu      sync.Mutex
-	answers scopedstore.LRU[answer]
-	running map[string][]*look
-	// wanted are the chats whose boards wait for an answer, by what was last read
-	// of them, and queue their order.
-	wanted          map[string]Open
-	queue           []string
-	working, closed bool
+	looks       *looks
 }
 
-func New() *Service {
-	m := &Service{running: map[string][]*look{}, wanted: map[string]Open{}}
-	m.life, m.end = context.WithCancel(context.Background())
-	return m
+func New() *Service { return &Service{looks: newLooks()} }
+
+// SetLanding names what tries landings.
+func (m *Service) SetLanding(landing Landing) { m.looks.landing = landing }
+
+// SetRepublish names what publishes a chat's board again once its results were judged.
+func (m *Service) SetRepublish(publish func(ctx context.Context, projectID, sessionID string)) {
+	m.looks.republish = publish
 }
+
+// Forget ends the looks at a chat and drops what is known of its results.
+func (m *Service) Forget(sessionID string) {
+	m.storedPaths.Delete(sessionID)
+	m.looks.forget(sessionID)
+}
+
+// Close ends every look and waits for them.
+func (m *Service) Close() { m.looks.close() }

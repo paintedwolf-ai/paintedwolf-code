@@ -45,7 +45,7 @@ export function reservationsFor(
   return paths.filter((path) => path.trim());
 }
 
-/** How the worker's held result lands: the files that keep it from landing, the workers whose results go first, and whether the host could not tell. */
+/** What keeps the worker's held result from landing, and the workers whose results go first. */
 export function landingFor(
   board: BoardView | undefined,
   worker: WorkerTask,

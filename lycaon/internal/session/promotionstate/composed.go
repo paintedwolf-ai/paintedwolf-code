@@ -71,8 +71,8 @@ func (e *ComposeRefusedError) Unwrap() error { return e.Err }
 
 // Compose lands results of a chat in turn without writing.
 func (m *Service) Compose(ctx context.Context, open Open, jobIDs []string) (Composed, error) {
-	if m.landing == nil {
+	if m.looks.landing == nil {
 		return Composed{}, errors.New("nothing composes results")
 	}
-	return m.landing.Compose(ctx, open, jobIDs)
+	return m.looks.landing.Compose(ctx, open, jobIDs)
 }

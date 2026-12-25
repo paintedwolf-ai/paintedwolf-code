@@ -25,7 +25,7 @@ type basis struct {
 	proves bool
 }
 
-func (m *Service) basisOf(o Open, plan overlayplan.Plan) basis {
+func basisOf(o Open, plan overlayplan.Plan, landing Landing) basis {
 	identity := sha256.New()
 	at := basis{proves: true}
 	began, seen := time.Now(), map[string]bool{}
@@ -36,7 +36,7 @@ func (m *Service) basisOf(o Open, plan overlayplan.Plan) basis {
 		at.proves = at.proves && err == nil && stored && o.Lineage.CheckpointOf(entry.JobID) != ""
 		_, _ = fmt.Fprintf(identity, "result %q %v %q %q %q %+v %q %v %v %+v %v\n", entry.JobID, settlementOf(*task).settled, task.Status,
 			task.MergeStatus, task.WorkspaceRoot, o.Results[entry.JobID], entry.Reason, entry.Promotable, line.Checkpoints, line.Obstacle, err)
-		_, _ = fmt.Fprintf(identity, "stored %q reviewed %q\n", o.Lineage.CheckpointOf(entry.JobID), m.landing.Reviewed(entry.JobID))
+		_, _ = fmt.Fprintf(identity, "stored %q reviewed %q\n", o.Lineage.CheckpointOf(entry.JobID), landing.Reviewed(entry.JobID))
 		roots := o.Roots[entry.JobID]
 		for _, path := range entry.Paths {
 			in := slices.IndexFunc(roots, func(root projectroot.RootRef) bool { return root.ID == path.RootID && root.Path != "" })

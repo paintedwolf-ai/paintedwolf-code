@@ -4,8 +4,10 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/overlayplan"
+	"github.com/lycaon/lycaon/internal/scopedstore"
 )
 
 // Landing reads how open results land on the project's files. It writes nothing.
@@ -18,14 +20,6 @@ type Landing interface {
 	Compose(ctx context.Context, open Open, jobIDs []string) (Composed, error)
 	// Reviewed identifies the preview that a landing of the job is held to, or is empty.
 	Reviewed(jobID string) string
-}
-
-// SetLanding names what tries landings.
-func (m *Service) SetLanding(landing Landing) { m.landing = landing }
-
-// SetRepublish names what publishes a chat's board again once its results were judged.
-func (m *Service) SetRepublish(publish func(ctx context.Context, projectID, sessionID string)) {
-	m.republish = publish
 }
 
 // answer is how the results of a chat merge, and what that rests on.
@@ -52,20 +46,45 @@ type look struct {
 	err     error
 }
 
+// looks keeps the last answer for each chat, and runs what finds the next one.
+type looks struct {
+	landing   Landing
+	republish func(ctx context.Context, projectID, sessionID string)
+
+	// life ends with the engine, and looking counts what runs until then.
+	life    context.Context
+	end     context.CancelFunc
+	looking sync.WaitGroup
+
+	mu      sync.Mutex
+	answers scopedstore.LRU[answer]
+	running map[string][]*look
+	// wanted are the chats whose boards wait for an answer, by what was last read
+	// of them, and queue their order.
+	wanted          map[string]Open
+	queue           []string
+	working, closed bool
+}
+
+func newLooks() *looks {
+	life, end := context.WithCancel(context.Background())
+	return &looks{life: life, end: end, running: map[string][]*look{}, wanted: map[string]Open{}}
+}
+
 // judge answers for the results as they are when it is asked. It keeps to the last
 // answer while nothing changed, and joins a look that is under way.
-func (m *Service) judge(ctx context.Context, open Open, plan overlayplan.Plan) (map[string]overlayplan.Judged, error) {
-	at := m.basisOf(open, plan)
-	m.mu.Lock()
-	if held, ok := m.answers.Load(open.SessionID); ok && held.basis == at && held.lasts() {
-		m.mu.Unlock()
+func (s *looks) judge(ctx context.Context, open Open, plan overlayplan.Plan) (map[string]overlayplan.Judged, error) {
+	at := basisOf(open, plan, s.landing)
+	s.mu.Lock()
+	if held, ok := s.answers.Load(open.SessionID); ok && held.basis == at && held.lasts() {
+		s.mu.Unlock()
 		return held.judged, nil
 	}
-	if m.closed {
-		m.mu.Unlock()
+	if s.closed {
+		s.mu.Unlock()
 		return nil, context.Canceled
 	}
-	running := m.running[open.SessionID]
+	running := s.running[open.SessionID]
 	i := slices.IndexFunc(running, func(l *look) bool { return at.proves && l.basis == at })
 	var joined *look
 	if i >= 0 {
@@ -73,109 +92,108 @@ func (m *Service) judge(ctx context.Context, open Open, plan overlayplan.Plan) (
 	} else {
 		joined = &look{basis: at, done: make(chan struct{})}
 		var looking context.Context
-		looking, joined.end = context.WithCancel(m.life)
-		m.running[open.SessionID] = append(running, joined)
-		m.looking.Go(func() { m.run(looking, joined, open, plan.Admitted()) })
+		looking, joined.end = context.WithCancel(s.life)
+		s.running[open.SessionID] = append(running, joined)
+		s.looking.Go(func() { s.run(looking, joined, open, plan.Admitted()) })
 	}
 	joined.waiting++
-	m.mu.Unlock()
+	s.mu.Unlock()
 	select {
 	case <-joined.done:
 		return joined.judged, joined.err
 	case <-ctx.Done():
-		m.mu.Lock()
-		defer m.mu.Unlock()
+		s.mu.Lock()
+		defer s.mu.Unlock()
 		if joined.waiting--; joined.waiting == 0 {
-			m.leave(open.SessionID, joined)
+			s.leave(open.SessionID, joined)
 		}
 		return nil, ctx.Err()
 	}
 }
 
-func (m *Service) run(ctx context.Context, l *look, open Open, jobIDs []string) {
-	l.judged, l.err = m.landing.Judge(ctx, open, jobIDs)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if l.err == nil && slices.Contains(m.running[open.SessionID], l) {
-		m.answers.Store(open.SessionID, answer{l.basis, l.judged})
+func (s *looks) run(ctx context.Context, l *look, open Open, jobIDs []string) {
+	l.judged, l.err = s.landing.Judge(ctx, open, jobIDs)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if l.err == nil && slices.Contains(s.running[open.SessionID], l) {
+		s.answers.Store(open.SessionID, answer{l.basis, l.judged})
 	}
-	m.leave(open.SessionID, l)
+	s.leave(open.SessionID, l)
 	close(l.done)
 }
 
 // leave ends a look, so that nobody joins it. The caller holds mu.
-func (m *Service) leave(sessionID string, l *look) {
+func (s *looks) leave(sessionID string, l *look) {
 	l.end()
-	left := slices.DeleteFunc(slices.Clone(m.running[sessionID]), func(at *look) bool { return at == l })
-	if m.running[sessionID] = left; len(left) == 0 {
-		delete(m.running, sessionID)
+	left := slices.DeleteFunc(slices.Clone(s.running[sessionID]), func(at *look) bool { return at == l })
+	if s.running[sessionID] = left; len(left) == 0 {
+		delete(s.running, sessionID)
 	}
 }
 
 // published is the last answer if nothing changed since. If something did, it asks
 // for a look, after which the board is published again.
-func (m *Service) published(open Open, plan overlayplan.Plan) (map[string]overlayplan.Judged, bool) {
-	at := m.basisOf(open, plan)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if held, ok := m.answers.Load(open.SessionID); ok && held.basis == at {
-		return held.judged, true
+func (s *looks) published(open Open, plan overlayplan.Plan) map[string]overlayplan.Judged {
+	at := basisOf(open, plan, s.landing)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if held, ok := s.answers.Load(open.SessionID); ok && held.basis == at {
+		return held.judged
 	}
-	if m.closed {
-		return nil, false
+	if s.closed {
+		return nil
 	}
-	if _, waits := m.wanted[open.SessionID]; !waits {
-		m.queue = append(m.queue, open.SessionID)
+	if _, waits := s.wanted[open.SessionID]; !waits {
+		s.queue = append(s.queue, open.SessionID)
 	}
-	m.wanted[open.SessionID] = open
-	if !m.working {
-		m.working = true
-		m.looking.Go(m.work)
+	s.wanted[open.SessionID] = open
+	if !s.working {
+		s.working = true
+		s.looking.Go(s.work)
 	}
-	return nil, false
+	return nil
 }
 
 // work looks at the chats whose boards wait for an answer, one after the other.
-func (m *Service) work() {
+func (s *looks) work() {
 	for {
-		m.mu.Lock()
-		if len(m.queue) == 0 || m.closed {
-			m.working = false
-			m.mu.Unlock()
+		s.mu.Lock()
+		if len(s.queue) == 0 || s.closed {
+			s.working = false
+			s.mu.Unlock()
 			return
 		}
-		sessionID := m.queue[0]
-		open, waits := m.wanted[sessionID]
-		m.queue = m.queue[1:]
-		delete(m.wanted, sessionID)
-		m.mu.Unlock()
+		sessionID := s.queue[0]
+		open, waits := s.wanted[sessionID]
+		s.queue = s.queue[1:]
+		delete(s.wanted, sessionID)
+		s.mu.Unlock()
 		if !waits {
 			continue
 		}
-		if _, err := m.judge(m.life, open, overlayplan.Build(sessionID, open.Tasks, open.sources())); err == nil && m.republish != nil {
-			m.republish(m.life, open.Tasks[0].ProjectID, sessionID)
+		if _, err := s.judge(s.life, open, overlayplan.Build(sessionID, open.Tasks, open.sources())); err == nil && s.republish != nil {
+			s.republish(s.life, open.Tasks[0].ProjectID, sessionID)
 		}
 	}
 }
 
-// Forget ends the looks at a chat and drops what is known of its results.
-func (m *Service) Forget(sessionID string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.storedPaths.Delete(sessionID)
-	m.answers.Delete(sessionID)
-	delete(m.wanted, sessionID)
-	for _, l := range m.running[sessionID] {
+// forget ends the looks at a chat and drops its answer.
+func (s *looks) forget(sessionID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.answers.Delete(sessionID)
+	delete(s.wanted, sessionID)
+	for _, l := range s.running[sessionID] {
 		l.end()
 	}
-	delete(m.running, sessionID)
+	delete(s.running, sessionID)
 }
 
-// Close ends every look and waits for them.
-func (m *Service) Close() {
-	m.mu.Lock()
-	m.closed = true
-	m.mu.Unlock()
-	m.end()
-	m.looking.Wait()
+// close ends every look and waits for them.
+func (s *looks) close() {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+	s.end()
+	s.looking.Wait()
 }
