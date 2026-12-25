@@ -3,7 +3,7 @@ import { flush } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LycaonClient } from "../../api/client.ts";
-import type { ModelPolicy, ModelPolicyPatch, SettingsLimitsPatch, SettingsLimitsResponse, UpdateReviewSettingsRequest } from "../../api/types.ts";
+import type { ContentReviewRule, ModelPolicy, ModelPolicyPatch, SettingsLimitsPatch, SettingsLimitsResponse, UpdateReviewSettingsRequest } from "../../api/types.ts";
 import { createProjectSettingsStore, createSettingsStore, type ProjectSettingsStore } from "../../store/settings-store.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { ModelsEditor } from "../model/ModelsEditor.tsx";
@@ -60,7 +60,11 @@ const PANELS: Record<string, Panel> = {
 };
 
 function panelHost() {
-  const held = { review_paths: [{ path: "original" }], limits, policy };
+  const held: { review_paths: ContentReviewRule[]; limits: SettingsLimitsResponse; policy: ModelPolicy } = {
+    review_paths: [{ path: "original" }],
+    limits,
+    policy,
+  };
   let answer: (() => void) | undefined;
   const hold = <T,>(apply: () => T) => new Promise<T>((resolve) => {
     const result = apply();
