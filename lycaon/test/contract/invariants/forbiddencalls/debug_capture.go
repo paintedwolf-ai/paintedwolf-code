@@ -13,10 +13,12 @@ import (
 )
 
 var debugCapture = []invariants.Invariant{{
-	// Capture filenames and their redirect variables are spelled once, in
-	// internal/debugpaths.
 	Name:    "debug-capture-names-live-in-debugpaths",
+	Claim:   "Capture filenames and their redirect variables are spelled once, in internal/debugpaths.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/debugpaths", "Files"), invariants.Decl("internal/debugpaths", "FullDebugEnv")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/debugpaths/debugpaths.go:<package>", Reason: "the debug capture catalog declares the names and switches"},
+	},
 	Check: func(r *invariants.Run) {
 		names := map[string]bool{debugpaths.FullDebugEnv: true, debugpaths.SessionDirEnv: true}
 		files := debugpaths.Files()
@@ -29,12 +31,9 @@ var debugCapture = []invariants.Invariant{{
 			}
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config", "test") {
-			if invariants.Under(f, "internal/debugpaths") {
-				continue
-			}
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
 				if names[value] {
-					r.ReportAt(lit.Pos(), "spells %s; use internal/debugpaths", value)
+					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "spells %s; use internal/debugpaths", value)
 				}
 			})
 		}
@@ -42,9 +41,8 @@ var debugCapture = []invariants.Invariant{{
 }}
 
 var debugSwitch = []invariants.Invariant{{
-	// Every *DebugEnabled gate delegates to debugpaths.Enabled, which honours
-	// the main switch, so LYCAON_DEBUG_ALL reaches every capture.
 	Name:    "debug-gates-delegate-to-the-chokepoint",
+	Claim:   "Every *DebugEnabled gate delegates to debugpaths.Enabled, which honours the main switch, so LYCAON_DEBUG_ALL reaches every capture.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/debugpaths", "Enabled"), invariants.Func("internal/debugpaths", "FullDebugEnabled")},
 	Check: func(r *invariants.Run) {
 		enabledDecl := r.Declaration("internal/debugpaths", "Enabled")
@@ -56,7 +54,7 @@ var debugSwitch = []invariants.Invariant{{
 			}
 		}, invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/debugpaths", Name: "FullDebugEnabled"})
 		if !honours {
-			r.Report("debugpaths.Enabled must call FullDebugEnabled")
+			r.ReportAt(enabled.Pos(), enabledDecl.File.Site(enabled.Pos()), "debugpaths.Enabled must call FullDebugEnabled")
 		}
 		gates := 0
 		enabledTarget := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/debugpaths", Name: "Enabled"}
@@ -73,30 +71,26 @@ var debugSwitch = []invariants.Invariant{{
 					}
 				}, enabledTarget)
 				if !delegates {
-					r.ReportAt(fn.Pos(), "%s must return debugpaths.Enabled(...)", fn.Name.Name)
+					r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "%s must return debugpaths.Enabled(...)", fn.Name.Name)
 				}
 			})
 		}
 		r.Expect(gates, "*DebugEnabled gates in internal/observability")
 	},
 }, {
-	// Debug toggles are read through debugpaths, never os.Getenv.
-	// Call-only: value uses (such as an injected lookup) have no argument to inspect.
+	// A value use, such as an injected lookup, has no argument to inspect.
 	Name:    "no-direct-debug-toggle-getenv",
+	Claim:   "Debug toggles are read through debugpaths, never os.Getenv.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/debugpaths", "FullDebugEnv")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/debugpaths/debugpaths.go:FullDebugEnabled", Reason: "reads the main switch for the shared debug gate"},
+	},
 	Check: func(r *invariants.Run) {
 		getenv := invariants.Identity{Pkg: "os", Name: "Getenv"}
 		for _, pkg := range r.TypedPackages("internal", "cmd", "pkg", "config") {
 			syntax := pkg.Syntax()
 			for i, f := range pkg.Files {
-				if invariants.Under(f, "internal/debugpaths") {
-					continue
-				}
-				r.RefsTo(f, syntax[i], func(ref invariants.Reference) {
-					if ref.Use != invariants.RefCall {
-						return
-					}
-					call := ref.Node.(*ast.CallExpr)
+				r.CallsTo(f, syntax[i], invariants.AcceptUse("an environment reader alone does not select a debug toggle"), func(call *ast.CallExpr, _ invariants.Identity) {
 					if len(call.Args) != 1 {
 						return
 					}
@@ -106,7 +100,7 @@ var debugSwitch = []invariants.Invariant{{
 					}
 					env := constant.StringVal(tv.Value)
 					if env == debugpaths.FullDebugEnv || strings.HasPrefix(env, "LYCAON_") && strings.HasSuffix(env, "_DEBUG") {
-						r.ReportAt(call.Pos(), "os.Getenv(%q); read it through debugpaths", env)
+						r.ReportAt(call.Pos(), f.Site(call.Pos()), "os.Getenv(%q); read it through debugpaths", env)
 					}
 				}, getenv)
 			}
@@ -115,18 +109,18 @@ var debugSwitch = []invariants.Invariant{{
 }}
 
 var overlayDir = []invariants.Invariant{{
-	// Protected settings paths share one overlay directory definition.
 	Name:    "overlay-dir-name-has-one-definition",
+	Claim:   "Protected settings paths share one overlay directory definition.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/settingsoverlay", "DirName"), invariants.GoPath("internal/settingsoverlay/basenames.go")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/settingsoverlay/basenames.go:DirName", Reason: "defines the overlay directory name"},
+	},
 	Check: func(r *invariants.Run) {
 		name := settingsoverlay.DirName()
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config", "test") {
-			if f.Rel == "internal/settingsoverlay/basenames.go" {
-				continue
-			}
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
 				if value == name {
-					r.ReportAt(lit.Pos(), "spells the overlay directory %q; use settingsoverlay.DirName()", name)
+					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "spells the overlay directory %q; use settingsoverlay.DirName()", name)
 				}
 			})
 		}
@@ -143,41 +137,39 @@ const markerBoundaries = "\"`'^"
 
 var frontendText = []invariants.Invariant{{
 	Name:    "host-markers-have-one-spelling",
+	Claim:   "Host markers have one spelling in internal/hostmarker so producers and consumers agree.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/hostmarker")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/hostmarker/hostmarker.go:<package>", Reason: "defines the markers shared by producers and consumers"},
+	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			if invariants.Under(f, "internal/hostmarker") {
-				continue
-			}
 			for _, marker := range guardedMarkers {
-				if spellsMarker(string(f.Bytes()), marker) {
-					r.Report("%s spells the host marker %q", f.Rel, marker)
+				if offset := markerOffset(string(f.Bytes()), marker); offset >= 0 {
+					pos := f.Syntax().FileStart + token.Pos(offset)
+					r.ReportAt(pos, f.Site(pos), "%s spells the host marker %q", f.Rel, marker)
 				}
 			}
 		}
 	},
 }, {
-	// Display text is cut by internal/runeclamp, on rune boundaries; a slice
-	// with a marker appended can emit invalid UTF-8.
 	Name:    "elision-markers-come-from-runeclamp",
+	Claim:   "Display text is cut by internal/runeclamp, on rune boundaries; a slice with a marker appended can emit invalid UTF-8.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/runeclamp", "Clamp")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
-			if invariants.Under(f, "internal/runeclamp") {
-				continue
-			}
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				bin, ok := n.(*ast.BinaryExpr)
 				if ok && bin.Op == token.ADD && (isElisionMarker(bin.X) || isElisionMarker(bin.Y)) && (slicesString(bin.X) || slicesString(bin.Y)) {
-					r.ReportAt(bin.Pos(), "cuts text by offset and appends an elision marker; use internal/runeclamp")
+					r.ReportAt(bin.Pos(), f.Site(bin.Pos()), "cuts text by offset and appends an elision marker; use internal/runeclamp")
 				}
 				return true
 			})
 		}
 	},
 }, {
-	// The visual store writes under the injected artifacts directory only.
 	Name:    "visual-store-has-no-home-paths",
+	Claim:   "The visual store writes under the injected artifacts directory only.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/visual")},
 	Check: func(r *invariants.Run) {
 		needles := []string{
@@ -190,11 +182,12 @@ var frontendText = []invariants.Invariant{{
 		userHomeDir := invariants.Identity{Pkg: "os", Name: "UserHomeDir"}
 		for _, f := range r.GoFiles(invariants.Production, "internal/visual") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "os.UserHomeDir; inject the artifacts directory")
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "os.UserHomeDir; inject the artifacts directory")
 			}, userHomeDir)
 			for _, needle := range needles {
-				if strings.Contains(string(f.Bytes()), needle) {
-					r.Report("%s hardcodes the home path %q; inject the artifacts directory", f.Rel, needle)
+				if offset := strings.Index(string(f.Bytes()), needle); offset >= 0 {
+					pos := f.Syntax().FileStart + token.Pos(offset)
+					r.ReportAt(pos, f.Site(pos), "%s hardcodes the home path %q; inject the artifacts directory", f.Rel, needle)
 				}
 			}
 		}
@@ -202,7 +195,7 @@ var frontendText = []invariants.Invariant{{
 }}
 
 func isElisionMarker(expr ast.Expr) bool {
-	value, ok := invariants.StringLit(expr)
+	value, ok := invariants.LiteralString(expr)
 	return ok && (value == "…" || value == "...")
 }
 
@@ -211,23 +204,23 @@ func slicesString(expr ast.Expr) bool {
 	return ok && slice.High != nil
 }
 
-func spellsMarker(body, marker string) bool {
+func markerOffset(body, marker string) int {
 	for offset := 0; ; {
 		idx := strings.Index(body[offset:], marker)
 		if idx < 0 {
-			return false
+			return -1
 		}
 		at := offset + idx
 		offset = at + 1
 		if at == 0 {
-			return true
+			return at
 		}
 		if strings.ContainsRune(markerBoundaries, rune(body[at-1])) {
-			return true
+			return at
 		}
 		// A `\n` escape immediately before the marker, inside one literal.
 		if at >= 2 && body[at-1] == 'n' && body[at-2] == '\\' {
-			return true
+			return at
 		}
 	}
 }

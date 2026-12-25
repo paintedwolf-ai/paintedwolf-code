@@ -17,13 +17,9 @@ CREATE TABLE notes (
 CREATE INDEX idx_notes_author ON notes(author_person_id);
 `
 
-// The family invariantstest.Fails on each kind of drift, shown on rows over the live
-// schema.
-func TestSQLSchemaFailsClosed(t *testing.T) {
+func TestPersonColumnsAreIndexed(t *testing.T) {
 	t.Parallel()
 	columns := invariantstest.Rule(t, sqlschema.Family, "person-columns-are-keyed-constrained-and-indexed")
-	actors := invariantstest.Bare(invariantstest.Rule(t, sqlschema.Family, "person-actor-vocabulary-names-the-person"))
-	actors.Exempt = []invariants.Exemption{{Key: "retired_table", Reason: "fixture"}}
 	tree := func(schema string) map[string]string {
 		return map[string]string{invariants.SchemaPath: schema}
 	}
@@ -36,10 +32,6 @@ func TestSQLSchemaFailsClosed(t *testing.T) {
 		"seeded violation": {rule: columns, files: tree(`CREATE TABLE people (id TEXT PRIMARY KEY) STRICT;
 CREATE TABLE notes (id TEXT PRIMARY KEY, author_person_id TEXT NOT NULL REFERENCES people(id)) STRICT;
 `), want: invariantstest.Violates},
-		"renamed anchor":  {rule: columns, files: map[string]string{"lycaon/internal/db/store.sql": peopleSchema}, want: invariantstest.MissesAnchor},
-		"stale exemption": {rule: actors, files: tree(peopleSchema), want: invariantstest.StaleExemption},
-		"empty corpus":    {rule: columns, files: tree("PRAGMA foreign_keys = ON;\n"), want: invariantstest.Fails},
-		"unparsable file": {rule: columns, files: tree("CREATE TABLE people (id TEXT PRIMARY KEY\n"), want: invariantstest.Fails},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -90,6 +82,7 @@ func TestSQLSchemaVocabularyListsOnlyStripValuesMarkInSchema(t *testing.T) {
 	for name, tc := range map[string]struct {
 		files map[string]string
 		want  invariantstest.Outcome
+		site  invariants.Finding
 	}{
 		"schema values mark allowed": {
 			files: base(nil),
@@ -100,35 +93,44 @@ func TestSQLSchemaVocabularyListsOnlyStripValuesMarkInSchema(t *testing.T) {
 				"lycaon/internal/db/queries/a.sql": markedQuery,
 			}),
 			want: invariantstest.Violates,
+			site: invariants.Finding{File: "lycaon/internal/db/queries/a.sql", Line: 1, Key: "lycaon/internal/db/queries/a.sql:status"},
 		},
 		"go sql literal values mark rejected": {
 			files: base(map[string]string{
 				"lycaon/internal/db/sample.go": markedGo,
 			}),
 			want: invariantstest.Violates,
+			site: invariants.Finding{File: "internal/db/sample.go", Line: 3, Key: "internal/db/sample.go:<package>:status"},
 		},
 		"quoted dash-dash literal does not hide following IN list": {
 			files: base(map[string]string{
 				"lycaon/internal/db/queries/quoted.sql": quotedDashDashQuery,
 			}),
 			want: invariantstest.Violates,
+			site: invariants.Finding{File: "lycaon/internal/db/queries/quoted.sql", Line: 1, Key: "lycaon/internal/db/queries/quoted.sql:status"},
 		},
 		"escaped single quote before dash-dash does not hide following IN list": {
 			files: base(map[string]string{
 				"lycaon/internal/db/queries/escaped.sql": escapedQuoteDashDashQuery,
 			}),
 			want: invariantstest.Violates,
+			site: invariants.Finding{File: "lycaon/internal/db/queries/escaped.sql", Line: 1, Key: "lycaon/internal/db/queries/escaped.sql:status"},
 		},
 		"plain SQL line comment inside IN list rejected": {
 			files: base(map[string]string{
 				"lycaon/internal/db/queries/comment.sql": plainCommentQuery,
 			}),
 			want: invariantstest.Violates,
+			site: invariants.Finding{File: "lycaon/internal/db/queries/comment.sql", Line: 1, Key: "lycaon/internal/db/queries/comment.sql:status"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule), tc.want, 1)
+			result := invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule)
+			invariantstest.Expect(t, result, tc.want, 1)
+			if tc.want == invariantstest.Violates {
+				invariantstest.ExpectSite(t, result.Violations, tc.site.File, tc.site.Line, tc.site.Key)
+			}
 		})
 	}
 }

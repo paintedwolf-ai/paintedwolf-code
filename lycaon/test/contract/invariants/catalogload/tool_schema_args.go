@@ -1,18 +1,18 @@
 package catalogload
 
 import (
-	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/paintedwolf-ai/snib"
 
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
 var toolSchemaArgs = []invariants.Invariant{{
-	// Every tool and every schema property, nested and $defs fragments
-	// included, carries a description the model can read.
 	Name:    "tool-schema-properties-are-described",
+	Claim:   "Each tool argument property must declare its description.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/toolschema", "LoadSchemaDirWithOperations")},
 	Check: func(r *invariants.Run) {
 		cfg, err := toolschema.LoadSchemaDirWithOperations(r.Path(schemasDir))
@@ -23,54 +23,42 @@ var toolSchemaArgs = []invariants.Invariant{{
 			names = append(names, name)
 		}
 		sort.Strings(names)
-		var violations []string
 		for _, name := range names {
 			entry := cfg.Tools[name]
+			site := schemaSite(r, name)
 			if strings.TrimSpace(entry.Description) == "" {
-				violations = append(violations, fmt.Sprintf("%s: tool description is empty", name))
+				r.ReportInput(site, "%s: tool description is empty", name)
 			}
-			collectUndescribedProperties(name, "", entry.Schema, &violations)
-			if defs, ok := entry.Schema["$defs"].(map[string]any); ok {
-				collectUndescribedProperties(name, "$defs", map[string]any{"properties": defs}, &violations)
+			if entry.Schema == nil {
+				continue
 			}
-		}
-		for _, v := range violations {
-			r.Report("%s", v)
+			doc := invariants.YAML(r, site.File).Child(r, "schema")
+			checkProperties(r, name, doc, "properties")
+			checkProperties(r, name+".$defs", doc, "$defs")
 		}
 	},
 }}
 
-func collectUndescribedProperties(tool, prefix string, node map[string]any, out *[]string) {
-	if node == nil {
-		return
-	}
-	props, _ := node["properties"].(map[string]any)
-	if props == nil {
-		return
-	}
-	keys := make([]string, 0, len(props))
-	for k := range props {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		path := key
-		if prefix != "" {
-			path = prefix + "." + key
-		}
-		raw := props[key]
+func checkProperties(r *invariants.Run, prefix string, doc invariants.Document, group string) {
+	var obj map[string]any
+	r.Must(doc.Node.Decode(&obj))
+	props, _ := obj[group].(map[string]any)
+	for key, raw := range props {
+		name := prefix + "." + key
+		node := doc.Child(r, group, key)
+		site := snib.InputSite{File: doc.File, Line: node.Node.Line, Key: name}
 		child, ok := raw.(map[string]any)
 		if !ok {
-			*out = append(*out, fmt.Sprintf("%s.%s: property schema must be a map with description", tool, path))
+			r.ReportInput(site, "%s: property schema must be a map with description", name)
 			continue
 		}
 		desc, _ := child["description"].(string)
 		if strings.TrimSpace(desc) == "" {
-			*out = append(*out, fmt.Sprintf("%s.%s", tool, path))
+			r.ReportInput(site, "%s: missing description", name)
 		}
-		collectUndescribedProperties(tool, path, child, out)
-		if items, ok := child["items"].(map[string]any); ok {
-			collectUndescribedProperties(tool, path+"[]", items, out)
+		checkProperties(r, name, node, "properties")
+		if _, ok := child["items"].(map[string]any); ok {
+			checkProperties(r, name+"[]", node.Child(r, "items"), "properties")
 		}
 	}
 }

@@ -11,11 +11,11 @@ const (
 	policyCodeGenerated = "internal/policycode/codes.generated.go"
 )
 
-// PolicyCodeID resolves expr to the code identifier it names: a string
-// literal, or a generated policycode variable or its String(), by the
+// PolicyCodeID resolves expr to the code identifier it names: a constant
+// string, or a generated policycode variable or its String(), by the
 // identifier its generated declaration holds.
 func PolicyCodeID(r *Run, f *GoFile, expr ast.Expr) (string, bool) {
-	if id, ok := StringLit(expr); ok {
+	if id, status := r.StringValue(f, expr, AcceptUse("a runtime code comes from a typed refusal")); status == StringConstant {
 		return id, true
 	}
 	if call, ok := ast.Unparen(expr).(*ast.CallExpr); ok && len(call.Args) == 0 {
