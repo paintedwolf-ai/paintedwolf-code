@@ -331,7 +331,7 @@ func resolveOverlayDisposition(
 			return OverlayPending
 		}
 		switch latestJob.MergeStatus {
-		case api.WorkerMergeStatusPending:
+		case api.WorkerMergeStatusPending, api.WorkerMergeStatusRebasing:
 			if isPendingWriteOverlay(*latestJob) {
 				return OverlayPending
 			}
@@ -339,7 +339,7 @@ func resolveOverlayDisposition(
 			return OverlayLanded
 		case api.WorkerMergeStatusRejected:
 			return OverlayRejected
-		case api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing, api.WorkerMergeStatusOrphaned, api.WorkerMergeStatusAborted:
+		case api.WorkerMergeStatusApplying, api.WorkerMergeStatusOrphaned, api.WorkerMergeStatusAborted:
 		}
 	}
 	if facts.ShelvedChanges {

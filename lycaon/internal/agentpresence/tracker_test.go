@@ -222,8 +222,8 @@ func deliver(t *testing.T, tracker *Tracker, topic api.EventTopic, payload any) 
 func TestWorkerDraftsProgressAndSettle(t *testing.T) {
 	selected := 0
 	for _, landing := range api.WorkerMergeStatusInFlightValues() {
-		// Pending is the ready edge before the first attempt.
-		if landing == api.WorkerMergeStatusPending {
+		// These are ready: nothing lands them yet.
+		if landing.IsUnclaimed() {
 			continue
 		}
 		for _, end := range api.AllWorkerMergeStatusValues() {
@@ -288,6 +288,12 @@ func verifyWorkerDraftLifecycle(t *testing.T, landing, end api.WorkerMergeStatus
 	if got := state(); got != api.AgentWorkerDraftStateReady {
 		t.Fatalf("unknown phase changed ready draft to %s", got)
 	}
+	for _, waiting := range api.WorkerMergeStatusUnclaimedValues() {
+		advance(waiting)
+		if got := state(); got != api.AgentWorkerDraftStateReady {
+			t.Fatalf("while %s state = %s", waiting, got)
+		}
+	}
 	advance(landing)
 	if got := state(); got != api.AgentWorkerDraftStateLanding {
 		t.Fatalf("while %s state = %s", landing, got)
@@ -301,6 +307,45 @@ func verifyWorkerDraftLifecycle(t *testing.T, landing, end api.WorkerMergeStatus
 	if len(snapshot(tracker).Sessions) != 0 {
 		t.Fatalf("job settled as %s left presence", end)
 	}
+}
+
+// A finished draft is ready only while the host would land its result, also when the
+// host said so before the job's completion arrived.
+func TestAFinishedDraftFollowsHowItsResultLands(t *testing.T) {
+	tracker, _, rec := newFixture()
+	ctx := t.Context()
+	clash, own := Target{RootID: "root", Path: "a.go"}, Target{RootID: "root", Path: "own.go"}
+	tracker.SetDrafts(fakeDrafts{"job-1": {{Target: clash}, {Target: own}}})
+	complete := func(status api.WorkerMergeStatus) {
+		deliver(t, tracker, api.EventTopicWorker, api.WorkerEvent{WorkerID: "job-1", ParentSessionID: "chat", Status: api.WorkerStatusComplete, MergeStatus: status})
+	}
+	check := func(when string, wantClash, wantOwn api.AgentWorkerDraftState) {
+		t.Helper()
+		states := map[string]api.AgentWorkerDraftState{}
+		for _, draft := range rec.last(t).Presence.WorkerDrafts {
+			states[draft.Path] = draft.State
+		}
+		if len(states) != 2 || states[clash.Path] != wantClash || states[own.Path] != wantOwn {
+			t.Fatalf("%s the drafts stand as %v, want %s and %s", when, states, wantClash, wantOwn)
+		}
+	}
+	const ready, held, conflicting = api.AgentWorkerDraftStateReady, api.AgentWorkerDraftStateHeld, api.AgentWorkerDraftStateConflicting
+	refused := map[string]Refusal{"job-1": {Conflicts: []Target{clash}}}
+
+	tracker.ResultsJudged(ctx, "chat", refused, nil)
+	complete(api.WorkerMergeStatusPending)
+	check("judged before it completed", conflicting, held)
+	tracker.ResultsJudged(ctx, "chat", nil, []string{"job-1"})
+	check("while it is judged again", conflicting, held)
+	tracker.ResultsJudged(ctx, "chat", nil, nil)
+	check("once it lands", ready, ready)
+	tracker.ResultsJudged(ctx, "chat", map[string]Refusal{"job-1": {}}, nil)
+	check("without a conflict of its own", held, held)
+	complete(api.WorkerMergeStatusApplying)
+	tracker.ResultsJudged(ctx, "chat", refused, nil)
+	check("while it lands", api.AgentWorkerDraftStateLanding, api.AgentWorkerDraftStateLanding)
+	complete(api.WorkerMergeStatusRebasing)
+	check("after a landing that conflicted", conflicting, held)
 }
 
 // A promotion that was pending when the host stopped still shows its drafts.

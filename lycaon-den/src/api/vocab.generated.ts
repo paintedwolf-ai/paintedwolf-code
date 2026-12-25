@@ -299,6 +299,7 @@ import type {
   WorkerBlockerClass,
   WorkerDependencyState,
   WorkerInstructOutcome,
+  WorkerMergeOutlook,
   WorkerMergeStatus,
   WorkerMessageBlockReason,
   WorkerMessageReadState,
@@ -440,6 +441,8 @@ export const AGENT_WORKER_DRAFT_STATE = {
   RESERVED: "reserved",
   DRAFTING: "drafting",
   READY: "ready",
+  HELD: "held",
+  CONFLICTING: "conflicting",
   LANDING: "landing",
 } as const satisfies Record<string, AgentWorkerDraftState>;
 
@@ -3113,6 +3116,12 @@ export const WORKER_INSTRUCT_OUTCOME = {
   STARTED: "started",
 } as const satisfies Record<string, WorkerInstructOutcome>;
 
+export const WORKER_MERGE_OUTLOOK = {
+  JUDGED: "judged",
+  PENDING: "pending",
+  UNKNOWN: "unknown",
+} as const satisfies Record<string, WorkerMergeOutlook>;
+
 export const WORKER_MERGE_STATUS = {
   PENDING: "pending",
   APPLYING: "applying",
@@ -3141,7 +3150,6 @@ export const WORKER_MESSAGE_SENDER_ROLE = {
 } as const satisfies Record<string, WorkerMessageSenderRole>;
 
 export const WORKER_PROMOTE_CONFLICT_TIER = {
-  LINE_SHIFT: "line_shift",
   OVERLAPPING_EDIT: "overlapping_edit",
   ARTIFACT: "artifact",
 } as const satisfies Record<string, WorkerPromoteConflictTier>;

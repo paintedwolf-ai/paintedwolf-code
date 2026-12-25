@@ -182,7 +182,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		enqueuedID, err := deps.Queue.Enqueue(ctx, task)
 		if err != nil {
 			if discardOnFail {
-				if discardErr := deps.WorkerRecords.Discard(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "worker"), created.WorkerID); discardErr != nil {
+				if discardErr := deps.WorkerRecords.Discard(ctx, CoordinatorActor(tctx), taskWorkerOp(tctx, "worker"), created.WorkerID); discardErr != nil {
 					return "", errors.Join(err, discardErr)
 				}
 			}
@@ -199,10 +199,10 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		}
 		var reviewed api.ResultWorkerState
 		if subject != nil {
-			if err := deps.Reviews.ReviewStarted(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "review"), *subject); err != nil {
+			if err := deps.Reviews.ReviewStarted(ctx, CoordinatorActor(tctx), taskWorkerOp(tctx, "review"), *subject); err != nil {
 				return "", err
 			}
-			reviewed = resultWorkerState(ctx, deps.Reviews, coordinatorActor(tctx), subject.ResultID)
+			reviewed = ReadResultWorkerState(ctx, deps.Reviews, CoordinatorActor(tctx), subject.ResultID)
 		}
 		if err := deps.Queue.ReleaseAdmitted(ctx, task.ID); err != nil {
 			return "", err

@@ -72,7 +72,7 @@ func applyPlannedWorkerTask(
 		mode = string(scope.Mode)
 		paths = scope.Paths
 	}
-	w, mergedAfter, ok, err := deps.Plan.PreparePlannedTask(ctx, coordinatorActor(tctx), projectID, workID, mode, paths, after)
+	w, mergedAfter, ok, err := deps.Plan.PreparePlannedTask(ctx, CoordinatorActor(tctx), projectID, workID, mode, paths, after)
 	if err != nil || !ok {
 		return nil, after, files, err
 	}
@@ -102,14 +102,14 @@ func ensureTaskWorker(
 ) (workerrecords.WorkerReceipt, bool, error) {
 	if planned != nil {
 		if !reflect.DeepEqual(charter, planned.Charter) {
-			if _, err := deps.WorkerRecords.SetCharter(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "brief"), planned.ID, charter); err != nil {
+			if _, err := deps.WorkerRecords.SetCharter(ctx, CoordinatorActor(tctx), taskWorkerOp(tctx, "brief"), planned.ID, charter); err != nil {
 				return workerrecords.WorkerReceipt{}, false, err
 			}
 		}
 		return workerrecords.WorkerReceipt{WorkerID: planned.ID, Name: planned.Name}, false, nil
 	}
 	if task.WorkflowRunID != "" && task.WorkflowWorkID != "" {
-		if err := deps.Plan.SupersedeSettledWorkflowWorker(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "supersede"), task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID); err != nil {
+		if err := deps.Plan.SupersedeSettledWorkflowWorker(ctx, CoordinatorActor(tctx), taskWorkerOp(tctx, "supersede"), task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID); err != nil {
 			return workerrecords.WorkerReceipt{}, false, err
 		}
 	}
@@ -152,7 +152,7 @@ func createTaskWorker(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCon
 			}
 		}
 	}
-	receipt, err := deps.WorkerRecords.CreateWorker(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "worker"), workerrecords.WorkerSpec{
+	receipt, err := deps.WorkerRecords.CreateWorker(ctx, CoordinatorActor(tctx), taskWorkerOp(tctx, "worker"), workerrecords.WorkerSpec{
 		Name: name, AgentType: task.AgentType, ScopeMode: mode, Charter: charter,
 		BaseSHA:       baseSHA,
 		WorkflowRunID: task.WorkflowRunID, WorkflowPhase: task.WorkflowPhase, WorkflowWorkID: task.WorkflowWorkID,
@@ -167,7 +167,7 @@ func createTaskWorker(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCon
 // to subject for a reviewer, and returns the worker's name. A replayed task
 // call finds the worker and round its first call created.
 func startWorkerRound(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, task api.WorkerTask, created *workerrecords.WorkerReceipt, subject *workerrecords.ReviewSubject) (string, error) {
-	actor := coordinatorActor(tctx)
+	actor := CoordinatorActor(tctx)
 	if round, admitted, err := deps.WorkerRecords.RoundByJob(ctx, task.ID); err != nil {
 		return "", err
 	} else if admitted {
@@ -257,7 +257,7 @@ func bindReviewSubject(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCo
 	case workflowWorkID != "":
 		return nil, invalid("review_excludes_workflow_work_id")
 	}
-	subject, err := deps.Reviews.Review(ctx, coordinatorActor(tctx), handle)
+	subject, err := deps.Reviews.Review(ctx, CoordinatorActor(tctx), handle)
 	if err != nil {
 		return nil, reviewReject(handle, err)
 	}
@@ -269,7 +269,7 @@ func bindReviewSubject(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCo
 // into its job. A prerequisite follows its producer's later rounds on its
 // own, so the latest round is where it starts.
 func resolveTaskAddresses(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, after []string, scope *api.TaskScope) ([]string, error) {
-	actor := coordinatorActor(tctx)
+	actor := CoordinatorActor(tctx)
 	jobs := make([]string, 0, len(after))
 	for _, name := range after {
 		w, err := deps.WorkerRecords.Resolve(ctx, actor, name)
@@ -313,7 +313,7 @@ func accountReplayedReview(ctx context.Context, deps TaskToolDeps, tctx tools.To
 	if !reviewer {
 		return nil
 	}
-	return deps.Reviews.ReviewStarted(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "review"), subject)
+	return deps.Reviews.ReviewStarted(ctx, CoordinatorActor(tctx), taskWorkerOp(tctx, "review"), subject)
 }
 
 func reviewReject(handle string, err error) error {

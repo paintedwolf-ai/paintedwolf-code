@@ -372,6 +372,8 @@ describe("buildReviewRows", () => {
   it("labels worker drafts and marks them read-only", () => {
     expect(buildReviewRows(files, [live("w.go", "sandbox")])[0]).toMatchObject({ liveVerb: "drafting", sandbox: true });
     expect(buildReviewRows(files, [live("w.go", "ready")])[0]).toMatchObject({ liveVerb: "ready to land", sandbox: true });
+    expect(buildReviewRows(files, [live("w.go", "conflicting")])[0]).toMatchObject({ liveVerb: "conflicts", sandbox: true });
+    expect(buildReviewRows(files, [live("w.go", "held")])[0]).toMatchObject({ liveVerb: "can’t land", sandbox: true });
     expect(buildReviewRows(files, [live("w.go", "landing")])[0]).toMatchObject({ liveVerb: "landing", sandbox: false });
   });
 

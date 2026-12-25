@@ -486,14 +486,16 @@ const LIVE_VERB: Record<ReviewLiveState, string> = {
   waiting: "waiting",
   editing: "editing",
   landing: "landing",
+  conflicting: "conflicts",
   ready: "ready to land",
+  held: "can’t land",
   sandbox: "drafting",
   reserved: "reserved",
 };
 
 /** Worker drafts open read-only until they land. */
 function liveSandbox(state: ReviewLiveState): boolean {
-  return state === "sandbox" || state === "ready";
+  return state === "sandbox" || state === "ready" || state === "held" || state === "conflicting";
 }
 
 /** The comparison live rows are listed against. */

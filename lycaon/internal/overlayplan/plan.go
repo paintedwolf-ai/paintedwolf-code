@@ -2,6 +2,7 @@ package overlayplan
 
 import (
 	"cmp"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,26 +14,47 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// PreviewSnapshot is overlay-level fields from the latest preview_overlay / promote_overlay.
-type PreviewSnapshot struct {
-	ID string
-	// Current reports that the project files and the other results the preview
-	// read are unchanged.
-	Current       bool
-	PromoteOrder  api.WorkerPromoteOrderKind
-	PromoteAfter  []string
-	BlockedBy     []string
-	CleanPaths    []string
-	ConflictPaths []string
+// Judgement is how a result merges with the project and with the other open
+// results, as they are when it is asked for.
+type Judgement struct {
+	Order api.WorkerPromoteOrderKind
+	// After names the jobs the result merges cleanly only after, and Before
+	// those it no longer merges cleanly after.
+	After, Before []string
+	// CleanPaths land as they merge. ConflictPaths do not merge, BrokenPaths merge
+	// to text that does not parse, and UncheckedPaths may.
+	CleanPaths, ConflictPaths, BrokenPaths, UncheckedPaths []string
+	// Files says of each file shared with other results how it is ordered.
+	Files []FileOrder
+	// Needs is what a landing without further input wants first, or empty.
+	Needs Reason
 }
 
-// PreviewState is whether a result's latest preview still holds.
-type PreviewState string
+// Judged is a Judgement or, with Err, why there is none.
+type Judged struct {
+	Judgement
+	Err error
+}
+
+// FileOrder is how one file of a result is ordered among the open results that
+// change it too. Those it builds on or that build on it are only named.
+type FileOrder struct {
+	Path                    string
+	ChangedBy               []string
+	Order                   api.WorkerPromoteOrderKind
+	PromoteAfter, BlockedBy []string
+	Finding                 Finding
+}
+
+// Finding is what the order of one file rests on. The pack words it for the reader.
+type Finding string
 
 const (
-	PreviewCurrent       PreviewState = "current"
-	PreviewStale         PreviewState = "stale"
-	PreviewNeverComputed PreviewState = "never_computed"
+	FindingLandsAfter    Finding = "lands_after"
+	FindingUnknown       Finding = "unknown"
+	FindingPartlySettled Finding = "partly_settled"
+	FindingLandsFirst    Finding = "lands_first"
+	FindingEitherOrder   Finding = "either_order"
 )
 
 // Result is what a worker's records say about one job's result.
@@ -48,8 +70,11 @@ type Result struct {
 
 // Sources are the host facts a plan reads.
 type Sources struct {
-	// Preview is the job's latest preview, if one ran.
-	Preview func(jobID string) (PreviewSnapshot, bool)
+	// Merges asks how results merge. Without it, only what they build on orders them.
+	Merges bool
+	// Judged says that by job, for every result the host would admit. When it is
+	// nil, they are not judged yet.
+	Judged map[string]Judged
 	// Results maps each job with unlanded changes to its result.
 	Results map[string]Result
 	// Roots are the roots a job's paths are spelled against.
@@ -86,17 +111,20 @@ type SharedPath struct {
 type Entry struct {
 	JobID, Handle, Worker, AgentType string
 	Paths                            []Path
-	// Preview says whether the result's latest preview still holds, and
-	// PreviewID names it. Only a current one orders results and sorts paths.
-	Preview                   PreviewState
-	PreviewID                 string
-	Order                     api.WorkerPromoteOrderKind
-	CleanPaths, ConflictPaths []string
+	// These are the result's Judgement, and Merge is whether there is one. Unjudged is
+	// why it could not be worked out.
+	Order                                                  api.WorkerPromoteOrderKind
+	CleanPaths, ConflictPaths, BrokenPaths, UncheckedPaths []string
+	Merge                                                  api.WorkerMergeOutlook
+	Unjudged                                               error
 	// After must land before this result: the results it builds on, and those
-	// its preview puts first. Before are those its preview puts after it.
+	// it merges cleanly only after. Before no longer merge cleanly once it landed.
 	After, Before []string
-	// Promotable reports that the host would land the result now.
+	// Promotable reports that the host admits a landing of the result and, once it
+	// was judged, that it would land now without further input.
 	Promotable bool
+	// Needs is what it wants first when it is admitted and would not land.
+	Needs Reason
 	// Position is the result's place in the landing order from 1, or 0 when it has none.
 	Position int
 	// Reason is why the result has no place, and BlockedBy the results that hold it back.
@@ -166,6 +194,9 @@ func Build(sessionID string, tasks []api.WorkerTask, src Sources) Plan {
 
 	plan := Plan{Entries: make([]Entry, 0, len(open))}
 	bases := map[string][]string{}
+	// merges says of each entry whether how it merges can matter: a superseded
+	// round lands with a later one.
+	var merges []bool
 	for _, task := range open {
 		named := src.Results[task.ID]
 		entry := Entry{
@@ -177,17 +208,9 @@ func Build(sessionID string, tasks []api.WorkerTask, src Sources) Plan {
 		line := holds[task.ID]
 		bases[named.Handle] = carriers(line.jobs, named)
 		entry.After = slices.Clone(bases[named.Handle])
-		if snap := src.preview(&entry); snap.Current {
-			entry.Order = snap.PromoteOrder
-			entry.After = appendMissing(entry.After, carriers(snap.PromoteAfter, named), named.Handle)
-			// A result never lands before what it builds on, whatever a preview of one round found.
-			entry.Before = slices.DeleteFunc(carriers(snap.BlockedBy, named), func(id string) bool {
-				return slices.Contains(bases[named.Handle], id)
-			})
-			entry.ConflictPaths, entry.CleanPaths = slices.Clone(snap.ConflictPaths), slices.Clone(snap.CleanPaths)
-		}
 		entry.Reason = refuse(task.MergeStatus, named.Refused, line.refusal)
 		entry.Promotable = entry.Reason == ""
+		merges = append(merges, entry.Promotable && entry.current && entry.finished)
 		switch carrier := last[task.ID]; {
 		case entry.Reason == ReasonBaseLanding:
 			for _, id := range line.landings {
@@ -207,9 +230,75 @@ func Build(sessionID string, tasks []api.WorkerTask, src Sources) Plan {
 	for _, e := range plan.listed(func(e Entry) bool { return e.current && !e.whole }) {
 		plan.Partial = append(plan.Partial, e.Handle)
 	}
+	for i := range plan.Entries {
+		e, named := &plan.Entries[i], src.Results[open[i].ID]
+		if !src.Merges || !e.Promotable {
+			continue
+		}
+		if src.Judged == nil {
+			e.Merge = api.WorkerMergeOutlookPending
+			continue
+		}
+		judged, known := src.Judged[e.JobID]
+		if e.Unjudged = judged.Err; !known {
+			e.Unjudged = errors.New("the result was not among those judged")
+		}
+		e.Merge = api.WorkerMergeOutlookJudged
+		if e.Needs = judged.Needs; e.Unjudged != nil {
+			e.Needs, e.Merge = cmp.Or(e.Needs, ReasonUnreadable), api.WorkerMergeOutlookUnknown
+		}
+		if e.Promotable = e.Needs == ""; e.Needs == NeedsOthersFirst {
+			e.BlockedBy = carriers(judged.After, named)
+		}
+		e.CleanPaths, e.ConflictPaths = judged.CleanPaths, judged.ConflictPaths
+		e.BrokenPaths, e.UncheckedPaths = judged.BrokenPaths, judged.UncheckedPaths
+		if !merges[i] {
+			continue
+		}
+		before := carriers(judged.Before, named)
+		e.Order = judged.Order
+		e.After = appendMissing(e.After, carriers(judged.After, named), e.Handle)
+		// A result never lands before what it builds on, whatever judging one round found.
+		e.Before = slices.DeleteFunc(before, func(id string) bool { return slices.Contains(bases[e.Handle], id) })
+	}
 	withholdOnBases(plan.Entries, bases)
 	plan.Sequence = place(plan.Entries, bases, plan.Shared)
+	if src.Merges && src.Judged == nil {
+		// How they merge may order them otherwise.
+		plan.Sequence = nil
+	}
 	return plan
+}
+
+// Admitted names the jobs whose results the host would land.
+func (p Plan) Admitted() (jobIDs []string) {
+	for _, e := range p.Entries {
+		if e.Promotable {
+			jobIDs = append(jobIDs, e.JobID)
+		}
+	}
+	return jobIDs
+}
+
+// Waits is why a result cannot land now or, when it can, why it has no place.
+func (e Entry) Waits() Reason { return cmp.Or(e.Needs, e.Reason) }
+
+// Outlook says whether the host would refuse to land the result as it stands and,
+// when somebody has to choose, which of its files conflict. known is false until
+// how it merges was judged.
+func (e Entry) Outlook() (refused bool, conflicts []Path, known bool) {
+	if e.Promotable {
+		return false, nil, e.Merge == api.WorkerMergeOutlookJudged
+	}
+	if e.Needs == ReasonTooManyFiles {
+		return false, nil, false
+	}
+	if e.Needs == NeedsResolution {
+		conflicts = slices.DeleteFunc(slices.Clone(e.Paths), func(path Path) bool {
+			return !slices.Contains(e.ConflictPaths, path.Display)
+		})
+	}
+	return true, conflicts, true
 }
 
 func (p Plan) listed(keep func(Entry) bool) []Entry {
@@ -231,8 +320,8 @@ func (p Plan) Wire() api.OverlayMergePlan {
 		slices.Sort(changed)
 		out.Entries = append(out.Entries, api.OverlayMergePlanEntry{
 			OverlayID: e.Handle, Worker: e.Worker, AgentType: e.AgentType, ChangedPaths: changed,
-			CleanPaths: e.CleanPaths, ConflictPaths: e.ConflictPaths, PromoteOrder: e.Order,
-			PromoteAfter: e.After, BlockedBy: e.Before, PreviewStale: e.Preview != PreviewCurrent,
+			CleanPaths: e.CleanPaths, ConflictPaths: e.ConflictPaths, BrokenPaths: e.BrokenPaths, PromoteOrder: e.Order,
+			PromoteAfter: e.After, BlockedBy: e.Before, Merge: e.Merge, Needs: string(e.Needs),
 		})
 	}
 	return out
@@ -261,25 +350,6 @@ func promotableOverlayLeg(task api.WorkerTask) bool {
 	}
 	status, declared := task.Result.DeclaredStatus()
 	return declared && status.IsSucceeded()
-}
-
-// preview reads the entry's latest preview and records its state.
-func (src Sources) preview(e *Entry) PreviewSnapshot {
-	e.Preview = PreviewNeverComputed
-	if src.Preview == nil {
-		return PreviewSnapshot{}
-	}
-	snap, ok := src.Preview(e.JobID)
-	switch {
-	case !ok:
-		return PreviewSnapshot{}
-	case snap.Current:
-		e.Preview = PreviewCurrent
-	default:
-		e.Preview = PreviewStale
-	}
-	e.PreviewID = snap.ID
-	return snap
 }
 
 // paths lists what a result changes. whole reports that the host stored the

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"slices"
 	"syscall"
@@ -116,22 +117,13 @@ func (tree *promotionTargets) observeTarget(qpath layeredfs.QualifiedPath) (Targ
 	obs.Mode, obs.Size, obs.ModTime = held.Mode(), held.Size(), held.ModTime()
 	if held.IsDir() {
 		obs.Kind = layeredfs.EntryDirectory
-		entries, readErr := file.ReadDir(-1)
-		if readErr != nil {
-			return TargetObservation{}, readErr
-		}
-		names := make([]string, 0, len(entries))
-		for _, entry := range entries {
-			names = append(names, entry.Name()+"\x00"+entry.Type().String())
-		}
-		slices.Sort(names)
-		raw, err := json.Marshal(names)
+		entries, err := readEntries(file)
 		if err != nil {
 			return TargetObservation{}, err
 		}
-		obs.DirectorySHA256 = sha256Hex(raw)
 		obs.DirEmpty = len(entries) == 0
-		return obs, nil
+		obs.DirectorySHA256, err = directoryDigest(entries)
+		return obs, err
 	}
 	obs.Kind = layeredfs.EntryRegular
 	body, err := io.ReadAll(file)
@@ -140,6 +132,52 @@ func (tree *promotionTargets) observeTarget(qpath layeredfs.QualifiedPath) (Targ
 	}
 	obs.SHA256 = sha256Hex(body)
 	return obs, nil
+}
+
+// directoryEntries lists a directory by name with the type of each entry.
+func (tree *promotionTargets) directoryEntries(qpath layeredfs.QualifiedPath) (map[string]fs.FileMode, error) {
+	root, err := tree.openTargetRoot(qpath.RootID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	directory, err := root.Open(qpath.Rel)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = directory.Close() }()
+	return readEntries(directory)
+}
+
+func readEntries(directory *os.File) (map[string]fs.FileMode, error) {
+	entries, err := directory.ReadDir(-1)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]fs.FileMode, len(entries))
+	for _, entry := range entries {
+		out[entry.Name()] = entry.Type()
+	}
+	return out, nil
+}
+
+func (tree *promotionTargets) childNames(qpath layeredfs.QualifiedPath) ([]string, error) {
+	entries, err := tree.directoryEntries(qpath)
+	return slices.Sorted(maps.Keys(entries)), err
+}
+
+// directoryDigest identifies a directory's listing by the names and types in it.
+func directoryDigest(entries map[string]fs.FileMode) (string, error) {
+	names := make([]string, 0, len(entries))
+	for name, kind := range entries {
+		names = append(names, name+"\x00"+kind.String())
+	}
+	slices.Sort(names)
+	raw, err := json.Marshal(names)
+	if err != nil {
+		return "", err
+	}
+	return sha256Hex(raw), nil
 }
 
 func (tree *promotionTargets) readObservedTarget(observed TargetObservation) ([]byte, error) {

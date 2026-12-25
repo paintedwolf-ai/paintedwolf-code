@@ -14,7 +14,11 @@ const beginWorkerJobMergeApply = `-- name: BeginWorkerJobMergeApply :execrows
 UPDATE worker_jobs SET merge_status = 'applying',
     merge_claim_token = ?1, merge_heartbeat_at = ?2,
     merge_lease_expires_at = ?3
-WHERE id = ?4 AND merge_status = 'pending'
+WHERE id = ?4 AND merge_status IN (
+    -- codegen:WorkerMergeStatus.unclaimed:start
+    'pending', 'rebasing'
+    -- codegen:WorkerMergeStatus.unclaimed:end
+  )
   AND workspace_relpath IS NOT NULL AND TRIM(workspace_relpath) != ''
 `
 
@@ -25,7 +29,7 @@ type BeginWorkerJobMergeApplyParams struct {
 	ID             string         `json:"id"`
 }
 
-// BeginWorkerJobMergeApply leases a pending branch with a workspace for apply.
+// BeginWorkerJobMergeApply leases an unclaimed branch with a workspace for apply.
 func (q *Queries) BeginWorkerJobMergeApply(ctx context.Context, arg BeginWorkerJobMergeApplyParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, beginWorkerJobMergeApply,
 		arg.ClaimToken,
@@ -1255,7 +1259,11 @@ func (q *Queries) ListMergeApplyingWorkerJobIDs(ctx context.Context) ([]string, 
 
 const listPendingOverlayWorkerJobs = `-- name: ListPendingOverlayWorkerJobs :many
 SELECT id, parent_session_id FROM worker_jobs
-WHERE status = 'complete' AND merge_status = 'pending'
+WHERE status = 'complete' AND merge_status IN (
+    -- codegen:WorkerMergeStatus.unclaimed:start
+    'pending', 'rebasing'
+    -- codegen:WorkerMergeStatus.unclaimed:end
+  )
 ORDER BY created_at, id
 `
 
@@ -1381,7 +1389,11 @@ SELECT id FROM worker_jobs
 WHERE project_id = ?1
   AND parent_session_id = ?2
   AND status = 'complete'
-  AND merge_status = 'pending'
+  AND merge_status IN (
+    -- codegen:WorkerMergeStatus.unclaimed:start
+    'pending', 'rebasing'
+    -- codegen:WorkerMergeStatus.unclaimed:end
+  )
   AND workspace_relpath IS NOT NULL
   AND workspace_relpath != ''
 ORDER BY created_at, id

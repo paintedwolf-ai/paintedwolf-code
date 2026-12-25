@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/resultlineage"
+	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -29,22 +30,27 @@ type records struct {
 	// jobs are the jobs of the chat, and byID also those that only a result or a lane names.
 	jobs []api.WorkerTask
 	byID map[string]*api.WorkerTask
-	// unlanded are the results that wait to land. Only the plan needs them.
-	unlanded    map[string]overlayplan.Result
-	unlandedErr error
+	// roots are the roots of the jobs with results, and projectRoots those of the project.
+	roots        map[string][]projectroot.RootRef
+	projectRoots []projectroot.RootRef
+	// pending is what the records say of the results that a landing plan rests on.
+	// Only the relations over it need it.
+	pending    promotionstate.Open
+	pendingErr error
 }
 
 // statement is what one SQL statement answers from, whichever relations it reads and however often:
 // the records, and what is worked out from them once the transaction has ended.
 type statement struct {
 	records
+	// open is pending with the files that the stored results changed.
+	open             func() promotionstate.Open
 	plan             func() (planned, error)
 	sight            func() (sight, error)
 	projectWorkspace func() (recordrelations.WorkspacesRow, error)
 
 	origins map[string]lineOf
 	states  map[string]laneState
-	roots   map[string][]projectroot.RootRef
 	changes map[string]resultChanges
 }
 
@@ -67,19 +73,20 @@ type statements struct {
 
 // read answers from what the statement of ctx has read, or reads it. A read outside a statement
 // shares nothing.
-func (s *statements) read(ctx context.Context, r reader) (reader, error) {
+func (s *statements) read(ctx context.Context, from source) (reader, error) {
+	r := reader{session: from.session, isWorker: from.isWorker, promotion: from.Promotion}
 	scope := recordrelations.StatementScopeFrom(ctx)
 	if scope == nil || s.now == nil || s.scope != scope {
-		held, err := r.load(ctx)
+		held, err := from.load(ctx)
 		if err != nil {
 			return reader{}, fmt.Errorf("read results: %w", err)
 		}
 		s.scope, s.now = scope, &statement{
 			records: held,
-			origins: map[string]lineOf{}, states: map[string]laneState{},
-			roots: map[string][]projectroot.RootRef{}, changes: map[string]resultChanges{},
+			origins: map[string]lineOf{}, states: map[string]laneState{}, changes: map[string]resultChanges{},
 		}
 		r.statement = s.now
+		s.now.open = sync.OnceValue(func() promotionstate.Open { return r.workOutOpen(ctx) })
 		s.now.plan = sync.OnceValues(func() (planned, error) { return r.workOutPlan(ctx) })
 		s.now.sight = sync.OnceValues(func() (sight, error) { return r.workOutSight(ctx) })
 		s.now.projectWorkspace = sync.OnceValues(func() (recordrelations.WorkspacesRow, error) { return r.readProjectWorkspace(ctx) })
@@ -89,8 +96,8 @@ func (s *statements) read(ctx context.Context, r reader) (reader, error) {
 }
 
 // load reads the records in one transaction.
-func (r reader) load(ctx context.Context) (out records, err error) {
-	tx, release, err := r.src.Snapshot(ctx)
+func (r source) load(ctx context.Context) (out records, err error) {
+	tx, release, err := r.Snapshot(ctx)
 	if err != nil {
 		return records{}, err
 	}
@@ -107,12 +114,11 @@ func (r reader) load(ctx context.Context) (out records, err error) {
 	if out.chat, err = r.loadChat(ctx, tx); err != nil {
 		return records{}, err
 	}
-	tasks := r.src.Tasks(tx)
+	tasks := r.Tasks(tx)
 	if coordinator := out.chat.coordinator; coordinator != "" {
 		if out.jobs, err = tasks.ListBySession(ctx, "", coordinator); err != nil {
 			return records{}, fmt.Errorf("read the chat's jobs: %w", err)
 		}
-		out.unlanded, out.unlandedErr = workerroster.Results(ctx, r.src.Workers(tx), coordinator)
 	}
 	out.byID = make(map[string]*api.WorkerTask, len(out.jobs))
 	for i := range out.jobs {
@@ -137,6 +143,25 @@ func (r reader) load(ctx context.Context) (out records, err error) {
 			out.byID[id] = task
 		}
 	}
+	roots := func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef { return r.Roots(ctx, tx, task) }
+	out.roots = map[string][]projectroot.RootRef{}
+	for _, res := range out.results {
+		if task := out.byID[res.JobID]; task != nil {
+			out.roots[task.ID] = roots(ctx, task)
+		}
+	}
+	if out.project != "" {
+		out.projectRoots = roots(ctx, &api.WorkerTask{ProjectID: out.project})
+	}
+	if coordinator := out.chat.coordinator; coordinator != "" {
+		from := r.Promotion.PlanSources()
+		from.Roots = roots
+		from.Lineage = func(context.Context, string, string) (*resultlineage.Lineage, error) { return out.chat.lineage, nil }
+		from.Results = func(ctx context.Context, sessionID string) (map[string]overlayplan.Result, error) {
+			return workerroster.Results(ctx, r.Workers(tx), sessionID)
+		}
+		out.pending, out.pendingErr = r.Promotion.ReadRecords(ctx, coordinator, out.jobs, from)
+	}
 	return out, nil
 }
 
@@ -146,9 +171,4 @@ func projectOf(ctx context.Context, tx *sql.Tx, sessionID string) (string, error
 		return "", fmt.Errorf("read the session's project: %w", err)
 	}
 	return project, nil
-}
-
-// lineage answers a plan from the lineage that the statement has read.
-func (r reader) lineage(context.Context, string, string) (*resultlineage.Lineage, error) {
-	return r.chat.lineage, nil
 }

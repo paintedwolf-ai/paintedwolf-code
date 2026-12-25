@@ -5,12 +5,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// shortIDBytes bounds an id rendered inline on the board.
-const shortIDBytes = 4
 
 // PackBoardSentinel marks compact pack-board inject/tool output blocks.
 const PackBoardSentinel = "<!-- pack-board:v1 -->"
@@ -212,15 +208,6 @@ func inFlightWorkerTasks(tasks []api.WorkerTask) []api.WorkerTask {
 		}
 	}
 	return out
-}
-
-// WorkerJobIDPrefix returns a short job id prefix for roster lines (e.g. 8a3f…).
-func WorkerJobIDPrefix(id string) string {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return "????"
-	}
-	return runeclamp.ClampBytes(id, shortIDBytes)
 }
 
 // FormatScansLines renders compact inject or full per-kind scan summaries.

@@ -75,7 +75,7 @@ func place(entries []Entry, bases map[string][]string, shared []SharedPath) []st
 		}
 	}
 	// Results that each land cleanly only before the other are a choice, not an
-	// order: any may land first, so previews around such a loop constrain
+	// order: any may land first, so judgements around such a loop constrain
 	// nothing. The result in the fewest goes first and leaves the most landing
 	// cleanly.
 	rivals := order.dropLoops(func(before, after string) bool { return stacked[after][before] })

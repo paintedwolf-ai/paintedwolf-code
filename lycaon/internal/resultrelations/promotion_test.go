@@ -11,12 +11,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/resultrelations"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerops"
@@ -31,6 +31,25 @@ func (h *host) round(t *testing.T, w *hired, base *hired, end func(*testing.T, *
 	h.start(t, w, base)
 	write(t, h.edit(t, w, "root-a", w.session+".go"), "package changed // "+w.task.ID+"\n")
 	end(t, w)
+}
+
+// write has the worker leave one file with body and end its round.
+func (h *host) write(t *testing.T, w *hired, file, body string) {
+	t.Helper()
+	h.start(t, w, nil)
+	write(t, h.edit(t, w, "root-a", file), body)
+	h.finish(t, w)
+}
+
+// editLine gives one line of a shared file a text nothing else holds.
+func (h *host) editLine(t *testing.T, path string, rng *rand.Rand) {
+	t.Helper()
+	body, err := os.ReadFile(path)
+	testutil.FailErr(t, "read shared file", err)
+	lines := strings.SplitAfter(string(body), "\n")
+	h.edits++
+	lines[rng.IntN(len(lines)-1)] = fmt.Sprintf("edit %d\n", h.edits)
+	write(t, path, strings.Join(lines, ""))
 }
 
 // stored is the folder that holds a worker's last result, and no other.
@@ -84,6 +103,15 @@ func (h *host) land(t *testing.T, handle string) error {
 	return err
 }
 
+// handlesIn reads a list of results in a row.
+func handlesIn(t *testing.T, list *string) (handles []string) {
+	t.Helper()
+	if list != nil {
+		testutil.FailErr(t, "read handles", json.Unmarshal([]byte(*list), &handles))
+	}
+	return handles
+}
+
 func (h *host) order(t *testing.T) map[string]recordrelations.PromotionOrderRow {
 	t.Helper()
 	out := map[string]recordrelations.PromotionOrderRow{}
@@ -100,21 +128,63 @@ func text(s *string) string {
 	return *s
 }
 
-// Every state a result can wait in reads as promotable exactly when the
-// promotion lands it, and has a place or a reason.
+// waiting is one state a result can wait in, and what its row says of it.
+type waiting struct {
+	// arrange returns the result asked about and what holds it back.
+	arrange func(t *testing.T, h *host) (handle, blockedBy string)
+	// settled reports a result with nothing left to land, which has no row.
+	settled    bool
+	promotable bool
+	// superseded reports a result that a later round carries.
+	superseded bool
+	reason     overlayplan.Reason
+}
+
+// check compares the row with what the promotion does.
+func (tc waiting) check(t *testing.T) {
+	t.Helper()
+	h := newHost(t)
+	handle, blockedBy := tc.arrange(t, h)
+	order, gaps := listed(t, h.readers(coordinator).PromotionOrder)
+	if (len(gaps) > 0) != (tc.reason == overlayplan.ReasonUnreadable) {
+		t.Fatalf("the order misses %+v", gaps)
+	}
+	at := slices.IndexFunc(order, func(row recordrelations.PromotionOrderRow) bool { return row.OverlayId == handle })
+	ok, row := at >= 0, recordrelations.PromotionOrderRow{}
+	if ok {
+		row = order[at]
+	}
+	if ok == tc.settled {
+		t.Fatalf("%s has a row: %v, in %+v", handle, ok, order)
+	}
+	want := "[]"
+	if blockedBy != "" {
+		want = `["` + blockedBy + `"]`
+	}
+	// What a landing needs first takes no place away.
+	placed := tc.reason == "" || strings.HasPrefix(string(tc.reason), "needs_") && !tc.superseded
+	if ok && ((row.Promotable == 1) != tc.promotable || text(row.Reason) != string(tc.reason) || (row.Position != nil) != placed || text(row.BlockedBy) != want) {
+		t.Fatalf("%s reads promotable=%d position=%v reason=%q blocked_by=%s, want %v, %q, %s",
+			handle, row.Promotable, row.Position, text(row.Reason), text(row.BlockedBy), tc.promotable, tc.reason, want)
+	}
+	for _, first := range handlesIn(t, row.After) {
+		if slices.Contains(handlesIn(t, row.Before), first) {
+			t.Fatalf("%s is to land both before and after %s", handle, first)
+		}
+	}
+	if err := h.land(t, handle); (err == nil) != tc.promotable {
+		t.Fatalf("promotable=%d and the promotion says %v", row.Promotable, err)
+	}
+}
+
+// Every state a round can wait in reads as promotable exactly when the
+// promotion lands its result, and has a place or a reason.
 func TestPromotableIsWhatThePromotionAccepts(t *testing.T) {
 	unreadable := func(t *testing.T, h *host, w *hired) {
 		t.Helper()
 		testutil.FailErr(t, "remove stored result", os.RemoveAll(h.stored(t, w)))
 	}
-	for name, tc := range map[string]struct {
-		// arrange returns the result asked about and what holds it back.
-		arrange func(t *testing.T, h *host) (handle, blockedBy string)
-		// settled reports a result with nothing left to land, which has no row.
-		settled    bool
-		promotable bool
-		reason     overlayplan.Reason
-	}{
+	for name, tc := range map[string]waiting{
 		"finished": {promotable: true, arrange: func(t *testing.T, h *host) (string, string) {
 			w := h.hire(t, "one")
 			h.round(t, w, nil, h.finish)
@@ -193,33 +263,105 @@ func TestPromotableIsWhatThePromotionAccepts(t *testing.T) {
 			return h.handle(t, child), ""
 		}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			h := newHost(t)
-			handle, blockedBy := tc.arrange(t, h)
-			order, gaps := listed(t, h.readers(coordinator).PromotionOrder)
-			if (len(gaps) > 0) != (tc.reason == overlayplan.ReasonUnreadable) {
-				t.Fatalf("the order misses %+v", gaps)
+		t.Run(name, tc.check)
+	}
+}
+
+// So does every way its files merge.
+func TestPromotableIsWhetherTheFilesMerge(t *testing.T) {
+	for name, tc := range map[string]waiting{
+		"the project changed after its preview": {reason: overlayplan.NeedsPreview, arrange: func(t *testing.T, h *host) (string, string) {
+			w := h.hire(t, "one")
+			h.write(t, w, "main.go", "package main // one\n")
+			_, err := h.merge.PreviewForSession(t.Context(), coordinator, w.task.ID, "", nil)
+			testutil.FailErr(t, "preview", err)
+			write(t, filepath.Join(h.roots["root-a"], "main.go"), "package main // someone else\n")
+			return h.handle(t, w), ""
+		}},
+		"a conflict nobody looked at": {reason: overlayplan.NeedsResolution, arrange: func(t *testing.T, h *host) (string, string) {
+			w := h.hire(t, "one")
+			h.write(t, w, "main.go", "package main // one\n")
+			write(t, filepath.Join(h.roots["root-a"], "main.go"), "package main // someone else\n")
+			return h.handle(t, w), ""
+		}},
+		"a conflict its preview showed": {reason: overlayplan.NeedsResolution, arrange: func(t *testing.T, h *host) (string, string) {
+			w := h.hire(t, "one")
+			h.write(t, w, "main.go", "package main // one\n")
+			write(t, filepath.Join(h.roots["root-a"], "main.go"), "package main // someone else\n")
+			_, err := h.merge.PreviewForSession(t.Context(), coordinator, w.task.ID, "", nil)
+			testutil.FailErr(t, "preview", err)
+			return h.handle(t, w), ""
+		}},
+		"another result undoes what it conflicts with": {reason: overlayplan.NeedsOthersFirst, arrange: func(t *testing.T, h *host) (string, string) {
+			w, undo := h.hire(t, "one"), h.hire(t, "undo")
+			h.write(t, w, "main.go", "package main // one\n")
+			write(t, filepath.Join(h.roots["root-a"], "main.go"), "package main // someone else\n")
+			h.write(t, undo, "main.go", "package main\n")
+			return h.handle(t, w), h.handle(t, undo)
+		}},
+		"another result settles one file and breaks the next": {reason: overlayplan.NeedsResolution, arrange: func(t *testing.T, h *host) (string, string) {
+			w, other := h.hire(t, "one"), h.hire(t, "other")
+			h.start(t, w, nil)
+			for _, file := range []string{"main.go", "gone.go"} {
+				testutil.FailErr(t, "delete", os.Remove(h.edit(t, w, "root-a", file)))
 			}
-			at := slices.IndexFunc(order, func(row recordrelations.PromotionOrderRow) bool { return row.OverlayId == handle })
-			ok, row := at >= 0, recordrelations.PromotionOrderRow{}
-			if ok {
-				row = order[at]
+			h.finish(t, w)
+			write(t, filepath.Join(h.roots["root-a"], "main.go"), "package main // someone else\n")
+			h.start(t, other, nil)
+			write(t, h.edit(t, other, "root-a", "main.go"), "package main\n")
+			write(t, h.edit(t, other, "root-a", "gone.go"), "package gone // other\n")
+			h.finish(t, other)
+			return h.handle(t, w), ""
+		}},
+		"another result settles one conflict and leaves the next": {reason: overlayplan.NeedsResolution, arrange: func(t *testing.T, h *host) (string, string) {
+			w, undo := h.hire(t, "one"), h.hire(t, "undo")
+			h.start(t, w, nil)
+			for _, file := range []string{"main.go", "gone.go"} {
+				write(t, h.edit(t, w, "root-a", file), "package one\n")
 			}
-			if ok == tc.settled {
-				t.Fatalf("%s has a row: %v, in %+v", handle, ok, order)
+			h.finish(t, w)
+			for _, file := range []string{"main.go", "gone.go"} {
+				write(t, filepath.Join(h.roots["root-a"], file), "package project\n")
 			}
-			want := "[]"
-			if blockedBy != "" {
-				want = `["` + blockedBy + `"]`
-			}
-			if ok && ((row.Promotable == 1) != tc.promotable || text(row.Reason) != string(tc.reason) || (row.Position != nil) != (tc.reason == "") || text(row.BlockedBy) != want) {
-				t.Fatalf("%s reads promotable=%d position=%v reason=%q blocked_by=%s, want %v, %q, %s",
-					handle, row.Promotable, row.Position, text(row.Reason), text(row.BlockedBy), tc.promotable, tc.reason, want)
-			}
-			if err := h.land(t, handle); (err == nil) != tc.promotable {
-				t.Fatalf("promotable=%d and the promotion says %v", row.Promotable, err)
-			}
-		})
+			h.write(t, undo, "main.go", "package main\n")
+			return h.handle(t, w), ""
+		}},
+		"another result settles the conflict and changes the next file elsewhere": {reason: overlayplan.NeedsOthersFirst, arrange: func(t *testing.T, h *host) (string, string) {
+			w, undo := h.hire(t, "one"), h.hire(t, "undo")
+			h.start(t, w, nil)
+			write(t, h.edit(t, w, "root-a", "main.go"), "package main // one\n")
+			write(t, h.edit(t, w, "root-a", "gone.go"), "package gone\n\nvar one int\n")
+			h.finish(t, w)
+			write(t, filepath.Join(h.roots["root-a"], "main.go"), "package main // someone else\n")
+			h.start(t, undo, nil)
+			write(t, h.edit(t, undo, "root-a", "main.go"), "package main\n")
+			write(t, h.edit(t, undo, "root-a", "gone.go"), "// Package gone is described.\npackage gone\n")
+			h.finish(t, undo)
+			return h.handle(t, w), h.handle(t, undo)
+		}},
+		"a merge that would not parse": {reason: overlayplan.NeedsValidSyntax, arrange: func(t *testing.T, h *host) (string, string) {
+			w := h.hire(t, "one")
+			h.write(t, w, "main.go", "package main\n\nfunc broken( {\n")
+			return h.handle(t, w), ""
+		}},
+		"an earlier round that merges where the later one conflicts": {promotable: true, superseded: true, reason: overlayplan.ReasonSuperseded, arrange: func(t *testing.T, h *host) (string, string) {
+			w := h.hire(t, "one")
+			h.write(t, w, "own.go", "package own\n")
+			first := h.handle(t, w)
+			h.write(t, w, "main.go", "package main // one\n")
+			write(t, filepath.Join(h.roots["root-a"], "main.go"), "package main // someone else\n")
+			return first, h.handle(t, w)
+		}},
+		"earlier work that conflicts": {superseded: true, reason: overlayplan.NeedsResolution, arrange: func(t *testing.T, h *host) (string, string) {
+			w := h.hire(t, "one")
+			h.write(t, w, "main.go", "package main // one\n")
+			first := h.handle(t, w)
+			h.round(t, w, nil, h.finish)
+			write(t, filepath.Join(h.roots["root-a"], "main.go"), "package main // someone else\n")
+			return first, h.handle(t, w)
+		}},
+	} {
+		t.Run(name, tc.check)
 	}
 }
 
@@ -261,9 +403,9 @@ func TestLandingAChildSettlesItsBases(t *testing.T) {
 	}
 }
 
-// What a preview puts after a result is never what holds that result back, and
-// counts only while the project is as the preview read it.
-func TestAPreviewOrdersWithoutBlocking(t *testing.T) {
+// A result that only merges cleanly first is ordered before the other without
+// holding it back, whether or not anyone looked, and by the project as it is.
+func TestHowResultsMergeOrdersWithoutBlocking(t *testing.T) {
 	h := newHost(t)
 	one, two := h.hire(t, "one"), h.hire(t, "two")
 	for _, w := range []*hired{one, two} {
@@ -271,32 +413,30 @@ func TestAPreviewOrdersWithoutBlocking(t *testing.T) {
 		write(t, h.edit(t, w, "root-a", "main.go"), "package main // "+w.session+"\n")
 		h.finish(t, w)
 	}
-	_, err := h.merge.PreviewForSession(t.Context(), coordinator, two.task.ID, "", nil)
-	testutil.FailErr(t, "preview", err)
 	order := h.order(t)
-	first, second := order[h.handle(t, two)], order[h.handle(t, one)]
-	if text(first.Before) != `["`+second.OverlayId+`"]` || text(first.After) != "[]" {
-		t.Fatalf("the previewed result reads %+v", first)
-	}
-	if first.Position == nil || second.Position == nil || *first.Position >= *second.Position {
-		t.Fatalf("the preview gives no order: %+v then %+v", first, second)
-	}
-	for _, row := range order {
-		if text(row.BlockedBy) != "[]" || row.Reason != nil || row.Promotable != 1 {
-			t.Fatalf("nothing holds back %+v", row)
+	for _, pair := range [][2]*hired{{one, two}, {two, one}} {
+		row, rival := order[h.handle(t, pair[0])], h.handle(t, pair[1])
+		if text(row.OrderKind) != string(api.WorkerPromoteOrderCleanIfFirst) || text(row.Before) != `["`+rival+`"]` || text(row.After) != "[]" {
+			t.Fatalf("%s reads %+v", pair[0].session, row)
+		}
+		if row.Position == nil || text(row.BlockedBy) != "[]" || row.Reason != nil || row.Promotable != 1 {
+			t.Fatalf("something holds back %+v", row)
 		}
 	}
-	// Once the project moved on, what the preview found orders nothing.
+	_, err := h.merge.PreviewForSession(t.Context(), coordinator, two.task.ID, "", nil)
+	testutil.FailErr(t, "preview", err)
+	if looked := h.order(t); !reflect.DeepEqual(looked, order) {
+		t.Fatalf("a preview changed the order from %+v to %+v", order, looked)
+	}
 	write(t, filepath.Join(h.roots["root-a"], "main.go"), "package main // someone else\n")
-	stale := h.order(t)[h.handle(t, two)]
-	if first.OrderKind == nil || stale.OrderKind != nil || text(stale.Before) != "[]" || stale.Preview != string(overlayplan.PreviewStale) {
-		t.Fatalf("the result reads %+v from a current preview and %+v from a stale one", first, stale)
+	if now := h.order(t)[h.handle(t, two)]; text(now.OrderKind) == string(api.WorkerPromoteOrderCleanIfFirst) || text(now.Before) != "[]" {
+		t.Fatalf("the project moved on and the result still reads %+v", now)
 	}
 }
 
 // A result that rewrites what it was built on still lands after it, and never
 // competes with its worker's own earlier round.
-func TestAPreviewNeverPutsAResultBeforeWhatItCarries(t *testing.T) {
+func TestAResultNeverLandsBeforeWhatItCarries(t *testing.T) {
 	h := newHost(t)
 	base, child := h.hire(t, "base"), h.hire(t, "child")
 	edit := func(w, on *hired, text string) {
@@ -314,60 +454,6 @@ func TestAPreviewNeverPutsAResultBeforeWhatItCarries(t *testing.T) {
 	if len(out.BlockedBy)+len(out.PromoteAfter) != 0 || text(row.Before) != "[]" || text(row.After) != `["`+h.handle(t, base)+`"]` || row.Position == nil || *row.Position != 2 {
 		t.Fatalf("the child reads %+v from a preview with blocked_by %v and promote_after %v", row, out.BlockedBy, out.PromoteAfter)
 	}
-}
-
-// A preview of a whole result counts until the project or a result it was
-// compared with changes; a preview of some of its files changes nothing.
-func TestAPreviewCountsWhileWhatItReadHolds(t *testing.T) {
-	h := newHost(t)
-	edit := func(name string, files ...string) *hired {
-		t.Helper()
-		w := h.hire(t, name)
-		h.start(t, w, nil)
-		for _, file := range files {
-			write(t, h.edit(t, w, "root-a", file), "package main // "+name+"\n")
-		}
-		h.finish(t, w)
-		return w
-	}
-	preview := func(w *hired, paths ...string) {
-		t.Helper()
-		_, err := h.merge.PreviewForSession(t.Context(), coordinator, w.task.ID, "", paths)
-		testutil.FailErr(t, "preview", err)
-	}
-	one := edit("one", "main.go", "one.go")
-	want := func(when string, state overlayplan.PreviewState) *string {
-		t.Helper()
-		if row := h.order(t)[h.handle(t, one)]; row.Preview != string(state) {
-			t.Fatalf("%s: %+v, want a %s preview", when, row, state)
-		}
-		row := rows(t, h.readers(one.session).OverlayConflicts)[0]
-		return row.PreviewId
-	}
-	preview(one, "one.go")
-	want("part of a result", overlayplan.PreviewNeverComputed)
-	preview(one)
-	first := want("the whole result", overlayplan.PreviewCurrent)
-	preview(one, "one.go")
-	if again := want("part of it later", overlayplan.PreviewCurrent); first == nil || again == nil || *first != *again {
-		t.Fatalf("a preview of part of a result replaced %v with %v", first, again)
-	}
-	apart := edit("apart", "sub/apart.go")
-	want("an unrelated result arrived", overlayplan.PreviewCurrent)
-	for _, named := range []string{"sub/apart.go", "sub"} {
-		preview(apart, named)
-		if row := h.order(t)[h.handle(t, apart)]; row.Preview != string(overlayplan.PreviewCurrent) {
-			t.Fatalf("a preview of %s covers all the result changes: %+v", named, row)
-		}
-		h.merge.Reconcile.ClearPromotePathStatus(coordinator, apart.task.ID)
-	}
-	rival := edit("rival", "main.go")
-	want("a rival arrived", overlayplan.PreviewStale)
-	preview(one)
-	want("previewed against the rival", overlayplan.PreviewCurrent)
-	_, err := h.merge.RejectOverlay(t.Context(), coordinator, rival.task.ID, "no")
-	testutil.FailErr(t, "reject", err)
-	want("the rival was rejected", overlayplan.PreviewStale)
 }
 
 // A worker reads the results it was built on by name, and of any other only
@@ -393,20 +479,30 @@ func TestAWorkerNamesOnlyItsOwnLineage(t *testing.T) {
 	if row := own(); text(row.After) != `["`+h.handle(t, base)+`"]` {
 		t.Fatalf("a stacked worker reads %+v", row)
 	}
-	_, err := h.merge.PreviewForSession(t.Context(), coordinator, child.task.ID, "", nil)
-	testutil.FailErr(t, "preview", err)
 	if row, whole := own(), h.order(t)[h.handle(t, child)]; row.Before != nil || text(whole.Before) != `["`+h.handle(t, rival)+`"]` {
 		t.Fatalf("a worker reads %+v where the coordinator reads %+v", row, whole)
 	}
 }
 
-// Over random rounds, stacks, rejections, shelvings and landings, a result
-// lands exactly when it reads as promotable, and with exactly the results its
-// row puts first, or earlier rounds of those.
+// Over random rounds, stacks, rejections, shelvings, landings, previews, shared
+// files and changes to the project, a result lands exactly when it reads as
+// promotable, and with exactly the results its row puts first, or earlier
+// rounds of those.
 func TestTheOrderSaysWhatEveryLandingDoes(t *testing.T) {
 	for seed := range uint64(6) {
 		t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
 			h, rng := newHost(t), rand.New(rand.NewPCG(seed, 25))
+			shared := filepath.Join(h.roots["root-a"], "shared.txt")
+			write(t, shared, "a\nb\nc\nd\ne\nf\ng\nh\n")
+			// begin has a worker change a file of its own, and now and then the shared one.
+			begin := func(w, base *hired) {
+				t.Helper()
+				h.start(t, w, base)
+				write(t, h.edit(t, w, "root-a", w.session+".go"), "package changed // "+w.task.ID+"\n")
+				if rng.IntN(2) == 0 {
+					h.editLine(t, h.edit(t, w, "root-a", "shared.txt"), rng)
+				}
+			}
 			var workers []*hired
 			running := map[*hired]bool{}
 			free := func() (out []*hired) {
@@ -417,8 +513,8 @@ func TestTheOrderSaysWhatEveryLandingDoes(t *testing.T) {
 				}
 				return out
 			}
-			for step := range 30 {
-				switch roll := rng.IntN(10); {
+			for step := range 40 {
+				switch roll := rng.IntN(13); {
 				case len(workers) < 2 || roll == 0 && len(workers) < 5:
 					var base *hired
 					if idle := free(); len(idle) > 0 && rng.IntN(3) > 0 {
@@ -428,13 +524,13 @@ func TestTheOrderSaysWhatEveryLandingDoes(t *testing.T) {
 						}
 					}
 					w := h.hire(t, fmt.Sprintf("w%d", len(workers)))
-					h.round(t, w, base, h.finish)
+					begin(w, base)
+					h.finish(t, w)
 					workers = append(workers, w)
 				case roll < 4:
 					if idle := free(); len(idle) > 0 {
 						w := idle[rng.IntN(len(idle))]
-						h.start(t, w, nil)
-						write(t, h.edit(t, w, "root-a", w.session+".go"), "package changed // "+w.task.ID+"\n")
+						begin(w, nil)
 						running[w] = true
 					}
 				case roll < 6:
@@ -459,6 +555,13 @@ func TestTheOrderSaysWhatEveryLandingDoes(t *testing.T) {
 							break
 						}
 					}
+				case roll < 10:
+					if idle := free(); len(idle) > 0 {
+						// The merge service refuses what cannot be previewed.
+						_, _ = h.merge.PreviewForSession(t.Context(), coordinator, idle[rng.IntN(len(idle))].task.ID, "", nil)
+					}
+				case roll == 10:
+					h.editLine(t, shared, rng)
 				default:
 					h.landOne(t, rng)
 				}
@@ -491,9 +594,7 @@ func (h *host) landOne(t *testing.T, rng *rand.Rand) {
 	}
 	// lands are the workers whose results the row says land with it.
 	lands := map[string]bool{h.worker[text(row.TaskId)]: false}
-	var first []string
-	testutil.FailErr(t, "read after", json.Unmarshal([]byte(text(row.After)), &first))
-	for _, handle := range first {
+	for _, handle := range handlesIn(t, row.After) {
 		lands[h.worker[text(before[handle].TaskId)]] = false
 	}
 	after := h.order(t)
@@ -551,6 +652,16 @@ func TestAnUnreadableResultIsNotAnEmptyOne(t *testing.T) {
 			t.Errorf("%+v says it is complete", row)
 		}
 	}
+	// What it changes is not known, so neither is whether the other must land first.
+	orders, _ := listed(t, readers.PromotionOrder)
+	at := slices.IndexFunc(orders, func(row recordrelations.PromotionOrderRow) bool { return row.OverlayId == read })
+	if at < 0 {
+		t.Fatalf("the order leaves out %s: %+v", read, orders)
+	}
+	order := orders[at]
+	if text(order.OrderKind) != string(api.WorkerPromoteOrderSequential) || order.Promotable != 1 {
+		t.Errorf("beside an unreadable result, the other is ordered %+v", order)
+	}
 	if len(conflicts) != 2 {
 		t.Errorf("the results conflict on %+v", conflicts)
 	}
@@ -601,10 +712,12 @@ func TestEveryListedRowIsFoundByItsColumns(t *testing.T) {
 		h.finish(t, w)
 	}
 	h.round(t, h.hire(t, "unfinished"), nil, h.partial)
-	_, err := h.merge.PreviewForSession(t.Context(), coordinator, rival.task.ID, "", nil)
-	testutil.FailErr(t, "preview", err)
-	// The workers' own records answer these.
-	elsewhere := []recordrelations.Name{recordrelations.Workers, recordrelations.WorkerRounds, recordrelations.WorkerReports, recordrelations.WorkerPaths}
+	elsewhere := []recordrelations.Name{
+		// The workers' own records answer these.
+		recordrelations.Workers, recordrelations.WorkerRounds, recordrelations.WorkerReports, recordrelations.WorkerPaths,
+		// It lists what it is asked to land, and nothing without that.
+		recordrelations.ResultPreview,
+	}
 	// filled are the columns that a row has a value in.
 	filled := map[string]bool{}
 	var relations []recordrelations.Relation
@@ -649,22 +762,20 @@ func TestEveryListedRowIsFoundByItsColumns(t *testing.T) {
 	}
 }
 
-// A statement about one result does not read another.
+// A statement about one result does not open what the others stored.
 func TestAStatementReadsOnlyTheResultItNames(t *testing.T) {
 	h := newHost(t)
 	base, child := h.hire(t, "base"), h.hire(t, "child")
 	h.round(t, base, nil, h.finish)
 	h.round(t, child, base, h.finish)
-	unread := h.source
-	failing := base.task.ID
-	unread.Roots = func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {
-		if task.ID == failing {
-			t.Fatalf("a statement about %s read %s", child.task.ID, failing)
-		}
-		return h.source.Roots(ctx, task)
-	}
-	var readersOfOne recordrelations.Readers
-	resultrelations.Bind(&readersOfOne, unread, recordrelations.Topology{SessionID: coordinator})
-	_, _, err := readersOfOne.OverlayPaths(t.Context(), recordrelations.Request{Equal: map[string]any{"overlay_id": h.handle(t, child)}})
+	handle := h.handle(t, child)
+	h.source.Promotion = storing{h.source.Promotion, func(_ context.Context, task *api.WorkerTask, _ []projectroot.RootRef, _ string) ([]overlayplan.Path, bool, error) {
+		t.Errorf("a statement about %s opened what %s stored", child.task.ID, task.ID)
+		return nil, false, nil
+	}}
+	rows, gaps, err := h.readers(coordinator).OverlayPaths(t.Context(), recordrelations.Request{Equal: map[string]any{"overlay_id": handle}})
 	testutil.FailErr(t, "read one result", err)
+	if len(rows) == 0 || len(gaps) != 0 {
+		t.Errorf("one result reads %+v, missing %+v", rows, gaps)
+	}
 }

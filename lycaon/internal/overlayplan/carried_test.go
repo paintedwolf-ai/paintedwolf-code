@@ -136,7 +136,7 @@ func TestWhatAResultCarriesDecidesWhetherItCanLand(t *testing.T) {
 	}
 }
 
-// Over random rounds, stacks, states and previews, a result has a place or a
+// Over random rounds, stacks, states and judgements, a result has a place or a
 // reason, never both; what is placed follows what it carries; and what it
 // carries is always named by the result that is to land it.
 func TestEveryResultHasAPlaceOrAReason(t *testing.T) {
@@ -145,7 +145,7 @@ func TestEveryResultHasAPlaceOrAReason(t *testing.T) {
 		var tasks []api.WorkerTask
 		var history []stacked
 		src := overlayplan.Sources{Results: map[string]overlayplan.Result{}}
-		previews := map[string]overlayplan.PreviewSnapshot{}
+		judged := map[string]overlayplan.Judged{}
 		latest, builtOn := map[string]string{}, map[string]string{}
 		count := 2 + rng.IntN(7)
 		pick := func() []string {
@@ -169,10 +169,10 @@ func TestEveryResultHasAPlaceOrAReason(t *testing.T) {
 			}
 			tasks = append(tasks, task)
 			src.Results[id] = overlayplan.Result{WorkerID: worker, Handle: id, Round: int64(i), Shelved: rng.IntN(5) == 0}
-			previews[id] = overlayplan.PreviewSnapshot{Current: true, PromoteAfter: pick(), BlockedBy: pick()}
+			judged[id] = overlayplan.Judged{Judgement: overlayplan.Judgement{After: pick(), Before: pick()}}
 		}
 		src.Lineage = recorded(history)
-		src.Preview = func(id string) (overlayplan.PreviewSnapshot, bool) { return previews[id], true }
+		src.Merges, src.Judged = true, judged
 		built := overlayplan.Build(planned, tasks, src)
 		if len(built.Entries) != count {
 			t.Fatalf("%d of %d results are planned", len(built.Entries), count)

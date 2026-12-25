@@ -168,10 +168,6 @@ components:
         workers_omitted:
           type: integer
           minimum: 0
-        promote_paths:
-          type: array
-          items:
-            $ref: worker.yaml#/components/schemas/WorkerPromoteJobPathStatus
         overlay_merge_plan:
           x-go-pointer: true
           $ref: board.yaml#/components/schemas/OverlayMergePlan
@@ -556,8 +552,18 @@ components:
           items:
             type: string
             format: uuid
-        preview_stale:
-          type: boolean
+        broken_paths:
+          description: Files that merge to text that does not parse.
+          type: array
+          items:
+            type: string
+        merge:
+          $ref: worker.yaml#/components/schemas/WorkerMergeOutlook
+        needs:
+          description: |
+            Why a landing without further input is refused now, such as
+            needs_resolution or needs_valid_syntax. Absent when the result lands.
+          type: string
     OverlayMergePlan:
       x-go-generate: true
       type: object

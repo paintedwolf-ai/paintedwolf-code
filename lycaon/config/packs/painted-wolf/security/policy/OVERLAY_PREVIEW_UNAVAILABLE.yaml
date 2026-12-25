@@ -1,0 +1,33 @@
+spec_version: "1.0"
+id: OVERLAY_PREVIEW_UNAVAILABLE
+kind: policy
+on: tool.rejected
+selector:
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {class: python_execution}
+requires_facts: [paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.worker_leg]
+when: paintedwolf.rejection_code == "OVERLAY_PREVIEW_UNAVAILABLE"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:command_composition_redirect
+message: Results cannot be previewed together
+what: >-
+  `result_preview` returned no rows{% if paintedwolf.overlay_id %}: result `{{ paintedwolf.overlay_id }}` cannot be previewed ({{ paintedwolf.rejection_reason }}){% endif %}.
+cause: >-
+  {% if paintedwolf.worker_leg %}Only the coordinator previews results together.{% else %}A preview takes finished results that wait to land, whose files the host can read, and whose earlier changes can still land.{% endif %}
+why: 'A preview of a part could be taken for the whole.'
+fix: >-
+  {% if paintedwolf.worker_leg %}Finish your own result; the coordinator decides how it lands.{% else %}`promotion_order` lists the results that wait to land, and why one cannot.{% endif %} {{ paintedwolf.next_steps }}
+instead: ''
+x-paintedwolf-scenarios:
+  - id: result
+    vars:
+      tool: command
+      overlay_id: parser-fix.1
+      reason: result_ineligible
+  - id: worker
+    vars:
+      tool: command
+      reason: coordinator_only
+      worker_leg: true

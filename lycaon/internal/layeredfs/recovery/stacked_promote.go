@@ -48,9 +48,30 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 	if strings.TrimSpace(req.ChildCheckpointID) == "" || req.Promoter == nil {
 		return nil, fmt.Errorf("recovery: ChildCheckpointID and Promoter are required")
 	}
-	_, newestToOldest, err := c.OpenCheckpointChainLayers(ctx, []string{req.ChildCheckpointID})
+	effective, resolvedIDs, err := c.EffectiveManifest(ctx, req.ChildCheckpointID, req.Unlanded)
 	if err != nil {
 		return nil, err
+	}
+	preview, err := req.Promoter.PreviewManifest(ctx, effective, req.Resolutions)
+	if err != nil {
+		return nil, err
+	}
+	return &StackedPromotionPlan{
+		ChildCheckpointID:     req.ChildCheckpointID,
+		EffectiveCheckpointID: effective.CheckpointID,
+		ResolvedChain:         resolvedIDs,
+		EffectiveManifest:     effective,
+		Preview:               preview,
+	}, nil
+}
+
+// EffectiveManifest is what landing a stacked checkpoint changes: its own
+// changes, over those of its unlanded ancestors. It also names the whole chain,
+// oldest first, and stores nothing.
+func (c *Coordinator) EffectiveManifest(ctx context.Context, checkpointID string, unlanded []string) (checkpoint.Manifest, []string, error) {
+	_, newestToOldest, err := c.OpenCheckpointChainLayers(ctx, []string{checkpointID})
+	if err != nil {
+		return checkpoint.Manifest{}, nil, err
 	}
 	chain := slices.Clone(newestToOldest)
 	slices.Reverse(chain)
@@ -62,32 +83,10 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 		if i == len(chain)-1 {
 			continue
 		}
-		landedSet[m.CheckpointID] = !slices.Contains(req.Unlanded, m.CheckpointID)
+		landedSet[m.CheckpointID] = !slices.Contains(unlanded, m.CheckpointID)
 	}
 
-	childManifest := chain[len(chain)-1]
-	effective := composeEffectiveStackedManifest(childManifest, chain, landedSet)
-	if err := saveManifestToCheckpointStore(c, effective); err != nil {
-		return nil, err
-	}
-
-	preview, err := req.Promoter.Preview(ctx, checkpoint.PreviewRequest{
-		CheckpointID:      effective.CheckpointID,
-		ExpectedWorkerID:  effective.WorkerID,
-		ExpectedTaskID:    effective.TaskID,
-		ExpectedProjectID: effective.ProjectID,
-		Resolutions:       req.Resolutions,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &StackedPromotionPlan{
-		ChildCheckpointID:     req.ChildCheckpointID,
-		EffectiveCheckpointID: effective.CheckpointID,
-		ResolvedChain:         resolvedIDs,
-		EffectiveManifest:     effective,
-		Preview:               preview,
-	}, nil
+	return composeEffectiveStackedManifest(chain[len(chain)-1], chain, landedSet), resolvedIDs, nil
 }
 
 // PromoteStackedCheckpoint resolves the stacked promotion plan and applies its file and ref changes
@@ -101,6 +100,10 @@ func (c *Coordinator) PromoteStackedCheckpoint(ctx context.Context, req StackedP
 	}
 	plan, err := c.ResolveStackedPromotionPlan(ctx, req)
 	if err != nil {
+		return nil, errors.Join(err, req.Transaction.Rollback(context.WithoutCancel(ctx)))
+	}
+	// Applying reads the manifest from the store. A plan alone stores nothing.
+	if err := saveManifestToCheckpointStore(c, plan.EffectiveManifest); err != nil {
 		return nil, errors.Join(err, req.Transaction.Rollback(context.WithoutCancel(ctx)))
 	}
 	workerID := plan.EffectiveManifest.WorkerID

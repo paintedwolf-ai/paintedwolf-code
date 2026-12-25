@@ -38,20 +38,18 @@ type ResultChange struct {
 // ResultChanges lists the paths a settled result changes from what the host
 // stored for it: its checkpoint or its sealed overlay. ok is false when the
 // host holds neither, so the caller has no inventory rather than an empty one.
-func ResultChanges(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) (changes []ResultChange, ok bool, err error) {
+func ResultChanges(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, round string) (changes []ResultChange, ok bool, err error) {
 	if err := ctx.Err(); err != nil || task == nil {
 		return nil, false, err
 	}
-	_, manifest, found, err := OpenTaskCheckpointStore(task, "")
+	stored := TaskCheckpointID(task, round)
 	switch {
-	case err != nil:
-		return nil, false, err
-	case found:
-		for _, e := range manifest.Entries {
-			if c, file := checkpointChange(e); file {
-				changes = append(changes, c)
-			}
+	case stored != "":
+		_, manifest, _, err := OpenTaskCheckpointStore(task, stored)
+		if err != nil {
+			return nil, false, err
 		}
+		return ManifestChanges(manifest), true, nil
 	case strings.TrimSpace(task.WorkspaceOverlayPath) != "" && strings.TrimSpace(task.WorkspaceBaselinePath) != "":
 		err := workspacebaseline.EachOverlayChange(ctx, task.WorkspaceBaselinePath, task.WorkspaceOverlayPath, roots, func(c workspacebaseline.OverlayChange) error {
 			changes = append(changes, overlayChange(c))
@@ -63,6 +61,21 @@ func ResultChanges(ctx context.Context, task *api.WorkerTask, roots []projectroo
 	default:
 		return nil, false, nil
 	}
+	return listed(changes), true, nil
+}
+
+// ManifestChanges lists the paths that the changes in a manifest are about.
+func ManifestChanges(manifest checkpoint.Manifest) []ResultChange {
+	var changes []ResultChange
+	for _, e := range manifest.Entries {
+		if c, file := checkpointChange(e); file {
+			changes = append(changes, c)
+		}
+	}
+	return listed(changes)
+}
+
+func listed(changes []ResultChange) []ResultChange {
 	kept := changes[:0]
 	for _, c := range changes {
 		if c.Rel != "." && !promotionstate.OmitOverlayPromotePath(c.Rel) {
@@ -70,13 +83,13 @@ func ResultChanges(ctx context.Context, task *api.WorkerTask, roots []projectroo
 		}
 	}
 	pairRenames(kept)
-	return kept, true, nil
+	return kept
 }
 
 // StoredPaths lists the files a settled result changes, for the landing plan.
 // ok is false when the host holds no list.
-func StoredPaths(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) (paths []overlayplan.Path, ok bool, err error) {
-	changes, ok, err := ResultChanges(ctx, task, roots)
+func StoredPaths(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, round string) (paths []overlayplan.Path, ok bool, err error) {
+	changes, ok, err := ResultChanges(ctx, task, roots, round)
 	if err != nil {
 		return nil, false, err
 	}

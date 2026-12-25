@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/resultlanding"
 	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -18,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
-	"github.com/lycaon/lycaon/test/promotefix"
 )
 
 // Invalid resolutions leave clean paths untouched.
@@ -34,7 +34,7 @@ func TestPromoteAtomicResolutionContractP4(t *testing.T) {
 	contractcheck.FailErr(t, "MkdirAll", os.MkdirAll(branch, 0o755))
 	contractcheck.FailErr(t, "WriteFile safe.go", os.WriteFile(filepath.Join(branch, "safe.go"), []byte("safe\n"), 0o644))
 
-	base, primary, branchBody := promotefix.LineShiftBodies()
+	base, primary, branchBody := "base\n", "project\n", "worker\n"
 	contractcheck.FailErr(t, "WriteFile shifted.py branch", os.WriteFile(filepath.Join(branch, "shifted.py"), []byte(branchBody), 0o644))
 	contractcheck.FailErr(t, "WriteFile shifted.py primary", os.WriteFile(filepath.Join(dir, "shifted.py"), []byte(primary), 0o644))
 
@@ -50,7 +50,7 @@ func TestPromoteAtomicResolutionContractP4(t *testing.T) {
 		Status:                api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", dir, branch)
-	svc := &worker.MergeService{
+	svc := &resultlanding.MergeService{
 		Queue: contractMergeQueue{task: task}, Branches: contractMergeQueue{task: task},
 		Reject: rejectFmt,
 	}
@@ -70,7 +70,7 @@ func TestPromoteAtomicResolutionContractP4(t *testing.T) {
 		t.Fatalf("expected resolution rejection, got %v", mergeErr)
 	}
 	reason, _ := reject.Data["reason"].(string)
-	if !strings.Contains(reason, "hunk range 1000000-1000000") {
+	if !strings.Contains(reason, "lines 1000000-1000000") {
 		t.Fatalf("expected invalid hunk range, got %+v", reject.Data)
 	}
 	if _, statErr := os.Stat(filepath.Join(dir, "safe.go")); !os.IsNotExist(statErr) {

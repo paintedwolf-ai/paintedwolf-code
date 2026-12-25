@@ -925,7 +925,6 @@ var generatedDTOs = map[string]any{
 	"WorkerJobChangesResponse":              api.WorkerJobChangesResponse{},
 	"WorkerListResponse":                    api.WorkerListResponse{},
 	"WorkerPolicyFeedback":                  api.WorkerPolicyFeedback{},
-	"WorkerPromoteJobPathStatus":            api.WorkerPromoteJobPathStatus{},
 	"WorkerPromotePathStatus":               api.WorkerPromotePathStatus{},
 	"WorkerReportAcceptance":                api.WorkerReportAcceptance{},
 	"WorkerResult":                          api.WorkerResult{},

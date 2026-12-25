@@ -45,6 +45,27 @@ export function reservationsFor(
   return paths.filter((path) => path.trim());
 }
 
+/** What keeps the worker's held result from landing, and the workers whose results go first. */
+export function landingFor(
+  board: BoardView | undefined,
+  worker: WorkerTask,
+): { conflicts: string[]; broken: string[]; after: string[]; unknown: boolean } {
+  const row = boardWorkerForTask(board, worker);
+  const entries = board?.overlay_merge_plan?.entries ?? [];
+  const entry = row?.latest_job_id === worker.id
+    ? entries.find((candidate) => candidate.overlay_id === row.result_handle)
+    : undefined;
+  const first = entry?.promote_after ?? [];
+  return {
+    conflicts: entry?.conflict_paths ?? [],
+    broken: entry?.broken_paths ?? [],
+    after: entries
+      .filter((candidate) => first.includes(candidate.overlay_id))
+      .map((candidate) => candidate.worker),
+    unknown: entry?.merge === "unknown",
+  };
+}
+
 export function findingAgentLabel(
   workers: readonly WorkerTask[] | undefined,
   agent: string | undefined,

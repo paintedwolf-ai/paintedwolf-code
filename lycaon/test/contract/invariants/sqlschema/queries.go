@@ -132,6 +132,7 @@ var storePackages = []string{
 	"internal/findings",
 	"internal/hitl",
 	"internal/progress",
+	"internal/resultlanding",
 	"internal/scan",
 	"internal/session/store",
 	"internal/worker",

@@ -7,6 +7,10 @@ SELECT (
                           'pending', 'running', 'waiting', 'held'
                           -- codegen:WorkerStatus.unsettled:end
                         )
-                        OR (status = 'complete' AND merge_status = 'pending')
+                        OR (status = 'complete' AND merge_status IN (
+                          -- codegen:WorkerMergeStatus.in_flight:start
+                          'pending', 'applying', 'rebasing'
+                          -- codegen:WorkerMergeStatus.in_flight:end
+                        ))
                     )
                 )

@@ -314,7 +314,7 @@ func (s *CancelService) reject(ctx context.Context, code policycode.Code, data m
 	if s != nil {
 		formatter, refs = s.Reject, s.Names
 	}
-	return toolrejection.FormatDecisionReject(code, withResultRef(ctx, refs, data), formatter)
+	return toolrejection.FormatDecisionReject(code, WithResultRef(ctx, refs, data), formatter)
 }
 
 func cancellationChanges(report api.WorkerChangeReport) string {

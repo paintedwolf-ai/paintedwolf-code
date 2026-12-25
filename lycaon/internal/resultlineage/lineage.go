@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sync"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -77,17 +78,19 @@ type Line struct {
 
 // Lineage answers for the results of one session, read at one moment.
 type Lineage struct {
-	read     Read
-	byJob    map[string]Result
-	byPoint  map[string]string
-	order    []string
+	read    Read
+	byJob   map[string]Result
+	byPoint map[string]string
+	order   []string
+	// recorded is shared with what Landed returns, so mu guards it.
+	mu       *sync.Mutex
 	recorded map[string]Checkpoint
 }
 
 // New indexes results by job and by checkpoint.
 func New(results []Result, read Read) *Lineage {
 	l := &Lineage{
-		read: read, recorded: map[string]Checkpoint{},
+		read: read, mu: &sync.Mutex{}, recorded: map[string]Checkpoint{},
 		byJob: make(map[string]Result, len(results)), byPoint: make(map[string]string, len(results)),
 	}
 	for _, r := range results {
@@ -117,6 +120,14 @@ func (l *Lineage) Of(jobID string) (Line, error) {
 func (l *Lineage) Result(jobID string) (Result, bool) {
 	r, ok := l.byJob[jobID]
 	return r, ok
+}
+
+// CheckpointOf names the checkpoint jobID's result settled on, or nothing.
+func (l *Lineage) CheckpointOf(jobID string) string {
+	if l == nil {
+		return ""
+	}
+	return l.byJob[jobID].CheckpointID
 }
 
 // Landed returns the lineage as it reads once jobIDs are in the project.
@@ -291,7 +302,7 @@ func (l *Lineage) walk(starts []string, self string) (Line, error) {
 			block = BlockLanding
 		case carried.Status.IsRefused():
 			block = BlockRefused
-		case carried.Status == api.WorkerMergeStatusPending, carried.Status == api.WorkerMergeStatusRebasing:
+		case carried.Status.IsUnclaimed():
 			line.Checkpoints = append(line.Checkpoints, checkpointID)
 			if !slices.ContainsFunc(line.Unlanded, func(r Result) bool { return r.JobID == carried.JobID }) {
 				line.Unlanded = append(line.Unlanded, carried)
@@ -386,6 +397,8 @@ func (l *Lineage) starts(r Result) ([]string, error) {
 }
 
 func (l *Lineage) checkpoint(checkpointID string) (Checkpoint, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	if recorded, ok := l.recorded[checkpointID]; ok {
 		return recorded, nil
 	}

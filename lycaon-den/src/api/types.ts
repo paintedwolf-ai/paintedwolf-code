@@ -6483,7 +6483,6 @@ export interface components {
             workers_next_cursor?: string;
             workers_has_more?: boolean;
             workers_omitted?: number;
-            promote_paths?: components["schemas"]["WorkerPromoteJobPathStatus"][];
             overlay_merge_plan?: components["schemas"]["OverlayMergePlan"];
             active_workflow_run?: components["schemas"]["WorkflowRun"];
             forensic_workers?: components["schemas"]["BoardForensicWorkers"];
@@ -11298,6 +11297,13 @@ export interface components {
          */
         WorkerPromotePathOutcome: "clean" | "conflict" | "applied" | "dropped";
         /**
+         * @description Whether the host knows how a pending result merges now. judged — the
+         *     entry says how. pending — the host has not looked yet and publishes the
+         *     board again once it has. unknown — the host could not work it out.
+         * @enum {string}
+         */
+        WorkerMergeOutlook: "judged" | "pending" | "unknown";
+        /**
          * @description How a clean overlay path relates to pending sibling overlays on shared
          *     files. independent — 3-way clean; sibling order does not change outcome.
          *     sequential — shares paths with siblings; promote one at a time and re-preview.
@@ -11308,36 +11314,29 @@ export interface components {
         WorkerPromoteOrderKind: "independent" | "sequential" | "clean_if_first" | "clean_after";
         /**
          * @description Language-agnostic conflict classification on preview_overlay /
-         *     promote_overlay path_status and conflict_digest. line_shift — high
-         *     hunk_count from offset drift after siblings landed. overlapping_edit —
-         *     few hunks with distinct primary vs branch bodies. artifact — binary or
-         *     opaque bytes; host proposes drop.
+         *     promote_overlay path_status and conflict_digest. overlapping_edit —
+         *     both sides changed the same lines. artifact — binary bytes, a link, a folder
+         *     or a version that cannot be read, so that neither version can take the
+         *     other's place; host proposes drop.
          * @enum {string}
          */
-        WorkerPromoteConflictTier: "line_shift" | "overlapping_edit" | "artifact";
+        WorkerPromoteConflictTier: "overlapping_edit" | "artifact";
         /**
          * @description Host-resolved merge intent for promote_overlay resolutions and
          *     ready_resolutions entries.
          * @enum {string}
          */
         WorkerPromoteResolutionAction: "drop" | "keep_theirs" | "keep_ours" | "keep_both";
-        WorkerPromoteHunkResolution: {
-            start_line: number;
-            end_line: number;
-            content: string;
-        };
         WorkerReadyResolution: {
             path: string;
             status: components["schemas"]["WorkerPromotePathOutcome"];
             path_class?: string;
             conflict_tier?: components["schemas"]["WorkerPromoteConflictTier"];
             action?: components["schemas"]["WorkerPromoteResolutionAction"];
-            proposed_content?: string;
-            proposed_reconciled?: boolean;
-            suggested_hunks?: components["schemas"]["WorkerPromoteHunkResolution"][];
             needs_review?: boolean;
             advisory?: string;
         };
+        /** @description One place where both sides changed the same lines. Lines are numbered as the project has them now, as resolutions name them. */
         WorkerMergeHunk: {
             start_line: number;
             end_line: number;
@@ -11429,11 +11428,6 @@ export interface components {
             blocked_by?: string[];
             promote_order_note?: string;
             conflict_tier?: components["schemas"]["WorkerPromoteConflictTier"];
-        };
-        WorkerPromoteJobPathStatus: {
-            /** Format: uuid */
-            worker_id: string;
-            paths?: components["schemas"]["WorkerPromotePathStatus"][];
         };
         WorkerTask: {
             dependencies?: components["schemas"]["WorkerDependency"][];
@@ -15705,10 +15699,10 @@ export interface components {
             ranges: components["schemas"]["AgentTextRange"][];
         };
         /**
-         * @description Where a worker's change to a primary file stands. `reserved` is a declared path reservation with no draft yet; `drafting` means the worker has written the file in its private branch; `ready` means the job completed and its draft waits to land; `landing` means the coordinator is promoting it.
+         * @description Where a worker's change to a primary file stands. `reserved` is a declared path reservation with no draft yet; `drafting` means the worker has written the file in its private branch; `ready` means the job completed and its draft waits to land; `held` means the host would refuse to land the completed job's result as it stands; `conflicting` means that and that this file conflicts, so somebody has to choose; `landing` means the coordinator is promoting it.
          * @enum {string}
          */
-        AgentWorkerDraftState: "reserved" | "drafting" | "ready" | "landing";
+        AgentWorkerDraftState: "reserved" | "drafting" | "ready" | "held" | "conflicting" | "landing";
         /** @description A worker job's pending change to one primary-tree file. Ranges are the changed lines of the current document and appear once the draft is ready. */
         AgentWorkerDraft: {
             worker_id: string;
@@ -17813,7 +17807,14 @@ export interface components {
             promote_after?: string[];
             /** @description Handles of results this one must land before. */
             blocked_by?: string[];
-            preview_stale?: boolean;
+            /** @description Files that merge to text that does not parse. */
+            broken_paths?: string[];
+            merge?: components["schemas"]["WorkerMergeOutlook"];
+            /**
+             * @description Why a landing without further input is refused now, such as
+             *     needs_resolution or needs_valid_syntax. Absent when the result lands.
+             */
+            needs?: string;
         };
         OverlayMergePlan: {
             pending_count: number;
@@ -35825,10 +35826,10 @@ export type WorkerStateReason = components["schemas"]["WorkerStateReason"];
 export type WorkerResultDisposition = components["schemas"]["WorkerResultDisposition"];
 export type WorkerMergeStatus = components["schemas"]["WorkerMergeStatus"];
 export type WorkerPromotePathOutcome = components["schemas"]["WorkerPromotePathOutcome"];
+export type WorkerMergeOutlook = components["schemas"]["WorkerMergeOutlook"];
 export type WorkerPromoteOrderKind = components["schemas"]["WorkerPromoteOrderKind"];
 export type WorkerPromoteConflictTier = components["schemas"]["WorkerPromoteConflictTier"];
 export type WorkerPromoteResolutionAction = components["schemas"]["WorkerPromoteResolutionAction"];
-export type WorkerPromoteHunkResolution = components["schemas"]["WorkerPromoteHunkResolution"];
 export type WorkerReadyResolution = components["schemas"]["WorkerReadyResolution"];
 export type WorkerMergeHunk = components["schemas"]["WorkerMergeHunk"];
 export type WorkerMergeConflict = components["schemas"]["WorkerMergeConflict"];
@@ -35838,7 +35839,6 @@ export type OverlayRebaseOutcome = components["schemas"]["OverlayRebaseOutcome"]
 export type WorkerMergeResult = components["schemas"]["WorkerMergeResult"];
 export type WorkerSourceEvidence = components["schemas"]["WorkerSourceEvidence"];
 export type WorkerPromotePathStatus = components["schemas"]["WorkerPromotePathStatus"];
-export type WorkerPromoteJobPathStatus = components["schemas"]["WorkerPromoteJobPathStatus"];
 export type WorkerTask = components["schemas"]["WorkerTask"];
 export type WorkerMessageSenderRole = components["schemas"]["WorkerMessageSenderRole"];
 export type WorkerHistoryRound = components["schemas"]["WorkerHistoryRound"];

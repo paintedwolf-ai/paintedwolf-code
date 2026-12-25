@@ -346,6 +346,16 @@ components:
       - conflict
       - applied
       - dropped
+    WorkerMergeOutlook:
+      type: string
+      description: |
+        Whether the host knows how a pending result merges now. judged — the
+        entry says how. pending — the host has not looked yet and publishes the
+        board again once it has. unknown — the host could not work it out.
+      enum:
+      - judged
+      - pending
+      - unknown
     WorkerPromoteOrderKind:
       type: string
       description: |
@@ -363,12 +373,11 @@ components:
       type: string
       description: |
         Language-agnostic conflict classification on preview_overlay /
-        promote_overlay path_status and conflict_digest. line_shift — high
-        hunk_count from offset drift after siblings landed. overlapping_edit —
-        few hunks with distinct primary vs branch bodies. artifact — binary or
-        opaque bytes; host proposes drop.
+        promote_overlay path_status and conflict_digest. overlapping_edit —
+        both sides changed the same lines. artifact — binary bytes, a link, a folder
+        or a version that cannot be read, so that neither version can take the
+        other's place; host proposes drop.
       enum:
-      - line_shift
       - overlapping_edit
       - artifact
     WorkerPromotePathStatus:
@@ -404,20 +413,6 @@ components:
           type: string
         conflict_tier:
           $ref: worker.yaml#/components/schemas/WorkerPromoteConflictTier
-    WorkerPromoteJobPathStatus:
-      x-go-generate: true
-      type: object
-      required:
-      - worker_id
-      additionalProperties: false
-      properties:
-        worker_id:
-          type: string
-          format: uuid
-        paths:
-          type: array
-          items:
-            $ref: worker.yaml#/components/schemas/WorkerPromotePathStatus
     TaskScopeMode:
       $ref: task-scope-mode.generated.yaml#/components/schemas/TaskScopeMode
     TaskScope:
@@ -974,22 +969,6 @@ components:
       - keep_theirs
       - keep_ours
       - keep_both
-    WorkerPromoteHunkResolution:
-      type: object
-      required:
-      - start_line
-      - end_line
-      - content
-      additionalProperties: false
-      properties:
-        start_line:
-          type: integer
-          minimum: 1
-        end_line:
-          type: integer
-          minimum: 1
-        content:
-          type: string
     WorkerReadyResolution:
       type: object
       required:
@@ -1007,20 +986,15 @@ components:
           $ref: worker.yaml#/components/schemas/WorkerPromoteConflictTier
         action:
           $ref: worker.yaml#/components/schemas/WorkerPromoteResolutionAction
-        proposed_content:
-          type: string
-        proposed_reconciled:
-          type: boolean
-        suggested_hunks:
-          type: array
-          items:
-            $ref: worker.yaml#/components/schemas/WorkerPromoteHunkResolution
         needs_review:
           type: boolean
         advisory:
           type: string
     WorkerMergeHunk:
       type: object
+      description: >-
+        One place where both sides changed the same lines. Lines are numbered
+        as the project has them now, as resolutions name them.
       required:
       - start_line
       - end_line

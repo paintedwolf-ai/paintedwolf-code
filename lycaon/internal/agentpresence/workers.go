@@ -3,6 +3,7 @@ package agentpresence
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 
@@ -96,7 +97,7 @@ func (t *Tracker) workerEvent(ctx context.Context, ev api.WorkerEvent) {
 		return
 	}
 	switch ev.MergeStatus {
-	case api.WorkerMergeStatusPending:
+	case api.WorkerMergeStatusPending, api.WorkerMergeStatusRebasing:
 		if ev.Status != api.WorkerStatusComplete || t.drafts == nil {
 			return
 		}
@@ -105,7 +106,7 @@ func (t *Tracker) workerEvent(ctx context.Context, ev api.WorkerEvent) {
 			return
 		}
 		t.workerReady(ctx, chat, job, files)
-	case api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing:
+	case api.WorkerMergeStatusApplying:
 		t.workerLanding(ctx, chat, job)
 	case api.WorkerMergeStatusMerged, api.WorkerMergeStatusRejected, api.WorkerMergeStatusAborted, api.WorkerMergeStatusOrphaned:
 		t.workerSettled(ctx, chat, job)
@@ -116,6 +117,69 @@ func (t *Tracker) workerEvent(ctx context.Context, ev api.WorkerEvent) {
 	default:
 		return
 	}
+}
+
+// Refusal is a finished result that the host would not land as it stands.
+type Refusal struct {
+	// Conflicts are its files that somebody has to choose for.
+	Conflicts []Target
+}
+
+// ResultsJudged follows how a chat's finished results land. refused names those
+// the host would not land now, and unknown those it has yet to judge, which keep
+// what was last said of them.
+func (t *Tracker) ResultsJudged(ctx context.Context, sessionID string, refused map[string]Refusal, unknown []string) {
+	if t == nil {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	t.enqueue(func() { t.resultsJudged(ctx, sessionID, refused, unknown) })
+}
+
+func (t *Tracker) resultsJudged(ctx context.Context, sessionID string, refused map[string]Refusal, unknown []string) {
+	ref, ok := t.chat(ctx, sessionID)
+	if !ok {
+		return
+	}
+	t.mutate(ctx, ref, func(c *chatPresence) bool {
+		now := maps.Clone(refused)
+		for _, job := range unknown {
+			if last, held := t.refused[ref.SessionID][job]; held {
+				if now == nil {
+					now = map[string]Refusal{}
+				}
+				now[job] = last
+			}
+		}
+		if t.refused == nil {
+			t.refused = map[string]map[string]Refusal{}
+		}
+		if t.refused[ref.SessionID] = now; len(now) == 0 {
+			delete(t.refused, ref.SessionID)
+		}
+		changed := false
+		for i, draft := range c.drafts {
+			switch draft.State {
+			case api.AgentWorkerDraftStateReady, api.AgentWorkerDraftStateHeld, api.AgentWorkerDraftStateConflicting:
+				c.drafts[i].State = t.finishedState(ref.SessionID, draft)
+				changed = changed || c.drafts[i].State != draft.State
+			case api.AgentWorkerDraftStateReserved, api.AgentWorkerDraftStateDrafting, api.AgentWorkerDraftStateLanding:
+			}
+		}
+		return changed
+	})
+}
+
+// finishedState is where a completed job's draft of one file stands. The caller holds t.mu.
+func (t *Tracker) finishedState(sessionID string, draft api.AgentWorkerDraft) api.AgentWorkerDraftState {
+	refusal, held := t.refused[sessionID][draft.WorkerID]
+	switch {
+	case !held:
+		return api.AgentWorkerDraftStateReady
+	case slices.Contains(refusal.Conflicts, Target{RootID: draft.RootID, Path: draft.Path}):
+		return api.AgentWorkerDraftStateConflicting
+	}
+	return api.AgentWorkerDraftStateHeld
 }
 
 func (t *Tracker) workerSourceChanges(ctx context.Context, ev api.SourceChangesEvent) {

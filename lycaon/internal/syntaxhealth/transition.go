@@ -1,10 +1,6 @@
 package syntaxhealth
 
-import (
-	"context"
-
-	"github.com/lycaon/lycaon/internal/tsparse"
-)
+import "context"
 
 // Transition classifies a proposed source replacement.
 type Transition string
@@ -32,7 +28,7 @@ func EvaluateFinal(ctx context.Context, filename string, after []byte) Change {
 	if overridden(ctx) {
 		return Change{Transition: TransitionAllowed, After: Report{Status: StatusOverridden}}
 	}
-	report := Analyze(ctx, "", filename, after, tsparse.Validation)
+	report := verdict(ctx, "", filename, after)
 	change := Change{After: report, Transition: TransitionAllowed}
 	switch report.Status {
 	case StatusBroken:
@@ -51,7 +47,7 @@ func Evaluate(ctx context.Context, filename string, before []byte, beforeExists 
 	if overridden(ctx) {
 		return Change{Transition: TransitionAllowed, After: Report{Status: StatusOverridden}}
 	}
-	afterReport := Analyze(ctx, "", filename, after, tsparse.Validation)
+	afterReport := verdict(ctx, "", filename, after)
 	if afterReport.Status == StatusIncomplete {
 		return Change{Transition: TransitionParseIncomplete, After: afterReport}
 	}
@@ -67,9 +63,9 @@ func Evaluate(ctx context.Context, filename string, before []byte, beforeExists 
 		}
 		return Change{Transition: TransitionAllowed, After: afterReport}
 	}
-	beforeReport := Analyze(ctx, "", filename, before, tsparse.Validation)
+	beforeReport := verdict(ctx, "", filename, before)
 	if afterReport.Status == StatusUnsupported && beforeReport.Status != StatusUnsupported {
-		afterReport = Analyze(ctx, beforeReport.Language, filename, after, tsparse.Validation)
+		afterReport = verdict(ctx, beforeReport.Language, filename, after)
 	}
 	change := Change{Before: &beforeReport, After: afterReport}
 	if afterReport.Status == StatusUnsupported {

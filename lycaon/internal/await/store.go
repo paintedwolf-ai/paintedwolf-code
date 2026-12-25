@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -146,8 +147,8 @@ type Store struct{ DB db.Handle }
 // ParentSessionsWithWorkerState returns the distinct parent sessions that boot
 // recovery must read: those with an unsettled job, an undelivered settled
 // outcome, an unaccounted result, a pending decision or an unresolved overlay.
-// These are the categories a parent reading counts as outstanding, and the job
-// status sets come from api.WorkerStatus, so a new status lands in one of them.
+// These are the categories a parent reading counts as outstanding, and the status
+// sets come from the vocabularies, so a new status lands in one of them.
 func (s *Store) ParentSessionsWithWorkerState(ctx context.Context) ([]string, error) {
 	if s == nil || s.DB == nil {
 		return nil, nil
@@ -160,7 +161,11 @@ func (s *Store) ParentSessionsWithWorkerState(ctx context.Context) ([]string, er
 			unsettled = append(unsettled, string(status))
 		}
 	}
-	args := append(append(append([]any{}, unsettled...), settled...), string(api.WorkerStatusComplete), string(api.WorkerMergeStatusPending))
+	var unclaimed []any
+	for _, status := range api.WorkerMergeStatusUnclaimedValues() {
+		unclaimed = append(unclaimed, string(status))
+	}
+	args := slices.Concat(unsettled, settled, []any{string(api.WorkerStatusComplete)}, unclaimed)
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT DISTINCT parent_session_id FROM (
 			SELECT wj.parent_session_id
@@ -191,7 +196,7 @@ func (s *Store) ParentSessionsWithWorkerState(ctx context.Context) ([]string, er
 			FROM worker_jobs wj
 			WHERE COALESCE(wj.parent_session_id, '') != ''
 			  AND wj.status = ?
-			  AND wj.merge_status = ?
+			  AND wj.merge_status IN (`+sqlPlaceholders(len(unclaimed))+`)
 		)
 		ORDER BY 1`, args...)
 	if err != nil {

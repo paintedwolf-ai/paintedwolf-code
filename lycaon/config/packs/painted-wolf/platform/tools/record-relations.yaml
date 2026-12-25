@@ -843,3 +843,14 @@ relations:
     persistable: false
     completeness: retained_body
     reader: none
+  result_preview:
+    database: records
+    kind: coordination
+    owner: worker_merge
+    evidence: { kind: none }
+    untrusted: [path]
+    persistable: false
+    completeness: retained_body
+    requires:
+      - { column: overlay_ids, from: { relation: promotion_order, column: overlay_id, order: position } }
+    reader: none

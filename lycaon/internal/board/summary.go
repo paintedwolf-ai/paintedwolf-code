@@ -2,6 +2,7 @@ package board
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/packboard"
@@ -12,7 +13,6 @@ import (
 // BuildBoardSummary renders a one-line coordination headline for pack_board output.
 func BuildBoardSummary(snap api.BoardSnapshot) string {
 	tasks := packboard.WorkerTasksFromSnapshot(snap)
-	promotePaths := packboard.PromotePathsFromSnapshot(snap)
 
 	outcomes := packboard.CountWorkerOutcomes(tasks)
 	inFlight := len(tasks) - outcomes.Total()
@@ -41,12 +41,9 @@ func BuildBoardSummary(snap api.BoardSnapshot) string {
 	}
 	merges := packboard.CountOverlayMerges(tasks)
 	var conflicts int
-
-	for _, job := range promotePaths {
-		for _, p := range job.Paths {
-			if p.Status == api.WorkerPromotePathOutcomeConflict {
-				conflicts++
-			}
+	if plan := packboard.OverlayMergePlanFromSnapshot(snap); plan != nil {
+		for _, entry := range plan.Entries {
+			conflicts += len(entry.ConflictPaths)
 		}
 	}
 
@@ -76,13 +73,9 @@ func BuildBoardSummary(snap api.BoardSnapshot) string {
 		parts = append(parts, fmt.Sprintf("%d overlay(s) %s", merges[status], label))
 	}
 	if conflicts > 0 {
-		parts = append(parts, fmt.Sprintf("%d path(s) in conflict (preview)", conflicts))
-	} else if merges[api.WorkerMergeStatusPending] > 0 || merges[api.WorkerMergeStatusRebasing] > 0 {
-		if len(promotePaths) > 0 {
-			parts = append(parts, "no preview conflicts cached")
-		} else {
-			parts = append(parts, "promote or reject pending overlays")
-		}
+		parts = append(parts, fmt.Sprintf("%d path(s) in conflict", conflicts))
+	} else if slices.ContainsFunc(api.WorkerMergeStatusUnclaimedValues(), func(s api.WorkerMergeStatus) bool { return merges[s] > 0 }) {
+		parts = append(parts, "promote or reject pending overlays")
 	}
 	return strings.Join(parts, ". ") + "."
 }

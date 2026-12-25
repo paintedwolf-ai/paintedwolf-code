@@ -56,6 +56,10 @@ describe("line facts", () => {
     expect(facts.now[1]?.fact).toContain("+4 −3");
     expect(facts.now[2]?.target).toEqual({ kind: "chat", sessionId: "chat", jobId: "reader", toolCallId: "call-a" });
   });
+  it("says on the line that a worker's draft conflicts", () => {
+    const paint = marks({ worker_drafts: [{ worker_id: "draft", state: "conflicting", root_id: "root", path: "a.go", extent: "whole_file", ranges: [] }] });
+    expect(project(paint).now[0]?.fact).toBe("Worker draft conflicts with the project");
+  });
   it("orders attribution and findings and keeps inactive contributors neutral", () => {
     const finding = (level: SecurityFinding["level"]): SecurityFinding => ({ rule_id: level, level, message: level,
       locations: [], fingerprints: { primary: level }, tool: { name: "opengrep", driver_id: "opengrep" } });

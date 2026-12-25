@@ -2,16 +2,21 @@ package worker
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/timelayout"
+	"errors"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
-// mergeApplyLease bounds promotion heartbeat gaps.
-const mergeApplyLease = 45 * time.Second
+// MergeApplyLease bounds promotion heartbeat gaps.
+const MergeApplyLease = 45 * time.Second
+
+// ErrMergeApplyLeaseLost reports a landing whose lease another holder took over.
+var ErrMergeApplyLeaseLost = errors.New("merge apply lease lost")
 
 // BeginMergeApply leases a pending branch.
 func (s *SQLStore) BeginMergeApply(ctx context.Context, jobID string) (string, bool, error) {
@@ -25,7 +30,7 @@ func (s *SQLStore) BeginMergeApply(ctx context.Context, jobID string) (string, b
 		return q.BeginWorkerJobMergeApply(ctx, db.BeginWorkerJobMergeApplyParams{
 			ClaimToken:     db.NullString(token),
 			HeartbeatAt:    db.NullString(timelayout.Format(now)),
-			LeaseExpiresAt: db.NullString(timelayout.Format(now.Add(mergeApplyLease))),
+			LeaseExpiresAt: db.NullString(timelayout.Format(now.Add(MergeApplyLease))),
 			ID:             jobID,
 		})
 	})
@@ -40,7 +45,7 @@ func (s *SQLStore) RenewMergeApply(ctx context.Context, jobID, claimToken string
 	now := time.Now().UTC()
 	n, err := s.queries.RenewWorkerJobMergeClaim(ctx, db.RenewWorkerJobMergeClaimParams{
 		HeartbeatAt:    db.NullString(timelayout.Format(now)),
-		LeaseExpiresAt: db.NullString(timelayout.Format(now.Add(mergeApplyLease))),
+		LeaseExpiresAt: db.NullString(timelayout.Format(now.Add(MergeApplyLease))),
 		ID:             jobID,
 		ClaimToken:     db.NullString(claimToken),
 	})
@@ -62,7 +67,7 @@ func (s *SQLStore) ReleaseMergeApply(ctx context.Context, jobID, claimToken stri
 			return err
 		}
 		if n != 1 {
-			return errMergeApplyClaimLost
+			return ErrMergeApplyLeaseLost
 		}
 		return nil
 	})
@@ -80,7 +85,7 @@ func (s *SQLStore) ReclaimExpiredMergeApply(ctx context.Context, jobID string) (
 		return q.ReclaimExpiredWorkerJobMergeApply(ctx, db.ReclaimExpiredWorkerJobMergeApplyParams{
 			ClaimToken:     db.NullString(token),
 			HeartbeatAt:    db.NullString(timelayout.Format(now)),
-			LeaseExpiresAt: db.NullString(timelayout.Format(now.Add(mergeApplyLease))),
+			LeaseExpiresAt: db.NullString(timelayout.Format(now.Add(MergeApplyLease))),
 			ID:             jobID,
 			ExpiredBefore:  db.NullString(timelayout.Format(now)),
 		})

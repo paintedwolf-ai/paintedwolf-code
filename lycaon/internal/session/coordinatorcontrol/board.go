@@ -11,6 +11,5 @@ func (m *Service) ConfigureBoard(builder assembly.BoardSnapshotBuilder, formatte
 	rt.SetBoardInject(builder, formatter, func() bool { return context.Frame != nil })
 	rt.Board().SetWorkerRoots(workspaces.BoardRoots)
 	rt.SetActiveReservations(workspaces.ReservationEntries)
-	rt.SetPromotePathOverlay(promotion.PromotePathBoardLines)
-	rt.SetOverlayMergePlan(promotion.MergePlan())
+	rt.SetOverlayMergePlan(promotion.MergePlan)
 }

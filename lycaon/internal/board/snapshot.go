@@ -83,6 +83,8 @@ type SnapshotBuilder struct {
 	Worktree func(ctx context.Context, sessionID string) *api.BoardGitWorktree
 	// NamedWorkers lists the session's open workers; nil leaves them out.
 	NamedWorkers func(ctx context.Context, sessionID string) ([]api.BoardWorker, error)
+	// MergePlan plans the landing of the session's results; nil leaves the plan out.
+	MergePlan func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan
 
 	flagsOnce sync.Once
 	flags     *standingFlagCache

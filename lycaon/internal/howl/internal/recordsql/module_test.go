@@ -223,6 +223,21 @@ func TestRequiredValuesAndHostExamples(t *testing.T) {
 	}
 }
 
+func argumentType(t *testing.T, rel recordrelations.Relation, name string) string {
+	t.Helper()
+	objects, err := schema.Records()
+	testutil.FailErr(t, "read the relations of the records database", err)
+	inRoots, err := schema.Objects()
+	testutil.FailErr(t, "read the relations of a root database", err)
+	for _, object := range append(objects, inRoots...) {
+		if object.Name == string(rel.Name) {
+			return object.Columns[object.Position(name)].Type
+		}
+	}
+	t.Fatalf("%s is not declared", rel.Name)
+	return ""
+}
+
 func TestArgumentsReachTheReaderAndTheRow(t *testing.T) {
 	ctx := t.Context()
 	for _, rel := range catalogRelations(t) {
@@ -232,15 +247,18 @@ func TestArgumentsReachTheReaderAndTheRow(t *testing.T) {
 		rec := &recorded{calls: map[recordrelations.Name]int{}, reqs: map[recordrelations.Name][]recordrelations.Request{}}
 		m, c := openRecords(t, rec)
 		m.Begin(ctx)
-		values := make([]string, len(rel.Arguments))
-		for i := range values {
+		values, whole := make([]string, len(rel.Arguments)), make([]bool, len(rel.Arguments))
+		for i, arg := range rel.Arguments {
 			values[i] = "'x'"
+			if whole[i] = argumentType(t, rel, arg) == "INTEGER"; whole[i] {
+				values[i] = "7"
+			}
 		}
 		query := "SELECT " + strings.Join(rel.Arguments, ", ") + " FROM " + string(rel.Name) + "(" + strings.Join(values, ", ") + ")"
 		got, err := firstRow(ctx, c, query, len(rel.Arguments))
 		testutil.FailErr(t, query, err)
 		for i, v := range got {
-			if v != "x" {
+			if want := map[bool]any{false: "x", true: int64(7)}[whole[i]]; v != want {
 				t.Errorf("%s argument %s read back %v", rel.Name, rel.Arguments[i], v)
 			}
 		}
@@ -248,7 +266,7 @@ func TestArgumentsReachTheReaderAndTheRow(t *testing.T) {
 			t.Errorf("%s reader requests %v", rel.Name, req)
 		}
 		m.End()
-		// Each argument given a value that is not text is refused with that
+		// Each argument given a value of another type is refused with that
 		// argument as the subject, before any reader runs. Optional arguments
 		// (not in Requires) accept NULL.
 		reqCols := map[string]bool{}
@@ -257,6 +275,9 @@ func TestArgumentsReachTheReaderAndTheRow(t *testing.T) {
 		}
 		for i, arg := range rel.Arguments {
 			badValues := []string{"7", "x'00'"}
+			if whole[i] {
+				badValues[0] = "'x'"
+			}
 			if reqCols[arg] {
 				badValues = append([]string{"NULL"}, badValues...)
 			}

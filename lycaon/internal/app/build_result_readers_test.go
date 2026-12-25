@@ -7,11 +7,15 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/overlayplan"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -131,9 +135,9 @@ type countedPlans struct {
 	count int
 }
 
-func (c *countedPlans) Plan(ctx context.Context, sessionID string, tasks []api.WorkerTask, from promotionstate.PlanSources) (overlayplan.Plan, error, error) {
+func (c *countedPlans) Plan(ctx context.Context, open promotionstate.Open) (overlayplan.Plan, error) {
 	c.count++
-	return c.Promotion.Plan(ctx, sessionID, tasks, from)
+	return c.Promotion.Plan(ctx, open)
 }
 
 // A statement that joins two relations sees the results of one moment, though
@@ -176,6 +180,23 @@ func TestTheApplicationAnswersForAFinishedWorker(t *testing.T) {
 	tctx := h.toolContext(t)
 	testutil.FailErr(t, "bind records", tctx.Host.BindRecords(ctx, &tctx))
 	readers := tctx.Host.RecordReaders
+	view, err := h.eventPub.Board.BuildView(ctx, h.chat.ProjectID, root.Path, h.chat.ID, api.BoardDetailLevelCompact)
+	testutil.FailErr(t, "read the board a client is sent", err)
+	if plan := view.OverlayMergePlan; plan == nil || plan.PendingCount != 1 {
+		t.Errorf("one result can land, and a client reads the plan %+v", plan)
+	}
+	// A relation that needs a second connection to answer would never get one.
+	store, ok := h.DB.(*db.Store)
+	if !ok {
+		t.Fatalf("h.DB = %T", h.DB)
+	}
+	for range store.Stats().Reader.MaxOpenConnections - 1 {
+		held, err := h.DB.BeginReadTx(ctx)
+		testutil.FailErr(t, "hold a connection", err)
+		t.Cleanup(func() { _ = held.Rollback() })
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
 	paths, gaps, err := readers.OverlayPaths(ctx, recordrelations.Request{})
 	testutil.FailErr(t, "read changed files", err)
 	if len(gaps) != 0 || len(paths) != 1 || paths[0].Path != "main.go" || paths[0].RootId != root.ID {
@@ -183,8 +204,23 @@ func TestTheApplicationAnswersForAFinishedWorker(t *testing.T) {
 	}
 	order, gaps, err := readers.PromotionOrder(ctx, recordrelations.Request{})
 	testutil.FailErr(t, "read landing order", err)
-	if len(gaps) != 0 || len(order) != 1 || order[0].OverlayId != paths[0].OverlayId {
+	if len(gaps) != 0 || len(order) != 1 || order[0].OverlayId != paths[0].OverlayId || order[0].Promotable != 1 {
 		t.Errorf("one result can land, and the order lists %+v, missing %+v", order, gaps)
+	}
+	records := openAppRecords(t, readers, nil)
+	// The same query with a result it takes from promotion_order.
+	for _, from := range []string{
+		"result_preview('" + paths[0].OverlayId + "')", "result_preview(json_array('" + paths[0].OverlayId + "'), 1)",
+		"promotion_order AS o CROSS JOIN result_preview(o.overlay_id) AS p",
+	} {
+		got := queryRecords(t, records, "SELECT path, change_kind, status, lands FROM "+from)
+		if !slices.Equal(got, []string{"main.go|modified|clean|1"}) {
+			t.Errorf("%s = %v", from, got)
+		}
+	}
+	_, err = records.Execute("SELECT * FROM result_preview('nobody.1')", shell.Parameters{})
+	if refused, ok := shell.RecordsCodedReject(err); !ok || refused.RejectCode() != policycode.OverlayPreviewUnavailable {
+		t.Errorf("a result nobody has is refused with %v", err)
 	}
 	spaces, _, err := readers.Workspaces(ctx, recordrelations.Request{})
 	testutil.FailErr(t, "read workspaces", err)

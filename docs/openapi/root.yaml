@@ -1681,14 +1681,14 @@ components:
       $ref: components/schemas/worker.yaml#/components/schemas/WorkerMergeStatus
     WorkerPromotePathOutcome:
       $ref: components/schemas/worker.yaml#/components/schemas/WorkerPromotePathOutcome
+    WorkerMergeOutlook:
+      $ref: components/schemas/worker.yaml#/components/schemas/WorkerMergeOutlook
     WorkerPromoteOrderKind:
       $ref: components/schemas/worker.yaml#/components/schemas/WorkerPromoteOrderKind
     WorkerPromoteConflictTier:
       $ref: components/schemas/worker.yaml#/components/schemas/WorkerPromoteConflictTier
     WorkerPromoteResolutionAction:
       $ref: components/schemas/worker.yaml#/components/schemas/WorkerPromoteResolutionAction
-    WorkerPromoteHunkResolution:
-      $ref: components/schemas/worker.yaml#/components/schemas/WorkerPromoteHunkResolution
     WorkerReadyResolution:
       $ref: components/schemas/worker.yaml#/components/schemas/WorkerReadyResolution
     WorkerMergeHunk:
@@ -1707,8 +1707,6 @@ components:
       $ref: components/schemas/worker.yaml#/components/schemas/WorkerSourceEvidence
     WorkerPromotePathStatus:
       $ref: components/schemas/worker.yaml#/components/schemas/WorkerPromotePathStatus
-    WorkerPromoteJobPathStatus:
-      $ref: components/schemas/worker.yaml#/components/schemas/WorkerPromoteJobPathStatus
     WorkerTask:
       $ref: components/schemas/worker.yaml#/components/schemas/WorkerTask
     WorkerMessageSenderRole:

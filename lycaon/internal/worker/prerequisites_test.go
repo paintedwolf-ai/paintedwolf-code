@@ -797,34 +797,34 @@ func TestAllReadinessReadersAgreeWithCanonicalRuleAcrossHistories(t *testing.T) 
 // Invariant I28 (stacking): a stacked dependent mounts the exact result its
 // scope.base_overlay_id named, whatever its producer delivered in later rounds.
 func TestStackedDependentStaysPinnedToNamedRoundAfterProducerLaterRounds(t *testing.T) {
-	fixture := newLayeredWorkerFixture(t, nil)
-	round1 := fixture.claim(t)
-	completed1 := fixture.completeWithChange(t, round1, func() {
+	fixture := NewLayeredWorkerFixture(t, nil)
+	round1 := fixture.Claim(t)
+	completed1 := fixture.CompleteWithChange(t, round1, func() {
 		testutil.FailErr(t, "write round 1", os.WriteFile(filepath.Join(round1.WorkspaceRoot, "main.go"), []byte("package round1\n"), 0o644))
 	})
 
 	// Producer runs a later round that overwrites main.go with round 2 content.
-	round2ID, err := fixture.queue.Enqueue(t.Context(), api.WorkerTask{
-		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: fixture.source, WorkspaceRootID: "root-id",
+	round2ID, err := fixture.Queue.Enqueue(t.Context(), api.WorkerTask{
+		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: fixture.Source, WorkspaceRootID: "root-id",
 		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"main.go"}},
 		AgentType: "implementer", Prompt: "round 2", Brief: "round 2",
 	})
 	testutil.FailErr(t, "enqueue round 2", err)
-	claimed2, err := fixture.queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	claimed2, err := fixture.Queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim round 2", err)
 	if claimed2.ID != round2ID {
 		t.Fatalf("claimed %s, want %s", claimed2.ID, round2ID)
 	}
-	branch2, err := fixture.queue.Branches.ClaimWorkerBranch(t.Context(), round2ID)
+	branch2, err := fixture.Queue.Branches.ClaimWorkerBranch(t.Context(), round2ID)
 	testutil.FailErr(t, "claim round 2 branch", err)
 	branch2.ClaimToken = claimed2.ClaimToken
-	fixture.completeWithChange(t, branch2, func() {
+	fixture.CompleteWithChange(t, branch2, func() {
 		testutil.FailErr(t, "write round 2", os.WriteFile(filepath.Join(branch2.WorkspaceRoot, "main.go"), []byte("package round2\n"), 0o644))
 	})
 
 	// Stacked dependent names round 1's job and must mount round 1's checkpoint.
-	child := fixture.claimChild(t, completed1.ID)
-	assertFileHolds(t, filepath.Join(child.WorkspaceRoot, "main.go"), "package round1\n")
+	child := fixture.ClaimChild(t, completed1.ID)
+	AssertFileHolds(t, filepath.Join(child.WorkspaceRoot, "main.go"), "package round1\n")
 }
 
 func expectedFacts(rounds []assignmentRoundSpec) api.WorkerAssignmentFacts {

@@ -1,0 +1,18 @@
+{
+  "category": "go_receiver_methods",
+  "artifact": "lycaon/internal/resultlanding/resultlanding.resultReader",
+  "kind": "runtime_service",
+  "workstream": "worker-promotion",
+  "disposition": "retain",
+  "reason": "Retain 621 receiver lines and 25 methods on a type of two functions. It opens a stored or live result, merges it with the project as a landing would, tries it after the other open ones, and composes several. Every step reads through the same open result and the same rule for what lands, and the type holds nothing that writes, which is the boundary to MergeService. Splitting order or composition off would pass both functions on and hide that they share one merge. The order, landing-rule, one-answer and preview contracts exercise it.",
+  "reviewed_commit": "cb3b7d74ed203d57e8db8945c652a84003aaed44",
+  "ceiling": 25,
+  "boundaries": {
+    "lycaon/internal/resultlanding/promote_order_landing_test.go": "8b9bc1705b9f3f0ccfc12bff10d5dc501dc6ce2a231e4bbb5fdf8ee9ce58c274",
+    "lycaon/internal/resultlanding/promote_order_test.go": "a5fc7a2bb363c30eefc8dc494f40db55958dd16aae45d991f7d7251a246c37e2",
+    "lycaon/internal/resultlanding/overlay_dispositions_test.go": "7b90dd5ea6462c99866847c2503f91babc8341f4865704afe2ab63fb10b85bf1",
+    "lycaon/internal/resultrelations/one_answer_test.go": "e596f3ac94de34c75bed1396ccb9d5c9bdd9c5c334adb98da41e7c53ca9cb586",
+    "lycaon/internal/resultrelations/promotion_test.go": "313f8a9edfae86d88d8c40396856e9b03800987c29ab82167ed6ed0b510ec639"
+  },
+  "reviewed_shape": "20bc8c18ba3041d8d3739193caca981156ed076deb30cc3ad8487de78248fc4e"
+}

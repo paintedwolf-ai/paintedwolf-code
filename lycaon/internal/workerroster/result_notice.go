@@ -116,7 +116,7 @@ func resultNoticeDisposition(changeState, checkpointID string, job *api.WorkerTa
 	if strings.TrimSpace(checkpointID) != "" {
 		return "pending"
 	}
-	if job != nil && job.EffectiveScope().IsWrite() && strings.TrimSpace(job.WorkspaceRoot) != "" && job.MergeStatus == api.WorkerMergeStatusPending {
+	if job != nil && job.EffectiveScope().IsWrite() && strings.TrimSpace(job.WorkspaceRoot) != "" && job.MergeStatus.IsUnclaimed() {
 		return "pending"
 	}
 	return "none"

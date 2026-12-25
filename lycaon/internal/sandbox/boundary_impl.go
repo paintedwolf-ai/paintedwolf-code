@@ -18,9 +18,8 @@ var ErrToolNotAllowedByProfile = errors.New("tool not allowed by profile")
 
 // MergeReconcileAllowlister permits writes on active overlay-promote conflict
 // paths by a profile that declares merge_reconcile_writes.
-// Implemented by session.Manager; wired from app (sandbox must not import session).
 type MergeReconcileAllowlister interface {
-	Allowed(sessionID, relPath string) bool
+	Allowed(ctx context.Context, sessionID, projectDir, relPath string) (bool, error)
 }
 
 // ProfileSource resolves tool profiles for one session evaluation.
@@ -237,9 +236,14 @@ func (b *Boundary) AssertWriteScope(ctx context.Context, projectDir, relPath, pr
 	scope := resolveScope(ctx, prof.WriteGlobs)
 	if !scope.allows(relPath) {
 		sid := SessionIDFromContext(ctx)
-		if len(scope.patterns) == 0 || !prof.MergeReconcileWrites || b.mergeReconcile == nil ||
-			sid == "" || !b.mergeReconcile.Allowed(sid, relPath) {
-			return newOutsideWriteScope(relPath, profileID)
+		outside := newOutsideWriteScope(relPath, profileID)
+		if len(scope.patterns) == 0 || !prof.MergeReconcileWrites || b.mergeReconcile == nil || sid == "" {
+			return outside
+		}
+		if allowed, err := b.mergeReconcile.Allowed(ctx, sid, projectDir, relPath); err != nil {
+			return errors.Join(outside, fmt.Errorf("read the conflicts of open results: %w", err))
+		} else if !allowed {
+			return outside
 		}
 	}
 	if pin, ok := TurnWritePinFromContext(ctx); ok && !pin.Allows(projectDir, relPath) {

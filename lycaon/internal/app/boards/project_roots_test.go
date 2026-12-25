@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/app/persistence"
 	"github.com/lycaon/lycaon/internal/app/sessions"
@@ -17,7 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"time"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestResearchAndCatalogResolveAttachedRootsToTheirProject(t *testing.T) {
@@ -104,16 +105,21 @@ func TestWorkerReaderChecksLatestSettledResultReadiness(t *testing.T) {
 	testutil.FailErr(t, "insert job", err)
 	_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "admit"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit", err)
-	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', merge_status = 'rebasing', completed_at = ? WHERE id = 'job-1'`, now)
+	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', merge_status = 'applying', completed_at = ? WHERE id = 'job-1'`, now)
 	testutil.FailErr(t, "finish job", err)
 	_, err = database.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('res-1', 'job-1', 'complete', ?)`, now)
 	testutil.FailErr(t, "insert result", err)
 	_, err = db.New(database).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now), CheckpointID: "cp-1", JobID: "job-1"})
 	testutil.FailErr(t, "settle", err)
 
-	ready, err = reader.Readiness(t.Context(), coord, w.WorkerID)
-	testutil.FailErr(t, "readiness with rebasing promotion", err)
-	if !ready {
-		t.Fatal("expected unsettled promotion to report recovery readiness")
+	for _, status := range api.WorkerMergeStatusInFlightValues() {
+		_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = ? WHERE id = 'job-1'`, string(status))
+		testutil.FailErr(t, "set merge status", err)
+		recovers, err := reader.Readiness(t.Context(), coord, w.WorkerID)
+		testutil.FailErr(t, "readiness of a result that is "+string(status), err)
+		// Only a landing that did not settle needs recovery. A result that waits is free.
+		if recovers == status.IsUnclaimed() {
+			t.Errorf("a result that is %s reports recovery = %v", status, recovers)
+		}
 	}
 }

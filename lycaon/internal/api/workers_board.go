@@ -4,12 +4,10 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
-	"github.com/lycaon/lycaon/internal/board"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -89,12 +87,12 @@ func (s *Workers) handleGetBoard(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	snap, err := s.board.Build(r.Context(), projectID, projectPath, sessionID, level, scope.Roots)
+	view, err := s.board.View(r.Context(), projectID, projectPath, sessionID, level, scope.Roots)
 	if err != nil {
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	httpio.WriteJSON(w, http.StatusOK, board.BuildBoardView(snap, sessionID, level, time.Now().UTC()))
+	httpio.WriteJSON(w, http.StatusOK, view)
 }
 
 func validBoardDetailLevel(level wire.BoardDetailLevel) bool {

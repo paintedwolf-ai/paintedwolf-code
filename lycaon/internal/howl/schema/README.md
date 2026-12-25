@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 f03f885d56b1d6e02d1a1435ef7cc84701f2e7f5004bbb8c3d8b077c26e5643f
+DDL SHA-256 f3b12054b0fb1a9a1a3166d4e17871b30ecdbc46a2116dcd93a8b4aada9da460
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -630,7 +630,7 @@ CREATE TABLE included_results(workspace_id TEXT NOT NULL, result_ref TEXT NOT NU
 ## records.promotion_order
 
 ```sql
-CREATE TABLE promotion_order(overlay_id TEXT NOT NULL PRIMARY KEY, task_id TEXT, position INTEGER, order_kind TEXT, "after" TEXT, "before" TEXT, blocked_by TEXT, promotable INTEGER NOT NULL, reason TEXT, preview TEXT NOT NULL);
+CREATE TABLE promotion_order(overlay_id TEXT NOT NULL PRIMARY KEY, task_id TEXT, position INTEGER, order_kind TEXT, "after" TEXT, "before" TEXT, blocked_by TEXT, promotable INTEGER NOT NULL, reason TEXT);
 ```
 
 ## records.overlay_overlaps
@@ -642,5 +642,11 @@ CREATE TABLE overlay_overlaps(root_id TEXT NOT NULL, path TEXT NOT NULL, overlay
 ## records.overlay_conflicts
 
 ```sql
-CREATE TABLE overlay_conflicts(overlay_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL, preview TEXT NOT NULL, preview_id TEXT, complete INTEGER NOT NULL, PRIMARY KEY(overlay_id,root_id,path));
+CREATE TABLE overlay_conflicts(overlay_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL, complete INTEGER NOT NULL, PRIMARY KEY(overlay_id,root_id,path));
+```
+
+## records.result_preview
+
+```sql
+CREATE TABLE result_preview(preview_id TEXT NOT NULL, position INTEGER NOT NULL, overlay_id TEXT NOT NULL, lands INTEGER NOT NULL CHECK(lands IN (0,1)), root_id TEXT NOT NULL, path TEXT NOT NULL, change_kind TEXT NOT NULL, status TEXT NOT NULL, overlay_ids TEXT HIDDEN, expand_lineage INTEGER HIDDEN);
 ```

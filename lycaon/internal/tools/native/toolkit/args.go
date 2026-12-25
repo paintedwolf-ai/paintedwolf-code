@@ -54,6 +54,13 @@ func ClampIntArg(args map[string]any, key string, defaultVal, min, max int) int 
 	return BoundedIntArg(args, key, defaultVal, min, max).Effective
 }
 
+// StringArg reads a string tool argument. It is empty when the key is absent or
+// not a JSON string.
+func StringArg(args map[string]any, key string) string {
+	s, _ := args[key].(string)
+	return s
+}
+
 // BoolArg reads a boolean tool argument, falling back to defaultVal when the key
 // is absent or not a JSON boolean.
 func BoolArg(args map[string]any, key string, defaultVal bool) bool {

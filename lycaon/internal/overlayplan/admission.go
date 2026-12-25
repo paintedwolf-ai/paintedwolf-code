@@ -17,7 +17,6 @@ const (
 	ReasonWorkerRecovering Reason = "worker_recovering"
 	ReasonWorkerClosed     Reason = "worker_closed"
 	ReasonApplying         Reason = "applying"
-	ReasonRebasing         Reason = "rebasing"
 	// ReasonBaseRejected means it carries changes that were rejected.
 	ReasonBaseRejected Reason = "base_rejected"
 	// ReasonBaseLanding means a landing that shares changes with it has not settled.
@@ -25,7 +24,24 @@ const (
 	// ReasonBaseUnrecorded means it carries work that belongs to no result.
 	ReasonBaseUnrecorded Reason = "base_unrecorded"
 	ReasonUnreadable     Reason = "result_unreadable"
-	ReasonNotAdmitted    Reason = "changes_not_admitted"
+	// ReasonTooManyFiles means it changes more files than a plan merges. It can land.
+	ReasonTooManyFiles Reason = "too_many_files"
+	ReasonNotAdmitted  Reason = "changes_not_admitted"
+)
+
+// A landing without further input is refused until this has happened. The result
+// keeps its place in the order.
+const (
+	// NeedsPreview means the project or the result changed since its preview.
+	NeedsPreview Reason = "needs_preview"
+	// NeedsResolution means a file conflicts and somebody has to choose.
+	NeedsResolution Reason = "needs_resolution"
+	// NeedsOthersFirst means its conflicts are gone once other results landed.
+	NeedsOthersFirst Reason = "needs_others_first"
+	// NeedsValidSyntax means the merged files would not parse.
+	NeedsValidSyntax Reason = "needs_valid_syntax"
+	// NeedsSyntaxCheck means the host could not finish checking whether they parse.
+	NeedsSyntaxCheck Reason = "syntax_unchecked"
 )
 
 // The host would land a result with one of these, and the plan does not suggest it.
@@ -39,12 +55,10 @@ const (
 // refuse is why the host will not land a result now, or empty when it will.
 func refuse(status api.WorkerMergeStatus, worker, carried Reason) Reason {
 	switch status {
-	case api.WorkerMergeStatusPending:
+	case api.WorkerMergeStatusPending, api.WorkerMergeStatusRebasing:
 		return cmp.Or(worker, carried)
 	case api.WorkerMergeStatusApplying:
 		return ReasonApplying
-	case api.WorkerMergeStatusRebasing:
-		return ReasonRebasing
 	case api.WorkerMergeStatusMerged, api.WorkerMergeStatusRejected, api.WorkerMergeStatusOrphaned, api.WorkerMergeStatusAborted:
 	}
 	return ReasonNotAdmitted

@@ -3,11 +3,9 @@ package worker
 import (
 	"context"
 	"errors"
-	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type namer map[string]workerrecords.JobNames
@@ -38,7 +36,7 @@ func TestRefusalsNameTheJobsWorkerAndResult(t *testing.T) {
 		{"job-none", map[string]any{}},
 		{"broken", map[string]any{}},
 	} {
-		got := withResultRef(t.Context(), names, map[string]any{"job_id": tc.job})
+		got := WithResultRef(t.Context(), names, map[string]any{"job_id": tc.job})
 		if len(got) != len(tc.want) {
 			t.Fatalf("%s: data = %v want %v", tc.job, got, tc.want)
 		}
@@ -48,24 +46,7 @@ func TestRefusalsNameTheJobsWorkerAndResult(t *testing.T) {
 			}
 		}
 	}
-	if got := withResultRef(t.Context(), names, map[string]any{"overlay_id": "x"}); len(got) != 1 {
+	if got := WithResultRef(t.Context(), names, map[string]any{"overlay_id": "x"}); len(got) != 1 {
 		t.Fatalf("data without a job changed: %v", got)
-	}
-}
-
-// Overlapping siblings and rebased children are named by result handle; a sibling
-// with no settled result has no handle and is left out.
-func TestMergeResultNamesOverlapsByHandle(t *testing.T) {
-	s := &MergeService{Names: names}
-	out := api.WorkerMergeResult{
-		OverlapJobIDs: []string{"job-1", "job-2", "broken"},
-		Rebased:       []api.OverlayRebaseOutcome{{OverlayID: "job-1", Status: api.WorkerMergeStatusRebasing}},
-	}
-	s.nameOverlaps(t.Context(), &out)
-	if !slices.Equal(out.OverlapOverlayIDs, []string{"result-1"}) {
-		t.Fatalf("overlaps = %v", out.OverlapOverlayIDs)
-	}
-	if out.Rebased[0].OverlayID != "result-1" {
-		t.Fatalf("rebased child = %q, want its result handle", out.Rebased[0].OverlayID)
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/resultlanding"
 	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -23,7 +24,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/worker"
 	wire "github.com/lycaon/lycaon/pkg/api"
-	"github.com/lycaon/lycaon/test/promotefix"
 	"github.com/lycaon/lycaon/test/wiring"
 	workerpeercoord "github.com/lycaon/lycaon/test/wiring/fixtures/worker_peer_coordination"
 )
@@ -72,7 +72,7 @@ func TestCoordinatorParallelWorkersReplayRootSessionKeyParity(t *testing.T) {
 	}
 }
 
-func TestCoordinatorParallelWorkersReplayLineShiftAtomicRejection(t *testing.T) {
+func TestCoordinatorParallelWorkersReplayConflictAtomicRejection(t *testing.T) {
 	fix := workerpeercoord.Load(t)
 	cfg, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "load hints", err)
@@ -86,7 +86,7 @@ func TestCoordinatorParallelWorkersReplayLineShiftAtomicRejection(t *testing.T) 
 	testutil.FailErr(t, "MkdirAll", os.MkdirAll(branch, 0o755))
 	testutil.FailErr(t, "WriteFile safe.go", os.WriteFile(filepath.Join(branch, "safe.go"), []byte("safe\n"), 0o644))
 
-	base, primary, branchBody := promotefix.LineShiftBodies()
+	base, primary, branchBody := "base\n", "project\n", "worker\n"
 	testutil.FailErr(t, "WriteFile shifted.py branch", os.WriteFile(filepath.Join(branch, "shifted.py"), []byte(branchBody), 0o644))
 	testutil.FailErr(t, "WriteFile shifted.py primary", os.WriteFile(filepath.Join(dir, "shifted.py"), []byte(primary), 0o644))
 
@@ -102,7 +102,7 @@ func TestCoordinatorParallelWorkersReplayLineShiftAtomicRejection(t *testing.T) 
 		Status:                wire.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", dir, branch)
-	svc := &worker.MergeService{
+	svc := &resultlanding.MergeService{
 		Queue: replayMergeQueue{task: task}, Branches: replayMergeQueue{task: task},
 		Reject: rejectFmt,
 	}

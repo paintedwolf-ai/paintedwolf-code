@@ -358,7 +358,7 @@ func isPendingWriteOverlay(task api.WorkerTask) bool {
 	return task.Status == api.WorkerStatusComplete &&
 		task.EffectiveScope().IsWrite() &&
 		strings.TrimSpace(task.WorkspaceRoot) != "" &&
-		task.MergeStatus == api.WorkerMergeStatusPending
+		task.MergeStatus.IsUnclaimed()
 }
 
 func collectUnboundJobIDs(

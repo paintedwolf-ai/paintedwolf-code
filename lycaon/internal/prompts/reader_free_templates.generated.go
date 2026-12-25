@@ -13,6 +13,7 @@ var readerFreeTemplates = map[string]readerfactspec.ReaderFreeKind{
 	"compaction/session-summary-system": readerfactspec.ReaderFreeKind("utility"),
 	"curator/system":                    readerfactspec.ReaderFreeKind("utility"),
 	"curator/user":                      readerfactspec.ReaderFreeKind("utility"),
+	"enrich/overlay-order-note":         readerfactspec.ReaderFreeKind("structural_guidance"),
 	"enrich/overlay-parent-rejected":    readerfactspec.ReaderFreeKind("structural_guidance"),
 	"enrich/sqlite3-incomplete":         readerfactspec.ReaderFreeKind("structural_guidance"),
 	"execution-state":                   readerfactspec.ReaderFreeKind("structural_inject"),

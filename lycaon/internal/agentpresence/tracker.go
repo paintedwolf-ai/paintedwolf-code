@@ -31,8 +31,10 @@ type Tracker struct {
 	projects map[string]*projectPresence
 	// titles holds each chat's newest title, including while it has no presence.
 	titles map[string]string
-	nextID uint64
-	queue  workQueue
+	// refused holds, by chat and job, the finished results the host would not land now.
+	refused map[string]map[string]Refusal
+	nextID  uint64
+	queue   workQueue
 }
 
 // maxTitles bounds remembered chat titles.
@@ -306,6 +308,9 @@ func (t *Tracker) workerReady(ctx context.Context, chatSessionID, jobID string, 
 	}
 	wires := t.draftWires(ctx, ref, jobID, api.AgentWorkerDraftStateReady, files)
 	t.mutate(ctx, ref, func(c *chatPresence) bool {
+		for i := range wires {
+			wires[i].State = t.finishedState(ref.SessionID, wires[i])
+		}
 		c.drafts = slices.DeleteFunc(c.drafts, func(d api.AgentWorkerDraft) bool { return d.WorkerID == jobID })
 		c.drafts = keepNewest(append(c.drafts, wires...), maxDrafts)
 		return true

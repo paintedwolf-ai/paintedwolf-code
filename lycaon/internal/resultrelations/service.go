@@ -1,7 +1,7 @@
 // Package resultrelations answers what workers' results change, contain and
 // wait for: the overlay relations over pending and settled results, and the
 // workspace relations over each worker's current lane. Every reader observes;
-// none prepares a workspace or runs a preview.
+// none prepares a workspace or changes a file.
 package resultrelations
 
 import (
@@ -26,10 +26,13 @@ type Tasks interface {
 	ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 }
 
-// Promotion plans landings.
+// Promotion plans landings and tries them.
 type Promotion interface {
 	PlanSources() promotionstate.PlanSources
-	Plan(ctx context.Context, sessionID string, tasks []api.WorkerTask, from promotionstate.PlanSources) (plan overlayplan.Plan, unread, err error)
+	ReadRecords(ctx context.Context, sessionID string, tasks []api.WorkerTask, from promotionstate.PlanSources) (promotionstate.Open, error)
+	WithStored(ctx context.Context, open promotionstate.Open, from promotionstate.PlanSources) promotionstate.Open
+	Plan(ctx context.Context, open promotionstate.Open) (overlayplan.Plan, error)
+	Compose(ctx context.Context, open promotionstate.Open, jobIDs []string) (promotionstate.Composed, error)
 }
 
 // Sources are the host services the relations read.
@@ -42,8 +45,8 @@ type Sources struct {
 	Workers func(tx *sql.Tx) workerops.Reader
 	// Lineage reads what each result of a chat carries through a snapshot.
 	Lineage func(ctx context.Context, tx *sql.Tx, projectID, sessionID string) (*resultlineage.Lineage, error)
-	// Roots are the roots a job's paths are spelled against.
-	Roots     func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef
+	// Roots are the roots a job's paths are spelled against, through a snapshot.
+	Roots     func(ctx context.Context, tx *sql.Tx, task *api.WorkerTask) []projectroot.RootRef
 	Promotion Promotion
 }
 
@@ -63,11 +66,12 @@ func (s Sources) Check() error {
 
 // Bind attaches the relations to readers for the session at top.
 func Bind(readers *recordrelations.Readers, src Sources, top recordrelations.Topology) {
-	r, now := reader{src: src, session: top.SessionID, isWorker: top.IsWorker}, &statements{}
+	r, now := source{Sources: src, session: top.SessionID, isWorker: top.IsWorker}, &statements{}
 	readers.OverlayPaths = bound(r, now, reader.overlayPaths)
 	readers.OverlayOverlaps = bound(r, now, reader.overlayOverlaps)
 	readers.PromotionOrder = bound(r, now, reader.promotionOrder)
 	readers.OverlayConflicts = bound(r, now, reader.overlayConflicts)
+	readers.ResultPreview = bound(r, now, reader.resultPreview)
 	readers.Workspaces = bound(r, now, reader.workspaces)
 	readers.WorkspaceOrigins = bound(r, now, reader.workspaceOrigins)
 	readers.IncludedResults = bound(r, now, reader.includedResults)
@@ -76,7 +80,7 @@ func Bind(readers *recordrelations.Readers, src Sources, top recordrelations.Top
 // read answers one request from what the reader's statement has read, with what it could not list.
 type read[Row any] func(reader, context.Context, recordrelations.Request) ([]Row, []recordrelations.Incomplete, error)
 
-func bound[Row any](r reader, now *statements, from read[Row]) func(context.Context, recordrelations.Request) ([]Row, []recordrelations.Incomplete, error) {
+func bound[Row any](r source, now *statements, from read[Row]) func(context.Context, recordrelations.Request) ([]Row, []recordrelations.Incomplete, error) {
 	return func(ctx context.Context, req recordrelations.Request) ([]Row, []recordrelations.Incomplete, error) {
 		if r.session == "" {
 			return nil, nil, nil
@@ -97,12 +101,20 @@ func unlisted(subject string, count int) recordrelations.Incomplete {
 	return recordrelations.Incomplete{Reason: recordrelations.ReasonUnrecordedHistory, Subject: subject, Count: int64(count)}
 }
 
-// reader is one actor's view: a coordinator's workers, or a worker's own
-// work. Every stored fact it answers from is in its statement.
-type reader struct {
-	src      Sources
+// source is where one actor's statements read their records.
+type source struct {
+	Sources
 	session  string
 	isWorker bool
+}
+
+// reader is one actor's view: a coordinator's workers, or a worker's own
+// work. Every stored fact it answers from is in its statement, and it holds no
+// way back to the database.
+type reader struct {
+	session   string
+	isWorker  bool
+	promotion Promotion
 
 	*statement
 }
@@ -110,10 +122,6 @@ type reader struct {
 // asked are the actor's results with changes: the one a request names, or all of them.
 func (r reader) asked(only filter) []workerrecords.ChangedResult {
 	return slices.DeleteFunc(slices.Clone(r.results), func(row workerrecords.ChangedResult) bool { return !only.wants(row.ResultID) })
-}
-
-func (r reader) rootsOf(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {
-	return once(r.roots, task.ID, func() []projectroot.RootRef { return r.src.Roots(ctx, task) })
 }
 
 // task is the job of a recorded result.

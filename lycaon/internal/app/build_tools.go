@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/resultlanding"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -261,7 +262,6 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	}); err != nil {
 		return fmt.Errorf("worker tools: %w", err)
 	}
-	b.execution.Host.Boundary.SetMergeReconcileAllowlister(b.sessions.Manager.Promotion)
 	lanes := &worker.WorkerLanes{
 		Lanes:   workerlane.New(b.workerRuntime.Workspace, b.boards.WorkerRecords),
 		Records: b.boards.WorkerRecords,
@@ -271,13 +271,14 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		lanes.Checkpoints = b.workerRuntime.Recovery
 	}
 	b.workerRuntime.Queue.Branches.SetWorkerLanes(lanes)
-	workerMergeSvc := &worker.MergeService{
+	workerMergeSvc := &resultlanding.MergeService{
 		Lanes: lanes, Queue: b.workerRuntime.Tasks, Branches: b.workerRuntime.Queue.Branches, Store: b.workerRuntime.Promotions, Workspace: b.workerRuntime.Workspace,
 		Reject: b.execution.Rejections, Names: b.boards.WorkerRecords, Sessions: b.workerRuntime.Tasks,
-		Reconcile: b.sessions.Manager.Promotion, Captures: b.sessions.Manager.Chats.Captures,
+		Captures:   b.sessions.Manager.Chats.Captures,
 		Coord:      b.sessions.Manager.Workers.Workspaces,
+		Orders:     b.sessions.Manager.Promotion,
 		OnPromoted: b.workerRuntime.NotifyPromotedTask, Projects: b.storage.Projects, Scans: b.scanning.Triggers,
-		Sources: worker.PromotionSources{Ledger: b.storage.SourceLedger, History: b.storage.SourceLedger.Walk},
+		Sources: resultlanding.PromotionSources{Ledger: b.storage.SourceLedger, History: b.storage.SourceLedger.Walk},
 		DataDir: b.storage.Directory, Accounted: b.boards.ReleaseAccounted,
 		Reports: worker.ChangeReportDeps{
 			SourceRuns: b.sessions.Manager.Verification.WorkerSourceRuns,
@@ -297,6 +298,8 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		},
 	}
 	b.worker.merge = workerMergeSvc
+	b.execution.Host.Boundary.SetMergeReconcileAllowlister(workerMergeSvc)
+	b.sessions.Manager.Promotion.SetLanding(workerMergeSvc)
 	if err := b.registerRecovery(bootrecovery.Entry{
 		// Reconcile database and worktree state under the lease after graph wiring.
 		Name: "worker-merge-applies", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
@@ -311,7 +314,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		return fmt.Errorf("worker_cancel tool: %w", err)
 	}
 	b.sessions.Manager.ProjectControl.SetOverlayPromoter(workerMergeSvc)
-	if err := worker.RegisterOverlayTools(b.execution.Host.Registry, worker.OverlayToolDeps{
+	if err := resultlanding.RegisterOverlayTools(b.execution.Host.Registry, resultlanding.OverlayToolDeps{
 		Merge:   workerMergeSvc,
 		Results: workerOps,
 	}); err != nil {

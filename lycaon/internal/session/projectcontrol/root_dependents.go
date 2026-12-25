@@ -275,7 +275,7 @@ func (m *Service) rootDependentsFor(ctx context.Context, projectID string, detac
 			if !task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" {
 				continue
 			}
-			if task.MergeStatus != api.WorkerMergeStatusPending {
+			if !task.MergeStatus.IsUnclaimed() {
 				continue
 			}
 			if !projectroot.WorkerTaskBindsRoot(task, detached, projectRoots) {

@@ -85,7 +85,7 @@ func TestPlacedWorkerSurvivesEjectAndRelocatesThroughBackup(t *testing.T) {
 		t.Fatalf("edit after remount = %q", body)
 	}
 
-	relocatedServices, _ := relocateWorkerInstallation(t, database, id)
+	relocatedServices, _ := RelocateWorkerInstallation(t, database, id)
 	relocated := relocatedServices.Queue
 	moved, ok := relocated.reads.Get(id)
 	if !ok || strings.HasPrefix(moved.WorkspaceRoot, volume.Root) {

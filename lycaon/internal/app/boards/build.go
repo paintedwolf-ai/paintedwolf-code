@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/httpaction"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/projectsource"
@@ -75,7 +76,8 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 	var err error
 	r.RepoProvider = repoinfo.NewProvider(sourcecatalog.Process().Trees, r.repoCatalogRoot, filepath.Join(enginepaths.RepoOrientationRootUnder(r.deps.Storage.Directory), "v1"))
 	provider := r.RepoProvider
-	r.deps.Resources.Track("repo-provider", 70, func(context.Context) error { return provider.Close() })
+	settled, endSettled := context.WithCancel(context.WithoutCancel(ctx))
+	r.deps.Resources.Track("repo-provider", 70, func(context.Context) error { endSettled(); return provider.Close() })
 	r.deps.Resources.Track("source-catalog", 86, sourcecatalog.Process().Drain)
 	sourcecatalog.Process().Trees.SetDeclarationExtractor(projectsource.DefaultDeclarationExtractor())
 	r.deps.Sessions.Manager.SetRepoProvider(r.RepoProvider)
@@ -83,10 +85,19 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 
 	r.RepoProvider.SetOnSettled(func(projectDir string) {
 		if r.deps.Events.Publisher != nil {
-			r.deps.Events.Publisher.PublishBoardForRoot(context.WithoutCancel(ctx), projectDir)
+			r.deps.Events.Publisher.PublishBoardForRoot(settled, projectDir)
 		}
 	})
 
+	promotion := r.deps.Sessions.Manager.Promotion
+	promotion.SetRepublish(func(ctx context.Context, projectID, sessionID string) {
+		r.deps.Events.Publisher.PublishBoard(ctx, projectID, sessionID)
+	})
+	promotion.SetObserver(func(ctx context.Context, sessionID string, plan overlayplan.Plan) {
+		refused, unknown := refusals(plan)
+		r.deps.Events.Agents.ResultsJudged(ctx, sessionID, refused, unknown)
+	})
+	r.deps.Resources.Track("result-looks", 65, func(context.Context) error { promotion.Close(); return nil })
 	r.Snapshot = &board.SnapshotBuilder{
 		Tasks:                  r.deps.Workers.Tasks,
 		Workflow:               &board.WorkflowRunSource{Runs: r.deps.Workflows.Manager.Store.Runs, Presentation: r.deps.Workflows.Manager.Presentation},
@@ -104,7 +115,8 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 		CostTrackingEnabled: func() bool {
 			return r.deps.Settings.Service != nil && r.deps.Settings.Service.Pricing != nil && r.deps.Settings.Service.Pricing.Effective().CostTrackingEnabled
 		},
-		Worktree: r.deps.Sessions.Manager.Workspace.BoardWorktree(r.deps.GitMgr),
+		Worktree:  r.deps.Sessions.Manager.Workspace.BoardWorktree(r.deps.GitMgr),
+		MergePlan: promotion.PublishedMergePlan,
 	}
 	r.deps.Resources.Track("standing-flags", 80, r.Snapshot.Close)
 
@@ -122,8 +134,7 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 		PlanWorkers:        r.deps.Workers.Plan.PlanWorkers,
 		Findings:           func() findings.Store { return r.Findings },
 		RootSession:        r.rootSessionKey,
-		PromotePaths:       r.deps.Sessions.Manager.Promotion.PromotePathBoardLines,
-		OverlayMergePlan:   r.deps.Sessions.Manager.Promotion.MergePlan(),
+		OverlayMergePlan:   r.deps.Sessions.Manager.Promotion.MergePlan,
 		ActiveReservations: r.deps.Sessions.Manager.Workers.Workspaces.ReservationEntries,
 		ChangedSummary:     r.deps.Sessions.Manager.Workers.Digests.ChangedSummary,
 	}); err != nil {

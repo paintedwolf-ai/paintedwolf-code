@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/grounding"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
-	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -282,13 +281,14 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	r.deps.Sessions.Manager.SetWorkerRoster(roster.Template)
 	baseCtx := context.WithoutCancel(ctx)
 	r.deps.Sessions.Manager.Promotion.SetPlanSources(promotionstate.PlanSources{
+		Tasks: func(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
+			return r.deps.Workers.Tasks.ListBySession(ctx, "", sessionID)
+		},
 		Results: roster.Results,
 		Roots: func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {
 			return worker.TaskRootRefs(ctx, task, r.deps.Storage.Projects)
 		},
-		Stored: func(ctx context.Context, task *api.WorkerTask) ([]overlayplan.Path, bool, error) {
-			return session.StoredPaths(ctx, task, worker.TaskRootRefs(ctx, task, r.deps.Storage.Projects))
-		},
+		Stored:  session.StoredPaths,
 		Lineage: r.deps.Workers.Queue.Branches.Lineage,
 	})
 	if r.Snapshot != nil {

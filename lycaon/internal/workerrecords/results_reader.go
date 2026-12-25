@@ -13,6 +13,8 @@ import (
 // ChangedResult is a job's result that holds changes, landed or not.
 type ChangedResult struct {
 	ResultID, JobID, WorkerID string
+	// CheckpointID is the checkpoint its round settled on, or empty.
+	CheckpointID string
 }
 
 // ReadChangedResultsTx reads the results with changes the actor may see: those
@@ -30,7 +32,8 @@ func ReadChangedResultsTx(ctx context.Context, tx *sql.Tx, actorSessionID string
 		scope = "j.child_session_id"
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT res.id, j.id, COALESCE(r.worker_id, '')
+		SELECT res.id, j.id, COALESCE(r.worker_id, ''),
+		       COALESCE(CASE WHEN r.settled_at IS NOT NULL THEN r.checkpoint_id END, '')
 		FROM worker_jobs j
 		JOIN worker_results res ON res.worker_job_id = j.id
 		LEFT JOIN worker_rounds r ON r.job_id = j.id
@@ -45,7 +48,7 @@ func ReadChangedResultsTx(ctx context.Context, tx *sql.Tx, actorSessionID string
 	var out []ChangedResult
 	for rows.Next() {
 		var r ChangedResult
-		if err := rows.Scan(&r.ResultID, &r.JobID, &r.WorkerID); err != nil {
+		if err := rows.Scan(&r.ResultID, &r.JobID, &r.WorkerID, &r.CheckpointID); err != nil {
 			return nil, fmt.Errorf("scan a result with changes: %w", err)
 		}
 		out = append(out, r)

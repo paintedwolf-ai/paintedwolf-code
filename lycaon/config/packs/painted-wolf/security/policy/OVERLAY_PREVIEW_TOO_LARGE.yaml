@@ -1,0 +1,34 @@
+spec_version: "1.0"
+id: OVERLAY_PREVIEW_TOO_LARGE
+kind: policy
+on: tool.rejected
+selector:
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {class: python_execution}
+requires_facts: [paintedwolf.count, paintedwolf.limit, paintedwolf.max_bytes, paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.rejection_code, paintedwolf.total_bytes]
+when: paintedwolf.rejection_code == "OVERLAY_PREVIEW_TOO_LARGE"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:command_composition_redirect
+message: Too much for one preview of results
+what: >-
+  `result_preview` returned no rows. {% if paintedwolf.max_bytes %}Up to and with `{{ paintedwolf.overlay_id }}`, the results change at least {{ paintedwolf.count }} files that hold {{ paintedwolf.total_bytes }} bytes; one preview takes {{ paintedwolf.limit }} files and {{ paintedwolf.max_bytes }} bytes.{% else %}With the results they build on, these are {{ paintedwolf.count }} results; one preview takes {{ paintedwolf.limit }}.{% endif %}
+cause: 'The host holds everything the results change in memory to land them together.'
+why: 'A preview of a part could be taken for the whole.'
+fix: 'Preview fewer results at a time. {{ paintedwolf.next_steps }}'
+instead: ''
+x-paintedwolf-scenarios:
+  - id: results
+    vars:
+      tool: command
+      count: 11
+      limit: 8
+  - id: files
+    vars:
+      tool: command
+      overlay_id: parser-fix.1
+      count: 12000
+      limit: 10000
+      total_bytes: 52428800
+      max_bytes: 104857600

@@ -111,23 +111,27 @@ function orderedChats(
 }
 
 /** Live file states in presentation priority order. */
-export type AgentFileState = "waiting" | "editing" | "landing" | "ready" | "reading" | "sandbox" | "reserved";
+export type AgentFileState = "waiting" | "editing" | "landing" | "conflicting" | "ready" | "held" | "reading" | "sandbox" | "reserved";
 
 export const AGENT_FILE_STATE_RANK: Record<AgentFileState, number> = {
   waiting: 0,
   editing: 1,
   landing: 2,
-  ready: 3,
-  reading: 4,
-  sandbox: 5,
-  reserved: 6,
+  conflicting: 3,
+  ready: 4,
+  held: 5,
+  reading: 6,
+  sandbox: 7,
+  reserved: 8,
 };
 
 export const AGENT_FILE_STATE_TEXT: Record<AgentFileState, string> = {
   waiting: "waiting",
   editing: "editing",
   landing: "landing",
+  conflicting: "conflicts",
   ready: "ready to land",
+  held: "can’t land",
   reading: "reading",
   sandbox: "sandbox",
   reserved: "reserved",
@@ -166,6 +170,13 @@ function intentFact(intent: AgentIntent): string {
   return intent.state === AGENT_INTENT_STATE.AWAITING_APPROVAL ? `waiting for your approval to ${verb}` : `about to ${verb}`;
 }
 
+/** What each state of a completed worker's draft says. */
+export const FINISHED_DRAFT_TEXT = {
+  ready: "worker draft ready to land",
+  held: "worker draft can’t land as it is",
+  conflicting: "worker draft conflicts with the project",
+} as const satisfies Partial<Record<AgentWorkerDraft["state"], string>>;
+
 function draftFact(draft: AgentWorkerDraft): string {
   switch (draft.state) {
     case AGENT_WORKER_DRAFT_STATE.RESERVED:
@@ -174,9 +185,11 @@ function draftFact(draft: AgentWorkerDraft): string {
       return "drafting in a worker sandbox";
     case AGENT_WORKER_DRAFT_STATE.LANDING:
       return "landing a worker draft";
-    case AGENT_WORKER_DRAFT_STATE.READY: {
+    case AGENT_WORKER_DRAFT_STATE.READY:
+    case AGENT_WORKER_DRAFT_STATE.HELD:
+    case AGENT_WORKER_DRAFT_STATE.CONFLICTING: {
       const counts = draft.insertions != null && draft.deletions != null ? ` (+${draft.insertions} −${draft.deletions})` : "";
-      return `worker draft ready to land${counts}`;
+      return `${FINISHED_DRAFT_TEXT[draft.state]}${counts}`;
     }
   }
 }
@@ -185,6 +198,8 @@ export const AGENT_DRAFT_FILE_STATE = {
   reserved: "reserved",
   drafting: "sandbox",
   ready: "ready",
+  held: "held",
+  conflicting: "conflicting",
   landing: "landing",
 } as const satisfies Record<AgentWorkerDraft["state"], Exclude<AgentFileState, "reading">>;
 
@@ -315,8 +330,9 @@ function changeMarks(
   }));
 }
 
-const DRAFT_LABEL: Partial<Record<AgentWorkerDraft["state"], string>> = {
-  ready: "worker draft ready to land",
+/** What an editor says of a draft on its lines. The other states mark none. */
+export const SHOWN_DRAFT_TEXT: Partial<Record<AgentWorkerDraft["state"], string>> = {
+  ...FINISHED_DRAFT_TEXT,
   landing: "landing a worker draft",
 };
 
@@ -366,7 +382,7 @@ export function agentDocumentMarks(
       ));
     }
     for (const draft of presence.worker_drafts.filter(here)) {
-      const label = DRAFT_LABEL[draft.state];
+      const label = SHOWN_DRAFT_TEXT[draft.state];
       if (!label || (draft.extent !== AGENT_PRESENCE_EXTENT.WHOLE_FILE && draft.ranges.length === 0)) continue;
       marks.push(...changeMarks(
         { key: `${draft.worker_id}:draft`, chat, source: { kind: "draft", item: draft }, documentId: draft.document_id, epoch: draft.epoch },

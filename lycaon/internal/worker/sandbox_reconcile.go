@@ -22,7 +22,7 @@ func ReconcileProjectSandboxes(
 		}
 		retained := ActiveSandboxBranches(tasks)
 		for _, task := range tasks {
-			if task.EffectiveScope().IsWrite() && task.WorkspaceOverlayPath != "" && task.MergeStatus == api.WorkerMergeStatusPending {
+			if task.EffectiveScope().IsWrite() && task.WorkspaceOverlayPath != "" && task.MergeStatus.IsInFlight() {
 				retainTaskBranch(retained, task)
 			}
 		}

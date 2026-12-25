@@ -129,6 +129,34 @@ func TestSQLRegistryDetachRootBumpsGeneration(t *testing.T) {
 	}
 }
 
+// No folder leaves a project while a result may still land in it, whether the
+// project has other folders or not.
+func TestDetachRootRefusesWhileAResultIsOpen(t *testing.T) {
+	for _, folders := range []int{1, 2} {
+		for _, status := range api.AllWorkerMergeStatusValues() {
+			t.Run(strconv.Itoa(folders)+"/"+string(status), func(t *testing.T) {
+				sqlDB := testdbfixture.Open(t, "roots-open-result.db")
+				reg := project.NewSQLRegistry(sqlDB)
+				roots := make([]project.AttachRootParams, folders)
+				for i := range roots {
+					roots[i].Path = t.TempDir()
+				}
+				p, err := reg.Create(t.Context(), project.CreateParams{Roots: roots})
+				testutil.FailErr(t, "create project", err)
+				root := p.Roots[folders-1].ID
+				_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO worker_jobs
+					(id, project_id, workspace_root_id, agent_type, status, merge_status, prompt, brief, created_at)
+					VALUES ('job', ?, ?, 'implementer', 'complete', ?, 'work', 'work', '2026-05-01T12:00:00Z')`, p.ID, root, string(status))
+				testutil.FailErr(t, "insert result", err)
+				_, err = reg.DetachRoot(t.Context(), p.ID, root)
+				if busy := errors.Is(err, project.ErrRootBusy); busy != status.IsInFlight() {
+					t.Errorf("detach refused as busy = %v (%v), want %v", busy, err, status.IsInFlight())
+				}
+			})
+		}
+	}
+}
+
 func TestSQLLifecycleMutationsRefuseBusyProjectInsideTransaction(t *testing.T) {
 	ctx := t.Context()
 	sqlDB := testdbfixture.Open(t, "roots-busy.db")

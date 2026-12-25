@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"time"
 
@@ -587,6 +588,16 @@ func restoreWorkerDrafts(b *serveBuilder, ctx context.Context) error {
 		}
 	}
 	b.events.Agents.RestoreReadyDrafts(ctx, jobs)
+	announced := map[string]bool{}
+	for _, job := range jobs {
+		if announced[job.ChatSessionID] {
+			continue
+		}
+		announced[job.ChatSessionID] = true
+		if err := b.sessions.Manager.Promotion.Announce(ctx, job.ChatSessionID); err != nil {
+			slog.WarnContext(ctx, "say how restored results land", "session_id", job.ChatSessionID, "error", err)
+		}
+	}
 	return nil
 }
 

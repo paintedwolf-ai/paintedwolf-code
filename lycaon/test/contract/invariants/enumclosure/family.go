@@ -140,29 +140,29 @@ func identsIn(node ast.Node, keys bool) []string {
 	return out
 }
 
-// Every WorkerPromotePathOutcome value is produced by the worker package.
+// Every WorkerPromotePathOutcome value is produced where results land.
 func workerPromoteOutcomesAreEmitted(r *invariants.Run) {
 	declared := consts(r, "pkg/api", func(c *types.Const) bool {
 		named, ok := c.Type().(*types.Named)
 		return ok && named.Obj().Name() == "WorkerPromotePathOutcome"
 	})
-	used := referenced(r, declared, "internal/worker")
+	used := referenced(r, declared, "internal/resultlanding")
 	for _, name := range sortedKeys(declared) {
 		if !used[name] {
-			r.Report("api.%s is never produced in internal/worker; emit it from a production path or remove it", name)
+			r.Report("api.%s is never produced in internal/resultlanding; emit it from a production path or remove it", name)
 		}
 	}
 }
 
-// Every WorkerPromoteReason code is referenced by worker or session code.
+// Every WorkerPromoteReason code is referenced by landing, worker or session code.
 func workerPromoteReasonsAreReferenced(r *invariants.Run) {
 	declared := consts(r, "pkg/api", func(c *types.Const) bool {
 		return strings.HasPrefix(c.Name(), "WorkerPromoteReason")
 	})
-	used := referenced(r, declared, "internal/worker", "internal/session")
+	used := referenced(r, declared, "internal/resultlanding", "internal/worker", "internal/session")
 	for _, name := range sortedKeys(declared) {
 		if !used[name] {
-			r.Report("api.%s is never referenced in worker or session production code", name)
+			r.Report("api.%s is never referenced in landing, worker or session production code", name)
 		}
 	}
 }

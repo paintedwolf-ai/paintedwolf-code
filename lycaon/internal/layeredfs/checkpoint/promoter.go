@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -91,12 +92,21 @@ type PromoterConfig struct {
 	RetainedGitObjects []string
 }
 
+// Contents reads content by its digest.
+type Contents interface {
+	ReadBlob(sha256 string) ([]byte, error)
+}
+
 // Promoter executes exact-base three-way preview and transactional promotion.
 type Promoter struct {
 	cfg     PromoterConfig
 	seq     atomic.Uint64
 	applyMu sync.Mutex
 	targets *promotionTargets
+	// contents is where previews read what a manifest's entries hold.
+	contents Contents
+	// view is what previews read: the targets, or the targets with planned changes over them.
+	view targetView
 }
 
 // NewPromoter creates a Promoter bound to a Store and target roots.
@@ -108,13 +118,12 @@ func NewPromoter(cfg PromoterConfig) (*Promoter, error) {
 		return nil, fmt.Errorf("checkpoint: PrimaryRoot %q names no target root", cfg.PrimaryRoot)
 	}
 	cfg.TargetRoots = maps.Clone(cfg.TargetRoots)
-	return &Promoter{cfg: cfg, targets: &promotionTargets{store: cfg.Store, roots: cfg.TargetRoots, ops: &SourceOps{}}}, nil
+	targets := &promotionTargets{store: cfg.Store, roots: cfg.TargetRoots, ops: &SourceOps{}}
+	return &Promoter{cfg: cfg, targets: targets, contents: cfg.Store, view: targets}, nil
 }
 
 // Preview computes a deterministic three-way promotion preview solely from the immutable checkpoint.
-func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPreview, error) {
-	pr.targets.holdRoots()
-	defer pr.targets.releaseRoots()
+func (pr *Promoter) Preview(ctx context.Context, req PreviewRequest) (*PromotionPreview, error) {
 	m, err := pr.cfg.Store.LoadManifest(req.CheckpointID)
 	if err != nil {
 		return nil, err
@@ -122,7 +131,45 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 	if err := validatePreviewOwnership(m, req); err != nil {
 		return nil, err
 	}
+	return pr.PreviewManifest(ctx, m, req.Resolutions)
+}
 
+// Keeping is the manifest with the kept paths alone. Previewed, each of them ends
+// as it does with the whole manifest.
+func (m Manifest) Keeping(keep func(layeredfs.QualifiedPath) bool) Manifest {
+	links := map[string]bool{}
+	removed := map[layeredfs.QualifiedPath]bool{}
+	for _, entry := range m.Entries {
+		if keep(entry.Path) {
+			links[entry.Final.HardLinkGroup] = true
+			removed[entry.Path] = entry.Deleted || entry.Kind == layeredfs.EntryAbsent || entry.DirectoryReplaced
+		}
+	}
+	// A folder is removed only with what the result removes in it.
+	beneath := func(path layeredfs.QualifiedPath) bool {
+		for parent := filepath.Dir(path.Rel); parent != "."; parent = filepath.Dir(parent) {
+			if removed[layeredfs.QualifiedPath{RootID: path.RootID, Rel: parent}] {
+				return true
+			}
+		}
+		return false
+	}
+	some := m
+	some.SourceObservations = nil
+	some.Entries = nil
+	for _, entry := range m.Entries {
+		group := entry.Final.HardLinkGroup
+		if keep(entry.Path) || group != "" && links[group] || beneath(entry.Path) {
+			some.Entries = append(some.Entries, entry)
+		}
+	}
+	return some
+}
+
+// PreviewManifest is Preview for a manifest that the store does not hold.
+func (pr *Promoter) PreviewManifest(ctx context.Context, m Manifest, resolutions map[layeredfs.QualifiedPath]ConflictResolution) (*PromotionPreview, error) {
+	pr.targets.holdRoots()
+	defer pr.targets.releaseRoots()
 	targetObs := make(map[string]TargetObservation, len(m.Entries))
 	observedByTarget := make(map[string]TargetObservation, len(m.SourceObservations)+len(m.Entries))
 	observeCached := func(qpath layeredfs.QualifiedPath) (TargetObservation, error) {
@@ -131,7 +178,7 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 			cur.Path = qpath
 			return cur, nil
 		}
-		cur, err := pr.targets.observeTarget(qpath)
+		cur, err := pr.view.observeTarget(qpath)
 		if err != nil {
 			return TargetObservation{}, err
 		}
@@ -144,6 +191,9 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 	requiresVerify := false
 
 	for _, obs := range m.SourceObservations {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		cur, err := observeCached(obs.Path)
 		if err != nil {
 			return nil, err
@@ -156,6 +206,9 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 
 	groupPrimary := make(map[string]layeredfs.QualifiedPath)
 	for _, entry := range m.Entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		cur, err := observeCached(entry.Path)
 		if err != nil {
 			return nil, err
@@ -168,7 +221,7 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 				return nil, err
 			}
 			if observed == nil {
-				if resolution, ok := req.Resolutions[entry.Path]; ok && resolution.Choice == ResolutionKeepTarget {
+				if resolution, ok := resolutions[entry.Path]; ok && resolution.Choice == ResolutionKeepTarget {
 					continue
 				}
 				conflict := newConflict(entry, cur, ConflictDirectoryReplaced, "directory contains target entries without matching deleted checkpoint bases")
@@ -184,7 +237,7 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 			return nil, err
 		}
 		requiresVerify = requiresVerify || mergedThreeWay
-		if res, ok := req.Resolutions[entry.Path]; ok {
+		if res, ok := resolutions[entry.Path]; ok {
 			resolved, rErr := applyConflictResolution(entry, cur, res)
 			if rErr != nil {
 				return nil, rErr

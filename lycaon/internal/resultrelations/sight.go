@@ -21,7 +21,7 @@ type chat struct {
 
 // loadChat reads the results of the chat the actor works in. It is empty for an
 // actor of no chat.
-func (r reader) loadChat(ctx context.Context, tx *sql.Tx) (chat, error) {
+func (r source) loadChat(ctx context.Context, tx *sql.Tx) (chat, error) {
 	coordinator, err := workerrecords.CoordinatorSessionTx(ctx, tx, r.session, r.isWorker)
 	if err != nil || coordinator == "" {
 		return chat{}, err
@@ -31,7 +31,7 @@ func (r reader) loadChat(ctx context.Context, tx *sql.Tx) (chat, error) {
 		return chat{}, err
 	}
 	c := chat{coordinator: coordinator, byJob: map[string]workerrecords.LineageResult{}}
-	if c.lineage, err = r.src.Lineage(ctx, tx, project, coordinator); err != nil {
+	if c.lineage, err = r.Lineage(ctx, tx, project, coordinator); err != nil {
 		return chat{}, err
 	}
 	if c.results, err = workerrecords.ReadLineageResultsTx(ctx, tx, coordinator); err != nil {

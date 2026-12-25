@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -75,20 +76,7 @@ func (r *TaskReads) ListPendingOverlayPromote(ctx context.Context, sessionID str
 	for _, id := range shelvedIDs {
 		shelved[id] = struct{}{}
 	}
-	var pending []api.WorkerTask
-	for _, task := range tasks {
-		if !task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" {
-			continue
-		}
-		if task.MergeStatus != api.WorkerMergeStatusPending {
-			continue
-		}
-		if _, ok := shelved[task.ID]; ok {
-			continue
-		}
-		pending = append(pending, task)
-	}
-	return pending, nil
+	return AwaitingPromotion(tasks, func(jobID string) bool { _, ok := shelved[jobID]; return ok }), nil
 }
 
 // ListLiveOverlaysForSession returns actionable write overlays.
@@ -161,4 +149,13 @@ func (r *TaskReads) TaskReceipt(ctx context.Context, sessionID, callID string) (
 		return nil, err
 	}
 	return r.store.jobs.FromRow(ctx, r.store.db, row)
+}
+
+// AwaitingPromotion keeps the finished write results that wait to land. Shelved
+// changes stay unlanded on purpose.
+func AwaitingPromotion(tasks []api.WorkerTask, shelved func(jobID string) bool) []api.WorkerTask {
+	return slices.DeleteFunc(slices.Clone(tasks), func(task api.WorkerTask) bool {
+		return task.Status != api.WorkerStatusComplete || !task.MergeStatus.IsUnclaimed() ||
+			!task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" || shelved(task.ID)
+	})
 }

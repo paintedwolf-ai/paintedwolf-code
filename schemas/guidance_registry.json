@@ -1884,6 +1884,21 @@
       "severity": "info",
       "summary": "Overlay {{ paintedwolf.overlay_id }} was orphaned because its base {{ paintedwolf.base_overlay_id }} was rejected."
     },
+    "OVERLAY_PREVIEW_BASE_MISSING": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "`result_preview` returned no rows: a named result builds on `{{ paintedwolf.overlay_id }}`, which was not named."
+    },
+    "OVERLAY_PREVIEW_TOO_LARGE": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "`result_preview` returned no rows. {% if paintedwolf.max_bytes %}The results change {{ paintedwolf.count }} files that hold {{ paintedwolf.total_bytes }} bytes; one preview takes {{ paintedwolf.limit }} files and {{ paintedwolf.max_bytes }} bytes.{% else %}With the results they build on, these are {{ paintedwolf.count }} results; one preview takes {{ paintedwolf.limit }}.{% endif %}"
+    },
+    "OVERLAY_PREVIEW_UNAVAILABLE": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "`result_preview` returned no rows{% if paintedwolf.overlay_id %}: result `{{ paintedwolf.overlay_id }}` cannot be previewed ({{ paintedwolf.rejection_reason }}){% endif %}."
+    },
     "OVERLAY_PROMOTE_CONFLICT": {
       "branch_instruction": "Reconcile current conflict paths explicitly and preserve already accepted work",
       "category": "recoverable",
@@ -1927,7 +1942,7 @@
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} builds on earlier changes that no result records."
     },
     "OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED": {
-      "branch_instruction": "Preview first, then give tier-appropriate resolutions for every conflict path, then promote.",
+      "branch_instruction": "Preview first, then resolve every conflict path, then promote.",
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} needs resolutions{% if paintedwolf.path %} for `{{ paintedwolf.path }}`{% endif %}"

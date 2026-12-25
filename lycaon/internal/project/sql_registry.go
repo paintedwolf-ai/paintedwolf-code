@@ -216,6 +216,17 @@ func (r *SQLRegistry) Get(ctx context.Context, id string) (*Project, error) {
 	return loadProject(ctx, r.queries, id)
 }
 
+// Snapshot reads projects as one read transaction sees them.
+type Snapshot struct{ queries *db.Queries }
+
+// In reads projects through tx.
+func (r *SQLRegistry) In(tx *sql.Tx) Snapshot { return Snapshot{queries: r.queries.WithTx(tx)} }
+
+// Get loads a project.
+func (s Snapshot) Get(ctx context.Context, id string) (*Project, error) {
+	return loadProject(ctx, s.queries, id)
+}
+
 func (r *SQLRegistry) GetForRemoval(ctx context.Context, id string) (*Project, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

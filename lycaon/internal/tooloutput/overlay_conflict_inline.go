@@ -7,10 +7,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// PromoteHighConflictHunkThreshold is the hunk count above which coordinators should
-// prefer full-file promote_overlay resolutions over per-hunk patches.
-const PromoteHighConflictHunkThreshold = 10
-
 // PromoteScopedPathInlineHunkThreshold is the max hunk count for inline hunk bodies when
 // preview_overlay scopes to a single path= filter.
 const PromoteScopedPathInlineHunkThreshold = 30
@@ -28,9 +24,6 @@ func BuildConflictDigest(conflicts []api.WorkerMergeConflict) []api.WorkerPromot
 		tier := c.ConflictTier
 		if tier == "" {
 			tier = api.WorkerPromoteConflictTierOverlappingEdit
-			if len(c.Hunks) > PromoteHighConflictHunkThreshold {
-				tier = api.WorkerPromoteConflictTierLineShift
-			}
 		}
 		out = append(out, BuildConflictDigestRow(c.Path, c.Summary, c.Hunks, c.BranchDelta, c.BaseDelta, tier))
 	}

@@ -51,6 +51,12 @@ const (
 	AgentWorkerDraftStateDrafting AgentWorkerDraftState = "drafting"
 	// AgentWorkerDraftStateReady means the job completed and the draft waits to land.
 	AgentWorkerDraftStateReady AgentWorkerDraftState = "ready"
+	// AgentWorkerDraftStateHeld means the host would refuse to land the completed
+	// job's result as it stands.
+	AgentWorkerDraftStateHeld AgentWorkerDraftState = "held"
+	// AgentWorkerDraftStateConflicting is held, and this file conflicts, so
+	// somebody has to choose.
+	AgentWorkerDraftStateConflicting AgentWorkerDraftState = "conflicting"
 	// AgentWorkerDraftStateLanding means the coordinator is promoting the draft.
 	AgentWorkerDraftStateLanding AgentWorkerDraftState = "landing"
 )

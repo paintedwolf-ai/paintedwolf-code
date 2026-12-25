@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerworkspace"
 	"github.com/lycaon/lycaon/internal/workspace"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Closed values of the workspace relations.
@@ -118,7 +117,7 @@ func (r reader) readProjectWorkspace(ctx context.Context) (recordrelations.Works
 		return recordrelations.WorkspacesRow{}, fmt.Errorf("session %s has no project", r.session)
 	}
 	state := Unknown
-	if roots := r.src.Roots(ctx, &api.WorkerTask{ProjectID: projectID}); len(roots) > 0 {
+	if roots := r.projectRoots; len(roots) > 0 {
 		state = StateLive
 		for _, root := range roots {
 			switch folderState(ctx, root.Path) {

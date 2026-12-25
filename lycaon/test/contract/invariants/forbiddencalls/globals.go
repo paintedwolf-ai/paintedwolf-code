@@ -214,8 +214,6 @@ var retentionAnswers = []invariants.Exemption{
 	{Key: "internal/session/stream/active.go#tokens", Reason: "released when its identity is disposed"},
 	{Key: "internal/session/checkpoint/capture.go#bySession", Reason: "released when its identity is disposed"},
 	{Key: "internal/session/turnsettlement/turn_lifecycle.go#bySession", Reason: "released when its identity is disposed"},
-	{Key: "internal/session/promotionstate/promote_path_status.go#byJob", Reason: "released when its identity is disposed"},
-	{Key: "internal/session/promotionstate/promote_path_status.go#previewJob", Reason: "released when its identity is disposed"},
 	{Key: "internal/session/workerworkspace/touches.go#byJob", Reason: "released when its identity is disposed"},
 	{Key: "internal/session/curation/service.go#bySession", Reason: "released when its identity is disposed"},
 	{Key: "internal/session/turnadmission/queue_round_drain.go#bySession", Reason: "released when its identity is disposed"},

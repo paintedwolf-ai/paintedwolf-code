@@ -462,7 +462,7 @@ func (r Reader) ResultOps(ctx context.Context, snap Snapshot, resultID string) (
 }
 
 func (r Reader) landingUnsettled(ctx context.Context, jobID string) (bool, error) {
-	if job, ok := r.job(jobID); ok && (job.MergeStatus == api.WorkerMergeStatusApplying || job.MergeStatus == api.WorkerMergeStatusRebasing) {
+	if job, ok := r.job(jobID); ok && job.MergeStatus == api.WorkerMergeStatusApplying {
 		return true, nil
 	}
 	if r.Landings == nil {

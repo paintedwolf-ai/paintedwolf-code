@@ -50,3 +50,37 @@ func TestRecoveryCandidatesCoverEveryWorkerStatus(t *testing.T) {
 		}
 	}
 }
+
+// A result that waits for the coordinator is outstanding whatever holds it up, also
+// once its report was delivered and accounted for.
+func TestRecoveryCandidatesCoverEveryOpenResult(t *testing.T) {
+	database := testdbfixture.Open(t, "await_recovery_open_results.db")
+	store := &await.Store{DB: database}
+	want := map[string]bool{}
+	for _, status := range api.AllWorkerMergeStatusValues() {
+		parent := "parent-" + string(status)
+		job := "job-" + parent
+		testdbseed.InsertSession(t, database, parent, testdbseed.DefaultProjectID)
+		for _, statement := range []struct {
+			query string
+			args  []any
+		}{
+			{`INSERT INTO worker_jobs
+				(id, project_id, parent_session_id, agent_type, status, merge_status, prompt, brief, created_at)
+				VALUES (?, ?, ?, 'implementer', ?, ?, 'work', 'work', '2026-05-01T12:00:00Z')`,
+				[]any{job, testdbseed.DefaultProjectID, parent, string(api.WorkerStatusComplete), string(status)}},
+			{`INSERT INTO worker_outcome_deliveries (worker_job_id, delivered_at) VALUES (?, '2026-05-01T12:01:00Z')`, []any{job}},
+		} {
+			_, err := database.ExecContext(t.Context(), statement.query, statement.args...)
+			testutil.FailErr(t, "seed "+job, err)
+		}
+		want[parent] = status.IsUnclaimed()
+	}
+	parents, err := store.ParentSessionsWithWorkerState(t.Context())
+	testutil.FailErr(t, "recovery candidates", err)
+	for parent, open := range want {
+		if got := slices.Contains(parents, parent); got != open {
+			t.Errorf("%s: candidate = %v, want %v", parent, got, open)
+		}
+	}
+}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/resultrelations"
@@ -29,7 +30,7 @@ func (b *serveBuilder) wireResultReaders() error {
 	return nil
 }
 
-func resultSources(workers *workerruntime.Runtime, projects worker.ProjectStore, promotion resultrelations.Promotion) resultrelations.Sources {
+func resultSources(workers *workerruntime.Runtime, projects *project.SQLRegistry, promotion resultrelations.Promotion) resultrelations.Sources {
 	return resultrelations.Sources{
 		Tasks: func(tx *sql.Tx) resultrelations.Tasks { return workers.Tasks.In(tx) },
 		// Only what a worker admits is read here, and neither a pending decision
@@ -38,8 +39,8 @@ func resultSources(workers *workerruntime.Runtime, projects worker.ProjectStore,
 			return workerops.NewReader(workerrecords.New(db.InSnapshot(tx)), workers.Tasks.In(tx), nil, nil, nil)
 		},
 		Lineage: workers.Queue.Branches.LineageTx,
-		Roots: func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {
-			return worker.TaskRootRefs(ctx, task, projects)
+		Roots: func(ctx context.Context, tx *sql.Tx, task *api.WorkerTask) []projectroot.RootRef {
+			return worker.TaskRootRefs(ctx, task, projects.In(tx))
 		},
 		Promotion: promotion,
 	}

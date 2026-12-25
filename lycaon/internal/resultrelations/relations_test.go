@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/resultlanding"
 	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/resultrelations"
 	"github.com/lycaon/lycaon/internal/session"
@@ -55,12 +56,16 @@ type host struct {
 	services  worker.SQLServices
 	records   *workerrecords.Store
 	decisions workerops.Decisions
-	merge     *worker.MergeService
-	source    resultrelations.Sources
-	roots     map[string]string
+	merge     *resultlanding.MergeService
+	promotion *promotionstate.Service
+	// republished hears that a chat's results were judged for its board.
+	republished chan struct{}
+	source      resultrelations.Sources
+	roots       map[string]string
 	// worker is the worker each job belongs to.
 	worker map[string]string
 	rounds int
+	edits  int
 }
 
 // hired is a worker with the latest job it ran.
@@ -107,20 +112,32 @@ func newHost(t *testing.T) *host {
 	branches.SetWorkerLanes(lanes)
 	h.decisions = sessiondecisions.NewSQL(h.db)
 	promotion := promotionstate.New()
-	h.merge = &worker.MergeService{
+	h.promotion = promotion
+	h.merge = &resultlanding.MergeService{
 		Queue: h.services.Tasks, Branches: branches, Store: h.services.Promotions, DataDir: data,
-		Workspace: manager, Projects: store, Lanes: lanes, Names: h.records, Sessions: h.services.Tasks, Reconcile: promotion,
+		Workspace: manager, Projects: store, Lanes: lanes, Names: h.records, Sessions: h.services.Tasks,
 	}
 	roots := func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {
 		return worker.TaskRootRefs(ctx, task, store)
 	}
 	roster := workerroster.Source{Reader: workerops.Reader{Records: h.records, Jobs: h.services.Tasks, Decisions: h.decisions}}
 	promotion.SetPlanSources(promotionstate.PlanSources{
-		Results: roster.Results, Roots: roots, Lineage: branches.Lineage,
-		Stored: func(ctx context.Context, task *api.WorkerTask) ([]overlayplan.Path, bool, error) {
-			return session.StoredPaths(ctx, task, roots(ctx, task))
+		Tasks: func(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
+			return h.services.Tasks.ListBySession(ctx, "", sessionID)
 		},
+		Results: roster.Results, Roots: roots, Lineage: branches.Lineage,
+		Stored: session.StoredPaths,
 	})
+	promotion.SetLanding(h.merge)
+	h.merge.Orders = promotion
+	h.republished = make(chan struct{}, 1)
+	promotion.SetRepublish(func(context.Context, string, string) {
+		select {
+		case h.republished <- struct{}{}:
+		default:
+		}
+	})
+	t.Cleanup(promotion.Close)
 	h.source = resultrelations.Sources{
 		Snapshot: func(ctx context.Context) (*sql.Tx, func(), error) {
 			tx, err := h.db.BeginReadTx(ctx)
@@ -134,9 +151,24 @@ func newHost(t *testing.T) *host {
 			return workerops.NewReader(workerrecords.New(db.InSnapshot(tx)), h.services.Tasks.In(tx), nil, nil, nil)
 		},
 		Lineage: branches.LineageTx,
-		Roots:   roots, Promotion: promotion,
+		Roots: func(ctx context.Context, _ *sql.Tx, task *api.WorkerTask) []projectroot.RootRef {
+			return roots(ctx, task)
+		}, Promotion: promotion,
 	}
 	return h
+}
+
+// published is the board's plan once the host has looked, however often it is
+// published until then.
+func (h *host) published(t *testing.T, tasks []api.WorkerTask) *api.OverlayMergePlan {
+	t.Helper()
+	for {
+		plan := h.promotion.PublishedMergePlan(t.Context(), coordinator, tasks)
+		if plan == nil || !slices.ContainsFunc(plan.Entries, func(e api.OverlayMergePlanEntry) bool { return e.Merge == api.WorkerMergeOutlookPending }) {
+			return plan
+		}
+		<-h.republished
+	}
 }
 
 func write(t *testing.T, path, body string) {
@@ -419,7 +451,7 @@ func TestWhatCannotBeReachedIsNotKnown(t *testing.T) {
 		"its folder is there":        {at(t.TempDir()), resultrelations.StateLive},
 	} {
 		src := h.source
-		src.Roots = func(context.Context, *api.WorkerTask) []projectroot.RootRef { return tc.roots }
+		src.Roots = func(context.Context, *sql.Tx, *api.WorkerTask) []projectroot.RootRef { return tc.roots }
 		var readers recordrelations.Readers
 		resultrelations.Bind(&readers, src, recordrelations.Topology{SessionID: coordinator})
 		all, gaps := listed(t, readers.Workspaces)
@@ -533,8 +565,10 @@ func TestOverlayRelationsKeepRootsApartAndNeverPreview(t *testing.T) {
 
 	tasks, err := h.services.Tasks.ListBySession(t.Context(), "", coordinator)
 	testutil.FailErr(t, "list tasks", err)
-	plan, unread, err := h.source.Promotion.Plan(t.Context(), coordinator, tasks, h.source.Promotion.PlanSources())
-	testutil.FailErr(t, "plan", errors.Join(unread, err))
+	open, err := h.promotion.Read(t.Context(), coordinator, tasks, h.promotion.PlanSources())
+	testutil.FailErr(t, "read results", errors.Join(open.Unread, err))
+	plan, err := h.promotion.Plan(t.Context(), open)
+	testutil.FailErr(t, "plan", err)
 	order := rows(t, h.readers(coordinator).PromotionOrder)
 	if len(order) != 3 || len(plan.Entries) != 3 {
 		t.Fatalf("plan has %d entries and %d rows", len(plan.Entries), len(order))
@@ -550,36 +584,18 @@ func TestOverlayRelationsKeepRootsApartAndNeverPreview(t *testing.T) {
 		t.Fatalf("a worker reads %+v", mine)
 	}
 
-	conflicts := func(status string, preview overlayplan.PreviewState) *string {
+	conflicts := func(when, status string) {
 		t.Helper()
-		found := rows(t, h.readers(two.session).OverlayConflicts)
-		if len(found) != 1 || found[0].Status != status || found[0].Preview != string(preview) {
-			t.Fatalf("conflicts = %+v, want %s from a %s preview", found, status, preview)
+		if found := rows(t, h.readers(two.session).OverlayConflicts); len(found) != 1 || found[0].Status != status {
+			t.Fatalf("%s: conflicts = %+v, want %s", when, found, status)
 		}
-		if placed := rows(t, h.readers(two.session).PromotionOrder); len(placed) != 1 || placed[0].Preview != string(preview) || (placed[0].OrderKind != nil) != (preview == overlayplan.PreviewCurrent) {
-			t.Fatalf("promotion order = %+v from a %s preview", placed, preview)
-		}
-		return found[0].PreviewId
 	}
-	if id := conflicts(resultrelations.StatusUnknown, overlayplan.PreviewNeverComputed); id != nil {
-		t.Fatalf("no preview has id %s", *id)
-	}
-	conflicts(resultrelations.StatusUnknown, overlayplan.PreviewNeverComputed)
-	preview := func() {
-		t.Helper()
-		_, err := h.merge.PreviewForSession(t.Context(), coordinator, two.task.ID, "", nil)
-		testutil.FailErr(t, "preview", err)
-	}
-	preview()
-	first := conflicts(resultrelations.StatusClean, overlayplan.PreviewCurrent)
+	// Each look answers for the project as it is then.
+	conflicts("the project is unchanged", resultrelations.StatusClean)
 	write(t, filepath.Join(h.roots["root-a"], "main.go"), "package main // someone else\n")
-	if again := conflicts(resultrelations.StatusUnknown, overlayplan.PreviewStale); first == nil || again == nil || *first != *again {
-		t.Fatalf("reading a stale preview ran another: %v then %v", first, again)
-	}
-	preview()
-	if second := conflicts(resultrelations.StatusConflict, overlayplan.PreviewCurrent); second == nil || *second == *first {
-		t.Fatalf("a new preview kept id %v", second)
-	}
+	conflicts("someone else changed it", resultrelations.StatusConflict)
+	write(t, filepath.Join(h.roots["root-a"], "main.go"), "package main\n")
+	conflicts("the change was undone", resultrelations.StatusClean)
 }
 
 // A result whose stored changes are gone still names what its worker
@@ -605,14 +621,15 @@ func TestReportedPathsAreIncomplete(t *testing.T) {
 	}
 }
 
-// adrift plans from stored lists that name a file under no root.
-type adrift struct{ resultrelations.Promotion }
+// storing plans from lists of stored files that a test gives.
+type storing struct {
+	resultrelations.Promotion
+	stored func(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, round string) ([]overlayplan.Path, bool, error)
+}
 
-func (a adrift) PlanSources() promotionstate.PlanSources {
-	from := a.Promotion.PlanSources()
-	from.Stored = func(context.Context, *api.WorkerTask) ([]overlayplan.Path, bool, error) {
-		return []overlayplan.Path{{RootID: "root-a", Rel: "main.go"}, {Rel: "lost.go"}}, true, nil
-	}
+func (s storing) PlanSources() promotionstate.PlanSources {
+	from := s.Promotion.PlanSources()
+	from.Stored = s.stored
 	return from
 }
 
@@ -623,10 +640,60 @@ func TestAnOverlapNamesItsRoot(t *testing.T) {
 		write(t, h.edit(t, w, "root-a", "main.go"), "package main // "+w.session+"\n")
 		h.finish(t, w)
 	}
-	h.source.Promotion = adrift{h.source.Promotion}
+	h.source.Promotion = storing{h.source.Promotion, func(context.Context, *api.WorkerTask, []projectroot.RootRef, string) ([]overlayplan.Path, bool, error) {
+		return []overlayplan.Path{{RootID: "root-a", Rel: "main.go"}, {Rel: "lost.go"}}, true, nil
+	}}
 	shared, gaps := listed(t, h.readers(coordinator).OverlayOverlaps)
 	if len(shared) != 1 || shared[0].RootId != "root-a" || len(gaps) != 2 {
 		t.Fatalf("results that share a file under no root read %+v, missing %+v", shared, gaps)
+	}
+}
+
+// Every fact of an answer comes from its statement's snapshot: with no other
+// connection left, results that carry, share and conflict still read the same.
+func TestAnAnswerReadsOnlyItsSnapshot(t *testing.T) {
+	h := newHost(t)
+	base, child, rival := h.hire(t, "base"), h.hire(t, "child"), h.hire(t, "rival")
+	h.round(t, base, nil, h.finish)
+	h.round(t, base, nil, h.finish)
+	h.start(t, child, base)
+	h.start(t, rival, nil)
+	for _, w := range []*hired{child, rival} {
+		write(t, h.edit(t, w, "root-a", "main.go"), "package main // "+w.session+"\n")
+		h.finish(t, w)
+		_, err := h.merge.PreviewForSession(t.Context(), coordinator, w.task.ID, "", nil)
+		testutil.FailErr(t, "preview", err)
+	}
+	write(t, filepath.Join(h.roots["root-a"], "main.go"), "package main // someone else\n")
+	read := func() []any {
+		t.Helper()
+		var all []any
+		for _, session := range []string{coordinator, child.session} {
+			from := h.readers(session)
+			paths, pathGaps := listed(t, from.OverlayPaths)
+			overlaps, overlapGaps := listed(t, from.OverlayOverlaps)
+			order, orderGaps := listed(t, from.PromotionOrder)
+			conflicts, conflictGaps := listed(t, from.OverlayConflicts)
+			spaces, spaceGaps := listed(t, from.Workspaces)
+			origins, originGaps := listed(t, from.WorkspaceOrigins)
+			included, includedGaps := listed(t, from.IncludedResults)
+			all = append(all, paths, pathGaps, overlaps, overlapGaps, order, orderGaps, conflicts, conflictGaps,
+				spaces, spaceGaps, origins, originGaps, included, includedGaps)
+		}
+		return all
+	}
+	want := read()
+	for range h.db.Stats().Reader.MaxOpenConnections - 1 {
+		held, err := h.db.BeginReadTx(t.Context())
+		testutil.FailErr(t, "hold a connection", err)
+		t.Cleanup(func() { _ = held.Rollback() })
+	}
+	session.SetRoundCheckpoints(func(jobID string) (string, bool) {
+		t.Errorf("an answer looked up job %s outside its snapshot", jobID)
+		return "", false
+	})
+	if got := read(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("with one connection the relations read %+v, want %+v", got, want)
 	}
 }
 
