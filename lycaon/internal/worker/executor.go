@@ -164,14 +164,16 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 			return e.Waits.MarkResumeDelivered(ctx, waitLeaseID)
 		})
 	} else {
-		promptText := ""
+		assignment, delivered := "", false
 		if reused {
-			promptText, err = e.assignmentForReusedChild(ctx, child.ID, task.ID, prompt)
+			assignment, delivered, err = e.resumeReusedChild(ctx, child.ID, task.ID, prompt)
 			if err != nil {
 				return api.WorkerResult{}, err
 			}
 		}
-		turn, err = e.Prompts.PromptWorker(ctx, child.ID, task.ID, promptText)
+		if !delivered {
+			turn, err = e.Prompts.PromptWorker(ctx, child.ID, task.ID, assignment)
+		}
 	}
 	if err != nil {
 		return api.WorkerResult{}, err
@@ -223,21 +225,27 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 	}, nil
 }
 
+// resumeReusedChild reads what a job claimed again still needs. A job whose
+// report was accepted needs no turn: delivered is true and it only settles.
+//
 // Retries reuse the job's persisted assignment, found by its declared kind.
 // A row released builds wrote carries no kind and reads as an ordinary user
 // row, which never stands in for the assignment: the host sends the job's own
 // assignment again rather than trust an undeclared row.
-func (e *LocalWorkerExecutor) assignmentForReusedChild(ctx context.Context, childID, jobID, prompt string) (string, error) {
+func (e *LocalWorkerExecutor) resumeReusedChild(ctx context.Context, childID, jobID, prompt string) (assignment string, delivered bool, err error) {
 	messages, err := e.Transcripts.GetWorkerJobMessages(ctx, childID, jobID)
 	if err != nil {
-		return "", fmt.Errorf("read worker assignment history: %w", err)
+		return "", false, fmt.Errorf("read worker job history: %w", err)
+	}
+	if _, _, accepted := workercompletion.AcceptedWorkerReport(messages, jobID); accepted {
+		return "", true, nil
 	}
 	for _, message := range messages {
 		if message.Kind == api.MessageKindWorkerAssignment {
-			return "", nil
+			return "", false, nil
 		}
 	}
-	return prompt, nil
+	return prompt, false, nil
 }
 
 func (e *LocalWorkerExecutor) workerFinalizeOpts(

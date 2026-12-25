@@ -2,46 +2,43 @@ package projectcontrol
 
 import (
 	"context"
-	"fmt"
-	"strings"
 
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// ProjectPromoteQuiescent reports whether every session on the project has finished
-// its coordinator round and no root-bound workers or overlays remain in flight.
-func (m *Service) ProjectPromoteQuiescent(ctx context.Context, projectID string) (bool, error) {
-	if m == nil {
-		return false, fmt.Errorf("session manager not configured")
-	}
-	projectID = strings.TrimSpace(projectID)
-	if projectID == "" {
-		return false, fmt.Errorf("project_id required")
-	}
+// PromotionWaitsFor names a use of the project that a promotion has to wait for:
+// a chat before the end of its coordinator round or with a message still to run,
+// or root-bound work.
+func (m *Service) PromotionWaitsFor(ctx context.Context, projectID string) (project.PromotionWait, error) {
 	deps, err := m.ProjectDependents(ctx, projectID)
 	if err != nil {
-		return false, err
+		return project.PromotionWaitNone, err
 	}
-	if deps.HasAny() {
-		return false, nil
-	}
-	if m.sessionStore == nil {
-		return true, nil
+	if wait := deps.waitsFor(); wait != project.PromotionWaitNone {
+		return wait, nil
 	}
 	sessions, err := m.sessionStore.List(ctx)
 	if err != nil {
-		return false, err
+		return project.PromotionWaitNone, err
 	}
 	for _, sess := range sessions {
 		if sess == nil || sess.ProjectID != projectID {
 			continue
 		}
-		if sess.Status == api.SessionStatusBusy {
-			return false, nil
+		if sess.Status == api.SessionStatusBusy || !m.admission.RoundComplete(ctx, sess.ID) {
+			return project.PromotionWaitChat, nil
 		}
-		if !m.admission.RoundComplete(ctx, sess.ID) {
-			return false, nil
+		if m.prompts == nil {
+			continue
+		}
+		pending, err := m.prompts.PromptPending(ctx, sess.ID)
+		if err != nil {
+			return project.PromotionWaitNone, err
+		}
+		if pending {
+			return project.PromotionWaitChat, nil
 		}
 	}
-	return true, nil
+	return project.PromotionWaitNone, nil
 }

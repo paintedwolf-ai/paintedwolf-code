@@ -118,7 +118,7 @@ func bindCoordinatorRuntime(m *Host, store *sessionstore.Repositories) {
 
 	m.Coordinator.Admission = m.Admission
 	m.Coordinator.Runtime = runtime
-	m.Coordinator.Workers = &coordinatorcontrol.Workers{Runtime: runtime, Batch: m.Coordinator.Batch, Settlement: m.Runner.Settlement, Admission: m.Admission, Digests: m.Workers.Digests, Results: m.Workers.Results}
+	m.Coordinator.Workers = &coordinatorcontrol.Workers{Runtime: runtime, Batch: m.Coordinator.Batch, Settlement: m.Runner.Settlement, Digests: m.Workers.Digests, Results: m.Workers.Results}
 	m.Coordinator.Nudging.RoundNotice = m.Coordinator.Workers.RoundNotice
 	m.Coordinator.Scans.Runtime = runtime
 

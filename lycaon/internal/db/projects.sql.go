@@ -77,6 +77,26 @@ func (q *Queries) ClearProjectPrimary(ctx context.Context, projectID string) err
 	return err
 }
 
+const commitProjectPromotion = `-- name: CommitProjectPromotion :execrows
+UPDATE project_promotions
+SET phase = 'committed', destination_identity = ?, recovery_code = '', updated_at = ?
+WHERE project_id = ? AND phase = 'installed' AND cancel_requested = 0
+`
+
+type CommitProjectPromotionParams struct {
+	DestinationIdentity string `json:"destination_identity"`
+	UpdatedAt           string `json:"updated_at"`
+	ProjectID           string `json:"project_id"`
+}
+
+func (q *Queries) CommitProjectPromotion(ctx context.Context, arg CommitProjectPromotionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, commitProjectPromotion, arg.DestinationIdentity, arg.UpdatedAt, arg.ProjectID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const countProjectBlockingDependents = `-- name: CountProjectBlockingDependents :one
 SELECT (
     SELECT COUNT(*) FROM sessions
@@ -176,8 +196,8 @@ const createProjectPromotion = `-- name: CreateProjectPromotion :exec
 INSERT INTO project_promotions (
     project_id, root_id, source_path, destination_path, stage_path,
     reservation_path, init_git, phase, source_sha256, manifest_sha256,
-    created_at, updated_at, draft_identity, draft_moved, cancel_requested, recovery_code
-) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', '', '', ?, ?, '', 0, 0, '')
+    created_at, updated_at, destination_identity, cancel_requested, recovery_code
+) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', '', '', ?, ?, '', 0, '')
 `
 
 type CreateProjectPromotionParams struct {
@@ -346,7 +366,7 @@ func (q *Queries) GetProjectOutsideRootID(ctx context.Context, projectID string)
 const getProjectPromotion = `-- name: GetProjectPromotion :one
 SELECT project_id, root_id, source_path, destination_path, stage_path,
        reservation_path, init_git, phase, source_sha256, manifest_sha256,
-       created_at, updated_at, draft_identity, draft_moved, cancel_requested, recovery_code
+       created_at, updated_at, destination_identity, cancel_requested, recovery_code
 FROM project_promotions
 WHERE project_id = ?
 `
@@ -367,8 +387,7 @@ func (q *Queries) GetProjectPromotion(ctx context.Context, projectID string) (Pr
 		&i.ManifestSha256,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.DraftIdentity,
-		&i.DraftMoved,
+		&i.DestinationIdentity,
 		&i.CancelRequested,
 		&i.RecoveryCode,
 	)
@@ -617,7 +636,7 @@ func (q *Queries) ListProjectOutsideRoots(ctx context.Context) ([]ListProjectOut
 const listProjectPromotions = `-- name: ListProjectPromotions :many
 SELECT project_id, root_id, source_path, destination_path, stage_path,
        reservation_path, init_git, phase, source_sha256, manifest_sha256,
-       created_at, updated_at, draft_identity, draft_moved, cancel_requested, recovery_code
+       created_at, updated_at, destination_identity, cancel_requested, recovery_code
 FROM project_promotions
 ORDER BY created_at
 `
@@ -644,8 +663,7 @@ func (q *Queries) ListProjectPromotions(ctx context.Context) ([]ProjectPromotion
 			&i.ManifestSha256,
 			&i.CreatedAt,
 			&i.UpdatedAt,
-			&i.DraftIdentity,
-			&i.DraftMoved,
+			&i.DestinationIdentity,
 			&i.CancelRequested,
 			&i.RecoveryCode,
 		); err != nil {
@@ -784,25 +802,6 @@ func (q *Queries) ListProjects(ctx context.Context) ([]ListProjectsRow, error) {
 	return items, nil
 }
 
-const markProjectPromotionDraftMoved = `-- name: MarkProjectPromotionDraftMoved :execrows
-UPDATE project_promotions
-SET draft_moved = 1, updated_at = ?
-WHERE project_id = ? AND phase = 'committed' AND draft_identity != '' AND draft_moved = 0
-`
-
-type MarkProjectPromotionDraftMovedParams struct {
-	UpdatedAt string `json:"updated_at"`
-	ProjectID string `json:"project_id"`
-}
-
-func (q *Queries) MarkProjectPromotionDraftMoved(ctx context.Context, arg MarkProjectPromotionDraftMovedParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, markProjectPromotionDraftMoved, arg.UpdatedAt, arg.ProjectID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const markProjectStorageTierCold = `-- name: MarkProjectStorageTierCold :exec
 UPDATE projects SET storage_tier = 'cold' WHERE id = ?
 `
@@ -886,26 +885,6 @@ func (q *Queries) ReassignSessionsWorkspaceRoot(ctx context.Context, arg Reassig
 		arg.WorkspaceRootID_2,
 	)
 	return err
-}
-
-const recordProjectPromotionDraftIdentity = `-- name: RecordProjectPromotionDraftIdentity :execrows
-UPDATE project_promotions
-SET draft_identity = ?, updated_at = ?
-WHERE project_id = ? AND phase = 'committed' AND draft_identity = '' AND draft_moved = 0
-`
-
-type RecordProjectPromotionDraftIdentityParams struct {
-	DraftIdentity string `json:"draft_identity"`
-	UpdatedAt     string `json:"updated_at"`
-	ProjectID     string `json:"project_id"`
-}
-
-func (q *Queries) RecordProjectPromotionDraftIdentity(ctx context.Context, arg RecordProjectPromotionDraftIdentityParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, recordProjectPromotionDraftIdentity, arg.DraftIdentity, arg.UpdatedAt, arg.ProjectID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
 }
 
 const recordProjectPromotionStop = `-- name: RecordProjectPromotionStop :execrows

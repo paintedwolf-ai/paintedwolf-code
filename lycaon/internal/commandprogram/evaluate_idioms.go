@@ -340,23 +340,28 @@ func runArithmeticCommand(ctx context.Context, f *frame, s commandsurface.Statem
 }
 
 func runTrapCommand(f *frame, s commandsurface.Statement, c commandsurface.TrapCommand) error {
-	f.state.exitTrap = c.Statements
+	f.state.exitTrap = exitTrap{statements: c.Statements, unit: f.unit, sourceUnit: f.parent.SourceUnitID}
 	return f.builtinStatus(s.SyntaxLocation, "trap", 0)
 }
 
 func runExitTrap(ctx context.Context, f *frame, bodyErr error) error {
-	stmts := f.state.exitTrap
-	f.state.exitTrap = nil
-	if len(stmts) == 0 {
+	trap := f.state.exitTrap
+	f.state.exitTrap = exitTrap{}
+	if len(trap.statements) == 0 {
 		return nil
 	}
+	g := *f
+	g.unit, g.parent.SourceUnitID = trap.unit, trap.sourceUnit
 	if _, stopped := f.state.latch.Stop(); stopped || bodyErr != nil {
-		//nolint:nilerr // Trap bodies do not run when the program body already failed with a host or syntax error.
+		if g.halted(bodyErr) {
+			g.leaveAs(leftStatement{atExit: true}, trap.statements)
+		}
+		// Trap bodies do not run when the program body already failed with a host or syntax error.
 		return nil
 	}
 	before := *f.state.control
 	f.state.control.ResumeForTrap()
-	_, err := f.statements(ctx, stmts)
+	_, err := g.statements(ctx, trap.statements)
 	if err != nil {
 		return err
 	}

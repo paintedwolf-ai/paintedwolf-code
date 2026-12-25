@@ -37,7 +37,7 @@ var diagnosticFields = []string{
 	"replacement_source_unit_id", "replacement_start_byte", "replacement_end_byte", "replacement_text", "replacement_submission",
 	"limit", "limit_unit", "limit_maximum", "limit_observed",
 	"program_id", "execution_id", "node_id", "source_unit_id", "model_tool_call_id", "program_detail_ref",
-	"program_replay_limitation", "program_static_not_started", "program_static_untaken",
+	"program_replay_limitation",
 	"program_progress_state", "program_progress_ref", "program_progress_ref_omitted",
 	"program_progress_owner_invoked", "program_progress_execution_id", "program_progress_detail_ref",
 	"program_completed_details_retained_omitted", "program_unknown_details_retained_omitted", "program_stopped_details_omitted",

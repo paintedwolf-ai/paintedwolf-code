@@ -87,6 +87,7 @@ type Promotion struct {
 	Roots        *Roots
 	Sessions     *session.Host
 	Verification *Verification
+	background   *taskgroup.Group
 	responses    *httpio.Responder
 	sourceViews  *sourceapi.Views
 }
@@ -188,7 +189,7 @@ func New(responses *httpio.Responder, background *taskgroup.Group, deps Deps) Ha
 	)
 	h := Handler{}
 	h.Projects = &Projects{Events: deps.Events, Extensions: deps.Extensions.Mutations, MutationGate: deps.MutationGate, Registry: deps.Registry, Sessions: deps.Sessions, Settings: deps.Settings, SessionStore: deps.Store.Sessions, responses: responses, sourceWorkspace: deps.Sources.Workspace}
-	h.Promotion = &Promotion{Git: deps.Git, MutationGate: deps.MutationGate, Registry: deps.Registry, Sessions: deps.Sessions, responses: responses, sourceViews: deps.Sources.Views}
+	h.Promotion = &Promotion{Git: deps.Git, MutationGate: deps.MutationGate, Registry: deps.Registry, Sessions: deps.Sessions, background: background, responses: responses, sourceViews: deps.Sources.Views}
 	h.Removal = &Removal{background: background, DataDir: deps.DataDir, Database: deps.Database, Extensions: deps.Extensions.Mutations, ManagedSecrets: deps.ManagedSecrets, MutationGate: deps.MutationGate, Registry: deps.Registry, Sessions: deps.Sessions, Settings: deps.Settings, responses: responses, sourceViews: deps.Sources.Views, sourceWatch: deps.Sources.Watch}
 	h.Roots = &Roots{DataDir: deps.DataDir, Git: deps.Git, MutationGate: deps.MutationGate, ProjectRules: deps.ProjectRules, Registry: deps.Registry, ScanCadence: deps.ScanCadence, Sessions: deps.Sessions, Settings: deps.Settings, Checkpoints: deps.Store.Checkpoints, background: background, responses: responses, sourceEditor: deps.Sources.Editor, sourceViews: deps.Sources.Views, sourceWatch: deps.Sources.Watch, sourceWorkspace: deps.Sources.Workspace}
 	h.Sandboxes = &Sandboxes{Board: deps.Board, Sessions: deps.Sessions, WorkerBranchRoot: deps.WorkerBranchRoot, Tasks: deps.Tasks, background: background}

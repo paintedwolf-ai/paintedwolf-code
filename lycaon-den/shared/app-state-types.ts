@@ -1,5 +1,6 @@
 /** Persisted desktop app-state slices (`~/.config/paintedwolf/app-state-v1/`). */
 
+import type { ProjectPromotion } from "../src/api/types.ts";
 import type { ContextNavItemId } from "./shell-vocabulary.generated.ts";
 
 export const APP_STATE_VERSION = 1 as const;
@@ -396,8 +397,9 @@ export type CachedProject = {
   promotion: {
     destination_path: string;
     init_git: boolean;
-    phase: "queued" | "staged" | "installed" | "committed";
-    recovery_code?: "draft_changed" | "destination_not_empty" | "cleanup_failed" | "removal_conflict" | "step_failed";
+    phase: ProjectPromotion["phase"];
+    recovery_code?: ProjectPromotion["recovery_code"];
+    waiting_for?: ProjectPromotion["waiting_for"];
     updated_at: string;
   } | null;
   last_activity_at?: string | null;
