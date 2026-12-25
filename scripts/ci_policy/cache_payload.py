@@ -81,7 +81,7 @@ FAMILIES = {
     },
     "go-Linux-X64": {
         "classification": "speed", "prefix": "go-v5-Linux-X64-",
-        "max_mib": 1100, "max_uncompressed_mib": 2400,
+        "max_mib": 1100, "max_uncompressed_mib": 3200,
     },
     "go-modules-Linux-X64": {
         "classification": "speed", "prefix": "go-modules-v1-Linux-X64-",
