@@ -120,6 +120,31 @@ type projectionStore interface {
 
 func (s *storeCore) core() *storeCore { return s }
 
+// refreshPhysicalPlaceLocked updates the store's recorded physical directories
+// from a newly resolved place. When an already-known place moved (for example a
+// symlink was repointed while the store stayed open), it invalidates the store
+// for a full pass and reports true.
+func (s *storeCore) refreshPhysicalPlaceLocked(rootPhys, watchPhys string) bool {
+	if rootPhys == "" {
+		return false
+	}
+	moved := (s.rootPhys != "" && s.rootPhys != rootPhys) ||
+		(watchPhys != "" && s.watchPhys != "" && s.watchPhys != watchPhys)
+	s.rootPhys = rootPhys
+	if watchPhys != "" {
+		s.watchPhys = watchPhys
+	} else if s.root.watchRoot() == s.root.Path {
+		s.watchPhys = rootPhys
+	}
+	if moved {
+		s.recordChanges(nil)
+		s.epoch = repochange.Epoch{}
+		s.observed = repochange.Epoch{}
+		s.swept = repochange.Epoch{}
+	}
+	return moved
+}
+
 const maxPendingTreePaths = 4096
 
 func (s *storeCore) recordChanges(paths []string) {

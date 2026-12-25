@@ -227,7 +227,12 @@ func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string
 		c.trees = make(map[string]projectionStore)
 	}
 	if found, ok := c.trees[key].(*indexStore); ok && found != nil {
+		found.mu.Lock()
 		found.lastUsed = time.Now()
+		if found.refreshPhysicalPlaceLocked(rootPhys, watchPhys) {
+			found.invalidateObservationsLocked(nil)
+		}
+		found.mu.Unlock()
 		return found, storeAdmission{}, nil
 	}
 	dir, err := c.treeDirPath()

@@ -63,7 +63,11 @@ func (c *Catalog) joinBuild(ctx context.Context, projectID string, root Root, bu
 func (c *Catalog) runRootBuild(ctx context.Context, projectID string, root Root, key string, build *rootBuild) {
 	started := time.Now()
 	if rootPhys, ok := c.Trees.resolvePhysicalDir(root.Path); ok {
-		c.setRecordRootPhys(key, root.Path, rootPhys)
+		watchPhys := rootPhys
+		if watchRoot := root.watchRoot(); watchRoot != root.Path {
+			watchPhys, _ = c.Trees.resolvePhysicalDir(watchRoot)
+		}
+		c.setRecordRootPhys(key, root.Path, rootPhys, watchPhys)
 	}
 	snapshot, buildErr := c.buildRoot(ctx, projectID, root, &build.readers)
 	if buildErr != nil {
@@ -129,7 +133,7 @@ func (c *Catalog) observedEpoch(key string) repochange.Epoch {
 	return repochange.Epoch{}
 }
 
-func (c *Catalog) setRecordRootPhys(key, rootPath, rootPhys string) {
+func (c *Catalog) setRecordRootPhys(key, rootPath, rootPhys, watchPhys string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	rec := c.records[key]
@@ -141,11 +145,43 @@ func (c *Catalog) setRecordRootPhys(key, rootPath, rootPhys string) {
 		copy(grown, rec.rootPhys)
 		rec.rootPhys = grown
 	}
+	if len(rec.watchPhys) < len(rec.roots) {
+		grown := make([]string, len(rec.roots))
+		copy(grown, rec.watchPhys)
+		rec.watchPhys = grown
+	}
 	for i, root := range rec.roots {
 		if root.Path == rootPath {
 			rec.rootPhys[i] = rootPhys
+			rec.watchPhys[i] = watchPhys
 		}
 	}
+}
+
+func (c *Catalog) recordPhysicalKeys(projectID string, root Root) (string, string) {
+	rootKeyStr := cleanAbs(root.Path)
+	watchKeyStr := cleanAbs(root.watchRoot())
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	rec := c.records[rootKey(projectID, root)]
+	if rec == nil {
+		return rootKeyStr, watchKeyStr
+	}
+	for i, r := range rec.roots {
+		if r.Path != root.Path {
+			continue
+		}
+		if i < len(rec.rootPhys) && rec.rootPhys[i] != "" {
+			rootKeyStr = rec.rootPhys[i]
+		}
+		if i < len(rec.watchPhys) && rec.watchPhys[i] != "" {
+			watchKeyStr = rec.watchPhys[i]
+		} else if root.watchRoot() == root.Path && i < len(rec.rootPhys) && rec.rootPhys[i] != "" {
+			watchKeyStr = rec.rootPhys[i]
+		}
+		break
+	}
+	return rootKeyStr, watchKeyStr
 }
 
 func (c *Catalog) claim(ctx context.Context, key, projectID string, roots []Root) claimResult {
@@ -351,7 +387,8 @@ func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots
 	for i, root := range roots {
 		// Asked before the generation is read: a delivery that ends in between
 		// has marked it stale.
-		delivering := repochange.Delivering(root.watchRoot(), root.Path)
+		rKey, wKey := c.recordPhysicalKeys(projectID, root)
+		delivering := repochange.DeliveringByKey(wKey, rKey)
 		part, build := c.startBuild(ctx, projectID, root)
 		if build != nil {
 			settled = false
@@ -359,9 +396,10 @@ func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots
 			continue
 		}
 		parts[i] = part
-		complete := repochange.Coverage(root.watchRoot()).Complete
+		rKey, wKey = c.recordPhysicalKeys(projectID, root)
+		complete := repochange.CoverageByKey(wKey).Complete
 		epoch, ok := part.Epochs[root.ID]
-		if delivering || !ok || !repochange.EpochCurrent(root.Path, epoch) {
+		if delivering || !ok || !repochange.EpochCurrentByKey(rKey, epoch) {
 			// With complete coverage the watcher has delivered, or is delivering,
 			// every change behind the advance; they decide what is reconciled.
 			settled = false

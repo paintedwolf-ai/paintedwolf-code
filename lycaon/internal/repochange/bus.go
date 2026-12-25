@@ -138,8 +138,12 @@ func (b *eventBus) register(obs Observer) func() {
 // the listeners told.
 func (b *eventBus) finish(dir, key string, epoch Epoch, done chan struct{}) {
 	b.epochs.finish(key, epoch)
+	deliveredRoot := key
+	if deliveredRoot == "" {
+		deliveredRoot = dir
+	}
 	for _, fn := range b.delivered.snapshot() {
-		fn(dir)
+		fn(deliveredRoot)
 	}
 	close(done)
 }
@@ -173,8 +177,12 @@ func (b *eventBus) notify(ctx context.Context, ev Event) {
 	}
 	pubStarted := time.Now()
 	pubSeq := publicationSeq.Add(1)
+	root := ev.PhysicalDir
+	if root == "" {
+		root = physicalDir(dir)
+		ev.PhysicalDir = root
+	}
 	if ev.WorktreeEpoch == 0 || ev.EpochBootID == "" {
-		root := physicalDir(dir)
 		done := make(chan struct{})
 		epoch := b.epochs.begin(root, done)
 		defer b.finish(dir, root, epoch, done)

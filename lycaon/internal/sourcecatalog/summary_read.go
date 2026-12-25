@@ -413,7 +413,10 @@ func (c *TreeStores) summaryStore(ctx context.Context, projectID string, root Ro
 			c.trees = make(map[string]projectionStore)
 		}
 		if found, ok := c.trees[key].(*summaryStore); ok && found != nil {
+			found.mu.Lock()
 			found.lastUsed = time.Now()
+			found.refreshPhysicalPlaceLocked(rootPhys, watchPhys)
+			found.mu.Unlock()
 			return found, storeAdmission{}, nil
 		}
 		dir, err := c.treeDirPath()

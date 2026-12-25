@@ -15,31 +15,48 @@ func (c *Catalog) InvalidateRoot(rootPath string, paths ...string) {
 }
 
 func (c *Catalog) InvalidateRootChange(rootPath string, contentPaths []string, structural repochange.StructuralPathSet) {
-	rootPath = c.invalidateRootContent(rootPath, contentPaths)
-	if rootPath == "" {
-		return
-	}
-	c.invalidateRootStructure(rootPath, structural)
-	c.adoptEpoch(rootPath)
+	c.invalidateRootChangeResolved(c.resolveEventRoot(rootPath), contentPaths, structural)
 }
 
-// adoptEpoch takes over rootPath's current epoch for each generation with
+func (c *Catalog) resolveEventRoot(rootPath string) string {
+	if c != nil {
+		if phys, ok := c.Trees.resolvePhysicalDir(rootPath); ok {
+			return phys
+		}
+	}
+	return cleanAbs(rootPath)
+}
+
+func (c *Catalog) invalidateRootResolved(rootPhys string, paths ...string) {
+	c.invalidateRootChangeResolved(rootPhys, paths, repochange.StructuralPathSet{Paths: paths, Full: len(paths) == 0})
+}
+
+func (c *Catalog) invalidateRootChangeResolved(rootPhys string, contentPaths []string, structural repochange.StructuralPathSet) {
+	rootPhys = c.invalidateRootContent(rootPhys, contentPaths)
+	if rootPhys == "" {
+		return
+	}
+	c.invalidateRootStructure(rootPhys, structural)
+	c.adoptEpoch(rootPhys)
+}
+
+// adoptEpoch takes over rootPhys's current epoch for each generation with
 // nothing pending. While a change that may touch it is on its way, a
 // generation keeps its epoch; the end of the delivery calls again.
-func (c *Catalog) adoptEpoch(rootPath string) {
-	rootPath = cleanAbs(rootPath)
-	if c == nil || rootPath == "" {
+func (c *Catalog) adoptEpoch(rootPhys string) {
+	rootPhys = cleanAbs(rootPhys)
+	if c == nil || rootPhys == "" {
 		return
 	}
-	c.observeRecords(rootPath)
-	c.Trees.adoptTreeEpoch(rootPath)
+	c.observeRecords(rootPhys)
+	c.Trees.adoptTreeEpoch(rootPhys)
 }
 
-// observeRecords marks rootPath's current epoch classified. A generation with
+// observeRecords marks rootPhys's current epoch classified. A generation with
 // nothing pending adopts it, so a change that left the tree alone costs no walk.
-func (c *Catalog) observeRecords(rootPath string) {
-	epoch := repochange.CurrentEpochByKey(rootPath)
-	if repochange.DeliveringByKey(rootPath, rootPath) {
+func (c *Catalog) observeRecords(rootPhys string) {
+	epoch := repochange.CurrentEpochByKey(rootPhys)
+	if repochange.DeliveringByKey(rootPhys, rootPhys) {
 		return
 	}
 	c.mu.Lock()
@@ -50,7 +67,11 @@ func (c *Catalog) observeRecords(rootPath string) {
 			if i < len(rec.rootPhys) {
 				phys = rec.rootPhys[i]
 			}
-			if cleanAbs(root.Path) != rootPath && (phys == "" || phys != rootPath) {
+			target := phys
+			if target == "" {
+				target = cleanAbs(root.Path)
+			}
+			if target != rootPhys {
 				continue
 			}
 			rec.observed = epoch

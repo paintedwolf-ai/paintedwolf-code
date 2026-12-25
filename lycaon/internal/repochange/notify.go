@@ -80,7 +80,9 @@ func defaultProducerCause(source Source, changes []WorktreeChange) ProducerCause
 type Event struct {
 	// ProjectDir is the repo root (absolute) whose state changed.
 	ProjectDir string
-	Kind       Kind
+	// PhysicalDir is ProjectDir resolved through symlinks once at the bus edge.
+	PhysicalDir string
+	Kind        Kind
 	// Paths are the changed paths for WorktreeChanged; empty for HeadMoved.
 	Paths []string
 	// Changes classifies WorktreeChanged paths from structured producer facts.

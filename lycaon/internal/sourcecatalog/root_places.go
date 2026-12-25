@@ -39,18 +39,16 @@ func (c *TreeStores) resolvePhysicalDir(rootPath string) (string, bool) {
 	return resolvePhysicalDir(resolve, rootPath)
 }
 
-// treeChangesForKnownPlaces maps eventRoot's changed paths onto indexRoot using
-// only cleaned lexical paths and the store's already-known physical directory
-// indexPhys (empty when unknown). It never performs filesystem access.
-func treeChangesForKnownPlaces(eventRoot, indexRoot, indexPhys string, paths []string) ([]string, bool) {
-	evClean, idxClean := cleanAbs(eventRoot), cleanAbs(indexRoot)
-	if out, ok := treeChangesBetweenCleaned(evClean, idxClean, paths); ok {
-		return out, true
+// treeChangesForKnownPlaces maps eventPhys's changed paths onto indexRoot using
+// the store's already-known physical directory indexPhys (falling back to the
+// cleaned lexical path only while indexPhys is unknown). It never performs
+// filesystem access.
+func treeChangesForKnownPlaces(eventPhys, indexRoot, indexPhys string, paths []string) ([]string, bool) {
+	evClean := cleanAbs(eventPhys)
+	if indexPhys != "" {
+		return treeChangesBetweenCleaned(evClean, indexPhys, paths)
 	}
-	if indexPhys == "" || indexPhys == idxClean {
-		return nil, false
-	}
-	return treeChangesBetweenCleaned(evClean, indexPhys, paths)
+	return treeChangesBetweenCleaned(evClean, cleanAbs(indexRoot), paths)
 }
 
 // validateObservationDirectoryInMemory checks root scope and private-tree

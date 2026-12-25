@@ -46,11 +46,13 @@ type record struct {
 	projectID string
 	signature string
 	roots     []Root
-	// rootPhys holds each root's resolved physical directory, parallel to roots.
-	// Empty entries mean unknown and are resolved by the background build.
-	rootPhys []string
-	scoped   bool
-	snapshot Snapshot
+	// rootPhys and watchPhys hold each root's resolved physical directories,
+	// parallel to roots. Empty entries mean unknown and are resolved by the
+	// background build.
+	rootPhys  []string
+	watchPhys []string
+	scoped    bool
+	snapshot  Snapshot
 	// bytes is the retained size of the published generation, zero while cold.
 	bytes               int64
 	stale               bool
@@ -186,12 +188,16 @@ func (c *Catalog) follow() (stop func()) {
 // A change that leaves the tree alone needs nothing here: the end of its
 // delivery adopts the epoch.
 func (c *Catalog) observeRepoChange(_ context.Context, event repochange.Event) {
+	rootPhys := event.PhysicalDir
+	if rootPhys == "" {
+		rootPhys = event.ProjectDir
+	}
 	switch event.Kind {
 	case repochange.WorktreeChanged:
-		c.InvalidateRootChange(event.ProjectDir, event.Paths, repochange.StructuralPaths(event)) //nolint:contextcheck // Catalog refresh outlives event delivery.
+		c.invalidateRootChangeResolved(rootPhys, event.Paths, repochange.StructuralPaths(event)) //nolint:contextcheck // Catalog refresh outlives event delivery.
 	case repochange.HeadMoved:
-		if !repochange.Coverage(event.ProjectDir).Complete {
-			c.InvalidateRoot(event.ProjectDir) //nolint:contextcheck // Catalog refresh outlives event delivery.
+		if !repochange.CoverageByKey(rootPhys).Complete {
+			c.invalidateRootResolved(rootPhys) //nolint:contextcheck // Catalog refresh outlives event delivery.
 		}
 		// Complete watcher coverage supplies the worktree events for a ref move.
 	case repochange.IndexChanged:
