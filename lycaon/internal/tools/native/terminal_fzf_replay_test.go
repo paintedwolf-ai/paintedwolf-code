@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,6 +40,8 @@ func TestFzfRecordedSessionsUnderConfinement(t *testing.T) {
 	if !confine.Enforcing() {
 		t.Fatal("confinement is not enforcing")
 	}
+	_, err := confine.StartEgressBroker(t.TempDir(), net.Listen)
+	testutil.FailErr(t, "start egress broker", err)
 
 	inv, err := programtest.LoadUpstreamOracles()
 	testutil.FailErr(t, "load upstream oracles", err)
