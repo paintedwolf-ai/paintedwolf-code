@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func oneRow[R any](row R) func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
@@ -132,9 +133,7 @@ func TestEveryIncompleteReasonIsExplained(t *testing.T) {
 	explained := map[string]recordrelations.IncompleteReason{}
 	for _, reason := range recordrelations.IncompleteReasons() {
 		meaning, err := incompleteMeaning(t.Context(), shell.Result{IncompleteEvidence: true, Coverage: []recordrelations.CoverageEntry{{Relation: recordrelations.ScanFindings, Reason: reason}}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "incomplete meaning", err)
 		_, explanation, _ := strings.Cut(meaning, "("+string(reason)+"):")
 		if explanation = strings.Trim(explanation, " ."); explanation == "" || explained[explanation] != "" {
 			t.Errorf("%s: explanation %q, also that of %q", reason, explanation, explained[explanation])
