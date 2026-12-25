@@ -1,3 +1,65 @@
+--- a/authorizer.go
++++ b/authorizer.go
+@@ -5,6 +5,7 @@
+ package sqlite // import "modernc.org/sqlite"
+ 
+ import (
++	"fmt"
+ 	"sync"
+ 
+ 	"modernc.org/libc"
+@@ -133,7 +134,10 @@
+ var xAuthorizers = struct {
+ 	mu sync.RWMutex
+ 	m  map[uintptr]AuthorizerFn
+-}{m: make(map[uintptr]AuthorizerFn)}
++	// declaring holds the connections that are parsing a virtual table's
++	// declaration.
++	declaring map[uintptr]bool
++}{m: make(map[uintptr]AuthorizerFn), declaring: make(map[uintptr]bool)}
+ 
+ var _ AuthorizerRegisterer = (*conn)(nil)
+ 
+@@ -166,13 +170,38 @@
+ 	xAuthorizers.mu.Unlock()
+ }
+ 
++// declareVtab declares the schema of the virtual table being connected. SQLite
++// does not authorize a declaration, but it reports the columns of a PRIMARY KEY
++// or UNIQUE constraint as reads of a table in main. The statement that connects
++// the table never made those reads, so they are not presented.
++func declareVtab(tls *libc.TLS, db, zSchema uintptr) error {
++	setDeclaring := func(declaring bool) {
++		xAuthorizers.mu.Lock()
++		defer xAuthorizers.mu.Unlock()
++		if declaring {
++			xAuthorizers.declaring[db] = true
++		} else {
++			delete(xAuthorizers.declaring, db)
++		}
++	}
++	setDeclaring(true)
++	defer setDeclaring(false)
++	if rc := sqlite3.Xsqlite3_declare_vtab(tls, db, zSchema); rc != sqlite3.SQLITE_OK {
++		return fmt.Errorf("declare_vtab failed: rc=%d", rc)
++	}
++	return nil
++}
++
+ func authorizerTrampoline(_ *libc.TLS, db uintptr, action int32, z1, z2, zDatabaseName, zTriggerOrView uintptr) int32 {
+ 	xAuthorizers.mu.RLock()
+-	fn := xAuthorizers.m[db]
++	fn, declaring := xAuthorizers.m[db], xAuthorizers.declaring[db]
+ 	xAuthorizers.mu.RUnlock()
+ 	if fn == nil {
+ 		return sqlite3.SQLITE_DENY
+ 	}
++	if declaring {
++		return sqlite3.SQLITE_OK
++	}
+ 
+ 	toString := func(p uintptr) string {
+ 		if p == 0 {
 --- a/conn.go
 +++ b/conn.go
 @@ -39,6 +39,9 @@
@@ -105,7 +167,31 @@
  	global := defaultDriver()
  	for name, mod := range global.modules {
  		if err := c.registerSingleModule(global, name, mod); err != nil {
-@@ -450,12 +458,19 @@
+@@ -310,10 +318,7 @@
+ 			return err
+ 		}
+ 		defer libc.Xfree(tls, zSchema)
+-		if rc := sqlite3.Xsqlite3_declare_vtab(tls, db, zSchema); rc != sqlite3.SQLITE_OK {
+-			return fmt.Errorf("declare_vtab failed: rc=%d", rc)
+-		}
+-		return nil
++		return declareVtab(tls, db, zSchema)
+ 	}, func() error {
+ 		return vtabConfig(tls, db, sqlite3.SQLITE_VTAB_CONSTRAINT_SUPPORT, 1)
+ 	}, func(op int32, args ...int32) error {
+@@ -358,10 +363,7 @@
+ 			return err
+ 		}
+ 		defer libc.Xfree(tls, zSchema)
+-		if rc := sqlite3.Xsqlite3_declare_vtab(tls, db, zSchema); rc != sqlite3.SQLITE_OK {
+-			return fmt.Errorf("declare_vtab failed: rc=%d", rc)
+-		}
+-		return nil
++		return declareVtab(tls, db, zSchema)
+ 	}, func() error {
+ 		return vtabConfig(tls, db, sqlite3.SQLITE_VTAB_CONSTRAINT_SUPPORT, 1)
+ 	}, func(op int32, args ...int32) error {
+@@ -450,12 +452,19 @@
  			case sqlite3.SQLITE_INDEX_CONSTRAINT_OFFSET:
  				op = vtab.OpOFFSET
  			}
