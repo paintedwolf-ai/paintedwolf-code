@@ -205,11 +205,15 @@ func (s *repository) state(row db.ManagedSecrets, f facts) string {
 }
 
 func (s *repository) rowForReference(ctx context.Context, reference string) (db.ManagedSecrets, error) {
+	return managedRow(ctx, s.queries, reference)
+}
+
+func managedRow(ctx context.Context, queries *db.Queries, reference string) (db.ManagedSecrets, error) {
 	id, err := ParseReference(reference)
 	if err != nil {
 		return db.ManagedSecrets{}, err
 	}
-	row, err := s.queries.GetManagedSecret(ctx, id)
+	row, err := queries.GetManagedSecret(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return db.ManagedSecrets{}, ErrNotFound
 	}
@@ -217,8 +221,8 @@ func (s *repository) rowForReference(ctx context.Context, reference string) (db.
 }
 
 // projectRow accepts every capability scope in the project.
-func (s *repository) projectRow(ctx context.Context, projectID, reference string) (db.ManagedSecrets, error) {
-	row, err := s.rowForReference(ctx, reference)
+func (s *repository) projectRow(ctx context.Context, queries *db.Queries, projectID, reference string) (db.ManagedSecrets, error) {
+	row, err := managedRow(ctx, queries, reference)
 	if err != nil {
 		return db.ManagedSecrets{}, err
 	}

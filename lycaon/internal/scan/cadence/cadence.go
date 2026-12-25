@@ -2,6 +2,8 @@ package cadence
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -32,8 +34,9 @@ type Service struct {
 	// Preempt stops a scan a full pass makes redundant; nil leaves it to finish.
 	Preempt func(ctx context.Context, scanID, reason string)
 
-	mu    sync.Mutex
-	roots rootTracker
+	mu      sync.Mutex
+	roots   rootTracker
+	resumed bool
 }
 
 func New(store *scanbase.SQLStore, coord scanbase.ScanCoordinator, registry scanbase.CodeScannerRegistry, settingsStore *settings.SecurityScannersStore, gates scancfg.GatesConfig, triggers *scanbase.TriggerService) *Service {
@@ -86,23 +89,12 @@ func (c *Service) BaselineRoot(ctx context.Context, projectDir string) error {
 	if err != nil {
 		return err
 	}
-	planner := seriesPlanner{c: c}
 	c.mu.Lock()
-	series, err := planner.syncLocked(ctx, canonical)
+	series, err := seriesPlanner{c: c}.syncLocked(ctx, canonical)
+	c.mu.Unlock()
 	if err != nil || len(series) == 0 {
-		c.mu.Unlock()
 		return err
 	}
-	for i := range series {
-		if series[i].LastCoveredSnapshotID != "" || series[i].DispatchToken != "" || series[i].Unavailable() {
-			continue
-		}
-		if err := planner.requestRefreshLocked(ctx, &series[i], 0); err != nil {
-			c.mu.Unlock()
-			return err
-		}
-	}
-	c.mu.Unlock()
 	_, failures := (rootDispatcher{c: c}).dispatchRoot(ctx, canonical)
 	var transient []dispatchFailure
 	for _, failure := range failures {
@@ -114,6 +106,26 @@ func (c *Service) BaselineRoot(ctx context.Context, projectDir string) error {
 		return formatDispatchFailures(transient)
 	}
 	return nil
+}
+
+// ApplySelection matches every root's schedule to a selection that has changed.
+func (c *Service) ApplySelection(ctx context.Context) error {
+	if !configured(c) || !securityOn(c) {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	roots, err := c.series.ListRoots(ctx)
+	if err != nil {
+		return err
+	}
+	var faults []error
+	for _, root := range roots {
+		if _, err := (seriesPlanner{c: c}).syncLocked(ctx, root); err != nil {
+			faults = append(faults, fmt.Errorf("%s: %w", root, err))
+		}
+	}
+	return errors.Join(faults...)
 }
 
 func (c *Service) NoteWrites(ctx context.Context, projectDir string, paths []string) error {
@@ -143,8 +155,7 @@ func (c *Service) NoteWrites(ctx context.Context, projectDir string, paths []str
 	for i := range series {
 		row := &series[i]
 		if wholeTree {
-			row.DesiredPaths = nil
-			if err := planner.requestRefreshLocked(ctx, row, cfg.RefreshSettle()); err != nil {
+			if err := planner.requestRefreshLocked(ctx, row, cfg.RefreshSettle(), true); err != nil {
 				return err
 			}
 			continue
@@ -175,9 +186,11 @@ func (c *Service) NoteTree(ctx context.Context, projectDir string, fileCount int
 	for i := range series {
 		row := &series[i]
 		previous := row.LastFileCount
-		row.LastFileCount = fileCount
-		row.UpdatedAt = nowUTC(c)
-		if err := c.series.UpsertSeries(ctx, *row); err != nil {
+		if err := planner.storeLocked(ctx, func(row *scanbase.SeriesRow) bool {
+			previous = row.LastFileCount
+			row.LastFileCount = fileCount
+			return true
+		}, row); err != nil {
 			return err
 		}
 		if fileCount <= 0 {
@@ -185,7 +198,7 @@ func (c *Service) NoteTree(ctx context.Context, projectDir string, fileCount int
 		}
 		// The first file count establishes the drift baseline.
 		if previous > 0 && drifted(absInt(fileCount-previous), previous, cfg) {
-			if err := planner.requestRefreshLocked(ctx, row, cfg.RefreshSettle()); err != nil {
+			if err := planner.requestRefreshLocked(ctx, row, cfg.RefreshSettle(), false); err != nil {
 				return err
 			}
 		}

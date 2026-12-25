@@ -3,6 +3,7 @@ package inputs
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -57,34 +58,48 @@ func (m *Cards) PersistAskUserAnswerForToolCall(ctx context.Context, sessionID, 
 		return
 	}
 	content := string(raw)
+	m.changeLatest(ctx, sessionID, func(msg api.Message) bool {
+		if msg.Role != api.MessageRoleTool || msg.ToolResult == nil || strings.TrimSpace(msg.ToolResult.ToolCallID) != toolCallID {
+			return false
+		}
+		tool := strings.TrimSpace(msg.ToolResult.Tool)
+		return tool == "" || tool == "ask_user"
+	}, func(msg *api.Message) (bool, error) {
+		if msg.Content == content && msg.ToolResult.Content == content && msg.ToolResult.Tool == "ask_user" {
+			return false, nil
+		}
+		result := *msg.ToolResult
+		result.Content, result.Tool = content, "ask_user"
+		msg.Content, msg.ToolResult = content, &result
+		return true, nil
+	})
+}
+
+// changeLatest changes the newest message that matches. change sees the message
+// as the write transaction reads it.
+func (m *Cards) changeLatest(ctx context.Context, sessionID string, matches func(api.Message) bool, change func(*api.Message) (bool, error)) {
 	msgs, err := m.TranscriptStore.GetMessages(ctx, sessionID)
 	if err != nil {
+		slog.WarnContext(ctx, "answered question not shown", "session_id", sessionID, "error", err)
 		return
 	}
 	for i := len(msgs) - 1; i >= 0; i-- {
-		msg := msgs[i]
-		if msg.Role != api.MessageRoleTool || msg.ToolResult == nil {
+		if !matches(msgs[i]) {
 			continue
 		}
-		if strings.TrimSpace(msg.ToolResult.ToolCallID) != toolCallID {
-			continue
-		}
-		if tool := strings.TrimSpace(msg.ToolResult.Tool); tool != "" && tool != "ask_user" {
-			continue
-		}
-		if msg.Content == content && msg.ToolResult.Content == content && msg.ToolResult.Tool == "ask_user" {
+		stored, changed, err := m.TranscriptStore.ChangeMessage(ctx, sessionID, msgs[i].ID, func(msg *api.Message) (bool, error) {
+			if !matches(*msg) {
+				return false, nil
+			}
+			return change(msg)
+		})
+		if err != nil {
+			slog.WarnContext(ctx, "answered question not shown", "session_id", sessionID, "message_id", msgs[i].ID, "error", err)
 			return
 		}
-		updated := msg
-		updated.Content = content
-		tr := *msg.ToolResult
-		tr.Content = content
-		tr.Tool = "ask_user"
-		updated.ToolResult = &tr
-		if _, err := m.TranscriptStore.UpdateMessage(ctx, sessionID, updated.ID, updated); err != nil {
-			return
+		if changed {
+			m.Transcript.PublishPatch(ctx, sessionID, stored)
 		}
-		m.Transcript.PublishPatch(ctx, sessionID, updated)
 		return
 	}
 }
@@ -114,32 +129,21 @@ func (m *Cards) StampFeedbackAnswer(ctx context.Context, sessionID, runID, phase
 	if m == nil || (m.SessionStore == nil || m.TranscriptStore == nil) || strings.TrimSpace(answer) == "" {
 		return
 	}
-	msgs, err := m.TranscriptStore.GetMessages(ctx, sessionID)
-	if err != nil {
-		return
-	}
-	for i := len(msgs) - 1; i >= 0; i-- {
-		meta := msgs[i].WorkflowFeedback
-		if meta == nil || meta.PhaseID != phaseID || msgs[i].WorkflowRunID != runID {
-			continue
+	m.changeLatest(ctx, sessionID, func(msg api.Message) bool {
+		return msg.WorkflowFeedback != nil && msg.WorkflowFeedback.PhaseID == phaseID && msg.WorkflowRunID == runID
+	}, func(msg *api.Message) (bool, error) {
+		if strings.TrimSpace(msg.WorkflowFeedback.Answer) != "" {
+			return false, nil
 		}
-		if strings.TrimSpace(meta.Answer) != "" {
-			return
-		}
-		updated := msgs[i]
-		metaCopy := *meta
-		metaCopy.Answer = strings.TrimSpace(answer)
+		feedback := *msg.WorkflowFeedback
+		feedback.Answer = strings.TrimSpace(answer)
 		if id := strings.TrimSpace(answererID); id != "" {
-			metaCopy.ResolvedBy = "user"
-			metaCopy.ResolvedByPersonID = id
+			feedback.ResolvedBy = "user"
+			feedback.ResolvedByPersonID = id
 		}
-		updated.WorkflowFeedback = &metaCopy
-		if _, err := m.TranscriptStore.UpdateMessage(ctx, sessionID, updated.ID, updated); err != nil {
-			return
-		}
-		m.Transcript.PublishPatch(ctx, sessionID, updated)
-		return
-	}
+		msg.WorkflowFeedback = &feedback
+		return true, nil
+	})
 }
 
 type Cards struct {

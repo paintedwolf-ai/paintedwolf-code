@@ -2,6 +2,7 @@ package blueprints
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"time"
 
@@ -120,73 +121,109 @@ func (m *Service) SyncBlueprintTranscript(ctx context.Context, projectID, bluepr
 }
 
 func (m *Service) SyncTranscriptForRun(ctx context.Context, active *api.WorkflowRun, changedWarning bool) error {
-	return m.syncBlueprintTranscript(ctx, m.Controls.RootRun(ctx, active), nil, changedWarning)
-}
-
-// vars overrides persisted state during an in-flight transition.
-func (m *Service) syncBlueprintTranscript(
-	ctx context.Context,
-	active *api.WorkflowRun,
-	vars map[string]any,
-	changedWarning bool,
-) error {
-	if m == nil || m.TranscriptStore == nil || m.Getter == nil || active == nil {
+	if m == nil || m.TranscriptStore == nil || m.Getter == nil {
 		return nil
 	}
-	blueprintPath := strings.TrimSpace(active.BlueprintPath)
-	if blueprintPath == "" {
+	root := m.Controls.RootRun(ctx, active)
+	if root == nil || strings.TrimSpace(root.BlueprintPath) == "" {
 		return nil
 	}
-	blueprint, err := m.Getter.Get(ctx, active.ProjectID, blueprintPath)
-	if err != nil || blueprint == nil {
-		return err
-	}
-	if vars == nil {
-		vars, err = m.Runs.GetScaffoldVars(ctx, active.ID)
-		if err != nil {
-			return err
-		}
-	}
-	var phase workflowdef.PhaseDef
-	if m.Phases != nil && m.Phases.Resolver != nil {
-		manifest, err := m.Phases.Resolver.ForRun(ctx, active)
-		if err != nil {
-			return err
-		}
-		phase, _ = manifest.PhaseByID(active.CurrentPhase)
-	}
-	awaiting := scaffoldvars.HumanApprovalAwaiting(vars)
-	meta := buildBlueprintTranscriptMeta(active, phase, blueprint, awaiting, changedWarning)
-	metaCopy := meta
-
-	msgs, err := m.TranscriptStore.GetMessages(ctx, active.SessionID)
+	existing, ok, err := m.storedProposal(ctx, root)
 	if err != nil {
 		return err
 	}
-	if existing, ok := findBlueprintTranscriptMessage(msgs, blueprintPath); ok {
-		if existing.Content == blueprint.Content && existing.Kind == api.MessageKindBlueprint && existing.Blueprint != nil && *existing.Blueprint == metaCopy {
-			return nil
-		}
-		patch := existing
-		patch.Content = blueprint.Content
-		patch.Blueprint = &metaCopy
-		patch.Kind = api.MessageKindBlueprint
-		if _, err := m.TranscriptStore.UpdateMessage(ctx, active.SessionID, existing.ID, patch); err != nil {
+	if !ok {
+		existing, ok, err = m.addProposal(ctx, root, changedWarning)
+		if err != nil || !ok {
 			return err
 		}
-		m.Transcript.PublishPatch(ctx, active.SessionID, patch)
-		return nil
 	}
+	return m.changeProposal(ctx, root.SessionID, existing.ID, func(msg *api.Message) (bool, error) {
+		shown, err := m.proposal(ctx, root.ID, changedWarning)
+		if err != nil {
+			return false, err
+		}
+		before := *msg
+		msg.Content, msg.Blueprint, msg.Kind = shown.Content, shown.Blueprint, shown.Kind
+		return !reflect.DeepEqual(before, *msg), nil
+	})
+}
 
-	msg := api.Message{
-		ID:            uuid.NewString(),
+func (m *Service) storedProposal(ctx context.Context, run *api.WorkflowRun) (api.Message, bool, error) {
+	msgs, err := m.TranscriptStore.GetMessages(ctx, run.SessionID)
+	if err != nil {
+		return api.Message{}, false, err
+	}
+	msg, ok := findBlueprintTranscriptMessage(msgs, run.BlueprintPath)
+	return msg, ok, nil
+}
+
+// addProposal adds the first proposal of a run's plan to the chat. If another
+// update has added one by then, it returns that one and adds nothing.
+func (m *Service) addProposal(ctx context.Context, run *api.WorkflowRun, changedWarning bool) (existing api.Message, found bool, err error) {
+	var added []api.Message
+	err = m.TranscriptStore.AppendMessagesWith(ctx, run.SessionID, func(*sql.Tx) ([]api.Message, error) {
+		existing, found, err = m.storedProposal(ctx, run)
+		if err != nil || found {
+			return nil, err
+		}
+		shown, err := m.proposal(ctx, run.ID, changedWarning)
+		if err != nil {
+			return nil, err
+		}
+		shown.ID, shown.CreatedAt = uuid.NewString(), time.Now().UTC()
+		added = []api.Message{shown}
+		return added, nil
+	})
+	if err != nil {
+		return api.Message{}, false, err
+	}
+	m.Transcript.PublishAppends(ctx, run.SessionID, added...)
+	return existing, found, nil
+}
+
+// proposal builds the message that shows a run's plan as it is now. Called
+// while the transcript is being written, it sees every update stored before, so
+// the last one to be stored shows the plan as it is.
+func (m *Service) proposal(ctx context.Context, runID string, changedWarning bool) (api.Message, error) {
+	run, err := m.Runs.Get(ctx, runID)
+	if err != nil {
+		return api.Message{}, err
+	}
+	blueprint, err := m.Getter.Get(ctx, run.ProjectID, strings.TrimSpace(run.BlueprintPath))
+	if err != nil {
+		return api.Message{}, err
+	}
+	vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
+	if err != nil {
+		return api.Message{}, err
+	}
+	var phase workflowdef.PhaseDef
+	if m.Phases != nil && m.Phases.Resolver != nil {
+		manifest, err := m.Phases.Resolver.ForRun(ctx, run)
+		if err != nil {
+			return api.Message{}, err
+		}
+		phase, _ = manifest.PhaseByID(run.CurrentPhase)
+	}
+	meta := buildBlueprintTranscriptMeta(run, phase, blueprint, scaffoldvars.HumanApprovalAwaiting(vars), changedWarning)
+	return api.Message{
 		Role:          api.MessageRoleAssistant,
 		Kind:          api.MessageKindBlueprint,
 		Visibility:    api.MessageVisibilityTranscript,
 		Content:       blueprint.Content,
-		WorkflowRunID: active.ID,
-		Blueprint:     &metaCopy,
-		CreatedAt:     time.Now().UTC(),
+		WorkflowRunID: run.ID,
+		Blueprint:     &meta,
+	}, nil
+}
+
+func (m *Service) changeProposal(ctx context.Context, sessionID, messageID string, change func(*api.Message) (bool, error)) error {
+	stored, changed, err := m.TranscriptStore.ChangeMessage(ctx, sessionID, messageID, change)
+	if err != nil {
+		return err
 	}
-	return m.Transcript.Append(ctx, active.SessionID, msg)
+	if changed {
+		m.Transcript.PublishPatch(ctx, sessionID, stored)
+	}
+	return nil
 }

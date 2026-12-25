@@ -70,6 +70,8 @@ func TestAttachRecordsEveryScannersBaseWithoutScanning(t *testing.T) {
 	store := scanbase.NewSQLStore(sqlDB)
 	coord := newTestCoordinator(t, store, fixedHeadSHA{sha: "deadbeef"})
 	registry := defaultTestRegistry()
+	selected, err := registry.List()
+	testutil.FailErr(t, "list scanners", err)
 	projectDir := t.TempDir()
 	seedNonEmptyProject(t, projectDir)
 
@@ -83,7 +85,7 @@ func TestAttachRecordsEveryScannersBaseWithoutScanning(t *testing.T) {
 		t.Fatalf("attach scanned %d rows; automatic scanning is incremental only", len(scans))
 	}
 	series := requireSeriesBased(t, cadence, projectDir)
-	if len(series) != len(registry.List()) {
+	if len(series) != len(selected) {
 		t.Fatalf("series = %d, want one per selected scanner", len(series))
 	}
 	snapshot, _, err := coord.PublishSourceGeneration(context.Background(), canonical)
@@ -111,6 +113,8 @@ func TestRequestFullScansEveryAdmittedFileOnce(t *testing.T) {
 	store := scanbase.NewSQLStore(sqlDB)
 	coord := newTestCoordinator(t, store, nil)
 	registry := defaultTestRegistry()
+	selected, err := registry.List()
+	testutil.FailErr(t, "list scanners", err)
 	projectDir := t.TempDir()
 	seedNonEmptyProject(t, projectDir)
 	cadence := newAttachCadence(t, store, coord, registry)
@@ -118,7 +122,7 @@ func TestRequestFullScansEveryAdmittedFileOnce(t *testing.T) {
 
 	first, err := cadence.RequestFull(context.Background(), projectDir, nil, api.ScanTriggerManual, scanbase.FullScanContext{})
 	testutil.FailErr(t, "RequestFull", err)
-	if first.ID == "" || len(first.Members) != len(registry.List()) || !first.Started() {
+	if first.ID == "" || len(first.Members) != len(selected) || !first.Started() {
 		t.Fatalf("full pass = %+v, want one started scan per scanner", first)
 	}
 	for _, member := range first.Members {
@@ -138,7 +142,7 @@ func TestRequestFullScansEveryAdmittedFileOnce(t *testing.T) {
 	testutil.FailErr(t, "CanonicalPath", err)
 	scans, err := store.Reads.ListByCanonicalPath(context.Background(), canonical)
 	testutil.FailErr(t, "ListByCanonicalPath", err)
-	if len(scans) != len(registry.List()) {
+	if len(scans) != len(selected) {
 		t.Fatalf("scan rows = %d, want the one running pass", len(scans))
 	}
 }

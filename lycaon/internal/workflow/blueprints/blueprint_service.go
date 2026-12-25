@@ -2,6 +2,7 @@ package blueprints
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 
@@ -18,7 +19,8 @@ import (
 
 type TranscriptStore interface {
 	GetMessages(context.Context, string) ([]api.Message, error)
-	UpdateMessage(context.Context, string, string, api.Message) (api.Message, error)
+	AppendMessagesWith(context.Context, string, func(*sql.Tx) ([]api.Message, error)) error
+	ChangeMessage(context.Context, string, string, func(*api.Message) (bool, error)) (api.Message, bool, error)
 }
 
 type Service struct {
@@ -61,18 +63,6 @@ func (m *Service) ResolvePlanForStart(ctx context.Context, req api.StartWorkflow
 			return "", err
 		}
 		return m.retargetDraft(ctx, projectID, blueprintPath, title)
-	}
-	if pending := m.Scaffold.TakePendingBlueprintLaunchPath(ctx, sessionID); pending != "" {
-		if err := m.Creator.ResolveDraft(ctx, projectID, pending); err != nil {
-			if errors.Is(err, blueprint.ErrNotFound) {
-				return "", runstate.ErrPlanNotFound
-			}
-			if errors.Is(err, blueprint.ErrInvalidStatus) {
-				return "", runstate.ErrPlanNotDraft
-			}
-			return "", err
-		}
-		return m.retargetDraft(ctx, projectID, pending, title)
 	}
 	createPath := strings.TrimSpace(fixedPath) // options keeps a fixed shared file; plan omits → mint
 	path, err := m.Creator.CreateBlueprint(ctx, projectID, title, createPath, sourceWorkflowID)

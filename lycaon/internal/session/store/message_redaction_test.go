@@ -66,7 +66,7 @@ func TestEveryTranscriptWritePathIsScreenedByTheStore(t *testing.T) {
 
 		replacement := msg
 		replacement.Content = "token " + storedCredential + " here"
-		got, err := st.Transcript.UpdateMessage(ctx, sess.ID, msg.ID, replacement)
+		got, err := replaceMessage(ctx, st.Transcript, sess.ID, msg.ID, replacement)
 		testutil.FailErr(t, "update", err)
 		exposure.Absent(t, got.Content, storedCredential)
 		assertStoredRowIsScreened(t, ctx, st, sess.ID, "updated")
