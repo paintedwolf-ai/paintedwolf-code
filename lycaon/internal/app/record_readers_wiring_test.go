@@ -163,7 +163,7 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 		t.Fatalf("workflow_phases = (%v, %v), want (2, plan)", phaseRow[0], phaseRow[1])
 	}
 
-	// 3. Real DeniedRecordKinds supplier from settings.ApprovalStore → profiles.Service → readerfacts.Derive → prompts.Reader + boundary.RecordsReach.
+	// The real denied kinds reach both the prompt reader and the SQL boundary.
 	approvals, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.json"))
 	if err != nil {
 		t.Fatalf("NewApprovalStoreAt: %v", err)
@@ -215,7 +215,7 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 		t.Fatalf("authorized SQL workers = (%v, %v), want ([w-stable-1], nil)", workerRow, err)
 	}
 
-	// Narrower recipient: deny coordination in real ApprovalStore -> DeniedRecordKinds flows to CanOrient=false AND SQL refuses workers!
+	// A denied coordination kind leaves CanOrient false and makes SQL refuse workers.
 	if err := approvals.PutGlobal(settings.ApprovalConfig{
 		Rules: []settings.ApprovalRule{{
 			Category: settings.ApprovalCategoryRecords,
