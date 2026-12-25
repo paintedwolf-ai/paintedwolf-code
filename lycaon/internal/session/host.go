@@ -282,7 +282,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	m.Admission.Bind(m.Runner, turnSettlement, m.Submissions)
 	m.Coordinator.Closeout = closeoutassembly.New(store.Sessions, store.Transcript, store.Evidence, m.Workspace, m.Verification.Evidence)
 	m.Coordinator.Closeout.SetSourceVerification(m.Verification)
-	m.ProjectControl = projectcontrol.New(store.Sessions, store.Transcript, m.Stops, turnStatus, m.Admission, m.Coordinator.Batch, turnInstructions, turnTranscript)
+	m.ProjectControl = projectcontrol.New(store.Sessions, m.Stops, turnStatus, m.Admission, m.Coordinator.Batch, turnInstructions, turnTranscript)
 	m.ProjectControl.SetRootHistory(m.Workspace.RootHistory())
 	m.Profiles.SetPostureObserver(m.ProjectControl.ObserveSessionPosture)
 	m.Profiles.SetExternalObserver(m.ProjectControl.ObserveSessionCommandExternal)

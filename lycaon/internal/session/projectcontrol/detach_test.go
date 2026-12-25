@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -32,12 +33,18 @@ func (s *detachSessions) UpdateSession(_ context.Context, id string, fn func(*ap
 }
 
 type detachActions struct {
+	sessions             *detachSessions
 	stopped, idle, kicks []string
 	roots                []string
 }
 
 func (a *detachActions) Abort(_ context.Context, id, _ string) error {
 	a.stopped = append(a.stopped, id)
+	for _, sess := range a.sessions.sessions {
+		if sess != nil && sess.ID == id {
+			sess.Status = api.SessionStatusIdle
+		}
+	}
 	return nil
 }
 func (a *detachActions) PublishIdle(_ context.Context, id string, _ api.SessionIdleDisposition) {
@@ -57,8 +64,8 @@ func (p detachProjects) Get(context.Context, string) (*project.Project, error) {
 
 func TestProjectDeleteStopsDependenciesAndRetargetsDetachedSessions(t *testing.T) {
 	sessions := &detachSessions{sessions: []*api.Session{{ID: "busy", ProjectID: "project", WorkspaceRootID: "one", WorkspacePath: "cached", Status: api.SessionStatusBusy}, {ID: "idle", ProjectID: "project", Status: api.SessionStatusIdle}, {ID: "foreign", ProjectID: "foreign", WorkspacePath: "untouched", Status: api.SessionStatusBusy}, nil}}
-	actions := &detachActions{}
-	s := New(sessions, nil, actions, actions, nil, nil, nil, nil)
+	actions := &detachActions{sessions: sessions}
+	s := New(sessions, actions, actions, nil, nil, nil, nil)
 	s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: []project.Root{{ID: "one", Path: t.TempDir(), IsPrimary: true}, {ID: "two", Path: t.TempDir()}}}})
 	s.SetWorkerAbort(actions)
 	s.SetAnchors(actions)
@@ -72,8 +79,12 @@ func TestProjectDeleteStopsDependenciesAndRetargetsDetachedSessions(t *testing.T
 	if err = s.ForceCancelForProjectDelete(t.Context(), "project", deps); err != nil {
 		t.Fatalf("s.ForceCancelForProjectDelete failed: %v", err)
 	}
-	if !reflect.DeepEqual(actions.stopped, []string{"busy"}) || !reflect.DeepEqual(actions.idle, actions.stopped) || !reflect.DeepEqual(actions.roots, []string{"one", "two"}) || !reflect.DeepEqual(actions.kicks, []string{"busy", "idle"}) {
+	if !reflect.DeepEqual(actions.stopped, []string{"busy"}) || !reflect.DeepEqual(actions.idle, actions.stopped) || !reflect.DeepEqual(actions.roots, []string{"one", "two"}) {
 		t.Fatalf("actions=%+v", actions)
+	}
+	testutil.FailErr(t, "report the ended work", s.EnqueueRootDetachCanceledKick(t.Context(), "project", "one", "One", deps))
+	if !reflect.DeepEqual(actions.kicks, []string{"busy", "idle"}) {
+		t.Fatalf("kicks=%v", actions.kicks)
 	}
 	s.ReassignSessionsAfterRootDetach(t.Context(), "project", "one", []projectroot.RootRef{{ID: "two", Path: t.TempDir(), IsPrimary: true}})
 	if !reflect.DeepEqual(sessions.reassign, []string{"project", "one", "two"}) {
@@ -99,7 +110,7 @@ func TestProjectPromotionWaitsForIdleCompletedRounds(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sessions := &detachSessions{sessions: []*api.Session{nil, {ID: "foreign", ProjectID: "foreign", Status: api.SessionStatusBusy}, {ID: "local", ProjectID: "project", Status: tc.status}}}
-			s := New(sessions, nil, nil, nil, quiescentAdmission{tc.complete}, nil, nil, nil)
+			s := New(sessions, nil, nil, quiescentAdmission{tc.complete}, nil, nil, nil)
 			s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: []project.Root{{ID: "root", Path: t.TempDir(), IsPrimary: true}}}})
 			got, err := s.ProjectPromoteQuiescent(t.Context(), "project")
 			if err != nil || got != tc.want {

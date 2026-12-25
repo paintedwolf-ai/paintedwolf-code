@@ -18,7 +18,8 @@ type RootDependentWorker struct {
 	Status    api.WorkerStatus `json:"status"`
 }
 
-// RootDependentOverlay is a completed write overlay awaiting promote/reject on a root.
+// RootDependentOverlay is a settled worker's open change to a root: its merge is
+// in flight, whatever became of the worker.
 type RootDependentOverlay struct {
 	OverlayID string `json:"overlay_id"`
 	JobID     string `json:"job_id"`
@@ -251,33 +252,25 @@ func (m *Service) ProjectDependents(ctx context.Context, projectID string) (Root
 func (m *Service) rootDependentsFor(ctx context.Context, projectID string, detached projectroot.RootRef, projectRoots []projectroot.RootRef) (RootDependents, error) {
 	var out RootDependents
 	if lister := m.workers; lister != nil {
-		unsettled, err := lister.List(ctx, projectID, api.WorkerStatusUnsettledValues()...)
+		tasks, err := lister.List(ctx, projectID)
 		if err != nil {
 			return RootDependents{}, err
 		}
-		for _, task := range unsettled {
-			if !projectroot.WorkerTaskBindsRoot(task, detached, projectRoots) {
-				continue
-			}
-			out.Workers = append(out.Workers, RootDependentWorker{
-				JobID:     task.ID,
-				SessionID: task.ParentSessionID,
-				AgentType: task.AgentType,
-				Status:    task.Status,
-			})
-		}
-		complete, err := lister.List(ctx, projectID, api.WorkerStatusComplete)
-		if err != nil {
-			return RootDependents{}, err
-		}
-		for _, task := range complete {
-			if !task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" {
-				continue
-			}
-			if !task.MergeStatus.IsInFlight() {
+		for _, task := range tasks {
+			unsettled := task.Status.IsUnsettled()
+			if !unsettled && !task.MergeStatus.IsInFlight() {
 				continue
 			}
 			if !projectroot.WorkerTaskBindsRoot(task, detached, projectRoots) {
+				continue
+			}
+			if unsettled {
+				out.Workers = append(out.Workers, RootDependentWorker{
+					JobID:     task.ID,
+					SessionID: task.ParentSessionID,
+					AgentType: task.AgentType,
+					Status:    task.Status,
+				})
 				continue
 			}
 			overlayID := strings.TrimSpace(task.OverlayID)

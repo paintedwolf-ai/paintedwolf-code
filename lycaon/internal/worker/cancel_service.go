@@ -118,10 +118,7 @@ func (s *CancelService) AbortAllWorkers(ctx context.Context, sessionID, projectI
 		fenceCtx,
 		projectID,
 		sessionID,
-		api.WorkerStatusPending,
-		api.WorkerStatusRunning,
-		api.WorkerStatusWaiting,
-		api.WorkerStatusHeld,
+		api.WorkerStatusUnsettledValues()...,
 	)
 	if err != nil {
 		return err

@@ -6,7 +6,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
@@ -20,9 +19,6 @@ type Sessions interface {
 	UpdateSession(ctx context.Context, id string, fn func(*api.Session)) error
 }
 
-type TranscriptStore interface {
-	ReadSourceTurn(ctx context.Context, id string, number int) (messageview.SourceTurn, error)
-}
 type Projects interface {
 	Get(context.Context, string) (*project.Project, error)
 }
@@ -52,13 +48,11 @@ type Transcript interface {
 type Anchors interface {
 	Emit(context.Context, string, anchor.ID, anchor.Envelope)
 }
-type OverlayPromoter interface {
-	PromoteOverlay(context.Context, string, string, api.PromoteOverlayInput) (api.WorkerMergeResult, error)
+type OverlayRejecter interface {
 	RejectOverlay(context.Context, string, string, string) (api.OverlayRejectOutcome, error)
 }
 type Service struct {
 	sessionStore              Sessions
-	transcriptStore           TranscriptStore
 	projects                  Projects
 	workers                   Workers
 	workerAbort               WorkerAbort
@@ -69,7 +63,7 @@ type Service struct {
 	instructions              Instructions
 	transcript                Transcript
 	anchors                   Anchors
-	overlayPromoter           OverlayPromoter
+	overlays                  OverlayRejecter
 	rootHistory               *projectroot.History
 	pendingRootBaselines      sync.Map
 	lastSessionPosture        sync.Map
@@ -80,8 +74,8 @@ type Service struct {
 	names                     workercompletion.WorkerNames
 }
 
-func New(sessionStore Sessions, transcriptStore TranscriptStore, stops Stops, status Status, admission Admission, batch Batch, instructions Instructions, transcript Transcript) *Service {
-	return &Service{sessionStore: sessionStore, transcriptStore: transcriptStore, stops: stops, status: status, admission: admission, batch: batch, instructions: instructions, transcript: transcript}
+func New(sessionStore Sessions, stops Stops, status Status, admission Admission, batch Batch, instructions Instructions, transcript Transcript) *Service {
+	return &Service{sessionStore: sessionStore, stops: stops, status: status, admission: admission, batch: batch, instructions: instructions, transcript: transcript}
 }
 func (s *Service) SetProjects(projects Projects) {
 	s.projects = projects

@@ -32,23 +32,37 @@ type RemovalClient = Pick<
 > &
   Partial<Pick<LycaonClient, "listProjectBackgroundProcesses">>;
 
+type RemovalWork = Pick<ProjectRemovalResult, "documents" | "sessions" | "workers" | "overlays"> & {
+  commands: number;
+};
+
+/** Names the work a removal would end, or what an earlier attempt left in `kept`. */
+export function removalWorkSummary(work: RemovalWork, kept?: "folder" | "project"): string {
+  const named = ([
+    [work.documents, "open or unsaved file"],
+    [work.sessions, "active turn"],
+    [work.workers, "worker"],
+    [work.overlays, "unmerged worker result"],
+    [work.commands, "background command"],
+  ] as const)
+    .filter(([count]) => Number(count) > 0)
+    .map(([count, label]) => `${count} ${label}${count === 1 ? "" : "s"}`)
+    .join(", ");
+  const loss = "Any edits made before removal completes may also be lost. This cannot be undone.";
+  return kept
+    ? `The ${kept} was not removed, because this could not be stopped or discarded: ${named || "in-flight project work"}. You can try again to stop or discard it. ${loss}`
+    : `${named || "In-flight project work"} will be discarded or stopped. ${loss}`;
+}
+
 export function forceRemovalMessage(
   result: Pick<ProjectRemovalResult, "documents" | "sessions" | "workers" | "overlays"> & {
     background_processes?: readonly RunningCommandSummary[];
   },
   fallbackProcesses?: readonly RunningCommandSummary[],
+  kept = false,
 ): string {
   const bgProcesses = result.background_processes ?? fallbackProcesses ?? [];
-  const parts = [
-    [result.documents, "open or unsaved file"],
-    [result.sessions, "active turn"],
-    [result.workers, "worker"],
-    [result.overlays, "unmerged worker result"],
-    [bgProcesses.length, "background command"],
-  ]
-    .filter(([count]) => Number(count) > 0)
-    .map(([count, label]) => `${count} ${label}${count === 1 ? "" : "s"}`);
-  const summary = `${parts.join(", ") || "In-flight project work"} will be discarded or stopped. Any edits made before removal completes may also be lost. This cannot be undone.`;
+  const summary = removalWorkSummary({ ...result, commands: bgProcesses.length }, kept ? "project" : undefined);
   if (bgProcesses.length === 0) {
     return summary;
   }
@@ -208,15 +222,16 @@ export function createProjectRemoval(options: {
         reviewedAssessment = reviewed.assessment;
       }
       let result = await settle(client, projectId, request);
-      if (result.failure_code === "root_busy") {
+      while (result.failure_code === "root_busy") {
+        const kept = request.force;
         pending.delete(projectId);
         let fallbackBg: readonly RunningCommandSummary[] | undefined =
           result.background_processes ?? reviewedAssessment?.background_processes;
         for (;;) {
           const force = await options.confirm({
             title: "Delete project",
-            message: forceRemovalMessage(result, fallbackBg),
-            okLabel: "Delete anyway",
+            message: forceRemovalMessage(result, fallbackBg, kept),
+            okLabel: kept ? "Try again" : "Delete anyway",
           });
           if (!force) return;
           if (typeof client.listProjectBackgroundProcesses === "function") {

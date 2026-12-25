@@ -46,7 +46,7 @@ func (s *RunStopService) CancelWorkersByRunID(ctx context.Context, runID, reason
 		return nil
 	}
 	tasks, err := s.Queue.ListByWorkflowRunID(context.WithoutCancel(ctx), runID,
-		api.WorkerStatusPending, api.WorkerStatusHeld, api.WorkerStatusRunning, api.WorkerStatusWaiting)
+		api.WorkerStatusUnsettledValues()...)
 	if err != nil {
 		return err
 	}

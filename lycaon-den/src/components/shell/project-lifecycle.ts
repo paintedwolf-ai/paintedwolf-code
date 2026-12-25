@@ -2,7 +2,7 @@ import { withdrawNotice } from "../../notices/notice-store.ts";
 import { CLIENT_NOTICES } from "../../notices/client-notices.generated.ts";
 import { type ShellProps } from "./shell-scope.ts";
 import { createProjectRemovalReview } from "./ProjectRemovalDialog.tsx";
-import { createProjectRemoval } from "./project-removal.ts";
+import { createProjectRemoval, removalWorkSummary } from "./project-removal.ts";
 import { createSignal } from "solid-js";
 import { invalidateContributionFrame } from "../../contributions/contribution-store.ts";
 import { forgetProjectThumbnail } from "../../home/thumbnail-store.ts";
@@ -49,6 +49,7 @@ export function extractRootBusyBackgroundProcesses(
 
 export function formatForcedLifecycleMessage(
   details: Record<string, unknown> | undefined,
+  kept = false,
 ): string {
   const record = details ?? {};
   const count = (key: string) => {
@@ -56,17 +57,13 @@ export function formatForcedLifecycleMessage(
     return Array.isArray(value) ? value.length : 0;
   };
   const bgProcesses = extractRootBusyBackgroundProcesses(record);
-  const parts = [
-    [count("documents"), "open or unsaved file"],
-    [count("sessions"), "active turn"],
-    [count("workers"), "worker"],
-    [count("overlays"), "unmerged worker result"],
-    [bgProcesses.length, "background command"],
-  ]
-    .filter(([amount]) => Number(amount) > 0)
-    .map(([amount, label]) => `${amount} ${label}${amount === 1 ? "" : "s"}`);
-  const blockers = parts.length > 0 ? parts.join(", ") : "in-flight project work";
-  const summary = `${blockers} will be discarded or stopped. Any edits made before removal completes may also be lost. This cannot be undone.`;
+  const summary = removalWorkSummary({
+    documents: count("documents"),
+    sessions: count("sessions"),
+    workers: count("workers"),
+    overlays: count("overlays"),
+    commands: bgProcesses.length,
+  }, kept ? "folder" : undefined);
   if (bgProcesses.length === 0) {
     return summary;
   }
@@ -147,16 +144,15 @@ export function createProjectLifecycle(options: {
   const activeProjectRoots = () => options.activeProject()?.roots ?? [];
 
   function confirmForcedLifecycle(
-    title: string,
-    okLabel: string,
     error: LycaonApiError,
     projectId: string,
+    kept: boolean,
   ): Promise<boolean> {
     const hasBg = extractRootBusyBackgroundProcesses(error.details).length > 0;
     return confirmDestructive({
-      title,
-      message: formatForcedLifecycleMessage(error.details),
-      okLabel,
+      title: "Remove folder",
+      message: formatForcedLifecycleMessage(error.details, kept),
+      okLabel: kept ? "Try again" : "Remove anyway",
       onOpenRunning:
         hasBg && options.onOpenRunning
           ? () => options.onOpenRunning?.(projectId)
@@ -246,54 +242,56 @@ export function createProjectLifecycle(options: {
     }
   };
 
+  /** Asks about the work in the folder again whenever its running commands changed meanwhile. */
+  async function confirmBusyDetach(
+    client: NonNullable<ReturnType<typeof getLycaonClient>>,
+    projectId: string,
+    rootId: string,
+    error: LycaonApiError,
+    kept: boolean,
+  ): Promise<boolean> {
+    let busyError = error;
+    for (;;) {
+      if (!(await confirmForcedLifecycle(busyError, projectId, kept))) return false;
+      if (typeof client.listProjectBackgroundProcesses !== "function") return true;
+      const currentBg = extractRootBusyBackgroundProcesses(busyError.details);
+      let liveForRoot: RunningCommandSummary[];
+      try {
+        const resp = await client.listProjectBackgroundProcesses(projectId);
+        liveForRoot = (resp.processes ?? []).filter(
+          (p) =>
+            p.running &&
+            (p.root_id === rootId ||
+              currentBg.some((c) => (c.process_id ?? c.handle) === p.process_id)),
+        );
+      } catch {
+        return true;
+      }
+      if (sameRunningCommandList(currentBg, liveForRoot)) return true;
+      busyError = new LycaonApiError(busyError.message, busyError.status, busyError.code, {
+        suggestedAction: busyError.suggestedAction,
+        details: { ...(busyError.details ?? {}), background_processes: liveForRoot },
+      });
+    }
+  }
+
   async function detachProjectRoot(projectId: string, rootId: string) {
     const client = getLycaonClient();
     if (!client) return;
     await prepareFilesRootDetach(projectId, rootId);
-    let updated: Project;
-    try {
-      updated = await mutateProjectRoots(() =>
-        client.detachProjectRoot(projectId, rootId),
-      );
-    } catch (err) {
-      if (!(err instanceof LycaonApiError) || err.code !== API_ERROR_CODE.ROOT_BUSY) throw err;
-      let busyError: LycaonApiError = err;
-      for (;;) {
-        if (!(await confirmForcedLifecycle("Remove folder", "Remove anyway", busyError, projectId))) {
-          return;
-        }
-        if (typeof client.listProjectBackgroundProcesses === "function") {
-          const currentBg = extractRootBusyBackgroundProcesses(busyError.details);
-          let liveForRoot: RunningCommandSummary[] | null = null;
-          try {
-            const resp = await client.listProjectBackgroundProcesses(projectId);
-            liveForRoot = (resp.processes ?? []).filter(
-              (p) =>
-                p.running &&
-                (p.root_id === rootId ||
-                  currentBg.some((c) => (c.process_id ?? c.handle) === p.process_id)),
-            );
-          } catch {
-            liveForRoot = null;
-          }
-          if (liveForRoot !== null && !sameRunningCommandList(currentBg, liveForRoot)) {
-            busyError = new LycaonApiError(
-              busyError.message,
-              busyError.status,
-              busyError.code,
-              {
-                suggestedAction: busyError.suggestedAction,
-                details: { ...(busyError.details ?? {}), background_processes: liveForRoot },
-              },
-            );
-            continue;
-          }
-        }
-        break;
+    let updated: Project | undefined;
+    let force = false;
+    while (!updated) {
+      try {
+        const attempt = force ? { force } : undefined;
+        updated = await mutateProjectRoots(() =>
+          client.detachProjectRoot(projectId, rootId, attempt),
+        );
+      } catch (err) {
+        if (!(err instanceof LycaonApiError) || err.code !== API_ERROR_CODE.ROOT_BUSY) throw err;
+        if (!(await confirmBusyDetach(client, projectId, rootId, err, force))) return;
+        force = true;
       }
-      updated = await mutateProjectRoots(() =>
-        client.detachProjectRoot(projectId, rootId, { force: true }),
-      );
     }
     dropFilesBuffersForRoot(projectId, rootId);
     options.projects.upsert(updated);

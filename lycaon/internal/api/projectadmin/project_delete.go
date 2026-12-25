@@ -2,6 +2,7 @@ package projectadmin
 
 import (
 	"context"
+	"errors"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"log/slog"
 
@@ -41,11 +42,7 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, repo
 		return err
 	}
 	if dependents.HasAny() && !force {
-		var bgProcs []wire.ProjectBackgroundProcess
-		if s.Sessions != nil && s.Sessions.ProjectControl != nil {
-			bgProcs, _ = s.Sessions.ProjectControl.RunningProjectBackground(ctx, id)
-		}
-		return &projectremoval.Failure{Code: wire.ApiErrorCodeRootBusy, Details: dependents.Details(), Message: "The project has in-flight dependents.", Documents: len(dependents.Documents), Sessions: len(dependents.Sessions), Workers: len(dependents.Workers), Overlays: len(dependents.Overlays), BackgroundProcesses: bgProcs}
+		return s.stillInUse(ctx, id, dependents)
 	}
 	resumeCatalog, err := sourcecatalog.Process().Trees.FenceBindings(ctx, id, removedRootPaths)
 	if err != nil {
@@ -53,7 +50,13 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, repo
 	}
 	defer resumeCatalog()
 	if force && dependents.HasAny() {
-		if err := s.Sessions.ProjectControl.ForceCancelForProjectDelete(ctx, id, dependents); err != nil {
+		err := s.Sessions.ProjectControl.ForceCancelForProjectDelete(ctx, id, dependents)
+		if left, ok := errors.AsType[*projectcontrol.StillInUseError](err); ok {
+			slog.WarnContext(ctx, "project kept after a forced deletion", "project_id", id, "error", err)
+			left.Dependents.Documents = dependents.Documents
+			return s.stillInUse(ctx, id, left.Dependents)
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -102,6 +105,14 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, repo
 	report(wire.ProjectRemovalProgress{Phase: "files"})
 	s.finishProjectDeletion(ctx, p, dependents, removedRootPaths)
 	return nil
+}
+
+func (s *Removal) stillInUse(ctx context.Context, id string, dependents projectcontrol.RootDependents) error {
+	commands, err := s.Sessions.ProjectControl.RunningProjectBackground(ctx, id)
+	if err != nil {
+		return err
+	}
+	return &projectremoval.Failure{Code: wire.ApiErrorCodeRootBusy, Details: dependents.Details(), Message: "The project has in-flight dependents.", Documents: len(dependents.Documents), Sessions: len(dependents.Sessions), Workers: len(dependents.Workers), Overlays: len(dependents.Overlays), BackgroundProcesses: commands}
 }
 
 func (s *Removal) finishProjectDeletion(ctx context.Context, p *project.Project, dependents projectcontrol.RootDependents, removedRootPaths []string) {

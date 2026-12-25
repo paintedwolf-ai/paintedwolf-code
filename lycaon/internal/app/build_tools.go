@@ -295,7 +295,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 			return b.sessions.Manager.Verification.SourceVerifyCommand(ctx, task.WorkspacePath)
 		},
 	}
-	b.worker.merge = workerMergeSvc
+	b.workerRuntime.Merge = workerMergeSvc
 	if err := b.registerRecovery(bootrecovery.Entry{
 		// Reconcile database and worktree state under the lease after graph wiring.
 		Name: "worker-merge-applies", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
@@ -309,7 +309,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	}); err != nil {
 		return fmt.Errorf("worker_cancel tool: %w", err)
 	}
-	b.sessions.Manager.ProjectControl.SetOverlayPromoter(workerMergeSvc)
+	b.sessions.Manager.ProjectControl.SetOverlayRejecter(workerMergeSvc)
 	if err := worker.RegisterOverlayTools(b.execution.Host.Registry, worker.OverlayToolDeps{
 		Merge:   workerMergeSvc,
 		Results: workerOps,

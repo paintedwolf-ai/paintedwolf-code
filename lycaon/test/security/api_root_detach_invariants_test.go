@@ -150,9 +150,9 @@ func TestDetachHeedsEveryUnsettledWorker(t *testing.T) {
 	}
 }
 
-// A folder stays until the changes finished workers made to it have landed or
-// been given up, with other folders in the project or without. A forced detach
-// gives up the ones no merge holds.
+// A folder stays until the changes workers made to it have landed or been given
+// up, however the worker ended and with other folders in the project or without.
+// A forced detach gives up the ones no merge holds and otherwise names them.
 func TestDetachHeedsEveryUnsettledWorkersChange(t *testing.T) {
 	h := wiring.BuildForTest(t)
 	httpSrv := httptest.NewServer(h.Server)
@@ -164,12 +164,20 @@ func TestDetachHeedsEveryUnsettledWorkersChange(t *testing.T) {
 		return w
 	}
 
+	type detachCase struct {
+		status  wire.WorkerStatus
+		folders int
+	}
+	var detachCases []detachCase
+	for _, status := range wire.WorkerStatusTerminalValues() {
+		detachCases = append(detachCases, detachCase{status, 1}, detachCase{status, 2})
+	}
 	for _, merge := range wire.AllWorkerMergeStatusValues() {
-		for _, folders := range []int{1, 2} {
-			t.Run(fmt.Sprintf("%s/%d", merge, folders), func(t *testing.T) {
+		for _, tc := range detachCases {
+			t.Run(fmt.Sprintf("%s/%s/%d", merge, tc.status, tc.folders), func(t *testing.T) {
 				dir := t.TempDir()
 				project := CreateAPIProjectAtPath(t, httpSrv.URL, dir)
-				for range folders - 1 {
+				for range tc.folders - 1 {
 					req := AuthedRequest(t, http.MethodPost, "/v1/projects/"+project.ID+"/roots",
 						strings.NewReader(`{"path":`+strconvQuote(t.TempDir())+`,"label":"other"}`))
 					req.Header.Set("Content-Type", "application/json")
@@ -182,7 +190,7 @@ func TestDetachHeedsEveryUnsettledWorkersChange(t *testing.T) {
 				rootPath := "/v1/projects/" + project.ID + "/roots/" + project.Roots[0].ID
 				sess, err := h.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, project.ID)
 				testutil.FailErr(t, "create session", err)
-				jobID := fmt.Sprintf("job-%s-%d", merge, folders)
+				jobID := fmt.Sprintf("job-%s-%s-%d", merge, tc.status, tc.folders)
 				_, err = h.Workers.Queue.Enqueue(t.Context(), wire.WorkerTask{
 					Prompt:          "fixture",
 					Brief:           "fixture",
@@ -193,7 +201,7 @@ func TestDetachHeedsEveryUnsettledWorkersChange(t *testing.T) {
 					WorkspacePath:   dir,
 					AgentType:       "implementer",
 					Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"note.txt"}},
-					Status:          wire.WorkerStatusComplete,
+					Status:          tc.status,
 				})
 				testutil.FailErr(t, "enqueue", err)
 				bound, err := jobs.SetWorkerWorkspace(t.Context(), jobID, filepath.Join(testbaseline.DataDir(t, h.Store.DB()), "worker-branches", jobID),
@@ -224,12 +232,27 @@ func TestDetachHeedsEveryUnsettledWorkersChange(t *testing.T) {
 				if body.Code != "root_busy" || len(body.Details.Overlays) != 1 || body.Details.Overlays[0].JobID != jobID {
 					t.Errorf("status = %d body = %s; want root_busy that names the change", guarded.Code, guarded.Body.String())
 				}
-				if forced := detach(t, rootPath+"?force=true"); forced.Code != http.StatusNoContent {
-					t.Fatalf("forced status = %d body = %s", forced.Code, forced.Body.String())
+				wantCode, want := http.StatusNoContent, wire.WorkerMergeStatusRejected
+				if !merge.IsUnclaimed() {
+					wantCode, want = http.StatusConflict, merge
 				}
-				got, ok := h.Workers.Queue.Get(jobID)
-				if want := wire.WorkerMergeStatusRejected; merge.IsUnclaimed() && (!ok || got.MergeStatus != want) {
-					t.Errorf("change after a forced detach = %q, found %v; want %q", got.MergeStatus, ok, want)
+				forced := detach(t, rootPath+"?force=true")
+				if forced.Code != wantCode {
+					t.Fatalf("forced status = %d body = %s; want %d", forced.Code, forced.Body.String(), wantCode)
+				}
+				if wantCode == http.StatusConflict && !strings.Contains(forced.Body.String(), jobID) {
+					t.Errorf("body = %s; want the change that is left", forced.Body.String())
+				}
+				if got, ok := h.Workers.Queue.Get(jobID); !ok || got.MergeStatus != want {
+					t.Errorf("change after a forced detach = %+v, found %v; want %q", got, ok, want)
+				}
+				kept := OpenAPIGetJSON[wire.Project](t, httpSrv.URL, "/v1/projects/{id}", map[string]string{"id": project.ID}, http.StatusOK)
+				wantFolders := tc.folders
+				if wantCode == http.StatusNoContent {
+					wantFolders--
+				}
+				if len(kept.Roots) != wantFolders {
+					t.Errorf("folders = %d; want %d", len(kept.Roots), wantFolders)
 				}
 			})
 		}

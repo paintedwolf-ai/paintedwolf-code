@@ -153,4 +153,38 @@ describe("workspace root detach running commands", () => {
     await lifecycle.detachProjectRoot("project", "root-2");
     expect(seams.detachRoot).toHaveBeenCalledTimes(1);
   });
+
+  it("names what a forced removal left and lets the person try again or stop", async () => {
+    vi.clearAllMocks();
+    const busy = (details: Record<string, unknown>) => new LycaonApiError("Folder is in use", 409, "root_busy", { details });
+    seams.listBg.mockReset().mockResolvedValue({ processes: [] });
+    const upsert = vi.fn();
+    const lifecycle = createRoot((dispose) => {
+      onTestFinished(dispose);
+      return createProjectLifecycle({
+        projects: { byId: () => undefined, upsert, applyPatch: vi.fn() },
+        activeProjectId: () => "project",
+        activeProject: () => null,
+        report: seams.report,
+      });
+    });
+    const attempts = () => seams.detachRoot.mock.calls.map(([, , opts]) => Boolean(opts?.force));
+
+    seams.confirm.mockReset().mockResolvedValue(true);
+    seams.detachRoot.mockReset()
+      .mockRejectedValueOnce(busy({ workers: [{}, {}] }))
+      .mockRejectedValueOnce(busy({ overlays: [{}] }))
+      .mockResolvedValueOnce({ id: "project", roots: [] });
+    await lifecycle.detachProjectRoot("project", "root-2");
+    expect(attempts()).toEqual([false, true, true]);
+    expect(seams.confirm).toHaveBeenCalledTimes(2);
+    expect(seams.confirm.mock.calls[1]?.[0]?.message).toContain("1 unmerged worker result");
+    expect(upsert).toHaveBeenCalledOnce();
+
+    seams.confirm.mockReset().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    seams.detachRoot.mockReset().mockRejectedValue(busy({ overlays: [{}] }));
+    await lifecycle.detachProjectRoot("project", "root-2");
+    expect(attempts()).toEqual([false, true]);
+    expect(upsert).toHaveBeenCalledOnce();
+  });
 });

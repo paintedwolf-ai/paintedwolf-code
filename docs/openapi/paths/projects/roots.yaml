@@ -64,12 +64,12 @@ paths:
           type: boolean
           default: false
         description: When true, cancel in-flight dependents then detach; otherwise bound work refuses the detach with
-          root_busy.
+          root_busy. The folder stays when some of that work does not end.
       responses:
         '204':
           description: Root detached
         '409':
-          description: Folder has in-flight dependents (root_busy)
+          description: Folder has in-flight dependents, or a forced removal could not end them all (root_busy)
           content:
             application/json:
               schema:
