@@ -15,8 +15,9 @@ import (
 )
 
 const (
-	maxProgramPublicationIntentBytes = 1 << 20
-	maxProgramPublicationPage        = 256
+	maxProgramPublicationIntentBytes     = 1 << 20
+	maxProgramPublicationOriginPageBytes = 256 << 10
+	maxProgramPublicationPage            = 256
 )
 
 // programPublicationState is the durable publication step of one program.
@@ -58,50 +59,201 @@ func (i programPublicationIntent) requireStatedOrigins() error {
 	return nil
 }
 
-func decodeProgramPublicationIntent(data string) (programPublicationIntent, error) {
-	var intent programPublicationIntent
-	decoder := json.NewDecoder(strings.NewReader(data))
+type programPublicationHeader struct {
+	Target           evidence.ProgramProvenanceTarget `json:"target"`
+	ProgramID        string                           `json:"program_id"`
+	UntrustedContent bool                             `json:"untrusted_content,omitempty"`
+	ObservedURLs     []string                         `json:"observed_urls,omitempty"`
+	URLSets          [][]string                       `json:"url_sets,omitempty"`
+	PageCount        int                              `json:"page_count"`
+	OriginCount      int                              `json:"origin_count"`
+}
+
+type compactFileOrigin struct {
+	Path   string `json:"p"`
+	URLSet int    `json:"u"`
+	Folder bool   `json:"f,omitempty"`
+}
+
+func decodeProgramPublicationIntent(headerJSON string, pageRows []db.ListProgramPublicationPagesRow, wantDigest string) (programPublicationIntent, error) {
+	var header programPublicationHeader
+	decoder := json.NewDecoder(strings.NewReader(headerJSON))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&intent); err != nil {
-		return intent, fmt.Errorf("read program publication intent: %w", err)
+	if err := decoder.Decode(&header); err != nil {
+		return programPublicationIntent{}, fmt.Errorf("read program publication intent: %w", err)
+	}
+	if header.PageCount < 0 || header.OriginCount < 0 {
+		return programPublicationIntent{}, fmt.Errorf("program publication header counts are invalid")
+	}
+	if len(pageRows) != header.PageCount {
+		return programPublicationIntent{}, fmt.Errorf("program publication pages are incomplete: have %d, want %d", len(pageRows), header.PageCount)
+	}
+	pages := make([]string, len(pageRows))
+	for i, row := range pageRows {
+		if row.PageIndex != int64(i) {
+			return programPublicationIntent{}, fmt.Errorf("program publication page %d is missing", i)
+		}
+		pages[i] = row.PageJson
+	}
+	if programPublicationDigest(headerJSON, pages) != wantDigest {
+		return programPublicationIntent{}, fmt.Errorf("program publication intent digest mismatch")
+	}
+	origins := make([]evidence.FileOrigin, 0, header.OriginCount)
+	for i, pageJSON := range pages {
+		var entries []compactFileOrigin
+		pageDec := json.NewDecoder(strings.NewReader(pageJSON))
+		pageDec.DisallowUnknownFields()
+		if err := pageDec.Decode(&entries); err != nil {
+			return programPublicationIntent{}, fmt.Errorf("read program publication page %d: %w", i, err)
+		}
+		for _, entry := range entries {
+			if entry.URLSet < 0 || entry.URLSet >= len(header.URLSets) {
+				return programPublicationIntent{}, fmt.Errorf("program publication page %d has invalid url set %d", i, entry.URLSet)
+			}
+			urls := header.URLSets[entry.URLSet]
+			if urls == nil {
+				urls = []string{}
+			}
+			origins = append(origins, evidence.FileOrigin{
+				Path:   entry.Path,
+				URLs:   urls,
+				Folder: entry.Folder,
+			})
+		}
+	}
+	if len(origins) != header.OriginCount {
+		return programPublicationIntent{}, fmt.Errorf("program publication origin count mismatch: have %d, want %d", len(origins), header.OriginCount)
+	}
+	intent := programPublicationIntent{
+		Target: header.Target,
+		Provenance: evidence.ProgramHTTPProvenance{
+			ProgramID:        header.ProgramID,
+			UntrustedContent: header.UntrustedContent,
+			ObservedURLs:     header.ObservedURLs,
+			Origins:          origins,
+		},
 	}
 	return intent, intent.requireStatedOrigins()
 }
 
-func (i programPublicationIntent) encode() (string, error) {
+func (i programPublicationIntent) encode() (string, []string, string, error) {
 	if err := i.requireStatedOrigins(); err != nil {
-		return "", err
+		return "", nil, "", err
 	}
 	p := i.Provenance
-	remaining := maxProgramPublicationIntentBytes
-	groups := [][]string{{i.Target.SessionID, i.Target.ChatSessionID, i.Target.ProjectDir, p.ProgramID}, p.ObservedURLs}
-	for _, origin := range p.Origins {
-		groups = append(groups, []string{origin.Path}, origin.URLs)
-	}
-	for _, group := range groups {
-		for _, value := range group {
-			if !utf8.ValidString(value) {
-				return "", fmt.Errorf("program publication intent is not valid UTF-8")
-			}
-			remaining -= len(value) + 1
-			if remaining < 0 {
-				return "", fmt.Errorf("program publication intent exceeds the storage limit")
-			}
+	for _, value := range []string{i.Target.SessionID, i.Target.ChatSessionID, i.Target.ProjectDir, p.ProgramID} {
+		if !utf8.ValidString(value) {
+			return "", nil, "", fmt.Errorf("program publication intent is not valid UTF-8")
 		}
 	}
-	data, err := json.Marshal(i)
+	for _, value := range p.ObservedURLs {
+		if !utf8.ValidString(value) {
+			return "", nil, "", fmt.Errorf("program publication intent is not valid UTF-8")
+		}
+	}
+	var urlSets [][]string
+	urlSetIndex := map[string][]int{}
+	internURLs := func(urls []string) (int, error) {
+		for _, u := range urls {
+			if !utf8.ValidString(u) {
+				return 0, fmt.Errorf("program publication intent is not valid UTF-8")
+			}
+		}
+		key := strings.Join(urls, "\x00")
+		for _, idx := range urlSetIndex[key] {
+			if slicesEqualStrings(urlSets[idx], urls) {
+				return idx, nil
+			}
+		}
+		idx := len(urlSets)
+		copied := make([]string, len(urls))
+		copy(copied, urls)
+		urlSets = append(urlSets, copied)
+		urlSetIndex[key] = append(urlSetIndex[key], idx)
+		return idx, nil
+	}
+
+	var pages []string
+	var buf strings.Builder
+	flushPage := func() {
+		if buf.Len() == 0 {
+			return
+		}
+		buf.WriteByte(']')
+		pages = append(pages, buf.String())
+		buf.Reset()
+	}
+	for _, origin := range p.Origins {
+		if !utf8.ValidString(origin.Path) {
+			return "", nil, "", fmt.Errorf("program publication intent is not valid UTF-8")
+		}
+		uIdx, err := internURLs(origin.URLs)
+		if err != nil {
+			return "", nil, "", err
+		}
+		entryBytes, err := json.Marshal(compactFileOrigin{
+			Path:   origin.Path,
+			URLSet: uIdx,
+			Folder: origin.Folder,
+		})
+		if err != nil {
+			return "", nil, "", err
+		}
+		if 2+len(entryBytes) > maxProgramPublicationOriginPageBytes {
+			return "", nil, "", fmt.Errorf("program publication origin exceeds the storage limit")
+		}
+		if buf.Len() > 0 && buf.Len()+1+len(entryBytes)+1 > maxProgramPublicationOriginPageBytes {
+			flushPage()
+		}
+		if buf.Len() == 0 {
+			buf.WriteByte('[')
+		} else {
+			buf.WriteByte(',')
+		}
+		buf.Write(entryBytes)
+	}
+	flushPage()
+
+	header := programPublicationHeader{
+		Target:           i.Target,
+		ProgramID:        p.ProgramID,
+		UntrustedContent: p.UntrustedContent,
+		ObservedURLs:     p.ObservedURLs,
+		URLSets:          urlSets,
+		PageCount:        len(pages),
+		OriginCount:      len(p.Origins),
+	}
+	headerBytes, err := json.Marshal(header)
 	if err != nil {
-		return "", err
+		return "", nil, "", err
 	}
-	if len(data) > maxProgramPublicationIntentBytes {
-		return "", fmt.Errorf("program publication intent exceeds the storage limit")
+	if len(headerBytes) > maxProgramPublicationIntentBytes {
+		return "", nil, "", fmt.Errorf("program publication intent exceeds the storage limit")
 	}
-	return string(data), nil
+	headerJSON := string(headerBytes)
+	return headerJSON, pages, programPublicationDigest(headerJSON, pages), nil
 }
 
-func programPublicationIntentDigest(data string) string {
-	digest := sha256.Sum256([]byte(data))
-	return hex.EncodeToString(digest[:])
+func slicesEqualStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func programPublicationDigest(header string, pages []string) string {
+	h := sha256.New()
+	h.Write([]byte(header))
+	for _, page := range pages {
+		h.Write([]byte{'\n'})
+		h.Write([]byte(page))
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func (ev *sqlEvidence) BeginProgramPublication(ctx context.Context, sessionID, programID string) error {
@@ -116,11 +268,10 @@ func (ev *sqlEvidence) BeginProgramPublication(ctx context.Context, sessionID, p
 
 func (ev *sqlEvidence) StageProgramPublication(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) error {
 	intent := programPublicationIntent{Target: target, Provenance: prov}
-	data, err := intent.encode()
+	data, pages, digest, err := intent.encode()
 	if err != nil {
 		return err
 	}
-	digest := programPublicationIntentDigest(data)
 	s := ev.core
 	unlock := intent.lock(s)
 	defer unlock()
@@ -145,6 +296,16 @@ func (ev *sqlEvidence) StageProgramPublication(ctx context.Context, target evide
 	reservation, err := intent.reserveCustody(ctx, q)
 	if err != nil {
 		return err
+	}
+	if err := q.DeleteProgramPublicationPages(ctx, prov.ProgramID); err != nil {
+		return err
+	}
+	for idx, pageJSON := range pages {
+		if err := q.InsertProgramPublicationPage(ctx, db.InsertProgramPublicationPageParams{
+			ProgramID: prov.ProgramID, PageIndex: int64(idx), PageJson: pageJSON,
+		}); err != nil {
+			return err
+		}
 	}
 	count, err := q.StageProgramPublication(ctx, db.StageProgramPublicationParams{
 		SessionID: target.SessionID, ProgramID: prov.ProgramID, IntentJson: data, IntentDigest: digest,
@@ -196,10 +357,11 @@ func (ev *sqlEvidence) CommitProgramPublication(ctx context.Context, sessionID, 
 	if programPublicationState(row.State) != programPublicationStaged {
 		return fmt.Errorf("program publication has no staged intent")
 	}
-	if programPublicationIntentDigest(row.IntentJson) != row.IntentDigest {
-		return fmt.Errorf("program publication intent digest mismatch")
+	pageRows, err := s.queries.ListProgramPublicationPages(ctx, programID)
+	if err != nil {
+		return err
 	}
-	intent, err := decodeProgramPublicationIntent(row.IntentJson)
+	intent, err := decodeProgramPublicationIntent(row.IntentJson, pageRows, row.IntentDigest)
 	if err != nil {
 		return err
 	}
@@ -242,6 +404,9 @@ func (ev *sqlEvidence) commitStagedProgramPublication(ctx context.Context, inten
 			return err
 		}
 		return fmt.Errorf("staged program publication changed before commit")
+	}
+	if err := q.DeleteProgramPublicationPages(ctx, programID); err != nil {
+		return err
 	}
 	records, err := ev.writeProgramProvenanceTargets(ctx, q, intent, reservation)
 	if err != nil {

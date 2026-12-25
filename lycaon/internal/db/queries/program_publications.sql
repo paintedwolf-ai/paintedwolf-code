@@ -48,3 +48,17 @@ WHERE state = 'staged' AND session_id = ? AND primary_custody_start > 0;
 SELECT CAST(COALESCE(MAX(shared_custody_start), 0) AS INTEGER)
 FROM invocation_program_publications
 WHERE state = 'staged' AND chat_session_id = ? AND shared_custody_start > 0;
+
+-- name: InsertProgramPublicationPage :exec
+INSERT INTO invocation_program_publication_pages (program_id, page_index, page_json)
+VALUES (sqlc.arg(program_id), sqlc.arg(page_index), sqlc.arg(page_json));
+
+-- name: ListProgramPublicationPages :many
+SELECT page_index, page_json
+FROM invocation_program_publication_pages
+WHERE program_id = sqlc.arg(program_id)
+ORDER BY page_index;
+
+-- name: DeleteProgramPublicationPages :exec
+DELETE FROM invocation_program_publication_pages
+WHERE program_id = sqlc.arg(program_id);

@@ -6028,6 +6028,13 @@ CREATE INDEX idx_program_publications_shared_custody
 CREATE INDEX idx_program_publications_session
     ON invocation_program_publications(session_id);
 
+CREATE TABLE invocation_program_publication_pages (
+    program_id TEXT NOT NULL REFERENCES invocation_program_publications(program_id) ON DELETE CASCADE,
+    page_index INTEGER NOT NULL CHECK (page_index >= 0),
+    page_json TEXT NOT NULL CHECK (json_valid(page_json) AND length(CAST(page_json AS BLOB)) <= 1048576),
+    PRIMARY KEY (program_id, page_index)
+) STRICT;
+
 CREATE TABLE watch_registrations (
     watch_id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
