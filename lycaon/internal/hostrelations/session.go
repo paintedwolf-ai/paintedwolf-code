@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 type sandbox struct {
@@ -61,11 +62,11 @@ func (s *Source) hostResources(ctx context.Context, _ recordrelations.Request) (
 	}
 	rows := make([]recordrelations.HostResourcesRow, 0, len(snapshot.Resources))
 	for _, state := range snapshot.Resources {
-		mode, grant := route(state.Connections)
+		mode, needs := route(state.Connections)
 		rows = append(rows, recordrelations.HostResourcesRow{
 			Id: state.ID, Kind: state.Family, Name: state.Label, Status: string(state.Status),
 			HostSupport: string(state.HostSupport), ConnectionMode: string(mode), AccessPolicy: string(state.Access),
-			RequiredGrant: known(grant, grant != ""),
+			RequiredGrant: known(needs.RequestField(), needs != 0),
 		})
 	}
 	return rows, nil, nil
@@ -73,18 +74,18 @@ func (s *Source) hostResources(ctx context.Context, _ recordrelations.Request) (
 
 // route is the connection a resource is reached by and the capability it
 // needs, taking the one that widens the sandbox when there are several.
-func route(connections []hostresources.Connection) (hostresources.ConnectionMode, string) {
+func route(connections []hostresources.Connection) (hostresources.ConnectionMode, toolcontract.Capability) {
 	mode := hostresources.ConnectionNone
 	for i, connection := range connections {
 		if _, widens := connection.Mode.ElevatedAccessEffect(); widens {
-			return connection.Mode, "host_resources"
+			return connection.Mode, toolcontract.CapabilityHostResource
 		}
 		if connection.Mode == hostresources.ConnectionCredentialStore {
-			return connection.Mode, "credential_store"
+			return connection.Mode, toolcontract.CapabilityCredentialStore
 		}
 		if i == 0 {
 			mode = connection.Mode
 		}
 	}
-	return mode, ""
+	return mode, 0
 }

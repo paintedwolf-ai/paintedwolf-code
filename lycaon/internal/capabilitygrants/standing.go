@@ -40,8 +40,8 @@ type Call struct {
 	HostResources, HostProcesses bool
 	// Confined is whether a sandbox can be set up for the session's commands.
 	Confined bool
-	// Live is the widest live scope of each field, from LiveScopes.
-	Live map[string]hitl.ApprovalGrantScope
+	// Live is the widest live scope of each capability, from LiveScopes.
+	Live map[toolcontract.Capability]hitl.ApprovalGrantScope
 	// Offered are the fields the agent's process tools accept.
 	Offered []string
 }
@@ -54,7 +54,7 @@ func (c Call) Standings(verdict func(toolcontract.Capability) (*hitl.ApprovalRes
 	var out []Standing
 	for _, field := range toolcontract.CapabilityRequestFields() {
 		capability, _ := toolcontract.CapabilityForRequestField(field)
-		scope := c.Live[field]
+		scope := c.Live[capability]
 		if held&capability != 0 {
 			scope = WiderScope(hitl.ApprovalGrantScopeOnce, scope)
 		}
@@ -137,41 +137,44 @@ func WiderScope(a, b hitl.ApprovalGrantScope) hitl.ApprovalGrantScope {
 	return a
 }
 
-// LiveScopes maps each capability_request field to the widest scope of the
+// LiveScopes maps each requestable capability to the widest scope of the
 // live grants that give the project any of it.
-func LiveScopes(grants []hitl.ApprovalGrant, projectID string, now time.Time) map[string]hitl.ApprovalGrantScope {
-	scopes := map[string]hitl.ApprovalGrantScope{}
+func LiveScopes(grants []hitl.ApprovalGrant, projectID string, now time.Time) map[toolcontract.Capability]hitl.ApprovalGrantScope {
+	scopes := map[toolcontract.Capability]hitl.ApprovalGrantScope{}
 	for _, grant := range grants {
 		if grant.Unavailable || grant.ExpiresAt != nil && !grant.ExpiresAt.After(now) ||
 			grant.Scope != hitl.ApprovalGrantScopeDevice && grant.ProjectID != "" && grant.ProjectID != projectID {
 			continue
 		}
-		for _, field := range grantFields(grant.Predicate) {
-			scopes[field] = WiderScope(scopes[field], grant.Scope)
+		for _, capability := range grantedCapabilities(grant.Predicate) {
+			scopes[capability] = WiderScope(scopes[capability], grant.Scope)
 		}
 	}
 	return scopes
 }
 
-// grantFields names the capability_request fields a predicate answers.
-func grantFields(p hitl.ApprovalGrantPredicate) []string {
-	var fields []string
-	add := func(held bool, field string) {
+// grantedCapabilities lists the capabilities a predicate answers for.
+func grantedCapabilities(p hitl.ApprovalGrantPredicate) []toolcontract.Capability {
+	var granted []toolcontract.Capability
+	add := func(held bool, capability toolcontract.Capability) {
 		if held {
-			fields = append(fields, field)
+			granted = append(granted, capability)
 		}
 	}
-	add(p.Category == hitl.ApprovalGrantCategoryExecutionCapability, p.Pattern)
-	add(p.Category == hitl.ApprovalGrantCategoryHostResource, "host_resources")
-	add(p.Category == hitl.ApprovalGrantCategorySocketPath || p.Socket != nil, "socket_paths")
-	add(p.DirectIP != nil, "direct_ip")
+	if p.Category == hitl.ApprovalGrantCategoryExecutionCapability {
+		capability, known := toolcontract.CapabilityForRequestField(p.Pattern)
+		add(known, capability)
+	}
+	add(p.Category == hitl.ApprovalGrantCategoryHostResource, toolcontract.CapabilityHostResource)
+	add(p.Category == hitl.ApprovalGrantCategorySocketPath || p.Socket != nil, toolcontract.CapabilitySocket)
+	add(p.DirectIP != nil, toolcontract.CapabilityDirectIP)
 	if p.Path != nil {
-		add(p.Path.Access.Permits(pathgrant.AccessWrite), "write_root")
-		add(p.Path.Access.Permits(pathgrant.AccessRead), "read_path")
+		add(p.Path.Access.Permits(pathgrant.AccessWrite), toolcontract.CapabilityWriteRoot)
+		add(p.Path.Access.Permits(pathgrant.AccessRead), toolcontract.CapabilityReadPath)
 	}
 	if p.LocalPort != nil {
-		add(p.LocalPort.Listen, "local_listen")
-		add(p.LocalPort.Connect, "loopback_connect")
+		add(p.LocalPort.Listen, toolcontract.CapabilityLocalListen)
+		add(p.LocalPort.Connect, toolcontract.CapabilityLoopbackConnect)
 	}
-	return fields
+	return granted
 }
