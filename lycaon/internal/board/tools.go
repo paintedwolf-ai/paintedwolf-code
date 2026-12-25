@@ -74,6 +74,9 @@ func RegisterBoardTools(reg *tools.DefaultRegistry, deps ToolDeps) error {
 		if deps.ChangedSummary != nil {
 			packboard.EnrichSnapshotChangedSummaries(snap, deps.ChangedSummary)
 		}
+		if deps.OverlayMergePlan != nil {
+			packboard.EnrichSnapshotOverlay(ctx, sessionID, snap, nil, deps.OverlayMergePlan)
+		}
 		view := BuildBoardView(snap, sessionID, level, time.Now().UTC())
 		if packboard.ReservationsUnread(*snap) {
 			notice, err := guidance.RenderGuidance(ctx, "utility/reserved-paths-unread", nil)
@@ -103,15 +106,8 @@ func RegisterBoardTools(reg *tools.DefaultRegistry, deps ToolDeps) error {
 			view.Workers = filtered
 		}
 		pageBoardWorkers(&view, offset)
-		if deps.OverlayMergePlan != nil {
-			tasks := packboard.WorkerTasksFromSnapshot(*snap)
-			plan, planErr := deps.OverlayMergePlan(ctx, sessionID, tasks)
-			if planErr != nil {
-				return "", planErr
-			}
-			if plan != nil && plan.PendingCount > 0 {
-				view.OverlayMergePlan = plan
-			}
+		if plan := packboard.OverlayMergePlanFromSnapshot(*snap); plan != nil && plan.PendingCount > 0 {
+			view.OverlayMergePlan = plan
 		}
 		toolView := buildBoardToolView(view, deps.ChangedSummary)
 		raw, err := json.Marshal(toolView)

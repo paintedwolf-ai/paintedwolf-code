@@ -274,6 +274,46 @@ var workerViews = []invariants.Invariant{{
 			})
 		}
 	},
+}, {
+	Name:  "worker-result-facts-built-in-one-place",
+	Claim: "workerstate.ResultFacts is constructed in one production function (workerops.Reader.resultFactsForRound) so no caller can drift on the facts that govern result operations.",
+	Anchors: []invariants.Anchor{
+		invariants.Decl("internal/workerstate", "ResultFacts"),
+		invariants.Func("internal/workerops", "Reader.resultFactsForRound"),
+	},
+	Check: func(r *invariants.Run) {
+		const (
+			ownerPkg = "github.com/lycaon/lycaon/internal/workerops"
+			ownerFn  = "resultFactsForRound"
+			factPkg  = "github.com/lycaon/lycaon/internal/workerstate"
+		)
+		for _, pkg := range r.TypedPackages(invariants.Source...) {
+			for _, f := range pkg.Files {
+				if f.IsTest {
+					continue
+				}
+				f.Funcs(func(fn *ast.FuncDecl) {
+					if fn.Body == nil {
+						return
+					}
+					if pkg.Path == ownerPkg && fn.Name.Name == ownerFn {
+						return
+					}
+					ast.Inspect(fn.Body, func(n ast.Node) bool {
+						lit, ok := n.(*ast.CompositeLit)
+						if !ok || len(lit.Elts) == 0 {
+							return true
+						}
+						if named, ok := pkg.Info.TypeOf(lit).(*types.Named); ok && named.Obj() != nil && named.Obj().Pkg() != nil &&
+							named.Obj().Pkg().Path() == factPkg && named.Obj().Name() == "ResultFacts" {
+							r.ReportAt(lit.Pos(), f.Rel+":"+fn.Name.Name, "constructs workerstate.ResultFacts outside workerops.Reader.resultFactsForRound")
+						}
+						return true
+					})
+				})
+			}
+		}
+	},
 }}
 
 func inspectWorkerSummaryWrites(info *types.Info, file *ast.File, onWrite func(pos token.Pos, owner string)) {

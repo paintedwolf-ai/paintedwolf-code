@@ -134,19 +134,16 @@ func (r Reader) LatestOpenChange(ctx context.Context, actor workerrecords.Actor,
 			continue
 		}
 		d := dispByResult[round.ResultID]
-		if isDisposedChangeState(d.ChangeState) {
+		// If the recorded disposition already settled the change, skip reading its job.
+		if workerstate.RoundChange(workerstate.RoundChangeFacts{HasCheckpoint: true, ChangeState: d.ChangeState}) != workerstate.ResultChangeOpen {
 			continue
 		}
-		job, _, err := r.readJob(ctx, round.JobID)
+		rf, err := r.resultFactsForRound(ctx, rounds, dispByResult, i, false)
 		if err != nil {
 			return workerrecords.Round{}, false, false, err
 		}
-		if roundChange(round, job, d) != workerstate.ResultChangeOpen {
+		if rf.Change != workerstate.ResultChangeOpen {
 			continue
-		}
-		inFlight, err := r.lineagePromotionInFlightRounds(ctx, rounds, dispByResult, i)
-		if err != nil {
-			return workerrecords.Round{}, false, false, err
 		}
 		facts := workerstate.Facts{
 			SessionUnusable: w.ChildSessionID == "",
@@ -156,29 +153,10 @@ func (r Reader) LatestOpenChange(ctx context.Context, actor workerrecords.Actor,
 				return workerrecords.Round{}, false, false, err
 			}
 		}
-		rf := workerstate.ResultFacts{
-			Settled:           true,
-			Change:            workerstate.ResultChangeOpen,
-			Reviewable:        round.CheckpointID != "",
-			Accounted:         d.AccountedAt != "",
-			PromotionInFlight: inFlight,
-		}
-		for _, later := range rounds[i+1:] {
-			if later.SettledAt == "" {
-				rf.LaterRoundUnsettled = true
-				break
-			}
-		}
 		ops := workerstate.DeriveResult(facts, rf)
 		return round, slices.Contains(ops, workerstate.OpPromote), true, nil
 	}
 	return workerrecords.Round{}, false, false, nil
-}
-
-func isDisposedChangeState(state string) bool {
-	return state == string(workerstate.ResultChangeLanded) ||
-		state == string(workerstate.ResultChangeShelved) ||
-		state == string(workerstate.ResultChangeRejected)
 }
 
 // Read derives one worker's state.
@@ -539,8 +517,21 @@ func (r Reader) ResultFacts(ctx context.Context, snap Snapshot, resultID string)
 	if idx < 0 {
 		return workerstate.ResultFacts{}, nil
 	}
-	round := snap.Rounds[idx]
-	disp := snap.Dispositions[resultID]
+	latestUnsettled := snap.Facts.Latest != nil && !snap.Facts.Latest.Settled
+	return r.resultFactsForRound(ctx, snap.Rounds, snap.Dispositions, idx, latestUnsettled)
+}
+
+// resultFactsForRound is the single production builder of workerstate.ResultFacts
+// from a worker's rounds, dispositions, and round index.
+func (r Reader) resultFactsForRound(
+	ctx context.Context,
+	rounds []workerrecords.Round,
+	dispositions map[string]workerrecords.Disposition,
+	idx int,
+	latestUnsettled bool,
+) (workerstate.ResultFacts, error) {
+	round := rounds[idx]
+	disp := dispositions[round.ResultID]
 	job, _, err := r.readJob(ctx, round.JobID)
 	if err != nil {
 		return workerstate.ResultFacts{}, err
@@ -552,17 +543,17 @@ func (r Reader) ResultFacts(ctx context.Context, snap Snapshot, resultID string)
 		Reviewable: round.CheckpointID != "",
 		Accounted:  disp.AccountedAt != "",
 	}
-	for _, later := range snap.Rounds[idx+1:] {
+	for _, later := range rounds[idx+1:] {
 		if later.SettledAt == "" {
 			rf.LaterRoundUnsettled = true
 			break
 		}
 	}
-	if !rf.LaterRoundUnsettled && snap.Facts.Latest != nil && !snap.Facts.Latest.Settled {
+	if !rf.LaterRoundUnsettled && latestUnsettled {
 		rf.LaterRoundUnsettled = true
 	}
 	if rf.Change != workerstate.ResultChangeNone {
-		inFlight, err := r.lineagePromotionInFlight(ctx, snap, idx)
+		inFlight, err := r.lineagePromotionInFlightRounds(ctx, rounds, dispositions, idx)
 		if err != nil {
 			return workerstate.ResultFacts{}, err
 		}
@@ -580,16 +571,15 @@ func (r Reader) ResultOps(ctx context.Context, snap Snapshot, resultID string) (
 	return workerstate.DeriveResult(snap.Facts, rf), nil
 }
 
-func (r Reader) lineagePromotionInFlight(ctx context.Context, snap Snapshot, idx int) (bool, error) {
-	return r.lineagePromotionInFlightRounds(ctx, snap.Rounds, snap.Dispositions, idx)
-}
-
 func (r Reader) lineagePromotionInFlightRounds(ctx context.Context, rounds []workerrecords.Round, dispositions map[string]workerrecords.Disposition, idx int) (bool, error) {
 	for i := idx; i >= 0; i-- {
 		rd := rounds[i]
 		d := dispositions[rd.ResultID]
-		if i != idx && (d.ChangeState == string(workerstate.ResultChangeLanded) || d.ChangeState == string(workerstate.ResultChangeRejected)) {
-			continue
+		if i != idx {
+			dispChange := workerstate.RoundChange(workerstate.RoundChangeFacts{HasCheckpoint: true, ChangeState: d.ChangeState})
+			if dispChange == workerstate.ResultChangeLanded || dispChange == workerstate.ResultChangeRejected {
+				continue
+			}
 		}
 		if i == idx {
 			inFlight, err := r.jobPromotionInFlight(ctx, rd.JobID)

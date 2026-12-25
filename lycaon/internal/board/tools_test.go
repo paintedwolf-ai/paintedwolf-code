@@ -578,3 +578,40 @@ func TestPackBoardToolForensicBoundsLargeChangeReportAndNestedPaths(t *testing.T
 		t.Fatalf("forensic files/scope.paths not bounded: files=%d+%d scope=%d+%d", len(ft.Files), ft.FilesOmitted, len(ft.Scope.Paths), ft.Scope.PathsOmitted)
 	}
 }
+
+func TestPackBoardToolReturnsBoardWithOverlayPlanUnavailableOnReadError(t *testing.T) {
+	reg := tools.NewRegistry()
+	store := &workertest.StubStore{
+		Tasks: []api.WorkerTask{{
+			ID:        "job-1",
+			AgentType: "implementer",
+			Status:    api.WorkerStatusRunning,
+		}},
+	}
+	b := NewBuilder(store, nil, repotest.StubProvider{}, nil)
+	testutil.FailErr(t, "register board tools", RegisterTools(reg, ToolDeps{
+		Builder: b,
+		OverlayMergePlan: func(context.Context, string, []api.WorkerTask) (*api.OverlayMergePlan, error) {
+			return nil, errors.New("round store unreadable")
+		},
+	}))
+
+	dir := t.TempDir()
+	raw, err := reg.Run(t.Context(), "pack_board", map[string]any{"detail_level": "compact"}, tools.ToolContext{
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}}, ActiveRootID: "r1"},
+		Identity: tools.InvocationIdentity{SessionID: "sess-unread"},
+	})
+	testutil.FailErr(t, "pack_board must return board even when overlay merge plan fails", err)
+
+	var decoded struct {
+		Board            string `json:"board"`
+		OverlayMergePlan any    `json:"overlay_merge_plan"`
+	}
+	testutil.FailErr(t, "decode pack_board", json.Unmarshal([]byte(raw), &decoded))
+	if decoded.OverlayMergePlan != nil {
+		t.Fatalf("expected omitted overlay_merge_plan on error, got %v", decoded.OverlayMergePlan)
+	}
+	if !strings.Contains(decoded.Board, "Overlay plan: unavailable") {
+		t.Fatalf("board text missing 'Overlay plan: unavailable': %q", decoded.Board)
+	}
+}

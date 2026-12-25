@@ -967,3 +967,37 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 		})
 	}
 }
+
+// workerstate.ResultFacts may be populated only inside workerops.Reader.resultFactsForRound.
+func TestWorkerResultFactsBuiltInOnePlace(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{
+		"lycaon/internal/workerstate/result.go": `package workerstate
+
+type ResultFacts struct {
+	Settled bool
+}
+`,
+		"lycaon/internal/workerops/facts.go": `package workerops
+
+import "github.com/lycaon/lycaon/internal/workerstate"
+
+type Reader struct{}
+
+func (r Reader) resultFactsForRound() workerstate.ResultFacts {
+	return workerstate.ResultFacts{Settled: true}
+}
+
+func (r Reader) zeroReturn() workerstate.ResultFacts {
+	return workerstate.ResultFacts{}
+}
+
+func (r Reader) duplicateBuilder() workerstate.ResultFacts {
+	return workerstate.ResultFacts{Settled: true}
+}
+`,
+	}
+	res := invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "worker-result-facts-built-in-one-place"))
+	invariantstest.Expect(t, res, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, res.Violations, "internal/workerops/facts.go", 16, "internal/workerops/facts.go:duplicateBuilder")
+}
