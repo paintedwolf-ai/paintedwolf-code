@@ -120,7 +120,7 @@ func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, pub
 		item.State = ReviewCanceled
 		return r.save(ctx, item, ReviewReady)
 	}
-	if slices.Contains([]ReviewState{ReviewApplied, ReviewPartial, ReviewUnconfirmed, ReviewFailed}, item.State) {
+	if slices.Contains(ReviewStateAnsweredValues(), item.State) {
 		return item, nil
 	}
 	if !item.State.Offers(ActionApply) {
