@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -466,5 +467,78 @@ func TestReleaseTreeRootReportsDeclarationDeleteFailure(t *testing.T) {
 
 	if releaseErr := catalog.Trees.ReleaseTreeRoot(ctx, root.Path); releaseErr == nil {
 		t.Fatal("ReleaseTreeRoot returned nil error when declaration DB could not be unlinked")
+	}
+}
+
+func TestConcurrentDeclarationEnumerateAndReleaseOrReconcileDoNotDeadlock(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+
+	catalog := treeTestCatalog(t)
+	root := Root{ID: "r1", Path: t.TempDir()}
+	testutil.FailErr(t, "write source file", os.WriteFile(filepath.Join(root.Path, "main.go"), []byte("DECL function Main\n"), 0o600))
+	ext := &countingDeclExtractor{}
+
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 25 {
+				if ctx.Err() != nil {
+					return
+				}
+				_, err := catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+					ProjectID: "p1",
+					Root:      root,
+					Scope:     FileScope{Audience: HumanAudience, IncludeHidden: true},
+					Extractor: ext,
+				})
+				if err != nil && !errors.Is(err, pagedview.ErrExpired) && !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("EnumerateDeclarations unexpected error: %v", err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for range 20 {
+			if ctx.Err() != nil {
+				return
+			}
+			if err := catalog.Trees.ReleaseTreeRoot(ctx, root.Path); err != nil {
+				t.Errorf("ReleaseTreeRoot error: %v", err)
+				return
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 20 {
+			if ctx.Err() != nil {
+				return
+			}
+			if _, err := catalog.Trees.reconcileTreeStores(ctx, treeStorePolicy{
+				retention:   time.Nanosecond,
+				maxBytes:    1,
+				vacuumPages: 2048,
+			}); err != nil {
+				t.Errorf("reconcileTreeStores error: %v", err)
+				return
+			}
+		}
+	}()
+
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("deadlock or timeout racing EnumerateDeclarations with ReleaseTreeRoot and reconcileTreeStores")
 	}
 }

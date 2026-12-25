@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // treeTouchInterval bounds how often an open stamps last use on the file.
@@ -39,14 +40,16 @@ func hasAnySuffix(name string, suffixes []string) bool {
 	return false
 }
 
-func (c *TreeStores) waitStoreFile(ctx context.Context, rootPath, file string) error {
+func (c *TreeStores) admitDeclarationStore(ctx context.Context, rootPath, file string, admit func() error) error {
 	for {
-		c.treeLifecycle.RLock()
+		workcount.RLockCounted(ctx, &c.treeLifecycle)
 		gate := c.gates.covering(rootPath, file)
-		c.treeLifecycle.RUnlock()
 		if gate == nil {
-			return nil
+			err := admit()
+			c.treeLifecycle.RUnlock()
+			return err
 		}
+		c.treeLifecycle.RUnlock()
 		if err := waitGate(ctx, gate); err != nil {
 			return err
 		}

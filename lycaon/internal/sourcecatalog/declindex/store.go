@@ -83,6 +83,13 @@ func (m *Manager) pathAllowed(rel string, scope Scope) bool {
 
 // StoreFor returns or creates the declaration Store for a canonical root key.
 func (m *Manager) StoreFor(key, projectID, rootID, rootPath string) (*Store, error) {
+	return m.storeFor(context.Background(), key, projectID, rootID, rootPath)
+}
+
+func (m *Manager) storeFor(ctx context.Context, key, projectID, rootID, rootPath string) (*Store, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	m.mu.Lock()
 	if m.stores == nil {
 		m.stores = make(map[string]*Store)
@@ -110,30 +117,45 @@ func (m *Manager) StoreFor(key, projectID, rootID, rootPath string) (*Store, err
 	sum := sha256.Sum256([]byte(schema + "\x00" + key))
 	file := filepath.Join(dir, hex.EncodeToString(sum[:])+declarationFileSuffix)
 
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.stores == nil {
-		m.stores = make(map[string]*Store)
-	}
-	if existing, ok := m.stores[key]; ok && existing != nil {
-		if existing.isRetiring() {
-			return nil, pagedview.ErrExpired
+	var admitted *Store
+	insert := func() error {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.stores == nil {
+			m.stores = make(map[string]*Store)
 		}
-		if !existing.IsRetired() {
-			existing.lastUsedNano.Store(time.Now().UnixNano())
-			return existing, nil
+		if existing, ok := m.stores[key]; ok && existing != nil {
+			if existing.isRetiring() {
+				return pagedview.ErrExpired
+			}
+			if !existing.IsRetired() {
+				existing.lastUsedNano.Store(time.Now().UnixNano())
+				admitted = existing
+				return nil
+			}
 		}
+		s := &Store{
+			manager:   m,
+			projectID: projectID,
+			rootID:    rootID,
+			rootPath:  rootPath,
+			file:      file,
+		}
+		s.lastUsedNano.Store(time.Now().UnixNano())
+		m.stores[key] = s
+		admitted = s
+		return nil
 	}
-	s := &Store{
-		manager:   m,
-		projectID: projectID,
-		rootID:    rootID,
-		rootPath:  rootPath,
-		file:      file,
+	if m.host.AdmitStore != nil {
+		if err := m.host.AdmitStore(ctx, rootPath, file, insert); err != nil {
+			return nil, err
+		}
+		return admitted, nil
 	}
-	s.lastUsedNano.Store(time.Now().UnixNano())
-	m.stores[key] = s
-	return s, nil
+	if err := insert(); err != nil {
+		return nil, err
+	}
+	return admitted, nil
 }
 
 func (m *Manager) maxOpenStores() int {
@@ -240,8 +262,8 @@ func (m *Manager) closeIdleDBs() {
 	}
 }
 
-// RetentionSource describes the declaration store directory, file suffix, and
-// currently registered files for unified rebuildable-store retention.
+// RetentionSource describes the declaration store directory and file suffix
+// for unified rebuildable-store retention.
 type RetentionSource struct {
 	Dir    string
 	Suffix string
@@ -836,12 +858,7 @@ func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, m
 		db := existingDB
 		var openErr error
 		if db == nil {
-			if s.manager != nil && s.manager.host.WaitFile != nil {
-				openErr = s.manager.host.WaitFile(ctx, s.rootPath, s.file)
-			}
-			if openErr == nil {
-				db, openErr = openDB(ctx, s.file)
-			}
+			db, openErr = openDB(ctx, s.file)
 			if openErr == nil {
 				s.bindDatabaseFile(ctx, db)
 			}
