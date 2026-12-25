@@ -10,7 +10,7 @@ This page owns the threat model, how the security layers compose, and confinemen
 
 ## Security usability
 
-Security is strongest when ordinary bounded work is quiet and exceptional effects are legible. Repeated low-value prompts teach people to dismiss the important one, so contained project work proceeds without a card at the balanced posture, while sensitive locations, new destinations, boundary widening and policy matches stay explicit.
+Security is strongest when bounded work is quiet and exceptional effects are legible. Repeated low-value prompts teach people to dismiss important ones, so contained project work proceeds quietly at balanced posture, while sensitive locations, new destinations, boundary widening and policy matches ask.
 
 | Principle | Consequence |
 |-----------|-------------|
@@ -38,7 +38,7 @@ Each quiet is a decision with an accepted cost; changing one means revisiting it
 
 ## Name vs place
 
-A **resolved fact** is what the operating system returns: the address a name resolved to, the file a path refers to. It is the floor, because it describes where an effect lands. A **spelling** is the string, tested only where no resolved fact exists yet. `db.localhost` proves nothing, and a public name resolving to `127.0.0.1` is not an exception.
+A **resolved fact** is what the OS returns: the resolved address or target file. It is the floor because it describes where an effect lands. A **spelling** is the string, tested only before a resolved fact exists. `db.localhost` proves nothing, and a public name resolving to `127.0.0.1` is not an exception.
 
 Each spelling question has one authority: paths in [`internal/fspath`](../lycaon/internal/fspath), basenames in [`internal/fsname`](../lycaon/internal/fsname), loopback hosts in [`internal/egress`](../lycaon/internal/egress). Contract scans fail a second implementation.
 
@@ -137,7 +137,7 @@ Linux and macOS enforce the same policy. A capability a platform cannot represen
 
 ### Newly downloaded package code
 
-Actions that run newly fetched code are recognized from a [manager catalog](../lycaon/config/packs/painted-wolf/security/host/package-execution-managers.yaml). The card shows the resolved coordinate; a `package_coordinate` grant binds manager, name and version, so a changed version asks again. Each action runs in a reduced boundary with registry-only egress. Private registry settings stay closed, so runs name that registry directly; public lookups skip private registries. This is a safer boundary, not provenance verification. Packages started inside a script or Makefile keep the script's access, including project secret files, because the host does not recognize them.
+Actions running newly fetched code are recognized from the [manager catalog](../lycaon/config/packs/painted-wolf/security/host/package-execution-managers.yaml). The card shows the resolved coordinate; a `package_coordinate` grant binds manager, name and version, so version changes ask again. Each action runs in a reduced boundary with registry-only egress. Private registry settings stay closed, so runs name that registry directly; public lookups skip private registries. This is a safer boundary, not provenance verification. Packages started inside scripts or Makefiles keep the script's access, including project secrets, because the host does not recognize them.
 
 ---
 
@@ -163,7 +163,7 @@ An exact socket may front a daemon with more power than its path suggests: appro
 
 ## Credentials the agent drives
 
-A file card names exactly the path requested, and the person may widen it to any ancestor folder. No folder is refused as too broad: inside every grant, including `/`, the control-plane, protected and agent-policy floors stay closed, and key-material and credential-store paths are granted only by exact path. Those paths come from two detection packs the boundary reads ([floor inputs](detection-packs.md#packs-that-are-floor-inputs)). A write grant allows reading, and approving a missing path creates it. A refused command reports the refused paths; nothing is derived from a containing folder or repository.
+A file card names the requested path, which the person may widen to any ancestor folder. No folder is refused as too broad: inside every grant, including `/`, control-plane, protected and agent-policy floors stay closed, and key-material and credential-store paths require exact-path grants from two detection packs ([floor inputs](detection-packs.md#packs-that-are-floor-inputs)). Write grants allow reading; approving a missing path creates it. Refused commands report only the refused paths, never derived from a containing folder or repository.
 
 ## Untrusted content (inbound)
 
