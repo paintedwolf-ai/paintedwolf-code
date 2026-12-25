@@ -33,9 +33,15 @@ type frameState struct {
 	pipeStatus []int
 	options    shellOptions
 	directory  string
-	exitTrap   []commandsurface.Statement
+	exitTrap   exitTrap
 	// limits are what ulimit reported or set for later external children.
 	limits *childLimits
+}
+
+// exitTrap is a trap's body with the source unit it was written in.
+type exitTrap struct {
+	statements       []commandsurface.Statement
+	unit, sourceUnit string
 }
 
 // shellOptions are the fixed set options: errexit and nounset. Pipelines
@@ -45,10 +51,14 @@ type shellOptions struct{ errexit, nounset bool }
 // frame is one lexical evaluation context. Values are copied for nested
 // contexts; state, publication and the shared evaluation are pointers.
 type frame struct {
-	e          *evaluation
-	wait       *ExecutionWait
-	state      *frameState
-	parent     toolcontract.OperationInvocation
+	e      *evaluation
+	wait   *ExecutionWait
+	state  *frameState
+	parent toolcontract.OperationInvocation
+	starts *StatementStarts
+	// rest is what the statement being run could still come to; a conditional
+	// or case narrows it as it decides.
+	rest       *[]commandsurface.Statement
 	unit       string
 	io         descriptorFrame
 	activeHost *childRun
@@ -141,7 +151,7 @@ func (e *evaluation) rootFrame(ctx context.Context) (*frame, func(), error) {
 		vars.SetSecretBindingLoader(e.ports.SecretBindingLoader)
 	}
 	state := &frameState{vars: vars, functions: map[string]declaredFunction{}, latch: latch, control: control, dispatch: e.ports.Dispatch, limits: &childLimits{}}
-	f := &frame{e: e, state: state, parent: e.ports.Invocation, unit: e.programName, io: descriptorFrame{streams: e.ports.Streams.withDefaults()}, publish: newEligibility()}
+	f := &frame{e: e, state: state, parent: e.ports.Invocation, starts: newStatementStarts(e.ports.Invocation.SourceUnitID), unit: e.programName, io: descriptorFrame{streams: e.ports.Streams.withDefaults()}, publish: newEligibility()}
 	if dir, ok := e.ports.Dispatch.(DirectoryFrame); ok {
 		state.directory = dir.Directory()
 		if err := f.exportVariable(ctx, "PWD", state.directory); err != nil {

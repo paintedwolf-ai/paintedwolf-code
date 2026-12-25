@@ -157,19 +157,20 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	unblock, blockErr := async.ObserveWait(func() (func(), error) { return request.Wait.Process(ctx) })
 	if blockErr != nil {
 		async.Kill()
-		_, _ = async.Wait()
-		detach()
-		return ownerFailure(blockErr), blockErr
-	}
-	defer unblock()
-	select {
-	case <-async.Done():
-	case <-ctx.Done():
-		async.Kill()
+	} else {
+		defer unblock()
+		select {
+		case <-async.Done():
+		case <-ctx.Done():
+			async.Kill()
+		}
 	}
 	run, waitErr := async.Wait()
 	detach()
 	l.settleStageConfine(ctx, tctx, bound, boundary, report, settleJob, commandLine, launchArgv, request.Environment, run)
+	if blockErr != nil {
+		return ownerFailure(blockErr), blockErr
+	}
 	if run != nil && len(run.Stages) == 1 {
 		request.Process.Times.Add(run.Stages[0].UserTime, run.Stages[0].SystemTime)
 	}

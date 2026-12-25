@@ -300,6 +300,7 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 				resolved.Database = a.schemaOf(db, Fold(x))
 			case sqlite.AuthPragma:
 				resolved.Database = a.schemaOf(db, Fold(y))
+			default: // Only reads and pragmas can leave the schema open.
 			}
 			if denyErr := a.reachRefusal(resolved); denyErr != nil {
 				denied = &Refusal{Code: code, NotAvailable: denyErr}

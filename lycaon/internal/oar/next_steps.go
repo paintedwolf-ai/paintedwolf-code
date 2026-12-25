@@ -410,6 +410,10 @@ func assembleNextStepFacts(prefix string, steps []NextStep, gc *GuardContext, fa
 // A step the request cannot reach is left out, or replaced by its Otherwise. A
 // step whose facts could not be assembled is left out and reported in Err.
 func ResolveNextSteps(ctx context.Context, r *Rule, gc *GuardContext) ResolvedSteps {
+	return resolveNextSteps(ctx, newEvalHolder(gc, nil, nil), r, gc)
+}
+
+func resolveNextSteps(ctx context.Context, holder *evalHolder, r *Rule, gc *GuardContext) ResolvedSteps {
 	var out ResolvedSteps
 	if r == nil || r.NextSteps == nil || gc == nil {
 		return out
@@ -422,12 +426,12 @@ func ResolveNextSteps(ctx context.Context, r *Rule, gc *GuardContext) ResolvedSt
 	}
 	failed := map[string]error{}
 	assembleNextStepFacts("steps", r.NextSteps.Steps, gc, failed)
-	facts, actErr := ProjectActivation(gc)
+	facts, actErr := holder.activationFor(gc)
 	if actErr != nil {
 		out.Err = actErr
 		return out
 	}
-	resolver := stepResolver{rule: r, gc: gc, facts: facts, resolutions: resolutions, failed: failed, recorder: selectRuleRecorder(ctx, installed)}
+	resolver := stepResolver{rule: r, gc: gc, holder: holder, facts: facts, resolutions: resolutions, failed: failed, recorder: selectRuleRecorder(ctx, installed)}
 	var sentences []string
 	for i, step := range r.NextSteps.Steps {
 		text, calls := resolver.resolve(ctx, fmt.Sprintf("steps[%d]", i), i, step)
@@ -466,6 +470,7 @@ func appendUnselectedAlternatives(r *Rule, parentPrefix string, startIdx int, al
 type stepResolver struct {
 	rule        *Rule
 	gc          *GuardContext
+	holder      *evalHolder
 	facts       map[string]any
 	resolutions *[]StepResolution
 	failed      map[string]error
@@ -506,7 +511,7 @@ func (sr stepResolver) resolve(ctx context.Context, branchPrefix string, stepInd
 		return "", nil
 	}
 	hasGuard := strings.TrimSpace(step.When) != ""
-	applies, inputs, err := evalCondition(newEvalHolder(gc, nil, nil), step.When, gc, nil, false)
+	applies, inputs, err := evalCondition(sr.holder, step.When, gc, nil)
 	switch {
 	case hasGuard && err == nil:
 		recordRuleBranch(sr.recorder, ruleID, branchPrefix+".when", stepIndex, gc, applies)

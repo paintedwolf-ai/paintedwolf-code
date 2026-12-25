@@ -101,7 +101,7 @@ func (p *GuardPipeline) EvaluateBlock(ctx context.Context, anchor string, gc *Gu
 	publishOccurrenceAnchor(gc, anchor, decl)
 	p.counters.applyRunCounts(gc, anchor)
 
-	matched, selectionErrors := p.selectRulesForAnchor(rules, anchor, gc)
+	matched, selectionErrors := p.selectRulesForAnchor(holder, rules, anchor, gc)
 	if err := p.evaluateMatched(ctx, holder, gc, matched, selectionErrors, StageFromAnchor(anchor), res); err != nil {
 		return res, err
 	}
@@ -140,18 +140,17 @@ func rejectDataFor(gc *GuardContext, code string) map[string]any {
 	return out
 }
 
-func (p *GuardPipeline) selectRulesForAnchor(rules *RuleSet, anchor string, gc *GuardContext) ([]*Rule, map[*Rule]error) {
+func (p *GuardPipeline) selectRulesForAnchor(holder *evalHolder, rules *RuleSet, anchor string, gc *GuardContext) ([]*Rule, map[*Rule]error) {
 	if rules == nil {
 		return nil, nil
 	}
-	projection := selectorFacts{context: gc}
 	var out []*Rule
 	errs := map[*Rule]error{}
 	for _, r := range rules.OnAnchor(anchor) {
 		if enforcementOff(r) {
 			continue
 		}
-		matches, err := projection.match(r)
+		matches, err := holder.matchesSelector(r, gc)
 		if err != nil {
 			out = append(out, r)
 			errs[r] = err

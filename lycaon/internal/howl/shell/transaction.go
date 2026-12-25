@@ -42,14 +42,9 @@ func (s *workspaceStore) rollback(ctx context.Context) error {
 
 // transact runs work in the program's transaction, or in one of its own that
 // ends with it. A later statement never runs in what a failed one left open.
-// SQLite itself ends the program's transaction when it interrupts a write.
 func (s *session) transact(ctx context.Context, work func(own bool) error) (err error) {
 	own := s.store.autocommit()
-	defer func() {
-		if err != nil && (own || s.store.autocommit()) {
-			err = s.takeBack(ctx, err)
-		}
-	}()
+	defer func() { err = s.settle(ctx, own, err) }()
 	if own {
 		if err := sqlconn.Change(ctx, s.store.c, "BEGIN"); err != nil {
 			return err
@@ -64,8 +59,18 @@ func (s *session) transact(ctx context.Context, work func(own bool) error) (err 
 	return s.finish(ctx, "COMMIT")
 }
 
-// takeBack ends the transaction of a statement that failed with cause. SQLite
-// has already ended it after some failures.
+// settle takes back what a statement that failed with cause left: its own
+// transaction, or what the host kept for the program's where SQLite has ended
+// that itself, as it does for an interrupted write or a full disk. A
+// transaction of the program that is still open stays.
+func (s *session) settle(ctx context.Context, own bool, cause error) error {
+	if cause == nil || !own && !s.store.autocommit() {
+		return cause
+	}
+	return s.takeBack(ctx, cause)
+}
+
+// takeBack ends the open transaction, the program's too, and returns the cause.
 func (s *session) takeBack(ctx context.Context, cause error) error {
 	if err := s.store.rollback(ctx); err != nil {
 		return errors.Join(cause, err)
@@ -208,11 +213,7 @@ func commitFailure(err error) error {
 func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
 	tx := &s.store.tx
 	outer := s.store.autocommit()
-	defer func() {
-		if err != nil && outer {
-			err = s.takeBack(ctx, err)
-		}
-	}()
+	defer func() { err = s.settle(ctx, outer, err) }()
 	if p.Control == "COMMIT" {
 		return s.finish(ctx, p.SQL)
 	}
