@@ -70,7 +70,7 @@ func TestUnreadableScanHoldsUpNoOther(t *testing.T) {
 			if len(open) != 2 {
 				t.Fatalf("open scans = %v, want both", open)
 			}
-			runner := NewRunner(store, &scanfixtures.MockRegistry{Scanner: &scanfixtures.MockScanner{}}, scanfixtures.DiscardIngester{}, scancfg.DefaultRunnerConfig(), nil)
+			runner := NewRunner(store, &scanfixtures.MockRegistry{Scanner: &scanfixtures.MockScanner{IDVal: "mock"}}, scanfixtures.DiscardIngester{}, scancfg.DefaultRunnerConfig(), nil)
 			runner.Snapshots = testSnapshots(t, store)
 			coordinator := scanbase.NewCoordinator(store, nil, runner.Snapshots)
 			runner.Coordinator = coordinator
@@ -135,7 +135,7 @@ func TestScanThatCannotEndHoldsUpNoOther(t *testing.T) {
 				}
 				return
 			}
-			runner := NewRunner(store, &scanfixtures.MockRegistry{Scanner: &scanfixtures.MockScanner{}}, scanfixtures.DiscardIngester{}, scancfg.DefaultRunnerConfig(), nil)
+			runner := NewRunner(store, &scanfixtures.MockRegistry{Scanner: &scanfixtures.MockScanner{IDVal: "mock"}}, scanfixtures.DiscardIngester{}, scancfg.DefaultRunnerConfig(), nil)
 			_, err = store.Runs.ClaimNext(t.Context())
 			damaged, ok := unreadableScan(err)
 			if !ok || damaged.ScanID != "damaged" {

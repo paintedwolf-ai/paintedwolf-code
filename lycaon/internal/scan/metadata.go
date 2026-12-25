@@ -62,15 +62,17 @@ func scanMetadata(row db.ScanMetadataRow) (api.CodeScan, error) {
 		s.LongRunning = true
 	}
 	for _, field := range []struct {
+		name   string
 		raw    string
 		target any
 	}{
-		{row.CategoriesJson, &s.Categories}, {row.ExecutionManifestJson, &s.ExecutionManifest},
-		{row.RuntimeJson, &s.Runtime},
+		{"categories", row.CategoriesJson, &s.Categories},
+		{"execution manifest", row.ExecutionManifestJson, &s.ExecutionManifest},
+		{"runtime", row.RuntimeJson, &s.Runtime},
 	} {
 		if field.raw != "" {
 			if err := json.Unmarshal([]byte(field.raw), field.target); err != nil {
-				return s, err
+				return s, unreadable(row.ID, field.name, err)
 			}
 		}
 	}
