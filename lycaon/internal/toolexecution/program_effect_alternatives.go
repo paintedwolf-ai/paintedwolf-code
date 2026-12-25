@@ -53,9 +53,6 @@ func enrichNativeEffectRejection(ctx context.Context, surface ProgramSurface, ef
 			rejected.Data[commandsurface.RejectModeDenied] = true
 		}
 	}
-	if tc.Identity.ParentSessionID != "" {
-		rejected.Data["worker_leg"] = true
-	}
 
 	reach := toolreach.FromContext(ctx)
 	if !reach.Known() && turnReachKnown(tc) {
