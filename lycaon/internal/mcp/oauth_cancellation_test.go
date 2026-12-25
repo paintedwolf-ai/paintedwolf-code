@@ -40,7 +40,7 @@ func cancellationFixture(t *testing.T) (*OAuthClient, *OAuthTokenStore, <-chan s
 func TestOAuthCancellationClosesOnlyNamedListener(t *testing.T) {
 	client, store, _, _ := cancellationFixture(t)
 	testutil.FailErr(t, "save existing credentials", store.Put("remote", OAuthTokenRecord{AccessToken: "existing"}))
-	listener, err := startCallbackListener(t.Context(), func(callbackResult) error { return nil })
+	listener, err := startCallbackListener(t.Context(), "first", func(callbackResult) error { return nil })
 	testutil.FailErr(t, "start callback", err)
 	pending := client.pending["remote"]
 	pending.listener = listener
