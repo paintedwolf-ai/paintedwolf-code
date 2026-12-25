@@ -41,7 +41,8 @@ func Enter(plan Plan) error {
 			return err
 		}
 	}
-	if err := applyFilesystem(plan.Filesystem); err != nil {
+	maskDevs, err := applyFilesystem(plan.Filesystem)
+	if err != nil {
 		return err
 	}
 	if err := mountDev(); err != nil {
@@ -85,7 +86,7 @@ func Enter(plan Plan) error {
 		}
 		// The supervisor answers every notified call from here on; without it
 		// those calls fail rather than run unmediated.
-		err = sendHandoff(handoff{Kind: handoffNotify}, listener)
+		err = sendHandoff(handoff{Kind: handoffNotify, MaskDevs: maskDevs}, listener)
 		_ = unix.Close(listener)
 		if err != nil {
 			return fmt.Errorf("hand off seccomp notifications: %w", err)

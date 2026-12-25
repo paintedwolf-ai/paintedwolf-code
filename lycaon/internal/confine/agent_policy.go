@@ -176,6 +176,7 @@ func agentPolicyLookups(roots, writeRoots []string) policyLookups {
 	}
 	for _, root := range agentPolicyRoots(roots) {
 		_, err := os.Lstat(root)
+		missing := os.IsNotExist(err)
 		for _, location := range protectedpath.AgentPolicyLocations() {
 			if location.Name != "" {
 				continue
@@ -186,7 +187,7 @@ func agentPolicyLookups(roots, writeRoots []string) policyLookups {
 				case step.last && step.link:
 					add(&out.links, step.name)
 				case step.last:
-				case err != nil && PathAtOrUnder(root, step.name):
+				case missing && PathAtOrUnder(root, step.name):
 					// A project that is not there yet has still to be made.
 				default:
 					add(&out.folders, step.name)
