@@ -35,6 +35,7 @@ var nameListings = map[string]nameListing{
 type leavingRead struct {
 	p         Prepared
 	dir, root string
+	config    []string
 	files     sandbox.LeftOutFiles
 }
 
@@ -43,7 +44,7 @@ func (p Prepared) read(ctx context.Context, dir, root string, out io.Writer) ([]
 	run := func(out io.Writer, excluded ...string) ([]byte, int, error) {
 		return git.CommandReader{Excluded: excluded}.ReadCommand(ctx, dir, p.command.args, p.command.config, out)
 	}
-	r := leavingRead{p: p, dir: dir, root: root, files: sandbox.LeftOutFilesFrom(ctx)}
+	r := leavingRead{p: p, dir: dir, root: root, config: p.command.config, files: sandbox.LeftOutFilesFrom(ctx)}
 	if r.files == nil {
 		return run(out)
 	}
@@ -60,11 +61,30 @@ func (p Prepared) read(ctx context.Context, dir, root string, out io.Writer) ([]
 	if !r.listsFiles() {
 		return run(out)
 	}
-	excluded, diagnostics, status, err := r.excluded(ctx)
+	excluded, diagnostics, status, err := r.excluded(ctx, r.formArgs(nameListings[p.command.spec.Name]))
 	if err != nil || status != 0 {
 		return diagnostics, status, err
 	}
+	if p.command.spec.Name == "git log" && len(excluded) > 0 {
+		if err := r.leaveCommits(ctx, excluded); err != nil {
+			return nil, 0, err
+		}
+	}
 	return run(out, excluded...)
+}
+
+// commitExclusions are the pathspecs that keep held files out of a summary of
+// one commit.
+func commitExclusions(ctx context.Context, root, commit string) ([]string, error) {
+	r := leavingRead{dir: root, root: root, files: sandbox.LeftOutFilesFrom(ctx)}
+	if r.files == nil {
+		return nil, nil
+	}
+	excluded, diagnostics, status, err := r.excluded(ctx, append(append([]string{"show"}, nameListings["git show"].add...), commit))
+	if err == nil && status != 0 {
+		err = fmt.Errorf("list the files of commit %s: status %d: %s", commit, status, diagnostics)
+	}
+	return excluded, err
 }
 
 // listsFiles reports whether the bound form's output shows names or contents of
@@ -87,11 +107,11 @@ func namesRevisionFile(operand string) bool {
 	return named
 }
 
-// excluded returns the pathspecs that keep held files out of the output. A form
+// excluded returns the pathspecs that keep held files out of a read whose files
+// args lists. A form
 // that stops after a number of commits reaches further once some are excluded,
 // so it lists again until no further file is held.
-func (r leavingRead) excluded(ctx context.Context) ([]string, []byte, int, error) {
-	args := r.formArgs(nameListings[r.p.command.spec.Name])
+func (r leavingRead) excluded(ctx context.Context, args []string) ([]string, []byte, int, error) {
 	var excluded []string
 	for {
 		var names bytes.Buffer
@@ -101,7 +121,7 @@ func (r leavingRead) excluded(ctx context.Context) ([]string, []byte, int, error
 		}
 		before := len(excluded)
 		for name := range strings.SplitSeq(names.String(), "\x00") {
-			if r.p.command.spec.Name == "git status" && len(name) > 3 {
+			if args[0] == "status" && len(name) > 3 {
 				name = name[3:]
 			}
 			if held := r.held(name); held != "" {
@@ -111,15 +131,9 @@ func (r leavingRead) excluded(ctx context.Context) ([]string, []byte, int, error
 			}
 		}
 		if len(excluded) == before {
-			break
+			return excluded, nil, 0, nil
 		}
 	}
-	if r.p.command.spec.Name == "git log" && len(excluded) > 0 {
-		if err := r.leaveCommits(ctx, excluded); err != nil {
-			return nil, nil, 0, err
-		}
-	}
-	return excluded, nil, 0, nil
 }
 
 // leaveCommits records the commits that a history no longer lists because they
@@ -157,7 +171,7 @@ func (r leavingRead) leaveCommits(ctx context.Context, excluded []string) error 
 }
 
 func (r leavingRead) names(ctx context.Context, args []string, out io.Writer) ([]byte, int, error) {
-	return gitexec.RunTo(ctx, r.dir, args, gitexec.Opts{Profile: gitexec.ProfileHermetic, Timeout: git.ReadCommandTimeout, ExtraConfig: r.p.command.config}, out)
+	return gitexec.RunTo(ctx, r.dir, args, gitexec.Opts{Profile: gitexec.ProfileHermetic, Timeout: git.ReadCommandTimeout, ExtraConfig: r.config}, out)
 }
 
 // held returns the topmost held folder over the repository's file name, the file
