@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -80,6 +81,9 @@ func (m *Service) withProjectOARConfig(ctx context.Context, projectID string, vi
 	p, err := m.projects.Get(ctx, projectID)
 	if err != nil || p == nil {
 		return unavailableProjectView(err)
+	}
+	if m.trustSurfaces == nil || !m.trustSurfaces.Applies(projectcontrib.SurfaceProjectSettings, *p) {
+		return view
 	}
 	rules, err := oar.ConfiguredProjectRuleSet(view.Rules, project.PrimaryRootPath(p))
 	if err != nil {

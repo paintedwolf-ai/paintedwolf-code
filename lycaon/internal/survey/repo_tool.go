@@ -32,6 +32,9 @@ type RepoTool struct {
 	BaseCatalog   *Catalog
 	Caps          Caps
 	SourceCatalog *sourcecatalog.Catalog
+	// ProjectBundles reports whether a project's own survey bundles apply; nil
+	// means none do.
+	ProjectBundles func(ctx context.Context, projectID string) bool
 }
 
 type snapshotEntry struct {
@@ -104,8 +107,8 @@ func (t *RepoTool) Survey(ctx context.Context, request RepoRequest, tctx tools.T
 	}
 	cat := t.BaseCatalog.Clone()
 	projectRoot := strings.TrimSpace(tctx.ActiveRootPath())
-	if projectRoot != "" {
-		overlayDir := filepath.Join(projectRoot, settingsoverlay.DirName(), "survey")
+	if projectRoot != "" && t.ProjectBundles != nil && t.ProjectBundles(ctx, tctx.Identity.ProjectID) {
+		overlayDir := filepath.Join(projectRoot, settingsoverlay.DirName(), settingsoverlay.SurveyDirName)
 		if err := MergeOverlay(cat, extpacks.OnDisk(overlayDir)); err != nil {
 			return RepoResponse{}, err
 		}
