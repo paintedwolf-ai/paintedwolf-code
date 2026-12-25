@@ -7,7 +7,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/agents"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -106,8 +105,8 @@ func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testin
 	}
 
 	stock := extpackstest.StockCatalog(t)
-	agentReg := agents.NewRegistry()
-	testutil.FailErr(t, "load agent registry", agentReg.LoadCatalog(stock))
+	agentReg := orchestration.NewMemoryAgentRegistry()
+	testutil.FailErr(t, "load agent registry", orchestration.LoadRequiredAgentRegistry(ctx, agentReg))
 
 	orch := orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{
 		Workers: rec,
