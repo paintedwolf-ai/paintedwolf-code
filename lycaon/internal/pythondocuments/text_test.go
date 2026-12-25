@@ -307,7 +307,7 @@ func TestMeteredBridgeFileGrowthLimits(t *testing.T) {
 				Latch:       latch,
 				Meter:       meter,
 			})
-			sf, errno := wfs.OpenFile("/app/grow.bin", experimentalsys.O_RDWR|experimentalsys.O_CREAT, 0o644)
+			sf, errno := wfs.OpenFile("grow.bin", experimentalsys.O_RDWR|experimentalsys.O_CREAT, 0o644)
 			if errno != 0 {
 				t.Fatalf("OpenFile: %v", errno)
 			}
@@ -349,6 +349,7 @@ func TestRemovedRenamedReplacedReaderReleasesDescriptor(t *testing.T) {
 				if errno != pythonruntime.ErrnoSuccess {
 					t.Fatalf("iter %d open read: %v", i, errno)
 				}
+				readerText := store.texts[len(store.texts)-1]
 				switch action {
 				case "unlink":
 					if errno := overlay.Unlink(t.Context(), "/work/"+name); errno != pythonruntime.ErrnoSuccess {
@@ -379,8 +380,7 @@ func TestRemovedRenamedReplacedReaderReleasesDescriptor(t *testing.T) {
 				if len(overlay.texts) != 0 {
 					t.Fatalf("iter %d after %s+Close: %d texts still open", i, action, len(overlay.texts))
 				}
-				last := store.texts[len(store.texts)-1]
-				if _, err := last.Bytes(); !errors.Is(err, os.ErrClosed) {
+				if _, err := readerText.Bytes(); !errors.Is(err, os.ErrClosed) {
 					t.Fatalf("iter %d after %s+Close: Text file still open (%v)", i, action, err)
 				}
 			}

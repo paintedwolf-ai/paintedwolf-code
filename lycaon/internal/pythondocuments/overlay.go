@@ -196,9 +196,9 @@ func (a *OverlayAdapter) Pins() *RevisionPinTable {
 	return a.pins
 }
 
-// keepTextLocked makes Close responsible for a text that a node uses.
+// keepTextLocked makes Close responsible for a file-backed text that a node uses.
 func (a *OverlayAdapter) keepTextLocked(text *Text) *Text {
-	if text != nil {
+	if text != nil && text.hasFile() {
 		a.texts[text] = struct{}{}
 	}
 	return text

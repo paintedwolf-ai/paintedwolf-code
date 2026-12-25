@@ -158,6 +158,15 @@ func (t *Text) Released() bool {
 	return t.refs <= 0
 }
 
+func (t *Text) hasFile() bool {
+	if t == nil {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.file != nil
+}
+
 // Close gives up the file unconditionally.
 func (t *Text) Close() error {
 	if t == nil {
