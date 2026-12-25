@@ -212,6 +212,35 @@ func waitingChanges() map[string]func(context.Context, *movedFile, *testing.T) e
 	}
 }
 
+// A stopped move whose file another operation holds is finished when that
+// operation lets go, for whoever opens or changes the document.
+func TestAStoppedMoveIsFinishedOnceItsFileIsFree(t *testing.T) {
+	entrances := waitingChanges()
+	entrances["opening the path"] = func(ctx context.Context, f *movedFile, _ *testing.T) error {
+		_, err := f.service.Open(ctx, f.project, "a.txt", f.rootID, "", "window", nil)
+		return err
+	}
+	entrances["opening the document"] = func(ctx context.Context, f *movedFile, _ *testing.T) error {
+		_, err := f.service.OpenByID(ctx, f.project.ID, f.document.ID, "", "window", nil)
+		return err
+	}
+	for name, enter := range entrances {
+		t.Run(name, func(t *testing.T) {
+			f := newMovedFile(t)
+			f.seen = f.open(t, "other.txt")
+			f.stopMove(t)
+			release, err := f.mutations.Paths.ReserveSourcePath(f.root, "a.txt")
+			testutil.FailErr(t, "hold the file", err)
+			entered := make(chan error, 1)
+			go func() { entered <- enter(t.Context(), f, t) }()
+			_, err = f.service.Save(t.Context(), f.project, f.seen.ID, "window", uuid.NewString(), "", 0, f.seen.Revision)
+			testutil.FailErr(t, "save another document meanwhile", err)
+			release()
+			testutil.FailErr(t, "go on once the file is free", <-entered)
+		})
+	}
+}
+
 // A change waits for its file until the operation that holds it ends, however it
 // ends, or until its own request or the app does. While it waits it holds
 // nothing: people type in the same document and others save theirs.

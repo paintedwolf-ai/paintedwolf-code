@@ -100,20 +100,33 @@ func whenFree[T any](ctx context.Context, s *Service, change func() (T, error)) 
 		}
 		var moving *moveUnsettled
 		if errors.As(err, &moving) {
-			if err = s.settleMove(ctx, moving); err == nil {
-				continue
+			if err = s.settleMove(ctx, moving); err != nil {
+				return out, err
 			}
+			continue
 		}
-		var reserved *projectsource.PathReserved
-		if !errors.As(err, &reserved) {
+		if err == nil {
+			return out, nil
+		}
+		if err = s.awaitRelease(ctx, err); err != nil {
 			return out, err
 		}
-		select {
-		case <-reserved.Released:
-		case <-ctx.Done():
-			return out, errors.Join(err, ctx.Err())
-		case <-s.closing:
-			return out, errors.Join(err, ErrServiceClosed)
-		}
+	}
+}
+
+// awaitRelease waits until the operation that refused a file lets go of it.
+// Any other error comes back at once.
+func (s *Service) awaitRelease(ctx context.Context, err error) error {
+	var reserved *projectsource.PathReserved
+	if !errors.As(err, &reserved) {
+		return err
+	}
+	select {
+	case <-reserved.Released:
+		return nil
+	case <-ctx.Done():
+		return errors.Join(err, ctx.Err())
+	case <-s.closing:
+		return errors.Join(err, ErrServiceClosed)
 	}
 }

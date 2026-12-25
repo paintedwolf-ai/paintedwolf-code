@@ -139,28 +139,32 @@ func (o documentOpener) reserveDocumentSource(ctx context.Context, p *project.Pr
 }
 
 // settlePlace ends an operation that moves the file at the path, so that opening
-// or changing a document finds it with its own file. It waits for one that still runs
-// and finishes one that stopped, and reports whether there was any. The caller
-// holds no document and no file.
+// or changing a document finds it with its own file. It waits for one that
+// still runs, finishes one that stopped once its files are free, and reports
+// whether there was any. The caller holds no document and no file.
 func (o documentOpener) settlePlace(ctx context.Context, p *project.Project, rootID, path string) (bool, error) {
 	operations := o.s.operations
 	if operations == nil {
 		return false, nil
 	}
 	branch := p.BranchForRoot(rootID)
-	ended := ""
+	ended, found := "", false
 	for {
 		held, err := operations.UnsettledOperation(ctx, p.ID, branch, rootID, path)
 		if err != nil || held == "" {
-			return ended != "", err
+			return found, err
 		}
+		found = true
 		if held == ended {
 			return false, &projectsource.UnfinishedOperationError{Path: path}
 		}
 		err = operations.SettleOperation(ctx, held)
 		var reserved *projectsource.PathReserved
 		if errors.As(err, &reserved) {
-			return false, err
+			if err = o.s.awaitRelease(ctx, err); err != nil {
+				return false, err
+			}
+			continue
 		}
 		if err != nil {
 			slog.WarnContext(ctx, "finish an earlier file operation", "operation_id", held, "err", err)
