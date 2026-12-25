@@ -82,13 +82,9 @@ func TestScansFollowWhoWorksInAFolder(t *testing.T) {
 
 	want := func(path string, due time.Time) {
 		t.Helper()
-		passID := ""
-		if !due.IsZero() {
-			passID = "pass"
-		}
 		testutil.FailErr(t, "want a scan", store.Series.UpsertSeries(ctx, scan.SeriesRow{
 			CanonicalPath: path, ScannerID: "sast", DesiredPaths: []string{"main.go"},
-			DesiredTrigger: wire.ScanTriggerWriteBurst, DesiredPassID: passID, DueAt: due, UpdatedAt: now,
+			DesiredTrigger: wire.ScanTriggerWriteBurst, DueAt: due, UpdatedAt: now,
 		}))
 	}
 	check := func(when, path string, demand, scanned bool) {
@@ -102,8 +98,17 @@ func TestScansFollowWhoWorksInAFolder(t *testing.T) {
 		}
 	}
 	used := []string{at("root"), at("worktree"), worker, at("moved-away")}
+	for _, path := range used {
+		testutil.FailErr(t, "baseline", host.BaselineRoot(ctx, path))
+	}
+	host.Tick(ctx)
+	for _, path := range used {
+		testutil.FailErr(t, "edit source", os.WriteFile(filepath.Join(path, "main.go"), []byte("package changed\n"), 0o600))
+		testutil.FailErr(t, "note write", host.NoteWrites(ctx, path, []string{"main.go"}))
+	}
+	now = now.Add(time.Minute)
 	due := []string{at("moved"), at("detached-due"), endedWorker}
-	for _, path := range append(due, used...) {
+	for _, path := range due {
 		want(path, now)
 	}
 	want(at("detached-quiet"), time.Time{})
