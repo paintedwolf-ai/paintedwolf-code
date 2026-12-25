@@ -263,7 +263,7 @@ func TestNewProviderForEntryAttachesHTTPRetry(t *testing.T) {
 			if err != nil {
 				t.Fatalf("NewRegistry: %v", err)
 			}
-			p, err := newProviderForEntry(context.Background(), entry, "key", reg.providerRetryPolicy(entry), reg.cloudflareUsage, reg.discoveryClient, nil)
+			p, err := newProviderForEntry(context.Background(), entry, "key", reg.providerRetryPolicy(entry), nil)
 			if err != nil {
 				t.Fatalf("newProviderForEntry: %v", err)
 			}

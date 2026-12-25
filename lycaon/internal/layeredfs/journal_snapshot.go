@@ -202,25 +202,6 @@ func ParseJournalSnapshot(raw []byte) (JournalSnapshot, error) {
 	return snap, nil
 }
 
-// LoadPersistedJournal reads and validates the persisted journal from the view's backing directory.
-func (c *Core) LoadPersistedJournal() (JournalSnapshot, error) {
-	var raw []byte
-	err := c.backing.withJournalDirFD(func(dirFD int, dirPath string) error {
-		f, oErr := openBackingFileRO(dirFD, "journal.json", filepath.Join(dirPath, "journal.json"))
-		if oErr != nil {
-			return oErr
-		}
-		defer func() { _ = f.Close() }()
-		var rErr error
-		raw, rErr = io.ReadAll(f)
-		return rErr
-	})
-	if err != nil {
-		return JournalSnapshot{}, err
-	}
-	return ParseJournalSnapshot(raw)
-}
-
 func initWorkingFromBase(c *Core, base BaseCapture) (string, string, error) {
 	c.mu.Lock()
 	if c.state.released {

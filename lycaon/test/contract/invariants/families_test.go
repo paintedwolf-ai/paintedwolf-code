@@ -31,6 +31,7 @@ var families = []invariants.Family{
 	specsync.Family,
 	sqlschema.Family,
 	outbox.Family,
+	outbox.RunFamily,
 	refusalwrites.Family,
 	enumclosure.Family,
 	closure.Family,

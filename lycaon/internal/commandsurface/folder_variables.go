@@ -110,7 +110,7 @@ func (vset *folderVariableWrites) arithmetic(n ArithmeticNode) {
 		}
 	}
 	if operand, ok := target.(ArithmeticOperand); ok {
-		if name, static := staticWordText(operand.Word); static {
+		if name, static := StaticWordText(operand.Word); static {
 			vset.markName(name)
 		} else {
 			vset.writesAny = true
@@ -157,7 +157,7 @@ func (vset *folderVariableWrites) markAssigned(assignments []Assignment) {
 func (vset *folderVariableWrites) markDeclWords(words []DeferredWord, isRead bool) {
 	foundVar := false
 	for i := 0; i < len(words); i++ {
-		text, static := staticWordText(words[i])
+		text, static := StaticWordText(words[i])
 		if !static {
 			vset.writesAny = true
 			continue
@@ -189,13 +189,13 @@ func (vset *folderVariableWrites) markDeclWords(words []DeferredWord, isRead boo
 
 // folderInspectionCommand identifies the command whose arguments may assign variables.
 func folderInspectionCommand(words []DeferredWord) (string, []DeferredWord, bool) {
-	name, known := staticWordText(words[0])
+	name, known := StaticWordText(words[0])
 	args := words[1:]
 	if !known || (name != "command" && name != "builtin") {
 		return name, args, known
 	}
 	for len(args) > 0 {
-		word, ok := staticWordText(args[0])
+		word, ok := StaticWordText(args[0])
 		args = args[1:]
 		if !ok {
 			return "", nil, false
@@ -204,7 +204,7 @@ func folderInspectionCommand(words []DeferredWord) (string, []DeferredWord, bool
 			if len(args) == 0 {
 				break
 			}
-			name, known = staticWordText(args[0])
+			name, known = StaticWordText(args[0])
 			return name, args[1:], known
 		}
 		if !strings.HasPrefix(word, "-") || word == "-" {
@@ -220,34 +220,6 @@ func readFlagTakesArg(flag string) bool {
 		return true
 	}
 	return false
-}
-
-// staticWordText returns the literal text of w when w contains only literal
-// and quoted parts with no expansions.
-func staticWordText(w DeferredWord) (string, bool) {
-	var b strings.Builder
-	var walk func([]WordNode) bool
-	walk = func(nodes []WordNode) bool {
-		for _, node := range nodes {
-			switch v := node.(type) {
-			case LiteralPart:
-				b.WriteString(v.Value)
-			case SingleQuotedPart:
-				b.WriteString(v.Value)
-			case DoubleQuotedPart:
-				if !walk(v.Parts) {
-					return false
-				}
-			default:
-				return false
-			}
-		}
-		return true
-	}
-	if !walk(w.Parts) {
-		return "", false
-	}
-	return b.String(), true
 }
 
 // collectFolderVarEdits replaces a reference only where the value expands to

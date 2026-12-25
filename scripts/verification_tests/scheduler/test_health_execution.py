@@ -361,6 +361,47 @@ health.annotate(queue, {{"runs": [{self.entry!r}], "operations": []}})
             self.assertNotIn("PW_TEST_STAGE_PROGRESS", captured[1][1]["env"])
             self.assertEqual(ordinary_paths, [str(batch_dir / "stage-002.log")])
 
+    @unittest.skipIf(os.name == "nt", "POSIX wrapper execution")
+    def test_observer_loss_and_replaced_process_preserve_health_and_settlement(self):
+        # Replaced observed child process is never misattributed as active.
+        replaced = copy.deepcopy(self.processes)
+        replaced[20]["identity"] = "replaced-process-identity"
+        result, _ = health.assess(self.entry, replaced, {}, 100)
+        self.assertEqual(result["state"], "unknown")
+        self.assertEqual(result["child"], "replaced")
+
+        # Observer loss: even if the advisory output directory disappears while the binary emits
+        # an advisory, go-test-exec settles the binary cleanly without altering its exit code.
+        wrapper_path = Path(__file__).resolve().parents[2] / "go-test-exec.py"
+        spec = importlib.util.spec_from_file_location("go_test_exec_health", wrapper_path)
+        wrapper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wrapper)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            binary = root / "fixture.test"
+            binary.write_text(f"""#!{sys.executable}
+import json, sys
+print("wait advisory: " + json.dumps({{"type": "wait_advisory", "id": 1, "test": "TestObserverLoss", "step": "session_idle_publication"}}), flush=True)
+""")
+            binary.chmod(0o755)
+            missing_advisories = root / "removed-dir" / "stage-001-wait-advisories.jsonl"
+            seen = []
+
+            def broken_observer(parsed):
+                seen.append(parsed)
+                try:
+                    wrapper.emit(missing_advisories, parsed)
+                except OSError:
+                    pass
+
+            with tempfile.NamedTemporaryFile(dir=root) as owner, patch.object(wrapper, "write_all"):
+                status, _, _, _, _, _ = wrapper.execute(
+                    str(binary), [], dict(os.environ), owner, False, lambda: {}, on_advisory=broken_observer,
+                )
+        self.assertEqual(os.waitstatus_to_exitcode(status), 0)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0]["step"], "session_idle_publication")
+
 
 if __name__ == "__main__":
     unittest.main()

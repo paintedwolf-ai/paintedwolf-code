@@ -9,7 +9,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -41,6 +44,8 @@ type Config struct {
 	ListenerObserver     ListenerObserver
 	SweepInterval        time.Duration
 	OutputCoalesceWindow time.Duration
+	// Mono is the monotonic clock that dates program writes.
+	Mono func() time.Duration
 }
 
 func DefaultConfig() Config {
@@ -68,6 +73,7 @@ type Registry struct {
 type processTable struct {
 	mu               sync.Mutex
 	drains           map[string]*sessionDrain
+	forgetting       map[string]map[*Process]<-chan struct{}
 	sessions         map[string]map[string]*Process
 	projectProcs     map[string]map[string]*Process
 	projectRevisions map[string]int64
@@ -77,6 +83,7 @@ type processTable struct {
 	detachingRoots   map[string][]string
 	deletingProjects map[string]bool
 	deletingSessions map[string]bool
+	sequences        map[string]*outputSequence
 	closed           bool
 	maxBackground    int
 	maxAwaited       int
@@ -98,6 +105,7 @@ type Output struct {
 	jobs            *processTable
 	sweeper         *listenerSweeper
 	ringBufferBytes int
+	runs            processruns.Recorder
 	publish         StreamPublisher
 	publishProject  ProjectBackgroundPublisher
 	complete        CompletionPublisher
@@ -105,6 +113,9 @@ type Output struct {
 	projector       *captureprojection.Projector
 	screenMemory    func() (*toolcontract.ProgramMemory, error)
 	watchOutput     func(ctx context.Context, sessionID, handle string)
+	mono            func() time.Duration
+	// epoch identifies this store. Its sequences and offsets end with it.
+	epoch string
 }
 
 // ProcessLifecycle owns settlement, termination, and resource release.
@@ -130,6 +141,12 @@ func NewRegistry(cfg Config, hooks Hooks) *Registry {
 	if cfg.MaxRecent <= 0 {
 		cfg.MaxRecent = DefaultMaxRecent
 	}
+	if cfg.Mono == nil {
+		cfg.Mono = monotonic
+	}
+	if hooks.Runs == nil {
+		hooks.Runs = processruns.Discard
+	}
 	screenMemory := sync.OnceValues(func() (*toolcontract.ProgramMemory, error) {
 		limits, err := toolcontract.CatalogProgramMemoryLimits()
 		if err != nil {
@@ -139,6 +156,7 @@ func NewRegistry(cfg Config, hooks Hooks) *Registry {
 	})
 	jobs := &processTable{
 		sessions:         make(map[string]map[string]*Process),
+		forgetting:       make(map[string]map[*Process]<-chan struct{}),
 		projectProcs:     make(map[string]map[string]*Process),
 		projectRevisions: make(map[string]int64),
 		workDirs:         make(map[string]string),
@@ -147,6 +165,7 @@ func NewRegistry(cfg Config, hooks Hooks) *Registry {
 		detachingRoots:   make(map[string][]string),
 		deletingProjects: make(map[string]bool),
 		deletingSessions: make(map[string]bool),
+		sequences:        make(map[string]*outputSequence),
 		maxBackground:    cfg.MaxBackground,
 		maxAwaited:       cfg.MaxAwaited,
 		maxRecent:        cfg.MaxRecent,
@@ -157,10 +176,13 @@ func NewRegistry(cfg Config, hooks Hooks) *Registry {
 		jobs:            jobs,
 		sweeper:         sweeper,
 		ringBufferBytes: cfg.RingBufferBytes,
+		runs:            hooks.Runs,
 		publish:         hooks.Publish,
 		publishProject:  hooks.PublishProject,
 		complete:        hooks.Complete,
 		refused:         hooks.Refused,
+		mono:            cfg.Mono,
+		epoch:           uuid.NewString(),
 	}
 	lifecycle := &ProcessLifecycle{jobs: jobs, sweeper: sweeper, output: output}
 	terminal := &Terminal{jobs: jobs, sweeper: sweeper, ringBufferBytes: cfg.RingBufferBytes, Output: output, Lifecycle: lifecycle}
@@ -216,6 +238,7 @@ func (r *processTable) remove(sessionID, handle string) {
 	}
 	if proc := procs[handle]; proc != nil {
 		proc.discarded = true
+		proc.buffer.forget(handle)
 		owned = proc.resources.take()
 		r.unindexProjectProcessLocked(proc)
 	}
@@ -260,19 +283,10 @@ func (r *processTable) pruneCompletedLocked(sessionID string) {
 	if len(procs) == 0 {
 		return
 	}
-	type completedJob struct {
-		handle     string
-		projectID  string
-		finishedAt time.Time
-	}
-	var completed []completedJob
-	for handle, proc := range procs {
+	var completed []*Process
+	for _, proc := range procs {
 		if !proc.running && proc.hasExit {
-			completed = append(completed, completedJob{
-				handle:     handle,
-				projectID:  proc.ProjectID,
-				finishedAt: proc.finishedAt,
-			})
+			completed = append(completed, proc)
 		}
 	}
 	if len(completed) <= r.maxRecent {
@@ -281,12 +295,11 @@ func (r *processTable) pruneCompletedLocked(sessionID string) {
 	sort.Slice(completed, func(i, j int) bool {
 		return completed[i].finishedAt.Before(completed[j].finishedAt)
 	})
-	for _, job := range completed[:len(completed)-r.maxRecent] {
-		delete(procs, job.handle)
-		r.cleanupHandleAuxLocked(sessionID, job.projectID, job.handle)
-		if fn := r.onHandleEvicted; fn != nil {
-			go fn(sessionID, job.handle)
-		}
+	for _, proc := range completed[:len(completed)-r.maxRecent] {
+		proc.buffer.forget(proc.Handle)
+		delete(procs, proc.Handle)
+		r.cleanupHandleAuxLocked(sessionID, proc.ProjectID, proc.Handle)
+		r.noticeForgottenLocked(proc)
 	}
 }
 

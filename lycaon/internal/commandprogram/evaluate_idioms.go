@@ -359,7 +359,7 @@ func runExitTrap(ctx context.Context, f *frame, bodyErr error) error {
 		if g.halted(bodyErr) {
 			g.leaveAs(leftStatement{shared: trap.shared, atExit: true}, trap.statements)
 		}
-		//nolint:nilerr // Trap bodies do not run when the program body already failed with a host or syntax error.
+		// Trap bodies do not run when the program body already failed with a host or syntax error.
 		return nil
 	}
 	before := *f.state.control

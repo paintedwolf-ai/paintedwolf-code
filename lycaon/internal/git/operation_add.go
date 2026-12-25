@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 )
 
 func (p *preparedOperation) addPaths() []string {
@@ -26,7 +27,7 @@ func (p *preparedOperation) addPaths() []string {
 }
 
 func (p *preparedOperation) statusArgs() []string {
-	args := []string{"status", "--porcelain=v1", "-z", "--untracked-files=all"}
+	args := gitstate.StatusArgs()
 	if paths := p.addPaths(); len(paths) > 0 {
 		args = append(args, "--")
 		args = append(args, paths...)

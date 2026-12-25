@@ -4,12 +4,18 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/app/security"
+	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/toolcontext"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -35,6 +41,7 @@ func credentialFilesFixture(t *testing.T, managed ...string) *credentialFiles {
 		exposure: func(context.Context, string, string) error { return nil },
 	}
 	files.index = newCredentialIndex(files, nil)
+	files.index.watch = func(context.Context, string) {}
 	return files
 }
 
@@ -140,7 +147,7 @@ func TestCredentialDeliveryPersistsExposureWithoutHarvest(t *testing.T) {
 	testdbseed.InsertSession(t, database, "reader", testdbseed.DefaultProjectID)
 	testdbseed.InsertSession(t, database, "other", testdbseed.DefaultProjectID)
 	sessions := store.NewSQL(database)
-	files := newCredentialFiles(nil, nil, database, nil, sessions.Evidence, nil)
+	files := newCredentialFiles(nil, nil, database, func() *secretcap.Service { return nil }, sessions.Evidence, nil)
 	read := tools.CredentialFileRead{ProjectID: testdbseed.DefaultProjectID, SessionID: "reader", RootSessionID: "reader", Container: ".env", Content: "API_TOKEN=person-typed-token"}
 	testutil.FailErr(t, "deliver credential read without harvesting", files.Delivered(t.Context(), read))
 	// A fresh reader must recover exposure from durable evidence, not a warm cache.
@@ -173,5 +180,62 @@ func TestCredentialAuthorshipCancellationDoesNotExemptFutureRead(t *testing.T) {
 	testutil.FailErr(t, "read after canceled authorship", files.Delivered(t.Context(), tools.CredentialFileRead{ProjectID: "proj-1", RootSessionID: "root", RootID: "r1", Path: ".env", Container: ".env", Content: "API_TOKEN=person-typed-token"}))
 	if !harvestedSecrets(files, "root")["person-typed-token"] {
 		t.Fatal("canceled write exempted credential evidence")
+	}
+}
+
+type noSecretResolver struct{}
+
+func (noSecretResolver) SetSecretResolver(*secretcap.Service) {}
+
+type noResources struct{}
+
+func (noResources) Track(string, int, func(context.Context) error) {}
+
+// A stored secret is never recorded as something the model wrote, whichever
+// of the two services startup builds first.
+func TestStoredSecretIsNotModelAuthoredInEitherStartupOrder(t *testing.T) {
+	const stored, written = "orchard-stored-credential", "orchard-model-placeholder"
+	for _, capabilitiesFirst := range []bool{true, false} {
+		t.Setenv(configdir.EnvConfigDir, t.TempDir())
+		database := testdbfixture.Open(t, "startup-order.db")
+		testdbseed.InsertSession(t, database, "root", testdbseed.DefaultProjectID)
+		fp, err := secretmatch.NewFingerprinter(bytes.Repeat([]byte{0x3c}, 32))
+		testutil.FailErr(t, "create fingerprinter", err)
+		repositories := store.NewSQL(database)
+		secrets := security.New(t.Context(), database, repositories, nil, nil)
+		secrets.Fingerprinter, secrets.Harvest = fp, secretharvest.NewRuntime(fp)
+		runtime := &Runtime{Manager: &session.Host{ToolContext: &toolcontext.Service{}}}
+		steps := []func() error{
+			func() error { return secrets.BuildCapabilities(tools.NewDefaultRegistry(), noSecretResolver{}) },
+			func() error {
+				return runtime.wireCredentialFiles(t.Context(), CheckpointDependencies{
+					Database: database, Directory: t.TempDir(), Sessions: repositories, Security: secrets, Resources: noResources{},
+				})
+			},
+		}
+		if !capabilitiesFirst {
+			slices.Reverse(steps)
+		}
+		for _, step := range steps {
+			testutil.FailErr(t, "start service", step())
+		}
+		_, err = secrets.Capabilities().Put(t.Context(), secretcap.PutRequest{
+			ProjectID: testdbseed.DefaultProjectID, OperationID: "store", Name: "stored value",
+			Purpose: "startup order", Scope: secretcap.ScopeProject, Origin: secretcap.OriginFileMarked,
+			PersonID: testdbseed.OwnerID(t, database), Value: stored,
+		})
+		testutil.FailErr(t, "store secret", err)
+		files := runtime.Manager.ToolContext.CredentialFiles
+		testutil.FailErr(t, "record written values", files.Authored(t.Context(), tools.AuthoredCredentialValues{
+			ProjectID: testdbseed.DefaultProjectID, RootSessionID: "root", SessionID: "root", ToolCallID: "write",
+			RootID: "r1", Path: ".env", Values: []string{stored, written},
+		}))
+		authored, err := db.New(database).ListCredentialAuthoredValues(t.Context(), db.ListCredentialAuthoredValuesParams{
+			ProjectID: testdbseed.DefaultProjectID, RootID: "r1", Path: ".env",
+		})
+		testutil.FailErr(t, "list written values", err)
+		if want := []string{string(fp.Fingerprint(written))}; !slices.Equal(authored, want) {
+			t.Fatalf("capabilities first %v: %d values recorded as model-written, want only the one the model made up", capabilitiesFirst, len(authored))
+		}
 	}
 }

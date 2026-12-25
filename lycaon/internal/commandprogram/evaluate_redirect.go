@@ -52,14 +52,14 @@ func (s *descriptorScope) bind(ctx context.Context, g *frame, r commandsurface.P
 	}
 	switch r.Operator {
 	case ">&":
-		src, _ := strconv.Atoi(staticWord(r.Target))
+		src := copiedDescriptor(r)
 		if !g.io.streams.hasWriter(src) {
 			return nil, true, g.builtinStatus(r.SyntaxLocation, r.Operator, 1)
 		}
 		g.io.streams.SetWriter(redirectDescriptor(r), g.io.streams.Writer(src))
 		return nil, false, nil
 	case "<&":
-		src, _ := strconv.Atoi(staticWord(r.Target))
+		src := copiedDescriptor(r)
 		if !g.io.streams.hasReader(src) {
 			return nil, true, g.builtinStatus(r.SyntaxLocation, r.Operator, 1)
 		}
@@ -167,7 +167,10 @@ func preflight(list []commandsurface.Statement, ports EvaluationPorts) error {
 			}
 			switch c := s.Command.(type) {
 			case commandsurface.SimpleCommand:
-				if len(c.Words) > 0 && staticWord(c.Words[0]) == "source" && ports.Sources == nil {
+				if len(c.Words) == 0 || ports.Sources != nil {
+					return
+				}
+				if name, _ := commandsurface.StaticWordText(c.Words[0]); name == "source" {
 					refuse(c.SyntaxLocation, "source -- PATH with a source capture owner")
 				}
 			case commandsurface.FunctionDeclaration:
@@ -192,31 +195,11 @@ func preflight(list []commandsurface.Statement, ports EvaluationPorts) error {
 	return err
 }
 
-// staticWord returns a word made only of literal and quoted literal parts.
-func staticWord(w commandsurface.DeferredWord) string {
-	var b strings.Builder
-	var literal func([]commandsurface.WordNode) bool
-	literal = func(items []commandsurface.WordNode) bool {
-		for _, part := range items {
-			switch p := part.(type) {
-			case commandsurface.LiteralPart:
-				b.WriteString(p.Value)
-			case commandsurface.SingleQuotedPart:
-				b.WriteString(p.Value)
-			case commandsurface.DoubleQuotedPart:
-				if !literal(p.Parts) {
-					return false
-				}
-			default:
-				return false
-			}
-		}
-		return true
-	}
-	if !literal(w.Parts) {
-		return ""
-	}
-	return b.String()
+// copiedDescriptor returns the descriptor that >& or <& copies.
+func copiedDescriptor(r commandsurface.ProgramRedirect) int {
+	text, _ := commandsurface.StaticWordText(r.Target)
+	descriptor, _ := strconv.Atoi(text)
+	return descriptor
 }
 
 // redirections are the redirect owners for this frame: a directory frame that

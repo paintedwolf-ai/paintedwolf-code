@@ -124,18 +124,6 @@ func (l *Admission) probe() int { return l.$ }
 	tc.checkRule(t, invariantstest.Rule(t, forbiddencalls.Family, tc.rule), tc.file+":probe")
 }
 
-// credentialStreamFixture declares the credential-stream primitives and one
-// covered reader, so a fixture has the non-empty population the rule requires.
-var credentialStreamFixture = map[string]string{
-	"lycaon/internal/repochange/credential_epoch.go": "package repochange\n\n" +
-		"type CredentialWatchCoverage struct{ Complete bool }\n\n" +
-		"func CredentialCoverage(root string) CredentialWatchCoverage { return CredentialWatchCoverage{} }\n" +
-		"func CredentialEpochCurrentByKey(key string, epoch any) bool { return false }\n" +
-		"func CurrentCredentialEpochByKey(key string) any { return nil }\n",
-	"lycaon/internal/credreader/credreader.go": "package credreader\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
-		"func fresh(cov repochange.CredentialWatchCoverage, key string, epoch any) bool {\n\treturn cov.Complete && repochange.CredentialEpochCurrentByKey(key, epoch)\n}\n",
-}
-
 const changeTokenAPI = "package sourcesnapshot\nfunc ChangeToken() string { return \"\" }\n"
 
 // Only a worktree generation proves watch freshness. An editor replica
@@ -143,7 +131,7 @@ const changeTokenAPI = "package sourcesnapshot\nfunc ChangeToken() string { retu
 func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
 	t.Parallel()
 	const file = "internal/probe/probe.go"
-	const watchAPI = "package repochange\ntype Epoch struct{ Value uint64 }\nfunc CurrentEpoch() Epoch { return Epoch{} }\nfunc EpochCurrent(Epoch) bool { return true }\nfunc EpochCurrentByKey(Epoch) bool { return true }\nfunc Coverage() bool { return true }\nfunc DirWatched() bool { return true }\n"
+	const watchAPI = "package repochange\ntype Epoch struct{ Value uint64 }\nfunc CurrentEpoch() Epoch { return Epoch{} }\nfunc EpochCurrent(Epoch) bool { return true }\nfunc Coverage() bool { return true }\nfunc DirWatched() bool { return true }\n"
 	const imports = "package probe\nimport watch \"github.com/lycaon/lycaon/internal/repochange\"\n"
 	const source = imports +
 		"type editor struct { epoch int }\n" +
@@ -161,7 +149,6 @@ func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
 		{"watch.EpochCurrent(observed)", "watch.Coverage() && watch.EpochCurrent(observed)"},
 		{"uncovered{}.check() && epoch == observed", "covered{}.check() && epoch == observed"},
 		{"func() bool { a, b := epoch.Value, observed.Value; return a == b }()", "func() bool { a, b := state.epoch, captured.epoch; return a == b }()"},
-		{"watch.EpochCurrentByKey(observed)", "watch.DirWatched() && watch.EpochCurrentByKey(observed)"},
 		{"observed == watch.CurrentEpoch()", "watch.DirWatched() && observed == watch.CurrentEpoch()"},
 	} {
 		test := argumentCase{
@@ -252,8 +239,7 @@ func TestUnbuiltFilesNeedWatchTrust(t *testing.T) {
 // imported cross-package coverage delegation still pass.
 func TestEpochCoverageCallResolutionIgnoresUnimportedMethods(t *testing.T) {
 	t.Parallel()
-	worktree := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "epoch-fast-paths-consult-watch-coverage"))
-	credential := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "credential-epochs-consult-credential-coverage"))
+	rule := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "epoch-fast-paths-consult-watch-coverage"))
 	base := map[string]string{
 		"lycaon/internal/repochange/notify.go":    "package repochange\n\ntype Epoch struct{}\n\nfunc EpochCurrent(root string, epoch any) bool { return false }\nfunc Coverage(root string) bool { return false }\nfunc DirWatched(root string) bool { return false }\n",
 		"lycaon/internal/sourcesnapshot/token.go": changeTokenAPI,
@@ -270,35 +256,7 @@ func TestEpochCoverageCallResolutionIgnoresUnimportedMethods(t *testing.T) {
 	for name, tc := range map[string]struct {
 		extra map[string]string
 		want  invariantstest.Outcome
-		rule  invariants.Invariant
-		key   string
-		line  int
 	}{
-		"credential epoch guarded by credential coverage": {
-			extra: map[string]string{
-				"lycaon/internal/probe/probe.go": "package probe\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
-					"func fresh(k string, e any) bool { return repochange.CredentialCoverage(k).Complete && repochange.CredentialEpochCurrentByKey(k, e) }\n",
-			},
-			want: invariantstest.Passes,
-			rule: credential,
-		},
-		"credential epoch guarded only by worktree coverage": {
-			extra: map[string]string{
-				"lycaon/internal/probe/probe.go": "package probe\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
-					"func fresh(k string, e any) bool { return repochange.Coverage(k) && repochange.CredentialEpochCurrentByKey(k, e) }\n",
-			},
-			want: invariantstest.Violates,
-			rule: credential,
-			key:  "internal/probe/probe.go:fresh",
-			line: 5,
-		},
-		"worktree epoch guarded only by credential coverage": {
-			extra: map[string]string{
-				"lycaon/internal/probe/probe.go": "package probe\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
-					"func fresh(k string, e any) bool { return repochange.CredentialCoverage(k).Complete && repochange.EpochCurrent(k, e) }\n",
-			},
-			want: invariantstest.Violates,
-		},
 		"time.After with single unrelated After": {
 			extra: timeProbe,
 			want:  invariantstest.Violates,
@@ -404,16 +362,8 @@ func fresh(root string, epoch any) bool {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			files := invariantstest.With(invariantstest.With(base, credentialStreamFixture), tc.extra)
-			rule := tc.rule
-			if rule.Name == "" {
-				rule = worktree
-			}
-			result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
-			invariantstest.Expect(t, result, tc.want, 1)
-			if tc.key != "" {
-				invariantstest.ExpectSite(t, result.Violations, "internal/probe/probe.go", tc.line, tc.key)
-			}
+			files := invariantstest.With(base, tc.extra)
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, 1)
 		})
 	}
 }

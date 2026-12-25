@@ -6152,6 +6152,8 @@ export interface components {
             owner: string;
             digest: string;
             worker: string;
+            /** @description The worker round that holds or receives the table. */
+            round?: number;
             table: string;
             adopt: boolean;
             /** Format: int64 */
@@ -6369,7 +6371,10 @@ export interface components {
             checked_at: string;
             fingerprint: string;
         };
-        /** @enum {string} */
+        /**
+         * @description How much board detail a read renders.
+         * @enum {string}
+         */
         BoardDetailLevel: "status" | "compact" | "full" | "forensic";
         /** @description Present only when detail_level is forensic. Full worker job records for host debugging — not for routine coordination. */
         BoardForensicWorkers: {
@@ -11258,7 +11263,7 @@ export interface components {
          * @description What qualifies a worker's state.
          * @enum {string}
          */
-        WorkerStateReason: "queued" | "parked" | "approval_wait" | "prerequisite" | "result_unaccounted" | "changes_unresolved" | "no_report" | "recovery_required" | "withdrawn" | "session_unusable";
+        WorkerStateReason: "queued" | "parked" | "approval_wait" | "prerequisite" | "run_paused" | "result_unaccounted" | "changes_unresolved" | "no_report" | "recovery_required" | "withdrawn" | "session_unusable";
         /**
          * @description What became of a worker's latest result.
          * @enum {string}
@@ -12714,7 +12719,7 @@ export interface components {
          * @description Closed reason why the credential indexer is running the current step.
          * @enum {string}
          */
-        CredentialIndexingStepReason: "cold_admit" | "delta_refresh" | "full_refresh" | "coverage_repair" | "publication_wait";
+        CredentialIndexingStepReason: "cold_admit" | "delta_refresh" | "full_refresh";
         /** @description One attached root's credential-file pass that a session waits on. Counts cover the current pass and are observations, not a completion estimate. */
         CredentialIndexingProgress: {
             /** Format: uuid */
@@ -13969,7 +13974,7 @@ export interface components {
          * @description What one reviewed target of an approval subject is.
          * @enum {string}
          */
-        ApprovalTargetKind: "action" | "action_set" | "tool" | "host_resource" | "package" | "socket" | "destination" | "direct_ip" | "secret" | "secret_recipient" | "process_inventory" | "process" | "process_control" | "credential_store" | "host_execution" | "local_port" | "local_listen" | "loopback_connect" | "path" | "read_path" | "write_root" | "credential_file" | "key_material" | "control_plane_read" | "control_plane_write";
+        ApprovalTargetKind: "action" | "action_set" | "tool" | "host_resource" | "package" | "socket" | "destination" | "direct_ip" | "secret" | "secret_recipient" | "process_inventory" | "process" | "process_control" | "credential_store" | "host_execution" | "local_port" | "local_listen" | "loopback_connect" | "path" | "read_path" | "write_root" | "credential_file" | "key_material" | "control_plane_read" | "control_plane_write" | "records";
         /**
          * @description Registry identity the host resolved for a package target.
          * @enum {string}
@@ -14781,10 +14786,15 @@ export interface components {
             /** @enum {string} */
             phase: "queued" | "staged" | "installed" | "committed";
             /**
-             * @description Typed recovery state when a promotion step stopped and kept its phase.
+             * @description Typed reason why the promotion stopped and kept its phase.
              * @enum {string}
              */
-            recovery_code?: "draft_changed" | "destination_not_empty" | "cleanup_failed" | "removal_conflict" | "step_failed";
+            recovery_code?: "draft_changed" | "destination_not_empty" | "cleanup_failed" | "step_failed" | "store_failed";
+            /**
+             * @description What the save waits for while the project is in use.
+             * @enum {string}
+             */
+            waiting_for?: "chat" | "worker" | "changes" | "command" | "in_use";
             /** Format: date-time */
             updated_at: string;
         };

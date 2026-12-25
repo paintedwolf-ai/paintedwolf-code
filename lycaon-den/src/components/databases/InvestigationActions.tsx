@@ -138,7 +138,7 @@ export function InvestigationActions(props: Props) {
           options={offers().map((item) => ({
             value: item.digest,
             label: `${item.table} · ${item.adopt ? "from" : "to"} ${item.worker}`,
-            description: `Generation ${item.source_generation} · ${item.digest.slice(0, 8)}`,
+            description: `${item.round ? `Round ${item.round} · ` : ""}Generation ${item.source_generation} · ${item.digest.slice(0, 8)}`,
           }))}
           onValueChange={(digest) => {
             const item = offers().find((entry) => entry.digest === digest);

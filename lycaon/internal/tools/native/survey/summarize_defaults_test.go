@@ -31,7 +31,7 @@ func TestSummarizeDefaultFileRetainsSourceWithoutReferenceLeads(t *testing.T) {
 			writeFile(t, dir, "unrelated/caller.go", "package unrelated\nfunc Call() { Target() }\n")
 			tool := testSummarizeTool(t, dir)
 			tool.Catalog = sourcecatalog.New()
-			raw, err := tool.Run(context.Background(), map[string]any{"path": tc.path}, nativefixture.Context(dir))
+			raw, err := briefingJSON(context.Background(), tool, SummarizeRequest{Path: tc.path}, nativefixture.Context(dir))
 			testutil.FailErr(t, "summarize file with shipped caps", err)
 			resp := decodeSummarizeResponse(t, raw)
 			if len(resp.Pack.Identity) == 0 || len(resp.Pack.Skeleton) == 0 || len(resp.Anchors) == 0 {

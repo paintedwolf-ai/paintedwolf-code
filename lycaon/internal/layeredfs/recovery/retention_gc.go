@@ -56,11 +56,11 @@ type EvictionReport struct {
 
 // GarbageCollectionReport summarizes retained and collected objects across checkpoint and Git stores.
 type GarbageCollectionReport struct {
-	RetainedCheckpoints        []string
-	RetainedBlobs              []string
-	CollectedBlobs             []string
-	CollectedStagedCheckpoints []string
-	CollectedGitObjects        int
+	RetainedCheckpoints  []string
+	RetainedBlobs        []string
+	CollectedBlobs       []string
+	CollectedCheckpoints []string
+	CollectedGitObjects  int
 }
 
 // CommitCheckpointRetention publishes durable retention claims atomically with checkpoint publication.
@@ -98,7 +98,7 @@ func commitCheckpointRetention(_ context.Context, c *Coordinator, workerID, chec
 	}
 	cpPath := filepath.Join(c.cfg.CheckpointStore.RootDir(), "checkpoints", checkpointID)
 	return c.UpsertInventoryEntry(InventoryEntry{
-		ID:           "inv-checkpoint-" + checkpointID,
+		ID:           checkpointInventoryID(checkpointID),
 		Bucket:       BucketRetainedWorkerResults,
 		WorkerID:     workerID,
 		CheckpointID: checkpointID,
@@ -180,7 +180,7 @@ func listClaimsLocked(c *Coordinator) ([]RetentionClaim, error) {
 		}
 		var cl RetentionClaim
 		if err := decodeVersionedJSON(raw, &cl); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("claim %s: %w", d.Name(), err)
 		}
 		out = append(out, cl)
 	}
@@ -240,25 +240,4 @@ func evictDisposableWorkingMaterial(ctx context.Context, c *Coordinator, workerI
 		ReclaimedBytes: reclaimed,
 		RemovedPaths:   removed,
 	}, nil
-}
-
-// EvictCheckpoint removes an unreferenced checkpoint only if no active claim or stacked child references it.
-func (c *Coordinator) EvictCheckpoint(ctx context.Context, checkpointID string) error {
-	return evictCheckpoint(ctx, c, checkpointID)
-}
-
-func evictCheckpoint(ctx context.Context, c *Coordinator, checkpointID string) error {
-	referenced, _, err := collectReferencedSets(ctx, c)
-	if err != nil {
-		return err
-	}
-	if referenced[checkpointID] {
-		return fmt.Errorf("%w: %s", ErrEvictReferencedCheckpoint, checkpointID)
-	}
-	cpDir := filepath.Join(c.cfg.CheckpointStore.RootDir(), "checkpoints", checkpointID)
-	if err := os.RemoveAll(cpDir); err != nil {
-		return err
-	}
-	_ = os.Remove(filepath.Join(c.cfg.CheckpointStore.RootDir(), "retention", checkpointID+".json"))
-	return c.RemoveInventoryEntry("inv-checkpoint-" + checkpointID)
 }

@@ -312,7 +312,8 @@ func checkCoordinatorKicks(t *testing.T, s *Stock, report func(string)) {
 	requireRender(t, err)
 	sweep := newKickSweep(s, anchorReg, hoststate.NewRenderCache(), report)
 	sweep.envelopes = canonicalKickEnvelope
-	requireRender(t, sweep.coordinatorKicks(context.Background(), anchorReg, informKickIDs(anchorReg, "coordinator-", "session-agent-enabled"), reps))
+	ctx := context.Background()
+	requireRender(t, sweep.coordinatorKicks(ctx, anchorReg, informKickIDs(anchorReg, "coordinator-", "session-agent-enabled"), newCoordinatorRecipients(ctx, reps)))
 	requireCases(t, sweep.rendered, "coordinator kick renders")
 }
 
