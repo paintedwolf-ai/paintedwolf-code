@@ -193,10 +193,10 @@ func (s *Service) compileContext(scope Scope) search.CompileContext {
 
 // scopePopulated runs only when a query matched nothing.
 func (s *Service) scopePopulated(ctx context.Context, scope Scope) (bool, error) {
-	where := []string{"tombstoned = 0"}
-	scopeWhere, args := scope.ScopeSQL("project_id", "session_id", "root_session_id")
+	where := []string{"e.tombstoned = 0", search.ReportedRowPredicate}
+	scopeWhere, args := scope.ScopeSQL("e.project_id", "e.session_id", "e.root_session_id")
 	where = append(where, scopeWhere...)
-	query := "SELECT EXISTS(SELECT 1 FROM evidence_index WHERE " + strings.Join(where, " AND ") + ")"
+	query := "SELECT EXISTS(SELECT 1 FROM evidence_index e WHERE " + strings.Join(where, " AND ") + ")"
 	var exists int
 	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&exists); err != nil {
 		return false, fmt.Errorf("recall: probe scope: %w", err)

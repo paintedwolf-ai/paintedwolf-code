@@ -71,6 +71,16 @@ func InsertProjectRootWithID(t *testing.T, sqlDB store, projectID, rootID, path 
 	return rootID
 }
 
+// InsertScan records a scan in one state.
+func InsertScan(t testing.TB, sqlDB store, scanID string, status api.CodeScanStatus) {
+	t.Helper()
+	_, err := sqlDB.ExecContext(t.Context(), `
+		INSERT INTO code_scans (id, canonical_path, categories_json, status, created_at, reuse_key)
+		VALUES (?, '/scanned', '[]', ?, ?, ?)
+	`, scanID, status, formatTime(time.Now().UTC()), scanID)
+	testutil.FailErr(t, "insert scan", err)
+}
+
 // InsertDraftScratchRoot attaches the primary draft root.
 func InsertDraftScratchRoot(t *testing.T, sqlDB store, projectID string) (rootID, scratchPath string) {
 	t.Helper()

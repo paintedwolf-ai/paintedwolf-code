@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/search"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -60,7 +61,8 @@ func TestExportSearchResultsWritesRequestedFormat(t *testing.T) {
 func TestExportSearchResultsSARIFForScanFindings(t *testing.T) {
 	f := newSearchFixture(t)
 	p := f.addProject(t, "Scanner", "scanner-root", nil)
-	f.seedRow(t, search.IndexRow{ID: "scan-1", ProjectID: p.ID, Source: search.SourceFinding, HitKind: search.HitKindFinding,
+	testdbseed.InsertScan(t, f.database, "exported", wire.CodeScanStatusComplete)
+	f.seedRow(t, search.IndexRow{ID: "scan-1", ProjectID: p.ID, Source: search.SourceFinding, HitKind: search.HitKindFinding, SourceRef: "exported",
 		Kind: "scan", Shape: "artifact", Handle: "opengrep:test", Path: "src/a.go", Line: 4, Trust: "high",
 		Snippet: "scan export finding"})
 

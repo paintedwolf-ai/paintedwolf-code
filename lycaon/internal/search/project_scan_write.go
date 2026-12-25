@@ -13,7 +13,7 @@ import (
 )
 
 // ProjectCompletedScanTx indexes what a scan found, in the transaction that
-// completes it: a scan that ends without a result leaves nothing to find.
+// completes it, so a scan that ends without a result leaves no rows behind.
 func ProjectCompletedScanTx(ctx context.Context, tx *sql.Tx, scan *api.CodeScan, findings []api.SecurityFinding, completedAt time.Time) error {
 	projectID, err := resolveScanProjectID(ctx, tx, scan.DelegationID, scan.CanonicalPath)
 	if err != nil || projectID == "" {

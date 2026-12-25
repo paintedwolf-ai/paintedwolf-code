@@ -39,20 +39,20 @@ func LookupBySourceRef(ctx context.Context, database db.DBTX, projectID, sourceR
 	sessionID = strings.TrimSpace(sessionID)
 
 	query := `
-		SELECT COALESCE(hit_kind, ''), COALESCE(source_ref, ''), COALESCE(snippet, ''), COALESCE(session_id, ''), COALESCE(untrusted, 0), COALESCE(message_id, '')
-		FROM evidence_index
-		WHERE project_id = ? AND source_ref = ?`
+		SELECT COALESCE(e.hit_kind, ''), COALESCE(e.source_ref, ''), COALESCE(e.snippet, ''), COALESCE(e.session_id, ''), COALESCE(e.untrusted, 0), COALESCE(e.message_id, '')
+		FROM evidence_index e
+		WHERE e.project_id = ? AND e.source_ref = ? AND ` + ReportedRowPredicate
 	args := []any{projectID, sourceRef}
 	if hitKind != "" {
-		query += ` AND hit_kind = ?`
+		query += ` AND e.hit_kind = ?`
 		args = append(args, hitKind)
 	}
 	if sessionID != "" {
-		query += ` AND session_id = ?`
+		query += ` AND e.session_id = ?`
 		args = append(args, sessionID)
 	}
 	// Ambiguous coordinates prefer untrusted content, then newest timestamp and ID.
-	query += ` ORDER BY COALESCE(untrusted, 0) DESC, COALESCE(ts, '') DESC, id DESC LIMIT 1`
+	query += ` ORDER BY COALESCE(e.untrusted, 0) DESC, COALESCE(e.ts, '') DESC, e.id DESC LIMIT 1`
 
 	var out EvidenceSnippet
 	var untrusted int

@@ -1,6 +1,7 @@
 package search_test
 
 import (
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -90,6 +91,44 @@ func TestFinishedScanIndexesFindingsUnderItsScopesProject(t *testing.T) {
 		}
 		if !slices.Equal(indexed, want) {
 			t.Fatalf("scan %s indexed %v, want %v", tc.scanID, indexed, want)
+		}
+	}
+}
+
+// Index rows prove nothing by themselves: only a complete scan reports findings.
+func TestOnlyCompleteScansReportFindings(t *testing.T) {
+	database := testdbfixture.Open(t, "reported-findings.db")
+	testdbseed.InsertProject(t, database, testdbseed.DefaultProjectID)
+	var rows []search.IndexRow
+	for _, status := range api.AllCodeScanStatusValues() {
+		testdbseed.InsertScan(t, database, string(status), status)
+		rows = append(rows, search.ProjectScanFindings(testdbseed.DefaultProjectID, string(status),
+			[]api.SecurityFinding{{Message: "indexed finding"}}, "2026-01-01T00:00:00Z")...)
+	}
+	rows = append(rows, search.ProjectScanFindings(testdbseed.DefaultProjectID, "no such scan",
+		[]api.SecurityFinding{{Message: "indexed finding"}}, "2026-01-01T00:00:00Z")...)
+	tx, err := database.BeginTx(t.Context(), nil)
+	testutil.FailErr(t, "begin", err)
+	testutil.FailErr(t, "index findings", search.NewStore().UpsertRows(t.Context(), tx, rows))
+	testutil.FailErr(t, "commit", tx.Commit())
+
+	complete := string(api.CodeScanStatusComplete)
+	for _, query := range []string{"kind:finding", "source:finding indexed"} {
+		plan, err := search.CompileQuery(query, search.CompileContext{StoreOnly: true})
+		testutil.FailErr(t, "compile "+query, err)
+		report, err := search.NewStoreExecutor(database).Run(t.Context(),
+			search.PlanLeg{Executor: search.ExecutorStore, Cap: len(rows), Store: plan.Store})
+		testutil.FailErr(t, "run "+query, err)
+		if len(report.Hits) != 1 || report.Hits[0].SourceRef != complete {
+			t.Errorf("%s found %+v, want only the finding of the complete scan", query, report.Hits)
+		}
+	}
+	for _, row := range rows {
+		_, err := search.LookupBySourceRef(t.Context(), database, row.ProjectID, row.SourceRef, search.HitKindFinding, "")
+		if row.SourceRef == complete {
+			testutil.FailErr(t, "look up the finding of the complete scan", err)
+		} else if !errors.Is(err, search.ErrEvidenceNotFound) {
+			t.Errorf("lookup of scan %q = %v, want not found", row.SourceRef, err)
 		}
 	}
 }

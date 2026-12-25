@@ -40,7 +40,7 @@ func (o refusingOutbox) EnqueueTx(_ context.Context, _ *sql.Tx, _ api.EventTopic
 func (refusingOutbox) Notify() {}
 
 // Search finds what a scan reported only if the scan completed.
-func TestSearchFindsOnlyFindingsOfCompletedScans(t *testing.T) {
+func TestOnlyCompletedScansAreIndexed(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		refuse  bool
@@ -78,7 +78,7 @@ func TestSearchFindsOnlyFindingsOfCompletedScans(t *testing.T) {
 			testutil.FailErr(t, "count indexed findings", store.DB().QueryRowContext(t.Context(),
 				`SELECT COUNT(*) FROM evidence_index WHERE source_ref = 'searched'`).Scan(&indexed))
 			if indexed != tc.indexed {
-				t.Errorf("search finds %d findings of the scan, want %d", indexed, tc.indexed)
+				t.Errorf("the index holds %d findings of the scan, want %d", indexed, tc.indexed)
 			}
 		})
 	}
