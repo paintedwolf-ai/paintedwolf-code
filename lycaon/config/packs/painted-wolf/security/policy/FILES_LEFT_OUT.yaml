@@ -3,22 +3,30 @@ id: FILES_LEFT_OUT
 kind: policy
 on: tool.post_invoke
 selector: {}
-requires_facts: [paintedwolf.left_out_count, paintedwolf.left_out_locations]
+requires_facts: [paintedwolf.left_out_count, paintedwolf.left_out_locations, paintedwolf.copy_lacks_files]
 when: paintedwolf.left_out_count > 0
 effect: warn
 x-paintedwolf-category: informational
 x-paintedwolf-emit: guard:files_left_out
 message: This result leaves out sensitive files
-what: "Files and folders whose contents this result, copy or archive leaves out because each takes an answer of its own: {{ paintedwolf.left_out_count }}.{% if paintedwolf.left_out_locations %} They belong to: {{ paintedwolf.left_out_locations }}.{% endif %}"
-fix: If the work needs one of them, name its path in a call. The user is asked then, or the call is refused.
+what: "{% if paintedwolf.copy_lacks_files %}The copy or archive was made without{% else %}This result leaves out the contents of{% endif %} files and folders that each take an answer of their own: {{ paintedwolf.left_out_count }}.{% if paintedwolf.left_out_locations %} They belong to: {{ paintedwolf.left_out_locations }}.{% endif %}{% if paintedwolf.copy_lacks_files %} The command ends with a status other than 0 because the copy is not complete; what it could copy is there.{% endif %}"
+fix: If the work needs one of them, name its path in a call; the user is asked then, or the call is refused. The same command leaves them out again.
 x-paintedwolf-scenarios:
   - id: left_out
     vars:
       tool: command
       left_out_count: 3
       left_out_locations: ["A credential file", "A private key or certificate file"]
+      copy_lacks_files: false
+  - id: copy
+    vars:
+      tool: command
+      left_out_count: 2
+      left_out_locations: ["A private key or certificate file"]
+      copy_lacks_files: true
   - id: host_place
     vars:
       tool: command
       left_out_count: 1
       left_out_locations: []
+      copy_lacks_files: false
