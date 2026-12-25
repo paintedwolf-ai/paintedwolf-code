@@ -1286,11 +1286,13 @@ func testWorktreeChatPlannedWorkerWithBaseKeepsBase(t *testing.T) {
 
 	actor := workerrecords.Actor{SessionID: f.sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: f.sess.ID}
 	_, err := f.app.Workers.Records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "plan-worker-1"}, workerrecords.WorkerSpec{
-		Name:           "planned-stacked",
-		AgentType:      "implementer",
-		ScopeMode:      workerrecords.ScopeWrite,
-		WorkflowWorkID: "plan-leg-1",
-		Charter:        wire.WorkerTaskCharter{Goal: "planned work on base"},
+		Name:              "planned-stacked",
+		AgentType:         "implementer",
+		ScopeMode:         workerrecords.ScopeWrite,
+		WorkflowWorkID:    "plan-leg-1",
+		BlueprintPath:     ".paintedwolf/plan.md",
+		BlueprintRevision: "rev-1",
+		Charter:           wire.WorkerTaskCharter{Goal: "planned work on base"},
 	})
 	testutil.FailErr(t, "create planned worker", err)
 
