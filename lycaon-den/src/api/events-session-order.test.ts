@@ -290,6 +290,29 @@ describe("session event revision ordering", () => {
     expect(dispatched.invalidate).toHaveBeenCalledOnce();
   });
 
+  it("keeps accepted input through admission and preparation until the host settles", async () => {
+    const { store } = setup("agent", false);
+    const input = { kind: "prompt", operationId: "first", text: "Review", state: "accepted" } as const;
+    store.actions.holdPromptSubmission(sessionId, input.operationId);
+    store.actions.addPendingSend(sessionId, input);
+    store.actions.admitPromptSubmission(sessionId, input.operationId, 4, 3);
+
+    await deliver(store, [{ revision: 3, data: { status: "idle" } }]);
+    expect(store.state.pendingSends[sessionId]).toMatchObject([input]);
+
+    await deliver(store, [
+      { revision: 5, data: { status: "idle", started: true, prompt_pending: true } },
+      { revision: 6, data: { status: "busy", prompt_pending: true } },
+    ]);
+    expect(store.state.sessionActivity[sessionId]?.promptSubmissions).toBeUndefined();
+    expect(store.state.pendingSends[sessionId]).toMatchObject([input]);
+
+    await deliver(store, [{ revision: 7, data: {
+      status: "idle", idle_disposition: "turn_error", host_error: hostError,
+    } }]);
+    expect(store.state.pendingSends[sessionId]).toBeUndefined();
+  });
+
   it("shows an older error after resubscription without changing newer busy state", async () => {
     const { store, notices } = setup();
     const ui = { pending_workflow_start: null };
