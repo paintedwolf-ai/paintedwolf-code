@@ -18,7 +18,7 @@ import (
 type DatabaseWorkers interface {
 	// The last argument names a settled job to review; empty selects the
 	// child's current job.
-	// Without an active job the error is workercontext.ErrAssignmentEnded; any
+	// Without an active job the error is workercontext.ErrNoAssignment; any
 	// other is a read that failed.
 	DatabaseAssignment(ctx context.Context, project, parent, child, settled string) (string, int64, api.WorkerStatus, error)
 }
@@ -78,7 +78,7 @@ func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session, set
 		return databaseAssignment{}, err
 	}
 	if job := workercontext.Job(ctx); job != "" && job != id {
-		return databaseAssignment{}, workercontext.ErrAssignmentEnded
+		return databaseAssignment{}, workercontext.ErrNoAssignment
 	}
 	parent, err := m.store.Get(ctx, root.RootSessionID)
 	if err != nil {

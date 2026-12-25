@@ -18,7 +18,9 @@ import (
 
 // SkillsReadTool renders instructions and reads approved resources.
 type SkillsReadTool struct {
-	Skills       func(ctx context.Context, tctx tools.ToolContext) []skills.Skill
+	Skills func(ctx context.Context, tctx tools.ToolContext) []skills.Skill
+	// Withheld names the skills that exist and that this caller cannot use.
+	Withheld     func(ctx context.Context, tctx tools.ToolContext) []string
 	TemplateVars func(ctx context.Context, tctx tools.ToolContext) map[string]any
 	// PackConfiguration resolves settings for the skill's provider pack.
 	PackConfiguration func(ctx context.Context, tctx tools.ToolContext, packID string) map[string]any
@@ -62,6 +64,13 @@ func (t *SkillsReadTool) Run(ctx context.Context, args map[string]any, tctx tool
 	if isSkillEntryPath(exact, resource) {
 		resource = ""
 	}
+	withheld := ""
+	if exact == "" {
+		withheld = t.withheldSkill(ctx, tctx, need)
+	}
+	if withheld != "" && (resource != "" || strings.EqualFold(withheld, need)) {
+		return "", skillNotOffered(withheld)
+	}
 	if resource != "" && exact == "" {
 		return "", skillUnknown(need)
 	}
@@ -71,6 +80,9 @@ func (t *SkillsReadTool) Run(ctx context.Context, args map[string]any, tctx tool
 	}
 	names := outcome.Names()
 	if len(names) == 0 {
+		if withheld != "" {
+			return "", skillNotOffered(withheld)
+		}
 		if len(catalog) == 0 || outcome.Failure == "" {
 			return "", skillUnknown(need)
 		}
@@ -210,6 +222,19 @@ func (t *SkillsReadTool) catalog(ctx context.Context, tctx tools.ToolContext) []
 	return t.Skills(ctx, tctx)
 }
 
+// withheldSkill is the one withheld skill that need names.
+func (t *SkillsReadTool) withheldSkill(ctx context.Context, tctx tools.ToolContext, need string) string {
+	if t.Withheld == nil {
+		return ""
+	}
+	names := t.Withheld(ctx, tctx)
+	roster := make([]skills.Skill, 0, len(names))
+	for _, name := range names {
+		roster = append(roster, skills.Skill{Name: name})
+	}
+	return turnload.ExactSkill(need, roster)
+}
+
 func isSkillEntryPath(skillName, resource string) bool {
 	rel := strings.TrimSpace(resource)
 	for strings.HasPrefix(rel, "./") {
@@ -232,6 +257,12 @@ func isSkillEntryPath(skillName, resource string) bool {
 func skillUnknown(need string) error {
 	return safecmd.Reject(policycode.SkillUnknown, map[string]any{
 		"need": need,
+	})
+}
+
+func skillNotOffered(name string) error {
+	return safecmd.Reject(policycode.SkillNotOffered, map[string]any{
+		"name": name,
 	})
 }
 

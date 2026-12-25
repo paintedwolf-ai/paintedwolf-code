@@ -10,9 +10,9 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// ErrAssignmentEnded is a worker whose job was canceled, replaced or left
+// ErrNoAssignment is a worker whose job was canceled, replaced or left
 // without a live lease.
-var ErrAssignmentEnded = errors.New("worker assignment is no longer active")
+var ErrNoAssignment = errors.New("worker has no active assignment")
 
 type workerJobContextKey struct{}
 

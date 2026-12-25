@@ -199,6 +199,7 @@ var diagnosticSeverity = map[string]DiagnosticSeverity{
 	DiagProjectTrustOff:         SeverityWarning,
 	DiagSkillCatalogFull:        SeverityWarning,
 	DiagSkillShadowed:           SeverityWarning,
+	DiagSkillNeedUnknown:        SeverityWarning,
 	DiagSkillHostResourcesUnmet: SeverityWarning,
 	DiagMemberDisabled:          SeverityWarning,
 
@@ -272,6 +273,7 @@ const (
 	DiagSkillTemplateInvalid      = "skill_template_invalid"
 	DiagSkillCatalogFull          = "skill_catalog_full"
 	DiagSkillShadowed             = "skill_shadowed"
+	DiagSkillNeedUnknown          = "skill_need_unknown"
 	DiagSkillHostResourcesInvalid = "skill_host_resources_invalid"
 	DiagSkillHostResourcesUnmet   = "skill_host_resources_unmet"
 	DiagProjectScopeRefused       = "project_scope_refused"
@@ -317,6 +319,7 @@ var allDiagnosticCodes = []string{
 	DiagSkillTemplateInvalid,
 	DiagSkillCatalogFull,
 	DiagSkillShadowed,
+	DiagSkillNeedUnknown,
 	DiagSkillHostResourcesInvalid,
 	DiagSkillHostResourcesUnmet,
 	DiagProjectScopeRefused,

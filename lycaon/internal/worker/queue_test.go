@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -135,5 +136,33 @@ func TestDatabaseWorkerEligibility(t *testing.T) {
 		if valid(changed) {
 			t.Fatal("ineligible job retained authority")
 		}
+	}
+}
+
+// A worker without a job of its own is told apart from a job that cannot be read.
+func TestDatabaseAssignmentTellsNoJobFromAFailedRead(t *testing.T) {
+	q := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent", "child")
+	_, err := q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+		ID: "job", AgentType: "implementer", ParentSessionID: "parent", ChildSessionID: "child",
+		ProjectID: testdbseed.DefaultProjectID, Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "enqueue worker run", err)
+	assignment := func(ctx context.Context, child string) error {
+		_, _, _, err := q.reads.DatabaseAssignment(ctx, testdbseed.DefaultProjectID, "parent", child, "")
+		return err
+	}
+	for name, child := range map[string]string{"job not started": "child", "no job": "nobody"} {
+		if err := assignment(t.Context(), child); !errors.Is(err, workercontext.ErrNoAssignment) {
+			t.Errorf("%s: %v, want no assignment", name, err)
+		}
+	}
+	_, err = localClaim(t.Context(), q)
+	testutil.FailErr(t, "claim the job", err)
+	testutil.FailErr(t, "read the running job", assignment(t.Context(), "child"))
+
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	if err := assignment(stopped, "child"); err == nil || errors.Is(err, workercontext.ErrNoAssignment) {
+		t.Errorf("a read that failed answers %v", err)
 	}
 }

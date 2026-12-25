@@ -8,5 +8,10 @@ func CombineSkills(device []skills.Skill, deviceDiags []Diagnostic, project []sk
 	diags := append([]Diagnostic{}, deviceDiags...)
 	diags = append(diags, diagnosticsFromProjectNotes(projectNotes)...)
 	diags = append(diags, diagnosticsFromProjectNotes(mergeNotes)...)
+	for _, sk := range merged {
+		if sk.Project {
+			diags = append(diags, unknownNeedDiagnostics(sk)...)
+		}
+	}
 	return merged, diags
 }

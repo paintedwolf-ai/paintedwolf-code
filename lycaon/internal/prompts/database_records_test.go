@@ -87,6 +87,49 @@ func TestSessionRecordsRowFollowsReach(t *testing.T) {
 	}
 }
 
+// Missing records are reported to exactly the readers who would be told of them
+// otherwise. A rule that cannot be read denies nobody by itself.
+func TestMissingRecordsAreReportedToTheirReaders(t *testing.T) {
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "load shipped profiles", err)
+	vars := func(profileID string, host prompts.HostFacts) map[string]any {
+		host.Profiles, host.RootCount = profiles, 1
+		reader, err := prompts.NewReader(host, prompts.TurnProjection{ProfileID: profileID, Declared: true})
+		testutil.FailErr(t, "build "+profileID, err)
+		out, err := prompts.Vars(reader, nil)
+		testutil.FailErr(t, "vars", err)
+		return out
+	}
+	denials := map[string]map[recordrelations.Kind]bool{"nothing": nil, "everything": recordrelations.AllKinds()}
+	for _, kind := range recordrelations.Kinds() {
+		denials[string(kind)] = map[recordrelations.Kind]bool{kind: true}
+	}
+	reported, silent := 0, 0
+	for _, profile := range profiles {
+		for name, denied := range denials {
+			for _, gap := range []prompts.RecordsGap{"", prompts.RecordRulesUnread, prompts.RecordsUnread, prompts.RecordsNoAssignment} {
+				known := denied
+				if gap == prompts.RecordRulesUnread {
+					known = nil
+				}
+				_, readable := vars(profile.ID, prompts.HostFacts{DeniedRecordKinds: known, RecordsDatabase: "records"})["records_database"]
+				got, present := vars(profile.ID, prompts.HostFacts{DeniedRecordKinds: denied, RecordsGap: gap})["records_gap"]
+				if want := readable && gap != ""; present != want || present && got != string(gap) {
+					t.Errorf("%s with %s denied and gap %q: reported %v, want it %t", profile.ID, name, gap, got, want)
+				}
+				if present {
+					reported++
+				} else {
+					silent++
+				}
+			}
+		}
+	}
+	if reported == 0 || silent == 0 {
+		t.Fatalf("one state only: %d reported, %d silent", reported, silent)
+	}
+}
+
 // Reviews are named to a worker only while it holds one, since it can have no
 // rows of them otherwise.
 func TestReviewAssignmentNamesReviewRecords(t *testing.T) {

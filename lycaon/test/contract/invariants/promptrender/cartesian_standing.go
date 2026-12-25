@@ -2,6 +2,7 @@ package promptrender
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -626,9 +627,9 @@ func renderRecordGaps(ctx context.Context, s *Stock, sum *CartesianSummary) erro
 		return errors.New("command schema is unavailable")
 	}
 	for gap, denied := range map[prompts.RecordsGap]map[recordrelations.Kind]bool{
-		prompts.RecordRulesUnread:      recordrelations.AllKinds(),
-		prompts.RecordsUnread:          nil,
-		prompts.RecordsAssignmentEnded: nil,
+		prompts.RecordRulesUnread:   recordrelations.AllKinds(),
+		prompts.RecordsUnread:       nil,
+		prompts.RecordsNoAssignment: nil,
 	} {
 		reader, err := prompts.NewReader(prompts.HostFacts{
 			Profiles: s.Profiles, Schemas: s.Schemas, RootCount: 1, DeniedRecordKinds: denied, RecordsGap: gap,

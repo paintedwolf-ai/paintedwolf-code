@@ -266,8 +266,8 @@ func recordsGap(rulesRead bool, frame error) prompts.RecordsGap {
 	switch {
 	case !rulesRead:
 		return prompts.RecordRulesUnread
-	case errors.Is(frame, workercontext.ErrAssignmentEnded):
-		return prompts.RecordsAssignmentEnded
+	case errors.Is(frame, workercontext.ErrNoAssignment):
+		return prompts.RecordsNoAssignment
 	case frame != nil:
 		return prompts.RecordsUnread
 	}

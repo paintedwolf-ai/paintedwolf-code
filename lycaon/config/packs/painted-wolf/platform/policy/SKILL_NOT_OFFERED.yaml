@@ -1,0 +1,24 @@
+spec_version: "1.0"
+id: SKILL_NOT_OFFERED
+kind: schema
+on: tool.rejected
+selector:
+  tools:
+    - skills_read
+requires_facts: [paintedwolf.name, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "SKILL_NOT_OFFERED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:skills_read
+message: 'Skill {{ paintedwolf.name }} exists, but you cannot use it now.'
+what: Skill {{ paintedwolf.name }} exists, but you cannot use it now.
+cause: The skill depends on tools, records or host resources that you do not have.
+why: Its instructions would name steps you cannot take.
+fix: Continue the task without this skill.
+instead: Branch on Code SKILL_NOT_OFFERED; do not ask for this skill again unless your tools or access change
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      name: verify-a-change
+      profile: implement
+      tool: skills_read

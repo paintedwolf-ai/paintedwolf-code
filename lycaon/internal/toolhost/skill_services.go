@@ -28,6 +28,14 @@ func (r *SkillServices) SetSkillsCatalog(fn func(ctx context.Context, tctx tools
 	r.skillsReadTool.Skills = fn
 }
 
+// SetWithheldSkills installs the names of the skills a caller cannot use.
+func (r *SkillServices) SetWithheldSkills(fn func(ctx context.Context, tctx tools.ToolContext) []string) {
+	if r == nil || r.skillsReadTool == nil {
+		return
+	}
+	r.skillsReadTool.Withheld = fn
+}
+
 func (r *SkillServices) SetSkillTemplateVars(fn func(ctx context.Context, tctx tools.ToolContext) map[string]any) {
 	if r == nil || r.skillsReadTool == nil {
 		return

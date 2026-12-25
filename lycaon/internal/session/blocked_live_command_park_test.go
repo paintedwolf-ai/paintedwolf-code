@@ -170,7 +170,7 @@ func (unboundWorkerTasks) List(context.Context, string, ...api.WorkerStatus) ([]
 }
 
 func (unboundWorkerTasks) DatabaseAssignment(context.Context, string, string, string, string) (string, int64, api.WorkerStatus, error) {
-	return "", 0, "", workercontext.ErrAssignmentEnded
+	return "", 0, "", workercontext.ErrNoAssignment
 }
 
 type jobLister struct {

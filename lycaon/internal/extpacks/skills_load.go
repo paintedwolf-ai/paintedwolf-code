@@ -53,6 +53,9 @@ func LoadEffectiveSkills(eff *EffectiveCatalog) ([]skills.Skill, []Diagnostic) {
 		sk.UnitID = id
 		sk.PackID = u.WinnerPackID
 		sk.UserProvided = !eff.StockAuthority(u.WinnerPackID)
+		if sk.UserProvided {
+			diags = append(diags, unknownNeedDiagnostics(sk)...)
+		}
 		if at, ok := eff.UnitPath(id); ok {
 			dir := at.Parent()
 			sk.Dir = dir.String()

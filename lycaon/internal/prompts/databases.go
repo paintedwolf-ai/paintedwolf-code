@@ -68,12 +68,15 @@ const (
 	// RecordRulesUnread withholds every kind until the rules can be read.
 	RecordRulesUnread RecordsGap = "rules_unread"
 	RecordsUnread     RecordsGap = "records_unread"
-	// RecordsAssignmentEnded is a worker whose job is no longer active.
-	RecordsAssignmentEnded RecordsGap = "assignment_ended"
+	// RecordsNoAssignment is a worker without an active job.
+	RecordsNoAssignment RecordsGap = "no_assignment"
 )
 
 // forReader drops the gap for a reader who could query no records without it.
 func (g RecordsGap) forReader(profile sandbox.ToolProfile, denied map[recordrelations.Kind]bool, topology recordrelations.Topology) RecordsGap {
+	if g == "" {
+		return ""
+	}
 	if g == RecordRulesUnread {
 		denied = nil
 	}

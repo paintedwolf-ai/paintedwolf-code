@@ -91,16 +91,20 @@ func TestWiredSkillsCatalogFiltersStockSkillsByReaderReach(t *testing.T) {
 	restricted.Turn.TurnSurfaceID = ""
 	restricted.Turn.TurnOfferedToolNames = []string{"skills_read", "recall"}
 	restricted = withRequestReader(t, restricted)
-	out, err = rt.Registry.Run(t.Context(), "skills_read", map[string]any{"need": "research-current-information"}, restricted)
-	if err != nil {
+	// The refusal of a skill that exists differs from that of one that does not.
+	for need, want := range map[string]policycode.Code{
+		"research-current-information":                        policycode.SkillNotOffered,
+		"load research-current-information for the next step": policycode.SkillNotOffered,
+		"research-no-such-skill":                              policycode.SkillUnknown,
+	} {
+		out, err = rt.Registry.Run(t.Context(), "skills_read", map[string]any{"need": need}, restricted)
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != policycode.SkillUnknown {
-			testutil.FailErr(t, "run skills_read for restricted reader", err)
+		if !errors.As(err, &reject) || reject.Code != want {
+			t.Errorf("%q: got %v, want %s", need, err, want)
 		}
-		out = ""
-	}
-	if strings.Contains(out, reachableBody) {
-		t.Fatalf("restricted reader reached an unreachable skill:\n%s", out)
+		if strings.Contains(out, reachableBody) {
+			t.Fatalf("restricted reader reached an unreachable skill:\n%s", out)
+		}
 	}
 }
 
@@ -335,7 +339,7 @@ resources:
 				} else {
 					if admErr != nil {
 						var reject *toolrejection.ToolReject
-						if !errors.As(admErr, &reject) || reject.Code != policycode.SkillUnknown {
+						if !errors.As(admErr, &reject) || reject.Code != policycode.SkillNotOffered {
 							testutil.FailErr(t, "skills_read narrow admission", admErr)
 						}
 						admOut = ""

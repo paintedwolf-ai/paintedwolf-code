@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/app/security"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/harnessfixture"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -203,6 +204,36 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 	}, nil
 }
 
+// sessionSkills splits the session's skills into those its caller can use and
+// the names of those whose tools, tables or host resources it lacks.
+func sessionSkills(ctx context.Context, mgr *session.Host, tctx tools.ToolContext) (offered []skills.Skill, withheld []string) {
+	reader := tctx.Turn.Reader
+	if !reader.Valid() {
+		return nil, nil
+	}
+	roots := make([]string, 0, len(tctx.Source.Roots))
+	for _, r := range tctx.Source.Roots {
+		if path := strings.TrimSpace(r.Path); path != "" {
+			roots = append(roots, path)
+		}
+	}
+	sess, _ := mgr.Chats.Get(ctx, tctx.Identity.SessionID)
+	loaded, diags := mgr.Profiles.EffectiveSkillsForProfile(ctx, sess, tctx.Identity.Agent, roots)
+	for _, skill := range loaded {
+		if toolvocab.SkillToolsOfferedForReader(skill, reader) {
+			offered = append(offered, skill)
+		} else {
+			withheld = append(withheld, skill.Name)
+		}
+	}
+	for _, diag := range diags {
+		if diag.Code == extpacks.DiagSkillHostResourcesUnmet {
+			withheld = append(withheld, strings.TrimPrefix(diag.UnitID, "skills/"))
+		}
+	}
+	return offered, withheld
+}
+
 func wireSessionToolSources(mgr *session.Host, host *toolhost.Runtime, hostResources *hostresources.Service) {
 	if host != nil && host.Boundary != nil {
 		host.Boundary.SetProfileSource(func(ctx context.Context, sessionID string) []sandbox.ToolProfile {
@@ -233,25 +264,12 @@ func wireSessionToolSources(mgr *session.Host, host *toolhost.Runtime, hostResou
 			})
 		}
 		host.Skills.SetSkillsCatalog(func(ctx context.Context, tctx tools.ToolContext) []skills.Skill {
-			roots := make([]string, 0, len(tctx.Source.Roots))
-			for _, r := range tctx.Source.Roots {
-				if path := strings.TrimSpace(r.Path); path != "" {
-					roots = append(roots, path)
-				}
-			}
-			sess, _ := mgr.Chats.Get(ctx, tctx.Identity.SessionID)
-			loaded, _ := mgr.Profiles.EffectiveSkillsForProfile(ctx, sess, tctx.Identity.Agent, roots)
-			reader := tctx.Turn.Reader
-			if !reader.Valid() {
-				return nil
-			}
-			reachable := make([]skills.Skill, 0, len(loaded))
-			for _, skill := range loaded {
-				if toolvocab.SkillToolsOfferedForReader(skill, reader) {
-					reachable = append(reachable, skill)
-				}
-			}
-			return reachable
+			offered, _ := sessionSkills(ctx, mgr, tctx)
+			return offered
+		})
+		host.Skills.SetWithheldSkills(func(ctx context.Context, tctx tools.ToolContext) []string {
+			_, withheld := sessionSkills(ctx, mgr, tctx)
+			return withheld
 		})
 		host.Skills.SetSkillTemplateVars(func(ctx context.Context, tctx tools.ToolContext) map[string]any {
 			reader := tctx.Turn.Reader

@@ -154,7 +154,7 @@ func (r *TaskReads) DatabaseAssignment(ctx context.Context, project, parent, chi
 		return "", 0, "", err
 	}
 	if !ok {
-		return "", 0, "", workercontext.ErrAssignmentEnded
+		return "", 0, "", workercontext.ErrNoAssignment
 	}
 	return row.ID, row.Attempt, api.WorkerStatus(row.Status), nil
 }

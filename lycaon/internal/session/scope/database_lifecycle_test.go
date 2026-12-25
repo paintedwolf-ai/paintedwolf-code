@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -111,6 +112,8 @@ type databaseAuthorityStore struct {
 	root      api.Session
 	authority store.RootAuthority
 	err       error
+	// job is the error of the read of the worker's job.
+	job error
 }
 
 func (s *databaseAuthorityStore) Get(_ context.Context, id string) (*api.Session, error) {
@@ -123,7 +126,40 @@ func (s *databaseAuthorityStore) ResolveEffectiveMode(context.Context, string) (
 	return s.authority, s.err
 }
 func (s *databaseAuthorityStore) DatabaseAssignment(context.Context, string, string, string, string) (string, int64, api.WorkerStatus, error) {
-	return "job", 1, api.WorkerStatusRunning, nil
+	return "job", 1, api.WorkerStatusRunning, s.job
+}
+
+// Only a worker without an active job of its own is told so. A failed read stays one.
+func TestDatabaseAssignmentTellsNoJobFromAFailedRead(t *testing.T) {
+	failed := errors.New("read failed")
+	worker := api.Session{ID: "worker", ProjectID: "project", ParentSessionID: "root", RootSessionID: "root", OwnerPersonID: "owner", Mode: api.SessionModeAgent}
+	for name, tc := range map[string]struct {
+		job, root error
+		runs      string
+		want      error
+	}{
+		"active job":           {},
+		"active job, bound":    {runs: "job"},
+		"no active job":        {job: workercontext.ErrNoAssignment, want: workercontext.ErrNoAssignment},
+		"another job's run":    {runs: "replaced", want: workercontext.ErrNoAssignment},
+		"job unreadable":       {job: failed, want: failed},
+		"job and run unlike":   {job: failed, runs: "replaced", want: failed},
+		"root mode unreadable": {root: failed, job: workercontext.ErrNoAssignment, want: failed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			source := &databaseAuthorityStore{
+				root:      api.Session{ID: "root", ProjectID: "project", OwnerPersonID: "owner", Mode: api.SessionModeAgent},
+				authority: store.RootAuthority{RootSessionID: "root", Mode: api.SessionModeAgent},
+				err:       tc.root, job: tc.job,
+			}
+			service := New(source)
+			service.BindDatabaseWorkers(source)
+			_, err := service.databaseAssignment(workercontext.WithJob(t.Context(), tc.runs), &worker, "")
+			if !errors.Is(err, tc.want) {
+				t.Errorf("got %v, want %v", err, tc.want)
+			}
+		})
+	}
 }
 
 func TestDatabaseAssignmentRequiresVerifiedRootAuthority(t *testing.T) {
