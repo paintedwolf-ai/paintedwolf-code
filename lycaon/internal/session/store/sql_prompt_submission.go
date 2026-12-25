@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"time"
 
@@ -209,6 +210,22 @@ func claimPromptSubmissionsSQL(ctx context.Context, s *sqlCore, ids []string) ([
 	if len(ids) == 0 {
 		return []PromptSubmission{}, true, nil
 	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, false, fmt.Errorf("begin prompt submission claims: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	claimed, all, err := claimPromptSubmissionsTx(ctx, s, tx, ids)
+	if err != nil || !all {
+		return nil, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, false, fmt.Errorf("commit prompt submission claims: %w", err)
+	}
+	return claimed, true, nil
+}
+
+func claimPromptSubmissionsTx(ctx context.Context, s *sqlCore, tx *sql.Tx, ids []string) ([]PromptSubmission, bool, error) {
 	seen := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
 		if id == "" {
@@ -219,11 +236,6 @@ func claimPromptSubmissionsSQL(ctx context.Context, s *sqlCore, ids []string) ([
 		}
 		seen[id] = struct{}{}
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, false, fmt.Errorf("begin prompt submission claims: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
 	queries := s.queries.WithTx(tx)
 	out := make([]PromptSubmission, 0, len(ids))
 	for _, id := range ids {
@@ -248,10 +260,25 @@ func claimPromptSubmissionsSQL(ctx context.Context, s *sqlCore, ids []string) ([
 		}
 		out = append(out, *converted)
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, false, fmt.Errorf("commit prompt submission claims: %w", err)
-	}
 	return out, true, nil
+}
+
+// SettleSentPromptsTx completes the receipts of prompts whose message tx stores
+// inside the running turn.
+func (sub *sqlSubmissions) SettleSentPromptsTx(ctx context.Context, tx *sql.Tx, ids []string) error {
+	claimed, all, err := claimPromptSubmissionsTx(ctx, sub.core, tx, ids)
+	if err != nil {
+		return err
+	}
+	if !all {
+		return fmt.Errorf("the receipts of a sent prompt are no longer claimable")
+	}
+	for _, row := range claimed {
+		if err := finishPromptSubmission(ctx, sub.core.queries.WithTx(tx), row.ID, row.ClaimToken, PromptSubmissionComplete, "", PromptSubmissionFailure{}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // FinishPromptSubmission closes a matching fenced claim.
@@ -259,7 +286,11 @@ func (sub *sqlSubmissions) FinishPromptSubmission(ctx context.Context, id, claim
 	if status != PromptSubmissionComplete && status != PromptSubmissionFailed && status != PromptSubmissionInterrupted {
 		return fmt.Errorf("invalid terminal prompt submission status %q", status)
 	}
-	rows, err := sub.core.queries.FinishPromptSubmission(ctx, db.FinishPromptSubmissionParams{
+	return finishPromptSubmission(ctx, sub.core.queries, id, claimToken, status, resultJSON, failure)
+}
+
+func finishPromptSubmission(ctx context.Context, queries *db.Queries, id, claimToken string, status PromptSubmissionStatus, resultJSON string, failure PromptSubmissionFailure) error {
+	rows, err := queries.FinishPromptSubmission(ctx, db.FinishPromptSubmissionParams{
 		Status: string(status), ResultJson: db.NullString(resultJSON),
 		Error: failure.Message, ErrorCode: failure.Code,
 		CompletedAt: db.NullString(time.Now().UTC().Format(time.RFC3339Nano)),

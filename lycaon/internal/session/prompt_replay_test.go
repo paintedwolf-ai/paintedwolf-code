@@ -1,14 +1,19 @@
 package session
 
 import (
+	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -121,6 +126,77 @@ func TestARecoveredPromptIsEitherADraftOrAlreadyAsked(t *testing.T) {
 					t.Errorf("prompt %d ended %s: %s", i, row.Status, row.Error)
 				}
 			}
+		})
+	}
+}
+
+type refusedSettlement struct {
+	store.SubmissionRepository
+	err error
+}
+
+func (s *refusedSettlement) SettleSentPromptsTx(ctx context.Context, tx *sql.Tx, ids []string) error {
+	return errors.Join(s.SubmissionRepository.SettleSentPromptsTx(ctx, tx, ids), s.err)
+}
+
+// Prompts sent into a running turn are stored and settled in one write, so a
+// crash leaves them either waiting or asked.
+func TestASentPromptIsStoredTogetherWithItsReceipts(t *testing.T) {
+	for linked := range 3 {
+		t.Run(fmt.Sprint(linked+1), func(t *testing.T) {
+			ctx := t.Context()
+			repos := storetest.New(t, testdbseed.DefaultProjectID)
+			settlement := &refusedSettlement{SubmissionRepository: repos.Submissions, err: errors.New("the write stops here")}
+			repos.Submissions = settlement
+			mgr := newTestManagerWithStore(t, repos)
+			sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			testutil.FailErr(t, "mark session busy", repos.Sessions.UpdateSession(ctx, sess.ID, func(current *api.Session) {
+				current.Status = api.SessionStatusBusy
+			}))
+			var ids, texts []string
+			for i := range linked + 1 {
+				text := fmt.Sprintf("Prompt %d.", i+1)
+				row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), text, promptinput.Input{TurnKind: turnkind.User, Text: text})
+				testutil.FailErr(t, "admit the prompt", err)
+				testutil.FailErr(t, "place the draft", mgr.Submissions.RouteDraft(ctx, row, text))
+				ids, texts = append(ids, row.ID), append(texts, text)
+			}
+			draft := mgr.Chats.Drafts.Snapshot(sess.ID)
+			if linked > 0 {
+				draft, err = mgr.Chats.Drafts.Link(ctx, sess.ID, draft.Revision, ids)
+				testutil.FailErr(t, "link the drafts", err)
+			}
+			_, err = mgr.Chats.Drafts.Send(ctx, sess.ID, draft.Revision)
+			testutil.FailErr(t, "send the drafts", err)
+
+			check := func(messages []string, status store.PromptSubmissionStatus) {
+				t.Helper()
+				stored, err := repos.Transcript.GetMessages(ctx, sess.ID)
+				testutil.FailErr(t, "read the messages", err)
+				var got []string
+				for _, message := range stored {
+					got = append(got, message.Content)
+				}
+				if !slices.Equal(got, messages) {
+					t.Errorf("messages = %q, want %q", got, messages)
+				}
+				for i, id := range ids {
+					row, err := repos.Submissions.GetPromptSubmission(ctx, id)
+					testutil.FailErr(t, "read the receipt", err)
+					if row.Status != status {
+						t.Errorf("receipt %d is %s, want %s", i, row.Status, status)
+					}
+				}
+			}
+			if _, err := mgr.Submissions.TakeSend(ctx, sess.ID); !errors.Is(err, settlement.err) {
+				t.Fatalf("send with a stopped write = %v", err)
+			}
+			check(nil, store.PromptSubmissionQueued)
+			settlement.err = nil
+			_, err = mgr.Submissions.TakeSend(ctx, sess.ID)
+			testutil.FailErr(t, "send again", err)
+			check([]string{strings.Join(texts, "\n\n")}, store.PromptSubmissionComplete)
 		})
 	}
 }

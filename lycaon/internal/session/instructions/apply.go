@@ -38,7 +38,7 @@ func (m *Service) Apply(ctx context.Context, id string, in promptinput.Input) (s
 		}
 	}
 	if in.Continuation {
-		_, err := m.transcript.AppendContinuation(ctx, id, in)
+		_, err := m.transcript.AppendContinuation(ctx, id, in, nil)
 		return "", err
 	}
 	userMsg := api.Message{
