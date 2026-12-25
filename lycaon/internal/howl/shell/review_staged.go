@@ -347,10 +347,11 @@ func reserveDestructiveCheckpoint(ctx context.Context, s *session, summary Stage
 }
 
 func estimateTableCheckpointBytes(ctx context.Context, c *sql.Conn, tableName string) (int64, error) {
-	cols, err := storedColumns(ctx, c, tableName)
+	stored, err := storedColumns(ctx, c, tableName)
 	if err != nil {
 		return 0, err
 	}
+	cols := stored.all()
 	if len(cols) == 0 {
 		return 4096, nil
 	}
