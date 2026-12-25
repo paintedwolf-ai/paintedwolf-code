@@ -255,7 +255,7 @@ func snapshotInventory(
 	roots := []sourcecatalog.Root{root}
 	snapshot, fresh, err := catalog.ObserveWithin(ctx, projectID, roots, safecmd.SurveyCatalogJoin)
 	if err != nil {
-		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		if ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, sourcecatalog.ErrRefreshUnresolved)) {
 			// Serve the last complete generation as stale under continuous write churn.
 			current := catalog.Current(ctx, projectID, roots)
 			if current.State == sourcecatalog.StateReady {

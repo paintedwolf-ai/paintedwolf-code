@@ -87,24 +87,32 @@ func runLayoutProbe(
 		records, folded := renderLayoutGroups(probe.Label, displayBase, groups, groupCap)
 		return records, 1, ProbeCoverage{Altitude: layoutAltitude(base), Resolution: "root_metadata", InventoryState: "not_needed", EntriesExamined: 1, InventoryEntries: 1, Groups: 1, GroupsFolded: folded}, nil
 	}
-	catalog := scope.SourceCatalog
-	if catalog == nil {
-		catalog = sourcecatalog.Process()
+	observer := scope.layoutObserver
+	if observer == nil {
+		catalog := scope.SourceCatalog
+		if catalog == nil {
+			catalog = sourcecatalog.Process()
+		}
+		observer = catalog
 	}
 	roots := []sourcecatalog.Root{{ID: root.ID, Path: root.Path}}
 	joinCtx, cancel := context.WithTimeout(ctx, layoutCatalogJoinBudget)
-	snapshot, joinErr := catalog.Observe(joinCtx, scope.ToolCtx.Identity.ProjectID, roots)
+	snapshot, joinErr := observer.Observe(joinCtx, scope.ToolCtx.Identity.ProjectID, roots)
 	cancel()
 	if joinErr != nil && ctx.Err() != nil {
 		return nil, 0, ProbeCoverage{}, ctx.Err()
 	}
-	if joinErr != nil && !errors.Is(joinCtx.Err(), context.DeadlineExceeded) {
+	if joinErr != nil && !errors.Is(joinCtx.Err(), context.DeadlineExceeded) && !errors.Is(joinErr, sourcecatalog.ErrRefreshUnresolved) {
 		return nil, 0, ProbeCoverage{}, joinErr
 	}
 	if joinErr == nil && layoutSnapshotCovers(snapshot, root.ID, base) {
 		return layoutRecordsFromSnapshot(ctx, probe.Label, snapshot, root.ID, base, displayBase, readFilter, groupCap, scope.LayoutDepth)
 	}
-	return shallowLayoutRecords(probe.Label, resolved.Abs, base, displayBase, snapshot.State, readFilter, groupCap)
+	state := snapshot.State
+	if state == "" || (joinErr != nil && state == sourcecatalog.StateReady) {
+		state = sourcecatalog.StateWarming
+	}
+	return shallowLayoutRecords(probe.Label, resolved.Abs, base, displayBase, state, readFilter, groupCap)
 }
 
 func layoutFileRecord(label, rel string, info os.FileInfo) []evidence.Record {
