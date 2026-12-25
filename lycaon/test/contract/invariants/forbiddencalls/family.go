@@ -73,7 +73,7 @@ var Family = invariants.Family{Name: "forbidden-calls", Invariants: slices.Conca
 	persistence,
 	serveWiring,
 	serviceEnds,
-	waitResults,
+	silentWaits,
 	prompts,
 	readerFacts,
 	reviewFacts,
