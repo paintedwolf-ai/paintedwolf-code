@@ -50,8 +50,8 @@ var writeDoor = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Package("internal/tools/writescope"), invariants.Package("internal/sandbox")},
 	Check: func(r *invariants.Run) {
 		targets := []invariants.Identity{
-			{Pkg: "github.com/lycaon/lycaon/internal/sandbox", Name: "AssertWriteScope"},
-			{Pkg: "github.com/lycaon/lycaon/internal/sandbox", Name: "AssertNamedWriteScope"},
+			{Pkg: "github.com/lycaon/lycaon/internal/sandbox", Recv: "Boundary", Name: "AssertWriteScope"},
+			{Pkg: "github.com/lycaon/lycaon/internal/sandbox", Recv: "Boundary", Name: "AssertNamedWriteScope"},
 		}
 		calls := 0
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
