@@ -3341,9 +3341,11 @@ CREATE TABLE IF NOT EXISTS evidence_records (
     survey INTEGER NOT NULL DEFAULT 0,
     superseded_by TEXT,
     -- Owning workspace root ID for path (scope-relative); '' marks legacy
-    -- rows whose path is a normalized token under no attached root. Declared
-    -- last so the shipped-store ALTER backfill yields the same column order.
+    -- rows whose path is a normalized token under no attached root.
     root_id TEXT NOT NULL DEFAULT '',
+    -- NULL when an earlier release stored the record without its time. Columns
+    -- stand in the order an upgrade adds them.
+    recorded_at TEXT CHECK (recorded_at != ''),
     PRIMARY KEY (session_id, handle)
 ) STRICT, WITHOUT ROWID;
 
