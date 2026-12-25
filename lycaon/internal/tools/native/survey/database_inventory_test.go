@@ -408,4 +408,34 @@ func TestDatabaseInventoryPartialScanConfirmsReadFiles(t *testing.T) {
 			t.Fatalf("Files() after modifying read file in partial project = %v, want ErrRevoked", err)
 		}
 	})
+
+	t.Run("FilesAt oversized file with late notice returns partial", func(t *testing.T) {
+		root := t.TempDir()
+		ctx := t.Context()
+		testutil.FailErr(t, "write huge", os.WriteFile(filepath.Join(root, "huge.go"), oversized, 0o600))
+		tc := testfixture.Context(root)
+		tc.Identity.ProjectID = "p"
+		v, _, _ := scopedSource(t, root, tc)
+		defer v.Close()
+		v.Catalog = sourcecatalog.New()
+		baseFilter := v.Scope.Filter
+		notified := false
+		v.Scope.Filter = func(rel string, dir bool) bool {
+			if !notified && rel == "huge.go" {
+				notified = true
+				notifyWatcherChange(ctx, root)
+			}
+			if baseFilter == nil {
+				return true
+			}
+			return baseFilter(rel, dir)
+		}
+		files, err := v.FilesAt(ctx, "huge.go")
+		if !errors.Is(err, graph.ErrInventoryPartial) {
+			t.Fatalf("FilesAt(huge.go) = %v, want ErrInventoryPartial", err)
+		}
+		if len(files) != 0 || !notified {
+			t.Fatalf("files=%+v notified=%v, want empty and notified", files, notified)
+		}
+	})
 }
