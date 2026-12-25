@@ -18,13 +18,12 @@ import (
 )
 
 // CopyTreeRecorder receives callbacks as CopyTreeExact writes entries into
-// destination, so callers can persist a host-owned record of complete and
-// in-progress writes.
+// destination.
 type CopyTreeRecorder struct {
 	OnRootCreated func(stageID string) error
 	OnDir         func(rel string) error
 	OnSymlink     func(rel, target string) error
-	OnFileStart   func(rel, fileID string, sourceSize int64) error
+	OnFileCreated func(rel string) error
 	AfterChunk    func(rel string, written int64) error
 	OnFileDone    func(rel, sha256Hex string, size int64) error
 }
@@ -111,7 +110,7 @@ func copyTreeExact(ctx context.Context, sourcePath string, source, destination *
 			}
 			return sandbox.SurveyContinue, nil
 		case info.Mode().IsRegular():
-			return sandbox.SurveyContinue, copyRegularFileExact(ctx, source, destination, rel, info.Mode().Perm(), info.Size(), rec)
+			return sandbox.SurveyContinue, copyRegularFileExact(ctx, source, destination, rel, info.Mode().Perm(), rec)
 		default:
 			return sandbox.SurveyContinue, fmt.Errorf("unsupported file type: %s", rel)
 		}
@@ -133,7 +132,6 @@ func copyRegularFileExact(
 	source, destination *os.Root,
 	path string,
 	mode os.FileMode,
-	size int64,
 	rec *CopyTreeRecorder,
 ) error {
 	input, err := source.Open(path)
@@ -146,13 +144,8 @@ func copyRegularFileExact(
 		return err
 	}
 	slashRel := filepath.ToSlash(path)
-	if rec != nil && rec.OnFileStart != nil {
-		fileID, idErr := fspath.FileIdentity(output)
-		if idErr != nil {
-			_ = output.Close()
-			return idErr
-		}
-		if err := rec.OnFileStart(slashRel, fileID, size); err != nil {
+	if rec != nil && rec.OnFileCreated != nil {
+		if err := rec.OnFileCreated(slashRel); err != nil {
 			_ = output.Close()
 			return err
 		}

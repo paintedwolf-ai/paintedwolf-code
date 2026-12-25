@@ -90,11 +90,13 @@ func promotionMatrixInterruptions() []promotionInterruption {
 				// partial copy (completed idea.txt + in-progress notes/a.md) and host
 				// stage record remain on disk.
 				engine := NewPromotionEngine(reg, nil)
-				engine.copyAfterChunk = func(rel string, _ int64) error {
-					if rel == "notes/a.md" {
-						return errPromotionCrash
-					}
-					return nil
+				engine.stageHooks = &stageTestHooks{
+					afterChunk: func(rel string, _ int64) error {
+						if rel == "notes/a.md" {
+							return errPromotionCrash
+						}
+						return nil
+					},
 				}
 				if _, err := engine.Run(t.Context(), f.projectID); !errors.Is(err, errPromotionCrash) {
 					t.Fatalf("partial copy run error = %v want crash", err)
@@ -434,36 +436,56 @@ func TestToAPIDerivesWaitingForFromCancelRequestedFirst(t *testing.T) {
 	}
 }
 
-// TestPromotionCancelWithReservationGoneAtEachPhase verifies that when the
-// reserved chosen folder was moved away, cancel never reports success while the
-// chosen folder is missing or still holds the installed copy — both directly
-// and after a restart.
+// TestPromotionCancelWithReservationGoneAtEachPhase verifies that:
+//   - At queued and at staged before the first rename, deleting or replacing
+//     the empty chosen folder does NOT block cancel (nothing was ever installed).
+//   - From staged on once neither reservation nor prepared copy exists (so the
+//     installed copy may lie in the chosen folder), cancel refuses if the chosen
+//     folder's identity is not back, keeping record and files and naming the
+//     folder — both directly and after a restart.
 func TestPromotionCancelWithReservationGoneAtEachPhase(t *testing.T) {
 	cases := []struct {
-		name      string
-		committed bool
-		// setup moves the promotion to this phase and removes the reservation,
-		// returning the path of the preserved files (StagePath or DestinationPath).
-		setup func(t *testing.T, f *promotionCrashFixture, reg *SQLRegistry) (preservedDir string)
+		name           string
+		committed      bool
+		expectCanceled bool
+		setup          func(t *testing.T, f *promotionCrashFixture, reg *SQLRegistry) (preservedDir string)
 	}{
 		{
-			name: "queued/reservation_gone",
-			setup: func(t *testing.T, f *promotionCrashFixture, reg *SQLRegistry) string {
-				stopPromotionAt(t, f, reg, string(PromotionStaged), false)
-				stage, reservation := promotionPaths(f.projectID, f.destination)
-				testutil.FailErr(t, "reserve destination", os.Rename(f.destination, reservation))
-				testutil.FailErr(t, "move reservation away", os.Rename(reservation, filepath.Join(t.TempDir(), "moved-chosen")))
-				return stage
+			name:           "queued/chosen_folder_deleted",
+			expectCanceled: true,
+			setup: func(t *testing.T, f *promotionCrashFixture, _ *SQLRegistry) string {
+				testutil.FailErr(t, "delete chosen folder", os.Remove(f.destination))
+				return ""
 			},
 		},
 		{
-			name: "staged/after_reserve_reservation_gone",
+			name:           "queued/chosen_folder_replaced",
+			expectCanceled: true,
+			setup: func(t *testing.T, f *promotionCrashFixture, _ *SQLRegistry) string {
+				testutil.FailErr(t, "remove chosen folder", os.Remove(f.destination))
+				testutil.FailErr(t, "replace chosen folder", os.Mkdir(f.destination, 0o700))
+				testutil.FailErr(t, "write user file in replacement", os.WriteFile(filepath.Join(f.destination, "theirs.txt"), []byte("keep"), 0o600))
+				return f.destination
+			},
+		},
+		{
+			name:           "staged/before_first_rename_chosen_folder_deleted",
+			expectCanceled: true,
 			setup: func(t *testing.T, f *promotionCrashFixture, reg *SQLRegistry) string {
 				stopPromotionAt(t, f, reg, string(PromotionStaged), true)
-				stage, reservation := promotionPaths(f.projectID, f.destination)
-				testutil.FailErr(t, "reserve destination", os.Rename(f.destination, reservation))
-				testutil.FailErr(t, "move reservation away", os.Rename(reservation, filepath.Join(t.TempDir(), "moved-chosen")))
-				return stage
+				testutil.FailErr(t, "delete chosen folder", os.Remove(f.destination))
+				return ""
+			},
+		},
+		{
+			name:           "staged/before_first_rename_chosen_folder_replaced",
+			expectCanceled: true,
+			setup: func(t *testing.T, f *promotionCrashFixture, reg *SQLRegistry) string {
+				stopPromotionAt(t, f, reg, string(PromotionStaged), true)
+				testutil.FailErr(t, "remove chosen folder", os.Remove(f.destination))
+				testutil.FailErr(t, "replace chosen folder", os.Mkdir(f.destination, 0o700))
+				testutil.FailErr(t, "write user file in replacement", os.WriteFile(filepath.Join(f.destination, "theirs.txt"), []byte("keep"), 0o600))
+				return f.destination
 			},
 		},
 		{
@@ -509,9 +531,21 @@ func TestPromotionCancelWithReservationGoneAtEachPhase(t *testing.T) {
 					reg = f.reopen(t)
 				}
 				engine := NewPromotionEngine(reg, nil)
-				_, err := engine.Cancel(t.Context(), f.projectID)
+				p, err := engine.Cancel(t.Context(), f.projectID)
 				if tc.committed {
 					assertCancelRefusedCommitted(t, f, reg, err)
+					return
+				}
+				if tc.expectCanceled {
+					testutil.FailErr(t, "cancel without installed copy", err)
+					if !p.IsDraft || p.Promotion != nil || p.LeftoverDraft != "" {
+						t.Fatalf("canceled project = %#v want clean draft", p)
+					}
+					if preservedDir != "" {
+						if got, readErr := os.ReadFile(filepath.Join(preservedDir, "theirs.txt")); readErr != nil || string(got) != "keep" {
+							t.Fatalf("replacement folder user file = %q err=%v", got, readErr)
+						}
+					}
 					return
 				}
 				if err == nil {
@@ -520,7 +554,6 @@ func TestPromotionCancelWithReservationGoneAtEachPhase(t *testing.T) {
 				if !strings.Contains(err.Error(), f.destination) {
 					t.Fatalf("cancel error %q does not name chosen folder %q", err.Error(), f.destination)
 				}
-				// Record and files must stay, including across a subsequent restart.
 				reg = f.reopen(t)
 				stored, getErr := reg.GetPromotion(t.Context(), f.projectID)
 				testutil.FailErr(t, "promotion record must remain", getErr)
@@ -530,7 +563,6 @@ func TestPromotionCancelWithReservationGoneAtEachPhase(t *testing.T) {
 				if got, readErr := os.ReadFile(filepath.Join(preservedDir, "idea.txt")); readErr != nil || string(got) != "idea" {
 					t.Fatalf("preserved copy at %q was lost or altered: got=%q err=%v", preservedDir, got, readErr)
 				}
-				// A second cancel (or Run) after restart also refuses and names the folder.
 				_, retryErr := NewPromotionEngine(reg, nil).Run(t.Context(), f.projectID)
 				if retryErr == nil || !strings.Contains(retryErr.Error(), f.destination) {
 					t.Fatalf("retry after restart error = %v want error naming %q", retryErr, f.destination)

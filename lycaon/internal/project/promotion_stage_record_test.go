@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -37,12 +38,14 @@ func TestRealMidFileInterruptionResumesCancelsAndPreservesUserFiles(t *testing.T
 
 				engine := NewPromotionEngine(reg, nil)
 				var stoppedAt int64
-				engine.copyAfterChunk = func(rel string, written int64) error {
-					if rel == "large.bin" && written < int64(len(largeBody)) {
-						stoppedAt = written
-						return errPromotionCrash
-					}
-					return nil
+				engine.stageHooks = &stageTestHooks{
+					afterChunk: func(rel string, written int64) error {
+						if rel == "large.bin" && written < int64(len(largeBody)) {
+							stoppedAt = written
+							return errPromotionCrash
+						}
+						return nil
+					},
 				}
 				if _, err := engine.Run(t.Context(), f.projectID); !errors.Is(err, errPromotionCrash) {
 					t.Fatalf("mid-file run error = %v want crash", err)
@@ -100,11 +103,13 @@ func TestDraftChangedAfterQueuedCopyResumesCancelsAndPreservesUserFiles(t *testi
 					testutil.FailErr(t, "write 64KiB draft file", os.WriteFile(filepath.Join(f.source, "large.bin"), largeBody, 0o600))
 					if partial {
 						engine := NewPromotionEngine(reg, nil)
-						engine.copyAfterChunk = func(rel string, written int64) error {
-							if rel == "large.bin" && written < int64(len(largeBody)) {
-								return errPromotionCrash
-							}
-							return nil
+						engine.stageHooks = &stageTestHooks{
+							afterChunk: func(rel string, written int64) error {
+								if rel == "large.bin" && written < int64(len(largeBody)) {
+									return errPromotionCrash
+								}
+								return nil
+							},
 						}
 						if _, err := engine.Run(t.Context(), f.projectID); !errors.Is(err, errPromotionCrash) {
 							t.Fatalf("partial copy error = %v want crash", err)
@@ -178,11 +183,6 @@ func TestFailedGitInitResumesCancelsAndGuardsGitDirectory(t *testing.T) {
 				}
 				userPath := filepath.Join(stage, filepath.FromSlash(userFileRel))
 				testutil.FailErr(t, "write user file", os.WriteFile(userPath, []byte("keep me"), 0o600))
-				got, err = reg.Get(t.Context(), f.projectID)
-				testutil.FailErr(t, "get project with user file", err)
-				if got.LeftoverDraft != stage {
-					t.Fatalf("leftover draft = %q want %q once user file exists", got.LeftoverDraft, stage)
-				}
 				engine := NewPromotionEngine(reg, workingInit)
 				if doCancel {
 					if _, err := engine.Cancel(t.Context(), f.projectID); err == nil {
@@ -192,6 +192,11 @@ func TestFailedGitInitResumesCancelsAndGuardsGitDirectory(t *testing.T) {
 					if _, err := engine.Run(t.Context(), f.projectID); err == nil {
 						t.Fatal("run deleted user file after failed git init")
 					}
+				}
+				got, err = reg.Get(t.Context(), f.projectID)
+				testutil.FailErr(t, "get project after refused action", err)
+				if got.LeftoverDraft != stage {
+					t.Fatalf("leftover draft = %q want %q once removal was refused", got.LeftoverDraft, stage)
 				}
 				if data, readErr := os.ReadFile(userPath); readErr != nil || string(data) != "keep me" {
 					t.Fatalf("user file at %q = %q err=%v", userPath, data, readErr)
@@ -217,10 +222,13 @@ func TestFailedStageFlushDoesNotReportHostCopyAsLeftover(t *testing.T) {
 	}
 	stage, _ := promotionPaths(f.projectID, f.destination)
 	testutil.FailErr(t, "place user file in stage", os.WriteFile(filepath.Join(stage, "theirs.txt"), []byte("keep"), 0o600))
+	if _, runErr := NewPromotionEngine(reg, nil).Run(t.Context(), f.projectID); runErr == nil {
+		t.Fatal("run deleted user file placed after failed flush")
+	}
 	got, err = reg.Get(t.Context(), f.projectID)
-	testutil.FailErr(t, "get project with user file", err)
+	testutil.FailErr(t, "get project after refused run", err)
 	if got.LeftoverDraft != stage {
-		t.Fatalf("leftover draft = %q want %q once user file exists", got.LeftoverDraft, stage)
+		t.Fatalf("leftover draft = %q want %q once removal was refused", got.LeftoverDraft, stage)
 	}
 }
 
@@ -356,5 +364,193 @@ func TestPromotionCancelDoesNotBlockWriteTransactionOnDiskLookup(t *testing.T) {
 	testutil.FailErr(t, "read second project after restart", err)
 	if otherAfter.Name != newName {
 		t.Fatalf("second project after restart = %q want %q", otherAfter.Name, newName)
+	}
+}
+
+// TestStopRealWriterBetweenCreationAndRecord stops the real copy writer right
+// after creating the prepared folder, a subfolder, a symlink, and an empty
+// file (before any post-creation record), verifying both save-again and cancel
+// recover cleanly without a question.
+func TestStopRealWriterBetweenCreationAndRecord(t *testing.T) {
+	points := []struct {
+		name  string
+		hooks func() *stageTestHooks
+	}{
+		{
+			name: "prepared_folder",
+			hooks: func() *stageTestHooks {
+				return &stageTestHooks{onRootCreated: func(string) error { return errPromotionCrash }}
+			},
+		},
+		{
+			name: "subfolder",
+			hooks: func() *stageTestHooks {
+				return &stageTestHooks{onDir: func(rel string) error {
+					if rel == "notes" {
+						return errPromotionCrash
+					}
+					return nil
+				}}
+			},
+		},
+		{
+			name: "symlink",
+			hooks: func() *stageTestHooks {
+				return &stageTestHooks{onSymlink: func(rel, _ string) error {
+					if rel == "link.txt" {
+						return errPromotionCrash
+					}
+					return nil
+				}}
+			},
+		},
+		{
+			name: "file",
+			hooks: func() *stageTestHooks {
+				return &stageTestHooks{onFileCreated: func(rel string) error {
+					if rel == "idea.txt" {
+						return errPromotionCrash
+					}
+					return nil
+				}}
+			},
+		},
+	}
+
+	for _, pt := range points {
+		for _, doCancel := range []bool{false, true} {
+			action := "save_again"
+			if doCancel {
+				action = "cancel"
+			}
+			t.Run(pt.name+"/"+action, func(t *testing.T) {
+				f, reg := newPromotionCrashFixture(t)
+				testutil.FailErr(t, "add symlink to draft", os.Symlink("idea.txt", filepath.Join(f.source, "link.txt")))
+				var err error
+				f.digest, err = workspace.TreeSHA256(t.Context(), f.source)
+				testutil.FailErr(t, "rehash draft with symlink", err)
+
+				engine := NewPromotionEngine(reg, nil)
+				engine.stageHooks = pt.hooks()
+				if _, err := engine.Run(t.Context(), f.projectID); !errors.Is(err, errPromotionCrash) {
+					t.Fatalf("interrupted copy error = %v want crash", err)
+				}
+
+				next := NewPromotionEngine(f.reopen(t), nil)
+				if doCancel {
+					_, err := next.Cancel(t.Context(), f.projectID)
+					testutil.FailErr(t, "cancel after interrupted creation", err)
+					assertCanceledDraft(t, f, f.reopen(t))
+				} else {
+					p, err := next.Run(t.Context(), f.projectID)
+					testutil.FailErr(t, "save again after interrupted creation", err)
+					f.requireInstalled(t, p)
+				}
+			})
+		}
+	}
+}
+
+// TestStopRealRemovalHalfwayQueuedAndStaged interrupts the real removal of
+// StagePath halfway (deleting part of StagePath before crashing) for both a
+// queued copy and a staged copy, verifying save-again and cancel both finish
+// cleanly.
+func TestStopRealRemovalHalfwayQueuedAndStaged(t *testing.T) {
+	halfRemove := func(path string) error {
+		_ = os.RemoveAll(filepath.Join(path, "notes"))
+		return errPromotionCrash
+	}
+	for _, staged := range []bool{false, true} {
+		for _, doCancel := range []bool{false, true} {
+			phase := "queued"
+			if staged {
+				phase = "staged"
+			}
+			action := "save_again"
+			if doCancel {
+				action = "cancel"
+			}
+			t.Run(phase+"/"+action, func(t *testing.T) {
+				f, reg := newPromotionCrashFixture(t)
+				if staged {
+					stopPromotionAt(t, f, reg, string(PromotionStaged), true)
+				} else {
+					stopPromotionAt(t, f, reg, string(PromotionStaged), false)
+				}
+
+				engine := NewPromotionEngine(f.reopen(t), nil)
+				engine.stageHooks = &stageTestHooks{removeTree: halfRemove}
+				if staged {
+					if _, err := engine.Cancel(t.Context(), f.projectID); !errors.Is(err, errPromotionCrash) {
+						t.Fatalf("halfway staged cancel removal error = %v want crash", err)
+					}
+				} else {
+					// In queued, interrupt removal during restage or cancel.
+					if doCancel {
+						if _, err := engine.Cancel(t.Context(), f.projectID); !errors.Is(err, errPromotionCrash) {
+							t.Fatalf("halfway queued cancel removal error = %v want crash", err)
+						}
+					} else {
+						if _, err := engine.Run(t.Context(), f.projectID); !errors.Is(err, errPromotionCrash) {
+							t.Fatalf("halfway queued restage removal error = %v want crash", err)
+						}
+					}
+				}
+
+				next := NewPromotionEngine(f.reopen(t), nil)
+				if doCancel || staged {
+					// Staged cancel already persisted CancelRequested=true, so both
+					// Run and Cancel complete the cancellation.
+					var err error
+					if doCancel {
+						_, err = next.Cancel(t.Context(), f.projectID)
+					} else {
+						_, err = next.Run(t.Context(), f.projectID)
+					}
+					testutil.FailErr(t, "finish cancel after halfway removal", err)
+					assertCanceledDraft(t, f, f.reopen(t))
+					return
+				}
+				p, err := next.Run(t.Context(), f.projectID)
+				testutil.FailErr(t, "save again after halfway queued removal", err)
+				f.requireInstalled(t, p)
+			})
+		}
+	}
+}
+
+// TestStageRecordWriteCostForTenThousandFiles verifies that staging a 10,000-file
+// draft writes the planned manifest once plus O(1) small state updates rather
+// than O(n) flushes / O(n^2) bytes.
+func TestStageRecordWriteCostForTenThousandFiles(t *testing.T) {
+	f, reg := newPromotionCrashFixture(t)
+	const totalFiles = 10000
+	for dirIdx := range 100 {
+		sub := filepath.Join(f.source, fmt.Sprintf("d%02d", dirIdx))
+		testutil.FailErr(t, "mkdir batch", os.MkdirAll(sub, 0o700))
+		for fileIdx := range 100 {
+			p := filepath.Join(sub, fmt.Sprintf("f%02d.txt", fileIdx))
+			testutil.FailErr(t, "write file", os.WriteFile(p, []byte("x"), 0o600))
+		}
+	}
+	promotion, err := reg.GetPromotion(t.Context(), f.projectID)
+	testutil.FailErr(t, "get promotion", err)
+
+	var writes int
+	var totalBytes int
+	engine := NewPromotionEngine(reg, nil)
+	engine.stageHooks = &stageTestHooks{
+		onRecordWrite: func(_ string, size int) {
+			writes++
+			totalBytes += size
+		},
+	}
+	testutil.FailErr(t, "stage 10,000 files", engine.stage(t.Context(), promotion))
+	t.Logf("10,000-file draft stage record: writes=%d total_bytes=%d", writes, totalBytes)
+	if writes > 3 {
+		t.Fatalf("stage record writes = %d want <= 3 (1 manifest + 2 state writes)", writes)
+	}
+	if totalBytes > 4*1024*1024 {
+		t.Fatalf("stage record total_bytes = %d want linear O(n) (< 4 MiB for %d files)", totalBytes, totalFiles)
 	}
 }

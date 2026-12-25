@@ -1,6 +1,7 @@
 package project
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -19,63 +20,118 @@ import (
 	"github.com/lycaon/lycaon/internal/workspace"
 )
 
-const stageRecordFilename = "promotion-stage.json"
+const (
+	stageManifestFilename = "promotion-stage.json"
+	stageStateFilename    = "promotion-stage-state.json"
+	stageGitFilename      = "promotion-stage-git.json"
+	stageExtraFilename    = "promotion-stage-extra.ndjson"
+)
 
-// stageRecord is the host's own durable record of what it wrote into StagePath
-// while the promotion is still queued (before ManifestSHA256 is recorded). It
-// lives under the project's host data directory, outside agent confinement.
-type stageRecord struct {
-	StagePath     string                      `json:"stage_path"`
-	StageID       string                      `json:"stage_id"`
-	Entries       map[string]stageEntryRecord `json:"entries"`
-	ActiveFile    *stageActiveFile            `json:"active_file,omitempty"`
-	GitInitActive bool                        `json:"git_init_active,omitempty"`
+// stageManifest is written once before StagePath is created (or before a
+// staged copy is removed), recording every planned entry in copy order.
+type stageManifest struct {
+	StagePath string             `json:"stage_path"`
+	Entries   []stageEntryRecord `json:"entries"`
+}
+
+// stageState holds the small mutable lifecycle flags for StagePath so state
+// transitions never rewrite the full manifest.
+type stageState struct {
+	StagePath      string `json:"stage_path"`
+	StageID        string `json:"stage_id,omitempty"`
+	CopyDone       bool   `json:"copy_done,omitempty"`
+	GitInitActive  bool   `json:"git_init_active,omitempty"`
+	Removing       bool   `json:"removing,omitempty"`
+	RemovalRefused bool   `json:"removal_refused,omitempty"`
 }
 
 type stageEntryRecord struct {
+	Rel    string `json:"rel"`
 	Kind   string `json:"kind"`
 	SHA256 string `json:"sha256,omitempty"`
 	Size   int64  `json:"size,omitempty"`
 	Target string `json:"target,omitempty"`
 }
 
-type stageActiveFile struct {
-	Rel      string `json:"rel"`
-	Identity string `json:"identity"`
-	MaxSize  int64  `json:"max_size"`
+// stageTestHooks lets tests interrupt real stage/removal steps and observe
+// stage-record writes. All fields are nil in production.
+type stageTestHooks struct {
+	onRootCreated func(stageID string) error
+	onDir         func(rel string) error
+	onSymlink     func(rel, target string) error
+	onFileCreated func(rel string) error
+	afterChunk    func(rel string, written int64) error
+	removeTree    func(path string) error
+	onRecordWrite func(filename string, size int)
 }
 
-func stageRecordPath(promotion *Promotion) string {
+func stageDir(promotion *Promotion) string {
 	dataDir := filepath.Dir(filepath.Dir(promotion.SourcePath))
-	dir := HostDataDir(dataDir, promotion.ProjectID)
+	return HostDataDir(dataDir, promotion.ProjectID)
+}
+
+func stageFilePath(promotion *Promotion, name string) string {
+	dir := stageDir(promotion)
 	if dir == "" {
 		return ""
 	}
-	return filepath.Join(dir, stageRecordFilename)
+	return filepath.Join(dir, name)
 }
 
-func saveStageRecord(promotion *Promotion, rec *stageRecord) error {
+func writeStageJSON(promotion *Promotion, name string, value any, hooks *stageTestHooks) error {
 	dataDir := filepath.Dir(filepath.Dir(promotion.SourcePath))
 	dir, err := EnsureHostDataDir(dataDir, promotion.ProjectID)
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(dir, stageRecordFilename)
-	raw, err := json.Marshal(rec)
+	raw, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
+	path := filepath.Join(dir, name)
 	_, err = fseffect.Replace(fseffect.ReplaceRequest{
 		Location: fseffect.PathLocation(path),
 		Source:   bytes.NewReader(raw),
 		Mode:     0o600,
 		DirMode:  0o700,
 	})
+	if err == nil && hooks != nil && hooks.onRecordWrite != nil {
+		hooks.onRecordWrite(name, len(raw))
+	}
 	return err
 }
 
-func loadStageRecord(promotion *Promotion) (*stageRecord, error) {
-	path := stageRecordPath(promotion)
+func appendStageExtra(promotion *Promotion, entry stageEntryRecord, hooks *stageTestHooks) error {
+	dataDir := filepath.Dir(filepath.Dir(promotion.SourcePath))
+	dir, err := EnsureHostDataDir(dataDir, promotion.ProjectID)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(dir, stageExtraFilename)
+	existing, readErr := os.ReadFile(path)
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		return readErr
+	}
+	line, err := json.Marshal(entry)
+	if err != nil {
+		return err
+	}
+	buf := append(existing, line...)
+	buf = append(buf, '\n')
+	_, err = fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.PathLocation(path),
+		Source:   bytes.NewReader(buf),
+		Mode:     0o600,
+		DirMode:  0o700,
+	})
+	if err == nil && hooks != nil && hooks.onRecordWrite != nil {
+		hooks.onRecordWrite(stageExtraFilename, len(buf))
+	}
+	return err
+}
+
+func loadStageManifest(promotion *Promotion) (*stageManifest, error) {
+	path := stageFilePath(promotion, stageManifestFilename)
 	if path == "" {
 		return nil, os.ErrNotExist
 	}
@@ -83,66 +139,227 @@ func loadStageRecord(promotion *Promotion) (*stageRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	var rec stageRecord
-	if err := json.Unmarshal(raw, &rec); err != nil {
+	var m stageManifest
+	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil, err
 	}
-	if rec.Entries == nil {
-		rec.Entries = map[string]stageEntryRecord{}
+	return &m, nil
+}
+
+func loadStageState(promotion *Promotion) (*stageState, error) {
+	path := stageFilePath(promotion, stageStateFilename)
+	if path == "" {
+		return nil, os.ErrNotExist
 	}
-	return &rec, nil
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var s stageState
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
+func loadStageGitEntries(promotion *Promotion) (map[string]stageEntryRecord, error) {
+	path := stageFilePath(promotion, stageGitFilename)
+	if path == "" {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var entries []stageEntryRecord
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return nil, err
+	}
+	out := make(map[string]stageEntryRecord, len(entries))
+	for _, entry := range entries {
+		out[entry.Rel] = entry
+	}
+	return out, nil
+}
+
+func loadStageExtraEntries(promotion *Promotion) (map[string]stageEntryRecord, error) {
+	path := stageFilePath(promotion, stageExtraFilename)
+	if path == "" {
+		return nil, nil
+	}
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	out := map[string]stageEntryRecord{}
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var entry stageEntryRecord
+		if err := json.Unmarshal(line, &entry); err != nil {
+			return nil, err
+		}
+		out[entry.Rel] = entry
+	}
+	return out, scanner.Err()
 }
 
 func clearStageRecord(promotion *Promotion) {
-	if path := stageRecordPath(promotion); path != "" {
-		_ = os.Remove(path)
+	for _, name := range []string{stageManifestFilename, stageStateFilename, stageGitFilename, stageExtraFilename} {
+		if path := stageFilePath(promotion, name); path != "" {
+			_ = os.Remove(path)
+		}
 	}
 }
 
-func newStageRecorder(promotion *Promotion, afterChunk func(rel string, written int64) error) (*stageRecord, *workspace.CopyTreeRecorder) {
-	state := &stageRecord{
+func stageRemovalRefused(promotion *Promotion) bool {
+	if promotion == nil {
+		return false
+	}
+	state, err := loadStageState(promotion)
+	if err != nil {
+		return false
+	}
+	return state.RemovalRefused
+}
+
+func markStageRemovalRefused(promotion *Promotion, hooks *stageTestHooks) {
+	state, err := loadStageState(promotion)
+	if err != nil {
+		state = &stageState{StagePath: filepath.Clean(promotion.StagePath)}
+	}
+	state.RemovalRefused = true
+	_ = writeStageJSON(promotion, stageStateFilename, state, hooks)
+}
+
+// snapshotTreeEntries walks rootPath once in sorted order and captures every
+// entry's kind, size, SHA-256, or symlink target.
+func snapshotTreeEntries(ctx context.Context, rootPath string) ([]stageEntryRecord, error) {
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	var entries []stageEntryRecord
+	err = sandbox.SurveyWalk(ctx, rootPath, sandbox.SurveyOptions{
+		IncludeHidden: true, IncludeEngineOverlay: true, IncludeVCSMetadata: true,
+	}, func(entry sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
+		info, infoErr := entry.DirEntry.Info()
+		if infoErr != nil {
+			return sandbox.SurveyContinue, infoErr
+		}
+		rec, recErr := snapshotStageEntry(root, entry.Rel, info)
+		if recErr != nil {
+			return sandbox.SurveyContinue, recErr
+		}
+		entries = append(entries, rec)
+		return sandbox.SurveyContinue, nil
+	})
+	return entries, err
+}
+
+// planStageCopy announces StagePath and every planned entry from SourcePath
+// once before StagePath is created.
+func planStageCopy(ctx context.Context, promotion *Promotion, hooks *stageTestHooks) (*stageManifest, *stageState, *workspace.CopyTreeRecorder, error) {
+	clearStageRecord(promotion)
+	entries, err := snapshotTreeEntries(ctx, promotion.SourcePath)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("plan staged workspace: %w", err)
+	}
+	manifest := &stageManifest{
 		StagePath: filepath.Clean(promotion.StagePath),
-		Entries:   map[string]stageEntryRecord{},
+		Entries:   entries,
+	}
+	if err := writeStageJSON(promotion, stageManifestFilename, manifest, hooks); err != nil {
+		return nil, nil, nil, fmt.Errorf("record staged workspace plan: %w", err)
+	}
+	state := &stageState{StagePath: manifest.StagePath}
+	planned := make(map[string]stageEntryRecord, len(entries))
+	for _, entry := range entries {
+		planned[entry.Rel] = entry
 	}
 	rec := &workspace.CopyTreeRecorder{
 		OnRootCreated: func(stageID string) error {
+			if hooks != nil && hooks.onRootCreated != nil {
+				if err := hooks.onRootCreated(stageID); err != nil {
+					return err
+				}
+			}
 			state.StageID = stageID
-			return saveStageRecord(promotion, state)
+			return writeStageJSON(promotion, stageStateFilename, state, hooks)
 		},
 		OnDir: func(rel string) error {
-			state.Entries[rel] = stageEntryRecord{Kind: "dir"}
-			return saveStageRecord(promotion, state)
+			if hooks != nil && hooks.onDir != nil {
+				if err := hooks.onDir(rel); err != nil {
+					return err
+				}
+			}
+			if _, ok := planned[rel]; !ok {
+				return appendStageExtra(promotion, stageEntryRecord{Rel: rel, Kind: "dir"}, hooks)
+			}
+			return nil
 		},
 		OnSymlink: func(rel, target string) error {
-			state.Entries[rel] = stageEntryRecord{Kind: "symlink", Target: target}
-			return saveStageRecord(promotion, state)
+			if hooks != nil && hooks.onSymlink != nil {
+				if err := hooks.onSymlink(rel, target); err != nil {
+					return err
+				}
+			}
+			if want, ok := planned[rel]; !ok || want.Kind != "symlink" || want.Target != target {
+				return appendStageExtra(promotion, stageEntryRecord{Rel: rel, Kind: "symlink", Target: target}, hooks)
+			}
+			return nil
 		},
-		OnFileStart: func(rel, fileID string, sourceSize int64) error {
-			state.ActiveFile = &stageActiveFile{Rel: rel, Identity: fileID, MaxSize: sourceSize}
-			return saveStageRecord(promotion, state)
+		OnFileCreated: func(rel string) error {
+			if hooks != nil && hooks.onFileCreated != nil {
+				return hooks.onFileCreated(rel)
+			}
+			return nil
 		},
-		AfterChunk: afterChunk,
+		AfterChunk: func(rel string, written int64) error {
+			if hooks != nil && hooks.afterChunk != nil {
+				return hooks.afterChunk(rel, written)
+			}
+			return nil
+		},
 		OnFileDone: func(rel, sha256Hex string, size int64) error {
-			state.Entries[rel] = stageEntryRecord{Kind: "file", SHA256: sha256Hex, Size: size}
-			state.ActiveFile = nil
-			return saveStageRecord(promotion, state)
+			if want, ok := planned[rel]; !ok || want.Kind != "file" || want.Size != size || want.SHA256 != sha256Hex {
+				return appendStageExtra(promotion, stageEntryRecord{Rel: rel, Kind: "file", SHA256: sha256Hex, Size: size}, hooks)
+			}
+			return nil
 		},
 	}
-	return state, rec
+	return manifest, state, rec, nil
 }
 
-func recordStageGitInitStart(promotion *Promotion, state *stageRecord) error {
+func recordStageCopyDone(promotion *Promotion, state *stageState, hooks *stageTestHooks) error {
+	state.CopyDone = true
+	return writeStageJSON(promotion, stageStateFilename, state, hooks)
+}
+
+func recordStageGitInitStart(promotion *Promotion, state *stageState, hooks *stageTestHooks) error {
 	state.GitInitActive = true
-	return saveStageRecord(promotion, state)
+	return writeStageJSON(promotion, stageStateFilename, state, hooks)
 }
 
 // recordStageGitInitDone records every entry git init created under
 // StagePath/.git and clears GitInitActive, even when git init returned an error.
-func recordStageGitInitDone(ctx context.Context, promotion *Promotion, state *stageRecord) error {
+func recordStageGitInitDone(ctx context.Context, promotion *Promotion, state *stageState, hooks *stageTestHooks) error {
 	gitDir := filepath.Join(promotion.StagePath, ".git")
 	info, err := os.Lstat(gitDir)
+	var gitEntries []stageEntryRecord
 	if err == nil && info.IsDir() {
-		state.Entries[".git"] = stageEntryRecord{Kind: "dir"}
+		gitEntries = append(gitEntries, stageEntryRecord{Rel: ".git", Kind: "dir"})
 		stageRoot, openErr := os.OpenRoot(promotion.StagePath)
 		if openErr != nil {
 			return openErr
@@ -160,7 +377,7 @@ func recordStageGitInitDone(ctx context.Context, promotion *Promotion, state *st
 			if recErr != nil {
 				return sandbox.SurveyContinue, recErr
 			}
-			state.Entries[rel] = rec
+			gitEntries = append(gitEntries, rec)
 			return sandbox.SurveyContinue, nil
 		})
 		if walkErr != nil {
@@ -169,29 +386,34 @@ func recordStageGitInitDone(ctx context.Context, promotion *Promotion, state *st
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	if len(gitEntries) > 0 {
+		if err := writeStageJSON(promotion, stageGitFilename, gitEntries, hooks); err != nil {
+			return err
+		}
+	}
 	state.GitInitActive = false
-	return saveStageRecord(promotion, state)
+	return writeStageJSON(promotion, stageStateFilename, state, hooks)
 }
 
 func snapshotStageEntry(root *os.Root, slashRel string, info os.FileInfo) (stageEntryRecord, error) {
 	rel := filepath.FromSlash(slashRel)
 	switch {
 	case info.IsDir():
-		return stageEntryRecord{Kind: "dir"}, nil
+		return stageEntryRecord{Rel: slashRel, Kind: "dir"}, nil
 	case info.Mode()&os.ModeSymlink != 0:
 		target, err := root.Readlink(rel)
 		if err != nil {
 			return stageEntryRecord{}, err
 		}
-		return stageEntryRecord{Kind: "symlink", Target: target}, nil
+		return stageEntryRecord{Rel: slashRel, Kind: "symlink", Target: target}, nil
 	case info.Mode().IsRegular():
 		sum, size, err := hashRootFile(root, rel)
 		if err != nil {
 			return stageEntryRecord{}, err
 		}
-		return stageEntryRecord{Kind: "file", SHA256: sum, Size: size}, nil
+		return stageEntryRecord{Rel: slashRel, Kind: "file", SHA256: sum, Size: size}, nil
 	default:
-		return stageEntryRecord{}, fmt.Errorf("unsupported git entry %q", slashRel)
+		return stageEntryRecord{}, fmt.Errorf("unsupported entry %q", slashRel)
 	}
 }
 
@@ -210,21 +432,62 @@ func hashRootFile(root *os.Root, rel string) (string, int64, error) {
 }
 
 // removePreparedCopy removes StagePath only when the host can show it wrote
-// everything inside it. Otherwise StagePath stays on disk and an error is
-// returned so the promotion stops and LeftoverDraft names it.
-func removePreparedCopy(ctx context.Context, promotion *Promotion) error {
+// everything inside it. It announces removal before deleting anything so an
+// interrupted removal can finish on the next attempt, and records refusal in
+// stage state so strandedCopy never re-hashes on Get/List.
+func (e *PromotionEngine) removePreparedCopy(ctx context.Context, promotion *Promotion) error {
 	if _, err := os.Lstat(promotion.StagePath); errors.Is(err, os.ErrNotExist) {
 		clearStageRecord(promotion)
 		return nil
 	}
 	if err := verifyPreparedCopy(ctx, promotion); err != nil {
+		markStageRemovalRefused(promotion, e.stageHooks)
 		return err
 	}
-	if err := os.RemoveAll(promotion.StagePath); err != nil {
+	if err := announceStageRemoval(ctx, promotion, e.stageHooks); err != nil {
+		return fmt.Errorf("announce prepared workspace removal: %w", err)
+	}
+	removeFn := os.RemoveAll
+	if e.stageHooks != nil && e.stageHooks.removeTree != nil {
+		removeFn = e.stageHooks.removeTree
+	}
+	if err := removeFn(promotion.StagePath); err != nil {
 		return fmt.Errorf("remove prepared workspace: %w", err)
 	}
 	clearStageRecord(promotion)
 	return nil
+}
+
+func announceStageRemoval(ctx context.Context, promotion *Promotion, hooks *stageTestHooks) error {
+	liveStageID, err := fspath.EntryIdentity(promotion.StagePath)
+	if err != nil {
+		return err
+	}
+	// For staged/installed copies whose pre-stage manifest was cleared on
+	// advance, snapshot the verified entries before setting Removing so an
+	// interrupted removal still proves every remaining entry is host-owned.
+	if _, mErr := loadStageManifest(promotion); errors.Is(mErr, os.ErrNotExist) {
+		entries, snapErr := snapshotTreeEntries(ctx, promotion.StagePath)
+		if snapErr != nil {
+			return snapErr
+		}
+		manifest := &stageManifest{
+			StagePath: filepath.Clean(promotion.StagePath),
+			Entries:   entries,
+		}
+		if err := writeStageJSON(promotion, stageManifestFilename, manifest, hooks); err != nil {
+			return err
+		}
+	}
+	state, err := loadStageState(promotion)
+	if err != nil {
+		state = &stageState{StagePath: filepath.Clean(promotion.StagePath)}
+	}
+	state.StagePath = filepath.Clean(promotion.StagePath)
+	state.StageID = liveStageID
+	state.Removing = true
+	state.RemovalRefused = false
+	return writeStageJSON(promotion, stageStateFilename, state, hooks)
 }
 
 // verifyPreparedCopy reports nil only when StagePath does not exist or every
@@ -240,6 +503,9 @@ func verifyPreparedCopy(ctx context.Context, promotion *Promotion) error {
 	if !info.IsDir() {
 		return fmt.Errorf("prepared workspace changed; it was preserved")
 	}
+	if state, sErr := loadStageState(promotion); sErr == nil && state.Removing {
+		return verifyRecordedPreparedCopy(ctx, promotion, state)
+	}
 	if promotion.ManifestSHA256 != "" {
 		digest, err := workspace.TreeSHA256(ctx, promotion.StagePath)
 		if err != nil {
@@ -250,21 +516,25 @@ func verifyPreparedCopy(ctx context.Context, promotion *Promotion) error {
 		}
 		return nil
 	}
-	return verifyQueuedPreparedCopy(ctx, promotion)
+	state, _ := loadStageState(promotion)
+	return verifyRecordedPreparedCopy(ctx, promotion, state)
 }
 
-// verifyQueuedPreparedCopy checks StagePath against the host's own durable
-// stage record rather than the mutable draft workspace.
-func verifyQueuedPreparedCopy(ctx context.Context, promotion *Promotion) error {
-	rec, err := loadStageRecord(promotion)
+// verifyRecordedPreparedCopy checks StagePath against the host's own durable
+// stage manifest and state rather than the mutable draft workspace.
+func verifyRecordedPreparedCopy(ctx context.Context, promotion *Promotion, state *stageState) error {
+	manifest, err := loadStageManifest(promotion)
 	if err != nil {
 		return fmt.Errorf("prepared workspace changed; it was preserved")
 	}
-	if filepath.Clean(rec.StagePath) != filepath.Clean(promotion.StagePath) {
+	if filepath.Clean(manifest.StagePath) != filepath.Clean(promotion.StagePath) {
 		return fmt.Errorf("prepared workspace changed; it was preserved")
 	}
 	liveStageID, err := fspath.EntryIdentity(promotion.StagePath)
-	if err != nil || !fspath.SameEntryAcrossRestart(rec.StageID, liveStageID) {
+	if err != nil {
+		return fmt.Errorf("prepared workspace changed; it was preserved")
+	}
+	if state != nil && state.StageID != "" && !fspath.SameEntryAcrossRestart(state.StageID, liveStageID) {
 		return fmt.Errorf("prepared workspace changed; it was preserved")
 	}
 	stageRoot, err := os.OpenRoot(promotion.StagePath)
@@ -273,39 +543,101 @@ func verifyQueuedPreparedCopy(ctx context.Context, promotion *Promotion) error {
 	}
 	defer func() { _ = stageRoot.Close() }()
 
-	return sandbox.SurveyWalk(ctx, promotion.StagePath, sandbox.SurveyOptions{
+	// If interrupted between os.Mkdir(StagePath) and recording StageID, an
+	// announced empty StagePath holds nobody's work.
+	if state == nil || state.StageID == "" {
+		empty, emptyErr := dirIsEmptyStrict(promotion.StagePath)
+		if emptyErr != nil || !empty {
+			return fmt.Errorf("prepared workspace changed; it was preserved")
+		}
+		return nil
+	}
+
+	expected, orderIndex, err := buildExpectedStageEntries(promotion, manifest)
+	if err != nil {
+		return fmt.Errorf("prepared workspace changed; it was preserved")
+	}
+
+	type observedEntry struct {
+		rel  string
+		info os.FileInfo
+	}
+	var observed []observedEntry
+	err = sandbox.SurveyWalk(ctx, promotion.StagePath, sandbox.SurveyOptions{
 		IncludeHidden: true, IncludeEngineOverlay: true, IncludeVCSMetadata: true,
 	}, func(entry sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
-		if rec.GitInitActive && (entry.Rel == ".git" || strings.HasPrefix(entry.Rel, ".git/")) {
-			if entry.Rel == ".git" && !entry.IsDir {
-				return sandbox.SurveyContinue, fmt.Errorf("prepared workspace changed; it was preserved")
-			}
-			return sandbox.SurveyContinue, nil
+		entryInfo, infoErr := entry.DirEntry.Info()
+		if infoErr != nil {
+			return sandbox.SurveyContinue, fmt.Errorf("inspect prepared entry %q: %w", entry.Rel, infoErr)
 		}
-		stageInfo, err := entry.DirEntry.Info()
-		if err != nil {
-			return sandbox.SurveyContinue, fmt.Errorf("inspect prepared entry %q: %w", entry.Rel, err)
-		}
-		rel := filepath.FromSlash(entry.Rel)
-		if rec.ActiveFile != nil && entry.Rel == rec.ActiveFile.Rel {
-			if !stageInfo.Mode().IsRegular() || stageInfo.Size() > rec.ActiveFile.MaxSize {
-				return sandbox.SurveyContinue, fmt.Errorf("prepared workspace changed; it was preserved")
-			}
-			liveID, idErr := fspath.EntryIdentity(filepath.Join(promotion.StagePath, rel))
-			if idErr != nil || !fspath.SameEntryAcrossRestart(rec.ActiveFile.Identity, liveID) {
-				return sandbox.SurveyContinue, fmt.Errorf("prepared workspace changed; it was preserved")
-			}
-			return sandbox.SurveyContinue, nil
-		}
-		want, ok := rec.Entries[entry.Rel]
-		if !ok {
-			return sandbox.SurveyContinue, fmt.Errorf("prepared workspace changed; it was preserved")
-		}
-		return sandbox.SurveyContinue, matchRecordedStageEntry(stageRoot, rel, stageInfo, want)
+		observed = append(observed, observedEntry{rel: entry.Rel, info: entryInfo})
+		return sandbox.SurveyContinue, nil
 	})
+	if err != nil {
+		return err
+	}
+
+	// Find the highest planned index among observed entries so only the single
+	// in-flight file at the frontier of an interrupted copy may be partial.
+	maxPlannedIdx := -1
+	for _, obs := range observed {
+		if idx, ok := orderIndex[obs.rel]; ok && idx > maxPlannedIdx {
+			maxPlannedIdx = idx
+		}
+	}
+
+	for _, obs := range observed {
+		if state.GitInitActive && (obs.rel == ".git" || strings.HasPrefix(obs.rel, ".git/")) {
+			if obs.rel == ".git" && !obs.info.IsDir() {
+				return fmt.Errorf("prepared workspace changed; it was preserved")
+			}
+			continue
+		}
+		want, ok := expected[obs.rel]
+		if !ok {
+			return fmt.Errorf("prepared workspace changed; it was preserved")
+		}
+		allowPartial := !state.CopyDone && !state.Removing && orderIndex[obs.rel] == maxPlannedIdx
+		if err := matchRecordedStageEntry(stageRoot, filepath.FromSlash(obs.rel), obs.info, want, allowPartial); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-func matchRecordedStageEntry(stageRoot *os.Root, rel string, info os.FileInfo, want stageEntryRecord) error {
+func dirIsEmptyStrict(dir string) (bool, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false, err
+	}
+	return len(entries) == 0, nil
+}
+
+func buildExpectedStageEntries(promotion *Promotion, manifest *stageManifest) (map[string]stageEntryRecord, map[string]int, error) {
+	expected := make(map[string]stageEntryRecord, len(manifest.Entries))
+	orderIndex := make(map[string]int, len(manifest.Entries))
+	for i, entry := range manifest.Entries {
+		expected[entry.Rel] = entry
+		orderIndex[entry.Rel] = i
+	}
+	gitEntries, err := loadStageGitEntries(promotion)
+	if err != nil {
+		return nil, nil, err
+	}
+	for rel, entry := range gitEntries {
+		expected[rel] = entry
+	}
+	extraEntries, err := loadStageExtraEntries(promotion)
+	if err != nil {
+		return nil, nil, err
+	}
+	for rel, entry := range extraEntries {
+		expected[rel] = entry
+	}
+	return expected, orderIndex, nil
+}
+
+func matchRecordedStageEntry(stageRoot *os.Root, rel string, info os.FileInfo, want stageEntryRecord, allowPartial bool) error {
 	switch want.Kind {
 	case "dir":
 		if !info.IsDir() {
@@ -325,7 +657,15 @@ func matchRecordedStageEntry(stageRoot *os.Root, rel string, info os.FileInfo, w
 		}
 		return nil
 	case "file":
-		if !info.Mode().IsRegular() || info.Size() != want.Size {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("prepared workspace changed; it was preserved")
+		}
+		// An announced file that is still empty or an in-flight frontier file
+		// from an interrupted copy holds no user edits.
+		if allowPartial && info.Size() < want.Size {
+			return nil
+		}
+		if info.Size() != want.Size {
 			return fmt.Errorf("prepared workspace changed; it was preserved")
 		}
 		sum, size, err := hashRootFile(stageRoot, rel)
