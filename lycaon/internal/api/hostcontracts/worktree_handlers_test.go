@@ -3,6 +3,7 @@ package hostcontracts
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,10 +15,12 @@ import (
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -390,8 +393,8 @@ func TestGitWorktreeLandBusy(t *testing.T) {
 	}
 }
 
-// The git package proves each blocked state; here the two that keep their own
-// codes reach the client with them. Both sessions share one server and base.
+// The git package proves each blocked state; here those that keep their own
+// codes reach the client with them. The sessions share one server and base.
 func TestGitWorktreeLandRefusalsKeepTheirCodes(t *testing.T) {
 	srv, _, projectID := contractfixture.NewWorktreeTestServer(t)
 	for _, tc := range []struct {
@@ -403,6 +406,9 @@ func TestGitWorktreeLandRefusalsKeepTheirCodes(t *testing.T) {
 		}},
 		{wire.ApiErrorCodeWorktreeStale, func(t *testing.T, worktree string) {
 			testutil.FailErr(t, "remove", os.RemoveAll(worktree))
+		}},
+		{wire.ApiErrorCodeWorktreeBranchChanged, func(t *testing.T, worktree string) {
+			contractfixture.RunGitIn(t, worktree, "switch", "-c", "land-elsewhere")
 		}},
 	} {
 		t.Run(string(tc.code), func(t *testing.T) {
@@ -486,13 +492,61 @@ func TestGitWorktreeRemoveHappyDirtyStale(t *testing.T) {
 	}
 }
 
+// A checkout that is not the one this chat was given stays on disk, and each way
+// it can differ answers with its own code.
+func TestGitWorktreeRemoveNamesWhyACheckoutIsKept(t *testing.T) {
+	srv, _, projectID := contractfixture.NewWorktreeTestServer(t)
+	for _, tc := range []struct {
+		code  wire.ApiErrorCode
+		alter func(t *testing.T, binding *store.WorktreeBinding)
+		facts func(binding *store.WorktreeBinding) map[string]any
+	}{
+		{wire.ApiErrorCodeWorktreeBranchChanged, func(t *testing.T, binding *store.WorktreeBinding) {
+			contractfixture.RunGitIn(t, binding.WorktreePath, "switch", "-c", "elsewhere")
+		}, func(binding *store.WorktreeBinding) map[string]any {
+			return map[string]any{"branch": binding.Branch, "current": "elsewhere"}
+		}},
+		{wire.ApiErrorCodeWorktreeReplaced, func(t *testing.T, binding *store.WorktreeBinding) {
+			testutil.FailErr(t, "remove checkout", os.RemoveAll(binding.WorktreePath))
+			testutil.FailErr(t, "take its path", os.MkdirAll(binding.WorktreePath, 0o755))
+		}, keptPath},
+		{wire.ApiErrorCodeWorktreeUnmanaged, func(t *testing.T, binding *store.WorktreeBinding) {
+			outside := filepath.Join(gitrepo.CanonicalDir(t.TempDir()), "outside")
+			contractfixture.RunGitIn(t, binding.Toplevel, "worktree", "move", binding.WorktreePath, outside)
+			_, err := srv.Admin.Git.Database.ExecContext(t.Context(),
+				`UPDATE source_worktrees SET worktree_path = ? WHERE id = ?`, outside, binding.WorktreeID)
+			testutil.FailErr(t, "record the outside path", err)
+			binding.WorktreePath = outside
+		}, keptPath},
+	} {
+		t.Run(string(tc.code), func(t *testing.T) {
+			sess, _, _ := contractfixture.CreateBoundSession(t, srv, projectID)
+			binding, _, err := srv.Admin.SessionAdmin.Lifecycle.SessionStore.GetWorktreeBinding(t.Context(), sess.ID)
+			testutil.FailErr(t, "read binding", err)
+			tc.alter(t, binding)
+			w := contractfixture.RemoveWorktree(t, srv, sess.ID)
+			refused := contractfixture.DecodeErr(t, w)
+			if w.Code != http.StatusConflict || refused.Code != tc.code || !maps.Equal(refused.Details, tc.facts(binding)) {
+				t.Fatalf("removal = %d %s %v, want %s %v", w.Code, refused.Code, refused.Details, tc.code, tc.facts(binding))
+			}
+			if _, err := os.Stat(binding.WorktreePath); err != nil {
+				t.Fatalf("refused removal took the folder: %v", err)
+			}
+		})
+	}
+}
+
+func keptPath(binding *store.WorktreeBinding) map[string]any {
+	return map[string]any{"path": binding.WorktreePath}
+}
+
 func TestDeleteSessionMappedWhenWorktreeBound(t *testing.T) {
 	srv, _, projectID := contractfixture.NewWorktreeTestServer(t)
 	sess, _, _ := contractfixture.CreateBoundSession(t, srv, projectID)
 	req := contractfixture.NewAuthedRequest(http.MethodDelete, "/v1/sessions/"+sess.ID, nil)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
-	if w.Code != http.StatusConflict || contractfixture.DecodeErr(t, w).Code != "worktree_already_bound" {
+	if w.Code != http.StatusConflict || contractfixture.DecodeErr(t, w).Code != "session_has_worktree" {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 	}
 }

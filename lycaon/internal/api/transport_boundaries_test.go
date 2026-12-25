@@ -24,8 +24,6 @@ func TestVersionedRoutesPreserveTransportBoundaries(t *testing.T) {
 	recovery := NewRecoveryServer(t.Context(), RecoveryServerOpts{
 		DataDir: root, DBPath: filepath.Join(root, "store.db"), APIToken: TestAPIToken,
 	})
-	// The recovery constructor takes no notice catalog; bind the bundled one.
-	recovery.responses.Notices = testUserNotices(t)
 	normalRoot := t.TempDir()
 	normal := newTestServer(t, func(d *Dependencies) {
 		d.Storage.DataDir = normalRoot

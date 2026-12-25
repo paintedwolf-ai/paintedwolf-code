@@ -15,12 +15,13 @@ groups:
   notice_rail_suppressed: API error codes handled inline rather than published to the notice rail.
   project_removal_unconfirmed: The host may have removed the project despite the failed response.
   provider_transient: Transient provider availability errors eligible for benchmark retry or classification.
+  recovery_snapshot_unusable: The retained recovery snapshot cannot be restored; only a backup archive can.
   search_query_lint: The search query or pattern syntax was rejected by the host.
   socket_resolution: Socket resolution failures translated to typed sandbox policy refusals.
   source_analysis_degraded: Source symbol analysis is incomplete or unavailable.
   source_history_conflict: The source history or mutation diverged under the caller.
   source_interest_backoff: Back off and retry viewport interest when the source view is at capacity.
-  source_observation_missing: The command observation, its session, or its source history no longer exists.
+  source_observation_missing: The command observation or its session no longer exists.
   source_only_document: The file is readable as source but cannot be opened as an editable document.
   source_presentation_history_stale: The source presentation effect changed or its history was not found.
   source_presentation_stale: The source presentation effect changed or is no longer found.
@@ -131,6 +132,7 @@ values:
     status: 409
     comment: >-
       no upgrade recovery snapshot passes verification
+    groups: [recovery_snapshot_unusable]
   - id: backup_incomplete
     status: 409
     comment: >-
@@ -139,6 +141,7 @@ values:
     status: 409
     comment: >-
       backup archive schema does not match this build
+    groups: [recovery_snapshot_unusable]
   - id: backup_unavailable
     status: 503
     comment: >-
@@ -400,6 +403,10 @@ values:
     status: 409
     comment: >-
       worktree removal refused because another directory took the worktree path
+  - id: worktree_branch_changed
+    status: 409
+    comment: >-
+      worktree removal refused because the checkout is on another branch than its binding
   - id: worktree_damaged
     status: 409
     comment: >-
@@ -550,6 +557,10 @@ values:
     comment: >-
       Model assignment could not be established because provider discovery failed. No
       assignment was saved.
+  - id: model_assignment_refused
+    status: 400
+    comment: >-
+      a role assignment names a provider or model the policy cannot accept
   - id: invalid_workflow_transition
     status: 409
     comment: >-
@@ -1459,6 +1470,7 @@ values:
     status: 409
     comment: >-
       the retained upgrade recovery snapshot failed structural validation
+    groups: [recovery_snapshot_unusable]
   - id: source_text_too_large
     status: 413
     comment: >-
@@ -1579,7 +1591,7 @@ values:
     status: 404
     comment: >-
       source history, presentation, or baseline pin not found
-    groups: [file_changed, source_observation_missing, source_presentation_history_stale]
+    groups: [file_changed, source_presentation_history_stale]
   - id: source_location_not_found
     status: 404
     comment: >-

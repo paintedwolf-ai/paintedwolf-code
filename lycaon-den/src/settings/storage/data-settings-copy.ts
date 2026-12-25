@@ -18,8 +18,6 @@ export const DATA_SETTINGS_COPY = {
   restoreRestartFailed:
     "Restore is staged, but the backend could not restart. Restart the app before doing any more work.",
   restoreRestarted: "Restore applied. Reconnecting to your restored data…",
-  invalidBackup: "This file isn't a valid backup.",
-  incompatibleBackup: "This app cannot upgrade the backup's data format. Install a compatible version and try again.",
   startFresh: "Start fresh…",
   startingFresh: "Starting fresh…",
   startFreshConfirmTitle: "Start fresh?",

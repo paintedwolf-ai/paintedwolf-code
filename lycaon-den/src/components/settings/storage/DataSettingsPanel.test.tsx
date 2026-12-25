@@ -159,35 +159,19 @@ describe("DataSettingsPanel", () => {
     }
   });
 
-  it("maps backup_invalid and backup_incompatible errors", async () => {
+  it("shows the reason and the next step the host answers a refused restore with", async () => {
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
     pickBackupArchive.mockResolvedValue(new Uint8Array([9]));
-    const restoreBackup = vi
-      .fn()
-      .mockRejectedValueOnce(
-        new LycaonApiError("bad", 400, "backup_invalid"),
-      )
-      .mockRejectedValueOnce(
-        new LycaonApiError("incompatible", 409, "backup_incompatible"),
-      );
-    const client = { exportBackup: vi.fn(), restoreBackup };
-
+    const restoreBackup = vi.fn().mockRejectedValue(
+      new LycaonApiError("reason", 500, "backup_storage_failed", { suggestedAction: "step" }),
+    );
     const { getByTestId } = render(() => (
-      <DataSettingsPanel client={client as never} />
+      <DataSettingsPanel client={{ exportBackup: vi.fn(), restoreBackup } as never} />
     ));
 
     fireEvent.click(getByTestId("data-restore"));
     await waitFor(() => {
-      expect(getByTestId("data-action-error").textContent).toBe(
-        DATA_SETTINGS_COPY.invalidBackup,
-      );
-    });
-
-    fireEvent.click(getByTestId("data-restore"));
-    await waitFor(() => {
-      expect(getByTestId("data-action-error").textContent).toBe(
-        DATA_SETTINGS_COPY.incompatibleBackup,
-      );
+      expect(getByTestId("data-action-error").textContent).toBe("reason step");
     });
     confirmSpy.mockRestore();
   });

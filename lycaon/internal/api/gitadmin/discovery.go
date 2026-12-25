@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/api/refusal"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/project"
@@ -135,7 +136,7 @@ func canonicalGitPath(path string) string {
 
 func (s *Handler) WriteGitReposLoadError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, sessionscope.ErrWorktreeStale) {
-		s.responses.Fail(w, wire.ApiErrorCodeWorktreeStale, "This chat's worktree is missing. Use Return to project folder in the Git tab to continue.")
+		s.responses.Refuse(w, refusal.WorktreeStale{})
 		return
 	}
 	if errors.Is(err, store.ErrSessionNotFound) {

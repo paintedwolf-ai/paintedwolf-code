@@ -2,7 +2,6 @@ package contract
 
 import (
 	"reflect"
-	"sort"
 	"strings"
 	"testing"
 

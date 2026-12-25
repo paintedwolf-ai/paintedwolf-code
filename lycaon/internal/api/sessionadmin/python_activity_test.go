@@ -74,10 +74,10 @@ func TestPythonProgramReceiptChecksSessionAndProjectsPersistedEffects(t *testing
 		session, program string
 		code             wire.ApiErrorCode
 	}{
-		{sibling.ID, "python-complete", wire.ApiErrorCodeForbidden},
-		{parent.ID, "python-complete", wire.ApiErrorCodeForbidden},
+		{sibling.ID, "python-complete", wire.ApiErrorCodePythonActivityNotVisible},
+		{parent.ID, "python-complete", wire.ApiErrorCodePythonActivityNotVisible},
 		{worker.ID, "unknown-program", wire.ApiErrorCodeCommandProgramNotFound},
-		{worker.ID, "python-ambiguous", wire.ApiErrorCodeForbidden},
+		{worker.ID, "python-ambiguous", wire.ApiErrorCodePythonActivityAmbiguous},
 	} {
 		assertSessionRefusal(t, request(tc.session, tc.program), tc.code)
 	}

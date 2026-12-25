@@ -246,7 +246,7 @@ describe("worktree choice and lifecycle independence", () => {
         throw new LycaonApiError(
           "Save or discard unsaved editor changes in app.go before returning to the project folder.",
           409,
-          "worktree_dirty",
+          "worktree_unsaved_edits",
           {
             details: {
               blocker: "unsaved_editor",
@@ -254,7 +254,6 @@ describe("worktree choice and lifecycle independence", () => {
               worktree_id: WT_BOUND_A,
               root_id: ROOT_ID,
               path: "app.go",
-              document_id: "doc-bound-a",
             },
           },
         );

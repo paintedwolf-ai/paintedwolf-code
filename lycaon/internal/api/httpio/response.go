@@ -170,7 +170,7 @@ func (s *Responder) InvalidQuery(w http.ResponseWriter, err error) {
 func (s *Responder) ModelAssignmentError(w http.ResponseWriter, r *http.Request, err error) {
 	var unavailable *llm.ModelCatalogUnavailableError
 	var declined *llm.ModelAssignmentError
-	code := wire.ApiErrorCodeInvalidRequest
+	code := wire.ApiErrorCodeModelAssignmentRefused
 	switch {
 	case errors.As(err, &unavailable):
 		code = wire.ApiErrorCodeProviderCatalogUnavailable
@@ -182,14 +182,16 @@ func (s *Responder) ModelAssignmentError(w http.ResponseWriter, r *http.Request,
 		s.InternalError(w, r, err)
 		return
 	case !errors.As(err, &declined):
-		s.FailReason(w, code, "Check the model settings and try again.")
+		s.Refuse(w, refusal.InvalidRequest{Reason: "The model settings are not valid."})
 		return
 	}
 	label := llm.PolicySlotLabel(declined.Role)
 	reason := fmt.Sprintf("Could not assign %q from %q as %s. %s", declined.Ref.Model, declined.Ref.ProviderID, label, declined.Reason)
 	s.Logger.InfoContext(r.Context(), "model assignment refused", "role", declined.Role, "reject_code", declined.Code)
-	if code == wire.ApiErrorCodeInvalidRequest {
-		s.Refuse(w, refusal.InvalidRequest{Reason: reason})
+	if code == wire.ApiErrorCodeModelAssignmentRefused {
+		s.Refuse(w, refusal.ModelAssignmentRefused{
+			Model: declined.Ref.Model, ProviderID: declined.Ref.ProviderID, Role: label, Reason: declined.Reason,
+		})
 		return
 	}
 	s.FailDetails(w, code, map[string]any{

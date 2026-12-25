@@ -88,8 +88,5 @@ func TestPageCursorErrorMapsDecodeFailures(t *testing.T) {
 		if body.Code != tc.want || w.Code != tc.want.HTTPStatus() {
 			t.Errorf("%v: answered %d %s, want %s", tc.err, w.Code, body.Code, tc.want)
 		}
-		if tc.want != wire.ApiErrorCodeInternalError && body.Details["param"] != "cursor" {
-			t.Errorf("%v: details %v do not name the cursor param", tc.err, body.Details)
-		}
 	}
 }

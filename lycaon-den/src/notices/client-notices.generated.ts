@@ -57,7 +57,6 @@ export type ClientNoticeKind =
   | "store_incompatible_restore_failed"
   | "store_incompatible_schema"
   | "store_incompatible_schema_no_snapshot"
-  | "store_incompatible_snapshot_incompatible"
   | "store_insufficient_space"
   | "store_locked"
   | "store_storage_full"
@@ -284,11 +283,6 @@ export const CLIENT_NOTICES: Readonly<Record<ClientNoticeKind, ClientNoticeCopy>
   store_incompatible_schema_no_snapshot: {
     title: "This app can't open your data",
     message: "Your conversation history uses a different data format, and no recovery snapshot is available. Restore a compatible backup to continue.",
-    scope: "app",
-  },
-  store_incompatible_snapshot_incompatible: {
-    title: "That snapshot cannot be restored",
-    message: "The recovery snapshot uses a different data format. Restore a compatible backup instead.",
     scope: "app",
   },
   store_insufficient_space: {

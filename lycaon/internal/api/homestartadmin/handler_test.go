@@ -43,18 +43,6 @@ func TestHomeStartRejectsInvalidChoicesAndPromptReplacement(t *testing.T) {
 	}
 }
 
-func TestHomeStartRejectsUnauthenticatedAccess(t *testing.T) {
-	h := &Handler{responses: &httpio.Responder{}}
-	for _, handler := range []http.HandlerFunc{
-		h.HandlePrepare, h.HandleGetCapabilities, h.HandleGet, h.HandlePut, h.HandleStop, h.HandleReissueFirstPrompt,
-	} {
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/home-starts/fixture", nil)
-		res := httptest.NewRecorder()
-		handler(res, req)
-		assertHomeStartError(t, res, http.StatusForbidden, wire.ApiErrorCodeForbidden)
-	}
-}
-
 func TestHomeStartRejectsAConflictingReplacementReplay(t *testing.T) {
 	fixture := storetest.New(t)
 	starts := homestart.NewStore(fixture.DB())

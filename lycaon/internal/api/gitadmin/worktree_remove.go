@@ -176,8 +176,17 @@ func applyWorktreeDiskRemoval(
 		}
 	}
 
-	ready := pathExists && mgr.ValidateWorktree(r.Context(), b.Toplevel, b.WorktreePath, b.Branch) == nil
-	if ready {
+	if !pathExists {
+		return runGuardedWorktreeAdminOp(
+			s, w, r, mgr, b.Toplevel,
+			"repository config changed during stale worktree registration cleanup",
+			func(ctx context.Context) error {
+				return mgr.RemoveStaleWorktreeRegistration(ctx, b.Toplevel, b.WorktreePath)
+			},
+		)
+	}
+	invalid := mgr.ValidateWorktree(r.Context(), b.Toplevel, b.WorktreePath, b.Branch)
+	if invalid == nil {
 		st, err := mgr.Status(r.Context(), b.WorktreePath)
 		if err != nil {
 			s.responses.InternalError(w, r, err)
@@ -193,15 +202,11 @@ func applyWorktreeDiskRemoval(
 			func(ctx context.Context) error { return mgr.RemoveWorktree(ctx, b.Toplevel, b.WorktreePath) },
 		)
 	}
-	if !pathExists {
-		return runGuardedWorktreeAdminOp(
-			s, w, r, mgr, b.Toplevel,
-			"repository config changed during stale worktree registration cleanup",
-			func(ctx context.Context) error {
-				return mgr.RemoveStaleWorktreeRegistration(ctx, b.Toplevel, b.WorktreePath)
-			},
-		)
+	if switched, ok := errors.AsType[*git.WorktreeBranchError](invalid); ok {
+		s.responses.Refuse(w, refusal.WorktreeBranchChanged{Branch: switched.Want, Current: switched.Current})
+		return false
 	}
+	s.responses.Logger.WarnContext(r.Context(), "worktree removal refused", "worktree_path", b.WorktreePath, "error", invalid)
 	s.responses.Refuse(w, refusal.WorktreeDamaged{Path: b.WorktreePath})
 	return false
 }

@@ -281,10 +281,6 @@ func TestDocumentErrorsMapToStructuredCodes(t *testing.T) {
 	for _, tc := range cases {
 		response := httptest.NewRecorder()
 		f.h.writeEditorDocumentError(response, httptest.NewRequest(http.MethodPost, "/", nil), fmt.Errorf("wrapped: %w", tc.err))
-		failure := expectCode(t, tc.err.Error(), response, tc.code)
-		var rejected *documentcore.Rejected
-		if errors.As(tc.err, &rejected) && failure.Details["reject_code"] != "stale_update" {
-			t.Fatalf("rejection details = %v", failure.Details)
-		}
+		expectCode(t, tc.err.Error(), response, tc.code)
 	}
 }

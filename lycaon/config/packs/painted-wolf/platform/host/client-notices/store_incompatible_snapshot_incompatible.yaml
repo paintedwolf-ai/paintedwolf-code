@@ -1,5 +1,0 @@
-scope: app
-title: That snapshot cannot be restored
-message: >-
-  The recovery snapshot uses a different data format. Restore a compatible
-  backup instead.

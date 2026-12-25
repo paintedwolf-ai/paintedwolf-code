@@ -65,6 +65,15 @@ const (
 	// ApiErrorCodeBackupInvalid uploaded backup archive failed structural
 	// validation
 	ApiErrorCodeBackupInvalid ApiErrorCode = "backup_invalid"
+	// ApiErrorCodeBackupStorageFailed the uploaded archive could not be written to
+	// the data directory
+	ApiErrorCodeBackupStorageFailed ApiErrorCode = "backup_storage_failed"
+	// ApiErrorCodeBackupUploadIncomplete the archive body ended or failed before
+	// its last byte
+	ApiErrorCodeBackupUploadIncomplete ApiErrorCode = "backup_upload_incomplete"
+	// ApiErrorCodeRecoverySnapshotNotFound no upgrade recovery snapshot passes
+	// verification
+	ApiErrorCodeRecoverySnapshotNotFound ApiErrorCode = "recovery_snapshot_not_found"
 	// ApiErrorCodeBackupIncomplete retained data was missing, unreadable, or
 	// changed during backup capture
 	ApiErrorCodeBackupIncomplete ApiErrorCode = "backup_incomplete"
@@ -77,6 +86,9 @@ const (
 	// ApiErrorCodeStoreIncompatible store cannot be served by this build; recovery
 	// mode only
 	ApiErrorCodeStoreIncompatible ApiErrorCode = "store_incompatible"
+	// ApiErrorCodeHistoryIntegrityFailed history storage failed its integrity
+	// check and the engine is stopping for recovery
+	ApiErrorCodeHistoryIntegrityFailed ApiErrorCode = "history_integrity_failed"
 	// ApiErrorCodeExportFormatInvalid transcript export format query is not a
 	// supported value
 	ApiErrorCodeExportFormatInvalid ApiErrorCode = "export_format_invalid"
@@ -164,6 +176,15 @@ const (
 	// ApiErrorCodeSourceVersionUnavailable exact retained bytes or Git history
 	// needed for the selected source version are unavailable
 	ApiErrorCodeSourceVersionUnavailable ApiErrorCode = "source_version_unavailable"
+	// ApiErrorCodeRootWithoutRepository no Git repository serves the named project
+	// root
+	ApiErrorCodeRootWithoutRepository ApiErrorCode = "root_without_repository"
+	// ApiErrorCodeGitComparisonFailed Git could not read a commit, the index, or
+	// the difference between two sides
+	ApiErrorCodeGitComparisonFailed ApiErrorCode = "git_comparison_failed"
+	// ApiErrorCodeGitMovementCommitUnrecorded the recorded Git movement lacks its
+	// source or destination commit
+	ApiErrorCodeGitMovementCommitUnrecorded ApiErrorCode = "git_movement_commit_unrecorded"
 	// ApiErrorCodeChoiceTransitionNotFound choice transition_id not on current
 	// phase
 	ApiErrorCodeChoiceTransitionNotFound ApiErrorCode = "choice_transition_not_found"
@@ -210,16 +231,40 @@ const (
 	// worktree binding
 	ApiErrorCodeWorktreeNotBound ApiErrorCode = "worktree_not_bound"
 	// ApiErrorCodeWorktreeAlreadyBound bind refused because the chat already has a
-	// worktree, or delete refused while bound
+	// worktree
 	ApiErrorCodeWorktreeAlreadyBound ApiErrorCode = "worktree_already_bound"
+	// ApiErrorCodeSessionHasWorktree chat deletion refused while the chat has a
+	// worktree binding
+	ApiErrorCodeSessionHasWorktree ApiErrorCode = "session_has_worktree"
 	// ApiErrorCodeWorktreeBranchExists bind refused because the requested branch
 	// already exists
 	ApiErrorCodeWorktreeBranchExists ApiErrorCode = "worktree_branch_exists"
 	// ApiErrorCodeWorktreeDirty land/remove refused because the worktree has
 	// uncommitted changes
 	ApiErrorCodeWorktreeDirty ApiErrorCode = "worktree_dirty"
-	// ApiErrorCodeWorktreeStale land or turn refused because the worktree
-	// directory is missing
+	// ApiErrorCodeWorktreeSavePending worktree removal refused while a file save
+	// in it is unfinished
+	ApiErrorCodeWorktreeSavePending ApiErrorCode = "worktree_save_pending"
+	// ApiErrorCodeWorktreeSaveConflict worktree removal refused while a file save
+	// in it waits for a conflict decision
+	ApiErrorCodeWorktreeSaveConflict ApiErrorCode = "worktree_save_conflict"
+	// ApiErrorCodeWorktreeUnsavedEdits worktree removal refused while an open
+	// document in it has unsaved edits
+	ApiErrorCodeWorktreeUnsavedEdits ApiErrorCode = "worktree_unsaved_edits"
+	// ApiErrorCodeWorktreeUnmanaged worktree removal refused because the host did
+	// not create the worktree
+	ApiErrorCodeWorktreeUnmanaged ApiErrorCode = "worktree_unmanaged"
+	// ApiErrorCodeWorktreeReplaced worktree removal refused because another
+	// directory took the worktree path
+	ApiErrorCodeWorktreeReplaced ApiErrorCode = "worktree_replaced"
+	// ApiErrorCodeWorktreeBranchChanged worktree removal refused because the
+	// checkout is on another branch than its binding
+	ApiErrorCodeWorktreeBranchChanged ApiErrorCode = "worktree_branch_changed"
+	// ApiErrorCodeWorktreeDamaged worktree removal refused because the checkout
+	// fails validation
+	ApiErrorCodeWorktreeDamaged ApiErrorCode = "worktree_damaged"
+	// ApiErrorCodeWorktreeStale land or turn refused because the worktree is
+	// missing or fails validation
 	ApiErrorCodeWorktreeStale ApiErrorCode = "worktree_stale"
 	// ApiErrorCodeWorktreeLandBlocked bind/land refused for a machine-checked
 	// base-checkout or merge reason
@@ -312,6 +357,9 @@ const (
 	// ApiErrorCodeProviderCatalogUnavailable Model assignment could not be
 	// established because provider discovery failed. No assignment was saved.
 	ApiErrorCodeProviderCatalogUnavailable ApiErrorCode = "provider_catalog_unavailable"
+	// ApiErrorCodeModelAssignmentRefused a role assignment names a provider or
+	// model the policy cannot accept
+	ApiErrorCodeModelAssignmentRefused ApiErrorCode = "model_assignment_refused"
 	// ApiErrorCodeInvalidWorkflowTransition workflow run state transition rejected
 	ApiErrorCodeInvalidWorkflowTransition ApiErrorCode = "invalid_workflow_transition"
 	// ApiErrorCodeInvalidWorkflowTarget workflow command omitted its run id or
@@ -548,6 +596,15 @@ const (
 	// ApiErrorCodeEditorReplicaIdentity document update does not belong to the
 	// invoking registered replica
 	ApiErrorCodeEditorReplicaIdentity ApiErrorCode = "editor_replica_identity"
+	// ApiErrorCodeWindowIdentityMismatch the client window is registered to
+	// another person
+	ApiErrorCodeWindowIdentityMismatch ApiErrorCode = "window_identity_mismatch"
+	// ApiErrorCodePythonActivityAmbiguous execution_id matches more than one
+	// retained Python activity
+	ApiErrorCodePythonActivityAmbiguous ApiErrorCode = "python_activity_ambiguous"
+	// ApiErrorCodePythonActivityNotVisible Python activity belongs to another
+	// session or worker
+	ApiErrorCodePythonActivityNotVisible ApiErrorCode = "python_activity_not_visible"
 	// ApiErrorCodeEditorRootDetached editor document names a root the project no
 	// longer has attached
 	ApiErrorCodeEditorRootDetached ApiErrorCode = "editor_root_detached"
@@ -971,6 +1028,12 @@ const (
 	// ApiErrorCodeSourceHistoryNotFound source history, presentation, or baseline
 	// pin not found
 	ApiErrorCodeSourceHistoryNotFound ApiErrorCode = "source_history_not_found"
+	// ApiErrorCodeSourceLocationNotFound chat location outside the project is not
+	// recorded
+	ApiErrorCodeSourceLocationNotFound ApiErrorCode = "source_location_not_found"
+	// ApiErrorCodeCommandObservationNotFound command window is pruned or not
+	// recorded for this caller's chat
+	ApiErrorCodeCommandObservationNotFound ApiErrorCode = "command_observation_not_found"
 	// ApiErrorCodeSourcePresentationNotFound source presentation not found
 	ApiErrorCodeSourcePresentationNotFound ApiErrorCode = "source_presentation_not_found"
 	// ApiErrorCodeSourcePinNotFound source review or baseline pin not found
@@ -1085,10 +1148,14 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeDiagnosticsExportFailed,
 	ApiErrorCodePricingNoSource,
 	ApiErrorCodeBackupInvalid,
+	ApiErrorCodeBackupStorageFailed,
+	ApiErrorCodeBackupUploadIncomplete,
+	ApiErrorCodeRecoverySnapshotNotFound,
 	ApiErrorCodeBackupIncomplete,
 	ApiErrorCodeBackupIncompatible,
 	ApiErrorCodeBackupUnavailable,
 	ApiErrorCodeStoreIncompatible,
+	ApiErrorCodeHistoryIntegrityFailed,
 	ApiErrorCodeExportFormatInvalid,
 	ApiErrorCodeCheckpointNotFound,
 	ApiErrorCodeApprovalGrantNotFound,
@@ -1120,6 +1187,9 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeFileBriefingNotFound,
 	ApiErrorCodeFileBriefingUnavailable,
 	ApiErrorCodeSourceVersionUnavailable,
+	ApiErrorCodeRootWithoutRepository,
+	ApiErrorCodeGitComparisonFailed,
+	ApiErrorCodeGitMovementCommitUnrecorded,
 	ApiErrorCodeChoiceTransitionNotFound,
 	ApiErrorCodeChoiceTransitionActorDenied,
 	ApiErrorCodeChoiceTransitionNotArmed,
@@ -1138,8 +1208,16 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeGitStashFailed,
 	ApiErrorCodeWorktreeNotBound,
 	ApiErrorCodeWorktreeAlreadyBound,
+	ApiErrorCodeSessionHasWorktree,
 	ApiErrorCodeWorktreeBranchExists,
 	ApiErrorCodeWorktreeDirty,
+	ApiErrorCodeWorktreeSavePending,
+	ApiErrorCodeWorktreeSaveConflict,
+	ApiErrorCodeWorktreeUnsavedEdits,
+	ApiErrorCodeWorktreeUnmanaged,
+	ApiErrorCodeWorktreeReplaced,
+	ApiErrorCodeWorktreeBranchChanged,
+	ApiErrorCodeWorktreeDamaged,
 	ApiErrorCodeWorktreeStale,
 	ApiErrorCodeWorktreeLandBlocked,
 	ApiErrorCodeWorktreeNotFound,
@@ -1172,6 +1250,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeEventReplayUnavailable,
 	ApiErrorCodeInvalidRequest,
 	ApiErrorCodeProviderCatalogUnavailable,
+	ApiErrorCodeModelAssignmentRefused,
 	ApiErrorCodeInvalidWorkflowTransition,
 	ApiErrorCodeInvalidWorkflowTarget,
 	ApiErrorCodeInvalidWorkflowRevision,
@@ -1255,6 +1334,9 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeEditorRevisionConflict,
 	ApiErrorCodeEditorReplicaEpoch,
 	ApiErrorCodeEditorReplicaIdentity,
+	ApiErrorCodeWindowIdentityMismatch,
+	ApiErrorCodePythonActivityAmbiguous,
+	ApiErrorCodePythonActivityNotVisible,
 	ApiErrorCodeEditorRootDetached,
 	ApiErrorCodeSourcePresentationEffectChanged,
 	ApiErrorCodeSourceAlreadyExists,
@@ -1409,6 +1491,8 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeWorkflowValidationFailed,
 	ApiErrorCodeManagedSecretNotFound,
 	ApiErrorCodeSourceHistoryNotFound,
+	ApiErrorCodeSourceLocationNotFound,
+	ApiErrorCodeCommandObservationNotFound,
 	ApiErrorCodeSourcePresentationNotFound,
 	ApiErrorCodeSourcePinNotFound,
 	ApiErrorCodeSourceEffectNotFound,
@@ -1641,6 +1725,22 @@ func ApiErrorCodeProviderTransientValues() []ApiErrorCode {
 	return []ApiErrorCode{ApiErrorCodeProviderRateLimited, ApiErrorCodeProviderOverloaded, ApiErrorCodeProviderServerError, ApiErrorCodeProviderUnreachable, ApiErrorCodeProviderSilent}
 }
 
+// IsRecoverySnapshotUnusable reports whether the value is in the
+// recovery_snapshot_unusable group: The retained recovery snapshot cannot be
+// restored; only a backup archive can.
+func (v ApiErrorCode) IsRecoverySnapshotUnusable() bool {
+	switch v {
+	case ApiErrorCodeRecoverySnapshotNotFound, ApiErrorCodeBackupIncompatible, ApiErrorCodeRecoverySnapshotInvalid:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeRecoverySnapshotUnusableValues returns the recovery_snapshot_unusable group in vocab order.
+func ApiErrorCodeRecoverySnapshotUnusableValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeRecoverySnapshotNotFound, ApiErrorCodeBackupIncompatible, ApiErrorCodeRecoverySnapshotInvalid}
+}
+
 // IsSearchQueryLint reports whether the value is in the search_query_lint
 // group: The search query or pattern syntax was rejected by the host.
 func (v ApiErrorCode) IsSearchQueryLint() bool {
@@ -1725,7 +1825,7 @@ func ApiErrorCodeSourceInterestBackoffValues() []ApiErrorCode {
 // its source history no longer exists.
 func (v ApiErrorCode) IsSourceObservationMissing() bool {
 	switch v {
-	case ApiErrorCodeNotFound, ApiErrorCodeSessionNotFound, ApiErrorCodeSourceHistoryNotFound:
+	case ApiErrorCodeNotFound, ApiErrorCodeSessionNotFound, ApiErrorCodeSourceHistoryNotFound, ApiErrorCodeCommandObservationNotFound:
 		return true
 	}
 	return false
@@ -1733,7 +1833,7 @@ func (v ApiErrorCode) IsSourceObservationMissing() bool {
 
 // ApiErrorCodeSourceObservationMissingValues returns the source_observation_missing group in vocab order.
 func ApiErrorCodeSourceObservationMissingValues() []ApiErrorCode {
-	return []ApiErrorCode{ApiErrorCodeNotFound, ApiErrorCodeSessionNotFound, ApiErrorCodeSourceHistoryNotFound}
+	return []ApiErrorCode{ApiErrorCodeNotFound, ApiErrorCodeSessionNotFound, ApiErrorCodeSourceHistoryNotFound, ApiErrorCodeCommandObservationNotFound}
 }
 
 // IsSourceOnlyDocument reports whether the value is in the
@@ -1913,12 +2013,14 @@ func (c ApiErrorCode) HTTPStatus() int {
 	case ApiErrorCodeInvalidPageCursor,
 		ApiErrorCodePricingNoSource,
 		ApiErrorCodeBackupInvalid,
+		ApiErrorCodeBackupUploadIncomplete,
 		ApiErrorCodeExportFormatInvalid,
 		ApiErrorCodeInvalidJson,
 		ApiErrorCodeInvalidPath,
 		ApiErrorCodeInvalidArguments,
 		ApiErrorCodeInvalidQuery,
 		ApiErrorCodeInvalidRequest,
+		ApiErrorCodeModelAssignmentRefused,
 		ApiErrorCodeInvalidWorkflowTarget,
 		ApiErrorCodeInvalidWorkflowRevision,
 		ApiErrorCodeInvalidWorkflowReplacementTarget,
@@ -1981,6 +2083,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeSourcePathDenied,
 		ApiErrorCodeSourcePathProtected,
 		ApiErrorCodeSourceReadOnly,
+		ApiErrorCodePythonActivityNotVisible,
 		ApiErrorCodeForbidden,
 		ApiErrorCodeWorkflowStartRequiresHumanApproval,
 		ApiErrorCodePresenceDenied,
@@ -2026,6 +2129,8 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodePricingSourceNotFound,
 		ApiErrorCodeManagedSecretNotFound,
 		ApiErrorCodeSourceHistoryNotFound,
+		ApiErrorCodeSourceLocationNotFound,
+		ApiErrorCodeCommandObservationNotFound,
 		ApiErrorCodeSourcePresentationNotFound,
 		ApiErrorCodeSourcePinNotFound,
 		ApiErrorCodeSourceEffectNotFound,
@@ -2060,6 +2165,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 	case ApiErrorCodeSourceViewRevisionChanged,
 		ApiErrorCodeSourceViewPreparing,
 		ApiErrorCodeTrustReviewChanged,
+		ApiErrorCodeRecoverySnapshotNotFound,
 		ApiErrorCodeBackupIncomplete,
 		ApiErrorCodeBackupIncompatible,
 		ApiErrorCodeSessionNotIdle,
@@ -2083,8 +2189,16 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeNotChoicePhase,
 		ApiErrorCodeWorktreeNotBound,
 		ApiErrorCodeWorktreeAlreadyBound,
+		ApiErrorCodeSessionHasWorktree,
 		ApiErrorCodeWorktreeBranchExists,
 		ApiErrorCodeWorktreeDirty,
+		ApiErrorCodeWorktreeSavePending,
+		ApiErrorCodeWorktreeSaveConflict,
+		ApiErrorCodeWorktreeUnsavedEdits,
+		ApiErrorCodeWorktreeUnmanaged,
+		ApiErrorCodeWorktreeReplaced,
+		ApiErrorCodeWorktreeBranchChanged,
+		ApiErrorCodeWorktreeDamaged,
 		ApiErrorCodeWorktreeStale,
 		ApiErrorCodeWorktreeLandBlocked,
 		ApiErrorCodeWorktreeUnavailable,
@@ -2132,6 +2246,8 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeEditorRevisionConflict,
 		ApiErrorCodeEditorReplicaEpoch,
 		ApiErrorCodeEditorReplicaIdentity,
+		ApiErrorCodeWindowIdentityMismatch,
+		ApiErrorCodePythonActivityAmbiguous,
 		ApiErrorCodeEditorRootDetached,
 		ApiErrorCodeSourcePresentationEffectChanged,
 		ApiErrorCodeSourceAlreadyExists,
@@ -2217,6 +2333,9 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeRewindModeUnsupported,
 		ApiErrorCodeFeedbackResponseRequired,
 		ApiErrorCodeSourceVersionUnavailable,
+		ApiErrorCodeRootWithoutRepository,
+		ApiErrorCodeGitComparisonFailed,
+		ApiErrorCodeGitMovementCommitUnrecorded,
 		ApiErrorCodeDecisionChoiceInvalid,
 		ApiErrorCodeGitCheckoutFailed,
 		ApiErrorCodeGitCommitFailed,
@@ -2242,6 +2361,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeFileOperationCapacity:
 		return 429
 	case ApiErrorCodeDiagnosticsExportFailed,
+		ApiErrorCodeBackupStorageFailed,
 		ApiErrorCodeInternalError,
 		ApiErrorCodeSourceMoveIncomplete,
 		ApiErrorCodeSourceRecoveryFailed,
@@ -2280,6 +2400,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeSourceAnalysisUnavailable,
 		ApiErrorCodeBackupUnavailable,
 		ApiErrorCodeStoreIncompatible,
+		ApiErrorCodeHistoryIntegrityFailed,
 		ApiErrorCodeBriefingUnavailable,
 		ApiErrorCodeFileBriefingUnavailable,
 		ApiErrorCodeGitDraftFailed,

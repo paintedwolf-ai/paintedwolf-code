@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/lycaon/lycaon/internal/api/refusal"
 	"github.com/lycaon/lycaon/internal/pagecursor"
-	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // PageLimit is a list's declared `limit` bounds, matching its OpenAPI minimum

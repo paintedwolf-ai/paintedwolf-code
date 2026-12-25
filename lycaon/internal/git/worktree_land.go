@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -83,6 +84,9 @@ func validateLandWorktrees(ctx context.Context, m *Manager, req WorktreeLandRequ
 	if err := m.ValidateWorktree(ctx, req.BaseDir, req.WorktreePath, req.Branch); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if _, ok := errors.AsType[*WorktreeBranchError](err); ok {
+			return err
 		}
 		return &WorktreeLandError{Reason: "worktree_stale"}
 	}

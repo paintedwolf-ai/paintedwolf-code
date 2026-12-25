@@ -1,0 +1,20 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+context_schema:
+  required:
+    - branch
+  optional:
+    - current
+title: Another branch is checked out
+message: >-
+  This chat's worktree was on {{ branch }} and now has {% if current %}{{ current }}{% else %}a commit without a
+  branch{% endif %} checked out, so it was not deleted.
+suggested_action: Switch the worktree back to {{ branch }}, then try again.
+scenarios:
+  - id: default
+    vars:
+      branch: session/tidy-up
+      current: main
+  - id: detached
+    vars:
+      branch: session/tidy-up

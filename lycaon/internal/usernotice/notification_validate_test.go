@@ -145,7 +145,7 @@ func TestValidateNotificationResolutionShape(t *testing.T) {
 			name: "undocumented discriminator is rejected",
 			entry: conditional(&Notification{
 				Discriminator: "reason", Resolutions: twoWays,
-			}, nil),
+			}, ContextSchema{}),
 			want: "documented in context_schema",
 		},
 		{

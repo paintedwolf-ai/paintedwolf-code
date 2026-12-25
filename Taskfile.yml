@@ -1522,6 +1522,8 @@ tasks:
       - config/packs/painted-wolf/platform/host/client-notices/**
       - cmd/codegen-client-notices/**/*
       - internal/clientnotice/**/*
+      - internal/usernotice/**/*
+      - pkg/api/api_error_code_ids.generated.go
       - config/packs/painted-wolf/platform/host/user-notices/**
     generates:
       - ../lycaon-den/src/notices/client-notices.generated.ts

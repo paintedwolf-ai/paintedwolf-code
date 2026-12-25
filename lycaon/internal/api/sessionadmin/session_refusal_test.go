@@ -71,7 +71,7 @@ func TestSessionRefusalsPreserveWrappedDomainFailureCodes(t *testing.T) {
 		{store.ErrSessionArchived, wire.ApiErrorCodeSessionArchived, false},
 		{store.ErrSessionNotPinned, wire.ApiErrorCodeSessionNotPinned, false},
 		{chats.ErrSessionBusy, wire.ApiErrorCodeSessionNotIdle, false},
-		{chats.ErrSessionWorktreeBound, wire.ApiErrorCodeWorktreeAlreadyBound, false},
+		{chats.ErrSessionWorktreeBound, wire.ApiErrorCodeSessionHasWorktree, false},
 		{store.ErrSessionNotFound, wire.ApiErrorCodeSessionNotFound, false},
 		{&sourceledger.RewindBlockedError{}, wire.ApiErrorCodeRewindBlocked, true},
 		{checkpointcontrol.ErrRewindPlanChanged, wire.ApiErrorCodeRewindPlanChanged, true},

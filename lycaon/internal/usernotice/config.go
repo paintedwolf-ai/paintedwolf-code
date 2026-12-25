@@ -282,12 +282,14 @@ func HostErrorCodes(cfg *Config) []string {
 	return surfaceCodes(cfg, "host_error")
 }
 
-// RefusalCodes returns the sorted codes of HTTP notices that say what happened
-// and use every fact they declare.
+// RefusalCodes returns the sorted codes a handler can refuse a request with:
+// their notice says what happened and uses every fact it declares. Notices for
+// rejected tool calls share the surface and are no API error.
 func RefusalCodes(cfg *Config) []string {
 	return slices.DeleteFunc(surfaceCodes(cfg, "http"), func(code string) bool {
 		entry := cfg.UserNotices[code]
-		return entry.UsesDefaults() || len(entry.UnusedFacts()) > 0
+		return !slices.Contains(wire.AllApiErrorCodeValues(), wire.ApiErrorCode(code)) ||
+			entry.UsesDefaults() || len(entry.UnusedFacts()) > 0
 	})
 }
 
