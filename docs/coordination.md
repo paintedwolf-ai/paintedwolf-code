@@ -68,6 +68,8 @@ Host wakes and worker completions belong to the existing batch. A partial worker
 
 `task` creates a worker with a role, a session-unique name, a brief and a read or write scope. It may wait on named sibling workers, stack onto a pending write result, or start a read-only reviewer bound to one exact result. The worker, its job and its first round are recorded in one transaction, so a refused start leaves nothing behind.
 
+A row does the same: `INSERT INTO workers` in the records database starts a worker, and an update that sets `stop` stops one. Both ways use one service, with the same rules, and a commit with several rows starts all of its workers or none. A session writes these rows only where its profile has the tool that does the same ([Authorization](authorization.md#approval-pipeline)).
+
 Each round is one job on the worker's child session and workspace; every claim appends a fenced attempt. Transient failures retry within a bounded policy; other failures settle the round at once. An idle worker keeps its conversation and workspace, so follow-on work goes back to the worker that knows the area.
 
 **Collaboration** never blocks the sender: a worker messages the coordinator, and an instruction reaches a working worker before its next model call or starts a new round for an idle one. **Obligation** blocks: a worker's decision request suspends it in `asking` with its workspace held, and the coordinator's answer resumes the same round. Instructions are refused while a worker is asking, so the question is answered rather than bypassed.
