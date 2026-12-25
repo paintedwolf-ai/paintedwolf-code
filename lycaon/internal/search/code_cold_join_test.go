@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -17,7 +18,7 @@ import (
 // for one root so its structural discovery cannot read from disk.
 func holdSearchDirectoryLane(ctx context.Context, root string) (func(), error) {
 	return backgroundwork.Process().Acquire(ctx, backgroundwork.Request{
-		Lane: root, Priority: backgroundwork.PriorityInteractive,
+		Lane: root, Volume: fspath.VolumesBelow(root).Of(root), Priority: backgroundwork.PriorityInteractive,
 		Resources: []backgroundwork.Resource{backgroundwork.ResourceDirectory},
 		Units:     map[backgroundwork.Resource]int{backgroundwork.ResourceDirectory: 4},
 	})

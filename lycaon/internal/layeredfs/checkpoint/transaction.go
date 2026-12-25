@@ -185,7 +185,7 @@ func newTransaction(cfg TransactionConfig, journal transactionJournal) *Transact
 			links[target.Path] = true
 		}
 	}
-	targets := &promotionTargets{roots: roots, ops: &SourceOps{}}
+	targets := &promotionTargets{roots: roots}
 	targets.holdRoots()
 	return &Transaction{
 		cfg: cfg, dir: cfg.Dir, journal: journal, index: index, targets: targets,

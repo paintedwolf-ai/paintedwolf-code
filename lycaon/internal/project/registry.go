@@ -127,6 +127,7 @@ type Promotion struct {
 	// DestinationIdentity names the installed folder from commit on. It holds the
 	// only copy once the draft is gone.
 	DestinationIdentity string
+	CancelRequested     bool
 	RecoveryCode        PromotionRecoveryCode
 	Outcome             PromotionOutcome
 	CreatedAt           time.Time
@@ -152,7 +153,7 @@ type Project struct {
 	Starred      bool
 	IsDraft      bool
 	Promotion    *Promotion
-	// LeftoverDraft is the old draft path unless it is known to be gone or empty.
+	// LeftoverDraft is a folder where a save to a folder may have left files.
 	LeftoverDraft      string
 	CoverArtifactID    string
 	CoverRootSessionID string
@@ -203,6 +204,8 @@ type Registry interface {
 	GetPromotion(ctx context.Context, projectID string) (*Promotion, error)
 	ListPromotions(ctx context.Context) ([]Promotion, error)
 	AdvancePromotion(ctx context.Context, projectID string, from, to PromotionPhase, sourceSHA256, manifestSHA256 string, recoveryCode PromotionRecoveryCode) (*Promotion, error)
+	RequestPromotionCancel(ctx context.Context, projectID string) (*Promotion, error)
+	RecordPromotionStop(ctx context.Context, projectID string, phase PromotionPhase, recoveryCode PromotionRecoveryCode) (*Promotion, error)
 	SetPromotionOutcome(projectID string, outcome PromotionOutcome)
 	CommitPromotion(ctx context.Context, projectID, destinationIdentity string) (*Project, error)
 	DeletePromotion(ctx context.Context, projectID string) error

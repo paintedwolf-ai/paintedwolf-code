@@ -17,8 +17,15 @@ const heldJobCleanupTimeout = 5 * time.Second
 // ErrHeldJobLeft reports a job that could be neither started nor canceled.
 var ErrHeldJobLeft = errors.New("held job left behind")
 
+// ErrRoundCanceled reports a round whose job was canceled, so that it cannot
+// be started.
+var ErrRoundCanceled = errors.New("the round's job was canceled")
+
 // HeldJobs starts or cancels a job that was enqueued held.
 type HeldJobs interface {
+	// ReleaseAdmitted lets a job start whose round is recorded. It leaves a
+	// job that started already as it is, and refuses a canceled one with
+	// ErrRoundCanceled.
 	ReleaseAdmitted(ctx context.Context, jobID string) error
 	Cancel(ctx context.Context, jobID string, result *api.WorkerResult) error
 }

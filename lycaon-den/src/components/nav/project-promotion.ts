@@ -28,7 +28,10 @@ export const PROMOTION_COPY = {
   saved: "This project is saved.",
   removeByHand: (path: string) =>
     `If Retry does not help, make sure your files are in the project's folder, delete ${path}, then retry.`,
-  leftover: (path: string) => `Check the old draft folder for files you want to keep: ${path}`,
+  leftover: (path: string, pending = false) =>
+    pending
+      ? `Check the prepared copy for files you want to keep, then remove it: ${path}`
+      : `Check the old draft folder for files you want to keep: ${path}`,
   openLeftover: (fileManager: string) => `Reveal in ${fileManager}`,
 } as const;
 

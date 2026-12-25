@@ -408,6 +408,8 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 		return &toolrejection.ToolReject{Code: policycode.ResultHandleUnknown, Data: map[string]any{"tool": tool, "overlay_id": firstOf(handle)}}
 	case errors.Is(err, workerops.ErrUnknownAgent):
 		return &toolrejection.ToolReject{Code: policycode.WorkerTypeUnavailable, Data: map[string]any{"agent_type": agent, "reason": "unknown_agent_type"}}
+	case errors.Is(err, workerops.ErrRoundCanceled):
+		return roundCanceledReject(tool, worker)
 	case errors.Is(err, workerops.ErrNoChanges):
 		return &toolrejection.ToolReject{Code: policycode.ShelveOverlayNoChanges, Data: map[string]any{"overlay_id": firstOf(handle)}}
 	case errors.As(err, &refusal):
@@ -443,6 +445,10 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 		}
 	}
 	return err
+}
+
+func roundCanceledReject(tool, worker string) *toolrejection.ToolReject {
+	return &toolrejection.ToolReject{Code: policycode.WorkerRoundCanceled, Data: map[string]any{"tool": tool, "worker": worker}}
 }
 
 func admittedOps(ops []workerstate.Operation) []string {

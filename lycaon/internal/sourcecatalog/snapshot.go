@@ -277,7 +277,7 @@ func buildSnapshot(ctx context.Context, roots []Root, policy walkPolicy) (Snapsh
 			if repochange.IsPrivatePath(item.Abs) {
 				return sandbox.SurveySkipDir, nil
 			}
-			if err := nextMetadataEntry(ctx); err != nil {
+			if err := nextMetadataEntry(ctx, item.Abs); err != nil {
 				return sandbox.SurveyStop, err
 			}
 			info, infoErr := item.DirEntry.Info()

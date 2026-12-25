@@ -60,17 +60,14 @@ var (
 	CaptureUrlNotLoopback                       = Code{"CAPTURE_URL_NOT_LOOPBACK", api.ToolResultUiVisibilityBenign}
 	CaptureUrlUnreachable                       = Code{"CAPTURE_URL_UNREACHABLE", api.ToolResultUiVisibilityBenign}
 	CaptureViewportBounds                       = Code{"CAPTURE_VIEWPORT_BOUNDS", api.ToolResultUiVisibilityBenign}
-	ChmodBulkDenied                             = Code{"CHMOD_BULK_DENIED", api.ToolResultUiVisibilityBenign}
 	ChmodModeDenied                             = Code{"CHMOD_MODE_DENIED", api.ToolResultUiVisibilityBenign}
 	ChmodNotFound                               = Code{"CHMOD_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	ChmodPathDenied                             = Code{"CHMOD_PATH_DENIED", api.ToolResultUiVisibilityBenign}
 	ChmodSpecialBitDenied                       = Code{"CHMOD_SPECIAL_BIT_DENIED", api.ToolResultUiVisibilityBenign}
 	ChmodSymlinkEscape                          = Code{"CHMOD_SYMLINK_ESCAPE", api.ToolResultUiVisibilityBenign}
-	ChownBulkDenied                             = Code{"CHOWN_BULK_DENIED", api.ToolResultUiVisibilityBenign}
 	ChownGroupUnknown                           = Code{"CHOWN_GROUP_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	ChownNotFound                               = Code{"CHOWN_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	ChownPathDenied                             = Code{"CHOWN_PATH_DENIED", api.ToolResultUiVisibilityBenign}
-	ChownRecursiveDenied                        = Code{"CHOWN_RECURSIVE_DENIED", api.ToolResultUiVisibilityBenign}
 	ChownRootDenied                             = Code{"CHOWN_ROOT_DENIED", api.ToolResultUiVisibilityBenign}
 	ChownSymlinkEscape                          = Code{"CHOWN_SYMLINK_ESCAPE", api.ToolResultUiVisibilityBenign}
 	ChownTargetDenied                           = Code{"CHOWN_TARGET_DENIED", api.ToolResultUiVisibilityBenign}
@@ -144,7 +141,6 @@ var (
 	CoordinatorToolDenied                       = Code{"COORDINATOR_TOOL_DENIED", api.ToolResultUiVisibilityBenign}
 	CoordinatorUngroundedClaim                  = Code{"COORDINATOR_UNGROUNDED_CLAIM", api.ToolResultUiVisibilityBenign}
 	CoordinatorWorkerInFlight                   = Code{"COORDINATOR_WORKER_IN_FLIGHT", api.ToolResultUiVisibilityBenign}
-	CopyBulkDenied                              = Code{"COPY_BULK_DENIED", api.ToolResultUiVisibilityBenign}
 	CopyIsDirectory                             = Code{"COPY_IS_DIRECTORY", api.ToolResultUiVisibilityBenign}
 	CopyNotFound                                = Code{"COPY_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	CopyPathDenied                              = Code{"COPY_PATH_DENIED", api.ToolResultUiVisibilityBenign}
@@ -158,7 +154,6 @@ var (
 	DecisionNotFound                            = Code{"DECISION_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	DecisionNotShown                            = Code{"DECISION_NOT_SHOWN", api.ToolResultUiVisibilityBenign}
 	DecisionNotSuspended                        = Code{"DECISION_NOT_SUSPENDED", api.ToolResultUiVisibilityBenign}
-	DeleteBulkDenied                            = Code{"DELETE_BULK_DENIED", api.ToolResultUiVisibilityBenign}
 	DeleteIsDirectory                           = Code{"DELETE_IS_DIRECTORY", api.ToolResultUiVisibilityBenign}
 	DeleteNotEmpty                              = Code{"DELETE_NOT_EMPTY", api.ToolResultUiVisibilityBenign}
 	DeleteNotFound                              = Code{"DELETE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
@@ -313,7 +308,6 @@ var (
 	MkdirPathDenied                             = Code{"MKDIR_PATH_DENIED", api.ToolResultUiVisibilityBenign}
 	ModelResponseEmpty                          = Code{"MODEL_RESPONSE_EMPTY", api.ToolResultUiVisibilityBenign}
 	ModelResponseInvalid                        = Code{"MODEL_RESPONSE_INVALID", api.ToolResultUiVisibilityBenign}
-	MoveBulkDenied                              = Code{"MOVE_BULK_DENIED", api.ToolResultUiVisibilityBenign}
 	MoveCrossRoot                               = Code{"MOVE_CROSS_ROOT", api.ToolResultUiVisibilityBenign}
 	MoveIsDirectory                             = Code{"MOVE_IS_DIRECTORY", api.ToolResultUiVisibilityBenign}
 	MoveNotFound                                = Code{"MOVE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
@@ -665,6 +659,7 @@ var (
 	WorkerNameUnknown                           = Code{"WORKER_NAME_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	WorkerReportRequired                        = Code{"WORKER_REPORT_REQUIRED", api.ToolResultUiVisibilityBenign}
 	WorkerResultStatusMissing                   = Code{"WORKER_RESULT_STATUS_MISSING", api.ToolResultUiVisibilityNormal}
+	WorkerRoundCanceled                         = Code{"WORKER_ROUND_CANCELED", api.ToolResultUiVisibilityBenign}
 	WorkerScoutNoSurveyEvidence                 = Code{"WORKER_SCOUT_NO_SURVEY_EVIDENCE", api.ToolResultUiVisibilityBenign}
 	WorkerSpendLimitReached                     = Code{"WORKER_SPEND_LIMIT_REACHED", api.ToolResultUiVisibilityBenign}
 	WorkerSummaryNoArtifact                     = Code{"WORKER_SUMMARY_NO_ARTIFACT", api.ToolResultUiVisibilityBenign}

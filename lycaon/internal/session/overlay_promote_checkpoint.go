@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"strings"
 
@@ -108,10 +109,9 @@ func NewTaskCheckpointPromoter(task *api.WorkerTask, roots []projectroot.RootRef
 	return store, manifest, promoter, true, nil
 }
 
-// CheckpointKeepTargetResolutions builds ResolutionKeepTarget entries for any Stage-1 resolved
-// promote paths so Stage-2 checkpoint promotion preserves the bytes Stage-1 already wrote or kept.
-func CheckpointKeepTargetResolutions(task *api.WorkerTask, manifest checkpoint.Manifest, roots []projectroot.RootRef, resolvedPaths []string) map[layeredfs.QualifiedPath]checkpoint.ConflictResolution {
-	if len(resolvedPaths) == 0 {
+// CheckpointResolutions names the choices made for promote paths by the checkpoint paths they decide.
+func CheckpointResolutions(task *api.WorkerTask, manifest checkpoint.Manifest, roots []projectroot.RootRef, choices map[string]checkpoint.ConflictResolution) map[layeredfs.QualifiedPath]checkpoint.ConflictResolution {
+	if len(choices) == 0 {
 		return nil
 	}
 	out := make(map[layeredfs.QualifiedPath]checkpoint.ConflictResolution, len(choices))

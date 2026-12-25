@@ -5,7 +5,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowgates "github.com/lycaon/lycaon/internal/workflow/gates"
@@ -15,7 +14,7 @@ import (
 )
 
 func TestSyncHumanApprovalRejectsWhenNotReady(t *testing.T) {
-	mgr, sessStore, _, projectDir := testManagerWithRegistry(t)
+	mgr, _, _, projectDir := testManagerWithRegistry(t)
 	ctx := context.Background()
 	run, err := mgr.Starts.StartHuman(ctx, "sess-1", api.StartWorkflowRunRequest{
 		WorkflowID: "plan", WorkflowVersion: "1.0.1", Request: "test request",
@@ -31,13 +30,10 @@ func TestSyncHumanApprovalRejectsWhenNotReady(t *testing.T) {
 	testutil.FailErr(t, "GetScaffoldVars", err)
 	vars = runstate.SetHostVar(vars, "phase_skipped.review", true)
 	vars, err = workflowphases.ApplyPhaseOnEnter(ctx, workflowphases.PhaseEnterRequest{
-		Sessions: sessStore.Sessions, SessionID: run.SessionID, Manifest: manifest, PhaseID: "approve",
-		Vars: vars, BlueprintPath: run.BlueprintPath, Registry: mgr.Policy.Registry,
+		SessionID: run.SessionID, Manifest: manifest, PhaseID: "approve",
+		Vars: vars, BlueprintPath: run.BlueprintPath,
 	})
 	testutil.FailErr(t, "workflowphases.ApplyPhaseOnEnter approve", err)
-	if conditions.DotPathTruthy(vars, "human_approval.ready") {
-		t.Fatal("empty @plan must keep human_approval.ready=false")
-	}
 	run.CurrentPhase = "approve"
 	testutil.FailErr(t, "CommitState", mgr.Store.State.CommitState(ctx, run, projectDir, vars))
 
@@ -55,7 +51,7 @@ func TestSyncHumanApprovalRejectsWhenNotReady(t *testing.T) {
 	}
 }
 
-func TestPlanApprovalPreflightThenSyncAdvancesWhenReady(t *testing.T) {
+func TestPlanApprovalAdvancesWhenReady(t *testing.T) {
 	mgr, repositories, blueprintMgr, projectDir := testManagerWithRegistry(t)
 	ctx := workflowCaller(t, repositories)
 	run, err := mgr.Starts.StartHuman(ctx, "sess-1", api.StartWorkflowRunRequest{
@@ -74,23 +70,17 @@ func TestPlanApprovalPreflightThenSyncAdvancesWhenReady(t *testing.T) {
 		t.Fatalf("phase = %q want approve", run.CurrentPhase)
 	}
 
-	testutil.FailErr(t, "ValidatePlanApprovalReady", mgr.Approvals.ValidatePlanApprovalReady(
-		ctx, run.ProjectID, run.BlueprintPath, projectDir,
-	))
-	unchanged, err := mgr.Store.Runs.Get(ctx, run.ID)
-	testutil.FailErr(t, "Get after approval preflight", err)
-	if unchanged.CurrentPhase != "approve" {
-		t.Fatalf("preflight phase = %q want approve", unchanged.CurrentPhase)
-	}
 	vars, err := mgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
-	testutil.FailErr(t, "GetScaffoldVars after preflight", err)
-	if workflowgates.SatisfiedInVars(vars, "human_approval") {
-		t.Fatal("approval preflight must not satisfy human_approval")
+	testutil.FailErr(t, "GetScaffoldVars", err)
+	awaiting, err := mgr.Approvals.AwaitsHumanApproval(ctx, run, vars)
+	testutil.FailErr(t, "AwaitsHumanApproval", err)
+	if !awaiting {
+		t.Fatal("a valid plan on the approval phase must await approval")
 	}
-	plan, err := blueprintMgr.Get(ctx, run.ProjectID, run.BlueprintPath)
-	testutil.FailErr(t, "Get blueprint after preflight", err)
-	if plan.Status != api.BlueprintStatusDraft {
-		t.Fatalf("preflight blueprint status = %q want draft", plan.Status)
+	unchanged, err := mgr.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "Get after evaluating approval", err)
+	if unchanged.Revision != run.Revision {
+		t.Fatalf("evaluating approval moved the run from revision %d to %d", run.Revision, unchanged.Revision)
 	}
 
 	wakeCount := 0
@@ -132,7 +122,7 @@ func TestPlanApprovalPreflightThenSyncAdvancesWhenReady(t *testing.T) {
 }
 
 func TestTrySatisfyHumanApprovalFromChatBailsWhenNotReady(t *testing.T) {
-	mgr, sessStore, _, projectDir := testManagerWithRegistry(t)
+	mgr, _, _, projectDir := testManagerWithRegistry(t)
 	ctx := context.Background()
 	run, err := mgr.Starts.StartHuman(ctx, "sess-1", api.StartWorkflowRunRequest{
 		WorkflowID: "options", WorkflowVersion: "1.0.1",
@@ -143,8 +133,8 @@ func TestTrySatisfyHumanApprovalFromChatBailsWhenNotReady(t *testing.T) {
 	manifest, err := mgr.Resolver.ForRun(ctx, run)
 	testutil.FailErr(t, "manifestForRun", err)
 	vars, err = workflowphases.ApplyPhaseOnEnter(ctx, workflowphases.PhaseEnterRequest{
-		Sessions: sessStore.Sessions, SessionID: run.SessionID, Manifest: manifest, PhaseID: "select",
-		Vars: vars, Registry: mgr.Policy.Registry,
+		SessionID: run.SessionID, Manifest: manifest, PhaseID: "select",
+		Vars: vars,
 	})
 	testutil.FailErr(t, "workflowphases.ApplyPhaseOnEnter select", err)
 	run.CurrentPhase = "select"
@@ -174,13 +164,10 @@ func TestOptionsTerminalApprovalDoesNotWakeAmbientImplementation(t *testing.T) {
 	vars, err := mgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
 	testutil.FailErr(t, "GetScaffoldVars", err)
 	vars, err = workflowphases.ApplyPhaseOnEnter(ctx, workflowphases.PhaseEnterRequest{
-		Sessions: sessStore.Sessions, SessionID: run.SessionID, Manifest: manifest, PhaseID: "select",
-		Vars: vars, BlueprintPath: run.BlueprintPath, Registry: mgr.Policy.Registry,
+		SessionID: run.SessionID, Manifest: manifest, PhaseID: "select",
+		Vars: vars, BlueprintPath: run.BlueprintPath,
 	})
 	testutil.FailErr(t, "workflowphases.ApplyPhaseOnEnter select", err)
-	if !conditions.DotPathTruthy(vars, "human_approval.ready") {
-		t.Fatal("materialized selection must be approval-ready")
-	}
 	run.CurrentPhase = "select"
 	testutil.FailErr(t, "CommitState select", mgr.Store.State.CommitState(ctx, run, projectDir, vars))
 	current, err := mgr.Store.Runs.Get(ctx, run.ID)

@@ -29,8 +29,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/exposure"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
-	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
-	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -287,19 +285,7 @@ func TestCoordinatorInvestigateIndexesAllSkills(t *testing.T) {
 func TestLoopSkippedInApprovePhase(t *testing.T) {
 	fix := setupLoopFixture(t, settings.DefaultSessionLimits())
 	ctx := context.Background()
-	run, err := fix.wfMgr.Store.Runs.ActiveBySession(ctx, fix.sess.ID)
-	if err != nil || run == nil {
-		t.Fatal("missing run")
-	}
-	run.CurrentPhase = "approve"
-	if err := fix.wfMgr.Store.State.Update(ctx, run); err != nil {
-		testutil.FailErr(t, "fix.wfMgr.Store.Update failed", err)
-	}
-	vars, err := fix.wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
-	testutil.FailErr(t, "GetScaffoldVars", err)
-	vars = runstate.StampHumanApprovalPhase(vars, &workflowdef.HumanApprovalConfig{}, run.BlueprintPath)
-	vars = runstate.SetHumanApprovalReady(vars, true)
-	testutil.FailErr(t, "UpdateVars", fix.wfMgr.Store.State.UpdateVars(ctx, run, t.TempDir(), vars))
+	awaitPlanApproval(t, fix)
 	before, _ := fix.store.Transcript.GetMessages(ctx, fix.sess.ID)
 	fix.mgr.Coordinator.Runtime.CoordinatorLoop().Nudges.Nudge(ctx, fix.sess.ID, anchor.LegFinished, anchor.LegFinished, "leg-1", anchor.Envelope{})
 	fix.mgr.Coordinator.WaitForTurns(t.Context())

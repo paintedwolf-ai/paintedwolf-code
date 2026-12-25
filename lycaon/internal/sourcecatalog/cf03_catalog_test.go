@@ -426,7 +426,7 @@ func assertCF03DegradedCoverage(t *testing.T, c *Catalog, root Root, idx int, st
 		writeIndexFile(t, rootDir, "good.txt", "ok")
 		first := waitIndex(t, c, root)
 		release, err := c.Trees.broker.Acquire(t.Context(), backgroundwork.Request{
-			Lane: root.Path, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
+			Lane: root.Path, Volume: c.Trees.volumesBelow(root.Path).Of(root.Path), Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
 		})
 		testutil.FailErr(t, "hold broker", err)
 		first.store.mu.Lock()
@@ -567,7 +567,7 @@ func TestCF03_K03_GenerationsAndRestart(t *testing.T) {
 			}
 			// Hold metadata lane so background refresh is blocked.
 			release, err := c.Trees.broker.Acquire(t.Context(), backgroundwork.Request{
-				Lane: root.Path, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
+				Lane: root.Path, Volume: c.Trees.volumesBelow(root.Path).Of(root.Path), Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
 			})
 			testutil.FailErr(t, "hold refresh", err)
 			writeIndexFile(t, rootDir, "src/added_during_refresh.go", "v2")

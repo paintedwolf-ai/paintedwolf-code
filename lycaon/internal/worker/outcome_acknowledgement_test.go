@@ -152,7 +152,7 @@ func TestHeldJobIsReportedOnlyWhileItWaitsForADecision(t *testing.T) {
 			ExecutionTarget: api.ExecutionTargetLocal, Status: api.WorkerStatusHeld, HoldReason: string(reason), Result: &api.WorkerResult{Status: string(api.WorkerSummaryStatusNeedsDecision)},
 		}
 		testutil.FailErr(t, "insert held job", queue.store.InsertTask(t.Context(), task))
-		testutil.FailErr(t, "deliver", poller.deliverOutcome(t.Context(), task))
+		testutil.FailErr(t, "deliver", poller.Outcomes.deliver(t.Context(), task))
 		if len(recorder.results) != want {
 			t.Errorf("held for %s: reported %d times, want %d", reason, len(recorder.results), want)
 		}

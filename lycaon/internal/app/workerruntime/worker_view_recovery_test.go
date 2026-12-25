@@ -590,13 +590,13 @@ func TestInvalidMetadataIsRefusedAndRetainedThroughEveryDeletionPath(t *testing.
 func TestAStopWaitsForRecordsThatWereNotRead(t *testing.T) {
 	records := map[string]func(f *engineFixture, task *api.WorkerTask) string{
 		"journal": func(f *engineFixture, _ *api.WorkerTask) string {
-			return filepath.Join(f.engine.Recovery.RootDir(), "journals", "*.json")
+			return filepath.Join(enginepaths.WorkerRecoveryRootUnder(f.stateRoot), "state", "journals", "*.json")
 		},
 		"identity": func(f *engineFixture, _ *api.WorkerTask) string {
-			return filepath.Join(f.engine.Recovery.RootDir(), "mounts", "*.json")
+			return filepath.Join(enginepaths.WorkerRecoveryRootUnder(f.stateRoot), "state", "mounts", "*.json")
 		},
 		"claim": func(f *engineFixture, _ *api.WorkerTask) string {
-			return filepath.Join(f.engine.Recovery.RootDir(), "retention", "*.json")
+			return filepath.Join(enginepaths.WorkerRecoveryRootUnder(f.stateRoot), "state", "retention", "*.json")
 		},
 		"connection": func(f *engineFixture, _ *api.WorkerTask) string {
 			return filepath.Join(f.engine.BranchRoot, ".adapter", "*", "*", "connections", "*.json")

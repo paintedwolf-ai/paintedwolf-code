@@ -1,5 +1,5 @@
 // Package reach finds production code no shipped program reaches: functions,
-// context keys read but never set, and tables nothing reads.
+// context keys read but never set, and tables and columns nothing reads.
 //
 // A program is loaded once per target GOOS without tests. A function is dead
 // only when every GOOS that compiles it leaves it unreachable from the roots.
@@ -29,9 +29,10 @@ import (
 
 // archlint.Finding kinds.
 const (
-	KindDeadFunc       = "dead-func"
-	KindUnsetCtxKey    = "unset-context-key"
-	KindWriteOnlyTable = "write-only-table"
+	KindDeadFunc        = "dead-func"
+	KindUnsetCtxKey     = "unset-context-key"
+	KindWriteOnlyTable  = "write-only-table"
+	KindWriteOnlyColumn = "write-only-column"
 )
 
 // Config selects the program and what is reported.
@@ -47,7 +48,8 @@ type Config struct {
 	// test-support packages that only tests import.
 	Report *regexp.Regexp
 	Skip   []*regexp.Regexp
-	// Schema is the complete fresh schema; empty skips table liveness.
+	// Schema is the complete fresh schema; empty skips the liveness of tables
+	// and columns, including the columns of stores that code creates.
 	Schema string
 	// Product names the main packages that ship to users; what only other
 	// roots reach does not count as the product emitting or reading anything.
@@ -63,7 +65,8 @@ type Config struct {
 type pass struct {
 	compiled  map[string]archlint.Finding // dead-func key → finding for every reported source func
 	reachable map[string]bool
-	reads     map[string]bool // tables a reachable function names in a read
+	reads     map[string]bool    // tables a reachable function names in a read
+	texts     map[sqlText]string // strings reachable functions hold → position
 	keysSet   map[string]bool
 	keysRead  map[string]archlint.Finding
 	embedded  map[types.Object]string // //go:embed variables → their file's text
@@ -106,11 +109,14 @@ func Run(cfg Config) ([]archlint.Finding, error) {
 			return nil, err
 		}
 		for i := range tables.Tables {
-			if rel, err := filepath.Rel(cfg.Dir, tables.Tables[i].Pos); err == nil && !strings.HasPrefix(rel, "..") {
-				tables.Tables[i].Pos = rel
-			}
+			tables.Tables[i].Pos = relPath(cfg.Dir, tables.Tables[i].Pos)
 		}
-		out = append(out, writeOnlyTables(tables, passes)...)
+		for i := range tables.Columns {
+			tables.Columns[i].Pos = relPath(cfg.Dir, tables.Columns[i].Pos)
+		}
+		unread := writeOnlyTables(tables, passes)
+		out = append(out, unread...)
+		out = append(out, writeOnlyColumns(tables, unread, passes)...)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Kind != out[j].Kind {
@@ -211,6 +217,7 @@ func load(cfg Config, goos string) (*pass, error) {
 		compiled:  map[string]archlint.Finding{},
 		reachable: map[string]bool{},
 		reads:     map[string]bool{},
+		texts:     map[sqlText]string{},
 		keysSet:   map[string]bool{},
 		keysRead:  map[string]archlint.Finding{},
 		embedded:  embeddedStrings(initial),

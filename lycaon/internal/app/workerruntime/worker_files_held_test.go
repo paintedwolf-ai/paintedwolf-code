@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -164,7 +165,7 @@ func (w *keptWorker) view(task *api.WorkerTask) *adapter.PreparedView {
 	if !ok || !w.kind.mounted {
 		return nil
 	}
-	_, view, _ := w.bound.AdapterForView(state.Identity.ViewID)
+	view, _ := adaptertest.LiveView(w.bound, state.Identity.ViewID)
 	return view
 }
 

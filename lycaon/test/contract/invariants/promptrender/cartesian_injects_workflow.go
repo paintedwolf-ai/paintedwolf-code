@@ -243,6 +243,7 @@ func activeWorkflowFrames() []inject.CoordinatorTurnFrame {
 					Kind: "gates", CoordinatorAdvances: true,
 					OpenGates:    []string{"plan_stub_valid", "hitl_consulted:intake"},
 					DormantGates: []string{"dormant_a", "dormant_b"},
+					UnreadGates:  []string{"unread_a", "unread_b"},
 					ChoiceTransitions: []inject.PhaseExitChoiceArm{
 						{ID: "revise", Label: "Revise", Actors: []string{"coordinator", "human"}, CoordinatorMayFire: true},
 						{ID: "park", Label: "Park", Actors: nil, CoordinatorMayFire: false},

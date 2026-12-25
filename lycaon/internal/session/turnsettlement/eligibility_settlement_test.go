@@ -41,7 +41,9 @@ func (s *spyWorkflowPolicy) AssertSessionCompletion(context.Context, string) err
 	s.assertCalled++
 	return nil
 }
-func (*spyWorkflowPolicy) CurrentPhase(context.Context, string) string { return "execute" }
+func (*spyWorkflowPolicy) CurrentPhase(context.Context, string) (string, error) {
+	return "execute", nil
+}
 
 func TestFinishAndSettlePending_SideReplyPreservesAssignmentAndDeferredEligibility(t *testing.T) {
 	sessionStore := storetest.New(t, "proj-1")

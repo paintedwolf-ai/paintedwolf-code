@@ -1,5 +1,5 @@
 CREATE TABLE items (id TEXT PRIMARY KEY);
-CREATE TABLE tags (item TEXT);
+CREATE TABLE tags (item TEXT, note TEXT DEFAULT '', CHECK (note <> 'item, x'));
 CREATE TABLE audit (id TEXT);
 CREATE TABLE events (id TEXT);
 CREATE TABLE archived (id TEXT);

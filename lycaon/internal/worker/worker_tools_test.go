@@ -1021,3 +1021,111 @@ func TestWorkerHistoryIsAccountedByRecordRelations(t *testing.T) {
 		recordrelations.WorkerRounds,
 	)
 }
+
+// refusingQueue refuses the next start of a held job.
+type refusingQueue struct {
+	*SQLQueue
+	refuse error
+}
+
+func (q *refusingQueue) ReleaseAdmitted(ctx context.Context, jobID string) error {
+	if err := q.refuse; err != nil {
+		q.refuse = nil
+		return err
+	}
+	return q.SQLQueue.ReleaseAdmitted(ctx, jobID)
+}
+
+// A repeated call opens no second round, and says that the first one runs or
+// ran only while its job is not canceled.
+func TestARepeatedCallAnswersFromTheJobAsItStands(t *testing.T) {
+	task := map[string]any{"agent_type": "repo-researcher", "name": "scout", "scope": map[string]any{"mode": "read"},
+		"brief": map[string]any{"goal": "Map the parser", "done_when": []any{"Entry points listed"}}}
+	type step = func(*testing.T, *workerToolsFixture, string)
+	calls := map[string]struct {
+		tool, worker string
+		args         map[string]any
+		receipts     bool
+	}{
+		"instruct_worker":          {tool: InstructWorkerTool, worker: "surveyor", args: map[string]any{"worker": "surveyor", "instructions": "look again"}},
+		"task":                     {tool: "task", worker: "scout", args: task},
+		"task with stored receipt": {tool: "task", worker: "scout", args: task, receipts: true},
+	}
+	claim := func(t *testing.T, f *workerToolsFixture, jobID string) {
+		t.Helper()
+		claimed, err := f.queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal})
+		testutil.FailErr(t, "claim", err)
+		if claimed == nil || claimed.ID != jobID {
+			t.Fatalf("claimed %+v, want %s", claimed, jobID)
+		}
+	}
+	cancel := func(t *testing.T, f *workerToolsFixture, jobID string) {
+		t.Helper()
+		testutil.FailErr(t, "cancel", f.queue.Cancel(t.Context(), jobID, nil))
+	}
+	complete := func(t *testing.T, f *workerToolsFixture, jobID string) {
+		t.Helper()
+		f.settleRound(t, "", jobID)
+	}
+	since := map[string]struct {
+		refuse error
+		then   []step
+		want   api.WorkerStatus
+	}{
+		"nothing":               {want: api.WorkerStatusPending},
+		"it runs":               {then: []step{claim}, want: api.WorkerStatusRunning},
+		"it is complete":        {then: []step{claim, complete}, want: api.WorkerStatusComplete},
+		"canceled in line":      {then: []step{cancel}, want: api.WorkerStatusCanceled},
+		"canceled while it ran": {then: []step{claim, cancel}, want: api.WorkerStatusCanceled},
+		"its start was refused": {refuse: errors.New("the queue refused"), want: api.WorkerStatusCanceled},
+	}
+	for name, call := range calls {
+		for event, after := range since {
+			t.Run(name+"/"+event, func(t *testing.T) {
+				f := newWorkerToolsFixture(t)
+				queue := &refusingQueue{SQLQueue: f.queue, refuse: after.refuse}
+				f.ops.Held = queue
+				deps := TaskToolDeps{Queue: queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.records, Reviews: f.ops,
+					Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt}
+				if call.receipts {
+					deps.TaskReceipt = f.queue.reads.TaskReceipt
+				}
+				testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, deps))
+				f.deliver(t, "job-1")
+				if _, err := f.run(t, call.tool, "call-1", call.args); !errors.Is(err, after.refuse) {
+					t.Fatalf("first call = %v, want %v", err, after.refuse)
+				}
+				var jobID string
+				testutil.FailErr(t, "find the job", f.db.QueryRowContext(t.Context(), `SELECT id FROM worker_jobs WHERE id != 'job-1'`).Scan(&jobID))
+				for _, then := range after.then {
+					then(t, f, jobID)
+				}
+
+				out, err := f.run(t, call.tool, "call-1", call.args)
+				job, ok := f.queue.reads.Get(jobID)
+				if !ok || job.Status != after.want || countJobs(t, f.db) != 2 {
+					t.Fatalf("job after the repeated call = %+v (jobs %d), want %s and no other job", job, countJobs(t, f.db), after.want)
+				}
+				if job.Status == api.WorkerStatusCanceled {
+					if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.WorkerRoundCanceled {
+						t.Fatalf("repeated call for a canceled round = %s, %v", out, err)
+					}
+					return
+				}
+				testutil.FailErr(t, "repeated call", err)
+				if call.tool != InstructWorkerTool {
+					return
+				}
+				var receipt workerops.Receipt
+				testutil.FailErr(t, "decode", json.Unmarshal([]byte(out), &receipt))
+				w, err := f.records.Resolve(t.Context(), f.coord, call.worker)
+				testutil.FailErr(t, "resolve", err)
+				now, err := f.ops.Reader.Read(t.Context(), f.coord, w)
+				testutil.FailErr(t, "read", err)
+				if receipt.State != now.View.State {
+					t.Fatalf("repeated call says %q, the worker is %q", receipt.State, now.View.State)
+				}
+			})
+		}
+	}
+}

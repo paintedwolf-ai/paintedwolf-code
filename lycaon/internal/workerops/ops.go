@@ -292,8 +292,8 @@ func (s *Service) queued(ctx context.Context, w workerrecords.Worker, m workerre
 	}
 }
 
-// replay returns what an instruction already did under this operation
-// identity: the worker's state has moved on since, so it is not re-derived.
+// replay tells what an instruction did under this operation identity, and the
+// worker's state now. A round that was canceled since is refused.
 func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, snap Snapshot) (Receipt, bool, error) {
 	kind, raw, ok, err := s.Reader.Records.Operation(ctx, actor, op.ID)
 	if err != nil || !ok {
@@ -311,7 +311,7 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 		if err := s.Held.ReleaseAdmitted(ctx, start.JobID); err != nil {
 			return Receipt{}, false, err
 		}
-		return s.started(actor, snap.Worker, start), true, nil
+		return s.asOfNow(ctx, actor, snap.Worker, s.started(actor, snap.Worker, start))
 	case "append_message":
 		var m workerrecords.MessageReceipt
 		if err := json.Unmarshal(raw, &m); err != nil {
@@ -320,9 +320,18 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 		if m.WorkerID != "" && m.WorkerID != snap.Worker.ID {
 			return Receipt{}, false, workerrecords.ErrOperationConflict
 		}
-		return s.queued(ctx, snap.Worker, m), true, nil
+		return s.asOfNow(ctx, actor, snap.Worker, s.queued(ctx, snap.Worker, m))
 	}
 	return Receipt{}, false, workerrecords.ErrOperationConflict
+}
+
+func (s *Service) asOfNow(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker, receipt Receipt) (Receipt, bool, error) {
+	now, err := s.Reader.Read(ctx, actor, w)
+	if err != nil {
+		return Receipt{}, false, err
+	}
+	receipt.State = now.View.State
+	return receipt, true, nil
 }
 
 // askForReadyWaits follows a stored instruction. The instruction stands whether

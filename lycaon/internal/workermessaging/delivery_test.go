@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	anchortestsetup "github.com/lycaon/lycaon/internal/testsetup/anchor"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workermessaging"
@@ -88,6 +89,7 @@ func TestEachSideGetsOnlyItsDirection(t *testing.T) {
 
 // An answer to several messages names each of them where it is read, and counts for the page as long as it reads.
 func TestAnAnswerNamesEveryMessageItAnswers(t *testing.T) {
+	anchortestsetup.Install()
 	f := newDeliveryFixture(t)
 	f.send(t, f.child, "ask-1", "which encoding?", true)
 	f.send(t, f.child, "ask-2", "which headers?", true)

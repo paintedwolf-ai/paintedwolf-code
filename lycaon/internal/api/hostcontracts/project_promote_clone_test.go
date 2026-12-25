@@ -266,6 +266,49 @@ func TestProjectReportsFilesAtItsOldDraftPlaceWhileTheyAreThere(t *testing.T) {
 	}
 }
 
+func TestTryRunAndRecoverContinueCanceledPromotionInsteadOfSaving(t *testing.T) {
+	for _, via := range []string{"try_run", "recover"} {
+		t.Run(via, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			srv, reg := contractfixture.NewProjectOverlayTestServer(t)
+			ctx := t.Context()
+			p, dest := queuePromotion(t, srv, reg)
+			promotion := srv.Admin.Project.Promotion
+			// Move to installed by running with a failing commit registry.
+			promotion.Registry = writeHookRegistry{Registry: reg, before: func(at string) error {
+				if at == string(project.PromotionCommitted) {
+					return sql.ErrConnDone
+				}
+				return nil
+			}}
+			if err := promotion.RecoverPromotions(ctx); !errors.Is(err, sql.ErrConnDone) {
+				t.Fatalf("advance to installed error = %v want ErrConnDone", err)
+			}
+			promotion.Registry = reg
+			added := filepath.Join(dest, "theirs.txt")
+			testutil.FailErr(t, "write file into installed copy", os.WriteFile(added, []byte("keep"), 0o600))
+			if _, err := promotion.PromotionEngine().Cancel(ctx, p.ID); err == nil {
+				t.Fatal("cancel accepted changed copy")
+			}
+			got := readProject(t, srv, p.ID)
+			if !got.IsDraft || got.Promotion == nil || got.LeftoverDraftPath == "" {
+				t.Fatalf("project after refused cancel = %#v", got)
+			}
+			testutil.FailErr(t, "remove named prepared copy", os.RemoveAll(got.LeftoverDraftPath))
+			if via == "try_run" {
+				promotion.TryRunPromotion(ctx, p.ID)
+				testutil.FailErr(t, "wait for background", srv.WaitForBackground(ctx))
+			} else {
+				testutil.FailErr(t, "recover promotions", promotion.RecoverPromotions(ctx))
+			}
+			after := readProject(t, srv, p.ID)
+			if !after.IsDraft || after.Promotion != nil || after.LeftoverDraftPath != "" {
+				t.Fatalf("project after %s = %#v want canceled draft", via, after)
+			}
+		})
+	}
+}
+
 // writeHookRegistry calls before ahead of every durable promotion write; an
 // error it returns is that write's failure.
 type writeHookRegistry struct {
