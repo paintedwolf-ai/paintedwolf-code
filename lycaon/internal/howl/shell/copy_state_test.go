@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type copyStaticSource struct{}
@@ -116,7 +117,7 @@ func (b *copyFixtureBroker) Guard(_ context.Context, rootIDs []string, fn func()
 }
 
 func sd07TestReaders() *recordrelations.Readers {
-	msgKind := "chat"
+	msgKind := api.MessageKindDraft
 	webSnip := "web observation payload"
 	localSnip := "local file snippet"
 	scanRoot := "root-A"

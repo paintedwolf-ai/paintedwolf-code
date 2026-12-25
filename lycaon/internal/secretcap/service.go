@@ -25,6 +25,11 @@ const (
 )
 
 const (
+	StateActive          = "active"
+	StateRevoked         = "revoked"
+	StateAgentUseExpired = "agent_use_expired"
+	StateUnavailable     = "unavailable"
+
 	credentialContext    = "managed secret"
 	maxReferencesPerCall = 32
 	maintenanceInterval  = 5 * time.Minute

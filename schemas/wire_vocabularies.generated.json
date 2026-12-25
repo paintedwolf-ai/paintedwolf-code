@@ -2247,14 +2247,6 @@
         "project"
       ]
     },
-    "ManagedSecretState": {
-      "values": [
-        "active",
-        "revoked",
-        "agent_use_expired",
-        "unavailable"
-      ]
-    },
     "ManagedSecretUseOutcome": {
       "values": [
         "resolved",

@@ -238,8 +238,4 @@ CREATE TABLE records.secrets(reference TEXT NOT NULL PRIMARY KEY, name TEXT NOT 
 -- codegen:ManagedSecretFormat:start
 'base64url', 'hex', 'alphanumeric'
 -- codegen:ManagedSecretFormat:end
-)), entropy_bits INTEGER, state TEXT NOT NULL CHECK(state IN (
--- codegen:ManagedSecretState:start
-'active', 'revoked', 'agent_use_expired', 'unavailable'
--- codegen:ManagedSecretState:end
-)), version INTEGER NOT NULL, created_at TEXT NOT NULL, agent_use_ends_at TEXT, value_replaced_at TEXT, last_used_at TEXT, use_count INTEGER NOT NULL, last_revealed_at TEXT, reveal_count INTEGER NOT NULL);
+)), entropy_bits INTEGER, state TEXT NOT NULL, version INTEGER NOT NULL, created_at TEXT NOT NULL, agent_use_ends_at TEXT, value_replaced_at TEXT, last_used_at TEXT, use_count INTEGER NOT NULL, last_revealed_at TEXT, reveal_count INTEGER NOT NULL);
