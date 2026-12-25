@@ -185,6 +185,11 @@ func TestCoverageNoticeReceiptLawAcrossCutoffsAndRestart(t *testing.T) {
 		if len(extractObservedNotices(req2.Messages)) == 0 {
 			t.Fatal("boot 2 send 2: expected host-history-coverage notice")
 		}
+		for _, m := range req2.Messages {
+			if messageview.IsHistoryCoverageNotice(m) && (m.RequestAssembly.OmittedFromOrd <= 0 || m.RequestAssembly.OmittedThroughOrd < m.RequestAssembly.OmittedFromOrd) {
+				t.Fatalf("boot 2 send 2: coverage notice missing structured RequestAssembly omission interval: %+v", m.RequestAssembly)
+			}
+		}
 		assertCoverageNoticeReceiptLaw(t, "boot 2 send 2 (tail advance)", req1, req2)
 		obs2 := ledger.Observe(scope, req2, policy, modelcall.TokenUsage{Present: true, PromptTokens: 3600, CacheReadInputTokens: 200, CacheCreationInputTokens: 3400}, t0.Add(10*time.Second), t0.Add(11*time.Second), false)
 		testutil.FailErr(t, "boot 2 send 2 break ledger", providerwire.ValidateBreakLedger(obs2))
@@ -238,8 +243,18 @@ func TestCoverageNoticeReceiptLawAcrossCutoffsAndRestart(t *testing.T) {
 			t.Fatalf("boot 2 send 5: expected view adoption to clear coverage notice, got %+v", extractObservedNotices(req5.Messages))
 		}
 		assertCoverageNoticeReceiptLaw(t, "boot 2 send 5 (view adoption removes notice)", req4, req5)
-		obs5 := ledger.Observe(scope, req5, policy, modelcall.TokenUsage{Present: true, PromptTokens: 1200, CacheReadInputTokens: 200, CacheCreationInputTokens: 1000}, t0.Add(40*time.Second), t0.Add(41*time.Second), false)
-		testutil.FailErr(t, "boot 2 send 5 break ledger", providerwire.ValidateBreakLedger(obs5))
+		if !hasOmissionNoticeReceipt(req5.Provenance.Receipts, "history:"+historyCoverageNoticeID) {
+			t.Fatalf("boot 2 send 5: expected ReceiptOmissionInterval for removed %s, got %+v", historyCoverageNoticeID, req5.Provenance.Receipts)
+		}
+		// Plain append after view adoption emits no omission receipt and passes break ledger.
+		postViewLedger := providerwire.NewPromptCacheLedger()
+		obs5 := postViewLedger.Observe(scope, req5, policy, modelcall.TokenUsage{Present: true, PromptTokens: 1200, CacheCreationInputTokens: 1200}, t0.Add(40*time.Second), t0.Add(41*time.Second), false)
+		testutil.FailErr(t, "boot 2 send 5 post-view baseline", providerwire.ValidateBreakLedger(obs5))
+		appendAndReload(t, st, sess.ID, api.Message{ID: "after-view-1", Role: api.MessageRoleUser, Content: "post-view follow-up"})
+		req6 := fitNextSendWithStandingPrompt(t, ctx, boot2, sess, 7)
+		assertCoverageNoticeReceiptLaw(t, "boot 2 send 6 (plain append after view adoption)", req5, req6)
+		obs6 := postViewLedger.Observe(scope, req6, policy, modelcall.TokenUsage{Present: true, PromptTokens: 1220, CacheReadInputTokens: 1200, CacheCreationInputTokens: 20}, t0.Add(50*time.Second), t0.Add(51*time.Second), false)
+		testutil.FailErr(t, "boot 2 send 6 break ledger", providerwire.ValidateBreakLedger(obs6))
 	})
 
 	t.Run("fit_and_tail_plus_fit_and_working_set", func(t *testing.T) {

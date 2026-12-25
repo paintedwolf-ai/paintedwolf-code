@@ -126,9 +126,14 @@ func renderOmissionNoticesForIntervals(ctx context.Context, recall bool, interva
 	return out, nil
 }
 
-// parseCoverageNoticeInterval extracts the inclusive [from, through] ordinal
-// interval from a history coverage notice's HostSignalID or bounded ID.
+// parseCoverageNoticeInterval returns the inclusive [from, through] ordinal
+// interval for a history coverage notice, preferring the structured interval on
+// RequestAssembly and falling back to the host-written HostSignalID or bounded
+// ID when transient assembly state is absent.
 func parseCoverageNoticeInterval(msg api.Message) (int64, int64, bool) {
+	if msg.RequestAssembly.OmittedFromOrd > 0 && msg.RequestAssembly.OmittedThroughOrd >= msg.RequestAssembly.OmittedFromOrd {
+		return msg.RequestAssembly.OmittedFromOrd, msg.RequestAssembly.OmittedThroughOrd, true
+	}
 	if from, through, ok := parseOmissionSignal(msg.HostSignalID); ok {
 		return from, through, true
 	}
@@ -252,7 +257,11 @@ func omissionNoticeForRecall(ctx context.Context, recall bool, id string, from, 
 		return nil, err
 	}
 	return &api.Message{
-		ID: id, RequestAssembly: requestframe.State{Role: requestframe.HistoryCoverage}, Role: api.MessageRoleSystem, Origin: api.MessageOriginHost,
+		ID: id, RequestAssembly: requestframe.State{
+			Role:              requestframe.HistoryCoverage,
+			OmittedFromOrd:    from,
+			OmittedThroughOrd: through,
+		}, Role: api.MessageRoleSystem, Origin: api.MessageOriginHost,
 		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
 		HostSignalID: formatOmissionSignal(from, through), ContextPinned: true, Content: text,
 	}, nil
