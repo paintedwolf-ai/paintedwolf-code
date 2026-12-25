@@ -2089,6 +2089,11 @@
       "emit": "rule:no_folder",
       "summary": "File and shell tools need a folder on this project — none is attached yet."
     },
+    "PROJECT_SETTINGS_UNREADABLE": {
+      "branch_instruction": "Branch on Code PROJECT_SETTINGS_UNREADABLE. Another tool is refused for the same reason, so do not look for a way around it.",
+      "category": "recoverable",
+      "summary": "This {{ tool }} call was refused before it ran, because the project's settings could not be read."
+    },
     "PYTHON_CANCELLED": {
       "category": "recoverable",
       "emit": "guard:python_runtime_stop",

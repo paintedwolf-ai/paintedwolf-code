@@ -80,7 +80,10 @@ func (m *Service) projectIdleRequest(ctx context.Context, sess *api.Session) (*l
 		return nil, emptyReq, false, nil
 	}
 	service := m.Model.LLMService
-	overlayRoots := m.Model.Workspace.SettingsRoots(ctx, sess)
+	overlayRoots, err := m.Model.Workspace.SettingsRoots(ctx, sess)
+	if err != nil {
+		return nil, emptyReq, false, err
+	}
 	selection, err := service.Router.WithOverlayRoots(overlayRoots).ResolveSession(ctx, sess)
 	if err != nil {
 		return nil, emptyReq, false, err
@@ -192,7 +195,10 @@ func (m *Service) populatePreparationFrame(ctx context.Context, sess *api.Sessio
 		}
 	}
 	if workspace := m.preparationWorkspace(); workspace != nil {
-		_, count, _, _ := workspace.PromptRootRows(ctx, sess)
+		_, count, _, _, err := workspace.PromptRootRows(ctx, sess)
+		if err != nil {
+			return err
+		}
 		frame.ProjectRootCount = count
 	}
 	frame.OverlayRootPaths = append([]string(nil), overlayRoots...)

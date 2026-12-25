@@ -201,7 +201,10 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 		return out, nil
 	}
 	profile := surface.TurnProfile{SurfaceID: surfaceID}
-	rootCount := l.projectRootCount(ctx, sess)
+	rootCount, err := l.projectRootCount(ctx, sess)
+	if err != nil {
+		return out, err
+	}
 	plan, err := surface.CompileToolPlan(profile, rootCount)
 	if err != nil {
 		return out, fmt.Errorf("compile coordinator tool surface %q: %w", surfaceID, err)
@@ -450,14 +453,14 @@ func taskSpawnAllowlistForTurn(frame inject.CoordinatorTurnFrame) []string {
 	return frame.Roster.Effective
 }
 
-func (l *promptContext) projectRootCount(ctx context.Context, sess *api.Session) int {
+func (l *promptContext) projectRootCount(ctx context.Context, sess *api.Session) (int, error) {
 	if l != nil && l.Deps.ProjectRootCount != nil && sess != nil {
 		return l.Deps.ProjectRootCount(ctx, sess)
 	}
 	if sess != nil && strings.TrimSpace(sess.WorkspacePath) != "" {
-		return 1
+		return 1, nil
 	}
-	return 0
+	return 0, nil
 }
 
 func (l *promptContext) activeDeferredTools(sess *api.Session) map[string]bool {

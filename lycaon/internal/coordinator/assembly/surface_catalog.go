@@ -63,7 +63,10 @@ func (e *promptSurface) projectPrompts(ctx context.Context, sess *api.Session) (
 	}
 	// Empty trusted roots disable project prompt layers.
 	if resolve := e.deps.ProjectOverlayRootPaths; resolve != nil {
-		paths := resolve(ctx, sess)
+		paths, err := resolve(ctx, sess)
+		if err != nil {
+			return nil, err
+		}
 		if len(paths) == 0 {
 			return e.attachSessionCatalog(ctx, sess, fe), nil
 		}
@@ -73,11 +76,8 @@ func (e *promptSurface) projectPrompts(ctx context.Context, sess *api.Session) (
 }
 func (e *promptSurface) projectPromptsSnapshot(ctx context.Context, sess *api.Session) (prompts.PromptTemplateEngine, string, error) {
 	pe, err := e.projectPrompts(ctx, sess)
-	if err != nil {
+	if err != nil || pe == nil {
 		return nil, "", err
-	}
-	if pe == nil {
-		return nil, "", nil
 	}
 	fe, ok := pe.(*prompts.FileTemplateEngine)
 	if !ok {

@@ -645,7 +645,9 @@ func newMutableCoordFuzzEngine(bundle fuzzOverlayBundle, st hoststate.Coordinato
 			promoted, err := hoststate.FreezeTurnAuthorityWithResources(ctx, st, toolcontract.ResourcePresence{CommandJobs: true})
 			return promoted.Reader, err
 		},
-		Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		SessionView: func(context.Context, *api.Session) *catalogview.View {
 			m.mu.Lock()
 			cur := m.st
@@ -687,14 +689,15 @@ func newMutableCoordFuzzEngine(bundle fuzzOverlayBundle, st hoststate.Coordinato
 			defer m.mu.Unlock()
 			return m.st.WebSearch
 		},
-		WorkspaceRoots: func(_ context.Context, sess *api.Session) ([]map[string]any, int, string, int) {
+		WorkspaceRoots: func(_ context.Context, sess *api.Session) ([]map[string]any, int, string, int, error) {
 			m.mu.Lock()
 			cur := m.st
 			m.mu.Unlock()
 			if sess == nil || cur.RootCount == 0 || strings.TrimSpace(sess.WorkspacePath) == "" {
-				return nil, 0, "", 0
+				return nil, 0, "", 0, nil
 			}
-			return ensureWorkspaceTopologyDirs(sess.WorkspacePath, cur.RootCount, cur.HasGit, cur.HasAnyGitRoot)
+			roots, count, active, total := ensureWorkspaceTopologyDirs(sess.WorkspacePath, cur.RootCount, cur.HasGit, cur.HasAnyGitRoot)
+			return roots, count, active, total, nil
 		},
 		CommandJobs: func(string) []bgprocess.JobSnapshot {
 			m.mu.Lock()

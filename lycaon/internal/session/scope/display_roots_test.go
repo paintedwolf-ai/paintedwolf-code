@@ -58,7 +58,8 @@ func TestDisplayRootsFollowTheSessionsWorkingRoots(t *testing.T) {
 	}
 	svc := New(fakeScopeStore{sessions: sessions, bindings: bindings})
 	svc.SetProjects(projects)
-	projectRoots := svc.ProjectRoots(t.Context(), "p1")
+	projectRoots, err := svc.ProjectRoots(t.Context(), "p1")
+	testutil.FailErr(t, "project roots", err)
 	if len(projectRoots) != 2 {
 		t.Fatalf("fixture roots not admitted: %+v", projectRoots)
 	}

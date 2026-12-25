@@ -370,7 +370,7 @@ func collectProjectedSnapshots(ctx context.Context, schemas *toolschema.Config, 
 }
 
 func collectCoordinatorTurnSnapshots(ctx context.Context, reg *tools.DefaultRegistry, exec *toolexecution.Executor, posture api.SessionPosture, surfaces surfacecatalog.Catalog) []ProjectedSchemaSnapshot {
-	policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{ToolLister: exec.Metadata, ProjectRootCount: func(context.Context, *api.Session) int { return 1 }})
+	policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{ToolLister: exec.Metadata, ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil }})
 	history := []api.Message{{Role: api.MessageRoleUser, Content: "Inspect state"}}
 	var snaps []ProjectedSchemaSnapshot
 	for _, mode := range api.AllSessionModeValues() {
@@ -386,7 +386,7 @@ func collectCoordinatorTurnSnapshots(ctx context.Context, reg *tools.DefaultRegi
 					return surface.ImplementSessionState{}
 				},
 				LoadedTools:        func(string) map[string]bool { return maps.Clone(loaded) },
-				ProjectRootCount:   func(context.Context, *api.Session) int { return 1 },
+				ProjectRootCount:   func(context.Context, *api.Session) (int, error) { return 1, nil },
 				ContextSurfaceDeps: promptloop.ContextSurfaceDeps{WebSearchEnabled: func() bool { return true }},
 			}
 			sess := &api.Session{ID: "coord", Mode: mode, Posture: posture, AgentType: prompts.CoordinatorProfileID, WorkspacePath: "/tmp/proj"}

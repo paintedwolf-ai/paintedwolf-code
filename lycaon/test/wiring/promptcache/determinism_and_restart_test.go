@@ -114,7 +114,7 @@ func assemblyEngine(
 		loaded[name] = true
 	}
 
-	rootsLoader := func(_ context.Context, sess *api.Session) ([]map[string]any, int, string, int) {
+	rootsLoader := func(_ context.Context, sess *api.Session) ([]map[string]any, int, string, int, error) {
 		p := workspacePath
 		if sess != nil && strings.TrimSpace(sess.WorkspacePath) != "" {
 			p = sess.WorkspacePath
@@ -124,7 +124,7 @@ func assemblyEngine(
 			"path":       p,
 			"is_primary": true,
 			"is_active":  true,
-		}}, 1, p, 0
+		}}, 1, p, 0, nil
 	}
 
 	// Standing AGENTS.md index ensures the production standing prefix exceeds
@@ -138,7 +138,9 @@ func assemblyEngine(
 	deps := assembly.AssemblyDeps{
 		Prompts: pe,
 		Injects: prompts.NewInjectRenderer(pe),
-		Limits:  func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		CoordinatorFrame: coordFrame{ctx: api.CoordinatorRunContext{
 			WorkflowID:    "implement",
 			CurrentPhase:  "work",

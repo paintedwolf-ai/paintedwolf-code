@@ -2148,6 +2148,7 @@ export const NOTICE_CODE = {
   MODEL_REFUSED: "model_refused",
   POLICY_RULES_UNREADABLE: "policy_rules_unreadable",
   PROJECT_MUTATION_IN_PROGRESS: "project_mutation_in_progress",
+  PROJECT_SETTINGS_UNREADABLE: "project_settings_unreadable",
   PROMPT_FAILED: "prompt_failed",
   PROMPT_FILE_LIMIT: "prompt_file_limit",
   PROVIDER_CONTEXT_TOO_SMALL: "provider_context_too_small",

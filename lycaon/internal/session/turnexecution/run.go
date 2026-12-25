@@ -46,20 +46,8 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 		return nil, err
 	}
 	defer releaseRuntime()
-	if m.llmSvc != nil && m.llmSvc.Policy != nil {
-		policy, policyErr := m.llmSvc.Policy.GetForProjectRoots(m.Workspace.SettingsRoots(ctx, sess))
-		if policyErr != nil {
-			return nil, policyErr
-		}
-		ctx = llm.WithThinkingPolicy(ctx, policy)
-	}
-
-	if err := m.checkTurnAdmission(ctx, id, sess, in); err != nil {
-		return nil, err
-	}
-
 	hostTurn := in.IsHostTurn()
-	routed, runnable, handled, err := m.prepareTurnRouting(ctx, id, sess, in)
+	ctx, routed, runnable, handled, err := m.prepareTurnRouting(ctx, id, sess, in)
 	if handled || err != nil {
 		return routed.response, err
 	}
@@ -190,16 +178,40 @@ type routedRequest struct {
 	text     string
 }
 
-// prepareTurnRouting runs slash/workflow routing and checks whether the turn's
-// workflow is runnable. A person's message is stored before its turn is held; a
-// wake is kept by the caller, and a worker's round by its attempts.
-func (m *Service) prepareTurnRouting(ctx context.Context, id string, sess *api.Session, in promptinput.Input) (routedRequest, error, bool, error) {
-	out := routedRequest{sess: sess, in: in, text: in.UserInstruction()}
+// prepareTurnRouting attaches thinking policy, checks turn admission, routes
+// user requests, and verifies workflow runnability. A person's message is
+// stored before its turn is held on an unread error; a wake is kept by the
+// caller, and a worker's round by its attempts.
+func (m *Service) prepareTurnRouting(ctx context.Context, id string, sess *api.Session, in promptinput.Input) (context.Context, routedRequest, error, bool, error) {
 	var unreadErr error
-	if in.IsUserTurn() {
+	if m.llmSvc != nil && m.llmSvc.Policy != nil {
+		roots, rootsErr := m.Workspace.SettingsRoots(ctx, sess)
+		if rootsErr != nil {
+			if !isUnread(rootsErr) {
+				return ctx, routedRequest{}, nil, false, rootsErr
+			}
+			unreadErr = rootsErr
+		} else {
+			policy, policyErr := m.llmSvc.Policy.GetForProjectRoots(roots)
+			if policyErr != nil {
+				return ctx, routedRequest{}, nil, false, policyErr
+			}
+			ctx = llm.WithThinkingPolicy(ctx, policy)
+		}
+	}
+	if unreadErr == nil {
+		if err := m.checkTurnAdmission(ctx, id, sess, in); err != nil {
+			if !isUnread(err) {
+				return ctx, routedRequest{}, nil, false, err
+			}
+			unreadErr = err
+		}
+	}
+	out := routedRequest{sess: sess, in: in, text: in.UserInstruction()}
+	if unreadErr == nil && in.IsUserTurn() {
 		routed, handled, err := m.routeUserRequest(ctx, id, sess, in, out.text)
 		if handled || (err != nil && !isUnread(err)) {
-			return routed, nil, handled, err
+			return ctx, routed, nil, handled, err
 		}
 		if err != nil {
 			unreadErr = err
@@ -212,9 +224,9 @@ func (m *Service) prepareTurnRouting(ctx context.Context, id string, sess *api.S
 		runnable = m.assertRunnable(ctx, id)
 	}
 	if runnable != nil && (in.IsHostTurn() || out.sess.IsWorkerChild() || !isUnread(runnable)) {
-		return routedRequest{}, nil, false, runnable
+		return ctx, routedRequest{}, nil, false, runnable
 	}
-	return out, runnable, false, nil
+	return ctx, out, runnable, false, nil
 }
 
 // routeUserRequest offers a user prompt to slash commands, then to workflow

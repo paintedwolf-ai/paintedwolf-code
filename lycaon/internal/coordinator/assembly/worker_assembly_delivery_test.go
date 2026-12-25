@@ -40,9 +40,11 @@ func TestWorkerLegInjectRecordsDeliveredSiblingNotes(t *testing.T) {
 	boardEng.SetInjectRenderer(inj)
 
 	deps := AssemblyDeps{
-		Prompts:    pe,
-		Injects:    inj,
-		Limits:     func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Prompts: pe,
+		Injects: inj,
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		Workers:    Workers{Leg: placementWorkerCtx{leg: inject.WorkerLegContext{LegID: "leg-1", Checklist: []string{"step"}}}},
 		Deliveries: Deliveries{SiblingNotes: spy},
 		Board:      boardEng,
@@ -109,9 +111,11 @@ func TestWorkerLegInjectSkipsDeliveryWhenNoNotes(t *testing.T) {
 	boardEng.SetInjectRenderer(inj)
 
 	deps := AssemblyDeps{
-		Prompts:    pe,
-		Injects:    inj,
-		Limits:     func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Prompts: pe,
+		Injects: inj,
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		Workers:    Workers{Leg: placementWorkerCtx{leg: inject.WorkerLegContext{LegID: "leg-1", Checklist: []string{"step"}}}},
 		Deliveries: Deliveries{SiblingNotes: spy},
 		Board:      boardEng,
@@ -139,7 +143,9 @@ func TestWorkerGuidanceAppearsOnceOnStartAndResume(t *testing.T) {
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
 	policy := api.Message{Role: api.MessageRoleSystem, Content: "Project policy sentinel: use the managed task runner.", Origin: api.MessageOriginProject, Authority: api.ContentAuthorityDeveloper, TrustTier: api.ContentTrustTierTrusted}
 	eng := &AssemblyEngine{}
-	eng.SetDeps(withTestTurnReader(AssemblyDeps{Prompts: pe, Injects: prompts.NewInjectRenderer(pe), Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+	eng.SetDeps(withTestTurnReader(AssemblyDeps{Prompts: pe, Injects: prompts.NewInjectRenderer(pe), Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+		return settings.DefaultSessionLimits(), nil
+	},
 		AgentsMD: AgentsMD{Policies: func(context.Context, *api.Session, []api.Message) (AgentsMDPolicyDelivery, error) {
 			return AgentsMDPolicyDelivery{Messages: []api.Message{policy}}, nil
 		}},

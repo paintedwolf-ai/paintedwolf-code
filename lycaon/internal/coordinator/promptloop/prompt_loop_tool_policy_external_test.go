@@ -190,7 +190,7 @@ func TestLoopTruncatesLargeToolResult(t *testing.T) {
 		{Pattern: ".*", Text: "done"},
 	}})
 	deps := promptloop.StoreDeps(store)
-	deps.Context.Limits = func(context.Context, *api.Session) settings.SessionLimits { return limits }
+	deps.Context.Limits = func(context.Context, *api.Session) (settings.SessionLimits, error) { return limits, nil }
 	deps.Context.LoadedTools = workersLoaded
 	deps.Model.LLM = client
 	deps.Context.Tools = reg

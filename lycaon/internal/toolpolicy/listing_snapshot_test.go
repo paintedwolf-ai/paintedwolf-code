@@ -140,7 +140,7 @@ func TestListingDetachesSourceBeforeLaterPreInvoke(t *testing.T) {
 	eng := NewEngine(EngineDeps{
 		ToolLister:       listInvoker{metas: []tools.ToolMeta{{Name: "read"}, {Name: "write"}}},
 		Workflows:        func(context.Context, string) (WorkflowSnapshot, error) { return source, nil },
-		OverlayRootPaths: func(context.Context, *api.Session) []string { return roots },
+		OverlayRootPaths: func(context.Context, *api.Session) ([]string, error) { return roots, nil },
 		PreInvoke: func(_ context.Context, _ *api.Session, tool string, _ map[string]any) error {
 			if tool == "write" {
 				source.AllowedAgents[0] = "changed"

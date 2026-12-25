@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/turnsettlement"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -78,5 +80,105 @@ func TestTurnHeldByAnUnreadApprovalGoesOnWithTheNextWake(t *testing.T) {
 	}
 	if notices != 1 || unattempted != 1 {
 		t.Fatalf("notices = %d, unattempted calls = %d, want one each", notices, unattempted)
+	}
+}
+
+// unreadProjects fails every project read while it is armed.
+type unreadProjects struct {
+	project.Getter
+	armed atomic.Bool
+}
+
+func (p *unreadProjects) Get(ctx context.Context, id string) (*project.Project, error) {
+	if p.armed.Load() {
+		return nil, errUnreadable
+	}
+	return p.Getter.Get(ctx, id)
+}
+
+// While the project cannot be read, its call is refused and the turn is held.
+// Both name the project's settings, and the chat goes on once the read works.
+func TestTurnHeldByAnUnreadProjectGoesOnWithTheNextWake(t *testing.T) {
+	projects := &unreadProjects{}
+	script := &scriptedTurnLLM{steps: []scriptedTurnStep{{calls: func(modelcall.CompletionRequest) []api.ToolCall {
+		projects.armed.Store(true)
+		return []api.ToolCall{{ID: "call-refused", Name: "read", Args: map[string]any{"paths": []any{"README.md"}}}}
+	}}}}
+	h := BuildForTest(t, WithLLMClient(script), WithoutCoordinatorLoop())
+	ctx := h.OwnerCtx(t, t.Context())
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, h.ProjectDir(t, "unread"))
+	testutil.FailErr(t, "create session", err)
+	AttachDefaultAmbient(t, h, ctx, sess.ID)
+	projects.Getter = project.NewSQLRegistry(h.DB)
+	host := h.Sessions.Manager
+	host.Workspace.SetProjects(projects)
+
+	held, err := host.Submissions.LoopWake(ctx, sess.ID)
+	testutil.FailErr(t, "run held turn", err)
+	if !held.IsCloseoutBlocked() || held.CloseoutBlocked.Code != string(api.NoticeCodeProjectSettingsUnreadable) || held.CloseoutBlocked.Notice == "" {
+		t.Fatalf("held turn = %+v", held)
+	}
+	msgs, err := h.Store.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "read transcript", err)
+	refused := 0
+	for _, msg := range msgs {
+		if msg.ToolResult != nil && msg.ToolResult.ToolCallID == "call-refused" && strings.Contains(msg.ToolResult.Content, policycode.ProjectSettingsUnreadable.String()) {
+			refused++
+		}
+	}
+	if refused != 1 {
+		t.Fatalf("refused calls = %d, want one", refused)
+	}
+	calls := len(script.snapshotRequests())
+
+	projects.armed.Store(false)
+	next, err := host.Submissions.LoopWake(ctx, sess.ID)
+	testutil.FailErr(t, "run next wake", err)
+	if next.IsCloseoutBlocked() || len(script.snapshotRequests()) == calls {
+		t.Fatalf("next wake = %+v after %d model calls", next, len(script.snapshotRequests())-calls)
+	}
+}
+
+// A user message that arrives while the project's settings are already unreadable
+// is kept in the transcript and held with the reason; the next prompt goes on
+// once the read works.
+func TestAUserMessageBeforeAnUnreadProjectIsKept(t *testing.T) {
+	projects := &unreadProjects{}
+	script := &scriptedTurnLLM{steps: []scriptedTurnStep{{text: func(modelcall.CompletionRequest) string { return "Done." }}}}
+	h := BuildForTest(t, WithLLMClient(script), WithoutCoordinatorLoop())
+	ctx := h.OwnerCtx(t, t.Context())
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, h.ProjectDir(t, "unread-user"))
+	testutil.FailErr(t, "create session", err)
+	AttachDefaultAmbient(t, h, ctx, sess.ID)
+	projects.Getter = project.NewSQLRegistry(h.DB)
+	host := h.Sessions.Manager
+	host.Workspace.SetProjects(projects)
+
+	projects.armed.Store(true)
+	held, err := host.Submissions.Prompt(ctx, sess.ID, "Look at the parser.")
+	testutil.FailErr(t, "send a message while project settings are unread", err)
+	if !held.IsCloseoutBlocked() || held.CloseoutBlocked.Code != string(api.NoticeCodeProjectSettingsUnreadable) || len(script.snapshotRequests()) != 0 {
+		t.Fatalf("held turn = %+v after %d model calls", held, len(script.snapshotRequests()))
+	}
+	msgs, err := h.Store.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "read transcript", err)
+	kept, reasons := 0, 0
+	for _, msg := range msgs {
+		if msg.Role == api.MessageRoleUser && msg.Content == "Look at the parser." {
+			kept++
+		}
+		if msg.HostSignalID == string(api.NoticeCodeProjectSettingsUnreadable) {
+			reasons++
+		}
+	}
+	if kept != 1 || reasons != 1 {
+		t.Fatalf("message kept %d times with %d reasons", kept, reasons)
+	}
+
+	projects.armed.Store(false)
+	_, err = host.Submissions.Prompt(ctx, sess.ID, "Go on.")
+	testutil.FailErr(t, "send a message once project settings are readable", err)
+	if len(script.snapshotRequests()) == 0 {
+		t.Fatal("the chat did not go on")
 	}
 }

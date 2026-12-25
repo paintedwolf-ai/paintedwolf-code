@@ -88,7 +88,9 @@ func runTurn(t *testing.T, tr turn) turnResult {
 			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
 				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
 			},
-			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				if delivery.Instruction == "" {
 					return history, nil
@@ -97,7 +99,7 @@ func runTurn(t *testing.T, tr turn) turnResult {
 				return append([]api.Message{instruction}, history...), nil
 			},
 			LoadedTools:      func(string) map[string]bool { return map[string]bool{} },
-			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
 		},
 		Tools: promptloop.ToolsDeps{Invocations: receipts, PolicyCode: func(_ context.Context, _, id string) (policycode.Code, bool) {
 			return policycode.Resolve(id)

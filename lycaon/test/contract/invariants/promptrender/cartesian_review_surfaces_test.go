@@ -185,8 +185,8 @@ func TestReviewSurfaceWatchDeliveryREV01(t *testing.T) {
 				TurnReader: func(context.Context, *api.Session, []api.Message, inject.CoordinatorTurnFrame) (prompts.Reader, error) {
 					return auth.Reader, nil
 				},
-				Limits: func(context.Context, *api.Session) settings.SessionLimits {
-					return settings.DefaultSessionLimits()
+				Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+					return settings.DefaultSessionLimits(), nil
 				},
 				SessionView: func(context.Context, *api.Session) *catalogview.View {
 					return &catalogview.View{Catalog: s.Catalog, ToolProfiles: st.Overlay.Profiles, ToolSchemas: s.Schemas}

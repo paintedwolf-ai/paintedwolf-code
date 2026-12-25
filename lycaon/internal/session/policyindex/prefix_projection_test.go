@@ -44,9 +44,9 @@ type toggleRoots struct {
 	applies bool
 }
 
-func (r *toggleRoots) Applies(ctx context.Context, surface string, sess *api.Session) bool {
+func (r *toggleRoots) Applies(ctx context.Context, surface string, sess *api.Session) (bool, error) {
 	if !r.applies {
-		return false
+		return false, nil
 	}
 	return r.base.Applies(ctx, surface, sess)
 }
@@ -66,9 +66,11 @@ func prefixAssemblyEngineWithIndex(t *testing.T, m *Service, indexFn func(contex
 	m.SetRenderer(pe)
 	eng := &assembly.AssemblyEngine{}
 	eng.SetDeps(assembly.AssemblyDeps{
-		Prompts:          pe,
-		Injects:          prompts.NewInjectRenderer(pe),
-		Limits:           func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Prompts: pe,
+		Injects: prompts.NewInjectRenderer(pe),
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		CoordinatorFrame: prefixCoordCtx{},
 		TurnReader:       turnreadertest.Fixture{Lister: prompttest.CoordinatorTools}.TurnReader,
 		AgentsMD: assembly.AgentsMD{

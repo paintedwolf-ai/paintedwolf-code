@@ -16,8 +16,8 @@ type Provider interface {
 	SessionLimits(string) settings.SessionLimits
 }
 type Roots interface {
-	SettingsPath(context.Context, *api.Session) string
-	SettingsRoots(context.Context, *api.Session) []string
+	SettingsPath(context.Context, *api.Session) (string, error)
+	SettingsRoots(context.Context, *api.Session) ([]string, error)
 }
 type ModelPolicySource interface {
 	GetForProjectRoots([]string) (llm.ModelPolicy, error)
@@ -87,28 +87,38 @@ func (m *Service) SetMaxIterations(n int) {
 	}
 }
 
-func (m *Service) Effective(ctx context.Context, sess *api.Session) settings.SessionLimits {
+// Effective returns the limits that hold for a session. An error means the
+// project's own limits are unknown, so the device's must not stand in for them.
+func (m *Service) Effective(ctx context.Context, sess *api.Session) (settings.SessionLimits, error) {
 	m.mu.RLock()
 	lim, provider, roots := m.defaults, m.provider, m.roots
 	m.mu.RUnlock()
 	projectDir := ""
 	var rootPaths []string
 	if roots != nil {
-		projectDir = roots.SettingsPath(ctx, sess)
-		rootPaths = roots.SettingsRoots(ctx, sess)
+		var err error
+		if projectDir, err = roots.SettingsPath(ctx, sess); err != nil {
+			return settings.SessionLimits{}, err
+		}
+		if rootPaths, err = roots.SettingsRoots(ctx, sess); err != nil {
+			return settings.SessionLimits{}, err
+		}
 	}
 	if provider != nil && sess != nil {
 		lim = provider.SessionLimits(projectDir)
 	}
 	_, derived := m.resolveForSession(rootPaths, sess)
-	eff := settings.ApplyDerivedSessionLimits(lim, derived)
-	return eff
+	return settings.ApplyDerivedSessionLimits(lim, derived), nil
 }
 
+// Compaction sizes the context budget. It limits nothing the project decides,
+// so a project that cannot be read is sized from the device's model policy.
 func (m *Service) Compaction(ctx context.Context, sess *api.Session) compaction.CompactionConfig {
 	var paths []string
 	if m.roots != nil {
-		paths = m.roots.SettingsRoots(ctx, sess)
+		if own, err := m.roots.SettingsRoots(ctx, sess); err == nil {
+			paths = own
+		}
 	}
 	cfg, _ := m.resolveForSession(paths, sess)
 	return cfg
