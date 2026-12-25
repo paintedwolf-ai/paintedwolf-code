@@ -49,7 +49,7 @@ var planWalkRules = []invariants.Invariant{{
 	},
 	Check: func(r *invariants.Run) {
 		reached := map[string]bool{}
-		for _, form := range commandsurfacetest.ReferenceForms {
+		for _, form := range commandsurfacetest.ReferenceForms() {
 			plan, err := parsedPlan(strings.ReplaceAll(form, commandsurfacetest.Reference, "$folder"))
 			r.Must(err)
 			placesOf(reflect.ValueOf(plan), "folder", nil, reached)

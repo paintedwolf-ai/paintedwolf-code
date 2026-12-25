@@ -127,7 +127,7 @@ func TestResolvedProgramsExpandToTheSameFields(t *testing.T) {
 		}
 		return seen
 	}
-	for _, form := range commandsurfacetest.ReferenceForms {
+	for _, form := range commandsurfacetest.ReferenceForms() {
 		t.Run(form, func(t *testing.T) {
 			t.Parallel()
 			for _, reference := range []string{`$folder`, `${folder}`, `"$folder"`} {
