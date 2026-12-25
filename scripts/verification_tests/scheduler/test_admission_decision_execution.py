@@ -333,7 +333,9 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
                     self.assertEqual(by_ticket[legacy_lease.entry["ticket"]]["scheduler_revision"], "unknown")
                     self.assertEqual(by_ticket[legacy_req.entry["ticket"]]["admission_state"], "admissible")
                     self.assertEqual(by_ticket[new_req.entry["ticket"]]["admission_state"], "blocked")
-                    self.assertEqual(by_ticket[new_req.entry["ticket"]]["first_blocker"]["kind"], "earlier_request")
+                    self.assertEqual(by_ticket[new_req.entry["ticket"]]["first_blocker"]["kind"], "earlier_operation")
+                    self.assertEqual(by_ticket[new_req.entry["ticket"]]["first_blocker"]["blocking_ticket"],
+                                     legacy_req.entry["ticket"])
                     self.assertEqual(
                         can_start_batch(status["runs"], status["operations"], legacy_req.entry["ticket"],
                                         capacity_limit=12, now=status["sampled_at"])[0]["ticket"],
