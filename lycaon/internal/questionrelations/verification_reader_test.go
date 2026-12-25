@@ -130,11 +130,12 @@ func TestUnrecordedVerificationEndMatchesTasksAndDetails(t *testing.T) {
 
 	for _, progID := range []string{"prog-exit", "prog-rej"} {
 		want := byProg[progID]
-		task, ok := taskByID[progID]
+		taskID := progress.RunVerificationID(progID)
+		task, ok := taskByID[taskID]
 		if !ok || task.State != string(questionledgers.TaskDone) {
 			t.Fatalf("%s: task = %+v (ok=%v), want done", progID, task, ok)
 		}
-		got, ok := detailByID[progID]
+		got, ok := detailByID[taskID]
 		if !ok {
 			t.Fatalf("%s: missing from verification_details (have %+v)", progID, detailByID)
 		}
