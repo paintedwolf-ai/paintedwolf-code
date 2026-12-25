@@ -39,7 +39,7 @@ func (o refusingOutbox) EnqueueTx(_ context.Context, _ *sql.Tx, _ api.EventTopic
 
 func (refusingOutbox) Notify() {}
 
-// Search finds what a scan reported only if the scan completed.
+// A scan that fails while it completes leaves no index rows behind.
 func TestOnlyCompletedScansAreIndexed(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
