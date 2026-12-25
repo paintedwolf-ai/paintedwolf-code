@@ -119,6 +119,9 @@ func (sub *sqlSubmissions) InterruptPromptSubmissionsBySession(ctx context.Conte
 	}); err != nil {
 		return fmt.Errorf("cancel queued prompt submissions for session: %w", err)
 	}
+	if err := interruptCanceledTurns(ctx, queries); err != nil {
+		return err
+	}
 	if _, err := queries.InterruptRunningPromptSubmissionsBySession(ctx, db.InterruptRunningPromptSubmissionsBySessionParams{
 		CompletedAt: now, SessionID: sessionID,
 	}); err != nil {
@@ -148,6 +151,16 @@ func (sub *sqlSubmissions) InterruptRunningPromptSubmissionsBySession(ctx contex
 		return fmt.Errorf("commit running prompt interruption: %w", err)
 	}
 	return nil
+}
+
+// ReturnUnopenedPromptSubmissions lets the prompts wait again that a stop met
+// between their claim and their turn, and returns them.
+func (sub *sqlSubmissions) ReturnUnopenedPromptSubmissions(ctx context.Context, sessionID string) ([]string, error) {
+	ids, err := sub.core.queries.ReturnUnopenedPromptSubmissions(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("return the prompts that opened no turn: %w", err)
+	}
+	return ids, nil
 }
 
 // RecoverPromptSubmissions returns runnable queued user turns.

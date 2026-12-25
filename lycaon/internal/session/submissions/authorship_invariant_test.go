@@ -74,7 +74,7 @@ func newAuthorshipService(t *testing.T, st *store.Repositories, wantAuthor strin
 	t.Helper()
 	return New(st.Sessions, st.Submissions, st.People, queue.New(), lifecycle.New(st.Sessions),
 		nil, nil, nil, &submissionstate.Service{}, &promptstate.MutexRegistry{},
-		func(_ context.Context, _ string, in promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
+		func(_ context.Context, _ lifecycle.Turn, _ string, in promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
 			defer lock.Unlock()
 			if in.AuthorPersonID != wantAuthor {
 				t.Errorf("replayed author = %q, want %q", in.AuthorPersonID, wantAuthor)

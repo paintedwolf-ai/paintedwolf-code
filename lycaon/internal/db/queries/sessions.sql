@@ -680,6 +680,19 @@ UPDATE prompt_submissions
 SET status = 'interrupted', error = 'session stopped while provider work was in flight', completed_at = ?
 WHERE session_id = ? AND status = 'running';
 
+-- A stopped prompt that had opened no turn and stored no message waits again.
+-- name: ReturnUnopenedPromptSubmissions :many
+UPDATE prompt_submissions
+SET status = 'queued', claim_token = NULL, started_at = NULL
+WHERE session_id = ? AND status = 'running' AND origin = 'user'
+  AND NOT EXISTS (
+      SELECT 1 FROM turn_submissions
+      WHERE turn_submissions.submission_id = prompt_submissions.id)
+  AND NOT EXISTS (
+      SELECT 1 FROM messages
+      WHERE messages.session_id = prompt_submissions.session_id AND messages.id = prompt_submissions.id)
+RETURNING id;
+
 -- name: RequeueRunningUserPromptSubmissions :exec
 UPDATE prompt_submissions
 SET status = 'queued', claim_token = NULL, started_at = NULL,

@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/spendguard"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/submissionstate"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -79,7 +80,12 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	defer finishPromptExecution()
 	ctx = workercontext.WithJob(ctx, in.WorkerJobID)
 	finalOutputID, closeoutID := "", ""
+	opened := false
 	defer func() {
+		// A stop that comes before the opening message leaves its text in the chat.
+		if !opened && errors.Is(context.Cause(ctx), sessionexecution.ErrUserCancelled) {
+			runErr = errors.Join(runErr, m.Transcript.PreserveAcceptedPrompt(context.WithoutCancel(ctx), id, in))
+		}
 		resp, runErr = m.finishTurn(ctx, turnExecution, finalOutputID, resp, runErr, outcome)
 	}()
 
@@ -153,6 +159,7 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	if err != nil {
 		return nil, err
 	}
+	opened = true
 	if newUserTurn {
 		m.Clocks.Anchor(ctx, id, openingMessageID)
 	}
@@ -189,7 +196,7 @@ type routedRequest struct {
 // workflow may also rewrite its text or change the session posture.
 func (m *Service) routeUserRequest(ctx context.Context, id string, sess *api.Session, in promptinput.Input, text string) (routedRequest, bool, error) {
 	if m.slash != nil {
-		if resp, handled, err := m.slash.TrySlashPrompt(ctx, id, text, in.SubmissionID); handled {
+		if resp, handled, err := m.slash.TrySlashPrompt(submissionstate.WithPrompt(ctx, id), id, text, in.SubmissionMessageID()); handled {
 			return routedRequest{response: resp}, true, err
 		}
 	}

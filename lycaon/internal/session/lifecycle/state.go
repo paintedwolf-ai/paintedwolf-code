@@ -131,6 +131,20 @@ func (m *State) WithSessionTreeAdmission(ctx context.Context, sessionID string, 
 	return fn()
 }
 
+// Take runs claim as WithSessionTreeAdmission does and returns the turn the
+// claimed work belongs to. A stop that begins later refuses that turn.
+func (m *State) Take(ctx context.Context, sessionID string, claim func() error) (Turn, error) {
+	var turn Turn
+	err := m.WithSessionTreeAdmission(ctx, sessionID, func() error {
+		var err error
+		if turn, err = m.Capture(ctx, sessionID); err != nil {
+			return err
+		}
+		return claim()
+	})
+	return turn, err
+}
+
 func (m *State) Forget(sessionID string) {
 	if m == nil {
 		return

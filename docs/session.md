@@ -24,7 +24,7 @@ Human commands carry the run revision they displayed, so a stale approval, trans
 
 Every human prompt and host wake is persisted as a submission, with a stable operation identity and session-local order, before it executes, so a crash never loses accepted direction. Retries reuse the identity and cannot duplicate a user row. Startup resumes queued human submissions in order but drops a wake whose initiator is gone.
 
-Text sent while the session is busy queues. The editable queue is a projection of submissions, not a second execution source: claiming its head is one transaction, so a failed claim leaves the draft intact. **Send** hands the head to the running loop at its next safe boundary as a `user_continuation` inside the open turn; an obsolete uncommitted proposal is withdrawn, and started tools and workers continue. A withdrawn proposal stays in the transcript as audit but never enters model history, which also closes any tool call no result answers, because providers reject an unanswered call and the rows replay on every later turn.
+Text sent while the session is busy queues. The editable queue is a projection of submissions, not a second execution source: claiming its head is one transaction, so a failed claim leaves the draft intact. A prompt whose turn had begun, or whose message is stored, is no longer a draft: after a restart it runs again as it was sent, and stopping the chat cancels it and keeps its text in the chat, while waiting drafts stay. **Send** hands the head to the running loop at its next safe boundary as a `user_continuation` inside the open turn; an obsolete uncommitted proposal is withdrawn, and started tools and workers continue. A withdrawn proposal stays in the transcript as audit but never enters model history, which also closes any tool call no result answers, because providers reject an unanswered call and the rows replay on every later turn.
 
 **Keep going** is a typed recovery action anchored on the last message the person saw, not intent inferred from text; a stale anchor is refused with what changed. It preserves the turn clock, budgets, and phase, and cannot answer a pending approval.
 
@@ -38,7 +38,7 @@ An explicit `wait()` result is a durable delivery obligation that retries until 
 
 The host publishes `idle` with one terminal disposition only at that boundary; a client never infers completion from a model call ending or a lull in tools. When admitted human direction will run next, `Session.prompt_pending` is already true on that idle event ([Host contract](host-contract.md#2-prompt-loop-sequence)).
 
-Stop is a root-session barrier: it blocks admission, converges turns and descendants, settles receipts, and only then reports `user_stopped`. With a next-turn queue, Stop preserves the queue and dispatches its head, because queued direction is the person's reason to stop. Convergence is bounded, so a tool that never unwinds cannot hold the session.
+Stop is a root-session barrier: it blocks admission, converges turns and descendants, settles receipts, and only then reports `user_stopped`. With a next-turn queue, Stop preserves the queue and dispatches its head, because queued direction is the person's reason to stop. A prompt that Stop meets after it was taken from the queue and before its turn opened goes back to the front of the queue, which then holds until the person sends it. Convergence is bounded, so a tool that never unwinds cannot hold the session.
 
 ### View context
 

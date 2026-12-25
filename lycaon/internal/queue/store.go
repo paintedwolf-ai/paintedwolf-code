@@ -4,6 +4,7 @@ package queue
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -63,7 +64,7 @@ func New() *Store {
 }
 
 // AppendOrdered inserts a receipt at its durable admission position.
-func (s *Store) AppendOrdered(sessionID, itemID, submittedBy, text string, admissionSeq int64, createdAt time.Time) api.QueueDraft {
+func (s *Store) AppendOrdered(sessionID, itemID, submittedBy, text string, admissionSeq int64, createdAt time.Time, waiting func() bool) api.QueueDraft {
 	s.mu.Lock()
 	defer s.finishMutation(sessionID)
 	if itemID == "" {
@@ -77,6 +78,9 @@ func (s *Store) AppendOrdered(sessionID, itemID, submittedBy, text string, admis
 		if it.ID == itemID {
 			return d.snapshot()
 		}
+	}
+	if waiting != nil && !waiting() {
+		return d.snapshot()
 	}
 	if admissionSeq <= 0 {
 		for _, seq := range d.admissionSeq {
@@ -104,6 +108,31 @@ func (s *Store) AppendOrdered(sessionID, itemID, submittedBy, text string, admis
 	d.admissionSeq[itemID] = admissionSeq
 	d.normalizeGroups()
 	return d.bump()
+}
+
+// Claim runs commit, which takes waiting prompts for a turn, and removes them
+// from the draft when it did. AppendOrdered asks under the same lock whether a
+// prompt still waits, so a prompt is taken or a draft, never both.
+func (s *Store) Claim(sessionID string, ids []string, commit func() (bool, error)) (removed bool, err error) {
+	s.mu.Lock()
+	defer s.finishMutation(sessionID)
+	taken, err := commit()
+	d := s.sessions[sessionID]
+	if err != nil || !taken || d == nil {
+		return false, err
+	}
+	before := len(d.items)
+	d.items = slices.DeleteFunc(d.items, func(item api.QueueItem) bool { return slices.Contains(ids, item.ID) })
+	if len(d.items) == before {
+		return false, nil
+	}
+	d.sending = slices.DeleteFunc(d.sending, func(id string) bool { return slices.Contains(ids, id) })
+	for _, id := range ids {
+		delete(d.admissionSeq, id)
+	}
+	d.normalizeGroups()
+	d.revision++
+	return true, nil
 }
 
 // Has reports whether the session's draft currently holds the given item id.
@@ -325,6 +354,29 @@ func (s *Store) SetHold(sessionID string, expectedRevision uint64, hold bool) (a
 		d.hold = hold
 		return nil
 	})
+}
+
+// ReturnTurn puts the prompts of a turn that never opened back at the front, as
+// one turn, and holds the draft so that only the person starts it again.
+func (s *Store) ReturnTurn(sessionID string, ids []string) api.QueueDraft {
+	s.mu.Lock()
+	defer s.finishMutation(sessionID)
+	d := s.ensure(sessionID)
+	turn := d.itemsByID(ids)
+	if len(turn) == 0 {
+		return d.snapshot()
+	}
+	if len(turn) > 1 {
+		group := uuid.NewString()
+		for i := range turn {
+			turn[i].GroupID = group
+		}
+	}
+	rest := slices.DeleteFunc(d.items, func(item api.QueueItem) bool { return slices.Contains(ids, item.ID) })
+	d.items = slices.Concat(turn, rest)
+	d.hold = true
+	d.normalizeGroups()
+	return d.bump()
 }
 
 // RequestSend durably reserves the head group for in-turn delivery.

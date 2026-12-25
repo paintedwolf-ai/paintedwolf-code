@@ -37,6 +37,45 @@ func (q *Queries) CheckpointTurnAttempt(ctx context.Context, arg CheckpointTurnA
 	return result.RowsAffected()
 }
 
+const closeSubmissionsOfEndedTurns = `-- name: CloseSubmissionsOfEndedTurns :exec
+UPDATE prompt_submissions
+SET status = (
+        SELECT turns.status
+        FROM turn_submissions
+        JOIN turns ON turns.id = turn_submissions.turn_id
+        WHERE turn_submissions.submission_id = prompt_submissions.id
+    ),
+    result_json = (
+        SELECT turns.result_json
+        FROM turn_submissions
+        JOIN turns ON turns.id = turn_submissions.turn_id
+        WHERE turn_submissions.submission_id = prompt_submissions.id
+    ),
+    error = (
+        SELECT turns.error
+        FROM turn_submissions
+        JOIN turns ON turns.id = turn_submissions.turn_id
+        WHERE turn_submissions.submission_id = prompt_submissions.id
+    ),
+    completed_at = ?
+WHERE status = 'running' AND EXISTS (
+    SELECT 1
+    FROM turn_submissions
+    JOIN turns ON turns.id = turn_submissions.turn_id
+    WHERE turn_submissions.submission_id = prompt_submissions.id
+      AND turns.status NOT IN (
+          -- codegen:TurnStatus.unpublished:start
+          'running', 'recovering'
+          -- codegen:TurnStatus.unpublished:end
+      )
+)
+`
+
+func (q *Queries) CloseSubmissionsOfEndedTurns(ctx context.Context, completedAt sql.NullString) error {
+	_, err := q.db.ExecContext(ctx, closeSubmissionsOfEndedTurns, completedAt)
+	return err
+}
+
 const completeFinalizingTurnAttempts = `-- name: CompleteFinalizingTurnAttempts :exec
 UPDATE turn_attempts
 SET status = 'complete', phase = 'complete', error = '', updated_at = ?, completed_at = ?
@@ -83,31 +122,6 @@ type CompleteFinalizingTurnsParams struct {
 
 func (q *Queries) CompleteFinalizingTurns(ctx context.Context, arg CompleteFinalizingTurnsParams) error {
 	_, err := q.db.ExecContext(ctx, completeFinalizingTurns, arg.UpdatedAt, arg.CompletedAt)
-	return err
-}
-
-const completeSubmissionsForRecoveredTurns = `-- name: CompleteSubmissionsForRecoveredTurns :exec
-UPDATE prompt_submissions
-SET status = 'complete',
-    result_json = (
-        SELECT turns.result_json
-        FROM turn_submissions
-        JOIN turns ON turns.id = turn_submissions.turn_id
-        WHERE turn_submissions.submission_id = prompt_submissions.id
-          AND turns.status = 'complete'
-    ),
-    error = '', completed_at = ?
-WHERE status = 'running' AND EXISTS (
-    SELECT 1
-    FROM turn_submissions
-    JOIN turns ON turns.id = turn_submissions.turn_id
-    WHERE turn_submissions.submission_id = prompt_submissions.id
-      AND turns.status = 'complete'
-)
-`
-
-func (q *Queries) CompleteSubmissionsForRecoveredTurns(ctx context.Context, completedAt sql.NullString) error {
-	_, err := q.db.ExecContext(ctx, completeSubmissionsForRecoveredTurns, completedAt)
 	return err
 }
 
@@ -539,6 +553,40 @@ func (q *Queries) ListPendingModelOutputs(ctx context.Context) ([]ModelOutputs, 
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRecoveringTurnReceipts = `-- name: ListRecoveringTurnReceipts :many
+SELECT receipt.id
+FROM turn_submissions member
+JOIN turns ON turns.id = member.turn_id
+JOIN turn_submissions opening ON opening.turn_id = member.turn_id
+JOIN prompt_submissions receipt ON receipt.id = opening.submission_id
+WHERE member.submission_id = ? AND turns.status = 'recovering' AND receipt.status = 'queued'
+ORDER BY opening.position
+`
+
+// An interrupted turn runs again with every receipt it opened with.
+func (q *Queries) ListRecoveringTurnReceipts(ctx context.Context, submissionID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listRecoveringTurnReceipts, submissionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

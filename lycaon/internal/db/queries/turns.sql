@@ -20,6 +20,16 @@ FROM turns
 JOIN turn_submissions ON turn_submissions.turn_id = turns.id
 WHERE turn_submissions.submission_id = ? AND turns.status = 'recovering';
 
+-- An interrupted turn runs again with every receipt it opened with.
+-- name: ListRecoveringTurnReceipts :many
+SELECT receipt.id
+FROM turn_submissions member
+JOIN turns ON turns.id = member.turn_id
+JOIN turn_submissions opening ON opening.turn_id = member.turn_id
+JOIN prompt_submissions receipt ON receipt.id = opening.submission_id
+WHERE member.submission_id = ? AND turns.status = 'recovering' AND receipt.status = 'queued'
+ORDER BY opening.position;
+
 -- name: InsertTurn :exec
 INSERT INTO turns (
     id, session_id, project_id, origin, input_json, status, revision,
@@ -170,23 +180,37 @@ WHERE status = 'running' AND phase = 'finalizing'
       WHERE turns.active_attempt_id = turn_attempts.id AND turns.status = 'complete'
   );
 
--- name: CompleteSubmissionsForRecoveredTurns :exec
+-- name: CloseSubmissionsOfEndedTurns :exec
 UPDATE prompt_submissions
-SET status = 'complete',
+SET status = (
+        SELECT turns.status
+        FROM turn_submissions
+        JOIN turns ON turns.id = turn_submissions.turn_id
+        WHERE turn_submissions.submission_id = prompt_submissions.id
+    ),
     result_json = (
         SELECT turns.result_json
         FROM turn_submissions
         JOIN turns ON turns.id = turn_submissions.turn_id
         WHERE turn_submissions.submission_id = prompt_submissions.id
-          AND turns.status = 'complete'
     ),
-    error = '', completed_at = ?
+    error = (
+        SELECT turns.error
+        FROM turn_submissions
+        JOIN turns ON turns.id = turn_submissions.turn_id
+        WHERE turn_submissions.submission_id = prompt_submissions.id
+    ),
+    completed_at = ?
 WHERE status = 'running' AND EXISTS (
     SELECT 1
     FROM turn_submissions
     JOIN turns ON turns.id = turn_submissions.turn_id
     WHERE turn_submissions.submission_id = prompt_submissions.id
-      AND turns.status = 'complete'
+      AND turns.status NOT IN (
+          -- codegen:TurnStatus.unpublished:start
+          'running', 'recovering'
+          -- codegen:TurnStatus.unpublished:end
+      )
 );
 
 -- name: InterruptRunningTurnAttempts :exec
