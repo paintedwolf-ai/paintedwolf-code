@@ -22,7 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -122,12 +121,12 @@ func newServiceOnStore(t *testing.T, data *store.Repositories, cfg compaction.Co
 	workspace := sessionscope.New(data.Sessions)
 	m := New(data.Sessions, data.Transcript, data.Compaction, lifecycle.New(data.Sessions), workspace, limits.New(settings.DefaultSessionLimits(), workspace), nil, func(context.Context, *api.Session) bool { return false })
 	m.SetDataDir(t.TempDir())
-	m.SetCompactor(compaction.NewSimpleCompactor(cfg, llmtest.Summarizer{Structured: compaction.SummaryFormatRequested, Text: "Continue from compacted context."}))
+	m.SetCompactor(compaction.NewSimpleCompactor(cfg, nil))
 	t.Cleanup(m.Wait)
 	return m
 }
 
-func TestCoverageNoticeReceiptLawAcrossCutoffsAndRestart(t *testing.T) {
+func TestCoverageNoticeReceiptLawTailAdvanceAndRestart(t *testing.T) {
 	ctx := t.Context()
 	policy := providerprofile.PromptCachePolicy{
 		Mode:      providerprofile.PromptCacheExplicitBreakpoints,
@@ -135,240 +134,255 @@ func TestCoverageNoticeReceiptLawAcrossCutoffsAndRestart(t *testing.T) {
 	}
 	t0 := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
 
-	t.Run("tail_advance_before_and_after_restart", func(t *testing.T) {
-		cfg := compaction.DefaultCompactionConfig()
-		cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TriggerPct: 80, HardCeilingPct: 90, TargetPct: 70})
-		boot1, st := newCompactionManager(t, cfg)
+	cfg := compaction.DefaultCompactionConfig()
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TriggerPct: 80, HardCeilingPct: 90, TargetPct: 70})
+	boot1, st := newCompactionManager(t, cfg)
+	boot1.SetCompactor(compaction.NewSimpleCompactor(cfg, nil))
 
-		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
-		testutil.FailErr(t, "create session", err)
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
 
-		// Boot 1: seed below UncompactedLimit (256), send one request before restart.
-		seed := make([]api.Message, 0, UncompactedLimit-1)
-		seed = append(seed, api.Message{ID: "opener", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Initial task."})
-		for i := 1; i < UncompactedLimit-1; i++ {
-			role := api.MessageRoleAssistant
-			if i%2 == 0 {
-				role = api.MessageRoleUser
-			}
-			seed = append(seed, api.Message{ID: fmt.Sprintf("b1-%03d", i), Role: role, Content: fmt.Sprintf("turn row %d", i)})
+	// Boot 1: seed below UncompactedLimit (256), send one request before restart.
+	seed := make([]api.Message, 0, UncompactedLimit-1)
+	seed = append(seed, api.Message{ID: "opener", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Initial task."})
+	for i := 1; i < UncompactedLimit-1; i++ {
+		role := api.MessageRoleAssistant
+		if i%2 == 0 {
+			role = api.MessageRoleUser
 		}
-		appendAndReload(t, st, sess.ID, seed...)
-		reqBoot1 := fitNextSendWithStandingPrompt(t, ctx, boot1, sess, 1)
-		if len(extractObservedNotices(reqBoot1.Messages)) != 0 {
-			t.Fatal("boot 1 below TailRows must have no coverage notice")
+		seed = append(seed, api.Message{ID: fmt.Sprintf("b1-%03d", i), Role: role, Content: fmt.Sprintf("turn row %d", i)})
+	}
+	appendAndReload(t, st, sess.ID, seed...)
+	reqBoot1 := fitNextSendWithStandingPrompt(t, ctx, boot1, sess, 1)
+	if len(extractObservedNotices(reqBoot1.Messages)) != 0 {
+		t.Fatal("boot 1 below TailRows must have no coverage notice")
+	}
+
+	// Simulate mid-session host restart: fresh Service on the same durable store.
+	boot2 := newServiceOnStore(t, st, cfg)
+	scope := observability.PromptCacheScope{SessionID: sess.ID, AgentID: "coordinator", ProviderID: "anthropic", Model: "claude-sonnet"}
+	ledger := providerwire.NewPromptCacheLedger()
+
+	// Boot 2 send 1: still below TailRows=256 (cold baseline for boot 2).
+	req1 := fitNextSendWithStandingPrompt(t, ctx, boot2, sess, 2)
+	if len(extractObservedNotices(req1.Messages)) != 0 {
+		t.Fatal("boot 2 send 1 below TailRows must have no coverage notice")
+	}
+	obs1 := ledger.Observe(scope, req1, policy, modelcall.TokenUsage{Present: true, PromptTokens: 4000, CacheCreationInputTokens: 4000}, t0, t0.Add(time.Second), false)
+	testutil.FailErr(t, "boot 2 send 1 baseline", providerwire.ValidateBreakLedger(obs1))
+
+	// Boot 2 send 2: cross UncompactedLimit=256; Load() advances tail cutoff and inserts
+	// host-history-coverage while 131k budget requires FitRequest to drop no extra rows.
+	appendAndReload(t, st, sess.ID,
+		api.Message{ID: "cross-1", Role: api.MessageRoleAssistant, Content: "crossing 1"},
+		api.Message{ID: "cross-2", Role: api.MessageRoleUser, Content: "crossing 2"},
+	)
+	req2 := fitNextSendWithStandingPrompt(t, ctx, boot2, sess, 3)
+	if req2.Debug.HistoryCut.Change != cutoffTailAdvanced {
+		t.Fatalf("boot 2 send 2: expected change=%q, got %q", cutoffTailAdvanced, req2.Debug.HistoryCut.Change)
+	}
+	if len(extractObservedNotices(req2.Messages)) == 0 {
+		t.Fatal("boot 2 send 2: expected host-history-coverage notice")
+	}
+	for _, m := range req2.Messages {
+		if messageview.IsHistoryCoverageNotice(m) && (m.RequestAssembly.OmittedFromOrd <= 0 || m.RequestAssembly.OmittedThroughOrd < m.RequestAssembly.OmittedFromOrd) {
+			t.Fatalf("boot 2 send 2: coverage notice missing structured RequestAssembly omission interval: %+v", m.RequestAssembly)
 		}
+	}
+	assertCoverageNoticeReceiptLaw(t, "boot 2 send 2 (tail advance)", req1, req2)
+	obs2 := ledger.Observe(scope, req2, policy, modelcall.TokenUsage{Present: true, PromptTokens: 3600, CacheReadInputTokens: 200, CacheCreationInputTokens: 3400}, t0.Add(10*time.Second), t0.Add(11*time.Second), false)
+	testutil.FailErr(t, "boot 2 send 2 break ledger", providerwire.ValidateBreakLedger(obs2))
 
-		// Simulate mid-session host restart: fresh Service on the same durable store.
-		boot2 := newServiceOnStore(t, st, cfg)
-		scope := observability.PromptCacheScope{SessionID: sess.ID, AgentID: "coordinator", ProviderID: "anthropic", Model: "claude-sonnet"}
-		ledger := providerwire.NewPromptCacheLedger()
+	// Boot 2 send 3: plain append within held tail reserve must emit no omission receipt.
+	appendAndReload(t, st, sess.ID,
+		api.Message{ID: "append-1", Role: api.MessageRoleAssistant, Content: "plain append 1"},
+		api.Message{ID: "append-2", Role: api.MessageRoleUser, Content: "plain append 2"},
+	)
+	req3 := fitNextSendWithStandingPrompt(t, ctx, boot2, sess, 4)
+	assertCoverageNoticeReceiptLaw(t, "boot 2 send 3 (plain append)", req2, req3)
+	obs3 := ledger.Observe(scope, req3, policy, modelcall.TokenUsage{Present: true, PromptTokens: 3650, CacheReadInputTokens: 3600, CacheCreationInputTokens: 50}, t0.Add(20*time.Second), t0.Add(21*time.Second), false)
+	testutil.FailErr(t, "boot 2 send 3 break ledger", providerwire.ValidateBreakLedger(obs3))
 
-		// Boot 2 send 1: still below TailRows=256 (cold baseline for boot 2).
-		req1 := fitNextSendWithStandingPrompt(t, ctx, boot2, sess, 2)
-		if len(extractObservedNotices(req1.Messages)) != 0 {
-			t.Fatal("boot 2 send 1 below TailRows must have no coverage notice")
+	// Boot 2 send 4: second tail cutoff advance moves the coverage notice interval.
+	extra := make([]api.Message, 0, PrefixGridRowStep+12)
+	for i := range PrefixGridRowStep + 12 {
+		role := api.MessageRoleAssistant
+		if i%2 == 1 {
+			role = api.MessageRoleUser
 		}
-		obs1 := ledger.Observe(scope, req1, policy, modelcall.TokenUsage{Present: true, PromptTokens: 4000, CacheCreationInputTokens: 4000}, t0, t0.Add(time.Second), false)
-		testutil.FailErr(t, "boot 2 send 1 baseline", providerwire.ValidateBreakLedger(obs1))
+		extra = append(extra, api.Message{ID: fmt.Sprintf("adv-%03d", i), Role: role, Content: fmt.Sprintf("advance row %d", i)})
+	}
+	appendAndReload(t, st, sess.ID, extra...)
+	req4 := fitNextSendWithStandingPrompt(t, ctx, boot2, sess, 5)
+	if req4.Debug.HistoryCut.Change != cutoffTailAdvanced {
+		t.Fatalf("boot 2 send 4: expected second tail advance, got change=%q", req4.Debug.HistoryCut.Change)
+	}
+	assertCoverageNoticeReceiptLaw(t, "boot 2 send 4 (second tail advance)", req3, req4)
+	obs4 := ledger.Observe(scope, req4, policy, modelcall.TokenUsage{Present: true, PromptTokens: 3600, CacheReadInputTokens: 200, CacheCreationInputTokens: 3400}, t0.Add(30*time.Second), t0.Add(31*time.Second), false)
+	testutil.FailErr(t, "boot 2 send 4 break ledger", providerwire.ValidateBreakLedger(obs4))
 
-		// Boot 2 send 2: cross UncompactedLimit=256; Load() advances tail cutoff and inserts
-		// host-history-coverage while 131k budget requires FitRequest to drop no extra rows.
-		appendAndReload(t, st, sess.ID,
-			api.Message{ID: "cross-1", Role: api.MessageRoleAssistant, Content: "crossing 1"},
-			api.Message{ID: "cross-2", Role: api.MessageRoleUser, Content: "crossing 2"},
-		)
-		req2 := fitNextSendWithStandingPrompt(t, ctx, boot2, sess, 3)
-		if req2.Debug.HistoryCut.Change != cutoffTailAdvanced {
-			t.Fatalf("boot 2 send 2: expected change=%q, got %q", cutoffTailAdvanced, req2.Debug.HistoryCut.Change)
+	// Boot 2 send 5: view adoption covers the omitted range so the notice disappears.
+	allRows, err := st.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "get all rows", err)
+	coverRow := allRows[len(allRows)-20]
+	testutil.FailErr(t, "put compaction view", st.Compaction.PutCompactionView(ctx, sess.ID, store.CompactionView{
+		Generation:        1,
+		CoveredThroughOrd: coverRow.Ord,
+		CoveredThroughID:  coverRow.ID,
+		SourceSeq:         allRows[len(allRows)-1].Seq,
+		Messages: []api.Message{{
+			ID:           "summary-gen-1",
+			Role:         api.MessageRoleSystem,
+			Content:      "Summary of earlier history.",
+			ContentParts: []api.MessageContentPart{{Source: api.ContentSourceCompactionSummary, Content: "Summary of earlier history."}},
+		}},
+	}))
+	req5 := fitNextSendWithStandingPrompt(t, ctx, boot2, sess, 6)
+	if len(extractObservedNotices(req5.Messages)) != 0 {
+		t.Fatalf("boot 2 send 5: expected view adoption to clear coverage notice, got %+v", extractObservedNotices(req5.Messages))
+	}
+	assertCoverageNoticeReceiptLaw(t, "boot 2 send 5 (view adoption removes notice)", req4, req5)
+	if !hasOmissionNoticeReceipt(req5.Provenance.Receipts, "history:"+historyCoverageNoticeID) {
+		t.Fatalf("boot 2 send 5: expected ReceiptOmissionInterval for removed %s, got %+v", historyCoverageNoticeID, req5.Provenance.Receipts)
+	}
+	// Plain append after view adoption emits no omission receipt and passes break ledger.
+	postViewLedger := providerwire.NewPromptCacheLedger()
+	obs5 := postViewLedger.Observe(scope, req5, policy, modelcall.TokenUsage{Present: true, PromptTokens: 1200, CacheCreationInputTokens: 1200}, t0.Add(40*time.Second), t0.Add(41*time.Second), false)
+	testutil.FailErr(t, "boot 2 send 5 post-view baseline", providerwire.ValidateBreakLedger(obs5))
+	appendAndReload(t, st, sess.ID, api.Message{ID: "after-view-1", Role: api.MessageRoleUser, Content: "post-view follow-up"})
+	req6 := fitNextSendWithStandingPrompt(t, ctx, boot2, sess, 7)
+	assertCoverageNoticeReceiptLaw(t, "boot 2 send 6 (plain append after view adoption)", req5, req6)
+	obs6 := postViewLedger.Observe(scope, req6, policy, modelcall.TokenUsage{Present: true, PromptTokens: 1220, CacheReadInputTokens: 1200, CacheCreationInputTokens: 20}, t0.Add(50*time.Second), t0.Add(51*time.Second), false)
+	testutil.FailErr(t, "boot 2 send 6 break ledger", providerwire.ValidateBreakLedger(obs6))
+}
+
+func TestCoverageNoticeReceiptLawFitOmission(t *testing.T) {
+	ctx := t.Context()
+	policy := providerprofile.PromptCachePolicy{
+		Mode:      providerprofile.PromptCacheExplicitBreakpoints,
+		ColdAfter: providerprofile.CacheDuration(5 * time.Minute),
+	}
+	t0 := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+
+	cfg := compaction.DefaultCompactionConfig()
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 16384, TriggerPct: 40, HardCeilingPct: 45, TargetPct: 30})
+	svc, st := newCompactionManager(t, cfg)
+	svc.SetCompactor(compaction.NewSimpleCompactor(cfg, nil))
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	scope := observability.PromptCacheScope{SessionID: sess.ID, AgentID: "coordinator", ProviderID: "anthropic", Model: "claude-sonnet"}
+	ledger := providerwire.NewPromptCacheLedger()
+
+	// Send 1: small history fits without omission.
+	appendAndReload(t, st, sess.ID,
+		api.Message{ID: "u0", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Start."},
+		api.Message{ID: "a1", Role: api.MessageRoleAssistant, Content: "Step 1."},
+	)
+	req1 := fitNextSendWithStandingPrompt(t, ctx, svc, sess, 1)
+	obs1 := ledger.Observe(scope, req1, policy, modelcall.TokenUsage{Present: true, PromptTokens: 400, CacheCreationInputTokens: 400}, t0, t0.Add(time.Second), false)
+	testutil.FailErr(t, "fit send 1 baseline", providerwire.ValidateBreakLedger(obs1))
+
+	// Send 2: large messages force FitRequest to omit rows (fit_advanced).
+	bigBody := strings.Repeat("payload-segment ", 220)
+	batch := make([]api.Message, 0, 30)
+	for i := range 30 {
+		role := api.MessageRoleAssistant
+		if i%2 == 1 {
+			role = api.MessageRoleUser
 		}
-		if len(extractObservedNotices(req2.Messages)) == 0 {
-			t.Fatal("boot 2 send 2: expected host-history-coverage notice")
+		batch = append(batch, api.Message{ID: fmt.Sprintf("big-%02d", i), Role: role, Content: fmt.Sprintf("block %d %s", i, bigBody)})
+	}
+	appendAndReload(t, st, sess.ID, batch...)
+	req2 := fitNextSendWithStandingPrompt(t, ctx, svc, sess, 2)
+	if len(extractObservedNotices(req2.Messages)) == 0 {
+		t.Fatal("fit send 2: expected coverage notice under tight window")
+	}
+	assertCoverageNoticeReceiptLaw(t, "fit send 2 (fit/tail omission)", req1, req2)
+	obs2 := ledger.Observe(scope, req2, policy, modelcall.TokenUsage{Present: true, PromptTokens: 4000, CacheReadInputTokens: 200, CacheCreationInputTokens: 3800}, t0.Add(10*time.Second), t0.Add(11*time.Second), false)
+	testutil.FailErr(t, "fit send 2 break ledger", providerwire.ValidateBreakLedger(obs2))
+
+	// Send 3: tiny plain append stays inside reserve and emits no omission receipt.
+	appendAndReload(t, st, sess.ID,
+		api.Message{ID: "tiny-1", Role: api.MessageRoleAssistant, Content: "ok"},
+	)
+	req3 := fitNextSendWithStandingPrompt(t, ctx, svc, sess, 3)
+	assertCoverageNoticeReceiptLaw(t, "fit send 3 (plain append)", req2, req3)
+	obs3 := ledger.Observe(scope, req3, policy, modelcall.TokenUsage{Present: true, PromptTokens: 4020, CacheReadInputTokens: 4000, CacheCreationInputTokens: 20}, t0.Add(20*time.Second), t0.Add(21*time.Second), false)
+	testutil.FailErr(t, "fit send 3 break ledger", providerwire.ValidateBreakLedger(obs3))
+}
+
+func TestCoverageNoticeReceiptLawPostViewTailAdvance(t *testing.T) {
+	ctx := t.Context()
+	policy := providerprofile.PromptCachePolicy{
+		Mode:      providerprofile.PromptCacheExplicitBreakpoints,
+		ColdAfter: providerprofile.CacheDuration(5 * time.Minute),
+	}
+	t0 := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+
+	cfg := compaction.DefaultCompactionConfig()
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TriggerPct: 80, HardCeilingPct: 90, TargetPct: 70})
+	svc, st := newCompactionManager(t, cfg)
+	svc.SetCompactor(compaction.NewSimpleCompactor(cfg, nil))
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	// Seed an initial covered prefix + published view, then grow the post-view tail past UncompactedLimit.
+	covered := appendAndReload(t, st, sess.ID,
+		api.Message{ID: "v-opener", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Initial view task."},
+		api.Message{ID: "v-a1", Role: api.MessageRoleAssistant, Content: "Covered step 1."},
+		api.Message{ID: "v-u2", Role: api.MessageRoleUser, Content: "Covered step 2."},
+	)
+	testutil.FailErr(t, "put initial view", st.Compaction.PutCompactionView(ctx, sess.ID, store.CompactionView{
+		Generation:        1,
+		CoveredThroughOrd: covered[2].Ord,
+		CoveredThroughID:  covered[2].ID,
+		SourceSeq:         covered[2].Seq,
+		Messages: []api.Message{{
+			ID:           "view-sum-1",
+			Role:         api.MessageRoleSystem,
+			Content:      "Initial summary.",
+			ContentParts: []api.MessageContentPart{{Source: api.ContentSourceCompactionSummary, Content: "Initial summary."}},
+		}},
+	}))
+
+	postView := make([]api.Message, 0, UncompactedLimit-2)
+	for i := range UncompactedLimit - 2 {
+		role := api.MessageRoleAssistant
+		if i%2 == 1 {
+			role = api.MessageRoleUser
 		}
-		for _, m := range req2.Messages {
-			if messageview.IsHistoryCoverageNotice(m) && (m.RequestAssembly.OmittedFromOrd <= 0 || m.RequestAssembly.OmittedThroughOrd < m.RequestAssembly.OmittedFromOrd) {
-				t.Fatalf("boot 2 send 2: coverage notice missing structured RequestAssembly omission interval: %+v", m.RequestAssembly)
-			}
-		}
-		assertCoverageNoticeReceiptLaw(t, "boot 2 send 2 (tail advance)", req1, req2)
-		obs2 := ledger.Observe(scope, req2, policy, modelcall.TokenUsage{Present: true, PromptTokens: 3600, CacheReadInputTokens: 200, CacheCreationInputTokens: 3400}, t0.Add(10*time.Second), t0.Add(11*time.Second), false)
-		testutil.FailErr(t, "boot 2 send 2 break ledger", providerwire.ValidateBreakLedger(obs2))
+		postView = append(postView, api.Message{ID: fmt.Sprintf("pv-%03d", i), Role: role, Content: fmt.Sprintf("post-view %d", i)})
+	}
+	appendAndReload(t, st, sess.ID, postView...)
 
-		// Boot 2 send 3: plain append within held tail reserve must emit no omission receipt.
-		appendAndReload(t, st, sess.ID,
-			api.Message{ID: "append-1", Role: api.MessageRoleAssistant, Content: "plain append 1"},
-			api.Message{ID: "append-2", Role: api.MessageRoleUser, Content: "plain append 2"},
-		)
-		req3 := fitNextSendWithStandingPrompt(t, ctx, boot2, sess, 4)
-		assertCoverageNoticeReceiptLaw(t, "boot 2 send 3 (plain append)", req2, req3)
-		obs3 := ledger.Observe(scope, req3, policy, modelcall.TokenUsage{Present: true, PromptTokens: 3650, CacheReadInputTokens: 3600, CacheCreationInputTokens: 50}, t0.Add(20*time.Second), t0.Add(21*time.Second), false)
-		testutil.FailErr(t, "boot 2 send 3 break ledger", providerwire.ValidateBreakLedger(obs3))
+	scope := observability.PromptCacheScope{SessionID: sess.ID, AgentID: "coordinator", ProviderID: "anthropic", Model: "claude-sonnet"}
+	ledger := providerwire.NewPromptCacheLedger()
 
-		// Boot 2 send 4: second tail cutoff advance moves the coverage notice interval.
-		extra := make([]api.Message, 0, PrefixGridRowStep+12)
-		for i := range PrefixGridRowStep + 12 {
-			role := api.MessageRoleAssistant
-			if i%2 == 1 {
-				role = api.MessageRoleUser
-			}
-			extra = append(extra, api.Message{ID: fmt.Sprintf("adv-%03d", i), Role: role, Content: fmt.Sprintf("advance row %d", i)})
-		}
-		appendAndReload(t, st, sess.ID, extra...)
-		req4 := fitNextSendWithStandingPrompt(t, ctx, boot2, sess, 5)
-		if req4.Debug.HistoryCut.Change != cutoffTailAdvanced {
-			t.Fatalf("boot 2 send 4: expected second tail advance, got change=%q", req4.Debug.HistoryCut.Change)
-		}
-		assertCoverageNoticeReceiptLaw(t, "boot 2 send 4 (second tail advance)", req3, req4)
-		obs4 := ledger.Observe(scope, req4, policy, modelcall.TokenUsage{Present: true, PromptTokens: 3600, CacheReadInputTokens: 200, CacheCreationInputTokens: 3400}, t0.Add(30*time.Second), t0.Add(31*time.Second), false)
-		testutil.FailErr(t, "boot 2 send 4 break ledger", providerwire.ValidateBreakLedger(obs4))
+	req1 := fitNextSendWithStandingPrompt(t, ctx, svc, sess, 1)
+	obs1 := ledger.Observe(scope, req1, policy, modelcall.TokenUsage{Present: true, PromptTokens: 3500, CacheCreationInputTokens: 3500}, t0, t0.Add(time.Second), false)
+	testutil.FailErr(t, "view send 1 baseline", providerwire.ValidateBreakLedger(obs1))
 
-		// Boot 2 send 5: view adoption covers the omitted range so the notice disappears.
-		allRows, err := st.Transcript.GetMessages(ctx, sess.ID)
-		testutil.FailErr(t, "get all rows", err)
-		coverRow := allRows[len(allRows)-20]
-		testutil.FailErr(t, "put compaction view", st.Compaction.PutCompactionView(ctx, sess.ID, store.CompactionView{
-			Generation:        1,
-			CoveredThroughOrd: coverRow.Ord,
-			CoveredThroughID:  coverRow.ID,
-			SourceSeq:         allRows[len(allRows)-1].Seq,
-			Messages: []api.Message{{
-				ID:           "summary-gen-1",
-				Role:         api.MessageRoleSystem,
-				Content:      "Summary of earlier history.",
-				ContentParts: []api.MessageContentPart{{Source: api.ContentSourceCompactionSummary, Content: "Summary of earlier history."}},
-			}},
-		}))
-		req5 := fitNextSendWithStandingPrompt(t, ctx, boot2, sess, 6)
-		if len(extractObservedNotices(req5.Messages)) != 0 {
-			t.Fatalf("boot 2 send 5: expected view adoption to clear coverage notice, got %+v", extractObservedNotices(req5.Messages))
-		}
-		assertCoverageNoticeReceiptLaw(t, "boot 2 send 5 (view adoption removes notice)", req4, req5)
-		if !hasOmissionNoticeReceipt(req5.Provenance.Receipts, "history:"+historyCoverageNoticeID) {
-			t.Fatalf("boot 2 send 5: expected ReceiptOmissionInterval for removed %s, got %+v", historyCoverageNoticeID, req5.Provenance.Receipts)
-		}
-		// Plain append after view adoption emits no omission receipt and passes break ledger.
-		postViewLedger := providerwire.NewPromptCacheLedger()
-		obs5 := postViewLedger.Observe(scope, req5, policy, modelcall.TokenUsage{Present: true, PromptTokens: 1200, CacheCreationInputTokens: 1200}, t0.Add(40*time.Second), t0.Add(41*time.Second), false)
-		testutil.FailErr(t, "boot 2 send 5 post-view baseline", providerwire.ValidateBreakLedger(obs5))
-		appendAndReload(t, st, sess.ID, api.Message{ID: "after-view-1", Role: api.MessageRoleUser, Content: "post-view follow-up"})
-		req6 := fitNextSendWithStandingPrompt(t, ctx, boot2, sess, 7)
-		assertCoverageNoticeReceiptLaw(t, "boot 2 send 6 (plain append after view adoption)", req5, req6)
-		obs6 := postViewLedger.Observe(scope, req6, policy, modelcall.TokenUsage{Present: true, PromptTokens: 1220, CacheReadInputTokens: 1200, CacheCreationInputTokens: 20}, t0.Add(50*time.Second), t0.Add(51*time.Second), false)
-		testutil.FailErr(t, "boot 2 send 6 break ledger", providerwire.ValidateBreakLedger(obs6))
-	})
+	// Cross UncompactedLimit in post-view tail: projectViewTail inserts host-history-coverage.
+	appendAndReload(t, st, sess.ID,
+		api.Message{ID: "pv-cross-1", Role: api.MessageRoleAssistant, Content: "view tail cross 1"},
+		api.Message{ID: "pv-cross-2", Role: api.MessageRoleUser, Content: "view tail cross 2"},
+		api.Message{ID: "pv-cross-3", Role: api.MessageRoleAssistant, Content: "view tail cross 3"},
+	)
+	req2 := fitNextSendWithStandingPrompt(t, ctx, svc, sess, 2)
+	if len(extractObservedNotices(req2.Messages)) == 0 {
+		t.Fatal("view send 2: expected coverage notice when post-view tail crosses UncompactedLimit")
+	}
+	assertCoverageNoticeReceiptLaw(t, "view send 2 (post-view tail advance)", req1, req2)
+	obs2 := ledger.Observe(scope, req2, policy, modelcall.TokenUsage{Present: true, PromptTokens: 3200, CacheReadInputTokens: 300, CacheCreationInputTokens: 2900}, t0.Add(10*time.Second), t0.Add(11*time.Second), false)
+	testutil.FailErr(t, "view send 2 break ledger", providerwire.ValidateBreakLedger(obs2))
 
-	t.Run("fit_and_tail_plus_fit_and_working_set", func(t *testing.T) {
-		cfg := compaction.DefaultCompactionConfig()
-		cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 16384, TriggerPct: 40, HardCeilingPct: 45, TargetPct: 30})
-		svc, st := newCompactionManager(t, cfg)
-		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
-		testutil.FailErr(t, "create session", err)
-
-		scope := observability.PromptCacheScope{SessionID: sess.ID, AgentID: "coordinator", ProviderID: "anthropic", Model: "claude-sonnet"}
-		ledger := providerwire.NewPromptCacheLedger()
-
-		// Send 1: small history fits without omission.
-		appendAndReload(t, st, sess.ID,
-			api.Message{ID: "u0", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Start."},
-			api.Message{ID: "a1", Role: api.MessageRoleAssistant, Content: "Step 1."},
-		)
-		req1 := fitNextSendWithStandingPrompt(t, ctx, svc, sess, 1)
-		obs1 := ledger.Observe(scope, req1, policy, modelcall.TokenUsage{Present: true, PromptTokens: 400, CacheCreationInputTokens: 400}, t0, t0.Add(time.Second), false)
-		testutil.FailErr(t, "fit send 1 baseline", providerwire.ValidateBreakLedger(obs1))
-
-		// Send 2: large messages force FitRequest to omit rows (fit_advanced).
-		bigBody := strings.Repeat("payload-segment ", 220)
-		batch := make([]api.Message, 0, 30)
-		for i := range 30 {
-			role := api.MessageRoleAssistant
-			if i%2 == 1 {
-				role = api.MessageRoleUser
-			}
-			batch = append(batch, api.Message{ID: fmt.Sprintf("big-%02d", i), Role: role, Content: fmt.Sprintf("block %d %s", i, bigBody)})
-		}
-		appendAndReload(t, st, sess.ID, batch...)
-		req2 := fitNextSendWithStandingPrompt(t, ctx, svc, sess, 2)
-		if len(extractObservedNotices(req2.Messages)) == 0 {
-			t.Fatal("fit send 2: expected coverage notice under tight window")
-		}
-		assertCoverageNoticeReceiptLaw(t, "fit send 2 (fit/tail omission)", req1, req2)
-		obs2 := ledger.Observe(scope, req2, policy, modelcall.TokenUsage{Present: true, PromptTokens: 4000, CacheReadInputTokens: 200, CacheCreationInputTokens: 3800}, t0.Add(10*time.Second), t0.Add(11*time.Second), false)
-		testutil.FailErr(t, "fit send 2 break ledger", providerwire.ValidateBreakLedger(obs2))
-
-		// Send 3: tiny plain append stays inside reserve and emits no omission receipt.
-		appendAndReload(t, st, sess.ID,
-			api.Message{ID: "tiny-1", Role: api.MessageRoleAssistant, Content: "ok"},
-		)
-		req3 := fitNextSendWithStandingPrompt(t, ctx, svc, sess, 3)
-		assertCoverageNoticeReceiptLaw(t, "fit send 3 (plain append)", req2, req3)
-		obs3 := ledger.Observe(scope, req3, policy, modelcall.TokenUsage{Present: true, PromptTokens: 4020, CacheReadInputTokens: 4000, CacheCreationInputTokens: 20}, t0.Add(20*time.Second), t0.Add(21*time.Second), false)
-		testutil.FailErr(t, "fit send 3 break ledger", providerwire.ValidateBreakLedger(obs3))
-	})
-
-	t.Run("view_tail_and_working_set_advance", func(t *testing.T) {
-		cfg := compaction.DefaultCompactionConfig()
-		cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TriggerPct: 80, HardCeilingPct: 90, TargetPct: 70})
-		svc, st := newCompactionManager(t, cfg)
-		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
-		testutil.FailErr(t, "create session", err)
-
-		// Seed an initial covered prefix + published view, then grow the post-view tail past UncompactedLimit.
-		covered := appendAndReload(t, st, sess.ID,
-			api.Message{ID: "v-opener", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Initial view task."},
-			api.Message{ID: "v-a1", Role: api.MessageRoleAssistant, Content: "Covered step 1."},
-			api.Message{ID: "v-u2", Role: api.MessageRoleUser, Content: "Covered step 2."},
-		)
-		testutil.FailErr(t, "put initial view", st.Compaction.PutCompactionView(ctx, sess.ID, store.CompactionView{
-			Generation:        1,
-			CoveredThroughOrd: covered[2].Ord,
-			CoveredThroughID:  covered[2].ID,
-			SourceSeq:         covered[2].Seq,
-			Messages: []api.Message{{
-				ID:           "view-sum-1",
-				Role:         api.MessageRoleSystem,
-				Content:      "Initial summary.",
-				ContentParts: []api.MessageContentPart{{Source: api.ContentSourceCompactionSummary, Content: "Initial summary."}},
-			}},
-		}))
-
-		postView := make([]api.Message, 0, UncompactedLimit-2)
-		for i := range UncompactedLimit - 2 {
-			role := api.MessageRoleAssistant
-			if i%2 == 1 {
-				role = api.MessageRoleUser
-			}
-			postView = append(postView, api.Message{ID: fmt.Sprintf("pv-%03d", i), Role: role, Content: fmt.Sprintf("post-view %d", i)})
-		}
-		appendAndReload(t, st, sess.ID, postView...)
-
-		scope := observability.PromptCacheScope{SessionID: sess.ID, AgentID: "coordinator", ProviderID: "anthropic", Model: "claude-sonnet"}
-		ledger := providerwire.NewPromptCacheLedger()
-
-		req1 := fitNextSendWithStandingPrompt(t, ctx, svc, sess, 1)
-		obs1 := ledger.Observe(scope, req1, policy, modelcall.TokenUsage{Present: true, PromptTokens: 3500, CacheCreationInputTokens: 3500}, t0, t0.Add(time.Second), false)
-		testutil.FailErr(t, "view send 1 baseline", providerwire.ValidateBreakLedger(obs1))
-
-		// Cross UncompactedLimit in post-view tail: projectViewTail inserts host-history-coverage.
-		appendAndReload(t, st, sess.ID,
-			api.Message{ID: "pv-cross-1", Role: api.MessageRoleAssistant, Content: "view tail cross 1"},
-			api.Message{ID: "pv-cross-2", Role: api.MessageRoleUser, Content: "view tail cross 2"},
-			api.Message{ID: "pv-cross-3", Role: api.MessageRoleAssistant, Content: "view tail cross 3"},
-		)
-		req2 := fitNextSendWithStandingPrompt(t, ctx, svc, sess, 2)
-		if len(extractObservedNotices(req2.Messages)) == 0 {
-			t.Fatal("view send 2: expected coverage notice when post-view tail crosses UncompactedLimit")
-		}
-		assertCoverageNoticeReceiptLaw(t, "view send 2 (post-view tail advance)", req1, req2)
-		obs2 := ledger.Observe(scope, req2, policy, modelcall.TokenUsage{Present: true, PromptTokens: 3200, CacheReadInputTokens: 300, CacheCreationInputTokens: 2900}, t0.Add(10*time.Second), t0.Add(11*time.Second), false)
-		testutil.FailErr(t, "view send 2 break ledger", providerwire.ValidateBreakLedger(obs2))
-
-		// Plain append after post-view tail advance emits no omission receipt.
-		appendAndReload(t, st, sess.ID,
-			api.Message{ID: "pv-plain-1", Role: api.MessageRoleUser, Content: "plain post-view append"},
-		)
-		req3 := fitNextSendWithStandingPrompt(t, ctx, svc, sess, 3)
-		assertCoverageNoticeReceiptLaw(t, "view send 3 (plain post-view append)", req2, req3)
-		obs3 := ledger.Observe(scope, req3, policy, modelcall.TokenUsage{Present: true, PromptTokens: 3220, CacheReadInputTokens: 3200, CacheCreationInputTokens: 20}, t0.Add(20*time.Second), t0.Add(21*time.Second), false)
-		testutil.FailErr(t, "view send 3 break ledger", providerwire.ValidateBreakLedger(obs3))
-	})
+	// Plain append after post-view tail advance emits no omission receipt.
+	appendAndReload(t, st, sess.ID,
+		api.Message{ID: "pv-plain-1", Role: api.MessageRoleUser, Content: "plain post-view append"},
+	)
+	req3 := fitNextSendWithStandingPrompt(t, ctx, svc, sess, 3)
+	assertCoverageNoticeReceiptLaw(t, "view send 3 (plain post-view append)", req2, req3)
+	obs3 := ledger.Observe(scope, req3, policy, modelcall.TokenUsage{Present: true, PromptTokens: 3220, CacheReadInputTokens: 3200, CacheCreationInputTokens: 20}, t0.Add(20*time.Second), t0.Add(21*time.Second), false)
+	testutil.FailErr(t, "view send 3 break ledger", providerwire.ValidateBreakLedger(obs3))
 }
