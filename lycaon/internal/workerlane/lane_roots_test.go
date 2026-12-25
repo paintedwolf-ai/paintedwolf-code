@@ -130,6 +130,13 @@ func TestAdmitChecksLaneWorkspaceFolders(t *testing.T) {
 			t.Fatalf("Admit reused reviewer view A (%+v) instead of rebuilding for B (%+v)", prep, b)
 		}
 	})
+}
+
+func TestAdmitChecksResetAndUnreadableLaneMetadata(t *testing.T) {
+	ctx := t.Context()
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	rootsB := []projectroot.RootRef{{ID: "r1", Label: "repo", Path: dirB, IsPrimary: true}}
 
 	t.Run("reset_after_rejection_without_prior_switches_to_new_lane_for_B", func(t *testing.T) {
 		f := newRoundFixture(t)
