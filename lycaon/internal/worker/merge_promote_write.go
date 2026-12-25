@@ -90,12 +90,11 @@ func prepareMergeMutations(assessment PromoteAssessment) ([]promoteMutation, err
 		if !ok {
 			continue
 		}
-		target, err := textfile.EncodeBounded(result.Content, result.Encoding,
-			textfile.LimitsForRaw(promoteConflictMaxFileBytes))
-		if err != nil {
-			if assessment.checkpointID != "" && (errors.Is(err, textfile.ErrBinary) || errors.Is(err, textfile.ErrUnsupported)) {
-				target = []byte(result.Content)
-			} else {
+		// A checkpoint holds the merged bytes themselves.
+		target := []byte(result.Content)
+		if assessment.checkpointID == "" {
+			var err error
+			if target, err = textfile.EncodeBounded(result.Content, result.Encoding, textfile.LimitsForRaw(promoteConflictMaxFileBytes)); err != nil {
 				return nil, err
 			}
 		}
@@ -151,6 +150,11 @@ func (s *MergeService) rejectConflict(ctx context.Context, jobID string, assessm
 		"paths":          sample,
 		"paths_omitted":  omitted,
 	}
+	sharedPaths := sharedConflictPaths(assessment.Conflicts)
+	if shared, sharedOmitted := BoundRejectPathList(sharedPaths); len(shared) > 0 {
+		data["shared_file_paths"], data["shared_file_paths_omitted"] = shared, sharedOmitted
+	}
+	data["content_conflict_count"] = len(assessment.Conflicts) - len(sharedPaths)
 	if spillPath = strings.TrimSpace(spillPath); spillPath != "" {
 		data["spill_path"] = spillPath
 	}
@@ -178,13 +182,15 @@ type promoteFinishInput struct {
 
 func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishInput) error {
 	fullPaths := s.jobPromotePaths(ctx, in.task, in.checkpointID)
-	fullAssessment, err := s.assessMerge(ctx, in.sessionID, in.task, fullPaths, in.checkpointID)
+	fullAssessment, err := s.assessMerge(ctx, in.sessionID, in.task, fullPaths, in.checkpointID, nil)
 	if err != nil {
 		return err
 	}
 	remaining := remainingPromoteWork(fullAssessment, unionPromotePaths(in.resolved, in.dropped))
 	in.out.Applied = append([]string(nil), in.resolved...)
-	fillMergeResult(in.out, remaining, promoteOutputOpts{Detail: in.detail, Dropped: in.dropped})
+	if err := fillMergeResult(ctx, in.out, remaining, promoteOutputOpts{Detail: in.detail, Dropped: in.dropped}); err != nil {
+		return err
+	}
 	if mergeComplete(remaining) {
 		return s.commitCompletedPromotion(ctx, in)
 	}
@@ -270,7 +276,7 @@ func promoteCleanupContext(ctx context.Context) (context.Context, context.Cancel
 	return context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 }
 
-func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID string, task *api.WorkerTask, mergePaths []string, checkpointID string) (PromoteAssessment, bool, error) {
+func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID string, task *api.WorkerTask, mergePaths []string, checkpointID string, choices map[string]checkpoint.ConflictResolution) (PromoteAssessment, bool, error) {
 	var roots []projectroot.RootRef
 	if svc != nil {
 		roots = svc.taskRootRefs(ctx, task)
@@ -279,7 +285,7 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 	if err != nil || !ok {
 		return PromoteAssessment{}, ok, err
 	}
-	cpPreview, err := taskCheckpointPreview(ctx, svc, task, roots, manifest, promoter)
+	cpPreview, err := taskCheckpointPreview(ctx, svc, task, roots, manifest, promoter, choices)
 	if err != nil {
 		return PromoteAssessment{}, true, err
 	}
@@ -291,10 +297,7 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 	promote := PromoteRootsForTask(task, roots)
 	out := PromoteAssessment{checkpointID: manifest.CheckpointID, checkpointPreview: cpPreview, primary: make(map[string]promotePrimarySnapshot, len(mergePaths))}
 	for _, rel := range mergePaths {
-		if identity, fErr := promote.locateIdentity(task, rel); fErr == nil {
-			b, ex, mode, _ := readOptionalPromoteFile(identity.Primary)
-			out.primary[rel] = promotePrimarySnapshot{content: b, exists: ex, mode: mode}
-		}
+		out.primary[rel] = readPromotePrimary(promote, task, rel)
 	}
 	seen := make(map[string]bool, len(mergePaths))
 	for _, ch := range cpPreview.PlannedChanges {
@@ -330,7 +333,11 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 			}
 		}
 		seen[rel] = true
-		pc := convertCheckpointConflict(store, out.primary[rel], conf, rel)
+		primary, asked := out.primary[rel]
+		if !asked {
+			primary = readPromotePrimary(promote, task, rel)
+		}
+		pc := convertCheckpointConflict(store, primary, conf, rel)
 		if svc != nil {
 			pc.OverlapJobIDs = svc.overlapJobsForPath(ctx, sessionID, rel, task.ID)
 			out.OverlapJobIDs = idset.UnionSorted(out.OverlapJobIDs, pc.OverlapJobIDs)
@@ -349,29 +356,66 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 }
 
 func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnapshot, conf checkpoint.PromotionConflict, rel string) PromoteConflict {
-	var baseStr, branchStr string
-	if conf.Base.Kind == layeredfs.EntryRegular && conf.Base.SHA256 != "" {
-		if b, err := store.ReadBlob(conf.Base.SHA256); err == nil {
-			baseStr = string(b)
-		}
-	}
-	if conf.WorkerFinal.SHA256 != "" {
-		if b, err := store.ReadBlob(conf.WorkerFinal.SHA256); err == nil {
-			branchStr = string(b)
-		}
-	}
-	return PromoteConflict{
+	out := PromoteConflict{
 		Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved,
-		Base: baseStr, Primary: string(prim.content), Branch: branchStr,
 		Summary: []string{fmt.Sprintf("%s: %s", conf.Kind, conf.Message)},
 	}
+	shared := conf.Kind == checkpoint.ConflictSharedTarget
+	if shared {
+		out.Reason = api.WorkerPromoteReasonSharedTarget
+	}
+	var unread, tooLarge []string
+	text := func(side string, body []byte, read bool) string {
+		switch {
+		case !read:
+			unread = append(unread, side)
+		case len(body) > promoteConflictMaxFileBytes:
+			tooLarge = append(tooLarge, side)
+		}
+		return string(body)
+	}
+	stored := func(side, sha string) string {
+		body, err := store.ReadBlob(sha)
+		return text(side, body, err == nil)
+	}
+	project := conf.TargetObservation.Kind == layeredfs.EntryRegular
+	if project {
+		out.Primary = text("project", prim.content, !prim.unread)
+	}
+	// A deleted path, a folder and a link have no content digest.
+	worker := conf.WorkerFinal.SHA256 != ""
+	if worker {
+		out.Branch = stored("worker", conf.WorkerFinal.SHA256)
+	}
+	switch {
+	case conf.Base.Kind == layeredfs.EntryRegular && conf.Base.SHA256 != "":
+		out.Base = stored("base", conf.Base.SHA256)
+	case conf.Base.Kind != layeredfs.EntryAbsent:
+		out.baseUnknown = true
+	}
+	if len(unread) > 0 {
+		if !shared {
+			out.Reason = promoteReasonUnreadable
+		}
+		out.Summary = append(out.Summary, "could not read: "+strings.Join(unread, ", "))
+	}
+	if len(tooLarge) > 0 {
+		out.Summary = append(out.Summary, "too large to show: "+strings.Join(tooLarge, ", "))
+	}
+	if len(unread)+len(tooLarge) > 0 {
+		out.Base, out.Primary, out.Branch = "", "", ""
+		return out
+	}
+	out.comparable = project && worker && !out.baseUnknown && !shared
+	return out
 }
 
-// taskCheckpointPreview previews what promoting a task's checkpoint would do. A stacked checkpoint
-// is previewed as its composed chain: its own bases are its parent's content, not the target's.
-func taskCheckpointPreview(ctx context.Context, svc *MergeService, task *api.WorkerTask, roots []projectroot.RootRef, manifest checkpoint.Manifest, promoter *checkpoint.Promoter) (*checkpoint.PromotionPreview, error) {
+// taskCheckpointPreview previews what promoting a task's checkpoint with these choices would do. A
+// stacked checkpoint is previewed as its composed chain: its own bases are its parent's content,
+// not the target's.
+func taskCheckpointPreview(ctx context.Context, svc *MergeService, task *api.WorkerTask, roots []projectroot.RootRef, manifest checkpoint.Manifest, promoter *checkpoint.Promoter, choices map[string]checkpoint.ConflictResolution) (*checkpoint.PromotionPreview, error) {
 	if len(manifest.ParentCheckpoints) > 0 {
-		plan, _, err := svc.stackedPromotionPlan(ctx, task, roots, manifest, promoter)
+		plan, _, err := svc.stackedPromotionPlan(ctx, task, roots, manifest, promoter, choices)
 		if err != nil {
 			return nil, err
 		}
@@ -379,6 +423,7 @@ func taskCheckpointPreview(ctx context.Context, svc *MergeService, task *api.Wor
 	}
 	preview, err := promoter.Preview(ctx, checkpoint.PreviewRequest{
 		CheckpointID: manifest.CheckpointID, ExpectedWorkerID: manifest.WorkerID, ExpectedProjectID: task.ProjectID,
+		Resolutions: session.CheckpointResolutions(task, manifest, roots, choices),
 	})
 	if err != nil {
 		return nil, err
@@ -386,7 +431,7 @@ func taskCheckpointPreview(ctx context.Context, svc *MergeService, task *api.Wor
 	return preview, nil
 }
 
-func (s *MergeService) stackedPromotionRequest(task *api.WorkerTask, roots []projectroot.RootRef, manifest checkpoint.Manifest, promoter *checkpoint.Promoter, resolvedPaths []string) (*recovery.Coordinator, recovery.StackedPromotionRequest, error) {
+func (s *MergeService) stackedPromotionRequest(task *api.WorkerTask, roots []projectroot.RootRef, manifest checkpoint.Manifest, promoter *checkpoint.Promoter, choices map[string]checkpoint.ConflictResolution) (*recovery.Coordinator, recovery.StackedPromotionRequest, error) {
 	if s == nil || s.Workspace == nil {
 		return nil, recovery.StackedPromotionRequest{}, fmt.Errorf("stacked promotion requires the recovery coordinator")
 	}
@@ -398,18 +443,17 @@ func (s *MergeService) stackedPromotionRequest(task *api.WorkerTask, roots []pro
 	if err != nil {
 		return nil, recovery.StackedPromotionRequest{}, err
 	}
-	resolutions := session.CheckpointKeepTargetResolutions(task, manifest, roots, resolvedPaths)
 	return coordinator, recovery.StackedPromotionRequest{
 		ChildCheckpointID: manifest.CheckpointID,
 		TargetRoots:       targetRoots,
 		Promoter:          promoter,
-		Resolutions:       resolutions,
+		Resolutions:       session.CheckpointResolutions(task, manifest, roots, choices),
 		ImportGitRefs:     true,
 	}, nil
 }
 
-func (s *MergeService) stackedPromotionPlan(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, manifest checkpoint.Manifest, promoter *checkpoint.Promoter) (*recovery.StackedPromotionPlan, *recovery.Coordinator, error) {
-	coordinator, request, err := s.stackedPromotionRequest(task, roots, manifest, promoter, nil)
+func (s *MergeService) stackedPromotionPlan(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, manifest checkpoint.Manifest, promoter *checkpoint.Promoter, choices map[string]checkpoint.ConflictResolution) (*recovery.StackedPromotionPlan, *recovery.Coordinator, error) {
+	coordinator, request, err := s.stackedPromotionRequest(task, roots, manifest, promoter, choices)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -418,7 +462,7 @@ func (s *MergeService) stackedPromotionPlan(ctx context.Context, task *api.Worke
 }
 
 // applyTaskCheckpoint joins a task's checkpoint effects to its promotion transaction, stacked or not.
-func applyTaskCheckpoint(ctx context.Context, s *MergeService, tx *promoteTransaction, task *api.WorkerTask, checkpointID string, resolvedPaths []string) error {
+func applyTaskCheckpoint(ctx context.Context, s *MergeService, tx *promoteTransaction, task *api.WorkerTask, checkpointID string, choices map[string]checkpoint.ConflictResolution) error {
 	if task == nil {
 		return nil
 	}
@@ -431,9 +475,9 @@ func applyTaskCheckpoint(ctx context.Context, s *MergeService, tx *promoteTransa
 		return errors.Join(err, tx.txn.Rollback(context.WithoutCancel(ctx)))
 	}
 	if !ok || len(manifest.ParentCheckpoints) == 0 {
-		return session.ApplyTaskCheckpoint(ctx, tx.txn, task, roots, checkpointID, resolvedPaths...)
+		return session.ApplyTaskCheckpoint(ctx, tx.txn, task, roots, checkpointID, choices)
 	}
-	coordinator, request, err := s.stackedPromotionRequest(task, roots, manifest, promoter, resolvedPaths)
+	coordinator, request, err := s.stackedPromotionRequest(task, roots, manifest, promoter, choices)
 	if err != nil {
 		return errors.Join(err, tx.txn.Rollback(context.WithoutCancel(ctx)))
 	}

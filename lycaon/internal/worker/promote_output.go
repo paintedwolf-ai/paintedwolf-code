@@ -40,7 +40,7 @@ func projectConflictForOutput(c PromoteConflict, detail string) api.WorkerMergeC
 		Hunks:            append([]api.WorkerMergeHunk(nil), c.Hunks...),
 		OverlapWorkerIDs: append([]string(nil), c.OverlapJobIDs...),
 		BranchDelta:      BranchDelta(c.Primary, c.Branch),
-		BaseDelta:        BranchDelta(c.Base, c.Branch),
+		BaseDelta:        c.baseDelta(),
 		ConflictTier:     ClassifyConflictTier(c),
 	}
 	if normalizePromoteDetail(detail) == PromoteDetailFull {
@@ -314,7 +314,7 @@ func (s *MergeService) assessChildRebase(ctx context.Context, sessionID string, 
 	}
 	defer lease.Release()
 	paths := s.jobPromotePaths(ctx, &child, "")
-	return s.assessMerge(ctx, sessionID, &child, paths, "")
+	return s.assessMerge(ctx, sessionID, &child, paths, "", nil)
 }
 
 func (s *MergeService) childOverlaysOf(ctx context.Context, sessionID, parentOverlayID string) ([]api.WorkerTask, error) {

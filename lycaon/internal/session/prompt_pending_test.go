@@ -98,7 +98,9 @@ func TestIdleBoundaryBetweenPromptTurnsStatesTheWaitingPrompt(t *testing.T) {
 	testutil.FailErr(t, "admit first", err)
 	second, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "second", promptinput.Input{TurnKind: turnkind.User, Text: "second"})
 	testutil.FailErr(t, "admit second", err)
-	if !mgr.Runner.SubmissionState.PromptPending(ctx, sess.ID) {
+	pending, err := mgr.Runner.SubmissionState.PromptPending(ctx, sess.ID)
+	testutil.FailErr(t, "read admitted prompts", err)
+	if !pending {
 		t.Fatal("admitted prompts pend before any turn begins")
 	}
 	_, err = mgr.Submissions.RunPromptSubmission(ctx, first.ID)
@@ -143,7 +145,9 @@ func TestPromptRefusedBeforeItsTurnStopsPending(t *testing.T) {
 	if last := lastSessionEvent(t, published); last.PromptPending || last.Status != api.SessionStatusIdle || last.IdleDisposition != "" {
 		t.Fatalf("session events = %+v, want an idle update with no prompt pending and no turn boundary", published)
 	}
-	if mgr.Runner.SubmissionState.PromptPending(ctx, sess.ID) {
+	pending, err := mgr.Runner.SubmissionState.PromptPending(ctx, sess.ID)
+	testutil.FailErr(t, "read refused prompt", err)
+	if pending {
 		t.Fatal("a refused prompt no longer pends")
 	}
 }
@@ -327,7 +331,7 @@ func TestQueuedReceiptClaimDoesNotDeadlockSessionSeenPublication(t *testing.T) {
 	testutil.FailErr(t, "finish turn", err)
 	row, _, err := manager.Submissions.AdmitPrompt(t.Context(), sess.ID, uuid.NewString(), "queued", promptinput.Input{TurnKind: turnkind.User, Text: "queued"})
 	testutil.FailErr(t, "admit queued prompt", err)
-	manager.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, "queued", row.AdmissionSeq, row.CreatedAt)
+	manager.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, "queued", row.AdmissionSeq, row.CreatedAt, nil)
 	pending := &gatedPromptPending{manager: manager, writerHeld: make(chan struct{}), queueHeld: make(chan struct{})}
 	st.SetPromptPending(pending)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)

@@ -1624,7 +1624,7 @@ func TestBoundedCanonicalCoverageNoticeFollowsOpener(t *testing.T) {
 			t.Fatalf("%s: expected %s at index 1 after opener, got %+v", label, historyCoverageNoticeID, rows[1])
 		}
 		firstTailOrd := rows[2].Ord
-		from, through, ok := parseOmissionSignal(rows[1].HostSignalID)
+		from, through, ok := coverageNoticeInterval(rows[1])
 		if !ok || from != 2 || through != firstTailOrd-1 {
 			t.Fatalf("%s: omission signal (%q) = (%d..%d, ok=%v), want 2..%d (excluding retained ord 1)",
 				label, rows[1].HostSignalID, from, through, ok, firstTailOrd-1)
@@ -1697,8 +1697,8 @@ func TestBoundedCanonicalDisjointOmissionGapsAroundRetainedIntent(t *testing.T) 
 			assembled[5].ID != "tail-21" {
 			t.Fatalf("unexpected assembled order or colliding notice IDs: %+v", assembled)
 		}
-		f1, t1, ok1 := parseOmissionSignal(assembled[1].HostSignalID)
-		f2, t2, ok2 := parseOmissionSignal(assembled[3].HostSignalID)
+		f1, t1, ok1 := coverageNoticeInterval(assembled[1])
+		f2, t2, ok2 := coverageNoticeInterval(assembled[3])
 		if !ok1 || f1 != 2 || t1 != 4 || !ok2 || f2 != 6 || t2 != 19 {
 			t.Fatalf("expected disjoint signals [2..4] and [6..19], got (%d..%d, %v) and (%d..%d, %v)",
 				f1, t1, ok1, f2, t2, ok2)
@@ -1716,8 +1716,8 @@ func TestBoundedCanonicalDisjointOmissionGapsAroundRetainedIntent(t *testing.T) 
 			reconciled[4].ID != "tail-20" {
 			t.Fatalf("unexpected reconciled order: %+v", reconciled)
 		}
-		rf1, rt1, rok1 := parseOmissionSignal(reconciled[1].HostSignalID)
-		rf2, rt2, rok2 := parseOmissionSignal(reconciled[3].HostSignalID)
+		rf1, rt1, rok1 := coverageNoticeInterval(reconciled[1])
+		rf2, rt2, rok2 := coverageNoticeInterval(reconciled[3])
 		if !rok1 || rf1 != 2 || rt1 != 4 || !rok2 || rf2 != 6 || rt2 != 19 {
 			t.Fatalf("reconciled signals drifted: (%d..%d, %v) and (%d..%d, %v)",
 				rf1, rt1, rok1, rf2, rt2, rok2)
@@ -1840,7 +1840,7 @@ func TestTruncatedViewExcludesRetainedEvidenceAndPreservesOrder(t *testing.T) {
 			sawIntent10 = true
 		}
 		if messageview.IsHistoryCoverageNoticeID(m.ID) {
-			from, through, ok := parseOmissionSignal(m.HostSignalID)
+			from, through, ok := coverageNoticeInterval(m)
 			if !ok {
 				t.Fatalf("coverage notice missing valid signal: %+v", m)
 			}
@@ -1975,7 +1975,7 @@ func TestForcedRefitWithNoticeLikeCanonicalRowIDMatchesOrdinaryControl(t *testin
 				keptOrds = append(keptOrds, m.Ord)
 			}
 			if messageview.IsHistoryCoverageNotice(m) {
-				from, through, ok := parseOmissionSignal(m.HostSignalID)
+				from, through, ok := coverageNoticeInterval(m)
 				if !ok {
 					t.Fatalf("coverage notice missing valid signal: %+v", m)
 				}

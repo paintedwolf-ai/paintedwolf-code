@@ -123,7 +123,7 @@ Every record of a person's act names that person from a structured fact. Decisio
 Each session keeps two append-only chains: **contexts**, the effective posture, grants, tool surface and lineage sealed before a turn runs, and **events**, the prompted decisions, denials and capability lifecycle under that context. The person who answered is part of the hashed payload.
 
 - **Tamper-evident, not tamper-proof.** It detects corruption, edited or reordered rows and partial history, but not deletion of the whole database without an external witness, nor a same-user attacker who rebuilds the unkeyed chain.
-- **Fail closed.** If the host cannot seal the context or record a human outcome, the action fails. System denials stay effective even if their event append fails.
+- **Fail closed.** If the host cannot seal the context, create the approval or record a human outcome, the action fails. System denials stay effective even if their event append fails.
 - **Redacted by default.** Raw arguments and environment need explicit audit opt-in.
 - **Lives with its session.** Deleting the session removes both chains and revokes grants that depended on them.
 

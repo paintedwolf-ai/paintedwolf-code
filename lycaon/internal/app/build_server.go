@@ -155,6 +155,9 @@ func (b *serveBuilder) wireServer() error {
 	if err := b.sessions.Manager.Runner.Settlement.SetNotices(b.server.UserNotices); err != nil {
 		return fmt.Errorf("user notices: %w", err)
 	}
+	if err := b.sessions.Manager.Stops.SetNotices(b.server.UserNotices); err != nil {
+		return fmt.Errorf("user notices: %w", err)
+	}
 	homeDir, err := configdir.UserConfigDir()
 	if err != nil {
 		return fmt.Errorf("extension subsystem owner: %w", err)
@@ -245,6 +248,12 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 	if err := b.registerRecovery(bootrecovery.Entry{
 		Name: "preparing-sessions", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
 		Run: b.server.Server.Admin.SessionAdmin.Lifecycle.ResumePreparingSessions,
+	}); err != nil {
+		return err
+	}
+	if err := b.registerRecovery(bootrecovery.Entry{
+		Name: "blueprint-launches", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
+		Run: b.server.Server.Admin.SessionAdmin.Lifecycle.RemoveUnfinishedLaunches,
 	}); err != nil {
 		return err
 	}
@@ -429,6 +438,7 @@ func (b *serveBuilder) wireOrchestrator() error {
 	b.workerRuntime.Queue.SetRunningCancel(b.worker.poller.Abort)
 	b.worker.poller.Quiet = b.quietRounds()
 	b.worker.poller.Blocked = b.blockedPrerequisites()
+	b.worker.poller.Parked = b.wakeParkedWorker
 	return nil
 }
 

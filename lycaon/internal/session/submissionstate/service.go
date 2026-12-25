@@ -3,7 +3,6 @@ package submissionstate
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -48,18 +47,37 @@ func (s *Service) lastMessage(ctx context.Context, sessionID string) string {
 }
 func (s *Dispatch) Began() bool { return s.began.Load() }
 
+// StopsItself reports whether the prompt asked for the stop of its own session.
+func (s *Dispatch) StopsItself() bool { return s.stopsItself.Load() }
+
+// WithPrompt marks what the running prompt of sessionID asks for itself.
+func WithPrompt(ctx context.Context, sessionID string) context.Context {
+	return context.WithValue(ctx, askingSessionContextKey{}, sessionID)
+}
+
+// AsksForStop reports a stop that the session's own running prompt asked for.
+// Such a stop can neither wait for that prompt nor close it: its runner does.
+func AsksForStop(ctx context.Context, sessionID string) bool {
+	if asking, _ := ctx.Value(askingSessionContextKey{}).(string); asking != sessionID {
+		return false
+	}
+	if dispatch, ok := ctx.Value(submissionDispatchContextKey{}).(*Dispatch); ok {
+		dispatch.stopsItself.Store(true)
+	}
+	return true
+}
+
 // PromptPending reports whether the session holds an admitted human prompt the
 // host will run without further human action and whose turn has not begun.
-func (m *Service) PromptPending(ctx context.Context, sessionID string) bool {
+func (m *Service) PromptPending(ctx context.Context, sessionID string) (bool, error) {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.submissionStore == nil) {
-		return false
+		return false, nil
 	}
 	unsettled, err := m.submissionStore.ListUnsettledUserPromptSubmissionIDs(ctx, sessionID)
 	if err != nil {
-		slog.WarnContext(ctx, "read pending prompts", "session_id", sessionID, "error", err)
-		return false
+		return false, err
 	}
-	return m.PromptPendingAmong(sessionID, unsettled)
+	return m.PromptPendingAmong(sessionID, unsettled), nil
 }
 
 // PromptPendingAmong decides from a session's queued and running human prompts.
@@ -89,7 +107,11 @@ func (m *Service) SessionState(ctx context.Context, sessionID string) (events.Se
 	if err != nil {
 		return events.SessionState{}, err
 	}
-	return events.SessionState{Status: sess.Status, PromptPending: m.PromptPending(ctx, sessionID), Title: sess.Title}, nil
+	pending, err := m.PromptPending(ctx, sessionID)
+	if err != nil {
+		return events.SessionState{}, err
+	}
+	return events.SessionState{Status: sess.Status, PromptPending: pending, Title: sess.Title}, nil
 }
 
 // Publish republishes the session after a pending-prompt change
@@ -142,9 +164,12 @@ func (b *begunSubmissions) forget(id string) {
 type Dispatch struct {
 	ids   []string
 	began atomic.Bool
+	// stopsItself is set by a stop that this prompt asked for.
+	stopsItself atomic.Bool
 }
 
 type submissionDispatchContextKey struct{}
+type askingSessionContextKey struct{}
 
 func WithDispatch(ctx context.Context, ids ...string) (context.Context, *Dispatch) {
 	dispatch := &Dispatch{ids: ids}

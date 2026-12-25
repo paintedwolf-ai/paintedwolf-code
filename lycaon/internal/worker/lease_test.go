@@ -1,6 +1,8 @@
 package worker
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/eventoutbox"
+	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -102,6 +105,102 @@ func TestExpiredWorkerClaimFailsAfterAttemptBudget(t *testing.T) {
 	testutil.FailErr(t, "count results", sqlDB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM worker_results WHERE worker_job_id = 'job-exhausted'`).Scan(&results))
 	if attempts != maxWorkerExecutionAttempts || results != 1 {
 		t.Fatalf("attempts/results = %d/%d", attempts, results)
+	}
+}
+
+// acceptReport stores the tool result that carries a host-accepted report.
+func acceptReport(t *testing.T, q *SQLQueue, jobID, child string) {
+	t.Helper()
+	testdbseed.InsertSessionEntry(t, q.db, "report-entry", child, 1)
+	result, err := json.Marshal(api.ToolResult{Tool: "complete_leg", Outcome: api.ToolResultOutcomeCompleted, WorkerReport: &api.WorkerReportAcceptance{
+		WorkerID: jobID, Report: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete, Brief: "delivered"}, Grounding: &api.CitationGrounding{Traced: true},
+	}})
+	testutil.FailErr(t, "encode report", err)
+	_, err = q.db.ExecContext(t.Context(), `INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, worker_job_id, tool_result_json, seq, ord, ts)
+		VALUES ('report', 'report-entry', ?, 'tool', '', 'host', 'none', 'untrusted', ?, ?, 1, 1, ?)`, child, jobID, string(result), timelayout.Format(time.Now()))
+	testutil.FailErr(t, "store report", err)
+}
+
+type scriptedExecutor struct {
+	run func() (api.WorkerResult, error)
+}
+
+func (e scriptedExecutor) Execute(context.Context, api.WorkerTask, WorkerRunContext) (api.WorkerResult, error) {
+	return e.run()
+}
+func (scriptedExecutor) AbortWorkerRuntime(context.Context, api.WorkerTask) error { return nil }
+
+// However an attempt ends, and whichever it was, an accepted report leaves the
+// job to be settled. Settling that keeps failing has the ordinary budget.
+func TestAcceptedReportOutlivesTheAttemptThatDeliveredIt(t *testing.T) {
+	endings := map[string]struct {
+		run       func() (api.WorkerResult, error)
+		complete  error
+		permanent bool
+	}{
+		"host ended":    {},
+		"turn failed":   {run: func() (api.WorkerResult, error) { return api.WorkerResult{}, errors.New("transient") }},
+		"turn rejected": {run: func() (api.WorkerResult, error) { return api.WorkerResult{}, failure.ErrProviderNotConfigured }, permanent: true},
+		"turn panicked": {run: func() (api.WorkerResult, error) { panic("boom") }, permanent: true},
+		"commit failed": {run: func() (api.WorkerResult, error) { return api.WorkerResult{Status: "complete"}, nil }, complete: errors.New("transient")},
+	}
+	for name, ending := range endings {
+		for last := 1; last <= maxWorkerExecutionAttempts; last++ {
+			for _, reported := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s/attempt %d/reported %v", name, last, reported), func(t *testing.T) {
+					q := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent", "child")
+					id := enqueueCancellationWorker(t, q)
+					testutil.FailErr(t, "bind child", q.SetChildSessionID(t.Context(), id, "child"))
+					task := claimCancellationWorker(t, q)
+					for task.Attempt < last {
+						_, err := q.Retry(t.Context(), task, errors.New("transient"))
+						testutil.FailErr(t, "retry", err)
+						task = claimCancellationWorker(t, q)
+					}
+					end := func(task *api.WorkerTask) {
+						if ending.run == nil {
+							expireCancellationClaim(t, q, id)
+							_, err := q.RecoverExpiredClaims(t.Context())
+							testutil.FailErr(t, "recover", err)
+							return
+						}
+						var queue WorkerQueue = q
+						if ending.complete != nil {
+							queue = &failingCompleteQueue{SQLQueue: q, err: ending.complete}
+						}
+						poller := NewLocalWorkerPoller(queue, scriptedExecutor{run: ending.run}, DefaultWorkersConfig(), discardOutcomeRecorder{})
+						poller.terminalRetryMin = time.Millisecond
+						poller.execute(t.Context(), task)
+					}
+					if reported {
+						acceptReport(t, q, id, "child")
+					}
+					end(task)
+					settling := 0
+					for {
+						job, _ := q.Get(id)
+						if job.Status != api.WorkerStatusPending {
+							if job.Status != api.WorkerStatusFailed {
+								t.Fatalf("job is %s", job.Status)
+							}
+							break
+						}
+						settling++
+						end(claimCancellationWorker(t, q))
+					}
+					want := maxWorkerExecutionAttempts - last
+					if ending.permanent {
+						want = 0
+					}
+					if reported {
+						want = maxWorkerExecutionAttempts
+					}
+					if settling != want {
+						t.Fatalf("%d further attempts, want %d", settling, want)
+					}
+				})
+			}
+		}
 	}
 }
 
@@ -283,15 +382,13 @@ func TestProviderOutageDelaysWorkerClaimsAcrossRestart(t *testing.T) {
 }
 
 func TestOutagePacingPreservesOtherUpstreamPolicies(t *testing.T) {
-	q := NewSQLServices(testdbfixture.Open(t, "worker.db"), 1).Queue
 	for _, status := range []int{400, 429, 503} {
 		err := providerretry.ExhaustedHTTPError("route", "model", status, 1, errors.New("<html>private gateway</html>"))
-		task := &api.WorkerTask{Attempt: 1, ClaimToken: "claim"}
-		msg, f := q.executionFailure(task, err, true)
-		if f.UpstreamStatus != status || f.RetryNotBeforeMs != 0 || strings.Contains(msg, "<html>") {
+		msg, f, outage := executionFailure(nil, err)
+		if f.UpstreamStatus != status || outage || strings.Contains(msg, "<html>") {
 			t.Fatalf("status %d: %s %+v", status, msg, f)
 		}
-		if status == 400 && workerAttemptRetryable(task, err) {
+		if status == 400 && executionErrorRetryable(err) {
 			t.Fatal("permanent error treated as retryable")
 		}
 	}

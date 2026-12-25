@@ -4,13 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"sort"
 	"strings"
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -25,6 +25,8 @@ type promoteMutation struct {
 	originalMode   os.FileMode
 	target         []byte
 	targetExists   bool
+	// notFile means that a side is a folder or a link, which only a checkpoint can land.
+	notFile bool
 }
 
 func preparePromoteResolutions(task *api.WorkerTask, roots []projectroot.RootRef, paths []string, byPath map[string]api.WorkerPromoteResolution) ([]promoteMutation, error) {
@@ -62,6 +64,12 @@ func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, res ap
 	if err != nil {
 		return promoteMutation{}, false, err
 	}
+	if action == api.WorkerPromoteResolutionActionKeepTheirs && (notFile(identity.Primary) || notFile(identity.Branch)) {
+		return promoteMutation{path: path, rootID: identity.RootID, notFile: true}, true, nil
+	}
+	if info, err := os.Stat(identity.Primary); err == nil && info.IsDir() {
+		return promoteMutation{}, false, fmt.Errorf("the project has a folder at %q, which merged content cannot replace; choose keep_theirs, keep_ours, or drop", path)
+	}
 	original, originalExists, originalMode, err := readOptionalPromoteFile(identity.Primary)
 	if err != nil {
 		return promoteMutation{}, false, err
@@ -71,7 +79,7 @@ func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, res ap
 	}
 	switch action {
 	case api.WorkerPromoteResolutionActionKeepTheirs:
-		plan.target, err = readPromoteFile(identity.Branch)
+		plan.target, plan.targetExists, err = readWorkerFile(identity.Branch)
 	case "", api.WorkerPromoteResolutionActionKeepBoth:
 		plan.target, err = resolvedPrimaryBytes(original, originalExists, path, res)
 	default:
@@ -81,6 +89,41 @@ func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, res ap
 		return promoteMutation{}, false, err
 	}
 	return plan, true, nil
+}
+
+func notFile(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && !info.Mode().IsRegular()
+}
+
+// readWorkerFile reads the worker's side of a changed path, which is absent when the worker
+// deleted it.
+func readWorkerFile(path string) ([]byte, bool, error) {
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return nil, false, nil
+	}
+	body, err := readPromoteFile(path)
+	return body, true, err
+}
+
+// checkpointChoices states resolutions as choices for the checkpoint's own changes.
+func checkpointChoices(paths []string, byPath map[string]api.WorkerPromoteResolution, plans []promoteMutation) map[string]checkpoint.ConflictResolution {
+	written := make(map[string]promoteMutation, len(plans))
+	for _, plan := range plans {
+		written[plan.path] = plan
+	}
+	choices := make(map[string]checkpoint.ConflictResolution, len(paths))
+	for _, path := range paths {
+		choice := checkpoint.ConflictResolution{Choice: checkpoint.ResolutionKeepTarget}
+		if plan, writes := written[path]; writes {
+			choice = checkpoint.ConflictResolution{Choice: checkpoint.ResolutionManualBytes, ManualBytes: plan.target}
+			if api.WorkerPromoteResolutionAction(strings.TrimSpace(string(byPath[path].Action))) == api.WorkerPromoteResolutionActionKeepTheirs {
+				choice = checkpoint.ConflictResolution{Choice: checkpoint.ResolutionApplyWorker}
+			}
+		}
+		choices[path] = choice
+	}
+	return choices
 }
 
 func resolvedPrimaryBytes(original []byte, originalExists bool, path string, res api.WorkerPromoteResolution) ([]byte, error) {
@@ -95,17 +138,23 @@ func resolvedPrimaryBytes(original []byte, originalExists bool, path string, res
 	}
 	encoding := textfile.UTF8
 	if originalExists {
-		doc, _, err := textfile.Open(original, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
+		doc, _, err := textfile.Open(original, resolvedTextLimits(original))
 		if err != nil {
 			return nil, err
 		}
 		encoding = doc.Encoding()
 	}
-	return textfile.EncodeBounded(res.Content, encoding, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
+	return textfile.EncodeBounded(res.Content, encoding, resolvedTextLimits(original))
+}
+
+// resolvedTextLimits leaves room for the project's file, whatever its size, and
+// for what a resolution adds to it.
+func resolvedTextLimits(original []byte) textfile.Limits {
+	return textfile.LimitsForRaw(int64(len(original)) + promoteConflictMaxFileBytes)
 }
 
 func applyHunkResolutionsToBytes(data []byte, path string, hunks []api.WorkerPromoteHunkResolution) ([]byte, error) {
-	doc, _, err := textfile.Open(data, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
+	doc, _, err := textfile.Open(data, resolvedTextLimits(data))
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +182,7 @@ func applyHunkResolutionsToBytes(data []byte, path string, hunks []api.WorkerPro
 		out = append(out, lines[end:]...)
 		lines = out
 	}
-	return textfile.EncodeBounded(joinMergeLines(lines), doc.Encoding(), textfile.LimitsForRaw(promoteConflictMaxFileBytes))
+	return textfile.EncodeBounded(joinMergeLines(lines), doc.Encoding(), resolvedTextLimits(data))
 }
 
 func readOptionalPromoteFile(path string) ([]byte, bool, os.FileMode, error) {
@@ -152,15 +201,9 @@ func readOptionalPromoteFile(path string) ([]byte, bool, os.FileMode, error) {
 	if info.IsDir() {
 		return nil, false, 0, os.ErrNotExist
 	}
-	if info.Size() > promoteConflictMaxFileBytes {
-		return nil, false, 0, fs.ErrPermission
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, promoteConflictMaxFileBytes+1))
+	raw, err := io.ReadAll(f)
 	if err != nil {
 		return nil, false, 0, err
-	}
-	if len(raw) > promoteConflictMaxFileBytes {
-		return nil, false, 0, fs.ErrPermission
 	}
 	return raw, true, info.Mode().Perm(), nil
 }

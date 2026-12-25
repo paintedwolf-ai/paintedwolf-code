@@ -114,10 +114,13 @@ export function sweepPendingOnIdle(appStore: AppStore, sessionId: string): void 
   if (!pending?.length) return;
   // Only the foreground session has authoritative transcript and queue state.
   if (appStore.state.currentSession?.id?.trim() !== sessionId.trim()) return;
+  if (appStore.state.currentSession.prompt_pending) return;
+  const holds = appStore.state.sessionActivity[sessionId]?.promptSubmissions;
   const dead = pending
     .filter(
       (entry) =>
         entry.state === "accepted" &&
+        !holds?.some((hold) => hold.id === entry.operationId) &&
         !appStore.state.messages.some((m) => m.id === entry.operationId) &&
         !(appStore.state.queueDraft?.queue_items.some(
           (item) => item.id === entry.operationId,
