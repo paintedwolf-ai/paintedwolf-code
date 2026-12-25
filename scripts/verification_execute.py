@@ -904,8 +904,8 @@ class Executor:
                 break
             peers = shared_peers([item, *(other for other in ready if other is not item)])
             packages = sorted({p for _, _, ps, _ in peers for p in ps})
-            candidate = self.candidate(item[0], item[1], packages)
-            decision = decide_operation(candidate, records, capacity_limit=capacity())
+            raw_candidate = self.candidate(item[0], item[1], packages)
+            decision = decide_operation(raw_candidate, records)
             admissible = decision["admission_state"] == "admissible"
             if waiting and not admissible:
                 continue
@@ -914,11 +914,11 @@ class Executor:
             if exclusive or len(pending) + len(chosen) >= capacity():
                 break
             if admissible:
-                # Later candidates in this pass see the capacity and locks this stage will hold.
                 granted = decision["planned_grant"]
-                estimate_value = candidate["estimate"] if granted == candidate["workers"] else None
+                candidate = (raw_candidate if granted == raw_candidate["workers"]
+                             else {**raw_candidate, "workers": granted, "estimate": None})
+                # Later candidates in this pass see the capacity and locks this stage will hold.
                 records = [*records, {**candidate, "ticket": f"~{key}", "state": "running",
-                                      "workers": granted, "estimate": estimate_value,
                                       "started_at": time.time()}]
             else:
                 waiting = True
