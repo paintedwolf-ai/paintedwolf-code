@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
 	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
@@ -82,7 +83,7 @@ func(ExecutionRevisions)PublishDatabaseChanges(int){}
 // sqlconn.Change is found, whichever handle and form it uses.
 func TestDatabaseConnectionChangesRunToTheirEnd(t *testing.T) {
 	corpus, err := invariants.Shared()
-	contractcheck.FailErr(t, "invariants.Shared failed", err)
+	testutil.FailErr(t, "invariants.Shared failed", err)
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "database-connection-changes-run-to-their-end")
 	invariantstest.Expect(t, invariants.Evaluate(corpus, rule), invariantstest.Passes, 0)
 	const door = `package sqlconn
@@ -129,7 +130,7 @@ func bypass(ctx context.Context, c *sql.Conn, db *sql.DB, tx *sql.Tx, name strin
 // in each form it can be written in.
 func TestOperandRefusalsDeclareTheirReason(t *testing.T) {
 	corpus, err := invariants.Shared()
-	contractcheck.FailErr(t, "invariants.Shared failed", err)
+	testutil.FailErr(t, "invariants.Shared failed", err)
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "operand-refusals-declare-their-reason")
 	invariantstest.Expect(t, invariants.Evaluate(corpus, rule), invariantstest.Passes, 0)
 	files := map[string]string{

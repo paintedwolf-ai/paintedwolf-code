@@ -149,17 +149,9 @@ func TestFailedCreationDoesNotOutlastItsCause(t *testing.T) {
 			})
 			t.Cleanup(func() { testutil.FailErr(t, "close", d.Close()) })
 			testutil.FailErr(t, "capture", openChat(t, d))
-<<<<<<< HEAD
-			if err := saveIn(t.Context(), d); !errors.Is(err, ErrUnreadable) {
-				t.Fatalf("save while the cause lasts: %v", err)
-			}
-			if _, err := os.Lstat(dir); err == nil {
-				testutil.FailErr(t, "give the folder back", os.Chmod(dir, 0o700))
-=======
 			err := saveIn(t.Context(), d)
 			if !errors.Is(err, ErrUnavailable) || !errors.Is(err, tc.cause) || !strings.Contains(err.Error(), ledgerName) {
 				t.Fatalf("save while the cause lasts = %v, want one that names the file and keeps %v", err, tc.cause)
->>>>>>> 1a1794e1d80e838ffb395e83dfa209cd81f04ec0
 			}
 			if info, err := os.Lstat(filepath.Join(dir, ledgerName)); err == nil && info.IsDir() {
 				testutil.FailErr(t, "remove what stood there", os.Remove(filepath.Join(dir, ledgerName)))
