@@ -204,3 +204,29 @@ func TestSubscriptionsThatWakeEachOtherStayWithinTheWakeBudget(t *testing.T) {
 		t.Fatalf("the held wake came twice: %t, %v", owes, err)
 	}
 }
+
+// The first fire of a session that no watch ever woke starts its turn, also when
+// the host stops before that and a new one finds it.
+func TestTheFirstWakeOfASessionSurvivesARestart(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restart=%t", restart), func(t *testing.T) {
+			x := newExchange(t)
+			x.acts = false
+			x.write("asks")
+			if restart {
+				x.boot()
+			}
+			ctx, stop := context.WithCancel(t.Context())
+			done := make(chan struct{})
+			go func() { defer close(done); x.watches.RunAmbientWakes(ctx) }()
+			if told := testutil.Receive(t, "the session's turn", x.turns); !slices.Equal(told, []string{"asks"}) {
+				t.Fatalf("the turn tells of %v", told)
+			}
+			stop()
+			<-done
+			if len(x.turns) != 0 {
+				t.Fatal("the fire started a second turn")
+			}
+		})
+	}
+}

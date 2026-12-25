@@ -129,12 +129,15 @@ const (
 	TerminalUnreadable TerminalReason = "stored_state_unreadable"
 )
 
-// withdrawsFires reports whether a subscription that ends for this reason takes
-// back the fires it has not offered yet: its owner stopped it, or may no longer
-// read what it read.
-func (r TerminalReason) withdrawsFires() bool {
-	return r == TerminalCanceled || r == TerminalAuthorityLost || r == TerminalRelationRemoved
+// losesRead reports whether the session may no longer read what a subscription
+// that ends for this reason read. Every fire that no message shows is taken back.
+func (r TerminalReason) losesRead() bool {
+	return r == TerminalAuthorityLost || r == TerminalRelationRemoved
 }
+
+// withdrawsFires reports whether the fires that are not offered yet are taken
+// back: the subscription was stopped, or its session may no longer read them.
+func (r TerminalReason) withdrawsFires() bool { return r == TerminalCanceled || r.losesRead() }
 
 // DeliveryReason is the typed reason on a DeliveryEnvelope.
 type DeliveryReason string
@@ -341,6 +344,9 @@ type PresentationArbiter interface {
 	// TakeBack forgets an offer that is withdrawn. It returns false while a wait
 	// holds the fire.
 	TakeBack(reservationID string) bool
+	// ForgetWithdrawn drops the rows held in memory for fires of a subscription
+	// that the store no longer holds.
+	ForgetWithdrawn(ctx context.Context, watchID string)
 	// LookAgain wakes the waits on handle: its subscription ended or a fire was
 	// withdrawn, so nothing may be left to wait for. It takes no lock that is held
 	// while the engine or the store is called.

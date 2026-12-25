@@ -106,7 +106,7 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) ([]D
 	sub.State = StateArmed
 	e.evalSeq++
 	sub.LastEvalID = e.evalSeq
-	e.updateDueTime(sub, snap)
+	defer e.updateDueTime(sub, snap, false)
 
 	switch sub.Analysis.Mode {
 	case sqlshape.ModeChange:
@@ -122,6 +122,9 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) ([]D
 		env := e.buildEnvelope(sub, snap, DeliverySatisfied, snap.Rows, nil, nil)
 		if !sub.Repeat {
 			sub.end(TerminalCompleted)
+		} else if sub.Analysis.HasClockInput {
+			sub.AnchorTime = snap.WallClock
+			sub.PendingEval = true
 		}
 		return []DeliveryEnvelope{env}, nil, nil
 
@@ -158,6 +161,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 		if !committed {
 			e.mu.Lock()
 			if sub.State != StateTerminal {
+				sub.PendingEval = true
 				restorePendingFactsLocked(sub, visReason, newRoute, catVer, dueReached)
 				if now := e.clock.Now(); !sub.RetryAt.After(now) {
 					sub.RetryAt = now.Add(retryDelays[0])
@@ -206,6 +210,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 			committed = true
 			e.mu.Lock()
 			if sub.State != StateTerminal {
+				sub.PendingEval = true
 				restorePendingFactsLocked(sub, visReason, newRoute, catVer, dueReached)
 			}
 			e.mu.Unlock()
@@ -254,8 +259,15 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 		return
 	}
 
+	// The look that may arm a condition again reads the time as of the fire. Time
+	// that passed while the condition held would keep it from ending.
+	awaited, lastFire := cand.awaitsEmpty(), cand.AnchorTime
+	if awaited {
+		cand.AnchorTime = e.clock.Now()
+	}
 	// Execute evaluation at one read basis against the candidate.
 	snap, err := e.evaluator.Evaluate(ctx, cand.Route, cand)
+	cand.AnchorTime = lastFire
 	e.mu.Lock()
 	sub.EvaluationCount++
 	e.mu.Unlock()
@@ -295,12 +307,12 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 	}
 
 	if isVisAdvance && !snap.decides() {
-		// What the reader sees now is not known yet. The next advance asks again.
+		// What the reader sees now is not known yet. The next advance asks again,
+		// also one that arrived during this look.
 		committed = true
 		e.mu.Lock()
 		if sub.State != StateTerminal {
 			restorePendingFactsLocked(sub, visReason, newRoute, catVer, dueReached)
-			sub.PendingEval = false
 		}
 		e.mu.Unlock()
 		return
@@ -339,6 +351,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 		cand.LastBootID != e.bootID ||
 		dueReached ||
 		goesOn ||
+		cand.awaitsEmpty() ||
 		cand.State == StateReconciling ||
 		cand.State == StateWaitingForCompleteness ||
 		(cand.Analysis.Mode == sqlshape.ModeOccurrence && (snap.HasMorePages || len(cand.PendingOccRows) > 0 || snap.OccurrenceEpoch != cand.OccurrenceEpoch || snap.LatestOccurrenceSeq > cand.ExaminedThrough || hasUnexaminedOccRows(snap.Rows, cand.ExaminedThrough)))
@@ -360,7 +373,6 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 	cand.LastBootID = e.bootID
 	e.evalSeq++
 	cand.LastEvalID = e.evalSeq
-	e.updateDueTime(cand, snap)
 
 	var envelopes []DeliveryEnvelope
 	cand.PendingEval = false
@@ -425,6 +437,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 			}
 		}
 	}
+	e.updateDueTime(cand, snap, awaited)
 	e.mu.Unlock()
 
 	// Persist the isolated candidate and its pending fires before publishing.
@@ -468,6 +481,13 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 	e.mu.Unlock()
 
 	e.deliverOrRetry(ctx, sub, envelopes...)
+}
+
+// awaitsEmpty reports whether a repeating condition has told its answer and
+// looks for the empty one that arms it again. A fire resets the time that
+// "elapsed" counts, so the next look differs although no source moved.
+func (s *Subscription) awaitsEmpty() bool {
+	return s.Analysis.Mode == sqlshape.ModeSatisfied && s.Repeat && !s.Armed
 }
 
 // applySatisfiedEval reports the condition when it starts to hold.
@@ -772,12 +792,25 @@ func (e *Engine) endWithNotice(ctx context.Context, sub *Subscription, reason Te
 	}
 
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	if sub.State == StateTerminal {
+	ended := sub.State == StateTerminal
+	if !ended {
+		e.terminateLocked(sub, reason)
+	}
+	e.mu.Unlock()
+	e.forgetWithdrawn(ctx, sub)
+	if ended {
 		return nil, nil
 	}
-	e.terminateLocked(sub, reason)
 	return &notice, nil
+}
+
+// forgetWithdrawn drops what is kept in memory of the fires that the end of sub
+// took back, and gives the session's other subscriptions the room.
+func (e *Engine) forgetWithdrawn(ctx context.Context, sub *Subscription) {
+	if e.arbiter != nil {
+		e.arbiter.ForgetWithdrawn(ctx, sub.WatchID)
+	}
+	e.collectAgain(sub.Route.SessionID)
 }
 
 func isAuthorityFailure(err error) bool {
@@ -831,18 +864,27 @@ func (e *Engine) terminateLocked(sub *Subscription, reason TerminalReason) {
 	e.lookAgain(sub.Handle)
 }
 
-func (e *Engine) updateDueTime(sub *Subscription, snap EvalSnapshot) {
+// updateDueTime sets when time next changes the answer of sub. A look that armed
+// it again also counts what became due since the last fire, which is due at once.
+func (e *Engine) updateDueTime(sub *Subscription, snap EvalSnapshot, awaited bool) {
 	if !sub.Analysis.HasClockInput {
 		sub.DueAt = nil
 		return
+	}
+	anchor, after := sub.AnchorTime, snap.WallClock
+	switch {
+	case sub.awaitsEmpty():
+		anchor = time.Time{}
+	case awaited:
+		after = anchor
 	}
 	dueAt, ok := ComputeDueTime(
 		sub.Analysis.ClockComparisons,
 		snap.ClockRows,
 		snap.NextGeneratedDue,
-		snap.WallClock,
+		after,
 		snap.MonoClock,
-		sub.AnchorTime,
+		anchor,
 	)
 	if !ok {
 		sub.DueAt = nil
@@ -891,8 +933,9 @@ func resolveKeyIndices(columns, keyCols []string) []int {
 }
 
 // restorePendingFactsLocked restores consumed pending route, visibility,
-// catalog, and deadline facts on failure without overwriting
-// any newer advance that arrived concurrently while the attempt was in flight.
+// catalog, and deadline facts without overwriting any newer advance that
+// arrived while the attempt was in flight. Its caller says whether they are
+// looked at again at once.
 func restorePendingFactsLocked(
 	sub *Subscription,
 	visReason VisibilityReason,
@@ -900,7 +943,6 @@ func restorePendingFactsLocked(
 	catVer int64,
 	dueReached bool,
 ) {
-	sub.PendingEval = true
 	if visReason != "" && sub.PendingVisReason == "" {
 		sub.PendingVisReason = visReason
 		sub.PendingNewRoute = newRoute

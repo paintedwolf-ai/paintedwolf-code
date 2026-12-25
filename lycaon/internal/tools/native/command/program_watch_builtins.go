@@ -172,6 +172,9 @@ func (p *EngineWatchPort) WaitHandle(ctx context.Context, handle string, execWai
 		// Fail closed: the handle must exist, belong to the caller and still be
 		// authorized each time a fire is taken.
 		route, err := p.currentRoute(ctx)
+		if errors.Is(err, queryengine.ErrAuthorityRevoked) {
+			return p.unreadable(ctx, handle, err)
+		}
 		if err != nil {
 			return WatchWaitResult{}, false, waitHandleFailure(ctx, handle, err)
 		}
@@ -179,15 +182,36 @@ func (p *EngineWatchPort) WaitHandle(ctx context.Context, handle string, execWai
 		if err := p.drained(ctx, handle, route); err != nil {
 			return WatchWaitResult{}, false, err
 		}
-		if _, err = p.Engine.AuthorizeHandle(ctx, route, handle); err != nil {
+		_, err = p.Engine.AuthorizeHandle(ctx, route, handle)
+		if errors.Is(err, queryengine.ErrAuthorityRevoked) {
+			return p.unreadable(ctx, handle, err)
+		}
+		if err != nil {
 			return WatchWaitResult{}, false, waitHandleFailure(ctx, handle, err)
 		}
 		return p.reserve(ctx, handle)
 	}, execWait, capDuration, "wait "+handle)
 }
 
+// unreadable tells the end of a subscription whose query its session may no
+// longer read. The notice holds no data, so it needs no permission.
+func (p *EngineWatchPort) unreadable(ctx context.Context, handle string, cause error) (WatchWaitResult, bool, error) {
+	ended, err := p.Engine.EndUnreadable(ctx, p.Route, handle)
+	if err != nil {
+		return WatchWaitResult{}, false, waitHandleFailure(ctx, handle, err)
+	}
+	if !ended {
+		return WatchWaitResult{}, false, waitHandleFailure(ctx, handle, cause)
+	}
+	fire, ok, err := p.Arbiter.Reserve(ctx, handle, p.Route)
+	if err != nil {
+		return WatchWaitResult{}, false, waitHandleFailure(ctx, handle, err)
+	}
+	return p.taken(ctx, handle, p.Route, fire, ok)
+}
+
 // waitHandleFailure refuses a handle that names none of the session's
-// subscriptions, or one whose query it may no longer read. Any other failure
+// subscriptions, or one it reads under another view. Any other failure
 // says nothing about the handle, whose subscription goes on.
 func waitHandleFailure(ctx context.Context, handle string, err error) error {
 	switch {
@@ -250,6 +274,12 @@ func (p *EngineWatchPort) reserve(ctx context.Context, handle string) (WatchWait
 	if err != nil {
 		return WatchWaitResult{}, false, waitHandleFailure(ctx, handle, err)
 	}
+	return p.taken(ctx, handle, route, fire, ok)
+}
+
+// taken returns a held fire as the result of a wait. Without one, the wait goes
+// on or learns that nothing is left.
+func (p *EngineWatchPort) taken(ctx context.Context, handle string, route queryengine.RouteContext, fire queryengine.Fire, ok bool) (WatchWaitResult, bool, error) {
 	if !ok {
 		return WatchWaitResult{}, false, p.drained(ctx, handle, route)
 	}

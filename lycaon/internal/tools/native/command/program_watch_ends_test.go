@@ -113,7 +113,7 @@ func (w *endingWatch) boot(t *testing.T) {
 			return route, nil
 		},
 	})
-	w.port = &EngineWatchPort{Engine: engine, Arbiter: arbiter, RecordsDB: true, RouteFunc: func(context.Context) (queryengine.RouteContext, error) {
+	w.port = &EngineWatchPort{Engine: engine, Arbiter: arbiter, Route: route, RecordsDB: true, RouteFunc: func(context.Context) (queryengine.RouteContext, error) {
 		w.looks.Add(1)
 		return route, nil
 	}}
@@ -147,8 +147,10 @@ func (w *endingWatch) take(t *testing.T, res WatchWaitResult, err error) bool {
 	if res.Envelope == nil {
 		t.Fatalf("a wait ends without a result or a reason: %+v", res)
 	}
-	_, err = w.database.ExecContext(t.Context(), `UPDATE watch_query_deliveries SET shown_at = 'now', shown_ref = 'm' WHERE presentation_id = ?`, res.fire.ID)
-	testutil.FailErr(t, "show the result", err)
+	tx, err := w.database.BeginTx(t.Context(), nil)
+	testutil.FailErr(t, "begin the message", err)
+	testutil.FailErr(t, "show the result", db.CloseShownFiresTx(t.Context(), tx, "s1", "m", []string{res.fire.ID}, w.Now()))
+	testutil.FailErr(t, "commit the message", tx.Commit())
 	res.fire.Release()
 	return true
 }
@@ -160,9 +162,8 @@ type watchEnd struct {
 	end    func(t *testing.T, w *endingWatch, handle string)
 	// told is whether the end owes a result to whoever waits.
 	told bool
-	// withheld says that a wait on the handle is refused instead, because its
-	// session may no longer read the query.
-	withheld bool
+	// unreadable says that its session may no longer read what it has read.
+	unreadable bool
 	// expiry says that only a subscription with --expires ends this way.
 	expiry bool
 	// atStart says that the host ends it when it starts, when no wait is left.
@@ -188,11 +189,11 @@ func watchEnds() []watchEnd {
 		{name: "it is stopped", reason: queryengine.TerminalCanceled, end: func(t *testing.T, w *endingWatch, handle string) {
 			testutil.FailErr(t, "stop", w.port.Engine.CancelForRoute(t.Context(), queryengine.RouteContext{SessionID: "s1", OwnerID: "u1"}, handle))
 		}},
-		{name: "the permission is taken away", reason: queryengine.TerminalAuthorityLost, told: true, withheld: true, end: func(t *testing.T, w *endingWatch, _ string) {
+		{name: "the permission is taken away", reason: queryengine.TerminalAuthorityLost, told: true, unreadable: true, end: func(t *testing.T, w *endingWatch, _ string) {
 			w.change(func() { w.revoked = true })
 			w.settle(t)
 		}},
-		{name: "its relation is removed", reason: queryengine.TerminalRelationRemoved, told: true, withheld: true, end: func(t *testing.T, w *endingWatch, _ string) {
+		{name: "its relation is removed", reason: queryengine.TerminalRelationRemoved, told: true, unreadable: true, end: func(t *testing.T, w *endingWatch, _ string) {
 			w.change(func() { w.removed = true })
 			w.port.Engine.SignalAdvance(queryengine.AdvanceEvent{Kind: queryengine.AdvanceCatalog, CatalogVersion: 1})
 			w.settle(t)
@@ -337,7 +338,7 @@ func TestEveryEndOfASubscriptionEndsEveryWaitOnIt(t *testing.T) {
 							told++
 						}
 					}
-					if want := map[bool]int{true: 1}[end.told && !end.withheld]; told != want {
+					if want := map[bool]int{true: 1}[end.told]; told != want {
 						t.Fatalf("the end was told %d times, want %d", told, want)
 					}
 				})
@@ -370,5 +371,89 @@ func TestEveryEndOfASubscriptionEndsEveryWaitOnIt(t *testing.T) {
 	}
 	for reason := range missing {
 		t.Errorf("no case ends a subscription for the declared reason %q", reason)
+	}
+}
+
+// Whatever ends a subscription, its session can read everything that it is still
+// owed, and then nothing counts as unread or asks for a turn. What it may no
+// longer read is gone, unless a wait took it before.
+func TestNothingOfAnEndedSubscriptionStaysUnreadable(t *testing.T) {
+	for _, end := range watchEnds() {
+		if end.reason == "" {
+			continue
+		}
+		for _, restarts := range []bool{false, true} {
+			t.Run(end.name+map[bool]string{true: ", then the host restarts"}[restarts], func(t *testing.T) {
+				w := newEndingWatch(t)
+				subscribed := queryengine.ParsedBuiltin{Database: "$db/records.db", SQL: findingsIn("open"), Deliver: queryengine.DeliverWake}
+				// Only a subscription that tells once ends when its condition is met.
+				subscribed.Repeat = end.reason != queryengine.TerminalCompleted
+				if end.expiry {
+					subscribed.Expires = "1h"
+				}
+				sub, refusal, err := w.port.Subscribe(t.Context(), "call", subscribed)
+				testutil.FailErr(t, "subscribe", err)
+				if refusal != nil {
+					t.Fatalf("refused: %+v", refusal)
+				}
+				w.change(func() { w.holds = true })
+				w.settle(t)
+				if end.reason != queryengine.TerminalCompleted {
+					end.end(t, w, sub.Handle)
+				}
+				if reason := w.storedReason(t); reason != end.reason {
+					t.Fatalf("it ended for %q, want %q", reason, end.reason)
+				}
+				if restarts {
+					w.boot(t)
+				}
+				rows, notices := 0, 0
+				for {
+					res, err := w.port.WaitHandle(t.Context(), sub.Handle, nil, 0)
+					if !w.take(t, res, err) {
+						break
+					}
+					rows += len(res.Envelope.Rows)
+					if res.Envelope.Reason == queryengine.DeliveryTerminal {
+						notices++
+					}
+				}
+				if (rows == 0) != end.unreadable {
+					t.Errorf("%d rows were told", rows)
+				}
+				if want := end.told && end.reason != queryengine.TerminalCompleted; (notices == 1) != want || notices > 1 {
+					t.Errorf("the end was told %d times", notices)
+				}
+				var unread, kept, owed int
+				testutil.FailErr(t, "count what is left", w.database.QueryRowContext(t.Context(), `
+SELECT (SELECT coalesce(sum(row_bytes), 0) FROM watch_query_deliveries WHERE shown_at IS NULL),
+       (SELECT count(*) FROM watch_query_deliveries WHERE shown_at IS NULL),
+       (SELECT count(*) FROM owed_results WHERE kind = 'watch_fire' AND closed_at IS NULL)`).Scan(&unread, &kept, &owed))
+				if unread != 0 || kept != 0 || owed != 0 {
+					t.Errorf("%d unread bytes, %d results and %d that the session is owed are left", unread, kept, owed)
+				}
+			})
+		}
+	}
+}
+
+// A permission that goes after a subscription has ended takes back what it still
+// owes, and the wait for it says so.
+func TestAPermissionLostAfterTheEndTakesBackTheResult(t *testing.T) {
+	w := newEndingWatch(t)
+	sub, refusal, err := w.port.Subscribe(t.Context(), "call", queryengine.ParsedBuiltin{Database: "$db/records.db", SQL: findingsIn("open"), Deliver: queryengine.DeliverCollect})
+	testutil.FailErr(t, "subscribe", err)
+	if refusal != nil {
+		t.Fatalf("refused: %+v", refusal)
+	}
+	w.change(func() { w.holds = true })
+	w.settle(t)
+	w.change(func() { w.revoked = true })
+	res, err := w.port.WaitHandle(t.Context(), sub.Handle, nil, 0)
+	if !w.take(t, res, err) || res.Envelope.TerminalReason != queryengine.TerminalAuthorityLost || len(res.Envelope.Rows) != 0 {
+		t.Fatalf("the wait returned %+v, %v", res.Envelope, err)
+	}
+	if res, err := w.port.WaitHandle(t.Context(), sub.Handle, nil, 0); w.take(t, res, err) {
+		t.Fatalf("a second result was told: %+v", res.Envelope)
 	}
 }

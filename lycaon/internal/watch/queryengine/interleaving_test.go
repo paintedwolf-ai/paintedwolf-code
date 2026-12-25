@@ -46,6 +46,10 @@ type journey struct {
 	kept bool
 	// repeats makes a condition tell again each time it starts to hold.
 	repeats bool
+	// elapsed also meets the condition once this much time passed since the last
+	// fire, and timeOnly leaves the source out of it.
+	elapsed  time.Duration
+	timeOnly bool
 
 	step    int
 	names   []string
@@ -130,11 +134,15 @@ func (j *journey) boot() {
 		relation.Kind, relation.OccurrenceKey, relation.EpochColumn = sqlshape.RelationOccurrence, "seq", "epoch"
 		relation.Columns, relation.Keys = []string{"seq", "epoch"}, nil
 	}
+	elapsed := sqlshape.RelationSpec{
+		Name: "elapsed", Watchable: true, Kind: sqlshape.RelationState, RevisionScope: sqlshape.ScopeSession, SubscriptionScoped: true,
+		Columns: []string{"ms"}, ClockColumns: []sqlshape.ClockColumnSpec{{Column: "ms", Clock: sqlshape.ClockWall}},
+	}
 	retained := NewSQLRetainedBodyStore(j.database, nil, nil)
 	j.arbiter = NewSQLDeliveryArbiter(j.database, retained, nil)
 	j.engine = NewEngine(Config{
 		BootID: fmt.Sprint("boot-", j.boots), Clock: j.clock, KeyProvider: staticKeyProvider{key: []byte("k")},
-		Catalog:   &mockCatalog{rels: map[string]sqlshape.RelationSpec{"source": relation}},
+		Catalog:   &mockCatalog{rels: map[string]sqlshape.RelationSpec{"source": relation, "elapsed": elapsed}},
 		Store:     steppedStore{NewSQLStoreWithRetained(j.database, retained), j},
 		Arbiter:   steppedArbiter{j},
 		Evaluator: steppedEvaluator{j},
@@ -157,6 +165,12 @@ func (e steppedEvaluator) Authorize(context.Context, RouteContext, sqlshape.Anal
 		columns = []string{"seq", "epoch"}
 	}
 	facts := sqlshape.AuthorizerFacts{Compiled: true}
+	if e.j.elapsed > 0 {
+		facts.Reads = append(facts.Reads, sqlshape.AuthorizerRead{Schema: "main", Relation: "elapsed", Column: "ms"})
+	}
+	if e.j.timeOnly {
+		return facts, nil
+	}
 	for _, column := range columns {
 		facts.Reads = append(facts.Reads, sqlshape.AuthorizerRead{Schema: "main", Relation: "source", Column: column})
 	}
@@ -196,6 +210,9 @@ func (e steppedEvaluator) Evaluate(_ context.Context, route RouteContext, sub *S
 		}
 		snap.Rows = append(snap.Rows, row)
 	}
+	if e.j.elapsed > 0 && e.j.clock.Now().Sub(sub.AnchorTime) >= e.j.elapsed {
+		snap.Rows = append(snap.Rows, Row{Values: []sqlshape.ParamValue{sqlshape.IntParam(e.j.elapsed.Milliseconds())}, Persistable: true})
+	}
 	if e.j.mode == sqlshape.ModeOccurrence {
 		snap.OnlyLaterRows = true
 		snap.OccurrenceEpoch, snap.OldestRetainedSeq, snap.LatestOccurrenceSeq = "epoch", 1, latest
@@ -208,7 +225,9 @@ func (e steppedEvaluator) ValidateBasis(_ context.Context, _ RouteContext, snap 
 	if snap.VisibilityFingerprint != e.j.route().VisibilityFingerprint {
 		return false, nil
 	}
-	return snap.OnlyLaterRows || snap.Position.AtLeast(e.j.position()), nil
+	valid := snap.OnlyLaterRows || snap.Position.AtLeast(e.j.position())
+	e.j.at("validated")
+	return valid, nil
 }
 
 func (steppedEvaluator) CheckKnownKeys(context.Context, RouteContext, sqlshape.AnalyzeRequest, *sqlshape.Analysis) (map[string]bool, error) {
@@ -246,6 +265,10 @@ func (a steppedArbiter) OnRelease(released func(string)) { a.j.arbiter.OnRelease
 
 func (a steppedArbiter) TakeBack(id string) bool { return a.j.arbiter.TakeBack(id) }
 
+func (a steppedArbiter) ForgetWithdrawn(ctx context.Context, watchID string) {
+	a.j.arbiter.ForgetWithdrawn(ctx, watchID)
+}
+
 func (a steppedArbiter) LookAgain(handle string) { a.j.arbiter.LookAgain(handle) }
 
 func (a steppedArbiter) Present(ctx context.Context, id string, env DeliveryEnvelope) error {
@@ -280,6 +303,12 @@ func (j *journey) register() {
 		case sqlshape.ModeOccurrence:
 			in.Request.SQL = "SELECT seq, epoch FROM source"
 		case sqlshape.ModeSatisfied:
+		}
+		if j.elapsed > 0 {
+			in.Request.SQL = fmt.Sprintf("SELECT ms FROM elapsed WHERE ms >= %d", j.elapsed.Milliseconds())
+			if !j.timeOnly {
+				in.Request.SQL = "SELECT id FROM source UNION ALL " + in.Request.SQL
+			}
 		}
 		_, refusal, err := j.engine.Register(j.t.Context(), in)
 		testutil.FailErr(j.t, "register", err)

@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/scan"
@@ -134,6 +136,8 @@ func requireOneWakeTold(t *testing.T, app *ServeApp, sessionID string, handles m
 	testutil.WaitFor(t, "both subscriptions fire", func() bool {
 		owed, err := coordinator.Owed.List(ctx, sessionID)
 		testutil.FailErr(t, "list owed results", err)
+		// The session is owed the scan itself too.
+		owed = slices.DeleteFunc(owed, func(result loopwake.OwedResult) bool { return result.Wake != anchor.WatchFired })
 		return len(owed) == len(handles)
 	})
 	loop := coordinator.Runtime.CoordinatorLoop()

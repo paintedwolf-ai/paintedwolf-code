@@ -41,6 +41,10 @@ func (f *fireFixture) OnRelease(released func(string)) { f.arbiter.OnRelease(rel
 
 func (f *fireFixture) TakeBack(id string) bool { return f.arbiter.TakeBack(id) }
 
+func (f *fireFixture) ForgetWithdrawn(ctx context.Context, watchID string) {
+	f.arbiter.ForgetWithdrawn(ctx, watchID)
+}
+
 func (f *fireFixture) LookAgain(handle string) { f.arbiter.LookAgain(handle) }
 
 func newFireFixture(t *testing.T) *fireFixture {
@@ -235,10 +239,10 @@ func TestAFireKeepsAllOfItsRows(t *testing.T) {
 }
 
 // A subscription that has ended still owes its fires, and after a restart its
-// handle still finds them. Only its owner's stop or lost authority takes back a
-// fire that was not offered yet.
+// handle still finds them. Its owner's stop takes back what was not offered yet,
+// and lost authority everything that no message showed.
 func TestAnEndedSubscriptionStillOwesItsFires(t *testing.T) {
-	takesBack := []TerminalReason{TerminalCanceled, TerminalAuthorityLost, TerminalRelationRemoved}
+	lost := []TerminalReason{TerminalAuthorityLost, TerminalRelationRemoved}
 	for _, reason := range []TerminalReason{
 		TerminalCompleted, TerminalExpired, TerminalCanceled, TerminalAuthorityLost, TerminalUnsettledInputs,
 		TerminalRelationRemoved, TerminalBudget, TerminalSQLError, TerminalSessionStopped,
@@ -252,7 +256,7 @@ func TestAnEndedSubscriptionStillOwesItsFires(t *testing.T) {
 				f.down = false
 				f.start(t)
 				want := "f1"
-				if !offered && slices.Contains(takesBack, reason) {
+				if slices.Contains(lost, reason) || !offered && reason == TerminalCanceled {
 					want = ""
 				}
 				if _, got := f.reserve(t, "wide"); got != want {

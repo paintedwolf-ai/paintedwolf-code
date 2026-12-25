@@ -92,6 +92,9 @@ type DurableStore interface {
 	// transaction. The working state of the evaluation goes with it. Returns
 	// ErrSubscriptionGone, and stores no notice, when the row was deleted.
 	CancelWithNoticeAtomic(ctx context.Context, watchID string, reason TerminalReason, notice *DeliveryEnvelope) error
+	// ReplaceUnreadable takes back every fire of an ended watch that no message has
+	// shown and owes notice in their place. It returns false when there was none.
+	ReplaceUnreadable(ctx context.Context, notice DeliveryEnvelope) (bool, error)
 	// EndSessionsTx ends the live subscriptions of sessionIDs inside tx, each with
 	// the notice that it owes. Fires that were not offered yet stay owed.
 	EndSessionsTx(ctx context.Context, tx *sql.Tx, sessionIDs []string, reason TerminalReason, notice func(*Subscription) DeliveryEnvelope) error
@@ -179,24 +182,80 @@ func (s *SQLStore) CommitEvaluationAtomic(ctx context.Context, sub *Subscription
 			}
 		}
 		for _, id := range settles.TakenBack {
-			if err := dropFireRowsTx(ctx, tx, id); err != nil {
-				return err
-			}
-			res, err := tx.ExecContext(ctx, `DELETE FROM watch_query_deliveries WHERE presentation_id = ?1 AND shown_at IS NULL`, id)
-			if err != nil {
-				return err
-			}
-			if gone, err := res.RowsAffected(); err != nil {
-				return err
-			} else if gone == 0 {
-				return ErrFireShown
-			}
-			if err := owedresults.WithdrawWatchFireTx(ctx, tx, id); err != nil {
+			if err := withdrawFireTx(ctx, tx, id); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+// withdrawFireTx takes back a fire that no message has shown, with its rows and
+// the turn it owes.
+func withdrawFireTx(ctx context.Context, tx *sql.Tx, id string) error {
+	if err := dropFireRowsTx(ctx, tx, id); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM watch_query_deliveries WHERE presentation_id = ?1 AND shown_at IS NULL`, id)
+	if err != nil {
+		return err
+	}
+	if gone, err := res.RowsAffected(); err != nil {
+		return err
+	} else if gone == 0 {
+		return ErrFireShown
+	}
+	return owedresults.WithdrawWatchFireTx(ctx, tx, id)
+}
+
+// withdrawFiresTx takes back the fires of a watch that no message has shown, or
+// only those that were not offered. The notice of an end holds no data and
+// stays. It returns how many it took back.
+func withdrawFiresTx(ctx context.Context, tx *sql.Tx, watchID string, offeredToo bool) (int, error) {
+	rows, err := tx.QueryContext(ctx, `
+SELECT presentation_id FROM watch_query_deliveries
+WHERE watch_id = ?1 AND shown_at IS NULL AND (?2 OR offered_at IS NULL) AND json_extract(envelope_json, '$.reason') != ?3`,
+		watchID, offeredToo, string(DeliveryTerminal))
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return 0, err
+		}
+		ids = append(ids, id)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return 0, err
+	}
+	for _, id := range ids {
+		if err := withdrawFireTx(ctx, tx, id); err != nil {
+			return 0, err
+		}
+	}
+	return len(ids), nil
+}
+
+func (s *SQLStore) ReplaceUnreadable(ctx context.Context, notice DeliveryEnvelope) (bool, error) {
+	if s == nil || s.db == nil {
+		return false, nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	withdrawn, err := withdrawFiresTx(ctx, tx, notice.WatchID, true)
+	if err != nil || withdrawn == 0 {
+		return false, err
+	}
+	if err := insertPendingDeliveryTx(ctx, tx, notice); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
 }
 
 // saveWithFires commits what save writes together with the fires of sub. A fire
@@ -325,9 +384,7 @@ WHERE watch_id = ?3 AND state != 'terminal'`, string(reason), time.Now().UTC().F
 		return notLiveError(ctx, tx, watchID)
 	}
 	if reason.withdrawsFires() {
-		if _, err := tx.ExecContext(ctx, `
-DELETE FROM watch_query_deliveries
-WHERE watch_id = ?1 AND offered_at IS NULL`, watchID); err != nil {
+		if _, err := withdrawFiresTx(ctx, tx, watchID, reason.losesRead()); err != nil {
 			return err
 		}
 	}

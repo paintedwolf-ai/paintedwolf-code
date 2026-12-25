@@ -13,7 +13,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/owedresults"
-	"github.com/lycaon/lycaon/internal/watch"
 )
 
 // SQLDeliveryArbiter offers a subscription's fires to the waits of its session.
@@ -82,8 +81,15 @@ func (a *SQLDeliveryArbiter) Present(ctx context.Context, reservationID string, 
 		a.mu.Unlock()
 	}
 	offeredNow, err := a.offer(ctx, reservationID, env, string(envelope), keepStored)
-	if err != nil || !offeredNow {
+	if err != nil {
 		return err
+	}
+	if !offeredNow {
+		// It was offered before, or its subscription took it back meanwhile.
+		a.mu.Lock()
+		a.forgetUnlessUnread(ctx, reservationID)
+		a.mu.Unlock()
+		return nil
 	}
 	if a.onEffect != nil {
 		a.onEffect(env)
@@ -118,9 +124,6 @@ WHERE presentation_id = ?5 AND offered_at IS NULL`,
 SELECT fire.session_id, sub.delivery_mode
 FROM watch_query_deliveries fire JOIN watch_query_subscriptions sub ON sub.watch_id = fire.watch_id
 WHERE fire.presentation_id = ?1`, id).Scan(&sessionID, &mode); err != nil {
-			return err
-		}
-		if err := watch.EnsureSessionStateTx(ctx, tx, sessionID); err != nil {
 			return err
 		}
 		return owedresults.OpenWatchFireTx(ctx, tx, sessionID, id, mode == DeliverWake, at)
@@ -187,6 +190,31 @@ func (a *SQLDeliveryArbiter) TakeBack(reservationID string) bool {
 	}
 	delete(a.unstored, reservationID)
 	return true
+}
+
+// ForgetWithdrawn drops the rows held in memory for fires of a subscription that
+// the store no longer holds.
+func (a *SQLDeliveryArbiter) ForgetWithdrawn(ctx context.Context, watchID string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for id, env := range a.unstored {
+		if env.WatchID == watchID && !a.reserved[id] {
+			a.forgetUnlessUnread(ctx, id)
+		}
+	}
+}
+
+// forgetUnlessUnread drops the rows held in memory for a fire that was shown or
+// taken back. The caller holds a.mu.
+func (a *SQLDeliveryArbiter) forgetUnlessUnread(ctx context.Context, id string) {
+	if _, ok := a.unstored[id]; !ok {
+		return
+	}
+	var shown bool
+	err := a.db.QueryRowContext(ctx, `SELECT shown_at IS NOT NULL FROM watch_query_deliveries WHERE presentation_id = ?1`, id).Scan(&shown)
+	if shown || errors.Is(err, sql.ErrNoRows) {
+		delete(a.unstored, id)
+	}
 }
 
 // ForgetSession drops the rows held in memory for a deleted session.
@@ -319,12 +347,7 @@ func (a *SQLDeliveryArbiter) release(ctx context.Context, id, handle, sessionID 
 	a.mu.Lock()
 	held := a.reserved[id]
 	delete(a.reserved, id)
-	if _, ok := a.unstored[id]; ok {
-		var shown bool
-		if err := a.db.QueryRowContext(ctx, `SELECT shown_at IS NOT NULL FROM watch_query_deliveries WHERE presentation_id = ?1`, id).Scan(&shown); err != nil || shown {
-			delete(a.unstored, id)
-		}
-	}
+	a.forgetUnlessUnread(ctx, id)
 	a.mu.Unlock()
 	if !held {
 		return

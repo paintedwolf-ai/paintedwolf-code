@@ -486,15 +486,16 @@ func watchMatchCondition(handle string) awaitstore.Condition {
 	return awaitstore.Condition{Kind: ConditionWatchMatch, Handles: []string{handle}}
 }
 
-// EnsureSessionStateTx gives the session the row that counts its wakes.
-func EnsureSessionStateTx(ctx context.Context, tx *sql.Tx, sessionID string) error {
+// ensureSessionStateTx gives the session its row before something is recorded in
+// it. A session without one was never stopped and has no wakes counted.
+func ensureSessionStateTx(ctx context.Context, tx *sql.Tx, sessionID string) error {
 	_, err := tx.ExecContext(ctx,
 		`INSERT INTO watch_session_state (session_id, next_seq) VALUES (?, 1) ON CONFLICT(session_id) DO NOTHING`, sessionID)
 	return err
 }
 
 func allocateWatchSeqTx(ctx context.Context, tx *sql.Tx, sessionID string) (int, error) {
-	if err := EnsureSessionStateTx(ctx, tx, sessionID); err != nil {
+	if err := ensureSessionStateTx(ctx, tx, sessionID); err != nil {
 		return 0, err
 	}
 	var seq int

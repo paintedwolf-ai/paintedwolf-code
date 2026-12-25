@@ -66,6 +66,10 @@ func (f *faultyStore) CancelWithNoticeAtomic(ctx context.Context, watchID string
 	return f.inner.CancelWithNoticeAtomic(ctx, watchID, reason, notice)
 }
 
+func (f *faultyStore) ReplaceUnreadable(ctx context.Context, notice DeliveryEnvelope) (bool, error) {
+	return f.inner.ReplaceUnreadable(ctx, notice)
+}
+
 func (f *faultyStore) EndSessionsTx(ctx context.Context, tx *sql.Tx, sessionIDs []string, reason TerminalReason, notice func(*Subscription) DeliveryEnvelope) error {
 	return f.inner.EndSessionsTx(ctx, tx, sessionIDs, reason, notice)
 }

@@ -98,7 +98,7 @@ type Subscription struct {
 	CatalogVersion       int64
 	LastEvalID           int64
 	LastBootID           string
-	AnchorTime           time.Time // registration or last elapsed fire instant
+	AnchorTime           time.Time // registration or last fire, from which "elapsed" counts
 	LastFiredMono        *time.Duration
 	DueAt                *time.Time
 
@@ -946,6 +946,52 @@ func (e *Engine) AuthorizeHandle(ctx context.Context, caller RouteContext, handl
 		return nil, err
 	}
 	return sub, nil
+}
+
+// EndUnreadable settles a subscription of caller whose query it may no longer
+// read: a live one ends, one that had ended loses what it still owes, and either
+// owes a notice of that, which holds no data. It returns false when the query is
+// readable.
+func (e *Engine) EndUnreadable(ctx context.Context, caller RouteContext, handle string) (bool, error) {
+	e.mu.Lock()
+	sub := e.subsByHandle[handle]
+	if sub == nil || caller.SessionID == "" || sub.Route.SessionID != caller.SessionID || sub.Route.OwnerID != caller.OwnerID {
+		e.mu.Unlock()
+		return false, ErrAuthorityUnavailable
+	}
+	e.mu.Unlock()
+	route, err := e.resolveLiveRoute(ctx, sub)
+	if err == nil {
+		_, err = e.readmit(ctx, route, sub.Request)
+	}
+	if err == nil {
+		return false, nil
+	}
+	if !errors.Is(err, ErrAuthorityRevoked) {
+		return false, err
+	}
+	reason := revocationReason(err)
+	notice, err := e.endWithNotice(ctx, sub, reason)
+	if err != nil {
+		return false, err
+	}
+	if notice == nil && e.store != nil {
+		e.mu.Lock()
+		owed := e.buildOwedTerminalNotice(sub, reason)
+		e.mu.Unlock()
+		replaced, err := e.store.ReplaceUnreadable(ctx, owed)
+		if err != nil {
+			return false, err
+		}
+		if replaced {
+			e.forgetWithdrawn(ctx, sub)
+			notice = &owed
+		}
+	}
+	if notice != nil {
+		e.deliverOrRetry(ctx, sub, *notice)
+	}
+	return true, nil
 }
 
 // CancelForRoute cancels a subscription by handle ONLY if caller owns it.

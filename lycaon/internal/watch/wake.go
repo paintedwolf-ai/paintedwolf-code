@@ -147,9 +147,7 @@ func prepareAmbientWakeBatch(ctx context.Context, s *Store, sessionID string, no
 	var stoppedAt, admissionsJSON, queuedID sql.NullString
 	if err := tx.QueryRowContext(ctx,
 		`SELECT stopped_at, wake_admissions_json, queued_wake_batch_id FROM watch_session_state WHERE session_id = ?`,
-		sessionID).Scan(&stoppedAt, &admissionsJSON, &queuedID); errors.Is(err, sql.ErrNoRows) {
-		return CollectedBatch{}, time.Time{}, false, nil
-	} else if err != nil {
+		sessionID).Scan(&stoppedAt, &admissionsJSON, &queuedID); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return CollectedBatch{}, time.Time{}, false, err
 	}
 	if stoppedAt.Valid && stoppedAt.String != "" {
@@ -178,6 +176,9 @@ func prepareAmbientWakeBatch(ctx context.Context, s *Store, sessionID string, no
 		return CollectedBatch{}, time.Time{}, false, err
 	}
 
+	if err := ensureSessionStateTx(ctx, tx, sessionID); err != nil {
+		return CollectedBatch{}, time.Time{}, false, err
+	}
 	pruned, retryAt := checkHourlyWakeBudget(admissionsJSON.String, now)
 	prunedBytes, err := json.Marshal(pruned)
 	if err != nil {
@@ -388,14 +389,11 @@ func releaseAmbientWakeBatch(ctx context.Context, s *Store, sessionID, deliveryI
 }
 
 func reserveHourlyWakeTx(ctx context.Context, tx *sql.Tx, sessionID string, now time.Time) (bool, time.Time, error) {
+	if err := ensureSessionStateTx(ctx, tx, sessionID); err != nil {
+		return false, time.Time{}, err
+	}
 	var raw string
-	err := tx.QueryRowContext(ctx, `SELECT wake_admissions_json FROM watch_session_state WHERE session_id = ?`, sessionID).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		raw = "[]"
-		if _, iErr := tx.ExecContext(ctx, `INSERT INTO watch_session_state (session_id) VALUES (?)`, sessionID); iErr != nil {
-			return false, time.Time{}, iErr
-		}
-	} else if err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT wake_admissions_json FROM watch_session_state WHERE session_id = ?`, sessionID).Scan(&raw); err != nil {
 		return false, time.Time{}, err
 	}
 	kept, retryAt := checkHourlyWakeBudget(raw, now)
