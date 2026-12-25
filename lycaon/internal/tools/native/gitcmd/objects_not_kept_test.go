@@ -29,11 +29,11 @@ func TestObjectsNotKeptStandBesideTheCommandsOwnResult(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			p := Prepared{command: &command{spec: toolcontract.CommandSpecification{Name: "git merge"}}}
-			result, err := p.settleNotKept(toolcontract.ProducerResult{Status: tc.status, PublicationEligible: tc.status == 0}, tc.err, lost)
+			result, err := p.settleNotKept(toolcontract.ProducerResult{Status: tc.status, Terminal: toolcontract.ProducerFailed, PublicationEligible: tc.status == 0}, tc.err, lost)
 			if !errors.Is(err, lost) || (tc.err != nil && !errors.Is(err, own)) {
 				t.Fatalf("an error was dropped: %v", err)
 			}
-			if result.Status == 0 || result.PublicationEligible {
+			if result.Status == 0 || result.PublicationEligible || result.Terminal != toolcontract.ProducerRefused || result.StopCode != policycode.GitObjectsNotKept {
 				t.Fatalf("reported as done: %+v", result)
 			}
 			reject := toolrejection.AsToolReject(err)

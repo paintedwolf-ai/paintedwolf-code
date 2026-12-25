@@ -361,8 +361,10 @@ func (p Prepared) settleNotKept(result toolcontract.ProducerResult, err, keepErr
 		result.Status = 1
 	}
 	result.PublicationEligible = false
-	if err == nil {
-		result.Terminal, result.StopCode = toolcontract.ProducerFailed, policycode.GitObjectsNotKept
+	// Only a refused result has its message delivered. The command's own refusal stands first: the
+	// next command that writes reports objects that are still not kept.
+	if toolrejection.AsToolReject(err) == nil && result.Terminal != toolcontract.ProducerInterrupted {
+		result.Terminal, result.StopCode = toolcontract.ProducerRefused, policycode.GitObjectsNotKept
 	}
 	return result, errors.Join(err, keepErr, &toolrejection.ToolReject{Code: policycode.GitObjectsNotKept, Data: facts})
 }
