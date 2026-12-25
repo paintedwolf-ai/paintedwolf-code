@@ -101,16 +101,18 @@ func TestAWorkflowEndsOnlyWithItsRecordedPosture(t *testing.T) {
 // its workflow.
 func TestADamagedRecordDoesNotKeepAWorkflowOpen(t *testing.T) {
 	ctx := t.Context()
-	mgr, st, _, _ := testManagerWithRegistry(t)
+	mgr, _, _, _ := testManagerWithRegistry(t)
 	started, err := startRun(ctx, mgr, "sess-1", "plan", "1.0.1")
 	testutil.FailErr(t, "start workflow", err)
 	mgr.Controls.Runs = &unreadRuns{RunReader: mgr.Controls.Runs, vars: started.ID, varsErr: runstate.ErrVariablesDamaged}
 	_, err = mgr.Controls.Exit(ctx, "sess-1", started.ID, started.Revision, "left")
 	testutil.FailErr(t, "leave a workflow with a damaged record", err)
-	chat, err := st.Sessions.Get(ctx, "sess-1")
-	testutil.FailErr(t, "read chat", err)
-	if chat.Posture != api.SessionPostureSpec {
-		t.Fatalf("chat goes on with %q", chat.Posture)
+	next, err := mgr.Store.Runs.ActiveBySession(ctx, "sess-1")
+	testutil.FailErr(t, "read next run", err)
+	posture, err := mgr.Controls.BaselinePosture(ctx, next, "")
+	testutil.FailErr(t, "read next posture", err)
+	if posture != api.SessionPostureSpec {
+		t.Fatalf("the chat goes on with %q", posture)
 	}
 }
 
