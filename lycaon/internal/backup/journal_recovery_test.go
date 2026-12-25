@@ -38,7 +38,7 @@ func TestBackupRecoveryInputsRespectDestinationVault(t *testing.T) {
 		}
 		msg.Content = strings.ReplaceAll(msg.Content, fixture, "[redacted]")
 		return msg, true
-	})
+	}, nil)
 	t.Cleanup(stop)
 	for id, text := range map[string]string{"private": fixture, "ordinary": ordinary} {
 		raw, err := json.Marshal(promptinput.Input{TurnKind: turnkind.User, Text: text})
