@@ -179,6 +179,9 @@ func reviewPreInvokeApprovals(
 		return ctx, e.Approvals.rejectApprovalErr(ctx, tool, tc.Identity.Agent, inspectArgs, reject)
 	}
 	commitPreRunEgressApprovals(e, ctx, collected.pendingEgress)
+	for _, review := range collected.toolPolicyReviews {
+		openProgramReads(tc, final, *review.Request.ProposedAction, review.Request.Explanation, review.Request.Decision)
+	}
 	if len(collected.toolPolicyApprovals) > 0 {
 		approved := slices.Clone(collected.toolPolicyApprovals)
 		for i := range approved {

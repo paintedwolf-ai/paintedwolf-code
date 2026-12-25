@@ -15,6 +15,9 @@ type LeftOutFiles interface {
 	Holds(path string) bool
 	// Leave is Holds, and records a held file as left out of the result.
 	Leave(path string) bool
+	// CopyLacks reports whether the call left something out of the copy it
+	// made, and records that the copy lacks it.
+	CopyLacks() bool
 	// Key identifies the approvals behind the answers.
 	Key() string
 }

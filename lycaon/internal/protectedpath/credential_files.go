@@ -117,22 +117,11 @@ func CredentialNames(group CredentialGroup) ([]string, error) {
 	return nil, fmt.Errorf("credential file group %q is not one of %s, %s", group, PrivateKeys, Credentials)
 }
 
-// HeldCredentialFile reports whether the file at path asks before it is read
-// because its name matches glob, one of CredentialNames. A folder never does,
-// and a file named like a key says itself whether it holds one.
-func HeldCredentialFile(glob, path string) bool {
-	rel, ok := normalizeCredentialRel(path)
-	if !ok || !pathglob.Match("**/"+glob, strings.ToLower(rel)) {
-		return false
-	}
-	cand := pathglob.PrepareCandidate(strings.ToLower(rel))
-	if publicKeyRules.MatchCandidate(cand) {
-		return StoresPrivateKey(path)
-	}
-	if !IsCredentialFile(path) || isFolder(path) {
-		return false
-	}
-	return !keyRules.MatchCandidate(cand) || !StoresOnlyPublicBlocks(path)
+// MatchesCredentialName reports whether a credential file matches one glob from
+// CredentialNames.
+func MatchesCredentialName(glob, file string) bool {
+	rel, ok := normalizeCredentialRel(file)
+	return ok && pathglob.Match("**/"+glob, strings.ToLower(rel)) && IsCredentialFile(file)
 }
 
 // IsPublicCredentialField reports a JSON key whose value is no credential.
@@ -173,7 +162,7 @@ func HoldsCredentials(path, content string) bool {
 	case !IsCredentialFile(path):
 		return false
 	}
-	return !keyRules.MatchCandidate(cand) || !OnlyPublicBlocks(content)
+	return !keyRules.MatchCandidate(cand) || !OnlyPublicParts(content)
 }
 
 // IsPublicKeyFile reports a name used for the public half of a key pair. Its
