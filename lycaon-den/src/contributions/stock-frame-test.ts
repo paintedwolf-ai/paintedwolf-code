@@ -37,6 +37,7 @@ export const ALL_SHELL_FACTS: ShellFactState = {
   fileSummariesOn: true,
   fileSummariesKnown: true,
   filesVersionHistorical: true,
+  filesLinesRestorable: true,
   peerOpenAvailable: true,
   peerViewsPresent: true,
   // The install command's gate holds while no package owns the command.

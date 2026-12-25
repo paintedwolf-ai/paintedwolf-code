@@ -16,7 +16,7 @@ import type { FileHistoryCommit } from "../history/file-history-model.ts";
 import type { FileVersionHistory, FileVersionView } from "../history/file-version.ts";
 import { FileVersionDocument } from "../history/FileVersionDocument.tsx";
 import { FileVersionPicker } from "../history/FileVersionPicker.tsx";
-import type { DiffLineHunk } from "../review/line-diff.ts";
+import type { RestorableLines } from "../../components/source/diff/restore-lines.ts";
 import { FileMarkdownPreview } from "./FileMarkdownPreview.tsx";
 import { FilesEditorHeaderChrome, FilesEditorStatus } from "./FilesEditorChrome.tsx";
 import { WorkerDocumentBanner } from "./WorkerDocumentBanner.tsx";
@@ -81,7 +81,7 @@ type FilesEditorProps = {
   onSave: () => void;
   onSaveToActiveCheckout?: () => void;
   onDiscard: () => void;
-  onRejectHunk?: (hunk: DiffLineHunk) => void;
+  onRestoreLines?: (lines: RestorableLines) => void;
   /** Restores the file the Git baseline still holds. */
   onRevertFile?: () => void;
   /** Restores the retained version a deletion removed. */
@@ -105,7 +105,7 @@ export function FilesEditor(props: FilesEditorProps) {
   onCleanup(() => props.onDockMount?.(null));
   const editorBand = createLayoutBandRef(LAYOUT_BAND_SCALES.filesEditor);
   const historicalActive = () => props.version != null;
-  const restoreLines = () => props.editable ? props.onRejectHunk : undefined;
+  const restoreLines = () => props.editable ? props.onRestoreLines : undefined;
   const cm = useFilesEditorCodeMirror({
     projectId: () => props.projectId, sessionId: () => props.sessionId,
     client: () => props.client, buffer: () => props.buffer, editable: () => props.editable,
@@ -113,7 +113,7 @@ export function FilesEditor(props: FilesEditorProps) {
     onCursor: (line, col) => props.onCursor(line, col),
     onCursorTeleport: (line) => props.onCursorTeleport(line),
     onGoToDefinitionAt: (pos) => props.onGoToDefinitionAt(pos),
-    onRejectHunk: restoreLines, saveError: () => props.saveError,
+    onRestoreLines: restoreLines, saveError: () => props.saveError,
     conflict: () => props.conflict, stateActionBusy: () => props.stateActionBusy,
     versionRestoreDisabledReason: () => props.versionRestoreDisabledReason,
     onRestoreVersion: (version) => props.onRestoreVersion(version),
@@ -133,7 +133,7 @@ export function FilesEditor(props: FilesEditorProps) {
   const annotations = useFilesEditorAnnotations({
     ...cm.editor, version: () => props.version, initialMarkdownView: () => props.initialMarkdownView,
     cursorLine: () => props.cursor.line, scanUpdate: () => props.scanUpdate,
-    revealInTranscript: () => props.onRevealInTranscript, rejectHunk: restoreLines,
+    revealInTranscript: () => props.onRevealInTranscript, restoreLines,
     onSymbolJump: (line) => props.onSymbolJump(line), definitionPicker: () => props.definitionPicker,
     currentAbsent: history.currentAbsent, lastDeletionKind: () => history.lastDeletion().kind,
     deletionReady: history.deletionReady, historyPending: history.historyPending,
@@ -389,7 +389,7 @@ export function FilesEditor(props: FilesEditorProps) {
             </div>
           </Show>
         </Show>
-        <FilesEditorOverlays lineFacts={annotations.lineFacts} canRejectRemoved={!!restoreLines()} />
+        <FilesEditorOverlays lineFacts={annotations.lineFacts} canRestoreRemoved={!!restoreLines()} />
         <Show when={annotations.previewActive()}>
           <FileMarkdownPreview
             source={props.previewSource?.(annotations.previewText()) ?? annotations.previewText()}

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { flush } from "solid-js";
+import { EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { tryConsumeEscapeLadder } from "../../../find/escape-ladder.ts";
@@ -47,7 +48,7 @@ describe("inline action completion", () => {
     const ctx: EditorActionContext = {
       client: stubClient({ getProjectSource }), projectId: "project", sessionId: "session",
       rootId: "root", path: "a.txt", bufferKey: "a", rootLabel: "root", multiRoot: false,
-      view: {} as EditorView, hostEl: null, contentSha256: null, dirty: false,
+      view: { state: EditorState.create({ doc: "before" }) } as EditorView, hostEl: null, contentSha256: null, dirty: false,
       ensureCleanDisk: async () => "proceed", onHunkReview, onError: vi.fn(),
     };
     const submitted = submitInlineEditPanel(ctx, "after");

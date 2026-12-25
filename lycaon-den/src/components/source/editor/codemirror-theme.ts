@@ -65,7 +65,7 @@ import { indentFoldService } from "./indent-fold.ts";
 import { editorCspNonce } from "./editor-csp-nonce.ts";
 import { highlightBeforePaint } from "./codemirror-highlight-ready.ts";
 import { lineGutterExtension, lineGutterNumbers } from "../annotations/line-gutter.ts";
-import { scopeDiffExtension } from "../diff/scope-diff.ts";
+import { editorScopeDiffOriginalDoc, scopeDiffExtension } from "../diff/scope-diff.ts";
 import { denScrollbars } from "./codemirror-scrollbars.ts";
 import { editorScrollLifecycle, type EditorSurface } from "./editor-scroll-lifecycle.ts";
 import { cursorMargin } from "./cursor-margin.ts";
@@ -627,7 +627,8 @@ function sourceEditorExtensions(args: SourceEditorOptions): Extension[] {
       if (update.docChanged) {
         handlers.onDocChange?.(update);
       }
-      if (update.docChanged || update.selectionSet) {
+      if (update.docChanged || update.selectionSet ||
+        editorScopeDiffOriginalDoc(update.startState) !== editorScopeDiffOriginalDoc(update.state)) {
         const head = update.state.selection.main.head;
         const line = update.state.doc.lineAt(head);
         handlers.onCursorChange?.(line.number, head - line.from + 1);

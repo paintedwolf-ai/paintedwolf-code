@@ -4,6 +4,8 @@ import { EditorView } from "@codemirror/view";
 import { createRoot, flush } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
 import { setLineGutterAttribution } from "../../components/source/annotations/line-gutter.ts";
+import { restoreLines } from "../../components/source/diff/restore-lines.ts";
+import { applyEditorScopeDiff, setScopeDeletedLines } from "../../components/source/diff/scope-diff.ts";
 import { createSourceEditorState } from "../../components/source/editor/codemirror-theme.ts";
 import type { FilesEditorScope } from "../components/files-scope.ts";
 import { createEditorLineFacts } from "./editor-line-facts.ts";
@@ -44,7 +46,7 @@ describe("editor line facts controller", () => {
         cursorLine: () => 1,
         findingsScanId: () => "",
         revealInTranscript: () => undefined,
-        rejectHunk: () => undefined,
+        restoreLines: () => undefined,
       });
     });
     facts.installGutterInteractions(view);
@@ -86,5 +88,44 @@ describe("editor line facts controller", () => {
     expect(facts.lineFactsCard()).toBeNull();
     expect(view.state.selection.main.from).toBe(0);
     expect(view.state.selection.main.to).toBe(4);
+  });
+
+  it("restores the removed lines its card shows, and closes the card when the document moves on", async () => {
+    const parent = document.body.appendChild(document.createElement("div"));
+    view = new EditorView({
+      parent,
+      state: createSourceEditorState({ surface: "files", doc: "first\nthird\nFOURTH\n" }),
+    });
+    applyEditorScopeDiff(view, { original: "first\nsecond\nthird\nfourth\n" });
+    setScopeDeletedLines(view, "folded");
+    const shown = view;
+    const buffer = { key: "root:main.go", rootId: "root", path: "main.go", dirty: false } as ReturnType<FilesEditorScope["buffer"]>;
+    const facts = createRoot(fn => {
+      dispose = fn;
+      return createEditorLineFacts({
+        projectId: () => "proj-1", buffer: () => buffer, client: () => null, currentView: () => shown, editorView: () => shown,
+        cursorLine: () => 1, findingsScanId: () => "", revealInTranscript: () => undefined,
+        restoreLines: () => (lines) => restoreLines(shown, lines),
+      });
+    });
+    facts.installGutterInteractions(shown);
+    const openCard = () => {
+      shown.dom.querySelector<HTMLElement>(".files-line-gutter__cut")!.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      flush();
+      expect(facts.removedPreview()?.preview.fromLine).toBe(2);
+    };
+
+    openCard();
+    shown.dispatch({ changes: { from: 0, insert: "agent\n" } });
+    await Promise.resolve();
+    flush();
+    expect(facts.removedPreview()).toBeNull();
+    facts.restoreRemoved();
+    expect(shown.state.doc.toString()).toBe("agent\nfirst\nthird\nFOURTH\n");
+
+    openCard();
+    facts.restoreRemoved();
+    expect(shown.state.doc.toString()).toBe("agent\nfirst\nsecond\nthird\nFOURTH\n");
+    expect(document.activeElement).toBe(shown.contentDOM);
   });
 });

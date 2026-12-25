@@ -59,7 +59,7 @@ type CommandBindings = {
   requestCloseTab: ReturnType<typeof createFileConfirmations>["requestCloseTab"];
   documents: Pick<ReturnType<typeof createFileDocumentCommands>, "performSave" | "toggleLineEndings">;
   versions: Pick<ReturnType<typeof createVersionNavigation>, "returnToCurrent" | "stepVersion">;
-  restoration: Pick<ReturnType<typeof createFileRestoration>, "runSelectedVersionRestore" | "runFileRevert" | "runEditorHunkReject">;
+  restoration: Pick<ReturnType<typeof createFileRestoration>, "runSelectedVersionRestore" | "runFileRevert" | "runRestoreLines">;
   editorActions: Pick<ReturnType<typeof createFilesEditorActions>, "handoffSelectionToChat" | "secretScreenReport" | "openMarkSecretDialog" | "buildEditorActionContext" | "abortEditorAction">;
   runSourceHistory: ReturnType<typeof createSourceHistoryCommands>["runSourceHistory"];
   runGoToDefinition: ReturnType<typeof createDefinitionNavigation>["runGoToDefinition"];
@@ -74,7 +74,7 @@ export function bindFilesCommands(options: CommandBindings): void {
   const { cycleTab, restoreJumpEntry, openFilesList, reopenClosedTab } = tabCommands;
   const { performSave } = documents;
   const { returnToCurrent, stepVersion } = versions;
-  const { runFileRevert, runEditorHunkReject } = restoration;
+  const { runFileRevert, runRestoreLines } = restoration;
   const { handoffSelectionToChat, secretScreenReport, openMarkSecretDialog,
     buildEditorActionContext, abortEditorAction } = editorActions;
   // Retained views stay mounted; only an active one answers commands.
@@ -278,7 +278,7 @@ export function bindFilesCommands(options: CommandBindings): void {
     });
     on("files.rejectHunk", () => {
       if (isWorkerFileBuffer(activeBuffer())) return;
-      runEditorHunkReject();
+      runRestoreLines();
     });
     for (const id of EDITOR_EDITING_COMMAND_IDS) on(id, withEditor((view) => EDITOR_COMMAND_IMPL[id](view), true));
     on("editor.convertIndentationToSpaces", convertIndent("spaces"));

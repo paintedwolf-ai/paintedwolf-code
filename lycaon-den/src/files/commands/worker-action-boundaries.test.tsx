@@ -65,7 +65,7 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
 
     const performSave = vi.fn(async () => false);
     const runFileRevert = vi.fn(async () => undefined);
-    const runEditorHunkReject = vi.fn();
+    const runRestoreLines = vi.fn();
     const handoffSelectionToChat = vi.fn();
     const openMarkSecretDialog = vi.fn();
     const buildEditorActionContext = vi.fn(() => null);
@@ -114,7 +114,7 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
               restoration: {
                 runSelectedVersionRestore: vi.fn(async () => undefined),
                 runFileRevert,
-                runEditorHunkReject,
+                runRestoreLines,
               },
               editorActions: {
                 handoffSelectionToChat,
@@ -158,7 +158,7 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
 
       expect(performSave).not.toHaveBeenCalled();
       expect(runFileRevert).not.toHaveBeenCalled();
-      expect(runEditorHunkReject).not.toHaveBeenCalled();
+      expect(runRestoreLines).not.toHaveBeenCalled();
       expect(buildEditorActionContext).not.toHaveBeenCalled();
       expect(openMarkSecretDialog).not.toHaveBeenCalled();
       expect(handoffSelectionToChat).not.toHaveBeenCalled();

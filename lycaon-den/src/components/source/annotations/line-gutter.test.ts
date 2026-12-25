@@ -5,12 +5,12 @@ import { foldedRanges } from "@codemirror/language";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLineFactsHandlers } from "./line-facts-gutter.ts";
 import {
-  focusedRestoreHunk,
+  restorableAtCaret,
   getLineGutterAttribution,
   getLineGutterFindings,
   lineGutterExtension,
   lineGutterNumbers,
-  restoreHunkForFold,
+  restorableFold,
   setLineGutterAttribution,
   setLineGutterCutHandlers,
   setLineGutterFindingHandlers,
@@ -131,7 +131,7 @@ describe("line gutter — one column", () => {
     ]);
     expect(columns(view)).toHaveLength(1);
 
-    setLineGutterRestoreHandler(view, { onReject: () => undefined });
+    setLineGutterRestoreHandler(view, { onRestore: () => undefined });
     expect(columns(view)).toHaveLength(1);
   });
 
@@ -449,22 +449,22 @@ describe("line gutter — restore", () => {
 
   it("offers nothing until a comparison is painted", () => {
     view = mountEditor("a\nb\n");
-    setLineGutterRestoreHandler(view, { onReject: () => undefined });
+    setLineGutterRestoreHandler(view, { onRestore: () => undefined });
     expect(restores(view)).toHaveLength(0);
-    expect(focusedRestoreHunk(view)).toBeNull();
+    expect(restorableAtCaret(view)).toBeNull();
   });
 
   it("names only the change hunk under the caret", () => {
     view = mountEditor("a\nz\nc\n");
     applyEditorScopeDiff(view, { original: "a\nb\nc\n" });
     view.dispatch({ selection: { anchor: view.state.doc.line(2).from } });
-    expect(focusedRestoreHunk(view)).not.toBeNull();
+    expect(restorableAtCaret(view)).not.toBeNull();
   });
 
   it("puts the chip on the hovered hunk regardless of caret position", () => {
     view = mountEditor("a\nz\nc\n");
-    const onReject = vi.fn();
-    setLineGutterRestoreHandler(view, { onReject });
+    const onRestore = vi.fn();
+    setLineGutterRestoreHandler(view, { onRestore });
     applyEditorScopeDiff(view, { original: "a\nb\nc\n" });
     view.dispatch({ selection: { anchor: view.state.doc.line(3).from } });
     const coordinates = vi.spyOn(view, "posAtCoords");
@@ -480,12 +480,12 @@ describe("line gutter — restore", () => {
     });
     expect(chip.dispatchEvent(pointerDown)).toBe(false);
     chip.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    expect(onReject).toHaveBeenCalledTimes(1);
+    expect(onRestore).toHaveBeenCalledTimes(1);
   });
 
   it("removes the chip when the pointer leaves the changed hunk", () => {
     view = mountEditor("a\nz\nc\n");
-    setLineGutterRestoreHandler(view, { onReject: vi.fn() });
+    setLineGutterRestoreHandler(view, { onRestore: vi.fn() });
     applyEditorScopeDiff(view, { original: "a\nb\nc\n" });
     view.contentDOM.querySelectorAll(".cm-line")[1]!.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
     expect(restores(view)).toHaveLength(1);
@@ -494,11 +494,27 @@ describe("line gutter — restore", () => {
     expect(restores(view)).toHaveLength(0);
   });
 
+  it("withdraws the chip when its text or its comparison changes under a resting pointer", () => {
+    for (const change of [
+      (v: EditorView) => v.dispatch({ changes: { from: 0, insert: "above\n" } }),
+      (v: EditorView) => applyEditorScopeDiff(v, { original: "b\nc\n" }),
+    ]) {
+      view?.destroy();
+      view = mountEditor("a\nz\nc\n");
+      setLineGutterRestoreHandler(view, { onRestore: vi.fn() });
+      applyEditorScopeDiff(view, { original: "a\nb\nc\n" });
+      view.contentDOM.querySelectorAll(".cm-line")[1]!.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+      expect(restores(view)).toHaveLength(1);
+      change(view);
+      expect(restores(view)).toHaveLength(0);
+    }
+  });
+
   it("holds the chip while hunks scroll under a resting pointer, then follows the pointer", () => {
     setupScrollActivity();
     try {
       view = mountEditor("a\nz\nc\n");
-      setLineGutterRestoreHandler(view, { onReject: vi.fn() });
+      setLineGutterRestoreHandler(view, { onRestore: vi.fn() });
       applyEditorScopeDiff(view, { original: "a\nb\nc\n" });
       const changed = view.contentDOM.querySelectorAll(".cm-line")[1]!;
       view.scrollDOM.dispatchEvent(new Event("scroll"));
@@ -517,7 +533,7 @@ describe("line gutter — restore", () => {
 
   it("keeps restore reachable through gutter cells when line numbers are hidden", () => {
     view = mount("a\nz\nc\n", "a\nb\nc\n", lineGutterNumbers(false));
-    setLineGutterRestoreHandler(view, { onReject: vi.fn() });
+    setLineGutterRestoreHandler(view, { onRestore: vi.fn() });
     const coordinates = vi.spyOn(view, "posAtCoords");
     const number = view.dom.querySelector<HTMLElement>('.files-line-gutter__number[data-line="2"]')!;
     expect(number.textContent).toBe("");
@@ -530,18 +546,18 @@ describe("line gutter — restore", () => {
 
   it("clears a hovered hunk when the comparison handler is reinstalled", () => {
     view = mountEditor("a\nz\nc\n");
-    setLineGutterRestoreHandler(view, { onReject: vi.fn() });
+    setLineGutterRestoreHandler(view, { onRestore: vi.fn() });
     applyEditorScopeDiff(view, { original: "a\nb\nc\n" });
     view.contentDOM.querySelectorAll(".cm-line")[1]!.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
     expect(restores(view)).toHaveLength(1);
 
-    setLineGutterRestoreHandler(view, { onReject: vi.fn() });
+    setLineGutterRestoreHandler(view, { onRestore: vi.fn() });
     expect(restores(view)).toHaveLength(0);
   });
 
   it("crowds a finding on its own line down to the wash", () => {
     view = mountEditor("a\nz\nc\n");
-    setLineGutterRestoreHandler(view, { onReject: vi.fn() });
+    setLineGutterRestoreHandler(view, { onRestore: vi.fn() });
     applyEditorScopeDiff(view, { original: "a\nb\nc\n" });
     view.contentDOM.querySelectorAll(".cm-line")[1]!.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
     setLineGutterFindings(view, [
@@ -654,16 +670,12 @@ describe("line gutter — removed lines", () => {
     expect(editorScopeDiffFolds(view.state)).toHaveLength(1);
   });
 
-  it("finds the change a folded removal belongs to, for Reject", () => {
+  it("finds the change a folded removal belongs to", () => {
     view = mountEditor("a\nc\n");
     applyEditorScopeDiff(view, { original: "a\nb\nc\n" });
     setScopeDeletedLines(view, "folded");
     const [fold] = editorScopeDiffFolds(view.state);
-    expect(restoreHunkForFold(view, fold!)).toMatchObject({
-      kind: "change",
-      beforeStart: 1,
-      beforeEnd: 2,
-    });
+    expect(restorableFold(view, fold!)?.hunk).toMatchObject({ beforeStart: 1, beforeEnd: 2 });
   });
 });
 
@@ -716,7 +728,7 @@ describe("line gutter — line facts activation", () => {
     setScopeDeletedLines(v, "folded");
     setLineGutterAttribution(v, [attribution({ startLine: 2, endLine: 2 })]);
     setLineGutterFindings(v, [mark(1, "high", "foldable line"), mark(3, "low", "body line")]);
-    setLineGutterRestoreHandler(v, { onReject: vi.fn() });
+    setLineGutterRestoreHandler(v, { onRestore: vi.fn() });
     setLineGutterProvenanceHandlers(v, { onActivate: vi.fn() });
     setLineGutterFindingHandlers(v, { onActivate: vi.fn() });
     setLineGutterCutHandlers(v, { onShow: vi.fn(), onHide: vi.fn(), onOpen: vi.fn() });

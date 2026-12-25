@@ -8,7 +8,7 @@ import { DocumentFixture } from "../../test/document-fixture.ts";
 import { memoryDocumentOutbox } from "../../test/memory-document-outbox.ts";
 import { DocumentReplica } from "../documents/document-replica.ts";
 import { beginFilesEditorAttach, completeFilesEditorAttach, resetFilesEditorHostForTests } from "../editor/files-editor-host.ts";
-import { computeDiffHunks } from "../review/line-diff.ts";
+import { restorableAtCaret } from "../../components/source/annotations/line-gutter.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { loadedBuffer, resetProjectFilesViewTest } from "../components/project-files-view-test-harness.ts";
 import { createFileRestoration } from "./file-restoration-commands.ts";
@@ -133,19 +133,25 @@ describe("restoring lines in an open document", () => {
     cleanups.push(async () => { view.destroy(); host.remove(); await replica.close(); });
     applyEditorScopeDiff(view, { original });
     const write = vi.fn(async () => ({ sha256: "written", size_bytes: 1 }));
-    const { runEditorHunkReject } = createFileRestoration({
+    const { runRestoreLines } = createFileRestoration({
       projectId: () => project, client: () => stubClient({ replaceProjectSource: write }), sourceSessionId: () => undefined,
       activeBuffer: () => buffer, versionHistoryForBuffer: () => readyHistory(buffer.baseSha256), restoringVersion: () => false,
       setRestoringVersion: vi.fn(), setSaveError: vi.fn(), returnToCurrent: vi.fn(), reloadBuffer: vi.fn(),
       refreshScopeMarks: async () => undefined,
     });
-    const restore = (line?: string) => {
-      const lines = view.state.doc.toString().split("\n");
-      const hunk = computeDiffHunks(original, lines.join("\n")).find((h) => h.kind === "change" &&
-        (line === undefined || lines.slice(h.afterStart, h.afterEnd).includes(line)));
-      runEditorHunkReject(hunk);
+    // The change at a line, or the first one.
+    const changeAt = (line?: string) => {
+      const doc = view.state.doc;
+      for (let n = 1; n <= doc.lines; n++) {
+        if (line !== undefined && doc.line(n).text !== line) continue;
+        view.dispatch({ selection: { anchor: doc.line(n).from } });
+        const lines = restorableAtCaret(view);
+        if (lines) return lines;
+      }
+      return undefined;
     };
-    return { fixture, replica, client, view, write, restore };
+    const restore = (line?: string) => runRestoreLines(changeAt(line));
+    return { fixture, replica, client, view, write, restore, changeAt, runRestoreLines };
   }
 
   it.each(comparisons)("puts %s back, keeps the rest of the draft and leaves the file alone", async (_name, content, restored) => {
@@ -185,6 +191,34 @@ describe("restoring lines in an open document", () => {
     const want = "first\nsecond\nthird\ntyped elsewhere\n";
     expect(other.text.toString()).toBe(want);
     expect(replica.text.toString()).toBe(want);
+  });
+
+  it("returns to the editor, where the undo key takes the restored lines back", async () => {
+    const { view, replica, restore } = await open("first\nSECOND\nthird\n");
+    const button = document.body.appendChild(document.createElement("button"));
+    button.focus();
+    restore();
+    button.remove();
+    expect(document.activeElement).toBe(view.contentDOM);
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "z", code: "KeyZ", ctrlKey: true, bubbles: true, cancelable: true,
+    }));
+    expect(view.state.doc.toString()).toBe("first\nSECOND\nthird\n");
+    expect(replica.text.toString()).toBe("first\nSECOND\nthird\n");
+  });
+
+  it.each([
+    ["lines arrive above it", (view: EditorView) => view.dispatch({ changes: { from: 0, insert: "agent one\nagent two\n" } })],
+    ["the comparison is replaced", (view: EditorView) => applyEditorScopeDiff(view, { original: "third\n" })],
+  ])("restores nothing for a change named before %s", async (_name, change) => {
+    const { view, write, changeAt, runRestoreLines } = await open("first\nSECOND\nthird\nlast\n");
+    const named = changeAt("SECOND");
+    expect(named).toBeDefined();
+    change(view);
+    const left = view.state.doc.toString();
+    runRestoreLines(named);
+    expect(view.state.doc.toString()).toBe(left);
+    expect(write).not.toHaveBeenCalled();
   });
 
   it("changes nothing in a document that cannot be edited", async () => {

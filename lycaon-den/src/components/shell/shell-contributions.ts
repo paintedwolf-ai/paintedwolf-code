@@ -8,6 +8,7 @@ import { contributionFrame } from "../../contributions/contribution-store.ts";
 import { shellCommandPackaged } from "../../platform/desktop/shell-command.ts";
 import { type ShellFactState, setShellFactState } from "../../contributions/shell-facts.ts";
 import { outsideFilePickerAvailable } from "../../files/commands/open-outside-file.ts";
+import { restorableAtCaret } from "../source/annotations/line-gutter.ts";
 import { filesCommandContext } from "../../files/commands/files-command-context.ts";
 import { mountedFilesEditorView } from "../../files/editor/files-editor-host.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
@@ -110,7 +111,7 @@ export function createShellContributions(options: Pick<ShellScope, "shell" | "ap
     if (!projectId || !buffer || buffer.kind !== "text" || stageColumnStageId() !== CONTEXT_NAV_ITEM_ID.FILES ||
       selectedFileVersion(projectId, buffer.key) != null) return null;
     const view = mountedFilesEditorView(projectId, buffer.key);
-    return view ? filesCommandContext(buffer, view) : null;
+    return view ? { ...filesCommandContext(buffer, view), view } : null;
   };
 
   /** The Files stage shows a past version of its active buffer. */
@@ -137,6 +138,7 @@ export function createShellContributions(options: Pick<ShellScope, "shell" | "ap
     const activityLive = chat
       ? isChatActivityLive(options.appStore, chat.sessionId)
       : false;
+    const editorTarget = editorCommandTarget();
     return {
       activeView: contributionShellView(nav()),
       mountedRegions: regions,
@@ -162,6 +164,7 @@ export function createShellContributions(options: Pick<ShellScope, "shell" | "ap
       fileSummariesOn: fileSummariesEnabled(),
       fileSummariesKnown: fileSummariesSettingKnown(),
       filesVersionHistorical: filesVersionHistorical(),
+      filesLinesRestorable: editorTarget != null && editorTarget.facts.editable && restorableAtCaret(editorTarget.view) != null,
       peerOpenAvailable:
         isTauriRuntime() && projectId != null && focusedPeerSubject() != null,
       peerViewsPresent: focusedPeerViews().length > 0,
@@ -171,7 +174,7 @@ export function createShellContributions(options: Pick<ShellScope, "shell" | "ap
       sessionExists: chat != null,
       sessionIdle: chat != null && !activityLive,
       activityLive,
-      editor: editorCommandTarget()?.facts ?? null,
+      editor: editorTarget?.facts ?? null,
       requirementReady: (id) =>
         frame?.requirements.some((req) => req.id === id && req.ready) ?? false,
       configurationOn: (id) =>

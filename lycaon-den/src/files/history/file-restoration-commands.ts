@@ -1,7 +1,6 @@
-import { isolateHistory } from "@codemirror/commands";
 import type { SourceFileVersion } from "../../api/types.ts";
-import { focusedRestoreHunk } from "../../components/source/annotations/line-gutter.ts";
-import { editorScopeDiffOriginalDoc } from "../../components/source/diff/scope-diff.ts";
+import { restorableAtCaret } from "../../components/source/annotations/line-gutter.ts";
+import { restorableNow, restoreLines, type RestorableLines } from "../../components/source/diff/restore-lines.ts";
 import type { FileHistoryCommit } from "../history/file-history-model.ts";
 import { comparisonSelector } from "../../api/source-reader.ts";
 import { restoreComparisonStart, restoreFileVersion, type FileMutationOutcome, type FileVersionTarget } from "../commands/file-mutations.ts";
@@ -9,7 +8,6 @@ import { showFileUndoToast } from "../history/file-undo-toast.ts";
 import { listedRestoreDisabledReason, restoreListedCommit, restoreRetainedVersion, versionRestoreDisabledReason } from "../history/file-version-restore.ts";
 import { type FileVersionView } from "../history/file-version.ts";
 import { getFilesEditorView } from "../editor/files-editor-host.ts";
-import { hunkRestoreChange, type DiffLineHunk } from "../review/line-diff.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
 import { type FileBuffer } from "../documents/files-buffer-state.ts";
 import { type FileBufferKey } from "../components/project-files-model.ts";
@@ -173,21 +171,14 @@ export function createFileRestoration({ projectId, client, sourceSessionId, acti
     void refreshScopeMarks();
   };
 
-  /** Restoring lines is an edit like typing: it leaves the other lines and the file on disk alone. */
-  const runEditorHunkReject = (hunkArg?: DiffLineHunk) => {
+  /** Acts on the lines a control names, or on the change under the caret. */
+  const runRestoreLines = (named?: RestorableLines) => {
     const buf = activeBuffer();
     if (!buf || isComposedBufferKind(buf.kind)) return;
     const view = getFilesEditorView(projectId(), buf.key);
-    if (!view || view.state.readOnly) return;
-    const original = editorScopeDiffOriginalDoc(view.state);
-    const hunk = hunkArg ?? focusedRestoreHunk(view);
-    if (!original || !hunk) return;
-    view.dispatch({
-      changes: hunkRestoreChange(view.state.doc, original, hunk),
-      userEvent: "input.restore",
-      annotations: isolateHistory.of("full"),
-    });
+    const lines = view && (named ?? restorableAtCaret(view));
+    if (view && lines && restorableNow(view.state, lines)) restoreLines(view, lines);
   };
 
-  return { runFileRevert, runSelectedVersionRestore, runListedRestore, runDeletedFileRestore, runFileUndo, runEditorHunkReject };
+  return { runFileRevert, runSelectedVersionRestore, runListedRestore, runDeletedFileRestore, runFileUndo, runRestoreLines };
 }

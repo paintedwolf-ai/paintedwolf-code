@@ -15,7 +15,7 @@ import { setLineFactsHandlers } from "../../components/source/annotations/line-f
 import { rememberSourceReturn } from "../source/source-return.ts";
 import {
   editorLineFactsInput,
-  restoreHunkForFold,
+  restorableFold,
   setLineGutterCutHandlers,
   setLineGutterFindingHandlers,
   setLineGutterProvenanceHandlers,
@@ -29,14 +29,14 @@ import {
 } from "../../components/source/diff/scope-diff.ts";
 import { pushProjectJump } from "../components/project-files-jump-bridge.ts";
 import type { TranscriptRevealTarget } from "../../chat/transcript/presentation/transcript-reveal-target.ts";
-import type { DiffLineHunk } from "../review/line-diff.ts";
+import type { RestorableLines } from "../../components/source/diff/restore-lines.ts";
 import type { FilesEditorScope } from "../components/files-scope.ts";
 
 type EditorLineFactsOptions = Pick<FilesEditorScope, "projectId" | "buffer" | "client" | "currentView" | "editorView"> & {
   cursorLine: () => number;
   findingsScanId: () => string;
   revealInTranscript: () => ((target: TranscriptRevealTarget) => void) | undefined;
-  rejectHunk: () => ((hunk: DiffLineHunk) => void) | undefined;
+  restoreLines: () => ((lines: RestorableLines) => void) | undefined;
 };
 
 export function createEditorLineFacts(options: EditorLineFactsOptions) {
@@ -45,7 +45,7 @@ export function createEditorLineFacts(options: EditorLineFactsOptions) {
   const callbacks = {
     get client() { return options.client(); },
     get onRevealInTranscript() { return options.revealInTranscript(); },
-    get onRejectHunk() { return options.rejectHunk(); },
+    get onRestoreLines() { return options.restoreLines(); },
   };
   const sessionTitleCache = new Map<string, string>();
   const sessionTitleRequests = new Set<string>();
@@ -94,6 +94,7 @@ export function createEditorLineFacts(options: EditorLineFactsOptions) {
   const [removedPreview, setRemovedPreview] = createSignal<{
     preview: RemovedLinesPreview;
     fold: ScopeDeletionFold;
+    restorable: RestorableLines | null;
   } | null>(null);
   let showRemovedTimer: ReturnType<typeof setTimeout> | undefined;
   let hideRemovedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -124,6 +125,7 @@ export function createEditorLineFacts(options: EditorLineFactsOptions) {
     const style = getComputedStyle(v.contentDOM);
     setRemovedPreview({
       fold,
+      restorable: restorableFold(v, fold),
       preview: {
         anchor,
         fromLine: fold.fromLine,
@@ -146,13 +148,10 @@ export function createEditorLineFacts(options: EditorLineFactsOptions) {
     hideRemovedPreview();
     if (held && v) openScopeDeletion(v, held.fold);
   };
-  const rejectRemoved = () => {
-    const held = removedPreview();
-    const v = editorView();
+  const restoreRemoved = () => {
+    const lines = removedPreview()?.restorable;
     hideRemovedPreview();
-    if (!held || !v) return;
-    const hunk = restoreHunkForFold(v, held.fold);
-    if (hunk) callbacks.onRejectHunk?.(hunk);
+    if (lines) callbacks.onRestoreLines?.(lines);
   };
 
   const rememberReturn = (line: number) => rememberSourceReturn({
@@ -261,6 +260,12 @@ export function createEditorLineFacts(options: EditorLineFactsOptions) {
           showRemovedTimer = setTimeout(() => showRemovedPreview(v, fold, anchor), 110);
         },
         onHide: scheduleHideRemovedPreview,
+        // The editor is still applying the change, so the card closes after it.
+        onChange: () => {
+          const held = untrack(removedPreview, false);
+          clearRemovedTimers();
+          if (held) queueMicrotask(() => { if (removedPreview() === held) hideRemovedPreview(); });
+        },
         onOpen: (fold) => {
           hideRemovedPreview();
           openScopeDeletion(v, fold);
@@ -282,7 +287,7 @@ export function createEditorLineFacts(options: EditorLineFactsOptions) {
     keepRemovedPreview,
     scheduleHideRemovedPreview,
     openRemovedInPlace,
-    rejectRemoved,
+    restoreRemoved,
     jumpToAttribution,
     activateLineFact,
     findingDiagnosticHandlers,

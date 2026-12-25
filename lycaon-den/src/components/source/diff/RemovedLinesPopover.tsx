@@ -3,6 +3,7 @@ import type { JSX } from "@solidjs/web";
 import { AnchoredSurface } from "../../primitives/AnchoredSurface.tsx";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { ThemeIcon } from "../../primitives/ThemeIcon.tsx";
+import { RESTORE_LINES_LABEL } from "./restore-lines.ts";
 
 export type RemovedLinesPreview = {
   anchor: DOMRect;
@@ -18,10 +19,10 @@ export type RemovedLinesPreview = {
 
 type Props = {
   preview: RemovedLinesPreview | null;
-  /** Reject writes against the saved file, so unsaved typing holds it. */
-  canReject: boolean;
+  /** A document that cannot be edited offers no restore. */
+  canRestore: boolean;
   onShowInPlace: () => void;
-  onReject: () => void;
+  onRestore: () => void;
   onKeepOpen: () => void;
   /** The pointer left the card. A drag or selection inside it holds it open. */
   onLeave: () => void;
@@ -100,17 +101,17 @@ export function RemovedLinesPopover(props: Props) {
                   <ThemeIcon slot="unfold" size={14} />
                   Show in place
                 </DenButton>
-                <DenButton
-                  variant="ghost"
-                  compact
-                  disabled={!props.canReject}
-                  data-testid="files-removed-lines-reject"
-                  data-tip="Restore these lines"
-                  onClick={() => props.onReject()}
-                >
-                  <ThemeIcon slot="rewind" size={14} />
-                  Reject
-                </DenButton>
+                <Show when={props.canRestore}>
+                  <DenButton
+                    variant="ghost"
+                    compact
+                    data-testid="files-removed-lines-restore"
+                    onClick={() => props.onRestore()}
+                  >
+                    <ThemeIcon slot="rewind" size={14} />
+                    {RESTORE_LINES_LABEL}
+                  </DenButton>
+                </Show>
               </div>
             </div>
             <div
