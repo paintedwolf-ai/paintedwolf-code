@@ -19,7 +19,7 @@ func indexedHarness(t *testing.T, files map[string]string) (*harness, *sourcecat
 	t.Helper()
 	h := newHarness(t, files)
 	catalog := sourcecatalog.New()
-	snapshot, err := catalog.Observe(t.Context(), "project", []sourcecatalog.Root{{ID: "root", Path: h.root}})
+	snapshot, _, err := catalog.ObserveWithin(t.Context(), "project", []sourcecatalog.Root{{ID: "root", Path: h.root}}, time.Minute)
 	testutil.FailErr(t, "observe fixture", err)
 	observable := true
 	for _, entry := range snapshot.Entries {
