@@ -119,7 +119,7 @@ func TestAmbientWatchWakeAdmitsAndRunsWhenEligible(t *testing.T) {
 		nil,
 		&submissionstate.Service{},
 		&promptstate.MutexRegistry{},
-		func(_ context.Context, _ string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
+		func(_ context.Context, _ lifecycle.Turn, _ string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
 			defer lock.Unlock()
 			executed++
 			return &promptresult.Result{}, nil
