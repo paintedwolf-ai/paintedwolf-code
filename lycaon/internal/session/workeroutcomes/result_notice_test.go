@@ -254,7 +254,7 @@ func TestRoundRunningAndCompletionOwedPropagateJobReadErrors(t *testing.T) {
 	jobs := &stubJobReader{
 		tasks: map[string]*api.WorkerTask{
 			"job-running": {ID: "job-running", Status: api.WorkerStatusRunning},
-			"job-done":    {ID: "job-done", Status: api.WorkerStatusCompleted, ResultDisposition: api.WorkerResultDispositionPending},
+			"job-done":    {ID: "job-done", Status: api.WorkerStatusComplete, ResultDisposition: api.WorkerResultOpen},
 		},
 		err: readErr,
 	}

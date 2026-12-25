@@ -50,7 +50,7 @@ func TestFailedReadAtTurnOpeningPreservesRoundAndFinishedNotices(t *testing.T) {
 	jobs := &toggleJobReader{
 		tasks: map[string]*api.WorkerTask{
 			quietJob: {ID: quietJob, Status: api.WorkerStatusRunning},
-			doneJob:  {ID: doneJob, Status: api.WorkerStatusCompleted, Attempt: 1},
+			doneJob:  {ID: doneJob, Status: api.WorkerStatusComplete, Attempt: 1},
 		},
 		err: readErr,
 	}
