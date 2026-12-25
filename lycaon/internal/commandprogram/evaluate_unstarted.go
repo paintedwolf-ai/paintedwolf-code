@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 
@@ -22,6 +23,11 @@ type statementKey struct {
 	node commandsurface.NodeID
 }
 
+type statementPlace struct {
+	unit string
+	span toolcontract.SourceSpan
+}
+
 // StatementStarts holds which statements one run began and which ones its stop
 // left behind. The foreground program is one run and each background job
 // another. Every run's own rest and the rest of a program with its jobs are
@@ -30,11 +36,16 @@ type StatementStarts struct {
 	unit   string
 	mu     sync.Mutex
 	begun  map[statementKey]int
+	places map[statementKey]statementPlace
 	behind map[statementKey]leftStatement
 }
 
 type leftStatement struct {
 	UnstartedStatement
+	// place is the statement's whole span. Statements of an exit trap whose
+	// text the source does not hold as it is share one, and are told apart by
+	// nothing the agent could read.
+	place statementPlace
 	// shared marks text another run of the program can reach too: a function's
 	// body, a source unit, or a job that did not start cleanly.
 	shared bool
@@ -43,7 +54,7 @@ type leftStatement struct {
 }
 
 func newStatementStarts(unit string) *StatementStarts {
-	return &StatementStarts{unit: unit, begun: map[statementKey]int{}, behind: map[statementKey]leftStatement{}}
+	return &StatementStarts{unit: unit, begun: map[statementKey]int{}, places: map[statementKey]statementPlace{}, behind: map[statementKey]leftStatement{}}
 }
 
 // markBegun records the statement once for its run, however often a loop or a
@@ -53,6 +64,7 @@ func (f *frame) markBegun(ctx context.Context, s commandsurface.Statement) error
 	f.starts.mu.Lock()
 	first := f.starts.begun[key] == 0
 	f.starts.begun[key]++
+	f.starts.places[key] = statementPlace{f.parent.SourceUnitID, s.Span}
 	f.starts.mu.Unlock()
 	if !first || f.e.ports.Executions == nil {
 		return nil
@@ -132,6 +144,7 @@ func (f *frame) leaveAs(left leftStatement, statements []commandsurface.Statemen
 	f.starts.mu.Lock()
 	defer f.starts.mu.Unlock()
 	for _, s := range statements {
+		left.place = statementPlace{f.parent.SourceUnitID, s.Span}
 		left.UnstartedStatement = UnstartedStatement{SourceUnitID: f.parent.SourceUnitID, Span: s.HeaderSpan()}
 		f.starts.behind[statementKey{f.parent.SourceUnitID, s.ID}] = left
 	}
@@ -199,25 +212,22 @@ func (s *StatementStarts) Unstarted(jobs ...JobStarts) []UnstartedStatement {
 		return nil
 	}
 	running := slices.ContainsFunc(jobs, func(job JobStarts) bool { return !job.Ended })
-	behind := map[statementKey]leftStatement{}
-	collect := func(from *StatementStarts, shared bool) {
-		from.mu.Lock()
-		defer from.mu.Unlock()
-		for key, left := range from.behind {
-			if !running || !left.shared && !shared {
-				behind[key] = left
+	behind, begun := map[statementPlace]leftStatement{}, map[statementPlace]bool{}
+	for _, left := range s.read(begun) {
+		if !running || !left.shared {
+			behind[left.place] = left
+		}
+	}
+	for _, job := range jobs {
+		for _, left := range job.Starts.read(begun) {
+			if job.Joined && !running {
+				behind[left.place] = left
 			}
 		}
 	}
-	collect(s, false)
-	for _, job := range jobs {
-		if job.Joined && job.Starts != nil {
-			collect(job.Starts, true)
-		}
-	}
 	var out []leftStatement
-	for key, left := range behind {
-		if !s.began(key) && !slices.ContainsFunc(jobs, func(job JobStarts) bool { return job.Starts != nil && job.Starts.began(key) }) {
+	for place, left := range behind {
+		if !begun[place] {
 			out = append(out, left)
 		}
 	}
@@ -234,6 +244,21 @@ func (s *StatementStarts) Unstarted(jobs ...JobStarts) []UnstartedStatement {
 		unstarted[i] = left.UnstartedStatement
 	}
 	return unstarted
+}
+
+// read adds the places this run began to begun and returns what it left.
+func (s *StatementStarts) read(begun map[statementPlace]bool) []leftStatement {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, place := range s.places {
+		if s.begun[key] > 0 {
+			begun[place] = true
+		}
+	}
+	return slices.Collect(maps.Values(s.behind))
 }
 
 func compareFalseFirst(a, b bool) int {

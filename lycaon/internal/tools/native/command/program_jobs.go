@@ -237,7 +237,7 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, rest *jobRe
 				result := toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: toolcontract.EffectNone}
 				j.record(handle, result, ctx.Err())
 				interrupted := bgprocess.ProgramJobResult{ExitCode: result.Status, ActivityState: api.CommandActivityStateInterrupted}
-				interrupted.ProgramStop.Unstarted = rest.after(ctx.Err())
+				interrupted.ProgramStop.Unstarted = rest.unstarted()
 				return interrupted, ctx.Err()
 			}
 			result, err := run(ctx, handle, commandprogram.Streams{Input: commandprogram.NullInput(), Output: stdout, Error: stderr})
@@ -247,7 +247,7 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, rest *jobRe
 			}
 			j.record(handle, result, err)
 			settled := bgprocess.ProgramJobResult{ExitCode: result.Status, ActivityState: jobActivityState(result, err)}
-			settled.ProgramStop.Unstarted = rest.after(err)
+			settled.ProgramStop.Unstarted = rest.unstarted()
 			return settled, err
 		},
 	})

@@ -32,8 +32,8 @@ func TestRefusalStatesWhatItKeptFromStarting(t *testing.T) {
 		{"joined job", "cat notes.txt; { mkdir new; wc -l notes.txt; } & wait", "wc -l notes.txt", 1, true},
 		{"one of the joined jobs refused", "for d in a b; do { [[ $d = a ]] || mkdir new; cat notes.txt; } & done; wait", "", nil, false},
 		{"all joined jobs refused", "cat notes.txt; for d in a b; do { mkdir new; wc -l notes.txt; } & done; wait", "wc -l notes.txt", 1, true},
-		{"joined call of a function that ran", "run() { [[ $1 = go ]] || mkdir new; wc -l notes.txt; }; run go; run x & wait", "", nil, false},
-		{"text evaluated twice", "for d in a b; do eval '[[ $d = a ]] || mkdir new; wc -l notes.txt'; done", "", nil, false},
+		{"joined call of a function that ran", "run() { [[ $1 = go ]] || mkdir new; cat notes.txt; }; run go; run x & wait", "", nil, false},
+		{"text evaluated twice", "for d in a b; do eval '[[ $d = a ]] || mkdir new; cat notes.txt'; done", "", nil, false},
 		{"exit trap", "trap 'wc -l notes.txt' EXIT; cat notes.txt; mkdir new", "wc -l notes.txt", 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -44,7 +44,7 @@ func TestRefusalStatesWhatItKeptFromStarting(t *testing.T) {
 				t.Fatalf("no refusal: %+v", out)
 			}
 			if got := out.Refusal.Details["program_unstarted"]; fmt.Sprint(got) != fmt.Sprint(tc.count) {
-				t.Errorf("count = %v, want %v", got, tc.count)
+				t.Errorf("count = %v, want %v:\n%s", got, tc.count, out.Refusal.Feedback)
 			}
 			first, _ := out.Refusal.Details["program_unstarted_first"].(string)
 			if !strings.HasPrefix(first, tc.first) || (tc.first == "") != (first == "") || len(first) > 90 {
