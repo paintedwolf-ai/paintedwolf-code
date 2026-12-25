@@ -2,6 +2,7 @@ package questionledgers
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -190,7 +191,6 @@ type EventKindSpec struct {
 	HasTaskOutcome      bool
 	HasRequirementState bool
 	HasReason           bool
-	SinceOpenTarget     string
 }
 
 // eventCatalog is the single authoritative catalog of closed event kinds,
@@ -229,7 +229,6 @@ var eventCatalog = map[string]EventKindSpec{
 		HasTaskID:           true,
 		HasRequirementID:    true,
 		HasRequirementState: true,
-		SinceOpenTarget:     "decision",
 	},
 	"worker_blocked": {
 		Kind:                "worker_blocked",
@@ -270,11 +269,7 @@ func LookupEventKind(kind string) (EventKindSpec, bool) {
 
 // EventKindSpecs returns a copy of the closed event catalog specifications.
 func EventKindSpecs() map[string]EventKindSpec {
-	out := make(map[string]EventKindSpec, len(eventCatalog))
-	for k, v := range eventCatalog {
-		out[k] = v
-	}
-	return out
+	return maps.Clone(eventCatalog)
 }
 
 // CatalogPermissionKinds returns the sorted distinct permission kinds declared
@@ -289,7 +284,7 @@ func CatalogPermissionKinds() []string {
 			out = append(out, pk)
 		}
 	}
-	sortStrings(out)
+	slices.Sort(out)
 	return out
 }
 
@@ -330,7 +325,7 @@ func CatalogPermissionBases() []string {
 		}
 		out = append(out, strings.Join(parts, ","))
 	}
-	sortStrings(out)
+	slices.Sort(out)
 	return out
 }
 
@@ -341,12 +336,4 @@ func basisContainsPermission(basisKey, permKind string) bool {
 		}
 	}
 	return false
-}
-
-func sortStrings(s []string) {
-	for i := 1; i < len(s); i++ {
-		for j := i; j > 0 && s[j] < s[j-1]; j-- {
-			s[j], s[j-1] = s[j-1], s[j]
-		}
-	}
 }

@@ -28,12 +28,10 @@ type DecisionOpenInput struct {
 	CreatedAt       time.Time
 }
 
-// DecisionRecord is the latest state of one worker decision derived from
-// worker_decision_log.
+// DecisionRecord is one worker decision as asked, with the furthest transition
+// it reached.
 type DecisionRecord struct {
 	DecisionID      string
-	ParentSessionID string
-	ChildSessionID  string
 	JobID           string
 	Question        string
 	OptionsJSON     string
@@ -41,8 +39,6 @@ type DecisionRecord struct {
 	ArtifactIDsJSON string
 	RetryOf         string
 	LatestState     DecisionTransition
-	OpenedAt        string
-	UpdatedAt       string
 }
 
 // RecordDecisionOpenedTx records the immutable opening row in
@@ -80,8 +76,8 @@ func RecordDecisionOpenedTx(ctx context.Context, tx *sql.Tx, in DecisionOpenInpu
 		INSERT INTO worker_decision_log (
 			decision_id, transition, parent_session_id, child_session_id, job_id,
 			question, options_json, blocker_class, artifact_ids_json, retry_of,
-			answer_json, created_at
-		) VALUES (?, 'opened', ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), '', ?)
+			created_at
+		) VALUES (?, 'opened', ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?)
 		ON CONFLICT(decision_id, transition) DO NOTHING`,
 		decisionID, parentID, childID, jobID,
 		strings.TrimSpace(in.Question), string(optionsRaw),
@@ -91,7 +87,7 @@ func RecordDecisionOpenedTx(ctx context.Context, tx *sql.Tx, in DecisionOpenInpu
 		return "", fmt.Errorf("insert worker_decision_log opened: %w", err)
 	}
 
-	if _, err := AppendEventTx(ctx, tx, EventInput{
+	if err := AppendEventTx(ctx, tx, EventInput{
 		Kind:             "decision_opened",
 		TaskID:           jobID,
 		RequirementID:    decisionID,
@@ -107,7 +103,7 @@ func RecordDecisionOpenedTx(ctx context.Context, tx *sql.Tx, in DecisionOpenInpu
 
 // RecordDecisionTransitionTx appends an answered or cleared transition for an
 // existing decision in worker_decision_log inside tx.
-func RecordDecisionTransitionTx(ctx context.Context, tx *sql.Tx, decisionID string, transition DecisionTransition, answerJSON string, at time.Time) error {
+func RecordDecisionTransitionTx(ctx context.Context, tx *sql.Tx, decisionID string, transition DecisionTransition, at time.Time) error {
 	if tx == nil {
 		return errors.New("questionledgers: transaction required")
 	}
@@ -135,11 +131,11 @@ func RecordDecisionTransitionTx(ctx context.Context, tx *sql.Tx, decisionID stri
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO worker_decision_log (
 			decision_id, transition, parent_session_id, child_session_id, job_id,
-			answer_json, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?)
+			created_at
+		) VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(decision_id, transition) DO NOTHING`,
 		decisionID, string(transition), parentID, childID, jobID,
-		strings.TrimSpace(answerJSON), timelayout.Format(ts),
+		timelayout.Format(ts),
 	); err != nil {
 		return fmt.Errorf("insert worker_decision_log %s: %w", transition, err)
 	}
@@ -161,7 +157,7 @@ func ClearOpenDecisionsForChildTx(ctx context.Context, tx *sql.Tx, childSessionI
 		return err
 	}
 	for _, id := range ids {
-		if err := RecordDecisionTransitionTx(ctx, tx, id, DecisionCleared, "", at); err != nil {
+		if err := RecordDecisionTransitionTx(ctx, tx, id, DecisionCleared, at); err != nil {
 			return err
 		}
 	}
@@ -195,12 +191,11 @@ func openDecisionsOfChildTx(ctx context.Context, tx *sql.Tx, childSessionID stri
 	return ids, rows.Err()
 }
 
-// decisionLogSelect reads each opened decision with its furthest transition
-// and the time that transition was recorded.
+// decisionLogSelect reads each opened decision with its furthest transition.
 const decisionLogSelect = `
-	SELECT o.decision_id, o.parent_session_id, o.child_session_id, o.job_id,
+	SELECT o.decision_id, o.job_id,
 	       o.question, o.options_json, o.blocker_class, o.artifact_ids_json,
-	       COALESCE(o.retry_of, ''), o.created_at, latest.transition, latest.created_at
+	       COALESCE(o.retry_of, ''), latest.transition
 	FROM worker_decision_log o
 	JOIN worker_decision_log latest ON latest.decision_id = o.decision_id
 	 AND latest.transition = COALESCE(
@@ -241,9 +236,9 @@ func ListDecisionsTx(ctx context.Context, tx *sql.Tx, sessionID string, isWorker
 		var r DecisionRecord
 		var latest string
 		if err := rows.Scan(
-			&r.DecisionID, &r.ParentSessionID, &r.ChildSessionID, &r.JobID,
+			&r.DecisionID, &r.JobID,
 			&r.Question, &r.OptionsJSON, &r.BlockerClass, &r.ArtifactIDsJSON,
-			&r.RetryOf, &r.OpenedAt, &latest, &r.UpdatedAt,
+			&r.RetryOf, &latest,
 		); err != nil {
 			return nil, err
 		}
