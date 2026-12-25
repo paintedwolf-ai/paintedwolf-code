@@ -67,7 +67,11 @@ func TestAnswerToAWorkflowReachesTheNextModelRequest(t *testing.T) {
 			ctx := h.OwnerCtx(t, t.Context())
 			sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{}, t.TempDir())
 			testutil.FailErr(t, "create session", err)
-			run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{WorkflowID: "asks-first", WorkflowVersion: "1.0.0"})
+			startReq := api.StartWorkflowRunRequest{WorkflowID: "asks-first", WorkflowVersion: "1.0.0"}
+			if cell.request == nil {
+				startReq.Request = "Prepare the lantern build."
+			}
+			run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, startReq)
 			testutil.FailErr(t, "start workflow", err)
 			WaitForSessionIdleGate(t, h, ctx, sess.ID)
 			run, err = h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
