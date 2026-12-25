@@ -501,12 +501,12 @@ func decodeWorkerSourceFiles(t *testing.T, results map[string]string, callID str
 	if !ok {
 		t.Fatalf("no result for %s in %v", callID, results)
 	}
-	start, end := strings.Index(raw, "["), strings.LastIndex(raw, "]")
+	start, end := strings.Index(raw, "[{"), strings.LastIndex(raw, "}]")
 	if start < 0 || end < start {
-		t.Fatalf("%s result = %q, want a JSON array", callID, raw)
+		t.Fatalf("%s result = %q, want a JSON array of objects", callID, raw)
 	}
 	var rows []workerSourceFileRow
-	testutil.FailErr(t, "decode "+callID, json.Unmarshal([]byte(raw[start:end+1]), &rows))
+	testutil.FailErr(t, "decode "+callID, json.Unmarshal([]byte(raw[start:end+2]), &rows))
 	return rows
 }
 
