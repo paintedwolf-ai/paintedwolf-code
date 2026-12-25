@@ -2,10 +2,12 @@ package promptloop
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -20,7 +22,7 @@ import (
 func (l *toolBatch) settleUnattemptedCalls(
 	ctx context.Context, sess *api.Session, sessionID, assistantID string,
 	history []api.Message, calls []api.ToolCall, turnTools []string,
-	lastToolTS *time.Time, st *promptLoopTurnState, unread bool,
+	lastToolTS *time.Time, st *promptLoopTurnState, unread error,
 ) ([]api.Message, []string, error) {
 	settled := make(map[string]bool)
 	for _, msg := range history {
@@ -32,7 +34,14 @@ func (l *toolBatch) settleUnattemptedCalls(
 		if settled[call.ID] {
 			continue
 		}
-		reject := l.Tools.toolReject(policycode.ToolBatchNotRun, map[string]any{"tool": call.Name, "workflow_unread": unread})
+		code := policycode.ToolBatchNotRun
+		vars := map[string]any{"tool": call.Name, "workflow_unread": unread != nil}
+		var ue *noticeerr.UnreadError
+		if errors.As(unread, &ue) && ue.Notice == api.NoticeCodeProjectSettingsUnreadable {
+			code = policycode.ProjectSettingsUnreadable
+			vars = map[string]any{"tool": call.Name, "worker_leg": sess != nil && sess.IsWorkerChild()}
+		}
+		reject := l.Tools.toolReject(code, vars)
 		msg := l.Tools.toolRejectMessage(call.Name, call.ID, assistantID, call.Args, reject)
 		var err error
 		history, err = l.persistClassifiedToolOutcome(ctx, sessionID, sess, history,

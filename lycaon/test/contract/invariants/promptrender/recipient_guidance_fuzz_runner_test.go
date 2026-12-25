@@ -696,7 +696,8 @@ func newMutableCoordFuzzEngine(bundle fuzzOverlayBundle, st hoststate.Coordinato
 			if sess == nil || cur.RootCount == 0 || strings.TrimSpace(sess.WorkspacePath) == "" {
 				return nil, 0, "", 0, nil
 			}
-			return ensureWorkspaceTopologyDirs(sess.WorkspacePath, cur.RootCount, cur.HasGit, cur.HasAnyGitRoot), nil
+			roots, count, active, total := ensureWorkspaceTopologyDirs(sess.WorkspacePath, cur.RootCount, cur.HasGit, cur.HasAnyGitRoot)
+			return roots, count, active, total, nil
 		},
 		CommandJobs: func(string) []bgprocess.JobSnapshot {
 			m.mu.Lock()

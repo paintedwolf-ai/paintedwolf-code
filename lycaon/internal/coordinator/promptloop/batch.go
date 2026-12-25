@@ -333,7 +333,7 @@ func (l *toolBatch) executeToolCallsInTurn(
 	// A batch that stops at a failed read ends the turn held; the next turn reads again.
 	stopBatch := func(unread error) (toolBatchOutcome, error) {
 		var err error
-		result.history, result.turnTools, err = l.settleUnattemptedCalls(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st, unread != nil)
+		result.history, result.turnTools, err = l.settleUnattemptedCalls(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st, unread)
 		result.breakToolLoop = unread == nil
 		return result, cmp.Or(err, unread)
 	}

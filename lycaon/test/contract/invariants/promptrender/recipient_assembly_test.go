@@ -123,7 +123,8 @@ func buildRecipientEngine(
 			if sess == nil || strings.TrimSpace(sess.WorkspacePath) == "" {
 				return nil, 0, "", 0, nil
 			}
-			return ensureWorkspaceTopologyDirs(sess.WorkspacePath, 1, hasGit, hasGit), nil
+			roots, count, active, total := ensureWorkspaceTopologyDirs(sess.WorkspacePath, 1, hasGit, hasGit)
+			return roots, count, active, total, nil
 		},
 		CommandJobs: func(string) []bgprocess.JobSnapshot { return slices.Clone(jobs) },
 	}

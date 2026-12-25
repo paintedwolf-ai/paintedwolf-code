@@ -120,7 +120,8 @@ func renderJobGuidanceForRep(t *testing.T, s *promptrender.Stock, rep jobWaitAut
 			if s2 == nil || cs.RootCount == 0 || strings.TrimSpace(s2.WorkspacePath) == "" {
 				return nil, 0, "", 0, nil
 			}
-			return ensureWorkspaceTopologyDirs(s2.WorkspacePath, cs.RootCount, cs.HasGit, cs.HasAnyGitRoot), nil
+			roots, count, active, total := ensureWorkspaceTopologyDirs(s2.WorkspacePath, cs.RootCount, cs.HasGit, cs.HasAnyGitRoot)
+			return roots, count, active, total, nil
 		},
 		CommandJobs: func(string) []bgprocess.JobSnapshot { return slices.Clone(jobs) },
 	})
