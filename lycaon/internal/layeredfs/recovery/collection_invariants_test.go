@@ -779,6 +779,47 @@ func TestOldClaimReleaseDoesNotDropNewCheckpointsReusedLease(t *testing.T) {
 			t.Fatalf("leases = %v, want new stacked lease %s preserved", leases, newStackedLease)
 		}
 	})
+
+	t.Run("unreadable_leases_dir_fails_closed_and_reloads_after_repair", func(t *testing.T) {
+		t.Parallel()
+		fx := newRecoveryFixture(t)
+		cp := publishGitCommitInView(t, fx, "w-unreadable-rel", "view-unreadable-rel", "cp-unreadable-rel", true)
+		if cp.Artifact.LeaseID == "" {
+			t.Fatal("expected checkpoint lease")
+		}
+		leasesDir := filepath.Join(fx.gitMgr.Store().RootDir(), "leases")
+		testutil.FailErr(t, "chmod leases 0000", os.Chmod(leasesDir, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(leasesDir, 0o700) })
+
+		// Reopen while leases/ is unreadable: startup is non-fatal, so in-memory leases map is empty.
+		_, gitMgr2, coord2, err := reopenRecoveryStores(t, fx, "boot-unreadable-leases")
+		testutil.FailErr(t, "reopen with unreadable leases dir", err)
+
+		// ReleaseClaim must fail closed and keep the claim while leases/ cannot be read.
+		if err := coord2.ReleaseClaim("claim-cp-cp-unreadable-rel"); err == nil {
+			t.Fatal("expected ReleaseClaim to fail closed while leases/ is unreadable")
+		}
+		claims, err := coord2.ListClaims()
+		testutil.FailErr(t, "list claims after refused release", err)
+		if len(claims) != 1 || claims[0].ClaimID != "claim-cp-cp-unreadable-rel" {
+			t.Fatalf("claims = %+v, want claim kept while leases/ unreadable", claims)
+		}
+
+		// Repair permissions without restarting: ReleaseClaim reloads from disk, drops the lease, and removes the claim.
+		testutil.FailErr(t, "restore leases 0700", os.Chmod(leasesDir, 0o700))
+		testutil.FailErr(t, "ReleaseClaim after repair", coord2.ReleaseClaim("claim-cp-cp-unreadable-rel"))
+		if got := storedNames(t, leasesDir, ".json"); len(got) != 0 {
+			t.Fatalf("leases after repaired release = %v, want empty", got)
+		}
+		if got := gitMgr2.Store().ActiveLeases(); got != 0 {
+			t.Fatalf("ActiveLeases after repaired release = %d, want 0", got)
+		}
+		claims, err = coord2.ListClaims()
+		testutil.FailErr(t, "list claims after repaired release", err)
+		if len(claims) != 0 {
+			t.Fatalf("claims after repaired release = %+v, want empty", claims)
+		}
+	})
 }
 
 func TestRemoveCheckpointStopsAfterEachStepAndNextCleanupFinishes(t *testing.T) {
