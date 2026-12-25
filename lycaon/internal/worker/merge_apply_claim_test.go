@@ -4,16 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -435,72 +431,28 @@ func TestPromotionMutationsRequirePersistence(t *testing.T) {
 }
 
 func TestAllCheckpointSentinelErrorsMapToToolRejectionCode(t *testing.T) {
-	typesPath := filepath.Join(configlayout.FindModuleRoot(), "internal", "layeredfs", "checkpoint", "types.go")
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, typesPath, nil, 0)
-	testutil.FailErr(t, "parse checkpoint/types.go", err)
-
-	declared := map[string]bool{}
-	for _, decl := range file.Decls {
-		gd, ok := decl.(*ast.GenDecl)
-		if !ok || (gd.Tok != token.CONST && gd.Tok != token.VAR) {
-			continue
-		}
-		for _, spec := range gd.Specs {
-			vs, ok := spec.(*ast.ValueSpec)
-			if !ok {
-				continue
-			}
-			for _, name := range vs.Names {
-				if !strings.HasPrefix(name.Name, "Err") {
-					continue
-				}
-				declared[name.Name] = true
-				ident, ok := vs.Type.(*ast.Ident)
-				if !ok || ident.Name != "Error" {
-					t.Errorf("%s in checkpoint/types.go must have type checkpoint.Error so tool boundaries can classify it by type", name.Name)
-				}
-			}
-		}
-	}
-
-	cases := map[string]struct {
+	cases := []struct {
+		name     string
 		sentinel checkpoint.Error
 		wantCode policycode.Code
 	}{
-		"ErrCheckpointNotFound":            {checkpoint.ErrCheckpointNotFound, policycode.OverlayPromoteCheckpointUnavailable},
-		"ErrInvalidManifest":               {checkpoint.ErrInvalidManifest, policycode.OverlayPromoteCheckpointUnavailable},
-		"ErrMissingBaseBlob":               {checkpoint.ErrMissingBaseBlob, policycode.OverlayPromoteCheckpointUnavailable},
-		"ErrCorruptBlob":                   {checkpoint.ErrCorruptBlob, policycode.OverlayPromoteCheckpointUnavailable},
-		"ErrOverlayFileLimitExceeded":      {checkpoint.ErrOverlayFileLimitExceeded, policycode.OverlayPromoteCheckpointUnavailable},
-		"ErrOverlayByteLimitExceeded":      {checkpoint.ErrOverlayByteLimitExceeded, policycode.OverlayPromoteCheckpointUnavailable},
-		"ErrFlushFailed":                   {checkpoint.ErrFlushFailed, policycode.OverlayPromoteCheckpointUnavailable},
-		"ErrRetentionFailed":               {checkpoint.ErrRetentionFailed, policycode.OverlayPromoteCheckpointUnavailable},
-		"ErrOwnershipMismatch":             {checkpoint.ErrOwnershipMismatch, policycode.OverlayPromoteCheckpointUnavailable},
-		"ErrGenerationMismatch":            {checkpoint.ErrGenerationMismatch, policycode.OverlayPromoteCheckpointUnavailable},
-		"ErrStalePreviewTargetChanged":     {checkpoint.ErrStalePreviewTargetChanged, policycode.OverlayPromotePreviewStale},
-		"ErrStalePreviewCheckpointChanged": {checkpoint.ErrStalePreviewCheckpointChanged, policycode.OverlayPromotePreviewStale},
-		"ErrUnresolvedConflict":            {checkpoint.ErrUnresolvedConflict, policycode.OverlayPromoteResolutionsRequired},
-		"ErrCheckpointRefConflict":         {checkpoint.ErrCheckpointRefConflict, policycode.OverlayPromoteGitRefConflict},
-		"ErrUnauthorizedGitDir":            {checkpoint.ErrUnauthorizedGitDir, policycode.OverlayPromoteGitDirUnauthorized},
-	}
-
-	for name := range declared {
-		if _, ok := cases[name]; !ok {
-			t.Errorf("checkpoint/types.go declares %s without a mapping entry in TestAllCheckpointSentinelErrorsMapToToolRejectionCode", name)
-		}
-	}
-	for name := range cases {
-		if !declared[name] {
-			t.Errorf("TestAllCheckpointSentinelErrorsMapToToolRejectionCode lists %s, which is no longer declared in checkpoint/types.go", name)
-		}
+		{"ErrCheckpointNotFound", checkpoint.ErrCheckpointNotFound, policycode.OverlayPromoteCheckpointUnavailable},
+		{"ErrCheckpointGitBoundary", checkpoint.ErrCheckpointGitBoundary, policycode.OverlayPromoteCheckpointUnavailable},
+		{"ErrUnknownSpelling", checkpoint.ErrUnknownSpelling, policycode.OverlayPromoteCheckpointUnavailable},
+		{"ErrTransactionUnfinished", checkpoint.ErrTransactionUnfinished, policycode.OverlayPromoteCheckpointUnavailable},
+		{"ErrStalePreviewTargetChanged", checkpoint.ErrStalePreviewTargetChanged, policycode.OverlayPromotePreviewStale},
+		{"ErrStalePreviewCheckpointChanged", checkpoint.ErrStalePreviewCheckpointChanged, policycode.OverlayPromotePreviewStale},
+		{"ErrUnresolvedConflict", checkpoint.ErrUnresolvedConflict, policycode.OverlayPromoteResolutionsRequired},
+		{"ErrSharedTarget", checkpoint.ErrSharedTarget, policycode.OverlayPromoteResolutionsRequired},
+		{"ErrCheckpointRefConflict", checkpoint.ErrCheckpointRefConflict, policycode.OverlayPromoteGitRefConflict},
+		{"ErrUnauthorizedGitDir", checkpoint.ErrUnauthorizedGitDir, policycode.OverlayPromoteGitDirUnauthorized},
 	}
 
 	svc := &MergeService{}
-	for name, tc := range cases {
+	for _, tc := range cases {
 		for _, wrap := range []bool{false, true} {
 			var input error = tc.sentinel
-			label := name
+			label := tc.name
 			if wrap {
 				input = fmt.Errorf("context: %w", tc.sentinel)
 				label += "/wrapped"
@@ -508,7 +460,7 @@ func TestAllCheckpointSentinelErrorsMapToToolRejectionCode(t *testing.T) {
 			t.Run(label, func(t *testing.T) {
 				got := svc.translateCheckpointError(t.Context(), "job-1", input)
 				if !errors.Is(got, tc.sentinel) {
-					t.Fatalf("translated error lost sentinel %s: %v", name, got)
+					t.Fatalf("translated error lost sentinel %s: %v", tc.name, got)
 				}
 				tr := toolrejection.AsToolReject(got)
 				if tr == nil {

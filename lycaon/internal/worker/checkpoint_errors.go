@@ -24,6 +24,8 @@ func classifyCheckpointError(err error) (code policycode.Code, reason string, ok
 		return policycode.OverlayPromotePreviewStale, "checkpoint_changed", true
 	case checkpoint.ErrUnresolvedConflict:
 		return policycode.OverlayPromoteResolutionsRequired, "", true
+	case checkpoint.ErrSharedTarget:
+		return policycode.OverlayPromoteResolutionsRequired, "shared_target", true
 	case checkpoint.ErrCheckpointRefConflict:
 		return policycode.OverlayPromoteGitRefConflict, "", true
 	case checkpoint.ErrUnauthorizedGitDir:
@@ -48,6 +50,12 @@ func classifyCheckpointError(err error) (code policycode.Code, reason string, ok
 		return policycode.OverlayPromoteCheckpointUnavailable, "flush_failed", true
 	case checkpoint.ErrRetentionFailed:
 		return policycode.OverlayPromoteCheckpointUnavailable, "retention_failed", true
+	case checkpoint.ErrCheckpointGitBoundary:
+		return policycode.OverlayPromoteCheckpointUnavailable, "git_boundary", true
+	case checkpoint.ErrUnknownSpelling:
+		return policycode.OverlayPromoteCheckpointUnavailable, "unknown_spelling", true
+	case checkpoint.ErrTransactionUnfinished:
+		return policycode.OverlayPromoteCheckpointUnavailable, "transaction_unfinished", true
 	default:
 		return policycode.OverlayPromoteCheckpointUnavailable, "", true
 	}
