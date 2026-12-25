@@ -95,6 +95,16 @@ Saved investigations are a storage group of their own in Settings. The group is 
 
 A [backup](sql-persistence.md#backup-and-recovery) holds a consistent copy of every chat's database folder. A restore brings the folders back together with the chats and the names that belong to them.
 
+## Changing the layout
+
+A database is recognised by the tables that hold its data: the host's private records and the edit request tables. The relations and views the host also declares there hold no data. They never decide whether a database opens; the next writable open brings them up to date.
+
+- **A layout change after a release ships its upgrade step in the same change.** A writable open runs it in one transaction. An unknown layout is refused without mutation.
+- **A new host relation name needs a check for released databases too,** because a user's table may already have that name.
+- **An exported table is an ordinary SQLite file with an encrypted description after the image.** Only the chat that exported it can import it. A change to that format takes a new format name and keeps the reader of the released one.
+
+How released files are kept readable is in [Compatibility](compatibility.md#chat-databases).
+
 ## Limits
 
 Size is bounded for each database, for all databases of a chat, and for an exported table; time, memory and output are bounded for each statement or call. A change that does not fit is rolled back, and changes committed before it in the same call remain.

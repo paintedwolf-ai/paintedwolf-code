@@ -56,12 +56,6 @@ Files under `session-databases` are `durable-db`: nothing rebuilds a saved [inve
 
 Their name history is `durable-db` in the main store: `store_meta` rows under `workspace-bindings/v1/`, where `v1` is the format. A new format takes a new prefix and converts old rows in a schema step. Unreadable history makes that chat's databases unavailable and is never dropped, because a name could then reach another folder.
 
-A database is recognised by the tables that hold its data: the host's private records and the edit request tables. The relations and views the host also declares there hold no data. They never decide whether a database opens; the next writable open brings them up to date.
-
-- **A layout change after a release ships its upgrade step in the same change.** A writable open runs it in one transaction. An unknown layout is refused without mutation.
-- **A new host relation name needs a check for released databases too,** because a user's table may already have that name.
-- **An exported table is an ordinary SQLite file with an encrypted description after the image.** Only the chat that exported it can import it. A change to that format takes a new format name and keeps the reader of the released one.
-
 ### Record and blob classes
 
 Durable identity and disposable bytes stay separate when content can be reacquired: a source snapshot's manifest is durable while referenced, and its objects are rebuildable. Compaction views are ephemeral prompt projections over retained messages and may be rebuilt on format mismatch without touching the transcript.
