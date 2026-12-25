@@ -246,9 +246,11 @@ func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 					},
 					refused: true, code: policycode.ApprovalRuleDenied.String(),
 				},
-				"the project denies the tool": {
+				// This rule is about the records alone, so only the reach of the call shows it.
+				"a rule denies the records": {
 					make: func(t *testing.T, s *commandProgramSession) {
-						testutil.FailErr(t, "write overlay", os.WriteFile(filepath.Join(settingsoverlay.Dir(s.dir), settingsoverlay.BasenameRecordsOverlay), []byte("deny_tools: ["+op.ReleasedTools[0]+"]\n"), 0o600))
+						records := "  - category: " + recordrelations.ApprovalCategory + "\n    pattern: " + string(relation.Kind) + "\n    effect: deny\n"
+						testutil.FailErr(t, "write the rule", os.WriteFile(filepath.Join(settingsoverlay.Dir(s.dir), settingsoverlay.BasenameApprovals), []byte("rules:\n"+rule("ask")+records), 0o600))
 					},
 					refused: true, code: policycode.CommandPlanInvalid.String(),
 				},
