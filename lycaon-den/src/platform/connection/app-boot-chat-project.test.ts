@@ -66,7 +66,7 @@ const bootstrap = (shown: Session): SessionBootstrap => ({
 /** The board names a repository, so the start goes on to read that repository's status. */
 const board = (sessionId: string) => ({
   session_id: sessionId, git: { available: true, repo_id: "repo", label: "repo", others: [], others_truncated: 0, dirty: true, staged_count: 0, unstaged_count: 1 },
-}) as BoardView;
+}) as unknown as BoardView;
 
 /** A host with a chat in each of two projects that records which project each read names. */
 function twoProjectHost() {
