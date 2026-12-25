@@ -46,6 +46,7 @@ type recordDetails struct {
 	MintedWith   string            `json:"minted_with"`
 	MintedIn     string            `json:"minted_in"`
 	Program      string            `json:"program"`
+	RecordedAt   string            `json:"recorded_at"`
 }
 
 func (o observation) resolution() string {
@@ -152,25 +153,33 @@ func (r relationReader) readable(o observation) (lines []evidence.RecordedLine, 
 	return lines, complete, nil
 }
 
-func (r relationReader) observations(ctx context.Context, req recordrelations.Request) ([]recordrelations.ObservationsRow, error) {
+func (r relationReader) observations(ctx context.Context, req recordrelations.Request) ([]recordrelations.ObservationsRow, []recordrelations.Incomplete, error) {
 	recorded, err := r.recorded(ctx, req, r.scope(recordrelations.Observations, req))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	timeless := int64(0)
 	out := make([]recordrelations.ObservationsRow, 0, len(recorded))
 	for _, o := range recorded {
 		row := o.row()
 		if req.Reads("line_count", "complete", "snippet") {
 			lines, complete, err := r.readable(o)
 			if err != nil {
-				return nil, fmt.Errorf("read body of %s: %w", o.handle, err)
+				return nil, nil, fmt.Errorf("read body of %s: %w", o.handle, err)
 			}
 			row.LineCount, row.Complete = int64(len(lines)), flag(complete)
 			row.Snippet = optional(snippetOf(lines))
 		}
+		if row.CreatedAt == nil {
+			timeless++
+		}
 		out = append(out, row)
 	}
-	return out, nil
+	// A comparison with an unknown time drops the row, so the statement says so.
+	if timeless > 0 && req.Reads("created_at") {
+		return out, []recordrelations.Incomplete{{Reason: recordrelations.ReasonUnrecordedHistory, Subject: "created_at", Count: timeless}}, nil
+	}
+	return out, nil, nil
 }
 
 // row states what is known without the body.
@@ -179,7 +188,7 @@ func (o observation) row() recordrelations.ObservationsRow {
 		HandleId: o.handle, SessionId: o.sessionID, MessageId: optional(o.messageID), WorkerId: optional(o.workerID),
 		AgentType: optional(o.agentType), LegId: optional(o.legID), RunId: optional(o.runID), Tool: o.tool, Kind: o.kind, Shape: optional(o.shape),
 		RootId: optional(o.rootID), Status: firstNonEmpty(o.outcome, "unknown"), Untrusted: flag(o.untrusted),
-		Trust: optional(o.fidelity), Verified: flag(o.verified), Resolution: o.resolution(), CreatedAt: o.createdAt,
+		Trust: optional(o.fidelity), Verified: flag(o.verified), Resolution: o.resolution(), CreatedAt: optional(o.createdAt),
 	}
 	if o.outcome != string(api.ToolResultOutcomeCompleted) {
 		row.RejectionCode = optional(o.code)

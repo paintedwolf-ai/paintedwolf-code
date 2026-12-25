@@ -1717,6 +1717,7 @@ export const HISTORY_STORAGE_LANE_ID = {
   DEBUG_LOGS: "debug_logs",
   SCAN_SCRATCH: "scan_scratch",
   SESSION_SCRATCH: "session_scratch",
+  INVESTIGATIONS: "investigations",
 } as const satisfies Record<string, HistoryStorageLaneId>;
 
 export const HOST_CAPABILITY = {
@@ -1908,6 +1909,7 @@ export const LOCAL_DATA_BUCKET_ID = {
   SCAN_SCRATCH: "scan_scratch",
   WORKER_BRANCHES: "worker_branches",
   SESSION_SCRATCH: "session_scratch",
+  INVESTIGATIONS: "investigations",
 } as const satisfies Record<string, LocalDataBucketId>;
 
 export const LOCAL_MODEL_SELECTION_STATE = {

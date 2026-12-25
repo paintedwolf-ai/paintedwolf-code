@@ -491,6 +491,8 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	tracker.ExpectZeroRuleBranch("COMMAND_DATABASE_STOPPED", "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
 	tracker.ExpectZeroRuleBranch("COMMAND_DATABASE_STOPPED", "steps[1].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
 	tracker.ExpectZeroRuleBranch(policycode.CommandRecordsNotAvailable.String(), "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
+	tracker.ExpectZeroRuleBranch("COMMAND_RECORDS_FILTER_REQUIRED", "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
+	tracker.ExpectZeroRuleBranch("COMMAND_RECORDS_VERSION_UNREADABLE", "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
 	tracker.ExpectZeroRuleBranch(policycode.PythonDatabaseProtected.String(), "steps[1].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
 	const citedRecordReach = "ResolveUncreditedCitation fills citation_uncredited_query only when gc.Reach.RecordRelation admits the cited relation, which requires ProgramMode(\"sqlite3\", \"query\") on the same request, and the step runs exactly that query"
 	for _, code := range []policycode.Code{

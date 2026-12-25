@@ -438,6 +438,8 @@ type InvocationHost struct {
 	// RootRecordReaders returns the readers of one root's database, by logical
 	// root and roots generation.
 	RootRecordReaders func(rootID, incarnation string) *recordrelations.Readers `json:"-"`
+	// DatabasesUnread is why Databases was not read. It is nil when there are none.
+	DatabasesUnread error `json:"-"`
 	// HostDataDir contains readable project-scoped host data.
 	HostDataDir string
 	// SessionScratchDir contains writable session-scoped scratch data.

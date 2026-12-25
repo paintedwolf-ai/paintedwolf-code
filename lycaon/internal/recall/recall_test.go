@@ -119,6 +119,9 @@ func TestCoordinatorReachesFinishedWorkerLeg(t *testing.T) {
 	if hit.Mine {
 		t.Error("a worker leg's row must not be marked mine")
 	}
+	if !res.SeveralSessions {
+		t.Error("a search over worker legs reads as one session")
+	}
 	if res.Facets == nil || res.Facets.ByAgent["scout"] != 1 {
 		t.Errorf("facets = %+v, want one scout row", res.Facets)
 	}
@@ -143,6 +146,9 @@ func TestWorkerCannotReachSibling(t *testing.T) {
 	}
 	if !res.Hits[0].Mine {
 		t.Error("a leg's own row must be marked mine")
+	}
+	if res.SeveralSessions {
+		t.Error("a leg's search of its own session reads as several")
 	}
 }
 

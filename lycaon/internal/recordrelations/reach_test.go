@@ -130,26 +130,26 @@ func TestReachRulesAndWidening(t *testing.T) {
 	if !ok {
 		t.Fatal("observations missing from compiled catalog")
 	}
-	makeObs := func(handle, sid, wid, leg, rid string) []any {
+	makeObs := func(handle, sid, wid, leg, rid string) recordrelations.ReadRow {
 		row := make([]any, len(obsMeta.Columns))
 		row[slices.Index(obsMeta.Columns, "handle_id")] = handle
 		row[slices.Index(obsMeta.Columns, "session_id")] = sid
 		row[slices.Index(obsMeta.Columns, "worker_id")] = wid
 		row[slices.Index(obsMeta.Columns, "leg_id")] = leg
 		row[slices.Index(obsMeta.Columns, "root_id")] = rid
-		return row
+		return recordrelations.ReadRow{Values: row}
 	}
-	rows := [][]any{
+	rows := []recordrelations.ReadRow{
 		makeObs("h1", "sess-w1", "worker-1", "leg-1", "root-a"),
 		makeObs("h2", "sess-w2", "worker-2", "leg-2", "root-a"),
 		makeObs("h3", "sess-w1", "worker-1", "leg-1", "root-hidden"),
 	}
-	gotWorker := worker.FilterRows(recordrelations.Observations, rows, "")
-	if len(gotWorker) != 1 || gotWorker[0][0] != "h1" {
+	gotWorker := worker.FilterReadRows(recordrelations.Observations, rows, "")
+	if len(gotWorker) != 1 || gotWorker[0].Values[0] != "h1" {
 		t.Fatalf("worker filtered observations = %v, want only h1", gotWorker)
 	}
-	gotWide := rootSess.FilterRows(recordrelations.Observations, rows, "project")
-	if len(gotWide) != 2 || gotWide[0][0] != "h1" || gotWide[1][0] != "h2" {
+	gotWide := rootSess.FilterReadRows(recordrelations.Observations, rows, "project")
+	if len(gotWide) != 2 || gotWide[0].Values[0] != "h1" || gotWide[1].Values[0] != "h2" {
 		t.Fatalf("root widened observations = %v, want h1 and h2 (root-hidden excluded)", gotWide)
 	}
 }
@@ -159,15 +159,15 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 	if !ok {
 		t.Fatal("observations missing")
 	}
-	makeObs := func(handle, sid, wid, leg string) []any {
+	makeObs := func(handle, sid, wid, leg string) recordrelations.ReadRow {
 		row := make([]any, len(obsMeta.Columns))
 		row[slices.Index(obsMeta.Columns, "handle_id")] = handle
 		row[slices.Index(obsMeta.Columns, "session_id")] = sid
 		row[slices.Index(obsMeta.Columns, "worker_id")] = wid
 		row[slices.Index(obsMeta.Columns, "leg_id")] = leg
-		return row
+		return recordrelations.ReadRow{Values: row}
 	}
-	rows := [][]any{
+	rows := []recordrelations.ReadRow{
 		makeObs("h-root", "sess-root", "", ""),
 		makeObs("h-child", "sess-child", "w-child", "leg-child"),
 		makeObs("h-unrelated", "sess-other", "w-other", "leg-other"),
@@ -175,7 +175,7 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 
 	// Empty-ID worker fails closed (never skips comparisons).
 	emptyWorker := recordrelations.Reach{Kinds: recordrelations.AllKinds(), Topology: recordrelations.Topology{IsWorker: true}}
-	if got := emptyWorker.FilterRows(recordrelations.Observations, rows, ""); len(got) != 0 {
+	if got := emptyWorker.FilterReadRows(recordrelations.Observations, rows, ""); len(got) != 0 {
 		t.Fatalf("empty-ID worker admitted %d rows, want 0", len(got))
 	}
 
@@ -200,12 +200,12 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 			},
 		},
 	}
-	gotRoot := root.FilterRows(recordrelations.Observations, rows, "")
-	if len(gotRoot) != 3 || gotRoot[0][0] != "h-root" || gotRoot[1][0] != "h-child" || gotRoot[2][0] != "h-child-b" {
+	gotRoot := root.FilterReadRows(recordrelations.Observations, rows, "")
+	if len(gotRoot) != 3 || gotRoot[0].Values[0] != "h-root" || gotRoot[1].Values[0] != "h-child" || gotRoot[2].Values[0] != "h-child-b" {
 		t.Fatalf("root filtered = %v, want [h-root h-child h-child-b] (swapped siblings and mismatched pairs must be excluded)", gotRoot)
 	}
 	// Explicit root observations widening preserves all rows.
-	if widened := root.FilterRows(recordrelations.Observations, rows, "project"); len(widened) != len(rows) {
+	if widened := root.FilterReadRows(recordrelations.Observations, rows, "project"); len(widened) != len(rows) {
 		t.Fatalf("root widened filtered = %d rows, want %d", len(widened), len(rows))
 	}
 	// Shared findings remain visible whichever worker wrote them.
@@ -213,7 +213,7 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 	sfRow := make([]any, len(sfMeta.Columns))
 	sfRow[slices.Index(sfMeta.Columns, "finding_id")] = "f-1"
 	sfRow[slices.Index(sfMeta.Columns, "agent")] = "w-other"
-	if gotSF := root.FilterRows(recordrelations.SharedFindings, [][]any{sfRow}, ""); len(gotSF) != 1 {
+	if gotSF := root.FilterReadRows(recordrelations.SharedFindings, []recordrelations.ReadRow{{Values: sfRow}}, ""); len(gotSF) != 1 {
 		t.Fatalf("shared_findings filtered = %d, want 1", len(gotSF))
 	}
 

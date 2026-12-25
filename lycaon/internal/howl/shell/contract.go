@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -25,22 +24,9 @@ type Invocation struct {
 	Binding    string
 	Previews   Previews
 	AdmitWrite func(context.Context, Write) error
-	// ValidateRequests optionally validates and reserves staged host requests
-	// before SQLite commits, causing no visible host effect on failure.
-	ValidateRequests func(context.Context, []HostRequest) error
-	// ApplyRequests durably settles host-owned requests after their owning SQL
-	// transaction commits. Staging or committing host requests without an owner
-	// fails closed.
-	ApplyRequests func(context.Context, []HostRequest) error
-	// IsMintedID reports whether id is a genuinely host-minted identifier for
-	// (table, column). When nil, minted-ID columns default to protected.
-	IsMintedID func(table, column, id string) bool
 	// CopyState optionally shares host-invocation copy-refusal and untrusted
 	// state across multiple connections or readers in one invocation.
 	CopyState *CopyState
-	// DeadlineAfter optionally supplies statement deadline timers in place of
-	// the wall clock. Production callers leave it nil.
-	DeadlineAfter func(time.Duration) (<-chan time.Time, func())
 }
 
 // Broker resolves operands by identity and supplies private, non-agent paths.

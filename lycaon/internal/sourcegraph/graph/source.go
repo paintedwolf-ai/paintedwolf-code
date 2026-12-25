@@ -16,7 +16,6 @@ import (
 // closes it before releasing the view. Callers own the shared Cache.
 type Source struct {
 	attach                      func(context.Context, Identity) (context.Context, error)
-	calls                       *callIndex
 	requirements                GoRequirements
 	moduleRead                  bool
 	inventoryDigest, baseDigest string
@@ -49,8 +48,7 @@ func NewSourceWithBudget(cache *Cache, view View, parser Parser, transient relat
 }
 
 // NewScopedSource binds one authorized acquisition cohort to an immutable view.
-// attach must retain the caller's cancellation and resource accounting. Only
-// graph preparation uses it. A foreground lookup never asks for source intake.
+// attach must retain the caller's cancellation and resource accounting.
 func NewScopedSource(cache *Cache, view View, parser Parser, transient relation.Budget, attach func(context.Context, Identity) (context.Context, error)) *Source {
 	s := NewSourceWithBudget(cache, view, parser, transient)
 	s.attach = attach
@@ -106,7 +104,6 @@ func (s *Source) Close() error {
 	s.attach = nil
 	s.paths = nil
 	s.live = nil
-	s.calls = nil
 	s.compact = nil
 	s.comparison = nil
 	s.base = nil
@@ -225,7 +222,7 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 		}
 	}
 	if body {
-		if err := s.analyze(ctx, want, prefix, nil); err != nil {
+		if err := s.analyze(ctx, want, prefix); err != nil {
 			return relation.Snapshot{}, err
 		}
 		for k, v := range s.live.rows {
@@ -281,7 +278,7 @@ func (s *Source) Trim() bool {
 }
 
 func (s *Source) trimmable() bool {
-	return s.calls == nil && s.compact == nil && s.comparison == nil && len(s.paths) == 0
+	return s.compact == nil && s.comparison == nil && len(s.paths) == 0
 }
 
 func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Snapshot, error) {

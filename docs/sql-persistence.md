@@ -4,13 +4,13 @@ The main SQLite store is the durable fact base for sessions, workflows, evidence
 
 This page uses **lifetime parent** for the row or aggregate that determines a child's retention and deletion. **Subsystem owner** keeps its narrower architectural meaning: the Go subsystem authorized to state the outcome of a complete operation. See [Subsystem owners](architecture.md#subsystem-owners).
 
-**See also:** [Compatibility](compatibility.md) · [Architecture](architecture.md#facts-projections-and-caches) · [Projects](projects.md) · [Prompt assembly](prompt-assembly.md) · [Authorization](authorization.md)
+**See also:** [Compatibility](compatibility.md) · [Architecture](architecture.md#facts-projections-and-caches) · [Projects](projects.md) · [Chat databases](chat-databases.md) · [Prompt assembly](prompt-assembly.md) · [Authorization](authorization.md)
 
 **Machine truth:** `lycaon/internal/db/schema.sql` · `lycaon/internal/db/`
 
 ## Store topology
 
-The host uses one durable SQLite fact database, one rebuildable web index and content-addressed object stores. Project identity partitions records inside the fact database rather than splitting it into files: prompt admission, session trees, workflow state, source effects, authorization, artifacts and project deletion cross those boundaries in transactions. Per-project shards would replace foreign keys and atomic commits with routing tables and recovery sagas, and would make cross-project home, search, backup and cost views fan out over an unbounded number of files.
+The host uses one durable SQLite fact database, the main store; rebuildable indexes; content-addressed object stores; and [chat databases](chat-databases.md), which hold saved investigations in files of their own. This page is about the main store. Project identity partitions records inside the fact database rather than splitting it into files: prompt admission, session trees, workflow state, source effects, authorization, artifacts and project deletion cross those boundaries in transactions. Per-project shards of it would replace foreign keys and atomic commits with routing tables and recovery sagas, and would make cross-project home, search, backup and cost views fan out over an unbounded number of files.
 
 Large bytes are content-addressed objects beside SQLite, not table rows. A rebuildable index is never the only copy of a durable fact.
 
@@ -20,7 +20,7 @@ The claim (`internal/hostlock`) records the identity of the engine's lock file a
 
 ## Driver and connection policy
 
-The repository uses one SQLite driver and one store handle, so pragmas do not vary by package. No package opens its own connection to the store: a second opener would bypass transaction composition, schema checks and maintenance coordination.
+The repository uses one SQLite driver and one handle to the main store, so its pragmas do not vary by package. No package opens its own connection to that store: a second opener would bypass transaction composition, schema checks and maintenance coordination.
 
 There is one writer and a bounded pool of read-only readers. The writer uses immediate transactions, so a read-then-write operation queues before it reads and cannot fail on a stale-snapshot upgrade. Readers are read-only at the connection level, so a misplaced mutation fails instead of escaping serialization.
 
@@ -140,7 +140,7 @@ Every durable-history class defaults to keeping history forever. Age and byte-bu
 
 ## Backup and recovery
 
-Backups use SQLite's online backup API and are verified before publication; WAL sidecars are never copied. Before an application or schema change, startup captures a self-contained recovery point; a capture failure leaves the live store untouched.
+Backups use SQLite's online backup API and are verified before publication; WAL sidecars are never copied. Each [chat database](chat-databases.md#files-clearing-and-recovery) is included as a consistent copy, because its saved tables cannot be rebuilt. Before an application or schema change, startup captures a self-contained recovery point; a capture failure leaves the live store untouched.
 
 A backup is the durable installation minus what must be reacquired or configured separately: credentials, MCP definitions and OAuth state, extension desired state, live process tokens, caches and code-loading control files. Durable user choices such as approvals, limits and preferences are restored. The manifest records the format, product and schema identity, exact replacement scope and file hashes; a manifest is a claim, and the extracted bytes are validated independently.
 
@@ -157,7 +157,7 @@ Generated query code (`./task db:sqlc`) serves static SQL that maps cleanly to d
 - `schema.sql` is the complete fresh target; schema changes follow [compatibility](compatibility.md#main-store-durable-db).
 - One operation controls each transaction, and external work never runs under the writer.
 - Command results come from the writer transaction; query freshness never decides command success.
-- One writer serializes all mutations; no package opens its own connection.
+- One writer serializes all mutations; no package opens its own connection to the main store.
 - Store shape, not the marker, decides whether a store is served; unknown shapes are refused without mutation.
 - Durable facts and rebuildable projections stay distinguishable; deletes follow declared lifetimes.
 - Files are deleted on the strength of database rows only while the store claim verifies.

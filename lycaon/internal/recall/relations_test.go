@@ -123,8 +123,8 @@ func TestEveryMintedHandleResolvesToItsMessage(t *testing.T) {
 			if _, old := before[key]; old {
 				continue
 			}
-			if row.MessageId == nil || *row.MessageId != messageID || row.Resolution != "available" {
-				t.Errorf("%s recorded %s, which does not resolve to its message: %+v", tool, key, row)
+			if row.MessageId == nil || *row.MessageId != messageID || row.Resolution != "available" || row.CreatedAt == nil {
+				t.Errorf("%s recorded %s, which does not resolve to its message and a time: %+v", tool, key, row)
 			}
 			minted[key] = messageID
 			if row.HandleId != handle {
@@ -146,6 +146,30 @@ func TestEveryMintedHandleResolvesToItsMessage(t *testing.T) {
 	}
 	if lost != extra {
 		t.Errorf("control: %d records lost their message, want %d", lost, extra)
+	}
+}
+
+// The host knows when it records, so a result that no message holds yet has its
+// time, and the message that holds it later does not change that.
+func TestRecordedResultKeepsTheTimeOfItsRecording(t *testing.T) {
+	tr := newTranscript(t)
+	handle, patched, err := tr.st.Evidence.CommitEvidenceToolResult(t.Context(), coordinatorSession, tr.dataDir, "verify", map[string]any{"path": "notes.txt"}, "one\n")
+	testutil.FailErr(t, "record result", err)
+	read := func() (string, []recordrelations.Incomplete) {
+		rows, gaps, err := tr.readers.Observations(t.Context(), recordrelations.Request{Equal: map[string]any{"handle_id": handle}})
+		testutil.FailErr(t, "read result", err)
+		if len(rows) != 1 || rows[0].CreatedAt == nil {
+			t.Fatalf("result = %+v, want one with a time", rows)
+		}
+		return *rows[0].CreatedAt, gaps
+	}
+	recorded, gaps := read()
+	if len(gaps) != 0 {
+		t.Errorf("a result with a time reports %v", gaps)
+	}
+	tr.deliverHandle(t, coordinatorSession, "verify", patched, handle)
+	if delivered, _ := read(); delivered != recorded {
+		t.Errorf("the message moved the time from %s to %s", recorded, delivered)
 	}
 }
 
@@ -566,11 +590,21 @@ func TestReleasedRecordsWithoutALinkReadAsUnknown(t *testing.T) {
 
 	readers := &recordrelations.Readers{}
 	recall.NewService(opened, filepath.Dir(path)).BindRelations(readers, recall.RelationCaller{ProjectID: project, Topology: recordrelations.Topology{SessionID: session}})
-	rows, _, err := readers.Observations(t.Context(), recordrelations.Request{})
+	rows, gaps, err := readers.Observations(t.Context(), recordrelations.Request{Columns: map[string]bool{"handle_id": true, "created_at": true}})
 	testutil.FailErr(t, "read observations", err)
 	got := map[string]string{}
 	for _, row := range rows {
 		got[row.HandleId] = row.Resolution
+		if known := row.CreatedAt != nil; known != (row.Resolution == "available") {
+			t.Errorf("%s is %s with time %v; only its message knows when", row.HandleId, row.Resolution, row.CreatedAt)
+		}
+	}
+	// A statement that uses the time says that one is unknown; another does not.
+	if len(gaps) != 1 || gaps[0].Subject != "created_at" || gaps[0].Count != 1 {
+		t.Errorf("a read of the time reports %v, want one unknown time", gaps)
+	}
+	if _, gaps, err = readers.Observations(t.Context(), recordrelations.Request{Columns: map[string]bool{"handle_id": true}}); err != nil || len(gaps) != 0 {
+		t.Errorf("a read without the time reports %v, %v", gaps, err)
 	}
 	if want := map[string]string{"read#1": "available", "read#2": "unknown"}; !maps.Equal(got, want) {
 		t.Errorf("released results = %v, want %v", got, want)

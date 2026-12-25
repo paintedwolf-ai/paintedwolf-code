@@ -28,7 +28,7 @@ func changeAreas(comparison udiff.UnifiedDiff) []api.SourceReaderChangeArea {
 	return areas
 }
 
-func lineComparison(before, after string) (udiff.UnifiedDiff, error) {
+func lineComparison(before, after string, contextLines int) (udiff.UnifiedDiff, error) {
 	if before == after {
 		return udiff.UnifiedDiff{}, nil
 	}
@@ -60,17 +60,40 @@ func lineComparison(before, after string) (udiff.UnifiedDiff, error) {
 	for index, change := range changes {
 		edits[index] = udiff.Edit{Start: oldOffsets[change.Start], End: oldOffsets[change.End], New: after[newOffsets[change.ReplStart]:newOffsets[change.ReplEnd]]}
 	}
-	return udiff.ToUnifiedDiff("", "", before, edits, 0)
+	return udiff.ToUnifiedDiff("", "", before, edits, contextLines)
 }
 
 // Counts prepares line changes without syntax, inline spans, or presentation rows.
 func Counts(before, after string) (added, removed int, err error) {
-	comparison, err := lineComparison(normalize(before), normalize(after))
+	comparison, err := lineComparison(normalize(before), normalize(after), 0)
 	if err != nil {
 		return 0, 0, err
 	}
 	added, removed = lineCounts(comparison)
 	return added, removed, nil
+}
+
+const patchContextLines = 3
+
+// Patch returns one file's change as a unified diff.
+func Patch(edit api.FileEditSnapshot) (string, error) {
+	before, from, to := "", "/dev/null", "b/"+edit.Path
+	if edit.Before != nil {
+		before, from = *edit.Before, "a/"+edit.Path
+	}
+	if edit.Deleted {
+		to = "/dev/null"
+	}
+	comparison, err := lineComparison(before, edit.After, patchContextLines)
+	if err != nil {
+		return "", err
+	}
+	comparison.From, comparison.To = from, to
+	if len(comparison.Hunks) == 0 {
+		// An empty file has no lines to show; its headers are its change.
+		return fmt.Sprintf("--- %s\n+++ %s\n", from, to), nil
+	}
+	return comparison.String(), nil
 }
 
 func lineCounts(comparison udiff.UnifiedDiff) (added, removed int) {

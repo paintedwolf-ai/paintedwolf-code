@@ -264,7 +264,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	r.deps.Sessions.Manager.Workers.Workspaces.SetCalls(r.Calls)
 
 	r.Snapshot.Touches = r.deps.Sessions.Manager.Workers.Workspaces.Touches
-	r.Snapshot.ActiveReservations = r.deps.Sessions.Manager.Workers.Workspaces.ReservationEntries
+	r.Snapshot.ActiveReservations = r.deps.Sessions.Manager.Workers.Workspaces.Reservations
 
 	r.deps.Sessions.Manager.SetWorkerQueue(r.deps.Workers.Tasks, r.deps.Workers.Queue, r.deps.Workers.Investigations, r.deps.Workers.Queue.Branches)
 	r.deps.Sessions.Manager.SetWorkerRounds(r.deps.WorkersCfg.RoundPolicy())

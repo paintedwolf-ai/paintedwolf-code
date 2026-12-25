@@ -124,7 +124,7 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 		RootSession:        r.rootSessionKey,
 		PromotePaths:       r.deps.Sessions.Manager.Promotion.PromotePathBoardLines,
 		OverlayMergePlan:   r.deps.Sessions.Manager.Promotion.MergePlan(),
-		ActiveReservations: r.deps.Sessions.Manager.Workers.Workspaces.ReservationEntries,
+		ActiveReservations: r.deps.Sessions.Manager.Workers.Workspaces.Reservations,
 		ChangedSummary:     r.deps.Sessions.Manager.Workers.Digests.ChangedSummary,
 	}); err != nil {
 		return fmt.Errorf("board tools: %w", err)

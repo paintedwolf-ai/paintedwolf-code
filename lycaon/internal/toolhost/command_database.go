@@ -36,7 +36,18 @@ type databaseRelease func() error
 
 func (f databaseRelease) Close() error { return f() }
 
-func recordEmittedPin(out *tools.ToolInvocationOut, pin toolcontract.SourcePin, sink tools.RecordSink, pipe any, dbKind recordrelations.Database, dbOperand, rootID string) {
+// recordDatabases holds the quoted operands of the databases one command read:
+// records.db, and the root database when it opened one.
+type recordDatabases struct{ records, root string }
+
+func (d recordDatabases) operand(rel recordrelations.Relation) string {
+	if rel.Database == recordrelations.RootDatabase {
+		return d.root
+	}
+	return d.records
+}
+
+func recordEmittedPin(out *tools.ToolInvocationOut, pin toolcontract.SourcePin, sink tools.RecordSink, pipe any, databases recordDatabases, rootID string) {
 	relName, id, ok := evidence.ParseRecordSourcePin(pin.SourceID)
 	if !ok {
 		return
@@ -45,15 +56,12 @@ func recordEmittedPin(out *tools.ToolInvocationOut, pin toolcontract.SourcePin, 
 	if !ok || !rel.Evidence.Carried() {
 		return
 	}
-	if rel.Database != dbKind {
-		dbOperand = ""
-	}
 	out.AddEmittedRecordPin(tools.EmittedRecordPin{
 		SourceID:     pin.SourceID,
 		Relation:     relName,
 		EvidenceKind: string(rel.Evidence.Kind),
 		RecordID:     id,
-		Database:     dbOperand,
+		Database:     databases.operand(rel),
 		RootID:       rootID,
 		Sink:         sink,
 		Pipe:         pipe,
@@ -90,10 +98,11 @@ func selectDatabaseOperationMode(ctx context.Context, boundary *sandbox.Boundary
 		return "", false
 	}
 	mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
-	recordsScoped := false
-	if reach, ok := boundary.ProfileRecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), recordrelations.Topology{}); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
-		recordsScoped = true
+	reach, ok := boundary.ProfileRecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), recordrelations.Topology{})
+	if !ok {
+		return "", false
 	}
+	recordsScoped := reach.CommandScope == recordrelations.CommandScopeRecords
 	return commandmode.SelectModeUnder(spec, bound, entry.Records() || recordsScoped || tc.Source.AskMode || tc.Source.ReadOnly || !effects.Allows(mutation))
 }
 
@@ -132,9 +141,11 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 		scope := command.DatabaseScopeFor(dispatch, request)
 		recordsScoped := false
 		if tc := paths.ToolContext(); boundary != nil {
-			if reach, ok := boundary.ProfileRecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), recordrelations.Topology{}); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
-				recordsScoped = true
+			reach, ok := boundary.ProfileRecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), recordrelations.Topology{})
+			if !ok {
+				return command.NativePrepared{}, recordaccess.ErrUnavailable
 			}
+			recordsScoped = reach.CommandScope == recordrelations.CommandScopeRecords
 		}
 		mode, known := commandmode.SelectModeUnder(spec, bound, entry.Records() || recordsScoped || !scope.Writable)
 		if !known {
@@ -176,16 +187,15 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
 				}
 				sink, pipe := tools.RecordSinkFromContext(ctx)
-				dbKind := recordrelations.RootDatabase
-				if entry.Records() {
-					dbKind = recordrelations.RecordsDatabase
+				databases := recordDatabases{records: frame.RecordsOperand()}
+				if !entry.Records() {
+					databases.root, _, _ = frame.Operand(entry.RootID(), entry.Label)
 				}
-				dbOperand, _, _ := frame.Operand(entry.RootID(), entry.Label)
 				rootID := entry.RootID()
 				output := &databaseOutput{
 					sink: streams.Output,
 					onRecordPin: func(pin toolcontract.SourcePin) {
-						recordEmittedPin(tc.Effects.Out, pin, sink, pipe, dbKind, dbOperand, rootID)
+						recordEmittedPin(tc.Effects.Out, pin, sink, pipe, databases, rootID)
 					},
 				}
 				identity := tc.Identity
@@ -277,48 +287,12 @@ func incompleteMeaning(ctx context.Context, result shell.Result) (string, error)
 	})
 }
 
-// databaseBroker is shared by managed command and Portable Python. It never
-// derives an identity, view or storage decision from the guest environment.
+// databaseBroker is shared by managed command and Portable Python. It binds the
+// records this invocation may read to every database it opens.
 func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, frame *workspace.Frame, parser *sourceparse.Parser, budget relation.Budget, execution string, allow bool) (shell.Broker, error) {
-	if frame == nil || execution == "" || memory == nil || tc.Host.Databases != frame {
-		return nil, workspace.ErrUnavailable
-	}
-	retained, err := databaseCacheBudget()
+	base, err := sourceBroker(parent, tc, boundary, catalog, memory, frame, parser, budget, execution, allow)
 	if err != nil {
 		return nil, err
-	}
-	cache, err := frame.SyntaxCache(retained)
-	if err != nil {
-		return nil, err
-	}
-	attach := databaseAnalysis(parent, parser, frame)
-	base, err := frame.StoredBroker(projectpaths.DatabaseDir(tc), allow, func(ctx context.Context, key, rootID string) (relation.Source, io.Closer, error) {
-		for _, r := range tc.Source.Roots {
-			if r.ID != rootID || r.Outside {
-				continue
-			}
-			dir, err := tools.CallerRootDir(tc, r)
-			if err != nil {
-				return nil, nil, workspace.ErrUnavailable
-			}
-			r.Path = dir
-			scope, err := boundary.CompileReadScope(ctx, r.Path, tc.ProfileID())
-			if err != nil {
-				return nil, nil, workspace.ErrUnavailable
-			}
-			revisions := native.ExecutionRevisions{Boundary: boundary, Memory: memory}
-			capture, closeReads := revisions.InventorySources(tc, rootID)
-			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Capture: capture, PinnedAt: time.Now()}
-			source := graph.NewScopedSource(cache, view, parser, budget, attach)
-			return source, databaseRelease(func() error { err := source.Close(); view.Close(); closeReads(); return err }), nil
-		}
-		return nil, nil, workspace.ErrUnavailable
-	})
-	if err != nil {
-		return nil, err
-	}
-	if boundary == nil {
-		return nil, workspace.ErrUnavailable
 	}
 	if tc.Host.BindRecords != nil {
 		if err := tc.Host.BindRecords(parent, &tc); err != nil {
@@ -342,6 +316,46 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 			return nil
 		}
 		return tc.Host.RootRecordReaders(entry.RootID(), incarnation)
+	})
+}
+
+// sourceBroker opens stored databases over the source graph, without records.
+// It never derives an identity, view or storage decision from the guest
+// environment.
+func sourceBroker(parent context.Context, tc tools.ToolContext, boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, frame *workspace.Frame, parser *sourceparse.Parser, budget relation.Budget, execution string, allow bool) (shell.Broker, error) {
+	if boundary == nil || frame == nil || execution == "" || memory == nil || tc.Host.Databases != frame {
+		return nil, workspace.ErrUnavailable
+	}
+	retained, err := databaseCacheBudget()
+	if err != nil {
+		return nil, err
+	}
+	cache, err := frame.SyntaxCache(retained)
+	if err != nil {
+		return nil, err
+	}
+	attach := databaseAnalysis(parent, parser, frame)
+	return frame.StoredBroker(projectpaths.DatabaseDir(tc), allow, func(ctx context.Context, key, rootID string) (relation.Source, io.Closer, error) {
+		for _, r := range tc.Source.Roots {
+			if r.ID != rootID || r.Outside {
+				continue
+			}
+			dir, err := tools.CallerRootDir(tc, r)
+			if err != nil {
+				return nil, nil, workspace.ErrUnavailable
+			}
+			r.Path = dir
+			scope, err := boundary.CompileReadScope(ctx, r.Path, tc.ProfileID())
+			if err != nil {
+				return nil, nil, workspace.ErrUnavailable
+			}
+			revisions := native.ExecutionRevisions{Boundary: boundary, Memory: memory}
+			capture, closeReads := revisions.InventorySources(tc, rootID)
+			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Capture: capture, PinnedAt: time.Now()}
+			source := graph.NewScopedSource(cache, view, parser, budget, attach)
+			return source, databaseRelease(func() error { err := source.Close(); view.Close(); closeReads(); return err }), nil
+		}
+		return nil, nil, workspace.ErrUnavailable
 	})
 }
 

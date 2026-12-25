@@ -18,6 +18,18 @@ const (
 	ReasonInventoryRevisionMoved IncompleteReason = "inventory_revision_moved"
 	ReasonUnobserved             IncompleteReason = "unobserved"
 	ReasonBudget                 IncompleteReason = "budget"
+	// ReasonWithheld says that rows this reader may not see were left out. It
+	// never says which.
+	ReasonWithheld IncompleteReason = "withheld"
+	// ReasonNotRetained says that the detail behind a record is no longer kept.
+	ReasonNotRetained IncompleteReason = "not_retained"
+	// ReasonUnreadable says that a stored record could not be parsed.
+	ReasonUnreadable IncompleteReason = "unreadable"
+	// ReasonNotCompleted says that the work behind an answer ended without a
+	// result.
+	ReasonNotCompleted IncompleteReason = "not_completed"
+	// ReasonNotStarted says that the work an answer needs was never done.
+	ReasonNotStarted IncompleteReason = "not_started"
 )
 
 var incompleteReasons = []IncompleteReason{
@@ -28,6 +40,11 @@ var incompleteReasons = []IncompleteReason{
 	ReasonInventoryRevisionMoved,
 	ReasonUnobserved,
 	ReasonBudget,
+	ReasonWithheld,
+	ReasonNotRetained,
+	ReasonUnreadable,
+	ReasonNotCompleted,
+	ReasonNotStarted,
 }
 
 // ValidIncompleteReason reports whether r is in the closed reason set.
@@ -47,13 +64,13 @@ func (c Completeness) Allows(r IncompleteReason) bool {
 	case DeliveryOnly:
 		return false
 	case RetainedBody:
-		return r == ReasonSettling || r == ReasonUnrecordedHistory
+		return r == ReasonSettling || r == ReasonUnrecordedHistory || r == ReasonWithheld || r == ReasonNotRetained || r == ReasonUnreadable || r == ReasonNotCompleted || r == ReasonNotStarted
 	case LedgerWindow:
-		return r == ReasonSettling || r == ReasonUnrecordedHistory || r == ReasonLedgerUnavailable
+		return r == ReasonSettling || r == ReasonUnrecordedHistory || r == ReasonLedgerUnavailable || r == ReasonWithheld || r == ReasonNotRetained
 	case GitHistory:
 		return r == ReasonShallowHistory || r == ReasonLedgerUnavailable
 	case InventoryRevision:
-		return r == ReasonInventoryRevisionMoved
+		return r == ReasonInventoryRevisionMoved || r == ReasonSettling || r == ReasonWithheld || r == ReasonNotRetained || r == ReasonNotCompleted || r == ReasonNotStarted
 	case HostSnapshot:
 		return r == ReasonUnobserved
 	default:

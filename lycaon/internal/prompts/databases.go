@@ -46,15 +46,18 @@ func (f FolderBinding) Matches(row map[string]any, profile string, standing bool
 type DatabaseCandidate struct {
 	FolderBinding
 	Operand        string
+	Records        string
 	RootGeneration int64
 	Writable       bool
 }
 
 // DatabaseClaim is the only database fact exposed on a workspace row.
-// Operand is already quoted for the command runtime. Index marks the
-// one row that carries the discovery command.
+// Operand and Records, the chat's records database, are already quoted for
+// the command runtime. Index marks the one row that carries the discovery
+// command.
 type DatabaseClaim struct {
 	Operand         string
+	Records         string
 	Index, Writable bool
 }
 
@@ -83,7 +86,7 @@ func DatabaseClaims(reader Reader, rows []map[string]any) []map[string]any {
 func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[string]any {
 	query, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	save, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
-	visible := reader.Valid() && reader.CanReachProgram("sqlite3") && reader.Effects().Allows(query) &&
+	visible := reader.Valid() && reader.CanReachProgram(toolcontract.SessionDatabaseCommand()) && reader.Effects().Allows(query) &&
 		toolschema.SchemaAcceptsField(reader.ProjectedSchema("command"), "command")
 	writable := visible && reader.Effects().Allows(save) && reader.facts["session_mode"] != "ask"
 	out := make([]map[string]any, len(rows))
@@ -104,7 +107,7 @@ func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[str
 			c.RootGeneration != src["database_root_generation"] || c.Operand == "" {
 			continue
 		}
-		row["database"] = DatabaseClaim{Operand: c.Operand, Index: first, Writable: writable && c.Writable}
+		row["database"] = DatabaseClaim{Operand: c.Operand, Records: c.Records, Index: first, Writable: writable && c.Writable}
 		first = false
 	}
 	return out

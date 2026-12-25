@@ -9,10 +9,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (d Deps) readWorkflows(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkflowsRow, error) {
+func (d Deps) readWorkflows(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkflowsRow, []recordrelations.Incomplete, error) {
 	filterID, _ := req.Equal["id"].(string)
 	filterSource, _ := req.Equal["source"].(string)
 	var out []recordrelations.WorkflowsRow
+	unreadable := false
 	appendRow := func(r recordrelations.WorkflowsRow) {
 		if filterID != "" && r.Id != filterID {
 			return
@@ -26,7 +27,7 @@ func (d Deps) readWorkflows(ctx context.Context, req recordrelations.Request) ([
 	if d.WorkflowResolver != nil {
 		bundled, err := d.WorkflowResolver.ListResolved(ctx, d.ActiveRootPath, d.SessionID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, w := range bundled {
 			appendRow(workflowRowFromSummary("bundled", w))
@@ -35,11 +36,12 @@ func (d Deps) readWorkflows(ctx context.Context, req recordrelations.Request) ([
 	if d.WorkflowDrafts != nil && d.SessionID != "" {
 		drafts, err := d.WorkflowDrafts.ListBySession(ctx, d.SessionID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, rec := range drafts {
 			m, err := workflowdef.ParseManifestYAML([]byte(rec.ManifestYAML))
 			if err != nil {
+				unreadable = true
 				continue
 			}
 			appendRow(workflowRowFromSummary("composed", m.Summary()))
@@ -62,7 +64,7 @@ func (d Deps) readWorkflows(ctx context.Context, req recordrelations.Request) ([
 		}
 		return out[i].Id < out[j].Id
 	})
-	return out, nil
+	return out, d.gap(recordrelations.ReasonUnreadable, unreadable), nil
 }
 
 func workflowRowFromSummary(source string, w api.WorkflowSummary) recordrelations.WorkflowsRow {

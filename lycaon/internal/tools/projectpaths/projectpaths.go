@@ -78,7 +78,8 @@ func ResolveWrite(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolConte
 	return resolved, nil
 }
 
-// ResolveReview checks staging scope without applying content-write policy or recording file edits.
+// ResolveReview resolves a path inside the attached roots that the caller may
+// both read and write. It records no edit.
 func ResolveReview(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (Resolved, error) {
 	resolved, err := resolveMutationScope(ctx, b, tctx, modelPath)
 	if err != nil {

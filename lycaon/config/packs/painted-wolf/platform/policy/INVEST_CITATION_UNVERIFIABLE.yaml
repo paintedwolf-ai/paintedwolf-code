@@ -3,7 +3,7 @@ id: INVEST_CITATION_UNVERIFIABLE
 kind: invariant
 on: coordinator.closeout_check
 selector: {}
-requires_facts: [paintedwolf.citation_uncredited_columns, paintedwolf.citation_uncredited_database, paintedwolf.citation_uncredited_query, paintedwolf.citation_uncredited_reason, paintedwolf.citation_uncredited_relation, paintedwolf.citation_unverifiable, paintedwolf.next_steps, paintedwolf.offender_count, paintedwolf.offenders_omitted, paintedwolf.offenders_sample, paintedwolf.surface_execution_mode]
+requires_facts: [paintedwolf.citation_file, paintedwolf.citation_uncredited_columns, paintedwolf.citation_uncredited_database, paintedwolf.citation_uncredited_query, paintedwolf.citation_uncredited_reason, paintedwolf.citation_uncredited_relation, paintedwolf.citation_unverifiable, paintedwolf.next_steps, paintedwolf.offender_count, paintedwolf.offenders_omitted, paintedwolf.offenders_sample, paintedwolf.surface_execution_mode]
 when: paintedwolf.surface_execution_mode == "investigate" && paintedwolf.citation_unverifiable
 effect: block
 x-paintedwolf-category: recoverable
@@ -24,6 +24,7 @@ x-paintedwolf-scenarios:
     vars:
       offender_count: 1
       offenders_omitted: 0
+      citation_file: '"$app/src/a.go"'
       offenders_sample: src/a.go:10 ("paraphrased claim")
   - id: uncredited_transformed
     vars:

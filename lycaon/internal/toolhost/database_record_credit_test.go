@@ -104,10 +104,11 @@ func wireRecordsSQLiteFixture(t *testing.T, readers *recordrelations.Readers) *p
 					Mode: "query",
 					Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 						sink, pipe := tools.RecordSinkFromContext(ctx)
+						databases := recordDatabases{records: `"$db/records.db"`}
 						out := &databaseOutput{
 							sink: streams.Output,
 							onRecordPin: func(pin toolcontract.SourcePin) {
-								recordEmittedPin(tc.Effects.Out, pin, sink, pipe, recordrelations.RecordsDatabase, `"$db/records.db"`, "")
+								recordEmittedPin(tc.Effects.Out, pin, sink, pipe, databases, "")
 							},
 						}
 						res, err := shell.Run(ctx, shell.Invocation{
@@ -119,13 +120,7 @@ func wireRecordsSQLiteFixture(t *testing.T, readers *recordrelations.Readers) *p
 							Budget:      projectpaths.DatabaseBudget{Memory: memory},
 							OperationID: req.Invocation.Identity.ExecutionID,
 						})
-						for _, u := range res.UncreditedRecordReads {
-							tc.Effects.Out.AddUncreditedRecordRead(tools.UncreditedRecordRead{
-								Relation:     u.Relation,
-								EvidenceKind: u.EvidenceKind,
-								Reason:       u.Reason,
-							})
-						}
+						recordDatabaseUncreditedReads(tc.Effects.Out, res.UncreditedRecordReads, "")
 						if err != nil {
 							if witness := out.closure(err); witness != nil {
 								return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, witness
