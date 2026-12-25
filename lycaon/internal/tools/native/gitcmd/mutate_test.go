@@ -378,7 +378,7 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 	cases := []struct {
 		name       string
 		status     git.OperationStatus
-		step       git.StashStep
+		stash      git.StashResult
 		diag       string
 		exitCode   int
 		wantErr    bool
@@ -404,15 +404,23 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 			wantStatus: 2, wantEffect: toolcontract.EffectNone, wantStderr: "stash failed",
 		},
 		{
-			name: "failed_after_the_drop", status: git.OperationFailed, step: git.StashDropped, exitCode: 2,
+			name: "failed_after_the_drop", status: git.OperationFailed, stash: git.StashResult{Step: git.StashDropped}, exitCode: 2,
 			wantStatus: 2, wantEffect: toolcontract.EffectCompleted,
 		},
 		{
-			name: "failed_with_unknown_drop", status: git.OperationFailed, step: git.StashDropUnknown, exitCode: 2,
+			name: "failed_after_dropping_another_entry", status: git.OperationFailed, stash: git.StashResult{Lost: []git.StashEntry{{OID: "deadbeefcafe"}}}, exitCode: 2,
+			wantStatus: 2, wantEffect: toolcontract.EffectCompleted,
+		},
+		{
+			name: "failed_after_putting_another_entry_back", status: git.OperationFailed, stash: git.StashResult{PutBack: "deadbeefcafe"}, exitCode: 2,
+			wantStatus: 2, wantEffect: toolcontract.EffectCompleted,
+		},
+		{
+			name: "failed_with_unknown_drop", status: git.OperationFailed, stash: git.StashResult{Step: git.StashDropUnknown}, exitCode: 2,
 			wantStatus: 2, wantEffect: toolcontract.EffectUnknown,
 		},
 		{
-			name: "failed_at_an_undeclared_step", status: git.OperationFailed, step: git.StashStep("undeclared"), exitCode: 2,
+			name: "failed_at_an_undeclared_step", status: git.OperationFailed, stash: git.StashResult{Step: "undeclared"}, exitCode: 2,
 			wantStatus: 2, wantEffect: toolcontract.EffectUnknown,
 		},
 		{
@@ -435,7 +443,7 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 						Attempted:   true,
 						ExitCode:    tc.exitCode,
 						Diagnostics: tc.diag,
-						Stash:       git.StashResult{Step: tc.step},
+						Stash:       tc.stash,
 					}, nil
 				},
 			}

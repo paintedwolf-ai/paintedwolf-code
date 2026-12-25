@@ -62,6 +62,10 @@ func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out
 func failedEffect(res git.OperationResult) toolcontract.EffectCertainty {
 	switch res.Stash.Step {
 	case git.StashUntouched:
+		if res.Stash.PutBack != "" || len(res.Stash.Lost) > 0 {
+			// Git dropped the entry of another command instead.
+			return toolcontract.EffectCompleted
+		}
 		return toolcontract.EffectNone
 	case git.StashPartlyApplied, git.StashApplied, git.StashDropped:
 		return toolcontract.EffectCompleted
