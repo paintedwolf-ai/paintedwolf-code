@@ -60,7 +60,7 @@ func TestRequestsNameTheDatabasesOfHeldFolders(t *testing.T) {
 		req := requests[len(requests)-1]
 		current, err := h.Store.Sessions.Get(ctx, sess.ID)
 		testutil.FailErr(t, "reload session", err)
-		if bad := oracle.check(t, req, h.Sessions.Manager.Profiles.ForSession(ctx, current)); len(bad) != 0 {
+		if bad := oracle.check(t, req, sessionToolProfiles(t, ctx, h, current)); len(bad) != 0 {
 			t.Errorf("the request names what it does not offer: %v", bad)
 		}
 		if slices.ContainsFunc(req.Tools, func(m tools.ToolMeta) bool { return m.Name == "python" }) {
