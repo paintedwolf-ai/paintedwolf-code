@@ -39,7 +39,7 @@ func extractObservedNotices(msgs []api.Message) map[string]observedNotice {
 		if !messageview.IsHistoryCoverageNotice(m) {
 			continue
 		}
-		from, through, _ := parseCoverageNoticeInterval(m)
+		from, through, _ := coverageNoticeInterval(m)
 		digest, _ := fittedMessageDigest(m)
 		sid := "history:" + m.ID
 		out[sid] = observedNotice{sourceID: sid, from: from, through: through, digest: digest}

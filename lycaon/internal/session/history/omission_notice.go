@@ -4,7 +4,6 @@ import (
 	"context"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -15,8 +14,7 @@ import (
 )
 
 // omissionSignalPrefix starts the HostSignalID of a request's history omission
-// notice. formatOmissionSignal and parseOmissionSignal are its only formatter
-// and parser.
+// notice. formatOmissionSignal is its only formatter.
 const omissionSignalPrefix = "history-omission:"
 
 func effectiveRecallAvailable(ctx context.Context, recallAvailable func(context.Context, *api.Session) bool, sess *api.Session) bool {
@@ -31,23 +29,6 @@ func formatOmissionSignal(from, through int64) string {
 		return ""
 	}
 	return omissionSignalPrefix + strconv.FormatInt(from, 10) + ":" + strconv.FormatInt(through, 10)
-}
-
-func parseOmissionSignal(signalID string) (int64, int64, bool) {
-	rest, ok := strings.CutPrefix(signalID, omissionSignalPrefix)
-	if !ok {
-		return 0, 0, false
-	}
-	fromStr, throughStr, ok := strings.Cut(rest, ":")
-	if !ok {
-		return 0, 0, false
-	}
-	from, err1 := strconv.ParseInt(fromStr, 10, 64)
-	through, err2 := strconv.ParseInt(throughStr, 10, 64)
-	if err1 != nil || err2 != nil || from <= 0 || through < from {
-		return 0, 0, false
-	}
-	return from, through, true
 }
 
 func recallReach(ctx context.Context, recallAvailable bool) toolreach.Request {
@@ -126,31 +107,13 @@ func renderOmissionNoticesForIntervals(ctx context.Context, recall bool, interva
 	return out, nil
 }
 
-// parseCoverageNoticeInterval returns the inclusive [from, through] ordinal
-// interval for a history coverage notice, preferring the structured interval on
-// RequestAssembly and falling back to the host-written HostSignalID or bounded
-// ID when transient assembly state is absent.
-func parseCoverageNoticeInterval(msg api.Message) (int64, int64, bool) {
+// coverageNoticeInterval returns the structured inclusive [from, through]
+// ordinal interval carried on a history coverage frame.
+func coverageNoticeInterval(msg api.Message) (int64, int64, bool) {
 	if msg.RequestAssembly.OmittedFromOrd > 0 && msg.RequestAssembly.OmittedThroughOrd >= msg.RequestAssembly.OmittedFromOrd {
 		return msg.RequestAssembly.OmittedFromOrd, msg.RequestAssembly.OmittedThroughOrd, true
 	}
-	if from, through, ok := parseOmissionSignal(msg.HostSignalID); ok {
-		return from, through, true
-	}
-	rest, ok := strings.CutPrefix(msg.ID, historyCoverageNoticeID+":")
-	if !ok {
-		return 0, 0, false
-	}
-	fromStr, throughStr, ok := strings.Cut(rest, ":")
-	if !ok {
-		return 0, 0, false
-	}
-	from, err1 := strconv.ParseInt(fromStr, 10, 64)
-	through, err2 := strconv.ParseInt(throughStr, 10, 64)
-	if err1 != nil || err2 != nil || from <= 0 || through < from {
-		return 0, 0, false
-	}
-	return from, through, true
+	return 0, 0, false
 }
 
 func mergeOmissionIntervals(raw []modelcall.HistoryOmissionInterval) []modelcall.HistoryOmissionInterval {
@@ -200,7 +163,7 @@ func postViewOmissionNotices(ctx context.Context, recall bool, notices []api.Mes
 		hasAuthority     bool
 	)
 	for _, n := range notices {
-		from, through, ok := parseCoverageNoticeInterval(n)
+		from, through, ok := coverageNoticeInterval(n)
 		if !ok {
 			unparseable = append(unparseable, n)
 			continue
@@ -237,7 +200,7 @@ func insertHistoryCoverageNotices(history []api.Message, notices []api.Message, 
 	out := slices.Clone(history)
 	for _, notice := range notices {
 		targetAfter := fallbackTailOrd
-		if _, through, ok := parseOmissionSignal(notice.HostSignalID); ok {
+		if _, through, ok := coverageNoticeInterval(notice); ok {
 			targetAfter = through + 1
 		}
 		at := 0

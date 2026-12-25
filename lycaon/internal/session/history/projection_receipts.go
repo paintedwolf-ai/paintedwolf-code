@@ -102,7 +102,7 @@ func snapshotCoverageNotices(rows []api.Message) []coverageNoticeSnapshot {
 		if !messageview.IsHistoryCoverageNotice(row) {
 			continue
 		}
-		from, through, _ := parseCoverageNoticeInterval(row)
+		from, through, _ := coverageNoticeInterval(row)
 		digest, _ := fittedMessageDigest(row)
 		out = append(out, coverageNoticeSnapshot{
 			sourceID: "history:" + row.ID,
