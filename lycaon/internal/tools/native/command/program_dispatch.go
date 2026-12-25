@@ -456,9 +456,9 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		return d.refuseArgv(ctx, spec, request, err, streams)
 	}
 	// A tool the registry offers for the command runs as itself, and every
-	// other stage runs under its command's own identity, natively or hosted:
-	// the registry's ProgramStageTool, which the pre-run review also decides
-	// each reached stage under.
+	// other stage runs under its command's own identity: the registry's
+	// ProgramStageTool, which the pre-run review also decides each reached
+	// stage under. An operation without a tool acts on the program itself.
 	tool := prepared.Tool
 	if tool == "" {
 		tool = operation.Tool
@@ -469,14 +469,12 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	var operationDef toolcontract.OperationDefinition
 	if definition, ok := d.run.registry.ProgramStageOperation(tool, spec.Name); ok {
 		operationDef = offeredProgramDefinition(tool, definition.Operation, operation.SecretSlots)
-	} else if tool == spec.Name {
+	} else {
 		var err error
 		operationDef, err = toolcontract.CatalogCommandOperation(spec, d.run.catalog.Language.Limits)
 		if err != nil {
 			return refusedResult(policycode.CommandPlatformUnavailable), err
 		}
-	} else {
-		return d.invokeHosted(ctx, spec, prepared, request, streams)
 	}
 	bound, err := toolcontract.BindOperation(operationDef, request.Invocation, spec.Name, mode, d.childEffectSet(ctx, spec, mode, request))
 	if err != nil {
