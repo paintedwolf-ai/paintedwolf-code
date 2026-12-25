@@ -507,6 +507,10 @@ func TestEachRoundOpensItsOwnCheckpointInASharedLane(t *testing.T) {
 	if _, manifest, _, err := session.OpenTaskCheckpointStore(unreadable, ""); !errors.Is(err, readErr) {
 		t.Fatalf("unreadable round opened %q with err=%v, want %v", manifest.CheckpointID, err, readErr)
 	}
+	roots := []projectroot.RootRef{{ID: "primary", Label: "primary", Path: primary, IsPrimary: true}}
+	if err := session.RevalidateTaskCheckpointPreview(t.Context(), unreadable, roots, &checkpoint.PromotionPreview{CheckpointID: "chk-round-1"}); !errors.Is(err, readErr) {
+		t.Fatalf("revalidate unreadable round err=%v, want %v", err, readErr)
+	}
 }
 
 // The primary root is the one the project marks primary, wherever its id sorts.

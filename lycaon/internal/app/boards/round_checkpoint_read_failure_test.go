@@ -134,4 +134,7 @@ func TestRoundCheckpointReadFailureRefusesLanding(t *testing.T) {
 	if _, manifest, _, _, err := session.NewTaskCheckpointPromoter(round1Task, roots, ""); err == nil || !strings.Contains(err.Error(), job1) {
 		t.Fatalf("failed round read promoted %q with err=%v, want error naming %s", manifest.CheckpointID, err, job1)
 	}
+	if err := session.RevalidateTaskCheckpointPreview(ctx, round1Task, roots, &checkpoint.PromotionPreview{CheckpointID: "chk-round-1"}); err == nil || !strings.Contains(err.Error(), job1) {
+		t.Fatalf("failed round read revalidated with err=%v, want error naming %s", err, job1)
+	}
 }
