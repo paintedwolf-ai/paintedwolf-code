@@ -109,6 +109,9 @@ func Create(ctx context.Context, opts CreateOpts, destPath string) (Manifest, er
 			return Manifest{}, err
 		}
 	}
+	if err := capturePlacedLayouts(ctx, opts.ConfigDir, tmpDir, snapshot, files); err != nil {
+		return Manifest{}, err
+	}
 	if err := pinWorkerRecoveryClosure(ctx, tmpDir, files); err != nil {
 		return Manifest{}, err
 	}
@@ -129,6 +132,13 @@ func Create(ctx context.Context, opts CreateOpts, destPath string) (Manifest, er
 	}
 
 	if err := collectPlacedBranchTrees(ctx, opts.ConfigDir, files, branches, maxArchiveEntries); err != nil {
+		return Manifest{}, err
+	}
+	// A volume can leave while its trees are read.
+	if err := branches.verifyPresent(opts.ConfigDir); err != nil {
+		return Manifest{}, err
+	}
+	if err := describeMountedTrees(opts.ConfigDir, tmpDir, files, branches); err != nil {
 		return Manifest{}, err
 	}
 

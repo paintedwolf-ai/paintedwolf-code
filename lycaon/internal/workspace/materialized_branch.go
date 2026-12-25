@@ -33,8 +33,11 @@ func BranchUsesCheckpoints(branchRoot string) bool {
 	return err == nil && (meta.PreparationKind == adapter.PreparationMounted || meta.SelectionReason != "")
 }
 
+// errBranchWithoutBase reports a branch whose own changes cannot be told from its sources.
+var errBranchWithoutBase = errors.New("worker branch has no view to capture through")
+
 // materializedBranchLostItsView reports a materialized branch with no manifest to capture through,
-// as a restored backup leaves one: its metadata comes back without its base.
+// as a backup of a mounted branch leaves one: its tree comes back without a base.
 func materializedBranchLostItsView(branchRoot string) bool {
 	if adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(branchRoot)) {
 		return true
@@ -547,6 +550,10 @@ func reopenForRead(ctx context.Context, branchRoot, manifest string) (*adapter.P
 
 func materializedDivergencePaths(ctx context.Context, branchRoot string) ([]string, bool, error) {
 	view, ok, err := materializedViewOf(ctx, branchRoot)
+	if !ok && err == nil && materializedBranchLostItsView(branchRoot) {
+		// Unknown changes must not read as none: a round without changes gives its branch up.
+		return nil, true, fmt.Errorf("%w: %s", errBranchWithoutBase, branchRoot)
+	}
 	if !ok || err != nil {
 		return nil, ok, err
 	}

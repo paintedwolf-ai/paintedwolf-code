@@ -41,32 +41,17 @@ func pinWorkerRecoveryClosure(ctx context.Context, tmpDir string, files map[stri
 func validateWorkerCheckpoints(ctx context.Context, snapshot db.DBTX, files map[string]archiveSource, leftInPlace func(root string) bool) error {
 	ctx, closeClosureSession := ensureGitClosureSession(ctx)
 	defer closeClosureSession()
-	rows, err := snapshot.QueryContext(ctx, `SELECT DISTINCT workspace_relpath FROM worker_jobs WHERE workspace_relpath IS NOT NULL AND workspace_relpath != '' AND (workspace_overlay_id IS NULL OR workspace_overlay_id = '')`)
+	branches, err := unsealedBranches(ctx, snapshot)
 	if err != nil {
 		return fmt.Errorf("backup: query worker jobs for checkpoint validation: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
 
-	var roots []string
-	for rows.Next() {
-		var root string
-		if err := rows.Scan(&root); err != nil {
-			return err
-		}
-		if branchTreeRoot(root) != root {
-			return &InvalidError{Detail: "invalid retained worker branch root"}
-		}
+	visitState := sessionFileVisitState(ctx)
+	for _, branch := range branches {
+		root := branch.root
 		if leftInPlace(root) {
 			continue
 		}
-		roots = append(roots, root)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-
-	visitState := sessionFileVisitState(ctx)
-	for _, root := range roots {
 		metaRel := root + ".meta/state.json"
 		metaSrc, ok := files[metaRel]
 		if !ok || metaSrc.kind != fileKindRegular {

@@ -33,6 +33,8 @@ type CoordinatorConfig struct {
 	WriteHook       func(dir, name string, raw []byte) error
 }
 
+const journalsDirName = "journals"
+
 // Coordinator manages durable worker lifecycle journals, mount identities, inventory, and retention.
 type Coordinator struct {
 	cfg            CoordinatorConfig
@@ -58,7 +60,7 @@ func NewCoordinator(cfg CoordinatorConfig) (*Coordinator, error) {
 	}
 	c := &Coordinator{
 		cfg:            cfg,
-		journalsDir:    filepath.Join(cfg.RootDir, "journals"),
+		journalsDir:    filepath.Join(cfg.RootDir, journalsDirName),
 		mountsDir:      filepath.Join(cfg.RootDir, "mounts"),
 		interruptedDir: filepath.Join(cfg.RootDir, "interrupted"),
 		retentionDir:   filepath.Join(cfg.RootDir, "retention"),
@@ -120,7 +122,17 @@ func (c *Coordinator) LoadWorkerJournal(workerID string) (WorkerLifecycleJournal
 }
 
 func loadWorkerJournalLocked(c *Coordinator, workerID string) (WorkerLifecycleJournal, error) {
-	p := filepath.Join(c.journalsDir, workerID+".json")
+	return readWorkerJournal(c.journalsDir, workerID)
+}
+
+// ReadWorkerJournal reads a worker's journal from the coordinator storage under rootDir without
+// opening a coordinator there.
+func ReadWorkerJournal(rootDir, workerID string) (WorkerLifecycleJournal, error) {
+	return readWorkerJournal(filepath.Join(rootDir, journalsDirName), workerID)
+}
+
+func readWorkerJournal(journalsDir, workerID string) (WorkerLifecycleJournal, error) {
+	p := filepath.Join(journalsDir, workerID+".json")
 	raw, err := os.ReadFile(p)
 	if err != nil {
 		return WorkerLifecycleJournal{}, err

@@ -42,7 +42,12 @@ func (s *Storage) handleBackup(w http.ResponseWriter, r *http.Request) {
 	}, archivePath)
 	if err != nil {
 		if errors.Is(err, backup.ErrCaptureIncomplete) {
-			s.responses.Fail(w, wire.ApiErrorCodeBackupIncomplete, "the backup could not capture every durable file")
+			var details map[string]any
+			var away *backup.VolumeUnavailableError
+			if errors.As(err, &away) {
+				details = map[string]any{"reason": "volume_unavailable", "volume": away.Volume}
+			}
+			s.responses.FailDetails(w, wire.ApiErrorCodeBackupIncomplete, details, "the backup could not capture every durable file")
 			s.responses.Logger.WarnContext(r.Context(), "backup capture incomplete", "error", err)
 			return
 		}

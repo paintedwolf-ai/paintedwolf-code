@@ -1,9 +1,26 @@
 surfaces: [http]
 notification: {tier: non_catastrophic, scope: session}
+context_schema:
+  optional:
+    - reason
+    - volume
 title: Backup could not be completed
 message: >-
+  {% if reason == "volume_unavailable" -%}
+  Unfinished worker changes are on the drive {{ volume }}, which is not connected.
+  {%- else -%}
   The backup could not include all retained data. Some files were missing,
   unreadable, or changed during capture.
+  {%- endif %}
 suggested_action: >-
+  {% if reason == "volume_unavailable" -%}
+  Connect the drive, then try again.
+  {%- else -%}
   Let active changes finish, then try again. If this repeats, export diagnostics
   from Settings → Advanced → Diagnostics.
+  {%- endif %}
+scenarios:
+  - id: default
+    vars: {}
+  - id: drive_not_connected
+    vars: {reason: volume_unavailable, volume: /Volumes/Work}

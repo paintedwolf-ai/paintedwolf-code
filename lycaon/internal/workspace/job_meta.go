@@ -56,6 +56,15 @@ type JobMeta struct {
 	JobMetaLineage
 }
 
+// AsPlainTree describes a copy of a mounted branch's tree. The copy holds every file itself, and
+// neither a mount nor the view's private layer goes with it.
+func (m JobMeta) AsPlainTree() JobMeta {
+	m.AdapterID, m.PreparationKind, m.VisibilityMode = adapter.AdapterEagerCopy, adapter.PreparationMaterialized, adapter.VisibilityFixed
+	m.PendingGitInit, m.AdapterFacts = false, nil
+	m.ViewID, m.PreparedViewID, m.JournalPath = "", "", ""
+	return m
+}
+
 func hasLayeredV2Fields(m JobMeta) bool {
 	return m.AdapterID != "" || m.PreparationKind != "" || m.VisibilityMode != "" ||
 		m.CopiedEntries != 0 || m.CopiedBytes != 0 ||

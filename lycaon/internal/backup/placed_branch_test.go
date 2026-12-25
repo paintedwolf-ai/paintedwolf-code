@@ -57,26 +57,20 @@ func newPlacedJob(t *testing.T) placedJob {
 	logical := filepath.Join(enginepaths.WorkerBranchesRootUnder(root), placedKey, "job")
 	testutil.FailErr(t, "write logical layout", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(logical), meta))
 
-	registerPlacedBranch(t, root, folder, placedKey+"/job")
-	return placedJob{
-		database: database, root: root, folder: folder, tree: tree,
-		opts: backup.CreateOpts{ConfigDir: root, DBPath: filepath.Join(root, "store.db"), SQLDB: database, AppVersion: "test", SchemaUserVersion: db.SchemaVersion},
-	}
-}
-
-// registerPlacedBranch records folder, on a volume of its own, as the place of branch.
-func registerPlacedBranch(t *testing.T, root, folder, branch string) {
-	t.Helper()
 	marker, err := json.Marshal(map[string]any{"format_version": 1, "id": "here", "state_key": enginepaths.ProjectKey(root)})
 	testutil.FailErr(t, "encode marker", err)
 	testutil.FailErr(t, "write marker", os.WriteFile(filepath.Join(folder, "placement.json"), marker, 0o600))
 	registry, err := json.Marshal(map[string]any{
 		"format_version": 1,
 		"folders":        []map[string]any{{"id": "here", "path": folder, "volume_root": filepath.Dir(folder), "kind": "volume_root"}},
-		"branches":       map[string]string{branch: "here"},
+		"branches":       map[string]string{placedKey + "/job": "here"},
 	})
 	testutil.FailErr(t, "encode registry", err)
 	testutil.FailErr(t, "write registry", os.WriteFile(filepath.Join(root, enginepaths.WorkerPlacementsFileName), registry, 0o600))
+	return placedJob{
+		database: database, root: root, folder: folder, tree: tree,
+		opts: backup.CreateOpts{ConfigDir: root, DBPath: filepath.Join(root, "store.db"), SQLDB: database, AppVersion: "test", SchemaUserVersion: db.SchemaVersion},
+	}
 }
 
 func TestBackupCarriesAPlacedUnsealedTreeToItsLogicalAddress(t *testing.T) {

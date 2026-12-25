@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 
@@ -25,30 +24,37 @@ type workerCheckpointMeta struct {
 	ParentCheckpointIDs       []string `json:"parent_checkpoint_ids"`
 }
 
-// branchTreeKept reports a branch whose tree was not evicted. A tree missing
-// from another volume was evicted only if that volume can be read.
+// branchTreeKept reports a branch whose tree is there or cannot be looked for. Only a tree that is
+// missing from a readable place was evicted; anything else in its place is for verifyPresent to judge.
 func branchTreeKept(configDir, branchRel string) (bool, error) {
 	physical, err := workerplacement.PhysicalFromLogical(configDir, branchRel)
 	if err != nil {
 		return false, err
 	}
-	info, err := os.Lstat(physical)
-	if err == nil {
-		return info.IsDir() && info.Mode()&os.ModeSymlink == 0, nil
-	}
-	if !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(physical); !errors.Is(err, os.ErrNotExist) {
 		return true, nil
 	}
-	placed, err := workerplacement.PlacedBranches(configDir)
-	if err != nil {
+	placed, ok, err := workerplacement.LookupBranch(configDir, branchRel)
+	if err != nil || !ok {
 		return false, err
 	}
-	return slices.ContainsFunc(placed, func(branch workerplacement.PlacedBranch) bool {
-		return branch.Root == physical && !branch.Available
-	}), nil
+	if !placed.Available {
+		return true, nil
+	}
+	// The volume may have come back between the two questions.
+	_, err = os.Lstat(physical)
+	return !errors.Is(err, os.ErrNotExist), nil
 }
 
 func readWorkerCheckpointMetaOnDisk(configDir, branchRel string) (workerCheckpointMeta, bool) {
+	if placed, ok, err := workerplacement.LookupBranch(configDir, branchRel); err != nil {
+		return workerCheckpointMeta{}, false
+	} else if ok {
+		meta, err := placedLayout(configDir, branchRel, placed)
+		return workerCheckpointMeta{
+			LastPublishedCheckpointID: meta.LastPublishedCheckpointID, CheckpointStoreDir: meta.CheckpointStoreDir, ParentCheckpointIDs: meta.ParentCheckpointIDs,
+		}, err == nil
+	}
 	metaPath := filepath.Join(configDir, filepath.FromSlash(branchRel+".meta/state.json"))
 	raw, err := os.ReadFile(metaPath)
 	if err != nil {

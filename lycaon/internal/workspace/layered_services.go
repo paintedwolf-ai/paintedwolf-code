@@ -257,7 +257,7 @@ func PublishBranchCheckpoint(ctx context.Context, branchRoot string) (handled bo
 	}
 	if materializedBranchLostItsView(branchRoot) {
 		// An empty baseline would seal the whole tree as this worker's change.
-		return true, fmt.Errorf("worker branch %s has no view to capture through", branchRoot)
+		return true, fmt.Errorf("%w: %s", errBranchWithoutBase, branchRoot)
 	}
 	return false, nil
 }

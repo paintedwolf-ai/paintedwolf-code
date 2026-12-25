@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -23,9 +22,10 @@ type branchCapture struct {
 // unsealedBranch is a worker branch a job without a captured overlay names.
 type unsealedBranch struct {
 	root string
-	// open means a round on the branch has not completed. Its work is only in
-	// the tree: a published checkpoint may belong to an earlier round.
-	open bool
+	// incomplete means a round on the branch has not completed. Its work may be
+	// only in the tree, since a published checkpoint may belong to an earlier
+	// round. Failed and canceled count: the store does not say what they published.
+	incomplete bool
 }
 
 func unsealedBranches(ctx context.Context, database db.DBTX) ([]unsealedBranch, error) {
@@ -41,7 +41,7 @@ func unsealedBranches(ctx context.Context, database db.DBTX) ([]unsealedBranch, 
 	var branches []unsealedBranch
 	for rows.Next() {
 		var branch unsealedBranch
-		if err := rows.Scan(&branch.root, &branch.open); err != nil {
+		if err := rows.Scan(&branch.root, &branch.incomplete); err != nil {
 			return nil, err
 		}
 		if branchTreeRoot(branch.root) != branch.root {
@@ -70,7 +70,7 @@ func unsealedBranchTrees(ctx context.Context, configDir string, database db.DBTX
 			if !kept && branchDeclaresPublishedCheckpoint(configDir, branch.root) {
 				continue
 			}
-			if !branch.open && hasVerifiedPublishedCheckpointWithState(ctx, configDir, branch.root, visitState) {
+			if !branch.incomplete && hasVerifiedPublishedCheckpointWithState(ctx, configDir, branch.root, visitState) {
 				continue
 			}
 		}
@@ -95,7 +95,7 @@ func unsealedBranchTreesInFiles(ctx context.Context, configDir string, database 
 				if err != nil {
 					return selection, err
 				}
-				if !kept || !branch.open && verifyCheckpointChainInFiles(ctx, branch.root, cid, files, visitState) == nil {
+				if !kept || !branch.incomplete && verifyCheckpointChainInFiles(ctx, branch.root, cid, files, visitState) == nil {
 					continue
 				}
 			}
@@ -189,68 +189,34 @@ func (s branchCapture) names() []string {
 }
 
 // placedRoots lists selected trees that live in a placement folder on this device.
-func (s branchCapture) placedRoots(dataDir string) (map[string]string, error) {
-	placed := map[string]string{}
+func (s branchCapture) placedRoots(dataDir string) (map[string]workerplacement.PlacedBranch, error) {
+	placed := map[string]workerplacement.PlacedBranch{}
 	for root := range s.roots {
-		physical, err := workerplacement.PhysicalFromLogical(dataDir, root)
+		branch, ok, err := workerplacement.LookupBranch(dataDir, root)
 		if err != nil {
 			return nil, err
 		}
-		if physical != filepath.Join(dataDir, filepath.FromSlash(root)) {
-			placed[root] = physical
+		if ok {
+			placed[root] = branch
 		}
 	}
 	return placed, nil
 }
 
-// collectPlacedBranchTrees adds placed unsealed trees under their logical address,
-// where restore expects them. Their real layout record replaces the state-folder
-// one, which always says the tree is absent.
+// collectPlacedBranchTrees adds placed unsealed trees, with the base their changes are derived
+// from, under their logical address, where restore expects them.
 func collectPlacedBranchTrees(ctx context.Context, dataDir string, files map[string]archiveSource, branches branchCapture, entryLimit int) error {
 	placed, err := branches.placedRoots(dataDir)
 	if err != nil {
 		return err
 	}
-	for root, physical := range placed {
-		err := filepath.WalkDir(physical, func(path string, entry fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if err := ctx.Err(); err != nil {
+	for root, branch := range placed {
+		// A placement folder mirrors the state folder below its own root.
+		for _, dir := range []string{root, root + enginepaths.JobMetaDirSuffix} {
+			if err := collectDurableDir(ctx, branch.Folder.Path, dir, files, branches, entryLimit); err != nil {
 				return err
 			}
-			if entry.IsDir() {
-				return nil
-			}
-			info, err := entry.Info()
-			if err != nil {
-				return err
-			}
-			kind := fileKindRegular
-			if info.Mode()&os.ModeSymlink != 0 {
-				kind = fileKindSymlink
-			} else if !info.Mode().IsRegular() {
-				return fmt.Errorf("durable path is not a regular file: %s", path)
-			}
-			if len(files)+1 >= entryLimit {
-				return fmt.Errorf("archive contains too many entries")
-			}
-			rel, err := filepath.Rel(physical, path)
-			if err != nil {
-				return err
-			}
-			files[root+"/"+filepath.ToSlash(rel)] = archiveSource{path: path, kind: kind, mode: info.Mode().Perm()}
-			return nil
-		})
-		if err != nil {
-			return fmt.Errorf("%w: walk placed worker tree: %w", ErrCaptureIncomplete, err)
 		}
-		meta := enginepaths.MetaDirForBranchRoot(physical) + "/state.json"
-		info, err := os.Lstat(meta)
-		if err != nil {
-			return fmt.Errorf("%w: placed worker layout: %w", ErrCaptureIncomplete, err)
-		}
-		files[root+enginepaths.JobMetaDirSuffix+"/state.json"] = archiveSource{path: meta, kind: fileKindRegular, mode: info.Mode().Perm()}
 	}
 	return nil
 }
@@ -269,10 +235,17 @@ func (s branchCapture) withoutPlaced(dataDir string) (branchCapture, error) {
 }
 
 func (s branchCapture) verifyPresent(dataDir string) error {
+	placed, err := s.placedRoots(dataDir)
+	if err != nil {
+		return err
+	}
 	for root := range s.roots {
-		physical, err := workerplacement.PhysicalFromLogical(dataDir, root)
-		if err != nil {
-			return err
+		physical := filepath.Join(dataDir, filepath.FromSlash(root))
+		if branch, ok := placed[root]; ok {
+			if !branch.Available {
+				return &VolumeUnavailableError{Volume: branch.Folder.VolumeRoot}
+			}
+			physical = branch.Root
 		}
 		info, err := os.Lstat(physical)
 		if err != nil {

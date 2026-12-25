@@ -272,14 +272,44 @@ func PhysicalBranchRoot(stateRoot, projectKey, jobID string) (root string, place
 	return filepath.Join(folder.BranchesRoot(), projectKey, jobID), true, nil
 }
 
-// PhysicalFromLogical resolves a stored worker-branches/<key>/<job> address.
-func PhysicalFromLogical(stateRoot, rel string) (string, error) {
+func splitLogical(rel string) (projectKey, jobID string, ok bool) {
 	parts := strings.Split(filepath.ToSlash(rel), "/")
 	if len(parts) != 3 || parts[0] != enginepaths.WorkerBranchesDirName {
+		return "", "", false
+	}
+	return parts[1], parts[2], true
+}
+
+// PhysicalFromLogical resolves a stored worker-branches/<key>/<job> address.
+func PhysicalFromLogical(stateRoot, rel string) (string, error) {
+	projectKey, jobID, ok := splitLogical(rel)
+	if !ok {
 		return filepath.Join(stateRoot, filepath.FromSlash(rel)), nil
 	}
-	root, _, err := PhysicalBranchRoot(stateRoot, parts[1], parts[2])
+	root, _, err := PhysicalBranchRoot(stateRoot, projectKey, jobID)
 	return root, err
+}
+
+// LookupBranch returns the placed branch a stored worker-branches/<key>/<job> address names, and
+// whether its folder can be read right now. ok is false for a branch in the state folder.
+func LookupBranch(stateRoot, rel string) (branch PlacedBranch, ok bool, err error) {
+	projectKey, jobID, ok := splitLogical(rel)
+	if !ok {
+		return PlacedBranch{}, false, nil
+	}
+	root, placed, err := PhysicalBranchRoot(stateRoot, projectKey, jobID)
+	if err != nil || !placed {
+		return PlacedBranch{}, false, err
+	}
+	registry, err := Load(stateRoot)
+	if err != nil {
+		return PlacedBranch{}, false, err
+	}
+	folder, ok := registry.folder(registry.Branches[BranchKey(projectKey, jobID)])
+	if !ok {
+		return PlacedBranch{}, false, nil
+	}
+	return PlacedBranch{ProjectKey: projectKey, JobID: jobID, Root: root, Folder: folder, Available: Reachable(folder)}, true, nil
 }
 
 // LogicalFromPhysical returns the stored address of a tree, in the state folder
