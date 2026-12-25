@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scan"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
@@ -149,7 +148,7 @@ func isMintedHandle(s string) bool { return strings.Contains(s, "#") }
 // coordinatorKicks renders every non-phase coordinator kick: the canonical
 // fixture across every coordinator authority, and each further fixture across
 // one recipient per distinct reader.
-func (k *kickSweep) coordinatorKicks(ctx context.Context, anchorReg *anchor.Registry, kicks []string, reps []coordRep) error {
+func (k *kickSweep) coordinatorKicks(ctx context.Context, anchorReg *anchor.Registry, kicks []string, reps []*coordinatorRecipient) error {
 	for _, kick := range kicks {
 		if slices.ContainsFunc(phaseKickPrefixes, func(p string) bool { return strings.HasPrefix(kick, p) }) {
 			continue
@@ -170,7 +169,8 @@ func (k *kickSweep) coordinatorKicks(ctx context.Context, anchorReg *anchor.Regi
 	return nil
 }
 
-func (k *kickSweep) coordinatorKick(ctx context.Context, kick string, envBase map[string]any, cr coordRep) error {
+func (k *kickSweep) coordinatorKick(ctx context.Context, kick string, envBase map[string]any, recipient *coordinatorRecipient) error {
+	cr := recipient.coordRep
 	if kick == "coordinator-closeout" && !surface.SurfaceDeliversReport(cr.state.TurnProfile.SurfaceID) {
 		return nil
 	}
@@ -184,8 +184,11 @@ func (k *kickSweep) coordinatorKick(ctx context.Context, kick string, envBase ma
 	}
 	if kick == "coordinator-process-finished" {
 		// The settled handle stays live, so its control tools stay projected.
-		_, held := envBase["held_call_handle"]
-		auth, err := hoststate.FreezeTurnAuthorityWithResources(ctx, cr.state, toolcontract.ResourcePresence{CommandJobs: !held, HeldCalls: held})
+		settled := recipient.jobSettled
+		if _, held := envBase["held_call_handle"]; held {
+			settled = recipient.heldCallSettled
+		}
+		auth, err := settled()
 		if err != nil {
 			return err
 		}
@@ -196,7 +199,7 @@ func (k *kickSweep) coordinatorKick(ctx context.Context, kick string, envBase ma
 	var nextTurn *toolvocabtest.ActorAuthority
 	data := maps.Clone(envBase)
 	if kick == "coordinator-turn-closeout" || kick == "session-agent-enabled" {
-		closeR, err := closeoutTurnReader(cr.state, false)
+		closeR, err := recipient.closeoutReader()
 		if err != nil {
 			return err
 		}
@@ -252,12 +255,13 @@ func (k *kickSweep) coordinatorKick(ctx context.Context, kick string, envBase ma
 // fixture across every worker authority and each further fixture across one
 // worker per distinct reader.
 func (k *kickSweep) workerKicks(ctx context.Context, anchorReg *anchor.Registry, kicks []string, allReps []workerRep) error {
-	var reps []workerRep
+	var holding []workerRep
 	for _, wr := range allReps {
 		if wr.auth.Reader.Held()["complete_leg"] {
-			reps = append(reps, wr)
+			holding = append(holding, wr)
 		}
 	}
+	reps := newWorkerRecipients(holding)
 	distinct := distinctReaderIndexes(len(reps), func(i int) prompts.Reader { return reps[i].auth.Reader })
 	for _, kick := range kicks {
 		for envIdx, envBase := range k.envelopes(anchorReg, kick) {
@@ -275,7 +279,8 @@ func (k *kickSweep) workerKicks(ctx context.Context, anchorReg *anchor.Registry,
 	return nil
 }
 
-func (k *kickSweep) workerKick(ctx context.Context, kick string, envBase map[string]any, wr workerRep) error {
+func (k *kickSweep) workerKick(ctx context.Context, kick string, envBase map[string]any, recipient *workerRecipient) error {
+	wr := recipient.workerRep
 	if !kickOccurrenceProducible(kick, envBase, wr.auth.Reader, wr.auth.Offered) {
 		return nil
 	}
@@ -285,7 +290,7 @@ func (k *kickSweep) workerKick(ctx context.Context, kick string, envBase map[str
 	var followup *toolvocabtest.ActorAuthority
 	data := maps.Clone(envBase)
 	if closeout {
-		closeR, err := workerCloseoutReader(wr.ws)
+		closeR, err := recipient.closeoutReader()
 		if err != nil {
 			return err
 		}
