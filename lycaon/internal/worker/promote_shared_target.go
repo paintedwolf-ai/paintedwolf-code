@@ -91,7 +91,8 @@ func (s *MergeService) previewWithChoices(ctx context.Context, work promoteWork,
 }
 
 // keptWithResolutions asks the preview which changes stay out because of what the resolutions keep,
-// and states them as drops. It also returns all choices as a checkpoint takes them. expanded are the resolutions with each dropped folder spelled out.
+// and states them as drops. It also returns all choices as a checkpoint takes them; expanded holds
+// the resolutions with each dropped folder spelled out.
 func (s *MergeService) keptWithResolutions(ctx context.Context, work promoteWork, resolutions, expanded []api.WorkerPromoteResolution, allowed map[string]struct{}) (map[string]checkpoint.ConflictResolution, []api.WorkerPromoteResolution, error) {
 	if work.checkpointID == "" || len(resolutions) == 0 {
 		return nil, nil, nil

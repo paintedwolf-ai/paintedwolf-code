@@ -838,7 +838,11 @@ func makeLandingState(t *testing.T, dir, was, state, who string) {
 // what was kept as it was, takes away and changes only what the worker's result names, and lands
 // nothing where it is refused. Undone, it leaves the project as it was.
 func TestLandingChangesOnlyWhatItNames(t *testing.T) {
-	landingChangesOnlyWhatItNames(t, func(t *testing.T) string { return t.TempDir() }, func(name string) string { return name })
+	name := func(s string) string { return s }
+	if layeredfs.ProbeNameFolding(t.TempDir()).Case {
+		name = strings.ToLower
+	}
+	landingChangesOnlyWhatItNames(t, func(t *testing.T) string { return t.TempDir() }, name)
 }
 
 // The same on a volume that takes two spellings for one name.
@@ -850,7 +854,11 @@ func TestLandingChangesOnlyWhatItNamesWhereCaseIsIgnored(t *testing.T) {
 	if !layeredfs.ProbeNameFolding(volume.Dir(t, "probe")).Case {
 		t.Skip("this volume does not ignore case")
 	}
-	landingChangesOnlyWhatItNames(t, func(t *testing.T) string { return volume.Dir(t, filepath.Base(t.Name())) }, strings.ToLower)
+	landingChangesOnlyWhatItNames(t, func(t *testing.T) string {
+		dir := volume.Dir(t, filepath.Base(t.Name()))
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		return dir
+	}, strings.ToLower)
 }
 
 func landingChangesOnlyWhatItNames(t *testing.T, project func(*testing.T) string, name func(string) string) {
@@ -1036,10 +1044,8 @@ func landCases(t *testing.T, source string, cases []landingCase, name func(strin
 		}
 		switch c.choice {
 		case api.WorkerPromoteResolutionActionKeepTheirs:
-			if name(path) == path && c.worker == landingRespelled || c.worker != landingRespelled {
-				if want, got := worker[path], after[path]; want.Kind != got.Kind || !bytes.Equal(want.Bytes, got.Bytes) {
-					t.Errorf("%+v: the worker's %s %q was chosen and %s %q landed", c, want.Kind, want.Bytes, got.Kind, got.Bytes)
-				}
+			if want, got := at(worker, path), at(after, path); want.Kind != got.Kind || !bytes.Equal(want.Bytes, got.Bytes) {
+				t.Errorf("%+v: the worker's %s %q was chosen and %s %q landed", c, want.Kind, want.Bytes, got.Kind, got.Bytes)
 			}
 		case api.WorkerPromoteResolutionActionKeepBoth:
 			if got := at(after, path); at(before, path).Kind != "dir" && string(got.Bytes) != landingMerged {
