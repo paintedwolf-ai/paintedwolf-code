@@ -48,6 +48,12 @@ func TestRefusalEndsTheProcessWaitWithItsReport(t *testing.T) {
 	if !loop.Waits.IsSleeping("s1") {
 		t.Fatal("another job's refusal ended the wait")
 	}
+	if ticket := loop.Nudges.NudgeProcessRefused(t.Context(), "", "command-1", anchor.Envelope{}); ticket != nil {
+		t.Fatalf("empty session refusal returned ticket %+v", ticket)
+	}
+	if got := processWakeReport(t.Context(), anchor.ProcessRefused, anchor.Envelope{}); got != "" {
+		t.Fatalf("nil CommandRefusal report = %q, want empty", got)
+	}
 	report := "handle=command-1 state=running\nsandbox_refusals:\n- network-bind /tmp/u.sock (limactl) count=1 recovery=host_execution"
 	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "command-1", anchor.Envelope{CommandRefusal: func(context.Context) string { return report }})
 	testutil.WaitFor(t, "the refusal report is delivered", func() bool { return len(delivered()) == 1 })
