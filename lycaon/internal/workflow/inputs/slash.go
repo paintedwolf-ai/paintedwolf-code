@@ -2,6 +2,7 @@ package inputs
 
 import (
 	"context"
+	"errors"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	"github.com/lycaon/lycaon/internal/workflow/lifecycle"
 	"github.com/lycaon/lycaon/internal/workflow/publication"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/slash"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -84,10 +86,15 @@ func (m *SlashCommands) trySlashExit(ctx context.Context, sessionID, text, submi
 		Content:   strings.TrimSpace(text),
 		CreatedAt: time.Now().UTC(),
 	}}
-	if err := m.Transcript.StampAndAppendMessages(ctx, sessionID, userMsgs...); err != nil {
+	// A restart runs the command again when its message is stored but the
+	// workflow has not ended.
+	err = m.Transcript.StampAndAppendMessages(ctx, sessionID, userMsgs...)
+	switch {
+	case err == nil:
+		m.Transcript.PublishAppends(ctx, sessionID, userMsgs...)
+	case !errors.Is(err, store.ErrDuplicateMessageID):
 		return nil, true, err
 	}
-	m.Transcript.PublishAppends(ctx, sessionID, userMsgs...)
 	run, err := m.Controls.Exit(ctx, sessionID, active.ID, active.Revision, reason)
 	if err != nil {
 		return nil, true, err
