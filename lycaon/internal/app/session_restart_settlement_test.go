@@ -63,14 +63,14 @@ func TestServeRecoveryRunsHealthyChatAlongsideUnreadableAndSealedPrompts(t *test
 		seed := testdbfixture.OpenPath(t, cfg.DBPath)
 		now := time.Now().UTC().Format(time.RFC3339Nano)
 		for _, tc := range []struct {
-			sessionID, submissionID, inputJSON string
+			sessionID, scratchName, submissionID, inputJSON string
 		}{
-			{"corrupt-chat", "sub-corrupt", `"not-a-prompt-input"`},
-			{"sealed-chat", "sub-sealed", `"pw-recovery-v1:AAAA"`},
-			{"healthy-chat", "sub-healthy", string(healthyRaw)},
+			{"corrupt-chat", "corruptaaa", "sub-corrupt", `"not-a-prompt-input"`},
+			{"sealed-chat", "sealedaaaa", "sub-sealed", `"pw-recovery-v1:AAAA"`},
+			{"healthy-chat", "healthyaaa", "sub-healthy", string(healthyRaw)},
 		} {
 			testdbseed.InsertSession(t, seed, tc.sessionID, testdbseed.DefaultProjectID)
-			_, err := seed.ExecContext(t.Context(), `UPDATE sessions SET scratch_name = ? WHERE id = ?`, tc.sessionID, tc.sessionID)
+			_, err := seed.ExecContext(t.Context(), `UPDATE sessions SET scratch_name = ? WHERE id = ?`, tc.scratchName, tc.sessionID)
 			testutil.FailErr(t, "set scratch_name for "+tc.sessionID, err)
 			testdbseed.BindSessionWorkspace(t, seed, tc.sessionID, workspaceDirs[tc.sessionID])
 			_, err = seed.ExecContext(t.Context(),
