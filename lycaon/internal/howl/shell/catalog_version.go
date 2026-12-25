@@ -3,6 +3,8 @@ package shell
 import (
 	"context"
 	"fmt"
+
+	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 )
 
 // catalogVersion names the layout of a saved database. It advances with an
@@ -42,7 +44,7 @@ func (s *workspaceStore) openCatalog(ctx context.Context) error {
 	if err := s.acquireWriter(ctx); err != nil {
 		return err
 	}
-	if err := s.boundary(ctx, "BEGIN IMMEDIATE"); err != nil {
+	if err := sqlconn.Change(ctx, s.c, "BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
 	// Another connection may have written before the lock was taken.
@@ -56,7 +58,7 @@ func (s *workspaceStore) openCatalog(ctx context.Context) error {
 		return err
 	}
 	if err := s.publish(ctx, []string{s.leases["main"].RootID}, func() error {
-		return s.boundary(ctx, "COMMIT")
+		return sqlconn.Change(ctx, s.c, "COMMIT")
 	}); err != nil {
 		return err
 	}
