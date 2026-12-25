@@ -248,7 +248,7 @@ func TestPendingMutationsIsolatesDamagedRow(t *testing.T) {
 		testutil.FailErr(t, "create mutation "+m.ID, f.store.InsertMutation(ctx, m))
 	}
 	database := f.store.db.(*db.Store)
-	_, err := database.ExecContext(ctx, `UPDATE editor_mutations SET content = ? WHERE id = ?`, sealedEditor+"corrupt-payload", "mut-bad")
+	_, err := database.ExecContext(ctx, `UPDATE editor_mutations SET draft_revision = 'damaged' WHERE id = ?`, "mut-bad")
 	testutil.FailErr(t, "corrupt mutation content", err)
 
 	got, err := f.store.PendingMutations(ctx)
