@@ -503,19 +503,8 @@ func TestQueuedRefusalReflectsLiveCommandExitAtWorkerDelivery(t *testing.T) {
 			bg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
 			mgr.SetBackgroundRegistry(bg)
 
-			handle, err := bg.StartPipeline(ctx, bgprocess.PipelineSpec{
-				SessionID:  worker.ID,
-				ProjectID:  testdbseed.DefaultProjectID,
-				Mode:       bgprocess.JobModeBackground,
-				OriginTool: "command",
-				Runner:     hostcmd.NewRunner(),
-				Request: hostcmd.Request{
-					Launch:     hostexec.HostLaunch("refusal live exit fixture"),
-					ProjectDir: t.TempDir(),
-					Stages:     []hostexec.Stage{{Name: "sh", Args: []string{"-c", "sleep 30"}}},
-				},
-			})
-			testutil.FailErr(t, "start background command", err)
+			handle, lease, _ := startRefusalProgram(t, bg, worker.ID)
+			lease.setRefusals(refusalObservation().Refusals)
 
 			// Refusal arrives while command is running and worker is not waiting yet.
 			mgr.Processes.HandleCommandRefusal(ctx, bgprocess.RefusalNotice{

@@ -14,7 +14,7 @@ func TestRefusalNoticePublishesOnlyUnshownRefusals(t *testing.T) {
 	}})
 	lease := &recordingLease{}
 	proc := &Process{
-		Handle: "job", SessionID: "session", running: true, mode: JobModeBackground,
+		Handle: "job", SessionID: "session", kind: processKindProgram, running: true, mode: JobModeBackground,
 		processIOState: processIOState{originTool: "command"},
 		processConfinementState: processConfinementState{
 			boundary: confine.Boundary{Applied: true},
@@ -73,6 +73,7 @@ func TestRefusalNoticeStaysQuietForInvisibleOrEndedJobs(t *testing.T) {
 			}})
 			lease := &recordingLease{}
 			lease.refuse("signal", "", confine.RecoverProcessControl)
+			tc.proc.kind = processKindProgram
 			tc.proc.program.live = []StageLease{lease}
 			r.Output.offerRefusals(t.Context(), tc.proc)
 			if tc.proc.refusals.count() != 0 {
@@ -114,7 +115,7 @@ func TestRefusalNoticeRetainsDetachedProcessContext(t *testing.T) {
 	}})
 	lease := &recordingLease{}
 	lease.refuse("signal", "", confine.RecoverProcessControl)
-	proc := &Process{running: true, processConfinementState: processConfinementState{program: programStages{live: []StageLease{lease}}}}
+	proc := &Process{kind: processKindProgram, running: true, processConfinementState: processConfinementState{program: programStages{live: []StageLease{lease}}}}
 	r.Output.offerRefusals(process, proc)
 	if published == nil || published.Value(contextKey{}) != "process-owner" || published.Err() != nil {
 		t.Fatalf("refusal notice lost its process context: %v", published)
@@ -128,7 +129,7 @@ func TestConfirmRefusalsDeliveredImmediatelyOffersRemainder(t *testing.T) {
 	}})
 	lease := &recordingLease{}
 	proc := &Process{
-		Handle: "job", SessionID: "session", running: true, mode: JobModeBackground,
+		Handle: "job", SessionID: "session", kind: processKindProgram, running: true, mode: JobModeBackground,
 		processIOState: processIOState{originTool: "command"},
 		processConfinementState: processConfinementState{
 			boundary: confine.Boundary{Applied: true},
