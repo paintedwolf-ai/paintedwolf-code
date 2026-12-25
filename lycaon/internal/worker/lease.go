@@ -61,7 +61,9 @@ func recoverExpiredWorkerJobs(ctx context.Context, queue WorkerQueue, ids []stri
 			continue
 		}
 		if won {
-			if current, ok := queue.Get(id); ok && current.Status.IsUnsuccessful() {
+			if current, ok, err := queue.ReadTask(ctx, id); err != nil {
+				errs = append(errs, fmt.Errorf("read recovered worker %s: %w", id, err))
+			} else if ok && current.Status.IsUnsuccessful() {
 				recovered = append(recovered, *current)
 			}
 		}
@@ -89,7 +91,9 @@ func recoverCancellations(ctx context.Context, queue *SQLQueue) ([]api.WorkerTas
 			errs = append(errs, fmt.Errorf("recover worker %s cancellation: %w", id, err))
 			continue
 		}
-		if task, ok := queue.Get(id); ok && task.Status == api.WorkerStatusCanceled {
+		if task, ok, err := queue.ReadTask(ctx, id); err != nil {
+			errs = append(errs, fmt.Errorf("read stopped worker %s: %w", id, err))
+		} else if ok && task.Status == api.WorkerStatusCanceled {
 			recovered = append(recovered, *task)
 		}
 	}
