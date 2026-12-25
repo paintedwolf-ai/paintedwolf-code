@@ -9,7 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // DeclarationState records whether a file's persisted declarations are complete.
@@ -137,10 +138,12 @@ func (s Scope) Mask() int {
 	return mask
 }
 
-// FileStamp captures modified and metadata-change timestamps for revision identity.
+// FileStamp captures modified/change timestamps and file identity for revision keys.
 type FileStamp struct {
 	Modified int64
 	Changed  int64
+	Device   uint64
+	Inode    uint64
 }
 
 // BoundaryFunc identifies a lazy indexing boundary for a root-relative path.
@@ -225,7 +228,6 @@ type fileRecord struct {
 	parserVersion string
 	state         DeclarationState
 	errorMsg      string
-	verifiedSeq   uint64
 	writeGen      uint64
 }
 
@@ -235,22 +237,20 @@ type fileUpdate struct {
 	revisionKey string
 	state       DeclarationState
 	errorMsg    string
-	verifiedSeq uint64
 	writeGen    uint64
 	rows        []DeclarationRow
-	// openedInfo and readBytes are held for pre-publish identity/revision recheck.
-	openedInfo os.FileInfo
-	readBytes  int64
+	// openedInfo, readBytes, and contentHash are held for pre-publish
+	// identity, revision, and bounded content validation.
+	openedInfo     os.FileInfo
+	readBytes      int64
+	contentHash    [32]byte
+	hasContentHash bool
 }
 
 // DiscoveredFile is one regular file discovered from a clean index or root walk.
 type DiscoveredFile struct {
 	Path        string
 	RevisionKey string
-	// CatalogMetaOnly is true when discovered from an index (size:mtime prefix)
-	// rather than live os.Lstat (size:mtime:ctime:mode).
-	CatalogMetaOnly bool
-	Size            int64
 }
 
 // fileIssue records an errored or oversized file entry from decl_files_issues.
@@ -298,14 +298,12 @@ func sortRows(rows []DeclarationRow) {
 	slices.SortFunc(rows, CompareDeclarationOrder)
 }
 
-// FormatRevisionKey formats a canonical revision key (size:mtime:ctime:mode).
+// FormatRevisionKey formats a canonical revision key (size:mtime:ctime:mode:dev:ino).
 func FormatRevisionKey(info os.FileInfo, stamp FileStamp) string {
-	return fmt.Sprintf("%d:%d:%d:%x", info.Size(), stamp.Modified, stamp.Changed, uint32(info.Mode()))
-}
-
-// CatalogMetaPrefix formats the (size:mtime:) prefix used by index-discovered files.
-func CatalogMetaPrefix(size int64, modTime time.Time) string {
-	return fmt.Sprintf("%d:%d:", size, modTime.UnixNano())
+	if stamp.Device == 0 && stamp.Inode == 0 {
+		stamp.Device, stamp.Inode, _ = fspath.StatDevIno(info)
+	}
+	return fmt.Sprintf("%d:%d:%d:%x:%d:%d", info.Size(), stamp.Modified, stamp.Changed, uint32(info.Mode()), stamp.Device, stamp.Inode)
 }
 
 // PathInSubtree reports whether rel is equal to or nested under subtree.

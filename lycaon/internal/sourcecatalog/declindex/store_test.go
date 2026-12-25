@@ -229,7 +229,6 @@ func TestApplyUpdatesOlderGenerationCannotOverwriteNewer(t *testing.T) {
 		path:        "race.go",
 		revisionKey: "rev-2",
 		state:       DeclarationStateComplete,
-		verifiedSeq: 2,
 		writeGen:    gen2,
 		rows: []DeclarationRow{{
 			Name: "NewGen", FoldKey: "newgen", Kind: "function", Path: "race.go", Line: 1, Ordinal: 0, RevisionKey: "rev-2",
@@ -241,7 +240,6 @@ func TestApplyUpdatesOlderGenerationCannotOverwriteNewer(t *testing.T) {
 		path:        "race.go",
 		revisionKey: "rev-1",
 		state:       DeclarationStateComplete,
-		verifiedSeq: 1,
 		writeGen:    gen1,
 		rows: []DeclarationRow{{
 			Name: "OldGen", FoldKey: "oldgen", Kind: "function", Path: "race.go", Line: 1, Ordinal: 0, RevisionKey: "rev-1",
@@ -334,7 +332,6 @@ func TestApplyUpdatesFastInsertMultiBatchAndReadFileBounded(t *testing.T) {
 			path:        rel,
 			revisionKey: "rev-1",
 			state:       DeclarationStateComplete,
-			verifiedSeq: 1,
 			writeGen:    gen,
 			rows: []DeclarationRow{{
 				Name: name, FoldKey: strings.ToLower(name), Kind: "function", Path: rel, Line: 1, Ordinal: 0, RevisionKey: "rev-1",
@@ -394,7 +391,6 @@ func TestApplyUpdatesOverlappingScansBothOrdersAndCancel(t *testing.T) {
 			path:        path,
 			revisionKey: rev,
 			state:       DeclarationStateComplete,
-			verifiedSeq: gen,
 			writeGen:    gen,
 			rows: []DeclarationRow{{
 				Name: name, FoldKey: strings.ToLower(name), Kind: "function", Path: path, Line: 1, Ordinal: 0, RevisionKey: rev,
@@ -480,7 +476,6 @@ func TestFinalizeResultReportsUncoveredOnConcurrentRemovalAndExtraDrafts(t *test
 		path:        "a.go",
 		revisionKey: "rev-a",
 		state:       DeclarationStateComplete,
-		verifiedSeq: 1,
 		writeGen:    gen,
 		rows: []DeclarationRow{{
 			Name: "Alpha", FoldKey: "alpha", Kind: "function", Path: "a.go", Line: 1, Ordinal: 0, RevisionKey: "rev-a",
@@ -535,7 +530,7 @@ func TestApplyUpdatesBatchDisjointnessLaterChunkOverlapAndDuplicates(t *testing.
 	makeUpd := func(path, sym string, gen uint64) fileUpdate {
 		return fileUpdate{
 			path: path, revisionKey: "rev-" + sym, state: DeclarationStateComplete,
-			verifiedSeq: 1, writeGen: gen,
+			writeGen: gen,
 			rows: []DeclarationRow{{
 				Name: sym, FoldKey: strings.ToLower(sym), Kind: "function", Path: path, Line: 1, Ordinal: 0, RevisionKey: "rev-" + sym,
 			}},

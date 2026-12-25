@@ -2,6 +2,7 @@ package declindex
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -23,14 +24,33 @@ const (
 	defaultDeclForegroundBatchSize = 512
 )
 
-// declRevisionMatches compares a stored revision_key (size:mtime:ctime:mode)
-// against a discovered file's RevisionKey.
-func declRevisionMatches(stored string, f DiscoveredFile) bool {
-	if !f.CatalogMetaOnly {
-		return stored == f.RevisionKey
+// fileRecordFresh reports whether a persisted file record is still valid for f
+// under parserVersion, given this process's verified sequence for f.Path and the
+// required invalidation sequence.
+func fileRecordFresh(
+	rec fileRecord,
+	ok bool,
+	parserVersion string,
+	verifiedSeq uint64,
+	requiredSeq uint64,
+	f DiscoveredFile,
+	osRoot *os.Root,
+	stampOf func(os.FileInfo) FileStamp,
+) bool {
+	if !ok || rec.parserVersion != parserVersion || verifiedSeq < requiredSeq {
+		return false
 	}
-	// Catalog entries carry (size, mtime) without ctime; stored keys are size:mtime:ctime:mode.
-	return strings.HasPrefix(stored, f.RevisionKey)
+	if f.RevisionKey != "" {
+		return rec.revisionKey == f.RevisionKey
+	}
+	if osRoot == nil {
+		return false
+	}
+	info, err := osRoot.Lstat(filepath.FromSlash(f.Path))
+	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	return rec.revisionKey == FormatRevisionKey(info, stampOf(info))
 }
 
 // scanBatches scans stale files in bounded batches using root-relative held
@@ -157,6 +177,7 @@ func scanBatches(
 		chunk := stale[start:end]
 
 		var currentFiles map[string]fileRecord
+		var verifiedByPath map[string]uint64
 		if !existingEmpty || store.genSeq.Load() != scanGen {
 			chunkPaths := make([]string, len(chunk))
 			for i, f := range chunk {
@@ -167,10 +188,11 @@ func scanBatches(
 			if err != nil {
 				return finishPipeline(err)
 			}
+			verifiedByPath = store.snapshotVerifiedPaths(chunkPaths)
 		}
 
 		updates, chunkScanned, cancelErr := scanChunk(
-			ctx, osRoot, opener, chunk, currentFiles, parserVersion, verifiedSeq, scanGen, maxBytes, extractor, m.stampOf, scanWorkers,
+			ctx, osRoot, opener, chunk, currentFiles, verifiedByPath, parserVersion, verifiedSeq, scanGen, maxBytes, extractor, m.stampOf, scanWorkers,
 		)
 		scanned += chunkScanned
 
@@ -194,6 +216,7 @@ func scanChunk(
 	opener *rootFileOpener,
 	chunk []DiscoveredFile,
 	currentFiles map[string]fileRecord,
+	verifiedByPath map[string]uint64,
 	parserVersion string,
 	verifiedSeq uint64,
 	scanGen uint64,
@@ -209,13 +232,11 @@ func scanChunk(
 			if err := ctx.Err(); err != nil {
 				return updates, scanned, err
 			}
-			if rec, ok := currentFiles[f.Path]; ok &&
-				rec.parserVersion == parserVersion &&
-				rec.verifiedSeq >= verifiedSeq &&
-				declRevisionMatches(rec.revisionKey, f) {
+			rec, ok := currentFiles[f.Path]
+			if fileRecordFresh(rec, ok, parserVersion, verifiedByPath[f.Path], verifiedSeq, f, osRoot, stampOf) {
 				continue
 			}
-			u := scanOneFile(ctx, osRoot, opener, f, extractor, stampOf, verifiedSeq, scanGen, maxBytes)
+			u := scanOneFile(ctx, osRoot, opener, f, extractor, stampOf, scanGen, maxBytes)
 			if err := ctx.Err(); err != nil {
 				return updates, scanned, err
 			}
@@ -243,13 +264,11 @@ func scanChunk(
 					return
 				}
 				f := chunk[i]
-				if rec, ok := currentFiles[f.Path]; ok &&
-					rec.parserVersion == parserVersion &&
-					rec.verifiedSeq >= verifiedSeq &&
-					declRevisionMatches(rec.revisionKey, f) {
+				rec, ok := currentFiles[f.Path]
+				if fileRecordFresh(rec, ok, parserVersion, verifiedByPath[f.Path], verifiedSeq, f, osRoot, stampOf) {
 					continue
 				}
-				u := scanOneFile(ctx, osRoot, opener, f, extractor, stampOf, verifiedSeq, scanGen, maxBytes)
+				u := scanOneFile(ctx, osRoot, opener, f, extractor, stampOf, scanGen, maxBytes)
 				if ctx.Err() != nil {
 					return
 				}
@@ -374,8 +393,8 @@ func recheckFileBeforePublish(osRoot *os.Root, opener *rootFileOpener, u fileUpd
 		}
 		return ReasonConcurrentModification, err
 	}
+	defer func() { _ = f.Close() }()
 	fInfo, statErr := f.Stat()
-	_ = f.Close()
 	if statErr != nil {
 		return ReasonConcurrentModification, statErr
 	}
@@ -385,7 +404,25 @@ func recheckFileBeforePublish(osRoot *os.Root, opener *rootFileOpener, u fileUpd
 	if !os.SameFile(u.openedInfo, fInfo) {
 		return ReasonConcurrentModification, fmt.Errorf("opened identity changed before publication: %s", u.path)
 	}
-	return validateRecheckedMetadata(u.path, u.openedInfo, u.readBytes, lstatInfo, fInfo, stampOf)
+	if reason, err := validateRecheckedMetadata(u.path, u.openedInfo, u.readBytes, lstatInfo, fInfo, stampOf); err != nil {
+		return reason, err
+	}
+	if u.hasContentHash {
+		hasher := sha256.New()
+		n, copyErr := io.Copy(hasher, io.LimitReader(f, u.readBytes+1))
+		if copyErr != nil {
+			return ReasonConcurrentModification, copyErr
+		}
+		if n != u.readBytes {
+			return ReasonConcurrentModification, fmt.Errorf("file size changed before publication: %s", u.path)
+		}
+		var sum [32]byte
+		copy(sum[:], hasher.Sum(nil))
+		if sum != u.contentHash {
+			return ReasonConcurrentModification, fmt.Errorf("file content changed before publication: %s", u.path)
+		}
+	}
+	return "", nil
 }
 
 // validateRecheckedMetadata compares both the Lstat snapshot and the reopened
@@ -420,7 +457,6 @@ func scanOneFile(
 	f DiscoveredFile,
 	extractor DeclarationExtractor,
 	stampOf func(os.FileInfo) FileStamp,
-	verifiedSeq uint64,
 	writeGen uint64,
 	maxBytes int64,
 ) fileUpdate {
@@ -432,7 +468,6 @@ func scanOneFile(
 			revisionKey: f.RevisionKey,
 			state:       DeclarationStateError,
 			errorMsg:    err.Error(),
-			verifiedSeq: verifiedSeq,
 			writeGen:    writeGen,
 		}
 	}
@@ -442,7 +477,6 @@ func scanOneFile(
 			revisionKey: FormatRevisionKey(lstatInfo, stampOf(lstatInfo)),
 			state:       DeclarationStateError,
 			errorMsg:    "symlink or non-regular file refused",
-			verifiedSeq: verifiedSeq,
 			writeGen:    writeGen,
 		}
 	}
@@ -453,7 +487,6 @@ func scanOneFile(
 			revisionKey: FormatRevisionKey(lstatInfo, stampOf(lstatInfo)),
 			state:       DeclarationStateError,
 			errorMsg:    err.Error(),
-			verifiedSeq: verifiedSeq,
 			writeGen:    writeGen,
 		}
 	}
@@ -466,7 +499,6 @@ func scanOneFile(
 			revisionKey: FormatRevisionKey(lstatInfo, stampOf(lstatInfo)),
 			state:       DeclarationStateError,
 			errorMsg:    err.Error(),
-			verifiedSeq: verifiedSeq,
 			writeGen:    writeGen,
 		}
 	}
@@ -477,7 +509,6 @@ func scanOneFile(
 			revisionKey: revKey,
 			state:       DeclarationStateError,
 			errorMsg:    "file identity changed during open",
-			verifiedSeq: verifiedSeq,
 			writeGen:    writeGen,
 		}
 	}
@@ -491,7 +522,6 @@ func scanOneFile(
 			revisionKey: revKey,
 			state:       DeclarationStateError,
 			errorMsg:    err.Error(),
-			verifiedSeq: verifiedSeq,
 			writeGen:    writeGen,
 		}
 	}
@@ -501,7 +531,6 @@ func scanOneFile(
 			revisionKey: revKey,
 			state:       DeclarationStateOversized,
 			errorMsg:    fmt.Sprintf("file exceeds declaration byte ceiling (%d bytes)", maxBytes),
-			verifiedSeq: verifiedSeq,
 			writeGen:    writeGen,
 		}
 	}
@@ -520,42 +549,45 @@ func scanOneFile(
 			revisionKey: revKey,
 			state:       DeclarationStateError,
 			errorMsg:    msg,
-			verifiedSeq: verifiedSeq,
 			writeGen:    writeGen,
 		}
 	}
+	contentHash := sha256.Sum256(data)
 	if !ext.Supported || len(ext.Declarations) == 0 {
 		return fileUpdate{
-			path:        f.Path,
-			revisionKey: revKey,
-			state:       DeclarationStateEmpty,
-			verifiedSeq: verifiedSeq,
-			writeGen:    writeGen,
-			openedInfo:  openedInfo,
-			readBytes:   int64(len(data)),
+			path:           f.Path,
+			revisionKey:    revKey,
+			state:          DeclarationStateEmpty,
+			writeGen:       writeGen,
+			openedInfo:     openedInfo,
+			readBytes:      int64(len(data)),
+			contentHash:    contentHash,
+			hasContentHash: true,
 		}
 	}
 	rows := buildExtractedRows(f.Path, revKey, ext.Declarations)
 	if len(rows) == 0 {
 		return fileUpdate{
-			path:        f.Path,
-			revisionKey: revKey,
-			state:       DeclarationStateEmpty,
-			verifiedSeq: verifiedSeq,
-			writeGen:    writeGen,
-			openedInfo:  openedInfo,
-			readBytes:   int64(len(data)),
+			path:           f.Path,
+			revisionKey:    revKey,
+			state:          DeclarationStateEmpty,
+			writeGen:       writeGen,
+			openedInfo:     openedInfo,
+			readBytes:      int64(len(data)),
+			contentHash:    contentHash,
+			hasContentHash: true,
 		}
 	}
 	return fileUpdate{
-		path:        f.Path,
-		revisionKey: revKey,
-		state:       DeclarationStateComplete,
-		verifiedSeq: verifiedSeq,
-		writeGen:    writeGen,
-		rows:        rows,
-		openedInfo:  openedInfo,
-		readBytes:   int64(len(data)),
+		path:           f.Path,
+		revisionKey:    revKey,
+		state:          DeclarationStateComplete,
+		writeGen:       writeGen,
+		rows:           rows,
+		openedInfo:     openedInfo,
+		readBytes:      int64(len(data)),
+		contentHash:    contentHash,
+		hasContentHash: true,
 	}
 }
 
