@@ -458,7 +458,7 @@ describe("WorkerTranscript", () => {
   });
 
   it.each([
-    { merge: "judged", broken_paths: ["pkg/broken.go"], shows: "worker-coordination-broken" },
+    { merge: "judged", broken_paths: ["pkg/broken.go"] as string[], shows: "worker-coordination-broken" },
     { merge: "unknown", shows: "worker-coordination-merge-unknown" },
     { merge: "pending", shows: undefined },
   ] as const)("shows how a $merge result merges", ({ shows, ...outlook }) => {
