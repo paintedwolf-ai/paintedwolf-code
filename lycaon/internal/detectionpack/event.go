@@ -118,8 +118,8 @@ type ActionObservation struct {
 	// ProcessEffectReach is indexed like the process events, so one stage's
 	// local proof never covers a neighboring process.
 	ProcessEffectReach []string
-	// Plan is the executor's resolved argv, one entry of stage lines per
-	// execution group; it splits processes instead of CommandLine. Empty for pty keystrokes.
+	// Plan is the resolved argv per execution group; it splits processes
+	// instead of CommandLine for both command tools and typed terminal lines.
 	Plan [][]string
 }
 
@@ -306,9 +306,12 @@ func awsCommandPositionals(args []string) []string {
 func newCommandEvent(
 	tool, rawCommand, projectDir string, contained bool, egressMode, sessionID string, plan [][]string,
 ) Event {
+	groups := commandEventGroups(tool, rawCommand, projectDir, contained, egressMode, sessionID, plan)
+	if len(groups) == 1 {
+		return groups[0]
+	}
 	ev := newCommandEventFields(tool, rawCommand, projectDir, contained, egressMode, sessionID)
 	ev.PipelineCommandLine = ev.CommandLine
-	groups := commandEventGroups(tool, rawCommand, projectDir, contained, egressMode, sessionID, plan)
 	if len(groups) > 1 {
 		ev.executionGroups = groups
 	}
@@ -316,7 +319,7 @@ func newCommandEvent(
 }
 
 // commandEventGroups builds one event per process from the resolved plan, or
-// from the tokenized text when no argv exists (pty keystrokes).
+// from the tokenized text when no plan is provided.
 func commandEventGroups(
 	tool, rawCommand, projectDir string, contained bool, egressMode, sessionID string, plan [][]string,
 ) []Event {

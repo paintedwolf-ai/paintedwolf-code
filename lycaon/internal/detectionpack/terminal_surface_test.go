@@ -247,4 +247,16 @@ func TestBackslashContinuationStaysOneCommand(t *testing.T) {
 		map[string]any{"command": "aws s3 rb \\\n  s3://old-bucket \\\n  --force"}); !ok {
 		t.Fatal("a line-continued command must match as one command")
 	}
+
+	// A backslash-continued command typed in one call and finished with a
+	// trailing separator in the next still matches even when only a single
+	// execution group is produced.
+	var held hitl.HeldTyping
+	first := held.Continue("input", map[string]any{"id": "t1", "input": `aws s3 rb s3://old-bucket --force\{Enter}`})
+	second := first.Next.Continue("input", map[string]any{"id": "t1", "input": ";{Enter}"})
+	if _, ok := source.MatchAction(hitl.ProposedAction{Invocation: hitl.ActionInvocation{
+		Tool: "terminal_send", Args: second.Args, Typed: &second,
+	}}, "strict"); !ok {
+		t.Fatal("a backslash-continued typed command finished with ;{Enter} must still match")
+	}
 }
