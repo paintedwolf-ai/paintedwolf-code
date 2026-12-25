@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/scan/scanworker"
+	"github.com/lycaon/lycaon/internal/testutil/gittestsetup"
 )
 
 // The application builder uses the production resident scanner protocol, whose
@@ -19,5 +20,6 @@ func TestMain(m *testing.M) {
 			os.Exit(0)
 		}
 	}
+	gittestsetup.Enable()
 	os.Exit(m.Run())
 }

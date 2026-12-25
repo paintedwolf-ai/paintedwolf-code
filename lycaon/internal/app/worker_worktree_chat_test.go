@@ -526,11 +526,17 @@ func TestWorktreeChatWorker_RealPath(t *testing.T) {
 		_, _, err = f.runTool(t, "promote_overlay", "call-r2-prom1", map[string]any{"overlay_id": h1})
 		testutil.FailErr(t, "promote round 1", err)
 
-		// Round 2 via instruct_worker.
-		_, eff2, err := f.runTool(t, "instruct_worker", "call-r2-2", map[string]any{
+		// Round 2 via instruct_worker with the observed round in TurnWorkerRoster.
+		tctxR2, err := f.app.Sessions.Manager.ToolContext.Build(t.Context(), f.sess, toolprofiles.DefaultToolProfileID, inject.Machine{})
+		testutil.FailErr(t, "ToolContext.Build round 2", err)
+		eff2 := &tools.ToolInvocationOut{}
+		tctxR2.Identity.ToolCallID = "call-r2-2"
+		tctxR2.Effects.Out = eff2
+		tctxR2.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{Known: true, Rounds: map[string]int64{"two-round-writer": 1}}
+		_, err = f.app.ToolRegistry.Run(t.Context(), "instruct_worker", map[string]any{
 			"worker":       "two-round-writer",
 			"instructions": "Now write round2.txt alongside round1.txt.",
-		})
+		}, tctxR2)
 		testutil.FailErr(t, "instruct_worker round 2", err)
 		r2 := f.claimNextAndBranch(t, eff2.Dispatch.WorkerID)
 		if !fileExists(filepath.Join(r2.WorkspaceRoot, "wt-only.txt")) {

@@ -443,7 +443,7 @@ func TestSubstituteWorktreeRoots_hasDeclaredBoundaries(t *testing.T) {
 		}
 		if d.IsDir() {
 			base := d.Name()
-			if base == "vendor" || base == "testdata" || base == ".git" {
+			if base == "vendor" || base == "testdata" || base == "test" || base == ".git" {
 				return filepath.SkipDir
 			}
 			return nil
