@@ -121,9 +121,14 @@ func newServiceOnStore(t *testing.T, data *store.Repositories, cfg compaction.Co
 	workspace := sessionscope.New(data.Sessions)
 	m := New(data.Sessions, data.Transcript, data.Compaction, lifecycle.New(data.Sessions), workspace, limits.New(settings.DefaultSessionLimits(), workspace), nil, func(context.Context, *api.Session) bool { return false })
 	m.SetDataDir(t.TempDir())
-	m.SetCompactor(compaction.NewSimpleCompactor(cfg, nil))
+	disableBackgroundCompaction(m, cfg)
 	t.Cleanup(m.Wait)
 	return m
+}
+
+func disableBackgroundCompaction(svc *Service, cfg compaction.CompactionConfig) {
+	svc.SetCompactor(compaction.NewSimpleCompactor(cfg, nil))
+	svc.Compactor = nil
 }
 
 func TestCoverageNoticeReceiptLawTailAdvanceAndRestart(t *testing.T) {
@@ -137,7 +142,7 @@ func TestCoverageNoticeReceiptLawTailAdvanceAndRestart(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TriggerPct: 80, HardCeilingPct: 90, TargetPct: 70})
 	boot1, st := newCompactionManager(t, cfg)
-	boot1.SetCompactor(compaction.NewSimpleCompactor(cfg, nil))
+	disableBackgroundCompaction(boot1, cfg)
 
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
@@ -267,7 +272,7 @@ func TestCoverageNoticeReceiptLawFitOmission(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 16384, TriggerPct: 40, HardCeilingPct: 45, TargetPct: 30})
 	svc, st := newCompactionManager(t, cfg)
-	svc.SetCompactor(compaction.NewSimpleCompactor(cfg, nil))
+	disableBackgroundCompaction(svc, cfg)
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 
@@ -323,7 +328,7 @@ func TestCoverageNoticeReceiptLawPostViewTailAdvance(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TriggerPct: 80, HardCeilingPct: 90, TargetPct: 70})
 	svc, st := newCompactionManager(t, cfg)
-	svc.SetCompactor(compaction.NewSimpleCompactor(cfg, nil))
+	disableBackgroundCompaction(svc, cfg)
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 
