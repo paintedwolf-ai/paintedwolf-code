@@ -79,7 +79,7 @@ func TestPythonLearnsWhichVersionHasNoFile(t *testing.T) {
 	if got := run(open("head")).PythonLostVersion; got != nil {
 		t.Fatalf("a retained version was reported lost: %+v", got)
 	}
-	want := &guidance.PythonLostVersion{Path: "a.go", VersionPath: "@output/versions/gone/app/a.go"}
+	want := &guidance.PythonLostVersion{Path: "a.go", VersionPath: filepath.Join(outputDir, "versions/gone/app/a.go")}
 	if got := run(open("gone")).PythonLostVersion; !reflect.DeepEqual(got, want) {
 		t.Fatalf("lost version = %+v, want %+v", got, want)
 	}

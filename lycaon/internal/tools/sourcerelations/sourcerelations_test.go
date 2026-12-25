@@ -182,6 +182,7 @@ func newVersionFixture(t *testing.T) *versionFixture {
 		Root:      tctx.Source.Roots[0],
 		AllRoots:  tctx.Source.Roots,
 		Branch:    sourcebranch.Trunk,
+		OutputDir: outputDir,
 		History:   tctx.Source.History,
 		Readable:  everyPath,
 	})
@@ -197,11 +198,11 @@ func newVersionFixture(t *testing.T) *versionFixture {
 	if f.edited.VersionPath == nil || f.edited.ParentVersionPath == nil {
 		t.Fatalf("expected non-NULL version paths for retained versions, got %+v", f.edited)
 	}
-	ref, ok := sourcerelations.ParseVersionPath((*f.edited.VersionPath)[len("@output/"):])
+	var ok bool
+	f.editedPath, ok = sourcerelations.StoredVersionRel(outputDir, *f.edited.VersionPath)
 	if !ok {
 		t.Fatalf("failed to parse version path %q", *f.edited.VersionPath)
 	}
-	f.editedPath = "versions/" + ref.Version + "/" + ref.Label + "/" + ref.RelPath
 	return f
 }
 

@@ -61,7 +61,7 @@ func TestSourceFilesReportsWhatItCouldNotRead(t *testing.T) {
 		t.Helper()
 		cfg := sourcerelations.RootConfig{
 			ProjectID: "p1", SessionID: "s1", Root: tctx.Source.Roots[0], AllRoots: tctx.Source.Roots,
-			Branch: sourcebranch.Trunk, History: tctx.Source.History, Readable: everyPath,
+			Branch: sourcebranch.Trunk, History: tctx.Source.History, Readable: everyPath, OutputDir: outputDir,
 		}
 		change(&cfg)
 		readers := &recordrelations.Readers{}
@@ -86,7 +86,8 @@ func TestSourceFilesReportsWhatItCouldNotRead(t *testing.T) {
 	if len(rows) != 1 || len(gaps) != 0 {
 		t.Fatalf("recorded history = %+v with gaps %v, want one row and none", rows, gaps)
 	}
-	version, ok := sourcerelations.ParseVersionPath((*rows[0].HeadPath)[len("@output/"):])
+	rel, _ := sourcerelations.StoredVersionRel(outputDir, *rows[0].HeadPath)
+	version, ok := sourcerelations.ParseVersionPath(rel)
 	if !ok {
 		t.Fatalf("unparsed version path %q", *rows[0].HeadPath)
 	}
@@ -115,8 +116,8 @@ func TestSourceFilesReportsWhatItCouldNotRead(t *testing.T) {
 	if renamed[0].RootId != rows[0].RootId || *renamed[0].HeadPath == *rows[0].HeadPath {
 		t.Fatalf("renamed root = %+v, was %+v", renamed[0], rows[0])
 	}
-	now, _ := sourcerelations.ParseVersionPath((*renamed[0].HeadPath)[len("@output/"):])
-	_, meta, err := sourcerelations.MaterializeVersionFile(t.Context(), tctx, positiveAuth("r1"), outputDir, "versions/"+now.Version+"/"+now.Label+"/"+now.RelPath)
+	now, _ := sourcerelations.StoredVersionRel(outputDir, *renamed[0].HeadPath)
+	_, meta, err := sourcerelations.MaterializeVersionFile(t.Context(), tctx, positiveAuth("r1"), outputDir, now)
 	testutil.FailErr(t, "open under the new label", err)
 	if meta.RootID != "r1" || meta.RelPath != version.RelPath {
 		t.Fatalf("new label opened %+v", meta)

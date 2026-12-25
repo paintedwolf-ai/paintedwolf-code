@@ -1,5 +1,5 @@
 // Package sourcerelations backs the root-database source_files, source_changes,
-// source_lines, and source_diff relations and @output/versions/ materialization
+// source_lines, and source_diff relations and stored version files
 // from internal/sourceledger.
 package sourcerelations
 
@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -41,9 +43,12 @@ type RootConfig struct {
 	Branch        sourcebranch.ID
 	WorkspaceKind api.SourceWorkspaceKind
 	WorkerTree    tools.SourceTree
-	History       tools.SourceHistory
-	SettleBudget  time.Duration
-	TreeBudget    time.Duration
+	// OutputDir is the session folder stored versions are read from. Without one
+	// a row names no version file.
+	OutputDir    string
+	History      tools.SourceHistory
+	SettleBudget time.Duration
+	TreeBudget   time.Duration
 	// Readable returns the profile's path filter for this root. Its rows and
 	// text leave out every path the filter refuses.
 	Readable Readable
@@ -76,26 +81,48 @@ func (b *rootBinder) label() string {
 	return b.cfg.Root.ID
 }
 
-// VersionPath formats the canonical @output/versions/ operand for a version.
-func VersionPath(version, label, rel string) string {
+// VersionPath is the absolute path a version of a file is read from. A row
+// returns it whole, so any program can open it from any folder.
+func VersionPath(outputDir, version, label, rel string) string {
 	version = strings.TrimSpace(version)
 	label = strings.TrimSpace(label)
 	rel = strings.TrimPrefix(path.Clean("/"+strings.TrimSpace(rel)), "/")
 	if version == "" || label == "" || rel == "" || rel == "." {
 		return ""
 	}
-	return fmt.Sprintf("@%s/versions/%s/%s/%s", projectroot.VirtualOutputLabel, version, label, rel)
+	abs, err := projectroot.SessionPath(outputDir, path.Join("versions", version, label, rel))
+	if err != nil {
+		return ""
+	}
+	return abs
 }
 
-// VersionRef is a parsed @output/versions/<version>/<label>/<path> reference.
+// StoredVersionRel recognizes an operand that names a version file, by its
+// absolute path or its @output address, and returns its path in the output
+// folder. Every way to open a version asks here.
+func StoredVersionRel(outputDir, operand string) (string, bool) {
+	area, rel, ok := projectroot.SessionAddress(operand)
+	if outputDir = strings.TrimSpace(outputDir); !ok && outputDir != "" && filepath.IsAbs(operand) {
+		areas := projectroot.SessionAreas{Output: fspath.CanonicalPath(outputDir)}
+		if display, under := areas.DisplayAbs(fspath.CanonicalPath(operand), "@"); under {
+			area, rel, ok = projectroot.SessionAddress(display)
+		}
+	}
+	if !ok || area != projectroot.VirtualOutputLabel {
+		return "", false
+	}
+	rel = strings.TrimPrefix(path.Clean("/"+rel), "/")
+	return rel, strings.HasPrefix(rel, "versions/")
+}
+
+// VersionRef is a parsed versions/<version>/<label>/<path> reference.
 type VersionRef struct {
 	Version string
 	Label   string
 	RelPath string
-	Display string
 }
 
-// ParseVersionPath parses a relative path inside @output (starting with "versions/").
+// ParseVersionPath parses a relative path inside the output folder (starting with "versions/").
 // Returns ok=false for paths outside versions/ or malformed segments.
 func ParseVersionPath(outputRel string) (VersionRef, bool) {
 	clean := path.Clean("/" + strings.TrimSpace(outputRel))
@@ -116,7 +143,6 @@ func ParseVersionPath(outputRel string) (VersionRef, bool) {
 		Version: version,
 		Label:   label,
 		RelPath: relPath,
-		Display: VersionPath(version, label, relPath),
 	}, true
 }
 
@@ -219,7 +245,7 @@ func (b *rootBinder) storedVersionPath(stored map[string]sourceledger.StoredVers
 	if !ok || version.RootID != "" && version.RootID != b.cfg.Root.ID || relPath != "" && version.Path != "" && version.Path != relPath {
 		return nil
 	}
-	return optString(VersionPath(selector, b.label(), relPath))
+	return optString(VersionPath(b.cfg.OutputDir, selector, b.label(), relPath))
 }
 
 func shortSHA(sha string) string {

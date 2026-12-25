@@ -112,7 +112,7 @@ func (h *sourceHistory) startSession() {
 func (h *sourceHistory) readers(windows ...sourceledger.SessionWindow) *recordrelations.Readers {
 	readers := &recordrelations.Readers{}
 	sourcerelations.BindRoot(readers, sourcerelations.RootConfig{
-		ProjectID: "p1", SessionID: "s1", Root: h.root, AllRoots: []projectroot.RootRef{h.root}, Branch: sourcebranch.Trunk,
+		ProjectID: "p1", SessionID: "s1", Root: h.root, AllRoots: []projectroot.RootRef{h.root}, Branch: sourcebranch.Trunk, OutputDir: "/output",
 		History: tools.SourceHistory{Files: h.floor, Comparison: h.store.Comparisons, Git: h.store.Git, Windows: openWindows(windows)},
 		Readable: func(context.Context) (func(string) bool, error) {
 			return h.allows, nil
@@ -176,14 +176,14 @@ func TestSourceRecordsSayWhatTheyLack(t *testing.T) {
 	}
 	unreadable := policycode.CommandRecordsVersionUnreadable
 	recordtest.CheckAnswers(t, h.readers(), false, []recordtest.Answer{
-		{State: "changed", SQL: files("src/plain.go"), Rows: 1, First: "2|@output/versions/baseline/app/src/plain.go"},
+		{State: "changed", SQL: files("src/plain.go"), Rows: 1, First: "2|/output/versions/baseline/app/src/plain.go"},
 		{State: "changed", SQL: changes("src/plain.go"), Rows: 3},
 		{State: "changed", SQL: lines("src/plain.go"), Rows: 3, First: "1|1|you"},
 		{State: "changed", SQL: diff("src/plain.go", "baseline", "head"), Rows: 3, First: "+|zero|you"},
 		// Authors follow the newest version; those of an older one are not known.
 		{State: "older version", SQL: diff("src/plain.go", plain[0], plain[1]), Rows: 2, First: "-|two|"},
 		{State: "older version", SQL: diff("src/plain.go", plain[0], plain[1]) + " WHERE op = '+' AND actor IS NULL", Rows: 1},
-		{State: "changed outside", SQL: files("src/outside.go"), Rows: 1, First: "1|@output/versions/baseline/app/src/outside.go"},
+		{State: "changed outside", SQL: files("src/outside.go"), Rows: 1, First: "1|/output/versions/baseline/app/src/outside.go"},
 		{State: "changed outside", SQL: changes("src/outside.go"), Rows: 2},
 		{State: "changed outside", SQL: lines("src/outside.go"), Rows: 1, First: "1|2|unknown"},
 		{State: "changed outside", SQL: diff("src/outside.go", "baseline", "head") + " ORDER BY op", Rows: 2, First: "+|2|unknown"},
@@ -215,10 +215,10 @@ func TestSourceRecordsSayWhatTheyLack(t *testing.T) {
 		{State: "hidden", SQL: "SELECT DISTINCT path FROM source_lines", Rows: 9, Lacks: recordrelations.ReasonWithheld},
 		{State: "last newline", SQL: files("src/newline.txt"), Rows: 1},
 		{State: "last newline", SQL: diff("src/newline.txt", "baseline", "head"), Rows: 2, First: "-|one|"},
-		{State: "moved", SQL: files("src/moved.go"), Rows: 1, First: "2|@output/versions/" + h.versions("src/old.go")[0] + "/app/src/old.go"},
+		{State: "moved", SQL: files("src/moved.go"), Rows: 1, First: "2|/output/versions/" + h.versions("src/old.go")[0] + "/app/src/old.go"},
 		{State: "moved", SQL: diff("src/moved.go", "baseline", "head"), Rows: 2, First: "-|two|"},
 		{State: "moved", SQL: diff("src/moved.go", h.versions("src/old.go")[0], "head"), Rows: 2, First: "-|two|"},
-		{State: "deleted and made again", SQL: files("src/again.go"), Rows: 1, First: "2|@output/versions/baseline/app/src/again.go"},
+		{State: "deleted and made again", SQL: files("src/again.go"), Rows: 1, First: "2|/output/versions/baseline/app/src/again.go"},
 		{State: "deleted and made again", SQL: diff("src/again.go", "baseline", "head"), Rows: 2, First: "-|one|"},
 		{State: "long file", SQL: diff("src/long.txt", "baseline", "head"), Rows: 2, First: "-|tail|"},
 	})

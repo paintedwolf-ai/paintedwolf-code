@@ -7,7 +7,6 @@ import (
 	"os"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -35,7 +34,7 @@ func (h *historyHarness) relations() *recordrelations.Readers {
 	sourcerelations.BindRoot(readers, sourcerelations.RootConfig{
 		ProjectID: historyProject, SessionID: historySession,
 		Root: h.tctx.Source.Roots[0], AllRoots: h.tctx.Source.Roots,
-		Branch: sourcebranch.Trunk, History: h.tctx.Source.History,
+		Branch: sourcebranch.Trunk, OutputDir: h.tctx.Host.SessionOutputDir, History: h.tctx.Source.History,
 		Readable: func(context.Context) (func(string) bool, error) { return func(string) bool { return true }, nil },
 	})
 	return readers
@@ -106,6 +105,7 @@ func changedProject(t *testing.T) *historyHarness {
 
 func TestSourceRelationsHoldWhatSourceHistoryAnswers(t *testing.T) {
 	h := changedProject(t)
+	h.tctx.Host.SessionOutputDir = t.TempDir()
 	readers := h.relations()
 	livePaths := []string{"kept.go", "created.go", "moved.go", "user.go"}
 	changes := relationRows(t, readers.SourceChanges, nil)
@@ -175,12 +175,12 @@ func TestSourceRelationsHoldWhatSourceHistoryAnswers(t *testing.T) {
 	})
 	t.Run("version", func(t *testing.T) {
 		compared := 0
-		h.tctx.Host.SessionOutputDir = t.TempDir()
 		for _, c := range changes {
 			if c.VersionPath == nil || !slices.Contains(livePaths, c.Path) {
 				continue
 			}
-			file, _, err := sourcerelations.MaterializeVersionFile(t.Context(), h.tctx, readsFirstRoot(), h.tctx.Host.SessionOutputDir, strings.TrimPrefix(*c.VersionPath, "@output/"))
+			rel, _ := sourcerelations.StoredVersionRel(h.tctx.Host.SessionOutputDir, *c.VersionPath)
+			file, _, err := sourcerelations.MaterializeVersionFile(t.Context(), h.tctx, readsFirstRoot(), h.tctx.Host.SessionOutputDir, rel)
 			testutil.FailErr(t, "write version file", err)
 			text, err := os.ReadFile(file)
 			testutil.FailErr(t, "read version file", err)

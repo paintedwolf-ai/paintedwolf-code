@@ -152,7 +152,7 @@ func versionedFixture(t *testing.T) *programtest.Fixture {
 			sourcerelations.BindRoot(readers, sourcerelations.RootConfig{
 				ProjectID: call.Identity.ProjectID, SessionID: call.Identity.SessionID,
 				Root: call.Source.Roots[0], AllRoots: call.Source.Roots, Branch: branch,
-				WorkspaceKind: call.Source.SourceWorkspaceKind, History: call.Source.History,
+				WorkspaceKind: call.Source.SourceWorkspaceKind, OutputDir: call.Host.SessionOutputDir, History: call.Source.History,
 				Readable: func(context.Context) (func(string) bool, error) { return func(string) bool { return true }, nil },
 			})
 			return readers
