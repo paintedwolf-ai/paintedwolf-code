@@ -56,7 +56,7 @@ func (b *budget) reserve(ctx context.Context, root string, n int64, external rel
 }
 
 // Eviction can free retained memory, but cannot help a separate invocation
-// account. Keep hot summaries intact on SQL or parser scratch denial.
+// account. Keep hot syntax intact on SQL or parser scratch denial.
 func (c *Cache) reserveTransient(ctx context.Context, root string, n int64, external relation.Budget) (func(), error) {
 	release, err := c.reserve(ctx, root, n, nil)
 	if err != nil || external == nil {
@@ -78,11 +78,6 @@ func (c *Cache) reserve(ctx context.Context, root string, n int64, external rela
 		}
 		c.mu.Lock()
 		back := c.lru.Back()
-		if back == nil && c.compact.Back() != nil {
-			c.dropModule(c.compact.Back())
-			c.mu.Unlock()
-			continue
-		}
 		if back == nil {
 			c.mu.Unlock()
 			return nil, err

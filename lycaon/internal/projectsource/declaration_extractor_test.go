@@ -2,9 +2,11 @@ package projectsource
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -12,7 +14,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
+	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
 )
 
 func writeDeclFixture(t *testing.T, root, rel, content string) {
@@ -250,5 +254,51 @@ func TestExtractorStoresNoGuessesWhereAGrammarAnswers(t *testing.T) {
 		[]byte("print(\"\"\"\ndef quoted():\n    pass\n\"\"\")\n"))
 	if !got.Supported || got.Err != nil || len(got.Declarations) != 0 {
 		t.Fatalf("extraction = %+v, want no declarations", got)
+	}
+}
+
+// What the index stores of a file says nothing about the question that had it
+// read: neither that the question ended, nor that its scope was full.
+func TestExtractedFactsAreIndependentOfTheAsker(t *testing.T) {
+	src := []byte("package a\n\nfunc A() { B() }\n\nfunc B() {}\n")
+	question, end := context.WithCancel(t.Context())
+	asked := sourceparse.New().FreshScope(question)
+	end()
+	want := DefaultDeclarationExtractor().ExtractDeclarations(t.Context(), "a.go", src)
+	got := DefaultDeclarationExtractor().ExtractDeclarations(context.WithoutCancel(asked), "a.go", src)
+	testutil.FailErr(t, "extract", errors.Join(want.Err, got.Err))
+	if want.Facts == nil || len(want.Facts.Sites) != 1 || !reflect.DeepEqual(got, want) {
+		t.Fatalf("after the question ended: %+v, want %+v", got, want)
+	}
+}
+
+// Outline and facts come from one parse, and that changes neither.
+func TestExtractionParsesAFileOnce(t *testing.T) {
+	for name, text := range map[string]string{
+		"a.go":      "package a\n\nfunc A() { B() }\n\nfunc B() {}\n",
+		"a.py":      "import b\n\ndef a():\n    b.c()\n",
+		"a.ts":      "import { b } from './b'\nexport class A { a() { b() } }\n",
+		"broken.go": "package a\n\nfunc A() { B() }\n\nfunc (\n",
+		"plain.css": "a { color: red }\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			var parses tsparsetest.Counter
+			got := DefaultDeclarationExtractor().ExtractDeclarations(parses.Count(t.Context()), name, []byte(text))
+			if n := parses.Load(); n != 1 {
+				t.Errorf("parsed %d times, want once", n)
+			}
+			if want := sourceparse.New().Facts(t.Context(), name, []byte(text)); !reflect.DeepEqual(got.Facts, want) {
+				t.Errorf("facts = %+v, want %+v", got.Facts, want)
+			}
+			symbols, broken, err := contentDeclarations(t.Context(), name, []byte(text))
+			testutil.FailErr(t, "list declarations", err)
+			var want []declindex.ExtractedDeclaration
+			for i, s := range symbols {
+				want = append(want, declindex.ExtractedDeclaration{Name: s.Name, Kind: string(s.Kind), Line: s.Line, Ordinal: i})
+			}
+			if !slices.Equal(got.Declarations, want) || !reflect.DeepEqual(got.Err, broken) {
+				t.Errorf("declarations = %+v (%v), want %+v (%v)", got.Declarations, got.Err, want, broken)
+			}
+		})
 	}
 }

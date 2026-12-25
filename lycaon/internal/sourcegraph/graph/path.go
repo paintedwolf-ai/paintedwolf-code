@@ -3,10 +3,12 @@ package graph
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -65,7 +67,6 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 		if err := s.list(ctx); err != nil {
 			return relation.Snapshot{}, err
 		}
-		s.dropIndex()
 	}
 	var files []File
 	var partial bool
@@ -93,7 +94,7 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 }
 
 // loadSubset answers from a source over files alone and keeps it under key.
-func (s *Source) loadSubset(ctx context.Context, key string, tables []string, files []File, partial bool, outer sourceLayout, bind *prefixBinding) (relation.Snapshot, error) {
+func (s *Source) loadSubset(ctx context.Context, key string, tables []string, files []File, partial bool, outer sourceLayout, bind *Stored) (relation.Snapshot, error) {
 	subset := NewSourceWithBudget(s.cache, overlay{View: s.view, files: files, partial: partial}, s.parser, s.transient)
 	defer func() {
 		if s.subset != subset {
@@ -102,7 +103,7 @@ func (s *Source) loadSubset(ctx context.Context, key string, tables []string, fi
 	}()
 	subset.MaxFiles = s.MaxFiles
 	subset.outer = outer
-	subset.prefixBind = bind
+	subset.bind = bind
 	if err := subset.charge(ctx, int64(1024+len(key))); err != nil {
 		return relation.Snapshot{}, err
 	}
@@ -117,82 +118,116 @@ func (s *Source) loadSubset(ctx context.Context, key string, tables []string, fi
 	return result, nil
 }
 
-// LoadPrefix analyzes only the files a path prefix can match. When the view
-// implements PrefixInventory, it builds a subset source over FilesUnder and
-// binds cross-prefix references through the whole-inventory export index (or
-// marks uncertain outside sets with outside_scope when unavailable). Relations
-// that need the whole inventory or history are answered unscoped.
+// LoadPrefix analyzes only the files a path prefix can match. What they refer to
+// elsewhere comes from the stored facts of the project. Without those the whole
+// listing is analyzed, and with it what only the prefix brings in. Relations
+// that need every file or history are answered unscoped.
 func (s *Source) LoadPrefix(ctx context.Context, tables []string, prefix string) (relation.Snapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if prefix == "" || len(tables) == 0 {
-		return s.load(ctx, tables, "")
-	}
-	for _, r := range tables {
-		if !relation.PrefixLocal(r) {
-			return s.load(ctx, tables, "")
-		}
+	view, narrow := s.view.(PrefixInventory)
+	if !narrow || prefix == "" || len(tables) == 0 || slices.ContainsFunc(tables, func(r string) bool { return !relation.PrefixLocal(r) }) {
+		return s.load(ctx, tables)
 	}
 	if len(prefix) > 4096 || strings.ContainsAny(prefix, "\\\x00") {
 		return relation.Snapshot{}, ErrRevoked
-	}
-	view, narrow := s.view.(PrefixInventory)
-	if !narrow {
-		return s.load(ctx, tables, prefix)
 	}
 	ctx, err := s.acquisition(ctx)
 	if err != nil {
 		return relation.Snapshot{}, err
 	}
-	return s.loadPrefixSubset(ctx, view, tables, prefix)
+	key := fmt.Sprintf("prefix\x00%s\x00%q\x00%d", prefix, tables, relation.Room(ctx))
+	if s.subsetKey == key {
+		return s.subset.Load(ctx, tables)
+	}
+	s.dropLive()
+	s.dropSubset()
+	if !closure(tables).bindings() {
+		s.dropInventory()
+		return s.loadUnder(ctx, view, key, tables, prefix, nil)
+	}
+	return s.loadBound(ctx, view, key, tables, prefix)
 }
 
-func (s *Source) loadPrefixSubset(ctx context.Context, view PrefixInventory, tables []string, prefix string) (relation.Snapshot, error) {
-	want := closure(tables)
-	key := "prefix\x00" + relation.FoldCase(prefix)
-	s.dropLive()
-	var ext *summaryView
-	if want.bindings() {
-		var err error
-		ext, err = s.prefixExportIndex(ctx)
-		if err != nil {
-			return relation.Snapshot{}, err
-		}
-	} else if s.loaded {
-		s.dropSubset()
-		s.dropInventory()
-	}
-	bind := &prefixBinding{prefix: prefix, index: ext}
-	if s.subsetKey == key {
-		s.subset.prefixBind = bind
-		result, err := s.subset.Load(ctx, tables)
-		if err != nil {
-			return relation.Snapshot{}, err
-		}
-		if result.ID != s.id.SnapshotID {
-			return relation.Snapshot{}, ErrRevoked
-		}
-		return result, nil
-	}
-	s.dropSubset()
-	files, err := view.FilesUnder(ctx, prefix)
-	if err != nil && !errors.Is(err, ErrInventoryPartial) {
+// loadUnder analyzes the files under a prefix alone.
+func (s *Source) loadUnder(ctx context.Context, view PrefixInventory, key string, tables []string, prefix string, bind *Stored) (relation.Snapshot, error) {
+	files, partial, err := s.filesUnder(ctx, view, prefix)
+	if err != nil {
 		return relation.Snapshot{}, err
 	}
-	partial := err != nil
-	if len(files) > s.fileCap() {
-		return relation.Snapshot{}, ErrLimit
-	}
-	for _, f := range files {
-		if !relation.MatchesPrefix(f.Path, prefix) {
-			return relation.Snapshot{}, ErrRevoked
-		}
+	if bind != nil {
+		return s.loadSubset(ctx, key, tables, files, partial, nil, bind)
 	}
 	outer, known, err := s.outerLayout(ctx, files)
 	if err != nil {
 		return relation.Snapshot{}, err
 	}
-	return s.loadSubset(ctx, key, tables, files, partial || !known, outer, bind)
+	return s.loadSubset(ctx, key, tables, files, partial || !known, outer, nil)
+}
+
+func (s *Source) filesUnder(ctx context.Context, view PrefixInventory, prefix string) ([]File, bool, error) {
+	files, err := view.FilesUnder(ctx, prefix)
+	if err != nil && !errors.Is(err, ErrInventoryPartial) {
+		return nil, false, err
+	}
+	if len(files) > s.fileCap() {
+		return nil, false, ErrLimit
+	}
+	for _, f := range files {
+		if !relation.MatchesPrefix(f.Path, prefix) {
+			return nil, false, ErrRevoked
+		}
+	}
+	return files, err != nil, nil
+}
+
+// loadBound analyzes the files under a prefix and what they refer to.
+func (s *Source) loadBound(ctx context.Context, view PrefixInventory, key string, tables []string, prefix string) (relation.Snapshot, error) {
+	if facts, ok := s.view.(FactView); ok {
+		s.dropInventory()
+		var out relation.Snapshot
+		ok, err := facts.ReadFacts(ctx, relation.Question{Prefix: prefix}, func(files []File, partial bool, reader *filefacts.Reader) error {
+			s.dropSubset()
+			defer rollbackSlice(&s.liveReleases, 0)
+			if err := s.chargeListing(ctx, &s.liveReleases, files); err != nil {
+				return err
+			}
+			stored, err := NewStored(ctx, reader, s.id, s.version, files, partial, s.visible())
+			if err != nil {
+				return err
+			}
+			stored.asks, stored.bound = true, map[boundKey]boundReference{}
+			if out, err = s.loadUnder(ctx, view, key, tables, prefix, stored); err != nil {
+				return err
+			}
+			if stored.err == nil && reader.Unread.Wanted() {
+				return filefacts.ErrUnread
+			}
+			return stored.err
+		})
+		if err != nil {
+			s.dropSubset()
+			return relation.Snapshot{}, err
+		}
+		if ok {
+			s.subset.bind = nil
+			return out, nil
+		}
+		s.dropSubset()
+	}
+	if err := s.list(ctx); err != nil {
+		return relation.Snapshot{}, err
+	}
+	files, partial, err := s.filesUnder(ctx, view, prefix)
+	if err != nil {
+		return relation.Snapshot{}, err
+	}
+	listed := map[string]bool{}
+	for _, f := range s.inventory {
+		listed[f.Path] = true
+	}
+	files = slices.DeleteFunc(slices.Clone(files), func(f File) bool { return listed[f.Path] })
+	return s.loadSubset(ctx, key, tables, append(slices.Clone(s.inventory), files...), s.partial || partial, nil, nil)
 }
 
 // outerLayout finds the layout markers outside files that decide how they are

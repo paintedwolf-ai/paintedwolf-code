@@ -123,8 +123,19 @@ func BuildContent(ctx context.Context, relPath string, data []byte, sizeBytes in
 // AnalyzeText returns cached structural analysis for source bytes.
 func AnalyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 	return processAnalysisCache.analyze(ctx, filenameHint, src, func() Result {
-		return analyzeText(ctx, filenameHint, src)
+		return analyzeText(ctx, filenameHint, src, nil)
 	})
+}
+
+// TreeVisitor borrows the live tree of an outlined file and the definitions
+// found in it. It must not keep or release the tree.
+type TreeVisitor func(tree *gotreesitter.Tree, definitions []repomap.DefinitionSpan)
+
+// AnalyzeDeclarations is AnalyzeText for a reader of whole projects. It uses
+// no cache and lends the file's one parse to visit. A file without a tree has
+// no visit.
+func AnalyzeDeclarations(ctx context.Context, filenameHint string, src []byte, visit TreeVisitor) Result {
+	return analyzeText(ctx, filenameHint, src, visit)
 }
 
 // StatesFormat reports whether the name or first line of a file says what it
@@ -154,7 +165,7 @@ func detect(ctx context.Context, base string, src []byte, depth filekind.DepthMo
 	return found, found.Grammar != nil && found.Grammar.Name == "diff"
 }
 
-func analyzeText(ctx context.Context, filenameHint string, src []byte) Result {
+func analyzeText(ctx context.Context, filenameHint string, src []byte, visit TreeVisitor) Result {
 	text := string(src)
 	res := Result{
 		Kind:       api.OutlineKindSymbols,

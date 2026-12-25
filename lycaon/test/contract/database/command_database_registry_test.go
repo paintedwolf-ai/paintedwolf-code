@@ -347,6 +347,11 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 		t.Fatalf("graph read %s: %+v", route, outcome)
 	}
 	checkIdentity()
+	// The tree tables are what the syntax cache serves.
+	nodes := callComposedProgram(t, f, "sqlite3 "+claim.Operand+` "SELECT count(*)>0 FROM nodes WHERE path='source.go'"`)
+	if nodes.Stdout != "1\n" || nodes.Status != 0 {
+		t.Fatalf("tree read %s: %+v", route, nodes)
+	}
 	after := cache.Stats()
 	if warm && (after.Hits <= before.Hits || after.Misses != before.Misses) {
 		t.Fatalf("unchanged authorized source reparsed across %s: before %+v after %+v", route, before, after)

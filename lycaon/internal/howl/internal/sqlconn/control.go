@@ -74,7 +74,8 @@ func LimitRows(c *sql.Conn, limit int) error {
 }
 
 // Meter covers preparation, reprepare, every fetch and finalization. The
-// callback must close every result set before returning the connection.
+// callback must close every result set before returning the connection. Its own
+// error is kept when it says that the limit stopped it.
 func Meter(ctx context.Context, c *sql.Conn, limit time.Duration, fn func(context.Context) error) error {
 	return meter(ctx, c, MaxTicks, limit, fn)
 }
@@ -98,7 +99,7 @@ func meter(ctx context.Context, c *sql.Conn, ticks int32, limit time.Duration, f
 		// A limit names why the work stopped. Work that finished stays done.
 		if err != nil && spent.Load() >= ticks {
 			err = ErrBudget
-		} else if e := limited.Err(); err != nil && e != nil {
+		} else if e := limited.Err(); err != nil && e != nil && !errors.Is(err, e) {
 			err = e
 		}
 		if clearErr != nil {

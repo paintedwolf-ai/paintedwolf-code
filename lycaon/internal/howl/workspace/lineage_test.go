@@ -27,7 +27,7 @@ func (p *peerFacts) Load(ctx context.Context, _ []string) (relation.Snapshot, er
 	} else {
 		t["definitions"] = nil
 		t["coverage"] = append(t["coverage"], []any{"m.py", "definitions", int64(0), int64(0), nil})
-		t["diagnostics"] = [][]any{{"parse_error", "parse", "definitions", "python", "m.py", nil, nil, nil, nil}}
+		t["diagnostics"] = [][]any{{"parse_error", "parse", "definitions", "python", "m.py", nil, nil, nil, nil, int64(1)}}
 	}
 	return relation.Snapshot{ID: id, Tables: t}, ctx.Err()
 }

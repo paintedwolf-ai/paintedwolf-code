@@ -111,12 +111,12 @@ func seedChanges(out rows, old, current *analysis) bool {
 		left, right := before[base], after[live]
 		if right == nil {
 			complete = false
-			out.add("diagnostics", "no_live_value", "comparison", "changed_values", nil, c[changeOldPath], c[changeOldLine], nil, nil, nil)
+			out.add("diagnostics", "no_live_value", "comparison", "changed_values", nil, c[changeOldPath], c[changeOldLine], nil, nil, nil, int64(1))
 			continue
 		}
 		if c[changeKind] == "modified" && left != nil {
 			if span, ok := commentEdit(left.owner, right.owner); ok {
-				out.add("diagnostics", "documentation_only", "comparison", "changes", right.owner.doc.unit.file.Lang, c[changePath], int64(span.Line), int64(span.Column), c[changeID], "Only existing line-comment prose changed within the compared span")
+				out.add("diagnostics", "documentation_only", "comparison", "changes", right.owner.doc.unit.file.Lang, c[changePath], int64(span.Line), int64(span.Column), c[changeID], "Only existing line-comment prose changed within the compared span", int64(1))
 				continue
 			}
 		}
@@ -141,7 +141,7 @@ func seedChanges(out rows, old, current *analysis) bool {
 		}
 		if !mapped || published == 0 {
 			complete = false
-			out.add("diagnostics", "unmapped_edit", "comparison", "changed_values", nil, c[changePath], c[changeLine], nil, live, nil)
+			out.add("diagnostics", "unmapped_edit", "comparison", "changed_values", nil, c[changePath], c[changeLine], nil, live, nil, int64(1))
 		}
 	}
 	return complete

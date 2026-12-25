@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
@@ -76,7 +77,7 @@ func (v *DatabaseView) capture(ctx context.Context, name string, draft tools.Edi
 			source.header = captured.Header
 			source.file = graph.File{
 				Path:   name,
-				Lang:   databaseLanguage(ctx, name, captured.Header),
+				Lang:   sourceparse.Language(ctx, name, captured.Header),
 				Digest: captured.Digest,
 				Size:   captured.Size,
 			}
@@ -144,12 +145,7 @@ func (v *DatabaseView) captureOversizedDraft(ctx context.Context, name string, d
 	}, nil
 }
 
-// databaseLanguage recognizes a file's language as an outline does.
-func databaseLanguage(ctx context.Context, name string, head []byte) string {
-	return filekind.Language(ctx, filekind.DetectReq{Filename: name, HeadSample: head, Mode: filekind.DepthDeep})
-}
-
 func databaseFile(ctx context.Context, name, text string) graph.File {
 	head := []byte(text[:min(len(text), filekind.HeadBytes)])
-	return graph.File{Path: name, Lang: databaseLanguage(ctx, name, head), Digest: textfile.StringSHA256(text), Size: int64(len(text))}
+	return graph.File{Path: name, Lang: sourceparse.Language(ctx, name, head), Digest: textfile.StringSHA256(text), Size: int64(len(text))}
 }

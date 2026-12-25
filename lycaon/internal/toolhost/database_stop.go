@@ -2,11 +2,13 @@ package toolhost
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -28,6 +30,19 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	}
 	if result.PrefixNarrows() {
 		data["database_limited_prefix"] = true
+	}
+	var large *relation.TooLarge
+	if errors.As(err, &large) {
+		if large.Calls > 0 {
+			data["database_calls_needed"], data["database_calls_limit"] = int64(large.Calls), int64(large.Limit)
+		}
+		if large.Within != "" {
+			data["database_narrower_path"] = strings.ReplaceAll(large.Within, "'", "''") + "%"
+		}
+	}
+	var filling *relation.Filling
+	if errors.As(err, &filling) {
+		data["database_files_read"], data["database_files_total"] = int64(filling.Read), int64(filling.Total)
 	}
 	if len(result.Commits) > 0 {
 		data["database_generation"] = result.Commits[len(result.Commits)-1].Generation

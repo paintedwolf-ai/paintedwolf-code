@@ -11,11 +11,22 @@ import (
 type imported struct {
 	node, nameNode int
 	invalid        bool
-	module, name   string
+	module         moduleRef
+	name           string
 	origins        []decl
 	// arity is the number of arguments the import lists with the name.
 	arity   int
 	counted bool
+}
+
+// boundImport is one import as its file writes it, or a form of import that
+// is not read.
+type boundImport struct {
+	node           int
+	module         moduleRef
+	name, alias    string
+	invalid, local bool
+	problem        string
 }
 
 func (d *document) loadImport(i int) {
@@ -34,7 +45,7 @@ func (d *document) loadImport(i int) {
 				continue
 			}
 			name, alias := d.importName(j)
-			d.bind(j, d.relative(d.unit.name(module)), name, alias)
+			bindModule(d, j, -1, d.relative(d.unit.name(module)), name, alias)
 		}
 	case "export_statement":
 		if has("javascript typescript", d.unit.file.Lang) {
@@ -56,7 +67,7 @@ func (d *document) loadImport(i int) {
 			alias = path.Base(m)
 		}
 		// Which directory the path of a package names depends on go.mod.
-		bindOutside(d, i, -1, strings.ReplaceAll(m, "/", "."), "", alias)
+		bindOutside(d, i, -1, moduleRef{name: strings.ReplaceAll(m, "/", ".")}, "", alias)
 	case "use_declaration":
 		if !has("rust cairo", d.unit.file.Lang) {
 			return
@@ -126,7 +137,7 @@ func (d *document) webImport(i int) {
 		if relative {
 			bindNamed(d, j, nameNode, name, symbol, alias)
 		} else {
-			bindOutside(d, j, nameNode, name, symbol, alias)
+			bindOutside(d, j, nameNode, moduleRef{name: name}, symbol, alias)
 		}
 	}
 }
@@ -152,25 +163,26 @@ func (d *document) importName(j int) (string, string) {
 	return name, alias
 }
 
-func (d *document) relative(m string) string {
+func (d *document) relative(m string) moduleRef {
 	if !strings.HasPrefix(m, ".") {
-		return m
+		return moduleRef{name: m}
 	}
-	pkg := d.module
+	pkg := moduleRef{name: moduleName(d.unit.file), from: inPackage}
 	if path.Base(d.unit.file.Path) != "__init__.py" {
-		pkg = ""
-		if i := strings.LastIndex(d.module, "."); i >= 0 {
-			pkg = d.module[:i]
-		}
+		pkg, _ = pkg.parent()
 	}
 	rest := strings.TrimLeft(m, ".")
-	up := len(m) - len(rest) - 1
-	parts := strings.Split(pkg, ".")
-	if pkg == "" || up >= len(parts) {
-		// A relative import cannot leave its top-level package.
-		return ""
+	for range len(m) - len(rest) - 1 {
+		if pkg.name == "" {
+			break
+		}
+		pkg, _ = pkg.parent()
 	}
-	return strings.Trim(strings.Join(parts[:len(parts)-up], ".")+"."+rest, ".")
+	// A relative import cannot leave its top-level package.
+	if pkg.own = dottedParts(pkg.name); pkg.own == 0 {
+		return moduleRef{}
+	}
+	return pkg.member(rest)
 }
 
 func (d *document) bind(i int, module, name, alias string) {
@@ -178,21 +190,29 @@ func (d *document) bind(i int, module, name, alias string) {
 }
 
 func bindNamed(d *document, i, nameNode int, module, name, alias string) {
-	if module == "" || alias == "" || alias == "*" {
-		bindOutside(d, i, nameNode, module, name, alias)
+	bindModule(d, i, nameNode, moduleRef{name: module}, name, alias)
+}
+
+func bindModule(d *document, i, nameNode int, ref moduleRef, name, alias string) {
+	known := ref != moduleRef{} && alias != "" && alias != "*"
+	if known && !d.analysis.alone {
+		_, known = d.analysis.layout.place(d.unit.file, ref)
+	}
+	if !known {
+		bindOutside(d, i, nameNode, ref, name, alias)
 		return
 	}
-	matched, cert, _ := d.importOrigins(module)
-	bindOrigins(d, i, nameNode, module, name, alias, matched, cert, false)
+	matched, cert, _ := d.importOrigins(ref)
+	bindOrigins(d, i, nameNode, ref, name, alias, matched, cert, false)
 }
 
 // bindOutside binds an import that names nothing in the project, as far as the
 // text of the project says. A file of the same path is not what it means.
-func bindOutside(d *document, i, nameNode int, module, name, alias string) {
-	bindOrigins(d, i, nameNode, module, name, alias, nil, certain, true)
+func bindOutside(d *document, i, nameNode int, ref moduleRef, name, alias string) {
+	bindOrigins(d, i, nameNode, ref, name, alias, nil, certain, true)
 }
 
-func bindOrigins(d *document, i, nameNode int, module, name, alias string, matched []decl, cert certainty, invalid bool) {
+func bindOrigins(d *document, i, nameNode int, ref moduleRef, name, alias string, matched []decl, cert certainty, invalid bool) {
 	key := symbol{d.scope[i], alias}
 	table := d.imports
 	if d.unit.nodes[i].Kind == "export_specifier" {
@@ -206,7 +226,15 @@ func bindOrigins(d *document, i, nameNode int, module, name, alias string, match
 		matched = nil
 		d.gap(i, "imports", "duplicate_binding")
 	}
-	table[key] = imported{node: i, nameNode: nameNode, invalid: invalid, module: module, name: name, origins: matched}
+	table[key] = imported{node: i, nameNode: nameNode, invalid: invalid, module: ref, name: name, origins: matched}
+	if d.analysis.alone {
+		d.bound = append(d.bound, boundImport{node: i, module: ref, name: name, alias: alias, invalid: invalid, local: len(matched) > 0})
+		return
+	}
+	module, _ := d.analysis.layout.place(d.unit.file, ref)
+	if module == "" {
+		module = name
+	}
 	var target any
 	resolution := "unresolved"
 	if cert == certain && len(matched) == 1 {
@@ -238,9 +266,6 @@ func resolveWebOrigin(o origins, noteLeftOut func(lang, set string), lang string
 		if cert == uncertainLeftOut {
 			noteLeftOut(lang, leftOutSet)
 			return nil, relation.ReasonOriginLeftOut
-		}
-		if cert == uncertainOutsideScope {
-			return nil, relation.ReasonOutsideScope
 		}
 		if cert != certain || len(matched) != 1 {
 			return nil, relation.ReasonAmbiguousModule
@@ -294,38 +319,23 @@ func bindRustCairoUse(d *document, i int) {
 		return
 	}
 	written := strings.Split(d.unit.name(pathNode), "::")
-	segs, known := rustModulePath(d, i, written)
-	if !known {
-		member := written[len(written)-1]
-		if alias == "" {
-			alias = member
-		}
-		bindOutside(d, i, d.unit.field(pathNode, "name"), strings.Join(written[:len(written)-1], "."), member, alias)
-		return
-	}
-	if len(segs) == 0 {
-		return
-	}
-	full := strings.Join(segs, ".")
-	if namesModule(d.importOrigins(full)) {
-		if alias == "" {
-			alias = segs[len(segs)-1]
-		}
-		d.bind(i, full, "", alias)
-		return
-	}
-	if len(segs) >= 2 {
-		member := segs[len(segs)-1]
-		if alias == "" {
-			alias = member
-		}
-		bindNamed(d, i, d.unit.field(pathNode, "name"), strings.Join(segs[:len(segs)-1], "."), member, alias)
-		return
-	}
 	if alias == "" {
-		alias = segs[0]
+		alias = written[len(written)-1]
 	}
-	d.bind(i, full, "", alias)
+	full, known := rustModule(d, i, written)
+	if !known {
+		ref, member := moduleRef{name: strings.Join(written, ".")}.parent()
+		bindOutside(d, i, d.unit.field(pathNode, "name"), ref, member, alias)
+		return
+	}
+	parent, member := full.parent()
+	nameNode := -1
+	if namesModule(d.importOrigins(full)) || parent.name == "" && parent.from == asWritten {
+		parent, member = full, ""
+	} else {
+		nameNode = d.unit.field(pathNode, "name")
+	}
+	bindModule(d, i, nameNode, parent, member, alias)
 }
 
 func lastNamedLeaf(u *unit, root int, want string) int {
@@ -361,13 +371,13 @@ func (d *document) moduleScope(i int) int {
 	}
 }
 
-// rustModulePath finds the module of the project that a path names. A path that
-// starts with a plain name starts at a module that is declared beside it, or in
-// another crate, which is not known here.
-func rustModulePath(d *document, i int, segs []string) ([]string, bool) {
-	root := d.analysis.layout.crateRoot(d.unit.file)
+// rustModule is the module or member that a path of a use declaration names, and
+// empty for a path above the file that says it. A path that starts with a plain
+// name starts at a module that is declared beside it, or in another crate, which
+// is not known here.
+func rustModule(d *document, i int, segs []string) (moduleRef, bool) {
 	if segs[0] == "crate" {
-		return append(slices.Clone(root), segs[1:]...), true
+		return moduleRef{name: strings.Join(segs[1:], "."), from: fromCrate}, true
 	}
 	up := 0
 	for up < len(segs) && segs[up] == "super" {
@@ -375,32 +385,40 @@ func rustModulePath(d *document, i int, segs []string) ([]string, bool) {
 	}
 	rest := segs[up:]
 	if up == 0 {
-		rest = strings.Split(strings.TrimPrefix(strings.Join(segs, "::"), "self::"), "::")
+		if segs[0] == "self" {
+			rest = segs[1:]
+		}
+		if len(rest) == 0 {
+			return moduleRef{}, true
+		}
 		here := d.moduleScope(i)
 		declared := slices.ContainsFunc(d.symbols[symbol{here, rest[0]}], func(b binding) bool {
 			return d.unit.nodes[b.index].Kind == "mod_item"
 		})
 		if !declared && segs[0] != "self" {
-			return nil, false
+			return moduleRef{}, false
 		}
-		if here == 0 && d.localModule(rest[0]) != nil {
-			return rest, true
+		if inline := (moduleRef{name: rest[0]}); here == 0 && d.localModule(inline) != nil {
+			return moduleRef{name: strings.Join(rest, ".")}, true
 		}
-	}
-	var cur []string
-	if isCrateEntry(d.unit.file) {
-		cur = slices.Clone(root)
-	} else if d.module != "" {
-		cur = strings.Split(d.module, ".")
 	}
 	var mods []string
 	for scope := d.moduleScope(i); scope != 0; scope = d.moduleScope(scope) {
 		mods = append(mods, d.definitions[scope].name)
 	}
 	slices.Reverse(mods)
-	cur = append(cur, mods...)
-	if len(cur)-up < len(root) {
-		return nil, true
+	from := fromCrate
+	if !isCrateEntry(d.unit.file) {
+		from = inCrate
+		mods = append(strings.Split(moduleName(d.unit.file), "."), mods...)
 	}
-	return append(slices.Clone(cur[:len(cur)-up]), rest...), true
+	own := len(mods) - up
+	if own < 0 {
+		return moduleRef{}, true
+	}
+	ref := moduleRef{name: strings.Join(append(mods[:own], rest...), "."), from: from}
+	if from == inCrate {
+		ref.own = own
+	}
+	return ref, true
 }

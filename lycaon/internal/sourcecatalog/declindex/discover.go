@@ -17,13 +17,14 @@ type admission struct {
 	pathAllowed func(string, Scope) bool
 	boundary    BoundaryFunc
 	admits      func(string) bool
+	admitsDir   func(string) bool
 	bounded     map[string]bool
 }
 
 func (m *Manager) admission(req Query) admission {
 	return admission{
 		scope: req.Scope, pathAllowed: m.pathAllowed, boundary: req.Boundary,
-		admits: req.Admits, bounded: make(map[string]bool),
+		admits: req.Admits, admitsDir: req.facts.AdmitsDir, bounded: make(map[string]bool),
 	}
 }
 
@@ -35,7 +36,7 @@ func (a admission) fresh() admission {
 
 // policy leaves out the caller's callbacks.
 func (a admission) policy() admission {
-	a.admits = nil
+	a.admits, a.admitsDir = nil, nil
 	return a
 }
 
@@ -63,7 +64,7 @@ func (a admission) ancestors(rel string) bool {
 }
 
 func (a admission) oneDirectory(dir string) bool {
-	return a.pathAllowed(dir, a.scope) && a.inBounds(dir)
+	return a.pathAllowed(dir, a.scope) && a.inBounds(dir) && (a.admitsDir == nil || a.admitsDir(dir))
 }
 
 func (a admission) directory(rel string) bool {

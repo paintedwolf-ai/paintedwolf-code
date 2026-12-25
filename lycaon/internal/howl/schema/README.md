@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 cc4dad32fc70dab93eb6dede313d411664f2540f2c6d9e0f544d6eea735285f3
+DDL SHA-256 78c32f4d9f8bc912f0e055acd229f250c49b8bdb7609a030aaf9e66867cb6d99
 
 Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
@@ -95,7 +95,6 @@ Every call site without a unique proven callee is listed here instead of in call
 - `ambiguous_module` means the import specifier resolves to no module or to several.
 - `origin_left_out` means the module, package or directory set is uncertain because the inventory is partial or files were left out.
 - `parse_recovery` means a syntax error in the caller's file may hide a declaration or import of the name.
-- `outside_scope` means the module, package or directory set could include files outside the path prefix, and no whole-inventory export index was available.
 - `conflicting_export` means a module on the reexport chain also declares the name directly.
 - `reexport_limit` means the reexport chain is longer than the candidate limit.
 - `unproven_submodule` means the member of an imported package names a submodule that is not proven imported, or that has no unique exported function of that name.
@@ -161,7 +160,7 @@ CREATE TABLE coverage(path TEXT NOT NULL, relation TEXT NOT NULL, complete INTEG
 ## diagnostics
 
 ```sql
-CREATE TABLE diagnostics(reason TEXT NOT NULL, stage TEXT NOT NULL, relation TEXT NOT NULL, lang TEXT, path TEXT, line INTEGER, col INTEGER, entity_id TEXT, detail TEXT);
+CREATE TABLE diagnostics(reason TEXT NOT NULL, stage TEXT NOT NULL, relation TEXT NOT NULL, lang TEXT, path TEXT, line INTEGER, col INTEGER, entity_id TEXT, detail TEXT, sites INTEGER NOT NULL);
 ```
 
 When an incomplete read leaves files out at the resource limit, its diagnostic ends with `resource_limit_files=N`, the number of such files in the statement's scope. A statement filtered by `path LIKE 'dir/%'` analyzes only the files under dir.

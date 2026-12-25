@@ -11,6 +11,7 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/pagedview"
+	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
 
@@ -115,11 +116,10 @@ func (m *Manager) Enumerate(ctx context.Context, key string, req Query) (Declara
 	if m == nil {
 		return DeclarationResult{}, errors.New("sourcecatalog: tree stores unavailable")
 	}
-	extractor := req.Extractor
-	if extractor == nil {
-		extractor = m.DefaultExtractor()
+	if req.Extractor == nil {
+		req.Extractor = m.DefaultExtractor()
 	}
-	if extractor == nil {
+	if req.Extractor == nil {
 		return DeclarationResult{}, errors.New("sourcecatalog: declaration extractor is required")
 	}
 	store, err := m.StoreFor(Tree{Key: key, ProjectID: req.ProjectID, RootID: req.RootID, RootPath: req.RootPath, Within: req.Within})
@@ -130,15 +130,15 @@ func (m *Manager) Enumerate(ctx context.Context, key string, req Query) (Declara
 		return DeclarationResult{}, pagedview.ErrExpired
 	}
 
-	parserVersion := extractor.ParserVersion()
+	parserVersion := req.Extractor.ParserVersion()
 	if res, stop := checkWarmOnlyEarly(store, req, parserVersion); stop {
 		return res, nil
 	}
 
-	return m.enumerateStore(ctx, store, req, extractor, parserVersion)
+	return m.enumerateStore(ctx, store, req, parserVersion)
 }
 
-func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, extractor DeclarationExtractor, parserVersion string) (DeclarationResult, error) {
+func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, parserVersion string) (DeclarationResult, error) {
 	db, meta, releaseDB, err := store.acquireDB(ctx, parserVersion)
 	if err != nil {
 		return DeclarationResult{}, err
@@ -168,6 +168,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		if err != nil {
 			return res, err
 		}
+		countFiles(store, res)
 		// On expiry the whole answer goes; it is not read a second time.
 		if !m.revalidateCoverage(ctx, db, store, req, cleanIdx, proof, meta, seq) {
 			if err := ctx.Err(); err != nil {
@@ -216,7 +217,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	defer func() { _ = opener.Close() }()
 
 	broadScope := Scope{HumanAudience: true, IncludeHidden: true}
-	restrictedCaller := req.Admits != nil || req.Scope != broadScope
+	restrictedCaller := req.Admits != nil || req.facts.AdmitsDir != nil || req.Scope != broadScope
 
 	if catalogClean {
 		// Pinned clean catalog supplies the complete regular-file population without a tree walk.
@@ -257,8 +258,9 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	}
 
 	state := reconciled{revision: meta.revision, incomplete: discoveryIncomplete, reasons: incompleteReasons}
-	state, err = m.reconcileStore(
-		ctx, db, store, osRoot, opener, req, extractor, parserVersion,
+	var scan scanFiles
+	state, scan, err = m.reconcileStore(
+		ctx, db, store, osRoot, opener, req, parserVersion,
 		admit, catalogClean, restrictedCaller,
 		broadFiles, broadSet, admittedSet, state,
 	)
@@ -275,29 +277,47 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		}, err
 	}
 
-	res, err := finalizeResult(
-		ctx, db, store, req, parserVersion, state, len(broadFiles),
-		admittedSet, discoveryErrors, false, admit,
-	)
+	if len(state.unread) > 0 {
+		req.facts.unread = filefacts.NewUnread(len(admittedSet), discoveredPaths(state.unread))
+	}
+	var res DeclarationResult
+	for {
+		res, err = finalizeResult(
+			ctx, db, store, req, parserVersion, state, len(broadFiles),
+			admittedSet, discoveryErrors, false, admit,
+		)
+		if !errors.Is(err, filefacts.ErrUnread) {
+			break
+		}
+		if err = state.readNext(ctx, stored(osRoot, opener, m, req), req.facts.unread, scan); err != nil {
+			break
+		}
+	}
 	res.TreeWalks = treeWalks
+	countFiles(store, res)
 	if err != nil {
 		return res, err
 	}
 
-	if proof.valid() && !req.WarmOnly && !state.incomplete &&
+	if proof.valid() && !req.WarmOnly && !state.incomplete && len(state.unread) == 0 &&
 		!m.isRootFenced(req.ProjectID, store.rootPath) {
 		complete := !skippedByAdmits
 		if catalogClean {
-			complete = req.Admits == nil || len(admittedSet) == len(broadSet)
+			complete = req.Admits == nil && req.facts.AdmitsDir == nil || len(admittedSet) == len(broadSet)
 		}
-		if complete && currentProof(ctx, req, cleanIdx) == proof {
+		if (complete || req.facts.AdmitsKey != "") && currentProof(ctx, req, cleanIdx) == proof {
 			store.recordCoverage(coverageSnapshot{
 				proof: proof, parserVersion: parserVersion, revision: state.revision, verifiedSeq: verifiedSeq,
-				verifiedScope: req.Scope.Mask(), retry: res.Retry,
+				verifiedScope: req.Scope.Mask(), admitsKey: req.facts.AdmitsKey, complete: complete, bounded: req.Boundary != nil, retry: res.Retry,
 			})
 		}
 	}
 	return res, nil
+}
+
+func countFiles(store *Store, res DeclarationResult) {
+	declFilesScanned.Add(store.rootID, int64(res.FilesScanned))
+	declFilesReused.Add(store.rootID, int64(res.FilesReused))
 }
 
 // reconciled is how far the stored rows match the files that were found.
@@ -306,6 +326,8 @@ type reconciled struct {
 	scanned, reused int
 	// unpublished names the files that changed while they were scanned.
 	unpublished []DeclarationFileError
+	// unread are the files whose facts a question goes without unless it asks.
+	unread []DiscoveredFile
 	// unscanned means that another scan would settle more files.
 	unscanned  bool
 	incomplete bool
@@ -319,6 +341,40 @@ func (r *reconciled) leaveUnscanned(reasons ...IncompleteReason) {
 	}
 }
 
+// scanFiles reads files and stores what they declare.
+type scanFiles func(ctx context.Context, state *reconciled, files []DiscoveredFile) error
+
+func discoveredPaths(files []DiscoveredFile) []string {
+	paths := make([]string, len(files))
+	for i, f := range files {
+		paths[i] = f.Path
+	}
+	return paths
+}
+
+// readNext reads the files that the last answer asked for.
+func (r *reconciled) readNext(ctx context.Context, rows persistedRows, unread *filefacts.Unread, scan scanFiles) error {
+	next := unread.Next(func(paths []string, of map[string]bool) map[string]map[string]bool {
+		return rows.wordsIn(ctx, paths, of)
+	})
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var files []DiscoveredFile
+	r.unread = slices.DeleteFunc(r.unread, func(f DiscoveredFile) bool {
+		_, asked := slices.BinarySearch(next, f.Path)
+		if asked {
+			files = append(files, f)
+		}
+		return asked
+	})
+	return scan(ctx, r, files)
+}
+
+func stored(osRoot *os.Root, opener *rootFileOpener, m *Manager, req Query) persistedRows {
+	return persistedRows{osRoot: osRoot, opener: opener, stampOf: m.stampOf, floorOf: m.changeFloor, keepFailures: req.keepsFailures()}
+}
+
 func (m *Manager) reconcileStore(
 	ctx context.Context,
 	db *sql.DB,
@@ -326,7 +382,6 @@ func (m *Manager) reconcileStore(
 	osRoot *os.Root,
 	opener *rootFileOpener,
 	req Query,
-	extractor DeclarationExtractor,
 	parserVersion string,
 	admit admission,
 	catalogClean bool,
@@ -335,10 +390,10 @@ func (m *Manager) reconcileStore(
 	broadSet map[string]struct{},
 	admittedSet map[string]struct{},
 	state reconciled,
-) (reconciled, error) {
+) (reconciled, scanFiles, error) {
 	existing, maxGen, err := loadFiles(ctx, db)
 	if err != nil {
-		return state, err
+		return state, nil, err
 	}
 	store.syncGenFloor(maxGen)
 	scanGen := store.nextGeneration()
@@ -346,13 +401,13 @@ func (m *Manager) reconcileStore(
 	tombstones := computeTombstones(osRoot, existing, broadSet, restrictedCaller, catalogClean, admit)
 	if len(tombstones) > 0 && !req.WarmOnly {
 		if store.IsRetired() || m.isRootFenced(req.ProjectID, store.rootPath) {
-			return state, pagedview.ErrExpired
+			return state, nil, pagedview.ErrExpired
 		}
 		store.writeMu.Lock()
 		rev, published, tErr := applyUpdates(ctx, db, parserVersion, scanGen, nil, tombstones, false)
 		store.writeMu.Unlock()
 		if tErr != nil {
-			return state, tErr
+			return state, nil, tErr
 		}
 		state.revision = rev
 		for _, p := range published {
@@ -360,10 +415,10 @@ func (m *Manager) reconcileStore(
 		}
 	}
 
-	stored := persistedRows{osRoot: osRoot, opener: opener, stampOf: m.stampOf, floorOf: m.changeFloor, keepFailures: req.WarmOnly}
-	stale, reused, settled, err := partitionStaleFiles(ctx, stored, broadFiles, admittedSet, existing, parserVersion, boundedWorkers(req.BackgroundWarm))
+	rows := stored(osRoot, opener, m, req)
+	stale, reused, settled, err := partitionStaleFiles(ctx, rows, broadFiles, admittedSet, existing, parserVersion, boundedWorkers(req.BackgroundWarm))
 	if err != nil {
-		return state, err
+		return state, nil, err
 	}
 	state.reused = reused
 	if len(settled) > 0 && !store.IsRetired() && !m.isRootFenced(req.ProjectID, store.rootPath) {
@@ -376,31 +431,41 @@ func (m *Manager) reconcileStore(
 		}
 	}
 
-	if req.WarmOnly {
-		if len(stale) > 0 || len(tombstones) > 0 {
-			state.leaveUnscanned(ReasonUncovered)
+	fresh := len(existing) == 0
+	scan := func(ctx context.Context, state *reconciled, files []DiscoveredFile) error {
+		if len(files) == 0 {
+			return nil
 		}
-	} else if len(stale) > 0 {
 		batchSize := defaultDeclForegroundBatchSize
 		if req.BackgroundWarm {
 			batchSize = 16
 		}
-		scanned, rev, pubErrs, pubReasons, scanErr := scanBatches(
-			ctx, m, store, db, stored, admit, parserVersion, scanGen, len(existing) == 0,
-			extractor, stale, batchSize, req.BackgroundWarm,
+		scanned, rev, pubErrs, pubReasons, err := scanBatches(
+			ctx, m, store, db, rows, admit, parserVersion, scanGen, fresh,
+			req.Extractor, files, batchSize, req.BackgroundWarm,
 		)
-		state.scanned, state.unpublished = scanned, pubErrs
+		fresh = false
+		state.scanned += scanned
+		state.unpublished = append(state.unpublished, pubErrs...)
 		if rev > 0 {
 			state.revision = rev
 		}
 		if len(pubErrs) > 0 {
 			state.leaveUnscanned(pubReasons...)
 		}
-		if scanErr != nil {
-			return state, scanErr
-		}
+		return err
 	}
-	return state, nil
+	if req.WarmOnly {
+		if len(stale) > 0 || len(tombstones) > 0 {
+			state.leaveUnscanned(ReasonUncovered)
+		}
+		return state, scan, nil
+	}
+	if most := req.facts.MaxUnread; most > 0 && len(stale) > most {
+		state.unread = stale
+		return state, scan, nil
+	}
+	return state, scan, scan(ctx, &state, stale)
 }
 
 // partitionStaleFiles splits the admitted files into those to scan again and a
@@ -458,10 +523,7 @@ func computeTombstones(
 ) []string {
 	var tombstones []string
 	for p := range existing {
-		if restrictedCaller && !admit.file(p) {
-			continue
-		}
-		if _, ok := broadSet[p]; ok {
+		if _, ok := broadSet[p]; ok || restrictedCaller && !admit.file(p) {
 			continue
 		}
 		if catalogClean {
@@ -583,17 +645,17 @@ func finalizeResult(
 		}
 	}
 
-	if result.FilesScanned > 0 {
-		declFilesScanned.Add(store.rootID, int64(result.FilesScanned))
-	}
-	if result.FilesReused > 0 {
-		declFilesReused.Add(store.rootID, int64(result.FilesReused))
-	}
-
-	persistedRows, examined, subseqSteps, err := queryPersisted(ctx, db, req, func(relPath string) bool {
+	keep := func(relPath string) bool {
 		_, old := outdated[relPath]
 		return !old && admit.file(relPath)
-	})
+	}
+	if req.facts.read != nil {
+		return result, readFacts(ctx, db, req.facts, req.Extractor, state.incomplete || len(discoveryErrors) > 0, func(relPath string) bool {
+			_, listed := admittedSet[relPath]
+			return (admittedSet == nil || listed) && keep(relPath)
+		}, admit.file)
+	}
+	persistedRows, examined, subseqSteps, err := queryPersisted(ctx, db, req, keep)
 	if err != nil {
 		return result, err
 	}

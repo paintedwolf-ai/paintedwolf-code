@@ -12,7 +12,11 @@ import (
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/repomap/gtsqueries"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
+	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/tsparse"
+	"github.com/odvcencio/gotreesitter"
 )
 
 // declarationRules counts the changes to what a grammar is given to read and to
@@ -21,20 +25,21 @@ import (
 // name, kind and line of each.
 const declarationRules = 7
 
-// declarationVersion names everything that decides a stored declaration, so a
-// build that would answer differently does not read the rows of another one.
+// declarationVersion names everything that decides a stored declaration or fact,
+// so a build that would answer differently does not read the rows of another one.
 var declarationVersion = sync.OnceValue(func() string {
-	return fmt.Sprintf("%d/%d/%s/%s", declarationRules, declindex.MaxFileBytes, tsparse.ParserRevision, gtsqueries.Digest())
+	return fmt.Sprintf("%d/%s/%d/%s/%s", declarationRules, graph.FactsVersion, declindex.MaxFileBytes, tsparse.ParserRevision, gtsqueries.Digest())
 })
 
 type fileOutlineDeclarationExtractor struct {
 	version string
+	parser  *sourceparse.Parser
 }
 
 // DefaultDeclarationExtractor returns the production DeclarationExtractor backed
 // by fileoutline.AnalyzeText and projectsource's symbol kind projection.
 func DefaultDeclarationExtractor() declindex.DeclarationExtractor {
-	return fileOutlineDeclarationExtractor{version: declarationVersion()}
+	return fileOutlineDeclarationExtractor{version: declarationVersion(), parser: sourceparse.New()}
 }
 
 func (e fileOutlineDeclarationExtractor) ParserVersion() string {
@@ -63,10 +68,18 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 	if err := ctx.Err(); err != nil {
 		return declindex.DeclarationExtraction{Err: err}
 	}
-	if !e.Provides(ctx, relPath, content) {
-		return declindex.DeclarationExtraction{Err: ctx.Err()}
+	// A language without declarations, or a file past the limit, has facts too.
+	if len(content) > graph.MaxFileBytes || !e.Provides(ctx, relPath, content) {
+		facts := e.parser.Facts(ctx, relPath, content)
+		return declindex.DeclarationExtraction{Facts: facts, Err: ctx.Err()}
 	}
-	symbols, broken, err := contentDeclarations(ctx, relPath, content)
+	var facts *filefacts.File
+	symbols, broken, err := declarationsOf(fileoutline.AnalyzeDeclarations(ctx, relPath, content, func(tree *gotreesitter.Tree, definitions []repomap.DefinitionSpan) {
+		facts = e.parser.FactsOf(ctx, relPath, content, tree, definitions)
+	}))
+	if err == nil && facts == nil {
+		facts = e.parser.Facts(ctx, relPath, content)
+	}
 	if err := ctx.Err(); err != nil {
 		return declindex.DeclarationExtraction{Err: err}
 	}
@@ -74,7 +87,7 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 		var failure *tsparse.Failure
 		return declindex.DeclarationExtraction{Supported: true, Final: errors.As(err, &failure) && failure.Final(), Err: err}
 	}
-	out := declindex.DeclarationExtraction{Supported: true, Declarations: make([]declindex.ExtractedDeclaration, 0, len(symbols))}
+	out := declindex.DeclarationExtraction{Supported: true, Facts: facts, Declarations: make([]declindex.ExtractedDeclaration, 0, len(symbols))}
 	for _, sym := range symbols {
 		if sym.Kind == SourceSymbolKindHeading || sym.Line < 1 {
 			continue
@@ -97,7 +110,10 @@ func contentDeclarations(ctx context.Context, relPath string, content []byte) (s
 	if !fileoutline.StatesFormat(ctx, relPath, content) {
 		return nil, nil, nil
 	}
-	analysis := fileoutline.AnalyzeText(ctx, relPath, content)
+	return declarationsOf(fileoutline.AnalyzeText(ctx, relPath, content))
+}
+
+func declarationsOf(analysis fileoutline.Result) (symbols []SourceSymbol, broken, err error) {
 	symbols, err = sourceSymbolsFromAnalysis(analysis)
 	if part := analysis.ReadInPart(); err == nil && part != "" {
 		broken = errors.New(part)

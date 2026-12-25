@@ -1,7 +1,9 @@
 package sourceparse
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"path/filepath"
 	"slices"
@@ -65,4 +67,27 @@ func TestDraftPromotionKeepsGraphFactsAndRetiresTheDraftName(t *testing.T) {
 	if b := c.bytes.Load() + retained.bytes.Load(); b != 0 {
 		t.Fatalf("%d charged bytes after revocation", b)
 	}
+}
+
+var factQueryText = []string{
+	"SELECT path,name,qualified_name,kind,line,col,lang FROM definitions ORDER BY 1,2,3,4,5,6,7;",
+	"SELECT path,line,col,caller,callee,returned FROM calls ORDER BY 1,2,3,4,5,6;",
+	"SELECT lang,path,kind,start_byte,end_byte FROM nodes ORDER BY 1,2,3,4,5;",
+}
+
+// factQueries records each declaration, call and syntax projection with its
+// status, so two runs compare completeness as well as rows.
+func factQueries(t *testing.T, c *command, broker shell.Broker, operand string, queries []string) []string {
+	t.Helper()
+	var all []string
+	for _, q := range queries {
+		c.generation++
+		var out, stderr bytes.Buffer
+		res, err := shell.Run(c.context(t), shell.Invocation{Args: []string{operand, q}, Stdout: &out, Stderr: &stderr, Broker: broker, Budget: c, OperationID: fmt.Sprint(c.generation)})
+		if err != nil {
+			t.Fatalf("SQL %s on %s: %v stderr=%s", q, operand, err, &stderr)
+		}
+		all = append(all, fmt.Sprintf("status=%d partial=%t\n%s", res.Status, res.Partial(), &out))
+	}
+	return all
 }

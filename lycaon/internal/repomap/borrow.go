@@ -106,6 +106,17 @@ func BorrowFacts(ctx context.Context, entry grammars.LangEntry, src []byte, visi
 	return ctx.Err()
 }
 
+// VisitTree gives visit a tree that the caller holds, with the promise of
+// BorrowFacts that a panic in visit becomes its error.
+func VisitTree(name string, tree *gotreesitter.Tree, facts TreeFacts, visit func(*gotreesitter.Tree, TreeFacts) error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = analysisPanic(name, len(tree.Source()), r)
+		}
+	}()
+	return visit(tree, facts)
+}
+
 func (s *analysisScope) borrow(ctx context.Context, entry grammars.LangEntry, src []byte, slot *taggerSlot, visit func(*gotreesitter.Tree, TreeFacts) error) error {
 	if err := s.parent.Err(); err != nil {
 		return err

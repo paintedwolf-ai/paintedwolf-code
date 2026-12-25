@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
 )
 
 // DeclarationState records what is known of one file's declarations.
@@ -69,6 +70,9 @@ type DeclarationExtraction struct {
 	// error again, as with a syntax error. After any other failure, such as a
 	// parse timeout, there are none and the file is retried.
 	Final bool
+	// Facts are stored even for bytes that do not parse. It is nil when
+	// nothing is known of the file.
+	Facts *filefacts.File
 }
 
 // outcome names the state these declarations leave a file in, and why some are
@@ -249,6 +253,7 @@ type Query struct {
 	WarmOnly       bool
 	Limit          int
 	BackgroundWarm bool
+	facts          FactQuery
 }
 
 // metaRecord holds one row from decl_meta.
@@ -283,6 +288,7 @@ type fileUpdate struct {
 	errorMsg      string
 	writeGen      uint64
 	rows          []DeclarationRow
+	facts         *filefacts.File
 	// openedInfo and readBytes are held for pre-publish identity/revision recheck.
 	openedInfo os.FileInfo
 	readBytes  int64

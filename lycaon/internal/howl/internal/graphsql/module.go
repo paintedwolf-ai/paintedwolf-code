@@ -37,7 +37,7 @@ type tableKey struct{ alias, name string }
 type scan struct {
 	projection, digest string
 	rows               [][]any
-	indexes            map[int]map[string][]int
+	indexes            map[int][]int32
 	lease              *imageLease
 }
 
@@ -104,20 +104,10 @@ func (m *Module) Load(ctx context.Context, alias string, names []string, scope e
 	key := strings.Join(names, "/")
 	load := root.source.Load
 	if len(names) == 1 && alias == "main" {
-		switch {
-		case relation.PathLocal(names[0]):
-			if v, ok := root.source.(relation.PathSource); ok && scope.Path != "" {
-				key += "\x00path\x00" + scope.Path
-				load = func(ctx context.Context, names []string) (relation.Snapshot, error) {
-					return v.LoadPath(ctx, names, scope.Path)
-				}
-			}
-		case names[0] == "calls":
-			if v, ok := root.source.(relation.CalleeSource); ok && scope.Callee != "" {
-				key += "\x00callee\x00" + scope.Callee
-				load = func(ctx context.Context, names []string) (relation.Snapshot, error) {
-					return v.LoadCallee(ctx, names, scope.Callee)
-				}
+		if v, ok := root.source.(relation.PathSource); ok && scope.Path != "" && relation.PathLocal(names[0]) {
+			key += "\x00path\x00" + scope.Path
+			load = func(ctx context.Context, names []string) (relation.Snapshot, error) {
+				return v.LoadPath(ctx, names, scope.Path)
 			}
 		}
 		if v, ok := root.source.(relation.PrefixSource); ok && scope.Prefix != "" && key == names[0] {
@@ -126,6 +116,12 @@ func (m *Module) Load(ctx context.Context, alias string, names []string, scope e
 				return v.LoadPrefix(ctx, names, scope.Prefix)
 			}
 		}
+	}
+	questions, direct := root.source.(relation.QuestionSource)
+	var asked relation.Question
+	if direct && len(names) == 1 && alias == "main" {
+		asked = relation.Question{Path: scope.Path, Prefix: scope.Prefix, Callee: scope.Callee, Name: scope.Name, Qualified: scope.Qualified, Module: scope.Module}
+		key = fmt.Sprintf("%s\x00%q", key, asked)
 	}
 	if root.cache.names == key && root.cache.scans != nil {
 		for name, scan := range root.cache.scans {
@@ -136,7 +132,14 @@ func (m *Module) Load(ctx context.Context, alias string, names []string, scope e
 	}
 	root.clear()
 	m.yield(alias)
-	snapshot, err := load(ctx, names)
+	var snapshot relation.Snapshot
+	var err error
+	if direct {
+		snapshot, direct, err = questions.LoadQuestion(ctx, names, asked)
+	}
+	if !direct && err == nil {
+		snapshot, err = load(ctx, names)
+	}
 	if err != nil {
 		return relation.Snapshot{}, err
 	}
@@ -161,6 +164,9 @@ func (m *Module) Load(ctx context.Context, alias string, names []string, scope e
 		if snapRelease != nil {
 			snapRelease()
 			snapRelease = nil
+		}
+		if direct {
+			return relation.Snapshot{}, questions.TooLarge()
 		}
 		snapshot, release, err = m.shed(ctx, root, load, names, snapshot)
 		if err == nil && snapshot.Retain != nil {

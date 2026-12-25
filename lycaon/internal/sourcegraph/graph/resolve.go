@@ -37,7 +37,7 @@ func (a *analysis) resolve(ctx context.Context, s *Source) error {
 			d.loadImport(i)
 			d.slots(i)
 		}
-		a.writes.include(d.modifiedModules())
+		a.writes.include(a.layout, d.unit.file, d.modifiedModules())
 		if d.unit.file.Lang == "python" {
 			d.finalizePythonExports()
 		}
@@ -247,10 +247,10 @@ func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, 
 		}
 	}
 	if runs != callform.Function {
-		*deferred = deferredRef{kind: deferNamed, runs: runs, lang: d.unit.file.Lang, module: d.module, name: target}
+		*deferred = deferredRef{kind: deferNamed, runs: runs, lang: d.unit.file.Lang, module: moduleRef{name: moduleName(d.unit.file)}, name: target}
 		if qualified {
 			// Textual scope holds only names written without a path.
-			deferred.module, deferred.name = "", target[strings.LastIndexByte(target, '.')+1:]
+			deferred.module, deferred.name = moduleRef{}, target[strings.LastIndexByte(target, '.')+1:]
 		}
 	}
 	return nil, undeclared(runs)
@@ -300,17 +300,11 @@ func (d *document) usesModulePaths() bool { return has("rust cairo", d.unit.file
 // lookupPath takes the meaning of an imported path from its use: alias::name
 // needs the path to be a module, and alias() needs it to be a member.
 func (d *document) lookupPath(imp imported, runs, name string, qualified bool, deferred *deferredRef) ([]decl, relation.UnresolvedCallReason) {
-	full := imp.module
-	if imp.name != "" {
-		full += "." + imp.name
-	}
+	full := imp.module.member(imp.name)
 	ref := deferredRef{kind: deferModulePath, runs: runs, lang: d.unit.file.Lang, module: full, name: name}
 	if !qualified {
-		cut := strings.LastIndexByte(full, '.')
-		if cut < 0 {
-			return nil, relation.ReasonImportBinding
-		}
-		ref.kind, ref.module, ref.name = deferImport, full[:cut], full[cut+1:]
+		ref.kind = deferImport
+		ref.module, ref.name = full.parent()
 	}
 	matched := d.localModule(ref.module)
 	if matched == nil {
@@ -359,27 +353,25 @@ func (d *document) readReference(i int) callReference {
 func (d *document) invoke(i int) {
 	n := d.unit.nodes[i]
 	owner := d.definitions[d.owner[i]]
+	at := callPlace{file: d.unit.file, id: d.ids[i], node: n, owner: d.decls[d.owner[i]]}
 	site := d.callReference(i)
 	target, candidates, basis := site.target, site.options, site.basis
 	if site.deferred.kind != deferNone {
-		candidates, basis = bindDeferred(d.analysis.origins, d.analysis.noteLeftOut, d.module, site.deferred)
+		candidates, basis = bindDeferred(d.analysis.origins, d.analysis.noteLeftOut, d.module, d.analysis.layout.placed(d.unit.file, site.deferred))
 	}
 	if !proven(candidates, basis) {
-		d.unresolved(i, target, candidates, basis)
+		d.analysis.leaveOpen(at, target, candidates, basis, &d.candidateRemaining)
 		return
 	}
 	dec := candidates[0]
 	returned, use := d.result(i)
-	if returned == nil {
-		d.gap(i, "calls", "unknown_result_use")
-	}
 	if d.unit.file.Lang == "circom" && (d.analysis.request["refs"] || d.analysis.request["edges"]) {
 		if b, ok := d.analysis.bindingOf(dec); ok {
 			d.circuit.component(i, b)
 		}
 	}
 	r := d.analysis
-	r.emit("calls", owner.qualified, dec.qualified, d.unit.file.Path, int64(n.Line), returned, d.ids[i], owner.id(), dec.id, int64(n.Column), use, d.unit.file.Lang)
+	r.bound(at, dec, returned, use)
 	r.emit("refs", d.ids[i], target, dec.id, owner.id(), d.unit.file.Path, int64(n.Line), int64(n.Column), "resolved")
 	r.emit("edges", owner.id(), dec.id, relation.EdgeInvokes, "proven", d.ids[i])
 	r.emit("edges", d.ids[i], dec.id, relation.EdgeResolves, "proven", d.ids[i])
@@ -408,26 +400,47 @@ func classifyUnresolved(optionCount int, basis relation.UnresolvedCallReason) re
 	}
 }
 
-func (d *document) unresolved(i int, name string, options []decl, basis relation.UnresolvedCallReason) {
-	r := d.analysis
-	n := d.unit.nodes[i]
-	limit := min(len(options), MaxCandidates, d.candidateRemaining)
-	d.candidateRemaining -= limit
-	bounded := len(options) > 1 && limit == len(options) && basis == relation.ReasonLexicalBinding && d.unit.file.Lang == "ql" && len(r.omissions) == 0
+// callPlace is where a call is written.
+type callPlace struct {
+	file  File
+	id    string
+	node  Node
+	owner decl
+}
+
+func (a *analysis) gapAt(at callPlace, rel, reason string) {
+	a.gap(at.file, rel, reason, "resolution", int64(at.node.Line), int64(at.node.Column), at.id)
+}
+
+// bound records a call that runs one declaration.
+func (a *analysis) bound(at callPlace, dec decl, returned any, use string) {
+	if returned == nil {
+		a.gapAt(at, "calls", "unknown_result_use")
+	}
+	a.emit("calls", at.owner.qualified, dec.qualified, at.file.Path, int64(at.node.Line), returned, at.id, at.owner.id, dec.id, int64(at.node.Column), use, at.file.Lang)
+}
+
+// leaveOpen records a call that no declaration is proven for. remaining is how
+// many options the file's calls may still list.
+func (a *analysis) leaveOpen(at callPlace, name string, options []decl, basis relation.UnresolvedCallReason, remaining *int) {
+	limit := min(len(options), MaxCandidates, *remaining)
+	*remaining -= limit
+	bounded := len(options) > 1 && limit == len(options) && basis == relation.ReasonLexicalBinding && at.file.Lang == "ql" && len(a.omissions) == 0
 	reason := classifyUnresolved(len(options), basis)
 	if len(options) > limit && limit < MaxCandidates {
 		reason = relation.ReasonCandidateBudget
-		d.gap(i, "call_candidates", string(reason))
+		a.gapAt(at, "call_candidates", string(reason))
 	} else if reason == relation.ReasonCandidateOverflow {
-		d.gap(i, "call_candidates", string(reason))
+		a.gapAt(at, "call_candidates", string(reason))
 	}
-	r.emit("unresolved_calls", d.ids[i], d.ids[d.owner[i]], nullable(name), d.unit.file.Path, int64(n.Line), int64(n.Column), string(reason), bit(bounded))
-	r.emit("refs", d.ids[i], name, nil, d.ids[d.owner[i]], d.unit.file.Path, int64(n.Line), int64(n.Column), string(reason))
+	line, col := int64(at.node.Line), int64(at.node.Column)
+	a.emit("unresolved_calls", at.id, at.owner.id, nullable(name), at.file.Path, line, col, string(reason), bit(bounded))
+	a.emit("refs", at.id, name, nil, at.owner.id, at.file.Path, line, col, string(reason))
 	for _, dec := range options[:limit] {
-		r.emit("call_candidates", d.ids[i], dec.id, string(basis))
+		a.emit("call_candidates", at.id, dec.id, string(basis))
 	}
 	for _, rel := range []string{"calls", "refs", "edges", "arguments"} {
-		d.gap(i, rel, string(reason))
+		a.gapAt(at, rel, string(reason))
 	}
 }
 

@@ -140,7 +140,7 @@ func (p *Parser) region(ctx context.Context, src []byte, r repomap.EmbeddedRegio
 	if grammar == nil {
 		return graph.Syntax{}, regionLanguage, nil
 	}
-	parsed, err := p.project(ctx, *grammar, src, held, nil)
+	parsed, err := p.project(ctx, *grammar, src, held, nil, nil)
 	if err != nil {
 		return graph.Syntax{}, "", err
 	}

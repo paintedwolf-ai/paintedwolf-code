@@ -79,6 +79,7 @@ func (tc callPlace) check(t *testing.T) { tc.checkWith(t, nil) }
 func (tc callPlace) checkWith(t *testing.T, others workspace) {
 	base := workspace{tc.path: tc.text}
 	maps.Copy(base, others)
+	assertStoredRows(t, base)
 	assertDocAndSummaryParity(t, tc.name, base)
 	tc.means(t, base)
 }

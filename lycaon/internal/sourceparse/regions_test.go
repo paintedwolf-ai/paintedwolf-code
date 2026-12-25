@@ -73,7 +73,7 @@ func TestVueScriptWithASyntaxError(t *testing.T) {
 	if got := callTargets(t, files); !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
-	assertDocAndSummaryParity(t, "vue with an error", files)
+	assertStoredRows(t, files)
 }
 
 // A region that is not read is one gap. Data and styles hold no code.

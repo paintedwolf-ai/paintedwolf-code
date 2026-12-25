@@ -6,6 +6,8 @@ import (
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/callform"
+	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/tsparse"
 )
 
@@ -91,6 +93,15 @@ func validateFile(ctx context.Context, v View, f File) error {
 		return captured.ValidateCapture(ctx, f)
 	}
 	return v.Validate(ctx)
+}
+
+// FactView keeps what each file says by itself. ReadFacts gives read the files
+// that a listing holds and one state of what is stored of them. It can call
+// read twice, and only the last call counts. It reports false when the stored
+// facts cannot answer the question.
+type FactView interface {
+	View
+	ReadFacts(ctx context.Context, q relation.Question, read func(files []File, partial bool, facts *filefacts.Reader) error) (bool, error)
 }
 
 // History supplies an independently authorized base without changing live scope.

@@ -216,14 +216,17 @@ func TestMeterStopsAtItsDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := connection(t, sqlite.NewPrivateDriver())
 		testutil.FailErr(t, "apply limits", Limits(c))
-		start := time.Now()
+		start, reached := time.Now(), errors.New("half of it")
 		err := Meter(t.Context(), c, StatementDeadline, func(ctx context.Context) error {
 			<-ctx.Done()
 			var n int
-			return c.QueryRowContext(ctx, "SELECT 1").Scan(&n)
+			return errors.Join(reached, c.QueryRowContext(ctx, "SELECT 1").Scan(&n))
 		})
 		if waited := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || waited != StatementDeadline {
 			t.Fatalf("stopped after %v with %v, want %v after %v", waited, err, context.DeadlineExceeded, StatementDeadline)
+		}
+		if !errors.Is(err, reached) {
+			t.Errorf("the statement said %v and the caller hears %v", reached, err)
 		}
 		checkUnmetered(t, c)
 	})

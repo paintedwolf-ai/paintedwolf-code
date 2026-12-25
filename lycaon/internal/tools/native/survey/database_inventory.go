@@ -3,12 +3,10 @@ package survey
 import (
 	"context"
 	"errors"
-	"io/fs"
 	"maps"
 	"os"
 	"path"
 	"path/filepath"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -163,7 +161,7 @@ func (v *DatabaseView) verifyRead(ctx context.Context, added map[string]*databas
 	if err != nil || currentBlocked != v.blockedAtPin || !maps.Equal(currentDrafts, v.draftsAtPin) {
 		return graph.ErrRevoked
 	}
-	root, err := v.openVerifiedRoot()
+	root, err := v.pinned.open()
 	if err != nil {
 		return err
 	}
@@ -268,102 +266,9 @@ func (v *DatabaseView) verifyAbsentPaths(root *os.Root) error {
 		if _, pinned := v.files[name]; pinned {
 			continue
 		}
-		if err := v.verifyAbsent(root, name); err != nil {
+		if err := v.pinned.absent(root, name); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-// verifyAbsent proves that name still leads to no regular file. It holds each
-// directory open while it looks at the next component, so replacing an
-// ancestor cannot redirect the check, and it never follows a symbolic link.
-func (v *DatabaseView) verifyAbsent(root *os.Root, name string) error {
-	parts := strings.Split(name, "/")
-	dir := root
-	defer func() {
-		if dir != root {
-			_ = dir.Close()
-		}
-	}()
-	for i, part := range parts {
-		if v.beforeNegativeStep != nil {
-			v.beforeNegativeStep(i, part)
-		}
-		info, err := dir.Lstat(part)
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return graph.ErrRevoked
-		}
-		if i == len(parts)-1 {
-			if info.Mode().IsRegular() {
-				return graph.ErrRevoked
-			}
-			return nil
-		}
-		if !info.IsDir() {
-			return nil
-		}
-		next, err := openSameDirectory(dir.OpenRoot, part, info)
-		if err != nil {
-			return graph.ErrRevoked
-		}
-		if dir != root {
-			_ = dir.Close()
-		}
-		dir = next
-	}
-	return nil
-}
-
-// pinRootIdentity records which directory was admitted as the root without
-// holding it open between statements.
-func (v *DatabaseView) pinRootIdentity() error {
-	root, err := os.OpenRoot(v.Root.Path)
-	if err != nil {
-		return graph.ErrRevoked
-	}
-	defer func() { _ = root.Close() }()
-	info, err := root.Stat(".")
-	if err != nil {
-		return graph.ErrRevoked
-	}
-	v.rootIdentity = info
-	return nil
-}
-
-// openVerifiedRoot opens the root only while its path still names the
-// directory that was admitted.
-func (v *DatabaseView) openVerifiedRoot() (*os.Root, error) {
-	if v.beforeRootAcquire != nil {
-		v.beforeRootAcquire()
-	}
-	if v.rootIdentity == nil {
-		return nil, graph.ErrRevoked
-	}
-	root, err := openSameDirectory(os.OpenRoot, v.Root.Path, v.rootIdentity)
-	if err != nil {
-		return nil, graph.ErrRevoked
-	}
-	return root, nil
-}
-
-var errDirectoryReplaced = errors.New("directory was replaced")
-
-func openSameDirectory(open func(string) (*os.Root, error), name string, want fs.FileInfo) (*os.Root, error) {
-	dir, err := open(name)
-	if err != nil {
-		return nil, err
-	}
-	got, err := dir.Stat(".")
-	if err == nil && !os.SameFile(got, want) {
-		err = errDirectoryReplaced
-	}
-	if err != nil {
-		_ = dir.Close()
-		return nil, err
-	}
-	return dir, nil
 }

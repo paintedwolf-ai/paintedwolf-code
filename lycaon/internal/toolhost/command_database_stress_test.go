@@ -60,7 +60,7 @@ func TestStressDatabaseScopedQueries(t *testing.T) {
 	}
 	query(scoped, "Item17|function\np0017.go|module")
 	warm := cache.Stats()
-	if warm.Misses != cold.Misses || warm.Hits+warm.DeclarationHits <= cold.Hits+cold.DeclarationHits {
+	if warm.Misses != cold.Misses || warm.Hits <= cold.Hits {
 		t.Fatalf("no syntax reuse: %+v -> %+v", cold, warm)
 	}
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {

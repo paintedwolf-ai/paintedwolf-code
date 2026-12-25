@@ -63,7 +63,7 @@ func TestReconcileWorkAndRevisionFollowRealChange(t *testing.T) {
 		{"error fixed", map[string]string{"broken.go": "Beta"}, []string{"broken.go", "retry.go"}, true},
 		{"oversized shrinks", map[string]string{"big.go": "Gamma"}, []string{"big.go", "retry.go"}, true},
 		{"declarations break", map[string]string{"ok.go": "broken now"}, []string{"ok.go", "retry.go"}, true},
-		{"grows too large", map[string]string{"ok.go": big + "y"}, []string{"retry.go"}, true},
+		{"grows too large", map[string]string{"ok.go": big + "y"}, []string{"ok.go", "retry.go"}, true},
 	} {
 		// A second manager over the same database is a restarted process.
 		for _, restart := range []bool{false, true} {

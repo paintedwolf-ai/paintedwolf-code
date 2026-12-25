@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"modernc.org/sqlite"
 	lib "modernc.org/sqlite/lib"
 )
@@ -39,6 +40,7 @@ const (
 	Interrupted      ErrorKind = "interrupted"
 	BudgetExceeded   ErrorKind = "budget_exceeded"
 	AlreadyPublished ErrorKind = "already_published"
+	Filling ErrorKind = "filling"
 	// RecordsReadOnly is a write to a record relation or into the records
 	// database. RecordsFilterRequired is a record read without a value its
 	// relation requires. RecordsNotAvailable is a read of a withheld relation
@@ -131,6 +133,14 @@ func Kind(err error) ErrorKind {
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrClosedPipe) {
 		return Interrupted
+	}
+	var filling *relation.Filling
+	if errors.As(err, &filling) {
+		return Filling
+	}
+	var large *relation.TooLarge
+	if errors.As(err, &large) {
+		return BudgetExceeded
 	}
 	if errors.Is(err, sqlconn.ErrBudget) || errors.Is(err, sqlite.ErrRowLimit) || errors.Is(err, ErrQuota) || errors.Is(err, graph.ErrLimit) {
 		return BudgetExceeded

@@ -49,10 +49,6 @@ values:
     comment: >-
       means a syntax error in the caller's file may hide a declaration or import
       of the name.
-  - id: outside_scope
-    comment: >-
-      means the module, package or directory set could include files outside the
-      path prefix, and no whole-inventory export index was available.
   - id: conflicting_export
     comment: >-
       means a module on the reexport chain also declares the name directly.

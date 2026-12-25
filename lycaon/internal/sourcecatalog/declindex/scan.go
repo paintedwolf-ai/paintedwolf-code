@@ -2,7 +2,9 @@ package declindex
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -375,7 +377,13 @@ func scanOneFile(
 	}
 	digest := contentSHA256Hex(data)
 	if int64(len(data)) > MaxFileBytes {
-		// The digest covers the bytes read, so an unchanged file can settle.
+		var size int64
+		if digest, size, err = digestWithRest(data, file); err != nil {
+			return failed(failureText(err))
+		}
+		if u.facts = extractor.ExtractDeclarations(ctx, f.Path, data).Facts; u.facts != nil {
+			u.facts.Size = size
+		}
 		u.state = DeclarationStateEmpty
 		if extractor.Provides(ctx, f.Path, data) {
 			u.state, u.errorMsg = DeclarationStateOversized, fmt.Sprintf("larger than %d bytes", MaxFileBytes)
@@ -396,7 +404,7 @@ func scanOneFile(
 		// Without a digest a scan tries the file again.
 		return u
 	}
-	u.contentSHA256, u.settled = digest, settled
+	u.contentSHA256, u.settled, u.facts = digest, settled, ext.Facts
 	u.openedInfo, u.readBytes = openedInfo, int64(len(data))
 	if ext.Supported {
 		u.rows = buildExtractedRows(f.Path, u.revisionKey, ext.Declarations)
@@ -428,6 +436,14 @@ func buildExtractedRows(relPath, revKey string, decls []ExtractedDeclaration) []
 		})
 	}
 	return rows
+}
+
+// digestWithRest is the digest and size of head followed by the rest of file.
+func digestWithRest(head []byte, file io.Reader) (string, int64, error) {
+	h := sha256.New()
+	_, _ = h.Write(head)
+	n, err := io.Copy(h, file)
+	return hex.EncodeToString(h.Sum(nil)), int64(len(head)) + n, err
 }
 
 // failureText leaves out the path, which the report carries beside the message.

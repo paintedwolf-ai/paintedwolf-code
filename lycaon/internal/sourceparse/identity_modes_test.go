@@ -101,6 +101,53 @@ func identityFixtures() map[string]identityFixture {
 	return out
 }
 
+type fullDefRow struct {
+	id, name, qualifiedName, kind, path string
+	line, col                           int64
+	lang                                string
+}
+
+func definitionMultiset(t *testing.T, snap relation.Snapshot) map[fullDefRow]int {
+	t.Helper()
+	cols := schemaCols(t, "definitions")
+	out := map[fullDefRow]int{}
+	for _, row := range snap.Tables["definitions"] {
+		p := reqString(t, row, cols, "path")
+		out[fullDefRow{
+			id:            reqString(t, row, cols, "id"),
+			name:          reqString(t, row, cols, "name"),
+			qualifiedName: reqString(t, row, cols, "qualified_name"),
+			kind:          reqString(t, row, cols, "kind"),
+			path:          p,
+			line:          reqInt64(t, row, cols, "line"),
+			col:           reqInt64(t, row, cols, "col"),
+			lang:          reqString(t, row, cols, "lang"),
+		}]++
+	}
+	return out
+}
+
+// resolutionReasonsByPath counts why the calls of each file are open.
+func resolutionReasonsByPath(t *testing.T, snap relation.Snapshot) map[string]map[string]int {
+	t.Helper()
+	cols := schemaCols(t, "diagnostics")
+	out := map[string]map[string]int{}
+	for _, row := range snap.Tables["diagnostics"] {
+		if optString(t, row, cols, "relation") != "calls" || reqString(t, row, cols, "stage") != "resolution" {
+			continue
+		}
+		file, reason := optString(t, row, cols, "path"), reqString(t, row, cols, "reason")
+		if file == "" || reason == "unknown_result_use" || reason == "partial_provider" {
+			continue
+		}
+		if out[file] == nil {
+			out[file] = map[string]int{}
+		}
+		out[file][reason]++
+	}
+	return out
+}
+
 // pathFacts is everything an analysis says about the calls and definitions
 // written in one file.
 type pathFacts struct {
@@ -111,7 +158,7 @@ type pathFacts struct {
 
 func factsAt(t *testing.T, snap relation.Snapshot, file string) pathFacts {
 	t.Helper()
-	defs := nonPadDefinitionMultiset(t, snap)
+	defs := definitionMultiset(t, snap)
 	maps.DeleteFunc(defs, func(d fullDefRow, _ int) bool { return d.path != file })
 	return pathFacts{filterCallMultisetByPath(callRowMultiset(t, snap), file), defs, resolutionReasonsByPath(t, snap)[file]}
 }
@@ -120,37 +167,39 @@ func (f pathFacts) equal(o pathFacts) bool {
 	return maps.Equal(f.calls, o.calls) && maps.Equal(f.definitions, o.definitions) && maps.Equal(f.reasons, o.reasons)
 }
 
-// analyses loads one inventory through whole documents, file summaries and
-// the caller's prefix.
+// analyses answers for one inventory from its syntax, from stored facts and,
+// for the caller alone, from a path prefix.
 func analyses(t *testing.T, w workspace, caller string) (full relation.Snapshot, scoped map[string]relation.Snapshot) {
 	t.Helper()
-	w = padWorkspaceTo(w, len(w)+32)
-	load := func(label string, summaries bool, run func(*graph.Source) (relation.Snapshot, error)) relation.Snapshot {
+	stored := storedView(t, prefixView{workspace: w})
+	load := func(label string, run func(*graph.Source) (relation.Snapshot, error)) relation.Snapshot {
 		cache := graph.NewCacheWithBudget(nil)
 		defer func() { testutil.FailErr(t, "close cache", cache.Close()) }()
-		src := graph.NewSourceWithBudget(cache, prefixView{workspace: w}, New(), nil)
+		src := graph.NewSourceWithBudget(cache, stored, New(), nil)
 		defer func() { testutil.FailErr(t, "close source", src.Close()) }()
 		snap, err := run(src)
 		testutil.FailErr(t, label, err)
-		if used := cache.Stats().ModuleMisses > 0; used != summaries {
-			t.Fatalf("%s: used file summaries = %v, want %v", label, used, summaries)
-		}
 		return snap
 	}
-	full = load("whole documents", false, func(s *graph.Source) (relation.Snapshot, error) {
-		return s.Load(t.Context(), []string{"calls", "definitions", "nodes"})
+	tables := []string{"calls", "definitions"}
+	full = load("syntax", func(s *graph.Source) (relation.Snapshot, error) {
+		return s.Load(t.Context(), append(tables, "nodes"))
 	})
 	return full, map[string]relation.Snapshot{
-		"file summaries": load("file summaries", true, func(s *graph.Source) (relation.Snapshot, error) {
-			return s.Load(t.Context(), []string{"calls", "definitions"})
+		"stored facts": load("stored facts", func(s *graph.Source) (relation.Snapshot, error) {
+			snap, ok, err := s.LoadQuestion(t.Context(), tables, relation.Question{})
+			if !ok && err == nil {
+				t.Error("the stored facts do not answer")
+			}
+			return snap, err
 		}),
-		"path prefix": load("path prefix", true, func(s *graph.Source) (relation.Snapshot, error) {
-			return s.LoadPrefix(t.Context(), []string{"calls", "definitions"}, caller)
+		"path prefix": load("path prefix", func(s *graph.Source) (relation.Snapshot, error) {
+			return s.LoadPrefix(t.Context(), append(tables, "nodes"), caller)
 		}),
 	}
 }
 
-// Whole documents, file summaries and a path prefix read the same inventory,
+// Syntax, stored facts and a path prefix read the same inventory,
 // so they must resolve the same identities and give the same reasons, with
 // every file present and with any one of them left out. Leaving a file out
 // never adds a call.
@@ -161,7 +210,7 @@ func TestAnalysisModesAgreeOnIdentity(t *testing.T) {
 			want := factsAt(t, whole, fx.caller)
 			for mode, snap := range scoped {
 				if got := factsAt(t, snap, fx.caller); !got.equal(want) {
-					t.Errorf("%s: got %+v\nwhole documents: %+v", mode, got, want)
+					t.Errorf("%s: got %+v\nsyntax: %+v", mode, got, want)
 				}
 			}
 			if fx.callees != nil {
@@ -187,7 +236,7 @@ func TestAnalysisModesAgreeOnIdentity(t *testing.T) {
 				}
 				for mode, snap := range scoped {
 					if got := factsAt(t, snap, fx.caller); !got.equal(less) {
-						t.Errorf("%s without %s: got %+v\nwhole documents: %+v", mode, omitted, got, less)
+						t.Errorf("%s without %s: got %+v\nsyntax: %+v", mode, omitted, got, less)
 					}
 				}
 			}
@@ -209,7 +258,7 @@ func TestPathAnalysisKeepsDefinitionIdentity(t *testing.T) {
 				snap, err := src.LoadPath(t.Context(), []string{"definitions"}, file)
 				testutil.FailErr(t, "load "+file, err)
 				if got, want := factsAt(t, snap, file).definitions, factsAt(t, whole, file).definitions; !maps.Equal(got, want) {
-					t.Errorf("%s: got %+v\nwhole documents: %+v", file, got, want)
+					t.Errorf("%s: got %+v\nsyntax: %+v", file, got, want)
 				}
 			}
 		})
@@ -275,7 +324,7 @@ func TestIdentityIgnoresEarlierStatements(t *testing.T) {
 			}
 			cache, parser := graph.NewCacheWithBudget(nil), New()
 			defer func() { testutil.FailErr(t, "close cache", cache.Close()) }()
-			for view, v := range map[string]graph.View{"paths": pathView{fx.files}, "prefixes": prefixView{workspace: fx.files}} {
+			for view, v := range map[string]graph.View{"paths": pathView{fx.files}, "prefixes": prefixView{workspace: fx.files}, "facts": storedView(t, prefixView{workspace: fx.files})} {
 				answer := func(s *graph.Source, k int) string {
 					snap, err := statements[k](s)
 					testutil.FailErr(t, "load", err)

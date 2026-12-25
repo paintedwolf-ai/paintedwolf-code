@@ -291,15 +291,20 @@ func TestProvenPathDemandIsolation(t *testing.T) {
 	}
 }
 
-func (p *pathHost) LoadCallee(ctx context.Context, tables []string, callee string) (relation.Snapshot, error) {
-	p.paths = append(p.paths, callee)
+func (*pathHost) TooLarge() error { return nil }
+
+func (p *pathHost) LoadQuestion(ctx context.Context, _ []string, q relation.Question) (relation.Snapshot, bool, error) {
+	if q.Callee == "" {
+		return relation.Snapshot{}, false, ctx.Err()
+	}
+	p.paths = append(p.paths, q.Callee)
 	selected := map[string][][]any{"snapshot": p.facts["snapshot"], "coverage": p.facts["coverage"], "calls": {}}
 	for _, r := range p.facts["calls"] {
-		if r[1] == callee {
+		if r[1] == q.Callee {
 			selected["calls"] = append(selected["calls"], r)
 		}
 	}
-	return relation.Snapshot{ID: "pinned", Tables: selected}, ctx.Err()
+	return relation.Snapshot{ID: "pinned", Tables: selected}, true, ctx.Err()
 }
 
 func TestCalleeLiteralDemandIsolation(t *testing.T) {

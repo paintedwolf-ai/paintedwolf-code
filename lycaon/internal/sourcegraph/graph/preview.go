@@ -96,7 +96,6 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 	}
 	s.dropSubset()
 	s.dropLive()
-	s.dropIndex()
 	before := NewSourceWithBudget(s.cache, overlay{View: s.view, files: s.inventory}, s.parser, s.transient)
 	defer func() { _ = before.Close() }()
 	required := []string{"calls", "imports"}

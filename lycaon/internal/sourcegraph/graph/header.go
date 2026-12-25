@@ -60,7 +60,7 @@ func declaredPackageName(nodes []Node, text string, idx int) (string, bool) {
 // It returns (pkg, true, nil) only when exactly one clean top-level package
 // clause and its terminating token lie wholly inside the window.
 func (s *Source) headerPackage(ctx context.Context, f File) (string, bool, error) {
-	if f.Lang != "java" && f.Lang != "kotlin" {
+	if !HeaderLanguage(f.Lang) {
 		return "", false, nil
 	}
 	if err := s.valid(ctx); err != nil {
@@ -112,11 +112,19 @@ func (s *Source) headerPackage(ctx context.Context, f File) (string, bool, error
 		}
 		return "", false, err
 	}
-	pkg, known := parseHeaderPackage(f.Lang, data, syn)
+	pkg, known := HeaderPackage(f.Lang, data, syn)
 	return pkg, known, nil
 }
 
-func parseHeaderPackage(lang string, data []byte, syn Syntax) (string, bool) {
+// HeaderLanguage reports whether a file declares its package before all else.
+func HeaderLanguage(lang string) bool { return moduleIdentityOf(lang) == headerPackage }
+
+// HeaderPackage is the package that the text of a Java or Kotlin file declares
+// before anything a parser could not read.
+func HeaderPackage(lang string, data []byte, syn Syntax) (string, bool) {
+	if !HeaderLanguage(lang) {
+		return "", false
+	}
 	wantKind := "package_declaration"
 	if lang == "kotlin" {
 		wantKind = "package_header"

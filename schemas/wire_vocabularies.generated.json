@@ -3338,7 +3338,6 @@
         "ambiguous_module",
         "origin_left_out",
         "parse_recovery",
-        "outside_scope",
         "conflicting_export",
         "reexport_limit",
         "unproven_submodule",

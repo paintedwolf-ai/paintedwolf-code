@@ -35,16 +35,26 @@ func grammarFor(f graph.File, src []byte) (*grammars.LangEntry, error) {
 }
 
 func (p *Parser) Parse(ctx context.Context, f graph.File, src []byte) (graph.Syntax, error) {
+	return p.parse(ctx, f, src, nil)
+}
+
+// heldTree is a parse of the whole file that somebody else releases.
+type heldTree struct {
+	tree        *ts.Tree
+	definitions []repomap.DefinitionSpan
+}
+
+func (p *Parser) parse(ctx context.Context, f graph.File, src []byte, held *heldTree) (graph.Syntax, error) {
 	entry, err := grammarFor(f, src)
 	if err != nil {
 		return graph.Syntax{}, err
 	}
 	ctx = p.Scope(ctx)
 	if f.Lang != "vue" {
-		return p.project(ctx, *entry, src, 0, nil)
+		return p.project(ctx, *entry, src, 0, held, nil)
 	}
 	var listed []repomap.EmbeddedRegion
-	r, err := p.project(ctx, *entry, src, 0, func(tree *ts.Tree) { listed = repomap.EmbeddedRegions(ctx, f.Lang, tree) })
+	r, err := p.project(ctx, *entry, src, 0, held, func(tree *ts.Tree) { listed = repomap.EmbeddedRegions(ctx, f.Lang, tree) })
 	if err != nil {
 		return graph.Syntax{}, err
 	}
@@ -64,14 +74,20 @@ func (p *Parser) FreshScope(ctx context.Context) context.Context {
 	return repomap.WithAnalysisScope(ctx, p.Version())
 }
 
-func (p *Parser) project(ctx context.Context, entry grammars.LangEntry, src []byte, base int, inspect func(*ts.Tree)) (graph.Syntax, error) {
+func (p *Parser) project(ctx context.Context, entry grammars.LangEntry, src []byte, base int, held *heldTree, inspect func(*ts.Tree)) (graph.Syntax, error) {
 	var out graph.Syntax
-	err := repomap.BorrowFacts(ctx, entry, src, func(tree *ts.Tree, facts repomap.TreeFacts) error {
+	visit := func(tree *ts.Tree, facts repomap.TreeFacts) error {
 		if inspect != nil {
 			inspect(tree)
 		}
 		return projectTree(ctx, &out, entry.Name, src, tree, facts, base)
-	})
+	}
+	var err error
+	if held != nil && held.tree.Language() == entry.Language() {
+		err = repomap.VisitTree(entry.Name, held.tree, repomap.TreeFacts{Definitions: held.definitions}, visit)
+	} else {
+		err = repomap.BorrowFacts(ctx, entry, src, visit)
+	}
 	if err != nil {
 		return graph.Syntax{}, err
 	}
