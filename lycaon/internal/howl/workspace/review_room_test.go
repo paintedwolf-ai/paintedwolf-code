@@ -16,7 +16,7 @@ import (
 
 func renameIntent(t *testing.T, key, definition, name string) relation.Intent {
 	t.Helper()
-	in := relation.Intent{RootID: key, OperationID: "op", SnapshotID: "s", PreviewOnly: true, Rename: &relation.Rename{DefinitionID: definition, NewName: name}}
+	in := relation.Intent{RootID: key, OperationID: "op", SnapshotID: "s", PreviewOnly: true, Rename: []relation.Rename{{DefinitionID: definition, NewName: name}}}
 	id, _, err := in.Outbox()
 	testutil.FailErr(t, "encode", err)
 	in.PlanID = id
@@ -24,7 +24,7 @@ func renameIntent(t *testing.T, key, definition, name string) relation.Intent {
 }
 
 func smallEdit(_ context.Context, in relation.Intent) (relation.Preview, []string, error) {
-	return relation.Preview{Digest: "proof", Hunks: []relation.Hunk{{Path: "a.go", Start: 0, End: 1, Original: "X", Replacement: in.Rename.NewName, Digest: "source"}}}, []string{"v1"}, nil
+	return relation.Preview{Digest: "proof", Hunks: []relation.Hunk{{Path: "a.go", Start: 0, End: 1, Original: "X", Replacement: in.Rename[0].NewName, Digest: "source"}}}, []string{"v1"}, nil
 }
 
 func proposalStates(t *testing.T, reviews *workspace.Reviews) map[string]workspace.ReviewState {

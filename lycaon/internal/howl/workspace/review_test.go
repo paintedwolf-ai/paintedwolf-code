@@ -399,7 +399,7 @@ func TestReviewEndNamesWhatBecameOfEachFile(t *testing.T) {
 		p := relation.Preview{Digest: "proof"}
 		for _, path := range files {
 			for start := range 2 {
-				p.Hunks = append(p.Hunks, relation.Hunk{Path: path, Start: start, End: start + 1, Original: "X", Replacement: in.Rename.NewName, Digest: path})
+				p.Hunks = append(p.Hunks, relation.Hunk{Path: path, Start: start, End: start + 1, Original: "X", Replacement: in.Rename[0].NewName, Digest: path})
 			}
 		}
 		return p, []string{"base a", "base b"}, nil
@@ -496,7 +496,7 @@ func TestContradictoryLedgerIsDamage(t *testing.T) {
 			}
 			reviews, err := f.Reviews(key, reviewBudget{}, propose)
 			testutil.FailErr(t, "reviews", err)
-			in := relation.Intent{Origin: relation.Origin{SessionID: "session", Agent: "worker", Turn: 1, MessageID: "message", ToolCallID: "call"}, RootID: key, OperationID: "exec", SnapshotID: "exec", PreviewOnly: true, Rename: &relation.Rename{DefinitionID: "x", NewName: "Y"}}
+			in := relation.Intent{Origin: relation.Origin{SessionID: "session", Agent: "worker", Turn: 1, MessageID: "message", ToolCallID: "call"}, RootID: key, OperationID: "exec", SnapshotID: "exec", PreviewOnly: true, Rename: []relation.Rename{{DefinitionID: "x", NewName: "Y"}}}
 			in.PlanID, _, err = in.Outbox()
 			testutil.FailErr(t, "encode", err)
 			submitIntent(t, ctx, reviews, in)

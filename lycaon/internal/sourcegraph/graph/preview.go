@@ -204,22 +204,6 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 	return relation.Preview{Digest: hex.EncodeToString(digest.Sum(nil)), Hunks: q.hunks}, nil
 }
 
-// holds reports whether everything the request names is in this reading.
-func (q *selection) holds(in relation.Intent) bool {
-	if in.Rename != nil {
-		_, ok := q.defs[in.Rename.DefinitionID]
-		return ok
-	}
-	for _, request := range in.Retarget {
-		_, site := q.nodes[request.SiteID]
-		_, next := q.defs[request.ReplacementID]
-		if !site || !next {
-			return false
-		}
-	}
-	return true
-}
-
 func (a *analysis) editable() bool {
 	if len(a.omissions) > 0 || len(a.rows["unresolved_calls"]) > 0 {
 		return false

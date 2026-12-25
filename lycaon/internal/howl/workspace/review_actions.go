@@ -56,7 +56,7 @@ func (s ReviewState) ofSource(reason relation.ReviewReason) bool {
 
 // Operation is what the proposal would do to the source.
 func (item Review) Operation() ReviewOperation {
-	if item.Intent.Rename == nil {
+	if len(item.Intent.Rename) == 0 {
 		return OperationRetarget
 	}
 	return OperationRename
