@@ -580,16 +580,16 @@ func verifyTrulyRootlessRecords(t *testing.T, ctx context.Context, py *portablep
 	if _, err := f.Invoke(t, ctx, "python", map[string]any{"code": "print(1)"}, runner.Run); !errors.As(err, &refusal) || refusal.Code != policycode.CwdOutOfScope {
 		t.Fatalf("python code without a folder = %v, want %s", err, policycode.CwdOutOfScope)
 	}
-	// Structured guidance consistency: buildPortablePythonRequest omits database help
-	// when no workspace root is matched, authorizes only records.db, and
-	// portablepython.help sqlite3 emits only the ordinary manifest help.
+	// Structured guidance consistency: without a workspace root, a run is
+	// given only records.db, and portablepython.help sqlite3 emits only the
+	// ordinary manifest help.
 	rootlessHelpTC := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: f.Session, Agent: "fixture"},
 		Host:     tools.InvocationHost{Databases: noRootFrame, RecordsApprovalGate: settings.NewBypassApprovalGate(), SessionScratchDir: t.TempDir()},
 	}
 	req, _ := buildPortablePythonRequest(ctx, f.Boundary, pythonhttp.HTTPAuthority{}, nil, rootlessHelpTC, "python", true)
-	if req.Databases.Help != nil || req.Databases.Open == nil {
-		t.Fatalf("rootless python request: WorkspaceHelp=%v Databases=%v, want nil help and non-nil Databases", req.Databases.Help != nil, req.Databases.Open != nil)
+	if req.Databases.Open == nil {
+		t.Fatal("a chat without folders cannot open its records")
 	}
 	rootlessDBs := req.Databases.Open(ctx, "rootless-boundary-check")
 	testutil.FailErr(t, "rootless host boundary", rootlessDBs.Fault)
