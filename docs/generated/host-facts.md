@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 867 |
+| OAR host facts | 866 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 97 |
 | Reader fact families | 6 |
@@ -633,7 +633,6 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.receiving_tool_summarize` | `bool` | `internal/oar.InvocationFacts` (`lycaon/internal/oar/context_facts.go`, `pure_derivation`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `PROJECT_HAS_NO_ROOTS (copy)`, `SURVEY_PATH_ESCAPE (copy)` |
 | `paintedwolf.records_approval_denied` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_RECORDS_NOT_AVAILABLE (copy)` |
 | `paintedwolf.records_approval_in_transaction` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_RECORDS_NOT_AVAILABLE (copy)` |
-| `paintedwolf.records_approval_other_kinds` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_RECORDS_NOT_AVAILABLE (copy)` |
 | `paintedwolf.records_approval_required` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_RECORDS_NOT_AVAILABLE (copy)` |
 | `paintedwolf.records_approval_unanswered` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_RECORDS_NOT_AVAILABLE (copy)` |
 | `paintedwolf.records_example` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_RECORDS_FILTER_REQUIRED (copy)`, `COMMAND_RECORDS_FILTER_REQUIRED (next-steps)`, `COMMAND_RECORDS_VERSION_UNREADABLE`, `COMMAND_RECORDS_VERSION_UNREADABLE (next-steps)` |

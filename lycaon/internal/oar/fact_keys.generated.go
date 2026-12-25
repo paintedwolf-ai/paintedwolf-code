@@ -600,7 +600,6 @@ var (
 	KeyReceivingToolSummarize                   = NewFactKey[bool]("paintedwolf.receiving_tool_summarize", oarcore.TypeBool)
 	KeyRecordsApprovalDenied                    = NewFactKey[bool]("paintedwolf.records_approval_denied", oarcore.TypeBool)
 	KeyRecordsApprovalInTransaction             = NewFactKey[bool]("paintedwolf.records_approval_in_transaction", oarcore.TypeBool)
-	KeyRecordsApprovalOtherKinds                = NewFactKey[bool]("paintedwolf.records_approval_other_kinds", oarcore.TypeBool)
 	KeyRecordsApprovalRequired                  = NewFactKey[bool]("paintedwolf.records_approval_required", oarcore.TypeBool)
 	KeyRecordsApprovalUnanswered                = NewFactKey[bool]("paintedwolf.records_approval_unanswered", oarcore.TypeBool)
 	KeyRecordsExample                           = NewFactKey[string]("paintedwolf.records_example", oarcore.TypeString)
