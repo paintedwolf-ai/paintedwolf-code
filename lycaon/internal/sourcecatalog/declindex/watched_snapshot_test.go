@@ -284,9 +284,7 @@ func TestDeclarationScopeProofsCannotBeCombined(t *testing.T) {
 			for _, name := range []string{"a.go", ".private.go"} {
 				file := filepath.Join(root, name)
 				testutil.FailErr(t, "seed", os.WriteFile(file, []byte("package p\n"), 0o600))
-				info, err := os.Stat(file)
-				testutil.FailErr(t, "stat", err)
-				cat.files = append(cat.files, DiscoveredFile{Path: name, RevisionKey: CatalogMetaPrefix(info.Size(), info.ModTime()), CatalogMetaOnly: true, Size: info.Size()})
+				cat.files = append(cat.files, DiscoveredFile{Path: name})
 			}
 			host := Host{
 				DirPath:     func() (string, error) { return dir, nil },
@@ -341,9 +339,7 @@ func TestCoverageHoldsForItsBoundaryOnly(t *testing.T) {
 				file := filepath.Join(root, name)
 				testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(file), 0o755))
 				testutil.FailErr(t, "write source", os.WriteFile(file, []byte("package p\n"), 0o600))
-				info, err := os.Stat(file)
-				testutil.FailErr(t, "source metadata", err)
-				cat.files = append(cat.files, DiscoveredFile{Path: name, RevisionKey: CatalogMetaPrefix(info.Size(), info.ModTime()), CatalogMetaOnly: true, Size: info.Size()})
+				cat.files = append(cat.files, DiscoveredFile{Path: name})
 			}
 			mgr := newTestManager(t)
 			t.Cleanup(func() { mgr.Clear(context.Background()) })
@@ -386,9 +382,7 @@ func TestDeclarationProofRequiresLiveOwner(t *testing.T) {
 	t.Cleanup(func() { first.Clear(context.Background()); second.Clear(context.Background()) })
 	file := filepath.Join(root, "a.go")
 	testutil.FailErr(t, "write source", os.WriteFile(file, []byte("DECL function Name\n"), 0o600))
-	info, err := os.Stat(file)
-	testutil.FailErr(t, "source metadata", err)
-	idx := &countedCatalog{stubCleanIndex: stubCleanIndex{instance: 1, revision: 1, files: []DiscoveredFile{{Path: "a.go", RevisionKey: CatalogMetaPrefix(info.Size(), info.ModTime()), CatalogMetaOnly: true, Size: info.Size()}}}}
+	idx := &countedCatalog{stubCleanIndex: stubCleanIndex{instance: 1, revision: 1, files: []DiscoveredFile{{Path: "a.go"}}}}
 	q := Query{ProjectID: "p", RootID: "r", RootPath: root, Prefix: "Name", Extractor: &testVersionedExtractor{version: "one", suffix: "One"}, OpenCleanIndex: func(context.Context) (CleanIndex, bool) { return idx, true }}
 	check := func(owner *Manager, name string, discoveries int) {
 		t.Helper()

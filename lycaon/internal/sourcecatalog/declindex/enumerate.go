@@ -423,21 +423,9 @@ func partitionStaleFiles(
 			continue
 		}
 		rec, ok := existing[f.Path]
-		reqSeq := dirty.requiredSeq(f.Path)
-		if ok && rec.parserVersion == parserVersion && rec.verifiedSeq >= reqSeq {
-			if f.RevisionKey != "" {
-				if declRevisionMatches(rec.revisionKey, f) {
-					reused++
-					continue
-				}
-			} else if osRoot != nil {
-				if info, err := osRoot.Lstat(filepath.FromSlash(f.Path)); err == nil &&
-					info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 &&
-					rec.revisionKey == FormatRevisionKey(info, stampOf(info)) {
-					reused++
-					continue
-				}
-			}
+		if fileRecordFresh(rec, ok, parserVersion, dirty.verifiedSeq(f.Path), dirty.requiredSeq(f.Path), f, osRoot, stampOf) {
+			reused++
+			continue
 		}
 		stale = append(stale, f)
 	}

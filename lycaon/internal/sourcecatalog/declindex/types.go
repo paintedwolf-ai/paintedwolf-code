@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 )
 
 // DeclarationState records whether a file's persisted declarations are complete.
@@ -227,7 +226,6 @@ type fileRecord struct {
 	parserVersion string
 	state         DeclarationState
 	errorMsg      string
-	verifiedSeq   uint64
 	writeGen      uint64
 }
 
@@ -237,7 +235,6 @@ type fileUpdate struct {
 	revisionKey string
 	state       DeclarationState
 	errorMsg    string
-	verifiedSeq uint64
 	writeGen    uint64
 	rows        []DeclarationRow
 	// openedInfo, readBytes, and contentHash are held for pre-publish
@@ -252,10 +249,7 @@ type fileUpdate struct {
 type DiscoveredFile struct {
 	Path        string
 	RevisionKey string
-	// CatalogMetaOnly is true when discovered from an index (size:mtime prefix)
-	// rather than live os.Lstat (size:mtime:ctime:mode).
-	CatalogMetaOnly bool
-	Size            int64
+	Size        int64
 }
 
 // fileIssue records an errored or oversized file entry from decl_files_issues.
@@ -309,11 +303,6 @@ func FormatRevisionKey(info os.FileInfo, stamp FileStamp) string {
 		stamp.Device, stamp.Inode = fileIdentity(info)
 	}
 	return fmt.Sprintf("%d:%d:%d:%x:%d:%d", info.Size(), stamp.Modified, stamp.Changed, uint32(info.Mode()), stamp.Device, stamp.Inode)
-}
-
-// CatalogMetaPrefix formats the (size:mtime:) prefix used by index-discovered files.
-func CatalogMetaPrefix(size int64, modTime time.Time) string {
-	return fmt.Sprintf("%d:%d:", size, modTime.UnixNano())
 }
 
 // PathInSubtree reports whether rel is equal to or nested under subtree.
