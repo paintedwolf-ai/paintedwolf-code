@@ -344,7 +344,7 @@ root.commit()
 with open("made.txt", "w") as f:
     f.write("made")
 if %s:
-    rows = sqlite3.connect(f"{db}/records.db").execute("SELECT body FROM messages").fetchall()
+    rows = sqlite3.connect(f"{db}/records.db").execute("SELECT summary FROM shared_findings").fetchall()
     assert rows
     try:
         root.execute("CREATE TABLE copied(body)")
