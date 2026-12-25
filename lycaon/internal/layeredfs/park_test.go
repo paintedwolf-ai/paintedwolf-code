@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -52,5 +53,35 @@ func TestParkedBackingReopensAsItWasOrRefuses(t *testing.T) {
 	testutil.FailErr(t, "replace backing", os.Mkdir(work, 0o700))
 	if _, err := core.ReadFile(qp); !errors.Is(err, ErrBackingUnavailable) {
 		t.Fatalf("a replaced backing = %v, want ErrBackingUnavailable", err)
+	}
+}
+
+// A view whose storage left says so. Its files read neither as missing nor as empty, and storage
+// that took the same place later is not taken for its own.
+func TestAViewWhoseStorageLeftDoesNotReadAsMissingFiles(t *testing.T) {
+	t.Parallel()
+	core, _, backing := newSingleRootTestCore(t)
+	qp := QualifiedPath{RootID: "primary", Rel: "a.txt"}
+	_, err := core.WriteFile(qp, []byte("one\n"), 0o644)
+	testutil.FailErr(t, "write", err)
+	if !core.BackingCurrent() {
+		t.Fatal("a view on its own storage reads as lost")
+	}
+
+	work := filepath.Join(backing, "working")
+	entries, err := os.ReadDir(work)
+	testutil.FailErr(t, "list the view's files", err)
+	testutil.FailErr(t, "take the storage away", os.Rename(work, work+".moved"))
+	for _, entry := range entries {
+		if _, err := openBackingFileRO(-1, "", filepath.Join(work, entry.Name())); !errors.Is(err, ErrBackingUnavailable) || MapErrno(err) == syscall.ENOENT {
+			t.Fatalf("reading %s without its storage = %v", entry.Name(), err)
+		}
+	}
+	if core.BackingCurrent() {
+		t.Fatal("a view without its storage reads as served")
+	}
+	testutil.FailErr(t, "put other storage there", os.Mkdir(work, 0o700))
+	if core.BackingCurrent() {
+		t.Fatal("other storage reads as the view's own")
 	}
 }

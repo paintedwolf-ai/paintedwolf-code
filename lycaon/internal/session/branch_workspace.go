@@ -34,6 +34,9 @@ func (b *branchWorkspace) ValidateMeta(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := workspace.BranchVolumeAvailable(b.branchRoot); err != nil {
+		return err
+	}
 	_, err := workspace.LoadBranchLayout(b.branchRoot)
 	return err
 }

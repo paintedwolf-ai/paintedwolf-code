@@ -5,6 +5,7 @@ package layeredfs
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -87,24 +88,37 @@ func openBackingFileRW(dirFD int, name, fullPath string) (*os.File, error) {
 				return os.OpenFile(fullPath, os.O_RDWR, 0)
 			}
 		}
-		return f, err
+		return f, backingOpenError(err, fullPath)
 	}
 	fd, err := unix.Openat(dirFD, name, unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if err != nil {
-		return nil, err
+		return nil, backingOpenError(err, fullPath)
 	}
 	return os.NewFile(uintptr(fd), fullPath), nil
 }
 
 func openBackingFileRO(dirFD int, name, fullPath string) (*os.File, error) {
 	if name == "" && fullPath != "" {
-		return os.Open(fullPath)
+		f, err := os.Open(fullPath)
+		return f, backingOpenError(err, fullPath)
 	}
 	fd, err := unix.Openat(dirFD, name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if err != nil {
-		return nil, err
+		return nil, backingOpenError(err, fullPath)
 	}
 	return os.NewFile(uintptr(fd), fullPath), nil
+}
+
+// backingOpenError keeps a backing that left from reading as a deleted file: a file missing from a
+// directory that is itself missing says nothing about the view's own files.
+func backingOpenError(err error, fullPath string) error {
+	if !errors.Is(err, fs.ErrNotExist) || !filepath.IsAbs(fullPath) {
+		return err
+	}
+	if _, dirErr := os.Lstat(filepath.Dir(fullPath)); dirErr == nil {
+		return err
+	}
+	return fmt.Errorf("%w: %s", ErrBackingUnavailable, filepath.Dir(fullPath))
 }
 
 func unlinkBackingFile(dirFD int, name string) error {
