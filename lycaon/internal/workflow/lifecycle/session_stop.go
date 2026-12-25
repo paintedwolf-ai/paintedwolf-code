@@ -30,6 +30,8 @@ func (m *Commands) StopSession(ctx context.Context, sessionID, reason string) er
 	if sessionID == "" {
 		return errors.New("session_id required")
 	}
+	// An earlier end of a run may still owe a part of its cleanup.
+	m.Cleanup.Converge(ctx)
 	guard := m.Admission.Guard(sessionID)
 	guard.Lock()
 	respawnAmbient, err := m.stopSessionRunsLocked(ctx, sessionID, reason)
