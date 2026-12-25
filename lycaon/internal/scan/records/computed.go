@@ -378,11 +378,15 @@ func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, cach
 			IsSubtotal:       boolInt64(preview.IsSubtotal),
 		})
 	}
+	run, err := p.runPasses(ctx, scope, cache, preview.Scans)
+	if err != nil {
+		return nil, nil, err
+	}
 	proof := scanbase.PassProof{
 		Operation:         "scan_accounting",
 		ResultDigest:      scanbase.ComputeResultDigest("scan_accounting", canonical...),
 		Audience:          scope.Audience,
-		PassID:            preview.PassID,
+		PassID:            run.newestPassID(),
 		RootID:            scope.RootID,
 		RootIncarnation:   scope.RootIncarnation,
 		InventoryRevision: preview.InventoryRevision,
@@ -394,7 +398,7 @@ func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, cach
 	for i := range rows {
 		rows[i].ProofDigest = digest
 	}
-	gaps, err := p.runGaps(ctx, scope, cache, preview.Scans)
+	gaps, err := p.runGaps(ctx, scope, run)
 	if err != nil {
 		return nil, nil, err
 	}

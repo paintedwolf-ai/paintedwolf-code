@@ -100,7 +100,6 @@ type AccountingRow struct {
 // AccountingPreview is the pure read-only result of workflow scan accounting
 // for the part of the inventory one reader sees.
 type AccountingPreview struct {
-	PassID            string
 	InventoryRevision string
 	WorkflowRevision  string
 	ScopeComplete     bool

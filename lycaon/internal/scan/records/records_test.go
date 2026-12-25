@@ -283,7 +283,6 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 	}
 	acct := &stubAccounting{
 		preview: scanrecords.AccountingPreview{
-			PassID:            "pass-1",
 			InventoryRevision: "rev-1",
 			WorkflowRevision:  "wf-1",
 			ScopeComplete:     true,
