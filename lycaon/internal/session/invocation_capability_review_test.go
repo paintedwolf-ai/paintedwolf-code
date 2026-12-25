@@ -1179,8 +1179,9 @@ func TestAwaitedPathRefusalReviewReturnsThePersonsAnswer(t *testing.T) {
 	}{
 		{"approved", &hitl.CheckpointResponse{Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Approved: true}},
 			[]confine.AccessReview{{Access: confine.AccessWrite, Answer: confine.AccessApproved}}},
-		{"declined", &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected, Result: &hitl.DecisionResult{Approved: false}},
+		{"declined", &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected, ResolvedBy: authzledger.ResolvedByHuman, Result: &hitl.DecisionResult{Approved: false}},
 			[]confine.AccessReview{{Access: confine.AccessWrite, Answer: confine.AccessDeclined}}},
+		{"rejected without a person", &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected, ResolvedBy: authzledger.ResolvedBySystemDeny}, nil},
 		{"expired", &hitl.CheckpointResponse{Status: hitl.DecisionStatusExpired}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

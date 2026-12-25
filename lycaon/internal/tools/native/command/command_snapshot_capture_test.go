@@ -194,7 +194,9 @@ func TestRunningSnapshotCommandStatesWhetherItsImageExists(t *testing.T) {
 			})
 			line, wait := "sleep 30", float64(50)
 			if written {
-				line, wait = `printf image > "$APP_SNAPSHOT"; sleep 30`, 1000
+				script := filepath.Join(root, "snapshot_app.sh")
+				testutil.FailErr(t, "write app", os.WriteFile(script, []byte("printf image > \"$APP_SNAPSHOT\"\nexec sleep 30\n"), 0o600))
+				line, wait = "/bin/sh "+script, 3000
 			}
 			_, err := cmd.Run(t.Context(), map[string]any{
 				"command": line, "wait_ms": wait, "snapshot_capture": map[string]any{},
