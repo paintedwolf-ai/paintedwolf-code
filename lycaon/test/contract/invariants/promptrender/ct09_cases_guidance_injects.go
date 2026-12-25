@@ -180,9 +180,11 @@ func rejectCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, error) 
 	for _, oar := range []string{"block:APPROVAL_RULE_DENIED", "warn:SANDBOX_TRY_READ_PATH", "nudge:AMBIENT_GROUNDING_ESCALATED"} {
 		labels = append(labels, "oar:"+oar)
 	}
+	// The baseline is a program that ran: effects and left-out statements
+	// render only beside its counts.
 	knobs := []casegen.Knob{
 		indexKnob("rep", []string{casegen.AnyFact}, labels),
-		{Name: "command_state", Facts: []string{"execution", "execution.not_started", "execution.active", "execution.observed"}, Values: []any{"", "not_started", "active", "observed"}},
+		{Name: "command_state", Facts: []string{"execution", "execution.not_started", "execution.active", "execution.observed"}, Values: []any{"observed", "active", "not_started", ""}},
 		{Name: "command_effects", Facts: []string{"execution.has_effects"}, Values: []any{1, 0}},
 		{Name: "command_unstarted", Facts: []string{"execution.unstarted_first", "execution.unstarted_more"}, Values: []any{0, 1, 3}},
 	}
