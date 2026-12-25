@@ -37,15 +37,19 @@ func LoadMergedConsequenceBandPaths(files *securityoverlay.DeviceFiles) (Consequ
 	if err != nil {
 		return ConsequenceBandPaths{}, err
 	}
-	merged := host
+	var device ConsequenceBandPaths
+	var haveDevice bool
 	files.Read(securityoverlay.HighRiskDestinations, func(data []byte) error {
-		device, err := parseConsequenceBandPathsYAML(data)
+		parsed, err := parseConsequenceBandPathsYAML(data)
 		if err == nil {
-			merged = mergeConsequenceBandPaths(host, device)
+			device, haveDevice = parsed, true
 		}
 		return err
 	})
-	return merged, nil
+	if !haveDevice {
+		return host, nil
+	}
+	return mergeConsequenceBandPaths(host, device), nil
 }
 
 // mergeConsequenceBandPaths only tightens: every path raises the band of an
