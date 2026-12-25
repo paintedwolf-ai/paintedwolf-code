@@ -626,7 +626,7 @@ relations:
     evidence: { kind: none }
     untrusted: []
     persistable: false
-    completeness: ledger_window
+    completeness: retained_body
     reader: none
 
   host_resources:
