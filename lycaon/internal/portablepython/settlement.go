@@ -238,7 +238,7 @@ func (s *workspaceSession) deliverReviews(ctx context.Context, databases *Databa
 		// Opening a database to write delivers what is waiting in it.
 		if _, err := shell.Run(context.WithoutCancel(ctx), shell.Invocation{
 			Args: []string{s.access.Roots[root.Root]}, Broker: s.access.Broker, Budget: s.access.Budget,
-			Origin: s.access.Origin, OperationID: root.OperationID, Previews: s.access.Previews[root.Root],
+			Origin: s.access.Origin, Previews: s.access.Previews[root.Root],
 		}); err != nil {
 			root.Reason = string(shell.Kind(err))
 		}
