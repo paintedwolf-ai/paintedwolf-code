@@ -70,7 +70,7 @@ func TestSQLSurvivesReconstruction(t *testing.T) {
 	}
 }
 
-func TestSQLPutGetClear(t *testing.T) {
+func TestSQLPutGet(t *testing.T) {
 	ctx := t.Context()
 	database := testdbfixture.Open(t, "store.db")
 	seedWorkerJobWithRound(t, database, "job-1", "parent-1", "c1", 1)
@@ -90,10 +90,6 @@ func TestSQLPutGetClear(t *testing.T) {
 	}
 	if _, err := s.Put(ctx, api.WorkerDecisionRequest{ChildSessionID: "c1", Question: "ignored", Options: []string{"a", "b"}}); err == nil {
 		t.Fatal("put without job_id succeeded")
-	}
-	testutil.FailErr(t, "clear decision", s.Clear(ctx, "c1"))
-	if _, ok, err := s.Get(ctx, "c1"); err != nil || ok {
-		t.Fatalf("cleared store: ok=%v err=%v", ok, err)
 	}
 }
 
@@ -118,7 +114,7 @@ func TestSQLAssignsEachJobToOneChild(t *testing.T) {
 	}
 }
 
-func TestSQLDecisionRequiresRoundReturnsAcceptedIDAndFailsCorrupt(t *testing.T) {
+func TestSQLDecisionRequiresRoundAndReturnsAcceptedID(t *testing.T) {
 	ctx := t.Context()
 	database := testdbfixture.Open(t, "store.db")
 	s := NewSQL(database)
@@ -166,21 +162,5 @@ func TestSQLDecisionRequiresRoundReturnsAcceptedIDAndFailsCorrupt(t *testing.T) 
 	testutil.FailErr(t, "put B", err)
 	if decB.DecisionID == "" || decB.DecisionID == decA.DecisionID {
 		t.Fatalf("decB = %+v, want distinct DecisionID from %q", decB, decA.DecisionID)
-	}
-
-	// Deliberate child teardown clears B.
-	testutil.FailErr(t, "teardown clear B", s.Clear(ctx, "child-1"))
-	if _, ok, err := s.Get(ctx, "child-1"); err != nil || ok {
-		t.Fatalf("after Clear, Get = (ok=%v, err=%v), want (false, nil)", ok, err)
-	}
-
-	// Corrupt active row must fail on Clear (never silently discarded).
-	_, err = s.Put(ctx, reqA)
-	testutil.FailErr(t, "put C", err)
-	_, err = database.ExecContext(ctx,
-		`UPDATE worker_decisions SET decision_json = '{"worker_id":"wrong-job","child_session_id":"child-1"}' WHERE child_session_id = 'child-1'`)
-	testutil.FailErr(t, "corrupt active decision", err)
-	if err := s.Clear(ctx, "child-1"); err == nil {
-		t.Fatal("Clear succeeded on corrupt active row, want error")
 	}
 }

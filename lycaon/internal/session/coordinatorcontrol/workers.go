@@ -147,11 +147,9 @@ func (m *Workers) recordWorkerBlockedEvent(ctx context.Context, consumerJobID, p
 		return nil
 	}
 	return m.recordEvent(ctx, questionledgers.EventInput{
-		Kind:             "worker_blocked",
-		TaskID:           consumer,
-		RequirementID:    "dependency:" + consumer + ":" + producer,
-		SourceRecordID:   "prereq:" + consumer + ":" + producer + ":" + strings.TrimSpace(reason),
-		RequirementState: string(questionledgers.ReqBlocked),
+		Kind:           "worker_blocked",
+		TaskID:         consumer,
+		SourceRecordID: "prereq:" + consumer + ":" + producer + ":" + strings.TrimSpace(reason),
 	})
 }
 

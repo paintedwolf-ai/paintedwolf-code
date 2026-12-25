@@ -125,13 +125,13 @@ func TestWorkerRoundConsumptionReportsMeasuredAndFallbackFacts(t *testing.T) {
 	deps := nudges.Build()
 	child := &api.Session{ID: "child-1", ParentSessionID: "parent-1"}
 
-	deps.WorkerRoundConsumption(t.Context(), nil, "job-started", 25)
-	deps.WorkerRoundConsumption(t.Context(), child, "missing-job", 25)
+	testutil.FailErr(t, "report consumption", deps.WorkerRoundConsumption(t.Context(), nil, "job-started", 25))
+	testutil.FailErr(t, "report consumption", deps.WorkerRoundConsumption(t.Context(), child, "missing-job", 25))
 	if len(gotFacts) != 0 {
 		t.Fatalf("unexpected notice for nil session or unknown job: %+v", gotFacts)
 	}
 
-	deps.WorkerRoundConsumption(t.Context(), child, "job-started", 25)
+	testutil.FailErr(t, "report consumption", deps.WorkerRoundConsumption(t.Context(), child, "job-started", 25))
 	if gotParent != "parent-1" || len(gotFacts) != 1 || !usage.since.Equal(started) {
 		t.Fatalf("started job notice = %q %+v since=%v", gotParent, gotFacts, usage.since)
 	}
@@ -140,7 +140,7 @@ func TestWorkerRoundConsumptionReportsMeasuredAndFallbackFacts(t *testing.T) {
 	}
 
 	usage.err = errors.New("ledger busy")
-	deps.WorkerRoundConsumption(t.Context(), child, "job-created", 50)
+	testutil.FailErr(t, "report consumption", deps.WorkerRoundConsumption(t.Context(), child, "job-created", 50))
 	if len(gotFacts) != 2 || !usage.since.Equal(created) || gotFacts[1].Tokens != 0 || gotFacts[1].ModelCalls != 50 {
 		t.Fatalf("fallback notice facts = %+v since=%v", gotFacts, usage.since)
 	}

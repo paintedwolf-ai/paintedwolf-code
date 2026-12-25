@@ -19,7 +19,7 @@ type WorkerResultRow struct {
 	JobID           string
 	WorkerID        string
 	WorkerName      string
-	Round           int64
+	Round           *int64 // nil for a job that no worker's round holds
 	JobStatus       api.WorkerStatus
 	ResultStatus    string // the status the result declares; empty without one
 	ResultID        string
@@ -50,7 +50,7 @@ const workerResultSelect = `
 		j.id,
 		COALESCE(w.id, ''),
 		COALESCE(w.name, j.agent_type, ''),
-		COALESCE(rd.ordinal, 1),
+		rd.ordinal,
 		j.status,
 		COALESCE(
 			NULLIF(json_extract(CASE WHEN json_valid(r.result_json) THEN r.result_json ELSE '{}' END, '$.status'), ''),
@@ -66,7 +66,7 @@ const workerResultSelect = `
 		COALESCE(rd.checkpoint_id, ''),
 		COALESCE(disp.accounted_at, ''),
 		COALESCE(rd.brief, ''),
-		COALESCE(rd.execution_target, 'local'),
+		j.execution_target,
 		COALESCE(j.started_at, ''),
 		COALESCE(j.completed_at, ''),
 		COALESCE(json_extract(NULLIF(rd.review_subject_json, ''), '$.result_id'), ''),

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -15,52 +16,49 @@ import (
 // ReadEvents reads the session's events, numbered in the view its permissions
 // give. A wider or narrower grant is another view with another epoch, so a
 // position from one is never taken for a position in the other.
-func ReadEvents(ctx context.Context, rc ReaderContext, req recordrelations.Request) ([]recordrelations.EventsRow, error) {
+func ReadEvents(ctx context.Context, rc ReaderContext, req recordrelations.Request) ([]recordrelations.EventsRow, []recordrelations.Incomplete, error) {
 	if rc.Tx == nil {
-		return nil, errors.New("questionrelations: read transaction required")
+		return nil, nil, errors.New("questionrelations: read transaction required")
 	}
 	sessionID := rc.sessionID()
 	if sessionID == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
-
-	activeLedgerEpoch, hasEpoch, err := questionledgers.ActiveEpochTx(ctx, rc.Tx)
+	shown, withheld := rc.wantedKinds(eventKinds, stringFilter(req, "kind"))
+	view, ledgerEpoch, ok, err := rc.eventView(ctx, sessionID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if !hasEpoch {
-		return nil, nil
+	// Another epoch has no rows here.
+	if epoch := stringFilter(req, "epoch"); epoch != "" && epoch != view {
+		return nil, nil, nil
 	}
-
-	basisKey, _ := questionledgers.CanonicalBasis(func(pk string) bool {
-		return rc.canReadKind(recordrelations.Kind(pk))
-	})
-	if basisKey == "" {
-		return nil, nil
+	if !ok || len(shown) == 0 {
+		return nil, withheld, nil
 	}
-	visEpoch := questionledgers.DeriveVisibilityEpoch(activeLedgerEpoch, sessionID, basisKey)
-
-	if epochFilter := stringFilter(req, "epoch"); epochFilter != "" && epochFilter != visEpoch {
-		// Another epoch has no rows here.
-		return nil, nil
-	}
-
-	kindFilter := stringFilter(req, "kind")
-	allowedKinds := allowedEventKinds(rc, kindFilter)
-	if len(allowedKinds) == 0 {
-		return nil, nil
-	}
-
 	// Events are numbered when written, so a filter on kind leaves gaps instead
 	// of numbering the rest again.
-	materializedEpoch, materialized, err := questionledgers.LookupVisibilityBasisTx(ctx, rc.Tx, sessionID, activeLedgerEpoch, basisKey)
-	if err != nil {
-		return nil, err
+	rows, err := readMaterializedEventsTx(ctx, rc.Tx, view, ledgerEpoch, slices.Sorted(maps.Keys(shown)))
+	return rows, withheld, err
+}
+
+// eventView returns the stored epoch of the numbering that the reader's
+// permissions give, and whether there is one yet.
+func (rc ReaderContext) eventView(ctx context.Context, sessionID string) (view, ledgerEpoch string, ok bool, err error) {
+	ledgerEpoch, ok, err = questionledgers.ActiveEpochTx(ctx, rc.Tx)
+	basis := rc.eventBasis()
+	if err != nil || !ok || basis == "" {
+		return "", "", false, err
 	}
-	if !materialized {
-		return nil, nil
-	}
-	return readMaterializedEventsTx(ctx, rc.Tx, materializedEpoch, activeLedgerEpoch, allowedKinds)
+	view, ok, err = questionledgers.LookupVisibilityBasisTx(ctx, rc.Tx, sessionID, ledgerEpoch, basis)
+	return view, ledgerEpoch, ok, err
+}
+
+func (rc ReaderContext) eventBasis() string {
+	basis, _ := questionledgers.CanonicalBasis(func(kind string) bool {
+		return rc.Reach.Readable(recordrelations.Kind(kind))
+	})
+	return basis
 }
 
 func readMaterializedEventsTx(ctx context.Context, tx *sql.Tx, visEpoch, activeLedgerEpoch string, allowedKinds []string) ([]recordrelations.EventsRow, error) {
@@ -72,7 +70,7 @@ func readMaterializedEventsTx(ctx context.Context, tx *sql.Tx, visEpoch, activeL
 	// #nosec G202 -- only placeholders are composed; every kind is bound.
 	rows, err := tx.QueryContext(ctx, `
 		SELECT vs.seq, vs.visible_epoch, e.kind, e.task_id, e.requirement_id,
-		       e.task_outcome, e.requirement_state, e.reason
+		       e.task_outcome, e.requirement_state
 		FROM event_log_visible_seq vs
 		JOIN event_log e ON e.global_seq = vs.global_seq
 		WHERE vs.visible_epoch = ? AND e.epoch = ?
@@ -87,8 +85,8 @@ func readMaterializedEventsTx(ctx context.Context, tx *sql.Tx, visEpoch, activeL
 	for rows.Next() {
 		var seq int64
 		var epoch, kind string
-		var taskID, reqID, taskOutcome, reqState, reason sql.NullString
-		if err := rows.Scan(&seq, &epoch, &kind, &taskID, &reqID, &taskOutcome, &reqState, &reason); err != nil {
+		var taskID, reqID, taskOutcome, reqState sql.NullString
+		if err := rows.Scan(&seq, &epoch, &kind, &taskID, &reqID, &taskOutcome, &reqState); err != nil {
 			return nil, err
 		}
 		if _, ok := questionledgers.LookupEventKind(kind); !ok {
@@ -102,22 +100,7 @@ func readMaterializedEventsTx(ctx context.Context, tx *sql.Tx, visEpoch, activeL
 			RequirementId:    nullStrPtr(reqID),
 			TaskOutcome:      nullStrPtr(taskOutcome),
 			RequirementState: nullStrPtr(reqState),
-			Reason:           nullStrPtr(reason),
 		})
 	}
 	return out, rows.Err()
-}
-
-// allowedEventKinds returns the kinds the reader may see that kindFilter leaves.
-// A filter that names no kind leaves none, like any other value a column never
-// holds.
-func allowedEventKinds(rc ReaderContext, kindFilter string) []string {
-	var allowed []string
-	for kind, spec := range questionledgers.EventKindSpecs() {
-		if (kindFilter == "" || kind == kindFilter) && rc.canReadKind(recordrelations.Kind(spec.PermissionKind)) {
-			allowed = append(allowed, kind)
-		}
-	}
-	slices.Sort(allowed)
-	return allowed
 }

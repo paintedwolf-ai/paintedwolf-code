@@ -21,4 +21,13 @@ func TestLinkedZoneNamesTheZoneTheHostPointsAt(t *testing.T) {
 	if got := linkedZone(filepath.Join(dir, "absent")); got != "UTC" {
 		t.Errorf("zone without a link = %q, want UTC", got)
 	}
+	// A copied zone file does not say which zone it is, and that is not UTC.
+	if got := linkedZone(zone); got != "Asia/Kathmandu" {
+		t.Errorf("zone file inside the database = %q, want its own name", got)
+	}
+	copied := filepath.Join(dir, "copied")
+	testutil.FailErr(t, "copy zone file", os.WriteFile(copied, nil, 0o600))
+	if got := linkedZone(copied); got != "" {
+		t.Errorf("copied zone file = %q, want no name", got)
+	}
 }

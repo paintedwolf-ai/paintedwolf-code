@@ -29,17 +29,13 @@ func (q *answerStubQueue) Get(id string) (*api.WorkerTask, bool) {
 }
 
 type answerStubResolver struct {
-	decisions sessiondecisions.Store
 	sessionID string
 	appended  []api.Message
 }
 
-func (r *answerStubResolver) Resolve(ctx context.Context, decision api.WorkerDecisionRequest, msg api.Message) error {
+func (r *answerStubResolver) Resolve(_ context.Context, decision api.WorkerDecisionRequest, msg api.Message) error {
 	r.sessionID = decision.ChildSessionID
 	r.appended = append(r.appended, msg)
-	if err := r.decisions.Clear(ctx, decision.ChildSessionID); err != nil {
-		return err
-	}
 	return nil
 }
 
@@ -60,7 +56,7 @@ func (s *shownOnce) Take(_, jobID string, _ api.WorkerDecisionRequest) bool {
 
 func answerDecisionService(t *testing.T, q *answerStubQueue, decisions sessiondecisions.Store) (*AnswerDecisionService, *answerStubResolver) {
 	t.Helper()
-	resolver := &answerStubResolver{decisions: decisions}
+	resolver := &answerStubResolver{}
 	return &AnswerDecisionService{
 		Queue:     q,
 		Tasks:     q,
@@ -111,9 +107,6 @@ func TestAnswerDecisionResumesWorker(t *testing.T) {
 	testutil.FailErr(t, "answer", err)
 	if out.Option != "do B" || resolver.sessionID != "child-1" || len(resolver.appended) != 1 || resolver.appended[0].WorkflowFeedback == nil || resolver.appended[0].WorkflowFeedback.Answer != "do B" {
 		t.Fatalf("answer = %+v appended = %+v", out, resolver.appended)
-	}
-	if _, ok, err := decisions.Get(context.Background(), "child-1"); err != nil || ok {
-		t.Fatalf("decision after answer: ok=%v err=%v", ok, err)
 	}
 	if _, err := svc.AnswerJob(context.Background(), "other", "fixer", "job-1", "do A", ""); err == nil {
 		t.Fatal("answered a job from another session")

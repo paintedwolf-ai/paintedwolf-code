@@ -2,9 +2,7 @@ package workeroutcomes
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"slices"
 	"sort"
 	"strings"
@@ -451,41 +449,6 @@ func (m *State) readWorkerSessionState(ctx context.Context, sess *api.Session, i
 		}
 	}
 	return SessionReading{State: state, Parent: reading, ParentErr: readErr}
-}
-
-// TxWorkerCycleIsIdle evaluates the authoritative worker-cycle idle fact inside
-// tx, matching ParentSessionWorkerCycleIdle: a coordinator session is idle when
-// every worker job has ended and its outcome was delivered.
-func TxWorkerCycleIsIdle(ctx context.Context, tx *sql.Tx, sessionID string) (bool, error) {
-	if tx == nil {
-		return false, errors.New("workeroutcomes: read transaction required")
-	}
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
-		return true, nil
-	}
-	rows, err := tx.QueryContext(ctx, `
-		SELECT j.status, EXISTS (SELECT 1 FROM worker_outcome_deliveries d WHERE d.worker_job_id = j.id)
-		FROM worker_jobs j
-		WHERE j.parent_session_id = ?`,
-		sessionID,
-	)
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = rows.Close() }()
-	idle := true
-	for rows.Next() {
-		var status string
-		var delivered bool
-		if err := rows.Scan(&status, &delivered); err != nil {
-			return false, err
-		}
-		if !api.WorkerStatus(status).IsTerminal() || !delivered {
-			idle = false
-		}
-	}
-	return idle, rows.Err()
 }
 
 // HasWakeablePendingOverlay reports whether any worker with no round running or

@@ -112,6 +112,29 @@ func (r Reach) AllowedKind(k Kind) bool {
 	return r.Kinds[k]
 }
 
+// Readable reports whether rows of kind k may be read now: the kind is granted,
+// no rule denies it, and no approval is outstanding.
+func (r Reach) Readable(k Kind) bool {
+	return r.granted(k) && !r.NeedsApproval(k)
+}
+
+func (r Reach) granted(k Kind) bool {
+	return r.AllowedKind(k) && !r.DeniedKinds[k]
+}
+
+// KindsToApprove returns the kinds of rel's rows that a person must approve
+// before it is read. A kind that is withheld anyway is not asked about while
+// the relation has another.
+func (r Reach) KindsToApprove(rel Relation) []Kind {
+	var out []Kind
+	for _, k := range rel.Kinds() {
+		if r.NeedsApproval(k) && (len(rel.FurtherKinds) == 0 || r.granted(k)) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
 // NeedsApproval reports whether an ask approval rule applies to k.
 func (r Reach) NeedsApproval(k Kind) bool {
 	return r.AskKinds != nil && r.AskKinds[k] && (r.approvedAsk == nil || !r.approvedAsk[k])
@@ -241,8 +264,9 @@ func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableErr
 		return true, nil
 	}
 	// An explicit denial holds for every relation of the kind, including one a
-	// profile admits by capability without granting the kind.
-	if r.DeniedKinds[rel.Kind] {
+	// profile admits by capability without granting the kind. A relation with
+	// rows of another kind stays readable and names the withheld one as a gap.
+	if !slices.ContainsFunc(rel.Kinds(), func(k Kind) bool { return !r.DeniedKinds[k] }) {
 		return false, &NotAvailableError{
 			Relation: rel.Name,
 			Kind:     rel.Kind,
@@ -285,7 +309,7 @@ func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableErr
 			}
 		}
 	}
-	if !r.AllowedKind(rel.Kind) {
+	if !slices.ContainsFunc(rel.Kinds(), r.granted) {
 		return false, &NotAvailableError{
 			Relation: rel.Name,
 			Kind:     rel.Kind,

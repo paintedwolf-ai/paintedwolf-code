@@ -3,6 +3,7 @@ package promptloop
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"math"
 	"strings"
 
@@ -233,7 +234,7 @@ loop:
 				usage = l.Nudges.workerContextUsage(turnCtx, sess, completion.ContextInputTokens())
 			}
 			l.Nudges.publishWorkerProgress(turnCtx, sess, st.workerJobID, st.progress().CompleteRound(completed, usage), true)
-			l.Nudges.maybeConsumptionNotice(turnCtx, sess, st.workerJobID, completed)
+			st.consumptionNoticedTo = l.Nudges.maybeConsumptionNotice(turnCtx, sess, st.workerJobID, st.consumptionNoticedTo, completed)
 		}
 		if sent, sendErr := l.handleInterveningUserSend(turnCtx, id, st, &userPrompt, assistantMsg.Content, true); sendErr != nil {
 			return nil, sendErr
@@ -491,16 +492,23 @@ func (l *turnNudges) toollessResponseBound() int {
 }
 
 // maybeConsumptionNotice tells the coordinator when a worker round's model
-// calls reach the configured threshold or one of its doublings.
-func (l *turnNudges) maybeConsumptionNotice(ctx context.Context, sess *api.Session, workerJobID string, modelCalls int) {
+// calls reach the configured threshold or one of its doublings. noticedTo is
+// the count up to which every threshold was told, and the result is the new
+// one: a notice that failed leaves it, so its threshold stays due.
+func (l *turnNudges) maybeConsumptionNotice(ctx context.Context, sess *api.Session, workerJobID string, noticedTo, modelCalls int) int {
 	if l.Deps.WorkerRoundConsumption == nil || strings.TrimSpace(workerJobID) == "" {
-		return
+		return modelCalls
 	}
 	base := l.Deps.WorkerRounds.ConsumptionNoticeModelCalls
 	if base <= 0 {
 		base = spawn.DefaultRoundPolicy().ConsumptionNoticeModelCalls
 	}
-	if spawn.ThresholdCrossed(int64(modelCalls-1), int64(modelCalls), int64(base)) {
-		l.Deps.WorkerRoundConsumption(ctx, sess, workerJobID, modelCalls)
+	if !spawn.ThresholdCrossed(int64(noticedTo), int64(modelCalls), int64(base)) {
+		return modelCalls
 	}
+	if err := l.Deps.WorkerRoundConsumption(ctx, sess, workerJobID, modelCalls); err != nil {
+		slog.WarnContext(ctx, "raise worker consumption notice", "worker_job_id", workerJobID, "error", err)
+		return noticedTo
+	}
+	return modelCalls
 }

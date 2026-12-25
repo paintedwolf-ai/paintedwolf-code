@@ -17,6 +17,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/policycode"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -44,12 +45,9 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 	testutil.FailErr(t, "seed worker round", err)
 
 	decStore := sessiondecisions.NewSQL(database)
-	decStore.SetWatchHooks(
+	decStore.SetOnPut(
 		func(ctx context.Context, dec api.WorkerDecisionRequest) {
 			_, _ = store.RecordWorkerDecisionOpened(ctx, "session-1", "fixer", dec.WorkerID, dec)
-		},
-		func(ctx context.Context, _ string) {
-			_ = store.RecordWorkerDecisionClosed(ctx, "session-1", "fixer", "job-1", "closed")
 		},
 	)
 	store.SetCoordinatorStateLookup(func(ctx context.Context, sessionID string) (WorkerWatchStateSnapshot, error) {
@@ -104,7 +102,8 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 	}
 	testutil.FailErr(t, "commit decision batch", CommitCollectBatch(t.Context(), store, owner.SessionID, batch1.DeliveryID))
 
-	testutil.FailErr(t, "clear decision", decStore.Clear(t.Context(), "worker-child-1"))
+	testutil.FailErr(t, "end decision", db.New(database).DeleteWorkerDecisionByJob(t.Context(), "job-1"))
+	testutil.FailErr(t, "tell the watches", store.RecordWorkerDecisionClosed(t.Context(), "session-1", "fixer", "job-1", "closed"))
 	view, err := store.Inspect(t.Context(), owner, decWatch.Handle)
 	testutil.FailErr(t, "inspect decision watch", err)
 	if view.DecisionStatus["fixer"] != "closed" {

@@ -144,6 +144,15 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 			return MessageReceipt{}, err
 		case sd == sideCoordinator:
 			return MessageReceipt{}, ErrNoRunningRound
+		default:
+			// The worker still speaks after its round settled, about that round.
+			r, err = q.GetLatestWorkerRound(ctx, w.ID)
+			if db.IsNoRows(err) {
+				return MessageReceipt{}, ErrNoRunningRound
+			}
+			if err != nil {
+				return MessageReceipt{}, err
+			}
 		}
 		if sd == sideWorker {
 			recipient = RoleCoordinator
@@ -186,15 +195,13 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		}); err != nil {
 			return MessageReceipt{}, err
 		}
-		if round.Valid && jobID != "" {
-			if err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-				Kind:           "message",
-				TaskID:         jobID,
-				Round:          round.Int64,
-				SourceRecordID: id,
-			}); err != nil {
-				return MessageReceipt{}, err
-			}
+		if err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+			Kind:           "message",
+			TaskID:         r.JobID,
+			Round:          r.Ordinal,
+			SourceRecordID: id,
+		}); err != nil {
+			return MessageReceipt{}, err
 		}
 		if err := recordMessageReplies(ctx, q, w, actor, seq, spec.NeedsReply, replyTargets, now); err != nil {
 			return MessageReceipt{}, err

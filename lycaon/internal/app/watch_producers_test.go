@@ -181,10 +181,6 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 		t.Fatalf("coordinator watch state = %+v", snap)
 	}
 	assertWorkerWatchSettlement(t, b, ws, parent.ID)
-	gotParent, _, gotJob := resolveChildWorkerIdentity(b, t.Context(), "child-prod-1")
-	if gotParent != parent.ID || gotJob != "job-p1" {
-		t.Fatalf("resolveChildWorkerIdentity = (%q, %q), want (%q, job-p1)", gotParent, gotJob, parent.ID)
-	}
 }
 
 // Registration before or after terminal delivery observes the same watch outcome.

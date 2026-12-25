@@ -132,7 +132,8 @@ func (in SummaryInput) Standing(projectedStatus string) workerstate.ResultStandi
 
 // ResultStandings reads, in tx, the standing of every finished job in jobIDs, earlier rounds
 // included. A job still running is left out. A job that does not exist, and a finished one whose
-// records cannot answer, is ErrResultStandingUnknown.
+// records cannot answer, is left out too and named in an ErrResultStandingUnknown beside the
+// standings of the others.
 func ResultStandings(ctx context.Context, tx *sql.Tx, jobIDs []string) (map[string]workerstate.ResultStanding, error) {
 	out := make(map[string]workerstate.ResultStanding, len(jobIDs))
 	if len(jobIDs) == 0 {
@@ -153,6 +154,7 @@ func ResultStandings(ctx context.Context, tx *sql.Tx, jobIDs []string) (map[stri
 		return nil, fmt.Errorf("read worker result standings: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
+	var unknown []error
 	for rows.Next() {
 		var row standingRow
 		if err := rows.Scan(&row.jobID, &row.status, &row.resultJSON, &row.hasRound, &row.settled, &row.nextRound, &row.nextRefused); err != nil {
@@ -160,7 +162,8 @@ func ResultStandings(ctx context.Context, tx *sql.Tx, jobIDs []string) (map[stri
 		}
 		standing, finished, err := row.standing()
 		if err != nil {
-			return nil, err
+			unknown = append(unknown, err)
+			continue
 		}
 		if finished {
 			out[row.jobID] = standing
@@ -169,7 +172,7 @@ func ResultStandings(ctx context.Context, tx *sql.Tx, jobIDs []string) (map[stri
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read worker result standings: %w", err)
 	}
-	return out, nil
+	return out, errors.Join(unknown...)
 }
 
 type standingRow struct {

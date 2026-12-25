@@ -248,7 +248,7 @@ func TestWorkerToolRejections(t *testing.T) {
 		t.Fatalf("refusal data = %v, want the worker and no job", reject.Data)
 	}
 	// Oversized instruction to a working worker is refused with WORKER_MESSAGE_TOO_LARGE and stores nothing.
-	testutil.FailErr(t, "clear decision", f.decisions.Clear(t.Context(), "child"))
+	testutil.FailErr(t, "end decision", db.New(f.db).DeleteWorkerDecisionByJob(t.Context(), job))
 	_, err = f.run(t, InstructWorkerTool, "call-7", map[string]any{
 		"worker":       "surveyor",
 		"instructions": strings.Repeat("x", workerrecords.MaxMessageBodyBytes+1),
@@ -510,7 +510,7 @@ func TestTaskStartsANamedWorker(t *testing.T) {
 // offered no options; a worker that is not asking has nothing to answer.
 func TestAnswerDecisionByWorkerName(t *testing.T) {
 	f := newWorkerToolsFixture(t)
-	resolver := &answerStubResolver{decisions: f.decisions}
+	resolver := &answerStubResolver{}
 	answers := &AnswerDecisionService{Queue: f.queue, Tasks: f.queue.reads, Decisions: f.decisions, Resolver: resolver, Shown: &shownOnce{taken: map[string]bool{}, hidden: map[string]bool{}}}
 	testutil.FailErr(t, "register", RegisterAnswerDecisionTool(f.reg, AnswerDecisionToolDeps{Answer: answers, Workers: f.ops}))
 	f.deliver(t, "job-1")

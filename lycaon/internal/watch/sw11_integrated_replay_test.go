@@ -59,12 +59,9 @@ func seedSW11WorkspaceAndWorker(t *testing.T, store *Store, trunkDir, overlayDir
 	testutil.FailErr(t, "seed worker round", err)
 
 	decStore := sessiondecisions.NewSQL(store.db)
-	decStore.SetWatchHooks(
+	decStore.SetOnPut(
 		func(ctx context.Context, dec api.WorkerDecisionRequest) {
 			_, _ = store.RecordWorkerDecisionOpened(ctx, "session-1", "scout", dec.WorkerID, dec)
-		},
-		func(ctx context.Context, _ string) {
-			_ = store.RecordWorkerDecisionClosed(ctx, "session-1", "scout", "job-sw11", "closed")
 		},
 	)
 	trunkAuth := Authority{
