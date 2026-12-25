@@ -5,7 +5,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/scopedstore"
@@ -18,7 +17,7 @@ func TestDirectoryPriorityBoundsIgnoreCacheAndReloadsEvictedRules(t *testing.T) 
 	writeFile(t, root, "module/.ignore", "nested-output/\n")
 	writeFile(t, root, "module/first/.ignore", "local-output/\n")
 	scope := New(root, Options{Plane: Plane{DeferIgnored: true}})
-	scope.own = scopedstore.New[[]gitignore.Pattern](3)
+	scope.own = scopedstore.New[directoryRules](3)
 	if !scope.DeferDir("module/first/local-output", "") {
 		t.Fatal("initial directory-local rule did not apply")
 	}
