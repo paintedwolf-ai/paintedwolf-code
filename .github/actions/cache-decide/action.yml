@@ -39,6 +39,19 @@ runs:
         key: ${{ steps.paths.outputs.prefix }}${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'lycaon/internal/decide/native/**/Cargo.toml', 'lycaon/internal/decide/native/Cargo.lock', 'lycaon/internal/decide/native/**/build.rs', 'lycaon/internal/decide/native/vendor/**', 'lycaon/internal/platformfloor/macos_floor.txt', 'third_party/mlx/pin.json', 'third_party/mlx/*.patch', 'scripts/decide-features.sh', 'scripts/build-decide.sh', 'scripts/toolchain/decide-test.sh', 'scripts/toolchain/decide-environment.sh', 'scripts/toolchain/mlx-offline.cmake', 'scripts/toolchain/rust-path-remap.sh', 'scripts/ci_policy/cache_payload.py', 'scripts/warm-workspace-build.sh') }}
         lookup-only: ${{ inputs.lookup-only == 'true' || inputs.save == 'true' }}
         restore-keys: ${{ inputs.exact-key != 'true' && inputs.save != 'true' && inputs.lookup-only != 'true' && steps.paths.outputs.prefix || '' }}
+    - name: Check decision engine cache budget
+      if: ${{ inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true' }}
+      shell: bash
+      env:
+        TARGET_DIR: ${{ steps.paths.outputs.target }}
+        METAL_DIR: ${{ steps.paths.outputs.metal }}
+      run: PYTHONPATH=scripts python3 -m ci_policy.cache_payload check-size "${TARGET_DIR}" "${METAL_DIR}" --exclude incremental --family "decide-${RUNNER_OS}-${RUNNER_ARCH}"
+    - name: Prune previous decision engine cache before saving
+      if: ${{ inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true' }}
+      uses: ./.github/actions/cache-prune
+      with:
+        family: ${{ steps.paths.outputs.prefix }}
+        keep: '0'
     - if: ${{ inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true' }}
       id: save
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -48,7 +61,3 @@ runs:
           !${{ steps.paths.outputs.target }}/**/incremental
           ${{ steps.paths.outputs.metal }}
         key: ${{ steps.paths.outputs.prefix }}${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'lycaon/internal/decide/native/**/Cargo.toml', 'lycaon/internal/decide/native/Cargo.lock', 'lycaon/internal/decide/native/**/build.rs', 'lycaon/internal/decide/native/vendor/**', 'lycaon/internal/platformfloor/macos_floor.txt', 'third_party/mlx/pin.json', 'third_party/mlx/*.patch', 'scripts/decide-features.sh', 'scripts/build-decide.sh', 'scripts/toolchain/decide-test.sh', 'scripts/toolchain/decide-environment.sh', 'scripts/toolchain/mlx-offline.cmake', 'scripts/toolchain/rust-path-remap.sh', 'scripts/ci_policy/cache_payload.py', 'scripts/warm-workspace-build.sh') }}
-    - if: ${{ steps.save.outcome == 'success' }}
-      uses: ./.github/actions/cache-prune
-      with:
-        family: ${{ steps.paths.outputs.prefix }}

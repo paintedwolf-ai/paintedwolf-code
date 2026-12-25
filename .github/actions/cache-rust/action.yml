@@ -30,6 +30,16 @@ runs:
         key: ${{ steps.paths.outputs.prefix }}${{ hashFiles('rust-toolchain.toml', 'lycaon-den/src-tauri/Cargo.lock', 'lycaon-den/src-tauri/**/Cargo.toml', 'lycaon-den/src-tauri/**/build.rs', 'scripts/ensure-tauri-binaries.sh', '.github/actions/setup-linux-native/packages.txt', 'lycaon-den/.cargo/config.toml', 'scripts/ci_policy/cache_payload.py', 'scripts/warm-workspace-build.sh') }}
         lookup-only: ${{ inputs.lookup-only == 'true' || inputs.save == 'true' }}
         restore-keys: ${{ inputs.save != 'true' && inputs.lookup-only != 'true' && steps.paths.outputs.prefix || '' }}
+    - name: Check desktop compiler cache budget
+      if: ${{ inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true' }}
+      shell: bash
+      run: PYTHONPATH=scripts python3 -m ci_policy.cache_payload check-size lycaon-den/target --exclude incremental --family "den-rust-${RUNNER_OS}-${RUNNER_ARCH}"
+    - name: Prune previous desktop compiler cache before saving
+      if: ${{ inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true' }}
+      uses: ./.github/actions/cache-prune
+      with:
+        family: ${{ steps.paths.outputs.prefix }}
+        keep: '0'
     - if: ${{ inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true' }}
       id: save
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -38,7 +48,3 @@ runs:
           lycaon-den/target
           !lycaon-den/target/**/incremental
         key: ${{ steps.paths.outputs.prefix }}${{ hashFiles('rust-toolchain.toml', 'lycaon-den/src-tauri/Cargo.lock', 'lycaon-den/src-tauri/**/Cargo.toml', 'lycaon-den/src-tauri/**/build.rs', 'scripts/ensure-tauri-binaries.sh', '.github/actions/setup-linux-native/packages.txt', 'lycaon-den/.cargo/config.toml', 'scripts/ci_policy/cache_payload.py', 'scripts/warm-workspace-build.sh') }}
-    - if: ${{ steps.save.outcome == 'success' }}
-      uses: ./.github/actions/cache-prune
-      with:
-        family: ${{ steps.paths.outputs.prefix }}

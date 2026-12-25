@@ -278,14 +278,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      contents: read
       actions: read
     steps:
-      - name: Report repository cache usage
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Report and verify repository cache budgets
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          PYTHONPATH: scripts
         run: |
           set -euo pipefail
+          gh api --paginate "repos/${REPO}/actions/caches?per_page=100&sort=size_in_bytes" > "${RUNNER_TEMP}/caches.json"
           {
             echo '### Repository caches'
             gh api "repos/${REPO}/actions/cache/usage" \
@@ -293,6 +300,6 @@ jobs:
             echo
             echo '| Ref | MiB | Key |'
             echo '|---|---|---|'
-            gh api --paginate "repos/${REPO}/actions/caches?per_page=100&sort=size_in_bytes" \
-              --jq '.actions_caches[] | "| \(.ref) | \(.size_in_bytes / 1048576 | floor) | `\(.key)` |"'
+            jq -r '.actions_caches[] | "| \(.ref) | \(.size_in_bytes / 1048576 | floor) | `\(.key)` |"' "${RUNNER_TEMP}/caches.json"
           } >> "${GITHUB_STEP_SUMMARY}"
+          python3 -m ci_policy.cache_payload check-usage "${RUNNER_TEMP}/caches.json"

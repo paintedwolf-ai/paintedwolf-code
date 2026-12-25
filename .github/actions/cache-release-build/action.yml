@@ -36,6 +36,16 @@ runs:
         key: ${{ steps.paths.outputs.build_key }}${{ hashFiles('rust-toolchain.toml', 'lycaon-den/src-tauri/Cargo.lock', 'lycaon/internal/platformfloor/macos_floor.txt', 'scripts/ci_policy/cache_payload.py', 'scripts/warm-release-build.sh') }}
         lookup-only: ${{ inputs.lookup-only == 'true' || inputs.save == 'true' }}
         restore-keys: ${{ inputs.exact-key != 'true' && inputs.save != 'true' && inputs.lookup-only != 'true' && steps.paths.outputs.build_key || '' }}
+    - name: Check release build cache budget
+      if: ${{ inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true' }}
+      shell: bash
+      run: PYTHONPATH=scripts python3 -m ci_policy.cache_payload check-size lycaon-den/src-tauri/target --exclude bundle --family "release-build-${RUNNER_OS}-${RUNNER_ARCH}"
+    - name: Prune previous release build cache before saving
+      if: ${{ inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true' }}
+      uses: ./.github/actions/cache-prune
+      with:
+        family: ${{ steps.paths.outputs.build_key }}
+        keep: '0'
     - if: ${{ inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true' }}
       id: save
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
