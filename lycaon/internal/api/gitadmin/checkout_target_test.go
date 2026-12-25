@@ -2,15 +2,20 @@ package gitadmin
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/project/worktrees"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/usernotice"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -53,5 +58,45 @@ func TestWriteCheckoutMutationErrorMappings(t *testing.T) {
 	writeCheckoutMutationError(h, w, req, wire.ApiErrorCodeGitCommitFailed, "commit failed", errors.New("boom"))
 	if w.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("fallback status=%d want=422 body=%s", w.Code, w.Body.String())
+	}
+}
+
+// Each reason a pull took nothing has an answer of its own, which names the
+// branch or remote the person has to act on.
+func TestEveryPullRefusalReachesThePerson(t *testing.T) {
+	cfg, err := usernotice.LoadNoticeDir(filepath.Join("..", "..", "..", "config", "packs", "painted-wolf", "platform", "host", "user-notices"))
+	testutil.FailErr(t, "load notices", err)
+	h := &Handler{responses: &httpio.Responder{Logger: slog.Default(), Notices: usernotice.NewCatalog(cfg)}}
+	answer := func(err error) string {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/v1/projects/p/git/repos/r/pull", nil)
+		h.writeMutationGuardOrCommandError(w, req, wire.ApiErrorCodeGitPullFailed, "", err)
+		var body wire.ErrorResponse
+		testutil.FailErr(t, "decode the answer", json.Unmarshal(w.Body.Bytes(), &body))
+		return body.Message + " " + body.SuggestedAction
+	}
+	upstream := git.Upstream{Branch: "topic", Remote: "origin", Branches: []string{"gone"}}
+	seen := map[string]string{answer(errors.New("boom")): "any other failure"}
+	for _, tc := range []struct {
+		refusal git.PullRefusal
+		names   []string
+	}{
+		{git.PullRefusal{Reason: git.PullDetachedHead}, nil},
+		{git.PullRefusal{Reason: git.PullWithoutUpstream, Upstream: git.Upstream{Branch: "topic"}}, []string{"topic"}},
+		{git.PullRefusal{Reason: git.PullUpstreamMissing, Upstream: upstream}, []string{"topic", "origin", "gone"}},
+		{git.PullRefusal{Reason: git.PullRemoteWithoutRef, NamedRemote: "mirror"}, []string{"mirror"}},
+		{git.PullRefusal{Reason: git.PullSeveralBranches, Upstream: upstream}, nil},
+		{git.PullRefusal{Reason: git.PullBranchesDiverged, Upstream: upstream}, nil},
+	} {
+		got := answer(&tc.refusal)
+		if other, taken := seen[got]; taken {
+			t.Errorf("%s has the same answer as %s: %s", tc.refusal.Reason, other, got)
+		}
+		seen[got] = tc.refusal.Reason
+		for _, name := range tc.names {
+			if !strings.Contains(got, name) {
+				t.Errorf("%s does not name %s: %s", tc.refusal.Reason, name, got)
+			}
+		}
 	}
 }

@@ -101,7 +101,13 @@ func runPull(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo
 		return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 	}
 	mut := p.mutations()
-	source, diagnostics, code, err := mut.FetchPull(ctx, repo.Root, p.Argv.Operands().Values(), has(p.Argv, "-q"), out)
+	mode := git.PullMerge
+	if has(p.Argv, "--rebase") {
+		mode = git.PullRebase
+	} else if has(p.Argv, "--ff-only") {
+		mode = git.PullFastForward
+	}
+	source, diagnostics, code, err := mut.FetchPull(ctx, repo.Root, p.Argv.Operands().Values(), mode, has(p.Argv, "-q"), out)
 	if err == nil {
 		exitCode = code
 	}
@@ -123,13 +129,7 @@ func runPull(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo
 		}
 		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectUnknown}, nil
 	}
-	how := git.PullMerge
-	if has(p.Argv, "--rebase") {
-		how = git.PullRebase
-	} else if has(p.Argv, "--ff-only") {
-		how = git.PullFastForward
-	}
-	res, opErr := mut.Operate(ctx, tc, source.Operation(how))
+	res, opErr := mut.Operate(ctx, tc, source.Operation(mode))
 	result, err := settleOperate(ctx, p, res, out, stderr, has(p.Argv, "-q"), opErr)
 	exitCode = result.Status
 	failed = err != nil || result.Status != 0

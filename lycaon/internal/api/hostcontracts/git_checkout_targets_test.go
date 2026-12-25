@@ -382,6 +382,11 @@ func TestGitWorktreeSharedStashRemoteRefsAndBoundBranchProtection(t *testing.T) 
 	if pullSibW.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("pull without an upstream = %d body=%s", pullSibW.Code, pullSibW.Body.String())
 	}
+	var pullRefusal wire.ErrorResponse
+	testutil.FailErr(t, "decode the refused pull", json.Unmarshal(pullSibW.Body.Bytes(), &pullRefusal))
+	if branch, _ := pullRefusal.Details["git_pull_branch"].(string); branch == "" || !strings.Contains(pullRefusal.Message, branch) {
+		t.Fatalf("the refused pull does not name its branch: %+v", pullRefusal)
+	}
 
 	// 3. Bound session refuses branch switch on its bound checkout, while allowing an unbound sibling.
 	boundSess, _, boundView := contractfixture.CreateBoundSession(t, srv, projectID)

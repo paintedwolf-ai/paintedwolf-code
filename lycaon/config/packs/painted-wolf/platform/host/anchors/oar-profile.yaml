@@ -1099,6 +1099,9 @@ host_facts:
  - name: paintedwolf.git_pull_branch
    type: string
    diagnostic: true
+ - name: paintedwolf.git_pull_command
+   type: string
+   diagnostic: true
  - name: paintedwolf.git_pull_commands
    type: list<string>
    diagnostic: true

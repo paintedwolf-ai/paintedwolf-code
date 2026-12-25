@@ -70,7 +70,7 @@ flowchart LR
 
 ## One pull
 
-A person's **Pull** and an agent's `git pull` are the same operation: a fetch, then the one commit that fetch marked for merging, taken by its id. Git writes the marks to `FETCH_HEAD`, and that name resolves to its first line whether or not the line is marked, so it is never merged by name. When nothing is marked (no upstream, a detached `HEAD`, an upstream deleted on the remote, or a remote named without a branch) or several branches are, the pull refuses with that reason and leaves the branch alone. **Pull** only fast-forwards, and fetches Git LFS content before it changes the checkout. The reflog records the move as a pull, so history can say so.
+A person's **Pull** and an agent's `git pull` are the same operation: a fetch, then the one commit that fetch marked for merging, taken by its id. Git writes the marks to `FETCH_HEAD`, and that name resolves to its first line whether or not the line is marked, so it is never merged by name. When nothing is marked (no upstream, a detached `HEAD`, an upstream deleted on the remote, or a remote named without a branch) or several branches are, the pull refuses with that reason and leaves the branch alone. The marks are read under the repository lease, which other programs do not take: a `git fetch` in a terminal at that moment can replace them. **Pull** only fast-forwards. It asks first whether the branch will move: one that already holds the commit is up to date, a diverged one is refused, and only then does it fetch Git LFS content, before it changes the checkout. The reflog records the move as a pull, so history can say so.
 
 ## Serialization and worktree state
 
