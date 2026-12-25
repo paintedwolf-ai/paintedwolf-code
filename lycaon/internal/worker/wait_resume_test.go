@@ -21,7 +21,7 @@ func TestSQLQueueParksAndResumesWorkerWait(t *testing.T) {
 				deadline = time.Time{}
 			}
 			database := testdbfixture.Open(t, "store.db")
-			testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
+			testdbseed.InsertSessionWithRoot(t, database, "parent-1", testdbseed.DefaultProjectID, t.TempDir())
 			queue := NewSQLServices(database, 1).Queue
 			jobID := sendWorker(t, queue, api.WorkerTask{
 				ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
@@ -85,7 +85,7 @@ func TestSQLQueueParksAndResumesWorkerWait(t *testing.T) {
 
 func TestSQLQueueExpiresWorkerWaitDeadlineAtomically(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
-	testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
+	testdbseed.InsertSessionWithRoot(t, database, "parent-1", testdbseed.DefaultProjectID, t.TempDir())
 	queue := NewSQLServices(database, 1).Queue
 	jobID := sendWorker(t, queue, api.WorkerTask{
 		ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
@@ -120,7 +120,7 @@ func TestSQLQueueExpiresWorkerWaitDeadlineAtomically(t *testing.T) {
 
 func TestSQLQueueCanceledWaitCannotResume(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
-	testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
+	testdbseed.InsertSessionWithRoot(t, database, "parent-1", testdbseed.DefaultProjectID, t.TempDir())
 	queue := NewSQLServices(database, 1).Queue
 	jobID := sendWorker(t, queue, api.WorkerTask{
 		ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,

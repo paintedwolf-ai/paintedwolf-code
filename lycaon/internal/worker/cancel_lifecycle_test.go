@@ -26,6 +26,7 @@ func TestWorkerCancellationCoversEveryActiveState(t *testing.T) {
 				} else {
 					testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
 				}
+				testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
 				q := NewSQLServices(database, 1).Queue
 				q.SetRunningCancel(onCancel)
 				q.SetWorkflowDomains(&WorkflowDomains{Runs: &workflowAdmissionProbe{}, Tasks: &workflowAdmissionProbe{}})
@@ -97,6 +98,7 @@ func (e *parkedRuntimeExecutor) AbortWorkerRuntime(_ context.Context, task api.W
 
 func TestPollerAbortReleasesParkedChildWithoutAnExecution(t *testing.T) {
 	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent-1")
+	testdbseed.InsertProjectRoot(t, queue.store.db, testdbseed.DefaultProjectID, t.TempDir())
 	job := sendWorker(t, queue, api.WorkerTask{ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID, AgentType: "implementer", Prompt: "fixture", Brief: "fixture"})
 	child := openWorkerChat(t, queue, job)
 	executor := &parkedRuntimeExecutor{}
@@ -109,6 +111,7 @@ func TestPollerAbortReleasesParkedChildWithoutAnExecution(t *testing.T) {
 
 func TestPollerAbortReportsParkedRuntimeFailure(t *testing.T) {
 	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent-1")
+	testdbseed.InsertProjectRoot(t, queue.store.db, testdbseed.DefaultProjectID, t.TempDir())
 	job := sendWorker(t, queue, api.WorkerTask{ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID, AgentType: "implementer", Prompt: "fixture", Brief: "fixture"})
 	child := openWorkerChat(t, queue, job)
 	cleanupErr := errors.New("cleanup failed")
@@ -124,6 +127,7 @@ func TestPollerAbortReportsParkedRuntimeFailure(t *testing.T) {
 
 func TestPollerAbortRequiresExecutorForRetainedTask(t *testing.T) {
 	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent-1")
+	testdbseed.InsertProjectRoot(t, queue.store.db, testdbseed.DefaultProjectID, t.TempDir())
 	job := sendWorker(t, queue, api.WorkerTask{ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID, AgentType: "implementer", Prompt: "fixture", Brief: "fixture"})
 	poller := NewLocalWorkerPoller(queue, queue.reads, nil, DefaultWorkersConfig(), discardOutcomeRecorder{})
 	if err := poller.Abort(t.Context(), job); err == nil {
