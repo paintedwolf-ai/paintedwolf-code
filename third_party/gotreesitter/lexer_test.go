@@ -644,65 +644,59 @@ func blankDFA() []LexState {
 	}
 }
 
-// eachBlankText calls read for every short text and for one that is read in
-// two ranges.
+// eachBlankText calls read for each text of a few pieces, among them runs of
+// blanks long enough to be remembered, and for the same text in two ranges.
 func eachBlankText(read func(source []byte, ranges []Range)) {
-	const alphabet = "a \t\n@!"
-	for n := range 6 * 6 * 6 * 6 * 6 * 6 {
-		source := make([]byte, 6)
-		for i := range source {
-			source[i] = alphabet[n%6]
-			n /= 6
+	blanks := func(blank string) string { return strings.Repeat(blank, minLexRun+3) }
+	pieces := []string{"a", "@", "!", " \t", "\n", blanks(" "), blanks("\t"), blanks("\n")}
+	for n := range len(pieces) * len(pieces) * len(pieces) * len(pieces) {
+		text := ""
+		for range 4 {
+			text += pieces[n%len(pieces)]
+			n /= len(pieces)
 		}
+		source := []byte(text)
 		read(source, nil)
+		cut := len(source) / 2
 		read(source, []Range{
-			{EndByte: 2, EndPoint: Point{Column: 2}},
-			{StartByte: 3, EndByte: 6, StartPoint: Point{Column: 3}, EndPoint: Point{Column: 6}},
+			{EndByte: uint32(cut), EndPoint: pointAt(source, cut)},
+			{StartByte: uint32(cut + 1), EndByte: uint32(len(source)), StartPoint: pointAt(source, cut+1), EndPoint: pointAt(source, len(source))},
 		})
 	}
 }
 
-// What earlier scans found changes no scan.
-func TestKnownRunChangesNoScan(t *testing.T) {
+func pointAt(source []byte, pos int) Point {
+	before := string(source[:pos])
+	return Point{Row: uint32(strings.Count(before, "\n")), Column: uint32(pos - strings.LastIndexByte(before, '\n') - 1)}
+}
+
+// left returns the places where a scan leaves its lexer.
+func left(l *Lexer) [2]includedLexerCursor {
+	return [2]includedLexerCursor{
+		{pos: l.pos, row: l.row, col: l.col, rangeIdx: l.includedRangeIdx},
+		{pos: l.failTokenStartPos, row: l.failTokenStartRow, col: l.failTokenStartCol, rangeIdx: l.failTokenStartRangeIdx},
+	}
+}
+
+// What earlier scans found changes no scan, in whatever order they come.
+func TestKnownRunsChangeNoScan(t *testing.T) {
 	eachBlankText(func(source []byte, ranges []Range) {
-		var known failedRun
+		var runs lexRuns
 		informed, fresh := NewLexer(blankDFA(), source), NewLexer(blankDFA(), source)
 		informed.setIncludedRanges(ranges)
 		fresh.setIncludedRanges(ranges)
 		for !fresh.atLogicalEOF() {
 			at := *fresh
-			want, wantOK := fresh.scan(0, fresh.pos, fresh.row, fresh.col)
-			got, ok := informed.scanKnowing(&known, 0, informed.pos, informed.row, informed.col)
-			if ok != wantOK || got != want || informed.pos != fresh.pos || informed.row != fresh.row || informed.col != fresh.col {
-				t.Fatalf("%q in %v at %d: %+v %t, want %+v %t", source, ranges, at.pos, got, ok, want, wantOK)
-			}
-			if !ok && (informed.failTokenStartPos != fresh.failTokenStartPos || informed.failTokenStartRow != fresh.failTokenStartRow || informed.failTokenStartCol != fresh.failTokenStartCol) {
-				t.Fatalf("%q in %v at %d: failed at %d, want %d", source, ranges, at.pos, informed.failTokenStartPos, fresh.failTokenStartPos)
-			}
-			fresh.pos, fresh.row, fresh.col, fresh.includedRangeIdx = at.pos, at.row, at.col, at.includedRangeIdx
-			fresh.skipOneRune()
-			informed.pos, informed.row, informed.col, informed.includedRangeIdx = fresh.pos, fresh.row, fresh.col, fresh.includedRangeIdx
-		}
-	})
-}
-
-// A run of blanks is read once, whether the grammar skips it or takes it for
-// the begin of a token.
-func TestFailedRunIsReadOnce(t *testing.T) {
-	for _, blank := range []string{" ", "\t", "\n"} {
-		source := []byte(strings.Repeat(blank, 64) + "!")
-		for _, ranges := range [][]Range{nil, {{EndByte: 65, EndPoint: Point{Column: 65}}}} {
-			lex := NewLexer(blankDFA(), source)
-			lex.setIncludedRanges(ranges)
-			var known failedRun
-			if _, ok := lex.scanKnowing(&known, 0, 0, 0, 0); ok {
-				t.Fatalf("%q: the scan did not fail", blank)
-			}
-			for pos := 2; pos < 64; pos++ {
-				if !known.covers(known.state-1, pos) {
-					t.Fatalf("%q: byte %d is read again", blank, pos)
+			for state := range uint32(len(blankDFA())) {
+				*fresh, *informed = at, at
+				want, wantOK := fresh.scan(state, at.pos, at.row, at.col)
+				got, ok := informed.scanKnowing(&runs, state, at.pos, at.row, at.col)
+				if ok != wantOK || got != want || left(informed) != left(fresh) {
+					t.Fatalf("%q in %v from state %d at %d: %+v %t, want %+v %t", source, ranges, state, at.pos, got, ok, want, wantOK)
 				}
 			}
+			*fresh = at
+			fresh.skipOneRune()
 		}
-	}
+	})
 }

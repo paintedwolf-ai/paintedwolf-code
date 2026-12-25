@@ -13,6 +13,9 @@ type includedLexerCursor struct {
 func (l *Lexer) setIncludedRanges(ranges []Range) {
 	l.includedRanges = ranges
 	l.includedRangeIdx = 0
+	if l.runs != nil {
+		*l.runs = lexRuns{}
+	}
 	l.normalizeIncludedPosition()
 }
 
@@ -276,7 +279,7 @@ func (l *Lexer) tokenText(start, end int) string {
 }
 
 // scanIncluded keeps the DFA state when the source cursor crosses a range gap.
-func (l *Lexer) scanIncluded(known *failedRun, startState uint32, startPos int, startRow, startCol uint32) (Token, bool) {
+func (l *Lexer) scanIncluded(runs *lexRuns, startState uint32, startPos int, startRow, startCol uint32) (Token, bool) {
 	workCountRecordRawMainLexerInvocation()
 	curState := int32(startState)
 	if curState < 0 || int(curState) >= len(l.states) {
@@ -295,7 +298,8 @@ func (l *Lexer) scanIncluded(known *failedRun, startState uint32, startPos int, 
 	startCol = scanCursor.col
 	tokenStart := scanCursor
 	skippedPrefix := false
-	run := runTracker{start: startPos}
+	var run openLexRun
+	entered := runs != nil
 	jumped := 0
 
 	acceptProgressPos := -1
@@ -312,6 +316,17 @@ func (l *Lexer) scanIncluded(known *failedRun, startState uint32, startPos int, 
 	for {
 		if curState < 0 || int(curState) >= len(l.states) {
 			break
+		}
+		if entered {
+			if known := runs.at(curState, scanCursor.pos); known != nil {
+				jumped += known.end.pos - scanCursor.pos
+				scanCursor = known.end
+				if known.skips {
+					skippedPrefix = true
+					tokenStart = scanCursor
+					acceptProgressPos, acceptPos, acceptSymbol, acceptSkip = -1, -1, 0, false
+				}
+			}
 		}
 		st := &l.states[int(curState)]
 
@@ -337,6 +352,9 @@ func (l *Lexer) scanIncluded(known *failedRun, startState uint32, startPos int, 
 		}
 
 		if scanCursor.rangeIdx >= len(l.includedRanges) {
+			if runs != nil {
+				runs.leave(&run, curState, scanCursor)
+			}
 			if st.EOF >= 0 && eofHops <= len(l.states) {
 				curState = int32(st.EOF)
 				eofHops++
@@ -377,11 +395,17 @@ func (l *Lexer) scanIncluded(known *failedRun, startState uint32, startPos int, 
 			nextState = int32(st.Default)
 			skipTransition = false
 		}
+		if runs != nil {
+			entered = nextState != curState
+			if entered || !run.loops || run.skips != skipTransition {
+				runs.leave(&run, curState, scanCursor)
+				run = openLexRun{start: scanCursor.pos, loops: !entered, skips: skipTransition}
+			}
+		}
 		if nextState < 0 {
 			break
 		}
 
-		read := scanCursor
 		if _, _, ok := l.advanceIncludedCursor(&scanCursor); !ok {
 			break
 		}
@@ -392,20 +416,6 @@ func (l *Lexer) scanIncluded(known *failedRun, startState uint32, startPos int, 
 			acceptPos = -1
 			acceptSymbol = 0
 			acceptSkip = false
-		}
-		if known != nil {
-			if known.covers(nextState, scanCursor.pos) {
-				jumped = known.end.pos - scanCursor.pos
-				scanCursor = known.end
-				if known.skips {
-					skippedPrefix = true
-					tokenStart = scanCursor
-					acceptProgressPos, acceptPos = -1, -1
-				}
-				run.loops = false
-				break
-			}
-			run.step(read.pos, scanCursor.pos, nextState == curState, skipTransition)
 		}
 		curState = nextState
 	}
@@ -433,9 +443,6 @@ func (l *Lexer) scanIncluded(known *failedRun, startState uint32, startPos int, 
 		l.failTokenStartRow = tokenStart.row
 		l.failTokenStartCol = tokenStart.col
 		l.failTokenStartRangeIdx = tokenStart.rangeIdx
-		if known != nil {
-			run.record(known, curState, &l.states[curState], scanCursor)
-		}
 		return Token{lexerLookaheadEndByte: lookaheadEndByte}, false
 	}
 

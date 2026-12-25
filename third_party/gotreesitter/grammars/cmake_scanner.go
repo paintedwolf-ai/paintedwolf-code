@@ -78,7 +78,7 @@ func (CmakeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer,
 	s := payload.(*cmakeState)
 
 	// Skip whitespace
-	lexer.SkipBlankLines(true)
+	lexer.SkipBlanks(true)
 	for unicode.IsSpace(lexer.Lookahead()) {
 		lexer.Advance(true)
 	}

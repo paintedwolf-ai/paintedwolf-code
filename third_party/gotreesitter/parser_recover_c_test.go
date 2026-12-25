@@ -3155,9 +3155,9 @@ func TestRecoveryMemoTelemetryPreservesAMD64HotLayouts(t *testing.T) {
 		t.Skip("amd64 layout ratchet")
 	}
 	// The internal range cursor adds one range slice and two indexes: 40 bytes.
-	// Counting the work adds the counter and the probe lexer's pointer: 32 bytes,
-	// in the same allocation size class.
-	if got, want := unsafe.Sizeof(Parser{}), uintptr(2256); got != want {
+	// Counting the work adds the counter and two pointers of the probe lexer: 40
+	// bytes, in the same allocation size class.
+	if got, want := unsafe.Sizeof(Parser{}), uintptr(2264); got != want {
 		t.Fatalf("Parser size = %d, want %d", got, want)
 	}
 	// Compact incremental results add 48 bytes of route, reuse, and work telemetry.
@@ -3170,7 +3170,7 @@ func TestRecoveryMemoTelemetryPreservesAMD64HotLayouts(t *testing.T) {
 	if got, want := unsafe.Offsetof(Parser{}.cNodeMemoPeakTier), unsafe.Offsetof(Parser{}.crecoveryCostCompetitionRelevant)+2; got != want {
 		t.Fatalf("Parser memo peak offset = %d, want %d", got, want)
 	}
-	if got, want := unsafe.Offsetof(Parser{}.fullParseRetryPassesTaken), uintptr(1024); got != want {
+	if got, want := unsafe.Offsetof(Parser{}.fullParseRetryPassesTaken), uintptr(1040); got != want {
 		t.Fatalf("Parser full-parse retry offset = %d, want %d", got, want)
 	}
 	if got, want := unsafe.Offsetof(Tree{}.recoveryNodeMemoPeakTier), unsafe.Offsetof(Tree{}.released)+1; got != want {

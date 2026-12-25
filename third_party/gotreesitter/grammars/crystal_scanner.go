@@ -619,7 +619,7 @@ func cryScanWhitespace(s *cryScannerState, lexer *gotreesitter.ExternalLexer, va
 				s.hasLeadingWhitespace = true
 			} else {
 				crySkip(s, lexer)
-				lexer.SkipBlankLines(true)
+				lexer.SkipBlanks(true)
 			}
 
 		case '\v', '\f':

@@ -1,6 +1,9 @@
 package gotreesitter
 
-import "unicode/utf8"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 // ExternalLexer is the scanner-facing lexer API used by external scanners.
 // It mirrors the essential tree-sitter scanner API: lookahead, advance,
@@ -34,47 +37,103 @@ type ExternalLexer struct {
 	work   *parseWork
 
 	blanks *blankRun // nil where nothing is remembered
+	next   *nextStop // nil where nothing is remembered
 }
 
 // blankRun is the last run of spaces, tabs and line ends that a scanner read.
 // A grammar that gives each blank line a token asks its scanner for the run
 // again behind each of them.
 type blankRun struct {
-	start, stop int
-	lastLine    int // start of the line that the run ends in, or start
-	linePoint   Point
+	start     int
+	lastLine  int // start of the line that the run ends in, or start
+	linePoint Point
+	stop      int
+	stopPoint Point
+}
+
+// nextStop is the next place of one of a set of characters behind start.
+type nextStop struct {
+	set   string
+	start int
+	stop  int
+	point Point
+}
+
+// blankRunHere returns the run of blanks at the cursor, which may have begun
+// before it.
+func (l *ExternalLexer) blankRunHere() blankRun {
+	if run := l.blanks; run != nil && l.pos >= run.start && l.pos < run.stop && run.stop <= len(l.source) {
+		return *run
+	}
+	run := blankRun{start: l.pos, stop: l.pos, lastLine: l.pos, linePoint: l.point}
+scan:
+	for ; run.stop < len(l.source); run.stop++ {
+		switch l.source[run.stop] {
+		case '\n':
+			run.lastLine = run.stop + 1
+			run.linePoint = Point{Row: run.linePoint.Row + 1}
+		case ' ', '\t', '\r':
+		default:
+			break scan
+		}
+	}
+	run.stopPoint = run.linePoint
+	run.stopPoint.Column += uint32(run.stop - run.lastLine)
+	if l.blanks != nil {
+		*l.blanks = run
+	}
+	l.read(run.stop - run.start)
+	return run
 }
 
 // SkipBlankLines goes to the last line of the run of spaces, tabs and line ends
 // at the cursor, and returns the number of line ends it crossed. It equals
 // Advance(skip) up to there.
 func (l *ExternalLexer) SkipBlankLines(skip bool) int {
-	run := l.blanks
-	if run == nil {
-		run = &blankRun{}
+	run := l.blankRunHere()
+	return l.jump(run.lastLine, run.linePoint, skip)
+}
+
+// SkipBlanks goes to the end of the run of spaces, tabs and line ends at the
+// cursor, and returns the number of line ends it crossed. It equals
+// Advance(skip) up to there.
+func (l *ExternalLexer) SkipBlanks(skip bool) int {
+	run := l.blankRunHere()
+	return l.jump(run.stop, run.stopPoint, skip)
+}
+
+// AdvanceUntilAny goes to the next of the ASCII characters in set, or to the
+// end of the text, and reports whether it moved. It equals Advance(skip) up to
+// there.
+func (l *ExternalLexer) AdvanceUntilAny(set string, skip bool) bool {
+	next := l.next
+	if next == nil {
+		next = &nextStop{}
 	}
-	if l.pos < run.start || l.pos >= run.stop {
-		*run = blankRun{start: l.pos, stop: l.pos, lastLine: l.pos, linePoint: l.point}
-	scan:
-		for ; run.stop < len(l.source); run.stop++ {
-			switch l.source[run.stop] {
-			case '\n':
-				run.lastLine = run.stop + 1
-				run.linePoint = Point{Row: run.linePoint.Row + 1}
-			case ' ', '\t', '\r':
-			default:
-				break scan
+	if next.set != set || l.pos < next.start || l.pos > next.stop || next.stop > len(l.source) {
+		*next = nextStop{set: set, start: l.pos, stop: l.pos, point: l.point}
+		for ; next.stop < len(l.source) && strings.IndexByte(set, l.source[next.stop]) < 0; next.stop++ {
+			next.point.Column++
+			if l.source[next.stop] == '\n' {
+				next.point = Point{Row: next.point.Row + 1}
 			}
 		}
-		l.read(run.stop - run.start)
+		l.read(next.stop - next.start)
 	}
-	if l.pos >= run.lastLine || run.lastLine > len(l.source) {
+	from := l.pos
+	l.jump(next.stop, next.point, skip)
+	return l.pos > from
+}
+
+// jump moves the cursor on to pos, unless the text ends before it.
+func (l *ExternalLexer) jump(pos int, point Point, skip bool) (lines int) {
+	if pos <= l.pos || pos > len(l.source) {
 		return 0
 	}
-	lines := int(run.linePoint.Row - l.point.Row)
-	l.pos, l.point = run.lastLine, run.linePoint
+	lines = int(point.Row - l.point.Row)
+	l.pos, l.point = pos, point
 	if skip {
-		l.startPos, l.startPoint = l.pos, l.point
+		l.startPos, l.startPoint = pos, point
 	} else {
 		l.advancedContent = true
 	}

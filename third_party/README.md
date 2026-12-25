@@ -32,11 +32,11 @@ or cancellation flag is set. The upstream lazy finalizer creates a new parser
 without those limits, so deferring it would escape the caller's budget.
 
 The work of a parse follows the length of its text, also where the text is
-damaged and followed by many blank lines. Upstream repeats a failed scan from
-each character it read, walks a nested list again at each of its levels, cuts a
-damaged end from the whole stack at each entry, and lets some external scanners
-read a run of blanks again for each token in it. The copy does each of these
-once, and the tokens and trees stay the same.
+damaged and followed by many blank lines. Upstream reads the same run of text
+again for each token that starts in it, walks a nested list again at each of its
+levels, and cuts a damaged end from the whole stack at each entry. The copy does
+each of these once, and the tokens and trees stay the same. Scanners of
+languages use `SkipBlanks`, `SkipBlankLines` and `AdvanceUntilAny` for this.
 
 A parse counts what it reads (`parse_work.go`) and asks its limits by that
 amount, also inside a scanner or a reduction, because one step can read much of

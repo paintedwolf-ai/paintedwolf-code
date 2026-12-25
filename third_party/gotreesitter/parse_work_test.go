@@ -29,35 +29,47 @@ func TestCanceledParseEndsTheText(t *testing.T) {
 	}
 }
 
-// Going to the last blank line equals reading up to it, whatever the scans
-// before remembered.
-func TestSkippedBlankLinesEqualReadOnes(t *testing.T) {
+// Going to the end of a run equals reading up to it, whatever the scans before
+// remembered.
+func TestSkippedRunsEqualReadOnes(t *testing.T) {
+	blank := func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' }
 	eachBlankText(func(source []byte, ranges []Range) {
 		if ranges != nil {
 			return
 		}
-		var run blankRun
-		for _, pos := range []int{0, 1, 2, 3, 4, 5, 2, 0} {
-			column := uint32(pos - bytes.LastIndexByte(source[:pos], '\n') - 1)
-			row := uint32(bytes.Count(source[:pos], []byte("\n")))
-			skipped := newExternalLexer(source, pos, row, column)
-			skipped.blanks = &run
-			lines := skipped.SkipBlankLines(true)
-
-			read := newExternalLexer(source, pos, row, column)
-			last := *read
-			for want := 0; ; {
-				r := read.Lookahead()
-				if r != ' ' && r != '\t' && r != '\n' {
-					if skipped.pos != last.pos || skipped.point != last.point || skipped.startPos != last.startPos || lines != want {
-						t.Fatalf("%q from %d: at %d %v after %d lines, want %d %v after %d", source, pos, skipped.pos, skipped.point, lines, last.pos, last.point, want)
-					}
-					break
-				}
+		var blanks blankRun
+		var next nextStop
+		for _, pos := range []int{0, 1, len(source) / 2, len(source) - 1, 2, 0} {
+			lexer := func() *ExternalLexer {
+				at := pointAt(source, pos)
+				l := newExternalLexer(source, pos, at.Row, at.Column)
+				l.blanks, l.next = &blanks, &next
+				return l
+			}
+			read, line := lexer(), lexer()
+			for blank(read.Lookahead()) {
+				end := read.Lookahead() == '\n'
 				read.Advance(true)
-				if r == '\n' {
-					last = *read
-					want++
+				if end {
+					*line = *read
+				}
+			}
+			lines := int(line.point.Row - pointAt(source, pos).Row)
+			until := lexer()
+			for until.Lookahead() != 0 && until.Lookahead() != '@' {
+				until.Advance(true)
+			}
+			for name, c := range map[string]struct {
+				want *ExternalLexer
+				move func(*ExternalLexer) bool
+			}{
+				"last line": {line, func(l *ExternalLexer) bool { return l.SkipBlankLines(true) == lines }},
+				"blanks":    {read, func(l *ExternalLexer) bool { return l.SkipBlanks(true) == lines }},
+				"character": {until, func(l *ExternalLexer) bool { return l.AdvanceUntilAny("@", true) == (until.pos > pos) }},
+			} {
+				got := lexer()
+				if !c.move(got) || got.pos != c.want.pos || got.point != c.want.point || got.startPos != c.want.startPos || got.startPoint != c.want.startPoint {
+					t.Fatalf("%s of %q from %d: %d %v, want %d %v", name, source, pos, got.pos, got.point, c.want.pos, c.want.point)
 				}
 			}
 		}

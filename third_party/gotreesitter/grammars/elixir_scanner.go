@@ -314,9 +314,7 @@ func scanElixirQuotedContent(lexer *gotreesitter.ExternalLexer, info elixirQuote
 
 func scanElixirNewline(lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	lexer.Advance(false)
-	for isElixirWhitespace(lexer.Lookahead()) {
-		lexer.Advance(false)
-	}
+	lexer.SkipBlanks(false)
 	lexer.MarkEnd()
 
 	if lexer.Lookahead() == '#' {

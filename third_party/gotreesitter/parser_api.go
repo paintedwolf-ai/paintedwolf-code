@@ -641,7 +641,7 @@ func (p *Parser) acquireParserDFATokenSource(source []byte) *dfaTokenSource {
 }
 
 func (p *Parser) countingTokenSource(ts *dfaTokenSource) *dfaTokenSource {
-	ts.lexer.work = &p.work
+	ts.lexer.work, ts.lexer.runs = &p.work, &ts.lexerRuns
 	return ts
 }
 
