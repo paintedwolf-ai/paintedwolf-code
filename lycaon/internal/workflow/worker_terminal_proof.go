@@ -94,7 +94,8 @@ func (m *Fanout) recordWorkerTerminalProof(ctx context.Context, active *api.Work
 		if run.ID != active.ID || run.CurrentPhase != active.CurrentPhase || run.Status != api.WorkflowRunStatusRunning {
 			return nil, false, nil
 		}
-		if workflowdef.PhaseHasGate(def, "worker_cycle_ready") {
+		baseDef, _ := manifest.PhaseByID(run.CurrentPhase)
+		if workflowdef.PhaseHasGate(def, "worker_cycle_ready") || workflowdef.PhaseHasGate(baseDef, "worker_cycle_ready") {
 			vars, err = m.stampFanoutCoverage(ctx, run, vars)
 			if err != nil {
 				return nil, false, err

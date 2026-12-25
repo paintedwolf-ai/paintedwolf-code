@@ -64,16 +64,24 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 
 	text := in.UserInstruction()
 	hostTurn := in.IsHostTurn()
+	var unreadErr error
 	if in.IsUserTurn() {
 		routed, handled, err := m.routeUserRequest(ctx, id, sess, in, text)
-		if handled || err != nil {
+		if handled || (err != nil && !isUnread(err)) {
 			return routed.response, err
 		}
-		sess, in, text = routed.sess, routed.in, routed.text
+		if err != nil {
+			unreadErr = err
+		} else {
+			sess, in, text = routed.sess, routed.in, routed.text
+		}
 	}
 	// A person's message is stored before its turn is held. A wake is kept by the
 	// caller, and a worker's round by its attempts, so neither opens a turn.
-	runnable := m.assertRunnable(ctx, id)
+	runnable := unreadErr
+	if runnable == nil {
+		runnable = m.assertRunnable(ctx, id)
+	}
 	if runnable != nil && (hostTurn || sess.IsWorkerChild() || !isUnread(runnable)) {
 		return nil, runnable
 	}
@@ -162,15 +170,18 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 		}
 	}()
 	finishPromptRegistered = true
+	if runnable != nil {
+		if err := m.Transcript.KeepUserMessage(context.WithoutCancel(ctx), id, in); err != nil {
+			return nil, err
+		}
+		return nil, runnable
+	}
 	openingMessageID, err := m.Instructions.Apply(ctx, id, in)
 	if err != nil {
 		return nil, err
 	}
 	if newUserTurn {
 		m.Clocks.Anchor(ctx, id, openingMessageID)
-	}
-	if runnable != nil {
-		return nil, runnable
 	}
 	if err := m.turnStore.CheckpointTurn(ctx, turnExecution.Turn.ID, turnExecution.Attempt.ID, store.TurnPhaseModel, "{}"); err != nil {
 		return nil, err
