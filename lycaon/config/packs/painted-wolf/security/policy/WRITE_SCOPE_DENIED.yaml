@@ -18,7 +18,7 @@ fix: 'Allowed write globs for this profile:
 
   {{ paintedwolf.patterns_list }}
 
-  {% if paintedwolf.redirect %}If saving output was optional, omit the output-file destination and inspect the bounded result tail. If a file is required, its destination must both serve the intended task and be in scope.{% elif paintedwolf.link_path %}To put a separate file at {{ paintedwolf.link_path }}, remove that link first. If the file it names is the intended destination, report the scope dependency; changing mutation tools does not expand authority.{% else %}Use an in-scope path only when it is the intended destination. Otherwise report the scope dependency; changing mutation tools does not expand authority.{% endif %}'
+  {% if paintedwolf.redirect %}If saving output was optional, omit the output-file destination and inspect the bounded result tail. If a file is required, its destination must both serve the intended task and be in scope.{% else %}{% if paintedwolf.link_path %}To put a separate file at {{ paintedwolf.link_path }}, remove that link first. If the file it names is the intended destination, report the scope dependency; changing mutation tools does not expand authority.{% else %}Use an in-scope path only when it is the intended destination. Otherwise report the scope dependency; changing mutation tools does not expand authority.{% endif %}{% endif %}'
 instead: Preserve the intended destination and respect the active write scope
 x-paintedwolf-scenarios:
   - id: default
