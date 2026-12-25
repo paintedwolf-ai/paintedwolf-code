@@ -68,6 +68,9 @@ func (s *Handler) gitCommandFailed(w http.ResponseWriter, r *http.Request, code 
 			s.responses.FailDetails(w, wire.ApiErrorCodeGitStashFailed, details, message)
 			return
 		}
+	default:
+		s.responses.Fail(w, code, message)
+		return
 	}
 	s.responses.Fail(w, code, message)
 }
