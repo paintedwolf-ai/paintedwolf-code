@@ -29,6 +29,7 @@ runs:
         esac
         MANIFEST_SHA="$(shasum -a 256 lycaon/config/runtime/scanners/bundled-manifest.yaml | awk '{print $1}')"
         printf 'cache-directory=%s\n' "${CACHE_DIR}" >> "${GITHUB_OUTPUT}"
+        printf 'prefix=opengrep-release-%s-%s-\n' "${RUNNER_OS}" "${RUNNER_ARCH}" >> "${GITHUB_OUTPUT}"
         printf 'cache-key=opengrep-release-%s-%s-%s\n' "${RUNNER_OS}" "${RUNNER_ARCH}" "${MANIFEST_SHA}" >> "${GITHUB_OUTPUT}"
         printf 'OPENGREP_CACHE_DIR=%s\n' "${CACHE_DIR}" >> "${GITHUB_ENV}"
 
@@ -40,6 +41,14 @@ runs:
         key: ${{ steps.identity.outputs.cache-key }}
         lookup-only: ${{ inputs.lookup-only == 'true' }}
 
+    - name: Report missing OpenGrep cache
+      if: inputs.lookup-only != 'true' && inputs.save != 'true' && steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        CACHE_KEY: ${{ steps.identity.outputs.cache-key }}
+      run: |
+        echo "::warning::Required input cache missing: opengrep-release (expected key ${CACHE_KEY}). No cached release was available on main (absent or evicted); downloading the pinned release." >&2
+
     - name: Resolve and verify pinned release
       id: resolve
       if: inputs.lookup-only != 'true'
@@ -50,9 +59,25 @@ runs:
         test -d "${ARTIFACT_DIR}"
         printf 'artifact-directory=%s\n' "${ARTIFACT_DIR}" >> "${GITHUB_OUTPUT}"
 
+    - name: Check OpenGrep cache budget
+      if: inputs.lookup-only != 'true' && inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        CACHE_DIR: ${{ steps.identity.outputs.cache-directory }}
+      run: PYTHONPATH=scripts python3 -m ci_policy.cache_payload check-size "${CACHE_DIR}" --family "opengrep-release-${RUNNER_OS}-${RUNNER_ARCH}"
+
     - name: Cache verified release
+      id: save
       if: inputs.lookup-only != 'true' && inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.identity.outputs.cache-directory }}
         key: ${{ steps.identity.outputs.cache-key }}
+
+    # Required inputs save first and prune after so a failed save never leaves the input absent.
+    - name: Prune superseded OpenGrep caches
+      if: steps.save.outcome == 'success'
+      uses: ./.github/actions/cache-prune
+      with:
+        family: ${{ steps.identity.outputs.prefix }}
+        keep: '1'

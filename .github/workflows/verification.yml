@@ -126,6 +126,7 @@ jobs:
           setup: ${{ matrix.setup }}
           ci-input-profile: ${{ matrix.ci_input_profile }}
           runtime-engines: ${{ matrix.runtime_engines }}
+          ocr-engine: ${{ matrix.ocr_engine }}
           notices: ${{ matrix.notices }}
           analysis: ${{ matrix.analysis }}
           # An admission lane runs offline, so it cannot fetch its container images; other lanes

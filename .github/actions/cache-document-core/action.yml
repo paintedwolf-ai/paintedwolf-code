@@ -34,6 +34,18 @@ runs:
         key: ${{ steps.paths.outputs.prefix }}${{ hashFiles('rust-toolchain.toml', 'lycaon/internal/documentcore/native/Cargo.lock', 'lycaon/internal/documentcore/native/Cargo.toml', 'lycaon/internal/documentcore/native/build.rs', 'scripts/ci_policy/cache_payload.py', 'lycaon/internal/platformfloor/macos_floor.txt', 'scripts/build-document-core.sh', 'scripts/toolchain/rust-path-remap.sh') }}
         lookup-only: ${{ inputs.lookup-only == 'true' || inputs.save == 'true' }}
         restore-keys: ${{ inputs.exact-key != 'true' && inputs.save != 'true' && inputs.lookup-only != 'true' && steps.paths.outputs.prefix || '' }}
+    - name: Check document compiler cache budget
+      if: ${{ inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true' }}
+      shell: bash
+      env:
+        TARGET_DIR: ${{ steps.paths.outputs.target }}
+      run: PYTHONPATH=scripts python3 -m ci_policy.cache_payload check-size "${TARGET_DIR}" --exclude incremental --family "document-core-${RUNNER_OS}-${RUNNER_ARCH}"
+    - name: Prune previous document compiler cache before saving
+      if: ${{ inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true' }}
+      uses: ./.github/actions/cache-prune
+      with:
+        family: document-core-v2-${{ runner.os }}-${{ runner.arch }}-
+        keep: '0'
     - if: ${{ inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true' }}
       id: save
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -42,7 +54,3 @@ runs:
           ${{ steps.paths.outputs.target }}
           !${{ steps.paths.outputs.target }}/**/incremental
         key: ${{ steps.paths.outputs.prefix }}${{ hashFiles('rust-toolchain.toml', 'lycaon/internal/documentcore/native/Cargo.lock', 'lycaon/internal/documentcore/native/Cargo.toml', 'lycaon/internal/documentcore/native/build.rs', 'scripts/ci_policy/cache_payload.py', 'lycaon/internal/platformfloor/macos_floor.txt', 'scripts/build-document-core.sh', 'scripts/toolchain/rust-path-remap.sh') }}
-    - if: ${{ steps.save.outcome == 'success' }}
-      uses: ./.github/actions/cache-prune
-      with:
-        family: ${{ steps.paths.outputs.prefix }}

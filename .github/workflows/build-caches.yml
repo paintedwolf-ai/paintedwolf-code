@@ -58,13 +58,6 @@ jobs:
           analysis: all
           lookup-only: 'true'
 
-      - name: Probe release compiler inputs
-        if: runner.os == 'macOS'
-        id: probe-release
-        uses: ./.github/actions/cache-release-build
-        with:
-          lookup-only: 'true'
-
       - name: Probe WebKitGTK image inputs
         if: runner.os == 'Linux'
         id: probe-images
@@ -77,12 +70,12 @@ jobs:
         env:
           PYTHONPATH: scripts
           CACHE_HITS: >-
-            {"Go":{"active":true,"hit":"${{ steps.probe.outputs.go-cache-hit }}"},
-             "Go modules":{"active":true,"hit":"${{ steps.probe.outputs.go-modules-cache-hit }}"},
+            {"Go":{"active":${{ runner.os == 'Linux' }},"hit":"${{ steps.probe.outputs.go-cache-hit }}"},
+             "Go modules":{"active":${{ runner.os == 'Linux' }},"hit":"${{ steps.probe.outputs.go-modules-cache-hit }}"},
              "Cargo downloads":{"active":true,"hit":"${{ steps.probe.outputs.cargo-cache-hit }}"},
-             "Desktop Rust":{"active":true,"hit":"${{ steps.probe.outputs.rust-cache-hit }}"},
-             "Decision engine":{"active":true,"hit":"${{ steps.probe.outputs.decide-cache-hit }}"},
-             "Generation runtime":{"active":true,"hit":"${{ steps.probe.outputs.generation-cache-hit }}"},
+             "Desktop Rust":{"active":${{ runner.os == 'Linux' }},"hit":"${{ steps.probe.outputs.rust-cache-hit }}"},
+             "Decision engine":{"active":${{ runner.os == 'Linux' }},"hit":"${{ steps.probe.outputs.decide-cache-hit }}"},
+             "Generation runtime":{"active":${{ runner.os == 'Linux' }},"hit":"${{ steps.probe.outputs.generation-cache-hit }}"},
              "Document core":{"active":true,"hit":"${{ steps.probe.outputs.document-cache-hit }}"},
              "Base tools":{"active":true,"hit":"${{ steps.probe.outputs.analysis-base-cache-hit }}"},
              "Lint tools":{"active":true,"hit":"${{ steps.probe.outputs.analysis-lint-cache-hit }}"},
@@ -90,7 +83,7 @@ jobs:
              "Notices tools":{"active":true,"hit":"${{ steps.probe.outputs.notices-cache-hit }}"},
              "Bun packages":{"active":true,"hit":"${{ steps.probe.outputs.bun-cache-hit }}"},
              "OpenGrep":{"active":true,"hit":"${{ steps.probe.outputs.opengrep-cache-hit }}"},
-             "Release Rust":{"active":${{ runner.os == 'macOS' }},"hit":"${{ steps.probe-release.outputs.cache-hit }}"},
+             "OCR engine":{"active":${{ runner.os == 'Linux' }},"hit":"${{ steps.probe.outputs.ocrengine-cache-hit }}"},
              "WebKitGTK images":{"active":${{ runner.os == 'Linux' }},"hit":"${{ steps.probe-images.outputs.cache-hit }}"},
              "Native package archives":{"active":${{ runner.os == 'Linux' }},"hit":"${{ steps.probe.outputs.native-cache-hit }}"}}
         run: python3 -m ci_policy.cache_payload status
@@ -103,126 +96,8 @@ jobs:
           save-caches: ${{ github.ref == 'refs/heads/main' }}
           analysis: all
 
-      - uses: ./.github/actions/setup-bialy
-        if: steps.state.outputs.prepare == 'true'
-
-      - name: Restore release compiler inputs
-        if: steps.state.outputs.prepare == 'true' && (runner.os == 'macOS')
-        id: release
-        uses: ./.github/actions/cache-release-build
-
-      - name: Compile the Go module
-        if: steps.state.outputs.prepare == 'true' && (steps.setup.outputs.go-cache-hit != 'true')
-        run: ./task build
-
-      # Analysis compiles every test variant without linking, in the source slot lanes verify in. Findings on
-      # main do not stop warming; nightly reports them.
-      - name: Compile test variants and record lint diagnostics
-        id: diagnostics
-        if: steps.state.outputs.prepare == 'true' && (runner.os == 'Linux' && (steps.state.outputs.maintenance == 'true' || steps.setup.outputs.go-cache-hit != 'true'))
-        continue-on-error: true
-        run: ./task lint:fast lint:full
-
-      - name: Publish lint diagnostics
-        if: steps.state.outputs.prepare == 'true' && (steps.diagnostics.conclusion == 'success' && github.ref == 'refs/heads/main')
-        uses: ./.github/actions/cache-lint-diagnostics
-        with:
-          save: 'true'
-
-      # The macOS platform jobs build the development sidecar, which also
-      # builds the decision engine whenever its cache key changes.
-      - name: Build the development sidecar
-        if: steps.state.outputs.prepare == 'true' && (runner.os == 'macOS' && (steps.setup.outputs.go-cache-hit != 'true' || steps.setup.outputs.decide-cache-hit != 'true'))
-        run: ./task build:lycaon-dev
-
-      - name: Build the decision engine
-        if: steps.state.outputs.prepare == 'true' && (runner.os == 'Linux' && steps.setup.outputs.decide-cache-hit != 'true')
-        run: ./task build:decide
-
-      - name: Warm document compiler inputs
-        if: steps.state.outputs.prepare == 'true' && (steps.setup.outputs.document-cache-hit != 'true')
-        run: ./task build:document-core
-
-      # The engine's decision and generation runtimes compile here, once per platform, so the
-      # jobs that build the engine only link them.
-      - name: Warm desktop workspace builds
-        if: steps.state.outputs.prepare == 'true' && (steps.setup.outputs.rust-cache-hit != 'true' || steps.setup.outputs.decide-cache-hit != 'true' || steps.setup.outputs.generation-cache-hit != 'true')
-        id: workspace-warm
-        env:
-          PYTHONPATH: scripts
-        run: |
-          if [[ "$GITHUB_REPOSITORY" == paintedwolf-ai/paintedwolf-code &&
-                "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main &&
-                -n "${ImageOS:-}" && -n "${ImageVersion:-}" ]]; then
-            if prepared_dir="$(mktemp -d "$RUNNER_TEMP/prepared-bialy-warm.XXXXXXXX")"; then
-              export PW_PREPARED_DECIDE_DIR="$prepared_dir"
-              export PW_PREPARED_DECIDE_IMAGE="$ImageOS/$ImageVersion"
-            fi
-          fi
-          ./task setup-dev -- --workspace-cache
-          if [[ -n "${PW_PREPARED_DECIDE_DIR:-}" ]]; then
-            python3 -m ci_policy.decide_sidecar_transport publish "$PW_PREPARED_DECIDE_DIR"
-          fi
-
-      - name: Upload prepared Bialy for native verification
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.workspace-warm.outputs.path != ''
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ steps.workspace-warm.outputs.name }}
-          path: ${{ steps.workspace-warm.outputs.path }}
-          retention-days: 14
-          if-no-files-found: error
-
-      - name: Warm release compiler inputs
-        if: >-
-          steps.state.outputs.prepare == 'true' &&
-          ((runner.os == 'macOS' && (steps.release.outputs.cache-hit != 'true' || steps.setup.outputs.go-cache-hit != 'true')) ||
-           (runner.os == 'Linux' && steps.setup.outputs.go-cache-hit != 'true'))
-        run: ./task setup-dev -- --release-cache
-
-      - name: Publish prepared release compiler cache
-        if: steps.state.outputs.prepare == 'true' && (github.ref == 'refs/heads/main' && runner.os == 'macOS' && steps.release.outputs.cache-hit != 'true')
-        uses: ./.github/actions/cache-release-build
-        with:
-          save: 'true'
-
-      - name: Publish prepared desktop compiler cache
-        if: steps.state.outputs.prepare == 'true' && (github.ref == 'refs/heads/main' && steps.setup.outputs.rust-cache-hit != 'true')
-        uses: ./.github/actions/cache-rust
-        with:
-          save: 'true'
-
-      - name: Publish prepared document compiler cache
-        if: steps.state.outputs.prepare == 'true' && (github.ref == 'refs/heads/main' && steps.setup.outputs.document-cache-hit != 'true')
-        uses: ./.github/actions/cache-document-core
-        with:
-          save: 'true'
-
-      - name: Publish prepared Go caches
-        if: steps.state.outputs.prepare == 'true' && (github.ref == 'refs/heads/main' && steps.setup.outputs.go-cache-hit != 'true')
-        uses: ./.github/actions/cache-go
-        with:
-          save: 'true'
-
-      - name: Publish dependency downloads
-        if: steps.state.outputs.prepare == 'true' && (github.ref == 'refs/heads/main' && (steps.setup.outputs.go-modules-cache-hit != 'true' || steps.setup.outputs.cargo-cache-hit != 'true'))
-        uses: ./.github/actions/cache-modules
-        with:
-          save: 'true'
-
-      - name: Publish prepared decision engine
-        if: steps.state.outputs.prepare == 'true' && (github.ref == 'refs/heads/main' && steps.setup.outputs.decide-cache-hit != 'true')
-        uses: ./.github/actions/cache-decide
-        with:
-          save: 'true'
-
-      - name: Publish prepared generation runtime
-        if: steps.state.outputs.prepare == 'true' && (github.ref == 'refs/heads/main' && steps.setup.outputs.generation-cache-hit != 'true')
-        uses: ./.github/actions/cache-generation
-        with:
-          save: 'true'
-
+      # Publish every required offline input first, before any speed-cache compile or save,
+      # so an oversized or failed speed cache can never block required inputs from publishing.
       - name: Publish prepared notices tools
         if: steps.state.outputs.prepare == 'true' && (github.ref == 'refs/heads/main')
         uses: ./.github/actions/cache-notices-tools
@@ -250,12 +125,141 @@ jobs:
         with:
           save: 'true'
 
+      # Remove retired main caches that are no longer part of FAMILIES so they cannot occupy budget.
+      - name: Prune retired caches on main
+        if: runner.os == 'Linux' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PYTHONPATH: scripts
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/${REPO}/actions/caches?per_page=100" > "${RUNNER_TEMP}/main-caches.json"
+          python3 -m ci_policy.cache_payload retired-keys "${RUNNER_TEMP}/main-caches.json" |
+            while IFS= read -r key; do
+              [[ -n "${key}" ]] || continue
+              gh cache delete "${key}" --repo "${REPO}" || true
+            done
+
+      - uses: ./.github/actions/setup-bialy
+        if: steps.state.outputs.prepare == 'true' && runner.os == 'Linux'
+
+      # Compile the Go module into a clean GOCACHE and publish it BEFORE lint:fast/lint:full,
+      # so the saved cache holds what build and test lanes read (~680 MiB zstd) without the
+      # ~2.3 GiB of golangci-lint export-data artifacts that go test never reads.
+      - name: Compile the Go module into a clean build cache
+        if: steps.state.outputs.prepare == 'true' && (runner.os == 'Linux' && steps.setup.outputs.go-cache-hit != 'true')
+        run: |
+          set -euo pipefail
+          rm -rf "${GOCACHE}"
+          mkdir -p "${GOCACHE}"
+          ./task build
+
+      - name: Publish prepared Go caches
+        if: steps.state.outputs.prepare == 'true' && (runner.os == 'Linux' && github.ref == 'refs/heads/main' && steps.setup.outputs.go-cache-hit != 'true')
+        uses: ./.github/actions/cache-go
+        with:
+          save: 'true'
+
+      # Analysis compiles every test variant without linking, in the source slot lanes verify in. Findings on
+      # main do not stop warming; nightly reports them.
+      - name: Compile test variants and record lint diagnostics
+        id: diagnostics
+        if: steps.state.outputs.prepare == 'true' && (runner.os == 'Linux' && (steps.state.outputs.maintenance == 'true' || steps.setup.outputs.go-cache-hit != 'true'))
+        continue-on-error: true
+        run: ./task lint:fast lint:full
+
+      - name: Publish lint diagnostics
+        if: steps.state.outputs.prepare == 'true' && (runner.os == 'Linux' && steps.diagnostics.conclusion == 'success' && github.ref == 'refs/heads/main')
+        uses: ./.github/actions/cache-lint-diagnostics
+        with:
+          save: 'true'
+
+      - name: Build the decision engine
+        if: steps.state.outputs.prepare == 'true' && (runner.os == 'Linux' && steps.setup.outputs.decide-cache-hit != 'true')
+        run: ./task build:decide
+
+      - name: Warm document compiler inputs
+        if: steps.state.outputs.prepare == 'true' && (steps.setup.outputs.document-cache-hit != 'true')
+        run: ./task build:document-core
+
+      # The engine's decision and generation runtimes compile here on Linux so lanes that
+      # build the engine only link them.
+      - name: Warm desktop workspace builds
+        if: steps.state.outputs.prepare == 'true' && (runner.os == 'Linux' && (steps.setup.outputs.rust-cache-hit != 'true' || steps.setup.outputs.decide-cache-hit != 'true' || steps.setup.outputs.generation-cache-hit != 'true'))
+        id: workspace-warm
+        env:
+          PYTHONPATH: scripts
+        run: |
+          if [[ "$GITHUB_REPOSITORY" == paintedwolf-ai/paintedwolf-code &&
+                "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main &&
+                -n "${ImageOS:-}" && -n "${ImageVersion:-}" ]]; then
+            if prepared_dir="$(mktemp -d "$RUNNER_TEMP/prepared-bialy-warm.XXXXXXXX")"; then
+              export PW_PREPARED_DECIDE_DIR="$prepared_dir"
+              export PW_PREPARED_DECIDE_IMAGE="$ImageOS/$ImageVersion"
+            fi
+          fi
+          ./task setup-dev -- --workspace-cache
+          if [[ -n "${PW_PREPARED_DECIDE_DIR:-}" ]]; then
+            python3 -m ci_policy.decide_sidecar_transport publish "$PW_PREPARED_DECIDE_DIR"
+          fi
+
+      - name: Upload prepared Bialy for native verification
+        if: runner.os == 'Linux' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.workspace-warm.outputs.path != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.workspace-warm.outputs.name }}
+          path: ${{ steps.workspace-warm.outputs.path }}
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Publish prepared desktop compiler cache
+        if: steps.state.outputs.prepare == 'true' && (runner.os == 'Linux' && github.ref == 'refs/heads/main' && steps.setup.outputs.rust-cache-hit != 'true')
+        uses: ./.github/actions/cache-rust
+        with:
+          save: 'true'
+
+      - name: Publish prepared document compiler cache
+        if: steps.state.outputs.prepare == 'true' && (github.ref == 'refs/heads/main' && steps.setup.outputs.document-cache-hit != 'true')
+        uses: ./.github/actions/cache-document-core
+        with:
+          save: 'true'
+
+      - name: Publish pinned frontend packages
+        if: steps.state.outputs.prepare == 'true' && (github.ref == 'refs/heads/main' && steps.setup.outputs.bun-cache-hit != 'true')
+        uses: ./.github/actions/cache-bun
+        with:
+          save: 'true'
+
+      - name: Publish dependency downloads
+        if: steps.state.outputs.prepare == 'true' && (github.ref == 'refs/heads/main' && ((runner.os == 'Linux' && steps.setup.outputs.go-modules-cache-hit != 'true') || steps.setup.outputs.cargo-cache-hit != 'true'))
+        uses: ./.github/actions/cache-modules
+        with:
+          go: ${{ runner.os == 'Linux' }}
+          save: 'true'
+
+      - name: Publish prepared decision engine
+        if: steps.state.outputs.prepare == 'true' && (runner.os == 'Linux' && github.ref == 'refs/heads/main' && steps.setup.outputs.decide-cache-hit != 'true')
+        uses: ./.github/actions/cache-decide
+        with:
+          save: 'true'
+
+      - name: Publish prepared generation runtime
+        if: steps.state.outputs.prepare == 'true' && (runner.os == 'Linux' && github.ref == 'refs/heads/main' && steps.setup.outputs.generation-cache-hit != 'true')
+        uses: ./.github/actions/cache-generation
+        with:
+          save: 'true'
+
   # Arm64 lanes restore native package archives keyed by their own runner image and architecture.
   native-arm64:
     needs: verification
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -273,18 +277,25 @@ jobs:
 
   usage:
     if: always()
-    needs: verification
+    needs: [verification, native-arm64]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      contents: read
       actions: read
     steps:
-      - name: Report repository cache usage
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Report and verify repository cache budgets
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          PYTHONPATH: scripts
         run: |
           set -euo pipefail
+          gh api --paginate "repos/${REPO}/actions/caches?per_page=100&sort=size_in_bytes" > "${RUNNER_TEMP}/caches.json"
           {
             echo '### Repository caches'
             gh api "repos/${REPO}/actions/cache/usage" \
@@ -292,6 +303,6 @@ jobs:
             echo
             echo '| Ref | MiB | Key |'
             echo '|---|---|---|'
-            gh api --paginate "repos/${REPO}/actions/caches?per_page=100&sort=size_in_bytes" \
-              --jq '.actions_caches[] | "| \(.ref) | \(.size_in_bytes / 1048576 | floor) | `\(.key)` |"'
+            jq -r '.actions_caches[] | "| \(.ref) | \(.size_in_bytes / 1048576 | floor) | `\(.key)` |"' "${RUNNER_TEMP}/caches.json"
           } >> "${GITHUB_STEP_SUMMARY}"
+          python3 -m ci_policy.cache_payload check-usage "${RUNNER_TEMP}/caches.json"

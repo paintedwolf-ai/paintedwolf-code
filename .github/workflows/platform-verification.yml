@@ -233,16 +233,10 @@ jobs:
           go-version-file: lycaon/go.mod
           cache: false
 
-      - uses: ./.github/actions/cache-go
-
       - name: Set up maintained OpenGrep
         uses: ./.github/actions/setup-opengrep
 
       - uses: ./.github/actions/setup-bialy
-
-      - uses: ./.github/actions/cache-decide
-
-      - uses: ./.github/actions/cache-generation
 
       - uses: ./.github/actions/cache-document-core
 

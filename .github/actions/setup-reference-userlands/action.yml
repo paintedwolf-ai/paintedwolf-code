@@ -26,6 +26,14 @@ runs:
         restore-keys: ${{ inputs.save != 'true' && steps.identity.outputs.prefix || '' }}
         lookup-only: ${{ inputs.save == 'true' }}
 
+    - name: Report missing reference userland image cache
+      if: inputs.save != 'true' && steps.cache.outputs.cache-matched-key == ''
+      shell: bash
+      env:
+        CACHE_KEY: ${{ steps.identity.outputs.prefix }}${{ hashFiles('lycaon/test/referenceuserland/userlands.json', 'lycaon/test/referenceuserland/*.Containerfile') }}
+      run: |
+        echo "::warning::Required input cache missing: reference-userland-images (expected key ${CACHE_KEY}). No cached image archive was available on main (absent or evicted); building from pins." >&2
+
     - name: Load restored images
       if: inputs.save != 'true' && steps.cache.outputs.cache-matched-key != ''
       shell: bash
@@ -52,10 +60,20 @@ runs:
         set -euo pipefail
         mapfile -t images < <(docker images --filter reference=paintedwolf-reference-userland --format '{{.Repository}}:{{.Tag}}')
         docker save --output "${ARCHIVE}" "${images[@]}"
+        PYTHONPATH=scripts python3 -m ci_policy.cache_payload check-size "${ARCHIVE}" --family "reference-userland-images-${RUNNER_OS}-${RUNNER_ARCH}"
 
     - name: Cache built images
+      id: save
       if: inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.identity.outputs.archive }}
         key: ${{ steps.identity.outputs.prefix }}${{ hashFiles('lycaon/test/referenceuserland/userlands.json', 'lycaon/test/referenceuserland/*.Containerfile') }}
+
+    # Required inputs save first and prune after so a failed save never leaves the input absent.
+    - name: Prune superseded reference userland image caches
+      if: steps.save.outcome == 'success'
+      uses: ./.github/actions/cache-prune
+      with:
+        family: ${{ steps.identity.outputs.prefix }}
+        keep: '1'

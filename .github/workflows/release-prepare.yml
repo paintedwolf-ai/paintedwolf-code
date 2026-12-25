@@ -353,19 +353,8 @@ jobs:
           set -euo pipefail
           [[ "$(go env GOOS)" == darwin && "$(go env GOARCH)" == "${EXPECTED_GOARCH}" ]]
           [[ "$(rustc --print host-tuple)" == "${ARTIFACT_ARCH}-apple-darwin" ]]
-      - name: Restore the decision engine build
-        uses: ./.github/actions/cache-decide
-        with:
-          exact-key: 'true'
-      - uses: ./.github/actions/cache-go
-        with:
-          exact-key: 'true'
       - uses: ./.github/actions/cache-notices-tools
       - uses: ./.github/actions/cache-document-core
-        with:
-          exact-key: 'true'
-      - name: Restore the release build warmed on main
-        uses: ./.github/actions/cache-release-build
         with:
           exact-key: 'true'
       - name: Download or restore qualified maintained engine

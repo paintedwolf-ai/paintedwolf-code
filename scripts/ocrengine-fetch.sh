@@ -11,6 +11,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PIN="${ROOT}/lycaon/config/runtime/ocrengine/pin.yaml"
 DEST="${OCRENGINE_DEST:-${ROOT}/lycaon-den/src-tauri/engine-root/ocr}"
+CACHE_DIR="${OCRENGINE_CACHE_DIR:-}"
 TARGET=""
 ARCHIVE="${OCRENGINE_ARCHIVE:-}"
 TRAINED_DATA_DIR=""
@@ -179,7 +180,36 @@ verify_tree() {
   [[ -x "${root}/bin/tesseract" ]]
 }
 
-if [[ -f "${DEST}/VERSION" && "$(tr -d '[:space:]' < "${DEST}/VERSION")" == "${ENGINE_VERSION}" ]] && verify_tree "${DEST}" 2>/dev/null; then
+if [[ -n "${ARCHIVE}" || -n "${TRAINED_DATA_DIR}" ]]; then
+  # Explicit local imports must not read from or overwrite the shared cache.
+  CACHE_DIR=""
+fi
+
+tree_matches_pin() {
+  local root="$1"
+  [[ -f "${root}/VERSION" && "$(tr -d '[:space:]' < "${root}/VERSION")" == "${ENGINE_VERSION}" ]] && verify_tree "${root}" 2>/dev/null
+}
+
+populate_cache() {
+  local source="$1"
+  if [[ -z "${CACHE_DIR}" || "${CACHE_DIR}" == "${source}" ]]; then
+    return 0
+  fi
+  mkdir -p "$(dirname "${CACHE_DIR}")"
+  local cache_tmp
+  cache_tmp="$(mktemp -d "$(dirname "${CACHE_DIR}")/.ocrengine-cache.XXXXXX")"
+  if ! cp -R "${source}/." "${cache_tmp}/"; then
+    rm -rf "${cache_tmp}"
+    return 1
+  fi
+  rm -rf "${CACHE_DIR}"
+  mv "${cache_tmp}" "${CACHE_DIR}"
+}
+
+if tree_matches_pin "${DEST}"; then
+  if [[ -n "${CACHE_DIR}" ]] && ! tree_matches_pin "${CACHE_DIR}"; then
+    populate_cache "${DEST}"
+  fi
   echo "ocrengine-fetch — already at ${ENGINE_VERSION} (${DEST#${ROOT}/})" >&2
   exit 0
 fi
@@ -187,6 +217,19 @@ fi
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ocrengine-fetch.XXXXXX")"
 cleanup() { rm -rf "${TMP_DIR}"; }
 trap cleanup EXIT
+
+if [[ -n "${CACHE_DIR}" ]] && tree_matches_pin "${CACHE_DIR}"; then
+  STAGE="${TMP_DIR}/stage"
+  mkdir -p "${STAGE}"
+  cp -R "${CACHE_DIR}/." "${STAGE}/"
+  verify_tree "${STAGE}"
+  chmod -R u+rwX,go+rX "${STAGE}"
+  rm -rf "${DEST}"
+  mkdir -p "$(dirname "${DEST}")"
+  mv "${STAGE}" "${DEST}"
+  echo "ocrengine-fetch — restored ${DEST#${ROOT}/} from cache (tesseract ${ENGINE_VERSION}, ${PLATFORM_KEY})" >&2
+  exit 0
+fi
 
 if [[ -n "${ARCHIVE}" ]]; then
   case "${ARCHIVE}" in
@@ -251,4 +294,5 @@ chmod -R u+rwX,go+rX "${STAGE}"
 rm -rf "${DEST}"
 mkdir -p "$(dirname "${DEST}")"
 mv "${STAGE}" "${DEST}"
+populate_cache "${DEST}"
 echo "ocrengine-fetch — staged ${DEST#${ROOT}/} (tesseract ${ENGINE_VERSION}, ${PLATFORM_KEY})" >&2

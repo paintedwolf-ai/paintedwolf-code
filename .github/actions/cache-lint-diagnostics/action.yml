@@ -25,16 +25,26 @@ runs:
         restore-keys: ${{ inputs.save != 'true' && steps.paths.outputs.prefix || '' }}
         lookup-only: ${{ inputs.save == 'true' }}
 
+    - name: Check lint diagnostics cache budget
+      if: ${{ inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true' }}
+      shell: bash
+      env:
+        CACHE_DIR: ${{ steps.paths.outputs.cache }}
+      run: PYTHONPATH=scripts python3 -m ci_policy.cache_payload check-size "${CACHE_DIR}" --family "lint-diagnostics-${RUNNER_OS}-${RUNNER_ARCH}"
+
+    - name: Prune previous lint diagnostics cache before saving
+      if: ${{ inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true' }}
+      uses: ./.github/actions/cache-prune
+      with:
+        family: lint-diagnostics-${{ runner.os }}-${{ runner.arch }}-
+        keep: '0'
+
     - if: ${{ inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true' }}
       id: save
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.paths.outputs.cache }}
         key: ${{ steps.paths.outputs.prefix }}${{ github.sha }}
-    - if: ${{ steps.save.outcome == 'success' }}
-      uses: ./.github/actions/cache-prune
-      with:
-        family: lint-diagnostics-${{ runner.os }}-${{ runner.arch }}-
 
     - name: Report lint diagnostics lookup
       shell: bash
