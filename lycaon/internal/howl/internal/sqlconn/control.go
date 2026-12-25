@@ -112,14 +112,14 @@ func meter(ctx context.Context, c *sql.Conn, ticks int32, fn func(context.Contex
 	defer func() {
 		clearErr := Access(c, func(raw Control) error { raw.SetStatementProgress(nil); return nil })
 		// A limit names why the work stopped, and so does a caller that left
-		// first. A finished statement and one that failed by itself keep their
-		// result.
-		if interrupted(err) {
+		// first. A finished statement keeps its result, and a caller that left
+		// after a statement's own error does not overwrite it.
+		if err != nil {
 			if spent.Load() >= ticks {
 				err = errors.Join(&Limit{Instructions: int64(ticks) * sqlite.ProgressInstructions}, err)
-			} else if e := ctx.Err(); e != nil {
+			} else if e := ctx.Err(); e != nil && interrupted(err) {
 				err = errors.Join(e, err)
-			} else if limited.Err() != nil {
+			} else if limited.Err() != nil && ctx.Err() == nil {
 				err = errors.Join(&Limit{Time: StatementDeadline}, err)
 			}
 		}
