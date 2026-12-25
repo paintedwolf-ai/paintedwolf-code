@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configdir"
-	"github.com/lycaon/lycaon/internal/logview"
 )
 
 func TestEditConfigRunsConfiguredEditor(t *testing.T) {
@@ -23,7 +22,7 @@ func TestEditConfigRunsConfiguredEditor(t *testing.T) {
 	}
 	t.Setenv("EDITOR", editorPath)
 
-	if err := editConfig(logview.DefaultConfig()); err != nil {
+	if err := editConfig(); err != nil {
 		t.Fatalf("editConfig with fixture editor: %v", err)
 	}
 
