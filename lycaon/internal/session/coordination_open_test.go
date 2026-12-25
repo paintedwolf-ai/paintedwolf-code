@@ -1,15 +1,18 @@
-package toolcontext
+package session_test
 
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -17,8 +20,8 @@ import (
 )
 
 // A rule that denies coordination waits for the work it finds under way and no
-// longer. Every state is also read by services built anew over the same
-// database, as after a restart.
+// longer. Every state is also read by a host built anew over the same database,
+// as after a restart.
 func TestCoordinationRuleHoldsOnceTheWorkHasReachedTheCoordinator(t *testing.T) {
 	const coordinator = "coord"
 	ctx := t.Context()
@@ -31,27 +34,27 @@ func TestCoordinationRuleHoldsOnceTheWorkHasReachedTheCoordinator(t *testing.T) 
 	profile := sandbox.ToolProfile{ID: "coordinator", Records: []recordrelations.Kind{recordrelations.SessionKind, recordrelations.CoordinationKind}}
 	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{profile})
 	rule := map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true}
-	build := func() *Service {
-		tasks := worker.NewSQLServices(database, 2).Tasks
-		state := workeroutcomes.NewState(workeroutcomes.StatePorts{
-			Workers: tasks, WorkerFacts: workeroutcomes.WorkerFactsPort{Records: workerrecords.New(database)},
-		})
-		service := &Service{}
-		service.SetWorkers(tasks, state.WorkerCycleIdle)
-		return service
+	build := func() *session.Host {
+		services := worker.NewSQLServices(database, 2)
+		host := session.NewHost(sessionstore.NewSQL(database), session.Models{Limits: settings.DefaultSessionLimits()}, nil)
+		host.SetWorkerQueue(services.Tasks, services.Queue, services.Investigations, services.Queue.Branches)
+		host.SetWorkerFacts(workeroutcomes.WorkerFactsPort{Records: workerrecords.New(database)})
+		return host
 	}
 	running := build()
 	requireReads := func(state string, want bool) {
 		t.Helper()
-		for when, service := range map[string]*Service{"while the app runs": running, "after a restart": build()} {
-			tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: coordinator, ProjectID: testdbseed.DefaultProjectID}}
-			testutil.FailErr(t, state+": bind workers", service.bindWorkerSubtree(ctx, &api.Session{ID: coordinator, ProjectID: testdbseed.DefaultProjectID}, &tc))
+		for when, host := range map[string]*session.Host{"while the app runs": running, "after a restart": build()} {
+			step := state + " " + when
+			tc, err := host.ToolContext.Build(ctx, &api.Session{ID: coordinator, ProjectID: testdbseed.DefaultProjectID}, profile.ID, inject.Machine{})
+			testutil.FailErr(t, step+": build the tool context", err)
+			testutil.FailErr(t, step+": bind the records", tc.Host.BindRecords(ctx, &tc))
 			reach, ok := boundary.RecordsReach(ctx, coordinator, profile.ID, rule, nil, recordaccess.Topology(tc))
 			if !ok {
-				t.Fatalf("%s %s: no reach", state, when)
+				t.Fatalf("%s: no reach", step)
 			}
 			if got := reach.AllowedKind(recordrelations.CoordinationKind); got != want {
-				t.Errorf("%s %s: reads coordination = %t, want %t", state, when, got, want)
+				t.Errorf("%s: reads coordination = %t, want %t", step, got, want)
 			}
 		}
 	}
