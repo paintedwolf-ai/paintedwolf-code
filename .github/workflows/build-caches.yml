@@ -96,12 +96,70 @@ jobs:
           save-caches: ${{ github.ref == 'refs/heads/main' }}
           analysis: all
 
+      # Publish every required offline input first, before any speed-cache compile or save,
+      # so an oversized or failed speed cache can never block required inputs from publishing.
+      - name: Publish prepared notices tools
+        if: steps.state.outputs.prepare == 'true' && (github.ref == 'refs/heads/main')
+        uses: ./.github/actions/cache-notices-tools
+        with:
+          save: 'true'
+
+      - name: Publish prepared analysis tools
+        if: steps.state.outputs.prepare == 'true' && (github.ref == 'refs/heads/main')
+        uses: ./.github/actions/cache-analysis-tools
+        with:
+          tools: all
+          save: 'true'
+
+      # Offline merge-queue lanes restore these rather than build each WebKitGTK release's image.
+      - name: Publish WebKitGTK accessibility images
+        if: steps.state.outputs.prepare == 'true' && (runner.os == 'Linux' && github.ref == 'refs/heads/main')
+        uses: ./.github/actions/setup-webkit-atspi-images
+        with:
+          save: 'true'
+
+      # Lanes that run test:userlands restore these rather than rebuild each userland from its pins.
+      - name: Publish reference userland images
+        if: steps.state.outputs.prepare == 'true' && (runner.os == 'Linux' && github.ref == 'refs/heads/main')
+        uses: ./.github/actions/setup-reference-userlands
+        with:
+          save: 'true'
+
+      # Remove retired main caches that are no longer part of FAMILIES so they cannot occupy budget.
+      - name: Prune retired caches on main
+        if: runner.os == 'Linux' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PYTHONPATH: scripts
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/${REPO}/actions/caches?per_page=100" > "${RUNNER_TEMP}/main-caches.json"
+          python3 -m ci_policy.cache_payload retired-keys "${RUNNER_TEMP}/main-caches.json" |
+            while IFS= read -r key; do
+              [[ -n "${key}" ]] || continue
+              gh cache delete "${key}" --repo "${REPO}" || true
+            done
+
       - uses: ./.github/actions/setup-bialy
         if: steps.state.outputs.prepare == 'true' && runner.os == 'Linux'
 
-      - name: Compile the Go module
+      # Compile the Go module into a clean GOCACHE and publish it BEFORE lint:fast/lint:full,
+      # so the saved cache holds what build and test lanes read (~680 MiB zstd) without the
+      # ~2.3 GiB of golangci-lint export-data artifacts that go test never reads.
+      - name: Compile the Go module into a clean build cache
         if: steps.state.outputs.prepare == 'true' && (runner.os == 'Linux' && steps.setup.outputs.go-cache-hit != 'true')
-        run: ./task build
+        run: |
+          set -euo pipefail
+          rm -rf "${GOCACHE}"
+          mkdir -p "${GOCACHE}"
+          ./task build
+
+      - name: Publish prepared Go caches
+        if: steps.state.outputs.prepare == 'true' && (runner.os == 'Linux' && github.ref == 'refs/heads/main' && steps.setup.outputs.go-cache-hit != 'true')
+        uses: ./.github/actions/cache-go
+        with:
+          save: 'true'
 
       # Analysis compiles every test variant without linking, in the source slot lanes verify in. Findings on
       # main do not stop warming; nightly reports them.
@@ -156,10 +214,6 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-      - name: Warm release compiler inputs
-        if: steps.state.outputs.prepare == 'true' && (runner.os == 'Linux' && steps.setup.outputs.go-cache-hit != 'true')
-        run: ./task setup-dev -- --release-cache
-
       - name: Publish prepared desktop compiler cache
         if: steps.state.outputs.prepare == 'true' && (runner.os == 'Linux' && github.ref == 'refs/heads/main' && steps.setup.outputs.rust-cache-hit != 'true')
         uses: ./.github/actions/cache-rust
@@ -169,12 +223,6 @@ jobs:
       - name: Publish prepared document compiler cache
         if: steps.state.outputs.prepare == 'true' && (github.ref == 'refs/heads/main' && steps.setup.outputs.document-cache-hit != 'true')
         uses: ./.github/actions/cache-document-core
-        with:
-          save: 'true'
-
-      - name: Publish prepared Go caches
-        if: steps.state.outputs.prepare == 'true' && (runner.os == 'Linux' && github.ref == 'refs/heads/main' && steps.setup.outputs.go-cache-hit != 'true')
-        uses: ./.github/actions/cache-go
         with:
           save: 'true'
 
@@ -196,49 +244,6 @@ jobs:
         uses: ./.github/actions/cache-generation
         with:
           save: 'true'
-
-      - name: Publish prepared notices tools
-        if: steps.state.outputs.prepare == 'true' && (github.ref == 'refs/heads/main')
-        uses: ./.github/actions/cache-notices-tools
-        with:
-          save: 'true'
-
-      - name: Publish prepared analysis tools
-        if: steps.state.outputs.prepare == 'true' && (github.ref == 'refs/heads/main')
-        uses: ./.github/actions/cache-analysis-tools
-        with:
-          tools: all
-          save: 'true'
-
-      # Offline merge-queue lanes restore these rather than build each WebKitGTK release's image.
-      - name: Publish WebKitGTK accessibility images
-        if: steps.state.outputs.prepare == 'true' && (runner.os == 'Linux' && github.ref == 'refs/heads/main')
-        uses: ./.github/actions/setup-webkit-atspi-images
-        with:
-          save: 'true'
-
-      # Lanes that run test:userlands restore these rather than rebuild each userland from its pins.
-      - name: Publish reference userland images
-        if: steps.state.outputs.prepare == 'true' && (runner.os == 'Linux' && github.ref == 'refs/heads/main')
-        uses: ./.github/actions/setup-reference-userlands
-        with:
-          save: 'true'
-
-      # Remove retired main caches that are no longer part of FAMILIES so they cannot occupy budget.
-      - name: Prune retired caches on main
-        if: runner.os == 'Linux' && github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PYTHONPATH: scripts
-        run: |
-          set -euo pipefail
-          gh api --paginate "repos/${REPO}/actions/caches?per_page=100" > "${RUNNER_TEMP}/main-caches.json"
-          python3 -m ci_policy.cache_payload retired-keys "${RUNNER_TEMP}/main-caches.json" |
-            while IFS= read -r key; do
-              [[ -n "${key}" ]] || continue
-              gh cache delete "${key}" --repo "${REPO}" || true
-            done
 
   # Arm64 lanes restore native package archives keyed by their own runner image and architecture.
   native-arm64:

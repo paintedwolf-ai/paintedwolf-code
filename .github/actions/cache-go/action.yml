@@ -7,9 +7,6 @@ inputs:
   save:
     description: Publish prepared caches (main only); the default restores without saving
     default: 'false'
-  exact-key:
-    description: Require an exact cache key match with no prefix fallback
-    default: 'false'
 outputs:
   cache-hit:
     description: Whether the exact key for the current sources was restored
@@ -27,8 +24,8 @@ runs:
           printf 'key_prefix=go-v5-%s-%s-%s-%s-\n' "${RUNNER_OS}" "${RUNNER_ARCH}" "${ImageOS:-}" "$(PYTHONPATH=scripts python3 -c 'from analysis_tools import toolchain; print(toolchain())')"
         } >> "${GITHUB_OUTPUT}"
 
-    # Linux refreshes at most once per UTC day or on module lock changes, keeping CI warm without
-    # rewriting the cache on every Go push. macOS warms only on module lock changes.
+    # Refresh at most once per UTC day or on module lock changes, keeping CI warm without
+    # rewriting the cache on every Go push.
     - name: Identify the Go cache generation
       id: identity
       shell: bash
@@ -36,13 +33,10 @@ runs:
         MOD_HASH: ${{ hashFiles('lycaon/go.mod', 'lycaon/go.sum', 'scripts/commentlint/go.mod', 'scripts/commentlint/go.sum') }}
       run: |
         set -euo pipefail
-        if [[ "${RUNNER_OS}" == Linux ]]; then
-          printf 'sources=%s-%s\n' "$(date -u +%Y-%m-%d)" "${MOD_HASH}" >> "${GITHUB_OUTPUT}"
-        else
-          printf 'sources=%s\n' "${MOD_HASH}" >> "${GITHUB_OUTPUT}"
-        fi
+        printf 'sources=%s-%s\n' "$(date -u +%Y-%m-%d)" "${MOD_HASH}" >> "${GITHUB_OUTPUT}"
 
-    # Go validates each entry by content, so any older generation is a safe starting point.
+    # Go validates every cache entry by content hash, so prefix restore stays safe and warm
+    # across UTC midnight and quiet days without requiring a same-day key.
     - id: restore
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
@@ -50,17 +44,14 @@ runs:
           ${{ steps.paths.outputs.gocache }}
         key: ${{ steps.paths.outputs.key_prefix }}${{ steps.identity.outputs.sources }}
         lookup-only: ${{ inputs.lookup-only == 'true' || inputs.save == 'true' }}
-        restore-keys: ${{ inputs.exact-key != 'true' && inputs.save != 'true' && inputs.lookup-only != 'true' && steps.paths.outputs.key_prefix || '' }}
+        restore-keys: ${{ inputs.save != 'true' && inputs.lookup-only != 'true' && steps.paths.outputs.key_prefix || '' }}
 
-    - name: Trim Go build cache to family budget
+    - name: Check Go build cache budget
       if: ${{ inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true' }}
       shell: bash
       env:
         GOCACHE_DIR: ${{ steps.paths.outputs.gocache }}
-      run: |
-        set -euo pipefail
-        PYTHONPATH=scripts python3 -m ci_policy.cache_payload trim-gocache "${GOCACHE_DIR}" --family "go-${RUNNER_OS}-${RUNNER_ARCH}"
-        PYTHONPATH=scripts python3 -m ci_policy.cache_payload check-size "${GOCACHE_DIR}" --family "go-${RUNNER_OS}-${RUNNER_ARCH}"
+      run: PYTHONPATH=scripts python3 -m ci_policy.cache_payload check-size "${GOCACHE_DIR}" --family "go-${RUNNER_OS}-${RUNNER_ARCH}"
 
     - name: Prune previous Go cache before saving
       if: ${{ inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true' }}

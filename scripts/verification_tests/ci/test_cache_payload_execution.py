@@ -191,35 +191,6 @@ class CachePayloadTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 cache_payload.validate_budgets(bad)
 
-    def test_trim_gocache_removes_oldest_entries_to_uncompressed_budget(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory) / "gocache"
-            self.assertEqual(cache_payload.trim_gocache(root, "go-Linux-X64"), 0)
-            (root / "00").mkdir(parents=True)
-            readme = root / "README"
-            readme.write_bytes(b"readme")
-            old = root / "00/old"
-            new = root / "00/new"
-            link = root / "00/link"
-            old.write_bytes(b"a" * (2 * cache_payload.MIB))
-            new.write_bytes(b"b" * (2 * cache_payload.MIB))
-            link.symlink_to(new)
-            os.utime(old, (1000, 1000))
-            os.utime(new, (2000, 2000))
-            # max_mib=1 (compressed) vs max_uncompressed_mib=3: trim targets max_uncompressed_mib.
-            fake_families = {"go-test": {"classification": "speed", "prefix": "go-test-", "max_mib": 1, "max_uncompressed_mib": 3}}
-            with patch.dict(cache_payload.FAMILIES, fake_families, clear=False):
-                remaining = cache_payload.trim_gocache(root, "go-test")
-                self.assertLessEqual(remaining, 3 * cache_payload.MIB)
-                self.assertGreater(remaining, 1 * cache_payload.MIB)
-                self.assertFalse(old.exists())
-                self.assertTrue(new.exists())
-                self.assertTrue(readme.exists())
-                # Already within budget is a no-op.
-                self.assertEqual(cache_payload.trim_gocache(root, "go-test"), remaining)
-        with self.assertRaises(ValueError):
-            cache_payload.trim_gocache(Path("/tmp"), "unknown-family")
-
     def test_check_size_and_check_usage_enforce_hard_caps_and_closed_membership(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -270,8 +241,6 @@ class CachePayloadTests(unittest.TestCase):
                 + "\n"
                 + json.dumps({"actions_caches": [{"key": "ocrengine-Linux-X64-a", "size_in_bytes": 30 * cache_payload.MIB, "ref": "refs/heads/main"}]})
             )
-            with patch("sys.argv", ["cache_payload", "trim-gocache", str(root), "--family", "go-Linux-X64"]):
-                cache_payload.main()
             with patch("sys.argv", ["cache_payload", "check-size", str(payload), "--family", "go-Linux-X64"]):
                 cache_payload.main()
             with patch("sys.argv", ["cache_payload", "check-usage", str(caches_json)]):
@@ -295,7 +264,7 @@ class CachePayloadTests(unittest.TestCase):
             self.assertEqual(exited.exception.code, 1)
 
             for bad_args in (
-                ["workspace"], ["trim-gocache", str(root)], ["check-size", str(payload)],
+                ["workspace"], ["check-size", str(payload)],
                 ["check-usage"], ["retired-keys"],
             ):
                 with patch("sys.argv", ["cache_payload", *bad_args]), self.assertRaises(SystemExit):
@@ -350,12 +319,37 @@ class CachePayloadTests(unittest.TestCase):
         bun_step = next(s for s in setup_ver["runs"]["steps"] if str(s.get("uses", "")).startswith("oven-sh/setup-bun@"))
         self.assertEqual(str(bun_step["with"]["no-cache"]).lower(), "true")
 
-        # Go build cache keys on module locks + UTC day on Linux rather than every Go source file.
+        # Go build cache keys on module locks + UTC day without exact-key, and publishes before lint.
+        cache_go_doc = yaml.safe_load((root / ".github/actions/cache-go/action.yml").read_text())
+        self.assertNotIn("exact-key", cache_go_doc.get("inputs") or {})
         cache_go = (root / ".github/actions/cache-go/action.yml").read_text()
         self.assertNotIn("lycaon/**/*.go", cache_go)
         self.assertIn("date -u +%Y-%m-%d", cache_go)
 
-        # build-caches usage job waits for both verification and native-arm64; native-arm64 can prune.
+        # No required cache save in build-caches.yml comes after any speed cache save, and Go saves before lint.
         build_caches = yaml.safe_load((root / ".github/workflows/build-caches.yml").read_text())
+        ver_steps = build_caches["jobs"]["verification"]["steps"]
+        speed_actions = {
+            "cache-go", "cache-modules", "cache-rust", "cache-decide",
+            "cache-generation", "cache-document-core", "cache-lint-diagnostics",
+        }
+        required_save_indices = [
+            i for i, s in enumerate(ver_steps)
+            if (s.get("uses") or "").removeprefix("./.github/actions/") in required_actions
+            and str((s.get("with") or {}).get("save", "")).lower() == "true"
+        ]
+        speed_save_indices = [
+            i for i, s in enumerate(ver_steps)
+            if (s.get("uses") or "").removeprefix("./.github/actions/") in speed_actions
+            and str((s.get("with") or {}).get("save", "")).lower() == "true"
+        ]
+        self.assertTrue(required_save_indices)
+        self.assertTrue(speed_save_indices)
+        self.assertLess(max(required_save_indices), min(speed_save_indices))
+        go_save_i = next(i for i, s in enumerate(ver_steps) if s.get("uses") == "./.github/actions/cache-go")
+        lint_i = next(i for i, s in enumerate(ver_steps) if s.get("id") == "diagnostics")
+        self.assertLess(go_save_i, lint_i)
+
+        # build-caches usage job waits for both verification and native-arm64; native-arm64 can prune.
         self.assertEqual(set(build_caches["jobs"]["usage"]["needs"]), {"verification", "native-arm64"})
         self.assertEqual(build_caches["jobs"]["native-arm64"]["permissions"]["actions"], "write")

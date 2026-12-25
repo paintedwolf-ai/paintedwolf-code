@@ -81,7 +81,7 @@ FAMILIES = {
     },
     "go-Linux-X64": {
         "classification": "speed", "prefix": "go-v5-Linux-X64-",
-        "max_mib": 1100, "max_uncompressed_mib": 3200,
+        "max_mib": 850, "max_uncompressed_mib": 3200,
     },
     "go-modules-Linux-X64": {
         "classification": "speed", "prefix": "go-modules-v1-Linux-X64-",
@@ -178,38 +178,6 @@ def directory_bytes(paths, exclude_names=()):
                 file_path = Path(root) / name
                 if not file_path.is_symlink():
                     total += file_path.stat().st_size
-    return total
-
-
-def trim_gocache(directory, family):
-    """Delete oldest Go build cache entries until `directory` fits within the family's
-    uncompressed budget (sized so zstd compression stays inside max_mib)."""
-    if family not in FAMILIES:
-        raise ValueError(f"unknown cache family: {family}")
-    limit_bytes = FAMILIES[family]["max_uncompressed_mib"] * MIB
-    root = Path(directory)
-    if not root.is_dir():
-        return 0
-    entries = []
-    total = 0
-    for dirpath, _dirs, files in os.walk(root):
-        for name in files:
-            path = Path(dirpath) / name
-            if path.is_symlink():
-                continue
-            stat = path.stat()
-            total += stat.st_size
-            if path.parent == root and name in {"README", "trim.txt"}:
-                continue
-            entries.append((stat.st_mtime_ns, stat.st_size, path))
-    if total <= limit_bytes:
-        return total
-    entries.sort(key=lambda item: item[0])
-    for _mtime, size, path in entries:
-        if total <= limit_bytes:
-            break
-        path.unlink(missing_ok=True)
-        total -= size
     return total
 
 
@@ -337,7 +305,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "command",
-        choices=["status", "workspace", "trim-gocache", "check-size", "check-usage", "retired-keys"],
+        choices=["status", "workspace", "check-size", "check-usage", "retired-keys"],
     )
     parser.add_argument("paths", type=Path, nargs="*")
     parser.add_argument("--target")
@@ -350,10 +318,6 @@ def main():
         if len(args.paths) != 1:
             parser.error("compiler preparation requires one manifest path")
         prune_workspace(args.paths[0], args.target)
-    elif args.command == "trim-gocache":
-        if len(args.paths) != 1 or not args.family:
-            parser.error("trim-gocache requires a directory and --family")
-        trim_gocache(args.paths[0], args.family)
     elif args.command == "check-size":
         if not args.paths or not args.family:
             parser.error("check-size requires paths and --family")

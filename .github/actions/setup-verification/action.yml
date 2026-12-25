@@ -138,9 +138,9 @@ runs:
         cache: false
 
     # Caches restore only what main saved: a run on any other ref cannot share
-    # what it saves, and its entries would evict main's.
+    # what it saves, and its entries would evict main's. Only Linux caches Go builds.
     - id: go
-      if: inputs.setup != 'frontend'
+      if: runner.os == 'Linux' && inputs.setup != 'frontend'
       uses: ./.github/actions/cache-go
       with:
         lookup-only: ${{ inputs.lookup-only }}
@@ -188,7 +188,7 @@ runs:
     - id: modules
       uses: ./.github/actions/cache-modules
       with:
-        go: ${{ inputs.setup != 'frontend' }}
+        go: ${{ runner.os == 'Linux' && inputs.setup != 'frontend' }}
         lookup-only: ${{ inputs.lookup-only }}
 
     - name: Allow verification engines to create user namespaces
@@ -220,20 +220,20 @@ runs:
 
     - uses: ./.github/actions/cache-rust
       id: rust
-      if: inputs.setup == 'shell' || inputs.setup == 'harness'
+      if: runner.os == 'Linux' && (inputs.setup == 'shell' || inputs.setup == 'harness')
       with:
         lookup-only: ${{ inputs.lookup-only }}
 
     - name: Restore the decision engine build
       id: decide
-      if: inputs.setup == 'shell'
+      if: runner.os == 'Linux' && inputs.setup == 'shell'
       uses: ./.github/actions/cache-decide
       with:
         lookup-only: ${{ inputs.lookup-only }}
 
     - name: Restore the generation runtime build
       id: generation
-      if: inputs.setup == 'shell'
+      if: runner.os == 'Linux' && inputs.setup == 'shell'
       uses: ./.github/actions/cache-generation
       with:
         lookup-only: ${{ inputs.lookup-only }}

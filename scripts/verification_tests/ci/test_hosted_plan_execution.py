@@ -167,7 +167,7 @@ class ProvisionTests(unittest.TestCase):
         nightly = rows("nightly")
         self.assertTrue(fast[live(phase="admission-tests")]["ocr_engine"])
         self.assertTrue(nightly[live(runs="test:full")]["ocr_engine"])
-        for target in ("validate:workflows", "test:confine:linux", "nix:check", "licenses:notices"):
+        for target in ("validate:workflows", "test:confine:linux", "nix:check", "licenses:notices", "den:harness:canary"):
             self.assertFalse(nightly[live(runs=target)]["ocr_engine"], target)
 
     def test_analysis_restores_exactly_the_tool_sets_its_targets_use(self):

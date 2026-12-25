@@ -199,6 +199,9 @@ func commitRewindSQL(ctx context.Context, s *sqlCore, id, sessionID, anchorMessa
 	}); err != nil {
 		return 0, err
 	}
+	if err := interruptCanceledTurns(ctx, queries); err != nil {
+		return 0, err
+	}
 	if err := enqueueSessionEvent(ctx, s, tx, sess, api.SessionEventActionUpdated); err != nil {
 		return 0, err
 	}
