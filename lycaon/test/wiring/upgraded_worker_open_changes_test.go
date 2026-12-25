@@ -216,7 +216,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 
 	assertClearedEverywhere := func(label, jobID, wantState string) {
 		t.Helper()
-		wid := workerIDByJob(jobID)
+		wid := workerIDForJob(jobID)
 		var hasUnlanded int
 		var latestState string
 		testutil.FailErr(t, label+" view", store.QueryRowContext(ctx,
@@ -224,7 +224,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 		if hasUnlanded != 0 || latestState != wantState {
 			t.Fatalf("%s: worker_assignment_state = (unlanded=%d, latest=%q), want (0, %q)", label, hasUnlanded, latestState, wantState)
 		}
-		summary, err := recStore.ReadStateSummary(ctx, coord, wid)
+		summary, err := records.ReadStateSummary(ctx, coord, wid)
 		testutil.FailErr(t, label+" ReadStateSummary", err)
 		if summary.HasOpenChanges || summary.HasShelvedChanges {
 			t.Fatalf("%s: ReadStateSummary open=%t shelved=%t, want both false", label, summary.HasOpenChanges, summary.HasShelvedChanges)
@@ -272,7 +272,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 	_, err = ops.Shelve(ctx, coord, workerrecords.Op{ID: "shelve-r-reject"}, "r-reject", "defer for review")
 	testutil.FailErr(t, "Shelve r-reject", err)
 	{
-		wid := workerIDByJob("j-reject")
+		wid := workerIDForJob("j-reject")
 		var hasUnlanded int
 		var latestState string
 		testutil.FailErr(t, "shelved view", store.QueryRowContext(ctx,
@@ -280,7 +280,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 		if hasUnlanded != 1 || latestState != "shelved" {
 			t.Fatalf("shelved j-reject: worker_assignment_state = (unlanded=%d, latest=%q), want (1, shelved)", hasUnlanded, latestState)
 		}
-		summary, err := recStore.ReadStateSummary(ctx, coord, wid)
+		summary, err := records.ReadStateSummary(ctx, coord, wid)
 		testutil.FailErr(t, "shelved ReadStateSummary", err)
 		if summary.HasOpenChanges || !summary.HasShelvedChanges {
 			t.Fatalf("shelved j-reject: ReadStateSummary open=%t shelved=%t, want (false, true)", summary.HasOpenChanges, summary.HasShelvedChanges)
