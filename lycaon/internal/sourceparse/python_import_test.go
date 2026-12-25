@@ -42,8 +42,8 @@ func TestPythonPackageCallIdentity(t *testing.T) {
 			if got := c.query(t, twice, 0); got != "2|2|1|0\n" {
 				t.Fatalf("same-line sites %q", got)
 			}
-			if c.p.ParseCount() != uint64(n+2) {
-				t.Fatalf("extra parses %d", c.p.ParseCount())
+			if c.parses.Load() != uint64(n+2) {
+				t.Fatalf("extra parses %d", c.parses.Load())
 			}
 		})
 	}
@@ -58,8 +58,8 @@ func TestPythonPackageCallRebinds(t *testing.T) {
 			check := func(want string, status int) {
 				t.Helper()
 				for range 2 {
-					if got := c.query(t, childSQL, status); got != want || c.p.ParseCount() != parses {
-						t.Fatalf("got %q want %q, parses=%d want %d", got, want, c.p.ParseCount(), parses)
+					if got := c.query(t, childSQL, status); got != want || c.parses.Load() != parses {
+						t.Fatalf("got %q want %q, parses=%d want %d", got, want, c.parses.Load(), parses)
 					}
 				}
 			}

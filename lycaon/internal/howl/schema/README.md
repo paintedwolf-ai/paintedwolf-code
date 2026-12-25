@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 3bc1767f20dfff88e846fc226f95e34501f5cb41a06549be03a2179d0104f1e5
+DDL SHA-256 cf657fc2036f82bc1119be870fab71ed155edbeb78dafbda4e2537ddb7cd66f3
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -438,7 +438,7 @@ CREATE TABLE message_parts(message_id TEXT NOT NULL, part_ord INTEGER NOT NULL, 
 ## records.observations
 
 ```sql
-CREATE TABLE observations(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, message_id TEXT, worker_id TEXT, agent_type TEXT, leg_id TEXT, run_id TEXT, tool TEXT NOT NULL, kind TEXT NOT NULL, shape TEXT, root_id TEXT, path TEXT, line INTEGER, end_line INTEGER, url TEXT, status TEXT NOT NULL, exit_code INTEGER, rejection_code TEXT, untrusted INTEGER NOT NULL, trust TEXT, verified INTEGER NOT NULL, resolution TEXT NOT NULL, line_count INTEGER NOT NULL, complete INTEGER NOT NULL, snippet TEXT, created_at TEXT NOT NULL, superseded_by TEXT /* the later result that took its place; its source can still be current */, source_state TEXT /* current, stale, unavailable or unauthorized; NULL when the record does not hold the whole source */, scope TEXT HIDDEN, PRIMARY KEY(session_id,handle_id));
+CREATE TABLE observations(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, message_id TEXT, worker_id TEXT, agent_type TEXT, leg_id TEXT, run_id TEXT, tool TEXT NOT NULL, kind TEXT NOT NULL, shape TEXT, root_id TEXT, path TEXT, line INTEGER, end_line INTEGER, url TEXT, status TEXT NOT NULL, exit_code INTEGER, rejection_code TEXT, untrusted INTEGER NOT NULL, trust TEXT, verified INTEGER NOT NULL, resolution TEXT NOT NULL, line_count INTEGER NOT NULL, complete INTEGER NOT NULL, snippet TEXT, created_at TEXT /* when the host recorded it; NULL when an earlier release kept no time */, superseded_by TEXT /* the later result that took its place; its source can still be current */, source_state TEXT /* current, stale, unavailable or unauthorized; NULL when the record does not hold the whole source */, scope TEXT HIDDEN, PRIMARY KEY(session_id,handle_id));
 ```
 
 ## records.observation_lines
@@ -456,7 +456,7 @@ CREATE TABLE process_details(id TEXT NOT NULL PRIMARY KEY, incarnation TEXT NOT 
 ## records.output
 
 ```sql
-CREATE TABLE output(seq INTEGER NOT NULL /* order across tasks within one epoch; read on with seq > the last one seen, from seq > 0 */, epoch TEXT NOT NULL /* one run of the app; seq starts again in the next */, task_id TEXT NOT NULL, "offset" INTEGER NOT NULL /* first byte in the task's whole output */, end_offset INTEGER NOT NULL /* the byte after the last */, text TEXT NOT NULL, PRIMARY KEY(task_id,epoch,"offset"));
+CREATE TABLE output(seq INTEGER NOT NULL /* order across tasks within one epoch; read on with this epoch and seq > the last one seen, from seq > 0 */, epoch TEXT NOT NULL /* one run of the app; seq starts again in the next */, task_id TEXT NOT NULL, "offset" INTEGER NOT NULL /* first byte in the task's whole output */, end_offset INTEGER NOT NULL /* the byte after the last */, text TEXT NOT NULL, PRIMARY KEY(task_id,epoch,"offset"));
 ```
 
 ## records.network
@@ -468,7 +468,7 @@ CREATE TABLE network(task_id TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT
 ## records.confinement
 
 ```sql
-CREATE TABLE confinement(task_id TEXT NOT NULL PRIMARY KEY, confined INTEGER NOT NULL, host_execution INTEGER NOT NULL, network_mode TEXT, network_posture TEXT, boundary_refusal TEXT /* 'subject' when a refused destination in network explains the failure; NULL does not rule out a refused file */, socks_proxy INTEGER NOT NULL /* 1 when the program's environment names the app's proxy */, process_control INTEGER NOT NULL, credential_store INTEGER NOT NULL, local_listen INTEGER NOT NULL, local_listen_ports TEXT, loopback_connect INTEGER NOT NULL, loopback_connect_ports TEXT, remote_package_environment TEXT, remote_package_hosts TEXT, remote_package_read_paths TEXT, settled_processes INTEGER NOT NULL, sandbox_refusals_omitted INTEGER NOT NULL, refusal_witness TEXT /* incomplete or unavailable when sandbox_refusals may lack some; always incomplete on Linux */);
+CREATE TABLE confinement(task_id TEXT NOT NULL PRIMARY KEY, confined INTEGER NOT NULL, host_execution INTEGER NOT NULL, network_mode TEXT, network_posture TEXT, boundary_refusal TEXT /* 'subject' when a refused destination in network explains the failure; NULL does not rule out a refused file */, socks_proxy INTEGER NOT NULL /* 1 when the program's environment names the app's proxy */, process_control INTEGER NOT NULL, credential_store INTEGER NOT NULL, local_listen INTEGER NOT NULL, local_listen_ports TEXT, loopback_connect INTEGER NOT NULL, loopback_connect_ports TEXT, remote_package_environment TEXT, remote_package_hosts TEXT, remote_package_read_paths TEXT, settled_processes INTEGER NOT NULL, sandbox_refusals_omitted INTEGER /* NULL when not all were counted */, refusal_witness TEXT /* incomplete or unavailable when sandbox_refusals may lack some; always incomplete on Linux */);
 ```
 
 ## records.sandbox_refusals
@@ -498,13 +498,13 @@ CREATE TABLE worker_reports(task_id TEXT NOT NULL PRIMARY KEY, leg_status TEXT N
 ## records.worker_paths
 
 ```sql
-CREATE TABLE worker_paths(task_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(task_id,root_id,path,kind));
+CREATE TABLE worker_paths(task_id TEXT NOT NULL, root_id TEXT, path TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(task_id,root_id,path,kind));
 ```
 
 ## records.path_reservations
 
 ```sql
-CREATE TABLE path_reservations(path TEXT NOT NULL, task_id TEXT NOT NULL, leg_label TEXT, PRIMARY KEY(path,task_id));
+CREATE TABLE path_reservations(path TEXT NOT NULL, root_id TEXT, task_id TEXT NOT NULL, leg_label TEXT, PRIMARY KEY(path,task_id));
 ```
 
 ## records.overlay_paths

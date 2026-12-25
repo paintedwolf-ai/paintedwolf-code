@@ -33,9 +33,11 @@ func TestSourceNowIsWhatTheReaderWouldFind(t *testing.T) {
 	write(branch, "shared.txt", "branch\n")
 	write(project, "only.txt", "project\n")
 	write(project, ".env", "secret\n")
+	write(project, ".ENV", "secret\n")
 	write(outside, "far.txt", "outside\n")
 	testutil.FailErr(t, "make a folder", os.Mkdir(filepath.Join(project, "folder"), 0o700))
 	testutil.FailErr(t, "link out", os.Symlink(filepath.Join(outside, "far.txt"), filepath.Join(project, "link.txt")))
+	testutil.FailErr(t, "link to .env", os.Symlink(".env", filepath.Join(project, "env-link.txt")))
 
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{
 		{ID: toolprofiles.DefaultToolProfileID, Tools: map[string]bool{"read": true}},
@@ -57,7 +59,7 @@ func TestSourceNowIsWhatTheReaderWouldFind(t *testing.T) {
 	}{
 		{"coordinator", coordinator, map[[2]string]recall.SourceNow{
 			{"r1", "shared.txt"}: holds("project\n"), {"r1", "only.txt"}: holds("project\n"), {"r1", "none.txt"}: gone, {"r1", "folder"}: gone,
-			{"r1", ".env"}: refused, {"r1", "link.txt"}: refused, {"other", "shared.txt"}: refused,
+			{"r1", ".env"}: refused, {"r1", ".ENV"}: refused, {"r1", "env-link.txt"}: refused, {"r1", "link.txt"}: refused, {"other", "shared.txt"}: refused,
 		}},
 		{"worker", worker, map[[2]string]recall.SourceNow{
 			{"r1", "shared.txt"}: holds("branch\n"), {"r1", "only.txt"}: gone, {"r1", ".env"}: refused,

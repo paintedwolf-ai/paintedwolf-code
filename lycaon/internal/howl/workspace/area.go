@@ -20,6 +20,18 @@ var (
 	ErrBusy        = errors.New("root promotion in progress")
 )
 
+// withdrawn marks an error that proves a database left this view or changed
+// identity. An unmarked error only says that the database was not read.
+type withdrawn struct{ error }
+
+func (w withdrawn) Unwrap() error { return w.error }
+
+// Withdrawn reports whether err proves that a database left this view.
+func Withdrawn(err error) bool {
+	var proof withdrawn
+	return errors.As(err, &proof)
+}
+
 // Scope must be supplied by the session owner, never command text. Actor identifies
 // the isolated analytical view (including the worker or branch when applicable).
 type Scope struct{ Project, Session, Actor, Principal string }
@@ -166,6 +178,18 @@ func (f *Frame) Lookup(name string) (Entry, error) {
 	return Entry{}, shell.ErrUnknownName
 }
 
+// holds checks that an entry is still the one this frame lists under its name.
+func (f *Frame) holds(e Entry) error {
+	current, err := f.Lookup(e.Name)
+	if errors.Is(err, ErrBusy) {
+		return err
+	}
+	if err != nil || current != e {
+		return withdrawn{ErrStale}
+	}
+	return nil
+}
+
 // Name is a database entry name. Entry names are unique without regard to
 // case, and every route resolves a name that way.
 type Name string
@@ -206,20 +230,20 @@ func (f *Frame) guard(ctx context.Context, inv Inventory, keys []string, publish
 	for _, k := range keys {
 		e, ok := selected[k]
 		if !ok {
-			return ErrUnavailable
+			return withdrawn{ErrUnavailable}
 		}
 		if e.records {
 			continue
 		}
 		r, ok := current[e.root.ID]
 		if !ok || !r.Visible {
-			return ErrUnavailable
+			return withdrawn{ErrUnavailable}
 		}
 		if r.Frozen || e.root.Frozen {
 			return ErrBusy
 		}
 		if r != e.root {
-			return ErrStale
+			return withdrawn{ErrStale}
 		}
 	}
 	if d := f.area.directory; d != nil {

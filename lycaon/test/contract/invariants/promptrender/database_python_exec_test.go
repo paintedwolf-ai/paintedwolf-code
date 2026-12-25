@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceparse"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
@@ -72,10 +73,7 @@ func databaseGuest(t *testing.T) *portablepython.Service {
 	t.Helper()
 	image, err := portablepython.DiscoverImageDir()
 	if err != nil {
-		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
-			t.Fatalf("required guest image unavailable: %v", err)
-		}
-		t.Skip("staged portable Python image unavailable")
+		bundledpython.Missing(t, false, err)
 	}
 	svc, err := portablepython.NewService(context.Background(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
 	contractcheck.FailErr(t, "open guest", err)

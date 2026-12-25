@@ -148,8 +148,9 @@ func runCoordinatorInjectRenders(
 	now := time.Date(2026, 8, 1, 14, 0, 0, 0, time.UTC)
 	jobsBoth := []bgprocess.JobSnapshot{
 		{Handle: "cmd-run", Mode: bgprocess.JobModeAwaited, OriginTool: "command", StartedAt: now.Add(-30 * time.Second), Timeout: 2 * time.Minute, Stages: []hostcmd.StageResult{{Command: "git status"}}},
-		{Handle: "cmd-exit", Mode: bgprocess.JobModeBackground, OriginTool: "verify", StartedAt: now.Add(-2 * time.Minute), Exited: true, ExitCode: 1, Refusals: 2},
-		{Handle: "cmd-clean", Mode: bgprocess.JobModeBackground, OriginTool: "command", StartedAt: now.Add(-1 * time.Minute), Exited: true, ExitCode: 0, Refusals: 0},
+		{Handle: "cmd-exit", Mode: bgprocess.JobModeBackground, OriginTool: "verify", StartedAt: now.Add(-2 * time.Minute), Exited: true, ExitCode: 1, Refusals: new(2)},
+		{Handle: "cmd-clean", Mode: bgprocess.JobModeBackground, OriginTool: "command", StartedAt: now.Add(-1 * time.Minute), Exited: true, ExitCode: 0, Refusals: new(0)},
+		{Handle: "cmd-lost", Mode: bgprocess.JobModeBackground, OriginTool: "command", StartedAt: now.Add(-1 * time.Minute), Exited: true, ExitCode: 1},
 	}
 	heldRunning := []heldcall.Running{{Handle: "held-1", Tool: "ask_user", Elapsed: 15 * time.Second}}
 
@@ -299,14 +300,14 @@ func scanLimitedBoard() api.BoardSnapshot {
 	}
 }
 
-// scanBoardReader gives reader one active project folder with a database, which
-// is what a live board reader holds.
-func scanBoardReader(reader prompts.Reader) prompts.Reader {
+// folderReader gives reader one active project folder with its databases, which
+// is what a live reader with a folder holds.
+func folderReader(reader prompts.Reader) prompts.Reader {
 	root := projectroot.RootRef{ID: "scanned", Label: "app", Variable: "app", Path: "/work/app", IsPrimary: true}
 	rows, _ := prompts.WorkspaceRootRows([]projectroot.RootRef{root}, root.ID)
 	rows[0]["database_root_generation"] = int64(1)
 	rows[0]["database_candidate"] = prompts.DatabaseCandidate{
-		FolderBinding: prompts.BindFolder(root, reader.ProfileID()), RootGeneration: 1, Operand: `"$db/app.db"`,
+		FolderBinding: prompts.BindFolder(root, reader.ProfileID()), RootGeneration: 1, Operand: `"$db/app.db"`, Records: `"$db/records.db"`,
 	}
 	return reader.WithWorkspaceRoots(rows)
 }
@@ -350,7 +351,7 @@ func renderRemainingCoordInjectsForRep(
 		{snap: scanLimitedBoard()},
 	}
 	for _, sb := range snaps {
-		bText, err := inject.RenderBoardOrientationInject(ctx, injRenderer, scanBoardReader(cr.auth.Reader), "sess-b", sb.snap, packboard.InjectScopeFull, false, sb.legend, now)
+		bText, err := inject.RenderBoardOrientationInject(ctx, injRenderer, folderReader(cr.auth.Reader), "sess-b", sb.snap, packboard.InjectScopeFull, false, sb.legend, now)
 		if err != nil {
 			return err
 		}

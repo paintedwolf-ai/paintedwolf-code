@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
 )
@@ -50,7 +51,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 	for _, cell := range cells {
 		for _, variant := range stops {
 			tools := []string{"command"}
-			if cell.IsBoundary && variant.command != "" && variant.coded.IsZero() {
+			if cell.IsBoundary && variant.command != "" {
 				tools = append(tools, "verify")
 			}
 			for _, tool := range tools {
@@ -70,10 +71,10 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					if variant.kind == shell.RecordsCopyRefused {
 						cause = errors.Join(cause, &shell.CopyRefusedError{Relations: []string{"messages"}, Target: "saved_notes"})
 					}
-					if !variant.coded.IsZero() {
-						cause = errors.Join(cause, &scan.DrilldownReject{Code: variant.coded})
+					if variant.coded != nil {
+						cause = errors.Join(cause, variant.coded)
 						if _, ok := shell.RecoveryTarget(shell.Kind(cause), cause); !ok {
-							return fmt.Errorf("%s: a coded record refusal has no recovery target", variant.coded)
+							return fmt.Errorf("%s: a coded record refusal has no recovery target", variant.coded.RejectCode())
 						}
 					}
 					rejection := toolhost.DatabaseStop(variant.kind, &shell.StatementError{Index: index, Err: cause}, result)
@@ -168,8 +169,8 @@ type databaseStopCase struct {
 	revoked, partial  bool
 	// required is the value a record read lacked.
 	required string
-	// coded is the code a record relation refused the read with.
-	coded policycode.Code
+	// coded is what a record relation refused the read with.
+	coded recordrelations.CodedError
 	// fallback simulates a recovery projection that fell back to another root
 	// (Discovery set, Relation cleared).
 	fallback bool
@@ -179,13 +180,19 @@ type databaseStopCase struct {
 }
 
 func databaseStops() ([]databaseStopCase, error) {
+	missingScan := &scan.DrilldownReject{Code: policycode.ScanNotFound}
+	unknownVersion := &sourcerelations.VersionError{Path: "src/server.go", Version: "v_unknown"}
+	versions, _ := unknownVersion.RejectData()["records_example"].(string)
 	cases := []databaseStopCase{
 		{kind: shell.UnknownObject, command: ".tables"},
 		{kind: shell.UnknownObject, relation: "calls", command: ".schema calls"},
 		{kind: shell.UnknownObject, relation: "calls", command: ".schema calls", revoked: true},
 		{kind: shell.UnknownObject, partial: true},
-		{kind: shell.RecordsCoded, coded: policycode.ScanNotFound, command: listScansQuery},
-		{kind: shell.RecordsCoded, coded: policycode.ScanNotFound, command: listScansQuery, revoked: true},
+		{kind: shell.RecordsCoded, coded: missingScan, command: listScansQuery},
+		{kind: shell.RecordsCoded, coded: missingScan, command: listScansQuery, revoked: true},
+		{kind: shell.RecordsCoded, coded: unknownVersion, relation: string(recordrelations.SourceChanges), command: versions},
+		{kind: shell.RecordsCoded, coded: unknownVersion, relation: string(recordrelations.SourceChanges), command: versions, fallback: true},
+		{kind: shell.RecordsCoded, coded: &sourcerelations.VersionError{Path: "src/server.go", Version: "v_old", Lost: true}, relation: string(recordrelations.SourceChanges), command: versions, revoked: true},
 	}
 	for _, kind := range []shell.ErrorKind{shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownName, shell.AttachRefused, shell.Missing, shell.Stale, shell.Uncertain, shell.ReviewDenied, shell.Recovery, shell.AlreadyPublished, shell.Admission, shell.Execution, shell.Interrupted, shell.BudgetExceeded, shell.RecordsReadOnly, shell.RecordsCopyRefused} {
 		cases = append(cases, databaseStopCase{kind: kind})

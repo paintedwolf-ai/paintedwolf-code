@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -24,7 +25,7 @@ func sourceNow(boundary *sandbox.Boundary, tctx tools.ToolContext) recall.Source
 	return func(ctx context.Context, rootID, path string) (recall.SourceNow, error) {
 		roots := tctx.Source.Roots
 		at := slices.IndexFunc(roots, func(root projectroot.RootRef) bool { return root.ID == rootID })
-		if at < 0 || protectedpath.IsCredentialFile(path) {
+		if at < 0 || isProtectedSourcePath(path) {
 			return recall.SourceNow{Refused: true}, nil
 		}
 		ctx = tools.WithCommandReadObserver(ctx, func(context.Context, string, string) error { return nil })
@@ -32,6 +33,9 @@ func sourceNow(boundary *sandbox.Boundary, tctx tools.ToolContext) recall.Source
 		resolved, err := projectpaths.ResolveRead(ctx, boundary, tctx, named)
 		if err != nil {
 			return recall.SourceNow{Missing: fileGone(err), Refused: !fileGone(err) && readRefused(err)}, ctx.Err()
+		}
+		if resolvesToSourceCredentialFile(path, resolved) {
+			return recall.SourceNow{Refused: true}, nil
 		}
 		stream, err := (native.ExecutionRevisions{Boundary: boundary}).OpenWalkedStream(ctx, tctx, resolved, nil, 0)
 		if err != nil {
@@ -49,4 +53,27 @@ func fileGone(err error) bool {
 func readRefused(err error) bool {
 	var scope *sandbox.ScopeError
 	return toolrejection.AsToolReject(err) != nil || errors.As(err, &scope)
+}
+
+func isProtectedSourcePath(path string) bool {
+	slashed := filepath.ToSlash(path)
+	return protectedpath.IsCredentialFile(slashed) || protectedpath.IsCredentialFile(strings.ToLower(slashed))
+}
+
+func resolvesToSourceCredentialFile(declared string, resolved projectpaths.Resolved) bool {
+	if isProtectedSourcePath(declared) || isProtectedSourcePath(resolved.ScopeRel) || isProtectedSourcePath(resolved.DisplayPath) {
+		return true
+	}
+	target, err := filepath.EvalSymlinks(resolved.Abs)
+	if err != nil {
+		return false
+	}
+	if root, err := filepath.EvalSymlinks(resolved.Root.Path); err == nil {
+		if rel, err := filepath.Rel(root, target); err == nil && rel != "" && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			if isProtectedSourcePath(rel) {
+				return true
+			}
+		}
+	}
+	return isProtectedSourcePath(target)
 }

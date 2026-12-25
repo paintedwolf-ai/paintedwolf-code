@@ -291,6 +291,10 @@ func RecoveryTarget(reason ErrorKind, err error) (string, bool) {
 	if denied, ok := RecordsDenied(err); ok {
 		return string(denied.Relation), true
 	}
+	if coded, ok := RecordsCodedReject(err); ok {
+		relation, _ := coded.RejectData()["database_relation"].(string)
+		return relation, true
+	}
 	switch reason {
 	case ReadOnly, AttachRefused, UnknownName, RecordsReadOnly, RecordsNotAvailable, RecordsCopyRefused, RecordsCoded:
 		return "", true

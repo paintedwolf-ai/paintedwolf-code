@@ -4,14 +4,17 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/contentblob"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/search"
+	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
 // MintWatchMatchReceiptTx mints one watch_match evidence record inside the
@@ -47,8 +50,13 @@ func (e *sqlEvidence) MintWatchMatchReceiptTx(ctx context.Context, tx *sql.Tx, s
 	return rec.Handle, nil
 }
 
-// writeEvidenceRecord publishes records and bodies within the caller's transaction and publication lease.
+// writeEvidenceRecord screens and publishes a record within the caller's transaction and publication lease.
 func writeEvidenceRecord(ctx context.Context, q *db.Queries, dataDir, sessionID, projectID string, rec evidence.Record) (bool, error) {
+	return insertEvidenceRecord(ctx, q, dataDir, sessionID, projectID, rec, screenedEvidenceText(ctx, projectID, sessionID, rec))
+}
+
+// insertEvidenceRecord stores text as everything the record says.
+func insertEvidenceRecord(ctx context.Context, q *db.Queries, dataDir, sessionID, projectID string, rec evidence.Record, text evidenceText) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -57,11 +65,12 @@ func writeEvidenceRecord(ctx context.Context, q *db.Queries, dataDir, sessionID,
 	if sessionID == "" || handle == "" {
 		return false, fmt.Errorf("session: upsert evidence requires session_id and handle")
 	}
-	lineRanges, err := marshalEvidenceLineRanges(rec)
+	text.Index.RecordedAt = timelayout.Format(time.Now().UTC())
+	lineRanges, err := text.Index.encode()
 	if err != nil {
 		return false, err
 	}
-	sha, err := marshalEvidenceBody(ctx, q, dataDir, projectID, rec)
+	sha, err := writeEvidenceBody(ctx, q, dataDir, projectID, text.body)
 	if err != nil {
 		return false, err
 	}
@@ -84,9 +93,9 @@ func writeEvidenceRecord(ctx context.Context, q *db.Queries, dataDir, sessionID,
 		Fidelity:          rec.Fidelity,
 		SourceTool:        rec.SourceTool,
 		MarksUntrusted:    boolInt(evidence.RecordMarksUntrustedContent(rec)),
-		Path:              rec.Path,
+		Path:              text.Path,
 		RootID:            rec.RootID,
-		Url:               rec.URL,
+		Url:               text.URL,
 		LineRanges:        lineRanges,
 		ContentBlobSha256: sha,
 		Truncated:         int64(truncated),
@@ -98,12 +107,12 @@ func writeEvidenceRecord(ctx context.Context, q *db.Queries, dataDir, sessionID,
 	return n > 0, nil
 }
 
-// marshalEvidenceBody stores captured bodies by digest in the caller's transaction.
-func marshalEvidenceBody(ctx context.Context, q *db.Queries, dataDir, projectID string, rec evidence.Record) (string, error) {
-	if len(rec.Body) == 0 {
+// writeEvidenceBody stores a captured body by digest in the caller's transaction.
+func writeEvidenceBody(ctx context.Context, q *db.Queries, dataDir, projectID string, body []string) (string, error) {
+	if len(body) == 0 {
 		return "", nil
 	}
-	raw, err := json.Marshal(rec.Body)
+	raw, err := json.Marshal(body)
 	if err != nil {
 		return "", fmt.Errorf("marshal evidence body: %w", err)
 	}
@@ -119,4 +128,128 @@ func marshalEvidenceBody(ctx context.Context, q *db.Queries, dataDir, projectID 
 		return "", fmt.Errorf("upsert content blob object: %w", err)
 	}
 	return sha, nil
+}
+
+// RescreenEvidence applies the current policy to every recorded result of a
+// session and returns how many it rewrote. A result it could not rewrite stays
+// as it was, and the next call screens it again.
+func (ev *sqlEvidence) RescreenEvidence(ctx context.Context, sessionID string) (int, error) {
+	projectID, rows, err := ev.settledEvidence(ctx, sessionID)
+	if err != nil || len(rows) == 0 {
+		return 0, err
+	}
+	redact := textRedactorForStore(messageScreenContext(ctx, projectID, sessionID))
+	if redact == nil {
+		return 0, nil
+	}
+	rewritten := 0
+	var failed error
+	for _, row := range rows {
+		if err := ctx.Err(); err != nil {
+			return rewritten, errors.Join(failed, err)
+		}
+		changed, err := ev.rescreenRecord(ctx, sessionID, row, redact)
+		if err != nil {
+			failed = errors.Join(failed, fmt.Errorf("result %s: %w", row.Handle, err))
+		}
+		if changed {
+			rewritten++
+		}
+	}
+	if database, ok := ev.core.db.(*db.Store); ok && rewritten > 0 {
+		database.RequestWALTruncation()
+	}
+	return rewritten, failed
+}
+
+// settledEvidence lists a session's records from the writer. Results screen
+// themselves inside their own write transaction, so one committing now lands
+// before this list, and a later one is screened under the evidence held now.
+func (ev *sqlEvidence) settledEvidence(ctx context.Context, sessionID string) (string, []db.ListEvidenceRecordsRow, error) {
+	tx, err := ev.core.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := ev.core.queries.WithTx(tx)
+	projectID, err := q.GetSessionProjectID(ctx, sessionID)
+	if err != nil {
+		return "", nil, err
+	}
+	rows, err := q.ListEvidenceRecords(ctx, sessionID)
+	return projectID, rows, err
+}
+
+func (ev *sqlEvidence) rescreenRecord(ctx context.Context, sessionID string, row db.ListEvidenceRecordsRow, redact func(string) string) (bool, error) {
+	index, err := decodeEvidenceLineRanges(row.LineRanges)
+	if err != nil {
+		return false, err
+	}
+	text := evidenceText{Path: row.Path, URL: row.Url, Index: index}
+	if row.ContentBlobSha256 != "" {
+		raw, err := contentblob.Read(contentblob.StoreFor(ev.core.dataDir, row.ProjectID), row.ContentBlobSha256)
+		switch {
+		case errors.Is(err, contentblob.ErrMissing), errors.Is(err, contentblob.ErrDamaged):
+			// No reader can recover text from it either.
+		case err != nil:
+			return false, err
+		default:
+			if err := json.Unmarshal(raw, &text.body); err != nil {
+				return false, err
+			}
+		}
+	}
+	screened, changed := text.screen(redact)
+	if !changed {
+		return false, nil
+	}
+	return ev.replaceEvidenceText(ctx, sessionID, row, screened)
+}
+
+// replaceEvidenceText points the record and its search rows at the screened copy
+// and offers the earlier body for reclamation; other rows may still refer to it.
+func (ev *sqlEvidence) replaceEvidenceText(ctx context.Context, sessionID string, row db.ListEvidenceRecordsRow, text evidenceText) (bool, error) {
+	s := ev.core
+	unlock := s.lockMutation(sessionID)
+	defer unlock()
+	release := bloblifecycle.AcquirePublication(s.dataDir)
+	defer release()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.queries.WithTx(tx)
+	lineRanges, err := text.Index.encode()
+	if err != nil {
+		return false, err
+	}
+	sha := row.ContentBlobSha256
+	if len(text.body) > 0 {
+		if sha, err = writeEvidenceBody(ctx, q, s.dataDir, row.ProjectID, text.body); err != nil {
+			return false, err
+		}
+	}
+	n, err := q.ReplaceEvidenceRecordText(ctx, db.ReplaceEvidenceRecordTextParams{
+		Path: text.Path, Url: text.URL, LineRanges: lineRanges, ContentBlobSha256: sha,
+		SessionID: sessionID, Handle: row.Handle,
+	})
+	if err != nil || n == 0 {
+		// The record can be deleted with its session meanwhile.
+		return false, err
+	}
+	if row.ContentBlobSha256 != "" && row.ContentBlobSha256 != sha {
+		if err := q.QueueContentBlobReclaim(ctx, db.QueueContentBlobReclaimParams{
+			ProjectID: row.ProjectID, Sha256: row.ContentBlobSha256,
+		}); err != nil {
+			return false, err
+		}
+	}
+	before := evidenceRecordFromRow(row)
+	after := before
+	after.Path, after.URL, after.UntrustedContent = text.Path, text.URL, text.Index.UntrustedContent
+	if err := search.SyncRescreenedRecordWriteThrough(ctx, tx, row.ProjectID, sessionID, before, after); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
 }

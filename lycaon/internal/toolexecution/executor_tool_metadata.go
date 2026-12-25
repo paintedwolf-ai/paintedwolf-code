@@ -265,21 +265,23 @@ func (e *Metadata) SetPolicy(policy platform.PolicyEngine) {
 	}
 }
 
-// ProfileRecordsReach computes the effective records reach from the executor's policy engine.
-func (e *Metadata) ProfileRecordsReach(
-	ctx context.Context,
-	sessionID string,
-	profileID string,
-	topology recordrelations.Topology,
-) (recordrelations.Reach, bool) {
-	if e == nil || e.policy == nil {
-		return recordrelations.Reach{}, false
+// ProfileCommandScope reports whether profileID may only read records, and as
+// which reader. A profile that cannot be resolved has the narrowest scope. A
+// host without profiles limits none.
+func (e *Metadata) ProfileCommandScope(ctx context.Context, sessionID, profileID string) (reader string, recordsOnly bool) {
+	if e == nil {
+		return "", false
 	}
-	source, ok := e.policy.(interface {
-		ProfileRecordsReach(context.Context, string, string, recordrelations.Topology) (recordrelations.Reach, bool)
-	})
+	source, ok := e.policy.(recordsPolicy)
 	if !ok {
-		return recordrelations.Reach{}, false
+		return "", false
 	}
-	return source.ProfileRecordsReach(ctx, sessionID, profileID, topology)
+	reach, ok := source.ProfileRecordsReach(ctx, sessionID, profileID, recordrelations.Topology{})
+	return reach.ReaderRole(), !ok || reach.CommandScope == recordrelations.CommandScopeRecords
 }
+
+type recordsPolicy interface {
+	ProfileRecordsReach(context.Context, string, string, recordrelations.Topology) (recordrelations.Reach, bool)
+}
+
+var _ recordsPolicy = (*ApprovalPolicyEngine)(nil)

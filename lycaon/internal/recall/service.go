@@ -96,31 +96,27 @@ func (s *Service) Answer(ctx context.Context, req Request) (*Result, error) {
 		return nil, err
 	}
 
+	out := &Result{
+		ScopeStated:     scope.Stated,
+		QueryStated:     statedQuery(result.Interpretation),
+		Issues:          issueStrings(result.Issues),
+		SeveralSessions: len(scope.Sessions) != 1,
+	}
+	if len(out.Issues) > 0 {
+		// The store is the only executor, and it returns no rows when it fails.
+		out.Resolution = ResolutionExecutorDegraded
+		out.Count = Count{Value: 0, Relation: RelationAtLeast}
+		out.Receipt = receiptFor(req, scope, 0, 0, true)
+		return out, nil
+	}
+
 	live, removed := partitionTombstones(result.Hits)
 	if !queryTargetsRecall(result.Interpretation) {
 		live = filterSelfReferentialRecallHits(live)
 	}
 	live = coalesceToolCallHits(live)
 	truncated := !result.Exhaustive
-
-	out := &Result{
-		ScopeStated: scope.Stated,
-		QueryStated: statedQuery(result.Interpretation),
-		Removed:     removed,
-		Truncated:   truncated,
-		Issues:      issueStrings(result.Issues),
-	}
-	if len(out.Issues) > 0 {
-		// Partial rows are kept; only the completeness claim is withdrawn.
-		out.Resolution = ResolutionExecutorDegraded
-		out.NextAction = "The index did not fully answer. Do not read this as absence — retry, or ask the leg that would know."
-		var bodyIssues []string
-		out.Hits, bodyIssues = s.decorate(ctx, req.Caller, scope, live)
-		out.Issues = append(out.Issues, bodyIssues...)
-		out.Count = Count{Value: len(out.Hits), Relation: RelationAtLeast}
-		out.Receipt = receiptFor(req, scope, len(out.Hits), bodyBytes(out.Hits), true)
-		return out, nil
-	}
+	out.Removed, out.Truncated = removed, truncated
 
 	if len(live) == 0 {
 		if ledgerHits, ledgerErr := s.ledgerHandleHits(ctx, scope, result.Interpretation, limit); ledgerErr != nil {
@@ -130,7 +126,7 @@ func (s *Service) Answer(ctx context.Context, req Request) (*Result, error) {
 		}
 	}
 	if len(live) == 0 {
-		return s.emptyResult(ctx, req, scope, out, removed)
+		return s.emptyResult(ctx, req, scope, out)
 	}
 
 	hits, bodyIssues := s.decorate(ctx, req.Caller, scope, live)
@@ -138,29 +134,21 @@ func (s *Service) Answer(ctx context.Context, req Request) (*Result, error) {
 	out.Hits = hits
 	out.Count = Count{Value: len(hits), Relation: relationFor(truncated)}
 	out.Facets = facetsFor(hits, truncated)
-	if truncated {
-		out.NextAction = "More rows matched than were returned. Narrow with worker:, agent:, leg:, tool:, or after: rather than repeating this query."
-	}
-	if removed > 0 {
-		out.NextAction = strings.TrimSpace(out.NextAction + " Some matching records were removed and carry no content.")
-	}
 	if len(bodyIssues) > 0 {
 		out.Resolution = ResolutionExecutorDegraded
 		out.Issues = append(out.Issues, bodyIssues...)
-		out.NextAction = "Some recorded bodies could not be loaded. Returned excerpts are partial evidence, not proof that a detail was never observed."
 	}
 	out.Receipt = receiptFor(req, scope, len(hits), bodyBytes(hits), truncated)
 	return out, nil
 }
 
 // emptyResult separates an unmatched query from an unpopulated scope.
-func (s *Service) emptyResult(ctx context.Context, req Request, scope Scope, out *Result, removed int) (*Result, error) {
-	out.Count = Count{Value: 0, Relation: RelationExact}
-	out.Receipt = receiptFor(req, scope, 0, 0, false)
+func (s *Service) emptyResult(ctx context.Context, req Request, scope Scope, out *Result) (*Result, error) {
+	out.Count = Count{Value: 0, Relation: relationFor(out.Truncated)}
+	out.Receipt = receiptFor(req, scope, 0, 0, out.Truncated)
 
-	if removed > 0 {
+	if out.Removed > 0 {
 		out.Resolution = ResolutionRecordDeleted
-		out.NextAction = "That record existed and was removed with its message or session; the content is gone. Re-observe it directly, or proceed without it."
 		return out, nil
 	}
 	populated, err := s.scopePopulated(ctx, scope)
@@ -169,11 +157,9 @@ func (s *Service) emptyResult(ctx context.Context, req Request, scope Scope, out
 	}
 	if !populated {
 		out.Resolution = ResolutionScopeEmpty
-		out.NextAction = "Nothing in this scope is indexed yet — no leg here has observed anything. Dispatch the work rather than searching for it again."
 		return out, nil
 	}
 	out.Resolution = ResolutionNoMatchInScope
-	out.NextAction = "This scope holds records; none matched. Try different terms once, then dispatch a leg or state the gap — repeating this query will not change the answer."
 	return out, nil
 }
 

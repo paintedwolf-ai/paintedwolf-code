@@ -2,6 +2,7 @@ package processrelations
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -64,9 +65,9 @@ func readAnswer(ctx context.Context, t *testing.T, readers *recordrelations.Read
 
 // Whatever pair of relations a statement reads, in whatever order, and
 // wherever between the reads a command writes its last output, reaches a last
-// host, is refused and ends: a statement that shows the command ended has all
-// of what each relation will ever say about it.
-func TestAStatementThatShowsAnEndHasAllOfIt(t *testing.T) {
+// host, is refused and ends: a statement sees one moment. It says of the command
+// what it said before the end, or all it will ever say.
+func TestAStatementSeesOneMoment(t *testing.T) {
 	var commands []recordrelations.Relation
 	bound := newFixture(t, bgprocess.DefaultConfig()).readers("session")
 	for _, relation := range recordrelations.All() {
@@ -82,7 +83,10 @@ func TestAStatementThatShowsAnEndHasAllOfIt(t *testing.T) {
 					f := newFixture(t, bgprocess.DefaultConfig())
 					end := f.commandThatEndsLate(t)
 					readers := f.readers("session")
-					var got []answer
+					var got, before []answer
+					for _, relation := range pair {
+						before = append(before, readAnswer(recordrelations.WithStatementScope(t.Context()), t, readers, relation))
+					}
 					statement := recordrelations.WithStatementScope(t.Context())
 					for i, relation := range pair {
 						if i == reads {
@@ -93,20 +97,60 @@ func TestAStatementThatShowsAnEndHasAllOfIt(t *testing.T) {
 					if reads == len(pair) {
 						end()
 					}
-					shown := got[0].ended || got[1].ended
 					next := recordrelations.WithStatementScope(t.Context())
 					for i, relation := range pair {
 						whole := readAnswer(next, t, readers, relation)
 						if whole.ended != slices.Contains(relation.Columns, "ended_at") || len(whole.rows) == 0 {
 							t.Fatalf("%s after the end = %+v", relation.Name, whole)
 						}
-						if (shown || reads == 0) && !reflect.DeepEqual(got[i], whole) {
-							t.Fatalf("%s says\n%+v\nafter the end it says\n%+v", relation.Name, got[i], whole)
+						want := before[i]
+						if reads == 0 {
+							want = whole
+						}
+						if !reflect.DeepEqual(got[i], want) {
+							t.Fatalf("%s says\n%+v\nwant\n%+v", relation.Name, got[i], want)
 						}
 					}
 				})
 			}
 		}
+	}
+}
+
+// A running command's number of refusals is that of its rows in the same
+// statement, also when one is refused while the statement takes its look.
+func TestARunningCommandsNumberIsThatOfItsRows(t *testing.T) {
+	f := newFixture(t, bgprocess.DefaultConfig())
+	release := make(chan struct{})
+	defer close(release)
+	task, err := f.jobs.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+		SessionID: "session", CommandLine: "make", Run: func(context.Context, io.Writer, io.Writer) (bgprocess.ProgramJobResult, error) {
+			<-release
+			return bgprocess.ProgramJobResult{}, nil
+		},
+	})
+	testutil.FailErr(t, "start program", err)
+	lease := &stageLease{refusals: refused(1)}
+	f.jobs.AttachProgramStage(t.Context(), "session", task, bgprocess.ProgramStage{
+		Boundary: confine.Boundary{Applied: true}, Report: confine.Report{Confined: true}, Lease: lease,
+	})
+	source := f.source("session")
+	read, refusals := source.Snapshot, 1
+	source.Snapshot = func(ctx context.Context, fn func(*sql.Tx) error) error {
+		refusals++
+		lease.mu.Lock()
+		lease.refusals = refused(refusals)
+		lease.mu.Unlock()
+		return read(ctx, fn)
+	}
+	readers := &recordrelations.Readers{}
+	Bind(readers, source)
+	statement := recordrelations.WithStatementScope(t.Context())
+	details, _, err := readers.ProcessDetails(statement, recordrelations.Request{})
+	testutil.FailErr(t, "read details", err)
+	rows, _, err := readers.SandboxRefusals(statement, recordrelations.Request{})
+	if err != nil || len(details) != 1 || details[0].Refusals == nil || *details[0].Refusals != int64(len(rows)) || len(rows) == 0 {
+		t.Fatalf("details = %+v, rows = %+v, err = %v", details, rows, err)
 	}
 }
 
@@ -129,7 +173,7 @@ func (f fixture) commandThatEndsLate(t *testing.T) (end func()) {
 	})
 	end = sync.OnceFunc(func() {
 		hosts := []confine.EgressHost{{Host: "last.example", Port: 443, Attempts: 1}}
-		refusals := confine.SandboxRefusals{Witness: confine.WitnessKernel, Omitted: 1, Refusals: []confine.SandboxRefusal{{Operation: "file-write-create", Target: "/last", Count: 1}}}
+		refusals := confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{{Operation: "file-write-create", Target: "/last", Count: 1}}}
 		lease.mu.Lock()
 		lease.hosts, lease.refusals = hosts, refusals
 		lease.mu.Unlock()

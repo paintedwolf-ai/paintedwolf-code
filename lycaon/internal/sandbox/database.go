@@ -12,7 +12,8 @@ type databaseCeiling struct {
 }
 
 func (b *Boundary) databaseCeiling(ctx context.Context, p ToolProfile) databaseCeiling {
-	if !p.ToolAllowed("command") || p.ToolDenied("sqlite3") {
+	command := toolcontract.SessionDatabaseCommand()
+	if command == "" || !p.ToolAllowed("command") || p.ToolDenied(command) {
 		return databaseCeiling{}
 	}
 	read, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
