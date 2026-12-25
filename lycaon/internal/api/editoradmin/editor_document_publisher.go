@@ -66,7 +66,7 @@ func (s *Handler) publishContext(ctx context.Context) (context.Context, func()) 
 		return publishCtx, func() {}
 	}
 	publishCtx, cancel := context.WithCancel(publishCtx)
-	stop := context.AfterFunc(s.background.Context(), cancel) //nolint:contextcheck // Server shutdown triggers cancellation.
+	stop := context.AfterFunc(s.background.Context(), cancel)
 	return publishCtx, func() {
 		stop()
 		cancel()
