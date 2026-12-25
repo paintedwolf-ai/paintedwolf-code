@@ -72,15 +72,9 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 	}
 	action := e.outsideFileAction(ctx, tc, "command", args, hitl.NativePathTarget{Path: path})
 	action.Presentation.Command = args["command"].(string)
-	result, err := e.Approvals.approvalGate.Evaluate(ctx, action)
-	if err != nil {
+	result, err := e.evaluateOutsideFile(ctx, action)
+	if err != nil || result == nil {
 		return nil, err
-	}
-	if result == nil {
-		return nil, nil
-	}
-	if result.Denied {
-		return nil, &toolrejection.ToolReject{Code: result.DenyCode, Data: map[string]any{"path": result.DenySubject, "tool": "command"}}
 	}
 	if result.Required() {
 		if _, err := e.Approvals.awaitActionApproval(ctx, action, args, tc, result); err != nil {
@@ -88,6 +82,18 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 		}
 	}
 	return result.FileAccess, nil
+}
+
+// evaluateOutsideFile puts the opening of one file before the action gate.
+func (e *Boundary) evaluateOutsideFile(ctx context.Context, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
+	result, err := e.Approvals.approvalGate.Evaluate(ctx, action)
+	if err != nil || result == nil {
+		return nil, err
+	}
+	if result.Denied {
+		return nil, &toolrejection.ToolReject{Code: result.DenyCode, Data: map[string]any{"path": result.DenySubject, "tool": action.Invocation.Tool}}
+	}
+	return result, nil
 }
 
 // outsideFileAction is the action of opening one file for a redirect or a
