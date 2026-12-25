@@ -116,8 +116,9 @@ func leftoverDraft(ctx context.Context, p *Project) (string, error) {
 }
 
 // strandedCopy returns the prepared copy of a stopped or canceling save when it
-// may hold files the host did not write.
-func strandedCopy(ctx context.Context, promotion *Promotion) string {
+// may hold files the host did not write, reading the recorded refusal state
+// instead of re-hashing the copy on every Get/List.
+func strandedCopy(_ context.Context, promotion *Promotion) string {
 	if promotion == nil {
 		return ""
 	}
@@ -128,11 +129,8 @@ func strandedCopy(ctx context.Context, promotion *Promotion) string {
 	if promotion.CancelRequested {
 		return promotion.StagePath
 	}
-	if promotion.RecoveryCode == PromotionRecoveryStepFailed {
-		if verifyPreparedCopy(ctx, promotion) != nil {
-			return promotion.StagePath
-		}
-		return ""
+	if promotion.RecoveryCode == PromotionRecoveryStepFailed && stageRemovalRefused(promotion) {
+		return promotion.StagePath
 	}
 	_, reservation := os.Lstat(promotion.ReservationPath)
 	_, destination := os.Lstat(promotion.DestinationPath)

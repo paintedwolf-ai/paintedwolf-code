@@ -22,10 +22,10 @@ var (
 
 // PromotionEngine rolls durable promotion intents forward to completion.
 type PromotionEngine struct {
-	registry       Registry
-	initGit        func(context.Context, string) error
-	files          promotionFiles
-	copyAfterChunk func(rel string, written int64) error
+	registry   Registry
+	initGit    func(context.Context, string) error
+	files      promotionFiles
+	stageHooks *stageTestHooks
 }
 
 // promotionFiles are the steps that decide whether the copy survives a power
@@ -274,10 +274,7 @@ func (e *PromotionEngine) Cancel(ctx context.Context, projectID string) (*Projec
 	case PromotionQueued:
 		err = e.restoreDestinationAfterInterruptedStage(promotion)
 		if err == nil {
-			err = requireChosenFolderRestored(promotion)
-		}
-		if err == nil {
-			err = removePreparedCopy(ctx, promotion)
+			err = e.removePreparedCopy(ctx, promotion)
 		}
 	case PromotionStaged, PromotionInstalled:
 		err = e.rollbackInstall(ctx, promotion)
@@ -304,12 +301,18 @@ func (e *PromotionEngine) stage(ctx context.Context, promotion *Promotion) error
 	if err := e.restoreDestinationAfterInterruptedStage(promotion); err != nil {
 		return err
 	}
-	if err := removePreparedCopy(ctx, promotion); err != nil {
+	if err := e.removePreparedCopy(ctx, promotion); err != nil {
 		return err
 	}
-	state, recorder := newStageRecorder(promotion, e.copyAfterChunk)
+	_, state, recorder, err := planStageCopy(ctx, promotion, e.stageHooks)
+	if err != nil {
+		return err
+	}
 	if err := workspace.CopyTreeExact(ctx, promotion.SourcePath, promotion.StagePath, recorder); err != nil {
 		return fmt.Errorf("stage draft workspace: %w", err)
+	}
+	if err := recordStageCopyDone(promotion, state, e.stageHooks); err != nil {
+		return fmt.Errorf("record staged copy completion: %w", err)
 	}
 	sourceDigest, err := workspace.TreeSHA256(ctx, promotion.SourcePath)
 	if err != nil {
@@ -326,11 +329,11 @@ func (e *PromotionEngine) stage(ctx context.Context, promotion *Promotion) error
 		if e.initGit == nil {
 			return fmt.Errorf("git is not configured")
 		}
-		if err := recordStageGitInitStart(promotion, state); err != nil {
+		if err := recordStageGitInitStart(promotion, state, e.stageHooks); err != nil {
 			return fmt.Errorf("record staged repository start: %w", err)
 		}
 		initErr := e.initGit(ctx, promotion.StagePath)
-		recErr := recordStageGitInitDone(context.WithoutCancel(ctx), promotion, state)
+		recErr := recordStageGitInitDone(context.WithoutCancel(ctx), promotion, state, e.stageHooks)
 		if initErr != nil {
 			return fmt.Errorf("initialize staged repository: %w", initErr)
 		}
@@ -377,6 +380,7 @@ func (e *PromotionEngine) install(ctx context.Context, promotion *Promotion) err
 			return err
 		}
 		if digest != promotion.ManifestSHA256 {
+			markStageRemovalRefused(promotion, e.stageHooks)
 			return fmt.Errorf("staged workspace changed before install")
 		}
 		if _, err := resolvePromotionDestination(promotion.DestinationPath); err != nil {
@@ -395,6 +399,7 @@ func (e *PromotionEngine) install(ctx context.Context, promotion *Promotion) err
 			return err
 		}
 		if digest != promotion.ManifestSHA256 {
+			markStageRemovalRefused(promotion, e.stageHooks)
 			return fmt.Errorf("staged workspace changed before install")
 		}
 		if err := e.files.Rename(promotion.StagePath, promotion.DestinationPath); err != nil {
@@ -670,13 +675,16 @@ func (e *PromotionEngine) rollbackInstall(ctx context.Context, promotion *Promot
 			return fmt.Errorf("restore chosen folder: %w", err)
 		}
 	}
-	if err := requireChosenFolderRestored(promotion); err != nil {
-		return err
+	// Only when neither reservation nor prepared copy exists may the saved copy
+	// still lie in the chosen folder. In every other state the cancel finishes
+	// even if the user deleted or replaced the empty chosen folder.
+	if !reservationExists && !stageExists {
+		return requireChosenFolderRestored(promotion)
 	}
 	if !stageExists {
 		return nil
 	}
-	return removePreparedCopy(ctx, promotion)
+	return e.removePreparedCopy(ctx, promotion)
 }
 
 // requireChosenFolderRestored confirms that the chosen empty folder from before
