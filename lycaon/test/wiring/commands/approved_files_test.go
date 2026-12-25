@@ -451,6 +451,8 @@ func TestAnAnswerAboutASensitiveFileOpensThatFileForReading(t *testing.T) {
 		"read again":                {[]string{"cat FILE; grep -c alpha FILE; wc -l FILE"}, 1},
 		"read again in a loop":      {[]string{"for i in 1 2 3; do cat FILE; done"}, 1},
 		"found by a walk":           {[]string{"cat FILE; grep -rn alpha DIR"}, 1},
+		"a redirect":                {[]string{"cat < FILE; wc -l FILE"}, 1},
+		"a redirect after it":       {[]string{"cat FILE; wc -l < FILE"}, 2},
 		"another sensitive file":    {[]string{"cat FILE; cat DIR/server.pem"}, 2},
 		"a change":                  {[]string{"cat FILE; echo beta >> FILE"}, 2},
 		"sending":                   {[]string{"cat FILE; curl -sS -T FILE " + receiver.URL}, 2},

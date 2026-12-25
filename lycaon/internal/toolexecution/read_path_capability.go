@@ -44,8 +44,11 @@ func (e *Boundary) preflightReadPath(ctx context.Context, tool string, args map[
 
 // ReviewRedirectRead asks for an input redirect or sourced script the way a
 // native read of the same file asks, then for protected-read access when the
-// file needs it. A refusal returns tc unchanged.
-func (e *Boundary) ReviewRedirectRead(ctx context.Context, tc tools.ToolContext, operator, path string) (tools.ToolContext, error) {
+// call may not open the file yet. A refusal returns tc unchanged.
+func (e *Boundary) ReviewRedirectRead(ctx context.Context, tc tools.ToolContext, operator, path string, closed bool) (tools.ToolContext, error) {
+	if !closed && e.Approvals.approvalGate == nil {
+		return tc, nil
+	}
 	args := map[string]any{"command": operator + " " + path}
 	access, err := e.reviewOutsideRead(ctx, tc, operator, path)
 	if err != nil {
@@ -53,6 +56,9 @@ func (e *Boundary) ReviewRedirectRead(ctx context.Context, tc tools.ToolContext,
 	}
 	reviewed := tc
 	reviewed.Files.ApprovedFileAccess = access
+	if !closed {
+		return reviewed, nil
+	}
 	if err := e.authorizeReadPath(ctx, "command", args, &reviewed, path); err != nil {
 		return tc, err
 	}

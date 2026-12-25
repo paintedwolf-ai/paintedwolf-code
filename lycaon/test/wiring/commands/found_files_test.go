@@ -217,7 +217,7 @@ func TestAWalkOfTheProjectLeavesOutSensitiveFiles(t *testing.T) {
 		foundFilesWalk{shows: []string{"work/.env:1:alpha"}, hides: []string{"server.pem"}, leavesOut: true}.require(t, s)
 	})
 	t.Run("a name that holds no secret asks nothing", func(t *testing.T) {
-		folder, s := savedFolder(t, p, "cat chain.pem credentials/store.go; grep -rn CERTIFICATE .; grep -rn alpha credentials", "")
+		folder, s := savedFolder(t, p, "cat chain.pem credentials/store.go < chain.pem; grep -rn CERTIFICATE .; grep -rn alpha credentials", "")
 		certificate := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("body")})
 		testutil.FailErr(t, "seed the certificate", os.WriteFile(filepath.Join(folder, "chain.pem"), certificate, 0o644))
 		testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(folder, "credentials"), 0o755))
