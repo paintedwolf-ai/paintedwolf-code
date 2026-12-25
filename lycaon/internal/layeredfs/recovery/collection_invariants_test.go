@@ -567,7 +567,7 @@ func TestCheckpointGitLeaseSingleAndReconciledOnReopen(t *testing.T) {
 		view, err := fx.mountedAdp.Prepare(ctx, fx.prepareRequest("view-empty-git"))
 		testutil.FailErr(t, "prepare view", err)
 		testutil.FailErr(t, "bind private git", fx.mountedAdp.BindPrivateGit(view.ViewID, "w-empty", fx.gitMgr))
-		_, err = privategit.NewGitExecutor(fx.gitMgr, view.ViewID).Run(ctx, "status")
+		_, err = privategit.NewGitExecutor(fx.gitMgr, view.ViewID).Run(ctx, ".", "status")
 		testutil.FailErr(t, "git status to initialize repo without new objects", err)
 		cpGit, err := fx.gitMgr.CaptureCheckpointGitState(ctx, view.ViewID, "cp-empty-git")
 		testutil.FailErr(t, "capture empty git state", err)
