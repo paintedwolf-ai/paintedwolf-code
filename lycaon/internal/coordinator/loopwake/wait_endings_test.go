@@ -590,7 +590,8 @@ func TestALostCommandEndsAsItsReceiptsSay(t *testing.T) {
 		api.CommandProgramStateCompleted: awaitstore.OutcomeCompleted, api.CommandProgramStateFailed: awaitstore.OutcomeCompleted,
 		api.CommandProgramStateInterrupted: awaitstore.OutcomeInterrupted, api.CommandProgramStateRunning: awaitstore.OutcomeUnavailable,
 	} {
-		for unread := range 3 {
+		// The restart reads, then what happens elsewhere, then the first pass.
+		for unread := range 4 {
 			for _, published := range []bool{true, false} {
 				if !published && state != api.CommandProgramStateCompleted {
 					continue
@@ -611,16 +612,16 @@ func TestALostCommandEndsAsItsReceiptsSay(t *testing.T) {
 							return receipt, nil
 						})
 						testutil.FailErr(t, "recover the waits", loopwake.RecoverWaitLeases(t.Context(), f.loop.Subscriptions, f.waits))
-						// What ends for another session is no pass for this one.
+						// What ends for another session only asks sooner; it is no pass.
 						f.loop.Waits.InterruptSleep(t.Context(), "another-session")
 						f.join()
-						if status, _ := f.wait(leaseID); (status == "armed") != (unread > 0) {
-							t.Fatalf("after %d failed reads the wait is %s", unread, status)
+						if status, _ := f.wait(leaseID); (status == "armed") != (unread > 1) {
+							t.Fatalf("with %d failing reads the wait is %s before the pass", unread, status)
 						}
 						f.pass()
 						f.pass()
 						want, code := outcome, ""
-						if unread == 2 {
+						if unread == 3 {
 							want = awaitstore.OutcomeUnavailable
 						}
 						if want == awaitstore.OutcomeInterrupted {
@@ -638,7 +639,7 @@ func TestALostCommandEndsAsItsReceiptsSay(t *testing.T) {
 						if winner.Outcome != want || winner.Code != code || winner.Report != report {
 							t.Fatalf("after %d failed reads the lost command ended with %+v", unread, winner)
 						}
-						if reads != min(unread+1, 2) || f.stops != 0 {
+						if reads != min(unread+1, 3) || f.stops != 0 {
 							t.Fatalf("the receipts were read %d times and the command stopped %d times", reads, f.stops)
 						}
 					})
