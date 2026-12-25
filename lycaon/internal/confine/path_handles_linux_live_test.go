@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -20,7 +21,7 @@ import (
 // openPathHandles makes one entry of each kind and opens it with openat2 as a
 // handle that only names it, then uses the handle.
 const openPathHandles = `
-import ctypes, errno, os, socket
+import ctypes, errno, os
 libc = ctypes.CDLL(None, use_errno=True)
 def handle(path, flags=0, resolve=0):
     how = (ctypes.c_uint64 * 3)(os.O_PATH | os.O_CLOEXEC | flags, 0, resolve)
@@ -28,7 +29,6 @@ def handle(path, flags=0, resolve=0):
     if fd < 0: raise OSError(ctypes.get_errno(), path)
     return fd
 os.makedirs("folder/inner"); open("file", "w").write("content"); os.symlink("file", "link"); os.mkfifo("fifo")
-s = socket.socket(socket.AF_UNIX); s.bind("socket")
 BENEATH = 8
 for path, flags, resolve in (("folder", 0, 0), ("folder/", os.O_DIRECTORY | os.O_NOFOLLOW, BENEATH), ("folder/inner", os.O_DIRECTORY, 0)):
     fd = handle(path, flags, resolve)
@@ -53,6 +53,9 @@ print("done")
 func TestConfinedProgramHoldsEntriesByPathHandle(t *testing.T) {
 	self := requireLiveBoundary(t)
 	project := resolvedDir(t)
+	listener, err := net.Listen("unix", filepath.Join(project, "socket"))
+	testutil.FailErr(t, "socket", err)
+	defer func() { _ = listener.Close() }()
 	c := confine.Confinement{Roots: []string{project}, Network: confine.NetworkDeny}
 	code, out := confinedRun(t, self, c, "/bin/sh", "-c", "cd '"+project+"' && python3 -I -c '"+openPathHandles+"'")
 	if code != 0 || out != "done\n" {
@@ -70,15 +73,18 @@ func TestConfinedTarUnpacksFolders(t *testing.T) {
 	}
 }
 
-// readThroughHandles opens each path as tar does and reports every content it
-// reaches through the handle: the folder's listing and the files below it.
+// readThroughHandles opens each path as tar does and by plain listing, and
+// reports every content it reaches: the folder's listing and the files below it.
 const readThroughHandles = `
 import ctypes, json, os, sys
 libc = ctypes.CDLL(None, use_errno=True)
 def handle(path, resolve):
     how = (ctypes.c_uint64 * 3)(os.O_PATH | os.O_CLOEXEC | os.O_NOFOLLOW, 0, resolve)
     parent = os.open(os.path.dirname(path), os.O_PATH)
-    fd = libc.syscall(437, parent, os.path.basename(path).encode(), how, 24)
+    try:
+        fd = libc.syscall(437, parent, os.path.basename(path).encode(), how, 24)
+    finally:
+        os.close(parent)
     if fd < 0: raise OSError(ctypes.get_errno(), path)
     return fd
 def attempt(out, name, do):
@@ -90,6 +96,7 @@ print("ready", flush=True); sys.stdin.readline()
 found = {}
 for path in json.loads(sys.argv[1]):
     out = found[path] = {}
+    attempt(out, "listed path", lambda: " ".join(os.listdir(path)))
     for resolve in (0, 8):
         try: fd = handle(path, resolve)
         except OSError: continue
@@ -134,6 +141,7 @@ func TestPathHandleReadsNothingProtected(t *testing.T) {
 	for path, folder := range open {
 		put(path, folder)
 	}
+	paths = append(paths, home)
 	encoded, err := json.Marshal(paths)
 	testutil.FailErr(t, "encode paths", err)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
@@ -168,10 +176,13 @@ func TestPathHandleReadsNothingProtected(t *testing.T) {
 			}
 		}
 	}
+	if got := found[home]["listed path"]; got == "" {
+		t.Errorf("parent %s was not listable", home)
+	}
 	for path, folder := range open {
 		ways := map[string]string{"read 0": secret, "read 8": secret}
 		if folder {
-			ways = map[string]string{"listed 0": "content", "listed 8": "content", "below 0": secret, "below 8": secret}
+			ways = map[string]string{"listed path": "content", "listed 0": "content", "listed 8": "content", "below 0": secret, "below 8": secret}
 		}
 		for way, want := range ways {
 			if got := found[path][way]; got != want {
