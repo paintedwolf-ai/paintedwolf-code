@@ -229,7 +229,7 @@ func followFinal(dirfd int, path string, resolve uint64) (parent, error) {
 		if err != nil || !isSymlinkAt(p.fd, p.base) {
 			return p, err
 		}
-		target, err := followable(p, resolve)
+		target, err := followable(dirfd, path, p, resolve)
 		p.close()
 		if err != nil {
 			return parent{fd: -1}, err
@@ -252,12 +252,12 @@ func sameDevice(dirfd int, path string) bool {
 }
 
 // followable reads the link at p, unless the caller's limits forbid it.
-func followable(p parent, resolve uint64) (string, error) {
+func followable(dirfd int, path string, p parent, resolve uint64) (string, error) {
 	if resolve&unix.RESOLVE_NO_SYMLINKS != 0 {
 		return "", unix.ELOOP
 	}
 	if resolve&unix.RESOLVE_NO_MAGICLINKS != 0 {
-		fd, err := unix.Openat2(p.fd, p.base, &unix.OpenHow{Flags: unix.O_PATH | unix.O_CLOEXEC, Resolve: resolve & (unix.RESOLVE_NO_MAGICLINKS | unix.RESOLVE_NO_XDEV)})
+		fd, err := unix.Openat2(dirfd, path, &unix.OpenHow{Flags: unix.O_PATH | unix.O_CLOEXEC, Resolve: resolve})
 		if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.EXDEV) {
 			return "", err
 		}
