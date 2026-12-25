@@ -11,6 +11,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -148,7 +149,7 @@ func TestInstructionLimitRecovery(t *testing.T) {
 func checkInstructionLimitRecovery(t *testing.T) {
 	s, h, out := measuredSession(t)
 	err := s.script(t.Context(), strings.NewReader("WITH RECURSIVE chain(n) AS (SELECT line FROM calls UNION ALL SELECT n+1 FROM chain) SELECT max(n) FROM chain"))
-	var limit *Limit
+	var limit *hardening.Limit
 	if !errors.As(err, &limit) || limit.Instructions == 0 || out.Len() != 0 || !slices.Equal(h.loads, []string{"rootA.calls"}) {
 		t.Fatalf("interrupted output=%q err=%v", out.String(), err)
 	}

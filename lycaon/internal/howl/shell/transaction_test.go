@@ -388,7 +388,7 @@ func TestStopNeverHidesAnUncertainCommit(t *testing.T) {
 				in.Broker = &brokenCommit{h, stop}
 				in.Args = append(in.Args, "INSERT INTO saved VALUES(1)")
 				r, err := Run(ctx, in)
-				var limit *Limit
+				var limit *hardening.Limit
 				byTime, byCaller := errors.As(err, &limit) && *limit == timeLimit, errors.Is(err, context.Canceled)
 				if Kind(err) != Uncertain || len(r.Commits) != 0 || byTime != (by == "time") || byCaller != (by == "caller") {
 					t.Fatalf("kind %q with %d commits, names the time limit: %t, the caller: %t", Kind(err), len(r.Commits), byTime, byCaller)
