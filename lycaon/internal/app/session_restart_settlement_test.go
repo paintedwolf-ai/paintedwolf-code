@@ -53,6 +53,12 @@ func TestServeRecoveryRunsHealthyChatAlongsideUnreadableAndSealedPrompts(t *test
 	})
 	testutil.FailErr(t, "encode healthy prompt", err)
 
+	workspaceDirs := map[string]string{
+		"corrupt-chat": t.TempDir(),
+		"sealed-chat":  t.TempDir(),
+		"healthy-chat": t.TempDir(),
+	}
+
 	if !t.Run("seed three chats", func(t *testing.T) {
 		seed := testdbfixture.OpenPath(t, cfg.DBPath)
 		now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -64,7 +70,7 @@ func TestServeRecoveryRunsHealthyChatAlongsideUnreadableAndSealedPrompts(t *test
 			{"healthy-chat", "sub-healthy", string(healthyRaw)},
 		} {
 			testdbseed.InsertSession(t, seed, tc.sessionID, testdbseed.DefaultProjectID)
-			testdbseed.BindSessionWorkspace(t, seed, tc.sessionID, t.TempDir())
+			testdbseed.BindSessionWorkspace(t, seed, tc.sessionID, workspaceDirs[tc.sessionID])
 			_, err := seed.ExecContext(t.Context(),
 				`INSERT INTO prompt_submissions (id, session_id, project_id, input_digest, input_json, status, origin, submitted_by, admission_seq, created_at)
 				 VALUES (?, ?, ?, ?, ?, 'queued', 'user', ?, 1, ?)`,
