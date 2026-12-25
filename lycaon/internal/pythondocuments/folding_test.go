@@ -258,3 +258,81 @@ func verifyStagedCreatesFollowVolumeFolding(t *testing.T, ctx context.Context) {
 		}
 	}
 }
+
+// Continuing after a stop has no overlay. ExpectedRevisions must use the key
+// saved with each step so a new mixed-case file matches itself on a
+// case-folding root while distinct cases stay separate on an exact root.
+func TestExpectedRevisionsUsesSavedStepKeyWithoutOverlay(t *testing.T) {
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name         string
+		caseFold     bool
+		expectShared bool
+	}{
+		{name: "case_folding_root", caseFold: true, expectShared: true},
+		{name: "exact_root", caseFold: false, expectShared: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newMemoryDocumentStore()
+			adapter := NewOverlayAdapter(OverlayConfig{
+				ExecutionID: "exec-step-key-" + tc.name,
+				Store:       store,
+				Roots: []RootSpec{{
+					ID:        "r1",
+					Label:     "app",
+					GuestPath: "/app",
+					Folding:   layeredfs.NameFolding{Case: tc.caseFold},
+					Default:   true,
+				}},
+			})
+			f, errno := adapter.Open(ctx, pythonruntime.OpenRequest{
+				Path:  "/app/Report.txt",
+				Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
+			})
+			if errno != pythonruntime.ErrnoSuccess {
+				t.Fatalf("Open Report.txt: %s", errno)
+			}
+			_, _ = f.Write([]byte("hello\n"))
+			_ = f.Close()
+			if errno := adapter.SetTimes(ctx, "/app/report.txt", nil, nil); errno != pythonruntime.ErrnoSuccess && tc.caseFold {
+				t.Fatalf("SetTimes report.txt on case-folding root: %s", errno)
+			}
+			mutations := adapter.SnapshotMutations()
+			if len(mutations) == 0 || mutations[0].TargetKey == "" {
+				t.Fatalf("expected TargetKey saved on mutation, got %+v", mutations)
+			}
+
+			// Simulate resume after a stop: overlay is nil.
+			expected := ExpectRevisions(store, nil, mutations, nil)
+			committed := DocumentRevision{RootID: "r1", DiskSHA256: "sha-created"}
+			_, landing := expected.Begin(ctx, mutations[0])
+			landing.Entries(committed, false)
+
+			// Step 2 on the same file with folded case: on a case-folding root
+			// the saved TargetKey matches step 1; on an exact root it does not.
+			probeTarget := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "report.txt"}
+			probe := StagedFileMutation{
+				Operation: opSetTimes,
+				Target:    probeTarget,
+				TargetKey: canonicalKeyString(adapter.pins.keyOf(probeTarget)),
+			}
+			prepared, _ := expected.Begin(ctx, probe)
+			if tc.expectShared && prepared.BaseRevision.DiskSHA256 != committed.DiskSHA256 {
+				t.Fatalf("case-folding resume missed step 1 revision: got %+v, want %+v", prepared.BaseRevision, committed)
+			}
+			if !tc.expectShared && prepared.BaseRevision.DiskSHA256 == committed.DiskSHA256 {
+				t.Fatalf("exact-root resume folded report.txt onto Report.txt: %+v", prepared.BaseRevision)
+			}
+			// On an exact root, matching exact case still finds step 1.
+			exactProbe := StagedFileMutation{
+				Operation: opSetTimes,
+				Target:    mutations[0].Target,
+				TargetKey: mutations[0].TargetKey,
+			}
+			exactPrepared, _ := expected.Begin(ctx, exactProbe)
+			if exactPrepared.BaseRevision.DiskSHA256 != committed.DiskSHA256 {
+				t.Fatalf("exact-case resume missed step 1 revision: got %+v, want %+v", exactPrepared.BaseRevision, committed)
+			}
+		})
+	}
+}

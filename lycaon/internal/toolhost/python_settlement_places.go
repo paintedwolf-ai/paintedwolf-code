@@ -2,7 +2,7 @@ package toolhost
 
 import (
 	"context"
-	"errors"
+	"fmt"
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -39,7 +39,7 @@ func (r *CommandServices) BindPythonChanges(places PythonChangePlaces) {
 			_, boundary, http, secrets := r.pythonRunner.snapshot()
 			request, _ := buildPortablePythonRequest(ctx, boundary, http, secrets, tc, "python", false)
 			if len(request.Roots) == 0 {
-				return nil, errors.New("the session has no project folder any more")
+				return nil, fmt.Errorf("session %s has no project folder: %w", record.Scope.SessionID, portablepython.ErrSettlementPlaceGone)
 			}
 			return request.DocumentStore(), nil
 		},

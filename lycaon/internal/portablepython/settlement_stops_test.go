@@ -798,3 +798,79 @@ func TestStopWaitsForARunningSettlement(t *testing.T) {
 		}
 	})
 }
+
+// A transient read error while finding a session's files leaves decided steps
+// open with their content so the next healthy start finishes them; only a
+// proven-gone destination gives up.
+func TestResumePreservesDecidedFilesOnTransientReadFailure(t *testing.T) {
+	t.Run("transient_read_error_then_healthy_start", func(t *testing.T) {
+		chat := newStoppedChat(t, stoppedChange{files: 1})
+		first := chat.start(t, &interruption{before: "file:write:0"})
+		_, err := first.run(t, stopsProgram, chat.program())
+		first.stop(t)
+		if !errors.Is(err, errStopped) {
+			t.Fatalf("first run = %v, want stop", err)
+		}
+		if n := chat.count(t, "SELECT count(content) FROM python_settlement_steps WHERE finished = 0"); n != 1 {
+			t.Fatalf("expected 1 open step with content after stop, got %d", n)
+		}
+
+		// A single failed read must NOT give up or clear step content.
+		broken := chat.start(t, &interruption{})
+		broken.store.SetPlaces(portablepython.SettlementPlaces{
+			Databases: func(context.Context, portablepython.SettlementRecord) (workspace.Placer, error) {
+				return broken.directory, nil
+			},
+			Files: func(context.Context, portablepython.SettlementRecord) (pythondocuments.DocumentStore, error) {
+				return nil, errors.New("temporary session store read failure")
+			},
+		})
+		testutil.FailErr(t, "resume with transient error", broken.store.Resume(t.Context(), ""))
+		broken.stop(t)
+		if n := chat.count(t, "SELECT count(content) FROM python_settlement_steps WHERE finished = 0"); n != 1 {
+			t.Fatalf("transient read error cleared or finished open step: count=%d", n)
+		}
+		rec, ok, err := broken.store.Load(t.Context(), stopsProgram)
+		testutil.FailErr(t, "load after transient error", err)
+		if !ok || rec.Outcome != portablepython.DatabaseDecided {
+			t.Fatalf("expected settlement to stay decided after transient read error, got ok=%t outcome=%q", ok, rec.Outcome)
+		}
+
+		// Next healthy start finishes the decided file change.
+		healthy := chat.start(t, &interruption{})
+		defer healthy.stop(t)
+		testutil.FailErr(t, "healthy resume", healthy.store.Resume(t.Context(), ""))
+		if n := chat.count(t, "SELECT count(content) FROM python_settlement_steps"); n != 0 {
+			t.Fatalf("expected all step content cleared after healthy finish, got %d", n)
+		}
+		got, err := os.ReadFile(filepath.Join(chat.work, "file-0.txt"))
+		testutil.FailErr(t, "read settled file", err)
+		if string(got) != "changed-0\n" {
+			t.Fatalf("file-0.txt = %q, want %q", string(got), "changed-0\n")
+		}
+	})
+
+	t.Run("proven_gone_gives_up", func(t *testing.T) {
+		chat := newStoppedChat(t, stoppedChange{files: 1})
+		first := chat.start(t, &interruption{before: "file:write:0"})
+		_, err := first.run(t, stopsProgram, chat.program())
+		first.stop(t)
+		if !errors.Is(err, errStopped) {
+			t.Fatalf("first run = %v, want stop", err)
+		}
+		gone := chat.start(t, &interruption{})
+		defer gone.stop(t)
+		gone.store.SetPlaces(portablepython.SettlementPlaces{
+			Databases: func(context.Context, portablepython.SettlementRecord) (workspace.Placer, error) {
+				return gone.directory, nil
+			},
+			Files: func(context.Context, portablepython.SettlementRecord) (pythondocuments.DocumentStore, error) {
+				return nil, fmt.Errorf("session deleted: %w", portablepython.ErrSettlementPlaceGone)
+			},
+		})
+		testutil.FailErr(t, "resume when destination gone", gone.store.Resume(t.Context(), ""))
+		if n := chat.count(t, "SELECT count(content) FROM python_settlement_steps"); n != 0 {
+			t.Fatalf("expected proven-gone resume to clear step content, got %d", n)
+		}
+	})
+}

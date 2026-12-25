@@ -229,6 +229,16 @@ func (h *held) Release(ctx context.Context) {
 // PlaceDecided places an image whose program is gone. It returns
 // shell.ErrReplaced when the change can never be placed.
 func (d *Directory) PlaceDecided(ctx context.Context, image shell.PreparedImage) error {
+	var reserved int64
+	free, err := d.acquireForPlacement(ctx, image.RootID, &reserved)
+	if err != nil {
+		return err
+	}
+	defer free()
+	return d.placeUnderWriter(ctx, image)
+}
+
+func (d *Directory) placeUnderWriter(ctx context.Context, image shell.PreparedImage) error {
 	d.mu.Lock()
 	err := d.open(ctx)
 	d.mu.Unlock()
@@ -240,12 +250,6 @@ func (d *Directory) PlaceDecided(ctx context.Context, image shell.PreparedImage)
 		return err
 	}
 	defer unpin()
-	var reserved int64
-	free, err := d.acquireHeld(ctx, image.RootID, &reserved)
-	if err != nil {
-		return err
-	}
-	defer free()
 	mode := "rw"
 	if image.Prior < 0 {
 		mode = "rwc"
@@ -258,6 +262,27 @@ func (d *Directory) PlaceDecided(ctx context.Context, image shell.PreparedImage)
 	}
 	defer live.close(ctx)
 	return d.place(ctx, live, image)
+}
+
+type heldPlacer struct {
+	d   *Directory
+	key string
+}
+
+func (p heldPlacer) PlaceDecided(ctx context.Context, image shell.PreparedImage) error {
+	if image.RootID != p.key {
+		return ErrUnavailable
+	}
+	return p.d.placeUnderWriter(ctx, image)
+}
+
+func (p heldPlacer) DropImage(image shell.PreparedImage) error { return p.d.DropImage(image) }
+
+func (d *Directory) finishDecidedUnderWriter(ctx context.Context, key string) error {
+	if d.decisions == nil {
+		return nil
+	}
+	return d.decisions.Finish(ctx, key, heldPlacer{d: d, key: key})
 }
 
 // DropImage removes an image that no decided change needs any more.

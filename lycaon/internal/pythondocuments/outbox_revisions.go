@@ -25,10 +25,14 @@ func ExpectRevisions(store DocumentStore, overlay *OverlayAdapter, mutations []S
 	}
 	for _, m := range mutations {
 		if m.IsDir && m.Operation == opSetTimes {
-			e.directories[e.key(m.Target)] = m
+			e.directories[e.targetKey(m)] = m
 		}
 	}
 	return e
+}
+
+func canonicalKeyString(k CanonicalKey) string {
+	return CanonicalTargetKey(pythonruntime.CanonicalTarget{Namespace: k.Namespace, RootID: k.RootID, Branch: k.Branch, RelPath: k.RelPath})
 }
 
 // key folds names the way the workspace root does.
@@ -37,11 +41,39 @@ func (e *ExpectedRevisions) key(target pythonruntime.CanonicalTarget) string {
 	if e.overlay != nil {
 		k = e.overlay.pins.keyOf(target)
 	}
-	return CanonicalTargetKey(pythonruntime.CanonicalTarget{Namespace: k.Namespace, RootID: k.RootID, Branch: k.Branch, RelPath: k.RelPath})
+	return canonicalKeyString(k)
 }
 
-func (e *ExpectedRevisions) base(target pythonruntime.CanonicalTarget, pinned DocumentRevision) DocumentRevision {
-	if known, ok := e.known[e.key(target)]; ok {
+func (e *ExpectedRevisions) targetKey(m StagedFileMutation) string {
+	if m.TargetKey != "" {
+		return m.TargetKey
+	}
+	return e.key(m.Target)
+}
+
+func (e *ExpectedRevisions) parentKey(m StagedFileMutation) string {
+	if m.ParentKey != "" {
+		return m.ParentKey
+	}
+	return e.key(parentTarget(m.Target))
+}
+
+func (e *ExpectedRevisions) sourceKey(m StagedFileMutation) string {
+	if m.SourceKey != "" {
+		return m.SourceKey
+	}
+	return e.key(*m.Source)
+}
+
+func (e *ExpectedRevisions) sourceParentKey(m StagedFileMutation) string {
+	if m.SourceParentKey != "" {
+		return m.SourceParentKey
+	}
+	return e.key(parentTarget(*m.Source))
+}
+
+func (e *ExpectedRevisions) base(key string, pinned DocumentRevision) DocumentRevision {
+	if known, ok := e.known[key]; ok {
 		return known
 	}
 	return pinned
@@ -49,35 +81,42 @@ func (e *ExpectedRevisions) base(target pythonruntime.CanonicalTarget, pinned Do
 
 // Landing is one step's effect on what later steps must expect.
 type Landing struct {
-	expected *ExpectedRevisions
-	target   pythonruntime.CanonicalTarget
-	source   *pythonruntime.CanonicalTarget
-	parents  map[string]DocumentRevision
+	expected  *ExpectedRevisions
+	target    pythonruntime.CanonicalTarget
+	targetKey string
+	source    *pythonruntime.CanonicalTarget
+	sourceKey string
+	parents   map[string]DocumentRevision
 }
 
 // Begin returns m with the revision it must expect, and its landing. A folder's
 // expected time moves only when it was still the expected one immediately
 // before this step.
 func (e *ExpectedRevisions) Begin(ctx context.Context, m StagedFileMutation) (StagedFileMutation, *Landing) {
-	m.BaseRevision = e.base(m.Target, m.BaseRevision)
+	tKey := e.targetKey(m)
+	m.BaseRevision = e.base(tKey, m.BaseRevision)
+	var sKey string
+	if m.Source != nil {
+		sKey = e.sourceKey(m)
+	}
 	parents := make(map[string]DocumentRevision)
 	if m.Operation != opSetTimes {
-		for _, target := range []*pythonruntime.CanonicalTarget{&m.Target, m.Source} {
-			if target == nil {
-				continue
-			}
-			key := e.key(parentTarget(*target))
+		parentKeys := []string{e.parentKey(m)}
+		if m.Source != nil {
+			parentKeys = append(parentKeys, e.sourceParentKey(m))
+		}
+		for _, key := range parentKeys {
 			parent, ok := e.directories[key]
 			if !ok {
 				continue
 			}
-			want := e.base(parent.Target, parent.BaseRevision)
+			want := e.base(key, parent.BaseRevision)
 			if mtime, ok := e.directoryTime(ctx, parent.Target, want); ok && mtime == want.ModTimeUnixNano {
 				parents[key] = want
 			}
 		}
 	}
-	return m, &Landing{expected: e, target: m.Target, source: m.Source, parents: parents}
+	return m, &Landing{expected: e, target: m.Target, targetKey: tKey, source: m.Source, sourceKey: sKey, parents: parents}
 }
 
 // Folders returns the folders whose time the step has just moved. Call it
@@ -114,9 +153,9 @@ func (l *Landing) Unsettled() map[string]DocumentRevision {
 func (l *Landing) Entries(committed DocumentRevision, whole bool) map[string]DocumentRevision {
 	entries := make(map[string]DocumentRevision, 2)
 	if whole && l.source != nil {
-		entries[l.expected.key(*l.source)] = absentDocumentRevision(*l.source)
+		entries[l.sourceKey] = absentDocumentRevision(*l.source)
 	}
-	entries[l.expected.key(l.target)] = committed
+	entries[l.targetKey] = committed
 	maps.Copy(l.expected.known, entries)
 	return entries
 }

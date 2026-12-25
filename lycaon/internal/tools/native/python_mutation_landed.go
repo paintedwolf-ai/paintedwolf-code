@@ -18,7 +18,7 @@ import (
 func landedRevision(root pythondocuments.HostRootConfig, target pythonruntime.CanonicalTarget, sha256 string) pythondocuments.DocumentRevision {
 	backingID, modNano, hasMod := observeBackingMeta(diskPath(root, target))
 	return pythondocuments.DocumentRevision{
-		RootID: target.RootID, Branch: target.Branch, DiskSHA256: sha256,
+		RootID: target.RootID, DocumentID: target.DocumentID, Branch: target.Branch, DiskSHA256: sha256,
 		BackingIdentity: backingID, ModTimeUnixNano: modNano, HasModTime: hasMod,
 	}
 }
