@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -174,7 +175,7 @@ func TestReportOfHeldWorkersContinuesPastPoisonTask(t *testing.T) {
 			WorkflowRunID:   runID,
 			AgentType:       "implementer",
 			Status:          api.WorkerStatusHeld,
-			HoldReason:      api.WorkerHoldPause,
+			HoldReason:      workerstate.HeldByPause,
 		})
 		testutil.FailErr(t, "enqueue", err)
 	}
@@ -219,7 +220,7 @@ func TestReportOfHeldWorkersPatchesCanonicalWorkerRow(t *testing.T) {
 		WorkflowRunID:   runID,
 		AgentType:       "implementer",
 		Status:          api.WorkerStatusHeld,
-		HoldReason:      api.WorkerHoldPause,
+		HoldReason:      workerstate.HeldByPause,
 	})
 	testutil.FailErr(t, "enqueue", err)
 

@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -74,7 +75,7 @@ func TestSQLDecisionResolverRequeuesSameWorkerWithBranchContinuity(t *testing.T)
 	testutil.FailErr(t, "insert worker", store.InsertTask(t.Context(), api.WorkerTask{
 		ID: "job-1", ProjectID: testdbseed.DefaultProjectID,
 		ParentSessionID: "parent-1", ChildSessionID: "child-1",
-		AgentType: "implementer", Status: api.WorkerStatusHeld, HoldReason: api.WorkerHoldDecision,
+		AgentType: "implementer", Status: api.WorkerStatusHeld, HoldReason: workerstate.HeldForDecision,
 		ExecutionTarget: api.ExecutionTargetLocal, Prompt: "fixture", Brief: "fixture",
 		OverlayID: "job-1",
 	}))

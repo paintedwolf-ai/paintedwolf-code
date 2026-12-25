@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -20,7 +21,7 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		ExecutionTarget:  api.ExecutionTarget(r.ExecutionTarget),
 		AgentType:        r.AgentType,
 		Status:           api.WorkerStatus(r.Status),
-		HoldReason:       api.WorkerHoldReason(r.HoldReason),
+		HoldReason:       workerstate.HoldReason(r.HoldReason),
 		WorkspaceRootID:  db.StringFromNull(r.WorkspaceRootID),
 		OverlayID:        db.StringFromNull(r.OverlayID),
 		DelegationID:     db.StringFromNull(r.DelegationID),

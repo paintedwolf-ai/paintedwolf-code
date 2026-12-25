@@ -2358,7 +2358,7 @@ CREATE TABLE IF NOT EXISTS worker_jobs (
     merge_lease_expires_at TEXT,
     -- What a held job waits for; '' exactly when the job is not held.
     hold_reason TEXT NOT NULL DEFAULT '' CHECK (hold_reason IN ('',
-        -- values:pkg/api.WorkerHoldReason
+        -- values:internal/workerstate.HoldReason
         'round', 'pause', 'decision'
     )) CHECK ((hold_reason != '') = (status = 'held'))
 ) STRICT;

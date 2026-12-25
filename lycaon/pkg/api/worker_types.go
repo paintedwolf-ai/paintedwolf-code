@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/workerstate"
 )
 
 // ParseWorkerSummaryStatus returns the settlement status a value names, and
@@ -32,18 +34,6 @@ const (
 	SpawnReasonRetry        SpawnReason = "retry"
 	SpawnReasonHumanRequest SpawnReason = "human_request"
 	SpawnReasonCloseout     SpawnReason = "closeout"
-)
-
-// WorkerHoldReason is what a held job waits for.
-type WorkerHoldReason string
-
-const (
-	// WorkerHoldRound waits until its worker's round is recorded.
-	WorkerHoldRound WorkerHoldReason = "round"
-	// WorkerHoldPause waits until its paused workflow run goes on.
-	WorkerHoldPause WorkerHoldReason = "pause"
-	// WorkerHoldDecision waits for the answer to its worker's question.
-	WorkerHoldDecision WorkerHoldReason = "decision"
 )
 
 // WorkerBlockerClass identifies a structured decision boundary.
@@ -361,7 +351,7 @@ type WorkerTask struct {
 	WorkflowWorkID    string                  `json:"workflow_work_id,omitempty"`
 	AgentType         string                  `json:"agent_type"`
 	Status            WorkerStatus            `json:"status"`
-	HoldReason        WorkerHoldReason        `json:"-"`
+	HoldReason        workerstate.HoldReason  `json:"-"`
 	ExecutionTarget   ExecutionTarget         `json:"execution_target,omitempty"`
 	RunnerID          string                  `json:"runner_id,omitempty"`
 	ClaimedBy         string                  `json:"claimed_by,omitempty"`

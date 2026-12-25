@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -37,7 +38,7 @@ func replayTaskCall(ctx context.Context, deps TaskToolDeps, tctx tools.ToolConte
 		}
 		return accountReplayedReview(ctx, deps, tctx, prior.ID)
 	}
-	if prior.HoldReason == api.WorkerHoldRound {
+	if prior.HoldReason == workerstate.HeldForRound {
 		err = workerops.StartHeldJob(ctx, deps.Queue, prior.ID, record)
 	} else {
 		err = record()

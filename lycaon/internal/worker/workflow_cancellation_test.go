@@ -10,12 +10,13 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func pauseHold(status api.WorkerStatus) api.WorkerHoldReason {
+func pauseHold(status api.WorkerStatus) workerstate.HoldReason {
 	if status == api.WorkerStatusHeld {
-		return api.WorkerHoldPause
+		return workerstate.HeldByPause
 	}
 	return ""
 }

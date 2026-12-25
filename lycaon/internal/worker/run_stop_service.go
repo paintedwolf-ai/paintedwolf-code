@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -103,7 +104,7 @@ func (s *RunStopService) ReportWorkersHeldByPause(ctx context.Context, runID, oc
 	var errs []error
 	for _, task := range tasks {
 		sessionID := strings.TrimSpace(task.ParentSessionID)
-		if task.HoldReason != api.WorkerHoldPause || sessionID == "" {
+		if task.HoldReason != workerstate.HeldByPause || sessionID == "" {
 			continue
 		}
 		if err := s.Holds.Hold(ctx, sessionID, workerresults.HoldInput{

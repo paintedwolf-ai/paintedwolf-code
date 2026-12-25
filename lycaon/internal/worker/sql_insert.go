@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -63,7 +64,7 @@ func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) e
 		return fmt.Errorf("worker task: unknown status %q", task.Status)
 	}
 	if task.Status == api.WorkerStatusHeld && task.HoldReason == "" {
-		task.HoldReason = api.WorkerHoldRound
+		task.HoldReason = workerstate.HeldForRound
 	}
 	filesJSON, err := db.MarshalJSON(task.Files)
 	if err != nil {
