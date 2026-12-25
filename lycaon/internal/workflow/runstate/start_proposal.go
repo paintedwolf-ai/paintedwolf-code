@@ -19,7 +19,14 @@ func SetPendingBlueprintLaunchPath(vars map[string]any, path string) map[string]
 		return vars
 	}
 	vars[sessionVarPendingBlueprintLaunchPath] = path
+	delete(vars, SessionVarBlueprintLaunching)
 	return vars
+}
+
+// BlueprintLaunching marks a chat stored for a launch that has yet to arm it
+// with the blueprint or start its workflow.
+func BlueprintLaunching() map[string]any {
+	return map[string]any{SessionVarBlueprintLaunching: true}
 }
 
 func PendingBlueprintLaunchPath(vars map[string]any) string {
@@ -64,6 +71,7 @@ func ProposedWorkflow(vars map[string]any) (workflowID, version string, ok bool)
 const (
 	sessionVarWorkflowStartProposed      = "workflow_start_proposed"
 	sessionVarPendingBlueprintLaunchPath = "pending_blueprint_launch_path"
+	SessionVarBlueprintLaunching         = "blueprint_launching"
 )
 
 func ProposedPresetID(vars map[string]any) string {

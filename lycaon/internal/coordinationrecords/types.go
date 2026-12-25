@@ -208,11 +208,11 @@ func Bind(target *recordrelations.Readers, deps Deps) {
 		target.Workers = recordrelations.CompleteReader(deps.readWorkers)
 		target.WorkerRounds = recordrelations.CompleteReader(deps.readWorkerRounds)
 		target.WorkerReports = recordrelations.CompleteReader(deps.readWorkerReports)
-		target.WorkerPaths = recordrelations.CompleteReader(deps.readWorkerPaths)
-		target.PathReservations = recordrelations.CompleteReader(deps.readPathReservations)
+		target.WorkerPaths = deps.readWorkerPaths
+		target.PathReservations = deps.readPathReservations
 	}
 	if deps.Overlays != nil {
-		target.OverlayPaths = recordrelations.CompleteReader(deps.readOverlayPaths)
+		target.OverlayPaths = deps.readOverlayPaths
 	}
 	if deps.Findings != nil {
 		target.SharedFindings = recordrelations.CompleteReader(deps.readSharedFindings)
@@ -220,14 +220,14 @@ func Bind(target *recordrelations.Readers, deps Deps) {
 	if deps.Reviews != nil {
 		target.ReviewRuns = recordrelations.CompleteReader(deps.readReviewRuns)
 		target.ReviewAssignments = recordrelations.CompleteReader(deps.readReviewAssignments)
-		target.ReviewSubjects = recordrelations.CompleteReader(deps.readReviewSubjects)
+		target.ReviewSubjects = deps.readReviewSubjects
 	}
 	if deps.Costs != nil {
 		target.Costs = recordrelations.CompleteReader(deps.readCosts)
 		target.CostPricing = recordrelations.CompleteReader(deps.readCostPricing)
 	}
 	if deps.WorkflowResolver != nil || deps.WorkflowDrafts != nil || deps.WorkflowTemplates != nil {
-		target.Workflows = recordrelations.CompleteReader(deps.readWorkflows)
+		target.Workflows = deps.readWorkflows
 	}
 	if deps.WorkflowRuns != nil {
 		target.WorkflowRunDetails = recordrelations.CompleteReader(deps.readWorkflowRunDetails)

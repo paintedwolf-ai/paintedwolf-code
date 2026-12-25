@@ -4,24 +4,23 @@ package exec
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"os/exec"
 	"os/signal"
-	"strconv"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/installbinding"
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/sandboxmark"
 	"github.com/lycaon/lycaon/internal/workcount"
-	"golang.org/x/sys/unix"
 )
 
 // reaperWriteTimeout bounds a registration so a stalled companion never blocks a launch.
@@ -157,69 +156,9 @@ const reaperDrainTimeout = 5 * time.Second
 func RunReaper(in io.Reader) int {
 	// Only the engine's exit ends reaping, so stray signals are ignored.
 	signal.Ignore(syscall.SIGINT, syscall.SIGHUP, syscall.SIGTERM)
-	closeInheritedDescriptors()
+	descriptors.CloseInherited()
 	reap(in)
 	return 0
-}
-
-// closeInheritedDescriptors drops what the engine's own parent left open
-// without close-on-exec; the runtime marks every descriptor it opens, so only
-// those strays lack it. Standard streams stay.
-func closeInheritedDescriptors() {
-	var limit unix.Rlimit
-	if unix.Getrlimit(unix.RLIMIT_NOFILE, &limit) != nil {
-		limit.Cur = 0
-	}
-	for _, fd := range inheritedDescriptorCandidates(listDescriptorDir, limit.Cur) {
-		closeInheritedDescriptor(fd)
-	}
-}
-
-// descriptorDirs list open descriptors; Linux may expose only the second.
-var descriptorDirs = []string{"/dev/fd", "/proc/self/fd"}
-
-// maxDescriptorProbe bounds the blind scan when no descriptor directory is
-// readable, so a huge RLIMIT_NOFILE cannot delay reaping.
-const maxDescriptorProbe = 1 << 16
-
-func listDescriptorDir(path string) ([]string, error) {
-	dir, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	names, readErr := dir.Readdirnames(-1)
-	return names, errors.Join(readErr, dir.Close())
-}
-
-// inheritedDescriptorCandidates lists descriptors above the standard streams
-// from the first readable descriptor directory, or probes up to the smaller of
-// the soft limit and maxDescriptorProbe.
-func inheritedDescriptorCandidates(list func(string) ([]string, error), softLimit uint64) []int {
-	for _, path := range descriptorDirs {
-		names, err := list(path)
-		if err != nil {
-			continue
-		}
-		var fds []int
-		for _, name := range names {
-			if fd, err := strconv.Atoi(name); err == nil && fd > 2 {
-				fds = append(fds, fd)
-			}
-		}
-		return fds
-	}
-	bound := min(softLimit, maxDescriptorProbe)
-	var fds []int
-	for fd := uint64(3); fd < bound; fd++ {
-		fds = append(fds, int(fd))
-	}
-	return fds
-}
-
-func closeInheritedDescriptor(fd int) {
-	if flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err == nil && flags&unix.FD_CLOEXEC == 0 {
-		_ = unix.Close(fd)
-	}
 }
 
 // reap blocks until in closes, then kills what is still tracked and removes
@@ -232,13 +171,16 @@ func reapWithOps(in io.Reader, ops reaperOps) {
 	entries := readReaperEntriesWithOps(in, ops)
 	var killed []osprocess.Incarnation
 	var dirs, marks []string
+	unaccounted := false
 	for _, entry := range entries {
 		switch entry.kind {
 		case reaperDir:
 			dirs = append(dirs, entry.path)
 		case reaperMark:
 			marks = append(marks, entry.path)
-			for _, inc := range ops.markedProcesses(entry.path) {
+			marked, err := ops.markedProcesses(entry.path)
+			unaccounted = unaccounted || err != nil
+			for _, inc := range marked {
 				if ops.signalProcess(inc, syscall.SIGKILL) == nil {
 					killed = appendIncarnation(killed, inc)
 				}
@@ -252,10 +194,14 @@ func reapWithOps(in io.Reader, ops reaperOps) {
 				killed = appendIncarnation(killed, entry.leader)
 			}
 		case reaperGroup:
-			killed = reapGroupEntry(entry, ops, killed)
+			var complete bool
+			killed, complete = reapGroupEntry(entry, ops, killed)
+			unaccounted = unaccounted || !complete
 		}
 	}
-	if len(dirs) == 0 && len(marks) == 0 {
+	// A process nobody could identify may still use any of them. What stays is
+	// removed once this boot has ended (RemoveEndedWork).
+	if unaccounted || (len(dirs) == 0 && len(marks) == 0) {
 		return
 	}
 	awaitSignalledGone(killed, ops.incarnationAlive, reaperDrainTimeout)
@@ -267,13 +213,45 @@ func reapWithOps(in io.Reader, ops reaperOps) {
 	}
 }
 
-func reapGroupEntry(entry *reaperEntry, ops reaperOps, killed []osprocess.Incarnation) []osprocess.Incarnation {
-	targets := append([]osprocess.Incarnation(nil), entry.members...)
-	if witness, ok := aliveGroupWitness(entry, ops.incarnationAlive); ok {
-		for _, inc := range scanReaperSession(entry.leader.PID, witness, ops) {
-			targets = appendIncarnation(targets, inc)
-		}
+// sessionEnded reports whether a session whose known members are all gone is
+// proven to hold no other. Its ID is not reused while a member remains.
+func sessionEnded(leader osprocess.Incarnation, table processTable) bool {
+	if inc, alive := table.incarnationOf(leader.PID); alive && leader.Start > 0 && inc.Start != leader.Start {
+		return true
 	}
+	pids, status := table.sessionMembers(leader.PID)
+	return status == osprocess.SessionListingComplete &&
+		!slices.ContainsFunc(pids, func(pid int) bool { return pid != leader.PID })
+}
+
+// groupSurvivors returns the known and discovered members of a group's session
+// and whether a scan accounted for all of them.
+func groupSurvivors(entry *reaperEntry, ops reaperOps) ([]osprocess.Incarnation, bool) {
+	survivors := append([]osprocess.Incarnation(nil), entry.members...)
+	for range reapedStopMaxPasses {
+		witness, alive := aliveWitness(append([]osprocess.Incarnation{entry.leader}, survivors...), ops.incarnationAlive)
+		if !alive {
+			if sessionEnded(entry.leader, ops.processTable) {
+				return survivors, true
+			}
+			ops.stopPoll(reapedStopPollStep)
+			continue
+		}
+		members, outcome := scanSession(entry.leader.PID, witness, ops.processTable)
+		for _, inc := range members {
+			survivors = appendIncarnation(survivors, inc)
+		}
+		if outcome == scanValid {
+			return survivors, true
+		}
+		ops.stopPoll(reapedStopPollStep)
+	}
+	return survivors, false
+}
+
+// reapGroupEntry kills a group and reports whether it knew every member.
+func reapGroupEntry(entry *reaperEntry, ops reaperOps, killed []osprocess.Incarnation) ([]osprocess.Incarnation, bool) {
+	targets, complete := groupSurvivors(entry, ops)
 	if ops.incarnationAlive(entry.leader) {
 		if ops.signalGroup(entry.leader, syscall.SIGKILL) == nil {
 			killed = appendIncarnation(killed, entry.leader)
@@ -283,11 +261,11 @@ func reapGroupEntry(entry *reaperEntry, ops reaperOps, killed []osprocess.Incarn
 		}
 	}
 	for _, member := range targets {
-		if ops.signalMember(member, entry.leader.PID, syscall.SIGKILL) == nil {
+		if ops.signalSessionMember(member, entry.leader.PID, syscall.SIGKILL) == nil {
 			killed = appendIncarnation(killed, member)
 		}
 	}
-	return killed
+	return killed, complete
 }
 
 // awaitSignalledGone waits, within one shared bound, until no killed process

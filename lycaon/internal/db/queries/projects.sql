@@ -6,8 +6,7 @@ VALUES (?, ?, ?, ?, ?, ?, '{}', '{}');
 
 -- name: GetProjectByID :one
 SELECT id, name, last_opened_at, created_at, roots_generation, starred,
-       cover_artifact_id, cover_root_session_id, cover_source, cover_updated_at, trust_enabled, trust_read_baseline,
-       promotion_residual_code, promotion_residual_path
+       cover_artifact_id, cover_root_session_id, cover_source, cover_updated_at, trust_enabled, trust_read_baseline
 FROM projects
 WHERE id = ?;
 
@@ -30,8 +29,6 @@ SELECT
     p.cover_updated_at,
     p.trust_enabled,
     p.trust_read_baseline,
-    p.promotion_residual_code,
-    p.promotion_residual_path,
     (SELECT COUNT(*) FROM sessions s
      WHERE s.project_id = p.id AND s.parent_session_id IS NULL
        AND s.archived_at IS NULL) +
@@ -56,8 +53,6 @@ SELECT
     p.cover_updated_at,
     p.trust_enabled,
     p.trust_read_baseline,
-    p.promotion_residual_code,
-    p.promotion_residual_path,
     (SELECT COUNT(*) FROM sessions s
      WHERE s.project_id = p.id AND s.parent_session_id IS NULL
        AND s.archived_at IS NULL) +
@@ -228,42 +223,32 @@ WHERE id = ? AND project_id = ? AND kind = 'draft';
 INSERT INTO project_promotions (
     project_id, root_id, source_path, destination_path, stage_path,
     reservation_path, init_git, phase, source_sha256, manifest_sha256,
-    last_error, created_at, updated_at, draft_identity, draft_moved, recovery_code
-) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', '', '', '', ?, ?, '', 0, '');
+    created_at, updated_at, destination_identity, recovery_code
+) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', '', '', ?, ?, '', '');
 
 -- name: GetProjectPromotion :one
 SELECT project_id, root_id, source_path, destination_path, stage_path,
        reservation_path, init_git, phase, source_sha256, manifest_sha256,
-       last_error, created_at, updated_at, draft_identity, draft_moved, recovery_code
+       created_at, updated_at, destination_identity, recovery_code
 FROM project_promotions
 WHERE project_id = ?;
 
 -- name: ListProjectPromotions :many
 SELECT project_id, root_id, source_path, destination_path, stage_path,
        reservation_path, init_git, phase, source_sha256, manifest_sha256,
-       last_error, created_at, updated_at, draft_identity, draft_moved, recovery_code
+       created_at, updated_at, destination_identity, recovery_code
 FROM project_promotions
 ORDER BY created_at;
 
 -- name: AdvanceProjectPromotion :execrows
 UPDATE project_promotions
-SET phase = ?, source_sha256 = ?, manifest_sha256 = ?, recovery_code = ?, last_error = ?, updated_at = ?
+SET phase = ?, source_sha256 = ?, manifest_sha256 = ?, recovery_code = ?, updated_at = ?
 WHERE project_id = ? AND phase = ?;
 
--- name: RecordProjectPromotionDraftIdentity :execrows
+-- name: CommitProjectPromotion :execrows
 UPDATE project_promotions
-SET draft_identity = ?, updated_at = ?
-WHERE project_id = ? AND phase = 'committed' AND draft_identity = '' AND draft_moved = 0;
-
--- name: MarkProjectPromotionDraftMoved :execrows
-UPDATE project_promotions
-SET draft_moved = 1, updated_at = ?
-WHERE project_id = ? AND phase = 'committed' AND draft_identity != '' AND draft_moved = 0;
-
--- name: SetProjectPromotionResidual :exec
-UPDATE projects
-SET promotion_residual_code = ?, promotion_residual_path = ?
-WHERE id = ?;
+SET phase = 'committed', destination_identity = ?, recovery_code = '', updated_at = ?
+WHERE project_id = ? AND phase = 'installed';
 
 -- name: DeleteProjectPromotion :exec
 DELETE FROM project_promotions

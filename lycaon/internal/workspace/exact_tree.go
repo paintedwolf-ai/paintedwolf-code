@@ -4,11 +4,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fssync"
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
@@ -37,7 +41,7 @@ func CopyTreeExact(ctx context.Context, source, destination string) error {
 	defer func() { _ = destinationRoot.Close() }()
 	if err := copyTreeExact(ctx, source, sourceRoot, destinationRoot); err != nil {
 		_ = destinationRoot.Close()
-		_ = os.RemoveAll(destination)
+		discardUnfinishedCopy(destination)
 		return err
 	}
 	return nil
@@ -111,6 +115,48 @@ func copyRegularFileExact(source, destination *os.Root, path string, mode os.Fil
 		return closeErr
 	}
 	return destination.Chmod(path, mode)
+}
+
+// FlushTree makes a complete tree stable on its volume: every file, then every
+// folder after its entries.
+func FlushTree(ctx context.Context, path string) error {
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	directories := []string{}
+	err = sandbox.SurveyWalk(ctx, path, sandbox.SurveyOptions{
+		IncludeHidden: true, IncludeEngineOverlay: true, IncludeVCSMetadata: true,
+	}, func(entry sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
+		rel := filepath.FromSlash(entry.Rel)
+		switch {
+		case entry.IsDir:
+			directories = append(directories, rel)
+			return sandbox.SurveyContinue, nil
+		case entry.DirEntry.Type().IsRegular():
+			return sandbox.SurveyContinue, handToDrive(root, rel)
+		}
+		// A symbolic link is stored with its folder.
+		return sandbox.SurveyContinue, nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, rel := range slices.Backward(directories) {
+		if err := handToDrive(root, rel); err != nil {
+			return err
+		}
+	}
+	return fseffect.SyncDirectory(root, ".")
+}
+
+func handToDrive(root *os.Root, path string) error {
+	file, err := root.Open(path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(fssync.Drive(file), file.Close())
 }
 
 // TreeSHA256 hashes paths, types, permissions, symlink targets, and file bytes.

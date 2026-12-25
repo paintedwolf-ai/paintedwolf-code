@@ -27,7 +27,10 @@ func (b *BranchService) stackedParentCheckpoint(ctx context.Context, task *api.W
 	if baseID == "" {
 		return "", nil
 	}
-	base, ok := b.store.getTask(ctx, baseID)
+	base, ok, err := b.store.readTask(ctx, baseID)
+	if err != nil {
+		return "", fmt.Errorf("%w: %s: %w", ErrWorkerBranchUnread, baseID, err)
+	}
 	if !ok || base == nil {
 		return "", fmt.Errorf("base overlay %q is unavailable", baseID)
 	}
@@ -43,7 +46,8 @@ func (b *BranchService) stackedParentCheckpoint(ctx context.Context, task *api.W
 	}
 	result, _ := lineage.Result(baseID)
 	if !result.Status.IsInFlight() || result.CheckpointID != "" {
-		return lineage.BuildOn(baseID)
+		point, _, err := lineage.BuildOn(baseID)
+		return point, err
 	}
 	overlay := strings.TrimSpace(base.WorkspaceOverlayPath)
 	if overlay == "" {

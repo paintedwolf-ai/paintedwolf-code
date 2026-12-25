@@ -14,10 +14,9 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workerplacement"
 )
-
-var sharedBranchViews sync.Map // map[string]branchViewState
 
 // ErrWorkspaceStorageExhausted identifies a branch write that failed because
 // the central application-data volume cannot accept more data.
@@ -138,6 +137,29 @@ type Binding struct {
 	View        *adapter.PreparedView
 	Adapter     adapter.Adapter
 	Preparation Preparation
+	// Removal says what the job store has about a branch to be removed. It is asked once nobody else can
+	// change the branch. A branch that no job names has none.
+	Removal func(context.Context) (RemovalGrounds, error)
+	// Recovered is called on removal when work went to the recovery folder, before the branch goes. Its
+	// error keeps the branch.
+	Recovered func(*recovery.InterruptedWorkingRecord) error
+}
+
+// RemovalGrounds is what the job store says about a branch to be removed.
+type RemovalGrounds struct {
+	// InUse says that a job runs in the branch, or that a worker's next round will.
+	InUse bool
+	// Unsealed is set for a tree whose changes no overlay holds.
+	Unsealed *UnsealedBaseline
+	// DecidedCheckpoint is the branch's checkpoint that was landed or rejected.
+	DecidedCheckpoint string
+}
+
+// UnsealedBaseline names the base of a tree of an earlier format, which records none of its own.
+type UnsealedBaseline struct {
+	Path string
+	// Primary qualifies changed paths when the branch recorded no layout.
+	Primary projectroot.RootRef
 }
 
 // Preparation records where a worker's branch was placed and what building its view did. It is
@@ -171,14 +193,22 @@ type Manager struct {
 	selector     *adapter.Selector
 	recovery     *recovery.Coordinator
 	incarnations *branchgen.Registry
-	viewsMu      sync.Mutex
-	views        map[string]branchViewState
+	views        branchViews
+	claims       branchClaims
 	privateGit   *privategit.Manager
+	workMoved    WorkMoved
 
 	layeredOnce sync.Once
 	services    *layeredServices
 	servicesErr error
 }
+
+// WorkMoved hears that what only a branch held is elsewhere: in the record of the recovery folder, or in
+// checkpoints when there is none. It hears so before the branch goes, and its error keeps the branch.
+type WorkMoved func(ctx context.Context, branch string, record *recovery.InterruptedWorkingRecord) error
+
+// ReportMovedWork names who hears of moved work.
+func (m *Manager) ReportMovedWork(report WorkMoved) { m.workMoved = report }
 
 // NewManager creates worker sandboxes with the selected adapters.
 func NewManager(branchRoot string, selector *adapter.Selector, filesystem Filesystem) *Manager {
@@ -193,14 +223,18 @@ func NewManager(branchRoot string, selector *adapter.Selector, filesystem Filesy
 	if registry, err := workerplacement.Load(stateRoot); err == nil {
 		workerplacement.Publish(registry)
 	}
-	return &Manager{
+	m := &Manager{
 		branchRoot:   branchRoot,
 		stateRoot:    stateRoot,
 		selector:     selector,
 		filesystem:   filesystem,
 		incarnations: branchgen.New(),
-		views:        make(map[string]branchViewState),
+		views:        branchViews{byRoot: make(map[string]branchViewState)},
+		claims:       branchClaims{byRoot: make(map[string]branchClaimRecord)},
+		workMoved:    func(context.Context, string, *recovery.InterruptedWorkingRecord) error { return nil },
 	}
+	m.takeBranchRoot()
+	return m
 }
 
 // BranchBase is the directory this manager keeps branches under.
@@ -233,12 +267,6 @@ func (m *Manager) WithRecovery(coord *recovery.Coordinator) *Manager {
 }
 
 func (m *Manager) recordBranchViews(branchRoot string, sel WorkspaceStrategySelection, views ...*adapter.PreparedView) {
-	m.viewsMu.Lock()
-	defer m.viewsMu.Unlock()
-	if m.views == nil {
-		m.views = make(map[string]branchViewState)
-	}
-	clean := filepath.Clean(branchRoot)
 	st := branchViewState{
 		selection: sel,
 		views:     append([]*adapter.PreparedView(nil), views...),
@@ -249,36 +277,21 @@ func (m *Manager) recordBranchViews(branchRoot string, sel WorkspaceStrategySele
 			st.writers = m.services.recovery
 		}
 	}
-	m.views[clean] = st
-	sharedBranchViews.Store(clean, st)
+	m.views.record(branchRoot, st)
 }
 
 func (m *Manager) lookupBranchViews(branchRoot string) (WorkspaceStrategySelection, *adapter.PreparedView, bool) {
-	m.viewsMu.Lock()
-	defer m.viewsMu.Unlock()
-	st, ok := m.views[filepath.Clean(branchRoot)]
+	st, ok := m.views.of(branchRoot)
 	if !ok || len(st.views) == 0 {
 		return WorkspaceStrategySelection{}, nil, false
 	}
 	return st.selection, st.views[0], true
 }
 
-// forgetBranchViews drops the record of views a claim settlement already released.
-func (m *Manager) forgetBranchViews(branchRoot string) {
-	key := filepath.Clean(branchRoot)
-	m.viewsMu.Lock()
-	delete(m.views, key)
-	m.viewsMu.Unlock()
-	sharedBranchViews.Delete(key)
-}
-
 // releaseBranchViews releases the adapter views recorded for a branch and names the ones it settled.
 // A view that fails stays recorded with its data in custody, and the caller keeps the branch.
 func (m *Manager) releaseBranchViews(branchRoot string) (map[string]bool, error) {
-	key := filepath.Clean(branchRoot)
-	m.viewsMu.Lock()
-	st, ok := m.views[key]
-	m.viewsMu.Unlock()
+	st, ok := m.views.of(branchRoot)
 	settled := make(map[string]bool, len(st.views))
 	if !ok || st.selection.Adapter == nil {
 		return settled, nil
@@ -301,16 +314,12 @@ func (m *Manager) releaseBranchViews(branchRoot string) (map[string]bool, error)
 			}
 		}
 	}
-	m.viewsMu.Lock()
-	defer m.viewsMu.Unlock()
 	if len(remaining) > 0 {
 		st.views = remaining
-		m.views[key] = st
-		sharedBranchViews.Store(key, st)
+		m.views.record(branchRoot, st)
 		return settled, errors.Join(errs...)
 	}
-	delete(m.views, key)
-	sharedBranchViews.Delete(key)
+	m.views.forget(branchRoot)
 	return settled, errors.Join(errs...)
 }
 
@@ -338,8 +347,7 @@ func LookupBranchPreparedView(branchRoot string) (*adapter.PreparedView, adapter
 	if err != nil {
 		return nil, adapter.AdapterFacts{}, "", false
 	}
-	if raw, ok := sharedBranchViews.Load(clean); ok {
-		st := raw.(branchViewState)
+	if st, ok := liveViews(clean); ok {
 		if len(st.views) > 0 && st.views[0] != nil {
 			v := st.views[0]
 			facts := v.Facts

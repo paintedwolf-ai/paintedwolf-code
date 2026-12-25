@@ -153,6 +153,8 @@ class Function:
         self._body = None
         self.calls = set(CALL.findall(text))
         self.skips = SKIP_TEXT.search(text) is not None
+        self.returns = BARE_RETURN.search(text) is not None
+        self.bindings = {}
 
     @property
     def body(self):

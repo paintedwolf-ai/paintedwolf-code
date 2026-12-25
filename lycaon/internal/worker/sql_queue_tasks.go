@@ -108,12 +108,21 @@ func (r *TaskReads) Get(jobID string) (*api.WorkerTask, bool) {
 	return r.Lookup(ctx, jobID)
 }
 
-// ReadTask loads the persisted task for workspace admission. Only an absent job
-// row returns false with no error; failures loading its scope remain errors.
+// ReadTask loads the persisted task for a decision that lasts. Only an absent
+// job row returns false with no error; Get reports a failed read the same way.
 func (r *TaskReads) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, sqlQueueGetTimeout)
 	defer cancel()
 	return r.store.readTask(ctx, jobID)
+}
+
+func (r *TaskReads) AttemptsSpent(ctx context.Context, jobID string) (int, bool, error) {
+	report, acceptedAt, err := latestAcceptedReport(ctx, r.store.queries, jobID)
+	if err != nil {
+		return 0, false, err
+	}
+	spent, err := r.store.queries.CountWorkerAttemptsAfter(ctx, db.CountWorkerAttemptsAfterParams{WorkerJobID: jobID, After: acceptedAt})
+	return int(spent), report != nil, err
 }
 
 // Lookup returns a task under the caller's context.

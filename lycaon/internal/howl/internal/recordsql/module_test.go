@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -338,10 +339,180 @@ func TestReadCacheKeyIsolatesCollidingAndTypedFilters(t *testing.T) {
 	}
 
 	// 3. Distinct types (TEXT '1' vs INTEGER 1) do not collide in readCacheKey.
-	if readCacheKey("main", "git_commits", map[string]any{"parent_count": "1"}) == readCacheKey("main", "git_commits", map[string]any{"parent_count": int64(1)}) {
+	if readCacheKey("main", "git_commits", recordrelations.Request{Equal: map[string]any{"parent_count": "1"}}) == readCacheKey("main", "git_commits", recordrelations.Request{Equal: map[string]any{"parent_count": int64(1)}}) {
 		t.Fatal("string \"1\" and int64(1) collided in readCacheKey")
 	}
-	if readCacheKey("main", "git_commits", map[string]any{"sha": "a subject:b"}) == readCacheKey("main", "git_commits", map[string]any{"sha": "a", "subject": "b"}) {
+	if readCacheKey("main", "git_commits", recordrelations.Request{Equal: map[string]any{"sha": "a subject:b"}}) == readCacheKey("main", "git_commits", recordrelations.Request{Equal: map[string]any{"sha": "a", "subject": "b"}}) {
 		t.Fatal("colliding string constraint sets produced equal readCacheKey")
+	}
+}
+
+// The reader is given a limit only when the first rows it reads are the first
+// rows of the answer.
+func TestLimitReachesTheReaderOnlyForTheWholeCondition(t *testing.T) {
+	newest := []recordrelations.Order{{Column: "commit_time", Desc: true}}
+	for _, tc := range []struct {
+		query string
+		want  *recordrelations.First
+	}{
+		{"SELECT sha FROM git_commits ORDER BY commit_time DESC LIMIT 5", &recordrelations.First{Count: 5, By: newest}},
+		{"SELECT sha FROM git_commits ORDER BY commit_time DESC LIMIT 5 OFFSET 2", &recordrelations.First{Count: 7, By: newest}},
+		{"SELECT sha FROM git_commits WHERE root_id = 'x' ORDER BY commit_time DESC, sha LIMIT 1", &recordrelations.First{Count: 1, By: append(slices.Clone(newest), recordrelations.Order{Column: "sha"})}},
+		{"SELECT sha FROM git_commits LIMIT 3", &recordrelations.First{Count: 3}},
+		{"SELECT sha FROM git_commits ORDER BY commit_time DESC", nil},
+		{"SELECT sha FROM git_commits ORDER BY commit_time DESC LIMIT -1", nil},
+		{"SELECT sha FROM git_commits WHERE subject LIKE 'x%' ORDER BY commit_time DESC LIMIT 5", nil},
+		{"SELECT sha FROM git_commits WHERE commit_time > 'a' LIMIT 5", nil},
+		{"SELECT sha FROM git_commits WHERE sha IN ('x', 'y') ORDER BY commit_time DESC LIMIT 5", nil},
+		{"SELECT sha FROM git_commits ORDER BY lower(commit_time) DESC LIMIT 5", nil},
+		{"SELECT max(commit_time) FROM git_commits LIMIT 1", nil},
+		{"SELECT DISTINCT subject FROM git_commits LIMIT 1", nil},
+		{"SELECT c.sha FROM git_commits c JOIN git_refs r ON r.sha = c.sha LIMIT 1", nil},
+		{"SELECT sha FROM git_commits UNION ALL SELECT sha FROM git_commits WHERE parent_count = 7 LIMIT 1", &recordrelations.First{Count: 1}},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			rec := &recorded{calls: map[recordrelations.Name]int{}, reqs: map[recordrelations.Name][]recordrelations.Request{}}
+			m, c := openRecords(t, rec)
+			m.Begin(t.Context())
+			_, err := drain(t.Context(), c, tc.query)
+			m.End()
+			testutil.FailErr(t, "run", err)
+			reqs := rec.reqs[recordrelations.GitCommits]
+			if len(reqs) == 0 {
+				t.Fatal("the reader was not asked")
+			}
+			for _, req := range reqs {
+				if !reflect.DeepEqual(req.First, tc.want) {
+					t.Fatalf("limit given to the reader = %+v, want %+v", req.First, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func TestReaderLearnsWhichColumnsAreRead(t *testing.T) {
+	rec := &recorded{calls: map[recordrelations.Name]int{}, reqs: map[recordrelations.Name][]recordrelations.Request{}}
+	m, c := openRecords(t, rec)
+	for _, tc := range []struct {
+		columns map[string]bool
+		reads   bool
+	}{
+		{nil, true},
+		{map[string]bool{"": true}, false},
+		{map[string]bool{"seq": true}, false},
+		{map[string]bool{"seq": true, "version_path": true}, true},
+	} {
+		rec.reqs[recordrelations.SourceChanges] = nil
+		m.Begin(t.Context())
+		m.SetReadColumns(map[string]map[string]bool{"source_changes": tc.columns})
+		_, err := drain(t.Context(), c, "SELECT count(*) FROM source_changes")
+		m.End()
+		testutil.FailErr(t, "count", err)
+		reqs := rec.reqs[recordrelations.SourceChanges]
+		if len(reqs) != 1 || reqs[0].Reads("version_path") != tc.reads {
+			t.Fatalf("columns %v reached the reader as %+v", tc.columns, reqs)
+		}
+	}
+}
+
+// Over generated bounds a statement returns what plain SQLite returns, and the
+// bound its reader is told never excludes a row the statement keeps.
+func TestLowerBoundsReachTheReader(t *testing.T) {
+	var asked recordrelations.Request
+	readers := &recordrelations.Readers{Output: func(_ context.Context, req recordrelations.Request) ([]recordrelations.OutputRow, []recordrelations.Incomplete, error) {
+		asked = req
+		rows := make([]recordrelations.OutputRow, 0, 9)
+		for i := range int64(9) {
+			rows = append(rows, recordrelations.OutputRow{Seq: i, Epoch: "e", TaskId: "t", Offset: i, EndOffset: i + 1, Text: "x"})
+		}
+		return rows, nil, nil
+	}}
+	m, c := openRecordsWithReaders(t, readers)
+	m.Begin(t.Context())
+	_, err := c.ExecContext(t.Context(), "CREATE TEMP TABLE plain AS SELECT * FROM output")
+	testutil.FailErr(t, "copy rows", err)
+	m.End()
+	count := func(relation, where string) (n int) {
+		t.Helper()
+		m.Begin(t.Context())
+		defer m.End()
+		testutil.FailErr(t, where, c.QueryRowContext(t.Context(), "SELECT count(*) FROM "+relation+" WHERE "+where).Scan(&n))
+		return n
+	}
+	for _, column := range []string{"end_offset", `"offset"`} {
+		for _, op := range []string{">", ">="} {
+			for _, bound := range []string{"-1", "0", "4", "9", "3.5", "'4'", "NULL"} {
+				for _, also := range []string{"", " AND end_offset > 2", " AND task_id = 't'"} {
+					where := column + " " + op + " " + bound + also
+					asked = recordrelations.Request{}
+					if got, want := count("output", where), count("temp.plain", where); got != want {
+						t.Fatalf("%s: %d rows, want %d", where, got, want)
+					}
+					for name, above := range asked.Above {
+						kept := count("temp.plain", where+fmt.Sprintf(" AND %q <= %d", name, above))
+						if kept != 0 {
+							t.Fatalf("%s: told %s above %d, which excludes %d kept rows", where, name, above, kept)
+						}
+					}
+					if _, told := asked.Above[strings.Trim(column, `"`)]; !told && (bound == "0" || bound == "4") && also != " AND end_offset > 2" {
+						t.Fatalf("%s: the reader was not told its bound: %+v", where, asked)
+					}
+				}
+			}
+		}
+	}
+}
+
+// The reader stops at any limit it is told, so a limit told beside a lower
+// bound would lose rows that the statement keeps.
+func TestABoundedStatementKeepsItsLimitFromTheReader(t *testing.T) {
+	var asked recordrelations.Request
+	readers := &recordrelations.Readers{Output: func(_ context.Context, req recordrelations.Request) ([]recordrelations.OutputRow, []recordrelations.Incomplete, error) {
+		asked = req
+		rows := make([]recordrelations.OutputRow, 0, 9)
+		for i := range int64(9) {
+			rows = append(rows, recordrelations.OutputRow{Seq: i, Epoch: "e", TaskId: "t", Offset: i, EndOffset: i + 1, Text: "x"})
+		}
+		if req.First != nil {
+			if len(req.First.By) > 0 && req.First.By[0].Desc {
+				slices.Reverse(rows)
+			}
+			rows = rows[:min(req.First.Count, int64(len(rows)))]
+		}
+		return rows, nil, nil
+	}}
+	m, c := openRecordsWithReaders(t, readers)
+	m.Begin(t.Context())
+	_, err := c.ExecContext(t.Context(), "CREATE TEMP TABLE plain AS SELECT * FROM output")
+	testutil.FailErr(t, "copy rows", err)
+	m.End()
+	offsets := func(relation, rest string) (got []int64) {
+		t.Helper()
+		m.Begin(t.Context())
+		defer m.End()
+		rows, err := c.QueryContext(t.Context(), `SELECT "offset" FROM `+relation+rest)
+		testutil.FailErr(t, rest, err)
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var offset int64
+			testutil.FailErr(t, "scan "+rest, rows.Scan(&offset))
+			got = append(got, offset)
+		}
+		testutil.FailErr(t, "read "+rest, rows.Err())
+		return got
+	}
+	for _, where := range []string{"", ` WHERE "offset" > 4`, ` WHERE "offset" >= 4`, ` WHERE "offset" > 2 AND end_offset > 5`, ` WHERE task_id = 't' AND "offset" > 4`} {
+		for _, order := range []string{"", ` ORDER BY "offset"`, ` ORDER BY "offset" DESC`} {
+			for _, limit := range []string{" LIMIT 3", " LIMIT 3 OFFSET 2", " LIMIT 20"} {
+				rest := where + order + limit
+				asked = recordrelations.Request{}
+				if got, want := offsets("output", rest), offsets("temp.plain", rest); !slices.Equal(got, want) {
+					t.Fatalf("%s: rows %v, want %v", rest, got, want)
+				}
+				if bounded := where != ""; bounded != (len(asked.Above) > 0) || bounded == (asked.First != nil) {
+					t.Fatalf("%s: the reader was told %+v", rest, asked)
+				}
+			}
+		}
 	}
 }

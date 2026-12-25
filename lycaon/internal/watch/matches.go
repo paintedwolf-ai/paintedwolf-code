@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,15 +19,19 @@ import (
 
 // MatchInput describes one producer observation to record against a watch.
 type MatchInput struct {
-	Alternative           int
-	SourceKind            string
-	OccurrenceID          string
-	Outcome               awaitstore.Outcome
-	Evidence              map[string]any
-	RetainedRef           string
-	Restricted            bool
+	Alternative  int
+	SourceKind   string
+	OccurrenceID string
+	Outcome      awaitstore.Outcome
+	Evidence     map[string]any
+	RetainedRef  string
+	Restricted   bool
+	// SourceLost ends the watch with this match, which says why.
+	SourceLost            bool
 	ClaimPresentation     bool
 	ParentGenerationGuard *awaitstore.ParentGenerationGuard
+	// decision is set for a match that stands only while its decision is open.
+	decision *decisionRef
 }
 
 // matchInput records full completion evidence on either side of watch
@@ -76,7 +82,7 @@ func recordObservation(ctx context.Context, s *Store, watchID string, input Matc
 	if err != nil {
 		return RecordedMatch{}, false, err
 	}
-	allowed, _, authorityErr := checkWatchAuthority(s, ctx, checked)
+	allowed, _, authorityErr := checkWatchAuthority(s, ctx, checked, input.SourceKind)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return RecordedMatch{}, false, err
@@ -118,6 +124,9 @@ func recordObservation(ctx context.Context, s *Store, watchID string, input Matc
 		return RecordedMatch{}, false, err
 	}
 	if err := verifyWatchParentGenerationTx(ctx, tx, input.ParentGenerationGuard); err != nil {
+		return RecordedMatch{}, false, err
+	}
+	if stands, err := decisionStandsTx(ctx, tx, input); err != nil || !stands {
 		return RecordedMatch{}, false, err
 	}
 
@@ -222,11 +231,13 @@ func (s *Store) RecordProcessCompletion(ctx context.Context, sessionID string, f
 		return ProcessPresentationOutcome{}, fmt.Errorf("process completion for %s has no outcome", handle)
 	}
 	var res ProcessPresentationOutcome
+	var failed []error
 	for _, reg := range targets {
 		var decision PresentationDecision
 		match, ok, err := recordObservation(ctx, s, reg.WatchID, fact.matchInput(handle, occ), map[string]string{"process_done:" + handle: occ}, &decision)
 		if err != nil {
-			return res, err
+			failed = append(failed, err)
+			continue
 		}
 		if decision.AlreadyAdmitted {
 			res.Claimed = true
@@ -240,33 +251,24 @@ func (s *Store) RecordProcessCompletion(ctx context.Context, sessionID string, f
 			res.Claimed = true
 		}
 	}
-	return res, nil
+	return res, errors.Join(failed...)
 }
 
 func matchingProcessWatches(s *Store, ctx context.Context, sessionID, handle string) ([]Registration, error) {
-	rows, err := s.db.QueryContext(ctx,
+	watches, err := queryRegistrations(ctx, s, s.db,
 		`SELECT `+registrationColumns+` FROM watch_registrations WHERE session_id = ? AND state = 'live' ORDER BY seq ASC`, sessionID)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
 	var matched []Registration
-	for rows.Next() {
-		reg, err := scanRegistration(rows)
-		if err != nil {
-			return nil, err
-		}
-		for _, c := range reg.Conditions {
-			if c.Kind != ConditionProcessDone {
-				continue
-			}
-			if len(c.Handles) == 0 || containsHandle(c.Handles, handle) {
-				matched = append(matched, reg)
-				break
-			}
+	for _, reg := range watches {
+		if slices.ContainsFunc(reg.Conditions, func(c awaitstore.Condition) bool {
+			return c.Kind == ConditionProcessDone && (len(c.Handles) == 0 || containsHandle(c.Handles, handle))
+		}) {
+			matched = append(matched, reg)
 		}
 	}
-	return matched, rows.Err()
+	return matched, nil
 }
 
 func containsHandle(handles []string, want string) bool {
@@ -338,9 +340,12 @@ func insertMatchTx(ctx context.Context, tx *sql.Tx, watchID string, input MatchI
 	nextState := reg.Lifecycle.State
 	var nextOutcome any
 	var endedAt any
-	if !reg.Lifecycle.Repeat {
+	if input.SourceLost || !reg.Lifecycle.Repeat {
 		nextState = StateTerminal
 		nextOutcome = string(OutcomeCompleted)
+		if input.SourceLost {
+			nextOutcome = string(OutcomeSourceLost)
+		}
 		endedAt = nowStr
 	} else if reg.Lifecycle.Outcome != "" {
 		nextOutcome = string(reg.Lifecycle.Outcome)

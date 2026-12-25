@@ -12,7 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/tsparse"
-	"github.com/odvcencio/gotreesitter"
+	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
 )
 
 func boolPtr(v bool) *bool { return &v }
@@ -153,17 +153,15 @@ func TestAnalyzeTextParseReuseAndParity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			src := []byte(tc.src)
 
-			var parses int
-			ctx := tsparse.WithParseObserver(t.Context(), func(_ *gotreesitter.Language, _ []byte) {
-				parses++
-			})
+			var parses tsparsetest.Counter
+			ctx := parses.Count(t.Context())
 			got := fileoutline.AnalyzeText(ctx, tc.filename, src)
 
-			if tc.wantSingleParse && parses != 1 {
-				t.Fatalf("tsparse.Parse count = %d, want 1 (tree reuse failed)", parses)
+			if tc.wantSingleParse && parses.Load() != 1 {
+				t.Fatalf("tsparse.Parse count = %d, want 1 (tree reuse failed)", parses.Load())
 			}
-			if tc.wantZeroParses && parses != 0 {
-				t.Fatalf("tsparse.Parse count = %d, want 0", parses)
+			if tc.wantZeroParses && parses.Load() != 0 {
+				t.Fatalf("tsparse.Parse count = %d, want 0", parses.Load())
 			}
 
 			if !reflect.DeepEqual(got.Parses, tc.wantParses) {
@@ -178,7 +176,7 @@ func TestAnalyzeTextParseReuseAndParity(t *testing.T) {
 
 			// Verify exact parity with independent un-reused repomap + syntaxhealth calls.
 			detected := filekind.Detect(t.Context(), filekind.DetectReq{Filename: tc.filename, HeadSample: src, Mode: filekind.DepthDeep})
-			refTags, refTree := repomap.TagsFromBytesWithGrammar(t.Context(), tc.filename, src, detected.Grammar, repomap.NavigationFacts)
+			refTags, refTree := repomap.TagsFromBytesWithGrammar(t.Context(), tc.filename, src, detected.Grammar)
 			if refTree != nil {
 				refTree.Release()
 			}
@@ -228,14 +226,12 @@ func TestAnalyzeTextParseReuseConcurrentAndCanceled(t *testing.T) {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			var parses int
-			ctx := tsparse.WithParseObserver(t.Context(), func(_ *gotreesitter.Language, _ []byte) {
-				parses++
-			})
+			var parses tsparsetest.Counter
+			ctx := parses.Count(t.Context())
 			src := []byte(fmt.Sprintf("package p\nfunc Worker%d() int { return %d }\n", idx, idx))
 			got := fileoutline.AnalyzeText(ctx, fmt.Sprintf("concurrent_worker_%d.go", idx), src)
-			if parses != 1 {
-				t.Errorf("worker %d parses = %d, want 1", idx, parses)
+			if parses.Load() != 1 {
+				t.Errorf("worker %d parses = %d, want 1", idx, parses.Load())
 			}
 			if got.Parses == nil || !*got.Parses {
 				t.Errorf("worker %d Parses = %v, want true", idx, got.Parses)
@@ -249,13 +245,11 @@ func TestAnalyzeTextParseReuseConcurrentAndCanceled(t *testing.T) {
 
 	canceledCtx, cancel := context.WithCancel(t.Context())
 	cancel()
-	var canceledParses int
-	obsCanceled := tsparse.WithParseObserver(canceledCtx, func(_ *gotreesitter.Language, _ []byte) {
-		canceledParses++
-	})
-	canceledRes := fileoutline.AnalyzeText(obsCanceled, "canceled_reuse.go", []byte("package p\nfunc NeverParsed() {}\n"))
-	if canceledParses != 0 {
-		t.Fatalf("canceled AnalyzeText ran %d parses, want 0", canceledParses)
+	var canceledParses tsparsetest.Counter
+	countedCtx := canceledParses.Count(canceledCtx)
+	canceledRes := fileoutline.AnalyzeText(countedCtx, "canceled_reuse.go", []byte("package p\nfunc NeverParsed() {}\n"))
+	if canceledParses.Load() != 0 {
+		t.Fatalf("canceled AnalyzeText ran %d parses, want 0", canceledParses.Load())
 	}
 	if canceledRes.ParseFailure == nil || canceledRes.ParseFailure.Reason != "canceled" {
 		t.Fatalf("canceled AnalyzeText ParseFailure = %+v, want canceled", canceledRes.ParseFailure)

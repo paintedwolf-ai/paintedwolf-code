@@ -227,11 +227,15 @@ func TestPythonCatalogRenderersCartesianWitness(t *testing.T) {
 		}
 	}
 
-	// Full package help must enumerate every public distribution in the manifest.
-	help := pythoncatalog.RenderPackageHelp(manifest)
+	// The inventory command must enumerate every public distribution in the manifest.
+	inventory, err := pythoncatalog.ExecuteReadOnlyPip(manifest, []string{pythoncatalog.InventorySubcommand}, false)
+	contractcheck.FailErr(t, pythoncatalog.InventoryCommand, err)
+	if inventory.ExitStatus != 0 {
+		t.Errorf("%s: exit=%d stderr=%q", pythoncatalog.InventoryCommand, inventory.ExitStatus, inventory.Stderr)
+	}
 	for _, d := range publicDists {
-		if !strings.Contains(help, d.Name) {
-			t.Errorf("RenderPackageHelp omitted public distribution %q", d.Name)
+		if !strings.Contains(inventory.Stdout, d.Name) {
+			t.Errorf("%s omitted public distribution %q", pythoncatalog.InventoryCommand, d.Name)
 		}
 	}
 
@@ -243,8 +247,8 @@ func TestPythonCatalogRenderersCartesianWitness(t *testing.T) {
 	if got := pythoncatalog.RenderTargetedHelp(manifest, first.Name, false); !strings.Contains(got, first.Name) {
 		t.Errorf("RenderTargetedHelp(%q) missing package name:\n%s", first.Name, got)
 	}
-	if got := pythoncatalog.RenderTargetedHelp(manifest, "zz_nonexistent_capability_xyz", false); !strings.Contains(got, "python -m pip list") {
-		t.Errorf("RenderTargetedHelp(miss) missing pip list fallback:\n%s", got)
+	if got := pythoncatalog.RenderTargetedHelp(manifest, "zz_nonexistent_capability_xyz", false); !strings.Contains(got, pythoncatalog.InventoryCommand) {
+		t.Errorf("RenderTargetedHelp(miss) does not lead to %q:\n%s", pythoncatalog.InventoryCommand, got)
 	}
 
 	// Curated examples: every example whose distribution/stdlib is present in manifest is discoverable.

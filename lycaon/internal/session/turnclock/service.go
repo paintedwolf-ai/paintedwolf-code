@@ -46,7 +46,7 @@ func (m *Service) Begin(ctx context.Context, sessionID string, newUserTurn bool)
 	if opens {
 		progress.OpenTurn(root)
 	} else {
-		m.restoreTurnClock(ctx, root)
+		m.resumeTurnClock(ctx, root)
 	}
 	started := progress.TurnStarted(root)
 	// This run succeeds the session's finished waits; the clock never paused
@@ -76,7 +76,7 @@ func (m *Service) Lease(ctx context.Context, sessionID, activityID string, activ
 		return
 	}
 	// A wait re-armed after a restart accrues onto the durable clock.
-	m.restoreTurnClock(ctx, root)
+	m.resumeTurnClock(ctx, root)
 	if progress.LeaseOpened(root, activityID, sessionID) {
 		m.recordTurnClock(ctx, root)
 	}
@@ -115,9 +115,11 @@ func (m *Service) Anchor(ctx context.Context, sessionID, openingMessageID string
 
 // Read returns a root session's visible user turn clock, restoring the
 // durable clock when this process has not run the session.
-func (m *Service) Read(ctx context.Context, root string) api.TurnClock {
-	m.restoreTurnClock(ctx, root)
-	return progress.TurnClockWire(root, progress.Clock(root))
+func (m *Service) Read(ctx context.Context, root string) (api.TurnClock, error) {
+	if err := m.restoreTurnClock(ctx, root); err != nil {
+		return api.TurnClock{}, err
+	}
+	return progress.TurnClockWire(root, progress.Clock(root)), nil
 }
 
 // Wait pauses a session tree's work clock while one of its
@@ -169,21 +171,25 @@ func (m *Service) persistTurnClock(ctx context.Context, root string) {
 	}
 }
 
+// resumeTurnClock restores the durable clock for a run about to accrue to it.
+// The run goes ahead without it.
+func (m *Service) resumeTurnClock(ctx context.Context, root string) {
+	if err := m.restoreTurnClock(ctx, root); err != nil {
+		slog.WarnContext(ctx, "restore turn clock", "session_id", root, "error", err)
+	}
+}
+
 // restoreTurnClock seeds an unclocked root from its newest durable clock.
-func (m *Service) restoreTurnClock(ctx context.Context, root string) {
+func (m *Service) restoreTurnClock(ctx context.Context, root string) error {
 	if m == nil || (m.sessionStore == nil || m.turnStore == nil) || root == "" {
-		return
+		return nil
 	}
 	if current := progress.Clock(root); current.OpeningMessageID != "" || current.Running() || current.ActiveMs > 0 {
-		return
+		return nil
 	}
 	durable, ok, err := m.turnStore.LatestTurnClock(ctx, root)
-	if err != nil {
-		slog.WarnContext(ctx, "restore turn clock", "session_id", root, "error", err)
-		return
-	}
-	if !ok {
-		return
+	if err != nil || !ok {
+		return err
 	}
 	restored := progress.TurnClock{
 		OpeningMessageID: durable.OpeningMessageID,
@@ -194,6 +200,7 @@ func (m *Service) restoreTurnClock(ctx context.Context, root string) {
 		restored.SettledAt = *durable.SettledAt
 	}
 	progress.RestoreTurnClock(root, restored)
+	return nil
 }
 
 func optionalTime(t time.Time) *time.Time {

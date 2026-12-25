@@ -169,17 +169,12 @@ func createWorkerWorkspaceFromSources(
 	if err != nil {
 		return nil, SandboxLayout{}, err
 	}
-	releasePrep, err := AcquireBranchPreparation(ctx, jobID)
-	if err != nil {
-		return nil, SandboxLayout{}, err
-	}
-	defer releasePrep()
 	logicalRoot := m.jobRoot(keyPath, jobID)
-	release, err := acquireWorkspaceProvisionLock(ctx, logicalRoot)
+	hold, err := holdForPreparation(ctx, logicalRoot)
 	if err != nil {
 		return nil, SandboxLayout{}, err
 	}
-	defer release()
+	defer hold.Release()
 	if existing, err := m.completeBranch(logicalRoot, layout); err != nil {
 		return nil, SandboxLayout{}, err
 	} else if existing != "" {
@@ -197,20 +192,17 @@ func createWorkerWorkspaceFromSources(
 	if err := workerplacement.AssertOutsideRoots(branchRoot, placementRoots(layout.Roots, sources.Roots)); err != nil {
 		return nil, SandboxLayout{}, err
 	}
-	if branchRoot != logicalRoot {
-		releasePlaced, err := acquireWorkspaceProvisionLock(ctx, branchRoot)
-		if err != nil {
-			return nil, SandboxLayout{}, err
-		}
-		defer releasePlaced()
+	if err := hold.moveTo(ctx, branchRoot); err != nil {
+		return nil, SandboxLayout{}, err
 	}
-	binding, err := m.createPlacedSkeleton(ctx, logicalRoot, branchRoot, layout, jobID, decision)
+	binding, err := m.createPlacedSkeleton(ctx, hold, logicalRoot, layout, decision)
 	if err != nil {
 		return nil, SandboxLayout{}, err
 	}
 	binding.Preparation = placementPreparation(decision)
 	if err := snapshotSourceRoots(ctx, m, binding, sources.Roots, parentCheckpointID, decision); err != nil {
-		return nil, SandboxLayout{}, errors.Join(err, m.DestroyWorkerWorkspace(ctx, binding))
+		// The caller giving up is a reason to clear the unfinished tree, so it does not stop that.
+		return nil, SandboxLayout{}, errors.Join(err, m.destroyHeldBranch(context.WithoutCancel(ctx), hold, binding))
 	}
 	return binding, layout, nil
 }
@@ -309,7 +301,7 @@ func snapshotSourceRoots(ctx context.Context, m *Manager, binding *Binding, sour
 			UnreadableEntries: view.Materialize.UnreadableEntries, NotClonableReason: decision.Reason,
 		})
 		m.recordBranchViews(binding.Root, choice, view)
-		err = markSnapshotCompleteWithClaim(binding.Root, choice, view, cv, hints)
+		err = markSnapshotCompleteWithClaim(&m.claims, binding.Root, choice, view, cv, hints)
 		if err == nil {
 			m.advanceIncarnation(binding.Root)
 		}

@@ -57,7 +57,7 @@ func newExecutionStack(t *testing.T) (*session.Host, *SQLQueue, *LocalWorkerExec
 	wireExecutionCloseoutPolicy(t, mgr)
 	cfg := DefaultWorkersConfig()
 	queue.SetWorkersConfig(cfg)
-	exec := NewLocalWorkerExecutor(mgr.Workers, queue, mgr.Workspace, mgr.Submissions, mgr.Runner.Transcript, mgr.Runner.Execution, mgr.Workers.Cancel, mgr.Workers.Cancellations)
+	exec := NewLocalWorkerExecutor(mgr.Workers, queue, mgr.Workspace, mgr.Submissions, mgr.Runner.Transcript, mgr.Runner.Execution, mgr.WorkerRecords, mgr.Workers.Cancellations)
 	exec.SetPromptInjects(promptstest.InjectRenderer(t))
 	poller := NewLocalWorkerPoller(queue, queue.reads, exec, cfg, discardOutcomeRecorder{})
 	queue.SetRunningCancel(poller.Abort)

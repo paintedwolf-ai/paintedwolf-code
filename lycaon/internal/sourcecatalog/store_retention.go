@@ -463,9 +463,9 @@ func (c *Catalog) Drain(ctx context.Context) error {
 	c.mu.Lock()
 	var pending []<-chan struct{}
 	for _, rec := range c.records {
-		if rec.building {
-			rec.cancel()
-			pending = append(pending, rec.attempt.done)
+		if rec.build != nil {
+			rec.build.cancel()
+			pending = append(pending, rec.build.done)
 		}
 	}
 
@@ -551,7 +551,7 @@ type TreeStores struct {
 	gates  treeGates
 	broker *backgroundwork.Broker
 	// watch opens a root's change watch; nil leaves roots unwatched.
-	watch           func(context.Context, string)
+	watch           func(context.Context, string) error
 	Directories     *Directories
 	scopesMu        sync.RWMutex
 	scopes          ScopeProvider

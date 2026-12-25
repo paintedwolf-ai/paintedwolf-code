@@ -216,6 +216,21 @@ func (b BoundArgv) Operands() Fields {
 	return out
 }
 
+// LeadOperand splits the program or pattern operand that comes before the file
+// operands. lead is nil when one of the options supplies it or no operand does.
+func (b BoundArgv) LeadOperand(suppliedBy ...string) (lead *Field, files Fields) {
+	operands := b.Operands()
+	for _, key := range suppliedBy {
+		if _, ok := b.Last(key); ok {
+			return nil, operands
+		}
+	}
+	if len(operands) == 0 {
+		return nil, nil
+	}
+	return &operands[0], operands[1:]
+}
+
 // Options returns every non-global occurrence of the form keyed by its first spelling.
 func (b BoundArgv) Options(key string) []BoundOption {
 	return b.scoped(key, false)

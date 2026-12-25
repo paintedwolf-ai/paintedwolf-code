@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -76,6 +77,38 @@ func Lookup(name string) (Relation, bool) {
 // []byte or nil).
 type Request struct {
 	Equal map[string]any
+	// Above holds a lower bound per integer column: the statement keeps only
+	// rows whose value is greater. SQLite still filters, so a reader uses it
+	// only to tell whether rows it lost were asked for.
+	Above map[string]int64
+	// Stated names the columns of Equal whose value the statement itself
+	// contains, instead of only taking it from another relation's row.
+	Stated []string
+	// Columns names the columns the statement reads, or is nil when they are
+	// not known. A reader may leave any other column empty.
+	Columns map[string]bool
+	// First is set when the statement needs only the first rows of an order.
+	// SQLite still orders and limits the rows, so a reader may ignore it.
+	First *First
+}
+
+// Reads reports whether the statement may read a column.
+func (r Request) Reads(column string) bool { return r.Columns == nil || r.Columns[column] }
+
+// States reports whether the statement itself contains a column's value.
+func (r Request) States(column string) bool { return slices.Contains(r.Stated, column) }
+
+// First asks for the first Count rows ordered by By. Without By, any Count
+// rows answer the statement.
+type First struct {
+	Count int64
+	By    []Order
+}
+
+// Order is one column of an ORDER BY.
+type Order struct {
+	Column string
+	Desc   bool
 }
 
 // FilterRequiredError reports a read without a value it requires. Column is a

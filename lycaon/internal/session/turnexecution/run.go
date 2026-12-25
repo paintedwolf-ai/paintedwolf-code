@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/spendguard"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/submissionstate"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -38,11 +39,15 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	if err != nil {
 		return nil, err
 	}
-	releaseRuntime, err := m.Execution.BeginProject(sess.ProjectID)
+	releaseRuntime, err := m.Execution.BeginProject(ctx, sess)
 	if err != nil {
 		return nil, err
 	}
 	defer releaseRuntime()
+	// The project may have moved to another folder while the turn waited for it.
+	if sess, err = m.sessionStore.Get(ctx, id); err != nil {
+		return nil, err
+	}
 	if m.llmSvc != nil && m.llmSvc.Policy != nil {
 		policy, policyErr := m.llmSvc.Policy.GetForProjectRoots(m.Workspace.SettingsRoots(ctx, sess))
 		if policyErr != nil {
@@ -71,6 +76,7 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	if err != nil {
 		return nil, err
 	}
+	submissionstate.MarkTurnStored(ctx)
 	records := m.Coordinator.CoordinatorLoop().Outcomes.For(id)
 	ctx, outcome := actionoutcome.BeginTurn(ctx, records.Turns, id, turnExecution.Turn.ID)
 	outcome.RecoverNotice(&records.Notices, in.RecoveryContinuationID)

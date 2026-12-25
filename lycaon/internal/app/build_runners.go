@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"path/filepath"
 	"sync"
@@ -15,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/debugretention"
 	"github.com/lycaon/lycaon/internal/enginework"
+	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/scan"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
@@ -170,17 +170,6 @@ func reconcileStoreCoupledStorage(b *serveBuilder, ctx context.Context) error {
 		}
 	}
 	removedHost, hostErr := project.ReconcileHostStorage(b.storage.Directory, ids)
-	var residualErr error
-	for i := range projects {
-		if projects[i].Promotion != nil || projects[i].PromotionResidual == nil {
-			continue
-		}
-		if _, _, err := b.storage.Projects.ClearPromotionResidual(ctx, projects[i].ID); errors.Is(err, project.ErrPromotionResidualUnverified) {
-			slog.WarnContext(ctx, "project promotion residual could not be verified", "project_id", projects[i].ID, "err", err)
-		} else if err != nil {
-			residualErr = errors.Join(residualErr, fmt.Errorf("reconcile promotion residual %s: %w", projects[i].ID, err))
-		}
-	}
 	removedCheckpoints, checkpointErr := sessioncheckpoint.ReconcileRoots(b.storage.Directory, roots)
 	removedCatalogs, catalogErr := sourcecatalog.Process().Trees.ReconcileTreeStores(ctx)
 	var removedSandboxes int
@@ -188,18 +177,15 @@ func reconcileStoreCoupledStorage(b *serveBuilder, ctx context.Context) error {
 	if b.workerRuntime != nil {
 		removedSandboxes, sandboxErr = b.workerRuntime.ReconcileWorkerSandboxes(ctx, roots)
 	}
-	var removedSpills int
-	var spillErr error
-	if b.scanning != nil {
-		removedSpills, spillErr = scan.ReconcileSpills(ctx, b.storage.Directory, b.scanning.Store)
-	}
-	if removedHost+removedCheckpoints+removedCatalogs+removedSandboxes+removedSpills > 0 {
+	removedSpills, spillErr := scan.ReconcileSpills(ctx, b.storage.Directory, b.scanning.Store)
+	removedWork, workErr := exec.RemoveEndedWork()
+	if removedHost+removedCheckpoints+removedCatalogs+removedSandboxes+removedSpills+removedWork > 0 {
 		slog.InfoContext(ctx, "reconciled orphan store-coupled storage",
 			"host_trees", removedHost, "checkpoint_roots", removedCheckpoints,
 			"catalog_generations", removedCatalogs, "worker_sandboxes", removedSandboxes,
-			"scan_spills", removedSpills)
+			"scan_spills", removedSpills, "ended_process_work", removedWork)
 	}
-	return errors.Join(hostErr, residualErr, checkpointErr, catalogErr, sandboxErr, spillErr)
+	return errors.Join(hostErr, checkpointErr, catalogErr, sandboxErr, spillErr, workErr)
 }
 
 func (b *serveBuilder) registerRecovery(e bootrecovery.Entry) error {

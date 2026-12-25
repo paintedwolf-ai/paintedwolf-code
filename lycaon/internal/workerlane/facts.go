@@ -32,8 +32,8 @@ type Assignment struct {
 	// Reviewer binds the round to the sealed result SubjectResultID names.
 	Reviewer        bool
 	SubjectResultID string
-	// BaseJobID names the job whose result a stacked worker's first lane
-	// starts on.
+	// BaseJobID names the job whose result a stacked worker was asked to
+	// start on.
 	BaseJobID string
 }
 
@@ -55,7 +55,7 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, lineage *result
 	if err != nil {
 		return Facts{}, err
 	}
-	f.HasLane, f.Generation = hasLane, prep.BindingGeneration
+	f.HasLane, f.Generation, f.StartLeftOut = hasLane, prep.BindingGeneration, prep.StartLeftOut
 	if hasLane {
 		if f.RecoveryRequired, f.HoldersUnresolved, err = state.Readiness(ctx, prep.PreparationRef); err != nil {
 			return Facts{}, err
@@ -72,7 +72,7 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, lineage *result
 	}
 	if a.Write && !a.Reviewer {
 		if hasLane {
-			err = f.readLane(ctx, state, lineage, prep.PreparationRef, workerID, rounds)
+			err = f.readLane(ctx, state, lineage, prep.PreparationRef, workerID, a.BaseJobID, rounds)
 		} else if a.BaseJobID != "" {
 			err = f.readBase(ctx, lineage, checkpoints, a.BaseJobID)
 		}
@@ -120,7 +120,8 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, lineage *result
 // readBase finds where a first lane starts: the base result, or what remains of
 // it once changes it carries were rejected or landed.
 func (f *Facts) readBase(ctx context.Context, lineage *resultlineage.Lineage, checkpoints Checkpoints, baseJobID string) error {
-	start, err := lineage.BuildOn(baseJobID)
+	start, refused, err := lineage.BuildOn(baseJobID)
+	f.StartLeftOut = refused
 	if err != nil || start == "" {
 		return err
 	}
@@ -135,7 +136,7 @@ func (f *Facts) readBase(ctx context.Context, lineage *resultlineage.Lineage, ch
 }
 
 // readLane decides whether the next round can build on what the lane holds.
-func (f *Facts) readLane(ctx context.Context, state LaneState, lineage *resultlineage.Lineage, root, workerID string, rounds []workerrecords.Round) error {
+func (f *Facts) readLane(ctx context.Context, state LaneState, lineage *resultlineage.Lineage, root, workerID, baseJobID string, rounds []workerrecords.Round) error {
 	holds, err := state.Holds(ctx, root, func(checkpointID string) bool {
 		return slices.ContainsFunc(rounds, func(r workerrecords.Round) bool {
 			return r.SettledAt != "" && r.CheckpointID == checkpointID
@@ -146,6 +147,11 @@ func (f *Facts) readLane(ctx context.Context, state LaneState, lineage *resultli
 	}
 	if f.BuildFrom, f.LaneRefused, err = lineage.RestartPoint(holds[0]); err != nil {
 		return err
+	}
+	if f.LaneRefused && baseJobID != "" && !f.StartLeftOut {
+		if _, f.StartLeftOut, err = lineage.BuildOn(baseJobID); err != nil {
+			return err
+		}
 	}
 	held, known, err := lineage.ResultAt(holds[0])
 	f.LaneLanded = known && held.WorkerID == workerID && held.Status == api.WorkerMergeStatusMerged

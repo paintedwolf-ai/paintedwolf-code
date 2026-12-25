@@ -2,6 +2,7 @@ package wirespec
 
 import (
 	"fmt"
+	"go/token"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -99,6 +100,7 @@ type routeOperation struct {
 }
 
 type Route struct {
+	Registration         token.Pos
 	Method               string
 	Path                 string
 	OperationID          string

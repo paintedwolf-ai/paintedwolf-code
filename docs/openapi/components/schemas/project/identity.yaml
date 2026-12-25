@@ -43,7 +43,6 @@ components:
       - destination_path
       - init_git
       - phase
-      - last_error
       - updated_at
       additionalProperties: false
       properties:
@@ -56,29 +55,18 @@ components:
           enum: [queued, staged, installed, committed]
         recovery_code:
           type: string
-          enum: [draft_changed, destination_not_empty, cleanup_failed, removal_conflict, step_failed]
-          description: Typed recovery state when a promotion step stopped and kept its phase.
-        last_error:
+          enum: [draft_changed, destination_not_empty, cleanup_failed, step_failed, store_failed]
+          description: Typed reason why the promotion stopped and kept its phase.
+        waiting_for:
           type: string
+          enum: [chat, worker, changes, command, in_use]
+          description: What the save waits for while the project is in use.
         updated_at:
           type: string
           format: date-time
-    ProjectPromotionResidual:
-      x-go-generate: true
-      type: object
-      required:
-      - code
-      - path
-      additionalProperties: false
-      properties:
-        code:
-          type: string
-          enum: [unowned_draft_content]
-        path:
-          type: string
     Project:
       x-go-generate: true
-      x-go-field-order: ["id", "name", "roots", "outside_root_id", "roots_generation", "session_count", "starred", "is_draft", "promotion", "promotion_residual", "cover_artifact_id", "cover_root_session_id", "cover_source", "cover_updated_at", "last_activity_at", "last_opened_at", "created_at"]
+      x-go-field-order: ["id", "name", "roots", "outside_root_id", "roots_generation", "session_count", "starred", "is_draft", "promotion", "leftover_draft_path", "cover_artifact_id", "cover_root_session_id", "cover_source", "cover_updated_at", "last_activity_at", "last_opened_at", "created_at"]
       type: object
       required:
       - id
@@ -128,12 +116,9 @@ components:
           - $ref: "#/components/schemas/ProjectPromotion"
           - type: "null"
           description: Durable save-to-folder progress, or null when no transition is active.
-        promotion_residual:
-          x-go-type: "*ProjectPromotionResidual"
-          oneOf:
-          - $ref: "#/components/schemas/ProjectPromotionResidual"
-          - type: "null"
-          description: Typed residual state recorded when a completed promotion preserved unowned content at the old draft path.
+        leftover_draft_path:
+          type: string
+          description: The project's old draft folder after saving to a folder. Absent once it is known to be gone or empty.
         last_activity_at:
           type: [string, "null"]
           format: date-time

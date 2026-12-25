@@ -2,7 +2,7 @@
 
 A project is the durable identity and filesystem boundary for a body of work. It may begin as a draft, before a person has chosen a folder, and later gain attached folders without replacing its sessions.
 
-**See also:** [Architecture](architecture.md#core-vocabulary) · [Project overlay](project-overlay.md) · [Session](session.md) · [Tools](tools.md) · [Security](security.md) · [Den session switch](den.md#switching-sessions)
+**See also:** [Architecture](architecture.md#core-vocabulary) · [Project overlay](project-overlay.md) · [Session](session.md) · [Tools](tools.md) · [Chat databases](chat-databases.md) · [Security](security.md) · [Den session switch](den.md#switching-sessions)
 
 ---
 
@@ -39,19 +39,25 @@ The first submit gives the project one host-made root, the draft scratch root, l
 
 Promotion moves the scratch content into an empty folder the person chose. It records its phase before each step (validate, stage and hash, swap and verify, commit), so resuming after a crash finishes the interrupted step without stranding or duplicating content. Before commit, cancelling restores the folder to empty. Commit keeps the root id, so sessions and source history keep their identity.
 
+A step that cannot go on stays with its project: the host records which phase it stopped in and why, starts normally, and leaves every other project alone. The project shows the reason. The save belongs to the project: closing or reloading the window does not end it. A save that finds the project in use waits: the project says what it waits for, a chat, a worker, its changes or a running command, and the end of that starts the save. A chat is in use while it still has a message to run, also right after a start; a message the person holds back does not count. An open file does not hold up a save: its unsaved text belongs to the project and is written to the new folder. A waiting save can be cancelled. If the host's own records could not be written, that is no failed step and is not stored as one; the project says so while the app runs, and the next start goes on. **Retry** runs the same step again once its cause is gone. **Cancel** gives up the save and is offered until commit, because from then on the chosen folder is the project's root and only the old draft folder is left to remove.
+
+Before a phase is recorded, what it stands for is on the disk: the whole copy, then the names in the folder it was moved to. A power loss after the draft is gone therefore finds the copy.
+
+After commit, the host removes the draft, and only what it knows to be saved. The folder it installed must still be there with something in it; a folder that is gone, emptied or replaced by another leaves the draft untouched, and **Retry** goes on when it is back. If the old draft folder cannot be removed, the project names that folder with the way out: delete it by hand, then retry. The host moves the draft aside, checks that it still holds what was copied, and deletes it. If anything in it changed, or a crash left only part of it, the host deletes nothing more and the save ends, because the project already works in its folder. The project then asks the person to check the old draft folder and can show it. Nothing about it is stored: the project reads the folder itself, so the message goes away with the files. Deleting the project deletes that folder too.
+
 ### Attached and no-folder projects
 
 Attaching, renaming and reordering folders move no content: the host advances the root generation and rebuilds the project view. Detaching removes a root from future scope without reinterpreting evidence recorded while it existed. Detaching the last root leaves a no-folder project that keeps its history, sessions and overlay and loses only the file surface; a folder returns through ordinary attach, not promotion.
 
 ### Lifecycle mutations are exclusive against running work
 
-A transition could otherwise change a boundary under work that already read it. Each is refused with a machine code while another transition runs, a session is busy, a worker's result awaits landing or setting aside, or, for detach and delete, an unsaved document is in scope. Refusing rather than queueing lets the client say what holds the boundary. Detach and delete offer a forced route that stops the dependents and tells the person what was stopped.
+A transition could otherwise change a boundary under work that already read it. Each is refused with a machine code while another transition runs, a session is busy, a worker's result awaits landing or setting aside, or, for detach and delete, a command runs or a document is open in scope. Refusing rather than queueing lets the client say what holds the boundary. Detach and delete offer a forced route that stops the dependents and tells the person what was stopped. A message is not refused: its turn waits until the transition ends and then runs on the changed project. Stopping the chat ends that wait, and deleting the project refuses the turn.
 
 ## Root model
 
 Each root has a stable id, location, label and position; the first is primary, and a session may choose another for unqualified paths. Paths resolve through root identity because the same relative path can exist in several roots. Every root mutation advances a generation, so cached policy, trust and source inventories cannot outlive a changed boundary. Traversal is descriptor-relative and jailed, so a symlink cannot escape the tree.
 
-Each root's label also yields a stored variable name. Den, prompts and structured tool path fields use the label (`@label`); command programs see the folder as an unexported `$name` variable. Changing one folder never renames another's variable.
+Each root's label also yields a stored variable name. Den, prompts and structured tool path fields use the label (`@label`); command programs see the folder as an unexported `$name` variable. Changing one folder never renames another's variable. A folder's [chat databases](chat-databases.md#names-across-folder-changes) follow its id through a rename or promotion.
 
 Attaching and detaching are human-only, because project scope is authority, not agent preference. The draft scratch root is the one root the host creates itself.
 

@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
-	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/workscope"
 )
@@ -24,20 +23,23 @@ const (
 	defaultRootRecordLimit   = 8
 	defaultScopedRecordLimit = 24
 	// defaultByteBudget bounds retained entry text across both pools.
-	defaultByteBudget    = 192 << 20
-	maxRootBuildAttempts = 4
+	defaultByteBudget = 192 << 20
 )
 
-// detachedRefreshMaxWait bounds speculative refresh admission.
-const detachedRefreshMaxWait = 30 * time.Second
-
-// ErrRefreshUnresolved reports that bounded catalog refresh attempts ended
-// without settling a current generation.
+// ErrRefreshUnresolved reports a refresh that ended without settling a current
+// generation. The last complete generation, if any, comes with it.
 var ErrRefreshUnresolved = errors.New("source catalog refresh unresolved")
 
-type buildAttempt struct {
-	done          chan struct{}
-	unresolvedErr error
+// rootBuild is one build shared by every read waiting for it. It outlives them,
+// because its generation also serves later reads.
+type rootBuild struct {
+	// readers sets the build's admission priority while anyone waits.
+	readers backgroundwork.PriorityGroup
+	cancel  context.CancelFunc
+	done    chan struct{}
+	// snapshot and err are the result, readable once done is closed.
+	snapshot Snapshot
+	err      error
 }
 
 type record struct {
@@ -50,10 +52,9 @@ type record struct {
 	bytes               int64
 	stale               bool
 	mustAdvanceRevision bool
-	building            bool
-	attempt             *buildAttempt
-	cancel              context.CancelFunc
-	lastUsed            time.Time
+	// build is the build in flight, nil when there is none.
+	build    *rootBuild
+	lastUsed time.Time
 	// validatedAt is the last successful filesystem walk. It bounds reuse when
 	// watcher coverage is incomplete and epoch equality cannot prove freshness.
 	validatedAt time.Time
@@ -66,12 +67,12 @@ type record struct {
 
 // settle ends the record's build. The build context carries its caller's
 // values, such as an HTTP request and the host serving it; the record outlives both.
-func (r *record) settle(unresolvedErr error) {
-	r.building = false
-	r.cancel()
-	r.cancel = nil
-	r.attempt.unresolvedErr = unresolvedErr
-	close(r.attempt.done)
+func (r *record) settle(err error) {
+	build := r.build
+	r.build = nil
+	build.cancel()
+	build.snapshot, build.err = r.snapshot, err
+	close(build.done)
 }
 
 // ScopeProvider supplies walk budgets and traversal order without excluding paths.
@@ -92,9 +93,7 @@ type Catalog struct {
 	byteBudget  int64
 	now         func() time.Time
 	build       func(context.Context, []Root, walkPolicy) (Snapshot, error)
-	onJoinWait  func()
 	Literals    *LiteralSearch
-	Captures    *navcapture.CaptureIndex
 }
 
 type scopeRegistration struct {
@@ -149,7 +148,6 @@ func New() *Catalog {
 	catalog.Trees = &TreeStores{broker: backgroundwork.Process(), limit: defaultRootRecordLimit + defaultScopedRecordLimit}
 	catalog.Directories = &Directories{trees: catalog.Trees}
 	catalog.Trees.Directories = catalog.Directories
-	catalog.Captures = navcapture.NewCaptureIndex(catalog.Literals, backgroundwork.Process(), 0, 0)
 	return catalog
 }
 
@@ -276,7 +274,6 @@ type DeclarationQuery struct {
 	Extractor        declindex.DeclarationExtractor
 	Admits           func(relPath string) bool
 	AdmitsDir        func(relPath string) bool
-	AdmitsCacheKey   string
 	MaxFilesPerBatch int
 	MaxFileBytes     int64
 	WarmOnly         bool
@@ -451,21 +448,20 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 		capturedIdentity += policy.scope.Identity()
 	}
 	return declindex.Query{
-		ProjectID:      req.ProjectID,
-		RootID:         root.ID,
-		RootPath:       root.Path,
-		Scope:          toDeclScope(req.Scope),
-		SubtreePrefix:  req.SubtreePrefix,
-		Name:           req.Name,
-		Prefix:         req.Prefix,
-		Subseq:         req.Subseq,
-		FoldCase:       req.FoldCase,
-		Drafts:         req.Drafts,
-		Extractor:      req.Extractor,
-		Admits:         req.Admits,
-		AdmitsDir:      req.AdmitsDir,
-		AdmitsCacheKey: req.AdmitsCacheKey,
-		Boundary:       policy.boundaryPath,
+		ProjectID:     req.ProjectID,
+		RootID:        root.ID,
+		RootPath:      root.Path,
+		Scope:         toDeclScope(req.Scope),
+		SubtreePrefix: req.SubtreePrefix,
+		Name:          req.Name,
+		Prefix:        req.Prefix,
+		Subseq:        req.Subseq,
+		FoldCase:      req.FoldCase,
+		Drafts:        req.Drafts,
+		Extractor:     req.Extractor,
+		Admits:        req.Admits,
+		AdmitsDir:     req.AdmitsDir,
+		Boundary:      policy.boundaryPath,
 		OpenCleanIndex: func(openCtx context.Context) (declindex.CleanIndex, bool) {
 			// A subtree catalog settles its own epoch. It cannot prove an
 			// advance of the attached root before observer delivery.
@@ -565,27 +561,6 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 	}
 	root := cleaned[0]
 	return c.declManager().Enumerate(ctx, rootKey(req.ProjectID, root), c.toDeclQuery(ctx, req, root))
-}
-
-// QueryWarmDeclarationsWithSummary serves a single-snapshot warm declaration
-// aggregate summary and matching prefix rows when the root is already warm and clean.
-func (c *TreeStores) QueryWarmDeclarationsWithSummary(
-	ctx context.Context,
-	req DeclarationQuery,
-	extFields, lineNumber bool,
-) (declindex.WarmDeclarationPrefixResult, bool, error) {
-	if err := ctx.Err(); err != nil {
-		return declindex.WarmDeclarationPrefixResult{}, false, err
-	}
-	if c == nil {
-		return declindex.WarmDeclarationPrefixResult{}, false, nil
-	}
-	cleaned, err := cleanRoots([]Root{req.Root})
-	if err != nil {
-		return declindex.WarmDeclarationPrefixResult{}, false, err
-	}
-	root := cleaned[0]
-	return c.declManager().QueryWarmWithSummary(ctx, rootKey(req.ProjectID, root), c.toDeclQuery(ctx, req, root), extFields, lineNumber)
 }
 
 func (c *TreeStores) invalidateDeclarations(rootPath string, paths []string) {

@@ -2,10 +2,7 @@ package worker
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -15,42 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// CancelOwnership identifies the host-owned operation that won a job's
-// cancellation transition. When attached via WithCancelOwnership and the caller
-// wins CancelJob, the ownership record is inserted into worker_operations inside
-// the same SQLite transaction as the job's canceled status update.
-type CancelOwnership struct {
-	OperationID string
-	SessionID   string
-	Kind        string
-	BatchID     string
-}
-
-type cancelOwnershipContextKey struct{}
-
-// WithCancelOwnership attaches structured cancellation ownership metadata to ctx.
-func WithCancelOwnership(ctx context.Context, owner CancelOwnership) context.Context {
-	return context.WithValue(ctx, cancelOwnershipContextKey{}, owner)
-}
-
-func cancelOwnershipFromContext(ctx context.Context) (CancelOwnership, bool) {
-	if ctx == nil {
-		return CancelOwnership{}, false
-	}
-	owner, ok := ctx.Value(cancelOwnershipContextKey{}).(CancelOwnership)
-	if !ok {
-		return CancelOwnership{}, false
-	}
-	owner.OperationID = strings.TrimSpace(owner.OperationID)
-	owner.SessionID = strings.TrimSpace(owner.SessionID)
-	owner.Kind = strings.TrimSpace(owner.Kind)
-	owner.BatchID = strings.TrimSpace(owner.BatchID)
-	if owner.OperationID == "" || owner.SessionID == "" || owner.Kind == "" {
-		return CancelOwnership{}, false
-	}
-	return owner, true
-}
 
 // CancelJob finalizes a job as canceled (CAS on non-terminal status). A
 // non-empty keptCheckpoint keeps the stopped round's changes pending.
@@ -90,9 +51,6 @@ func (s *SQLStore) cancelJob(ctx context.Context, id string, result *api.WorkerR
 	})
 	if err != nil || n != 1 {
 		return n == 1, settlementOutcome{}, err
-	}
-	if err := recordCancelOwnership(ctx, q, id, completedAt); err != nil {
-		return false, settlementOutcome{}, err
 	}
 	// The delivery of a round that stopped to ask covers its question, not this outcome.
 	if err := q.ClearWorkerOutcomeDelivery(ctx, id); err != nil {
@@ -158,31 +116,6 @@ func (s *SQLStore) cancelJob(ctx context.Context, id string, result *api.WorkerR
 	}
 	s.notify()
 	return true, next, nil
-}
-
-// recordCancelOwnership stores the receipt of the operation ctx says is
-// canceling this job, if it names one.
-func recordCancelOwnership(ctx context.Context, q *db.Queries, jobID, completedAt string) error {
-	owner, ok := cancelOwnershipFromContext(ctx)
-	if !ok {
-		return nil
-	}
-	receipt, err := json.Marshal(struct {
-		BatchID string `json:"batch_id,omitempty"`
-		JobID   string `json:"job_id"`
-	}{BatchID: owner.BatchID, JobID: jobID})
-	if err != nil {
-		return err
-	}
-	sum := sha256.Sum256(receipt)
-	return q.InsertWorkerOperation(ctx, db.InsertWorkerOperationParams{
-		OperationID:   owner.OperationID,
-		SessionID:     owner.SessionID,
-		Kind:          owner.Kind,
-		RequestDigest: hex.EncodeToString(sum[:]),
-		ReceiptJson:   string(receipt),
-		CreatedAt:     completedAt,
-	})
 }
 
 // withholdUnadmittedOutcome marks a held job's outcome delivered when no round

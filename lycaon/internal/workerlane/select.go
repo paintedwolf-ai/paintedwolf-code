@@ -56,6 +56,9 @@ type Facts struct {
 	// BuildFrom is the newest checkpoint a new lane may start on, of what the
 	// lane or a stacked worker's base holds. Empty means current source.
 	BuildFrom string
+	// StartLeftOut reports that a new lane lacks the result the worker was started on, because a
+	// rejection took it out.
+	StartLeftOut bool
 	// LastResultID names the latest settled result that has changes, which a
 	// refresh or reset follows.
 	LastResultID string

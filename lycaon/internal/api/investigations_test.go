@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -79,7 +80,8 @@ func databaseFixture(t *testing.T) (*workerHistoryTestEnv, string, func(sid, sql
 		testutil.FailErr(t, "profile", err)
 		frozen, _, err := policy.FreezeCommandProfile(sandbox.WithSessionID(ctx, sid), profile)
 		testutil.FailErr(t, "freeze actor profile", err)
-		f := host.Workspace.DatabaseFrame(frozen, sess, profile)
+		f, err := host.Workspace.DatabaseFrame(frozen, sess, profile)
+		testutil.FailErr(t, "actor frame", err)
 		if f == nil || len(f.Entries()) != 1 {
 			t.Fatal("missing actor frame", profile)
 		}
@@ -357,7 +359,8 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 	profile, err := host.Profiles.PromptToolProfile(ctx, sess)
 	testutil.FailErr(t, "worker profile", err)
 	active := workercontext.WithJob(ctx, id)
-	frame := host.Workspace.DatabaseFrame(active, sess, profile)
+	frame, err := host.Workspace.DatabaseFrame(active, sess, profile)
+	testutil.FailErr(t, "worker frame", err)
 	if frame == nil || len(frame.Entries()) != 1 {
 		t.Fatal("missing worker frame")
 	}
@@ -399,14 +402,15 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 	}
 	// Settlement retires the active writer. Only the reviewed source remains.
 	denied(ctx)
-	if host.Workspace.DatabaseFrame(ctx, sess, profile) != nil {
+	if f, err := host.Workspace.DatabaseFrame(ctx, sess, profile); err != nil || f != nil {
 		t.Fatal("settled job retained command authority")
 	}
 	settled, found, err := e.tasks.ReadTask(ctx, id)
 	if err != nil || !found {
 		t.Fatalf("read settled task: found=%t err=%v", found, err)
 	}
-	review := host.Workspace.InvestigationFrame(ctx, sess, profile, settled)
+	review, err := host.Workspace.InvestigationFrame(ctx, sess, profile, settled)
+	testutil.FailErr(t, "settled frame", err)
 	if review == nil || len(review.Entries()) != 1 || review.Entries()[0].Key != keys[0] {
 		t.Fatal("settled worker lost its source for review")
 	}
@@ -425,10 +429,11 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 	_, err = e.queue.ClaimNext(ctx, worker.ClaimRequest{ClaimedBy: "runner", ExecutionTarget: wire.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim replacement", err)
 	denied(ctx)
-	if host.Workspace.DatabaseFrame(active, sess, profile) != nil {
+	if f, err := host.Workspace.DatabaseFrame(active, sess, profile); err != nil || f != nil {
 		t.Fatal("old job acquired replacement frame")
 	}
-	renewed := host.Workspace.DatabaseFrame(workercontext.WithJob(ctx, next), sess, profile)
+	renewed, err := host.Workspace.DatabaseFrame(workercontext.WithJob(ctx, next), sess, profile)
+	testutil.FailErr(t, "replacement frame", err)
 	if renewed == nil || len(renewed.Entries()) != 1 || renewed.Entries()[0].Key == keys[0] {
 		t.Fatal("replacement reused old authority")
 	}
@@ -436,9 +441,47 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 
 type changedDatabaseAttempt struct{ *worker.TaskReads }
 
-func (q changedDatabaseAttempt) DatabaseAssignment(ctx context.Context, project, parent, child, settled string) (string, int64, wire.WorkerStatus, bool) {
-	id, attempt, status, ok := q.TaskReads.DatabaseAssignment(ctx, project, parent, child, settled)
-	return id, attempt + 1, status, ok
+func (q changedDatabaseAttempt) DatabaseAssignment(ctx context.Context, project, parent, child, settled string) (string, int64, wire.WorkerStatus, error) {
+	id, attempt, status, err := q.TaskReads.DatabaseAssignment(ctx, project, parent, child, settled)
+	return id, attempt + 1, status, err
+}
+
+type unreadDatabaseAttempt struct{ err error }
+
+func (q unreadDatabaseAttempt) DatabaseAssignment(context.Context, string, string, string, string) (string, int64, wire.WorkerStatus, error) {
+	return "", 0, "", q.err
+}
+
+// A worker whose assignment was not read still has its investigation. Every
+// reader must report the failure instead of answering that there is none.
+func TestUnreadDatabaseAssignmentIsNotAnAbsentDatabase(t *testing.T) {
+	e, root, _, id := activeInvestigation(t)
+	ctx := workercontext.WithJob(t.Context(), id)
+	host := e.srv.Admin.SessionAdmin.Lifecycle.Sessions
+	sess, err := e.store.Sessions.Get(ctx, e.childID)
+	testutil.FailErr(t, "child", err)
+	profile, err := host.Profiles.PromptToolProfile(ctx, sess)
+	testutil.FailErr(t, "worker profile", err)
+	unread := unreadDatabaseAttempt{errors.New("worker store busy")}
+	host.Workspace.BindDatabaseWorkers(unread)
+
+	tc, err := host.ToolContext.Build(ctx, sess, profile, inject.Machine{ProfileID: profile})
+	testutil.FailErr(t, "unread databases blocked the other tools", err)
+	if tc.Host.Databases != nil || !errors.Is(tc.Host.DatabasesUnread, unread.err) {
+		t.Fatalf("tool context frame=%v err=%v", tc.Host.Databases, tc.Host.DatabasesUnread)
+	}
+	folder := tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: t.TempDir(), IsPrimary: true}}}
+	paths, err := projectpaths.NewProgramPaths(ctx, nil, tools.ToolContext{Source: folder, Host: tc.Host}, "")
+	testutil.FailErr(t, "program paths", err)
+	if _, _, err := projectpaths.DatabaseOperand(paths, "$db/root.db"); !errors.Is(err, unread.err) {
+		t.Fatalf("operand of unread databases: %v", err)
+	}
+
+	w := httptest.NewRecorder()
+	e.srv.ServeHTTP(w, newAuthedRequest(http.MethodGet, "/v1/sessions/"+e.sessionID+"/investigations?"+url.Values{"root_id": {root}}.Encode(), nil))
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("unread investigations listed: %d %s", w.Code, w.Body.String())
+	}
 }
 
 func TestDatabaseWorkerRechecksParentAndAttemptBeforePublication(t *testing.T) {
@@ -459,7 +502,8 @@ func TestDatabaseWorkerRechecksParentAndAttemptBeforePublication(t *testing.T) {
 		t.Helper()
 		current, err := e.store.Sessions.Get(ctx, sess.ID)
 		testutil.FailErr(t, "refresh child", err)
-		f := host.Workspace.DatabaseFrame(ctx, current, profile)
+		f, err := host.Workspace.DatabaseFrame(ctx, current, profile)
+		testutil.FailErr(t, "worker frame", err)
 		if f == nil || len(f.Entries()) != 1 {
 			t.Fatal("missing worker assignment")
 		}
@@ -482,7 +526,7 @@ func TestDatabaseWorkerRechecksParentAndAttemptBeforePublication(t *testing.T) {
 	first := capture(true)
 	_, err = e.store.Sessions.SetMode(ctx, parent.ID, wire.SessionModeAsk)
 	testutil.FailErr(t, "parent ask", err)
-	if host.Workspace.DatabaseFrame(ctx, sess, profile) != nil {
+	if f, err := host.Workspace.DatabaseFrame(ctx, sess, profile); err != nil || f != nil {
 		t.Fatal("stale root mode accepted for admission")
 	}
 	deny(first)

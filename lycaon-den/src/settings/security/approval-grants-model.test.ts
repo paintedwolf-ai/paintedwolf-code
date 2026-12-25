@@ -14,6 +14,7 @@ import {
   savedApprovalRowView,
   unavailableGrants,
 } from "./approval-grants-model.ts";
+import { pathScopeLabel } from "./approvals-copy.ts";
 import { GRANT_KIND_LABELS } from "./saved-approvals-copy.ts";
 
 function defaultSubject(label: string, kind: ApprovalSubject["kind"] = "action"): ApprovalSubject {
@@ -404,102 +405,40 @@ describe("formatGrantExpiry", () => {
 });
 
 describe("savedApprovalRowView for path grants", () => {
-  it("projects the granted spelling and distinct authorized path as structured row data", () => {
-    const row = savedApprovalRowView(
+  const stored = "/tmp/shared-cache";
+  const resolved = "/private/tmp/shared-cache";
+  const row = (details: Record<string, unknown>, summary = "") =>
+    savedApprovalRowView(
       grant({
-        id: "path-alias",
-        scope: "device",
-        category: "path",
-        subject: {
-          kind: "path_access",
-          title: "/tmp/shared-cache",
-          summary: "unrelated summary",
-          targets: [
-            {
-              kind: "path",
-              label: "/tmp/shared-cache",
-              details: {
-                path: "/tmp/shared-cache",
-                resolved_path: "/private/tmp/shared-cache",
-                access: "write",
-                tree: true,
-              },
-            },
-          ],
-        },
-      }),
-    );
-    expect(row.subject).toBe("/tmp/shared-cache");
-    expect(row.pathScope).toBe("tree");
-    expect(row.authorizedPath).toBe("/private/tmp/shared-cache");
-    expect(row.allows).toContain("/private/tmp/shared-cache");
-  });
-
-  it("falls back to the stored path and omits authorizedPath when no distinct canonical path is present", () => {
-    const row = savedApprovalRowView(
-      grant({
-        id: "path-canonical",
+        id: "path",
         scope: "project",
         category: "path",
         subject: {
           kind: "path_access",
-          title: "/private/tmp/shared-cache",
-          summary: "everything in shared-cache/",
-          targets: [
-            {
-              kind: "path",
-              label: "/private/tmp/shared-cache",
-              details: {
-                access: "write",
-                tree: false,
-              },
-            },
-          ],
+          title: stored,
+          summary,
+          targets: [{ kind: "path", label: stored, details: { access: "read", ...details } }],
         },
       }),
     );
-    expect(row.subject).toBe("/private/tmp/shared-cache");
-    expect(row.pathScope).toBe("exact");
-    expect(row.authorizedPath).toBeUndefined();
+
+  it("names the place a stored path leads to only when it is another place", () => {
+    const other = row({ path: stored, resolved_path: resolved, tree: true });
+    expect(other.subject).toBe(stored);
+    expect(other.allows).toContain(resolved);
+    const same = row({ path: stored, tree: true });
+    expect(row({ path: stored, resolved_path: stored, tree: true }).allows).toBe(same.allows);
+    expect(row({ tree: true }).subject).toBe(stored);
   });
 
-  it("derives pathScope strictly from structured details.tree independent of subject.summary", () => {
-    const cases: ReadonlyArray<{
-      name: string;
-      summary: string;
-      tree: boolean | undefined;
-      wantScope: "tree" | "exact" | "unspecified";
-    }> = [
-      { name: "tree=true with non-tree summary", summary: "single file", tree: true, wantScope: "tree" },
-      { name: "tree=false with tree-like summary", summary: "everything in shared-cache/", tree: false, wantScope: "exact" },
-      { name: "missing tree with tree-like summary", summary: "everything in shared-cache/", tree: undefined, wantScope: "unspecified" },
-      { name: "missing tree with empty summary", summary: "", tree: undefined, wantScope: "unspecified" },
-    ];
-
-    for (const tc of cases) {
-      const details: Record<string, unknown> = {
-        path: "/tmp/shared-cache",
-        access: "read",
-      };
-      if (tc.tree !== undefined) {
-        details.tree = tc.tree;
+  it("states how much a grant covers from its stored facts, never from its summary", () => {
+    for (const tree of [true, false, undefined]) {
+      const plain = row({ path: stored, tree });
+      expect(row({ path: stored, tree }, "everything in shared-cache/").allows).toBe(plain.allows);
+      for (const covered of [true, false]) {
+        const words = pathScopeLabel(stored, covered);
+        expect(plain.allows.includes(words), `tree=${tree} covered=${covered}`).toBe(tree === covered);
       }
-      const row = savedApprovalRowView(
-        grant({
-          id: tc.name,
-          scope: "project",
-          category: "path",
-          subject: {
-            kind: "path_access",
-            title: "/tmp/shared-cache",
-            summary: tc.summary,
-            targets: [{ kind: "path", label: "/tmp/shared-cache", details }],
-          },
-        }),
-      );
-      expect(row.pathScope, tc.name).toBe(tc.wantScope);
-      expect(row.subject, tc.name).toBe("/tmp/shared-cache");
-      expect(row.authorizedPath, tc.name).toBeUndefined();
     }
   });
 });

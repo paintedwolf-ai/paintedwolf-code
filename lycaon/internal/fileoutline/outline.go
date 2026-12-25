@@ -1,13 +1,14 @@
 package fileoutline
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/filekind"
@@ -42,12 +43,8 @@ type Result struct {
 	Errors       []SyntaxDiagnostic   `json:"errors,omitempty"`
 	ParseFailure *tsparse.Failure     `json:"parse_failure,omitempty"`
 	Diagnostics  *repomap.Diagnostics `json:"diagnostics,omitempty"`
-	// Definitions, Calls, Units, and Callables retain internal source facts for
-	// navigation consumers and never appear on published wire or briefing payloads.
+	// Definitions carry source spans for callers in the process, not the wire.
 	Definitions []repomap.DefinitionSpan `json:"-"`
-	Calls       []repomap.CallReference  `json:"-"`
-	Units       []repomap.StructuralUnit `json:"-"`
-	Callables   []repomap.CallableFact   `json:"-"`
 }
 
 var markupStructureKinds = map[string]bool{
@@ -158,7 +155,7 @@ func analyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 	if hint == "" {
 		hint = strings.TrimSpace(filenameHint)
 	}
-	tags, tree := repomap.TagsFromBytesWithGrammar(ctx, hint, src, detectRes.Grammar, repomap.NavigationFacts)
+	tags, tree := repomap.TagsFromBytesWithGrammar(ctx, hint, src, detectRes.Grammar)
 	if tree != nil {
 		defer tree.Release()
 	}
@@ -188,9 +185,6 @@ func fillFromTags(ctx context.Context, res *Result, text string, src []byte, out
 	res.Language = outcome.Language
 	res.ParseFailure = outcome.Failure
 	res.Definitions = append([]repomap.DefinitionSpan(nil), outcome.Definitions...)
-	res.Calls = append([]repomap.CallReference(nil), outcome.Calls...)
-	res.Units = append([]repomap.StructuralUnit(nil), outcome.Units...)
-	res.Callables = append([]repomap.CallableFact(nil), outcome.Callables...)
 	if outcome.Language == "markdown" {
 		res.Source = "markdown"
 		for _, definition := range outcome.Definitions {
@@ -254,13 +248,14 @@ func mergeSymbols(primary, extra []Symbol) []Symbol {
 		}
 		out = append(out, s)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Line != out[j].Line {
-			return out[i].Line < out[j].Line
-		}
-		return out[i].Name < out[j].Name
-	})
+	sortSymbols(out)
 	return out
+}
+
+func sortSymbols(symbols []Symbol) {
+	slices.SortFunc(symbols, func(a, b Symbol) int {
+		return cmp.Or(cmp.Compare(a.Line, b.Line), cmp.Compare(a.Name, b.Name))
+	})
 }
 
 func regexSymbols(text string) []Symbol {
@@ -289,11 +284,6 @@ func regexSymbols(text string) []Symbol {
 			out = append(out, Symbol{Kind: pat.kind, Name: name, Line: i + 1})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Line != out[j].Line {
-			return out[i].Line < out[j].Line
-		}
-		return out[i].Name < out[j].Name
-	})
+	sortSymbols(out)
 	return out
 }

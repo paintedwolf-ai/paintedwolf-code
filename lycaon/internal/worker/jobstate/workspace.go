@@ -39,7 +39,7 @@ func (reader Reader) resolveWorkerWorkspace(row db.WorkerJobs, task *api.WorkerT
 // BranchRoot resolves a stored branch reference to its directory.
 func (reader Reader) BranchRoot(rel string) (string, error) {
 	if !filepath.IsLocal(rel) || !strings.HasPrefix(rel, enginepaths.WorkerBranchesDirName+"/") || strings.Contains(rel, "\\") {
-		return "", fmt.Errorf("invalid worker branch reference")
+		return "", fmt.Errorf("%w: invalid worker branch reference", db.ErrDamaged)
 	}
 	dataDir, err := reader.DataDir()
 	if err != nil {

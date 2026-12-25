@@ -7551,8 +7551,8 @@ export interface components {
             is_draft: boolean;
             /** @description Durable save-to-folder progress, or null when no transition is active. */
             promotion: components["schemas"]["ProjectPromotion"] | null;
-            /** @description Typed residual state recorded when a completed promotion preserved unowned content at the old draft path. */
-            promotion_residual?: components["schemas"]["ProjectPromotionResidual"] | null;
+            /** @description The project's old draft folder after saving to a folder. Absent once it is known to be gone or empty. */
+            leftover_draft_path?: string;
             /**
              * Format: date-time
              * @description Newest activity_at among the project's sessions; null when it has none.
@@ -13965,6 +13965,8 @@ export interface components {
             workspace_dirty?: boolean;
             /** @description A worker that was stopped or failed changed files that no checkpoint could hold, so they are in the recovery folder and not in its result. */
             changes_in_recovery_folder?: boolean;
+            /** @description The workspace that alone holds the changes of a worker that was stopped or failed. Absent once a later result or the recovery folder holds them, and when the workspace is gone. */
+            changes_in_workspace?: string;
             mutation_tools?: string[];
             survey_tools?: string[];
             receipt_count?: number;
@@ -14832,18 +14834,17 @@ export interface components {
             /** @enum {string} */
             phase: "queued" | "staged" | "installed" | "committed";
             /**
-             * @description Typed recovery state when a promotion step stopped and kept its phase.
+             * @description Typed reason why the promotion stopped and kept its phase.
              * @enum {string}
              */
-            recovery_code?: "draft_changed" | "destination_not_empty" | "cleanup_failed" | "removal_conflict" | "step_failed";
-            last_error: string;
+            recovery_code?: "draft_changed" | "destination_not_empty" | "cleanup_failed" | "step_failed" | "store_failed";
+            /**
+             * @description What the save waits for while the project is in use.
+             * @enum {string}
+             */
+            waiting_for?: "chat" | "worker" | "changes" | "command" | "in_use";
             /** Format: date-time */
             updated_at: string;
-        };
-        ProjectPromotionResidual: {
-            /** @enum {string} */
-            code: "unowned_draft_content";
-            path: string;
         };
         ProjectListResponse: {
             projects: components["schemas"]["Project"][];
@@ -18451,13 +18452,15 @@ export interface components {
          */
         SourceVerify: "stat" | "content";
         /**
-         * @description Closed set of rebuildable local-data bucket ids.
+         * @description Closed set of storage groups a person can measure and clear.
          * @enum {string}
          */
-        LocalDataBucketId: "web_index" | "source_observations" | "source_catalog" | "fetch_cache" | "osv_cache" | "modelfeed" | "pricing_cache" | "browser_cache" | "extension_cache" | "debug_logs" | "scan_scratch" | "worker_branches" | "session_scratch";
+        LocalDataBucketId: "web_index" | "source_observations" | "source_catalog" | "fetch_cache" | "osv_cache" | "modelfeed" | "pricing_cache" | "browser_cache" | "extension_cache" | "debug_logs" | "scan_scratch" | "worker_branches" | "session_scratch" | "investigations";
         LocalDataBucketStatus: {
             id: components["schemas"]["LocalDataBucketId"];
             present: boolean;
+            /** @description Whether the host makes this content again after it is cleared. Clearing any other group loses it. */
+            rebuildable: boolean;
             /**
              * Format: int64
              * @description Best-effort on-disk size; may be omitted when unknown
@@ -18504,7 +18507,7 @@ export interface components {
          * @description A store whose retained bytes Storage settings reports.
          * @enum {string}
          */
-        HistoryStorageLaneId: "store.db" | "store.db-wal" | "store.db-shm" | "store.db-journal" | "artifact_cleanup" | "attachments" | "checkpoint_content" | "source_content" | "model_and_evidence" | "recordings" | "artifacts" | "document-outbox" | "upgrade-recovery" | "worker-branches" | "session-checkpoints" | "drafts" | "worker-baselines" | "restore_recovery" | "web_index" | "source_observations" | "source_catalog" | "fetch_cache" | "osv_cache" | "modelfeed" | "pricing_cache" | "browser_cache" | "extension_cache" | "debug_logs" | "scan_scratch" | "session_scratch";
+        HistoryStorageLaneId: "store.db" | "store.db-wal" | "store.db-shm" | "store.db-journal" | "artifact_cleanup" | "attachments" | "checkpoint_content" | "source_content" | "model_and_evidence" | "recordings" | "artifacts" | "document-outbox" | "upgrade-recovery" | "worker-branches" | "session-checkpoints" | "drafts" | "worker-baselines" | "restore_recovery" | "web_index" | "source_observations" | "source_catalog" | "fetch_cache" | "osv_cache" | "modelfeed" | "pricing_cache" | "browser_cache" | "extension_cache" | "debug_logs" | "scan_scratch" | "session_scratch" | "investigations";
         HistoryStorageLane: {
             id: components["schemas"]["HistoryStorageLaneId"];
             /**
@@ -36158,7 +36161,6 @@ export type ChatVault = components["schemas"]["ChatVault"];
 export type LockVaultRequest = components["schemas"]["LockVaultRequest"];
 export type LockVaultResponse = components["schemas"]["LockVaultResponse"];
 export type ProjectPromotion = components["schemas"]["ProjectPromotion"];
-export type ProjectPromotionResidual = components["schemas"]["ProjectPromotionResidual"];
 export type ProjectListResponse = components["schemas"]["ProjectListResponse"];
 export type CloneProjectRequest = components["schemas"]["CloneProjectRequest"];
 export type FolderDetectProject = components["schemas"]["FolderDetectProject"];

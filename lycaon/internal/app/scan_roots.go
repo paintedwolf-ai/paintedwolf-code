@@ -53,13 +53,13 @@ func (a workflowAccountingAdapter) PreviewAccounting(ctx context.Context, sessio
 		})
 	}
 	return scanrecords.AccountingPreview{
-		PassID:            res.PassID,
 		InventoryRevision: res.Revision,
 		WorkflowRevision:  strconv.FormatInt(res.WorkflowRevision, 10),
 		ScopeComplete:     res.ScopeComplete,
 		Withheld:          res.Withheld,
 		IsSubtotal:        res.IsSubtotal,
 		Rows:              rows,
+		Scans:             res.Scans,
 	}, nil
 }
 
@@ -198,7 +198,8 @@ func (r scanRoots) projectPaths(ctx context.Context, projectID string) ([]string
 
 // sessionScope admits a session's own summary only while the session is still
 // in the project its call names.
-func (r scanRoots) sessionScope(ctx context.Context, identity tools.InvocationIdentity) (scanrecords.SessionSummaryScope, error) {
+func (r scanRoots) sessionScope(ctx context.Context, tctx tools.ToolContext) (scanrecords.SessionSummaryScope, error) {
+	identity := tctx.Identity
 	scope := scanrecords.SessionSummaryScope{
 		ProjectID: strings.TrimSpace(identity.ProjectID), SessionID: strings.TrimSpace(identity.SessionID),
 	}
@@ -218,12 +219,22 @@ func (r scanRoots) sessionScope(ctx context.Context, identity tools.InvocationId
 		}
 	}
 	if r.projects != nil {
-		_, err := r.projects.Get(ctx, scope.ProjectID)
+		p, err := r.projects.Get(ctx, scope.ProjectID)
 		if errors.Is(err, project.ErrNotFound) {
 			return scope, nil
 		}
 		if err != nil {
 			return scope, err
+		}
+		for _, root := range p.Roots {
+			if root.Kind == project.RootKindOutside || strings.TrimSpace(root.Path) == "" {
+				continue
+			}
+			readable, err := rootReadable(r.host, tctx, projectroot.RootRef{ID: root.ID, Path: root.Path})(ctx)
+			if err != nil {
+				return scope, err
+			}
+			scope.Folders = append(scope.Folders, scanfindings.InventoryScope{RootPath: scanRootPath(root.Path), Readable: readable})
 		}
 	}
 	scope.Authorized = true

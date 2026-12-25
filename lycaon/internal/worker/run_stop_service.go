@@ -54,7 +54,7 @@ func (s *RunStopService) CancelWorkersByRunID(ctx context.Context, runID, reason
 	releaseCtx, cancel := s.releaseContext(ctx)
 	defer cancel()
 	var errs []error
-	if err := requestWorkerCancellations(releaseCtx, s.Queue, tasks); err != nil {
+	if err := requestWorkerCancellations(releaseCtx, s.Queue, tasks, workerrecords.NewStop(workerrecords.StopByHost, reason)); err != nil {
 		errs = append(errs, err)
 	}
 	for _, task := range tasks {
@@ -111,50 +111,15 @@ func (s *RunStopService) HoldPendingWorkersByRunID(ctx context.Context, runID, o
 	return errors.Join(errs...)
 }
 
-// WithdrawPlannedWorkersByRunID withdraws unstarted planned workers for runID.
+// WithdrawPlannedWorkersByRunID withdraws the workers of runID that never
+// started. A run that ends withdraws them itself; this finishes the cleanup of
+// a run that an older version ended.
 func (s *RunStopService) WithdrawPlannedWorkersByRunID(ctx context.Context, runID string) error {
-	if s == nil {
-		return nil
-	}
 	runID = strings.TrimSpace(runID)
-	if runID == "" {
+	if s == nil || s.Records == nil || runID == "" {
 		return nil
 	}
-	if s.Records == nil {
-		return nil
-	}
-	return s.withdrawPlannedRunWorkers(ctx, runID)
-}
-
-func (s *RunStopService) withdrawPlannedRunWorkers(ctx context.Context, runID string) error {
-	workers, err := s.Records.ByWorkflowRun(ctx, runID)
-	if err != nil {
-		return err
-	}
-	var errs []error
-	for _, w := range workers {
-		if w.ClosedAt != "" {
-			continue
-		}
-		actor := workerrecords.Actor{
-			SessionID:   w.SessionID,
-			Role:        workerrecords.RoleCoordinator,
-			PrincipalID: w.SessionID,
-		}
-		rounds, rErr := s.Records.Rounds(ctx, actor, w.ID)
-		if rErr != nil {
-			errs = append(errs, rErr)
-			continue
-		}
-		if len(rounds) > 0 {
-			continue
-		}
-		op := workerrecords.Op{ID: "run_stop:" + runID + ":withdraw:" + w.ID}
-		if _, cErr := s.Records.Close(ctx, actor, op, w.ID, workerrecords.CloseWithdrawn); cErr != nil {
-			errs = append(errs, cErr)
-		}
-	}
-	return errors.Join(errs...)
+	return s.Records.WithdrawPlannedOfRun(ctx, runID)
 }
 
 func (s *RunStopService) cancelTask(ctx context.Context, task api.WorkerTask, reason string) error {
@@ -171,7 +136,11 @@ func (s *RunStopService) cancelTask(ctx context.Context, task api.WorkerTask, re
 		return err
 	}
 	settleCtx := context.WithoutCancel(ctx)
-	if current, ok := s.Tasks.Get(jobID); ok {
+	current, ok, err := s.Tasks.ReadTask(settleCtx, jobID)
+	if err != nil {
+		return err
+	}
+	if ok {
 		task = *current
 	}
 	if task.Status.IsTerminal() {

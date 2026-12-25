@@ -284,6 +284,61 @@ describe("WorkerHistorySection", () => {
     expect(screen.getByTestId("worker-history-load-more")).toBeTruthy();
   });
 
+  it("shows a failed load, keeps what was loaded, and loads it on the next try", async () => {
+    const page = (seq: number, before?: number): WorkerHistoryResponse => ({
+      worker_id: "rec-1",
+      name: "reviewer-alpha",
+      agent_type: "reviewer",
+      state: "delivered",
+      before,
+      messages: [{
+        seq, sender_role: "coordinator", round_ordinal: 1, body: `Note ${seq}.`,
+        read: true, read_state: "read", created_at: "2026-11-15T01:04:00Z",
+      }],
+      rounds: [],
+    });
+    const getWorkerHistory = vi.fn()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(page(2, 2))
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(page(1));
+    setLycaonClientForTest({ getWorkerHistory } as never);
+    render(() => <WorkerHistorySection worker={() => activeWorker} onSelect={vi.fn()} />);
+
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-message")).toHaveLength(1));
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("worker-history-load-more"));
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    expect(screen.getAllByTestId("worker-history-message")).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("worker-history-load-more"));
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-message")).toHaveLength(2));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says which ended round left its changes in its workspace", async () => {
+    const failed = { worker_id: "job-1", status: "failed" as const, failure: { message: "Provider unavailable." }, created_at: "2026-11-15T01:01:00Z" };
+    setLycaonClientForTest({
+      getWorkerHistory: vi.fn().mockResolvedValue({
+        worker_id: "rec-1",
+        name: "reviewer-alpha",
+        agent_type: "reviewer",
+        state: "delivered",
+        messages: [],
+        rounds: [
+          { ...failed, ordinal: 1, result: { summary: "", change_report: { changes_in_workspace: "worker-1.1" } } },
+          { ...failed, ordinal: 2, worker_id: "job-2", result: { summary: "", change_report: { changed_paths: ["src/a.ts"] } } },
+        ],
+      }),
+    } as never);
+
+    render(() => <WorkerHistorySection worker={() => activeWorker} onSelect={vi.fn()} />);
+    const note = await screen.findByTestId("worker-round-changes-in-workspace");
+    expect(note.closest("[data-round-job-id]")?.getAttribute("data-round-job-id")).toBe("job-1");
+  });
+
   it("loads an earlier round summary by result_handle only when expanded", async () => {
     let time = 0;
     const timers = new Map<number, { at: number; run: () => void }>();

@@ -19,88 +19,114 @@ func (s *Promotion) HandleCancelProjectPromotion(w http.ResponseWriter, r *http.
 	if _, ok := s.Projects.requireProject(w, r, id); !ok {
 		return
 	}
-	release := s.Projects.beginProjectMutation(w, r, id)
+	// Work that a waiting save waits for goes on beside its cancellation, which
+	// touches only the chosen folder.
+	release, _ := s.Projects.beginDrainingProjectMutation(w, r, id)
 	if release == nil {
 		return
 	}
 	defer release()
-	p, err := s.PromotionEngine().Cancel(r.Context(), id)
+	// A cancellation belongs to the project and outlives the window that asked for it.
+	ctx := context.WithoutCancel(r.Context())
+	p, err := s.PromotionEngine().Cancel(ctx, id)
 	if err != nil {
 		s.responses.ProjectRegistryError(w, r, err)
 		return
 	}
-	s.Projects.publishProjectLifecycleEvent(r.Context(), wire.ProjectEventUpdated, p)
+	s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, p)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// TryRunPromotion resumes a durable save-to-folder when the project is quiescent.
+// TryRunPromotion goes on with the project's save, if it has one, once the project
+// is free. The save runs in the server's background: it outlives what asked for it
+// and stops with the engine.
 func (s *Promotion) TryRunPromotion(ctx context.Context, projectID string) {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		return
 	}
-	p, err := s.Registry.Get(ctx, projectID)
-	if err != nil || p == nil {
-		return
-	}
-	if p.Promotion == nil {
-		if p.PromotionResidual != nil {
-			if cleared, changed, clearErr := s.Registry.ClearPromotionResidual(ctx, projectID); clearErr == nil && changed && cleared != nil {
-				s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, cleared)
-			}
+	s.background.Go(ctx, func(ctx context.Context) {
+		if p, err := s.Registry.Get(ctx, projectID); err == nil && p.Promotion == nil {
+			return
 		}
-		return
-	}
-	quiescent, err := s.Sessions.ProjectControl.ProjectPromoteQuiescent(ctx, projectID)
-	if err != nil || !quiescent {
-		return
-	}
-	promoted, execErr := s.executeDraftPromote(ctx, projectID, p.Promotion.DestinationPath, p.Promotion.InitGit)
-	if execErr != nil {
-		if current, loadErr := s.Registry.Get(ctx, projectID); loadErr == nil {
-			s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, current)
-		}
-		return
-	}
-	s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, promoted)
+		_, _ = s.runPromotion(ctx, projectID)
+	})
 }
 
-func (s *Promotion) executeDraftPromote(ctx context.Context, id, destPath string, initGit bool) (*project.Project, error) {
-	if gateErr := s.MutationGate.BeginMutation(id); gateErr != nil {
+// runPromotion runs the project's save, reports where it is then, and returns the
+// project as it is then beside the error of a save that did not finish.
+func (s *Promotion) runPromotion(ctx context.Context, projectID string) (*project.Project, error) {
+	p, err := s.executeDraftPromote(ctx, projectID)
+	if err != nil {
+		logStoppedPromotion(ctx, projectID, err)
+		var readErr error
+		if p, readErr = s.Registry.Get(context.WithoutCancel(ctx), projectID); readErr != nil {
+			slog.WarnContext(ctx, "project promotion ended without a report", "project_id", projectID, "err", readErr)
+			return nil, err
+		}
+	}
+	s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, p)
+	return p, err
+}
+
+func logStoppedPromotion(ctx context.Context, projectID string, err error) {
+	var stepErr *project.PromotionStepError
+	switch {
+	case errors.As(err, &stepErr):
+		slog.ErrorContext(ctx, "project promotion stopped", "project_id", projectID, "phase", stepErr.Phase, "recovery_code", stepErr.Code, "err", err)
+	case errors.Is(err, project.ErrProjectBusy), errors.Is(err, project.ErrMutationInProgress):
+		slog.InfoContext(ctx, "project promotion waits", "project_id", projectID, "err", err)
+	default:
+		slog.WarnContext(ctx, "project promotion ended", "project_id", projectID, "err", err)
+	}
+}
+
+// executeDraftPromote runs the stored promotion of a free project. While the
+// project is in use it records what the promotion waits for; whatever ends that
+// use calls TryRunPromotion.
+func (s *Promotion) executeDraftPromote(ctx context.Context, id string) (_ *project.Project, err error) {
+	inUse, waitErr := s.Sessions.ProjectControl.PromotionWaitsFor(ctx, id)
+	if waitErr != nil || inUse == project.PromotionWaitNone {
+		inUse = project.PromotionWaitInUse
+	}
+	if gateErr := s.MutationGate.BeginMutationOrLater(id, func(refusal error) func() {
+		if errors.Is(refusal, project.ErrProjectBusy) {
+			s.Registry.SetPromotionOutcome(id, project.PromotionOutcome{WaitingFor: inUse})
+		}
+		return func() { s.TryRunPromotion(ctx, id) }
+	}); gateErr != nil {
 		return nil, gateErr
 	}
 	defer s.MutationGate.EndMutation(id)
-	quiescent, err := s.Sessions.ProjectControl.ProjectPromoteQuiescent(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if !quiescent {
-		return nil, project.ErrProjectBusy
-	}
+	var outcome project.PromotionOutcome
+	defer func() {
+		_, confined := project.ClassifyPromotionRecoveryError(err)
+		outcome.StoreFailed = err != nil && !confined
+		s.Registry.SetPromotionOutcome(id, outcome)
+	}()
 	before, err := s.Registry.Get(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	engine := s.PromotionEngine()
 	if before.Promotion == nil {
-		if _, err := engine.Create(ctx, id, destPath, initGit); err != nil {
-			return nil, err
-		}
-	} else if !project.SamePath(before.Promotion.DestinationPath, destPath) || before.Promotion.InitGit != initGit {
-		return nil, project.ErrPromotionConflict
+		return nil, fmt.Errorf("%w: %s", project.ErrPromotionNotFound, id)
 	}
-	sourcePath := project.AttachedPrimaryPath(before)
-	if before.Promotion != nil {
-		sourcePath = before.Promotion.SourcePath
+	outcome.WaitingFor, err = s.Sessions.ProjectControl.PromotionWaitsFor(ctx, id)
+	if err != nil {
+		return nil, err
 	}
-	p, err := engine.Run(ctx, id)
+	if outcome.WaitingFor != project.PromotionWaitNone {
+		return nil, project.ErrProjectBusy
+	}
+	s.Registry.SetPromotionOutcome(id, outcome)
+	p, err := s.PromotionEngine().Run(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	if s.sourceViews != nil {
 		s.sourceViews.InvalidateProjectSourceViews(id)
 	}
-	s.Roots.releaseUnattachedSourceRoots(ctx, []string{sourcePath})
+	s.Roots.releaseUnattachedSourceRoots(ctx, []string{before.Promotion.SourcePath})
 	s.Roots.afterRootAttached(ctx, id, project.AttachedPrimaryPath(p))
 	s.Verification.detectVerifyAsync(ctx, id)
 	s.Sessions.Chats.ReopenOrientation(ctx, id, s.Roots.Sessions.Coordinator.Runtime.Board())
@@ -123,55 +149,14 @@ func (s *Promotion) RecoverPromotions(ctx context.Context) error {
 	}
 	var recoveryErr error
 	for _, promotion := range promotions {
-		p, runErr := s.executeDraftPromote(ctx, promotion.ProjectID, promotion.DestinationPath, promotion.InitGit)
-		if runErr != nil {
-			if stepErr, recoverable := project.ClassifyPromotionRecoveryError(runErr); recoverable {
-				if stepErr != nil {
-					slog.ErrorContext(ctx, "project promotion recovery stopped", "project_id", promotion.ProjectID, "phase", stepErr.Phase, "recovery_code", stepErr.Code, "err", stepErr.Err)
-					if current, loadErr := s.Registry.Get(ctx, promotion.ProjectID); loadErr == nil {
-						s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, current)
-					}
-				} else {
-					slog.WarnContext(ctx, "project promotion recovery deferred", "project_id", promotion.ProjectID, "err", runErr)
-				}
-				continue
+		if _, runErr := s.runPromotion(ctx, promotion.ProjectID); runErr != nil {
+			if _, confined := project.ClassifyPromotionRecoveryError(runErr); !confined {
+				recoveryErr = errors.Join(recoveryErr, fmt.Errorf("project %s: %w", promotion.ProjectID, runErr))
 			}
-			recoveryErr = errors.Join(recoveryErr, fmt.Errorf("project %s: %w", promotion.ProjectID, runErr))
-			continue
 		}
-		s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, p)
 	}
 	if recoveryErr != nil {
 		return recoveryErr
 	}
-	if err := s.reconcilePromotionResiduals(ctx); err != nil {
-		return err
-	}
-	return s.Roots.ScanCadence.ReconcileDraftRoots(ctx, enginepaths.DraftsRootUnder(s.Roots.DataDir), s.Roots.rootStillAttached)
-}
-
-func (s *Promotion) reconcilePromotionResiduals(ctx context.Context) error {
-	projects, err := s.Registry.List(ctx)
-	if err != nil {
-		return err
-	}
-	var storeErr error
-	for i := range projects {
-		if projects[i].Promotion != nil || projects[i].PromotionResidual == nil {
-			continue
-		}
-		cleared, changed, clearErr := s.Registry.ClearPromotionResidual(ctx, projects[i].ID)
-		if errors.Is(clearErr, project.ErrPromotionResidualUnverified) || errors.Is(clearErr, project.ErrNotFound) {
-			slog.WarnContext(ctx, "project promotion residual could not be verified", "project_id", projects[i].ID, "err", clearErr)
-			continue
-		}
-		if clearErr != nil {
-			storeErr = errors.Join(storeErr, fmt.Errorf("project %s residual: %w", projects[i].ID, clearErr))
-			continue
-		}
-		if changed && cleared != nil {
-			s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, cleared)
-		}
-	}
-	return storeErr
+	return s.Roots.ScanCadence.ReconcileDraftRoots(ctx, enginepaths.DraftsRootUnder(s.Roots.DataDir), s.Roots.rootAttached)
 }

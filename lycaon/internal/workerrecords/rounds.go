@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -77,6 +78,9 @@ type RoundSpec struct {
 	ScopeMode           string                   `json:"scope_mode,omitempty"`
 	// Observed is the round the sender last saw, as on MessageSpec.
 	Observed *int64 `json:"-"`
+	// Accounts is the result this round answers; admission accounts for it
+	// when nothing has yet.
+	Accounts string `json:"-"`
 }
 
 // RoundReceipt names an admitted round and, when admission wrote a starting
@@ -86,6 +90,9 @@ type RoundReceipt struct {
 	Ordinal        int64  `json:"ordinal"`
 	JobID          string `json:"job_id"`
 	InstructionSeq int64  `json:"instruction_seq,omitempty"`
+	// Accounted is the result admission accounted for, and AccountedJob its job.
+	Accounted    string `json:"accounted,omitempty"`
+	AccountedJob string `json:"accounted_job,omitempty"`
 }
 
 func normalizeRoundSpec(spec RoundSpec, role Role) (RoundSpec, error) {
@@ -157,8 +164,8 @@ func AdmissionRefused(err error) bool {
 	if errors.As(err, &moved) {
 		return true
 	}
-	return errors.Is(err, ErrRoundUnsettled) || errors.Is(err, ErrWorkerClosed) ||
-		errors.Is(err, ErrMessageTooLarge) || errors.Is(err, ErrInvalidRound)
+	return runstate.RunCannotContinue(err) || errors.Is(err, runstate.ErrNotFound) || errors.Is(err, ErrRoundUnsettled) || errors.Is(err, ErrWorkerClosed) ||
+		errors.Is(err, ErrMessageTooLarge) || errors.Is(err, ErrInvalidRound) || errors.Is(err, ErrWorkerNotFound)
 }
 
 func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor Actor, opID, workerID string, spec RoundSpec) (RoundReceipt, error) {
@@ -195,6 +202,9 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 	} else if !db.IsNoRows(err) {
 		return RoundReceipt{}, err
 	}
+	if err := runstate.RequireOpenRun(ctx, q, db.StringFromNull(job.WorkflowRunID)); err != nil {
+		return RoundReceipt{}, err
+	}
 	// Nothing settles a round admitted after its job ended.
 	if jobEnded(job) {
 		return RoundReceipt{}, ErrJobEnded
@@ -203,9 +213,6 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 		return RoundReceipt{}, ErrInvalidRound
 	}
 	now := s.stamp()
-	if _, err := q.ClearWorkerStopRequested(ctx, db.ClearWorkerStopRequestedParams{UpdatedAt: now, ID: w.ID}); err != nil {
-		return RoundReceipt{}, err
-	}
 	charterJSON, err := applyRoundProfileChange(ctx, q, w, spec, now)
 	if err != nil {
 		return RoundReceipt{}, err
@@ -263,7 +270,27 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 			return RoundReceipt{}, err
 		}
 	}
-	return RoundReceipt{WorkerID: w.ID, Ordinal: ordinal, JobID: spec.JobID, InstructionSeq: seq}, nil
+	receipt := RoundReceipt{WorkerID: w.ID, Ordinal: ordinal, JobID: spec.JobID, InstructionSeq: seq}
+	if spec.Accounts == "" {
+		return receipt, nil
+	}
+	owner, result, err := resultOwner(ctx, q, actor, spec.Accounts)
+	if err != nil {
+		return RoundReceipt{}, err
+	}
+	if owner.ID != w.ID {
+		return RoundReceipt{}, ErrInvalidRound
+	}
+	accounted, err := q.AccountWorkerResult(ctx, db.AccountWorkerResultParams{
+		ResultID: spec.Accounts, WorkerID: w.ID, OperationID: opID, AccountedAt: nullString(now),
+	})
+	if err != nil {
+		return RoundReceipt{}, err
+	}
+	if accounted == 1 {
+		receipt.Accounted, receipt.AccountedJob = spec.Accounts, result.WorkerJobID
+	}
+	return receipt, nil
 }
 
 func jobEnded(job db.WorkerJobs) bool {

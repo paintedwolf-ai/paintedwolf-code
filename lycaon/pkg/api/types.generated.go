@@ -6171,6 +6171,8 @@ type LeaveEditorDocumentRequest struct {
 type LocalDataBucketStatus struct {
 	ID      LocalDataBucketId `json:"id"`
 	Present bool              `json:"present"`
+	// Whether the host makes this content again after it is cleared. Clearing any other group loses it.
+	Rebuildable bool `json:"rebuildable"`
 	// Best-effort on-disk size; may be omitted when unknown
 	Bytes int64 `json:"bytes,omitempty"`
 	// Recorded entries on a volume that is absent right now; not in bytes, and left alone by clearing
@@ -7368,8 +7370,8 @@ type Project struct {
 	IsDraft bool `json:"is_draft"`
 	// Durable save-to-folder progress, or null when no transition is active.
 	Promotion *ProjectPromotion `json:"promotion"`
-	// Typed residual state recorded when a completed promotion preserved unowned content at the old draft path.
-	PromotionResidual *ProjectPromotionResidual `json:"promotion_residual,omitempty"`
+	// The project's old draft folder after saving to a folder. Absent once it is known to be gone or empty.
+	LeftoverDraftPath string `json:"leftover_draft_path,omitempty"`
 	// Product-render VisualArtifact id for the home-page project card (capture or render).
 	CoverArtifactID *string `json:"cover_artifact_id,omitempty"`
 	// Root session id for fetching cover bytes via GET /v1/sessions/{id}/artifacts/{artifact_id}.
@@ -7546,16 +7548,11 @@ type ProjectPromotion struct {
 	DestinationPath string `json:"destination_path"`
 	InitGit         bool   `json:"init_git"`
 	Phase           string `json:"phase"`
-	// Typed recovery state when a promotion step stopped and kept its phase.
-	RecoveryCode string    `json:"recovery_code,omitempty"`
-	LastError    string    `json:"last_error"`
-	UpdatedAt    time.Time `json:"updated_at"`
-}
-
-// ProjectPromotionResidual
-type ProjectPromotionResidual struct {
-	Code string `json:"code"`
-	Path string `json:"path"`
+	// Typed reason why the promotion stopped and kept its phase.
+	RecoveryCode string `json:"recovery_code,omitempty"`
+	// What the save waits for while the project is in use.
+	WaitingFor string    `json:"waiting_for,omitempty"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 // ProjectRemovalAssessment
@@ -13252,11 +13249,13 @@ type WorkerChangeReport struct {
 	Changed        *ChangedPathSummary `json:"changed,omitempty"`
 	WorkspaceDirty bool                `json:"workspace_dirty,omitempty"`
 	// A worker that was stopped or failed changed files that no checkpoint could hold, so they are in the recovery folder and not in its result.
-	ChangesInRecoveryFolder bool             `json:"changes_in_recovery_folder,omitempty"`
-	MutationTools           []string         `json:"mutation_tools,omitempty"`
-	SurveyTools             []string         `json:"survey_tools,omitempty"`
-	ReceiptCount            int              `json:"receipt_count,omitempty"`
-	DiffStat                []WorkerDiffStat `json:"diff_stat,omitempty"`
+	ChangesInRecoveryFolder bool `json:"changes_in_recovery_folder,omitempty"`
+	// The workspace that alone holds the changes of a worker that was stopped or failed. Absent once a later result or the recovery folder holds them, and when the workspace is gone.
+	ChangesInWorkspace string           `json:"changes_in_workspace,omitempty"`
+	MutationTools      []string         `json:"mutation_tools,omitempty"`
+	SurveyTools        []string         `json:"survey_tools,omitempty"`
+	ReceiptCount       int              `json:"receipt_count,omitempty"`
+	DiffStat           []WorkerDiffStat `json:"diff_stat,omitempty"`
 }
 
 // WorkerCompletionFinding
@@ -14043,6 +14042,13 @@ const DefaultWorkflowID = "default"
 
 // Bounds declared by the schemas marked x-export-bounds.
 const (
+	InvestigationTransferDigestMinLength              = 64
+	InvestigationTransferDigestMaxLength              = 64
+	InvestigationTransferDestinationMinLength         = 1
+	InvestigationTransferDestinationMaxLength         = 256
+	DatabaseArchiveRequestTableMaxLength              = 256
+	DatabaseArchiveRequestDigestMaxLength             = 64
+	DatabaseArchiveRequestImageMaxLength              = 11184812
 	WatchCalendarScheduleDaysMinItems                 = 1
 	WatchCalendarScheduleDaysMaxItems                 = 7
 	WatchCalendarScheduleTimesMinItems                = 1

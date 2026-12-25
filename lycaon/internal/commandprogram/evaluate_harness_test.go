@@ -376,15 +376,18 @@ func (s *fakeSources) Capture(_ context.Context, _ toolcontract.OperationInvocat
 type fakeJobs struct {
 	mu   sync.Mutex
 	runs []func(context.Context, Streams) (toolcontract.ProducerResult, error)
+	// starts holds each job's record, in the order of runs.
+	starts []*StatementStarts
 }
 
 func (j *fakeJobs) RunProgram(ctx context.Context, _ toolcontract.OperationInvocation, run func(context.Context) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error) {
 	return run(ctx)
 }
-func (j *fakeJobs) StartJob(_ context.Context, _ toolcontract.OperationInvocation, run func(context.Context, string, Streams) (toolcontract.ProducerResult, error)) (StartedJob, error) {
+func (j *fakeJobs) StartJob(_ context.Context, _ toolcontract.OperationInvocation, starts *StatementStarts, run func(context.Context, string, Streams) (toolcontract.ProducerResult, error)) (StartedJob, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	started := StartedJob{ID: fmt.Sprint(len(j.runs) + 1), Handle: fmt.Sprintf("job-%d", len(j.runs)+1)}
+	j.starts = append(j.starts, starts)
 	j.runs = append(j.runs, func(ctx context.Context, streams Streams) (toolcontract.ProducerResult, error) {
 		return run(ctx, started.Handle, streams)
 	})

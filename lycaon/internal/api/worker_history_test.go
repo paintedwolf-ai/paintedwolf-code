@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -715,11 +716,11 @@ func assertWorkerHistoryWireMatchesStore(t *testing.T, env *workerHistoryTestEnv
 	testutil.FailErr(t, step+" worker blocks", err)
 	openings, err := env.records.Messages.LatestRoundOpenings(ctx, coord, workerID)
 	testutil.FailErr(t, step+" round openings", err)
-	replyReqs, err := env.records.Messages.ReplyRequests(ctx, coord, workerID)
+	replyReqs, err := db.New(env.sqlDB).ListWorkerReplyRequestsRange(ctx, db.ListWorkerReplyRequestsRangeParams{WorkerID: workerID, MaxSeq: math.MaxInt64})
 	testutil.FailErr(t, step+" reply requests", err)
 	replyBySeq := make(map[int64]workerrecords.ReplyState, len(replyReqs))
 	for _, r := range replyReqs {
-		replyBySeq[r.Seq] = r.State
+		replyBySeq[r.Seq] = workerrecords.ReplyState(r.State)
 	}
 	for _, m := range hist.Messages {
 		seq := int64(m.Seq)

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -44,7 +45,11 @@ type pendingLoopWake struct {
 	postTurnDrain          bool
 	settlementContinuation bool
 	recoverOwedOnRetry     bool
-	retryEpisode           uint64
+	budgeted               bool              // the wake has used its place in the workflow's budget
+	receiptID              string            // the stored receipt that owes this wake's turn
+	unbegun                int               // how often this wake's turn did not begin
+	endsWaitOnly           bool              // a delivered worker outcome that may end a wait but raises no turn
+	recoveredWait          *awaitstore.Lease // a recovered wait on all workers whose state could not be read
 	dedupKey               wakeDedupKey
 }
 
@@ -54,7 +59,7 @@ type sessionNudgeQueue struct {
 	deferred     []pendingLoopWake
 	held         []pendingLoopWake
 	closed       api.WakeReason
-	retry        completionRetryState
+	unread       unreadState
 	continuation settlementContinuationState
 }
 
@@ -108,7 +113,7 @@ func (q *sessionNudgeQueue) pushLocked(n pendingLoopWake) {
 
 func (q *sessionNudgeQueue) close(reason api.WakeReason) {
 	q.mu.Lock()
-	q.retry.mu.Lock()
+	q.unread.mu.Lock()
 	q.closed = reason
 	q.nudges = append(q.nudges, q.deferred...)
 	q.nudges = append(q.nudges, q.held...)
@@ -116,17 +121,14 @@ func (q *sessionNudgeQueue) close(reason api.WakeReason) {
 	q.nudges = nil
 	q.deferred = nil
 	q.held = nil
-	q.retry.stopped = true
-	q.retry.cancelReason = reason
-	q.retry.armed = false
-	q.retry.recheck = false
-	if q.retry.timer != nil {
-		q.retry.timer.Stop()
-		q.retry.timer = nil
-	}
-	retryItems := q.retry.pending
-	q.retry.pending = nil
-	q.retry.mu.Unlock()
+	q.unread.stopped = true
+	q.unread.cancelReason = reason
+	q.unread.waiting = false
+	q.unread.expected = false
+	q.unread.recheck = false
+	retryItems := q.unread.pending
+	q.unread.pending = nil
+	q.unread.mu.Unlock()
 	q.mu.Unlock()
 	items = append(items, retryItems...)
 	for _, n := range items {

@@ -6,13 +6,22 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func loadTasks(tasks []api.WorkerTask) func(context.Context) ([]api.WorkerTask, error) {
 	return func(context.Context) ([]api.WorkerTask, error) { return tasks, nil }
+}
+
+func settleSandbox(branchRoot string) workspace.SandboxSettler {
+	manager := workspace.NewManager(branchRoot, adapter.NewSelector("", nil, nil, adapter.NewEagerCopyAdapter()), workspace.Filesystem{})
+	return func(ctx context.Context, hold *workspace.BranchHold) (workspace.RemovalConsent, error) {
+		return manager.SettleForRemoval(ctx, hold, nil)
+	}
 }
 
 func TestReconcileProjectSandboxesRetainsActiveWriteSandboxes(t *testing.T) {
@@ -31,7 +40,7 @@ func TestReconcileProjectSandboxesRetainsActiveWriteSandboxes(t *testing.T) {
 		{ID: "merged", Status: api.WorkerStatusComplete, WorkspaceRoot: merged, Scope: writeScope(), MergeStatus: api.WorkerMergeStatusMerged},
 	}
 
-	removed, err := worker.ReconcileProjectSandboxes(context.Background(), sandboxRoot, primary, nil, loadTasks(tasks), nil)
+	removed, err := worker.ReconcileProjectSandboxes(context.Background(), sandboxRoot, primary, settleSandbox(sandboxRoot), loadTasks(tasks), nil)
 	testutil.FailErr(t, "ReconcileProjectSandboxes", err)
 	if removed != 1 {
 		t.Fatalf("removed = %d want 1 terminal sandbox", removed)
@@ -61,7 +70,7 @@ func TestReconcileProjectSandboxesRetainsWorkersFromOtherProjectID(t *testing.T)
 		Scope:         writeScope(),
 	}}
 
-	removed, err := worker.ReconcileProjectSandboxes(context.Background(), sandboxRoot, primary, nil, loadTasks(tasks), nil)
+	removed, err := worker.ReconcileProjectSandboxes(context.Background(), sandboxRoot, primary, settleSandbox(sandboxRoot), loadTasks(tasks), nil)
 	testutil.FailErr(t, "ReconcileProjectSandboxes", err)
 	if removed != 0 {
 		t.Fatalf("removed = %d want 0 when active write worker retains sandbox", removed)
@@ -88,7 +97,7 @@ func TestReconcileProjectSandboxesRetainsWorkerLanes(t *testing.T) {
 	}}
 	lanes := func(context.Context) ([]string, error) { return []string{current}, nil }
 
-	removed, err := worker.ReconcileProjectSandboxes(context.Background(), sandboxRoot, primary, nil, loadTasks(tasks), lanes)
+	removed, err := worker.ReconcileProjectSandboxes(context.Background(), sandboxRoot, primary, settleSandbox(sandboxRoot), loadTasks(tasks), lanes)
 	testutil.FailErr(t, "ReconcileProjectSandboxes", err)
 	if removed != 1 {
 		t.Fatalf("removed = %d want only the unnamed lane", removed)

@@ -145,6 +145,35 @@ func (q *Queries) InsertFullPass(ctx context.Context, arg InsertFullPassParams) 
 	return err
 }
 
+const listFullPassIDsWithoutRoots = `-- name: ListFullPassIDsWithoutRoots :many
+SELECT id FROM security_full_passes
+WHERE canonical_path = ?1 AND required_roots_json = '[]'
+ORDER BY id
+`
+
+func (q *Queries) ListFullPassIDsWithoutRoots(ctx context.Context, canonicalPath string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listFullPassIDsWithoutRoots, canonicalPath)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listFullPassScans = `-- name: ListFullPassScans :many
 SELECT scan.id, scan.canonical_path, scan.categories_json, scan.scanner_id, scan.claimed_by, scan.claim_token, scan.attempt, scan.heartbeat_at, scan.lease_expires_at, scan.status, scan.result_json, scan.created_at,
        scan.delegation_id, scan.head_sha, scan.source_snapshot_id, scan.replacement_scan_id, scan.trigger, scan.completed_at, scan.paths_json, scan.reuse_key, scan.error,
@@ -379,6 +408,82 @@ func (q *Queries) ListFullPassesForWorkflowRun(ctx context.Context, workflowRunI
 	return items, nil
 }
 
+const listFullPassesInOrder = `-- name: ListFullPassesInOrder :many
+SELECT p.id, p.scanners_json, p.required_roots_json, p.start_order,
+       CAST(CASE WHEN p.started_at != '' THEN p.started_at ELSE p.requested_at END AS TEXT) AS effective_at
+FROM security_full_passes AS p
+WHERE p.id IN (
+    SELECT id FROM security_full_passes WHERE CAST(?1 AS TEXT) = ''
+    UNION
+    SELECT assessment_id FROM scan_run_facts WHERE scan_id = CAST(?1 AS TEXT)
+    UNION
+    SELECT assessment_id FROM assessment_scan_bindings WHERE scan_id = CAST(?1 AS TEXT)
+  )
+  AND (?2 IS NULL
+    OR EXISTS (
+      SELECT 1 FROM json_each(p.required_roots_json) AS root
+      WHERE json_extract(root.value, '$.project_id') = ?2
+        AND (CAST(?3 AS TEXT) = '' OR json_extract(root.value, '$.root_id') = CAST(?3 AS TEXT))
+        AND (CAST(?4 AS TEXT) = '' OR json_extract(root.value, '$.incarnation') = CAST(?4 AS TEXT))
+    )
+    OR p.canonical_path = ?5 AND p.required_roots_json = '[]')
+ORDER BY effective_at DESC, p.start_order DESC, p.id DESC
+`
+
+type ListFullPassesInOrderParams struct {
+	ScanID        string      `json:"scan_id"`
+	ProjectID     interface{} `json:"project_id"`
+	RootID        string      `json:"root_id"`
+	Incarnation   string      `json:"incarnation"`
+	CanonicalPath string      `json:"canonical_path"`
+}
+
+type ListFullPassesInOrderRow struct {
+	ID                string `json:"id"`
+	ScannersJson      string `json:"scanners_json"`
+	RequiredRootsJson string `json:"required_roots_json"`
+	StartOrder        int64  `json:"start_order"`
+	EffectiveAt       string `json:"effective_at"`
+}
+
+// The one definition of which passes a project or folder has, and of their order,
+// newest first. No project selects every pass. A pass recorded without its roots
+// belongs to its folder. A scan id selects through the indexes of that scan alone.
+func (q *Queries) ListFullPassesInOrder(ctx context.Context, arg ListFullPassesInOrderParams) ([]ListFullPassesInOrderRow, error) {
+	rows, err := q.db.QueryContext(ctx, listFullPassesInOrder,
+		arg.ScanID,
+		arg.ProjectID,
+		arg.RootID,
+		arg.Incarnation,
+		arg.CanonicalPath,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListFullPassesInOrderRow
+	for rows.Next() {
+		var i ListFullPassesInOrderRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ScannersJson,
+			&i.RequiredRootsJson,
+			&i.StartOrder,
+			&i.EffectiveAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPassRootProofs = `-- name: ListPassRootProofs :many
 SELECT pass_id, root_id, incarnation, operation, result_digest, inventory_revision, audience, complete, withheld, proof_digest, recorded_at
 FROM scan_pass_root_proofs
@@ -408,6 +513,92 @@ func (q *Queries) ListPassRootProofs(ctx context.Context, passID string) ([]Scan
 			&i.ProofDigest,
 			&i.RecordedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listScansWithPass = `-- name: ListScansWithPass :many
+WITH input AS (SELECT CAST(?2 AS TEXT) AS passes),
+selected AS (
+    SELECT listed.id, listed.created_at FROM code_scans AS listed
+    WHERE listed.canonical_path = ?3 AND CAST(?4 AS TEXT) = ''
+    UNION ALL
+    SELECT named.id, named.created_at FROM code_scans AS named WHERE named.id = CAST(?4 AS TEXT)
+),
+passes AS (
+    SELECT CAST(entry.key AS INTEGER) AS place, CAST(json_extract(entry.value, '$.id') AS TEXT) AS id,
+           CAST(json_extract(entry.value, '$.at') AS TEXT) AS effective_at
+    FROM input, json_each(input.passes) AS entry
+),
+placed AS (
+    SELECT held.scan_id, CAST(MIN(held.place) AS INTEGER) AS place FROM (
+        SELECT facts.scan_id, passes.place FROM passes
+        CROSS JOIN scan_run_facts AS facts ON facts.assessment_id = passes.id
+        UNION ALL
+        SELECT binding.scan_id, passes.place FROM passes
+        CROSS JOIN assessment_scan_bindings AS binding ON binding.assessment_id = passes.id
+    ) AS held
+    GROUP BY held.scan_id
+)
+SELECT selected.id, CAST(COALESCE(passes.id, '') AS TEXT) AS pass_id
+FROM selected
+LEFT JOIN placed ON placed.scan_id = selected.id
+LEFT JOIN passes ON passes.place = placed.place
+WHERE passes.id IS NOT NULL
+   OR NOT EXISTS (
+        SELECT 1 FROM scan_run_facts AS facts
+        JOIN security_full_passes AS held ON held.id = facts.assessment_id
+        WHERE facts.scan_id = selected.id
+    ) AND NOT EXISTS (
+        SELECT 1 FROM assessment_scan_bindings AS binding
+        JOIN security_full_passes AS held ON held.id = binding.assessment_id
+        WHERE binding.scan_id = selected.id
+    )
+ORDER BY COALESCE(passes.effective_at, selected.created_at) DESC, passes.place IS NULL, passes.place,
+         selected.created_at DESC, selected.id DESC
+LIMIT ?1
+`
+
+type ListScansWithPassParams struct {
+	MaxScans      int64  `json:"max_scans"`
+	PassesJson    string `json:"passes_json"`
+	CanonicalPath string `json:"canonical_path"`
+	ScanID        string `json:"scan_id"`
+}
+
+type ListScansWithPassRow struct {
+	ID     string `json:"id"`
+	PassID string `json:"pass_id"`
+}
+
+// Scans of one folder, or one scan by id, each with the first of the given passes
+// that holds it. A changed folder is scanned for whoever works in it, so a scan in
+// no pass at all belongs to its folder and has no pass id. A scan that only other
+// passes hold is left out. passes_json lists id and at in the order of the passes.
+func (q *Queries) ListScansWithPass(ctx context.Context, arg ListScansWithPassParams) ([]ListScansWithPassRow, error) {
+	rows, err := q.db.QueryContext(ctx, listScansWithPass,
+		arg.MaxScans,
+		arg.PassesJson,
+		arg.CanonicalPath,
+		arg.ScanID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListScansWithPassRow
+	for rows.Next() {
+		var i ListScansWithPassRow
+		if err := rows.Scan(&i.ID, &i.PassID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

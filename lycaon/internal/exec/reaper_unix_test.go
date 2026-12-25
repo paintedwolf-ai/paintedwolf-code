@@ -19,9 +19,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/osprocess"
+	"github.com/lycaon/lycaon/internal/sandboxmark"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"golang.org/x/sys/unix"
 )
 
 // reaperRoleEnv selects which part a re-executed test binary plays.
@@ -229,9 +230,9 @@ func TestReaperKillsWhatRunsUnderTheSandboxMarkAndRemovesIt(t *testing.T) {
 	}
 	var asked []string
 	ops := defaultReaperOps()
-	ops.markedProcesses = func(dir string) []osprocess.Incarnation {
+	ops.markedProcesses = func(dir string) ([]osprocess.Incarnation, error) {
 		asked = append(asked, dir)
-		return []osprocess.Incarnation{marked}
+		return []osprocess.Incarnation{marked}, nil
 	}
 	reapWithOps(strings.NewReader("+b"+mark+"\n+b"+mark+"\n+brelative/mark\n"), ops)
 	waitForProcessGone(t, descendant)
@@ -243,25 +244,6 @@ func TestReaperKillsWhatRunsUnderTheSandboxMarkAndRemovesIt(t *testing.T) {
 	}
 	if _, err := os.Stat(mark); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("sandbox mark survived the engine: stat err=%v", err)
-	}
-}
-
-func TestReaperDropsOnlyDescriptorsInheritedByAccident(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "held")
-	testutil.FailErr(t, "create held file", os.WriteFile(path, nil, 0o600))
-	stray, err := syscall.Open(path, syscall.O_RDONLY, 0)
-	testutil.FailErr(t, "open a descriptor without close-on-exec", err)
-	kept, err := os.Open(path) // #nosec G304 -- the test's own temp file
-	testutil.FailErr(t, "open a close-on-exec descriptor", err)
-	defer func() { _ = kept.Close() }()
-
-	closeInheritedDescriptors()
-	if _, err := unix.FcntlInt(uintptr(stray), unix.F_GETFD, 0); !errors.Is(err, unix.EBADF) {
-		_ = syscall.Close(stray)
-		t.Fatalf("a descriptor without close-on-exec stayed open: %v", err)
-	}
-	if _, err := unix.FcntlInt(kept.Fd(), unix.F_GETFD, 0); err != nil {
-		t.Fatalf("a close-on-exec descriptor was closed: %v", err)
 	}
 }
 
@@ -391,6 +373,38 @@ func TestReaperRemovesOnlyTheTrackedActionWorkspace(t *testing.T) {
 	}
 	_, err = os.Stat(other.Path())
 	testutil.FailErr(t, "untracked action directory must remain", err)
+}
+
+func TestEndedWorkIsRemovedAndThisBootsWorkStays(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", state)
+	live, err := confine.NewActionWorkspace()
+	testutil.FailErr(t, "create action directory", err)
+	marks := filepath.Join(state, sandboxmark.DirectoryName)
+	liveMark := filepath.Join(marks, osprocess.TagWithBoot("")+"42-0011")
+	ended := []string{
+		filepath.Join(filepath.Dir(live.Path()), enginepaths.ActionWorkPrefix+"00000000-1"),
+		filepath.Join(marks, "00000000-42-0011"),
+	}
+	for _, dir := range append(ended, liveMark) {
+		testutil.FailErr(t, "create "+dir, os.MkdirAll(dir, 0o700))
+		testutil.FailErr(t, "fill "+dir, os.WriteFile(filepath.Join(dir, "own"), nil, 0o400))
+	}
+	for _, want := range []int{len(ended), 0} {
+		if removed, err := RemoveEndedWork(); err != nil || removed != want {
+			t.Fatalf("removed = %d, %v want %d", removed, err, want)
+		}
+	}
+	for _, dir := range ended {
+		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s of an earlier boot remains: %v", dir, err)
+		}
+	}
+	for _, dir := range []string{live.Path(), liveMark} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Errorf("%s of this boot is gone: %v", dir, err)
+		}
+	}
 }
 
 func TestReaperDirPathStaysInsideTheTempRoot(t *testing.T) {

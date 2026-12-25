@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -211,6 +214,52 @@ func TestPackBoardFieldTableParity(t *testing.T) {
 	}
 	if roundRows[1].ReplyTo == nil || *roundRows[1].ReplyTo != "[3,4]" {
 		t.Fatalf("reply_to = %v, want \"[3,4]\"", roundRows[1].ReplyTo)
+	}
+}
+
+// The declaration that an agent reads shows how to find the answers to a message, and that condition finds
+// each answer once, whichever of its messages is asked for.
+func TestAnswersAreFoundAsTheDeclarationShows(t *testing.T) {
+	src := build45WorkerFixture()
+	src.rounds["w-01"] = []workerrecords.Round{{Ordinal: 1}}
+	src.messages["w-01"] = []workerrecords.Message{
+		{Seq: 4, RoundOrdinal: 1, SenderRole: workerrecords.RoleCoordinator, Body: "q", CreatedAt: "2026-12-22T00:00:00Z"},
+		{Seq: 5, RoundOrdinal: 1, SenderRole: workerrecords.RoleWorker, Body: "both", ReplyTo: []int64{3, 4}, CreatedAt: "2026-12-22T00:01:00Z"},
+		{Seq: 6, RoundOrdinal: 1, SenderRole: workerrecords.RoleWorker, Body: "other", ReplyTo: []int64{40}, CreatedAt: "2026-12-22T00:02:00Z"},
+	}
+	readers := &recordrelations.Readers{}
+	Bind(readers, Deps{SessionID: "sess-1", Workers: src})
+	conn, err := shell.OpenReader(t.Context(), shell.Invocation{Args: []string{"records.db"}, Broker: recordsBroker{readers}, Budget: noBudget{}})
+	testutil.FailErr(t, "open records reader", err)
+	defer func() { _ = conn.Close() }()
+
+	objects, err := schema.Records()
+	testutil.FailErr(t, "read the declarations", err)
+	i := slices.IndexFunc(objects, func(o schema.Object) bool { return o.Qualified() == "records.worker_rounds" })
+	if i < 0 {
+		t.Fatal("worker_rounds has no declaration")
+	}
+	_, rest, _ := strings.Cut(objects[i].SQL, "answers to 4: ")
+	condition, _, found := strings.Cut(rest, " */")
+	if !found {
+		t.Fatalf("no condition in %s", objects[i].SQL)
+	}
+	for asked, want := range map[string][]int64{"4": {5}, "3": {5}, "40": {6}, "5": nil} {
+		cur, err := conn.Execute("SELECT seq FROM worker_rounds WHERE "+strings.Replace(condition, "value=4", "value="+asked, 1)+" ORDER BY seq", shell.Parameters{})
+		testutil.FailErr(t, "ask for the answers to "+asked, err)
+		var got []int64
+		for {
+			row, err := cur.Next()
+			testutil.FailErr(t, "read the answers to "+asked, err)
+			if row == nil {
+				break
+			}
+			got = append(got, row[0].(int64))
+		}
+		testutil.FailErr(t, "close", cur.Close())
+		if !slices.Equal(got, want) {
+			t.Errorf("answers to %s = %v, want %v", asked, got, want)
+		}
 	}
 }
 

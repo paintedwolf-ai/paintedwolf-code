@@ -88,9 +88,9 @@ func (h *history) nextStart(worker int) (string, bool) {
 	case api.WorkerMergeStatusMerged:
 		return "", true
 	case api.WorkerMergeStatusRejected, api.WorkerMergeStatusOrphaned:
-		start, err := h.lineage().BuildOn(last.result.JobID)
-		if err != nil {
-			h.t.Fatalf("find where the round after %s starts: %v", last.result.JobID, err)
+		start, refused, err := h.lineage().BuildOn(last.result.JobID)
+		if err != nil || !refused {
+			h.t.Fatalf("refused=%v: %v", refused, err)
 		}
 		h.checkRestart(last, start)
 		return start, true
@@ -159,7 +159,7 @@ func (h *history) land(job string, interrupt bool) {
 	h.checkLandings(job)
 	line, err := h.lineage().Of(job)
 	if err != nil {
-		h.t.Fatalf("read the lineage of %s: %v", job, err)
+		h.t.Fatalf("read what %s carries: %v", job, err)
 	}
 	want := resultlineage.Block("")
 	switch {
@@ -305,11 +305,11 @@ func TestAnUnaccountedStartIsNeverIgnored(t *testing.T) {
 		}
 	}
 	for _, job := range []string{"c", "e"} {
-		if start, err := lineage.BuildOn(job); !errors.Is(err, resultlineage.ErrNotStored) {
+		if start, _, err := lineage.BuildOn(job); !errors.Is(err, resultlineage.ErrNotStored) {
 			t.Errorf("building on %s, whose changes are not stored, starts from %q: %v", job, start, err)
 		}
 	}
-	if start, err := lineage.BuildOn("a"); !errors.Is(err, resultlineage.ErrUnaccounted) {
+	if start, _, err := lineage.BuildOn("a"); !errors.Is(err, resultlineage.ErrUnaccounted) {
 		t.Errorf("building on a, which carries an unaccounted checkpoint, starts from %q: %v", start, err)
 	}
 	if line, err := lineage.Of("b"); err == nil {
@@ -379,7 +379,7 @@ func TestAStartLeavesOutOnlyRejectedWork(t *testing.T) {
 		from := len(open)
 		if start != "" {
 			if _, err := fmt.Sscanf(start, "cp-%d", &from); err != nil {
-				t.Fatalf("read the round number of checkpoint %q: %v", start, err)
+				t.Fatalf("read the start %q: %v", start, err)
 			}
 		}
 		if from > len(open) || from > 0 && !open[from-1].IsRefused() || slices.ContainsFunc(open[from:], api.WorkerMergeStatus.IsRefused) {

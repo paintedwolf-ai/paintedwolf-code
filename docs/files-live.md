@@ -68,7 +68,7 @@ Every project has an **outside namespace**, a root with no folder that addresses
 
 **One feed.** Every host mutation door and the filesystem watcher feed one `source_changed` stream. Transactional writes publish after commit, and the watcher still sees a change whose publication failed. The host does a batch's inventory, ledger and walk work once before fanning out, so a buffer that reacts opens against settled identities. The batch's workspace selects the tree; a session or worker on a change only attributes it. Delivery is at least once and coalesced, so the event is an invalidation, never a count or document state. A window the watcher could not name publishes a pathless `resync` and a full inventory pass.
 
-**Observation never waits on a walk.** The watcher binds to each root when the project opens, and each root reports coverage as `live`, `partial`, `faulted` or `unwatched`. On macOS a recursive FSEvents stream covers a root at once. On Linux inotify registers each directory, so a tree past the system's watch limit reports partial coverage and its unwatched directories are revalidated periodically.
+**Observation never waits on a walk.** The watcher binds to each root when the project opens, and each root reports coverage as `live`, `partial`, `faulted` or `unwatched`. On macOS a recursive FSEvents stream covers a root at once. On Linux inotify registers each directory, so a tree past the system's watch limit reports partial coverage and its unwatched directories are revalidated periodically. A root that no project has any more loses its watch, and gets it back only when a project attaches it again.
 
 **Git and files land together.** Ref surfaces are watched, and the watcher waits while Git holds the index lock, so a checkout's files and its ref movement arrive in one batch.
 
@@ -81,7 +81,7 @@ The catalog is the structural inventory behind Files, quick open, code search an
 - **People see everything.** Browsing includes VCS metadata, ignored directories and overlays. Search, scans and agents apply their exclusions at their own boundary, and visibility grants no write authority.
 - **Order is attention, never admission.** The [directory-priority catalog](../lycaon/config/runtime/source/directory-priority.yaml) makes build output, dependencies, caches, VCS metadata and nested checkouts lazy boundaries: listed, opened on request, never read as empty. Ignore files only order directories here.
 - **No repository-size ceiling.** Readers pin a generation, so a new listing cannot move retained rows, and a walk overtaken by writes is published as moving, never as a point-in-time claim.
-- **Freshness is stated, not awaited.** Agent discovery answers from the last complete generation and marks the answer stale when the tree has moved, or refuses with `SURVEY_INVENTORY_WARMING` before one exists.
+- **A complete list is trusted only while it is proven current.** Otherwise agent discovery checks the disk: it compares the last complete generation with a live listing, or lists the folder directly when there is none.
 - **Coverage is an event.** Each root publishes `source_index` when a discovery pass starts, publishes its first readable or final generation, or fails, never per batch. A root summary re-reads that root's index once per event and once after a stream gap instead of polling while it warms.
 
 ## Source scope

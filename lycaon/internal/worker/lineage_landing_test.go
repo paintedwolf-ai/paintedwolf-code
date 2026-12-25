@@ -17,7 +17,9 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -180,6 +182,32 @@ func (h *lineageHistory) start(t *testing.T, name string) {
 	}
 	h.jobs[id], h.latest[name], h.running[name] = job, id, task
 	h.order = append(h.order, id)
+	h.checkBase(t, name, first)
+}
+
+// checkBase requires the worker's frame and its row on the board to say the same as its workspace: a
+// rejection took the result it was started on out of it, or not.
+func (h *lineageHistory) checkBase(t *testing.T, name string, first bool) {
+	base := h.base[name]
+	leftOut := false
+	if base != "" && len(h.unlanded(base)) > 0 && h.cleanPoint(base) != base {
+		_, err := os.Stat(filepath.Join(h.running[name].WorkspaceRoot, base+".txt"))
+		leftOut = errors.Is(err, os.ErrNotExist)
+	}
+	frame, ok, err := h.records.RoundFrame(t.Context(), workerrecords.Actor{SessionID: "child-" + name, Role: workerrecords.RoleWorker, PrincipalID: "child-" + name})
+	h.must(t, "round frame", err)
+	if !ok || frame.StartRejected != leftOut {
+		h.fail(t, "%s is told that its base was left out = %v, want %v", name, frame.StartRejected, leftOut)
+	}
+	if !first {
+		return // The board then tells what became of the worker's own changes.
+	}
+	board, err := workerroster.Source{Reader: workerops.Reader{Records: h.records, Jobs: h.queue}}.Board(t.Context(), "coord")
+	h.must(t, "board", err)
+	i := slices.IndexFunc(board, func(w api.BoardWorker) bool { return w.WorkerID == h.workers[name] })
+	if i < 0 || (board[i].WorkspaceState == api.WorkerRosterWorkspaceStateReset) != leftOut {
+		h.fail(t, "the board has %s at %+v, and its base was left out = %v", name, board, leftOut)
+	}
 }
 
 // finish ends a round, sometimes after an attempt whose checkpoint was published
@@ -463,6 +491,25 @@ func TestALandingComparesWhatWasBuiltOnTheResultsItCarries(t *testing.T) {
 	round(h.hire(t, shared))
 	h.land(t, round(first))
 	h.check(t)
+}
+
+// A base may be rejected before the worker's first preparation, or lose its place because of what it
+// was built on itself.
+func TestAWorkerWhoseBaseWasRejectedFirstIsToldSo(t *testing.T) {
+	h := newLineageHistory(t, 0)
+	round := func(worker string) string {
+		h.start(t, worker)
+		h.finish(t, worker)
+		return h.latest[worker]
+	}
+	bottom := round(h.hire(t, ""))
+	middle := round(h.hire(t, bottom))
+	onMiddle, onBottom := h.hire(t, middle), h.hire(t, bottom)
+	h.reject(t, bottom)
+	for _, worker := range []string{onBottom, onMiddle} {
+		round(worker)
+		h.start(t, worker)
+	}
 }
 
 // A worker cannot start on a round that has no result yet.
