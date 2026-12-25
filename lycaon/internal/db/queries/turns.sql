@@ -20,6 +20,16 @@ FROM turns
 JOIN turn_submissions ON turn_submissions.turn_id = turns.id
 WHERE turn_submissions.submission_id = ? AND turns.status = 'recovering';
 
+-- An interrupted turn runs again with every receipt it opened with.
+-- name: ListRecoveringTurnReceipts :many
+SELECT receipt.id
+FROM turn_submissions member
+JOIN turns ON turns.id = member.turn_id
+JOIN turn_submissions opening ON opening.turn_id = member.turn_id
+JOIN prompt_submissions receipt ON receipt.id = opening.submission_id
+WHERE member.submission_id = ? AND turns.status = 'recovering' AND receipt.status = 'queued'
+ORDER BY opening.position;
+
 -- name: InsertTurn :exec
 INSERT INTO turns (
     id, session_id, project_id, origin, input_json, status, revision,

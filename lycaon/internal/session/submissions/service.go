@@ -2,6 +2,7 @@ package submissions
 
 import (
 	"context"
+	"database/sql"
 
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/promptresult"
@@ -28,7 +29,9 @@ type Submissions interface {
 	FinishPromptSubmission(ctx context.Context, id, claimToken string, status store.PromptSubmissionStatus, resultJSON string, failure store.PromptSubmissionFailure) error
 	GetPromptSubmission(ctx context.Context, id string) (*store.PromptSubmission, error)
 	ListRunnablePromptSubmissions(ctx context.Context, sessionID string) ([]store.PromptSubmission, error)
+	OpenedReceipts(ctx context.Context, sessionID, submissionID string) ([]string, error)
 	PutPromptSubmission(ctx context.Context, in store.PromptSubmission) (*store.PromptSubmission, bool, error)
+	SettleSentPromptsTx(ctx context.Context, tx *sql.Tx, ids []string) error
 	RecoverPromptSubmissions(ctx context.Context) ([]string, error)
 }
 
@@ -37,7 +40,7 @@ type People interface {
 }
 
 type Execute func(context.Context, string, promptinput.Input, *promptstate.Lock) (*promptresult.Result, error)
-type ContinueUser func(context.Context, string, promptinput.Input) (api.Message, error)
+type ContinueUser func(context.Context, string, promptinput.Input, func(*sql.Tx) error) (api.Message, error)
 type RoundComplete func(context.Context, string) bool
 type HostBlocked func(context.Context, string) bool
 

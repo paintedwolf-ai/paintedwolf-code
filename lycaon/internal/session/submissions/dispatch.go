@@ -2,6 +2,7 @@ package submissions
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -287,7 +288,6 @@ func (m *Service) TakeSend(ctx context.Context, id string) ([]api.Message, error
 	var applied api.Message
 	_, ok, err := m.queue.TakeSendTurn(id, func(items []api.QueueItem) error {
 		inputs := make([]promptinput.Input, 0, len(items))
-		rows := make([]*store.PromptSubmission, 0, len(items))
 		queuedIDs := make([]string, 0, len(items))
 		for _, item := range items {
 			row, getErr := m.submissionStore.GetPromptSubmission(ctx, item.ID)
@@ -302,36 +302,26 @@ func (m *Service) TakeSend(ctx context.Context, id string) ([]api.Message, error
 			switch row.Status {
 			case store.PromptSubmissionQueued:
 				queuedIDs = append(queuedIDs, row.ID)
-			case store.PromptSubmissionRunning:
-				rows = append(rows, row)
 			case store.PromptSubmissionComplete:
-				// Receipt settlement makes replay a no-op.
+				// The message is stored; only what follows it is repeated.
 			default:
 				return fmt.Errorf("queued send receipt %s is %s", row.ID, row.Status)
 			}
 		}
 		in := promptinput.Coalesce(inputs)
+		var settle func(*sql.Tx) error
+		if len(queuedIDs) > 0 {
+			settle = func(tx *sql.Tx) error {
+				return m.submissionStore.SettleSentPromptsTx(ctx, tx, queuedIDs)
+			}
+		}
 		var appendErr error
-		applied, appendErr = m.continueUser(ctx, id, in)
+		applied, appendErr = m.continueUser(ctx, id, in, settle)
 		if appendErr != nil {
 			return appendErr
 		}
-		if len(queuedIDs) > 0 {
-			claimed, allClaimed, claimErr := m.submissionStore.ClaimPromptSubmissions(ctx, queuedIDs)
-			if claimErr != nil {
-				return claimErr
-			}
-			if !allClaimed {
-				return fmt.Errorf("queued send receipts are no longer claimable")
-			}
-			for i := range claimed {
-				rows = append(rows, &claimed[i])
-			}
-		}
-		for _, row := range rows {
-			if finishErr := m.finishSubmission(ctx, row, nil, nil); finishErr != nil {
-				return finishErr
-			}
+		for _, item := range items {
+			m.SubmissionState.Forget(item.ID)
 		}
 		return nil
 	})

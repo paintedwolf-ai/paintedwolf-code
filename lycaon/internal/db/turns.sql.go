@@ -560,6 +560,40 @@ func (q *Queries) ListPendingModelOutputs(ctx context.Context) ([]ModelOutputs, 
 	return items, nil
 }
 
+const listRecoveringTurnReceipts = `-- name: ListRecoveringTurnReceipts :many
+SELECT receipt.id
+FROM turn_submissions member
+JOIN turns ON turns.id = member.turn_id
+JOIN turn_submissions opening ON opening.turn_id = member.turn_id
+JOIN prompt_submissions receipt ON receipt.id = opening.submission_id
+WHERE member.submission_id = ? AND turns.status = 'recovering' AND receipt.status = 'queued'
+ORDER BY opening.position
+`
+
+// An interrupted turn runs again with every receipt it opened with.
+func (q *Queries) ListRecoveringTurnReceipts(ctx context.Context, submissionID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listRecoveringTurnReceipts, submissionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRecoveringTurns = `-- name: ListRecoveringTurns :many
 SELECT id, session_id, project_id, origin, input_json, status, revision,
        active_attempt_id, final_output_id, result_json, error,
