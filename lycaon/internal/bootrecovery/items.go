@@ -27,6 +27,26 @@ const (
 	ItemExtension      ItemKind = "extension"
 )
 
+// AllItemKinds returns every declared ItemKind.
+func AllItemKinds() []ItemKind {
+	return []ItemKind{
+		ItemApproval,
+		ItemChatPermission,
+		ItemChat,
+		ItemPrompt,
+		ItemHomeStart,
+		ItemProject,
+		ItemFileChange,
+		ItemDocument,
+		ItemRewind,
+		ItemWorker,
+		ItemWorkflow,
+		ItemWait,
+		ItemWatch,
+		ItemExtension,
+	}
+}
+
 // ItemError is one item a recovery left as it was. The next start tries it again.
 type ItemError struct {
 	Kind ItemKind
@@ -82,8 +102,8 @@ func (i *Items) NextPage(size, listed, settled int) (bool, error) {
 	if settled > 0 {
 		return listed >= size || len(i.left) > 0, nil
 	}
-	if len(i.left) >= size {
-		return false, fmt.Errorf("%d items stay unsettled and hide the ones after them", len(i.left))
+	if listed >= size {
+		return false, fmt.Errorf("%d rows stay unsettled and hide the ones after them", listed)
 	}
 	return false, nil
 }

@@ -16,6 +16,11 @@ import (
 // A query the schema refuses would leave every item of its kind without a name.
 func TestEveryItemNameCanBeRead(t *testing.T) {
 	database := testdbfixture.Open(t, "names.db")
+	for _, kind := range bootrecovery.AllItemKinds() {
+		if _, ok := itemNames[kind]; !ok {
+			t.Errorf("itemNames missing entry for %s", kind)
+		}
+	}
 	for kind, source := range itemNames {
 		var own, place, created string
 		err := database.QueryRowContext(t.Context(), source.query, "none").Scan(&own, &place, &created)

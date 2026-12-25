@@ -197,7 +197,11 @@ func (s *Store) insertMutation(ctx context.Context, x execer, m *Mutation) error
 }
 
 func (s *Store) Mutation(ctx context.Context, id string) (*Mutation, error) {
-	return s.scanMutation(ctx, s.db.QueryRowContext(ctx, `SELECT `+mutationColumns+` FROM editor_mutations WHERE id=?`, id))
+	m, err := s.scanMutation(ctx, s.db.QueryRowContext(ctx, `SELECT `+mutationColumns+` FROM editor_mutations WHERE id=?`, id))
+	if err != nil {
+		return nil, err
+	}
+	return m, nil
 }
 
 const mutationColumns = `id, input_digest, document_id, project_id, branch_id, file_id, root_id, path, expected_sha256, after_sha256, encoding, content, before_bytes, after_bytes, status, session_id, turn, error, COALESCE(response_json, ''), created_at, updated_at, draft_revision, eol, origin, COALESCE(person_id, ''), tool_call_id, tool_name, checkpoint, before_checkpoint, replay_compacted, client_id`
@@ -212,6 +216,9 @@ func (s *Store) scanMutation(ctx context.Context, row rowScanner) (*Mutation, er
 		return nil, ErrNotFound
 	}
 	if err != nil {
+		if m.DocumentID != "" {
+			return &m, err
+		}
 		return nil, err
 	}
 	m.Origin = api.SourceChangeOrigin(origin)

@@ -126,11 +126,13 @@ func TestNextPageReadsOnWhileItemsStay(t *testing.T) {
 		stay, listed, settled int
 		more, hidden          bool
 	}{
-		"a full page settled":       {listed: 2, settled: 2, more: true},
-		"the last page settled":     {listed: 1, settled: 1},
-		"one stays, one settled":    {stay: 1, listed: 2, settled: 1, more: true},
-		"only the one that stays":   {stay: 1, listed: 1},
-		"a page of items that stay": {stay: 2, listed: 2, hidden: true},
+		"a full page settled":                   {listed: 2, settled: 2, more: true},
+		"the last page settled":                 {listed: 1, settled: 1},
+		"one stays, one settled":                {stay: 1, listed: 2, settled: 1, more: true},
+		"only the one that stays":               {stay: 1, listed: 1},
+		"a page of items that stay":             {stay: 2, listed: 2, hidden: true},
+		"one item fills the whole page":         {stay: 1, listed: 2, hidden: true},
+		"prior unsettled items with empty page": {stay: 2, listed: 0, hidden: false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var left Items
