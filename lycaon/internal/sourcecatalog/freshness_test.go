@@ -184,6 +184,7 @@ func TestSubtreeGenerationFollowsItsAttachedRootWatcher(t *testing.T) {
 	now := time.Now()
 	catalog.now = func() time.Time { return now }
 	writeCatalogFile(t, root.Path, "src/a.txt")
+	repochange.SettleRootStatus(t.Context(), root.Path, 5*time.Second)
 	scoped := Root{ID: "root\x00src", Path: filepath.Join(root.Path, "src"), Within: root.Path}
 	_, err := catalog.Snapshot(t.Context(), "p", []Root{scoped})
 	testutil.FailErr(t, "subtree generation", err)
@@ -221,12 +222,14 @@ func TestChangeUnderWayLeavesListsUnsettled(t *testing.T) {
 		within         string
 		otherDelivered bool
 		undone         bool
+		elsewhere      bool
 	}{
 		{name: "whole_root"},
 		{name: "whole_root_after_another_change", otherDelivered: true},
 		{name: "whole_root_change_undone", undone: true},
 		{name: "subfolder", within: "dir"},
 		{name: "subfolder_change_undone", within: "dir", undone: true},
+		{name: "subfolder_change_elsewhere", within: "dir", elsewhere: true},
 		{name: "subfolder_after_another_change", within: "dir", otherDelivered: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -248,6 +251,13 @@ func TestChangeUnderWayLeavesListsUnsettled(t *testing.T) {
 			t.Cleanup(deliver)
 			settledSnapshot(t, catalog, root)
 
+			if tc.elsewhere {
+				repochange.NotifyWorktreeDebounced(t.Context(), project.Path, []string{"dir2/late.txt"}, repochange.SourceWatcher)
+				if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{root}); !settled {
+					t.Fatal("a change beside the subfolder unsettled its list")
+				}
+				return
+			}
 			writeCatalogFile(t, project.Path, "dir/late.txt")
 			repochange.NotifyWorktreeDebounced(t.Context(), project.Path, []string{"dir/late.txt"}, repochange.SourceWatcher)
 			if tc.otherDelivered {

@@ -378,7 +378,7 @@ func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots
 	for _, root := range cleaned {
 		// Asked before the generation is read: a delivery that ends in between
 		// has marked it stale.
-		delivering := repochange.Delivering(root.watchRoot())
+		delivering := repochange.Delivering(root.watchRoot(), root.Path)
 		part := c.Current(ctx, projectID, []Root{root})
 		parts = append(parts, part)
 		if part.State != StateReady {
@@ -426,7 +426,7 @@ func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots
 // moving when a known change was still on its way as those were taken; a full
 // walk reads that change from the disk.
 func (c *Catalog) reconcile(ctx context.Context, projectID string, root Root) (Snapshot, error) {
-	delivering := repochange.Delivering(root.watchRoot())
+	delivering := repochange.Delivering(root.watchRoot(), root.Path)
 	c.mu.Lock()
 	rec := c.records[rootKey(projectID, root)]
 	base := rec.snapshot

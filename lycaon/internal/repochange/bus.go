@@ -58,12 +58,13 @@ func (s *epochSequence) publicationAfter(key string, prior Epoch) <-chan struct{
 	return s.publishing[publicationKey{root: key, generation: prior.Value + 1}]
 }
 
-// delivering reports whether a generation of key has yet to reach every observer.
-func (s *epochSequence) delivering(key string) bool {
+// delivering reports whether a generation of key, apart from those starting at
+// one of except, has yet to reach every observer.
+func (s *epochSequence) delivering(key string, except []uint64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for publication := range s.publishing {
-		if publication.root == key {
+		if publication.root == key && !slices.Contains(except, publication.generation) {
 			return true
 		}
 	}
