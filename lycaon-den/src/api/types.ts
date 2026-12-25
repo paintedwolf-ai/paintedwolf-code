@@ -7809,6 +7809,8 @@ export interface components {
             decision: components["schemas"]["ContentApplyDecision"];
             /** @description Host-authored ids from content_apply.hunks. Required only with approve_partial; the host composes final bytes from the stored plan. */
             approved_hunks?: string[];
+            /** @description Leaves the file of this checkpoint out of later reviews. Only valid with decision approve. */
+            skip_review?: components["schemas"]["ContentReviewSkipDuration"];
             /** @description Explicit human direction from the composer describing what the agent should do instead. Only valid with decision reject. This does not authorize an alternative edit; it is returned to the agent with the denial. */
             guidance?: string;
             /** @description Managed secrets explicitly attached to rejecting guidance. */
