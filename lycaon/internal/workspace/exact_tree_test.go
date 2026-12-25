@@ -55,3 +55,27 @@ func TestTreeSHA256ChangesWithFileContent(t *testing.T) {
 		t.Fatal("tree hash did not change with file content")
 	}
 }
+
+func TestFlushTreeReachesEveryEntryAndLeavesItAsItIs(t *testing.T) {
+	root := t.TempDir()
+	nested := filepath.Join(root, ".git", "objects")
+	testutil.FailErr(t, "create folders", os.MkdirAll(nested, 0o700))
+	object := filepath.Join(nested, "read-only")
+	testutil.FailErr(t, "write object", os.WriteFile(object, []byte("object"), 0o400))
+	testutil.FailErr(t, "create dangling link", os.Symlink("nowhere", filepath.Join(root, "link")))
+	before, err := TreeSHA256(t.Context(), root)
+	testutil.FailErr(t, "hash before", err)
+	testutil.FailErr(t, "flush tree", FlushTree(t.Context(), root))
+	after, err := TreeSHA256(t.Context(), root)
+	testutil.FailErr(t, "hash after", err)
+	if before != after {
+		t.Fatal("the flush changed the tree")
+	}
+	if os.Getuid() == 0 {
+		return
+	}
+	testutil.FailErr(t, "make one entry unreadable", os.Chmod(object, 0))
+	if err := FlushTree(t.Context(), root); err == nil {
+		t.Fatal("an entry that could not be flushed went unsaid")
+	}
+}

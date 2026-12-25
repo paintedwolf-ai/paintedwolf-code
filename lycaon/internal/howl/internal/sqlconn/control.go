@@ -8,16 +8,18 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"modernc.org/sqlite"
 	lib "modernc.org/sqlite/lib"
 )
 
 const (
-	MaxSQL            = 64 << 10
-	MaxValue          = 16 << 20
-	MaxTicks          = 25_000 // One tick per 1,000 VM instructions.
-	StorageDeadline   = 5 * time.Second
-	StatementDeadline = 15 * time.Second
+	MaxSQL            = hardening.MaxSQL
+	MaxValue          = hardening.MaxValue
+	MaxTicks          = hardening.MaxTicks // One tick per 1,000 VM instructions.
+	MaxAttached       = hardening.MaxAttached
+	StorageDeadline   = hardening.StorageDeadline
+	StatementDeadline = hardening.StatementDeadline
 )
 
 var ErrBudget = errors.New("SQLite instruction budget exhausted")
@@ -25,6 +27,7 @@ var ErrBudget = errors.New("SQLite instruction budget exhausted")
 // Control is used only while inside Conn.Raw. It requires the staged driver.
 type Control interface {
 	SetStatementProgress(func() bool)
+	SetStatementColumns(func([]sqlite.ColumnInfo))
 	SetRawRowLimit(int)
 	Autocommit() bool
 	StatementEffects() (int64, int64)
@@ -45,20 +48,15 @@ func Access(c *sql.Conn, fn func(Control) error) error {
 }
 
 func Limits(c *sql.Conn) error {
-	for _, v := range [][2]int{
-		{lib.SQLITE_LIMIT_SQL_LENGTH, MaxSQL},
-
-		{lib.SQLITE_LIMIT_COLUMN, 512},
-		{lib.SQLITE_LIMIT_EXPR_DEPTH, 100},
-		{lib.SQLITE_LIMIT_COMPOUND_SELECT, 64},
-		{lib.SQLITE_LIMIT_VARIABLE_NUMBER, 999},
-		{lib.SQLITE_LIMIT_ATTACHED, 5},
-	} {
-		if _, err := sqlite.Limit(c, v[0], v[1]); err != nil {
+	for _, row := range hardening.Limits() {
+		if row.ID == lib.SQLITE_LIMIT_LENGTH {
+			continue
+		}
+		if _, err := sqlite.Limit(c, row.ID, row.Value); err != nil {
 			return err
 		}
-		if got, err := sqlite.Limit(c, v[0], -1); err != nil || got < 0 || got > v[1] {
-			return fmt.Errorf("SQLite limit %d unavailable", v[0])
+		if got, err := sqlite.Limit(c, row.ID, -1); err != nil || got < 0 || got > row.Value {
+			return fmt.Errorf("SQLite limit %s (%d) unavailable", row.Name, row.ID)
 		}
 	}
 	return LimitRows(c, MaxValue)
@@ -98,9 +96,10 @@ func meter(ctx context.Context, c *sql.Conn, ticks int32, limit time.Duration, f
 	}
 	defer func() {
 		clearErr := Access(c, func(raw Control) error { raw.SetStatementProgress(nil); return nil })
-		if spent.Load() >= ticks {
+		// A limit names why the work stopped. Work that finished stays done.
+		if err != nil && spent.Load() >= ticks {
 			err = ErrBudget
-		} else if e := limited.Err(); e != nil && !errors.Is(err, e) {
+		} else if e := limited.Err(); err != nil && e != nil && !errors.Is(err, e) {
 			err = e
 		}
 		if clearErr != nil {
@@ -108,6 +107,38 @@ func meter(ctx context.Context, c *sql.Conn, ticks int32, limit time.Duration, f
 		}
 	}()
 	return fn(limited)
+}
+
+// Change runs a statement that changes the connection itself: its transaction,
+// its attached databases or the schema of a new file. Once it has begun it runs
+// to its end: the driver answers that the context ended even if the statement
+// took effect, and the host must know which.
+func Change(ctx context.Context, c interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, statement string, args ...any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, err := c.ExecContext(context.WithoutCancel(ctx), statement, args...)
+	return err
+}
+
+// Serialize returns the main database of db as the bytes of its file.
+func Serialize(ctx context.Context, db *sql.DB) (content []byte, err error) {
+	c, err := db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, c.Close()) }()
+	err = c.Raw(func(raw any) (err error) {
+		s, ok := raw.(interface{ Serialize() ([]byte, error) })
+		if !ok {
+			return errors.New("managed SQLite driver unavailable")
+		}
+		content, err = s.Serialize()
+		return err
+	})
+	return content, err
 }
 
 func Lex(c *sql.Conn, sql string) (tokens []string, complete bool, err error) {

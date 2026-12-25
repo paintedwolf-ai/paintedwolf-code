@@ -27,8 +27,12 @@ func cancellationQueue(t *testing.T) *SQLQueue {
 }
 
 func enqueueCancellationWorker(t *testing.T, q WorkerQueue) string {
+	return enqueueCancellationWorkerIn(t, q, api.WorkerStatusPending)
+}
+
+func enqueueCancellationWorkerIn(t *testing.T, q WorkerQueue, status api.WorkerStatus) string {
 	t.Helper()
-	id, err := q.Enqueue(t.Context(), api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, AgentType: "implementer", Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal})
+	id, err := q.Enqueue(t.Context(), api.WorkerTask{Status: status, ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, AgentType: "implementer", Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "enqueue cancellation worker", err)
 	return id
 }
@@ -91,7 +95,8 @@ func TestCancellationFencesOutcomesBeforeRuntimeJoin(t *testing.T) {
 func TestBatchStopFencesEveryWorkerBeforeJoining(t *testing.T) {
 	for _, scope := range []string{"session", "workflow"} {
 		t.Run(scope, func(t *testing.T) {
-			q := newTestQueue(t, 2, testdbseed.DefaultProjectID, "parent")
+			q := newTestQueue(t, 2, testdbseed.DefaultProjectID)
+			testdbseed.InsertWorkflowRun(t, q.store.db, "run", "parent", testdbseed.DefaultProjectID)
 			q.SetWorkflowDomains(&WorkflowDomains{Runs: allowAllWorkflowRuns{}, Tasks: allowAllWorkflowRuns{}})
 			for range 2 {
 				_, err := q.Enqueue(t.Context(), api.WorkerTask{
@@ -175,16 +180,17 @@ func TestCancellationIntentSurvivesInterruptedRuntimeCleanup(t *testing.T) {
 	for _, state := range []string{"pending", "running", "waiting", "held"} {
 		t.Run(state, func(t *testing.T) {
 			q := cancellationQueue(t)
-			id := enqueueCancellationWorker(t, q)
+			admitted := api.WorkerStatusPending
+			if state == "held" {
+				admitted = api.WorkerStatusHeld
+			}
+			id := enqueueCancellationWorkerIn(t, q, admitted)
 			if state == "running" || state == "waiting" {
 				task := claimCancellationWorker(t, q)
 				if state == "waiting" {
 					_, err := q.Park(t.Context(), task)
 					testutil.FailErr(t, "park worker", err)
 				}
-			}
-			if state == "held" {
-				testutil.FailErr(t, "hold worker", q.Hold(t.Context(), id))
 			}
 			_, err := q.RequestCancellation(t.Context(), id)
 			testutil.FailErr(t, "persist stop intent", err)
@@ -271,10 +277,10 @@ func TestPollerCancellationOutranksProviderOutcome(t *testing.T) {
 			}
 		})
 	}
-	if workerAttemptRetryable(&api.WorkerTask{Attempt: 1}, lifecycle.ErrStopping) {
+	if executionErrorRetryable(lifecycle.ErrStopping) {
 		t.Fatal("session stop is retryable")
 	}
-	if workerAttemptRetryable(&api.WorkerTask{Attempt: 1}, &failure.ProviderEmptyCompletionError{Retryable: false, Attempts: 2}) {
+	if executionErrorRetryable(&failure.ProviderEmptyCompletionError{Retryable: false, Attempts: 2}) {
 		t.Fatal("exhausted response budget is retryable")
 	}
 }
@@ -527,4 +533,11 @@ func TestInvestigationAssignmentTransaction(t *testing.T) {
 	stale = current
 	stale.Attempt++
 	require(stale, result, false)
+	// The worker goes on with the same session. Its finished round keeps its
+	// result, and the assignment that ended cannot be provisioned again.
+	next := enqueue()
+	require(current, result, true)
+	require(current, "", false)
+	require(next, "", true)
+	require(next, result, false)
 }

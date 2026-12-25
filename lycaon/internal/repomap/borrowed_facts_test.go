@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/filekind"
@@ -30,6 +31,13 @@ func TestBorrowedTreeParity(t *testing.T) {
 			want := repomap.SourceTags(t.Context(), fx.filename, src)
 			if want.Failure != nil || len(want.Definitions) == 0 {
 				t.Fatalf("missing independent definitions: %+v", want)
+			}
+			if page := bytes.Index(src, []byte("<script")); filekind.EmbedsScripts(fx.lang) && page >= 0 {
+				// The tree of a page has no declarations of its scripts.
+				script := page + bytes.IndexByte(src[page:], '>')
+				want.Definitions = slices.DeleteFunc(want.Definitions, func(d repomap.DefinitionSpan) bool {
+					return d.StartByte > script && d.EndByte <= bytes.LastIndex(src, []byte("</script"))
+				})
 			}
 			var parses tsparsetest.Counter
 			ctx := parses.Count(t.Context())

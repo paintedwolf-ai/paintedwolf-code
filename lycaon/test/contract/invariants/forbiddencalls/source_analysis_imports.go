@@ -12,6 +12,7 @@ import (
 // SQL integration tests can exercise the engine without production imports.
 var sourceAnalysisImports = []invariants.Invariant{{
 	Name:    "shared-source-analysis-is-independent-of-its-consumers",
+	Claim:   "Shared parsing and binding never import a catalog, command host or tool, directly or through a helper, so each consumer can compose them.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/repomap"), invariants.Package("internal/sourceparse"), invariants.Package("internal/sourcegraph/graph"), invariants.Package("internal/tsparse")},
 	Check:   checkAnalysisImports,
 }}
@@ -51,7 +52,7 @@ func checkAnalysisImports(r *invariants.Run) {
 					for parent := via[dir]; parent != ""; parent = via[parent] {
 						chain = parent + " -> " + chain
 					}
-					r.Report("%s: shared analysis reaches its consumer: %s", f.Rel, chain)
+					r.ReportAt(spec.Pos(), f.Rel+":"+child, "shared analysis reaches its consumer: %s", chain)
 				default:
 					if _, ok := via[child]; !ok {
 						via[child] = dir

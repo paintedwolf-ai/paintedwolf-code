@@ -3,8 +3,10 @@
 package fuselinux
 
 import (
+	"context"
 	"os/exec"
 
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 )
 
@@ -118,4 +120,76 @@ func DetachMountEntry(cmd *exec.Cmd) {
 	}
 	args := append([]string{"/bin/sh", "-c", `cd "$1" && shift && exec "$@"`, "sh", dir, cmd.Path}, cmd.Args[1:]...)
 	cmd.Path, cmd.Args, cmd.Dir = "/bin/sh", args, ""
+}
+
+// MountFactsForView returns the recorded MountFacts for the primary root of viewID.
+func (a *Adapter) MountFactsForView(viewID string) (MountFacts, bool) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if st, ok := a.views[viewID]; ok {
+		if m := st.mounts[st.primaryRoot]; m != nil {
+			return m.facts, true
+		}
+	}
+	return MountFacts{}, false
+}
+
+// ServerForView returns the primary *Server for viewID, or nil if unknown.
+func (a *Adapter) ServerForView(viewID string) *Server {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if st, ok := a.views[viewID]; ok {
+		if m := st.mounts[st.primaryRoot]; m != nil {
+			return m.server
+		}
+	}
+	return nil
+}
+
+// CoreForView returns the *layeredfs.Core for viewID, or nil if unknown.
+func (a *Adapter) CoreForView(viewID string) *layeredfs.Core {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if st, ok := a.views[viewID]; ok {
+		return st.core
+	}
+	return nil
+}
+
+// LastFlushStatsForView returns the bounded count of regular files and directories synced
+// during the most recent CheckpointBarrier for viewID.
+func (a *Adapter) LastFlushStatsForView(viewID string) (filesSynced, dirsSynced int) {
+	a.mu.RLock()
+	st := a.views[viewID]
+	a.mu.RUnlock()
+	if st == nil {
+		return 0, 0
+	}
+	st.flushStatsMu.Lock()
+	defer st.flushStatsMu.Unlock()
+	return st.lastFilesSynced, st.lastDirsSynced
+}
+
+// SetBarrierHooks configures the QuiesceHook and FlushClientHook for viewID.
+func (a *Adapter) SetBarrierHooks(
+	viewID string,
+	quiesceHook func(ctx context.Context, viewID string) error,
+	flushClientHook func(ctx context.Context, viewID string) error,
+) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	st, ok := a.views[viewID]
+	if !ok || st == nil {
+		return &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "set_barrier_hooks", ReasonCode: adapter.ReasonViewNotFound, Diagnostic: viewID}
+	}
+	st.quiesceHook = quiesceHook
+	st.flushHook = flushClientHook
+	return nil
+}
+
+// IsBarrierActive reports whether the server is gating mutations for a checkpoint barrier.
+func (s *Server) IsBarrierActive() bool {
+	s.gate.mu.Lock()
+	defer s.gate.mu.Unlock()
+	return s.gate.active
 }

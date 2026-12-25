@@ -14,7 +14,23 @@ import (
 // ctime from the coarse clock read here. The lease is dropped at once so that no
 // other program waits for it.
 func FileChangeFloor(file *os.File) ChangeFloor {
-	conn, err := file.SyscallConn()
+	return changeFloor(file, func(fd uintptr) bool {
+		if _, err := unix.FcntlInt(fd, unix.F_SETLEASE, unix.F_RDLCK); err != nil {
+			return false
+		}
+		_, err := unix.FcntlInt(fd, unix.F_SETLEASE, unix.F_UNLCK)
+		return err == nil
+	})
+}
+
+// FolderChangeFloor covers adding, removing and renaming a folder's entries.
+// Those are system calls that always stamp ctime, so no writer can hide.
+func FolderChangeFloor(folder *os.File) ChangeFloor {
+	return changeFloor(folder, func(uintptr) bool { return true })
+}
+
+func changeFloor(entry *os.File, quiet func(fd uintptr) bool) ChangeFloor {
+	conn, err := entry.SyscallConn()
 	if err != nil {
 		return ChangeFloor{}
 	}
@@ -28,20 +44,12 @@ func FileChangeFloor(file *os.File) ChangeFloor {
 		if unix.ClockGettime(unix.CLOCK_REALTIME_COARSE, &now) != nil {
 			return
 		}
-		floor = ChangeFloor{at: now.Nano(), known: noWriter(fd)}
+		floor = ChangeFloor{at: now.Nano(), known: quiet(fd)}
 	})
 	if err != nil {
 		return ChangeFloor{}
 	}
 	return floor
-}
-
-func noWriter(fd uintptr) bool {
-	if _, err := unix.FcntlInt(fd, unix.F_SETLEASE, unix.F_RDLCK); err != nil {
-		return false
-	}
-	_, err := unix.FcntlInt(fd, unix.F_SETLEASE, unix.F_UNLCK)
-	return err == nil
 }
 
 func fileSystemName(magic int64) string {

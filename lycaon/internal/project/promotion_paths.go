@@ -43,13 +43,43 @@ func resolvePromotionDestination(destPath string) (string, error) {
 	return folder, nil
 }
 
+// removeIfEmpty removes the folder at path if it holds nothing, and says whether
+// nothing is there now. A link or a file is not an empty folder.
+func removeIfEmpty(path string) (gone bool, err error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil || !info.IsDir() {
+		return false, err
+	}
+	empty, err := dirIsEmpty(path)
+	if err != nil || !empty {
+		return false, err
+	}
+	if err := os.Remove(filepath.Join(path, finderFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if empty, readErr := dirIsEmpty(path); readErr == nil && !empty {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+// finderFile is what Finder leaves in a folder it has shown.
+const finderFile = ".DS_Store"
+
+// dirIsEmpty reports whether a folder holds nothing but Finder's own file.
 func dirIsEmpty(dir string) (bool, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return false, err
 	}
 	for _, entry := range entries {
-		if entry.Name() == ".DS_Store" {
+		if entry.Name() == finderFile {
 			continue
 		}
 		return false, nil
@@ -58,23 +88,19 @@ func dirIsEmpty(dir string) (bool, error) {
 }
 
 // leftoverDraft returns the project's old draft path unless the folder there is
-// known to be gone or empty; then a moved draft that could not go back is named.
-// The folder itself is the record. Until cleanup ends or stops, the draft there
+// known to be gone or empty; then the place the draft was moved to is named.
+// The folders themselves are the record. Until cleanup ends or stops, the draft
 // is only waiting to be removed.
 func leftoverDraft(p *Project) (string, error) {
-	if p.IsDraft || (p.Promotion != nil && p.Promotion.RecoveryCode == PromotionRecoveryNone) {
+	if p.IsDraft || (p.Promotion != nil && p.Promotion.RecoveryCode == PromotionRecoveryNone && !p.Promotion.Outcome.StoreFailed) {
 		return "", nil
 	}
-	base, err := configdir.UserConfigDir()
+	base, err := configdir.Root()
 	if err != nil {
 		return "", fmt.Errorf("old draft workspace: %w", err)
 	}
 	draft := enginepaths.DraftWorkspaceUnder(base, p.ID)
-	places := []string{draft}
-	if p.Promotion != nil && !p.Promotion.DraftMoved {
-		places = append(places, promotedDraftRemovalPath(draft))
-	}
-	for _, path := range places {
+	for _, path := range []string{draft, promotedDraftRemovalPath(draft)} {
 		empty, err := dirIsEmpty(path)
 		if errors.Is(err, os.ErrNotExist) || (err == nil && empty) {
 			continue

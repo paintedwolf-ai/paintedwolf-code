@@ -191,7 +191,6 @@ func (a *Adapter) Prepare(ctx context.Context, req adapter.PrepareRequest) (*ada
 		denySourcePaths: denyPaths,
 		quiesceHook:     req.QuiesceHook,
 		flushHook:       req.FlushClientHook,
-		dirtyPaths:      make(map[string]map[string]struct{}, len(narrowed)),
 	}
 	a.mu.Lock()
 	a.views[req.ViewID] = st

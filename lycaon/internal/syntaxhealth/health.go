@@ -3,14 +3,13 @@ package syntaxhealth
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/filekind"
-	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
@@ -69,110 +68,135 @@ type Report struct {
 	Failure              *tsparse.Failure `json:"failure,omitempty"`
 }
 
-// Analyze classifies one complete source snapshot under the selected host budget.
-func Analyze(ctx context.Context, langName, filename string, src []byte, purpose tsparse.Purpose) Report {
-	return AnalyzeWithTree(ctx, langName, filename, src, purpose, nil)
+// Reading is a source text parsed once and judged.
+type Reading struct {
+	// Tree is that of the corrected text: a grammar can be behind its language,
+	// and then valid text is rewritten in place before it is parsed. At most a
+	// last line end is added. Tree is nil where Report has a Failure.
+	Tree *gotreesitter.Tree
+	// Source is the text as it was given.
+	Source []byte
+	// FaultLine is the line of the first part that the tree could not read, in
+	// any language, or 0. It is set wherever Report is broken.
+	FaultLine int
+	// Report says nothing of the syntax of a language without support.
+	Report Report
 }
 
-// AnalyzeWithTree classifies one complete source snapshot, reusing reusedTree
-// when its language and effective parse bytes match without releasing it.
-func AnalyzeWithTree(ctx context.Context, langName, filename string, src []byte, purpose tsparse.Purpose, reusedTree *gotreesitter.Tree) (report Report) {
+// Release ends the use of the tree.
+func (r Reading) Release() {
+	if r.Tree != nil {
+		r.Tree.Release()
+	}
+}
+
+// Analyze classifies one complete source snapshot under the selected host budget.
+func Analyze(ctx context.Context, langName, filename string, src []byte, purpose tsparse.Purpose) Report {
 	if failure := tsparse.CancellationFailure(ctx, langName, len(src)); failure != nil {
-		return Report{Language: failure.Language, Status: StatusIncomplete, Failure: failure}
+		return failedReport(failure.Language, failure)
 	}
 	entry := resolveEntry(ctx, langName, filename, src)
 	if entry == nil || entry.Language == nil || !supported(entry.Name) {
 		return Report{Status: StatusUnsupported}
 	}
-	if entry.Name == "css" {
+	read := Read(ctx, *entry, src, purpose)
+	defer read.Release()
+	return read.Report
+}
+
+// Read parses src with its corrections and judges it, all in one budget. The
+// caller releases the reading.
+func Read(ctx context.Context, entry grammars.LangEntry, src []byte, purpose tsparse.Purpose) (read Reading) {
+	read = Reading{Source: src, Report: Report{Language: entry.Name, Status: StatusUnsupported}}
+	fail := func(err error) Reading {
+		read.Release()
+		var failure *tsparse.Failure
+		if !errors.As(err, &failure) {
+			failure = &tsparse.Failure{Reason: tsparse.ReasonPanic, Detail: err.Error(), Cause: err}
+		}
+		failure.Language, failure.SourceBytes = entry.Name, len(src)
+		return Reading{Source: src, Report: failedReport(entry.Name, failure)}
+	}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			read = fail(fmt.Errorf("parser panic: %v", recovered))
+		}
+	}()
+	lang := entry.Language()
+	ctx, stop, err := tsparse.WithBudget(ctx, lang, purpose)
+	if err != nil {
+		return fail(err)
+	}
+	defer stop()
+	read.Tree, err = tsparse.Parse(ctx, lang, correctedText(ctx, entry.Name, src), purpose)
+	if err != nil {
+		return fail(err)
+	}
+	root := read.Tree.RootNode()
+	faults := treeFaults(ctx, root, lang, src)
+	read.FaultLine = faults.line
+	if supported(entry.Name) {
+		read.Report = judge(entry.Name, src, lang, append(faults.found, structuralFaults(ctx, entry.Name, root, lang, src)...))
+		for _, diagnostic := range read.Report.Diagnostics {
+			read.FaultLine = min(cmp.Or(read.FaultLine, diagnostic.Row), diagnostic.Row)
+		}
+	}
+	if failure := tsparse.CancellationFailure(ctx, entry.Name, len(src)); failure != nil {
+		return fail(failure)
+	}
+	return read
+}
+
+func judge(language string, src []byte, lang *gotreesitter.Language, faults []fault) Report {
+	if language == "css" {
 		if report, ok := cssLeadingMarkupReport(src); ok {
 			return report
 		}
 	}
-	report.Language = entry.Name
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			cause := fmt.Errorf("parser panic: %v", recovered)
-			report = Report{
-				Language: entry.Name,
-				Status:   StatusFailed,
-				Failure:  &tsparse.Failure{Reason: "panic", Language: entry.Name, SourceBytes: len(src), Detail: cause.Error(), Cause: cause},
-			}
-		}
-	}()
-	parseSrc := src
-	if entry.Name == "css" {
-		parseSrc = normalizeModernCSS(src)
+	report := Report{Language: language, Status: StatusClean}
+	if len(faults) > 0 {
+		report.Status = StatusBroken
+		report.Burden = faultBurden(faults)
+		report.Diagnostics, report.DiagnosticsTruncated = buildDiagnostics(faults, src, lang)
 	}
-	if entry.Name == "dockerfile" && len(src) > 0 && src[len(src)-1] != '\n' {
-		// The grammar requires a line terminator; source bytes remain unchanged.
-		parseSrc = append(append([]byte(nil), src...), '\n')
-	}
-	lang := entry.Language()
-	var tree *gotreesitter.Tree
-	if canReuseTree(reusedTree, lang, parseSrc) {
-		tree = reusedTree
-	} else {
-		parsed, err := tsparse.Parse(ctx, lang, parseSrc, purpose)
-		if err != nil {
-			report.Status = StatusFailed
-			if errors.As(err, &report.Failure) && report.Failure.Incomplete() {
-				report.Status = StatusIncomplete
-			}
-			return report
-		}
-		defer parsed.Release()
-		tree = parsed
-	}
-	faults := collectLeafFaults(tree.RootNode())
-	if report.Language == "html" && len(faults) > 0 {
-		if repaired := normalizeHTMLTextFaults(src, faults, lang); repaired != nil {
-			normalized, err := tsparse.Parse(ctx, lang, repaired, purpose)
-			if err != nil {
-				report.Status = StatusFailed
-				if errors.As(err, &report.Failure) && report.Failure.Incomplete() {
-					report.Status = StatusIncomplete
-				}
-				return report
-			}
-			defer normalized.Release()
-			faults = collectLeafFaults(normalized.RootNode())
-		}
-	}
-	if report.Language == "python" {
-		faults = append(faults, pythonStructuralFaults(tree.RootNode(), lang, src)...)
-	}
-	if report.Language == "yaml" {
-		faults = append(faults, yamlStructuralFaults(tree.RootNode(), lang, src)...)
-	}
-	if report.Language == "css" {
-		faults = append(faults, cssStructuralFaults(tree.RootNode(), lang, src)...)
-	}
-	if len(faults) == 0 {
-		report.Status = StatusClean
-		return report
-	}
-	report.Status = StatusBroken
-	report.Burden = faultBurden(faults)
-	report.Diagnostics, report.DiagnosticsTruncated = buildDiagnostics(faults, src, lang)
 	return report
 }
 
-func canReuseTree(reused *gotreesitter.Tree, lang *gotreesitter.Language, parseSrc []byte) bool {
-	if reused == nil || reused.Language() != lang {
-		return false
+// structuralFaults finds what is wrong in a tree that shows no error.
+func structuralFaults(ctx context.Context, language string, root *gotreesitter.Node, lang *gotreesitter.Language, src []byte) []fault {
+	switch language {
+	case "python":
+		return pythonStructuralFaults(ctx, root, lang, src)
+	case "yaml":
+		return yamlStructuralFaults(ctx, root, lang, src)
+	case "css":
+		return cssStructuralFaults(ctx, root, lang, src)
+	default:
+		return nil
 	}
-	reusedSrc := reused.Source()
-	if len(reusedSrc) != len(parseSrc) {
-		return false
+}
+
+func failedReport(language string, failure *tsparse.Failure) Report {
+	status := StatusFailed
+	if failure.Incomplete() {
+		status = StatusIncomplete
 	}
-	if len(parseSrc) == 0 {
-		return true
+	return Report{Language: language, Status: status, Failure: failure}
+}
+
+// correctedText rewrites valid text that the grammar does not know. Every place
+// in the result is the same place in src.
+func correctedText(ctx context.Context, language string, src []byte) []byte {
+	switch {
+	case language == "css":
+		return normalizeModernCSS(ctx, src)
+	case language == "html":
+		return correctedHTML(ctx, src)
+	case language == "dockerfile" && len(src) > 0 && src[len(src)-1] != '\n':
+		return append(bytes.Clone(src), '\n')
+	default:
+		return src
 	}
-	if &reusedSrc[0] == &parseSrc[0] {
-		return true
-	}
-	return bytes.Equal(reusedSrc, parseSrc)
 }
 
 func resolveEntry(ctx context.Context, langName, filename string, src []byte) *grammars.LangEntry {
@@ -196,119 +220,4 @@ func supported(name string) bool {
 		}
 	}
 	return false
-}
-
-type fault struct {
-	node  *gotreesitter.Node
-	start int
-	end   int
-	kind  string
-}
-
-func collectLeafFaults(root *gotreesitter.Node) []fault {
-	var out []fault
-	var walk func(*gotreesitter.Node) bool
-	walk = func(node *gotreesitter.Node) bool {
-		if node == nil || len(out) >= maxCollectedFaults {
-			return false
-		}
-		childFault := false
-		for i := 0; i < node.ChildCount(); i++ {
-			if walk(node.Child(i)) {
-				childFault = true
-			}
-		}
-		isFault := node.IsError() || node.IsMissing()
-		if isFault && !childFault {
-			kind := DiagnosticError
-			if node.IsMissing() {
-				kind = DiagnosticMissing
-			}
-			out = append(out, fault{
-				node: node, start: int(node.StartByte()), end: int(node.EndByte()), kind: kind,
-			})
-		}
-		return isFault || childFault
-	}
-	walk(root)
-	return out
-}
-
-func faultBurden(faults []fault) Burden {
-	spans := make([][2]int, 0, len(faults))
-	for _, item := range faults {
-		start, end := item.start, item.end
-		if end <= start {
-			end = start + 1
-		}
-		spans = append(spans, [2]int{start, end})
-	}
-	sort.Slice(spans, func(i, j int) bool {
-		if spans[i][0] == spans[j][0] {
-			return spans[i][1] < spans[j][1]
-		}
-		return spans[i][0] < spans[j][0]
-	})
-	covered := 0
-	for i := 0; i < len(spans); {
-		start, end := spans[i][0], spans[i][1]
-		i++
-		for i < len(spans) && spans[i][0] <= end {
-			if spans[i][1] > end {
-				end = spans[i][1]
-			}
-			i++
-		}
-		covered += end - start
-	}
-	return Burden{SpanBytes: covered, Faults: len(faults)}
-}
-
-func buildDiagnostics(faults []fault, src []byte, language *gotreesitter.Language) ([]Diagnostic, bool) {
-	lines := strings.Split(string(src), "\n")
-	all := make([]Diagnostic, 0, len(faults))
-	for _, item := range faults {
-		start, end := item.node.StartPoint(), item.node.EndPoint()
-		row := int(start.Row) + 1
-		var snippet string
-		if row >= 1 && row <= len(lines) {
-			snippet = runeclamp.ClampBytes(strings.TrimSpace(lines[row-1]), syntaxSnippetMaxLen)
-		}
-		all = append(all, Diagnostic{
-			Row: row, Col: int(start.Column) + 1,
-			EndRow: int(end.Row) + 1, EndCol: int(end.Column) + 1,
-			StartByte: item.start, EndByte: item.end,
-			Snippet: snippet, Kind: item.kind, NodeType: item.node.Type(language),
-		})
-	}
-	sort.SliceStable(all, func(i, j int) bool {
-		leftSpan := all[i].EndByte - all[i].StartByte
-		rightSpan := all[j].EndByte - all[j].StartByte
-		if leftSpan == rightSpan {
-			if all[i].Row == all[j].Row {
-				return all[i].Col < all[j].Col
-			}
-			return all[i].Row < all[j].Row
-		}
-		return leftSpan < rightSpan
-	})
-	all = dedupeDiagnosticRows(all)
-	truncated := len(all) > maxDiagnostics || len(faults) >= maxCollectedFaults
-	if len(all) > maxDiagnostics {
-		all = all[:maxDiagnostics]
-	}
-	return all, truncated
-}
-
-func dedupeDiagnosticRows(in []Diagnostic) []Diagnostic {
-	seen := make(map[int]struct{}, len(in))
-	out := in[:0]
-	for _, item := range in {
-		if _, exists := seen[item.Row]; exists {
-			continue
-		}
-		seen[item.Row] = struct{}{}
-		out = append(out, item)
-	}
-	return out
 }

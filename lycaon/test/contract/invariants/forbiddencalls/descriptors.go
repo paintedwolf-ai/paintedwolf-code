@@ -19,11 +19,12 @@ var catalogSQLiteTargets = []invariants.Identity{
 // pool from an uncharged open silently bypasses physical connection ownership.
 var descriptorAdmission = []invariants.Invariant{{
 	Name:    "catalog-sqlite-opens-use-admission",
+	Claim:   "Catalog SQLite opens use descriptor admission so concurrent opens stay bounded.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/db", "OpenCatalog")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/sourcecatalog") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "catalog SQLite requires db.OpenCatalog for physical handle admission")
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "catalog SQLite requires db.OpenCatalog for physical handle admission")
 			}, catalogSQLiteTargets...)
 		}
 	}},
@@ -39,6 +40,8 @@ const engineInternal = "github.com/lycaon/lycaon/internal/"
 func descriptorOpeningOrder() []invariants.Invariant {
 	var rules []invariants.Invariant
 	for _, door := range []admissionDoor{
+		{"pathnotice", "kernel.add", "descriptors.TryAcquire", "os.OpenFile"},
+		{"pathnotice", "newKernel", "descriptors.TryAcquire", "golang.org/x/sys/unix.InotifyInit1"},
 		{"scratch", "backingStore.open", "descriptors.TryAcquire", "scratch.OpenAnonymous"},
 		{"sourcecatalog", "newStructuralScanDirectoryCache", "descriptors.TryAcquire", "sourcecatalog.openStructuralScanCacheRootFile"},
 		{"sourcecatalog", "structuralScanDirectoryCache.remember", "descriptors.TryAcquire", "sourcecatalog.duplicateStructuralScanDirectoryFile"},
@@ -64,6 +67,11 @@ func descriptorOpeningOrder() []invariants.Invariant {
 		{"descriptors", "Controller.Dial", "descriptors.TryAcquire", "descriptors.next"},
 	} {
 		switch door.dir {
+		case "pathnotice":
+			if (door.owner == "kernel.add" && runtime.GOOS != "darwin") ||
+				(door.owner == "newKernel" && runtime.GOOS != "linux") {
+				continue
+			}
 		case "hostpower", "gitexec", "confine", "confine/linuxsandbox/sessionipc":
 			if runtime.GOOS != "linux" {
 				continue
@@ -82,6 +90,7 @@ func (door admissionDoor) rule() invariants.Invariant {
 	dir := "internal/" + door.dir
 	return invariants.Invariant{
 		Name:    "descriptor-open-after-admission-" + strings.ReplaceAll(door.owner, ".", "-"),
+		Claim:   door.owner + " must reserve descriptor capacity before opening a resource so concurrent work stays within the host limit.",
 		Anchors: []invariants.Anchor{invariants.Func(dir, door.owner)},
 		Check: func(r *invariants.Run) {
 			pkg := r.TypedPackage(dir)
@@ -97,7 +106,7 @@ func (door admissionDoor) rule() invariants.Invariant {
 			}
 			if fn == nil {
 				if door.dir != "repochange" {
-					r.Report("missing active implementation of %s", door.owner)
+					r.ReportAt(pkg.Syntax()[0].Package, door.owner, "missing active implementation of %s", door.owner)
 				}
 				return // each platform compiles its own native watch backend
 			}
@@ -126,7 +135,7 @@ func (door admissionDoor) rule() invariants.Invariant {
 				}
 			})
 			if firstGate == token.NoPos || firstOpen == token.NoPos || firstGate >= firstOpen {
-				r.ReportAt(fn.Pos(), "%s must reserve via %s before %s", door.owner, door.gate, door.open)
+				r.ReportAt(fn.Pos(), door.owner, "%s must reserve via %s before %s", door.owner, door.gate, door.open)
 			}
 		},
 	}

@@ -242,20 +242,16 @@ func TestUnsealedWorkerEditsSurviveRelocatedArchive(t *testing.T) {
 // names no selection, whose result its baseline and sealed overlay carry. Retained jobs keep that path.
 type earlierFormatBranches struct{ *workspace.Manager }
 
-func (e earlierFormatBranches) CreateWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, jobID string) (*workspace.Binding, workspace.SandboxLayout, error) {
-	return e.CreateWorkerWorkspaceFromSources(ctx, roots, roots, activeRootID, jobID)
-}
-
-func (e earlierFormatBranches) CreateWorkerWorkspaceFromSources(_ context.Context, roots, sources []projectroot.RootRef, _, jobID string) (*workspace.Binding, workspace.SandboxLayout, error) {
-	root := filepath.Join(e.BranchBase(), enginepaths.ProjectKey(sources[0].Path), jobID)
+func (e earlierFormatBranches) CreateWorkerBranch(_ context.Context, roots []projectroot.RootRef, _, jobID string) (*workspace.Binding, workspace.SandboxLayout, error) {
+	root := filepath.Join(e.BranchBase(), enginepaths.ProjectKey(roots[0].Path), jobID)
 	if err := os.MkdirAll(root, 0o750); err != nil {
 		return nil, workspace.SandboxLayout{}, err
 	}
-	if err := filepath.WalkDir(sources[0].Path, func(path string, d fs.DirEntry, walkErr error) error {
+	if err := filepath.WalkDir(roots[0].Path, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil || d.IsDir() {
 			return walkErr
 		}
-		rel, err := filepath.Rel(sources[0].Path, path)
+		rel, err := filepath.Rel(roots[0].Path, path)
 		if err != nil {
 			return err
 		}

@@ -2,12 +2,14 @@ package repomap
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"slices"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
@@ -31,9 +33,9 @@ type borrowWork struct {
 	visit   chan struct{}
 	cancel  context.CancelFunc
 	readers int
-	tree    *gotreesitter.Tree
+	read    syntaxhealth.Reading
 	err     error
-	facts   *TreeFacts
+	facts   TreeFacts
 }
 
 // WithAnalysisScope lets overlapping readers of one authorized operation and
@@ -70,9 +72,10 @@ func AttachAnalysisScope(child, owner context.Context, version string) (context.
 	return context.WithValue(child, analysisKey{}, g), nil
 }
 
-// BorrowFacts lends tree to visit, which must not edit, release or keep it.
-// Facts are detached. Readers of one analysis scope share a parse and a tags
-// query. A grammar without a tags query still visits the tree.
+// BorrowFacts reads one text, without the scripts in it, and lends its tree to
+// visit, which must not edit, release or keep it. Facts are detached. Readers of
+// one analysis scope share a parse and a tags query. A grammar without a tags
+// query still visits the tree.
 func BorrowFacts(ctx context.Context, entry grammars.LangEntry, src []byte, visit func(*gotreesitter.Tree, TreeFacts) error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -92,16 +95,12 @@ func BorrowFacts(ctx context.Context, entry grammars.LangEntry, src []byte, visi
 		}
 		return group.borrow(ctx, entry, src, slot, visit)
 	}
-	tree, err := tsparse.Parse(ctx, entry.Language(), src, tsparse.Analysis)
+	read, facts, err := readFacts(ctx, entry, src)
+	defer read.Release()
 	if err != nil {
 		return err
 	}
-	defer tree.Release()
-	facts, err := AnalyzeTree(ctx, entry, tree)
-	if err != nil {
-		return err
-	}
-	if err := visit(tree, facts); err != nil {
+	if err := visit(read.Tree, facts); err != nil {
 		return err
 	}
 	return ctx.Err()
@@ -126,7 +125,7 @@ func (s *analysisScope) borrow(ctx context.Context, entry grammars.LangEntry, sr
 		return pressure(entry.Name, len(src))
 	}
 	key := borrowKey{s.version, slot, sha256.Sum256(src)}
-	w, err := s.acquire(key, entry.Name, src) //nolint:contextcheck // the shared parse follows the scope and outlives this reader
+	w, err := s.acquire(key, entry, src) //nolint:contextcheck // the shared parse follows the scope and outlives this reader
 	if err != nil {
 		return err
 	}
@@ -154,17 +153,17 @@ func (s *analysisScope) borrow(ctx context.Context, entry grammars.LangEntry, sr
 	if err := s.parent.Err(); err != nil {
 		return err
 	}
-	if err := w.consume(ctx, entry.Name, slot, visit); err != nil {
+	if err := visit(w.read.Tree, w.facts.clone()); err != nil {
 		return err
 	}
-	return s.parent.Err()
+	return cmp.Or(ctx.Err(), s.parent.Err())
 }
 
 func pressure(name string, size int) *tsparse.Failure {
 	return &tsparse.Failure{Reason: string(gotreesitter.ParseStopMemoryBudget), Language: name, SourceBytes: size, Detail: "analysis scope is at capacity"}
 }
 
-func (s *analysisScope) acquire(key borrowKey, name string, src []byte) (*borrowWork, error) {
+func (s *analysisScope) acquire(key borrowKey, entry grammars.LangEntry, src []byte) (*borrowWork, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if w := s.pending[key]; w != nil {
@@ -172,7 +171,7 @@ func (s *analysisScope) acquire(key borrowKey, name string, src []byte) (*borrow
 		return w, nil
 	}
 	if s.active >= tsparse.MaxAnalysisFiles {
-		return nil, pressure(name, len(src))
+		return nil, pressure(entry.Name, len(src))
 	}
 	shared, cancel := context.WithCancel(s.parent)
 	// The initiating reader can leave independently, including while the
@@ -185,7 +184,7 @@ func (s *analysisScope) acquire(key borrowKey, name string, src []byte) (*borrow
 		defer cancel()
 		defer func() {
 			if r := recover(); r != nil {
-				w.err = analysisPanic(name, len(data), r)
+				w.err = analysisPanic(entry.Name, len(data), r)
 			}
 			s.mu.Lock()
 			if s.pending[key] == w {
@@ -194,7 +193,7 @@ func (s *analysisScope) acquire(key borrowKey, name string, src []byte) (*borrow
 			close(w.done)
 			s.mu.Unlock()
 		}()
-		w.tree, w.err = tsparse.Parse(shared, key.query.language, data, tsparse.Analysis)
+		w.read, w.facts, w.err = readFacts(shared, entry, data)
 	}()
 	return w, nil
 }
@@ -212,40 +211,15 @@ func (s *analysisScope) drop(key borrowKey, w *borrowWork) {
 	s.mu.Unlock()
 	w.cancel()
 	<-w.done
-	if w.tree != nil {
-		w.tree.Release()
-	}
+	w.read.Release()
 	s.mu.Lock()
 	s.active--
 	s.mu.Unlock()
 }
 
-func (w *borrowWork) consume(ctx context.Context, name string, slot *taggerSlot, visit func(*gotreesitter.Tree, TreeFacts) error) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if w.facts == nil {
-		facts := TreeFacts{}
-		if !slot.noTagger {
-			extracted, failure := slot.extract(ctx, name, w.tree)
-			if failure != nil {
-				return failure
-			}
-			facts = extracted
-		}
-		w.facts = &facts
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := visit(w.tree, w.facts.clone()); err != nil {
-		return err
-	}
-	return ctx.Err()
-}
-
 func (f TreeFacts) clone() TreeFacts {
 	f.Tags = slices.Clone(f.Tags)
 	f.Definitions = slices.Clone(f.Definitions)
+	f.Health.Diagnostics = slices.Clone(f.Health.Diagnostics)
 	return f
 }

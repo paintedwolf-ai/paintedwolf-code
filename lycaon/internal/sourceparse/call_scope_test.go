@@ -80,6 +80,12 @@ func (tc callPlace) checkWith(t *testing.T, others workspace) {
 	base := workspace{tc.path: tc.text}
 	maps.Copy(base, others)
 	assertStoredRows(t, base)
+	assertDocAndSummaryParity(t, tc.name, base)
+	tc.means(t, base)
+}
+
+func (tc callPlace) means(t *testing.T, base workspace) {
+	t.Helper()
 	cache := graph.NewCacheWithBudget(nil)
 	t.Cleanup(func() { testutil.FailErr(t, "close cache", cache.Close()) })
 	src := graph.NewSourceWithBudget(cache, base, New(), nil)
@@ -169,6 +175,76 @@ func TestMembersKeepTheirPlace(t *testing.T) {
 	} {
 		t.Run(tc.name, tc.check)
 	}
+}
+
+// A base that the file does not show may have a member of any name, which would
+// hide a function around the class. A base that the file shows settles it.
+func TestBasesDecideWhatABareNameMeans(t *testing.T) {
+	const kt, rb, cpp = "fun seed(): Int = 1\n", "def seed()\n 1\nend\n", "int seed() { return 1; }\n"
+	const java, cs = "class O { static int seed() { return 1; }\n", "class O { static int Seed() { return 1; }\n"
+	const scala, swift, sol = "object M { def seed(): Int = 1\n", "func seed() -> Int { return 1 }\n", "function seed() {}\n"
+	for _, tc := range []callPlace{
+		{"kotlin no base", "a.kt", kt + "class A { fun go(): Int = seed() }\n", "a.seed"},
+		{"kotlin elsewhere", "a.kt", kt + "class A : B() { fun go(): Int = seed() }\n", "ambiguous_target"},
+		{"kotlin generic", "a.kt", kt + "class A : B<Int>() { fun go(): Int = seed() }\n", "ambiguous_target"},
+		{"kotlin known", "a.kt", kt + "open class B<T>\nclass A : B<Int>() { fun go(): Int = seed() }\n", "a.seed"},
+		{"kotlin known chain", "a.kt", kt + "open class C : D()\nopen class B : C()\nclass A : B() { fun go(): Int = seed() }\n", "ambiguous_target"},
+		{"kotlin circle", "a.kt", kt + "open class B : A()\nopen class A : B() { fun go(): Int = seed() }\n", "a.seed"},
+		{"kotlin own", "a.kt", kt + "class A : B() { fun seed(): Int = 2\n fun go(): Int = seed() }\n", "a.A.seed"},
+		{"kotlin object", "a.kt", kt + "val o = object : B { fun go(): Int = seed() }\n", "ambiguous_target"},
+		{"kotlin entry", "a.kt", "enum class E { X { fun go(): Int = seed() };\n fun seed(): Int = 1 }\n", "a.E.seed"},
+		{"kotlin receiver", "a.kt", kt + "fun String.go(): Int = seed()\n", "ambiguous_target"},
+		{"kotlin every class", "a.kt", "fun hashCode(): Int = 1\nclass A { fun go(): Int = hashCode() }\n", "ambiguous_target"},
+		{"java no base", "O.java", java + "class A { int go() { return seed(); } } }\n", "O.O.seed"},
+		{"java elsewhere", "O.java", java + "class A extends B { int go() { return seed(); } } }\n", "ambiguous_target"},
+		{"java interface", "O.java", java + "class A implements B { int go() { return seed(); } } }\n", "ambiguous_target"},
+		{"java known", "O.java", java + "class B {}\n class A extends B { int go() { return seed(); } } }\n", "O.O.seed"},
+		{"java anonymous", "O.java", java + "Object o = new B() { int go() { return seed(); } }; }\n", "ambiguous_target constructor_call"},
+		{"java constant", "E.java", "enum E { X { int go() { return seed(); } };\n static int seed() { return 1; } }\n", "E.E.seed"},
+		{"java every class", "O.java", "class O { public String toString() { return \"\"; }\n class A { String go() { return toString(); } } }\n", "ambiguous_target"},
+		{"c_sharp no base", "a.cs", cs + "class A { int Go() { return Seed(); } } }\n", "a.O.Seed"},
+		{"c_sharp elsewhere", "a.cs", cs + "class A : B { int Go() { return Seed(); } } }\n", "ambiguous_target"},
+		{"c_sharp partial", "a.cs", cs + "partial class A { int Go() { return Seed(); } } }\n", "ambiguous_target"},
+		{"cpp no base", "a.cpp", cpp + "struct A { int go() { return seed(); } };\n", "a.seed"},
+		{"cpp elsewhere", "a.cpp", cpp + "struct A : public B { int go() { return seed(); } };\n", "ambiguous_target"},
+		{"cpp known", "a.cpp", cpp + "struct B {};\nstruct A : public B { int go() { return seed(); } };\n", "a.seed"},
+		{"cpp method outside", "a.cpp", cpp + "int S::go() { return seed(); }\n", "ambiguous_target"},
+		{"cpp method outside known", "a.cpp", cpp + "struct S { int go(); };\nint S::go() { return seed(); }\n", "a.seed"},
+		{"cpp forward", "a.cpp", cpp + "struct S;\nint S::go() { return seed(); }\n", "ambiguous_target"},
+		{"cpp macro", "a.cpp", "#define SEED() 1\nstruct A : public B { int go() { return SEED(); } };\n", "a.SEED"},
+		{"scala no base", "a.scala", scala + "class A { def go(): Int = seed() } }\n", "a.M.seed"},
+		{"scala elsewhere", "a.scala", scala + "class A extends B with C { def go(): Int = seed() } }\n", "ambiguous_target"},
+		{"scala known", "a.scala", scala + "class B\n class A extends B { def go(): Int = seed() } }\n", "a.M.seed"},
+		{"scala self", "a.scala", scala + "trait A { self: B =>\n def go(): Int = seed() } }\n", "ambiguous_target"},
+		{"swift no base", "a.swift", swift + "struct A { func go() -> Int { return seed() } }\n", "a.seed"},
+		{"swift elsewhere", "a.swift", swift + "class A: B { func go() -> Int { return seed() } }\n", "ambiguous_target"},
+		{"swift extension", "a.swift", swift + "extension A { func go() -> Int { return seed() } }\n", "ambiguous_target"},
+		{"swift extension known", "a.swift", swift + "struct A {}\nextension A { func go() -> Int { return seed() } }\n", "a.seed"},
+		{"swift other part", "a.swift", swift + "struct A { func go() -> Int { return seed() } }\nextension A { func seed() -> Int { return 2 } }\n", "ambiguous_target"},
+		{"solidity no base", "a.sol", sol + "contract A { function go() public { seed(); } }\n", "a.seed"},
+		{"solidity elsewhere", "a.sol", sol + "contract A is B { function go() public { seed(); } }\n", "ambiguous_target"},
+		{"solidity known", "a.sol", sol + "contract B {}\ncontract A is B { function go() public { seed(); } }\n", "a.seed"},
+		{"groovy elsewhere", "a.groovy", "class O { static int seed() { return 1 }\n static class A extends B { int go() { return seed() } } }\n", "ambiguous_target"},
+		{"apex elsewhere", "O.cls", "public class O { static Integer seed() { return 1; }\n class A extends B { Integer go() { return seed(); } } }\n", "ambiguous_target"},
+		{"ql elsewhere", "a.ql", "predicate seed() { any() }\nclass A extends B { predicate go() { seed() } }\n", "ambiguous_target"},
+		{"ruby no base", "a.rb", rb + "class A\n def go()\n  seed()\n end\nend\n", "a.seed"},
+		{"ruby elsewhere", "a.rb", rb + "class A < B\n def go()\n  seed()\n end\nend\n", "ambiguous_target"},
+		{"ruby known", "a.rb", rb + "class B\nend\nclass A < B\n def go()\n  seed()\n end\nend\n", "a.seed"},
+		{"ruby mixin", "a.rb", rb + "class A\n include B\n def go()\n  seed()\n end\nend\n", "ambiguous_target unresolved_target"},
+		{"ruby module", "a.rb", rb + "module A\n def go()\n  seed()\n end\nend\n", "ambiguous_target"},
+		{"ruby other receiver", "a.rb", rb + "def A.go()\n seed()\nend\n", "ambiguous_target"},
+		{"python base", "a.py", "def seed():\n    return 1\nclass A(B):\n    def go(self):\n        return seed()\n", "a.seed"},
+		{"js base", "a.js", "function seed() { return 1 }\nclass A extends B { go() { return seed() } }\n", "a.seed"},
+		{"dart base", "a.dart", "int seed() { return 1; }\nclass A extends B { int go() { return seed(); } }\n", "a.seed"},
+	} {
+		t.Run(tc.name, tc.check)
+	}
+}
+
+// The Groovy grammar cannot read implements, so the class may have any base.
+func TestUnreadClassHeadLeavesItsCallsOpen(t *testing.T) {
+	const text = "class O { static int seed() { return 1 }\n static class A implements B { int go() { return seed() } } }\n"
+	callPlace{"groovy interface", "a.groovy", text, "ambiguous_target"}.means(t, workspace{"a.groovy": text})
 }
 
 // An import from outside the project means nothing in it, whatever folder, file

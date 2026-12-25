@@ -3,14 +3,17 @@ package board
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	repotest "github.com/lycaon/lycaon/internal/testsetup/repoinfo"
@@ -48,6 +51,34 @@ func TestPackBoardToolReturnsSnapshot(t *testing.T) {
 	}
 	if env["detail_level"] != string(api.BoardDetailLevelFull) {
 		t.Fatalf("detail_level = %v", env["detail_level"])
+	}
+}
+
+// A board that could not read the held paths differs from one without any.
+func TestPackBoardToolTellsUnreadHoldsFromNone(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	t.Cleanup(func() { guidance.SetGuidanceRenderer(nil) })
+	boards := map[bool]string{}
+	for unread, err := range map[bool]error{true: errors.New("store unread"), false: nil} {
+		reg := tools.NewDefaultRegistry()
+		builder := &SnapshotBuilder{Tasks: workertest.NewTasks(t, 10, testdbseed.DefaultProjectID), Repo: repotest.NewProvider(t),
+			ActiveReservations: func(context.Context, string) ([]api.BoardReservationEntry, error) { return nil, err }}
+		testutil.FailErr(t, "RegisterBoardTools", RegisterBoardTools(reg, ToolDeps{Builder: builder}))
+		raw, runErr := reg.Run(t.Context(), "pack_board", map[string]any{}, tools.ToolContext{
+			Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: t.TempDir(), IsPrimary: true}}, ActiveRootID: "r1"},
+			Identity: tools.InvocationIdentity{SessionID: "sess-1"},
+		})
+		testutil.FailErr(t, "pack_board", runErr)
+		var view struct {
+			Board string `json:"board"`
+		}
+		testutil.FailErr(t, "decode", json.Unmarshal([]byte(raw), &view))
+		boards[unread] = view.Board
+	}
+	notice, err := guidance.RenderGuidance(t.Context(), "utility/reserved-paths-unread", nil)
+	testutil.FailErr(t, "notice", err)
+	if notice = strings.TrimSpace(notice); notice == "" || !strings.HasSuffix(boards[true], notice) || strings.Contains(boards[false], notice) {
+		t.Fatalf("unread: %q\nnone: %q", boards[true], boards[false])
 	}
 }
 

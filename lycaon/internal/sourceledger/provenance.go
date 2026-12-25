@@ -11,11 +11,13 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 )
 
+// SessionActivityFloor is the ordinal a chat's own work starts after; effects at
+// or below it predate the chat. found=false means no boundary is recorded.
 func (s *History) SessionActivityFloor(ctx context.Context, projectID, sessionID string) (int64, bool, error) {
 	if s == nil {
 		return 0, false, fmt.Errorf("ledger not configured")
 	}
-	row, err := s.queries.EarliestTurnCheckpointForSession(ctx, db.EarliestTurnCheckpointForSessionParams{
+	row, err := s.queries.SessionActivityStart(ctx, db.SessionActivityStartParams{
 		ProjectID: projectID, SessionID: sessionID,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
@@ -223,15 +225,6 @@ func (s *History) QueryFileEffects(
 		return FileEffectsResult{}, err
 	}
 	return out, nil
-}
-
-// LatestFileEffect returns the branch's newest effect; found=false means provenance is unknown.
-func (s *History) LatestFileEffect(ctx context.Context, projectID string, branch sourcebranch.ID, fileID string) (Effect, bool, error) {
-	res, err := s.QueryFileEffects(ctx, projectID, branch, fileID, 0, 0, 1)
-	if err != nil || len(res.Effects) == 0 {
-		return Effect{}, false, err
-	}
-	return res.Effects[0], true, nil
 }
 
 func checkpointFromColumns(

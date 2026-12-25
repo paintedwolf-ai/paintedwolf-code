@@ -1,13 +1,13 @@
 package fileoutline
 
 import (
+	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/filekind"
@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/lycaon/lycaon/pkg/api"
-	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
@@ -35,7 +34,7 @@ type Result struct {
 	Path         string               `json:"path"`
 	TotalLines   int                  `json:"total_lines"`
 	SizeBytes    int64                `json:"size_bytes"`
-	Source       string               `json:"source"` // tree_sitter | tree_sitter+regex | markdown | regex | log | diff
+	Source       string               `json:"source"` // tree_sitter | markdown | regex | log | diff
 	Language     string               `json:"language,omitempty"`
 	Symbols      []Symbol             `json:"symbols"`
 	LogDigest    *logoutline.Digest   `json:"log_digest,omitempty"`
@@ -47,12 +46,16 @@ type Result struct {
 	Definitions []repomap.DefinitionSpan `json:"-"`
 	// FaultLine is where the tree of the file first lacks text, for any grammar,
 	// also one that Parses says nothing about. 0 means nowhere.
-	FaultLine int `json:"-"`
+	FaultLine int `json:"unread_from_line,omitempty"`
 }
 
-var markupStructureKinds = map[string]bool{
-	"section": true,
-	"tag":     true,
+// ReadInPart says that symbols can be missing, and from which line on. It is
+// empty for a file that was read whole.
+func (r Result) ReadInPart() string {
+	if r.FaultLine == 0 {
+		return ""
+	}
+	return fmt.Sprintf("read in part: something at line %d could not be read, so declarations from there on can be missing", r.FaultLine)
 }
 
 var regexOutlinePatterns = []struct {
@@ -188,28 +191,7 @@ func analyzeText(ctx context.Context, filenameHint string, src []byte, visit Tre
 	if hint == "" {
 		hint = strings.TrimSpace(filenameHint)
 	}
-	tags, tree := repomap.TagsFromBytesWithGrammar(ctx, hint, src, detectRes.Grammar)
-	if tree != nil {
-		defer tree.Release()
-	}
-	// Direct document analysis exceeds the repository-map size cap.
-	if tags.Skip.Oversized != 0 && detectRes.Grammar != nil {
-		var err error
-		tags.Definitions, tags.Language, _, tree, err = repomap.DefinitionSpansWithTree(ctx, detectRes.Grammar.Name, hint, src)
-		if tree != nil {
-			defer tree.Release()
-		}
-		if errors.Is(err, repomap.ErrDefinitionIncomplete) {
-			tags.Skip.ParseIncomplete++
-		} else if err != nil {
-			tags.Skip.ParseFailed++
-		}
-		errors.As(err, &tags.Failure)
-	}
-	fillFromTags(ctx, &res, text, src, tags, tree)
-	if visit != nil && tree != nil {
-		visit(tree, tags.Definitions)
-	}
+	fillFromTags(&res, text, repomap.DocumentTags(ctx, hint, src, detectRes.Grammar))
 	if isConfigLanguage(res.Language, base) {
 		enrichConfigOutline(&res, text)
 	}
@@ -217,7 +199,7 @@ func analyzeText(ctx context.Context, filenameHint string, src []byte, visit Tre
 }
 
 // fillFromTags projects parse health and symbols.
-func fillFromTags(ctx context.Context, res *Result, text string, src []byte, outcome repomap.FileTagOutcome, tree *gotreesitter.Tree) {
+func fillFromTags(res *Result, text string, outcome repomap.FileTagOutcome) {
 	res.Language = outcome.Language
 	res.ParseFailure = outcome.Failure
 	res.FaultLine = outcome.FaultLine
@@ -230,30 +212,18 @@ func fillFromTags(ctx context.Context, res *Result, text string, src []byte, out
 		res.Diagnostics = outlineDiagnostics(res.Source, outcome.Skip)
 		return
 	}
-	// Empty language means parse health is unknown.
-	if outcome.Language != "" && outcome.Failure == nil {
-		report := syntaxhealth.AnalyzeWithTree(ctx, outcome.Language, "", src, tsparse.Analysis, tree)
-		if report.Failure != nil {
-			res.ParseFailure = report.Failure
-		}
-		if report.Status == syntaxhealth.StatusClean || report.Status == syntaxhealth.StatusBroken {
-			ok := report.Status == syntaxhealth.StatusClean
-			res.Parses = &ok
-			res.Errors = outlineSyntaxDiagnostics(report.Diagnostics)
-		}
+	// A language without support says nothing of its syntax.
+	if status := outcome.Health.Status; status == syntaxhealth.StatusClean || status == syntaxhealth.StatusBroken {
+		ok := status == syntaxhealth.StatusClean
+		res.Parses = &ok
+		res.Errors = outlineSyntaxDiagnostics(outcome.Health.Diagnostics)
 	}
-	if len(outcome.Tags) > 0 {
+	// Text that looks like a declaration stands in for a grammar that found
+	// none. A page with its scripts has answered.
+	if len(outcome.Tags) > 0 || filekind.EmbedsScripts(outcome.Language) && outcome.Failure == nil && outcome.Skip.Oversized == 0 {
 		res.Source = "tree_sitter"
 		for _, tag := range outcome.Tags {
-			res.Symbols = append(res.Symbols, Symbol{
-				Kind: tag.Kind,
-				Name: tag.Name,
-				Line: tag.Line,
-			})
-		}
-		if filekind.EmbedsScripts(outcome.Language) && markupOnly(res.Symbols) {
-			res.Symbols = mergeSymbols(res.Symbols, regexSymbols(text))
-			res.Source = "tree_sitter+regex"
+			res.Symbols = append(res.Symbols, Symbol{Kind: tag.Kind, Name: tag.Name, Line: tag.Line})
 		}
 		return
 	}
@@ -262,36 +232,10 @@ func fillFromTags(ctx context.Context, res *Result, text string, src []byte, out
 	res.Diagnostics = outlineDiagnostics(res.Source, outcome.Skip)
 }
 
-// markupOnly reports whether every symbol is document structure.
-func markupOnly(symbols []Symbol) bool {
-	for _, s := range symbols {
-		if !markupStructureKinds[s.Kind] {
-			return false
-		}
-	}
-	return true
-}
-
-// mergeSymbols keeps primary symbols on line collisions and sorts the result.
-func mergeSymbols(primary, extra []Symbol) []Symbol {
-	taken := make(map[int]struct{}, len(primary))
-	for _, s := range primary {
-		taken[s.Line] = struct{}{}
-	}
-	out := append([]Symbol(nil), primary...)
-	for _, s := range extra {
-		if _, ok := taken[s.Line]; ok {
-			continue
-		}
-		out = append(out, s)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Line != out[j].Line {
-			return out[i].Line < out[j].Line
-		}
-		return out[i].Name < out[j].Name
+func sortSymbols(symbols []Symbol) {
+	slices.SortFunc(symbols, func(a, b Symbol) int {
+		return cmp.Or(cmp.Compare(a.Line, b.Line), cmp.Compare(a.Name, b.Name))
 	})
-	return out
 }
 
 func regexSymbols(text string) []Symbol {
@@ -320,11 +264,6 @@ func regexSymbols(text string) []Symbol {
 			out = append(out, Symbol{Kind: pat.kind, Name: name, Line: i + 1})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Line != out[j].Line {
-			return out[i].Line < out[j].Line
-		}
-		return out[i].Name < out[j].Name
-	})
+	sortSymbols(out)
 	return out
 }

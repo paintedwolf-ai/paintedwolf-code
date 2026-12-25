@@ -25,7 +25,7 @@ func (v *VerificationTracker) BindVerificationReceipt(
 		completeness = CompletenessUnknown
 	}
 	for _, obs := range observed {
-		if obs.Layer == layeredfs.LayerTrunk && (obs.Completeness != CompletenessComplete || obs.Provenance == ProvenanceIndexDerived || obs.Uncertain) {
+		if obs.Layer == layeredfs.LayerTrunk && (obs.Completeness != CompletenessComplete || obs.Uncertain) {
 			if completeness == CompletenessComplete {
 				completeness = CompletenessPartialKernelCached
 			}
@@ -155,81 +155,6 @@ func (v *VerificationTracker) EvaluateReceiptFreshness(
 	return res
 }
 
-// BuildPromotionPreviewHints returns stale-observation review hints for promotion preview.
-// Hints never substitute for exact-base conflict checks or target revalidation.
-func (v *VerificationTracker) BuildPromotionPreviewHints() []StaleObservationHint {
-	t := v.tr
-	t.mu.RLock()
-	obsCopy := make([]SourceObservation, len(t.store.observations))
-	copy(obsCopy, t.store.observations)
-	t.mu.RUnlock()
-
-	return v.BuildPromotionPreviewHintsForBinding(VerificationBinding{
-		ViewID:          t.viewID,
-		ObservedSources: obsCopy,
-	})
-}
-
-// BuildPromotionPreviewHintsForBinding builds stale-observation review hints for a specific binding.
-func (v *VerificationTracker) BuildPromotionPreviewHintsForBinding(binding VerificationBinding) []StaleObservationHint {
-	t := v.tr
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-
-	var hints []StaleObservationHint
-	seenObs := make(map[string]struct{})
-	for _, obs := range binding.ObservedSources {
-		if _, dup := seenObs[obs.ObservationID]; dup {
-			continue
-		}
-		if latestIdx, ok := t.store.obsByID[obs.ObservationID]; ok {
-			obs = t.store.observations[latestIdx]
-		}
-		qpath := normalizeQPath(obs.Path)
-		if obs.Layer != layeredfs.LayerTrunk || isPrivateOrRetainedPathLocked(t, qpath) {
-			continue
-		}
-		reason := t.coherence.staleObsIDs[obs.ObservationID]
-		if reason == "" && obs.Uncertain {
-			reason = StaleReasonWatcherOverflowUncertain
-		}
-		if reason == "" && trunkChangedSinceObservationLocked(t, qpath, obs) {
-			reason = StaleReasonObservedDependencyChanged
-		}
-		if reason == "" {
-			continue
-		}
-		seenObs[obs.ObservationID] = struct{}{}
-		curState := t.coherence.trunkState[qpath]
-		curGen := curState.generation
-		if curGen == 0 {
-			curGen = rootGenLocked(t, qpath.RootID)
-		}
-		hints = append(hints, StaleObservationHint{
-			Path:                      qpath,
-			ObservationID:             obs.ObservationID,
-			ObservedSHA256:            obs.SHA256,
-			CurrentSHA256:             curState.sha256,
-			ObservedGeneration:        obs.SourceGeneration,
-			CurrentGeneration:         curGen,
-			Provenance:                obs.Provenance,
-			Uncertain:                 obs.Uncertain,
-			Reason:                    reason,
-			SubstitutesExactBaseCheck: false,
-		})
-	}
-	sort.Slice(hints, func(i, j int) bool {
-		if hints[i].Path.RootID != hints[j].Path.RootID {
-			return hints[i].Path.RootID < hints[j].Path.RootID
-		}
-		if hints[i].Path.Rel != hints[j].Path.Rel {
-			return hints[i].Path.Rel < hints[j].Path.Rel
-		}
-		return hints[i].ObservationID < hints[j].ObservationID
-	})
-	return hints
-}
-
 func trunkChangedSinceObservationLocked(t *Tracker, qpath layeredfs.QualifiedPath, obs SourceObservation) bool {
 	st, ok := t.coherence.trunkState[qpath]
 	if !ok {
@@ -261,7 +186,7 @@ func isAttributionIncomplete(binding VerificationBinding) bool {
 		return true
 	}
 	for _, obs := range binding.ObservedSources {
-		if obs.Layer == layeredfs.LayerTrunk && (obs.Completeness != CompletenessComplete || obs.Provenance == ProvenanceIndexDerived || obs.Uncertain) {
+		if obs.Layer == layeredfs.LayerTrunk && (obs.Completeness != CompletenessComplete || obs.Uncertain) {
 			return true
 		}
 	}

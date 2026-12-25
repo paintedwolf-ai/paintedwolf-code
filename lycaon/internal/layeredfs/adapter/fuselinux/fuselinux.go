@@ -100,8 +100,7 @@ type viewState struct {
 	quiesceHook     func(ctx context.Context, viewID string) error
 	flushHook       func(ctx context.Context, viewID string) error
 	privateGitMgr   *privategit.Manager
-	dirtyMu         sync.Mutex
-	dirtyPaths      map[string]map[string]struct{}
+	flushStatsMu    sync.Mutex
 	lastFilesSynced int
 	lastDirsSynced  int
 	accessCount     atomic.Int64
@@ -164,54 +163,11 @@ func New(cfg Config) *Adapter {
 	}
 }
 
-// NoopQuiesceHook is a QuiesceHook for callers that have already stopped worker writers on the host.
-func NoopQuiesceHook(_ context.Context, _ string) error { return nil }
-
-// NoWritableMappingsFlushHook is a FlushClientHook for callers that hold no writable client mmap regions.
-func NoWritableMappingsFlushHook(_ context.Context, _ string) error { return nil }
-
 // ID returns the canonical adapter identifier (adapter.AdapterFUSELinux).
 func (a *Adapter) ID() adapter.AdapterID { return adapter.AdapterFUSELinux }
 
-// Name returns the canonical adapter identifier (adapter.AdapterFUSELinux).
-func (a *Adapter) Name() adapter.AdapterID { return adapter.AdapterFUSELinux }
-
 // Facts returns the static capability and coherence facts for fuselinux.
 func (a *Adapter) Facts() adapter.AdapterFacts { return a.facts }
-
-// MountFactsForView returns the recorded MountFacts for the primary root of viewID.
-func (a *Adapter) MountFactsForView(viewID string) (MountFacts, bool) {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	if st, ok := a.views[viewID]; ok {
-		if m := st.mounts[st.primaryRoot]; m != nil {
-			return m.facts, true
-		}
-	}
-	return MountFacts{}, false
-}
-
-// ServerForView returns the primary *Server for viewID, or nil if unknown.
-func (a *Adapter) ServerForView(viewID string) *Server {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	if st, ok := a.views[viewID]; ok {
-		if m := st.mounts[st.primaryRoot]; m != nil {
-			return m.server
-		}
-	}
-	return nil
-}
-
-// CoreForView returns the *layeredfs.Core for viewID, or nil if unknown.
-func (a *Adapter) CoreForView(viewID string) *layeredfs.Core {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	if st, ok := a.views[viewID]; ok {
-		return st.core
-	}
-	return nil
-}
 
 // Probe verifies Linux platform support, confinement availability, /dev/fuse access,
 // fusermount3 availability, unprivileged FUSE mount/read/write/shell coherence, and cleanup.

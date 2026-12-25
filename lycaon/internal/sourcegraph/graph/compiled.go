@@ -78,22 +78,32 @@ func (u *unit) cppLiteralParams(i int) ([]string, bool) {
 	return types, true
 }
 
-func (d *document) component(i int, b binding) {
+// circuit holds what a Circom document wires together: the components in each
+// scope and the input signals of each template.
+type circuit struct {
+	doc        *document
+	components map[symbol][]binding
+	signals    map[symbol][]int
+}
+
+func (c *circuit) component(i int, b binding) {
+	d := c.doc
 	parent := d.unit.nodes[i].Parent
 	if parent < 0 || d.unit.nodes[parent].Kind != "component_declaration_statement" || b.doc.unit.nodes[b.index].Kind != "template_definition" {
 		return
 	}
-	if d.components == nil {
-		d.components = map[symbol][]binding{}
+	if c.components == nil {
+		c.components = map[symbol][]binding{}
 	}
 	name := d.unit.name(d.unit.field(parent, "name"))
 	key := symbol{d.scope[i], name}
-	d.components[key] = append(d.components[key], b)
+	c.components[key] = append(c.components[key], b)
 }
 
-func (d *document) signal(i int) {
-	if d.signals == nil {
-		d.signals = map[symbol][]int{}
+func (c *circuit) signal(i int) {
+	d := c.doc
+	if c.signals == nil {
+		c.signals = map[symbol][]int{}
 	}
 	for j := d.unit.first[i]; j != 0; j = d.unit.next[j] {
 		if d.unit.nodes[j].Kind == "signal_visibility" && d.unit.raw(j) == "input" {
@@ -102,23 +112,24 @@ func (d *document) signal(i int) {
 				return
 			}
 			key := symbol{d.scope[i], d.unit.name(name)}
-			d.signals[key] = append(d.signals[key], name)
+			c.signals[key] = append(c.signals[key], name)
 		}
 	}
 }
 
-func (d *document) wire(i int) {
+func (c *circuit) wire(i int) {
+	d := c.doc
 	obj, field := d.unit.field(i, "object"), d.unit.field(i, "property")
 	if obj < 0 || field < 0 {
 		return
 	}
-	comps := d.components[symbol{d.scope[i], d.unit.name(obj)}]
+	comps := c.components[symbol{d.scope[i], d.unit.name(obj)}]
 	if len(comps) != 1 {
 		return
 	}
 	b := comps[0]
 	key := symbol{b.index, d.unit.name(field)}
-	signals := b.doc.signals[key]
+	signals := b.doc.circuit.signals[key]
 	if len(signals) == 1 {
 		d.link(field, b.doc, signals[0], key.name)
 	} else {

@@ -225,7 +225,7 @@ func newAdmissionService(t *testing.T) (*db.Store, *workerrecords.Store, *worker
 	actor := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 	svc := &workerops.Service{
 		Reader:     workerops.Reader{Records: records, Jobs: jobs, Decisions: decs},
-		Release:    func(context.Context, string) error { return nil },
+		Held:       startedJobs{},
 		WakeParked: func(context.Context, string) error { return nil },
 		Agents: func(agent string) (bool, bool) {
 			switch agent {
@@ -239,3 +239,10 @@ func newAdmissionService(t *testing.T) (*db.Store, *workerrecords.Store, *worker
 	}
 	return sqlDB, records, svc, jobs, decs, actor
 }
+
+// startedJobs stands in for a queue that starts every held job.
+type startedJobs struct{}
+
+func (startedJobs) ReleaseAdmitted(context.Context, string) error { return nil }
+
+func (startedJobs) Cancel(context.Context, string, *api.WorkerResult) error { return nil }

@@ -103,6 +103,46 @@ func TestTurnCheckpointAndActivityFloorReportAbsenceAsUnknown(t *testing.T) {
 	}
 }
 
+// A chat whose first turn left no boundary is measured from its creation, never
+// from a later turn: that would hide what changed before it.
+func TestActivityFloorWithoutFirstTurnIsTheChatsCreation(t *testing.T) {
+	store, ctx := openLedger(t)
+	change := func(path string) {
+		mustRecord(t, store, ctx, RecordInput{
+			RecordLocation: RecordLocation{RootID: "r1", Path: path},
+			ProjectID:      "p1",
+			Op:             api.SourceChangeOpCreate, Origin: api.SourceChangeOriginUser,
+			OperationID: "op-" + path, After: []byte("a\n")})
+	}
+	change("before.txt")
+	testutil.FailErr(t, "record chat start", store.Checkpoints.EnsureSessionStart(ctx, "p1", "s1"))
+	created, found, err := store.History.SessionActivityFloor(ctx, "p1", "s1")
+	testutil.FailErr(t, "resolve floor at creation", err)
+	if !found || created == 0 {
+		t.Fatalf("floor at creation = (%v, %d), want the change before it", found, created)
+	}
+	change("during-first-turn.txt")
+	testutil.FailErr(t, "keep chat start", store.Checkpoints.EnsureSessionStart(ctx, "p1", "s1"))
+	_, err = store.Checkpoints.CreateStructuralCheckpoint(ctx, StructuralCheckpointInput{
+		ProjectID: "p1", Kind: CheckpointTurn, Label: "Turn start", SessionID: "s1", Turn: 2,
+	})
+	testutil.FailErr(t, "create turn 2 checkpoint", err)
+	floor, found, err := store.History.SessionActivityFloor(ctx, "p1", "s1")
+	testutil.FailErr(t, "resolve floor without a first turn", err)
+	if !found || floor != created {
+		t.Fatalf("floor = (%v, %d), want creation at %d", found, floor, created)
+	}
+	_, err = store.Checkpoints.CreateStructuralCheckpoint(ctx, StructuralCheckpointInput{
+		ProjectID: "p1", Kind: CheckpointTurn, Label: "Turn start", SessionID: "s1", Turn: 1,
+	})
+	testutil.FailErr(t, "create turn 1 checkpoint", err)
+	floor, _, err = store.History.SessionActivityFloor(ctx, "p1", "s1")
+	testutil.FailErr(t, "resolve floor with a first turn", err)
+	if floor <= created {
+		t.Fatalf("floor = %d, want the first turn after %d", floor, created)
+	}
+}
+
 func TestTurnCheckpointIsAnImmutableIdempotentBoundary(t *testing.T) {
 	store, ctx := openLedger(t)
 	input := StructuralCheckpointInput{
@@ -315,15 +355,6 @@ func TestQueryFileEffectsPagesNewestFirst(t *testing.T) {
 	}
 	if page.Effects[0].Ordinal <= page.Effects[1].Ordinal || page.Effects[1].Ordinal <= rest.Effects[0].Ordinal {
 		t.Fatal("file effects are not newest first across pages")
-	}
-
-	latest, found, err := store.History.LatestFileEffect(ctx, "p1", sourcebranch.Trunk, fileID)
-	testutil.FailErr(t, "latest effect", err)
-	if !found || latest.Ordinal != page.Effects[0].Ordinal {
-		t.Fatalf("latest = (%v, %d), want newest ordinal %d", found, latest.Ordinal, page.Effects[0].Ordinal)
-	}
-	if _, found, err := store.History.LatestFileEffect(ctx, "p1", sourcebranch.Trunk, "no-such-file"); err != nil || found {
-		t.Fatalf("unknown file latest = (%v, %v), want absent without error", found, err)
 	}
 }
 

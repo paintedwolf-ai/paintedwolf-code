@@ -12,14 +12,18 @@ The upstream license and source notices remain in the module directory.
 The upstream Git ignore files are omitted so all module files remain visible
 to this repository.
 
-Every source modification is recorded in [gotreesitter.patch](gotreesitter.patch);
-only the Cairo grammar blob below is left out. Applied with `git apply` to the
-verified module without its ignore files, the patch gives this directory.
+The copy itself is the record of the modifications; compare it with the released
+module to see them. `ParserRevision` in
+[`revision.go`](../lycaon/internal/tsparse/revision.go) holds a digest of the
+copy, and a test asks for the new value after each change to it.
+
 Swift recovery must inspect erroneous `if_statement` and `while_statement`
 parents even when those statement nodes exist. Otherwise, an optional-binding
 condition can absorb its body as a trailing closure and prevent recovery of the
 complete source. The existing recovery pass reparses with synthetic parentheses
-and remaps the tree to the original source coordinates.
+and remaps the tree to the original source coordinates. It also separates several
+conditions at their commas, leaves a statement alone whose parent is damaged, and
+repairs an `if` that recovery kept without its enclosing body.
 
 The PowerShell grammar requires a statement in its program production, rejecting
 valid scripts containing only comments or whitespace. The local compatibility
@@ -55,12 +59,23 @@ commit `638b096f276196e0e201970f39f665c2e4613b0d`:
   `languages.manifest`, `grammar_updates.json`, `registry_builtin_gen.go`,
   `z_subset_registry_register_cairo.go`, and `zzz_scanner_attachments.go`.
 
+A failed scan skips what every scan from the same state would fail on again.
+Upstream moves one character and scans once more, so damaged text followed by
+many blank lines takes time that grows with the square of its length and runs
+far past the parse timeout. The tokens stay the same; `lexer_test.go` compares
+both ways.
+
+`ImportRef` names its kind with a type, and the generated language data also holds
+the extensions of prose languages. `cmd/ts2go` checks the bounds of the tables
+that it reads.
+
 The host regression fixtures are in
 [`swift_test.go`](../lycaon/internal/syntaxhealth/swift_test.go) and its adjacent
 `testdata/swift/` directory. They retain the original source bytes.
 
 To update this dependency, replace the module directory with the verified source
-of the selected release and review whether the patch is still needed. Update
+of the selected release, and bring over each modification that is still needed.
+Update
 `lycaon/go.mod`, its module checksums, and this record together. Run the source
 parser regression suites and the repository closeout checks through `./task`.
 When an upstream release includes the correction, remove the local replacement
@@ -445,17 +460,23 @@ module was verified before applying [sqlite.patch](sqlite.patch).
 
 The replacement in `lycaon/go.mod` keeps one driver for application storage
 and workspace SQL. The patch exposes SQLite's tokenizer and single-statement
-prepare metadata, autocommit state, and statement effects. It keeps a scoped
+prepare metadata, autocommit state, and statement effects. A connection can
+report where the columns of the running statement come from. It keeps a scoped
 work limit active through prepare, stepping and finalization alongside normal
 context cancellation. Workspace connections opt into raw text and a row byte
 limit before copying variable-width results. Their private virtual table
 registrations must be released after closing all statements and connections.
+Connecting a virtual table presents no reads to the authorizer: SQLite reports
+the key columns of its declaration as reads of `main`, which the statement never
+made.
 Ordinary application connections retain their conversions and module namespace.
 
 To refresh, verify the selected release with `go mod download -json` outside
 the replaced module. Record its commit, Sum and GoModSum above. In a writable
 copy of the verified source, review and apply the patch with `git apply`
-from the module root, removing changes already absorbed upstream. Retain
+from the module root, removing changes already absorbed upstream. After any
+change here, write the patch again: upstream plus the patch must equal every
+retained file. Retain
 `go.mod`, `go.sum`, `AUTHORS`, `CONTRIBUTORS`, `LICENSE*`, `vendor.json` and
 all non-test Go files in the root, `internal/`, `lib/`, `pcache/`, `vec/`,
 `vfs/` and `vtab/` except the port generator `addport.go`. Include every

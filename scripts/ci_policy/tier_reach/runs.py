@@ -7,6 +7,8 @@ from pathlib import PurePosixPath
 import re
 import shlex
 
+from ci_policy.hosted_plan import PROFILES, matrix
+from ci_policy.tier_reach.workflow_values import Values
 from verification_plan import CATALOG, GO_MODULE, catalog, execution_environment, expand, module_path
 
 ROOT = CATALOG.parent.parent
@@ -14,8 +16,9 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 EVENTS = {"pull_request", "merge_group", "schedule", "push"}
 # Qualification is dispatched, not scheduled, yet every release requires it.
 QUALIFICATION = "qualification.yml"
-RUNNERS = {"macos": ("darwin", "arm64"), "ubuntu-24.04-arm": ("linux", "arm64"), "ubuntu": ("linux", "amd64"),
-           "windows": ("windows", "amd64")}
+# Go's system and architecture on each runner image, and the name GitHub gives the system there.
+RUNNERS = {"macos": ("darwin", "arm64", "macOS"), "ubuntu-24.04-arm": ("linux", "arm64", "Linux"),
+           "ubuntu": ("linux", "amd64", "Linux"), "windows": ("windows", "amd64", "Windows")}
 # A shell expansion, or an element a list literal computes; regex anchors stay literal.
 DYNAMIC = re.compile(r"\$[{(A-Za-z_]")
 # The bundled-scanner wrapper exports its variables inside the stage, after the scheduler's environment filter.
@@ -110,12 +113,6 @@ def stage_runs(label, stage, goos, goarch, environment, module):
     return Run(f"{label}: {stage['name']}", goos, goarch, frozenset(tags),
                "--full" not in options and "-short=false" not in stage["flags"], environment,
                list(stage["packages"]), stage.get("exclude", ""), flags.get("-run"), flags.get("-skip"), module)
-
-
-def declared(environment):
-    """What the scheduler hands a test; an unresolved workflow expression is set to an unknown value."""
-    return execution_environment({k: (None if isinstance(v, str) and "${{" in v else str(v))
-                                  for k, v in environment.items()})
 
 
 def go_runs(names, cli, label, goos, goarch, environment, module, taskfile):
@@ -241,16 +238,41 @@ def interpret(assigned, words, bundled):
     return frozenset(tags), "--full" not in options, environment, packages or (["./..."] if dynamic or not rest else []), run
 
 
+def lane_environments(workflows):
+    """The distinct environments each catalog lane runs under, over the matrix rows of every profile: the job's
+    variables, then those of the one step that takes the lane's name."""
+    document = workflows["verification.yml"]
+    job = document["jobs"]["verify"]
+    takers = [step for step in job["steps"] if "LANE" in step.get("env", {})]
+    if len(takers) != 1:
+        raise ValueError(f"{len(takers)} steps of the verification job take a lane; expected one")
+    environments = {}
+    for profile in sorted(PROFILES):
+        for row in matrix(profile)["include"]:
+            *_, system = platform(row["runner"])
+            values = Values(row, {"profile": profile}, system, job["steps"])
+            known = environments.setdefault(row["lane"], [])
+            if values.runs(job) is False or values.runs(takers[0]) is False:
+                continue
+            assigned = {}
+            for source in (document, job, takers[0]):
+                assigned.update(values.environment(source))
+            environment = execution_environment(assigned)
+            if environment not in known:
+                known.append(environment)
+    return environments
+
+
 def lane_runs(workflows, module, taskfile):
-    """The catalog's CI lanes, run by the verification workflow's matrix job with its environment."""
-    job = workflows["verification.yml"]["jobs"]["verify"]
-    environment = declared({**workflows["verification.yml"].get("env", {}), **job.get("env", {})})
+    """The catalog's CI lanes, run by the verification workflow's matrix job."""
     runs = []
-    for name, lane in catalog()["ci"].items():
-        goos, goarch = platform(lane.get("runner", "ubuntu-24.04"))
+    for name, environments in lane_environments(workflows).items():
+        lane = catalog()["ci"][name]
+        goos, goarch, _ = platform(lane.get("runner", "ubuntu-24.04"))
         for target in lane["targets"]:
             cli = lane.get("arguments", []) if len(lane["targets"]) == 1 else []
-            runs += go_runs([target], cli, f"lane {name}", goos, goarch, environment, module, taskfile)
+            for environment in environments:
+                runs += go_runs([target], cli, f"lane {name}", goos, goarch, environment, module, taskfile)
     return runs
 
 
@@ -265,7 +287,7 @@ def tier_workflows(workflows):
     while pending:
         for job in workflows[pending.pop()].get("jobs", {}).values():
             called = str(job.get("uses", ""))
-            if called.startswith("./.github/workflows/"):
+            if called.startswith("./.github/workflows/") and Values(None, {}, None, []).runs(job) is not False:
                 name = called.rsplit("/", 1)[-1]
                 if name in workflows and name not in selected:
                     selected.add(name)
@@ -304,10 +326,19 @@ def workflow_runs(workflows, module, taskfile):
             target = platform(str(job.get("runs-on", "")))
             if target is None:
                 continue
-            base = {**document.get("env", {}), **job.get("env", {})}
-            for step in job.get("steps", []):
+            steps = job.get("steps", [])
+            goos, goarch, system = target
+            values = Values(None, {}, system, steps)
+            if values.runs(job) is False:
+                continue
+            for step in steps:
+                if "./task " not in str(step.get("run", "")) or values.runs(step) is False:
+                    continue
                 for assignments, names, cli in task_invocations(str(step.get("run", ""))):
-                    environment = declared({**base, **step.get("env", {}), **assignments})
+                    environment = {}
+                    for source in (document, job, step, {"env": assignments}):
+                        environment.update(values.environment(source))
+                    environment = execution_environment(environment)
                     label = f"{name} {job_name}: {step.get('name', names)}"
-                    runs += go_runs(names, cli, label, *target, environment, module, taskfile)
+                    runs += go_runs(names, cli, label, goos, goarch, environment, module, taskfile)
     return runs

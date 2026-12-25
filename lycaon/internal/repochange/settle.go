@@ -45,23 +45,20 @@ func (r *watcherRegistry) SettleStatus(ctx context.Context, root string, maxWait
 	r.mu.Unlock()
 	status := SettleQuiet
 	if w != nil {
-		// Both opening streams must drain before the watcher can flush.
+		// The opening must drain before the watcher can flush.
 		if w.isStarting() {
 			r.debounce.expedite(key)
-			r.credDebounce.expedite(key)
 		}
 		status = w.flushStatus(settleCtx)
 		if status == SettleUnsettled {
 			return SettleUnsettled
 		}
 	}
-	for _, d := range []*debouncer{r.debounce, r.credDebounce} {
-		for _, done := range d.expedite(key) {
-			select {
-			case <-done:
-			case <-settleCtx.Done():
-				return SettleUnsettled
-			}
+	for _, done := range r.debounce.expedite(key) {
+		select {
+		case <-done:
+		case <-settleCtx.Done():
+			return SettleUnsettled
 		}
 	}
 	if settleCtx.Err() != nil {
@@ -147,7 +144,6 @@ func (w *worktreeWatcher) drainPending(ctx context.Context) SettleStatus {
 			if !ok {
 				return SettleUnsettled
 			}
-			w.bumpLossEpoch()
 			w.debounce.NotifyWorktreeChangesWithCause(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseWatcherResync)
 			w.refs.reconcile(ctx, w.addRefDir)
 		default:

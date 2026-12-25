@@ -127,14 +127,14 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 			roots := []sourcecatalog.Root{{ID: v.Root.ID, Path: root}}
 			if state == "outdated" {
 				write("removed.py", "obsolete")
-				_, err := catalog.Snapshot(ctx, "p", roots)
+				_, _, err := catalog.ObserveWithin(ctx, "p", roots, time.Minute)
 				testutil.FailErr(t, "prior snapshot", err)
 				testutil.FailErr(t, "remove obsolete", os.Remove(filepath.Join(root, "removed.py")))
 			}
 			write("pkg/current.py", "current")
 			if state == "indexed" {
 				repochangetest.Watch(t, root)
-				_, err := catalog.Snapshot(ctx, "p", roots)
+				_, _, err := catalog.ObserveWithin(ctx, "p", roots, time.Minute)
 				testutil.FailErr(t, "indexed snapshot", err)
 			}
 			v.Scope.Filter = func(path string, dir bool) bool {
@@ -433,7 +433,7 @@ func TestDatabaseInventoryFreshnessUnderWithheldDelivery(t *testing.T) {
 		if !repochange.Coverage(root).Complete {
 			t.Fatalf("%s: expected complete watch coverage", step)
 		}
-		snap, err := warmCatalog.Observe(ctx, "p", roots)
+		snap, err := warmCatalog.Snapshot(ctx, "p", roots)
 		testutil.FailErr(t, step+": observe catalog", err)
 		if snap.State != sourcecatalog.StateReady || snap.Moving || snap.Refreshing {
 			t.Fatalf("%s: warm catalog state=%v moving=%v refreshing=%v, want StateReady/false/false", step, snap.State, snap.Moving, snap.Refreshing)

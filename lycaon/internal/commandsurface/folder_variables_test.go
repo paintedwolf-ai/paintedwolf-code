@@ -166,6 +166,18 @@ var folderResolutionCases = []struct {
 		wantChanged: false,
 	},
 	{
+		name:        "escaped trap text stays whole",
+		source:      `trap "rm -r /etc \"\$api\"" EXIT; ls "$api"`,
+		want:        `trap "rm -r /etc \"\$api\"" EXIT; ls "/work/payments-api"`,
+		wantChanged: true,
+	},
+	{
+		name:        "arithmetic assignment blocks resolution",
+		source:      `(( api = 1 )); ls "$api"`,
+		want:        `(( api = 1 )); ls "$api"`,
+		wantChanged: false,
+	},
+	{
 		name:        "changed IFS blocks unquoted expansion",
 		source:      `IFS=/; echo $api`,
 		want:        `IFS=/; echo $api`,
@@ -192,6 +204,10 @@ func TestFolderVariablePathsInCompoundPrograms(t *testing.T) {
 		`echo "$(ls "$folder")"`,
 		`ls < "$folder/files"`,
 		`export other="$folder"`,
+		`rm -r {$folder,/etc}`,
+		`rm -r {"$folder"/a,b}/{c,$folder}`,
+		`paths=("$folder" /etc); ls "${paths[@]}"`,
+		`trap 'rm -r "$folder"' EXIT`,
 	} {
 		got, changed := ResolveFolderVariables(t.Context(), program, vars)
 		want := strings.ReplaceAll(program, "$folder", vars["folder"])

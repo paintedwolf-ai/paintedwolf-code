@@ -406,15 +406,18 @@ func (s *Store) NotApplied(ctx context.Context, actor Actor, workerID string, or
 	if !r.SettledAt.Valid {
 		return nil, nil
 	}
-	delivered := int64(0)
-	if w.ChildSessionID.Valid {
-		if delivered, err = s.q.GetWorkerDeliveredThrough(ctx, db.GetWorkerDeliveredThroughParams{WorkerID: w.ID, RecipientSessionID: w.ChildSessionID.String}); err != nil {
-			return nil, err
-		}
-	}
-	rows, err := s.q.ListRoundInstructionsAfter(ctx, db.ListRoundInstructionsAfterParams{
-		WorkerID: w.ID, RoundOrdinal: sql.NullInt64{Int64: ordinal, Valid: true}, AfterSeq: max(delivered, r.InstructionLastSeq.Int64),
-	})
+	return s.unreadInstructions(ctx, r.JobID)
+}
+
+// HasUnreadInstruction reports whether the round a job runs holds an
+// instruction its worker has not been shown.
+func (s *Store) HasUnreadInstruction(ctx context.Context, jobID string) (bool, error) {
+	unread, err := s.unreadInstructions(ctx, strings.TrimSpace(jobID))
+	return len(unread) > 0, err
+}
+
+func (s *Store) unreadInstructions(ctx context.Context, jobID string) ([]Message, error) {
+	rows, err := s.q.ListUnreadRoundInstructions(ctx, jobID)
 	if err != nil {
 		return nil, err
 	}

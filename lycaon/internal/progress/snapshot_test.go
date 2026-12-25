@@ -181,10 +181,6 @@ func TestProgressSummarySeparatesTerminalAndCompleted(t *testing.T) {
 			if view.Summary != tc.want || AllTerminal(tc.rows) != tc.want.AllRequiredItemsTerminal {
 				t.Fatalf("summary = %+v, want %+v", view.Summary, tc.want)
 			}
-			done, pending, na := CloseCounts(tc.rows)
-			if done != tc.want.Completed || pending != tc.want.Pending || na != tc.want.NotPursued {
-				t.Fatalf("closure counts = %d/%d/%d", done, pending, na)
-			}
 		})
 	}
 }

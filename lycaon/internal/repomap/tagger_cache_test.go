@@ -5,9 +5,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
-	"github.com/lycaon/lycaon/internal/workcount"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
@@ -85,61 +84,23 @@ func TestCachedQueryMatchesGotreesitterTaggerParity(t *testing.T) {
 		t.Run(fixture.language, func(t *testing.T) {
 			entry := *grammars.DetectLanguageByName(fixture.language)
 			src := []byte(fixture.source)
-			parsed := cache.tagWithOptions(t.Context(), entry, src, true)
-			if parsed.failure != nil || parsed.noTagger || parsed.tree == nil {
+			parsed := cache.tag(t.Context(), entry, src)
+			if parsed.failure != nil || parsed.noTagger {
 				t.Fatalf("cached tag %s: %+v", fixture.language, parsed)
 			}
-			defer parsed.tree.Release()
+			tree, err := tsparse.Parse(t.Context(), entry.Language(), src, tsparse.Analysis)
+			testutil.FailErr(t, "parse", err)
+			defer tree.Release()
 
 			q := grammars.ResolveTagsQuery(entry)
 			tg, err := gotreesitter.NewTagger(entry.Language(), q)
 			if err != nil {
 				t.Fatalf("NewTagger %s: %v", fixture.language, err)
 			}
-			want := tg.TagTree(parsed.tree)
+			want := tg.TagTree(tree)
 			if !reflect.DeepEqual(parsed.facts.Tags, want) {
 				t.Fatalf("tag parity mismatch for %s:\ngot:  %+v\nwant: %+v", fixture.language, parsed.facts.Tags, want)
 			}
 		})
 	}
-}
-
-func TestTagsFromBytesWithGrammarConcurrentAndRetainsTree(t *testing.T) {
-	fixtures := []struct{ file, language, source, wantName string }{
-		{"a.go", "go", "package p\nfunc AlphaRun() {}\n", "AlphaRun"},
-		{"b.py", "python", "def beta_run():\n    return 1\n", "beta_run"},
-		{"c.ts", "typescript", "export function gammaRun() { return 1; }\n", "gammaRun"},
-	}
-	var wg sync.WaitGroup
-	for range 8 {
-		for _, fixture := range fixtures {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				parsesOp := uuid.NewString()
-				ctx := workcount.Operation(t.Context(), parsesOp)
-				entry := grammars.DetectLanguageByName(fixture.language)
-				outcome, tree := TagsFromBytesWithGrammar(ctx, fixture.file, []byte(fixture.source), entry)
-				if tree == nil {
-					t.Errorf("expected retained tree for %s", fixture.language)
-					return
-				}
-				defer tree.Release()
-				if tsparsetest.Total(parsesOp) != 1 || tsparsetest.Parses(parsesOp, entry.Language()) != 1 {
-					t.Errorf("%s parses = %d, want 1 of its grammar", fixture.language, tsparsetest.Total(parsesOp))
-				}
-				if outcome.Failure != nil || outcome.Language != fixture.language || len(outcome.Tags) == 0 {
-					t.Errorf("concurrent %s TagsFromBytesWithGrammar: %+v", fixture.language, outcome)
-				}
-				if outcome.Tags[0].Name != fixture.wantName {
-					t.Errorf("concurrent %s tag name = %q, want %q", fixture.language, outcome.Tags[0].Name, fixture.wantName)
-				}
-				// Verify retained tree remains intact after subsequent calls on the same language.
-				if string(tree.Source()) != fixture.source || tree.RootNode() == nil {
-					t.Errorf("retained tree corrupted for %s", fixture.language)
-				}
-			}()
-		}
-	}
-	wg.Wait()
 }

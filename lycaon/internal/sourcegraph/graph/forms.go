@@ -7,12 +7,24 @@ import (
 	"github.com/lycaon/lycaon/internal/callform"
 )
 
+// formTree is a unit as a callform.Tree.
+type formTree struct{ unit *unit }
+
+func forms(u *unit) formTree { return formTree{u} }
+
+func (t formTree) Kind(i int) string { return t.unit.nodes[i].Kind }
+func (t formTree) Parent(i int) int  { return t.unit.nodes[i].Parent }
+func (t formTree) First(i int) int   { return t.unit.first[i] }
+func (t formTree) Next(i int) int    { return t.unit.next[i] }
+func (t formTree) Text(i int) string { return t.unit.raw(i) }
+
 // lispLocalFunction reports a site inside the scope of a local function or
 // macro binding that hides every outer function of that name. A flet or
 // macrolet binding is not visible to the bindings beside it.
-func (u *unit) lispLocalFunction(site int, name string) bool {
+func (t formTree) lispLocalFunction(site int, name string) bool {
+	u := t.unit
 	for cur, p := site, u.nodes[site].Parent; p > 0; cur, p = p, u.nodes[p].Parent {
-		if u.nodes[p].Kind != "list_lit" || u.first[p] == 0 || !has("flet macrolet", u.formHead(p)) {
+		if u.nodes[p].Kind != "list_lit" || u.first[p] == 0 || !has("flet macrolet", t.head(p)) {
 			continue
 		}
 		bindings := u.next[u.first[p]]
@@ -28,7 +40,9 @@ func (u *unit) lispLocalFunction(site int, name string) bool {
 	return false
 }
 
-func (u *unit) formSite(i int) bool {
+// site reports a call that the grammar writes in a form of its own.
+func (t formTree) site(i int) bool {
+	u := t.unit
 	n := u.nodes[i]
 	first := u.first[i]
 	switch u.file.Lang {
@@ -56,35 +70,26 @@ func (u *unit) formSite(i int) bool {
 			return false
 		}
 	}
-	return callform.IsCall(u.file.Lang, formTree{u}, i)
+	return callform.IsCall(u.file.Lang, t, i)
 }
 
-// formTree is a unit as a callform.Tree.
-type formTree struct{ unit *unit }
+func (t formTree) quoted(i int) bool { return callform.Quoted(t, i) }
 
-func (t formTree) Kind(i int) string { return t.unit.nodes[i].Kind }
-func (t formTree) Parent(i int) int  { return t.unit.nodes[i].Parent }
-func (t formTree) First(i int) int   { return t.unit.first[i] }
-func (t formTree) Next(i int) int    { return t.unit.next[i] }
-func (t formTree) Text(i int) string { return t.unit.raw(i) }
-
-func (u *unit) quoted(i int) bool { return callform.Quoted(formTree{u}, i) }
-
-func (u *unit) recursiveBinding(i int) bool {
-	return callform.RecursiveBinding(u.file.Lang, formTree{u}, i)
+func (t formTree) recursiveBinding(i int) bool {
+	return callform.RecursiveBinding(t.unit.file.Lang, t, i)
 }
 
-func (u *unit) formHead(i int) string { return callform.Head(u.file.Lang, formTree{u}, i) }
+func (t formTree) head(i int) string { return callform.Head(t.unit.file.Lang, t, i) }
 
 func (d *document) formDefinition(i int, tag Declaration) (Declaration, bool) {
 	n := d.unit.nodes[i]
 	switch d.unit.file.Lang {
 	case "commonlisp", "scheme":
-		if d.unit.recursiveBinding(i) && !d.unit.quoted(i) {
+		if forms(d.unit).recursiveBinding(i) && !forms(d.unit).quoted(i) {
 			return Declaration{Name: d.unit.name(d.unit.first[i]), Kind: "function"}, true
 		}
 	case "clojure":
-		if n.Kind == "list_lit" && (d.unit.quoted(i) || d.unit.raw(d.unit.first[i]) == "ns") {
+		if n.Kind == "list_lit" && (forms(d.unit).quoted(i) || d.unit.raw(d.unit.first[i]) == "ns") {
 			return Declaration{}, false
 		}
 	case "r":
@@ -188,7 +193,7 @@ func (d *document) formImport(i int) {
 			d.aliases[d.unit.name(d.unit.first[i])] = d.unit.name(body)
 		}
 	case "clojure":
-		if n.Kind != "vec_lit" || d.unit.quoted(i) {
+		if n.Kind != "vec_lit" || forms(d.unit).quoted(i) {
 			return
 		}
 		elems := d.unit.children(i)
@@ -210,11 +215,11 @@ func (d *document) formImport(i int) {
 			}
 		}
 	case "elixir":
-		if n.Kind != "call" || d.unit.quoted(i) {
+		if n.Kind != "call" || forms(d.unit).quoted(i) {
 			return
 		}
 		if d.unit.raw(d.unit.first[i]) == "import" {
-			mod, pairs := d.unit.elixirOnly(i)
+			mod, pairs := forms(d.unit).elixirOnly(i)
 			for _, p := range pairs {
 				keyNode := d.unit.field(p, "key")
 				name := strings.TrimSuffix(strings.TrimSpace(d.unit.raw(keyNode)), ":")
@@ -243,7 +248,7 @@ func (d *document) formImport(i int) {
 		}
 		d.bind(i, mod, "", alias)
 	case "scheme":
-		if n.Kind != "list" || d.unit.quoted(i) || d.unit.first[i] == 0 || d.unit.raw(d.unit.first[i]) != "import" {
+		if n.Kind != "list" || forms(d.unit).quoted(i) || d.unit.first[i] == 0 || d.unit.raw(d.unit.first[i]) != "import" {
 			return
 		}
 		for set := d.unit.next[d.unit.first[i]]; set != 0; set = d.unit.next[set] {
@@ -260,7 +265,7 @@ func (d *document) formImport(i int) {
 			}
 		}
 	case "commonlisp":
-		if n.Kind != "list_lit" || d.unit.quoted(i) || d.unit.first[i] == 0 || d.unit.formHead(i) != "defpackage" {
+		if n.Kind != "list_lit" || forms(d.unit).quoted(i) || d.unit.first[i] == 0 || forms(d.unit).head(i) != "defpackage" {
 			return
 		}
 		pkgName := d.unit.next[d.unit.first[i]]
@@ -287,7 +292,8 @@ func (d *document) formImport(i int) {
 // elixirOnly returns the module an Elixir import names and the pairs it
 // lists under only:. An import without that list brings every public
 // function and lists none.
-func (u *unit) elixirOnly(i int) (string, []int) {
+func (t formTree) elixirOnly(i int) (string, []int) {
+	u := t.unit
 	args := u.next[u.first[i]]
 	if args == 0 || u.first[args] == 0 {
 		return "", nil

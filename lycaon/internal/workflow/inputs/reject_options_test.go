@@ -1,6 +1,7 @@
 package inputs_test
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,8 +11,10 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
+	"github.com/lycaon/lycaon/internal/workflow"
 	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -112,6 +115,46 @@ func TestDecisionRejectsOnlyDeclaredRejectOptions(t *testing.T) {
 
 func resolveDecision(t *testing.T, prompt workflowdef.UserFeedbackPrompt, choices []string) *api.WorkflowRun {
 	t.Helper()
+	ctx, mgr, run := awaitDecision(t, prompt, workflowdef.DecisionRejectControls{Pause: true})
+	run, err := mgr.Feedback.ResolveUserDecision(ctx, "sess-1", run.ID, "pick", choices, "")
+	testutil.FailErr(t, "ResolveUserDecision", err)
+	return run
+}
+
+// A stored rejection takes effect also when a worker writes to the run at that moment.
+func TestRejectionHoldsForARunWrittenMeanwhile(t *testing.T) {
+	prompt := workflowdef.UserFeedbackPrompt{Prompt: "Go on?", ResponseType: api.FeedbackResponseSingleChoice, Options: []string{"yes", "no"}, RejectOptions: []string{"no"}}
+	for name, tc := range map[string]struct {
+		onReject workflowdef.DecisionRejectControls
+		want     api.WorkflowRunStatus
+	}{
+		"cancel": {workflowdef.DecisionRejectControls{Cancel: true}, api.WorkflowRunStatusCanceled},
+		"pause":  {workflowdef.DecisionRejectControls{Pause: true}, api.WorkflowRunStatusPaused},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, mgr, run := awaitDecision(t, prompt, tc.onReject)
+			written := false
+			mgr.Feedback.OnFeedbackResolved = func(ctx context.Context, _, runID, _, _ string) {
+				written = true
+				_, err := mgr.Vars.Stamp(ctx, runID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+					return runstate.SetHostVar(vars, "written_between", true), true, nil
+				})
+				testutil.FailErr(t, "write between", err)
+			}
+			_, err := mgr.Feedback.ResolveUserDecision(ctx, "sess-1", run.ID, "pick", []string{"no"}, "")
+			testutil.FailErr(t, "reject", err)
+			got, err := mgr.Store.Runs.Get(ctx, run.ID)
+			testutil.FailErr(t, "read the run", err)
+			if !written || got.Status != tc.want {
+				t.Fatalf("status = %q (written between: %v), want %q", got.Status, written, tc.want)
+			}
+		})
+	}
+}
+
+// awaitDecision starts a run that waits for a choice.
+func awaitDecision(t *testing.T, prompt workflowdef.UserFeedbackPrompt, onReject workflowdef.DecisionRejectControls) (context.Context, *workflow.RunManager, *api.WorkflowRun) {
+	t.Helper()
 	mgr, store, _, _ := testManager(t)
 	reg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
 	testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
@@ -119,7 +162,7 @@ func resolveDecision(t *testing.T, prompt workflowdef.UserFeedbackPrompt, choice
 	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
 		ID:       "decision-flow",
 		Version:  "1.0.0",
-		Controls: workflowdef.ManifestControls{OnDecisionReject: &workflowdef.DecisionRejectControls{Pause: true}},
+		Controls: workflowdef.ManifestControls{OnDecisionReject: &onReject},
 		PhaseDefs: []workflowdef.PhaseDef{
 			{
 				ID:                 "pick",
@@ -135,7 +178,5 @@ func resolveDecision(t *testing.T, prompt workflowdef.UserFeedbackPrompt, choice
 	ctx := workflowCaller(t, store)
 	run, err := startRun(ctx, mgr, "sess-1", "decision-flow", "1.0.0")
 	testutil.FailErr(t, "startRun", err)
-	run, err = mgr.Feedback.ResolveUserDecision(ctx, "sess-1", run.ID, "pick", choices, "")
-	testutil.FailErr(t, "ResolveUserDecision", err)
-	return run
+	return ctx, mgr, run
 }

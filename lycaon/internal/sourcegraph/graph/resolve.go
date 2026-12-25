@@ -3,6 +3,7 @@ package graph
 import (
 	"context"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/callform"
@@ -30,7 +31,7 @@ func (a *analysis) resolve(ctx context.Context, s *Source) error {
 				continue
 			}
 			if d.unit.file.Lang == "circom" && d.unit.nodes[i].Kind == "signal_declaration_statement" {
-				d.signal(i)
+				d.circuit.signal(i)
 			}
 			d.formImport(i)
 			d.loadImport(i)
@@ -54,7 +55,7 @@ func (a *analysis) resolve(ctx context.Context, s *Source) error {
 				return err
 			}
 			if d.unit.file.Lang == "circom" && n.Kind == "member_expression" && !d.unit.malformed && (a.request["refs"] || a.request["edges"]) {
-				d.wire(i)
+				d.circuit.wire(i)
 			}
 			if a.request.calls() && d.callSite(i) {
 				d.invoke(i)
@@ -74,7 +75,7 @@ func (d *document) callSite(i int) bool {
 	if _, def := d.definitions[i]; def {
 		return false
 	}
-	return d.unit.formSite(i)
+	return forms(d.unit).site(i)
 }
 func (u *unit) target(i int) string {
 	if u.file.Lang == "dart" && u.nodes[i].Kind == "selector" {
@@ -179,7 +180,7 @@ func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, 
 	if !valid {
 		return nil, relation.ReasonDynamicReceiver
 	}
-	if d.unit.file.Lang == "commonlisp" && d.unit.lispLocalFunction(i, target) {
+	if d.unit.file.Lang == "commonlisp" && forms(d.unit).lispLocalFunction(i, target) {
 		return nil, relation.ReasonShadowedBinding
 	}
 	runs := d.runs(i)
@@ -222,7 +223,7 @@ func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, 
 			return nil, relation.ReasonLexicalBinding
 		}
 		imp, ok := f.imported(head)
-		if !qualified && (ok || len(local) > 0) && f.inherited(head) {
+		if !qualified && (ok || slices.ContainsFunc(local, func(b binding) bool { return b.kind != callform.Macro })) && (bases{d}).inherits(i, f.owner, head) {
 			return nil, relation.ReasonAmbiguousTarget
 		}
 		if ok && len(local) > 0 {
@@ -366,7 +367,7 @@ func (d *document) invoke(i int) {
 	returned, use := d.result(i)
 	if d.unit.file.Lang == "circom" && (d.analysis.request["refs"] || d.analysis.request["edges"]) {
 		if b, ok := d.analysis.bindingOf(dec); ok {
-			d.component(i, b)
+			d.circuit.component(i, b)
 		}
 	}
 	r := d.analysis

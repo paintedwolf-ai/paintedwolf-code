@@ -245,12 +245,8 @@ func TestAttachRequiresMatchingLiveScope(t *testing.T) {
 	requireDrained(t, owner)
 }
 
-// sourceTags tags src through TagsFromBytesWithGrammar after the same
-// grammar detection the file outline uses, releasing any retained tree.
+// sourceTags reads src after the same grammar detection the file outline uses.
 func sourceTags(ctx context.Context, rel string, src []byte) FileTagOutcome {
-	out, tree := TagsFromBytesWithGrammar(ctx, rel, src, detectGrammar(ctx, filepath.Base(strings.TrimSpace(rel)), src, filekind.DepthDeep))
-	if tree != nil {
-		tree.Release()
-	}
+	out := DocumentTags(ctx, rel, src, detectGrammar(ctx, filepath.Base(strings.TrimSpace(rel)), src, filekind.DepthDeep))
 	return out
 }
