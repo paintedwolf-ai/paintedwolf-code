@@ -169,7 +169,7 @@ func TestProgramGivesUpTheFilesItRead(t *testing.T) {
 		t.Fatalf("%d files stay open after unlink and failed opens", len(overlay.texts))
 	}
 	for i, text := range store.texts {
-		if _, err := text.ReadAt(make([]byte, 1), 0); !errors.Is(err, os.ErrClosed) {
+		if _, err := text.Bytes(); !errors.Is(err, os.ErrClosed) {
 			t.Fatalf("snapshot %d remained open after unlink/failed opens: %v", i, err)
 		}
 	}
@@ -193,7 +193,7 @@ func TestProgramGivesUpTheFilesItRead(t *testing.T) {
 		t.Fatalf("%d files stay open after the program", len(overlay.texts))
 	}
 	for i, text := range store.texts {
-		if _, err := text.ReadAt(make([]byte, 1), 0); !errors.Is(err, os.ErrClosed) {
+		if _, err := text.Bytes(); !errors.Is(err, os.ErrClosed) {
 			t.Fatalf("snapshot %d remained open after Close: %v", i, err)
 		}
 	}
