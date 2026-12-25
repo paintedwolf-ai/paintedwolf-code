@@ -55,6 +55,24 @@ func NewScopedSource(cache *Cache, view View, parser Parser, transient relation.
 	return s
 }
 
+func (s *Source) snapshotRow(ctx context.Context) []any {
+	var meta SnapshotMeta
+	if v, ok := s.view.(SnapshotMetaView); ok {
+		meta = v.SnapshotMeta(ctx)
+	}
+	var generated, refreshing any
+	if meta.GeneratedAt != "" {
+		generated = meta.GeneratedAt
+	}
+	if meta.Refreshing != nil {
+		refreshing = int64(0)
+		if *meta.Refreshing {
+			refreshing = int64(1)
+		}
+	}
+	return []any{int64(relation.SchemaVersion), s.id.SnapshotID, s.id.Label, generated, refreshing}
+}
+
 func (s *Source) acquisition(ctx context.Context) (context.Context, error) {
 	if err := s.valid(ctx); err != nil {
 		return nil, err
@@ -70,6 +88,13 @@ func (s *Source) acquisition(ctx context.Context) (context.Context, error) {
 		return nil, ErrRevoked
 	}
 	return bound, bound.Err()
+}
+
+func (s *Source) addCapabilities(ctx context.Context, r rows) {
+	capabilities(r)
+	if gv, ok := s.view.(GitCapabilityView); ok {
+		gitCapabilities(r, gv.HasGitRepository(ctx))
+	}
 }
 
 func (s *Source) Close() error {
@@ -186,9 +211,9 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 		return s.project(ctx, tables, "")
 	}
 	rows := make(rows)
-	rows.add("snapshot", int64(relation.SchemaVersion), s.id.SnapshotID, s.id.Label)
+	rows.add("snapshot", s.snapshotRow(ctx)...)
 	if slices.Contains(tables, "capabilities") {
-		capabilities(rows)
+		s.addCapabilities(ctx, rows)
 	}
 	if inventory && body {
 		rows["files"] = nil
@@ -273,9 +298,9 @@ func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Sna
 	}
 	want := closure(tables)
 	rows := make(rows)
-	rows.add("snapshot", int64(relation.SchemaVersion), s.id.SnapshotID, s.id.Label)
+	rows.add("snapshot", s.snapshotRow(ctx)...)
 	if slices.Contains(tables, "capabilities") {
-		capabilities(rows)
+		s.addCapabilities(ctx, rows)
 	}
 	a := newAnalysis(rows, want)
 	a.files(s.inventory, s.partial)

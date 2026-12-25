@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/linediff"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -188,9 +188,9 @@ func (inv *invocation) diffFiles(left, right diffSide, opts diffOptions, tree bo
 		return inv.out.text(fmt.Sprintf("Files %s and %s differ\n", left.label, right.label))
 	}
 	oldLines, newLines := diffLines(a), diffLines(b)
-	ops, err := sourceview.DiffScript(oldLines, newLines, opts.equal(), opts.maxCells)
-	if errors.Is(err, sourceview.ErrDiffTooLarge) {
-		var capacity *sourceview.DiffLimitError
+	ops, err := linediff.Script(oldLines, newLines, opts.equal(), opts.maxCells)
+	if errors.Is(err, linediff.ErrTooLarge) {
+		var capacity *linediff.LimitError
 		if errors.As(err, &capacity) {
 			return tools.CommandLimitExceeded("evaluation_memory_bytes", capacity.MaximumCells*4, capacity.ObservedCells*4)
 		}
@@ -200,7 +200,7 @@ func (inv *invocation) diffFiles(left, right diffSide, opts diffOptions, tree bo
 		return err
 	}
 	changed := opts.changed(ops, oldLines, newLines)
-	hunks := sourceview.DiffHunks(ops, opts.context, changed)
+	hunks := linediff.Hunks(ops, opts.context, changed)
 	if len(hunks) == 0 {
 		return nil
 	}

@@ -174,7 +174,7 @@ func (s *Lifecycle) investigationChoices(ctx context.Context, parent *wire.Sessi
 			if label == "" {
 				label = task.AgentType
 			}
-			c.offer = wire.InvestigationOffer{Owner: owner, Digest: fmt.Sprintf("%x", sha256.Sum256(data)), Worker: label, Table: table, Adopt: adopt, SourceGeneration: src.meta.Generation, DestinationGeneration: dst.meta.Generation, Partial: src.meta.Partial}
+			c.offer = wire.InvestigationOffer{Owner: owner, Digest: fmt.Sprintf("%x", sha256.Sum256(data)), Worker: label, Round: task.Round, Table: table, Adopt: adopt, SourceGeneration: src.meta.Generation, DestinationGeneration: dst.meta.Generation, Partial: src.meta.Partial}
 			if !visit(c) {
 				return nil
 			}
