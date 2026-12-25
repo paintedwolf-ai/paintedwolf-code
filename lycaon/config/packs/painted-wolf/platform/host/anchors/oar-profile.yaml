@@ -740,6 +740,9 @@ host_facts:
  - name: paintedwolf.records_kind
    type: string
    diagnostic: true
+ - name: paintedwolf.records_profile
+   type: string
+   diagnostic: true
  - name: paintedwolf.records_read
    type: list<string>
    diagnostic: true

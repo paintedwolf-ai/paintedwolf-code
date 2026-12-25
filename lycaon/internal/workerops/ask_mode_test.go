@@ -58,7 +58,7 @@ func TestAskInstructionRefusalLeavesWorkerHistoryUntouched(t *testing.T) {
 	f := newFixture(t)
 	f.round(t, "job-1", "complete", "")
 
-	_, err := f.svc.Instruct(t.Context(), f.coord, op("denied"), workerops.Instruction{
+	_, err := f.svc.Instruct(t.Context(), f.coord, op("denied"), workerops.Instruction{CallerProfile: "coordinator",
 		Worker: "surveyor", Instructions: "Edit the source", AgentType: "implementer", Goal: "Update the implementation", AskMode: true,
 		RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
 	}, f.enqueue("job-2"))
@@ -73,7 +73,7 @@ func TestAskInstructionRefusalLeavesWorkerHistoryUntouched(t *testing.T) {
 		t.Fatalf("refusal changed the previous result: %+v", view)
 	}
 
-	receipt, err := f.svc.Instruct(t.Context(), f.coord, op("allowed"), workerops.Instruction{
+	receipt, err := f.svc.Instruct(t.Context(), f.coord, op("allowed"), workerops.Instruction{CallerProfile: "coordinator",
 		Worker: "surveyor", Instructions: "Inspect the source", AskMode: true,
 		RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
 	}, f.enqueue("job-2"))

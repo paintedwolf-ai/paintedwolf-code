@@ -4,13 +4,23 @@
 approval_explanations:
     instruct_worker:
         tool: instruct_worker
-        tier_hint: irreversible
-        what_changes: Run {{ tool }} with the proposed arguments.
-        who_affected: This project or connected systems the action can reach.
-        if_wrong: May be difficult to undo — review before allowing.
-        allow_line: this action
+        tier_hint: recoverable
+        what_changes: >-
+          Send {% if worker %}worker {{ worker }}{% else %}a worker{% endif %} new instructions{% if instructions %}: {{ instructions|truncatechars:400 }}{% endif %}{% if reads_worker_records %}
+
+          This chat reads the records of its workers while they work and until their results arrive{% endif %}
+        who_affected: This session — a write-mode worker may mutate files allowed by its tool profile and confinement.
+        if_wrong: Worker changes land in overlays until you promote or discard.
+        allow_line: '{% if reads_worker_records %}this instruction, with the rounds that follow from it{% else %}sending workers instructions in this session{% endif %}'
         scenarios:
             - id: default
               vars:
                 project: my-app
-                tool: custom_tool
+                worker: parser-fix
+                instructions: Also cover the empty input
+            - id: reads-worker-records
+              vars:
+                project: my-app
+                worker: parser-fix
+                instructions: Also cover the empty input
+                reads_worker_records: true

@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -371,11 +372,12 @@ func setupProdBatchFixture(t *testing.T) *prodBatchFixture {
 	reg, err := tools.NewCatalogRegistry(schemas)
 	testutil.FailErr(t, "new catalog registry", err)
 	ops := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: services.Tasks},
-		Agents:     prompts.AgentMutationCapable,
-		WakeParked: func(context.Context, string) error { return nil },
-		Release:    services.Queue.ReleaseAdmitted,
-		Cancel:     services.Queue.Cancel,
+		CoordinationGate: admissiontest.Allow(),
+		Reader:           workerops.Reader{Records: records, Jobs: services.Tasks},
+		Agents:           prompts.AgentMutationCapable,
+		WakeParked:       func(context.Context, string) error { return nil },
+		Release:          services.Queue.ReleaseAdmitted,
+		Cancel:           services.Queue.Cancel,
 	}
 	testutil.FailErr(t, "register production worker tools", worker.RegisterWorkerTools(reg, worker.WorkerToolDeps{
 		Ops:     ops,

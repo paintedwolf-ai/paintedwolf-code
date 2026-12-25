@@ -50,6 +50,30 @@ func TestRenderTurnStateBlock(t *testing.T) {
 		}
 	})
 
+	// Whatever refuses a start is said where a start can be tried, and nowhere else.
+	t.Run("coordination turned off", func(t *testing.T) {
+		withTask, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true}, prompts.TurnProjection{
+			ProfileID: prompts.CoordinatorProfileID,
+			Offered:   readerDeclaredOffer(profiles, prompts.CoordinatorProfileID, []string{"task"}, map[string]bool{"task": true}),
+			Declared:  true,
+		})
+		testutil.FailErr(t, "NewReader with task", err)
+		for name, in := range map[string]inject.TurnStateInjectInput{
+			"standing rule":    {CoordinationRule: &inject.CoordinationRule{Name: "approvals/rules/deny-coordination", Scope: "project"}},
+			"asking rule":      {CoordinationRule: &inject.CoordinationRule{Name: "approvals/rules/ask-coordination", Scope: "project", Asks: true}},
+			"unreadable rules": {CoordinationRuleUnread: true},
+		} {
+			for canStart, reader := range map[bool]prompts.Reader{true: withTask, false: withoutProgress} {
+				in.Reader = reader
+				block, err := inject.RenderTurnStateBlock(t.Context(), renderer, "sess-rule", in)
+				testutil.FailErr(t, "RenderTurnStateBlock", err)
+				if said := block != ""; said != canStart {
+					t.Errorf("%s: said = %v with the task tool = %v", name, said, canStart)
+				}
+			}
+		}
+	})
+
 	t.Run("zero reader fails closed", func(t *testing.T) {
 		if _, err := inject.RenderTurnStateBlock(context.Background(), renderer, "sess-zero", inject.TurnStateInjectInput{}); err == nil {
 			t.Fatal("expected zero Reader to fail closed")

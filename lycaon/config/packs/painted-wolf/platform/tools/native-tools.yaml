@@ -361,6 +361,11 @@ tool_classes:
   starts_worker_round:
     - task
     - instruct_worker
+  # Can write worker coordination records: starts a worker or instructs one.
+  writes_worker_coordination:
+    - task
+    - instruct_worker
+    - command
   # Continues a parked worker without starting a round.
   resumes_worker:
     - answer_decision

@@ -22,14 +22,17 @@ import (
 )
 
 // bindRecordsAuthority gives every owner under this executor the one approval
-// gate for host records and the one card that asks for them.
-func (e *Executor) bindRecordsAuthority(tc *tools.ToolContext) {
+// gate for host records and the cards that ask for them.
+func (e *Executor) bindRecordsAuthority(tool string, tc *tools.ToolContext) {
 	if policy, ok := e.Metadata.policy.(*ApprovalPolicyEngine); ok && tc.Host.RecordsApprovalGate == nil {
 		tc.Host.RecordsApprovalGate = policy.gate
 	}
 	call := *tc
 	tc.Host.RecordsAdmitAsk = func(ctx context.Context, kinds []recordrelations.Kind, rels []recordrelations.Name) error {
 		return e.Approvals.ApproveRecordsKinds(ctx, call, kinds, rels)
+	}
+	tc.Host.AskCoordination = func(ctx context.Context, args map[string]any) error {
+		return e.Approvals.approveCoordination(ctx, call, tool, args)
 	}
 }
 
@@ -48,7 +51,7 @@ func (e *Executor) applyPreInvokeBoundary(
 		tc.Local.SocksProxyEnv = true
 	}
 	tc.Host.ExecutableAlternates = e.Network.execAlternates
-	e.bindRecordsAuthority(&tc)
+	e.bindRecordsAuthority(tool, &tc)
 	var hostResourceResolution *hostresources.ActionResolution
 	args, hostResourceResolution, err = e.Network.expandHostResourceConnections(ctx, tool, args, tc)
 	if err != nil {
@@ -216,7 +219,7 @@ func (e *Executor) ReviewProgramCallCapabilities(
 		tc.Local.SocksProxyEnv = true
 	}
 	tc.Host.ExecutableAlternates = e.Network.execAlternates
-	e.bindRecordsAuthority(&tc)
+	e.bindRecordsAuthority(tool, &tc)
 	var hostResourceResolution *hostresources.ActionResolution
 	var err error
 	args, hostResourceResolution, err = e.Network.expandHostResourceConnections(ctx, tool, args, tc)

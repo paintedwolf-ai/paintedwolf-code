@@ -33,6 +33,10 @@ type Workers interface {
 	ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 }
 
+// WorkerCycleIdle reports whether every worker of a coordinator session has
+// finished and the session was given every result.
+type WorkerCycleIdle func(ctx context.Context, sess *api.Session, excludingJobID string) (bool, error)
+
 // Service binds invocation context to structured session and source facts.
 type Service struct {
 	sessionStore          Sessions
@@ -44,6 +48,7 @@ type Service struct {
 	execution             *execution.Lifetime
 	projects              Projects
 	workers               Workers
+	workerCycleIdle       WorkerCycleIdle
 	loopbackProv          tools.LoopbackEndpointObserver
 	SourceLedger          sourceledger.Recorder
 	outsideReads          sourceledger.ChatFileRecorder
@@ -66,7 +71,9 @@ func New(sessionStore Sessions, transcriptStore Transcript, workspace *sessionsc
 	return &Service{sessionStore: sessionStore, transcriptStore: transcriptStore, workspace: workspace, limits: limits, profiles: profiles, captures: captures, execution: execution}
 }
 func (m *Service) SetProjects(projects Projects) { m.projects = projects }
-func (m *Service) SetWorkers(workers Workers)    { m.workers = workers }
+func (m *Service) SetWorkers(workers Workers, idle WorkerCycleIdle) {
+	m.workers, m.workerCycleIdle = workers, idle
+}
 
 // ScratchDir is the session's scratch folder, as tool contexts carry it.
 func (m *Service) ScratchDir(ctx context.Context, sess *api.Session) string {

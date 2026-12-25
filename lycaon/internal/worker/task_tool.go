@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/google/uuid"
@@ -45,6 +46,8 @@ type TaskToolDeps struct {
 	Plan *workerplan.Service
 	// HeadSHA records the workspace's Git base revision when an ad-hoc worker starts.
 	HeadSHA workerplan.HeadSHAReader
+	// CoordinationGate enforces coordination record profile and rule eligibility.
+	CoordinationGate *workeradmission.CoordinationRecordsGate
 }
 
 // ReviewBinder names a review's subject and accounts for it once the
@@ -96,11 +99,24 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 			}
 		}
 		agentType := identity.AgentType
-		if _, err := deps.Agents.Get(agentType); err != nil {
+		agentDef, err := deps.Agents.Get(agentType)
+		if err != nil {
 			return "", &toolrejection.ToolReject{
 				Code: policycode.WorkerTypeUnavailable,
 				Data: map[string]any{"agent_type": agentType, "reason": "unknown_agent_type"},
 			}
+		}
+		start := workeradmission.CoordinationStartInput{
+			Tool:          "task",
+			ProjectID:     tctx.Identity.ProjectID,
+			SessionID:     tctx.Identity.SessionID,
+			RootSessionID: tctx.ChatSessionID(),
+			CallerProfile: tctx.ProfileID(),
+			WorkerProfile: agentDef.ToolProfile,
+			AgentType:     agentType,
+		}
+		if err := deps.CoordinationGate.CheckStart(ctx, start); err != nil {
+			return "", err
 		}
 		brief, err := plannedTaskCharter(identity.Charter, args)
 		if err != nil {
@@ -160,6 +176,13 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 			ExecutionTarget: DefaultExecutionTarget(deps.Workers),
 		}
 		task.SourceToolCallID = strings.TrimSpace(tctx.Identity.ToolCallID)
+		shownName := name
+		if plannedWorker != nil {
+			shownName = plannedWorker.Name
+		}
+		if err := askBeforeStart(ctx, deps.CoordinationGate, start, tctx, args, shownName, brief); err != nil {
+			return "", err
+		}
 		if deps.BindWorkflowTask != nil {
 			if err := deps.BindWorkflowTask(ctx, tctx, identity.WorkflowWorkID, &task); err != nil {
 				return "", err
@@ -209,6 +232,36 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		}
 		return taskEnqueueOutput(tctx, projScope, task, workerName, reviewed)
 	})
+}
+
+// askBeforeStart has the person answer where a rule asks before a worker
+// starts, and then checks the start again: the rules may have changed meanwhile.
+func askBeforeStart(ctx context.Context, gate *workeradmission.CoordinationRecordsGate, start workeradmission.CoordinationStartInput, tctx tools.ToolContext, args map[string]any, name string, brief api.WorkerTaskCharter) error {
+	asks, err := gate.AsksPerson(ctx, start.ProjectID, start.SessionID, start.RootSessionID)
+	if err != nil || !asks {
+		return err
+	}
+	if tctx.Host.AskCoordination == nil {
+		return &workeradmission.CoordinationAuthorityUnavailableError{Reason: "approval_card_unavailable"}
+	}
+	// Planned work names neither its agent nor its brief in the arguments.
+	raw, err := json.Marshal(brief)
+	if err != nil {
+		return fmt.Errorf("encode brief: %w", err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return fmt.Errorf("decode brief: %w", err)
+	}
+	shown := maps.Clone(args)
+	shown["agent_type"], shown["brief"] = start.AgentType, fields
+	if name != "" {
+		shown["name"] = name
+	}
+	if err := tctx.Host.AskCoordination(ctx, shown); err != nil {
+		return err
+	}
+	return gate.CheckStart(ctx, start)
 }
 
 func taskIncludesLinkedCheckout(tctx tools.ToolContext, scope project.ProjectScope, task api.WorkerTask) bool {

@@ -11,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/hostctx"
 	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -269,7 +268,7 @@ func (o *OrchestratorImpl) resolveRunRequest(ctx context.Context, req RunRequest
 		if sessionID == "" {
 			return RunRequest{}, nil, fmt.Errorf("session_id required for workflow run")
 		}
-		run, err := o.workflows.Starts.Start(hostctx.WithHumanWorkflowStart(ctx), sessionID, api.StartWorkflowRunRequest{
+		run, err := o.workflows.Starts.Start(ctx, sessionID, api.StartWorkflowRunRequest{
 			WorkflowID:      manifest.ID,
 			WorkflowVersion: manifest.Version,
 		})

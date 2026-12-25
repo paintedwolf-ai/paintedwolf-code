@@ -64,7 +64,7 @@ func (m *Host) SetWorkerQueue(tasks WorkerCycleTasks, progress promptsource.Work
 		m.Workers.Workspaces.SetTasks(tasks)
 		m.Workers.Workspaces.SetBranches(branches)
 		if m.ToolContext != nil {
-			m.ToolContext.SetWorkers(tasks)
+			m.ToolContext.SetWorkers(tasks, m.Workers.State.WorkerCycleIdle)
 		}
 		m.Coordinator.Guidance.SetWorkers(tasks)
 		m.Coordinator.ProgressClosure.SetTasks(tasks)
@@ -196,6 +196,15 @@ func (m *Host) SetWorkerRoster(roster assembly.WorkerRosterSource) {
 		return
 	}
 	m.Coordinator.Assembly.WorkerRoster = roster
+}
+
+// SetCoordinationRule sets how a coordinator's request learns that a rule
+// refuses starting and instructing workers.
+func (m *Host) SetCoordinationRule(rule assembly.CoordinationRuleSource) {
+	if m == nil || m.Coordinator.Assembly == nil {
+		return
+	}
+	m.Coordinator.Assembly.CoordinationRule = rule
 }
 
 // SetWorkerMessages sets how messages between a coordinator and its workers

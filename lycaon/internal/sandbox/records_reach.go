@@ -40,9 +40,12 @@ func (b *Boundary) RecordsReach(
 			}
 		}
 	}
+	kept := func(k recordrelations.Kind) bool {
+		return k == recordrelations.CoordinationKind && topology.CoordinationOpen
+	}
 	var deniedKinds map[recordrelations.Kind]bool
 	for k, isDenied := range denied {
-		if isDenied {
+		if isDenied && !kept(k) {
 			delete(kinds, k)
 			if deniedKinds == nil {
 				deniedKinds = map[recordrelations.Kind]bool{}
@@ -50,9 +53,12 @@ func (b *Boundary) RecordsReach(
 			deniedKinds[k] = true
 		}
 	}
+	if topology.CoordinationOpen {
+		kinds[recordrelations.CoordinationKind] = true
+	}
 	var askKinds map[recordrelations.Kind]bool
 	for k, isAsked := range asked {
-		if isAsked && !deniedKinds[k] {
+		if isAsked && !deniedKinds[k] && !kept(k) {
 			if askKinds == nil {
 				askKinds = map[recordrelations.Kind]bool{}
 			}

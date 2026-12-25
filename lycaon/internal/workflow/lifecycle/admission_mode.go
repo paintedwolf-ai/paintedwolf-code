@@ -95,6 +95,10 @@ func (m *Admission) commitStart(ctx context.Context, sessionID string, req api.S
 		return nil, err
 	}
 	run := initialized.Run
+	if humanStart {
+		initialized.Vars = runstate.SetStartedByPerson(initialized.Vars)
+		initialized.Mutation.Vars = initialized.Vars
+	}
 	initialized.Mutation.BindSessionMode = humanStart
 	initialized.Mutation.ModeIntent = req.Mode
 	initialized.Mutation.RequiresAgent = requiresAgent

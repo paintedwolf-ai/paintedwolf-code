@@ -272,7 +272,7 @@ func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 	defer f.Boundary.SetProfileSource(nil)
 
 	rulesPath := filepath.Join(t.TempDir(), "approvals.yaml")
-	rulesYAML := "rules:\n  - category: records\n    pattern: sandbox\n    effect: deny\n  - category: records\n    pattern: review\n    effect: ask\n  - category: records\n    pattern: coordination\n    effect: ask\n"
+	rulesYAML := "rules:\n  - category: records\n    pattern: sandbox\n    effect: deny\n  - category: records\n    pattern: review\n    effect: ask\n  - category: records\n    pattern: session\n    effect: ask\n"
 	testutil.FailErr(t, "write approvals.yaml", os.WriteFile(rulesPath, []byte(rulesYAML), 0o600))
 	store, err := settings.NewApprovalStoreAt(rulesPath)
 	testutil.FailErr(t, "approval store", err)
@@ -316,7 +316,7 @@ func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 	if got := callComposedProgram(t, f, "sqlite3 \"$db/records.db\" '.headers invalid\nSELECT COUNT(*) FROM review_runs'"); got.Status == 0 || cpMgr.cards.Load() != beforeOrdinary {
 		t.Fatalf("invalid dot command before ask prompted or succeeded: status=%d cards=%d (want %d) refusal=%+v", got.Status, cpMgr.cards.Load(), beforeOrdinary, got.Refusal)
 	}
-	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT name FROM sqlite_schema JOIN review_runs; SELECT COUNT(*) FROM workers'`); got.Status == 0 || cpMgr.cards.Load() != beforeOrdinary {
+	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT name FROM sqlite_schema JOIN review_runs; SELECT COUNT(*) FROM observations'`); got.Status == 0 || cpMgr.cards.Load() != beforeOrdinary {
 		t.Fatalf("malformed metadata before ask prompted or succeeded: status=%d cards=%d (want %d) refusal=%+v", got.Status, cpMgr.cards.Load(), beforeOrdinary, got.Refusal)
 	}
 	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'DETACH main; SELECT COUNT(*) FROM review_runs'`); got.Status == 0 || cpMgr.cards.Load() != beforeOrdinary {
@@ -331,16 +331,16 @@ func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 	}
 
 	// Sequential SQL statements in one command call combine demand into ONE card (denied, then approved).
-	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs; SELECT COUNT(*) FROM workers'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != policycode.CommandRecordsNotAvailable.String() {
+	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs; SELECT COUNT(*) FROM observations'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != policycode.CommandRecordsNotAvailable.String() {
 		t.Fatalf("sequential ask denied in command: status=%d refusal=%+v", got.Status, got.Refusal)
 	}
-	if cpMgr.cards.Load() != 1 || cpMgr.lastSub != "coordination,review" {
-		t.Fatalf("sequential denied cards=%d subject=%q, want 1 and coordination,review", cpMgr.cards.Load(), cpMgr.lastSub)
+	if cpMgr.cards.Load() != 1 || cpMgr.lastSub != "review,session" {
+		t.Fatalf("sequential denied cards=%d subject=%q, want 1 and review,session", cpMgr.cards.Load(), cpMgr.lastSub)
 	}
 
 	// Sequential SQL statements approved: ONE card covering both kinds, clears authority gate.
 	cpMgr.approve.Store(true)
-	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs; SELECT COUNT(*) FROM workers'`); cpMgr.cards.Load() != 2 || cpMgr.lastSub != "coordination,review" || (got.Refusal != nil && got.Refusal.Code == policycode.CommandRecordsNotAvailable.String()) {
+	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs; SELECT COUNT(*) FROM observations'`); cpMgr.cards.Load() != 2 || cpMgr.lastSub != "review,session" || (got.Refusal != nil && got.Refusal.Code == policycode.CommandRecordsNotAvailable.String()) {
 		t.Fatalf("sequential ask approved in command: cards=%d subject=%q refusal=%+v", cpMgr.cards.Load(), cpMgr.lastSub, got.Refusal)
 	}
 	// Approval must NOT persist into the next invocation: a fresh call re-evaluates and denies.
@@ -402,7 +402,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "records.db") as con:
         raise AssertionError("review_runs unexpectedly succeeded")
     except sqlite3.Error:
         pass
-    con.execute("SELECT COUNT(*) FROM workers").fetchone()
+    con.execute("SELECT COUNT(*) FROM observations").fetchone()
 `
 	rawDeny, err := f.Invoke(t, guestCtx, "python", map[string]any{"code": guestCaughtDeny}, runner.Run)
 	testutil.FailErr(t, "invoke python guest caught deny", err)
@@ -412,7 +412,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "records.db") as con:
 		t.Fatalf("caught deny follow-up in python guest: exit=%d cards=%d (want %d) raw=%s", pyDenyOut.ExitCode, cpMgr.cards.Load(), beforeGuestDenied+1, rawDeny)
 	}
 
-	// Guest call 2: the approval covers only review, so coordination is refused
+	// Guest call 2: the approval covers only review, so session is refused
 	// without a second question.
 	cpMgr.approve.Store(true)
 	beforeGuestApproved := cpMgr.cards.Load()
@@ -423,7 +423,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "records.db") as con:
         con.execute("SELECT COUNT(*) FROM review_runs").fetchone()
     except sqlite3.Error:
         pass
-    con.execute("SELECT COUNT(*) FROM workers").fetchone()
+    con.execute("SELECT COUNT(*) FROM observations").fetchone()
 `
 	rawApp, err := f.Invoke(t, guestCtx, "python", map[string]any{"code": guestApproveThenUnreviewed}, runner.Run)
 	testutil.FailErr(t, "invoke python guest approved then unreviewed", err)

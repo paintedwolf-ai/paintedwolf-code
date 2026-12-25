@@ -295,39 +295,33 @@ func CatalogPermissionKinds() []string {
 	return out
 }
 
-// CanonicalBasis returns the key and the sorted kinds of the permissions that
-// allowed grants, or ("", nil) when it grants none.
+// lentPermission is the kind that every session may read while the work it is
+// about is open, whatever its own rights. Each of its events is written during
+// that work, so every view counts them, and a view keeps its epoch when work
+// begins and ends.
+const lentPermission = "coordination"
+
+// CanonicalBasis returns the key and the sorted kinds of the permissions whose
+// events a reader's view counts: those that allowed grants and the lent one.
 func CanonicalBasis(allowed func(permKind string) bool) (string, []string) {
 	var perms []string
 	for _, pk := range CatalogPermissionKinds() {
-		if allowed == nil || allowed(pk) {
+		if allowed == nil || pk == lentPermission || allowed(pk) {
 			perms = append(perms, pk)
 		}
-	}
-	if len(perms) == 0 {
-		return "", nil
 	}
 	return strings.Join(perms, ","), perms
 }
 
-// CatalogPermissionBases returns the key of every combination of permissions a
-// reader can have.
+// CatalogPermissionBases returns the key of every view a reader can have.
 func CatalogPermissionBases() []string {
 	kinds := CatalogPermissionKinds()
-	n := len(kinds)
-	if n == 0 {
-		return nil
-	}
-	total := (1 << n) - 1
-	out := make([]string, 0, total)
-	for mask := 1; mask <= total; mask++ {
-		var parts []string
-		for i := 0; i < n; i++ {
-			if mask&(1<<i) != 0 {
-				parts = append(parts, kinds[i])
-			}
+	var out []string
+	for mask := range 1 << len(kinds) {
+		basis, _ := CanonicalBasis(func(kind string) bool { return mask&(1<<slices.Index(kinds, kind)) != 0 })
+		if !slices.Contains(out, basis) {
+			out = append(out, basis)
 		}
-		out = append(out, strings.Join(parts, ","))
 	}
 	slices.Sort(out)
 	return out

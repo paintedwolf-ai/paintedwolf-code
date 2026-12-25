@@ -1,10 +1,13 @@
 package settings
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestRecordsApprovalRulesValidationAndEvaluation(t *testing.T) {
@@ -55,5 +58,31 @@ func TestRecordsApprovalRulesValidationAndEvaluation(t *testing.T) {
 	otherKind := hitl.ProposedAction{Resources: hitl.ActionResources{ApprovalCategory: string(ApprovalCategoryRecords), ApprovalSubject: "session"}}
 	if ruleMatches(recRule, otherKind) {
 		t.Fatal("ruleMatches matched different records kind")
+	}
+}
+
+// Every record kind takes both effects, from the device's file and the
+// project's alike.
+func TestEveryRecordKindTakesAskAndDeny(t *testing.T) {
+	for _, kind := range recordrelations.Kinds() {
+		for _, effect := range []ApprovalEffect{ApprovalEffectAsk, ApprovalEffectDeny} {
+			body := "rules:\n  - category: records\n    pattern: " + string(kind) + "\n    effect: " + string(effect) + "\n"
+			device := filepath.Join(t.TempDir(), "approvals.yaml")
+			testutil.FailErr(t, "write device rules", os.WriteFile(device, []byte(body), 0o600))
+			store, err := NewApprovalStoreAt(device)
+			testutil.FailErr(t, "load device rules for "+string(kind)+" "+string(effect), err)
+			if got := EvaluateRecordsRules(store.EffectiveConfig(ProjectRef{}).Rules, kind); got != effect {
+				t.Errorf("device rule on %s = %q, want %q", kind, got, effect)
+			}
+
+			project := t.TempDir()
+			file := projectApprovalsPath(project)
+			testutil.FailErr(t, "create project overlay", os.MkdirAll(filepath.Dir(file), 0o755))
+			testutil.FailErr(t, "write project rules", os.WriteFile(file, []byte(body), 0o600))
+			read := readProjectApprovals(project)
+			if got := EvaluateRecordsRules(read.Config.Rules, kind); got != effect || len(read.Rejected) != 0 {
+				t.Errorf("project rule on %s = %q, rejected %+v, want %q", kind, got, read.Rejected, effect)
+			}
+		}
 	}
 }

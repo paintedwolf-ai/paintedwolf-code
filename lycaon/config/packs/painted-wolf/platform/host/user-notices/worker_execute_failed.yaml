@@ -2,7 +2,7 @@ surfaces:
   - worker_failure
 notification: { tier: non_catastrophic, scope: session }
 title: >-
-  {% if next_refused == "spend_limit" or next_refused == "workflow_stopped" or next_refused == "approval_withdrawn" or next_refused == "results_waiting" or next_refused == "result_unsealed" or next_refused == "write_overlap" -%}
+  {% if next_refused == "spend_limit" or next_refused == "workflow_stopped" or next_refused == "approval_withdrawn" or next_refused == "results_waiting" or next_refused == "result_unsealed" or next_refused == "write_overlap" or next_refused == "coordination_denied" or next_refused == "coordination_profile_required" -%}
   Worker round did not start
   {%- else -%}
   Worker round could not finish
@@ -23,6 +23,12 @@ message: >-
   {%- elif next_refused == "write_overlap" -%}
   This round did not start because another worker now holds overlapping
   write paths.
+  {%- elif next_refused == "coordination_denied" -%}
+  This round did not start because an approval rule turns worker coordination
+  off.
+  {%- elif next_refused == "coordination_profile_required" -%}
+  This round did not start because the tool profile of the worker or of its
+  coordinator no longer includes coordination records.
   {%- else -%}
   This round stopped before returning a report to the coordinator. Work saved
   in the worker's workspace is kept, and the coordinator can instruct the
@@ -46,6 +52,12 @@ suggested_action: >-
   {%- elif next_refused == "write_overlap" -%}
   Wait for the overlapping worker to finish or narrow the write paths, then
   instruct the worker again.
+  {%- elif next_refused == "coordination_denied" -%}
+  Change the approval rule that denies coordination records, then instruct the
+  worker to continue.
+  {%- elif next_refused == "coordination_profile_required" -%}
+  Add coordination to the profile's records list, or have an agent whose
+  profile includes it continue the work.
   {%- else -%}
   Open the worker to see where this round stopped, or ask in chat to continue
   from its current state.
@@ -71,3 +83,9 @@ scenarios:
   - id: next_refused_write_overlap
     vars:
       next_refused: write_overlap
+  - id: next_refused_coordination_denied
+    vars:
+      next_refused: coordination_denied
+  - id: next_refused_coordination_profile_required
+    vars:
+      next_refused: coordination_profile_required

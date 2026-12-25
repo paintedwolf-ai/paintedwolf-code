@@ -177,14 +177,13 @@ func announceReleasedTx(ctx context.Context, tx *sql.Tx) error {
 		{`INSERT INTO event_log_visibility_epochs (session_id, ledger_epoch, basis_key, visible_epoch)
 			SELECT a.session_id, ?, b.value, lower(hex(randomblob(16)))
 			FROM (SELECT DISTINCT session_id FROM event_log_audience) a,
-			     json_each('["coordination","coordination,session","session"]') b`, []any{epoch}},
+			     json_each('["coordination","coordination,session"]') b`, []any{epoch}},
 		{`INSERT INTO event_log_visible_seq (visible_epoch, seq, global_seq)
 			SELECT v.visible_epoch, row_number() OVER (PARTITION BY v.visible_epoch ORDER BY a.global_seq), a.global_seq
 			FROM event_log_visibility_epochs v
 			JOIN event_log_audience a ON a.session_id = v.session_id
 			JOIN event_log e ON e.global_seq = a.global_seq
-			WHERE v.basis_key = 'coordination,session'
-			   OR v.basis_key = CASE e.kind WHEN 'scan_finished' THEN 'session' ELSE 'coordination' END`, nil},
+			WHERE v.basis_key = 'coordination,session' OR e.kind != 'scan_finished'`, nil},
 		{`UPDATE event_log_visibility_epochs SET next_seq =
 			1 + (SELECT count(*) FROM event_log_visible_seq s WHERE s.visible_epoch = event_log_visibility_epochs.visible_epoch)`, nil},
 		{`INSERT INTO task_event_watermarks (task_id, task_kind, session_id, ledger_epoch, started_global_seq, settled_global_seq)

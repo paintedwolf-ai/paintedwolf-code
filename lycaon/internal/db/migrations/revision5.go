@@ -30,7 +30,7 @@ func Revision5() Step {
 		WatchMatchReceipt(), CheckpointFamilyScopes(), PathGrantRecord(), LocalPortGrant(), CapabilityGrantStore(), AuthorityKinds(), WorkerRoundBrief(), SessionEntrySlots(), NoteCarrier(),
 		DeclaredVocabularyLists(), DraftStepVisibility(), WorkerChangeSummary(), ScanFindingLedgerView(), JournalDiscriminators(),
 		VerificationBindings(), MidTurnNoteRepairs(), WorkerRoundSettlement(), WorkerStoppingAndBounds(), WorkerParentGenerations(), PendingCompactionEnrichment(), sqlPart(workerPresentationsSQL, recoveryStorageWriteBytes),
-		PromotionRecoveryState(), WorkerReplyRequests(), WorkerAssignmentState(), ScanPassRequiredRoots(), SourceHistoryEpoch(), QuestionLedgers())
+		PromotionRecoveryState(), WorkerReplyRequests(), WorkerAssignmentState(), ScanPassRequiredRoots(), SourceHistoryEpoch(), QuestionLedgers(), WorkflowStarts())
 }
 
 func composeStep(step Step, parts ...Part) Step {
@@ -97,6 +97,12 @@ func ProgramPublications() Part {
 		return 1 << 20, nil
 	}}
 }
+
+//go:embed workflow_starts.sql
+var workflowStartsSQL []byte
+
+// WorkflowStarts records which open workflows a person started.
+func WorkflowStarts() Part { return sqlPart(workflowStartsSQL, recoveryStorageWriteBytes) }
 
 //go:embed workflow_manifest_storage.sql
 var workflowManifestStorageSQL []byte

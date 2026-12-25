@@ -3,6 +3,7 @@ package worker_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +17,10 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session/workeradmission"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -92,6 +97,9 @@ func taskTool(t *testing.T, sqlDB *db.Store, wrap func(worker.WorkerQueue) worke
 	deps.Workers = worker.DefaultWorkersConfig()
 	if deps.Plan == nil {
 		deps.Plan = plantest.New(t, plantest.Deps(deps.WorkerRecords))
+	}
+	if deps.CoordinationGate == nil {
+		deps.CoordinationGate = admissiontest.Allow()
 	}
 	if deps.ComposePrompt == nil {
 		deps.ComposePrompt = func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask) (string, error) {
@@ -266,5 +274,212 @@ func TestTaskToolDispatchWriteScopeInsideLinkedWorktree(t *testing.T) {
 		if _, has := readReceipt[key]; has {
 			t.Fatalf("read receipt includes write restriction %s: %v", key, readReceipt)
 		}
+	}
+}
+
+type coordinationGateHarness struct {
+	sqlDB          *db.Store
+	services       worker.SQLServices
+	records        *workerrecords.Store
+	reg            *tools.DefaultRegistry
+	rootDir        string
+	denied         bool
+	workerHasCoord bool
+}
+
+func newCoordinationGateHarness(t *testing.T) *coordinationGateHarness {
+	t.Helper()
+	h := &coordinationGateHarness{
+		sqlDB:          testdbfixture.Open(t, "coord-gate.db"),
+		rootDir:        t.TempDir(),
+		workerHasCoord: true,
+	}
+	testdbseed.InsertSession(t, h.sqlDB, "coord-sess", testdbseed.DefaultProjectID)
+	testdbseed.InsertProjectRootWithID(t, h.sqlDB, testdbseed.DefaultProjectID, "root-1", h.rootDir)
+
+	boundary := sandbox.NewBoundary(sandbox.Config{}, nil)
+	boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+		workerRecords := []recordrelations.Kind{recordrelations.SessionKind}
+		if h.workerHasCoord {
+			workerRecords = []recordrelations.Kind{recordrelations.SessionKind, recordrelations.CoordinationKind}
+		}
+		return []sandbox.ToolProfile{
+			{ID: "coordinator", Tools: map[string]bool{"task": true, "instruct_worker": true}, Records: recordrelations.Kinds()},
+			{ID: "coord_no_records", Tools: map[string]bool{"task": true, "instruct_worker": true}, Records: []recordrelations.Kind{recordrelations.SessionKind}},
+			{ID: "explore_readonly", Tools: map[string]bool{"command": true}, Records: workerRecords},
+		}
+	})
+	t.Cleanup(func() { boundary.SetProfileSource(nil) })
+	regAgents := orchestrationtest.Registry(t)
+
+	gate := &workeradmission.CoordinationRecordsGate{
+		ProfileAllowsCoordination: func(ctx context.Context, sessionID, profileID string) (bool, bool) {
+			reach, ok := boundary.ProfileRecordsReach(ctx, sessionID, profileID, recordrelations.Topology{})
+			if !ok {
+				return false, false
+			}
+			return reach.AllowedKind(recordrelations.CoordinationKind), true
+		},
+		ResolveAgentProfile: func(agentType string) (string, bool) {
+			def, gErr := regAgents.Get(agentType)
+			if gErr != nil {
+				return "", false
+			}
+			return def.ToolProfile, def.ToolProfile != ""
+		},
+		CheckRule: func(context.Context, string, string, string) (*workeradmission.CoordinationRule, error) {
+			if !h.denied {
+				return nil, nil
+			}
+			return &workeradmission.CoordinationRule{
+				Pattern: "coordination",
+				UnitID:  "approvals/rules/deny-coordination",
+				Scope:   "project",
+			}, nil
+		},
+	}
+
+	h.services = worker.NewSQLServices(h.sqlDB, 4)
+	h.records = workerrecords.New(h.sqlDB)
+	ops := &workerops.Service{
+		Reader:           workerops.Reader{Records: h.records, Jobs: h.services.Tasks},
+		Agents:           func(string) (bool, bool) { return false, true },
+		Release:          h.services.Queue.ReleaseAdmitted,
+		WakeParked:       func(context.Context, string) error { return nil },
+		CoordinationGate: gate,
+	}
+	plan := plantest.New(t, plantest.Deps(h.records))
+	compose := func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask) (string, error) {
+		return brief.Goal, nil
+	}
+	h.reg = tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register task", worker.RegisterTaskTool(h.reg, worker.TaskToolDeps{
+		Queue:            h.services.Queue,
+		Agents:           regAgents,
+		Workers:          worker.DefaultWorkersConfig(),
+		WorkerRecords:    h.records,
+		Reviews:          ops,
+		Plan:             plan,
+		ComposePrompt:    compose,
+		CoordinationGate: gate,
+	}))
+	testutil.FailErr(t, "register worker tools", worker.RegisterWorkerTools(h.reg, worker.WorkerToolDeps{
+		Ops:           ops,
+		Queue:         h.services.Queue,
+		Tasks:         h.services.Tasks,
+		Workers:       worker.DefaultWorkersConfig(),
+		Plan:          plan,
+		ComposePrompt: compose,
+	}))
+	return h
+}
+
+func (h *coordinationGateHarness) toolCtx(profile, callID string) tools.ToolContext {
+	return tools.ToolContext{
+		Identity: tools.InvocationIdentity{
+			ProjectID:  testdbseed.DefaultProjectID,
+			SessionID:  "coord-sess",
+			ToolCallID: callID,
+			Agent:      profile,
+		},
+		Source: tools.InvocationSource{
+			ActiveRootID: "root-1",
+			Roots:        []projectroot.RootRef{{ID: "root-1", Label: "root", Path: h.rootDir, IsPrimary: true}},
+		},
+	}
+}
+
+func TestTaskAndInstructWorkerRefusedUnderCoordinationDenyRuleAndProfileOmission(t *testing.T) {
+	ctx := t.Context()
+	h := newCoordinationGateHarness(t)
+
+	// 1. Coordinator profile omitting coordination is refused on task.
+	_, err := h.reg.Run(ctx, "task", map[string]any{
+		"agent_type": "repo-researcher",
+		"name":       "w-bad-coord",
+		"brief":      taskBrief("Inspect code"),
+		"scope":      map[string]any{"mode": "read"},
+	}, h.toolCtx("coord_no_records", "call-1"))
+	var rej *toolrejection.ToolReject
+	if !errors.As(err, &rej) || rej.Code != policycode.CoordinationRecordsProfileRequired {
+		t.Fatalf("task with coord_no_records = %v, want %s", err, policycode.CoordinationRecordsProfileRequired)
+	}
+
+	// 2. Worker profile omitting coordination is refused on task.
+	h.workerHasCoord = false
+	_, err = h.reg.Run(ctx, "task", map[string]any{
+		"agent_type": "repo-researcher",
+		"name":       "w-bad-worker",
+		"brief":      taskBrief("Inspect code"),
+		"scope":      map[string]any{"mode": "read"},
+	}, h.toolCtx("coordinator", "call-2"))
+	if !errors.As(err, &rej) || rej.Code != policycode.CoordinationRecordsProfileRequired || rej.Data["records_profile"] != "explore_readonly" {
+		t.Fatalf("task with explore_readonly omitting coordination = %v, want %s for explore_readonly", err, policycode.CoordinationRecordsProfileRequired)
+	}
+	h.workerHasCoord = true
+
+	// 3. Valid coordinator + worker starts cleanly when no deny rule is active.
+	_, err = h.reg.Run(ctx, "task", map[string]any{
+		"agent_type": "repo-researcher",
+		"name":       "w-live",
+		"brief":      taskBrief("Inspect code"),
+		"scope":      map[string]any{"mode": "read"},
+	}, h.toolCtx("coordinator", "call-3"))
+	testutil.FailErr(t, "start w-live", err)
+
+	// Record an unread worker message while the worker is running.
+	coordActor := workerrecords.Actor{SessionID: "coord-sess", Role: workerrecords.RoleCoordinator, PrincipalID: "coord-sess"}
+	wRec, err := h.records.Resolve(ctx, coordActor, "w-live")
+	testutil.FailErr(t, "resolve w-live", err)
+	childID := wRec.ChildSessionID
+	if childID == "" {
+		childID = "child-live"
+		testdbseed.InsertChildSession(t, h.sqlDB, childID, "coord-sess")
+		_, err = h.sqlDB.ExecContext(ctx, `UPDATE workers SET child_session_id = ? WHERE id = ?`, childID, wRec.ID)
+		testutil.FailErr(t, "bind child session for w-live", err)
+	}
+	workerActor := workerrecords.Actor{SessionID: childID, Role: workerrecords.RoleWorker, PrincipalID: childID}
+	_, err = h.records.AppendMessage(ctx, workerActor, workerrecords.Op{ID: "msg-1"}, wRec.ID, workerrecords.MessageSpec{Body: "Finding ready."})
+	testutil.FailErr(t, "append worker message", err)
+
+	// 4. Enable records deny rule on coordination while w-live is running.
+	h.denied = true
+
+	// New task is refused with COORDINATION_RECORDS_DENIED naming the rule.
+	_, err = h.reg.Run(ctx, "task", map[string]any{
+		"agent_type": "repo-researcher",
+		"name":       "w-blocked",
+		"brief":      taskBrief("Second worker"),
+		"scope":      map[string]any{"mode": "read"},
+	}, h.toolCtx("coordinator", "call-4"))
+	if !errors.As(err, &rej) || rej.Code != policycode.CoordinationRecordsDenied || rej.Data["rule_id"] != "approvals/rules/deny-coordination" {
+		t.Fatalf("task under deny rule = %v, want %s naming rule", err, policycode.CoordinationRecordsDenied)
+	}
+
+	// Instructing the running worker is refused with COORDINATION_RECORDS_DENIED naming the rule.
+	_, err = h.reg.Run(ctx, "instruct_worker", map[string]any{
+		"worker":       "w-live",
+		"instructions": "Continue with phase 2.",
+	}, h.toolCtx("coordinator", "call-5"))
+	if !errors.As(err, &rej) || rej.Code != policycode.CoordinationRecordsDenied || rej.Data["rule_id"] != "approvals/rules/deny-coordination" || rej.Data["worker"] != "w-live" {
+		t.Fatalf("instruct_worker under deny rule = %v, want %s naming rule and worker", err, policycode.CoordinationRecordsDenied)
+	}
+
+	// Running round is untouched and unread messages remain preserved.
+	running, err := h.services.Tasks.ListBySession(ctx, testdbseed.DefaultProjectID, "coord-sess", api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusHeld)
+	testutil.FailErr(t, "list running tasks", err)
+	if len(running) != 1 {
+		t.Fatalf("running tasks after deny rule = %d, want 1 untouched running round", len(running))
+	}
+	msgs, err := h.records.Messages.History(ctx, coordActor, wRec.ID, 0, 100)
+	testutil.FailErr(t, "list worker messages", err)
+	foundWorkerMsg := false
+	for _, m := range msgs {
+		if m.Body == "Finding ready." {
+			foundWorkerMsg = true
+		}
+	}
+	if !foundWorkerMsg {
+		t.Fatalf("unread worker message lost after deny rule: %+v", msgs)
 	}
 }

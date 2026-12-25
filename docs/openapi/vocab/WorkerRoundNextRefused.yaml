@@ -8,3 +8,5 @@ values:
   - id: results_waiting
   - id: result_unsealed
   - id: write_overlap
+  - id: coordination_denied
+  - id: coordination_profile_required

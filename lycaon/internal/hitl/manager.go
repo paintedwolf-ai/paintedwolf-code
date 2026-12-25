@@ -208,6 +208,9 @@ type ActionResources struct {
 	ApprovalSubject      string
 	HostResources        []string
 	HostResourceFamilies []string
+	// ReadsWorkerRecords marks a call that a rule on coordination records asks
+	// about: with it, the chat reads its workers' records.
+	ReadsWorkerRecords bool `json:"-"`
 }
 
 // ActionMutations carries pending file and policy mutations.

@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -19,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -113,7 +116,28 @@ func (e *Approvals) awaitApproval(
 		handle, _ := args["handle"].(string)
 		action.Presentation.Command = e.backgroundCommand(tc.Identity.SessionID, handle)
 	}
-	return e.awaitActionApproval(ctx, action, args, tc, approvalResult)
+	var coordination *hitl.ApprovalResult
+	if toolcontract.IsClass(tool, toolcontract.ClassStartsWorkerRound) {
+		var err error
+		if coordination, err = e.coordinationAsk(ctx, tc); err != nil {
+			return nil, err
+		}
+	}
+	if coordination != nil {
+		action.Resources.ReadsWorkerRecords = true
+		combined := hitl.ApprovalResult{}
+		if approvalResult != nil {
+			combined = *approvalResult
+		}
+		combined.MatchedRules = append(slices.Clone(combined.MatchedRules), coordination.MatchedRules...)
+		approvalResult = &combined
+	}
+	args, err := e.awaitActionApproval(ctx, action, args, tc, approvalResult)
+	if err == nil && coordination != nil {
+		// This card named the records too, so the call has its answer.
+		tcPtr.Host.AskCoordination = func(context.Context, map[string]any) error { return nil }
+	}
+	return args, err
 }
 
 func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.ProposedAction, args map[string]any, tc tools.ToolContext, approvalResult *hitl.ApprovalResult) (map[string]any, error) {
@@ -121,27 +145,8 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 	approvalMatches := approvalRuleMatches(approvalResult)
 	decision := approvalDecision(approvalResult)
 	detection := detectionOf(approvalResult)
-	var explanation *hitl.ApprovalExplanation
-	var copy toolapproval.ApprovalExplanation
-	if e.approvalExplainer != nil {
-		copy = e.approvalExplainer.ExplainApproval(action)
-	}
-	// toolapproval.ExplainGate supplies per-gate copy checked by the coverage contract.
-	if decision != nil {
-		copy = toolapproval.ExplainGate(copy, decision)
-	}
-	if e.approvalExplainer != nil || decision != nil {
-		explanation = &hitl.ApprovalExplanation{
-			What:      copy.What,
-			Who:       copy.Who,
-			IfWrong:   copy.IfWrong,
-			AllowLine: copy.AllowLine,
-		}
-	}
-	title := fmt.Sprintf("Approve %s", tool)
-	if len(approvalMatches) > 0 && approvalMatches[0].Command != "" {
-		title = fmt.Sprintf("Approve command: %s", approvalMatches[0].Command)
-	}
+	explanation := e.explain(action, decision)
+	title := approvalTitle(tool, approvalMatches)
 	grantDelta := ""
 	if approvalResult != nil {
 		grantDelta = approvalResult.GrantDelta
@@ -172,19 +177,47 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 	if err != nil {
 		return nil, err
 	}
+	if err := e.settleApproval(ctx, action, final); err != nil {
+		return nil, err
+	}
+	approveSecretPermission(tc.Effects.Secrets, permission)
+	return args, nil
+}
+
+// explain renders the card's copy; the gate that asks adds its reason.
+func (e *Approvals) explain(action hitl.ProposedAction, decision *gate.Decision) *hitl.ApprovalExplanation {
+	if e.approvalExplainer == nil && decision == nil {
+		return nil
+	}
+	var text toolapproval.ApprovalExplanation
+	if e.approvalExplainer != nil {
+		text = e.approvalExplainer.ExplainApproval(action)
+	}
+	text = toolapproval.ExplainGate(text, decision)
+	return &hitl.ApprovalExplanation{What: text.What, Who: text.Who, IfWrong: text.IfWrong, AllowLine: text.AllowLine}
+}
+
+func approvalTitle(tool string, matches []hitl.ApprovalRuleMatch) string {
+	if len(matches) > 0 && matches[0].Command != "" {
+		return fmt.Sprintf("Approve command: %s", matches[0].Command)
+	}
+	return fmt.Sprintf("Approve %s", tool)
+}
+
+// settleApproval turns a decided card into nil or the refusal it stands for.
+func (e *Approvals) settleApproval(ctx context.Context, action hitl.ProposedAction, final *hitl.CheckpointResponse) error {
 	switch {
 	case hitl.CheckpointAuthorizes(final):
-		approveSecretPermission(tc.Effects.Secrets, permission)
 		recordAuthorizedCheckpoint(ctx, action, final)
-		return args, nil
+		return nil
 	case final.Status == hitl.DecisionStatusRejected || final.Status == hitl.DecisionStatusApproved:
-		return nil, e.approvalRefusal(policycode.ApprovalDenied)
+		return e.approvalRefusal(policycode.ApprovalDenied)
 	case final.Status == hitl.DecisionStatusExpired:
-		return nil, e.approvalRefusal(policycode.ApprovalExpired)
+		return e.approvalRefusal(policycode.ApprovalExpired)
 	case final.Status == hitl.DecisionStatusCanceled:
-		return nil, e.approvalRefusal(policycode.ApprovalCanceled)
+		return e.approvalRefusal(policycode.ApprovalCanceled)
 	default:
-		return nil, fmt.Errorf("approval decision unresolved: %s", final.Status)
+		return fmt.Errorf("approval decision unresolved: %s", final.Status)
 	}
 }
 
@@ -219,11 +252,7 @@ func (e *Approvals) ApproveRecordsKinds(
 	}
 	action := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{Tool: tool, EntryTool: tc.Invocation.EntryTool},
-		Scope: hitl.ActionScope{
-			ProjectID:     tc.Identity.ProjectID,
-			SessionID:     tc.Identity.SessionID,
-			RootSessionID: tc.ChatSessionID(),
-		},
+		Scope:      recordaccess.ApprovalScope(tc),
 		Resources: hitl.ActionResources{
 			ApprovalCategory: string(settings.ApprovalCategoryRecords),
 			ApprovalSubject:  subject,
@@ -277,18 +306,9 @@ func (e *Approvals) ApproveRecordsKinds(
 	if err != nil {
 		return err
 	}
-	if hitl.CheckpointAuthorizes(final) {
-		recordAuthorizedCheckpoint(ctx, action, final)
-		return nil
+	err = e.settleApproval(ctx, action, final)
+	if err != nil && (final.Status == hitl.DecisionStatusRejected || final.Status == hitl.DecisionStatusApproved) {
+		return errors.Join(recordrelations.ErrAskDenied, err)
 	}
-	switch final.Status {
-	case hitl.DecisionStatusExpired:
-		return e.approvalRefusal(policycode.ApprovalExpired)
-	case hitl.DecisionStatusCanceled:
-		return e.approvalRefusal(policycode.ApprovalCanceled)
-	case hitl.DecisionStatusRejected, hitl.DecisionStatusApproved:
-		return errors.Join(recordrelations.ErrAskDenied, e.approvalRefusal(policycode.ApprovalDenied))
-	default:
-		return fmt.Errorf("approval decision unresolved: %s", final.Status)
-	}
+	return err
 }

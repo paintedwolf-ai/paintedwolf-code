@@ -44,21 +44,29 @@ var eventKinds = func() []rowKind {
 // kind leaves none, like any value the column never holds.
 func (rc ReaderContext) wantedKinds(kinds []rowKind, filter string) (map[string]bool, []recordrelations.Incomplete) {
 	shown := map[string]bool{}
-	var gaps []recordrelations.Incomplete
+	var permissions []string
 	for _, kind := range kinds {
 		if (filter != "" && kind.name != filter) || (kind.coordinatorOnly && rc.isWorker()) {
 			continue
 		}
-		if rc.Reach.Readable(kind.permission) {
-			shown[kind.name] = true
-			continue
-		}
-		gap := recordrelations.Incomplete{Reason: recordrelations.ReasonWithheldKind, Subject: string(kind.permission), Count: 1}
-		if !slices.Contains(gaps, gap) {
+		shown[kind.name] = rc.Reach.Readable(kind.permission)
+		permissions = append(permissions, string(kind.permission))
+	}
+	maps.DeleteFunc(shown, func(_ string, readable bool) bool { return !readable })
+	return shown, rc.withheldPermissions(permissions)
+}
+
+// withheldPermissions returns one gap for each of permissions that the reader
+// may not read.
+func (rc ReaderContext) withheldPermissions(permissions []string) []recordrelations.Incomplete {
+	var gaps []recordrelations.Incomplete
+	for _, permission := range permissions {
+		gap := recordrelations.Incomplete{Reason: recordrelations.ReasonWithheldKind, Subject: permission, Count: 1}
+		if !rc.Reach.Readable(recordrelations.Kind(permission)) && !slices.Contains(gaps, gap) {
 			gaps = append(gaps, gap)
 		}
 	}
-	return shown, gaps
+	return gaps
 }
 
 // gapsOfRead leaves out what is withheld when the read asked for one row by ID

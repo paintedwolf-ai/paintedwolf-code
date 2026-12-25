@@ -67,6 +67,21 @@ func TestReadWorkerEnrichmentKeepsProjectSourcesAndContextIdentity(t *testing.T)
 	}
 }
 
+// A worker's coordination is open for as long as its own round is.
+func TestWorkerCoordinationIsOpenWhileItsRoundIs(t *testing.T) {
+	for _, status := range api.AllWorkerStatusValues() {
+		service := New(nil, nil, nil)
+		service.SetTasks(&enrichmentJobs{task: &api.WorkerTask{ID: "job", Status: status}})
+		out, err := service.Enrich(workercontext.WithJob(t.Context(), "job"), &api.Session{ID: "child", ParentSessionID: "parent"}, tools.ToolContext{})
+		testutil.FailErr(t, "enrich "+string(status), err)
+		open, err := out.Host.CoordinationOpen(t.Context())
+		testutil.FailErr(t, "read whether "+string(status)+" is open", err)
+		if open == status.IsTerminal() {
+			t.Errorf("%s: coordination open = %t", status, open)
+		}
+	}
+}
+
 func TestWorkerWorkspaceUnavailableForKnownJob(t *testing.T) {
 	ctx := workercontext.WithJob(t.Context(), "read-job")
 	service := New(nil, nil, nil)

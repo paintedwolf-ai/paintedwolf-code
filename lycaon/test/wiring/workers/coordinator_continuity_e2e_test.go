@@ -112,6 +112,25 @@ func ackHandles(t *testing.T, ctx context.Context, h *wiring.Harness, projectID,
 	return handles
 }
 
+// reportRefusedToolCalls fails the test with the reason of every call that had
+// no effect, so that no later step waits for it.
+func reportRefusedToolCalls(t *testing.T, ctx context.Context, h *wiring.Harness, sessID string) {
+	t.Helper()
+	messages, err := h.Store.Transcript.GetMessages(ctx, sessID)
+	if err != nil {
+		t.Errorf("read the coordinator's calls: %v", err)
+		return
+	}
+	for _, m := range messages {
+		if m.ToolResult == nil {
+			continue
+		}
+		if m.ToolResult.Outcome != api.ToolResultOutcomeCompleted {
+			t.Errorf("a call of the coordinator ended as %s with %v: %s", m.ToolResult.Outcome, m.ToolResult.Codes, m.ToolResult.Content)
+		}
+	}
+}
+
 func buildWorkerRoundCoordinatorStep(
 	t *testing.T,
 	h **wiring.Harness,
@@ -183,7 +202,7 @@ func buildWorkerRoundCoordinatorStep(
 				{
 					ID:   uuid.NewString(),
 					Name: "request_tools",
-					Args: map[string]any{"names": []any{"task", "instruct_worker", "wait"}},
+					Args: map[string]any{"names": []any{"task", "instruct_worker", "wait"}, "need": "Start workers, instruct them again and wait for them."},
 				},
 				{
 					ID:   uuid.NewString(),
@@ -282,6 +301,7 @@ func buildWorkerRoundCoordinatorStep(
 			}
 			return modelcall.Completion{ToolCalls: calls}
 		case 6:
+			reportRefusedToolCalls(t, ctx, *h, sessID)
 			stage.Store(7)
 			counters.waits.Add(1)
 			return modelcall.Completion{ToolCalls: []api.ToolCall{{
@@ -509,6 +529,9 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 	// Wait for w6 round 2 to park on its running read and verify 5 distinct round-2 operations.
 	var w6Task *api.WorkerTask
 	testutil.WaitFor(t, "five round-2 follow-ups with w6 parked", func() bool {
+		if t.Failed() {
+			t.Fatal("the coordinator's script failed before its follow-ups ran")
+		}
 		tasks, listErr := h.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID)
 		if listErr != nil {
 			return false

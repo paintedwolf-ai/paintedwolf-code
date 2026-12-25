@@ -55,22 +55,25 @@ type Assembly struct {
 	// WatchDelivery reserves and commits collected watch observations per request.
 	WatchDelivery assembly.WatchDeliveryRecorder
 	// WorkerRoster lists a coordinator's workers for its requests.
-	WorkerRoster  assembly.WorkerRosterSource
-	PolicyIndex   *policyindex.Service
-	Processes     *processcontrol.Service
-	Profiles      *profiles.Service
-	Prompts       prompts.PromptTemplateEngine
-	Repository    repoinfo.Provider
-	Runtime       *coordinator.Runtime
-	Scan          assembly.ScanGuidanceHook
-	Stash         *toolpresentation.Stash
-	State         *workeroutcomes.State
-	WebResearch   *webresearch.ConfigStore
-	WorkerContext assembly.WorkerContextBuilder
-	BriefLimit    func(context.Context, *api.Session) (int, error)
-	Workspace     *sessionscope.Service
-	Workspaces    *workerworkspace.Service
-	ToolContext   *toolcontext.Service
+	WorkerRoster assembly.WorkerRosterSource
+	// CoordinationRule names the rule on starting and instructing workers, asked
+	// for each request.
+	CoordinationRule assembly.CoordinationRuleSource
+	PolicyIndex      *policyindex.Service
+	Processes        *processcontrol.Service
+	Profiles         *profiles.Service
+	Prompts          prompts.PromptTemplateEngine
+	Repository       repoinfo.Provider
+	Runtime          *coordinator.Runtime
+	Scan             assembly.ScanGuidanceHook
+	Stash            *toolpresentation.Stash
+	State            *workeroutcomes.State
+	WebResearch      *webresearch.ConfigStore
+	WorkerContext    assembly.WorkerContextBuilder
+	BriefLimit       func(context.Context, *api.Session) (int, error)
+	Workspace        *sessionscope.Service
+	Workspaces       *workerworkspace.Service
+	ToolContext      *toolcontext.Service
 }
 
 func (m *Assembly) Build() assembly.AssemblyDeps {
@@ -83,7 +86,7 @@ func (m *Assembly) Build() assembly.AssemblyDeps {
 		Agents:                m.Profiles.Agents,
 		Workflows:             m.Workflow.Manifests,
 		CoordinatorFrame:      m.Frame,
-		Workers:               assembly.Workers{Leg: m.WorkerContext, Roster: m.WorkerRoster, Branch: m.Workspaces.OnWorkerBranch},
+		Workers:               assembly.Workers{Leg: m.WorkerContext, Roster: m.WorkerRoster, Rule: m.CoordinationRule, Branch: m.Workspaces.OnWorkerBranch},
 		Deliveries:            assembly.Deliveries{SiblingNotes: m.Notes, Messages: m.MessageDelivery, Watches: m.WatchDelivery},
 		PeerReservations:      m.Workspaces,
 		ImplementSessionState: m.State.ForSession,

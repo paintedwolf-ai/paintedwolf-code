@@ -80,9 +80,18 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 			return "", err
 		}
 		in := workerops.Instruction{
-			AskMode: tctx.Source.AskMode,
-			Worker:  strings.TrimSpace(stringArg(args["worker"])), Instructions: strings.TrimSpace(stringArg(args["instructions"])),
-			Goal: strings.TrimSpace(stringArg(args["brief"])), AgentType: strings.TrimSpace(stringArg(args["agent_type"])),
+			AskMode:       tctx.Source.AskMode,
+			Worker:        strings.TrimSpace(stringArg(args["worker"])),
+			Instructions:  strings.TrimSpace(stringArg(args["instructions"])),
+			Goal:          strings.TrimSpace(stringArg(args["brief"])),
+			AgentType:     strings.TrimSpace(stringArg(args["agent_type"])),
+			Tool:          InstructWorkerTool,
+			ProjectID:     tctx.Identity.ProjectID,
+			RootSessionID: tctx.ChatSessionID(),
+			CallerProfile: tctx.ProfileID(),
+		}
+		if ask := tctx.Host.AskCoordination; ask != nil {
+			in.AskPerson = func(ctx context.Context) error { return ask(ctx, args) }
 		}
 		if !tctx.Turn.TurnWorkerRoster.Unreadable && tctx.Turn.TurnWorkerRoster.Known {
 			if expected, observed := tctx.Turn.TurnWorkerRoster.Rounds[in.Worker]; observed {

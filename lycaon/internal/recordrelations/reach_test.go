@@ -2,6 +2,7 @@ package recordrelations_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 
@@ -236,6 +237,86 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 	}
 	if len(seenKinds) != 1 {
 		t.Fatalf("ask calls after unreviewed follow-up = %v, want still 1", seenKinds)
+	}
+}
+
+func TestOpenCoordinationReadsWithoutApproval(t *testing.T) {
+	withheld := map[recordrelations.Kind]bool{recordrelations.SessionKind: true}
+	askCoord := map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true}
+	var prompts int
+	admit := func(context.Context, []recordrelations.Kind, []recordrelations.Name) error {
+		prompts++
+		return errors.New("must not prompt")
+	}
+	// Approval is asked for before a statement runs and required again while it reads.
+	requireOpenCoordination := func(who string, reach *recordrelations.Reach, rel recordrelations.Name) {
+		t.Helper()
+		if err := reach.CheckAskScope(context.Background(), []recordrelations.Kind{recordrelations.CoordinationKind}, []recordrelations.Name{rel}); err != nil {
+			t.Fatalf("%s asking ahead for %s = %v, want nil", who, rel, err)
+		}
+		if err := reach.RequireApproval(recordrelations.CoordinationKind, rel, recordrelations.ApprovalRequired); err != nil {
+			t.Fatalf("%s reading %s = %v, want nil", who, rel, err)
+		}
+	}
+
+	// A coordinator whose workers have finished respects withheld coordination.
+	solo := recordrelations.Reach{
+		Kinds:    withheld,
+		AskKinds: askCoord,
+		AdmitAsk: admit,
+		Topology: recordrelations.Topology{SessionID: "sess-solo", ChildWorkerSessions: map[string]string{"w-1": "sess-w1"}},
+	}
+	if !solo.NeedsApproval(recordrelations.CoordinationKind) {
+		t.Fatal("finished coordination must require the approval its rule asks for")
+	}
+	if solo.AllowedKind(recordrelations.CoordinationKind) {
+		t.Fatal("finished coordination with withheld coordination must not allow coordination")
+	}
+	if ok, _ := solo.CanReadObject("workers", false); ok {
+		t.Fatal("finished coordination with withheld coordination must not read workers")
+	}
+	if err := solo.RequireApproval(recordrelations.CoordinationKind, recordrelations.Workers, recordrelations.ApprovalRequired); err == nil {
+		t.Fatal("finished coordination must not read workers before anyone approved")
+	}
+
+	// A worker whose round runs always reads coordination with no approval.
+	worker := recordrelations.Reach{
+		Kinds:    withheld,
+		AskKinds: askCoord,
+		AdmitAsk: admit,
+		Topology: recordrelations.Topology{SessionID: "sess-w1", WorkerID: "w-1", LegID: "leg-1", IsWorker: true, CoordinationOpen: true},
+	}
+	if !worker.AllowedKind(recordrelations.CoordinationKind) {
+		t.Fatal("worker must always allow coordination kind")
+	}
+	if worker.NeedsApproval(recordrelations.CoordinationKind) {
+		t.Fatal("worker must not require approval for coordination kind")
+	}
+	if ok, err := worker.CanReadObject("worker_rounds", false); !ok || err != nil {
+		t.Fatalf("worker CanReadObject(worker_rounds) = (%t, %v), want (true, nil)", ok, err)
+	}
+	requireOpenCoordination("worker", &worker, recordrelations.WorkerRounds)
+
+	// Coordinator with open workers always reads coordination with no approval.
+	coord := recordrelations.Reach{
+		Kinds:    withheld,
+		AskKinds: askCoord,
+		AdmitAsk: admit,
+		Topology: recordrelations.Topology{
+			SessionID:           "sess-coord",
+			ChildWorkerSessions: map[string]string{"w-1": "sess-w1"},
+			CoordinationOpen:    true,
+		},
+	}
+	if !coord.AllowedKind(recordrelations.CoordinationKind) || coord.NeedsApproval(recordrelations.CoordinationKind) {
+		t.Fatal("coordinator with workers must read coordination without approval")
+	}
+	if ok, err := coord.CanReadObject("workers", false); !ok || err != nil {
+		t.Fatalf("coordinator CanReadObject(workers) = (%t, %v), want (true, nil)", ok, err)
+	}
+	requireOpenCoordination("coordinator", &coord, recordrelations.Workers)
+	if prompts != 0 {
+		t.Fatalf("open coordination triggered %d approval prompts, want 0", prompts)
 	}
 }
 

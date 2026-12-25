@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -387,7 +388,7 @@ func TestGrantFilteredEventsHaveNoHiddenGapsAndTaskWatermarksSettleOnce(t *testi
 		t.Fatalf("session-only events = %+v, want gapless seq [1, 2]", sessEvs)
 	}
 
-	// The wider view has another epoch, and a filter keeps its numbers.
+	// A filter keeps the numbers.
 	fullRC := questionrelations.ReaderContext{
 		Tx:     rtx,
 		Reach:  recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "coord-1"}},
@@ -397,8 +398,12 @@ func TestGrantFilteredEventsHaveNoHiddenGapsAndTaskWatermarksSettleOnce(t *testi
 	if err != nil || len(noticeEvs) != 1 || noticeEvs[0].Seq != 5 {
 		t.Fatalf("filtered notice event = (%+v, %v), want stable seq=5", noticeEvs, err)
 	}
-	if noticeEvs[0].Epoch == sessEvs[0].Epoch {
-		t.Fatalf("distinct visibility bases shared the same epoch %q; must have distinct opaque epochs", noticeEvs[0].Epoch)
+	// Rights that show no scan are another view with another epoch.
+	coordOnlyRC := fullRC
+	coordOnlyRC.Reach.Kinds = map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true}
+	coordEvs, _, err := questionrelations.ReadEvents(ctx, coordOnlyRC, recordrelations.Request{Equal: map[string]any{"kind": "notice"}})
+	if err != nil || len(coordEvs) != 1 || coordEvs[0].Seq != 3 || coordEvs[0].Epoch == noticeEvs[0].Epoch {
+		t.Fatalf("the notice without scans = (%+v, %v), want seq=3 in an epoch other than %q", coordEvs, err, noticeEvs[0].Epoch)
 	}
 
 	tasks, _, err := questionrelations.ReadTasks(ctx, fullRC, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
@@ -778,5 +783,69 @@ func TestLateChildBindingCapturesTrueStartBoundary(t *testing.T) {
 	}, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
 	if err != nil || len(childTasks) != 1 || childTasks[0].StartedSeq == nil || *childTasks[0].StartedSeq != 2 || childTasks[0].SettledSeq == nil || *childTasks[0].SettledSeq != 3 {
 		t.Fatalf("late child tasks = (%+v, %v), want started_seq=2 settled_seq=3", childTasks, err)
+	}
+}
+
+// Whatever withholds coordination between a session's work, its events keep
+// their numbers and their epoch while work begins and ends, so a position stays
+// valid. Only the rows of that work come and go, and a read names them as missing.
+func TestWorkThatComesAndGoesKeepsTheNumberingOfEvents(t *testing.T) {
+	ctx := t.Context()
+	store := openTestDB(t)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	seedSession(t, store, "coord-1", "")
+	seedSession(t, store, "worker-1", "coord-1")
+	_, err := store.ExecContext(ctx, `
+		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, prompt, brief, status, created_at)
+		VALUES ('job-1', ?, 'coord-1', 'worker-1', 'implementer', '', '', 'complete', ?)`, testdbseed.DefaultProjectID, now)
+	testutil.FailErr(t, "seed job", err)
+	tx, err := store.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin", err)
+	defer func() { _ = tx.Rollback() }()
+	for _, scan := range []string{"scan-1", "scan-2"} {
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO code_scans (id, canonical_path, categories_json, status, created_at, reuse_key)
+			VALUES (?, '/tmp/s', '["security"]', 'complete', ?, ?)`, scan, now, scan)
+		testutil.FailErr(t, "seed scan", err)
+		_, err = tx.ExecContext(ctx, `INSERT INTO session_scan_bindings (session_id, scan_id, created_at) VALUES ('coord-1', ?, ?)`, scan, now)
+		testutil.FailErr(t, "bind scan", err)
+		testutil.FailErr(t, "finish scan", questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+			Kind: "scan_finished", TaskID: scan, SourceRecordID: scan, TaskOutcome: "succeeded",
+		}))
+		testutil.FailErr(t, "notice", questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+			Kind: "notice", TaskID: "job-1", SourceRecordID: "notice after " + scan,
+		}))
+	}
+
+	scans := map[recordrelations.Kind]bool{recordrelations.SessionKind: true}
+	coordination := map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true}
+	for name, closed := range map[string]recordrelations.Reach{
+		"the profile": {Kinds: scans},
+		"a deny rule": {Kinds: scans, DeniedKinds: coordination},
+		"an ask rule": {Kinds: recordrelations.AllKinds(), AskKinds: coordination},
+	} {
+		closed.Topology.SessionID = "coord-1"
+		open := closed
+		open.DeniedKinds, open.Topology.CoordinationOpen = nil, true
+		epochs := map[string]bool{}
+		for _, state := range []struct {
+			reach recordrelations.Reach
+			want  []int64
+			gaps  int
+		}{{closed, []int64{1, 3}, 1}, {open, []int64{1, 2, 3, 4}, 0}, {closed, []int64{1, 3}, 1}} {
+			rows, gaps, err := questionrelations.ReadEvents(ctx, questionrelations.ReaderContext{Tx: tx, Reach: state.reach}, recordrelations.Request{})
+			testutil.FailErr(t, "read events", err)
+			var got []int64
+			for _, row := range rows {
+				got = append(got, row.Seq)
+				epochs[row.Epoch] = true
+			}
+			if !slices.Equal(got, state.want) || len(gaps) != state.gaps {
+				t.Errorf("%s withholds, work open %t: events %v with gaps %v, want %v", name, state.reach.Topology.CoordinationOpen, got, gaps, state.want)
+			}
+		}
+		if len(epochs) != 1 {
+			t.Errorf("%s withholds: the events have %d epochs", name, len(epochs))
+		}
 	}
 }

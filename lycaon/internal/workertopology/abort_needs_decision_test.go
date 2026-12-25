@@ -31,6 +31,7 @@ func newStorageTopologyFixture(t *testing.T, name, sessionID, wfRunID string) (*
 	sqlQueue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: allowWorkflow{}, Tasks: allowWorkflow{}})
 	iq := &interceptQueue{WorkerQueue: sqlQueue}
 	rt := workertopology.New(records, iq, tasks)
+	allowTopologyGate(rt)
 	return sqlDB, records, sqlQueue, tasks, iq, rt
 }
 
@@ -145,6 +146,7 @@ func TestRuntimeAbortOnlyNeedsDecisionUnitsClosesWorkersAndConverges(t *testing.
 
 	// Cold reload from SQLite storage sees both closed needs_decision units as canceled.
 	cold := workertopology.New(records, sqlQueue, tasks)
+	allowTopologyGate(cold)
 	reloadedID, ok, err := cold.BatchByWorkflowRun(ctx, wfRunID)
 	testutil.FailErr(t, "cold BatchByWorkflowRun", err)
 	if !ok {

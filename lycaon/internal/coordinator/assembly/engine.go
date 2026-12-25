@@ -121,12 +121,18 @@ type Deliveries struct {
 // WorkerRosterSource returns a coordinator session's bounded worker roster.
 type WorkerRosterSource func(ctx context.Context, sessionID string) (rows []map[string]any, omitted int, err error)
 
+// CoordinationRuleSource returns the approval rule that holds for starting and
+// instructing workers in a coordinator session now, or nil when none does.
+type CoordinationRuleSource func(ctx context.Context, sess *api.Session) (*inject.CoordinationRule, error)
+
 // Workers describes workers in model requests: a worker's own leg context,
 // and a coordinator's roster of its workers, one map per worker in roster
 // order with how many it left out.
 type Workers struct {
 	Leg    WorkerContextBuilder
 	Roster WorkerRosterSource
+	// Rule is asked on every request: it holds as long as the rule stands.
+	Rule CoordinationRuleSource
 	// Branch reports the isolated branch root for a worker child session.
 	Branch func(ctx context.Context, sess *api.Session) (string, bool)
 }

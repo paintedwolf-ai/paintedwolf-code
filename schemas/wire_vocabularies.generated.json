@@ -3668,7 +3668,9 @@
         "approval_withdrawn",
         "results_waiting",
         "result_unsealed",
-        "write_overlap"
+        "write_overlap",
+        "coordination_denied",
+        "coordination_profile_required"
       ]
     },
     "WorkerStatus": {

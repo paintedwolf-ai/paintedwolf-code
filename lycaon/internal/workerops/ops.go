@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -78,6 +79,15 @@ type Instruction struct {
 	Goal string
 	// AgentType changes the agent between rounds; scope mode follows its lane.
 	AgentType string
+	// Tool names the invoking surface (instruct_worker or instructions).
+	Tool string
+	// ProjectID, RootSessionID and CallerProfile bind the invoking actor's
+	// coordination records eligibility check.
+	ProjectID     string
+	RootSessionID string
+	CallerProfile string
+	// AskPerson puts the instruction to the person where a rule asks first.
+	AskPerson func(context.Context) error
 	// RoundCheck selects how ExpectedRound is validated under the worker lock.
 	RoundCheck RoundCheck
 	// ExpectedRound is the worker's latest round ordinal observed when the turn
@@ -137,6 +147,9 @@ type Service struct {
 	// WakeParked settles a parked round's wait because an instruction
 	// arrived; the worker resumes and reads it at its next model call.
 	WakeParked func(ctx context.Context, jobID string) error
+	// CoordinationGate enforces affirmative coordination record eligibility and
+	// deny rules at the common round-admission owner.
+	CoordinationGate *workeradmission.CoordinationRecordsGate
 
 	// locks serializes operations on one worker so admission and result
 	// disposition observe one consistent state.
@@ -168,6 +181,26 @@ func (s *Service) resolve(ctx context.Context, actor workerrecords.Actor, name s
 // for a worker between rounds. An instruction to a delivered worker accounts
 // for its latest complete result: the deliverable stays open on the checklist.
 func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, in Instruction, enqueue Enqueuer) (Receipt, error) {
+	receipt, err := s.instruct(ctx, actor, op, in, enqueue, false)
+	if !errors.Is(err, errPersonAnswersFirst) {
+		return receipt, err
+	}
+	if in.AskPerson == nil {
+		return Receipt{}, &workeradmission.CoordinationAuthorityUnavailableError{Reason: "approval_card_unavailable"}
+	}
+	// The worker is not locked while the person decides, so everything is
+	// checked again afterwards.
+	if err := in.AskPerson(ctx); err != nil {
+		return Receipt{}, err
+	}
+	return s.instruct(ctx, actor, op, in, enqueue, true)
+}
+
+// errPersonAnswersFirst reports an instruction that is admitted once a person
+// allows it.
+var errPersonAnswersFirst = errors.New("a person answers before this instruction")
+
+func (s *Service) instruct(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, in Instruction, enqueue Enqueuer, answered bool) (Receipt, error) {
 	in.Instructions = strings.TrimSpace(in.Instructions)
 	in.Goal = strings.TrimSpace(in.Goal)
 	in.AgentType = strings.TrimSpace(in.AgentType)
@@ -191,6 +224,21 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	// Known rosters omit closed workers, so check closure before round membership.
 	if view.State == workerstate.Closed && (in.RoundCheck == RoundCheckExact || in.RoundCheck == RoundCheckAbsent) {
 		return Receipt{}, refusal(snap, workerstate.OpInstruct)
+	}
+	effectiveAgent := w.AgentType
+	if in.AgentType != "" {
+		effectiveAgent = in.AgentType
+	}
+	if err := s.CoordinationGate.CheckInstruct(ctx, workeradmission.CoordinationInstructInput{
+		Tool:          in.Tool,
+		ProjectID:     in.ProjectID,
+		SessionID:     actor.SessionID,
+		RootSessionID: in.RootSessionID,
+		CallerProfile: in.CallerProfile,
+		Worker:        w.Name,
+		AgentType:     effectiveAgent,
+	}); err != nil {
+		return Receipt{}, err
 	}
 	if err := s.validateObservedRound(ctx, snap, in); err != nil {
 		return Receipt{}, err
@@ -220,6 +268,13 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 		}
 	} else {
 		in.AgentType = ""
+	}
+	if !answered {
+		if asks, err := s.CoordinationGate.AsksPerson(ctx, in.ProjectID, actor.SessionID, in.RootSessionID); err != nil {
+			return Receipt{}, err
+		} else if asks {
+			return Receipt{}, errPersonAnswersFirst
+		}
 	}
 	if view.State == workerstate.Working {
 		m, err := s.Reader.Records.AppendMessage(ctx, actor, op, w.ID, workerrecords.MessageSpec{

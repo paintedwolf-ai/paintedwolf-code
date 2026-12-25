@@ -15,7 +15,8 @@ import (
 
 // ReadEvents reads the session's events, numbered in the view its permissions
 // give. A wider or narrower grant is another view with another epoch, so a
-// position from one is never taken for a position in the other.
+// position from one is never taken for a position in the other. Work that begins
+// or ends is no other grant: the view counts its events either way.
 func ReadEvents(ctx context.Context, rc ReaderContext, req recordrelations.Request) ([]recordrelations.EventsRow, []recordrelations.Incomplete, error) {
 	if rc.Tx == nil {
 		return nil, nil, errors.New("questionrelations: read transaction required")
@@ -29,9 +30,14 @@ func ReadEvents(ctx context.Context, rc ReaderContext, req recordrelations.Reque
 	if err != nil {
 		return nil, nil, err
 	}
-	// Another epoch has no rows here.
+	// Another epoch has no rows here. If it is one that the reader had with more
+	// rights, its events exist and the answer says which kinds are withheld.
 	if epoch := stringFilter(req, "epoch"); epoch != "" && epoch != view {
-		return nil, nil, nil
+		permissions, err := questionledgers.PermissionsOfViewTx(ctx, rc.Tx, sessionID, epoch)
+		if err != nil {
+			return nil, nil, err
+		}
+		return nil, rc.withheldPermissions(permissions), nil
 	}
 	if !ok || len(shown) == 0 {
 		return nil, withheld, nil

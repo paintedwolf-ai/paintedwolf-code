@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
@@ -12,20 +13,24 @@ import (
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretspan"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -34,6 +39,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -240,10 +246,29 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 			return err
 		},
 	}
+	coordGate := b.coordinationRecordsAuthority()
+	workerOps.CoordinationGate = coordGate
+	if b.workerRuntime != nil {
+		if b.workerRuntime.Topology != nil {
+			b.workerRuntime.Topology.CoordinationGate = coordGate
+			b.workerRuntime.Topology.ResolveCallerProfile = b.resolveSessionToolProfile
+			b.workerRuntime.Topology.StartedByPerson = func(ctx context.Context, runID string) (bool, error) {
+				return runstate.StartedByPerson(ctx, b.workflows.Store.Runs, runID)
+			}
+		}
+	}
 	taskDeps := taskToolDeps(b)
 	taskDeps.Reviews = workerOps
+	taskDeps.CoordinationGate = coordGate
 	b.sessions.Manager.Coordinator.Guards.SetTaskIdentityResolver(taskDeps.IdentityResolver())
 	b.sessions.Manager.Coordinator.Guards.SetAskInstructionCheck(workerOps.CheckAskInstruction)
+	b.sessions.Manager.SetCoordinationRule(func(ctx context.Context, sess *wire.Session) (*inject.CoordinationRule, error) {
+		rule, err := coordGate.Rule(ctx, sess.ProjectID, sess.ID, sess.ID)
+		if err != nil || rule == nil {
+			return nil, err
+		}
+		return &inject.CoordinationRule{Name: rule.RuleName(), Scope: rule.Scope, Asks: rule.Asks}, nil
+	})
 	if b.workflows != nil && b.workflows.Manager != nil {
 		b.workflows.Manager.Verdicts.WorkerJobsSettled = workerOps.Reader.Records.SettledJobs
 		b.workflows.Manager.Verdicts.OnVerdictWorkersAccounted = workerOps.AccountVerdictJobs
@@ -350,6 +375,117 @@ func taskToolDeps(b *serveBuilder) worker.TaskToolDeps {
 			}
 			return b.boards.WebRuntime.Config.SearchEnabled()
 		},
+	}
+}
+
+func (b *serveBuilder) resolveSessionToolProfile(ctx context.Context, sessionID string) (string, bool) {
+	if b.agents.Registry == nil {
+		return "", false
+	}
+	agentType := orchestration.ProfileCoordinator
+	if b.storage.Sessions != nil && b.storage.Sessions.Sessions != nil && strings.TrimSpace(sessionID) != "" {
+		sess, err := b.storage.Sessions.Sessions.Get(ctx, sessionID)
+		if err != nil || sess == nil {
+			return "", false
+		}
+		if a := strings.TrimSpace(sess.AgentType); a != "" {
+			agentType = a
+		}
+	}
+	def, err := b.agents.Registry.Get(agentType)
+	if err != nil {
+		return "", false
+	}
+	p := strings.TrimSpace(def.ToolProfile)
+	return p, p != ""
+}
+
+func evaluateCoordinationRule(ctx context.Context, gate hitl.ApprovalGate, scope hitl.ActionScope) (*workeradmission.CoordinationRule, error) {
+	if gate == nil {
+		return nil, &workeradmission.CoordinationAuthorityUnavailableError{Reason: "approval_gate_unavailable"}
+	}
+	// Leave Invocation.Tool empty so tool-category deny rules (e.g. tool: task)
+	// are never taken for rules on records:coordination.
+	res, err := gate.Evaluate(ctx, hitl.ProposedAction{
+		Scope: scope,
+		Resources: hitl.ActionResources{
+			ApprovalCategory: string(settings.ApprovalCategoryRecords),
+			ApprovalSubject:  string(recordrelations.CoordinationKind),
+		},
+	})
+	if err != nil {
+		return nil, &workeradmission.CoordinationAuthorityUnavailableError{
+			Reason: "approval_backend_failed",
+			Cause:  err,
+		}
+	}
+	if res == nil {
+		return nil, nil
+	}
+	matched := make([]workeradmission.CoordinationRuleMatch, 0, len(res.MatchedRules))
+	for _, m := range res.MatchedRules {
+		matched = append(matched, workeradmission.CoordinationRuleMatch{
+			Category: m.Category,
+			Pattern:  m.Pattern,
+			Effect:   m.Effect,
+			UnitID:   m.UnitID,
+			PackID:   m.PackID,
+			Scope:    m.Scope,
+		})
+	}
+	return workeradmission.CoordinationRuleFrom(res.Denied, matched), nil
+}
+
+// sessionProjectDir is the folder whose approvals.yaml applies to the session.
+func (b *serveBuilder) sessionProjectDir(ctx context.Context, sessionID string) (string, error) {
+	sess, err := b.storage.Sessions.Sessions.Get(ctx, sessionID)
+	if err != nil {
+		return "", err
+	}
+	if sess == nil {
+		return "", fmt.Errorf("session %q unavailable", sessionID)
+	}
+	return b.sessions.Manager.Workspace.ActivePath(ctx, sess)
+}
+
+func (b *serveBuilder) coordinationRecordsAuthority() *workeradmission.CoordinationRecordsGate {
+	checkRule := func(ctx context.Context, projectID, sessionID, rootSessionID string) (*workeradmission.CoordinationRule, error) {
+		if b.execution.Host == nil || b.execution.Host.Authority == nil {
+			return nil, &workeradmission.CoordinationAuthorityUnavailableError{Reason: "approval_gate_unavailable"}
+		}
+		projectDir, err := b.sessionProjectDir(ctx, sessionID)
+		if err != nil {
+			return nil, &workeradmission.CoordinationAuthorityUnavailableError{Reason: "project_rules_unavailable", Cause: err}
+		}
+		return evaluateCoordinationRule(ctx, b.execution.Host.Authority.ApprovalGate(), hitl.ActionScope{
+			ProjectID:     projectID,
+			ProjectDir:    projectDir,
+			SessionID:     sessionID,
+			RootSessionID: rootSessionID,
+		})
+	}
+	return &workeradmission.CoordinationRecordsGate{
+		ProfileAllowsCoordination: func(ctx context.Context, sessionID, profileID string) (bool, bool) {
+			if b.execution.Host == nil || b.execution.Host.Boundary == nil {
+				return false, false
+			}
+			reach, ok := b.execution.Host.Boundary.ProfileRecordsReach(ctx, sessionID, profileID, recordrelations.Topology{})
+			if !ok {
+				return false, false
+			}
+			return reach.AllowedKind(recordrelations.CoordinationKind), true
+		},
+		ResolveAgentProfile: func(agentType string) (string, bool) {
+			if b.agents.Registry == nil {
+				return "", false
+			}
+			def, err := b.agents.Registry.Get(agentType)
+			if err != nil {
+				return "", false
+			}
+			return def.ToolProfile, def.ToolProfile != ""
+		},
+		CheckRule: checkRule,
 	}
 }
 
