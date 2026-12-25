@@ -388,9 +388,11 @@ func (l *PromptLoop) preparePromptLoop(ctx context.Context, in PromptRunInput) (
 	}
 	setup.limits = settings.DefaultSessionLimits()
 	if l.Context.Deps.Limits != nil {
-		if setup.limits, err = l.Context.Deps.Limits(ctx, setup.sess); err != nil {
+		limits, err := l.Context.Deps.Limits(ctx, setup.sess)
+		if err != nil {
 			return nil, err
 		}
+		setup.limits = limits
 	}
 	err := l.Context.refreshCoordinatorSurface(
 		ctx, setup.sess, setup.sessionID, setup.profileID, setup.state)
