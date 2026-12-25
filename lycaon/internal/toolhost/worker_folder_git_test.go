@@ -234,7 +234,18 @@ func verifyWorkerFolder(w *workerFolder) {
 		"log":    func(map[string]folderEntry) { w.run("git log --oneline -n 1") },
 		"commit": func(want map[string]folderEntry) {
 			commit("after")
-			requireSameFolder(t, "commit", w.committed(), want)
+			wantGit := make(map[string]folderEntry, len(want))
+			for name, entry := range want {
+				if entry.mode != fs.ModeSymlink {
+					if entry.mode&0o100 != 0 {
+						entry.mode = 0o755
+					} else {
+						entry.mode = 0o644
+					}
+				}
+				wantGit[name] = entry
+			}
+			requireSameFolder(t, "commit", w.committed(), wantGit)
 		},
 		"capture": func(want map[string]folderEntry) {
 			w.capture()
