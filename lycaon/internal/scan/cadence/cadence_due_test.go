@@ -452,6 +452,10 @@ func TestSyncLockedReplacesSelectionInOneTransaction(t *testing.T) {
 
 	registry.Scanners = []scanbase.CodeScanner{second}
 	changed := store.Series.Changed.Wake()
+	select {
+	case <-changed:
+	default:
+	}
 	if err := cadence.ApplySelection(t.Context()); err == nil || !strings.Contains(err.Error(), "injected sync abort") {
 		t.Fatalf("ApplySelection err = %v, want injected sync abort", err)
 	}
@@ -514,6 +518,10 @@ func TestNoteWritesAndNoteTreeStoreAllScannersAtOnce(t *testing.T) {
 	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(dir, "batch.go"), []byte("package main\n"), 0o600))
 	installAbort()
 	changed := store.Series.Changed.Wake()
+	select {
+	case <-changed:
+	default:
+	}
 	if err := noteCadenceWrites(t.Context(), cadence, dir, []string{"batch.go"}); err == nil || !strings.Contains(err.Error(), "injected batch abort") {
 		t.Fatalf("NoteWrites err = %v, want injected batch abort", err)
 	}
@@ -543,6 +551,10 @@ func TestNoteWritesAndNoteTreeStoreAllScannersAtOnce(t *testing.T) {
 	testutil.FailErr(t, "note tree baseline", cadence.NoteTree(t.Context(), dir, 10))
 	installAbort()
 	changed = store.Series.Changed.Wake()
+	select {
+	case <-changed:
+	default:
+	}
 	if err := cadence.NoteTree(t.Context(), dir, 200); err == nil || !strings.Contains(err.Error(), "injected batch abort") {
 		t.Fatalf("NoteTree err = %v, want injected batch abort", err)
 	}
