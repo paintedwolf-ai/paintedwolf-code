@@ -89,7 +89,7 @@ type Lifecycle struct {
 	TranscriptStore sessionstore.TranscriptRepository
 	Workflows       *workflow.RunManager
 	background      *taskgroup.Group
-	// databaseOperations holds a databaseOperation while its request runs.
+	// databaseOperations holds each databaseOperation that runs or was checked.
 	databaseOperations sync.Map
 	responses          *httpio.Responder
 	sourceWatch        *sourceapi.Watch

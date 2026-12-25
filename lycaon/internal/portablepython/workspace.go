@@ -11,6 +11,7 @@ import (
 
 // Databases is an invocation-frozen view. Order contains authorized database
 // names. Roots maps them to private operands never exposed in guest responses.
+// Validate checks the caller; the broker checks each database that is used.
 type Databases struct {
 	Namespace string
 	Order     []string
@@ -18,8 +19,9 @@ type Databases struct {
 	Broker    shell.Broker
 	Budget    relation.Budget
 	Validate  func(context.Context) error
-	// Fault is why the databases could not be opened. The run then has their
-	// namespace, and every request in it gets this refusal.
+	// Fault is why the databases could not be opened. Every request then gets
+	// this refusal. If the host could not read the namespace either, the run
+	// has every form of its name.
 	Fault error
 	// Refusal is the typed token a guest exception carries for a refused
 	// request. The host's database stop owns its code and facts.

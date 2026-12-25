@@ -116,7 +116,7 @@ func (s *session) executeAttach(ctx context.Context, req attachRequest) (err err
 		}
 		if attached {
 			// A failed schema check must never leave a queryable peer in a long-lived reader.
-			if _, drop := s.store.c.ExecContext(context.WithoutCancel(ctx), "DETACH DATABASE \""+alias+"\""); drop != nil {
+			if drop := sqlconn.Change(context.WithoutCancel(ctx), s.store.c, "DETACH DATABASE \""+alias+"\""); drop != nil {
 				err = errors.Join(err, drop)
 				// Keep the lease until teardown and poison the reader. Even a
 				// subsequent query of main must not run with an untrusted peer.

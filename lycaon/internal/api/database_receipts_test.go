@@ -116,6 +116,31 @@ func TestRunningDatabaseChangeIsNeverSettledAsUnsaved(t *testing.T) {
 	}
 }
 
+// A check may overtake the change it asks about. Once it says that nothing was
+// saved, the change that arrives later saves nothing.
+func TestCheckThatOvertakesItsDatabaseChangeStaysTrue(t *testing.T) {
+	_, all := receiptChecks(t)
+	for operation := range all {
+		t.Run(operation, func(t *testing.T) {
+			e, pairs := receiptChecks(t)
+			change, check := pairs[operation][0], pairs[operation][1]
+			route := databaseOperations(t)[operation]
+			early := sendDatabaseRequest(t, t.Context(), e, route, check)
+			var failure wire.ErrorResponse
+			testutil.FailErr(t, "decode check", json.Unmarshal(early.Body.Bytes(), &failure))
+			if early.Code == http.StatusOK || failure.Code.IsDatabaseCommitUnsettled() {
+				t.Fatalf("early check: %d %s", early.Code, early.Body.String())
+			}
+			if late := sendDatabaseRequest(t, t.Context(), e, route, change); late.Code == http.StatusOK {
+				t.Errorf("late change was saved: %s", late.Body.String())
+			}
+			if again := sendDatabaseRequest(t, t.Context(), e, route, check); again.Code != early.Code || again.Body.String() != early.Body.String() {
+				t.Errorf("second check: %d %s, want %d %s", again.Code, again.Body.String(), early.Code, early.Body.String())
+			}
+		})
+	}
+}
+
 // A chat that lost its view of a database learns nothing about a change it
 // made there, least of all that nothing was saved.
 func TestLostDatabaseAccessSettlesNoReceipt(t *testing.T) {
