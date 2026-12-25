@@ -24,8 +24,7 @@ var objectsNotKeptRule = invariants.Invariant{
 	Anchors: []invariants.Anchor{
 		invariants.Decl(privateGitDir, "KeepCause"),
 		invariants.Decl(privateGitDir, "EntryKind"),
-		invariants.Decl(gitCommandDir, "keepCauseFacts"),
-		invariants.Decl(gitCommandDir, "tooManyFacts"),
+		invariants.Decl(gitCommandDir, "Prepared.keepFacts"),
 	},
 	Check: everyCauseOfObjectsNotKeptIsTold,
 }
@@ -35,13 +34,13 @@ func everyCauseOfObjectsNotKeptIsTold(r *invariants.Run) {
 	if !ok {
 		r.Fatalf("%s is not a policy", objectsNotKeptCode)
 	}
-	for registry, vocabulary := range map[string]string{"keepCauseFacts": "KeepCause", "tooManyFacts": "EntryKind"} {
-		facts := stringsBySelector(r, r.Declaration(gitCommandDir, registry).Node)
-		r.Expect(len(facts), registry+" entries")
+	facts := switchFactsBySelector(r, r.Declaration(gitCommandDir, "Prepared.keepFacts").Node)
+	r.Expect(len(facts), "keepFacts entries")
+	for _, vocabulary := range []string{"KeepCause", "EntryKind"} {
 		for _, name := range sortedKeys(typedConsts(r, privateGitDir, vocabulary)) {
 			fact := facts[name]
 			if fact == "" {
-				r.Report("privategit.%s has no fact in %s", name, registry)
+				r.Report("privategit.%s has no fact in Prepared.keepFacts", name)
 				continue
 			}
 			if !slices.Contains(policy.RequiresFacts, "paintedwolf."+fact) {
@@ -57,23 +56,34 @@ func everyCauseOfObjectsNotKeptIsTold(r *invariants.Run) {
 	}
 }
 
-// stringsBySelector reads a map literal from qualified constants to string literals.
-func stringsBySelector(r *invariants.Run, node ast.Node) map[string]string {
+// switchFactsBySelector reads switch cases of the form:
+//
+//	case privategit.<Const>:
+//	    facts["<fact>"] = true
+func switchFactsBySelector(r *invariants.Run, node ast.Node) map[string]string {
 	out := map[string]string{}
 	ast.Inspect(node, func(n ast.Node) bool {
-		entry, ok := n.(*ast.KeyValueExpr)
-		if !ok {
+		clause, ok := n.(*ast.CaseClause)
+		if !ok || len(clause.List) != 1 || len(clause.Body) != 1 {
 			return true
 		}
-		key, isConst := entry.Key.(*ast.SelectorExpr)
-		value, isLiteral := entry.Value.(*ast.BasicLit)
-		if !isConst || !isLiteral || value.Kind != token.STRING {
-			r.ReportAt(entry.Pos(), "expected a constant and its fact name")
+		sel, isConst := clause.List[0].(*ast.SelectorExpr)
+		assign, isAssign := clause.Body[0].(*ast.AssignStmt)
+		if !isConst || !isAssign || len(assign.Lhs) != 1 {
+			return true
+		}
+		idx, isIndex := assign.Lhs[0].(*ast.IndexExpr)
+		if !isIndex {
+			return true
+		}
+		lit, isLiteral := idx.Index.(*ast.BasicLit)
+		if !isLiteral || lit.Kind != token.STRING {
+			r.ReportAt(assign.Pos(), "expected a string literal fact name")
 			return false
 		}
-		fact, err := strconv.Unquote(value.Value)
+		fact, err := strconv.Unquote(lit.Value)
 		r.Must(err)
-		out[key.Sel.Name] = fact
+		out[sel.Sel.Name] = fact
 		return false
 	})
 	return out

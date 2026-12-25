@@ -17,9 +17,9 @@ func TestObjectsNotKeptRuleFindsACauseThatIsNotTold(t *testing.T) {
 	}{
 		{name: "every cause told", want: invariantstest.Passes},
 		{name: "no fact", cause: `const CauseNew KeepCause = "new"`, want: invariantstest.Violates},
-		{name: "a fact the policy does not take", cause: `const CauseNew KeepCause = "new"`, fact: `privategit.CauseNew: "git_new",`, want: invariantstest.Violates},
+		{name: "a fact the policy does not take", cause: `const CauseNew KeepCause = "new"`, fact: `case privategit.CauseNew: facts["git_new"] = true`, want: invariantstest.Violates},
 		// The policy takes this fact and has an example for it, but its cause says nothing about it.
-		{name: "a fact without words", cause: `const CauseNew KeepCause = "new"`, fact: `privategit.CauseNew: "git_command_succeeded",`, want: invariantstest.Violates},
+		{name: "a fact without words", cause: `const CauseNew KeepCause = "new"`, fact: `case privategit.CauseNew: facts["git_command_succeeded"] = true`, want: invariantstest.Violates},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -39,12 +39,21 @@ const EntriesRefs EntryKind = "refs"
 
 import "github.com/lycaon/lycaon/internal/layeredfs/privategit"
 
-var keepCauseFacts = map[privategit.KeepCause]string{
-	privategit.CauseStoreFailed: "git_store_failed",
-	` + tc.fact + `
-}
+type Prepared struct{}
 
-var tooManyFacts = map[privategit.EntryKind]string{privategit.EntriesRefs: "git_too_many_refs"}
+func (Prepared) keepFacts(cause privategit.KeepCause, kind privategit.EntryKind) map[string]any {
+	facts := map[string]any{}
+	switch kind {
+	case privategit.EntriesRefs:
+		facts["git_too_many_refs"] = true
+	}
+	switch cause {
+	case privategit.CauseStoreFailed:
+		facts["git_store_failed"] = true
+	` + tc.fact + `
+	}
+	return facts
+}
 `,
 			})
 			invariantstest.Expect(t, invariants.Evaluate(corpus, rule), tc.want, 0)

@@ -371,23 +371,6 @@ func (p Prepared) settleNotKept(result toolcontract.ProducerResult, err, keepErr
 	return result, errors.Join(err, keepErr, &toolrejection.ToolReject{Code: policycode.GitObjectsNotKept, Data: facts})
 }
 
-// keepCauseFacts and tooManyFacts name the fact by which GIT_OBJECTS_NOT_KEPT states each cause.
-var (
-	keepCauseFacts = map[privategit.KeepCause]string{
-		privategit.CauseCheckTimedOut:        "git_check_timed_out",
-		privategit.CauseCheckNotConfined:     "git_check_not_confined",
-		privategit.CauseCheckFailed:          "git_check_failed",
-		privategit.CauseStoreFailed:          "git_store_failed",
-		privategit.CauseRepositoryUnreadable: "git_repository_unreadable",
-	}
-	tooManyFacts = map[privategit.EntryKind]string{
-		privategit.EntriesRefs:         "git_too_many_refs",
-		privategit.EntriesRefNameParts: "git_too_many_ref_name_parts",
-		privategit.EntriesLooseObjects: "git_too_many_loose_objects",
-		privategit.EntriesPackFiles:    "git_too_many_pack_files",
-	}
-)
-
 // refuseBorrowed names the folder a repository borrows objects from, when the project does not hold it.
 func refuseBorrowed(command string, err error) error {
 	borrowed := (*privategit.BorrowedObjectsError)(nil)
@@ -432,10 +415,6 @@ func (p Prepared) keepFacts(keepErr error) map[string]any {
 			facts["git_too_many_loose_objects"] = true
 		case privategit.EntriesPackFiles:
 			facts["git_too_many_pack_files"] = true
-		default:
-			if name := tooManyFacts[tooMany.Kind]; name != "" {
-				facts[name] = true
-			}
 		}
 	case kept.Cause != "":
 		switch kept.Cause {
@@ -449,10 +428,6 @@ func (p Prepared) keepFacts(keepErr error) map[string]any {
 			facts["git_store_failed"] = true
 		case privategit.CauseRepositoryUnreadable:
 			facts["git_repository_unreadable"] = true
-		default:
-			if name := keepCauseFacts[kept.Cause]; name != "" {
-				facts[name] = true
-			}
 		}
 	}
 	return facts
