@@ -289,7 +289,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	}
 	run.baseEnv, err = programEnvironment(tc)
 	if err != nil {
-		return "", err
+		return "", errors.Join(err, r.abandonProgramPublication(context.WithoutCancel(ctx), run))
 	}
 	secretBindings, secretBindingLoader := resolveSecretBindings(ctx, r.Executor, tc)
 	sources := owners.sourceCapture()

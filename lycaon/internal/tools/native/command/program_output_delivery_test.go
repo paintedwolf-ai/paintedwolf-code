@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1169,12 +1168,25 @@ func TestSessionOutputsConnectsPerChatWithoutHoldingGlobalLock(t *testing.T) {
 	testdbseed.InsertProject(t, dbStore, "proj-1")
 	testdbseed.InsertSession(t, dbStore, "chat-a", "proj-1")
 	testdbseed.InsertSession(t, dbStore, "chat-b", "proj-1")
+	testdbseed.InsertSession(t, dbStore, "chat-c", "proj-1")
 
-	blobs := blobstore.Store{Root: t.TempDir(), Dir: "blobs"}
+	connectEntered := make(chan struct{})
+	allowFinish := make(chan struct{})
+	var enterOnce sync.Once
+	blobs := blobstore.Store{
+		Root: t.TempDir(),
+		Dir:  "blobs",
+		Released: func(string) error {
+			enterOnce.Do(func() { close(connectEntered) })
+			<-allowFinish
+			return nil
+		},
+	}
 	rec := invocation.NewSQLRecorder(dbStore)
 	rt := &ProgramRuntime{Recorder: rec, Blobs: blobs}
 
-	// Seed one unfinished releasing row in chat-a with a real blob so chat-a's Connect invokes Remove.
+	// Seed one unfinished releasing row in chat-a with a real blob so chat-a's
+	// Connect invokes outputs.Remove -> blobs.Release -> blobs.Released.
 	blob, err := blobs.Put("stdout.txt", strings.NewReader("output bytes"), bytebound.Materialization(1024))
 	testutil.FailErr(t, "put blob", err)
 	_, err = blobs.Retain("claim-a", []string{blob.ID})
@@ -1191,24 +1203,26 @@ func TestSessionOutputsConnectsPerChatWithoutHoldingGlobalLock(t *testing.T) {
 		VALUES ('out-a', 'prog-a', 'stdout', 'ref-a', 'claim-a', 'claim-a', ?, ?, 1, 0, '[]', '2026-01-01T00:00:00Z', 'releasing', 100)`, blob.ID, string(blobJSON))
 	testutil.FailErr(t, "seed releasing output", err)
 
-	resA := rt.sessionResources("chat-a")
-	started := make(chan struct{})
-	release := make(chan struct{})
-	var calls atomic.Int32
 	dirA := filepath.Join(t.TempDir(), "out-a")
 	dirB := filepath.Join(t.TempDir(), "out-b")
+	dirC := filepath.Join(t.TempDir(), "out-c")
 
-	resA.connectMu.Lock()
-	var wg sync.WaitGroup
-	wg.Add(1)
+	// Goroutine A actually invokes rt.sessionOutputs("chat-a") and blocks inside Connect.
+	doneA := make(chan error, 1)
 	go func() {
-		defer wg.Done()
-		close(started)
-		<-release
-		resA.connectMu.Unlock()
+		_, err := rt.sessionOutputs(ctx, "chat-a", dirA)
+		doneA <- err
 	}()
-	<-started
+	select {
+	case <-connectEntered:
+	case err := <-doneA:
+		t.Fatalf("chat-a sessionOutputs returned before entering Connect: %v", err)
+	case <-time.After(3 * time.Second):
+		close(allowFinish)
+		t.Fatal("chat-a sessionOutputs did not enter Connect")
+	}
 
+	// While chat-a is inside Connect, chat-b must complete without waiting on ProgramRuntime.mu.
 	doneB := make(chan error, 1)
 	go func() {
 		_, err := rt.sessionOutputs(ctx, "chat-b", dirB)
@@ -1218,33 +1232,29 @@ func TestSessionOutputsConnectsPerChatWithoutHoldingGlobalLock(t *testing.T) {
 	case err := <-doneB:
 		testutil.FailErr(t, "chat-b sessionOutputs while chat-a connecting", err)
 	case <-time.After(3 * time.Second):
-		close(release)
-		wg.Wait()
+		close(allowFinish)
+		<-doneA
 		t.Fatal("chat-b sessionOutputs stalled while chat-a was connecting")
 	}
-	close(release)
-	wg.Wait()
 
-	resC := rt.sessionResources("chat-a")
-	resC.space = outputspace.New(dbStore, "chat-a", outputspace.Limits{Total: 1 << 20, Result: 1 << 18, Start: 1 << 16})
-	origRec := rt.Recorder
-	rt.Recorder = nil
-	if _, err := rt.sessionOutputs(ctx, "chat-a", dirA); err == nil {
-		t.Fatal("expected sessionOutputs to fail when recorder is nil")
-	}
-	calls.Add(1)
-	rt.Recorder = origRec
-	outA, err := rt.sessionOutputs(ctx, "chat-a", dirA)
-	testutil.FailErr(t, "retry chat-a sessionOutputs after failure", err)
-	if outA == nil {
-		t.Fatal("expected non-nil ProgramOutputRetention on retry")
-	}
+	close(allowFinish)
+	testutil.FailErr(t, "chat-a sessionOutputs", <-doneA)
+
 	var state string
 	testutil.FailErr(t, "read output state", dbStore.QueryRowContext(ctx, `SELECT state FROM invocation_program_outputs WHERE id='out-a'`).Scan(&state))
 	if state != "released" {
 		t.Fatalf("out-a state = %q after Connect; want released", state)
 	}
-	if calls.Load() != 1 {
-		t.Fatalf("unexpected retry count %d", calls.Load())
+
+	// Verify retry after a real Connect failure (canceled context during Connect's DB query).
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := rt.sessionOutputs(canceledCtx, "chat-c", dirC); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled chat-c Connect err = %v; want context.Canceled", err)
+	}
+	outC, err := rt.sessionOutputs(ctx, "chat-c", dirC)
+	testutil.FailErr(t, "retry chat-c sessionOutputs after Connect failure", err)
+	if outC == nil {
+		t.Fatal("expected non-nil ProgramOutputRetention on retry")
 	}
 }
