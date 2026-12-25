@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -170,27 +172,80 @@ func TestTreeEvictionRechecksPinAdmittedAfterSelection(t *testing.T) {
 }
 
 // Review overlays write into their store between frames, when no navigation
-// or pin holds it. Retiring it under an open projection would fail every later
+// or pin holds it. Retiring it under an open overlay would fail every later
 // write with ErrExpired.
-func TestTreeEvictionSkipsStoreWithOpenProjection(t *testing.T) {
+func TestTreeEvictionSkipsStoreWithOpenOverlay(t *testing.T) {
 	store, evict := evictionCandidate(t)
-	rows, err := newProjectionRows(t.Context(), store)
-	testutil.FailErr(t, "open projection rows", err)
+	overlay, err := newTreeOverlay(t.Context(), store)
+	testutil.FailErr(t, "open overlay", err)
 	store.mu.Lock()
 	selected := treeStoreEvictableLocked(store)
 	store.mu.Unlock()
 	if selected {
-		t.Fatal("eviction selected a store whose projection rows are open")
+		t.Fatal("eviction selected a store whose overlay is open")
 	}
 	evict()
 	if store.retired {
-		t.Fatal("eviction retired a store whose projection rows are open")
+		t.Fatal("eviction retired a store whose overlay is open")
 	}
-	testutil.FailErr(t, "write through the open projection", rows.Release(t.Context()))
-	rows.Close()
+	testutil.FailErr(t, "write through the open overlay", overlay.Release(t.Context()))
+	overlay.Close()
 	evict()
 	if !store.retired {
-		t.Fatal("store stayed ineligible after its projection closed")
+		t.Fatal("store stayed ineligible after its overlay closed")
+	}
+}
+
+// contextStep runs step when the context is consulted for the nth time.
+type contextStep struct {
+	context.Context
+	left atomic.Int64
+	step func()
+}
+
+func (c *contextStep) consulted() {
+	if c.left.Add(-1) == 0 {
+		c.step()
+	}
+}
+func (c *contextStep) Done() <-chan struct{} { c.consulted(); return c.Context.Done() }
+func (c *contextStep) Err() error            { c.consulted(); return c.Context.Err() }
+func (c *contextStep) Value(key any) any     { c.consulted(); return c.Context.Value(key) }
+
+// Wherever retirement meets an overlay that is opening, either the store stays
+// or the overlay is refused.
+func TestOpenOverlayNeverHoldsARetiredStore(t *testing.T) {
+	refused := 0
+	for n := int64(1); ; n++ {
+		store, _ := evictionCandidate(t)
+		ctx := &contextStep{Context: t.Context(), step: func() {
+			store.mu.Lock()
+			_, release := retireTreeStoreLocked(store)
+			store.mu.Unlock()
+			release()
+		}}
+		ctx.left.Store(n)
+		overlay, err := newTreeOverlay(ctx, store)
+		reached := ctx.left.Load() <= 0
+		store.mu.Lock()
+		retired := store.retired
+		store.mu.Unlock()
+		switch {
+		case err == nil && retired:
+			t.Fatalf("retirement at consultation %d left an open overlay in a retired store", n)
+		case err != nil && (!retired || !errors.Is(err, pagedview.ErrExpired)):
+			t.Fatalf("open overlay with retirement at consultation %d: %v", n, err)
+		case err != nil:
+			refused++
+		default:
+			overlay.Close()
+		}
+		if !reached {
+			break
+		}
+	}
+	if refused == 0 {
+		t.Fatal("retirement never met an opening overlay")
 	}
 }
 

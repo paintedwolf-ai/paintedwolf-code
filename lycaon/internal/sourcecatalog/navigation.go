@@ -288,7 +288,7 @@ func (c *Directories) acquirePresentation(ctx context.Context) (*sql.DB, func(),
 		db.SetMaxOpenConns(1)
 		db.SetMaxIdleConns(1)
 		// The pager disappears on process exit; rollback still protects live transactions.
-		_, err = db.ExecContext(ctx, `PRAGMA page_size=4096; PRAGMA cache_size=-2048; PRAGMA synchronous=OFF;`+rangeSchema+projectionSchema+treeOverlaySchema)
+		_, err = db.ExecContext(ctx, `PRAGMA page_size=4096; PRAGMA cache_size=-2048; PRAGMA synchronous=OFF;`+rangeSchema+treeOverlaySchema)
 		if err != nil {
 			_ = db.Close()
 			return nil, nil, err

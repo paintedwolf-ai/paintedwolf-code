@@ -72,7 +72,7 @@ func TestPinnedNavigationsDoNotBlockStructuralOrProjectionWrites(t *testing.T) {
 	testutil.FailErr(t, "create projection while navigations are pinned", err)
 	defer overlay.Close()
 	testutil.FailErr(t, "write projection alongside pinned navigations", overlay.Add(ctx, []OverlayNode{{Path: "a.txt", Parent: ".", Depth: 0}}))
-	testutil.FailErr(t, "release materialized rows", overlay.rows.Release(ctx))
+	testutil.FailErr(t, "release materialized rows", overlay.Release(ctx))
 }
 
 func TestNavigationDrainSealsAdmissionAndJoinsReaders(t *testing.T) {
