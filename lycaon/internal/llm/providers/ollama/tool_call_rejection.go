@@ -51,9 +51,11 @@ func (r Request) rejectionCompletion(rejections providerprofile.ToolCallRejectio
 		return nil, err
 	}
 	return &modelcall.Completion{
-		Content:   decoded.Message.Content,
-		Reasoning: decoded.Message.Thinking,
-		ToolCalls: append(ollamaToolCallsToAPI(decoded.Message.ToolCalls), tc),
+		Content:      decoded.Message.Content,
+		Reasoning:    decoded.Message.Thinking,
+		ToolCalls:    append(ollamaToolCallsToAPI(decoded.Message.ToolCalls), tc),
+		Usage:        decoded.usage(),
+		FinishReason: decoded.DoneReason,
 	}, nil
 }
 

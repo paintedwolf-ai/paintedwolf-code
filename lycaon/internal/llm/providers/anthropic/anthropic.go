@@ -261,9 +261,8 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 		defer close(ch)
 		defer func() { _ = resp.Body.Close() }()
 
-		var usage modelcall.TokenUsage
+		var end modelcall.StreamEnd
 		var inputReported bool
-		var stopReason string
 		toolAcc := make(map[int]*providerwire.StreamTool)
 		reasoningBlocks := make(map[int]*ContentBlock)
 		var lastProgress time.Time
@@ -282,7 +281,7 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 			}
 			var ev anthropicStreamEvent
 			if err := json.Unmarshal([]byte(payload), &ev); err != nil {
-				modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Err: fmt.Errorf("anthropic: malformed SSE payload: %w", err), Done: true})
+				end.Send(ctx, ch, modelcall.StreamChunk{Err: fmt.Errorf("anthropic: malformed SSE payload: %w", err)})
 				return
 			}
 			switch ev.Type {
@@ -290,10 +289,10 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 				if ev.Message != nil {
 					// Input and output usage arrive in separate events.
 					start := NormalizeUsage(ev.Message.Usage)
-					usage = start
-					usage.Incomplete = true
+					end.Usage = start
+					end.Usage.Incomplete = true
 					inputReported = ev.Message.Usage != nil && ev.Message.Usage.InputTokens != nil
-					if usage.Reported() && !modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Usage: usage}) {
+					if end.Usage.Reported() && !modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Usage: end.Usage}) {
 						return
 					}
 				}
@@ -355,51 +354,45 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 				}
 			case "message_delta":
 				if ev.Delta != nil && ev.Delta.StopReason != "" {
-					stopReason = ev.Delta.StopReason
+					end.FinishReason = ev.Delta.StopReason
 				}
 				if ev.Usage != nil && ev.Usage.OutputTokens != nil {
-					usage.Present = true
-					usage.Incomplete = !inputReported
-					usage.CompletionTokens = *ev.Usage.OutputTokens
-					if !modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Usage: usage}) {
+					end.Usage.Present = true
+					end.Usage.Incomplete = !inputReported
+					end.Usage.CompletionTokens = *ev.Usage.OutputTokens
+					if !modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Usage: end.Usage}) {
 						return
 					}
 				}
 			case "error":
-				modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Err: fmt.Errorf("anthropic: stream error: %s", payload), Done: true})
+				end.Send(ctx, ch, modelcall.StreamChunk{Err: fmt.Errorf("anthropic: stream error: %s", payload)})
 				return
 			case "message_stop":
 				sawTerminal = true
 			}
 		}
 		if err := failure.ClassifyStreamEnd(ctx, p.id, model, scanner.Err(), sawTerminal, sawOutput || len(toolAcc) > 0, "stream ended before message_stop", true); err != nil {
-			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Err: err, Usage: usage, Done: true})
+			end.Send(ctx, ch, modelcall.StreamChunk{Err: err})
 			return
 		}
 		if !sawOutput {
 			entry, _ := p.ModelEntry(model)
-			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{
+			end.Send(ctx, ch, modelcall.StreamChunk{
 				Err: modelcall.EmptyOrTruncatedOutputError(
-					p.id, model, stopReason, EmptyCompletionRetryable(stopReason), stopReason != "",
-					usage, modelcall.EffectiveOutputMaxTokens(req, entry), entry, nil,
+					p.id, model, end.FinishReason, EmptyCompletionRetryable(end.FinishReason), end.FinishReason != "",
+					end.Usage, modelcall.EffectiveOutputMaxTokens(req, entry), entry, nil,
 				),
-				Usage:        usage,
-				FinishReason: stopReason,
-				Done:         true,
 			})
 			return
 		}
 		if len(toolAcc) > 0 {
-			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{
-				ToolCalls:        providerwire.CollectToolCalls(toolAcc, stopReason == "max_tokens", true),
+			end.Send(ctx, ch, modelcall.StreamChunk{
+				ToolCalls:        providerwire.CollectToolCalls(toolAcc, failure.IsOutputLimitFinishReason(end.FinishReason), true),
 				ReasoningDetails: anthropicReasoningDetails(reasoningBlocks),
-				Usage:            usage,
-				FinishReason:     stopReason,
-				Done:             true,
 			})
 			return
 		}
-		modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Usage: usage, ReasoningDetails: anthropicReasoningDetails(reasoningBlocks), FinishReason: stopReason, Done: true, Err: modelcall.OutputTruncation(req, p.id, model, stopReason, usage, false)})
+		end.Send(ctx, ch, modelcall.StreamChunk{ReasoningDetails: anthropicReasoningDetails(reasoningBlocks), Err: modelcall.OutputTruncation(req, p.id, model, end.FinishReason, end.Usage, false)})
 	}()
 	return ch
 }

@@ -241,6 +241,25 @@ func SendChunk(ctx context.Context, ch chan<- StreamChunk, chunk StreamChunk) bo
 	}
 }
 
+// StreamEnd is what a provider has stated about its answer so far. Every end of
+// a stream goes through Send, so none of it is lost when the stream fails.
+type StreamEnd struct {
+	Usage         TokenUsage
+	FinishReason  string
+	RouteProvider string
+	GenerationID  string
+}
+
+// Send delivers last as the terminal chunk together with the stated facts.
+func (e *StreamEnd) Send(ctx context.Context, ch chan<- StreamChunk, last StreamChunk) bool {
+	last.Usage = e.Usage
+	last.FinishReason = e.FinishReason
+	last.RouteProvider = e.RouteProvider
+	last.GenerationID = e.GenerationID
+	last.Done = true
+	return SendChunk(ctx, ch, last)
+}
+
 // ErrStreamStall indicates no chunk arrived within the stall timeout.
 var ErrStreamStall = errors.New("llm stream stalled: no activity within the stall timeout")
 
