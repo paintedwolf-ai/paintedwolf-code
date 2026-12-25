@@ -238,7 +238,7 @@ describe.each(["refresh", "reconnect"] as const)("after a %s", (interruption) =>
         await until(() => expect(waits.held(), at).toBe(true));
         const first = started.mock.results[0]?.value as PendingRequest<unknown> | undefined;
         const sender = first?.value.sender;
-        const approved = first?.value.state === "exporting" || first?.value.state === "committing";
+        const approved = ["exporting", "committing", "checking"].includes(first?.value.state ?? "");
         const unanswered = ending !== "answered" || checks && askedFor(sent)?.step === "apply";
         const settled = () => until(() => expect(first?.waitsFor(sender!) ?? false, at).toBe(false));
         view[interruption]();
