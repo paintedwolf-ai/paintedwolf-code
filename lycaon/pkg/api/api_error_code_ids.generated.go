@@ -689,6 +689,12 @@ const (
 	// ApiErrorCodeMcpSignInAddressUnknown an MCP server named a sign-in address
 	// whose name could not be looked up and so not checked
 	ApiErrorCodeMcpSignInAddressUnknown ApiErrorCode = "mcp_sign_in_address_unknown"
+	// ApiErrorCodeMcpSignInDeclined the person refused consent for an MCP sign-in
+	// at the provider
+	ApiErrorCodeMcpSignInDeclined ApiErrorCode = "mcp_sign_in_declined"
+	// ApiErrorCodeMcpSignInExpired an MCP sign-in got no answer from the browser
+	// in time
+	ApiErrorCodeMcpSignInExpired ApiErrorCode = "mcp_sign_in_expired"
 	// ApiErrorCodeMcpRecipeNotFound add MCP recipe targeted an id that is not in
 	// the bundled catalog
 	ApiErrorCodeMcpRecipeNotFound ApiErrorCode = "mcp_recipe_not_found"
@@ -1313,6 +1319,8 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeMcpOauthRegistrationRequired,
 	ApiErrorCodeMcpSignInAddressRefused,
 	ApiErrorCodeMcpSignInAddressUnknown,
+	ApiErrorCodeMcpSignInDeclined,
+	ApiErrorCodeMcpSignInExpired,
 	ApiErrorCodeMcpRecipeNotFound,
 	ApiErrorCodeMcpPersistFailed,
 	ApiErrorCodeRemoteRequiresHttps,
@@ -1956,6 +1964,8 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeMcpUpdateEmpty,
 		ApiErrorCodeMcpOauthNotSupported,
 		ApiErrorCodeMcpOauthRegistrationRequired,
+		ApiErrorCodeMcpSignInDeclined,
+		ApiErrorCodeMcpSignInExpired,
 		ApiErrorCodeRemoteRequiresHttps,
 		ApiErrorCodeInvalidUrl,
 		ApiErrorCodeProjectStdioForbidden,

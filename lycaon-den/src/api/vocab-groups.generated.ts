@@ -285,6 +285,8 @@ export const API_ERROR_CODE_GROUPS = {
   mcp_oauth_registration_required: [],
   mcp_sign_in_address_refused: [],
   mcp_sign_in_address_unknown: [],
+  mcp_sign_in_declined: [],
+  mcp_sign_in_expired: [],
   mcp_recipe_not_found: [],
   mcp_persist_failed: [],
   remote_requires_https: [],
