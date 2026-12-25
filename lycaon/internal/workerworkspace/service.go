@@ -459,10 +459,7 @@ func (s *Service) buildLaneBinding(
 	}
 
 	taskCopy := bindingTask
-	state, incarnation, err := s.classifyLaneState(&latest, &taskCopy, branchRoot, laneGen, volumePresent)
-	if err != nil {
-		return laneBinding{}, err
-	}
+	state, incarnation := s.classifyLaneState(&latest, &taskCopy, branchRoot, laneGen, volumePresent)
 	roots := s.descriptorRoots(ctx, &taskCopy, branchRoot)
 
 	desc := Descriptor{
@@ -487,32 +484,33 @@ func (s *Service) classifyLaneState(
 	branchRoot string,
 	laneGen int64,
 	volumePresent func(branchRoot string) bool,
-) (State, string, error) {
+) (State, string) {
 	if branchRoot != "" {
 		if snap, ok := workspace.BranchWorkspaceState(branchRoot); ok && snap.Readiness == claim.StateRecoveryRequired {
-			return StateRecovering, "", nil
+			return StateRecovering, ""
 		}
 	}
 	if latest != nil && (latest.WorkspacePreparation != nil ||
 		(branchRoot == "" && latest.Status.IsExecuting())) {
-		return StatePreparing, "", nil
+		return StatePreparing, ""
 	}
 	if branchRoot != "" && !volumePresent(branchRoot) {
-		return StateVolumeUnavailable, "", nil
+		return StateVolumeUnavailable, ""
 	}
 	if branchRoot != "" {
 		present, err := workspace.BranchTreePresent(branchRoot)
 		if err != nil {
-			return "", "", err
+			// The files may still be there.
+			return StateRecovering, ""
 		}
 		if present {
-			return StateReady, s.incarnations.TokenForLane(branchRoot, laneGen), nil
+			return StateReady, s.incarnations.TokenForLane(branchRoot, laneGen)
 		}
 	}
 	if worker.BranchRecoverable(bindingTask) {
-		return StateCleared, "", nil
+		return StateCleared, ""
 	}
-	return StateGone, "", nil
+	return StateGone, ""
 }
 
 func (s *Service) descriptorRoots(ctx context.Context, task *wire.WorkerTask, branchRoot string) []Root {
