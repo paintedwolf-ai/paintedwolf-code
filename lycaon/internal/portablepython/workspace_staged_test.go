@@ -23,7 +23,7 @@ import (
 )
 
 // refusalKind names a refusal by its kind, in place of the host's code.
-func refusalKind(err error) string { return string(shell.Kind(err)) }
+func refusalKind(err error) (string, string) { k := string(shell.Kind(err)); return k, k }
 
 type stagedRegistry struct {
 	sync.Mutex
@@ -131,8 +131,8 @@ func (s stagedDatabase) run(t *testing.T, code string) *portablepython.ToolRespo
 		RawArgs: map[string]any{"code": "import os, sqlite3\nPATHS = [os.environ['db'] + '/' + name for name in " + string(names) + "]\nPATH = PATHS[0]\n" + code}, ReadOnly: true,
 		CallID: "staged", Actor: "coordinator", View: "primary", Surface: "agent",
 		Roots: []pythondocuments.HostRootConfig{{ID: "visible", Dir: t.TempDir()}},
-		Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
-			return s.databases, nil
+		Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) portablepython.Databases {
+			return s.databases
 		}},
 	})
 	testutil.FailErr(t, "execute", err)

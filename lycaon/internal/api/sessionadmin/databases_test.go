@@ -187,7 +187,7 @@ func newStagedReviewTestWrite(
 		Objects:       []string{"docs"},
 		PriorRows:     map[string]int64{"docs": 2},
 		ResultingRows: map[string]int64{"docs": 1},
-		Effects:       map[string]string{"docs": "update"},
+		Effects:       map[string]schema.WriteEffect{"docs": schema.EffectUpdate},
 		Destructive:   true,
 		Peers:         map[string]int64{peer.Key: peerMeta.Generation},
 		Review: &shell.StagedReviewRecord{
@@ -250,7 +250,7 @@ func TestStagedReviewRecipientFlowAndAuthorization(t *testing.T) {
 	const reviewDigest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	stagedWrite := newStagedReviewTestWrite(t, sessCtx, frame, entry, peer, reviewDigest)
 
-	admitErr := frame.WriteGate(entry, []string{"python"}).Admit(sessCtx, stagedWrite)
+	admitErr := frame.WriteGate(entry, []string{"python"}, nil).Admit(sessCtx, stagedWrite)
 	if !errors.Is(admitErr, shell.ErrReviewPending) {
 		t.Fatalf("first destructive admit = %v, want ErrReviewPending", admitErr)
 	}
@@ -331,7 +331,7 @@ func TestStagedReviewRecipientFlowAndAuthorization(t *testing.T) {
 	if afterDecline := listAsOwner(); afterDecline.ProposalID != "" {
 		t.Fatalf("expected no pending plans after decline, got %+v", afterDecline)
 	}
-	if err := frame.WriteGate(entry, []string{"python"}).Admit(sessCtx, stagedWrite); !errors.Is(err, shell.ErrReviewPending) {
+	if err := frame.WriteGate(entry, []string{"python"}, nil).Admit(sessCtx, stagedWrite); !errors.Is(err, shell.ErrReviewPending) {
 		t.Fatalf("retry after decline = %v, want ErrReviewPending", err)
 	}
 
@@ -341,8 +341,8 @@ func TestStagedReviewRecipientFlowAndAuthorization(t *testing.T) {
 	if granted.Plan.State != "Authorized one matching retry" || granted.Plan.Review.Digest != reviewDigest || len(granted.Plan.Review.FileChanges) != 1 {
 		t.Fatalf("unexpected authorized result: %+v", granted)
 	}
-	testutil.FailErr(t, "authorized matching retry", frame.WriteGate(entry, []string{"python"}).Admit(sessCtx, stagedWrite))
-	if err := frame.WriteGate(entry, []string{"python"}).Admit(sessCtx, stagedWrite); !errors.Is(err, shell.ErrReviewPending) {
+	testutil.FailErr(t, "authorized matching retry", frame.WriteGate(entry, []string{"python"}, nil).Admit(sessCtx, stagedWrite))
+	if err := frame.WriteGate(entry, []string{"python"}, nil).Admit(sessCtx, stagedWrite); !errors.Is(err, shell.ErrReviewPending) {
 		t.Fatalf("second retry after single-use grant = %v, want ErrReviewPending", err)
 	}
 
@@ -350,7 +350,7 @@ func TestStagedReviewRecipientFlowAndAuthorization(t *testing.T) {
 	nonDestructive := stagedWrite
 	nonDestructive.Destructive = false
 	nonDestructive.Digest = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	testutil.FailErr(t, "non-destructive write unnecessary", frame.WriteGate(entry, []string{"python"}).Admit(sessCtx, nonDestructive))
+	testutil.FailErr(t, "non-destructive write unnecessary", frame.WriteGate(entry, []string{"python"}, nil).Admit(sessCtx, nonDestructive))
 }
 
 // In every state, a reviewer is offered only what that state accepts: nothing

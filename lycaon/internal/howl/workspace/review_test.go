@@ -277,7 +277,7 @@ func TestReviewEndsOnlyWhenTheSourceChanged(t *testing.T) {
 	number := 0
 	submit := func() workspace.Review {
 		number++
-		in := relation.Intent{Origin: relation.Origin{SessionID: "session", Agent: "worker", Turn: 1, MessageID: "message", ToolCallID: "call"}, RootID: key, OperationID: "exec", Statement: 1, Ordinal: number, SnapshotID: "exec", Rename: &relation.Rename{DefinitionID: "x", NewName: fmt.Sprintf("Y%d", number)}}
+		in := relation.Intent{Origin: relation.Origin{SessionID: "session", Agent: "worker", Turn: 1, MessageID: "message", ToolCallID: "call"}, RootID: key, OperationID: "exec", SnapshotID: "exec", Rename: &relation.Rename{DefinitionID: "x", NewName: fmt.Sprintf("Y%d", number)}}
 		id, _, err := in.Outbox()
 		testutil.FailErr(t, "encode", err)
 		in.PlanID = id
@@ -409,7 +409,7 @@ func TestReviewEndNamesWhatBecameOfEachFile(t *testing.T) {
 	publish := func(results []workspace.FileResult) workspace.Review {
 		t.Helper()
 		number++
-		in := relation.Intent{Origin: relation.Origin{SessionID: "session", Agent: "worker", Turn: 1, MessageID: "message", ToolCallID: "call"}, RootID: key, OperationID: "exec", Statement: 1, Ordinal: number, SnapshotID: "exec", Rename: &relation.Rename{DefinitionID: "x", NewName: fmt.Sprintf("Y%d", number)}}
+		in := relation.Intent{Origin: relation.Origin{SessionID: "session", Agent: "worker", Turn: 1, MessageID: "message", ToolCallID: "call"}, RootID: key, OperationID: "exec", SnapshotID: "exec", Rename: &relation.Rename{DefinitionID: "x", NewName: fmt.Sprintf("Y%d", number)}}
 		in.PlanID, _, err = in.Outbox()
 		testutil.FailErr(t, "encode", err)
 		item := submitIntent(t, ctx, reviews, in)
@@ -496,7 +496,7 @@ func TestContradictoryLedgerIsDamage(t *testing.T) {
 			}
 			reviews, err := f.Reviews(key, reviewBudget{}, propose)
 			testutil.FailErr(t, "reviews", err)
-			in := relation.Intent{Origin: relation.Origin{SessionID: "session", Agent: "worker", Turn: 1, MessageID: "message", ToolCallID: "call"}, RootID: key, OperationID: "exec", Statement: 1, Ordinal: 1, SnapshotID: "exec", Rename: &relation.Rename{DefinitionID: "x", NewName: "Y"}}
+			in := relation.Intent{Origin: relation.Origin{SessionID: "session", Agent: "worker", Turn: 1, MessageID: "message", ToolCallID: "call"}, RootID: key, OperationID: "exec", SnapshotID: "exec", PreviewOnly: true, Rename: &relation.Rename{DefinitionID: "x", NewName: "Y"}}
 			in.PlanID, _, err = in.Outbox()
 			testutil.FailErr(t, "encode", err)
 			submitIntent(t, ctx, reviews, in)

@@ -208,8 +208,8 @@ func verifyAuthorityMatrixPython(
 	if dbFn == nil {
 		t.Fatal("expected pythonDatabases callback")
 	}
-	dbs, err := dbFn(reachCtx, "inspect-"+name)
-	testutil.FailErr(t, "inspect pythonDatabases", err)
+	dbs := dbFn(reachCtx, "inspect-"+name)
+	testutil.FailErr(t, "inspect pythonDatabases", dbs.Fault)
 	if recOp, hasRec := dbs.Roots[workspace.RecordsName]; !hasRec || recOp == "" || dbs.Writable[workspace.RecordsName] {
 		t.Fatalf("records.db must be present and read-only in pythonDatabases: roots=%+v writable=%+v", dbs.Roots, dbs.Writable)
 	}
@@ -237,7 +237,7 @@ with sqlite3.connect(p) as db:
         assert e.host_code == %q, f"unexpected refusal: {e!r}"
     else:
         raise AssertionError("expected a refusal")
-`, target.name, DatabaseStop(target.refusal, nil, shell.Result{}).Code)
+`, target.name, projectpaths.DatabaseStop(target.refusal, nil, shell.Result{}).Code)
 		}
 		resp, err := py.ExecuteTool(reachCtx, portablepython.ToolRequest{
 			ExecutionID: fmt.Sprintf("py-%d-%s", cell.id, target.probeTag),
@@ -341,7 +341,7 @@ func verifyAuthorityMatrixCell(
 			OperationID: fmt.Sprintf("cmd-run-%d-%s", cell.id, target.probeTag),
 		}
 		if entry, lookupErr := frame.Lookup(target.name); lookupErr == nil {
-			cmdInv.AdmitWrite = frame.WriteGate(entry, cmdInv.Args).Admit
+			cmdInv.AdmitWrite = frame.WriteGate(entry, cmdInv.Args, nil).Admit
 		}
 		_, cmdErr := shell.Run(reachCtx, cmdInv)
 		after := readCommittedDBState(t, reachCtx, tc, boundary, memory, frame, budget, target.name, "cmd_probe", cell.id, "cmd-post-"+target.probeTag)

@@ -389,7 +389,7 @@ func (e *changedEngine) openDatabases(t *testing.T) {
 		}
 		return frame.Guard(ctx, consumed, func() error { return nil })
 	}
-	e.request.Databases.Open = func(context.Context, string) (portablepython.Databases, error) { return e.databases, nil }
+	e.request.Databases.Open = func(context.Context, string) portablepython.Databases { return e.databases }
 }
 
 func (e *changedEngine) stop(t *testing.T) {
