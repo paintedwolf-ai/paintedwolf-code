@@ -148,8 +148,8 @@ func assertStoredNextRequest(t *testing.T, h *Harness, ctx context.Context, sess
 	if got.Content != want.Text {
 		t.Errorf("stored message content = %q, want %q", got.Content, want.Text)
 	}
-	if got.Kind != api.MessageKindUser {
-		t.Errorf("stored message kind = %q, want %q", got.Kind, api.MessageKindUser)
+	if got.Kind != "" {
+		t.Errorf("stored message kind = %q, want normal user message", got.Kind)
 	}
 	if len(want.ContentParts) > 0 {
 		if len(got.ContentParts) != len(want.ContentParts) {
