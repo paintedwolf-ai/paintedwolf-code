@@ -245,7 +245,7 @@ func readProjectFile(ctx context.Context, boundary *sandbox.Boundary, tctx tools
 	if err != nil {
 		return nil, "", err
 	}
-	data, err := resolved.ReadBounded(maxRequestBody)
+	data, err := resolved.ReadBounded(ctx, tctx, maxRequestBody)
 	var tooLarge *projectpaths.FileTooLargeError
 	if errors.As(err, &tooLarge) {
 		return nil, "", toolrejection.BodyTooLarge(maxRequestBody)

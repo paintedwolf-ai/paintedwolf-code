@@ -32,6 +32,9 @@ func (o lsOptions) needsMetadata() bool {
 func (inv *invocation) children(dir projectpaths.BoundPath, opts lsOptions, visited *int64, maximum int64, operand bool) ([]lsEntry, bool, error) {
 	scoped := inv.name() == "ls" && inv.paths.HasReadScope(inv.ctx)
 	metadata := inv.name() != "ls" || opts.needsMetadata() || scoped
+	if !operand && dir.StaysClosed() {
+		return nil, true, nil
+	}
 	inv.directoryWork.directories++
 	opened, err := dir.OpenDir()
 	var names []string

@@ -226,7 +226,7 @@ func handleViewImageByPath(ctx context.Context, deps ViewImageDeps, tctx tools.T
 			},
 		}
 	}
-	rawBytes, err := readWorkspaceImage(resolved, in.Path, visual.MaxBytesForMime(declared))
+	rawBytes, err := readWorkspaceImage(ctx, tctx, resolved, in.Path, visual.MaxBytesForMime(declared))
 	if err != nil {
 		return "", err
 	}
@@ -248,8 +248,8 @@ func handleViewImageByPath(ctx context.Context, deps ViewImageDeps, tctx tools.T
 }
 
 // readWorkspaceImage reads an image of at most maxBytes, decoded when it is stored compressed.
-func readWorkspaceImage(resolved projectpaths.Resolved, modelPath string, maxBytes int) ([]byte, error) {
-	raw, err := resolved.ReadBounded(int64(maxBytes))
+func readWorkspaceImage(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, modelPath string, maxBytes int) ([]byte, error) {
+	raw, err := resolved.ReadBounded(ctx, tctx, int64(maxBytes))
 	var tooLarge *projectpaths.FileTooLargeError
 	switch {
 	case err == nil:

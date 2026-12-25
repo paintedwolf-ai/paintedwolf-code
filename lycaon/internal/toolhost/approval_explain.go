@@ -21,6 +21,8 @@ func (r *registryExplainer) ExplainApproval(action hitl.ProposedAction) toolappr
 		Who:       copy.Who,
 		IfWrong:   copy.IfWrong,
 		AllowLine: copy.AllowLine,
+
+		ProgramRead: copy.ProgramRead,
 	}
 }
 

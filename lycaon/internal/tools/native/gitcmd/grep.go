@@ -16,10 +16,12 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // grepOperands requires a pattern and at most one matcher.
@@ -45,6 +47,8 @@ type grepSource struct {
 	label  string
 	tree   string
 	prefix bool
+	// base is the folder that holds the searched files.
+	base string
 }
 
 type grepFile struct {
@@ -53,6 +57,7 @@ type grepFile struct {
 
 type gitGrep struct {
 	ctx      context.Context
+	tc       tools.ToolContext
 	p        Prepared
 	root     string
 	prefix   string
@@ -84,7 +89,7 @@ func (p Prepared) grep(ctx context.Context, tc tools.ToolContext, streams comman
 	if out.w == nil {
 		out.w = io.Discard
 	}
-	g := &gitGrep{ctx: ctx, p: p, root: repo.Root, out: out, stderr: stderr, limit: p.owners.limit("stream_bytes"), nul: ':',
+	g := &gitGrep{ctx: ctx, tc: tc, p: p, root: repo.Root, out: out, stderr: stderr, limit: p.owners.limit("stream_bytes"), nul: ':',
 		numbers: has(p.Argv, "-n"), names: !has(p.Argv, "-h"), invert: has(p.Argv, "-v")}
 	if has(p.Argv, "-z") {
 		g.nul = 0
@@ -146,28 +151,32 @@ func (p Prepared) grep(ctx context.Context, tc tools.ToolContext, streams comman
 	return 1, nil
 }
 
-// operands splits patterns, revisions and paths. Before --, an operand that
-// names a tree is a revision until the first one that is not; the rest must
-// be paths in the working tree, as Git requires.
-func (g *gitGrep) operands(dir string) ([]grepSource, []string, int, error) {
-	var patterns []string
-	for _, option := range g.p.Argv.Options("-e") {
+// grepWords splits the patterns from the operands on each side of --.
+func grepWords(argv commandprogram.BoundArgv, parsed *command) (patterns, before, after []string) {
+	for _, option := range argv.Options("-e") {
 		for _, value := range option.Values {
 			patterns = append(patterns, value.Value)
 		}
 	}
-	before, after := g.p.command.beforeDash, g.p.command.afterDash
+	before, after = parsed.beforeDash, parsed.afterDash
 	switch {
 	case len(patterns) > 0:
 	case len(before) > 0:
-		patterns, before = []string{before[0]}, before[1:]
-	default:
-		// Without -e, the first word after -- is still the pattern; the
-		// operand rule guarantees one exists.
-		patterns, after = []string{after[0]}, after[1:]
+		patterns, before = before[:1], before[1:]
+	case len(after) > 0:
+		// Without -e, the first word after -- is still the pattern.
+		patterns, after = after[:1], after[1:]
 	}
+	return patterns, before, after
+}
+
+// operands splits patterns, revisions and paths. Before --, an operand that
+// names a tree is a revision until the first one that is not; the rest must
+// be paths in the working tree, as Git requires.
+func (g *gitGrep) operands(dir string) ([]grepSource, []string, int, error) {
+	patterns, before, after := grepWords(g.p.Argv, g.p.command)
 	var sources []grepSource
-	var paths []string
+	var paths, unplaced []string
 	var repoRoot *os.Root
 	defer func() {
 		if repoRoot != nil {
@@ -176,12 +185,20 @@ func (g *gitGrep) operands(dir string) ([]grepSource, []string, int, error) {
 	}()
 	for _, word := range before {
 		if len(paths) == 0 {
-			tree, err := resolveTree(g.ctx, g.root, word)
+			object, tree, err := resolveTree(g.ctx, dir, word)
 			if err != nil {
 				return nil, nil, 0, err
 			}
 			if tree != "" {
-				sources = append(sources, grepSource{label: word + ":", tree: tree, prefix: !strings.Contains(word, ":")})
+				named, inRevision := revisionPath(word)
+				base := g.root
+				if inRevision {
+					base = revisionFile(dir, g.root, named)
+				} else if object == tree {
+					// A tree on its own does not say where its files lie.
+					unplaced = append(unplaced, tree)
+				}
+				sources = append(sources, grepSource{label: word + ":", tree: tree, prefix: !inRevision, base: base})
 				continue
 			}
 		}
@@ -205,6 +222,9 @@ func (g *gitGrep) operands(dir string) ([]grepSource, []string, int, error) {
 		}
 		paths = append(paths, word)
 	}
+	if err := g.p.reviewUnplaced(g.ctx, g.tc, g.root, unplaced); err != nil {
+		return nil, nil, 0, err
+	}
 	paths = append(paths, after...)
 	rels, err := repoRelPaths(g.ctx, g.p, dir, g.root, paths)
 	if err != nil {
@@ -219,7 +239,7 @@ func (g *gitGrep) operands(dir string) ([]grepSource, []string, int, error) {
 		if has(g.p.Argv, "--cached") {
 			label = "index"
 		}
-		sources = []grepSource{{tree: label, prefix: true}}
+		sources = []grepSource{{tree: label, prefix: true, base: g.root}}
 	}
 	return sources, patterns, 0, nil
 }
@@ -274,6 +294,7 @@ func (g *gitGrep) files(source grepSource) ([]grepFile, error) {
 	if source.prefix {
 		args = append(args, g.pathspec...)
 	}
+	leftOut := leavesOut(g.ctx)
 	var files []grepFile
 	err := gitexec.RunRecords(g.ctx, g.root, args, gitexec.Opts{Profile: gitexec.ProfileHermetic}, func(raw []byte) error {
 		meta, name, ok := strings.Cut(string(raw), "\t")
@@ -291,7 +312,7 @@ func (g *gitGrep) files(source grepSource) ([]grepFile, error) {
 		} else {
 			oid = fields[2]
 		}
-		if mode == "160000" {
+		if mode == "160000" || leftOut != nil && leftOut.Leave(filepath.Join(source.base, filepath.FromSlash(name))) {
 			return nil
 		}
 		files = append(files, grepFile{path: name, oid: oid})
@@ -321,7 +342,8 @@ func (g *gitGrep) readWorktree(rel string) ([]byte, bool, error) {
 	if !linfo.Mode().IsRegular() {
 		return nil, false, nil
 	}
-	f, err := root.Open(relPath)
+	at := projectpaths.Resolved{Abs: filepath.Join(g.root, relPath), ScopeRel: rel, Root: projectroot.RootRef{Path: g.root}}
+	f, err := at.OpenRead(g.ctx, g.tc, nil)
 	if err != nil {
 		return nil, false, err
 	}
@@ -407,16 +429,14 @@ func (g *gitGrep) display(source grepSource, rel string) string {
 	return up + strings.TrimPrefix(rel, base+"/")
 }
 
-// resolveTree peels a revision to its tree; REV:PATH already names one.
-func resolveTree(ctx context.Context, root, word string) (string, error) {
-	if !strings.Contains(word, ":") {
-		return git.ResolveOptionalObject(ctx, root, word+"^{tree}")
+// resolveTree returns the object a word names and the tree it peels to.
+func resolveTree(ctx context.Context, dir, word string) (object, tree string, err error) {
+	object, err = git.ResolveOptionalObject(ctx, dir, word)
+	if err != nil || object == "" {
+		return "", "", err
 	}
-	oid, err := git.ResolveOptionalObject(ctx, root, word)
-	if err != nil || oid == "" {
-		return "", err
-	}
-	return git.ResolveOptionalObject(ctx, root, oid+"^{tree}")
+	tree, err = git.ResolveOptionalObject(ctx, dir, object+"^{tree}")
+	return object, tree, err
 }
 
 func grepBudget(err error) error {

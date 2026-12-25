@@ -44,6 +44,10 @@ type unresolvedPolicyGate struct {
 	reason api.ApprovalGate
 }
 
+func (*unresolvedPolicyGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
+	return nil
+}
+
 func (g *unresolvedPolicyGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	return &hitl.ApprovalResult{Decision: &gate.Decision{
 		Primary: g.reason,

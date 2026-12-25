@@ -81,7 +81,7 @@ func (p *ApprovalPolicyEngine) Evaluate(ctx context.Context, eval platform.Polic
 	if approval.Denied {
 		return ruleDenyDecision(eval, approval)
 	}
-	if approval.Required() && !hitl.CurrentActionReviewCovers(action, approval.Decision, approval.DetectionCitation, approval.MatchedRules) {
+	if approval.Required() && !hitl.CurrentActionReviewCovers(action, approval) {
 		return &platform.PolicyDecision{
 			Allowed:            false,
 			RequiresApproval:   true,
@@ -188,7 +188,7 @@ func nativePathTargetsFromArgs(tool string, args map[string]any, native *toolcon
 	targets := []hitl.NativePathTarget{}
 	for _, path := range paths.Reads {
 		if path != "" {
-			targets = append(targets, hitl.NativePathTarget{Path: path})
+			targets = append(targets, hitl.NativePathTarget{Path: path, NamesOnly: native != nil && native.NamesOnly()})
 		}
 	}
 	for _, path := range paths.Writes {
@@ -241,6 +241,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 			Args:                eval.ToolArgs,
 			Files:               append(filesFromArgs(eval.ToolName, eval.ToolArgs, eval.PathArguments, eval.NativeOperation), policyWritePaths(confReq)...),
 			ResolvedFiles:       append(append([]string(nil), eval.ResolvedFiles...), policyWritePaths(confReq)...),
+			Places:              eval.Places,
 			NativePathTargets:   append([]hitl.NativePathTarget(nil), eval.NativePathTargets...),
 			ApprovedFileAccess:  append([]pathgrant.Path(nil), eval.ApprovedFileAccess...),
 			CurrentActionReview: eval.CurrentActionReview,
@@ -255,6 +256,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 		Scope: hitl.ActionScope{
 			ProjectID:          eval.ProjectID,
 			ProjectDir:         eval.ProjectDir,
+			Folders:            eval.Folders,
 			SessionID:          eval.SessionID,
 			RootSessionID:      eval.ChatSessionID(),
 			SessionScratchRoot: confReq.SessionScratchRoot,

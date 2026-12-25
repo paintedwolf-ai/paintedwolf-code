@@ -3,18 +3,19 @@ package native
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // Each active directory retains at most one page; empty directories do not
 // accumulate in a plan. Descriptor-relative reads keep traversal in its root.
-func walkMutationTree(ctx context.Context, root *fseffect.ReadRoot, base, rel string, visit, after func(string, os.FileInfo) error, memory *toolcontract.ProgramMemory) error {
+// Leave names the entries the walk passes over; nil passes over none.
+func walkMutationTree(ctx context.Context, root *fseffect.ReadRoot, base, rel string, leave func(rel string, link bool) bool, visit, after func(string, os.FileInfo) error, memory *toolcontract.ProgramMemory) error {
 	// Retain the current page, its replacement page, entry metadata and recursive
 	// frame before ReadDir allocates. The enclosing program bounds total depth.
 	release, err := memory.ReserveProgramState(ctx, 2*128*int64(2048+len(base)+len(rel)))
@@ -25,7 +26,7 @@ func walkMutationTree(ctx context.Context, root *fseffect.ReadRoot, base, rel st
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	dir, err := root.Open(filepath.Join(base, rel))
+	dir, err := projectpaths.OpenFolder(root, filepath.Join(base, rel))
 	if err != nil {
 		return err
 	}
@@ -33,9 +34,6 @@ func walkMutationTree(ctx context.Context, root *fseffect.ReadRoot, base, rel st
 	info, err := dir.Stat()
 	if err != nil {
 		return err
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("read %s: directory changed", rel)
 	}
 	if err := visit(rel, info); err != nil {
 		return err
@@ -51,8 +49,11 @@ func walkMutationTree(ctx context.Context, root *fseffect.ReadRoot, base, rel st
 				return err
 			}
 			child := filepath.Join(rel, entry.Name())
+			if leave != nil && leave(child, info.Mode()&os.ModeSymlink != 0) {
+				continue
+			}
 			if info.IsDir() {
-				if err := walkMutationTree(ctx, root, base, child, visit, after, memory); err != nil {
+				if err := walkMutationTree(ctx, root, base, child, leave, visit, after, memory); err != nil {
 					return err
 				}
 			} else if err := visit(child, info); err != nil {

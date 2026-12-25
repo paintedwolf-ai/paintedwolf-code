@@ -7,6 +7,6 @@ import (
 
 type EmptyDetections struct{}
 
-func (EmptyDetections) MatchAction(hitl.ProposedAction, gate.Posture) (hitl.DetectionMatch, bool) {
-	return hitl.DetectionMatch{}, false
+func (EmptyDetections) ActionMatches(hitl.ProposedAction, gate.Posture) []hitl.ActionDetection {
+	return nil
 }

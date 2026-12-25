@@ -14,7 +14,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -22,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func extractTestBoundary(t *testing.T) *sandbox.Boundary {
@@ -315,10 +315,10 @@ func TestExtractEntryLimitPrecedesCommit(t *testing.T) {
 	for _, tc := range []struct {
 		suffix  string
 		write   func(*testing.T, string, map[string]string)
-		extract func(extractSink, fseffect.Location, *extractBudget, entryGuard) error
+		extract func(extractSink, projectpaths.Resolved, *extractBudget, entryGuard) error
 	}{
 		{".zip", writeTestZip, extractZipFile},
-		{".tar.gz", writeTestTarGz, func(s extractSink, l fseffect.Location, b *extractBudget, g entryGuard) error {
+		{".tar.gz", writeTestTarGz, func(s extractSink, l projectpaths.Resolved, b *extractBudget, g entryGuard) error {
 			return extractTarFile(s, l, "tar.gz", b, g)
 		}},
 	} {
@@ -334,7 +334,7 @@ func TestExtractEntryLimitPrecedesCommit(t *testing.T) {
 			testutil.FailErr(t, "prepare destination", err)
 			sink := extractSink{ctx: t.Context(), tctx: tctx, dest: resolvedMutationTarget(dest)}
 			budget := &extractBudget{entries: int(archiveLimit("archive_extract_entries")) - 1}
-			err = tc.extract(sink, archive.EffectLocation(), budget, protectedEntryGuard)
+			err = tc.extract(sink, archive, budget, protectedEntryGuard)
 			var reject *toolrejection.ToolReject
 			if !errors.As(err, &reject) || reject.Code != policycode.ExtractEntryLimit {
 				t.Fatalf("over-limit extraction: %v", err)

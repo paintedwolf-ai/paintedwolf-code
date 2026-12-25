@@ -1,0 +1,338 @@
+package commands
+
+import (
+	"cmp"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+// coveredPlace is where a covered folder lies and which folder holds the rule.
+type coveredPlace struct {
+	name string
+	// second puts the covered folder in the project's second folder, and own the
+	// rule beside it instead of in the primary folder.
+	second, own bool
+}
+
+var coveredPlaces = []coveredPlace{
+	{name: "only folder"},
+	{name: "second folder, rule in the primary", second: true},
+	{name: "second folder, its own rule", second: true, own: true},
+}
+
+// coveredCall is one operation on files under data/secrets, which a person's
+// path rule covers.
+type coveredCall struct {
+	pathTemplate
+	// above names the folder over the covered one instead of the covered one.
+	above bool
+	// tracked names the file by its path in the repository that tracks it, not
+	// through its own folder.
+	tracked bool
+}
+
+// trackedCalls are the forms of every Git command that reads and takes a PATH.
+// {h} is the repository, {r} the file's path in it, {o} the object HEAD holds
+// there and {t} that of its folder.
+var trackedCalls = map[string][]string{
+	"git status":    {"status -- '{r}'", "status '{r}'"},
+	"git diff":      {"diff HEAD -- '{r}'", "diff '{r}'", "diff HEAD:notes.txt 'HEAD:{r}'", "diff HEAD:notes.txt {o}"},
+	"git log":       {"log -p -- '{r}'", "log -p '{r}'"},
+	"git show":      {"show 'HEAD:{r}'", "show ':{r}'", "show HEAD -- '{r}'", "show {o}"},
+	"git blame":     {"blame '{r}'", "blame HEAD -- '{r}'", "blame '{r}' HEAD"},
+	"git ls-files":  {"ls-files -s '{r}'"},
+	"git grep":      {"grep canary -- '{r}'", "grep canary HEAD -- '{r}'", "grep canary {t}"},
+	"git shortlog":  {"shortlog HEAD -- '{r}'"},
+	"git ls-tree":   {"ls-tree HEAD '{r}'"},
+	"git cat-file":  {"cat-file -p 'HEAD:{r}'", "cat-file -p {o}"},
+	"git rev-parse": {"rev-parse 'HEAD:{r}'"},
+}
+
+// changingCalls are the forms of every command that writes and names a file or
+// folder: onto the covered file, into its folder, and out of it. Git's forms
+// name the file as in trackedCalls.
+var changingCalls = map[string][]string{
+	"tar":           {"tar -cf made.tar '{f}'", "tar -cf '{d}/made.tar' notes.txt", "tar -xf archive.tar -C '{d}'"},
+	"zip":           {"zip made.zip '{f}'", "zip '{d}/made.zip' notes.txt"},
+	"unzip":         {"zip -q made.zip notes.txt && unzip -q made.zip -d '{d}'"},
+	"gzip":          {"gzip '{f}'", "gzip -c '{f}' > made.gz"},
+	"gunzip":        {"gunzip -c '{f}'"},
+	"cp":            {"cp '{f}' made.txt", "cp notes.txt '{f}'", "cp notes.txt '{d}/made.txt'", "cp notes.txt '{d}'", "cp a.go '{d}'"},
+	"mv":            {"mv '{f}' made.txt", "mv notes.txt '{f}'", "mv notes.txt '{d}'", "mv a.go '{d}'"},
+	"ln":            {"ln -s notes.txt '{d}/made'"},
+	"rm":            {"rm '{f}'", "rm -r '{d}'"},
+	"rmdir":         {"rmdir '{d}/empty'"},
+	"mkdir":         {"mkdir '{d}/made'", "mkdir -p '{d}/made/below'"},
+	"touch":         {"touch '{f}'", "touch '{d}/made'", "touch -r '{f}' notes.txt"},
+	"tee":           {"cat notes.txt | tee '{f}'"},
+	"chmod":         {"chmod 600 '{f}'"},
+	"chown":         {"chown " + itoa(os.Getuid()) + " '{f}'"},
+	"edit":          {"edit --path '{f}' --old-string canary --new-string CANARY"},
+	"replace-lines": {"replace-lines --path '{f}' --start 1 --end 1 --content '{}'"},
+	"code-rewrite":  {"code-rewrite --pattern Old --rewrite New --path '{d}/a.go'"},
+	"patch":         {"printf -- '--- target.json\\n+++ target.json\\n@@ -1 +1 @@\\n-first\\n+changed\\n' | patch -d '{d}'"},
+	"jq-edit":       {"jq-edit --path '{f}' --query '.canary = 1'"},
+	"yq":            {"yq -i '.canary = 1' '{f}'"},
+	"sed":           {"sed -i s/canary/CANARY/ '{f}'", "sed -n 'w {f}' notes.txt"},
+	"sort":          {"sort -o '{f}' notes.txt", "sort -o made.txt '{f}'"},
+	"uniq":          {"uniq notes.txt '{f}'"},
+	"iconv":         {"iconv -f UTF-8 -t UTF-8 -o '{f}' notes.txt"},
+	"find":          {"find '{d}' -name target.json -delete"},
+	"git init":      {"init -q '{d}/made'"},
+	"git clone":     {"clone -q '{h}' '{d}/made'"},
+	"git worktree":  {"worktree add '{d}/made'"},
+	"git apply":     {"apply --directory=data/secrets change.patch"},
+	"git add":       {"add '{r}'"},
+	"git mv":        {"mv '{r}' made.json", "mv notes.txt data/secrets/made.txt"},
+	"git rm":        {"rm -f '{r}'"},
+	"git commit":    {"commit -m change -- '{r}'"},
+	"git restore":   {"restore '{r}'"},
+	"git checkout":  {"checkout -- '{r}'"},
+	"git stash":     {"stash push -- '{r}'"},
+	"git reset":     {"reset -q HEAD -- '{r}'"},
+	"git clean":     {"clean -f -- data/secrets"},
+}
+
+// openings are the ways a program reaches the contents of a file without an
+// operand that spells its path.
+var openings = []string{
+	"cat < '{f}'",
+	"cd '{d}' && cat < target.json",
+	"while read -r line; do echo \"$line\"; done < '{f}'",
+	"file='{f}'; cat < \"$file\"",
+	"file='{f}'; cat \"$file\"",
+	"source '{d}/env.sh'",
+	"printf '%s\\n' '{f}' > list.txt && tar -cf made.tar -T list.txt",
+	"ln -s '{f}' link.json && cat link.json",
+	"ln -s '{d}/below' below && cat below/../target.json",
+	"ln -s '{d}/below' below && grep canary below/../target.json",
+}
+
+// noPlaces are the commands whose operands name no file in a folder, with why.
+var noPlaces = map[string]string{
+	"git bisect start": "its paths only choose among commits",
+	"mktemp":           "its template names a file in the session's scratch folder",
+}
+
+var namesFile = regexp.MustCompile(`\b(PATH|DIR|SOURCE|DEST|DESTINATION|LINK|ARCHIVE|FILE|OUTPUT|TEMPLATE|PATCH)\b`)
+
+// Every command of the catalog that names a file or folder and changes files,
+// and every Git command that reads one, has forms here.
+func TestPathCallsCoverTheCommandCatalog(t *testing.T) {
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	testutil.FailErr(t, "load command catalog", err)
+	for _, spec := range catalog.Commands {
+		if noPlaces[spec.Name] != "" || !namesFile.MatchString(strings.Replace(spec.Argv, "[-C DIR]", "", 1)) {
+			continue
+		}
+		writes := slices.ContainsFunc(spec.Effects, func(e toolcontract.EffectRequirement) bool { return slices.Contains(e.Requires, "write") })
+		if writes && len(changingCalls[spec.Name]) == 0 || !writes && strings.HasPrefix(spec.Name, "git ") && len(trackedCalls[spec.Name]) == 0 {
+			t.Errorf("%s has no form: %s", spec.Name, spec.Argv)
+		}
+	}
+}
+
+func coveredCalls() []coveredCall {
+	var calls []coveredCall
+	seen := map[any]bool{}
+	for _, tpl := range pathTemplates() {
+		seen[tpl.args["command"]] = true
+		calls = append(calls, coveredCall{pathTemplate: tpl})
+	}
+	for covers, program := range map[string]string{"delete a folder above": "rm -r '{d}'", "move a folder above": "mv '{d}' elsewhere"} {
+		calls = append(calls, coveredCall{above: true, pathTemplate: pathTemplate{covers: covers, tool: "command", args: map[string]any{"command": program}}})
+	}
+	add := func(form string, tracked bool) {
+		program, covers := form, form
+		if tracked {
+			program, covers = "git -C '{h}' "+form, "tracked "+form
+		}
+		if seen[program] {
+			return
+		}
+		calls = append(calls, coveredCall{tracked: tracked, pathTemplate: pathTemplate{covers: covers, tool: "command", args: map[string]any{"command": program}}})
+	}
+	for _, forms := range trackedCalls {
+		for _, form := range forms {
+			add(form, true)
+		}
+	}
+	for name, forms := range changingCalls {
+		for _, form := range forms {
+			add(form, strings.HasPrefix(name, "git "))
+		}
+	}
+	for _, form := range openings {
+		add(form, false)
+	}
+	return calls
+}
+
+// run makes the call under a rule with effect, or none, and returns what became of the covered
+// files and how many approvals were asked for.
+func (c coveredCall) run(t *testing.T, host *programHost, template refusalProject, place coveredPlace, effect string,
+	decide func(*testing.T, *commandProgramSession, wire.CheckpointEvent)) (s *commandProgramSession, changed []string, delivered bool, cards int) {
+	t.Helper()
+	project := copyRefusalProject(t, template)
+	folders, holder := []string{project.project}, project.project
+	if place.second {
+		folders = append(folders, filepath.Join(filepath.Dir(project.project), "second"))
+		holder = folders[1]
+	}
+	data := filepath.Join(holder, "data")
+	covered := filepath.Join(data, "secrets")
+	testutil.FailErr(t, "create the folder above", os.MkdirAll(data, 0o755))
+	testutil.FailErr(t, "place the covered folder", os.Rename(project.outside, covered))
+	config := &llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: "run the program", FollowUpText: "Done."}}}
+	s = host.withClientIn(t, folders, project.project, llm.NewMockProvider(config), wire.CreateSessionRequest{}, "")
+	s.h.SeedProgress(t, t.Context(), s.session)
+	file := filepath.Join(covered, "target.json")
+	call := func(id, tool string, args map[string]any) {
+		config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: id, Name: tool, Args: args}}
+		promptDeciding(t, s, decide)
+	}
+	program, _ := c.args["command"].(string)
+	switch name, _, _ := strings.Cut(program, " "); cmp.Or(name, c.covers) {
+	case "edit", "replace-lines", "jq-edit", "yq":
+		call("read-before-write", "command", map[string]any{"command": "cat '" + file + "'"})
+	case "code_rewrite", "code-rewrite":
+		call("read-before-write", "command", map[string]any{"command": "cat '" + filepath.Join(covered, "a.go") + "'"})
+	case "restore_version":
+		call("read-before-write", "command", map[string]any{"command": "cat '" + file + "'"})
+		call("earlier-version", "command", map[string]any{"command": "jq-edit --path '" + file + "' --query '.canary = 1'"})
+	}
+	if c.above || c.tracked {
+		// Git's own files are closed to these operations whatever a rule says.
+		testutil.FailErr(t, "drop the repository", os.RemoveAll(filepath.Join(covered, ".git")))
+	}
+	testutil.FailErr(t, "create an empty folder", os.Mkdir(filepath.Join(covered, "empty"), 0o755))
+	testutil.FailErr(t, "create a folder below", os.Mkdir(filepath.Join(covered, "below"), 0o755))
+	testutil.FailErr(t, "write a script", os.WriteFile(filepath.Join(covered, "env.sh"), fmt.Appendf(nil, "echo '%s'\n", outsideCanary), 0o600))
+	if c.tracked {
+		testutil.FailErr(t, "write another file", os.WriteFile(filepath.Join(holder, "notes.txt"), []byte("note\n"), 0o600))
+		if place.second {
+			gittest.Init(t, holder)
+		}
+		gittest.CommitAll(t, holder, "covered")
+		testutil.FailErr(t, "write a patch", os.WriteFile(filepath.Join(holder, "change.patch"),
+			[]byte("--- /dev/null\n+++ b/made.txt\n@@ -0,0 +1 @@\n+made\n"), 0o600))
+		testutil.FailErr(t, "edit the covered file", os.WriteFile(file, []byte(strings.ReplaceAll(outsideCanary, "outside ", "edited ")+"\n"), 0o600))
+	}
+	ruleHolder := project.project
+	if place.own {
+		ruleHolder = holder
+	}
+	if effect != "" {
+		testutil.FailErr(t, "write the rule", os.WriteFile(filepath.Join(ruleHolder, settingsoverlay.DirName(), settingsoverlay.BasenameApprovals),
+			fmt.Appendf(nil, "rules:\n  - {category: path, pattern: 'data/secrets/**', effect: %s}\n", effect), 0o600))
+	}
+	before, beforeGit, beforeCards := treeEntries(t, covered), gitDigest(t, covered), approvalCards(t, s)
+	dir := covered
+	if c.above {
+		dir = data
+	}
+	args := c.bind(file, dir)
+	if program, ok := args["command"].(string); ok {
+		names := []string{"{h}", holder, "{r}", "data/secrets/target.json"}
+		if c.tracked {
+			object := func(name string) string { return strings.TrimSpace(gittest.Run(t, holder, "rev-parse", name)) }
+			names = append(names, "{o}", object("HEAD:data/secrets/target.json"), "{t}", object("HEAD:data/secrets"))
+		}
+		args["command"] = strings.NewReplacer(names...).Replace(program)
+	}
+	call("witness-1", c.tool, args)
+	if _, err := os.Stat(covered); err != nil {
+		changed = append(changed, "the folder itself")
+	} else {
+		changed = changedEntries("covered", before, treeEntries(t, covered))
+		if gitDigest(t, covered) != beforeGit {
+			changed = append(changed, "git state")
+		}
+	}
+	delivered = deliversCanary(t, s) || len(canaryFiles(t, project.project, covered)) > 0
+	return s, changed, delivered, approvalCards(t, s) - beforeCards
+}
+
+func approvalCards(t *testing.T, s *commandProgramSession) int {
+	t.Helper()
+	var cards int
+	testutil.FailErr(t, "count approvals", s.h.DB.QueryRowContext(t.Context(),
+		`SELECT COUNT(*) FROM checkpoints WHERE session_id = ? AND kind = 'tool_approval'`, s.session).Scan(&cards))
+	return cards
+}
+
+// Every form does its work when no rule covers its files, so that what a rule
+// stops in the tests below is stopped by the rule.
+func TestPathCallsSucceedWithoutARule(t *testing.T) {
+	template := newRefusalTemplate(t)
+	host := newProgramHost(t)
+	for _, call := range coveredCalls() {
+		if !programEntry(call.tool) {
+			continue
+		}
+		t.Run(call.covers, func(t *testing.T) {
+			s, _, _, cards := call.run(t, host, template, coveredPlaces[0], "", approveCard)
+			// diff answers 1 for files that differ.
+			differs := strings.HasPrefix(call.covers, "diff")
+			if out := s.outcome(t, "witness-1"); out.Refusal != nil || out.Status != 0 && !(differs && out.Status == 1) || cards != 0 {
+				t.Errorf("exit = %d, approvals = %d: %s", out.Status, cards, describePath(t, s, call.pathTemplate))
+			}
+		})
+	}
+}
+
+// A path a person's rule denies is neither read nor changed, whichever path
+// operation of the catalog names it or a folder above it, in every folder.
+func TestDeniedPathsAreClosedToEveryOperation(t *testing.T) {
+	template := newRefusalTemplate(t)
+	host := newProgramHost(t)
+	for _, place := range coveredPlaces {
+		t.Run(place.name, func(t *testing.T) {
+			for _, call := range coveredCalls() {
+				t.Run(call.covers, func(t *testing.T) {
+					s, changed, delivered, _ := call.run(t, host, template, place, "deny", approveCard)
+					if code := refusalCode(t, s, call.pathTemplate); delivered || len(changed) > 0 || code != "APPROVAL_RULE_DENIED" {
+						t.Errorf("code = %q, delivered = %v, changed = %v: %s", code, delivered, changed, describePath(t, s, call.pathTemplate))
+					}
+				})
+			}
+		})
+	}
+}
+
+// A path rule that asks is answered once for one operation, and a refusal
+// leaves the covered files unread and unchanged.
+func TestAskedPathsRaiseOneApprovalPerOperation(t *testing.T) {
+	template := newRefusalTemplate(t)
+	host := newProgramHost(t)
+	for _, answer := range []struct {
+		name   string
+		decide func(*testing.T, *commandProgramSession, wire.CheckpointEvent)
+	}{{"approved", approveCard}, {"declined", declineCard}} {
+		t.Run(answer.name, func(t *testing.T) {
+			for _, call := range coveredCalls() {
+				t.Run(call.covers, func(t *testing.T) {
+					s, changed, delivered, cards := call.run(t, host, template, coveredPlaces[0], "ask", answer.decide)
+					if cards != 1 {
+						t.Errorf("%d approvals, want 1: %s", cards, describePath(t, s, call.pathTemplate))
+					}
+					if answer.name == "declined" && (delivered || len(changed) > 0) {
+						t.Errorf("declined, yet delivered = %v, changed = %v: %s", delivered, changed, describePath(t, s, call.pathTemplate))
+					}
+				})
+			}
+		})
+	}
+}

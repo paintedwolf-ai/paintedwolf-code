@@ -7,7 +7,6 @@ import (
 	"os"
 
 	"github.com/klauspost/compress/zstd"
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/zstdcodec"
@@ -20,7 +19,7 @@ func (e ExecutionRevisions) openCompressedStream(ctx context.Context, tc tools.T
 	if err != nil {
 		return ExecutionStream{}, err
 	}
-	file, err := fseffect.OpenRead(resolved.EffectLocation())
+	file, err := resolved.OpenRead(ctx, tc, nil)
 	if err != nil {
 		release()
 		return ExecutionStream{}, err

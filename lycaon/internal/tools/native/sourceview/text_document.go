@@ -1,8 +1,10 @@
 package sourceview
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -10,24 +12,29 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/readcaps"
 )
 
-// ReadTextDocument retains encoding and raw identity for matching writes.
-// Retained tool output keeps the session's spill bound for either access.
-func ReadTextDocument(tool string, access Access, resolved projectpaths.Resolved, maxSpillBytes int) (textfile.UntrustedDocument, error) {
-	doc, _, err := ReadTextDocumentWithStat(tool, access, resolved, maxSpillBytes)
-	return doc, err
-}
-
-// ReadTextDocumentWithStat loads a text document along with the open file descriptor's stat facts.
-func ReadTextDocumentWithStat(tool string, access Access, resolved projectpaths.Resolved, maxSpillBytes int) (textfile.UntrustedDocument, FileStatFacts, error) {
+// ReadTextDocument loads a text document with its encoding, raw identity and the
+// stat facts of the open file. Retained tool output keeps the session's spill
+// bound for either access. The base of a change is the host's own read.
+func ReadTextDocument(ctx context.Context, tool string, access Access, tctx tools.ToolContext, resolved projectpaths.Resolved) (textfile.UntrustedDocument, FileStatFacts, error) {
 	maxBytes := access.MaxBytes()
 	if resolved.ToolOutput && access != AccessCommand {
-		maxBytes = int64(tooloutput.EffectiveMaxSpillFileBytes(maxSpillBytes))
+		maxBytes = int64(tooloutput.EffectiveMaxSpillFileBytes(tctx.Host.MaxToolSpillBytes))
 	}
-	raw, stat, err := ReadContentWithStatCapped(tool, access, resolved.EffectLocation(), resolved.DisplayPath, resolved.Compressed, maxBytes)
+	open := func() (*os.File, error) { return resolved.OpenRead(ctx, tctx, nil) }
+	if access == AccessMutate {
+		open = func() (*os.File, error) { return projectpaths.OpenForHost(resolved.EffectLocation()) }
+	}
+	f, err := open()
+	if err != nil {
+		return textfile.UntrustedDocument{}, FileStatFacts{}, err
+	}
+	defer func() { _ = f.Close() }()
+	raw, stat, err := ReadOpened(tool, access, f, resolved.DisplayPath, resolved.Compressed, maxBytes)
 	if err != nil {
 		return textfile.UntrustedDocument{}, FileStatFacts{}, err
 	}

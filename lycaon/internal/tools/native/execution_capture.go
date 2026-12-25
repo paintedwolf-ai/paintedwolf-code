@@ -7,7 +7,6 @@ import (
 	"io"
 	"math"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -38,7 +37,7 @@ func (e ExecutionRevisions) readCapturedBytes(ctx context.Context, tc tools.Tool
 	if maximum <= 0 {
 		return nil, nil, fmt.Errorf("whole input capture requires a positive bound")
 	}
-	file, err := fseffect.OpenRead(resolved.EffectLocation())
+	file, err := resolved.OpenRead(ctx, tc, nil)
 	if err != nil {
 		return nil, nil, err
 	}

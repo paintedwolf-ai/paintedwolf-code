@@ -2,20 +2,22 @@ package toolexecution
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/pathgrant"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
-
+	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (e *Boundary) preflightReadPath(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext) error {
@@ -50,7 +52,7 @@ func (e *Boundary) ReviewRedirectRead(ctx context.Context, tc tools.ToolContext,
 		return tc, err
 	}
 	reviewed := tc
-	reviewed.Files.ApprovedFileAccess = append(slices.Clone(tc.Files.ApprovedFileAccess), access...)
+	reviewed.Files.ApprovedFileAccess = access
 	if err := e.authorizeReadPath(ctx, "command", args, &reviewed, path); err != nil {
 		return tc, err
 	}
@@ -63,55 +65,66 @@ func (e *Boundary) ReviewRedirectRead(ctx context.Context, tc tools.ToolContext,
 }
 
 // reviewOutsideRead evaluates one outside file read through the action gate
-// and returns the exact access an approval installs for this invocation.
+// and returns the exact access this invocation has once it is allowed.
 func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, args map[string]any, path string) ([]pathgrant.Path, error) {
 	if e.Approvals.approvalGate == nil {
 		return nil, e.Rejections.rejectBeforeInvoke(ctx, "command", tc.Identity.Agent, args, &toolrejection.ToolReject{
 			Code: policycode.SandboxApprovalUnavailable, Data: map[string]any{"reason": "file approval is not configured"},
 		})
 	}
-	confReq := e.actionConfineRequest(ctx, tc)
-	action := hitl.ProposedAction{
-		Invocation: hitl.ActionInvocation{
-			NativeInputs:       tc.Invocation.NativeInputs,
-			BoundStages:        toolcontract.CloneExecutionStages(tc.Invocation.NativeStages),
-			Tool:               "command",
-			EntryTool:          tc.Invocation.EntryTool,
-			Args:               args,
-			Files:              []string{path},
-			ResolvedFiles:      []string{fspath.CanonicalPath(path)},
-			NativePathTargets:  []hitl.NativePathTarget{{Path: path}},
-			ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
-			ActionID:           tc.EffectActionID(),
-		},
-		Scope: hitl.ActionScope{
-			ProjectID:          tc.Identity.ProjectID,
-			ProjectDir:         tc.ActiveRootPath(),
-			SessionID:          tc.Identity.SessionID,
-			RootSessionID:      tc.ChatSessionID(),
-			SessionScratchRoot: tc.Host.SessionScratchDir,
-			SessionOutputRoot:  tc.Host.SessionOutputDir,
-			GrantedWriteRoots:  append([]string(nil), confReq.GrantedWriteRoots...),
-		},
-		Execution: hitl.ActionExecution{Contained: hitl.ContainedForRequest(confReq)},
-	}
-	action.Presentation.Command = args["command"].(string)
-	result, err := e.Approvals.approvalGate.Evaluate(ctx, action)
-	if err != nil {
-		return nil, err
-	}
-	if result == nil {
-		return nil, nil
-	}
-	if result.Denied {
-		return nil, &toolrejection.ToolReject{Code: result.DenyCode, Data: map[string]any{"path": result.DenySubject, "tool": "command"}}
-	}
-	if result.Required() {
-		if _, err := e.Approvals.awaitActionApproval(ctx, action, args, tc, result); err != nil {
+	tc.AdoptProgramReads()
+	for {
+		action := e.outsideFileAction(ctx, tc, "command", args, hitl.NativePathTarget{Path: path})
+		action.Presentation.Command = args["command"].(string)
+		result, err := e.evaluateFileRead(ctx, tc, action)
+		if err != nil {
 			return nil, err
 		}
+		if result == nil {
+			return tc.Files.ApprovedFileAccess, nil
+		}
+		if result.Required() {
+			answered, err := tc.Files.ProgramReads.Ask(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if tc.AdoptProgramReads() {
+				answered()
+				continue
+			}
+			_, err = e.Approvals.awaitActionApproval(ctx, action, args, tc, result)
+			answered()
+			if err != nil {
+				return nil, err
+			}
+		}
+		return append(slices.Clone(tc.Files.ApprovedFileAccess), result.FileAccess...), nil
 	}
-	return result.FileAccess, nil
+}
+
+// evaluateFileRead puts the opening of files before the action gate.
+func (e *Boundary) evaluateFileRead(ctx context.Context, tc tools.ToolContext, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
+	result, err := e.Approvals.approvalGate.Evaluate(ctx, action)
+	if err != nil || result == nil {
+		return nil, err
+	}
+	if result.Denied {
+		data := denyRejectData(platform.PolicyContext{ToolName: action.Invocation.Tool, ProfileID: tc.Identity.Agent}, result)
+		data["path"] = action.Invocation.Files[0]
+		return nil, &toolrejection.ToolReject{Code: result.DenyCode, Data: data, FailureClass: api.FailureClassPolicyRejection}
+	}
+	return result, nil
+}
+
+// outsideFileAction is the action of opening one file for a redirect or a
+// sourced script.
+func (e *Boundary) outsideFileAction(ctx context.Context, tc tools.ToolContext, tool string, args map[string]any, target hitl.NativePathTarget) hitl.ProposedAction {
+	action := callAction(tool, args, tc, e.actionConfineRequest(ctx, tc))
+	action.Invocation.Files = []string{target.Path}
+	action.Invocation.ResolvedFiles = []string{fspath.CanonicalPath(target.Path)}
+	action.Invocation.Places = []projectroot.FilePlaces{{Own: tools.NewFilePlacer(tc).Of(target.Path)}}
+	action.Invocation.NativePathTargets = []hitl.NativePathTarget{target}
+	return action
 }
 
 func (e *Boundary) authorizeReadPath(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, path string) error {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -39,6 +40,7 @@ func (e *Approvals) awaitApproval(
 			Args:               args,
 			Files:              append(filesFromArgs(tool, args, tc.Invocation.PathArguments, tc.Invocation.NativeOperation), policyWritePaths(confReq)...),
 			ResolvedFiles:      append(ResolvedApprovalFiles(tool, args, tc), policyWritePaths(confReq)...),
+			Places:             approvalPlaces(tool, args, tc, policyWritePaths(confReq)),
 			NativePathTargets:  nativePathTargetsFromArgs(tool, args, tc.Invocation.NativeOperation),
 			ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 			ActionID:           tc.EffectActionID(),
@@ -50,6 +52,7 @@ func (e *Approvals) awaitApproval(
 		Scope: hitl.ActionScope{
 			ProjectID:          tc.Identity.ProjectID,
 			ProjectDir:         tc.ActiveRootPath(),
+			Folders:            tools.ProjectFolders(tc),
 			SessionID:          tc.Identity.SessionID,
 			RootSessionID:      tc.ChatSessionID(),
 			SessionScratchRoot: tc.Host.SessionScratchDir,
@@ -113,6 +116,26 @@ func (e *Approvals) awaitApproval(
 }
 
 func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.ProposedAction, args map[string]any, tc tools.ToolContext, approvalResult *hitl.ApprovalResult) (map[string]any, error) {
+	final, err := e.answerForAction(ctx, action, args, tc, approvalResult)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case hitl.CheckpointAuthorizes(final):
+		return args, nil
+	case final.Status == hitl.DecisionStatusRejected || final.Status == hitl.DecisionStatusApproved:
+		return nil, e.approvalRefusal(policycode.ApprovalDenied)
+	case final.Status == hitl.DecisionStatusExpired:
+		return nil, e.approvalRefusal(policycode.ApprovalExpired)
+	case final.Status == hitl.DecisionStatusCanceled:
+		return nil, e.approvalRefusal(policycode.ApprovalCanceled)
+	default:
+		return nil, fmt.Errorf("approval decision unresolved: %s", final.Status)
+	}
+}
+
+// answerForAction asks about one action and returns how the request ended.
+func (e *Approvals) answerForAction(ctx context.Context, action hitl.ProposedAction, args map[string]any, tc tools.ToolContext, approvalResult *hitl.ApprovalResult) (*hitl.CheckpointResponse, error) {
 	tool := action.Invocation.Tool
 	approvalMatches := approvalRuleMatches(approvalResult)
 	decision := approvalDecision(approvalResult)
@@ -132,6 +155,8 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 			Who:       copy.Who,
 			IfWrong:   copy.IfWrong,
 			AllowLine: copy.AllowLine,
+
+			ProgramRead: copy.ProgramRead,
 		}
 	}
 	title := fmt.Sprintf("Approve %s", tool)
@@ -168,18 +193,21 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 	if err != nil {
 		return nil, err
 	}
-	switch {
-	case hitl.CheckpointAuthorizes(final):
+	if hitl.CheckpointAuthorizes(final) {
 		approveSecretPermission(tc.Effects.Secrets, permission)
 		recordAuthorizedCheckpoint(ctx, action, final)
-		return args, nil
-	case final.Status == hitl.DecisionStatusRejected || final.Status == hitl.DecisionStatusApproved:
-		return nil, e.approvalRefusal(policycode.ApprovalDenied)
-	case final.Status == hitl.DecisionStatusExpired:
-		return nil, e.approvalRefusal(policycode.ApprovalExpired)
-	case final.Status == hitl.DecisionStatusCanceled:
-		return nil, e.approvalRefusal(policycode.ApprovalCanceled)
-	default:
-		return nil, fmt.Errorf("approval decision unresolved: %s", final.Status)
+		if review.Plan == nil {
+			openProgramReads(tc, final, action, explanation, decision)
+		}
+	}
+	return final, nil
+}
+
+// openProgramReads lets the program's later commands read what this answer
+// opened. A lasting answer installed a grant instead, which a person can revoke
+// while the program runs.
+func openProgramReads(tc tools.ToolContext, final *hitl.CheckpointResponse, action hitl.ProposedAction, explanation *hitl.ApprovalExplanation, decision *gate.Decision) {
+	if len(final.Result.GrantIDs) == 0 && explanation != nil && explanation.ProgramRead != nil {
+		tc.Files.ProgramReads.Open(hitl.ProgramReads(action, decision))
 	}
 }

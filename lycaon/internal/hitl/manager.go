@@ -2,14 +2,15 @@
 package hitl
 
 import (
-	"github.com/lycaon/lycaon/internal/pathgrant"
-	"slices"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/packageexec"
+	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -57,6 +58,8 @@ type ActionInvocation struct {
 	Args          map[string]any
 	Files         []string
 	ResolvedFiles []string
+	// Places tells where each of Files lies, in the same order.
+	Places []projectroot.FilePlaces `json:"-"`
 	// NativePathTargets are the bound command owner's file operands. A present
 	// empty slice means the native form has no file operand.
 	NativePathTargets []NativePathTarget
@@ -68,109 +71,77 @@ type ActionInvocation struct {
 	ActionID            string
 }
 
-// CurrentActionReview records the exact policy reasons and subjects reviewed
-// and approved by a human checkpoint for the current invocation.
-type CurrentActionReview struct {
-	SessionID      string
-	ToolCallID     string
-	InvocationID   string
-	ActionID       string
-	ActionKey      string
-	Cited          []gate.Fact
-	ReasonSegments []string
-	Detection      *DetectionMatch
-	MatchedRules   []ApprovalRuleMatch
-	AgentPolicy    []AgentPolicyTarget
-}
-
-// ActionKeyForCurrentReview returns the action identity for current-call review
-// matching; ExecutionBoundaryDigest is verified separately against confine.Request.
-func ActionKeyForCurrentReview(action ProposedAction) string {
-	action.Execution.ExecutionBoundaryDigest = ""
-	return GrantKey(action).String()
-}
-
-// CurrentActionReviewCovers reports whether the current invocation's human
-// review already covers the evaluated decision, detection, and rule matches.
-func CurrentActionReviewCovers(
-	action ProposedAction,
-	decision *gate.Decision,
-	citation *DetectionMatch,
-	matchedRules []ApprovalRuleMatch,
-) bool {
-	review := action.Invocation.CurrentActionReview
-	if review == nil || decision == nil {
-		return false
-	}
-	if review.SessionID == "" || review.SessionID != action.Scope.SessionID ||
-		review.ActionID != action.Invocation.ActionID {
-		return false
-	}
-	actionKey := ActionKeyForCurrentReview(action)
-	if actionKey == "" || review.ActionKey != actionKey {
-		return false
-	}
-	gates := decision.Gates()
-	if len(gates) == 0 || len(decision.Cited) == 0 || len(review.Cited) == 0 {
-		return false
-	}
-	for _, fact := range decision.Cited {
-		if fact.IsExecutionBoundary() || !slices.Contains(review.Cited, fact) {
-			return false
-		}
-	}
-	segments := decision.ReasonSegments()
-	if strings.TrimSpace(decision.ReasonKey) != "" && len(segments) == 0 {
-		return false
-	}
-	for _, segment := range segments {
-		if !slices.Contains(review.ReasonSegments, segment) {
-			return false
-		}
-	}
-	if slices.Contains(gates, api.GateAgentPolicyChange) {
-		if len(action.Mutations.AgentPolicy) == 0 {
-			return false
-		}
-		for _, target := range action.Mutations.AgentPolicy {
-			if !slices.Contains(review.AgentPolicy, target) {
-				return false
-			}
-		}
-	}
-	if citation != nil || slices.Contains(gates, api.GateAuthorityMisuse) {
-		if review.Detection == nil || citation == nil || !detectionIdentityEqual(*review.Detection, *citation) {
-			return false
-		}
-	}
-	for _, match := range matchedRules {
-		if !slices.Contains(review.MatchedRules, match) {
-			return false
-		}
-	}
-	return true
-}
-
-func detectionIdentityEqual(a, b DetectionMatch) bool {
-	return a.PackID == b.PackID &&
-		a.RuleID == b.RuleID &&
-		a.RuleTitle == b.RuleTitle &&
-		a.Level == b.Level &&
-		a.External == b.External &&
-		a.Local == b.Local &&
-		a.Unrecoverable == b.Unrecoverable &&
-		a.Tagged == b.Tagged
-}
-
+// NativePathTarget is one file of an action and what happens to it. A prepared
+// change states the change exactly; a launch knows only whether it writes.
 type NativePathTarget struct {
 	Path  string
 	Write bool
+	// NamesOnly marks a file whose name and attributes are shown, not its
+	// content; for a folder that is what the folder holds.
+	NamesOnly bool
+	// Change is the prepared change's kind, and Result its exact outcome.
+	Change FileChangeKind
+	Result string
+	// RecoveryLoss marks a prepared removal the host cannot undo.
+	RecoveryLoss bool
+}
+
+// And joins a second change of the same file in one prepared action. A change
+// to the file includes staging it.
+func (t NativePathTarget) And(next NativePathTarget) NativePathTarget {
+	if next.Change != FileStaging {
+		t.Change = next.Change
+	}
+	t.Result += "\n" + next.Result
+	t.RecoveryLoss = t.RecoveryLoss || next.RecoveryLoss
+	return t
+}
+
+// OnTargets returns the action on those of its file operands that keep accepts.
+func (a ProposedAction) OnTargets(keep func(NativePathTarget) bool) ProposedAction {
+	inv := a.Invocation
+	targets, files, resolved, places := []NativePathTarget{}, []string{}, []string{}, []projectroot.FilePlaces{}
+	for i, target := range inv.NativePathTargets {
+		if !keep(target) {
+			continue
+		}
+		targets, files = append(targets, target), append(files, target.Path)
+		if i < len(inv.ResolvedFiles) {
+			resolved = append(resolved, inv.ResolvedFiles[i])
+		}
+		if i < len(inv.Places) {
+			places = append(places, inv.Places[i])
+		}
+	}
+	inv.NativePathTargets, inv.Files, inv.ResolvedFiles, inv.Places = targets, files, resolved, places
+	a.Invocation = inv
+	return a
+}
+
+// UnplacedFile is the place of a file named by a path alone.
+func UnplacedFile(path string) projectroot.Place {
+	path = filepath.ToSlash(path)
+	return projectroot.Place{Rel: path, Abs: path}
+}
+
+// FilePlaces tells where the files the action names lie.
+func (a ProposedAction) FilePlaces() []projectroot.FilePlaces {
+	if len(a.Invocation.Places) == len(a.Invocation.Files) {
+		return a.Invocation.Places
+	}
+	places := make([]projectroot.FilePlaces, 0, len(a.Invocation.Files))
+	for _, file := range a.Invocation.Files {
+		places = append(places, projectroot.FilePlaces{Own: []projectroot.Place{UnplacedFile(file)}})
+	}
+	return places
 }
 
 // ActionScope binds an action to its project and session context.
 type ActionScope struct {
-	ProjectID          string
-	ProjectDir         string
+	ProjectID  string
+	ProjectDir string
+	// Folders are the project's attached folders.
+	Folders            []projectroot.RootRef `json:"-"`
 	SessionID          string
 	RootSessionID      string
 	SessionScratchRoot string

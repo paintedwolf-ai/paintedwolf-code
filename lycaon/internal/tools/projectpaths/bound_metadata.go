@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
@@ -146,8 +147,12 @@ func (d *BoundDir) Child(name string) (BoundPath, error) {
 	return child, nil
 }
 
-// VisibleChild applies the namespace's recovery exclusions.
+// VisibleChild applies the namespace's recovery exclusions and leaves out what
+// reading takes an answer of its own.
 func (d *BoundDir) VisibleChild(name string) bool {
+	if d.dir.leaves(d.dir.Resolved.Abs + string(filepath.Separator) + name) {
+		return false
+	}
 	if strings.Contains(d.dir.Resolved.Abs, settingsoverlay.DirName()) || name == settingsoverlay.DirName() || name == settingsoverlay.RecoveryDirName {
 		child := d.dir.Resolved.Abs + string(filepath.Separator) + name
 		return !settingsoverlay.HasRecoverySegment(child) && !settingsoverlay.IsRecoveryOnlyDir(child)
@@ -201,7 +206,15 @@ func (d *BoundDir) StatBoundChild(child BoundPath, name string) (fseffect.EntryS
 
 // StatChildFollowed resolves a symlink child's target through the held root.
 func (d *BoundDir) StatChildFollowed(child BoundPath) (fseffect.EntryStat, error) {
-	st, err := d.root.Stat(child.exactRelative, true, child.admitRead)
+	st, err := d.root.Stat(child.exactRelative, true, func(actual string) error {
+		if d.dir.leaves(actual) {
+			return fs.ErrNotExist
+		}
+		if child.admitRead == nil {
+			return nil
+		}
+		return child.admitRead(actual)
+	})
 	if err != nil {
 		return fseffect.EntryStat{}, PathOperationError(child.Resolved.DisplayPath, err)
 	}
@@ -240,6 +253,41 @@ func (p BoundPath) ReadDir() ([]string, error) {
 	}
 	defer func() { _ = dir.Close() }()
 	return dir.Names(DirectoryNames{IncludeHidden: true})
+}
+
+// leaves reports, and records, a found file that stays out of the result.
+func (p BoundPath) leaves(path string) bool {
+	return p.leftOut != nil && p.leftOut.Leave(path)
+}
+
+// StaysClosed reports, and records, a found folder whose entries a call that
+// shows only names must not list.
+func (p BoundPath) StaysClosed() bool {
+	return p.leftOut != nil && p.leftOut.NamesOnly() && p.leftOut.Closes(fspath.CanonicalPath(p.Resolved.Abs))
+}
+
+// ReadDirFollowed is ReadDir for a caller that reads what linked entries point
+// at: it also leaves out a link to a file that stays out.
+func (p BoundPath) ReadDirFollowed() ([]string, error) {
+	dir, err := p.OpenDir()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = dir.Close() }()
+	names, err := dir.Names(DirectoryNames{IncludeHidden: true})
+	if err != nil || p.leftOut == nil || p.leftOut.NamesOnly() {
+		return names, err
+	}
+	kept := make([]string, 0, len(names))
+	for _, name := range names {
+		child, st, err := dir.StatChild(name)
+		if err == nil && st.Mode&fs.ModeSymlink != 0 && p.leaves(fspath.CanonicalPath(child.Resolved.Abs)) {
+			continue
+		}
+		// The caller meets any other fault when it reads the entry.
+		kept = append(kept, name)
+	}
+	return kept, nil
 }
 
 // Child binds one entry beneath a bound directory with the same authority.
