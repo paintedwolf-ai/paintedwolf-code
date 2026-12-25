@@ -144,6 +144,9 @@ func DatabaseAddress(p *ProgramPaths, word string) bool {
 func DatabaseOperand(p *ProgramPaths, operand string) (string, workspace.Entry, error) {
 	path, managed := DatabasePath(p, operand)
 	tc := p.ToolContext()
+	if tc.Host.DatabasesUnread != nil {
+		return "", workspace.Entry{}, tc.Host.DatabasesUnread
+	}
 	if !managed || filepath.Dir(path) != DatabaseDir(tc) {
 		return "", workspace.Entry{}, shell.ErrUnknownName
 	}

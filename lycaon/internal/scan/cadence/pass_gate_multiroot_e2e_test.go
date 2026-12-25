@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
@@ -18,466 +19,464 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// TestCadenceMultiRootOverlappingProjectsAndProofRecovery exercises the real
-// production cadence -> SQLite -> WorkflowObligation flow across:
-//   - two roots under one project-wide pass,
-//   - overlapping projects sharing a canonical path (no cross-project reuse or claims),
-//   - multiple recipients with distinct root visibility on the same pass,
-//   - reordered settlements across roots,
-//   - transient proof persistence failure on OnTerminal + durable recovery across reopen.
-func TestCadenceMultiRootOverlappingProjectsAndProofRecovery(t *testing.T) {
-	ctx := t.Context()
-	dbPath := filepath.Join(t.TempDir(), "multiroot-gate.db")
-	rawDB := testdbfixture.OpenPath(t, dbPath)
+// multiRootFixture holds two projects over one shared folder: proj-1 covers it
+// and an app folder, proj-2 covers it alone. sess-a reads both proj-1 roots,
+// sess-b only the shared one, and sess-p2 only proj-2's.
+type multiRootFixture struct {
+	svc                 *Service
+	store               *scanbase.SQLStore
+	database            *db.Store
+	clock               *testClock
+	path                string
+	dirShared, dirApp   string
+	pathShared, pathApp string
+}
 
-	// Seed two overlapping projects and three workflow runs / recipients.
-	testdbseed.InsertWorkflowRun(t, rawDB, "wf-p1-a", "sess-a", testdbseed.DefaultProjectID)
-	testdbseed.InsertWorkflowRun(t, rawDB, "wf-p1-b", "sess-b", testdbseed.DefaultProjectID)
-	testdbseed.InsertWorkflowRun(t, rawDB, "wf-p2", "sess-p2", testdbseed.DefaultProjectID)
-
-	dirShared := t.TempDir()
-	dirApp := t.TempDir()
-	seedNonEmptyProject(t, dirShared)
-	seedNonEmptyProject(t, dirApp)
-	cpShared, err := scanbase.CanonicalPath(dirShared)
+func newMultiRootFixture(t *testing.T) *multiRootFixture {
+	t.Helper()
+	f := &multiRootFixture{
+		clock:     newTestClock(),
+		path:      filepath.Join(t.TempDir(), "multiroot-gate.db"),
+		dirShared: t.TempDir(),
+		dirApp:    t.TempDir(),
+	}
+	seedNonEmptyProject(t, f.dirShared)
+	seedNonEmptyProject(t, f.dirApp)
+	var err error
+	f.pathShared, err = scanbase.CanonicalPath(f.dirShared)
 	testutil.FailErr(t, "canonical shared", err)
-	cpApp, err := scanbase.CanonicalPath(dirApp)
+	f.pathApp, err = scanbase.CanonicalPath(f.dirApp)
 	testutil.FailErr(t, "canonical app", err)
 
-	wireProjectRoots := func(s *Service) {
-		s.RootIdentity = func(_ context.Context, projectID, cp string) (scanbase.RequiredRoot, bool) {
-			switch projectID {
-			case "proj-1":
-				if cp == cpShared {
-					return scanbase.RequiredRoot{RootID: "root-p1-shared", Incarnation: "p1-v1"}, true
-				}
-				if cp == cpApp {
-					return scanbase.RequiredRoot{RootID: "root-p1-app", Incarnation: "p1-v1"}, true
-				}
-			case "proj-2":
-				if cp == cpShared {
-					return scanbase.RequiredRoot{RootID: "root-p2-shared", Incarnation: "p2-v1"}, true
-				}
-			}
-			// Ambiguous canonical path with no projectID must fail closed.
-			if projectID == "" && cp == cpApp {
-				return scanbase.RequiredRoot{RootID: "root-p1-app", Incarnation: "p1-v1"}, true
-			}
-			return scanbase.RequiredRoot{}, false
-		}
-		s.RootIdentities = func(_ context.Context, cp string) []scanbase.RequiredRoot {
-			switch cp {
-			case cpShared:
-				return []scanbase.RequiredRoot{
-					{RootID: "root-p1-shared", Incarnation: "p1-v1"},
-					{RootID: "root-p2-shared", Incarnation: "p2-v1"},
-				}
-			case cpApp:
-				return []scanbase.RequiredRoot{
-					{RootID: "root-p1-app", Incarnation: "p1-v1"},
-				}
-			}
-			return nil
-		}
-		// sess-a can read both proj-1 roots; sess-b is withheld on root-p1-app;
-		// sess-p2 can only read proj-2's root-p2-shared.
-		s.RootVisible = func(_ context.Context, sessionID, rootID string) bool {
-			switch sessionID {
-			case "sess-a":
-				return rootID == "root-p1-shared" || rootID == "root-p1-app"
-			case "sess-b":
-				return rootID == "root-p1-shared"
-			case "sess-p2":
-				return rootID == "root-p2-shared"
-			default:
-				return false
-			}
+	f.open(t)
+	testdbseed.InsertWorkflowRun(t, f.database, "wf-p1-a", "sess-a", testdbseed.DefaultProjectID)
+	testdbseed.InsertWorkflowRun(t, f.database, "wf-p1-b", "sess-b", testdbseed.DefaultProjectID)
+	testdbseed.InsertWorkflowRun(t, f.database, "wf-p2", "sess-p2", testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "BaselineRoot shared", f.svc.BaselineRoot(t.Context(), f.dirShared))
+	testutil.FailErr(t, "BaselineRoot app", f.svc.BaselineRoot(t.Context(), f.dirApp))
+	return f
+}
+
+func (f *multiRootFixture) open(t *testing.T) {
+	t.Helper()
+	f.database = testdbfixture.OpenPath(t, f.path)
+	f.svc, f.store = newTestCadenceOn(t, f.clock, f.database)
+	f.svc.RootIdentity = f.rootIdentity
+	f.svc.RootVisible = func(_ context.Context, sessionID, rootID string) (bool, error) {
+		switch sessionID {
+		case "sess-a":
+			return rootID == "root-p1-shared" || rootID == "root-p1-app", nil
+		case "sess-b":
+			return rootID == "root-p1-shared", nil
+		case "sess-p2":
+			return rootID == "root-p2-shared", nil
+		default:
+			return false, nil
 		}
 	}
+}
 
-	clock := newTestClock()
-	svc, store := newTestCadenceOn(t, clock, rawDB)
-	wireProjectRoots(svc)
+// restart reopens the database from disk under a new cadence service.
+func (f *multiRootFixture) restart(t *testing.T) {
+	t.Helper()
+	testutil.FailErr(t, "close db", f.database.Close())
+	f.open(t)
+}
 
-	testutil.FailErr(t, "BaselineRoot shared", svc.BaselineRoot(ctx, dirShared))
-	testutil.FailErr(t, "BaselineRoot app", svc.BaselineRoot(ctx, dirApp))
+func (f *multiRootFixture) rootIdentity(_ context.Context, projectID, cp string) (scanbase.RequiredRoot, bool, error) {
+	switch projectID {
+	case "proj-1":
+		if cp == f.pathShared {
+			return scanbase.RequiredRoot{RootID: "root-p1-shared", Incarnation: "p1-v1"}, true, nil
+		}
+		if cp == f.pathApp {
+			return scanbase.RequiredRoot{RootID: "root-p1-app", Incarnation: "p1-v1"}, true, nil
+		}
+	case "proj-2":
+		if cp == f.pathShared {
+			return scanbase.RequiredRoot{RootID: "root-p2-shared", Incarnation: "p2-v1"}, true, nil
+		}
+	case "":
+		// Without a project the shared folder is ambiguous, so only the app folder resolves.
+		if cp == f.pathApp {
+			return scanbase.RequiredRoot{RootID: "root-p1-app", Incarnation: "p1-v1"}, true, nil
+		}
+	}
+	return scanbase.RequiredRoot{}, false, nil
+}
 
-	// 1. Project 1 starts a two-root project-wide pass for recipient sess-a.
-	passP1, err := svc.RequestFull(ctx, dirShared, []string{"lycaon-sast"}, api.ScanTriggerPhaseEnter, scanbase.FullScanContext{
-		WorkflowRunID:       "wf-p1-a",
-		SessionID:           "sess-a",
+func (f *multiRootFixture) requestProjectOne(t *testing.T, runID, sessionID string) scanbase.FullPass {
+	t.Helper()
+	pass, err := f.svc.RequestFull(t.Context(), f.dirShared, []string{"lycaon-sast"}, api.ScanTriggerPhaseEnter, scanbase.FullScanContext{
+		WorkflowRunID:       runID,
+		SessionID:           sessionID,
 		ProjectID:           "proj-1",
-		AdditionalRootPaths: []string{dirApp},
+		AdditionalRootPaths: []string{f.dirApp},
 	})
-	testutil.FailErr(t, "RequestFull proj-1 sess-a", err)
+	testutil.FailErr(t, "RequestFull proj-1 "+sessionID, err)
+	return pass
+}
 
-	p1Roots, hasFrozen, err := store.FullPasses.RequiredRootsForPass(ctx, passP1.ID)
-	testutil.FailErr(t, "RequiredRootsForPass proj-1", err)
-	if !hasFrozen || len(p1Roots) != 2 {
-		t.Fatalf("proj-1 frozen roots = %+v (hasFrozen=%v), want 2 roots", p1Roots, hasFrozen)
-	}
-
-	// 2. Recipient sess-b requests the SAME compatible two-root proj-1 pass and
-	//    reuses passP1.
-	passP1B, err := svc.RequestFull(ctx, dirShared, []string{"lycaon-sast"}, api.ScanTriggerPhaseEnter, scanbase.FullScanContext{
-		WorkflowRunID:       "wf-p1-b",
-		SessionID:           "sess-b",
-		ProjectID:           "proj-1",
-		AdditionalRootPaths: []string{dirApp},
-	})
-	testutil.FailErr(t, "RequestFull proj-1 sess-b", err)
-	if passP1B.ID != passP1.ID {
-		t.Fatalf("compatible recipient sess-b created %s instead of joining %s", passP1B.ID, passP1.ID)
-	}
-
-	// 3. Overlapping project 2 requests a single-root pass on the SAME canonical
-	//    path dirShared. It must NOT reuse proj-1's open pass.
-	passP2, err := svc.RequestFull(ctx, dirShared, []string{"lycaon-sast"}, api.ScanTriggerPhaseEnter, scanbase.FullScanContext{
+func (f *multiRootFixture) requestProjectTwo(t *testing.T) scanbase.FullPass {
+	t.Helper()
+	pass, err := f.svc.RequestFull(t.Context(), f.dirShared, []string{"lycaon-sast"}, api.ScanTriggerPhaseEnter, scanbase.FullScanContext{
 		WorkflowRunID: "wf-p2",
 		SessionID:     "sess-p2",
 		ProjectID:     "proj-2",
 	})
 	testutil.FailErr(t, "RequestFull proj-2", err)
-	if passP2.ID == passP1.ID {
-		t.Fatalf("overlapping proj-2 reused incompatible proj-1 pass %s", passP1.ID)
-	}
-	p2Roots, _, err := store.FullPasses.RequiredRootsForPass(ctx, passP2.ID)
-	testutil.FailErr(t, "RequiredRootsForPass proj-2", err)
-	if len(p2Roots) != 1 || p2Roots[0].RootID != "root-p2-shared" {
-		t.Fatalf("proj-2 frozen roots = %+v, want [root-p2-shared]", p2Roots)
-	}
+	return pass
+}
 
-	// Verify proj-1's pass linked actual scans for BOTH dirShared and dirApp.
-	p1Scans, err := store.FullPasses.PassScans(ctx, passP1.ID)
-	testutil.FailErr(t, "PassScans proj-1", err)
-	if len(p1Scans) != 2 {
-		t.Fatalf("proj-1 pass scans = %d, want 2 (one per required root)", len(p1Scans))
-	}
-
-	// 4. Reordered settlement + transient proof persistence failure:
-	//    Claim both proj-1 scans, settle dirApp FIRST while injecting a transient
-	//    proof-write failure, then clear the hook and settle dirShared.
-	var appScan, sharedScan *api.CodeScan
-	for i := 0; i < 2; i++ {
-		claimed, cErr := store.Runs.ClaimNext(ctx)
-		testutil.FailErr(t, "ClaimNext", cErr)
-		if claimed.AssessmentID != passP1.ID {
-			t.Fatalf("unexpected claimed scan assessment %q", claimed.AssessmentID)
-		}
-		if claimed.CanonicalPath == cpApp {
-			appScan = claimed
+// claimBothRoots claims the pass's scan of each proj-1 root.
+func (f *multiRootFixture) claimBothRoots(t *testing.T, passID string) (app, shared *api.CodeScan) {
+	t.Helper()
+	for range 2 {
+		claimed := f.claim(t, passID)
+		if claimed.CanonicalPath == f.pathApp {
+			app = claimed
 		} else {
-			sharedScan = claimed
+			shared = claimed
 		}
 	}
-	if appScan == nil || sharedScan == nil {
-		t.Fatalf("expected scans for both roots, got app=%v shared=%v", appScan, sharedScan)
+	if app == nil || shared == nil {
+		t.Fatalf("expected scans for both roots, got app=%v shared=%v", app, shared)
+	}
+	return app, shared
+}
+
+func (f *multiRootFixture) claim(t *testing.T, passID string) *api.CodeScan {
+	t.Helper()
+	claimed, err := f.store.Runs.ClaimNext(t.Context())
+	testutil.FailErr(t, "ClaimNext", err)
+	if claimed == nil || claimed.AssessmentID != passID {
+		t.Fatalf("claimed %+v, want a scan of pass %q", claimed, passID)
+	}
+	return claimed
+}
+
+// settle completes a claimed scan with one finding through the cadence's terminal path.
+func (f *multiRootFixture) settle(t *testing.T, scan *api.CodeScan, ruleID, path string, line int) {
+	t.Helper()
+	won, err := f.store.Runs.MarkComplete(t.Context(), scan, oneFinding(ruleID, path, line))
+	testutil.FailErr(t, "MarkComplete "+ruleID, err)
+	if !won {
+		t.Fatalf("MarkComplete %s lost", ruleID)
+	}
+	done, err := f.store.Reads.Get(t.Context(), scan.ID)
+	testutil.FailErr(t, "Get "+ruleID, err)
+	f.svc.OnTerminal(t.Context(), *done)
+}
+
+func oneFinding(ruleID, path string, line int) *scanoutput.Result {
+	return &scanoutput.Result{FindingsCount: 1, Findings: []api.SecurityFinding{{
+		RuleID:       ruleID,
+		Level:        api.FindingLevelHigh,
+		Message:      "nonempty finding for " + path,
+		Tool:         api.ToolDescriptor{DriverID: "lycaon-sast"},
+		Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-" + ruleID},
+		Locations:    []api.SecurityFindingLocation{{URI: path, StartLine: line}},
+	}}}
+}
+
+func (f *multiRootFixture) obligation(sessionID string) *scanbase.WorkflowObligation {
+	return &scanbase.WorkflowObligation{
+		Reads:           f.store.Reads,
+		Passes:          f.store.FullPasses,
+		ReconcileProofs: f.svc.ReconcilePassRootProofs,
+		Params: func(_ context.Context, _, _, _ string) (map[string]any, error) {
+			return map[string]any{"categories": []any{"sast"}, "full": true, "gate": "complete"}, nil
+		},
+		Runs: func(_ context.Context, runID string) (*api.WorkflowRun, error) {
+			return &api.WorkflowRun{ID: runID, SessionID: sessionID}, nil
+		},
+	}
+}
+
+func TestMultiRootPassIsSharedOnlyWithinItsProject(t *testing.T) {
+	f := newMultiRootFixture(t)
+	pass := f.requestProjectOne(t, "wf-p1-a", "sess-a")
+	roots, hasFrozen, err := f.store.FullPasses.RequiredRootsForPass(t.Context(), pass.ID)
+	testutil.FailErr(t, "RequiredRootsForPass proj-1", err)
+	if !hasFrozen || len(roots) != 2 {
+		t.Fatalf("proj-1 frozen roots = %+v (hasFrozen=%v), want 2 roots", roots, hasFrozen)
 	}
 
-	makeFinding := func(fp, ruleID, path string, line int) *scanoutput.Result {
-		findings := []api.SecurityFinding{{
-			RuleID:  ruleID,
-			Level:   api.FindingLevelHigh,
-			Message: "nonempty finding for " + path,
-			Tool:    api.ToolDescriptor{DriverID: "lycaon-sast"},
-			Fingerprints: api.SecurityFindingFingerprints{
-				Primary: fp,
-			},
-			Locations: []api.SecurityFindingLocation{{URI: path, StartLine: line}},
-		}}
-		return &scanoutput.Result{FindingsCount: len(findings), Findings: findings}
+	if joined := f.requestProjectOne(t, "wf-p1-b", "sess-b"); joined.ID != pass.ID {
+		t.Fatalf("compatible recipient sess-b created %s instead of joining %s", joined.ID, pass.ID)
 	}
 
-	// Inject transient failure on OnTerminal for dirApp.
-	svc.ProofPersistHook = func(_ context.Context, proof scanbase.PassRootProof) error {
+	other := f.requestProjectTwo(t)
+	if other.ID == pass.ID {
+		t.Fatalf("overlapping proj-2 reused incompatible proj-1 pass %s", pass.ID)
+	}
+	otherRoots, _, err := f.store.FullPasses.RequiredRootsForPass(t.Context(), other.ID)
+	testutil.FailErr(t, "RequiredRootsForPass proj-2", err)
+	if len(otherRoots) != 1 || otherRoots[0].RootID != "root-p2-shared" {
+		t.Fatalf("proj-2 frozen roots = %+v, want [root-p2-shared]", otherRoots)
+	}
+
+	scans, err := f.store.FullPasses.PassScans(t.Context(), pass.ID)
+	testutil.FailErr(t, "PassScans proj-1", err)
+	if len(scans) != 2 {
+		t.Fatalf("proj-1 pass scans = %d, want 2 (one per required root)", len(scans))
+	}
+}
+
+func TestProofLostToAWriteFailureIsRecoveredAfterRestart(t *testing.T) {
+	f := newMultiRootFixture(t)
+	pass := f.requestProjectOne(t, "wf-p1-a", "sess-a")
+	f.requestProjectOne(t, "wf-p1-b", "sess-b")
+
+	// The additional root settles first, and its proof fails to store.
+	appScan, sharedScan := f.claimBothRoots(t, pass.ID)
+	f.svc.ProofPersistHook = func(_ context.Context, proof scanbase.PassRootProof) error {
 		if proof.RootID == "root-p1-app" {
 			return errors.New("transient sqlite busy")
 		}
 		return nil
 	}
-	won, err := store.Runs.MarkComplete(ctx, appScan, makeFinding("fp-app-1", "sast.app", "main.go", 10))
-	testutil.FailErr(t, "MarkComplete app", err)
-	if !won {
-		t.Fatal("MarkComplete app lost")
-	}
-	appDone, err := store.Reads.Get(ctx, appScan.ID)
-	testutil.FailErr(t, "Get appDone", err)
-	svc.OnTerminal(ctx, *appDone)
+	f.settle(t, appScan, "sast.app", "main.go", 10)
+	f.svc.ProofPersistHook = nil
+	f.settle(t, sharedScan, "sast.shared", "main.go", 20)
+	f.restart(t)
 
-	// Clear transient failure and settle dirShared second (reordered settlement).
-	svc.ProofPersistHook = nil
-	won, err = store.Runs.MarkComplete(ctx, sharedScan, makeFinding("fp-shared-1", "sast.shared", "main.go", 20))
-	testutil.FailErr(t, "MarkComplete shared", err)
-	if !won {
-		t.Fatal("MarkComplete shared lost")
-	}
-	sharedDone, err := store.Reads.Get(ctx, sharedScan.ID)
-	testutil.FailErr(t, "Get sharedDone", err)
-	svc.OnTerminal(ctx, *sharedDone)
-
-	// 5. Reopen DB from disk (simulating restart after the transient proof write
-	//    failure on root-p1-app).
-	testutil.FailErr(t, "close db", rawDB.Close())
-	reopened := testdbfixture.OpenPath(t, dbPath)
-	reopenedSvc, reopenedStore := newTestCadenceOn(t, clock, reopened)
-	wireProjectRoots(reopenedSvc)
-
-	makeObligation := func(sessionID string, withReconcile bool) *scanbase.WorkflowObligation {
-		ob := &scanbase.WorkflowObligation{
-			Reads:  reopenedStore.Reads,
-			Passes: reopenedStore.FullPasses,
-			Params: func(_ context.Context, _, _, _ string) (map[string]any, error) {
-				return map[string]any{"categories": []any{"sast"}, "full": true, "gate": "complete"}, nil
-			},
-			RootsForPath: func(_ context.Context, cp string) []string {
-				switch cp {
-				case cpShared:
-					return []string{"root-p1-shared", "root-p2-shared"}
-				case cpApp:
-					return []string{"root-p1-app"}
-				}
-				return nil
-			},
-			Runs: func(_ context.Context, runID string) (*api.WorkflowRun, error) {
-				return &api.WorkflowRun{ID: runID, SessionID: sessionID}, nil
-			},
-		}
-		if withReconcile {
-			ob.ReconcileProofs = reopenedSvc.ReconcilePassRootProofs
-		}
-		return ob
-	}
-
-	// Before durable reconciliation, root-p1-app's proof is missing due to the
-	// transient write failure -> gate must fail closed (never infer success).
-	beforeRec, err := makeObligation("sess-a", false).Status(ctx, "wf-p1-a", "verify")
+	unreconciled := f.obligation("sess-a")
+	unreconciled.ReconcileProofs = nil
+	before, err := unreconciled.Status(t.Context(), "wf-p1-a", "verify")
 	testutil.FailErr(t, "Status before recovery", err)
-	if beforeRec.Status != api.ObligationStatusFailed {
-		t.Fatalf("status before proof recovery = %q (err=%q), want failed", beforeRec.Status, beforeRec.Error)
+	if before.Status != api.ObligationStatusFailed {
+		t.Fatalf("status before proof recovery = %q (err=%q), want failed", before.Status, before.Error)
 	}
 
-	// With durable reconciliation enabled:
-	// (a) sess-a (authorized for BOTH roots) recovers root-p1-app's proof and SUCCEEDS.
-	afterRecA, err := makeObligation("sess-a", true).Status(ctx, "wf-p1-a", "verify")
+	afterA, err := f.obligation("sess-a").Status(t.Context(), "wf-p1-a", "verify")
 	testutil.FailErr(t, "Status sess-a after recovery", err)
-	if afterRecA.Status != api.ObligationStatusComplete {
-		t.Fatalf("sess-a status after recovery = %q (err=%q), want complete", afterRecA.Status, afterRecA.Error)
+	if afterA.Status != api.ObligationStatusComplete {
+		t.Fatalf("sess-a status after recovery = %q (err=%q), want complete", afterA.Status, afterA.Error)
 	}
 
-	// (b) sess-b (withheld on root-p1-app) STILL FAILS with withheld_scope even
-	//     though sess-a's complete proofs exist in the same pass!
-	afterRecB, err := makeObligation("sess-b", true).Status(ctx, "wf-p1-b", "verify")
+	// sess-a's complete proofs in the same pass never answer for sess-b.
+	afterB, err := f.obligation("sess-b").Status(t.Context(), "wf-p1-b", "verify")
 	testutil.FailErr(t, "Status sess-b after recovery", err)
-	if afterRecB.Status != api.ObligationStatusFailed || !strings.Contains(afterRecB.Error, "withheld_scope") {
-		t.Fatalf("sess-b status = %q (err=%q), want failed withheld_scope", afterRecB.Status, afterRecB.Error)
+	if afterB.Status != api.ObligationStatusFailed || !strings.Contains(afterB.Error, "withheld_scope") {
+		t.Fatalf("sess-b status = %q (err=%q), want failed withheld_scope", afterB.Status, afterB.Error)
 	}
 
-	// (c) Verify SQL scan_totals_for_pass proof_digest equals the durable
-	//     PassRootProof.ProofDigest for sess-a on root-p1-app with nonempty findings.
-	recProv := &scanrecords.Provider{
-		Coordinator: reopenedSvc.Coordinator,
-		Passes:      reopenedStore.FullPasses,
-	}
-	appReaders := &recordrelations.Readers{}
-	recProv.BindRoot(appReaders, scanrecords.RootScope{
+	f.requireTotalsCarryDurableProof(t, pass.ID)
+}
+
+// requireTotalsCarryDurableProof compares the proof digest SQL reports for the
+// app root with the one stored for sess-a.
+func (f *multiRootFixture) requireTotalsCarryDurableProof(t *testing.T, passID string) {
+	t.Helper()
+	audience := scanbase.SessionProofAudience("sess-a")
+	readers := &recordrelations.Readers{}
+	(&scanrecords.Provider{Coordinator: f.svc.Coordinator, Passes: f.store.FullPasses}).BindRoot(readers, scanrecords.RootScope{
 		Readable:        allPaths,
 		ProjectID:       "proj-1",
 		RootID:          "root-p1-app",
 		RootIncarnation: "p1-v1",
-		CanonicalPath:   cpApp,
-		Audience:        scanbase.SessionProofAudience("sess-a"),
+		CanonicalPath:   f.pathApp,
+		Audience:        audience,
 	}, "sess-a")
-	sqlTotals, _, err := appReaders.ScanTotalsForPass(ctx, recordrelations.Request{
-		Equal: map[string]any{"pass_id": passP1.ID},
+	totals, _, err := readers.ScanTotalsForPass(t.Context(), recordrelations.Request{
+		Equal: map[string]any{"pass_id": passID},
 	})
 	testutil.FailErr(t, "ScanTotalsForPass", err)
-	if len(sqlTotals) == 0 {
+	if len(totals) == 0 {
 		t.Fatal("ScanTotalsForPass returned no rows for root-p1-app")
 	}
-	storedP1Proofs, err := reopenedStore.FullPasses.ListPassRootProofs(ctx, passP1.ID)
-	testutil.FailErr(t, "ListPassRootProofs passP1", err)
-	var durableAppDigest string
-	for _, pr := range storedP1Proofs {
-		if pr.RootID == "root-p1-app" && pr.Audience == scanbase.SessionProofAudience("sess-a") {
-			durableAppDigest = pr.ProofDigest
+	stored, err := f.store.FullPasses.ListPassRootProofs(t.Context(), passID)
+	testutil.FailErr(t, "ListPassRootProofs", err)
+	var durable string
+	for _, proof := range stored {
+		if proof.RootID == "root-p1-app" && proof.Audience == audience {
+			durable = proof.ProofDigest
 			break
 		}
 	}
-	if durableAppDigest == "" || sqlTotals[0].ProofDigest != durableAppDigest {
-		t.Fatalf("SQL proof_digest %q != durable ProofDigest %q", sqlTotals[0].ProofDigest, durableAppDigest)
+	if durable == "" || totals[0].ProofDigest != durable {
+		t.Fatalf("SQL proof_digest %q != durable ProofDigest %q", totals[0].ProofDigest, durable)
+	}
+}
+
+func TestOverlappingProjectNeedsItsOwnScanOfTheSharedRoot(t *testing.T) {
+	f := newMultiRootFixture(t)
+	passOne := f.requestProjectOne(t, "wf-p1-a", "sess-a")
+	passTwo := f.requestProjectTwo(t)
+	appScan, sharedScan := f.claimBothRoots(t, passOne.ID)
+	f.settle(t, appScan, "sast.app", "main.go", 10)
+	f.settle(t, sharedScan, "sast.shared", "main.go", 20)
+	f.restart(t)
+
+	before, err := f.obligation("sess-p2").Status(t.Context(), "wf-p2", "verify")
+	testutil.FailErr(t, "Status proj-2 before own scan", err)
+	if before.Status == api.ObligationStatusComplete {
+		t.Fatal("proj-2 workflow completed using proj-1's scan of the shared path")
 	}
 
-	// (d) Authoritative membership & dispatch-time snapshot binding controls:
-	//     1. Foreign series pointing at passP1 must be rejected by both
-	//        BindPassRootSnapshot and ensureAssessmentForScan.
-	dirThird := t.TempDir()
-	seedNonEmptyProject(t, dirThird)
-	cpThird, err := scanbase.CanonicalPath(dirThird)
-	testutil.FailErr(t, "canonical third", err)
-	testutil.FailErr(t, "seed foreign series", reopenedStore.Series.UpsertSeries(ctx, scanbase.SeriesRow{
-		CanonicalPath:  cpThird,
-		ScannerID:      "lycaon-sast",
-		Categories:     []api.ScanCategory{api.ScanCategorySAST},
-		DesiredPassID:  passP1.ID,
-		DispatchPassID: passP1.ID,
-	}))
-	if err := reopenedStore.FullPasses.BindPassRootSnapshot(ctx, passP1.ID, cpThird, "snap-third-foreign"); err == nil {
-		t.Fatal("BindPassRootSnapshot accepted a foreign series not in frozen pass membership")
+	// A changed source needs a new snapshot, so proj-2 cannot reuse proj-1's scan.
+	testutil.FailErr(t, "change the shared folder", os.WriteFile(filepath.Join(f.dirShared, "proj2.go"), []byte("package main\nfunc proj2() {}\n"), 0o644))
+	f.svc.Tick(t.Context())
+	f.settle(t, f.claim(t, passTwo.ID), "sast.p2", "proj2.go", 2)
+
+	after, err := f.obligation("sess-p2").Status(t.Context(), "wf-p2", "verify")
+	testutil.FailErr(t, "Status proj-2 after own scan", err)
+	if after.Status != api.ObligationStatusComplete {
+		t.Fatalf("proj-2 status after own scan = %q (err=%q), want complete", after.Status, after.Error)
 	}
-	if err := reopenedStore.Runs.Insert(ctx, api.CodeScan{
-		CanonicalPath:    cpThird,
-		ScannerID:        "lycaon-sast",
-		AssessmentID:     passP1.ID,
-		SourceSnapshotID: "snap-third-foreign",
-		TargetKind:       api.ScanTargetFull,
-		Status:           api.CodeScanStatusPending,
-	}, nil, ""); err == nil {
-		t.Fatal("ensureAssessmentForScan accepted a foreign series into multi-root pass")
+}
+
+func TestPassWithoutASessionOrWorkflowSettlesComplete(t *testing.T) {
+	f := newMultiRootFixture(t)
+	pass, err := f.svc.RequestFull(t.Context(), f.dirApp, []string{"lycaon-sast"}, api.ScanTriggerManual, scanbase.FullScanContext{
+		ProjectID: "proj-1",
+	})
+	testutil.FailErr(t, "RequestFull unbound", err)
+	f.settle(t, f.claim(t, pass.ID), "sast.unbound", "main.go", 1)
+
+	passes, err := f.store.FullPasses.ListPassesForScope(t.Context(), "proj-1", "root-p1-app", "", f.dirApp)
+	testutil.FailErr(t, "list the folder's passes", err)
+	found := false
+	for _, p := range passes {
+		if p.PassID == pass.ID {
+			if p.State != "settled" || !p.Complete {
+				t.Fatalf("unbound pass = %+v, want state=settled complete=true", p)
+			}
+			found = true
+		}
 	}
-	//     2. Stale first secondary result: on a fresh two-root pass with NO prior
-	//        secondary scan, dispatch binds snap-app-live; a stale first result
-	//        (snap-app-stale) must be rejected before any result is accepted.
-	//     3. Legitimate retry after series rotation: once scan_series rotates
-	//        away from the pass, inserting the secondary scan with the exact
-	//        dispatch-bound snap-app-live must still succeed.
-	freshPassID := "pass-dispatch-bound-check"
-	testutil.FailErr(t, "insert fresh multi-root pass", reopenedStore.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
-		ID:            freshPassID,
-		CanonicalPath: cpShared,
+	if !found {
+		t.Fatalf("unbound pass %s is missing from its folder", pass.ID)
+	}
+}
+
+const dispatchedPassID = "pass-dispatch-bound"
+
+// dispatchedPassFixture holds a two-root pass whose primary root has an
+// assessment and whose app root has no dispatched snapshot yet.
+type dispatchedPassFixture struct {
+	store    *scanbase.SQLStore
+	database *db.Store
+	pathApp  string
+}
+
+func newDispatchedPassFixture(t *testing.T) *dispatchedPassFixture {
+	t.Helper()
+	database := testdbfixture.Open(t, "dispatched-pass.db")
+	f := &dispatchedPassFixture{store: scanbase.NewSQLStore(database), database: database, pathApp: canonicalTempDir(t)}
+	pathShared := canonicalTempDir(t)
+	testutil.FailErr(t, "insert two-root pass", f.store.FullPasses.InsertFullPass(t.Context(), scanbase.FullPassDraft{
+		ID:            dispatchedPassID,
+		CanonicalPath: pathShared,
 		Scanners:      []string{"lycaon-sast"},
 		Trigger:       api.ScanTriggerPhaseEnter,
-		RequestedAt:   clock.Now(),
+		RequestedAt:   newTestClock().Now(),
 		RequiredRoots: []scanbase.RequiredRoot{
-			{RootID: "root-p1-shared", Incarnation: "p1-v1", ProjectID: "proj-1", CanonicalPath: cpShared},
-			{RootID: "root-p1-app", Incarnation: "p1-v1", ProjectID: "proj-1", CanonicalPath: cpApp},
+			{RootID: "root-p1-shared", Incarnation: "p1-v1", ProjectID: "proj-1", CanonicalPath: pathShared},
+			{RootID: "root-p1-app", Incarnation: "p1-v1", ProjectID: "proj-1", CanonicalPath: f.pathApp},
 		},
 	}))
-	_, err = reopenedStore.Runs.EnsureAssessment(ctx, scanbase.AssessmentDraft{
-		ID:               freshPassID,
-		CanonicalPath:    cpShared,
+	_, err := f.store.Runs.EnsureAssessment(t.Context(), scanbase.AssessmentDraft{
+		ID:               dispatchedPassID,
+		CanonicalPath:    pathShared,
 		SourceSnapshotID: "snap-shared-live",
 		RequiredScanners: []string{"lycaon-sast"},
 		Target:           scanbase.TargetSelection{Kind: api.ScanTargetFull},
 		Trigger:          api.ScanTriggerPhaseEnter,
 	})
-	testutil.FailErr(t, "EnsureAssessment fresh primary", err)
-	// Before dispatch binds a snapshot for cpApp, even a listed secondary root fails closed.
-	if err := reopenedStore.Runs.Insert(ctx, api.CodeScan{
-		CanonicalPath:    cpApp,
-		ScannerID:        "lycaon-sast",
-		AssessmentID:     freshPassID,
-		SourceSnapshotID: "snap-app-unbound",
-		TargetKind:       api.ScanTargetFull,
-		Status:           api.CodeScanStatusPending,
-	}, nil, ""); err == nil {
-		t.Fatal("ensureAssessmentForScan accepted secondary scan before dispatch bound its snapshot")
-	}
-	testutil.FailErr(t, "BindPassRootSnapshot cpApp", reopenedStore.FullPasses.BindPassRootSnapshot(ctx, freshPassID, cpApp, "snap-app-live"))
-	if err := reopenedStore.Runs.Insert(ctx, api.CodeScan{
-		CanonicalPath:    cpApp,
-		ScannerID:        "lycaon-sast",
-		AssessmentID:     freshPassID,
-		SourceSnapshotID: "snap-app-stale",
-		TargetKind:       api.ScanTargetFull,
-		Status:           api.CodeScanStatusPending,
-	}, nil, ""); err == nil {
-		t.Fatal("ensureAssessmentForScan accepted stale first secondary result")
-	}
-	// Rotate cpApp's series away from freshPassID, then verify a legitimate retry
-	// with the dispatch-bound snapshot snap-app-live succeeds.
-	testutil.FailErr(t, "rotate cpApp series", reopenedStore.Series.UpsertSeries(ctx, scanbase.SeriesRow{
-		CanonicalPath:  cpApp,
+	testutil.FailErr(t, "EnsureAssessment primary", err)
+	return f
+}
+
+func canonicalTempDir(t *testing.T) string {
+	t.Helper()
+	path, err := scanbase.CanonicalPath(t.TempDir())
+	testutil.FailErr(t, "canonical path", err)
+	return path
+}
+
+func (f *dispatchedPassFixture) bindApp(t *testing.T, snapshotID string) {
+	t.Helper()
+	testutil.FailErr(t, "BindPassRootSnapshot", f.store.FullPasses.BindPassRootSnapshot(t.Context(), dispatchedPassID, f.pathApp, snapshotID))
+}
+
+// pointSeriesAt makes a root's scan series work for passID.
+func (f *dispatchedPassFixture) pointSeriesAt(t *testing.T, canonical, desiredPassID, dispatchPassID string) {
+	t.Helper()
+	testutil.FailErr(t, "UpsertSeries", f.store.Series.UpsertSeries(t.Context(), scanbase.SeriesRow{
+		CanonicalPath:  canonical,
 		ScannerID:      "lycaon-sast",
 		Categories:     []api.ScanCategory{api.ScanCategorySAST},
-		DesiredPassID:  "other-newer-pass",
-		DispatchPassID: "",
+		DesiredPassID:  desiredPassID,
+		DispatchPassID: dispatchPassID,
 	}))
-	if err := reopenedStore.Runs.Insert(ctx, api.CodeScan{
-		CanonicalPath:    cpApp,
+}
+
+func (f *dispatchedPassFixture) insertScan(t *testing.T, canonical, snapshotID string) error {
+	t.Helper()
+	return f.store.Runs.Insert(t.Context(), api.CodeScan{
+		CanonicalPath:    canonical,
 		ScannerID:        "lycaon-sast",
-		AssessmentID:     freshPassID,
-		SourceSnapshotID: "snap-app-live",
+		AssessmentID:     dispatchedPassID,
+		SourceSnapshotID: snapshotID,
 		TargetKind:       api.ScanTargetFull,
 		Status:           api.CodeScanStatusPending,
-	}, nil, ""); err != nil {
-		t.Fatalf("legitimate retry after series rotation failed: %v", err)
+	}, nil, "")
+}
+
+func TestPassRefusesARootOutsideItsFrozenMembership(t *testing.T) {
+	f := newDispatchedPassFixture(t)
+	foreign := canonicalTempDir(t)
+	f.pointSeriesAt(t, foreign, dispatchedPassID, dispatchedPassID)
+	if err := f.store.FullPasses.BindPassRootSnapshot(t.Context(), dispatchedPassID, foreign, "snap-foreign"); err == nil {
+		t.Fatal("BindPassRootSnapshot accepted a series outside the frozen pass membership")
 	}
-	// Claim and discard the test-inserted retry scan so ClaimNext below sees only proj-2.
-	retryClaimed, err := reopenedStore.Runs.ClaimNext(ctx)
+	if err := f.insertScan(t, foreign, "snap-foreign"); err == nil {
+		t.Fatal("a scan outside the frozen pass membership was accepted")
+	}
+}
+
+func TestAdditionalRootScanMustUseTheDispatchedSnapshot(t *testing.T) {
+	f := newDispatchedPassFixture(t)
+	f.pointSeriesAt(t, f.pathApp, dispatchedPassID, dispatchedPassID)
+	if err := f.insertScan(t, f.pathApp, "snap-app-unbound"); err == nil {
+		t.Fatal("a scan was accepted before dispatch bound its snapshot")
+	}
+	f.bindApp(t, "snap-app-live")
+	if err := f.insertScan(t, f.pathApp, "snap-app-stale"); err == nil {
+		t.Fatal("a stale first result was accepted")
+	}
+
+	// The binding belongs to the pass, so a retry survives its series moving on.
+	f.pointSeriesAt(t, f.pathApp, "other-newer-pass", "")
+	testutil.FailErr(t, "retry after series rotation", f.insertScan(t, f.pathApp, "snap-app-live"))
+	claimed, err := f.store.Runs.ClaimNext(t.Context())
 	testutil.FailErr(t, "claim retry scan", err)
-	if retryClaimed.AssessmentID != freshPassID {
-		t.Fatalf("claimed %q, want %q", retryClaimed.AssessmentID, freshPassID)
+	if claimed.AssessmentID != dispatchedPassID {
+		t.Fatalf("claimed %q, want %q", claimed.AssessmentID, dispatchedPassID)
 	}
-	_, err = reopenedStore.Runs.MarkComplete(ctx, retryClaimed, makeFinding("fp-retry-1", "sast.retry", "main.go", 1))
+	_, err = f.store.Runs.MarkComplete(t.Context(), claimed, oneFinding("sast.retry", "main.go", 1))
 	testutil.FailErr(t, "complete retry scan", err)
+}
 
-	// (e) Absence of cross-project claims: proj-2's workflow run on the SAME
-	//     canonical path dirShared is NOT satisfied by proj-1's settled scan.
-	p2Before, err := makeObligation("sess-p2", true).Status(ctx, "wf-p2", "verify")
-	testutil.FailErr(t, "Status proj-2 before own scan", err)
-	if p2Before.Status == api.ObligationStatusComplete {
-		t.Fatalf("proj-2 workflow completed using proj-1's cross-project scan on shared path")
+func TestScanOfAPassWithUnreadableRootsReportsTheCorruption(t *testing.T) {
+	f := newDispatchedPassFixture(t)
+	f.bindApp(t, "snap-app-live")
+	var frozen string
+	testutil.FailErr(t, "read frozen roots", f.database.QueryRowContext(t.Context(),
+		`SELECT required_roots_json FROM security_full_passes WHERE id = ?`, dispatchedPassID).Scan(&frozen))
+	setFrozen := func(value string) {
+		t.Helper()
+		_, err := f.database.ExecContext(t.Context(), `UPDATE security_full_passes SET required_roots_json = ? WHERE id = ?`, value, dispatchedPassID)
+		testutil.FailErr(t, "write frozen roots", err)
 	}
-
-	// Advance dirShared so proj-2 dispatches a fresh scan (never reusing passP1's
-	// snapshot) and require unconditional ClaimNext + AssessmentID + MarkComplete.
-	testutil.FailErr(t, "mutate dirShared for proj-2", os.WriteFile(filepath.Join(dirShared, "proj2.go"), []byte("package main\nfunc proj2() {}\n"), 0o644))
-	reopenedSvc.Tick(ctx)
-	p2Claimed, cErr := reopenedStore.Runs.ClaimNext(ctx)
-	testutil.FailErr(t, "ClaimNext proj-2", cErr)
-	if p2Claimed == nil || p2Claimed.AssessmentID != passP2.ID {
-		t.Fatalf("claimed %+v, want proj-2 pass %q", p2Claimed, passP2.ID)
+	setFrozen(`{"not":"an-array"}`)
+	if err := f.insertScan(t, f.pathApp, "snap-app-live"); !errors.Is(err, scanbase.ErrCorruptPassRoots) {
+		t.Fatalf("scan of a pass with unreadable roots: err = %v, want ErrCorruptPassRoots", err)
 	}
-	won, mErr := reopenedStore.Runs.MarkComplete(ctx, p2Claimed, makeFinding("fp-p2-1", "sast.p2", "proj2.go", 2))
-	testutil.FailErr(t, "MarkComplete proj-2", mErr)
-	if !won {
-		t.Fatal("MarkComplete proj-2 lost")
-	}
-	p2Done, gErr := reopenedStore.Reads.Get(ctx, p2Claimed.ID)
-	testutil.FailErr(t, "Get p2Done", gErr)
-	reopenedSvc.OnTerminal(ctx, *p2Done)
-
-	p2After, err := makeObligation("sess-p2", true).Status(ctx, "wf-p2", "verify")
-	testutil.FailErr(t, "Status proj-2 after own scan", err)
-	if p2After.Status != api.ObligationStatusComplete {
-		t.Fatalf("proj-2 status after own scan = %q (err=%q), want complete", p2After.Status, p2After.Error)
-	}
-
-	// (f) Unbound pass completion (no session or workflow bound): a manual/cadence
-	//     pass on dirApp must persist host-level completion proofs and settle as complete.
-	testutil.FailErr(t, "mutate dirApp for unbound pass", os.WriteFile(filepath.Join(dirApp, "unbound.go"), []byte("package main\nfunc unbound() {}\n"), 0o644))
-	unboundPass, err := reopenedSvc.RequestFull(ctx, dirApp, []string{"lycaon-sast"}, api.ScanTriggerManual, scanbase.FullScanContext{
-		ProjectID: "proj-1",
-	})
-	testutil.FailErr(t, "RequestFull unbound", err)
-	unboundClaimed, err := reopenedStore.Runs.ClaimNext(ctx)
-	testutil.FailErr(t, "ClaimNext unbound", err)
-	if unboundClaimed.AssessmentID != unboundPass.ID {
-		t.Fatalf("unbound claimed assessment %q, want %q", unboundClaimed.AssessmentID, unboundPass.ID)
-	}
-	won, err = reopenedStore.Runs.MarkComplete(ctx, unboundClaimed, makeFinding("fp-unbound-1", "sast.unbound", "unbound.go", 2))
-	testutil.FailErr(t, "MarkComplete unbound", err)
-	if !won {
-		t.Fatal("MarkComplete unbound lost")
-	}
-	unboundDone, err := reopenedStore.Reads.Get(ctx, unboundClaimed.ID)
-	testutil.FailErr(t, "Get unboundDone", err)
-	reopenedSvc.OnTerminal(ctx, *unboundDone)
-
-	appPasses, err := reopenedStore.FullPasses.ListPassesForRoot(ctx, "root-p1-app")
-	testutil.FailErr(t, "ListPassesForRoot unbound", err)
-	foundUnboundComplete := false
-	for _, p := range appPasses {
-		if p.PassID == unboundPass.ID {
-			if p.State != "settled" || !p.Complete {
-				t.Fatalf("unbound pass = %+v, want state=settled complete=true", p)
-			}
-			foundUnboundComplete = true
-		}
-	}
-	if !foundUnboundComplete {
-		t.Fatalf("unbound pass %s not found in ListPassesForRoot", unboundPass.ID)
-	}
+	setFrozen(frozen)
+	testutil.FailErr(t, "same scan once the roots are readable", f.insertScan(t, f.pathApp, "snap-app-live"))
 }
 
 func allPaths(context.Context) (func(string) bool, error) {

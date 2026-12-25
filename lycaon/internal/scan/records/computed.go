@@ -73,28 +73,32 @@ func (p *Provider) visibleScan(ctx context.Context, visible scanfindings.Invento
 	return &scoped, withheld, nil
 }
 
-func (p *Provider) readScanTotals(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]recordrelations.ScanTotalsRow, error) {
+func (p *Provider) readScanTotals(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]recordrelations.ScanTotalsRow, []recordrelations.Incomplete, error) {
 	if p.Coordinator == nil {
-		return nil, fmt.Errorf("scan coordinator not configured")
+		return nil, nil, fmt.Errorf("scan coordinator not configured")
 	}
 	visible, err := scope.inventory(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	scanID := reqString(req, "scan_id")
 	passID, allowed, err := p.matchAuthorizedPassForScan(ctx, scope, cache, scanID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !allowed {
-		return nil, &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": scanID}}
+		return nil, nil, &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": scanID}}
 	}
 	rec, withheld, err := p.visibleScan(ctx, visible, scanID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if rec == nil || rec.CanonicalPath != scope.CanonicalPath {
-		return nil, &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": scanID}}
+		return nil, nil, &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": scanID}}
+	}
+	unrecorded, err := p.unrecordedRoots(ctx, scope, passID)
+	if err != nil {
+		return nil, nil, err
 	}
 	answer := answerScope{withheld: withheld,
 		complete: rec.Status == api.CodeScanStatusComplete && rec.CoverageStatus == api.ScanCoverageComplete && !withheld}
@@ -114,52 +118,61 @@ func (p *Provider) readScanTotals(ctx context.Context, scope RootScope, cache *s
 			IsSubtotal:    isSubtotal,
 		})
 	}
-	digest := scope.proofDigest(answer, Proof{
+	digest := scope.proofDigest(answer, scanbase.PassProof{
 		Operation:    "scan_totals",
-		ResultDigest: ComputeResultDigest("scan_totals", canonical...),
+		ResultDigest: scanbase.ComputeResultDigest("scan_totals", canonical...),
 		PassID:       passID,
 	})
 	for i := range rows {
 		rows[i].ProofDigest = digest
 	}
-	return rows, nil
+	return rows, append(unrecorded, scanGaps(scope.RootID, withheld, []api.CodeScan{*rec}, nil)...), nil
 }
 
-func (s RootScope) proofDigest(answer answerScope, proof Proof) string {
+func (s RootScope) proofDigest(answer answerScope, proof scanbase.PassProof) string {
 	proof.Audience = s.Audience
 	proof.RootID = s.RootID
 	proof.RootIncarnation = s.RootIncarnation
 	proof.ScopeComplete = answer.complete
 	proof.Withheld = answer.withheld
 	proof.IsSubtotal = !answer.complete
-	return ComputeProofDigest(proof)
+	return scanbase.ComputeProofDigest(proof)
 }
 
-func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]recordrelations.ScanTotalsForPassRow, error) {
+func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]recordrelations.ScanTotalsForPassRow, []recordrelations.Incomplete, error) {
 	visible, err := scope.inventory(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	passID := reqString(req, "pass_id")
 	passes, _, err := p.statementPasses(ctx, scope, cache)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	i := slices.IndexFunc(passes, func(pass PassRecord) bool { return pass.PassID == passID })
+	i := slices.IndexFunc(passes, func(pass scanbase.PassRecord) bool { return pass.PassID == passID })
 	if i < 0 {
-		return nil, &scanbase.DrilldownReject{Code: policycode.ScanPassNotFound, Data: map[string]any{"pass_id": passID}}
+		return nil, nil, &scanbase.DrilldownReject{Code: policycode.ScanPassNotFound, Data: map[string]any{"pass_id": passID}}
+	}
+	incomplete, err := p.unrecordedRoots(ctx, scope, passID)
+	if err != nil {
+		return nil, nil, err
 	}
 	allScans, err := p.Passes.PassScans(ctx, passID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	scans, withheld := visible.Scans(allScans)
+	owed, err := passes[i].OwedScans(scope.RootID, scans)
+	if err != nil {
+		return nil, nil, err
+	}
+	incomplete = append(incomplete, scanGaps(scope.RootID, withheld, scans, owed)...)
 	covered, err := scanbase.AnswerPassRoot(passID, passes[i].WantedScanners(scope.RootID), scans)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	answer := answerScope{complete: covered.Complete && !withheld && !slices.ContainsFunc(scans, countsUnchecked), withheld: withheld}
-	digest := scope.proofDigest(answer, Proof{
+	digest := scope.proofDigest(answer, scanbase.PassProof{
 		Operation:         "scan_totals_for_pass",
 		ResultDigest:      covered.ResultDigest,
 		PassID:            passID,
@@ -174,38 +187,35 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, c
 		}
 	}
 	var rows []recordrelations.ScanTotalsForPassRow
-	started := map[string]bool{}
 	for _, s := range scans {
-		started[s.ScannerID] = true
 		for _, c := range severityCounts(s) {
 			rows = append(rows, row(s.ID, s.ScannerID, string(s.Status), c))
 		}
 	}
-	unstarted := slices.DeleteFunc(slices.Clone(covered.Missing), func(scanner string) bool { return started[scanner] })
-	if len(unstarted) == 0 {
-		return rows, nil
+	if len(owed) == 0 {
+		return rows, incomplete, nil
 	}
 	phases, err := p.unstartedPhases(ctx, scope, passes[i])
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	for _, scanner := range unstarted {
-		phase := phases(scanner)
+	for _, s := range owed {
+		phase := phases(s.ScannerID)
 		state := api.CodeScanStatusPending
 		if phase == api.FullPassMemberNotStarted {
 			state = api.CodeScanStatusCanceled
 		}
-		r := row("", scanner, string(state), severityCount{})
+		r := row("", s.ScannerID, string(state), severityCount{})
 		r.PassPhase = stringPtr(string(phase))
 		rows = append(rows, r)
 	}
-	return rows, nil
+	return rows, incomplete, nil
 }
 
 // unstartedPhases reports where a scanner without a scan of this root stands.
 // Only the pass's own root records what each scanner waits for; on another
 // root a scanner waits until the pass ends without it.
-func (p *Provider) unstartedPhases(ctx context.Context, scope RootScope, pass PassRecord) (func(scanner string) api.FullPassMemberPhase, error) {
+func (p *Provider) unstartedPhases(ctx context.Context, scope RootScope, pass scanbase.PassRecord) (func(scanner string) api.FullPassMemberPhase, error) {
 	fullPass, err := p.Passes.FullPass(ctx, pass.PassID)
 	if err != nil {
 		return nil, err
@@ -226,52 +236,56 @@ func (p *Provider) unstartedPhases(ctx context.Context, scope RootScope, pass Pa
 	}, nil
 }
 
-func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]recordrelations.ScanComparisonRow, error) {
+func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]recordrelations.ScanComparisonRow, []recordrelations.Incomplete, error) {
 	if p.Coordinator == nil {
-		return nil, fmt.Errorf("scan coordinator not configured")
+		return nil, nil, fmt.Errorf("scan coordinator not configured")
 	}
 	visible, err := scope.inventory(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	newScanID := reqString(req, "new_scan_id")
 	oldScanID := reqString(req, "old_scan_id")
 
 	newPassID, newAllowed, err := p.matchAuthorizedPassForScan(ctx, scope, cache, newScanID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	newRec, err := p.Coordinator.Get(ctx, newScanID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if newRec == nil {
-		return nil, &scanbase.CompareReject{Code: policycode.ScanCompareNewNotFound, Data: map[string]any{"new_scan_id": newScanID}}
+		return nil, nil, &scanbase.CompareReject{Code: policycode.ScanCompareNewNotFound, Data: map[string]any{"new_scan_id": newScanID}}
 	}
 	if !newAllowed || newRec.CanonicalPath != scope.CanonicalPath {
-		return nil, &scanbase.CompareReject{Code: policycode.ScanCompareProjectMismatch, Data: map[string]any{"new_scan_id": newScanID}}
+		return nil, nil, &scanbase.CompareReject{Code: policycode.ScanCompareProjectMismatch, Data: map[string]any{"new_scan_id": newScanID}}
 	}
 	resolvedOld, err := scanbase.ResolveCompareBaseline(ctx, p.Coordinator, oldScanID, newScanID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	_, oldAllowed, err := p.matchAuthorizedPassForScan(ctx, scope, cache, resolvedOld)
+	oldPassID, oldAllowed, err := p.matchAuthorizedPassForScan(ctx, scope, cache, resolvedOld)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	oldRec, err := p.Coordinator.Get(ctx, resolvedOld)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if oldRec == nil {
-		return nil, &scanbase.CompareReject{Code: policycode.ScanCompareOldNotFound, Data: map[string]any{"old_scan_id": resolvedOld}}
+		return nil, nil, &scanbase.CompareReject{Code: policycode.ScanCompareOldNotFound, Data: map[string]any{"old_scan_id": resolvedOld}}
 	}
 	if !oldAllowed || oldRec.CanonicalPath != scope.CanonicalPath {
-		return nil, &scanbase.CompareReject{Code: policycode.ScanCompareProjectMismatch, Data: map[string]any{"old_scan_id": resolvedOld}}
+		return nil, nil, &scanbase.CompareReject{Code: policycode.ScanCompareProjectMismatch, Data: map[string]any{"old_scan_id": resolvedOld}}
 	}
 	cmpResult, err := p.Coordinator.Compare(ctx, resolvedOld, newScanID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	unrecorded, err := p.unrecordedRoots(ctx, scope, newPassID, oldPassID)
+	if err != nil {
+		return nil, nil, err
 	}
 	_, newWithheld := visible.Scan(*newRec)
 	_, oldWithheld := visible.Scan(*oldRec)
@@ -311,36 +325,40 @@ func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, cach
 	appendBucket("resolved", cmpResult.ResolvedFindings)
 	appendBucket("persisted", cmpResult.PersistedFindings)
 
-	digest := scope.proofDigest(answer, Proof{
+	incomplete := append(unrecorded, scanGaps(scope.RootID, answer.withheld, []api.CodeScan{*newRec, *oldRec}, nil)...)
+	if cmpResult.Truncated {
+		incomplete = append(incomplete, recordrelations.Incomplete{Reason: recordrelations.ReasonBudget, Subject: scope.RootID, Count: 1})
+	}
+	digest := scope.proofDigest(answer, scanbase.PassProof{
 		Operation:      "scan_comparison",
-		ResultDigest:   ComputeResultDigest("scan_comparison", canonical...),
+		ResultDigest:   scanbase.ComputeResultDigest("scan_comparison", canonical...),
 		PassID:         newPassID,
 		BaselineScanID: resolvedOld,
 	})
 	for i := range rows {
 		rows[i].ProofDigest = digest
 	}
-	return rows, nil
+	return rows, incomplete, nil
 }
 
 // readScanAccounting is a pure read-only preview of workflow scan accounting
 // scoped to this root before computing rows. It records nothing; accounting is
 // recorded only by the workflow gate's host action.
-func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, sessionID string, req recordrelations.Request) ([]recordrelations.ScanAccountingRow, error) {
+func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, cache *statementScopeCache, sessionID string, req recordrelations.Request) ([]recordrelations.ScanAccountingRow, []recordrelations.Incomplete, error) {
 	if p.Accounting == nil || strings.TrimSpace(sessionID) == "" {
-		return nil, ErrScanAccountingNotInWorkflow
+		return nil, nil, ErrScanAccountingNotInWorkflow
 	}
 	selector, err := parseSelectorArg(reqString(req, "selector"))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	visible, err := scope.inventory(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	preview, err := p.Accounting.PreviewAccounting(ctx, sessionID, visible, selector, reqString(req, "inventory_revision"))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	canonical := make([]string, 0, len(preview.Rows))
 	rows := make([]recordrelations.ScanAccountingRow, 0, len(preview.Rows))
@@ -360,11 +378,15 @@ func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, sess
 			IsSubtotal:       boolInt64(preview.IsSubtotal),
 		})
 	}
-	proof := Proof{
+	run, err := p.runPasses(ctx, scope, cache, preview.Scans)
+	if err != nil {
+		return nil, nil, err
+	}
+	proof := scanbase.PassProof{
 		Operation:         "scan_accounting",
-		ResultDigest:      ComputeResultDigest("scan_accounting", canonical...),
+		ResultDigest:      scanbase.ComputeResultDigest("scan_accounting", canonical...),
 		Audience:          scope.Audience,
-		PassID:            preview.PassID,
+		PassID:            run.newestPassID(),
 		RootID:            scope.RootID,
 		RootIncarnation:   scope.RootIncarnation,
 		InventoryRevision: preview.InventoryRevision,
@@ -372,9 +394,31 @@ func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, sess
 		Withheld:          preview.Withheld,
 		IsSubtotal:        preview.IsSubtotal,
 	}
-	digest := ComputeProofDigest(proof)
+	digest := scanbase.ComputeProofDigest(proof)
 	for i := range rows {
 		rows[i].ProofDigest = digest
 	}
-	return rows, nil
+	gaps, err := p.runGaps(ctx, scope, run)
+	if err != nil {
+		return nil, nil, err
+	}
+	return rows, append(gaps, detailGaps(scope.RootID, preview.Withheld, preview.Scans)...), nil
 }
+
+// AccountingNotInWorkflowError is a typed coded error for scan_accounting()
+// outside an active workflow run.
+type AccountingNotInWorkflowError struct{}
+
+func (e *AccountingNotInWorkflowError) Error() string {
+	return policycode.ScanAccountingNotInWorkflow.String()
+}
+func (e *AccountingNotInWorkflowError) RejectCode() policycode.Code {
+	return policycode.ScanAccountingNotInWorkflow
+}
+func (e *AccountingNotInWorkflowError) RejectData() map[string]any {
+	return map[string]any{"reason": "no_active_workflow_run"}
+}
+
+// ErrScanAccountingNotInWorkflow is returned when scan_accounting() is
+// queried outside an active workflow run.
+var ErrScanAccountingNotInWorkflow error = &AccountingNotInWorkflowError{}

@@ -9,8 +9,23 @@ from unittest.mock import patch
 
 from ci_policy import go_retry
 from ci_policy import hosted_plan, impact, ready_scope
+from verification_tests.ci import workflows
 
 ROOT = Path(__file__).resolve().parents[3]
+
+
+def cache_input_profiles():
+    name = "setup-verification"
+    defaults = workflows.load(f".github/actions/{name}/action.yml")["inputs"]
+    for setup in workflows.workflow("build-caches").jobs["verification"].steps:
+        if setup.action() != f"./.github/actions/{name}":
+            continue
+        inputs = {key: spec.get("default") for key, spec in defaults.items()}
+        context = {"inputs": inputs | setup.inputs}
+        for step in workflows.action(name):
+            if "CI_INPUT_PROFILE" in step.env and step.invokes("setup-dev", "--ci-inputs"):
+                if workflows.truthy(workflows.evaluate(step.condition or "true", context)):
+                    yield workflows.render(step.env["CI_INPUT_PROFILE"], context)
 
 
 class AnalysisSetupTests(unittest.TestCase):
@@ -45,8 +60,9 @@ class AnalysisSetupTests(unittest.TestCase):
             cargo = [f"cargo fetch --locked --manifest-path {root / 'lycaon' / 'internal' / crate / 'native/Cargo.toml'}"
                      for crate in ("documentcore", "decide")]
             verification = [*common, sqlc, "coverage_changes python --provision", *cargo]
+            cache_profile, = cache_input_profiles()
             cases = [([], 0, verification), (["verification"], 0, verification),
-                     (["go-tests"], 0, [*common, sqlc, *cargo]), (["analysis"], 0, analysis),
+                     ([cache_profile], 0, [*common, sqlc, *cargo]), (["analysis"], 0, analysis),
                      (["unknown"], 2, []), (["analysis", "extra"], 2, [])]
             for args, code, expected in cases:
                 with self.subTest(args=args):

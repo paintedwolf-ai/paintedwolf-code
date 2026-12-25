@@ -13,20 +13,28 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 type stubDeclExtractor struct {
 	version string
 	calls   atomic.Int64
 	extract func(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction
+	// afterRead runs once a file's bytes are read, before its declarations
+	// are checked again and published.
+	afterRead func(relPath string)
 }
 
 func (e *stubDeclExtractor) ParserVersion() string { return e.version }
 
 func (e *stubDeclExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	e.calls.Add(1)
+	if e.afterRead != nil {
+		e.afterRead(relPath)
+	}
 	if e.extract != nil {
 		return e.extract(ctx, relPath, content)
 	}
@@ -335,11 +343,32 @@ func TestDeclarationsParserVersionUpgradeDiscardsStaleRows(t *testing.T) {
 	}
 }
 
-func TestDeclarationsBackgroundWarmCoalescing(t *testing.T) {
+// A warm-only caller has its own live search to fall back on, so it must never
+// wait for a walk of a folder the catalog cannot vouch for.
+func TestDeclarationsWarmOnlyNeverWalksAnUnprovenFolder(t *testing.T) {
 	cat := newTestDeclCatalog(t)
-	rootDir := t.TempDir()
-	root := Root{ID: "r1", Path: rootDir}
-	writeDeclFile(t, rootDir, "bg.go", "DECL function BackgroundSym\n")
+	root := Root{ID: "r-unproven", Path: t.TempDir()}
+	writeDeclFile(t, root.Path, "a.go", "DECL function Held\n")
+	q := DeclarationQuery{ProjectID: "p1", Root: root, Extractor: &stubDeclExtractor{version: "test-v1"}}
+	walked, err := cat.Trees.EnumerateDeclarations(t.Context(), q)
+	testutil.FailErr(t, "fill the inventory", err)
+	if walked.TreeWalks != 1 || len(walked.Rows) != 1 {
+		t.Fatalf("filling = %+v, want one walk and one row", walked)
+	}
+	q.WarmOnly = true
+	walks := workcount.For("catalog_declaration_tree_walks")
+	before := walks.Count(root.ID)
+	held, err := cat.Trees.EnumerateDeclarations(t.Context(), q)
+	testutil.FailErr(t, "warm only", err)
+	if !held.Incomplete || len(held.Rows) != 0 || walks.Count(root.ID) != before {
+		t.Fatalf("warm only = %+v, want no answer and no walk", held)
+	}
+}
+
+func TestDeclarationsBackgroundWarmCoalescing(t *testing.T) {
+	cat, root, startWatch := newTestCatalogWithWatch(t, "r1")
+	writeDeclFile(t, root.Path, "bg.go", "DECL function BackgroundSym\n")
+	startWatch()
 
 	ctx := t.Context()
 	started := make(chan (<-chan struct{}), 1)
@@ -367,7 +396,7 @@ func TestDeclarationsBackgroundWarmCoalescing(t *testing.T) {
 	q := DeclarationQuery{ProjectID: "p1", Root: root, Extractor: ext, WarmOnly: true}
 	pending, err := cat.Trees.EnumerateDeclarations(ctx, q)
 	testutil.FailErr(t, "warm while extracting", err)
-	if !pending.Incomplete || !slices.Contains(pending.IncompleteReasons, "warm_only_warming") || len(pending.Rows) != 0 || pending.FilesScanned != 0 {
+	if !pending.Incomplete || !slices.Contains(pending.IncompleteReasons, declindex.ReasonWarming) || len(pending.Rows) != 0 || pending.FilesScanned != 0 {
 		t.Fatalf("warm query exposed in-flight work: %+v", pending)
 	}
 
@@ -507,35 +536,44 @@ func (e *versionedDeclExtractor) ExtractDeclarations(_ context.Context, _ string
 	return base
 }
 
-func TestDeclarationStoreFenceBindingsConcurrency(t *testing.T) {
-	ctx := context.Background()
+func TestDeclarationsAnswerOnlyOutsideAFence(t *testing.T) {
+	ctx := t.Context()
 	cat := newTestDeclCatalog(t)
 	rootDir := t.TempDir()
 	root := Root{ID: "r1", Path: rootDir}
 	writeDeclFile(t, rootDir, "a.go", "DECL function Alpha\n")
+	enumerate := func() (declindex.DeclarationResult, error) {
+		return cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+			ProjectID: "p1", Root: root, Extractor: &versionedDeclExtractor{version: "v2", suffix: "_V2"},
+		})
+	}
+	complete := func(res declindex.DeclarationResult, err error) bool {
+		return err == nil && !res.Incomplete && len(res.Rows) == 1 && res.Rows[0].Name == "Alpha_V2"
+	}
 
-	extV2 := &versionedDeclExtractor{version: "v2", suffix: "_V2"}
-
-	// Concurrent FenceBindings and EnumerateDeclarations must be race-free
-	// and never deadlock.
-	var fenceWG sync.WaitGroup
-	fenceWG.Add(2)
-	go func() {
-		defer fenceWG.Done()
+	var wg sync.WaitGroup
+	wg.Go(func() {
 		for range 8 {
-			rel, fErr := cat.Trees.FenceBindings(ctx, "p1", []string{rootDir})
-			if fErr == nil && rel != nil {
-				rel()
+			release, err := cat.Trees.FenceBindings(ctx, "p1", []string{rootDir})
+			if err != nil {
+				t.Errorf("fence: %v", err)
+				return
+			}
+			if res, err := enumerate(); !errors.Is(err, pagedview.ErrExpired) {
+				t.Errorf("fenced folder answered %+v, %v", res.Rows, err)
+			}
+			release()
+		}
+	})
+	wg.Go(func() {
+		for range 8 {
+			if res, err := enumerate(); !errors.Is(err, pagedview.ErrExpired) && !complete(res, err) {
+				t.Errorf("answer beside a fence = %+v, %v", res, err)
 			}
 		}
-	}()
-	go func() {
-		defer fenceWG.Done()
-		for range 8 {
-			_, _ = cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-				ProjectID: "p1", Root: root, Extractor: extV2,
-			})
-		}
-	}()
-	fenceWG.Wait()
+	})
+	wg.Wait()
+	if res, err := enumerate(); !complete(res, err) {
+		t.Fatalf("after the last fence = %+v, %v", res, err)
+	}
 }

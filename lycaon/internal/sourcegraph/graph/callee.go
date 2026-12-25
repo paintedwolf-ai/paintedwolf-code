@@ -219,7 +219,7 @@ func (s *Source) filter(ctx context.Context, ready rows, name string) (relation.
 					s.rollback(mark)
 					return relation.Snapshot{}, err
 				}
-				target := row[1].(string)
+				target := row[callCallee].(string)
 				projected[target] = append(projected[target], row)
 			}
 			s.compact.byTarget = projected

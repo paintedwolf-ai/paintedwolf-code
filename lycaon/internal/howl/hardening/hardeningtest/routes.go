@@ -92,19 +92,6 @@ func (r *Registry) Register(route Route) error {
 	return nil
 }
 
-// Routes returns all registered routes in canonical catalog order.
-func (r *Registry) Routes() []Route {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	out := make([]Route, 0, len(r.routes))
-	for _, id := range AllRouteIDs() {
-		if route, ok := r.routes[id]; ok {
-			out = append(out, route)
-		}
-	}
-	return out
-}
-
 // RequireExactActive asserts that r holds exact 1-to-1 coverage of expected:
 // every expected active route must be registered and no unexpected route may
 // be present. Removing any active route fails.

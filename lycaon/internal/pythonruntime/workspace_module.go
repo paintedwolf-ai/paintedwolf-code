@@ -2,6 +2,10 @@ package pythonruntime
 
 const WorkspaceMount = "/.pw_workspace"
 
+// DatabaseModule is the standard-library module that opens session databases
+// in Python.
+const DatabaseModule = "sqlite3"
+
 // WorkspaceAvailable requires the native runtime and its trusted bootstrap.
 func (r *NativeEngineRuntime) WorkspaceAvailable() bool {
 	if r == nil {
@@ -17,7 +21,7 @@ func (r *NativeEngineRuntime) WorkspaceAvailable() bool {
 // checks these names directly using the project's own case semantics.
 func WorkspaceImportCandidates() []string {
 	var names []string
-	for _, module := range []string{"sqlite3", "os", "pathlib"} {
+	for _, module := range []string{DatabaseModule, "os", "pathlib"} {
 		names = append(names, module, module+".py", module+".pyc")
 	}
 	return names

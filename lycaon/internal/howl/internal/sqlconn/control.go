@@ -73,54 +73,18 @@ func LimitRows(c *sql.Conn, limit int) error {
 	return Access(c, func(raw Control) error { raw.SetRawRowLimit(limit); return nil })
 }
 
-// After schedules a one-shot statement deadline, returning a channel that
-// fires when limit elapses and a stop function that releases the timer.
-type After func(limit time.Duration) (<-chan time.Time, func())
-
 // Meter covers preparation, reprepare, every fetch and finalization. The
 // callback must close every result set before returning the connection.
 func Meter(ctx context.Context, c *sql.Conn, limit time.Duration, fn func(context.Context) error) error {
-	return meter(ctx, c, MaxTicks, limit, nil, fn)
+	return meter(ctx, c, MaxTicks, limit, fn)
 }
 
-// MeterWithClock is Meter driven by after when non-nil, or the wall clock when nil.
-func MeterWithClock(ctx context.Context, c *sql.Conn, limit time.Duration, after After, fn func(context.Context) error) error {
-	return meter(ctx, c, MaxTicks, limit, after, fn)
-}
-
-func meter(ctx context.Context, c *sql.Conn, ticks int32, limit time.Duration, after After, fn func(context.Context) error) (err error) {
+func meter(ctx context.Context, c *sql.Conn, ticks int32, limit time.Duration, fn func(context.Context) error) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	var limited context.Context
-	if after == nil {
-		var cancel context.CancelFunc
-		limited, cancel = context.WithTimeout(ctx, limit)
-		defer cancel()
-	} else {
-		var cancelCause context.CancelCauseFunc
-		limited, cancelCause = context.WithCancelCause(ctx)
-		ch, stop := after(limit)
-		done := make(chan struct{})
-		exited := make(chan struct{})
-		go func() {
-			defer close(exited)
-			select {
-			case <-ch:
-				cancelCause(context.DeadlineExceeded)
-			case <-done:
-			case <-limited.Done():
-			}
-		}()
-		defer func() {
-			close(done)
-			if stop != nil {
-				stop()
-			}
-			<-exited
-			cancelCause(nil)
-		}()
-	}
+	limited, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
 	var spent atomic.Int32
 	spent.Store(1)
 	if err := Access(c, func(raw Control) error {
@@ -131,9 +95,10 @@ func meter(ctx context.Context, c *sql.Conn, ticks int32, limit time.Duration, a
 	}
 	defer func() {
 		clearErr := Access(c, func(raw Control) error { raw.SetStatementProgress(nil); return nil })
-		if spent.Load() >= ticks {
+		// A limit names why the work stopped. Work that finished stays done.
+		if err != nil && spent.Load() >= ticks {
 			err = ErrBudget
-		} else if e := context.Cause(limited); e != nil {
+		} else if e := limited.Err(); err != nil && e != nil {
 			err = e
 		}
 		if clearErr != nil {
@@ -141,6 +106,38 @@ func meter(ctx context.Context, c *sql.Conn, ticks int32, limit time.Duration, a
 		}
 	}()
 	return fn(limited)
+}
+
+// Change runs a statement that changes the connection itself: its transaction,
+// its attached databases or the schema of a new file. Once it has begun it runs
+// to its end: the driver answers that the context ended even if the statement
+// took effect, and the host must know which.
+func Change(ctx context.Context, c interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, statement string, args ...any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, err := c.ExecContext(context.WithoutCancel(ctx), statement, args...)
+	return err
+}
+
+// Serialize returns the main database of db as the bytes of its file.
+func Serialize(ctx context.Context, db *sql.DB) (content []byte, err error) {
+	c, err := db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, c.Close()) }()
+	err = c.Raw(func(raw any) (err error) {
+		s, ok := raw.(interface{ Serialize() ([]byte, error) })
+		if !ok {
+			return errors.New("managed SQLite driver unavailable")
+		}
+		content, err = s.Serialize()
+		return err
+	})
+	return content, err
 }
 
 func Lex(c *sql.Conn, sql string) (tokens []string, complete bool, err error) {

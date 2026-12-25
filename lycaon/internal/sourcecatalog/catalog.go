@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
-	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/workscope"
 )
@@ -94,7 +93,6 @@ type Catalog struct {
 	build       func(context.Context, []Root, walkPolicy) (Snapshot, error)
 	onJoinWait  func()
 	Literals    *LiteralSearch
-	Captures    *navcapture.CaptureIndex
 }
 
 type scopeRegistration struct {
@@ -149,7 +147,6 @@ func New() *Catalog {
 	catalog.Trees = &TreeStores{broker: backgroundwork.Process(), limit: defaultRootRecordLimit + defaultScopedRecordLimit}
 	catalog.Directories = &Directories{trees: catalog.Trees}
 	catalog.Trees.Directories = catalog.Directories
-	catalog.Captures = navcapture.NewCaptureIndex(catalog.Literals, backgroundwork.Process(), 0, 0)
 	return catalog
 }
 
@@ -276,7 +273,6 @@ type DeclarationQuery struct {
 	Extractor        declindex.DeclarationExtractor
 	Admits           func(relPath string) bool
 	AdmitsDir        func(relPath string) bool
-	AdmitsCacheKey   string
 	MaxFilesPerBatch int
 	MaxFileBytes     int64
 	WarmOnly         bool
@@ -451,21 +447,20 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 		capturedIdentity += policy.scope.Identity()
 	}
 	return declindex.Query{
-		ProjectID:      req.ProjectID,
-		RootID:         root.ID,
-		RootPath:       root.Path,
-		Scope:          toDeclScope(req.Scope),
-		SubtreePrefix:  req.SubtreePrefix,
-		Name:           req.Name,
-		Prefix:         req.Prefix,
-		Subseq:         req.Subseq,
-		FoldCase:       req.FoldCase,
-		Drafts:         req.Drafts,
-		Extractor:      req.Extractor,
-		Admits:         req.Admits,
-		AdmitsDir:      req.AdmitsDir,
-		AdmitsCacheKey: req.AdmitsCacheKey,
-		Boundary:       policy.boundaryPath,
+		ProjectID:     req.ProjectID,
+		RootID:        root.ID,
+		RootPath:      root.Path,
+		Scope:         toDeclScope(req.Scope),
+		SubtreePrefix: req.SubtreePrefix,
+		Name:          req.Name,
+		Prefix:        req.Prefix,
+		Subseq:        req.Subseq,
+		FoldCase:      req.FoldCase,
+		Drafts:        req.Drafts,
+		Extractor:     req.Extractor,
+		Admits:        req.Admits,
+		AdmitsDir:     req.AdmitsDir,
+		Boundary:      policy.boundaryPath,
 		OpenCleanIndex: func(openCtx context.Context) (declindex.CleanIndex, bool) {
 			// A subtree catalog settles its own epoch. It cannot prove an
 			// advance of the attached root before observer delivery.
@@ -565,27 +560,6 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 	}
 	root := cleaned[0]
 	return c.declManager().Enumerate(ctx, rootKey(req.ProjectID, root), c.toDeclQuery(ctx, req, root))
-}
-
-// QueryWarmDeclarationsWithSummary serves a single-snapshot warm declaration
-// aggregate summary and matching prefix rows when the root is already warm and clean.
-func (c *TreeStores) QueryWarmDeclarationsWithSummary(
-	ctx context.Context,
-	req DeclarationQuery,
-	extFields, lineNumber bool,
-) (declindex.WarmDeclarationPrefixResult, bool, error) {
-	if err := ctx.Err(); err != nil {
-		return declindex.WarmDeclarationPrefixResult{}, false, err
-	}
-	if c == nil {
-		return declindex.WarmDeclarationPrefixResult{}, false, nil
-	}
-	cleaned, err := cleanRoots([]Root{req.Root})
-	if err != nil {
-		return declindex.WarmDeclarationPrefixResult{}, false, err
-	}
-	root := cleaned[0]
-	return c.declManager().QueryWarmWithSummary(ctx, rootKey(req.ProjectID, root), c.toDeclQuery(ctx, req, root), extFields, lineNumber)
 }
 
 func (c *TreeStores) invalidateDeclarations(rootPath string, paths []string) {

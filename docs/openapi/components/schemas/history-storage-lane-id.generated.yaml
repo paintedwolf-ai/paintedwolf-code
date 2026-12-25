@@ -36,3 +36,4 @@ components:
         - debug_logs
         - scan_scratch
         - session_scratch
+        - investigations

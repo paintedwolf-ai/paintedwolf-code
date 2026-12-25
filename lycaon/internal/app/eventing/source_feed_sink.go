@@ -41,16 +41,30 @@ func (f outboxSourceFeed) key(ctx context.Context, ev api.SourceChangesEvent) ev
 	return key
 }
 
+// sourceChangesFacet names every fact only this event carries, because the hub
+// keeps just the latest pending event per facet. Repeated changes of one path
+// share a facet: the path's latest state replaces the earlier ones.
 func sourceChangesFacet(ev api.SourceChangesEvent) string {
-	prefix := string(ev.WorkspaceKind) + "\x00" + ev.WorkspaceID
+	facet := string(ev.WorkspaceKind) + "\x00" + ev.WorkspaceID
+	if ev.Resync {
+		facet += "\x00resync"
+	}
+	if ev.GitChanged {
+		facet += "\x00git"
+	}
 	if len(ev.Changes) == 1 {
-		return prefix + "\x00" + ev.Changes[0].RootID + "\x00" + ev.Changes[0].Path
+		change := ev.Changes[0]
+		facet += "\x00" + change.RootID + "\x00" + change.Path
+		if change.FromPath != "" {
+			facet += "\x00" + change.FromRootID + "\x00" + change.FromPath
+		}
+		return facet
 	}
 	digest := sha256.New()
 	for _, change := range ev.Changes {
-		_, _ = digest.Write([]byte(change.RootID + "\x00" + change.Path + "\x00" + string(change.Op) + "\x00"))
+		_, _ = digest.Write([]byte(change.RootID + "\x00" + change.Path + "\x00" + change.FromRootID + "\x00" + change.FromPath + "\x00" + string(change.Op) + "\x00"))
 	}
-	return prefix + "\x00batch\x00" + hex.EncodeToString(digest.Sum(nil))[:16]
+	return facet + "\x00batch\x00" + hex.EncodeToString(digest.Sum(nil))[:16]
 }
 
 var _ sourcefeed.Sink = outboxSourceFeed{}

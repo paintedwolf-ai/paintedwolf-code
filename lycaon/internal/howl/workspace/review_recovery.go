@@ -23,9 +23,9 @@ func (r *Reviews) Reconcile(ctx context.Context, id, digest string, observe Obse
 	}
 	defer d.deciding.Delete(id)
 	defer r.Close()
-	item, err := r.get(ctx, id)
-	if err != nil || item.Digest != digest {
-		return Review{}, ErrUnavailable
+	item, err := r.stored(ctx, id, digest)
+	if err != nil {
+		return Review{}, err
 	}
 	from := item.State
 	switch from {

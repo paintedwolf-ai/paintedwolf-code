@@ -24,7 +24,6 @@ type ScopedInventory struct {
 // InventoryPreview is one reader's accounting of one root in a workflow run.
 type InventoryPreview struct {
 	ScopedInventory
-	PassID           string
 	WorkflowRevision int64
 	ScopeComplete    bool
 	IsSubtotal       bool
@@ -124,9 +123,6 @@ func (m *InventoryAccounting) PreviewAccounting(ctx context.Context, sessionID s
 		Groups:           accountRows(scanfindings.InventoryGroups(scanfindings.InventoryFindings(scoped.Scans)), account, candidate, selector),
 	}
 	for _, sc := range scoped.Scans {
-		if out.PassID == "" {
-			out.PassID = sc.AssessmentID
-		}
 		out.ScopeComplete = out.ScopeComplete && sc.CoverageStatus == api.ScanCoverageComplete
 	}
 	out.IsSubtotal = !out.ScopeComplete || len(scoped.Scans) < len(inventory.Scans)

@@ -26,10 +26,10 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       database_statement: 1
-      database_relation: observation_lines
-      records_required: handle_id
-      records_example: "SELECT r.* FROM (SELECT handle_id AS v0 FROM observations WHERE handle_id IS NOT NULL ORDER BY created_at DESC LIMIT 1) AS s0 CROSS JOIN observation_lines AS r WHERE r.handle_id = s0.v0 LIMIT 20"
-      database_discovery: '"$db/records.db"'
+      database_relation: source_diff
+      records_required: path
+      records_example: "SELECT r.* FROM (SELECT path AS v0, parent_version_id AS v1, version_id AS v2 FROM source_changes WHERE path IS NOT NULL AND parent_version_id IS NOT NULL AND version_id IS NOT NULL ORDER BY seq DESC LIMIT 1) AS s0 CROSS JOIN source_diff AS r WHERE r.path = s0.v0 AND r.base_version_id = s0.v1 AND r.head_version_id = s0.v2 LIMIT 20"
+      database_discovery: '"$db/app.db"'
       program_effects_final: true
       program_completed_effects: 0
       program_uncertain_effects: 0
@@ -41,6 +41,7 @@ x-paintedwolf-scenarios:
       database_relation: scan_comparison
       records_required: new_scan_id
       records_example: "SELECT r.* FROM (SELECT scan_id AS v0 FROM scan_runs WHERE scan_id IS NOT NULL ORDER BY started_at DESC LIMIT 1) AS s0 CROSS JOIN scan_comparison AS r WHERE r.new_scan_id = s0.v0 LIMIT 20"
+      database_discovery: '"$db/app.db"'
       program_effects_final: true
       program_completed_effects: 1
       program_uncertain_effects: 0

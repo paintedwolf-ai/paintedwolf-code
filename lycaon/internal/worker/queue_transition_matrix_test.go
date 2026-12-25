@@ -59,9 +59,6 @@ var queueStatusTransitions = map[string]queueStatusTransition{
 	"Cancel": func(ctx context.Context, q worker.WorkerQueue, jobID string, _ *api.WorkerTask) (bool, error) {
 		return false, q.Cancel(ctx, jobID, &api.WorkerResult{Status: "canceled"})
 	},
-	"CancelTransition": func(ctx context.Context, q worker.WorkerQueue, jobID string, _ *api.WorkerTask) (bool, error) {
-		return q.CancelTransition(ctx, jobID, &api.WorkerResult{Status: "canceled"})
-	},
 	"FinishCanceled": func(ctx context.Context, q worker.WorkerQueue, jobID string, _ *api.WorkerTask) (bool, error) {
 		return false, q.FinishCanceled(ctx, jobID, &api.WorkerResult{Status: "canceled"})
 	},
@@ -202,18 +199,9 @@ func TestNonTerminalWorkerStatusesCancel(t *testing.T) {
 		}
 		t.Run(string(status), func(t *testing.T) {
 			queue, tasks, jobID := seedTaskWithStatus(t, status)
-			won, err := queue.CancelTransition(t.Context(), jobID, &api.WorkerResult{Status: "canceled"})
-			testutil.FailErr(t, "cancel", err)
-			if !won {
-				t.Fatalf("cancel transition lost on non-terminal status %s", status)
-			}
+			testutil.FailErr(t, "cancel", queue.Cancel(t.Context(), jobID, &api.WorkerResult{Status: "canceled"}))
 			if got := matrixTask(t, tasks, jobID).Status; got != api.WorkerStatusCanceled {
 				t.Fatalf("cancel left %s at %s", status, got)
-			}
-			wonAgain, err := queue.CancelTransition(t.Context(), jobID, &api.WorkerResult{Status: "canceled"})
-			testutil.FailErr(t, "second cancel", err)
-			if wonAgain {
-				t.Fatalf("second cancel transition won on already-canceled job")
 			}
 		})
 	}

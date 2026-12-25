@@ -153,7 +153,7 @@ func TestReclaimScratchKeepsChatsWithATurnInFlight(t *testing.T) {
 
 	turn := f.mgr.Runner.Execution.Prompt.Acquire(f.worker.ID)
 	turn.Lock()
-	err = f.mgr.Runner.Execution.ReclaimScratch(t.Context())
+	err = f.mgr.Runner.Execution.ReclaimScratch(t.Context(), scratch.WorkFiles)
 	turn.Unlock()
 	testutil.FailErr(t, "reclaim scratch", err)
 
@@ -334,10 +334,12 @@ func TestTurnClockRestoresFromTheStoreAfterRestart(t *testing.T) {
 	t.Cleanup(func() { progress.ForgetClock(root.ID) })
 	_, err = mgr.Submissions.Prompt(ctx, root.ID, "hello")
 	testutil.FailErr(t, "run user prompt", err)
-	before := mgr.Runner.Clocks.Read(ctx, root.ID)
+	before, err := mgr.Runner.Clocks.Read(ctx, root.ID)
+	testutil.FailErr(t, "read running clock", err)
 
 	progress.ForgetClock(root.ID)
-	after := mgr.Runner.Clocks.Read(ctx, root.ID)
+	after, err := mgr.Runner.Clocks.Read(ctx, root.ID)
+	testutil.FailErr(t, "read restored clock", err)
 	if after.OpeningMessageID == "" || after.OpeningMessageID != before.OpeningMessageID {
 		t.Fatalf("restored clock = %+v, want turn %q", after, before.OpeningMessageID)
 	}

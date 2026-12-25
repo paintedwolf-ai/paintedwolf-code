@@ -172,7 +172,7 @@ func TestSuiteRetainsResultsAndStopsOnModelMismatch(t *testing.T) {
 			}
 			suite := &Suite{ID: "suite", Digest: "digest", root: root, Cases: []SuiteCase{{CorpusTask: CorpusTask{ID: "case", Prompt: "inspect"}, Project: ".", ReadOnly: true, Outcomes: []string{"Useful answer"}}}}
 			out := filepath.Join(t.TempDir(), "report.json")
-			opts := SuiteOptions{LiveOptions: LiveOptions{AllowLive: true, BaseURL: server.URL, Token: "fixture", CaptureDir: capture, Runs: 1, Timeout: time.Second}, Suite: suite, ExpectedModel: model, Label: "test", Output: out}
+			opts := SuiteOptions{LiveOptions: LiveOptions{AllowLive: true, BaseURL: server.URL, Token: "fixture", CaptureDir: capture, Runs: 1}, Suite: suite, ExpectedModel: model, Label: "test", Output: out}
 			report, err := RunSuite(t.Context(), opts)
 			if mismatch != (err != nil) {
 				t.Fatalf("run error = %v, mismatch=%v, cases=%+v", err, mismatch, report.Cases)

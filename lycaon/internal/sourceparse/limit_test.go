@@ -75,6 +75,7 @@ func runWithin(t *testing.T, w workspace, limit int64, sql string) limitRun {
 	retained := &capped{limit: 1 << 40}
 	cache := graph.NewCacheWithBudget(retained)
 	p := New()
+	ctx, parses := countParses(t.Context())
 	analysis := &share{account: budget}
 	r := inventory{area.Inventory{Scope: area.Scope{Project: "app", Session: "session", Actor: "owner"}, Roots: []area.Root{{ID: "fixture", Label: "sample", Visible: true, Authority: "visible"}}}}
 	directory := area.NewDirectory(filepath.Join(t.TempDir(), "private"), func() error { t.Error("attempted persistence"); return graph.ErrRevoked })
@@ -86,12 +87,12 @@ func runWithin(t *testing.T, w workspace, limit int64, sql string) limitRun {
 	})
 	testutil.FailErr(t, "workspace broker", err)
 	var out bytes.Buffer
-	res, runErr := shell.Run(t.Context(), shell.Invocation{Args: []string{"/db/sample.db", sql}, Stdout: &out, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: "1"})
+	res, runErr := shell.Run(ctx, shell.Invocation{Args: []string{"/db/sample.db", sql}, Stdout: &out, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: "1"})
 	for _, entry := range f.Entries() {
 		cache.Revoke(entry.Key)
 	}
 	testutil.FailErr(t, "release directory", directory.Close())
-	run := limitRun{status: res.Status, incomplete: res.IncompleteEvidence, kind: shell.Kind(runErr), peak: budget.peak, parses: int64(p.ParseCount()), held: budget.held, retired: retained.held, graphPeak: analysis.peak.Load()}
+	run := limitRun{status: res.Status, incomplete: res.IncompleteEvidence, kind: shell.Kind(runErr), peak: budget.peak, parses: int64(parses.Load()), held: budget.held, retired: retained.held, graphPeak: analysis.peak.Load()}
 	for line := range strings.Lines(out.String()) {
 		run.rows = append(run.rows, strings.TrimSpace(line))
 	}

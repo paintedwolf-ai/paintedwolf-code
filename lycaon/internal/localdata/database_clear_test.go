@@ -10,27 +10,31 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestOfflineClearPreservesOutputAndExports(t *testing.T) {
-	root := t.TempDir()
-	r, err := localdata.New(root)
-	testutil.FailErr(t, "registry", err)
-	retained := map[string]bool{
-		"exports/final.csv": true,
-		enginepaths.SessionOutputDirName + "/session/history":    true,
-		enginepaths.ScratchDirName + "/unexpected":               false,
-		enginepaths.SessionDatabaseDirName + "/session/state.db": false,
-		enginepaths.SessionDatabaseDirName + "/unknown/pending":  false,
+func TestOfflineClearRemovesOnlyItsOwnGroup(t *testing.T) {
+	clearedBy := map[string]string{
+		"exports/final.csv": "",
+		enginepaths.SessionOutputDirName + "/session/history":    "",
+		enginepaths.ScratchDirName + "/unexpected":               localdata.BucketSessionScratch,
+		enginepaths.SessionDatabaseDirName + "/session/state.db": localdata.BucketInvestigations,
+		enginepaths.SessionDatabaseDirName + "/unknown/pending":  localdata.BucketInvestigations,
 	}
-	for name := range retained {
-		p := filepath.Join(root, name)
-		testutil.FailErr(t, "folder", os.MkdirAll(filepath.Dir(p), 0700))
-		testutil.FailErr(t, "seed", os.WriteFile(p, []byte(name), 0600))
-	}
-	testutil.FailErr(t, "offline clear", r.ClearOne(t.Context(), localdata.BucketSessionScratch))
-	for name, keep := range retained {
-		b, err := os.ReadFile(filepath.Join(root, name))
-		if keep && (err != nil || string(b) != name) || !keep && !os.IsNotExist(err) {
-			t.Errorf("entry %s retained=%v, error %v", name, keep, err)
-		}
+	for _, bucket := range []string{localdata.BucketSessionScratch, localdata.BucketInvestigations} {
+		t.Run(bucket, func(t *testing.T) {
+			root := t.TempDir()
+			r, err := localdata.New(root)
+			testutil.FailErr(t, "registry", err)
+			for name := range clearedBy {
+				p := filepath.Join(root, name)
+				testutil.FailErr(t, "folder", os.MkdirAll(filepath.Dir(p), 0700))
+				testutil.FailErr(t, "seed", os.WriteFile(p, []byte(name), 0600))
+			}
+			testutil.FailErr(t, "offline clear", r.ClearOne(t.Context(), bucket))
+			for name, owner := range clearedBy {
+				b, err := os.ReadFile(filepath.Join(root, name))
+				if owner != bucket && (err != nil || string(b) != name) || owner == bucket && !os.IsNotExist(err) {
+					t.Errorf("clearing %s left %s as %q, error %v", bucket, name, b, err)
+				}
+			}
+		})
 	}
 }

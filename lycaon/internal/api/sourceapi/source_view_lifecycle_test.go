@@ -14,7 +14,9 @@ import (
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -32,10 +34,29 @@ func sourceViewErrorCode(t *testing.T, response *httptest.ResponseRecorder, stat
 
 func sourceViewFixtureProject(t *testing.T, server *Handler) *project.Project {
 	t.Helper()
+	return sourceViewFixtureProjectIn(t, server, ".")
+}
+
+func sourceViewFixtureProjectIn(t *testing.T, server *Handler, dir string) *project.Project {
+	t.Helper()
 	root := t.TempDir()
-	testutil.FailErr(t, "create file", os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0o600))
+	testutil.FailErr(t, "create directory", os.MkdirAll(filepath.Join(root, dir), 0o700))
+	testutil.FailErr(t, "create file", os.WriteFile(filepath.Join(root, dir, "main.go"), []byte("package main\n"), 0o600))
 	created, err := projecttest.CreateWithRoot(t.Context(), server.Workspace.ProjectRegistry, root)
 	testutil.FailErr(t, "create project", err)
+	// Retire inventory before TempDir removes its root.
+	t.Cleanup(func() {
+		ctx := context.Background()
+		server.Watch.background.Wait(ctx)
+		testutil.FailErr(t, "stop project watch", server.Watch.StopProjectWatch(ctx, created.ID))
+		testutil.FailErr(t, "drain watch", server.Watch.Wait(ctx))
+		current, err := server.Workspace.ProjectRegistry.Get(ctx, created.ID)
+		testutil.FailErr(t, "resolve attached roots", err)
+		for _, r := range current.Roots {
+			testutil.FailErr(t, "release inventory", sourcecatalog.Process().Trees.ReleaseTreeRoot(ctx, r.Path))
+			repochange.CloseRoot(r.Path)
+		}
+	})
 	physical, err := server.Workspace.ProjectRegistry.Get(t.Context(), created.ID)
 	testutil.FailErr(t, "resolve workspace", err)
 	return physical

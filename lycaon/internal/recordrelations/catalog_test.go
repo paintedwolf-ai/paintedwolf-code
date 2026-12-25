@@ -45,18 +45,13 @@ func TestEveryEntryIsFullySet(t *testing.T) {
 		relations := platformCatalog(t)
 		withoutAccounting(relations[name])
 		if reparse(t, relations) == nil {
-			t.Errorf("%s accepted without fields, result_untyped_until or reader", name)
+			t.Errorf("%s accepted without fields or reader", name)
 		}
-		for _, state := range []map[string]any{{"reader": "none"}, {"result_untyped_until": "SD10"}} {
-			relations := platformCatalog(t)
-			for k, v := range state {
-				if _, ok := relations[name][k]; ok {
-					continue
-				}
-				relations[name][k] = v
-				if reparse(t, relations) == nil {
-					t.Errorf("%s accepted a second accounting state %s", name, k)
-				}
+		relations = platformCatalog(t)
+		if _, unread := relations[name]["reader"]; !unread {
+			relations[name]["reader"] = "none"
+			if reparse(t, relations) == nil {
+				t.Errorf("%s accepted fields with reader none", name)
 			}
 		}
 		for _, field := range []string{"tool", "tools", "profile", "profiles", "model", "models"} {
@@ -82,10 +77,10 @@ func TestClosedVocabularies(t *testing.T) {
 			}
 		}
 	}
-	for _, field := range []string{"kind", "database", "completeness", "result_untyped_until", "reader"} {
+	for _, field := range []string{"kind", "database", "completeness", "reader"} {
 		for name := range platformCatalog(t) {
 			relations := platformCatalog(t)
-			if field == "result_untyped_until" || field == "reader" {
+			if field == "reader" {
 				withoutAccounting(relations[name])
 			}
 			relations[name][field] = "sixth"
@@ -99,7 +94,7 @@ func TestClosedVocabularies(t *testing.T) {
 // withoutAccounting removes the entry's statement of how its reader's result
 // is accounted.
 func withoutAccounting(entry map[string]any) {
-	for _, k := range []string{"fields", "result_untyped_until", "reader"} {
+	for _, k := range []string{"fields", "reader"} {
 		delete(entry, k)
 	}
 }

@@ -30,13 +30,15 @@ func (d Deps) readReviewRuns(ctx context.Context, req recordrelations.Request) (
 		if filterRun != "" && r.RunID != filterRun {
 			continue
 		}
+		questions := jsonPtr(r.Questions)
 		out = append(out, recordrelations.ReviewRunsRow{
 			RunId:              r.RunID,
 			Phase:              r.Phase,
 			Revision:           strPtr(r.Revision),
 			WorkIds:            jsonPtr(r.WorkIDs),
-			Questions:          jsonPtr(r.Questions),
+			Questions:          questions,
 			ReviewPrerequisite: jsonPtr(r.ReviewPrerequisite),
+			RowUntrusted:       questions != nil,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].RunId < out[j].RunId })
@@ -82,23 +84,24 @@ func (d Deps) readReviewAssignments(ctx context.Context, req recordrelations.Req
 	return out, nil
 }
 
-func (d Deps) readReviewSubjects(ctx context.Context, req recordrelations.Request) ([]recordrelations.ReviewSubjectsRow, error) {
+func (d Deps) readReviewSubjects(ctx context.Context, req recordrelations.Request) ([]recordrelations.ReviewSubjectsRow, []recordrelations.Incomplete, error) {
 	if d.ActiveRunErr != nil {
-		return nil, d.ActiveRunErr
+		return nil, nil, d.ActiveRunErr
 	}
 	if d.IsWorker {
 		// Fail closed: worker review projection requires complete worker, job,
 		// active-run, and assignment identities; missing any identity never broadens scope.
 		if strings.TrimSpace(d.WorkerID) == "" || strings.TrimSpace(d.WorkerJobID) == "" || strings.TrimSpace(d.ActiveRunID) == "" || len(d.ReviewAssignments) == 0 {
-			return nil, nil
+			return nil, nil, nil
 		}
 	}
 	items, err := d.Reviews.Subjects(ctx, d.effectiveRootSession())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	filterAssign, _ := req.Equal["assignment_id"].(string)
 	out := make([]recordrelations.ReviewSubjectsRow, 0, len(items))
+	hidden := false
 	for _, s := range items {
 		if !d.reviewSubjectPermitted(s) {
 			continue
@@ -108,12 +111,7 @@ func (d Deps) readReviewSubjects(ctx context.Context, req recordrelations.Reques
 		}
 		authFacts := d.projectAuthorizedFacts(s.Facts)
 		authCandidate := d.projectAuthorizedCandidate(s.Candidate)
-		var rendered string
-		if s.RenderSubject != nil {
-			rendered = s.RenderSubject(authFacts, authCandidate)
-		} else {
-			rendered = defaultRenderSubject(authFacts, authCandidate)
-		}
+		hidden = hidden || len(authFacts) < len(s.Facts) || len(authCandidate.Items) < len(s.Candidate.Items)
 		out = append(out, recordrelations.ReviewSubjectsRow{
 			AssignmentId:     s.AssignmentID,
 			Purpose:          strPtr(s.Purpose),
@@ -121,11 +119,12 @@ func (d Deps) readReviewSubjects(ctx context.Context, req recordrelations.Reques
 			Revision:         strPtr(s.Revision),
 			Facts:            jsonPtr(authFacts),
 			Candidate:        jsonPtr(authCandidate),
-			Subject:          rendered,
+			Subject:          renderSubject(authFacts, authCandidate),
+			RowUntrusted:     true,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].AssignmentId < out[j].AssignmentId })
-	return out, nil
+	return out, d.gap(recordrelations.ReasonWithheld, hidden), nil
 }
 
 func (d Deps) reviewSubjectPermitted(s ReviewSubjectRecord) bool {
@@ -184,7 +183,7 @@ func (d Deps) projectAuthorizedFacts(facts []ReviewSubjectFact) []ReviewSubjectF
 }
 
 func (d Deps) projectAuthorizedCandidate(c ReviewSubjectCandidate) ReviewSubjectCandidate {
-	out := ReviewSubjectCandidate{Revision: c.Revision, Summary: c.Summary}
+	out := ReviewSubjectCandidate{Revision: c.Revision, Summary: c.Summary, Items: nil}
 	redacted := false
 	for _, item := range c.Items {
 		hasPath := strings.TrimSpace(item.Path) != ""
@@ -204,7 +203,7 @@ func (d Deps) projectAuthorizedCandidate(c ReviewSubjectCandidate) ReviewSubject
 	return out
 }
 
-func defaultRenderSubject(facts []ReviewSubjectFact, candidate ReviewSubjectCandidate) string {
+func renderSubject(facts []ReviewSubjectFact, candidate ReviewSubjectCandidate) string {
 	var lines []string
 	if strings.TrimSpace(candidate.Summary) != "" {
 		lines = append(lines, strings.TrimSpace(candidate.Summary))

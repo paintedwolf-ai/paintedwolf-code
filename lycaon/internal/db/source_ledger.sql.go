@@ -209,35 +209,6 @@ func (q *Queries) DeleteUnreferencedEndedSourceCommandWindows(ctx context.Contex
 	return result.RowsAffected()
 }
 
-const earliestTurnCheckpointForSession = `-- name: EarliestTurnCheckpointForSession :one
-SELECT id, project_id, kind, label, parent_id, session_id, turn,
-       created_ordinal, created_ts FROM source_checkpoints
-WHERE project_id = ? AND kind = 'turn' AND session_id = ?
-ORDER BY created_ordinal ASC, created_ts ASC LIMIT 1
-`
-
-type EarliestTurnCheckpointForSessionParams struct {
-	ProjectID string `json:"project_id"`
-	SessionID string `json:"session_id"`
-}
-
-func (q *Queries) EarliestTurnCheckpointForSession(ctx context.Context, arg EarliestTurnCheckpointForSessionParams) (SourceCheckpoints, error) {
-	row := q.db.QueryRowContext(ctx, earliestTurnCheckpointForSession, arg.ProjectID, arg.SessionID)
-	var i SourceCheckpoints
-	err := row.Scan(
-		&i.ID,
-		&i.ProjectID,
-		&i.Kind,
-		&i.Label,
-		&i.ParentID,
-		&i.SessionID,
-		&i.Turn,
-		&i.CreatedOrdinal,
-		&i.CreatedTs,
-	)
-	return i, err
-}
-
 const endSourceCommandWindow = `-- name: EndSourceCommandWindow :exec
 UPDATE source_command_windows
 SET state = 'ended', admission_mode = ?, ended_ts = ?
@@ -4200,6 +4171,41 @@ func (q *Queries) ListSourceLineAttrForFile(ctx context.Context, arg ListSourceL
 	return items, nil
 }
 
+const listSourcePresentFiles = `-- name: ListSourcePresentFiles :many
+SELECT path FROM source_branch_heads
+WHERE project_id = ? AND branch_id = ? AND root_id = ? AND state = 'content'
+ORDER BY path
+`
+
+type ListSourcePresentFilesParams struct {
+	ProjectID string `json:"project_id"`
+	BranchID  string `json:"branch_id"`
+	RootID    string `json:"root_id"`
+}
+
+func (q *Queries) ListSourcePresentFiles(ctx context.Context, arg ListSourcePresentFilesParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listSourcePresentFiles, arg.ProjectID, arg.BranchID, arg.RootID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		items = append(items, path)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSourcePresentationSeen = `-- name: ListSourcePresentationSeen :many
 WITH scope_input AS (SELECT CAST(?3 AS TEXT) AS roots), scoped_roots AS (
  SELECT CAST(r.key AS TEXT) AS root_id, CAST(r.value AS TEXT) AS branch_id FROM scope_input, json_each(CASE WHEN roots='' THEN '{}' ELSE roots END) r
@@ -4606,6 +4612,61 @@ func (q *Queries) ListSourceWalkTurns(ctx context.Context, arg ListSourceWalkTur
 	return items, nil
 }
 
+const listStoredSourceVersions = `-- name: ListStoredSourceVersions :many
+WITH page AS (
+    SELECT CAST(?2 AS TEXT) AS versions
+), requested(id) AS (
+    SELECT CAST(entry.value AS TEXT) FROM page, json_each(page.versions) AS entry
+)
+SELECT v.id, v.root_id, v.path, object.storage_relpath
+FROM requested
+CROSS JOIN source_versions v ON v.id = requested.id
+CROSS JOIN source_blob_objects object ON object.sha256 = v.content_sha256
+WHERE v.project_id = ?1 AND v.state = 'content' AND v.capture_state = 'stored'
+`
+
+type ListStoredSourceVersionsParams struct {
+	ProjectID string `json:"project_id"`
+	Versions  string `json:"versions"`
+}
+
+type ListStoredSourceVersionsRow struct {
+	ID             string `json:"id"`
+	RootID         string `json:"root_id"`
+	Path           string `json:"path"`
+	StorageRelpath string `json:"storage_relpath"`
+}
+
+// versions is a JSON array of version ids; one row per version whose bytes are stored.
+// The joins keep this order, so each version is found by its id and not by its project.
+func (q *Queries) ListStoredSourceVersions(ctx context.Context, arg ListStoredSourceVersionsParams) ([]ListStoredSourceVersionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listStoredSourceVersions, arg.ProjectID, arg.Versions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListStoredSourceVersionsRow
+	for rows.Next() {
+		var i ListStoredSourceVersionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RootID,
+			&i.Path,
+			&i.StorageRelpath,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markSourceInventoryError = `-- name: MarkSourceInventoryError :execrows
 UPDATE source_inventory_state SET phase = 'error', completed_ts = ?, last_error = ?
 WHERE project_id = ? AND branch_id = ? AND requested_generation = ?
@@ -4942,6 +5003,38 @@ func (q *Queries) RequeueSourceAgentPresentations(ctx context.Context, arg Reque
 		arg.ThroughOrdinal,
 	)
 	return err
+}
+
+const sessionActivityStart = `-- name: SessionActivityStart :one
+SELECT id, project_id, kind, label, parent_id, session_id, turn,
+       created_ordinal, created_ts FROM source_checkpoints
+WHERE project_id = ? AND session_id = ? AND session_id != ''
+ORDER BY turn != 1, turn, created_ordinal, created_ts LIMIT 1
+`
+
+type SessionActivityStartParams struct {
+	ProjectID string `json:"project_id"`
+	SessionID string `json:"session_id"`
+}
+
+// SessionActivityStart is where a chat's own work starts: its first turn, or
+// its creation (turn 0) when that turn's boundary was not recorded. A later turn
+// stands in only for a chat that has neither.
+func (q *Queries) SessionActivityStart(ctx context.Context, arg SessionActivityStartParams) (SourceCheckpoints, error) {
+	row := q.db.QueryRowContext(ctx, sessionActivityStart, arg.ProjectID, arg.SessionID)
+	var i SourceCheckpoints
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.Kind,
+		&i.Label,
+		&i.ParentID,
+		&i.SessionID,
+		&i.Turn,
+		&i.CreatedOrdinal,
+		&i.CreatedTs,
+	)
+	return i, err
 }
 
 const setProjectSourceHistoryEpoch = `-- name: SetProjectSourceHistoryEpoch :exec

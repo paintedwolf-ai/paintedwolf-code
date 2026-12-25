@@ -277,9 +277,10 @@ func TestScanPackPassBelongsToTheSessionsProject(t *testing.T) {
 	scanners := &fanOutMockRegistry{scanners: []scanbase.CodeScanner{&scantest.MockScanner{IDVal: "lycaon-sast"}}}
 	cadence := scancadence.New(store, coord, scanners, nil, scancfg.DefaultGatesConfig(), nil)
 	roots := map[string]string{"proj-a": "root-a", "proj-b": "root-b"}
-	cadence.RootIdentity = func(_ context.Context, projectID, _ string) (scanbase.RequiredRoot, bool) {
+	cadence.RootVisible = func(context.Context, string, string) (bool, error) { return true, nil }
+	cadence.RootIdentity = func(_ context.Context, projectID, _ string) (scanbase.RequiredRoot, bool, error) {
 		rootID, ok := roots[projectID]
-		return scanbase.RequiredRoot{RootID: rootID, Incarnation: "1", ProjectID: projectID}, ok
+		return scanbase.RequiredRoot{RootID: rootID, Incarnation: "1", ProjectID: projectID}, ok, nil
 	}
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register", scantoolapi.RegisterScanTools(reg, coord,

@@ -147,7 +147,9 @@ func (i *identifier) lookup(ctx context.Context, rel string) (string, bool) {
 	return i.index.lookup(rel)
 }
 
-// identify reuses verified identities or hashes files within the read limit.
+// identify reuses verified identities or hashes files within the read limit. A
+// file that changes during every attempt yields errUnstable, together with the
+// version recorded earlier when there is one.
 func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, ref fileRef, verify Verify) (Entry, error) {
 	info, err := ref.stat()
 	if err != nil {
@@ -181,10 +183,10 @@ func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, r
 			Size: info.Size(), Mode: uint32(info.Mode()), ModifiedNS: info.ModTime().UnixNano(),
 		}, nil
 	}
-	if s.onCapture != nil {
-		s.onCapture(ref.Abs)
-	}
 	for range maxFileCaptureAttempts {
+		if s.onCapture != nil {
+			s.onCapture(ref.Abs)
+		}
 		obs, err := hashFile(ctx, base.rootPath, ref.Path, info)
 		switch {
 		case errors.Is(err, errChanged):
@@ -216,9 +218,8 @@ func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, r
 		base.record(ref.Path, obs)
 		return obs.entry(base.rootPath, ref.Path), nil
 	}
-	// A prior version keeps a moving file represented.
 	if prior, ok := base.prior(ctx, ref.Path); ok {
-		return prior.entry(base.rootPath, ref.Path), nil
+		return prior.entry(base.rootPath, ref.Path), errUnstable
 	}
 	return Entry{}, errUnstable
 }

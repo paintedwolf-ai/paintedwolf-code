@@ -43,7 +43,7 @@ type BoardEngine struct {
 	includeScanLegend  func() bool
 	promotePathOverlay func(sessionID string) []api.WorkerPromoteJobPathStatus
 	overlayMergePlan   func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan
-	activeReservations func(sessionID string) []api.BoardReservationEntry
+	activeReservations func(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
 	changedSummary     func(jobID string) (*api.ChangedPathSummary, bool)
 	now                func() time.Time
 }
@@ -95,7 +95,7 @@ func (b *BoardEngine) SetOverlayMergePlan(fn func(ctx context.Context, sessionID
 	b.overlayMergePlan = fn
 }
 
-func (b *BoardEngine) SetActiveReservations(fn func(sessionID string) []api.BoardReservationEntry) {
+func (b *BoardEngine) SetActiveReservations(fn func(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)) {
 	if b == nil {
 		return
 	}
@@ -169,7 +169,7 @@ func (b *BoardEngine) PrependBoardIfChanged(
 		packboard.EnrichSnapshotOverlay(ctx, boardWorkerSessionID(sess), snap, b.promotePathOverlay, b.overlayMergePlan)
 	}
 	if b.activeReservations != nil {
-		packboard.EnrichSnapshotReservationsForSession(boardWorkerSessionID(sess), snap, b.activeReservations)
+		packboard.EnrichSnapshotReservationsForSession(ctx, boardWorkerSessionID(sess), snap, b.activeReservations)
 	}
 	if b.changedSummary != nil {
 		packboard.EnrichSnapshotChangedSummaries(snap, b.changedSummary)
@@ -249,7 +249,7 @@ func (b *BoardEngine) WorkerBoard(
 		packboard.EnrichSnapshotOverlay(ctx, boardWorkerSessionID(sess), snap, b.promotePathOverlay, b.overlayMergePlan)
 	}
 	if b.activeReservations != nil {
-		packboard.EnrichSnapshotReservationsForSession(boardWorkerSessionID(sess), snap, b.activeReservations)
+		packboard.EnrichSnapshotReservationsForSession(ctx, boardWorkerSessionID(sess), snap, b.activeReservations)
 	}
 	if b.changedSummary != nil {
 		packboard.EnrichSnapshotChangedSummaries(snap, b.changedSummary)
@@ -342,7 +342,7 @@ func (b *BoardEngine) BoardWillForceInject(ctx context.Context, sess *api.Sessio
 		packboard.EnrichSnapshotOverlay(ctx, boardWorkerSessionID(sess), snap, b.promotePathOverlay, b.overlayMergePlan)
 	}
 	if b.activeReservations != nil {
-		packboard.EnrichSnapshotReservationsForSession(boardWorkerSessionID(sess), snap, b.activeReservations)
+		packboard.EnrichSnapshotReservationsForSession(ctx, boardWorkerSessionID(sess), snap, b.activeReservations)
 	}
 	if b.changedSummary != nil {
 		packboard.EnrichSnapshotChangedSummaries(snap, b.changedSummary)

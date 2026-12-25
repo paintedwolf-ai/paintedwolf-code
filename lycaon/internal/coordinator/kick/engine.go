@@ -38,18 +38,23 @@ func SetDefaultStemHintResolver(fn StemHintResolver) {
 	defaultStemHints.Store(&fn)
 }
 
-// KickEngine queues coordinator and worker nudges.
-type RootRows func(context.Context, string, string, map[string]any)
+// RootRows replaces the folder rows in a kick's data with those current for
+// the session and profile.
+type RootRows func(ctx context.Context, sessionID, profileID string, data map[string]any)
 
+// SetRootRows installs the source of current folder rows.
 func (k *KickEngine) SetRootRows(f RootRows) { k.rootRows.Store(&f) }
-func (k *KickEngine) refreshRootRows(ctx context.Context, sid, id string, reader prompts.Reader, data map[string]any) {
-	if id == "coordinator-roots-changed" {
-		if f := k.rootRows.Load(); f != nil && *f != nil {
-			(*f)(ctx, sid, reader.ProfileID(), data)
-		}
+
+func (k *KickEngine) refreshRootRows(ctx context.Context, sessionID string, meta kickMeta, reader prompts.Reader, data map[string]any) {
+	if !meta.currentRoots {
+		return
+	}
+	if f := k.rootRows.Load(); f != nil && *f != nil {
+		(*f)(ctx, sessionID, reader.ProfileID(), data)
 	}
 }
 
+// KickEngine queues coordinator and worker nudges.
 type KickEngine struct {
 	rootRows     atomic.Pointer[RootRows]
 	cfg          atomic.Pointer[kickEngineConfig]
@@ -461,7 +466,7 @@ func (k *KickEngine) renderEagerKick(ctx context.Context, sessionID, templateID 
 	if partsDelim != "" {
 		vars["split_parts"] = partsDelim
 	}
-	k.refreshRootRows(ctx, sessionID, templateID, reader, vars)
+	k.refreshRootRows(ctx, sessionID, meta, reader, vars)
 	text, err := cfg.engine.RenderKick(ctx, reader, templateID, vars)
 	if err != nil {
 		return "", fmt.Errorf("render kick %q: %w", templateID, err)

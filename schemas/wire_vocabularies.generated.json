@@ -1755,7 +1755,8 @@
         "extension_cache",
         "debug_logs",
         "scan_scratch",
-        "session_scratch"
+        "session_scratch",
+        "investigations"
       ]
     },
     "HomeStartDisposition": {
@@ -2117,8 +2118,24 @@
         "debug_logs",
         "scan_scratch",
         "worker_branches",
-        "session_scratch"
-      ]
+        "session_scratch",
+        "investigations"
+      ],
+      "groups": {
+        "rebuildable": [
+          "web_index",
+          "source_observations",
+          "source_catalog",
+          "fetch_cache",
+          "osv_cache",
+          "modelfeed",
+          "pricing_cache",
+          "browser_cache",
+          "extension_cache",
+          "scan_scratch",
+          "worker_branches"
+        ]
+      }
     },
     "LocalModelSelectionState": {
       "values": [

@@ -3,7 +3,6 @@ import { pickProjectFolder } from "../../platform/files/folder.ts";
 import { ProjectRemovalDialog, createProjectRemovalReview } from "./ProjectRemovalDialog.tsx";
 import { createProjectLifecycle } from "./project-lifecycle.ts";
 import { Show } from "solid-js";
-import { type Project } from "../../api/types.ts";
 import { projectScope } from "../../notices/notice-scope.ts";
 import { getLycaonClient, noticeReporterFor } from "../../platform/connection/app-connection.ts";
 import { CloneRepoDialog } from "../home/CloneRepoDialog.tsx";
@@ -11,12 +10,7 @@ import { MoveToProjectDialog } from "../home/MoveToProjectDialog.tsx";
 import { OpenFolderConfirm } from "../home/OpenFolderConfirm.tsx";
 import { WorkspaceFoldersPanel } from "../WorkspaceFoldersPanel.tsx";
 import { createProjectOpening } from "./project-opening.ts";
-
-function projectPromotionPending(
-  project: Pick<Project, "promotion"> | null | undefined,
-): boolean {
-  return project?.promotion != null && project.promotion.phase !== "committed";
-}
+import { promotionPending } from "../nav/project-promotion.ts";
 
 type Props = Pick<ShellScope, "projects" | "activeProject"> & {
   review: ReturnType<typeof createProjectRemovalReview>;
@@ -78,7 +72,7 @@ export function ProjectDialogs(props: Props) {
       <ProjectRemovalDialog review={props.review} />
       <MoveToProjectDialog
         open={moveTarget() != null}
-        busy={moveBusy() || projectPromotionPending(activeProject())}
+        busy={moveBusy() || promotionPending(activeProject())}
         error={moveError()}
         onPickFolder={async () => {
           setMoveError(null);
