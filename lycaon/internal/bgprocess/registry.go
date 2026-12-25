@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -99,6 +100,7 @@ type Output struct {
 	jobs            *processTable
 	sweeper         *listenerSweeper
 	ringBufferBytes int
+	runs            processruns.Recorder
 	publish         StreamPublisher
 	publishProject  ProjectBackgroundPublisher
 	complete        CompletionPublisher
@@ -131,6 +133,9 @@ func NewRegistry(cfg Config, hooks Hooks) *Registry {
 	if cfg.MaxRecent <= 0 {
 		cfg.MaxRecent = DefaultMaxRecent
 	}
+	if hooks.Runs == nil {
+		hooks.Runs = processruns.Discard
+	}
 	screenMemory := sync.OnceValues(func() (*toolcontract.ProgramMemory, error) {
 		limits, err := toolcontract.CatalogProgramMemoryLimits()
 		if err != nil {
@@ -159,6 +164,7 @@ func NewRegistry(cfg Config, hooks Hooks) *Registry {
 		jobs:            jobs,
 		sweeper:         sweeper,
 		ringBufferBytes: cfg.RingBufferBytes,
+		runs:            hooks.Runs,
 		publish:         hooks.Publish,
 		publishProject:  hooks.PublishProject,
 		complete:        hooks.Complete,

@@ -30,6 +30,20 @@ func (r *processTable) backgroundCapacityErrorLocked(sessionID string) *Backgrou
 	return err
 }
 
+// capacityRefusalLocked reports the lane limit that keeps proc out.
+func (r *processTable) capacityRefusalLocked(proc *Process) error {
+	if proc.silent {
+		if r.countRunningAwaitedLocked(proc.SessionID) >= r.maxAwaited {
+			return r.awaitedCapacityErrorLocked(proc.SessionID)
+		}
+		return nil
+	}
+	if r.countRunningBackgroundLocked(proc.SessionID) >= r.maxBackground {
+		return r.backgroundCapacityErrorLocked(proc.SessionID)
+	}
+	return nil
+}
+
 // AwaitedCapacityError freezes the configured bound and owned jobs at admission.
 type AwaitedCapacityError struct {
 	Limit   int

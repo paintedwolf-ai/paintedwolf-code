@@ -97,34 +97,22 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 	if proc.RootSessionID == "" {
 		proc.RootSessionID = sessionID
 	}
-	r.jobs.mu.Lock()
 	if spec.Continued && ctx.Err() != nil {
-		r.jobs.mu.Unlock()
 		cancel(nil)
 		return "", context.Cause(ctx)
 	}
-	if r.jobs.closed || r.jobs.drains[sessionID] != nil {
-		r.jobs.mu.Unlock()
-		cancel(nil)
-		return "", ErrRegistryClosed
-	}
-	if _, ok := r.jobs.checkAdmissionLocked(proc.ProjectID, sessionID, proc.RootSessionID, spec.Cwd); !ok {
-		r.jobs.mu.Unlock()
-		cancel(nil)
-		return "", ErrTeardownInProgress
-	}
-	r.jobs.pruneCompletedLocked(sessionID)
-	if r.jobs.countRunningBackgroundLocked(sessionID) >= r.jobs.maxBackground {
-		err := r.jobs.backgroundCapacityErrorLocked(sessionID)
-		r.jobs.mu.Unlock()
+	// The host runs a program's body itself, so its start is already under way.
+	err := r.admit(ctx, proc, spec.Cwd, func() error {
+		if spec.Continued && ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+		return r.jobs.capacityRefusalLocked(proc)
+	})
+	if err != nil {
 		cancel(nil)
 		return "", err
 	}
-	if r.jobs.sessions[sessionID] == nil {
-		r.jobs.sessions[sessionID] = make(map[string]*Process)
-	}
-	r.jobs.sessions[sessionID][handle] = proc
-	r.jobs.workDirs[handle] = spec.Cwd
+	r.jobs.mu.Lock()
 	event, publish := r.jobs.indexProjectProcessLocked(proc)
 	r.jobs.mu.Unlock()
 	if publish && r.Output.publishProject != nil {
@@ -137,39 +125,29 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		settled, err := spec.Run(runCtx, stdout, stderr)
 		exitCode := settled.ExitCode
 		cancel(nil)
-		r.jobs.mu.Lock()
-		proc.running, proc.hasExit, proc.exitCode = false, true, exitCode
-		proc.activityState = settled.ActivityState
-		if settled.ExitAlreadyObserved {
-			proc.exitObservationLocked().Observe()
+		finishedAt := settled.FinishedAt
+		if finishedAt.IsZero() {
+			finishedAt = time.Now().UTC()
 		}
-		proc.onStop = nil
-		proc.programStopCode, proc.unstarted = settled.ProgramStop.Code, settled.ProgramStop.Unstarted
-		proc.resources.programStop = settled.ProgramStop
-		proc.resources.releaseNotices = settled.ReleaseNotices
-		proc.programReceipt = settled.ProgramReceipt
-		if settled.Observation != nil {
-			obs := *settled.Observation
-			proc.settledObservation = &obs
-			if !proc.boundary.Applied && obs.Applied {
-				proc.boundary.Applied = true
-			}
-		}
-		proc.Stages[0].ExitCode, proc.Stages[0].Failed = &exitCode, exitCode != 0
-		proc.failure = hostcmd.ExecFailureOf(err)
-		proc.finishedAt = settled.FinishedAt
-		if proc.finishedAt.IsZero() {
-			proc.finishedAt = time.Now().UTC()
-		}
-		if settled.PersonWait != nil {
-			proc.completedPersonWait = settled.PersonWait
-		}
-		if !proc.stopped {
-			proc.reason = TerminationExited
-		}
-		r.jobs.pruneCompletedLocked(proc.SessionID)
-		r.jobs.mu.Unlock()
 		settleCtx := context.WithoutCancel(ctx)
+		r.Output.settle(settleCtx, proc, jobExit{
+			code: exitCode, stopCode: settled.ProgramStop.Code, failure: hostcmd.ExecFailureOf(err), at: finishedAt,
+			observation: settled.Observation,
+			publish: func() {
+				proc.activityState = settled.ActivityState
+				if settled.ExitAlreadyObserved {
+					proc.exitObservationLocked().Observe()
+				}
+				proc.unstarted = settled.ProgramStop.Unstarted
+				proc.resources.programStop = settled.ProgramStop
+				proc.resources.releaseNotices = settled.ReleaseNotices
+				proc.programReceipt = settled.ProgramReceipt
+				proc.Stages[0].ExitCode, proc.Stages[0].Failed = &exitCode, exitCode != 0
+				if settled.PersonWait != nil {
+					proc.completedPersonWait = settled.PersonWait
+				}
+			},
+		})
 		observation := r.Output.publishTerminal(settleCtx, proc)
 		r.sweeper.onJobEnded()
 		if spec.OnSettlement != nil && len(observation.Refusals.Refusals) > 0 {
