@@ -107,7 +107,7 @@ func TestReadsReportTheGapsOfTheirOwnView(t *testing.T) {
 	} {
 		for _, external := range []bool{false, true} {
 			readers := &recordrelations.Readers{}
-			Bind(readers, &Source{External: external, Capture: func(context.Context, string) (hostprocess.Capture, error) { return tc.capture, nil }})
+			Bind(readers, &Source{External: external, Runs: func(string) map[string]string { return nil }, Capture: func(context.Context, string) (hostprocess.Capture, error) { return tc.capture, nil }})
 			_, processes, err := readers.Processes(t.Context(), recordrelations.Request{})
 			testutil.FailErr(t, "read processes", err)
 			_, ports, err := readers.ListeningPorts(t.Context(), recordrelations.Request{})

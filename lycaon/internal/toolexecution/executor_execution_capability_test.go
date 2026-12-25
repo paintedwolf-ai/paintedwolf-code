@@ -239,7 +239,7 @@ func TestCapabilityStandingsMatchTheInvocation(t *testing.T) {
 				return "done", nil
 			}))
 			executor := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), approvals), registry, "implement")
-			executor.Capabilities.SetDirectIPCapabilityRuntime(approvalstate.NewDirectIPCapabilityRuntime(approvals))
+			executor.Capabilities.SetDirectIPCapabilityRuntime(approvalstate.NewDirectIPCapabilityRuntime(approvals.(hitl.CapabilityGrantStore)))
 			executor.Capabilities.SetApprovalsDisabled(func(string) bool { return store.NeverAsk() })
 			call := tools.ToolContext{
 				Identity: tools.InvocationIdentity{SessionID: "chat", ToolCallID: "call", Agent: "implement"},

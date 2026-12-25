@@ -132,6 +132,10 @@ FROM listening_ports l JOIN processes p ON p.pid = l.pid AND p.incarnation = l.i
 // One approval of process control shows other programs' ports in the records
 // and in lsof, whether it is given for the call or for the chat.
 func TestProcessControlAsksOnceForEveryHostListing(t *testing.T) {
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
+	t.Setenv("LYCAON_BYPASS_APPROVALS", "")
+	testutil.FailErr(t, "require confined command execution", confine.RequireApplied(confine.Enforcing()))
 	foreign, err := net.Listen("tcp", "127.0.0.1:0")
 	testutil.FailErr(t, "open unrelated listener", err)
 	t.Cleanup(func() { _ = foreign.Close() })
