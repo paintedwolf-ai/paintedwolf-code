@@ -24,7 +24,7 @@ WHERE turn_submissions.submission_id = ? AND turns.status = 'recovering';
 -- prompts has, or the message stored under its own id. Empty when it opened
 -- nothing yet.
 -- name: ListPendingPromptOpenings :many
-SELECT receipt.id, receipt.status, receipt.input_json,
+SELECT receipt.id, receipt.project_id, receipt.status, receipt.input_json,
        CAST(COALESCE(member.turn_id, message.id, '') AS TEXT) AS opening,
        CAST(COALESCE(turns.status, '') AS TEXT) AS turn_status
 FROM prompt_submissions receipt

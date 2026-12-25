@@ -183,7 +183,13 @@ func (sub *sqlSubmissions) ReturnStoppedPromptSubmissions(ctx context.Context, s
 		}
 		if row.Opening == "" {
 			unopened = append(unopened, row.ID)
-			held = held || (holds != nil && holds(row.InputJson))
+			if holds != nil && !held {
+				opened, err := sub.core.openJournal(ctx, "submission", row.ID, row.ProjectID, sessionID, row.InputJson)
+				if err != nil {
+					return nil, fmt.Errorf("open stopped prompt %s: %w", row.ID, err)
+				}
+				held = holds(opened)
+			}
 		}
 	}
 	if held {
