@@ -261,6 +261,33 @@ func (m *recordsTestCheckpointMgr) SessionApprovalDenied(context.Context, string
 	return false, nil
 }
 
+func newRecordsApprovalStore(t *testing.T, rulesYAML string) (*settings.ApprovalStore, *settings.RuleApprovalGate) {
+	t.Helper()
+	rulesPath := filepath.Join(t.TempDir(), "approvals.yaml")
+	testutil.FailErr(t, "write approvals.yaml", os.WriteFile(rulesPath, []byte(rulesYAML), 0o600))
+	store, err := settings.NewApprovalStoreAt(rulesPath)
+	testutil.FailErr(t, "approval store", err)
+	t.Cleanup(func() { _ = store.Close() })
+	return store, settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+}
+
+func newStubReviewWorkerReaders(onReview, onWorker func()) *recordrelations.Readers {
+	return &recordrelations.Readers{
+		ReviewRuns: func(context.Context, recordrelations.Request) ([]recordrelations.ReviewRunsRow, []recordrelations.Incomplete, error) {
+			if onReview != nil {
+				onReview()
+			}
+			return []recordrelations.ReviewRunsRow{{RunId: "r1", Phase: "review"}}, nil, nil
+		},
+		Workers: func(context.Context, recordrelations.Request) ([]recordrelations.WorkersRow, []recordrelations.Incomplete, error) {
+			if onWorker != nil {
+				onWorker()
+			}
+			return []recordrelations.WorkersRow{{WorkerId: "w1", Name: "alpha", Role: "worker", State: "working"}}, nil, nil
+		},
+	}
+}
+
 func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 	f, _, frame, _ := recordsFixture(t, []string{"root"})
 	profile := sandbox.ToolProfile{
@@ -272,22 +299,9 @@ func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{profile} })
 	defer f.Boundary.SetProfileSource(nil)
 
-	rulesPath := filepath.Join(t.TempDir(), "approvals.yaml")
 	rulesYAML := "rules:\n  - category: records\n    pattern: sandbox\n    effect: deny\n  - category: records\n    pattern: review\n    effect: ask\n  - category: records\n    pattern: coordination\n    effect: ask\n"
-	testutil.FailErr(t, "write approvals.yaml", os.WriteFile(rulesPath, []byte(rulesYAML), 0o600))
-	store, err := settings.NewApprovalStoreAt(rulesPath)
-	testutil.FailErr(t, "approval store", err)
-	defer store.Close()
-	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
-
-	readers := &recordrelations.Readers{
-		ReviewRuns: func(context.Context, recordrelations.Request) ([]recordrelations.ReviewRunsRow, []recordrelations.Incomplete, error) {
-			return []recordrelations.ReviewRunsRow{{RunId: "r1", Phase: "review"}}, nil, nil
-		},
-		Workers: func(context.Context, recordrelations.Request) ([]recordrelations.WorkersRow, []recordrelations.Incomplete, error) {
-			return []recordrelations.WorkersRow{{WorkerId: "w1", Name: "alpha", Role: "worker", State: "working"}}, nil, nil
-		},
-	}
+	_, gate := newRecordsApprovalStore(t, rulesYAML)
+	readers := newStubReviewWorkerReaders(nil, nil)
 
 	origConfigure := f.Configure
 	f.Configure = func(tc *tools.ToolContext) {
@@ -461,11 +475,7 @@ func TestRecordsOneDecisionPerCommandMatrix(t *testing.T) {
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{profile} })
 	defer f.Boundary.SetProfileSource(nil)
 
-	rulesPath := filepath.Join(t.TempDir(), "approvals.yaml")
-	testutil.FailErr(t, "write approvals.yaml", os.WriteFile(rulesPath, []byte("rules: []\n"), 0o600))
-	store, err := settings.NewApprovalStoreAt(rulesPath)
-	testutil.FailErr(t, "approval store", err)
-	defer store.Close()
+	store, gate := newRecordsApprovalStore(t, "rules: []\n")
 	setRules := func(reviewEffect, coordEffect settings.ApprovalEffect) {
 		t.Helper()
 		testutil.FailErr(t, "put global rules", store.PutGlobal(settings.ApprovalConfig{
@@ -476,26 +486,20 @@ func TestRecordsOneDecisionPerCommandMatrix(t *testing.T) {
 		}))
 	}
 	setRules(settings.ApprovalEffectAsk, settings.ApprovalEffectAsk)
-	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 
 	cpMgr := &recordsTestCheckpointMgr{}
 	f.Runtime.Executor.Approvals.SetCheckpointManager(t.Context(), cpMgr, gate)
 
 	var reviewReads, coordReads atomic.Int64
 	var tightenAfterFirstRead atomic.Bool
-	readers := &recordrelations.Readers{
-		ReviewRuns: func(context.Context, recordrelations.Request) ([]recordrelations.ReviewRunsRow, []recordrelations.Incomplete, error) {
-			reviewReads.Add(1)
-			if tightenAfterFirstRead.Swap(false) {
-				setRules(settings.ApprovalEffectDeny, settings.ApprovalEffectAsk)
-			}
-			return []recordrelations.ReviewRunsRow{{RunId: "r1", Phase: "review"}}, nil, nil
-		},
-		Workers: func(context.Context, recordrelations.Request) ([]recordrelations.WorkersRow, []recordrelations.Incomplete, error) {
-			coordReads.Add(1)
-			return []recordrelations.WorkersRow{{WorkerId: "w1", Name: "alpha", Role: "worker", State: "working"}}, nil, nil
-		},
-	}
+	readers := newStubReviewWorkerReaders(func() {
+		reviewReads.Add(1)
+		if tightenAfterFirstRead.Swap(false) {
+			setRules(settings.ApprovalEffectDeny, settings.ApprovalEffectAsk)
+		}
+	}, func() {
+		coordReads.Add(1)
+	})
 
 	origConfigure := f.Configure
 	var bindGuestAskDecision atomic.Bool
