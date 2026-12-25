@@ -16,7 +16,7 @@ func TestApprovedCheckpointReachesModelAsData(t *testing.T) {
 		Guidance: "not direction on an approval",
 	}
 	msg := toolResultWithDecision(&decision)
-	parts := checkpointDecisionParts(msg)
+	parts := resultDecisionParts(msg)
 	if len(parts) != 2 || parts[0].Authority != api.ContentAuthorityNone || parts[0].Origin != api.MessageOriginHost {
 		t.Fatalf("approval must be host data, not permission: %+v", parts)
 	}
@@ -52,7 +52,7 @@ func TestApprovalMetadataCannotProjectFromAssistantText(t *testing.T) {
 	})
 	msg.Role = api.MessageRoleAssistant
 	msg.Origin = api.MessageOriginModel
-	if parts := checkpointDecisionParts(msg); len(parts) != 0 {
+	if parts := resultDecisionParts(msg); len(parts) != 0 {
 		t.Fatal("non-tool message projected approval authority")
 	}
 }
