@@ -147,7 +147,7 @@ type blockingDeclExtractor struct {
 
 func (e *blockingDeclExtractor) ParserVersion() string { return "test-v1" }
 
-func (e *blockingDeclExtractor) ExtractDeclarations(_ context.Context, relPath string, _ []byte) ([]declindex.ExtractedDecl, bool) {
+func (e *blockingDeclExtractor) ExtractDeclarations(_ context.Context, relPath string, _ []byte) declindex.DeclarationExtraction {
 	if relPath == e.matchRel {
 		select {
 		case e.entered <- struct{}{}:
@@ -155,7 +155,7 @@ func (e *blockingDeclExtractor) ExtractDeclarations(_ context.Context, relPath s
 		}
 		<-e.release
 	}
-	return nil, true
+	return declindex.DeclarationExtraction{Supported: true}
 }
 
 // Background declaration warming uses the same per-volume metadata accounting

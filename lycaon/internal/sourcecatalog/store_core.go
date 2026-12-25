@@ -171,7 +171,7 @@ func (s *storeCore) awaitingLocked() bool {
 		return false
 	}
 	// A subtree's own epoch does not count changes reported at the watched root.
-	if !s.root.Scoped() && s.sweptThrough(s.root.Path, repochange.CurrentEpoch(s.root.Path)) {
+	if !s.root.Scoped() && s.sweptThrough(nil, s.root.Path, repochange.CurrentEpoch(s.root.Path)) {
 		return false
 	}
 	s.told = true

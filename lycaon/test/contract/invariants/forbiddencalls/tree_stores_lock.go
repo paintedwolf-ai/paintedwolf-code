@@ -4,7 +4,7 @@ import (
 	"go/ast"
 	"go/token"
 
-	"github.com/lycaon/lycaon/internal/invariants"
+	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
 var treeStoresLock = []invariants.Invariant{{
