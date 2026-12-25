@@ -110,7 +110,7 @@ describe("editor line facts controller", () => {
     });
     facts.installGutterInteractions(shown);
     const openCard = () => {
-      shown.dom.querySelector<HTMLElement>(".files-line-gutter__cut")!.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      shown.dom.querySelector<HTMLElement>(".files-line-gutter__cut")!.focus();
       flush();
       expect(facts.removedPreview()?.preview.fromLine).toBe(2);
     };
