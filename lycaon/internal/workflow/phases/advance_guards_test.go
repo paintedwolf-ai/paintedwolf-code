@@ -175,8 +175,8 @@ func TestGateReadFailureReportedRegardlessOfGateOrder(t *testing.T) {
 		name string
 		expr string
 	}{
-		{"unmet_then_unreadable", unmetLeaf + " AND " + failedLeaf},
-		{"unreadable_then_unmet", failedLeaf + " AND " + unmetLeaf},
+		{"unmet_then_unreadable", unmetLeaf + " and " + failedLeaf},
+		{"unreadable_then_unmet", failedLeaf + " and " + unmetLeaf},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
