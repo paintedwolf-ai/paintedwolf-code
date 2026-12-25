@@ -38,19 +38,19 @@ func TestCommandOutputNeverBlocksTheNextCommand(t *testing.T) {
 						return command.NativePrepared{Invoke: func(ctx context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 							bound, err := frame.Bind(ctx, operand, false)
 							if err != nil {
-								return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused}, err
+								return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, EffectCertainty: toolcontract.EffectNone}, err
 							}
 							file, err := bound.Open()
 							if err != nil {
-								return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed}, err
+								return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 							}
 							defer file.Close()
 							n, err := io.Copy(io.Discard, file)
 							if err != nil {
-								return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed}, err
+								return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 							}
 							_, _ = fmt.Fprintf(streams.Output, "%d %s\n", n, operand)
-							return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true}, nil
+							return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 						}}, nil
 					}},
 				}}, nil
