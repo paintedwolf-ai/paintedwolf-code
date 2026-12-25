@@ -5,12 +5,13 @@ import type {
 } from "../../api/types.ts";
 import { pathScopeLabel } from "./approvals-copy.ts";
 import { SAVED_APPROVALS_COPY } from "./saved-approvals-copy.ts";
-import { APPROVAL_GRANT_CATEGORY, APPROVAL_GRANT_REACH, APPROVAL_GRANT_SCOPE, APPROVAL_TARGET_KIND } from "../../api/vocab.generated.ts";
+import { APPROVAL_GRANT_CATEGORY, APPROVAL_GRANT_REACH, APPROVAL_GRANT_SCOPE, APPROVAL_PATH_ACCESS, APPROVAL_TARGET_KIND } from "../../api/vocab.generated.ts";
 
-const PATH_ACCESS_LABEL: Readonly<Record<string, string>> = {
-  read: SAVED_APPROVALS_COPY.pathReadAccess,
-  write: SAVED_APPROVALS_COPY.pathWriteAccess,
-};
+function pathAccessLabel(access: string | undefined): string | undefined {
+  if (access === APPROVAL_PATH_ACCESS.READ) return SAVED_APPROVALS_COPY.pathReadAccess;
+  if (access === APPROVAL_PATH_ACCESS.WRITE) return SAVED_APPROVALS_COPY.pathWriteAccess;
+  return undefined;
+}
 
 export type GrantCategoryFilter = "all" | ApprovalGrantCategory;
 
@@ -87,7 +88,7 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
     const pathTarget = targets.find((t) => t.kind === APPROVAL_TARGET_KIND.PATH) ?? primary;
     const path = detailString(pathTarget?.details, "path") ?? grant.subject.title;
     const tree = detailBoolean(pathTarget?.details, "tree");
-    const access = PATH_ACCESS_LABEL[detailString(pathTarget?.details, "access") ?? ""];
+    const access = pathAccessLabel(detailString(pathTarget?.details, "access"));
     const parts = [access, tree === undefined ? undefined : pathScopeLabel(path, tree)].filter((part) => part !== undefined);
     return {
       subject: path,

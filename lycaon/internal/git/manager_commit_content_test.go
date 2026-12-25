@@ -121,7 +121,7 @@ func checkCommitContent(t *testing.T, opts GitCommitOpts) {
 		}
 	}
 	before := gittest.Run(t, dir, "rev-parse", "HEAD")
-	_, err := NewManager().Commit(t.Context(), dir, opts)
+	_, err := NewManagerAt(t.TempDir()).Commit(t.Context(), dir, opts)
 	if !opts.Amend && maps.Equal(want, head) {
 		if err == nil || gittest.Run(t, dir, "rev-parse", "HEAD") != before {
 			t.Fatalf("a commit without a change to take: %v", err)
@@ -160,7 +160,8 @@ func TestChosenFilesDoNotConcludeAnotherChange(t *testing.T) {
 			gittest.Run(t, dir, "add", "--", "shared.txt")
 			before := gittest.Run(t, dir, "rev-parse", "HEAD") + gittest.Run(t, dir, "ls-files", "--stage")
 			opts := GitCommitOpts{Message: "chosen", Paths: []string{"shared.txt"}}
-			_, err := NewManager().Commit(t.Context(), dir, opts)
+			mgr := NewManagerAt(t.TempDir())
+			_, err := mgr.Commit(t.Context(), dir, opts)
 			var refused *OperationError
 			if !errors.As(err, &refused) {
 				t.Fatalf("commit one file of an open %s = %v, want a refusal", command, err)
@@ -169,7 +170,7 @@ func TestChosenFilesDoNotConcludeAnotherChange(t *testing.T) {
 				t.Fatalf("the refused commit changed the repository:\n%s\nwant\n%s", after, before)
 			}
 			opts.Paths = nil
-			_, err = NewManager().Commit(t.Context(), dir, opts)
+			_, err = mgr.Commit(t.Context(), dir, opts)
 			testutil.FailErr(t, "conclude with every file", err)
 			if got := committedFiles(t, dir, "HEAD"); got["theirs.txt"] != "theirs\n" || got["shared.txt"] != "both\n" {
 				t.Fatalf("concluded with %q", got)

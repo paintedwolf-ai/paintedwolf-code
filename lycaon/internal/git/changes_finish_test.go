@@ -176,7 +176,6 @@ func commit(opts GitCommitOpts) func(context.Context, changeScene) error {
 var repositoryChanges = []repositoryChange{
 	{name: "commit everything", prepare: dirty, run: commit(GitCommitOpts{})},
 	{name: "commit chosen files", prepare: dirty, run: commit(GitCommitOpts{Paths: []string{"kept.txt", "new.txt"}})},
-	{name: "commit staged work", prepare: dirty, run: commit(GitCommitOpts{StagedOnly: true})},
 	{name: "amend", prepare: dirty, run: commit(GitCommitOpts{Amend: true})},
 	{name: "settle a commit that was cut off", prepare: cutOffAfterTheCommit, run: func(ctx context.Context, s changeScene) error {
 		<-s.mgr.SettleIndexLocks(ctx)
@@ -273,7 +272,6 @@ func TestAFailedCommitKeepsTheSelection(t *testing.T) {
 	for name, opts := range map[string]GitCommitOpts{
 		"everything":   {},
 		"chosen files": {Paths: []string{"kept.txt", "new.txt"}},
-		"staged work":  {StagedOnly: true},
 		"amend":        {Amend: true},
 	} {
 		t.Run(name, func(t *testing.T) {

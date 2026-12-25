@@ -32,11 +32,6 @@ const (
 	ActionSemantics DeviceList = "detection-action-semantics.yaml"
 )
 
-// DeviceLists returns every list DeviceFiles reads.
-func DeviceLists() []DeviceList {
-	return []DeviceList{SensitiveLocations, HighRiskDestinations, ActionSemantics}
-}
-
 // EntryError is a refused entry and where it stands in its file.
 type EntryError struct {
 	// At is the way to the entry: mapping keys and sequence indexes.
@@ -124,7 +119,7 @@ func (f *DeviceFiles) ReadFolder(list DeviceList, use func(name string, data []b
 		}
 		return
 	}
-	names := append(current, kept...)
+	names := slices.Concat(current, kept)
 	slices.Sort(names)
 	for _, name := range slices.Compact(names) {
 		f.read(path.Join(folder, name), func(data []byte) error { return use(name, data) })

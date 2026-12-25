@@ -51,10 +51,11 @@ func (b *serveBuilder) wireWorkflows() error {
 }
 
 func (b *serveBuilder) wireWorkflowScanServices() error {
-	b.git.mgr = git.NewManagerAt(gitCommitRecords(b.storage.Directory))
+	gitMgr := git.NewManagerAt(gitCommitRecords(b.storage.Directory))
+	b.git.mgr = gitMgr
 	if err := b.registerRecovery(bootrecovery.Entry{
 		Name: "git-commits", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
-		Run: func(ctx context.Context) error { b.git.mgr.SettleIndexLocks(ctx); return nil },
+		Run: func(ctx context.Context) error { gitMgr.SettleIndexLocks(ctx); return nil },
 	}); err != nil {
 		return err
 	}
