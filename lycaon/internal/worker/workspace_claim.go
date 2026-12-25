@@ -120,9 +120,10 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 		if err != nil {
 			return fmt.Errorf("%w: resolve chat workspace roots: %w", ErrWorkerBranchClaimFailed, err)
 		}
-		if len(resolved) > 0 {
-			roots = resolved
+		if len(resolved) == 0 {
+			return fmt.Errorf("%w: chat %q has no resolved workspace roots", ErrWorkerBranchClaimFailed, task.ParentSessionID)
 		}
+		roots = resolved
 	}
 	if len(roots) == 0 {
 		return ErrWorkerBranchClaimFailed

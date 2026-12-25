@@ -390,7 +390,10 @@ func (s *MergeService) validatePromoteTargets(ctx context.Context, task *api.Wor
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrPromoteTargetUnavailable, err)
 	}
-	if len(chatRoots) > 0 && !samePromoteRootPaths(roots, chatRoots) {
+	if len(chatRoots) == 0 {
+		return fmt.Errorf("%w: chat %q has no resolved workspace roots", ErrPromoteTargetUnavailable, task.ParentSessionID)
+	}
+	if !samePromoteRootPaths(roots, chatRoots) {
 		recorded := firstNonOutsideRootPath(roots)
 		current := firstNonOutsideRootPath(chatRoots)
 		return fmt.Errorf("%w: result would land in %q instead of chat folder %q", ErrPromoteTargetMismatch, recorded, current)

@@ -45,7 +45,12 @@ var projectRoots = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/worker", "TaskRootRefs"),
 		invariants.Func("internal/project", "RootRefsFrom"),
+		invariants.Func("internal/project", "ObservationRoots"),
+		invariants.Func("internal/project", "Project.SourceRoots"),
 		invariants.Func("internal/project", "SubstituteWorktreeRoots"),
+	},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/worker/workspace_roots.go:TaskRootRefs", Reason: "legacy non-chat jobs without recorded roots fall back to project.RootRefsFrom inside TaskRootRefs"},
 	},
 	Check: func(r *invariants.Run) {
 		forbidden := map[string]bool{
@@ -60,7 +65,7 @@ var projectRoots = []invariants.Invariant{{
 				if !ok || !forbidden[sel.Sel.Name] {
 					return
 				}
-				if f.Rel == "internal/worker/workspace_roots.go" && sel.Sel.Name == "RootRefsFrom" {
+				if sel.Sel.Name == "RootRefsFrom" && r.Exempt(f.Site(call.Pos())) {
 					return
 				}
 				r.ReportAt(call.Pos(), "calls %s inside internal/worker; read the job's recorded roots via TaskRootRefs", sel.Sel.Name)

@@ -893,6 +893,15 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 			t.Fatalf("validatePromoteTargets(session error) = %v, want ErrPromoteTargetUnavailable", err)
 		}
 
+		empty := &MergeService{
+			SessionRoots: func(context.Context, string) ([]projectroot.RootRef, error) {
+				return nil, nil
+			},
+		}
+		if err := empty.validatePromoteTargets(ctx, legacyTask, roots); !errors.Is(err, ErrPromoteTargetUnavailable) {
+			t.Fatalf("validatePromoteTargets(empty session roots) = %v, want ErrPromoteTargetUnavailable", err)
+		}
+
 		if got := firstNonOutsideRootPath([]projectroot.RootRef{{ID: "out", Path: realDir, Outside: true}}); got != "" {
 			t.Fatalf("firstNonOutsideRootPath(outside only) = %q, want empty", got)
 		}

@@ -791,3 +791,63 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkerReadsNoRegisteredProjectRootsInvariant(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "worker-reads-no-registered-project-roots")
+	base := map[string]string{
+		"lycaon/internal/project/roots.go": "package project\n" +
+			"type Project struct{}\n" +
+			"func (*Project) SourceRoots() []any { return nil }\n" +
+			"func RootRefsFrom(any) []any { return nil }\n" +
+			"func ObservationRoots(any) []any { return nil }\n" +
+			"func SubstituteWorktreeRoots(any, any) []any { return nil }\n",
+		"lycaon/internal/worker/workspace_roots.go": "package worker\nimport \"github.com/lycaon/lycaon/internal/project\"\nfunc TaskRootRefs() { _ = project.RootRefsFrom(nil) }\n",
+		"lycaon/internal/worker/workspace_claim.go": "package worker\nfunc claim() { TaskRootRefs() }\n",
+	}
+	t.Run("clean", func(t *testing.T) {
+		t.Parallel()
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, base), rule), invariantstest.Passes, 0)
+	})
+	for name, tc := range map[string]struct {
+		files map[string]string
+		file  string
+		line  int
+	}{
+		"direct RootRefsFrom in worker": {
+			files: invariantstest.With(base, map[string]string{
+				"lycaon/internal/worker/workspace_claim.go": "package worker\nimport \"github.com/lycaon/lycaon/internal/project\"\nfunc claim() { _ = project.RootRefsFrom(nil) }\n",
+			}),
+			file: "internal/worker/workspace_claim.go",
+			line: 3,
+		},
+		"second worktree substitution in worker": {
+			files: invariantstest.With(base, map[string]string{
+				"lycaon/internal/worker/workspace_roots.go": "package worker\nimport \"github.com/lycaon/lycaon/internal/project\"\nfunc TaskRootRefs() { _ = project.SubstituteWorktreeRoots(nil, nil) }\n",
+			}),
+			file: "internal/worker/workspace_roots.go",
+			line: 3,
+		},
+		"ObservationRoots in worker": {
+			files: invariantstest.With(base, map[string]string{
+				"lycaon/internal/worker/workspace_claim.go": "package worker\nimport \"github.com/lycaon/lycaon/internal/project\"\nfunc claim() { _ = project.ObservationRoots(nil) }\n",
+			}),
+			file: "internal/worker/workspace_claim.go",
+			line: 3,
+		},
+		"SourceRoots in worker": {
+			files: invariantstest.With(base, map[string]string{
+				"lycaon/internal/worker/workspace_claim.go": "package worker\nimport \"github.com/lycaon/lycaon/internal/project\"\nfunc claim(p *project.Project) { _ = p.SourceRoots() }\n",
+			}),
+			file: "internal/worker/workspace_claim.go",
+			line: 3,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			res := invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule)
+			invariantstest.Expect(t, res, invariantstest.Violates, 1)
+			invariantstest.ExpectSite(t, res.Violations, tc.file, tc.line, "")
+		})
+	}
+}

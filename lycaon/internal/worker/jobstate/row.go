@@ -44,7 +44,9 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	}
 	_ = db.UnmarshalJSON(r.FilesJson, &task.Files)
 	if r.WorkspaceRootsJson != "" {
-		_ = json.Unmarshal([]byte(r.WorkspaceRootsJson), &task.WorkspaceRoots)
+		if err := json.Unmarshal([]byte(r.WorkspaceRootsJson), &task.WorkspaceRoots); err != nil {
+			return nil, fmt.Errorf("worker job %s workspace roots: %w", r.ID, err)
+		}
 	}
 	var scope api.TaskScope
 	if err := db.UnmarshalJSON(r.ScopeJson, &scope); err == nil && r.ScopeJson.Valid && r.ScopeJson.String != "" && r.ScopeJson.String != "null" {
