@@ -73,22 +73,24 @@ type reachProbe struct {
 	sql      string
 	// scoped is false for a root's relation that command_scope: records excludes.
 	scoped bool
-	rows   func(reachCell) []string
+	// all is how many rows the relation's own reader returns.
+	all  int
+	rows func(reachCell) []string
 }
 
 func visibleRootRows(c reachCell) []string { return strings.Fields(c.roots) }
 
 var reachProbes = []reachProbe{
-	{recordrelations.SessionKind, "records.db", "SELECT handle_id FROM observations", true, func(c reachCell) []string {
+	{recordrelations.SessionKind, "records.db", "SELECT handle_id FROM observations", true, 6, func(c reachCell) []string {
 		if c.worker {
 			return []string{"w1 now"}
 		}
 		return []string{"chat", "w1 before", "w1 now"}
 	}},
-	{recordrelations.CoordinationKind, "records.db", "SELECT text FROM worker_rounds", true, func(reachCell) []string {
+	{recordrelations.CoordinationKind, "records.db", "SELECT text FROM worker_rounds", true, 2, func(reachCell) []string {
 		return []string{"w1"}
 	}},
-	{recordrelations.ReviewKind, "records.db", "SELECT assignment_id FROM review_subjects", true, func(c reachCell) []string {
+	{recordrelations.ReviewKind, "records.db", "SELECT assignment_id FROM review_subjects", true, 2, func(c reachCell) []string {
 		switch {
 		case !c.worker:
 			return []string{"given", "other"}
@@ -97,11 +99,11 @@ var reachProbes = []reachProbe{
 		}
 		return nil
 	}},
-	{recordrelations.SandboxKind, "records.db", "SELECT name FROM processes", true, func(reachCell) []string {
+	{recordrelations.SandboxKind, "records.db", "SELECT name FROM processes", true, 1, func(reachCell) []string {
 		return []string{"server"}
 	}},
-	{recordrelations.RootKind, "app.db", "SELECT path FROM source_changes", false, visibleRootRows},
-	{recordrelations.RootKind, "app.db", "SELECT scan_id FROM scan_runs", true, visibleRootRows},
+	{recordrelations.RootKind, "app.db", "SELECT path FROM source_changes", false, 2, visibleRootRows},
+	{recordrelations.RootKind, "app.db", "SELECT scan_id FROM scan_runs", true, 2, visibleRootRows},
 }
 
 // everyonesRows answers with every row, as a reader that forgot to limit itself would.
@@ -151,33 +153,38 @@ func everyonesRows() *recordrelations.Readers {
 }
 
 // reachRoutes are the two ways an agent's statement reaches the records: one
-// sqlite3 program, and a connection a Python program holds.
-var reachRoutes = map[string]func(*testing.T, *reachBrokerStub, reachProbe) ([]string, error){
-	"sqlite3": func(t *testing.T, broker *reachBrokerStub, probe reachProbe) ([]string, error) {
+// sqlite3 program, and a connection a Python program holds. Each answers with
+// the rows and whether the answer says that rows are withheld.
+var reachRoutes = map[string]func(*testing.T, *reachBrokerStub, reachProbe) ([]string, bool, error){
+	"sqlite3": func(t *testing.T, broker *reachBrokerStub, probe reachProbe) ([]string, bool, error) {
 		var out bytes.Buffer
-		_, err := shell.Run(t.Context(), shell.Invocation{Args: []string{probe.database, probe.sql}, Stdout: &out, Broker: broker, Budget: unlimitedBudget{}})
-		return strings.FieldsFunc(out.String(), func(r rune) bool { return r == '\n' }), err
+		res, err := shell.Run(t.Context(), shell.Invocation{Args: []string{probe.database, probe.sql}, Stdout: &out, Broker: broker, Budget: unlimitedBudget{}})
+		return strings.FieldsFunc(out.String(), func(r rune) bool { return r == '\n' }), withheldIn(res.Coverage) && res.Status == 3, err
 	},
-	"python": func(t *testing.T, broker *reachBrokerStub, probe reachProbe) ([]string, error) {
+	"python": func(t *testing.T, broker *reachBrokerStub, probe reachProbe) ([]string, bool, error) {
 		conn, err := shell.OpenReader(t.Context(), shell.Invocation{Args: []string{probe.database}, Broker: broker, Budget: unlimitedBudget{}})
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		defer func() { _ = conn.Close() }()
 		cursor, err := conn.Execute(probe.sql, shell.Parameters{})
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		defer func() { _ = cursor.Close() }()
 		var rows []string
 		for {
 			row, err := cursor.Next()
 			if err != nil || row == nil {
-				return rows, err
+				return rows, withheldIn(cursor.Coverage()) && cursor.Status() == 3, err
 			}
 			rows = append(rows, fmt.Sprint(row[0]))
 		}
 	},
+}
+
+func withheldIn(coverage []recordrelations.CoverageEntry) bool {
+	return slices.ContainsFunc(coverage, func(entry recordrelations.CoverageEntry) bool { return entry.Reason == recordrelations.ReasonWithheld })
 }
 
 func reachCells() []reachCell {
@@ -197,7 +204,8 @@ func reachCells() []reachCell {
 }
 
 // Every reader gets exactly the rows its kind's rule gives it, on both routes
-// and in both databases, whatever the relation's own reader returns.
+// and in both databases, whatever the relation's own reader returns, and learns
+// when there were more.
 func TestRecordsReachSweep(t *testing.T) {
 	readers := everyonesRows()
 	for _, cell := range reachCells() {
@@ -208,7 +216,7 @@ func TestRecordsReachSweep(t *testing.T) {
 					"records.db": newRecordsLease("records", readers, reach),
 					"app.db":     newRootLease("app", staticSource{}, readers, reach),
 				}}
-				rows, err := reachRoutes[route](t, broker, probe)
+				rows, withheld, err := reachRoutes[route](t, broker, probe)
 				if cell.kind == "withheld" || cell.kind == "denied" || cell.kind == "ask refused" || cell.scoped && !probe.scoped {
 					if shell.Kind(err) != shell.RecordsNotAvailable || len(rows) != 0 {
 						t.Errorf("%s, %s: %q gave %q and %v, want a refusal", route, cell, probe.sql, rows, err)
@@ -222,6 +230,8 @@ func TestRecordsReachSweep(t *testing.T) {
 				slices.Sort(rows)
 				if want := probe.rows(cell); !slices.Equal(rows, want) {
 					t.Errorf("%s, %s: %q gave %q, want %q", route, cell, probe.sql, rows, want)
+				} else if withheld != (len(want) < probe.all) {
+					t.Errorf("%s, %s: %q gave %d of %d rows, reported as withheld %t", route, cell, probe.sql, len(want), probe.all, withheld)
 				}
 			}
 		}
@@ -240,7 +250,7 @@ func TestRecordsReachListsOnlyReadableTables(t *testing.T) {
 		}}
 		listed := map[string][]string{}
 		for _, database := range kindOf {
-			names, err := reachRoutes["sqlite3"](t, broker, reachProbe{database: database, sql: "SELECT name FROM sqlite_schema WHERE type = 'table'"})
+			names, _, err := reachRoutes["sqlite3"](t, broker, reachProbe{database: database, sql: "SELECT name FROM sqlite_schema WHERE type = 'table'"})
 			if err != nil {
 				t.Fatalf("list %s without %s: %v", database, withheld, err)
 			}
@@ -249,7 +259,7 @@ func TestRecordsReachListsOnlyReadableTables(t *testing.T) {
 				if slices.Contains(names, internal) {
 					t.Errorf("%s lists %s", database, internal)
 				}
-				if _, err := reachRoutes["sqlite3"](t, broker, reachProbe{database: database, sql: "SELECT * FROM " + internal}); err == nil {
+				if _, _, err := reachRoutes["sqlite3"](t, broker, reachProbe{database: database, sql: "SELECT * FROM " + internal}); err == nil {
 					t.Errorf("%s reads %s", database, internal)
 				}
 			}

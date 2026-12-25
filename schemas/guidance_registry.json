@@ -2164,12 +2164,6 @@
       "emit": "guard:python",
       "summary": "{% if paintedwolf.python_outside_paths_display %}Refused paths include {{ paintedwolf.python_outside_paths_display }}.{% if paintedwolf.python_outside_withheld %} Some refused paths were too long to show.{% endif %}{% else %}{% if paintedwolf.python_outside_withheld %}The refused paths were too long to show.{% else %}Python did not record which paths it refused.{% endif %}{% endif %}"
     },
-    "PYTHON_VERSION_NOT_RETAINED": {
-      "branch_instruction": "List retained versions in source_changes for this path",
-      "category": "informational",
-      "emit": "guard:python",
-      "summary": "Python could not open {{ paintedwolf.version_path }} — the source ledger did not retain bytes for that version of {{ paintedwolf.path }}."
-    },
     "PYTHON_WORK_LIMIT_EXCEEDED": {
       "category": "recoverable",
       "emit": "guard:python_runtime_stop",
@@ -3607,6 +3601,12 @@
       "category": "recoverable",
       "emit": "guard:verify",
       "summary": "verify settled as unverifiable. Confinement stopped the check, so the host has no verdict about the work."
+    },
+    "VERSION_FILE_NOT_RETAINED": {
+      "branch_instruction": "List retained versions in source_changes for this path",
+      "category": "informational",
+      "emit": "guard:version_file",
+      "summary": "The program could not open {{ paintedwolf.version_path }} — the source ledger did not retain bytes for that version of {{ paintedwolf.path }}."
     },
     "VET_POSTURE_DELEGATION_FORBIDDEN": {
       "branch_instruction": "Review and report; delegate changes from a build session.",
