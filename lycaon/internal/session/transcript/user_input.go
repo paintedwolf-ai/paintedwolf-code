@@ -49,7 +49,12 @@ func (m *Service) AppendContinuation(ctx context.Context, sessionID string, in p
 	}
 	StampUserVisibility(&msg)
 	rows := []api.Message{msg}
-	err := m.AppendWith(ctx, sessionID, settle, rows...)
+	var err error
+	if settle == nil {
+		err = m.Append(ctx, sessionID, rows...)
+	} else {
+		err = m.AppendWith(ctx, sessionID, settle, rows...)
+	}
 	if err == nil {
 		msg = rows[0]
 	} else if settle != nil || !errors.Is(err, store.ErrDuplicateMessageID) {
