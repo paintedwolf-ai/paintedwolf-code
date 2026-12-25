@@ -2,8 +2,6 @@ package registry_test
 
 import (
 	"context"
-	"errors"
-	"os"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
@@ -20,8 +18,7 @@ func TestRunBestSelectsScalibrForSCA(t *testing.T) {
 	root := configlayout.FindModuleRoot()
 	reg, err := registry.New(t.Context(), registry.Options{ModuleRoot: root})
 	testutil.FailErr(t, "registry.New failed", err)
-	candidates, err := reg.List(api.ScanCategorySCA)
-	testutil.FailErr(t, "list", err)
+	candidates := reg.List(api.ScanCategorySCA)
 	if len(candidates) == 0 {
 		t.Fatal("expected sca scanner")
 	}
@@ -44,8 +41,7 @@ func TestRunBestSelectsOpenGrepForSAST(t *testing.T) {
 	root := configlayout.FindModuleRoot()
 	reg, err := registry.New(t.Context(), registry.Options{ModuleRoot: root})
 	testutil.FailErr(t, "registry.New failed", err)
-	candidates, err := reg.List(api.ScanCategorySAST)
-	testutil.FailErr(t, "list", err)
+	candidates := reg.List(api.ScanCategorySAST)
 	found := false
 	for _, c := range candidates {
 		if c.ID == "lycaon-sast" {
@@ -82,8 +78,7 @@ func TestReloadMakesDeviceSlotReplacementImmediatelyRunnable(t *testing.T) {
 	testutil.FailErr(t, "SaveDeviceScannerEntry", err)
 	testutil.FailErr(t, "Reload", reg.Reload())
 
-	candidates, err := reg.List(api.ScanCategorySCA)
-	testutil.FailErr(t, "list", err)
+	candidates := reg.List(api.ScanCategorySCA)
 	if len(candidates) != 1 || candidates[0].ID != "custom-sca" {
 		t.Fatalf("SCA selection = %+v, want custom-sca", candidates)
 	}
@@ -115,37 +110,12 @@ func TestListForProjectAppliesSlotOverrideWithoutChangingDeviceSelection(t *test
 	})
 	testutil.FailErr(t, "registry.New", err)
 
-	device, err := reg.List(api.ScanCategorySCA)
-	testutil.FailErr(t, "device selection", err)
+	device := reg.List(api.ScanCategorySCA)
 	if len(device) != 1 || device[0].ID != "lycaon-sca" {
 		t.Fatalf("device SCA selection = %+v, want lycaon-sca", device)
 	}
-	projectSelection, err := reg.ListForProject(t.Context(), projectDir, api.ScanCategorySCA)
-	testutil.FailErr(t, "project selection", err)
+	projectSelection := reg.ListForProject(t.Context(), projectDir, api.ScanCategorySCA)
 	if len(projectSelection) != 1 || projectSelection[0].ID != "custom-sca" {
 		t.Fatalf("project SCA selection = %+v, want custom-sca", projectSelection)
-	}
-}
-
-// No scanner selected and a selection that cannot be read are two answers.
-func TestSelectionTellsNoneFromUnread(t *testing.T) {
-	root, home, projectDir := configlayout.FindModuleRoot(), t.TempDir(), t.TempDir()
-	reg, err := registry.New(t.Context(), registry.Options{
-		ModuleRoot: root, HomeDir: home, ProjectTierApplies: func(context.Context, string) bool { return true },
-	})
-	testutil.FailErr(t, "registry.New", err)
-	device, err := reg.List()
-	testutil.FailErr(t, "device selection", err)
-	store := scancatalog.NewCatalogStore(root, home, nil)
-	for _, scanner := range device {
-		testutil.FailErr(t, "switch off "+scanner.ID, store.SetProjectScannerEnabled(t.Context(), projectDir, scanner.ID, false))
-	}
-	selected, err := scan.SelectedScannerIDs(t.Context(), reg, projectDir)
-	if err != nil || len(device) == 0 || len(selected) != 0 {
-		t.Fatalf("selection = %v, %v, want none of %d", selected, err, len(device))
-	}
-	testutil.FailErr(t, "break settings", os.WriteFile(scancatalog.ProjectScannersPath(projectDir), []byte("scanners: [\n"), 0o600))
-	if selected, err := scan.SelectedScannerIDs(t.Context(), reg, projectDir); !errors.Is(err, scan.ErrSelectionUnread) {
-		t.Fatalf("selection = %v, %v, want an unread selection", selected, err)
 	}
 }

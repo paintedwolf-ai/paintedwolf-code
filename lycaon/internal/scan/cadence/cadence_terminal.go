@@ -34,12 +34,11 @@ func (p seriesPlanner) settleSeriesLocked(ctx context.Context, scan api.CodeScan
 	if err != nil || row == nil {
 		return err
 	}
-	selected, err := scanbase.SelectedScannerIDs(ctx, p.c.Registry, row.CanonicalPath)
-	if err != nil {
-		slog.WarnContext(ctx, "scanner selection unreadable; keeping cadence series rather than deleting it",
-			"component", "scan_cadence", "path", row.CanonicalPath, "scanner_id", row.ScannerID, "error", err)
-	} else if !slices.Contains(selected, row.ScannerID) {
+	if selected, known := p.seriesSelected(ctx, *row); known && !selected {
 		return p.c.series.DeleteSeries(ctx, row.CanonicalPath, row.ScannerID)
+	} else if !known {
+		slog.WarnContext(ctx, "scanner selection unreadable; keeping cadence series rather than deleting it",
+			"component", "scan_cadence", "path", row.CanonicalPath, "scanner_id", row.ScannerID)
 	}
 	now := nowUTC(p.c)
 	completedAt := now
@@ -262,6 +261,20 @@ func (c *Service) persistProof(ctx context.Context, row scanbase.PassRootProof) 
 		}
 	}
 	return c.fullPasses.RecordPassRootProof(ctx, row)
+}
+
+// An empty registry result can indicate a read failure; unknown selection preserves the series.
+func (p seriesPlanner) seriesSelected(ctx context.Context, row scanbase.SeriesRow) (selected bool, known bool) {
+	scanners := scanbase.ListSelectedScanners(ctx, p.c.Registry, row.CanonicalPath)
+	if len(scanners) == 0 {
+		return false, false
+	}
+	for _, scanner := range scanners {
+		if scanner.ID == row.ScannerID {
+			return true, true
+		}
+	}
+	return false, true
 }
 
 func (p seriesPlanner) scanGenerationBehind(ctx context.Context, scan api.CodeScan) bool {

@@ -23,7 +23,7 @@ func (MultiScannerRegistry) Get(id string) (scan.CodeScanner, error) {
 	return nil, fmt.Errorf("scanner %q not found", id)
 }
 
-func (MultiScannerRegistry) List(categories ...wire.ScanCategory) ([]scan.ScannerMeta, error) {
+func (MultiScannerRegistry) List(categories ...wire.ScanCategory) []scan.ScannerMeta {
 	_ = categories
 	entries := []struct {
 		id         string
@@ -40,7 +40,7 @@ func (MultiScannerRegistry) List(categories ...wire.ScanCategory) ([]scan.Scanne
 		}
 		out = append(out, scan.ScannerMeta{ID: item.id, Categories: item.categories, Contract: entry.Contract()})
 	}
-	return out, nil
+	return out
 }
 
 func (MultiScannerRegistry) Register(scan.CodeScanner) error { return nil }

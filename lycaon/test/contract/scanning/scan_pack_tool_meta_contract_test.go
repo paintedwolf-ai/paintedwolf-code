@@ -43,8 +43,7 @@ func TestScanPackToolMetaMatchesBundledRegistry(t *testing.T) {
 	if !enum[scan.CategoryAll] {
 		t.Fatalf("scan_pack categories enum %v lacks %q", enum, scan.CategoryAll)
 	}
-	scanners, err := reg.List()
-	contractcheck.FailErr(t, "list scanners", err)
+	scanners := reg.List()
 	if len(scanners) == 0 {
 		t.Fatal("bundled scan registry lists no scanners")
 	}

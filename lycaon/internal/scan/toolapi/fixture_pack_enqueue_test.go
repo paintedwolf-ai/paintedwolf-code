@@ -25,7 +25,7 @@ func (r *fanOutMockRegistry) Get(id string) (scanbase.CodeScanner, error) {
 	return nil, fmt.Errorf("scanner %q not found", id)
 }
 
-func (r *fanOutMockRegistry) List(categories ...api.ScanCategory) ([]scanbase.ScannerMeta, error) {
+func (r *fanOutMockRegistry) List(categories ...api.ScanCategory) []scanbase.ScannerMeta {
 	var out []scanbase.ScannerMeta
 	for _, sc := range r.scanners {
 		if len(categories) == 0 || categoryOverlap(sc.Categories(), categories) {
@@ -36,14 +36,11 @@ func (r *fanOutMockRegistry) List(categories ...api.ScanCategory) ([]scanbase.Sc
 			out = append(out, scanbase.ScannerMeta{ID: sc.ID(), Categories: sc.Categories(), Contract: entry.Contract()})
 		}
 	}
-	return out, nil
+	return out
 }
 
 func (r *fanOutMockRegistry) RunBest(ctx context.Context, categories []api.ScanCategory, req scanbase.ScanRequest) (*scanoutput.Result, error) {
-	candidates, err := r.List(categories...)
-	if err != nil {
-		return nil, err
-	}
+	candidates := r.List(categories...)
 	if len(candidates) == 0 {
 		return nil, fmt.Errorf("no scanner")
 	}

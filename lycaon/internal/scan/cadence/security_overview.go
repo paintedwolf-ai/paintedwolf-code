@@ -57,11 +57,7 @@ func buildSecurityOverview(ctx context.Context, c *Service, projectDir string, l
 	}
 	executions := make(map[string]string)
 	baselineID := ""
-	selected, err := scanbase.ListSelectedScanners(ctx, c.Registry, canonical)
-	if err != nil {
-		return out, err
-	}
-	for _, meta := range selected {
+	for _, meta := range scanbase.ListSelectedScanners(ctx, c.Registry, canonical) {
 		state := api.SecurityScannerState{
 			ID: meta.ID, Label: scannerLabel(meta, labels), Categories: append([]api.ScanCategory(nil), meta.Categories...),
 			Available: true, Running: activeScanners[meta.ID],

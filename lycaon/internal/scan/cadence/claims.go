@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -29,9 +28,10 @@ func (b claimBook) claimDueSeries(ctx context.Context, canonical string) ([]scan
 	if err != nil {
 		return nil, err
 	}
-	selected, err := scanbase.SelectedScannerIDs(ctx, b.c.Registry, canonical)
-	if err != nil {
-		return nil, err
+	selected := scanbase.ListSelectedScanners(ctx, b.c.Registry, canonical)
+	selectedIDs := make(map[string]struct{}, len(selected))
+	for _, scanner := range selected {
+		selectedIDs[scanner.ID] = struct{}{}
 	}
 	open, err := b.c.reads.OpenScansForPath(ctx, canonical)
 	if err != nil {
@@ -50,7 +50,7 @@ func (b claimBook) claimDueSeries(ctx context.Context, canonical string) ([]scan
 	free := make(map[string]int)
 	for i := range rows {
 		row := &rows[i]
-		if !slices.Contains(selected, row.ScannerID) {
+		if _, ok := selectedIDs[row.ScannerID]; !ok {
 			if err := planner.retireLocked(ctx, row, now); err != nil {
 				return nil, err
 			}

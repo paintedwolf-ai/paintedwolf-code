@@ -11,8 +11,12 @@ import (
 // Host facts the scan handlers and their rejections need. Descriptions and
 // argument schemas live in config/packs/painted-wolf/platform/tools/schemas/.
 
-// scannerIDs returns the sorted IDs of the scanners.
-func scannerIDs(metas []scanbase.ScannerMeta) []string {
+// RegistryScannerIDs returns sorted scanner IDs from the registry (empty filter = all).
+func RegistryScannerIDs(reg scanbase.CodeScannerRegistry) []string {
+	if reg == nil {
+		return nil
+	}
+	metas := reg.List()
 	ids := make([]string, 0, len(metas))
 	for _, m := range metas {
 		if id := strings.TrimSpace(m.ID); id != "" {
@@ -23,10 +27,13 @@ func scannerIDs(metas []scanbase.ScannerMeta) []string {
 	return ids
 }
 
-// PackCategories returns the sorted names of the categories the scanners cover.
-func PackCategories(metas []scanbase.ScannerMeta) []string {
+// RegistryPackCategories returns sorted category names that have at least one host engine.
+func RegistryPackCategories(reg scanbase.CodeScannerRegistry) []string {
+	if reg == nil {
+		return nil
+	}
 	seen := make(map[api.ScanCategory]bool)
-	for _, meta := range metas {
+	for _, meta := range reg.List() {
 		for _, c := range meta.Categories {
 			seen[c] = true
 		}

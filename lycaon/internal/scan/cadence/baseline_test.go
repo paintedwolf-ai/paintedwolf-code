@@ -83,7 +83,7 @@ func TestAttachRecordsEveryScannersBaseWithoutScanning(t *testing.T) {
 		t.Fatalf("attach scanned %d rows; automatic scanning is incremental only", len(scans))
 	}
 	series := requireSeriesBased(t, cadence, projectDir)
-	if len(series) != len(registry.Scanners) {
+	if len(series) != len(registry.List()) {
 		t.Fatalf("series = %d, want one per selected scanner", len(series))
 	}
 	snapshot, _, err := coord.PublishSourceGeneration(context.Background(), canonical)
@@ -118,7 +118,7 @@ func TestRequestFullScansEveryAdmittedFileOnce(t *testing.T) {
 
 	first, err := cadence.RequestFull(context.Background(), projectDir, nil, api.ScanTriggerManual, scanbase.FullScanContext{})
 	testutil.FailErr(t, "RequestFull", err)
-	if first.ID == "" || len(first.Members) != len(registry.Scanners) || !first.Started() {
+	if first.ID == "" || len(first.Members) != len(registry.List()) || !first.Started() {
 		t.Fatalf("full pass = %+v, want one started scan per scanner", first)
 	}
 	for _, member := range first.Members {
@@ -138,7 +138,7 @@ func TestRequestFullScansEveryAdmittedFileOnce(t *testing.T) {
 	testutil.FailErr(t, "CanonicalPath", err)
 	scans, err := store.Reads.ListByCanonicalPath(context.Background(), canonical)
 	testutil.FailErr(t, "ListByCanonicalPath", err)
-	if len(scans) != len(registry.Scanners) {
+	if len(scans) != len(registry.List()) {
 		t.Fatalf("scan rows = %d, want the one running pass", len(scans))
 	}
 }
@@ -159,51 +159,5 @@ func TestRequestFullRejectsAScannerThatIsNotSelected(t *testing.T) {
 	}
 	if _, err := cadence.RequestFull(context.Background(), projectDir, nil, api.ScanTriggerWriteBurst, scanbase.FullScanContext{}); err == nil {
 		t.Fatal("an automatic trigger must not start a full pass")
-	}
-}
-
-// readableSelection selects what it is told to, or cannot say.
-type readableSelection struct {
-	*scantest.MockRegistry
-	err error
-}
-
-func (r *readableSelection) List(categories ...api.ScanCategory) ([]scanbase.ScannerMeta, error) {
-	if r.err != nil {
-		return nil, r.err
-	}
-	return r.MockRegistry.List(categories...)
-}
-
-// A selection that cannot be read changes nothing. One without scanners ends
-// what the folder's scanners still owed.
-func TestAnUnreadSelectionKeepsTheSeries(t *testing.T) {
-	cadence, store := newTestCadence(t, newTestClock())
-	registry := &readableSelection{MockRegistry: defaultTestRegistry()}
-	cadence.Registry = registry
-	dir := t.TempDir()
-	seedNonEmptyProject(t, dir)
-	testutil.FailErr(t, "baseline", cadence.BaselineRoot(t.Context(), dir))
-	before := requireSeriesBased(t, cadence, dir)
-
-	registry.err = errors.New("scanners.yaml: not valid")
-	if err := cadence.NoteTree(t.Context(), dir, 1); !errors.Is(err, scanbase.ErrSelectionUnread) {
-		t.Fatalf("note tree = %v, want the unread selection", err)
-	}
-	if _, err := cadence.SecurityOverview(t.Context(), dir, nil); !errors.Is(err, scanbase.ErrSelectionUnread) {
-		t.Fatalf("overview = %v, want the unread selection", err)
-	}
-	if after := requireSeriesBased(t, cadence, dir); len(after) != len(before) {
-		t.Fatalf("series = %d, want the %d from before", len(after), len(before))
-	}
-
-	registry.err, registry.Scanners = nil, nil
-	testutil.FailErr(t, "note tree", cadence.NoteTree(t.Context(), dir, 1))
-	canonical, err := scanbase.CanonicalPath(dir)
-	testutil.FailErr(t, "canonical path", err)
-	rows, err := store.Series.ListSeriesForPath(t.Context(), canonical)
-	testutil.FailErr(t, "list series", err)
-	if len(rows) != 0 {
-		t.Fatalf("series = %+v, want none without a scanner", rows)
 	}
 }

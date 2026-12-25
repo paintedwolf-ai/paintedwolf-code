@@ -22,9 +22,10 @@ type projectScanners struct {
 	byPath map[string][]string
 }
 
-func (r *projectScanners) ListForProject(_ context.Context, dir string, categories ...api.ScanCategory) ([]scanbase.ScannerMeta, error) {
-	all, err := r.List(categories...)
-	return slices.DeleteFunc(all, func(m scanbase.ScannerMeta) bool { return !slices.Contains(r.byPath[dir], m.ID) }), err
+func (r *projectScanners) ListForProject(_ context.Context, dir string, categories ...api.ScanCategory) []scanbase.ScannerMeta {
+	return slices.DeleteFunc(r.List(categories...), func(m scanbase.ScannerMeta) bool {
+		return !slices.Contains(r.byPath[dir], m.ID)
+	})
 }
 
 type passFixture struct {

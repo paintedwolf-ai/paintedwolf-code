@@ -24,10 +24,7 @@ func (p seriesPlanner) syncLocked(ctx context.Context, canonical string) ([]scan
 	if refused, _ := confine.AttachedWriteRootRefused(canonical); refused {
 		return nil, nil
 	}
-	selected, err := scanbase.ListSelectedScanners(ctx, p.c.Registry, canonical)
-	if err != nil {
-		return nil, err
-	}
+	selected := scanbase.ListSelectedScanners(ctx, p.c.Registry, canonical)
 	selectedIDs := make(map[string]struct{}, len(selected))
 	for _, scanner := range selected {
 		selectedIDs[scanner.ID] = struct{}{}
