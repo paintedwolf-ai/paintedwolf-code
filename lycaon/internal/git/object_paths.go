@@ -3,6 +3,7 @@ package git
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -12,9 +13,10 @@ import (
 )
 
 // ObjectPaths returns where the file or folder that selector names lies in the
-// repository at root: in the index and HEAD, or for a version that is in
-// neither, wherever a commit placed it. A commit, a whole tree, an empty file
-// and a selector Git does not know have no paths.
+// repository at root: every place in the index and HEAD, or for a version that
+// is in neither, one place where a commit held it. A commit, a whole tree, an
+// empty file, an object no commit holds and a selector Git does not know have
+// no paths.
 func ObjectPaths(ctx context.Context, root, selector string) ([]string, error) {
 	ctx = gitexec.WithHostPurpose(ctx, "object_paths")
 	run := func(out io.Writer, args ...string) (int, error) {
@@ -79,14 +81,31 @@ func ObjectPaths(ctx context.Context, root, selector string) ([]string, error) {
 	if len(paths) > 0 {
 		return paths, nil
 	}
-	earlier, err := list("log", "--all", "--reflog", "--no-renames", "-t", "--name-only", "-z", "--format=", "--find-object="+object)
-	if err != nil {
-		return nil, err
+	earlier := objectPlace{object: object}
+	if status, err := run(&earlier, "rev-list", "--all", "--reflog", "--objects"); err != nil || status != 0 {
+		return nil, errors.Join(err, fmt.Errorf("find an earlier Git object's path: status %d", status))
 	}
-	for name := range strings.SplitSeq(earlier, "\x00") {
-		if name = strings.TrimPrefix(name, "\n"); name != "" && !slices.Contains(paths, name) {
-			paths = append(paths, name)
+	return earlier.paths, nil
+}
+
+// objectPlace reads the lines "OBJECT PATH" of a repository's history and keeps
+// the path of one object.
+type objectPlace struct {
+	object  string
+	pending []byte
+	paths   []string
+}
+
+func (p *objectPlace) Write(raw []byte) (int, error) {
+	p.pending = append(p.pending, raw...)
+	for {
+		line, rest, whole := bytes.Cut(p.pending, []byte("\n"))
+		if !whole {
+			return len(raw), nil
 		}
+		if object, name, _ := strings.Cut(string(line), " "); object == p.object && name != "" {
+			p.paths = append(p.paths, name)
+		}
+		p.pending = rest
 	}
-	return paths, nil
 }
