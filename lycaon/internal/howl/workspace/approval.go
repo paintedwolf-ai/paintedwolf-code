@@ -385,7 +385,7 @@ func (f *Frame) StagedGate(program string) *StagedGate {
 func (s *StagedGate) Admit(ctx context.Context, e Entry, w shell.Write) error {
 	g := s.gates[e.Key]
 	if g == nil {
-		g = s.frame.WriteGate(e, []string{s.program})
+		g = s.frame.WriteGate(e, []string{s.program}, nil)
 		s.gates[e.Key] = g
 	}
 	return g.Admit(ctx, w)

@@ -314,21 +314,18 @@ func (d *Directory) claimLedger(ctx context.Context) (func(), error) {
 
 // activation reports whether a database is known and whether its file is ready.
 func (d *Directory) activation(ctx context.Context, key, mode string) (ready, known bool, err error) {
-	d.ledgerMu.Lock()
-	defer d.ledgerMu.Unlock()
-	db, err := privateDB(d.dir, mode)
-	if err != nil {
-		return false, false, ErrUnavailable
-	}
-	defer func() { _ = db.Close() }()
-	err = db.QueryRowContext(ctx, "SELECT ready FROM activations WHERE owner=?", key).Scan(&ready)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, false, nil
-	}
-	if err != nil {
-		return false, false, ErrUnavailable
-	}
-	return ready, true, nil
+	err = d.useLedger(ctx, mode, func(db *sql.DB) error {
+		qErr := db.QueryRowContext(ctx, "SELECT ready FROM activations WHERE owner=?", key).Scan(&ready)
+		if errors.Is(qErr, sql.ErrNoRows) {
+			return nil
+		}
+		if qErr != nil {
+			return ErrUnavailable
+		}
+		known = true
+		return nil
+	})
+	return ready, known, err
 }
 
 // announce records that a database will get its file. Until activated confirms
@@ -347,19 +344,14 @@ func (d *Directory) activated(ctx context.Context, key string) error {
 }
 
 func (d *Directory) changeLedger(ctx context.Context, change, key string) (int64, error) {
-	free, err := d.claimLedger(ctx)
-	if err != nil {
-		return 0, err
-	}
-	defer free()
-	db, err := privateDB(d.dir, "rw")
-	if err != nil {
-		return 0, ErrUnavailable
-	}
-	defer func() { _ = db.Close() }()
-	result, err := db.ExecContext(ctx, change, key)
-	if err != nil {
-		return 0, ErrUnavailable
-	}
-	return result.RowsAffected()
+	var rows int64
+	err := d.useLedger(ctx, "rw", func(db *sql.DB) error {
+		result, err := db.ExecContext(ctx, change, key)
+		if err != nil {
+			return ErrUnavailable
+		}
+		rows, err = result.RowsAffected()
+		return err
+	})
+	return rows, err
 }
