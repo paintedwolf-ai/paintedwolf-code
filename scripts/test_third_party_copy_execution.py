@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-SCRIPT = Path(__file__).with_name("third_party_copy.py")
+SCRIPT = Path(__file__).resolve().parent / "license_policy" / "third_party_copy.py"
 COPIES = Path(__file__).resolve().parent.parent / "third_party"
 
 

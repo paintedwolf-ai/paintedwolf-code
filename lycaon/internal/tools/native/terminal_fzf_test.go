@@ -214,7 +214,9 @@ func TestTerminalFzfListenClosesWithTerminal(t *testing.T) {
 			_, _ = reg.Run(context.Background(), terminal.CloseToolName, map[string]any{"id": opened.ID}, tctx)
 		})
 
-		testutil.WaitFor(t, "fzf exits when listen is denied by confinement", func() bool {
+		url := fmt.Sprintf("http://127.0.0.1:%d", port)
+		var out strings.Builder
+		testutil.WaitFor(t, "fzf exits or renders without exposing host listener", func() bool {
 			rawRead, err := reg.Run(t.Context(), terminal.ReadToolName, map[string]any{
 				"id":         opened.ID,
 				"idle_ms":    50.0,
@@ -227,7 +229,12 @@ func TestTerminalFzfListenClosesWithTerminal(t *testing.T) {
 			if err := json.Unmarshal([]byte(rawRead), &res); err != nil {
 				return false
 			}
-			return res.ExitCode != nil
+			out.WriteString(res.Text)
+			return res.ExitCode != nil || strings.Contains(out.String(), "alpha.go")
 		})
+		if resp, err := client.Get(url); err == nil {
+			_ = resp.Body.Close()
+			t.Fatalf("fzf listener at %s responded with status %d without local-listen grant", url, resp.StatusCode)
+		}
 	})
 }

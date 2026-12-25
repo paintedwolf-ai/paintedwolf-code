@@ -452,14 +452,14 @@ the Windows terminal packages `github.com/gdamore/tcell/v2` v2.9.0 and
 The manifest and the patch together account for every file:
 
 ```
-python3 scripts/third_party_copy.py check third_party/fzf
+python3 scripts/license_policy/third_party_copy.py check third_party/fzf
 ```
 
 To update this copy, verify the release commit and module checksum above,
 extract the same runtime subset, and apply `fzf.patch` with `git apply`. After a
 change to a copied file, record it from the unpacked upstream module
 (`go mod download -json github.com/junegunn/fzf@v0.73.1` names its directory)
-with `python3 scripts/third_party_copy.py write third_party/fzf <directory>`,
+with `python3 scripts/license_policy/third_party_copy.py write third_party/fzf <directory>`,
 and run `./task test:digest -- -race ./internal/tools/native/search/...
 ./internal/commandmode/... ./internal/commandprogram/...`.
 
