@@ -92,7 +92,7 @@ func (k workKeeper) keepWorkOf(ctx context.Context, root string, removal branchR
 		delta.changed, delta.unlisted = changedSinceBaseline(ctx, root, delta.meta, *removal.unsealed)
 	}
 	if delta.compared {
-		held, err := k.checkpointHolds(ctx, root, removal, delta)
+		held, err := k.checkpointHolds(root, removal, delta)
 		if err != nil {
 			return unresolvedRetention(name, delta.viewID, root, err)
 		}
@@ -108,7 +108,7 @@ func (k workKeeper) keepWorkOf(ctx context.Context, root string, removal branchR
 	}
 	if !delta.complete && removal.releases && !removal.decidedOn(delta.meta) {
 		// The tree did not have the whole result, so the checkpoint may be all there is of it.
-		record, err := k.keepReleasedCheckpoint(ctx, name)
+		record, err := k.keepReleasedCheckpoint(name)
 		if err != nil {
 			return unresolvedRetention(name, delta.viewID, root, err)
 		}
@@ -121,7 +121,7 @@ func (k workKeeper) keepWorkOf(ctx context.Context, root string, removal branchR
 
 // checkpointHolds reports that every change of a tree is in a checkpoint, and that this checkpoint was
 // decided on or is still named by something after the removal.
-func (k workKeeper) checkpointHolds(ctx context.Context, root string, removal branchRemoval, delta treeDelta) (bool, error) {
+func (k workKeeper) checkpointHolds(root string, removal branchRemoval, delta treeDelta) (bool, error) {
 	if delta.unlisted != nil || len(delta.changed) == 0 {
 		return delta.unlisted == nil, nil
 	}
@@ -140,12 +140,12 @@ func (k workKeeper) checkpointHolds(ctx context.Context, root string, removal br
 	if removal.releases {
 		released = jobIDForBranch(root)
 	}
-	return coord.CheckpointOutlives(ctx, strings.TrimSpace(delta.meta.LastPublishedCheckpointID), released)
+	return coord.CheckpointOutlives(strings.TrimSpace(delta.meta.LastPublishedCheckpointID), released)
 }
 
 // keepReleasedCheckpoint keeps the content of a checkpoint that nothing names after its worker's
 // retention is dropped.
-func (k workKeeper) keepReleasedCheckpoint(ctx context.Context, name string) (*recovery.InterruptedWorkingRecord, error) {
+func (k workKeeper) keepReleasedCheckpoint(name string) (*recovery.InterruptedWorkingRecord, error) {
 	if !k.releases {
 		return nil, nil
 	}
@@ -153,7 +153,7 @@ func (k workKeeper) keepReleasedCheckpoint(ctx context.Context, name string) (*r
 	if err != nil {
 		return nil, err
 	}
-	return coord.PreserveReleasedCheckpoint(ctx, name, "result of a worker's workspace that was removed before anyone decided on it")
+	return coord.PreserveReleasedCheckpoint(name, "result of a worker's workspace that was removed before anyone decided on it")
 }
 
 // keepTree moves a tree's changes to the recovery folder, or the whole tree if they could not be listed.

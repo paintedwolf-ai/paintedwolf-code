@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -121,6 +123,65 @@ func TestNativeOutsideWriteUsesAdmittedFolder(t *testing.T) {
 	testutil.FailErr(t, "read copied file", err)
 	if string(data) != "first note\nsecond note\n" {
 		t.Fatalf("copied bytes = %q", data)
+	}
+}
+
+// TestDeletesInBracesNameEveryPath deletes a scratch folder and one outside the
+// project, written as one pair of braces. Whatever asks, a yes covers only what
+// a card named, and a rule about the second path holds.
+func TestDeletesInBracesNameEveryPath(t *testing.T) {
+	p := newProgramHost(t, gate.PostureBalanced)
+	askTool := func(tool string) []settings.ApprovalRule {
+		return []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: tool, Effect: settings.ApprovalEffectAsk}}
+	}
+	for _, tc := range []struct {
+		name, program string
+		rules         func(kept string) []settings.ApprovalRule
+		granted, held bool
+	}{
+		{name: "outside path", program: "rm"},
+		{name: "rule on the operation", program: "rm", rules: func(string) []settings.ApprovalRule { return askTool("delete") }},
+		{name: "rule on command", program: "rm", rules: func(string) []settings.ApprovalRule { return askTool("command") }},
+		{name: "requested folder", program: "rm", granted: true},
+		{name: "requested folder and rule on command", program: "rm", granted: true, rules: func(string) []settings.ApprovalRule { return askTool("command") }},
+		{name: "external program", program: "/bin/rm", granted: true, rules: func(string) []settings.ApprovalRule { return askTool("command") }},
+		{name: "second path denied", program: "rm", held: true, rules: func(kept string) []settings.ApprovalRule {
+			return []settings.ApprovalRule{{Category: settings.ApprovalCategoryPath, Pattern: kept, Effect: settings.ApprovalEffectDeny}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			outside := outsideCommandFolder(t)
+			kept := filepath.Join(outside, "kept")
+			testutil.FailErr(t, "create the outside folder", os.Mkdir(kept, 0o700))
+			var rules []settings.ApprovalRule
+			if tc.rules != nil {
+				rules = tc.rules(kept)
+			}
+			testutil.FailErr(t, "save approval rules", p.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureBalanced, Rules: rules}))
+			args := map[string]any{"command": `mkdir -p "$scratch/build"; ` + tc.program + ` -rf {$scratch/build,` + kept + `}; ls "$scratch"`}
+			if tc.granted {
+				args["capability_request"] = map[string]any{"write_root": outside}
+			}
+			s := p.programWithArgs(t, args, wire.CreateSessionRequest{}, "")
+			cards := runCommandApprovingAll(t, s)
+			_, statErr := os.Lstat(kept)
+			if tc.held {
+				if statErr != nil {
+					t.Fatalf("the rule did not hold the second path: %v", statErr)
+				}
+				return
+			}
+			if outcome := s.outcome(t, "program-1"); !os.IsNotExist(statErr) || strings.Contains(outcome.Stdout, "build") {
+				t.Fatalf("the delete left something: %v, outcome=%+v", statErr, outcome)
+			}
+			if !slices.ContainsFunc(cards, func(card wire.CheckpointEvent) bool {
+				shown, err := json.Marshal(card)
+				testutil.FailErr(t, "encode the card", err)
+				return strings.Contains(string(shown), kept)
+			}) {
+				t.Fatalf("%s was deleted, and no card of %d named it", kept, len(cards))
+			}
+		})
 	}
 }
 

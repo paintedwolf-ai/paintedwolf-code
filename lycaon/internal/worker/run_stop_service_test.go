@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -156,7 +157,7 @@ func TestRunStopServiceCancelSettlesRemainingTasksPastPoisonTask(t *testing.T) {
 	}
 }
 
-func TestRunStopServiceHoldContinuesPastPoisonTask(t *testing.T) {
+func TestReportOfHeldWorkersContinuesPastPoisonTask(t *testing.T) {
 	ctx := context.Background()
 	runID := uuid.NewString()
 	poisonID := uuid.NewString()
@@ -173,16 +174,17 @@ func TestRunStopServiceHoldContinuesPastPoisonTask(t *testing.T) {
 			ProjectID:       testdbseed.DefaultProjectID,
 			WorkflowRunID:   runID,
 			AgentType:       "implementer",
-			Status:          api.WorkerStatusPending,
+			Status:          api.WorkerStatusHeld,
+			HoldReason:      string(workerstate.HeldByPause),
 		})
 		testutil.FailErr(t, "enqueue", err)
 	}
 
 	sessions := &poisonRunStopSession{failJobID: poisonID}
 	svc := &RunStopService{Queue: queue, Tasks: queue.reads, Holds: sessions, Cancellations: sessions}
-	err := svc.HoldPendingWorkersByRunID(ctx, runID, "hold:run:"+runID+":rev:1")
+	err := svc.ReportWorkersHeldByPause(ctx, runID, "hold:run:"+runID+":rev:1")
 	if err == nil {
-		t.Fatal("hold workers by run: want joined poison error, got nil")
+		t.Fatal("report held workers: want joined poison error, got nil")
 	}
 	for _, jobID := range []string{poisonID, victimID} {
 		got, ok := queue.reads.Get(jobID)
@@ -195,7 +197,7 @@ func TestRunStopServiceHoldContinuesPastPoisonTask(t *testing.T) {
 	}
 }
 
-func TestRunStopServiceHoldPatchesCanonicalWorkerRow(t *testing.T) {
+func TestReportOfHeldWorkersPatchesCanonicalWorkerRow(t *testing.T) {
 	ctx := context.Background()
 	database := testdbfixture.Open(t, "run_stop_hold.db")
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
@@ -217,10 +219,10 @@ func TestRunStopServiceHoldPatchesCanonicalWorkerRow(t *testing.T) {
 		ProjectID:       testdbseed.DefaultProjectID,
 		WorkflowRunID:   runID,
 		AgentType:       "implementer",
-		Status:          api.WorkerStatusPending,
+		Status:          api.WorkerStatusHeld,
+		HoldReason:      string(workerstate.HeldByPause),
 	})
 	testutil.FailErr(t, "enqueue", err)
-	testutil.FailErr(t, "hold worker", queue.Hold(t.Context(), jobID))
 
 	canonicalID := uuid.NewString()
 	enqueue := `{"job_id":"` + jobID + `","status":"enqueued"}`
@@ -232,7 +234,7 @@ func TestRunStopServiceHoldPatchesCanonicalWorkerRow(t *testing.T) {
 	}))
 
 	svc := &RunStopService{Queue: queue, Tasks: queue.reads, Holds: mgr.Workers.Cards, Cancellations: mgr.Workers.Cancellations}
-	testutil.FailErr(t, "hold workers by run", svc.HoldPendingWorkersByRunID(ctx, runID, "hold:run:"+runID+":rev:1"))
+	testutil.FailErr(t, "report held workers", svc.ReportWorkersHeldByPause(ctx, runID, "hold:run:"+runID+":rev:1"))
 
 	msgs, err := repos.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "get messages", err)

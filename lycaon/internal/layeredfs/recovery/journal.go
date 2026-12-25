@@ -72,9 +72,6 @@ func NewCoordinator(cfg CoordinatorConfig) (*Coordinator, error) {
 	return c, nil
 }
 
-// RootDir returns the coordinator's persistent storage root.
-func (c *Coordinator) RootDir() string { return c.cfg.RootDir }
-
 // CheckpointStore returns the store this coordinator validates, retains and collects.
 func (c *Coordinator) CheckpointStore() *checkpoint.Store { return c.cfg.CheckpointStore }
 

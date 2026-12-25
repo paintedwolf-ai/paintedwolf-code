@@ -248,14 +248,6 @@ func (b *Boundary) AssertWriteScope(ctx context.Context, projectDir, relPath, pr
 	return nil
 }
 
-// ProfileAllowsTool reports whether profileID may invoke toolName (deny list wins).
-func (b *Boundary) ProfileAllowsTool(profileID, toolName string) bool {
-	if b == nil {
-		return false
-	}
-	return b.AssertToolAllowed(context.Background(), profileID, toolName, ToolAccessProfile) == nil
-}
-
 // AssertToolAllowed checks tool profile allow/deny lists.
 func (b *Boundary) AssertToolAllowed(ctx context.Context, profileID, toolName string, access ToolAccess) error {
 	prof, ok := b.lookupProfile(ctx, profileID)
@@ -306,20 +298,6 @@ func (b *Boundary) WatchConditions(profileID string) []string {
 		return nil
 	}
 	return append([]string(nil), prof.WatchConditions...)
-}
-
-// ExecMode returns subprocess policy for a profile, read from the
-// session-effective profile so an overlay that grants or removes `command`
-// is honored — consistent with the tool-allow and write-scope checks.
-func (b *Boundary) ExecMode(ctx context.Context, profileID string) ExecMode {
-	prof, ok := b.lookupProfile(ctx, profileID)
-	if !ok {
-		return ExecModeNone
-	}
-	if prof.Tools["command"] {
-		return ExecModeAllowlisted
-	}
-	return ExecModeNone
 }
 
 // ResolveAbs returns the absolute path for relPath under projectDir after sandbox checks.

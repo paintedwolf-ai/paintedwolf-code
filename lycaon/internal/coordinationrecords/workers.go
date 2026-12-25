@@ -286,13 +286,17 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 	hidden := false
 	add := func(taskID, taskRootID, kind string, paths []string) {
 		for _, raw := range paths {
-			rootID, rel := projectroot.BindWorkerPath(d.Roots, taskRootID, raw)
-			if rel == "" {
+			if raw = strings.TrimSpace(raw); raw == "" {
 				continue
 			}
-			if d.VisibleRoots != nil && !projectroot.WorkerPathInReach(d.Roots, d.VisibleRoots, taskRootID, raw) {
+			rootID, rel := projectroot.BindWorkerPath(d.Roots, taskRootID, raw)
+			inReach := d.VisibleRoots == nil || projectroot.WorkerPathInReach(d.Roots, d.VisibleRoots, taskRootID, raw)
+			if !inReach {
 				hidden = true
 				continue
+			}
+			if rel == "" {
+				rel = raw
 			}
 			k := key{taskID, rootID, rel, kind}
 			if seen[k] {

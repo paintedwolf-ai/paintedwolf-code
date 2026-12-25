@@ -54,21 +54,29 @@ func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig 
 	if err := f.e.charge(f, s.SyntaxLocation, "statement_visits", 1); err != nil {
 		return signal{}, err
 	}
-	f.markBegun(s)
 	if s.Background {
+		f.starts.handOver(statementPlace{f.parent.SourceUnitID, s.Span})
 		err := f.background(ctx, s)
 		if f.halted(err) {
-			f.leaveAs(leftStatement{shared: true}, within(s.Command))
+			f.leave(within(s.Command)...)
 		}
+		return signal{}, err
+	}
+	start, err := f.arrive(ctx, s)
+	if err != nil {
 		return signal{}, err
 	}
 	rest := within(s.Command)
 	defer func() {
-		if f.halted(err) && f.starts.began(statementKey{f.parent.SourceUnitID, s.ID}) {
+		if startErr := start.end(ctx); startErr != nil && err == nil {
+			err = startErr
+		}
+		if f.halted(err) && f.starts.began(start.key) {
 			f.leave(rest...)
 		}
 	}()
 	inner := *f
+	inner.start = start
 	inner.rest = &rest
 	inner.errexitIgnored = f.errexitIgnored || s.Negated
 	inner.procSubst = newProcSubstScope(f.procSubst)

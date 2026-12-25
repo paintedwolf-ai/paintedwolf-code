@@ -334,5 +334,5 @@ func (s *MergeService) assessChildRebase(ctx context.Context, chat ChatResults, 
 	if err != nil {
 		return PromoteAssessment{}, err
 	}
-	return s.assessMerge(ctx, chat, &child, paths, "")
+	return s.assessMerge(ctx, chat, &child, paths, "", nil)
 }

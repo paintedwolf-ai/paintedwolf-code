@@ -26,6 +26,9 @@ func (e *evaluation) Substitute(ctx context.Context, scope ExpansionScope, reque
 		return toolcontract.ProducerResult{}, errors.New("substitution scope is not a frame of this evaluation")
 	}
 	part := request.Unit
+	if err := f.reachPart(ctx, part.SyntaxLocation); err != nil {
+		return toolcontract.ProducerResult{}, err
+	}
 	run, err := f.beginRecorded(ctx, part.SyntaxLocation, "$()")
 	if err != nil {
 		return toolcontract.ProducerResult{}, err
@@ -173,7 +176,7 @@ func (f *frame) background(ctx context.Context, s commandsurface.Statement) erro
 	}
 	job.wait, _ = f.wait.Fork()
 	job.io.wait = job.wait
-	job.parent, job.loops, job.returnable, job.starts = run.inv, 0, false, newStatementStarts(run.inv.SourceUnitID)
+	job.parent, job.loops, job.returnable, job.starts = run.inv, 0, false, newStatementStarts(run.inv.SourceUnitID, s.Span)
 	job.leave(s)
 	statement := s
 	statement.Background = false

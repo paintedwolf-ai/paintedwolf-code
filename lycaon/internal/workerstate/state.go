@@ -31,6 +31,7 @@ const (
 	ReasonParked          Reason = "parked"
 	ReasonApprovalWait    Reason = "approval_wait"
 	ReasonPrerequisite    Reason = "prerequisite"
+	ReasonRunPaused       Reason = "run_paused"
 	ReasonUnaccounted     Reason = "result_unaccounted"
 	ReasonChangesOpen     Reason = "changes_unresolved"
 	ReasonNoReport        Reason = "no_report"
@@ -72,6 +73,9 @@ type Round struct {
 	Settled bool
 	// Held is a round waiting on a prerequisite; it holds no model slot.
 	Held bool
+	// RunPaused is a round held by the pause of its workflow run. It is open
+	// work that holds no model slot.
+	RunPaused bool
 	// Queued is a round admitted but not yet running.
 	Queued          bool
 	Parked          bool
@@ -131,6 +135,8 @@ func Derive(f Facts) View {
 		switch {
 		case r.Held:
 			return View{State: Waiting, Reason: ReasonPrerequisite, Ops: []Operation{OpWithdraw, OpHistory}}
+		case r.RunPaused:
+			return View{State: Waiting, Reason: ReasonRunPaused, Ops: []Operation{OpWithdraw, OpHistory}}
 		case r.DecisionPending:
 			return View{State: Asking, Ops: []Operation{OpAnswer, OpCancel, OpHistory}}
 		}

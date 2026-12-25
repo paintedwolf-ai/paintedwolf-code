@@ -175,6 +175,7 @@ export function workerFactActivityLine(
     return boardWorker?.state_label?.trim() || "Worker failed";
   }
   if (state === WORKER_STATE.WAITING) {
+    if (boardWorker?.reason === WORKER_STATE_REASON.RUN_PAUSED) return "Held while the workflow is paused";
     return (
       (worker ? workerDependencyLabel(worker) : undefined) ??
       boardWorker?.state_label?.trim() ??

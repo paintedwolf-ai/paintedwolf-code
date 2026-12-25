@@ -133,17 +133,13 @@ func (s *Service) checkRunnable(ctx context.Context, runID, tool string) (RoundA
 			Reject:  reject,
 		}, nil
 	}
-	var stopped *runstate.NotRunnableError
-	if errors.As(err, &stopped) {
+	if _, stopped := runstate.IsNotRunnable(err); stopped {
 		return RoundAdmissionOutcome{
 			Refused: api.WorkerRoundNextRefusedWorkflowStopped,
-			Reject: planReject(tool, "workflow_run_not_runnable", map[string]any{
-				"workflow_run_id": runID, "workflow_run_status": string(stopped.Status),
-			}),
+			Reject:  toolrejection.AsToolReject(runstate.RefuseToolCall(tool, err)),
 		}, nil
 	}
-	var unavailable *runstate.WorkflowVersionUnavailableError
-	if errors.As(err, &unavailable) || errors.Is(err, runstate.ErrNotFound) {
+	if runstate.RunCannotContinue(err) || errors.Is(err, runstate.ErrNotFound) {
 		return RoundAdmissionOutcome{
 			Refused: api.WorkerRoundNextRefusedWorkflowStopped,
 			Reject: planReject(tool, "workflow_run_not_runnable", map[string]any{

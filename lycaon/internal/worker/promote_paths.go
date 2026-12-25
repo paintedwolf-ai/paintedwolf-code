@@ -111,7 +111,7 @@ func (s *MergeService) resolveComposedResult(ctx context.Context, chat ChatResul
 	effective := manifest
 	var carried []string
 	if len(manifest.ParentCheckpoints) > 0 {
-		plan, pErr := s.stackedPromotionPlan(ctx, chat, task, roots, manifest, promoter)
+		plan, pErr := s.stackedPromotionPlan(ctx, chat, task, roots, manifest, promoter, nil)
 		if pErr != nil {
 			return composedPromoteResult{}, pErr
 		}

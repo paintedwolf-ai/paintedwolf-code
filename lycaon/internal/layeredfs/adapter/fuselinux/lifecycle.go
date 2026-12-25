@@ -10,40 +10,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
-	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 )
-
-// NewBarrierProvider returns checkpoint.BarrierCallbacks wired to a.CheckpointBarrier(ctx, viewID)
-// so Publisher.Publish holds the adapter and FUSE server mutation gate across the entire capture.
-func (a *Adapter) NewBarrierProvider(viewID string) checkpoint.BarrierCallbacks {
-	return checkpoint.BarrierCallbacks{
-		AcquireAdapterBarrier: func(ctx context.Context) (layeredfs.BarrierToken, func() error, error) {
-			rec, release, err := a.CheckpointBarrier(ctx, viewID)
-			if err != nil {
-				return layeredfs.BarrierToken{}, nil, err
-			}
-			return rec.Token, release, nil
-		},
-	}
-}
-
-// SetBarrierHooks configures the QuiesceHook and FlushClientHook for viewID.
-func (a *Adapter) SetBarrierHooks(
-	viewID string,
-	quiesceHook func(ctx context.Context, viewID string) error,
-	flushClientHook func(ctx context.Context, viewID string) error,
-) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	st, ok := a.views[viewID]
-	if !ok || st == nil {
-		return &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "set_barrier_hooks", ReasonCode: adapter.ReasonViewNotFound, Diagnostic: viewID}
-	}
-	st.quiesceHook = quiesceHook
-	st.flushHook = flushClientHook
-	return nil
-}
 
 // MountedViewBindingForRoot constructs a live privategit.MountedViewBinding for (viewID, rootID).
 func (a *Adapter) MountedViewBindingForRoot(viewID, workerID, rootID string) (privategit.MountedViewBinding, error) {
@@ -169,50 +137,6 @@ func (a *Adapter) CommandAccess(viewID string) (adapter.CommandAccessSpec, error
 	}, nil
 }
 
-// FlushClientData verifies that all mounted roots and FUSE servers for viewID are alive,
-// runs FlushClientHook to flush writable mappings/descriptors, syncs all mounted files and directories,
-// and flushes server state to Core.
-func (a *Adapter) FlushClientData(ctx context.Context, viewID string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	a.mu.RLock()
-	st, ok := a.views[viewID]
-	a.mu.RUnlock()
-	if !ok || st == nil || st.releasing.Load() {
-		return &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "flush_client", ReasonCode: adapter.ReasonViewNotFound, Diagnostic: viewID}
-	}
-	if st.flushHook == nil {
-		return &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "flush_client", ReasonCode: adapter.ReasonBarrierFailed, Diagnostic: "FlushClientHook is required to flush writable client mappings and descriptors"}
-	}
-	if err := st.flushHook(ctx, viewID); err != nil {
-		return &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "flush_client", ReasonCode: classifyBarrierError(err), Diagnostic: err.Error(), Cause: err}
-	}
-	var totalFiles, totalDirs int
-	for rootID, m := range st.mounts {
-		if err := verifyMountAndServerForBarrier(st, viewID, rootID, m, "flush_client"); err != nil {
-			return err
-		}
-		// An active barrier already flushed this root with writers quiesced. Flushing through the
-		// mount again could only wait on that barrier's own mutation gate.
-		if !m.server.IsBarrierActive() {
-			fSync, dSync, err := a.syncMountedRootFiles(ctx, st, rootID, m)
-			if err != nil {
-				return &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "flush_client", ReasonCode: classifyBarrierError(err), Diagnostic: err.Error(), Cause: err}
-			}
-			totalFiles += fSync
-			totalDirs += dSync
-		}
-		if err := m.server.FlushForCheckpoint(ctx, viewID); err != nil {
-			return &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "flush_client", ReasonCode: classifyBarrierError(err), Diagnostic: err.Error(), Cause: err}
-		}
-	}
-	st.dirtyMu.Lock()
-	st.lastFilesSynced, st.lastDirsSynced = totalFiles, totalDirs
-	st.dirtyMu.Unlock()
-	return nil
-}
-
 // CheckpointBarrier coordinates writer quiescence, client file/mapping flush, FUSE server request
 // drain + mutation gating, and final Core.BeginCheckpointBarrier freeze in strict order.
 func (a *Adapter) CheckpointBarrier(ctx context.Context, viewID string) (adapter.BarrierReceipt, func() error, error) {
@@ -268,9 +192,9 @@ func (a *Adapter) CheckpointBarrier(ctx context.Context, viewID string) (adapter
 		}
 		gateReleases = append(gateReleases, relGate)
 	}
-	st.dirtyMu.Lock()
+	st.flushStatsMu.Lock()
 	st.lastFilesSynced, st.lastDirsSynced = totalFiles, totalDirs
-	st.dirtyMu.Unlock()
+	st.flushStatsMu.Unlock()
 	receipt.OperationsDrained = true
 	receipt.DirtyDataFlushed = true
 

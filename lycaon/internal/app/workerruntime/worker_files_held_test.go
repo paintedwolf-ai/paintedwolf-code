@@ -160,11 +160,11 @@ func (w *keptWorker) work(task *api.WorkerTask) {
 
 // view is the mounted view that serves the round's workspace, or nil if it is a plain folder.
 func (w *keptWorker) view(task *api.WorkerTask) *adapter.PreparedView {
-	state, _, ok := workspace.BranchWorkspaceState(task.WorkspaceRoot)
+	state, ok := workspace.BranchWorkspaceState(task.WorkspaceRoot)
 	if !ok || !w.kind.mounted {
 		return nil
 	}
-	_, view, _ := w.views.AdapterForView(state.Identity.ViewID)
+	_, view, _ := w.bound.AdapterForView(state.Identity.ViewID)
 	return view
 }
 

@@ -107,7 +107,7 @@ func TestAWorkerStoppedAtALimitKeepsItsChanges(t *testing.T) {
 			t.Errorf("claim branch: %v", err)
 			return
 		}
-		_, view, _ := f.views.AdapterForView(jobID)
+		_, view, _ := f.bound.AdapterForView(jobID)
 		if view == nil {
 			t.Errorf("no view for %s", task.WorkspaceRoot)
 			return

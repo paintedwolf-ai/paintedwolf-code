@@ -77,7 +77,7 @@ func TestCoordinationRecordsSayWhatTheyLack(t *testing.T) {
 			},
 			Overlays: overlayPaths{{OverlayID: "o1", WorkerID: "w1", RootID: rootID, Path: "a.go"}},
 			Reviews: reviewSubjects{subjects: []coordinationrecords.ReviewSubjectRecord{{
-				AssignmentID: "as-1", RunID: "run-1", Facts: []coordinationrecords.ReviewSubjectFact{{ID: "f1", Kind: "file", RootID: rootID, Path: "a.go"}},
+				AssignmentID: "as-1", RunID: "run-1", Facts: []coordinationrecords.ReviewSubjectFact{{ID: "f1", Kind: "file", ReviewPath: coordinationrecords.ReviewPath{RootID: rootID, Path: "a.go"}}},
 			}}},
 			WorkflowDrafts: sessionDrafts{records: drafts},
 		})

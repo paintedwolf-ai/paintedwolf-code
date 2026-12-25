@@ -93,19 +93,18 @@ type mutableLaneState struct {
 	inner   workerlane.LaneState
 	mu      sync.Mutex
 	recover bool
-	holders bool
 }
 
 func (s *mutableLaneState) PromotionUnsettled(ctx context.Context, jobID string) (bool, error) {
 	return s.inner.PromotionUnsettled(ctx, jobID)
 }
 
-func (s *mutableLaneState) Readiness(ctx context.Context, root string) (bool, bool, error) {
+func (s *mutableLaneState) Readiness(ctx context.Context, root string) (bool, error) {
 	s.mu.Lock()
-	rec, hold := s.recover, s.holders
+	held := s.recover
 	s.mu.Unlock()
-	if rec || hold {
-		return rec, hold, nil
+	if held {
+		return true, nil
 	}
 	return s.inner.Readiness(ctx, root)
 }
@@ -175,14 +174,12 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 				if err != nil || !ok {
 					return false, err
 				}
-				rec, hold, err := ls.Readiness(ctx, prep.PreparationRef)
-				return rec || hold, err
+				return ls.Readiness(ctx, prep.PreparationRef)
 			},
 		},
 		Agents:           prompts.AgentMutationCapable,
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
-		Release:          queue.ReleaseAdmitted,
-		Cancel:           queue.Cancel,
+		Held:             queue,
 	}
 
 	cfg, err := guidance.LoadHintConfigStock()
@@ -603,19 +600,19 @@ func TestPromotionRefreshFailureHoldAndClosedWorkerCallback(t *testing.T) {
 		t.Fatalf("landed file missing on primary after refresh failure: %v", statErr)
 	}
 
-	// Unresolved writer custody / recovery hold blocks new round admission.
+	// A workspace that needs recovery takes no new round.
 	e.laneState.mu.Lock()
-	e.laneState.holders = true
+	e.laneState.recover = true
 	e.laneState.mu.Unlock()
 	_, _, err = e.invoke(t, InstructWorkerTool, "instruct-held", map[string]any{
-		"worker": "builder", "instructions": "continue while writer held",
+		"worker": "builder", "instructions": "continue while recovering",
 	})
 	wantReject(t, err, "INSTRUCT_WORKER_RECOVERING")
 
-	// Clear writer hold; workspace fault still holds ClaimWorkerBranch without losing landed state;
+	// Once recovered, the workspace fault still holds ClaimWorkerBranch without losing landed state;
 	// clearing workspace fault lets ClaimWorkerBranch retry preparation only and succeed.
 	e.laneState.mu.Lock()
-	e.laneState.holders = false
+	e.laneState.recover = false
 	e.laneState.mu.Unlock()
 
 	_, eff2, err := e.invoke(t, InstructWorkerTool, "instruct-retry", map[string]any{

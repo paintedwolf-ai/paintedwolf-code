@@ -457,3 +457,35 @@ func TestPipelineWrappedCloseCannotPublish(t *testing.T) {
 		})
 	}
 }
+
+// TestReadTakesOneRecord covers where a record ends and what a backslash
+// keeps, up to the largest record the catalog admits.
+func TestReadTakesOneRecord(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		input, text string
+		raw         bool
+		complete    bool
+		limited     bool
+	}{
+		{input: "ab\ncd", text: "ab", complete: true},
+		{input: "ab", text: "ab"},
+		{input: `a\ b` + "\n", text: "a b", complete: true},
+		{input: `a\ b` + "\n", text: `a\ b`, raw: true, complete: true},
+		{input: "a\\\nb\n", text: "ab", complete: true},
+		{input: `ab\`, text: `ab\`},
+		{input: "abcd\n", text: "abcd", complete: true},
+		{input: "abcde\n", limited: true},
+		{input: `abcd\e` + "\n", limited: true},
+	} {
+		record, err := recordReader{input: strings.NewReader(tc.input), limit: 4, delimiter: '\n', raw: tc.raw}.read(t.Context())
+		var limit *StreamLimitError
+		if errors.As(err, &limit) != tc.limited || !tc.limited && err != nil {
+			t.Errorf("%q: error %v, want limited %t", tc.input, err, tc.limited)
+			continue
+		}
+		if string(record.text) != tc.text || record.complete != tc.complete || len(record.escaped) != len(record.text) {
+			t.Errorf("%q: %q complete %t, want %q %t", tc.input, record.text, record.complete, tc.text, tc.complete)
+		}
+	}
+}

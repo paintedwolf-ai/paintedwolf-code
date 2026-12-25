@@ -14,6 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -29,15 +31,20 @@ func replayTaskCall(ctx context.Context, deps TaskToolDeps, tctx tools.ToolConte
 		return "", true, err
 	}
 	scope := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
-	name, err := startWorkerRound(ctx, deps, tctx, *prior, nil, nil)
+	var name string
+	record := func() (err error) {
+		if name, err = startWorkerRound(ctx, deps, tctx, *prior, nil, nil); err != nil {
+			return err
+		}
+		return accountReplayedReview(ctx, deps, tctx, prior.ID)
+	}
+	if prior.HoldReason == string(workerstate.HeldForRound) {
+		err = workerops.StartHeldJob(ctx, deps.Queue, prior.ID, record)
+	} else {
+		err = record()
+	}
 	if err != nil {
-		return "", true, err
-	}
-	if err := accountReplayedReview(ctx, deps, tctx, prior.ID); err != nil {
-		return "", true, err
-	}
-	if err := deps.Queue.ReleaseAdmitted(ctx, prior.ID); err != nil {
-		return "", true, err
+		return "", true, runstate.RefuseToolCall("task", err)
 	}
 	out, err := taskEnqueueOutput(tctx, scope, *prior, name, api.ResultWorkerState{})
 	return out, true, err
@@ -163,6 +170,27 @@ func createTaskWorker(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCon
 	return receipt, err
 }
 
+// startTaskJob records the first round of the task's worker and starts its job.
+// A worker that was created for the task and got no round goes again.
+func startTaskJob(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, task api.WorkerTask, created *workerrecords.WorkerReceipt, subject *workerrecords.ReviewSubject, discardOnFail bool) error {
+	admitted := false
+	err := workerops.StartHeldJob(ctx, deps.Queue, task.ID, func() error {
+		name, err := startWorkerRound(ctx, deps, tctx, task, created, subject)
+		if err != nil {
+			return err
+		}
+		admitted, created.Name = true, name
+		if subject == nil {
+			return nil
+		}
+		return deps.Reviews.ReviewStarted(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "review"), *subject)
+	})
+	if err != nil && !admitted && discardOnFail {
+		return errors.Join(err, deps.WorkerRecords.Discard(context.WithoutCancel(ctx), coordinatorActor(tctx), taskWorkerOp(tctx, "worker"), created.WorkerID))
+	}
+	return err
+}
+
 // startWorkerRound admits the task's job as its worker's first round, bound
 // to subject for a reviewer, and returns the worker's name. A replayed task
 // call finds the worker and round its first call created.
@@ -179,6 +207,9 @@ func startWorkerRound(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCon
 			return "", wErr
 		}
 		return w.Name, nil
+	}
+	if task.Status.IsTerminal() {
+		return "", fmt.Errorf("task %s ended before its worker started", task.ID)
 	}
 	var receipt workerrecords.WorkerReceipt
 	if created != nil && created.WorkerID != "" {
@@ -202,9 +233,6 @@ func startWorkerRound(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCon
 		}
 	}
 	if _, err := deps.WorkerRecords.AdmitRound(ctx, actor, taskWorkerOp(tctx, "round"), receipt.WorkerID, spec); err != nil {
-		if workerrecords.AdmissionRefused(err) {
-			err = errors.Join(err, deps.Queue.Cancel(context.WithoutCancel(ctx), task.ID, nil))
-		}
 		return "", err
 	}
 	return receipt.Name, nil

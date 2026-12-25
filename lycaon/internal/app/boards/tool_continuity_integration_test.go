@@ -374,8 +374,7 @@ func setupProdBatchFixture(t *testing.T) *prodBatchFixture {
 		Reader:           workerops.Reader{Records: records, Jobs: services.Tasks},
 		Agents:           prompts.AgentMutationCapable,
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
-		Release:          services.Queue.ReleaseAdmitted,
-		Cancel:           services.Queue.Cancel,
+		Held:             services.Queue,
 	}
 	testutil.FailErr(t, "register production worker tools", worker.RegisterWorkerTools(reg, worker.WorkerToolDeps{
 		Ops:     ops,

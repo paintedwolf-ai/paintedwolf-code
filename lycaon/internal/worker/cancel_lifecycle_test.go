@@ -37,16 +37,18 @@ func TestWorkerCancellationCoversEveryActiveState(t *testing.T) {
 				if route == "workflow" {
 					runID = "run-1"
 				}
+				admitted := api.WorkerStatusPending
+				if status == api.WorkerStatusHeld {
+					admitted = status
+				}
 				jobID, err := queue.Enqueue(t.Context(), api.WorkerTask{
-					ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
+					Status: admitted, ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
 					WorkflowRunID: runID, AgentType: "implementer", Prompt: "bounded fixture", Brief: "fixture",
 					ExecutionTarget: api.ExecutionTargetLocal,
 				})
 				testutil.FailErr(t, "enqueue cancellation fixture", err)
 				testutil.FailErr(t, "bind cancellation child", queue.SetChildSessionID(t.Context(), jobID, "child-1"))
 				switch status {
-				case api.WorkerStatusHeld:
-					testutil.FailErr(t, "hold cancellation fixture", queue.Hold(t.Context(), jobID))
 				case api.WorkerStatusRunning, api.WorkerStatusWaiting:
 					claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "fixture", ExecutionTarget: api.ExecutionTargetLocal})
 					testutil.FailErr(t, "claim cancellation fixture", err)
@@ -57,7 +59,7 @@ func TestWorkerCancellationCoversEveryActiveState(t *testing.T) {
 							t.Fatal("fixture did not park")
 						}
 					}
-				case api.WorkerStatusPending, api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled:
+				case api.WorkerStatusPending, api.WorkerStatusHeld, api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled:
 				}
 				cancel := &CancelService{Queue: queue, Tasks: q.reads}
 				switch route {
@@ -148,6 +150,19 @@ type failingReads struct {
 func (r *failingReads) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
 	if r.failures > 0 {
 		r.failures--
+		return nil, false, errJobUnreadable
+	}
+	return r.WorkerTasks.ReadTask(ctx, jobID)
+}
+
+// unreadableJob fails every read of one job.
+type unreadableJob struct {
+	WorkerTasks
+	id string
+}
+
+func (r unreadableJob) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
+	if jobID == r.id {
 		return nil, false, errJobUnreadable
 	}
 	return r.WorkerTasks.ReadTask(ctx, jobID)

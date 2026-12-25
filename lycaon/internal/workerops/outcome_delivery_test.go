@@ -79,7 +79,6 @@ func roundEndings() map[string]roundEnding {
 	}
 	return map[string]roundEnding{
 		"stopped before it ran": {func(t *testing.T, c *observedChain, _ sessiondecisions.Store) func() {
-			testutil.FailErr(t, "hold the round", c.queue.Hold(t.Context(), "job-1"))
 			return func() { stop(t, c) }
 		}, "job-1 canceled"},
 		"stopped while it waited for an answer": {func(t *testing.T, c *observedChain, decisions sessiondecisions.Store) func() {

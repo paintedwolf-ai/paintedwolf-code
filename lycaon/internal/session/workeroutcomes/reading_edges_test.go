@@ -228,7 +228,7 @@ func TestWholeSetPriorityOverParkedSiblingAndNonTerminalExclusionGuard(t *testin
 	})
 	testutil.FailErr(t, "enqueue held decision job", err)
 	_, err = f2.db.ExecContext(t.Context(),
-		`UPDATE worker_jobs SET status = 'held', result_json = '{"status":"needs_decision"}' WHERE id = ?`, heldID)
+		`UPDATE worker_jobs SET status = 'held', hold_reason = 'decision', result_json = '{"status":"needs_decision"}' WHERE id = ?`, heldID)
 	testutil.FailErr(t, "mark held needs_decision", err)
 
 	r2 := f2.read(t)

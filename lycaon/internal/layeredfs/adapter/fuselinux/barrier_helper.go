@@ -113,11 +113,6 @@ func collectBoundedFlushPaths(st *viewState, rootID string, m *rootMount) ([]str
 			addRel(r)
 		}
 	}
-	st.dirtyMu.Lock()
-	for r := range st.dirtyPaths[rootID] {
-		addRel(r)
-	}
-	st.dirtyMu.Unlock()
 
 	rels := make([]string, 0, len(relSet))
 	for r := range relSet {

@@ -138,10 +138,11 @@ func TestCheckpointPromotionSingleStageCleanAndStage1Resolutions(t *testing.T) {
 	rawBin := []byte{0xff, 0xfe, 0x00, 0x01, 0x80}
 	_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "bin.dat"}, rawBin, 0o640)
 	testutil.FailErr(t, "worker bin.dat", err)
-	testutil.FailErr(t, "worker remove obsolete.txt", core.RemoveAll(layeredfs.QualifiedPath{RootID: "primary", Rel: "obsolete.txt"}))
+	testutil.FailErr(t, "worker remove obsolete.txt", core.Unlink(layeredfs.QualifiedPath{RootID: "primary", Rel: "obsolete.txt"}, false))
 	_, err = core.SetAttr(layeredfs.QualifiedPath{RootID: "primary", Rel: "exec.sh"}, layeredfs.SetAttrRequest{Mode: new(fs.FileMode(0o755))})
 	testutil.FailErr(t, "worker chmod exec.sh", err)
-	testutil.FailErr(t, "worker remove replaced dir", core.RemoveAll(layeredfs.QualifiedPath{RootID: "primary", Rel: "replaced"}))
+	testutil.FailErr(t, "worker remove replaced child", core.Unlink(layeredfs.QualifiedPath{RootID: "primary", Rel: "replaced/child.txt"}, false))
+	testutil.FailErr(t, "worker remove replaced dir", core.Unlink(layeredfs.QualifiedPath{RootID: "primary", Rel: "replaced"}, true))
 	_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "replaced"}, []byte("now-a-file\n"), 0o644)
 	testutil.FailErr(t, "worker write replaced file", err)
 	_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "conflict.txt"}, []byte("worker-v2\n"), 0o644)

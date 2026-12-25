@@ -130,11 +130,9 @@ type Service struct {
 	// Accounted hears of results an operation accounted for, by job, so the
 	// checklist latch can release them.
 	Accounted func(sessionID string, jobIDs []string)
-	// Release makes a round's job, enqueued held, claimable once the round
-	// is recorded.
-	Release func(ctx context.Context, jobID string) error
-	// Cancel ends a job queued for a round that was not admitted.
-	Cancel func(ctx context.Context, jobID string, result *api.WorkerResult) error
+	// Held starts a round's job, which was enqueued held, once the round is
+	// recorded.
+	Held HeldJobs
 	// ResumeReadyWaits resumes workers whose waits are over, which an unread
 	// instruction makes them. The queue asks on its own; asking after a stored
 	// instruction only has the worker read it sooner.
@@ -249,21 +247,20 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	if err != nil {
 		return Receipt{}, err
 	}
-	start, err := s.Reader.Records.AdmitRound(ctx, actor, op, w.ID, workerrecords.RoundSpec{
-		JobID: jobID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
-		ReviewSubject: reviewSubject(snap), Observed: &in.ExpectedRound, Accounts: answeredResult(snap),
-	})
-	if err != nil {
-		if workerrecords.AdmissionRefused(err) {
-			// The job was queued held for this round, so nothing else will end it.
-			err = errors.Join(err, s.Cancel(context.WithoutCancel(ctx), jobID, nil))
-		}
+	var start workerrecords.RoundReceipt
+	if err := StartHeldJob(ctx, s.Held, jobID, func() (err error) {
+		start, err = s.Reader.Records.AdmitRound(ctx, actor, op, w.ID, workerrecords.RoundSpec{
+			JobID: jobID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
+			ReviewSubject: reviewSubject(snap), Observed: &in.ExpectedRound, Accounts: answeredResult(snap),
+		})
+		return err
+	}); err != nil {
 		return Receipt{}, staleRound(w.Name, err)
 	}
 	if in.AgentType != "" {
 		w.AgentType = in.AgentType
 	}
-	return s.started(ctx, actor, w, start)
+	return s.started(actor, w, start), nil
 }
 
 // answeredResult is the unaccounted result an instruction to a delivered
@@ -276,17 +273,13 @@ func answeredResult(snap Snapshot) string {
 	return result.ResultID
 }
 
-// started carries out what follows from a recorded round. Every step reads the
-// stored state, so a repeated instruction carries out what the first left.
-func (s *Service) started(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker, start workerrecords.RoundReceipt) (Receipt, error) {
+// started tells of a round whose job may start.
+func (s *Service) started(actor workerrecords.Actor, w workerrecords.Worker, start workerrecords.RoundReceipt) Receipt {
 	s.accounted(actor.SessionID, start.AccountedJob)
-	if err := s.Release(ctx, start.JobID); err != nil {
-		return Receipt{}, err
-	}
 	return Receipt{
 		Worker: w.Name, Outcome: api.WorkerInstructOutcomeStarted, State: workerstate.Working, Round: start.Ordinal,
 		JobID: start.JobID, AgentType: w.AgentType, InstructionSeq: start.InstructionSeq, Accounted: start.Accounted,
-	}, nil
+	}
 }
 
 // queued carries out what follows from an instruction recorded on a running
@@ -315,8 +308,10 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 		if start.WorkerID != "" && start.WorkerID != snap.Worker.ID {
 			return Receipt{}, false, workerrecords.ErrOperationConflict
 		}
-		receipt, err := s.started(ctx, actor, snap.Worker, start)
-		return receipt, err == nil, err
+		if err := s.Held.ReleaseAdmitted(ctx, start.JobID); err != nil {
+			return Receipt{}, false, err
+		}
+		return s.started(actor, snap.Worker, start), true, nil
 	case "append_message":
 		var m workerrecords.MessageReceipt
 		if err := json.Unmarshal(raw, &m); err != nil {

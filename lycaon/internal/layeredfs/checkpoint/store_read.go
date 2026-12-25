@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -14,6 +16,18 @@ import (
 
 // LoadManifest reads, parses, and validates a published checkpoint manifest and its blobs.
 func (s *Store) LoadManifest(checkpointID string) (Manifest, error) {
+	m, err := s.ReadManifest(checkpointID)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if err := s.validateManifestBlobs(m); err != nil {
+		return Manifest{}, err
+	}
+	return m, nil
+}
+
+// ReadManifest reads a published manifest without verifying the blobs it names.
+func (s *Store) ReadManifest(checkpointID string) (Manifest, error) {
 	if strings.TrimSpace(checkpointID) == "" {
 		return Manifest{}, ErrCheckpointNotFound
 	}
@@ -34,9 +48,6 @@ func (s *Store) LoadManifest(checkpointID string) (Manifest, error) {
 	}
 	if m.FormatVersion != FormatVersion || m.CheckpointID != checkpointID {
 		return Manifest{}, fmt.Errorf("%w: version=%d id=%q", ErrInvalidManifest, m.FormatVersion, m.CheckpointID)
-	}
-	if err := s.validateManifestBlobs(m); err != nil {
-		return Manifest{}, err
 	}
 	return m, nil
 }
@@ -86,6 +97,30 @@ func (s *Store) validateManifestBlobs(m Manifest) error {
 	return nil
 }
 
+// CheckpointIDs lists every checkpoint the store holds a folder or a retention record for.
+func (s *Store) CheckpointIDs() ([]string, error) {
+	folders, err := os.ReadDir(s.checkpointsDir)
+	if err != nil {
+		return nil, err
+	}
+	records, err := os.ReadDir(s.retentionDir)
+	if err != nil {
+		return nil, err
+	}
+	ids := make(map[string]bool, len(folders))
+	for _, d := range folders {
+		if d.IsDir() {
+			ids[d.Name()] = true
+		}
+	}
+	for _, d := range records {
+		if id, ok := strings.CutSuffix(d.Name(), ".json"); ok && !d.IsDir() {
+			ids[id] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(ids)), nil
+}
+
 // LatestCheckpointID returns the ID of the most recently published checkpoint.
 func (s *Store) LatestCheckpointID() (string, error) {
 	raw, err := os.ReadFile(filepath.Join(s.rootDir, "latest"))
@@ -100,15 +135,6 @@ func (s *Store) LatestCheckpointID() (string, error) {
 		return "", ErrCheckpointNotFound
 	}
 	return id, nil
-}
-
-// LoadLatestManifest loads and validates the most recently published checkpoint manifest.
-func (s *Store) LoadLatestManifest() (Manifest, error) {
-	id, err := s.LatestCheckpointID()
-	if err != nil {
-		return Manifest{}, err
-	}
-	return s.LoadManifest(id)
 }
 
 // ReadEntryContent reads the immutable published content bytes for a regular file in checkpointID.

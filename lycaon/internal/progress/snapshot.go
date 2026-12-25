@@ -80,9 +80,6 @@ func (s Snapshot) HasOpenSteps() bool { return HasOpenSteps(s.Rows) }
 // AllTerminal reports whether at least one row exists and none are pending.
 func (s Snapshot) AllTerminal() bool { return AllTerminal(s.Rows) }
 
-// CloseCounts returns completed, pending, and not-pursued counts.
-func (s Snapshot) CloseCounts() (done, pending, na int) { return CloseCounts(s.Rows) }
-
 // Summary tallies the snapshot's rows.
 func (s Snapshot) Summary() Summary { return Summarize(s.Rows) }
 

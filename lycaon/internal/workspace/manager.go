@@ -249,11 +249,6 @@ func (m *Manager) WithIncarnations(reg *branchgen.Registry) *Manager {
 	return m
 }
 
-// Incarnations returns the incarnation registry bound to this manager.
-func (m *Manager) Incarnations() *branchgen.Registry {
-	return m.incarnations
-}
-
 func (m *Manager) advanceIncarnation(branchRoot string) {
 	if m != nil && m.incarnations != nil {
 		m.incarnations.Advance(branchRoot)

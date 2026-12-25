@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -347,6 +348,10 @@ func (d *OutcomeDelivery) deliver(ctx context.Context, task api.WorkerTask) erro
 		return fmt.Errorf("check outcome delivery for %s: %w", task.ID, err)
 	}
 	if delivered {
+		return nil
+	}
+	if task.Status == api.WorkerStatusHeld && task.HoldReason != string(workerstate.HeldForDecision) {
+		// Its question was answered after the job was listed: it has work left and no outcome.
 		return nil
 	}
 	switch task.Status {

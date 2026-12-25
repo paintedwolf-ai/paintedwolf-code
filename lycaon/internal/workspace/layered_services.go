@@ -121,7 +121,7 @@ func (m *Manager) openLayeredServices() (*layeredServices, error) {
 	}
 	return &layeredServices{
 		privateGit: gitManager, recovery: claims, retention: durableRetention{claims: claims},
-		coordinator: claim.NewCoordinator(m.selector),
+		coordinator: claim.NewCoordinator(),
 	}, nil
 }
 
