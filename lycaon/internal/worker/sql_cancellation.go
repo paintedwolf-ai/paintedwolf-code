@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -149,8 +150,8 @@ func (s *SQLStore) cancelJob(ctx context.Context, id string, result *api.WorkerR
 			return false, settlementOutcome{}, err
 		}
 	}
-	if !withheld {
-		if err := openResultTx(ctx, q, tx, id, next); err != nil {
+	if !withheld && !next.coordinatorKnows {
+		if err := owedresults.OpenWorkerTx(ctx, tx, owedresults.KindWorkerResult, id); err != nil {
 			return false, settlementOutcome{}, err
 		}
 	}

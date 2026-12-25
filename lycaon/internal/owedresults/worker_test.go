@@ -1,8 +1,9 @@
-package worker
+package owedresults_test
 
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -10,29 +11,35 @@ import (
 	"github.com/lycaon/lycaon/internal/owedresults"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func owedParentQueue(t *testing.T, parent, child string) (*db.Store, *SQLQueue) {
+func owedParentQueue(t *testing.T, parent, child string) (*db.Store, *worker.SQLQueue) {
 	t.Helper()
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, parent, testdbseed.DefaultProjectID)
 	testdbseed.InsertChildSession(t, database, child, parent)
-	return database, newTestQueueOnDatabase(database, 1)
+	queue := worker.NewSQLServices(database, 1).Queue
+	content := sourceblob.New(filepath.Join(db.DataDir(database), "source-content"))
+	queue.Branches.SetBaselineStore(workspacebaseline.New(database, content, filepath.Join(db.DataDir(database), "worker-baselines")))
+	return database, queue
 }
 
-func claimJob(t *testing.T, queue *SQLQueue) *api.WorkerTask {
+func claimJob(t *testing.T, queue *worker.SQLQueue) *api.WorkerTask {
 	t.Helper()
-	claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	claimed, err := queue.ClaimNext(t.Context(), worker.ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim job", err)
 	return claimed
 }
 
 // claimChildJob queues a job of parent and starts it in child.
-func claimChildJob(t *testing.T, database *db.Store, queue *SQLQueue, parent, child string) *api.WorkerTask {
+func claimChildJob(t *testing.T, database *db.Store, queue *worker.SQLQueue, parent, child string) *api.WorkerTask {
 	t.Helper()
 	jobID, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
 		ParentSessionID: parent, ProjectID: testdbseed.DefaultProjectID, AgentType: "explorer",
@@ -88,7 +95,7 @@ func TestJobEndsLeaveTheirSessionOwed(t *testing.T) {
 					if !stopped {
 						decision, _, err := decisions.Get(ctx, child)
 						testutil.FailErr(t, "read question", err)
-						testutil.FailErr(t, "answer", NewSQLDecisionResolver(sessionstore.NewSQL(database), queue).
+						testutil.FailErr(t, "answer", worker.NewSQLDecisionResolver(sessionstore.NewSQL(database), queue).
 							Resolve(ctx, decision, api.Message{Role: api.MessageRoleUser, Content: "A"}))
 						expect("answered")
 						claimed = claimJob(t, queue)
@@ -123,20 +130,20 @@ func TestJobEndsLeaveTheirSessionOwed(t *testing.T) {
 // either is refused, neither is there, and the same end then records both.
 func TestJobEndAndOwedRowAreOneWrite(t *testing.T) {
 	const parent, child = "parent", "child"
-	ends := map[string]func(*testing.T, *SQLQueue, *api.WorkerTask) error{
-		"completing": func(t *testing.T, queue *SQLQueue, job *api.WorkerTask) error {
+	ends := map[string]func(*testing.T, *worker.SQLQueue, *api.WorkerTask) error{
+		"completing": func(t *testing.T, queue *worker.SQLQueue, job *api.WorkerTask) error {
 			_, err := queue.Complete(t.Context(), job, api.WorkerResult{Status: "complete", Summary: "Done"})
 			return err
 		},
-		"asking": func(t *testing.T, queue *SQLQueue, job *api.WorkerTask) error {
+		"asking": func(t *testing.T, queue *worker.SQLQueue, job *api.WorkerTask) error {
 			_, err := queue.Complete(t.Context(), job, api.WorkerResult{Status: "needs_decision", Summary: "Waiting"})
 			return err
 		},
-		"failing": func(t *testing.T, queue *SQLQueue, job *api.WorkerTask) error {
+		"failing": func(t *testing.T, queue *worker.SQLQueue, job *api.WorkerTask) error {
 			_, err := queue.Fail(t.Context(), job, errors.New("model refused"))
 			return err
 		},
-		"cancelling": func(t *testing.T, queue *SQLQueue, job *api.WorkerTask) error {
+		"cancelling": func(t *testing.T, queue *worker.SQLQueue, job *api.WorkerTask) error {
 			return queue.Cancel(t.Context(), job.ID, nil)
 		},
 	}

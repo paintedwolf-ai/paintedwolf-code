@@ -176,6 +176,20 @@ func CloseTx(ctx context.Context, tx *sql.Tx, sessionID string, by ClosedBy, ref
 	return closed, nil
 }
 
+// OpenWorkerTx owes the coordinator that started the job its result or its
+// question, in the transaction that records either.
+func OpenWorkerTx(ctx context.Context, tx *sql.Tx, kind Kind, workerJobID string) error {
+	subject, err := db.New(tx).GetWorkerCompletionSubject(ctx, workerJobID)
+	if err != nil {
+		return err
+	}
+	parent := strings.TrimSpace(subject.ParentSessionID)
+	if parent == "" {
+		return nil
+	}
+	return OpenTx(ctx, tx, parent, Occurrence{Kind: kind, SourceID: workerJobID, Attempt: subject.Attempt}, time.Now().UTC())
+}
+
 // WithdrawQuestionTx drops the job's unshown question in the transaction that
 // answers or clears it.
 func WithdrawQuestionTx(ctx context.Context, tx *sql.Tx, workerJobID string) error {

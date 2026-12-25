@@ -112,7 +112,7 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 		mergeStatus = api.WorkerMergeStatusOrphaned
 	}
 	if suspended {
-		if err := openQuestionTx(ctx, q, tx, id); err != nil {
+		if err := owedresults.OpenWorkerTx(ctx, tx, owedresults.KindWorkerQuestion, id); err != nil {
 			return JobCompletion{}, err
 		}
 	} else {
@@ -148,8 +148,10 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 				return JobCompletion{}, err
 			}
 		}
-		if err := openResultTx(ctx, q, tx, id, next); err != nil {
-			return JobCompletion{}, err
+		if !next.coordinatorKnows {
+			if err := owedresults.OpenWorkerTx(ctx, tx, owedresults.KindWorkerResult, id); err != nil {
+				return JobCompletion{}, err
+			}
 		}
 	}
 	if mergeStatus != "" {
@@ -271,7 +273,7 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 	if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(completedAt), CheckpointID: keptCheckpoint, JobID: claimed.ID}); err != nil {
 		return false, err
 	}
-	if err := openResultTx(ctx, q, tx, claimed.ID, settlementOutcome{}); err != nil {
+	if err := owedresults.OpenWorkerTx(ctx, tx, owedresults.KindWorkerResult, claimed.ID); err != nil {
 		return false, err
 	}
 	if alreadyOrphaned {
