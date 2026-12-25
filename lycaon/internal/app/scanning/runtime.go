@@ -177,6 +177,23 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		cadence.Ignores.OverlayRootsApply = filterPaths
 		cadence.Preempt = runner.Preempt
 		cadence.Scopes = scopes
+		if deps.Projects != nil {
+			cadence.AttachedRoots = func(c context.Context) ([]string, error) {
+				projects, err := deps.Projects.List(c)
+				if err != nil {
+					return nil, err
+				}
+				var roots []string
+				for _, p := range projects {
+					for _, r := range p.Roots {
+						if r.Path != "" {
+							roots = append(roots, r.Path)
+						}
+					}
+				}
+				return roots, nil
+			}
+		}
 		releaseCadence := cadence.ObserveRepochange()
 		if deps.Resources != nil {
 			deps.Resources.Track("scan-cadence-observer", 22, releaseCadence)

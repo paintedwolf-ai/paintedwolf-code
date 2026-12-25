@@ -216,6 +216,41 @@ func (s *SeriesStore) DeleteSeries(ctx context.Context, canonicalPath, scannerID
 	return finishDeleteSeries(s, canonicalPath, scannerID, err)
 }
 
+// SyncSeries deletes deselected rows and upserts changed rows for canonicalPath
+// in one transaction, updating in-memory runtime state only after commit.
+func (s *SeriesStore) SyncSeries(ctx context.Context, canonicalPath string, deleteScannerIDs []string, upsert []SeriesRow) error {
+	if len(deleteScannerIDs) == 0 && len(upsert) == 0 {
+		return nil
+	}
+	return db.InTx(ctx, s.tx.db, s.tx.queries, func() {
+		for _, scannerID := range deleteScannerIDs {
+			_ = finishDeleteSeries(s, canonicalPath, scannerID, nil)
+		}
+		for _, row := range upsert {
+			storeSeriesRuntimeState(s, row)
+		}
+		s.Changed.Notify()
+	}, func(q *db.Queries, _ *sql.Tx) error {
+		for _, scannerID := range deleteScannerIDs {
+			if err := q.DeleteScanSeries(ctx, db.DeleteScanSeriesParams{
+				CanonicalPath: canonicalPath, ScannerID: scannerID,
+			}); err != nil {
+				return err
+			}
+		}
+		for _, row := range upsert {
+			params, err := seriesParams(row)
+			if err != nil {
+				return err
+			}
+			if err := q.UpsertScanSeries(ctx, params); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // UpsertSeries stores every row or none.
 func (s *SeriesStore) UpsertSeries(ctx context.Context, rows ...SeriesRow) error {
 	if len(rows) == 0 {

@@ -90,7 +90,7 @@ func markUnavailableDispatch(ctx context.Context, c *Service, claimed scanbase.S
 	}
 }
 
-func refreshAvailabilityLocked(ctx context.Context, c *Service, row *scanbase.SeriesRow) (bool, error) {
+func clearAvailabilityIfRecoveredLocked(ctx context.Context, c *Service, row *scanbase.SeriesRow) (bool, error) {
 	if row == nil || !row.Unavailable() {
 		return false, nil
 	}
@@ -100,6 +100,14 @@ func refreshAvailabilityLocked(ctx context.Context, c *Service, row *scanbase.Se
 	}
 	row.ClearUnavailable()
 	row.ConsecutiveFailures = 0
+	return true, nil
+}
+
+func refreshAvailabilityLocked(ctx context.Context, c *Service, row *scanbase.SeriesRow) (bool, error) {
+	cleared, err := clearAvailabilityIfRecoveredLocked(ctx, c, row)
+	if err != nil || !cleared {
+		return false, err
+	}
 	if err := (seriesPlanner{c: c}).storeLocked(ctx, row); err != nil {
 		return false, err
 	}

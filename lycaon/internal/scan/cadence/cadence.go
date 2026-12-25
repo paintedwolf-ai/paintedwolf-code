@@ -33,6 +33,9 @@ type Service struct {
 	Scopes sourcesnapshot.ScopeProvider
 	// Preempt stops a scan a full pass makes redundant; nil leaves it to finish.
 	Preempt func(ctx context.Context, scanID, reason string)
+	// AttachedRoots returns currently attached project root paths so selection
+	// changes and startup resume still reach folders whose rows were retired.
+	AttachedRoots func(context.Context) ([]string, error)
 
 	mu      sync.Mutex
 	roots   rootTracker
@@ -115,13 +118,14 @@ func (c *Service) ApplySelection(ctx context.Context) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	roots, err := c.series.ListRoots(ctx)
+	planner := seriesPlanner{c: c}
+	roots, err := planner.rootsLocked(ctx)
 	if err != nil {
 		return err
 	}
 	var faults []error
 	for _, root := range roots {
-		if _, err := (seriesPlanner{c: c}).syncLocked(ctx, root); err != nil {
+		if _, err := planner.syncLocked(ctx, root); err != nil {
 			faults = append(faults, fmt.Errorf("%s: %w", root, err))
 		}
 	}
@@ -152,20 +156,19 @@ func (c *Service) NoteWrites(ctx context.Context, projectDir string, paths []str
 		return err
 	}
 	cfg := cadenceCfg(c)
+	now := nowUTC(c)
+	updated := make([]*scanbase.SeriesRow, 0, len(series))
 	for i := range series {
 		row := &series[i]
 		if wholeTree {
 			row.DesiredPaths = nil
-			if err := planner.requestRefreshLocked(ctx, row, cfg.RefreshSettle()); err != nil {
-				return err
-			}
-			continue
+			planner.planRefresh(row, now, cfg.RefreshSettle())
+		} else {
+			planner.planPaths(row, changed, now, cfg.WriteBurstSettle())
 		}
-		if err := planner.requestPathsLocked(ctx, row, changed, cfg.WriteBurstSettle()); err != nil {
-			return err
-		}
+		updated = append(updated, row)
 	}
-	return nil
+	return planner.storeLocked(ctx, updated...)
 }
 
 func (c *Service) NoteTree(ctx context.Context, projectDir string, fileCount int) error {
@@ -184,24 +187,19 @@ func (c *Service) NoteTree(ctx context.Context, projectDir string, fileCount int
 		return err
 	}
 	cfg := cadenceCfg(c)
+	now := nowUTC(c)
+	updated := make([]*scanbase.SeriesRow, 0, len(series))
 	for i := range series {
 		row := &series[i]
 		previous := row.LastFileCount
 		row.LastFileCount = fileCount
-		if err := planner.storeLocked(ctx, row); err != nil {
-			return err
-		}
-		if fileCount <= 0 {
-			continue
-		}
 		// The first file count establishes the drift baseline.
-		if previous > 0 && drifted(absInt(fileCount-previous), previous, cfg) {
-			if err := planner.requestRefreshLocked(ctx, row, cfg.RefreshSettle()); err != nil {
-				return err
-			}
+		if fileCount > 0 && previous > 0 && drifted(absInt(fileCount-previous), previous, cfg) {
+			planner.planRefresh(row, now, cfg.RefreshSettle())
 		}
+		updated = append(updated, row)
 	}
-	return nil
+	return planner.storeLocked(ctx, updated...)
 }
 
 func (c *Service) Tick(ctx context.Context) {

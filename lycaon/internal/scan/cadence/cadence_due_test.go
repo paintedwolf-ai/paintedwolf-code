@@ -285,7 +285,7 @@ func restartCadence(t *testing.T, cadence *Service, store *scanbase.SQLStore) (*
 	t.Helper()
 	next := scanbase.NewSQLStore(store.DB())
 	restarted := New(next, cadence.Coordinator, cadence.Registry, cadence.Settings, cadence.Gates, cadence.Triggers)
-	restarted.Scopes, restarted.Now = cadence.Scopes, cadence.Now
+	restarted.Scopes, restarted.Now, restarted.AttachedRoots = cadence.Scopes, cadence.Now, cadence.AttachedRoots
 	seriesPlanner{c: restarted}.reconcileActive(t.Context())
 	restarted.Tick(t.Context())
 	return restarted, next
@@ -380,5 +380,125 @@ func requireScannedBy(t *testing.T, store *scanbase.SQLStore, canonical, path st
 	slices.Sort(scanned)
 	if want = slices.Sorted(slices.Values(want)); !slices.Equal(scanned, want) {
 		t.Fatalf("%s was scanned by %v, want %v", path, scanned, want)
+	}
+}
+
+// Turning off the last scanner of a folder removes every row; turning it back on
+// (with or without a restart in between) still discovers the attached folder,
+// records its baseline, and scans the next write.
+func TestTurningOffLastScannerAndBackOnScansNextWrite(t *testing.T) {
+	for _, withRestart := range []bool{false, true} {
+		name := "without restart"
+		if withRestart {
+			name = "with restart"
+		}
+		t.Run(name, func(t *testing.T) {
+			clock := newTestClock()
+			cadence, store, registry := newProjectCadence(t, clock)
+			all := append([]scanbase.CodeScanner(nil), registry.Scanners...)
+			dir := t.TempDir()
+			seedNonEmptyProject(t, dir)
+			cadence.AttachedRoots = func(context.Context) ([]string, error) {
+				return []string{dir}, nil
+			}
+			testutil.FailErr(t, "initial baseline", cadence.BaselineRoot(t.Context(), dir))
+			for _, scan := range endOpenScans(t, store, api.CodeScanStatusComplete) {
+				cadence.OnTerminal(t.Context(), scan)
+			}
+
+			registry.Scanners = nil
+			testutil.FailErr(t, "turn all scanners off", cadence.ApplySelection(t.Context()))
+			if rows, err := store.Series.ScannerIDsForPath(t.Context(), dir); err != nil || len(rows) != 0 {
+				t.Fatalf("rows after turning all off = %v (err=%v), want none", rows, err)
+			}
+
+			registry.Scanners = all
+			if withRestart {
+				cadence, store = restartCadence(t, cadence, store)
+			} else {
+				testutil.FailErr(t, "turn scanners back on", cadence.ApplySelection(t.Context()))
+				clock.Advance(time.Minute)
+				cadence.Tick(t.Context())
+			}
+			for _, scan := range endOpenScans(t, store, api.CodeScanStatusComplete) {
+				cadence.OnTerminal(t.Context(), scan)
+			}
+			requireNextChangeScanned(t, cadence, store, clock, dir)
+		})
+	}
+}
+
+// Replacing selected scanners retires deselected rows and stores new ones in one
+// transaction, publishing a single change notification.
+func TestSyncLockedReplacesSelectionInOneTransaction(t *testing.T) {
+	clock := newTestClock()
+	cadence, store, registry := newProjectCadence(t, clock)
+	if len(registry.Scanners) < 2 {
+		t.Fatalf("fixture has %d scanners, want at least 2", len(registry.Scanners))
+	}
+	first, second := registry.Scanners[0], registry.Scanners[1]
+	dir := t.TempDir()
+	seedNonEmptyProject(t, dir)
+	registry.Scanners = []scanbase.CodeScanner{first}
+	testutil.FailErr(t, "baseline first", cadence.BaselineRoot(t.Context(), dir))
+
+	canonical, err := scanbase.CanonicalPath(dir)
+	testutil.FailErr(t, "canonical root", err)
+	registry.Scanners = []scanbase.CodeScanner{second}
+	changed := store.Series.Changed.Wake()
+	testutil.FailErr(t, "switch selection", cadence.ApplySelection(t.Context()))
+	select {
+	case <-changed:
+	default:
+		t.Fatal("expected change notification from atomic SyncSeries")
+	}
+	stored, err := store.Series.ScannerIDsForPath(t.Context(), canonical)
+	testutil.FailErr(t, "read scanners", err)
+	if !slices.Equal(stored, []string{second.ID()}) {
+		t.Fatalf("stored scanners = %v, want [%s]", stored, second.ID())
+	}
+}
+
+// NoteWrites and NoteTree persist all scanners for a folder in one storeLocked
+// call rather than writing each scanner separately.
+func TestNoteWritesAndNoteTreeStoreAllScannersAtOnce(t *testing.T) {
+	clock := newTestClock()
+	cadence, store, registry := newProjectCadence(t, clock)
+	if len(registry.Scanners) < 2 {
+		t.Fatalf("fixture has %d scanners, want at least 2", len(registry.Scanners))
+	}
+	dir := t.TempDir()
+	seedNonEmptyProject(t, dir)
+	testutil.FailErr(t, "baseline", cadence.BaselineRoot(t.Context(), dir))
+	for _, scan := range endOpenScans(t, store, api.CodeScanStatusComplete) {
+		cadence.OnTerminal(t.Context(), scan)
+	}
+	canonical, err := scanbase.CanonicalPath(dir)
+	testutil.FailErr(t, "canonical root", err)
+
+	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(dir, "batch.go"), []byte("package main\n"), 0o600))
+	clock.Advance(time.Second)
+	testutil.FailErr(t, "note writes", noteCadenceWrites(t.Context(), cadence, dir, []string{"batch.go"}))
+	rows, err := store.Series.ListSeriesForPath(t.Context(), canonical)
+	testutil.FailErr(t, "list after writes", err)
+	if len(rows) < 2 {
+		t.Fatalf("rows = %d, want at least 2", len(rows))
+	}
+	for i := 1; i < len(rows); i++ {
+		if !rows[i].UpdatedAt.Equal(rows[0].UpdatedAt) || !slices.Equal(rows[i].DesiredPaths, []string{"batch.go"}) {
+			t.Fatalf("row %d after NoteWrites = %+v, want same UpdatedAt %v and DesiredPaths [batch.go]", i, rows[i], rows[0].UpdatedAt)
+		}
+	}
+
+	clock.Advance(time.Second)
+	testutil.FailErr(t, "note tree baseline", cadence.NoteTree(t.Context(), dir, 10))
+	clock.Advance(time.Second)
+	testutil.FailErr(t, "note tree drift", cadence.NoteTree(t.Context(), dir, 200))
+	rows, err = store.Series.ListSeriesForPath(t.Context(), canonical)
+	testutil.FailErr(t, "list after tree", err)
+	for i := 1; i < len(rows); i++ {
+		if !rows[i].UpdatedAt.Equal(rows[0].UpdatedAt) || rows[i].LastFileCount != 200 {
+			t.Fatalf("row %d after NoteTree = %+v, want same UpdatedAt %v and LastFileCount 200", i, rows[i], rows[0].UpdatedAt)
+		}
 	}
 }

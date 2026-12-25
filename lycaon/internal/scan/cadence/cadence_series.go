@@ -2,8 +2,10 @@ package cadence
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -15,6 +17,45 @@ import (
 
 type seriesPlanner struct {
 	c *Service
+}
+
+// rootsLocked returns attached project roots together with any roots that still
+// have persisted series rows.
+func (p seriesPlanner) rootsLocked(ctx context.Context) ([]string, error) {
+	stored, err := p.c.series.ListRoots(ctx)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]struct{}, len(stored))
+	out := make([]string, 0, len(stored))
+	add := func(path string) {
+		if path == "" {
+			return
+		}
+		if _, ok := seen[path]; ok {
+			return
+		}
+		seen[path] = struct{}{}
+		out = append(out, path)
+	}
+	for _, root := range stored {
+		add(root)
+	}
+	if p.c.AttachedRoots != nil {
+		attached, err := p.c.AttachedRoots(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, root := range attached {
+			canonical, err := scanbase.CanonicalPath(root)
+			if err != nil {
+				continue
+			}
+			add(canonical)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 // syncLocked matches the root's series to the selected scanners. While the
@@ -34,22 +75,23 @@ func (p seriesPlanner) syncLocked(ctx context.Context, canonical string) ([]scan
 	if err != nil {
 		return nil, err
 	}
+	storedByID := make(map[string]scanbase.SeriesRow, len(stored))
+	var retire []string
 	for i := range stored {
+		storedByID[stored[i].ScannerID] = stored[i]
 		if selection.State(stored[i].ScannerID) == scanbase.ScannerNotSelected {
-			if err := p.retireLocked(ctx, stored[i]); err != nil {
-				return nil, err
-			}
+			retire = append(retire, stored[i].ScannerID)
 		}
 	}
 	now := nowUTC(p.c)
 	rows := make([]*scanbase.SeriesRow, 0, len(selected))
 	var changed []*scanbase.SeriesRow
 	for _, scanner := range selected {
-		row, err := p.c.series.GetSeries(ctx, canonical, scanner.ID)
-		if err != nil {
-			return nil, err
-		}
-		if row == nil {
+		existing, ok := storedByID[scanner.ID]
+		var row *scanbase.SeriesRow
+		if ok {
+			row = &existing
+		} else {
 			// NoteTree initializes the file-count baseline on its first observation.
 			row = &scanbase.SeriesRow{CanonicalPath: canonical, ScannerID: scanner.ID}
 		}
@@ -57,15 +99,16 @@ func (p seriesPlanner) syncLocked(ctx context.Context, canonical string) ([]scan
 		if recategorized {
 			row.Categories = append([]api.ScanCategory(nil), scanner.Categories...)
 		}
-		if _, err := refreshAvailabilityLocked(ctx, p.c, row); err != nil {
+		cleared, err := clearAvailabilityIfRecoveredLocked(ctx, p.c, row)
+		if err != nil {
 			return nil, err
 		}
-		if p.keepDue(row, now) || recategorized {
+		if !ok || cleared || p.keepDue(row, now) || recategorized {
 			changed = append(changed, row)
 		}
 		rows = append(rows, row)
 	}
-	if err := p.storeLocked(ctx, changed...); err != nil {
+	if err := p.syncStoreLocked(ctx, canonical, retire, changed...); err != nil {
 		return nil, err
 	}
 	if len(rows) == 0 {
@@ -76,6 +119,19 @@ func (p seriesPlanner) syncLocked(ctx context.Context, canonical string) ([]scan
 		out = append(out, *row)
 	}
 	return out, nil
+}
+
+// syncStoreLocked deletes deselected scanners and stores changed rows in one
+// transaction, keeping every stored row's due time valid.
+func (p seriesPlanner) syncStoreLocked(ctx context.Context, canonical string, retire []string, rows ...*scanbase.SeriesRow) error {
+	now := nowUTC(p.c)
+	stored := make([]scanbase.SeriesRow, 0, len(rows))
+	for _, row := range rows {
+		p.keepDue(row, now)
+		row.UpdatedAt = now
+		stored = append(stored, *row)
+	}
+	return p.c.series.SyncSeries(ctx, canonical, retire, stored)
 }
 
 // storeLocked is the only way the schedule writes rows: all or none, each with
@@ -107,14 +163,14 @@ func (p seriesPlanner) keepDue(row *scanbase.SeriesRow, now time.Time) bool {
 }
 
 // resume makes stored work due that an earlier process held back for a fault
-// only it knew.
+// only it knew, and reconciles attached roots that have no rows yet.
 func (p seriesPlanner) resume(ctx context.Context) error {
 	p.c.mu.Lock()
 	defer p.c.mu.Unlock()
 	if p.c.resumed {
 		return nil
 	}
-	roots, err := p.c.series.ListRoots(ctx)
+	roots, err := p.rootsLocked(ctx)
 	if err != nil {
 		return err
 	}
@@ -124,6 +180,15 @@ func (p seriesPlanner) resume(ctx context.Context) error {
 		rows, err := p.c.series.ListSeriesForPath(ctx, root)
 		if err != nil {
 			return err
+		}
+		if len(rows) == 0 {
+			if _, err := p.syncLocked(ctx, root); err != nil {
+				var unread *scancatalog.UnreadSelectionError
+				if !errors.As(err, &unread) {
+					return err
+				}
+			}
+			continue
 		}
 		for i := range rows {
 			if p.keepDue(&rows[i], now) {
@@ -157,31 +222,30 @@ func (p seriesPlanner) requestFullLocked(ctx context.Context, row *scanbase.Seri
 	return p.storeLocked(ctx, row)
 }
 
-// requestRefreshLocked requests a generation delta, or a baseline if none exists.
-func (p seriesPlanner) requestRefreshLocked(ctx context.Context, row *scanbase.SeriesRow, delay time.Duration) error {
+// planRefresh marks row as needing a generation delta, or a baseline if none exists.
+func (p seriesPlanner) planRefresh(row *scanbase.SeriesRow, now time.Time, delay time.Duration) {
 	if row == nil {
-		return nil
+		return
 	}
 	row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, api.ScanTriggerAuthorityRefresh)
-	p.arm(row, nowUTC(p.c), delay)
-	return p.storeLocked(ctx, row)
+	p.arm(row, now, delay)
 }
 
-func (p seriesPlanner) requestPathsLocked(ctx context.Context, row *scanbase.SeriesRow, paths []string, delay time.Duration) error {
+func (p seriesPlanner) planPaths(row *scanbase.SeriesRow, paths []string, now time.Time, delay time.Duration) {
 	if row == nil || len(paths) == 0 {
-		return nil
+		return
 	}
 	if burstIsWholeTree(paths, row.LastFileCount, cadenceCfg(p.c)) {
 		// Too many paths to carry; the generation diff names them exactly.
 		row.DesiredPaths = nil
-		return p.requestRefreshLocked(ctx, row, delay)
+		p.planRefresh(row, now, delay)
+		return
 	}
 	if row.DesiredPassID == "" {
 		row.DesiredPaths = unionSorted(row.DesiredPaths, paths)
 		row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, api.ScanTriggerWriteBurst)
 	}
-	p.arm(row, nowUTC(p.c), delay)
-	return p.storeLocked(ctx, row)
+	p.arm(row, now, delay)
 }
 
 // Claimed rows retain pending work until the claim is released.
