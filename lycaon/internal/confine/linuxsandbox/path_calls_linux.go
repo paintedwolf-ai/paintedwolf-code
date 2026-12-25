@@ -322,22 +322,37 @@ func selfRelative(path string, pid, tid int) string {
 }
 
 const callMetadata = "metadata"
-const errMetadataContinue = errAnswered - 1
 
-func (s *supervisor) observeMetadata(t *targetProcess, o metadatacall.Operand) (int64, unix.Errno, bool) {
-	if o.Operation == "" || s.performer == nil {
-		return 0, errMetadataContinue, true
+// targetMemory reads what a call's arguments point at.
+type targetMemory struct{ *targetProcess }
+
+func (m targetMemory) Read(address uint64, into []byte) error { return m.read(address, into) }
+func (m targetMemory) String(address uint64) (string, error)  { return m.readPath(address) }
+
+// performMetadata has the performer decide and make one attribute change. A
+// change that cannot be read or handed over is refused: the kernel would
+// otherwise read it again, after the decision.
+func (s *supervisor) performMetadata(t *targetProcess, o metadatacall.Operand, change metadatacall.Change) (int64, unix.Errno, bool) {
+	if change.Operation == "" {
+		return 0, 0, true
 	}
-	call := pathCall{Op: callMetadata, Content: o.Operation, Notification: t.id, Caller: t.pid}
-	if o.Address != 0 {
+	if s.performer == nil {
+		return 0, unix.EACCES, false
+	}
+	content, err := change.Encode()
+	if err != nil {
+		return 0, unix.EACCES, false
+	}
+	call := pathCall{Op: callMetadata, Content: content, Notification: t.id, Caller: t.pid}
+	if o.Address != 0 || !o.Empty {
 		path, err := t.readPath(o.Address)
 		if err != nil {
-			return 0, errMetadataContinue, true
+			return 0, errnoOf(err, unix.EFAULT), true
+		}
+		if path == "" && !o.Empty {
+			return 0, unix.ENOENT, true
 		}
 		call.Path = selfRelative(path, t.caller.nsPid, t.caller.nsTid)
-	}
-	if call.Path == "" && !o.Empty {
-		return 0, errMetadataContinue, true
 	}
 	if o.NoFollow {
 		call.Flags = unix.O_NOFOLLOW
@@ -346,9 +361,12 @@ func (s *supervisor) observeMetadata(t *targetProcess, o metadatacall.Operand) (
 	if strings.HasPrefix(call.Path, "/") {
 		call.Absolute = 1
 	} else {
+		if o.Open && !t.opened(int(o.Directory)) {
+			return 0, unix.EBADF, true
+		}
 		fd, err := t.openDir(o.Directory)
 		if err != nil {
-			return 0, errMetadataContinue, true
+			return 0, errnoOf(err, unix.EBADF), true
 		}
 		defer func() { _ = unix.Close(fd) }()
 		dirs = []int{fd}
@@ -358,7 +376,7 @@ func (s *supervisor) observeMetadata(t *targetProcess, o metadatacall.Operand) (
 		return 0, unix.EINTR, true
 	}
 	if err := s.performer.forward(call, dirs); err != nil {
-		return 0, errMetadataContinue, true
+		return 0, unix.EACCES, false
 	}
 	return 0, errAnswered, true
 }

@@ -110,6 +110,7 @@ func TestSeccompProgramDecides(t *testing.T) {
 	eafnosupport := int(uint32(unix.SECCOMP_RET_ERRNO) | uint32(unix.EAFNOSUPPORT))
 	eperm := int(uint32(unix.SECCOMP_RET_ERRNO) | uint32(unix.EPERM))
 	notify := int(uint32(unix.SECCOMP_RET_USER_NOTIF))
+	enotty := int(uint32(unix.SECCOMP_RET_ERRNO) | uint32(unix.ENOTTY))
 	argsRecord := func(nr uint32, args ...uint32) []byte {
 		b := make([]byte, 64)
 		binary.BigEndian.PutUint32(b[seccompDataNr:], nr)
@@ -193,6 +194,19 @@ func TestSeccompProgramDecides(t *testing.T) {
 		{"io_uring_setup", record(unix.SYS_IO_URING_SETUP, 0, 0, 0), enosys},
 		{"io_uring_enter", record(unix.SYS_IO_URING_ENTER, 0, 0, 0), enosys},
 		{"io_uring_register", record(unix.SYS_IO_URING_REGISTER, 0, 0, 0), enosys},
+		{"ioctl setting file flags", record(unix.SYS_IOCTL, 3, unix.FS_IOC_SETFLAGS, 0), notify},
+		{"ioctl setting extended file flags", record(unix.SYS_IOCTL, 3, 0x401c5820, 0), notify},
+		{"ioctl reading file flags", record(unix.SYS_IOCTL, 3, unix.FS_IOC_GETFLAGS, 0), allow},
+		{"ioctl enabling verity", record(unix.SYS_IOCTL, 3, unix.FS_IOC_ENABLE_VERITY, 0), enotty},
+		{"ioctl setting a file version", record(unix.SYS_IOCTL, 3, 0x40087602, 0), enotty},
+		{"read with a flags-valued argument", record(unix.SYS_READ, 0, unix.FS_IOC_SETFLAGS, 0), allow},
+		{"fchmodat2", record(unix.SYS_FCHMODAT2, 3, 0, 0), notify},
+		{"setxattrat", record(unix.SYS_SETXATTRAT, 3, 0, 0), enosys},
+		{"getxattrat", record(unix.SYS_GETXATTRAT, 3, 0, 0), allow},
+		{"removexattrat", record(unix.SYS_REMOVEXATTRAT, 3, 0, 0), enosys},
+		{"open_tree_attr", record(unix.SYS_OPEN_TREE_ATTR, 3, 0, 0), enosys},
+		{"file_setattr", record(unix.SYS_FILE_SETATTR, 3, 0, 0), enosys},
+		{"a call newer than the filter", record(newestReviewedCall+1, 0, 0, 0), enosys},
 	} {
 		got, err := vm.Run(tc.data)
 		if err != nil {

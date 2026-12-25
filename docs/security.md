@@ -110,7 +110,7 @@ Agent commands start from a reduced environment; the engine's inherited environm
 
 Writes reach attached folders, path grants, operating-system cache conventions, bounded package stores and session scratch. Reads are broad enough for toolchains, with the app's configuration tree and protected locations held separately. Tool homes and their `bin` directories are not write roots, because programs installed there run outside the sandbox. On Linux, XDG data and state directories are not write roots, which keeps user services and desktop entries outside the boundary.
 
-One ordered rule list, `confine.FilesystemRules`, renders the macOS profile, compiles the Linux plan and answers host verdicts, so the three cannot disagree; a kernel parity test holds them together. A worker's mounted view is its only path to its work; the backing store and other workers' branches are floors with no approval route.
+One ordered rule list, `confine.FilesystemRules`, renders the macOS profile, compiles the Linux plan and answers host verdicts, so the three cannot disagree; a kernel parity test holds them together. Some protected files, such as `AGENTS.md`, are named at any depth. On Linux the seccomp supervisor makes every write, create, move and attribute change itself, on the file it has pinned, so it holds such a file by its name and never searches the project for one. A supervised call it cannot read or make is refused, and the filter answers system calls and file ioctls it was not written for as an older kernel would. A worker's mounted view is its only path to its work; the backing store and other workers' branches are floors with no approval route.
 
 ### Host processes and exceptional execution
 

@@ -29,6 +29,9 @@ func TestCreationFloorsHoldProtectedLocationsByName(t *testing.T) {
 		{createEntry, "/p/.secrets", true},
 		{createEntry, "/p/AGENTS.md", true},
 		{createEntry, "/p/deep/er/agents.MD", true},
+		{createEntry, "/p/deep/AGENT\u017f.md", true},
+		{createEntry, "/p/deep/AGENTS\u200b.md", true},
+		{createEntry, "/p/deep/AGENTS.md.bak", false},
 		{createEntry, "/p/sub/AGENTS.md", false},
 		{createEntry, "/elsewhere/AGENTS.md", false},
 		{createEntry, "/p/src/main.go", false},
@@ -36,11 +39,11 @@ func TestCreationFloorsHoldProtectedLocationsByName(t *testing.T) {
 		{renameSource, "/p/.paintedwolf", false},
 		{renameSource, "/p/.paintedwolf/mcp.yaml", true},
 		{renameSource, "/p/doc/AGENTS.md", true},
-		{renameTarget, "/p/.paintedwolf", true},
-		{renameTarget, "/p/.agents", true},
-		{renameTarget, "/p", true},
-		{renameTarget, "/p/src2", false},
-		{renameTarget, "/p/x/AGENTS.md", true},
+		{placeEntry, "/p/.paintedwolf", true},
+		{placeEntry, "/p/.agents", true},
+		{placeEntry, "/p", true},
+		{placeEntry, "/p/src2", false},
+		{placeEntry, "/p/x/AGENTS.md", true},
 	} {
 		if got := f.refuses(tc.kind, tc.path); got != tc.want {
 			t.Errorf("refuses(%d, %q) = %v, want %v", tc.kind, tc.path, got, tc.want)
@@ -60,6 +63,9 @@ func TestAtOrUnderFoldComparesWholeComponents(t *testing.T) {
 		{"/a", "/a/b", false},
 		{"/x", "/", true},
 		{"/a/b/", "/a/b", true},
+		{"/a/\u017fkills/x", "/a/skills", true},
+		{"/a/skills/x", "/a/\u017fkills", true},
+		{"/a/skill", "/a/skills", false},
 	} {
 		if got := atOrUnderFold(tc.path, tc.root); got != tc.want {
 			t.Errorf("atOrUnderFold(%q, %q) = %v, want %v", tc.path, tc.root, got, tc.want)
@@ -73,9 +79,6 @@ func TestCreationFloorsHoldPinnedDirectoryEntriesWithoutHoldingTheirChildren(t *
 		WriteRoots:      []string{"/home/person"},
 		PinnedAncestors: []string{"/home/person", "/home/person/.config"},
 	})
-	if !f.mayRefuseCreate(".config") {
-		t.Fatal("single-component unlink must take the path decision")
-	}
 	for _, tc := range []struct {
 		path        string
 		destination bool

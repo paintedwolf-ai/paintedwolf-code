@@ -303,7 +303,7 @@ func (w *refusalWatchT) bindLineage(tag, lineageID string) {
 
 // register opens the feed an action's tagged refusals reach.
 func (w *refusalWatchT) register(tag string, rules FilesystemRules) *refusalFeed {
-	feed := &refusalFeed{rules: rules, witness: WitnessKernel, keys: map[refusalIdentity]int{}}
+	feed := &refusalFeed{rules: rules, folders: projectFoldersOf(rules), witness: WitnessKernel, keys: map[refusalIdentity]int{}}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	switch w.state {
@@ -380,6 +380,7 @@ type refusalFeed struct {
 	mu         sync.Mutex
 	rules      FilesystemRules
 	ownSockets map[string]string
+	folders    projectFolders
 	witness    RefusalWitness
 	refusals   []SandboxRefusal
 	keys       map[refusalIdentity]int
@@ -421,6 +422,9 @@ func (f *refusalFeed) record(k kernelRefusal) {
 	refusal := routeRefusal(f.rules, k.Operation, k.Target, k.Truncated)
 	refusal.Process, refusal.Count = k.Process, k.Count
 	refusal.CreatesDirectory = createsDirectory
+	if refusal.Layer == "" && k.Operation == fileWriteCreateOperation && !k.Truncated {
+		refusal.ProjectFolder = f.folders.answer(k.Target, createsDirectory)
+	}
 	if refusal.ReviewsDirectoryCreation() {
 		refusal.Grant = refusal.Target
 	}

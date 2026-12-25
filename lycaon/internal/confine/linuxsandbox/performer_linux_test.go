@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/lycaon/lycaon/internal/confine/linuxsandbox/metadatacall"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -185,6 +186,26 @@ func TestPerformerCreatesOrdinaryNamesAndRefusesProtectedOnes(t *testing.T) {
 	expect("rename onto late trunk AGENTS.md", result, unix.EACCES, true)
 	result, _ = do(pathCall{Op: callRename, Path: "deep", NewPath: "stage", Flags: unix.RENAME_EXCHANGE}, dir, dir)
 	expect("exchange directory holding late trunk AGENTS.md", result, unix.EACCES, true)
+
+	mode, err := metadatacall.Change{Operation: "file-write-mode", Mode: 0o600}.Encode()
+	testutil.FailErr(t, "encode a mode change", err)
+	for _, path := range []string{"deep/AGENTS.md", "deep/pointer", "/proc/self/fd/" + strconv.Itoa(roFD)} {
+		result, _ = do(pathCall{Op: callMetadata, Path: path, Content: mode}, dir)
+		expect("mode of "+path, result, unix.EACCES, true)
+		if result.Refusal.Operation != "file-write-mode" || result.Refusal.Target != lateAgents {
+			t.Fatalf("refusal %+v", result.Refusal)
+		}
+	}
+	result, _ = do(pathCall{Op: callMetadata, Content: mode}, roFD)
+	expect("mode through a descriptor", result, unix.EACCES, true)
+	result, _ = do(pathCall{Op: callMetadata, Path: "moved.txt", Content: "not a change"}, dir)
+	expect("an unreadable change", result, unix.EINVAL, false)
+	result, _ = do(pathCall{Op: callMetadata, Path: "moved.txt", Content: mode}, dir)
+	expect("mode of an ordinary file", result, 0, false)
+	testutil.FailErr(t, "stat the ordinary file", unix.Stat(filepath.Join(root, "moved.txt"), &st))
+	if st.Mode&0o777 != 0o600 {
+		t.Fatalf("performed mode %o", st.Mode&0o777)
+	}
 
 	// Routine project writes, truncates, and unlinks on ordinary files remain permitted.
 	result, _ = do(pathCall{Op: callOpen, Path: "moved.txt", Flags: unix.O_WRONLY | unix.O_TRUNC}, dir)

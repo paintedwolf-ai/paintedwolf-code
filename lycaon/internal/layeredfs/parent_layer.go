@@ -133,10 +133,6 @@ func (l *MemoryParentLayer) ListDir(dir QualifiedPath) (map[string]ParentEntry, 
 	return out, nil
 }
 
-type parentLayerSnapshotter interface {
-	EntriesForRoot(rootID string) map[string]ParentEntry
-}
-
 // EntriesForRoot returns a snapshot of all non-root entries recorded for rootID in this parent layer.
 func (l *MemoryParentLayer) EntriesForRoot(rootID string) map[string]ParentEntry {
 	l.mu.RLock()
