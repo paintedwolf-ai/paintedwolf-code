@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/viewconfine"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -33,6 +34,46 @@ func TestAWorkerCommitsInItsOwnFolder(t *testing.T) {
 			w.requireOrdinaryGitWorks()
 			w.requireOtherRepositoriesClosed()
 		})
+	}
+}
+
+// A worker on several folders of its project goes on in each of their repositories after its own
+// folder was rebuilt, as it did before.
+func TestARebuiltWorkerCommitsInEveryFolderOfItsProject(t *testing.T) {
+	for _, kind := range []string{"materialized", "mounted"} {
+		t.Run(kind, func(t *testing.T) {
+			w := newWorkerFolder(t, kind == "mounted", "first", "second")
+			folders := make([]string, 0, 2)
+			for _, id := range []string{"first", "second"} {
+				dir, err := projectroot.BranchDirForID(id)
+				testutil.FailErr(t, "name the folder of "+id, err)
+				folders = append(folders, dir)
+			}
+			for _, dir := range folders {
+				w.commitIn(dir, "before")
+			}
+			w.rebuild()
+			for _, dir := range folders {
+				w.commitIn(dir, "after")
+				if got := w.run("git -C " + dir + " log --format=%s"); got != "after\nbefore\ninitial\n" {
+					t.Fatalf("history of %s: %q", dir, got)
+				}
+			}
+		})
+	}
+}
+
+// commitIn commits one new file in the repository at dir and finds nothing left over.
+func (w *workerFolder) commitIn(dir, subject string) {
+	w.t.Helper()
+	w.run("printf 'text\\n' > " + dir + "/" + subject + ".txt")
+	if got := w.run("git -C " + dir + " status --porcelain"); got != "?? "+subject+".txt\n" {
+		w.t.Fatalf("%s holds a change that Git does not show: %q", dir, got)
+	}
+	w.run("git -C " + dir + " add " + subject + ".txt")
+	w.run("git -C " + dir + " commit -q -m " + subject + " -- " + subject + ".txt")
+	if got := w.run("git -C " + dir + " status --porcelain"); got != "" {
+		w.t.Fatalf("after the commit in %s: %q", dir, got)
 	}
 }
 
