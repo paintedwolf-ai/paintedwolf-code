@@ -48,8 +48,8 @@ func TestAgentPublicationFailureRecoversOriginalBytesAtomically(t *testing.T) {
 	}
 	held, err := ledger.History.ReadRestorableVersion(t.Context(), f.project.ID, replayed.HeldVersionID)
 	testutil.FailErr(t, "read original held publication", err)
-	if text, ok := held.Text(); !ok || text != "agent\n" {
-		t.Fatalf("held bytes = %q, readable=%v", text, ok)
+	if text, err := held.Text(); err != nil || text != "agent\n" {
+		t.Fatalf("held bytes = %q, %v", text, err)
 	}
 	mutation, err = f.store.Mutation(t.Context(), in.OperationID)
 	testutil.FailErr(t, "read terminal receipt", err)
