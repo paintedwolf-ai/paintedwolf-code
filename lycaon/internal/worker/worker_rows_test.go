@@ -13,7 +13,9 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -34,30 +36,64 @@ const workersService = "workers"
 type rowsFixture struct {
 	*workerToolsFixture
 	rows *WorkerRows
+	// What the host decides from, which a test may change at any time.
+	webOff, planWithdrawn, ask, noFolders, copied bool
+	head                                          string
+	headErr                                       error
+	guard                                         func(earlier []api.WorkerTask) error
+}
+
+// IsApproved answers for every plan of the fixture.
+func (f *rowsFixture) IsApproved(context.Context, string, string) (bool, error) {
+	return !f.planWithdrawn, nil
+}
+
+// HeadSHA is the commit that the fixture's folder has checked out.
+func (f *rowsFixture) HeadSHA(context.Context, string) (string, error) {
+	if f.headErr != nil {
+		return "", f.headErr
+	}
+	return f.head, nil
 }
 
 func newRowsFixture(t *testing.T) *rowsFixture {
 	t.Helper()
-	f := newWorkerToolsFixture(t)
+	f := &rowsFixture{workerToolsFixture: newWorkerToolsFixture(t), head: "first", guard: func([]api.WorkerTask) error { return nil }}
+	plan := plantest.Deps(f.records)
+	plan.Approvals = f
 	deps := TaskToolDeps{
 		Queue: f.queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.records, Reviews: f.ops,
-		Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt, TaskReceipt: f.queue.reads.TaskReceipt,
+		Plan: plantest.New(t, plan), ComposePrompt: testComposePrompt, TaskReceipt: f.queue.reads.TaskReceipt,
+		WebSearchEnabled: func() bool { return !f.webOff }, HeadSHA: f,
 	}
 	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, deps))
 	stops := CancelToolDeps{Cancel: &CancelService{Queue: f.queue, Tasks: f.queue.reads}, Workers: f.ops}
 	testutil.FailErr(t, "register worker_cancel", RegisterWorkerCancelTool(f.reg, stops))
-	return &rowsFixture{workerToolsFixture: f, rows: NewWorkerRows(deps, stops, f.queue)}
+	f.rows = NewWorkerRows(deps, stops, f.queue, func(_ context.Context, _ string, _ map[string]any, earlier []api.WorkerTask) error {
+		return f.guard(earlier)
+	})
+	return f
 }
 
 func (f *rowsFixture) store() *recordcommits.Store {
 	return recordcommits.New(f.db, db.New(f.db), recordcommits.Options{Services: map[string]recordcommits.Service{workersService: f.rows}, Roots: committedRoots{}})
 }
 
-func (f *rowsFixture) preparer(call string) WorkerRowPreparer {
-	return WorkerRowPreparer{Rows: f.rows, Tool: tools.ToolContext{
+func (f *rowsFixture) toolContext(call string) tools.ToolContext {
+	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: call},
-		Source:   tools.InvocationSource{ActiveRootID: "root-id", Roots: []projectroot.RootRef{{ID: "root-id", Path: f.root, IsPrimary: true}}},
-	}}
+		Source:   tools.InvocationSource{AskMode: f.ask},
+	}
+	if !f.noFolders {
+		tc.Source.ActiveRootID, tc.Source.Roots = "root-id", []projectroot.RootRef{{ID: "root-id", Path: f.root, IsPrimary: true}}
+	}
+	return tc
+}
+
+func (f *rowsFixture) admission(call string) recordcommits.Admission {
+	return func(context.Context, []recordrelations.WriteRequest) (map[string]recordcommits.Preparer, error) {
+		return map[string]recordcommits.Preparer{workersService: WorkerRowPreparer{Rows: f.rows, Tool: f.toolContext(call)}}, nil
+	}
 }
 
 func (f *rowsFixture) propose(t *testing.T, call string, rows ...map[string]any) (*recordcommits.Call, *recordcommits.Proposal, error) {
@@ -65,11 +101,11 @@ func (f *rowsFixture) propose(t *testing.T, call string, rows ...map[string]any)
 	requests := make([]recordrelations.WriteRequest, len(rows))
 	for i, values := range rows {
 		requests[i] = recordrelations.WriteRequest{
-			Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestInsert, Values: values, Settles: recordrelations.SettleCommit,
+			Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestInsert, Values: values, Settles: recordrelations.SettleCommit, Copied: f.copied,
 		}
 	}
 	c := f.store().Begin("coord", call, "coordinator")
-	p, err := c.Propose(t.Context(), "op-"+call, requests, map[string]recordcommits.Preparer{workersService: f.preparer(call)})
+	p, err := c.Propose(t.Context(), "op-"+call, requests, f.admission(call))
 	return c, p, err
 }
 
@@ -340,8 +376,8 @@ func (f *rowsFixture) stop(t *testing.T, call, name, reason string) error {
 	c := f.store().Begin("coord", call, "coordinator")
 	p, err := c.Propose(t.Context(), "op-"+call, []recordrelations.WriteRequest{{
 		Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestUpdate, Settles: recordrelations.SettleCommit,
-		Before: map[string]any{"worker_id": w.ID, "name": w.Name, "stop": nil}, Values: map[string]any{"stop": stopRequested, "stop_reason": reason},
-	}}, map[string]recordcommits.Preparer{workersService: f.preparer(call)})
+		Columns: []string{"stop", "stop_reason"}, Before: map[string]any{"worker_id": w.ID, "name": w.Name, "stop": nil}, Values: map[string]any{"stop": stopRequested, "stop_reason": reason},
+	}}, f.admission(call))
 	if err != nil {
 		return err
 	}
@@ -447,8 +483,8 @@ func TestUpdatedResultsAheadStartsAndStopsNothing(t *testing.T) {
 	c := f.store().Begin("coord", "call", "coordinator")
 	p, err := c.Propose(t.Context(), "op", []recordrelations.WriteRequest{{
 		Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestUpdate, Settles: recordrelations.SettleCommit,
-		Before: map[string]any{"worker_id": f.workerID, "results_ahead": before.ResultsAhead}, Values: map[string]any{"results_ahead": before.ResultsAhead + 4},
-	}}, map[string]recordcommits.Preparer{workersService: f.preparer("call")})
+		Columns: []string{"results_ahead"}, Before: map[string]any{"worker_id": f.workerID, "results_ahead": before.ResultsAhead}, Values: map[string]any{"results_ahead": before.ResultsAhead + 4},
+	}}, f.admission("call"))
 	testutil.FailErr(t, "propose", err)
 	_, err = c.Commit(t.Context(), p)
 	testutil.FailErr(t, "commit", err)
@@ -460,6 +496,26 @@ func TestUpdatedResultsAheadStartsAndStopsNothing(t *testing.T) {
 	after.ResultsAhead, after.UpdatedAt = before.ResultsAhead, before.UpdatedAt
 	if !reflect.DeepEqual(after, before) {
 		t.Fatalf("changed\n%+v\nto\n%+v", before, after)
+	}
+}
+
+// A folder without Git or without a commit has no base. A base that cannot be
+// read is not the same: nothing starts.
+func TestAWorkerStartsFromAKnownCommitOrNone(t *testing.T) {
+	broken := errors.New("disk error")
+	for name, tc := range map[string]struct{ read, want error }{
+		"no repository": {git.ErrNotRepository, nil},
+		"no commit":     {git.ErrRefNotFound, nil},
+		"unreadable":    {broken, broken},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRowsFixture(t)
+			f.headErr = tc.read
+			_, err := f.run(t, "task", "call", map[string]any{"agent_type": "repo-researcher", "brief": map[string]any{"goal": "look", "done_when": []any{"seen"}}})
+			if !errors.Is(err, tc.want) || (countJobs(t, f.db) == 1) != (tc.want == nil) {
+				t.Fatalf("start: %v, %d jobs", err, countJobs(t, f.db))
+			}
+		})
 	}
 }
 
@@ -479,18 +535,173 @@ func TestInsertedWorkerIsRefusedDuringAStop(t *testing.T) {
 // The scopes a commit already starts count as occupied for its later rows.
 func TestLaterRowsSeeTheScopesBeforeThem(t *testing.T) {
 	f := newRowsFixture(t)
-	preparer := f.preparer("call")
 	var seen []int
-	preparer.Admit = func(_ context.Context, _ map[string]any, earlier []api.WorkerTask) error {
+	f.guard = func(earlier []api.WorkerTask) error {
 		seen = append(seen, len(earlier))
 		return nil
 	}
-	row := recordrelations.WriteRequest{Relation: recordrelations.Workers, Op: recordrelations.RequestInsert,
-		Values: map[string]any{"agent_type": "implementer", "brief": `{"goal":"change","done_when":["done"]}`}}
-	_, err := preparer.Prepare(t.Context(), recordcommits.Commit{Key: recordcommits.Key{SessionID: "coord", OperationID: "op", Position: 1}, ToolCallID: "call"},
-		[]recordrelations.WriteRequest{row, row, row})
-	testutil.FailErr(t, "prepare", err)
-	if !slices.Equal(seen, []int{0, 1, 2}) {
+	row := map[string]any{"agent_type": "implementer", "brief": `{"goal":"change","done_when":["done"]}`}
+	c, p, err := f.propose(t, "call", row, row, row)
+	testutil.FailErr(t, "propose", err)
+	p.Approved("approval")
+	_, err = c.Commit(t.Context(), p)
+	testutil.FailErr(t, "commit", err)
+	if !slices.Equal(seen, []int{0, 1, 2, 0, 1, 2}) {
 		t.Fatalf("earlier scopes %v", seen)
+	}
+}
+
+// A person may take any time to approve a commit. Whatever has changed in the
+// meantime does to a row's start what it does to the task tool, which prepares
+// after its approval: it is refused alike, or it starts the same worker.
+func TestAStartIsWhatHoldsAfterItsApproval(t *testing.T) {
+	brief := map[string]any{"goal": "look", "done_when": []any{"seen"}}
+	planned := workerrecords.WorkerSpec{
+		Name: "planned", AgentType: "repo-researcher", ScopeMode: workerrecords.ScopeRead, BlueprintPath: "plan.md", WorkflowWorkID: "leg-1",
+		Charter: api.WorkerTaskCharter{Goal: "look", DoneWhen: []string{"seen"}},
+	}
+	plan := func(t *testing.T, f *rowsFixture) {
+		t.Helper()
+		_, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "plan"}, planned)
+		testutil.FailErr(t, "plan a worker", err)
+	}
+	for name, c := range map[string]struct {
+		args           map[string]any
+		before, change func(*testing.T, *rowsFixture)
+		starts         bool
+	}{
+		"the chat turns to Ask": {
+			args:   map[string]any{"agent_type": "implementer", "brief": brief},
+			change: func(_ *testing.T, f *rowsFixture) { f.ask = true },
+		},
+		"the folders are removed": {
+			args:   map[string]any{"agent_type": "repo-researcher", "brief": brief},
+			change: func(_ *testing.T, f *rowsFixture) { f.noFolders = true },
+		},
+		"another commit is checked out": {
+			args:   map[string]any{"agent_type": "repo-researcher", "brief": brief},
+			change: func(_ *testing.T, f *rowsFixture) { f.head = "second" },
+			starts: true,
+		},
+		"the plan is rewritten": {
+			args:   map[string]any{"workflow_work_id": "leg-1"},
+			before: plan,
+			change: func(t *testing.T, f *rowsFixture) {
+				w, err := f.records.Resolve(t.Context(), f.coord, "planned")
+				testutil.FailErr(t, "planned worker", err)
+				_, err = f.records.SetCharter(t.Context(), f.coord, workerrecords.Op{ID: "replan"}, w.ID, api.WorkerTaskCharter{Goal: "look elsewhere", DoneWhen: []string{"seen"}})
+				testutil.FailErr(t, "change the plan", err)
+			},
+			starts: true,
+		},
+		"web search is turned off": {
+			args:   map[string]any{"agent_type": "web-researcher", "brief": brief},
+			change: func(_ *testing.T, f *rowsFixture) { f.webOff = true },
+		},
+		"the plan's approval is withdrawn": {
+			args:   map[string]any{"workflow_work_id": "leg-1"},
+			before: plan,
+			change: func(_ *testing.T, f *rowsFixture) { f.planWithdrawn = true },
+		},
+		"the planned work is started": {
+			args:   map[string]any{"workflow_work_id": "leg-1"},
+			before: plan,
+			change: func(t *testing.T, f *rowsFixture) {
+				_, err := f.run(t, "task", "other", map[string]any{"workflow_work_id": "leg-1"})
+				testutil.FailErr(t, "start the planned work", err)
+			},
+		},
+		"the result to review is rejected": {
+			args:   map[string]any{"agent_type": "repo-researcher", "review_of": "result-job-1", "brief": brief},
+			before: func(t *testing.T, f *rowsFixture) { f.deliverWith(t, "job-1", "cp-1") },
+			change: func(t *testing.T, f *rowsFixture) {
+				_, err := f.db.ExecContext(t.Context(), `INSERT INTO worker_result_dispositions(result_id, worker_id, change_state, change_operation_id, changed_at) VALUES ('result-job-1', ?, 'rejected', 'reject-1', '2026-01-02T03:04:05Z')
+					ON CONFLICT(result_id) DO UPDATE SET change_state = excluded.change_state, change_operation_id = excluded.change_operation_id, changed_at = excluded.changed_at`, f.workerID)
+				testutil.FailErr(t, "reject the result", err)
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			byTool, byRow := newRowsFixture(t), newRowsFixture(t)
+			if c.before != nil {
+				c.before(t, byTool)
+				c.before(t, byRow)
+			}
+			call, p, err := byRow.propose(t, "call", rowOf(t, c.args))
+			testutil.FailErr(t, "propose", err)
+			p.Approved("approval")
+			c.change(t, byTool)
+			c.change(t, byRow)
+			jobs := countJobs(t, byRow.db)
+			_, rowErr := call.Commit(t.Context(), p)
+			tc := byTool.toolContext("call")
+			tc.Turn.TurnWorkerRoster, tc.Effects.Out = byTool.observedRoster(t), &tools.ToolInvocationOut{}
+			_, toolErr := byTool.reg.Run(t.Context(), "task", c.args, tc)
+			if c.starts {
+				testutil.FailErr(t, "tool", toolErr)
+				testutil.FailErr(t, "row", rowErr)
+				if tool, rows := byTool.started(t), byRow.started(t); len(rows) == 0 || !slices.Equal(tool, rows) {
+					t.Fatalf("tool %s\nrows %s", strings.Join(tool, "\n"), strings.Join(rows, "\n"))
+				}
+				return
+			}
+			sameRefusal(t, c.args, toolErr, rowErr)
+			if n := countJobs(t, byRow.db); n != jobs {
+				t.Fatalf("a refused row left %d jobs, want %d", n, jobs)
+			}
+		})
+	}
+}
+
+// Copied text is marked as such wherever its worker goes: on the worker, new or
+// planned, and on the session that is given the text.
+func TestCopiedTextKeepsItsOriginWithTheWorker(t *testing.T) {
+	brief := map[string]any{"goal": "look", "done_when": []any{"seen"}}
+	for name, args := range map[string]map[string]any{
+		"new":     {"agent_type": "repo-researcher", "brief": brief},
+		"planned": {"workflow_work_id": "leg-1", "brief": brief},
+	} {
+		for _, copied := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/%t", name, copied), func(t *testing.T) {
+				f := newRowsFixture(t)
+				_, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "plan"}, workerrecords.WorkerSpec{
+					Name: "planned", AgentType: "repo-researcher", ScopeMode: workerrecords.ScopeRead, BlueprintPath: "plan.md", WorkflowWorkID: "leg-1",
+				})
+				testutil.FailErr(t, "plan a worker", err)
+				f.copied = copied
+				c, p, err := f.propose(t, "call", rowOf(t, args))
+				testutil.FailErr(t, "propose", err)
+				commit, err := c.Commit(t.Context(), p)
+				testutil.FailErr(t, "commit", err)
+				testutil.FailErr(t, "start", commit.Err())
+
+				var spawned api.SpawnChildRequest
+				runner := &fakePromptRunner{spawnChild: func(_ context.Context, parent string, req api.SpawnChildRequest) (*api.Session, error) {
+					spawned = req
+					return &api.Session{ID: "child-1", ParentSessionID: parent}, nil
+				}}
+				exec := newTestWorkerExecutor(t, runner)
+				exec.SettlementRounds = f.records
+				_, err = exec.Execute(t.Context(), api.WorkerTask{ID: commit.CommitOutcome.Rows[0].JobID, ParentSessionID: "coord", AgentType: "repo-researcher", Prompt: "look"}, WorkerRunContext{ProjectDir: f.root})
+				testutil.FailErr(t, "run the round", err)
+				if spawned.Copied != copied {
+					t.Fatalf("the worker's session is given copied = %t, want %t", spawned.Copied, copied)
+				}
+			})
+		}
+	}
+}
+
+// The checks before the task tool also judge a row again at its commit.
+func TestTheGuardOfTheTaskToolJudgesACommit(t *testing.T) {
+	f := newRowsFixture(t)
+	c, p, err := f.propose(t, "call", map[string]any{"agent_type": "repo-researcher", "brief": `{"goal":"look","done_when":["seen"]}`})
+	testutil.FailErr(t, "propose", err)
+	f.guard = func([]api.WorkerTask) error { return &toolrejection.ToolReject{Code: policycode.SessionAskModeActive} }
+	p.Approved("approval")
+	_, err = c.Commit(t.Context(), p)
+	var refused *recordrelations.RequestRefusedError
+	if !errors.As(err, &refused) || refused.Code != policycode.SessionAskModeActive || countJobs(t, f.db) != 0 {
+		t.Fatalf("start after the guard changed: %v, %d jobs", err, countJobs(t, f.db))
 	}
 }

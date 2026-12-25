@@ -55,10 +55,12 @@ type LocalWorkerExecutor struct {
 	SettlementRounds    SettlementRoundReader
 }
 
-// SettlementRoundReader reports whether a job runs a round admitted at
-// settlement (an earlier round's next_round names this round) and what started it.
+// SettlementRoundReader reports where a job's round comes from: whether it was
+// admitted at settlement (an earlier round's next_round names this round) and by
+// what, and whether its worker was assigned copied text.
 type SettlementRoundReader interface {
 	SettlementRoundStartedBy(ctx context.Context, jobID string) (api.WorkerRoundStartedBy, bool, error)
+	TextCopied(ctx context.Context, jobID string) (bool, error)
 }
 
 type WorkerExecutionSessions interface {
@@ -341,11 +343,19 @@ func (e *LocalWorkerExecutor) resolveChildSession(
 		)
 		return child, true, nil
 	}
+	copied := false
+	if e.SettlementRounds != nil {
+		var err error
+		if copied, err = e.SettlementRounds.TextCopied(ctx, task.ID); err != nil {
+			return nil, false, fmt.Errorf("read the origin of the assignment: %w", err)
+		}
+	}
 	child, err := e.Sessions.SpawnChild(ctx, parentID, api.SpawnChildRequest{
 		AgentType:   agentType,
 		Prompt:      prompt,
 		Files:       task.Files,
 		WorkerJobID: task.ID,
+		Copied:      copied,
 	})
 	if err != nil {
 		return nil, false, err

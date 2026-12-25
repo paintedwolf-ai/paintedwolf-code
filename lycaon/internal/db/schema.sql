@@ -5640,6 +5640,9 @@ CREATE TABLE workers (
     stop_reason TEXT NOT NULL DEFAULT '',
     -- Whether the stop also closes the worker once its round has settled.
     stop_withdraws INTEGER NOT NULL DEFAULT 0 CHECK (stop_withdraws IN (0, 1)),
+    -- Whether its assignment holds text copied from saved rows, or from text
+    -- this app did not author.
+    text_copied INTEGER NOT NULL DEFAULT 0 CHECK (text_copied IN (0, 1)),
     UNIQUE (session_id, name),
     CHECK ((closed_at IS NULL) = (closed_reason = '')),
     CHECK ((leg_id IS NULL) OR (delegation_id IS NOT NULL)),

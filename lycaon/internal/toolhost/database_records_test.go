@@ -832,11 +832,11 @@ func recordWriteFixture(t *testing.T) (*programtest.Fixture, *recordcommitstest.
 	f, _, _, _ := recordsFixture(t, []string{"root"})
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
 		return []sandbox.ToolProfile{{
-			ID:             "fixture",
-			Tools:          map[string]bool{"command": true},
-			CommandEffects: toolcontract.AllCommandEffects(),
-			Records:        []recordrelations.Kind{"session", "root", "coordination", "sandbox"},
-			RecordWrites:   []recordrelations.Kind{"coordination", "sandbox"},
+			ID:                    "fixture",
+			Tools:                 map[string]bool{"command": true},
+			CommandEffects:        toolcontract.AllCommandEffects(),
+			Records:               []recordrelations.Kind{"session", "root", "coordination", "sandbox"},
+			RecordWriteOperations: recordcommitstest.Operations,
 		}}
 	})
 	bench := recordcommitstest.New(t, f.Session)
@@ -845,7 +845,10 @@ func recordWriteFixture(t *testing.T) (*programtest.Fixture, *recordcommitstest.
 		configure(tc)
 		tc.Host.RecordReaders = bench.Readers()
 	}
-	f.Runtime.Executor.Records.SetWrites(toolexecution.RecordWrites{Store: bench.Store, Relations: recordcommitstest.Relations()})
+	f.Runtime.Executor.Records.SetWrites(toolexecution.RecordWrites{
+		Store: bench.Store, Relations: recordcommitstest.Relations(), Profiles: f.Boundary,
+		Current: func(_ context.Context, tc tools.ToolContext) (tools.ToolContext, error) { return tc, nil },
+	})
 	return f, bench
 }
 

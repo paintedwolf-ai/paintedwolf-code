@@ -4,7 +4,6 @@ description: >
   bounded readiness probes. No external programs, network content fetch, MCP,
   or spawn/delegate. Used by inline edit and the seven selection verbs.
 command_effects: [read_only, mutation]
-record_writes: [session, coordination]
 tools:
   code_rewrite: sticky
   summarize: sticky

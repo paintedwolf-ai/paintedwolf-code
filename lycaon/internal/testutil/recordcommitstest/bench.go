@@ -41,6 +41,8 @@ type Bench struct {
 	// Owed sees what each validation is told that earlier commits still owe.
 	Owed  func(service string, owed recordcommits.Owed)
 	Store *recordcommits.Store
+	// Untrusted marks every saved finding as text this app did not author.
+	Untrusted bool
 
 	t      testing.TB
 	path   string
@@ -209,7 +211,7 @@ func (b *Bench) Readers() *recordrelations.Readers {
 			defer func() { _ = rows.Close() }()
 			var out []recordrelations.SharedFindingsRow
 			for rows.Next() {
-				r := recordrelations.SharedFindingsRow{Seq: int64(len(out) + 1), CreatedAt: "2026-12-22T00:00:00Z"}
+				r := recordrelations.SharedFindingsRow{Seq: int64(len(out) + 1), CreatedAt: "2026-12-22T00:00:00Z", RowUntrusted: b.Untrusted}
 				if err := rows.Scan(&r.FindingId, &r.Summary, &r.Body, &r.Ref); err != nil {
 					return nil, err
 				}
@@ -268,12 +270,20 @@ func Relations(edit ...func(map[recordrelations.Name]*recordrelations.WriteSpec)
 	return relations
 }
 
-// Reach reads every kind and writes the kinds of the two relations.
+// Operations are the writes of Relations, and the shared resource that a test
+// adds beside them.
+var Operations = []string{"shared_findings.insert", "host_resources.insert", "host_resources.share"}
+
+// Reach reads every kind and has the Operations.
 func Reach(session string) *recordrelations.Reach {
+	granted := map[string]bool{}
+	for _, op := range Operations {
+		granted[op] = true
+	}
 	return &recordrelations.Reach{
-		Kinds:      recordrelations.AllKinds(),
-		WriteKinds: map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true, recordrelations.SandboxKind: true},
-		Topology:   recordrelations.Topology{SessionID: session},
+		Kinds:           recordrelations.AllKinds(),
+		WriteOperations: granted,
+		Topology:        recordrelations.Topology{SessionID: session},
 	}
 }
 

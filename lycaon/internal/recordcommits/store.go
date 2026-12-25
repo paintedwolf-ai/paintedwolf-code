@@ -60,7 +60,8 @@ type Owed struct {
 	Unreadable bool
 }
 
-// Preparer completes requests before they are approved. It belongs to the
+// Preparer completes requests, before they are approved and again after any wait
+// before they are applied, so only the last form counts. It belongs to the
 // tool call, whose session, mode and workspace decide what a request means.
 type Preparer interface {
 	// Prepare returns the complete form of each request, in order, and changes

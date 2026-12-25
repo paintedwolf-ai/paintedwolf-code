@@ -19,7 +19,10 @@ import (
 func (b *serveBuilder) bindRecordWrites(rows *worker.WorkerRows) error {
 	deliveries := b.storage.Sessions.Deliveries
 	writes := toolexecution.RecordWrites{
-		Store: b.sessions.Records, Preparers: map[string]func(tools.ToolContext) recordcommits.Preparer{},
+		Store:     b.sessions.Records,
+		Profiles:  b.execution.Host.Boundary,
+		Current:   b.sessions.Manager.ToolContext.Current,
+		Preparers: map[string]func(tools.ToolContext) recordcommits.Preparer{},
 		Settled: func(ctx context.Context, tc tools.ToolContext, records []recordcommits.Record) error {
 			report, err := deliveries.Settled(ctx, records)
 			if err != nil || report == nil {
@@ -40,9 +43,7 @@ func (b *serveBuilder) bindRecordWrites(rows *worker.WorkerRows) error {
 		preparer func(tools.ToolContext) recordcommits.Preparer
 	}{
 		{recordrelations.Workers, rows, func(tc tools.ToolContext) recordcommits.Preparer {
-			return worker.WorkerRowPreparer{Rows: rows, Tool: tc, Admit: func(ctx context.Context, args map[string]any, earlier []wire.WorkerTask) error {
-				return b.sessions.Manager.Coordinator.Guards.BeforeWorkerRow(ctx, tc.Identity.SessionID, args, earlier)
-			}}
+			return worker.WorkerRowPreparer{Rows: rows, Tool: tc}
 		}},
 		{recordrelations.Deliveries, workerdeliveries.NewRows(deliveries), func(tc tools.ToolContext) recordcommits.Preparer {
 			return workerdeliveries.RowPreparer{Submit: func(ctx context.Context, args map[string]any) (*wire.WorkerReportAcceptance, error) {
