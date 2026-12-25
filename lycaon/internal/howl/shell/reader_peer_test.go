@@ -6,7 +6,6 @@ import (
 )
 
 func TestReaderPeerFailureIsolation(t *testing.T) {
-	const peer = "/db/peer.db"
 	for _, boundary := range []string{"metadata", "capacity", "invalid binding", "alias"} {
 		t.Run(boundary, func(t *testing.T) {
 			h := graphHost(t)

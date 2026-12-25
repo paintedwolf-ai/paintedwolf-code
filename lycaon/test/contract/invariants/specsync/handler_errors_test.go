@@ -233,6 +233,7 @@ func TestHandlerErrorScanResolvesEachPattern(t *testing.T) {
 	var details detailEmissions
 	res := invariants.Evaluate(invariants.LoadFixture(dir), invariants.Invariant{
 		Name:    "scan",
+		Claim:   "Each handler error maps to a declared response so clients can interpret it.",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/internal/api")},
 		Check:   func(r *invariants.Run) { handlers, details, _ = handlerScan(r, tree) },
 	})
@@ -272,10 +273,10 @@ func TestHandlerErrorScanResolvesEachPattern(t *testing.T) {
 	notices := map[string]map[string]bool{"invalid_request": {"reason": true}, "widget_conflict": {"field": true}}
 	contractcheck.FailSetEqual(t, "details violations",
 		[]string{"widget_conflict: details.hint is not declared by its notice context_schema"},
-		undeclaredDetailViolations(details, func(code string) (map[string]bool, bool) {
+		handlerMessages(t, undeclaredDetailViolations(details, func(code string) (map[string]bool, bool) {
 			keys, ok := notices[code]
 			return keys, ok
-		}))
+		})))
 }
 
 // TestHandlerErrorScanFollowsTwoHopDetailsHelpers proves that a handler whose
@@ -350,6 +351,7 @@ func (s *Server) handlePut(w http.ResponseWriter, _ *http.Request) {
 	var details detailEmissions
 	res := invariants.Evaluate(invariants.LoadFixture(dir), invariants.Invariant{
 		Name:    "scan",
+		Claim:   "Each handler error maps to a declared response so clients can interpret it.",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/internal/api")},
 		Check:   func(r *invariants.Run) { handlers, details, _ = handlerScan(r, tree) },
 	})
@@ -370,10 +372,22 @@ func (s *Server) handlePut(w http.ResponseWriter, _ *http.Request) {
 	notices := map[string]map[string]bool{"widget_conflict": {"leaf_key": true}}
 	contractcheck.FailSetEqual(t, "two-hop details violations",
 		[]string{"widget_conflict: details.extra_key is not declared by its notice context_schema"},
-		undeclaredDetailViolations(details, func(code string) (map[string]bool, bool) {
+		handlerMessages(t, undeclaredDetailViolations(details, func(code string) (map[string]bool, bool) {
 			keys, ok := notices[code]
 			return keys, ok
-		}))
+		})))
+}
+
+func handlerMessages(t *testing.T, issues []handlerIssue) []string {
+	t.Helper()
+	var messages []string
+	for _, issue := range issues {
+		if !issue.pos.IsValid() || issue.key == "" {
+			t.Errorf("missing detail site for %s", issue.message)
+		}
+		messages = append(messages, issue.message)
+	}
+	return messages
 }
 
 func TestGuardedFallbackTracesReturnedSentinelsAndRejectsMissingCodeDeclaration(t *testing.T) {
@@ -656,14 +670,15 @@ func (s *Server) handleExplicitBoundary(w http.ResponseWriter, _ *http.Request) 
 	var guardedCodes map[string]bool
 	res := invariants.Evaluate(invariants.LoadFixture(dir), invariants.Invariant{
 		Name:    "scan",
+		Claim:   "Guarded fallbacks declare the codes they return.",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/internal/api")},
 		Check: func(r *invariants.Run) {
 			prog := tree.load(r.Types(), r.Go().ModuleDir)
 			prog.analyzeFallbacks(r.Types(), func(code string) int { return statuses[code] })
-			var problems []string
+			var problems []handlerIssue
 			handlers, problems = prog.scan()
 			for _, p := range problems {
-				r.Report("%s", p)
+				r.ReportAt(p.pos, p.key, "%s", p.message)
 			}
 			guardedCodes = prog.sentinels.guardedCodes
 		},

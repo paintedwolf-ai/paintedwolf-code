@@ -10,10 +10,12 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
@@ -162,6 +164,10 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 		if errors.Is(err, shell.ErrPartial) {
 			s.usage.Partial++
 			code, reason = "", "partial"
+		}
+		var limit *shell.Limit
+		if shell.Kind(err) == shell.BudgetExceeded && errors.As(err, &limit) {
+			reason = pythoncatalog.DatabaseLimit(int64(limit.Time/time.Second), limit.Instructions)
 		}
 		reply = workspaceReply{Error: reason, Code: code}
 		guard = nil

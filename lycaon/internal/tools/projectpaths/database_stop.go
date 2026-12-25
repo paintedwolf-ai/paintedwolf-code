@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -35,6 +36,13 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	}
 	if reason.IsStopped() || reason.IsStateUnverified() {
 		data["database_reason"] = string(reason)
+	}
+	if reason == shell.BudgetExceeded {
+		var limit *shell.Limit
+		if errors.As(err, &limit) {
+			data["database_limit_seconds"] = int64(limit.Time / time.Second)
+			data["database_limit_instructions"] = limit.Instructions
+		}
 	}
 	code := policycode.CommandDatabaseStateUnverified
 	if reason.IsStopped() {

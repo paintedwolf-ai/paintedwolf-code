@@ -11,7 +11,6 @@ import (
 	"testing"
 	"testing/synctest"
 
-	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -149,7 +148,8 @@ func TestInstructionLimitRecovery(t *testing.T) {
 func checkInstructionLimitRecovery(t *testing.T) {
 	s, h, out := measuredSession(t)
 	err := s.script(t.Context(), strings.NewReader("WITH RECURSIVE chain(n) AS (SELECT line FROM calls UNION ALL SELECT n+1 FROM chain) SELECT max(n) FROM chain"))
-	if !errors.Is(err, sqlconn.ErrBudget) || out.Len() != 0 || !slices.Equal(h.loads, []string{"rootA.calls"}) {
+	var limit *Limit
+	if !errors.As(err, &limit) || limit.Instructions == 0 || out.Len() != 0 || !slices.Equal(h.loads, []string{"rootA.calls"}) {
 		t.Fatalf("interrupted output=%q err=%v", out.String(), err)
 	}
 	if err := s.script(t.Context(), strings.NewReader("SELECT caller FROM calls ORDER BY line")); err != nil || out.String() != "x\nwork\n" || s.module.Work().Hits != 1 || len(h.loads) != 1 {

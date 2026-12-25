@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -536,4 +537,56 @@ func TestRecordsReadOnlyNarrowingDropsWritableRoots(t *testing.T) {
 		t.Fatalf("revoked recovery facts leaked: %+v", revFacts)
 	}
 	assertNoWritableRoots("revoked authority", deliver("agent", "writable"))
+}
+
+// failedCommit loses the rollback journal of the database at path as soon as a
+// statement has one. SQLite then changes the file but cannot finish the commit.
+// The person stops the program at that moment.
+type failedCommit struct {
+	*databaseRegistry
+	path string
+	stop context.CancelCauseFunc
+	lost bool
+}
+
+func (r *failedCommit) WithInventory(ctx context.Context, fn func(workspace.Inventory) error) error {
+	r.lost = r.lost || os.Remove(r.path+"-journal") == nil
+	err := fn(r.Inventory)
+	if r.lost && err != nil {
+		r.stop(command.ErrProgramInterrupted)
+		<-ctx.Done()
+	}
+	return err
+}
+
+// A person who stops a program while its commit fails still learns that the
+// saved state is not known.
+func TestStoppedProgramReportsAnUnknownCommit(t *testing.T) {
+	f := newComposedProgramFixture(t)
+	ctx, stop := context.WithCancelCause(t.Context())
+	defer stop(nil)
+	reg := &failedCommit{stop: stop, databaseRegistry: &databaseRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "p", Session: f.Session, Actor: "agent"}, Roots: []workspace.Root{{ID: "r1", Label: "root", Variable: "root", Authority: "one", Visible: true}}}}}
+	dir := filepath.Join(t.TempDir(), "private", "session")
+	testutil.FailErr(t, "storage", os.MkdirAll(dir, 0700))
+	d := workspace.NewDirectory(dir, nil)
+	defer d.Close()
+	frame, err := d.Capture(ctx, reg, reg.Scope)
+	testutil.FailErr(t, "bind", err)
+	f.Configure = func(tc *tools.ToolContext) { tc.Host.Databases = frame }
+	f.Host.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), new(observedDatabaseGate)))
+	if seed := callComposedProgram(t, f, `sqlite3 "$db/root.db" 'CREATE TABLE kept(n)'`); seed.Status != 0 {
+		t.Fatalf("seed %+v", seed)
+	}
+
+	reg.path = filepath.Join(dir, frame.Entries()[0].Key+".sqlite")
+	raw, err := f.Call(t, ctx, `sqlite3 "$db/root.db" 'INSERT INTO kept VALUES(1)'`)
+	testutil.FailErr(t, "settle", err)
+	var out command.ProgramOutcome
+	testutil.FailErr(t, "decode", json.Unmarshal([]byte(raw), &out))
+	if !errors.Is(context.Cause(ctx), command.ErrProgramInterrupted) || out.State != api.CommandProgramStateInterrupted {
+		t.Fatalf("the program was not stopped at its commit: %+v", out)
+	}
+	if out.UncertainEffects != 1 || out.Refusal == nil || out.Refusal.Code != policycode.CommandDatabaseStateUnverified.String() || out.Refusal.Details["database_reason"] != string(shell.Uncertain) {
+		t.Fatalf("outcome %+v, refusal %+v", out, out.Refusal)
+	}
 }

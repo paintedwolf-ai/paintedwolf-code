@@ -39,7 +39,7 @@ func checkProgressUntilClose(t *testing.T) {
 	}
 	for _, q := range []string{"SELECT sum(i) FROM seq", "SELECT i FROM seq"} {
 		seen := 0
-		err := meter(context.Background(), c, 12, StatementDeadline, func(_ context.Context) error {
+		err := meter(context.Background(), c, 12, func(_ context.Context) error {
 			rows, err := c.QueryContext(context.Background(), series+q)
 			if err != nil {
 				return err
@@ -50,7 +50,8 @@ func checkProgressUntilClose(t *testing.T) {
 			}
 			return rows.Err()
 		})
-		if !errors.Is(err, ErrBudget) || seen >= 50000 {
+		var reached *Limit
+		if !errors.As(err, &reached) || *reached != (Limit{Instructions: 12 * sqlite.ProgressInstructions}) || seen >= 50000 {
 			t.Fatalf("%s fetched %d rows: %v", q, seen, err)
 		}
 		if q == "SELECT i FROM seq" && seen == 0 {
@@ -58,7 +59,7 @@ func checkProgressUntilClose(t *testing.T) {
 		}
 		checkUnmetered(t, c)
 	}
-	if err := Meter(t.Context(), c, StatementDeadline, func(ctx context.Context) error {
+	if err := Meter(t.Context(), c, func(ctx context.Context) error {
 		_, err := c.ExecContext(ctx, "SELECT nope")
 		return err
 	}); err == nil {
@@ -217,13 +218,23 @@ func TestMeterStopsAtItsDeadline(t *testing.T) {
 		c := connection(t, sqlite.NewPrivateDriver())
 		testutil.FailErr(t, "apply limits", Limits(c))
 		start := time.Now()
-		err := Meter(t.Context(), c, StatementDeadline, func(ctx context.Context) error {
+		err := Meter(t.Context(), c, func(ctx context.Context) error {
 			<-ctx.Done()
 			var n int
 			return c.QueryRowContext(ctx, "SELECT 1").Scan(&n)
 		})
-		if waited := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || waited != StatementDeadline {
-			t.Fatalf("stopped after %v with %v, want %v after %v", waited, err, context.DeadlineExceeded, StatementDeadline)
+		var reached *Limit
+		if waited := time.Since(start); !errors.As(err, &reached) || *reached != (Limit{Time: StatementDeadline}) || waited != StatementDeadline {
+			t.Fatalf("stopped after %v with %v, want its own limit after %v", waited, err, StatementDeadline)
+		}
+		short, cancel := context.WithTimeout(t.Context(), StatementDeadline/2)
+		defer cancel()
+		err = Meter(short, c, func(ctx context.Context) error {
+			<-ctx.Done()
+			return ctx.Err()
+		})
+		if errors.As(err, &reached) || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("caller's time ended: %v, want %v", err, context.DeadlineExceeded)
 		}
 		checkUnmetered(t, c)
 	})
@@ -240,7 +251,7 @@ func meterKeepsAStatementsOwnResult(t *testing.T) {
 	testutil.FailErr(t, "apply limits", Limits(c))
 	own := errors.New("the statement's own error")
 	for _, want := range []error{nil, own} {
-		err := Meter(t.Context(), c, StatementDeadline, func(ctx context.Context) error {
+		err := Meter(t.Context(), c, func(ctx context.Context) error {
 			<-ctx.Done()
 			return want
 		})
@@ -248,7 +259,7 @@ func meterKeepsAStatementsOwnResult(t *testing.T) {
 			t.Errorf("late deadline = %v, want %v", err, want)
 		}
 		ctx, cancel := context.WithCancel(t.Context())
-		err = Meter(ctx, c, StatementDeadline, func(context.Context) error {
+		err = Meter(ctx, c, func(context.Context) error {
 			cancel()
 			return want
 		})
@@ -257,6 +268,20 @@ func meterKeepsAStatementsOwnResult(t *testing.T) {
 		}
 	}
 	checkUnmetered(t, c)
+}
+
+// A limit that passes while the work completes does not turn it into a failure:
+// its effects are there.
+func TestMeterKeepsFinishedWork(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := connection(t, sqlite.NewPrivateDriver())
+		testutil.FailErr(t, "finished work", Meter(t.Context(), c, func(ctx context.Context) error {
+			_, err := c.ExecContext(ctx, "BEGIN")
+			<-ctx.Done()
+			return err
+		}))
+		checkUnmetered(t, c)
+	})
 }
 
 // aliveOnce is a context that ends right after it was first asked.

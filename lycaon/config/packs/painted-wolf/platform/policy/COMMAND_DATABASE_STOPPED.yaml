@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
-requires_facts: [paintedwolf.database_commits, paintedwolf.database_discovery, paintedwolf.database_generation, paintedwolf.database_limited_files, paintedwolf.database_limited_prefix, paintedwolf.database_line, paintedwolf.database_lost_attachments, paintedwolf.database_lost_functions, paintedwolf.database_lost_parameters, paintedwolf.database_lost_rows, paintedwolf.database_lost_temporary, paintedwolf.database_partial, paintedwolf.database_reason, paintedwolf.database_relation, paintedwolf.database_resume, paintedwolf.database_resume_line, paintedwolf.database_resume_repeat, paintedwolf.database_resume_saved, paintedwolf.database_resume_text, paintedwolf.database_text, paintedwolf.database_unresolved_calls, paintedwolf.database_visible, paintedwolf.database_visible_more, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.reason_cause, paintedwolf.reason_fix, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.database_commits, paintedwolf.database_discovery, paintedwolf.database_generation, paintedwolf.database_limit_instructions, paintedwolf.database_limit_seconds, paintedwolf.database_limited_files, paintedwolf.database_limited_prefix, paintedwolf.database_line, paintedwolf.database_lost_attachments, paintedwolf.database_lost_functions, paintedwolf.database_lost_parameters, paintedwolf.database_lost_rows, paintedwolf.database_lost_temporary, paintedwolf.database_partial, paintedwolf.database_reason, paintedwolf.database_relation, paintedwolf.database_resume, paintedwolf.database_resume_line, paintedwolf.database_resume_repeat, paintedwolf.database_resume_saved, paintedwolf.database_resume_text, paintedwolf.database_text, paintedwolf.database_unresolved_calls, paintedwolf.database_visible, paintedwolf.database_visible_more, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.reason_cause, paintedwolf.reason_fix, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_DATABASE_STOPPED"
 effect: block
 x-paintedwolf-category: recoverable
@@ -66,7 +66,7 @@ x-paintedwolf-reasons:
       cause: The operation was interrupted before it finished.
       fix: Report the failed step and any confirmed effects.
     budget_exceeded:
-      cause: The operation reached a resource limit.
+      cause: "{% if paintedwolf.database_limit_seconds %}The statement reached its limit of {{ paintedwolf.database_limit_seconds }} seconds. Each statement has its own limit.{% else %}{% if paintedwolf.database_limit_instructions %}The statement reached its limit of {{ paintedwolf.database_limit_instructions }} SQLite instructions. Each statement has its own limit.{% else %}The operation reached a resource limit.{% endif %}{% endif %}"
       fix: Report the failed step and any confirmed effects.
 x-paintedwolf-scenarios:
   - id: attach-refused
@@ -143,6 +143,24 @@ x-paintedwolf-scenarios:
       program_uncertain_effects: 0
     expect_contains:
       - "The operation reached a resource limit."
+  - id: time-limit
+    vars:
+      tool: command
+      database_limit: true
+      database_limit_seconds: 15
+      database_statement: 1
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: work-limit
+    vars:
+      tool: command
+      database_limit: true
+      database_limit_instructions: 25000000
+      database_statement: 1
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
   - id: unresolved-calls
     vars:
       tool: command
