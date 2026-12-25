@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -63,6 +64,7 @@ type RetainedObjectStore struct {
 	nextLease           uint64
 	leases              map[string]*leaseRecord
 	releasedLeases      map[string]struct{}
+	unreadableLeases    bool
 	stock               storeStock
 	removeLeaseRecordFn func(string) error
 
@@ -127,7 +129,7 @@ func NewRetainedObjectStoreContext(ctx context.Context, rootDir string) (*Retain
 	if err := initStockFromDiskLocked(ctx, s); err != nil {
 		return nil, err
 	}
-	if err := loadPersistedLeasesFromDiskLocked(ctx, s); err != nil {
+	if err := loadPersistedLeasesAtStartupLocked(ctx, s); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -454,6 +456,54 @@ func bindLeaseRecordPacksToStockLocked(s *RetainedObjectStore, rec *leaseRecord)
 	}
 }
 
+func loadPersistedLeasesAtStartupLocked(ctx context.Context, s *RetainedObjectStore) error {
+	if s == nil || s.rootDir == "" {
+		return nil
+	}
+	leasesDir := filepath.Join(s.rootDir, "leases")
+	entries, err := os.ReadDir(leasesDir)
+	if err != nil {
+		slog.Warn("privategit: unreadable leases directory at startup; retaining objects until repaired", "path", leasesDir, "err", err)
+		s.unreadableLeases = true
+		return nil
+	}
+	s.unreadableLeases = false
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		name := entry.Name()
+		if fseffect.IsStaging(leasesDir, name) {
+			continue
+		}
+		entryPath := filepath.Join(leasesDir, name)
+		if entry.IsDir() || !strings.HasSuffix(name, ".json") {
+			slog.Warn("privategit: invalid entry in leases directory at startup; retaining objects until repaired", "path", entryPath)
+			s.unreadableLeases = true
+			continue
+		}
+		leaseID := strings.TrimSuffix(name, ".json")
+		if seq, ok := parseValidLeaseID(leaseID, ""); ok && seq > s.nextLease {
+			s.nextLease = seq
+		}
+		rec, seq, err := decodeAndValidatePersistedLeaseFile(entryPath, leaseID)
+		if err != nil {
+			slog.Warn("privategit: unreadable lease file at startup; retaining objects until repaired", "path", entryPath, "err", err)
+			s.unreadableLeases = true
+			continue
+		}
+		if seq > s.nextLease {
+			s.nextLease = seq
+		}
+		if _, released := s.releasedLeases[leaseID]; released {
+			continue
+		}
+		bindLeaseRecordPacksToStockLocked(s, rec)
+		s.leases[leaseID] = rec
+	}
+	return nil
+}
+
 func loadPersistedLeasesFromDiskLocked(ctx context.Context, s *RetainedObjectStore) error {
 	return loadPersistedLeasesLocked(s, ctx.Err)
 }
@@ -465,6 +515,7 @@ func loadPersistedLeasesLocked(s *RetainedObjectStore, checkCancel func() error)
 	leasesDir := filepath.Join(s.rootDir, "leases")
 	entries, err := os.ReadDir(leasesDir)
 	if err != nil {
+		s.unreadableLeases = true
 		return fmt.Errorf("%w: read store leases dir %s: %w", ErrCorruptObjectStore, leasesDir, err)
 	}
 	for _, entry := range entries {
@@ -478,11 +529,16 @@ func loadPersistedLeasesLocked(s *RetainedObjectStore, checkCancel func() error)
 			continue
 		}
 		if entry.IsDir() || !strings.HasSuffix(name, ".json") {
+			s.unreadableLeases = true
 			return fmt.Errorf("%w: invalid entry %q in store leases dir %s", ErrCorruptObjectStore, name, leasesDir)
 		}
 		leaseID := strings.TrimSuffix(name, ".json")
+		if seq, ok := parseValidLeaseID(leaseID, ""); ok && seq > s.nextLease {
+			s.nextLease = seq
+		}
 		rec, seq, err := decodeAndValidatePersistedLeaseFile(filepath.Join(leasesDir, name), leaseID)
 		if err != nil {
+			s.unreadableLeases = true
 			return err
 		}
 		if seq > s.nextLease {
@@ -494,6 +550,7 @@ func loadPersistedLeasesLocked(s *RetainedObjectStore, checkCancel func() error)
 		bindLeaseRecordPacksToStockLocked(s, rec)
 		s.leases[leaseID] = rec
 	}
+	s.unreadableLeases = false
 	return nil
 }
 

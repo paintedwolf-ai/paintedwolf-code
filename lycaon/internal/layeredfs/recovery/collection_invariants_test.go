@@ -431,19 +431,28 @@ func TestCollectionRemovalRefusedAtEachStep(t *testing.T) {
 
 		testutil.FailErr(t, "chmod leases read-only", os.Chmod(leasesDir, 0o500))
 		t.Cleanup(func() { _ = os.Chmod(leasesDir, 0o700) })
-		if err := fx.coord.ReleaseClaim("claim-cp-cp-git-refuse"); err == nil {
-			t.Fatalf("ReleaseClaim err = nil, want lease removal refusal error")
+		if err := fx.coord.ReleaseWorkerResult("w-git"); err == nil {
+			t.Fatalf("ReleaseWorkerResult err = nil, want lease removal refusal error")
 		}
 		claims, err := fx.coord.ListClaims()
 		testutil.FailErr(t, "list claims after refused release", err)
 		if len(claims) != 1 || claims[0].ClaimID != "claim-cp-cp-git-refuse" {
 			t.Fatalf("claims = %+v, want claim retained when lease release fails", claims)
 		}
+		if _, err := fx.coord.LoadWorkerJournal("w-git"); err != nil {
+			t.Fatalf("expected worker journal to stay while claim release failed: %v", err)
+		}
 
 		testutil.FailErr(t, "restore leases permissions", os.Chmod(leasesDir, 0o700))
 		cpStore2, gitMgr2, coord2, err := reopenRecoveryStores(t, fx, "boot-2")
 		testutil.FailErr(t, "reopen stores", err)
-		testutil.FailErr(t, "release worker result after restore", coord2.ReleaseWorkerResult("w-git"))
+		testutil.FailErr(t, "second release worker result after restore", coord2.ReleaseWorkerResult("w-git"))
+		if remainingClaims, err := coord2.ListClaims(); err != nil || len(remainingClaims) != 0 {
+			t.Fatalf("claims after second ReleaseWorkerResult = %+v (err=%v), want empty", remainingClaims, err)
+		}
+		if _, err := coord2.LoadWorkerJournal("w-git"); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("journal after second ReleaseWorkerResult err = %v, want fs.ErrNotExist", err)
+		}
 		_, err = coord2.CollectGarbage(t.Context())
 		testutil.FailErr(t, "collect after restore", err)
 		assertDiskAndInventoryMatch(t, cpStore2, coord2, filepath.Join(fx.baseDir, "recovery"), map[string]bool{})
@@ -610,12 +619,18 @@ func TestCheckpointGitLeaseSingleAndReconciledOnReopen(t *testing.T) {
 		}); !errors.Is(err, privategit.ErrCorruptObjectStore) {
 			t.Fatalf("ReleaseOrphanedCheckpointLeases err = %v, want ErrCorruptObjectStore", err)
 		}
-		if _, _, _, err := reopenRecoveryStores(t, fx, "boot-2"); !errors.Is(err, privategit.ErrCorruptObjectStore) {
-			t.Fatalf("reopenRecoveryStores err = %v, want ErrCorruptObjectStore", err)
+		// Startup succeeds despite the unreadable lease, while preserving all leases and refusing GC.
+		_, gitMgr2, coord2, err := reopenRecoveryStores(t, fx, "boot-2")
+		testutil.FailErr(t, "reopen stores with unreadable lease", err)
+		if _, gcErr := coord2.CollectGarbage(t.Context()); !errors.Is(gcErr, privategit.ErrCorruptObjectStore) {
+			t.Fatalf("CollectGarbage err = %v, want ErrCorruptObjectStore while lease is unreadable", gcErr)
 		}
 		leases := storedNames(t, leasesDir, ".json")
 		if !slices.Contains(leases, cpGit.Artifact.LeaseID) || !slices.Contains(leases, "lease-checkpoint-999999") {
-			t.Fatalf("leases after unreadable-lease refusal = %v, want both leases preserved", leases)
+			t.Fatalf("leases after unreadable-lease startup = %v, want both leases preserved", leases)
+		}
+		if got := gitMgr2.Store().Metrics().RetainedObjects; got == 0 {
+			t.Fatalf("expected git objects retained while lease is unreadable")
 		}
 	})
 }

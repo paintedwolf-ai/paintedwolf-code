@@ -261,15 +261,21 @@ func (c *Coordinator) ReleaseWorkerResult(workerID string) error {
 		return err
 	}
 	var errs []error
+	claimsFailed := false
 	for _, claim := range claims {
 		if claim.WorkerID == workerID && claim.Kind.ReleasedWithWorkerResult() {
-			errs = append(errs, c.ReleaseClaim(claim.ClaimID))
+			if rErr := c.ReleaseClaim(claim.ClaimID); rErr != nil {
+				claimsFailed = true
+				errs = append(errs, rErr)
+			}
 		}
 	}
 	if j.BackingDir != "" {
 		errs = append(errs, os.RemoveAll(j.BackingDir))
 	}
-	errs = append(errs, c.removeWorkerJournal(workerID))
+	if !claimsFailed {
+		errs = append(errs, c.removeWorkerJournal(workerID))
+	}
 	return errors.Join(errs...)
 }
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,7 +74,7 @@ func NewCoordinator(cfg CoordinatorConfig) (*Coordinator, error) {
 	c.ensureSpaceReserve()
 	if c.cfg.GitStore != nil {
 		if err := reconcileOrphanedCheckpointLeases(c); err != nil {
-			return nil, err
+			slog.Warn("recovery: skipped startup checkpoint lease reconciliation", "root", c.cfg.RootDir, "err", err)
 		}
 	}
 	return c, nil
