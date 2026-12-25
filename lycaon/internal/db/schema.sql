@@ -6042,6 +6042,9 @@ CREATE TABLE invocation_program_publication_fallbacks (
     fallback_digest TEXT NOT NULL CHECK (length(fallback_digest) = 64)
 ) STRICT;
 
+CREATE INDEX idx_program_publication_fallbacks_session
+    ON invocation_program_publication_fallbacks(session_id);
+
 CREATE TABLE watch_registrations (
     watch_id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,

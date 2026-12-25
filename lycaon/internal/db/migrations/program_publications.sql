@@ -44,3 +44,6 @@ CREATE TABLE invocation_program_publication_fallbacks (
     fallback_json TEXT NOT NULL CHECK (json_valid(fallback_json) AND length(CAST(fallback_json AS BLOB)) <= 1048576),
     fallback_digest TEXT NOT NULL CHECK (length(fallback_digest) = 64)
 ) STRICT;
+
+CREATE INDEX idx_program_publication_fallbacks_session
+    ON invocation_program_publication_fallbacks(session_id);
