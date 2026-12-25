@@ -26,6 +26,12 @@ const (
 	FileNamed FileChangeKind = "named"
 )
 
+// ChangesEntry reports a change of the name itself: what a link there points at
+// is neither read nor changed.
+func (k FileChangeKind) ChangesEntry() bool {
+	return k == FileRemoval || k == FileMove || k == FileLink
+}
+
 // ActionFile is one file of an action and what happens to it. Rules, the card
 // and its record all read this form.
 type ActionFile struct {
@@ -92,8 +98,7 @@ func ShowAction(action ProposedAction) ShownAction {
 // shownPath is the physical path a change reaches. Removing, moving or linking
 // changes the entry itself, never what a link there points at.
 func (inv ActionInvocation) shownPath(i int, target NativePathTarget) string {
-	switch target.Change {
-	case FileRemoval, FileMove, FileLink:
+	if target.Change.ChangesEntry() {
 		return fspath.EntryPath(target.Path)
 	}
 	return inv.PhysicalFile(i, target.Path)

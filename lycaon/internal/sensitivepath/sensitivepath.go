@@ -307,8 +307,13 @@ func (c *Catalog) Match(path string, mode Mode) (Match, bool) {
 	if c == nil {
 		return Match{}, false
 	}
-	clean := fspath.CanonicalPath(path)
-	if clean == "" {
+	return c.MatchEntry(fspath.CanonicalPath(path), mode)
+}
+
+// MatchEntry is Match for the entry at a canonical path, whatever a link there
+// points at.
+func (c *Catalog) MatchEntry(clean string, mode Mode) (Match, bool) {
+	if c == nil || clean == "" {
 		return Match{}, false
 	}
 	match, ok := c.matchPlace(clean, mode)

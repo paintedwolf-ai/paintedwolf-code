@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -137,11 +138,21 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 			Path: path, Mode: mode,
 			OutsideRoots: PathEscapesRoots(roots, path),
 		}
+		// A change of a link itself is judged by where the link is.
+		link := changedLink(action, i)
+		if link != "" {
+			target.OutsideRoots = !slices.ContainsFunc(roots, func(root string) bool {
+				return confine.PathAtOrUnder(link, fspath.CanonicalPath(root))
+			})
+		}
 		if target.OutsideRoots {
 			// The card names the resolved spelling and, for reads, whether the
 			// target exists; both come from the host's own resolution and probe.
 			if len(action.Invocation.ResolvedFiles) == len(paths) {
 				target.ResolvedPath = strings.TrimSpace(action.Invocation.ResolvedFiles[i])
+			}
+			if link != "" {
+				target.ResolvedPath = link
 			}
 			if mode == gate.ModeRead {
 				probe := target.ResolvedPath
@@ -159,6 +170,11 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 		if bound := action.Invocation.NativePathTargets; bound != nil && bound[i].NamesOnly && !isFolder(action.Scope.ProjectDir, path) {
 			classify = g.sources.Locations.MatchName
 		}
+		if link != "" {
+			classify = func(_ string, mode sensitivepath.Mode) (sensitivepath.Match, bool) {
+				return g.sources.Locations.MatchEntry(link, mode)
+			}
+		}
 		if m, ok := classify(path, catalogMode); ok && (filepath.IsAbs(path) || !m.SaysNothingOf(storedPath(action, paths, i))) {
 			target.Sensitive = true
 			target.CatalogID = m.ID
@@ -172,6 +188,9 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 		}
 		// Protected writes and key material remain reviewable inside roots.
 		subject := confine.ClassifyBlockedWrite(path)
+		if link != "" {
+			subject = confine.ClassifyBlockedEntry(link)
+		}
 		if subject.Kind == confine.WriteSubjectKeyMaterial ||
 			(subject.Kind != confine.WriteSubjectOrdinary && mode == gate.ModeWrite) {
 			target.ProtectedSubject, target.OnlyHolds = true, false
@@ -181,6 +200,24 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 		}
 	}
 	return targets
+}
+
+// changedLink is the physical path of the link that the i-th change removes,
+// moves or replaces; empty when the change reaches no link or follows one.
+func changedLink(action hitl.ProposedAction, i int) string {
+	targets := action.Invocation.NativePathTargets
+	if targets == nil || !targets[i].Change.ChangesEntry() {
+		return ""
+	}
+	path := strings.TrimSpace(targets[i].Path)
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(action.Scope.ProjectDir, path)
+	}
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return ""
+	}
+	return fspath.EntryPath(path)
 }
 
 // storedPath follows links to the file an action reaches through paths[i].
