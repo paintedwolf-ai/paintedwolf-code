@@ -12,17 +12,13 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 )
 
 // What a Python program writes may be of all that it has read, wherever it
 // puts it, and its moves and removals are those of any other tool.
 func TestPythonFilesHaveTheOriginOfWhatTheProgramRead(t *testing.T) {
-	image, err := portablepython.DiscoverImageDir()
-	if err != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
-		t.Skip("staged portable Python image unavailable")
-	}
-	testutil.FailErr(t, "discover Python runtime", err)
-	svc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
+	svc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: bundledpython.ImageDir(t), ScratchRoot: t.TempDir()})
 	testutil.FailErr(t, "create Python service", err)
 	t.Cleanup(func() { testutil.FailErr(t, "close Python service", svc.Close(context.WithoutCancel(t.Context()))) })
 
