@@ -72,12 +72,16 @@ var approvals = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		const hitl = "github.com/lycaon/lycaon/internal/hitl"
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
+			own := invariants.Under(f, "internal/hitl")
+			if !own && !f.Imports(hitl) {
+				continue
+			}
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				lit, ok := n.(*ast.CompositeLit)
 				if !ok || lit.Type == nil {
 					return true
 				}
-				if local, ok := lit.Type.(*ast.Ident); !ok || local.Name != "ActionScope" || !invariants.Under(f, "internal/hitl") {
+				if local, ok := lit.Type.(*ast.Ident); !own || !ok || local.Name != "ActionScope" {
 					if id, ok := r.Qualified(f, lit.Type); !ok || !id.Is(hitl, "ActionScope") {
 						return true
 					}
