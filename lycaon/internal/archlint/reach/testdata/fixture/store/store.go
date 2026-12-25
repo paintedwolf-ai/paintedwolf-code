@@ -38,11 +38,13 @@ CREATE TABLE IF NOT EXISTS cache (
 const touchCache = "UPDATE cache SET stamp = ?, hits = max(hits, 1) WHERE path = ?"
 const readCache = "SELECT size, "
 const listItems = "SELECT id FROM items JOIN tags ON tags.item = items.id"
+const rebuildTags = "CREATE TABLE tags_rebuild (item TEXT, note TEXT, extra TEXT); ALTER TABLE tags_rebuild RENAME TO tags"
+const migrateTags = "ALTER TABLE tags RENAME TO tags_old"
 
 func exec(string) {}
 
 func Save() {
-	for _, statement := range []string{insertAudit, pruneEvents, saveTag, createCache, touchCache} {
+	for _, statement := range []string{insertAudit, pruneEvents, saveTag, createCache, touchCache, rebuildTags, migrateTags} {
 		exec(statement)
 	}
 }
