@@ -50,6 +50,9 @@ type ReviewSubjectFact struct {
 	RootID string `json:"root_id,omitempty"`
 	Path   string `json:"path,omitempty"`
 	Detail string `json:"detail,omitempty"`
+	// TaskRoots are the recorded folders of the tasks behind a path without a
+	// RootID.
+	TaskRoots []string `json:"-"`
 }
 
 // ReviewCandidateItem is one structured candidate entry bound to its root.
@@ -59,6 +62,8 @@ type ReviewCandidateItem struct {
 	RootID      string `json:"root_id,omitempty"`
 	Path        string `json:"path,omitempty"`
 	Note        string `json:"note,omitempty"`
+	// TaskRoots are as in ReviewSubjectFact.
+	TaskRoots []string `json:"-"`
 }
 
 // ReviewSubjectCandidate is the structured candidate summary of a review subject.

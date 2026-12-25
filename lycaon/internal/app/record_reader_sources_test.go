@@ -280,7 +280,7 @@ func (r stubReviewAssignmentsRepo) ReviewBindings(_ context.Context, runID, phas
 // appReviewSource and resolveReviewPathRoot:
 //   - binds paths through canonical projectroot owner and positive task bindings;
 //   - handles overlapping roots in either order;
-//   - rejects unresolved task ownership, unbound @label qualified paths, and traversal escapes;
+//   - shows a plain path whose folder is not recorded without one, and rejects unbound @label qualified paths and traversal escapes;
 //   - preserves legitimate punctuation (including ':') and legitimate rootless facts;
 //   - preserves authorized structured candidate items without carrying opaque subject across redaction;
 //   - handles >100 bindings without silent truncation and resolves worker assignment via keyed lookup.
@@ -334,7 +334,8 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 				Obligations: []reviewcoverage.Fact{
 					{ID: "ob-vis", Kind: "worker_scope", Subject: "opaque-visible-subject-leaking-secret.go", Paths: []string{"main.go", "dir/file:v2.go"}, Tasks: []string{"task-vis"}},
 					{ID: "ob-hid", Kind: "worker_scope", Subject: "opaque-hidden-subject", Paths: []string{"main.go"}, Tasks: []string{"task-hid"}},
-					{ID: "ob-unresolved-task", Kind: "worker_scope", Subject: "unresolved-task-must-fail-closed", Paths: []string{"partial.go"}, Tasks: []string{"task-vis", "task-missing"}},
+					{ID: "ob-unresolved-task", Kind: "worker_scope", Subject: "unresolved-task-subject", Paths: []string{"partial.go"}, Tasks: []string{"task-vis", "task-missing"}},
+					{ID: "ob-shared", Kind: "worker_scope", Subject: "shared-with-hidden-must-fail-closed", Paths: []string{"shared.go"}, Tasks: []string{"task-vis", "task-hid", "task-missing"}},
 					{ID: "ob-unbound-qual", Kind: "worker_scope", Subject: "unbound-qualified-must-fail-closed", Paths: []string{"@unknown/escape.go"}, Tasks: []string{"task-vis"}},
 					{ID: "ob-escape", Kind: "worker_scope", Subject: "traversal-must-fail-closed", Paths: []string{"../outside.go"}, Tasks: []string{"task-vis"}},
 					{ID: "ob-unbound", Kind: "worker_scope", Subject: "opaque-unbound-subject", Paths: []string{"unbound.go"}},
@@ -404,9 +405,14 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 	if !strings.Contains(*s.Facts, `"path":"dir/file:v2.go"`) {
 		t.Fatalf("legitimate colon punctuation in filename was mangled or dropped: %s", *s.Facts)
 	}
-	for _, forbidden := range []string{"root-hid", "unbound.go", "partial.go", "escape.go", "outside.go", "opaque-visible-subject"} {
+	for _, forbidden := range []string{"root-hid", "shared.go", "unresolved-task-subject", "opaque-unbound-subject", "escape.go", "outside.go", "opaque-visible-subject"} {
 		if strings.Contains(*s.Facts, forbidden) || strings.Contains(s.Subject, forbidden) {
 			t.Fatalf("forbidden token %q leaked into review subject: facts=%s subject=%s", forbidden, *s.Facts, s.Subject)
+		}
+	}
+	for _, folderless := range []string{`{"id":"ob-unbound","kind":"worker_scope","path":"unbound.go"}`, `{"id":"ob-unresolved-task","kind":"worker_scope","path":"partial.go"}`} {
+		if !strings.Contains(*s.Facts, folderless) {
+			t.Fatalf("path without a recorded folder missing: %s in %s", folderless, *s.Facts)
 		}
 	}
 	if !strings.Contains(*s.Facts, "legitimate rootless policy check") {
@@ -415,7 +421,7 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 	if s.Candidate == nil || !strings.Contains(*s.Candidate, `"id":"ob-vis"`) || !strings.Contains(*s.Candidate, `"disposition":"satisfied"`) || !strings.Contains(*s.Candidate, `"id":"ob-rootless"`) {
 		t.Fatalf("authorized structured candidate items missing: %v", s.Candidate)
 	}
-	for _, forbidden := range []string{"ob-hid", "hidden reason", "ob-unresolved-task", "unresolved task reason"} {
+	for _, forbidden := range []string{"ob-hid", "hidden reason", "unresolved task reason"} {
 		if strings.Contains(*s.Candidate, forbidden) {
 			t.Fatalf("forbidden candidate token %q leaked: %s", forbidden, *s.Candidate)
 		}

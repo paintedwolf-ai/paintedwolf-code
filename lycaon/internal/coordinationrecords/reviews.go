@@ -3,9 +3,11 @@ package coordinationrecords
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
@@ -156,13 +158,18 @@ func (d Deps) reviewSubjectPermitted(s ReviewSubjectRecord) bool {
 	return d.ReviewAssignments[assignID]
 }
 
-// hasVisibleRoot requires a positive root binding against VisibleRoots.
-func (d Deps) hasVisibleRoot(rootID string) bool {
-	rootID = strings.TrimSpace(rootID)
-	if rootID == "" || d.VisibleRoots == nil {
-		return false
+// reviewPathInReach asks for a path what projectroot.WorkerPathInReach asks. A
+// path that several tasks share is out of reach when one of their folders is.
+func (d Deps) reviewPathInReach(rootID, path string, taskRoots []string) bool {
+	if rootID = strings.TrimSpace(rootID); rootID != "" {
+		return d.VisibleRoots[rootID]
 	}
-	return d.VisibleRoots[rootID]
+	if len(taskRoots) == 0 {
+		return projectroot.WorkerPathInReach(d.Roots, d.VisibleRoots, "", path)
+	}
+	return !slices.ContainsFunc(taskRoots, func(folder string) bool {
+		return !projectroot.WorkerPathInReach(d.Roots, d.VisibleRoots, folder, path)
+	})
 }
 
 func (d Deps) projectAuthorizedFacts(facts []ReviewSubjectFact) []ReviewSubjectFact {
@@ -171,8 +178,7 @@ func (d Deps) projectAuthorizedFacts(facts []ReviewSubjectFact) []ReviewSubjectF
 		hasPath := strings.TrimSpace(f.Path) != ""
 		hasRoot := strings.TrimSpace(f.RootID) != ""
 		if hasPath || hasRoot {
-			// Path-bearing or root-scoped facts require a positive visible root binding.
-			if !d.hasVisibleRoot(f.RootID) {
+			if !d.reviewPathInReach(f.RootID, f.Path, f.TaskRoots) {
 				continue
 			}
 		}
@@ -189,7 +195,7 @@ func (d Deps) projectAuthorizedCandidate(c ReviewSubjectCandidate) ReviewSubject
 		hasPath := strings.TrimSpace(item.Path) != ""
 		hasRoot := strings.TrimSpace(item.RootID) != ""
 		if hasPath || hasRoot {
-			if !d.hasVisibleRoot(item.RootID) {
+			if !d.reviewPathInReach(item.RootID, item.Path, item.TaskRoots) {
 				redacted = true
 				continue
 			}
@@ -203,6 +209,14 @@ func (d Deps) projectAuthorizedCandidate(c ReviewSubjectCandidate) ReviewSubject
 	return out
 }
 
+// placedPath names a path with its folder, or alone when that is not recorded.
+func placedPath(rootID, path string) string {
+	if rootID == "" {
+		return path
+	}
+	return rootID + ":" + path
+}
+
 func renderSubject(facts []ReviewSubjectFact, candidate ReviewSubjectCandidate) string {
 	var lines []string
 	if strings.TrimSpace(candidate.Summary) != "" {
@@ -210,14 +224,14 @@ func renderSubject(facts []ReviewSubjectFact, candidate ReviewSubjectCandidate) 
 	}
 	for _, f := range facts {
 		if f.Path != "" {
-			lines = append(lines, fmt.Sprintf("%s:%s (%s)", f.RootID, f.Path, f.Kind))
+			lines = append(lines, fmt.Sprintf("%s (%s)", placedPath(f.RootID, f.Path), f.Kind))
 		} else if f.Detail != "" {
 			lines = append(lines, f.Detail)
 		}
 	}
 	for _, item := range candidate.Items {
 		if item.Path != "" {
-			lines = append(lines, fmt.Sprintf("%s:%s", item.RootID, item.Path))
+			lines = append(lines, placedPath(item.RootID, item.Path))
 		}
 	}
 	return strings.Join(lines, "\n")

@@ -405,8 +405,9 @@ func projectReviewBindingSubject(
 	roots []projectroot.RootRef,
 ) coordinationrecords.ReviewSubjectRecord {
 	type boundPath struct {
-		rootID string
-		path   string
+		rootID    string
+		path      string
+		taskRoots []string
 	}
 	factPathsByID := map[string][]boundPath{}
 	factRootless := map[string]bool{}
@@ -423,20 +424,27 @@ func projectReviewBindingSubject(
 				})
 				continue
 			}
+			var taskRoots []string
+			for _, id := range f.Tasks {
+				if folder := taskRootByID[id]; folder != "" {
+					taskRoots = append(taskRoots, folder)
+				}
+			}
 			bound := make([]boundPath, 0, len(f.Paths))
 			for _, raw := range f.Paths {
 				rid, rel := resolveReviewPathRoot(raw, f.Tasks, taskRootByID, roots)
 				if rel == "" {
 					continue
 				}
-				bound = append(bound, boundPath{rootID: rid, path: rel})
+				bound = append(bound, boundPath{rootID: rid, path: rel, taskRoots: taskRoots})
 				// Path-bearing facts omit opaque Subject text so partial redaction
 				// across roots cannot leak excluded-root prose.
 				facts = append(facts, coordinationrecords.ReviewSubjectFact{
-					ID:     f.ID,
-					Kind:   f.Kind,
-					RootID: rid,
-					Path:   rel,
+					ID:        f.ID,
+					Kind:      f.Kind,
+					RootID:    rid,
+					Path:      rel,
+					TaskRoots: taskRoots,
 				})
 			}
 			factPathsByID[f.ID] = bound
@@ -456,6 +464,7 @@ func projectReviewBindingSubject(
 					Disposition: a.Disposition,
 					RootID:      bp.rootID,
 					Path:        bp.path,
+					TaskRoots:   bp.taskRoots,
 				})
 			}
 			continue
