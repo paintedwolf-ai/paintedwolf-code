@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -105,5 +106,41 @@ func TestUnreadableScanIsNotReused(t *testing.T) {
 	testutil.FailErr(t, "damage scan", err)
 	if reused := match(); reused != nil {
 		t.Fatalf("damaged scan was reused: %+v", reused)
+	}
+}
+
+// A damaged schedule is an error for its own folder and holds up no other.
+func TestUnreadableScheduleHoldsUpOnlyItsFolder(t *testing.T) {
+	for name, damage := range map[string]string{
+		"changed files": `UPDATE scan_series SET desired_paths_json = '{}' WHERE canonical_path = ?`,
+		"due time":      `UPDATE scan_series SET due_at = '0' WHERE canonical_path = ?`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			store := authorityTestStore(t)
+			now := time.Now().UTC()
+			damaged, other := t.TempDir(), t.TempDir()
+			for _, root := range []string{damaged, other} {
+				testutil.FailErr(t, "store schedule", store.Series.UpsertSeries(ctx, SeriesRow{
+					CanonicalPath: root, ScannerID: "sast", DesiredTrigger: api.ScanTriggerManual,
+					DesiredPaths: []string{"a.go"}, DueAt: now, UpdatedAt: now,
+				}))
+			}
+			_, err := store.DB().ExecContext(ctx, damage, damaged)
+			testutil.FailErr(t, "damage schedule", err)
+			if _, err := store.Series.GetSeries(ctx, damaged, "sast"); !errors.Is(err, ErrUnreadable) {
+				t.Errorf("damaged schedule = %v, want %v", err, ErrUnreadable)
+			}
+			due, err := store.Series.DueRoots(ctx, now)
+			testutil.FailErr(t, "list due folders", err)
+			if !slices.Contains(due, other) {
+				t.Errorf("due folders = %v, want %s among them", due, other)
+			}
+			series, err := store.Series.GetSeries(ctx, other, "sast")
+			testutil.FailErr(t, "read other schedule", err)
+			if series == nil || len(series.DesiredPaths) != 1 {
+				t.Errorf("other schedule = %+v, want its changed file", series)
+			}
+		})
 	}
 }

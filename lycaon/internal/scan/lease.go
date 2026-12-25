@@ -67,5 +67,8 @@ func (s *RunStore) RecoverExpiredClaims(ctx context.Context) ([]api.CodeScan, er
 
 func (s *RunStore) NextLeaseExpiry(ctx context.Context) (time.Time, error) {
 	raw, err := s.tx.queries.NextScanLeaseExpiry(ctx)
-	return parseCadenceTime(raw), err
+	if err != nil {
+		return time.Time{}, err
+	}
+	return db.ParseTime(raw)
 }
