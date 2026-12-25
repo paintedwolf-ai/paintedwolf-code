@@ -14,7 +14,7 @@ import (
 func TestStartSettlesHoldsLeftBehind(t *testing.T) {
 	unadmitted := func(f *canceledRun) string {
 		jobID, err := f.sql.Enqueue(f.t.Context(), api.WorkerTask{
-			Status: api.WorkerStatusHeld, HoldReason: workerstate.HeldForRound,
+			Status: api.WorkerStatusHeld, HoldReason: string(workerstate.HeldForRound),
 			ProjectID: testdbseed.DefaultProjectID, ParentSessionID: f.run.SessionID,
 			AgentType: "implementer", Prompt: "fixture", Brief: "fixture",
 		})

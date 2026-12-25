@@ -296,7 +296,11 @@ func (*Queries) MoveJob() {}
 func (*Queries) RenameJob() {}`,
 		"lycaon/internal/workflow/runstate/open.go": `package runstate
 import "github.com/lycaon/lycaon/internal/db"
-func RequireOpenRun(q *db.Queries) {}`,
+func RequireOpenRun(q *db.Queries) {}
+func RefuseEnded() {}`,
+		"lycaon/internal/workflow/persistence/transactions.go": `package persistence
+type Transactions struct{}
+func (*Transactions) revisionConflict() {}`,
 	}
 	const ask = "runstate.RequireOpenRun(q)\n\t"
 	for _, tc := range []struct{ name, bad, good string }{

@@ -320,7 +320,7 @@ func (r Reader) round(ctx context.Context, w workerrecords.Worker, latest worker
 	if found {
 		switch job.Status {
 		case api.WorkerStatusHeld:
-			out.Hold(job.HoldReason)
+			out.Hold(workerstate.HoldReason(job.HoldReason))
 		case api.WorkerStatusPending:
 			// A job waits on its prerequisites before it queues for a slot.
 			waiting, err := PrerequisitePending(ctx, r.Records.LatestRoundJob, r.Jobs.Get, job)

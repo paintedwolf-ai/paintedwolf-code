@@ -519,7 +519,7 @@ func TestInstructWorkerStateGatedRefusals(t *testing.T) {
 		reason string
 	}{
 		"prerequisite": {api.WorkerTask{Status: api.WorkerStatusPending, AfterWorkers: []string{"producer"}}, "prerequisite"},
-		"run paused":   {api.WorkerTask{Status: api.WorkerStatusHeld, HoldReason: workerstate.HeldByPause}, "run_paused"},
+		"run paused":   {api.WorkerTask{Status: api.WorkerStatusHeld, HoldReason: string(workerstate.HeldByPause)}, "run_paused"},
 	} {
 		t.Run("INSTRUCT_WORKER_WAITING "+name, func(t *testing.T) {
 			f := roundsNewRoundsFixture(t, 1)
@@ -531,6 +531,11 @@ func TestInstructWorkerStateGatedRefusals(t *testing.T) {
 			task := tc.task
 			task.ID, task.ProjectID, task.ParentSessionID, task.ChildSessionID = "job-wait", testdbseed.DefaultProjectID, "rounds-coord", "child-wait"
 			task.AgentType, task.ExecutionTarget, task.Prompt, task.Brief = "implementer", api.ExecutionTargetLocal, "wait", "wait"
+			for _, id := range task.AfterWorkers {
+				before := task
+				before.ID, before.ChildSessionID, before.AfterWorkers = id, "", nil
+				testutil.FailErr(t, "insert the job before it", f.queue.store.InsertTask(t.Context(), before))
+			}
 			testutil.FailErr(t, "insert waiting job", f.queue.store.InsertTask(t.Context(), task))
 			_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-wait"}, w.WorkerID, workerrecords.RoundSpec{
 				JobID: "job-wait", ExecutionTarget: "local",
@@ -554,7 +559,7 @@ func TestInstructWorkerStateGatedRefusals(t *testing.T) {
 		testutil.FailErr(t, "create asking worker", err)
 		testutil.FailErr(t, "insert asking job", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
 			ID: "job-ask", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "rounds-coord", ChildSessionID: "child-ask",
-			AgentType: "implementer", Status: api.WorkerStatusHeld, HoldReason: workerstate.HeldForDecision, ExecutionTarget: api.ExecutionTargetLocal,
+			AgentType: "implementer", Status: api.WorkerStatusHeld, HoldReason: string(workerstate.HeldForDecision), ExecutionTarget: api.ExecutionTargetLocal,
 			Prompt: "ask", Brief: "ask",
 		}))
 		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-ask"}, w.WorkerID, workerrecords.RoundSpec{

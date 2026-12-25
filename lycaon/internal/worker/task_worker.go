@@ -38,7 +38,7 @@ func replayTaskCall(ctx context.Context, deps TaskToolDeps, tctx tools.ToolConte
 		}
 		return accountReplayedReview(ctx, deps, tctx, prior.ID)
 	}
-	if prior.HoldReason == workerstate.HeldForRound {
+	if prior.HoldReason == string(workerstate.HeldForRound) {
 		err = workerops.StartHeldJob(ctx, deps.Queue, prior.ID, record)
 	} else {
 		err = record()
