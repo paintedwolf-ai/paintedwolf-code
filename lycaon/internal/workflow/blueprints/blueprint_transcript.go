@@ -121,70 +121,71 @@ func (m *Service) SyncBlueprintTranscript(ctx context.Context, projectID, bluepr
 }
 
 func (m *Service) SyncTranscriptForRun(ctx context.Context, active *api.WorkflowRun, changedWarning bool) error {
-	return m.syncBlueprintTranscript(ctx, m.Controls.RootRun(ctx, active), nil, changedWarning)
-}
-
-// vars overrides persisted state during an in-flight transition.
-func (m *Service) syncBlueprintTranscript(
-	ctx context.Context,
-	active *api.WorkflowRun,
-	vars map[string]any,
-	changedWarning bool,
-) error {
-	if m == nil || m.TranscriptStore == nil || m.Getter == nil || active == nil {
+	if m == nil || m.TranscriptStore == nil || m.Getter == nil {
 		return nil
 	}
-	blueprintPath := strings.TrimSpace(active.BlueprintPath)
-	if blueprintPath == "" {
+	root := m.Controls.RootRun(ctx, active)
+	if root == nil || strings.TrimSpace(root.BlueprintPath) == "" {
 		return nil
 	}
-	blueprint, err := m.Getter.Get(ctx, active.ProjectID, blueprintPath)
-	if err != nil || blueprint == nil {
-		return err
-	}
-	if vars == nil {
-		vars, err = m.Runs.GetScaffoldVars(ctx, active.ID)
-		if err != nil {
-			return err
-		}
-	}
-	var phase workflowdef.PhaseDef
-	if m.Phases != nil && m.Phases.Resolver != nil {
-		manifest, err := m.Phases.Resolver.ForRun(ctx, active)
-		if err != nil {
-			return err
-		}
-		phase, _ = manifest.PhaseByID(active.CurrentPhase)
-	}
-	awaiting := scaffoldvars.HumanApprovalAwaiting(vars)
-	meta := buildBlueprintTranscriptMeta(active, phase, blueprint, awaiting, changedWarning)
-	metaCopy := meta
-
-	msgs, err := m.TranscriptStore.GetMessages(ctx, active.SessionID)
+	shown, err := m.proposal(ctx, root, changedWarning)
 	if err != nil {
 		return err
 	}
-	if existing, ok := findBlueprintTranscriptMessage(msgs, blueprintPath); ok {
-		return m.changeProposal(ctx, active.SessionID, existing.ID, func(msg *api.Message) (bool, error) {
-			before := *msg
-			msg.Content = blueprint.Content
-			msg.Blueprint = &metaCopy
-			msg.Kind = api.MessageKindBlueprint
-			return !reflect.DeepEqual(before, *msg), nil
-		})
+	msgs, err := m.TranscriptStore.GetMessages(ctx, root.SessionID)
+	if err != nil {
+		return err
 	}
+	existing, ok := findBlueprintTranscriptMessage(msgs, root.BlueprintPath)
+	if !ok {
+		shown.ID = uuid.NewString()
+		shown.CreatedAt = time.Now().UTC()
+		return m.Transcript.Append(ctx, root.SessionID, shown)
+	}
+	return m.changeProposal(ctx, root.SessionID, existing.ID, func(msg *api.Message) (bool, error) {
+		// The plan is read again while no other update can be stored, so the
+		// last one to be stored shows the plan as it is.
+		run, err := m.Runs.Get(ctx, root.ID)
+		if err != nil {
+			return false, err
+		}
+		shown, err := m.proposal(ctx, run, changedWarning)
+		if err != nil {
+			return false, err
+		}
+		before := *msg
+		msg.Content, msg.Blueprint, msg.Kind = shown.Content, shown.Blueprint, shown.Kind
+		return !reflect.DeepEqual(before, *msg), nil
+	})
+}
 
-	msg := api.Message{
-		ID:            uuid.NewString(),
+// proposal builds the message that shows a run's plan as it is now.
+func (m *Service) proposal(ctx context.Context, run *api.WorkflowRun, changedWarning bool) (api.Message, error) {
+	blueprint, err := m.Getter.Get(ctx, run.ProjectID, strings.TrimSpace(run.BlueprintPath))
+	if err != nil {
+		return api.Message{}, err
+	}
+	vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
+	if err != nil {
+		return api.Message{}, err
+	}
+	var phase workflowdef.PhaseDef
+	if m.Phases != nil && m.Phases.Resolver != nil {
+		manifest, err := m.Phases.Resolver.ForRun(ctx, run)
+		if err != nil {
+			return api.Message{}, err
+		}
+		phase, _ = manifest.PhaseByID(run.CurrentPhase)
+	}
+	meta := buildBlueprintTranscriptMeta(run, phase, blueprint, scaffoldvars.HumanApprovalAwaiting(vars), changedWarning)
+	return api.Message{
 		Role:          api.MessageRoleAssistant,
 		Kind:          api.MessageKindBlueprint,
 		Visibility:    api.MessageVisibilityTranscript,
 		Content:       blueprint.Content,
-		WorkflowRunID: active.ID,
-		Blueprint:     &metaCopy,
-		CreatedAt:     time.Now().UTC(),
-	}
-	return m.Transcript.Append(ctx, active.SessionID, msg)
+		WorkflowRunID: run.ID,
+		Blueprint:     &meta,
+	}, nil
 }
 
 func (m *Service) changeProposal(ctx context.Context, sessionID, messageID string, change func(*api.Message) (bool, error)) error {

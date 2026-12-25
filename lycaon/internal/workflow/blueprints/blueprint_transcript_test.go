@@ -1,10 +1,12 @@
 package blueprints_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/testutil"
+	workflowblueprints "github.com/lycaon/lycaon/internal/workflow/blueprints"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -58,6 +60,55 @@ func TestSyncBlueprintTranscriptPreservesOrdOnPatch(t *testing.T) {
 	}
 	if patched.Blueprint == nil || patched.Blueprint.Status != api.BlueprintTranscriptStatusRevised {
 		t.Fatalf("blueprint meta status = %+v", patched.Blueprint)
+	}
+}
+
+// updateBetween lets another update of the proposal be stored after this one
+// has looked at the plan and before it stores what it found.
+type updateBetween struct {
+	workflowblueprints.TranscriptStore
+	other func()
+}
+
+func (u *updateBetween) ChangeMessage(ctx context.Context, sessionID, messageID string, change func(*api.Message) (bool, error)) (api.Message, bool, error) {
+	if other := u.other; other != nil {
+		u.other = nil
+		other()
+	}
+	return u.TranscriptStore.ChangeMessage(ctx, sessionID, messageID, change)
+}
+
+func TestProposalShowsThePlanAsItIsWhenItIsStored(t *testing.T) {
+	mgr, sessStore, blueprintMgr, _ := testManagerWithRegistry(t)
+	ctx := t.Context()
+	run, err := mgr.Starts.StartHuman(ctx, "sess-1", api.StartWorkflowRunRequest{WorkflowID: "plan", WorkflowVersion: "1.0.1", Request: "test request"})
+	testutil.FailErr(t, "start a plan", err)
+	write := func(text string) {
+		current, err := blueprintMgr.Get(ctx, run.ProjectID, run.BlueprintPath)
+		testutil.FailErr(t, "read the plan", err)
+		_, err = blueprintMgr.Store.UpdateContent(ctx, run.ProjectID, run.BlueprintPath, text, blueprint.ContentDigest(current.Content))
+		testutil.FailErr(t, "write the plan", err)
+	}
+	show := func() {
+		testutil.FailErr(t, "show the plan", mgr.Blueprints.SyncBlueprintTranscript(ctx, run.ProjectID, run.BlueprintPath, false))
+	}
+	write("first text")
+	show()
+	write("second text")
+	between := &updateBetween{TranscriptStore: mgr.Blueprints.TranscriptStore, other: func() {
+		write("third text")
+		show()
+	}}
+	mgr.Blueprints.TranscriptStore = between
+	show()
+
+	plan, err := blueprintMgr.Get(ctx, run.ProjectID, run.BlueprintPath)
+	testutil.FailErr(t, "read the plan at the end", err)
+	msgs, err := sessStore.Transcript.GetMessages(ctx, run.SessionID)
+	testutil.FailErr(t, "read the chat", err)
+	proposal, ok := findBlueprintTranscriptMessage(msgs, run.BlueprintPath)
+	if between.other != nil || !ok || proposal.Content != plan.Content {
+		t.Fatalf("proposal shows %q, the plan is %q", proposal.Content, plan.Content)
 	}
 }
 
