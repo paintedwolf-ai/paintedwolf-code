@@ -182,7 +182,7 @@ func endOfGuard(t *testing.T, want answer, faults func(ops *guardOps, cmd *exec.
 	if want != nobody {
 		script += `; sleep 30 </dev/null & echo $! > next && mv next program.pid`
 	}
-	cmd := exec.Command("/bin/sh", "-c", script)
+	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", script)
 	cmd.Dir = dir
 	input, err := cmd.StdinPipe()
 	testutil.FailErr(t, "open the command's input", err)
