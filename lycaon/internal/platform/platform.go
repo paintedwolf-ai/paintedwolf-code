@@ -55,12 +55,8 @@ type PolicyContext struct {
 	AuthorizedExecutionCapabilities []string
 	// CurrentActionReview carries the exact reasons approved by a human checkpoint for this invocation.
 	CurrentActionReview *hitl.CurrentActionReview
-	// AuthorizedDirectIP is true when a current-call direct-IP permit covers this invocation.
-	AuthorizedDirectIP bool
-	// DirectIPRequested is true when the would-be confinement selects NetworkDirectIP.
-	DirectIPRequested    bool
-	DirectIPVisibility   string
-	DeclaredDestinations []string
+	// Egress carries direct-IP authorization, visibility, and declared destinations.
+	Egress hitl.ActionEgress
 	// BoundaryApprovalSatisfied is true when the current action's typed capability
 	// checkpoint already resolved the approval result produced for this boundary.
 	BoundaryApprovalSatisfied bool

@@ -228,7 +228,7 @@ func commandStreamFiles(args map[string]any) []string {
 // proposedActionFromPolicy builds the gate input, stamping Contained from the
 // same confine request the executor's spawn path will apply.
 func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
-	confReq := normalizedPolicyConfineRequestFromParts(eval.ConfineRequest, eval.ProjectDir, eval.DirectIPRequested, eval.AuthorizedDirectIP)
+	confReq := normalizedPolicyConfineRequestFromParts(eval.ConfineRequest, eval.ProjectDir, eval.Egress.DirectIPRequested, eval.Egress.AuthorizedDirectIP)
 	return hitl.ProposedAction{
 		Mutations: hitl.ActionMutations{
 			AgentPolicy: policyWriteTargets(confReq, eval.ProjectDir),
@@ -274,10 +274,10 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 			AuthorizedSocketDigests: append([]string(nil), eval.AuthorizedSocketDigests...),
 		},
 		Egress: hitl.ActionEgress{
-			AuthorizedDirectIP:   eval.AuthorizedDirectIP,
-			DirectIPRequested:    eval.DirectIPRequested,
-			Visibility:           eval.DirectIPVisibility,
-			DeclaredDestinations: append([]string(nil), eval.DeclaredDestinations...),
+			AuthorizedDirectIP:   eval.Egress.AuthorizedDirectIP,
+			DirectIPRequested:    eval.Egress.DirectIPRequested,
+			Visibility:           eval.Egress.Visibility,
+			DeclaredDestinations: append([]string(nil), eval.Egress.DeclaredDestinations...),
 		},
 	}
 }
