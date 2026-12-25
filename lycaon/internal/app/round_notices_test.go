@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -39,11 +40,12 @@ const noticeBase = 4
 // roundHost is one process that runs the round job-1: its queue, its prompt
 // loop and what it tells the coordinator, over a store that outlives it.
 type roundHost struct {
-	store  *db.Store
-	queue  *worker.SQLQueue
-	loop   *promptloop.PromptLoop
-	claim  *api.WorkerTask
-	events *refusableEvents
+	store   *db.Store
+	queue   *worker.SQLQueue
+	loop    *promptloop.PromptLoop
+	claim   *api.WorkerTask
+	events  *refusableEvents
+	workers *coordinatorcontrol.Workers
 	// calls counts the model's tool calls of this run, which stops after limit.
 	calls, limit int
 	told         *[]int64
@@ -112,6 +114,7 @@ func startRoundHost(t *testing.T, database *db.Store, told *[]int64) *roundHost 
 		}
 	}})
 	workers := &coordinatorcontrol.Workers{Runtime: rt, EventsDB: h.events}
+	h.workers = workers
 	nudges := &promptsource.Nudges{
 		Nudges: &turnnudges.Service{}, Workers: services.Tasks, Progress: services.Queue,
 		Rounds: spawn.RoundPolicy{ConsumptionNoticeModelCalls: noticeBase}, RoundNotice: workers.RoundNotice,
@@ -246,6 +249,47 @@ func TestAThresholdIsToldOnceHoweverTheRoundResumes(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+// Each silence of a round is told at each of its thresholds, also when two of
+// them last equally long between the same model calls.
+func TestEachSilenceOfARoundIsTold(t *testing.T) {
+	const after = 10 * time.Minute
+	database := openHostRecordsTestDB(t)
+	startRound(t, database, api.WorkerTask{ID: "job-1"}, nil)
+	var told []int64
+	h := startRoundHost(t, database, &told)
+	started := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	now, progress := started, started
+	rounds := &worker.QuietRounds{
+		Jobs: func(context.Context) ([]api.WorkerTask, error) {
+			return []api.WorkerTask{{
+				ID: "job-1", ParentSessionID: "coord-1", ChildSessionID: "child-job-1", AgentType: "implementer",
+				Status: api.WorkerStatusRunning, StartedAt: &started, CreatedAt: started, ToolLoopsUsed: 7,
+			}}, nil
+		},
+		Progress: func(context.Context, string) (time.Time, error) { return progress, nil },
+		Notify:   h.workers.RoundNotice, After: after, Now: func() time.Time { return now },
+	}
+	rounds.Check(t.Context())
+	for _, step := range []struct {
+		name       string
+		progressed bool
+		want       []int64
+	}{
+		{"the first tool is silent", false, []int64{int64(after)}},
+		{"it ends, and the second is silent as long", true, []int64{int64(after), int64(after)}},
+		{"the second stays silent", false, []int64{int64(after), int64(after), int64(2 * after)}},
+	} {
+		if step.progressed {
+			progress = now
+		}
+		now = now.Add(after)
+		rounds.Check(t.Context())
+		if !slices.Equal(told, step.want) {
+			t.Fatalf("%s: told %v, want %v", step.name, told, step.want)
 		}
 	}
 }

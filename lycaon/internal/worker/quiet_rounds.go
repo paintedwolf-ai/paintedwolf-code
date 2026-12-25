@@ -74,7 +74,7 @@ func (q *QuietRounds) Check(ctx context.Context) {
 		if !spawn.ThresholdCrossed(int64(from.Sub(since)), int64(now.Sub(since)), int64(after)) {
 			continue
 		}
-		if err := q.Notify(ctx, task.ParentSessionID, quietFacts(task, now, now.Sub(since))); err != nil {
+		if err := q.Notify(ctx, task.ParentSessionID, quietFacts(task, now, since, int64(after))); err != nil {
 			workerPollerLog.Warn("raise quiet round notice", "worker_job_id", task.ID, "error", err)
 			q.unraised[task.ID] = from
 		}
@@ -135,10 +135,12 @@ func roundStartTime(task *api.WorkerTask) time.Time {
 	return task.CreatedAt
 }
 
-func quietFacts(task *api.WorkerTask, now time.Time, quiet time.Duration) kick.WorkerRoundNoticeFacts {
+func quietFacts(task *api.WorkerTask, now, since time.Time, after int64) kick.WorkerRoundNoticeFacts {
+	quiet := now.Sub(since)
 	facts := kick.WorkerRoundNoticeFacts{
 		JobID: task.ID, AgentType: task.AgentType, Kind: kick.RoundNoticeQuiet,
-		ModelCalls: task.ToolLoopsUsed, QuietFor: quiet,
+		ModelCalls: task.ToolLoopsUsed, QuietSince: since, QuietFor: quiet,
+		Threshold: spawn.ReachedThreshold(int64(quiet), after),
 	}
 	switch {
 	case task.Status == api.WorkerStatusPending:
