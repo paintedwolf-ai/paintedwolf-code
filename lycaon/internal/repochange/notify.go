@@ -309,3 +309,7 @@ func CurrentEpochByKey(key string) Epoch { return sharedBus.epochs.current(key) 
 
 // EpochCurrent reports whether root still has the supplied generation.
 func EpochCurrent(root string, epoch Epoch) bool { return CurrentEpoch(root) == epoch }
+
+// EpochCurrentByKey reports whether a pre-resolved physical key still has the
+// supplied generation without touching the filesystem.
+func EpochCurrentByKey(key string, epoch Epoch) bool { return CurrentEpochByKey(key) == epoch }

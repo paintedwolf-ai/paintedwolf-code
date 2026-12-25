@@ -105,25 +105,35 @@ func TestRuntimeLockFiresOnlyWhileHeld(t *testing.T) {
 	}
 }
 
-// Filesystem calls made while TreeStores.mu is held (directly or through a
-// same-package helper) are reported; calls outside the lock are not.
+// Filesystem calls made while TreeStores.mu is held (directly, through an
+// interface method, or across packages) are reported; calls outside the lock are not.
 func TestTreeStoresMuForbidsFileIO(t *testing.T) {
 	t.Parallel()
 	files := map[string]string{
+		"lycaon/internal/helper/io.go": `package helper
+
+import "os"
+
+func Touch(p string) {
+	_, _ = os.Lstat(p)
+}
+`,
 		"lycaon/internal/sourcecatalog/stores.go": `package sourcecatalog
 
 import (
-	"context"
 	"path/filepath"
 	"sync"
+
+	"github.com/lycaon/lycaon/internal/helper"
 )
 
 type TreeStores struct{ mu sync.Mutex }
 
-func resolveHelper(p string) string {
-	r, _ := filepath.EvalSymlinks(p)
-	return r
-}
+type store interface{ check(string) }
+
+type impl struct{}
+
+func (*impl) check(p string) { helper.Touch(p) }
 
 func (c *TreeStores) BadDirect(p string) {
 	c.mu.Lock()
@@ -131,14 +141,14 @@ func (c *TreeStores) BadDirect(p string) {
 	_, _ = filepath.EvalSymlinks(p)
 }
 
-func (c *TreeStores) BadTransitive(ctx context.Context, p string) {
+func (c *TreeStores) BadInterfaceAndCrossPkg(s store, p string) {
 	c.mu.Lock()
-	_ = resolveHelper(p)
+	s.check(p)
 	c.mu.Unlock()
 }
 
-func (c *TreeStores) Good(p string) {
-	_ = resolveHelper(p)
+func (c *TreeStores) Good(s store, p string) {
+	s.check(p)
 	c.mu.Lock()
 	c.mu.Unlock()
 }
@@ -146,8 +156,8 @@ func (c *TreeStores) Good(p string) {
 	}
 	res := invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "tree-stores-mu-forbids-file-io"))
 	invariantstest.Expect(t, res, invariantstest.Violates, 2)
-	invariantstest.ExpectSite(t, res.Violations, "internal/sourcecatalog/stores.go", 19, "internal/sourcecatalog/stores.go:BadDirect:filepath.EvalSymlinks")
-	invariantstest.ExpectSite(t, res.Violations, "internal/sourcecatalog/stores.go", 24, "internal/sourcecatalog/stores.go:BadTransitive:resolveHelper")
+	invariantstest.ExpectSite(t, res.Violations, "internal/sourcecatalog/stores.go", 21, "internal/sourcecatalog/stores.go:BadDirect:path/filepath.EvalSymlinks")
+	invariantstest.ExpectSite(t, res.Violations, "internal/sourcecatalog/stores.go", 26, "internal/sourcecatalog/stores.go:BadInterfaceAndCrossPkg:os.Lstat")
 }
 
 // A direct field read fails. The same method may use the accessor.

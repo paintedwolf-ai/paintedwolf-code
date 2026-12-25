@@ -2,6 +2,7 @@ package sourcecatalog
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -16,48 +17,73 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// A root whose symlink resolution blocks (such as a project on an unresponsive
-// drive) must not hold TreeStores.mu or stall another project from opening,
-// searching, or receiving change deliveries.
-func TestBlockedRootResolutionDoesNotStallOtherProjects(t *testing.T) {
+// A project whose root resolution and drive accesses block must not hold
+// TreeStores.mu or stall another project from opening, searching, or receiving
+// change deliveries — including when a delivery arrives FOR the stuck project.
+func TestBlockedRootResolutionAndDeliveryDoNotStallOtherProjects(t *testing.T) {
 	catalog, healthy := indexFixture(t)
 	writeIndexFile(t, healthy.Path, "a.txt", "alpha")
 
 	stuckDir := t.TempDir()
 	stuckRoot := Root{ID: "stuck", Path: stuckDir}
+	writeIndexFile(t, stuckDir, "stuck.txt", "before")
 	stuckClean := cleanAbs(stuckDir)
 
-	entered := make(chan struct{}, 1)
+	// First open the stuck store while the drive still answers so it sits in
+	// c.trees and receives deliveries.
+	_ = waitIndex(t, catalog, stuckRoot)
+
+	// Now simulate the stuck drive becoming unresponsive on EVERY file access
+	// (resolution, volumes, and walks).
+	entered := make(chan struct{}, 4)
 	release := make(chan struct{})
 	var releaseOnce sync.Once
 	unlock := func() { releaseOnce.Do(func() { close(release) }) }
 	t.Cleanup(unlock)
 
-	catalog.Trees.places.resolve = func(path string) (string, error) {
-		if path == stuckClean {
+	blockIfStuck := func(path string) {
+		if cleanAbs(path) == stuckClean {
 			select {
 			case entered <- struct{}{}:
 			default:
 			}
 			<-release
-			return path, nil
 		}
+	}
+	catalog.Trees.resolveRoot = func(path string) (string, error) {
+		blockIfStuck(path)
 		return filepath.EvalSymlinks(path)
 	}
-
-	stuckDone := make(chan error, 1)
-	go func() {
-		reader, _, err := catalog.Trees.OpenIndex(t.Context(), "project-stuck", stuckRoot, 0)
-		if reader != nil {
-			_ = reader.Close()
+	catalog.Trees.volumes = func(dir string) fspath.Volumes {
+		blockIfStuck(dir)
+		return fspath.NewVolumes([]string{"/", stuckClean}, dir)
+	}
+	origBuild := catalog.build
+	catalog.build = func(ctx context.Context, roots []Root, policy walkPolicy) (Snapshot, error) {
+		for _, r := range roots {
+			blockIfStuck(r.Path)
 		}
-		stuckDone <- err
-	}()
+		return origBuild(ctx, roots, policy)
+	}
 
+	// Start a second open of a summary store on the stuck root that blocks in
+	// resolveRoot outside TreeStores.mu.
+	stuckOpenDone := make(chan error, 1)
+	go func() {
+		r, _, err := catalog.Trees.OpenSummary(t.Context(), "project-stuck", stuckRoot, TreeScope{Key: "summary"}, 0)
+		if r != nil {
+			_ = r.Close()
+		}
+		stuckOpenDone <- err
+	}()
 	<-entered
 
-	// While project-stuck is blocked in EvalSymlinks, project-healthy opens,
-	// searches, and receives change deliveries without blocking.
+	// Deliver a change FOR the stuck root itself: synchronous delivery must not
+	// block on the stuck drive or hold TreeStores.mu across file I/O.
+	catalog.InvalidateRootChange(stuckRoot.Path, []string{"stuck.txt"}, repochange.StructuralPathSet{Paths: []string{"stuck.txt"}})
+	catalog.Trees.adoptTreeEpoch(stuckRoot.Path)
+
+	// Meanwhile, project-healthy opens, searches, and receives its own changes.
 	list, _, err := catalog.ObserveWithin(t.Context(), "project-healthy", []Root{healthy}, time.Minute)
 	testutil.FailErr(t, "observe healthy project", err)
 	if len(list.Entries) != 1 {
@@ -76,12 +102,82 @@ func TestBlockedRootResolutionDoesNotStallOtherProjects(t *testing.T) {
 	}
 
 	unlock()
-	testutil.FailErr(t, "finish unblocked root open", <-stuckDone)
+	testutil.FailErr(t, "finish unblocked stuck summary open", <-stuckOpenDone)
+}
+
+// CurrentSettled must return immediately without resolving symlinks on a stuck
+// drive; physical-place resolution belongs to the background build it starts.
+func TestCurrentSettledDoesNotWaitForBlockedRootResolution(t *testing.T) {
+	catalog := New()
+	catalog.Trees.treeDir = t.TempDir()
+	stuckDir := t.TempDir()
+	stuckRoot := Root{ID: "stuck", Path: stuckDir}
+
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unlock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unlock)
+
+	catalog.Trees.resolveRoot = func(path string) (string, error) {
+		<-release
+		return filepath.EvalSymlinks(path)
+	}
+
+	// Call CurrentSettled synchronously while resolveRoot is blocked on release.
+	// It must return without waiting for root resolution.
+	_, _ = catalog.CurrentSettled(t.Context(), "p-stuck", []Root{stuckRoot})
+	unlock()
+}
+
+// A failed EvalSymlinks leaves the root's physical place unknown rather than
+// caching the unresolved lexical path, so a drive that recovers is resolved on
+// the next refresh and deliveries under the real path match.
+func TestFailedRootResolutionStaysUnknownAndRetries(t *testing.T) {
+	catalog := New()
+	catalog.Trees.treeDir = t.TempDir()
+
+	base := t.TempDir()
+	realDir := filepath.Join(base, "real")
+	testutil.FailErr(t, "mkdir real", os.MkdirAll(realDir, 0o755))
+	writeIndexFile(t, realDir, "one.txt", "1")
+	linkPath := filepath.Join(base, "link")
+	testutil.FailErr(t, "symlink real", os.Symlink(realDir, linkPath))
+	linkRoot := Root{ID: "link", Path: linkPath}
+
+	var failResolve atomic.Bool
+	failResolve.Store(true)
+	catalog.Trees.resolveRoot = func(path string) (string, error) {
+		if failResolve.Load() {
+			return "", errors.New("drive temporarily unavailable")
+		}
+		return filepath.EvalSymlinks(path)
+	}
+
+	store, err := catalog.Trees.indexStore(t.Context(), "p", linkRoot)
+	testutil.FailErr(t, "open store while resolve fails", err)
+	store.mu.Lock()
+	initialPhys := store.rootPhys
+	store.mu.Unlock()
+	if initialPhys != "" {
+		t.Fatalf("failed resolve cached rootPhys = %q, want empty (unknown)", initialPhys)
+	}
+
+	// Once the drive answers, the store's refresh retries and learns the real path.
+	failResolve.Store(false)
+	_ = waitIndex(t, catalog, linkRoot)
+	realCanon, err := filepath.EvalSymlinks(realDir)
+	testutil.FailErr(t, "eval realDir", err)
+	store.mu.Lock()
+	learnedPhys := store.rootPhys
+	store.mu.Unlock()
+	if learnedPhys != filepath.Clean(realCanon) {
+		t.Fatalf("retried rootPhys = %q, want %q", learnedPhys, filepath.Clean(realCanon))
+	}
 }
 
 // Symlinked roots match deliveries for their physical path in memory without
-// calling EvalSymlinks during delivery, and ReleaseTreeRoot renews the cached
-// physical place when the symlink target changes later.
+// calling EvalSymlinks during delivery, and ReleaseTreeRoot ends the store
+// along with its physical-place fact so a repointed symlink resolves fresh.
 func TestSymlinkedRootInvalidationMatchesInMemoryAndRenewsOnRelease(t *testing.T) {
 	catalog := New()
 	catalog.Trees.treeDir = t.TempDir()
@@ -99,7 +195,7 @@ func TestSymlinkedRootInvalidationMatchesInMemoryAndRenewsOnRelease(t *testing.T
 	linkRoot := Root{ID: "link", Path: linkPath}
 
 	var resolveCalls atomic.Int32
-	catalog.Trees.places.resolve = func(path string) (string, error) {
+	catalog.Trees.resolveRoot = func(path string) (string, error) {
 		resolveCalls.Add(1)
 		return filepath.EvalSymlinks(path)
 	}
@@ -108,7 +204,7 @@ func TestSymlinkedRootInvalidationMatchesInMemoryAndRenewsOnRelease(t *testing.T
 		t.Fatalf("initial index = %v, want 1 path", paths)
 	}
 	if resolveCalls.Load() == 0 {
-		t.Fatal("expected symlink resolution during root registration")
+		t.Fatal("expected symlink resolution during root open")
 	}
 
 	// Synchronous invalidation and epoch adoption must not invoke EvalSymlinks.
@@ -126,17 +222,21 @@ func TestSymlinkedRootInvalidationMatchesInMemoryAndRenewsOnRelease(t *testing.T
 		t.Fatalf("index after physical-path delivery = %v, want 2 paths", paths)
 	}
 
-	// ReleaseTreeRoot forgets the cached physical place; repointing the symlink
-	// and reopening resolves the new target.
+	// ReleaseTreeRoot retires the store (and its physical-place fact); repointing
+	// the symlink and reopening resolves the new target.
 	testutil.FailErr(t, "release link root", catalog.Trees.ReleaseTreeRoot(t.Context(), linkPath))
 	testutil.FailErr(t, "remove old symlink", os.Remove(linkPath))
 	testutil.FailErr(t, "symlink real-b", os.Symlink(realB, linkPath))
 
+	store, err := catalog.Trees.indexStore(t.Context(), "p", linkRoot)
+	testutil.FailErr(t, "reopen link root", err)
 	realBCanon, err := filepath.EvalSymlinks(realB)
 	testutil.FailErr(t, "eval realB", err)
-	catalog.Trees.places.register(linkPath)
-	if got := catalog.Trees.places.lookup(linkPath); got != filepath.Clean(realBCanon) {
-		t.Fatalf("renewed physical place = %q, want %q", got, filepath.Clean(realBCanon))
+	store.mu.Lock()
+	renewedPhys := store.rootPhys
+	store.mu.Unlock()
+	if renewedPhys != filepath.Clean(realBCanon) {
+		t.Fatalf("renewed physical place = %q, want %q", renewedPhys, filepath.Clean(realBCanon))
 	}
 }
 

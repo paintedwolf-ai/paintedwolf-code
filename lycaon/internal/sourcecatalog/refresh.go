@@ -62,6 +62,9 @@ func (c *Catalog) joinBuild(ctx context.Context, projectID string, root Root, bu
 // runRootBuild detaches admitted walks from request cancellation.
 func (c *Catalog) runRootBuild(ctx context.Context, projectID string, root Root, key string, build *rootBuild) {
 	started := time.Now()
+	if rootPhys, ok := c.Trees.resolvePhysicalDir(root.Path); ok {
+		c.setRecordRootPhys(key, root.Path, rootPhys)
+	}
 	snapshot, buildErr := c.buildRoot(ctx, projectID, root, &build.readers)
 	if buildErr != nil {
 		slog.WarnContext(ctx, "source catalog root walk failed",
@@ -126,10 +129,26 @@ func (c *Catalog) observedEpoch(key string) repochange.Epoch {
 	return repochange.Epoch{}
 }
 
-func (c *Catalog) claim(ctx context.Context, key, projectID string, roots []Root) claimResult {
-	if c.Trees != nil {
-		c.Trees.places.registerRoots(roots)
+func (c *Catalog) setRecordRootPhys(key, rootPath, rootPhys string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	rec := c.records[key]
+	if rec == nil {
+		return
 	}
+	if len(rec.rootPhys) < len(rec.roots) {
+		grown := make([]string, len(rec.roots))
+		copy(grown, rec.rootPhys)
+		rec.rootPhys = grown
+	}
+	for i, root := range rec.roots {
+		if root.Path == rootPath {
+			rec.rootPhys[i] = rootPhys
+		}
+	}
+}
+
+func (c *Catalog) claim(ctx context.Context, key, projectID string, roots []Root) claimResult {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now()

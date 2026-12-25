@@ -46,7 +46,10 @@ type record struct {
 	projectID string
 	signature string
 	roots     []Root
-	scoped    bool
+	// rootPhys holds each root's resolved physical directory, parallel to roots.
+	// Empty entries mean unknown and are resolved by the background build.
+	rootPhys []string
+	scoped   bool
 	snapshot  Snapshot
 	// bytes is the retained size of the published generation, zero while cold.
 	bytes               int64
@@ -137,18 +140,18 @@ func (c *Catalog) SetScopes(scopes ScopeProvider) func(context.Context) error {
 }
 
 func New() *Catalog {
-	places := newRootPlaces()
-	litCache := newLiteralIndexCache()
-	litCache.places = places
 	catalog := &Catalog{
 		records:     make(map[string]*record),
 		rootLimit:   defaultRootRecordLimit,
 		scopedLimit: defaultScopedRecordLimit,
 		byteBudget:  defaultByteBudget,
 		now:         time.Now, build: buildSnapshot,
-		Literals: &LiteralSearch{cache: litCache, broker: backgroundwork.Process()},
+		Literals: &LiteralSearch{cache: newLiteralIndexCache(), broker: backgroundwork.Process()},
 	}
-	catalog.Trees = &TreeStores{broker: backgroundwork.Process(), limit: defaultRootRecordLimit + defaultScopedRecordLimit, places: places}
+	catalog.Trees = &TreeStores{broker: backgroundwork.Process(), limit: defaultRootRecordLimit + defaultScopedRecordLimit}
+	catalog.Literals.cache.resolveRoot = func(path string) (string, bool) {
+		return catalog.Trees.resolvePhysicalDir(path)
+	}
 	catalog.Directories = &Directories{trees: catalog.Trees}
 	catalog.Trees.Directories = catalog.Directories
 	return catalog
@@ -323,6 +326,9 @@ func (c *TreeStores) declManager() *declindex.Manager {
 				}, c.volumesBelow(rootPath), rootPath)
 			},
 			NextMetadataEntry: nextMetadataEntry,
+			ResolveRoot: func(rootPath string) (string, bool) {
+				return c.resolvePhysicalDir(rootPath)
+			},
 			StampOf: func(info os.FileInfo) declindex.FileStamp {
 				stamp := directoryStampOf(info)
 				return declindex.FileStamp{Modified: stamp.Modified, Changed: stamp.Changed}
@@ -565,13 +571,12 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 		return declindex.DeclarationResult{}, err
 	}
 	root := cleaned[0]
-	c.places.registerRoot(root)
 	return c.declManager().Enumerate(ctx, rootKey(req.ProjectID, root), c.toDeclQuery(ctx, req, root))
 }
 
 func (c *TreeStores) invalidateDeclarations(rootPath string, paths []string) {
-	c.declManager().Invalidate(func(storeRootPath string) ([]string, bool) {
-		return c.places.treeChangesForRoot(rootPath, storeRootPath, paths)
+	c.declManager().Invalidate(func(storeRootPath, storeRootPhys string) ([]string, bool) {
+		return treeChangesForKnownPlaces(rootPath, storeRootPath, storeRootPhys, paths)
 	})
 }
 

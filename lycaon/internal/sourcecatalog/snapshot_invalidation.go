@@ -2,47 +2,12 @@ package sourcecatalog
 
 import (
 	"context"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
-
-// InvalidateProject marks every generation for projectID stale.
-func (c *Catalog) InvalidateProject(projectID string) {
-	if c == nil {
-		return
-	}
-	projectID = strings.TrimSpace(projectID)
-	roots := make(map[string]struct{})
-	c.Trees.mu.Lock()
-	for _, s := range c.Trees.trees {
-		if core := s.core(); core.projectID == projectID {
-			roots[core.root.Path] = struct{}{}
-		}
-	}
-	c.Trees.mu.Unlock()
-	c.mu.Lock()
-	for _, rec := range c.records {
-		if rec.projectID == projectID {
-			rec.stale = true
-			rec.mustAdvanceRevision = true
-			rec.fullReconcile = true
-			for _, root := range rec.roots {
-				roots[root.Path] = struct{}{}
-			}
-		}
-	}
-	c.mu.Unlock()
-	for root := range roots {
-		c.Trees.invalidateTrees(root, nil, repochange.Epoch{})
-		c.Literals.cache.invalidate(root, nil)
-		c.Trees.invalidateContent(root)
-		c.Trees.places.forget(root)
-	}
-}
 
 // InvalidateRoot marks generations containing rootPath stale.
 func (c *Catalog) InvalidateRoot(rootPath string, paths ...string) {
@@ -73,15 +38,19 @@ func (c *Catalog) adoptEpoch(rootPath string) {
 // observeRecords marks rootPath's current epoch classified. A generation with
 // nothing pending adopts it, so a change that left the tree alone costs no walk.
 func (c *Catalog) observeRecords(rootPath string) {
-	epoch := repochange.CurrentEpoch(rootPath)
-	if repochange.Delivering(rootPath, rootPath) {
+	epoch := repochange.CurrentEpochByKey(rootPath)
+	if repochange.DeliveringByKey(rootPath, rootPath) {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, rec := range c.records {
-		for _, root := range rec.roots {
-			if cleanAbs(root.Path) != rootPath {
+		for i, root := range rec.roots {
+			phys := ""
+			if i < len(rec.rootPhys) {
+				phys = rec.rootPhys[i]
+			}
+			if cleanAbs(root.Path) != rootPath && (phys == "" || phys != rootPath) {
 				continue
 			}
 			rec.observed = epoch
@@ -139,15 +108,15 @@ func (c *Catalog) markRootStale(rootPath string, advanceRevision bool, paths ...
 	if rootPath == "" {
 		return ""
 	}
-	var places *rootPlaces
-	if c.Trees != nil {
-		places = c.Trees.places
-	}
 	c.mu.Lock()
 	for _, rec := range c.records {
-		for _, root := range rec.roots {
+		for i, root := range rec.roots {
+			phys := ""
+			if i < len(rec.rootPhys) {
+				phys = rec.rootPhys[i]
+			}
 			// A subtree generation hears its attached root's changes below it.
-			changed, relevant := places.treeChangesForRoot(rootPath, root.Path, paths)
+			changed, relevant := treeChangesForKnownPlaces(rootPath, root.Path, phys, paths)
 			if !relevant {
 				continue
 			}

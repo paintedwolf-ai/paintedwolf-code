@@ -3,18 +3,29 @@ package forbiddencalls
 import (
 	"go/ast"
 	"go/token"
+	"go/types"
+	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
+const lycaonModulePrefix = "github.com/lycaon/lycaon/"
+
 var treeStoresLock = []invariants.Invariant{{
 	Name:    "tree-stores-mu-forbids-file-io",
-	Claim:   "TreeStores.mu guards in-memory store maps only: no filesystem call may execute while it is held, directly or through a same-package helper, so an unresponsive volume cannot stall other projects.",
+	Claim:   "TreeStores.mu guards in-memory store maps only: no filesystem call may execute while it is held, directly, through interface dispatch, or across packages, so an unresponsive volume cannot stall other projects.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/sourcecatalog", "TreeStores.mu")},
 	Check: func(r *invariants.Run) {
-		files := r.GoFiles(func(f *invariants.GoFile) bool { return !f.IsTest && f.Dir == "internal/sourcecatalog" }, "internal/sourcecatalog")
-		ioFuncs := sourceCatalogIOFuncs(files)
-		for _, f := range files {
+		pkg := r.TypedPackage("internal/sourcecatalog")
+		if pkg == nil {
+			return
+		}
+		cg := newTypedIOGraph(r)
+		cg.indexPackage(pkg)
+		for _, f := range pkg.Files {
+			if f.IsTest {
+				continue
+			}
 			f.Funcs(func(fn *ast.FuncDecl) {
 				if fn.Recv == nil || fn.Body == nil {
 					return
@@ -22,8 +33,8 @@ var treeStoresLock = []invariants.Invariant{{
 				if star, ok := fn.Recv.List[0].Type.(*ast.StarExpr); !ok || invariants.TypeName(star) != "TreeStores" {
 					return
 				}
-				for _, hit := range lockedTreeStoreIOCalls(fn, ioFuncs) {
-					r.ReportAt(hit.pos, f.Rel+":"+fn.Name.Name+":"+hit.callee, "%s calls %s (filesystem I/O) while TreeStores.mu is held", fn.Name.Name, hit.callee)
+				for _, hit := range lockedTypedTreeStoreIOCalls(pkg, fn, cg) {
+					r.ReportAt(hit.pos, f.Rel+":"+fn.Name.Name+":"+hit.target, "%s reaches %s (filesystem I/O) while TreeStores.mu is held via %s", fn.Name.Name, hit.target, strings.Join(hit.chain, " -> "))
 				}
 			})
 		}
@@ -32,113 +43,214 @@ var treeStoresLock = []invariants.Invariant{{
 
 type treeStoreIOHit struct {
 	pos    token.Pos
-	callee string
+	target string
+	chain  []string
 }
 
-var treeStoreForbiddenIO = map[string]bool{
-	"filepath.EvalSymlinks": true,
-	"filepath.Walk":         true,
-	"filepath.WalkDir":      true,
-	"os.Lstat":              true,
-	"os.Mkdir":              true,
-	"os.MkdirAll":           true,
-	"os.Open":               true,
-	"os.OpenFile":           true,
-	"os.OpenRoot":           true,
-	"os.ReadDir":            true,
-	"os.ReadFile":           true,
-	"os.Readlink":           true,
-	"os.Remove":             true,
-	"os.RemoveAll":          true,
-	"os.Rename":             true,
-	"os.Stat":               true,
-	"os.WriteFile":          true,
+var treeStoreForbiddenFuncs = map[string]bool{
+	"path/filepath.EvalSymlinks":                          true,
+	"path/filepath.Walk":                                  true,
+	"path/filepath.WalkDir":                               true,
+	"os.Lstat":                                            true,
+	"os.Mkdir":                                            true,
+	"os.MkdirAll":                                         true,
+	"os.Open":                                             true,
+	"os.OpenFile":                                         true,
+	"os.OpenRoot":                                         true,
+	"os.ReadDir":                                          true,
+	"os.ReadFile":                                         true,
+	"os.Readlink":                                         true,
+	"os.Remove":                                           true,
+	"os.RemoveAll":                                        true,
+	"os.Rename":                                           true,
+	"os.Stat":                                             true,
+	"os.WriteFile":                                        true,
+	lycaonModulePrefix + "internal/fspath.CanonicalPath":  true,
 }
 
-func sourceCatalogFuncKey(fn *ast.FuncDecl) string {
-	if fn.Recv == nil || len(fn.Recv.List) == 0 {
-		return fn.Name.Name
+type funcBody struct {
+	pkg  *invariants.TypedPackage
+	decl *ast.FuncDecl
+}
+
+type typedIOGraph struct {
+	run     *invariants.Run
+	pkgs    map[string]*invariants.TypedPackage
+	bodies  map[*types.Func]funcBody
+	ifaces  map[*types.Func][]*types.Func
+	memo    map[*types.Func][]string
+	inStack map[*types.Func]bool
+}
+
+func newTypedIOGraph(r *invariants.Run) *typedIOGraph {
+	return &typedIOGraph{
+		run:     r,
+		pkgs:    map[string]*invariants.TypedPackage{},
+		bodies:  map[*types.Func]funcBody{},
+		ifaces:  map[*types.Func][]*types.Func{},
+		memo:    map[*types.Func][]string{},
+		inStack: map[*types.Func]bool{},
 	}
-	return invariants.TypeName(fn.Recv.List[0].Type) + "." + fn.Name.Name
 }
 
-// sourceCatalogIOFuncs returns the set of qualified function/method keys in
-// internal/sourcecatalog that reach a forbidden filesystem call synchronously.
-func sourceCatalogIOFuncs(files []*invariants.GoFile) map[string]bool {
-	direct := map[string]bool{}
-	edges := map[string][]string{}
-	for _, f := range files {
+func (g *typedIOGraph) loadPackage(pkgPath string) *invariants.TypedPackage {
+	if p, ok := g.pkgs[pkgPath]; ok {
+		return p
+	}
+	if !strings.HasPrefix(pkgPath, lycaonModulePrefix) {
+		g.pkgs[pkgPath] = nil
+		return nil
+	}
+	rel := strings.TrimPrefix(pkgPath, lycaonModulePrefix)
+	p := g.run.TypedPackage(rel)
+	g.pkgs[pkgPath] = p
+	if p != nil {
+		g.indexPackage(p)
+	}
+	return p
+}
+
+func (g *typedIOGraph) indexPackage(pkg *invariants.TypedPackage) {
+	if pkg == nil {
+		return
+	}
+	g.pkgs[pkg.Path] = pkg
+	var concreteMethods []*types.Func
+	var namedIfaces []*types.Interface
+	for _, f := range pkg.Files {
+		if f.IsTest {
+			continue
+		}
 		f.Funcs(func(fn *ast.FuncDecl) {
 			if fn.Body == nil {
 				return
 			}
-			key := sourceCatalogFuncKey(fn)
-			recvName, recvType := "", ""
-			if fn.Recv != nil && len(fn.Recv.List) > 0 {
-				recvType = invariants.TypeName(fn.Recv.List[0].Type)
-				if len(fn.Recv.List[0].Names) > 0 {
-					recvName = fn.Recv.List[0].Names[0].Name
-				}
+			obj, ok := pkg.Info.Defs[fn.Name].(*types.Func)
+			if !ok || obj == nil {
+				return
 			}
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				switch n.(type) {
-				case *ast.GoStmt, *ast.FuncLit:
-					return false
-				}
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				switch fun := call.Fun.(type) {
-				case *ast.SelectorExpr:
-					q := exprString(fun)
-					if treeStoreForbiddenIO[q] {
-						direct[key] = true
-						return true
-					}
-					x := exprString(fun.X)
-					if recvName != "" && x == recvName {
-						edges[key] = append(edges[key], recvType+"."+fun.Sel.Name)
-					} else if recvName != "" && x == recvName+".places" {
-						edges[key] = append(edges[key], "rootPlaces."+fun.Sel.Name)
-					} else if x == "places" {
-						edges[key] = append(edges[key], "rootPlaces."+fun.Sel.Name)
-					} else if x == "core" {
-						edges[key] = append(edges[key], "storeCore."+fun.Sel.Name)
-					}
-				case *ast.Ident:
-					edges[key] = append(edges[key], fun.Name)
-				}
-				return true
-			})
+			g.bodies[obj] = funcBody{pkg: pkg, decl: fn}
+			if fn.Recv != nil {
+				concreteMethods = append(concreteMethods, obj)
+			}
 		})
 	}
-	reaches := map[string]bool{}
-	for k := range direct {
-		reaches[k] = true
+	scope := pkg.Types.Scope()
+	for _, name := range scope.Names() {
+		tn, ok := scope.Lookup(name).(*types.TypeName)
+		if !ok {
+			continue
+		}
+		if iface, ok := tn.Type().Underlying().(*types.Interface); ok {
+			namedIfaces = append(namedIfaces, iface)
+		}
 	}
-	for changed := true; changed; {
-		changed = false
-		for caller, callees := range edges {
-			if reaches[caller] {
-				continue
-			}
-			for _, callee := range callees {
-				if reaches[callee] {
-					reaches[caller] = true
-					changed = true
-					break
+	for _, iface := range namedIfaces {
+		for i := range iface.NumMethods() {
+			im := iface.Method(i)
+			for _, cm := range concreteMethods {
+				if cm.Name() != im.Name() {
+					continue
+				}
+				recv := cm.Signature().Recv()
+				if recv != nil && types.Implements(recv.Type(), iface) {
+					g.ifaces[im] = append(g.ifaces[im], cm)
 				}
 			}
 		}
 	}
-	return reaches
 }
 
-// lockedTreeStoreIOCalls returns direct or transitive filesystem I/O calls
-// made between TreeStores.mu acquisition (Lock or workcount.LockCounted) and
-// the matching Unlock, or anywhere after a deferred Unlock.
-func lockedTreeStoreIOCalls(fn *ast.FuncDecl, ioFuncs map[string]bool) []treeStoreIOHit {
+func funcFullName(fn *types.Func) string {
+	if fn == nil {
+		return ""
+	}
+	if fn.Pkg() == nil {
+		return fn.Name()
+	}
+	return fn.Pkg().Path() + "." + fn.Name()
+}
+
+func callTargetFunc(info *types.Info, call *ast.CallExpr) *types.Func {
+	switch fun := call.Fun.(type) {
+	case *ast.SelectorExpr:
+		if fn, ok := info.Uses[fun.Sel].(*types.Func); ok {
+			return fn
+		}
+	case *ast.Ident:
+		if fn, ok := info.Uses[fun].(*types.Func); ok {
+			return fn
+		}
+	}
+	return nil
+}
+
+// ioChain returns the shortest discovered call chain from fn to a forbidden
+// filesystem call, or nil if none is reachable synchronously.
+func (g *typedIOGraph) ioChain(fn *types.Func) []string {
+	if fn == nil {
+		return nil
+	}
+	full := funcFullName(fn)
+	if treeStoreForbiddenFuncs[full] {
+		return []string{full}
+	}
+	if chain, ok := g.memo[fn]; ok {
+		return chain
+	}
+	if g.inStack[fn] {
+		return nil
+	}
+	g.inStack[fn] = true
+	defer delete(g.inStack, fn)
+
+	if fn.Pkg() != nil {
+		g.loadPackage(fn.Pkg().Path())
+	}
+
+	if impls := g.ifaces[fn]; len(impls) > 0 {
+		for _, impl := range impls {
+			if sub := g.ioChain(impl); len(sub) > 0 {
+				chain := append([]string{fn.Name()}, sub...)
+				g.memo[fn] = chain
+				return chain
+			}
+		}
+		g.memo[fn] = nil
+		return nil
+	}
+
+	body, ok := g.bodies[fn]
+	if !ok {
+		g.memo[fn] = nil
+		return nil
+	}
+
+	var found []string
+	ast.Inspect(body.decl.Body, func(n ast.Node) bool {
+		if len(found) > 0 {
+			return false
+		}
+		switch node := n.(type) {
+		case *ast.GoStmt, *ast.FuncLit:
+			return false
+		case *ast.CallExpr:
+			callee := callTargetFunc(body.pkg.Info, node)
+			if callee == nil {
+				return true
+			}
+			if sub := g.ioChain(callee); len(sub) > 0 {
+				found = append([]string{fn.Name()}, sub...)
+				return false
+			}
+		}
+		return true
+	})
+	g.memo[fn] = found
+	return found
+}
+
+func lockedTypedTreeStoreIOCalls(pkg *invariants.TypedPackage, fn *ast.FuncDecl, cg *typedIOGraph) []treeStoreIOHit {
 	if len(fn.Recv.List[0].Names) == 0 {
 		return nil
 	}
@@ -153,9 +265,8 @@ func lockedTreeStoreIOCalls(fn *ast.FuncDecl, ioFuncs map[string]bool) []treeSto
 		case *ast.GoStmt, *ast.FuncLit:
 			return false
 		case *ast.CallExpr:
-			switch fun := node.Fun.(type) {
-			case *ast.SelectorExpr:
-				q := exprString(fun)
+			if sel, ok := node.Fun.(*ast.SelectorExpr); ok {
+				q := exprString(sel)
 				if q == lockExpr {
 					locked = true
 					return true
@@ -168,29 +279,20 @@ func lockedTreeStoreIOCalls(fn *ast.FuncDecl, ioFuncs map[string]bool) []treeSto
 					locked = true
 					return true
 				}
-				if locked {
-					if treeStoreForbiddenIO[q] {
-						out = append(out, treeStoreIOHit{pos: node.Pos(), callee: q})
-						return true
-					}
-					x := exprString(fun.X)
-					var target string
-					switch x {
-					case recv:
-						target = "TreeStores." + fun.Sel.Name
-					case recv + ".places", "places":
-						target = "rootPlaces." + fun.Sel.Name
-					case "core":
-						target = "storeCore." + fun.Sel.Name
-					}
-					if target != "" && ioFuncs[target] {
-						out = append(out, treeStoreIOHit{pos: node.Pos(), callee: target})
-					}
-				}
-			case *ast.Ident:
-				if locked && ioFuncs[fun.Name] {
-					out = append(out, treeStoreIOHit{pos: node.Pos(), callee: fun.Name})
-				}
+			}
+			if !locked {
+				return true
+			}
+			callee := callTargetFunc(pkg.Info, node)
+			if callee == nil {
+				return true
+			}
+			if chain := cg.ioChain(callee); len(chain) > 0 {
+				out = append(out, treeStoreIOHit{
+					pos:    node.Pos(),
+					target: chain[len(chain)-1],
+					chain:  chain,
+				})
 			}
 		case *ast.DeferStmt:
 			if exprString(node.Call.Fun) == unlockExpr {

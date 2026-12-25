@@ -34,11 +34,12 @@ type literalIndexCache struct {
 	fileMu       sync.Mutex
 	files        literalFileCache
 	fileReads    map[*literalFileRead]struct{}
+	rootPhys     map[string]string
 	workingBytes int64
 	available    chan struct{}
 	drained      bool
 	versionOf    func(string, Entry) fspath.FileObservation
-	places       *rootPlaces
+	resolveRoot  func(string) (string, bool)
 }
 
 type literalFileRead struct {
@@ -71,6 +72,35 @@ func newLiteralIndexCache() *literalIndexCache {
 	return &literalIndexCache{fileReads: make(map[*literalFileRead]struct{}), available: make(chan struct{}), versionOf: fileVersion}
 }
 
+func (c *literalIndexCache) recordRootPhys(rootPath string) {
+	cleaned := cleanAbs(rootPath)
+	if cleaned == "" || c == nil {
+		return
+	}
+	c.fileMu.Lock()
+	known := c.rootPhys[cleaned] != ""
+	c.fileMu.Unlock()
+	if known {
+		return
+	}
+	var phys string
+	var ok bool
+	if c.resolveRoot != nil {
+		phys, ok = c.resolveRoot(cleaned)
+	} else {
+		phys, ok = resolvePhysicalDir(nil, cleaned)
+	}
+	if !ok || phys == "" {
+		return
+	}
+	c.fileMu.Lock()
+	if c.rootPhys == nil {
+		c.rootPhys = make(map[string]string)
+	}
+	c.rootPhys[cleaned] = phys
+	c.fileMu.Unlock()
+}
+
 // invalidate fences active captures and releases only the written subtrees.
 func (c *literalIndexCache) invalidate(rootPath string, paths []string) {
 	if c == nil {
@@ -80,8 +110,10 @@ func (c *literalIndexCache) invalidate(rootPath string, paths []string) {
 	if rootPath == "" {
 		return
 	}
+	c.fileMu.Lock()
+	defer c.fileMu.Unlock()
 	prefixesFor := func(targetRoot string) ([]string, bool) {
-		changed, relevant := c.places.treeChangesForRoot(rootPath, targetRoot, paths)
+		changed, relevant := treeChangesForKnownPlaces(rootPath, targetRoot, c.rootPhys[cleanAbs(targetRoot)], paths)
 		if !relevant {
 			return nil, false
 		}
@@ -91,8 +123,6 @@ func (c *literalIndexCache) invalidate(rootPath string, paths []string) {
 		}
 		return prefixes, true
 	}
-	c.fileMu.Lock()
-	defer c.fileMu.Unlock()
 	for read := range c.fileReads {
 		if prefixes, ok := prefixesFor(read.rootPath); ok && entryUnderAnyBase(read.path, prefixes) {
 			read.invalidated = true
@@ -106,6 +136,9 @@ func (c *literalIndexCache) invalidate(rootPath string, paths []string) {
 		if prefixes, ok := prefixesFor(r); ok {
 			for _, prefix := range prefixes {
 				c.files.drop(r, prefix)
+			}
+			if _, still := c.files.roots[r]; !still {
+				delete(c.rootPhys, cleanAbs(r))
 			}
 		}
 	}
@@ -193,7 +226,7 @@ func (c *literalIndexCache) probeBloom(rootPath string, entry Entry) (literalBlo
 }
 
 func (c *literalIndexCache) fileBloom(ctx context.Context, rootPath string, entry Entry, open func(Entry) (io.ReadCloser, error)) error {
-	c.places.register(rootPath)
+	c.recordRootPhys(rootPath)
 	var read *literalFileRead
 	for {
 		if err := ctx.Err(); err != nil {

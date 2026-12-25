@@ -31,7 +31,7 @@ func (c *LiteralSearch) BeginRead(rootPath string, entry Entry, version fspath.F
 	if rootPath == "" || entry.Path == "" {
 		return nil
 	}
-	c.cache.places.register(rootPath)
+	c.cache.recordRootPhys(rootPath)
 	read := c.cache.beginFileRead(rootPath, entry, version)
 	if read == nil {
 		return nil

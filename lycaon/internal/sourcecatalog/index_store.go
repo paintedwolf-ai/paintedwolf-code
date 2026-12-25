@@ -137,6 +137,8 @@ func (s *indexStore) contentBuilds() []*contentBuild {
 }
 
 // Search enrichment excludes VCS metadata independently of structural discovery.
+// Runs in memory under TreeStores.mu/core.mu without filesystem access; boundary
+// checks that stat the tree run during the store's own reconciliation pass.
 func (s *indexStore) scopeChanges(changed []string) ([]string, bool) {
 	if len(changed) == 0 {
 		return nil, true
@@ -145,10 +147,10 @@ func (s *indexStore) scopeChanges(changed []string) ([]string, bool) {
 	if !valid {
 		return nil, true
 	}
-	policy := s.walkPolicy()
+	rootKey := s.rootKey()
 	kept := paths[:0]
 	for _, rel := range paths {
-		if policy.boundaryPath(rel, true) == "" && !skippedIndexPath(rel) && validateObservationDirectory(s.root, rel) == nil {
+		if !skippedIndexPath(rel) && validateObservationDirectoryInMemory(s.root, rootKey, rel) == nil {
 			kept = append(kept, rel)
 		}
 	}
@@ -194,7 +196,11 @@ func (c *TreeStores) indexStore(ctx context.Context, projectID string, root Root
 		return nil, err
 	}
 	root = cleaned[0]
-	c.places.registerRoot(root)
+	rootPhys, _ := c.resolvePhysicalDir(root.Path)
+	watchPhys := rootPhys
+	if watchRoot := root.watchRoot(); watchRoot != root.Path {
+		watchPhys, _ = c.resolvePhysicalDir(watchRoot)
+	}
 	policy := c.policyFor(ctx, root.Path).forRoot(root)
 	if err := policy.scope.Err(); err != nil {
 		return nil, err
@@ -206,12 +212,12 @@ func (c *TreeStores) indexStore(ctx context.Context, projectID string, root Root
 		}
 	}
 	return admitStore(ctx, c, func(createdDir string) (*indexStore, storeAdmission, error) {
-		return c.admitIndexStoreLocked(ctx, projectID, root, policy, key, createdDir)
+		return c.admitIndexStoreLocked(ctx, projectID, root, rootPhys, watchPhys, policy, key, createdDir)
 	})
 }
 
 // admitIndexStoreLocked runs with treeLifecycle read-locked.
-func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string, root Root, policy walkPolicy, key, createdDir string) (*indexStore, storeAdmission, error) {
+func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string, root Root, rootPhys, watchPhys string, policy walkPolicy, key, createdDir string) (*indexStore, storeAdmission, error) {
 	if c.fenced[rootBinding{projectID, root.Path}] > 0 {
 		return nil, storeAdmission{}, pagedview.ErrExpired
 	}
@@ -241,7 +247,7 @@ func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string
 		return nil, storeAdmission{gate: gate}, nil
 	}
 	s := &indexStore{stores: c, structureFile: structureFile, storeCore: storeCore{
-		instance: pageCacheSerial.Add(1), projectID: projectID, root: root, file: file,
+		instance: pageCacheSerial.Add(1), projectID: projectID, root: root, rootPhys: rootPhys, watchPhys: watchPhys, file: file,
 		full: true, lastUsed: time.Now(), policy: policy,
 	}}
 	s.invalidateObservationsLocked(nil)

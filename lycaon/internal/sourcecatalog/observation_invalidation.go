@@ -32,8 +32,9 @@ func (s *indexStore) invalidateObservationsLocked(paths []string) {
 		normalized, valid := reconciliationPaths(s.root, paths)
 		paths = nil
 		if valid {
+			rootKey := s.rootKey()
 			for _, rel := range normalized {
-				if validateObservationDirectory(s.root, rel) == nil {
+				if validateObservationDirectoryInMemory(s.root, rootKey, rel) == nil {
 					paths = append(paths, rel)
 				}
 			}

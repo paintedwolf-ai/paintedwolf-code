@@ -393,7 +393,11 @@ func (c *TreeStores) summaryStore(ctx context.Context, projectID string, root Ro
 		return nil, err
 	}
 	root = cleaned[0]
-	c.places.registerRoot(root)
+	rootPhys, _ := c.resolvePhysicalDir(root.Path)
+	watchPhys := rootPhys
+	if watchRoot := root.watchRoot(); watchRoot != root.Path {
+		watchPhys, _ = c.resolvePhysicalDir(watchRoot)
+	}
 	policy := c.policyFor(ctx, root.Path)
 	if err := policy.scope.Err(); err != nil {
 		return nil, err
@@ -426,7 +430,7 @@ func (c *TreeStores) summaryStore(ctx context.Context, projectID string, root Ro
 		}
 		s := &summaryStore{
 			storeCore: storeCore{
-				projectID: projectID, root: root, file: file,
+				projectID: projectID, root: root, rootPhys: rootPhys, watchPhys: watchPhys, file: file,
 				full: true, lastUsed: time.Now(), policy: policy,
 			},
 			scope: scope,
