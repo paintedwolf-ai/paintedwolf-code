@@ -347,10 +347,18 @@ func (s *HostDocumentStore) ListDir(ctx context.Context, target pythonruntime.Ca
 	out := make([]pythonruntime.DirEntry, 0, len(entries))
 	for _, e := range entries {
 		child := path.Join(rel, e.Name())
-		if e.Type()&os.ModeSymlink != 0 && root.AdmitListLink != nil {
-			if root.AdmitListLink(child) != nil {
-				continue
-			}
+		if root.AdmitPath != nil && root.AdmitPath(ctx, child, false, e.IsDir()) != nil {
+			continue
+		}
+		link := e.Type()&os.ModeSymlink != 0 && root.AdmitListLink != nil
+		if link && root.AdmitListLink(child) != nil {
+			continue
+		}
+		// The listing tells each entry's mode, and whether a link leads anywhere.
+		if err := pathreads.From(ctx).Entry(filepath.Join(root.Dir, filepath.FromSlash(child))); err != nil {
+			return nil, pythonruntime.ErrnoEIO
+		}
+		if link {
 			if _, statErr := readRoot.Stat(filepath.FromSlash(child), true, nil); statErr != nil {
 				if errors.Is(statErr, fs.ErrNotExist) ||
 					errors.Is(statErr, fseffect.ErrSymlink) ||
@@ -359,9 +367,6 @@ func (s *HostDocumentStore) ListDir(ctx context.Context, target pythonruntime.Ca
 				}
 				return nil, mapOSErrno(statErr)
 			}
-		}
-		if root.AdmitPath != nil && root.AdmitPath(ctx, child, false, e.IsDir()) != nil {
-			continue
 		}
 		info, ierr := e.Info()
 		var mode fs.FileMode

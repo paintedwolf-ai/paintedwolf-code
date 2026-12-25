@@ -156,8 +156,8 @@ var agentDoors = []invariants.Invariant{{
 	Name:    "read-only-commands-read-through-bound-paths",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/tools/projectpaths", "BoundPath"), invariants.Func("internal/pathreads", "WithObserver")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/tools/native/search/walk.go:walker.readRoot", Reason: "opens a project root to hold it; folders and files below it are bound and report themselves"},
-		{Key: "internal/tools/native/search/worktree_catalog.go:worktreeIdentityMemo.resolveDir", Reason: "chooses which index describes a file that is already reported; the result does not depend on it"},
+		{Key: "internal/tools/native/search/walk.go:readRoot", Reason: "opens a project root to hold it; folders and files below it are bound and report themselves"},
+		{Key: "internal/tools/native/search/worktree_catalog.go:resolveDir", Reason: "chooses which index describes a file that is already reported; the result does not depend on it"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, readOnlyCommandPackages...) {

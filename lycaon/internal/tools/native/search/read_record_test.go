@@ -26,7 +26,7 @@ func TestARecordOfReadsKnowsEveryChangeThatAltersTheResult(t *testing.T) {
 		{"rg", "-c", "alpha"},
 		{"find", "docs"},
 		{"find", "docs", "-type", "f", "-size", "+1c"},
-		{"find", "docs", "-perm", "-u+x"},
+		{"find", "docs", "-perm", "-100"},
 		{"find", ".", "-name", "*.txt"},
 		{"tree", "docs"},
 		{"tree", "--gitignore"},
