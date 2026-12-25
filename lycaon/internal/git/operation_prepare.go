@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -345,6 +346,11 @@ func (p *preparedOperation) rehearseResult(effect gitstate.Effect, repo gitrepo.
 	indexAfter, err := readOperationIndex(effect, scratch, hermeticOpts(0))
 	if err != nil {
 		return err
+	}
+	// Conflicts that already stood are not the result of a command that failed.
+	if code != 0 && before.Head == after.Head && maps.Equal(indexBefore, indexAfter) {
+		p.result.Status = OperationFailed
+		return nil
 	}
 	p.written, err = p.writtenPaths(effect, repo.Root, scratch, indexBefore, indexAfter, after)
 	if err != nil {

@@ -19,17 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-type commitFailBackend struct {
-	Backend
-}
-
-func (b commitFailBackend) Commit(ctx context.Context, projectDir string, opts git.GitCommitOpts) (string, error) {
-	if len(opts.Paths) > 0 {
-		_, _ = b.Operate(ctx, projectDir, git.OperationRequest{Kind: "add", Paths: opts.Paths})
-	}
-	return "", git.NewCommitFailed([]byte("pre-commit blocked\n"), 1)
-}
-
 type stubOperateBackend struct {
 	Backend
 	fn func(ctx context.Context, projectDir string, req git.OperationRequest) (git.OperationResult, error)
@@ -136,29 +125,28 @@ func TestCommitLeavesUnrelatedStagedWorkUntouchedAndSupportsAmend(t *testing.T) 
 	}
 }
 
-func TestConflictAndHookFailureOutcomesReportActualEffects(t *testing.T) {
+func TestConflictAndFailedCommitOutcomesReportActualEffects(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.git("reset", "--hard", "HEAD")
 	h.git("clean", "-fd")
 
-	origGit := h.owners.Git
-	h.owners.Git = commitFailBackend{Backend: origGit}
-	h.write("hooked.txt", "hooked\n")
+	h.write("refused.txt", "refused\n")
+	h.write(".git/refs/heads/main.lock", "")
 	headBefore := strings.TrimSpace(h.git("rev-parse", "HEAD"))
-	failedCommit := h.exec("git", "commit", "-m", "should fail", "--", "hooked.txt")
-	h.owners.Git = origGit
-	if failedCommit.err != nil || failedCommit.result.Status == 0 || failedCommit.result.EffectCertainty != toolcontract.EffectCompleted {
-		t.Fatalf("hook failure result = %+v err=%v stderr=%q", failedCommit.result, failedCommit.err, failedCommit.stderr)
+	failedCommit := h.exec("git", "commit", "-m", "should fail", "--", "refused.txt")
+	testutil.FailErr(t, "free the branch", os.Remove(filepath.Join(h.root, ".git", "refs", "heads", "main.lock")))
+	if failedCommit.err != nil || failedCommit.result.Status == 0 || failedCommit.result.EffectCertainty != toolcontract.EffectNone {
+		t.Fatalf("failed commit result = %+v err=%v stderr=%q", failedCommit.result, failedCommit.err, failedCommit.stderr)
 	}
-	if !strings.Contains(failedCommit.stderr, "pre-commit blocked") {
-		t.Fatalf("missing hook stderr: %q", failedCommit.stderr)
+	if !strings.Contains(failedCommit.stderr, "main.lock") {
+		t.Fatalf("stderr does not say why Git refused: %q", failedCommit.stderr)
 	}
 	if gotHead := strings.TrimSpace(h.git("rev-parse", "HEAD")); gotHead != headBefore {
-		t.Fatalf("HEAD moved despite hook failure: %s vs %s", gotHead, headBefore)
+		t.Fatalf("HEAD moved despite the failure: %s vs %s", gotHead, headBefore)
 	}
-	if staged := strings.TrimSpace(h.git("diff", "--cached", "--name-only")); staged != "hooked.txt" {
-		t.Fatalf("index effect not preserved: %q", staged)
+	if staged := strings.TrimSpace(h.git("diff", "--cached", "--name-only")); staged != "" {
+		t.Fatalf("a failed commit staged %q", staged)
 	}
 	h.git("reset", "--hard", "HEAD")
 	h.git("clean", "-fd")
@@ -402,7 +390,7 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 		},
 		{
 			name: "failed", status: git.OperationFailed, diag: "stash failed", exitCode: 2,
-			wantStatus: 2, wantEffect: toolcontract.EffectNone, wantStderr: "stash failed",
+			wantStatus: 2, wantEffect: toolcontract.EffectUnknown, wantStderr: "stash failed",
 		},
 		{
 			name: "undeclared_status_fails_with_unknown_effect", status: git.OperationStatus("undeclared"),
@@ -421,12 +409,14 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 				fn: func(_ context.Context, _ string, req git.OperationRequest) (git.OperationResult, error) {
 					actions = append(actions, req.Action)
 					return git.OperationResult{
-						Available:   true,
-						Status:      tc.status,
-						Attempted:   true,
-						ExitCode:    tc.exitCode,
-						Diagnostics: tc.diag,
-						Before:      git.RepositoryState{Stash: "deadbeefcafe"},
+						Available:     true,
+						Status:        tc.status,
+						Attempted:     true,
+						ExitCode:      tc.exitCode,
+						Diagnostics:   tc.diag,
+						Before:        git.RepositoryState{Stash: "deadbeefcafe"},
+						After:         git.RepositoryState{Stash: "deadbeefcafe"},
+						AfterObserved: true,
 					}, nil
 				},
 			}
