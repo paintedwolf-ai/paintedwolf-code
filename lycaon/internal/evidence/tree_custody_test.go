@@ -39,3 +39,25 @@ func TestTreeCustodyCoversItsFilesUntilALaterWholeFileRecord(t *testing.T) {
 		t.Fatalf("tree custody lost in the store round trip: %+v", decoded.Custody)
 	}
 }
+
+func TestProjectRootCustodyDoesNotBleedOntoWindowsDriveKeys(t *testing.T) {
+	const origin = "https://git.example.test/org/repo.git"
+	rootTree := Record{Handle: "http_response#1", Kind: "http_response", Shape: ShapeSurfaceSnapshot, SourceTool: "command", Path: ".", Custody: FileCustody{External: true, Tree: true}}
+	rootTree.touchURL(origin)
+	rootTree.SetCustodySeq(1)
+	ledger := AssembleLedger([]Record{rootTree})
+
+	for path, held := range map[string]bool{
+		"notes.md":       true,
+		"sub/a.txt":      true,
+		"C:/temp/a.txt":  false,
+		"C:/a.txt":       false,
+		"/tmp/a.txt":     false,
+		"@scratch/a.txt": false,
+	} {
+		urls := ExternalCustodyURLs(ledger, []string{path})
+		if got := slices.Equal(urls, []string{origin}); got != held {
+			t.Errorf("%s: custody %v, want held=%v", path, urls, held)
+		}
+	}
+}
