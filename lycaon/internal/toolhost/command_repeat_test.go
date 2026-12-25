@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/pathreads"
+	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -182,5 +183,54 @@ func TestRepeatedCommandTellsWhatItsResultDependsOn(t *testing.T) {
 				t.Fatalf("depends on %s, want %s", got, want)
 			}
 		})
+	}
+}
+
+// A repeated test run sees the edit that ended its last run's answer, and knows
+// every file that a later edit could change it through.
+func TestRepeatedPytestFollowsWhatItImports(t *testing.T) {
+	image, err := portablepython.DiscoverImageDir()
+	if err != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" {
+		t.Skip("staged portable Python image unavailable")
+	}
+	testutil.FailErr(t, "discover portable Python image", err)
+	service, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
+	testutil.FailErr(t, "open portable Python", err)
+	t.Cleanup(func() { testutil.FailErr(t, "close portable Python", service.Close(t.Context())) })
+	f := newRepeatFixture(t)
+	f.Runtime.PortablePython = &portablePythonRunner{service: service, boundary: f.Boundary}
+	root, err := filepath.EvalSymlinks(f.Dir)
+	testutil.FailErr(t, "resolve folder", err)
+	write := func(name, content string) {
+		t.Helper()
+		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(root, name), []byte(content), 0o600))
+	}
+	write("answer.py", "value = 41\n")
+	write("test_answer.py", "from answer import value\n\ndef test_answer():\n    assert value == 42\n")
+	var digests []string
+	for run, status := range []int{1, 0} {
+		before := folderContent(t, f.Dir)
+		var reads pathreads.Set
+		ran := f.repeat(t, pathreads.WithObserver(t.Context(), reads.Add), "pytest -q test_answer.py")
+		if ran.Outcome != commandrun.OutcomeCompleted || ran.Result == nil || ran.Result.ExitStatus != status {
+			t.Fatalf("run %d = %+v, want exit status %d", run, ran, status)
+		}
+		digests = append(digests, ran.Result.StdoutDigest)
+		if !reads.Complete() {
+			t.Error("the record of reads is not complete")
+		}
+		// conftest.py is not there; pytest would read it if it were.
+		for _, name := range []string{"answer.py", "test_answer.py", "conftest.py"} {
+			if !reads.Written(filepath.Join(root, name)) {
+				t.Errorf("run %d does not follow %s", run, name)
+			}
+		}
+		if after := folderContent(t, f.Dir); !slices.EqualFunc(before, after, bytes.Equal) {
+			t.Errorf("run %d changed the folder", run)
+		}
+		write("answer.py", "value = 42\n")
+	}
+	if digests[0] == digests[1] {
+		t.Error("a failing and a passing run have the same output digest")
 	}
 }
