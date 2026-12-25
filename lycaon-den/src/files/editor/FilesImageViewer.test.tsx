@@ -82,7 +82,7 @@ describe("FilesImageViewer workspace binding", () => {
     const image = await screen.findByTestId("files-image-img");
     expect(image.getAttribute("src")).toBe("blob:image-1");
     applyFilesBufferLoad("p1", buffer.key, {
-      file_id: "", version_id: "", workspace_id: "workspace-1", workspace_kind: "project",
+      file_id: buffer.fileId!, version_id: "", workspace_id: "workspace-1", workspace_kind: "project",
       path: "logo.png", content: "", binary: true, over_limit: false, writable: true,
       size_bytes: 100, mime: "image/png",
     });
@@ -118,7 +118,7 @@ describe("FilesImageViewer workspace binding", () => {
     fireEvent.keyDown(viewport, { key: "ArrowDown" });
     expect(viewport.scrollTop).toBe(40);
     applyFilesBufferLoad("p1", buffer.key, {
-      file_id: "", version_id: "", workspace_id: "workspace-1", workspace_kind: "project",
+      file_id: buffer.fileId!, version_id: "", workspace_id: "workspace-1", workspace_kind: "project",
       path: "logo.png", content: "", binary: true, over_limit: false, writable: true,
       size_bytes: 100, mime: "image/png",
     });

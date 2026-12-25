@@ -34,10 +34,10 @@ function openLoaded(path: string, content: string, sha = "sha-a") {
     intent: "permanent",
     rootId: "r1",
     rootLabel: "repo",
-    path,
+    fileId: `file-${path}`, path,
   });
   applyFilesBufferLoad(PROJECT, key, {
-    file_id: "",
+    file_id: `file-${path}`,
     version_id: "",
     workspace_id: "workspace-1",
     workspace_kind: "project",
@@ -272,7 +272,7 @@ describe("buffer-live lifecycle + divergence", () => {
     expect(buf).toBeTruthy();
     expect(buf!.dirty).toBe(true);
     expect(filesBufferText(buf!)).toBe("latest dirty body");
-    expect(state.byKey[key]).toBeUndefined();
+    expect(state.order).toEqual([key]);
   });
 
   it("keeps the tab of a document that stayed behind", () => {
@@ -301,14 +301,20 @@ describe("buffer-live lifecycle + divergence", () => {
     expect(Object.fromEntries(open)).toEqual(Object.fromEntries(Object.entries(after).map(([file, path]) => [`typed in ${file}`, path])));
   });
 
-  it("closes the tab whose document gave way to the arriving file", () => {
-    openLoaded("b.ts", "saved b");
-    applyFilesBufferDraft(PROJECT, openLoaded("a.ts", "saved a"), "typed in a");
-    applyBufferSourceChanged(PROJECT, evt({ op: "rename", path: "b.ts", from_path: "a.ts" }));
+  it.each([
+    { name: "a file", files: ["b.ts", "a.ts"], rename: { path: "b.ts", from_path: "a.ts" } },
+    { name: "a folder", files: ["lib/c.ts", "src/c.ts"], rename: { path: "lib", from_path: "src", is_dir: true } },
+  ])("gives the tab at a taken place to $name that arrives", ({ files, rename }) => {
+    const [taken, arriving] = files as [string, string];
+    openLoaded(taken, "saved there");
+    const key = openLoaded(arriving, "saved");
+    applyFilesBufferDraft(PROJECT, key, "typed");
+    applyBufferSourceChanged(PROJECT, evt({ op: "rename", ...rename }));
 
     const state = projectFilesState(PROJECT);
-    expect(state.order).toHaveLength(1);
-    expect(Object.values(state.byKey).map((buf) => [buf.path, filesBufferText(buf)])).toEqual([["b.ts", "typed in a"]]);
+    expect(state.order).toEqual([key]);
+    expect(state.byKey[key]!.path).toBe(taken);
+    expect(filesBufferText(state.byKey[key]!)).toBe("typed");
   });
 
   it("moves a dirty buffer to the destination root", () => {
@@ -319,9 +325,7 @@ describe("buffer-live lifecycle + divergence", () => {
       evt({ op: "rename", root_id: "r2", path: "moved.ts", from_root_id: "r1", from_path: "src/old.ts" }),
     );
 
-    const state = projectFilesState(PROJECT);
-    expect(state.byKey[key]).toBeUndefined();
-    const [moved] = Object.values(state.byKey);
+    const moved = projectFilesState(PROJECT).byKey[key];
     expect(moved).toMatchObject({ rootId: "r2", path: "moved.ts", dirty: true });
     expect(filesBufferText(moved!)).toBe("unsaved");
   });

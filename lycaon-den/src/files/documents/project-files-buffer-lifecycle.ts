@@ -292,6 +292,9 @@ export type FilesBufferRelease = "released" | "superseded" | "restored";
 export const FILES_CLOSE_FAILED_MESSAGE =
   "Couldn't close this tab safely, so it was kept open with its draft. Close it again to retry.";
 
+export const FILES_PLACE_TAKEN_MESSAGE =
+  "Another file is at this place now, and your latest edits couldn't be sent. This tab stays open so you can copy them.";
+
 type ClosingBuffer = {
   buffer: FileBuffer;
   released: Promise<FilesBufferRelease>;
@@ -368,7 +371,7 @@ async function releaseClosedBuffer(
   discard: boolean,
 ): Promise<FilesBufferRelease> {
   try {
-    if (discard) await discardEditorDocument(projectId, buffer);
+    if (discard && !editorReplica(buffer.documentId)?.gone) await discardEditorDocument(projectId, buffer);
     return (await evictEditorDocument(buffer.documentId)) ? "released" : "superseded";
   } catch {
     return restoreClosedBuffer(projectId, buffer, index) ? "restored" : "superseded";
@@ -392,6 +395,8 @@ export function closeFilesBuffer(
   const buffer = state.byKey[key];
   if (!buffer) return null;
   if (buffer.dirty && !isWorkerFileBuffer(buffer) && !buffer.documentId) return null;
+  const replica = editorReplica(buffer.documentId);
+  if (!options.discardDraft && replica?.gone && replica.pendingCount) return null;
   const discard = options.discardDraft === true && buffer.dirty && buffer.documentId != null;
   if (buffer.dirty && buffer.documentId && !discard) scheduleEditorDocumentDraft(projectId, buffer);
   const index = state.order.indexOf(key);
@@ -411,6 +416,30 @@ export function closeFilesBuffer(
   };
   closing.add(entry);
   return entry.released;
+}
+
+/**
+ * Closes a tab whose place another file took, once the host has everything typed
+ * in it. A tab whose text can't be sent stays open and says why.
+ */
+export async function closeReplacedFilesBuffer(projectId: string, key: FileBufferKey): Promise<void> {
+  flushFilesDraftSyncFor(projectId, key);
+  const buffer = projectFilesState(projectId).byKey[key];
+  if (!buffer) return;
+  const { rootId, path } = buffer;
+  const replica = editorReplica(buffer.documentId);
+  let sent = !buffer.dirty && !replica?.dirty;
+  if (!sent && replica) {
+    scheduleEditorDocumentDraft(projectId, buffer);
+    sent = await flushEditorDocumentDraft(buffer.documentId).then(() => true, () => false);
+  }
+  const current = projectFilesState(projectId).byKey[key];
+  if (!current || current.rootId !== rootId || current.path !== path) return;
+  if (sent && closeFilesBuffer(projectId, key)) return;
+  setFilesStore(projectId, (state) => {
+    const kept = state.byKey[key];
+    if (kept) kept.closeError = FILES_PLACE_TAKEN_MESSAGE;
+  });
 }
 
 /** Closes many keys, stopping at the first that cannot close; the aim follows each. */

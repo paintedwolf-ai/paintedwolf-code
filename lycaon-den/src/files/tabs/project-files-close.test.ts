@@ -16,9 +16,11 @@ import {
 } from "../documents/editor-document.ts";
 import { connectFilesEditorDocuments } from "../documents/files-document-opening.ts";
 import { applyFilesBufferDraft, applyFilesBufferEditorDocument, applyFilesBufferLoad } from "../documents/project-files-buffer-io.ts";
-import { closeFilesBuffer, closeFilesBuffers, FILES_CLOSE_FAILED_MESSAGE, openFilesBuffer, prepareFilesRootDetach, resetProjectFilesForTests, type FilesBufferRelease } from "../documents/project-files-buffer-lifecycle.ts";
+import { closeFilesBuffer, closeFilesBuffers, FILES_CLOSE_FAILED_MESSAGE, FILES_PLACE_TAKEN_MESSAGE, openFilesBuffer, prepareFilesRootDetach, resetProjectFilesForTests, type FilesBufferRelease } from "../documents/project-files-buffer-lifecycle.ts";
 import { focusedFilesBufferKey, setFilesActiveBuffer } from "../documents/project-files-buffers.ts";
 import { projectFilesState } from "../documents/files-buffer-state.ts";
+import { applyBufferSourceChanged } from "../documents/buffer-live.ts";
+import { LycaonApiError } from "../../api/http.ts";
 import type { FileBufferKey } from "../components/project-files-model.ts";
 
 vi.mock("../../platform/connection/client-identity.ts", () => ({
@@ -63,14 +65,14 @@ function open(path: string): FileBufferKey {
     intent: "permanent",
     rootId: "root-1",
     rootLabel: "repo",
-    path,
+    fileId: `file-${path}`, path,
   });
 }
 
 async function openJoined(path: string): Promise<FileBufferKey> {
   const key = open(path);
   applyFilesBufferLoad(PROJECT, key, {
-    file_id: "",
+    file_id: `file-${path}`,
     version_id: "",
     workspace_id: "workspace-1",
     workspace_kind: "project",
@@ -206,7 +208,7 @@ describe("closing files tabs", () => {
     const a = await openJoined("a.ts");
     const b = open("b.ts");
     applyFilesBufferLoad(PROJECT, b, {
-      file_id: "",
+      file_id: "file-b.ts",
       version_id: "",
       workspace_id: "workspace-1",
       workspace_kind: "project",
@@ -355,7 +357,7 @@ describe("closing files tabs", () => {
   it("discards a draft that never reached a host document and closes", async () => {
     const b = open("b.ts");
     applyFilesBufferLoad(PROJECT, b, {
-      file_id: "",
+      file_id: "file-b.ts",
       version_id: "",
       workspace_id: "workspace-1",
       workspace_kind: "project",
@@ -372,5 +374,45 @@ describe("closing files tabs", () => {
     expect(closeFilesBuffer(PROJECT, b, { discardDraft: true })).not.toBeNull();
 
     expect(projectFilesState(PROJECT).order).toEqual([]);
+  });
+
+  describe("a tab whose place another file takes", () => {
+    /** Opens both files, types in the one at the destination and moves the other there. */
+    async function moveOntoTypedTab(submit: (project: string, id: string, request: SubmitEditorDocumentUpdateRequest) => Promise<unknown>) {
+      connect({ submitEditorDocumentUpdate: submit });
+      const arriving = await openJoined("a.ts");
+      const taken = await openJoined("b.ts");
+      required(editorReplica(documentId("b.ts"))).replaceLocal("typed in b");
+      applyFilesBufferDraft(PROJECT, taken, "typed in b");
+      applyBufferSourceChanged(PROJECT, "project", {
+        root_id: "root-1", op: "rename", path: "b.ts", from_path: "a.ts", origin: "external", changed_at: "2026-10-11T00:00:00Z",
+      });
+      expect(projectFilesState(PROJECT).byKey[arriving]!.path).toBe("b.ts");
+      return { arriving, taken };
+    }
+
+    it("closes once the host has what was typed there", async () => {
+      const sending = deferred();
+      const { arriving, taken } = await moveOntoTypedTab(async (project, id, request) => {
+        await sending.promise;
+        return fixture(id.slice("document-".length)).submit(project, id, request);
+      });
+      expect(projectFilesState(PROJECT).order).toEqual([arriving, taken]);
+
+      sending.resolve();
+      await vi.waitFor(() => expect(projectFilesState(PROJECT).order).toEqual([arriving]));
+      expect(fixture("b.ts").text.toString()).toBe("typed in b");
+    });
+
+    it("stays with the typed text when the host has ended its document", async () => {
+      const { arriving, taken } = await moveOntoTypedTab(async () => { throw new LycaonApiError("No document", 404, "editor_document_not_found"); });
+      await vi.waitFor(() => expect(projectFilesState(PROJECT).byKey[taken]!.closeError).toBe(FILES_PLACE_TAKEN_MESSAGE));
+
+      expect(projectFilesState(PROJECT).order).toEqual([arriving, taken]);
+      expect(required(editorReplica(documentId("b.ts"))).text.toString()).toBe("typed in b");
+      expect(closeFilesBuffer(PROJECT, taken)).toBeNull();
+      expect(await closeFilesBuffer(PROJECT, taken, { discardDraft: true })).toBe("released");
+      expect(projectFilesState(PROJECT).order).toEqual([arriving]);
+    });
   });
 });

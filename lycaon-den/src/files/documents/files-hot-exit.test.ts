@@ -131,10 +131,10 @@ describe("Files hot exit", () => {
 
   it("persists the tab the reader aimed at while the previous one stays painted", async () => {
     const painted = openFilesBuffer(projectId, {
-      rootId: "root-1", rootLabel: "repo", path: "a.txt", intent: "permanent",
+      rootId: "root-1", rootLabel: "repo", fileId: "file-a.txt", path: "a.txt", intent: "permanent",
     });
     applyFilesBufferLoad(projectId, painted, {
-      file_id: "", version_id: "", workspace_id: "workspace-1", workspace_kind: "project",
+      file_id: "file-a.txt", version_id: "", workspace_id: "workspace-1", workspace_kind: "project",
       path: "a.txt", content: "a", over_limit: false, writable: true, binary: false,
       size_bytes: 1, sha256: "sha-a",
     });
@@ -183,9 +183,9 @@ describe("Files hot exit", () => {
   });
 
   it.each(["utf-16le", "utf-16be"] as const)("restores the human-selected %s byte order", async (encoding) => {
-    const key = openFilesBuffer(projectId, { rootId: "root-1", rootLabel: "repo", path: "wide.txt", intent: "permanent" });
+    const key = openFilesBuffer(projectId, { rootId: "root-1", rootLabel: "repo", fileId: "file-wide.txt", path: "wide.txt", intent: "permanent" });
     applyFilesBufferLoad(projectId, key, {
-      file_id: "", version_id: "", workspace_id: "workspace-1", workspace_kind: "project",
+      file_id: "file-wide.txt", version_id: "", workspace_id: "workspace-1", workspace_kind: "project",
       path: "wide.txt", content: "hello", binary: false, over_limit: false, writable: true,
       size_bytes: 10, encoding, sha256: "sha",
     });

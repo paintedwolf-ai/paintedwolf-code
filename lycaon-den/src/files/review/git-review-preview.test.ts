@@ -11,8 +11,8 @@ beforeEach(resetProjectFilesForTests);
 
 describe("immutable Git file preview", () => {
   it("opens separate commit comparisons while preserving a working draft", () => {
-    const live = openFilesBuffer("p1", { rootId: "r1", rootLabel: "Root", path: "src/app.ts", intent: "permanent" });
-    applyFilesBufferLoad("p1", live, { file_id: "", version_id: "", workspace_id: "workspace", workspace_kind: "project", path: "src/app.ts", content: "base", binary: false, over_limit: false, writable: true, size_bytes: 4, sha256: "base" });
+    const live = openFilesBuffer("p1", { rootId: "r1", rootLabel: "Root", fileId: "file-src/app.ts", path: "src/app.ts", intent: "permanent" });
+    applyFilesBufferLoad("p1", live, { file_id: "file-src/app.ts", version_id: "", workspace_id: "workspace", workspace_kind: "project", path: "src/app.ts", content: "base", binary: false, over_limit: false, writable: true, size_bytes: 4, sha256: "base" });
     applyFilesBufferDraft("p1", live, "unsaved work");
     const review = gitReview();
     const comparison = sourceReaderFixture().comparison(gitReviewComparison());

@@ -51,11 +51,11 @@ describe("FilesEditor", () => {
       intent: "permanent",
       rootId: "r1",
       rootLabel: "repo",
-      path: "big.bin",
+      fileId: "file-big.bin", path: "big.bin",
     });
     applyFilesBufferLoad(PROJECT, key, {
       ...PROJECT_SOURCE_IDENTITY,
-      file_id: "",
+      file_id: "file-big.bin",
       version_id: "",
       path: "big.bin",
       content: "",
@@ -139,11 +139,11 @@ describe("FilesEditor", () => {
       intent: "permanent",
       rootId: "r1",
       rootLabel: "repo",
-      path: "bomless.txt",
+      fileId: "file-bomless.txt", path: "bomless.txt",
     });
     applyFilesBufferLoad(PROJECT, key, {
       ...PROJECT_SOURCE_IDENTITY,
-      file_id: "",
+      file_id: "file-bomless.txt",
       version_id: "",
       path: "bomless.txt",
       content: "",
@@ -172,11 +172,11 @@ describe("FilesEditor", () => {
       intent: "permanent",
       rootId: "r1",
       rootLabel: "repo",
-      path: "ro.txt",
+      fileId: "file-ro.txt", path: "ro.txt",
     });
     applyFilesBufferLoad(PROJECT, key, {
       ...PROJECT_SOURCE_IDENTITY,
-      file_id: "",
+      file_id: "file-ro.txt",
       version_id: "",
       path: "ro.txt",
       content: "locked\n",
@@ -273,11 +273,11 @@ describe("FilesEditor", () => {
         intent: "permanent",
         rootId: "r1",
         rootLabel: "repo",
-        path: `${encoding}.txt`,
+        fileId: `file-${encoding}`, path: `${encoding}.txt`,
       });
       applyFilesBufferLoad(PROJECT, key, {
         ...PROJECT_SOURCE_IDENTITY,
-        file_id: "",
+        file_id: `file-${encoding}`,
         version_id: "",
         path: `${encoding}.txt`,
         content: "hello\n",
@@ -379,7 +379,7 @@ describe("bars above the editor", () => {
     const buf = loadedBuffer();
     applyFilesBufferLoad(PROJECT, buf.key, {
       ...PROJECT_SOURCE_IDENTITY,
-      file_id: "",
+      file_id: buf.fileId!,
       version_id: "",
       content: "hello\n",
       sha256: "sha-bars",

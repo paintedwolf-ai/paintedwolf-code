@@ -309,7 +309,7 @@ describe("FilesEditor", () => {
 
   it.each([false, true])("restores relative view state after late replica adoption unless navigation intervened (%s)", async (navigated) => {
     const content = "first\nsecond\nthird\nlast\n";
-    openFilesBuffer(PROJECT, { rootId: "r1", rootLabel: "repo", path: "resumed.ts", documentId: "resumed-doc", intent: "permanent" });
+    openFilesBuffer(PROJECT, { rootId: "r1", rootLabel: "repo", fileId: "file-resumed.ts", path: "resumed.ts", documentId: "resumed-doc", intent: "permanent" });
     const buf = loadedBuffer({ path: "resumed.ts", content });
     const fixture = new DocumentFixture(content, { id: "resumed-doc", project_id: PROJECT, root_id: buf.rootId, path: buf.path,
       file_id: buf.fileId ?? "", base_sha256: buf.baseSha256! });
@@ -545,7 +545,7 @@ describe("FilesEditor", () => {
     flush();
     applyFilesBufferLoad(PROJECT, buf.key, {
       ...PROJECT_SOURCE_IDENTITY,
-      file_id: "",
+      file_id: "file-resumed.ts",
       version_id: "",
       path: buf.path,
       content: "line1\nline2\nline3 target\nline4\n",

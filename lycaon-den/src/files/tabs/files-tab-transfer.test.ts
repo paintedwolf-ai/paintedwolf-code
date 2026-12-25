@@ -61,9 +61,9 @@ function deferred<T>() {
 
 const PROJECT = "handoff-project";
 function fixture() {
-  const key = openFilesBuffer(PROJECT, { rootId: "root", rootLabel: "Root", path: "draft.txt", intent: "permanent" });
+  const key = openFilesBuffer(PROJECT, { rootId: "root", rootLabel: "Root", fileId: "file-draft.txt", path: "draft.txt", intent: "permanent" });
   applyFilesBufferLoad(PROJECT, key, {
-    file_id: "", version_id: "", workspace_id: "workspace", workspace_kind: "project",
+    file_id: "file-draft.txt", version_id: "", workspace_id: "workspace", workspace_kind: "project",
     path: "draft.txt", content: "base", over_limit: false, writable: true,
     binary: false, size_bytes: 4, sha256: "base-sha",
   });

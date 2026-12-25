@@ -83,10 +83,11 @@ describe("ProjectFilesView stage chrome", () => {
         rootId: "r1",
         rootLabel: "repo",
         path: `src/file-${String(i).padStart(2, "0")}-very-long-name.ts`,
+        fileId: `file-${i}`,
       });
       applyFilesBufferLoad(PROJECT, key, {
         ...PROJECT_SOURCE_IDENTITY,
-        file_id: "",
+        file_id: `file-${i}`,
         version_id: "",
         path: `src/file-${String(i).padStart(2, "0")}-very-long-name.ts`,
         content: "x",
@@ -246,11 +247,11 @@ describe("ProjectFilesView stage chrome", () => {
         intent: "permanent",
         rootId: "r1",
         rootLabel: "repo",
-        path,
+        fileId: `file-${path}`, path,
       });
       applyFilesBufferLoad(PROJECT, key, {
         ...PROJECT_SOURCE_IDENTITY,
-        file_id: "",
+        file_id: `file-${path}`,
         version_id: "",
         path,
         content: "base",

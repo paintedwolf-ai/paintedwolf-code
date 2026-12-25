@@ -212,11 +212,11 @@ describe("ProjectFilesView stage chrome", () => {
       intent: "permanent",
       rootId: "r1",
       rootLabel: "repo",
-      path: "logo.png",
+      fileId: "file-logo.png", path: "logo.png",
     });
     applyFilesBufferLoad(PROJECT, key, {
       ...PROJECT_SOURCE_IDENTITY,
-      file_id: "",
+      file_id: "file-logo.png",
       version_id: "",
       path: "logo.png",
       content: "placeholder",
@@ -238,7 +238,7 @@ describe("ProjectFilesView stage chrome", () => {
 
     applyFilesBufferLoad(PROJECT, key, {
       ...PROJECT_SOURCE_IDENTITY,
-      file_id: "",
+      file_id: "file-logo.png",
       version_id: "",
       path: "logo.png",
       content: "",
@@ -261,7 +261,7 @@ describe("ProjectFilesView stage chrome", () => {
 
     applyFilesBufferLoad(PROJECT, key, {
       ...PROJECT_SOURCE_IDENTITY,
-      file_id: "",
+      file_id: "file-logo.png",
       version_id: "",
       path: "logo.png",
       content: "",

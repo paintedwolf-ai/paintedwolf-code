@@ -47,9 +47,9 @@ describe("source-events", () => {
   it("resync refreshes previews and preserves dirty buffers despite incomplete path lists", () => {
     const projectId = "resync-project";
     const keys = ["preview.bin", "draft.txt"].map((path) => {
-      const key = openFilesBuffer(projectId, { intent: "permanent", rootId: "r1", rootLabel: "repo", path });
+      const key = openFilesBuffer(projectId, { intent: "permanent", rootId: "r1", rootLabel: "repo", fileId: `file-${path}`, path });
       applyFilesBufferLoad(projectId, key, {
-        file_id: "", version_id: "", workspace_id: WORKSPACE, workspace_kind: "project",
+        file_id: `file-${path}`, version_id: "", workspace_id: WORKSPACE, workspace_kind: "project",
         path, content: "old", over_limit: false, writable: true, binary: path.endsWith(".bin"),
         size_bytes: 3, sha256: "old",
       });
@@ -137,10 +137,10 @@ describe("source-events", () => {
       intent: "permanent",
       rootId: "r1",
       rootLabel: "repo",
-      path: "a.ts",
+      fileId: "file-a.ts", path: "a.ts",
     });
     applyFilesBufferLoad(projectId, key, {
-      file_id: "",
+      file_id: "file-a.ts",
       version_id: "",
       workspace_id: WORKSPACE,
       workspace_kind: "project",
@@ -260,14 +260,14 @@ describe("source-events", () => {
   it("keeps an overlay buffer live and a root buffer untouched", () => {
     const projectId = "proj-two-views";
     const rootKey = openFilesBuffer(projectId, {
-      intent: "permanent", rootId: "r1", rootLabel: "repo", path: "a.ts",
+      intent: "permanent", rootId: "r1", rootLabel: "repo", fileId: "file-a.ts", path: "a.ts",
     });
     const overlayKey = openFilesBuffer(projectId, {
-      intent: "permanent", rootId: "r1", rootLabel: "repo", path: "a.ts", jobId: "job-1",
+      intent: "permanent", rootId: "r1", rootLabel: "repo", fileId: "file-a.ts", path: "a.ts", jobId: "job-1",
     });
     for (const key of [rootKey, overlayKey]) {
       applyFilesBufferLoad(projectId, key, {
-        file_id: "",
+        file_id: "file-a.ts",
         version_id: "",
         workspace_id: key === overlayKey ? "workspace-overlay" : "workspace-project",
         workspace_kind: key === overlayKey ? "worker" : "project",
