@@ -278,7 +278,7 @@ func (r *ProgramRuntime) interruptProgram(ctx context.Context, run *programRun, 
 	case <-ctx.Done():
 	case <-expired:
 	}
-	receipt, err := r.programReceipt(context.WithoutCancel(ctx), run.tc.Identity.SessionID, run.root.Identity.ProgramID, true)
+	receipt, err := recordedReceipt(context.WithoutCancel(ctx), r.Recorder, run.tc.Identity.SessionID, run.root.Identity.ProgramID, true)
 	if err != nil {
 		slog.WarnContext(ctx, "how an interrupted program ended cannot be read", "program_id", run.root.Identity.ProgramID, "error", err)
 		return tools.ProgramReceipt{}
@@ -328,17 +328,17 @@ func recordDetachedEffects(ctx context.Context, effects tools.ProgramEffectSink,
 // a program whose live result the host no longer holds, such as one a restart
 // interrupted. A program without receipts returns tools.ErrProgramUnreported.
 func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID string) (tools.ProgramReceipt, error) {
-	return r.programReceipt(ctx, sessionID, programID, false)
-}
-
-// programReceipt reads a program's receipts. With interrupted set, the host has
-// just interrupted it, so receipts that record no end are of an interruption.
-// Without it they are of no known end, and have no result.
-func (r *ProgramRuntime) programReceipt(ctx context.Context, sessionID, programID string, interrupted bool) (tools.ProgramReceipt, error) {
 	if r == nil || r.Recorder == nil {
 		return tools.ProgramReceipt{}, fmt.Errorf("%w: command program runtime is not configured", tools.ErrProgramUnreported)
 	}
-	projection, err := r.Recorder.ProjectProgram(ctx, sessionID, programID, receiptNonzeroExecutions)
+	return recordedReceipt(ctx, r.Recorder, sessionID, programID, false)
+}
+
+// recordedReceipt reads a program's receipts. With interrupted set, the host has
+// just interrupted it, so receipts that record no end are of an interruption.
+// Without it they are of no known end, and have no result.
+func recordedReceipt(ctx context.Context, recorder *invocation.SQLRecorder, sessionID, programID string, interrupted bool) (tools.ProgramReceipt, error) {
+	projection, err := recorder.ProjectProgram(ctx, sessionID, programID, receiptNonzeroExecutions)
 	if errors.Is(err, invocation.ErrProgramNotFound) {
 		return tools.ProgramReceipt{}, fmt.Errorf("%w: %w", tools.ErrProgramUnreported, err)
 	}
@@ -346,7 +346,7 @@ func (r *ProgramRuntime) programReceipt(ctx context.Context, sessionID, programI
 		return tools.ProgramReceipt{}, err
 	}
 	if projection.Program.State == api.CommandProgramStateCompleted {
-		pending, err := r.Recorder.ProgramPublicationPending(ctx, sessionID, programID)
+		pending, err := recorder.ProgramPublicationPending(ctx, sessionID, programID)
 		if err != nil {
 			return tools.ProgramReceipt{}, err
 		}
