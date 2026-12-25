@@ -297,7 +297,7 @@ class CF04SidecarClient:
             "operation_id": operation_id, "root_id": root_id, "assessment_token": "", "remove_extensions": [], "force": force,
         })
         deadline = time.monotonic() + max_wait_s
-        while isinstance(answer.json_body, dict) and answer.json_body.get("progress") and time.monotonic() < deadline:
+        while root_removal_answered(answer) and answer.json_body.get("progress") and time.monotonic() < deadline:
             time.sleep(0.05)
             answer = self.raw_call("GET", f"{path}/{operation_id}")
         return answer
@@ -386,8 +386,12 @@ def count_workspace_live_watchers(workspace_payload: dict[str, object]) -> dict[
     }
 
 
+def root_removal_answered(answer: HTTPResponse) -> bool:
+    return answer.status in (200, 202) and isinstance(answer.json_body, dict)
+
+
 def root_detached(answer: HTTPResponse) -> bool:
-    return isinstance(answer.json_body, dict) and answer.json_body.get("root_state") == "removed"
+    return root_removal_answered(answer) and answer.json_body.get("root_state") == "removed"
 
 
 def wait_root_watch_state(

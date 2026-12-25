@@ -45,16 +45,11 @@ func TestProjectRemovalRetiresScansOnlyAfterLastAttachment(t *testing.T) {
 			}))
 			remove := func(p wire.Project) {
 				t.Helper()
+				req := wire.ProjectRemovalRequest{OperationID: uuid.NewString()}
 				if mutation == "detach" {
-					url := "/v1/projects/" + p.ID + "/roots/" + p.Roots[0].ID
-					response := httptest.NewRecorder()
-					srv.ServeHTTP(response, contractfixture.NewAuthedRequest(http.MethodDelete, url, nil))
-					if response.Code != http.StatusOK {
-						t.Fatalf("detach status=%d body=%s", response.Code, response.Body.String())
-					}
-					return
+					req.RootID = p.Roots[0].ID
 				}
-				reqBody, err := json.Marshal(wire.ProjectRemovalRequest{OperationID: uuid.NewString()})
+				reqBody, err := json.Marshal(req)
 				testutil.FailErr(t, "encode removal request", err)
 				response := httptest.NewRecorder()
 				srv.ServeHTTP(response, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/removals", bytes.NewReader(reqBody)))

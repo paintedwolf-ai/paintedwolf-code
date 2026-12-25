@@ -193,6 +193,23 @@ def _http_call(app: Any, path: str, body: dict[str, Any] | None = None, *, metho
         return 599, {"error": str(exc)}
 
 
+def _remove_folder(app: Any, project_id: str, root_id: str, *, max_wait_s: float = 60.0) -> dict[str, Any]:
+    """Removes a folder and returns the outcome once it settles; any other answer comes back as an error."""
+    path = f"/v1/projects/{project_id}/removals"
+    operation_id = str(uuid.uuid4())
+    status, answer = _http_call(app, path, {
+        "operation_id": operation_id, "root_id": root_id, "assessment_token": "", "remove_extensions": [], "force": False,
+    })
+    deadline = time.monotonic() + max_wait_s
+    # _http_call reports every success with a body as 200.
+    while status == 200 and isinstance(answer, dict) and answer.get("progress") and time.monotonic() < deadline:
+        time.sleep(0.05)
+        status, answer = _http_call(app, f"{path}/{operation_id}")
+    if status != 200 or not isinstance(answer, dict):
+        return {"status": status, "error": answer}
+    return answer
+
+
 def _git(cwd: pathlib.Path, *args: str) -> str:
     proc = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, check=True)
     return proc.stdout.strip()
@@ -1860,8 +1877,12 @@ def _drive_e09_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
     # root_set_mutation_preserves_identity
     _run_agent_edit_turn(app, session_id, "shared.txt", "trunk-orig", "trunk-v2", "Edit shared.txt.")
     before_ver = observe_latest_file_version(db_path, project_id, "shared.txt")
-    if wt_root_id:
-        _http_call(app, f"/v1/projects/{project_id}/roots/{urllib.parse.quote(wt_root_id)}", method="DELETE")
+    if not wt_root_id:
+        failures.append("e09_folder_not_attached")
+    else:
+        removal = _remove_folder(app, project_id, wt_root_id)
+        if removal.get("root_state") != "removed":
+            failures.append(f"e09_folder_not_removed: {removal}")
     after_ver = observe_latest_file_version(db_path, project_id, "shared.txt")
     if not before_ver.get("file_id") or before_ver.get("file_id") != after_ver.get("file_id"):
         failures.append("e09_root_mutation_forked_file_id")

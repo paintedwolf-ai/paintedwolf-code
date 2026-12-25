@@ -526,6 +526,21 @@ export async function apiAttachProjectRoot(
   return (await res.json()) as Project;
 }
 
+/** Removes a folder and waits for the host to record that it is gone. */
+export async function apiRemoveProjectFolder(request: APIRequestContext, projectId: string, rootId: string) {
+  const removals = `/v1/projects/${projectId}/removals`;
+  const operationId = crypto.randomUUID();
+  await apiJson<ProjectRemovalResult>(request, "POST", removals, {
+    operation_id: operationId, root_id: rootId, assessment_token: "", remove_extensions: [], force: false,
+  });
+  await expect
+    .poll(async () => {
+      const { progress, root_state, reason } = await apiJson<ProjectRemovalResult>(request, "GET", `${removals}/${operationId}`);
+      return progress ? "running" : [root_state, reason].filter(Boolean).join(": ");
+    }, { timeout: 60_000 })
+    .toBe("removed");
+}
+
 /** Wait until the main shell and either valid navigation branch are mounted. */
 export async function expectShellReady(page: Page) {
   await expect(page.getByTestId("shell")).toBeVisible({ timeout: 60_000 });
