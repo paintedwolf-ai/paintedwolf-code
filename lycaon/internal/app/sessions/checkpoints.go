@@ -146,6 +146,7 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 			return fmt.Errorf("sensitive locations: %w", err)
 		}
 	}
+	deps.Execution.Host.Authority.SetSensitiveLocations(locations)
 	var protectedPathsFn func() []string
 	if locations != nil {
 		protectedPathsFn = locations.ProtectedPaths

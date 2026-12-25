@@ -17,6 +17,8 @@ import (
 type LeftOutRecord struct {
 	mu    sync.Mutex
 	paths map[string]hitl.HeldRead
+	// copies is set when a copy or an archive lacks what was left out.
+	copies bool
 }
 
 func (r *LeftOutRecord) add(path string, held hitl.HeldRead) {
@@ -49,7 +51,7 @@ func (r *LeftOutRecord) State(out *ToolInvocationOut) {
 		}
 	}
 	slices.Sort(locations)
-	out.Facts = out.Facts.WithFeedback(policycode.FilesLeftOut, map[string]any{"left_out_count": len(r.paths), "left_out_locations": locations}, nil)
+	out.Facts = out.Facts.WithFeedback(policycode.FilesLeftOut, map[string]any{"left_out_count": len(r.paths), "left_out_locations": locations, "copy_lacks_files": r.copies}, nil)
 }
 
 // leftOutFiles answers for one call what its walks pass over.
@@ -64,6 +66,7 @@ type leftOutFiles struct {
 
 	mu   sync.Mutex
 	dirs map[string]string
+	left bool
 }
 
 // NewLeftOutFiles binds what holds reads of one call to its record. Holds is
@@ -100,8 +103,23 @@ func (l *leftOutFiles) Leave(path string) bool {
 	file, held := l.at(path)
 	if held {
 		l.record.add(filepath.Clean(path), file)
+		l.mu.Lock()
+		l.left = true
+		l.mu.Unlock()
 	}
 	return held
+}
+
+func (l *leftOutFiles) CopyLacks() bool {
+	l.mu.Lock()
+	left := l.left
+	l.mu.Unlock()
+	if left && l.record != nil {
+		l.record.mu.Lock()
+		l.record.copies = true
+		l.record.mu.Unlock()
+	}
+	return left
 }
 
 func (l *leftOutFiles) at(path string) (hitl.HeldRead, bool) {

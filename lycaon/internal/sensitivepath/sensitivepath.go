@@ -47,6 +47,9 @@ type Location struct {
 	Names []string `yaml:"names"`
 	// Protected entries ask even inside attached roots.
 	Protected bool `yaml:"protected"`
+	// UnlessPublic lets a named file pass that holds only certificates and
+	// public keys.
+	UnlessPublic bool `yaml:"unless_public"`
 	// ExistingFallback applies to existing paths after specific path and name rules.
 	ExistingFallback bool `yaml:"existing_fallback"`
 }
@@ -68,6 +71,21 @@ type Match struct {
 	// Protected carries the entry's ask-inside-roots flag.
 	Protected bool
 	fallback  bool
+	// readName is a name that asks before a read. With unlessPublic it asks
+	// only for a file that holds more than public parts.
+	readName, unlessPublic bool
+}
+
+// SaysNothingOf reports that only the name made the match and that what is at
+// the absolute path is not such a file: a folder is judged by what is in it,
+// and certificates and public keys are no secret.
+func (m Match) SaysNothingOf(path string) bool {
+	return m.readName && (isFolder(path) || m.unlessPublic && holdsOnlyPublicParts(path))
+}
+
+func isFolder(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 // Catalog is the merged, home-expanded location set.
@@ -299,7 +317,14 @@ func (c *Catalog) Match(path string, mode Mode) (Match, bool) {
 			continue
 		}
 		if confine.GlobMatchesName(clean, entry.glob, base) {
-			return Match{ID: entry.loc.ID, Title: entry.loc.Title, Pattern: entry.glob, Protected: entry.loc.Protected}, true
+			named := Match{
+				ID: entry.loc.ID, Title: entry.loc.Title, Pattern: entry.glob, Protected: entry.loc.Protected,
+				readName: mode == ModeRead, unlessPublic: entry.loc.UnlessPublic,
+			}
+			if named.SaysNothingOf(clean) {
+				continue
+			}
+			return named, true
 		}
 	}
 	return match, ok

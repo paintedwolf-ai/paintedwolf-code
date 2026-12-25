@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -90,6 +91,15 @@ func (inv *invocation) operands() []string { return inv.argv.Operands().Values()
 func (inv *invocation) fail(operand, reason string) {
 	_, _ = fmt.Fprintf(inv.stderr, "%s: %s: %s\n", inv.name(), operand, reason)
 	inv.status = max(inv.status, 1)
+}
+
+// copied ends a copy that lacks files with the status the utility gives when it
+// cannot read one, so the next step does not take the copy for complete.
+func (inv *invocation) copied(err error, lacksStatus int) error {
+	if files := sandbox.LeftOutFilesFrom(inv.ctx); err == nil && files != nil && files.CopyLacks() {
+		inv.status = max(inv.status, lacksStatus)
+	}
+	return err
 }
 
 func (inv *invocation) usage(word, reason string) error {
