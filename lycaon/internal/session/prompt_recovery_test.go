@@ -1173,8 +1173,14 @@ func TestRefusedLinkedPairStaysPendingWhenMessageInsertFails(t *testing.T) {
 	_, err = repos.DB().ExecContext(ctx, `DROP TRIGGER no_message; DROP TRIGGER no_turn;`)
 	testutil.FailErr(t, "drop fault triggers", err)
 	after := NewHost(repos, Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: lim, Cost: tracker}, toolstest.NewRegistry())
-	_, err = after.Submissions.RecoverPromptSubmissions(ctx)
+	recoveredIDs, err := after.Submissions.RecoverPromptSubmissions(ctx)
 	testutil.FailErr(t, "recover after restart", err)
+	if !slices.Equal(recoveredIDs, []string{row1.ID, row2.ID}) {
+		t.Fatalf("recovered IDs = %v, want [%s %s]", recoveredIDs, row1.ID, row2.ID)
+	}
+	_, err = after.Chats.Drafts.SetHold(ctx, sess.ID, 0, true)
+	testutil.FailErr(t, "hold queue to inspect recovered drafts", err)
+	testutil.FailErr(t, "load recovered queue while held", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
 
 	for i, id := range []string{row1.ID, row2.ID} {
 		stored, err := repos.Submissions.GetPromptSubmission(ctx, id)
