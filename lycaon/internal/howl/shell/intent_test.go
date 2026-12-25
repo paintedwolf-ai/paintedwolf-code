@@ -204,7 +204,7 @@ func TestIsDurableOutcomeAndOutboxBoundary(t *testing.T) {
 	// Retry on reopen with reversed mixed wrapped join (storage first): outbox must still remain.
 	q.err = fmt.Errorf("delivery: %w", errors.Join(storageErr, durableA))
 	_, err = Run(t.Context(), Invocation{
-		Args: []string{mainPath, "SELECT 1;"}, Broker: h, Budget: h, OperationID: "mixed-storage-first", Previews: q, AdmitWrite: admit,
+		Args: []string{mainPath, "SELECT 1;"}, Broker: h, Budget: h, OperationID: "mixed-durable-first", Previews: q, AdmitWrite: admit,
 	})
 	if err == nil || IsDurableOutcome(err) {
 		t.Fatalf("mixed wrapped join (storage first) = %v, want non-durable error", err)

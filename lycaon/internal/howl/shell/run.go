@@ -204,7 +204,7 @@ func (s *session) meter(ctx context.Context, fn func(context.Context) error) err
 	if s.reader == nil {
 		limit -= s.spent
 		if limit <= 0 {
-			return context.DeadlineExceeded
+			return &sqlconn.Limit{Time: sqlconn.StatementDeadline}
 		}
 		start := time.Now()
 		defer func() { s.spent += time.Since(start) }()

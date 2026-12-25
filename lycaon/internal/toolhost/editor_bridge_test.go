@@ -541,3 +541,214 @@ func TestEditorBridgePinnedIDAndClosedDocumentInterval(t *testing.T) {
 		t.Fatal("expected handled=false when document closed before dispatch")
 	}
 }
+
+// TestEditorBridgeCreateConflictAndBinaryToText verifies through the real
+// HostDocumentStore + editorDocumentsBridge + PythonMutationDoor that:
+// 1) creating a new file in Python fails with a conflict if a person saves
+//    their own file at that path before settlement (leaving the person's file intact);
+// 2) a file that started as binary on disk and became an open text file saved
+//    by a person before settlement also fails with a conflict.
+func TestEditorBridgeCreateConflictAndBinaryToText(t *testing.T) {
+	runCase := func(t *testing.T, relPath string, initialBytes []byte) {
+		t.Helper()
+		ctx := t.Context()
+		dir := t.TempDir()
+		full := filepath.Join(dir, relPath)
+		if initialBytes != nil {
+			testutil.FailErr(t, "seed initial file", os.WriteFile(full, initialBytes, 0o600))
+		}
+		docs := &pythonEditorDocsStub{docs: map[string]*tools.EditorDocumentText{}}
+		out := &tools.ToolInvocationOut{}
+		tc := tools.ToolContext{
+			Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "sess-1", UserTurn: 1, ToolCallID: "call-1"},
+			Source: tools.InvocationSource{
+				SourceWorkspaceKind: api.SourceWorkspaceKindProject,
+				ProjectSourceBranch: sourcebranch.Trunk,
+				ActiveRootID:        "r1",
+				Roots:               []projectroot.RootRef{{ID: "r1", Label: "workspace", Path: dir}},
+				EditorDocuments:     docs,
+			},
+			Effects: tools.InvocationEffects{Out: out},
+		}
+		roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
+		store := pythondocuments.NewHostDocumentStore(
+			roots,
+			newEditorDocumentsBridge(ctx, tc, roots),
+			native.NewPythonMutationDoor(tc, roots),
+		)
+		overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
+			ExecutionID: "exec-conflict",
+			Store:       store,
+			Roots:       []pythondocuments.RootSpec{{ID: "r1", Label: "workspace", Default: true}},
+		})
+
+		f, errno := overlay.Open(ctx, pythonruntime.OpenRequest{
+			Path:  relPath,
+			Flags: pythonruntime.OpenRead | pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
+		})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("overlay.Open(%q) errno=%v", relPath, errno)
+		}
+		if _, werr := f.Write([]byte("from-python\n")); werr != pythonruntime.ErrnoSuccess {
+			t.Fatalf("overlay write errno=%v", werr)
+		}
+		_ = f.Close()
+
+		// Before settlement, a person opens and saves their own text file at relPath.
+		personBytes := []byte("from-person\n")
+		testutil.FailErr(t, "person save", os.WriteFile(full, personBytes, 0o600))
+		docs.mu.Lock()
+		docs.docs["r1/"+relPath] = &tools.EditorDocumentText{
+			ID:         "doc-person",
+			RootID:     "r1",
+			Path:       relPath,
+			Revision:   1,
+			Text:       string(personBytes),
+			BaseSHA256: pythondocuments.SHA256Hex(personBytes),
+		}
+		docs.mu.Unlock()
+
+		report, err := documentstest.Publish(ctx, overlay)
+		if err != nil {
+			t.Fatalf("unexpected fatal Publish error: %v", err)
+		}
+		if len(report.Published) != 0 || len(report.Failed) != 1 || report.Failed[0].Reason != pythonruntime.FileChangeConflict {
+			t.Fatalf("settlement report = %+v, want 1 FileChangeConflict", report)
+		}
+		got, err := os.ReadFile(full)
+		testutil.FailErr(t, "read disk after conflict", err)
+		if string(got) != string(personBytes) {
+			t.Fatalf("person file overwritten: got %q, want %q", got, personBytes)
+		}
+		if docs.applied != 0 {
+			t.Fatalf("editor document was mutated (%d applies), want 0", docs.applied)
+		}
+	}
+
+	t.Run("create_conflict_person_saves_meanwhile", func(t *testing.T) {
+		runCase(t, "notes.txt", nil)
+	})
+	t.Run("binary_at_start_text_at_end", func(t *testing.T) {
+		runCase(t, "blob.dat", []byte{0x00, 0x01, 0x02, 0xff, 0xfe})
+	})
+}
+
+type mergingEditorDocsStub struct {
+	pythonEditorDocsStub
+	saved       bool
+	mergedText  string
+	lastBaseSHA string
+}
+
+func (s *mergingEditorDocsStub) ApplyAgentEdit(_ context.Context, _ string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lastBaseSHA = edit.BaseSHA256
+	for _, doc := range s.docs {
+		if doc.ID != edit.DocumentID {
+			continue
+		}
+		s.applied++
+		doc.Revision++
+		if s.mergedText != "" {
+			doc.Text = s.mergedText
+			s.mergedText = ""
+		} else {
+			doc.Text = edit.NewText
+		}
+		if s.saved {
+			doc.BaseSHA256 = pythondocuments.SHA256Hex([]byte(doc.Text))
+		}
+		return tools.EditorDocumentApplied{
+			Document:          *doc,
+			Saved:             s.saved,
+			CommittedRevision: doc.Revision,
+		}, nil
+	}
+	return tools.EditorDocumentApplied{}, errors.New("not found")
+}
+
+// TestEditorBridgeMergedEditReportsSavedBaseSHA256 verifies that after a merged
+// edit, PublishDraft reports the saved document's BaseSHA256 (not the hash of
+// Python's unmerged bytes), clears DiskSHA256 when unsaved, and carries the
+// merged saved hash into a subsequent write by the same program.
+func TestEditorBridgeMergedEditReportsSavedBaseSHA256(t *testing.T) {
+	dir := t.TempDir()
+	initial := "line1\nline2\n"
+	merged := "python-line1\nperson-line2\n"
+	mergedSHA := pythondocuments.SHA256Hex([]byte(merged))
+	pythonBytes := []byte("python-line1\nline2\n")
+
+	docs := &mergingEditorDocsStub{
+		pythonEditorDocsStub: pythonEditorDocsStub{
+			docs: map[string]*tools.EditorDocumentText{
+				"r1/a.txt": {
+					ID:         "doc-merge",
+					RootID:     "r1",
+					Path:       "a.txt",
+					Revision:   1,
+					Text:       initial,
+					BaseSHA256: pythondocuments.SHA256Hex([]byte(initial)),
+				},
+			},
+		},
+		saved:      true,
+		mergedText: merged,
+	}
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "sess-1", UserTurn: 1, ToolCallID: "call-1"},
+		Source: tools.InvocationSource{
+			SourceWorkspaceKind: api.SourceWorkspaceKindProject,
+			ProjectSourceBranch: sourcebranch.Trunk,
+			ActiveRootID:        "r1",
+			Roots:               []projectroot.RootRef{{ID: "r1", Label: "workspace", Path: dir}},
+			EditorDocuments:     docs,
+		},
+		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+	}
+	bridge := newEditorDocumentsBridge(t.Context(), tc, []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}})
+
+	base1, ok := pythondocuments.DocumentRevision{
+		RootID:     "r1",
+		DocumentID: "doc-merge",
+		Version:    1,
+		DiskSHA256: pythondocuments.SHA256Hex([]byte(initial)),
+	}.Document()
+	if !ok {
+		t.Fatal("base1 is not a document version")
+	}
+	rev1, handled, err := bridge.PublishDraft(t.Context(), "op-merge-1", "r1", "", "a.txt", base1, pythonBytes, func() {})
+	testutil.FailErr(t, "first merged PublishDraft", err)
+	if !handled {
+		t.Fatal("expected handled=true")
+	}
+	if rev1.DiskSHA256 != mergedSHA {
+		t.Fatalf("rev1.DiskSHA256 = %q, want merged saved hash %q (not python bytes %q)", rev1.DiskSHA256, mergedSHA, pythondocuments.SHA256Hex(pythonBytes))
+	}
+
+	// Second write by the same program pinned to rev1 carries the merged saved hash.
+	base2, ok := rev1.Document()
+	if !ok {
+		t.Fatal("rev1 is not a document version")
+	}
+	rev2, handled, err := bridge.PublishDraft(t.Context(), "op-merge-2", "r1", "", "a.txt", base2, []byte("second-write\n"), func() {})
+	testutil.FailErr(t, "second PublishDraft", err)
+	if !handled || docs.lastBaseSHA != mergedSHA {
+		t.Fatalf("second PublishDraft handled=%v lastBaseSHA=%q, want mergedSHA=%q", handled, docs.lastBaseSHA, mergedSHA)
+	}
+	if rev2.DiskSHA256 != pythondocuments.SHA256Hex([]byte("second-write\n")) {
+		t.Fatalf("rev2.DiskSHA256 = %q, want hash of second-write", rev2.DiskSHA256)
+	}
+
+	// Unsaved draft must NOT report a DiskSHA256.
+	docs.saved = false
+	base3, ok := rev2.Document()
+	if !ok {
+		t.Fatal("rev2 is not a document version")
+	}
+	rev3, handled, err := bridge.PublishDraft(t.Context(), "op-unsaved", "r1", "", "a.txt", base3, []byte("unsaved\n"), func() {})
+	testutil.FailErr(t, "unsaved PublishDraft", err)
+	if !handled || !rev3.UnsavedDraft || rev3.DiskSHA256 != "" {
+		t.Fatalf("unsaved rev3 = %+v, want UnsavedDraft=true and empty DiskSHA256", rev3)
+	}
+}

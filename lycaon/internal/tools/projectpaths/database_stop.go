@@ -131,7 +131,7 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			data["database_query"] = true
 		}
 	}
-	return code
+	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
 }
 
 // stoppedAt quotes the script back to its author. A place to continue from is

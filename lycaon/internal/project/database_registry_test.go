@@ -212,7 +212,7 @@ func TestRootAuthorityNeverRepeats(t *testing.T) {
 	scope := workspace.Scope{Project: p.ID, Session: "chat", Actor: "worker"}
 	authority := func() (renamed, other string) {
 		testutil.FailErr(t, "inventory", r.DatabaseRegistry(scope, func(context.Context, *project.Project) (project.DatabaseRootView, error) {
-			return func(project.Root) (string, bool, bool) { return "actor", true, false }, nil
+			return func(project.Root) (string, bool, bool, bool) { return "actor", true, false, false }, nil
 		}).WithInventory(ctx, func(inv workspace.Inventory) error {
 			for _, root := range inv.Roots {
 				if root.ID == p.Roots[0].ID {
