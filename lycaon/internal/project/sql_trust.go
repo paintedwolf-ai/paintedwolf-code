@@ -55,7 +55,7 @@ func (r *SQLRegistry) MarkTrustSeen(ctx context.Context, id string, expected *Pr
 	}); err != nil {
 		return nil, err
 	}
-	after, err := loadProject(ctx, q, id)
+	after, err := r.loadProject(ctx, q, id)
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +101,7 @@ func (r *SQLRegistry) SetTrustEnabled(ctx context.Context, id string, updates ma
 	}); err != nil {
 		return nil, err
 	}
-	after, err := loadProject(ctx, q, id)
+	after, err := r.loadProject(ctx, q, id)
 	if err != nil {
 		return nil, err
 	}

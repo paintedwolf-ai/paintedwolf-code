@@ -30,14 +30,19 @@ type Service struct {
 	queue           Queue
 	publisher       *events.Publisher
 	begun           begunSubmissions
+	changed         func(ctx context.Context, sessionID string)
 }
 
 func New(sessionStore Sessions, transcriptStore Transcript, submissionStore Submissions, queue Queue) *Service {
 	return &Service{sessionStore: sessionStore, transcriptStore: transcriptStore, submissionStore: submissionStore, queue: queue}
 }
 func (s *Service) SetPublisher(publisher *events.Publisher) { s.publisher = publisher }
-func (s *Service) Started(submissionID string) bool         { return s.begun.has(submissionID) }
-func (s *Service) Forget(submissionID string)               { s.begun.forget(submissionID) }
+
+// SetChanged sets what hears of each change that Publish reports.
+func (s *Service) SetChanged(fn func(ctx context.Context, sessionID string)) { s.changed = fn }
+
+func (s *Service) Started(submissionID string) bool { return s.begun.has(submissionID) }
+func (s *Service) Forget(submissionID string)       { s.begun.forget(submissionID) }
 func (s *Service) lastMessage(ctx context.Context, sessionID string) string {
 	content, err := s.transcriptStore.LastTurnMessageContent(ctx, sessionID)
 	if err != nil {
@@ -97,6 +102,9 @@ func (m *Service) SessionState(ctx context.Context, sessionID string) (events.Se
 // Publish republishes the session after a pending-prompt change
 // that no lifecycle edge reports. Status is read after the revision is stamped.
 func (m *Service) Publish(ctx context.Context, sessionID string) {
+	if m != nil && m.changed != nil {
+		m.changed(ctx, sessionID)
+	}
 	if m == nil || m.publisher == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.submissionStore == nil) {
 		return
 	}
