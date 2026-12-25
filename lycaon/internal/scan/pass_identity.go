@@ -347,19 +347,36 @@ func (s *FullPassStore) ResolveScanPassForScope(ctx context.Context, projectID, 
 		return "", false, nil
 	}
 	canonicalPath = strings.TrimSpace(canonicalPath)
-	passes, err := s.tx.queries.ListFullPassesInOrder(ctx, db.ListFullPassesInOrderParams{
-		ProjectID: projectID, RootID: rootID, Incarnation: incarnation, CanonicalPath: canonicalPath, ScanID: scanID,
+	passID, visible := "", false
+	err := s.readSnapshot(ctx, func(queries *db.Queries) error {
+		passes, err := queries.ListFullPassesInOrder(ctx, db.ListFullPassesInOrderParams{
+			ProjectID: projectID, RootID: rootID, Incarnation: incarnation, CanonicalPath: canonicalPath, ScanID: scanID,
+		})
+		if err != nil {
+			return err
+		}
+		if len(passes) > 0 {
+			passID, visible = passes[0].ID, true
+			return nil
+		}
+		outside, err := queries.ListScansWithPass(ctx, db.ListScansWithPassParams{
+			CanonicalPath: canonicalPath, ScanID: scanID, PassesJson: "[]", MaxScans: 1,
+		})
+		visible = len(outside) > 0
+		return err
 	})
+	return passID, visible && err == nil, err
+}
+
+// readSnapshot gives read one view of the passes and the scans they hold, so a
+// scan that joins a pass in between is not missed by both reads.
+func (s *FullPassStore) readSnapshot(ctx context.Context, read func(*db.Queries) error) error {
+	tx, err := db.BeginReadSnapshot(ctx, s.tx.db)
 	if err != nil {
-		return "", false, err
+		return err
 	}
-	if len(passes) > 0 {
-		return passes[0].ID, true, nil
-	}
-	outside, err := s.tx.queries.ListScansWithPass(ctx, db.ListScansWithPassParams{
-		CanonicalPath: canonicalPath, ScanID: scanID, PassesJson: "[]", MaxScans: 1,
-	})
-	return "", len(outside) > 0, err
+	defer func() { _ = tx.Rollback() }()
+	return read(s.tx.queries.WithTx(tx))
 }
 
 // ListScopedScans lists scans authorized for (projectID, rootID, incarnation,
@@ -379,9 +396,23 @@ func (s *FullPassStore) ListScopedScans(ctx context.Context, projectID, rootID, 
 	if limit <= 0 {
 		limit = 500
 	}
-	refs, err := s.scopedScanRefs(ctx, db.ListFullPassesInOrderParams{
-		ProjectID: projectID, RootID: rootID, Incarnation: incarnation, CanonicalPath: canonicalPath,
-	}, limit+1)
+	var refs []db.ListScansWithPassRow
+	err := s.readSnapshot(ctx, func(queries *db.Queries) error {
+		passes, err := queries.ListFullPassesInOrder(ctx, db.ListFullPassesInOrderParams{
+			ProjectID: projectID, RootID: rootID, Incarnation: incarnation, CanonicalPath: canonicalPath,
+		})
+		if err != nil {
+			return err
+		}
+		encoded, err := encodePassOrder(passes)
+		if err != nil {
+			return err
+		}
+		refs, err = queries.ListScansWithPass(ctx, db.ListScansWithPassParams{
+			CanonicalPath: canonicalPath, PassesJson: encoded, MaxScans: int64(limit) + 1,
+		})
+		return err
+	})
 	if err != nil {
 		return nil, false, err
 	}
@@ -412,19 +443,8 @@ func (s *FullPassStore) ListScopedScans(ctx context.Context, projectID, rootID, 
 	return out, truncated, nil
 }
 
-// scopedScanRefs reads the passes and the scans they hold from one snapshot, so a
-// pass that is recorded in between hides no scan.
-func (s *FullPassStore) scopedScanRefs(ctx context.Context, scope db.ListFullPassesInOrderParams, limit int) ([]db.ListScansWithPassRow, error) {
-	tx, err := s.tx.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	queries := s.tx.queries.WithTx(tx)
-	passes, err := queries.ListFullPassesInOrder(ctx, scope)
-	if err != nil {
-		return nil, err
-	}
+// encodePassOrder hands ListScansWithPass the passes in their order.
+func encodePassOrder(passes []db.ListFullPassesInOrderRow) (string, error) {
 	type orderedPass struct {
 		ID string `json:"id"`
 		At string `json:"at"`
@@ -434,12 +454,7 @@ func (s *FullPassStore) scopedScanRefs(ctx context.Context, scope db.ListFullPas
 		ordered = append(ordered, orderedPass{ID: pass.ID, At: pass.EffectiveAt})
 	}
 	encoded, err := literaljson.Marshal(ordered)
-	if err != nil {
-		return nil, err
-	}
-	return queries.ListScansWithPass(ctx, db.ListScansWithPassParams{
-		CanonicalPath: scope.CanonicalPath, PassesJson: string(encoded), MaxScans: int64(limit),
-	})
+	return string(encoded), err
 }
 
 // ListAllPasses returns every durable scan pass with its frozen required roots.
