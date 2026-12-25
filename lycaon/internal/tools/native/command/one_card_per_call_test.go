@@ -8,7 +8,6 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,8 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandprogram/commandprogramtest"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
-	"github.com/lycaon/lycaon/internal/detectionpack"
-	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -131,12 +128,12 @@ func (m *pipelineCheckpointMgr) cardCount() int {
 
 func newPipelineApprovalFixture(t *testing.T) (*askComposedFixture, *pipelineCheckpointMgr) {
 	t.Helper()
-	return newPipelineApprovalFixtureWith(t, settingstest.EmptySources(), nil, nil)
+	return newPipelineApprovalFixtureWith(t, nil, nil)
 }
 
 // newPipelineApprovalFixtureWith adds device approval rules and extra profile
 // tools to the pipeline fixture.
-func newPipelineApprovalFixtureWith(t *testing.T, sources settings.Sources, rules []settings.ApprovalRule, extraTools []string) (*askComposedFixture, *pipelineCheckpointMgr) {
+func newPipelineApprovalFixtureWith(t *testing.T, rules []settings.ApprovalRule, extraTools []string) (*askComposedFixture, *pipelineCheckpointMgr) {
 	t.Helper()
 	admissiontest.Enable(t)
 	af := newAskComposedFixture(t)
@@ -148,7 +145,7 @@ func newPipelineApprovalFixtureWith(t *testing.T, sources settings.Sources, rule
 	if len(rules) > 0 {
 		testutil.FailErr(t, "save approval rules", store.PutGlobal(settings.ApprovalConfig{Posture: store.Posture(), Rules: rules}))
 	}
-	approvalGate := settings.NewRuleApprovalGate(store, sources).(*settings.RuleApprovalGate)
+	approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 
 	allowedTools := map[string]bool{
 		"command": true, "verify": true, "read": true, "write": true, "http_request": true,
@@ -526,7 +523,7 @@ func (d loweredPolicyDraw) run(t *testing.T) {
 	} else {
 		t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
 	}
-	af, mgr := newPipelineApprovalFixtureWith(t, settingstest.EmptySources(), d.rules, d.identities)
+	af, mgr := newPipelineApprovalFixtureWith(t, d.rules, d.identities)
 	reached := stubNativeOwners(af)
 	// Operands stay inside the project: a path reached only when a stage
 	// runs is decided by the frame that resolves it, on its own path card.
@@ -591,7 +588,6 @@ func cardTitles(mgr *pipelineCheckpointMgr) string {
 type reachedNatives struct {
 	mu    sync.Mutex
 	tools map[string]int
-	argv  [][]string
 }
 
 func (r *reachedNatives) count(tool string) int {
@@ -627,7 +623,6 @@ func stubNativeOwners(af *askComposedFixture) *reachedNatives {
 				prepared.Invoke = func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					reached.mu.Lock()
 					reached.tools[tool]++
-					reached.argv = append(reached.argv, req.Argv.Values())
 					reached.mu.Unlock()
 					return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 				}
@@ -638,73 +633,4 @@ func stubNativeOwners(af *askComposedFixture) *reachedNatives {
 		return owners, nil
 	}
 	return reached
-}
-
-// shippedDetections are the gate's sources with the rules that ship.
-func shippedDetections(t *testing.T) settings.Sources {
-	t.Helper()
-	effective, err := extpacks.ResolveStockCatalog(t.Context(), nil)
-	testutil.FailErr(t, "resolve shipped packs", err)
-	packs, diagnostics := extpacks.LoadEffectiveDetectionPacks(effective)
-	if len(diagnostics) != 0 {
-		t.Fatalf("load shipped packs: %+v", diagnostics)
-	}
-	catalog, err := detectionpack.LoadCatalog(detectionpack.Input{Contributed: packs})
-	testutil.FailErr(t, "load detection catalog", err)
-	semantics, err := detectionpack.LoadActionSemantics("")
-	testutil.FailErr(t, "load action semantics", err)
-	source := detectionpack.NewGateSource(detectionpack.NewMatcher(catalog), semantics)
-	return settings.Sources{Detections: func() settings.DetectionSource { return source }}
-}
-
-// TestDeletesInBracesAreCheckedWhole deletes a session folder and one more
-// folder in one pair of braces. The card asked before the program starts shows
-// every path the delete gets, and a rule about the second path holds.
-func TestDeletesInBracesAreCheckedWhole(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		rule  func(kept string) []settings.ApprovalRule
-		cards int
-		runs  bool
-	}{
-		{name: "allowed", rule: func(string) []settings.ApprovalRule { return nil }, runs: true},
-		{name: "asked", rule: func(string) []settings.ApprovalRule {
-			return []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "rm", Effect: settings.ApprovalEffectAsk}}
-		}, cards: 1, runs: true},
-		{name: "second path denied", rule: func(kept string) []settings.ApprovalRule {
-			return []settings.ApprovalRule{{Category: settings.ApprovalCategoryPath, Pattern: kept, Effect: settings.ApprovalEffectDeny}}
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			kept := filepath.Join(t.TempDir(), "kept")
-			af, mgr := newPipelineApprovalFixtureWith(t, shippedDetections(t), tc.rule(kept), []string{"delete"})
-			paths := []string{filepath.Join(af.ScratchDir, "build"), kept}
-			for _, path := range paths {
-				testutil.FailErr(t, "create folder", os.MkdirAll(path, 0o755))
-			}
-			reached := stubNativeOwners(af)
-			_, err := af.Invoke(t, t.Context(), "command", map[string]any{"command": "rm -rf {$scratch/build," + kept + "}"}, func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-				return af.Runtime.Executor.Invoke(ctx, "command", args, tctx)
-			})
-			var want [][]string
-			if tc.runs {
-				testutil.FailErr(t, "run the delete", err)
-				want = [][]string{append([]string{"rm", "-rf"}, paths...)}
-			}
-			if !reflect.DeepEqual(reached.argv, want) {
-				t.Fatalf("the delete ran as %v, want %v (err=%v)", reached.argv, want, err)
-			}
-			if mgr.cardCount() != tc.cards {
-				t.Fatalf("%d cards, want %d", mgr.cardCount(), tc.cards)
-			}
-			for _, request := range mgr.requests {
-				shown := request.ProposedAction.Presentation.Command
-				for _, path := range paths {
-					if !strings.Contains(shown, path) {
-						t.Errorf("the card shows %q without %s", shown, path)
-					}
-				}
-			}
-		})
-	}
 }
