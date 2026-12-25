@@ -798,3 +798,28 @@ func TestCancelAtEveryStoredStep(t *testing.T) {
 		t.Run(tc.name, tc.run)
 	}
 }
+
+func TestCancelWaitingPromotionClearsWaitingOutcomeWhenPreparedCopyChanged(t *testing.T) {
+	f, reg := newPromotionCrashFixture(t)
+	_, err := NewPromotionEngine(&promotionWrites{Registry: reg, around: at(string(PromotionStaged), true, crash)}, nil).Run(t.Context(), f.projectID)
+	if !errors.Is(err, errPromotionCrash) {
+		t.Fatalf("run to staged error = %v want crash", err)
+	}
+	stage, _ := promotionPaths(f.projectID, f.destination)
+	testutil.FailErr(t, "modify prepared copy", os.WriteFile(filepath.Join(stage, "user.txt"), []byte("keep"), 0o600))
+	reg.SetPromotionOutcome(f.projectID, PromotionOutcome{WaitingFor: PromotionWaitChat})
+	if _, err := NewPromotionEngine(reg, nil).Cancel(t.Context(), f.projectID); err == nil {
+		t.Fatal("cancel accepted modified prepared copy")
+	}
+	p, err := reg.Get(t.Context(), f.projectID)
+	testutil.FailErr(t, "get project", err)
+	if p.Promotion == nil {
+		t.Fatal("expected promotion to remain until modified prepared copy is removed")
+	}
+	if p.Promotion.Outcome.WaitingFor != PromotionWaitNone {
+		t.Fatalf("waiting_for = %q want empty after cancel request", p.Promotion.Outcome.WaitingFor)
+	}
+	if !p.Promotion.CancelRequested || p.Promotion.RecoveryCode != PromotionRecoveryStepFailed || p.LeftoverDraft != stage {
+		t.Fatalf("promotion = %#v leftover = %q want cancel_requested=true recovery_code=step_failed leftover=%q", p.Promotion, p.LeftoverDraft, stage)
+	}
+}
