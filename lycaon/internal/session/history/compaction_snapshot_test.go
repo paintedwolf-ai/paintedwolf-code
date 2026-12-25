@@ -141,7 +141,7 @@ func TestCompactionSuffixCannotMaskConcurrentPrefixEdit(t *testing.T) {
 		testutil.FailErr(t, "append newer suffix", sessionStore.Transcript.AppendMessages(t.Context(), sess.ID,
 			api.Message{ID: "suffix", Role: api.MessageRoleUser, Content: "continue with the correction"}))
 	}}}
-	if _, _, _, _, _, err := history.loadCompactionPage(t.Context(), sess); err == nil {
+	if _, _, _, _, _, err := history.loadCompactionPage(t.Context(), sess, false); err == nil {
 		t.Fatal("accepted stale prefix because the newer suffix advanced the source sequence")
 	}
 	current, err := sessionStore.Sessions.Get(t.Context(), sess.ID)
