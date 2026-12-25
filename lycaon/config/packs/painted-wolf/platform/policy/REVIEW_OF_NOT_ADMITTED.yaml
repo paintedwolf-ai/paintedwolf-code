@@ -5,17 +5,17 @@ on: tool.rejected
 selector:
   tools:
     - task
-requires_facts: [paintedwolf.merge_status, paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.worker]
+requires_facts: [paintedwolf.merge_status, paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.rejection_code, paintedwolf.state, paintedwolf.worker]
 when: paintedwolf.rejection_code == "REVIEW_OF_NOT_ADMITTED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:task
-message: The changes in that result were already settled, so there is nothing left to review.
-what: 'The changes in that result from worker `{{ paintedwolf.worker }}` were already {{ paintedwolf.merge_status }}; there is nothing left to review.'
-cause: A review reads changes the coordinator has not yet landed or rejected.
-why: Landed changes are part of the source and rejected ones are gone; a reviewer reads a result still awaiting a decision.
+message: That result has no changes to review now.
+what: '{% if paintedwolf.merge_status %}The changes in that result from worker `{{ paintedwolf.worker }}` were already {{ paintedwolf.merge_status }}; there is nothing left to review.{% else %}Worker `{{ paintedwolf.worker }}` is {{ paintedwolf.state }}, so its result admits no review now.{% endif %}'
+cause: '{% if paintedwolf.merge_status %}A review reads changes the coordinator has not yet landed or rejected.{% elif paintedwolf.state == "closed" %}The worker was withdrawn, or its chat was deleted. A review decides nothing there, because its changes can no longer be landed from this result.{% else %}The worker''s earlier work is still being recovered.{% endif %}'
+why: A reviewer reads a result still awaiting a decision.
 fix: '{{ paintedwolf.next_steps }}'
-instead: Branch on Code REVIEW_OF_NOT_ADMITTED; review the worker's current result instead
+instead: Branch on Code REVIEW_OF_NOT_ADMITTED; do not retry the same call
 x-paintedwolf-scenarios:
   - id: merged
     vars:
@@ -23,9 +23,25 @@ x-paintedwolf-scenarios:
       worker: parser-fix
       tool: task
       merge_status: merged
+      state: idle
   - id: rejected
     vars:
       session_role: coordinator
       worker: parser-fix
       tool: task
       merge_status: rejected
+      state: idle
+  - id: closed
+    vars:
+      session_role: coordinator
+      worker: parser-fix
+      tool: task
+      merge_status: ""
+      state: closed
+  - id: recovering
+    vars:
+      session_role: coordinator
+      worker: parser-fix
+      tool: task
+      merge_status: ""
+      state: recovering

@@ -93,6 +93,8 @@ type RoundJob struct {
 	Goal         string
 	AgentType    string
 	ScopeMode    string
+	// LatestJobID is the job of the worker's latest round, empty before the first.
+	LatestJobID string
 }
 
 // Enqueuer enqueues a round's job on the worker's child session and returns
@@ -113,6 +115,8 @@ type Receipt struct {
 	InstructionSeq int64                     `json:"instruction_seq"`
 	// Accounted names the result this instruction accounted for.
 	Accounted string `json:"accounted,omitempty"`
+	// UnseenRounds counts earlier rounds that the worker's new chat does not hold.
+	UnseenRounds int64 `json:"-"`
 }
 
 var (
@@ -244,7 +248,10 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 			return Receipt{}, refusal(snap, workerstate.OpInstruct)
 		}
 	}
-	jobID, target, err := enqueue(ctx, RoundJob{Worker: w, Instructions: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope})
+	latest, _ := snap.Latest()
+	jobID, target, err := enqueue(ctx, RoundJob{
+		Worker: w, Instructions: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope, LatestJobID: latest.JobID,
+	})
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -285,6 +292,7 @@ func (s *Service) started(ctx context.Context, actor workerrecords.Actor, w work
 	return Receipt{
 		Worker: w.Name, Outcome: api.WorkerInstructOutcomeStarted, State: workerstate.Working, Round: start.Ordinal,
 		JobID: start.JobID, AgentType: w.AgentType, InstructionSeq: start.InstructionSeq, Accounted: start.Accounted,
+		UnseenRounds: start.UnseenRounds,
 	}, nil
 }
 
@@ -658,6 +666,7 @@ var ErrReviewNoChanges = errors.New("review subject has no changes")
 // landed or rejected: nothing is left to review.
 type ReviewSettledError struct {
 	Worker string
+	State  workerstate.State
 	Change string
 }
 
@@ -693,7 +702,7 @@ func (s *Service) Review(ctx context.Context, actor workerrecords.Actor, resultI
 	}
 	switch change := snap.Dispositions[ref.ResultID].ChangeState; change {
 	case workerrecords.ChangeLanded, workerrecords.ChangeRejected:
-		return workerrecords.ReviewSubject{}, &ReviewSettledError{Worker: w.Name, Change: change}
+		return workerrecords.ReviewSubject{}, &ReviewSettledError{Worker: w.Name, State: snap.View.State, Change: change}
 	}
 	rf, err := s.Reader.ResultFacts(ctx, snap, ref.ResultID)
 	if err != nil {

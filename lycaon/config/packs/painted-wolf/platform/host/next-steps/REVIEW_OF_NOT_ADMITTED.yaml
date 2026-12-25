@@ -1,4 +1,17 @@
 steps:
-  - tool: "pack_board"
+  - when: "paintedwolf.merge_status == '' && paintedwolf.state == 'closed' && paintedwolf.overlay_id != ''"
+    tool: "task"
+    args:
+      scope:
+        mode: "write"
+        base_overlay_id: "{{ paintedwolf.overlay_id }}"
+    say: "To use its changes, start a new worker on them with {% if load %}{{ load }}, then {% endif %}{{ call }}, and review that worker's result."
+    otherwise: "Only a new worker that starts from these changes can still deliver them."
+  - when: "paintedwolf.merge_status == '' && paintedwolf.state != 'closed'"
+    tool: "pack_board"
+    say: "Check the worker's state on the roster with {% if load %}{{ load }}, then {% endif %}{{ call }}, and review the result once it has recovered."
+    otherwise: "Review the result once the worker has recovered."
+  - when: "paintedwolf.merge_status != ''"
+    tool: "pack_board"
     say: "Find the worker's current result on the roster with {% if load %}{{ load }}, then {% endif %}{{ call }} and review that one."
     otherwise: "Review the worker's current result instead."

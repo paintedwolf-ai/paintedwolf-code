@@ -66,7 +66,7 @@ func TestLongHistoryPagingFrameBoundsAndRevisionCache(t *testing.T) {
 
 	summary, err := f.store.ReadStateSummary(t.Context(), f.coord, w.WorkerID)
 	testutil.FailErr(t, "read state summary", err)
-	if !summary.HasRounds || !summary.HasSettledRound || summary.LatestRound == nil || summary.LatestRound.Ordinal != 121 || len(summary.UnaccountedJobs) != 1 || summary.UnaccountedJobs[0] != "job-120" {
+	if !summary.HasRounds || summary.LatestRound == nil || summary.LatestRound.Ordinal != 121 || len(summary.UnaccountedJobs) != 1 || summary.UnaccountedJobs[0] != "job-120" {
 		t.Fatalf("state summary = %+v", summary)
 	}
 

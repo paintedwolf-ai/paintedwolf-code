@@ -7,11 +7,14 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -203,14 +206,8 @@ func checkCreateBindings(ctx context.Context, q *db.Queries, sessionID string, s
 			return err
 		}
 	}
-	if spec.WorkflowRunID != "" {
-		owner, err := q.GetWorkflowRunSessionID(ctx, spec.WorkflowRunID)
-		if db.IsNoRows(err) || (err == nil && owner != sessionID) {
-			return ErrBindingInvalid
-		}
-		if err != nil {
-			return err
-		}
+	if err := checkRun(ctx, q, sessionID, spec.WorkflowRunID); err != nil {
+		return err
 	}
 	if spec.WorkflowWorkID == "" {
 		return nil
@@ -231,6 +228,21 @@ func checkCreateBindings(ctx context.Context, q *db.Queries, sessionID string, s
 		}
 	}
 	return nil
+}
+
+// checkRun confirms the run belongs to the session and still takes workers.
+func checkRun(ctx context.Context, q *db.Queries, sessionID, runID string) error {
+	if runID == "" {
+		return nil
+	}
+	owner, err := q.GetWorkflowRunSessionID(ctx, runID)
+	if db.IsNoRows(err) || (err == nil && owner != sessionID) {
+		return ErrBindingInvalid
+	}
+	if err != nil {
+		return err
+	}
+	return runstate.RequireOpenRun(ctx, q, runID)
 }
 
 func checkChildSession(ctx context.Context, q *db.Queries, sessionID, childSessionID string) error {
@@ -330,8 +342,9 @@ type CloseReceipt struct {
 
 // Close reasons the host writes itself.
 const (
-	CloseSuperseded = "superseded"
-	CloseWithdrawn  = "withdrawn"
+	CloseSuperseded  = "superseded"
+	CloseWithdrawn   = "withdrawn"
+	CloseChatDeleted = "chat_deleted"
 )
 
 // Close ends a worker's use: a withdrawn plan leg, or a worker whose session
@@ -342,28 +355,47 @@ func (s *Store) Close(ctx context.Context, actor Actor, op Op, workerID, reason 
 	if reason == "" {
 		return CloseReceipt{}, ErrReasonRequired
 	}
-	return run(ctx, s, actor, op, db.WorkerOperationCloseWorker, []string{workerID, reason}, func(q *db.Queries, _ *sql.Tx) (CloseReceipt, error) {
+	return run(ctx, s, actor, op, "close_worker", []string{workerID, reason}, func(q *db.Queries, _ *sql.Tx) (CloseReceipt, error) {
 		w, err := coordinatorWorker(ctx, q, actor, workerID)
 		if err != nil {
 			return CloseReceipt{}, err
 		}
-		if _, err := q.GetUnsettledWorkerRound(ctx, w.ID); err == nil {
-			return CloseReceipt{}, ErrRoundUnsettled
-		} else if !db.IsNoRows(err) {
-			return CloseReceipt{}, err
-		}
-		if err := q.DeleteRoundlessWorkerProducerDependencies(ctx, w.ID); err != nil {
-			return CloseReceipt{}, err
-		}
 		now := s.stamp()
-		if _, err := q.CloseWorker(ctx, db.CloseWorkerParams{ClosedAt: nullString(now), ClosedReason: reason, ID: w.ID}); err != nil {
-			return CloseReceipt{}, err
-		}
-		if _, err := q.EndWorkerReplyRequests(ctx, db.EndWorkerReplyRequestsParams{ClosedBy: actor.PrincipalID, ClosedAt: nullString(now), WorkerID: w.ID}); err != nil {
+		if err := closeWorker(ctx, q, w.ID, actor.PrincipalID, reason, now); err != nil {
 			return CloseReceipt{}, err
 		}
 		return CloseReceipt{WorkerID: w.ID, ClosedAt: now}, nil
 	})
+}
+
+// CloseForDeletedChat closes the worker whose chat childID is, in the
+// transaction that deletes the chat. A worker without a chat opens one with its
+// next round, so only this record says that a chat was lost.
+func CloseForDeletedChat(ctx context.Context, q *db.Queries, childID string, at time.Time) error {
+	w, err := q.GetWorkerByChildSession(ctx, nullString(childID))
+	if db.IsNoRows(err) {
+		return nil
+	}
+	if err != nil || w.ClosedAt.Valid {
+		return err
+	}
+	return closeWorker(ctx, q, w.ID, w.SessionID, CloseChatDeleted, timelayout.Format(at))
+}
+
+func closeWorker(ctx context.Context, q *db.Queries, workerID, closedBy, reason, now string) error {
+	if _, err := q.GetUnsettledWorkerRound(ctx, workerID); err == nil {
+		return ErrRoundUnsettled
+	} else if !db.IsNoRows(err) {
+		return err
+	}
+	if err := q.DeleteRoundlessWorkerProducerDependencies(ctx, workerID); err != nil {
+		return err
+	}
+	if _, err := q.CloseWorker(ctx, db.CloseWorkerParams{ClosedAt: nullString(now), ClosedReason: reason, ID: workerID}); err != nil {
+		return err
+	}
+	_, err := q.EndWorkerReplyRequests(ctx, db.EndWorkerReplyRequestsParams{ClosedBy: closedBy, ClosedAt: nullString(now), WorkerID: workerID})
+	return err
 }
 
 // Withdraw closes a planned worker that is no longer wanted and reports whether
@@ -374,6 +406,30 @@ func (s *Store) Withdraw(ctx context.Context, actor Actor, op Op, workerID strin
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// WithdrawPlanned closes every worker of a run that has started no round, with
+// the queries of the caller's transaction.
+func WithdrawPlanned(ctx context.Context, q *db.Queries, runID, at string) error {
+	if err := q.DeletePlannedRunWorkerProducerDependencies(ctx, nullString(runID)); err != nil {
+		return err
+	}
+	return q.ClosePlannedRunWorkers(ctx, db.ClosePlannedRunWorkersParams{
+		ClosedAt: nullString(at), ClosedReason: CloseWithdrawn, WorkflowRunID: nullString(runID),
+	})
+}
+
+// WithdrawPlannedOfRun is WithdrawPlanned in a transaction of its own.
+func (s *Store) WithdrawPlannedOfRun(ctx context.Context, runID string) error {
+	tx, err := s.handle.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := WithdrawPlanned(ctx, s.q.WithTx(tx), runID, s.stamp()); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Discard removes a worker that never ran a round, with the receipt of the
@@ -530,14 +586,8 @@ func (s *Store) UpdatePlanned(ctx context.Context, actor Actor, op Op, workerID 
 		if err != nil {
 			return Worker{}, err
 		}
-		if spec.WorkflowRunID != "" {
-			owner, oErr := q.GetWorkflowRunSessionID(ctx, spec.WorkflowRunID)
-			if db.IsNoRows(oErr) || (oErr == nil && owner != w.SessionID) {
-				return Worker{}, ErrBindingInvalid
-			}
-			if oErr != nil {
-				return Worker{}, oErr
-			}
+		if err := checkRun(ctx, q, w.SessionID, spec.WorkflowRunID); err != nil {
+			return Worker{}, err
 		}
 		now := s.stamp()
 		var runID sql.NullString

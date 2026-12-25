@@ -822,6 +822,7 @@ var (
 	KeyUnpaginatedSurvey                        = NewFactKey[bool]("paintedwolf.unpaginated_survey", oarcore.TypeBool)
 	KeyUnpublishedToolTextPending               = NewFactKey[bool]("paintedwolf.unpublished_tool_text_pending", oarcore.TypeBool)
 	KeyUnsandboxedRefusals                      = NewFactKey[[]string]("paintedwolf.unsandboxed_refusals", oarcore.TypeListString)
+	KeyUnseenRounds                             = NewFactKey[int64]("paintedwolf.unseen_rounds", oarcore.TypeInt)
 	KeyUnsetVariable                            = NewFactKey[string]("paintedwolf.unset_variable", oarcore.TypeString)
 	KeyUnsupported                              = NewFactKey[bool]("paintedwolf.unsupported", oarcore.TypeBool)
 	KeyUnsupportedPropertyPaths                 = NewFactKey[[]string]("paintedwolf.unsupported_property_paths", oarcore.TypeListString)

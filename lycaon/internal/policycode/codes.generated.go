@@ -655,6 +655,7 @@ var (
 	WorkerResultStatusMissing                   = Code{"WORKER_RESULT_STATUS_MISSING", api.ToolResultUiVisibilityNormal}
 	WorkerScoutNoSurveyEvidence                 = Code{"WORKER_SCOUT_NO_SURVEY_EVIDENCE", api.ToolResultUiVisibilityBenign}
 	WorkerSpendLimitReached                     = Code{"WORKER_SPEND_LIMIT_REACHED", api.ToolResultUiVisibilityBenign}
+	WorkerStartedInNewChat                      = Code{"WORKER_STARTED_IN_NEW_CHAT", api.ToolResultUiVisibilityBenign}
 	WorkerSummaryNoArtifact                     = Code{"WORKER_SUMMARY_NO_ARTIFACT", api.ToolResultUiVisibilityBenign}
 	WorkerSummaryTooLong                        = Code{"WORKER_SUMMARY_TOO_LONG", api.ToolResultUiVisibilityBenign}
 	WorkerTurnNoProse                           = Code{"WORKER_TURN_NO_PROSE", api.ToolResultUiVisibilityBenign}

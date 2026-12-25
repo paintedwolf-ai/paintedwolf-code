@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -35,6 +36,9 @@ func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask, a
 		task.ID = uuid.NewString()
 	}
 	if task.WorkflowRunID != "" {
+		if err := runstate.RequireOpenRun(ctx, queries, task.WorkflowRunID); err != nil {
+			return err
+		}
 		active, err := queries.ActiveWorkflowReviewAssignmentJob(ctx, task.ID)
 		if err == nil {
 			return &ReviewAssignmentActiveError{JobID: active}

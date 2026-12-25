@@ -5,14 +5,14 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {argument: overlay_id}
-requires_facts: [paintedwolf.later_round_unsettled, paintedwolf.next_steps, paintedwolf.operation, paintedwolf.promotion_in_flight, paintedwolf.rejection_code, paintedwolf.result_change, paintedwolf.state, paintedwolf.worker]
+requires_facts: [paintedwolf.later_round_unsettled, paintedwolf.next_steps, paintedwolf.operation, paintedwolf.overlay_id, paintedwolf.promotion_in_flight, paintedwolf.rejection_code, paintedwolf.result_change, paintedwolf.state, paintedwolf.worker]
 when: paintedwolf.rejection_code == "RESULT_CHANGES_NOT_ADMITTED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:promote_overlay
 message: This result does not admit this operation now.
 what: 'The named result ({{ paintedwolf.result_change }}) of worker {{ paintedwolf.worker }} ({{ paintedwolf.state }}) does not admit {{ paintedwolf.operation }} now.'
-cause: '{% if paintedwolf.promotion_in_flight %}A promotion is already in flight on this result''s lineage.{% else %}{% if paintedwolf.later_round_unsettled %}An unsettled later round uses the worker''s workspace, so rejecting or shelving requires stopping the worker first; landed, rejected, or empty results admit no change operations, and an already-shelved result cannot be shelved again.{% else %}Preview and landing apply to open or shelved results; rejecting applies to open or shelved results; shelving applies to open results; landed, rejected, or empty results admit no change operations.{% endif %}{% endif %}'
+cause: '{% if paintedwolf.state == "closed" %}The worker is closed: it was withdrawn, or its chat was deleted. Its results admit no change operations any more.{% elif paintedwolf.promotion_in_flight %}A promotion is already in flight on this result''s lineage.{% else %}{% if paintedwolf.later_round_unsettled %}An unsettled later round uses the worker''s workspace, so rejecting or shelving requires stopping the worker first; landed, rejected, or empty results admit no change operations, and an already-shelved result cannot be shelved again.{% else %}Preview and landing apply to open or shelved results; rejecting applies to open or shelved results; shelving applies to open results; landed, rejected, or empty results admit no change operations.{% endif %}{% endif %}'
 why: 'Each result''s admitted operations follow that result''s own change state and whether a later round or promotion is in flight.'
 fix: '{{ paintedwolf.next_steps }}'
 instead: 'Branch on Code RESULT_CHANGES_NOT_ADMITTED; follow the route for this operation and result change state.'
@@ -75,5 +75,15 @@ x-paintedwolf-scenarios:
       operation: promote_overlay
       state: delivered
       result_change: none
+      later_round_unsettled: false
+      promotion_in_flight: false
+  - id: closed_promote_open
+    vars:
+      session_role: coordinator
+      worker: parser-fix
+      tool: promote_overlay
+      operation: promote_overlay
+      state: closed
+      result_change: open
       later_round_unsettled: false
       promotion_in_flight: false

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -168,21 +169,10 @@ func (s *SQLStore) settleWorkerRoundTx(
 	}
 
 	pre := workerstate.DecideSettlement(facts)
-	if pre.AdmitNext && s.settlementCheck != nil {
-		scope := settledTask.EffectiveScope()
-		refusal, checkErr := s.settlementCheck(ctx, SettlementAdmissionRequest{
-			ParentSessionID: settledTask.ParentSessionID,
-			ChildSessionID:  settledTask.ChildSessionID,
-			ProjectID:       settledTask.ProjectID,
-			WorkerID:        w.ID,
-			ScopeMode:       string(scope.Mode),
-			WritePaths:      append([]string(nil), scope.Paths...),
-			WorkflowRunID:   settledTask.WorkflowRunID,
-		})
-		if checkErr != nil {
-			return settlementOutcome{}, checkErr
+	if pre.AdmitNext {
+		if facts.Refusal, err = s.nextRoundRefusal(ctx, q, settledTask, w.ID); err != nil {
+			return settlementOutcome{}, err
 		}
-		facts.Refusal = refusal
 	}
 
 	decision := workerstate.DecideSettlement(facts)
@@ -251,6 +241,31 @@ func (s *SQLStore) settleWorkerRoundTx(
 		return settlementOutcome{}, err
 	}
 	return settlementOutcome{nextJobID: nextJobID, nextRound: receipt.Ordinal}, nil
+}
+
+// nextRoundRefusal says why the round after a settled one may not start. The
+// run is read in the settlement's transaction, as the next job's insert reads
+// it, so a run that has ended costs the next round and not the settlement.
+func (s *SQLStore) nextRoundRefusal(ctx context.Context, q *db.Queries, settled *api.WorkerTask, workerID string) (api.WorkerRoundNextRefused, error) {
+	if err := runstate.RequireOpenRun(ctx, q, settled.WorkflowRunID); err != nil {
+		if runstate.IsEnded(err) {
+			return api.WorkerRoundNextRefusedWorkflowStopped, nil
+		}
+		return "", err
+	}
+	if s.settlementCheck == nil {
+		return "", nil
+	}
+	scope := settled.EffectiveScope()
+	return s.settlementCheck(ctx, SettlementAdmissionRequest{
+		ParentSessionID: settled.ParentSessionID,
+		ChildSessionID:  settled.ChildSessionID,
+		ProjectID:       settled.ProjectID,
+		WorkerID:        workerID,
+		ScopeMode:       string(scope.Mode),
+		WritePaths:      append([]string(nil), scope.Paths...),
+		WorkflowRunID:   settled.WorkflowRunID,
+	})
 }
 
 // settleRoundRow settles the round that settlement just read in its transaction.

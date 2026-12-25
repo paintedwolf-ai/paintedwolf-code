@@ -92,7 +92,8 @@ func TestCancellationFencesOutcomesBeforeRuntimeJoin(t *testing.T) {
 func TestBatchStopFencesEveryWorkerBeforeJoining(t *testing.T) {
 	for _, scope := range []string{"session", "workflow"} {
 		t.Run(scope, func(t *testing.T) {
-			q := newTestQueue(t, 2, testdbseed.DefaultProjectID, "parent")
+			q := newTestQueue(t, 2, testdbseed.DefaultProjectID)
+			testdbseed.InsertWorkflowRun(t, q.store.db, "run", "parent", testdbseed.DefaultProjectID)
 			q.SetWorkflowDomains(&WorkflowDomains{Runs: allowAllWorkflowRuns{}, Tasks: allowAllWorkflowRuns{}})
 			for range 2 {
 				_, err := q.Enqueue(t.Context(), api.WorkerTask{

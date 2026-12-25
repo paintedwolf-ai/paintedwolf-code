@@ -721,6 +721,7 @@ var stock = map[string]Code{
 	"WORKER_RESUME_OVERLAY_DISCARDED":                  {"WORKER_RESUME_OVERLAY_DISCARDED", api.ToolResultUiVisibilityBenign},
 	"WORKER_SCOUT_NO_SURVEY_EVIDENCE":                  {"WORKER_SCOUT_NO_SURVEY_EVIDENCE", api.ToolResultUiVisibilityBenign},
 	"WORKER_SPEND_LIMIT_REACHED":                       {"WORKER_SPEND_LIMIT_REACHED", api.ToolResultUiVisibilityBenign},
+	"WORKER_STARTED_IN_NEW_CHAT":                       {"WORKER_STARTED_IN_NEW_CHAT", api.ToolResultUiVisibilityBenign},
 	"WORKER_SUMMARY_NO_ARTIFACT":                       {"WORKER_SUMMARY_NO_ARTIFACT", api.ToolResultUiVisibilityBenign},
 	"WORKER_SUMMARY_TOO_LONG":                          {"WORKER_SUMMARY_TOO_LONG", api.ToolResultUiVisibilityBenign},
 	"WORKER_TURN_NO_PROSE":                             {"WORKER_TURN_NO_PROSE", api.ToolResultUiVisibilityBenign},

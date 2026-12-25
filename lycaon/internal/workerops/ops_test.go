@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -537,19 +538,22 @@ func TestRoundSuspendedOnItsDecisionIsAsking(t *testing.T) {
 	}
 }
 
-// A worker that has run and then lost its child session reads as closed
-// because its session is unusable.
+// Deleting a worker's chat closes the worker, and its state says why.
 func TestLostChildSessionMakesTheWorkerUnusable(t *testing.T) {
 	f := newFixture(t)
 	f.round(t, "job-1", "complete", "")
 	if v := f.state(t); v.Reason == workerstate.ReasonSessionUnusable {
 		t.Fatalf("a worker with its session was unusable: %+v", v)
 	}
-	_, err := f.db.ExecContext(t.Context(), `UPDATE workers SET child_session_id = NULL WHERE id = ?`, f.workerID)
-	testutil.FailErr(t, "lose child", err)
+	f.deleteChat(t)
 	if v := f.state(t); v.State != workerstate.Closed || v.Reason != workerstate.ReasonSessionUnusable {
 		t.Fatalf("after losing the child session: %+v", v)
 	}
+}
+
+func (f *fixture) deleteChat(t *testing.T) {
+	t.Helper()
+	testutil.FailErr(t, "delete the worker's chat", store.NewSQL(f.db).Sessions.Delete(t.Context(), "child"))
 }
 
 // A pending round whose producer has not delivered waits on its

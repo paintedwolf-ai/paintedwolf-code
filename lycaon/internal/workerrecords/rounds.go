@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -92,6 +93,9 @@ type RoundReceipt struct {
 	// Accounted is the result admission accounted for, and AccountedJob its job.
 	Accounted    string `json:"accounted,omitempty"`
 	AccountedJob string `json:"accounted_job,omitempty"`
+	// UnseenRounds counts the earlier rounds of a worker without a chat; the
+	// chat this round opens holds none of them.
+	UnseenRounds int64 `json:"unseen_rounds,omitempty"`
 }
 
 func normalizeRoundSpec(spec RoundSpec, role Role) (RoundSpec, error) {
@@ -163,7 +167,7 @@ func AdmissionRefused(err error) bool {
 	if errors.As(err, &moved) {
 		return true
 	}
-	return errors.Is(err, ErrRoundUnsettled) || errors.Is(err, ErrWorkerClosed) ||
+	return runstate.IsEnded(err) || errors.Is(err, ErrRoundUnsettled) || errors.Is(err, ErrWorkerClosed) ||
 		errors.Is(err, ErrMessageTooLarge) || errors.Is(err, ErrInvalidRound) || errors.Is(err, ErrWorkerNotFound)
 }
 
@@ -199,6 +203,9 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 	if _, err := q.GetWorkerRoundByJob(ctx, spec.JobID); err == nil {
 		return RoundReceipt{}, ErrJobBinding
 	} else if !db.IsNoRows(err) {
+		return RoundReceipt{}, err
+	}
+	if err := runstate.RequireOpenRun(ctx, q, db.StringFromNull(job.WorkflowRunID)); err != nil {
 		return RoundReceipt{}, err
 	}
 	// Nothing settles a round admitted after its job ended.
@@ -267,6 +274,9 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 		}
 	}
 	receipt := RoundReceipt{WorkerID: w.ID, Ordinal: ordinal, JobID: spec.JobID, InstructionSeq: seq}
+	if !w.ChildSessionID.Valid {
+		receipt.UnseenRounds = ordinal - 1
+	}
 	if spec.Accounts == "" {
 		return receipt, nil
 	}
@@ -580,7 +590,6 @@ func latestSettledResult(ctx context.Context, q *db.Queries, workerID string) (R
 // derive from without scanning every historical round.
 type StateSummary struct {
 	HasRounds            bool
-	HasSettledRound      bool
 	HasReviewerRound     bool
 	HasOpenChanges       bool
 	HasShelvedChanges    bool
@@ -607,7 +616,6 @@ func (s *Store) ReadStateSummary(ctx context.Context, actor Actor, workerID stri
 	}
 	out := StateSummary{
 		HasRounds:         raw.HasRounds != 0,
-		HasSettledRound:   raw.HasSettledRound != 0,
 		HasReviewerRound:  raw.HasReviewerRound != 0,
 		HasOpenChanges:    raw.HasOpenChanges != 0,
 		HasShelvedChanges: raw.HasShelvedChanges != 0,

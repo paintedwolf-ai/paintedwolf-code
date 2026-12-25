@@ -377,6 +377,15 @@ func ObserveGrepStoppedFiles(gc *oar.GuardContext, raised guidance.ToolResultFac
 	gc.PutRejectData(policycode.GrepStoppedFiles.String(), raised.FeedbackFor(policycode.GrepStoppedFiles).Details)
 }
 
+// ObserveWorkerStartedInNewChat publishes the rounds an instructed worker's new
+// chat does not hold to post-tool policy.
+func ObserveWorkerStartedInNewChat(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
+	if gc == nil || !raised.HasCode(policycode.WorkerStartedInNewChat) {
+		return
+	}
+	gc.PutRejectData(policycode.WorkerStartedInNewChat.String(), raised.FeedbackFor(policycode.WorkerStartedInNewChat).Details)
+}
+
 // ObserveDatabaseLimitedFiles publishes the files a program's database
 // statements left out at the resource limit to post-tool policy.
 func ObserveDatabaseLimitedFiles(gc *oar.GuardContext, raised guidance.ToolResultFacts) {

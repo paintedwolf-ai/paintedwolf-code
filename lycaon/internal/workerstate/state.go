@@ -85,7 +85,8 @@ type Round struct {
 
 // Facts are the host facts a worker's state is derived from.
 type Facts struct {
-	Closed          bool
+	Closed bool
+	// SessionUnusable says why a closed worker is closed: its chat was deleted.
 	SessionUnusable bool
 	// Planned is a plan leg that has not started.
 	Planned  bool
@@ -116,7 +117,7 @@ func (v View) Admits(op Operation) bool { return slices.Contains(v.Ops, op) }
 // else, and a live round outranks what earlier results left behind.
 func Derive(f Facts) View {
 	switch {
-	case f.Closed || f.SessionUnusable:
+	case f.Closed:
 		reason := ReasonWithdrawn
 		if f.SessionUnusable {
 			reason = ReasonSessionUnusable

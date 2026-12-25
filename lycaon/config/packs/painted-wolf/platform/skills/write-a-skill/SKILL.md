@@ -32,7 +32,7 @@ The body is executed by whichever model is running, including a small one. Write
 
 When a step is a judgment, give the criteria and options. Do not enumerate `agent_type` ids in a body; the host injects the live spawn roster. A skill grants nothing; its commands still go through capability, approval, and confinement checks.
 
-A skill body is rendered for the reader when read and stays in the transcript. Gate a passage on a reader fact only when it would be wrong without it, and state procedure conditionally rather than asserting a capability. Reader facts are the names in `platform/host/reader-facts.yaml` (or [FORMAT.md](references/FORMAT.md) in an installed build). An undeclared reader name renders false and logs a note naming the template and variable; binding occurrence data cannot redefine a reader fact.
+A skill body is rendered for the reader when read and stays in the transcript. Gate a passage on a reader fact only when it would be wrong without it, and state procedure conditionally rather than asserting a capability. Reader facts are the names in `platform/host/reader-facts.yaml` (or [FORMAT.md](references/FORMAT.md) in an installed build). An undeclared reader name renders false, so compare each name you use with that list; FORMAT.md says which ones a check reports. Binding occurrence data cannot redefine a reader fact.
 
 ## Check before finishing
 

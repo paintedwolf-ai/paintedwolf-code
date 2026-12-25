@@ -602,8 +602,7 @@ func TestInstructWorkerStateGatedRefusals(t *testing.T) {
 		// turn compiled while closed-w was still live on round 1.
 		affBeforeClose, err := f.ops.Reader.SessionAffordances(t.Context(), f.coord, workerops.AffordanceScope{})
 		testutil.FailErr(t, "observe roster before close", err)
-		_, err = f.db.ExecContext(t.Context(), `UPDATE workers SET child_session_id = NULL WHERE id = ?`, w.WorkerID)
-		testutil.FailErr(t, "clear child session", err)
+		testutil.FailErr(t, "delete the worker's chat", sessionstore.NewSQL(f.db).Sessions.Delete(t.Context(), "child-closed"))
 		_, _, err = f.runToolWithRoster(
 			t, InstructWorkerTool, "ref-closed",
 			map[string]any{"worker": "closed-w", "instructions": "go"},

@@ -156,6 +156,23 @@ func (q *Queries) BindWorkerChildByJob(ctx context.Context, arg BindWorkerChildB
 	return result.RowsAffected()
 }
 
+const closePlannedRunWorkers = `-- name: ClosePlannedRunWorkers :exec
+UPDATE workers SET closed_at = ?1, closed_reason = ?2, updated_at = ?1
+WHERE workflow_run_id = ?3 AND closed_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = workers.id)
+`
+
+type ClosePlannedRunWorkersParams struct {
+	ClosedAt      sql.NullString `json:"closed_at"`
+	ClosedReason  string         `json:"closed_reason"`
+	WorkflowRunID sql.NullString `json:"workflow_run_id"`
+}
+
+func (q *Queries) ClosePlannedRunWorkers(ctx context.Context, arg ClosePlannedRunWorkersParams) error {
+	_, err := q.db.ExecContext(ctx, closePlannedRunWorkers, arg.ClosedAt, arg.ClosedReason, arg.WorkflowRunID)
+	return err
+}
+
 const closeWorker = `-- name: CloseWorker :execrows
 UPDATE workers SET closed_at = ?1, closed_reason = ?2, updated_at = ?1
 WHERE id = ?3 AND closed_at IS NULL
@@ -266,6 +283,18 @@ func (q *Queries) CountWorkerUnhandledResults(ctx context.Context, workerID stri
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const deletePlannedRunWorkerProducerDependencies = `-- name: DeletePlannedRunWorkerProducerDependencies :exec
+DELETE FROM worker_dependencies
+WHERE producer_worker_id IS NOT NULL
+  AND worker_id IN (SELECT id FROM workers WHERE workflow_run_id = ?1 AND closed_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = worker_dependencies.worker_id)
+`
+
+func (q *Queries) DeletePlannedRunWorkerProducerDependencies(ctx context.Context, workflowRunID sql.NullString) error {
+	_, err := q.db.ExecContext(ctx, deletePlannedRunWorkerProducerDependencies, workflowRunID)
+	return err
 }
 
 const deleteRoundlessWorker = `-- name: DeleteRoundlessWorker :execrows
@@ -1016,7 +1045,6 @@ func (q *Queries) GetWorkerSessionBinding(ctx context.Context, id string) (GetWo
 
 const getWorkerStateSummary = `-- name: GetWorkerStateSummary :one
 SELECT CAST(EXISTS (SELECT 1 FROM worker_rounds r WHERE r.worker_id = w.id) AS INTEGER) AS has_rounds,
-       CAST(EXISTS (SELECT 1 FROM worker_rounds r WHERE r.worker_id = w.id AND r.settled_at IS NOT NULL) AS INTEGER) AS has_settled_round,
        CAST(EXISTS (SELECT 1 FROM worker_rounds r WHERE r.worker_id = w.id AND r.review_subject_json != '') AS INTEGER) AS has_reviewer_round,
        CAST(EXISTS (
            SELECT 1 FROM worker_rounds r
@@ -1038,7 +1066,6 @@ WHERE w.id = ?
 
 type GetWorkerStateSummaryRow struct {
 	HasRounds         int64 `json:"has_rounds"`
-	HasSettledRound   int64 `json:"has_settled_round"`
 	HasReviewerRound  int64 `json:"has_reviewer_round"`
 	HasOpenChanges    int64 `json:"has_open_changes"`
 	HasShelvedChanges int64 `json:"has_shelved_changes"`
@@ -1049,7 +1076,6 @@ func (q *Queries) GetWorkerStateSummary(ctx context.Context, id string) (GetWork
 	var i GetWorkerStateSummaryRow
 	err := row.Scan(
 		&i.HasRounds,
-		&i.HasSettledRound,
 		&i.HasReviewerRound,
 		&i.HasOpenChanges,
 		&i.HasShelvedChanges,
