@@ -4,12 +4,15 @@ context_schema:
   optional:
     - reason
     - path
+    - blocker
 title: Could not switch branches
 message: >-
   {% if reason == "ignored_files_in_the_way" -%}
   This would replace files that Git ignores: {{ path }}. Nothing was changed.
   {%- elif reason == "large_files_unavailable" -%}
   Large files this change needs could not be downloaded. Nothing was changed.
+  {%- elif blocker == "own_worktree" -%}
+  This chat works in its own worktree and stays on that branch.
   {%- else -%}
   Git could not switch or create the branch. Check for conflicting local changes or a branch already in use by a worktree.
   {%- endif %}
@@ -18,8 +21,10 @@ suggested_action: >-
   Move them to a place that Git ignores as well, then try again.
   {%- elif reason == "large_files_unavailable" -%}
   Check the connection to the remote, then try again.
+  {%- elif blocker == "own_worktree" -%}
+  Return to the project folder before switching branches.
   {%- else -%}
-  Commit or stash local changes before retrying. For a worktree chat, return to the project folder before switching branches.
+  Commit or stash local changes before retrying.
   {%- endif %}
 scenarios:
   - id: ignored_files_in_the_way
@@ -29,5 +34,8 @@ scenarios:
   - id: large_files_unavailable
     vars:
       reason: large_files_unavailable
-  - id: other
+  - id: own_worktree
+    vars:
+      blocker: own_worktree
+  - id: default
     vars: {}

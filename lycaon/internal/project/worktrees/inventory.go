@@ -22,6 +22,8 @@ var (
 	ErrCheckoutNotFound    = errors.New("checkout registration not found")
 	ErrCheckoutRetired     = errors.New("checkout registration retired")
 	ErrCheckoutUnavailable = errors.New("checkout directory unavailable")
+	// ErrCheckoutUnread means that nothing is known about the checkout.
+	ErrCheckoutUnread = errors.New("checkout records could not be read")
 )
 
 // CheckoutState is whether a registered checkout is still in use.
@@ -189,6 +191,8 @@ func (inv *Inventory) RecordVerifiedMove(receipt MoveReceipt) {
 	inv.mu.Unlock()
 }
 
+func unread(err error) error { return fmt.Errorf("%w: %w", ErrCheckoutUnread, err) }
+
 // Get returns a stored checkout by ID without triggering a Git refresh.
 func (inv *Inventory) Get(ctx context.Context, projectID, checkoutID string) (Checkout, error) {
 	row, err := db.New(inv.database).GetSourceWorktreeByID(ctx, db.GetSourceWorktreeByIDParams{
@@ -199,9 +203,13 @@ func (inv *Inventory) Get(ctx context.Context, projectID, checkoutID string) (Ch
 		if db.IsNoRows(err) {
 			return Checkout{}, ErrCheckoutNotFound
 		}
-		return Checkout{}, err
+		return Checkout{}, unread(err)
 	}
-	return checkoutFromRow(row)
+	c, err := checkoutFromRow(row)
+	if err != nil {
+		return Checkout{}, unread(err)
+	}
+	return c, nil
 }
 
 // ListStored returns currently active stored checkouts for a repository without refreshing Git.
@@ -211,13 +219,13 @@ func (inv *Inventory) ListStored(ctx context.Context, projectID, repoID string) 
 		RepoID:    strings.TrimSpace(repoID),
 	})
 	if err != nil {
-		return nil, err
+		return nil, unread(err)
 	}
 	out := make([]Checkout, 0, len(rows))
 	for _, row := range rows {
 		c, err := checkoutFromRow(row)
 		if err != nil {
-			return nil, err
+			return nil, unread(err)
 		}
 		out = append(out, c)
 	}
@@ -253,22 +261,29 @@ func (inv *Inventory) VerifyLive(ctx context.Context, projectID, checkoutID stri
 	return VerifyLiveCheckout(ctx, inv.database, projectID, checkoutID)
 }
 
-// IsBoundToAnySession reports whether any session_worktrees binding targets checkoutID.
-func (inv *Inventory) IsBoundToAnySession(ctx context.Context, projectID, checkoutID string) (bool, error) {
+// SessionsBoundTo returns the chats whose worktree is folder. A folder can have
+// several checkout records, one for each project and repository that reaches it,
+// so its path answers this and no single record does.
+func (inv *Inventory) SessionsBoundTo(ctx context.Context, folder string) ([]string, error) {
 	if inv == nil || inv.database == nil {
-		return false, nil
+		return nil, nil
 	}
-	n, err := db.New(inv.database).CountSessionWorktreesByWorktreeID(ctx, db.CountSessionWorktreesByWorktreeIDParams{
-		ProjectID:  strings.TrimSpace(projectID),
-		WorktreeID: strings.TrimSpace(checkoutID),
-	})
+	rows, err := db.New(inv.database).ListSessionWorktreePaths(ctx)
 	if err != nil {
-		return false, err
+		return nil, unread(err)
 	}
-	return n > 0, nil
+	folder = canonicalPath(folder)
+	var sessions []string
+	for _, row := range rows {
+		if canonicalPath(row.WorktreePath) == folder {
+			sessions = append(sessions, row.SessionID)
+		}
+	}
+	return sessions, nil
 }
 
 // VerifyLiveCheckout loads checkoutID and verifies its live registration and incarnation continuity on disk.
+// Every failure is one of the ErrCheckout values.
 func VerifyLiveCheckout(ctx context.Context, database db.Handle, projectID, checkoutID string) (Checkout, error) {
 	row, err := db.New(database).GetSourceWorktreeByID(ctx, db.GetSourceWorktreeByIDParams{
 		ProjectID: strings.TrimSpace(projectID),
@@ -278,11 +293,11 @@ func VerifyLiveCheckout(ctx context.Context, database db.Handle, projectID, chec
 		if db.IsNoRows(err) {
 			return Checkout{}, ErrCheckoutNotFound
 		}
-		return Checkout{}, err
+		return Checkout{}, unread(err)
 	}
 	c, err := checkoutFromRow(row)
 	if err != nil {
-		return Checkout{}, err
+		return Checkout{}, unread(err)
 	}
 	if c.State != CheckoutActive {
 		return c, ErrCheckoutRetired
@@ -293,14 +308,17 @@ func VerifyLiveCheckout(ctx context.Context, database db.Handle, projectID, chec
 	commonDir := c.CommonDir
 	if commonDir == "" {
 		var ok bool
-		commonDir, _, _, ok = gitrepo.CommonRepository(c.Toplevel)
-		if !ok {
-			return c, ErrCheckoutUnavailable
+		if commonDir, _, _, ok = gitrepo.CommonRepository(c.Toplevel); !ok {
+			// The check below tells a missing repository from an unreadable one.
+			commonDir = gitrepo.WorktreeEntry(c.Toplevel)
 		}
 	}
-	verified, ok := gitrepo.VerifyRegisteredCheckout(commonDir, c.WorktreePath)
-	if !ok {
+	verified, err := gitrepo.VerifyRegisteredCheckout(commonDir, c.WorktreePath)
+	if errors.Is(err, gitrepo.ErrNotRegistered) {
 		return c, ErrCheckoutUnavailable
+	}
+	if err != nil {
+		return c, unread(err)
 	}
 	// If registration evidence was recorded, verify incarnation continuity before serving reads or saves.
 	if c.AdminDir != "" && verified.AdminDir != canonicalPath(c.AdminDir) {

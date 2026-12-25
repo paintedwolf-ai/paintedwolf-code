@@ -59,6 +59,9 @@ func (l *LifecycleService) Statuses(ctx context.Context, projectID string, ids [
 		unavailable, seen := checked[wtID]
 		if !seen {
 			checkout, verifyErr := worktrees.VerifyLiveCheckout(ctx, s.store.db, projectID, wtID)
+			if verifyErr != nil && !isCheckoutGone(verifyErr) {
+				return result, verifyErr
+			}
 			if verifyErr != nil {
 				unavailable = true
 			} else if refused, _ := confine.AttachedWriteRootRefused(checkout.WorktreePath); refused || confine.ControlPlaneWriteDenied(checkout.WorktreePath) {

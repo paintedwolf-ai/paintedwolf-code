@@ -304,6 +304,49 @@ func TestAmbiguousBareInodeRestartRetiresMappingAndPreservesDraft(t *testing.T) 
 	}
 }
 
+// A refresh keeps the record of a checkout it cannot read, whether Git still
+// lists that checkout or leaves it out.
+func TestARefreshKeepsTheRecordOfAnUnreadableCheckout(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("permissions do not bind this user")
+	}
+	base, primary := initGitFixture(t)
+	sibling := filepath.Join(base, "sibling")
+	runGitCmd(t, primary, "worktree", "add", "-q", "-b", "feat/kept", sibling)
+	spec := worktrees.RepoSpec{ProjectID: testdbseed.DefaultProjectID, RepoID: git.DeriveRepoID(primary), Toplevel: primary}
+	inv := worktrees.New(openInventoryStore(t, primary), worktrees.Options{})
+	items, err := inv.Read(t.Context(), spec)
+	testutil.FailErr(t, "first read", err)
+	before, ok := findCheckoutByPath(items, sibling)
+	if !ok {
+		t.Fatal("missing sibling")
+	}
+
+	admin := filepath.Join(primary, ".git", "worktrees", "sibling")
+	for _, path := range []string{sibling, filepath.Join(sibling, ".git"), admin, filepath.Join(admin, "gitdir")} {
+		info, err := os.Lstat(path)
+		testutil.FailErr(t, "stat "+path, err)
+		testutil.FailErr(t, "take the permissions", os.Chmod(path, 0))
+		_, refreshErr := inv.Refresh(t.Context(), spec)
+		_, liveErr := inv.VerifyLive(t.Context(), spec.ProjectID, before.ID)
+		testutil.FailErr(t, "give the permissions back", os.Chmod(path, info.Mode().Perm()))
+		if !errors.Is(liveErr, worktrees.ErrCheckoutUnread) {
+			t.Errorf("%s unreadable = %v (refresh %v)", path, liveErr, refreshErr)
+		}
+		if _, err := inv.VerifyLive(t.Context(), spec.ProjectID, before.ID); err != nil {
+			t.Errorf("%s readable again = %v", path, err)
+		}
+	}
+
+	testutil.FailErr(t, "remove the sibling", os.RemoveAll(sibling))
+	_, err = inv.Refresh(t.Context(), spec)
+	testutil.FailErr(t, "refresh after removal", err)
+	if _, err := inv.VerifyLive(t.Context(), spec.ProjectID, before.ID); !errors.Is(err, worktrees.ErrCheckoutUnavailable) {
+		t.Errorf("a missing checkout = %v", err)
+	}
+}
+
 type blockingLister struct {
 	inner   worktrees.Lister
 	calls   atomic.Int32

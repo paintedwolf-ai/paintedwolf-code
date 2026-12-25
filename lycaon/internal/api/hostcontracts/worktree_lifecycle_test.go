@@ -21,9 +21,11 @@ import (
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/project/worktrees"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -184,26 +186,59 @@ func TestWorktreeRemovalRefusesUnavailableBlockerEvidence(t *testing.T) {
 		t.Fatal("expected managed checkout")
 	}
 
-	database := srv.Admin.Git.Database
-	t.Cleanup(func() { srv.Admin.Git.Database = database })
-	for _, query := range []string{
-		"FROM source_worktrees",
-		"WITH RECURSIVE descendants",
-		"FROM source_worktree_usages",
-		"FROM session_worktrees",
-		"FROM editor_mutations",
-		"FROM editor_documents",
+	database, inventory := srv.Admin.Git.Database, srv.Admin.Git.Worktrees
+	t.Cleanup(func() { srv.Admin.Git.Database, srv.Admin.Git.Worktrees = database, inventory })
+	for query, want := range map[string]wire.ApiErrorCode{
+		"FROM source_worktrees":       wire.ApiErrorCodeWorktreeUnreadable,
+		"WITH RECURSIVE descendants":  wire.ApiErrorCodeInternalError,
+		"FROM source_worktree_usages": wire.ApiErrorCodeInternalError,
+		"FROM session_worktrees":      wire.ApiErrorCodeWorktreeUnreadable,
+		"FROM editor_mutations":       wire.ApiErrorCodeInternalError,
+		"FROM editor_documents":       wire.ApiErrorCodeInternalError,
+		"name: GetSourceWorktreeByID": wire.ApiErrorCodeWorktreeUnreadable,
 	} {
 		t.Run(query, func(t *testing.T) {
 			srv.Admin.Git.Database = unavailableWorktreeLookup{Handle: database, query: query}
+			srv.Admin.Git.Worktrees = worktrees.New(srv.Admin.Git.Database, worktrees.Options{Git: srv.Admin.Git.ConcreteManager()})
 			response := contractfixture.RemoveWorktree(t, srv, sess.ID)
-			if response.Code != http.StatusInternalServerError || contractfixture.DecodeErr(t, response).Code != wire.ApiErrorCodeInternalError {
+			if response.Code != http.StatusInternalServerError || contractfixture.DecodeErr(t, response).Code != want {
 				t.Fatalf("removal status=%d body=%s", response.Code, response.Body.String())
 			}
 			if _, err := os.Stat(binding.WorktreePath); err != nil {
 				t.Fatalf("managed checkout disappeared after incomplete blocker lookup: %v", err)
 			}
 		})
+	}
+}
+
+func TestWorktreeRemovalStopsOnAnUnreadableRegistration(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permissions do not bind this user")
+	}
+	srv, _, projectID := contractfixture.NewWorktreeTestServer(t)
+	sess, _, _ := contractfixture.CreateBoundSession(t, srv, projectID)
+	binding, bound, err := srv.Admin.SessionAdmin.Lifecycle.SessionStore.GetWorktreeBinding(t.Context(), sess.ID)
+	testutil.FailErr(t, "read chat worktree binding", err)
+	if !bound {
+		t.Fatal("expected bound worktree")
+	}
+	worktreePath := binding.WorktreePath
+	admin := strings.TrimSpace(gittest.Run(t, worktreePath, "rev-parse", "--absolute-git-dir"))
+	for _, path := range []string{filepath.Join(worktreePath, ".git"), filepath.Join(admin, "gitdir")} {
+		info, err := os.Lstat(path)
+		testutil.FailErr(t, "stat registration", err)
+		testutil.FailErr(t, "take the permissions", os.Chmod(path, 0))
+		response := contractfixture.RemoveWorktree(t, srv, sess.ID)
+		testutil.FailErr(t, "give the permissions back", os.Chmod(path, info.Mode().Perm()))
+		if code := contractfixture.DecodeErr(t, response).Code; code != wire.ApiErrorCodeWorktreeUnreadable {
+			t.Errorf("%s unreadable = %d %s", filepath.Base(path), response.Code, response.Body.String())
+		}
+		if _, err := os.Stat(worktreePath); err != nil {
+			t.Fatalf("the worktree is gone: %v", err)
+		}
+	}
+	if response := contractfixture.RemoveWorktree(t, srv, sess.ID); response.Code != http.StatusNoContent {
+		t.Errorf("removal of the readable worktree = %d %s", response.Code, response.Body.String())
 	}
 }
 

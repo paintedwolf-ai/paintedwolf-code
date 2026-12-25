@@ -11,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-// ToolUsageRecorder adapts Inventory to tools.CheckoutUsageRecorder without failing on discovery errors.
+// ToolUsageRecorder adapts Inventory to tools.CheckoutUsageRecorder and logs a use it cannot record.
 type ToolUsageRecorder struct {
 	Inventory *Inventory
 }
@@ -55,7 +55,7 @@ func (r *ToolUsageRecorder) RecordCheckoutActivity(ctx context.Context, tc tools
 		Relation:         rel,
 	})
 	if err != nil {
-		slog.DebugContext(ctx, "record checkout activity", "project_id", tc.Identity.ProjectID, "err", err)
+		slog.WarnContext(ctx, "the use of a checkout was not recorded", "project_id", tc.Identity.ProjectID, "err", err)
 		return ""
 	}
 	if !out.Recorded {
@@ -81,8 +81,8 @@ func (r *ToolUsageRecorder) ResolvePathCheckout(projectID, targetPath string) (t
 	if projectID == "" || targetPath == "" {
 		return tools.ResolvedCheckoutPath{}, false
 	}
-	reg, ok := gitrepo.ContainingRegisteredCheckout(targetPath)
-	if !ok {
+	reg, err := gitrepo.ContainingRegisteredCheckout(targetPath)
+	if err != nil {
 		return tools.ResolvedCheckoutPath{}, false
 	}
 	spec, matched, err := r.Inventory.matchAttachedRepository(ctx, projectID, reg.CommonDir)

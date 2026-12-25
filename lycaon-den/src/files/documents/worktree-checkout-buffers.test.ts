@@ -387,7 +387,7 @@ describe("multi-checkout Files buffers, hot exit, and unavailable checkout recov
     );
   });
 
-  it("marks buffers unavailable when save hits worktree_unavailable and updates cold tab checkout metadata", async () => {
+  async function openEditedSiblingFile(refusal: LycaonApiError) {
     const host = new DocumentFixture("export const live = 1;\n", {
       id: "doc-save-vanish",
       project_id: projectId,
@@ -408,9 +408,7 @@ describe("multi-checkout Files buffers, hot exit, and unavailable checkout recov
       syncEditorDocument: host.sync,
       submitEditorDocumentUpdate: host.submit,
       createEditorDocumentSnapshot: vi.fn(async () => host.snapshot()),
-      saveEditorDocument: vi.fn(async () => {
-        throw new LycaonApiError("That checkout is no longer available.", 409, "worktree_unavailable");
-      }),
+      saveEditorDocument: vi.fn(async () => { throw refusal; }),
       observeEditorDocument,
       publishEditorDocumentPresence: vi.fn(async () => undefined),
     });
@@ -444,6 +442,27 @@ describe("multi-checkout Files buffers, hot exit, and unavailable checkout recov
     replica.replaceLocal("export const live = 2;\n");
     await replica.flush();
     applyFilesBufferEditorDocument(projectId, key, { ...adopted!, dirty: true });
+    return { host, client, key, observeEditorDocument };
+  }
+
+  it("keeps an open file in its worktree when the worktree could not be read", async () => {
+    const { client, key, observeEditorDocument } = await openEditedSiblingFile(
+      new LycaonApiError("The worktree could not be read.", 500, "worktree_unreadable"),
+    );
+    const outcome = await saveProjectFileDocument({ projectId, client, key });
+    expect(outcome.status).toBe("error");
+    const kept = projectFilesState(projectId).byKey[key]!;
+    expect(kept.checkoutUnavailable).not.toBe(true);
+    expect(kept.dirty).toBe(true);
+    expect(kept.worktreeId).toBe(siblingWorktreeId);
+    expect(filesBufferText(kept)).toBe("export const live = 2;\n");
+    expect(observeEditorDocument).not.toHaveBeenCalled();
+  });
+
+  it("marks buffers unavailable when save hits worktree_unavailable and updates cold tab checkout metadata", async () => {
+    const { host, client, key, observeEditorDocument } = await openEditedSiblingFile(
+      new LycaonApiError("That checkout is no longer available.", 409, "worktree_unavailable"),
+    );
     const outcome = await saveProjectFileDocument({ projectId, client, key });
     expect(outcome.status).toBe("unavailable");
     expect(projectFilesState(projectId).byKey[key]?.checkoutUnavailable).toBe(true);
