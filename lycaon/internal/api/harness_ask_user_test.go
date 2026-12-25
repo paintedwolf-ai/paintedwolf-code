@@ -88,7 +88,7 @@ func TestHarnessAskUserLastResponseReadsStoredDecision(t *testing.T) {
 	sess, err := ctrl.sessionStore.Create(ctx, wire.CreateSessionRequest{}, project.ID)
 	testutil.FailErr(t, "create fixture session", err)
 
-	testutil.FailErr(t, "append person decision", ctrl.transcriptStore.AppendMessage(ctx, sess.ID, wire.Message{
+	testutil.FailErr(t, "append person decision", ctrl.transcriptStore.AppendMessages(ctx, sess.ID, wire.Message{
 		ID: uuid.NewString(), Role: wire.MessageRoleUser, Kind: wire.MessageKindPersonDecision,
 		Origin: wire.MessageOriginHost, Authority: wire.ContentAuthorityNone, TrustTier: wire.ContentTrustTierTrusted,
 		Visibility: wire.MessageVisibilityInternal,
