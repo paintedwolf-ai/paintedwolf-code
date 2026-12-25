@@ -18,10 +18,18 @@ func requestInvocation(h *testHost, q *queue, operation string, args ...string) 
 	return in
 }
 
+func requestHost(t *testing.T) *testHost {
+	h := graphHost(t)
+	h.facts["files"] = [][]any{{"a.py", "python", "sha256:a"}}
+	h.facts["definitions"] = [][]any{{"x", "fn", "work", "python", "a.py", int64(1), int64(0)}}
+	h.facts["calls"] = append(h.facts["calls"], []any{"x", "work", "a.py", int64(3), int64(0), "a", "b", "w", int64(1), "discarded", "python"})
+	return h
+}
+
 // A request without room is refused by the statement that makes it, and
 // nothing of its transaction is saved.
 func TestRequestWithoutRoomDoesNotCommit(t *testing.T) {
-	h := graphHost(t)
+	h := requestHost(t)
 	q := &queue{plans: map[string]relation.Intent{}, full: fail(ReviewsFull, "full")}
 	for operation, text := range map[string]string{"alone": makeRename, "transaction": "BEGIN; CREATE TABLE kept(n); " + makeRename + " COMMIT;"} {
 		r, err := Run(t.Context(), requestInvocation(h, q, operation, text))
@@ -39,7 +47,7 @@ func TestRequestWithoutRoomDoesNotCommit(t *testing.T) {
 // A request that cannot be delivered is reported by the operation that made
 // it. Every other statement and connection works as if it were not there.
 func TestWaitingRequestBlocksNobodyElse(t *testing.T) {
-	h := graphHost(t)
+	h := requestHost(t)
 	q := &queue{plans: map[string]relation.Intent{}, fail: true}
 	r, err := Run(t.Context(), requestInvocation(h, q, "maker", makeRename))
 	if err == nil || len(r.Commits) != 1 {
@@ -76,7 +84,7 @@ func TestRequestSurvivesDeathBeforeDelivery(t *testing.T) {
 	}
 	if kind := childPhase(); kind != "" {
 		h := openChildHost(t)
-		h.facts = graphHost(t).facts
+		h.facts = requestHost(t).facts
 		in := requestInvocation(h, &queue{plans: map[string]relation.Intent{}}, "maker", kinds[kind])
 		in.Broker = publicationProbe{h, func(_ string, _ int64, commit func() error) error {
 			if err := commit(); err != nil {
@@ -90,7 +98,7 @@ func TestRequestSurvivesDeathBeforeDelivery(t *testing.T) {
 	}
 	for kind := range kinds {
 		t.Run(kind, func(t *testing.T) {
-			h := graphHost(t)
+			h := requestHost(t)
 			invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE seeded(n)")
 			publicationChild(t, h, kind, interruptAfter)
 			q := &queue{plans: map[string]relation.Intent{}}
