@@ -164,19 +164,17 @@ func (s *Grants) HandleCreateApprovalGrant(w http.ResponseWriter, r *http.Reques
 // createHostGrant uses the same host-pattern derivation as approval cards.
 func (s *Grants) createHostGrant(w http.ResponseWriter, r *http.Request, req wire.CreateApprovalGrantRequest) {
 	site, port := hostscope.SplitTunnelPattern(req.HostPattern)
-	site = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(site, "*.")))
+	site = strings.TrimSpace(strings.TrimPrefix(site, "*."))
 	if site == "" {
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "host_pattern is required for category host")
 		return
 	}
-	pattern := hostscope.Pattern(site)
-	if port != 0 {
-		pattern = hostscope.TunnelPattern(site, port)
-	}
-	if pattern == "" {
-		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "host_pattern is not a host the app would lease")
+	host, err := hostscope.ParseHost(site)
+	if err != nil {
+		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "host_pattern is not a host the app would lease: "+err.Error())
 		return
 	}
+	pattern := hostscope.TunnelPattern(host, port)
 	projectID := strings.TrimSpace(req.ProjectID)
 	if req.Scope == wire.ApprovalGrantScopeProject && projectID == "" {
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "project scope requires project_id")

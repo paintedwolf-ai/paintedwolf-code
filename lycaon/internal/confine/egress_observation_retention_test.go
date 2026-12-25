@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressproxy"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testutil/hosttest"
 )
 
 func TestEndpointObservationCapPreservesRefusals(t *testing.T) {
@@ -29,14 +30,14 @@ func TestEndpointObservationCapPreservesRefusals(t *testing.T) {
 			}
 			broker.tokens["token"] = command
 			for _, host := range command.DeclaredHosts {
-				broker.observeEndpoint("token", egressproxy.Endpoint{Host: host, Port: 443}, tc.priorAllowed)
+				broker.observeEndpoint("token", egressproxy.Endpoint{Host: hosttest.Host(host), Port: 443}, tc.priorAllowed)
 			}
-			denied := egressproxy.Endpoint{Host: "blocked.test", Port: 8443}
+			denied := egressproxy.Endpoint{Host: hosttest.Host("blocked.test"), Port: 8443}
 			broker.observeEndpoint("token", denied, false)
 			broker.observeEndpoint("token", denied, false)
 			for i := range maxEgressEndpointsPerCommand * 2 {
-				broker.observeEndpoint("token", egressproxy.Endpoint{Host: fmt.Sprintf("later-%d.test", i)}, true)
-				broker.observeEndpoint("token", egressproxy.Endpoint{Host: fmt.Sprintf("denied-%d.test", i)}, false)
+				broker.observeEndpoint("token", egressproxy.Endpoint{Host: hosttest.Host(fmt.Sprintf("later-%d.test", i))}, true)
+				broker.observeEndpoint("token", egressproxy.Endpoint{Host: hosttest.Host(fmt.Sprintf("denied-%d.test", i))}, false)
 			}
 			retained := broker.egress["token"]
 			if len(retained) != maxEgressEndpointsPerCommand {

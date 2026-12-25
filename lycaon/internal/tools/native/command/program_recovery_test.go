@@ -258,7 +258,7 @@ func TestCommandProgramCurlRedirectPartialOutcomeAndNoAutoReplay(t *testing.T) {
 	release := confine.SetEgressResolver(func(_ context.Context, cmd confine.EgressCommand, ep egressproxy.Endpoint, _ *confine.EgressDetectionCitation) bool {
 		mu.Lock()
 		defer mu.Unlock()
-		endpoint := net.JoinHostPort(ep.Host, fmt.Sprint(ep.Port))
+		endpoint := net.JoinHostPort(ep.Host.String(), fmt.Sprint(ep.Port))
 		grantKey := cmd.SessionID + "|" + endpoint
 		if sessionGrants[grantKey] {
 			return true

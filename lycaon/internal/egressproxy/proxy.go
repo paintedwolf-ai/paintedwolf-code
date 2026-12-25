@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/descriptors"
+	"github.com/lycaon/lycaon/internal/hostscope"
 )
 
 // BlockedMarker identifies a denied proxy request.
@@ -354,7 +355,7 @@ func (b *Broker) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	ep, err := ParseHTTPEndpoint(r.URL.Host, TransportHTTPRequest)
 	if err != nil {
-		http.Error(w, BlockedMarker+": invalid destination", http.StatusBadRequest)
+		http.Error(w, invalidDestination(err), http.StatusBadRequest)
 		return
 	}
 	ep.RequestMethod = strings.ToUpper(r.Method)
@@ -384,10 +385,21 @@ func (b *Broker) handle(w http.ResponseWriter, r *http.Request) {
 	b.forwardHTTP(w, r, peer.Lineage, ep)
 }
 
+// invalidDestination tells the program what to write instead when the host is an
+// address in an ambiguous form.
+func invalidDestination(err error) string {
+	message := BlockedMarker + ": invalid destination"
+	var numeric *hostscope.NumericHostError
+	if errors.As(err, &numeric) {
+		message += ": " + numeric.Error()
+	}
+	return message
+}
+
 func (b *Broker) handleConnect(w http.ResponseWriter, r *http.Request, peer Peer, refusal Refusal) {
 	ep, err := ParseHTTPEndpoint(r.Host, TransportHTTPConnect)
 	if err != nil {
-		http.Error(w, BlockedMarker+": invalid destination", http.StatusBadRequest)
+		http.Error(w, invalidDestination(err), http.StatusBadRequest)
 		return
 	}
 	ep.Inherited = peer.Inherited
@@ -422,11 +434,12 @@ func (b *Broker) handleConnect(w http.ResponseWriter, r *http.Request, peer Peer
 		http.Error(w, "proxy cannot hijack", http.StatusInternalServerError)
 		return
 	}
-	client, _, err := hj.Hijack()
+	conn, buffered, err := hj.Hijack()
 	if err != nil {
 		_ = upstream.Close()
 		return
 	}
+	client := newTunnelConn(conn, buffered.Reader)
 	defer func() { _ = client.Close() }()
 	defer func() { _ = upstream.Close() }()
 	_, _ = client.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))

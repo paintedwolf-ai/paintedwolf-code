@@ -41,7 +41,7 @@ func echoDialer(t *testing.T, dials *atomic.Int32) DialFunc {
 				return
 			}
 			defer func() { _ = server.Close() }()
-			_, _ = fmt.Fprintf(server, "dest=%s:%d\n", ep.Host, ep.Port)
+			_, _ = fmt.Fprintf(server, "dest=%s:%d\n", ep.Host.String(), ep.Port)
 			_, _ = io.Copy(server, server)
 		}()
 		var d net.Dialer

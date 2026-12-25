@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/hostscope"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -91,7 +92,8 @@ func TestStrictConfiguredProviderIsSilentButPolicyAskStillHolds(t *testing.T) {
 	t.Cleanup(func() { confine.SetEgressResolver(nil) })
 	confine.SetEgressPostureResolver(func(confine.EgressCommand) confine.EgressPosture { return confine.PostureAsk })
 	t.Cleanup(func() { confine.SetEgressPostureResolver(nil) })
-	confine.SetEgressRuleEvaluator(func(_ context.Context, _ confine.EgressCommand, host string) confine.EgressRuleResult {
+	confine.SetEgressRuleEvaluator(func(_ context.Context, _ confine.EgressCommand, dest hostscope.Host) confine.EgressRuleResult {
+		host := dest.String()
 		if host == "policy-asked.contract.test" {
 			return confine.EgressRuleResult{Effect: confine.EgressRuleAsk, Pattern: host}
 		}

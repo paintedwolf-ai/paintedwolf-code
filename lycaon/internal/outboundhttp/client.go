@@ -22,6 +22,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/egressclass"
+	"github.com/lycaon/lycaon/internal/hostscope"
 	"github.com/lycaon/lycaon/internal/httpclient"
 	"github.com/lycaon/lycaon/internal/socketref"
 )
@@ -77,9 +78,10 @@ type Request struct {
 	// OriginHeaders are caller-authored and remain scoped to the declared origin.
 	OriginHeaders []Header
 	// HopHeaders are host-authored protocol headers sent on every approved hop.
-	HopHeaders    []Header
-	Body          []byte
-	Timeout       time.Duration
+	HopHeaders []Header
+	Body       []byte
+	// Timeout bounds the I/O of all hops together.
+	Timeout       TimeLimit
 	Redirects     RedirectMode
 	RedirectLimit int
 	MaxBodyBytes  int64
@@ -232,6 +234,9 @@ func NormalizeURL(raw string) (*url.URL, error) {
 	if strings.TrimSpace(u.Hostname()) == "" {
 		return nil, invalidRequest("url is missing a host")
 	}
+	if err := hostscope.RefuseNumericHost(u.Hostname()); err != nil {
+		return nil, invalidRequest("%s", err)
+	}
 	// Fragments are client-side selectors and never cross the HTTP boundary.
 	u.Fragment = ""
 	u.RawFragment = ""
@@ -259,7 +264,7 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 		return Response{}, err
 	}
 	current := prepared.Target
-	timeout := prepared.Timeout
+	timeout := prepared.TimeAllowed
 	body := prepared.Body
 	originHeaders := prepared.OriginHeaders
 	hostHeader := in.HostHeader

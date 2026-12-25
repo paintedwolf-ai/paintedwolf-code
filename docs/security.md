@@ -40,7 +40,7 @@ Each quiet is a decision with an accepted cost; changing one means revisiting it
 
 A **resolved fact** is what the operating system returns: the address a name resolved to, the file a path refers to. It is the floor, because it describes where an effect lands. A **spelling** is the string, tested only where no resolved fact exists yet. `db.localhost` proves nothing, and a public name resolving to `127.0.0.1` is not an exception.
 
-Each spelling question has one authority: paths in [`internal/fspath`](../lycaon/internal/fspath), basenames in [`internal/fsname`](../lycaon/internal/fsname), loopback hosts in [`internal/egress`](../lycaon/internal/egress). Contract scans fail a second implementation.
+Each spelling question has one authority: paths in [`internal/fspath`](../lycaon/internal/fspath), basenames in [`internal/fsname`](../lycaon/internal/fsname), host names and host patterns in [`internal/hostscope`](../lycaon/internal/hostscope), loopback hosts in [`internal/egress`](../lycaon/internal/egress). Contract scans fail a second implementation.
 
 ## Isolation is an approval tripwire
 

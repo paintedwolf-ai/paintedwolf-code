@@ -119,7 +119,7 @@ func providerHTTPThroughDoor(ctx context.Context, req *http.Request, timeout tim
 		// hops re-send only the host-authored headers.
 		OriginHeaders: providerOriginHeaders(req.Header),
 		Body:          body,
-		Timeout:       timeout,
+		Timeout:       outboundhttp.Within(timeout),
 		Redirects:     outboundhttp.RedirectSafe,
 		RedirectLimit: outboundhttp.MaxRedirectLimit,
 		MaxBodyBytes:  providerBodyMax,
@@ -142,7 +142,7 @@ func providerHTTPThroughDoor(ctx context.Context, req *http.Request, timeout tim
 				retry := doorReq
 				retry.OriginHeaders = append(append([]outboundhttp.Header(nil), doorReq.OriginHeaders...),
 					outboundhttp.Header{Name: "Accept-Encoding", Value: "identity"})
-				retry.Timeout = remaining
+				retry.Timeout = outboundhttp.Within(remaining)
 				retryResp, retryErr := exchange(ctx, retry)
 				if retryErr == nil {
 					return retryResp.Body, retryResp.Status, nil

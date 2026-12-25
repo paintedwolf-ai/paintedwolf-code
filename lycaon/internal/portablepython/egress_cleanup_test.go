@@ -30,8 +30,14 @@ func TestPythonRuntimePanicReleasesActionVerdict(t *testing.T) {
 		return asks == 1
 	})
 	t.Cleanup(func() { confine.SetEgressResolver(nil); confine.ForgetEgressSession(session) })
+	ep, err := egressproxy.ParseHTTPEndpoint("fixture.invalid", egressproxy.TransportHTTPRequest)
+	if err != nil {
+		t.Fatalf("parse fixture endpoint: %v", err)
+	}
+	ep.RequestMethod = "GET"
+	ep.RequestPath = "/"
 	decide := func(ctx context.Context) bool {
-		return confine.DecideAttributedHTTPRequest(ctx, action, "fixture.invalid", "GET", "/")
+		return confine.DecideAttributedEndpoint(ctx, action, ep)
 	}
 	svc := Service{clock: pythonruntime.NewSystemClock(), runtime: panickingExecution{began: func(ctx context.Context, id string) {
 		action.ActionID = id

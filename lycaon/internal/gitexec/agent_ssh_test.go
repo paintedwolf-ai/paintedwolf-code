@@ -31,7 +31,7 @@ func TestAgentSSHBindsFromNetworkStartHookAndCleansUp(t *testing.T) {
 	var dials atomic.Int32
 	sshService, err := e.startAgentSSH(t.Context(), func(_ context.Context, ep egressproxy.Endpoint) (sshproxy.DialResult, error) {
 		dials.Add(1)
-		if ep.Host != "ssh.example.com" || ep.Port != 2222 {
+		if ep.Host.String() != "ssh.example.com" || ep.Port != 2222 {
 			t.Errorf("unexpected endpoint %+v", ep)
 		}
 		server, client := net.Pipe()

@@ -20,7 +20,7 @@ var orphanEgress = struct {
 // reportRefusal warns once per destination about a caller turned away before
 // any destination decision, so a retrying process cannot flood the log.
 func (b *egressBrokerT) reportRefusal(peer egressproxy.Peer, ep egressproxy.Endpoint, refusal egressproxy.Refusal) {
-	key := peer.Lineage + "\x00" + string(refusal) + "\x00" + ep.Host + "\x00" + string(ep.Transport)
+	key := peer.Lineage + "\x00" + string(refusal) + "\x00" + ep.Host.String() + "\x00" + string(ep.Transport)
 	orphanEgress.mu.Lock()
 	known := orphanEgress.seen[key]
 	if !known {
@@ -39,7 +39,7 @@ func (b *egressBrokerT) reportRefusal(peer egressproxy.Peer, ep egressproxy.Endp
 		"component", "sandbox",
 		"reason", string(refusal),
 		"owner", peer.Owner,
-		"destination", ep.Host,
+		"destination", ep.Host.String(),
 		"port", ep.Port,
 		"transport", string(ep.Transport),
 	)

@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/hosttest"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -133,7 +134,7 @@ func (h *governedHost) dial(t *testing.T, sessionID, projectDir, actionID, host 
 		CommandLine:   "curl https://" + host + "/",
 	}
 	return confine.DecideAttributedEndpoint(t.Context(), cmd, egressproxy.Endpoint{
-		Host: host, Port: 443, Transport: egressproxy.TransportHTTPConnect,
+		Host: hosttest.Host(host), Port: 443, Transport: egressproxy.TransportHTTPConnect,
 	})
 }
 

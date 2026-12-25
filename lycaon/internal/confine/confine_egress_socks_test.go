@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/egressproxy"
+	"github.com/lycaon/lycaon/internal/testutil/hosttest"
 )
 
 func TestBrokerSocksPortKeying(t *testing.T) {
@@ -18,8 +19,8 @@ func TestBrokerSocksPortKeying(t *testing.T) {
 		asks++
 		return ep.Port == 5432
 	}
-	ep5432 := egressproxy.Endpoint{Host: "db.example", Port: 5432, Transport: egressproxy.TransportSocksTCP}
-	ep22 := egressproxy.Endpoint{Host: "db.example", Port: 22, Transport: egressproxy.TransportSocksTCP}
+	ep5432 := egressproxy.Endpoint{Host: hosttest.Host("db.example"), Port: 5432, Transport: egressproxy.TransportSocksTCP}
+	ep22 := egressproxy.Endpoint{Host: hosttest.Host("db.example"), Port: 22, Transport: egressproxy.TransportSocksTCP}
 	if !b.decideEndpoint(context.Background(), "tok", ep5432) {
 		t.Fatal("5432 should allow")
 	}
@@ -43,7 +44,7 @@ func TestBrokerSocksCoalesceSamePort(t *testing.T) {
 		<-release
 		return true
 	}
-	ep := egressproxy.Endpoint{Host: "shared.example", Port: 9000, Transport: egressproxy.TransportSocksTCP}
+	ep := egressproxy.Endpoint{Host: hosttest.Host("shared.example"), Port: 9000, Transport: egressproxy.TransportSocksTCP}
 	done := make(chan bool, 2)
 	go func() { done <- b.decideEndpoint(context.Background(), "tok", ep) }()
 	for asked.Load() == 0 {
@@ -63,8 +64,8 @@ func TestBrokerSocksCoalesceSamePort(t *testing.T) {
 // api.example:443 does not authorize api.example:22.
 func TestEgressVerdictKeyConnectCarriesPort(t *testing.T) {
 	cmd := EgressCommand{SessionID: "s1"}
-	https := egressproxy.Endpoint{Host: "api.example", Transport: egressproxy.TransportHTTPConnect, Port: 443}
-	ssh := egressproxy.Endpoint{Host: "api.example", Transport: egressproxy.TransportHTTPConnect, Port: 22}
+	https := egressproxy.Endpoint{Host: hosttest.Host("api.example"), Transport: egressproxy.TransportHTTPConnect, Port: 443}
+	ssh := egressproxy.Endpoint{Host: hosttest.Host("api.example"), Transport: egressproxy.TransportHTTPConnect, Port: 22}
 
 	got := egressVerdictKey(cmd, "tok", https, nil)
 	if want := "endpoint\x00s1\x00tok\x00api.example\x00443\x00http_connect"; got != want {
@@ -79,8 +80,8 @@ func TestEgressVerdictKeyConnectCarriesPort(t *testing.T) {
 // for :80 does not cover :9200, which a redirect reaches without a decision.
 func TestEgressVerdictKeyPlainHTTPCarriesPort(t *testing.T) {
 	cmd := EgressCommand{SessionID: "s1"}
-	web := egressproxy.Endpoint{Host: "api.example", Transport: egressproxy.TransportHTTPRequest, Port: 80}
-	search := egressproxy.Endpoint{Host: "api.example", Transport: egressproxy.TransportHTTPRequest, Port: 9200}
+	web := egressproxy.Endpoint{Host: hosttest.Host("api.example"), Transport: egressproxy.TransportHTTPRequest, Port: 80}
+	search := egressproxy.Endpoint{Host: hosttest.Host("api.example"), Transport: egressproxy.TransportHTTPRequest, Port: 9200}
 
 	got := egressVerdictKey(cmd, "tok", web, nil)
 	if want := "endpoint\x00s1\x00tok\x00api.example\x0080\x00http_request"; got != want {
@@ -92,7 +93,7 @@ func TestEgressVerdictKeyPlainHTTPCarriesPort(t *testing.T) {
 }
 
 func TestEgressVerdictKeySocks(t *testing.T) {
-	ep := egressproxy.Endpoint{Host: "db.example", Port: 5432, Transport: egressproxy.TransportSocksTCP}
+	ep := egressproxy.Endpoint{Host: hosttest.Host("db.example"), Port: 5432, Transport: egressproxy.TransportSocksTCP}
 	want := "endpoint\x00s1\x00tok\x00db.example\x005432\x00socks_tcp"
 	if got := egressVerdictKey(EgressCommand{SessionID: "s1"}, "tok", ep, nil); got != want {
 		t.Fatalf("key=%q want=%q", got, want)
@@ -103,8 +104,8 @@ func TestEgressVerdictKeySocks(t *testing.T) {
 // unreadable and the plain request is not, so they are not the same subject.
 func TestEgressVerdictKeySeparatesTransports(t *testing.T) {
 	cmd := EgressCommand{SessionID: "s1"}
-	plain := egressproxy.Endpoint{Host: "api.example", Port: 443, Transport: egressproxy.TransportHTTPRequest}
-	tunnel := egressproxy.Endpoint{Host: "api.example", Port: 443, Transport: egressproxy.TransportHTTPConnect}
+	plain := egressproxy.Endpoint{Host: hosttest.Host("api.example"), Port: 443, Transport: egressproxy.TransportHTTPRequest}
+	tunnel := egressproxy.Endpoint{Host: hosttest.Host("api.example"), Port: 443, Transport: egressproxy.TransportHTTPConnect}
 	if egressVerdictKey(cmd, "tok", plain, nil) == egressVerdictKey(cmd, "tok", tunnel, nil) {
 		t.Fatal("a readable request and an opaque tunnel shared one verdict")
 	}

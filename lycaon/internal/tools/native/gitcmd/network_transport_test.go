@@ -23,9 +23,12 @@ func TestRemoteAdmissionNamesTheConnectionGitOpens(t *testing.T) {
 		{"git://git.example.test/repo.git", egressproxy.TransportSocksTCP, "git.example.test", 9418},
 		{"https://[2001:db8::1]/repo.git", egressproxy.TransportHTTPConnect, "2001:db8::1", 443},
 	} {
-		ep := remoteTransport(tc.url, remoteNetworkHost(tc.url))
-		if ep.Transport != tc.transport || ep.Host != tc.host || ep.Port != tc.port {
-			t.Errorf("%s: got %s, want %s://%s:%d", tc.url, ep, tc.transport, tc.host, tc.port)
+		ep, err := remoteTransport(tc.url, remoteNetworkHost(tc.url))
+		if err != nil || ep.Transport != tc.transport || ep.Host.String() != tc.host || ep.Port != tc.port {
+			t.Errorf("%s: got %s, %v; want %s://%s:%d", tc.url, ep, err, tc.transport, tc.host, tc.port)
 		}
+	}
+	if ep, err := remoteTransport("https://192.0.2.010/repo.git", "192.0.2.010"); err == nil {
+		t.Errorf("a remote that names no host is asked about as %s", ep)
 	}
 }

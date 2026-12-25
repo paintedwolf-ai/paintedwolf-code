@@ -42,7 +42,7 @@ func defaultDialEndpoint(ctx context.Context, ep Endpoint, authorized func() boo
 	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	policy := &loopbackPolicy{authorized: loopbackAuthorized || owned != nil}
-	ips, err := egress.ResolveIPsWithPolicy(dialCtx, ep.Host, policy.allow)
+	ips, err := egress.ResolveIPsWithPolicy(dialCtx, ep.Host.DialName(), policy.allow)
 	if err != nil {
 		if policy.refused {
 			return nil, fmt.Errorf("%w: connect to %s", ErrLoopbackNotAuthorized, ep.DialAddr())

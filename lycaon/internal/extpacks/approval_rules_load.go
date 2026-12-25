@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/hostscope"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
 )
@@ -23,13 +24,15 @@ type ApprovalRuleUnit struct {
 	Effect   wire.ApprovalEffect
 }
 
-// LoadEffectiveApprovalRules parses loaded approval-rule units.
+// LoadEffectiveApprovalRules parses loaded approval-rule units. It returns an
+// error for a malformed unit, and only a diagnostic for a host pattern that
+// names no host.
 func LoadEffectiveApprovalRules(eff *EffectiveCatalog) ([]ApprovalRuleUnit, []Diagnostic, error) {
 	if eff == nil {
 		return nil, nil, fmt.Errorf("approval rules: effective catalog required")
 	}
 	var out []ApprovalRuleUnit
-	var diags []Diagnostic
+	var diags, unreadable []Diagnostic
 	for _, id := range eff.LoadedUnitIDs() {
 		if !strings.HasPrefix(id, approvalRuleUnitPrefix) {
 			continue
@@ -59,16 +62,23 @@ func LoadEffectiveApprovalRules(eff *EffectiveCatalog) ([]ApprovalRuleUnit, []Di
 			diags = append(diags, invalidApprovalRuleDiagnostic(id, u.WinnerPackID, err.Error()))
 			continue
 		}
+		if body.Category == wire.ApprovalCategoryHost {
+			// The rule matches nothing. Refusing it here would also stop the rules
+			// of every other pack.
+			if _, err := hostscope.ParsePattern(body.Pattern); err != nil {
+				unreadable = append(unreadable, invalidApprovalRuleDiagnostic(id, u.WinnerPackID, err.Error()))
+			}
+		}
 		out = append(out, ApprovalRuleUnit{
 			UnitID: id, PackID: u.WinnerPackID,
 			Category: body.Category, Pattern: body.Pattern, Effect: body.Effect,
 		})
 	}
 	if len(diags) > 0 {
-		return nil, diags, fmt.Errorf("approvals/rules: %s", joinUnitDiagnostics(diags))
+		return nil, append(diags, unreadable...), fmt.Errorf("approvals/rules: %s", joinUnitDiagnostics(diags))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].UnitID < out[j].UnitID })
-	return out, nil, nil
+	return out, unreadable, nil
 }
 
 func invalidApprovalRuleDiagnostic(id, packID, message string) Diagnostic {

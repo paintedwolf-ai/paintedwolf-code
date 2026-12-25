@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/hostscope"
 )
 
 // DestinationKey binds a release grant to the resolved transport facts.
@@ -27,13 +29,21 @@ func DestinationKey(id string, transportFacts ...string) string {
 	return id + "@" + hex.EncodeToString(sum[:8])
 }
 
+func httpHost(u *url.URL) string {
+	raw := strings.TrimSpace(u.Hostname())
+	if host, err := hostscope.ParseHost(raw); err == nil {
+		return host.String()
+	}
+	return strings.ToLower(raw)
+}
+
 // HTTPOrigin includes scheme, host, and effective port in destination identity.
 func HTTPOrigin(u *url.URL) string {
 	if u == nil {
 		return ""
 	}
 	scheme := strings.ToLower(strings.TrimSpace(u.Scheme))
-	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	host := httpHost(u)
 	port := strings.TrimSpace(u.Port())
 	if port == "" {
 		switch scheme {
@@ -56,7 +66,7 @@ func HTTPDestination(u *url.URL) (id, label string) {
 		return "", ""
 	}
 	origin := HTTPOrigin(u)
-	return DestinationKey(strings.ToLower(strings.TrimSpace(u.Hostname())), origin), origin
+	return DestinationKey(httpHost(u), origin), origin
 }
 
 // UnixDestination identifies the retained local service independently of its URL host.

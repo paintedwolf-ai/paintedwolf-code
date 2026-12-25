@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine/internal/admissionstate"
 	"github.com/lycaon/lycaon/internal/egressproxy"
+	"github.com/lycaon/lycaon/internal/testutil/hosttest"
 )
 
 func TestRequireAppliedHonorsExplicitSandboxPolicy(t *testing.T) {
@@ -58,8 +59,8 @@ func TestOrphanRefusalWarnsOncePerDestination(t *testing.T) {
 
 	broker := &egressBrokerT{}
 	peer := egressproxy.Peer{Lineage: "orphan-warn-once", Owner: "./build --all"}
-	first := egressproxy.Endpoint{Host: "registry.example.test", Port: 443, Transport: egressproxy.TransportHTTPConnect}
-	second := egressproxy.Endpoint{Host: "mirror.example.test", Port: 443, Transport: egressproxy.TransportHTTPConnect}
+	first := egressproxy.Endpoint{Host: hosttest.Host("registry.example.test"), Port: 443, Transport: egressproxy.TransportHTTPConnect}
+	second := egressproxy.Endpoint{Host: hosttest.Host("mirror.example.test"), Port: 443, Transport: egressproxy.TransportHTTPConnect}
 	for range 3 {
 		broker.reportRefusal(peer, first, egressproxy.Refusal("unleased"))
 	}

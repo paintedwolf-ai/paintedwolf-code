@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/connio"
 	"github.com/lycaon/lycaon/internal/descriptors"
 )
 
@@ -154,10 +155,7 @@ type bufferedConnection struct {
 }
 
 func (connection *bufferedConnection) CloseWrite() error {
-	if half, ok := connection.Conn.(interface{ CloseWrite() error }); ok {
-		return half.CloseWrite()
-	}
-	return nil
+	return connio.CloseWrite(connection.Conn)
 }
 
 func (connection *bufferedConnection) Read(value []byte) (int, error) {

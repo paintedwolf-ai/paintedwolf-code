@@ -99,9 +99,11 @@ func TestProviderHTTPCompressionRecoveryIsBounded(t *testing.T) {
 		if sentContext != ctx || responseHeader(sent.OriginHeaders, "X-Fixture") != "preserved" {
 			t.Fatal("retry changed context or headers")
 		}
+		limit, err := sent.Timeout.Duration()
+		testutil.FailErr(t, "read the request's limit", err)
 		if calls == 0 {
-			firstTimeout = sent.Timeout
-		} else if calls > 1 || sent.Timeout > firstTimeout || responseHeader(sent.OriginHeaders, "Accept-Encoding") != "identity" {
+			firstTimeout = limit
+		} else if calls > 1 || limit > firstTimeout || responseHeader(sent.OriginHeaders, "Accept-Encoding") != "identity" {
 			t.Fatal("compression recovery exceeded retry or deadline bounds")
 		}
 		calls++

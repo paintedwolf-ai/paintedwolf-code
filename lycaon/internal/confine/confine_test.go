@@ -880,7 +880,7 @@ func TestProxyOnlyRoutesThroughInAppProxy(t *testing.T) {
 		// Inject loopback dialing to isolate proxy policy.
 		dialEndpoint := func(ctx context.Context, ep egressproxy.Endpoint) (net.Conn, error) {
 			var d net.Dialer
-			return d.DialContext(ctx, "tcp", fmt.Sprintf("%s:%d", ep.Host, ep.Port))
+			return d.DialContext(ctx, "tcp", fmt.Sprintf("%s:%d", ep.Host.String(), ep.Port))
 		}
 		addrs, err := p.Start(egressproxy.Options{DialEndpoint: dialEndpoint})
 		testutil.FailErr(t, "start HTTP broker", err)

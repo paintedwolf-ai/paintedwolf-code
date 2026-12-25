@@ -11,8 +11,10 @@ import (
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/hostscope"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -50,7 +52,7 @@ func (e *HostDeniedError) Error() string {
 }
 
 func AwaitHost(ctx context.Context, host string) error {
-	return awaitEndpoint(ctx, host, host, "", "")
+	return awaitRequest(ctx, host, "", "")
 }
 
 // AwaitHTTPRequest attributes one normalized HTTP hop, excluding its query.
@@ -75,14 +77,16 @@ func AwaitHTTPHop(ctx context.Context, target *url.URL, method, recipientID stri
 		recipient.ID = recipientID
 	}
 	if recipientReviewed(ctx, recipient.ID) || secretcap.ResolutionFrom(ctx).RecipientApproved(recipient) {
-		ctx = context.WithValue(ctx, consentContextKey{}, hopEndpoint(target))
+		if ep, err := egressproxy.ParseHTTPEndpoint(hopEndpoint(target), egressproxy.TransportHTTPRequest); err == nil {
+			ctx = context.WithValue(ctx, consentContextKey{}, consentedEndpoint{host: ep.Host, port: ep.Port})
+		}
 	}
-	return awaitEndpoint(ctx, target.Hostname(), hopEndpoint(target), method, path)
+	return awaitRequest(ctx, hopEndpoint(target), method, path)
 }
 
 // hopEndpoint keeps services on different ports distinct.
 func hopEndpoint(target *url.URL) string {
-	host := strings.ToLower(strings.TrimSpace(target.Hostname()))
+	host := strings.TrimSpace(target.Hostname())
 	if host == "" {
 		return ""
 	}
@@ -93,44 +97,43 @@ func hopEndpoint(target *url.URL) string {
 	return net.JoinHostPort(host, port)
 }
 
-// Decisions use host and port; refusal messages identify the host.
-func awaitEndpoint(ctx context.Context, host, endpoint, method, path string) error {
-	state := From(ctx)
-	if state == nil {
-		return nil
-	}
-	host = strings.TrimSpace(host)
+// awaitRequest gates one HTTP request to endpoint, a host with an optional port.
+func awaitRequest(ctx context.Context, endpoint, method, path string) error {
 	endpoint = strings.TrimSpace(endpoint)
-	if host == "" || endpoint == "" {
+	if From(ctx) == nil || endpoint == "" {
 		return nil
 	}
-	reviewCtx := hitl.WaitContext(ctx)
-	if consent, _ := ctx.Value(consentContextKey{}).(string); consent != "" {
-		// The stop context drops invocation values; retain this hop's reviewed consent.
-		reviewCtx = context.WithValue(reviewCtx, consentContextKey{}, consent)
+	ep, err := egressproxy.ParseHTTPEndpoint(endpoint, egressproxy.TransportHTTPRequest)
+	if err != nil {
+		return &egress.DestinationDeniedError{Reason: "blocked: " + err.Error(), Cause: err}
 	}
-	if confine.DecideAttributedHTTPRequest(reviewCtx, state.Command, endpoint, method, path) {
-		observeEgressDecisionWEA(state.Command, endpoint, true)
-		return nil
-	}
-	observeEgressDecisionWEA(state.Command, endpoint, false)
-	return refused(ctx, reviewCtx, state, host)
+	ep.RequestMethod = strings.ToUpper(strings.TrimSpace(method))
+	ep.RequestPath = strings.TrimSpace(path)
+	return await(ctx, ep, endpoint)
 }
 
 // AwaitTransport gates the connection a confined launch of this action will
 // open, so the launch's own dial finds the decision already taken.
 func AwaitTransport(ctx context.Context, ep egressproxy.Endpoint) error {
+	return await(ctx, ep, ep.Host.String())
+}
+
+func await(ctx context.Context, ep egressproxy.Endpoint, observed string) error {
 	state := From(ctx)
-	if state == nil || strings.TrimSpace(ep.Host) == "" {
+	if state == nil || ep.Host.IsZero() {
 		return nil
 	}
 	reviewCtx := hitl.WaitContext(ctx)
+	if consent, ok := ctx.Value(consentContextKey{}).(consentedEndpoint); ok {
+		// The stop context drops invocation values; retain this hop's reviewed consent.
+		reviewCtx = context.WithValue(reviewCtx, consentContextKey{}, consent)
+	}
 	if confine.DecideAttributedEndpoint(reviewCtx, state.Command, ep) {
-		observeEgressDecisionWEA(state.Command, ep.Host, true)
+		observeEgressDecisionWEA(state.Command, observed, true)
 		return nil
 	}
-	observeEgressDecisionWEA(state.Command, ep.Host, false)
-	return refused(ctx, reviewCtx, state, ep.Host)
+	observeEgressDecisionWEA(state.Command, observed, false)
+	return refused(ctx, reviewCtx, state, ep.Host.String())
 }
 
 func refused(ctx, reviewCtx context.Context, state *State, host string) error {
@@ -156,9 +159,14 @@ func Denied(ctx context.Context) (string, bool) {
 
 type consentContextKey struct{}
 
+type consentedEndpoint struct {
+	host hostscope.Host
+	port uint16
+}
+
 // RequestConsented binds a payload-screen approval to this HTTP hop's endpoint.
 // Redirects acquire their own context and cannot inherit a different origin.
-func RequestConsented(ctx context.Context, host string, port uint16) bool {
-	endpoint, _ := ctx.Value(consentContextKey{}).(string)
-	return endpoint != "" && endpoint == net.JoinHostPort(strings.ToLower(strings.TrimSpace(host)), fmt.Sprint(port))
+func RequestConsented(ctx context.Context, host hostscope.Host, port uint16) bool {
+	consent, ok := ctx.Value(consentContextKey{}).(consentedEndpoint)
+	return ok && consent == consentedEndpoint{host: host, port: port}
 }

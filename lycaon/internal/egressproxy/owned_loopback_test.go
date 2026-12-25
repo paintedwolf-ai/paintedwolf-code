@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/hosttest"
 )
 
 func TestDerivedLoopbackRechecksResourceBeforeRequestBytes(t *testing.T) {
@@ -18,7 +19,7 @@ func TestDerivedLoopbackRechecksResourceBeforeRequestBytes(t *testing.T) {
 	testutil.FailErr(t, "open actual fixture listener", err)
 	t.Cleanup(func() { _ = listener.Close() })
 	addr := listener.Addr().(*net.TCPAddr).AddrPort()
-	endpoint := Endpoint{Host: addr.Addr().String(), Port: addr.Port()}
+	endpoint := Endpoint{Host: hosttest.Host(addr.Addr().String()), Port: addr.Port()}
 	var generation atomic.Int64
 	generation.Store(1)
 	observed := func(_ context.Context, reached netip.AddrPort) (string, bool) {
@@ -71,7 +72,7 @@ func TestDerivedLoopbackRequiresLiveExactObservationBeforeDial(t *testing.T) {
 	testutil.FailErr(t, "open listening foreign fixture", err)
 	t.Cleanup(func() { _ = listener.Close() })
 	addr := listener.Addr().(*net.TCPAddr).AddrPort()
-	endpoint := Endpoint{Host: addr.Addr().String(), Port: addr.Port()}
+	endpoint := Endpoint{Host: hosttest.Host(addr.Addr().String()), Port: addr.Port()}
 	checks := 0
 	_, err = defaultDialEndpoint(t.Context(), endpoint, nil, false, func(_ context.Context, reached netip.AddrPort) (string, bool) { checks++; return "", false }, nil)
 	if !errors.Is(err, ErrLoopbackNotAuthorized) || checks != 1 {
@@ -94,7 +95,7 @@ func TestOwnedLoopbackConnForwardsCloseWriteWhenSupported(t *testing.T) {
 	testutil.FailErr(t, "open tcp listener", err)
 	t.Cleanup(func() { _ = listener.Close() })
 	addr := listener.Addr().(*net.TCPAddr).AddrPort()
-	endpoint := Endpoint{Host: addr.Addr().String(), Port: addr.Port()}
+	endpoint := Endpoint{Host: hosttest.Host(addr.Addr().String()), Port: addr.Port()}
 
 	accepted := make(chan error, 1)
 	go func() {

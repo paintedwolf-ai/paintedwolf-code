@@ -191,7 +191,7 @@ func (crawler *Crawler) fetchBytes(ctx context.Context, opts FetchOptions) (fetc
 		}
 	}
 	resp, err := crawler.exchange(ctx, outboundhttp.Request{
-		Method: "GET", URL: u.String(), Timeout: timeout, Redirects: outboundhttp.RedirectSafe,
+		Method: "GET", URL: u.String(), Timeout: outboundhttp.Within(timeout), Redirects: outboundhttp.RedirectSafe,
 		RedirectLimit: maxFetchRedirects, MaxBodyBytes: fetchBodyByteLimit,
 		HopHeaders:   []outboundhttp.Header{{Name: "User-Agent", Value: fetchUserAgent}, {Name: "Accept", Value: researchAcceptHeader}},
 		AllowAddress: func(addr netip.Addr, _ uint16) bool { return ipAllowed(addr) },

@@ -273,7 +273,10 @@ func grantMatchesAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bo
 			rule.Pattern == hitl.PackageCoordinatePattern(action.Execution.PackageExecution)
 	}
 	if rule.Category == ApprovalCategoryHost {
-		host, _ := action.Invocation.Args["host"].(string)
+		host, err := egressActionHost(action.Invocation.Args)
+		if err != nil {
+			return false
+		}
 		subj := hitl.HostSubjectFromPattern(rule.Pattern)
 		if grant.Predicate.Host != nil && grant.Predicate.Host.Valid() {
 			subj = *grant.Predicate.Host

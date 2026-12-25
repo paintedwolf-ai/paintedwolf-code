@@ -16,7 +16,9 @@ import (
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/hostscope"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/hosttest"
 )
 
 func newTestBroker() *egressBrokerT {
@@ -74,7 +76,7 @@ func TestBrokerResolvesPerSessionAndCaches(t *testing.T) {
 	asks := 0
 	b.resolver = func(_ context.Context, _ EgressCommand, ep egressproxy.Endpoint, _ *EgressDetectionCitation) bool {
 		asks++
-		return ep.Host == "ok.test" // approve only ok.test
+		return ep.Host.String() == "ok.test" // approve only ok.test
 	}
 	if !decideHTTPConnect(b, context.Background(), "tok", "ok.test") {
 		t.Fatal("ok.test should be allowed after the resolver approves")
@@ -96,7 +98,8 @@ func TestBrokerRecordsEgressPerCommand(t *testing.T) {
 	b := newTestBroker()
 	b.tokens["tok"] = EgressCommand{SessionID: "s1"}
 	b.resolver = func(context.Context, EgressCommand, egressproxy.Endpoint, *EgressDetectionCitation) bool { return true }
-	defer SetEgressRuleEvaluator(func(_ context.Context, _ EgressCommand, host string) EgressRuleResult {
+	defer SetEgressRuleEvaluator(func(_ context.Context, _ EgressCommand, dest hostscope.Host) EgressRuleResult {
+		host := dest.String()
 		if host == "blocked.test" {
 			return EgressRuleResult{Effect: EgressRuleDeny, Pattern: "blocked.test"}
 		}
@@ -161,7 +164,7 @@ func TestActionLeaseBindsOnceAndDrainsOnClose(t *testing.T) {
 	}
 
 	egressBroker.observeEndpoint(c.LineageID, egressproxy.Endpoint{
-		Host: "registry.npmjs.org", Port: 443, Transport: egressproxy.TransportHTTPConnect,
+		Host: hosttest.Host("registry.npmjs.org"), Port: 443, Transport: egressproxy.TransportHTTPConnect,
 	}, true)
 	got := lease.Close(t.Context())
 	if len(got) != 1 || got[0].Host != "registry.npmjs.org" {
@@ -180,7 +183,7 @@ func TestEndpointObservationsAreBoundedAndStillAggregateKnownEndpoint(t *testing
 	b.tokens["tok"] = EgressCommand{SessionID: "s1"}
 	for i := range maxEgressEndpointsPerCommand + 1 {
 		b.observeEndpoint("tok", egressproxy.Endpoint{
-			Host:      fmt.Sprintf("host-%d.example", i),
+			Host:      hosttest.Host(fmt.Sprintf("host-%d.example", i)),
 			Port:      443,
 			Transport: egressproxy.TransportHTTPConnect,
 		}, true)
@@ -189,7 +192,7 @@ func TestEndpointObservationsAreBoundedAndStillAggregateKnownEndpoint(t *testing
 		t.Fatalf("observations=%d want %d", got, maxEgressEndpointsPerCommand)
 	}
 	b.observeEndpoint("tok", egressproxy.Endpoint{
-		Host:      "host-0.example",
+		Host:      hosttest.Host("host-0.example"),
 		Port:      443,
 		Transport: egressproxy.TransportHTTPConnect,
 	}, true)
@@ -201,8 +204,8 @@ func TestEndpointObservationsAreBoundedAndStillAggregateKnownEndpoint(t *testing
 func TestHTTPObservationsPreservePortTransportAndAttempts(t *testing.T) {
 	b := newTestBroker()
 	b.tokens["tok"] = EgressCommand{SessionID: "s1"}
-	request := egressproxy.Endpoint{Host: "api.example", Port: 8080, Transport: egressproxy.TransportHTTPRequest}
-	connect := egressproxy.Endpoint{Host: "api.example", Port: 443, Transport: egressproxy.TransportHTTPConnect}
+	request := egressproxy.Endpoint{Host: hosttest.Host("api.example"), Port: 8080, Transport: egressproxy.TransportHTTPRequest}
+	connect := egressproxy.Endpoint{Host: hosttest.Host("api.example"), Port: 443, Transport: egressproxy.TransportHTTPConnect}
 	b.observeEndpoint("tok", request, true)
 	b.observeEndpoint("tok", request, true)
 	b.observeEndpoint("tok", connect, false)
@@ -222,11 +225,11 @@ func TestHTTPObservationsKeepMethodAndPathDistinct(t *testing.T) {
 	b := newTestBroker()
 	b.tokens["tok"] = EgressCommand{SessionID: "s1"}
 	health := egressproxy.Endpoint{
-		Host: "api.example", Port: 80, Transport: egressproxy.TransportHTTPRequest,
+		Host: hosttest.Host("api.example"), Port: 80, Transport: egressproxy.TransportHTTPRequest,
 		RequestMethod: http.MethodGet, RequestPath: "/health",
 	}
 	deploy := egressproxy.Endpoint{
-		Host: "api.example", Port: 80, Transport: egressproxy.TransportHTTPRequest,
+		Host: hosttest.Host("api.example"), Port: 80, Transport: egressproxy.TransportHTTPRequest,
 		RequestMethod: http.MethodPost, RequestPath: "/deploy",
 	}
 	b.observeEndpoint("tok", health, true)
@@ -253,8 +256,8 @@ func TestDecideAttributedHostAsksAndCaches(t *testing.T) {
 	asks := 0
 	release := SetEgressResolver(func(_ context.Context, cmd EgressCommand, ep egressproxy.Endpoint, _ *EgressDetectionCitation) bool {
 		asks++
-		if cmd.SessionID != "web-sess" || ep.Host != "provider.test" {
-			t.Fatalf("unexpected ask %+v %s", cmd, ep.Host)
+		if cmd.SessionID != "web-sess" || ep.Host.String() != "provider.test" {
+			t.Fatalf("unexpected ask %+v %s", cmd, ep.Host.String())
 		}
 		return true
 	})
@@ -265,17 +268,18 @@ func TestDecideAttributedHostAsksAndCaches(t *testing.T) {
 	}()
 
 	cmd := EgressCommand{SessionID: "web-sess", ToolCallID: "tc"}
-	if !DecideAttributedHTTPRequest(context.Background(), cmd, "provider.test", "", "") {
+	ep := egressproxy.Endpoint{Transport: egressproxy.TransportHTTPRequest, Host: hosttest.Host("provider.test")}
+	if !DecideAttributedEndpoint(context.Background(), cmd, ep) {
 		t.Fatal("approve should allow")
 	}
 	asks = 0
-	if !DecideAttributedHTTPRequest(context.Background(), cmd, "provider.test", "", "") {
+	if !DecideAttributedEndpoint(context.Background(), cmd, ep) {
 		t.Fatal("cached allow")
 	}
 	if asks != 0 {
 		t.Fatalf("must not re-ask cached host, got %d", asks)
 	}
-	if !DecideAttributedHTTPRequest(context.Background(), EgressCommand{SessionID: "web-sess", ToolCallID: "tc-2"}, "provider.test", "", "") {
+	if !DecideAttributedEndpoint(context.Background(), EgressCommand{SessionID: "web-sess", ToolCallID: "tc-2"}, ep) {
 		t.Fatal("second action should allow after its own approval")
 	}
 	if asks != 1 {
@@ -284,8 +288,7 @@ func TestDecideAttributedHostAsksAndCaches(t *testing.T) {
 }
 
 func TestDecideAttributedHostRejectsMalformedEndpoint(t *testing.T) {
-	cmd := EgressCommand{SessionID: "sess", ToolCallID: "call"}
-	if DecideAttributedHTTPRequest(context.Background(), cmd, "bad\n.example", "", "") {
+	if _, err := egressproxy.ParseHTTPEndpoint("bad\n.example", egressproxy.TransportHTTPRequest); err == nil {
 		t.Fatal("malformed attributed endpoint must fail closed")
 	}
 }
@@ -298,7 +301,8 @@ func TestBrokerRuleEvaluatorSeparatesDenyAndAsk(t *testing.T) {
 		cited = cmd.UserRule
 		return true
 	}
-	defer SetEgressRuleEvaluator(func(_ context.Context, _ EgressCommand, host string) EgressRuleResult {
+	defer SetEgressRuleEvaluator(func(_ context.Context, _ EgressCommand, dest hostscope.Host) EgressRuleResult {
+		host := dest.String()
 		switch host {
 		case "asked.test":
 			return EgressRuleResult{Effect: EgressRuleAsk, Pattern: "asked.test"}
@@ -361,7 +365,7 @@ func TestDetectionHoldsConnectUnderObserve(t *testing.T) {
 	var gotDet *EgressDetectionCitation
 	b.resolver = func(_ context.Context, _ EgressCommand, ep egressproxy.Endpoint, det *EgressDetectionCitation) bool {
 		gotDet = det
-		return ep.Host == "iam.amazonaws.com"
+		return ep.Host.String() == "iam.amazonaws.com"
 	}
 	if !decideHTTPConnect(b, context.Background(), "tok", "iam.amazonaws.com") {
 		t.Fatal("allow verdict should open CONNECT")
@@ -376,9 +380,9 @@ func TestDetectionHoldsConnectUnderObserve(t *testing.T) {
 func verdictKeyFixtures(t *testing.T, sessionID, actionID string) map[string]string {
 	t.Helper()
 	cmd := EgressCommand{SessionID: sessionID, ToolCallID: actionID}
-	ep := egressproxy.Endpoint{Transport: egressproxy.TransportHTTPConnect, Host: "api.example", Port: 443}
+	ep := egressproxy.Endpoint{Transport: egressproxy.TransportHTTPConnect, Host: hosttest.Host("api.example"), Port: 443}
 	declared := cmd
-	declared.DeclaredHosts = NormalizeDeclaredHosts([]string{ep.Host})
+	declared.DeclaredHosts = NormalizeDeclaredHosts([]string{ep.Host.String()})
 	keys := map[string]string{
 		"endpoint":  egressVerdictKey(cmd, actionID, ep, nil),
 		"declared":  egressVerdictKey(declared, actionID, ep, nil),
@@ -439,7 +443,8 @@ func TestDetectionCannotSoftenHostDeny(t *testing.T) {
 		ok: true, match: EgressDetectionCitation{PackID: "p", RuleID: "r", RuleTitle: "t", Level: "critical"},
 	})
 	t.Cleanup(func() { SetEgressDetectionSource(nil) })
-	SetEgressRuleEvaluator(func(_ context.Context, _ EgressCommand, host string) EgressRuleResult {
+	SetEgressRuleEvaluator(func(_ context.Context, _ EgressCommand, dest hostscope.Host) EgressRuleResult {
+		host := dest.String()
 		if host == "evil.example" {
 			return EgressRuleResult{Effect: EgressRuleDeny, Pattern: "evil.example"}
 		}
@@ -471,7 +476,8 @@ func TestHostAskPolicyCannotSkipDetectionHold(t *testing.T) {
 		ok: true, match: EgressDetectionCitation{PackID: "p", RuleID: "r", RuleTitle: "t", Level: "critical"},
 	})
 	t.Cleanup(func() { SetEgressDetectionSource(nil) })
-	SetEgressRuleEvaluator(func(_ context.Context, _ EgressCommand, host string) EgressRuleResult {
+	SetEgressRuleEvaluator(func(_ context.Context, _ EgressCommand, dest hostscope.Host) EgressRuleResult {
+		host := dest.String()
 		if host == "ok.example" {
 			return EgressRuleResult{Effect: EgressRuleAsk, Pattern: "ok.example"}
 		}
@@ -553,7 +559,7 @@ func TestCoalesceSameHostWaiters(t *testing.T) {
 	for {
 		b.mu.Lock()
 		key := egressVerdictKey(b.tokens["tok"], "tok", egressproxy.Endpoint{
-			Host: "shared.example", Transport: egressproxy.TransportHTTPConnect, Port: 443,
+			Host: hosttest.Host("shared.example"), Transport: egressproxy.TransportHTTPConnect, Port: 443,
 		}, nil)
 		_, parked := b.waiters[key]
 		b.mu.Unlock()
@@ -616,7 +622,11 @@ func TestHTTPRequestVerdictIsScopedToThePort(t *testing.T) {
 
 	cmd := EgressCommand{SessionID: "redirect-sess", ToolCallID: "tc-redirect"}
 	for _, hostport := range []string{"api.test:80", "api.test:8443", "api.test:80"} {
-		if !DecideAttributedHTTPRequest(context.Background(), cmd, hostport, http.MethodGet, "/v1") {
+		ep, err := egressproxy.ParseHTTPEndpoint(hostport, egressproxy.TransportHTTPRequest)
+		testutil.FailErr(t, "parse endpoint", err)
+		ep.RequestMethod = http.MethodGet
+		ep.RequestPath = "/v1"
+		if !DecideAttributedEndpoint(context.Background(), cmd, ep) {
 			t.Fatalf("approved request to %s was refused", hostport)
 		}
 	}
@@ -628,10 +638,10 @@ func TestHTTPRequestVerdictIsScopedToThePort(t *testing.T) {
 func TestEgressPolicyReleasePreservesReplacementDeny(t *testing.T) {
 	SetEgressPosture(PostureAsk)
 	t.Cleanup(func() { SetEgressPosture(PostureObserve) })
-	oldRelease := SetEgressRuleEvaluator(func(context.Context, EgressCommand, string) EgressRuleResult {
+	oldRelease := SetEgressRuleEvaluator(func(context.Context, EgressCommand, hostscope.Host) EgressRuleResult {
 		return EgressRuleResult{Effect: EgressRuleAsk, Pattern: "old-policy"}
 	})
-	currentRelease := SetEgressRuleEvaluator(func(context.Context, EgressCommand, string) EgressRuleResult {
+	currentRelease := SetEgressRuleEvaluator(func(context.Context, EgressCommand, hostscope.Host) EgressRuleResult {
 		return EgressRuleResult{Effect: EgressRuleDeny, Pattern: "current-policy"}
 	})
 	defer oldRelease()
@@ -720,7 +730,7 @@ func TestEgressResolverReleasePreservesReplacementAndDrainsApproval(t *testing.T
 	egressBroker.mu.Unlock()
 	dial := make(chan bool, 1)
 	go func() {
-		dial <- DecideAttributedHTTPRequest(ctx, EgressCommand{SessionID: "resolver-owner"}, "approval.test", "", "")
+		dial <- DecideAttributedEndpoint(ctx, EgressCommand{SessionID: "resolver-owner"}, egressproxy.Endpoint{Transport: egressproxy.TransportHTTPRequest, Host: hosttest.Host("approval.test")})
 	}()
 	select {
 	case <-entered:
@@ -752,7 +762,7 @@ func TestEgressResolverReleasePreservesReplacementAndDrainsApproval(t *testing.T
 	if copied(t.Context(), EgressCommand{}, egressproxy.Endpoint{}, nil) {
 		t.Fatal("copied callback authorized after owner close")
 	}
-	if DecideAttributedHTTPRequest(t.Context(), EgressCommand{SessionID: "closed-resolver"}, "after-close.test", "", "") {
+	if DecideAttributedEndpoint(t.Context(), EgressCommand{SessionID: "closed-resolver"}, egressproxy.Endpoint{Transport: egressproxy.TransportHTTPRequest, Host: hosttest.Host("after-close.test")}) {
 		t.Fatal("closed resolver authorized a new dial")
 	}
 	if err := currentRelease(t.Context()); err != nil {

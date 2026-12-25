@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -163,7 +164,9 @@ func TestCheckpointOwnerReleaseKeepsCurrentBrokerApproval(t *testing.T) {
 		t.Fatalf("release old checkpoint owner: %v", err)
 	}
 	cmd := confine.EgressCommand{SessionID: "current-owner", RootSessionID: "current-owner", ToolCallID: "current-dial"}
-	if !confine.DecideAttributedHTTPRequest(t.Context(), cmd, "owner-approval.test", "", "") {
+	ownerEP, err := egressproxy.ParseHTTPEndpoint("owner-approval.test", egressproxy.TransportHTTPRequest)
+	testutil.FailErr(t, "parse owner endpoint", err)
+	if !confine.DecideAttributedEndpoint(t.Context(), cmd, ownerEP) {
 		t.Fatal("current checkpoint owner did not approve its broker dial")
 	}
 	if len(oldManager.requests()) != 0 || len(currentManager.requests()) != 1 {
@@ -173,7 +176,9 @@ func TestCheckpointOwnerReleaseKeepsCurrentBrokerApproval(t *testing.T) {
 		t.Fatalf("release current checkpoint owner: %v", err)
 	}
 	cmd.ToolCallID = "closed-dial"
-	if confine.DecideAttributedHTTPRequest(t.Context(), cmd, "closed-owner.test", "", "") {
+	closedEP, err := egressproxy.ParseHTTPEndpoint("closed-owner.test", egressproxy.TransportHTTPRequest)
+	testutil.FailErr(t, "parse closed endpoint", err)
+	if confine.DecideAttributedEndpoint(t.Context(), cmd, closedEP) {
 		t.Fatal("closed checkpoint owner authorized a new broker dial")
 	}
 	if len(currentManager.requests()) != 1 {

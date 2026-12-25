@@ -133,7 +133,7 @@ func dispatchRequest(sink *dispatchSink, useTLS bool, body []byte, expectContinu
 	req := Request{
 		Class: egressclass.AgentHTTPRequest, Method: "POST",
 		URL:           scheme + "://127.0.0.1:" + strconv.Itoa(int(sink.addr.Port())) + "/upload",
-		OriginHeaders: headers, Body: body, Timeout: 5 * time.Second,
+		OriginHeaders: headers, Body: body, Timeout: Within(5 * time.Second),
 		AllowAddress:                func(addr netip.Addr, p uint16) bool { return addr.IsLoopback() && p == sink.addr.Port() },
 		OnFirstHopHeadersDispatched: func() { counts.headers.Add(1) },
 		OnFirstHopBodyDispatched:    func() { counts.body.Add(1) },

@@ -183,7 +183,7 @@ func TestDeclinedCredentialSettlesTheOutboundSecretRefusal(t *testing.T) {
 		confine.SetEgressResolver(nil)
 	})
 	confine.SetEgressResolver(func(_ context.Context, _ confine.EgressCommand, ep egressproxy.Endpoint, _ *confine.EgressDetectionCitation) bool {
-		return ep.Host == "127.0.0.1" || ep.Host == "localhost"
+		return ep.Host.String() == "127.0.0.1" || ep.Host.String() == "localhost"
 	})
 
 	h.git("remote", "add", "origin", remoteURL)

@@ -17,12 +17,15 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/hostscope"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/hosttest"
 )
 
 func withRule(t *testing.T, effect EgressRuleEffect, host string) {
 	t.Helper()
-	release := SetEgressRuleEvaluator(func(_ context.Context, _ EgressCommand, h string) EgressRuleResult {
+	release := SetEgressRuleEvaluator(func(_ context.Context, _ EgressCommand, dest hostscope.Host) EgressRuleResult {
+		h := dest.String()
 		if h == host {
 			return EgressRuleResult{Effect: effect, Pattern: host}
 		}
@@ -40,12 +43,12 @@ func TestUndecidedDialsReachTheGate(t *testing.T) {
 		b := newTestBroker()
 		var reached []string
 		b.resolver = func(_ context.Context, _ EgressCommand, ep egressproxy.Endpoint, _ *EgressDetectionCitation) bool {
-			reached = append(reached, ep.Host)
+			reached = append(reached, ep.Host.String())
 			return true
 		}
 		cmd := EgressCommand{SessionID: "s1", ToolCallID: "a1", DeclaredHosts: []string{"declared.example"}}
 		for _, host := range []string{"paste.example", "declared.example"} {
-			ep := egressproxy.Endpoint{Host: host, Transport: egressproxy.TransportHTTPRequest, Port: 443}
+			ep := egressproxy.Endpoint{Host: hosttest.Host(host), Transport: egressproxy.TransportHTTPRequest, Port: 443}
 			if !b.decideAttributedEndpoint(context.Background(), cmd, ep) {
 				t.Fatalf("%v: the gate allowed %s, so the dial proceeds", posture, host)
 			}
@@ -64,7 +67,7 @@ func TestAuthoredDenyDecidesWithoutTheGate(t *testing.T) {
 		t.Fatal("an authored deny rule reached the gate")
 		return true
 	}
-	ep := egressproxy.Endpoint{Host: "ruled.example", Transport: egressproxy.TransportHTTPRequest, Port: 443}
+	ep := egressproxy.Endpoint{Host: hosttest.Host("ruled.example"), Transport: egressproxy.TransportHTTPRequest, Port: 443}
 	if b.decideAttributedEndpoint(context.Background(), EgressCommand{SessionID: "s1", ToolCallID: "a1"}, ep) {
 		t.Fatal("deny rule allowed the dial")
 	}
@@ -79,7 +82,7 @@ func TestAuthoredAskRuleReachesTheGateWithItsCitation(t *testing.T) {
 		cited = cmd.UserRule
 		return false
 	}
-	ep := egressproxy.Endpoint{Host: "asked.example", Transport: egressproxy.TransportHTTPRequest, Port: 443}
+	ep := egressproxy.Endpoint{Host: hosttest.Host("asked.example"), Transport: egressproxy.TransportHTTPRequest, Port: 443}
 	if b.decideAttributedEndpoint(context.Background(), EgressCommand{SessionID: "s1", ToolCallID: "a1"}, ep) {
 		t.Fatal("the gate refused, so the dial must not proceed")
 	}
@@ -99,7 +102,7 @@ func TestRetrievalDialsFollowTheirContract(t *testing.T) {
 		return false
 	}
 	cmd := EgressCommand{SessionID: "s1", ToolCallID: "a1", ToolName: "fetch_url"}
-	ep := egressproxy.Endpoint{Host: "page.example", Transport: egressproxy.TransportHTTPRequest, Port: 443}
+	ep := egressproxy.Endpoint{Host: hosttest.Host("page.example"), Transport: egressproxy.TransportHTTPRequest, Port: 443}
 	if !b.decideAttributedEndpoint(context.Background(), cmd, ep) || reached {
 		t.Fatalf("a retrieval dial asked: reached %v", reached)
 	}
@@ -124,7 +127,7 @@ func TestRetrievalDialsFollowTheirContract(t *testing.T) {
 // capability reaches a source. Every dial whose address the agent wrote is the
 // gate's to decide, whichever tool makes it.
 func TestAgentAuthoredAddressesReachTheGate(t *testing.T) {
-	ep := egressproxy.Endpoint{Host: "page.example", Transport: egressproxy.TransportHTTPRequest, Port: 443}
+	ep := egressproxy.Endpoint{Host: hosttest.Host("page.example"), Transport: egressproxy.TransportHTTPRequest, Port: 443}
 	for name, tc := range map[string]struct {
 		cmd         EgressCommand
 		reachesGate bool
@@ -181,7 +184,7 @@ func TestNamedHostsReachTheGate(t *testing.T) {
 			}
 			dial := cmd
 			dial.ToolCallID = "call-" + host
-			ep := egressproxy.Endpoint{Host: host, Transport: egressproxy.TransportHTTPRequest, Port: 443}
+			ep := egressproxy.Endpoint{Host: hosttest.Host(host), Transport: egressproxy.TransportHTTPRequest, Port: 443}
 			if !b.decideAttributedEndpoint(context.Background(), dial, ep) {
 				t.Fatal("the dial was refused")
 			}
@@ -203,11 +206,11 @@ func TestReducedPackageExecutionAllowsOnlyReviewedRegistryHosts(t *testing.T) {
 		SessionID: "session", DeclaredHosts: []string{"registry.npmjs.org"},
 		ReducedPackageExecution: true,
 	}
-	registry := egressproxy.Endpoint{Host: "registry.npmjs.org", Port: 443, Transport: egressproxy.TransportHTTPConnect}
+	registry := egressproxy.Endpoint{Host: hosttest.Host("registry.npmjs.org"), Port: 443, Transport: egressproxy.TransportHTTPConnect}
 	if allow, decided, _, _, _ := egressBroker.ruleOrPosture(t.Context(), cmd, registry, "test"); !allow || !decided {
 		t.Fatalf("reviewed registry decision = allow %v decided %v", allow, decided)
 	}
-	unknown := egressproxy.Endpoint{Host: "collect.example", Port: 443, Transport: egressproxy.TransportHTTPConnect}
+	unknown := egressproxy.Endpoint{Host: hosttest.Host("collect.example"), Port: 443, Transport: egressproxy.TransportHTTPConnect}
 	if allow, decided, reason, _, _ := egressBroker.ruleOrPosture(t.Context(), cmd, unknown, "test"); allow || !decided || reason != "package_destination_undeclared" {
 		t.Fatalf("unreviewed host decision = allow %v decided %v reason %q", allow, decided, reason)
 	}
@@ -248,11 +251,11 @@ func TestEgressDenyRuleHoldsWhenApprovalsAreDisabled(t *testing.T) {
 	cmd := EgressCommand{SessionID: "session"}
 	b := newTestBroker()
 
-	denied := egressproxy.Endpoint{Host: "denied.example", Port: 443, Transport: egressproxy.TransportHTTPConnect}
+	denied := egressproxy.Endpoint{Host: hosttest.Host("denied.example"), Port: 443, Transport: egressproxy.TransportHTTPConnect}
 	if allow, decided, reason, _, _ := b.ruleOrPosture(t.Context(), cmd, denied, "test"); allow || !decided || reason != "egress_rule_deny" {
 		t.Fatalf("deny rule under disabled approvals = allow %v decided %v reason %q, want a decided deny", allow, decided, reason)
 	}
-	other := egressproxy.Endpoint{Host: "other.example", Port: 443, Transport: egressproxy.TransportHTTPConnect}
+	other := egressproxy.Endpoint{Host: hosttest.Host("other.example"), Port: 443, Transport: egressproxy.TransportHTTPConnect}
 	if allow, decided, _, _, _ := b.ruleOrPosture(t.Context(), cmd, other, "test"); !allow || !decided {
 		t.Fatalf("unruled host under disabled approvals = allow %v decided %v, want a decided allow", allow, decided)
 	}
@@ -272,7 +275,7 @@ type confineDetectionAdapter struct {
 }
 
 func (a confineDetectionAdapter) Match(obs EgressDetectionObservation) (EgressDetectionCitation, bool) {
-	host := strings.ToLower(strings.TrimSpace(obs.Endpoint.Host))
+	host := obs.Endpoint.Host.String()
 	if host == "" {
 		return EgressDetectionCitation{}, false
 	}
@@ -438,7 +441,8 @@ func TestI11ConfinedProxyPreRunMatchesDecideVerdictEndpointProperty(t *testing.T
 
 	SetEgressDetectionSource(confineDetectionAdapter{rules: rules})
 	SetDetectionApprovalPosture(func(EgressCommand) gate.Posture { return currentPosture })
-	unsetRule := SetEgressRuleEvaluator(func(_ context.Context, _ EgressCommand, host string) EgressRuleResult {
+	unsetRule := SetEgressRuleEvaluator(func(_ context.Context, _ EgressCommand, dest hostscope.Host) EgressRuleResult {
+		host := dest.String()
 		h := strings.ToLower(strings.TrimSpace(host))
 		if denyHosts[h] {
 			return EgressRuleResult{Effect: EgressRuleDeny, Pattern: h}
@@ -505,13 +509,13 @@ func TestI11ConfinedProxyPreRunMatchesDecideVerdictEndpointProperty(t *testing.T
 		}
 		cmd.CommandLine = fmt.Sprintf("curl -s http://%s:%d/resource", host, port)
 
-		preEP := egressproxy.Endpoint{Host: host, Port: port, Transport: egressproxy.TransportHTTPConnect}
+		preEP := egressproxy.Endpoint{Host: hosttest.Host(host), Port: port, Transport: egressproxy.TransportHTTPConnect}
 		preDec := DecidePreRunEgress(t.Context(), cmd, preEP, EgressOriginConfinedProxy)
 
 		// Side 1 & 2: Before approval, compare pre-run decision against the real
 		// decideVerdictEndpoint path across EVERY transport egressproxy admits.
 		for _, transport := range egressproxy.AllTransports() {
-			tEP := egressproxy.Endpoint{Host: host, Port: port, Transport: transport}
+			tEP := egressproxy.Endpoint{Host: hosttest.Host(host), Port: port, Transport: transport}
 			oracleCmd := cmd
 			oracleCmd.ActionID = fmt.Sprintf("%s-oracle-%s", cmd.ActionID, transport)
 			token := "tok-" + oracleCmd.ActionID
@@ -556,7 +560,7 @@ func TestI11ConfinedProxyPreRunMatchesDecideVerdictEndpointProperty(t *testing.T
 			egressBroker.tokens[token] = approvedCmd
 			egressBroker.mu.Unlock()
 			for _, transport := range egressproxy.AllTransports() {
-				tEP := egressproxy.Endpoint{Host: host, Port: port, Transport: transport}
+				tEP := egressproxy.Endpoint{Host: hosttest.Host(host), Port: port, Transport: transport}
 				resolverCalls.Store(0)
 				verdict := egressBroker.decideVerdictEndpoint(t.Context(), token, tEP)
 				if !verdict.Allowed || resolverCalls.Load() != 0 {
