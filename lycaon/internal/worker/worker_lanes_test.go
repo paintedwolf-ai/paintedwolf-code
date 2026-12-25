@@ -239,11 +239,10 @@ func TestAResultThatCannotBeReadIsRefusedByName(t *testing.T) {
 				}
 				svc := newMergeServiceForFixture(t, f)
 				svc.Sessions = f.queue
-				testutil.FailErr(t, "check at the start", svc.CheckPendingResults(t.Context()))
-				if !session.ResultUnreadable(completed.ID) {
-					t.Fatal("the start did not notice the damage")
-				}
 				_, previewErr := svc.PreviewForSession(t.Context(), "", completed.ID, "", nil)
+				if !session.ResultUnreadable(completed.ID) {
+					t.Fatal("first use did not record the damage")
+				}
 				_, promoteErr := svc.PromoteOverlay(t.Context(), "", completed.ID, api.PromoteOverlayInput{})
 				for step, err := range map[string]error{"preview": previewErr, "landing": promoteErr} {
 					var refused *toolrejection.ToolReject

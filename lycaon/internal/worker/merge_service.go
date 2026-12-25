@@ -133,24 +133,6 @@ func (s *MergeService) PreviewForSession(ctx context.Context, sessionID, jobID, 
 	return out, err
 }
 
-// CheckPendingResults opens every result that still waits for a decision, so that one that can no
-// longer be read shows on its worker before somebody tries to land it.
-func (s *MergeService) CheckPendingResults(ctx context.Context) error {
-	pending, err := s.Sessions.ListPendingOverlayPromote(ctx, "")
-	if err != nil {
-		return err
-	}
-	for i := range pending {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if _, _, _, err := session.OpenTaskCheckpointStore(&pending[i], ""); err != nil {
-			slog.WarnContext(ctx, "pending worker result cannot be read", "job_id", pending[i].ID, "err", err)
-		}
-	}
-	return nil
-}
-
 // refuseUnreadableResult says what is left of a result whose saved copy is gone.
 func (s *MergeService) refuseUnreadableResult(ctx context.Context, jobID string, err error) error {
 	var unreadable *session.ResultUnreadableError
