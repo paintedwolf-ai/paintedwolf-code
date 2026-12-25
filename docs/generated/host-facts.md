@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 818 |
+| OAR host facts | 819 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 96 |
 | Reader fact families | 6 |
@@ -622,6 +622,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.registry_not_named` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `REMOTE_PACKAGE_REGISTRY_NOT_SETTLED (copy)` |
 | `paintedwolf.registry_source_unread` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `REMOTE_PACKAGE_REGISTRY_NOT_SETTLED (copy)` |
 | `paintedwolf.registry_unsupported` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `REMOTE_PACKAGE_REGISTRY_NOT_SETTLED (copy)` |
+| `paintedwolf.registry_wrapped` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `REMOTE_PACKAGE_REGISTRY_NOT_SETTLED (copy)` |
 | `paintedwolf.regressed_group_ids` | `list<string>` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SUBMIT_VERDICT_INVENTORY_UNACCOUNTED (copy)` |
 | `paintedwolf.reissue_via_command` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_NOT_ARGV`, `COMMAND_NOT_ARGV (next-steps)` |
 | `paintedwolf.reject_observation` | `string` | `internal/oar.RejectionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `CITATION_REPAIR_INVALID`, `CITATION_SYNTAX_INVALID`, `EVIDENCE_BODY_UNAVAILABLE`, `INVEST_CITATIONS_REQUIRED`, `INVEST_NO_NEW_EVIDENCE`, `MID_TURN_NOTE_ARTIFACT_UNKNOWN`, `MID_TURN_NOTE_EVIDENCE_UNREADABLE`, `MID_TURN_NOTE_HANDLE_UNGROUND`, `MID_TURN_NOTE_IMAGE_UNOBSERVED`, `MID_TURN_NOTE_INVALID_SYNTAX`, `MID_TURN_NOTE_MARKDOWN_EMBED`, `MID_TURN_NOTE_REPAIR_INVALID`, `MID_TURN_NOTE_REPAIR_PUBLISHED`, `MID_TURN_NOTE_REPAIR_STALE`, `MID_TURN_NOTE_UNGROUNDED`, `MID_TURN_NOTE_URL_ONLY_UNGROUND`, `MID_TURN_NOTE_WAIT_FALLBACK`, `MODEL_RESPONSE_EMPTY`, `MODEL_RESPONSE_INVALID`, `OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT`, `PRESENT_IMAGE_UNOBSERVED`, `PRESENT_MARKDOWN_EMBED`, `REPORT_CLAIM_UNREPORTED`, `REPORT_DOCUMENT_INVALID`, `REPORT_FENCE_UNREADABLE`, `REPORT_INVENTORY_UNACCOUNTED`, `SYNTH_CITATIONS_REQUIRED`, `SYNTH_NO_NEW_EVIDENCE`, `TOOL_ACTION_IN_TEXT`, `TOOL_CALL_UNPARSED`, `WORKER_REPORT_REQUIRED`, `WORKER_SUMMARY_TOO_LONG` |

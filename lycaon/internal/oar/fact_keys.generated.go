@@ -589,6 +589,7 @@ var (
 	KeyRegistryNotNamed                         = NewFactKey[bool]("paintedwolf.registry_not_named", oarcore.TypeBool)
 	KeyRegistrySourceUnread                     = NewFactKey[bool]("paintedwolf.registry_source_unread", oarcore.TypeBool)
 	KeyRegistryUnsupported                      = NewFactKey[bool]("paintedwolf.registry_unsupported", oarcore.TypeBool)
+	KeyRegistryWrapped                          = NewFactKey[bool]("paintedwolf.registry_wrapped", oarcore.TypeBool)
 	KeyRegressedGroupIds                        = NewFactKey[[]string]("paintedwolf.regressed_group_ids", oarcore.TypeListString)
 	KeyReissueViaCommand                        = NewFactKey[bool]("paintedwolf.reissue_via_command", oarcore.TypeBool)
 	KeyRejectObservation                        = NewFactKey[string]("paintedwolf.reject_observation", oarcore.TypeString)
