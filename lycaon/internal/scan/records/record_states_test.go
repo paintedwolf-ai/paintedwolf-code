@@ -392,6 +392,104 @@ func TestEveryRelationAgreesAboutOneHistory(t *testing.T) {
 	}
 }
 
+// Every state of a scan leaves the same gap for the folder, the pass and a
+// workflow run. A replaced scan is listed for the folder alone, and the scan
+// that answers for it holds its place in the pass and the run.
+func TestEveryStateOfAScanLeavesOneGapEverywhere(t *testing.T) {
+	const complete, superseded = api.CodeScanStatusComplete, api.CodeScanStatusSuperseded
+	first := answerScan("asked", "pass-1", "opengrep").CreatedAt
+	at := func(id string, status api.CodeScanStatus, hour int) api.CodeScan {
+		s := answerScan(id, "pass-1", "opengrep")
+		s.Status, s.CreatedAt = status, first.Add(time.Duration(hour)*time.Hour)
+		return s
+	}
+	type history struct {
+		answers  api.CodeScan
+		replaced []api.CodeScan
+	}
+	replacedBy := func(answers api.CodeScan) history {
+		asked, between := at("asked", superseded, 3), at("between", superseded, 2)
+		asked.ReplacementScanID, between.ReplacementScanID = "between", answers.ID
+		return history{answers, []api.CodeScan{asked, between}}
+	}
+	histories := map[string]history{}
+	for _, status := range api.AllCodeScanStatusValues() {
+		if status == superseded {
+			continue
+		}
+		histories[string(status)] = history{answers: at("asked", status, 3)}
+		histories["replaced by an older one, "+string(status)] = replacedBy(at("answer", status, 1))
+		histories["replaced by a newer one, "+string(status)] = replacedBy(at("answer", status, 4))
+	}
+	for name, h := range histories {
+		for _, repaired := range []bool{false, true} {
+			inPass, state := []api.CodeScan{h.answers}, "settled"
+			lacks := recordrelations.ReasonNotCompleted
+			if repaired {
+				inPass = slices.Insert(inPass, 0, at("later", complete, 9))
+			}
+			if repaired || h.answers.Status == complete {
+				lacks = ""
+			}
+			if h.answers.Status.IsActive() {
+				state, lacks = "running", recordrelations.ReasonSettling
+			}
+			readers := answerReaders(answerProvider(inPass,
+				answerPass{"pass-1", state, []string{"opengrep"}, inPass}, answerPass{"pass-outside", "settled", nil, h.replaced}), allPaths)
+			asked := []string{
+				"SELECT count(*) FROM scan_findings", "SELECT count(*) FROM scan_groups", "SELECT count(*) FROM scan_coverage",
+				"SELECT count(finding_count) FROM scan_totals_for_pass('pass-1')", "SELECT count(open_count) FROM scan_status WHERE pass_id = 'pass-1'",
+			}
+			if state == "settled" {
+				run, err := runAccounting{scans: inPass}.RunInventory(t.Context(), "", scanfindings.InventoryScope{RootPath: answerRoot})
+				testutil.FailErr(t, "revision", err)
+				asked = append(asked, "SELECT count(*) FROM scan_accounting('', '"+run.Revision+"')")
+			}
+			for _, sql := range asked {
+				recordtest.CheckAnswers(t, readers, strings.Contains(sql, "scan_status"), []recordtest.Answer{{
+					State: fmt.Sprintf("%s, scanned again %t", name, repaired), SQL: sql, Rows: 1, Lacks: lacks,
+				}})
+			}
+		}
+	}
+}
+
+// The scan that answers for a replaced one counts even where a listing was cut
+// before it or a statement reached the replaced one alone.
+func TestAReplacementOutsideTheListingStillAnswers(t *testing.T) {
+	for status, lacks := range map[api.CodeScanStatus]recordrelations.IncompleteReason{
+		api.CodeScanStatusComplete: "", api.CodeScanStatusFailed: recordrelations.ReasonNotCompleted, api.CodeScanStatusRunning: recordrelations.ReasonSettling,
+	} {
+		replaced, answers := answerScan("asked", "pass-2", "opengrep"), answerScan("answer", "pass-1", "opengrep")
+		replaced.Status, replaced.ReplacementScanID, answers.Status = api.CodeScanStatusSuperseded, answers.ID, status
+		provider := answerProvider(nil, answerPass{"pass-2", "settled", nil, []api.CodeScan{replaced}}, answerPass{"pass-1", "settled", []string{"opengrep"}, []api.CodeScan{answers}})
+		reasons := func(req recordrelations.Request) []recordrelations.IncompleteReason {
+			_, gaps, err := answerReaders(provider, allPaths).ScanFindings(t.Context(), req)
+			testutil.FailErr(t, "scan findings", err)
+			var out []recordrelations.IncompleteReason
+			for _, gap := range gaps {
+				out = append(out, gap.Reason)
+			}
+			return out
+		}
+		var want []recordrelations.IncompleteReason
+		if lacks != "" {
+			want = append(want, lacks)
+		}
+		if got := reasons(recordrelations.Request{Equal: map[string]any{"scan_id": "asked"}}); !slices.Equal(got, want) {
+			t.Errorf("replacement %s, reached alone: lacks %v, want %v", status, got, want)
+		}
+		// Its own counts are of a scan that never ran.
+		recordtest.CheckAnswers(t, answerReaders(provider, allPaths), false, []recordtest.Answer{{
+			State: "replacement " + string(status), SQL: "SELECT count(*) FROM scan_totals('asked')", Rows: 1, Lacks: recordrelations.ReasonNotCompleted,
+		}})
+		provider.ScopedScanLimit = 1
+		if got := reasons(recordrelations.Request{}); !slices.Equal(got, slices.Insert(want, 0, recordrelations.ReasonBudget)) {
+			t.Errorf("replacement %s, listing cut: lacks %v, want the cut and %v", status, got, want)
+		}
+	}
+}
+
 // A failure ends as a gap once nobody owes the result, and stays one when that
 // cannot be read.
 func TestAnUnselectedScannerOwesNothing(t *testing.T) {

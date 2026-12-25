@@ -238,15 +238,19 @@ func wants(req recordrelations.Request, column string, value any) bool {
 }
 
 // missingResults counts the scanners that owe the pass a root's result: those
-// it still awaits, and those whose work ended without one.
+// it still awaits, and those whose newest work ended without one.
 func missingResults(pass scanbase.PassRecord, scans []api.CodeScan) (awaited, ended int64) {
 	for _, root := range pass.RequiredRoots {
 		rootScans, _ := scanfindings.InventoryScope{RootPath: root.CanonicalPath}.Scans(scans)
-		for _, scannerID := range scanbase.MissingPassResults(pass.WantedScanners(root.RootID), rootScans) {
-			newest := slices.IndexFunc(rootScans, func(s api.CodeScan) bool { return s.ScannerID == scannerID })
-			if newest < 0 && pass.State == scanbase.PassStateRunning || newest >= 0 && running(rootScans[newest]) {
+		wanted := pass.WantedScanners(root.RootID)
+		missing := scanbase.MissingPassResults(wanted, rootScans)
+		for _, scannerID := range wanted {
+			own := slices.DeleteFunc(slices.Clone(rootScans), func(s api.CodeScan) bool { return s.ScannerID != scannerID })
+			unbegun := len(own) == 0 && pass.State == scanbase.PassStateRunning
+			if unbegun || slices.ContainsFunc(own, running) {
 				awaited++
-			} else {
+			}
+			if !unbegun && slices.Contains(missing, scannerID) && (len(own) == 0 || !running(own[0])) {
 				ended++
 			}
 		}
