@@ -209,7 +209,7 @@ func (s gatedScanner) Run(ctx context.Context, req scan.ScanRequest) (*scanoutpu
 	return s.MockScanner.Run(ctx, req)
 }
 
-func (m *owedModel) options(more ...Option) []wiring.Option {
+func (m *owedModel) options(more ...wiring.Option) []wiring.Option {
 	scanner := gatedScanner{MockScanner: &scannerfixture.MockScanner{Result: &scanoutput.Result{}}, gate: m.work}
 	return append([]wiring.Option{wiring.WithLLMClient(m), wiring.WithScanner(scanner)}, more...)
 }
