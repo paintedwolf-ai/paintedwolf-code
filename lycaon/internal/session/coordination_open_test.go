@@ -68,7 +68,7 @@ func TestCoordinationRuleHoldsOnceTheWorkHasReachedTheCoordinator(t *testing.T) 
 	start := func(name string) {
 		t.Helper()
 		child := "child-" + name
-		testdbseed.InsertSession(t, database, child, testdbseed.DefaultProjectID)
+		testdbseed.InsertChildSession(t, database, child, coordinator)
 		w, err := records.CreateWorker(ctx, actor, workerrecords.Op{ID: "create-" + name}, workerrecords.WorkerSpec{
 			Name: name, AgentType: "repo-researcher", ScopeMode: workerrecords.ScopeRead, ChildSessionID: child,
 		})

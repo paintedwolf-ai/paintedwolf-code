@@ -1,6 +1,7 @@
 package workers
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -107,6 +108,7 @@ func TestThePersonsStartOfAWorkflowAnswersTheCoordinationRule(t *testing.T) {
 				f.setRules("rules:\n  - category: records\n    pattern: coordination\n    effect: " + effect + "\n")
 			}
 
+			f.scripts.Push("coordinator", api.ToolCall{ID: uuid.NewString(), Name: "request_tools", Args: map[string]any{"need": "state_start"}})
 			result := f.step("propose", "state_start", map[string]any{"workflow_id": "options", "workflow_version": "1.0.1"}, 0, true)
 			if !slices.Contains(result.Codes, policycode.WorkflowStartRequiresHumanApproval.String()) {
 				t.Fatalf("the agent's proposal: %+v", result)
@@ -181,8 +183,23 @@ func (f askedCoordinator) openCards() []api.CheckpointEvent {
 	return cards
 }
 
-// step has the coordinator make one call in a turn of its own, answers every
-// card with allow, and holds the number of cards and the result to what is due.
+// answer allows the card's action once, or denies it.
+func (f askedCoordinator) answer(card api.CheckpointEvent, allow bool) error {
+	if !allow {
+		_, err := f.h.Sessions.Checkpoints.ResolveCheckpoint(f.ctx, f.sess.ID, card.ID, api.CheckpointKindToolApproval, &hitl.DecisionResult{}, nil)
+		return err
+	}
+	options := card.ToolApproval.Plan.Options
+	once := slices.IndexFunc(options, func(o api.ApprovalOption) bool { return o.Rung == api.ApprovalOptionRungOnce && !o.Disabled })
+	if once < 0 {
+		return fmt.Errorf("the card offers nothing to allow once: %+v", options)
+	}
+	_, err := f.h.Sessions.Checkpoints.(*hitl.Checkpoints).Authority.ResolveApprovalOption(f.ctx, f.sess.ID, card.ID, options[once].ID)
+	return err
+}
+
+// step has the coordinator make one call in a turn of its own, allows or denies
+// every card, and holds the number of cards and the result to what is due.
 // It returns the result.
 func (f askedCoordinator) step(name, tool string, args map[string]any, wantCards int, allow bool) *api.ToolResult {
 	f.t.Helper()
@@ -211,8 +228,7 @@ func (f askedCoordinator) step(name, tool string, args map[string]any, wantCards
 			}) {
 				f.t.Errorf("%s: the card does not name the rule on records: %+v", name, rules)
 			}
-			_, err := f.h.Sessions.Checkpoints.ResolveCheckpoint(f.ctx, f.sess.ID, card.ID, api.CheckpointKindToolApproval, &hitl.DecisionResult{Approved: allow}, nil)
-			testutil.FailErr(f.t, name+": answer the card", err)
+			testutil.FailErr(f.t, name+": answer the card", f.answer(card, allow))
 		}
 		return false
 	})

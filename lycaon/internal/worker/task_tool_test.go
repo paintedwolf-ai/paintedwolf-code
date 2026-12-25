@@ -349,6 +349,9 @@ func newCoordinationGateHarness(t *testing.T) *coordinationGateHarness {
 		CoordinationGate: gate,
 	}
 	plan := plantest.New(t, plantest.Deps(h.records))
+	compose := func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask) (string, error) {
+		return brief.Goal, nil
+	}
 	h.reg = tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register task", worker.RegisterTaskTool(h.reg, worker.TaskToolDeps{
 		Queue:            h.services.Queue,
@@ -357,14 +360,16 @@ func newCoordinationGateHarness(t *testing.T) *coordinationGateHarness {
 		WorkerRecords:    h.records,
 		Reviews:          ops,
 		Plan:             plan,
+		ComposePrompt:    compose,
 		CoordinationGate: gate,
 	}))
 	testutil.FailErr(t, "register worker tools", worker.RegisterWorkerTools(h.reg, worker.WorkerToolDeps{
-		Ops:     ops,
-		Queue:   h.services.Queue,
-		Tasks:   h.services.Tasks,
-		Workers: worker.DefaultWorkersConfig(),
-		Plan:    plan,
+		Ops:           ops,
+		Queue:         h.services.Queue,
+		Tasks:         h.services.Tasks,
+		Workers:       worker.DefaultWorkersConfig(),
+		Plan:          plan,
+		ComposePrompt: compose,
 	}))
 	return h
 }

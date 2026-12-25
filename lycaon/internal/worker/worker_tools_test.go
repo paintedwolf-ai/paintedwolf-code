@@ -571,6 +571,7 @@ func TestReviewStartsAndReportsAnUnreadableSubjectWorker(t *testing.T) {
 	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, TaskToolDeps{
 		Queue: f.queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.records,
 		Reviews: unreadableStoppedWorker{f.ops}, Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt,
+		CoordinationGate: admissiontest.Allow(),
 	}))
 	f.deliverWith(t, "job-1", "cp-1")
 	out, err := f.run(t, "task", "review", map[string]any{"agent_type": "repo-researcher", "name": "checker", "scope": map[string]any{"mode": "read"},

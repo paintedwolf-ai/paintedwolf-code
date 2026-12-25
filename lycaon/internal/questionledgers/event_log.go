@@ -188,6 +188,26 @@ func LookupVisibilityBasisTx(ctx context.Context, tx *sql.Tx, sessionID, ledgerE
 	return visEpoch, visEpoch != "", nil
 }
 
+// PermissionsOfViewTx returns the kinds of permission whose events one of
+// sessionID's views counts, and none for an epoch that is no view of it.
+func PermissionsOfViewTx(ctx context.Context, tx *sql.Tx, sessionID, visibleEpoch string) ([]string, error) {
+	if tx == nil {
+		return nil, errors.New("questionledgers: transaction required")
+	}
+	var basisKey string
+	err := tx.QueryRowContext(ctx,
+		`SELECT basis_key FROM event_log_visibility_epochs WHERE session_id = ? AND visible_epoch = ?`,
+		sessionID, visibleEpoch,
+	).Scan(&basisKey)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return strings.Split(basisKey, ","), nil
+}
+
 // AppendEventTx records one event in tx and numbers it in the views of every
 // session that may see it. Recording the same event again changes nothing, not
 // even its audience.
