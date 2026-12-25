@@ -219,6 +219,9 @@ func TestVolumesDoNotShareCapacity(t *testing.T) {
 	if admitted("unreachable", "three") {
 		t.Fatal("a full volume admitted a third request")
 	}
+	if admitted("", "one") {
+		t.Fatal("work that names no volume took capacity of its own")
+	}
 	if !admitted("disk", "one") || !admitted("disk", "three") {
 		t.Fatal("a full volume held back another one")
 	}

@@ -19,7 +19,7 @@ type Volumes struct {
 func VolumesBelow(dir string) Volumes {
 	points, err := MountPoints()
 	if err != nil {
-		return Volumes{}
+		return Volumes{own: string(filepath.Separator)}
 	}
 	return NewVolumes(points, dir)
 }
@@ -27,7 +27,7 @@ func VolumesBelow(dir string) Volumes {
 // NewVolumes names the volumes at and below dir among the mounts at points.
 func NewVolumes(points []string, dir string) Volumes {
 	dir = filepath.Clean(dir)
-	volumes := Volumes{own: MountPointOf(points, dir)}
+	volumes := Volumes{own: cmp.Or(MountPointOf(points, dir), string(filepath.Separator))}
 	for _, point := range points {
 		if point != dir && pathWithinRoot(point, dir) {
 			volumes.inner = append(volumes.inner, point)

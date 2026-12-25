@@ -4,6 +4,7 @@ package backgroundwork
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"sort"
 	"sync"
@@ -61,7 +62,8 @@ type Request struct {
 	Interests *PriorityGroup
 	// Lane isolates per-lane capacity. Empty shares one default lane.
 	Lane string
-	// Volume is the mounted volume the work reads.
+	// Volume is the mounted volume the work reads. A resource counted per
+	// volume needs it.
 	Volume    string
 	Resources []Resource
 	// Units reserves weighted capacity for internal parallelism.
@@ -199,6 +201,11 @@ func (b *Broker) Acquire(ctx context.Context, req Request) (func(), error) {
 		return func() {}, nil
 	}
 	req.Resources = normalizeResources(req.Resources)
+	for _, resource := range req.Resources {
+		if req.Volume == "" && b.limits[resource].PerVolume {
+			return nil, fmt.Errorf("background work on %s names no volume", resource)
+		}
+	}
 	b.mu.Lock()
 	b.seq++
 	w := &waiter{req: req, seq: b.seq, queued: b.now(), ready: make(chan struct{})}
