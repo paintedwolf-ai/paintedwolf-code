@@ -359,6 +359,7 @@ func TestReconcileEditorSaveSupersededByRenameStaysUnknownAfterReopen(t *testing
 	tc := *w.latest
 	tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
 	tc.Source.EditorDocuments = edDocs
+	tc.Source.SourceMutations = w.mutations
 	tc.Identity.UserTurn = 1
 	tc.Files.FileChangeReview = func(context.Context, []tools.FileChange) error { return nil }
 
