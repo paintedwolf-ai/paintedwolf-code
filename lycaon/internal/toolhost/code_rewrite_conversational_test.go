@@ -17,10 +17,12 @@ import (
 )
 
 type stubEditorDocs struct {
-	mu              sync.Mutex
-	docs            map[string]*tools.EditorDocumentText
-	diskPaths       map[string]string
-	reads           map[string]tools.EditorDocumentText
+	mu        sync.Mutex
+	docs      map[string]*tools.EditorDocumentText
+	diskPaths map[string]string
+	reads     map[string]tools.EditorDocumentText
+	// unsaved answers an edit of the document as held; the error is why its save failed, if one ran.
+	unsaved         map[string]error
 	applyCalls      int
 	readWholeCalled int
 	readSpansCalled int
@@ -31,6 +33,7 @@ func newStubEditorDocs() *stubEditorDocs {
 		docs:      map[string]*tools.EditorDocumentText{},
 		diskPaths: map[string]string{},
 		reads:     map[string]tools.EditorDocumentText{},
+		unsaved:   map[string]error{},
 	}
 }
 
@@ -109,6 +112,17 @@ func (s *stubEditorDocs) OpenDocument(_ context.Context, _ string, _ sourcebranc
 	return *doc, true, nil
 }
 
+func (s *stubEditorDocs) ReadPinnedDocument(_ context.Context, _, documentID string, revision int64) (tools.EditorDocumentText, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, doc := range s.docs {
+		if doc.ID == documentID && doc.Revision == revision {
+			return *doc, nil
+		}
+	}
+	return tools.EditorDocumentText{}, os.ErrNotExist
+}
+
 func (s *stubEditorDocs) PreviewAgentEdits(_ context.Context, _ string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -137,6 +151,11 @@ func (s *stubEditorDocs) ApplyAgentEdit(_ context.Context, _ string, edit tools.
 		if doc.ID == edit.DocumentID {
 			doc.Revision++
 			doc.Text = edit.Content
+			if cause, held := s.unsaved[doc.ID]; held {
+				doc.Dirty = true
+				return tools.EditorDocumentApplied{Document: *doc, PublicationError: cause, HeldVersionID: "held-" + doc.ID}, nil
+			}
+			doc.Dirty = false
 			doc.BaseSHA256 = textfile.SHA256([]byte(edit.Content))
 			if diskPath := s.diskPaths[doc.ID]; diskPath != "" {
 				if err := os.WriteFile(diskPath, []byte(edit.Content), 0o644); err != nil {
@@ -161,7 +180,18 @@ func (s *stubEditorDocs) ApplyAgentEdits(ctx context.Context, projectID string, 
 	return out, nil
 }
 
-func (s *stubEditorDocs) VisitUnsavedDocuments(context.Context, string, sourcebranch.ID, string, string, bool, func(tools.EditorDocumentState) error) error {
+func (s *stubEditorDocs) VisitUnsavedDocuments(_ context.Context, _ string, _ sourcebranch.ID, rootID, path string, descendants bool, visit func(tools.EditorDocumentState) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, doc := range s.docs {
+		below := descendants && (path == "" || strings.HasPrefix(doc.Path, path+"/"))
+		if !doc.Dirty || doc.RootID != rootID || (doc.Path != path && !below) {
+			continue
+		}
+		if err := visit(tools.EditorDocumentState{ID: doc.ID, RootID: doc.RootID, Path: doc.Path, BaseSHA256: doc.BaseSHA256, Revision: doc.Revision}); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (s *stubEditorDocs) RetainRevision(context.Context, string, string, int64) error { return nil }

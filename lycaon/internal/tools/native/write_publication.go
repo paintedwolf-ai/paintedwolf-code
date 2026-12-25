@@ -8,7 +8,16 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
-// UnpublishedWrite retains an accepted editor effect when its disk save fails.
+// requirePublished turns an accepted edit the disk does not hold into an UnpublishedWrite. It runs
+// after every retry: accepting the same edit again would repeat it.
+func requirePublished(result WriteResult, err error) (WriteResult, error) {
+	if err == nil && result.Accepted && !result.Saved {
+		return result, &UnpublishedWrite{Result: result}
+	}
+	return result, err
+}
+
+// UnpublishedWrite retains an accepted edit that the open document holds and the disk does not.
 // The command stops here; the held revision remains the recovery authority.
 type UnpublishedWrite struct {
 	Result     WriteResult
@@ -19,7 +28,11 @@ type UnpublishedWrite struct {
 func (e *UnpublishedWrite) Error() string { return policycode.CommandPublicationPending.String() }
 func (e *UnpublishedWrite) Unwrap() []error {
 	e.rejectOnce.Do(func() {
-		e.reject = &toolrejection.ToolReject{Code: policycode.CommandPublicationPending, Data: map[string]any{"path": e.Result.Path, "document_id": e.Result.DocumentID, "held_version_id": e.Result.HeldVersionID}}
+		e.reject = &toolrejection.ToolReject{Code: policycode.CommandPublicationPending, Data: map[string]any{
+			"path": e.Result.Path, "document_id": e.Result.DocumentID, "held_version_id": e.Result.HeldVersionID,
+			// Without a failed save, the document withheld the edit because its file changed outside it.
+			"file_changed_outside": e.Result.PublicationError == nil,
+		}}
 	})
 	causes := []error{e.reject}
 	if e.Result.PublicationError != nil {

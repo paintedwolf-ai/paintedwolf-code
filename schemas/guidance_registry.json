@@ -524,7 +524,7 @@
     "COMMAND_PUBLICATION_PENDING": {
       "category": "recoverable",
       "emit": "guard:command_write_publication",
-      "summary": "An edit was accepted but not published to disk{% if paintedwolf.path %} at {{ paintedwolf.path }}{% endif %}."
+      "summary": "The open document{% if paintedwolf.path %} {{ paintedwolf.path }}{% endif %} holds the edit; the file on disk still has its earlier content."
     },
     "COMMAND_PWD_NOT_CWD": {
       "category": "recoverable",

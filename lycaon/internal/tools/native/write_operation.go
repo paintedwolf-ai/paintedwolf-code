@@ -76,7 +76,11 @@ type WriteResult struct {
 
 // Apply performs the complete native write operation, including scope, review,
 // revision, syntax, attribution and the existing source write door.
-func (t *WriteTool) Apply(ctx context.Context, input WriteInput, tctx tools.ToolContext) (result WriteResult, err error) {
+func (t *WriteTool) Apply(ctx context.Context, input WriteInput, tctx tools.ToolContext) (WriteResult, error) {
+	return requirePublished(t.apply(ctx, input, tctx))
+}
+
+func (t *WriteTool) apply(ctx context.Context, input WriteInput, tctx tools.ToolContext) (WriteResult, error) {
 	if input.Source != nil && (!input.Exact || input.Admission != WriteExecutionPinned) {
 		return WriteResult{}, unsupportedWriteAdmission()
 	}
@@ -101,12 +105,6 @@ func (t *WriteTool) Apply(ctx context.Context, input WriteInput, tctx tools.Tool
 		return WriteResult{}, err
 	}
 	if input.Admission == WriteExecutionPinned {
-		defer func() {
-			if err == nil && result.Accepted && !result.Saved {
-				err = &UnpublishedWrite{Result: result}
-			}
-		}()
-
 		if input.Exact {
 			return t.applyPinnedBytes(ctx, input, tctx, resolved)
 		}
@@ -165,8 +163,14 @@ func (t *WriteTool) ApplyStructuredEdit(
 	ctx context.Context,
 	input StructuredEditInput,
 	tctx tools.ToolContext,
-	transform func(resolved projectpaths.Resolved, source string, editor *tools.EditorDocumentText) (string, bool, error),
+	transform structuredTransform,
 ) (WriteResult, error) {
+	return requirePublished(t.applyStructuredEdit(ctx, input, tctx, transform))
+}
+
+type structuredTransform func(resolved projectpaths.Resolved, source string, editor *tools.EditorDocumentText) (string, bool, error)
+
+func (t *WriteTool) applyStructuredEdit(ctx context.Context, input StructuredEditInput, tctx tools.ToolContext, transform structuredTransform) (WriteResult, error) {
 	op := input.Operation
 	if op == "" {
 		op = "edit"

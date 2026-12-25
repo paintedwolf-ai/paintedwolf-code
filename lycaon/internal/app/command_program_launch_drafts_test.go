@@ -261,6 +261,16 @@ var unsavableDrafts = []struct {
 		writeTreeFile(t, f, path, "written outside\n")
 		return "written outside\n"
 	}},
+	{dir: "merge", cause: toolcontract.UnsavedAgentEditHeld, arrange: func(t *testing.T, f *programtest.Fixture, service *editordoc.Service, p *project.Project, path string) string {
+		doc := typeHumanDraft(t, service, p, path, "typed before an outside write\n")
+		writeTreeFile(t, f, path, "written outside\n")
+		applied, err := service.ApplyAgentEdit(t.Context(), editordoc.AgentEdit{ProjectID: p.ID, DocumentID: doc.ID, ExpectedRevision: doc.Revision, Content: "this chat's edit\n", OperationID: uuid.NewString(), SessionID: f.Session, ToolCallID: "own-edit", ToolName: "edit"})
+		testutil.FailErr(t, "accept an edit over the outside write", err)
+		if applied.Saved || applied.PublicationError != nil {
+			t.Fatalf("the edit did not wait for a merge: %+v", applied)
+		}
+		return "written outside\n"
+	}},
 	{dir: "held", cause: toolcontract.UnsavedNotWritten, arrange: func(t *testing.T, f *programtest.Fixture, service *editordoc.Service, p *project.Project, path string) string {
 		typeHumanDraft(t, service, p, path, "typed in a held directory\n")
 		dir := filepath.Join(f.Dir, filepath.Dir(path))

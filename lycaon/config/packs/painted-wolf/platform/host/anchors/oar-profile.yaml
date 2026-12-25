@@ -1094,6 +1094,9 @@ host_facts:
  - name: paintedwolf.git_changed_path_count
    type: int
    diagnostic: true
+ - name: paintedwolf.file_changed_outside
+   type: bool
+   diagnostic: true
  - name: paintedwolf.chmod_allowed_modes
    type: list<string>
    diagnostic: true

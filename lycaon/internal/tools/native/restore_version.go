@@ -262,7 +262,8 @@ func (t *RestoreVersionTool) restoreContent(
 	targetVersionID string,
 ) (string, error) {
 	path := resolved.DisplayPath
-	return retryEditorOperation(ctx, path, func() (string, error) {
+	var result WriteResult
+	receipt, err := retryEditorOperation(ctx, path, func() (string, error) {
 		var before *string
 		st, err := loadAgentSourceText(ctx, "restore_version", tctx, resolved)
 		if err == nil {
@@ -291,10 +292,20 @@ func (t *RestoreVersionTool) restoreContent(
 		}
 		captureFileEdit(tctx, resolved, textEdit{before: before, after: finalContent})
 		afterSuccessfulMutationResolved(ctx, tctx, resolved)
+		result = WriteResult{
+			Path: path, InputBytes: len(targetContent), ResultBytes: len(finalContent),
+			Accepted: true, Saved: !landed.editor || landed.saved, HeldVersionID: landed.heldVersionID,
+			PublicationError: landed.publicationError, Note: landed.note(),
+			DocumentID: landed.documentID, AcceptedRevision: landed.acceptedRevision, PublishedSHA256: landed.publishedSHA256,
+		}
 		receipt := fmt.Sprintf("Restored %s to version %s (%d bytes)", path, targetVersionID, len(finalContent))
 		if note := landed.note(); note != "" {
 			receipt += "\n" + note
 		}
 		return receipt, nil
 	})
+	if _, pubErr := requirePublished(result, err); pubErr != nil {
+		return "", pubErr
+	}
+	return receipt, nil
 }
