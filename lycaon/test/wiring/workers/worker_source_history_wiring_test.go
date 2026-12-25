@@ -132,6 +132,7 @@ func runWorkerScriptOnHarness(t *testing.T, agentType string, scope *api.TaskSco
 	testutil.FailErr(t, "create parent", err)
 
 	ledger := sourceledger.New(h.DB, t.TempDir(), sourceledger.Timing{})
+	t.Cleanup(func() { testutil.FailErr(t, "close source ledger", ledger.Snapshots.Close()) })
 	testutil.FailErr(t, "record a coordinator change", ledger.Record(ctx, sourceledger.RecordInput{
 		RecordLocation: sourceledger.RecordLocation{RootID: parent.WorkspaceRootID, Path: "coordinator.go"},
 		ProjectID:      parent.ProjectID, Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginAgent,
