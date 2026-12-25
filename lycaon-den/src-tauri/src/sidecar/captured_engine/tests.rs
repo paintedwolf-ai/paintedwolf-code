@@ -1,195 +1,191 @@
 use super::*;
+use crate::sidecar::manifest::{assert_reader_shares_the_limit, fixture_json, DESKTOP};
+use crate::test_support::{build_descriptor_program, TempDir};
 use std::os::unix::fs::PermissionsExt;
 
-fn fixture() -> (crate::test_support::TempDir, std::path::PathBuf) {
+fn fixture() -> (TempDir, PathBuf) {
     fixture_with_engine(|engine| std::fs::write(engine, b"installed engine image").unwrap())
 }
 
-fn fixture_with_engine(
-    build_engine: impl FnOnce(&Path),
-) -> (crate::test_support::TempDir, std::path::PathBuf) {
-    let root = crate::test_support::TempDir::new("captured-proxy-engine");
+fn fixture_with_engine(build_engine: impl FnOnce(&Path)) -> (TempDir, PathBuf) {
+    let root = TempDir::new("captured-proxy-engine");
     std::fs::create_dir(root.join("bin")).unwrap();
-    let desktop = root.join("bin/painted-wolf-code");
+    let desktop = root.join(DESKTOP);
     std::fs::write(&desktop, b"running desktop image").unwrap();
-    std::fs::set_permissions(&desktop, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let pw = root.join("bin/pw");
-    build_engine(&pw);
-    std::fs::set_permissions(&pw, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let desktop_bytes = std::fs::read(&desktop).unwrap();
-    let pw_bytes = std::fs::read(&pw).unwrap();
-    let manifest = crate::sidecar::manifest::fixture_json(
-        root.path(),
+    build_engine(&root.join(ENGINE));
+    for path in [&desktop, &root.join(ENGINE)] {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    seal(&root);
+    let running = root.join("running");
+    std::fs::hard_link(&desktop, &running).unwrap();
+    (root, running)
+}
+
+/// Writes the manifest that describes the files as they are.
+fn seal(root: &Path) {
+    let (desktop, engine) = (root.join(DESKTOP), root.join(ENGINE));
+    let (desktop_bytes, engine_bytes) =
+        (std::fs::read(&desktop).unwrap(), std::fs::read(&engine).unwrap());
+    let manifest = fixture_json(
+        root,
         std::env::consts::ARCH,
-        &[(&desktop, &desktop_bytes), (&pw, &pw_bytes)],
+        &[(&desktop, &desktop_bytes), (&engine, &engine_bytes)],
         &[],
     );
-    std::fs::write(
-        root.join("manifest.json"),
-        serde_json::to_vec(&manifest).unwrap(),
-    )
-    .unwrap();
-    (root, desktop)
+    write_manifest(root, &manifest);
+}
+
+fn read_manifest(root: &Path) -> serde_json::Value {
+    serde_json::from_slice(&std::fs::read(root.join("manifest.json")).unwrap()).unwrap()
+}
+
+fn write_manifest(root: &Path, manifest: &serde_json::Value) {
+    let path = root.join("manifest.json");
+    std::fs::write(&path, serde_json::to_vec(manifest).unwrap()).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+}
+
+/// Installs like a package manager: a new file takes the name.
+fn replace(path: &Path, bytes: &[u8]) {
+    let unpacked = path.with_extension("unpacked");
+    std::fs::write(&unpacked, bytes).unwrap();
+    std::fs::set_permissions(&unpacked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::rename(&unpacked, path).unwrap();
+}
+
+fn package(root: &Path, running: &Path) -> RetainedEngine {
+    RetainedEngine::open_at(root, running, Some(unsafe { libc::geteuid() }))
+}
+
+fn refusal(engine: &RetainedEngine) -> Option<AdmissionError> {
+    engine.command().err()
+}
+
+const REINSTALL: Option<AdmissionError> = Some(AdmissionError::Package(Refusal::Unverifiable));
+const RESTART: Option<AdmissionError> = Some(AdmissionError::Package(Refusal::Replaced));
+
+#[test]
+fn every_manifest_size_the_package_may_have_is_admitted() {
+    let (root, running) = fixture();
+    assert_reader_shares_the_limit(&root.join("manifest.json"), || {
+        refusal(&package(&root, &running)).is_none()
+    });
 }
 
 #[test]
-fn requires_sealed_format_2_and_refuses_other_manifest_versions() {
-    let (root, desktop) = fixture();
-    let manifest_path = root.join("manifest.json");
-    let base: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
-    let mut v1 = base.clone();
-    v1["format_version"] = serde_json::json!(1);
-    v1.as_object_mut().unwrap().remove("payload");
-    std::fs::write(&manifest_path, serde_json::to_vec(&v1).unwrap()).unwrap();
-    assert!(matches!(
-        capture(&root, &desktop, false),
-        Err(AdmissionError::ManifestUnavailable)
-    ));
+fn a_refused_installation_is_read_again_and_a_repaired_one_is_admitted() {
+    let (root, running) = fixture();
+    let sealed = read_manifest(&root);
+    std::fs::remove_file(root.join("manifest.json")).unwrap();
+    let engine = package(&root, &running);
+    assert_eq!(refusal(&engine), REINSTALL);
+    std::fs::write(root.join("manifest.json"), b"{}").unwrap();
+    assert_eq!(refusal(&engine), REINSTALL);
+    write_manifest(&root, &sealed);
+    assert_eq!(refusal(&engine), None);
+}
 
-    for bad_version in [0, 1, 3, 99] {
+#[test]
+fn the_advice_changes_once_another_desktop_is_installed() {
+    let (root, running) = fixture();
+    std::fs::write(root.join("manifest.json"), b"{}").unwrap();
+    let engine = package(&root, &running);
+    assert_eq!(refusal(&engine), REINSTALL);
+    replace(&root.join(DESKTOP), b"next desktop image");
+    seal(&root);
+    assert_eq!(refusal(&engine), RESTART);
+}
+
+#[test]
+fn other_manifest_shapes_are_refused() {
+    let (root, running) = fixture();
+    let base = read_manifest(&root);
+    for version in [0, 1, 3, 99] {
         let mut manifest = base.clone();
-        manifest["format_version"] = serde_json::json!(bad_version);
-        std::fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
-        assert!(
-            matches!(
-                capture(&root, &desktop, false),
-                Err(AdmissionError::ManifestUnavailable)
-            ),
-            "format_version {bad_version} with payload must be refused"
-        );
+        manifest["format_version"] = serde_json::json!(version);
+        write_manifest(&root, &manifest);
+        assert_eq!(refusal(&package(&root, &running)), REINSTALL, "format_version {version}");
     }
-    let mut v2_no_payload = base;
-    v2_no_payload.as_object_mut().unwrap().remove("payload");
-    std::fs::write(&manifest_path, serde_json::to_vec(&v2_no_payload).unwrap()).unwrap();
-    assert!(matches!(
-        capture(&root, &desktop, false),
-        Err(AdmissionError::ManifestUnavailable)
-    ));
+    let mut unsealed = base.clone();
+    unsealed.as_object_mut().unwrap().remove("payload");
+    let mut repeated = base.clone();
+    let rows = repeated["executables"].as_array_mut().unwrap();
+    rows.push(rows[0].clone());
+    let mut foreign = base;
+    foreign["architecture"] = serde_json::json!("other");
+    for manifest in [unsealed, repeated, foreign] {
+        write_manifest(&root, &manifest);
+        assert_eq!(refusal(&package(&root, &running)), REINSTALL);
+    }
 }
 
-#[tokio::test]
-async fn nix_layout_captures_its_running_generation_without_claiming_custody_authority() {
-    let (root, desktop) = fixture_with_engine(crate::test_support::build_descriptor_program);
-    let mode = crate::installation_mode::InstallationMode::Nix {
-        root: root.path().to_path_buf(),
-        output: root.path().to_path_buf(),
-    };
-    let captured = capture_installation(&mode, &desktop).unwrap();
-    std::fs::rename(root.join("bin/pw"), root.join("old-engine")).unwrap();
-    std::fs::write(root.join("bin/pw"), b"another profile generation").unwrap();
-    let output = captured
-        .command()
-        .unwrap()
-        .arg("nix-generation")
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}: {}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(output.stdout, b"nix-generation\n");
-    assert!(matches!(
-        capture_installation(&crate::installation_mode::InstallationMode::Developer, &desktop),
-        Err(AdmissionError::UnqualifiedInstallation)
-    ));
-}
-
-#[tokio::test]
-async fn retained_engine_executes_after_its_installed_path_is_replaced() {
-    let (root, desktop) = fixture_with_engine(crate::test_support::build_descriptor_program);
-    let captured = capture(&root, &desktop, false).unwrap();
-    std::fs::rename(root.join("bin/pw"), root.join("old-engine")).unwrap();
-    std::fs::write(root.join("bin/pw"), b"different installed generation").unwrap();
-    let output = captured
-        .command()
-        .unwrap()
-        .arg("retained-generation")
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}: {}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(output.stdout, b"retained-generation\n");
+#[test]
+fn files_others_may_change_are_refused() {
+    let (root, running) = fixture();
+    for name in ["manifest.json", ENGINE] {
+        let path = root.join(name);
+        let mode = std::fs::metadata(&path).unwrap().permissions();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode.mode() | 0o022)).unwrap();
+        assert_eq!(refusal(&package(&root, &running)), REINSTALL, "{name}");
+        std::fs::set_permissions(&path, mode).unwrap();
+    }
+    let foreign_owner = Some(unsafe { libc::geteuid() } + 1);
+    assert_eq!(refusal(&RetainedEngine::open_at(&root, &running, foreign_owner)), REINSTALL);
+    assert_eq!(refusal(&package(&root, &running)), None);
 }
 
 #[test]
 fn mismatched_running_desktop_or_engine_is_refused() {
-    let (root, desktop) = fixture();
-    std::fs::write(&desktop, b"replacement desktop").unwrap();
-    assert!(matches!(
-        capture(&root, &desktop, false),
-        Err(AdmissionError::GenerationMismatch)
-    ));
-    let (root, desktop) = fixture();
-    std::fs::write(root.join("bin/pw"), b"different engine").unwrap();
-    assert!(matches!(
-        capture(&root, &desktop, false),
-        Err(AdmissionError::GenerationMismatch)
-    ));
+    let (root, running) = fixture();
+    std::fs::write(root.join(ENGINE), b"different engine").unwrap();
+    assert_eq!(refusal(&package(&root, &running)), REINSTALL);
+    let (root, running) = fixture();
+    std::fs::write(&running, b"replacement desktop").unwrap();
+    assert_eq!(refusal(&package(&root, &running)), REINSTALL);
 }
 
 #[test]
-fn changed_open_engine_and_invalid_manifest_are_refused() {
-    let (root, desktop) = fixture();
-    let captured = capture(&root, &desktop, false).unwrap();
-    std::fs::write(root.join("bin/pw"), b"in-place replacement").unwrap();
-    assert!(matches!(
-        captured.command(),
-        Err(AdmissionError::GenerationMismatch)
-    ));
-    std::fs::write(root.join("manifest.json"), b"{}").unwrap();
-    assert!(matches!(
-        capture(&root, &desktop, false),
-        Err(AdmissionError::ManifestUnavailable)
-    ));
+fn an_engine_changed_after_its_check_is_refused() {
+    let (root, running) = fixture();
+    let engine = package(&root, &running);
+    assert_eq!(refusal(&engine), None);
+    std::fs::write(root.join(ENGINE), b"in-place replacement").unwrap();
+    assert_eq!(refusal(&engine), REINSTALL);
 }
 
-#[test]
-fn every_manifest_size_the_package_may_have_is_admitted() {
-    let (root, desktop) = fixture();
-    let path = root.join("manifest.json");
-    let [largest, beyond] =
-        crate::sidecar::manifest::at_and_beyond_limit(&std::fs::read(&path).unwrap());
-    std::fs::write(&path, largest).unwrap();
-    assert!(capture(&root, &desktop, false).is_ok());
-    std::fs::write(&path, beyond).unwrap();
-    assert!(matches!(
-        capture(&root, &desktop, false),
-        Err(AdmissionError::ManifestTooLarge)
-    ));
+async fn answer(engine: &RetainedEngine, argument: &str) -> String {
+    let output = engine.command().unwrap().arg(argument).output().await.unwrap();
+    assert!(output.status.success(), "{}: {}", output.status, String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap()
 }
 
-#[test]
-fn duplicate_identity_rows_and_unsafe_permissions_are_refused() {
-    let (root, desktop) = fixture();
-    let mut manifest: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(root.join("manifest.json")).unwrap()).unwrap();
-    let rows = manifest["executables"].as_array_mut().unwrap();
-    rows.push(rows[0].clone());
-    std::fs::write(
-        root.join("manifest.json"),
-        serde_json::to_vec(&manifest).unwrap(),
-    )
-    .unwrap();
-    assert!(matches!(
-        capture(&root, &desktop, false),
-        Err(AdmissionError::ManifestUnavailable)
-    ));
-    std::fs::set_permissions(
-        root.join("manifest.json"),
-        std::fs::Permissions::from_mode(0o666),
-    )
-    .unwrap();
-    assert!(matches!(
-        capture(&root, &desktop, true),
-        Err(AdmissionError::ManifestUnavailable)
-    ));
+#[tokio::test]
+async fn an_upgrade_before_or_after_the_first_check_leaves_the_retained_engine() {
+    for checked_before in [true, false] {
+        let (root, running) = fixture_with_engine(build_descriptor_program);
+        let engine = package(&root, &running);
+        if checked_before {
+            assert_eq!(answer(&engine, "before").await, "before\n");
+        }
+        replace(&root.join(DESKTOP), b"next desktop image");
+        replace(&root.join(ENGINE), b"next engine image");
+        replace(&root.join("manifest.json"), b"{}");
+        assert_eq!(answer(&engine, "after").await, "after\n");
+    }
+}
+
+#[tokio::test]
+async fn nix_layout_captures_its_running_generation_without_claiming_custody_authority() {
+    let (root, running) = fixture_with_engine(build_descriptor_program);
+    let mode = InstallationMode::Nix {
+        root: root.path().to_path_buf(),
+        output: root.path().to_path_buf(),
+    };
+    let engine = RetainedEngine::open(&mode, &running).unwrap();
+    replace(&root.join(ENGINE), b"another profile generation");
+    assert_eq!(answer(&engine, "nix-generation").await, "nix-generation\n");
+    let refused = RetainedEngine::open(&mode, &running).unwrap();
+    assert_eq!(refusal(&refused), Some(AdmissionError::NixGeneration));
+    assert!(RetainedEngine::open(&InstallationMode::Developer, &running).is_none());
 }

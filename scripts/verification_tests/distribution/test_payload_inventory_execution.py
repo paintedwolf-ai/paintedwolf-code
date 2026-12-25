@@ -60,6 +60,15 @@ class CompletePayloadTests(unittest.TestCase):
                 changed["executables"][0]["size"] = size
                 with self.subTest(size=size), self.assertRaises(ValueError):
                     OWNER.validate(changed)
+            crowded = json.loads(json.dumps(manifest))
+            row = crowded["executables"][0]
+            extra = [{**row, "path": f"/usr/lib/extra-{index}"}
+                     for index in range(OWNER.MAX_EXECUTABLES - len(crowded["executables"]))]
+            crowded["executables"] += extra
+            OWNER.validate(crowded)
+            crowded["executables"].append({**row, "path": "/usr/lib/one-more"})
+            with self.assertRaisesRegex(ValueError, "limit"):
+                OWNER.validate(crowded)
             original = resource.read_bytes()
             resource.write_bytes(b'{"resource":"replaced"}')
             with self.assertRaisesRegex(ValueError, "payload"):

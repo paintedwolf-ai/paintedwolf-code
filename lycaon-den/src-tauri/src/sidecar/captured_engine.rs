@@ -1,168 +1,204 @@
 //! Auxiliary children execute a retained engine from the running desktop generation.
-use super::manifest::{log_too_large, Executable, Manifest, ManifestError, TOO_LARGE_GUIDANCE};
-use sha2::{Digest, Sha256};
-use std::fs::File;
+use super::installation::Refusal;
+use super::manifest::{Executable, Manifest};
+use crate::installation_mode::InstallationMode;
+use std::fs::{File, Metadata};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{FileExt, MetadataExt};
-use std::path::Path;
-use std::sync::OnceLock;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
-static ENGINE: OnceLock<Result<CapturedEngine, AdmissionError>> = OnceLock::new();
+const ENGINE: &str = "bin/pw";
+
+static RETAINED: OnceLock<Option<RetainedEngine>> = OnceLock::new();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AdmissionError {
-    ManifestUnavailable,
-    ManifestTooLarge,
-    GenerationMismatch,
-    EngineUnavailable,
+    Package(Refusal),
+    NixGeneration,
     UnqualifiedInstallation,
 }
 
-impl AdmissionError {
-    pub(crate) fn guidance(self) -> &'static str {
-        match self {
-            Self::UnqualifiedInstallation => {
-                "This installation has no verified native update transport"
-            }
-            Self::ManifestTooLarge => TOO_LARGE_GUIDANCE,
-            _ => "Restart Painted Wolf Code to use the installed update transport",
-        }
-    }
+struct RetainedEngine {
+    root: PathBuf,
+    running: PathBuf,
+    /// Who must own a package's files; a Nix generation has no such rule, because its
+    /// layout permits this user's helper execution and the vault service enforces
+    /// administrator-selected custody trust.
+    owner: Option<u32>,
+    state: Mutex<State>,
 }
 
-struct CapturedEngine {
+struct State {
+    opened: Option<InstalledFiles>,
+    verified: Option<VerifiedEngine>,
+}
+
+struct InstalledFiles {
+    manifest: File,
+    running: File,
+    engine: File,
+}
+
+struct VerifiedEngine {
     file: File,
     expected: Executable,
+    stamp: Stamp,
 }
 
-/// Capture before package replacement can change the path used by a later check.
+/// Opens the files before package replacement can change their paths. Nothing is read here:
+/// the window waits for this.
 pub(super) fn setup() {
-    let result = capture_installation(
-        &crate::installation_mode::InstallationMode::current(),
-        Path::new("/proc/self/exe"),
-    );
-    let _ = ENGINE.set(result);
+    let installation = InstallationMode::current();
+    let _ = RETAINED.set(RetainedEngine::open(&installation, Path::new("/proc/self/exe")));
 }
 
-fn capture_installation(
-    installation: &crate::installation_mode::InstallationMode,
-    running: &Path,
-) -> Result<CapturedEngine, AdmissionError> {
-    match installation {
-        crate::installation_mode::InstallationMode::Package { root } => capture(root, running, true),
-        crate::installation_mode::InstallationMode::Nix { root, .. } => {
-            // Generation layout permits this user's helper execution. The vault
-            // service separately enforces administrator-selected custody trust.
-            capture(root, running, false)
-        }
-        _ => Err(AdmissionError::UnqualifiedInstallation),
-    }
-}
-
+/// Reads and hashes the installation the first time, so it belongs on a blocking thread.
 pub(crate) fn command() -> Result<tokio::process::Command, AdmissionError> {
-    let captured = ENGINE
+    RETAINED
         .get()
-        .ok_or(AdmissionError::EngineUnavailable)?
-        .as_ref()
-        .map_err(|error| *error)?;
-    captured.command()
+        .and_then(Option::as_ref)
+        .ok_or(AdmissionError::UnqualifiedInstallation)?
+        .command()
 }
 
-impl CapturedEngine {
+impl RetainedEngine {
+    fn open(installation: &InstallationMode, running: &Path) -> Option<Self> {
+        let (root, owner) = match installation {
+            InstallationMode::Package { root } => (root, Some(0)),
+            InstallationMode::Nix { root, .. } => (root, None),
+            InstallationMode::Bundle | InstallationMode::Developer => return None,
+        };
+        Some(Self::open_at(root, running, owner))
+    }
+
+    fn open_at(root: &Path, running: &Path, owner: Option<u32>) -> Self {
+        let opened = InstalledFiles::open(root, running)
+            .inspect_err(|cause| eprintln!("Installed engine not retained: {cause}"))
+            .ok();
+        Self {
+            root: root.to_path_buf(),
+            running: running.to_path_buf(),
+            owner,
+            state: Mutex::new(State { opened, verified: None }),
+        }
+    }
+
+    /// Only a verified engine is kept. After a refusal the installation is read again.
     fn command(&self) -> Result<tokio::process::Command, AdmissionError> {
-        verify(&self.file, &self.expected)?;
-        // Keep the descriptor in ENGINE for the whole application lifetime. The
-        // kernel resolves this descriptor before closing it during ELF exec.
-        Ok(tokio::process::Command::new(format!(
-            "/proc/self/fd/{}",
-            self.file.as_raw_fd()
-        )))
-    }
-}
-
-fn capture(
-    root: &Path,
-    running: &Path,
-    package_owned: bool,
-) -> Result<CapturedEngine, AdmissionError> {
-    let file =
-        File::open(root.join("manifest.json")).map_err(|_| AdmissionError::ManifestUnavailable)?;
-    let metadata = file
-        .metadata()
-        .map_err(|_| AdmissionError::ManifestUnavailable)?;
-    if !metadata.is_file() || package_owned && !owned(&metadata) {
-        return Err(AdmissionError::ManifestUnavailable);
-    }
-    let manifest = Manifest::from_reader(file, root).map_err(|error| match error {
-        ManifestError::TooLarge => {
-            log_too_large(metadata.len());
-            AdmissionError::ManifestTooLarge
+        let mut state = self.state.lock().unwrap();
+        if let Some(engine) = &mut state.verified {
+            match engine.recheck() {
+                Ok(()) => return Ok(engine.command()),
+                Err(cause) => eprintln!("Retained engine refused: {cause}"),
+            }
+            state.verified = None;
         }
-        ManifestError::ReadFailed(_) | ManifestError::Invalid(_) => {
-            AdmissionError::ManifestUnavailable
+        let retained = match &state.opened {
+            Some(files) => files.verify(&self.root, self.owner),
+            None => Err("not opened at start".into()),
+        };
+        let engine = retained
+            .or_else(|cause| {
+                eprintln!("Retained engine refused: {cause}");
+                InstalledFiles::open(&self.root, &self.running)?.verify(&self.root, self.owner)
+            })
+            .map_err(|cause| {
+                eprintln!("Installed engine refused: {cause}");
+                self.refusal()
+            })?;
+        let command = engine.command();
+        state.opened = None;
+        state.verified = Some(engine);
+        Ok(command)
+    }
+
+    fn refusal(&self) -> AdmissionError {
+        if self.owner.is_none() {
+            return AdmissionError::NixGeneration;
         }
-    })?;
-    if manifest.architecture != std::env::consts::ARCH {
-        return Err(AdmissionError::ManifestUnavailable);
+        AdmissionError::Package(match File::open(&self.running) {
+            Ok(running) => Refusal::now(&self.root, &running),
+            Err(_) => Refusal::Unverifiable,
+        })
     }
-    let desktop = entry(&manifest, &root.join("bin/painted-wolf-code"))?;
-    verify(
-        &File::open(running).map_err(|_| AdmissionError::GenerationMismatch)?,
-        desktop,
-    )?;
-    let engine_path = root.join("bin/pw");
-    let expected = entry(&manifest, &engine_path)?;
-    let file = File::open(engine_path).map_err(|_| AdmissionError::EngineUnavailable)?;
-    let metadata = file
-        .metadata()
-        .map_err(|_| AdmissionError::EngineUnavailable)?;
-    if metadata.mode() & 0o111 == 0 || package_owned && !owned(&metadata) {
-        return Err(AdmissionError::EngineUnavailable);
-    }
-    verify(&file, expected)?;
-    Ok(CapturedEngine {
-        file,
-        expected: expected.clone(),
-    })
 }
 
-fn owned(metadata: &std::fs::Metadata) -> bool {
-    metadata.uid() == 0 && metadata.mode() & 0o022 == 0
-}
-
-fn entry<'a>(manifest: &'a Manifest, path: &Path) -> Result<&'a Executable, AdmissionError> {
-    manifest
-        .executable(path)
-        .ok_or(AdmissionError::ManifestUnavailable)
-}
-
-fn verify(file: &File, expected: &Executable) -> Result<(), AdmissionError> {
-    let metadata = file
-        .metadata()
-        .map_err(|_| AdmissionError::EngineUnavailable)?;
-    if !metadata.is_file()
-        || metadata.len() != expected.size
-        || expected.size > 2 * 1024 * 1024 * 1024
-    {
-        return Err(AdmissionError::GenerationMismatch);
+impl InstalledFiles {
+    fn open(root: &Path, running: &Path) -> Result<Self, String> {
+        let open = |path: &Path| {
+            File::open(path).map_err(|error| format!("{} unreadable: {error}", path.display()))
+        };
+        Ok(Self {
+            manifest: open(&root.join("manifest.json"))?,
+            running: open(running)?,
+            engine: open(&root.join(ENGINE))?,
+        })
     }
-    let mut digest = Sha256::new();
-    let mut offset = 0;
-    let mut buffer = [0; 64 * 1024];
-    while offset < expected.size {
-        let count = file
-            .read_at(&mut buffer, offset)
-            .map_err(|_| AdmissionError::EngineUnavailable)?;
-        if count == 0 {
-            return Err(AdmissionError::GenerationMismatch);
+
+    fn verify(&self, root: &Path, owner: Option<u32>) -> Result<VerifiedEngine, String> {
+        let metadata = |file: &File| file.metadata().map_err(|error| error.to_string());
+        let engine = metadata(&self.engine)?;
+        for (name, file) in [("manifest", &metadata(&self.manifest)?), ("engine", &engine)] {
+            if owner.is_some_and(|uid| file.uid() != uid || file.mode() & 0o022 != 0) {
+                return Err(format!("others may change the {name}"));
+            }
         }
-        digest.update(&buffer[..count]);
-        offset += count as u64;
+        if !engine.is_file() || engine.mode() & 0o111 == 0 {
+            return Err("engine is not an executable file".into());
+        }
+        let manifest = Manifest::from_file(&self.manifest, root)?;
+        manifest.verify_running(&self.running)?;
+        let expected = manifest.verify(&root.join(ENGINE), &self.engine)?.clone();
+        let file = self.engine.try_clone().map_err(|error| error.to_string())?;
+        VerifiedEngine { file, expected, stamp: Stamp::of(&engine) }.settled()
     }
-    if offset != expected.size || hex::encode(digest.finalize()) != expected.sha256 {
-        return Err(AdmissionError::GenerationMismatch);
+}
+
+impl VerifiedEngine {
+    /// Hashes the engine again only when its file changed. A package upgrade changes it once,
+    /// by taking away its name.
+    fn recheck(&mut self) -> Result<(), String> {
+        let now = Stamp::of(&self.file.metadata().map_err(|error| error.to_string())?);
+        if now == self.stamp {
+            return Ok(());
+        }
+        let file = &self.file;
+        self.expected
+            .verify_file(file)
+            .map_err(|error| format!("engine {error}"))?;
+        self.stamp = now;
+        Ok(())
     }
-    Ok(())
+
+    /// The engine did not change while it was read.
+    fn settled(mut self) -> Result<Self, String> {
+        self.recheck()?;
+        Ok(self)
+    }
+
+    /// The kernel resolves the retained descriptor before closing it during ELF exec.
+    fn command(&self) -> tokio::process::Command {
+        tokio::process::Command::new(format!("/proc/self/fd/{}", self.file.as_raw_fd()))
+    }
+}
+
+/// What the file system records when the bytes of an open file may have changed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    size: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+impl Stamp {
+    fn of(metadata: &Metadata) -> Self {
+        Self {
+            size: metadata.len(),
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+        }
+    }
 }
 
 #[cfg(test)]

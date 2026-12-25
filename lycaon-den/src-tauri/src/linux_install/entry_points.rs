@@ -36,7 +36,7 @@ fn verify(root: &Path, entry_point: &Path) -> Option<()> {
         return None;
     }
     let manifest_file = File::open(root.join("manifest.json")).ok()?;
-    let manifest = Manifest::from_reader(manifest_file, root).ok()?;
+    let manifest = Manifest::from_file(&manifest_file, root).ok()?;
     let expected = manifest.executable(entry_point)?;
     if expected.size > WRAPPER_LIMIT {
         return None;

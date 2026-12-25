@@ -158,3 +158,27 @@ async fn selected_authenticated_proxy_is_used_for_the_effective_target() {
         std::io::ErrorKind::WouldBlock
     );
 }
+
+#[test]
+fn a_refused_installation_is_never_reported_as_a_connection_problem() {
+    let codes = [
+        AdmissionError::Package(Refusal::Replaced),
+        AdmissionError::Package(Refusal::Unverifiable),
+        AdmissionError::NixGeneration,
+        AdmissionError::UnqualifiedInstallation,
+    ]
+    .map(|refused| UpdateError::from(ProxyError::Engine(refused)).code);
+    assert_eq!(
+        codes,
+        [
+            Failure::DesktopRestartRequired,
+            Failure::DesktopReinstallRequired,
+            Failure::NixGenerationUnverified,
+            Failure::UnsupportedInstallation,
+        ]
+    );
+    assert_eq!(
+        UpdateError::from(ProxyError::HelperUnavailable).code,
+        Failure::CheckFailed
+    );
+}

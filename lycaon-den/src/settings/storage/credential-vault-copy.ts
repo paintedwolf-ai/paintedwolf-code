@@ -10,6 +10,8 @@ export const CREDENTIAL_VAULT_COPY = {
     development: "This development build keeps the vault key in a local file.",
     restart_required:
       "The installed package changed while this desktop was running. Quit Painted Wolf Code, finish any package operation, then open it from the installed desktop launcher. Your saved credentials are preserved.",
+    reinstall_required:
+      "Painted Wolf Code can't verify this installation, so the vault status was not read. Quit, install the current package again, then open it. Your saved credentials are preserved.",
     installation_unverified:
       "Painted Wolf Code could not confirm which package owns this installation, so the vault status was not read. Wait for any package operation to finish, then reopen Settings. Your saved credentials are preserved.",
     unavailable: "The protected credential service is unavailable. Repair the installed service, then try again. Your saved credentials remain encrypted.",

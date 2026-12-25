@@ -13,6 +13,7 @@ mod retention;
 mod tests;
 pub(crate) use retention::retain;
 
+pub(crate) const UNVERIFIED_GUIDANCE: &str = "Painted Wolf Code can't verify this Nix generation. Quit, repair the Nix store or switch to another generation, then open it.";
 const PRIVATE_ROOT: &str = "lib/painted-wolf-code";
 const ROLES: &[&str] = &[
     "painted-wolf-code",
@@ -78,10 +79,7 @@ fn capture(executable: &Path, mut image: File) -> Result<Option<Generation>, Str
     }
     let file = File::open(root.join("manifest.json"))
         .map_err(|e| format!("Nix manifest unavailable: {e}"))?;
-    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
-        return Err("Nix manifest must be a regular file".into());
-    }
-    let manifest = Manifest::from_reader(file, root).map_err(|e| format!("Nix {e}"))?;
+    let manifest = Manifest::from_file(&file, root).map_err(|e| format!("Nix {e}"))?;
     verify(&manifest, executable, &mut image)?;
     Ok(Some(Generation {
         root: root.to_path_buf(),
