@@ -16,7 +16,6 @@ const (
 	MaxSQL            = 64 << 10
 	MaxValue          = 16 << 20
 	MaxTicks          = 25_000 // Calls of the driver's progress hook.
-	StorageDeadline   = 5 * time.Second
 	StatementDeadline = 15 * time.Second
 )
 
@@ -87,17 +86,21 @@ func LimitRows(c *sql.Conn, limit int) error {
 	return Access(c, func(raw Control) error { raw.SetRawRowLimit(limit); return nil })
 }
 
-// Meter covers preparation, reprepare, every fetch and finalization. The
-// callback must close every result set before returning the connection.
-func Meter(ctx context.Context, c *sql.Conn, limit time.Duration, fn func(context.Context) error) error {
-	return meter(ctx, c, MaxTicks, limit, fn)
+// Meter bounds one statement by time and by work. It covers preparation,
+// reprepare, every fetch and finalization. The callback must close every result
+// set before returning the connection.
+//
+// A transfer of a table the person asked for is not metered. The size of what it
+// copies bounds it, and it ends when its caller leaves.
+func Meter(ctx context.Context, c *sql.Conn, fn func(context.Context) error) error {
+	return meter(ctx, c, MaxTicks, fn)
 }
 
-func meter(ctx context.Context, c *sql.Conn, ticks int32, limit time.Duration, fn func(context.Context) error) (err error) {
+func meter(ctx context.Context, c *sql.Conn, ticks int32, fn func(context.Context) error) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	limited, cancel := context.WithTimeout(ctx, limit)
+	limited, cancel := context.WithTimeout(ctx, StatementDeadline)
 	defer cancel()
 	var spent atomic.Int32
 	spent.Store(1)
@@ -117,7 +120,7 @@ func meter(ctx context.Context, c *sql.Conn, ticks int32, limit time.Duration, f
 			} else if e := ctx.Err(); e != nil {
 				err = errors.Join(e, err)
 			} else if limited.Err() != nil {
-				err = errors.Join(&Limit{Time: limit}, err)
+				err = errors.Join(&Limit{Time: StatementDeadline}, err)
 			}
 		}
 		if clearErr != nil {

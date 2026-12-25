@@ -92,7 +92,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		return err
 	}
 	start := len(s.result.Evidence)
-	err := sqlconn.Meter(ctx, s.store.c, sqlconn.StatementDeadline, func(ctx context.Context) error {
+	err := sqlconn.Meter(ctx, s.store.c, func(ctx context.Context) error {
 		switch admit.Fold(toks[0]) {
 		case "attach", "detach":
 			clear(s.store.evaluated)

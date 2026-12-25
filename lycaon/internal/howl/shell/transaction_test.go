@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"sync/atomic"
 	"testing"
@@ -216,13 +217,71 @@ func TestStoppedWriteReportsWhatItSaved(t *testing.T) {
 	}
 }
 
+// peer is a second database of the same person, next to mainPath.
+const peer = "/db/peer.db"
+
+var transferKey = [32]byte{1}
+
+// transfers are the operations that copy whole tables for a person.
+var transfers = map[string]func(*testing.T, *testHost) func(context.Context) error{
+	"export": func(_ *testing.T, h *testHost) func(context.Context) error {
+		return func(ctx context.Context) error {
+			_, err := Export(ctx, transferOwner(h, "export", mainPath), "queue", io.Discard, transferKey)
+			return err
+		}
+	},
+	"import": func(t *testing.T, h *testHost) func(context.Context) error {
+		var image bytes.Buffer
+		sent, err := Export(t.Context(), transferOwner(h, "export", mainPath), "queue", &image, transferKey)
+		testutil.FailErr(t, "export", err)
+		return func(ctx context.Context) error {
+			_, err := Import(ctx, transferOwner(h, "import", peer), &image, transferKey, sent, 0)
+			return err
+		}
+	},
+	"restore": func(t *testing.T, h *testHost) func(context.Context) error {
+		invoke(t, h, "drop", 0, "", mainPath, "INSERT INTO queue VALUES(1); DROP TABLE queue")
+		return func(ctx context.Context) error {
+			_, err := Restore(ctx, transferOwner(h, "restore", mainPath), 3)
+			return err
+		}
+	},
+	"handoff": func(_ *testing.T, h *testHost) func(context.Context) error {
+		return func(ctx context.Context) error {
+			_, err := CopyInvestigation(ctx, transferOwner(h, "source", mainPath), transferOwner(h, "fork", peer), Handoff{
+				Assignment: "claim", SourceRoot: "rootA", DestinationRoot: "rootB", Table: "queue", SourceGeneration: 1, Projection: map[string]string{"rootA": "rootB"},
+			})
+			return err
+		}
+	},
+}
+
+// A transfer ends by the size of what it copies and by its caller. No clock ends
+// it, however long the machine needs at any step.
+func TestTransferIsNotTimed(t *testing.T) {
+	for name, prepare := range transfers {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := graphHost(t)
+				invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE queue(n)")
+				operate := prepare(t, h)
+				start := time.Now()
+				h.step = func() { time.Sleep(2 * sqlconn.StatementDeadline) }
+				testutil.FailErr(t, "slow transfer", operate(t.Context()))
+				h.step = nil
+				if time.Since(start) == 0 {
+					t.Fatal("the transfer had no step to slow down")
+				}
+			})
+		})
+	}
+}
+
 // Whichever operation a caller leaves, and at whichever step, its error says
 // that the caller ended it: while the database opens, while a statement runs and
 // while a table is copied.
 func TestEveryOperationSaysThatItsCallerLeft(t *testing.T) {
-	const peer = "/db/peer.db"
-	key := [32]byte{1}
-	for name, prepare := range map[string]func(*testing.T, *testHost) func(context.Context) error{
+	operations := map[string]func(*testing.T, *testHost) func(context.Context) error{
 		"run": func(_ *testing.T, h *testHost) func(context.Context) error {
 			return func(ctx context.Context) error {
 				in := transferOwner(h, "run", mainPath)
@@ -258,37 +317,9 @@ func TestEveryOperationSaysThatItsCallerLeft(t *testing.T) {
 				return err
 			}
 		},
-		"export": func(_ *testing.T, h *testHost) func(context.Context) error {
-			return func(ctx context.Context) error {
-				_, err := Export(ctx, transferOwner(h, "export", mainPath), "queue", io.Discard, key)
-				return err
-			}
-		},
-		"import": func(t *testing.T, h *testHost) func(context.Context) error {
-			var image bytes.Buffer
-			sent, err := Export(t.Context(), transferOwner(h, "export", mainPath), "queue", &image, key)
-			testutil.FailErr(t, "export", err)
-			return func(ctx context.Context) error {
-				_, err := Import(ctx, transferOwner(h, "import", peer), &image, key, sent, 0)
-				return err
-			}
-		},
-		"restore": func(t *testing.T, h *testHost) func(context.Context) error {
-			invoke(t, h, "drop", 0, "", mainPath, "INSERT INTO queue VALUES(1); DROP TABLE queue")
-			return func(ctx context.Context) error {
-				_, err := Restore(ctx, transferOwner(h, "restore", mainPath), 3)
-				return err
-			}
-		},
-		"handoff": func(_ *testing.T, h *testHost) func(context.Context) error {
-			return func(ctx context.Context) error {
-				_, err := CopyInvestigation(ctx, transferOwner(h, "source", mainPath), transferOwner(h, "fork", peer), Handoff{
-					Assignment: "claim", SourceRoot: "rootA", DestinationRoot: "rootB", Table: "queue", SourceGeneration: 1, Projection: map[string]string{"rootA": "rootB"},
-				})
-				return err
-			}
-		},
-	} {
+	}
+	maps.Copy(operations, transfers)
+	for name, prepare := range operations {
 		t.Run(name, func(t *testing.T) {
 			left := 0
 			for n := 1; ; n++ {
