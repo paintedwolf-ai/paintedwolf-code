@@ -5004,20 +5004,6 @@ func (q *Queries) RequeueSourceAgentPresentations(ctx context.Context, arg Reque
 	return err
 }
 
-const setProjectSourceHistoryEpoch = `-- name: SetProjectSourceHistoryEpoch :exec
-UPDATE projects SET source_history_epoch = ? WHERE id = ?
-`
-
-type SetProjectSourceHistoryEpochParams struct {
-	SourceHistoryEpoch string `json:"source_history_epoch"`
-	ID                 string `json:"id"`
-}
-
-func (q *Queries) SetProjectSourceHistoryEpoch(ctx context.Context, arg SetProjectSourceHistoryEpochParams) error {
-	_, err := q.db.ExecContext(ctx, setProjectSourceHistoryEpoch, arg.SourceHistoryEpoch, arg.ID)
-	return err
-}
-
 const sessionActivityStart = `-- name: SessionActivityStart :one
 SELECT id, project_id, kind, label, parent_id, session_id, turn,
        created_ordinal, created_ts FROM source_checkpoints
@@ -5048,6 +5034,20 @@ func (q *Queries) SessionActivityStart(ctx context.Context, arg SessionActivityS
 		&i.CreatedTs,
 	)
 	return i, err
+}
+
+const setProjectSourceHistoryEpoch = `-- name: SetProjectSourceHistoryEpoch :exec
+UPDATE projects SET source_history_epoch = ? WHERE id = ?
+`
+
+type SetProjectSourceHistoryEpochParams struct {
+	SourceHistoryEpoch string `json:"source_history_epoch"`
+	ID                 string `json:"id"`
+}
+
+func (q *Queries) SetProjectSourceHistoryEpoch(ctx context.Context, arg SetProjectSourceHistoryEpochParams) error {
+	_, err := q.db.ExecContext(ctx, setProjectSourceHistoryEpoch, arg.SourceHistoryEpoch, arg.ID)
+	return err
 }
 
 const sourceBlobPathIsStored = `-- name: SourceBlobPathIsStored :one
