@@ -235,7 +235,7 @@ func followFinal(dirfd int, path string, resolve uint64) (parent, error) {
 			return parent{fd: -1}, err
 		}
 		if strings.HasPrefix(target, "/") {
-			if resolve&unix.RESOLVE_NO_XDEV != 0 && resolve&unix.RESOLVE_IN_ROOT == 0 && !sameDevice(dirfd, "/") {
+			if resolve&unix.RESOLVE_NO_XDEV != 0 && resolve&unix.RESOLVE_IN_ROOT == 0 && !sameMount(dirfd, "/") {
 				return parent{fd: -1}, unix.EXDEV
 			}
 		} else {
@@ -246,9 +246,15 @@ func followFinal(dirfd int, path string, resolve uint64) (parent, error) {
 	return parent{fd: -1}, unix.ELOOP
 }
 
-func sameDevice(dirfd int, path string) bool {
-	var a, b unix.Stat_t
-	return unix.Fstat(dirfd, &a) == nil && unix.Stat(path, &b) == nil && a.Dev == b.Dev
+func sameMount(dirfd int, path string) bool {
+	var a, b unix.Statx_t
+	if unix.Statx(dirfd, "", unix.AT_EMPTY_PATH, unix.STATX_MNT_ID, &a) == nil &&
+		unix.Statx(unix.AT_FDCWD, path, 0, unix.STATX_MNT_ID, &b) == nil &&
+		a.Mask&unix.STATX_MNT_ID != 0 && b.Mask&unix.STATX_MNT_ID != 0 {
+		return a.Mnt_id == b.Mnt_id
+	}
+	var sa, sb unix.Stat_t
+	return unix.Fstat(dirfd, &sa) == nil && unix.Stat(path, &sb) == nil && sa.Dev == sb.Dev
 }
 
 // followable reads the link at p, unless the caller's limits forbid it.
