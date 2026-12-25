@@ -12,14 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// withCallID names the waiting call through its context, as production
-// callers do.
-func withCallID(ctx context.Context, callID string) context.Context {
-	id := observability.CallIdentityFromContext(ctx)
-	id.CallID = callID
-	return observability.WithCallIdentity(ctx, id)
-}
-
 // stepLog observes settled step records at the index's step sink, which still
 // emits each through the production sink.
 type stepLog struct {

@@ -277,43 +277,9 @@ func (r stubReviewAssignmentsRepo) ReviewBindings(_ context.Context, runID, phas
 	return out, nil
 }
 
-// TestAppReviewSourceRootProjectionCandidateAndKeyedLookup exercises
-// appReviewSource and resolveReviewPathRoot:
-//   - binds paths through canonical projectroot owner and positive task bindings;
-//   - handles overlapping roots in either order;
-//   - shows a plain path whose folder is not recorded without one;
-//   - binds a scan's path to the scan's folder as it stands, a leading @ included, and
-//     shows only files the reader may read;
-//   - rejects unbound @label qualified paths and traversal escapes;
-//   - preserves legitimate punctuation (including ':') and legitimate rootless facts;
-//   - preserves authorized structured candidate items without carrying opaque subject across redaction;
-//   - handles >100 bindings without silent truncation and resolves worker assignment via keyed lookup.
-func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
-	ctx := t.Context()
-	run := &api.WorkflowRun{ID: "run-9", SessionID: "sess-coord", CurrentPhase: "review"}
-
-	// Create real overlapping directories so projectroot.MatchRoot canonicalizes them identically.
-	parentDir := t.TempDir()
-	childDir := filepath.Join(parentDir, "sub")
-	if err := os.MkdirAll(childDir, 0o755); err != nil {
-		t.Fatalf("mkdir childDir: %v", err)
-	}
-	hidDir := t.TempDir()
-
-	// Verify overlapping roots resolve to the most specific root in EITHER slice order.
-	childFile := filepath.Join(childDir, "main.go")
-	orders := [][]projectroot.RootRef{
-		{{ID: "root-parent", Label: "parent", Path: parentDir}, {ID: "root-vis", Label: "vis", Path: childDir}},
-		{{ID: "root-vis", Label: "vis", Path: childDir}, {ID: "root-parent", Label: "parent", Path: parentDir}},
-	}
-	for i, roots := range orders {
-		gotRoot, gotRel := resolveReviewPathRoot(reviewcoverage.Fact{}, childFile, nil, roots)
-		if gotRoot != "root-vis" || gotRel != "main.go" {
-			t.Fatalf("overlapping root order %d: got (%q, %q), want (root-vis, main.go)", i, gotRoot, gotRel)
-		}
-	}
-
-	// Build 105 bindings to prove pagination past 100 and keyed lookup on binding #105.
+// manyReviewBindings returns 105 bindings, more than one page, whose last one
+// carries every kind of path a reader may or may not be shown.
+func manyReviewBindings(run *api.WorkflowRun) ([]reviewcoverage.Binding, map[string]reviewcoverage.Binding) {
 	bindings := make([]reviewcoverage.Binding, 0, 105)
 	byID := make(map[string]reviewcoverage.Binding, 105)
 	for i := 1; i <= 104; i++ {
@@ -372,7 +338,46 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 	bindings = append(bindings, targetBinding)
 	bindings[0].Subject.Facts.Obligations = []reviewcoverage.Fact{{ID: "ob-nowhere", Kind: "worker_scope", Paths: []string{"../outside.go"}}}
 	byID[targetBinding.ID] = targetBinding
+	return bindings, byID
+}
 
+// TestAppReviewSourceRootProjectionCandidateAndKeyedLookup exercises
+// appReviewSource and resolveReviewPathRoot:
+//   - binds paths through canonical projectroot owner and positive task bindings;
+//   - handles overlapping roots in either order;
+//   - shows a plain path whose folder is not recorded without one;
+//   - binds a scan's path to the scan's folder as it stands, a leading @ included, and
+//     shows only files the reader may read;
+//   - rejects unbound @label qualified paths and traversal escapes;
+//   - preserves legitimate punctuation (including ':') and legitimate rootless facts;
+//   - preserves authorized structured candidate items without carrying opaque subject across redaction;
+//   - handles >100 bindings without silent truncation and resolves worker assignment via keyed lookup.
+func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
+	ctx := t.Context()
+	run := &api.WorkflowRun{ID: "run-9", SessionID: "sess-coord", CurrentPhase: "review"}
+
+	// Create real overlapping directories so projectroot.MatchRoot canonicalizes them identically.
+	parentDir := t.TempDir()
+	childDir := filepath.Join(parentDir, "sub")
+	if err := os.MkdirAll(childDir, 0o755); err != nil {
+		t.Fatalf("mkdir childDir: %v", err)
+	}
+	hidDir := t.TempDir()
+
+	// Verify overlapping roots resolve to the most specific root in EITHER slice order.
+	childFile := filepath.Join(childDir, "main.go")
+	orders := [][]projectroot.RootRef{
+		{{ID: "root-parent", Label: "parent", Path: parentDir}, {ID: "root-vis", Label: "vis", Path: childDir}},
+		{{ID: "root-vis", Label: "vis", Path: childDir}, {ID: "root-parent", Label: "parent", Path: parentDir}},
+	}
+	for i, roots := range orders {
+		gotRoot, gotRel := resolveReviewPathRoot(reviewcoverage.Fact{}, childFile, nil, roots)
+		if gotRoot != "root-vis" || gotRel != "main.go" {
+			t.Fatalf("overlapping root order %d: got (%q, %q), want (root-vis, main.go)", i, gotRoot, gotRel)
+		}
+	}
+
+	bindings, byID := manyReviewBindings(run)
 	assigns := &workflowreview.Assignments{
 		Runs:    stubWorkflowRunRepo{run: run},
 		Records: stubReviewAssignmentsRepo{bindings: bindings, byID: byID},

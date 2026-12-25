@@ -20,7 +20,7 @@ func Settle(t testing.TB, root string) {
 			if err != nil || !entry.IsDir() && !entry.Type().IsRegular() {
 				return err
 			}
-			file, err := os.Open(path)
+			file, err := os.Open(path) //nolint:gosec // The test made the folder it reads.
 			if err != nil {
 				return err
 			}

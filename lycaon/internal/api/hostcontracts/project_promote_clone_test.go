@@ -374,6 +374,7 @@ func TestSaveOutlivesTheWindowThatAskedForIt(t *testing.T) {
 		})
 	}
 }
+
 // A save asked for while a request of the project still runs goes on after it.
 func TestSaveGoesOnOnceTheProjectIsFree(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
