@@ -587,7 +587,7 @@ func TestPackBoardToolReturnsBoardWithOverlayPlanUnavailableOnReadError(t *testi
 			Repo:  repotest.NewProvider(t),
 			NamedWorkers: func(_ context.Context, _ string) ([]api.BoardWorker, error) {
 				return []api.BoardWorker{{
-					Name: "builder", AgentType: "implementer", State: api.WorkerStateRunning,
+					Name: "builder", AgentType: "implementer", State: api.WorkerStateDelivered,
 					LatestJobID: "job-1",
 				}}, nil
 			},
