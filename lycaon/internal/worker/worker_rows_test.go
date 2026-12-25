@@ -74,7 +74,7 @@ func newRowsFixture(t *testing.T) *rowsFixture {
 	}
 	deps := TaskToolDeps{
 		CoordinationGate: gate,
-		Queue: f.queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.records, Reviews: f.ops,
+		Queue:            f.queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.records, Reviews: f.ops,
 		Plan: plantest.New(t, plan), ComposePrompt: testComposePrompt, TaskReceipt: f.queue.reads.TaskReceipt,
 		WebSearchEnabled: func() bool { return !f.webOff }, HeadSHA: f,
 	}
