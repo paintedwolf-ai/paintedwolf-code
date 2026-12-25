@@ -21,6 +21,32 @@ func CommandTextForTool(tool string, args map[string]any) string {
 	return commandsurface.PrimaryCommandLine(args, nil)
 }
 
+// commandTextForAction projects command text for detection matching, omitting
+// settled lines already judged and run in an earlier call.
+func commandTextForAction(call hitl.ActionInvocation) string {
+	if len(call.Args) == 0 {
+		return ""
+	}
+	if lines, typed := typedLines(call.Tool, call.Args); typed {
+		if call.Typed != nil && call.Typed.Settled != "" {
+			settled := settledLines(call.Typed.Settled)
+			lines = lines[min(len(settled), len(lines)):]
+		}
+		return strings.Join(lines, "\n")
+	}
+	return commandsurface.PrimaryCommandLine(call.Args, nil)
+}
+
+func settledLines(settledText string) []string {
+	var settled []string
+	for _, line := range strings.Split(settledText, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			settled = append(settled, line)
+		}
+	}
+	return settled
+}
+
 // typedLines returns what a tool types into a running program, line by line.
 func typedLines(tool string, args map[string]any) ([]string, bool) {
 	contract, ok := toolcontract.Lookup(strings.TrimSpace(tool))
@@ -42,12 +68,7 @@ func commandPlan(call hitl.ActionInvocation) [][]string {
 	if call.Typed == nil {
 		return typedPlan(lines)
 	}
-	var settled []string
-	for _, line := range strings.Split(call.Typed.Settled, "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			settled = append(settled, line)
-		}
-	}
+	settled := settledLines(call.Typed.Settled)
 	known, added := typedPlan(settled), typedPlan(lines[min(len(settled), len(lines)):])
 	return slices.DeleteFunc(typedPlan(lines), func(group []string) bool {
 		return containsGroup(known, group) && !containsGroup(added, group)

@@ -154,7 +154,7 @@ func newTypedTerminal(t *testing.T) *typedTerminal {
 // send types input and returns how many cards it raised.
 func (s *typedTerminal) send(t *testing.T, posture gate.Posture, input string) int {
 	t.Helper()
-	testutil.FailErr(t, "set the level", s.store.PutProject(s.root, settings.ApprovalConfig{Posture: posture}))
+	testutil.FailErr(t, "set the level", s.store.PutGlobal(settings.ApprovalConfig{Posture: posture}))
 	before := s.mgr.cardCount()
 	testutil.FailErr(t, "terminal_send", s.invoke(t, input))
 	return s.mgr.cardCount() - before

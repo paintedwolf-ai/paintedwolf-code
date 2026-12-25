@@ -66,6 +66,9 @@ func TestTypedTextMayReachAShellUnlessAProgramTakesKeys(t *testing.T) {
 					reads("while "+program+" runs", !takesKeys)
 					send("\x03", "at-prompt ")
 					reads("right after "+program, true)
+					if takesKeys {
+						send("stty icanon echo\r", "at-prompt ")
+					}
 				}
 			}
 			send(strings.Join(shell, " ")+"\r", "\n")

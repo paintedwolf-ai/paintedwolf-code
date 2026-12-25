@@ -54,7 +54,7 @@ func (s *GateSource) MatchAction(action hitl.ProposedAction, posture gate.Postur
 
 // observationFor builds the synthetic event matched by detection rules.
 func (s *GateSource) observationFor(action hitl.ProposedAction) ActionObservation {
-	rawCommand := CommandTextForTool(action.Invocation.Tool, action.Invocation.Args)
+	rawCommand := commandTextForAction(action.Invocation)
 	semantics := s.semantics.Resolve(action.Invocation.Tool, action.Resources.ApprovalCategory, action.Resources.ApprovalSubject, action.Invocation.Args)
 	sockets := make([]SocketObservation, 0, len(action.Sockets.SocketGrants))
 	for _, grant := range action.Sockets.SocketGrants {
