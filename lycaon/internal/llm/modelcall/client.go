@@ -295,7 +295,7 @@ type TokenUsage struct {
 	CacheCreationInputTokens   int  `json:"cache_creation_input_tokens,omitempty"`
 }
 
-// LLMClient is a facade over ProviderRegistry for session prompt loops.
+// LLMClient completes and streams for session prompt loops.
 type LLMClient interface {
 	Complete(ctx context.Context, req CompletionRequest) (*Completion, error)
 	Stream(ctx context.Context, req CompletionRequest) (<-chan StreamChunk, error)

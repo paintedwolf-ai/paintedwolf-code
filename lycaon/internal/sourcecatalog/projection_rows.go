@@ -3,7 +3,6 @@ package sourcecatalog
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"sync"
 
 	"github.com/google/uuid"
@@ -119,44 +118,6 @@ func (p *ProjectionRows) Write(ctx context.Context, rows []ProjectionRecord, end
 		return err
 	}
 	return tx.Commit()
-}
-
-func (p *ProjectionRows) Frame(ctx context.Context, offset int64, limit int) ([]ProjectionRecord, error) {
-	if offset < 0 || limit < 1 || limit > pagedview.MaxRows {
-		return nil, pagedview.ErrRange
-	}
-	rows, err := p.db.QueryContext(ctx, `SELECT rank,address,parent,directory,ancillary,subtree_end,body FROM projection_rows
-  WHERE projection=? AND rank>=? ORDER BY rank LIMIT ?`, p.id, offset, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	out := make([]ProjectionRecord, 0, limit)
-	for rows.Next() {
-		var record ProjectionRecord
-		if err := rows.Scan(&record.Rank, &record.Address, &record.Parent, &record.Directory, &record.Ancillary, &record.End, &record.Body); err != nil {
-			return nil, err
-		}
-		out = append(out, record)
-	}
-	return out, rows.Err()
-}
-
-func (p *ProjectionRows) Locate(ctx context.Context, address string) (ProjectionRecord, error) {
-	var row ProjectionRecord
-	err := p.db.QueryRowContext(ctx, `SELECT rank,address,parent,directory,ancillary,subtree_end,body FROM projection_rows
-  WHERE projection=? AND address=? AND ancillary=0`, p.id, address).
-		Scan(&row.Rank, &row.Address, &row.Parent, &row.Directory, &row.Ancillary, &row.End, &row.Body)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = pagedview.ErrMissing
-	}
-	return row, err
-}
-
-func (p *ProjectionRows) Count(ctx context.Context) (int64, error) {
-	var count int64
-	err := p.db.QueryRowContext(ctx, "SELECT rows FROM projection_meta WHERE id=?", p.id).Scan(&count)
-	return count, err
 }
 
 func (p *ProjectionRows) Release(ctx context.Context) error {

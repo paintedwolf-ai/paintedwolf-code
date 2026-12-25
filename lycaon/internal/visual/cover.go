@@ -20,7 +20,6 @@ type Cover struct {
 
 // CoverBinding stores at most one cover per project.
 type CoverBinding interface {
-	GetCover(ctx context.Context, projectID string) (Cover, bool, error)
 	SetCover(ctx context.Context, projectID string, cover Cover) error
 }
 

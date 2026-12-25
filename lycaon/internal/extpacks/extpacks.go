@@ -17,12 +17,6 @@ const (
 	StockPackIDPrefix = "painted-wolf/"
 	// PlatformPackID is the required stock platform pack.
 	PlatformPackID = StockPackIDPrefix + "platform"
-
-	// StockNamespace is the on-disk / embed root for Painted Wolf stock packs.
-	StockNamespace = "config/packs/painted-wolf"
-
-	// MarkerExtension is a FindModuleRoot marker under the platform pack.
-	MarkerExtension = StockNamespace + "/platform/extension.yaml"
 )
 
 // ErrStockPack is returned when an operation is refused for a stock pack id.

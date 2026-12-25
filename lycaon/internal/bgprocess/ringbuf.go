@@ -179,42 +179,6 @@ func (b *RingBuffer) Render() string {
 	return RenderChunks(b.chunks)
 }
 
-// Tail returns the newest complete rendered chunks within maxBytes.
-func (b *RingBuffer) Tail(maxBytes int) string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if maxBytes <= 0 {
-		maxBytes = DefaultTailBytes
-	}
-	start := len(b.chunks)
-	used := 0
-	for start > 0 {
-		chunk := b.chunks[start-1]
-		need := len(chunk.Stream) + 2 + len(chunk.Text)
-		if start < len(b.chunks) {
-			need++
-		}
-		if used > 0 && used+need > maxBytes {
-			break
-		}
-		used += need
-		start--
-		if used >= maxBytes {
-			break
-		}
-	}
-	var out strings.Builder
-	for i := start; i < len(b.chunks); i++ {
-		if i > start {
-			out.WriteByte('\n')
-		}
-		out.WriteString(b.chunks[i].Stream)
-		out.WriteString(": ")
-		out.WriteString(b.chunks[i].Text)
-	}
-	return CutTail(out.String(), maxBytes)
-}
-
 // RenderChunks renders an already-selected window.
 func RenderChunks(chunks []OutputChunk) string {
 	var out strings.Builder

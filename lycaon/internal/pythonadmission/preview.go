@@ -87,17 +87,6 @@ func (r *MemorySessionJobRegistry) Get(jobID string) (PreviewListenerRecord, boo
 	return rec, ok
 }
 
-// ActiveJobs returns a snapshot of all currently registered active preview jobs.
-func (r *MemorySessionJobRegistry) ActiveJobs() []PreviewListenerRecord {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	out := make([]PreviewListenerRecord, 0, len(r.jobs))
-	for _, rec := range r.jobs {
-		out = append(out, rec)
-	}
-	return out
-}
-
 // PreviewCommandSpec holds the parsed arguments of a cataloged
 // `python[3] -m http.server` invocation.
 type PreviewCommandSpec struct {

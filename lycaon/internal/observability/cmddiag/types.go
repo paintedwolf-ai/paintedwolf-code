@@ -40,7 +40,6 @@ const (
 // Default bounds for async capture and emitted metadata.
 const (
 	DefaultQueueCapacity         = 64
-	DefaultMaxExecutionsPerRead  = 256
 	DefaultMaxIDsPerFinding      = 16
 	DefaultMaxFieldBytes         = 256
 	DefaultTaskTimeout           = 5 * time.Second

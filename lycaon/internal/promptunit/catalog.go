@@ -119,12 +119,6 @@ func (c Catalog) Revision() string { return c.revision }
 // Units returns every unit in render order.
 func (c Catalog) Units() []Unit { return append([]Unit(nil), c.units...) }
 
-// Unit returns one unit by stem.
-func (c Catalog) Unit(id string) (Unit, bool) {
-	u, ok := c.byID[strings.TrimSpace(id)]
-	return u, ok
-}
-
 // Len returns the number of units.
 func (c Catalog) Len() int { return len(c.units) }
 

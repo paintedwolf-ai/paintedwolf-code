@@ -119,14 +119,6 @@ func (r *Registry) SetWebIndexClear(fn func(context.Context) error) {
 	r.clearWebIndex = fn
 }
 
-// BaseDir returns the config root used for path resolution.
-func (r *Registry) BaseDir() string {
-	if r == nil {
-		return ""
-	}
-	return r.baseDir
-}
-
 // Status reports a bucket's presence and disk usage.
 type Status struct {
 	ID      string
