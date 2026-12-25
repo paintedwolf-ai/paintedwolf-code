@@ -146,6 +146,7 @@ FIXTURE_REFRESHES=(
   "UPDATE_CORPUS_BASELINE=lycaon/internal/oar/testdata/corpus_baseline.json"
   "UPDATE_RUST_HOST_WIRE_FIXTURES=lycaon-den/src-tauri/tests/host_wire_fixtures.json"
   "UPDATE_HOST_CORPUS=lycaon-den/src/api/testdata/host-corpus.json"
+  "UPDATE_WORKSPACE_SCHEMA=lycaon/internal/howl/schema/README.md"
 )
 
 # Refreshes preserve checkout edits made after capture and omit snapshot deletions.
@@ -258,11 +259,9 @@ run_commit() {
     export PW_COMPILER_CACHE_DIR="${PW_COMPILER_CACHE_DIR}/slots/$(basename "$SNAPSHOT_DIR")"
     export CARGO_TARGET_DIR="${PW_COMPILER_CACHE_DIR}/den"
   fi
-  cd "$SNAPSHOT_DIR"
-  set +e
-  "$@"
-  local rc=$?
-  set -e
+  # Keep the supervisor outside the worktree it removes before lease collection.
+  local rc=0
+  (cd "$SNAPSHOT_DIR" && "$@") || rc=$?
   if [[ "$rc" -ne 0 ]]; then
     preserve_fuzz_failures
   fi

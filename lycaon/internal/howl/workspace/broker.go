@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -25,6 +26,28 @@ type broker struct {
 	acquire OpenSource
 	dir     string
 	disk    bool
+	reach   *recordrelations.Reach
+	readers func(Entry) *recordrelations.Readers
+}
+
+// BindRecords returns the stored broker with reach and record readers on every
+// lease it opens. The readers see the entry, so a root relation is bound by its
+// logical root and never by its storage key.
+func BindRecords(stored shell.Broker, reach *recordrelations.Reach, readers func(Entry) *recordrelations.Readers) (shell.Broker, error) {
+	b, ok := stored.(*broker)
+	if !ok || b == nil || reach == nil || readers == nil {
+		return nil, ErrUnavailable
+	}
+	bound := *b
+	bound.reach, bound.readers = reach, readers
+	return &bound, nil
+}
+
+func (b *broker) recordReaders(e Entry) *recordrelations.Readers {
+	if b.readers == nil {
+		return nil
+	}
+	return b.readers(e)
 }
 
 // StoredBroker exposes a synthetic directory to SQLite and keeps the backing
@@ -86,6 +109,8 @@ func (b *broker) Open(ctx context.Context, operand string, readonly bool) (*shel
 		}
 		lease = candidate
 		lease.Source = source
+		lease.Reach = b.reach
+		lease.RecordReaders = b.recordReaders(e)
 		lease.Close = sync.OnceValue(func() error { closed.Store(true); defer release(); return hold.Close() })
 		return nil
 	})
@@ -119,7 +144,7 @@ func (b *broker) openRecords(ctx context.Context, e Entry) (*shell.Lease, error)
 		if err != nil {
 			return err
 		}
-		lease = &shell.Lease{RootID: e.Key, ReadOnly: true, New: true, Memory: true, Records: true,
+		lease = &shell.Lease{RootID: e.Key, ReadOnly: true, New: true, Memory: true, Records: true, Reach: b.reach, RecordReaders: b.recordReaders(e),
 			Validate: func(ctx context.Context) error { return validate(ctx, e.Key) }, Authorize: validate,
 			Close: sync.OnceValue(func() error { closed.Store(true); unpin(); return nil })}
 		return nil

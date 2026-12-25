@@ -29,7 +29,7 @@ func (r hardeningTestRegistry) WithInventory(_ context.Context, fn func(workspac
 type hardeningTestSource struct{}
 
 func (hardeningTestSource) Load(context.Context, []string) (relation.Snapshot, error) {
-	return relation.Snapshot{ID: "hardening", Tables: map[string][][]any{"snapshot": {{int64(1), "hardening", "visible"}}}}, nil
+	return relation.Snapshot{ID: "hardening", Tables: map[string][][]any{"snapshot": {{int64(1), "hardening", "visible", nil, int64(0)}}}}, nil
 }
 
 func (hardeningTestSource) Close() error { return nil }
@@ -56,10 +56,10 @@ func verifyPythonFileRefusalError(err error) error {
 		return nil
 	}
 	switch kind := shell.Kind(err); kind {
-	case shell.Admission, shell.Unsupported, shell.UnknownObject, shell.Missing:
+	case shell.Admission, shell.AttachRefused, shell.Unsupported, shell.UnknownObject, shell.Missing:
 		return nil
 	default:
-		return fmt.Errorf("got error kind %q (%w), want admission/unsupported/unknown_object/missing/unavailable", kind, err)
+		return fmt.Errorf("got error kind %q (%w), want a refusal", kind, err)
 	}
 }
 
@@ -125,6 +125,7 @@ func openPythonHardeningRoute(t *testing.T, onExecute func(hardening.RouteID)) h
 				Writable:  map[string]bool{entry.Name: true},
 				Broker:    broker,
 				Budget:    hardeningTestSource{},
+				Refusal:   testRefusal,
 				Validate: func(vctx context.Context, _ ...string) error {
 					return frame.Guard(vctx, []string{entry.Key}, func() error { return nil })
 				},

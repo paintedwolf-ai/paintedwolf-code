@@ -35,6 +35,12 @@ type Databases struct {
 	RestoreApprovals func(ctx context.Context)
 	Screen           func(string) (string, int)
 	ScreenKey        []byte
+	// Refusal is the typed token a guest exception carries for a refused
+	// request. The host's database stop owns its code and facts.
+	Refusal func(error) string
+	// RefusalCode optionally returns the structured host refusal code carried
+	// alongside Refusal on the guest exception.
+	RefusalCode func(error) string
 }
 
 // DatabaseOutcome is what became of a program's changes.
@@ -85,10 +91,36 @@ type DatabaseSettlement struct {
 	Objects             []string              `json:"objects,omitempty"`
 }
 
+// protectedOperations are the ordinary file operations the guest reports on a
+// namespace path before the host ends the run.
+var protectedOperations = []string{"open", "remove", "rename", "copy", "link", "chmod", "mkdir"}
+
 // WorkspaceUsage is a value-free record of host work, independent of whether
 // Python caught an exception. It contains no identities or guest data.
 type WorkspaceUsage struct {
 	Requests, Statements, Rows, Partial, Bytes, Refused int
+}
+
+// ResolveNamespacePath is the single exact namespace boundary resolver for
+// managed guest database requests (list, stat, and protected). It enforces a
+// component boundary so adjacent names like @db2 never match namespace db.
+func (d Databases) ResolveNamespacePath(raw string) (isDir bool, entry string, inNamespace bool) {
+	prefix := "@" + d.Namespace
+	if raw == prefix {
+		return true, "", true
+	}
+	rest, ok := strings.CutPrefix(raw, prefix+"/")
+	if !ok {
+		return false, "", false
+	}
+	if rest != "" && !strings.Contains(rest, "/") {
+		for _, existing := range d.Order {
+			if workspace.Name(existing).Matches(rest) {
+				return false, existing, true
+			}
+		}
+	}
+	return false, "", true
 }
 
 // The namespace and basenames are supplied by the captured root frame, and a
@@ -129,7 +161,11 @@ type guestBroker struct {
 func (b guestBroker) Open(ctx context.Context, public string, readonly bool) (*shell.Lease, error) {
 	name := b.access.name(public)
 	operand := b.access.Roots[name]
-	if operand == "" || b.access.Validate(ctx, name) != nil {
+	if operand == "" {
+		// A name outside the view is unknown on every route.
+		return nil, shell.ErrUnknownName
+	}
+	if b.access.Validate(ctx, name) != nil {
 		return nil, errWorkspace
 	}
 	b.used[name] = true

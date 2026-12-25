@@ -19,7 +19,7 @@ from uuid import uuid4
 sys.path.insert(0, str(Path.cwd() / "scripts/coordinator-benchmark"))
 from grounding.sidecar_runtime import SidecarSessionClient, probe_free_port
 from scripted_provider import configure, local_endpoint, identities, reply
-from journey_cases import DenFeed, editor_add, promoted_under_write, read_queue, recovered, save_queue
+from journey_cases import DenFeed, create_file, editor_add, promoted_under_write, read_queue, recovered, save_queue
 
 
 def operands(messages):
@@ -387,9 +387,8 @@ with sqlite3.connect(Path(os.environ["db"]) / "Draft.db") as db:
     print("empty=" + str(db.execute("SELECT count(*) FROM definitions").fetchone()[0]))
     try:
         db.execute("CREATE TABLE forbidden(x)")
-    except sqlite3.DatabaseError as exc:
-        if type(exc) is not sqlite3.DatabaseError or exc.args != ("read_only",):
-            raise
+    except sqlite3.ReadOnlyError:
+        pass
     else:
         raise AssertionError("writable guest")
 """, "empty=0", tool="python")
@@ -398,7 +397,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "Draft.db") as db:
             client.request(session_url, {"mode": "agent"}, method="PATCH")
             url = "/v1/projects/" + project["id"]
             source = dict(path="origin.go", root_id=root_id)
-            client.request(url + "/source", dict(**source, kind="file", operation_id=str(uuid4())))
+            create_file(client, url, source)
             initial = "package example\nfunc Before() {}\n"
             def edit(before, after):
                 client.request(url + "/source", dict(**source, operation_id=str(uuid4()), encoding="utf-8",

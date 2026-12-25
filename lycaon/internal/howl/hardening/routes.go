@@ -20,8 +20,6 @@ type RouteSpec struct {
 }
 
 // routeCatalog is the single authoritative list of agent SQL routes.
-// At this revision sqlite3, python, and saved_view are active; wait and
-// subscribe are added when query subscriptions land.
 var routeCatalog = []RouteSpec{
 	{ID: RouteSQLite3, Active: true},
 	{ID: RoutePython, Active: true},

@@ -1,0 +1,215 @@
+package portablepython
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
+)
+
+type guestCopyBroker struct {
+	readers *recordrelations.Readers
+}
+
+func (b *guestCopyBroker) Open(_ context.Context, operand string, _ bool) (*shell.Lease, error) {
+	if operand != "records.db" {
+		return nil, shell.ErrUnknownName
+	}
+	return &shell.Lease{
+		RootID:        "rec-guest-1",
+		ReadOnly:      true,
+		New:           true,
+		Memory:        true,
+		Records:       true,
+		RecordReaders: b.readers,
+		Validate:      func(context.Context) error { return nil },
+		Authorize:     func(context.Context, string) error { return nil },
+		Close:         func() error { return nil },
+	}, nil
+}
+
+func (b *guestCopyBroker) Guard(_ context.Context, _ []string, fn func() error) error { return fn() }
+
+func guestCopyReaders(secret string) *recordrelations.Readers {
+	msgKind := "chat"
+	webSnip := "web snippet " + secret
+	localSnip := "local clean snippet"
+	return &recordrelations.Readers{
+		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
+			return []recordrelations.MessagesRow{
+				{MessageId: "m1", Ord: 1, Role: "user", Kind: &msgKind, CreatedAt: "2026-01-01T00:00:00Z", Body: "protected message " + secret, RowUntrusted: true},
+			}, nil, nil
+		},
+		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, []recordrelations.Incomplete, error) {
+			return []recordrelations.ObservationsRow{
+				{HandleId: "web#1", SessionId: "s1", Tool: "fetch_url", Kind: "web", Status: "ok", Untrusted: 1, Snippet: &webSnip, CreatedAt: "2026-01-01T00:00:01Z"},
+				{HandleId: "local#1", SessionId: "s1", Tool: "read", Kind: "file", Status: "ok", Untrusted: 0, Snippet: &localSnip, CreatedAt: "2026-01-01T00:00:02Z"},
+			}, nil, nil
+		},
+		ObservationLines: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservationLinesRow, []recordrelations.Incomplete, error) {
+			if req.Equal["handle_id"] == "web#1" {
+				return []recordrelations.ObservationLinesRow{
+					{HandleId: "web#1", SessionId: "s1", LineNo: 1, Text: "web body " + secret, RowUntrusted: true},
+				}, nil, nil
+			}
+			return []recordrelations.ObservationLinesRow{
+				{HandleId: "local#1", SessionId: "s1", LineNo: 1, Text: "local body clean", RowUntrusted: false},
+			}, nil, nil
+		},
+	}
+}
+
+// TestGuestUntrustedScreeningAndCopyRefusal proves through the real WASI
+// Portable Python guest that:
+//  1. Untrusted marks survive closing the first connection and opening a second.
+//  2. Final-delivery secret screening redacts synthetic secrets from guest stdout.
+//  3. Unmarked controls (trusted column only, clean row) do not mark untrusted.
+func TestGuestUntrustedScreeningAndCopyRefusal(t *testing.T) {
+	image, err := DiscoverImageDir()
+	if err != nil {
+		bundledpython.Missing(t, false, err)
+	}
+	svc, err := NewService(context.Background(), ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
+	testutil.FailErr(t, "open guest", err)
+	t.Cleanup(func() { testutil.FailErr(t, "close guest", svc.Close(context.Background())) })
+
+	const syntheticSecret = "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
+	rootDir := t.TempDir()
+	runGuest := func(code string) *ToolResponse {
+		t.Helper()
+		p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
+		broker := &guestCopyBroker{readers: guestCopyReaders(syntheticSecret)}
+		resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
+			RawArgs: map[string]any{"code": code},
+			CallID:  "copy-guest", Actor: "agent", View: "primary", Surface: "agent",
+			Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
+			Databases: DatabaseAccess{Open: func(context.Context, string) (Databases, error) {
+				return Databases{
+					Namespace: "db",
+					Order:     []string{"records.db"},
+					Roots:     map[string]string{"records.db": "records.db"},
+					Broker:    broker,
+					Budget:    p,
+					Validate:  func(ctx context.Context, _ ...string) error { return ctx.Err() },
+					Refusal:   func(err error) string { return string(shell.Kind(err)) },
+				}, nil
+			}},
+		})
+		testutil.FailErr(t, "execute guest", err)
+		return resp
+	}
+
+	// 1. Mixed trusted + untrusted fetch, close first connection, open second,
+	// print fetched value containing a synthetic secret -> Untrusted=true and secret screened.
+	closedFirstConn := `import os, sqlite3
+from pathlib import Path
+db = Path(os.environ["db"]) / "records.db"
+c1 = sqlite3.connect(db)
+rows = c1.execute("SELECT text FROM observation_lines WHERE handle_id='web#1'").fetchall()
+c1.close()
+c2 = sqlite3.connect(db)
+clean = c2.execute("SELECT text FROM observation_lines WHERE handle_id='local#1'").fetchall()
+c2.close()
+print("OUT:", rows[0][0], "|", clean[0][0])
+`
+	resp := runGuest(closedFirstConn)
+	if resp.ExitCode != 0 || !resp.CleanCompletion {
+		t.Fatalf("closed-first-conn guest failed: exit=%d clean=%v stderr=%q", resp.ExitCode, resp.CleanCompletion, resp.Stderr)
+	}
+	if !resp.Untrusted {
+		t.Fatal("expected Untrusted=true to survive closing first connection in real guest")
+	}
+	if strings.Contains(resp.Stdout, syntheticSecret) {
+		t.Fatalf("synthetic secret leaked unscreened in guest stdout: %q", resp.Stdout)
+	}
+	if resp.RedactedCount == 0 {
+		t.Fatalf("expected final-delivery secret screening RedactedCount>0, got 0 (stdout=%q)", resp.Stdout)
+	}
+
+	// 2. Unmarked control: trusted column only on untrusted row -> Untrusted=false.
+	trustedColOnly := `import os, sqlite3
+from pathlib import Path
+with sqlite3.connect(Path(os.environ["db"]) / "records.db") as c:
+    print(c.execute("SELECT handle_id FROM observations WHERE handle_id='web#1'").fetchone()[0])
+`
+	respCleanCol := runGuest(trustedColOnly)
+	if respCleanCol.ExitCode != 0 || respCleanCol.Untrusted {
+		t.Fatalf("trusted-column-only control: exit=%d untrusted=%v stderr=%q", respCleanCol.ExitCode, respCleanCol.Untrusted, respCleanCol.Stderr)
+	}
+
+	// 3. Unmarked control: clean local row -> Untrusted=false.
+	cleanRow := `import os, sqlite3
+from pathlib import Path
+with sqlite3.connect(Path(os.environ["db"]) / "records.db") as c:
+    print(c.execute("SELECT text FROM observation_lines WHERE handle_id='local#1'").fetchone()[0])
+`
+	respCleanRow := runGuest(cleanRow)
+	if respCleanRow.ExitCode != 0 || respCleanRow.Untrusted {
+		t.Fatalf("clean-row control: exit=%d untrusted=%v stderr=%q", respCleanRow.ExitCode, respCleanRow.Untrusted, respCleanRow.Stderr)
+	}
+}
+
+// TestNamespaceBoundaryInvariant verifies that list, stat, and protected
+// requests share ONE exact namespace boundary resolver: @db and @db/RECORDS.DB
+// match namespace db, while adjacent @db2, @db2/records.db, and unrelated
+// @other/records.db never match or latch StopDatabaseProtected.
+func TestNamespaceBoundaryInvariant(t *testing.T) {
+	newSess := func() (*workspaceSession, *pythonruntime.StopLatch) {
+		p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
+		latch := pythonruntime.NewStopLatch(nil)
+		s := newWorkspaceSession(t.Context(), Databases{
+			Namespace: "db",
+			Order:     []string{"records.db"},
+			Roots:     map[string]string{"records.db": "records.db"},
+			Broker:    &guestCopyBroker{readers: guestCopyReaders("unused")},
+			Budget:    p,
+			Validate:  func(ctx context.Context, _ ...string) error { return ctx.Err() },
+			Refusal:   func(err error) string { return string(shell.Kind(err)) },
+		}, latch, p)
+		if s == nil {
+			t.Fatal("newWorkspaceSession returned nil")
+		}
+		t.Cleanup(func() { _ = s.closeConnections(); s.cancel() })
+		return s, latch
+	}
+
+	// stat & list respect exact component boundary and case-insensitive entry lookup.
+	s, _ := newSess()
+	if rep, _, err := s.handle(workspaceRequestFrame{Action: "stat", Root: "@db"}); err != nil || rep.Kind != "dir" {
+		t.Fatalf("stat @db = (%+v, %v), want dir", rep, err)
+	}
+	if rep, _, err := s.handle(workspaceRequestFrame{Action: "stat", Root: "@db/RECORDS.DB"}); err != nil || rep.Kind != "file" {
+		t.Fatalf("stat @db/RECORDS.DB = (%+v, %v), want file", rep, err)
+	}
+	for _, outside := range []string{"@db2", "@db2/records.db", "@other/records.db"} {
+		if rep, _, err := s.handle(workspaceRequestFrame{Action: "stat", Root: outside}); err != nil || rep.Kind != "" {
+			t.Errorf("stat %s = (%+v, %v), want empty kind", outside, rep, err)
+		}
+	}
+
+	// protected latches StopDatabaseProtected ONLY for @db and @db/*, never @db2 or @other.
+	for _, inside := range []string{"@db", "@db/records.db", "@db/RECORDS.DB"} {
+		sess, latch := newSess()
+		_, _, err := sess.handle(workspaceRequestFrame{Action: "protected", Root: inside, Operation: "open"})
+		if err == nil || latch.Stop() == nil || latch.Stop().Code != policycode.PythonDatabaseProtected {
+			t.Errorf("protected %s: err=%v stop=%+v, want StopDatabaseProtected", inside, err, latch.Stop())
+		}
+	}
+	for _, outside := range []string{"@db2", "@db2/records.db", "@other/records.db"} {
+		sess, latch := newSess()
+		_, _, err := sess.handle(workspaceRequestFrame{Action: "protected", Root: outside, Operation: "open"})
+		if err == nil {
+			t.Errorf("protected %s unexpectedly succeeded", outside)
+		}
+		if latch.Stop() != nil {
+			t.Errorf("protected %s latched stop=%+v across adjacent/unrelated namespace boundary", outside, latch.Stop())
+		}
+	}
+}

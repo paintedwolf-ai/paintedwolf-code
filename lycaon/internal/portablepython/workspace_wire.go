@@ -42,10 +42,13 @@ type workspaceRequestFrame struct {
 	Rows       []workspaceRowParams `json:"rows"`
 	Count      int                  `json:"count"`
 	// Begin asks for CPython's legacy implicit transaction before DML.
-	Begin bool `json:"begin"`
+	Begin     bool   `json:"begin"`
+	Operation string `json:"operation"`
 }
 type workspaceReply struct {
-	Error         string        `json:"error,omitempty"`
+	Error string `json:"error,omitempty"`
+	Code  string `json:"code,omitempty"`
+	// ErrorClass picks the guest's exception class.
 	ErrorClass    string        `json:"error_class,omitempty"`
 	Connection    string        `json:"connection,omitempty"`
 	Cursor        string        `json:"cursor,omitempty"`
@@ -55,6 +58,10 @@ type workspaceReply struct {
 	RowCount      *int64        `json:"rowcount,omitempty"`
 	LastRowID     *int64        `json:"lastrowid,omitempty"`
 	InTransaction *bool         `json:"in_transaction,omitempty"`
+	// Incomplete marks rows that a record source could not fully cover.
+	Incomplete bool     `json:"incomplete,omitempty"`
+	Names      []string `json:"names,omitempty"`
+	Kind       string   `json:"kind,omitempty"`
 }
 
 // Read exact keys once. The default struct decoder folds case and silently
@@ -167,7 +174,7 @@ func parseWorkspaceFrame(b []byte) (workspaceRequestFrame, error) {
 		return q, errWorkspace
 	}
 	d := json.NewDecoder(bytes.NewReader(b))
-	fields := map[string]*string{"action": &q.Action, "connection": &q.Connection, "root": &q.Root, "cursor": &q.Cursor, "sql": &q.SQL, "isolation": &q.Isolation}
+	fields := map[string]*string{"action": &q.Action, "connection": &q.Connection, "root": &q.Root, "cursor": &q.Cursor, "sql": &q.SQL, "isolation": &q.Isolation, "operation": &q.Operation}
 	got := map[string]bool{}
 	err := readFields(d, 6, func(k string) error {
 		got[k] = true
@@ -226,6 +233,7 @@ func parseWorkspaceFrame(b []byte) (workspaceRequestFrame, error) {
 		"execute": {"connection", "sql"}, "executemany": {"connection", "sql", "rows"},
 		"many_open": {"connection", "sql"}, "many_step": {"connection"}, "many_close": {"connection"},
 		"fetch": {"connection", "cursor", "count"}, "close_cursor": {"connection", "cursor"},
+		"list": {"root"}, "stat": {"root"}, "protected": {"root", "operation"},
 	}[q.Action]
 	if !ok {
 		return q, errWorkspace

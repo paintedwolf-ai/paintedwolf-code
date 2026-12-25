@@ -158,8 +158,13 @@ func (l *stepLedger) SaveOperation(ctx context.Context, rec pythondocuments.Oper
 	next := *l.step
 	next.operations = cloned(next.operations)
 	next.operations[rec.OperationID] = rec
-	if rec.Status == pythondocuments.OperationCommitted {
+	switch rec.Status {
+	case pythondocuments.OperationPending:
+		next.expect(l.landing.Unsettled())
+	case pythondocuments.OperationCommitted:
 		next.expect(l.landing.Folders(ctx))
+	case pythondocuments.OperationNotApplied, pythondocuments.OperationRejected:
+		next.expect(l.landing.Before())
 	}
 	return l.save(ctx, next)
 }

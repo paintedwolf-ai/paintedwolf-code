@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 )
@@ -87,7 +88,7 @@ func (a *guestAuthority) Load(ctx context.Context, names []string) (relation.Sna
 		a.cancelOnLoad()
 	}
 	return relation.Snapshot{ID: "epoch", Tables: map[string][][]any{
-		"snapshot": {{int64(1), "epoch", "visible"}},
+		"snapshot": {{int64(relation.SchemaVersion), "epoch", "visible", nil, int64(0)}},
 		"calls":    {{"main", "parse", "src.py", int64(7), int64(1), "site", "caller", "target", int64(4), "returned", "python"}},
 		"coverage": {{"src.py", "calls", int64(1), int64(1), int64(0)}},
 		"refs":     {},
@@ -130,7 +131,7 @@ func executeAuthorizedGuest(t *testing.T, ctx context.Context, svc *portablepyth
 					return errors.New("private-a")
 				}
 				return ctx.Err()
-			}}, nil
+			}, Refusal: func(err error) string { return "TEST_REFUSED: " + string(shell.Kind(err)) }}, nil
 		}},
 	})
 	testutil.FailErr(t, "svc.ExecuteTool failed", err)
@@ -310,7 +311,7 @@ func TestWorkspaceRuntimeInventory(t *testing.T) {
 	if (err == nil) != (platformErr == nil) {
 		t.Fatal("manifest and shipping platform disagree")
 	}
-	required := os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1"
+	required := bundledpython.Required()
 	if err != nil {
 		if required {
 			t.Fatal("native runtime requested on unsupported host")
@@ -551,7 +552,7 @@ try:
     db.execute("SELECT n FROM saved").fetchall()
     raise AssertionError("read a state that has passed")
 except sqlite3.DatabaseError as e:
-    assert e.args == ("stale",), e
+    assert e.args == ("TEST_REFUSED: stale",), e
 db.close()
 with sqlite3.connect("$db/src.db") as db:
     assert db.execute("SELECT n FROM saved ORDER BY n").fetchall() == [(1,), (2,)]

@@ -365,6 +365,7 @@ func TestPythonGuestRenameCommitAndRollbackBoundary(t *testing.T) {
 		Writable:  map[string]bool{fx.entry.Name: true},
 		Broker:    fx.broker,
 		Budget:    fx.budget,
+		Refusal:   refusalKind,
 		Validate: func(ctx context.Context, _ ...string) error {
 			return fx.frame.Guard(ctx, keys, func() error { return nil })
 		},

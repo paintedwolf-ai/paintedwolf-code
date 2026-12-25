@@ -122,7 +122,7 @@ func TestDatabaseReachAdmission(t *testing.T) {
 		var out command.ProgramOutcome
 		testutil.FailErr(t, "denial", json.Unmarshal([]byte(raw), &out))
 		t.Logf("unapproved program=%s status=%d stop=%s committed=%d", out.ProgramID, out.Status, out.StopCode, out.CompletedEffects)
-		if out.Status == 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.StopCode != "COMMAND_DATABASE_STOPPED" {
+		if out.Status == 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.StopCode != policycode.CommandDatabaseStopped.String() {
 			t.Fatalf("drop before approval %+v", out)
 		}
 	}
@@ -196,7 +196,7 @@ func runDatabaseRecovery(t *testing.T, ctx context.Context, f *databaseFixture, 
 		revoke  bool
 		witness string
 	}{
-		{`sqlite3 "$db/root.db" 'create table x(i)'`, shell.ReadOnly, false, ""},
+		{`sqlite3 "$db/root.db" 'create table x(i)'`, shell.ReadOnly, false, "calls"},
 		{`printf 'select 1;create table y(i);' | sqlite3 "$db/root.db"`, shell.ReadOnly, false, ""},
 		{`sqlite3 "$db/root.db" 'select * from missing'`, shell.UnknownObject, false, "calls"},
 		{`sqlite3 "$db/root.db" 'select unlisted from calls'`, shell.UnknownObject, false, "callee_id"},
@@ -213,7 +213,7 @@ func runDatabaseRecovery(t *testing.T, ctx context.Context, f *databaseFixture, 
 		testutil.FailErr(t, "settle failed query", err)
 		var out command.ProgramOutcome
 		testutil.FailErr(t, "decode disposition", json.Unmarshal([]byte(raw), &out))
-		if out.Status == 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.Refusal == nil || out.Refusal.Code != "COMMAND_DATABASE_STOPPED" || out.Refusal.DeliveryFailure != nil || out.Refusal.Details["database_kind"] != string(tc.kind) || out.Refusal.Feedback == "" || len(*observations) != 1 {
+		if out.Status == 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.Refusal == nil || out.Refusal.Code != policycode.CommandDatabaseStopped.String() || out.Refusal.DeliveryFailure != nil || out.Refusal.Details["database_kind"] != string(tc.kind) || out.Refusal.Feedback == "" || len(*observations) != 1 {
 			t.Fatalf("%s: outcome=%+v rejection=%+v observations=%v", tc.script, out, out.Refusal, *observations)
 		}
 		// The effects sentence is chosen from these ledger facts, never from

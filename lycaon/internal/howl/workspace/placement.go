@@ -39,7 +39,7 @@ func (b *broker) Hold(ctx context.Context, stages []shell.Staging) (_ shell.Held
 	h := &held{b: b}
 	defer func() {
 		if err != nil {
-			h.Release(ctx, false)
+			h.Release(ctx)
 		}
 	}()
 	for _, staging := range stages {
@@ -205,12 +205,13 @@ func (h *held) Place(ctx context.Context, image shell.PreparedImage) error {
 	return d.place(ctx, db.live, image)
 }
 
-func (h *held) Release(ctx context.Context, keepImages bool) {
+func (h *held) Release(ctx context.Context) {
 	d := h.b.frame.area.directory
 	for _, db := range slices.Backward(h.databases) {
 		db.live.close(ctx)
 		if db.image.Image != "" {
-			if keepImages {
+			// A copy that nobody can tell about is removed when the directory opens next.
+			if needed, err := d.needed(context.WithoutCancel(ctx), db.image.Image); needed || err != nil {
 				liveStages.Delete(d.imagePath(db.image.Image))
 			} else {
 				_ = d.dropImage(db.image.Image)

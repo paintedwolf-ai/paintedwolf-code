@@ -154,13 +154,12 @@ func (r *Reader) openManyLocked(text string) (*ManyStmt, error) {
 	if err := s.store.leases["main"].Validate(r.ctx); err != nil {
 		return nil, &diagnostic{err}
 	}
+	if err := s.askAhead(r.ctx, text, toks); err != nil {
+		return nil, &diagnostic{err}
+	}
 	var plan *admit.Plan
 	err = sqlconn.Meter(r.ctx, s.store.c, sqlconn.StatementDeadline, func(ctx context.Context) error {
-		before := s.module.Declarations()
 		p, err := s.store.policy.Compile(ctx, s.store.c, text, toks)
-		if err == nil && before != s.module.Declarations() {
-			p, err = s.store.policy.Compile(ctx, s.store.c, text, toks)
-		}
 		if err != nil {
 			return prepareError(toks, err)
 		}
@@ -211,7 +210,7 @@ func (r *Reader) stepManyLocked(ctx context.Context, p *admit.Plan, params Param
 		return err
 	}
 	s.arguments, s.bindings = args, named
-	if err := r.executeManyRow(ctx, p); err != nil {
+	if _, _, err := s.executeBound(ctx, p); err != nil {
 		return err
 	}
 	*changes = s.changes
@@ -246,26 +245,4 @@ func (r *Reader) ExecuteMany(text string, paramSets []Parameters) (int64, error)
 		return total, &diagnostic{err}
 	}
 	return total, nil
-}
-
-func (r *Reader) executeManyRow(ctx context.Context, p *admit.Plan) error {
-	s := r.s
-	s.module.Begin(ctx)
-	defer s.module.End()
-	defer func() { s.store.tracing = nil }()
-	clear(s.store.evaluated)
-	return s.withTemp(ctx, func() error {
-		deps, err := s.dependencies(ctx, p)
-		if err != nil {
-			return err
-		}
-		if deps.incomplete() {
-			return ErrPartial
-		}
-		if err := s.perform(ctx, p, deps); err != nil {
-			return err
-		}
-		s.store.retainViews()
-		return nil
-	})
 }

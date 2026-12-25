@@ -171,6 +171,9 @@ type RootSpec struct {
 	Folding     layeredfs.NameFolding
 	Default     bool
 	ReadOnly    bool
+	// Materialize puts a file the host creates on demand in place before the
+	// guest reads it. It returns nil for every other path.
+	Materialize func(ctx context.Context, relPath string) error
 }
 
 // DocumentSnapshot is the host-captured representation of a workspace entry,
