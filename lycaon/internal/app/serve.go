@@ -106,7 +106,7 @@ func (a *ServeApp) Close() error {
 			slog.Warn("background work did not reach a fixed point during serve drain", "err", err)
 			// An interrupted command's turn waits for its window's last pass, which may use the
 			// drain but not the release. The next start ends the window.
-			if a.Server.Sources != nil && a.Server.Sources.Workspace != nil && a.Server.Sources.Workspace.SourceLedger != nil {
+			if a.Server.Sources.Workspace != nil && a.Server.Sources.Workspace.SourceLedger != nil {
 				a.Server.Sources.Workspace.SourceLedger.Commands.Stop()
 			}
 		}
