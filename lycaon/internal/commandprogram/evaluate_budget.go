@@ -63,7 +63,6 @@ type evaluation struct {
 	children     []ChildRecord
 	sources      []SourceRecord
 	jobs         []string
-	starts       statementStarts
 	procSubstFDs map[int]bool
 	// cpuUnmeasured is set when a time report counted native operations.
 	cpuUnmeasured atomic.Bool
@@ -188,7 +187,7 @@ func (e *evaluation) outcome(root *frame) ProgramOutcome {
 	defer e.mu.Unlock()
 	out := ProgramOutcome{Status: root.state.control.Status(), Comparison: root.state.control.comparison, Exited: root.state.control.Exited(),
 		Children: append([]ChildRecord(nil), e.children...), Sources: append([]SourceRecord(nil), e.sources...), Jobs: append([]string(nil), e.jobs...),
-		Unstarted:         e.starts.unstarted(root.parent.SourceUnitID, len(e.jobs) > 0),
+		Unstarted:         root.starts.unstarted(root.parent.SourceUnitID),
 		CPUTimeUnmeasured: e.cpuUnmeasured.Load()}
 	if stop, ok := root.state.latch.Stop(); ok {
 		out.Stop = &stop

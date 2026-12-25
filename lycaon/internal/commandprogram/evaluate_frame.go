@@ -49,6 +49,7 @@ type frame struct {
 	wait       *ExecutionWait
 	state      *frameState
 	parent     toolcontract.OperationInvocation
+	starts     *statementStarts
 	unit       string
 	io         descriptorFrame
 	activeHost *childRun
@@ -67,8 +68,6 @@ type frame struct {
 	functions  int
 	sources    int
 	returnable bool
-	// job marks the frames of a background job.
-	job bool
 	// errexitIgnored marks contexts whose failure never exits: conditions,
 	// the non-final side of && and ||, and negated statements.
 	errexitIgnored bool
@@ -143,7 +142,7 @@ func (e *evaluation) rootFrame(ctx context.Context) (*frame, func(), error) {
 		vars.SetSecretBindingLoader(e.ports.SecretBindingLoader)
 	}
 	state := &frameState{vars: vars, functions: map[string]declaredFunction{}, latch: latch, control: control, dispatch: e.ports.Dispatch, limits: &childLimits{}}
-	f := &frame{e: e, state: state, parent: e.ports.Invocation, unit: e.programName, io: descriptorFrame{streams: e.ports.Streams.withDefaults()}, publish: newEligibility()}
+	f := &frame{e: e, state: state, parent: e.ports.Invocation, starts: newStatementStarts(), unit: e.programName, io: descriptorFrame{streams: e.ports.Streams.withDefaults()}, publish: newEligibility()}
 	if dir, ok := e.ports.Dispatch.(DirectoryFrame); ok {
 		state.directory = dir.Directory()
 		if err := f.exportVariable(ctx, "PWD", state.directory); err != nil {

@@ -1,10 +1,12 @@
 package commandprogram
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -24,8 +26,9 @@ var joiningForms = []string{
 	"trap E EXIT; R; F", "R > out; E", "{ E; F; } > refused; G", "( E ) > refused || F",
 }
 
-// TestUnstartedStatementsLeaveNoTrace holds over every joining form: what the
-// outcome names was never dispatched, by the program or by its jobs.
+// TestUnstartedStatementsLeaveNoTrace holds over every joining form: what a
+// run names as unstarted, that run never dispatched. The program is one run
+// and each of its background jobs another.
 func TestUnstartedStatementsLeaveNoTrace(t *testing.T) {
 	t.Parallel()
 	expand := strings.NewReplacer("R", "rm x", "E", "echo one", "F", "echo two", "G", "echo three")
@@ -33,34 +36,39 @@ func TestUnstartedStatementsLeaveNoTrace(t *testing.T) {
 		t.Run(form, func(t *testing.T) {
 			t.Parallel()
 			f := newEvalFixture(t)
-			f.sources.files["unit.sh"] = expand.Replace("R; E")
-			source := expand.Replace(form)
-			out, _ := f.run(t, t.Context(), source)
-			f.runJobs(t)
-			dispatched := map[string]bool{}
-			for _, argv := range f.log.argv() {
-				dispatched[argv] = true
+			sources := map[string]string{"program": expand.Replace(form), "unit.sh": expand.Replace("R; E")}
+			f.sources.files["unit.sh"] = sources["unit.sh"]
+			out, _ := f.run(t, t.Context(), sources["program"])
+			if out.Stop == nil && len(out.Unstarted) != 0 {
+				t.Errorf("a program nothing stopped names %v", out.Unstarted)
 			}
-			if out.Stop == nil {
-				if len(out.Unstarted) != 0 {
-					t.Fatalf("a program nothing stopped names %v", out.Unstarted)
-				}
-				return
-			}
-			named := make([]string, 0, len(out.Unstarted))
-			for _, left := range out.Unstarted {
-				if left.SourceUnitID != "program" {
-					continue
-				}
-				named = append(named, source[left.Span.StartByte:left.Span.EndByte])
-			}
-			for _, statement := range []string{"echo one", "echo two", "echo three"} {
-				holds := func(text string) bool { return strings.Contains(text, statement) }
-				if slices.ContainsFunc(named, holds) && dispatched[statement] {
-					t.Errorf("%q ran although the outcome names %q", statement, named)
+			ran := f.log.argv()
+			wantNoTrace(t, sources, out.Unstarted, ran)
+			for _, run := range f.jobs.runs {
+				before := len(f.log.argv())
+				_, err := run(t.Context(), Streams{})
+				var stopped *StoppedJobError
+				if errors.As(err, &stopped) {
+					wantNoTrace(t, sources, stopped.Unstarted, f.log.argv()[before:])
 				}
 			}
 		})
+	}
+}
+
+func wantNoTrace(t *testing.T, sources map[string]string, unstarted []UnstartedStatement, ran []string) {
+	t.Helper()
+	for _, left := range unstarted {
+		source, known := sources[left.SourceUnitID]
+		if !known {
+			continue
+		}
+		text := source[left.Span.StartByte:left.Span.EndByte]
+		for _, argv := range ran {
+			if strings.Contains(text, argv) {
+				t.Errorf("%q ran although the run names %q as unstarted", argv, text)
+			}
+		}
 	}
 }
 
@@ -98,11 +106,27 @@ func TestUnstartedStatementsAreComplete(t *testing.T) {
 	}
 }
 
-// runJobs runs the started background jobs to their end after the program's.
-// A job may itself be refused.
-func (f *evalFixture) runJobs(t *testing.T) {
-	t.Helper()
-	for _, run := range f.jobs.runs {
-		_, _ = run(t.Context(), Streams{})
+// TestJobNamesItsOwnRest covers a background job: its end names what it left,
+// and the program that started it does not.
+func TestJobNamesItsOwnRest(t *testing.T) {
+	t.Parallel()
+	f := newEvalFixture(t)
+	source := "run() { rm x; echo one; }; { run; echo two; } & echo three"
+	out, err := f.run(t, t.Context(), source)
+	testutil.FailErr(t, "run the program", err)
+	if len(out.Unstarted) != 0 {
+		t.Fatalf("the program names its job's rest: %v", out.Unstarted)
+	}
+	_, err = f.jobs.runs[0](t.Context(), Streams{})
+	var stopped *StoppedJobError
+	if !errors.As(err, &stopped) {
+		t.Fatalf("the job's end names nothing: %v", err)
+	}
+	var got []string
+	for _, left := range stopped.Unstarted {
+		got = append(got, source[left.Span.StartByte:left.Span.EndByte])
+	}
+	if want := []string{"echo one", "echo two"}; !slices.Equal(got, want) {
+		t.Fatalf("named %q, want %q", got, want)
 	}
 }

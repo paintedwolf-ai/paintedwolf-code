@@ -60,7 +60,7 @@ func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig 
 	}
 	defer func() {
 		if f.halted(err) {
-			f.leave(f.e.starts.inside(f.parent.SourceUnitID, s.Command)...)
+			f.leave(f.starts.inside(f.parent.SourceUnitID, s.Command)...)
 		}
 	}()
 	inner := *f

@@ -78,7 +78,7 @@ type ProgramOutcome struct {
 	Children   []ChildRecord
 	Sources    []SourceRecord
 	Jobs       []string
-	// Unstarted lists the foreground statements a host stop left unstarted.
+	// Unstarted lists the foreground statements a stop left unstarted.
 	Unstarted []UnstartedStatement
 	// CPUTimeUnmeasured reports a time report that counted native
 	// operations, whose processor time the host does not attribute, as zero.

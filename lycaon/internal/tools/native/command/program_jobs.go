@@ -187,7 +187,7 @@ func (j *SessionJobs) BeginProgram(ctx context.Context, origin ProgramJobOrigin)
 }
 
 // start runs the job body detached from the launching statement's context.
-func (j *SessionJobs) start(ctx context.Context, commandLine string, run func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.StartedJob, error) {
+func (j *SessionJobs) start(ctx context.Context, commandLine string, name unstartedNamer, run func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.StartedJob, error) {
 	if j == nil || j.Registry == nil || run == nil {
 		return commandprogram.StartedJob{}, fmt.Errorf("program jobs require a session registry and body")
 	}
@@ -244,6 +244,10 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, run func(co
 			}
 			j.record(handle, result, err)
 			settled := bgprocess.ProgramJobResult{ExitCode: result.Status, ActivityState: jobActivityState(result, err)}
+			var stopped *commandprogram.StoppedJobError
+			if name != nil && errors.As(err, &stopped) {
+				settled.ProgramStop.Unstarted = name(stopped.Unstarted)
+			}
 			return settled, err
 		},
 	})
@@ -313,6 +317,20 @@ func (j *SessionJobs) publicID(handle string) int {
 	}
 	j.publicIDs[handle] = j.nextNativeID
 	return j.nextNativeID
+}
+
+// unstarted lists what the ended jobs among handles left behind.
+func (j *SessionJobs) unstarted(handles []string) []commandprogram.UnstartedStatement {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	var out []commandprogram.UnstartedStatement
+	for _, handle := range handles {
+		var stopped *commandprogram.StoppedJobError
+		if errors.As(j.results[handle].err, &stopped) {
+			out = append(out, stopped.Unstarted...)
+		}
+	}
+	return out
 }
 
 func (j *SessionJobs) recordProcess(handle string, process jobProcess) {
