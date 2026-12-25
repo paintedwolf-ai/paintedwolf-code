@@ -163,9 +163,7 @@ async fn fetch_bytes(
     cap: u64,
     deadline: tokio::time::Instant,
 ) -> Result<Vec<u8>, UpdateError> {
-    let client = crate::http_transport::update_client(url, CHECK_REQUEST_TIMEOUT)
-        .await
-        .map_err(|error| UpdateError::new(Failure::CheckFailed, error))?;
+    let client = crate::http_transport::update_client(url, CHECK_REQUEST_TIMEOUT).await?;
     fetch_bytes_with_client(
         &client,
         url,

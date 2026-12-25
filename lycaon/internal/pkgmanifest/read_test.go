@@ -2,6 +2,7 @@ package pkgmanifest_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"reflect"
@@ -35,6 +36,18 @@ func TestReadRetainsTheSelectedManifestDescriptor(t *testing.T) {
 	}
 	if _, err := file.Stat(); err != nil {
 		t.Fatalf("descriptor closed by decoder: %v", err)
+	}
+}
+
+func TestReadSharesTheProducerSizeLimit(t *testing.T) {
+	raw, err := os.ReadFile("../../../packaging/linux/manifest/limits.json")
+	testutil.FailErr(t, "read the producer limits", err)
+	var limits struct {
+		MaxBytes int `json:"max_bytes"`
+	}
+	testutil.FailErr(t, "decode the producer limits", json.Unmarshal(raw, &limits))
+	if limits.MaxBytes != pkgmanifest.MaxManifestBytes {
+		t.Fatalf("MaxManifestBytes = %d, packaging allows %d", pkgmanifest.MaxManifestBytes, limits.MaxBytes)
 	}
 }
 

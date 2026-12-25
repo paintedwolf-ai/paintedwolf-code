@@ -1,3 +1,5 @@
+use crate::update_service::{UpdateError, UpdateErrorCode as Failure};
+
 pub(crate) fn client_builder() -> reqwest::ClientBuilder {
     let _ = rustls::crypto::ring::default_provider().install_default();
     reqwest::Client::builder()
@@ -11,25 +13,24 @@ pub(crate) mod retry;
 pub(crate) async fn update_client(
     target: &str,
     timeout: std::time::Duration,
-) -> Result<reqwest::Client, String> {
+) -> Result<reqwest::Client, UpdateError> {
     let builder = client_builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(timeout);
     #[cfg(target_os = "linux")]
     let builder = match linux_proxy::resolve(target)
-        .await
-        .map_err(|error| error.to_string())?
+        .await?
     {
         None => builder,
         Some(endpoint) => builder.proxy(
             reqwest::Proxy::all(endpoint)
-                .map_err(|_| "The configured update proxy is unsupported".to_owned())?,
+                .map_err(|_| UpdateError::new(Failure::CheckFailed, "The configured update proxy is unsupported"))?,
         ),
     };
     #[cfg(not(target_os = "linux"))]
     let _ = target;
     builder
         .build()
-        .map_err(|_| "The update transport could not be initialized".to_owned())
+        .map_err(|_| UpdateError::new(Failure::CheckFailed, "The update transport could not be initialized"))
 }

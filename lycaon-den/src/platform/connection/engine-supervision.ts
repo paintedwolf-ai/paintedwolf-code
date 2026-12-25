@@ -11,12 +11,16 @@ export type EngineExit = {
   description: string;
 };
 
+/** Mirrors `InstallationStop` in `src-tauri/src/sidecar/supervisor.rs`. */
+export const INSTALLATION_STOPS = ["desktop_restart_required", "desktop_reinstall_required"] as const;
+export type InstallationStop = (typeof INSTALLATION_STOPS)[number];
+
 /** Mirrors `EngineState` in `src-tauri/src/sidecar/supervisor.rs`. */
 export type EngineState =
   | { state: "idle" }
   | { state: "running"; generation: number }
   | { state: "restarting"; exit: EngineExit; attempt: number }
-  | { state: "stopped"; exit: EngineExit; failure?: string; restart_required?: boolean };
+  | { state: "stopped"; exit: EngineExit; failure?: string; installation?: InstallationStop };
 
 export const ENGINE_STATE_EVENT = "engine-state";
 
@@ -40,6 +44,10 @@ function validExit(value: unknown): value is EngineExit {
   );
 }
 
+function isInstallationStop(value: unknown): value is InstallationStop {
+  return INSTALLATION_STOPS.some((stop) => stop === value);
+}
+
 export function parseEngineState(value: unknown): EngineState | null {
   if (!value || typeof value !== "object") return null;
   const candidate = value as Record<string, unknown>;
@@ -57,12 +65,12 @@ export function parseEngineState(value: unknown): EngineState | null {
     case "stopped":
       if (!validExit(candidate.exit)) return null;
       if (candidate.failure !== undefined && typeof candidate.failure !== "string") return null;
-      if (candidate.restart_required !== undefined && typeof candidate.restart_required !== "boolean") return null;
       return {
         state: "stopped",
         exit: candidate.exit,
         ...(candidate.failure === undefined ? {} : { failure: candidate.failure }),
-        ...(candidate.restart_required === undefined ? {} : { restart_required: candidate.restart_required }),
+        // A code this window does not know still leaves a stopped engine to report.
+        ...(isInstallationStop(candidate.installation) ? { installation: candidate.installation } : {}),
       };
     default:
       return null;

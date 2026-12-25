@@ -236,8 +236,8 @@ describe("createCriticalStop", () => {
     expect(resetCredentialVault).not.toHaveBeenCalled();
   });
 
-  it("quits through the native coordinator when the installed desktop changed", async () => {
-    startFailure = "desktop_restart_required";
+  it.each(["desktop_restart_required", "desktop_reinstall_required"])("quits through the native coordinator for %s", async (failure) => {
+    startFailure = failure;
     const { appStore, rendered } = mount();
     appStore.actions.setSidecarStatus("disconnected");
     const root = rendered.baseElement as HTMLElement;

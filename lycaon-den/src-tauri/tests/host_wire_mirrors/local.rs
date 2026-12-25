@@ -33,6 +33,13 @@ pub(super) const LOCAL_TYPES: &[Entry] = &[
     },
     Entry {
         file: "src/sidecar/manifest.rs",
+        rust_type: "Limits",
+        binding: Binding::NotHostWire {
+            reason: "reads the bundled packaging/linux/manifest/limits.json asset, never engine output",
+        },
+    },
+    Entry {
+        file: "src/sidecar/manifest.rs",
         rust_type: "Manifest",
         binding: Binding::NotHostWire {
             reason: "reads the package manager's on-disk manifest for installation verification, never engine output",

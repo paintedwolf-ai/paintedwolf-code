@@ -3,12 +3,27 @@
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;
+use std::fs::File;
+use std::io::{Read, Seek};
 use std::path::{Component, Path, PathBuf};
+use std::sync::LazyLock;
 
 pub(crate) const FORMAT_VERSION: u32 = 2;
 pub(crate) const PACKAGE_NAME: &str = "painted-wolf-code";
-pub(crate) const MANIFEST_LIMIT: u64 = 16 << 20;
+pub(crate) const DESKTOP: &str = "bin/painted-wolf-code";
+
+/// Packaging refuses to build a manifest beyond these limits.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Limits {
+    max_bytes: u64,
+    max_executables: usize,
+}
+
+static LIMITS: LazyLock<Limits> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../../packaging/linux/manifest/limits.json"))
+        .expect("the packaged manifest limits are valid")
+});
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -50,6 +65,15 @@ pub(crate) enum VerifyError {
     IdentityMismatch,
 }
 
+impl std::fmt::Display for VerifyError {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        output.write_str(match self {
+            Self::ReadFailed => "is unreadable",
+            Self::IdentityMismatch => "differs from the manifest",
+        })
+    }
+}
+
 pub(crate) fn valid_digest(digest: &str) -> bool {
     digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
@@ -84,22 +108,35 @@ fn resolve_relative(base_dir: &str, target: &str) -> Option<String> {
 }
 
 impl Manifest {
-    pub(crate) fn from_reader(reader: impl Read, max: u64, root: &Path) -> Result<Self, String> {
-        let mut raw = Vec::new();
-        reader.take(max + 1).read_to_end(&mut raw).map_err(|e| e.to_string())?;
-        if raw.len() as u64 > max {
-            return Err("manifest exceeds size limit".into());
+    /// Reads the whole open file, whatever was read from it before.
+    pub(crate) fn from_file(mut file: &File, root: &Path) -> Result<Self, String> {
+        let unreadable = |error: std::io::Error| format!("manifest unreadable: {error}");
+        let metadata = file.metadata().map_err(unreadable)?;
+        if !metadata.is_file() {
+            return Err("manifest is not a regular file".into());
         }
-        Self::from_slice(&raw, root)
+        file.rewind().map_err(unreadable)?;
+        let mut raw = Vec::new();
+        file.take(LIMITS.max_bytes + 1)
+            .read_to_end(&mut raw)
+            .map_err(unreadable)?;
+        if raw.len() as u64 > LIMITS.max_bytes {
+            return Err(format!(
+                "manifest has {} bytes, limit {}",
+                metadata.len(),
+                LIMITS.max_bytes
+            ));
+        }
+        Self::from_slice(&raw, root).map_err(|error| format!("manifest invalid: {error}"))
     }
 
-    pub(crate) fn from_slice(raw: &[u8], root: &Path) -> Result<Self, String> {
+    fn from_slice(raw: &[u8], root: &Path) -> Result<Self, String> {
         let manifest: Self = serde_json::from_slice(raw).map_err(|e| e.to_string())?;
         manifest.validate(root)?;
         Ok(manifest)
     }
 
-    pub(crate) fn validate(&self, root: &Path) -> Result<(), String> {
+    fn validate(&self, root: &Path) -> Result<(), String> {
         if self.format_version != FORMAT_VERSION
             || self.package != PACKAGE_NAME
             || self.version.is_empty()
@@ -107,7 +144,7 @@ impl Manifest {
             || self.install_root != root
             || !clean_absolute(&self.install_root)
             || self.executables.is_empty()
-            || self.executables.len() > 8192
+            || self.executables.len() > LIMITS.max_executables
         {
             return Err("manifest header does not match format 2".into());
         }
@@ -205,9 +242,34 @@ impl Manifest {
         let first = matches.next()?;
         matches.next().is_none().then_some(first)
     }
+
+    /// The open file is the program this manifest lists at `path`.
+    pub(crate) fn verify(&self, path: &Path, file: &File) -> Result<&Executable, String> {
+        let expected = self
+            .executable(path)
+            .ok_or_else(|| format!("manifest does not list {} once", path.display()))?;
+        expected
+            .verify_file(file)
+            .map_err(|error| format!("{} {error}", path.display()))?;
+        Ok(expected)
+    }
+
+    /// The manifest describes the program that is running on this computer.
+    pub(crate) fn verify_running(&self, running: &File) -> Result<(), String> {
+        if self.architecture != std::env::consts::ARCH {
+            return Err(format!("manifest is for {}", self.architecture));
+        }
+        self.verify(&self.install_root.join(DESKTOP), running)
+            .map(|_| ())
+    }
 }
 
 impl Executable {
+    pub(crate) fn verify_file(&self, mut file: &File) -> Result<(), VerifyError> {
+        file.rewind().map_err(|_| VerifyError::ReadFailed)?;
+        self.verify_reader(file)
+    }
+
     pub(crate) fn verify_reader(&self, mut reader: impl Read) -> Result<(), VerifyError> {
         let (mut digest, mut size, mut buffer) = (Sha256::new(), 0u64, [0u8; 65536]);
         loop {
@@ -225,6 +287,33 @@ impl Executable {
             return Err(VerifyError::IdentityMismatch);
         }
         Ok(())
+    }
+}
+
+/// One byte more than the limit admits.
+#[cfg(test)]
+pub(crate) fn oversized() -> Vec<u8> {
+    vec![b' '; LIMITS.max_bytes as usize + 1]
+}
+
+/// The file list of a released package, in bytes.
+#[cfg(test)]
+const RELEASED_MANIFEST_BYTES: u64 = 6_085_686;
+
+/// Pads the manifest at `path` to a released size, the limit and one byte beyond it, and
+/// checks which of them a reader admits.
+#[cfg(test)]
+pub(crate) fn assert_reader_shares_the_limit(path: &Path, mut admitted: impl FnMut() -> bool) {
+    let raw = std::fs::read(path).unwrap();
+    for (size, expected) in [
+        (RELEASED_MANIFEST_BYTES, true),
+        (LIMITS.max_bytes, true),
+        (LIMITS.max_bytes + 1, false),
+    ] {
+        let mut padded = raw.clone();
+        padded.resize(size as usize, b' ');
+        std::fs::write(path, padded).unwrap();
+        assert_eq!(admitted(), expected, "manifest of {size} bytes");
     }
 }
 

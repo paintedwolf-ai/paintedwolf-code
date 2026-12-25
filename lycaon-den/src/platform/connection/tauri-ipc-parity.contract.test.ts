@@ -11,6 +11,8 @@ import {
 } from "../../test/source-corpus.ts";
 import { VITEST_REPOSITORY_SCAN_TIMEOUT_MS } from "../../test/vitest-timeouts.ts";
 import { START_FAILURES } from "../../notices/client-notices.generated.ts";
+import { INSTALLATION_STOPS } from "./engine-supervision.ts";
+import { UPDATE_ERROR_MESSAGES } from "../../settings/system/update-error.ts";
 
 const tauriSourceRoot = join(denRoot, "src-tauri", "src");
 
@@ -172,6 +174,25 @@ describe("Tauri IPC parity", { timeout: VITEST_REPOSITORY_SCAN_TIMEOUT_MS }, () 
       .map((variant) => variant.replace(/[A-Z]/g, (c, i: number) => (i > 0 ? "_" : "") + c.toLowerCase()));
 
     expect(Object.keys(START_FAILURES).sort()).toEqual(rustCodes.sort());
+  });
+
+  it("Den has a message for every update error the shell reports", () => {
+    const source = rustModuleSource(["update_service", "error"]);
+    const body = source.match(/pub enum UpdateErrorCode \{([^}]*)\}/)?.[1];
+    if (body === undefined) throw new Error("UpdateErrorCode not found");
+    const codes = [...body.matchAll(/^\s*(\w+),/gm)]
+      .map(([, variant]) => variant!.replace(/[A-Z]/g, (c, i: number) => (i > 0 ? "_" : "") + c.toLowerCase()));
+    expect(codes).not.toEqual([]);
+    expect(codes.filter((code) => !Object.hasOwn(UPDATE_ERROR_MESSAGES, code))).toEqual([]);
+  });
+
+  it("Den knows every installation stop the shell publishes", () => {
+    const supervisor = rustModuleSource(["sidecar", "supervisor"]);
+    const body = supervisor.match(/#\[serde\(rename_all = "snake_case"\)\]\s*pub enum InstallationStop \{([^}]*)\}/)?.[1];
+    if (body === undefined) throw new Error("InstallationStop not found in sidecar/supervisor.rs");
+    const codes = [...body.matchAll(/^\s*(\w+),/gm)]
+      .map(([, variant]) => variant!.replace(/[A-Z]/g, (c, i: number) => (i > 0 ? "_" : "") + c.toLowerCase()));
+    expect([...INSTALLATION_STOPS].sort()).toEqual(codes.sort());
   });
 
   it("Den reads every EngineState the shell publishes", () => {
