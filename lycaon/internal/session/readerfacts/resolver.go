@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/toolcontext"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -72,7 +73,7 @@ type Observation struct {
 	PythonSource          toolcontract.PythonSource
 	CommandExternalHidden bool
 	DeniedRecordKinds     map[recordrelations.Kind]bool
-	RecordsUnreadable     bool
+	RecordsGap            prompts.RecordsGap
 	ReviewAssignments     map[string]bool
 	RecordsDatabase       string
 	FolderDatabase        bool
@@ -115,7 +116,7 @@ func Derive(obs Observation) (prompts.HostFacts, error) {
 		PythonServices:        obs.PythonServices,
 		CommandExternalHidden: obs.CommandExternalHidden,
 		DeniedRecordKinds:     obs.DeniedRecordKinds,
-		RecordsUnreadable:     obs.RecordsUnreadable,
+		RecordsGap:            obs.RecordsGap,
 		ReviewAssignments:     obs.ReviewAssignments,
 		RecordsDatabase:       obs.RecordsDatabase,
 		FolderDatabase:        obs.FolderDatabase,
@@ -193,7 +194,7 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session, profileID str
 		ApprovalPosture:       src.Profiles.ProjectApprovalPosture(ctx, sess),
 		CommandExternalHidden: src.Profiles.CommandExternalHidden(),
 		DeniedRecordKinds:     denied,
-		RecordsUnreadable:     !rulesRead || frameErr != nil,
+		RecordsGap:            recordsGap(rulesRead, frameErr),
 		ReviewAssignments:     topology.ReviewAssignments,
 		RecordsDatabase:       databases.RecordsOperand(),
 		FolderDatabase:        databases.ListsFolder(),
@@ -259,4 +260,16 @@ func isRepo(path string) bool {
 	}
 	_, ok := gitrepo.Discover(path)
 	return ok
+}
+
+func recordsGap(rulesRead bool, frame error) prompts.RecordsGap {
+	switch {
+	case !rulesRead:
+		return prompts.RecordRulesUnread
+	case errors.Is(frame, workercontext.ErrAssignmentEnded):
+		return prompts.RecordsAssignmentEnded
+	case frame != nil:
+		return prompts.RecordsUnread
+	}
+	return ""
 }

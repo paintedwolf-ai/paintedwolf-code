@@ -619,23 +619,35 @@ func renderWorkerRunnerCapabilities(ctx context.Context, s *Stock, sum *Cartesia
 	return nil
 }
 
-// The records are withheld, and said to be, when their rules cannot be read.
-func renderUnreadableRecordRules(ctx context.Context, s *Stock, sum *CartesianSummary) error {
-	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles: s.Profiles, Schemas: s.Schemas, RootCount: 1,
-		DeniedRecordKinds: recordrelations.AllKinds(), RecordsUnreadable: true,
-	}, prompts.TurnProjection{ProfileID: "implement", Declared: true})
-	if err != nil {
-		return err
+// The records are missing, and said to be, for each reason that is no rule.
+func renderRecordGaps(ctx context.Context, s *Stock, sum *CartesianSummary) error {
+	command, ok := s.Schemas.Tools["command"]
+	if !ok {
+		return errors.New("command schema is unavailable")
 	}
-	vars, err := prompts.Vars(reader, nil)
-	if err != nil {
-		return err
+	for gap, denied := range map[prompts.RecordsGap]map[recordrelations.Kind]bool{
+		prompts.RecordRulesUnread:      recordrelations.AllKinds(),
+		prompts.RecordsUnread:          nil,
+		prompts.RecordsAssignmentEnded: nil,
+	} {
+		reader, err := prompts.NewReader(prompts.HostFacts{
+			Profiles: s.Profiles, Schemas: s.Schemas, RootCount: 1, DeniedRecordKinds: denied, RecordsGap: gap,
+		}, prompts.TurnProjection{
+			ProfileID: "implement", Offered: []string{"command"},
+			ProjectedSchemas: map[string]map[string]any{"command": command.ArgsSchema},
+		})
+		if err != nil {
+			return err
+		}
+		vars, err := prompts.Vars(reader, nil)
+		if err != nil {
+			return err
+		}
+		if _, err := s.Engine().Render(ctx, "partials/workspace-roots.md", vars); err != nil {
+			return err
+		}
+		sum.markCase("session records missing: " + string(gap))
 	}
-	if _, err := s.Engine().Render(ctx, "partials/workspace-roots.md", vars); err != nil {
-		return err
-	}
-	sum.markCase("record rules that cannot be read")
 	return nil
 }
 

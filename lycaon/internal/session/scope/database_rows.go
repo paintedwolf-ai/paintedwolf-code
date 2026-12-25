@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -17,7 +18,9 @@ import (
 type DatabaseWorkers interface {
 	// The last argument names a settled job to review; empty selects the
 	// child's current job.
-	DatabaseAssignment(ctx context.Context, project, parent, child, settled string) (string, int64, api.WorkerStatus, bool)
+	// Without an active job the error is workercontext.ErrAssignmentEnded; any
+	// other is a read that failed.
+	DatabaseAssignment(ctx context.Context, project, parent, child, settled string) (string, int64, api.WorkerStatus, error)
 }
 
 func (m *Service) BindDatabaseWorkers(workers DatabaseWorkers) {
@@ -42,41 +45,50 @@ func (a databaseAssignment) settledJob() string {
 	return ""
 }
 
-func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session, settled string) (databaseAssignment, bool) {
+func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session, settled string) (databaseAssignment, error) {
 	resolver, ok := m.store.(interface {
 		ResolveEffectiveMode(context.Context, string) (store.RootAuthority, error)
 	})
 	if !ok {
-		return databaseAssignment{}, false
+		return databaseAssignment{}, workspace.ErrUnavailable
 	}
 	root, err := resolver.ResolveEffectiveMode(ctx, sess.ID)
 	if err != nil {
-		return databaseAssignment{}, false
+		return databaseAssignment{}, err
 	}
 	mode, err := root.WithModeIntent(nil)
-	if err != nil || sess.Mode != mode || (sess.RootSessionID != "" && sess.RootSessionID != root.RootSessionID) {
-		return databaseAssignment{}, false
+	if err != nil {
+		return databaseAssignment{}, err
+	}
+	if sess.Mode != mode || (sess.RootSessionID != "" && sess.RootSessionID != root.RootSessionID) {
+		return databaseAssignment{}, workspace.ErrUnavailable
 	}
 	assignment := databaseAssignment{owner: root.RootSessionID, mode: mode}
 	if !sess.IsWorkerChild() {
-		return assignment, root.RootSessionID == sess.ID
+		if root.RootSessionID != sess.ID {
+			return databaseAssignment{}, workspace.ErrUnavailable
+		}
+		return assignment, nil
 	}
 	if m.databaseViews.workers == nil {
-		return databaseAssignment{}, false
+		return databaseAssignment{}, workspace.ErrUnavailable
 	}
-	id, attempt, status, ok := m.databaseViews.workers.DatabaseAssignment(ctx, sess.ProjectID, sess.ParentSessionID, sess.ID, settled)
-	if !ok {
-		return databaseAssignment{}, false
+	id, attempt, status, err := m.databaseViews.workers.DatabaseAssignment(ctx, sess.ProjectID, sess.ParentSessionID, sess.ID, settled)
+	if err != nil {
+		return databaseAssignment{}, err
 	}
 	if job := workercontext.Job(ctx); job != "" && job != id {
-		return databaseAssignment{}, false
+		return databaseAssignment{}, workercontext.ErrAssignmentEnded
 	}
 	parent, err := m.store.Get(ctx, root.RootSessionID)
-	if err != nil || parent == nil || parent.IsWorkerChild() || parent.Mode != mode || parent.ProjectID != sess.ProjectID || parent.OwnerPersonID != sess.OwnerPersonID {
-		return databaseAssignment{}, false
+	if err != nil {
+		return databaseAssignment{}, err
+	}
+	if parent == nil || parent.IsWorkerChild() || parent.Mode != mode || parent.ProjectID != sess.ProjectID || parent.OwnerPersonID != sess.OwnerPersonID {
+		return databaseAssignment{}, workspace.ErrUnavailable
 	}
 	assignment.id, assignment.attempt, assignment.status = id, attempt, status
-	return assignment, true
+	return assignment, nil
 }
 
 func (a databaseAssignment) bind(ctx context.Context, session, profile string) context.Context {

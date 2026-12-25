@@ -12,9 +12,9 @@ Workspace folders
 Session records
   • On {% for subject in records_database.Subjects %}{% if not forloop.First %}{% if forloop.Last %} and {% else %}, {% endif %}{% endif %}{{ subject }}{% endfor %}
     {% include "partials/database-operand.md" with database=records_database %}
-{% elif records_unreadable %}
+{% elif records_gap %}
 Session records
-  • Not available now: the host could not read them or their rules.
+  • Not available now: {% if records_gap == "assignment_ended" %}your assignment is no longer active.{% else %}the host could not read them or their rules.{% endif %}
 {% endif %}
 {% if root_count > 0 %}
 Use supplied paths directly. The host allows, requests approval or refuses with `Code:`. Don’t request pasted files.

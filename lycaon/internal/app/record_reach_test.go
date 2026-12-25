@@ -51,8 +51,8 @@ func TestRecordReachFollowsProfileAndRulesInTheComposedApplication(t *testing.T)
 			for _, profile := range profiles {
 				host, err := app.Sessions.Manager.ReaderFacts.HostFacts(t.Context(), sess, profile.ID)
 				testutil.FailErr(t, "resolve reader facts of "+profile.ID, err)
-				if host.RecordsUnreadable {
-					t.Errorf("%s: readable records are reported as unreadable", profile.ID)
+				if host.RecordsGap != "" {
+					t.Errorf("%s: readable records are reported as %q", profile.ID, host.RecordsGap)
 				}
 				if !profile.ToolAllowed("command") {
 					if host.RecordsDatabase != "" || host.FolderDatabase {
@@ -73,8 +73,8 @@ func TestRecordReachFollowsProfileAndRulesInTheComposedApplication(t *testing.T)
 	testutil.FailErr(t, "close the databases", app.Sessions.Manager.Workspace.CloseDatabases())
 	host, err := app.Sessions.Manager.ReaderFacts.HostFacts(t.Context(), sess, prompts.CoordinatorProfileID)
 	testutil.FailErr(t, "resolve reader facts without databases", err)
-	if !host.RecordsUnreadable || host.RecordsDatabase != "" {
-		t.Errorf("closed databases: unreadable %t, records at %q", host.RecordsUnreadable, host.RecordsDatabase)
+	if host.RecordsGap != prompts.RecordsUnread || host.RecordsDatabase != "" {
+		t.Errorf("closed databases: gap %q, records at %q", host.RecordsGap, host.RecordsDatabase)
 	}
 }
 

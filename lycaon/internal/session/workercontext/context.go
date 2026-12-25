@@ -3,11 +3,16 @@ package workercontext
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// ErrAssignmentEnded is a worker whose job was canceled, replaced or left
+// without a live lease.
+var ErrAssignmentEnded = errors.New("worker assignment is no longer active")
 
 type workerJobContextKey struct{}
 

@@ -46,8 +46,8 @@ func (fixedJobs) List(context.Context, string, ...api.WorkerStatus) ([]api.Worke
 	return nil, nil
 }
 
-func (fixedJobs) DatabaseAssignment(context.Context, string, string, string, string) (string, int64, api.WorkerStatus, bool) {
-	return "", 0, "", false
+func (fixedJobs) DatabaseAssignment(context.Context, string, string, string, string) (string, int64, api.WorkerStatus, error) {
+	return "", 0, "", workercontext.ErrAssignmentEnded
 }
 
 func (q fixedJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {

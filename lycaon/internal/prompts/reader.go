@@ -47,9 +47,8 @@ type HostFacts struct {
 	SpawnAllowlist []string
 	// DeniedRecordKinds holds record kinds denied by policy rules for this session.
 	DeniedRecordKinds map[recordrelations.Kind]bool
-	// RecordsUnreadable reports that the session records or their rules could
-	// not be read, so that they are withheld without a rule saying so.
-	RecordsUnreadable bool
+	// RecordsGap is why the session records are missing without a rule saying so.
+	RecordsGap RecordsGap
 	// ReviewAssignments are the reviews a worker holds. They decide whether it
 	// can have rows of the relations about them.
 	ReviewAssignments map[string]bool
@@ -109,8 +108,8 @@ type readerView struct {
 	// ReadableTables are the tables the reader can query with sqlite3.
 	ReadableTables  []string
 	RecordsDatabase string
-	// RecordsUnreadable reports records withheld because of a failed read.
-	RecordsUnreadable bool
+	// RecordsGap is set only for a reader who could query records without it.
+	RecordsGap RecordsGap
 	// PythonRuntime reports a Python runtime that can open the databases.
 	PythonRuntime bool
 	Held          map[string]bool
@@ -219,13 +218,14 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		reachable = readerProfileHeldSet(profile, toolNameSet(slices.Concat(offered, requestable)), effects, host.CommandExternalHidden)
 	}
 	var readable []string
+	var gap RecordsGap
 	if toolcontract.CommandLanguageReachable("sqlite3", held) {
-		reach := sandbox.ProfileReach(profile, nil, host.DeniedRecordKinds, nil,
-			recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker, ReviewAssignments: host.ReviewAssignments})
-		readable = readableTables(reach, map[recordrelations.Database]bool{
+		topology := recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker, ReviewAssignments: host.ReviewAssignments}
+		readable = readableTables(sandbox.ProfileReach(profile, nil, host.DeniedRecordKinds, nil, topology), map[recordrelations.Database]bool{
 			recordrelations.RootDatabase:    host.FolderDatabase,
 			recordrelations.RecordsDatabase: host.RecordsDatabase != "",
 		})
+		gap = host.RecordsGap.forReader(profile, host.DeniedRecordKinds, topology)
 	}
 	mode := surfacecatalog.ExecutionMode(surfaceID)
 	facts, factTools, effectiveSchemas, readerBindings, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects, readable)
@@ -255,14 +255,14 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		ReadableTables:  readable,
 		RecordsDatabase: host.RecordsDatabase,
 
-		RecordsUnreadable: host.RecordsUnreadable,
-		PythonRuntime:     host.PythonServices.Runtime,
-		Held:              held,
-		Reachable:         reachable,
-		Mints:             evidenceMints(held),
-		Facts:             facts,
-		FactTools:         factTools,
-		Schemas:           schemas,
+		RecordsGap:    gap,
+		PythonRuntime: host.PythonServices.Runtime,
+		Held:          held,
+		Reachable:     reachable,
+		Mints:         evidenceMints(held),
+		Facts:         facts,
+		FactTools:     factTools,
+		Schemas:       schemas,
 	}
 	fingerprint, err := view.fingerprint()
 	if err != nil {

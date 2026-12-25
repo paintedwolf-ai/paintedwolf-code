@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -144,15 +145,18 @@ func (q *investigationAssignments) InvestigationTasks(ctx context.Context, proje
 // DatabaseAssignment projects only durable identity, without hydrating a
 // task, its evidence, or any result data in the project registry guard. An
 // empty settled job selects the child's current one.
-func (r *TaskReads) DatabaseAssignment(ctx context.Context, project, parent, child, settled string) (id string, attempt int64, status api.WorkerStatus, ok bool) {
+func (r *TaskReads) DatabaseAssignment(ctx context.Context, project, parent, child, settled string) (id string, attempt int64, status api.WorkerStatus, err error) {
 	if r == nil || r.store == nil {
-		return "", 0, "", false
+		return "", 0, "", workspace.ErrUnavailable
 	}
 	row, ok, err := r.store.databaseJob(ctx, r.store.queries, project, parent, child, settled)
-	if err != nil || !ok {
-		return "", 0, "", false
+	if err != nil {
+		return "", 0, "", err
 	}
-	return row.ID, row.Attempt, api.WorkerStatus(row.Status), true
+	if !ok {
+		return "", 0, "", workercontext.ErrAssignmentEnded
+	}
+	return row.ID, row.Attempt, api.WorkerStatus(row.Status), nil
 }
 
 // Work belongs to the child's current job. A finished round is read by its own

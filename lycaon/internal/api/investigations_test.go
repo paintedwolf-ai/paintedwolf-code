@@ -435,9 +435,9 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 
 type changedDatabaseAttempt struct{ *worker.TaskReads }
 
-func (q changedDatabaseAttempt) DatabaseAssignment(ctx context.Context, project, parent, child, settled string) (string, int64, wire.WorkerStatus, bool) {
-	id, attempt, status, ok := q.TaskReads.DatabaseAssignment(ctx, project, parent, child, settled)
-	return id, attempt + 1, status, ok
+func (q changedDatabaseAttempt) DatabaseAssignment(ctx context.Context, project, parent, child, settled string) (string, int64, wire.WorkerStatus, error) {
+	id, attempt, status, err := q.TaskReads.DatabaseAssignment(ctx, project, parent, child, settled)
+	return id, attempt + 1, status, err
 }
 
 func TestDatabaseWorkerRechecksParentAndAttemptBeforePublication(t *testing.T) {

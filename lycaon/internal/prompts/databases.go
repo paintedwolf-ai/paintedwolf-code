@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
@@ -57,6 +58,30 @@ type DatabaseCandidate struct {
 type DatabaseClaim struct {
 	Operand         string
 	Index, Writable bool
+}
+
+// RecordsGap says why a session has no records to query although no rule
+// withholds them.
+type RecordsGap string
+
+const (
+	// RecordRulesUnread withholds every kind until the rules can be read.
+	RecordRulesUnread RecordsGap = "rules_unread"
+	RecordsUnread     RecordsGap = "records_unread"
+	// RecordsAssignmentEnded is a worker whose job is no longer active.
+	RecordsAssignmentEnded RecordsGap = "assignment_ended"
+)
+
+// forReader drops the gap for a reader who could query no records without it.
+func (g RecordsGap) forReader(profile sandbox.ToolProfile, denied map[recordrelations.Kind]bool, topology recordrelations.Topology) RecordsGap {
+	if g == RecordRulesUnread {
+		denied = nil
+	}
+	reach := sandbox.ProfileReach(profile, nil, denied, nil, topology)
+	if len(recordrelations.Subjects(readableTables(reach, map[recordrelations.Database]bool{recordrelations.RecordsDatabase: true}))) == 0 {
+		return ""
+	}
+	return g
 }
 
 // RecordsClaim is the row of the session records. Subjects name what they hold
@@ -157,9 +182,9 @@ func projectDatabaseClaims(reader Reader, out map[string]any) {
 		out["workspace_roots"] = projected
 	}
 	delete(out, "records_database")
-	delete(out, "records_unreadable")
-	if reader.view.RecordsUnreadable && queriesDatabases(reader) {
-		out["records_unreadable"] = true
+	delete(out, "records_gap")
+	if reader.view.RecordsGap != "" && queriesDatabases(reader) {
+		out["records_gap"] = string(reader.view.RecordsGap)
 	}
 	if claim := recordsClaim(reader, projected); claim != nil {
 		out["records_database"] = *claim

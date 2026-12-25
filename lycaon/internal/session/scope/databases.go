@@ -84,9 +84,9 @@ func (m *Service) databaseFrame(ctx context.Context, sess *api.Session, profile 
 	if task != nil && task.Status == api.WorkerStatusComplete {
 		settled = task.ID
 	}
-	assignment, ok := m.databaseAssignment(ctx, sess, settled)
-	if !ok {
-		return nil, workspace.ErrUnavailable
+	assignment, err := m.databaseAssignment(ctx, sess, settled)
+	if err != nil {
+		return nil, err
 	}
 	if task != nil {
 		if task.ID == "" || task.ID != assignment.id || int64(task.Attempt) != assignment.attempt || task.Status != assignment.status || assignment.mode == api.SessionModeAsk {
@@ -147,8 +147,8 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 		if err != nil || current == nil || current.ProjectID != p.ID {
 			return nil, workspace.ErrUnavailable
 		}
-		active, found := m.databaseAssignment(ctx, current, assignment.settledJob())
-		if !found || active != assignment || current.ParentSessionID != parent {
+		active, err := m.databaseAssignment(ctx, current, assignment.settledJob())
+		if err != nil || active != assignment || current.ParentSessionID != parent {
 			return nil, workspace.ErrStale
 		}
 		if caller := sandbox.ScopeTokensFromContext(ctx); sandbox.SessionIDFromContext(ctx) == actor && caller != (sandbox.ScopeTokens{}) && (caller.Self != profile || caller.Job != active.id) {
