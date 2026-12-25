@@ -163,29 +163,46 @@ func verifyReopenedStagedRecovery(t *testing.T, ctx context.Context, storeDir, w
 
 func recallCompactedRecord(t *testing.T, h *Harness, ownerCtx context.Context, sess *wire.Session, workspace string, throughOrd int64, messageID, wantHandle string) recall.HistoryEntry {
 	t.Helper()
-	rawRecall, err := h.ToolRegistry.Run(
-		ownerCtx,
-		recall.ToolName,
-		map[string]any{
-			"history": map[string]any{
-				"through_ord": throughOrd,
-				"message_id":  messageID,
-				"format":      "record",
-			},
-		},
-		h.CoordinatorToolContext(t, ownerCtx, sess, workspace),
-	)
-	testutil.FailErr(t, "recall compacted source", err)
-	var recalled recall.Result
-	testutil.FailErr(t, "decode recall result", json.Unmarshal([]byte(rawRecall), &recalled))
-	if recalled.Resolution != recall.ResolutionMatched || recalled.History == nil || len(recalled.History.Entries) != 1 {
-		t.Fatalf("recall did not match compacted source %s: %+v", messageID, recalled)
+	var full strings.Builder
+	var first recall.HistoryEntry
+	offset := 0
+	for page := 0; page < 4; page++ {
+		args := map[string]any{
+			"through_ord": throughOrd,
+			"message_id":  messageID,
+			"format":      "record",
+		}
+		if offset > 0 {
+			args["offset"] = offset
+		}
+		rawRecall, err := h.ToolRegistry.Run(
+			ownerCtx,
+			recall.ToolName,
+			map[string]any{"history": args},
+			h.CoordinatorToolContext(t, ownerCtx, sess, workspace),
+		)
+		testutil.FailErr(t, "recall compacted source", err)
+		var recalled recall.Result
+		testutil.FailErr(t, "decode recall result", json.Unmarshal([]byte(rawRecall), &recalled))
+		if recalled.Resolution != recall.ResolutionMatched || recalled.History == nil || len(recalled.History.Entries) != 1 {
+			t.Fatalf("recall did not match compacted source %s: %+v", messageID, recalled)
+		}
+		entry := recalled.History.Entries[0]
+		if entry.MessageID != messageID || !slices.Contains(entry.Handles, wantHandle) {
+			t.Fatalf("recall entry mismatch for %s (%s): got id=%q handles=%v", messageID, wantHandle, entry.MessageID, entry.Handles)
+		}
+		if page == 0 {
+			first = entry
+		}
+		full.WriteString(entry.Content)
+		if recalled.History.NextOffset == nil {
+			first.Content = full.String()
+			return first
+		}
+		offset = *recalled.History.NextOffset
 	}
-	entry := recalled.History.Entries[0]
-	if entry.MessageID != messageID || !slices.Contains(entry.Handles, wantHandle) {
-		t.Fatalf("recall entry mismatch for %s (%s): got id=%q handles=%v", messageID, wantHandle, entry.MessageID, entry.Handles)
-	}
-	return entry
+	t.Fatalf("recall pagination did not finish for %s (runes=%d)", messageID, first.Runes)
+	return first
 }
 
 func verifyRecalledRetainedSource(t *testing.T, h *Harness, ownerCtx context.Context, sess *wire.Session, workspace string, cont *messageview.Continuation) {
