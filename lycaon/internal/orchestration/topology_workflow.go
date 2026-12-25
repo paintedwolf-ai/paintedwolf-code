@@ -40,5 +40,9 @@ func (o *OrchestratorImpl) markTopologyPatternComplete(
 	if runID == "" {
 		return nil
 	}
-	return o.workflows.Topology.MarkTopologyStageComplete(ctx, runID, stage, output, designForkCriterion)
+	if err := o.workflows.Topology.RecordTopologyStages(ctx, runID, map[string]string{stage: output}, designForkCriterion); err != nil {
+		return err
+	}
+	_, err := o.workflows.Topology.TryAutoAdvance(ctx, runID)
+	return err
 }

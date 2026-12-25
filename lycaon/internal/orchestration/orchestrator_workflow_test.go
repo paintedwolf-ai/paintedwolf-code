@@ -2,6 +2,7 @@ package orchestration_test
 
 import (
 	"context"
+	"errors"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/workflow/workflowtest"
@@ -30,22 +31,37 @@ import (
 	workflowblueprintfiles "github.com/lycaon/lycaon/internal/workflow/blueprintfiles"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type spyWorkflowRuns struct {
-	inner     *workflow.RunManager
-	afterMark func(ctx context.Context, runID, stage, output string)
+	inner           *workflow.RunManager
+	afterMark       func(ctx context.Context, runID, stage, output string)
+	failNextAdvance error
+	recordCalls     int
 }
 
-func (s *spyWorkflowRuns) MarkTopologyStageComplete(ctx context.Context, runID, stage, output, designForkCriterion string) error {
-	if err := s.inner.Phases.MarkTopologyStageComplete(ctx, runID, stage, output, designForkCriterion); err != nil {
+func (s *spyWorkflowRuns) RecordTopologyStages(ctx context.Context, runID string, outputs map[string]string, designForkCriterion string) error {
+	s.recordCalls++
+	if err := s.inner.Phases.RecordTopologyStages(ctx, runID, outputs, designForkCriterion); err != nil {
 		return err
 	}
 	if s.afterMark != nil {
-		s.afterMark(ctx, runID, stage, output)
+		for stage, output := range outputs {
+			s.afterMark(ctx, runID, stage, output)
+		}
 	}
 	return nil
+}
+
+func (s *spyWorkflowRuns) TryAutoAdvance(ctx context.Context, runID string) (*api.WorkflowRun, error) {
+	if s.failNextAdvance != nil {
+		err := s.failNextAdvance
+		s.failNextAdvance = nil
+		return nil, err
+	}
+	return s.inner.Phases.TryAutoAdvance(ctx, runID)
 }
 
 func (s *spyWorkflowRuns) AssertRunnable(ctx context.Context, runID string) error {
@@ -353,5 +369,103 @@ func TestCanceledWorkflowRunEndsItsTopologyStatus(t *testing.T) {
 	testutil.FailErr(t, "read canceled workflow status", err)
 	if after.Active || after.Phase != string(api.WorkflowRunStatusCanceled) {
 		t.Fatalf("canceled workflow still presents an executable phase: %+v", after)
+	}
+}
+
+func TestBugbashWaveAdvanceFailurePreservesAllHuntStagesAndContinuesToTriage(t *testing.T) {
+	ctx := t.Context()
+	rec := &recordingWorkers{order: make([]string, 0, 8)}
+	injected := errors.New("transient read failure after hunt wave")
+	spy := &spyWorkflowRuns{failNextAdvance: injected}
+	orch, wfMgr, sessMgr, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, spy)
+	sess := createOrchestrateSession(t, sqlDB, sessMgr, dir)
+
+	wfRun, err := wfMgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "check bugs",
+	})
+	testutil.FailErr(t, "StartHuman bugbash", err)
+
+	req := orchestration.RunRequest{
+		SessionID: sess.ID, WorkflowID: "bugbash", WorkflowVersion: "1.1.1",
+		Input: map[string]any{
+			"project_dir": dir, "project_id": testdbseed.DefaultProjectID,
+			"workflow_run_id": wfRun.ID, "workflow_id": "bugbash", "workflow_version": "1.1.1",
+		},
+	}
+	if _, runErr := orch.Run(ctx, req); !errors.Is(runErr, injected) {
+		t.Fatalf("first bugbash Run err = %v, want %v", runErr, injected)
+	}
+	if spy.recordCalls != 1 {
+		t.Fatalf("RecordTopologyStages calls after 3-stage wave = %d, want 1", spy.recordCalls)
+	}
+	held, err := wfMgr.Store.Runs.Get(ctx, wfRun.ID)
+	testutil.FailErr(t, "get held run", err)
+	if held.CurrentPhase != "hunt" {
+		t.Fatalf("phase after failed wave advance = %s, want hunt", held.CurrentPhase)
+	}
+	vars, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, wfRun.ID)
+	testutil.FailErr(t, "get scaffold vars after failed wave advance", err)
+	for _, stage := range []string{"hunt_correctness", "hunt_edges", "hunt_races"} {
+		if !runstate.TopologyStageComplete(vars, stage) {
+			t.Fatalf("stage %s missing from topology_stages after failed wave advance: %v", stage, vars["topology_stages"])
+		}
+	}
+
+	advanced, err := wfMgr.Phases.TryAutoAdvance(ctx, wfRun.ID)
+	testutil.FailErr(t, "ordinary TryAutoAdvance to triage", err)
+	if advanced.CurrentPhase != "triage" {
+		t.Fatalf("phase after ordinary advance = %s, want triage", advanced.CurrentPhase)
+	}
+
+	_, err = orch.Run(ctx, req)
+	testutil.FailErr(t, "resume bugbash pipeline at triage", err)
+	finalRun, err := wfMgr.Store.Runs.Get(ctx, wfRun.ID)
+	testutil.FailErr(t, "get final bugbash run", err)
+	if finalRun.CurrentPhase != "expand" {
+		t.Fatalf("final bugbash phase = %s, want expand", finalRun.CurrentPhase)
+	}
+	if len(rec.order) != 4 {
+		t.Fatalf("total stages dispatched = %d (%v), want 4 (hunt must not re-run)", len(rec.order), rec.order)
+	}
+}
+
+func TestFanOutAdvanceFailurePreservesStageAndAdvancesWithoutRerun(t *testing.T) {
+	ctx := t.Context()
+	rec := &recordingWorkers{order: make([]string, 0, 8)}
+	injected := errors.New("transient read failure after fan_out")
+	spy := &spyWorkflowRuns{failNextAdvance: injected}
+	orch, wfMgr, sessMgr, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, spy)
+	sess := createOrchestrateSession(t, sqlDB, sessMgr, dir)
+
+	wfRun, err := wfMgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "options", WorkflowVersion: "1.0.1", Request: "pick an architecture",
+	})
+	testutil.FailErr(t, "StartHuman options", err)
+
+	req := orchestration.RunRequest{
+		SessionID: sess.ID, WorkflowID: "options", WorkflowVersion: "1.0.1",
+		Input: map[string]any{
+			"project_dir": dir, "project_id": testdbseed.DefaultProjectID,
+			"workflow_run_id": wfRun.ID, "workflow_id": "options", "workflow_version": "1.0.1",
+		},
+	}
+	if _, runErr := orch.Run(ctx, req); !errors.Is(runErr, injected) {
+		t.Fatalf("options fan_out Run err = %v, want %v", runErr, injected)
+	}
+	held, err := wfMgr.Store.Runs.Get(ctx, wfRun.ID)
+	testutil.FailErr(t, "get held options run", err)
+	if held.CurrentPhase != "explore" {
+		t.Fatalf("phase after failed fan_out advance = %s, want explore", held.CurrentPhase)
+	}
+	vars, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, wfRun.ID)
+	testutil.FailErr(t, "get options scaffold vars", err)
+	if !runstate.TopologyStageComplete(vars, orchestration.TopologyBindStageFanOut) {
+		t.Fatalf("fan_out missing from topology_stages: %v", vars["topology_stages"])
+	}
+
+	advanced, err := wfMgr.Phases.TryAutoAdvance(ctx, wfRun.ID)
+	testutil.FailErr(t, "ordinary TryAutoAdvance after fan_out", err)
+	if advanced.CurrentPhase == "explore" {
+		t.Fatalf("options run stayed in explore after ordinary advance")
 	}
 }
