@@ -261,7 +261,6 @@ func TestAnAnswerThatWasRecordedInPartIsCompletedByTheNext(t *testing.T) {
 		{WorkerID: own.WorkerID, Seq: report.Seq, Recipient: inject.RecipientCoordinator, Outcome: assembly.MessageQueried},
 		{WorkerID: f.workerID, Seq: instruction.Seq, Recipient: inject.RecipientWorker, Outcome: assembly.MessagePresented},
 	}
-	kept := 0
 	for refused := range received {
 		_, err := f.db.ExecContext(t.Context(), `DELETE FROM worker_message_reads`)
 		testutil.FailErr(t, "forget the reads", err)
@@ -278,13 +277,11 @@ func TestAnAnswerThatWasRecordedInPartIsCompletedByTheNext(t *testing.T) {
 		if _, read := reads[missing.seq]; read {
 			t.Errorf("the refused %s read stands: %+v", refused, reads)
 		}
-		first := map[workerrecords.ReadSource]workerrecords.MessageRead{}
 		for source, message := range received {
 			reads, err := f.records.Messages.Reads(t.Context(), message.actor, message.worker, "child")
 			testutil.FailErr(t, "reads of the first answer", err)
 			if read, ok := reads[message.seq]; ok {
-				first[source] = read
-				kept++
+				t.Errorf("refusing %s left %s read recorded: %+v", refused, source, read)
 			}
 		}
 		testutil.FailErr(t, "record the next answer", f.delivery.CommitMessages(t.Context(), "child", "second", pending))
@@ -295,13 +292,7 @@ func TestAnAnswerThatWasRecordedInPartIsCompletedByTheNext(t *testing.T) {
 			if got.Source != source {
 				t.Errorf("after a refused %s read, message %d was read by %q, want %q", refused, message.seq, got.Source, source)
 			}
-			if was, ok := first[source]; ok && got != was {
-				t.Errorf("the next answer changed the read %+v to %+v", was, got)
-			}
 		}
-	}
-	if kept == 0 {
-		t.Error("no answer was recorded in part")
 	}
 }
 
@@ -381,9 +372,9 @@ func TestWorkerWithOwnWorkersReceivesBothSidesAndCommitsBoth(t *testing.T) {
 func TestCommitMessagesRollsBackFirstSideWhenSecondFails(t *testing.T) {
 	f := newDeliveryFixture(t)
 	now := timelayout.Format(time.Now().UTC())
-	testdbseed.InsertSession(t, f.db, "grandchild", testdbseed.DefaultProjectID)
-	_, err := f.db.ExecContext(t.Context(), `UPDATE sessions SET parent_session_id = 'child' WHERE id = 'grandchild'`)
-	testutil.FailErr(t, "link grandchild", err)
+	_, err := f.db.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, created_at, activity_at, updated_at, root_session_id, mode)
+		VALUES ('grandchild', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'child', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now, now, now)
+	testutil.FailErr(t, "insert grandchild", err)
 	coordinating := workerrecords.Actor{SessionID: "child", Role: workerrecords.RoleCoordinator, PrincipalID: "child"}
 	grandchild := workerrecords.Actor{SessionID: "grandchild", Role: workerrecords.RoleWorker, PrincipalID: "grandchild"}
 	own, err := f.records.CreateWorker(t.Context(), coordinating, workerrecords.Op{ID: "create-gc"}, workerrecords.WorkerSpec{
@@ -437,9 +428,9 @@ func TestCommitMessagesRollsBackFirstSideWhenSecondFails(t *testing.T) {
 func TestPrepareMessagesSharesOneRequestBudgetFairlyAcrossBothSides(t *testing.T) {
 	f := newDeliveryFixture(t)
 	now := timelayout.Format(time.Now().UTC())
-	testdbseed.InsertSession(t, f.db, "grandchild", testdbseed.DefaultProjectID)
-	_, err := f.db.ExecContext(t.Context(), `UPDATE sessions SET parent_session_id = 'child' WHERE id = 'grandchild'`)
-	testutil.FailErr(t, "link grandchild", err)
+	_, err := f.db.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, created_at, activity_at, updated_at, root_session_id, mode)
+		VALUES ('grandchild', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'child', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now, now, now)
+	testutil.FailErr(t, "insert grandchild", err)
 	coordinating := workerrecords.Actor{SessionID: "child", Role: workerrecords.RoleCoordinator, PrincipalID: "child"}
 	grandchild := workerrecords.Actor{SessionID: "grandchild", Role: workerrecords.RoleWorker, PrincipalID: "grandchild"}
 	own, err := f.records.CreateWorker(t.Context(), coordinating, workerrecords.Op{ID: "create-gc-budget"}, workerrecords.WorkerSpec{
