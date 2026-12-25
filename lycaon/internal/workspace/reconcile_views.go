@@ -360,6 +360,10 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool
 		return false, nil
 	}
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+	if errors.Is(err, os.ErrNotExist) {
+		// Without its record nothing says where the branch belongs.
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
