@@ -56,8 +56,9 @@ func verdict(ctx context.Context, langName, filename string, src []byte) Report 
 		return Report{Status: StatusUnsupported}
 	}
 	return processVerdicts.report(ctx, verdictKey{entry.Name, sha256.Sum256(src)}, func() Report {
-		// Someone waits for the answer. One file holds a processor at a time, so
-		// results with many files take turns.
+		// One file holds a processor at a time, so results with many files take turns.
+		// An edit or a landing waits for few parses: a look asks for no more at once
+		// than there are places.
 		release, err := backgroundwork.Process().Acquire(ctx, backgroundwork.Request{
 			Priority: backgroundwork.PriorityInteractive, Resources: []backgroundwork.Resource{backgroundwork.ResourceCPU},
 		})

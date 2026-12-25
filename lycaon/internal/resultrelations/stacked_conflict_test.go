@@ -6,10 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/overlayplan"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -83,8 +82,7 @@ func TestAResultThatConflictsWithItsLandedBaseCanBeSettled(t *testing.T) {
 				testutil.FailErr(t, "preview", preview(h, t, child))
 				theirs := "package changed // " + file + ", someone else\n"
 				write(t, filepath.Join(h.roots["root-a"], file), theirs)
-				var reject *toolrejection.ToolReject
-				if err := land(h, t, child, "main.go"); !errors.As(err, &reject) || reject.Code == policycode.OverlayPromoteNotPending {
+				if err := land(h, t, child, "main.go"); !errors.Is(err, checkpoint.ErrStalePreviewTargetChanged) {
 					t.Fatalf("landing over a change of %s that nobody saw: %v", file, err)
 				}
 				got, err := os.ReadFile(filepath.Join(h.roots["root-a"], file))

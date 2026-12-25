@@ -2,6 +2,7 @@ package board
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/packboard"
@@ -73,7 +74,7 @@ func BuildBoardSummary(snap api.BoardSnapshot) string {
 	}
 	if conflicts > 0 {
 		parts = append(parts, fmt.Sprintf("%d path(s) in conflict", conflicts))
-	} else if merges[api.WorkerMergeStatusPending] > 0 || merges[api.WorkerMergeStatusRebasing] > 0 {
+	} else if slices.ContainsFunc(api.AllWorkerMergeStatusValues(), func(s api.WorkerMergeStatus) bool { return s.IsUnclaimed() && merges[s] > 0 }) {
 		parts = append(parts, "promote or reject pending overlays")
 	}
 	return strings.Join(parts, ". ") + "."

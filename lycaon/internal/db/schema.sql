@@ -2385,7 +2385,11 @@ CREATE INDEX IF NOT EXISTS idx_worker_jobs_lease
     ON worker_jobs(status, lease_expires_at);
 -- Completed overlays awaiting promotion restore their drafts at startup.
 CREATE INDEX IF NOT EXISTS idx_worker_jobs_pending_overlay
-    ON worker_jobs(created_at, id) WHERE status = 'complete' AND merge_status = 'pending';
+    ON worker_jobs(created_at, id) WHERE status = 'complete' AND merge_status IN (
+        -- codegen:WorkerMergeStatus.unclaimed:start
+        'pending', 'rebasing'
+        -- codegen:WorkerMergeStatus.unclaimed:end
+    );
 
 -- Durable waits are the source of truth for a parked agent turn. The partial
 -- unique index makes replacing a wait atomic and recovery unambiguous.

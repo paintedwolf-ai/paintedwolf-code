@@ -302,7 +302,7 @@ func (l *Lineage) walk(starts []string, self string) (Line, error) {
 			block = BlockLanding
 		case carried.Status.IsRefused():
 			block = BlockRefused
-		case carried.Status == api.WorkerMergeStatusPending, carried.Status == api.WorkerMergeStatusRebasing:
+		case carried.Status.IsUnclaimed():
 			line.Checkpoints = append(line.Checkpoints, checkpointID)
 			if !slices.ContainsFunc(line.Unlanded, func(r Result) bool { return r.JobID == carried.JobID }) {
 				line.Unlanded = append(line.Unlanded, carried)

@@ -49,6 +49,27 @@ func TestReconcileProjectSandboxesRetainsActiveWriteSandboxes(t *testing.T) {
 	}
 }
 
+// The kept changes of a round that failed stay on disk until they landed or were
+// refused, whatever holds them up.
+func TestReconcileProjectSandboxesRetainsEveryOpenResult(t *testing.T) {
+	for _, status := range api.AllWorkerMergeStatusValues() {
+		t.Run(string(status), func(t *testing.T) {
+			sandboxRoot, primary := t.TempDir(), t.TempDir()
+			tree := enginepaths.JobBranchDir(sandboxRoot, primary, "failed")
+			testutil.FailErr(t, "create the tree", os.MkdirAll(tree, 0o755))
+			tasks := []api.WorkerTask{{
+				ID: "failed", Status: api.WorkerStatusFailed, WorkspaceRoot: tree, WorkspaceOverlayPath: tree,
+				Scope: writeScope(), MergeStatus: status,
+			}}
+			removed, err := worker.ReconcileProjectSandboxes(t.Context(), sandboxRoot, primary, nil, loadTasks(tasks), nil)
+			testutil.FailErr(t, "ReconcileProjectSandboxes", err)
+			if kept := removed == 0; kept != status.IsInFlight() {
+				t.Errorf("tree kept = %v, want %v", kept, status.IsInFlight())
+			}
+		})
+	}
+}
+
 func TestReconcileProjectSandboxesRetainsWorkersFromOtherProjectID(t *testing.T) {
 	sandboxRoot := t.TempDir()
 	primary := t.TempDir()

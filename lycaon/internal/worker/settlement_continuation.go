@@ -123,7 +123,7 @@ func (s *SQLStore) settleWorkerRoundTx(
 	if result.CompletionReport != nil {
 		legStatus = string(result.CompletionReport.LegStatus)
 	}
-	changedFiles := mergeStatus == api.WorkerMergeStatusPending
+	changedFiles := mergeStatus.IsUnclaimed()
 	resultSealed := !changedFiles || checkpointID != "" || overlayPath != ""
 
 	unhandled, err := q.CountWorkerUnhandledResults(ctx, w.ID)

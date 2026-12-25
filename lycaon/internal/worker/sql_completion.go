@@ -124,7 +124,7 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 				return JobCompletion{}, err
 			}
 		}
-		if mergeStatus != api.WorkerMergeStatusPending {
+		if !mergeStatus.IsUnclaimed() {
 			checkpointID = ""
 		}
 		next, err = s.settleWorkerRoundTx(ctx, tx, q, id, result, mergeStatus, overlayPath, checkpointID, completedAt)

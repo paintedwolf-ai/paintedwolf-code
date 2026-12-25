@@ -275,20 +275,13 @@ func dispositionFromTask(task *api.WorkerTask) string {
 	if raw := strings.TrimSpace(string(task.ResultDisposition)); raw != "" {
 		return normalizeResultDisposition(raw)
 	}
-	switch task.MergeStatus {
-	case api.WorkerMergeStatusMerged:
+	switch {
+	case task.MergeStatus == api.WorkerMergeStatusMerged:
 		return "landed"
-	case api.WorkerMergeStatusRejected:
+	case task.MergeStatus == api.WorkerMergeStatusRejected:
 		return "rejected"
-	case api.WorkerMergeStatusPending:
-		if task.EffectiveScope().IsWrite() && strings.TrimSpace(task.WorkspaceRoot) != "" {
-			return "pending"
-		}
-	case api.WorkerMergeStatusApplying,
-		api.WorkerMergeStatusRebasing,
-		api.WorkerMergeStatusOrphaned,
-		api.WorkerMergeStatusAborted:
-		return "none"
+	case task.MergeStatus.IsInFlight() && task.EffectiveScope().IsWrite() && strings.TrimSpace(task.WorkspaceRoot) != "":
+		return "pending"
 	}
 	return "none"
 }

@@ -99,7 +99,7 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) (
 		// Even asking what changed copies files into the view, and ending the round needs that room.
 		return keptChanges{unpublished: true}, nil
 	}
-	if _, status, _ := b.resolveWriteCompletionTarget(ctx, task, api.WorkerResult{}, settled); status != api.WorkerMergeStatusPending {
+	if _, status, _ := b.resolveWriteCompletionTarget(ctx, task, api.WorkerResult{}, settled); !status.IsUnclaimed() {
 		return keptChanges{}, nil
 	}
 	checkpointID, err := b.publishRound(ctx, task, settled)
@@ -201,7 +201,7 @@ func (b *BranchService) prepareCompletion(ctx context.Context, claimed *api.Work
 	overlayPath, checkpointID := "", ""
 	// Checkpoint-backed views publish directly; baseline-backed branches capture their delta.
 	// A budget-exceeded overlay stays unsealed for review.
-	if mergeStatus == api.WorkerMergeStatusPending && strings.TrimSpace(task.WorkspaceOverlayPath) == "" {
+	if mergeStatus.IsUnclaimed() && strings.TrimSpace(task.WorkspaceOverlayPath) == "" {
 		checkpointID, err = b.publishRound(ctx, task, settled)
 		if err != nil {
 			return branchCompletion{}, fmt.Errorf("worker %s: publish checkpoint: %w", task.ID, err)

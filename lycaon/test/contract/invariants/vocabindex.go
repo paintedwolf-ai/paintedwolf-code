@@ -207,3 +207,13 @@ func SortedMembers(raw []string) []string {
 	slices.Sort(out)
 	return out
 }
+
+// Unclaimed returns the states of a result that waits to land. Whether a result
+// waits is asked for all of them at once.
+func Unclaimed(r *Run) map[string]bool {
+	vocab, ok := Vocabularies(r.Corpus).ByName("WorkerMergeStatus")
+	if !ok || len(vocab.Groups["unclaimed"]) < 2 {
+		r.Fatalf("WorkerMergeStatus declares no group of states that wait to land")
+	}
+	return vocab.Groups["unclaimed"]
+}

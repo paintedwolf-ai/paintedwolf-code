@@ -2,6 +2,8 @@ package promotionstate
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"maps"
 	"slices"
 	"sync"
@@ -164,8 +166,12 @@ func (s *looks) serve(sessionID string) {
 			return
 		}
 		s.mu.Unlock()
-		if _, err := s.judge(s.life, open, open.Overlaps()); err == nil && s.republish != nil {
-			s.republish(s.life, open.Tasks[0].ProjectID, sessionID)
+		if _, err := s.judge(s.life, open, open.Overlaps()); err == nil {
+			if s.republish != nil {
+				s.republish(s.life, open.Tasks[0].ProjectID, sessionID)
+			}
+		} else if !errors.Is(err, context.Canceled) {
+			slog.WarnContext(s.life, "look at how results merge", "session_id", sessionID, "error", err)
 		}
 	}
 }

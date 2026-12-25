@@ -17,6 +17,8 @@ var (
 	workerReplyRequestsSQL []byte
 	//go:embed worker_assignment_state.sql
 	workerAssignmentStateSQL []byte
+	//go:embed open_results_index.sql
+	openResultsIndexSQL []byte
 )
 
 // WorkerRoundBrief records each worker round's brief. Existing rounds keep an
@@ -44,3 +46,7 @@ func WorkerReplyRequests() Part { return sqlPart(workerReplyRequestsSQL, 0) }
 // each worker's assignment readiness inputs once for all queue and notice
 // readers.
 func WorkerAssignmentState() Part { return sqlPart(workerAssignmentStateSQL, 0) }
+
+// OpenResultsIndex indexes every completed result that waits for the coordinator,
+// so results that conflict with their landed base are found with the others.
+func OpenResultsIndex() Part { return sqlPart(openResultsIndexSQL, recoveryStorageWriteBytes) }

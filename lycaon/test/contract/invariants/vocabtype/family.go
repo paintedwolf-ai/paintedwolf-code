@@ -32,5 +32,14 @@ var Family = invariants.Family{
 			},
 			Check: checkFieldProducersMeetConsumers,
 		},
+		{
+			Name:    "open-results-are-asked-for-as-a-group",
+			Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "WorkerMergeStatus")},
+			Exempt: []invariants.Exemption{
+				{Key: "internal/board/summary.go:BuildBoardSummary", Reason: "The headline gives each state its own label."},
+				{Key: "internal/guidance/coordinator_tool_banner.go:RenderOverlayRebaseConflictBanners", Reason: "The banner names the results that this landing put into conflict."},
+			},
+			Check: checkOpenResultGroup,
+		},
 	},
 }
