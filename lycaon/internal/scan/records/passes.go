@@ -165,17 +165,21 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 	sortPassesDesc(passes)
 	current := slices.IndexFunc(passes, func(pass scanbase.PassRecord) bool { return pass.Complete })
 	var rows []recordrelations.ScanStatusRow
-	var unrooted int64
+	var unrooted, unscanned int64
 	for _, folder := range scope.Folders {
 		ids, err := p.Passes.PassIDsWithoutRoots(ctx, folder.RootPath)
 		if err != nil {
 			return nil, nil, err
 		}
 		unrooted += int64(len(ids))
+		// A pass recorded without its roots may have scanned the folder.
+		if len(ids) == 0 && !inSomePass(folder, passes) {
+			unscanned++
+		}
 	}
 	gaps := unrecordedPassRoots(scope.ProjectID, unrooted)
 	if reqString(req, "pass_id") == "" && req.Reads("open_count") {
-		gaps = append(gaps, notStartedGap(scope.ProjectID, unscannedFolders(scope.Folders, passes))...)
+		gaps = append(gaps, notStartedGap(scope.ProjectID, unscanned)...)
 	}
 	for i, pass := range passes {
 		isCurrent, isLatest := boolInt64(i == current), boolInt64(i == 0)
@@ -186,13 +190,12 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 		if err != nil {
 			return nil, nil, err
 		}
-		missing := missingResults(pass, scans)
-		if missing > 0 && (pass.State == scanbase.PassStateRunning || req.Reads("open_count")) {
-			reason := recordrelations.ReasonSettling
-			if pass.State != scanbase.PassStateRunning {
-				reason = recordrelations.ReasonNotCompleted
-			}
-			gaps = append(gaps, recordrelations.Incomplete{Reason: reason, Subject: pass.PassID, Count: missing})
+		awaited, ended := missingResults(pass, scans)
+		if awaited > 0 {
+			gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: awaited})
+		}
+		if req.Reads("open_count") {
+			gaps = append(gaps, notCompletedGap(pass.PassID, ended)...)
 		}
 		visible, withheld := scope.narrow(scans)
 		counts, known := openCounts(visible)
@@ -211,7 +214,7 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 				LatestAttempt:     isLatest,
 				Severity:          sev,
 			}
-			if missing == 0 && known {
+			if awaited == 0 && ended == 0 && known {
 				n := counts[sev]
 				row.OpenCount = &n
 			}
@@ -221,17 +224,11 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 	return rows, gaps, nil
 }
 
-// unscannedFolders counts the folders that no pass was ever to scan.
-func unscannedFolders(folders []scanfindings.InventoryScope, passes []scanbase.PassRecord) int64 {
-	var count int64
-	for _, folder := range folders {
-		if !slices.ContainsFunc(passes, func(pass scanbase.PassRecord) bool {
-			return slices.ContainsFunc(pass.RequiredRoots, func(root scanbase.RequiredRoot) bool { return root.CanonicalPath == folder.RootPath })
-		}) {
-			count++
-		}
-	}
-	return count
+// inSomePass reports whether a pass was ever to scan the folder.
+func inSomePass(folder scanfindings.InventoryScope, passes []scanbase.PassRecord) bool {
+	return slices.ContainsFunc(passes, func(pass scanbase.PassRecord) bool {
+		return slices.ContainsFunc(pass.RequiredRoots, func(root scanbase.RequiredRoot) bool { return root.CanonicalPath == folder.RootPath })
+	})
 }
 
 // wants reports whether a read's pushed equality still admits value.
@@ -240,14 +237,21 @@ func wants(req recordrelations.Request, column string, value any) bool {
 	return !ok || pushed == value
 }
 
-// missingResults counts the scanners that owe the pass a root's result.
-func missingResults(pass scanbase.PassRecord, scans []api.CodeScan) int64 {
-	var missing int64
+// missingResults counts the scanners that owe the pass a root's result: those
+// it still awaits, and those whose work ended without one.
+func missingResults(pass scanbase.PassRecord, scans []api.CodeScan) (awaited, ended int64) {
 	for _, root := range pass.RequiredRoots {
 		rootScans, _ := scanfindings.InventoryScope{RootPath: root.CanonicalPath}.Scans(scans)
-		missing += int64(len(scanbase.MissingPassResults(pass.WantedScanners(root.RootID), rootScans)))
+		for _, scannerID := range scanbase.MissingPassResults(pass.WantedScanners(root.RootID), rootScans) {
+			newest := slices.IndexFunc(rootScans, func(s api.CodeScan) bool { return s.ScannerID == scannerID })
+			if newest < 0 && pass.State == scanbase.PassStateRunning || newest >= 0 && running(rootScans[newest]) {
+				awaited++
+			} else {
+				ended++
+			}
+		}
 	}
-	return missing
+	return awaited, ended
 }
 
 // openCounts counts open findings by severity. It reports false when a scan's

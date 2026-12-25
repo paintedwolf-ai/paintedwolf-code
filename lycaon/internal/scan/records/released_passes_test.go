@@ -79,8 +79,9 @@ func readReleasedPass(t *testing.T, seed string) (map[string]string, []recordrel
 	return got, gaps
 }
 
-// A pass without a known project is not summed up for any one project.
-const releasedStatusQuery = "SELECT count(DISTINCT pass_id) FROM scan_status"
+// A pass without a known project is not summed up for any one project. Its
+// folder was scanned, so the counts lack only that history.
+const releasedStatusQuery = "SELECT count(DISTINCT pass_id) FROM scan_status WHERE open_count >= 0"
 
 var releasedPassQueries = []string{
 	"SELECT pass_id FROM scan_passes",
