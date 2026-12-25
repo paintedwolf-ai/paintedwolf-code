@@ -349,12 +349,11 @@ func TestLinuxExistingProtectedPathsSurviveParentRename(t *testing.T) {
 		{"read sub2/AGENTS.md sub", "ok"},
 		{"mkdir sub", "ok"},
 		{"create sub/AGENTS.md", "EACCES"},
-		{"rename .paintedwolf pw-moved", "ok"},
-		{"mkdir .paintedwolf", "ok"},
-		{"create .paintedwolf/mcp.yaml", "EACCES"},
+		{"rename .paintedwolf pw-moved", "EACCES"},
+		{"create .paintedwolf/mcp.yaml", "EROFS"},
 		{"exchange sub2 sub", "EACCES"},
 	})
-	for path, content := range map[string]string{"AGENTS.md": "root instructions", "sub2/AGENTS.md": "sub instructions", "pw-moved/mcp.yaml": "servers: {}"} {
+	for path, content := range map[string]string{"AGENTS.md": "root instructions", "sub2/AGENTS.md": "sub instructions", ".paintedwolf/mcp.yaml": "servers: {}"} {
 		if raw, err := os.ReadFile(filepath.Join(root, path)); err != nil || string(raw) != content {
 			t.Errorf("%s after the command: %q, %v", path, raw, err)
 		}

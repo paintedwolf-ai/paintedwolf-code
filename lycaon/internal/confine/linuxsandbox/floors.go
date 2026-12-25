@@ -136,15 +136,18 @@ func (f creationFloors) refuses(kind creation, path string) bool {
 			return true
 		}
 	}
-	if kind != placeEntry {
+	if kind != placeEntry && kind != renameSource {
 		return false
 	}
 	// At an ancestor of a protected location the entry would place whatever it
-	// holds or leads to there, unreviewed.
+	// holds or leads to there, or move the protected location away, unreviewed.
 	for _, folder := range f.folders {
 		if strings.EqualFold(path, folder) {
 			return true
 		}
+	}
+	if kind != placeEntry {
+		return false
 	}
 	for _, p := range f.protected {
 		if atOrUnderFold(p, path) {
