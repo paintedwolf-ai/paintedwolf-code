@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -15,12 +16,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/overlayplan"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/resultlanding"
 	"github.com/lycaon/lycaon/internal/resultrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/odvcencio/gotreesitter"
@@ -319,6 +322,35 @@ func TestALookParsesEachTextOnce(t *testing.T) {
 			}
 			testutil.FailErr(t, "land the first", h.land(t, h.handle(t, first)))
 		})
+	}
+}
+
+// Neither of two results that parse only together can land first. The refusal sends the
+// worker back to finish the file, and then both land.
+func TestResultsThatParseOnlyTogetherCanLand(t *testing.T) {
+	h := newHost(t)
+	const body = "package halves\n\n// open\n\nvar kept = 1\n\n// close\n"
+	opens, closes := strings.NewReplacer("// open", "/*"), strings.NewReplacer("// close", "*/")
+	write(t, filepath.Join(h.roots["root-a"], "half.go"), body)
+	one := h.stage(t, "one", nil, map[string]string{"half.go": opens.Replace(body)})
+	two := h.stage(t, "two", nil, map[string]string{"half.go": closes.Replace(body)})
+	for _, w := range []*hired{one, two} {
+		if got := text(h.order(t)[h.handle(t, w)].Reason); got != string(overlayplan.NeedsValidSyntax) {
+			t.Errorf("the board says that %s wants %q", w.session, got)
+		}
+		var reject *toolrejection.ToolReject
+		if err := h.land(t, h.handle(t, w)); !errors.As(err, &reject) || reject.Code != policycode.OverlayPromoteSyntaxUnhealthy {
+			t.Errorf("landing %s: %v", w.session, err)
+		}
+	}
+	whole := closes.Replace(opens.Replace(body))
+	h.write(t, one, "half.go", whole)
+	testutil.FailErr(t, "land the finished file", h.land(t, h.handle(t, one)))
+	testutil.FailErr(t, "land the other half", h.land(t, h.handle(t, two)))
+	got, err := os.ReadFile(filepath.Join(h.roots["root-a"], "half.go"))
+	testutil.FailErr(t, "read the file", err)
+	if string(got) != whole {
+		t.Errorf("the project holds %q, want %q", got, whole)
 	}
 }
 
