@@ -444,12 +444,8 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		// The interruption canceled the program; its refusal still renders.
 		feedbackCtx = context.WithoutCancel(ctx)
 	}
-	left := evaluated.Unstarted
-	if evaluated.Stop == nil {
-		// A refusal without a stop is a job's; a joined job has no other result.
-		left = r.Supervisor.Jobs(run.root.SessionID, run.tc.Identity.ProjectID).unstarted(evaluated.Jobs)
-	}
-	unstarted := run.unstartedStatements(left)
+	jobs := r.Supervisor.Jobs(run.root.SessionID, run.tc.Identity.ProjectID)
+	unstarted := run.unstartedStatements(append(evaluated.Unstarted, jobs.joinedUnstarted(ctx)...))
 	refusal, releaseFeedback, feedbackErr := r.feedback(feedbackCtx, run, e.dispatcher, e.stderr, unstarted, evalErr)
 	if feedbackErr != nil || settleErr != nil {
 		releaseFeedback()

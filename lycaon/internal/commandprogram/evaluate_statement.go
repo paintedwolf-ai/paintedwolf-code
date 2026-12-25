@@ -59,7 +59,7 @@ func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig 
 		return signal{}, f.background(ctx, s)
 	}
 	defer func() {
-		if f.halted(err) {
+		if f.halted(err) && f.starts.began(f.parent.SourceUnitID, []commandsurface.Statement{s}) {
 			f.leave(f.starts.inside(f.parent.SourceUnitID, s.Command)...)
 		}
 	}()
