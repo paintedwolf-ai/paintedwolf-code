@@ -176,7 +176,7 @@ func (r *unreadSelectionRegistry) SelectForProject(ctx context.Context, projectD
 	if r.unread != nil {
 		return scan.UnreadSelection(nil, r.unread)
 	}
-	return r.MockRegistry.SelectForProject(ctx, projectDir, categories...)
+	return scan.SelectedScanners(ctx, r.MockRegistry, projectDir, categories...)
 }
 
 func TestRunnerFailsWithSelectionUnreadWhenSelectionCannotBeRead(t *testing.T) {
