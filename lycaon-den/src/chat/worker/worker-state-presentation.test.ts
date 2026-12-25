@@ -39,10 +39,16 @@ describe("worker-state-presentation", () => {
     for (const fact of ["app.txt", "2", "/kept/one"]) expect(line).toContain(fact);
     expect(workerMissingFactsLine(worker({ id: "job-0" }), board)).toBeUndefined();
     expect(workerMissingFactsLine(worker(), boardWorker({ latest_job_id: "job-1" }))).toBeUndefined();
-    const answers = [missing_work, { paths_unknown: true }, { unread: true }].map((answer) =>
+    const answers = [
+      missing_work,
+      { paths_unknown: true },
+      { unread: true },
+      { unread: true, paths: ["app.txt"], folders: ["/kept/one"] },
+    ].map((answer) =>
       workerMissingFactsLine(worker(), boardWorker({ latest_job_id: "job-1", missing_work: answer })),
     );
     expect(new Set(answers).size).toBe(answers.length);
+    for (const fact of ["app.txt", "/kept/one", "could not be read"]) expect(answers[3]).toContain(fact);
   });
 
   it("names every part of a stopped worker's record that could not be read", () => {

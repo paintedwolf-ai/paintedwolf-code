@@ -311,6 +311,7 @@ func renderStructuralInjectVariants(
 		{"worker-round", map[string]any{"has_brief": false, "workspace": "fresh", "prior_change": "none"}},
 		{"worker-round", map[string]any{"has_brief": true, "missing_work": map[string]any{"unread": true}}},
 		{"worker-round", map[string]any{"has_brief": true, "missing_work": map[string]any{"paths": []string{"a.go"}, "paths_omitted": 1, "paths_unknown": true, "folders": []string{"/data/kept"}}}},
+		{"worker-round", map[string]any{"has_brief": true, "missing_work": map[string]any{"unread": true, "paths": []string{"a.go"}, "folders": []string{"/data/kept"}}}},
 	}
 	for i, tc := range cases {
 		out, err := injRenderer.Render(ctx, tc.ref, tc.data)

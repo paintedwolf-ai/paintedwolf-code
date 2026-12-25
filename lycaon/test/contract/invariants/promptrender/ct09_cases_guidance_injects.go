@@ -115,7 +115,7 @@ func workerRoundCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 	}}, nil
 }
 
-var missingWorkLabels = []string{"none", "unread", "named", "unknown", "stated-in-part"}
+var missingWorkLabels = []string{"none", "unread", "named", "unknown", "stated-in-part", "partial-unread"}
 
 // missingWorkCases are the answers worker.BranchService.MissingWork gives, in the order of missingWorkLabels.
 func missingWorkCases() []*api.WorkerMissingWork {
@@ -125,6 +125,7 @@ func missingWorkCases() []*api.WorkerMissingWork {
 		{Paths: []string{"a.go"}},
 		{PathsUnknown: true, Folders: []string{"/data/kept-1"}},
 		{Paths: []string{"a.go", "@docs/b.md"}, PathsOmitted: 2, PathsUnknown: true, Folders: []string{"/data/kept-1", "/data/kept-2"}},
+		{Unread: true, Paths: []string{"a.go"}, Folders: []string{"/data/kept-1"}},
 	}
 }
 

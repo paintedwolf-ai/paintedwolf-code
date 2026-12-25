@@ -213,6 +213,7 @@ func runCoordinatorInjectRenders(
 					}},
 					{Name: "w-interrupted-named", Agent: "implementer", State: workerstate.Working, Missing: &api.WorkerMissingWork{Paths: []string{"a.go"}}},
 					{Name: "w-interrupted-unknown", Agent: "implementer", State: workerstate.Working, Missing: &api.WorkerMissingWork{PathsUnknown: true}},
+					{Name: "w-interrupted-unread", Agent: "implementer", State: workerstate.Working, Missing: &api.WorkerMissingWork{Unread: true, Paths: []string{"a.go"}, Folders: []string{"/data/kept-1"}}},
 				}}.Vars(),
 			},
 			{

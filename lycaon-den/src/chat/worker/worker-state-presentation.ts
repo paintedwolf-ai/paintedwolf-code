@@ -167,12 +167,16 @@ export function workerMissingFactsLine(worker: WorkerTask, boardWorker?: BoardWo
   }
   const missing = boardWorker?.latest_job_id === worker.id ? boardWorker.missing_work : undefined;
   if (!missing) return undefined;
-  if (missing.unread) return "Could not read whether changes are missing after an interruption";
+  const hasReadable = Boolean(missing.paths?.length || missing.paths_unknown || missing.folders?.length);
+  if (missing.unread && !hasReadable) {
+    return "Could not read whether changes are missing after an interruption";
+  }
   const paths = [...(missing.paths ?? [])];
   if (missing.paths_omitted) paths.push(`${missing.paths_omitted} more`);
   if (missing.paths_unknown) paths.push(paths.length > 0 ? "possibly others" : "files not known");
   const folders = missing.folders?.length ? ` · Copies in ${missing.folders.join(", ")}` : "";
-  return `Interrupted · Changes may be missing: ${paths.join(", ")}${folders}`;
+  const unreadNote = missing.unread ? " · Some interruption records could not be read" : "";
+  return `Interrupted · Changes may be missing: ${paths.join(", ")}${folders}${unreadNote}`;
 }
 
 /** High-priority state and result line rendered from backend worker facts. */

@@ -118,7 +118,7 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 func renderUnreadFacts(ctx context.Context, unread []string) (string, error) {
 	rendered, err := guidance.RenderGuidance(ctx, "utility/worker-stopped-unread", map[string]any{"facts": unread})
 	if err != nil {
-		return "", fmt.Errorf("render unread facts of a stopped worker: %w", err)
+		return "", fmt.Errorf("render unread facts of a worker: %w", err)
 	}
 	return rendered, nil
 }

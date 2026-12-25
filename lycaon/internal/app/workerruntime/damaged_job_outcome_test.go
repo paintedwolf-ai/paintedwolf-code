@@ -223,7 +223,7 @@ func TestTheLostClaimOfADamagedJobEndsAndIsTold(t *testing.T) {
 				if !ok {
 					t.Fatalf("%s: unparseable envelope: %s", label, parent.card.Envelope)
 				}
-				if !strings.Contains(env.Summary, "Could not read from the stopped worker's record:") {
+				if !strings.Contains(env.Summary, "Could not read from the worker's stored record:") {
 					t.Fatalf("%s: summary missing unread parts: %q", label, env.Summary)
 				}
 				joinedRisk := strings.Join(env.Report.RemainingRisk, "\n")
