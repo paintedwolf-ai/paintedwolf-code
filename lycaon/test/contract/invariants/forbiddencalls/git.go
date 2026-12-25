@@ -150,6 +150,11 @@ func stringLitIs(expr ast.Expr, want string) bool {
 // Following include directives changes what is read, never what is written.
 func completeConfigReadArgv(lit *ast.CompositeLit) bool {
 	elts := lit.Elts
+	if len(elts) > 2 && stringLitIs(elts[0], "-c") {
+		if _, ok := elts[1].(*ast.Ident); ok {
+			elts = elts[2:]
+		}
+	}
 	if len(elts) > 2 && stringLitIs(elts[2], "--includes") {
 		elts = append(append([]ast.Expr(nil), elts[:2]...), elts[3:]...)
 	}

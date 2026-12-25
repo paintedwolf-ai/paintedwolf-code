@@ -70,6 +70,10 @@ var vocabCopyExemptions = []invariants.Exemption{
 // three-or-more-member literal sets appearing in multiple files. A stale row
 // fails the contract.
 var duplicateSetExemptions = []invariants.Exemption{
+	{Key: duplicateIdentity([]string{"--format", "--output", "-f", "-o"},
+		participant(stockPacks+"security/host/package-execution-managers.yaml", "/wrappers/5/value_flags", "sequence"),
+		participant("lycaon/internal/detectionpack/command_identity.go", `=wrapperOptionsWithValue/"time"`, "map"),
+	), Reason: "Package-execution wrapper unwrapping and Sigma command-identity wrapper peeling parse GNU time value flags independently."},
 	{Key: duplicateIdentity([]string{".db", ".sqlite", ".sqlite3"},
 		participant("scripts/coordinator-benchmark/wea/canary.py", "scan_for_canaries/for_statement/for_statement/comparison_operator/set", "set"),
 		participant("scripts/linux_release/installed_cases/desktop_low_disk.py", "_find_sqlite_databases/for_statement/for_statement/comparison_operator/set", "set"),

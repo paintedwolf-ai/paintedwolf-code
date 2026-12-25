@@ -554,7 +554,7 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 		msgsNow, _ := h.Sessions.Manager.Runner.Transcript.GetMessages(ctx, sess.ID)
 		pubNow := 0
 		for _, m := range msgsNow {
-			if m.Role == api.MessageRoleAssistant && len(m.ToolCalls) == 0 && !api.IsAgentNoteMessage(m) {
+			if m.Role == api.MessageRoleAssistant && m.Visibility == api.MessageVisibilityTranscript && len(m.ToolCalls) == 0 && !api.IsAgentNoteMessage(m) {
 				pubNow++
 			}
 		}
@@ -577,7 +577,7 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 	testutil.FailErr(t, "load final transcript after drain", err)
 	var publishedMsgs []api.Message
 	for _, m := range msgs {
-		if m.Role == api.MessageRoleAssistant && len(m.ToolCalls) == 0 && !api.IsAgentNoteMessage(m) {
+		if m.Role == api.MessageRoleAssistant && m.Visibility == api.MessageVisibilityTranscript && len(m.ToolCalls) == 0 && !api.IsAgentNoteMessage(m) {
 			publishedMsgs = append(publishedMsgs, m)
 		}
 	}
