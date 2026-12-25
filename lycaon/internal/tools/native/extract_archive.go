@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -86,7 +85,7 @@ func (t *ExtractArchiveTool) Extract(ctx context.Context, in ExtractInput, tctx 
 		return ExtractResult{}, err
 	}
 	sink := extractSink{ctx: ctx, tctx: tctx, dest: resolvedMutationTarget(dest), strip: in.StripComponents, overwrite: in.Overwrite, selected: in.Select, flatten: in.Flatten}
-	if err := spec.extract(sink, archive.EffectLocation(), budget, protectedEntryGuard); err != nil {
+	if err := spec.extract(sink, archive, budget, protectedEntryGuard); err != nil {
 		afterSuccessfulMutationResolved(ctx, tctx, dest)
 		return ExtractResult{}, extractionFailure(err, relArchive, relDest, budget)
 	}
@@ -179,7 +178,7 @@ func (t *ExtractArchiveTool) loadArchive(ctx context.Context, tctx tools.ToolCon
 		return projectpaths.Resolved{}, "", 0, err
 	}
 	relSlash := filepath.ToSlash(resolved.DisplayPath)
-	f, err := fseffect.OpenRead(resolved.EffectLocation())
+	f, err := resolved.OpenRead(ctx, tctx, nil)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return projectpaths.Resolved{}, "", 0, &toolrejection.ToolReject{Code: policycode.ExtractNotFound, Data: map[string]any{"path": relSlash}}

@@ -12,13 +12,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
@@ -264,7 +264,7 @@ func loadCapturedSourceForPin(ctx context.Context, run *programRun, pin toolcont
 	if !ok {
 		return "", nil, nil, false
 	}
-	file, err := fseffect.OpenRead(location.Disk)
+	file, err := projectpaths.OpenForHost(location.Disk)
 	if err != nil {
 		return "", nil, nil, false
 	}

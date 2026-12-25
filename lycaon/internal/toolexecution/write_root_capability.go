@@ -151,7 +151,7 @@ func (e *Boundary) reviewOutsideOutput(ctx context.Context, tc tools.ToolContext
 	action.Invocation.ActionID = executionID
 	action.Invocation.BoundStages = []toolcontract.ExecutionStage{{ExecutionID: executionID, OperationID: tool, Argv: []string{operator, path}}}
 	action.Presentation.Command = operator + " " + path
-	result, err := e.evaluateOutsideFile(ctx, tc, action)
+	result, err := e.evaluateFileRead(ctx, tc, action)
 	if err != nil || !result.Required() {
 		return nil, err
 	}

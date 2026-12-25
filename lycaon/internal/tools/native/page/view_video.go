@@ -81,7 +81,7 @@ func ViewVideoHandler(deps ViewVideoDeps) tools.ToolHandler {
 		if err != nil {
 			return "", err
 		}
-		raw, err := readWorkspaceVideo(resolved, in.Path, deps.MaxBytes)
+		raw, err := readWorkspaceVideo(ctx, tctx, resolved, in.Path, deps.MaxBytes)
 		if err != nil {
 			return "", err
 		}
@@ -182,8 +182,8 @@ func videoCaption(path string, frames []viewVideoFrame) string {
 	return fmt.Sprintf("%s, %s to %s", path, frames[0].Label, frames[len(frames)-1].Label)
 }
 
-func readWorkspaceVideo(resolved projectpaths.Resolved, modelPath string, maxBytes int64) ([]byte, error) {
-	raw, err := resolved.ReadBounded(maxBytes)
+func readWorkspaceVideo(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, modelPath string, maxBytes int64) ([]byte, error) {
+	raw, err := resolved.ReadBounded(ctx, tctx, maxBytes)
 	var tooLarge *projectpaths.FileTooLargeError
 	switch {
 	case err == nil:

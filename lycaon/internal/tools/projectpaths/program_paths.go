@@ -47,6 +47,8 @@ type BoundPath struct {
 	rootInfo      os.FileInfo
 	exactRelative string
 	admitRead     func(string) error
+	// reviewRead asks the person's rules about a file held open at these paths.
+	reviewRead    func(...string) error
 	admitEntry    func(string) error
 	admitMutation func(string) (Resolved, error)
 	// attached refuses once the bound root is removed or moved.
@@ -298,6 +300,7 @@ func (p *ProgramPaths) bindAuthority(ctx context.Context, bound BoundPath, write
 		_, err = ResolveRead(ctx, p.boundary, p.context, authority)
 		return err
 	}
+	bound.reviewRead = func(paths ...string) error { return p.context.ReviewFileReads(ctx, paths...) }
 	// Entry metadata is admitted at the entry's own address: the held walk
 	// enforces containment, so only read scope applies and a link is never
 	// followed to decide whether its own metadata may be read.

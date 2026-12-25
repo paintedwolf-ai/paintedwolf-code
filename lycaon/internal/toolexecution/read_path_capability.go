@@ -74,7 +74,7 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 	}
 	action := e.outsideFileAction(ctx, tc, "command", args, hitl.NativePathTarget{Path: path})
 	action.Presentation.Command = args["command"].(string)
-	result, err := e.evaluateOutsideFile(ctx, tc, action)
+	result, err := e.evaluateFileRead(ctx, tc, action)
 	if err != nil || result == nil {
 		return nil, err
 	}
@@ -86,8 +86,8 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 	return result.FileAccess, nil
 }
 
-// evaluateOutsideFile puts the opening of one file before the action gate.
-func (e *Boundary) evaluateOutsideFile(ctx context.Context, tc tools.ToolContext, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
+// evaluateFileRead puts the opening of files before the action gate.
+func (e *Boundary) evaluateFileRead(ctx context.Context, tc tools.ToolContext, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	result, err := e.Approvals.approvalGate.Evaluate(ctx, action)
 	if err != nil || result == nil {
 		return nil, err
@@ -103,33 +103,12 @@ func (e *Boundary) evaluateOutsideFile(ctx context.Context, tc tools.ToolContext
 // outsideFileAction is the action of opening one file for a redirect or a
 // sourced script.
 func (e *Boundary) outsideFileAction(ctx context.Context, tc tools.ToolContext, tool string, args map[string]any, target hitl.NativePathTarget) hitl.ProposedAction {
-	confReq := e.actionConfineRequest(ctx, tc)
-	return hitl.ProposedAction{
-		Invocation: hitl.ActionInvocation{
-			NativeInputs:       tc.Invocation.NativeInputs,
-			BoundStages:        toolcontract.CloneExecutionStages(tc.Invocation.NativeStages),
-			Tool:               tool,
-			EntryTool:          tc.Invocation.EntryTool,
-			Args:               args,
-			Files:              []string{target.Path},
-			ResolvedFiles:      []string{fspath.CanonicalPath(target.Path)},
-			Places:             []projectroot.FilePlaces{{Own: tools.NewFilePlacer(tc).Of(target.Path)}},
-			NativePathTargets:  []hitl.NativePathTarget{target},
-			ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
-			ActionID:           tc.EffectActionID(),
-		},
-		Scope: hitl.ActionScope{
-			ProjectID:          tc.Identity.ProjectID,
-			ProjectDir:         tc.ActiveRootPath(),
-			Folders:            tools.ProjectFolders(tc),
-			SessionID:          tc.Identity.SessionID,
-			RootSessionID:      tc.ChatSessionID(),
-			SessionScratchRoot: tc.Host.SessionScratchDir,
-			SessionOutputRoot:  tc.Host.SessionOutputDir,
-			GrantedWriteRoots:  append([]string(nil), confReq.GrantedWriteRoots...),
-		},
-		Execution: hitl.ActionExecution{Contained: hitl.ContainedForRequest(confReq)},
-	}
+	action := callAction(tool, args, tc, e.actionConfineRequest(ctx, tc))
+	action.Invocation.Files = []string{target.Path}
+	action.Invocation.ResolvedFiles = []string{fspath.CanonicalPath(target.Path)}
+	action.Invocation.Places = []projectroot.FilePlaces{{Own: tools.NewFilePlacer(tc).Of(target.Path)}}
+	action.Invocation.NativePathTargets = []hitl.NativePathTarget{target}
+	return action
 }
 
 func (e *Boundary) authorizeReadPath(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, path string) error {

@@ -65,7 +65,7 @@ func scopedWriter(boundary *sandbox.Boundary, toolName string) func(ctx context.
 			return err
 		}
 		var before []byte
-		if f, err := fseffect.OpenRead(resolved.EffectLocation()); err == nil {
+		if f, err := projectpaths.OpenForHost(resolved.EffectLocation()); err == nil {
 			before, _ = io.ReadAll(f)
 			_ = f.Close()
 		}
@@ -85,7 +85,7 @@ func init() {
 func commitCommandOutput(ctx context.Context, tc tools.ToolContext, loc fseffect.Location, output io.Reader, appendMode bool) error {
 	req := agentStreamRequest{Target: mutationTarget{Abs: filepath.Join(loc.Root, loc.Rel), Location: loc}, Source: output}
 	if appendMode {
-		before, err := fseffect.OpenRead(loc)
+		before, err := projectpaths.OpenForHost(loc)
 		if err == nil {
 			defer func() { _ = before.Close() }()
 			hash := sha256.New()

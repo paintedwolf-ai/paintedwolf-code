@@ -261,7 +261,7 @@ func countMutationChildren(ctx context.Context, location fseffect.Location, memo
 		return 0, err
 	}
 	defer release()
-	dir, err := fseffect.OpenRead(location)
+	dir, err := projectpaths.OpenForHost(location)
 	if err != nil {
 		return 0, err
 	}

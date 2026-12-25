@@ -3,13 +3,13 @@ package native
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // Each active directory retains at most one page; empty directories do not
@@ -25,7 +25,7 @@ func walkMutationTree(ctx context.Context, root *fseffect.ReadRoot, base, rel st
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	dir, err := root.Open(filepath.Join(base, rel))
+	dir, err := projectpaths.OpenFolder(root, filepath.Join(base, rel))
 	if err != nil {
 		return err
 	}
@@ -33,9 +33,6 @@ func walkMutationTree(ctx context.Context, root *fseffect.ReadRoot, base, rel st
 	info, err := dir.Stat()
 	if err != nil {
 		return err
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("read %s: directory changed", rel)
 	}
 	if err := visit(rel, info); err != nil {
 		return err

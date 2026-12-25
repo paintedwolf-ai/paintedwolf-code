@@ -26,6 +26,10 @@ type redirectReadGate struct {
 	seen   *hitl.ProposedAction
 }
 
+func (redirectReadGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
+	return nil
+}
+
 func (g redirectReadGate) Evaluate(_ context.Context, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	*g.seen = action
 	return g.result, nil

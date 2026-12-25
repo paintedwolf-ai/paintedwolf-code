@@ -16,10 +16,12 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // grepOperands requires a pattern and at most one matcher.
@@ -53,6 +55,7 @@ type grepFile struct {
 
 type gitGrep struct {
 	ctx      context.Context
+	tc       tools.ToolContext
 	p        Prepared
 	root     string
 	prefix   string
@@ -84,7 +87,7 @@ func (p Prepared) grep(ctx context.Context, tc tools.ToolContext, streams comman
 	if out.w == nil {
 		out.w = io.Discard
 	}
-	g := &gitGrep{ctx: ctx, p: p, root: repo.Root, out: out, stderr: stderr, limit: p.owners.limit("stream_bytes"), nul: ':',
+	g := &gitGrep{ctx: ctx, tc: tc, p: p, root: repo.Root, out: out, stderr: stderr, limit: p.owners.limit("stream_bytes"), nul: ':',
 		numbers: has(p.Argv, "-n"), names: !has(p.Argv, "-h"), invert: has(p.Argv, "-v")}
 	if has(p.Argv, "-z") {
 		g.nul = 0
@@ -321,7 +324,8 @@ func (g *gitGrep) readWorktree(rel string) ([]byte, bool, error) {
 	if !linfo.Mode().IsRegular() {
 		return nil, false, nil
 	}
-	f, err := root.Open(relPath)
+	at := projectpaths.Resolved{Abs: filepath.Join(g.root, relPath), ScopeRel: rel, Root: projectroot.RootRef{Path: g.root}}
+	f, err := at.OpenRead(g.ctx, g.tc, nil)
 	if err != nil {
 		return nil, false, err
 	}

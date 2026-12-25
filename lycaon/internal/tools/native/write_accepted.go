@@ -35,7 +35,7 @@ func (t *WriteTool) PublishAccepted(ctx context.Context, tc tools.ToolContext, m
 	if err != nil {
 		return result, err
 	}
-	disk, err := sourceview.ReadTextDocument("read", sourceview.AccessRead, resolved, tc.Host.MaxToolSpillBytes)
+	disk, _, err := sourceview.ReadTextDocument(ctx, "write", sourceview.AccessMutate, tc, resolved)
 	st := sourceview.Text{}
 	var before *string
 	if err == nil {

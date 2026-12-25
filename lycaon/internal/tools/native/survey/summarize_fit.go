@@ -65,7 +65,12 @@ func (g *summaryRelations) fitDocNeighbors(ctx context.Context, target summarize
 	if err != nil {
 		return nil
 	}
-	raw, err := sourceview.ReadContentCapped("summarize", sourceview.AccessRead, resolved.EffectLocation(), target.RelPath, resolved.Compressed, sourceview.AccessRead.MaxBytes())
+	f, err := g.access.reads.Open(ctx, resolved)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+	raw, _, err := sourceview.ReadOpened("summarize", sourceview.AccessRead, f, target.RelPath, resolved.Compressed, sourceview.AccessRead.MaxBytes())
 	if err != nil {
 		return nil
 	}

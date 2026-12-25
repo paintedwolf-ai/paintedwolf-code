@@ -73,6 +73,11 @@ func (p BoundPath) OpenWithRoot(shared *fseffect.ReadRoot) (*os.File, error) {
 		}
 	}
 	closeRoot()
+	if p.reviewRead != nil {
+		if err := reviewOpened(file, p.Resolved.Abs, p.reviewRead); err != nil {
+			return nil, err
+		}
+	}
 	return file, nil
 }
 

@@ -88,6 +88,10 @@ type recordingGate struct {
 	actions []hitl.ProposedAction
 }
 
+func (*recordingGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
+	return nil
+}
+
 func (g *recordingGate) Evaluate(_ context.Context, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()

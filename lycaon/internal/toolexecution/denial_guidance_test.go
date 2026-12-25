@@ -384,6 +384,10 @@ type resultGate struct {
 	result hitl.ApprovalResult
 }
 
+func (resultGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
+	return nil
+}
+
 func (g resultGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	return &g.result, nil
 }

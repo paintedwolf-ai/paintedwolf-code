@@ -123,6 +123,9 @@ linters:
           msg: use osprocess.Signal or osprocess.SignalGroup instead of raw unix signal syscalls
         - pattern: ^os\.FindProcess$
           msg: use osprocess.Incarnation instead of wrapping an unverified PID with os.FindProcess
+        # A person's path rules hold because tools open files in one place, which asks.
+        - pattern: ^(fseffect\.OpenRead|fseffect\.ReadRoot\.Open(Exact|CanonicalFile|CanonicalEntry)?|os\.(Open|OpenFile|ReadFile)|os\.Root\.(Open|OpenFile|ReadFile))$
+          msg: open files for the agent with projectpaths (Resolved.OpenRead, BoundPath) and for the host's own work with projectpaths.OpenForHost
       analyze-types: true
     paralleltest:
       # Loop subtests that capture a shared var must still call Parallel.
@@ -343,6 +346,14 @@ linters:
       # Low-level process identity and namespace plumbing owns raw signal syscalls.
       - path: '^internal/(osprocess/|launchguard/|confine/linuxsandbox/|hostprocess/|exec/(supervisor_linux|supervisor_tree_linux|relay_linux)\.go$)'
         text: 'use osprocess\.'
+        linters:
+          - forbidigo
+      - path-except: '^internal/(tools|toolhost|toolexecution|httpaction|workflow/inputs)/'
+        text: 'open files for the agent with projectpaths'
+        linters:
+          - forbidigo
+      - path: '^internal/tools/projectpaths/'
+        text: 'open files for the agent with projectpaths'
         linters:
           - forbidigo
       # Tests use fmt.Print* for diagnostic output during development.

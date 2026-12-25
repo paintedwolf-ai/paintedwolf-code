@@ -196,6 +196,10 @@ func chatStopOptions(options []hitl.ApprovalOption) int {
 
 type resourceSocketGate struct{ coveringHostResourceGate }
 
+func (resourceSocketGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
+	return nil
+}
+
 func (resourceSocketGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	_, decision := gate.Evaluate(gate.Facts{Stage: gate.StagePreSpawn, Ran: gate.ProducerApprovalRequest, ApprovalRequest: &gate.ApprovalRequest{Count: 1}}, gate.DefaultPosture)
 	return &hitl.ApprovalResult{Decision: decision}, nil

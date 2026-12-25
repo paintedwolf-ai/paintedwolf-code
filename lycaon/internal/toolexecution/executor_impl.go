@@ -375,6 +375,7 @@ func (e *Executor) invokeProgramEntry(ctx context.Context, tool, profileID strin
 		return "", err
 	}
 	tc.Files.FileChangeReview, tc.Files.FileChangeAsks = e.Boundary.fileChangeReviews(tool, args, tc)
+	tc.Files.FileReadReview = e.Boundary.fileReadReview(ctx, tool, args, tc)
 	tc.Invocation.EntryTool = tool
 	ctx = egressgate.WithReviewedRecipients(ctx)
 	out, err := e.Metadata.registry.Run(ctx, tool, args, tc)

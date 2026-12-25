@@ -346,6 +346,7 @@ type InvocationFiles struct {
 	ControlPlanePermits []*confine.ControlPlanePermit
 	FileChangeReview    FileChangeReviewer
 	FileChangeAsks      FileChangeAsks
+	FileReadReview      FileReadReviewer
 	contentReviews      *contentReviews
 	// SessionReadPaths are exact protected-read grants.
 	SessionReadPaths []string

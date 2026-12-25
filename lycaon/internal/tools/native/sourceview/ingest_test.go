@@ -14,6 +14,7 @@ import (
 	attachmentformat "github.com/lycaon/lycaon/internal/promptattach/format"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/readcaps"
 	"github.com/lycaon/lycaon/internal/zstdcodec"
@@ -60,11 +61,20 @@ func TestContentIngestionEnforcesObservedBytes(t *testing.T) {
 	}
 }
 
+func readUnder(t *testing.T, root, rel string, maxBytes int64) ([]byte, error) {
+	t.Helper()
+	f, err := fseffect.OpenRead(fseffect.Location{Root: root, Rel: rel})
+	testutil.FailErr(t, "open "+rel, err)
+	defer func() { _ = f.Close() }()
+	body, _, err := ReadOpened("read", AccessRead, f, rel, false, maxBytes)
+	return body, err
+}
+
 // Each access has exactly one budget and one size code.
-func TestReadContentCappedRefusesDirectory(t *testing.T) {
+func TestReadOpenedRefusesDirectory(t *testing.T) {
 	root := t.TempDir()
 	testutil.FailErr(t, "mkdir", os.Mkdir(filepath.Join(root, "dir"), 0o755))
-	body, err := ReadContentCapped("read", AccessRead, fseffect.Location{Root: root, Rel: "dir"}, "dir", false, 1024)
+	body, err := readUnder(t, root, "dir", 1024)
 	var reject *toolrejection.ToolReject
 	if body != nil || !errors.As(err, &reject) || reject.Code != policycode.ReadIsDirectory || reject.Data["path"] != "dir" {
 		t.Fatalf("reading a directory = (%q, %v), want READ_IS_DIRECTORY for dir", body, err)
@@ -91,7 +101,7 @@ func TestBinaryReadRecoveryUsesWorkspaceViewerFormats(t *testing.T) {
 		name := "asset" + ext
 		testutil.FailErr(t, "write binary fixture", os.WriteFile(filepath.Join(root, name), []byte{0, 1, 2, 0xff}, 0600))
 		resolved := projectpaths.Resolved{Root: projectroot.RootRef{Path: root}, ScopeRel: name, DisplayPath: name}
-		_, err := ReadTextDocument("read", AccessRead, resolved, 0)
+		_, _, err := ReadTextDocument(t.Context(), "read", AccessRead, tools.ToolContext{}, resolved)
 		reject := toolrejection.AsToolReject(err)
 		if reject == nil || reject.Code != policycode.ReadBinaryDenied {
 			t.Fatalf("%s reject = %v", name, err)
@@ -103,30 +113,26 @@ func TestBinaryReadRecoveryUsesWorkspaceViewerFormats(t *testing.T) {
 	}
 }
 
-func TestReadContentCappedFromRootCoversSmallLargeAndGrowingInputs(t *testing.T) {
+func TestReadOpenedCoversSmallLargeAndGrowingInputs(t *testing.T) {
 	root := t.TempDir()
 	small := "small-body"
 	large := strings.Repeat("L", (64<<10)+128)
 	testutil.FailErr(t, "write small", os.WriteFile(filepath.Join(root, "small.txt"), []byte(small), 0600))
 	testutil.FailErr(t, "write large", os.WriteFile(filepath.Join(root, "large.txt"), []byte(large), 0600))
 
-	readRoot, err := fseffect.OpenReadRoot(root)
-	testutil.FailErr(t, "open read root", err)
-	defer func() { _ = readRoot.Close() }()
-
-	gotSmall, err := ReadContentCappedFromRoot("read", AccessRead, readRoot, fseffect.Location{Root: root, Rel: "small.txt"}, "small.txt", false, 1024)
+	gotSmall, err := readUnder(t, root, "small.txt", 1024)
 	testutil.FailErr(t, "read small from held root", err)
 	if string(gotSmall) != small {
 		t.Fatalf("small body = %q, want %q", gotSmall, small)
 	}
 
-	gotLarge, err := ReadContentCapped("read", AccessRead, fseffect.Location{Root: root, Rel: "large.txt"}, "large.txt", false, int64(len(large)+10))
+	gotLarge, err := readUnder(t, root, "large.txt", int64(len(large)+10))
 	testutil.FailErr(t, "read large", err)
 	if string(gotLarge) != large {
 		t.Fatalf("large body len = %d, want %d", len(gotLarge), len(large))
 	}
 
-	if _, err := ReadContentCappedFromRoot("read", AccessRead, readRoot, fseffect.Location{Root: root, Rel: "large.txt"}, "large.txt", false, 16); toolrejection.AsToolReject(err) == nil {
+	if _, err := readUnder(t, root, "large.txt", 16); toolrejection.AsToolReject(err) == nil {
 		t.Fatalf("expected size rejection for oversized file, got %v", err)
 	}
 
@@ -141,7 +147,7 @@ func TestReadContentCappedFromRootCoversSmallLargeAndGrowingInputs(t *testing.T)
 		testutil.FailErr(t, "write fifo", err)
 		testutil.FailErr(t, "close fifo writer", w.Close())
 
-		gotFIFO, err := ReadContentCappedFromRoot("read", AccessRead, readRoot, fseffect.Location{Root: root, Rel: "stream-ok.fifo"}, "stream-ok.fifo", false, 64)
+		gotFIFO, err := readUnder(t, root, "stream-ok.fifo", 64)
 		testutil.FailErr(t, "read fifo within cap", err)
 		if string(gotFIFO) != "hello-fifo" {
 			t.Fatalf("fifo body = %q, want hello-fifo", gotFIFO)
@@ -159,7 +165,7 @@ func TestReadContentCappedFromRootCoversSmallLargeAndGrowingInputs(t *testing.T)
 		testutil.FailErr(t, "write big fifo", err)
 		testutil.FailErr(t, "close big fifo writer", w.Close())
 
-		_, err = ReadContentCappedFromRoot("read", AccessRead, readRoot, fseffect.Location{Root: root, Rel: "stream-big.fifo"}, "stream-big.fifo", false, 5)
+		_, err = readUnder(t, root, "stream-big.fifo", 5)
 		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.ReadFileTooLarge {
 			t.Fatalf("oversized fifo reject = %v", err)
 		}

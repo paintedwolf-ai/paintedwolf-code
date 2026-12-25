@@ -92,6 +92,12 @@ func loadText(ctx context.Context, tool string, access Access, tctx tools.ToolCo
 		return Text{}, err
 	}
 	if open {
+		// Unsaved text is read without opening the file it belongs to.
+		if access != AccessMutate {
+			if err := tctx.ReviewFileReads(ctx, resolved.Abs); err != nil {
+				return Text{}, err
+			}
+		}
 		if size := int64(len(doc.Text)); size > access.MaxBytes() {
 			return Text{}, access.SizeReject(tool, resolved.DisplayPath, size, access.MaxBytes())
 		}
@@ -102,7 +108,7 @@ func loadText(ctx context.Context, tool string, access Access, tctx tools.ToolCo
 		}
 		return st, nil
 	}
-	disk, stat, err := ReadTextDocumentWithStat(tool, access, resolved, tctx.Host.MaxToolSpillBytes)
+	disk, stat, err := ReadTextDocument(ctx, tool, access, tctx, resolved)
 	if err != nil {
 		return Text{}, err
 	}

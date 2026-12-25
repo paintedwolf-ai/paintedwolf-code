@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -140,7 +139,7 @@ func (e ExecutionRevisions) DeclareLaunchInput(ctx context.Context, tctx tools.T
 	if err != nil {
 		return toolcontract.ExecutionRevision{}, err
 	}
-	f, err := fseffect.OpenRead(resolved.EffectLocation())
+	f, err := resolved.OpenRead(ctx, tctx, nil)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return toolcontract.ExecutionRevision{}, sourceview.PathNotFound("read", resolved.DisplayPath, resolved.Abs)
@@ -342,7 +341,7 @@ func rawDestination(err error) bool {
 }
 
 func captureRawRevision(resolved projectpaths.Resolved, revision toolcontract.ExecutionRevision) (sourceview.Text, toolcontract.ExecutionRevision, error) {
-	f, err := fseffect.OpenRead(resolved.EffectLocation())
+	f, err := projectpaths.OpenForHost(resolved.EffectLocation())
 	if err != nil {
 		return sourceview.Text{}, toolcontract.ExecutionRevision{}, err
 	}

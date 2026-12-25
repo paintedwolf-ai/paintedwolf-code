@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 type fileMutation struct {
@@ -41,7 +42,7 @@ type fileMutation struct {
 }
 
 func readBoundedGitFile(root, rel string, maxBytes int64) ([]byte, error) {
-	file, err := fseffect.OpenRead(fseffect.Location{Root: root, Rel: rel})
+	file, err := projectpaths.OpenForHost(fseffect.Location{Root: root, Rel: rel})
 	if err != nil {
 		return nil, err
 	}
