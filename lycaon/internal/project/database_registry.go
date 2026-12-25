@@ -177,6 +177,12 @@ func (r *SQLRegistry) RestoreDatabaseSessions(ctx context.Context) error {
 	return r.databases.restoreSessions(ctx, r.db)
 }
 
+// DatabaseProject returns the project of a chat that RestoreDatabaseSessions
+// read.
+func (r *SQLRegistry) DatabaseProject(session string) (string, bool) {
+	return r.databases.project(session)
+}
+
 // nameChats names the restored chats that have no database name yet. A chat's
 // name may not repeat a folder's, and p is the last reading before any folder
 // changes, so no change can take a name a chat already uses. The caller holds

@@ -203,6 +203,66 @@ func TestChatRecoversDatabasesAfterAnUnreadableStart(t *testing.T) {
 	}
 }
 
+// One chat whose record cannot be read keeps no other chat from its databases.
+// Its folder and its name stay taken, and it goes on once the record is read.
+func TestUnreadableChatRecordStaysWithItsChat(t *testing.T) {
+	c := newSavedChat(t)
+	ctx := t.Context()
+	const other, otherName = "other-chat", "klmnopqrst"
+	testdbseed.InsertSession(t, c.f.Database, other, testdbseed.DefaultProjectID)
+	_, err := c.f.Database.ExecContext(ctx, "UPDATE sessions SET scratch_name=?, title='Other' WHERE id=?", otherName, other)
+	testutil.FailErr(t, "second folder assignment", err)
+	// The host reserves "db" itself, so a folder has it and the chat gets a name of its own.
+	_, err = c.f.Database.ExecContext(ctx, "UPDATE project_roots SET variable='db' WHERE id='root'")
+	testutil.FailErr(t, "folder name", err)
+	c.bind(t)
+	_, err = c.run(t, "CREATE TABLE note(body); INSERT INTO note VALUES('kept')", false)
+	testutil.FailErr(t, "save", err)
+	_, before, _ := c.open(t)
+	namespace := before.Namespace()
+	if namespace == "db" {
+		t.Fatal("the chat's databases took the folder's name")
+	}
+	testutil.FailErr(t, "saved names of the second chat", c.folders.CreateDatabase(otherName))
+	testutil.FailErr(t, "stop", c.service.CloseDatabases())
+
+	var created string
+	testutil.FailErr(t, "record", c.f.Database.QueryRowContext(ctx, "SELECT created_at FROM sessions WHERE id=?", c.f.Session).Scan(&created))
+	setCreated := func(value string) {
+		t.Helper()
+		_, err := c.f.Database.ExecContext(ctx, "UPDATE sessions SET created_at=? WHERE id=?", value, c.f.Session)
+		testutil.FailErr(t, "change the record", err)
+	}
+	setCreated("no date")
+	sessions := sessionstore.NewSQL(c.f.Database).Sessions
+	registry := project.NewSQLRegistry(c.f.Database)
+	c.service = sessionscope.New(sessions)
+	c.service.SetProjects(registry)
+	c.bind(t)
+
+	if frame, err := c.service.DatabaseFrame(sandbox.WithSessionID(ctx, c.f.Session), c.sess, "fixture"); frame != nil || !errors.Is(err, workspace.ErrUnreadable) {
+		t.Errorf("a chat whose record is unreadable got %v, %v", frame, err)
+	}
+	second, err := sessions.Get(ctx, other)
+	testutil.FailErr(t, "second chat", err)
+	frame, err := c.service.DatabaseFrame(sandbox.WithSessionID(ctx, other), second, "fixture")
+	testutil.FailErr(t, "the other chat's databases", err)
+	if len(frame.Entries()) == 0 {
+		t.Error("the other chat has no database")
+	}
+	if id, found, err := c.folders.SessionFor(ctx, savedChatName); err != nil || !found || id != c.f.Session {
+		t.Errorf("the folder belongs to %q, %v, %v", id, found, err)
+	}
+	if _, err := registry.AttachRoot(ctx, testdbseed.DefaultProjectID, project.AttachRootParams{Path: t.TempDir(), Label: namespace}); !errors.Is(err, project.ErrReservedRootLabel) {
+		t.Errorf("another folder took the name of its databases: %v", err)
+	}
+
+	setCreated(created)
+	if rows, err := c.run(t, "SELECT body FROM note", false); err != nil || rows != "kept\n" {
+		t.Errorf("after the record is readable: %q %v", rows, err)
+	}
+}
+
 // A folder that cannot be checked is not gone. Its database stays named and
 // closed for that request, beside the others, and the next request asks again.
 func TestUncheckedFolderIsNotAMissingOne(t *testing.T) {
