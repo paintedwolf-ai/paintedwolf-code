@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
@@ -298,6 +299,11 @@ func TestPromotionCancelGoesOnFromAnyFolderStep(t *testing.T) {
 				}
 				testutil.FailErr(t, "interrupt the cancel", tc.interrupted(f))
 				if tc.changeable {
+					if _, err := os.Lstat(f.destination); err != nil && !recorded {
+						// An install that stopped between its renames leaves the same folders.
+						stage, _ := promotionPaths(f.projectID, f.destination)
+						added = filepath.Join(stage, "added.txt")
+					}
 					if _, err := engine.Cancel(t.Context(), f.projectID); err == nil {
 						t.Fatal("cancel accepted a changed folder")
 					}
@@ -324,6 +330,56 @@ func TestPromotionCancelGoesOnFromAnyFolderStep(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A cancel that refuses a changed copy leaves every folder where the interrupted
+// install left it, and goes on once the copy is as it was.
+func TestRefusedCancelLeavesAnInterruptedInstallInPlace(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		interrupted func(stage, reservation, destination string) error
+	}{
+		{name: "chosen folder reserved", interrupted: func(_, reservation, destination string) error {
+			return os.Rename(destination, reservation)
+		}},
+		{name: "workspace installed", interrupted: func(stage, reservation, destination string) error {
+			return errors.Join(os.Rename(destination, reservation), os.Rename(stage, destination))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, reg := newPromotionCrashFixture(t)
+			_, err := NewPromotionEngine(&promotionWrites{Registry: reg, around: at(string(PromotionStaged), true, crash)}, nil).Run(t.Context(), f.projectID)
+			if !errors.Is(err, errPromotionCrash) {
+				t.Fatalf("run error = %v want crash", err)
+			}
+			stage, reservation := promotionPaths(f.projectID, f.destination)
+			places := []string{stage, reservation, f.destination}
+			testutil.FailErr(t, "save into the copy", os.WriteFile(filepath.Join(stage, "added.txt"), []byte("added"), 0o600))
+			testutil.FailErr(t, "interrupt the install", tc.interrupted(stage, reservation, f.destination))
+			before := make(map[string]string)
+			for _, place := range places {
+				before[place], _ = fspath.EntryIdentity(place)
+			}
+			engine := NewPromotionEngine(f.reopen(t), nil)
+			if _, err := engine.Cancel(t.Context(), f.projectID); err == nil {
+				t.Fatal("cancel accepted a changed copy")
+			}
+			for _, place := range places {
+				after, _ := fspath.EntryIdentity(place)
+				if after != before[place] {
+					t.Errorf("%s holds folder %q, want %q", place, after, before[place])
+				}
+				if err := os.Remove(filepath.Join(place, "added.txt")); err != nil && !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("take the added file away: %v", err)
+				}
+			}
+			p, err := engine.Cancel(t.Context(), f.projectID)
+			testutil.FailErr(t, "cancel", err)
+			if empty, err := dirIsEmpty(f.destination); !p.IsDraft || p.Promotion != nil || err != nil || !empty {
+				t.Fatalf("canceled project = %#v, chosen folder empty = %t, %v", p, empty, err)
+			}
+		})
 	}
 }
 

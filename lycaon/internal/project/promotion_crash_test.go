@@ -427,6 +427,19 @@ func TestStoppedPromotionKeepsFilesAndGoesOnOnceTheReasonIsGone(t *testing.T) {
 				if stored.Phase != tc.phase || stored.RecoveryCode != tc.code {
 					t.Fatalf("stored promotion = %s/%s want %s/%s", stored.Phase, stored.RecoveryCode, tc.phase, tc.code)
 				}
+				if tc.phase != PromotionCommitted {
+					return
+				}
+				// The project works elsewhere by now, so it names where the draft still lies.
+				lies := f.source
+				if _, err := os.Lstat(lies); errors.Is(err, os.ErrNotExist) {
+					lies = promotedDraftRemovalPath(f.source)
+				}
+				p, err := NewSQLRegistry(f.store).Get(t.Context(), f.projectID)
+				testutil.FailErr(t, "read project", err)
+				if !SamePath(p.LeftoverDraft, lies) {
+					t.Fatalf("leftover draft = %q want %q", p.LeftoverDraft, lies)
+				}
 			}
 			requireStopped(err)
 
