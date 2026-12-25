@@ -13453,10 +13453,8 @@ type WorkerHistoryMessage struct {
 	Read      bool                   `json:"read"`
 	ReadState WorkerMessageReadState `json:"read_state"`
 	// When the recipient's model read the complete body; absent until read.
-	ReadAt string `json:"read_at,omitempty"`
-	// Why the message could not be shown whole when read_state is blocked.
-	BlockedReason WorkerMessageBlockReason `json:"blocked_reason,omitempty"`
-	CreatedAt     string                   `json:"created_at"`
+	ReadAt    string `json:"read_at,omitempty"`
+	CreatedAt string `json:"created_at"`
 }
 
 // WorkerHistoryResponse

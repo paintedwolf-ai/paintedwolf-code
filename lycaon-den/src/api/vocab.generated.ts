@@ -300,7 +300,6 @@ import type {
   WorkerDependencyState,
   WorkerInstructOutcome,
   WorkerMergeStatus,
-  WorkerMessageBlockReason,
   WorkerMessageReadState,
   WorkerMessageSenderRole,
   WorkerPromoteConflictTier,
@@ -3123,14 +3122,9 @@ export const WORKER_MERGE_STATUS = {
   ABORTED: "aborted",
 } as const satisfies Record<string, WorkerMergeStatus>;
 
-export const WORKER_MESSAGE_BLOCK_REASON = {
-  SCREENED: "screened",
-} as const satisfies Record<string, WorkerMessageBlockReason>;
-
 export const WORKER_MESSAGE_READ_STATE = {
   READ: "read",
   UNREAD: "unread",
-  BLOCKED: "blocked",
 } as const satisfies Record<string, WorkerMessageReadState>;
 
 export const WORKER_MESSAGE_SENDER_ROLE = {

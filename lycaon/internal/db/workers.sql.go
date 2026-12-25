@@ -213,12 +213,9 @@ SELECT COUNT(*)
 FROM worker_messages m
 LEFT JOIN worker_message_reads r
   ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = ?1
-LEFT JOIN worker_message_blocks b
-  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = ?1
 WHERE m.worker_id = ?2
   AND m.recipient_role = 'coordinator'
   AND r.seq IS NULL
-  AND b.seq IS NULL
 `
 
 type CountUnreadCoordinatorWorkerMessagesParams struct {
@@ -800,7 +797,6 @@ const getWorkerMessageHistoryRevision = `-- name: GetWorkerMessageHistoryRevisio
 SELECT CAST(
     (SELECT COUNT(*) FROM worker_messages m WHERE m.worker_id = w.id) +
     (SELECT COUNT(*) FROM worker_message_reads r WHERE r.worker_id = w.id) +
-    (SELECT COUNT(*) FROM worker_message_blocks b WHERE b.worker_id = w.id) +
     (SELECT COUNT(*) FROM worker_reply_requests q WHERE q.worker_id = w.id AND q.state = 'waiting') +
     2 * (SELECT COUNT(*) FROM worker_reply_requests q WHERE q.worker_id = w.id AND q.state = 'answered') +
     2 * (SELECT COUNT(*) FROM worker_reply_requests q WHERE q.worker_id = w.id AND q.state = 'ended') +
@@ -1081,8 +1077,6 @@ SELECT CAST(EXISTS (
                       WHERE o.worker_id = r.worker_id AND o.round = r.ordinal AND o.seq = m.seq)
       AND NOT EXISTS (SELECT 1 FROM worker_message_reads d
                       WHERE d.worker_id = r.worker_id AND d.seq = m.seq AND d.reader_session_id = w.child_session_id)
-      AND NOT EXISTS (SELECT 1 FROM worker_message_blocks b
-                      WHERE b.worker_id = r.worker_id AND b.seq = m.seq AND b.reader_session_id = w.child_session_id)
 ) AS INTEGER) AS unread
 `
 
@@ -1222,37 +1216,6 @@ func (q *Queries) InsertWorkerMessage(ctx context.Context, arg InsertWorkerMessa
 		arg.CreatedAt,
 	)
 	return err
-}
-
-const insertWorkerMessageBlock = `-- name: InsertWorkerMessageBlock :execrows
-INSERT OR IGNORE INTO worker_message_blocks (
-    worker_id, seq, reader_session_id, reason, at
-) VALUES (
-    ?1, ?2, ?3,
-    ?4, ?5
-)
-`
-
-type InsertWorkerMessageBlockParams struct {
-	WorkerID        string `json:"worker_id"`
-	Seq             int64  `json:"seq"`
-	ReaderSessionID string `json:"reader_session_id"`
-	Reason          string `json:"reason"`
-	At              string `json:"at"`
-}
-
-func (q *Queries) InsertWorkerMessageBlock(ctx context.Context, arg InsertWorkerMessageBlockParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, insertWorkerMessageBlock,
-		arg.WorkerID,
-		arg.Seq,
-		arg.ReaderSessionID,
-		arg.Reason,
-		arg.At,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
 }
 
 const insertWorkerMessageRead = `-- name: InsertWorkerMessageRead :execrows
@@ -1553,15 +1516,12 @@ LEFT JOIN worker_round_openings o
   ON o.worker_id = m.worker_id AND o.round = ?1 AND o.seq = m.seq
 LEFT JOIN worker_message_reads r
   ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = ?2
-LEFT JOIN worker_message_blocks b
-  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = ?2
 WHERE m.worker_id = ?3
   AND m.recipient_role = ?4
   AND m.seq > ?5
   AND (?6 IS NULL OR m.seq <= ?6)
   AND (CAST(?7 AS INTEGER) = 0 OR o.seq IS NULL)
   AND r.seq IS NULL
-  AND b.seq IS NULL
 ORDER BY m.seq LIMIT ?8
 `
 
@@ -1627,12 +1587,9 @@ FROM workers w
 JOIN worker_messages m ON m.worker_id = w.id
 LEFT JOIN worker_message_reads r
   ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = ?1
-LEFT JOIN worker_message_blocks b
-  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = ?1
 WHERE w.session_id = ?2
   AND m.recipient_role = 'coordinator'
   AND r.seq IS NULL
-  AND b.seq IS NULL
 GROUP BY w.id, w.name, w.created_at
 ORDER BY oldest_unread_at, w.created_at, w.id
 `
@@ -2088,47 +2045,6 @@ func (q *Queries) ListWorkerLatestRoundOpenings(ctx context.Context, workerID st
 	for rows.Next() {
 		var i ListWorkerLatestRoundOpeningsRow
 		if err := rows.Scan(&i.Seq, &i.OpenedRound); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listWorkerMessageBlocksByReader = `-- name: ListWorkerMessageBlocksByReader :many
-SELECT worker_id, seq, reader_session_id, reason, at
-FROM worker_message_blocks
-WHERE worker_id = ?1 AND reader_session_id = ?2
-ORDER BY seq
-`
-
-type ListWorkerMessageBlocksByReaderParams struct {
-	WorkerID        string `json:"worker_id"`
-	ReaderSessionID string `json:"reader_session_id"`
-}
-
-func (q *Queries) ListWorkerMessageBlocksByReader(ctx context.Context, arg ListWorkerMessageBlocksByReaderParams) ([]WorkerMessageBlocks, error) {
-	rows, err := q.db.QueryContext(ctx, listWorkerMessageBlocksByReader, arg.WorkerID, arg.ReaderSessionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []WorkerMessageBlocks
-	for rows.Next() {
-		var i WorkerMessageBlocks
-		if err := rows.Scan(
-			&i.WorkerID,
-			&i.Seq,
-			&i.ReaderSessionID,
-			&i.Reason,
-			&i.At,
-		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

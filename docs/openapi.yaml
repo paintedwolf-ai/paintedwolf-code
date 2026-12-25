@@ -30110,9 +30110,6 @@ components:
           type: string
           format: date-time
           description: When the recipient's model read the complete body; absent until read.
-        blocked_reason:
-          $ref: '#/components/schemas/WorkerMessageBlockReason'
-          description: Why the message could not be shown whole when read_state is blocked.
         created_at:
           x-go-type: string
           type: string
@@ -44486,12 +44483,6 @@ components:
       enum:
         - read
         - unread
-        - blocked
-    WorkerMessageBlockReason:
-      type: string
-      description: Why a message could not be shown whole to its recipient.
-      enum:
-        - screened
     WorkerRosterWorkspaceState:
       type: string
       description: Derived workspace state for this worker.

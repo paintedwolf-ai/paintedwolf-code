@@ -2781,14 +2781,6 @@ type WorkerJobs struct {
 	HoldReason          string         `json:"hold_reason"`
 }
 
-type WorkerMessageBlocks struct {
-	WorkerID        string `json:"worker_id"`
-	Seq             int64  `json:"seq"`
-	ReaderSessionID string `json:"reader_session_id"`
-	Reason          string `json:"reason"`
-	At              string `json:"at"`
-}
-
 type WorkerMessageReads struct {
 	WorkerID        string `json:"worker_id"`
 	Seq             int64  `json:"seq"`

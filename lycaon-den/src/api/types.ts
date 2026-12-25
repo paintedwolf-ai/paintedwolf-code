@@ -11597,8 +11597,6 @@ export interface components {
              * @description When the recipient's model read the complete body; absent until read.
              */
             read_at?: string;
-            /** @description Why the message could not be shown whole when read_state is blocked. */
-            blocked_reason?: components["schemas"]["WorkerMessageBlockReason"];
             /** Format: date-time */
             created_at: string;
         };
@@ -17782,12 +17780,7 @@ export interface components {
          * @description Whether a message's complete body reached its recipient's model.
          * @enum {string}
          */
-        WorkerMessageReadState: "read" | "unread" | "blocked";
-        /**
-         * @description Why a message could not be shown whole to its recipient.
-         * @enum {string}
-         */
-        WorkerMessageBlockReason: "screened";
+        WorkerMessageReadState: "read" | "unread";
         /**
          * @description Derived workspace state for this worker.
          * @enum {string}
@@ -36401,7 +36394,6 @@ export type WorkerListResponse = components["schemas"]["WorkerListResponse"];
 export type WorkerRoundStartedBy = components["schemas"]["WorkerRoundStartedBy"];
 export type WorkerReplyState = components["schemas"]["WorkerReplyState"];
 export type WorkerMessageReadState = components["schemas"]["WorkerMessageReadState"];
-export type WorkerMessageBlockReason = components["schemas"]["WorkerMessageBlockReason"];
 export type WorkerRosterWorkspaceState = components["schemas"]["WorkerRosterWorkspaceState"];
 export type OverlayMergeSharedPath = components["schemas"]["OverlayMergeSharedPath"];
 export type OverlayMergePlanEntry = components["schemas"]["OverlayMergePlanEntry"];
