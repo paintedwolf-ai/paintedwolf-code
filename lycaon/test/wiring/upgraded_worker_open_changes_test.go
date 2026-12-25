@@ -3,6 +3,7 @@ package wiring_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -214,10 +215,8 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 	// Dependent j-dep must stay held while j-promote is still pending.
 	if claimed, err := svcs.Queue.ClaimNext(ctx, worker.ClaimRequest{
 		ProjectID: projectID, ClaimedBy: "poller", ExecutionTarget: api.ExecutionTargetLocal,
-	}); err != nil {
-		t.Fatalf("ClaimNext while held: %v", err)
-	} else if claimed != nil {
-		t.Fatalf("dependent %s claimed before j-promote was decided", claimed.ID)
+	}); !errors.Is(err, worker.ErrNoPendingJobs) {
+		t.Fatalf("ClaimNext while held: claimed=%+v err=%v, want ErrNoPendingJobs", claimed, err)
 	}
 
 	// 2. Promote r-promote through the coordinator tool; file lands and dependent j-dep starts.
