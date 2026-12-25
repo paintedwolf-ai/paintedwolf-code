@@ -158,7 +158,13 @@ func (p *registrationPass) read(ctx context.Context) {
 	}
 	root, err := os.OpenRoot(fspath.DirectoryRootPath(p.w.root))
 	if err != nil {
-		p.refused[p.w.root] = struct{}{}
+		if !errors.Is(err, os.ErrNotExist) {
+			for _, folder := range p.queue {
+				p.refused[folder] = struct{}{}
+			}
+			p.refused[p.w.root] = struct{}{}
+		}
+		p.queue = nil
 		return
 	}
 	defer func() { _ = root.Close() }()
@@ -228,7 +234,7 @@ func (p *registrationPass) finish(ctx context.Context, listed bool) {
 		if _, watched := w.watched[path]; !watched && path != w.root {
 			path = filepath.Dir(path)
 		}
-		if _, watched := w.watched[path]; watched {
+		if _, watched := w.watched[path]; watched || path == w.root {
 			if w.folders.refused == nil {
 				w.folders.refused = map[string]struct{}{}
 			}

@@ -104,3 +104,44 @@ func TestOversizedNewTreeIsRegisteredWithoutAnotherList(t *testing.T) {
 	fixture.waitComplete()
 	fixture.requireReported(last)
 }
+
+func TestUnopenableRootStopsAfterOnePassAndCompletesWhenReopened(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory permission checks")
+	}
+	fixture := unboundInotifyRoot(t, 64)
+	nested := fixture.mkdir("sub/deep")
+	testutil.FailErr(t, "chmod root 0000", os.Chmod(fixture.root, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(fixture.root, 0o755) })
+
+	fixture.registry.Ensure(t.Context(), fixture.root)
+	fixture.registry.mu.Lock()
+	w := fixture.registry.watchers[fixture.root]
+	fixture.registry.mu.Unlock()
+	if w == nil {
+		t.Fatal("expected watcher for root")
+	}
+
+	testutil.WaitFor(t, "unopenable root settles as refused after one pass", func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return !w.folders.running && !w.folders.queued && len(w.folders.unread) == 0 && len(w.folders.refused) > 0
+	})
+	select {
+	case <-w.folders.interrupted:
+		t.Fatal("unopenable root signaled interrupted instead of settling as refused")
+	default:
+	}
+	if cov := fixture.registry.Coverage(fixture.root); cov.Complete {
+		t.Fatalf("coverage = %+v, want incomplete while root is refused", cov)
+	}
+
+	testutil.FailErr(t, "restore root permissions", os.Chmod(fixture.root, 0o755))
+	if cov := fixture.registry.Coverage(fixture.root); cov.Complete {
+		t.Fatalf("coverage = %+v, want incomplete until the next reading", cov)
+	}
+
+	fixture.registry.SeedExisting(t.Context(), fixture.root, nil)
+	fixture.waitComplete()
+	fixture.requireReported(nested)
+}
