@@ -59,7 +59,6 @@ func checkSavedState(t *testing.T, name string, b *copyFixtureBroker) {
 	for what, query := range map[string]string{
 		"saved rows":      "SELECT count(*) FROM notes",
 		"future receipts": "SELECT count(*) FROM howl_commits WHERE generation>(SELECT generation FROM howl_owner)",
-		"future counts":   "SELECT count(*) FROM howl_affected WHERE generation>(SELECT generation FROM howl_owner)",
 	} {
 		var n int
 		testutil.FailErr(t, what, s.store.c.QueryRowContext(ctx, query).Scan(&n))

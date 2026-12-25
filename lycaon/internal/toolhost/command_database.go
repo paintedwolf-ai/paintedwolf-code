@@ -204,7 +204,13 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					origin.MessageID = parent.MessageID
 				}
 				in := shell.Invocation{Origin: origin, Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: execution, CopyState: copyState}
-				reviews, err := databaseReviews(tc, entry, broker, native.ExecutionRevisions{Boundary: boundary, Memory: memory}, allow && !opts.ReadOnly)
+				read := func(ctx context.Context, snapshot string) (shell.Broker, error) {
+					if snapshot == execution {
+						return broker, nil
+					}
+					return sourceBroker(ctx, tc, boundary, catalog, memory, frame, parser, budget, snapshot, false)
+				}
+				reviews, err := databaseReviews(tc, entry, read, native.ExecutionRevisions{Boundary: boundary, Memory: memory}, allow && !opts.ReadOnly)
 				if err != nil {
 					return fail(projectpaths.DatabaseStop(shell.Kind(err), err, shell.Result{}))
 				}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -121,6 +122,7 @@ func TestUnansweredRequestStaysWaiting(t *testing.T) {
 		{workspace.ErrUnreadable, "pending", ""},
 		{shell.ErrQuota, "pending", ""},
 		{errors.New("read stopped"), "pending", ""},
+		{graph.ErrRevoked, "pending", ""},
 		{workspace.ErrStale, "failed", "cannot_validate_source"},
 		{workspace.ErrUnavailable, "failed", "cannot_validate_source"},
 	} {
