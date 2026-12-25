@@ -434,7 +434,7 @@ func PathCheckpointPayloadJSON(raw []byte) ([]byte, bool, error) {
 	return enc, true, err
 }
 
-// rewriteNativeAuthorityBody decodes a native_approval_authority_v1 envelope,
+// PathNativeAuthorityBody decodes a native_approval_authority_v1 envelope,
 // rewrites every option's authority deltas, re-encodes canonically, and returns
 // the updated body and recomputed SHA-256 hex digest.
 func PathNativeAuthorityBody(body string) (string, string, bool, error) {

@@ -428,7 +428,7 @@ func runWorkerInjectRenders(
 			}
 		}
 
-		// RenderWorkerLegInject, RenderWorkerTaskAssignment, RenderWorkerTaskPreamble
+		// RenderWorkerLegInject, RenderWorkerTaskAssignment, taskbrief.RenderPreamble
 		legVariants := workerLegContexts(wr.auth.Offered)
 		for lIdx, lc := range legVariants {
 			if lIdx > 0 && !firstOfReader[idx] {
@@ -549,7 +549,7 @@ func renderWorkerAssignmentAndPreamble(
 		}
 	}
 
-	// RenderWorkerTaskPreamble (plus direct linked_checkout / scope_absent variants)
+	// taskbrief.RenderPreamble (plus direct linked_checkout / scope_absent variants)
 	pBlock, err := taskbrief.RenderPreamble(ctx, injRenderer, wr.auth.Reader, "wsess", "", []string{"internal/**"}, &api.TaskScope{Mode: mode, Paths: []string{"internal/a/**"}})
 	if err != nil {
 		return err
