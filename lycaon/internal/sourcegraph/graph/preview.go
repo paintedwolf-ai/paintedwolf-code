@@ -100,7 +100,7 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 	}
 	if len(in.SourceDigests) > 0 {
 		if moved := movedSourcePaths(in.SourceDigests, s.inventory); len(moved) > 0 {
-			return relation.Preview{Reason: relation.ReasonSourceChanged, MovedSources: moved}, nil
+			return relation.Preview{Reason: relation.ReasonStaleSnapshot, MovedSources: moved}, nil
 		}
 	}
 	if s.partial {

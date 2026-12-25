@@ -166,7 +166,7 @@ func (r *Reviews) proposal(ctx context.Context, in relation.Intent) (Review, err
 		}
 		if len(movedSet) > 0 {
 			moved := slices.Sorted(maps.Keys(movedSet))
-			return Review{Intent: in, State: ReviewRefused, Reason: relation.ReasonSourceChanged, MovedSources: moved}, nil
+			return Review{Intent: in, State: ReviewRefused, Reason: relation.ReasonStaleSnapshot, MovedSources: moved}, nil
 		}
 	}
 	if p.Digest == "" || len(p.Hunks) == 0 {
