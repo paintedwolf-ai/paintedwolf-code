@@ -65,9 +65,11 @@ func walkTip(state walkFileState) (Tip, error) {
 
 // Effect is one ordered Walk position with exact version endpoints.
 type Effect struct {
-	Contributors                                    []Contributor
-	ID, ProjectID, OperationID, FileID              string
-	BeforeVersionID, AfterVersionID                 string
+	Contributors                       []Contributor
+	ID, ProjectID, OperationID, FileID string
+	BeforeVersionID, AfterVersionID    string
+	// BeforeContentNotKept means that the state before the effect cannot be restored.
+	BeforeContentNotKept                            bool
 	BranchID                                        sourcebranch.ID
 	RootID, Path, FromRootID, FromPath              string
 	EntryKind                                       string
@@ -153,7 +155,7 @@ func (s *Walk) QueryWalk(
 	if err != nil {
 		return WalkResult{}, err
 	}
-	if err := s.hydrateEffectAuthors(ctx, projectID, effects); err != nil {
+	if err := s.hydrateEffects(ctx, projectID, effects); err != nil {
 		return WalkResult{}, err
 	}
 	out := WalkResult{Baseline: baseline, CommitAvailable: lens.Available, GitChanges: movements, NextBeforeOrdinal: next}

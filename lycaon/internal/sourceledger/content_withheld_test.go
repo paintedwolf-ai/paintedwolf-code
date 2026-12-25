@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -15,8 +17,8 @@ import (
 // captured, while an ordinary path in the same root keeps its bytes.
 func TestWithheldContentIsNeverRetained(t *testing.T) {
 	store, ctx, _ := openLedgerOnDisk(t)
-	store.SetContentWithheld(func(_ context.Context, projectID, rootID, rel string) bool {
-		return projectID == "p1" && rootID == "r1" && rel == "id_ed25519"
+	store.SetContentWithheld(func(_ context.Context, projectID, rootID, rel string) (bool, error) {
+		return projectID == "p1" && rootID == "r1" && rel == "id_ed25519", nil
 	})
 	secret := track(t, store, ctx, "id_ed25519", "private key\n")
 	ordinary := track(t, store, ctx, "config", "Host example\n")
@@ -41,6 +43,47 @@ func TestWithheldContentIsNeverRetained(t *testing.T) {
 	}
 	if _, err := store.Content.GetSHA(sha("private key\n")); err == nil {
 		t.Fatal("withheld bytes entered the content store")
+	}
+}
+
+// Whichever way bytes reach history, those of a withheld path stay out, and an
+// unanswered rule keeps nothing.
+func TestCommandWindowsRetainNoWithheldContent(t *testing.T) {
+	unanswered := errors.New("rule cannot be read")
+	for name, answer := range map[string]error{"withheld": nil, "unanswered": unanswered} {
+		t.Run(name, func(t *testing.T) {
+			ledger := openDiskLedger(t)
+			outside := outsideDir(t)
+			secrets := map[string]string{
+				"r1": "id_ed25519", outsideRoot(t, ledger.store, t.Context()): outsideRel(t, filepath.Join(outside, "id_rsa")),
+			}
+			ledger.store.SetContentWithheld(func(_ context.Context, _, rootID, rel string) (bool, error) {
+				if secrets[rootID] != rel {
+					return false, nil
+				}
+				return answer == nil, answer
+			})
+			writeRootFile(t, ledger.root, "id_ed25519", "project key\n")
+			writeRootFile(t, ledger.root, "config", "ordinary\n")
+			writeRootFile(t, outside, "id_rsa", "outside key\n")
+			window, err := ledger.store.Commands.OpenCommandWindow(t.Context(), CommandWindowInput{
+				ProjectID: "p1", Roots: onDiskRoots(ledger.root), Outside: []OutsideRootSpec{{Path: outside}}, ToolName: "command",
+			})
+			if !errors.Is(err, answer) {
+				t.Fatalf("open = %v, want %v", err, answer)
+			}
+			if answer == nil {
+				testutil.FailErr(t, "close window", window.Close(t.Context()))
+				if _, err := ledger.store.Content.GetSHA(sha("ordinary\n")); err != nil {
+					t.Fatalf("ordinary content: %v", err)
+				}
+			}
+			for _, content := range []string{"project key\n", "outside key\n"} {
+				if _, err := ledger.store.Content.GetSHA(sha(content)); err == nil {
+					t.Fatalf("%q entered the content store", content)
+				}
+			}
+		})
 	}
 }
 

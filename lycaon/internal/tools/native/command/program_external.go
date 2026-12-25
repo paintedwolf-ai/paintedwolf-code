@@ -122,6 +122,9 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 		return externalLaunchFailure(err, refusedResult(policycode.ToolOwnerFailed)), err
 	}
 	release, err := l.window.enter(ctx, tctx, boundary)
+	if toolrejection.AsToolReject(err) != nil {
+		return externalLaunchFailure(err, refusedResult(policycode.CommandStartNotRecorded)), err
+	}
 	if err != nil {
 		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, err
 	}

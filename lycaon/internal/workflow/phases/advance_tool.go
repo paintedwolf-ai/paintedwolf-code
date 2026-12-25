@@ -71,15 +71,11 @@ func RegisterAdvanceTool(reg *tools.DefaultRegistry, runs *Service) error {
 		if err != nil {
 			return "", err
 		}
-		if def, ok := manifest.PhaseByID(active.CurrentPhase); ok {
-			if workflowdef.EffectiveAdvancePolicy(manifest, def) != api.AdvanceWhenGateMetCoordinator {
-				return marshalAdvanceToolResult(tctx.Effects.Out, AdvanceToolResult{
-					Error:   "advance_not_coordinator_mode",
-					Phase:   active.CurrentPhase,
-					Message: fmt.Sprintf("phase %q uses host auto-advance; workflow_advance is not available on this phase", active.CurrentPhase),
-				})
-			}
-		} else if manifest.Controls.PhaseAdvance.HostOnly() {
+		phase, err := manifest.CurrentPhase(active)
+		if err != nil {
+			return "", err
+		}
+		if workflowdef.EffectiveAdvancePolicy(manifest, phase) != api.AdvanceWhenGateMetCoordinator {
 			return marshalAdvanceToolResult(tctx.Effects.Out, AdvanceToolResult{
 				Error:   "advance_not_coordinator_mode",
 				Phase:   active.CurrentPhase,

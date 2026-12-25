@@ -5,6 +5,7 @@ components:
       type: string
       enum:
         - attachment_scanned_no_text
+        - command_start_not_recorded
         - coordinator_not_continued
         - grounding_escalated
         - host_fault
@@ -26,6 +27,7 @@ components:
         - provider_unreachable
         - session_preparation_failed
         - session_spend_ceiling_reached
+        - spending_unreadable
         - thinking_override_unavailable
         - turn_closeout_tool_call
         - turn_settlement_pending

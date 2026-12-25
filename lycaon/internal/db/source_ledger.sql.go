@@ -74,6 +74,22 @@ func (q *Queries) CompleteSourceAgentPresentationsThrough(ctx context.Context, a
 	return err
 }
 
+const coverInterruptedSourceCommandWindows = `-- name: CoverInterruptedSourceCommandWindows :exec
+INSERT INTO source_command_window_coverage (window_id, root_id, path, coverage, reason)
+SELECT w.id, r.id, '', 'not_observed', 'canceled'
+FROM source_command_windows w
+JOIN project_roots r ON r.project_id = w.project_id AND r.kind != 'outside'
+WHERE w.state = 'interrupted' AND w.ended_ts = ?1
+ON CONFLICT(window_id, root_id, path) DO NOTHING
+`
+
+// The comparison of an interrupted window never ended, so none of the project's
+// folders was compared.
+func (q *Queries) CoverInterruptedSourceCommandWindows(ctx context.Context, endedTs string) error {
+	_, err := q.db.ExecContext(ctx, coverInterruptedSourceCommandWindows, endedTs)
+	return err
+}
+
 const deleteNamedSourceCheckpoint = `-- name: DeleteNamedSourceCheckpoint :execrows
 DELETE FROM source_checkpoints WHERE id = ? AND project_id = ? AND kind = 'named'
 `
@@ -192,7 +208,7 @@ WHERE state != 'running'
     SELECT 1 FROM messages m,
       json_each(m.tool_result_json, '$.card_facts') fact,
       json_each(fact.value, '$.source_windows') ref
-    WHERE source_command_windows.state = 'ended' AND m.session_id = source_command_windows.session_id
+    WHERE m.session_id = source_command_windows.session_id
       AND m.tool_result_call_id != '' AND m.tool_result_call_id = source_command_windows.tool_call_id
       AND json_extract(fact.value, '$.kind') = 'source_observation'
       AND ref.value = source_command_windows.id
@@ -2177,6 +2193,47 @@ func (q *Queries) ListSourceCommandWindowCoverage(ctx context.Context, ids strin
 	return items, nil
 }
 
+const listSourceCommandWindowUnkeptContent = `-- name: ListSourceCommandWindowUnkeptContent :many
+SELECT DISTINCT b.root_id, b.path
+FROM source_operations o
+JOIN source_effects e ON e.operation_id = o.id
+JOIN source_versions b ON b.id = e.before_version_id
+JOIN source_versions a ON a.id = e.after_version_id
+WHERE o.command_window_id = ?1
+  AND b.capture_state = 'metadata_only' AND b.content_sha256 != a.content_sha256
+ORDER BY b.root_id, b.path
+`
+
+type ListSourceCommandWindowUnkeptContentRow struct {
+	RootID string `json:"root_id"`
+	Path   string `json:"path"`
+}
+
+// Files a window changed whose earlier content history does not hold, so the
+// change cannot be undone. A move that keeps its content loses nothing.
+func (q *Queries) ListSourceCommandWindowUnkeptContent(ctx context.Context, windowID sql.NullString) ([]ListSourceCommandWindowUnkeptContentRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSourceCommandWindowUnkeptContent, windowID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSourceCommandWindowUnkeptContentRow
+	for rows.Next() {
+		var i ListSourceCommandWindowUnkeptContentRow
+		if err := rows.Scan(&i.RootID, &i.Path); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSourceCommandWindowsByIDs = `-- name: ListSourceCommandWindowsByIDs :many
 WITH page AS (
     SELECT CAST(?1 AS TEXT) AS ids
@@ -3837,6 +3894,49 @@ func (q *Queries) ListSourceEffectsForTurn(ctx context.Context, arg ListSourceEf
 	return items, nil
 }
 
+const listSourceEffectsWithoutPriorContent = `-- name: ListSourceEffectsWithoutPriorContent :many
+WITH page AS (SELECT CAST(?2 AS TEXT) AS ids),
+requested(id) AS (SELECT CAST(entry.value AS TEXT) FROM page, json_each(page.ids) AS entry)
+SELECT e.id
+FROM source_effects e
+JOIN source_versions b ON b.id = e.before_version_id
+WHERE e.project_id = ?1 AND e.id IN (SELECT id FROM requested)
+  AND b.capture_state = 'metadata_only'
+  AND NOT EXISTS (
+    SELECT 1 FROM source_operations o JOIN source_git_transitions t ON t.id = o.git_transition_id
+    WHERE o.id = b.operation_id AND t.to_commit != '' AND b.state = 'content'
+  )
+`
+
+type ListSourceEffectsWithoutPriorContentParams struct {
+	ProjectID string `json:"project_id"`
+	EffectIds string `json:"effect_ids"`
+}
+
+// Named effects that replaced content neither history nor a commit holds.
+func (q *Queries) ListSourceEffectsWithoutPriorContent(ctx context.Context, arg ListSourceEffectsWithoutPriorContentParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listSourceEffectsWithoutPriorContent, arg.ProjectID, arg.EffectIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSourceFileVersionGitOIDs = `-- name: ListSourceFileVersionGitOIDs :many
 SELECT v.id AS version_id, b.git_oid_sha1, b.git_oid_sha256
 FROM source_versions v
@@ -4561,6 +4661,72 @@ func (q *Queries) ListSourceWalkTurns(ctx context.Context, arg ListSourceWalkTur
 	return items, nil
 }
 
+const listUnheardSourceCommandWindows = `-- name: ListUnheardSourceCommandWindows :many
+SELECT w.id, w.project_id, w.session_id, w.tool_call_id, w.command_line
+FROM source_command_windows w
+WHERE w.state != 'running' AND w.tool_call_id != ''
+  AND EXISTS (
+    SELECT 1 FROM messages m,
+      json_each(m.tool_result_json, '$.card_facts') fact,
+      json_each(fact.value, '$.source_windows') ref
+    WHERE m.session_id = w.session_id AND m.tool_result_call_id != '' AND m.tool_result_call_id = w.tool_call_id
+      AND json_extract(fact.value, '$.kind') = 'source_observation'
+      AND ref.value = w.id
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM messages
+    WHERE session_id = w.session_id AND
+      -- codegen:UserIntentMessage:start
+      role IN ('user') AND visibility NOT IN ('internal') AND kind NOT IN ('workflow_boundary', 'user_continuation') AND compaction_checkpoint = 0
+      -- codegen:UserIntentMessage:end
+      AND julianday(ts) > julianday(w.ended_ts)
+      AND EXISTS (
+        SELECT 1 FROM messages answer
+        WHERE answer.session_id = w.session_id AND answer.role = 'assistant' AND answer.ord > messages.ord
+      )
+  )
+ORDER BY w.project_id, w.ordinal
+`
+
+type ListUnheardSourceCommandWindowsRow struct {
+	ID          string `json:"id"`
+	ProjectID   string `json:"project_id"`
+	SessionID   string `json:"session_id"`
+	ToolCallID  string `json:"tool_call_id"`
+	CommandLine string `json:"command_line"`
+}
+
+// Finished windows whose command's result was published before they ended, in
+// chats where no later turn was answered: a turn opens with what was queued.
+func (q *Queries) ListUnheardSourceCommandWindows(ctx context.Context) ([]ListUnheardSourceCommandWindowsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listUnheardSourceCommandWindows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUnheardSourceCommandWindowsRow
+	for rows.Next() {
+		var i ListUnheardSourceCommandWindowsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.SessionID,
+			&i.ToolCallID,
+			&i.CommandLine,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markSourceInventoryError = `-- name: MarkSourceInventoryError :execrows
 UPDATE source_inventory_state SET phase = 'error', completed_ts = ?, last_error = ?
 WHERE project_id = ? AND branch_id = ? AND requested_generation = ?
@@ -4929,6 +5095,24 @@ func (q *Queries) SessionActivityStart(ctx context.Context, arg SessionActivityS
 		&i.CreatedTs,
 	)
 	return i, err
+}
+
+const sessionHasHostSignal = `-- name: SessionHasHostSignal :one
+SELECT EXISTS (
+    SELECT 1 FROM messages WHERE session_id = ?1 AND host_signal_id = ?2
+) AS found
+`
+
+type SessionHasHostSignalParams struct {
+	SessionID    string `json:"session_id"`
+	HostSignalID string `json:"host_signal_id"`
+}
+
+func (q *Queries) SessionHasHostSignal(ctx context.Context, arg SessionHasHostSignalParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, sessionHasHostSignal, arg.SessionID, arg.HostSignalID)
+	var found int64
+	err := row.Scan(&found)
+	return found, err
 }
 
 const sourceBlobPathIsStored = `-- name: SourceBlobPathIsStored :one

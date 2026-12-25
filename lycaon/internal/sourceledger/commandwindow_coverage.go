@@ -84,7 +84,7 @@ func (w *openCommandWindow) attachedCoverage(passErr error) []FolderCoverage {
 	out := make([]FolderCoverage, 0, len(w.roots))
 	for _, root := range w.roots {
 		switch {
-		case w.missedLaunch:
+		case w.missedLaunch, w.startChecked && w.startMissing:
 			out = append(out, notObserved(root.ID, "", root.Path, api.SourceWindowGapBaselineIncomplete))
 		case passErr != nil:
 			out = append(out, notObserved(root.ID, "", root.Path, gapReason(passErr, api.SourceWindowGapTimeBudget, api.SourceWindowGapSettlementFailed)))

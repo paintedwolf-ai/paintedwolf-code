@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"path/filepath"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 )
@@ -36,6 +38,8 @@ type startRetention struct {
 	recordMu  *sync.Mutex
 	snapshots *sourcesnapshot.Store
 	sqlDB     db.Handle
+	// prepare stores content for a path, or nothing when its bytes are withheld.
+	prepare func(ctx context.Context, projectID, rootID, rel, sha string, content []byte, kind string) (*db.UpsertSourceBlobObjectParams, error)
 	// files and bytes bound what one window keeps.
 	files int
 	bytes int64
@@ -48,7 +52,8 @@ type retainedObject struct {
 }
 
 // Retain pins available before-images until the window settles or reaches its budget.
-func (r *startRetention) Retain(ctx context.Context, windowID string, held *retainedSet, snapshotIDs ...string) error {
+func (r *startRetention) Retain(ctx context.Context, window *openCommandWindow, snapshotIDs ...string) error {
+	held := window.retained
 	if r.snapshots == nil || held == nil {
 		return nil
 	}
@@ -63,14 +68,14 @@ func (r *startRetention) Retain(ctx context.Context, windowID string, held *reta
 		if snapshotID == "" {
 			continue
 		}
-		if pins, err = r.storeObjects(ctx, windowID, snapshotID, held, pins); err != nil {
+		if pins, err = r.storeObjects(ctx, window, snapshotID, pins); err != nil {
 			break
 		}
 	}
 	if err != nil {
 		return err
 	}
-	if err := r.pin(context.WithoutCancel(ctx), windowID, pins); err != nil {
+	if err := r.pin(context.WithoutCancel(ctx), window.id, pins); err != nil {
 		return err
 	}
 	for _, pin := range pins {
@@ -81,7 +86,8 @@ func (r *startRetention) Retain(ctx context.Context, windowID string, held *reta
 }
 
 // Objects shared by snapshots count once against retention.
-func (r *startRetention) storeObjects(ctx context.Context, windowID, snapshotID string, held *retainedSet, pins []retainedObject) ([]retainedObject, error) {
+func (r *startRetention) storeObjects(ctx context.Context, window *openCommandWindow, snapshotID string, pins []retainedObject) ([]retainedObject, error) {
+	held := window.retained
 	entries, err := r.snapshots.HashedEntries(ctx, snapshotID, sourceblob.MaxRevisionContentBytes, r.files+1)
 	if err != nil {
 		return pins, err
@@ -103,12 +109,12 @@ func (r *startRetention) storeObjects(ctx context.Context, windowID, snapshotID 
 		}
 		if files >= r.files {
 			slog.InfoContext(ctx, "command window start retention bounded",
-				"window_id", windowID, "limit", r.files)
+				"window_id", window.id, "limit", r.files)
 			return pins, nil
 		}
 		if bytes+entry.Size > r.bytes {
 			slog.InfoContext(ctx, "command window start retention bounded by size",
-				"window_id", windowID, "retained_bytes", bytes, "limit", r.bytes)
+				"window_id", window.id, "retained_bytes", bytes, "limit", r.bytes)
 			return pins, nil
 		}
 		if _, err := r.queries.GetSourceBlobObject(ctx, entry.SHA256); err == nil {
@@ -130,14 +136,15 @@ func (r *startRetention) storeObjects(ctx context.Context, windowID, snapshotID 
 		if err != nil {
 			return pins, err
 		}
-		rel, stored, oids, err := r.objects.Put(ctx, entry.SHA256, raw)
+		rootID, rel := window.recordedPath(entry)
+		object, err := r.prepare(ctx, window.projectID, rootID, rel, entry.SHA256, raw, EntryKindFile)
 		if err != nil {
 			return pins, err
 		}
-		if err := r.queries.UpsertSourceBlobObject(ctx, db.UpsertSourceBlobObjectParams{
-			Sha256: entry.SHA256, Size: int64(len(raw)), StoredSize: stored, StorageRelpath: rel,
-			GitOidSha1: oids.SHA1, GitOidSha256: oids.SHA256,
-		}); err != nil {
+		if object == nil {
+			continue
+		}
+		if err := r.queries.UpsertSourceBlobObject(ctx, *object); err != nil {
 			return pins, err
 		}
 		pins = append(pins, retainedObject{sha: entry.SHA256, size: int64(len(raw))})
@@ -145,6 +152,18 @@ func (r *startRetention) storeObjects(ctx context.Context, windowID, snapshotID 
 		files, bytes = files+1, bytes+int64(len(raw))
 	}
 	return pins, nil
+}
+
+// recordedPath is where history records a snapshot entry: its attached root, or
+// the outside namespace.
+func (w *openCommandWindow) recordedPath(entry sourcesnapshot.Entry) (rootID, rel string) {
+	for _, root := range w.roots {
+		if cleanRootPath(root.Path) == cleanRootPath(entry.RootPath) {
+			return root.ID, entry.Path
+		}
+	}
+	rel, _ = projectroot.OutsideRel(filepath.Join(entry.RootPath, filepath.FromSlash(entry.Path)))
+	return w.outside.rootID, rel
 }
 
 func (r *startRetention) pin(ctx context.Context, windowID string, pins []retainedObject) error {

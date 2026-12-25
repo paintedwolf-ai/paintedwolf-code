@@ -310,7 +310,7 @@ func (r *deltaBoundaryReconciler) probeDirCap(ctx context.Context, dir string) (
 }
 
 func isReconcilableDirErr(err error) bool {
-	return os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP)
+	return Gone(err) || errors.Is(err, syscall.ELOOP)
 }
 
 func ancestorDirs(rel string) []string {

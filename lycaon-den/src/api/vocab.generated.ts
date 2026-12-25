@@ -708,6 +708,8 @@ export const API_ERROR_CODE = {
   SECURITY_DISABLED: "security_disabled",
   GROUNDING_ESCALATED: "grounding_escalated",
   SESSION_SPEND_CEILING_REACHED: "session_spend_ceiling_reached",
+  SPENDING_UNREADABLE: "spending_unreadable",
+  COMMAND_START_NOT_RECORDED: "command_start_not_recorded",
   COORDINATOR_NOT_CONTINUED: "coordinator_not_continued",
   TURN_SETTLEMENT_PENDING: "turn_settlement_pending",
   PROMPT_FILE_LIMIT: "prompt_file_limit",
@@ -2140,6 +2142,7 @@ export const NOTICE_ACTION = {
 
 export const NOTICE_CODE = {
   ATTACHMENT_SCANNED_NO_TEXT: "attachment_scanned_no_text",
+  COMMAND_START_NOT_RECORDED: "command_start_not_recorded",
   COORDINATOR_NOT_CONTINUED: "coordinator_not_continued",
   GROUNDING_ESCALATED: "grounding_escalated",
   HOST_FAULT: "host_fault",
@@ -2161,6 +2164,7 @@ export const NOTICE_CODE = {
   PROVIDER_UNREACHABLE: "provider_unreachable",
   SESSION_PREPARATION_FAILED: "session_preparation_failed",
   SESSION_SPEND_CEILING_REACHED: "session_spend_ceiling_reached",
+  SPENDING_UNREADABLE: "spending_unreadable",
   THINKING_OVERRIDE_UNAVAILABLE: "thinking_override_unavailable",
   TURN_CLOSEOUT_TOOL_CALL: "turn_closeout_tool_call",
   TURN_SETTLEMENT_PENDING: "turn_settlement_pending",

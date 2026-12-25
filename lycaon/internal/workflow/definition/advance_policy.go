@@ -66,16 +66,6 @@ func EffectiveLoopExit(phase PhaseDef) LoopExit {
 	return LoopExitNext
 }
 
-// PhaseHostPhaseAdvance reports whether the host auto-advances the given phase
-// (workflow_advance stays off the coordinator surface when true).
-func PhaseHostPhaseAdvance(m Manifest, phaseID string) bool {
-	def, ok := m.PhaseByID(phaseID)
-	if !ok {
-		return m.Controls.PhaseAdvance.HostOnly()
-	}
-	return EffectiveAdvancePolicy(m, def) == api.AdvanceWhenGateMetAuto
-}
-
 // ResolveAdvanceTarget picks the next phase id after a successful advance.
 func (m Manifest) ResolveAdvanceTarget(current string) (string, bool) {
 	def, ok := m.PhaseByID(current)

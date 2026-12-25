@@ -335,7 +335,7 @@ export function FileEntryRow(props: {
             </Match>
           </Switch>
         </button>
-        <Show when={!isWorker() && Boolean(row().deleted && ctx.props.onRevertFile)}>
+        <Show when={!isWorker() && Boolean(row().deleted && ctx.props.onRevertFile && (ctx.props.changeIsRevertable?.(row().rootId, row().path) ?? true))}>
           <button
             type="button"
             class="den-files-tree__revert"

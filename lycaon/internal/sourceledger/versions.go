@@ -305,7 +305,7 @@ type historyGitPort interface {
 }
 
 type historyWalkPort interface {
-	hydrateEffectAuthors(ctx context.Context, projectID string, effects []Effect) error
+	hydrateEffects(ctx context.Context, projectID string, effects []Effect) error
 	hydrateVersionAuthors(ctx context.Context, projectID string, versions []Version) error
 	queryEffects(
 		ctx context.Context,

@@ -148,7 +148,8 @@ const (
 	AdmissionScopeBounded AdmissionMode = "scope_bounded"
 )
 
-// Boundary is one directory a publication did not enter.
+// Boundary is one directory a publication did not enter, or one file it could
+// not read.
 type Boundary struct {
 	RootPath string
 	// Path is slash-relative to the root; "." is the root itself.
@@ -182,7 +183,7 @@ type Snapshot struct {
 	AdmissionMode AdmissionMode
 	CreatedAt     time.Time
 	Roots         []Root
-	// Boundaries are the directories this generation did not observe.
+	// Boundaries are the directories and files this generation did not observe.
 	Boundaries []Boundary
 	// ComparisonOnly marks a direct comparison made while delivery lagged.
 	// It cannot be reused for a verification receipt.

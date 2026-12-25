@@ -91,6 +91,7 @@ export type FilesTreeProps = {
   inScope?: (rootId: string, path: string) => boolean;
   /** Current comparison created this path. */
   addedInScope?: (rootId: string, path: string) => boolean;
+  changeIsRevertable?: (rootId: string, path: string) => boolean;
   onOpenFile: (
     selection: FilesTreeSelection,
     intent: "transient" | "permanent",

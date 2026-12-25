@@ -110,6 +110,7 @@ export type FilesContextMenuActions = {
   showTabChanges?: (bufferKey: string) => void;
   openFile?: (rootId: string, path: string) => void;
   revertChangedFile?: (rootId: string, path: string) => void;
+  changeIsRevertable: (rootId: string, path: string) => boolean;
   copyPathLine: (path: string, line: number) => void;
   copyRelativePathLine: (path: string, line: number) => void;
   addPathLineToChat: (path: string, line: number) => void;
@@ -385,7 +386,7 @@ export function filesContextMenuItems(
         addToChat: { testId: "files-ctx-changed-add-to-chat", onSelect: () => actions.addToChat(target.rootId, target.path, false) },
       });
       const revertChangedFile = actions.revertChangedFile;
-      if (revertChangedFile) {
+      if (revertChangedFile && actions.changeIsRevertable(target.rootId, target.path)) {
         items.push(
           {
             separator: true,
@@ -536,7 +537,7 @@ export function filesContextMenuItems(
       const dir = target.isDir ? target.path : parentDir(target.path);
       const items: ContextMenuItem[] = [];
       const revertChangedFile = actions.revertChangedFile;
-      if (target.deleted && !target.isDir && revertChangedFile) {
+      if (target.deleted && !target.isDir && revertChangedFile && actions.changeIsRevertable(target.rootId, target.path)) {
         items.push(contextAction("restoreComparisonBaseline", {
           testId: "files-ctx-tree-revert",
           onSelect: () => revertChangedFile(target.rootId, target.path),

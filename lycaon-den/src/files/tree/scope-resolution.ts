@@ -11,6 +11,7 @@ import type { LycaonClient } from "../../api/client.ts";
 import type { SourceRangeTarget } from "../../api/http-capabilities/source-history.ts";
 import {
   baselineTurn,
+  changeIsRevertable,
   encodeEyeChoice,
   oldestEffect,
   requestBaseline,
@@ -47,6 +48,7 @@ type ScopeEffect = {
   /** The effect that brought the file into the range; empty for a commit row. */
   entryEffectId: string;
   commit?: SourceWalkFile["commit"];
+  revertable: boolean;
 };
 
 type ResolvedScope = {
@@ -183,6 +185,7 @@ function indexFiles(files: readonly SourceWalkFile[]): {
       entryOp,
       entryEffectId: entry?.id ?? "",
       commit: f.commit,
+      revertable: changeIsRevertable(f),
     });
     if (tip.state === SOURCE_TIP_STATE.ABSENT) deleted.add(key);
     // A deleted outcome takes precedence over an added entry.
@@ -211,7 +214,8 @@ function sameEffectRows(
   for (let i = 0; i < a.length; i += 1) {
     const x = a[i]!;
     const y = b[i]!;
-    if (x.id !== y.id || x.ordinal !== y.ordinal || x.origin !== y.origin) {
+    if (x.id !== y.id || x.ordinal !== y.ordinal || x.origin !== y.origin ||
+        x.before_content_not_kept !== y.before_content_not_kept) {
       return false;
     }
   }
@@ -548,6 +552,11 @@ export function scopeEffectFor(
   path: string,
 ): ScopeEffect | null {
   return resolvedScope(projectId).effects.get(fileKey(rootId, path)) ?? null;
+}
+
+/** False once the host says that the content before the change is not kept. */
+export function changeIsRevertableInScope(projectId: string, rootId: string, path: string): boolean {
+  return scopeEffectFor(projectId, rootId, path)?.revertable ?? true;
 }
 
 export function scopeDiffRevision(

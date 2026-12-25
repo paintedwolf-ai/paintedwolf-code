@@ -202,17 +202,20 @@ func (s *Commands) outsideNamespace(ctx context.Context, projectID string) (stri
 func (s *Commands) snapshotOutside(ctx context.Context, spec OutsideRootSpec, identity os.FileInfo) (sourcesnapshot.Snapshot, error) {
 	before, err := outsideFolderIdentity(spec.Path, identity)
 	if err != nil {
-		return sourcesnapshot.Snapshot{}, err
+		return sourcesnapshot.Snapshot{}, &sourcesnapshot.TreeError{Path: spec.Path, Cause: err}
 	}
 	snapshot, err := s.outsideSnapshots.Ensure(ctx, sourcesnapshot.Request{
 		Roots:     []sourcesnapshot.Root{{Path: spec.Path}},
 		Scope:     s.outsideSnapshots.OutsideScope(spec.Path, spec.Omit),
 		Unwatched: true,
 	})
-	if err == nil {
-		_, err = outsideFolderIdentity(spec.Path, before)
+	if err != nil {
+		return snapshot, err
 	}
-	return snapshot, err
+	if _, err := outsideFolderIdentity(spec.Path, before); err != nil {
+		return snapshot, &sourcesnapshot.TreeError{Path: spec.Path, Cause: err}
+	}
+	return snapshot, nil
 }
 
 // A replacement folder does not inherit the original observation.
@@ -270,16 +273,18 @@ func liveOutsideSpec(spec OutsideRootSpec, sessionScratch string) (OutsideRootSp
 	return live, true
 }
 
-// A failed baseline leaves a coverage gap and lets the command proceed.
-func (s *Commands) baselineOutside(ctx context.Context, w *openCommandWindow, specs []OutsideRootSpec) []string {
+// baselineOutside records how folders beyond the project looked. A folder that cannot be read leaves a coverage gap; a failure of the
+// host's stores is a *StartNotRecordedError.
+func (s *Commands) baselineOutside(ctx context.Context, w *openCommandWindow, specs []OutsideRootSpec) ([]string, error) {
 	added := w.outside.join(specs)
 	if len(added) == 0 {
-		return nil
+		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, windowSettlePassBudget)
 	defer cancel()
 	policy := sourcescope.NewOutsideRecordingPolicy(sourcescope.OutsideRecordingInputs{SessionScratch: w.sessionScratch})
 	var starts []string
+	var failures []error
 	for _, folder := range added {
 		liveSpec, allowed := liveOutsideSpec(folder.spec, w.sessionScratch)
 		if !allowed {
@@ -318,6 +323,10 @@ func (s *Commands) baselineOutside(ctx context.Context, w *openCommandWindow, sp
 		var snapshot sourcesnapshot.Snapshot
 		if err == nil {
 			snapshot, err = s.snapshotOutside(ctx, liveSpec, identity)
+			var unrecorded *StartNotRecordedError
+			if errors.As(startFailure(ctx, err), &unrecorded) {
+				failures = append(failures, unrecorded)
+			}
 		}
 		if err != nil {
 			slog.InfoContext(ctx, "command window outside baseline", "window_id", w.id, "folder", folder.spec.Path, "err", err)
@@ -330,7 +339,7 @@ func (s *Commands) baselineOutside(ctx context.Context, w *openCommandWindow, sp
 		w.outside.mu.Unlock()
 		starts = append(starts, snapshot.ID)
 	}
-	return starts
+	return starts, errors.Join(failures...)
 }
 
 // AddOutsideRoots captures how new write roots looked before a launch.
@@ -350,14 +359,14 @@ func (o *OpenCommandWindow) AddOutsideRoots(ctx context.Context, specs []Outside
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	starts := o.store.baselineOutside(ctx, o.window, specs)
+	starts, err := o.store.baselineOutside(ctx, o.window, specs)
+	if err != nil {
+		return err
+	}
 	if len(starts) == 0 {
 		return nil
 	}
-	if err := o.store.retention.Retain(ctx, o.window.id, o.window.retained, starts...); err != nil {
-		slog.WarnContext(ctx, "command window outside retention", "window_id", o.window.id, "err", err)
-	}
-	return ctx.Err()
+	return startFailure(ctx, o.store.retention.Retain(ctx, o.window, starts...))
 }
 
 // Each folder settles independently so a failure leaves other observations intact.
@@ -417,32 +426,30 @@ func (s *Commands) compareOutside(ctx context.Context, w *openCommandWindow, fol
 	if err != nil {
 		return gap(err, api.SourceWindowGapIoError)
 	}
-	comparison := outsideComparison{
-		start: folder.start, end: end,
-		beforeGaps: boundaryPaths(folder.start.Boundaries), afterGaps: boundaryPaths(end.Boundaries),
-	}
-	changedAbs, err := s.inventory.recordOutsideChanges(ctx, w, w.outside.rootID, liveSpec, comparison)
+	boundaries := mergeBoundaries(folder.start.Boundaries, end.Boundaries)
+	changedAbs, err := s.inventory.recordOutsideChanges(ctx, w, w.outside.rootID, liveSpec, folder.start, end)
 	if err != nil {
 		return gap(err, api.SourceWindowGapSettlementFailed)
 	}
-	invalidateLinkedChanges(resolver, folder.spec.Path, changedAbs, comparison.boundaries())
-	return observedCoverage(w.outside.rootID, folder.rel, folder.spec.Path, comparison.boundaries())
+	invalidateLinkedChanges(resolver, folder.spec.Path, changedAbs, boundaries)
+	return observedCoverage(w.outside.rootID, folder.rel, folder.spec.Path, boundaries)
 }
 
 // Tracked files reconcile from their ledger head. New identities record both snapshot states.
-func (s *Inventory) recordOutsideChanges(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, comparison outsideComparison) ([]string, error) {
+func (s *Inventory) recordOutsideChanges(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, start, end sourcesnapshot.Snapshot) ([]string, error) {
 	cause := observationCause{batchID: newID(), window: w}
 	now := time.Now().UTC()
 	policy := sourcescope.NewOutsideRecordingPolicy(sourcescope.OutsideRecordingInputs{SessionScratch: w.sessionScratch})
 	var admitted []RecordInput
 	var changedAbs []string
-	err := s.snapshots.Diff(ctx, comparison.start.ID, comparison.end.ID, func(change sourcesnapshot.Change) error {
+	comparison := sourcesnapshot.Compare(start, end)
+	err := s.snapshots.Diff(ctx, start.ID, end.ID, func(change sourcesnapshot.Change) error {
 		absPath := filepath.Join(change.RootPath(), filepath.FromSlash(change.Path()))
 		if isOmittedPath(absPath, spec.Omit) || !policy.Decide(absPath).Allowed {
 			return nil
 		}
 		changedAbs = append(changedAbs, absPath)
-		if !comparison.observed(change) {
+		if !comparison.Observed(change) {
 			return nil
 		}
 		rel, ok := projectroot.OutsideRel(absPath)

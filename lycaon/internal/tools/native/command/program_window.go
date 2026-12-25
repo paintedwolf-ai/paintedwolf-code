@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -36,10 +37,13 @@ type programWindow struct {
 	// ready closes once window is written and the program may launch.
 	ready  chan struct{}
 	window commandWindow
+	// roots are the attached folders the window covers.
+	roots []string
 
 	mu                  sync.Mutex
 	missed              bool
 	launched            bool
+	unrecorded          *sourceledger.StartNotRecordedError
 	gitRoots            []gitrepo.AttachedRoot
 	launchedOutside     []string
 	launchedOutsideSpec []sourceledger.OutsideRootSpec
@@ -54,6 +58,7 @@ func newProgramWindow(tc tools.ToolContext, commandLine string, clock commandpro
 		due:                   due,
 		workerOutsideEligible: workerEligible,
 		gitRoots:              attachedGitRoots(tc),
+		roots:                 windowRoots(tc, outsideOnly || workerEligible),
 		open: func(ctx context.Context, launchOutside []sourceledger.OutsideRootSpec) commandWindow {
 			specs := outsideSpecsForWorkspace(tc, launchOutside)
 			if len(specs) == 0 {
@@ -73,10 +78,24 @@ func newProgramWindow(tc tools.ToolContext, commandLine string, clock commandpro
 	}
 }
 
+// windowRoots are the attached folders a window covers; an outside-only window
+// covers none.
+func windowRoots(tc tools.ToolContext, outsideOnly bool) []string {
+	if outsideOnly {
+		return nil
+	}
+	roots := make([]string, 0, len(tc.Source.Roots))
+	for _, root := range tc.Source.Roots {
+		roots = append(roots, root.Path)
+	}
+	return roots
+}
+
 // enter returns once the launch may start, holding the window until release. The
 // launch's write roots beyond the project join the window first, and an
 // unconfined launch leaves nothing beyond the project observed. An error means
-// the launch's own context ended. Observation never takes time the
+// the launch's own context ended, or that the launch can change files and the
+// host failed to record how they looked. Observation never takes time the
 // program assigned to its command: a launch with a bound waits at most half of
 // what remains, then runs unobserved. The open outlives the launch that began it,
 // so a stage's bound does not cost later launches their window.
@@ -110,18 +129,59 @@ func (w *programWindow) enter(ctx context.Context, launch tools.ToolContext, bou
 	case <-waitCtx.Done():
 		return w.unobserved(ctx)
 	}
+	if w.window.unrecorded != nil {
+		return w.unrecordedStart(ctx, w.window.unrecorded, boundary, launchOutside)
+	}
 	if w.window.open == nil {
 		return w.unobserved(ctx)
 	}
 	if err := w.window.open.AddOutsideRoots(waitCtx, launchOutside); err != nil {
-		return w.unobserved(ctx)
+		return w.unrecordedStart(ctx, err, boundary, launchOutside)
 	}
 	w.window.noteBoundary(boundary)
 	release, err := w.window.open.Hold(waitCtx)
 	if err != nil {
-		return w.unobserved(ctx)
+		return w.unrecordedStart(ctx, err, boundary, launchOutside)
 	}
 	return release, nil
+}
+
+// unrecordedStart refuses a launch that can change observed files when the
+// host failed to record them, for the rest of the program. Any other launch
+// runs unobserved.
+func (w *programWindow) unrecordedStart(ctx context.Context, cause error, boundary confine.Boundary, outside []sourceledger.OutsideRootSpec) (func(), error) {
+	w.mu.Lock()
+	_ = errors.As(cause, &w.unrecorded)
+	unrecorded := w.unrecorded
+	w.mu.Unlock()
+	if unrecorded == nil || !w.changesObserved(boundary, outside) || ctx.Err() != nil {
+		return w.unobserved(ctx)
+	}
+	return nil, startNotRecordedReject(unrecorded)
+}
+
+// changesObserved reports whether the boundary lets a launch write below a
+// folder the window covers.
+func (w *programWindow) changesObserved(boundary confine.Boundary, outside []sourceledger.OutsideRootSpec) bool {
+	if !boundary.Applied {
+		return true
+	}
+	observed := append([]string(nil), w.roots...)
+	for _, spec := range outside {
+		if spec.Gap == "" {
+			observed = append(observed, spec.Path)
+		}
+	}
+	for _, folder := range observed {
+		folder = fspath.CanonicalPath(folder)
+		for _, writable := range boundary.WriteRoots {
+			writable = fspath.CanonicalPath(writable)
+			if confine.PathAtOrUnder(writable, folder) || confine.PathAtOrUnder(folder, writable) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // boundedWait is ctx, ending early at half of any bound on the launch.

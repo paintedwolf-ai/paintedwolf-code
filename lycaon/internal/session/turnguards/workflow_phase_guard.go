@@ -29,8 +29,11 @@ func (m *Service) BeforeReportPhase(
 	if !draft.HasAnswer() || draft.Verification.Valid() && draft.Verification.Method == verification.Blocked {
 		return nil, false
 	}
-	state := m.workflows.Policy.ActivePhaseGuardState(ctx, sess.ID)
-	if !state.ReportCloseoutPending {
+	state, err := m.workflows.Policy.ReportPhase(ctx, sess.ID)
+	if err != nil {
+		return refuseUnread(err)
+	}
+	if !state.Ahead {
 		return nil, false
 	}
 	return m.ToolPolicy.FinishBlock(ctx, sess, func(gc *oar.GuardContext) error {

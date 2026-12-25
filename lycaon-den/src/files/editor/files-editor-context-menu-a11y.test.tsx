@@ -67,6 +67,7 @@ describe("files editor context menu a11y", () => {
         copyTabPath: () => {},
         copyTabRelativePath: () => {},
         addTabToChat: () => {},
+        changeIsRevertable: () => true,
         copyPathLine: () => {},
         copyRelativePathLine: () => {},
         addPathLineToChat: () => {},

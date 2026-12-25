@@ -91,7 +91,7 @@ func (s *History) DeletedPaths(ctx context.Context, projectID string, baseline B
 		out.NextBeforeOrdinal = effects[len(effects)-1].Ordinal
 	}
 	if baseline.WithoutUserEdits {
-		if err := s.walk.hydrateEffectAuthors(ctx, projectID, effects); err != nil {
+		if err := s.walk.hydrateEffects(ctx, projectID, effects); err != nil {
 			return out, err
 		}
 		effects = slices.DeleteFunc(effects, func(effect Effect) bool { return effect.onlyUserContributions() })
