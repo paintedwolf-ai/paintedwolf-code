@@ -1016,7 +1016,6 @@ func (q *Queries) GetWorkerSessionBinding(ctx context.Context, id string) (GetWo
 
 const getWorkerStateSummary = `-- name: GetWorkerStateSummary :one
 SELECT CAST(EXISTS (SELECT 1 FROM worker_rounds r WHERE r.worker_id = w.id) AS INTEGER) AS has_rounds,
-       CAST(EXISTS (SELECT 1 FROM worker_rounds r WHERE r.worker_id = w.id AND r.settled_at IS NOT NULL) AS INTEGER) AS has_settled_round,
        CAST(EXISTS (SELECT 1 FROM worker_rounds r WHERE r.worker_id = w.id AND r.review_subject_json != '') AS INTEGER) AS has_reviewer_round,
        CAST(EXISTS (
            SELECT 1 FROM worker_rounds r
@@ -1038,7 +1037,6 @@ WHERE w.id = ?
 
 type GetWorkerStateSummaryRow struct {
 	HasRounds         int64 `json:"has_rounds"`
-	HasSettledRound   int64 `json:"has_settled_round"`
 	HasReviewerRound  int64 `json:"has_reviewer_round"`
 	HasOpenChanges    int64 `json:"has_open_changes"`
 	HasShelvedChanges int64 `json:"has_shelved_changes"`
@@ -1049,7 +1047,6 @@ func (q *Queries) GetWorkerStateSummary(ctx context.Context, id string) (GetWork
 	var i GetWorkerStateSummaryRow
 	err := row.Scan(
 		&i.HasRounds,
-		&i.HasSettledRound,
 		&i.HasReviewerRound,
 		&i.HasOpenChanges,
 		&i.HasShelvedChanges,
