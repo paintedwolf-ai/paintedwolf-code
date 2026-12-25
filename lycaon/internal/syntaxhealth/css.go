@@ -2,6 +2,7 @@ package syntaxhealth
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"unicode/utf8"
 
@@ -35,7 +36,7 @@ func cssLeadingMarkupReport(src []byte) (Report, bool) {
 // normalizeModernCSS rewrites modern CSS constructs that tree-sitter-css does
 // not yet accept into byte-length- and newline-preserving equivalents so parse
 // positions map 1:1 back to src.
-func normalizeModernCSS(src []byte) []byte {
+func normalizeModernCSS(ctx context.Context, src []byte) []byte {
 	out := bytes.Clone(src)
 	var (
 		braceDepth int
@@ -43,7 +44,7 @@ func normalizeModernCSS(src []byte) []byte {
 		atRule     string
 		statement  int
 	)
-	for i := 0; i < len(out); {
+	for i := 0; i < len(out) && ctx.Err() == nil; {
 		if end, ok := skipCSSCommentOrString(out, i); ok {
 			i = end
 			continue
@@ -94,7 +95,7 @@ func normalizeModernCSS(src []byte) []byte {
 			}
 		case '(':
 			if atRule == "import" {
-				if end := blankImportFunction(out, i); end > i {
+				if end := blankImportFunction(ctx, out, i); end > i {
 					i = end
 					continue
 				}
@@ -142,8 +143,9 @@ func normalizeNestingSelectors(selectors []byte) {
 
 // blankImportFunction removes layer(...), supports(...) and other functions
 // behind the address of an @import, which the grammar does not read. It returns
-// the end of the function, or open where it left the text alone.
-func blankImportFunction(buf []byte, open int) int {
+// how far the text is dealt with: behind the function, to the end of a statement
+// that does not close it, or not beyond open.
+func blankImportFunction(ctx context.Context, buf []byte, open int) int {
 	start := open
 	for start > 0 && isCSSIdentChar(buf[start-1]) {
 		start--
@@ -153,14 +155,14 @@ func blankImportFunction(buf []byte, open int) int {
 		return open
 	}
 	depth := 0
-	for i := open; i < len(buf); i++ {
+	for i := open; i < len(buf) && ctx.Err() == nil; i++ {
 		if end, ok := skipCSSCommentOrString(buf, i); ok {
 			i = end - 1
 			continue
 		}
 		switch buf[i] {
 		case '{', '}', ';':
-			return open
+			return i
 		case '(':
 			depth++
 		case ')':
@@ -174,7 +176,7 @@ func blankImportFunction(buf []byte, open int) int {
 			return i + 1
 		}
 	}
-	return open
+	return len(buf)
 }
 
 func isRangeQueryAtRule(atRule string) bool {
@@ -432,31 +434,24 @@ func isMediaPositiveNumber(s string) bool {
 
 // cssStructuralFaults detects broken CSS constructs that tree-sitter-css
 // accepts without emitting an ERROR or MISSING node.
-func cssStructuralFaults(root *gotreesitter.Node, language *gotreesitter.Language, src []byte) []fault {
+func cssStructuralFaults(ctx context.Context, root *gotreesitter.Node, language *gotreesitter.Language, src []byte) []fault {
 	var out []fault
-	gotreesitter.Walk(root, func(node *gotreesitter.Node, _ int) gotreesitter.WalkAction {
-		if node == nil || len(out) >= maxCollectedFaults {
-			return gotreesitter.WalkContinue
+	eachNode(ctx, root, func(node *gotreesitter.Node) {
+		if len(out) >= maxCollectedFaults {
+			return
 		}
 		switch node.Type(language) {
 		case "declaration":
 			if node.Parent() != nil && node.Parent().Type(language) == "stylesheet" {
-				out = append(out, fault{
-					node: node, start: int(node.StartByte()), end: int(node.EndByte()), kind: DiagnosticError,
-				})
-				return gotreesitter.WalkContinue
-			}
-			if faultItem, ok := cssDeclarationValueFault(node, language, src); ok {
-				out = append(out, faultItem)
+				out = append(out, faultAt(node, DiagnosticError))
+			} else if item, ok := cssDeclarationValueFault(node, language, src); ok {
+				out = append(out, item)
 			}
 		case "string_value":
 			if pythonUnescapedLineBreak(cssStringInterior(string(node.Text(src)))) {
-				out = append(out, fault{
-					node: node, start: int(node.StartByte()), end: int(node.EndByte()), kind: DiagnosticError,
-				})
+				out = append(out, faultAt(node, DiagnosticError))
 			}
 		}
-		return gotreesitter.WalkContinue
 	})
 	return out
 }
@@ -480,21 +475,15 @@ func cssDeclarationValueFault(node *gotreesitter.Node, language *gotreesitter.La
 			if strings.HasPrefix(propName, "--") {
 				return fault{}, false
 			}
-			return fault{
-				node: node, start: int(node.StartByte()), end: int(node.EndByte()), kind: DiagnosticError,
-			}, true
+			return faultAt(node, DiagnosticError), true
 		}
 		if typ == "plain_value" && strings.Contains(string(child.Text(src)), ":") {
-			return fault{
-				node: child, start: int(child.StartByte()), end: int(child.EndByte()), kind: DiagnosticError,
-			}, true
+			return faultAt(child, DiagnosticError), true
 		}
 		valueCount++
 	}
 	if valueCount == 0 && !strings.HasPrefix(propName, "--") {
-		return fault{
-			node: node, start: int(node.StartByte()), end: int(node.EndByte()), kind: DiagnosticError,
-		}, true
+		return faultAt(node, DiagnosticError), true
 	}
 	return fault{}, false
 }

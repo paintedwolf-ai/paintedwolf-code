@@ -2,6 +2,7 @@ package repomap
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -34,7 +35,7 @@ type borrowWork struct {
 	readers int
 	read    syntaxhealth.Reading
 	err     error
-	facts   *TreeFacts
+	facts   TreeFacts
 }
 
 // WithAnalysisScope lets overlapping readers of one authorized operation and
@@ -94,12 +95,8 @@ func BorrowFacts(ctx context.Context, entry grammars.LangEntry, src []byte, visi
 		}
 		return group.borrow(ctx, entry, src, slot, visit)
 	}
-	read := syntaxhealth.Read(ctx, entry, src, tsparse.Analysis)
+	read, facts, err := readFacts(ctx, entry, src)
 	defer read.Release()
-	if failure := read.Report.Failure; failure != nil {
-		return failure
-	}
-	facts, err := factsOf(ctx, entry, read)
 	if err != nil {
 		return err
 	}
@@ -145,10 +142,10 @@ func (s *analysisScope) borrow(ctx context.Context, entry grammars.LangEntry, sr
 	if err := s.parent.Err(); err != nil {
 		return err
 	}
-	if err := w.consume(ctx, entry.Name, slot, visit); err != nil {
+	if err := visit(w.read.Tree, w.facts.clone()); err != nil {
 		return err
 	}
-	return s.parent.Err()
+	return cmp.Or(ctx.Err(), s.parent.Err())
 }
 
 func pressure(name string, size int) *tsparse.Failure {
@@ -185,10 +182,7 @@ func (s *analysisScope) acquire(key borrowKey, entry grammars.LangEntry, src []b
 			close(w.done)
 			s.mu.Unlock()
 		}()
-		w.read = syntaxhealth.Read(shared, entry, data, tsparse.Analysis)
-		if failure := w.read.Report.Failure; failure != nil {
-			w.err = failure
-		}
+		w.read, w.facts, w.err = readFacts(shared, entry, data)
 	}()
 	return w, nil
 }
@@ -210,30 +204,6 @@ func (s *analysisScope) drop(key borrowKey, w *borrowWork) {
 	s.mu.Lock()
 	s.active--
 	s.mu.Unlock()
-}
-
-func (w *borrowWork) consume(ctx context.Context, name string, slot *taggerSlot, visit func(*gotreesitter.Tree, TreeFacts) error) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if w.facts == nil {
-		facts := TreeFacts{Health: w.read.Report}
-		if !slot.noTagger {
-			extracted, failure := slot.extract(ctx, name, w.read)
-			if failure != nil {
-				return failure
-			}
-			facts = extracted
-		}
-		w.facts = &facts
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := visit(w.read.Tree, w.facts.clone()); err != nil {
-		return err
-	}
-	return ctx.Err()
 }
 
 func (f TreeFacts) clone() TreeFacts {

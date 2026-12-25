@@ -153,8 +153,8 @@ fences; a stream mode has no tree, so those files fold on indentation.
 Outlines, symbol search and the workspace map list what the scripts of HTML,
 Vue, Svelte and Astro files declare, beside what the page itself declares. Each
 script is read once with its own grammar, so it lists the same as a file of its
-own. A script that is malformed or in an unsupported language marks the file as
-read in part and leaves the rest of it.
+own. A script that is malformed, in an unsupported language or past a limit of the
+parser marks the file as read in part and leaves the rest of it.
 
 ## Package registries
 

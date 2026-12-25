@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/repomap"
+	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tsparse"
 )
@@ -25,8 +26,10 @@ func atEitherSize(text string) []string {
 }
 
 // Whatever the language and the size, a file whose tree lacks a part of its
-// text is never taken for one whose declarations are all known.
+// text is never taken for one whose declarations are all known, nor for one
+// whose syntax is clean.
 func TestEveryGrammarNamesAFileItReadInPart(t *testing.T) {
+	t.Parallel()
 	extractor := DefaultDeclarationExtractor()
 	broken := []string{
 		"function before() {}\nfunction lost(a, = b) {}\nfunction after() {}\n",
@@ -66,6 +69,9 @@ func TestEveryGrammarNamesAFileItReadInPart(t *testing.T) {
 				if !faulty {
 					continue
 				}
+				if got := repomap.DocumentTags(t.Context(), rel, []byte(short), grammar); got.Health.Status == syntaxhealth.StatusClean {
+					t.Errorf("%q has clean syntax", short)
+				}
 				texts := atEitherSize(short)
 				if seen {
 					texts = texts[:1]
@@ -94,8 +100,15 @@ func TestWholeFilesAreNotNamed(t *testing.T) {
 			"@media (400px <= width <= 700px) { .panel { margin: 0; } }",
 		},
 		"Dockerfile": {"FROM alpine:3.20\nRUN echo hello"},
-		"a.html":     {"<h1>Tom & Jerry</h1>\n<script>const a = 1 && 2</script>"},
-		"Makefile":   {"all:\n\techo done"},
+		"a.html": {
+			"<h1>Tom & Jerry</h1>\n<script>const a = 1 && 2</script>",
+			"<?xml version=\"1.0\"?>\n<!-- a <?b --><p>" + strings.Repeat("one & two ", 600) + "</p>",
+			"<script>const tag = \"<?\"</script>\n<a href=\"?a=1 & b\">x</a>\n<style>a::before { content: \"<?\" }</style>",
+			"<script type=\"text/babel\">const a = <b>x</b></script>",
+			"<script type=\"text/ng-template\"><b>{{ x }}</b></script>\n<script type=\"x-shader/x-vertex\">void main() {}</script>",
+		},
+		"A.vue":    {"<script lang=\"jsx\">\nconst a = <b>x</b>\n</script>"},
+		"Makefile": {"all:\n\techo done"},
 	}
 	for _, root := range []string{"../../../lycaon-den/src", "../../test/fixtures/e2e"} {
 		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
