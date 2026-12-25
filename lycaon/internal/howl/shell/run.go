@@ -25,7 +25,7 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 	defer func() {
 		if err != nil {
 			result.Status = 1
-			err = &diagnostic{err}
+			err = &diagnostic{stopped(ctx, err)}
 			var stmt *StatementError
 			if errors.As(err, &stmt) {
 				fmt.Fprintf(in.Stderr, "sqlite3: status=1 statement=%d kind=%s\n", stmt.Index, Kind(err))

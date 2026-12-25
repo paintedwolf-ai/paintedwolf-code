@@ -68,18 +68,27 @@ func classify(kind ErrorKind, err error) error {
 	return &failure{kind, err}
 }
 func fail(kind ErrorKind, msg string) error { return classify(kind, errors.New(msg)) }
+
+// Kind says what ended an operation. A saved state that is not known outranks
+// what stopped the work, and the host's own limit is not an interruption.
 func Kind(err error) ErrorKind {
 	if err == nil {
 		return ""
 	}
-	// The host's own limit is not an interruption by the caller.
+	kind := causeKind(err)
 	var limit *Limit
-	if errors.As(err, &limit) {
+	switch {
+	case kind == Uncertain:
+		return kind
+	case errors.As(err, &limit):
 		return BudgetExceeded
-	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrClosedPipe) {
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded), errors.Is(err, io.ErrClosedPipe):
 		return Interrupted
 	}
+	return kind
+}
+
+func causeKind(err error) ErrorKind {
 	if errors.Is(err, sqlite.ErrRowLimit) || errors.Is(err, ErrQuota) || errors.Is(err, graph.ErrLimit) {
 		return BudgetExceeded
 	}
@@ -165,6 +174,24 @@ func prepareError(tokens []string, err error) error {
 type diagnostic struct{ cause error }
 
 func (e *diagnostic) Unwrap() error { return e.cause }
+
+// stopped adds the caller's cancellation to an error. What fails because the
+// caller left does not always say so. Every operation of the package returns
+// its error through it.
+func stopped(ctx context.Context, err error) error {
+	if err == nil || ctx.Err() == nil {
+		return err
+	}
+	return errors.Join(ctx.Err(), err)
+}
+
+// report makes an operation's error a public diagnostic.
+func report(ctx context.Context, err *error) {
+	if *err != nil {
+		*err = &diagnostic{stopped(ctx, *err)}
+	}
+}
+
 func (e *diagnostic) Error() string {
 	var stmt *StatementError
 	if errors.As(e.cause, &stmt) {
