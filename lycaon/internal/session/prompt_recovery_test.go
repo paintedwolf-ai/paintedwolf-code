@@ -494,7 +494,7 @@ func (c crash) restart(t *testing.T, texts []string, unreadable ...int) *restart
 			after.want = append(after.want, opening.Text)
 		}
 		if c.end != "" {
-			testutil.FailErr(t, "end the turn", repos.Turns.SettleTurn(ctx, turn.Turn.ID, turn.Attempt.ID, c.end, "", "", ""))
+			testutil.FailErr(t, "end the turn", repos.Turns.SettleTurn(ctx, turn.Turn.ID, turn.Attempt.ID, c.end, "", "", "", ""))
 			for _, claim := range claims[:c.closed] {
 				testutil.FailErr(t, "close a prompt", repos.Submissions.FinishPromptSubmission(ctx, claim.ID, claim.ClaimToken,
 					store.PromptSubmissionStatus(c.end), "", store.PromptSubmissionFailure{}))
@@ -521,7 +521,7 @@ func (c crash) restart(t *testing.T, texts []string, unreadable ...int) *restart
 		ID: "job", ParentSessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath: dir, Status: api.WorkerStatusRunning,
 	}}}
-	after.SetWorkerQueue(after.workers, nil)
+	after.SetWorkerQueue(after.workers, nil, nil, nil)
 	recovered, err := after.Submissions.RecoverPromptSubmissions(ctx)
 	testutil.FailErr(t, "recover the prompts", err)
 	waiting := after.ids
