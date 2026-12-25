@@ -95,7 +95,7 @@ func TestRecordedSettlementKeepsAdmissionMetadataAfterCancellation(t *testing.T)
 
 // substitutionRefuser fails to record substitutions.
 type substitutionRefuser struct {
-	unitRecorder
+	*unitRecorder
 	err error
 }
 
@@ -120,8 +120,9 @@ func TestUnrecordedSubstitutionEndsTheProgram(t *testing.T) {
 			t.Parallel()
 			f := newEvalFixture(t)
 			unrecorded := errors.New("not recorded")
-			f.ports.Executions = &substitutionRefuser{unitRecorder: unitRecorder{texts: map[string]string{}}, err: unrecorded}
-			_, err := f.run(t, t.Context(), strings.ReplaceAll(form, "@", "$(echo a)")+" || rm one; rm two")
+			program := strings.ReplaceAll(form, "@", "$(echo a)") + " || rm one; rm two"
+			f.ports.Executions = &substitutionRefuser{unitRecorder: newUnitRecorder(program), err: unrecorded}
+			_, err := f.run(t, t.Context(), program)
 			if !errors.Is(err, unrecorded) {
 				t.Errorf("the program ended with %v, want the recording error", err)
 			}
