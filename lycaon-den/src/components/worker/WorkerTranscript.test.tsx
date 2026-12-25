@@ -457,6 +457,34 @@ describe("WorkerTranscript", () => {
     ]);
   });
 
+  it.each([
+    { merge: "judged", broken_paths: ["pkg/broken.go"], shows: "worker-coordination-broken" },
+    { merge: "unknown", shows: "worker-coordination-merge-unknown" },
+    { merge: "pending", shows: undefined },
+  ] as const)("shows how a $merge result merges", ({ shows, ...outlook }) => {
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession({ mode: "agent" as const, started: true, root_session_id: "session-1", id: "session-1", owner_person_id: "00000000-0000-4000-8000-000000000002", project_id: "project-1", posture: "build", status: "idle", created_at: "t", activity_at: "t", updated_at: "t" });
+    appStore.actions.setBoard({
+      summary: "ok",
+      repo: { languages: [], file_count: 0, generated_at: "2026-01-01T00:00:00Z" },
+      workers: [{ name: "implementer", agent_type: "implement", state: "delivered", latest_job_id: "job-1", result_handle: "result-1" }],
+      overlay_merge_plan: { pending_count: 1, entries: [{ overlay_id: "result-1", worker: "implementer", ...outlook }] },
+      cost: null,
+      pack_content_hash: "hash",
+      detail_level: "compact",
+      board: "",
+      board_chars: 0,
+      truncated: false,
+      generated_at: "2026-01-01T00:00:00Z",
+      now_line: "now",
+    });
+    render(() => <WorkerTranscript workerId="job-1" workers={[completeWorker()]} appStore={appStore} projectDir="/tmp/p" />);
+
+    const shown = ["worker-coordination-conflict", "worker-coordination-broken", "worker-coordination-merge-unknown"]
+      .filter((id) => screen.queryByTestId(id) !== null);
+    expect(shown).toEqual(shows ? [shows] : []);
+  });
+
   it("does not acknowledge an old evidence request after changing workers", async () => {
     startElapsableClock();
     onTestFinished(stopElapsableClock);

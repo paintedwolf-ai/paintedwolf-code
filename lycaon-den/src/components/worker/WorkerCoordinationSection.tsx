@@ -89,7 +89,8 @@ export function WorkerCoordinationSection(props: Props) {
   const landing = createMemo(() => landingFor(props.board, props.worker));
   const isEmpty = () =>
     posted().length === 0 && received().length === 0 && reserved().length === 0 &&
-    landing().conflicts.length === 0 && landing().after.length === 0;
+    landing().conflicts.length === 0 && landing().broken.length === 0 &&
+    landing().after.length === 0 && !landing().unknown;
 
   return (
     <WorkerTranscriptSection
@@ -131,6 +132,15 @@ export function WorkerCoordinationSection(props: Props) {
         </Show>
         <PathGroup rows={reserved()} heading="Reservations" testId="worker-coordination-reservation" />
         <PathGroup rows={landing().conflicts} heading="Conflicts" testId="worker-coordination-conflict" />
+        <PathGroup rows={landing().broken} heading="Syntax errors after merging" testId="worker-coordination-broken" />
+        <Show when={landing().unknown}>
+          <section class="den-worker-transcript-coordination-group">
+            <h4 class="den-worker-transcript-coordination-heading">Conflicts</h4>
+            <p class="den-worker-transcript-coordination-summary" data-testid="worker-coordination-merge-unknown">
+              Could not check whether this result merges.
+            </p>
+          </section>
+        </Show>
         <PathGroup rows={landing().after} heading="Lands after" testId="worker-coordination-lands-after" />
       </Show>
     </WorkerTranscriptSection>

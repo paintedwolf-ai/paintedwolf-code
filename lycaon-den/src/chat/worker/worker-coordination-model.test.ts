@@ -81,7 +81,7 @@ describe("worker-coordination-model", () => {
       overlay_merge_plan: {
         pending_count: 2,
         entries: [
-          { overlay_id: "result-a", worker: "parser", conflict_paths: ["pkg/a.go"], promote_after: ["result-b"] },
+          { overlay_id: "result-a", worker: "parser", merge: "judged", conflict_paths: ["pkg/a.go"], broken_paths: ["pkg/b.go"], promote_after: ["result-b"] },
           { overlay_id: "result-b", worker: "lexer" },
         ],
       },
@@ -89,9 +89,9 @@ describe("worker-coordination-model", () => {
     const row = (id: string): WorkerTask => ({
       label: "implementer", id, agent_type: "implementer", status: "complete", created_at: "t", worker_name: "parser",
     });
-    expect(landingFor(board, row("job-a"))).toEqual({ conflicts: ["pkg/a.go"], after: ["lexer"] });
-    expect(landingFor(board, row("job-old"))).toEqual({ conflicts: [], after: [] });
-    expect(landingFor(undefined, row("job-a"))).toEqual({ conflicts: [], after: [] });
+    expect(landingFor(board, row("job-a"))).toEqual({ conflicts: ["pkg/a.go"], broken: ["pkg/b.go"], after: ["lexer"], unknown: false });
+    expect(landingFor(board, row("job-old"))).toEqual({ conflicts: [], broken: [], after: [], unknown: false });
+    expect(landingFor(undefined, row("job-a"))).toEqual({ conflicts: [], broken: [], after: [], unknown: false });
   });
 
   it("findingAgentLabel uses the roster label for a known author", () => {

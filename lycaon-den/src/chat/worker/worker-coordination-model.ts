@@ -45,11 +45,11 @@ export function reservationsFor(
   return paths.filter((path) => path.trim());
 }
 
-/** How the worker's held result lands: the files it conflicts in and the workers whose results go first. */
+/** How the worker's held result lands: the files that keep it from landing, the workers whose results go first, and whether the host could not tell. */
 export function landingFor(
   board: BoardView | undefined,
   worker: WorkerTask,
-): { conflicts: string[]; after: string[] } {
+): { conflicts: string[]; broken: string[]; after: string[]; unknown: boolean } {
   const row = boardWorkerForTask(board, worker);
   const entries = board?.overlay_merge_plan?.entries ?? [];
   const entry = row?.latest_job_id === worker.id
@@ -58,9 +58,11 @@ export function landingFor(
   const first = entry?.promote_after ?? [];
   return {
     conflicts: entry?.conflict_paths ?? [],
+    broken: entry?.broken_paths ?? [],
     after: entries
       .filter((candidate) => first.includes(candidate.overlay_id))
       .map((candidate) => candidate.worker),
+    unknown: entry?.merge === "unknown",
   };
 }
 
