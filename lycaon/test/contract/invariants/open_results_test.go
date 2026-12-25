@@ -68,6 +68,7 @@ func TestDecisionsOnOpenResultsAskForTheGroup(t *testing.T) {
 		"another vocabulary":      {"open := w == api.WorkerStatusPending; _ = open", false},
 		"a write":                 {"s = api.WorkerMergeStatusPending", false},
 		"a typed write":           {"write(string(api.WorkerMergeStatusPending))", false},
+		"a new list":              {"made := make([]any, len(text)); _ = made", false},
 		"a case for all":          {"switch s { case api.WorkerMergeStatusPending, api.WorkerMergeStatusRebasing: }", false},
 		"a comparison":            {"open := s == api.WorkerMergeStatusPending; _ = open", true},
 		"a comparison of text":    {"open := text == string(api.WorkerMergeStatusPending); _ = open", true},

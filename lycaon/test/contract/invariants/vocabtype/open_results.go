@@ -127,8 +127,13 @@ func passedUntyped(pkg *invariants.TypedPackage, call *ast.CallExpr, i int) bool
 		return false
 	}
 	if tv.IsBuiltin() {
-		list, ok := pkg.Info.Types[call.Args[0]].Type.Underlying().(*types.Slice)
-		return ok && i > 0 && types.IsInterface(list.Elem())
+		// Of the built-in functions, only append passes a value on.
+		result := pkg.Info.Types[call].Type
+		if i == 0 || result == nil {
+			return false
+		}
+		list, ok := result.Underlying().(*types.Slice)
+		return ok && types.IsInterface(list.Elem())
 	}
 	sig, ok := tv.Type.Underlying().(*types.Signature)
 	if !ok {
