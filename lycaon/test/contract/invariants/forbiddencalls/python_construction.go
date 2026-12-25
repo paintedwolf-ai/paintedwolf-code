@@ -2,6 +2,7 @@ package forbiddencalls
 
 import (
 	"go/ast"
+	"go/token"
 	"go/types"
 	"slices"
 
@@ -57,14 +58,25 @@ func checkBundledPythonRequirement(r *invariants.Run) {
 		if invariants.Under(f, "internal/testutil/bundledpython") {
 			continue
 		}
-		r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-			call, ok := ref.Node.(*ast.CallExpr)
-			if ref.Use != invariants.RefCall || !ok || len(call.Args) != 1 {
-				return
+		report := func(value ast.Expr) {
+			if name, _ := invariants.LiteralString(value); name == "PW_REQUIRE_NATIVE_QUAL" {
+				r.ReportAt(value.Pos(), f.Site(value.Pos()), "decides alone whether the bundled Python is required; use bundledpython")
 			}
-			if name, _ := invariants.LiteralString(call.Args[0]); name == "PW_REQUIRE_NATIVE_QUAL" {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "decides alone whether the bundled Python is required; use bundledpython")
+		}
+		// A constant is reported where it is declared, because a file of another
+		// platform has no types to follow its uses.
+		ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+			if decl, ok := n.(*ast.GenDecl); ok && decl.Tok == token.CONST {
+				for _, spec := range decl.Specs {
+					for _, value := range spec.(*ast.ValueSpec).Values {
+						report(value)
+					}
+				}
 			}
+			return true
+		})
+		r.CallsTo(f, f.Syntax(), invariants.AcceptUse("an injected lookup does not select an environment key"), func(call *ast.CallExpr, _ invariants.Identity) {
+			report(r.Argument(call, 0))
 		},
 			invariants.Identity{Pkg: "os", Name: "Getenv"},
 			invariants.Identity{Pkg: "os", Name: "LookupEnv"},

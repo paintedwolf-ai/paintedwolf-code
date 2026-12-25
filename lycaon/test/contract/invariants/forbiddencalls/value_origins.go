@@ -21,14 +21,18 @@ type valueOrigin struct {
 
 // originSearch follows the values of fields back to where they come from,
 // through every package. The result of a call depends on the arguments of that
-// call only, so a helper that many callers share does not mix their values. The
-// search ends at a value from outside the program, such as the environment or
-// the database, and at an iterator that this module declares.
+// call only, so a helper that many callers share does not mix their values.
 //
-// A field that holds a list hands the list on, so it is followed. A field that
-// holds one text describes something of its own, such as a grant or a target,
-// that other code chose; there the search reads only what the writing function
-// makes itself.
+// A field that holds one text describes something of its own, such as a grant
+// or a target, and is mostly filled by a lookup. From there on the search still
+// follows variables, fields, parameters and calls without arguments, but no
+// function of this module that is given arguments.
+//
+// The search does not see a value from outside the program, such as the
+// environment or the database, an iterator that this module declares, a
+// parameter of a function that a library calls, a field of a library's type, a
+// method of this module called through a library's interface, text held as
+// bytes, or what a function puts into a slice that it was given.
 type originSearch struct {
 	fixed    func(text string) bool
 	found    func(valueOrigin)
@@ -208,7 +212,7 @@ func (s *originSearch) enter(result originPlace, sig *types.Signature, site orig
 	frame := s.frames[result]
 	if frame == nil {
 		frame = &originFrame{result: result, sig: sig, params: map[types.Object]int{}}
-		for i, param := range tupleObjects(sig.Params()) {
+		for i, param := range parametersOf(sig) {
 			frame.params[param] = i
 		}
 		s.frames[result] = frame
@@ -230,10 +234,12 @@ func (s *originSearch) supply(frame *originFrame, site originSite, place originP
 	trail := &originTrail{obj: place.obj, next: site.trail, reaches: site.trail.reaches}
 	i := frame.params[place.obj]
 	if site.through != nil {
-		s.reach(site.caller, originPlace{site.through.Params().At(i), place.keys}, trail)
+		if params := parametersOf(site.through); i < len(params) {
+			s.reach(site.caller, originPlace{params[i], place.keys}, trail)
+		}
 		return
 	}
-	args, index, _ := argumentsFor(frame.sig, site.call, i)
+	args, index, _ := argumentsFor(site.info, frame.sig, site.call, i)
 	for _, arg := range args {
 		s.follow(site.caller, site.info, site.file, pathPart{arg, place.keys}, index, trail)
 	}
@@ -252,7 +258,7 @@ func (s *originSearch) follow(frame *originFrame, info *types.Info, file *invari
 		s.reach(frame, originPlace{info.ObjectOf(e.Sel), part.keys}, trail)
 		return
 	}
-	if parts, known := pathParts(info, part); known {
+	if parts, known := pathParts(info, file, part); known {
 		for _, inner := range parts {
 			s.follow(frame, info, file, inner, 0, trail)
 		}
@@ -275,32 +281,60 @@ func holdsOneText(obj types.Object) bool {
 	return basic
 }
 
-// followOwn follows place through variables only, not to another function or
-// field.
+// followOwn follows place where one text decides it: through variables, fields,
+// parameters and calls without arguments.
 func (s *originSearch) followOwn(place originPlace, seen map[originPlace]bool, trail *originTrail) {
+	v, ok := place.obj.(*types.Var)
+	if !ok {
+		return
+	}
+	place.obj = v.Origin()
 	if seen[place] {
 		return
 	}
 	seen[place] = true
+	trail = &originTrail{obj: v, next: trail, reaches: trail.reaches}
+	for _, through := range s.calls.throughs(place.obj) {
+		s.followOwn(originPlace{through, place.keys}, seen, trail)
+	}
 	for _, c := range s.copies[place.obj] {
-		if c.from != nil && c.call == nil {
-			s.followOwnPart(c.info, c.file, pathPart{c.from, c.fromKeys || place.keys && !c.toKeys}, seen, trail)
+		if c.from != nil && (c.toKeys == place.keys || !c.toKeys && !(c.element && isMap(v.Type()))) {
+			s.followOwnPart(c.info, c.file, pathPart{c.from, c.fromKeys || place.keys && !c.toKeys}, c.index, seen, trail)
 		}
 	}
 }
 
-func (s *originSearch) followOwnPart(info *types.Info, file *invariants.GoFile, part pathPart, seen map[originPlace]bool, trail *originTrail) {
+func (s *originSearch) followOwnPart(info *types.Info, file *invariants.GoFile, part pathPart, index int, seen map[originPlace]bool, trail *originTrail) {
 	part.expr = ast.Unparen(part.expr)
 	if s.constant(info, file, part.expr, trail) {
 		return
 	}
-	if id, ok := part.expr.(*ast.Ident); ok {
-		s.followOwn(originPlace{info.ObjectOf(id), part.keys}, seen, trail)
+	switch e := part.expr.(type) {
+	case *ast.Ident:
+		s.followOwn(originPlace{info.ObjectOf(e), part.keys}, seen, trail)
+		return
+	case *ast.SelectorExpr:
+		s.followOwn(originPlace{info.ObjectOf(e.Sel), part.keys}, seen, trail)
 		return
 	}
-	parts, _ := pathParts(info, part)
-	for _, inner := range parts {
-		s.followOwnPart(info, file, inner, seen, trail)
+	if parts, known := pathParts(info, file, part); known {
+		for _, inner := range parts {
+			s.followOwnPart(info, file, inner, 0, seen, trail)
+		}
+		return
+	}
+	call, ok := part.expr.(*ast.CallExpr)
+	if !ok || len(call.Args) > 0 {
+		return
+	}
+	if sig := calledSignature(info, call); sig != nil && index < sig.Results().Len() {
+		result := origin(sig.Results().At(index))
+		s.followOwn(originPlace{result, part.keys}, seen, trail)
+		for _, body := range s.calls.bodies(sig) {
+			if own, ok := counterpart(sig, body, result); ok {
+				s.followOwn(originPlace{own, part.keys}, seen, trail)
+			}
+		}
 	}
 }
 
@@ -334,6 +368,12 @@ func holdsText(typ types.Type, memo map[types.Type]bool) bool {
 	}
 	memo[typ] = true
 	holds := true
+	if named, ok := types.Unalias(typ).(*types.Named); ok && !inModule(named.Obj()) {
+		// A list, a map or a struct of a library, such as a strings.Builder.
+		contract, isInterface := named.Underlying().(*types.Interface)
+		memo[typ] = !isInterface || contract.NumMethods() == 0
+		return memo[typ]
+	}
 	switch t := typ.Underlying().(type) {
 	case *types.Basic:
 		holds = t.Info()&types.IsString != 0

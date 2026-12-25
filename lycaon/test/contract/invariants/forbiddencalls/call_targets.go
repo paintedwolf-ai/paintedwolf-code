@@ -67,7 +67,7 @@ func (t *callTargets) readTypes(info *types.Info, file *ast.File) {
 			}
 		case *ast.FuncDecl:
 			if fn, ok := info.Defs[node.Name].(*types.Func); ok && node.Recv != nil {
-				for _, param := range tupleObjects(fn.Signature().Params()) {
+				for _, param := range parametersOf(fn.Signature()) {
 					t.params[param] = fn
 				}
 			}
@@ -76,8 +76,11 @@ func (t *callTargets) readTypes(info *types.Info, file *ast.File) {
 				for _, name := range field.Names {
 					if fn, ok := info.Defs[name].(*types.Func); ok {
 						t.required[name.Name] = append(t.required[name.Name], fn)
-						for _, value := range append(tupleObjects(fn.Signature().Params()), tupleObjects(fn.Signature().Results())...) {
+						for _, value := range tupleObjects(fn.Signature().Results()) {
 							t.params[value] = fn
+						}
+						for _, param := range parametersOf(fn.Signature()) {
+							t.params[param] = fn
 						}
 					}
 				}
@@ -145,11 +148,18 @@ func (t *callTargets) throughs(param types.Object) []types.Object {
 // counterpart returns the parameter or result of to at the position that obj
 // has in from.
 func counterpart(from, to *types.Signature, obj types.Object) (types.Object, bool) {
-	for _, pair := range [][2]*types.Tuple{{from.Params(), to.Params()}, {from.Results(), to.Results()}} {
-		for i, candidate := range tupleObjects(pair[0]) {
-			if candidate == obj && i < pair[1].Len() {
-				return origin(pair[1].At(i)), true
+	params := parametersOf(to)
+	for i, candidate := range parametersOf(from) {
+		if candidate == obj {
+			if i < len(params) {
+				return params[i], true
 			}
+			return nil, false
+		}
+	}
+	for i, candidate := range tupleObjects(from.Results()) {
+		if candidate == obj && i < to.Results().Len() {
+			return origin(to.Results().At(i)), true
 		}
 	}
 	return nil, false

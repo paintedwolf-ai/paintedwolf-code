@@ -69,8 +69,8 @@ func DefaultConfinement(req Request) Confinement { return Confinement{Roots: req
 // that takes it from its caller.
 func TestWriteRootsAreNotFixedInSource(t *testing.T) {
 	t.Parallel()
-	const imports = "package client\nimport (\"path/filepath\"; \"slices\"; \"github.com/lycaon/lycaon/internal/confine\"; \"github.com/lycaon/lycaon/internal/launch\")\n" +
-		"var _ = filepath.Join; var _ = slices.Sort[[]string]; var _ launch.Files; var _ confine.Request\nconst fixed = \"/tmp\"\n"
+	const imports = "package client\nimport (\"fmt\"; \"maps\"; \"path/filepath\"; \"slices\"; \"sync\"; \"github.com/lycaon/lycaon/internal/confine\"; \"github.com/lycaon/lycaon/internal/launch\")\n" +
+		"var _ = fmt.Sprint; var _ = maps.Copy[map[string]int, map[string]int]; var _ sync.Map; var _ = filepath.Join; var _ = slices.Sort[[]string]; var _ launch.Files; var _ confine.Request\nconst fixed = \"/tmp\"\n"
 	const launch = `package launch
 import "github.com/lycaon/lycaon/internal/confine"
 type Files struct{ Written []string }
@@ -90,6 +90,10 @@ func Fill(into *[]string, root string) { *into = append(*into, root) }
 func From(f Finder) { add(f.Find()) }
 type Grant struct{ Path string }
 func Run(g Grant, more ...string) { Confine(append(more, g.Path)) }
+func NewGrant(path string) Grant { return Grant{Path: path} }
+var Base string
+type Set []string
+func (s *Set) Add(root string) { *s = append(*s, root) }
 `
 	for name, tc := range map[string]struct{ source, bad, good string }{
 		"literal":           {"func probe(root string) { _ = confine.Confinement{Roots: []string{$}} }\n", `"/tmp"`, "root"},
@@ -120,8 +124,20 @@ func Run(g Grant, more ...string) { Confine(append(more, g.Path)) }
 		"map key":           {"func probe(root string) { all := map[string]bool{}; all[$] = true; for each := range all { launch.Confine([]string{each}) } }\n", `"/etc"`, "root"},
 		"channel":           {"func probe(root string) { all := make(chan string, 1); all <- $; launch.Confine([]string{<-all}) }\n", `"/etc"`, "root"},
 		"through a pointer": {"func probe(root string) { var c confine.Confinement; list := &c.Roots; *list = append(*list, $) }\n", `"/etc"`, "root"},
+		"receiver":          {"func probe(root string) { var set launch.Set; set.Add($); launch.Confine(set) }\n", `"/etc"`, "root"},
+		"type switch":       {"func show(root any) { switch each := root.(type) { case string: launch.Confine([]string{each}) } }\nfunc probe(root string) { show($) }\n", `"/etc"`, "root"},
+		"copied list":       {"func probe(root string) { roots := make([]string, 1); copy(roots, []string{$}); launch.Confine(roots) }\n", `"/etc"`, "root"},
+		"copied map":        {"func probe(root string) { all := map[string]string{}; maps.Copy(all, map[string]string{\"home\": $}); launch.Confine([]string{all[root]}) }\n", `"/etc"`, "root"},
+		"library value":     {"func probe(root string) { var all sync.Map; all.Store(\"home\", $); each, _ := all.Load(\"home\"); launch.Confine([]string{each.(string)}) }\n", `"/etc"`, "root"},
+		"library call":      {"func probe(root string) { launch.Confine([]string{fmt.Sprintf($, root)}) }\n", `"/opt/%s"`, `"%s/opt"`},
+		"library list":      {"func probe(root string) { launch.Confine(filepath.SplitList($)) }\n", `"/etc"`, "root"},
+		"text of a path":    {"func probe(root string) { launch.Confine([]string{filepath.$(\"/etc/x\")}) }\n", "Dir", "Base"},
 		// A field that holds one path is chosen by the code that fills it.
 		"one path in a field":     {"func probe(root string) { chosen := $; launch.Run(launch.Grant{Path: chosen}) }\n", `"/etc"`, "root"},
+		"a grant made elsewhere":  {"func probe(root string) { launch.Run(launch.NewGrant($)) }\n", `"/etc"`, "root"},
+		"a path without a choice": {"func probe(root string) { system := func() string { return $ }; launch.Run(launch.Grant{Path: system()}) }\n", `"/etc"`, "root"},
+		"a path handed on":        {"type choice struct{ path string }; func probe(root string) { made := choice{$}; launch.Run(launch.Grant{Path: made.path}) }\n", `"/etc"`, "root"},
+		"a path of a package":     {"func probe(root string) { launch.Base = $; launch.Run(launch.Grant{Path: launch.Base}) }\n", `"/etc"`, "root"},
 		"a path chosen elsewhere": {"func choose(ask string) string { return ask }; func probe(root string) { launch.Run(launch.Grant{Path: choose(\"/usr\")}, $) }\n", `"/etc"`, "root"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -146,7 +162,7 @@ func TestWriteRootsOfOtherPlatformsAreNotFixed(t *testing.T) {
 			"lycaon/internal/confine/guard.go": confineRootsFixture,
 			"lycaon/cmd/lycaon/main.go":        engineFixture,
 		}}
-		tc.atMark().run(t, name)
+		tc.atMark().runKey(t, name, "internal/client:probe")
 	}
 }
 

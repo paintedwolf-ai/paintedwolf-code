@@ -23,7 +23,7 @@ type valueCopy struct {
 	// element marks a value put into or taken out of a list, map, channel or
 	// pointer.
 	element bool
-	// call is set for an argument, whose target is a parameter.
+	// call is set for an argument or a receiver, whose target is a parameter.
 	call *ast.CallExpr
 	// fromKeys and toKeys select the keys of a map instead of its entries.
 	fromKeys, toKeys bool
@@ -43,7 +43,7 @@ func eachValueCopy(pkg *invariants.TypedPackage, visit func(valueCopy)) {
 }
 
 func (v *valueReader) copy(c valueCopy) {
-	if c.to == nil || c.to.Pkg() == nil || c.to.Name() == "_" || !strings.HasPrefix(c.to.Pkg().Path(), modulePath) {
+	if c.to == nil || c.to.Name() == "_" || !inModule(c.to) {
 		return
 	}
 	c.info, c.file = v.info, v.file
@@ -89,6 +89,8 @@ func (v *valueReader) read() {
 				to[i] = v.info.Defs[name]
 			}
 			v.assign(to, node.Values)
+		case *ast.TypeSwitchStmt:
+			v.readTypeSwitch(node)
 		case *ast.RangeStmt:
 			if node.Key != nil {
 				to, _ := target(v.info, node.Key)
@@ -127,6 +129,18 @@ func (v *valueReader) readAssignment(node *ast.AssignStmt) {
 	}
 }
 
+// readTypeSwitch pairs the variable that each case declares with the value that
+// the switch asks for its type.
+func (v *valueReader) readTypeSwitch(node *ast.TypeSwitchStmt) {
+	bound, ok := node.Assign.(*ast.AssignStmt)
+	if !ok {
+		return
+	}
+	for _, clause := range node.Body.List {
+		v.copy(valueCopy{to: v.info.Implicits[clause], from: bound.Rhs[0]})
+	}
+}
+
 func (v *valueReader) readLiteral(lit *ast.CompositeLit) {
 	row, ok := pointee(v.info.TypeOf(lit)).Underlying().(*types.Struct)
 	if !ok {
@@ -144,23 +158,73 @@ func (v *valueReader) readLiteral(lit *ast.CompositeLit) {
 }
 
 func (v *valueReader) readArguments(call *ast.CallExpr) {
+	v.readStores(call)
 	sig := calledSignature(v.info, call)
 	if sig == nil {
 		return
 	}
-	for i, param := range tupleObjects(sig.Params()) {
-		args, index, element := argumentsFor(sig, call, i)
+	for i, param := range parametersOf(sig) {
+		args, index, element := argumentsFor(v.info, sig, call, i)
 		for _, arg := range args {
 			v.copy(valueCopy{to: param, from: arg, index: index, element: element, call: call})
 		}
 	}
 }
 
+// readStores pairs the target of copy or maps.Copy with its source, and a value
+// of a library type, such as a sync.Map, with the arguments of its methods.
+func (v *valueReader) readStores(call *ast.CallExpr) {
+	switch calleeName(v.info, call) {
+	case "copy", "maps.Copy", "maps.Insert":
+		to, _ := target(v.info, call.Args[0])
+		v.copy(valueCopy{to: to, from: call.Args[1]})
+		return
+	}
+	if fn := calledFunc(v.info, call); fn == nil || inModule(fn) {
+		return
+	}
+	if receiver := receiverOf(v.info, call); receiver != nil {
+		to, _ := target(v.info, receiver)
+		for _, arg := range call.Args {
+			v.copy(valueCopy{to: to, from: arg, element: true})
+		}
+	}
+}
+
+// receiverOf returns the value whose method call calls.
+func receiverOf(info *types.Info, call *ast.CallExpr) ast.Expr {
+	if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok {
+		if method := info.Selections[sel]; method != nil && method.Kind() == types.MethodVal {
+			return sel.X
+		}
+	}
+	return nil
+}
+
+func inModule(obj types.Object) bool {
+	return obj.Pkg() != nil && strings.HasPrefix(obj.Pkg().Path(), modulePath)
+}
+
+// parametersOf returns the parameters of sig, then the receiver of a method.
+func parametersOf(sig *types.Signature) []types.Object {
+	params := tupleObjects(sig.Params())
+	if sig.Recv() != nil {
+		params = append(params, origin(sig.Recv()))
+	}
+	return params
+}
+
 // argumentsFor returns the arguments that call gives parameter i. index selects
 // a result where one call supplies every argument, and element marks variadic
 // arguments.
-func argumentsFor(sig *types.Signature, call *ast.CallExpr, i int) (args []ast.Expr, index int, element bool) {
+func argumentsFor(info *types.Info, sig *types.Signature, call *ast.CallExpr, i int) (args []ast.Expr, index int, element bool) {
 	count := sig.Params().Len()
+	if i == count {
+		if from := receiverOf(info, call); from != nil {
+			args = []ast.Expr{from}
+		}
+		return args, 0, false
+	}
 	element = sig.Variadic() && !call.Ellipsis.IsValid() && i == count-1
 	switch {
 	case len(call.Args) == 1 && count > 1:

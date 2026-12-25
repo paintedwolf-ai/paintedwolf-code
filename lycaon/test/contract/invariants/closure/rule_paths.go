@@ -98,9 +98,9 @@ func rulesNamePathsThatExist(r *invariants.Run) {
 	r.Expect(named, "repository paths named by the rules")
 }
 
-// collectNames maps each name bound below node to its constant value. A
-// variable, a parameter and a name bound twice have none, and they hide a
-// package constant of the same name.
+// collectNames maps each name bound below node to its constant value, or to the
+// call that finds the module's folder. Another variable, a parameter and a name
+// bound twice have none, and they hide a package name.
 func collectNames(node ast.Node, out map[string]ast.Expr) {
 	bind := func(name *ast.Ident, value ast.Expr) {
 		if _, seen := out[name.Name]; seen {
@@ -117,9 +117,9 @@ func collectNames(node ast.Node, out map[string]ast.Expr) {
 				bind(name, nil)
 			}
 		case *ast.AssignStmt:
-			for _, target := range node.Lhs {
-				if name, ok := target.(*ast.Ident); ok && node.Tok == token.DEFINE {
-					bind(name, nil)
+			for i, target := range node.Lhs {
+				if name, ok := target.(*ast.Ident); ok {
+					bind(name, moduleFolder(node.Rhs, i))
 				}
 			}
 		case *ast.RangeStmt:
@@ -138,13 +138,37 @@ func collectNames(node ast.Node, out map[string]ast.Expr) {
 					if node.Tok == token.CONST && i < len(value.Values) {
 						bind(name, value.Values[i])
 					} else {
-						bind(name, nil)
+						bind(name, moduleFolder(value.Values, i))
 					}
 				}
 			}
 		}
 		return true
 	})
+}
+
+// moduleFolder returns values[i] where it is the call that finds the module's
+// folder.
+func moduleFolder(values []ast.Expr, i int) ast.Expr {
+	if i < len(values) && isModuleRoot(values[i], nil) {
+		return values[i]
+	}
+	return nil
+}
+
+// isModuleRoot reports whether expr is the module's folder, which every path in
+// the rules is relative to.
+func isModuleRoot(expr ast.Expr, names map[string]ast.Expr) bool {
+	expr = ast.Unparen(expr)
+	if name, ok := expr.(*ast.Ident); ok {
+		expr = names[name.Name]
+	}
+	call, ok := expr.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	find, ok := call.Fun.(*ast.SelectorExpr)
+	return ok && find.Sel.Name == "FindModuleRoot"
 }
 
 // constantPrefix returns the text of expr. Where a part is computed at run
@@ -163,6 +187,10 @@ func constantPrefix(expr ast.Expr, constants map[string]ast.Expr) string {
 			}
 		case *ast.BinaryExpr:
 			if node.Op == token.ADD {
+				if isModuleRoot(node.X, constants) {
+					below, complete := fold(node.Y)
+					return strings.TrimPrefix(below, "/"), complete
+				}
 				left, complete := fold(node.X)
 				if !complete {
 					return left, false
@@ -171,7 +199,7 @@ func constantPrefix(expr ast.Expr, constants map[string]ast.Expr) string {
 				return left + right, complete
 			}
 		case *ast.CallExpr:
-			return foldJoin(node, fold)
+			return foldJoin(node, constants, fold)
 		}
 		return "", false
 	}
@@ -187,7 +215,7 @@ func constantPrefix(expr ast.Expr, constants map[string]ast.Expr) string {
 
 // joinedParts returns what path.Join or filepath.Join puts together, without
 // the module's own folder in front.
-func joinedParts(call *ast.CallExpr) []ast.Expr {
+func joinedParts(call *ast.CallExpr, constants map[string]ast.Expr) []ast.Expr {
 	fun, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok || fun.Sel.Name != "Join" || len(call.Args) == 0 {
 		return nil
@@ -195,10 +223,8 @@ func joinedParts(call *ast.CallExpr) []ast.Expr {
 	if pkg, ok := fun.X.(*ast.Ident); !ok || pkg.Name != "path" && pkg.Name != "filepath" {
 		return nil
 	}
-	if root, ok := call.Args[0].(*ast.CallExpr); ok {
-		if find, ok := root.Fun.(*ast.SelectorExpr); ok && find.Sel.Name == "FindModuleRoot" {
-			return call.Args[1:]
-		}
+	if isModuleRoot(call.Args[0], constants) {
+		return call.Args[1:]
 	}
 	return call.Args
 }
@@ -209,9 +235,9 @@ func markRelative(n ast.Node, constants map[string]ast.Expr, relative map[ast.No
 	var parts []ast.Expr
 	switch node := n.(type) {
 	case *ast.CallExpr:
-		parts = joinedParts(node)
+		parts = joinedParts(node, constants)
 	case *ast.BinaryExpr:
-		if node.Op == token.ADD {
+		if node.Op == token.ADD && !isModuleRoot(node.X, constants) {
 			parts = []ast.Expr{node.X, node.Y}
 		}
 	}
@@ -225,9 +251,9 @@ func markRelative(n ast.Node, constants map[string]ast.Expr, relative map[ast.No
 	}
 }
 
-func foldJoin(call *ast.CallExpr, fold func(ast.Expr) (string, bool)) (string, bool) {
+func foldJoin(call *ast.CallExpr, constants map[string]ast.Expr, fold func(ast.Expr) (string, bool)) (string, bool) {
 	joined := ""
-	for _, arg := range joinedParts(call) {
+	for _, arg := range joinedParts(call, constants) {
 		part, complete := fold(arg)
 		if complete {
 			joined += strings.Trim(part, "/") + "/"
