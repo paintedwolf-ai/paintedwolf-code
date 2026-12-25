@@ -250,7 +250,8 @@ func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID s
 		return CollectedBatch{}, false, err
 	}
 
-	taken, err := takePendingTx(ctx, s, tx, SessionOwner(sessionID), regs, true, now.UTC().Format(time.RFC3339Nano))
+	nowStr := now.UTC().Format(time.RFC3339Nano)
+	taken, err := takePendingTx(ctx, s, tx, SessionOwner(sessionID), regs, true, nowStr)
 	if err != nil {
 		return CollectedBatch{}, false, err
 	}

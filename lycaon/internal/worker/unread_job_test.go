@@ -1,14 +1,16 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -305,13 +307,25 @@ func tellingPoller(q *SQLQueue) (*LocalWorkerPoller, *coordinatorView) {
 		&SessionOutcomeBridge{Workers: sink, State: sink, Closure: sink, Results: results}), view
 }
 
+// errorEntries counts the entries at error level that name id from now on.
+func errorEntries(t *testing.T, id string) func() int {
+	t.Helper()
+	var entries bytes.Buffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&entries, &slog.HandlerOptions{Level: slog.LevelError})))
+	t.Cleanup(func() { slog.SetDefault(before) })
+	return func() int { return strings.Count(entries.String(), "job_id="+id) }
+}
+
 // A result whose job cannot be read keeps none of the others from the
-// coordinator. It is reported, and told once the job is repaired.
-func TestADamagedResultKeepsNothingFromTheOthers(t *testing.T) {
-	for _, damage := range []string{"created_at", "started_at", "completed_at"} {
-		for damaged := range 2 {
-			t.Run(fmt.Sprintf("%s of result %d", damage, damaged), func(t *testing.T) {
-				q, _ := queueThatFailsOnce(t)
+// coordinator, and is told once it can. Damage is logged once, however many
+// passes find it; a store that does not answer is the pass's own error.
+func TestAnUnreadResultKeepsNothingFromTheOthers(t *testing.T) {
+	const unanswered = "the store does not answer"
+	for _, cause := range []string{unanswered, "created_at", "started_at", "completed_at"} {
+		for unread := range 2 {
+			t.Run(fmt.Sprintf("%s for result %d", cause, unread), func(t *testing.T) {
+				q, database := queueThatFailsOnce(t)
 				var ids []string
 				for range 2 {
 					ids = append(ids, enqueueCancellationWorker(t, q))
@@ -320,23 +334,39 @@ func TestADamagedResultKeepsNothingFromTheOthers(t *testing.T) {
 						t.Fatalf("complete: won=%v err=%v", won, err)
 					}
 				}
-				set := func(value string) {
-					_, err := q.db.ExecContext(t.Context(), `UPDATE worker_jobs SET `+damage+` = ? WHERE id = ?`, value, ids[damaged])
-					testutil.FailErr(t, "write "+damage, err)
-				}
-				var stored string
-				testutil.FailErr(t, "read "+damage, q.db.QueryRowContext(t.Context(),
-					`SELECT `+damage+` FROM worker_jobs WHERE id = ?`, ids[damaged]).Scan(&stored))
 				poller, view := tellingPoller(q)
-
-				set("damaged")
-				err := poller.deliverPendingOutcomes(t.Context())
-				if want := []string{ids[1-damaged]}; !db.IsDamaged(err) || !slices.Equal(view.told, want) {
-					t.Fatalf("told=%v, want %v; err=%v", view.told, want, err)
+				entries := errorEntries(t, ids[unread])
+				var err error
+				pass := func() { err = poller.deliverPendingOutcomes(t.Context()) }
+				if cause == unanswered {
+					database.During(jobRead, unread+1, pass)
+					if !testdbfixture.IsArmedFailure(err) || entries() != 0 {
+						t.Fatalf("the pass answered %v and logged %d entries", err, entries())
+					}
+				} else {
+					var stored string
+					testutil.FailErr(t, "read "+cause, q.db.QueryRowContext(t.Context(),
+						`SELECT `+cause+` FROM worker_jobs WHERE id = ?`, ids[unread]).Scan(&stored))
+					set := func(value string) {
+						_, err := q.db.ExecContext(t.Context(), `UPDATE worker_jobs SET `+cause+` = ? WHERE id = ?`, value, ids[unread])
+						testutil.FailErr(t, "write "+cause, err)
+					}
+					set("damaged")
+					for range 3 {
+						pass()
+						testutil.FailErr(t, "deliver beside a damaged result", err)
+					}
+					if entries() != 1 {
+						t.Fatalf("three passes logged %d entries", entries())
+					}
+					set(stored)
 				}
-				set(stored)
-				testutil.FailErr(t, "deliver after the repair", poller.deliverPendingOutcomes(t.Context()))
-				if want := []string{ids[1-damaged], ids[damaged]}; !slices.Equal(view.told, want) {
+				if want := []string{ids[1-unread]}; !slices.Equal(view.told, want) {
+					t.Fatalf("told=%v, want %v", view.told, want)
+				}
+				pass()
+				testutil.FailErr(t, "deliver once it can be read", err)
+				if want := []string{ids[1-unread], ids[unread]}; !slices.Equal(view.told, want) {
 					t.Fatalf("told=%v, want %v", view.told, want)
 				}
 			})

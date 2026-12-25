@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
@@ -54,6 +55,7 @@ type LocalWorkerPoller struct {
 	capacityWake     chan struct{}
 	inflight         sync.WaitGroup
 	outcomeLocks     promptstate.MutexRegistry
+	damaged          db.DamagedRows
 	cancelMu         sync.Mutex
 	cancels          map[string]*pollerExecution
 	abortReasons     map[string]bgprocess.TerminationReason

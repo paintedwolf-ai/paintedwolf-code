@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"errors"
-	"fmt"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
@@ -47,16 +46,43 @@ func (s *SQLStore) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, e
 		return nil, err
 	}
 	out := make([]api.WorkerTask, 0, len(ids))
-	var unread []error
+	var unread unreadOutcomesError
 	for _, id := range ids {
 		task, ok, err := s.readTask(ctx, id)
 		if err != nil {
-			unread = append(unread, fmt.Errorf("pending worker outcome %s could not be read: %w", id, err))
+			unread = append(unread, unreadOutcome{jobID: id, cause: err})
 		} else if ok {
 			out = append(out, *task)
 		}
 	}
-	return out, errors.Join(unread...)
+	if len(unread) > 0 {
+		return out, unread
+	}
+	return out, nil
+}
+
+// unreadOutcomesError names the jobs whose outcome is pending and could not be read.
+type unreadOutcomesError []unreadOutcome
+
+type unreadOutcome struct {
+	jobID string
+	cause error
+}
+
+func (o unreadOutcome) Error() string {
+	return "pending worker outcome " + o.jobID + " could not be read: " + o.cause.Error()
+}
+
+func (o unreadOutcome) Unwrap() error { return o.cause }
+
+func (e unreadOutcomesError) Error() string { return errors.Join(e.Unwrap()...).Error() }
+
+func (e unreadOutcomesError) Unwrap() []error {
+	causes := make([]error, 0, len(e))
+	for _, outcome := range e {
+		causes = append(causes, outcome)
+	}
+	return causes
 }
 
 // MarkOutcomeDelivered acknowledges all post-terminal side effects for a job.
