@@ -2,6 +2,7 @@ package packboard
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -133,5 +134,8 @@ func EnrichSnapshotReservationsForSession(
 		return
 	}
 	rows, err := listFn(ctx, sessionID)
+	if err != nil {
+		slog.WarnContext(ctx, "board: path reservations unread", "session_id", sessionID, "error", err)
+	}
 	EnrichSnapshotReservations(snap, rows, err != nil)
 }
