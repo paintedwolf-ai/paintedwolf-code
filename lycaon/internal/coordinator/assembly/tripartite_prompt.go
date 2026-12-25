@@ -32,7 +32,10 @@ func (e *promptSurface) renderCoordinatorStablePrompt(
 	if fn := e.deps.WebSearchEnabled; fn != nil {
 		webSearchEnabled = fn()
 	}
-	_, rootCount, _, _, ok := e.workspaceRootsForTurn(ctx, sess, turn)
+	_, rootCount, _, _, ok, err := e.workspaceRootsForTurn(ctx, sess, turn)
+	if err != nil {
+		return "", err
+	}
 	if !ok && sess != nil && strings.TrimSpace(sess.WorkspacePath) != "" {
 		rootCount = 1
 	}

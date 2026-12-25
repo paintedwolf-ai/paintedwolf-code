@@ -64,7 +64,7 @@ type promptProjection interface {
 	invalidateState()
 	loadExecutionModeState(string) surface.ExecutionModeState
 	loadedTools(*api.Session) map[string]bool
-	resolveTurnRoster(context.Context, *api.Session, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch) *inject.AgentRoster
+	resolveTurnRoster(context.Context, *api.Session, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch) (*inject.AgentRoster, error)
 	sessionCatalogView(context.Context, *api.Session) *catalogview.View
 	sessionState(context.Context, *api.Session) surface.ImplementSessionState
 	stampCurrentState(*inject.CoordinatorTurnFrame)
@@ -72,7 +72,7 @@ type promptProjection interface {
 	toolAddressable(context.Context, *api.Session, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch, string) bool
 	turnReader(context.Context, *api.Session, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch) (prompts.Reader, error)
 	workerTurnReader(context.Context, *api.Session, inject.CoordinatorTurnFrame, *TurnAssemblyScratch) (prompts.Reader, error)
-	workspaceRootsForTurn(context.Context, *api.Session, *TurnAssemblyScratch) ([]map[string]any, int, string, int, bool)
+	workspaceRootsForTurn(context.Context, *api.Session, *TurnAssemblyScratch) ([]map[string]any, int, string, int, bool, error)
 }
 
 func newAssemblyDomains(snapshot AssemblyDeps, cache *SessionPromptCache) (*promptSurface, *turnContextAssembler) {

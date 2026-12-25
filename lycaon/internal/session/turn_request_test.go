@@ -133,7 +133,8 @@ func TestTurnOptimizationRunsWithoutWorkflowOptIn(t *testing.T) {
 		mgr.Coordinator.Loading.SetDecider(engine)
 		mgr.Coordinator.Loading.SetLedger(turnload.NewLedger())
 		mgr.Coordinator.Loading.SetPolicy(func() toolpolicy.Engine { return loadablePolicy{tools: noFolderLoadable(t)} })
-		decision := mgr.Coordinator.Loading.Begin(t.Context(), sess, promptinput.Input{TurnKind: turnkind.User, Text: "inspect the logs"}, nil, nil, "implement_investigate", "coordinator", "u1")
+		decision, beginErr := mgr.Coordinator.Loading.Begin(t.Context(), sess, promptinput.Input{TurnKind: turnkind.User, Text: "inspect the logs"}, nil, nil, "implement_investigate", "coordinator", "u1")
+	testutil.FailErr(t, "begin turn loading", beginErr)
 		if decision == nil {
 			t.Fatal("ordinary turn skipped optimization without a workflow declaration")
 		}
@@ -210,7 +211,8 @@ func TestTurnOptimizationFailureClearsTheStaleSkill(t *testing.T) {
 	ledger.Restore(sess.ID, turnload.Standing{Skill: &turnload.SkillPreload{Name: "old", Body: "old"}}, nil)
 	mgr.Coordinator.Loading.SetLedger(ledger)
 	mgr.Coordinator.Nudges.SetLedger(ledger)
-	decision := mgr.Coordinator.Loading.Begin(t.Context(), sess, promptinput.Input{TurnKind: turnkind.User, Text: "inspect the logs"}, nil, nil, "implement_investigate", "coordinator", "u1")
+	decision, beginErr := mgr.Coordinator.Loading.Begin(t.Context(), sess, promptinput.Input{TurnKind: turnkind.User, Text: "inspect the logs"}, nil, nil, "implement_investigate", "coordinator", "u1")
+	testutil.FailErr(t, "begin turn loading", beginErr)
 	if decision == nil {
 		t.Fatal("failed engine skipped decision receipt")
 	}

@@ -109,9 +109,9 @@ func (m *Context) Build() promptloop.ContextDeps {
 			return sessiontree.RootID(ctx, m.Sessions, sessionID)
 		},
 		Policy: m.Guards.Policy(),
-		ProjectRootCount: func(ctx context.Context, sess *api.Session) int {
-			_, count, _, _ := m.Workspace.PromptRootRows(ctx, sess)
-			return count
+		ProjectRootCount: func(ctx context.Context, sess *api.Session) (int, error) {
+			_, count, _, _, err := m.Workspace.PromptRootRows(ctx, sess)
+			return count, err
 		},
 		CompletionCues: rt.CompletionCues(),
 		CompletionCueRules: func(ctx context.Context, sessionID string) *oar.RuleSet {

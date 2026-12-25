@@ -159,7 +159,9 @@ func TestProjectRootCountErrorPropagatesAndDoesNotSetRootless(t *testing.T) {
 		t.Fatalf("capturePolicyFacts err = %v, want %v", err, readErr)
 	}
 	eng := NewEngine(deps)
-	_ = eng.ListForPrompt(t.Context(), sess, "coordinator")
+	if listed := eng.ListForPrompt(t.Context(), sess, "coordinator"); len(listed) != 0 {
+		t.Fatalf("ListForPrompt = %d tools when ProjectRootCount errors, want 0", len(listed))
+	}
 	if invoker.filter.Rootless {
 		t.Fatalf("ListForPrompt must not set Rootless=true when ProjectRootCount errors: %+v", invoker.filter)
 	}

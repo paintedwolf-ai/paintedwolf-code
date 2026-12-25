@@ -114,11 +114,12 @@ func renderJobGuidanceForRep(t *testing.T, s *promptrender.Stock, rep jobWaitAut
 			}
 		},
 		WebSearchEnabled: func() bool { return cs.WebSearch },
-		WorkspaceRoots: func(_ context.Context, s2 *api.Session) ([]map[string]any, int, string, int) {
+		WorkspaceRoots: func(_ context.Context, s2 *api.Session) ([]map[string]any, int, string, int, error) {
 			if s2 == nil || cs.RootCount == 0 || strings.TrimSpace(s2.WorkspacePath) == "" {
-				return nil, 0, "", 0
+				return nil, 0, "", 0, nil
 			}
-			return ensureWorkspaceTopologyDirs(s2.WorkspacePath, cs.RootCount, cs.HasGit, cs.HasAnyGitRoot)
+			rows, count, active, omitted := ensureWorkspaceTopologyDirs(s2.WorkspacePath, cs.RootCount, cs.HasGit, cs.HasAnyGitRoot)
+			return rows, count, active, omitted, nil
 		},
 		CommandJobs: func(string) []bgprocess.JobSnapshot { return slices.Clone(jobs) },
 	})

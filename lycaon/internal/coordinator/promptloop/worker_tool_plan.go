@@ -446,14 +446,14 @@ func taskSpawnAllowlistForTurn(frame inject.CoordinatorTurnFrame) []string {
 	return frame.Roster.Effective
 }
 
-func (l *promptContext) projectRootCount(ctx context.Context, sess *api.Session) int {
+func (l *promptContext) projectRootCount(ctx context.Context, sess *api.Session) (int, error) {
 	if l != nil && l.Deps.ProjectRootCount != nil && sess != nil {
 		return l.Deps.ProjectRootCount(ctx, sess)
 	}
 	if sess != nil && strings.TrimSpace(sess.WorkspacePath) != "" {
-		return 1
+		return 1, nil
 	}
-	return 0
+	return 0, nil
 }
 
 func (l *promptContext) activeDeferredTools(sess *api.Session) map[string]bool {

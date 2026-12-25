@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/decide"
@@ -125,9 +126,9 @@ func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID
 	if policy == nil {
 		return turnload.Surface{}, nil
 	}
-	listCtx := ctx
+	listCtx := toolpolicy.WithCoordinatorTurnFrame(ctx, &inject.CoordinatorTurnFrame{ProjectRootCount: rootCount})
 	if guard.IsCoordinatorProfile(profileID) && surfaceID != "" {
-		listCtx = toolpolicy.WithCoordinatorSurface(ctx, surfaceID)
+		listCtx = toolpolicy.WithCoordinatorSurface(listCtx, surfaceID)
 	}
 	metas := policy.ListForPrompt(listCtx, sess, profileID)
 	webEnabled := m.webSearchEnabled == nil || m.webSearchEnabled()
@@ -207,14 +208,14 @@ func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID
 // Begin ranks tools for a new opening and reconciles visibility on replay.
 func (m *Service) Begin(
 	ctx context.Context, sess *api.Session, in promptinput.Input, source, history []api.Message, surfaceID, profileID, openingMessageID string,
-) *Decision {
+) (*Decision, error) {
 	if m == nil || m.Ledger == nil || sess == nil || ctx.Err() != nil {
-		return nil
+		return nil, nil
 	}
 	sessionID := sess.ID
 	rootCount, rootErr := m.Workspace.RootCount(ctx, sess)
 	if rootErr != nil {
-		turnLoadLog.Warn("project roots unreadable for turn loading", "session_id", sessionID, "error", rootErr)
+		return nil, rootErr
 	}
 	surf, cards := m.turnToolSets(ctx, sess, profileID, surfaceID, rootCount)
 	var availability turnload.RankingFailure
@@ -235,27 +236,27 @@ func (m *Service) Begin(
 	openingMessageID, text, ok := m.Request(ctx, in, source, openingMessageID, request)
 	if !ok {
 		m.reconcileVisibility(ctx, sess, openingMessageID, surfaceID, surf, availability)
-		return nil
+		return nil, nil
 	}
 	if sess.IsWorkerChild() {
 		text, ok = m.WorkerRequest(sess, in.WorkerJobID, openingMessageID, source)
 		if !ok {
-			m.beginUndecidedTurn(ctx, sess, surfaceID, profileID, openingMessageID)
+			m.beginUndecidedTurn(ctx, sess, openingMessageID, surf)
 			m.Ledger.ExposeCatalog(sessionID, availability)
-			return nil
+			return nil, nil
 		}
 	}
 	catalog, err := turnload.LoadCatalog()
 	if err != nil {
 		m.Ledger.ReconcileCatalog(sessionID, openingMessageID, surf, turnload.RankingUnavailable)
 		turnLoadLog.Warn("decision catalog unavailable", "error", err)
-		return nil
+		return nil, nil
 	}
 	eff, err := extpacks.CatalogForConsumers()
 	if err != nil {
 		m.Ledger.ReconcileCatalog(sessionID, openingMessageID, surf, turnload.RankingUnavailable)
 		turnLoadLog.Warn("extension catalog unavailable", "error", err)
-		return nil
+		return nil, nil
 	}
 	host := promptunit.HostWorker
 	if guard.IsCoordinatorProfile(profileID) {
@@ -301,7 +302,7 @@ func (m *Service) Begin(
 	}
 	m.Ledger.BeginTurn(sessionID, decision.opening, decision.decision)
 	m.Ledger.ExposeCatalog(sessionID, decision.ranking.Failure)
-	return decision
+	return decision, nil
 }
 
 // decideTurn asks the engine for the turn's tools and then its skill. One

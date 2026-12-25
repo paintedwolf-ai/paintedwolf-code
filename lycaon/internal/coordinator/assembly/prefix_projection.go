@@ -21,7 +21,11 @@ func (p *promptSurface) renderSystemPrefix(ctx context.Context, sess *api.Sessio
 		p.deps.ModelVision = vision
 	}
 	vars := map[string]any{"project_dir": sess.WorkspacePath}
-	if roots, _, activePath, omitted, ok := p.workspaceRootsForTurn(ctx, sess, turn); ok {
+	roots, _, activePath, omitted, ok, err := p.workspaceRootsForTurn(ctx, sess, turn)
+	if err != nil {
+		return "", err
+	}
+	if ok {
 		mergeWorkspaceRootTurnVars(vars, roots, activePath, omitted)
 	}
 	coordinator := surface.IsCoordinatorSession(sess)
@@ -61,7 +65,11 @@ func (e *AssemblyEngine) BuildKnownPrefix(ctx context.Context, sess *api.Session
 	if coordinator {
 		profile, _ := prompt.coordinatorProfile(ctx, sess, frame, history, turn)
 		turn.SurfaceID = profile.SurfaceID
-		frame.Roster = prompt.resolveTurnRoster(ctx, sess, frame, history, turn)
+		roster, err := prompt.resolveTurnRoster(ctx, sess, frame, history, turn)
+		if err != nil {
+			return nil, err
+		}
+		frame.Roster = roster
 		prompt.stampSessionState(ctx, sess, &frame)
 	}
 	rendered, err := prompt.renderSystemPrefix(ctx, sess, frame, history, turn, deps.ModelVision)
