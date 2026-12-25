@@ -44,11 +44,7 @@ var treeStoresLock = []invariants.Invariant{{
 	Claim:   "PhysicalDir is stored only inside rootPlaces: no struct field, map, slice, or package variable outside rootPlaces may hold a copy of PhysicalDir.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/sourcecatalog", "rootPlaces"), invariants.Decl("internal/sourcecatalog", "PhysicalDir")},
 	Check: func(r *invariants.Run) {
-		for _, pkgPath := range []string{"internal/sourcecatalog", "internal/sourcecatalog/declindex"} {
-			pkg := r.TypedPackage(pkgPath)
-			if pkg == nil {
-				continue
-			}
+		for _, pkg := range r.TypedPackages(invariants.Source...) {
 			checkPhysicalDirSingleOwner(r, pkg)
 		}
 	},
