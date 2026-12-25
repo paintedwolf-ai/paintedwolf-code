@@ -206,7 +206,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	execOutputDeclined := toolexecution.NewExecutor(nil, nil, "implement")
 	execOutputDeclined.Approvals.SetCheckpointManager(ctx,
 		batch6StubCheckpointManager{final: &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected, ResolvedBy: authzledger.ResolvedByHuman}},
-		batch4StubApprovalGate{result: &hitl.ApprovalResult{Decision: &gate.Decision{Primary: api.GateOutsideRootsWrite}}},
+		batch6StubApprovalGate{result: &hitl.ApprovalResult{Decision: &gate.Decision{Primary: api.GateOutsideRootsWrite}}},
 	)
 	t.Cleanup(func() { _ = execOutputDeclined.Approvals.ReleaseEgressResolver(context.Background()) })
 	_, err = execOutputDeclined.Boundary.ReviewRedirectRoot(ctx, baseTC, "exec-0", ">", outsideWriteSubject)

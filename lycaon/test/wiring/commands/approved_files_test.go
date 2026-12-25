@@ -127,6 +127,8 @@ func TestAnApprovalHoldsForWhatItShowed(t *testing.T) {
 		"tool rule, one file twice":     {command: `for i in 1 2; do sed -i 's/a/b/' plain.txt; done`, approvals: sedToolRule, cards: 1, after: map[string]string{"plain.txt": "blphb\n"}},
 		"file rule, remove two":         {command: `rm saved/one saved/two`, fileRules: true, cards: 1, after: map[string]string{"saved/one": gone, "saved/two": gone}},
 		"file rule, change two modes":   {command: `chmod 600 saved/one saved/two`, fileRules: true, cards: 1, after: map[string]string{"saved/one": "mode 600", "saved/two": "mode 600"}},
+		"file rule, compress two":       {command: `gzip saved/one saved/two`, fileRules: true, cards: 1, after: map[string]string{"saved/one": gone, "saved/two": gone}},
+		"file rule, a patch of two":     {command: "patch -p0 <<'EOF'\n--- saved/one\n+++ saved/one\n@@ -1 +1 @@\n-alpha\n+beta\n--- saved/two\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-alpha\n-old\nEOF", fileRules: true, cards: 1, after: map[string]string{"saved/one": "beta\n", "saved/two": gone}},
 		"file rule, date two":           {command: `touch -d 2020-01-01 saved/one saved/two`, fileRules: true, cards: 1, after: map[string]string{"saved/one": "year 2020", "saved/two": "year 2020"}},
 	} {
 		t.Run(name, func(t *testing.T) {

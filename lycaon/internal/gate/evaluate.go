@@ -688,17 +688,15 @@ func detectionEffectClass(m Match, reaches bool) string {
 // concerns says whether a filesystem gate asks about this crossing. Granted
 // path geometry alone silences it; a host, tool, or MCP lease does not.
 func (t FileTarget) concerns(gate api.ApprovalGate) bool {
-	switch gate {
-	case api.GateSensitiveLocation:
+	if gate == api.GateSensitiveLocation {
 		// Protected subjects ask inside attached roots too.
 		return t.ProtectedSubject || t.OutsideRoots && t.Sensitive
-	case api.GateOutsideRootsWrite:
-		return t.OutsideRoots && !t.WithinConfinement && t.Mode != ModeRead
-	case api.GateOutsideRootsRead:
-		return t.OutsideRoots && !t.WithinConfinement && t.Mode == ModeRead
-	default:
-		return false
 	}
+	asks := api.GateOutsideRootsWrite
+	if t.Mode == ModeRead {
+		asks = api.GateOutsideRootsRead
+	}
+	return gate == asks && t.OutsideRoots && !t.WithinConfinement
 }
 
 // crossings lists the target and the others of its action.
