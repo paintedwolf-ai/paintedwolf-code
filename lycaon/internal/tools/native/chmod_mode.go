@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 )
@@ -84,75 +85,11 @@ func parseOctalChmodMode(spec string) (os.FileMode, error) {
 }
 
 func applySymbolicChmodMode(current os.FileMode, spec string) (os.FileMode, error) {
-	who := "a"
-	var op byte
-	var perm string
-
-	if len(spec) >= 2 && (spec[0] == '+' || spec[0] == '-') {
-		op = spec[0]
-		perm = spec[1:]
-	} else {
-		i := 0
-		for i < len(spec) && strings.ContainsRune("ugoa", rune(spec[i])) {
-			i++
-		}
-		if i == 0 || i >= len(spec) {
-			return 0, chmodModeDenied(spec)
-		}
-		who = spec[:i]
-		if spec[i] != '+' && spec[i] != '-' {
-			return 0, chmodModeDenied(spec)
-		}
-		op = spec[i]
-		perm = spec[i+1:]
-	}
-	if op != '+' && op != '-' {
+	changed, ok := nativeutility.SymbolicMode(spec, uint32(current.Perm()), current.IsDir())
+	if !ok {
 		return 0, chmodModeDenied(spec)
 	}
-	if perm == "" {
-		return 0, chmodModeDenied(spec)
-	}
-	for _, r := range perm {
-		if !strings.ContainsRune("rwx", r) {
-			return 0, chmodModeDenied(spec)
-		}
-	}
-
-	cur := uint32(current.Perm())
-	add := op == '+'
-	if strings.ContainsRune(who, 'a') {
-		who = "ugo"
-	}
-	for _, w := range who {
-		var rBit, wBit, xBit uint32
-		switch w {
-		case 'u':
-			rBit, wBit, xBit = 0o400, 0o200, 0o100
-		case 'g':
-			rBit, wBit, xBit = 0o040, 0o020, 0o010
-		case 'o':
-			rBit, wBit, xBit = 0o004, 0o002, 0o001
-		default:
-			return 0, chmodModeDenied(spec)
-		}
-		for _, r := range perm {
-			var bit uint32
-			switch r {
-			case 'r':
-				bit = rBit
-			case 'w':
-				bit = wBit
-			case 'x':
-				bit = xBit
-			}
-			if add {
-				cur |= bit
-			} else {
-				cur &^= bit
-			}
-		}
-	}
-	mode := os.FileMode(cur)
+	mode := os.FileMode(changed)
 	if err := validateChmodResult(mode); err != nil {
 		return 0, err
 	}

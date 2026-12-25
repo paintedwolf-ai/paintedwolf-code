@@ -340,6 +340,15 @@ func TestChmodRecoveryModesMatchAcceptedPermissions(t *testing.T) {
 	}
 }
 
+func TestChmodAllowsASymbolicModeByWhatItMakes(t *testing.T) {
+	for spec, want := range map[string]os.FileMode{"u=rwx,go=rx": 0o755, "a+r,u+x": 0o744, "go=u-w": 0o644, "a=rwx": 0, "o=w": 0} {
+		mode, err := resolveChmodMode(0o600, spec)
+		if (err == nil) != (want != 0) || mode != want {
+			t.Errorf("%s makes %o: %v", spec, mode, err)
+		}
+	}
+}
+
 func TestOctalPermissionParsingRejectsPartialInput(t *testing.T) {
 	for _, spec := range []string{"755x", "00755", "755\n", "755 ", "x755", "1755", "4755", "8755", "7559", "0755junk"} {
 		if _, err := parseOctalChmodMode(spec); err == nil {
