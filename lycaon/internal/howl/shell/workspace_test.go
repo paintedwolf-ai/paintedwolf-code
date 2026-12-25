@@ -63,7 +63,7 @@ func (h *testHost) Guard(ctx context.Context, ids []string, publish func() error
 	}
 	for _, id := range ids {
 		if h.blocked[id] {
-			return errors.New("root revoked")
+			return fail(UnknownObject, "root revoked")
 		}
 	}
 	return publish()
@@ -71,7 +71,7 @@ func (h *testHost) Guard(ctx context.Context, ids []string, publish func() error
 func (h *testHost) Open(ctx context.Context, op string, ro bool) (*Lease, error) {
 	id := h.roots[op]
 	if id == "" || h.blocked[id] {
-		return nil, errors.New("unknown root")
+		return nil, fail(UnknownObject, "unknown root")
 	}
 	h.holds++
 	valid := func(ctx context.Context, id string) error {
@@ -132,6 +132,21 @@ func TestDamagedWorkspace(t *testing.T) {
 		if s, err := openWorkspace(ctx, in, "/db/one.db", false); err == nil {
 			s.close(t.Context())
 			t.Errorf("accepted %s workspace", fault)
+		}
+	}
+}
+
+// A file that is no database is damage whether it is opened or attached.
+func TestDamagedImageIsDamageWhenAttached(t *testing.T) {
+	h := routeHost(t)
+	path := filepath.Join(h.dir, h.roots[peerPath]+" space.db")
+	testutil.FailErr(t, "damage", os.WriteFile(path, bytes.Repeat([]byte("damaged "), 1024), 0600))
+	for name, args := range map[string][]string{
+		"opened":   {peerPath, "SELECT * FROM facts"},
+		"attached": {mainPath, "ATTACH '" + peerPath + "' AS peer; SELECT * FROM peer.facts"},
+	} {
+		if _, err := Run(t.Context(), Invocation{Args: args, Broker: h, Budget: h, OperationID: name}); Kind(err) != Recovery {
+			t.Errorf("%s: %s (%v)", name, Kind(err), errors.Unwrap(err))
 		}
 	}
 }

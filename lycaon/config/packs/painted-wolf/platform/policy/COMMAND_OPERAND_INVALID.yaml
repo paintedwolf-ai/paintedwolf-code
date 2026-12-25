@@ -5,19 +5,69 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
-requires_facts: [paintedwolf.diagnostic_pre_evaluation, paintedwolf.parser_invalid_utf8, paintedwolf.parser_message, paintedwolf.parser_nul_byte, paintedwolf.parser_utf8_bom, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.source_column, paintedwolf.source_line]
+requires_facts: [paintedwolf.diagnostic_pre_evaluation, paintedwolf.expected_form, paintedwolf.operand_reason, paintedwolf.parser_invalid_utf8, paintedwolf.parser_message, paintedwolf.parser_nul_byte, paintedwolf.parser_utf8_bom, paintedwolf.reason_cause, paintedwolf.reason_fix, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.source_column, paintedwolf.source_line]
 when: paintedwolf.rejection_code == "COMMAND_OPERAND_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
 message: command operand was not admitted
 what: '{% if paintedwolf.parser_message %}Shell source encoding error{% if paintedwolf.source_line %} at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}{% endif %}: {{ paintedwolf.parser_message }}.{% else %}A command operand was refused.{% endif %}'
-cause: '{% if paintedwolf.diagnostic_pre_evaluation %}This source unit did not execute. Earlier parent operations may have run.{% else %}{{ paintedwolf.rejection_reason }}{% endif %}'
+cause: '{% if paintedwolf.diagnostic_pre_evaluation %}This source unit did not execute. Earlier parent operations may have run.{% else %}{% if paintedwolf.operand_reason %}{{ paintedwolf.reason_cause }}{% else %}{{ paintedwolf.rejection_reason }}{% endif %}{% endif %}'
 why: ''
-fix: '{% if paintedwolf.parser_utf8_bom %}Remove the leading byte-order mark from this source unit.{% else %}{% if paintedwolf.parser_nul_byte %}Shell source cannot contain a NUL byte. Supply binary bytes as input data rather than source.{% else %}{% if paintedwolf.parser_invalid_utf8 %}Encode this source unit as valid UTF-8.{% endif %}{% endif %}{% endif %}'
+fix: '{% if paintedwolf.parser_utf8_bom %}Remove the leading byte-order mark from this source unit.{% else %}{% if paintedwolf.parser_nul_byte %}Shell source cannot contain a NUL byte. Supply binary bytes as input data rather than source.{% else %}{% if paintedwolf.parser_invalid_utf8 %}Encode this source unit as valid UTF-8.{% else %}{{ paintedwolf.reason_fix }}{% endif %}{% endif %}{% endif %}'
 instead: ''
+x-paintedwolf-reasons:
+  fact: paintedwolf.operand_reason
+  values: [arguments, expected, empty_or_nul, not_utf8, line_break, windows_path, windows_name, null_device, folder_changed, read_only_file] # codegen:OperandReason
+  words:
+    arguments:
+      cause: The command does not take these arguments.
+      fix: 'Use this form: {{ paintedwolf.expected_form }}.'
+    expected:
+      cause: 'The command expected something else here: {{ paintedwolf.rejection_reason }}.'
+      fix: '{% if paintedwolf.expected_form %}Use this form: {{ paintedwolf.expected_form }}.{% endif %}'
+    empty_or_nul:
+      cause: The path is empty or contains a NUL byte.
+      fix: Give the path of a file or folder. Check that a variable in it has a value.
+    not_utf8:
+      cause: The path is not valid UTF-8, so it cannot be used here.
+      fix: ''
+    line_break:
+      cause: The path ends with a line break, which a command substitution removes.
+      fix: Pass -0 to end each path with a NUL byte instead.
+    windows_path:
+      cause: On Windows this path does not name one place by itself.
+      fix: Use a relative path, a path that starts with a drive and a backslash, or a network path with its server and share.
+    windows_name:
+      cause: Windows does not allow this file name.
+      fix: 'Use a name that does not end with a space or a dot, is not reserved for a device such as CON, and has no control character or any of < > : " | ? *.'
+    null_device:
+      cause: The null device is not a file or folder.
+      fix: Use the path of a file or folder.
+    folder_changed:
+      cause: The folder was moved or replaced while the command used it.
+      fix: Check what the folder holds now before you run the command again.
+    read_only_file:
+      cause: The file is read-only.
+      fix: Keep it unchanged unless the user asked for this change. In that case, make it writable first.
 x-paintedwolf-scenarios:
   - id: representation
     vars:
       tool: command
       reason: Source scripts require UTF-8 without BOM.
+  - id: arguments
+    vars:
+      tool: command
+      operand_reason: arguments
+      expected_form: 'dirname PATH'
+    expect_contains:
+      - dirname PATH
+  - id: expected
+    vars:
+      tool: command
+      operand_reason: expected
+      reason: a duration
+      expected_form: 'sleep DURATION'
+    expect_contains:
+      - a duration
+      - sleep DURATION

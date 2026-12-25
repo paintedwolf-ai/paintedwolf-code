@@ -116,17 +116,14 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 		args := request.Argv.Values()[1:]
 		opts, err := shell.Parse(args)
 		if err != nil {
-			return command.NativePrepared{}, DatabaseStop(shell.Unsupported, err, shell.Result{})
+			return command.NativePrepared{}, projectpaths.DatabaseStop(shell.Unsupported, err, shell.Result{})
 		}
 		path, entry, err := projectpaths.DatabaseOperand(paths, opts.Operand)
 		if err != nil {
 			// An operand that names no database in this view says nothing
 			// about any bound database.
-			kind := shell.Stale
-			if errors.Is(err, shell.ErrUnknownName) {
-				kind = shell.UnknownName
-			}
-			stop := DatabaseStop(kind, err, shell.Result{})
+			kind := shell.Kind(err)
+			stop := projectpaths.DatabaseStop(kind, err, shell.Result{})
 			if kind == shell.UnknownName {
 				stop.DatabaseRecovery = projectpaths.DatabaseRecovery(paths.ToolContext(), boundary, nil, "")
 			}
@@ -164,7 +161,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 		var proof toolcontract.DatabaseBatch
 		if len(opts.Statements) > 0 {
 			if err := check(ctx); err != nil {
-				return command.NativePrepared{}, DatabaseStop(shell.Stale, err, shell.Result{})
+				return command.NativePrepared{}, projectpaths.DatabaseStop(shell.Kind(err), err, shell.Result{})
 			}
 			proof = toolcontract.BoundDatabaseBatch(request.Invocation.Identity.ExecutionID, request.Argv.Values())
 		}
@@ -174,10 +171,10 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerRefused, Status: 2, EffectCertainty: toolcontract.EffectNone, StopCode: cause.Code}, cause
 				}
 				if tc.Host.Databases == nil || tc.Host.Databases.Namespace() != frame.Namespace() {
-					return fail(DatabaseStop(shell.Stale, workspace.ErrUnavailable, shell.Result{}))
+					return fail(projectpaths.DatabaseStop(shell.Stale, workspace.ErrStale, shell.Result{}))
 				}
 				if err := check(ctx); err != nil {
-					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
+					return fail(projectpaths.DatabaseStop(shell.Kind(err), err, shell.Result{}))
 				}
 				budget := projectpaths.DatabaseBudget{Memory: memory}
 				parser := sourceparse.New()
@@ -187,7 +184,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				allow := mode == "session" && !recordsScoped && !tc.Source.ReadOnly && !tc.Source.AskMode
 				broker, err := databaseBroker(ctx, tc, boundary, catalog, memory, frame, parser, budget, execution, allow)
 				if err != nil {
-					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
+					return fail(projectpaths.DatabaseStop(shell.Kind(err), err, shell.Result{}))
 				}
 				sink, pipe := tools.RecordSinkFromContext(ctx)
 				databases := recordDatabases{records: workspace.QuotedOperand(frame.Namespace(), workspace.RecordsName)}
@@ -207,13 +204,19 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					origin.MessageID = parent.MessageID
 				}
 				in := shell.Invocation{Origin: origin, Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: execution, CopyState: copyState}
-				reviews, err := databaseReviews(tc, entry, broker, native.ExecutionRevisions{Boundary: boundary, Memory: memory}, allow && !opts.ReadOnly)
+				read := func(ctx context.Context, snapshot string) (shell.Broker, error) {
+					if snapshot == execution {
+						return broker, nil
+					}
+					return sourceBroker(ctx, tc, boundary, catalog, memory, frame, parser, budget, snapshot, false)
+				}
+				reviews, err := databaseReviews(tc, entry, read, native.ExecutionRevisions{Boundary: boundary, Memory: memory}, allow && !opts.ReadOnly)
 				if err != nil {
-					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
+					return fail(projectpaths.DatabaseStop(shell.Kind(err), err, shell.Result{}))
 				}
 				defer reviews.Close()
 				in.Previews = reviews
-				gate := frame.WriteGate(entry, args)
+				gate := frame.WriteGate(entry, args, budget)
 				in.AdmitWrite = func(ctx context.Context, w shell.Write) error {
 					if !allow || opts.ReadOnly || w.RootID != entry.Key || w.Digest == "" {
 						return workspace.ErrUnavailable
@@ -228,6 +231,10 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					command.MarkUntrustedOutput(ctx)
 				}
 				gate.Finish(ctx, result, err)
+				// The stop keeps its own shape, which names the recovery.
+				if noteErr := noteDamagedRequests(ctx, streams.Error, result); noteErr != nil {
+					err = errors.Join(err, noteErr)
+				}
 				recordDatabaseUncreditedReads(tc.Effects.Out, result.UncreditedRecordReads, databases, rootID)
 				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial() && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial(), EffectCertainty: toolcontract.EffectNone}
 				if n := len(result.Commits); n != 0 {
@@ -235,10 +242,13 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					outcome.EffectCertainty = toolcontract.EffectCompleted
 					outcome.Evidence = toolcontract.OperationEvidence{Owner: spec.Owner, OwnerRef: execution, Kind: "session-database", EvidenceRef: fmt.Sprintf("%s/%d/%d", receipt.OperationID, receipt.Ordinal, receipt.Generation)}
 				}
-				if shell.Kind(err) == shell.Uncertain {
+				// The kind already orders what ended the statement: a caller
+				// that left hides neither an unknown commit nor a limit.
+				reason := shell.Kind(err)
+				if reason == shell.Uncertain {
 					outcome.EffectCertainty = toolcontract.EffectUnknown
 				}
-				if ctx.Err() != nil {
+				if ctx.Err() != nil && (err == nil || reason == shell.Interrupted) {
 					outcome.Terminal = toolcontract.ProducerInterrupted
 					outcome.Status = 130
 					outcome.PublicationEligible = false
@@ -250,16 +260,12 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 						outcome.Status = 1
 						return outcome, witness
 					}
-					reason := shell.Kind(err)
-					cause := DatabaseStop(reason, err, result)
-					if reason == shell.ReviewDenied && gate.Challenged() {
-						cause.Data["database_review"] = true
-					}
+					cause := projectpaths.DatabaseStop(reason, err, result)
 					// Recovery is attached only where it cannot replay or extend an
 					// earlier committed write: either the stop kind's recovery is safe
 					// after commits, or the invocation is standalone, complete, and has
 					// no commits.
-					if relation, ok := shell.RecoveryTarget(reason, err); ok && (reason.RecoverySafeAfterCommit() || (scope.Standalone && !result.Partial() && len(result.Commits) == 0)) {
+					if relation, ok := shell.RecoveryTarget(reason, err); ok && (reason.IsRecoverySafe() || (scope.Standalone && !result.Partial() && len(result.Commits) == 0)) {
 						cause.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, &entry, relation)
 					}
 					outcome.Terminal = toolcontract.ProducerRefused
@@ -278,6 +284,19 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				return outcome, err
 			}}, nil
 	}}
+}
+
+// noteDamagedRequests tells the run that removed unreadable edit requests that
+// nothing comes of them, whatever became of its own statements.
+func noteDamagedRequests(ctx context.Context, w io.Writer, result shell.Result) error {
+	if result.DamagedRequests == 0 {
+		return nil
+	}
+	note, err := guidance.RenderGuidance(ctx, "enrich/sqlite3-damaged-requests", map[string]any{"damaged_requests": int64(result.DamagedRequests)})
+	if err == nil {
+		_, err = fmt.Fprintln(w, note)
+	}
+	return err
 }
 
 // incompleteMeaning renders the pack's explanation of the typed status 3
@@ -299,7 +318,7 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 	}
 	if tc.Host.BindRecords != nil {
 		if err := tc.Host.BindRecords(parent, &tc); err != nil {
-			return nil, err
+			return nil, workspace.Unreadable(err)
 		}
 	}
 	reach, err := recordaccess.Reach(parent, tc, boundary)
@@ -307,7 +326,7 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 		return nil, workspace.ErrUnavailable
 	}
 	if err != nil {
-		return nil, err
+		return nil, workspace.Unreadable(err)
 	}
 	reach.AdmitAsk = tc.Host.RecordsAdmitAsk
 	incarnation := strconv.FormatInt(frame.Epoch(), 10)
@@ -331,11 +350,11 @@ func sourceBroker(parent context.Context, tc tools.ToolContext, boundary *sandbo
 	}
 	retained, err := databaseCacheBudget()
 	if err != nil {
-		return nil, err
+		return nil, workspace.Unreadable(err)
 	}
 	cache, err := frame.SyntaxCache(retained)
 	if err != nil {
-		return nil, err
+		return nil, workspace.Unreadable(err)
 	}
 	attach := databaseAnalysis(parent, parser, frame)
 	return frame.StoredBroker(projectpaths.DatabaseDir(tc), allow, func(ctx context.Context, key, rootID string) (relation.Source, io.Closer, error) {
@@ -345,12 +364,12 @@ func sourceBroker(parent context.Context, tc tools.ToolContext, boundary *sandbo
 			}
 			dir, err := tools.CallerRootDir(tc, r)
 			if err != nil {
-				return nil, nil, workspace.ErrUnavailable
+				return nil, nil, workspace.Unreadable(err)
 			}
 			r.Path = dir
 			scope, err := boundary.CompileReadScope(ctx, r.Path, tc.ProfileID())
 			if err != nil {
-				return nil, nil, workspace.ErrUnavailable
+				return nil, nil, workspace.Unreadable(err)
 			}
 			revisions := native.ExecutionRevisions{Boundary: boundary, Memory: memory}
 			capture, closeReads := revisions.InventorySources(tc, rootID)
@@ -408,3 +427,11 @@ var databaseCacheBudget = sync.OnceValues(func() (relation.Budget, error) {
 	}
 	return projectpaths.DatabaseBudget{Memory: m}, nil
 })
+
+// noteLimitedFiles records the files a completed invocation left out at the
+// resource limit and whether any omission came from an unscoped read.
+func noteLimitedFiles(limited *workspace.StatementLimits, result shell.Result) {
+	if limited != nil && result.LimitedFiles > 0 {
+		limited.Add(result.LimitedFiles, result.LimitedUnscoped)
+	}
+}

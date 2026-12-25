@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -47,7 +48,7 @@ func (fixedJobs) List(context.Context, string, ...api.WorkerStatus) ([]api.Worke
 }
 
 func (fixedJobs) DatabaseAssignment(context.Context, string, string, string, string) (string, int64, api.WorkerStatus, error) {
-	return "", 0, "", nil
+	return "", 0, "", workspace.ErrUnavailable
 }
 
 func (q fixedJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {

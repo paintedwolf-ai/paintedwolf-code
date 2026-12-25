@@ -1,0 +1,55 @@
+# DatabaseWriteEffect: what one SQL statement does to one table, from the
+# actions SQLite prepared. Carried by DatabaseImpact.effect.
+name: DatabaseWriteEffect
+go_package: lycaon/internal/howl/schema
+openapi: true
+go_type: WriteEffect
+go_const_prefix: Effect
+description: What a statement does to one table.
+groups:
+  destructive: It can remove or replace saved rows, so a person decides.
+  naming: It gives a new object the name it is made with.
+values:
+  - id: drop_table
+    groups: [destructive]
+  - id: drop_view
+  - id: drop_index
+  - id: drop_column
+    groups: [destructive]
+  - id: alter_table
+  - id: create_table
+    groups: [naming]
+  - id: create_view
+    groups: [naming]
+  - id: create_index
+    groups: [naming]
+  - id: insert_or_update
+    groups: [destructive]
+  - id: replace
+    comment: removes rows that collide with the new ones.
+    groups: [destructive]
+  - id: delete_or_update
+    groups: [destructive]
+  - id: delete_all
+    comment: has no condition.
+    groups: [destructive]
+  - id: delete_filtered
+    comment: has a condition.
+    groups: [destructive]
+  - id: delete
+    comment: does not show how many rows it can remove.
+    groups: [destructive]
+  - id: update_or_replace
+    groups: [destructive]
+  - id: update_all
+    comment: has no condition.
+    groups: [destructive]
+  - id: update_filtered
+    comment: has a condition.
+    groups: [destructive]
+  - id: update
+    comment: does not show how many rows it can change.
+    groups: [destructive]
+  - id: insert
+  - id: schema_change
+    comment: is any other change to the database's structure.

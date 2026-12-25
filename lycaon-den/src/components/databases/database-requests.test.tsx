@@ -10,7 +10,7 @@ import { testHostInfo } from "../../platform/connection/host-identity-test.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { DatabaseArchiveActions } from "./DatabaseArchiveActions.tsx";
 import { InvestigationActions } from "./InvestigationActions.tsx";
-import { PendingRequests, requestKey, type PendingRequest, type RequestProgress } from "./pending-requests.ts";
+import { PendingRequests, requestKey, type PendingRequest } from "./pending-requests.ts";
 
 let native = true;
 const invoke = vi.fn();
@@ -138,7 +138,7 @@ const copies: Panel = {
     listSessionInvestigations: () => waits.pass(() => ({ offers: [{
       adopt: true, owner: "a".repeat(64), digest, table: "tasks", worker: "Worker", partial: false,
       source_generation: 1, destination_generation: 3,
-    }] })),
+    }], coverage: { gaps: [] } })),
     transferSessionInvestigation: (_session: string, request: InvestigationTransfer) => {
       const call = { operation_id: request.operation_id, step: request.action === "copy" ? "apply" : request.action };
       const lost = unanswered(call);
@@ -236,20 +236,28 @@ describe.each(["refresh", "reconnect"] as const)("after a %s", (interruption) =>
         await panel.open();
         await perform(steps, waits.held);
         await until(() => expect(waits.held(), at).toBe(true));
-        const first = started.mock.results[0]?.value as PendingRequest<RequestProgress> | undefined;
+        const first = started.mock.results[0]?.value as PendingRequest<unknown> | undefined;
         const sender = first?.value.sender;
-        const approved = first?.value.state === "exporting" || first?.value.state === "committing";
+        const approved = ["exporting", "committing", "checking"].includes(first?.value.state ?? "");
         const unanswered = ending !== "answered" || checks && askedFor(sent)?.step === "apply";
         const settled = () => until(() => expect(first?.waitsFor(sender!) ?? false, at).toBe(false));
         view[interruption]();
 
         if (first && approved && interruption === "refresh") {
-          const action = screen.getByRole("button", { name: first.open ? panel.resumed : steps.at(-1)! });
-          expect(action.hasAttribute("disabled"), at).toBe(true);
+          // It says what runs, not that an answer is missing.
+          const { running } = first.value;
+          expect(running, at).toBeTruthy();
+          expect(screen.getByRole("button", { name: running! }).hasAttribute("disabled"), at).toBe(true);
+          expect(shown(panel.resumed), at).toBe(false);
           waits.release(end);
           await settled();
           if (!unanswered) {
             await until(() => expect(status(), at).toMatch(done));
+          } else if (ending === "refused" && askedFor(sent)?.step !== "inspect" && first.value.state === "ended") {
+            // The host settled that nothing was saved, so there is no receipt to ask for.
+            await until(() => expect(status(), at).not.toBe(""));
+            expect(status(), at).not.toMatch(done);
+            expect(shown(panel.resumed), at).toBe(false);
           } else {
             await until(() => expect(status(), at).toMatch(/not confirmed|unconfirmed/));
             await press(first.open ? panel.resumed : steps.at(-1)!);

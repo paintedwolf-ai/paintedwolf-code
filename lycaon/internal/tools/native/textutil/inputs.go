@@ -156,10 +156,9 @@ func pathRejection(err error, operand commandprogram.Field) error {
 	if !errors.As(err, &pathErr) || toolrejection.AsToolReject(err) != nil {
 		return err
 	}
-	return errors.Join(err, toolrejection.RejectInvalidArguments(pathErr.Code, map[string]any{
-		"path": pathErr.Operand, "limit_id": pathErr.LimitID, "maximum": pathErr.Maximum, "observed": pathErr.Observed,
-		"source_start_byte": operand.Span.StartByte, "source_end_byte": operand.Span.EndByte, "source_line": operand.Span.Line, "source_column": operand.Span.Column,
-	}))
+	facts := pathErr.Facts()
+	facts["source_start_byte"], facts["source_end_byte"], facts["source_line"], facts["source_column"] = operand.Span.StartByte, operand.Span.EndByte, operand.Span.Line, operand.Span.Column
+	return errors.Join(err, toolrejection.RejectInvalidArguments(pathErr.Code, facts))
 }
 
 func closeSources(sources []source) {

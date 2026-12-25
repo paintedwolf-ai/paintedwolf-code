@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -13,24 +12,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 )
-
-var (
-	ErrUnavailable = errors.New("database unavailable or no longer authorized")
-	ErrStale       = errors.New("database binding changed")
-	ErrBusy        = errors.New("root promotion in progress")
-)
-
-// withdrawn marks an error that proves a database left this view or changed
-// identity. An unmarked error only says that the database was not read.
-type withdrawn struct{ error }
-
-func (w withdrawn) Unwrap() error { return w.error }
-
-// Withdrawn reports whether err proves that a database left this view.
-func Withdrawn(err error) bool {
-	var proof withdrawn
-	return errors.As(err, &proof)
-}
 
 // Scope must be supplied by the session owner, never command text. Actor identifies
 // the isolated analytical view (including the worker or branch when applicable).
@@ -42,6 +23,9 @@ type Scope struct{ Project, Session, Actor, Principal string }
 type Root struct {
 	ID, Label, Variable, Authority string
 	Visible, ReadOnly, Frozen      bool
+	// Unread says why a visible folder could not be checked. Its database is
+	// named and stays closed.
+	Unread string
 }
 
 // NameChange retires a spelling at a committed registry generation.
@@ -124,14 +108,15 @@ func (a *Area) Capture(ctx context.Context) (*Frame, error) {
 			}
 			defer release()
 		}
+		// The inventory already fixed the caller's authority, so the ledger
+		// can only fail to record or read the names.
 		list, err := a.ledger.resolve(ctx, inv)
-
 		if err != nil {
-			return err
+			return Unreadable(err)
 		}
 		if inv.Reserve != nil {
 			if err := inv.Reserve(list.namespace); err != nil {
-				return err
+				return Unreadable(err)
 			}
 		}
 		frame = &Frame{area: a, epoch: inv.Generation, entries: list.entries, records: list.records, namespace: list.namespace}
@@ -144,7 +129,7 @@ func (a *Area) Capture(ctx context.Context) (*Frame, error) {
 		return nil, err
 	}
 	if frame == nil {
-		return nil, ErrUnavailable
+		return nil, unreadable("registry returned no inventory")
 	}
 	return frame, nil
 }
@@ -170,24 +155,12 @@ func (f *Frame) Lookup(name string) (Entry, error) {
 	for _, e := range f.entries {
 		if Name(e.Name).Matches(name) {
 			if e.root.Frozen {
-				return Entry{}, ErrBusy
+				return Entry{}, ErrMoving
 			}
 			return e, nil
 		}
 	}
 	return Entry{}, shell.ErrUnknownName
-}
-
-// holds checks that an entry is still the one this frame lists under its name.
-func (f *Frame) holds(e Entry) error {
-	current, err := f.Lookup(e.Name)
-	if errors.Is(err, ErrBusy) {
-		return err
-	}
-	if err != nil || current != e {
-		return withdrawn{ErrStale}
-	}
-	return nil
 }
 
 // Name is a database entry name. Entry names are unique without regard to
@@ -209,17 +182,26 @@ func (f *Frame) Guard(ctx context.Context, keys []string, publish func() error) 
 		return f.guard(ctx, inv, keys, publish)
 	})
 }
-func (f *Frame) guard(ctx context.Context, inv Inventory, keys []string, publish func() error) error {
+
+// Authorize checks only the caller's authority over one entry, never its
+// storage. ErrMoving keeps the entry visible while its root moves. After
+// ErrStale only a new capture shows whether the entry is still visible.
+func (f *Frame) Authorize(ctx context.Context, key string) error {
+	return f.area.registry.WithInventory(ctx, func(inv Inventory) error {
+		return f.authorize(ctx, inv, []string{key})
+	})
+}
+func (f *Frame) authorize(ctx context.Context, inv Inventory, keys []string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if inv.Scope != f.area.scope || inv.Generation < f.epoch || (inv.Namespace != "" && inv.Namespace != f.namespace) || inv.occupied(f.namespace) {
+	if inv.Scope != f.area.scope {
 		return ErrUnavailable
 	}
 	current := make(map[string]Root, len(inv.Roots))
 	for _, r := range inv.Roots {
 		if _, ok := current[r.ID]; ok {
-			return ErrUnavailable
+			return unreadable("duplicate root in inventory")
 		}
 		current[r.ID] = r
 	}
@@ -230,21 +212,35 @@ func (f *Frame) guard(ctx context.Context, inv Inventory, keys []string, publish
 	for _, k := range keys {
 		e, ok := selected[k]
 		if !ok {
-			return withdrawn{ErrUnavailable}
+			return ErrUnavailable
 		}
 		if e.records {
 			continue
 		}
 		r, ok := current[e.root.ID]
 		if !ok || !r.Visible {
-			return withdrawn{ErrUnavailable}
+			return ErrStale
+		}
+		if r.Unread != "" {
+			return fmt.Errorf("%w: %s", ErrFolderUnread, r.Unread)
+		}
+		if inv.Generation < f.epoch || inv.Namespace != "" && inv.Namespace != f.namespace || inv.occupied(f.namespace) {
+			return ErrStale
 		}
 		if r.Frozen || e.root.Frozen {
-			return ErrBusy
+			return ErrMoving
 		}
-		if r != e.root {
-			return withdrawn{ErrStale}
+		captured := e.root
+		captured.Unread = ""
+		if r != captured {
+			return ErrStale
 		}
+	}
+	return nil
+}
+func (f *Frame) guard(ctx context.Context, inv Inventory, keys []string, publish func() error) error {
+	if err := f.authorize(ctx, inv, keys); err != nil {
+		return err
 	}
 	if d := f.area.directory; d != nil {
 		release, err := d.pin(ctx, false)
@@ -285,7 +281,7 @@ func opaque(parts ...string) string {
 // Encode portable ASCII names without depending on platform case or normalization.
 func basename(label, key string) (string, error) {
 	if !utf8.ValidString(label) || label == "" {
-		return "", ErrUnavailable
+		return "", unreadable("invalid root label")
 	}
 	first, _, _ := strings.Cut(label, ".")
 	upper := strings.ToUpper(strings.TrimRight(first, " "))

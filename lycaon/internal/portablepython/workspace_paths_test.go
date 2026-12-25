@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -34,7 +35,7 @@ func openWorkspaceBootstrapGuest(t *testing.T) (*Service, string, func(string) *
 			RawArgs: map[string]any{"code": code},
 			CallID:  "paths", Actor: "agent", View: "primary", Surface: "agent",
 			Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
-			Databases: DatabaseAccess{Open: func(context.Context, string) (Databases, error) {
+			Databases: DatabaseAccess{Open: func(context.Context, string) Databases {
 				return Databases{
 					Namespace: "db",
 					Order:     []string{"App.db"},
@@ -42,8 +43,8 @@ func openWorkspaceBootstrapGuest(t *testing.T) (*Service, string, func(string) *
 					Broker:    p,
 					Budget:    p,
 					Validate:  func(ctx context.Context) error { return ctx.Err() },
-					Refusal:   func(err error) string { return string(shell.Kind(err)) },
-				}, nil
+					Refusal:   func(err error) (string, string) { return string(shell.Kind(err)), string(shell.Kind(err)) },
+				}
 			}},
 		})
 		testutil.FailErr(t, "execute", err)
@@ -181,7 +182,7 @@ except OSError:
 		RawArgs: map[string]any{"code": listErrCode},
 		CallID:  "list-err", Actor: "agent", View: "primary", Surface: "agent",
 		Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
-		Databases: DatabaseAccess{Open: func(context.Context, string) (Databases, error) {
+		Databases: DatabaseAccess{Open: func(context.Context, string) Databases {
 			return Databases{
 				Namespace: "db",
 				Order:     []string{"App.db"},
@@ -194,12 +195,53 @@ except OSError:
 					}
 					return ctx.Err()
 				},
-				Refusal: func(err error) string { return string(shell.Kind(err)) },
-			}, nil
+				Refusal: func(err error) (string, string) { return string(shell.Kind(err)), string(shell.Kind(err)) },
+			}
 		}},
 	})
 	testutil.FailErr(t, "list error execute", err)
 	if resp.ExitCode != 0 || strings.TrimSpace(resp.Stdout) != "list-error-ok" {
 		t.Fatalf("list error did not propagate as OSError: exit=%d stdout=%q stderr=%q", resp.ExitCode, resp.Stdout, resp.Stderr)
+	}
+}
+
+// A run whose databases could not be opened has the refusal on every form of
+// their name and for every use, and nothing else changes for it.
+func TestUnreadDatabasesAnswerUnderEveryName(t *testing.T) {
+	svc, rootDir, _ := openWorkspaceBootstrapGuest(t)
+	const code = `
+import os, sqlite3
+print(os.environ.get("other"), "other" in os.environ)
+for name in ("db", "db_2", "db_19"):
+    assert os.environ[name] == "@" + name
+    for prefix in ("@", "$"):
+        for use in (sqlite3.connect, open, os.stat, os.remove):
+            try:
+                use(prefix + name + "/app.db")
+                print("opened", prefix, name, use)
+            except (sqlite3.DatabaseError, OSError) as e:
+                assert "REFUSED unreadable" in str(e), (use, repr(e))
+        for form in ("", "/"):
+            try:
+                os.listdir(prefix + name + form)
+                print("listed", prefix, name)
+            except OSError as e:
+                assert "REFUSED unreadable" in str(e), repr(e)
+open("db.txt", "w").write("plain")
+print(open("db.txt").read())
+`
+	resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
+		RawArgs: map[string]any{"code": code},
+		CallID:  "unread", Actor: "agent", View: "primary", Surface: "agent",
+		Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
+		Databases: DatabaseAccess{Open: func(context.Context, string) Databases {
+			return Databases{Fault: workspace.ErrUnreadable, Refusal: func(err error) (code, text string) {
+				return "REFUSED", "REFUSED " + string(shell.Kind(err))
+			}}
+		}},
+	})
+	testutil.FailErr(t, "execute", err)
+	if resp.ExitCode != 0 || resp.Stop != nil || resp.Stdout != "None False\nplain\n" {
+		t.Fatalf("exit=%d stop=%+v stdout=%q stderr=%q", resp.ExitCode, resp.Stop, resp.Stdout, resp.Stderr)
 	}
 }

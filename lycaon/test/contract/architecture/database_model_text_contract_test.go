@@ -22,18 +22,25 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
-var databaseEnginePath = reflect.TypeFor[shell.Invocation]().PkgPath()
+var (
+	databaseEnginePath = reflect.TypeFor[shell.Invocation]().PkgPath()
+	databasePathsPath  = reflect.TypeFor[projectpaths.PathError]().PkgPath()
+)
 
 // Model-visible text on the managed database path comes from Pongo2, OAR or
 // skill resources. Go producers on that path supply host values and typed
 // codes only. The producer set is derived from the row-key inventory, the
 // facts the database policies alone require, the engine's stderr sink, the
-// guidance renders and streams of code that drives the engine, and renders
-// whose facts the database projection builds. Names that queries can see
-// are model text too, so none may carry an internal name of the engine.
+// guidance renders and streams of code that drives the engine, renders whose
+// facts the database projection builds, and every refusal a database operand
+// can meet, whatever its code: the path refusals all operands go through, and
+// the refusals of code that asks whether an operand is a database. Names that
+// queries can see are model text too, so none may carry an internal name of
+// the engine.
 func TestDatabaseModelTextProducersEmitFactsOnly(t *testing.T) {
 	t.Parallel()
 	inv := loadDatabaseProducers(t, filepath.Join(contractcheck.RepoRoot(t), "lycaon"))
@@ -242,6 +249,9 @@ func loadDatabaseProducers(t *testing.T, module string) *databaseProducers {
 				}
 				return true
 			})
+			if inv.refusesOperand(f, fn.Body) {
+				roles = appendRole(roles, "refusal")
+			}
 			if f.drivesEngine() && callsEngine(f, fn.Body) && writesStream(fn.Body, "Error") {
 				roles = appendRole(roles, "command-stderr")
 			}
@@ -259,6 +269,35 @@ func loadDatabaseProducers(t *testing.T, module string) *databaseProducers {
 		})
 	}
 	return inv
+}
+
+// refusesOperand reports a body that builds a path refusal, or that refuses
+// after it asked the database code about an operand.
+func (inv *databaseProducers) refusesOperand(f *producerFile, body ast.Node) bool {
+	path, asks, refuses := false, false, false
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.CompositeLit:
+			path = path || typeName(x.Type) == "PathError" && inv.projectPath(f, x.Type)
+			refuses = refuses || typeName(x.Type) == "ToolReject"
+		case *ast.CallExpr:
+			refuses = refuses || typeName(x.Fun) == "RejectInvalidArguments"
+			if _, callee := inv.callee(f, x); callee != nil && callee.pkg == databasePathsPath && callee.drivesEngine() {
+				asks = true
+			}
+		}
+		return true
+	})
+	return path || asks && refuses
+}
+
+// projectPath reports a type of the path package, not one of io/fs or os.
+func (inv *databaseProducers) projectPath(f *producerFile, e ast.Expr) bool {
+	sel, ok := e.(*ast.SelectorExpr)
+	if !ok {
+		return f.pkg == databasePathsPath
+	}
+	return f.imports[typeName(sel.X)] == databasePathsPath
 }
 
 // buildsFacts reports a facts argument built by a function of the given file.
@@ -503,6 +542,9 @@ func (inv *databaseProducers) check(p producer) []string {
 	ast.Inspect(p.body, func(n ast.Node) bool {
 		if _, value, ok := mapWrite(n); ok {
 			out = append(out, inv.checkValue(p.file, value, 0)...)
+		}
+		if lit, ok := n.(*ast.CompositeLit); ok && typeName(lit.Type) == "PathError" && inv.projectPath(p.file, lit.Type) {
+			out = append(out, inv.checkLiteral(p.file, lit)...)
 		}
 		call, ok := n.(*ast.CallExpr)
 		if !ok {

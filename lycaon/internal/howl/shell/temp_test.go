@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 )
@@ -66,5 +67,39 @@ func TestTempWriteWithoutRoomIsABudgetLimit(t *testing.T) {
 	r, err := Run(t.Context(), Invocation{Broker: h, Budget: h, OperationID: "temp", Stdout: &out, Args: []string{mainPath, "SELECT 1; CREATE TEMP TABLE t(b)"}, AdmitWrite: func(context.Context, Write) error { return nil }})
 	if Kind(err) != BudgetExceeded || r.Status != 1 || out.String() != "1\n" || h.bytes != 0 {
 		t.Fatalf("status=%d output=%q retained=%d err=%v", r.Status, out.String(), h.bytes, err)
+	}
+}
+
+// takenBudget gives released memory to someone else once a write was admitted.
+type takenBudget struct {
+	held, limit int64
+	admitted    bool
+}
+
+func (b *takenBudget) Reserve(_ context.Context, _ string, n int64) (func(), error) {
+	if b.admitted && b.held+n > b.limit {
+		return nil, fail(BudgetExceeded, "taken")
+	}
+	b.held += n
+	return func() {
+		b.held -= n
+		if b.admitted {
+			b.limit = b.held
+		}
+	}, nil
+}
+
+// Once a change is saved, nothing the run still has to do can need memory
+// that another run may have taken.
+func TestSavedChangeNeedsNoMoreMemory(t *testing.T) {
+	h := graphHost(t)
+	invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE saved(n)")
+	b := &takenBudget{}
+	r, err := Run(t.Context(), Invocation{Args: []string{mainPath, "INSERT INTO saved VALUES(1)"}, Broker: h, Budget: b, OperationID: "write", Stdout: io.Discard, Stderr: io.Discard, AdmitWrite: func(context.Context, Write) error {
+		b.admitted, b.limit = true, b.held
+		return nil
+	}})
+	if err != nil || len(r.Commits) != 1 || b.held != 0 {
+		t.Fatalf("commits %+v, held %d: %v", r.Commits, b.held, err)
 	}
 }

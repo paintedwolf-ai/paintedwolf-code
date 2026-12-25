@@ -75,8 +75,8 @@ func TestDatabaseScopedRelationParity(t *testing.T) {
 		t.Fatalf("served revoked evidence %+v %v", result, err)
 	}
 	authority.Visible = false
-	if _, err := disk.Load(t.Context(), []string{"snapshot"}); !errors.Is(err, workspace.ErrUnavailable) {
-		t.Fatalf("exposed hidden root: %v", err)
+	if _, err := disk.Load(t.Context(), []string{"snapshot"}); !errors.Is(err, workspace.ErrStale) {
+		t.Fatalf("read a root hidden since its capture: %v", err)
 	}
 }
 

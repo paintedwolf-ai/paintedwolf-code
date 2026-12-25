@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -15,13 +14,10 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
-// Detached seals stay in the session ledger. Only the ordinary single-table
-// SQLite file leaves the session. Purging removes its import authority.
-const sealsSchema = `
- CREATE TABLE IF NOT EXISTS archive_seals (
-   owner TEXT NOT NULL, digest BLOB NOT NULL, secret BLOB NOT NULL CHECK(length(secret)=32),
-   descriptor BLOB NOT NULL, PRIMARY KEY(owner,digest)
- );`
+// Each exporter in a chat seals its files with one key. Purging the chat's
+// folder drops the key, and with it every import of its files.
+const archiveKeysSchema = `
+ CREATE TABLE IF NOT EXISTS archive_keys (owner TEXT PRIMARY KEY, secret BLOB NOT NULL CHECK(length(secret)=32));`
 
 type ArchiveRequest struct {
 	Action, Mode, Table, OperationID, Digest string
@@ -30,6 +26,7 @@ type ArchiveRequest struct {
 }
 type ArchiveReview struct {
 	release                      func()
+	committed                    bool
 	Generation, SourceGeneration int64
 	Tables, Roots                []string
 	PriorRows                    map[string]int64
@@ -37,6 +34,15 @@ type ArchiveReview struct {
 	Digest                       string
 	Partial                      bool
 	Image                        []byte
+}
+
+// Settle reports a failure met while delivering the review. Once the operation
+// is saved, no such failure says otherwise.
+func (a *ArchiveReview) Settle(err error) error {
+	if a.committed {
+		return Unconfirmed(err)
+	}
+	return err
 }
 
 // Close releases any exported image once its receiver has handed it off.
@@ -48,53 +54,43 @@ func (a *ArchiveReview) Close() {
 	}
 }
 
-func (f *Frame) seal(ctx context.Context, keys []string, image []byte, key *[32]byte, transfer *shell.Transfer, write bool) error {
+// archiveKey reads the exporter's key, or keeps a new one when create is set.
+// The key is zero when nothing was exported yet.
+func (f *Frame) archiveKey(ctx context.Context, keys []string, create bool) ([32]byte, error) {
+	var key [32]byte
 	scope := f.area.scope
 	owner := opaque("archive-v1", scope.Project, scope.Session, scope.Actor, scope.Principal)
-	hash := sha256.Sum256(image)
-	err := f.ledgerAccess(ctx, keys, write, func(tx *sql.Tx) error {
-		if write {
-			if _, err := tx.ExecContext(ctx, sealsSchema); err != nil {
+	err := f.ledgerAccess(ctx, keys, create, func(tx *sql.Tx) error {
+		if create {
+			if _, err := tx.ExecContext(ctx, archiveKeysSchema); err != nil {
 				return err
 			}
-			descriptor, err := json.Marshal(transfer)
-			if err != nil || len(descriptor) > 32768 {
-				return ErrUnavailable
-			}
-			// Refuse new seals at capacity instead of silently invalidating an
-			// earlier portable file. A repeated identical export occupies one row.
-			if _, err = tx.ExecContext(ctx, "DELETE FROM archive_seals WHERE owner=? AND digest=?", owner, hash[:]); err != nil {
+			var fresh [32]byte
+			if _, err := rand.Read(fresh[:]); err != nil {
 				return err
 			}
-			var count int
-			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM archive_seals").Scan(&count); err != nil {
+			if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO archive_keys VALUES(?,?)", owner, fresh[:]); err != nil {
 				return err
 			}
-			if count >= 256 {
-				return shell.ErrQuota
-			}
-			_, err = tx.ExecContext(ctx, "INSERT INTO archive_seals VALUES(?,?,?,?)", owner, hash[:], key[:], descriptor)
+		}
+		var kept bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='archive_keys')").Scan(&kept); err != nil || !kept {
 			return err
 		}
-		var secret, descriptor []byte
-		if err := tx.QueryRowContext(ctx, "SELECT secret,descriptor FROM archive_seals WHERE owner=? AND digest=? AND length(descriptor)<=32768", owner, hash[:]).Scan(&secret, &descriptor); errors.Is(err, sql.ErrNoRows) {
-			return ErrUnavailable
-		} else if err != nil {
+		var secret []byte
+		err := tx.QueryRowContext(ctx, "SELECT secret FROM archive_keys WHERE owner=?", owner).Scan(&secret)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
 			return err
 		}
-		if len(secret) != len(key) || json.Unmarshal(descriptor, transfer) != nil {
-			return ErrUnavailable
+		if copy(key[:], secret) != len(key) {
+			return corrupt("invalid archive key")
 		}
-		copy(key[:], secret)
 		return nil
 	})
-	if err != nil {
-		return err
-	}
-	if !transfer.Verified(image, *key) {
-		return ErrUnavailable
-	}
-	return nil
+	return key, err
 }
 
 // ErrConflict reports that an operation_id was already committed for a
@@ -105,13 +101,13 @@ var ErrConflict = errors.New("operation identity conflict")
 func committedArchive(ctx context.Context, in shell.Invocation, digest string) (ArchiveReview, bool, error) {
 	commits, err := shell.Receipt(ctx, in)
 	if len(commits) == 1 {
-		return ArchiveReview{Generation: commits[0].Generation, Partial: commits[0].Partial, Digest: digest}, true, nil
+		return ArchiveReview{committed: true, Generation: commits[0].Generation, Partial: commits[0].Partial, Digest: digest}, true, nil
 	}
 	if errors.Is(err, shell.ErrOperationConflict) {
 		return ArchiveReview{}, false, ErrConflict
 	}
 	if err == nil && len(commits) != 0 {
-		err = ErrUnavailable
+		err = corrupt("invalid transfer receipt")
 	}
 	return ArchiveReview{}, false, err
 }
@@ -136,7 +132,7 @@ func (f *Frame) Archive(ctx context.Context, e Entry, budget relation.Budget, re
 		}
 	}
 	if req.Mode == "check" {
-		return out, ErrUnavailable
+		return out, ErrNoReceipt
 	}
 	if (req.Action == "import") != (len(req.Image) > 0) || len(req.Image) > shell.ImageBytes || (req.Action == "export") != (req.Table != "") {
 		return out, ErrUnavailable
@@ -178,8 +174,14 @@ func (f *Frame) Archive(ctx context.Context, e Entry, budget relation.Budget, re
 			if meta.Generation == 0 {
 				return out, ErrUnavailable
 			}
-			if _, err := rand.Read(secret[:]); err != nil {
-				return out, err
+			if secret, err = f.archiveKey(ctx, out.Roots, req.Mode == "apply"); err != nil {
+				return ArchiveReview{}, err
+			}
+			if secret == [32]byte{} {
+				// A review describes the table. Its file is never released.
+				if _, err := rand.Read(secret[:]); err != nil {
+					return ArchiveReview{}, err
+				}
 			}
 			release, err := budget.Reserve(ctx, e.Key, shell.ImageBytes)
 			if err != nil {
@@ -205,22 +207,22 @@ func (f *Frame) Archive(ctx context.Context, e Entry, budget relation.Budget, re
 			image = buf.Bytes()
 		} else {
 			image = req.Image
-			if err := f.seal(ctx, out.Roots, image, &secret, &transfer, false); err != nil {
+			if secret, err = f.archiveKey(ctx, out.Roots, false); err != nil {
 				return ArchiveReview{}, err
+			}
+			if transfer, _, err = shell.OpenTransfer(image, secret); err != nil {
+				return ArchiveReview{}, ErrUnavailable
 			}
 		}
 		out.Tables = []string{transfer.Table}
 		out.SourceGeneration = transfer.Generation
 		out.Sources = transfer.Sources
 		out.Roots = append(out.Roots, transfer.RootID)
-		if err := review(fmt.Sprintf("%x", sha256.Sum256(image))); err != nil {
+		if err := review(transfer.Digest); err != nil {
 			return ArchiveReview{}, err
 		}
 		if req.Mode == "apply" {
 			if req.Action == "export" {
-				if err := f.seal(ctx, out.Roots, image, &secret, &transfer, true); err != nil {
-					return ArchiveReview{}, err
-				}
 				out.Image = image
 			} else {
 				in.AdmitWrite = func(ctx context.Context, w shell.Write) error {
@@ -229,7 +231,7 @@ func (f *Frame) Archive(ctx context.Context, e Entry, budget relation.Budget, re
 					}
 					return ctx.Err()
 				}
-				result, err = shell.Import(ctx, in, bytes.NewReader(image), secret, transfer, req.Generation)
+				result, err = shell.Import(ctx, in, bytes.NewReader(image), secret, req.Generation)
 			}
 		}
 	case "restore":
@@ -259,7 +261,7 @@ func (f *Frame) Archive(ctx context.Context, e Entry, budget relation.Budget, re
 	}
 	if len(result.Commits) == 1 {
 		c := result.Commits[0]
-		return ArchiveReview{Generation: c.Generation, Partial: c.Partial, Digest: req.Digest}, nil
+		return ArchiveReview{committed: true, Generation: c.Generation, Partial: c.Partial, Digest: req.Digest}, nil
 	}
 	if err != nil {
 		return ArchiveReview{}, err

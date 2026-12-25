@@ -45,16 +45,16 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 		return
 	}
 	deny := func() { s.responses.InvalidField(w, "digest", "database transfer unavailable or changed") }
+	var req wire.DatabaseArchiveRequest
+	// Losing the view of a database settles nothing about a commit made in it.
 	fail := func(err error) {
-		if databaseRefused(err) {
+		switch {
+		case s.databaseFailure(w, r, err):
+		case req.Mode == "check" && !errors.Is(err, workspace.ErrNoReceipt):
+			s.accessChanged(w)
+		default:
 			deny()
-			return
 		}
-		s.responses.InternalError(w, r, err)
-	}
-	if sess.Mode == wire.SessionModeAsk {
-		deny()
-		return
 	}
 	ctx := sandbox.WithSessionID(r.Context(), sess.ID)
 	maxWire := int64(base64.StdEncoding.EncodedLen(shell.ImageBytes)) + 4096
@@ -64,7 +64,7 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 	}
 	wireBudget, err := archiveWire.open()
 	if err != nil {
-		fail(err)
+		s.responses.InternalError(w, r, err)
 		return
 	}
 	// JSON decoder growth, decoded strings and base64 bytes. Retain the
@@ -75,14 +75,30 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 		return
 	}
 	defer release()
-	var req wire.DatabaseArchiveRequest
 	if err := httpio.DecodeJSONLimit(w, r, &req, n); err != nil {
 		s.responses.DecodeError(w, r, err)
+		return
+	}
+	if sess.Mode == wire.SessionModeAsk {
+		fail(workspace.ErrUnavailable)
 		return
 	}
 	if uuid.Validate(req.OperationID) != nil || len(req.RootID) > 256 || utf8.RuneCountInString(req.Table) > wire.DatabaseArchiveRequestTableMaxLength || len(req.Digest) > wire.DatabaseArchiveRequestDigestMaxLength || len(req.Image) > wire.DatabaseArchiveRequestImageMaxLength {
 		deny()
 		return
+	}
+	// An export saves nothing, so nothing about it is ever unsettled.
+	switch {
+	case req.Mode == "check":
+		if !s.beginDatabaseCheck(w, sess.ID, req.OperationID) {
+			return
+		}
+	case req.Mode == "apply" && req.Action != "export":
+		end, ok := s.beginDatabaseChange(w, sess.ID, req.OperationID)
+		if !ok {
+			return
+		}
+		defer end()
 	}
 	data, err := base64.StdEncoding.Strict().DecodeString(req.Image)
 	if err != nil || len(data) > shell.ImageBytes {
@@ -91,16 +107,12 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 	}
 	budget, err := archiveSQLite.open()
 	if err != nil {
-		fail(err)
+		s.responses.InternalError(w, r, err)
 		return
 	}
 	f, err := s.Sessions.Workspace.DatabaseFrame(ctx, sess, profile)
 	if err != nil {
 		fail(err)
-		return
-	}
-	if f == nil {
-		deny()
 		return
 	}
 	var entry workspace.Entry
@@ -112,7 +124,7 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 		}
 	}
 	if entry.Key == "" {
-		deny()
+		fail(workspace.ErrUnavailable)
 		return
 	}
 	// Reserve the response before any publication. Export bodies carry
@@ -137,10 +149,6 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 		OperationID: req.OperationID, Digest: req.Digest, Image: data,
 	})
 	if err != nil {
-		if errors.Is(err, workspace.ErrConflict) {
-			s.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "operation_id was already used for a different database transfer")
-			return
-		}
 		fail(err)
 		return
 	}
@@ -165,7 +173,7 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 		keys = []string{entry.Key}
 	}
 	if err := f.Guard(ctx, keys, ctx.Err); err != nil {
-		fail(err)
+		fail(result.Settle(err))
 		return
 	}
 	httpio.WriteJSON(&archiveDelivery{ResponseWriter: w, ctx: ctx, f: f, keys: keys}, http.StatusOK, out)

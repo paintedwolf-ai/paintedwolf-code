@@ -10,10 +10,12 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
@@ -32,20 +34,15 @@ type workspaceSession struct {
 	partialCursor          *shell.Cursor
 }
 
+// newWorkspaceSession answers a run's requests from d. A view it cannot serve
+// is refused request by request, as one with a Fault is.
 func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.StopLatch, observer pythonruntime.OperationObserver) *workspaceSession {
-	if !workspace.NamespaceName(d.Namespace) || d.Validate == nil || d.Refusal == nil || d.Budget == nil || d.Broker == nil || len(d.Order) == 0 || len(d.Order) != len(d.Roots) || len(d.Order) > 512 {
-		return nil
+	if d.Fault == nil && !d.frozen() {
+		d.Fault = errWorkspace
 	}
-	for i, v := range d.Order {
-		if !strings.HasSuffix(v, ".db") || strings.ContainsAny(v, "/\\\x00") || len(v) > 256 || d.Roots[v] == "" {
-			return nil
-		}
-		// Names resolve without regard to case, so each must stay distinct that way.
-		for _, earlier := range d.Order[:i] {
-			if workspace.Name(earlier).Matches(v) {
-				return nil
-			}
-		}
+	if d.Fault != nil {
+		d.Validate = context.Context.Err
+		d.Order, d.Roots = nil, nil
 	}
 	d.Roots = maps.Clone(d.Roots)
 	d.Order = slices.Clone(d.Order)
@@ -55,12 +52,35 @@ func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.
 	if cs == nil {
 		cs = shell.NewCopyState()
 	}
-	s := &workspaceSession{access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer, copyState: cs}
-	if !s.valid() {
-		s.cancel()
-		return nil
+	return &workspaceSession{access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer, copyState: cs}
+}
+
+// frozen reports whether d is a complete view of uniquely named databases.
+func (d Databases) frozen() bool {
+	if !workspace.NamespaceName(d.Namespace) || d.Budget == nil || d.Validate == nil || d.Broker == nil || len(d.Order) == 0 || len(d.Order) != len(d.Roots) || len(d.Order) > 512 {
+		return false
 	}
-	return s
+	for i, v := range d.Order {
+		if !strings.HasSuffix(v, ".db") || strings.ContainsAny(v, "/\\\x00") || len(v) > 256 || d.Roots[v] == "" {
+			return false
+		}
+		// Names resolve without regard to case, so each must stay distinct that way.
+		for _, earlier := range d.Order[:i] {
+			if workspace.Name(earlier).Matches(v) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// settle records what a check of a database says about the run. A revoked
+// database ends it, because its files may rest on what it read. A database
+// that could not be checked was not revoked, so only its own requests fail.
+func (s *workspaceSession) settle(err error) {
+	if kind := shell.Kind(err); err != nil && kind != shell.Unreadable && kind != shell.Busy {
+		s.failed = true
+	}
 }
 func (s *workspaceSession) alive() bool {
 	return s.ctx.Err() == nil && !s.latch.Stopped()
@@ -79,9 +99,7 @@ func (s *workspaceSession) closeReader() error {
 		return nil
 	}
 	err := s.reader.Close()
-	if err != nil {
-		s.failed = true
-	}
+	s.settle(err)
 	s.reader = nil
 	s.cursor = nil
 	s.cursorID = ""
@@ -111,8 +129,16 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 			revoked = true
 			_ = s.closeReader()
 			err = validateErr
+		} else if s.access.Fault != nil {
+			err = s.access.Fault
 		} else if err == nil {
 			reply, guard, err = s.handle(req)
+			if err == nil && guard != nil {
+				if err = guard.Guard(func() error { return nil }); err != nil {
+					s.settle(err)
+					_ = s.closeReader()
+				}
+			}
 			if err == nil {
 				s.noteIncomplete(&reply, guard)
 			}
@@ -134,15 +160,14 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 	if err != nil {
 		isError = true
 		s.usage.Refused++
-		reason := s.access.Refusal(err)
-		var code string
-		if s.access.RefusalCode != nil {
-			code = s.access.RefusalCode(err)
-		}
+		code, reason := s.access.Refusal(err)
 		if errors.Is(err, shell.ErrPartial) {
 			s.usage.Partial++
-			reason = "partial"
-			code = ""
+			code, reason = "", "partial"
+		}
+		var limit *shell.Limit
+		if shell.Kind(err) == shell.BudgetExceeded && errors.As(err, &limit) {
+			reason = pythoncatalog.DatabaseLimit(int64(limit.Time/time.Second), limit.Instructions)
 		}
 		reply = workspaceReply{Error: reason, Code: code}
 		guard = nil

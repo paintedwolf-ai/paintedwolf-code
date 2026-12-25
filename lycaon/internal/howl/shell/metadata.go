@@ -132,14 +132,11 @@ func (s *session) listObjects(ctx context.Context, db string) (proof, error) {
 		if allowed, _ := s.store.policy.MayRead(db, table); !allowed {
 			continue
 		}
-		visible, err := s.store.objects(ctx, db, table)
+		visible, shown, err := s.store.listed(ctx, db, kind, table, nil)
 		if err != nil {
-			if kind == "view" {
-				continue
-			}
 			return nil, err
 		}
-		if err := s.store.authorize(ctx, visible); err != nil {
+		if !shown {
 			continue
 		}
 		for _, src := range visible {

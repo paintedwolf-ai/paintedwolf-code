@@ -29,7 +29,7 @@ An inform binding may name a `hint_code` so its static message comes from the pa
 
 Post-turn nudges carry decisions that could not reject a finished generation. Tool post-invoke warnings stay on the tool result; everything else enters an acknowledged policy queue, separate from lifecycle kicks, drained on every loop iteration so feedback raised during a tool call reaches the next request without waiting for a user turn. Persistence precedes acknowledgement, every occurrence is kept, and repetition policy belongs to OAR conditions and counters, not the queue. Lifecycle teaching (phase state, progress, roster, closeout) belongs to the informational anchor and current turn frame, not a nudge.
 
-Success is never inferred from a friendly message. The producer states success, failure or a no-op in the result envelope, and the host persists that state before rendering copy. A result that the agent must branch on carries a structured discriminator, not text such as "nothing changed".
+Success is never inferred from a friendly message. The producer states success, failure or a no-op in the result envelope, and the host persists that state before rendering copy. A result that the agent must branch on carries a structured [discriminator](openapi/vocab/README.md#reasons-of-a-policy-code), not text such as "nothing changed".
 
 ## Reachable remedies
 

@@ -390,15 +390,15 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	spec := d.run.commands[external]
 	argv := externalArgv(request.Argv.Values())
 	if len(argv) == 0 {
-		return refusedResult(policycode.CommandOperandInvalid), toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": external, "reason": "requires a program"})
+		return refusedResult(policycode.CommandOperandInvalid), projectpaths.RefuseArguments(external, spec.Argv)
 	}
 	if word, ok := externalDatabaseWord(d.paths, request.Argv, argv); ok {
 		return d.refuseArgv(ctx, spec, request, projectpaths.DatabaseRejection(d.paths, word, projectpaths.DatabaseLaunch), streams)
 	}
+	if err := d.paths.CheckLaunchFolder(); err != nil {
+		return d.refuseArgv(ctx, spec, request, err, streams)
+	}
 	if err := d.paths.CheckDeviceDatabase(ctx, argv); err != nil {
-		if toolrejection.AsToolReject(err) == nil {
-			err = toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "external", "reason": "database operand unavailable for launch"})
-		}
 		return d.refuseArgv(ctx, spec, request, err, streams)
 	}
 	definition, err := d.run.externalDefinition()
@@ -449,10 +449,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 						opTrackerFromContext(ctx).addNetworkRead(reachedNetworkURLs(hosts))
 					}
 					if err := d.paths.CheckDeviceDatabase(ctx, externalArgv(execution.Argv.Values())); err != nil {
-						reject := toolrejection.AsToolReject(err)
-						if reject == nil {
-							reject = toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "external", "reason": "database operand unavailable for launch"})
-						}
+						reject := toolrejection.AsToolReject(argvRejection(spec, err))
 						return refusedResult(reject.Code), reject
 					}
 					return ExternalStages{Boundary: d.run.launch.boundary, ToolContext: admitted, Cwd: cwd, BaseEnvironment: d.run.launch.environment, ObserveStage: observe, DeclareLaunch: d.declareLaunch, window: d.run.window}.Launch(ctx, execution, streams)

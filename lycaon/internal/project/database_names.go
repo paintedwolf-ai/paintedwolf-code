@@ -56,6 +56,13 @@ func (d *databaseNames) session(project, session string) sessionNames {
 	}
 }
 
+func (d *databaseNames) project(session string) (string, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	state, ok := d.history[session]
+	return state.Project, ok
+}
+
 // projects lists the projects that hold a name for session, in a fixed order.
 func (d *databaseNames) projects(session string) []string {
 	d.mu.Lock()

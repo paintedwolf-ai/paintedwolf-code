@@ -83,19 +83,35 @@ Databases live in the app's own data directory under `session-databases`, one fo
 |---|---|
 | Export | One table as an ordinary SQLite file that any SQLite client opens |
 | Import | A new table from an unaltered file that the same view of the chat exported; it never replaces a table |
-| Recovery | The tables of the last authorized destructive change as they were before it, replacing anything saved in them since |
+| Recovery | Every table whose saved rows the last authorized destructive change removed or replaced, as it was before it and under the name it had, replacing anything saved in it since. Other tables made since stay |
 | Clear in Settings | Deletes the saved investigations of every chat that is not running |
 | Delete the chat | Deletes its databases |
 
-Export, import and recovery show what they will do first and apply only to the state that was shown. When the answer to an approved import or recovery is lost, the person can ask for its receipt until the app window closes, also after a reconnect to the same host. Nobody on another host, in another chat or as another person sees it.
+A stopped engine can leave a half-finished change behind. SQLite's lock tells it from a change that is still being saved: a live writer means busy, and a leftover change is rolled back when the host next opens the database, even for a read.
+
+Export, import and recovery show what they will do first and apply only to the state that was shown. When the answer to an approved import, recovery or copy of a worker's table is lost, the person can ask for its receipt until the app window closes, also after a reconnect to the same host. A receipt check can be made only while the chat may save; in Ask mode the row says how the request stands. While the change is still being saved, a check says so and settles nothing. Nobody on another host, in another chat or as another person sees the request.
 
 Saved investigations are a storage group of their own in Settings. The group is marked as one that cannot be rebuilt, and the confirmation says so before anything is deleted.
 
 A [backup](sql-persistence.md#backup-and-recovery) holds a consistent copy of every chat's database folder. A restore brings the folders back together with the chats and the names that belong to them.
 
+## Changing the layout
+
+A database is recognised by the tables that hold its data: the host's private records and the edit request tables. The relations and views the host also declares there hold no data. They never decide whether a database opens; the next writable open brings them up to date.
+
+- **A layout change after a release ships its upgrade step in the same change.** A writable open runs it in one transaction. An unknown layout is refused without mutation.
+- **A new host relation name needs a check for released databases too,** because a user's table may already have that name.
+- **An exported table is an ordinary SQLite file with an encrypted description after the image.** Only the chat that exported it can import it. A change to that format takes a new format name and keeps the reader of the released one.
+
+How released files are kept readable is in [Compatibility](compatibility.md#chat-databases).
+
 ## Limits
 
 Size is bounded for each database, for all databases of a chat, and for an exported table; time, memory and output are bounded for each statement or call. A change that does not fit is rolled back, and changes committed before it in the same call remain.
+
+Each database has room for a limited number of source proposals. Decided proposals make room for new ones; one that a person can still decide does not. A proposal belongs to its database: it stays in its state in every stage and mode of the chat, and whether this chat and this person may act on it is asked when it is shown and again when it is decided. When none can make room, a new request stops and says that the review list is full.
+
+A request whose source could not be read, because it was busy, unreadable or over a limit, waits and is prepared by a later command. The person can cancel it while it waits. A request whose source was read and does not allow the change is refused with the reason.
 
 A read that cannot cover everything still returns the rows it proved, and says it is incomplete: `sqlite3` exits with status 3, and Python raises `sqlite3.PartialResultError`. A missing row then proves nothing; `coverage` and `diagnostics` name the gaps, and reading one directory with `path LIKE 'dir/%'` needs less analysis. A table saved from an incomplete read stays marked partial.
 

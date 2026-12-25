@@ -51,14 +51,15 @@ func bindRecorded(t *testing.T, f *scratch.Folders) ([]restored, error) {
 func TestDatabaseBindingRestoresOnlyAssignedMigratedWorkAreas(t *testing.T) {
 	state := t.TempDir()
 	root := filepath.Join(state, enginepaths.SessionDatabaseDirName)
-	for _, dir := range []string{"assigned", "unknown", "pending", "renamed"} {
+	for _, dir := range []string{"assigned", "unknown", "pending", "renamed", "misnamed"} {
 		testutil.FailErr(t, "database dir", os.MkdirAll(filepath.Join(root, dir), 0o700))
 	}
 	testutil.FailErr(t, "stray file", os.WriteFile(filepath.Join(root, "assigned.lock"), nil, 0o600))
-	// A session whose legacy work area has not moved yet restores nothing.
+	// A session whose legacy work area has not moved yet restores nothing, nor
+	// does one whose id can name no folder. Neither keeps the others waiting.
 	testutil.FailErr(t, "legacy scratch", os.MkdirAll(filepath.Join(state, enginepaths.ScratchDirName, "legacy-session"), 0o700))
 	f := scratch.New(state)
-	f.BindNames(sessionNames{sessions: map[string]string{"assigned": "assigned", "pending": "legacy-session", "renamed": "moved-session"}})
+	f.BindNames(sessionNames{sessions: map[string]string{"assigned": "assigned", "pending": "legacy-session", "renamed": "moved-session", "misnamed": "no/session"}})
 
 	got, err := bindRecorded(t, f)
 	testutil.FailErr(t, "bind", err)

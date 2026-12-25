@@ -32,6 +32,7 @@ const (
 	PlatformFlows       = Platform + "/workflows"
 	PlatformApprovals   = Platform + "/approvals"
 	EvidenceKinds       = PlatformGuidance + "/evidence-kinds.yaml"
+	WorkspacePythonText = PlatformGuidance + "/enrich/workspace-python-errors.yaml"
 	GateFeedbackDir     = PlatformGuidance + "/gate-feedback"
 	GateFeedbackTmplDir = Platform + "/guidance/gate-feedback-templates"
 	SharedIntake        = PlatformShared + "/intake"
@@ -65,6 +66,7 @@ const (
 	HostResources       = PlatformHost + "/host-resources.yaml"
 	PathScopes          = PlatformHost + "/path-scopes.yaml"
 	PythonExamples      = PlatformHost + "/python-examples.yaml"
+	PolicyPassages      = PlatformHost + "/policy-passages.yaml"
 	PythonGuidance      = PlatformHost + "/python-guidance.yaml"
 	UserPath            = PlatformHost + "/user-path.yaml"
 	PromptBudgets       = PlatformHost + "/prompt-budgets.yaml"
@@ -200,6 +202,7 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 
 	CredentialStoreRead: {},
 	EvidenceKinds:       {},
+	WorkspacePythonText: {},
 	PlatformFlows + "/" + WorkflowRegistryFile: {},
 	Providers:                {},
 	ProviderKinds:            {},
@@ -218,6 +221,7 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 	HostResources:            {},
 	PathScopes:               {},
 	PythonExamples:           {},
+	PolicyPassages:           {},
 	PythonGuidance:           {},
 	UserPath:                 {},
 	PromptBudgets:            {},

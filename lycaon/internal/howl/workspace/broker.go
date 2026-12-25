@@ -59,11 +59,42 @@ func (f *Frame) StoredBroker(dir string, allowDisk bool, source OpenSource) (she
 	return &broker{frame: f, acquire: source, dir: dir, disk: allowDisk}, nil
 }
 
-func (b *broker) Open(ctx context.Context, operand string, readonly bool) (*shell.Lease, error) {
-	if !filepath.IsAbs(operand) || strings.ContainsRune(operand, 0) || filepath.Clean(operand) != operand || filepath.Dir(operand) != b.dir {
-		return nil, ErrUnavailable
+// ManagedName is the one decision of whether an address names a database: the
+// namespace, one separator and one plain name. The namespace is spelled as its
+// variable, its label or the virtual directory both stand for, so an address
+// means the same in a command, in SQL and in Python.
+func ManagedName(namespace, address string) (string, error) {
+	rest := address[len(filepath.VolumeName(address)):]
+	if len(rest) > 1 && (rest[0] == '/' || rest[0] == filepath.Separator) && rest[1] == '@' {
+		rest = rest[1:]
 	}
-	e, err := b.frame.Lookup(filepath.Base(operand))
+	if len(rest) <= len(namespace)+1 || rest[0] != '@' && rest[0] != '$' || !strings.EqualFold(rest[1:len(namespace)+1], namespace) {
+		return "", shell.ErrUnmanagedOperand
+	}
+	name := rest[len(namespace)+1:]
+	if len(name) < 2 || name[0] != '/' && name[0] != filepath.Separator {
+		return "", shell.ErrUnmanagedOperand
+	}
+	name = name[1:]
+	if name == "." || name == ".." || strings.ContainsAny(name, "/\x00") || strings.ContainsRune(name, filepath.Separator) {
+		return "", shell.ErrUnmanagedOperand
+	}
+	return name, nil
+}
+
+// A closed lease says nothing about the caller's access.
+var errLeaseClosed = unreadable("lease is closed")
+
+func (b *broker) Open(ctx context.Context, operand string, readonly bool) (*shell.Lease, error) {
+	// The broker may serve the namespace under a directory of its own.
+	if rest, ok := strings.CutPrefix(operand, b.dir); ok {
+		operand = "@" + b.frame.Namespace() + rest
+	}
+	name, err := ManagedName(b.frame.Namespace(), operand)
+	if err != nil {
+		return nil, err
+	}
+	e, err := b.frame.Lookup(name)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +106,7 @@ func (b *broker) Open(ctx context.Context, operand string, readonly bool) (*shel
 	validate := func(ctx context.Context, key string) error {
 		return b.frame.Guard(ctx, []string{e.Key, key}, func() error {
 			if closed.Load() {
-				return ErrStale
+				return errLeaseClosed
 			}
 			return nil
 		})
@@ -100,7 +131,7 @@ func (b *broker) Open(ctx context.Context, operand string, readonly bool) (*shel
 				_ = hold.Close()
 			}
 			if err != nil {
-				return err
+				return Unreadable(err)
 			}
 			return ErrUnavailable
 		}
@@ -118,7 +149,7 @@ func (b *broker) Open(ctx context.Context, operand string, readonly bool) (*shel
 		return nil, err
 	}
 	if lease == nil {
-		return nil, ErrUnavailable
+		return nil, unreadable("registry returned no inventory")
 	}
 	return lease, nil
 }
@@ -130,7 +161,7 @@ func (b *broker) openRecords(ctx context.Context, e Entry) (*shell.Lease, error)
 	validate := func(ctx context.Context, key string) error {
 		return b.frame.Guard(ctx, []string{e.Key, key}, func() error {
 			if closed.Load() {
-				return ErrStale
+				return errLeaseClosed
 			}
 			return nil
 		})
@@ -166,53 +197,60 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 		}
 	}
 	path := filepath.Join(b.frame.area.directory.dir, key+".sqlite")
-	mode := "rw"
 	if l.ReadOnly {
-		mode = "ro"
 		if !b.frame.area.directory.persisted() {
-			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-				return nil, ErrUnavailable
+			if _, err := os.Lstat(path); err == nil {
+				return nil, corrupt("database without a ledger")
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return nil, Unreadable(err)
 			}
 			l.Memory = true
 			l.New = true
 			return func() {}, nil
 		}
 	}
-	db, err := privateDB(b.frame.area.directory.dir, mode)
+	d := b.frame.area.directory
+	known, ready := true, false
+	err := d.useLedger(ctx, "ro", func(db *sql.DB) error {
+		err := db.QueryRowContext(ctx, "SELECT ready FROM activations WHERE owner=?", key).Scan(&ready)
+		if errors.Is(err, sql.ErrNoRows) {
+			known, err = false, nil
+		}
+		return err
+	})
 	if err != nil {
-		return nil, ErrUnavailable
+		return nil, err
 	}
-	defer func() { _ = db.Close() }()
-	var ready bool
-	err = db.QueryRowContext(ctx, "SELECT ready FROM activations WHERE owner=?", key).Scan(&ready)
-	if err := privateSidecars(path, l.ReadOnly); err != nil {
+	if known && !ready && l.ReadOnly {
+		// Nothing was saved before the database was recorded as ready.
+		l.Memory, l.New = true, true
+		return func() {}, nil
+	}
+	if err := d.settleImage(ctx, key); err != nil {
 		return nil, err
 	}
 	info, statErr := os.Lstat(path)
 	missing := errors.Is(statErr, os.ErrNotExist)
-	if !missing && (statErr != nil || !info.Mode().IsRegular() || info.Size() == 0 && (ready || l.ReadOnly)) {
-		return nil, ErrUnavailable
+	if !missing && statErr != nil {
+		return nil, Unreadable(statErr)
 	}
-	if errors.Is(err, sql.ErrNoRows) {
+	if !missing && (!info.Mode().IsRegular() || info.Size() == 0 && ready) {
+		return nil, corrupt("empty database")
+	}
+	if !known {
 		if !missing {
-			return nil, ErrUnavailable
+			return nil, corrupt("database without an activation record")
 		}
 		if l.ReadOnly {
-			l.Memory = true
-			l.New = true
+			l.Memory, l.New = true, true
 			return func() {}, nil
 		}
-		free, err := claimWrite(ctx, filepath.Join(b.frame.area.directory.dir, ledgerName))
-		if err != nil {
+		if err := d.useLedger(ctx, "rw", func(db *sql.DB) error {
+			_, err := db.ExecContext(ctx, "INSERT INTO activations VALUES(?,0)", key)
+			return err
+		}); err != nil {
 			return nil, err
 		}
-		_, err = db.ExecContext(ctx, "INSERT INTO activations VALUES(?,0)", key)
-		free()
-		if err != nil {
-			return nil, ErrUnavailable
-		}
-	} else if err != nil {
-		return nil, ErrUnavailable
 	}
 	l.Path = path
 	if !missing {
@@ -222,12 +260,9 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 	}
 	if ready {
 		if missing {
-			return nil, ErrUnavailable
+			return nil, corrupt("missing database")
 		}
 		return func() {}, nil
-	}
-	if l.ReadOnly {
-		return nil, ErrUnavailable
 	}
 	if _, busy := initializing.LoadOrStore(path, true); busy {
 		return nil, ErrBusy
@@ -236,30 +271,27 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 	l.Initialized = func(ctx context.Context) error {
 		return b.frame.Guard(ctx, []string{key}, func() error {
 			info, err := os.Lstat(path)
-			if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-				return ErrUnavailable
+			if err != nil {
+				return Unreadable(err)
+			}
+			if !info.Mode().IsRegular() || info.Size() == 0 {
+				return corrupt("empty database")
 			}
 			if err := b.frame.area.directory.observeImage(key, info); err != nil {
 				return err
 			}
-			free, err := claimWrite(ctx, filepath.Join(b.frame.area.directory.dir, ledgerName))
-			if err != nil {
-				return err
-			}
-			defer free()
-			db, err := privateDB(b.frame.area.directory.dir, "rw")
-			if err != nil {
-				return ErrUnavailable
-			}
-			defer func() { _ = db.Close() }()
-			result, err := db.ExecContext(ctx, "UPDATE activations SET ready=1 WHERE owner=?", key)
-			if err != nil {
-				return ErrUnavailable
-			}
-			if n, err := result.RowsAffected(); err != nil || n != 1 {
-				return ErrUnavailable
-			}
-			return nil
+			return d.useLedger(ctx, "rw", func(db *sql.DB) error {
+				result, err := db.ExecContext(ctx, "UPDATE activations SET ready=1 WHERE owner=?", key)
+				if err != nil {
+					return err
+				}
+				if n, err := result.RowsAffected(); err != nil {
+					return err
+				} else if n != 1 {
+					return corrupt("missing activation record")
+				}
+				return nil
+			})
 		})
 	}
 	return func() { initializing.Delete(path) }, nil

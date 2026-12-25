@@ -220,10 +220,8 @@ func (e ExecutionRevisions) Verify(ctx context.Context, tctx tools.ToolContext, 
 
 func rejectReadOnlyDestination(resolved projectpaths.Resolved) error {
 	if info, err := os.Lstat(resolved.Abs); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o200 == 0 {
-		return errors.Join(
-			&projectpaths.PathError{Code: policycode.CommandOperandInvalid, Operand: resolved.DisplayPath, Cause: errors.New("destination is read-only")},
-			toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"path": resolved.DisplayPath, "reason": "destination is read-only"}),
-		)
+		refused := &projectpaths.PathError{Code: policycode.CommandOperandInvalid, Operand: resolved.DisplayPath, Reason: projectpaths.OperandReadOnlyFile}
+		return errors.Join(refused, toolrejection.RejectInvalidArguments(refused.Code, refused.Facts()))
 	}
 	return nil
 }

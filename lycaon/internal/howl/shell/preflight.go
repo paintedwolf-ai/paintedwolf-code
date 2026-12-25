@@ -138,7 +138,7 @@ func (f *preflight) dot(ctx context.Context, line string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	_, present, parseErr := f.s.parseDot(line)
+	_, present, parseErr := parseDot(f.s.store.c, line)
 	if present {
 		if err := f.count(ctx); err != nil {
 			return err
@@ -180,7 +180,7 @@ func (f *preflight) sql(ctx context.Context, text string, toks []string) error {
 	case stmtSQL:
 	}
 	var p *admit.Plan
-	err = sqlconn.Meter(ctx, f.s.store.c, sqlconn.StatementDeadline, func(context.Context) (err error) {
+	err = sqlconn.Meter(ctx, f.s.store.c, func(context.Context) (err error) {
 		p, err = f.s.store.policy.Compile(ctx, f.s.store.c, text, toks)
 		return err
 	})
