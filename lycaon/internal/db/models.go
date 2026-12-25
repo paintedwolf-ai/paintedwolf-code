@@ -1785,6 +1785,7 @@ type Sessions struct {
 	UpgradedFromAsk      int64          `json:"upgraded_from_ask"`
 	ScratchName          string         `json:"scratch_name"`
 	WorkerGeneration     int64          `json:"worker_generation"`
+	IdleDisposition      sql.NullString `json:"idle_disposition"`
 }
 
 type SourceAgentPresentations struct {

@@ -8886,6 +8886,8 @@ export interface components {
             model?: string;
             agent_type?: string;
             status: components["schemas"]["SessionStatus"];
+            /** @description How the session's last turn ended. Omitted while a turn runs and when no turn has ended since the session was created or rewound. */
+            readonly idle_disposition?: components["schemas"]["SessionIdleDisposition"];
             /** @description Display title (auto until the user renames); omitted until set */
             title?: string;
             /** Format: date-time */
@@ -12270,6 +12272,11 @@ export interface components {
              */
             replacement_operation_id: string;
         };
+        /**
+         * @description Why a session went idle, stated so clients tell a stop from an error without reading message text or error strings. `interrupted` is the engine stopping under a live turn — a shutdown signal, or a session still busy at boot after process death — and does not render as an error. It is the session-level peer of the TOOL_OWNER_INTERRUPTED tool result.
+         * @enum {string}
+         */
+        SessionIdleDisposition: "completed" | "user_stopped" | "turn_error" | "interrupted";
         PendingWorkflowStart: {
             workflow_id: string;
             workflow_version: string;
@@ -19750,11 +19757,6 @@ export interface components {
          * @enum {string}
          */
         SessionEventAction: "created" | "updated" | "deleted";
-        /**
-         * @description Why a session went idle, stated so clients tell a stop from an error without reading message text or error strings. `interrupted` is the engine stopping under a live turn — a shutdown signal, or a session still busy at boot after process death — and does not render as an error. It is the session-level peer of the TOOL_OWNER_INTERRUPTED tool result.
-         * @enum {string}
-         */
-        SessionIdleDisposition: "completed" | "user_stopped" | "turn_error" | "interrupted";
         EventEnvelopeSession: components["schemas"]["EventEnvelopeBase"] & {
             /** @constant */
             topic: "session";
@@ -35490,6 +35492,7 @@ export type HomeStartFailure = components["schemas"]["HomeStartFailure"];
 export type HomeStart = components["schemas"]["HomeStart"];
 export type ReserveHomeStartRequest = components["schemas"]["ReserveHomeStartRequest"];
 export type ReissueHomeStartFirstPromptRequest = components["schemas"]["ReissueHomeStartFirstPromptRequest"];
+export type SessionIdleDisposition = components["schemas"]["SessionIdleDisposition"];
 export type PendingWorkflowStart = components["schemas"]["PendingWorkflowStart"];
 export type SessionBackgroundDirectStatus = components["schemas"]["SessionBackgroundDirectStatus"];
 export type SessionBackgroundDirectJob = components["schemas"]["SessionBackgroundDirectJob"];
@@ -36223,7 +36226,6 @@ export type EventScopeKind = components["schemas"]["EventScopeKind"];
 export type EventScope = components["schemas"]["EventScope"];
 export type EventEnvelopeBase = components["schemas"]["EventEnvelopeBase"];
 export type SessionEventAction = components["schemas"]["SessionEventAction"];
-export type SessionIdleDisposition = components["schemas"]["SessionIdleDisposition"];
 export type EventEnvelopeSession = components["schemas"]["EventEnvelopeSession"];
 export type EventEnvelopeMessage = components["schemas"]["EventEnvelopeMessage"];
 export type EventEnvelopeWorker = components["schemas"]["EventEnvelopeWorker"];
