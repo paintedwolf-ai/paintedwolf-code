@@ -214,13 +214,13 @@ func TestWorkerRoundsSettledOnceForbidsMutatingEveryOtherColumn(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			store := openStore(t)
 			now := time.Now().UTC().Format(time.RFC3339Nano)
-			_, err := store.ExecContext(ctx, `INSERT INTO projects(id, name, created_at, updated_at) VALUES('p-imm', 'Imm', ?, ?)`, now, now)
+			_, err := store.ExecContext(ctx, `INSERT INTO projects(id, name, last_opened_at, created_at, roots_generation) VALUES('p-imm', 'Imm', ?, ?, 0)`, now, now)
 			testutil.FailErr(t, "insert project", err)
-			_, err = store.ExecContext(ctx, `INSERT INTO sessions(id, project_id, title, created_at, updated_at) VALUES('s-imm', 'p-imm', 'Parent', ?, ?)`, now, now)
+			_, err = store.ExecContext(ctx, `INSERT INTO sessions(id, project_id, owner_person_id, posture, status, created_at, activity_at, updated_at, root_session_id, mode) VALUES('s-imm', 'p-imm', (SELECT id FROM people WHERE role = 'owner' LIMIT 1), 'build', 'idle', ?, ?, ?, 's-imm', 'agent')`, now, now, now)
 			testutil.FailErr(t, "insert session", err)
-			_, err = store.ExecContext(ctx, `INSERT INTO workers(id, session_id, project_id, agent_type, name, scope, brief, created_at) VALUES('w-imm', 's-imm', 'p-imm', 'implementer', 'w1', 'write', 'brief', ?)`, now)
+			_, err = store.ExecContext(ctx, `INSERT INTO workers(id, project_id, session_id, name, agent_type, scope_mode, operation_id, created_at, updated_at) VALUES('w-imm', 'p-imm', 's-imm', 'w1', 'implementer', 'write', 'op-w1', ?, ?)`, now, now)
 			testutil.FailErr(t, "insert worker", err)
-			_, err = store.ExecContext(ctx, `INSERT INTO workers(id, session_id, project_id, agent_type, name, scope, brief, created_at) VALUES('w-imm-2', 's-imm', 'p-imm', 'implementer', 'w2', 'write', 'brief', ?)`, now)
+			_, err = store.ExecContext(ctx, `INSERT INTO workers(id, project_id, session_id, name, agent_type, scope_mode, operation_id, created_at, updated_at) VALUES('w-imm-2', 'p-imm', 's-imm', 'w2', 'implementer', 'write', 'op-w2', ?, ?)`, now, now)
 			testutil.FailErr(t, "insert worker 2", err)
 			_, err = store.ExecContext(ctx, `INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at) VALUES('j-imm', 'p-imm', 's-imm', 'implementer', 'canceled', 'p', 'b', ?)`, now)
 			testutil.FailErr(t, "insert job", err)
@@ -233,6 +233,7 @@ func TestWorkerRoundsSettledOnceForbidsMutatingEveryOtherColumn(t *testing.T) {
 
 			rows, err := store.QueryContext(ctx, `PRAGMA table_info(worker_rounds)`)
 			testutil.FailErr(t, "pragma table_info", err)
+			defer func() { _ = rows.Close() }()
 			var cols []string
 			for rows.Next() {
 				var cid int
@@ -243,7 +244,6 @@ func TestWorkerRoundsSettledOnceForbidsMutatingEveryOtherColumn(t *testing.T) {
 				cols = append(cols, colName)
 			}
 			testutil.FailErr(t, "rows err", rows.Err())
-			testutil.FailErr(t, "close rows", rows.Close())
 
 			altValues := map[string]any{
 				"worker_id":             "w-imm-2",
