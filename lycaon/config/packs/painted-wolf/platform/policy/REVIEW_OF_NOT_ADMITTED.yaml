@@ -12,7 +12,7 @@ x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:task
 message: That result has no changes to review now.
 what: '{% if paintedwolf.merge_status %}The changes in that result from worker `{{ paintedwolf.worker }}` were already {{ paintedwolf.merge_status }}; there is nothing left to review.{% else %}Worker `{{ paintedwolf.worker }}` is {{ paintedwolf.state }}, so its result admits no review now.{% endif %}'
-cause: '{% if paintedwolf.merge_status %}A review reads changes the coordinator has not yet landed or rejected.{% elif paintedwolf.state == "closed" %}The worker was withdrawn, or its chat was deleted. A review decides nothing there, because its changes can no longer be landed from this result.{% else %}The worker''s earlier work is still being recovered.{% endif %}'
+cause: '{% if paintedwolf.merge_status %}A review reads changes the coordinator has not yet landed or rejected.{% else %}A closed worker (withdrawn, or its chat deleted) can no longer land changes from this result, and a recovering worker''s earlier work is still being restored.{% endif %}'
 why: A reviewer reads a result still awaiting a decision.
 fix: '{{ paintedwolf.next_steps }}'
 instead: Branch on Code REVIEW_OF_NOT_ADMITTED; do not retry the same call

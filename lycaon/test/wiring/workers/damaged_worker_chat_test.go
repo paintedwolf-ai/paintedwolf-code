@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -128,7 +129,7 @@ func TestUnreadableScopeOnLatestJobStartsNoRound(t *testing.T) {
 	_, err := f.h.Store.DB().ExecContext(f.ctx, "UPDATE worker_jobs SET scope_json = '{bad' WHERE id = ?", rounds[0].JobID)
 	testutil.FailErr(t, "corrupt scope_json", err)
 
-	_, instructErr := f.invoke("instruct_worker", map[string]any{"worker": "reader", "instructions": "Second pass."}, nil)
+	_, instructErr := f.invoke("instruct_worker", map[string]any{"worker": "reader", "instructions": "Second pass."}, tools.TurnWorkerRoster{})
 	if !errors.Is(instructErr, db.ErrDamaged) {
 		t.Fatalf("instruct_worker with unreadable scope err = %v, want ErrDamaged", instructErr)
 	}
