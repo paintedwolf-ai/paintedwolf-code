@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/filelock"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
 
@@ -70,10 +72,9 @@ func (e *ClaimLostError) Unwrap() error { return ErrStoreClaimLost }
 
 // Claim is one engine's hold on one store.
 type Claim struct {
-	dbPath   string
-	lockPath string
-	lock     *os.File
-	lockInfo os.FileInfo
+	dbPath string
+	// locks are held together, in the order they were taken.
+	locks []heldLock
 
 	mu sync.Mutex
 	// store stays open so its inode cannot be reused by a replacement,
@@ -82,42 +83,85 @@ type Claim struct {
 	storeInfo os.FileInfo
 }
 
+type heldLock struct {
+	path string
+	file *os.File
+	info os.FileInfo
+}
+
+func (l heldLock) release() {
+	_ = filelock.Unlock(l.file)
+	_ = l.file.Close()
+}
+
 // AcquireStore takes the exclusive right to serve one store.
 //
 // Two engines on one store duplicate pollers, race session state, and spend on
-// LLM calls nobody sees; WAL prevents file corruption, not that. The lock is
-// keyed on the store path and, as an OS advisory lock, releases on crash.
+// LLM calls nobody sees; WAL prevents file corruption, not that. As OS advisory
+// locks, the store's locks release on crash. Both are taken, or none is.
 func AcquireStore(dbPath string) (*Claim, error) {
-	path, err := storeLockPath(dbPath)
+	paths, err := storeLockPaths(dbPath)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("engine instance lock for %s: %w", dbPath, err)
+	}
+	c := &Claim{dbPath: dbPath}
+	for _, path := range paths {
+		lock, held, err := takeLock(path)
+		if held {
+			c.locks = append(c.locks, lock)
+			continue
+		}
+		c.releaseLocks()
+		if err != nil {
+			return nil, fmt.Errorf("engine instance lock for %s: %w", dbPath, err)
+		}
+		return nil, &StoreLockedError{StorePath: dbPath, HolderPID: readHolderPID(path)}
+	}
+	for _, lock := range c.locks {
+		writeHolderPID(lock.path, os.Getpid())
+	}
+	return c, nil
+}
+
+func takeLock(path string) (heldLock, bool, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return heldLock{}, false, err
 	}
 	f, err := filelock.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("engine instance lock: %w", err)
+		return heldLock{}, false, err
 	}
+	lock := heldLock{path: path, file: f}
 	held, err := filelock.TryExclusive(f)
-	if err != nil {
+	if err != nil || !held {
 		_ = f.Close()
-		return nil, fmt.Errorf("engine instance lock: %w", err)
+		return heldLock{}, false, err
 	}
-	if !held {
-		_ = f.Close()
-		return nil, &StoreLockedError{StorePath: dbPath, HolderPID: readHolderPID(path)}
+	if lock.info, err = f.Stat(); err != nil {
+		lock.release()
+		return heldLock{}, false, err
 	}
-	info, err := f.Stat()
-	if err != nil {
-		_ = filelock.Unlock(f)
-		_ = f.Close()
-		return nil, fmt.Errorf("engine instance lock: %w", err)
+	return lock, true, nil
+}
+
+func (c *Claim) releaseLocks() {
+	for _, lock := range slices.Backward(c.locks) {
+		lock.release()
 	}
-	writeHolderPID(path, os.Getpid())
-	return &Claim{dbPath: dbPath, lockPath: path, lock: f, lockInfo: info}, nil
 }
 
 // BindStore records the identity of the store file just opened. Call it right
-// after opening.
+// after opening. The path must still lead to the store that was locked.
 func (c *Claim) BindStore() error {
+	paths, err := storeLockPaths(c.dbPath)
+	if err != nil {
+		return fmt.Errorf("bind store claim: %w", err)
+	}
+	for i, path := range paths {
+		if err := c.verifyFile(path, c.locks[i].info, "engine lock file"); err != nil {
+			return err
+		}
+	}
 	store, err := os.Open(c.dbPath)
 	if err != nil {
 		return fmt.Errorf("bind store claim: %w", err)
@@ -144,8 +188,10 @@ func (c *Claim) Verify() error {
 	if c == nil {
 		return errors.New("store claim: not held")
 	}
-	if err := c.verifyFile(c.lockPath, c.lockInfo, "engine lock file"); err != nil {
-		return err
+	for _, lock := range c.locks {
+		if err := c.verifyFile(lock.path, lock.info, "engine lock file"); err != nil {
+			return err
+		}
 	}
 	c.mu.Lock()
 	bound := c.storeInfo
@@ -197,10 +243,11 @@ func (c *Claim) Release() {
 		return
 	}
 	if c.Verify() == nil {
-		clearHolderPID(c.lockPath)
+		for _, lock := range c.locks {
+			clearHolderPID(lock.path)
+		}
 	}
-	_ = filelock.Unlock(c.lock)
-	_ = c.lock.Close()
+	c.releaseLocks()
 	c.mu.Lock()
 	store := c.store
 	c.store = nil
@@ -210,20 +257,43 @@ func (c *Claim) Release() {
 	}
 }
 
-// storeLockPath is {configdir}/locks/{hash}.engine.lock. It sits in locks/ so
-// the config root holds only files the backup and clear registries know about,
-// and so a restore never replaces the lock itself.
-func storeLockPath(dbPath string) (string, error) {
+// storeLockPaths names a store's locks in the order they are taken. They sit in
+// locks/ so the config root holds only files the backup and clear registries
+// know about, and so a restore never replaces a lock itself.
+//
+// The first is named after the store file and stands beside it, so the file
+// system leads every path of the store to it. The second is the only lock that
+// released engines know; its name hashes the path as written.
+func storeLockPaths(dbPath string) ([]string, error) {
 	abs, err := filepath.Abs(dbPath)
 	if err != nil {
-		abs = dbPath
+		return nil, err
 	}
-	sum := sha256.Sum256([]byte(filepath.Clean(abs)))
-	dir := filepath.Join(filepath.Dir(abs), "locks")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("engine instance lock dir: %w", err)
+	store, err := resolvedStorePath(abs)
+	if err != nil {
+		return nil, err
 	}
-	return filepath.Join(dir, hex.EncodeToString(sum[:16])+".engine.lock"), nil
+	sum := sha256.Sum256([]byte(abs))
+	return []string{
+		filepath.Join(filepath.Dir(store), "locks", filepath.Base(store)+".engine.lock"),
+		filepath.Join(filepath.Dir(abs), "locks", hex.EncodeToString(sum[:16])+".engine.lock"),
+	}, nil
+}
+
+// resolvedStorePath canonicalizes a store path through fspath.CanonicalPath and
+// refuses a symlink whose target folder does not exist.
+func resolvedStorePath(abs string) (string, error) {
+	store := fspath.CanonicalPath(abs)
+	if store == "" {
+		return "", fmt.Errorf("%s: too many links", abs)
+	}
+	if info, err := os.Lstat(abs); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		// A link's folder is never created for it.
+		if _, err := os.Stat(filepath.Dir(store)); err != nil {
+			return "", err
+		}
+	}
+	return store, nil
 }
 
 // holderPIDPath sits beside the lock, not inside it: the Windows byte-range

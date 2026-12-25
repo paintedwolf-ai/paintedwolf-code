@@ -124,7 +124,7 @@ func (s *sqlSessions) PutWorktreeBinding(ctx context.Context, b WorktreeBinding)
 	case pathErr != nil && !db.IsNoRows(pathErr):
 		return pathErr
 	case pathErr == nil:
-		if hasLiveEvidence && existing.AdminIdentity != "" && !sameRecordedIncarnation(existing.AdminIdentity, reg.AdminIdentity) {
+		if hasLiveEvidence && existing.AdminIdentity != "" && !fspath.SameEntryAcrossRestart(existing.AdminIdentity, reg.AdminIdentity) {
 			targetID = uuid.NewString()
 			if err := q.RetireSourceWorktree(ctx, db.RetireSourceWorktreeParams{
 				RetiredAt:      nowText,
@@ -212,13 +212,6 @@ func insertManagedSourceWorktree(
 		WorktreeIdentity: reg.WorktreeIdentity,
 		UpdatedAt:        updatedAt,
 	})
-}
-
-func sameRecordedIncarnation(recorded, current string) bool {
-	if fspath.HasCreationDiscriminator(recorded) || fspath.HasCreationDiscriminator(current) {
-		return fspath.SameIncarnation(recorded, current)
-	}
-	return recorded == current
 }
 
 // DeleteWorktreeBinding removes a session binding while leaving the checkout registration intact.

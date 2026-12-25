@@ -23,7 +23,7 @@ import (
 func TestWorkspaceTrackerKeepsUnboundAndUnverifiedFactsConservative(t *testing.T) {
 	t.Parallel()
 	svc := workerworkspace.New(nil, nil, nil)
-	t.Cleanup(svc.Close)
+	t.Cleanup(svc.Stop)
 
 	trunkDir := t.TempDir()
 	branchDir := t.TempDir()
@@ -98,7 +98,7 @@ func TestOrdinaryWorkspacePreparationSuppliesEagerCopyFactsWithoutTestInjection(
 
 	// The service finds the prepared view's facts itself; nothing binds capabilities by hand.
 	svc := workerworkspace.New(nil, nil, nil)
-	t.Cleanup(svc.Close)
+	t.Cleanup(svc.Stop)
 
 	tr := svc.EnsureTracker("job-prod-eager", "sess-eager", trunkDir, binding.Root, layout.Roots)
 	if tr == nil {
@@ -196,7 +196,7 @@ func TestOrdinaryWorkspacePreparationSuppliesMountedPartialAttributionFactsWitho
 
 	// Construct production workerworkspace.Service and record observations WITHOUT any test-only capability injection.
 	svc := workerworkspace.New(nil, nil, nil)
-	t.Cleanup(svc.Close)
+	t.Cleanup(svc.Stop)
 
 	obs, ok := svc.ObserveReadWithFacts("job-prod-nfs", "sess-nfs", trunkDir, binding.Root, layout.Roots, tools.WorkerFileObservationFacts{
 		RootID:   "primary",

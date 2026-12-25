@@ -2,6 +2,7 @@ package watch
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -88,16 +89,35 @@ func (sample *sourceSample) advance(ctx context.Context, s *Store, updates map[s
 	if !acceptsObservation(current, updates) || !current.Lifecycle.State.IsWatching() {
 		return false, nil
 	}
-	maps.Copy(current.Cursors, updates)
-	raw, err := json.Marshal(current.Cursors)
-	if err != nil {
-		return false, err
-	}
-	if _, err = tx.ExecContext(ctx, "UPDATE watch_registrations SET cursors_json=?, updated_at=? WHERE watch_id=?", string(raw), s.clock.Now().UTC().Format(time.RFC3339Nano), current.WatchID); err != nil {
+	if err := storeCursorsTx(ctx, tx, current, updates, s.clock.Now()); err != nil {
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+// commitCursors ends the transaction of a fact that matched nothing.
+func commitCursors(ctx context.Context, tx *sql.Tx, reg Registration, seen observation, now time.Time) error {
+	if len(seen.cursors) == 0 || reg.Lifecycle.State != StateLive {
+		return nil
+	}
+	if err := verifyWatchParentGenerationTx(ctx, tx, seen.generation); err != nil {
+		return err
+	}
+	if err := storeCursorsTx(ctx, tx, reg, seen.cursors, now); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func storeCursorsTx(ctx context.Context, tx *sql.Tx, reg Registration, updates map[string]string, now time.Time) error {
+	maps.Copy(reg.Cursors, updates)
+	raw, err := json.Marshal(reg.Cursors)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE watch_registrations SET cursors_json=?, updated_at=? WHERE watch_id=?", string(raw), now.UTC().Format(time.RFC3339Nano), reg.WatchID)
+	return err
 }

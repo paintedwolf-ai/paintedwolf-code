@@ -43,6 +43,9 @@ export type McpProviderDialogsProps = {
   oauthCode: () => string;
   setOauthCode: Setter<string>;
   oauthError: () => AppNotice | undefined;
+  /** Set when the attempt ended without tokens. */
+  oauthEnded: () => { notice?: AppNotice } | undefined;
+  signInAgain: () => Promise<void>;
   cancelSignIn: () => Promise<void>;
   completeSignIn: () => Promise<void>;
 };
@@ -295,35 +298,38 @@ export function McpProviderDialogs(props: McpProviderDialogsProps) {
                   contentClass="den-settings-add-dialog__body-content"
                   eager
                 >
-                  <Show
-                    when={props.oauthManual()}
-                    fallback={
-                      <>
-                        <p class="den-dialog__hint" data-testid="mcp-oauth-waiting">
-                          {MCP_SETTINGS_COPY.oauthWaitingHint}
-                        </p>
-                        <DenButton
-                          variant="ghost"
-                          compact
-                          data-testid="mcp-oauth-manual"
-                          onClick={() => props.setOauthManual(true)}
-                        >
-                          {MCP_SETTINGS_COPY.oauthManualToggle}
-                        </DenButton>
-                      </>
-                    }
-                  >
-                    <p class="den-dialog__hint">{MCP_SETTINGS_COPY.oauthCodeHint}</p>
-                    <DenField label={MCP_SETTINGS_COPY.fieldOAuthCode}>
-                      <DenInput
-                        id="mcp-oauth-code"
-                        data-testid="mcp-oauth-code"
-                        autocomplete="off"
-                        value={props.oauthCode()}
-                        onInput={(e) => props.setOauthCode(e.currentTarget.value)}
-                      />
-                    </DenField>
+                  <Show when={!props.oauthEnded()}>
+                    <Show
+                      when={props.oauthManual()}
+                      fallback={
+                        <>
+                          <p class="den-dialog__hint" data-testid="mcp-oauth-waiting">
+                            {MCP_SETTINGS_COPY.oauthWaitingHint}
+                          </p>
+                          <DenButton
+                            variant="ghost"
+                            compact
+                            data-testid="mcp-oauth-manual"
+                            onClick={() => props.setOauthManual(true)}
+                          >
+                            {MCP_SETTINGS_COPY.oauthManualToggle}
+                          </DenButton>
+                        </>
+                      }
+                    >
+                      <p class="den-dialog__hint">{MCP_SETTINGS_COPY.oauthCodeHint}</p>
+                      <DenField label={MCP_SETTINGS_COPY.fieldOAuthCode}>
+                        <DenInput
+                          id="mcp-oauth-code"
+                          data-testid="mcp-oauth-code"
+                          autocomplete="off"
+                          value={props.oauthCode()}
+                          onInput={(e) => props.setOauthCode(e.currentTarget.value)}
+                        />
+                      </DenField>
+                    </Show>
                   </Show>
+                  <InlineNotice notice={props.oauthEnded()?.notice} testId="mcp-oauth-ended" />
                   <InlineNotice notice={props.oauthError()} testId="mcp-oauth-error" />
                 </Scrollport>
                 <footer class="den-settings-add-dialog__footer">
@@ -334,9 +340,20 @@ export function McpProviderDialogs(props: McpProviderDialogsProps) {
                     disabled={Boolean(props.oauthBusyId())}
                     onClick={() => void props.cancelSignIn()}
                   >
-                    {MCP_SETTINGS_COPY.cancel}
+                    {props.oauthEnded() ? MCP_SETTINGS_COPY.close : MCP_SETTINGS_COPY.cancel}
                   </DenButton>
-                  <Show when={props.oauthManual()}>
+                  <Show when={props.oauthEnded()}>
+                    <DenButton
+                      variant="primary"
+                      compact
+                      data-testid="mcp-oauth-again"
+                      disabled={Boolean(props.oauthBusyId())}
+                      onClick={() => void props.signInAgain()}
+                    >
+                      {MCP_SETTINGS_COPY.signInAgain}
+                    </DenButton>
+                  </Show>
+                  <Show when={props.oauthManual() && !props.oauthEnded()}>
                     <DenButton
                       variant="primary"
                       compact

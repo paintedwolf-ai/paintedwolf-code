@@ -54,9 +54,9 @@ func (e *Network) resolveEgress(ctx context.Context, cmd confine.EgressCommand, 
 	raise, needsAsk, clean := e.evaluateEgress(ctx, cmd, ep, detection)
 	if !needsAsk {
 		if clean {
-			e.recordAuditedVisit(ctx, raise.facts.RetrievalCovers(), raise.action.Scope.ChatSession(), ep.Host)
+			e.recordAuditedVisit(ctx, raise.facts.RetrievalCovers(), raise.action.Scope.ChatSession(), ep.Host.String())
 		} else {
-			e.recordHostVisit(ctx, raise.facts.RetrievalCovers(), raise.action.Scope.ChatSession(), ep.Host)
+			e.recordHostVisit(ctx, raise.facts.RetrievalCovers(), raise.action.Scope.ChatSession(), ep.Host.String())
 		}
 		return true
 	}
@@ -101,7 +101,7 @@ func (e *Network) evaluateEgress(ctx context.Context, cmd confine.EgressCommand,
 			gate.ProducerLease | gate.ProducerRule | gate.ProducerDetection,
 		Containment: gate.Containment{FSJailed: true, Egress: gate.EgressProxy},
 		// First use waits on the chat's exposure and ingestion, read below.
-		Destination: destinationFact(cmd, ep, e.configuredBy(cmd.ProjectDir, ep.Host), e.publicRegistry(ep.Host)),
+		Destination: destinationFact(cmd, ep, e.configuredBy(cmd.ProjectDir, ep.Host.String()), e.publicRegistry(ep.Host.String())),
 		Leased:      e.egressLeaseCovers(ctx, action) || e.loopbackLeaseCovers(ctx, cmd, ep),
 		// Only an HTTP hop's admission carries request consent.
 		RequestConsented: egressgate.RequestConsented(ctx, ep.Host, ep.Port),
@@ -159,7 +159,7 @@ func (e *Network) evaluateEgress(ctx context.Context, cmd confine.EgressCommand,
 	// decides which earlier contacts make the host familiar.
 	covered := facts.RetrievalCovers()
 	clean := facts.Ran.Has(gate.ProducerIngestion) && !facts.UntrustedIngested
-	facts.Destination.FirstUseThisSession = e.firstUseThisSession(covered, action.Scope.ChatSession(), ep.Host, clean)
+	facts.Destination.FirstUseThisSession = e.firstUseThisSession(covered, action.Scope.ChatSession(), ep.Host.String(), clean)
 	verdict, decision := gate.Evaluate(facts, e.egressPosture(cmd))
 	raise := egressRaise{
 		cmd: cmd, ep: ep, action: action, subject: subject, decision: decision, facts: facts,
@@ -219,7 +219,7 @@ func (e *Network) egressLeaseCovers(_ context.Context, action hitl.ProposedActio
 
 // loopbackLeaseCovers accepts address literals; the broker checks the resolved address before dialing.
 func (e *Network) loopbackLeaseCovers(ctx context.Context, cmd confine.EgressCommand, ep egressproxy.Endpoint) bool {
-	if e == nil || e.Boundary.sessionLoopbackGrant == nil || !egress.LoopbackLiteral(ep.Host) {
+	if e == nil || e.Boundary.sessionLoopbackGrant == nil || !egress.LoopbackLiteral(ep.Host.String()) {
 		return false
 	}
 	granted, ports := e.Boundary.sessionLoopbackGrant(ctx, cmd.SessionID, cmd.RootSessionID)
@@ -339,7 +339,7 @@ func commitPreRunEgressApprovals(e *Executor, ctx context.Context, approvals []p
 			egressgate.ApproveRecipient(ctx, id)
 		}
 		confine.RecordApprovedEgressAction(item.cmd, item.ep, item.detection)
-		e.Network.recordHostVisit(ctx, item.raise.facts.RetrievalCovers(), item.raise.action.ChatSession(), item.raise.ep.Host)
+		e.Network.recordHostVisit(ctx, item.raise.facts.RetrievalCovers(), item.raise.action.ChatSession(), item.raise.ep.Host.String())
 	}
 }
 
@@ -366,7 +366,7 @@ func knownPreRunEgressTargets(tool string, args map[string]any, tc tools.ToolCon
 	}
 
 	addTarget := func(ep egressproxy.Endpoint, recipientIDs []string) {
-		host := strings.ToLower(strings.TrimSpace(ep.Host))
+		host := ep.Host.String()
 		key := endpointKey{host: host, port: ep.Port}
 		if host == "" || seen[key] {
 			return
@@ -412,10 +412,10 @@ func knownPreRunEgressTargets(tool string, args map[string]any, tc tools.ToolCon
 				continue
 			}
 			ep, err := egressproxy.ParseHTTPEndpoint(raw, egressproxy.TransportHTTPConnect)
-			if err != nil || ep.Host == "" {
+			if err != nil || ep.Host.IsZero() {
 				continue
 			}
-			addTarget(ep, recipientIDsForHostPort(ep.Host, ep.Port))
+			addTarget(ep, recipientIDsForHostPort(ep.Host.String(), ep.Port))
 		}
 	}
 

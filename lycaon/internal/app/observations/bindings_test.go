@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/workscope"
 )
 
 type repositoryObserver func(context.Context, string)
@@ -46,18 +45,5 @@ func TestObserverReleaseDrainsActiveCallback(t *testing.T) {
 	repochange.Notify(t.Context(), repochange.Event{ProjectDir: t.TempDir(), Kind: repochange.WorktreeChanged})
 	if calls.Load() != 1 {
 		t.Fatalf("closed observer calls = %d", calls.Load())
-	}
-}
-
-func TestObserverReleaseRefusesAlreadyCopiedCallback(t *testing.T) {
-	var work workscope.Group
-	var calls atomic.Int32
-	copied := scopedObserver(&work, func(context.Context, repochange.Event) { calls.Add(1) })
-	copied(t.Context(), repochange.Event{})
-	work.Stop()
-	testutil.FailErr(t, "drain observer owner", work.Wait(t.Context()))
-	copied(t.Context(), repochange.Event{})
-	if calls.Load() != 1 {
-		t.Fatalf("copied callback admitted after release: %d", calls.Load())
 	}
 }

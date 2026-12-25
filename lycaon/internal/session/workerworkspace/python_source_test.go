@@ -9,7 +9,7 @@ import (
 
 func TestPythonSourceObservesCurrentWorkerScopeAndBranch(t *testing.T) {
 	service := New(nil, nil, nil)
-	t.Cleanup(service.Close)
+	t.Cleanup(service.Stop)
 	service.SetTasks(reservationJobs{jobs: map[string]*api.WorkerTask{
 		"read":    {Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, WorkspaceRoot: "/review"},
 		"write":   {Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, WorkspaceRoot: "/work"},

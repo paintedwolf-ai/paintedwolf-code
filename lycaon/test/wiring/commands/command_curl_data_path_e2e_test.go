@@ -541,7 +541,7 @@ func TestCommandProgramCurlRedirectDenialUnknownHopAndRecoveryRealAdapter(t *tes
 	release := confine.SetEgressResolver(func(_ context.Context, cmd confine.EgressCommand, ep egressproxy.Endpoint, _ *confine.EgressDetectionCitation) bool {
 		mu.Lock()
 		defer mu.Unlock()
-		endpoint := net.JoinHostPort(ep.Host, strconv.Itoa(int(ep.Port)))
+		endpoint := net.JoinHostPort(ep.Host.String(), strconv.Itoa(int(ep.Port)))
 		grantKey := cmd.SessionID + "|" + endpoint
 		if fixtureSessionGrants[grantKey] {
 			return true

@@ -3,59 +3,99 @@ package bgprocess
 import (
 	"context"
 	"errors"
-	"maps"
 	"strings"
 )
 
 // sessionDrain retains the physical jobs after their public handles disappear.
-// It exists only until those exact jobs finish exiting and draining output.
+// It exists only until those exact jobs finish exiting and draining output, and
+// until the session owes no more work for them or for jobs dropped earlier.
 type sessionDrain struct {
 	procs map[string]*Process
-	// forgetting holds the notices about dropped jobs that were under way or that this drain started.
-	forgetting map[*Process]<-chan struct{}
-	done       chan struct{}
+	// abandoned is why the work still owed is canceled; empty lets it finish.
+	abandoned TerminationReason
+	done      chan struct{}
 }
 
-func (d *sessionDrain) inProject(projectID string) bool {
-	for _, proc := range d.procs {
-		if proc.ProjectID == projectID {
-			return true
-		}
+// owedWork follows from a job or call, such as closing its records, and can outlive
+// the job's handle.
+type owedWork struct {
+	projectID string
+	cancel    context.CancelCauseFunc
+	ended     chan struct{}
+}
+
+// oweLocked runs work outside r.mu. The session owes it until it ends, so that
+// disposal can join it.
+func (r *processTable) oweLocked(ctx context.Context, sessionID, projectID string, work func(context.Context)) {
+	ctx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
+	owed := &owedWork{projectID: projectID, cancel: cancel, ended: make(chan struct{})}
+	if r.owed[sessionID] == nil {
+		r.owed[sessionID] = make(map[*owedWork]struct{})
 	}
-	return anyInProject(d.forgetting, projectID)
+	r.owed[sessionID][owed] = struct{}{}
+	if drain := r.drains[sessionID]; drain != nil && drain.abandoned != "" {
+		cancel(WithCauseReason(context.Canceled, drain.abandoned))
+	} else if r.closed {
+		cancel(WithCauseReason(context.Canceled, TerminationAppQuit))
+	}
+	go func() {
+		defer close(owed.ended)
+		defer cancel(nil)
+		work(ctx)
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		delete(r.owed[sessionID], owed)
+		if len(r.owed[sessionID]) == 0 {
+			delete(r.owed, sessionID)
+		}
+	}()
 }
 
-func anyInProject(forgetting map[*Process]<-chan struct{}, projectID string) bool {
-	for proc := range forgetting {
-		if proc.ProjectID == projectID {
+// Owe runs work that a session's call leaves behind when it returns. Disposing the
+// session, its project or the registry waits for it. Its context outlives ctx and is
+// canceled, with the reason as its cause, when the chat or project is deleted or the
+// registry closes.
+func (r *ProcessLifecycle) Owe(ctx context.Context, sessionID, projectID string, work func(context.Context)) {
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	r.jobs.oweLocked(ctx, strings.TrimSpace(sessionID), strings.TrimSpace(projectID), work)
+}
+
+// noticeForgottenLocked reports a dropped job.
+func (r *processTable) noticeForgottenLocked(proc *Process) {
+	if notice := r.onHandleEvicted; notice != nil {
+		r.oweLocked(context.Background(), proc.SessionID, proc.ProjectID, func(context.Context) { notice(proc.SessionID, proc.Handle) })
+	}
+}
+
+func (r *processTable) owesProjectLocked(sessionID, projectID string) bool {
+	for owed := range r.owed[sessionID] {
+		if owed.projectID == projectID {
 			return true
 		}
 	}
 	return false
 }
 
-// noticeForgottenLocked reports a dropped job outside r.mu. The session keeps the
-// notice until it ends, so that disposal can join it.
-func (r *processTable) noticeForgottenLocked(proc *Process) {
-	notice := r.onHandleEvicted
-	if notice == nil {
+func (r *processTable) drainInProjectLocked(sessionID, projectID string) bool {
+	for _, proc := range r.drains[sessionID].procs {
+		if proc.ProjectID == projectID {
+			return true
+		}
+	}
+	return r.owesProjectLocked(sessionID, projectID)
+}
+
+// abandonOwedLocked cancels what a draining session still owes, now and later.
+func (r *processTable) abandonOwedLocked(sessionID string, reason TerminationReason) {
+	drain := r.drains[sessionID]
+	if drain == nil || !reason.EndsOwner() {
 		return
 	}
-	ended := make(chan struct{})
-	if r.forgetting[proc.SessionID] == nil {
-		r.forgetting[proc.SessionID] = make(map[*Process]<-chan struct{})
+	drain.abandoned = reason
+	for owed := range r.owed[sessionID] {
+		owed.cancel(WithCauseReason(context.Canceled, reason))
 	}
-	r.forgetting[proc.SessionID][proc] = ended
-	go func() {
-		defer close(ended)
-		notice(proc.SessionID, proc.Handle)
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		delete(r.forgetting[proc.SessionID], proc)
-		if len(r.forgetting[proc.SessionID]) == 0 {
-			delete(r.forgetting, proc.SessionID)
-		}
-	}()
 }
 
 func (r *processTable) beginDrainLocked(sessionID string) *sessionDrain {
@@ -64,7 +104,7 @@ func (r *processTable) beginDrainLocked(sessionID string) *sessionDrain {
 	}
 	procs := r.sessions[sessionID]
 	delete(r.sessions, sessionID)
-	if len(procs) == 0 && len(r.forgetting[sessionID]) == 0 {
+	if len(procs) == 0 && len(r.owed[sessionID]) == 0 {
 		return nil
 	}
 	for handle, proc := range procs {
@@ -73,7 +113,7 @@ func (r *processTable) beginDrainLocked(sessionID string) *sessionDrain {
 		proc.discarded = true
 		r.noticeForgottenLocked(proc)
 	}
-	drain := &sessionDrain{procs: procs, forgetting: maps.Clone(r.forgetting[sessionID]), done: make(chan struct{})}
+	drain := &sessionDrain{procs: procs, done: make(chan struct{})}
 	if r.drains == nil {
 		r.drains = make(map[string]*sessionDrain)
 	}
@@ -95,11 +135,16 @@ func (r *processTable) finishDrain(sessionID string, drain *sessionDrain) {
 	for _, resources := range owned {
 		resources.release()
 	}
-	for _, ended := range drain.forgetting {
-		<-ended
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	for len(r.owed[sessionID]) > 0 {
+		for owed := range r.owed[sessionID] {
+			r.mu.Unlock()
+			<-owed.ended
+			r.mu.Lock()
+			break
+		}
+	}
 	if r.drains[sessionID] == drain {
 		delete(r.drains, sessionID)
 	}
@@ -133,14 +178,16 @@ func (r *ProcessLifecycle) DisposeSession(ctx context.Context, sessionID string,
 	if r == nil {
 		return nil
 	}
+	sessionID = strings.TrimSpace(sessionID)
+	if reason == "" {
+		reason = TerminationReasonFromContext(ctx, TerminationChatDeleted)
+	}
 	r.jobs.mu.Lock()
-	drain := r.jobs.beginDrainLocked(strings.TrimSpace(sessionID))
+	drain := r.jobs.beginDrainLocked(sessionID) //nolint:contextcheck // eviction notices run under table lifetime
+	r.jobs.abandonOwedLocked(sessionID, reason)
 	r.jobs.mu.Unlock()
 	if drain == nil {
 		return nil
-	}
-	if reason == "" {
-		reason = TerminationReasonFromContext(ctx, TerminationChatDeleted)
 	}
 	err := r.settleDrains(ctx, []*sessionDrain{drain}, reason)
 	r.sweeper.onJobEnded()
@@ -157,13 +204,14 @@ func (r *ProcessLifecycle) Close(ctx context.Context) error {
 	r.jobs.mu.Lock()
 	r.jobs.closed = true
 	for sessionID := range r.jobs.sessions {
-		r.jobs.beginDrainLocked(sessionID)
+		r.jobs.beginDrainLocked(sessionID) //nolint:contextcheck // eviction notices run under table lifetime
 	}
-	for sessionID := range r.jobs.forgetting {
-		r.jobs.beginDrainLocked(sessionID)
+	for sessionID := range r.jobs.owed {
+		r.jobs.beginDrainLocked(sessionID) //nolint:contextcheck // eviction notices run under table lifetime
 	}
 	drains := make([]*sessionDrain, 0, len(r.jobs.drains))
-	for _, drain := range r.jobs.drains {
+	for sessionID, drain := range r.jobs.drains {
+		r.jobs.abandonOwedLocked(sessionID, TerminationAppQuit)
 		drains = append(drains, drain)
 	}
 	r.jobs.mu.Unlock()

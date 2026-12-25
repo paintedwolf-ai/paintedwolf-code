@@ -128,7 +128,8 @@ func (r *watcherRegistry) NotifyCoverageResync(ctx context.Context, root string)
 		w := r.byDir[key]
 		r.mu.Unlock()
 		if w != nil {
-			w.waitOpeningReservation(ctx)
+			// Coverage below names an opening only once it is reserved.
+			_ = w.waitOpeningReservation(ctx)
 		}
 	}
 	ev := Event{ProjectDir: root, Kind: WorktreeChanged, Source: SourceWatcher, ProducerCause: CauseCoverageResync,
@@ -215,8 +216,7 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	}
 	if existing, ok := r.byDir[key]; ok {
 		r.mu.Unlock()
-		existing.waitOpeningReservation(ctx)
-		if !existing.needsRebind() {
+		if err := existing.waitOpeningReservation(ctx); err != nil || !existing.needsRebind() {
 			return
 		}
 		r.mu.Lock()

@@ -1467,6 +1467,10 @@ components:
       $ref: components/schemas/settings/mcp.yaml#/components/schemas/McpProviderStatus
     McpProviderClass:
       $ref: components/schemas/settings/mcp.yaml#/components/schemas/McpProviderClass
+    McpSignInOutcome:
+      $ref: components/schemas/settings/mcp.yaml#/components/schemas/McpSignInOutcome
+    McpSignIn:
+      $ref: components/schemas/settings/mcp.yaml#/components/schemas/McpSignIn
     McpToolLoading:
       $ref: components/schemas/settings/mcp.yaml#/components/schemas/McpToolLoading
     McpRecipeEnvKey:
@@ -1751,6 +1755,14 @@ components:
       $ref: components/schemas/workflow.yaml#/components/schemas/WorkflowTemplateSummary
     DefaultWorkflowId:
       $ref: components/schemas/watches.yaml#/components/schemas/DefaultWorkflowId
+    DefaultWatchMinGapMinutes:
+      $ref: components/schemas/watches.yaml#/components/schemas/DefaultWatchMinGapMinutes
+    DefaultWatchRunSpendLimitNanoUsd:
+      $ref: components/schemas/watches.yaml#/components/schemas/DefaultWatchRunSpendLimitNanoUsd
+    DefaultWatchDailyRunCap:
+      $ref: components/schemas/watches.yaml#/components/schemas/DefaultWatchDailyRunCap
+    WatchRunStatus:
+      $ref: components/schemas/watch-run-status.generated.yaml#/components/schemas/WatchRunStatus
     WatchCalendarSchedule:
       $ref: components/schemas/watches.yaml#/components/schemas/WatchCalendarSchedule
     WatchCondition:

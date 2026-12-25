@@ -152,7 +152,7 @@ func (m *Host) SetVisualStore(store visual.Store) {
 		return
 	}
 	m.Coordinator.Tools.Visual = store
-
+	m.Stops.Recovery.SetPictures(store)
 }
 
 // GroundingHook runs grounding checks for delegation coordinator sessions.

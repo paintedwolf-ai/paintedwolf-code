@@ -317,6 +317,9 @@ func (h *PricingHost) RefreshSource(ctx context.Context, id string) (wire.Pricin
 func (h *PricingHost) beginManualRefresh(ctx context.Context, id string) (*pricing.Registry, context.Context, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.closed {
+		return nil, nil, errPricingClosed
+	}
 	if h.Store == nil {
 		return nil, nil, fmt.Errorf("pricing store not configured")
 	}

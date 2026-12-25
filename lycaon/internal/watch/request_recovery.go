@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 )
 
@@ -31,12 +32,13 @@ func recoverRequests(ctx context.Context, s *Store) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	var left bootrecovery.Items
 	for _, r := range requests {
-		if err := r.reconcile(ctx, s); err != nil {
+		if err := left.Settled(ctx, bootrecovery.ItemChat, r.session, r.reconcile(ctx, s)); err != nil {
 			return err
 		}
 	}
-	return nil
+	return left.Err()
 }
 
 // reconcile commits a reservation whose provider request was admitted, keeps

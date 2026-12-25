@@ -3,6 +3,8 @@ package confine
 import (
 	"context"
 	"sync"
+
+	"github.com/lycaon/lycaon/internal/hostscope"
 )
 
 // EgressRuleEffect is the authored policy result for one host. Reusable authority
@@ -24,14 +26,14 @@ type EgressRuleResult struct {
 }
 
 type egressRuleRegistration struct {
-	fn func(context.Context, EgressCommand, string) EgressRuleResult
+	fn func(context.Context, EgressCommand, hostscope.Host) EgressRuleResult
 }
 
 var ruleEvalMu sync.RWMutex
 var activeRuleEval *egressRuleRegistration
 
 // SetEgressRuleEvaluator installs the host policy until its owner releases it.
-func SetEgressRuleEvaluator(fn func(context.Context, EgressCommand, string) EgressRuleResult) func() {
+func SetEgressRuleEvaluator(fn func(context.Context, EgressCommand, hostscope.Host) EgressRuleResult) func() {
 	registration := &egressRuleRegistration{fn: fn}
 	ruleEvalMu.Lock()
 	activeRuleEval = registration
@@ -46,7 +48,7 @@ func SetEgressRuleEvaluator(fn func(context.Context, EgressCommand, string) Egre
 	}
 }
 
-func currentRuleEval() func(context.Context, EgressCommand, string) EgressRuleResult {
+func currentRuleEval() func(context.Context, EgressCommand, hostscope.Host) EgressRuleResult {
 	ruleEvalMu.RLock()
 	defer ruleEvalMu.RUnlock()
 	if activeRuleEval == nil {

@@ -24,6 +24,8 @@ var (
 	ErrPageCapReached = errors.New("page cap reached")
 	ErrPageNotFound   = errors.New("page not found")
 	ErrPageNotRunning = errors.New("page is not running")
+
+	errClosed = errors.New("page registry is closed")
 )
 
 // Config tunes per-session held-page limits.
@@ -134,6 +136,12 @@ func (r *Registry) Open(ctx context.Context, sessionID string, held *browser.Hel
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	select {
+	case <-r.stop:
+		_ = held.Close(ctx)
+		return nil, errClosed
+	default:
+	}
 	pages := r.sessions[sessionID]
 	if pages == nil {
 		pages = make(map[string]*Entry)

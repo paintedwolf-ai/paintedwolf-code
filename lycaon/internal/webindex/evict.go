@@ -22,11 +22,11 @@ var errEvictionStalled = errors.New("web index eviction made no progress")
 
 // maybeEvict runs a retention sweep every evictEvery writes.
 func (s *Store) maybeEvict(ctx context.Context, db *sql.DB) {
-	s.writes++
-	if s.writes%evictEvery != 0 {
+	s.sinceEviction++
+	if s.sinceEviction%evictEvery != 0 {
 		return
 	}
-	if err := s.evictionPass(ctx, db, maxDocs, maxIndexBytes); err != nil {
+	if err := s.evictionPass(ctx, db, maxDocs, maxIndexBytes); err != nil && ctx.Err() == nil {
 		logger.Warn("web index eviction pass failed", "error", err)
 	}
 }

@@ -5,6 +5,8 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil/hosttest"
 )
 
 func FuzzParseSocksAddress(f *testing.F) {
@@ -30,17 +32,17 @@ func FuzzParseHTTPEndpoint(f *testing.F) {
 		if err != nil {
 			return
 		}
-		if ep.Port == 0 || ep.Host == "" || ep.Transport != Transport(transport) {
+		if ep.Port == 0 || ep.Host.IsZero() || ep.Transport != Transport(transport) {
 			t.Fatalf("ParseHTTPEndpoint(%q) = %+v", hostport, ep)
 		}
-		addr, ipErr := netip.ParseAddr(ep.Host)
-		if ipErr == nil && addr.String() != ep.Host || ipErr != nil && (ep.Host != strings.ToLower(ep.Host) || strings.ContainsFunc(ep.Host, func(r rune) bool { return r <= ' ' || r == '[' || r == ']' || r >= 0x7f })) {
-			t.Fatalf("ParseHTTPEndpoint(%q) host %q is neither an address nor a lowercase name", hostport, ep.Host)
+		addr, ipErr := netip.ParseAddr(ep.Host.String())
+		if ipErr == nil && addr.String() != ep.Host.String() || ipErr != nil && (ep.Host.String() != strings.ToLower(ep.Host.String()) || strings.ContainsFunc(ep.Host.String(), func(r rune) bool { return r <= ' ' || r == '[' || r == ']' || r >= 0x7f })) {
+			t.Fatalf("ParseHTTPEndpoint(%q) host %q is neither an address nor a lowercase name", hostport, ep.Host.String())
 		}
 		if inner, bracketed := strings.CutPrefix(strings.TrimSpace(hostport), "["); bracketed {
 			literal, _, _ := strings.Cut(inner, "]")
-			if v6, err := netip.ParseAddr(literal); err != nil || !v6.Is6() || v6.Unmap().String() != ep.Host {
-				t.Fatalf("ParseHTTPEndpoint(%q) read a bracketed host as %q", hostport, ep.Host)
+			if v6, err := netip.ParseAddr(literal); err != nil || !v6.Is6() || ep.Host.String() != hosttest.Host(literal).String() {
+				t.Fatalf("ParseHTTPEndpoint(%q) read a bracketed host as %q", hostport, ep.Host.String())
 			}
 		}
 		again, err := ParseHTTPEndpoint(ep.DialAddr(), ep.Transport)

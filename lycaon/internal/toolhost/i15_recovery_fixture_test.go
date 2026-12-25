@@ -102,7 +102,7 @@ func newI15Env(t *testing.T, sessionID string, ownedPorts ...uint16) *i15Env {
 	t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
 	if len(ownedPorts) > 0 {
 		confine.SetEgressResolver(func(_ context.Context, _ confine.EgressCommand, ep egressproxy.Endpoint, _ *confine.EgressDetectionCitation) bool {
-			return ep.Host == "127.0.0.1" || ep.Host == "::1" || ep.Host == "localhost"
+			return ep.Host.String() == "127.0.0.1" || ep.Host.String() == "::1" || ep.Host.String() == "localhost"
 		})
 		t.Cleanup(func() { confine.SetEgressResolver(nil) })
 	}
@@ -205,7 +205,7 @@ func (h *i15Host) close(t *testing.T) {
 		return
 	}
 	h.closed = true
-	testutil.FailErr(t, "close mutations", h.mutations.Close())
+	testutil.FailErr(t, "close mutations", h.mutations.Close(t.Context()))
 	_ = h.background.Lifecycle.Close(context.Background())
 	testutil.FailErr(t, "close store.db", h.database.Close())
 }

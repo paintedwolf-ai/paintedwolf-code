@@ -562,7 +562,7 @@ type ApprovalConfigResponse struct {
 	FieldSources *ApprovalFieldSources `json:"field_sources,omitempty"`
 	// Present on project scope. Device-global effective values for the following-Settings summary when the project override is disabled.
 	Defaults *ApprovalDefaults `json:"defaults,omitempty"`
-	// Present on project scope. Parts of the project's approvals.yaml the host did not apply. Repository policy can only tighten, so an unreadable file or posture applies as strict with approvals on, and the project's settings cannot be saved until the file is fixed.
+	// Parts of the scope's approvals.yaml the host did not apply. On project scope, repository policy can only tighten, so an unreadable file or posture applies as strict with approvals on, and the project's settings cannot be saved until the file is fixed. On global scope, saved rules whose host pattern names no host; they stay in the file and do not stop a save.
 	Rejected []ApprovalOverlayRejectedRow `json:"rejected,omitempty"`
 }
 
@@ -6422,8 +6422,10 @@ type McpCheckRow struct {
 	ProviderID string            `json:"provider_id,omitempty"`
 	Status     McpCheckRowStatus `json:"status"`
 	// Catalog code when the row failed a trust gate or sync.
-	Code   string      `json:"code,omitempty"`
-	Notice *NoticeCopy `json:"notice,omitempty"`
+	Code string `json:"code,omitempty"`
+	// Address the failure is about, when `code` names one.
+	FailureAddress string      `json:"failure_address,omitempty"`
+	Notice         *NoticeCopy `json:"notice,omitempty"`
 }
 
 // McpOAuthCancelRequest
@@ -6442,6 +6444,8 @@ type McpOAuthCompleteRequest struct {
 
 // McpOAuthStartResponse
 type McpOAuthStartResponse struct {
+	// Names this attempt in the provider's `sign_in`.
+	AttemptID string `json:"attempt_id"`
 	// Authorization endpoint URL (open in system browser).
 	AuthorizeURL string `json:"authorize_url"`
 	// Opaque CSRF value bound to this authorization. Echoed back on the redirect and required by the manual completion path.
@@ -6462,6 +6466,8 @@ type McpProvider struct {
 	Status           McpProviderStatus `json:"status,omitempty"`
 	// Catalog code for the most recent sync failure or RejectedRow reason.
 	LastError string `json:"last_error,omitempty"`
+	// Address the failure is about, when `last_error` names one.
+	FailureAddress string `json:"failure_address,omitempty"`
 	// Rendered copy for `last_error`.
 	Notice    *NoticeCopy `json:"notice,omitempty"`
 	ToolCount *int        `json:"tool_count,omitempty"`
@@ -6481,6 +6487,8 @@ type McpProvider struct {
 	EnvPresent bool `json:"env_present,omitempty"`
 	// True when MCP OAuth tokens are present.
 	SignedIn bool `json:"signed_in,omitempty"`
+	// The latest sign-in since the engine started.
+	SignIn *McpSignIn `json:"sign_in,omitempty"`
 	// Bundled recipe id this row was added from. Empty for Custom.
 	Recipe string        `json:"recipe,omitempty"`
 	Auth   McpRecipeAuth `json:"auth,omitempty"`
@@ -6491,6 +6499,8 @@ type McpProvider struct {
 	CredentialWire  McpCredentialWire `json:"credential_wire,omitempty"`
 	// Header name when credential_wire is header.
 	CredentialHeader string `json:"credential_header,omitempty"`
+	// Origins the person lets this provider name for sign-in, wherever they are.
+	SignInAddresses []string `json:"sign_in_addresses,omitempty"`
 }
 
 // McpProviderListResponse
@@ -6550,6 +6560,17 @@ func (v McpRecipeCatalogResponse) MarshalJSON() ([]byte, error) {
 type McpRecipeEnvKey struct {
 	Key   string `json:"key"`
 	Label string `json:"label"`
+}
+
+// McpSignIn
+type McpSignIn struct {
+	// The attempt oauth/start returned.
+	AttemptID string           `json:"attempt_id"`
+	Outcome   McpSignInOutcome `json:"outcome"`
+	// Catalog code of a sign-in that ended without tokens.
+	Code string `json:"code,omitempty"`
+	// Rendered copy for `code`.
+	Notice *NoticeCopy `json:"notice,omitempty"`
 }
 
 // McpToolInfo
@@ -12455,6 +12476,8 @@ type UpdateMcpProviderRequest struct {
 	CredentialWire *McpCredentialWire `json:"credential_wire,omitempty"`
 	// Header name when credential_wire is header.
 	CredentialHeader *string `json:"credential_header,omitempty"`
+	// Origins this provider may name for sign-in, wherever they are. Replaces the list; remote http:// is refused.
+	SignInAddresses *[]string `json:"sign_in_addresses,omitempty"`
 }
 
 // UpdatePowerSettingsRequest
@@ -13819,6 +13842,15 @@ func GetProjectSourceRawImageMediaTypes() []string {
 
 // DefaultWorkflowID is the workflow_id that runs a standing watch with the chat's default workflow. A watch that targets an existing chat always uses it.
 const DefaultWorkflowID = "default"
+
+// DefaultWatchMinGapMinutes is the min_gap_minutes of a standing watch whose request names none.
+const DefaultWatchMinGapMinutes = 15
+
+// DefaultWatchRunSpendLimitNanoUSD is the run_spend_limit_nano_usd of a standing watch whose request names none.
+const DefaultWatchRunSpendLimitNanoUSD = 2000000000
+
+// DefaultWatchDailyRunCap is the daily_run_cap of a standing watch whose request names none.
+const DefaultWatchDailyRunCap = 8
 
 // Bounds declared by the schemas marked x-export-bounds.
 const (

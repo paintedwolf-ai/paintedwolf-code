@@ -76,6 +76,63 @@ func TestDecorateMCPProviderAttachesNotice(t *testing.T) {
 	}
 }
 
+func TestWriteMCPAdminErrorAndSignInNoticeCarryFailureAddress(t *testing.T) {
+	s := testHandler(t)
+	const addr = "https://mcp.example.com/auth"
+	for _, tc := range []struct {
+		code        wire.ApiErrorCode
+		wantAddress bool
+	}{
+		{wire.ApiErrorCodeEndpointRedirected, true},
+		{wire.ApiErrorCodeMcpSignInAddressRefused, true},
+		{wire.ApiErrorCodeMcpSignInAddressUnknown, true},
+		{wire.ApiErrorCodeMcpSignInDeclined, false},
+		{wire.ApiErrorCodeMcpSignInExpired, false},
+	} {
+		t.Run(string(tc.code), func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			s.writeMCPAdminError(rec, httptest.NewRequest(http.MethodPost, "/v1/mcp/providers", nil), &mcp.AdminError{
+				Code:       string(tc.code),
+				ProviderID: "remote-mcp",
+				Address:    addr,
+			})
+			var resp wire.ErrorResponse
+			testutil.FailErr(t, "decode", json.Unmarshal(rec.Body.Bytes(), &resp))
+			if resp.Code != tc.code {
+				t.Fatalf("code = %q, want %q", resp.Code, tc.code)
+			}
+			if resp.Title == "" || resp.Message == "" {
+				t.Fatalf("incomplete notice for %s: %+v", tc.code, resp)
+			}
+			if tc.wantAddress && (!strings.Contains(resp.Message, addr) || !strings.Contains(resp.SuggestedAction, addr)) {
+				t.Fatalf("notice for %s omitted address %q: message=%q suggested_action=%q", tc.code, addr, resp.Message, resp.SuggestedAction)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		code        wire.ApiErrorCode
+		wantAddress bool
+	}{
+		{wire.ApiErrorCodeMcpSignInExpired, false},
+		{wire.ApiErrorCodeMcpSignInAddressRefused, true},
+	} {
+		row := s.decorateMCPProvider(wire.McpProvider{
+			ID:             "remote-mcp",
+			FailureAddress: addr,
+			SignIn: &wire.McpSignIn{
+				Code: string(tc.code),
+			},
+		})
+		if row.SignIn == nil || row.SignIn.Notice == nil || row.SignIn.Notice.Title == "" || row.SignIn.Notice.Message == "" {
+			t.Fatalf("expected rendered sign-in notice for %s, got %+v", tc.code, row.SignIn)
+		}
+		if tc.wantAddress && (!strings.Contains(row.SignIn.Notice.Message, addr) || !strings.Contains(row.SignIn.Notice.SuggestedAction, addr)) {
+			t.Fatalf("sign-in notice for %s omitted address %q: message=%q suggested_action=%q", tc.code, addr, row.SignIn.Notice.Message, row.SignIn.Notice.SuggestedAction)
+		}
+	}
+}
+
 func TestMCPFailureNoticesDoNotInventProviderState(t *testing.T) {
 	s := testHandler(t)
 	cases := []struct {
@@ -96,7 +153,7 @@ func TestMCPFailureNoticesDoNotInventProviderState(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			code := mcp.SyncFailureCode(tc.err)
+			code := mcp.SyncFailure(tc.err).Code
 			if code != tc.code {
 				t.Fatalf("code = %q, want %q", code, tc.code)
 			}

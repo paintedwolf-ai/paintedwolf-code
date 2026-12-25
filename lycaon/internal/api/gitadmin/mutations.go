@@ -1,6 +1,7 @@
 package gitadmin
 
 import (
+	"errors"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -15,10 +16,18 @@ import (
 // gitBranchListMax caps the branch picker list.
 const gitBranchListMax = 200
 
-// gitCommandFailed answers a refused git command with host copy; git's own
-// output stays in the log because it can carry remote URLs and paths.
+// gitCommandFailed answers a refused git command with the code's notice, which
+// holds the words for each reason; an error that knows its facts hands them
+// over. Git's own output stays in the log because it can carry remote URLs.
 func (s *Handler) gitCommandFailed(w http.ResponseWriter, r *http.Request, code wire.ApiErrorCode, message string, err error) {
 	s.responses.Logger.WarnContext(r.Context(), "git command failed", "code", code, "path", r.URL.Path, "err", err)
+	if code == wire.ApiErrorCodeGitPullFailed {
+		var facts interface{ Data() map[string]any }
+		if errors.As(err, &facts) {
+			s.responses.FailDetails(w, wire.ApiErrorCodeGitPullFailed, facts.Data(), message)
+			return
+		}
+	}
 	s.responses.Fail(w, code, message)
 }
 

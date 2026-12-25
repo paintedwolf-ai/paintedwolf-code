@@ -101,7 +101,8 @@ func TestStreamIdleMeasuresOnlyWaitsForResponseBytes(t *testing.T) {
 				roots.AddCert(server.Certificate())
 				req.TLS = &ClientTLS{Roots: roots}
 				req.MaxBodyBytes = 1 + (32 << 20)
-				req.Timeout = 5 * time.Second
+				const limit = 5 * time.Second
+				req.Timeout = Within(limit)
 				req.NewIdleTimer = clock.start
 				paused, resume := make(chan struct{}), make(chan struct{})
 				req.StreamBody = func(head ResponseHead, body io.Reader) error {
@@ -144,9 +145,9 @@ func TestStreamIdleMeasuresOnlyWaitsForResponseBytes(t *testing.T) {
 					clock.mu.Unlock()
 					close(resume)
 					testutil.AwaitClosed(t, "consumer waits for server bytes", armed)
-					clock.advance(2 * req.Timeout)
+					clock.advance(2 * limit)
 				} else {
-					clock.advance(2 * req.Timeout)
+					clock.advance(2 * limit)
 					close(resume)
 				}
 				got := testutil.Receive(t, "exchange completes", finished)
@@ -175,7 +176,7 @@ func TestStreamDefaultReadTimerExpires(t *testing.T) {
 	defer server.Close()
 	defer close(release)
 	req := streamRequest(server)
-	req.Timeout = time.Second
+	req.Timeout = Within(time.Second)
 	entered := false
 	req.StreamBody = func(_ ResponseHead, body io.Reader) error {
 		entered = true

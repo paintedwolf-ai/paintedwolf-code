@@ -1,0 +1,13 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: app }
+context_schema:
+  optional:
+    - provider_id
+title: Sign-in took too long
+message: >-
+  No answer came from the browser within ten minutes, so the app stopped waiting.
+suggested_action: >-
+  Sign in again and finish in the browser.
+scenarios:
+  - id: default
+    vars: {}

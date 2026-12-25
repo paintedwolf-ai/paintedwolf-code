@@ -100,7 +100,7 @@ func (b *Runtime) Open(ctx context.Context, dbPath string, startup startupprotoc
 		b.logger.WarnContext(ctx, "web index unavailable", "path", indexPath, "error", ierr)
 	} else {
 		b.WebIndex = idx
-		b.resources.Track("web-index", 100, func(context.Context) error { return idx.Close() })
+		b.resources.Track("web-index", 100, idx.Close)
 		b.logger.InfoContext(ctx, "web index", "path", indexPath)
 	}
 	b.Retention = db.DefaultRetention()
@@ -146,6 +146,7 @@ func (b *Runtime) trackSourceStorage() {
 	if b.SourceLedger == nil || b.SourceLedger.Snapshots == nil {
 		return
 	}
+	b.resources.Track("command-windows", 51, b.SourceLedger.Commands.Close)
 	baselines := b.SourceLedger.Baselines
 	snapshots := b.SourceLedger.Snapshots
 	b.resources.Track("worker-baselines", 81, func(context.Context) error { return baselines.Close() })

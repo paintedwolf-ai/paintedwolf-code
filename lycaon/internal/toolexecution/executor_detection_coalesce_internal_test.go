@@ -24,12 +24,14 @@ import (
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/hostscope"
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/hosttest"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -38,7 +40,7 @@ import (
 func TestDestinationOpacityComesFromTransport(t *testing.T) {
 	cmd := confine.EgressCommand{}
 	http := destinationFact(cmd, egressproxy.Endpoint{
-		Host: "127.0.0.1", Port: 8872, Transport: egressproxy.TransportHTTPRequest,
+		Host: hosttest.Host("127.0.0.1"), Port: 8872, Transport: egressproxy.TransportHTTPRequest,
 	}, "", "")
 	if http.Opaque {
 		t.Fatal("parsed HTTP request reported as opaque")
@@ -46,7 +48,7 @@ func TestDestinationOpacityComesFromTransport(t *testing.T) {
 	for _, transport := range []egressproxy.Transport{
 		egressproxy.TransportHTTPConnect, egressproxy.TransportSocksTCP,
 	} {
-		fact := destinationFact(cmd, egressproxy.Endpoint{Host: "example.com", Port: 443, Transport: transport}, "", "")
+		fact := destinationFact(cmd, egressproxy.Endpoint{Host: hosttest.Host("example.com"), Port: 443, Transport: transport}, "", "")
 		if !fact.Opaque {
 			t.Fatalf("%s tunnel reported as inspectable", transport)
 		}
@@ -62,18 +64,18 @@ func TestLoopbackEgressComposesTaskCapability(t *testing.T) {
 		return true, []uint16{8872}
 	})
 	cmd := confine.EgressCommand{SessionID: "worker", RootSessionID: "chat"}
-	if !exec.Network.loopbackLeaseCovers(t.Context(), cmd, egressproxy.Endpoint{Host: "127.0.0.1", Port: 8872}) {
+	if !exec.Network.loopbackLeaseCovers(t.Context(), cmd, egressproxy.Endpoint{Host: hosttest.Host("127.0.0.1"), Port: 8872}) {
 		t.Fatal("approved loopback port did not cover mediated egress")
 	}
-	if exec.Network.loopbackLeaseCovers(t.Context(), cmd, egressproxy.Endpoint{Host: "127.0.0.1", Port: 8873}) {
+	if exec.Network.loopbackLeaseCovers(t.Context(), cmd, egressproxy.Endpoint{Host: hosttest.Host("127.0.0.1"), Port: 8873}) {
 		t.Fatal("narrow loopback grant covered another port")
 	}
-	if exec.Network.loopbackLeaseCovers(t.Context(), cmd, egressproxy.Endpoint{Host: "example.com", Port: 8872}) {
+	if exec.Network.loopbackLeaseCovers(t.Context(), cmd, egressproxy.Endpoint{Host: hosttest.Host("example.com"), Port: 8872}) {
 		t.Fatal("loopback grant covered a remote host")
 	}
 	// Resolved addresses determine destination authority.
 	for _, host := range []string{"localhost", "db.localhost", "exfil.localhost", "localhost."} {
-		if exec.Network.loopbackLeaseCovers(t.Context(), cmd, egressproxy.Endpoint{Host: host, Port: 8872}) {
+		if exec.Network.loopbackLeaseCovers(t.Context(), cmd, egressproxy.Endpoint{Host: hosttest.Host(host), Port: 8872}) {
 			t.Fatalf("loopback grant claimed %q from its spelling", host)
 		}
 	}
@@ -90,7 +92,7 @@ func TestDetectionEgressApprovalKeyUsesExactExecutionAndRule(t *testing.T) {
 		SessionID: "chat", ProjectDir: "/project", ToolCallID: "tc-1",
 		CommandLine: "script --mode read",
 	}
-	ep := egressproxy.Endpoint{Host: "api.example.com", Transport: egressproxy.TransportHTTPConnect, Port: 443}
+	ep := egressproxy.Endpoint{Host: hosttest.Host("api.example.com"), Transport: egressproxy.TransportHTTPConnect, Port: 443}
 	key := detectionKey(base, ep, match)
 	if key == "" || key != detectionKey(base, ep, match) {
 		t.Fatal("identical observations must have one stable coalesce key")
@@ -119,8 +121,8 @@ func TestDeclaredSetApprovalKeyIsTheSetNotTheEndpoint(t *testing.T) {
 	hosts := []string{"crates.io", "pkg.go.dev", "registry.npmjs.org"}
 	cmd := confine.EgressCommand{SessionID: "chat", ToolCallID: "tc-1", DeclaredHosts: hosts}
 
-	first := egressAskFor(cmd, egressproxy.Endpoint{Host: "crates.io"}, nil)
-	second := egressAskFor(cmd, egressproxy.Endpoint{Host: "pkg.go.dev"}, nil)
+	first := egressAskFor(cmd, egressproxy.Endpoint{Host: hosttest.Host("crates.io")}, nil)
+	second := egressAskFor(cmd, egressproxy.Endpoint{Host: hosttest.Host("pkg.go.dev")}, nil)
 	if first.ApprovalKey == "" || first.ApprovalKey != second.ApprovalKey {
 		t.Fatalf("endpoints of one declared set must share an approval key: %q vs %q", first.ApprovalKey, second.ApprovalKey)
 	}
@@ -128,7 +130,7 @@ func TestDeclaredSetApprovalKeyIsTheSetNotTheEndpoint(t *testing.T) {
 	// Host order is not identity.
 	reordered := cmd
 	reordered.DeclaredHosts = []string{"pkg.go.dev", "REGISTRY.NPMJS.ORG", "crates.io"}
-	same := egressAskFor(reordered, egressproxy.Endpoint{Host: "crates.io"}, nil)
+	same := egressAskFor(reordered, egressproxy.Endpoint{Host: hosttest.Host("crates.io")}, nil)
 	if same.ApprovalKey != first.ApprovalKey {
 		t.Fatal("the same set in a different order or case must not re-ask")
 	}
@@ -136,7 +138,7 @@ func TestDeclaredSetApprovalKeyIsTheSetNotTheEndpoint(t *testing.T) {
 	// A changed catalog is a new decision.
 	widened := cmd
 	widened.DeclaredHosts = append(append([]string(nil), hosts...), "evil.example")
-	changed := egressAskFor(widened, egressproxy.Endpoint{Host: "crates.io"}, nil)
+	changed := egressAskFor(widened, egressproxy.Endpoint{Host: hosttest.Host("crates.io")}, nil)
 	if changed.ApprovalKey == first.ApprovalKey {
 		t.Fatal("a widened destination set must re-ask")
 	}
@@ -146,7 +148,7 @@ func TestDeclaredSetApprovalKeyIsTheSetNotTheEndpoint(t *testing.T) {
 func TestDeclaredSetSubjectDescribesTheWholeSet(t *testing.T) {
 	hosts := []string{"crates.io", "pkg.go.dev"}
 	cmd := confine.EgressCommand{SessionID: "chat", ToolCallID: "tc-1", DeclaredHosts: hosts}
-	subject := egressAskFor(cmd, egressproxy.Endpoint{Host: "crates.io"}, nil)
+	subject := egressAskFor(cmd, egressproxy.Endpoint{Host: hosttest.Host("crates.io")}, nil)
 
 	if subject.Declared == nil || subject.Declared.HostCount != 2 {
 		t.Fatalf("declared payload = %+v want 2 hosts", subject.Declared)
@@ -174,7 +176,7 @@ func TestDeclaredSetSubjectDescribesTheWholeSet(t *testing.T) {
 // Observed endpoints remain distinct from the declared approval set.
 func TestSingleEndpointSubjectStillNamesItsHost(t *testing.T) {
 	cmd := confine.EgressCommand{SessionID: "chat", ToolCallID: "tc-1"}
-	ep := egressproxy.Endpoint{Host: "api.example.com", Transport: egressproxy.TransportHTTPConnect, Port: 443}
+	ep := egressproxy.Endpoint{Host: hosttest.Host("api.example.com"), Transport: egressproxy.TransportHTTPConnect, Port: 443}
 	subject := egressAskFor(cmd, ep, nil)
 	if subject.Args["host"] != "api.example.com" {
 		t.Fatalf("args = %+v", subject.Args)
@@ -196,11 +198,11 @@ func (a testEgressDetectionAdapter) Match(observation confine.EgressDetectionObs
 		return confine.EgressDetectionCitation{}, false
 	}
 	destinationIP := ""
-	if addr, err := netip.ParseAddr(observation.Endpoint.Host); err == nil {
+	if addr, err := netip.ParseAddr(observation.Endpoint.Host.String()); err == nil {
 		destinationIP = addr.String()
 	}
 	m, ok := a.source.Match(detectionpack.EgressObservation{
-		DestinationHostname: observation.Endpoint.Host,
+		DestinationHostname: observation.Endpoint.Host.String(),
 		DestinationPort:     observation.Endpoint.Port,
 		DestinationIP:       destinationIP,
 		Transport:           string(observation.Endpoint.Transport),
@@ -458,7 +460,8 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 
 	confine.SetEgressDetectionSource(testEgressDetectionAdapter{source: egressSource})
 	confine.SetDetectionApprovalPosture(func(confine.EgressCommand) gate.Posture { return currentPosture })
-	unsetRuleEval := confine.SetEgressRuleEvaluator(func(_ context.Context, _ confine.EgressCommand, host string) confine.EgressRuleResult {
+	unsetRuleEval := confine.SetEgressRuleEvaluator(func(_ context.Context, _ confine.EgressCommand, dest hostscope.Host) confine.EgressRuleResult {
+		host := dest.String()
 		h := strings.ToLower(strings.TrimSpace(host))
 		if denyHosts[h] {
 			return confine.EgressRuleResult{Effect: confine.EgressRuleDeny, Pattern: h}
@@ -575,7 +578,7 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 
 		preByEP := map[string]*hitl.PreparedApproval{}
 		for i, p := range pending {
-			k := strings.ToLower(p.ep.Host) + ":" + strconv.Itoa(int(p.ep.Port))
+			k := strings.ToLower(p.ep.Host.String()) + ":" + strconv.Itoa(int(p.ep.Port))
 			preByEP[k] = reviews[i]
 		}
 
@@ -592,41 +595,30 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 				oracleCmd := target.cmd
 				oracleCmd.ActionID = fmt.Sprintf("%s-oracle-%s", target.cmd.ActionID, transport)
 				mgr.reset()
-				var inAllowed bool
-				if transport == egressproxy.TransportHTTPRequest {
-					inAllowed = confine.DecideAttributedHTTPRequest(
-						t.Context(),
-						oracleCmd,
-						net.JoinHostPort(tEP.Host, strconv.Itoa(int(tEP.Port))),
-						tEP.RequestMethod,
-						tEP.RequestPath,
-					)
-				} else {
-					inAllowed = confine.DecideAttributedEndpoint(t.Context(), oracleCmd, tEP)
-				}
+				inAllowed := confine.DecideAttributedEndpoint(t.Context(), oracleCmd, tEP)
 				inCards := mgr.recorded()
 				confine.ForgetEgressAction(oracleCmd.SessionID, oracleCmd.ActionID)
 
 				if preErr != nil {
 					if inAllowed || len(inCards) != 0 {
 						t.Fatalf("I11 VIOLATION seed=%d iter=%d transport=%s posture=%s pkg=%v ep=%s:%d: pre-run refused (%v) but real in-run hop allowed=%v cards=%d",
-							seed, iter, transport, posture, pkgExec, tEP.Host, tEP.Port, preErr, inAllowed, len(inCards))
+							seed, iter, transport, posture, pkgExec, tEP.Host.String(), tEP.Port, preErr, inAllowed, len(inCards))
 					}
 					continue
 				}
 
-				epKey := strings.ToLower(tEP.Host) + ":" + strconv.Itoa(int(tEP.Port))
+				epKey := strings.ToLower(tEP.Host.String()) + ":" + strconv.Itoa(int(tEP.Port))
 				preReview, preAsked := preByEP[epKey]
 				if !preAsked {
 					if !inAllowed || len(inCards) != 0 {
 						t.Fatalf("I11 VIOLATION seed=%d iter=%d transport=%s posture=%s pkg=%v ep=%s:%d: pre-run decided allow but real in-run hop allowed=%v cards=%d",
-							seed, iter, transport, posture, pkgExec, tEP.Host, tEP.Port, inAllowed, len(inCards))
+							seed, iter, transport, posture, pkgExec, tEP.Host.String(), tEP.Port, inAllowed, len(inCards))
 					}
 					continue
 				}
 				if len(inCards) != 1 {
 					t.Fatalf("I11 VIOLATION seed=%d iter=%d transport=%s posture=%s ep=%s:%d: pre-run asked but real in-run hop raised %d cards",
-						seed, iter, transport, posture, tEP.Host, tEP.Port, len(inCards))
+						seed, iter, transport, posture, tEP.Host.String(), tEP.Port, len(inCards))
 				}
 				prePlan := preReview.Request.ApprovalPlan
 				inPlan := inCards[0].ApprovalPlan
@@ -641,13 +633,13 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 				if prePlan.Presentation.Gate != inPlan.Presentation.Gate ||
 					!slices.Equal(prePlan.Reasons, inPlan.Reasons) {
 					t.Fatalf("I11 VIOLATION seed=%d iter=%d transport=%s posture=%s ep=%s:%d: gate/reasons mismatch\n  pre=(gate=%s reasons=%v)\n  in =(gate=%s reasons=%v)",
-						seed, iter, transport, posture, tEP.Host, tEP.Port,
+						seed, iter, transport, posture, tEP.Host.String(), tEP.Port,
 						prePlan.Presentation.Gate, prePlan.Reasons,
 						inPlan.Presentation.Gate, inPlan.Reasons)
 				}
 				if !reflect.DeepEqual(preReview.Request.Detection, inCards[0].Detection) {
 					t.Fatalf("I11 VIOLATION seed=%d iter=%d transport=%s posture=%s ep=%s:%d: detection mismatch\n  pre=%+v\n  in =%+v",
-						seed, iter, transport, posture, tEP.Host, tEP.Port,
+						seed, iter, transport, posture, tEP.Host.String(), tEP.Port,
 						preReview.Request.Detection, inCards[0].Detection)
 				}
 			}
@@ -667,22 +659,11 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 						tEP.RequestPath = ""
 					}
 					mgr.reset()
-					var afterAllowed bool
-					if transport == egressproxy.TransportHTTPRequest {
-						afterAllowed = confine.DecideAttributedHTTPRequest(
-							reviewedCtx,
-							item.cmd,
-							net.JoinHostPort(tEP.Host, strconv.Itoa(int(tEP.Port))),
-							tEP.RequestMethod,
-							tEP.RequestPath,
-						)
-					} else {
-						afterAllowed = confine.DecideAttributedEndpoint(reviewedCtx, item.cmd, tEP)
-					}
+					afterAllowed := confine.DecideAttributedEndpoint(reviewedCtx, item.cmd, tEP)
 					afterCards := mgr.recorded()
 					if !afterAllowed || len(afterCards) != 0 {
 						t.Fatalf("I11 VIOLATION seed=%d iter=%d transport=%s ep=%s:%d: after approving pre-run card, real in-run hop allowed=%v cards=%d (want allowed=true, cards=0)",
-							seed, iter, transport, tEP.Host, tEP.Port, afterAllowed, len(afterCards))
+							seed, iter, transport, tEP.Host.String(), tEP.Port, afterAllowed, len(afterCards))
 					}
 				}
 			}

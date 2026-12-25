@@ -1,12 +1,13 @@
 package mcp
 
 import (
+	"context"
 	"strings"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (r *ProviderCatalog) wireProvider(s MergedMCPProviderEntry, view projectCatalogView) api.McpProvider {
+func (r *ProviderCatalog) wireProvider(ctx context.Context, s MergedMCPProviderEntry, view projectCatalogView) api.McpProvider {
 	entry := api.McpProvider{
 		ID:               s.ID,
 		Enabled:          s.Enabled,
@@ -19,6 +20,7 @@ func (r *ProviderCatalog) wireProvider(s MergedMCPProviderEntry, view projectCat
 		EnvPresent:       len(s.Env) > 0,
 		TokenPresent:     strings.TrimSpace(s.Token) != "",
 		HeadersPresent:   len(s.Headers) > 0,
+		SignInAddresses:  append([]string(nil), s.SignInAddresses...),
 	}
 	if tr, err := s.Transport(); err == nil {
 		entry.Transport = string(tr)
@@ -26,7 +28,10 @@ func (r *ProviderCatalog) wireProvider(s MergedMCPProviderEntry, view projectCat
 
 	r.mu.RLock()
 	entry.Profiles = ProfilesForProvider(r.distro, s.ID)
-	lastError := r.Tools.syncErrors[s.ID]
+	var lastError, failureAddress string
+	if failed := r.Tools.syncErrors[s.ID]; failed != nil {
+		lastError, failureAddress = failed.Code, failed.Address
+	}
 	synced := r.Tools.syncOK[s.ID]
 	authNeeded := r.Credentials.authRequired[s.ID]
 	toolCount := 0
@@ -38,8 +43,10 @@ func (r *ProviderCatalog) wireProvider(s MergedMCPProviderEntry, view projectCat
 	r.mu.RUnlock()
 
 	entry.SignedIn = r.Credentials.oauthStore.SignedIn(s.ID)
+	entry.SignIn = r.Credentials.oauth.SignIn(ctx, s.ID)
 	if entry.Enabled {
 		entry.LastError = lastError
+		entry.FailureAddress = failureAddress
 	}
 	if entry.Enabled || toolCount > 0 {
 		entry.ToolCount = &toolCount

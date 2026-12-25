@@ -1,7 +1,7 @@
 import { createSignal } from "solid-js";
 import type { McpProvider } from "../../../api/types.ts";
 import type { AppNotice } from "../../../notices/notice-model.ts";
-import { providerLocksCredentialWire } from "../../../settings/mcp/mcp-provider-model.ts";
+import { providerLocksCredentialWire, providerOffersSignIn } from "../../../settings/mcp/mcp-provider-model.ts";
 
 import { classifyMcpHttpUrl } from "../../../settings/mcp/mcp-http-url.ts";
 
@@ -38,6 +38,7 @@ export function createMcpConnectionEditor({ currentClient, projectId, projectLoc
           draft,
           httpURL,
           providerLocksCredentialWire(provider),
+          providerOffersSignIn(provider, projectLocal()),
         ),
         projectId(),
       );

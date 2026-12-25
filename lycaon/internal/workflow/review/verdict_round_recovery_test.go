@@ -3,12 +3,13 @@ package review_test
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -73,5 +74,57 @@ func TestPreparedVerdictRecoveryPreservesJudgedRound(t *testing.T) {
 				t.Fatalf("judged round changed: %+v", all)
 			}
 		})
+	}
+}
+
+type corruptDivergedVerdictRecords struct {
+	runstate.VerdictsRepository
+	op         runstate.VerdictOperation
+	resolveErr error
+}
+
+func (c corruptDivergedVerdictRecords) PendingVerdictOperations(context.Context) ([]runstate.VerdictOperation, error) {
+	return []runstate.VerdictOperation{c.op}, nil
+}
+
+func (c corruptDivergedVerdictRecords) ResolveVerdictOperationDiverged(context.Context, string, string) error {
+	return c.resolveErr
+}
+
+func TestRecoverVerdictOperationsReportsUnsettledWorkflowOnFailure(t *testing.T) {
+	mgr, _, blueprints, _ := testManager(t)
+	setTestRegistry(t, mgr, blueprints, conditionstest.Dependencies())
+	run := startReviewLoopRun(t.Context(), t, mgr)
+	directory := t.TempDir()
+	ledger := inspector.NewJSONLStore(inspector.DefaultEvidenceDir)
+	mgr.Verdicts.EvidenceStore = ledger
+	mgr.SetEvidenceProjectDir(func(context.Context, string) (string, error) { return directory, nil })
+	records := mgr.Verdicts.Records
+	mgr.Verdicts.Records = interruptedVerdictCommit{records, ledger, directory, false}
+
+	ctx := workflowreview.WithOperationID(t.Context(), "unsettled-verdict")
+	_, err := mgr.Verdicts.RecordReviewLoopVerdict(ctx, run.SessionID, map[string]string{"verdict": "NEEDS_REVISION", "winner": "pending"}, []api.CitationGroundingCitedEvidence{{Handle: "read#1", Path: "file.go", Line: 1, Excerpt: "example"}}, nil)
+	if err == nil {
+		t.Fatal("expected interruption")
+	}
+
+	// Replay failure leaves the workflow unsettled and keeps the pending row.
+	err = mgr.Verdicts.RecoverVerdictOperations(t.Context())
+	var itemErr *bootrecovery.ItemError
+	if !errors.As(err, &itemErr) || itemErr.Kind != bootrecovery.ItemWorkflow || itemErr.ID != run.ID {
+		t.Fatalf("RecoverVerdictOperations replay failure = %v, want unsettled workflow %s", err, run.ID)
+	}
+
+	// Corrupt stored verdict input whose diverged resolution fails also reports unsettled.
+	resolveBoom := errors.New("diverged status write failed")
+	mgr.Verdicts.Records = corruptDivergedVerdictRecords{
+		VerdictsRepository: records,
+		op:                 runstate.VerdictOperation{ToolCallID: "corrupt-verdict", RunID: run.ID, EvidenceJSON: "{not-json"},
+		resolveErr:         resolveBoom,
+	}
+	err = mgr.Verdicts.RecoverVerdictOperations(t.Context())
+	itemErr = nil
+	if !errors.As(err, &itemErr) || itemErr.Kind != bootrecovery.ItemWorkflow || itemErr.ID != run.ID || !errors.Is(err, resolveBoom) {
+		t.Fatalf("RecoverVerdictOperations corrupt-input failure = %v, want unsettled workflow %s wrapping %v", err, run.ID, resolveBoom)
 	}
 }

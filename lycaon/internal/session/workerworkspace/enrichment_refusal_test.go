@@ -67,7 +67,7 @@ func TestReadWorkerEnrichmentKeepsProjectSourcesAndContextIdentity(t *testing.T)
 func TestWorkerWorkspaceUnavailableForKnownJob(t *testing.T) {
 	ctx := workercontext.WithJob(t.Context(), "read-job")
 	service := New(nil, nil, nil)
-	t.Cleanup(service.Close)
+	t.Cleanup(service.Stop)
 	input := tools.ToolContext{Identity: tools.InvocationIdentity{RootSessionID: "root"}}
 	child := &api.Session{ParentSessionID: "parent"}
 	unbound, err := service.Enrich(t.Context(), child, input)
@@ -176,7 +176,7 @@ func TestWriteWorkerEnrichmentBindsPersistedBranchRoots(t *testing.T) {
 
 func TestWorkerBranchProviderRequiredBeforeMutation(t *testing.T) {
 	service := New(nil, nil, nil)
-	defer service.Close()
+	defer service.Stop()
 	jobs := &enrichmentJobs{task: &api.WorkerTask{ID: "write-job", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}}
 	service.SetTasks(jobs)
 	input := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "write-job", RootSessionID: "root"}}

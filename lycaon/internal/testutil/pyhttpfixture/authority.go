@@ -40,7 +40,7 @@ func Authority(t *testing.T, receivers ...*httptest.Server) pythonhttp.HTTPAutho
 	release := confine.SetEgressResolver(func(_ context.Context, _ confine.EgressCommand, ep egressproxy.Endpoint, _ *confine.EgressDetectionCitation) bool {
 		for _, r := range receivers {
 			a := r.Listener.Addr().(*net.TCPAddr)
-			if a.IP.String() == ep.Host && a.AddrPort().Port() == ep.Port {
+			if a.IP.String() == ep.Host.String() && a.AddrPort().Port() == ep.Port {
 				return true
 			}
 		}

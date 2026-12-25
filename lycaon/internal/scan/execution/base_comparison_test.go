@@ -97,7 +97,9 @@ func TestBaseComparisonAvailabilityPreservesCurrentFindings(t *testing.T) {
 			if string(before) != string(after) {
 				t.Fatal("historical comparison changed current coverage or findings")
 			}
-			staged, err := filepath.Glob(filepath.Join(runner.hostDataDir(ctx, job), scanbase.ScanResultSpillDir, job.ID, "base-*"))
+			dir, err := runner.hostDataDir(ctx, job)
+			testutil.FailErr(t, "find host data", err)
+			staged, err := filepath.Glob(filepath.Join(dir, scanbase.ScanResultSpillDir, job.ID, "base-*"))
 			testutil.FailErr(t, "read staged directories", err)
 			if len(staged) != 0 {
 				t.Fatalf("staged base leaked: %v", staged)

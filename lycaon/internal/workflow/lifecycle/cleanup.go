@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -62,14 +63,13 @@ func (m *Cleanup) Recover(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var recoveryErrs []error
+	var left bootrecovery.Items
 	for _, op := range ops {
-		if err := m.converge(ctx, op); err != nil {
-			slog.WarnContext(ctx, "workflow teardown recovery deferred", "run_id", op.RunID, "err", err)
-			recoveryErrs = append(recoveryErrs, fmt.Errorf("run %s: %w", op.RunID, err))
+		if err := left.Settled(ctx, bootrecovery.ItemWorkflow, op.RunID, m.converge(ctx, op)); err != nil {
+			return err
 		}
 	}
-	return errors.Join(recoveryErrs...)
+	return left.Err()
 }
 
 func (m *Cleanup) Converge(ctx context.Context) {

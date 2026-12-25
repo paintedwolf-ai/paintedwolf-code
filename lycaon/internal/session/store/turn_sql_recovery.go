@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
 )
@@ -121,18 +122,21 @@ func recoverTurnsSQL(ctx context.Context, s *sqlCore) ([]Turn, error) {
 	if err != nil {
 		return nil, err
 	}
+	var left bootrecovery.Items
 	var out []Turn
 	for _, row := range rows {
 		turn, convertErr := s.turnFromDB(ctx, row)
-		if convertErr != nil {
-			return nil, convertErr
+		if err := left.Settled(ctx, bootrecovery.ItemChat, row.SessionID, convertErr); err != nil {
+			return nil, err
 		}
-		out = append(out, turn)
+		if convertErr == nil {
+			out = append(out, turn)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return out, left.Err()
 }
 
 // RecoverTurnsForSession fences one session while other sessions remain active.

@@ -50,10 +50,12 @@ func newMovedFolder(t *testing.T) *movedFolder {
 		testutil.FailErr(t, "create folder", os.MkdirAll(dir, 0o700))
 	}
 	f.registry, f.scans = project.NewSQLRegistry(f.sessions.DB()), scan.NewSQLStore(f.sessions.DB())
+	cadence := scancadence.New(f.scans, nil, nil, nil, scancfg.DefaultGatesConfig(), nil)
+	cadence.InUse = project.FolderInUse(f.sessions.DB(), f.registry)
 	f.srv = hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{
 		Core:    hostapi.CoreDependencies{Database: f.sessions.DB(), Store: f.sessions, Projects: f.registry},
 		Storage: hostapi.StorageDependencies{DataDir: f.dataDir},
-		Scans:   hostapi.ScansDependencies{ScanCadence: scancadence.New(f.scans, nil, nil, nil, scancfg.DefaultGatesConfig(), nil)},
+		Scans:   hostapi.ScansDependencies{ScanCadence: cadence},
 	}), nil, hostapi.TestAPIToken)
 	contractfixture.StopBackgroundOnCleanup(t, f.srv)
 	f.first = f.create(t, "first", f.oldPath)
@@ -78,7 +80,7 @@ func (f *movedFolder) saveState(t *testing.T, p *project.Project, path string) (
 	testutil.FailErr(t, "save checkpoint files", os.MkdirAll(files, 0o700))
 	session, err := f.sessions.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: p.ID}, p.ID)
 	testutil.FailErr(t, "create session", err)
-	key := enginepaths.ProjectKey(path)
+	key := enginepaths.SavedRootKey(path)
 	testutil.FailErr(t, "save checkpoint", f.sessions.Checkpoints.PutCheckpoint(t.Context(), key, session.ID, "anchor", "2026-01-01T00:00:00Z", "{}", nil))
 	folder, now := fspath.CanonicalPath(path), time.Now().UTC()
 	testutil.FailErr(t, "save scan demand", f.scans.Series.UpsertSeries(t.Context(), scan.SeriesRow{
@@ -148,6 +150,30 @@ func TestFolderStateOutlivesTheFirstOfTwoPaths(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A project that gives up one of two paths to a folder keeps what it saved under
+// that path, also when another project puts a new folder there and leaves again.
+func TestGivenUpPathKeepsWhatItsProjectSaved(t *testing.T) {
+	f := newMovedFolder(t)
+	_, err := f.registry.AttachRoot(t.Context(), f.first.ID, project.AttachRootParams{Path: f.path})
+	testutil.FailErr(t, "attach new path", err)
+	checkpoint, _ := f.saveState(t, f.first, f.oldPath)
+	kept := func(when string) {
+		t.Helper()
+		if _, rewind := checkpoint(); !rewind {
+			t.Fatalf("%s: the checkpoint is gone", when)
+		}
+	}
+	f.detach(t, f.first, f.oldPath)
+	kept("old path given up")
+	testutil.FailErr(t, "remove link", os.Remove(f.oldPath))
+	testutil.FailErr(t, "put a new folder there", os.Mkdir(f.oldPath, 0o700))
+	other := f.create(t, "other", f.oldPath)
+	other, err = f.registry.Get(t.Context(), other.ID)
+	testutil.FailErr(t, "read project", err)
+	f.detach(t, other, f.oldPath)
+	kept("a new folder at the old path came and went")
 }
 
 // While a root cannot be read nobody knows which folder it names, so the folder

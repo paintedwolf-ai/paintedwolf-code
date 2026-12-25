@@ -145,7 +145,7 @@ func TestDisposeSessionRetryWaitsForPhysicalJobs(t *testing.T) {
 		t.Fatal("sibling physical ownership disappeared")
 	}
 	onExit := make(chan struct{})
-	registry.Lifecycle.OnExit("owned", owned.handle, func() { close(onExit) })
+	registry.Lifecycle.OnExit(t.Context(), "owned", owned.handle, func(context.Context) { close(onExit) })
 	long := t.Context()
 	retry := make(chan error, 1)
 	go func() { retry <- registry.Lifecycle.DisposeSession(long, "owned", TerminationChatDeleted) }()
@@ -220,6 +220,80 @@ func TestDisposalJoinsDroppedJobNotices(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// What follows a job's exit ends with its chat, project or registry, also after its handle is gone.
+func TestDisposalCancelsAndJoinsExitWork(t *testing.T) {
+	disposals := map[string]func(context.Context, *Registry) error{
+		"registry": func(ctx context.Context, registry *Registry) error { return registry.Lifecycle.Close(ctx) },
+		"chat": func(ctx context.Context, registry *Registry) error {
+			return registry.Lifecycle.DisposeSession(ctx, "owned", TerminationChatDeleted)
+		},
+		"project": func(ctx context.Context, registry *Registry) error {
+			return registry.Lifecycle.DisposeProject(ctx, "project", TerminationProjectDeleted)
+		},
+	}
+	for name, dispose := range disposals {
+		for _, handle := range []string{"listed", "discarded"} {
+			t.Run(name+" "+handle, func(t *testing.T) {
+				registry, entered := NewRegistry(Config{}, Hooks{}), make(chan struct{})
+				t.Cleanup(func() { _ = registry.Lifecycle.Close(context.Background()) })
+				var ended atomic.Bool
+				endJobWithExitWork(t, registry, func(ctx context.Context) {
+					close(entered)
+					<-ctx.Done()
+					ended.Store(true)
+				}, handle == "discarded")
+				awaitDrainSignal(t, "exit work starts", entered)
+				testutil.FailErr(t, "dispose", dispose(t.Context(), registry))
+				if !ended.Load() {
+					t.Fatal("exit work was still running when disposal had ended")
+				}
+			})
+		}
+	}
+}
+
+// A finished worker's records still count, so its disposal waits without cancelling them.
+func TestWorkerDisposalLetsExitWorkFinish(t *testing.T) {
+	registry := NewRegistry(Config{}, Hooks{})
+	t.Cleanup(func() { _ = registry.Lifecycle.Close(context.Background()) })
+	entered, record := make(chan struct{}), make(chan struct{})
+	var recorded atomic.Bool
+	endJobWithExitWork(t, registry, func(ctx context.Context) {
+		close(entered)
+		select {
+		case <-record:
+			recorded.Store(true)
+		case <-ctx.Done():
+		}
+	}, false)
+	awaitDrainSignal(t, "exit work starts", entered)
+	left, leave := context.WithCancel(t.Context())
+	leave()
+	if err := registry.Lifecycle.DisposeSession(left, "owned", TerminationWorkerCompleted); !errors.Is(err, context.Canceled) {
+		t.Errorf("disposal during exit work = %v, want it to wait until its caller leaves", err)
+	}
+	close(record)
+	testutil.FailErr(t, "dispose", registry.Lifecycle.DisposeSession(t.Context(), "owned", TerminationWorkerCompleted))
+	if !recorded.Load() {
+		t.Fatal("disposing a finished worker cancelled its exit work")
+	}
+}
+
+// endJobWithExitWork registers work for the exit of a job, then ends the job.
+func endJobWithExitWork(t *testing.T, registry *Registry, work func(context.Context), discard bool) {
+	t.Helper()
+	job := startControlledDrainJob(t, registry, "owned", "project")
+	proc, err := registry.jobs.lookup("owned", job.handle)
+	testutil.FailErr(t, "resolve job", err)
+	registry.Lifecycle.OnExit(t.Context(), "owned", job.handle, work)
+	job.release()
+	registry.Lifecycle.killProcess(proc, TerminationStoppedByUser)
+	awaitDrainSignal(t, "job exit", proc.done)
+	if discard {
+		registry.Lifecycle.Discard("owned", job.handle)
 	}
 }
 

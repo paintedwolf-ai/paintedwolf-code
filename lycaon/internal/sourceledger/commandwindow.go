@@ -403,26 +403,41 @@ func (s *Commands) closeCommandWindow(ctx context.Context, w *openCommandWindow)
 	idle := !w.active
 	anchoring := w.anchoring
 	s.windowsMu.Unlock()
+	background, finish, refused := s.background.begin(ctx, w.projectID)
+	if refused != nil {
+		// A closed ledger runs no pass, so the window ends incomplete.
+		background, finish = ctx, func() {}
+	}
+	// What the caller waits for ends with the caller, the project or the ledger.
+	awaited, cancel := context.WithCancel(background)
+	defer cancel()
+	defer context.AfterFunc(ctx, cancel)()
+	if refused != nil {
+		cancel()
+	}
 	if anchoring != nil {
 		select {
 		case <-anchoring.done:
-		case <-ctx.Done():
+		case <-awaited.Done():
 		}
 	}
 	// The process has exited, so its outside folders hold their final state now.
-	s.settleOutside(ctx, w)
+	s.settleOutside(awaited, w)
 	// Complete watcher coverage is a scheduling hint that allows close to defer
 	// its final pass behind awaitSettlePeriod; settleWindowObservations still
 	// forces a fresh pass whenever ChangeTokenTrusted is false.
-	if w.outsideOnly || !sourcesnapshot.WatcherCoverageComplete(snapshotRoots(w.roots)) {
-		settling, cancel := context.WithTimeout(ctx, windowSettlePassBudget)
+	if refused != nil || w.outsideOnly || !sourcesnapshot.WatcherCoverageComplete(snapshotRoots(w.roots)) {
+		defer finish()
+		settling, cancel := context.WithTimeout(awaited, windowSettlePassBudget)
 		defer cancel()
 		return s.settleCommandWindow(settling, w, ended)
 	}
-	background := context.WithoutCancel(ctx)
 	go func() {
+		defer finish()
 		if !idle {
-			s.awaitSettlePeriod(background, nil)
+			if err := s.awaitSettlePeriod(background, nil); err != nil {
+				slog.WarnContext(background, "command window settle wait", "window_id", w.id, "err", err)
+			}
 		}
 		// A pass that hangs must not leave a closed window claiming drift forever.
 		settling, cancel := context.WithTimeout(background, windowSettlePassBudget)
@@ -435,15 +450,18 @@ func (s *Commands) closeCommandWindow(ctx context.Context, w *openCommandWindow)
 }
 
 // awaitSettlePeriod returns once trailing watcher events have had time to arrive,
-// or stop closed.
-func (s *Commands) awaitSettlePeriod(ctx context.Context, stop <-chan struct{}) {
+// stop closed, or ctx ended.
+func (s *Commands) awaitSettlePeriod(ctx context.Context, stop <-chan struct{}) error {
 	s.windowsMu.Lock()
 	elapsed := s.windowSettle()
 	s.windowsMu.Unlock()
 	select {
 	case <-elapsed:
+		return nil
 	case <-stop:
+		return nil
 	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -476,6 +494,9 @@ func (s *Commands) settleWindowObservations(ctx context.Context, w *openCommandW
 			req.Force, req.Wait = incomplete || !deliveryProven, true
 			passErr = s.inventory.EnsureInventory(ctx, req)
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, errors.Join(passErr, err), err
 	}
 	release, lockErr = s.git.lockObservations(ctx, w.projectID, w.roots)
 	if release != nil {
@@ -695,6 +716,7 @@ type Commands struct {
 	// windowSettle starts one settle period. Guarded by windowsMu.
 	windowSettle func() <-chan time.Time
 	windowsMu    sync.Mutex
+	background   windowWork
 	git          commandsGitPort
 	inventory    commandsInventoryPort
 	// outsideSnapshots captures the write roots beyond the project.

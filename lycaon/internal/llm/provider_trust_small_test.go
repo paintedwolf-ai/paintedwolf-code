@@ -74,6 +74,32 @@ func TestProviderSecretTrustWithdrawalHonorsProvenance(t *testing.T) {
 	if entry, _ = catalog.Get("ollama"); entry.SecretScreenTrusted() {
 		t.Fatal("person withdrawal left the trust in place")
 	}
+
+	// WithdrawProviderSecretTrustByOperation withdraws trust by operation id alone,
+	// and withholding suppresses trust in memory if persistence fails.
+	changed, err = svc.TrustProviderForSecrets(ctx, "ollama", destination, "checkpoint-3")
+	testutil.FailErr(t, "trust for op 3", err)
+	if !changed {
+		t.Fatal("expected op 3 trust to change state")
+	}
+	testutil.FailErr(t, "withdraw by operation", svc.WithdrawProviderSecretTrustByOperation(ctx, "checkpoint-3"))
+	if entry, _ = catalog.Get("ollama"); entry.SecretScreenTrusted() {
+		t.Fatal("withdraw by operation left trust in place")
+	}
+	changed, err = svc.TrustProviderForSecrets(ctx, "ollama", destination, "checkpoint-4")
+	testutil.FailErr(t, "trust for op 4", err)
+	if !changed {
+		t.Fatal("expected op 4 trust to change state")
+	}
+	catalog.WithholdSecretScreenTrustOperation("checkpoint-4")
+	if entry, _ = catalog.Get("ollama"); entry.SecretScreenTrusted() {
+		t.Fatal("withheld operation must not remain trusted in memory")
+	}
+	for _, listed := range catalog.List() {
+		if listed.ID == "ollama" && listed.SecretScreenTrusted() {
+			t.Fatal("withheld operation must not remain trusted in List")
+		}
+	}
 }
 
 var errStopAtScreen = errors.New("stop at screen")

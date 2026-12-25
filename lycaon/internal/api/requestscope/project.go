@@ -74,17 +74,17 @@ func ProjectIDQuery(registry project.Registry, responses *httpio.Responder, w ht
 	return p.ID, overlay.Primary.Path, true
 }
 
-// ProjectsByRootPath returns all projects containing resolved as a root,
+// ProjectsByRootPath returns the projects that have the folder as a root,
 // ordered with single-root matches before multi-root matches.
-func ProjectsByRootPath(registry project.Registry, ctx context.Context, resolved string) []project.Project {
+func ProjectsByRootPath(registry project.Registry, ctx context.Context, path string) ([]project.Project, error) {
 	if registry == nil {
-		return nil
+		return nil, nil
 	}
 	list, err := registry.List(ctx)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	return project.FindAllByRootPath(list, resolved)
+	return project.FindAllByRootPath(list, path), nil
 }
 
 // GatedProjectDir returns projectDir when its trust surface applies.

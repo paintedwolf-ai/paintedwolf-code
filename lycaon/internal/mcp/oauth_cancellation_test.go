@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -26,11 +27,12 @@ func cancellationFixture(t *testing.T) (*OAuthClient, *OAuthTokenStore, <-chan s
 	t.Cleanup(unblock)
 	store, err := OpenOAuthTokenStore(credentialstore.Slot{Path: t.TempDir() + "/oauth.yaml", Namespace: credentialstore.NamespaceMCPOAuth, Context: oauthRecordContext})
 	testutil.FailErr(t, "open OAuth credentials", err)
-	client := NewOAuthClient(store, "", srv.Client())
+	client := NewOAuthClient(store, "")
 	t.Cleanup(func() { client.Close(t.Context()) })
 	client.pending["remote"] = pendingOAuth{
 		ProviderID: "remote", State: "first", ClientID: "fixture", Verifier: "verifier",
 		TokenURL: srv.URL, Resource: srv.URL + "/mcp", CreatedAt: time.Now(),
+		route: hostRouteFor(t, srv.URL),
 	}
 	return client, store, entered, unblock
 }
@@ -38,7 +40,7 @@ func cancellationFixture(t *testing.T) (*OAuthClient, *OAuthTokenStore, <-chan s
 func TestOAuthCancellationClosesOnlyNamedListener(t *testing.T) {
 	client, store, _, _ := cancellationFixture(t)
 	testutil.FailErr(t, "save existing credentials", store.Put("remote", OAuthTokenRecord{AccessToken: "existing"}))
-	listener, err := startCallbackListener(t.Context(), func(callbackResult) error { return nil })
+	listener, err := startCallbackListener(t.Context(), "first", func(callbackResult) error { return nil })
 	testutil.FailErr(t, "start callback", err)
 	pending := client.pending["remote"]
 	pending.listener = listener
@@ -124,6 +126,34 @@ func TestOAuthLateExchangeCannotPublishAfterRetirement(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCloseJoinsASignInThatRedeemsItsCode(t *testing.T) {
+	client, store, entered, _ := cancellationFixture(t)
+	completed := make(chan error, 1)
+	listener, redirect, err := client.bindCallback(t.Context(), "remote", "", "first", func(err error) { completed <- err })
+	testutil.FailErr(t, "bind callback", err)
+	t.Cleanup(func() { listener.finish(context.Background()) })
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, redirect+"?code=code&state=first", http.NoBody)
+	testutil.FailErr(t, "build redirect", err)
+	go func() {
+		if response, err := http.DefaultClient.Do(request); err == nil {
+			_ = response.Body.Close()
+		}
+	}()
+	testutil.AwaitClosed(t, "the exchange reaches the token endpoint", entered)
+	testutil.FailErr(t, "close", client.Close(t.Context()))
+	select {
+	case err := <-completed:
+		if err == nil {
+			t.Error("a closed client completed the sign-in")
+		}
+	default:
+		t.Error("the sign-in still ran after the close")
+	}
+	if store.SignedIn("remote") {
+		t.Error("a closed client stored tokens")
 	}
 }
 

@@ -37,7 +37,7 @@ func TestLaunchStoppedDuringTheOpenReportsNoWindowFact(t *testing.T) {
 	if err := testutil.Receive(t, "the stopped launch", done); !errors.Is(err, context.Canceled) {
 		t.Fatalf("enter = %v, want the stop", err)
 	}
-	window.settle(t.Context())
+	window.settle(t.Context(), "")
 	if fact := window.fact(); fact != nil {
 		t.Fatalf("fact = %+v, want none", fact)
 	}
@@ -97,7 +97,7 @@ func TestWorkerProgramLateEligibleLaunchOpensWindowAfterUntargetedStage(t *testi
 	release2, err := window.enter(t.Context(), targeted, confine.Boundary{Applied: true})
 	testutil.FailErr(t, "enter targeted worker stage", err)
 	release2()
-	window.settle(t.Context())
+	window.settle(t.Context(), "")
 	if openCount != 1 {
 		t.Fatalf("late targeted worker stage opened %d windows, want 1", openCount)
 	}

@@ -1,21 +1,22 @@
 package settings
 
 import (
-	"strings"
+	"errors"
+	"fmt"
 
+	"github.com/lycaon/lycaon/internal/hostscope"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 )
 
 // EvaluateHostRule returns the winning host rule: a deny over any ask, then
 // the most specific pattern, then the later rule.
-func EvaluateHostRule(rules []ApprovalRule, host string) (ApprovalRule, bool) {
-	host = strings.ToLower(strings.TrimSpace(host))
-	if host == "" {
-		return ApprovalRule{}, false
-	}
+func EvaluateHostRule(rules []ApprovalRule, host hostscope.Host) (ApprovalRule, bool) {
 	var matches []ApprovalRule
 	for _, r := range rules {
-		if r.Category == ApprovalCategoryHost && matchHostPattern(r.Pattern, host) {
+		if r.Category != ApprovalCategoryHost {
+			continue
+		}
+		if pattern, err := hostscope.ParsePattern(r.Pattern); err == nil && pattern.Matches(host) {
 			matches = append(matches, r)
 		}
 	}
@@ -32,7 +33,7 @@ func EvaluateHostRule(rules []ApprovalRule, host string) (ApprovalRule, bool) {
 }
 
 // EvaluateHostRuleLayers preserves deny precedence across policy layers.
-func EvaluateHostRuleLayers(layers ApprovalRuleLayers, host string) (ApprovalRule, bool) {
+func EvaluateHostRuleLayers(layers ApprovalRuleLayers, host hostscope.Host) (ApprovalRule, bool) {
 	device, deviceOK := EvaluateHostRule(layers.Device, host)
 	project, projectOK := EvaluateHostRule(layers.Project, host)
 	if deviceOK && device.Effect == ApprovalEffectDeny {
@@ -81,22 +82,56 @@ func EvaluateWriteRootRuleLayers(layers ApprovalRuleLayers, root string) (Approv
 	return project, projectOK
 }
 
-// matchHostPattern supports exact, wildcard, and domain-suffix patterns.
-func matchHostPattern(pattern, host string) bool {
-	pattern = strings.ToLower(strings.TrimSpace(pattern))
-	switch pattern {
-	case "":
-		return false
-	case "*":
-		return true
-	case host:
-		return true
+// HostPatternError is a host rule whose pattern names no host, so it can match
+// no connection.
+type HostPatternError struct {
+	Pattern string
+	Cause   error
+}
+
+func (e *HostPatternError) Error() string {
+	return fmt.Sprintf("host pattern %q matches no connection: %v", e.Pattern, e.Cause)
+}
+
+func (e *HostPatternError) Unwrap() error { return e.Cause }
+
+func hostPatternError(rule ApprovalRule) error {
+	if rule.Category != ApprovalCategoryHost {
+		return nil
 	}
-	if suffix, ok := strings.CutPrefix(pattern, "*."); ok {
-		return host == suffix || strings.HasSuffix(host, "."+suffix)
+	if _, err := hostscope.ParsePattern(rule.Pattern); err != nil {
+		return &HostPatternError{Pattern: rule.Pattern, Cause: err}
 	}
-	if suffix, ok := strings.CutPrefix(pattern, "."); ok {
-		return host == suffix || strings.HasSuffix(host, "."+suffix)
+	return nil
+}
+
+// ValidateDeviceRule validates a client-authored device rule. A rule already
+// saved with an unreadable host stays accepted, so that saving another setting
+// does not drop it.
+func (s *ApprovalStore) ValidateDeviceRule(rule ApprovalRule) error {
+	err := ValidatePolicyRules([]ApprovalRule{rule})
+	var unreadable *HostPatternError
+	if !errors.As(err, &unreadable) {
+		return err
 	}
-	return matchGlob(pattern, host)
+	for _, saved := range s.OverlayRules() {
+		if ruleKey(saved) == ruleKey(rule) && saved.Effect == rule.Effect {
+			return nil
+		}
+	}
+	return err
+}
+
+// DeviceRejected reports the saved device rules that can match nothing.
+func (s *ApprovalStore) DeviceRejected() []ProjectApprovalRejection {
+	var out []ProjectApprovalRejection
+	for i, rule := range s.OverlayRules() {
+		if err := hostPatternError(rule); err != nil {
+			out = append(out, ProjectApprovalRejection{
+				Entry: fmt.Sprintf("rules[%d]", i), Code: ProjectApprovalsInvalidEntry,
+				Detail: fmt.Sprintf("%s: %v", rule.Effect, err),
+			})
+		}
+	}
+	return out
 }

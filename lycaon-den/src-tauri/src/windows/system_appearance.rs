@@ -1,7 +1,7 @@
 //! Host display-accessibility and accent preferences the web view cannot read.
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,6 +76,8 @@ pub(crate) fn hex_color(red: f64, green: f64, blue: f64) -> String {
 mod macos {
     use super::*;
     use std::sync::Mutex;
+
+    use tauri::Emitter;
 
     use objc2::rc::Retained;
     use objc2::{define_class, msg_send, sel, AnyThread};

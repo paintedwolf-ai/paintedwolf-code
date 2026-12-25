@@ -38,16 +38,19 @@ func baseTransport() *http.Transport {
 	return cloned
 }
 
-// Bounded returns a client with a total exchange timeout.
+// Bounded returns a client with a total exchange timeout. Its requests stay with
+// the origin they name.
 func Bounded(class egressclass.ID, total time.Duration) *http.Client {
 	egressclass.RequireTransport(class, egressclass.HTTPBounded)
 	return &http.Client{
-		Transport: baseTransport(),
-		Timeout:   total,
+		Transport:     baseTransport(),
+		Timeout:       total,
+		CheckRedirect: stayInOrigin,
 	}
 }
 
-// Streaming bounds setup and response headers without bounding the body.
+// Streaming bounds setup and response headers without bounding the body. Its
+// requests stay with the origin they name.
 func Streaming(class egressclass.ID) *http.Client {
 	return StreamingWithHeaderTimeout(class, DefaultResponseHeader)
 }
@@ -57,7 +60,7 @@ func StreamingWithHeaderTimeout(class egressclass.ID, header time.Duration) *htt
 	egressclass.RequireTransport(class, egressclass.HTTPStreaming)
 	tr := baseTransport()
 	tr.ResponseHeaderTimeout = header
-	return &http.Client{Transport: tr}
+	return &http.Client{Transport: tr, CheckRedirect: stayInOrigin}
 }
 
 // Download bounds connection setup and response headers, then fails a body only
@@ -69,7 +72,10 @@ func Download(class egressclass.ID) *http.Client {
 
 func downloadClient(tr *http.Transport, _ time.Duration) *http.Client {
 	tr.ResponseHeaderTimeout = 30 * time.Second
-	return &http.Client{Transport: &stallTransport{base: tr, stall: DownloadStall, after: afterTimer}}
+	return &http.Client{
+		Transport:     &stallTransport{base: tr, stall: DownloadStall, after: afterTimer},
+		CheckRedirect: followDownload,
+	}
 }
 
 // WithTransport returns a copy of c using base as its transport.

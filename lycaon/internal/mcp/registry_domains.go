@@ -220,10 +220,12 @@ type ProviderCredentials struct {
 // ConnectionPool owns provider sessions and subprocess lifetime.
 type ConnectionPool struct {
 	mu                 *sync.RWMutex
+	Catalog            *ProviderCatalog
 	Credentials        *ProviderCredentials
 	Tools              *ToolDiscovery
 	sessionMu          sync.Mutex
 	sessions           map[sessionRef]*pooledSession
+	connecting         *connectAttempt
 	connector          SessionConnector
 	apiToken           string
 	deviceProbeRootsFn func() []string
@@ -240,7 +242,7 @@ type ToolDiscovery struct {
 	Connections  *ConnectionPool
 	syncMu       sync.Mutex
 	pins         *toolPins
-	syncErrors   map[string]string
+	syncErrors   map[string]*AdminError
 	syncOK       map[string]bool
 	toolRefs     map[string]registeredTool
 	toolDefs     map[string][]sanitizedToolDefinition

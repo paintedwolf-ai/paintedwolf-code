@@ -77,12 +77,14 @@ func Build(ctx context.Context, cfg configuration.Config) (*ServeApp, error) {
 	buildOutcome := "error"
 	defer func() { buildPerf.End(buildOutcome) }()
 	resources := newRuntimeResources()
+	resources.hold = cfg.TestReleaseHold
 	if cfg.TestChangeDebounce > 0 {
 		restore := repochange.UseDebounce(ctx, cfg.TestChangeDebounce)
 		resources.Track("change-debounce", 95, func(context.Context) error { restore(); return nil })
 	}
 	b := &serveBuilder{startup: startupBootstrap{ctx: ctx, cfg: cfg, resources: resources, recovery: bootrecovery.New()},
 		storage: persistence.Runtime{CommitObserver: cfg.TestStoreCommitObserver}}
+	b.startup.recovery.TestResult = cfg.TestRecoveryResult
 	for _, step := range []struct {
 		name  string
 		phase startupprotocol.Phase
@@ -98,6 +100,8 @@ func Build(ctx context.Context, cfg configuration.Config) (*ServeApp, error) {
 				return err
 			}
 			b.security = security.New(ctx, b.storage.Database, b.storage.Sessions, b.storage.Projects, nil)
+			// After every other wait, since sweeps may use what is left of the release's time.
+			resources.Track("transcript-sweeps", 126, func(ctx context.Context) error { b.security.CloseSweeps(ctx); return nil })
 			resources.Track("secret-redactors", 160, func(context.Context) error { b.security.ReleaseRedactors(); return nil })
 			return nil
 		}},
@@ -142,7 +146,7 @@ func Build(ctx context.Context, cfg configuration.Config) (*ServeApp, error) {
 	} {
 		if err := ctx.Err(); err != nil {
 			// Shutdown arrived mid-startup; stop before starting more children.
-			b.startup.closeFailedBuild(context.WithoutCancel(ctx))
+			b.startup.closeFailedBuild(ctx)
 			return nil, fmt.Errorf("startup interrupted before %s: %w", step.name, err)
 		}
 		if cfg.Startup != nil {

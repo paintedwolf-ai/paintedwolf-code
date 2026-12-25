@@ -1,16 +1,15 @@
 import type { StandingWatch, WatchRun } from "../api/types.ts";
 import { WATCH_RUN_WATCH_STATE } from "../api/vocab.generated.ts";
+import { WATCH_RUN_STATUS_GROUPS, isWatchRunStatus, isWatchRunStatusUnsettled } from "../api/vocab-groups.generated.ts";
 
 const windowMs = 24 * 3_600_000;
-const priorities = new Map([
-  ["waiting_for_owner", 4],
-  ["running", 3],
-  ["queued", 2],
-  ["pending", 1],
-]);
+/** The vocabulary lists open runs in ascending priority. */
+const openStatuses: readonly string[] = Object.keys(WATCH_RUN_STATUS_GROUPS).filter(isWatchRunStatusUnsettled);
 
+/** Zero for an ended run. A run without an end stays open under a status this build does not know. */
 function priority(run: WatchRun): number {
-  return priorities.get(run.status) ?? 0;
+  if (!isWatchRunStatus(run.status)) return run.ended_at ? 0 : 1;
+  return isWatchRunStatusUnsettled(run.status) ? openStatuses.indexOf(run.status) + 2 : 0;
 }
 
 // UTC timestamps may have different fractional precision.

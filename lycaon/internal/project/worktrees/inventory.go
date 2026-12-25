@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workscope"
 )
 
 var (
@@ -112,7 +113,7 @@ type Inventory struct {
 	git       Lister
 	inspector Inspector
 	now       func() time.Time
-	baseCtx   context.Context
+	work      workscope.Group
 
 	mu        sync.Mutex
 	slots     map[repoKey]*repoSlot
@@ -162,11 +163,19 @@ func New(database db.Handle, opts Options) *Inventory {
 		git:       gitLister,
 		inspector: inspector,
 		now:       nowFn,
-		baseCtx:   context.Background(),
 		slots:     make(map[repoKey]*repoSlot),
 		witnesses: make(map[repoKey]map[string]liveWitness),
 		moves:     make(map[repoKey][]MoveReceipt),
 	}
+}
+
+// Stop refuses new refreshes and cancels what runs.
+func (inv *Inventory) Stop() { inv.work.Stop() }
+
+// Close stops refreshes and waits for it to end.
+func (inv *Inventory) Close(ctx context.Context) error {
+	inv.Stop()
+	return inv.work.Wait(ctx)
 }
 
 // RecordVerifiedMove registers a verified move receipt for the next reconciliation.
@@ -306,20 +315,13 @@ func VerifyLiveCheckout(ctx context.Context, database db.Handle, projectID, chec
 	if c.AdminDir != "" && verified.AdminDir != canonicalPath(c.AdminDir) {
 		return c, ErrCheckoutRetired
 	}
-	if c.AdminIdentity != "" && !matchesLiveIdentity(c.AdminIdentity, verified.AdminIdentity) {
+	if c.AdminIdentity != "" && !fspath.SameEntryAcrossRestart(c.AdminIdentity, verified.AdminIdentity) {
 		return c, ErrCheckoutRetired
 	}
-	if c.WorktreeIdentity != "" && !matchesLiveIdentity(c.WorktreeIdentity, verified.WorktreeIdentity) {
+	if c.WorktreeIdentity != "" && !fspath.SameEntryAcrossRestart(c.WorktreeIdentity, verified.WorktreeIdentity) {
 		return c, ErrCheckoutRetired
 	}
 	return c, nil
-}
-
-func matchesLiveIdentity(recorded, current string) bool {
-	if fspath.HasCreationDiscriminator(recorded) || fspath.HasCreationDiscriminator(current) {
-		return fspath.SameIncarnation(recorded, current)
-	}
-	return recorded == current
 }
 
 func checkoutFromRow(row db.SourceWorktrees) (Checkout, error) {

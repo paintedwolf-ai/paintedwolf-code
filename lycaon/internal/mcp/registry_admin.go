@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -111,7 +112,7 @@ func (r *ProviderCatalog) ListProviders(ctx context.Context, scope CallScope) []
 	view := r.projectView(ctx, scope.ProjectDir)
 	out := make([]api.McpProvider, 0, len(view.catalog)+len(view.rejected))
 	for _, s := range view.catalog {
-		out = append(out, r.wireProvider(s, view))
+		out = append(out, r.wireProvider(ctx, s, view))
 	}
 	for _, rej := range view.rejected {
 		id := rej.ID
@@ -168,7 +169,11 @@ func (r *ProviderAdministration) SetProviderEnabled(ctx context.Context, scope C
 		}
 		return setProviderEnabled(path, providerID, enabled)
 	}, nil, nil, nil)
-	return persistErr(err)
+	if err != nil {
+		return persistErr(err)
+	}
+	r.projectOverlayChanged(scope, providerID, scopeProjectDir)
+	return nil
 }
 
 // CreateProvider writes a new overlay row (user or project) and republishes.
@@ -376,6 +381,13 @@ func (r *ProviderAdministration) UpdateProvider(ctx context.Context, scope CallS
 			req.URL = &canonical
 		}
 	}
+	if req.SignInAddresses != nil {
+		origins, reject := signInOrigins(*req.SignInAddresses)
+		if reject != "" {
+			return api.McpProvider{}, AdminErrID(reject, providerID)
+		}
+		req.SignInAddresses = &origins
+	}
 	if err := validateUpdateCredential(req); err != nil {
 		return api.McpProvider{}, err
 	}
@@ -440,14 +452,26 @@ func (r *ProviderAdministration) UpdateProvider(ctx context.Context, scope CallS
 	if err != nil {
 		return api.McpProvider{}, persistErr(err)
 	}
+	r.projectOverlayChanged(scope, providerID, scopeProjectDir)
 	return updated, nil
+}
+
+// projectOverlayChanged closes the project's connection to a provider its overlay
+// just changed. A device change closes sessions when the catalog reloads.
+func (r *ProviderAdministration) projectOverlayChanged(scope CallScope, providerID, scopeProjectDir string) {
+	if strings.TrimSpace(scopeProjectDir) == "" {
+		return
+	}
+	ref := sessionRef{scope: scope.sessionKey(), providerID: providerID}
+	r.Connections.closeSessions(func(open sessionRef) bool { return open == ref })
 }
 
 func updateNamesAField(req api.UpdateMcpProviderRequest) bool {
 	return req.Enabled != nil || req.Command != nil ||
 		req.Args != nil || req.URL != nil || req.Env != nil ||
 		req.Headers != nil || req.Token != nil ||
-		req.CredentialWire != nil || req.CredentialHeader != nil || req.ToolLoading != nil
+		req.CredentialWire != nil || req.CredentialHeader != nil || req.ToolLoading != nil ||
+		req.SignInAddresses != nil
 }
 
 // applyUpdateToOverlay writes a wire patch onto an overlay row.
@@ -459,6 +483,9 @@ func applyUpdateToOverlay(ov *MCPProviderOverlay, req api.UpdateMcpProviderReque
 	}
 	if req.ToolLoading != nil {
 		ov.ToolLoading = req.ToolLoading
+	}
+	if req.SignInAddresses != nil {
+		ov.SignInAddresses = req.SignInAddresses
 	}
 	if req.URL != nil {
 		u := strings.TrimSpace(*req.URL)
@@ -629,6 +656,13 @@ func (r *ProviderAdministration) ListDiscoveredTools(ctx context.Context, scope 
 	return out, nil
 }
 
+func failedCheckRow(providerID string, failed *AdminError) api.McpCheckRow {
+	return api.McpCheckRow{
+		ProviderID: providerID, Status: api.McpCheckRowStatusError,
+		Code: failed.Code, FailureAddress: failed.Address,
+	}
+}
+
 // Check verifies each catalog provider for a scope and surfaces rejected trust rows.
 func (r *ProviderAdministration) Check(ctx context.Context, scope CallScope) []api.McpCheckRow {
 	view := r.Catalog.projectView(ctx, scope.ProjectDir)
@@ -641,28 +675,43 @@ func (r *ProviderAdministration) Check(ctx context.Context, scope CallScope) []a
 		})
 	}
 	for _, s := range view.catalog {
-		row := api.McpCheckRow{ProviderID: s.ID}
-		if !s.Enabled {
-			row.Status = api.McpCheckRowStatusDisabled
+		if row, ok := r.checkProvider(ctx, scope, s.MCPProviderEntry); ok {
 			out = append(out, row)
-			continue
 		}
-		sess, err := r.Connections.ensureSession(ctx, scope, s.MCPProviderEntry)
-		if err != nil {
-			row.Status = api.McpCheckRowStatusError
-			row.Code = string(SyncFailureCode(err))
-			out = append(out, row)
-			continue
-		}
-		if _, err := sess.ListTools(ctx); err != nil {
-			r.Connections.evictDeadSession(scope, s.ID, err)
-			row.Status = api.McpCheckRowStatusError
-			row.Code = string(SyncFailureCode(err))
-			out = append(out, row)
-			continue
-		}
-		row.Status = api.McpCheckRowStatusHealthy
-		out = append(out, row)
 	}
 	return out
+}
+
+// checkProvider reports one provider as the catalog holds it when it is reached;
+// ok is false for one removed since the check began.
+func (r *ProviderAdministration) checkProvider(ctx context.Context, scope CallScope, listed MCPProviderEntry) (row api.McpCheckRow, ok bool) {
+	entry := listed
+	row.ProviderID = listed.ID
+	failed := func(err error) (api.McpCheckRow, bool) {
+		return failedCheckRow(listed.ID, SyncFailure(err)), true
+	}
+	for {
+		if !entry.Enabled {
+			row.Status = api.McpCheckRowStatusDisabled
+			return row, true
+		}
+		sess, err := r.Connections.ensureSession(ctx, scope, entry)
+		if errors.Is(err, errProviderChanged) {
+			current, held := r.Catalog.projectView(ctx, scope.ProjectDir).entry(listed.ID)
+			if !held {
+				return api.McpCheckRow{}, false
+			}
+			entry = current.MCPProviderEntry
+			continue
+		}
+		if err != nil {
+			return failed(err)
+		}
+		if _, err := sess.ListTools(ctx); err != nil {
+			r.Connections.evictDeadSession(scope, listed.ID, err)
+			return failed(err)
+		}
+		row.Status = api.McpCheckRowStatusHealthy
+		return row, true
+	}
 }

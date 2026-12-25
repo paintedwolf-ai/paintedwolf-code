@@ -314,6 +314,7 @@ type scanner interface {
 	Scan(dest ...any) error
 }
 
+// scanRegistration returns what it read of a watch it could not decode.
 func scanRegistration(row scanner) (Registration, error) {
 	var reg Registration
 	var ownerKind, standingJSON, conditionsJSON, authorityJSON, cursorsJSON string
@@ -340,7 +341,7 @@ func scanRegistration(row scanner) (Registration, error) {
 	if expiresAt != "" {
 		parsedExp, err := time.Parse(time.RFC3339Nano, expiresAt)
 		if err != nil {
-			return Registration{}, fmt.Errorf("parse watch expires_at: %w", err)
+			return reg, fmt.Errorf("parse watch expires_at: %w", err)
 		}
 		reg.Lifecycle.ExpiresAt = parsedExp.UTC()
 	}
@@ -363,20 +364,20 @@ func scanRegistration(row scanner) (Registration, error) {
 	if standingJSON != "" {
 		var draft StandingDraft
 		if err := json.Unmarshal([]byte(standingJSON), &draft); err != nil {
-			return Registration{}, err
+			return reg, err
 		}
 		reg.Standing = &draft
 	}
 	if err := json.Unmarshal([]byte(conditionsJSON), &reg.Conditions); err != nil {
-		return Registration{}, err
+		return reg, err
 	}
 	if err := json.Unmarshal([]byte(authorityJSON), &reg.Authority); err != nil {
-		return Registration{}, err
+		return reg, err
 	}
 	reg.Cursors = map[string]string{}
 	if cursorsJSON != "" {
 		if err := json.Unmarshal([]byte(cursorsJSON), &reg.Cursors); err != nil {
-			return Registration{}, err
+			return reg, err
 		}
 	}
 	if reg.Standing == nil && reg.Cursors[standingDraftCursorKey] != "" {
@@ -388,7 +389,7 @@ func scanRegistration(row scanner) (Registration, error) {
 	if overflowJSON != "" {
 		var ov OverflowSummary
 		if err := json.Unmarshal([]byte(overflowJSON), &ov); err != nil {
-			return Registration{}, err
+			return reg, err
 		}
 		reg.Lifecycle.Overflow = &ov
 	}

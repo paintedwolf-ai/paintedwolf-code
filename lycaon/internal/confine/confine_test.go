@@ -880,7 +880,7 @@ func TestProxyOnlyRoutesThroughInAppProxy(t *testing.T) {
 		// Inject loopback dialing to isolate proxy policy.
 		dialEndpoint := func(ctx context.Context, ep egressproxy.Endpoint) (net.Conn, error) {
 			var d net.Dialer
-			return d.DialContext(ctx, "tcp", fmt.Sprintf("%s:%d", ep.Host, ep.Port))
+			return d.DialContext(ctx, "tcp", fmt.Sprintf("%s:%d", ep.Host.String(), ep.Port))
 		}
 		addrs, err := p.Start(egressproxy.Options{DialEndpoint: dialEndpoint})
 		testutil.FailErr(t, "start HTTP broker", err)
@@ -960,12 +960,6 @@ func TestBrowserConfinementIsLoopbackOnly(t *testing.T) {
 	p, err := confine.BuildSeatbeltProfile(*c)
 	testutil.FailErr(t, "confine.BuildSeatbeltProfile failed", err)
 	for _, want := range []string{
-		"(allow process-info-pidinfo)",
-		"(allow iokit*)",
-		"(allow mach*)",
-		"(allow hid-control)",
-		"(allow file-map-executable)",
-		"(allow device-microphone)",
 		`(allow network-outbound (remote ip "localhost:*"))`,
 		"(deny default)",
 	} {

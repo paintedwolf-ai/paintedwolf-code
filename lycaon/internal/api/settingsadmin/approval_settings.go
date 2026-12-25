@@ -45,6 +45,9 @@ func (s *Handler) approvalConfigResponse(ctx context.Context, scope llm.Settings
 			PackID: rule.Source.PackID, Scope: wire.ApprovalRuleScope(rule.Source.Scope),
 		})
 	}
+	if scope == llm.SettingsScopeGlobal {
+		resp.Rejected = approvalRejectedRows(s.Service.Approvals.DeviceRejected())
+	}
 	if scope == llm.SettingsScopeProject && projectDir != "" {
 		overlay := s.Service.Approvals.ProjectOverlay(projectDir)
 		global := s.Service.Approvals.Get(llm.SettingsScopeGlobal, settings.ProjectRef{})
@@ -53,11 +56,7 @@ func (s *Handler) approvalConfigResponse(ctx context.Context, scope llm.Settings
 			AIRationaleEnabled: fieldSource(overlay.Config.AIRationale != nil),
 			NeverAsk:           fieldSource(overlay.Config.NeverAsk != nil),
 		}
-		for _, refused := range overlay.Rejected {
-			resp.Rejected = append(resp.Rejected, wire.ApprovalOverlayRejectedRow{
-				Entry: refused.Entry, Code: refused.Code, Detail: refused.Detail,
-			})
-		}
+		resp.Rejected = approvalRejectedRows(overlay.Rejected)
 		ai := true
 		if global.AIRationale != nil {
 			ai = *global.AIRationale
@@ -69,6 +68,14 @@ func (s *Handler) approvalConfigResponse(ctx context.Context, scope llm.Settings
 		}
 	}
 	return resp
+}
+
+func approvalRejectedRows(refused []settings.ProjectApprovalRejection) []wire.ApprovalOverlayRejectedRow {
+	var rows []wire.ApprovalOverlayRejectedRow
+	for _, part := range refused {
+		rows = append(rows, wire.ApprovalOverlayRejectedRow{Entry: part.Entry, Code: part.Code, Detail: part.Detail})
+	}
+	return rows
 }
 
 func fieldSource(overridden bool) string {
@@ -130,10 +137,20 @@ func (s *Handler) HandleUpdateApprovals(w http.ResponseWriter, r *http.Request) 
 		if raw["rules"] != nil {
 			rules = settings.ApprovalRulesFromDTO(req.Rules)
 			for i, rule := range rules {
-				if err := settings.ValidatePolicyRules([]settings.ApprovalRule{rule}); err != nil {
+				validate := s.Service.Approvals.ValidateDeviceRule
+				if scope == llm.SettingsScopeProject {
+					validate = func(rule settings.ApprovalRule) error {
+						return settings.ValidatePolicyRules([]settings.ApprovalRule{rule})
+					}
+				}
+				if err := validate(rule); err != nil {
 					s.responses.Logger.DebugContext(r.Context(), "approval rule rejected", "index", i, "err", err)
-					s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": fmt.Sprintf("rules[%d]", i)},
-						"the approval rule has an unknown category or effect, or an invalid pattern")
+					message := "the approval rule has an unknown category or effect, or an invalid pattern"
+					var host *settings.HostPatternError
+					if errors.As(err, &host) {
+						message = host.Error()
+					}
+					s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": fmt.Sprintf("rules[%d]", i)}, message)
 					return
 				}
 			}
@@ -228,23 +245,8 @@ func (s *Handler) HandleUpdateApprovals(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 
-		aiRationale := s.Service.Approvals.AIRationaleEnabled()
-		if _, ok := raw["ai_rationale_enabled"]; ok {
-			if raw["ai_rationale_enabled"] == nil {
-				aiRationale = true
-			} else if req.AIRationaleEnabled != nil {
-				aiRationale = *req.AIRationaleEnabled
-			}
-		}
-
-		neverAsk := s.Service.Approvals.NeverAsk()
-		if _, ok := raw["never_ask"]; ok {
-			if raw["never_ask"] == nil {
-				neverAsk = false
-			} else if req.NeverAsk != nil {
-				neverAsk = *req.NeverAsk
-			}
-		}
+		aiRationale := optionalBoolSetting(raw, "ai_rationale_enabled", s.Service.Approvals.AIRationaleEnabled(), true, req.AIRationaleEnabled)
+		neverAsk := optionalBoolSetting(raw, "never_ask", s.Service.Approvals.NeverAsk(), false, req.NeverAsk)
 
 		cfg := settings.ApprovalConfig{
 			Rules:       rules,
@@ -265,4 +267,18 @@ func (s *Handler) HandleUpdateApprovals(w http.ResponseWriter, r *http.Request) 
 	}
 	projectview.PublishSettings(s.Events, s.Projects, r.Context(), wire.SettingsAreaApprovals, string(scope), projectDir, "updated")
 	httpio.WriteJSON(w, http.StatusOK, s.approvalConfigResponse(r.Context(), scope, ref, s.Service.Approvals.Get(scope, ref)))
+}
+
+func optionalBoolSetting(raw map[string]any, key string, current, nullDefault bool, value *bool) bool {
+	val, ok := raw[key]
+	if !ok {
+		return current
+	}
+	if val == nil {
+		return nullDefault
+	}
+	if value != nil {
+		return *value
+	}
+	return current
 }

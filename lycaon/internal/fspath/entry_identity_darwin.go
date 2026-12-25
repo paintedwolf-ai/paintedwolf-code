@@ -5,7 +5,6 @@ package fspath
 import (
 	"fmt"
 	"os"
-	"strings"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -20,7 +19,7 @@ func EntryIdentityAt(parent int, path string) (string, error) {
 	if err := unix.Fstatat(parent, path, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%d:%d:%d:%d", stat.Dev, stat.Ino, stat.Btim.Sec, stat.Btim.Nsec), nil
+	return identityOf(&stat)
 }
 
 // FileIdentity is EntryIdentity for an entry already held open.
@@ -28,6 +27,21 @@ func FileIdentity(file *os.File) (string, error) {
 	var stat unix.Stat_t
 	if err := unix.Fstat(int(file.Fd()), &stat); err != nil {
 		return "", err
+	}
+	return identityOf(&stat)
+}
+
+// identityOf names an entry on a volume that never gives a file number twice by
+// its number and the volume. The birth time stands in on other volumes: it
+// moves there only with the entry, while APFS and HFS+ set it back with an
+// older modification time.
+func identityOf(stat *unix.Stat_t) (string, error) {
+	volume, err := numberKeepingVolume(stat.Dev)
+	if err != nil {
+		return "", err
+	}
+	if volume != "" {
+		return fmt.Sprintf("%d:%d:%s:%s", stat.Dev, stat.Ino, volumeMark, volume), nil
 	}
 	return fmt.Sprintf("%d:%d:%d:%d", stat.Dev, stat.Ino, stat.Btim.Sec, stat.Btim.Nsec), nil
 }
@@ -41,11 +55,6 @@ func SameFilesystem(from, to string) (bool, error) {
 		return false, err
 	}
 	return a.Dev == b.Dev, nil
-}
-
-func identityWithoutDevice(identity string) string {
-	_, rest, _ := strings.Cut(identity, ":")
-	return rest
 }
 
 // StatDevIno extracts the underlying OS device and inode pair from info when available.

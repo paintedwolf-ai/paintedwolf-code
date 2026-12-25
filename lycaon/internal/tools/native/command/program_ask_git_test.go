@@ -74,7 +74,7 @@ func TestAskHermeticGitReadsLinkedWorktreeUnbornBranchAndManagedView(t *testing.
 	confine.SetEgressPosture(confine.PostureAsk)
 	releaseEgress := confine.SetEgressResolver(func(_ context.Context, _ confine.EgressCommand, ep egressproxy.Endpoint, _ *confine.EgressDetectionCitation) bool {
 		egressMu.Lock()
-		egressAttempts = append(egressAttempts, fmt.Sprintf("%s:%d", ep.Host, ep.Port))
+		egressAttempts = append(egressAttempts, fmt.Sprintf("%s:%d", ep.Host.String(), ep.Port))
 		egressMu.Unlock()
 		return false
 	})

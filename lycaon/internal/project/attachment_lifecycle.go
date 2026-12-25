@@ -2,7 +2,6 @@ package project
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -58,22 +57,9 @@ func attachmentKey(path string) (string, error) {
 	return abs, nil
 }
 
-// ErrFolderUnknown means that a root cannot be resolved and may be any folder.
-var ErrFolderUnknown = errors.New("a project root cannot be resolved")
-
 // ProjectLister reads every registered project.
 type ProjectLister interface {
 	List(ctx context.Context) ([]Project, error)
-}
-
-// RootAttached reports whether some project has the folder at path as a root.
-// An error means that this is unknown, not that the root is detached.
-func RootAttached(ctx context.Context, projects ProjectLister, path string) (bool, error) {
-	list, err := projects.List(ctx)
-	if err != nil {
-		return false, err
-	}
-	return HasFolder(list, path)
 }
 
 // HasPath reports whether one of projects stores path itself as a root.
@@ -89,34 +75,61 @@ func HasPath(projects []Project, path string) bool {
 
 // HasFolder reports whether one of projects has the folder at path as a root,
 // however links spell either. A path that is denied may name any folder, so
-// without a match elsewhere the answer is ErrFolderUnknown.
+// without a match elsewhere the answer is an error.
 func HasFolder(projects []Project, path string) (bool, error) {
 	if HasPath(projects, path) {
 		return true, nil
 	}
-	want, resolved := fspath.CanonicalPathOrMissing(filepath.Clean(strings.TrimSpace(path)))
+	want := folderAt(path)
 	var unknown string
 	for i := range projects {
 		for _, root := range projects[i].Roots {
-			stored := strings.TrimSpace(root.Path)
-			if stored == "" {
-				continue
-			}
-			folder, ok := fspath.CanonicalPathOrMissing(filepath.Clean(stored))
-			switch {
-			case !ok:
-				unknown = stored
-			case !resolved:
-				unknown = path
-			case folder == want:
+			same, known := want.isRoot(root)
+			if same {
 				return true, nil
+			}
+			if !known {
+				unknown = root.Path
 			}
 		}
 	}
-	if unknown != "" {
-		return false, fmt.Errorf("%w: %s", ErrFolderUnknown, unknown)
+	if unknown == "" {
+		return false, nil
 	}
-	return false, nil
+	if !want.resolved {
+		unknown = path
+	}
+	return false, fmt.Errorf("project root cannot be resolved: %s", unknown)
+}
+
+// folder is a path with the directory it names.
+type folder struct {
+	path, canonical string
+	resolved        bool
+}
+
+func folderAt(path string) folder {
+	path = filepath.Clean(strings.TrimSpace(path))
+	canonical, resolved := fspath.CanonicalPathOrMissing(path)
+	return folder{path: path, canonical: canonical, resolved: resolved}
+}
+
+// isRoot reports whether root is this folder, however links spell either. It is
+// not known when one of the two cannot be resolved.
+func (f folder) isRoot(root Root) (same, known bool) {
+	stored := strings.TrimSpace(root.Path)
+	if stored == "" {
+		return false, true
+	}
+	stored = filepath.Clean(stored)
+	if stored == f.path {
+		return true, true
+	}
+	canonical, resolved := fspath.CanonicalPathOrMissing(stored)
+	if !resolved || !f.resolved {
+		return false, false
+	}
+	return canonical == f.canonical, true
 }
 
 func lockCreationRoots(ctx context.Context, id string, params CreateParams) (func(), error) {

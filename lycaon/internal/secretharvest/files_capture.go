@@ -133,7 +133,7 @@ func (c *FileCapture) Commit() error {
 	c.committed = true
 	r.mu.Unlock()
 	for _, root := range roots {
-		r.Invalidate(root)
+		r.advance(root, false)
 	}
 	return nil
 }

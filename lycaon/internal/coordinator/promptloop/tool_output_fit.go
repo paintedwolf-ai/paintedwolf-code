@@ -179,9 +179,8 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 	}
 	probe := *l.Tools
 	probe.Deps.VisualStore = visual.ProjectionStore(probe.Deps.VisualStore)
-	probe.Deps.DesignateProjectCover = nil
 	measureProjected := func(candidate toolInvocation) int {
-		probeMsg := probe.composeToolResultMessage(ctx, sess, sessionID, tc, assistantMessageID, toolOrigin, &candidate)
+		probeMsg := probe.composeToolResultMessage(ctx, sessionID, tc, assistantMessageID, toolOrigin, &candidate)
 		if probeMsg.ToolResult != nil {
 			status := api.InvocationStatusCompleted
 			if candidate.facts.Resolution() == api.ToolResultOutcomeRejected {

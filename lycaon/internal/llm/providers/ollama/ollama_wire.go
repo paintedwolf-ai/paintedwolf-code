@@ -75,6 +75,10 @@ type ollamaChatResponse struct {
 	Error              string            `json:"error"`
 }
 
+func (r ollamaChatResponse) usage() modelcall.TokenUsage {
+	return modelcall.TokenUsage{PromptTokens: r.PromptEvalCount, CompletionTokens: r.EvalCount}
+}
+
 type MessageProjection struct {
 	Vision           bool
 	SessionID        string
@@ -227,12 +231,12 @@ func decodeOllamaStream(ctx context.Context, body io.Reader, providerID, model s
 		scanner := bufio.NewScanner(body)
 		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 		var rawToolCalls []ollamaToolCall
-		var usage modelcall.TokenUsage
+		var end modelcall.StreamEnd
 		sawOutput := false
 		for scanner.Scan() {
 			select {
 			case <-ctx.Done():
-				modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Err: ctx.Err(), Done: true})
+				end.Send(ctx, ch, modelcall.StreamChunk{Err: ctx.Err()})
 				return
 			default:
 			}
@@ -242,8 +246,14 @@ func decodeOllamaStream(ctx context.Context, body io.Reader, providerID, model s
 			}
 			var resp ollamaChatResponse
 			if err := json.Unmarshal(line, &resp); err != nil {
-				modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Err: fmt.Errorf("ollama: malformed stream payload: %w", err), Done: true})
+				end.Send(ctx, ch, modelcall.StreamChunk{Err: fmt.Errorf("ollama: malformed stream payload: %w", err)})
 				return
+			}
+			if stated := resp.usage(); stated.Reported() {
+				end.Usage = stated
+			}
+			if resp.DoneReason != "" {
+				end.FinishReason = resp.DoneReason
 			}
 			if resp.Error != "" {
 				err := fmt.Errorf("ollama: %s", resp.Error)
@@ -251,11 +261,11 @@ func decodeOllamaStream(ctx context.Context, body io.Reader, providerID, model s
 					var tc api.ToolCall
 					var refused bool
 					if tc, refused, err = reject(resp.Error); refused {
-						modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{ToolCalls: append(ollamaToolCallsToAPI(rawToolCalls), tc), Done: true})
+						end.Send(ctx, ch, modelcall.StreamChunk{ToolCalls: append(ollamaToolCallsToAPI(rawToolCalls), tc)})
 						return
 					}
 				}
-				modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Err: err, Done: true})
+				end.Send(ctx, ch, modelcall.StreamChunk{Err: err})
 				return
 			}
 			if resp.Message.Content != "" {
@@ -275,25 +285,24 @@ func decodeOllamaStream(ctx context.Context, body io.Reader, providerID, model s
 				rawToolCalls = append(rawToolCalls, resp.Message.ToolCalls...)
 			}
 			if resp.Done {
-				usage = modelcall.TokenUsage{PromptTokens: resp.PromptEvalCount, CompletionTokens: resp.EvalCount}
 				if onDone != nil {
 					onDone(resp.PromptEvalCount, resp.PromptEvalDuration)
 				}
-				terminal := modelcall.StreamChunk{ToolCalls: ollamaToolCallsToAPI(rawToolCalls), Usage: usage, Done: true}
-				if resp.DoneReason == "length" {
+				terminal := modelcall.StreamChunk{ToolCalls: ollamaToolCallsToAPI(rawToolCalls)}
+				if failure.IsOutputLimitFinishReason(end.FinishReason) {
 					truncated := &failure.ProviderOutputTruncatedError{
-						ProviderID: providerID, Model: model, FinishReason: resp.DoneReason,
-						PromptTokens: usage.PromptTokens, CompletionTokens: usage.CompletionTokens, ContextTokens: contextTokens,
+						ProviderID: providerID, Model: model, FinishReason: end.FinishReason,
+						PromptTokens: end.Usage.PromptTokens, CompletionTokens: end.Usage.CompletionTokens, ContextTokens: contextTokens,
 					}
 					modelcall.RecordToolCalls(truncated, terminal.ToolCalls)
 					terminal.Err = truncated
 				}
-				modelcall.SendChunk(ctx, ch, terminal)
+				end.Send(ctx, ch, terminal)
 				return
 			}
 		}
 		if err := failure.ClassifyStreamEnd(ctx, providerID, model, scanner.Err(), false, sawOutput || len(rawToolCalls) > 0, "stream ended before done", true); err != nil {
-			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Err: err, Usage: usage, Done: true})
+			end.Send(ctx, ch, modelcall.StreamChunk{Err: err})
 		}
 	}()
 	return ch

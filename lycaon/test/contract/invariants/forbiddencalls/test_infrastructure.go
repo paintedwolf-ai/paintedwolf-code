@@ -109,6 +109,7 @@ var testInfrastructure = []invariants.Invariant{{
 		"internal/app/recovery_boot_test.go",
 		"internal/app/recovery_failed_restore_test.go",
 		"internal/app/recovery_startup_protocol_test.go",
+		"internal/app/release_unix_test.go",
 		"internal/app/persistence/upgrade_recovery_test.go",
 		"internal/backup/backup_test.go",
 		"internal/backup/baseline_shape_test.go",

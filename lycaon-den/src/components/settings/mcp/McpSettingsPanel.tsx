@@ -13,7 +13,7 @@ import type { LycaonClient } from "../../../api/client.ts";
 import type { McpProvider } from "../../../api/types.ts";
 import { InlineNotice } from "../../../notices/InlineNotice.tsx";
 import { noticeFromCaught, noticeFromCopy, type AppNotice } from "../../../notices/notice-model.ts";
-import { APP_SCOPE, projectScope } from "../../../notices/notice-scope.ts";
+import { APP_SCOPE, projectScope, type NoticeScope } from "../../../notices/notice-scope.ts";
 import {
   catalogProviders,
   groupProvidersByClass,
@@ -62,6 +62,7 @@ export type McpSettingsScope = {
   providerWriter: () => (next: McpProvider[] | ((previous: McpProvider[]) => McpProvider[])) => void;
   reloadProviders: () => Promise<unknown>;
   catchNotice: (error: unknown) => AppNotice;
+  noticeScope: () => NoticeScope;
   setOperationError: (notice: AppNotice | undefined) => void;
 };
 
@@ -88,7 +89,7 @@ export function McpSettingsPanel(props: Props) {
   const scope: McpSettingsScope = {
     currentClient: () => props.client, projectId: () => projectId(), projectLocal: () => projectLocal(),
     live, providers, providerWriter, reloadProviders: () => providerQuery.refresh(),
-    catchNotice: (error) => catchNotice(error), setOperationError,
+    catchNotice: (error) => catchNotice(error), noticeScope: () => noticeScope(), setOperationError,
   };
   const { checkRows, setCheckRows, checkRunning, checkError, togglingId, busyOverride,
     projectOverrideEnabled, observeOverride, toggleEnabled, toggleAlwaysLoad,
@@ -103,8 +104,8 @@ export function McpSettingsPanel(props: Props) {
     setConnectionError, saveConnection } = createMcpConnectionEditor(scope);
   const { toolsOpenId, setToolsOpenId, toolsById, toolsLoadingId, resyncingId,
     observeProviderTools, toggleTools, resyncProvider } = createMcpProviderTools(scope);
-  const { oauthBusyId, oauthPending, oauthCode, setOauthCode, oauthError, oauthManual,
-    setOauthManual, startSignIn, cancelSignIn, completeSignIn, signOut, observeSignIn,
+  const { oauthBusyId, oauthPending, oauthCode, setOauthCode, oauthError, oauthEnded, oauthManual,
+    setOauthManual, startSignIn, signInAgain, cancelSignIn, completeSignIn, signOut, observeSignIn,
   } = createMcpSignIn(scope);
 
   const projectLocal = () => props.alwaysProjectScope === true;
@@ -474,6 +475,8 @@ export function McpSettingsPanel(props: Props) {
         oauthCode={oauthCode}
         setOauthCode={setOauthCode}
         oauthError={oauthError}
+        oauthEnded={oauthEnded}
+        signInAgain={signInAgain}
         cancelSignIn={cancelSignIn}
         completeSignIn={completeSignIn}
       />

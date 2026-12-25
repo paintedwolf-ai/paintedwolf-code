@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/hosttest"
 )
 
 func TestSocksNegotiatesNoAuthAndRefusesOtherMethods(t *testing.T) {
@@ -165,7 +166,7 @@ func TestSocksConnectDomainAfterAllow(t *testing.T) {
 	upPort := uint16(upstream.Addr().(*net.TCPAddr).Port)
 	var resolved atomic.Bool
 	p := brokerWith(func(_ context.Context, lineage string, ep egressproxy.Endpoint) bool {
-		if lineage != "tok" || ep.Host != "proxy-target.test" || ep.Port != upPort {
+		if lineage != "tok" || ep.Host.String() != "proxy-target.test" || ep.Port != upPort {
 			return false
 		}
 		resolved.Store(true)
@@ -311,7 +312,7 @@ func TestCloseStopsAuthenticatedConnectionAwaitingRequest(t *testing.T) {
 }
 
 func TestDialAttributedTCPDispositionsAndSocksDialFailureReply(t *testing.T) {
-	ep := egressproxy.Endpoint{Host: "dial-target.test", Port: 22, Transport: egressproxy.TransportSocksTCP}
+	ep := egressproxy.Endpoint{Host: hosttest.Host("dial-target.test"), Port: 22, Transport: egressproxy.TransportSocksTCP}
 	peer := egressproxy.Peer{Leased: true, Lineage: "tok"}
 	var nilBroker *egressproxy.Broker
 	if res, err := nilBroker.DialAttributedTCP(t.Context(), peer, ep); res.Conn != nil || res.Disposition != egressproxy.TCPDialFailed || err == nil {
@@ -343,8 +344,8 @@ func TestDialAttributedTCPDispositionsAndSocksDialFailureReply(t *testing.T) {
 	defer func() { _ = socksConn.Close() }()
 	testutil.FailErr(t, "socks handshake", socksClientHandshake(socksConn))
 
-	req := []byte{0x05, 0x01, 0x00, 0x03, byte(len(ep.Host))}
-	req = append(req, ep.Host...)
+	req := []byte{0x05, 0x01, 0x00, 0x03, byte(len(ep.Host.String()))}
+	req = append(req, ep.Host.String()...)
 	req = append(req, 0x00, 22)
 	_, err = socksConn.Write(req)
 	testutil.FailErr(t, "write socks connect", err)
@@ -439,7 +440,7 @@ func TestClassifyDialErrorAndDetailedEndpointReason(t *testing.T) {
 
 	b := egressproxy.New(nil)
 	b.SetEndpointReasonDecider(func(_ context.Context, _ string, got egressproxy.Endpoint) egressproxy.EndpointDecision {
-		if got.Host == "denied.example" {
+		if got.Host.String() == "denied.example" {
 			return egressproxy.EndpointDecision{Allowed: false, Reason: "egress_rule_deny"}
 		}
 		return egressproxy.EndpointDecision{Allowed: true}

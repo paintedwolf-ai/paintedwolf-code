@@ -2382,6 +2382,9 @@
       "./internal/gitargv": {
         "FuzzGitArgvWordsStayOperands": 300
       },
+      "./internal/hostscope": {
+        "FuzzParseHost": 300
+      },
       "./internal/jsonfence": {
         "FuzzTrailing": 30
       },

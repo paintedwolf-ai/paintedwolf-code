@@ -66,7 +66,7 @@ func fakeConfig(t *testing.T) bialy.Config {
 func TestClientDecidesAndRanksOverTheLineProtocol(t *testing.T) {
 	t.Parallel()
 	client := bialy.New(fakeConfig(t))
-	t.Cleanup(func() { _ = client.Close() })
+	t.Cleanup(func() { _ = client.Close(context.Background()) })
 	if !client.Available() {
 		t.Fatal("client should resolve the fake engine")
 	}
@@ -96,7 +96,7 @@ func TestClientDecidesAndRanksOverTheLineProtocol(t *testing.T) {
 func TestClientReportsMissingAnswers(t *testing.T) {
 	t.Parallel()
 	client := bialy.New(fakeConfig(t))
-	t.Cleanup(func() { _ = client.Close() })
+	t.Cleanup(func() { _ = client.Close(context.Background()) })
 	_, err := client.Decide(context.Background(), decide.HeadTurnLoad, "s", map[string]decide.Question{"absent": {Kind: decide.KindNoul, Instructions: "?"}})
 	if !errors.Is(err, decide.ErrEngine) {
 		t.Fatalf("error = %v want ErrEngine", err)
@@ -169,7 +169,7 @@ func TestConfigPrefersTheBundledCheckpoint(t *testing.T) {
 func TestClientRejectsAnExpiredCallerDeadline(t *testing.T) {
 	t.Parallel()
 	client := bialy.New(fakeConfig(t))
-	t.Cleanup(func() { _ = client.Close() })
+	t.Cleanup(func() { _ = client.Close(context.Background()) })
 	testutil.FailErr(t, "Warm", client.Warm(context.Background()))
 	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	defer cancel()
@@ -200,7 +200,7 @@ func TestAnEngineWithNoCapableDeviceIsReportedAndNotRelaunched(t *testing.T) {
 	cfg := fakeConfig(t)
 	launches := instrument(t, cfg, "exit 3\n")
 	client := bialy.New(cfg)
-	t.Cleanup(func() { _ = client.Close() })
+	t.Cleanup(func() { _ = client.Close(context.Background()) })
 	err := client.Warm(context.Background())
 	if !errors.Is(err, bialy.ErrNoCapableDevice) || !errors.Is(err, decide.ErrUnavailable) {
 		t.Fatalf("warm error = %v, want ErrNoCapableDevice", err)
@@ -221,7 +221,7 @@ func TestAnEngineWithNoGPUIsReportedAndNotRelaunched(t *testing.T) {
 	cfg := fakeConfig(t)
 	launches := instrument(t, cfg, "exit 4\n")
 	client := bialy.New(cfg)
-	t.Cleanup(func() { _ = client.Close() })
+	t.Cleanup(func() { _ = client.Close(context.Background()) })
 	err := client.Warm(context.Background())
 	if !errors.Is(err, bialy.ErrNoGPU) || !errors.Is(err, decide.ErrUnavailable) || errors.Is(err, bialy.ErrNoCapableDevice) {
 		t.Fatalf("warm error = %v, want ErrNoGPU", err)
@@ -245,7 +245,7 @@ func TestAHandshakeFaultIsReportedAndHeld(t *testing.T) {
 	cfg := fakeConfig(t)
 	launches := instrument(t, cfg, "echo 'kernel library not found' >&2\nexit 1\n")
 	client := bialy.New(cfg)
-	t.Cleanup(func() { _ = client.Close() })
+	t.Cleanup(func() { _ = client.Close(context.Background()) })
 	now := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
 	var clockMu sync.Mutex
 	client.SetClockForTest(func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return now })
@@ -291,7 +291,7 @@ func TestACallerDeadlineDoesNotAbandonASlowStart(t *testing.T) {
 	cfg := fakeConfig(t)
 	launches := instrument(t, cfg, "sleep 1\n")
 	client := bialy.New(cfg)
-	t.Cleanup(func() { _ = client.Close() })
+	t.Cleanup(func() { _ = client.Close(context.Background()) })
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	if _, _, err := client.Rank(ctx, decide.HeadCodeRank, "t", []string{"a", "b"}); !errors.Is(err, decide.ErrDeadline) {
@@ -313,20 +313,54 @@ func TestClosingDuringStartStopsTheStartingEngine(t *testing.T) {
 	cfg := fakeConfig(t)
 	launches := instrument(t, cfg, "sleep 1\n")
 	client := bialy.New(cfg)
-	t.Cleanup(func() { _ = client.Close() })
+	t.Cleanup(func() { _ = client.Close(context.Background()) })
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	_, _, _ = client.Rank(ctx, decide.HeadCodeRank, "t", []string{"a"})
 	testutil.WaitFor(t, "the engine launches", func() bool { return launches() == 1 })
-	testutil.FailErr(t, "close", client.Close())
+	testutil.FailErr(t, "close", client.Close(t.Context()))
 	if name := client.Engine().Name; name != "" {
 		t.Fatalf("an engine started before close was installed: %q", name)
 	}
-	testutil.FailErr(t, "a fresh start", client.Warm(t.Context()))
-	if got := launches(); got != 2 {
-		t.Fatalf("engine launches = %d, want a new process after close", got)
+	if err := client.Warm(t.Context()); !errors.Is(err, decide.ErrUnavailable) {
+		t.Fatalf("start after close = %v, want ErrUnavailable", err)
 	}
-	testutil.FailErr(t, "close again", client.Close())
+	if got := launches(); got != 1 {
+		t.Fatalf("engine launches = %d, want none after close", got)
+	}
+	testutil.FailErr(t, "close again", client.Close(t.Context()))
+}
+
+// An engine that does not end holds the close no longer than its time, whether
+// it is still starting or answers already.
+func TestCloseReportsAnEngineThatStillRuns(t *testing.T) {
+	t.Parallel()
+	for name, body := range map[string]string{
+		"starting": "",
+		"running":  strings.TrimPrefix(fakeEngine, "#!/bin/sh\n"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg := fakeConfig(t)
+			marker := filepath.Join(filepath.Dir(cfg.Binary), "started")
+			script := "#!/bin/sh\ntouch '" + marker + "'\n" + body + "\nexec sleep 1000\n"
+			testutil.FailErr(t, "install an engine that does not end", os.WriteFile(cfg.Binary, []byte(script), 0o755))
+			client := bialy.New(cfg)
+			t.Cleanup(func() { _ = client.Close(context.Background()) })
+			warmed := make(chan error, 1)
+			go func() { warmed <- client.Warm(t.Context()) }()
+			if name == "running" {
+				testutil.FailErr(t, "warm", testutil.Receive(t, "the engine answers", warmed))
+			}
+			testutil.WaitFor(t, "the engine runs", func() bool { _, err := os.Stat(marker); return err == nil })
+			over, end := context.WithCancel(t.Context())
+			end()
+			if err := client.Close(over); !errors.Is(err, context.Canceled) {
+				t.Fatalf("close = %v, want its time's end while the engine runs", err)
+			}
+			testutil.FailErr(t, "close with time", client.Close(t.Context()))
+		})
+	}
 }
 
 func TestCanceledRequestDoesNotStartEngine(t *testing.T) {
@@ -336,13 +370,13 @@ func TestCanceledRequestDoesNotStartEngine(t *testing.T) {
 	script := "#!/bin/sh\ntouch \"$(dirname \"$0\")/started\"\n" + fakeEngine
 	testutil.FailErr(t, "instrument engine startup", os.WriteFile(cfg.Binary, []byte(script), 0o755))
 	client := bialy.New(cfg)
-	t.Cleanup(func() { _ = client.Close() })
+	t.Cleanup(func() { _ = client.Close(context.Background()) })
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, _, err := client.Rank(ctx, decide.HeadCodeRank, "task", []string{"a", "b"}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled rank error = %v", err)
 	}
-	testutil.FailErr(t, "close engine", client.Close())
+	testutil.FailErr(t, "close engine", client.Close(t.Context()))
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("canceled request started engine: %v", err)
 	}
@@ -351,7 +385,7 @@ func TestCanceledRequestDoesNotStartEngine(t *testing.T) {
 func TestClientAdmissionRetainsTimedOutNativeWork(t *testing.T) {
 	t.Run("encoding failure", func(t *testing.T) {
 		client := bialy.New(fakeConfig(t))
-		t.Cleanup(func() { _ = client.Close() })
+		t.Cleanup(func() { _ = client.Close(context.Background()) })
 		_, err := client.Decide(t.Context(), decide.HeadTurnLoad, func() {}, map[string]decide.Question{"edit": {Kind: decide.KindNoul, Instructions: "edit?"}})
 		if err == nil {
 			t.Fatal("unsupported state encoded successfully")
@@ -384,7 +418,7 @@ while IFS=`, 1)
 				testutil.FailErr(t, "select native exit", os.WriteFile(filepath.Join(dir, "exit"), nil, 0o600))
 			}
 			client := bialy.New(cfg)
-			t.Cleanup(func() { _ = client.Close() })
+			t.Cleanup(func() { _ = client.Close(context.Background()) })
 			testutil.FailErr(t, "warm native engine", client.Warm(t.Context()))
 			parent, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -435,7 +469,7 @@ while IFS=`, 1)
 			default:
 			}
 			if terminal == "close" {
-				testutil.FailErr(t, "close occupied native process", client.Close())
+				testutil.FailErr(t, "close occupied native process", client.Close(t.Context()))
 			}
 			testutil.FailErr(t, "release native request", os.WriteFile(filepath.Join(dir, "release"), nil, 0o600))
 			for range 2 {
@@ -450,9 +484,15 @@ while IFS=`, 1)
 					t.Fatal("native terminal event did not release waiting caller")
 				}
 			}
-			// A dead process is replaceable; a healthy process remains reusable.
+			// A dead process is replaceable and a healthy one reusable. A closed client starts none.
 			_, _, err = client.Rank(t.Context(), decide.HeadCodeRank, "after", []string{"a", "b"})
-			testutil.FailErr(t, "rank after terminal event", err)
+			if terminal == "close" {
+				if !errors.Is(err, decide.ErrUnavailable) {
+					t.Fatalf("rank after close = %v, want ErrUnavailable", err)
+				}
+			} else {
+				testutil.FailErr(t, "rank after terminal event", err)
+			}
 			data, err := os.ReadFile(filepath.Join(dir, "received"))
 			testutil.FailErr(t, "read actual native requests", err)
 			if strings.Contains(string(data), "must-not-send") {

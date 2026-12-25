@@ -7,15 +7,18 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	browsertestsetup "github.com/lycaon/lycaon/internal/testsetup/browser"
 )
 
 const noBrowserMessage = "no hermetic chrome-headless-shell: run ./task browser:ensure, " +
 	"or set LYCAON_BROWSER_INTEGRATION=1 to provision one"
 
-// SkipIfNoBrowser applies the browser integration policy to a test.
+// SkipIfNoBrowser applies the browser integration policy to a test. The test
+// starts the browser in the host's sandbox, as the app does.
 func SkipIfNoBrowser(t testing.TB) {
 	t.Helper()
+	admissiontest.Enable(t)
 	browsertestsetup.Enable()
 	cacheDir := browserengine.ManagedCacheDir()
 	if _, ok := browserengine.ResolveBinary(browserengine.ResolveOptions{CacheDir: cacheDir}); ok {

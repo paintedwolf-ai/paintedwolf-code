@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/debugretention/debugretentiontest"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/observability/cmddiag"
+	"github.com/lycaon/lycaon/internal/testutil/hosttest"
 )
 
 func TestObserveEgressDecisionWEAParityAndSupersession(t *testing.T) {
@@ -20,7 +21,7 @@ func TestObserveEgressDecisionWEAParityAndSupersession(t *testing.T) {
 
 	// Disabled with production init() callbacks installed: 0 allocs/op (no host/port formatting!).
 	capture := debugretentiontest.NewCapture[cmddiag.Finding](t, debugpaths.KindCommandDiagnostics, cmddiag.Close)
-	ep := egressproxy.Endpoint{Host: "Fixture.Invalid", Port: 443}
+	ep := egressproxy.Endpoint{Host: hosttest.Host("Fixture.Invalid"), Port: 443}
 	allocs := testing.AllocsPerRun(100, func() {
 		brokerDecisionCallback(cmd, ep, true)
 		brokerConnectionCallback(cmd, ep)
@@ -36,12 +37,12 @@ func TestObserveEgressDecisionWEAParityAndSupersession(t *testing.T) {
 	observeEgressDecisionWEA(cmd, "fixture.invalid:443", false)
 	observeEgressDecisionWEA(cmd, "fixture.invalid:443", true)
 	// Independent broker connection arrives after superseding admission -> 0 warnings!
-	if !observeBrokerConnectionWEA(cmd, egressproxy.Endpoint{Host: "fixture.invalid", Port: 443}) {
+	if !observeBrokerConnectionWEA(cmd, egressproxy.Endpoint{Host: hosttest.Host("fixture.invalid"), Port: 443}) {
 		t.Fatal("expected broker connection after superseding admission to enqueue")
 	}
 
 	// Contradiction 1: broker observes connection to unrecorded destination -> contradiction.
-	if !observeBrokerConnectionWEA(cmd, egressproxy.Endpoint{Host: "unrecorded.fixture.invalid", Port: 443}) {
+	if !observeBrokerConnectionWEA(cmd, egressproxy.Endpoint{Host: hosttest.Host("unrecorded.fixture.invalid"), Port: 443}) {
 		t.Fatal("expected unrecorded broker connection to enqueue")
 	}
 
@@ -49,7 +50,7 @@ func TestObserveEgressDecisionWEAParityAndSupersession(t *testing.T) {
 	refusedCmd := cmd
 	refusedCmd.ActionID = "act-egress-refused"
 	observeEgressDecisionWEA(refusedCmd, "refused.fixture.invalid:443", false)
-	if !observeBrokerConnectionWEA(refusedCmd, egressproxy.Endpoint{Host: "refused.fixture.invalid", Port: 443}) {
+	if !observeBrokerConnectionWEA(refusedCmd, egressproxy.Endpoint{Host: hosttest.Host("refused.fixture.invalid"), Port: 443}) {
 		t.Fatal("expected post-refusal broker connection to enqueue")
 	}
 	findings := capture.Read()

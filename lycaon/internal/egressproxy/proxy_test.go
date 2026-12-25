@@ -54,8 +54,8 @@ func TestProxyAllowsAndDeniesByHost(t *testing.T) {
 
 	var asked []string
 	p := brokerWith(func(_ context.Context, _ string, endpoint egressproxy.Endpoint) bool {
-		asked = append(asked, endpoint.Host)
-		return endpoint.Host == "127.0.0.1"
+		asked = append(asked, endpoint.Host.String())
+		return endpoint.Host.String() == "127.0.0.1"
 	}, leasedPeer("cmd"))
 	addrs, err := p.Start(egressproxy.Options{DialEndpoint: dialLocalEndpoint})
 	testutil.FailErr(t, "start HTTP broker", err)
@@ -443,5 +443,48 @@ func TestCommandTunnelOwnsSocketsUntilHalfClosedResponseFinishes(t *testing.T) {
 	testutil.FailErr(t, "join all broker sockets", p.Close())
 	if after := controller.Snapshot(); after.ByClass != before.ByClass {
 		t.Fatalf("tunnel retained handles: before=%v after=%v", before.ByClass, after.ByClass)
+	}
+}
+
+// Bytes a client sends together with its CONNECT request reach the origin first
+// and in order.
+func TestTunnelDeliversBytesSentWithTheConnectRequest(t *testing.T) {
+	origin, err := net.Listen("tcp4", "127.0.0.1:0")
+	testutil.FailErr(t, "listen to private origin", err)
+	defer origin.Close()
+	received := make(chan string, 1)
+	go func() {
+		peer, err := origin.Accept()
+		if err != nil {
+			received <- err.Error()
+			return
+		}
+		defer peer.Close()
+		sent, _ := io.ReadAll(peer)
+		received <- string(sent)
+	}()
+
+	p := brokerWith(func(context.Context, string, egressproxy.Endpoint) bool { return true }, leasedPeer("cmd"))
+	p.SetLoopbackConnectAuthority(func(_ string, port uint16) bool { return int(port) == origin.Addr().(*net.TCPAddr).Port })
+	addrs, err := p.Start()
+	testutil.FailErr(t, "start proxy", err)
+	defer p.Close()
+	client, err := net.Dial("tcp", addrs.HTTP)
+	testutil.FailErr(t, "connect command", err)
+	defer client.Close()
+	testutil.FailErr(t, "set deadline", client.SetDeadline(time.Now().Add(5*time.Second)))
+	_, err = fmt.Fprintf(client, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\nearly ", origin.Addr(), origin.Addr())
+	testutil.FailErr(t, "request tunnel", err)
+	response, err := http.ReadResponse(bufio.NewReader(client), &http.Request{Method: http.MethodConnect})
+	testutil.FailErr(t, "read CONNECT response", err)
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("CONNECT status %d", response.StatusCode)
+	}
+	_, err = io.WriteString(client, "late")
+	testutil.FailErr(t, "send through the tunnel", err)
+	testutil.FailErr(t, "finish command input", client.(*net.TCPConn).CloseWrite())
+	if got := <-received; got != "early late" {
+		t.Fatalf("origin received %q, want %q", got, "early late")
 	}
 }

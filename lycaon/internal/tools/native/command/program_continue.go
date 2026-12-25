@@ -31,10 +31,10 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 	if err != nil {
 		if !errors.Is(err, errProgramOutputDetached) {
 			r.interruptProgram(ctx, run, ending)
-			go func() {
+			r.Supervisor.Background.Lifecycle.Owe(ctx, run.tc.Identity.SessionID, run.tc.Identity.ProjectID, func(context.Context) {
 				<-ending.done
 				ending.releaseNotices()
-			}()
+			})
 		}
 		return "", err
 	}

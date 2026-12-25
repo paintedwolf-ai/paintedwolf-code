@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/egressproxy"
+	"github.com/lycaon/lycaon/internal/testutil/hosttest"
 )
 
 // A decision the host takes for an action's endpoint is the decision its
@@ -22,8 +23,8 @@ func TestConfinedLaunchMeetsItsActionsEndpointDecision(t *testing.T) {
 		asked = append(asked, ep)
 		return true
 	}
-	tunnel := egressproxy.Endpoint{Transport: egressproxy.TransportHTTPConnect, Host: "git.test", Port: 443}
-	stream := egressproxy.Endpoint{Transport: egressproxy.TransportSocksTCP, Host: "git.test", Port: 22}
+	tunnel := egressproxy.Endpoint{Transport: egressproxy.TransportHTTPConnect, Host: hosttest.Host("git.test"), Port: 443}
+	stream := egressproxy.Endpoint{Transport: egressproxy.TransportSocksTCP, Host: hosttest.Host("git.test"), Port: 22}
 
 	if !b.decideAttributedEndpoint(context.Background(), cmd, tunnel) {
 		t.Fatal("host admission of the tunnel was refused")
@@ -57,7 +58,7 @@ func TestConfinedLaunchIgnoresOtherActionsDecisions(t *testing.T) {
 		asks++
 		return asks == 1
 	}
-	tunnel := egressproxy.Endpoint{Transport: egressproxy.TransportHTTPConnect, Host: "git.test", Port: 443}
+	tunnel := egressproxy.Endpoint{Transport: egressproxy.TransportHTTPConnect, Host: hosttest.Host("git.test"), Port: 443}
 	if !b.decideAttributedEndpoint(context.Background(), EgressCommand{SessionID: "s1", ActionID: "other"}, tunnel) {
 		t.Fatal("other action's admission was refused")
 	}
@@ -87,14 +88,15 @@ func TestAttributedEgressCurrentActionDoesNotCoverSiblingChild(t *testing.T) {
 	}()
 	cmd := EgressCommand{SessionID: "child-session", ToolCallID: "actual-model-call", ActionID: "first-child"}
 	defer ForgetEgressAction(cmd.SessionID, cmd.ActionID)
-	first := DecideAttributedHTTPRequest(t.Context(), cmd, "fixture.invalid", "", "")
-	second := DecideAttributedHTTPRequest(t.Context(), cmd, "fixture.invalid", "", "")
+	ep := egressproxy.Endpoint{Transport: egressproxy.TransportHTTPRequest, Host: hosttest.Host("fixture.invalid")}
+	first := DecideAttributedEndpoint(t.Context(), cmd, ep)
+	second := DecideAttributedEndpoint(t.Context(), cmd, ep)
 	if !first || !second || asks != 1 {
 		t.Fatalf("first child current-action verdict was not retained: asks%d", asks)
 	}
 	cmd.ActionID = "second-child"
 	defer ForgetEgressAction(cmd.SessionID, cmd.ActionID)
-	if !DecideAttributedHTTPRequest(t.Context(), cmd, "fixture.invalid", "", "") || asks != 2 {
+	if !DecideAttributedEndpoint(t.Context(), cmd, ep) || asks != 2 {
 		t.Fatalf("current-action verdict crossed native children: asks%d", asks)
 	}
 }

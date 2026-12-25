@@ -271,7 +271,7 @@ func (p *parkedProgram) finish(event parkedEvent) (bool, error) {
 		if store != nil {
 			var err error
 			if won, err = store.SettleLease(event.ctx, lease.ID, "resolved", event.winner); err != nil {
-				slog.Warn("parked program's wait not settled", "session", p.sessionID, "lease", lease.ID, "error", err)
+				slog.WarnContext(event.ctx, "parked program's wait not settled", "session", p.sessionID, "lease", lease.ID, "error", err)
 				p.armed.Lock()
 				p.unsettled, p.closing = &event.winner, false
 				p.armed.Unlock()

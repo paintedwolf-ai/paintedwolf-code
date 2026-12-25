@@ -68,14 +68,10 @@ func New(responses *httpio.Responder, deps Deps) Handler {
 		httpio.Required{Name: "SessionStore.Sessions", Present: deps.SessionStore != nil && deps.SessionStore.Sessions != nil},
 		httpio.Required{Name: "Sessions", Present: deps.Sessions != nil},
 	)
-	wt := deps.Worktrees
-	if wt == nil && deps.Database != nil {
-		wt = worktrees.New(deps.Database, worktrees.Options{Git: manager})
-	}
 	return Handler{
 		Board: deps.Board, CommitDrafter: deps.CommitDrafter, Database: deps.Database, LLMService: deps.LLMService,
 		MutationGate: deps.MutationGate, ProjectRegistry: deps.ProjectRegistry, RepoSetCache: deps.RepoSetCache,
-		SessionStore: deps.SessionStore.Sessions, Sessions: deps.Sessions, Worktrees: wt, DataDir: deps.DataDir,
+		SessionStore: deps.SessionStore.Sessions, Sessions: deps.Sessions, Worktrees: deps.Worktrees, DataDir: deps.DataDir,
 		git: manager, responses: responses,
 	}
 }

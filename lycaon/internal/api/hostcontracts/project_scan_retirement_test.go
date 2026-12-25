@@ -31,8 +31,10 @@ func TestProjectRemovalRetiresScansOnlyAfterLastAttachment(t *testing.T) {
 			_, database, withLedger := contractfixture.TestSourceLedger(t)
 			store := scan.NewSQLStore(database)
 			srv := contractfixture.NewTestServer(t, withLedger, func(d *hostapi.Dependencies) {
-				d.Core.Projects = project.NewSQLRegistry(database)
-				d.Scans.ScanCadence = scancadence.New(store, nil, nil, nil, scancfg.DefaultGatesConfig(), nil)
+				registry := project.NewSQLRegistry(database)
+				cadence := scancadence.New(store, nil, nil, nil, scancfg.DefaultGatesConfig(), nil)
+				cadence.InUse = project.FolderInUse(database, registry)
+				d.Core.Projects, d.Scans.ScanCadence = registry, cadence
 			})
 			root := t.TempDir()
 			first := contractfixture.CreateProjectForTest(t, srv, root)
@@ -96,6 +98,7 @@ func TestPromotionRetiresScanDemandAndRecoversOrphans(t *testing.T) {
 		c := scancadence.New(store, coord, registry, nil, gates, &scan.TriggerService{Coordinator: coord, Registry: registry, Gates: gates})
 		c.Now = func() time.Time { return now }
 		owner = c
+		c.InUse = project.FolderInUse(database, d.Core.Projects)
 		c.Preempt = func(_ context.Context, id, reason string) { stopped = append(stopped, id) }
 		d.Scans.ScanCadence = c
 	}
@@ -160,7 +163,9 @@ func TestPromotionRetiresScanDemandAndRecoversOrphans(t *testing.T) {
 	seed(offline, "offline")
 	seed(old, "orphan")
 	// Rebuild the cadence owner. The promotion intent was already removed.
-	srv.Admin.Project.Roots.ScanCadence = scancadence.New(store, nil, nil, nil, scancfg.DefaultGatesConfig(), nil)
+	rebuilt := scancadence.New(store, nil, nil, nil, scancfg.DefaultGatesConfig(), nil)
+	rebuilt.InUse = project.FolderInUse(database, registry)
+	srv.Admin.Project.Roots.ScanCadence = rebuilt
 	testutil.FailErr(t, "recover with completed promotion", srv.Admin.Project.Promotion.RecoverPromotions(ctx))
 	count(old, 0)
 	count(offline, 1)
@@ -176,4 +181,7 @@ func TestPromotionRetiresScanDemandAndRecoversOrphans(t *testing.T) {
 	seed(old, "undecided")
 	testutil.FailErr(t, "recover beside a root that cannot be resolved", srv.Admin.Project.Promotion.RecoverPromotions(ctx))
 	count(old, 1)
+	testutil.FailErr(t, "remove the file", os.Remove(parent))
+	testutil.FailErr(t, "recover once the root resolves", srv.Admin.Project.Promotion.RecoverPromotions(ctx))
+	count(old, 0)
 }

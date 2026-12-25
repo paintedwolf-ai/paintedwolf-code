@@ -508,6 +508,23 @@ describe("ApprovalsPanel", () => {
     expect(screen.getByTestId("approval-posture-strict").closest("fieldset")?.disabled).toBe(true);
   });
 
+  it("reports a saved device rule that names no host and leaves editing open", () => {
+    const settingsStore = createSettingsStore({
+      ...INITIAL_SETTINGS_STATE,
+      approvals: approvals({
+        rejected: [
+          { entry: "rules[1]", code: "invalid_entry", detail: 'deny: host pattern "192.0.2.010" matches no connection' },
+        ],
+      }),
+    });
+    const client = stubClient({ listApprovalGrants: vi.fn().mockResolvedValue({ grants: [] }) });
+
+    render(() => <ApprovalsPanel client={client} settingsStore={settingsStore} initialTab="ask" />);
+
+    expect(screen.getByTestId("approval-rejected-row-0").textContent).toMatch(/192\.0\.2\.010/);
+    expect(screen.getByTestId("approval-posture-strict").closest("fieldset")?.disabled).toBe(false);
+  });
+
   it("shows no repair notice when the project file applied cleanly", () => {
     const settingsStore = createSettingsStore({
       ...INITIAL_SETTINGS_STATE,

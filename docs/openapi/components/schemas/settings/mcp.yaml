@@ -19,6 +19,9 @@ components:
           x-go-type: "string"
           $ref: ../api-error-code.generated.yaml#/components/schemas/ApiErrorCode
           description: Catalog code when the row failed a trust gate or sync.
+        failure_address:
+          type: string
+          description: Address the failure is about, when `code` names one.
         notice:
           x-go-pointer: true
           $ref: ../common.yaml#/components/schemas/NoticeCopy
@@ -62,6 +65,30 @@ components:
       enum:
       - local
       - web
+    McpSignInOutcome:
+      $ref: ../mcp-sign-in-outcome.generated.yaml#/components/schemas/McpSignInOutcome
+    McpSignIn:
+      x-go-generate: true
+      type: object
+      required:
+      - attempt_id
+      - outcome
+      additionalProperties: false
+      properties:
+        attempt_id:
+          type: string
+          format: uuid
+          description: The attempt oauth/start returned.
+        outcome:
+          $ref: "#/components/schemas/McpSignInOutcome"
+        code:
+          x-go-type: "string"
+          $ref: ../api-error-code.generated.yaml#/components/schemas/ApiErrorCode
+          description: Catalog code of a sign-in that ended without tokens.
+        notice:
+          x-go-pointer: true
+          $ref: ../common.yaml#/components/schemas/NoticeCopy
+          description: Rendered copy for `code`.
     McpToolLoading:
       $ref: ../mcp-tool-loading.generated.yaml#/components/schemas/McpToolLoading
     McpRecipeEnvKey:
@@ -115,6 +142,9 @@ components:
           x-go-type: "string"
           $ref: ../api-error-code.generated.yaml#/components/schemas/ApiErrorCode
           description: Catalog code for the most recent sync failure or RejectedRow reason.
+        failure_address:
+          type: string
+          description: Address the failure is about, when `last_error` names one.
         notice:
           x-go-pointer: true
           $ref: ../common.yaml#/components/schemas/NoticeCopy
@@ -159,6 +189,10 @@ components:
         signed_in:
           type: boolean
           description: True when MCP OAuth tokens are present.
+        sign_in:
+          x-go-pointer: true
+          $ref: "#/components/schemas/McpSignIn"
+          description: The latest sign-in since the engine started.
         recipe:
           type: string
           description: Bundled recipe id this row was added from. Empty for Custom.
@@ -176,6 +210,11 @@ components:
         credential_header:
           type: string
           description: Header name when credential_wire is header.
+        sign_in_addresses:
+          type: array
+          items:
+            type: string
+          description: Origins the person lets this provider name for sign-in, wherever they are.
     McpRecipeAuth:
       type: string
       enum:
@@ -266,8 +305,13 @@ components:
       required:
       - authorize_url
       - state
+      - attempt_id
       additionalProperties: false
       properties:
+        attempt_id:
+          type: string
+          format: uuid
+          description: Names this attempt in the provider's `sign_in`.
         authorize_url:
           type: string
           description: Authorization endpoint URL (open in system browser).
@@ -428,6 +472,14 @@ components:
           x-go-pointer: true
           type: string
           description: Header name when credential_wire is header.
+        sign_in_addresses:
+          x-go-pointer: true
+          type: array
+          items:
+            type: string
+          description: >
+            Origins this provider may name for sign-in, wherever they are.
+            Replaces the list; remote http:// is refused.
     McpProviderListResponse:
       x-go-generate: true
       type: object

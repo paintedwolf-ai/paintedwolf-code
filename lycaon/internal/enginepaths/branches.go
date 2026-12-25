@@ -52,7 +52,7 @@ func IsJobMetaDirName(name string) bool {
 	return name != "" && strings.HasSuffix(name, JobMetaDirSuffix)
 }
 
-// ProjectKey derives a stable filesystem key from a source root.
+// ProjectKey derives a filesystem key from the folder that a path now names.
 func ProjectKey(projectDir string) string {
 	abs := strings.TrimSpace(projectDir)
 	if a, err := filepath.Abs(abs); err == nil {
@@ -60,6 +60,16 @@ func ProjectKey(projectDir string) string {
 	}
 	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
 		abs = resolved
+	}
+	return SavedRootKey(abs)
+}
+
+// SavedRootKey derives a key from a source root's path as the project stores it.
+// It does not follow links: a folder that moved behind one keeps its key.
+func SavedRootKey(projectDir string) string {
+	abs := strings.TrimSpace(projectDir)
+	if a, err := filepath.Abs(abs); err == nil {
+		abs = a
 	}
 	sum := sha256.Sum256([]byte(filepath.Clean(abs)))
 	return hex.EncodeToString(sum[:])[:16]

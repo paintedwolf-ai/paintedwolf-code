@@ -2,6 +2,15 @@ package hostscope
 
 import "testing"
 
+func mustHost(t *testing.T, name string) Host {
+	t.Helper()
+	host, err := ParseHost(name)
+	if err != nil {
+		t.Fatalf("ParseHost(%q): %v", name, err)
+	}
+	return host
+}
+
 // One registrable site maps to one lease subject.
 func TestSubdomainsOfOneSiteShareALease(t *testing.T) {
 	t.Parallel()
@@ -10,8 +19,8 @@ func TestSubdomainsOfOneSiteShareALease(t *testing.T) {
 		"github.com", "docs.github.com", "api.github.com", "raw.githubusercontent.com.github.com",
 		"GitHub.com", "  docs.github.com  ",
 	} {
-		if got := Pattern(host); got != want {
-			t.Errorf("Pattern(%q) = %q, want %q", host, got, want)
+		if got := SitePattern(mustHost(t, host)); got != want {
+			t.Errorf("SitePattern(%q) = %q, want %q", host, got, want)
 		}
 	}
 }
@@ -27,12 +36,12 @@ func TestPublicSuffixBoundaryIsNotCrossed(t *testing.T) {
 		"bar.foo.co.uk":        "*.foo.co.uk",
 	}
 	for host, want := range cases {
-		if got := Pattern(host); got != want {
-			t.Errorf("Pattern(%q) = %q, want %q", host, got, want)
+		if got := SitePattern(mustHost(t, host)); got != want {
+			t.Errorf("SitePattern(%q) = %q, want %q", host, got, want)
 		}
 	}
 	// Two sites under one public suffix must not share a lease subject.
-	if Pattern("google.github.io") == Pattern("someone.github.io") {
+	if SitePattern(mustHost(t, "google.github.io")) == SitePattern(mustHost(t, "someone.github.io")) {
 		t.Fatal("two sites under a public suffix share a lease subject")
 	}
 }
@@ -42,11 +51,11 @@ func TestAddressesAndSingleLabelsDoNotWiden(t *testing.T) {
 	t.Parallel()
 	for _, host := range []string{
 		"127.0.0.1", "10.0.0.5", "::1", "[::1]", "fe80::1",
-		"localhost", "db", "",
+		"localhost", "db",
 	} {
-		got := Pattern(host)
+		got := SitePattern(mustHost(t, host))
 		if len(got) > 2 && got[:2] == "*." {
-			t.Errorf("Pattern(%q) = %q — widened something with no registrable parent", host, got)
+			t.Errorf("SitePattern(%q) = %q — widened something with no registrable parent", host, got)
 		}
 	}
 }
@@ -55,8 +64,8 @@ func TestAddressesAndSingleLabelsDoNotWiden(t *testing.T) {
 func TestBarePublicSuffixDoesNotWiden(t *testing.T) {
 	t.Parallel()
 	for _, host := range []string{"co.uk", "github.io", "com"} {
-		if got := Pattern(host); got != host {
-			t.Errorf("Pattern(%q) = %q, want the host itself", host, got)
+		if got := SitePattern(mustHost(t, host)); got != host {
+			t.Errorf("SitePattern(%q) = %q, want the host itself", host, got)
 		}
 	}
 }
@@ -64,16 +73,16 @@ func TestBarePublicSuffixDoesNotWiden(t *testing.T) {
 // Card copy and grant reach come from one pattern.
 func TestCopyStatesTheBreadthItGrants(t *testing.T) {
 	t.Parallel()
-	if got := Coverage(Pattern("docs.github.com")); got != "connections to `github.com` and its subdomains" {
+	if got := Coverage(SitePattern(mustHost(t, "docs.github.com"))); got != "connections to `github.com` and its subdomains" {
 		t.Errorf("Coverage = %q", got)
 	}
-	if got := AllowLine("docs.github.com"); got != "connections to github.com and its subdomains" {
+	if got := AllowLine(mustHost(t, "docs.github.com")); got != "connections to github.com and its subdomains" {
 		t.Errorf("AllowLine = %q", got)
 	}
-	if got := Coverage(Pattern("127.0.0.1")); got != "connections to `127.0.0.1`" {
+	if got := Coverage(SitePattern(mustHost(t, "127.0.0.1"))); got != "connections to `127.0.0.1`" {
 		t.Errorf("Coverage(ip) = %q", got)
 	}
-	if got := AllowLine("127.0.0.1"); got != "connections to 127.0.0.1" {
+	if got := AllowLine(mustHost(t, "127.0.0.1")); got != "connections to 127.0.0.1" {
 		t.Errorf("AllowLine(ip) = %q", got)
 	}
 }
@@ -88,7 +97,7 @@ func TestTunnelPatternsPreserveHostAndPort(t *testing.T) {
 		{"2001:db8::1", "[2001:db8::1]:443", "2001:db8::1"},
 		{"[::1]", "[::1]:443", "::1"},
 	} {
-		pattern := TunnelPattern(tc.host, 443)
+		pattern := TunnelPattern(mustHost(t, tc.host), 443)
 		if pattern != tc.pattern {
 			t.Errorf("TunnelPattern(%q) = %q, want %q", tc.host, pattern, tc.pattern)
 		}
@@ -102,7 +111,7 @@ func TestTunnelPatternsPreserveHostAndPort(t *testing.T) {
 func TestBareIPv6DoesNotAcquireAPort(t *testing.T) {
 	t.Parallel()
 	for _, host := range []string{"::1", "2001:db8::443", "fe80::80"} {
-		pattern := TunnelPattern(host, 0)
+		pattern := TunnelPattern(mustHost(t, host), 0)
 		site, port := SplitTunnelPattern(pattern)
 		if site != host || port != 0 {
 			t.Errorf("SplitTunnelPattern(%q) = (%q, %d)", pattern, site, port)

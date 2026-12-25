@@ -134,9 +134,34 @@ type catalogState struct {
 
 // ProviderCatalog holds ship kind templates and local live instances.
 type ProviderCatalog struct {
-	mutationMu sync.Mutex
-	localPath  string
-	state      atomic.Pointer[catalogState]
+	mutationMu       sync.Mutex
+	localPath        string
+	state            atomic.Pointer[catalogState]
+	withheldTrustOps sync.Map
+}
+
+// WithholdSecretScreenTrustOperation suppresses secret-screen trust in memory
+// for any provider whose stored trust was installed by operationID. Used when
+// an uncommitted approval operation cannot persist its rollback to disk so its
+// trust does not stay in force for the running process.
+func (c *ProviderCatalog) WithholdSecretScreenTrustOperation(operationID string) {
+	if c == nil {
+		return
+	}
+	if operationID = strings.TrimSpace(operationID); operationID != "" {
+		c.withheldTrustOps.Store(operationID, struct{}{})
+	}
+}
+
+func (c *ProviderCatalog) applyWithheldTrust(entry CatalogEntry) CatalogEntry {
+	if c == nil || entry.SecretScreenTrustOperation == "" {
+		return entry
+	}
+	if _, withheld := c.withheldTrustOps.Load(entry.SecretScreenTrustOperation); withheld {
+		entry.SecretScreenTrust = ""
+		entry.SecretScreenTrustOperation = ""
+	}
+	return entry
 }
 
 func (c *ProviderCatalog) currentState() *catalogState {
@@ -532,7 +557,10 @@ func (c *ProviderCatalog) Get(id string) (CatalogEntry, bool) {
 		return CatalogEntry{}, false
 	}
 	item, ok := s.entries.Get(id)
-	return cloneCatalogEntry(item.Spec), ok
+	if !ok {
+		return CatalogEntry{}, false
+	}
+	return c.applyWithheldTrust(cloneCatalogEntry(item.Spec)), true
 }
 
 // List returns live instances sorted by id.
@@ -541,7 +569,11 @@ func (c *ProviderCatalog) List() []CatalogEntry {
 	if s == nil || s.entries == nil {
 		return nil
 	}
-	return listCatalogEntries(s.entries)
+	out := listCatalogEntries(s.entries)
+	for i := range out {
+		out[i] = c.applyWithheldTrust(out[i])
+	}
+	return out
 }
 
 func listCatalogEntries(entries *catalogruntime.Catalog[CatalogEntry]) []CatalogEntry {

@@ -105,7 +105,7 @@ func TestStreamHeadAndLiveLines(t *testing.T) {
 				roots := x509.NewCertPool()
 				roots.AddCert(server.Certificate())
 				in.TLS = &ClientTLS{Roots: roots}
-				in.Timeout = 2 * time.Second
+				in.Timeout = Within(2 * time.Second)
 				in.StreamBody = func(head ResponseHead, r io.Reader) error {
 					close(headSeen)
 					if !strings.HasPrefix(head.StatusLine, fmt.Sprintf("HTTP/%d.", version)) || head.Status != 201 || !slices.Contains(head.Headers, Header{"Content-Encoding", coding}) {
@@ -230,7 +230,7 @@ func TestStreamIdleTimeout(t *testing.T) {
 			}))
 			defer server.Close()
 			in := streamRequest(server)
-			in.Timeout = time.Second
+			in.Timeout = Within(time.Second)
 			if mode != "buffered" {
 				in.StreamBody = func(_ ResponseHead, r io.Reader) error { _, err := io.Copy(io.Discard, r); return err }
 			}

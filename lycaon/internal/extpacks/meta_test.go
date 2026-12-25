@@ -562,6 +562,8 @@ func installMetaForTest(t *testing.T, source string) {
 	lockPath, err := DeviceLockPath()
 	testutil.FailErr(t, "device lock path", err)
 	desired := EmptyDesired()
+	previousDesired, _ := os.ReadFile(desiredPath)
+	previousLock, _ := os.ReadFile(lockPath)
 	if _, statErr := os.Stat(desiredPath); statErr == nil {
 		desired, err = LoadDesiredFile(desiredPath)
 		testutil.FailErr(t, "load device desired", err)
@@ -577,7 +579,10 @@ func installMetaForTest(t *testing.T, source string) {
 	testutil.FailErr(t, "encode desired", err)
 	lockData, err := EncodeLock(lock)
 	testutil.FailErr(t, "encode lock", err)
-	testutil.FailErr(t, "bind meta cache root", plan.BindCacheRoots(desiredPath, lockPath, desiredData, lockData))
+	testutil.FailErr(t, "bind meta cache root", plan.BindCacheRoots(
+		StateWrite{Path: desiredPath, Previous: previousDesired, Next: desiredData},
+		StateWrite{Path: lockPath, Previous: previousLock, Next: lockData},
+	))
 	testutil.FailErr(t, "publish meta cache root", plan.PublishCacheRoots(t.Context()))
 	testutil.FailErr(t, "write desired", os.WriteFile(desiredPath, desiredData, 0o600))
 	testutil.FailErr(t, "write lock", os.WriteFile(lockPath, lockData, 0o600))

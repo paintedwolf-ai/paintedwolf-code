@@ -194,9 +194,37 @@ func (s *Service) WithdrawProviderSecretTrust(ctx context.Context, providerID, d
 	entry.SecretScreenTrust = ""
 	entry.SecretScreenTrustOperation = ""
 	if err := s.PutProvider(ctx, entry); err != nil {
+		if operationID != "" {
+			s.Catalog.WithholdSecretScreenTrustOperation(operationID)
+			s.ResetPlanes()
+		}
 		return false, err
 	}
 	return true, nil
+}
+
+// WithdrawProviderSecretTrustByOperation withdraws any provider secret trust
+// installed by operationID, even when the approval operation's option record
+// cannot be decoded. If persisting the withdrawal fails, the trust is still
+// withheld in memory so an uncommitted approval does not leave its trust in force.
+func (s *Service) WithdrawProviderSecretTrustByOperation(ctx context.Context, operationID string) error {
+	if s == nil || s.Catalog == nil {
+		return nil
+	}
+	operationID = strings.TrimSpace(operationID)
+	if operationID == "" {
+		return nil
+	}
+	var errs []error
+	for _, entry := range s.Catalog.List() {
+		if entry.SecretScreenTrustOperation != operationID {
+			continue
+		}
+		if _, err := s.WithdrawProviderSecretTrust(ctx, entry.ID, entry.SecretDestinationID(), operationID); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // providerForTrust returns nil without error when the instance does not

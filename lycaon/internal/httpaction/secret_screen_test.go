@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -172,7 +173,7 @@ func TestSecretDestinationBindsTransportNotHostname(t *testing.T) {
 	if want := "http://" + strings.ToLower(target.Host); firstAlert.DestinationLabel != want {
 		t.Fatalf("destination label = %q, want %q", firstAlert.DestinationLabel, want)
 	}
-	if secretmatch.HTTPOrigin(target) != firstAlert.DestinationLabel {
+	if egress.HTTPOrigin(target) != firstAlert.DestinationLabel {
 		t.Fatalf("label %q does not name the resolved transport", firstAlert.DestinationLabel)
 	}
 }

@@ -292,7 +292,7 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 			opts.Output.protect(jar.Store.Values()...)
 		}
 	}
-	resp, listenerFact, err := send(ctx, deps, tctx, spec, outbound, jar, tokenJar, tokenJarReq, allowAddress, durationArg(args["timeout_ms"]), opts)
+	resp, listenerFact, err := send(ctx, deps, tctx, spec, outbound, jar, tokenJar, tokenJarReq, allowAddress, timeLimitArg(args["timeout_ms"]), opts)
 	if jar != nil {
 		opts.Output.protect(jar.Store.Changes().Values()...)
 	}
@@ -424,7 +424,7 @@ func parseRequestSpec(ctx context.Context, boundary *sandbox.Boundary, tctx tool
 func send(
 	ctx context.Context, deps Deps, tctx tools.ToolContext, spec requestSpec, outbound outboundRequest,
 	jar *secretcap.CookieJar, tokenJar *secretcap.TokenJar, tokenJarReq secretcap.TokenJarRequest,
-	allowAddress func(netip.Addr, uint16) bool, timeout time.Duration, opts ExchangeOptions,
+	allowAddress func(netip.Addr, uint16) bool, timeout outboundhttp.TimeLimit, opts ExchangeOptions,
 ) (outboundhttp.Response, *api.LoopbackListenerFact, error) {
 	var loopbackObs loopbackHopObservation
 	var headerDelivery, bodyDelivery *secretcap.PreparedDelivery
@@ -514,7 +514,7 @@ func send(
 		// A redirect carries the request's material again: a same-origin hop
 		// keeps its headers and a 307 or 308 keeps its body. A release revoked
 		// while an earlier hop ran is not replayed.
-		sameOrigin := secretmatch.HTTPOrigin(hop.URL) == secretmatch.HTTPOrigin(spec.target)
+		sameOrigin := egress.SameOrigin(hop.URL, spec.target)
 		resendsBody := strings.EqualFold(hop.Method, spec.method)
 		if !sameOrigin && !resendsBody {
 			return nil

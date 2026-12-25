@@ -14,11 +14,11 @@ func (s *Store) Clear(ctx context.Context) error {
 	}
 	// The eviction counter is plain writer-goroutine state, so reset it inside the
 	// queued op — resetting it from the caller races the writer's own increment.
-	if err := s.syncWrite(ctx, func(db *sql.DB) error {
+	if err := s.syncWrite(ctx, func(ctx context.Context, db *sql.DB) error {
 		if err := clearAllTables(ctx, db); err != nil {
 			return err
 		}
-		s.writes = 0
+		s.sinceEviction = 0
 		return nil
 	}); err != nil {
 		return err

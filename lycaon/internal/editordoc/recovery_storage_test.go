@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/backup"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/documentcore"
@@ -21,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestEditorRecoveryBackupLifecycle(t *testing.T) {
@@ -231,5 +233,34 @@ func TestRecoveryFormatProtectsUnconfirmedPriorEnvelope(t *testing.T) {
 	testutil.FailErr(t, "read protected outcome", database.QueryRowContext(ctx, "SELECT draft FROM editor_documents WHERE id=?", doc.ID).Scan(&after))
 	if after == prior {
 		t.Fatal("unverified prior bytes persisted without protection")
+	}
+}
+
+func TestPendingMutationsIsolatesDamagedRow(t *testing.T) {
+	ctx := t.Context()
+	f := newExternalFixture(t, map[string]string{"damaged.txt": "bad", "healthy.txt": "good"})
+	badDoc := f.open(t, "damaged.txt")
+	goodDoc := f.open(t, "healthy.txt")
+	for _, m := range []*Mutation{
+		{ID: "mut-bad", InputDigest: "d1", DocumentID: badDoc.ID, ProjectID: badDoc.ProjectID, FileID: badDoc.FileID, RootID: badDoc.RootID, Path: badDoc.Path, Encoding: badDoc.Encoding, EOL: badDoc.EOL, Status: MutationPrepared, Origin: api.SourceChangeOriginAgent, Content: "new-bad"},
+		{ID: "mut-good", InputDigest: "d2", DocumentID: goodDoc.ID, ProjectID: goodDoc.ProjectID, FileID: goodDoc.FileID, RootID: goodDoc.RootID, Path: goodDoc.Path, Encoding: goodDoc.Encoding, EOL: goodDoc.EOL, Status: MutationPrepared, Origin: api.SourceChangeOriginAgent, Content: ""},
+	} {
+		testutil.FailErr(t, "create mutation "+m.ID, f.store.InsertMutation(ctx, m))
+	}
+	database := f.store.db.(*db.Store)
+	blockingFile := filepath.Join(t.TempDir(), "not-a-dir")
+	testutil.FailErr(t, "create blocking file", os.WriteFile(blockingFile, []byte("x"), 0600))
+	broken := NewStoreAt(database, blockingFile)
+
+	got, err := broken.PendingMutations(ctx)
+	var itemErr *bootrecovery.ItemError
+	if !errors.As(err, &itemErr) || itemErr.Kind != bootrecovery.ItemDocument || itemErr.ID != badDoc.ID {
+		t.Fatalf("err = %v, want document item error for %s", err, badDoc.ID)
+	}
+	if len(got) != 1 || got[0].ID != "mut-good" {
+		t.Fatalf("pending mutations = %+v, want [mut-good]", got)
+	}
+	if m, mutErr := broken.Mutation(ctx, "mut-bad"); mutErr == nil || m != nil {
+		t.Fatalf("Mutation(mut-bad) = (%+v, %v), want (nil, error)", m, mutErr)
 	}
 }

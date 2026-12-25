@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/app/security"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressproxy"
+	"github.com/lycaon/lycaon/internal/hostscope"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/httpaction/httpactiontest"
 	"github.com/lycaon/lycaon/internal/llm"
@@ -326,13 +327,13 @@ func assertControlledToolRecipientControl(t *testing.T, root string, files *cred
 	testutil.FailErr(t, "parse tool recorder url", err)
 	toolPort, err := strconv.Atoi(parsedToolURL.Port())
 	testutil.FailErr(t, "parse tool recorder port", err)
-	t.Cleanup(confine.SetEgressRuleEvaluator(func(_ context.Context, _ confine.EgressCommand, _ string) confine.EgressRuleResult {
+	t.Cleanup(confine.SetEgressRuleEvaluator(func(_ context.Context, _ confine.EgressCommand, _ hostscope.Host) confine.EgressRuleResult {
 		return confine.EgressRuleResult{}
 	}))
 	confine.SetEgressPosture(confine.PostureObserve)
 	confine.SetEgressPostureResolver(func(confine.EgressCommand) confine.EgressPosture { return confine.PostureObserve })
 	confine.SetEgressResolver(func(_ context.Context, _ confine.EgressCommand, ep egressproxy.Endpoint, _ *confine.EgressDetectionCitation) bool {
-		return ep.Host == "127.0.0.1" && ep.Port == uint16(toolPort)
+		return ep.Host.String() == "127.0.0.1" && ep.Port == uint16(toolPort)
 	})
 	t.Cleanup(func() {
 		confine.SetEgressResolver(nil)

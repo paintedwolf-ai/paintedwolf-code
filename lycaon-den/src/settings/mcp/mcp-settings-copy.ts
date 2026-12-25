@@ -51,6 +51,7 @@ export const MCP_SETTINGS_COPY = {
   save: "Save",
   saveConnection: "Save connection",
   cancel: "Cancel",
+  close: "Close",
   delete: "Remove",
   connectionHeading: "Connection",
   tools: "Tools",
@@ -102,6 +103,9 @@ export const MCP_SETTINGS_COPY = {
   wireTokenToken: "Authorization: Token token=",
   wireHeader: "Named header",
   fieldCredentialHeader: "Header name",
+  fieldSignInAddresses: "Allowed sign-in addresses",
+  fieldSignInAddressesHint:
+    "One per line, for example https://login.example.com. Needed only when sign-in goes through a private address, such as a company sign-in server.",
   headerPlaceholder: "X-Api-Key",
   fieldEnv: "Env (KEY=value per line)",
   tokenConfigured: "Token configured",
@@ -110,10 +114,11 @@ export const MCP_SETTINGS_COPY = {
   signedIn: "Signed in",
   needsAuth: "Needs sign-in",
   signIn: "Sign in",
+  signInAgain: "Sign in again",
   signOut: "Sign out",
   oauthCodeTitle: "Complete sign-in",
   oauthWaitingHint:
-    "Finish signing in in your browser. This closes on its own when the provider confirms.",
+    "Finish signing in in your browser. This closes when you are signed in, or says why it did not work.",
   oauthManualToggle: "Enter the code manually",
   oauthCodeHint:
     "Only needed if the browser could not return to the app. Paste the authorization code from the redirect.",

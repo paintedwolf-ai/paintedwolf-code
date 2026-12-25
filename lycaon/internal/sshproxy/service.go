@@ -2,6 +2,7 @@ package sshproxy
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/connio"
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"io"
 	"net"
@@ -339,7 +340,7 @@ func (s *Service) handle(ctx context.Context, conn *net.UnixConn) {
 	if dial == nil {
 		s.recordAttempt(Attempt{
 			Destination:  dest,
-			Host:         ep.Host,
+			Host:         ep.Host.String(),
 			Port:         ep.Port,
 			Stage:        egressproxy.StageBrokerSetup,
 			Outcome:      confine.GitTransportCauseSetupFailed,
@@ -366,7 +367,7 @@ func (s *Service) handle(ctx context.Context, conn *net.UnixConn) {
 		}
 		s.recordAttempt(Attempt{
 			Destination:  dest,
-			Host:         ep.Host,
+			Host:         ep.Host.String(),
 			Port:         ep.Port,
 			Stage:        defaultStage(res.Stage, code),
 			Outcome:      defaultOutcome(res.Outcome, code),
@@ -387,7 +388,7 @@ func (s *Service) handle(ctx context.Context, conn *net.UnixConn) {
 	}()
 	attemptIdx := s.recordAttempt(Attempt{
 		Destination: dest,
-		Host:        ep.Host,
+		Host:        ep.Host.String(),
 		Port:        ep.Port,
 		Stage:       defaultStage(res.Stage, ReplySuccess),
 		Outcome:     confine.GitTransportCauseEstablished,
@@ -499,9 +500,7 @@ func relayStreams(ctx context.Context, client *net.UnixConn, initial []byte, ups
 				obs.observeClient(initial)
 			}
 			if _, err := upstream.Write(initial); err != nil {
-				if cw, ok := upstream.(interface{ CloseWrite() error }); ok {
-					_ = cw.CloseWrite()
-				}
+				_ = connio.CloseWrite(upstream)
 				return
 			}
 		}
@@ -510,9 +509,7 @@ func relayStreams(ctx context.Context, client *net.UnixConn, initial []byte, ups
 			onClient = obs.observeClient
 		}
 		_, _ = io.Copy(touchWriter{w: upstream, touch: touch}, touchReader{r: client, touch: touch, observe: onClient})
-		if cw, ok := upstream.(interface{ CloseWrite() error }); ok {
-			_ = cw.CloseWrite()
-		}
+		_ = connio.CloseWrite(upstream)
 	}()
 	go func() {
 		defer wg.Done()

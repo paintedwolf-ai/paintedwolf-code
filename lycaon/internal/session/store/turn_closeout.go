@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -72,11 +73,15 @@ func (t *sqlTurns) ListPendingModelOutputProjections(ctx context.Context) ([]Pen
 	if err != nil {
 		return nil, err
 	}
+	var left bootrecovery.Items
 	var out []PendingModelOutputProjection
 	for _, row := range rows {
 		output, convertErr := modelOutputFromDB(s.dataDir, row)
+		if err := left.Settled(ctx, bootrecovery.ItemChat, row.SessionID, convertErr); err != nil {
+			return nil, err
+		}
 		if convertErr != nil {
-			return nil, convertErr
+			continue
 		}
 		workerJobID, workerErr := s.queries.GetWorkerJobForTurnAttempt(ctx, output.TurnAttemptID)
 		if workerErr != nil && !db.IsNoRows(workerErr) {
@@ -84,7 +89,7 @@ func (t *sqlTurns) ListPendingModelOutputProjections(ctx context.Context) ([]Pen
 		}
 		out = append(out, PendingModelOutputProjection{Output: output, WorkerJobID: workerJobID})
 	}
-	return out, nil
+	return out, left.Err()
 }
 
 // ListUnsettledLiveDrafts names a session's live drafts whose model output never settled.

@@ -161,6 +161,7 @@ import type {
   McpProviderClass,
   McpProviderStatus,
   McpRecipeAuth,
+  McpSignInOutcome,
   McpToolLoading,
   MessageChangeOp,
   MessageDietSource,
@@ -291,6 +292,7 @@ import type {
   WakeState,
   WatchConditionKind,
   WatchGateKind,
+  WatchRunStatus,
   WatchRunWatchState,
   WebResearchCredentialSource,
   WebResearchProviderKind,
@@ -656,6 +658,7 @@ export const API_ERROR_CODE = {
   PROVIDER_SERVER_ERROR: "provider_server_error",
   THINKING_OVERRIDE_UNAVAILABLE: "thinking_override_unavailable",
   PROVIDER_REQUEST_REJECTED: "provider_request_rejected",
+  ENDPOINT_REDIRECTED: "endpoint_redirected",
   PROVIDER_UNREACHABLE: "provider_unreachable",
   PROVIDER_SILENT: "provider_silent",
   MODEL_REFUSED: "model_refused",
@@ -674,6 +677,10 @@ export const API_ERROR_CODE = {
   MCP_OAUTH_FAILED: "mcp_oauth_failed",
   MCP_OAUTH_NOT_SUPPORTED: "mcp_oauth_not_supported",
   MCP_OAUTH_REGISTRATION_REQUIRED: "mcp_oauth_registration_required",
+  MCP_SIGN_IN_ADDRESS_REFUSED: "mcp_sign_in_address_refused",
+  MCP_SIGN_IN_ADDRESS_UNKNOWN: "mcp_sign_in_address_unknown",
+  MCP_SIGN_IN_DECLINED: "mcp_sign_in_declined",
+  MCP_SIGN_IN_EXPIRED: "mcp_sign_in_expired",
   MCP_RECIPE_NOT_FOUND: "mcp_recipe_not_found",
   MCP_PERSIST_FAILED: "mcp_persist_failed",
   REMOTE_REQUIRES_HTTPS: "remote_requires_https",
@@ -2023,6 +2030,16 @@ export const MCP_RECIPE_AUTH = {
   NONE: "none",
 } as const satisfies Record<string, McpRecipeAuth>;
 
+export const MCP_SIGN_IN_OUTCOME = {
+  WAITING: "waiting",
+  SIGNED_IN: "signed_in",
+  DECLINED: "declined",
+  FAILED: "failed",
+  NOT_REDEEMED: "not_redeemed",
+  EXPIRED: "expired",
+  CANCELED: "canceled",
+} as const satisfies Record<string, McpSignInOutcome>;
+
 export const MCP_TOOL_LOADING = {
   AUTO: "auto",
   ALWAYS: "always",
@@ -2142,6 +2159,7 @@ export const NOTICE_ACTION = {
 export const NOTICE_CODE = {
   ATTACHMENT_SCANNED_NO_TEXT: "attachment_scanned_no_text",
   COORDINATOR_NOT_CONTINUED: "coordinator_not_continued",
+  ENDPOINT_REDIRECTED: "endpoint_redirected",
   GROUNDING_ESCALATED: "grounding_escalated",
   HOST_FAULT: "host_fault",
   MODEL_REFUSED: "model_refused",
@@ -3007,6 +3025,22 @@ export const WATCH_GATE_KIND = {
   FILE_CHANGE: "file_change",
   GIT_REF: "git_ref",
 } as const satisfies Record<string, WatchGateKind>;
+
+export const WATCH_RUN_STATUS = {
+  PENDING: "pending",
+  QUEUED: "queued",
+  RUNNING: "running",
+  WAITING_FOR_OWNER: "waiting_for_owner",
+  COMPLETED: "completed",
+  FAILED: "failed",
+  FENCED: "fenced",
+  CANCELED: "canceled",
+  SKIPPED_OVERLAP: "skipped_overlap",
+  SKIPPED_UNCHANGED: "skipped_unchanged",
+  SKIPPED_DAILY_CAP: "skipped_daily_cap",
+  SKIPPED_BUSY: "skipped_busy",
+  MISSED: "missed",
+} as const satisfies Record<string, WatchRunStatus>;
 
 export const WATCH_RUN_WATCH_STATE = {
   ENABLED: "enabled",

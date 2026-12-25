@@ -48,7 +48,7 @@ func TestOversizeDeleteRejectionLeavesTreeIntact(t *testing.T) {
 
 func TestDirectoryDeletesRespectQuotaAndPruneRetainedTrees(t *testing.T) {
 	h := newHarness(t, nil)
-	t.Cleanup(func() { testutil.FailErr(t, "close service", h.service.Close()) })
+	t.Cleanup(func() { testutil.FailErr(t, "close service", h.service.Close(context.Background())) })
 	// Measure the real filesystem allocation before setting this fixture
 	// quota. Moved-aside trees must be reclaimed in the background without per-file blob capture.
 
@@ -105,7 +105,7 @@ func TestRecoveryAreaHiddenFromCommandsFilesAndGitExclude(t *testing.T) {
 		"visible.txt":      "visible-line\n",
 		"secret/token.txt": "moved-aside-secret-payload\n",
 	})
-	t.Cleanup(func() { testutil.FailErr(t, "close service", h.service.Close()) })
+	t.Cleanup(func() { testutil.FailErr(t, "close service", h.service.Close(context.Background())) })
 	testutil.FailErr(t, "mkdir .git/info", os.MkdirAll(h.path(".git/info"), 0o755))
 
 	if r := h.run("", "rm", "-rf", "secret"); r.err != nil || r.result.Status != 0 || !h.absent("secret") {

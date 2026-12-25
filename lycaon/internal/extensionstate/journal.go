@@ -1,7 +1,6 @@
 package extensionstate
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -82,6 +82,7 @@ func (j *SQLJournal) setStatus(ctx context.Context, id, status string) error {
 	return err
 }
 
+// pending returns the readable operations, with an item error for each other one.
 func (j *SQLJournal) pending(ctx context.Context) ([]journalRow, error) {
 	rows, err := j.db.QueryContext(ctx,
 		pendingOperationsSQL)
@@ -89,6 +90,7 @@ func (j *SQLJournal) pending(ctx context.Context) ([]journalRow, error) {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
+	var left bootrecovery.Items
 	var out []journalRow
 	for rows.Next() {
 		var row journalRow
@@ -96,12 +98,15 @@ func (j *SQLJournal) pending(ctx context.Context) ([]journalRow, error) {
 		if err := rows.Scan(&row.ID, &row.Status, &planJSON); err != nil {
 			return nil, err
 		}
-		if err := json.Unmarshal([]byte(planJSON), &row.Op); err != nil {
-			return nil, fmt.Errorf("extension op %s plan: %w", row.ID, err)
+		planErr := json.Unmarshal([]byte(planJSON), &row.Op)
+		if err := left.Settled(ctx, bootrecovery.ItemExtension, row.ID, planErr); err != nil {
+			return nil, err
 		}
-		out = append(out, row)
+		if planErr == nil {
+			out = append(out, row)
+		}
 	}
-	return out, rows.Err()
+	return out, errors.Join(rows.Err(), left.Err())
 }
 
 // Recover settles interrupted operations before mutations are served.
@@ -109,17 +114,17 @@ func (j *SQLJournal) Recover(ctx context.Context, publisher Publisher, events Em
 	if j == nil || j.db == nil {
 		return nil
 	}
+	var left bootrecovery.Items
 	rows, err := j.pending(ctx)
-	if err != nil {
-		return err
+	if err := left.Listed(err); err != nil {
+		return errors.Join(err, left.Err())
 	}
-	var recoveryErr error
 	for _, row := range rows {
-		if err := j.resume(ctx, row, publisher, events); err != nil {
-			recoveryErr = errors.Join(recoveryErr, fmt.Errorf("recover extension op %s: %w", row.ID, err))
+		if err := left.Settled(ctx, bootrecovery.ItemExtension, row.ID, j.resume(ctx, row, publisher, events)); err != nil {
+			return err
 		}
 	}
-	return recoveryErr
+	return left.Err()
 }
 
 func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publisher, events Emitter) error {
@@ -133,19 +138,15 @@ func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publi
 		return err
 	}
 	defer release()
-	published, err := filesMatch(op)
+	published, err := statePublished(op)
 	if err != nil {
 		return err
 	}
 	if row.Status == journalPrepared && !published {
-		// Restore the recorded source state.
-		desiredErr := restoreStateFile(op.DesiredPath, stateFile{Bytes: op.PrevDesired, Missing: op.PrevDesiredGone})
-		var lockErr error
 		if strings.TrimSpace(op.LockPath) != "" {
-			lockErr = restoreStateFile(op.LockPath, stateFile{Bytes: op.PrevLock, Missing: op.PrevLockGone})
-		}
-		if err := errors.Join(desiredErr, lockErr); err != nil {
-			return err
+			if err := undoStateFile(op.LockPath, op.NextLock, stateFile{Bytes: op.PrevLock, Missing: op.PrevLockGone}); err != nil {
+				return err
+			}
 		}
 		return j.Finish(ctx, row.ID)
 	}
@@ -164,8 +165,8 @@ func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publi
 	return nil
 }
 
-// filesMatch reports whether both state files hold the staged replacements.
-func filesMatch(op Operation) (bool, error) {
+// statePublished reports whether the operation got past its last write.
+func statePublished(op Operation) (bool, error) {
 	desired, err := readCommitted(op.DesiredPath)
 	if err != nil {
 		return false, err
@@ -177,7 +178,10 @@ func filesMatch(op Operation) (bool, error) {
 			return false, err
 		}
 	}
-	return bytes.Equal(desired, op.NextDesired) && bytes.Equal(lock, op.NextLock), nil
+	return extpacks.StatePublished(
+		extpacks.NewStateChange(op.PrevDesired, op.NextDesired, desired),
+		extpacks.NewStateChange(op.PrevLock, op.NextLock, lock),
+	), nil
 }
 
 func readCommitted(path string) ([]byte, error) {

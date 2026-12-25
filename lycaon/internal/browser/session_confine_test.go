@@ -52,7 +52,6 @@ func TestLaunchHeadlessUnderBrowserConfinement(t *testing.T) {
 		return
 	}
 	requireBrowserBoundary(t)
-	admissiontest.Enable(t)
 
 	browsertest.SkipIfNoBrowser(t)
 	// No CacheDir: the host default is the shape the shipped app runs, and the
@@ -216,7 +215,6 @@ func browserPIDsForCache(cacheDir string) []int {
 // Browser confinement permits local traffic and denies public egress.
 func TestConfinedBrowserFloorReachesHostLoopback(t *testing.T) {
 	requireBrowserBoundary(t)
-	admissiontest.Enable(t)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -250,7 +248,6 @@ func TestConfinedBrowserFloorReachesHostLoopback(t *testing.T) {
 
 func TestProbeUsabilityUnderBrowserConfinement(t *testing.T) {
 	requireBrowserBoundary(t)
-	admissiontest.Enable(t)
 
 	browsertest.SkipIfNoBrowser(t)
 	testutil.FailErr(t, "probe confined browser usability", browser.ProbeUsability(
@@ -261,7 +258,6 @@ func TestProbeUsabilityUnderBrowserConfinement(t *testing.T) {
 
 func TestPoolNewPageUnderBrowserConfinement(t *testing.T) {
 	requireBrowserBoundary(t)
-	admissiontest.Enable(t)
 
 	browsertest.SkipIfNoBrowser(t)
 
@@ -279,7 +275,6 @@ func TestPoolNewPageUnderBrowserConfinement(t *testing.T) {
 // A path the read floor denies stays unreadable to the confined browser.
 func TestConfinedBrowserCannotReadDeniedFiles(t *testing.T) {
 	requireBrowserBoundary(t)
-	admissiontest.Enable(t)
 	denied := t.TempDir()
 	secret := filepath.Join(denied, "secret.html")
 	testutil.FailErr(t, "write secret", os.WriteFile(secret, []byte(`<!doctype html><title>SECRET-CONTENT</title>`), 0o600))

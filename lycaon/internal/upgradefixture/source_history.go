@@ -69,7 +69,7 @@ func SeedSourceHistory(ctx context.Context, database db.Handle, dataDir, project
 		return SourceEvidence{}, err
 	}
 	evidence := SourceEvidence{
-		CheckpointAnchorID: uuid.NewString(), CheckpointRootKey: enginepaths.ProjectKey(projectDir),
+		CheckpointAnchorID: uuid.NewString(), CheckpointRootKey: enginepaths.SavedRootKey(projectDir),
 		SourceFileID: fileID, SourceVersionID: versionID, BodySHA256: sourceblob.ContentSHA(body),
 	}
 	checkpoints := sessioncheckpoint.New(dataDir, projectDir, checkpointrefs.New(database))

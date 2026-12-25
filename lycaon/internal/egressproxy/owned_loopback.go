@@ -5,6 +5,8 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+
+	"github.com/lycaon/lycaon/internal/connio"
 )
 
 // OwnedLoopbackAuthority observes an exact live listener for this lineage under
@@ -62,8 +64,5 @@ func (c *ownedLoopbackConn) Write(data []byte) (int, error) {
 }
 
 func (c *ownedLoopbackConn) CloseWrite() error {
-	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
-		return cw.CloseWrite()
-	}
-	return nil
+	return connio.CloseWrite(c.Conn)
 }

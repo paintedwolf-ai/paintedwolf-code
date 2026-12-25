@@ -53,9 +53,11 @@ func (b *serveBuilder) wireWorkflowScanServices() error {
 	b.git.status = git.NewStatusCache(b.git.mgr)
 	releaseGitStatus := b.git.status.RegisterRepochangeObserver()
 	b.startup.resources.Track("git-status-observer", 22, func(context.Context) error { releaseGitStatus(); return nil })
+	b.startup.resources.trackReads("git-status-refreshes", b.git.status)
 	b.git.repoSets = git.NewRepoSetCache(git.DefaultStatusCacheTTL)
 	releaseRepoSets := b.git.repoSets.RegisterRepochangeObserver()
 	b.startup.resources.Track("git-repo-set-observer", 22, func(context.Context) error { releaseRepoSets(); return nil })
+	b.startup.resources.trackReads("git-repo-set-refreshes", b.git.repoSets)
 
 	snapshotStore := b.storage.SourceLedger.Snapshots
 

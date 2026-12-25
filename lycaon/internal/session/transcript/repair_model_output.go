@@ -7,26 +7,38 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// RepairPendingOutputs replays only unacknowledged immutable outputs.
+// RepairPendingOutputs replays only unacknowledged immutable outputs. A chat whose outputs cannot be
+// repaired is an item error.
 // Its work is bounded by interrupted/degraded projections, not project history.
 func (m *Service) RepairPendingOutputs(ctx context.Context) error {
+	const pageSize = 256
+	var left bootrecovery.Items
 	for {
 		pending, err := m.turnStore.ListPendingModelOutputProjections(ctx)
-		if err != nil {
-			return fmt.Errorf("list pending model output projections: %w", err)
+		if err := left.Listed(err); err != nil {
+			return errors.Join(fmt.Errorf("list pending model output projections: %w", err), left.Err())
 		}
+		settled := 0
 		for _, item := range pending {
-			if err := m.repairModelOutputProjection(ctx, item); err != nil {
+			chat := item.Output.SessionID
+			if left.Has(bootrecovery.ItemChat, chat) {
+				continue
+			}
+			if err := left.Settled(ctx, bootrecovery.ItemChat, chat, m.repairModelOutputProjection(ctx, item)); err != nil {
 				return err
 			}
+			if !left.Has(bootrecovery.ItemChat, chat) {
+				settled++
+			}
 		}
-		if len(pending) < 256 {
-			return nil
+		if more, err := left.NextPage(pageSize, len(pending), settled); !more || err != nil {
+			return errors.Join(err, left.Err())
 		}
 	}
 }

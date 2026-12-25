@@ -247,6 +247,14 @@ func connectivityFailureObservation(err error) api.ProviderConnectionTest {
 			CheckedAt: now,
 		}
 	}
+	if refused, ok := httpclient.AsRedirectRefused(err); ok {
+		return api.ProviderConnectionTest{
+			Status:    "failed",
+			Code:      api.ApiErrorCodeEndpointRedirected,
+			Message:   failure.RedirectedMessage(refused),
+			CheckedAt: now,
+		}
+	}
 	if httpclient.Unreachable(err) {
 		return api.ProviderConnectionTest{
 			Status:    "unreachable",

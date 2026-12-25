@@ -125,7 +125,7 @@ func RequiredTestDeps(t *testing.T, deps hostapi.Dependencies) hostapi.Dependenc
 		Database:          deps.Core.Database, Store: deps.Core.Store, Projects: deps.Core.Projects, Sessions: deps.Core.Sessions,
 		Settings: deps.Core.Settings, Invocations: deps.Core.Invocations, MutationGate: deps.Core.MutationGate,
 		ManagedSecrets: deps.Approvals.ManagedSecrets, SecretIgnores: deps.Approvals.SecretIgnores, SourceLedger: deps.Source.SourceLedger,
-		SourceMutations: deps.Source.SourceMutations, FileOperations: deps.Source.FileOperations,
+		SourceMutations: deps.Source.SourceMutations, FileOperations: deps.Source.FileOperations, Worktrees: deps.Source.Worktrees,
 		EditorDocuments: deps.Source.EditorDocuments, FileBriefings: deps.Source.Briefings.Files, Workflows: deps.Workflow.Workflows,
 		WorkflowRuns: deps.Workflow.WorkflowRuns, WorkflowComposer: deps.Workflow.WorkflowComposer, WorkflowPersister: deps.Workflow.WorkflowPersister,
 		Blueprints: deps.Workflow.Blueprints, ScanCoordinator: deps.Scans.ScanCoordinator, ScanCadence: deps.Scans.ScanCadence,
@@ -146,6 +146,7 @@ func RequiredTestDeps(t *testing.T, deps hostapi.Dependencies) hostapi.Dependenc
 	deps.Core.Settings, deps.Core.Invocations, deps.Core.MutationGate = fill.Settings, fill.Invocations, fill.MutationGate
 	deps.Approvals.ManagedSecrets, deps.Approvals.SecretIgnores, deps.Source.SourceLedger = fill.ManagedSecrets, fill.SecretIgnores, fill.SourceLedger
 	deps.Source.SourceMutations, deps.Source.FileOperations = fill.SourceMutations, fill.FileOperations
+	deps.Source.Worktrees = fill.Worktrees
 	if deps.Source.SourceInventory == nil {
 		deps.Source.SourceInventory = fill.SourceLedger.Inventory
 	}

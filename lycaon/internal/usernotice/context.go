@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/descriptors"
+	"github.com/lycaon/lycaon/internal/httpclient"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
@@ -128,6 +129,9 @@ func ContextFromPromptError(err error) map[string]any {
 		if e.Reason != "" {
 			out["reason"] = string(e.Reason)
 		}
+		if refused, ok := httpclient.AsRedirectRefused(e); ok && refused.Address != "" {
+			out["address"] = refused.Address
+		}
 		return out
 	}
 	if e, ok := failure.AsProviderSilent(err); ok && e != nil {
@@ -168,27 +172,7 @@ func ContextFromPromptError(err error) map[string]any {
 		}
 		return out
 	}
-	var unavailable *runstate.WorkflowVersionUnavailableError
-	if errors.As(err, &unavailable) && unavailable != nil {
-		out := map[string]any{}
-		if id := strings.TrimSpace(unavailable.WorkflowID); id != "" {
-			out["workflow_id"] = id
-		}
-		if version := strings.TrimSpace(unavailable.Version); version != "" {
-			out["version"] = version
-		}
-		return out
-	}
-	var fault hostFaultNotice
-	if errors.As(err, &fault) && fault != nil {
-		out := map[string]any{}
-		tool, callRan := fault.NoticeHostFault()
-		if tool = strings.TrimSpace(tool); tool != "" {
-			out["tool"] = tool
-		}
-		if callRan {
-			out["call_ran"] = true
-		}
+	if out, ok := promptStructuredNoticeContext(err); ok {
 		return out
 	}
 	var ceiling spendCeilingNotice
@@ -208,6 +192,33 @@ func ContextFromPromptError(err error) map[string]any {
 		out["detail"] = detail
 	}
 	return out
+}
+
+func promptStructuredNoticeContext(err error) (map[string]any, bool) {
+	var unavailable *runstate.WorkflowVersionUnavailableError
+	if errors.As(err, &unavailable) && unavailable != nil {
+		out := map[string]any{}
+		if id := strings.TrimSpace(unavailable.WorkflowID); id != "" {
+			out["workflow_id"] = id
+		}
+		if version := strings.TrimSpace(unavailable.Version); version != "" {
+			out["version"] = version
+		}
+		return out, true
+	}
+	var fault hostFaultNotice
+	if errors.As(err, &fault) && fault != nil {
+		out := map[string]any{}
+		tool, callRan := fault.NoticeHostFault()
+		if tool = strings.TrimSpace(tool); tool != "" {
+			out["tool"] = tool
+		}
+		if callRan {
+			out["call_ran"] = true
+		}
+		return out, true
+	}
+	return nil, false
 }
 
 // SpendCeilingContext is the session_spend_ceiling_reached render context an

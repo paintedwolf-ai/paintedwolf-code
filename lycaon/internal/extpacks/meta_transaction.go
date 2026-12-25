@@ -5,18 +5,22 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 )
 
 const (
 	metaTransactionPrefix = ".meta-pack-transaction-"
 	metaTransactionMarker = "transaction.json"
-	metaTransactionFormat = 1
+	metaTransactionFormat = 2
 	metaRemovalPrefix     = ".meta-pack-removal-"
+
+	// Format 1 did not record what the state files held before.
+	metaTransactionFormatWithoutPrevious = 1
 )
 
 type metaRootTransaction struct {
@@ -31,17 +35,22 @@ type metaRootTransaction struct {
 	LockHash    string `json:"lock_hash"`
 	Published   bool   `json:"published"`
 
+	PreviousDesiredHash string `json:"previous_desired_hash"`
+	PreviousLockHash    string `json:"previous_lock_hash"`
+
 	bound bool
 }
 
-func (t *metaRootTransaction) bind(desiredPath, lockPath string, desired, lock []byte) error {
+func (t *metaRootTransaction) bind(desired, lock StateWrite) error {
 	if t == nil {
 		return nil
 	}
-	t.DesiredPath = desiredPath
-	t.LockPath = lockPath
-	t.DesiredHash = contentHash(desired)
-	t.LockHash = contentHash(lock)
+	t.DesiredPath = desired.Path
+	t.LockPath = lock.Path
+	t.DesiredHash = contentHash(desired.Next)
+	t.LockHash = contentHash(lock.Next)
+	t.PreviousDesiredHash = contentHash(desired.Previous)
+	t.PreviousLockHash = contentHash(lock.Previous)
 	if err := t.writeMarker(); err != nil {
 		return err
 	}
@@ -170,26 +179,26 @@ func RecoverMetaPackTransactions(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var recoveryErr error
+	var left bootrecovery.Items
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
 		dir := filepath.Join(root, entry.Name())
 		if strings.HasPrefix(entry.Name(), metaRemovalPrefix) {
-			if err := os.RemoveAll(dir); err != nil {
-				recoveryErr = errors.Join(recoveryErr, fmt.Errorf("finalize %s: %w", entry.Name(), err))
+			if err := left.Settled(ctx, bootrecovery.ItemExtension, entry.Name(), os.RemoveAll(dir)); err != nil {
+				return err
 			}
 			continue
 		}
 		if !strings.HasPrefix(entry.Name(), metaTransactionPrefix) {
 			continue
 		}
-		if err := recoverMetaPackTransaction(ctx, root, dir); err != nil {
-			recoveryErr = errors.Join(recoveryErr, fmt.Errorf("recover %s: %w", entry.Name(), err))
+		if err := left.Settled(ctx, bootrecovery.ItemExtension, entry.Name(), recoverMetaPackTransaction(ctx, root, dir)); err != nil {
+			return err
 		}
 	}
-	return recoveryErr
+	return left.Err()
 }
 
 func recoverMetaPackTransaction(ctx context.Context, root, dir string) error {
@@ -219,7 +228,7 @@ func recoverMetaPackTransaction(ctx context.Context, root, dir string) error {
 }
 
 func validateMetaTransactionPaths(root, dir string, transaction metaRootTransaction) error {
-	if transaction.Format != metaTransactionFormat {
+	if transaction.Format != metaTransactionFormat && transaction.Format != metaTransactionFormatWithoutPrevious {
 		return fmt.Errorf("meta-pack transaction format %d is unsupported", transaction.Format)
 	}
 	wantDir, err := filepath.Abs(dir)
@@ -263,7 +272,13 @@ func (t metaRootTransaction) statePublished() (bool, error) {
 		}
 		lock = nil
 	}
-	return contentHash(desired) == t.DesiredHash && contentHash(lock) == t.LockHash, nil
+	if t.Format == metaTransactionFormatWithoutPrevious {
+		return contentHash(desired) == t.DesiredHash && contentHash(lock) == t.LockHash, nil
+	}
+	return StatePublished(
+		StateChange{Previous: t.PreviousDesiredHash, Next: t.DesiredHash, Current: contentHash(desired)},
+		StateChange{Previous: t.PreviousLockHash, Next: t.LockHash, Current: contentHash(lock)},
+	), nil
 }
 
 func contentHash(data []byte) string {

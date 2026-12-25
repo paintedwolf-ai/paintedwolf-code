@@ -25,9 +25,9 @@ func TestFileEvidenceKeepsProjectAndSessionBoundaries(t *testing.T) {
 	})
 	harvest.BindSessionProject("chat", "project")
 	growth := 0
-	harvest.OnGrowth(func(root string, _ uint64) {
-		if root != "chat" {
-			t.Errorf("growth root=%q", root)
+	harvest.OnGrowth(func(grown Growth) {
+		if grown.RootSessionID != "chat" || grown.Durable {
+			t.Errorf("growth = %+v", grown)
 		}
 		growth++
 	})

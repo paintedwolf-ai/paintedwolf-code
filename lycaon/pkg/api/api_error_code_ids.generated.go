@@ -629,6 +629,9 @@ const (
 	// ApiErrorCodeProviderRequestRejected provider returned a terminal HTTP
 	// request rejection (SSE host_error)
 	ApiErrorCodeProviderRequestRejected ApiErrorCode = "provider_request_rejected"
+	// ApiErrorCodeEndpointRedirected a provider address answered with a redirect
+	// that would take the request and its credentials elsewhere
+	ApiErrorCodeEndpointRedirected ApiErrorCode = "endpoint_redirected"
 	// ApiErrorCodeProviderUnreachable provider request never reached the
 	// configured endpoint (SSE host_error)
 	ApiErrorCodeProviderUnreachable ApiErrorCode = "provider_unreachable"
@@ -680,6 +683,18 @@ const (
 	// ApiErrorCodeMcpOauthRegistrationRequired Authorization server does not
 	// accept dynamic client registration
 	ApiErrorCodeMcpOauthRegistrationRequired ApiErrorCode = "mcp_oauth_registration_required"
+	// ApiErrorCodeMcpSignInAddressRefused an MCP server named a sign-in address
+	// nearer to this computer than itself
+	ApiErrorCodeMcpSignInAddressRefused ApiErrorCode = "mcp_sign_in_address_refused"
+	// ApiErrorCodeMcpSignInAddressUnknown an MCP server named a sign-in address
+	// whose name could not be looked up and so not checked
+	ApiErrorCodeMcpSignInAddressUnknown ApiErrorCode = "mcp_sign_in_address_unknown"
+	// ApiErrorCodeMcpSignInDeclined the person refused consent for an MCP sign-in
+	// at the provider
+	ApiErrorCodeMcpSignInDeclined ApiErrorCode = "mcp_sign_in_declined"
+	// ApiErrorCodeMcpSignInExpired an MCP sign-in got no answer from the browser
+	// in time
+	ApiErrorCodeMcpSignInExpired ApiErrorCode = "mcp_sign_in_expired"
 	// ApiErrorCodeMcpRecipeNotFound add MCP recipe targeted an id that is not in
 	// the bundled catalog
 	ApiErrorCodeMcpRecipeNotFound ApiErrorCode = "mcp_recipe_not_found"
@@ -1283,6 +1298,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeProviderServerError,
 	ApiErrorCodeThinkingOverrideUnavailable,
 	ApiErrorCodeProviderRequestRejected,
+	ApiErrorCodeEndpointRedirected,
 	ApiErrorCodeProviderUnreachable,
 	ApiErrorCodeProviderSilent,
 	ApiErrorCodeModelRefused,
@@ -1301,6 +1317,10 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeMcpOauthFailed,
 	ApiErrorCodeMcpOauthNotSupported,
 	ApiErrorCodeMcpOauthRegistrationRequired,
+	ApiErrorCodeMcpSignInAddressRefused,
+	ApiErrorCodeMcpSignInAddressUnknown,
+	ApiErrorCodeMcpSignInDeclined,
+	ApiErrorCodeMcpSignInExpired,
 	ApiErrorCodeMcpRecipeNotFound,
 	ApiErrorCodeMcpPersistFailed,
 	ApiErrorCodeRemoteRequiresHttps,
@@ -1944,6 +1964,8 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeMcpUpdateEmpty,
 		ApiErrorCodeMcpOauthNotSupported,
 		ApiErrorCodeMcpOauthRegistrationRequired,
+		ApiErrorCodeMcpSignInDeclined,
+		ApiErrorCodeMcpSignInExpired,
 		ApiErrorCodeRemoteRequiresHttps,
 		ApiErrorCodeInvalidUrl,
 		ApiErrorCodeProjectStdioForbidden,
@@ -2267,10 +2289,13 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeProviderToolCallsInProse,
 		ApiErrorCodeProviderServerError,
 		ApiErrorCodeProviderRequestRejected,
+		ApiErrorCodeEndpointRedirected,
 		ApiErrorCodeProviderUnreachable,
 		ApiErrorCodeModelCatalogRefreshFailed,
 		ApiErrorCodeMcpSyncFailed,
 		ApiErrorCodeMcpOauthFailed,
+		ApiErrorCodeMcpSignInAddressRefused,
+		ApiErrorCodeMcpSignInAddressUnknown,
 		ApiErrorCodePricingSourceInvalid,
 		ApiErrorCodePricingSourceUnreachable:
 		return 502

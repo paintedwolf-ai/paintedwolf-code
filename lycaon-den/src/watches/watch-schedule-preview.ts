@@ -1,13 +1,12 @@
-import { SCHEMA_CONSTANTS } from "../api/schema-bounds.generated.ts";
+import { SCHEMA_BOUNDS, SCHEMA_CONSTANTS } from "../api/schema-bounds.generated.ts";
 import { WATCH_CONDITION_KIND } from "../api/vocab.generated.ts";
 import type { AgentWatch, StandingWatch, WatchCondition, WatchGate } from "../api/types.ts";
-import {
-  DEFAULT_DAILY_RUN_CAP, DEFAULT_MIN_GAP_MINUTES, DEFAULT_RUN_SPEND_LIMIT_NANO_USD, WEEKDAYS,
-  isValidTimeZone, viewerTimeZone,
-} from "./watch-format.ts";
+import { WEEKDAYS, isValidTimeZone, viewerTimeZone } from "./watch-format.ts";
 import { getLocalParts, resolveLocalMinuteInZone, resolveWatchInstant } from "./watch-instant.ts";
 import { scheduleKey } from "./watch-schedule-key.ts";
 import { watchTimerSchedule } from "./watch-timer-schedule.ts";
+
+const interval = SCHEMA_BOUNDS.WatchCondition.every_minutes;
 
 export function formatRunInTimeZone(ms: number, timeZone: string): string {
   const tz = isValidTimeZone(timeZone) ? timeZone.trim() : "UTC";
@@ -54,7 +53,7 @@ export function previewNextRuns(
     if (schedule.mode === "at") {
       const ts = resolveWatchInstant(schedule.at, tz);
       if (ts !== undefined && ts > nowMs) candidates.push(ts);
-    } else if (schedule.mode === "every" && schedule.everyMinutes >= 15) {
+    } else if (schedule.mode === "every" && schedule.everyMinutes >= interval.minimum) {
       const stepMs = schedule.everyMinutes * 60_000;
       const base = Number.isFinite(anchorMs) && anchorMs > 0 ? anchorMs : nowMs;
       const elapsed = Math.max(0, nowMs - base);
@@ -141,7 +140,7 @@ function convertAgentConditionForStanding(
   if (cond.kind !== WATCH_CONDITION_KIND.TIMER) return { ...cond };
   if (cond.delay_ms != null && cond.delay_ms > 0) {
     if (opts.repeat) {
-      const mins = Math.min(10_080, Math.max(15, Math.ceil(cond.delay_ms / 60_000)));
+      const mins = Math.min(interval.maximum, Math.max(interval.minimum, Math.ceil(cond.delay_ms / 60_000)));
       return { kind: "timer", every_minutes: mins };
     }
     const dueMs = Math.max(opts.baseMs + cond.delay_ms, opts.nowMs + 60_000);
@@ -183,14 +182,14 @@ export function createBlankEditorSeed(): StandingWatchEditorSeed {
     prompt: "",
     conditions: [{ kind: "timer", every_minutes: 60 }],
     gate: null,
-    minGapMinutes: DEFAULT_MIN_GAP_MINUTES,
+    minGapMinutes: SCHEMA_CONSTANTS.DefaultWatchMinGapMinutes,
     targetKind: "new_chat",
     targetSessionId: "",
     workflowId: SCHEMA_CONSTANTS.DefaultWorkflowId,
     modelId: "",
-    runSpendLimitNanoUsd: DEFAULT_RUN_SPEND_LIMIT_NANO_USD,
+    runSpendLimitNanoUsd: SCHEMA_CONSTANTS.DefaultWatchRunSpendLimitNanoUsd,
     allowUnpriced: false,
-    dailyRunCap: DEFAULT_DAILY_RUN_CAP,
+    dailyRunCap: SCHEMA_CONSTANTS.DefaultWatchDailyRunCap,
     timeZone: viewerTimeZone(),
     changedFields: new Set(),
   };

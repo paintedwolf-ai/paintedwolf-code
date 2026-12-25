@@ -62,7 +62,7 @@ func TestProviderGateDailyCapPersisted(t *testing.T) {
 	path := t.TempDir() + "/web-index.db"
 	store, err := webindex.Open(t.Context(), path)
 	testutil.FailErr(t, "Open index", err)
-	defer func() { _ = store.Close() }()
+	defer func() { _ = store.Close(context.Background()) }()
 
 	day := "2026-07-04"
 	now := time.Date(2026, 7, 4, 12, 0, 0, 0, time.UTC)
@@ -80,7 +80,7 @@ func TestProviderGateDailyCapPersisted(t *testing.T) {
 
 	store2, err := webindex.Open(t.Context(), path)
 	testutil.FailErr(t, "reopen index", err)
-	defer func() { _ = store2.Close() }()
+	defer func() { _ = store2.Close(context.Background()) }()
 	count, err := store2.ProviderQuotaCount(ctx, "mwmbl", day)
 	testutil.FailErr(t, "ProviderQuotaCount", err)
 	if count != 2 {

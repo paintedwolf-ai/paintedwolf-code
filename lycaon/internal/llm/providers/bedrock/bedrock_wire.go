@@ -264,16 +264,20 @@ func mapConverseOutput(out *bedrockruntime.ConverseOutput) *modelcall.Completion
 	if out == nil {
 		return &modelcall.Completion{}
 	}
-	completion := &modelcall.Completion{Usage: bedrockUsage(out.Usage)}
+	completion := &modelcall.Completion{Usage: bedrockUsage(out.Usage), FinishReason: string(out.StopReason)}
 	msg, ok := out.Output.(*brtypes.ConverseOutputMemberMessage)
 	if !ok {
 		return completion
 	}
-	var content strings.Builder
+	var content, reasoning strings.Builder
 	for _, block := range msg.Value.Content {
 		switch b := block.(type) {
 		case *brtypes.ContentBlockMemberText:
 			content.WriteString(b.Value)
+		case *brtypes.ContentBlockMemberReasoningContent:
+			if text, ok := b.Value.(*brtypes.ReasoningContentBlockMemberReasoningText); ok {
+				reasoning.WriteString(aws.ToString(text.Value.Text))
+			}
 		case *brtypes.ContentBlockMemberToolUse:
 			completion.ToolCalls = append(completion.ToolCalls, api.ToolCall{
 				ID:     providerwire.NewToolCallID(),
@@ -284,6 +288,7 @@ func mapConverseOutput(out *bedrockruntime.ConverseOutput) *modelcall.Completion
 		}
 	}
 	completion.Content = content.String()
+	completion.Reasoning = reasoning.String()
 	return completion
 }
 

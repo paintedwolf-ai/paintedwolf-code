@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/hostscope"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -51,7 +52,7 @@ func TestDoProviderHTTPHostAskSurvivesShortTimeout(t *testing.T) {
 		}
 	})
 	t.Cleanup(func() { confine.SetEgressResolver(nil) })
-	confine.SetEgressRuleEvaluator(func(context.Context, confine.EgressCommand, string) confine.EgressRuleResult {
+	confine.SetEgressRuleEvaluator(func(context.Context, confine.EgressCommand, hostscope.Host) confine.EgressRuleResult {
 		return confine.EgressRuleResult{Effect: confine.EgressRuleAsk, Pattern: "provider.test"}
 	})
 	t.Cleanup(func() { confine.SetEgressRuleEvaluator(nil) })
@@ -170,8 +171,8 @@ func TestEgressGateRaisesUnderAttribution(t *testing.T) {
 	var asked atomic.Int32
 	release := confine.SetEgressResolver(func(_ context.Context, cmd confine.EgressCommand, ep egressproxy.Endpoint, _ *confine.EgressDetectionCitation) bool {
 		asked.Add(1)
-		if cmd.SessionID != "sess-1" || ep.Host != "api.example.test" {
-			t.Fatalf("unexpected ask cmd=%+v host=%s", cmd, ep.Host)
+		if cmd.SessionID != "sess-1" || ep.Host.String() != "api.example.test" {
+			t.Fatalf("unexpected ask cmd=%+v host=%s", cmd, ep.Host.String())
 		}
 		return true
 	})

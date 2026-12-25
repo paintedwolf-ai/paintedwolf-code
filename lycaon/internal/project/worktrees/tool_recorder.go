@@ -75,7 +75,11 @@ func (r *ToolUsageRecorder) ResolvePathCheckout(projectID, targetPath string) (t
 	if r == nil || r.Inventory == nil {
 		return tools.ResolvedCheckoutPath{}, false
 	}
-	ctx := r.Inventory.baseCtx
+	ctx, finish, err := r.Inventory.work.Begin(context.Background())
+	if err != nil {
+		return tools.ResolvedCheckoutPath{}, false
+	}
+	defer finish()
 	projectID = strings.TrimSpace(projectID)
 	targetPath = strings.TrimSpace(targetPath)
 	if projectID == "" || targetPath == "" {

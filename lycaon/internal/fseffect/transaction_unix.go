@@ -82,7 +82,7 @@ func openReplacementParent(req ReplaceRequest) (*openedParent, error) {
 	}
 	if req.ExpectedParentIdentity != "" {
 		actual, err := parentDirectoryIdentity(parent)
-		if err != nil || actual != req.ExpectedParentIdentity {
+		if err != nil || !fspath.SameEntryAcrossRestart(req.ExpectedParentIdentity, actual) {
 			parent.close()
 			return nil, ErrPredicateChanged
 		}

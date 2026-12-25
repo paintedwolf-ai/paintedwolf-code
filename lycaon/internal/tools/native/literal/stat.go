@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -83,9 +84,9 @@ func groupName(id uint32) string {
 // quotedName is GNU's %N: the name, shell-quoted when it needs quoting, with
 // a link's target.
 func quotedName(e statEntry) string {
-	name := statQuote(e.name)
+	name := nativeutility.ShellEscape(e.name)
 	if typeLetter(e.st.Mode) == 'l' {
-		name += " -> " + statQuote(e.target)
+		name += " -> " + nativeutility.ShellEscape(e.target)
 	}
 	return name
 }

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/httpclient"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -77,7 +78,7 @@ func ExhaustedHTTPError(providerID, model string, status, attempts int, formatte
 			Detail:     formatted.Error(),
 		}
 	default:
-		if status >= http.StatusBadRequest && status <= 499 {
+		if status >= http.StatusMultipleChoices && status <= 499 {
 			return &ProviderRequestRejectedError{ProviderID: providerID, Model: model, Status: status, Cause: formatted}
 		}
 		if status >= http.StatusInternalServerError && status <= 599 {
@@ -136,6 +137,9 @@ func (e *ProviderRequestRejectedError) Unwrap() error { return e.Cause }
 func (e *ProviderRequestRejectedError) NoticeCode() wire.NoticeCode {
 	if _, ok := failure.AsProviderContextTooSmall(e); ok {
 		return wire.NoticeCodeProviderContextTooSmall
+	}
+	if _, ok := httpclient.AsRedirectRefused(e); ok {
+		return wire.NoticeCodeEndpointRedirected
 	}
 	return wire.NoticeCodeProviderRequestRejected
 }

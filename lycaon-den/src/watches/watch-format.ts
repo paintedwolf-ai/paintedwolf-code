@@ -1,4 +1,4 @@
-import { WATCH_CONDITION_KIND } from "../api/vocab.generated.ts";
+import { WATCH_CONDITION_KIND, WATCH_RUN_STATUS } from "../api/vocab.generated.ts";
 import { LycaonApiError } from "../api/http.ts";
 import { watchTimerSchedule } from "./watch-timer-schedule.ts";
 import type {
@@ -7,10 +7,6 @@ import type {
   WatchCondition,
   WatchRun,
 } from "../api/types.ts";
-
-export const DEFAULT_RUN_SPEND_LIMIT_NANO_USD = 2_000_000_000;
-export const DEFAULT_DAILY_RUN_CAP = 8;
-export const DEFAULT_MIN_GAP_MINUTES = 15;
 
 export type Day = WatchCalendarSchedule["days"][number];
 export type Weekday = Exclude<Day, "every_day" | "weekdays">;
@@ -207,31 +203,31 @@ export function formatStandingStateLabel(
 
 export function formatWatchRunStatus(status: WatchRun["status"], reservedAt?: string): string {
   switch (status) {
-    case "pending":
+    case WATCH_RUN_STATUS.PENDING:
       return "Pending";
-    case "queued":
+    case WATCH_RUN_STATUS.QUEUED:
       return reservedAt ? "Starting" : "Queued";
-    case "running":
+    case WATCH_RUN_STATUS.RUNNING:
       return "Running";
-    case "waiting_for_owner":
+    case WATCH_RUN_STATUS.WAITING_FOR_OWNER:
       return "Waiting on approval";
-    case "completed":
+    case WATCH_RUN_STATUS.COMPLETED:
       return "Completed";
-    case "failed":
+    case WATCH_RUN_STATUS.FAILED:
       return "Failed";
-    case "fenced":
+    case WATCH_RUN_STATUS.FENCED:
       return "Spend limit reached";
-    case "canceled":
+    case WATCH_RUN_STATUS.CANCELED:
       return "Canceled";
-    case "skipped_overlap":
+    case WATCH_RUN_STATUS.SKIPPED_OVERLAP:
       return "Skipped · prior run active";
-    case "skipped_unchanged":
+    case WATCH_RUN_STATUS.SKIPPED_UNCHANGED:
       return "Skipped · gate unchanged";
-    case "skipped_daily_cap":
+    case WATCH_RUN_STATUS.SKIPPED_DAILY_CAP:
       return "Skipped · daily cap reached";
-    case "skipped_busy":
+    case WATCH_RUN_STATUS.SKIPPED_BUSY:
       return "Skipped · target chat busy";
-    case "missed":
+    case WATCH_RUN_STATUS.MISSED:
       return "Missed while closed";
   }
 }

@@ -131,6 +131,10 @@ def _pw_install_http_bridge(bridge_path, max_body_bytes):
     _orig_import = builtins.__import__
     _patched = [False]
 
+    def _timeout_ms(seconds):
+        # The host reads 0 as no limit given, and shortens a limit that is too long.
+        return max(1, int(min(seconds * 1000, 2**53)))
+
     def _call_bridge(payload_obj):
         raw_req = json.dumps(payload_obj).encode("utf-8")
         with open(bridge_path, "r+b", buffering=0) as _bfd:
@@ -241,11 +245,11 @@ def _pw_install_http_bridge(bridge_path, max_body_bytes):
                     elif raw_body:
                         payload["body_base64"] = base64.b64encode(raw_body).decode("ascii")
                 if isinstance(timeout, (int, float)) and timeout > 0:
-                    payload["timeout_ms"] = int(timeout * 1000)
+                    payload["timeout_ms"] = _timeout_ms(timeout)
                 elif isinstance(timeout, tuple) and timeout:
                     vals = [t for t in timeout if isinstance(t, (int, float)) and t > 0]
                     if vals:
-                        payload["timeout_ms"] = int(max(vals) * 1000)
+                        payload["timeout_ms"] = _timeout_ms(max(vals))
 
                 resp_data = _call_bridge(payload)
                 error = _bridge_error(resp_data)

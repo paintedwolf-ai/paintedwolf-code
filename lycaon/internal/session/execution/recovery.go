@@ -2,16 +2,20 @@ package execution
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/store"
+	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -24,37 +28,51 @@ func (m *Recovery) RecoverOrphanedTurns(ctx context.Context) error {
 	if m == nil || (m.sessionStore == nil) {
 		return nil
 	}
-	if err := m.transcript.RepairPendingOutputs(ctx); err != nil {
-		return err
+	var left bootrecovery.Items
+	if err := left.Listed(m.transcript.RepairPendingOutputs(ctx)); err != nil {
+		return errors.Join(err, left.Err())
 	}
 	recovering, err := m.turnStore.RecoverTurns(ctx)
-	if err != nil {
-		return err
+	if err := left.Listed(err); err != nil {
+		return errors.Join(err, left.Err())
 	}
-	if err := m.withdrawUnsettledDrafts(ctx, recovering); err != nil {
-		return err
+	for _, turn := range recovering {
+		if err := left.Settled(ctx, bootrecovery.ItemChat, turn.SessionID, m.transcript.WithdrawUnsettledDrafts(ctx, turn.SessionID)); err != nil {
+			return err
+		}
 	}
 	if _, err := m.turnStore.SettleAbandonedTurnClocks(ctx); err != nil {
-		return err
+		if err := left.Listed(err); err != nil {
+			return errors.Join(err, left.Err())
+		}
 	}
+	// A chat that stays busy is tried once.
+	tried := make(map[string]struct{})
 	for {
 		sessionIDs, err := m.sessionStore.ListBusySessionIDs(ctx, sessionRecoveryPageSize)
 		if err != nil {
-			return err
+			return errors.Join(err, left.Err())
 		}
+		settled := 0
 		for _, sessionID := range sessionIDs {
-			if err := m.idleInterruptedSession(ctx, sessionID); err != nil {
+			if _, again := tried[sessionID]; again {
+				continue
+			}
+			tried[sessionID] = struct{}{}
+			settleErr := m.idleInterruptedSession(ctx, sessionID)
+			if err := left.Settled(ctx, bootrecovery.ItemChat, sessionID, settleErr); err != nil {
 				return err
 			}
+			if settleErr == nil {
+				settled++
+			}
 		}
-		if len(sessionIDs) < sessionRecoveryPageSize {
-			return nil
+		if more, err := left.NextPage(sessionRecoveryPageSize, len(sessionIDs), settled); !more || err != nil {
+			return errors.Join(err, left.Err())
 		}
 	}
 }
 
-// withdrawUnsettledDrafts is idempotent, so a session with several
-// recovering turns is simply visited again.
 func (m *Recovery) withdrawUnsettledDrafts(ctx context.Context, recovering []store.Turn) error {
 	for _, turn := range recovering {
 		if err := m.transcript.WithdrawUnsettledDrafts(ctx, turn.SessionID); err != nil {
@@ -70,9 +88,13 @@ func (m *Recovery) RecoverOrphanedTurnsForSession(ctx context.Context, sessionID
 	if m == nil || (m.sessionStore == nil) || sessionID == "" {
 		return nil
 	}
-	// Global repair visits only unacknowledged projections.
-	if err := m.transcript.RepairPendingOutputs(ctx); err != nil {
+	// Global repair visits only unacknowledged projections. Another chat's do not concern this one.
+	var left bootrecovery.Items
+	if err := left.Listed(m.transcript.RepairPendingOutputs(ctx)); err != nil {
 		return err
+	}
+	if left.Has(bootrecovery.ItemChat, sessionID) {
+		return left.Err()
 	}
 	recovering, err := m.turnStore.RecoverTurnsForSession(ctx, sessionID)
 	if err != nil {
@@ -132,33 +154,53 @@ func (m *Recovery) ReconcileToolResults(ctx context.Context, sessionID string) e
 }
 
 func (m *Recovery) recoverUnansweredPages(ctx context.Context, list func(context.Context) ([]invocation.UnansweredReceipt, error)) error {
+	var left bootrecovery.Items
 	for {
 		pending, err := list(ctx)
-		if err != nil {
-			return err
+		if err := left.Listed(err); err != nil {
+			return errors.Join(err, left.Err())
 		}
 		bySession := make(map[string][]api.Message)
 		order := make([]string, 0)
 		for _, item := range pending {
+			if left.Has(bootrecovery.ItemChat, item.SessionID) {
+				continue
+			}
+			msg, err := m.unansweredToolMessage(ctx, item)
+			if err != nil {
+				if err := left.Settled(ctx, bootrecovery.ItemChat, item.SessionID, err); err != nil {
+					return err
+				}
+				continue
+			}
 			if _, seen := bySession[item.SessionID]; !seen {
 				order = append(order, item.SessionID)
 			}
-			bySession[item.SessionID] = append(bySession[item.SessionID], m.unansweredToolMessage(ctx, item))
+			bySession[item.SessionID] = append(bySession[item.SessionID], msg)
 		}
+		settled := 0
 		for _, sessionID := range order {
-			if err := m.transcript.AppendPlain(ctx, sessionID, bySession[sessionID]...); err != nil {
+			if left.Has(bootrecovery.ItemChat, sessionID) {
+				continue
+			}
+			appendErr := m.transcript.AppendPlain(ctx, sessionID, bySession[sessionID]...)
+			if err := left.Settled(ctx, bootrecovery.ItemChat, sessionID, appendErr); err != nil {
 				return err
 			}
+			if appendErr == nil {
+				settled += len(bySession[sessionID])
+			}
 		}
-		if len(pending) < sessionRecoveryPageSize {
-			return nil
+		if more, err := left.NextPage(sessionRecoveryPageSize, len(pending), settled); !more || err != nil {
+			return errors.Join(err, left.Err())
 		}
 	}
 }
 
 // unansweredToolMessage projects the receipt's recorded outcome. An interrupted
-// owner left no outcome; a settled refusal keeps only its code.
-func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.UnansweredReceipt) api.Message {
+// owner left no outcome; a settled refusal keeps only its code. A picture the
+// call stored comes back with it.
+func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.UnansweredReceipt) (api.Message, error) {
 	rec := item.Receipt
 	var toolResult *api.ToolResult
 	if rec.Status == api.InvocationStatusInterrupted {
@@ -174,13 +216,20 @@ func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.Un
 	toolResult.ToolCallID = rec.ToolCallID
 	toolResult.AssistantMessageID = item.AssistantMessageID
 	toolResult.Invocation = &rec
+	if m.pictures != nil {
+		content, err := visual.AttachStoredPicture(ctx, m.pictures, sessiontree.RootID(ctx, m.sessionStore, item.SessionID), item.SessionID, rec.StartedAt, toolResult)
+		if err != nil {
+			return api.Message{}, fmt.Errorf("find the picture of call %s: %w", rec.ToolCallID, err)
+		}
+		toolResult.Content = content
+	}
 	return api.Message{
 		ID:         uuid.NewString(),
 		Role:       api.MessageRoleTool,
 		Content:    toolResult.Content,
 		ToolResult: toolResult,
 		CreatedAt:  time.Now().UTC(),
-	}
+	}, nil
 }
 
 // storedCode resolves a persisted receipt's failure code against the

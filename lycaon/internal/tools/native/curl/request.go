@@ -2,10 +2,12 @@ package curl
 
 import (
 	"io"
+	"math"
 	"net/url"
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -145,7 +147,7 @@ func (inv *invocation) buildRequestArgs(cookieHeader string) (map[string]any, er
 		args["redirects"] = "none"
 	}
 	if o.maxTime > 0 {
-		args["timeout_ms"] = float64(o.maxTime.Milliseconds())
+		args["timeout_ms"] = math.Ceil(float64(o.maxTime) / float64(time.Millisecond))
 	}
 	if o.unixSocket != "" {
 		args["unix_socket"] = o.unixSocket

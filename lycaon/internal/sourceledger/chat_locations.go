@@ -105,7 +105,7 @@ func (l ChatLocation) Available() bool {
 		return false
 	}
 	identity, err := projectroot.OutsideDirectoryIdentity(l.Directory())
-	return err == nil && identity == l.AnchorIdentity
+	return err == nil && fspath.SameEntryAcrossRestart(l.AnchorIdentity, identity)
 }
 
 func chatLocationFromRow(row db.SourceChatLocations) ChatLocation {

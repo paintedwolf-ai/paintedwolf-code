@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/desktoptrash"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -23,18 +24,18 @@ func (s *SourceMutationService) Recover(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
+	var left bootrecovery.Items
 	rows, err := s.Journal.pending(ctx)
-	if err != nil {
-		return err
+	if err := left.Listed(err); err != nil {
+		return errors.Join(err, left.Err())
 	}
-	var recoveryErr error
 	for _, row := range rows {
-		if err := s.recoverOne(ctx, row, memory); err != nil {
-			recoveryErr = errors.Join(recoveryErr, fmt.Errorf("recover source mutation %s: %w", row.ID, err))
+		if err := left.Settled(ctx, bootrecovery.ItemFileChange, row.ID, s.recoverOne(ctx, row, memory)); err != nil {
+			return err
 		}
 	}
 	scheduleReclamation(s)
-	return errors.Join(recoveryErr, s.WaitReclamation(ctx))
+	return errors.Join(left.Err(), s.WaitReclamation(ctx))
 }
 
 func (s *SourceMutationService) recoverOne(ctx context.Context, row *sourceMutationRow, memory sourceeffect.Memory) error {

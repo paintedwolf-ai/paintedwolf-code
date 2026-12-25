@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolapproval"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -22,11 +24,15 @@ import (
 type memCause struct {
 	read briefing.CausalRead
 	refs chan briefing.ActionRef
+	hold func(context.Context)
 }
 
-func (m memCause) ReadActionCause(_ context.Context, ref briefing.ActionRef) (briefing.CausalRead, error) {
+func (m memCause) ReadActionCause(ctx context.Context, ref briefing.ActionRef) (briefing.CausalRead, error) {
 	if m.refs != nil {
 		m.refs <- ref
+	}
+	if m.hold != nil {
+		m.hold(ctx)
 	}
 	return m.read, nil
 }
@@ -69,29 +75,15 @@ type checkpointEvent struct{ text string }
 
 type patchCapture struct {
 	events   chan checkpointEvent
+	patchErr error
 	resolved bool
 }
 
 func newPatchCapture() *patchCapture { return &patchCapture{events: make(chan checkpointEvent, 4)} }
 
-func (p *patchCapture) next(t *testing.T) checkpointEvent {
-	t.Helper()
-	var expired <-chan time.Time
-	if deadline, ok := t.Deadline(); ok {
-		expired = time.After(time.Until(deadline) - 5*time.Second)
-	}
-	select {
-	case event := <-p.events:
-		return event
-	case <-expired:
-		t.Fatal("checkpoint was never patched or cleared")
-		return checkpointEvent{}
-	}
-}
-
 func (p *patchCapture) PatchPendingToolApprovalAIRationale(_ context.Context, _, text, _ string) (bool, error) {
 	p.events <- checkpointEvent{text: text}
-	return !p.resolved, nil
+	return !p.resolved && p.patchErr == nil, p.patchErr
 }
 func (p *patchCapture) ClearPendingToolApprovalAIRationale(context.Context, string) error {
 	p.events <- checkpointEvent{}
@@ -150,7 +142,8 @@ func newHarness(t *testing.T, generator briefing.Generator) harness {
 	h := harness{scheduler: scheduler, caps: newPatchCapture(), pins: pinLog{pins: make(chan string, 4)}}
 	h.deps = toolhost.ApprovalRationaleDeps{
 		Cause: memCause{read: cause()}, Engine: briefing.NewEngine(scheduler, briefingstore.NewStore(database, t.TempDir()), generator, router, nil),
-		Router: router, Pins: h.pins, Checkpoints: h.caps,
+		Scheduler: scheduler,
+		Router:    router, Pins: h.pins, Checkpoints: h.caps,
 	}
 	return h
 }
@@ -168,6 +161,20 @@ func cause() briefing.CausalRead {
 	return briefing.CausalRead{Found: true, OutputID: "out", Prose: "SUPPLIED_PROSE", IntentID: "u1", Intent: "SUPPLIED_INTENT",
 		Reasoning: briefing.ReasoningRead{Present: true, TextChars: 18, Tail: "SUPPLIED_REASONING"}, CallsInOutput: 1,
 		Results: []briefing.ResultExcerpt{{Tool: "read", Outcome: "success", Content: "SUPPLIED_RESULT"}}}
+}
+
+// next returns the card's next event. Every end of an explanation reaches the
+// card before the scheduler is idle.
+func (h harness) next(t *testing.T) checkpointEvent {
+	t.Helper()
+	h.scheduler.Wait(t.Context())
+	select {
+	case event := <-h.caps.events:
+		return event
+	default:
+		t.Fatal("the card kept its slot: neither patched nor cleared")
+		return checkpointEvent{}
+	}
 }
 
 // settledPin returns the pin, if any, once the generation job has finished.
@@ -188,7 +195,7 @@ func TestApprovalRationalePatchesOneSentenceFromLiveEvidence(t *testing.T) {
 	h.deps.Cause = memCause{read: cause(), refs: refs}
 	h.deps.Workers, h.deps.Progress, h.deps.Root = memWorkers{task: &api.WorkerTask{Brief: "SUPPLIED_BRIEF"}}, memProgress{rows: []progress.Row{{ID: "p1", State: progress.ProgressStatePending, Label: "SUPPLIED_STEP"}}}, rootID{}
 	toolhost.NewApprovalRationaleAttacher(h.deps).AttachAsync(context.Background(), attachRequest("chk"))
-	if got := h.caps.next(t).text; got != "Pushes the branch the user asked to ship." {
+	if got := h.next(t).text; got != "Pushes the branch the user asked to ship." {
 		t.Fatalf("patched %q", got)
 	}
 	if pin := h.settledPin(); !strings.HasPrefix(pin, testdbseed.DefaultProjectID+"/chk/") || len(pin) == len(testdbseed.DefaultProjectID+"/chk/") {
@@ -213,9 +220,9 @@ func TestApprovalRationaleReusesStoredResultForEqualEvidence(t *testing.T) {
 	h := newHarness(t, generator)
 	attacher := toolhost.NewApprovalRationaleAttacher(h.deps)
 	attacher.AttachAsync(context.Background(), attachRequest("first"))
-	first := h.caps.next(t).text
+	first := h.next(t).text
 	attacher.AttachAsync(context.Background(), attachRequest("second"))
-	if second := h.caps.next(t).text; second != first || len(generator.calls()) != 1 {
+	if second := h.next(t).text; second != first || len(generator.calls()) != 1 {
 		t.Fatalf("equal evidence cost another call: %q then %q, %d calls", first, second, len(generator.calls()))
 	}
 }
@@ -224,7 +231,7 @@ func TestApprovalRationaleOnASettledCardIsNotPinned(t *testing.T) {
 	h := newHarness(t, &scriptedGenerator{out: "Pushes the branch."})
 	h.caps.resolved = true
 	toolhost.NewApprovalRationaleAttacher(h.deps).AttachAsync(context.Background(), attachRequest("chk"))
-	h.caps.next(t)
+	h.next(t)
 	if pin := h.settledPin(); pin != "" {
 		t.Fatalf("a card that never showed the sentence pinned it: %s", pin)
 	}
@@ -233,12 +240,39 @@ func TestApprovalRationaleOnASettledCardIsNotPinned(t *testing.T) {
 func TestApprovalRationaleClearsTheSlotWhenOutputIsUnusable(t *testing.T) {
 	h := newHarness(t, &scriptedGenerator{out: "  **  "})
 	toolhost.NewApprovalRationaleAttacher(h.deps).AttachAsync(context.Background(), attachRequest("chk"))
-	if event := h.caps.next(t); event.text != "" {
+	if event := h.next(t); event.text != "" {
 		t.Fatalf("unusable output patched %q", event.text)
 	}
 }
 
-func TestApprovalRationaleDisabledTouchesNothing(t *testing.T) {
+func TestApprovalRationaleClearsTheSlotWhenItsAttemptIsCooling(t *testing.T) {
+	generator := &scriptedGenerator{out: "  **  "}
+	h := newHarness(t, generator)
+	attacher := toolhost.NewApprovalRationaleAttacher(h.deps)
+	attacher.AttachAsync(t.Context(), attachRequest("chk"))
+	if event := h.next(t); event.text != "" {
+		t.Fatalf("unusable output patched %q", event.text)
+	}
+	calls := len(generator.calls())
+	attacher.AttachAsync(t.Context(), attachRequest("chk"))
+	if event := h.next(t); event.text != "" || len(generator.calls()) != calls {
+		t.Fatalf("a cooling attempt answered %+v after %d calls, want a clear without a call", event, len(generator.calls()))
+	}
+}
+
+func TestApprovalRationaleClearsTheSlotWhenTheCardRefusesTheSentence(t *testing.T) {
+	h := newHarness(t, &scriptedGenerator{out: "Pushes the reviewed commit."})
+	h.caps.patchErr = context.Canceled
+	toolhost.NewApprovalRationaleAttacher(h.deps).AttachAsync(t.Context(), attachRequest("chk"))
+	if event := h.next(t); event.text == "" {
+		t.Fatal("the sentence was never offered to the card")
+	}
+	if event := h.next(t); event.text != "" {
+		t.Fatalf("the card was patched again instead of cleared: %q", event.text)
+	}
+}
+
+func TestApprovalRationaleDisabledClearsWithoutACall(t *testing.T) {
 	generator := &scriptedGenerator{out: "Unused."}
 	h := newHarness(t, generator)
 	h.deps.EnabledFn = func() bool { return false }
@@ -247,10 +281,8 @@ func TestApprovalRationaleDisabledTouchesNothing(t *testing.T) {
 		t.Fatal("Enabled ignored the setting")
 	}
 	attacher.AttachAsync(context.Background(), attachRequest("chk"))
-	select {
-	case event := <-h.caps.events:
-		t.Fatalf("disabled attacher touched the checkpoint: %+v", event)
-	default:
+	if event := h.next(t); event.text != "" {
+		t.Fatalf("disabled attacher explained the card: %q", event.text)
 	}
 	if len(generator.calls()) != 0 {
 		t.Fatal("disabled attacher called the model")
@@ -260,5 +292,32 @@ func TestApprovalRationaleDisabledTouchesNothing(t *testing.T) {
 func TestApprovalRationaleNeedsTheEngine(t *testing.T) {
 	if toolhost.NewApprovalRationaleAttacher(toolhost.ApprovalRationaleDeps{Cause: memCause{}, Checkpoints: newPatchCapture()}) != nil {
 		t.Fatal("an attacher without an engine reserves slots it cannot fill")
+	}
+}
+
+func TestStoppingBriefingsEndsAnApprovalEvidenceRead(t *testing.T) {
+	generator := &scriptedGenerator{out: "Unused."}
+	h := newHarness(t, generator)
+	entered := make(chan struct{}, 1)
+	var ended atomic.Bool
+	h.deps.Cause = memCause{read: cause(), hold: func(ctx context.Context) {
+		entered <- struct{}{}
+		<-ctx.Done()
+		ended.Store(true)
+	}}
+	attacher := toolhost.NewApprovalRationaleAttacher(h.deps)
+	attacher.AttachAsync(t.Context(), attachRequest("chk"))
+	testutil.Receive(t, "the evidence read starts", entered)
+	h.scheduler.Stop()
+	h.scheduler.Wait(t.Context())
+	if !ended.Load() {
+		t.Fatal("the evidence read was still running when the briefings had stopped")
+	}
+	if event := h.next(t); event.text != "" {
+		t.Fatalf("a stopped read explained the card: %q", event.text)
+	}
+	attacher.AttachAsync(t.Context(), attachRequest("later"))
+	if event := h.next(t); event.text != "" || len(generator.calls()) != 0 {
+		t.Fatalf("a card raised after the stop kept its slot: %+v", event)
 	}
 }

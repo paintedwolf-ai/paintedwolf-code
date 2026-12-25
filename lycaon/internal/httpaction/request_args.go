@@ -269,15 +269,19 @@ func hasHeader(headers []outboundhttp.Header, name string) bool {
 	return false
 }
 
-func durationArg(raw any) time.Duration {
+func timeLimitArg(raw any) outboundhttp.TimeLimit {
+	var millis float64
 	switch value := raw.(type) {
 	case float64:
-		return time.Duration(value) * time.Millisecond
+		millis = value
 	case int:
-		return time.Duration(value) * time.Millisecond
+		millis = float64(value)
 	case int64:
-		return time.Duration(value) * time.Millisecond
+		millis = float64(value)
 	default:
-		return outboundhttp.DefaultTimeout
+		return outboundhttp.TimeLimit{}
 	}
+	// A larger value would overflow a duration and read as a limit used up.
+	millis = min(millis, float64(outboundhttp.MaxTimeout/time.Millisecond))
+	return outboundhttp.Within(time.Duration(millis * float64(time.Millisecond)))
 }

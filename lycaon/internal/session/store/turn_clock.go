@@ -3,10 +3,12 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -108,20 +110,27 @@ func (t *sqlTurns) LatestTurnClock(ctx context.Context, sessionID string) (TurnC
 // SettleAbandonedTurnClocks pauses clocks left running by process loss.
 func (t *sqlTurns) SettleAbandonedTurnClocks(ctx context.Context) (int, error) {
 	s := t.core
+	var left bootrecovery.Items
 	settled := 0
 	for {
 		rows, err := s.queries.ListRunningTurnClocks(ctx)
 		if err != nil {
-			return settled, err
+			return settled, errors.Join(err, left.Err())
 		}
+		before := settled
 		for _, row := range rows {
-			if err := settleAbandonedTurnClock(ctx, s, row); err != nil {
+			if left.Has(bootrecovery.ItemChat, row.SessionID) {
+				continue
+			}
+			if err := left.Settled(ctx, bootrecovery.ItemChat, row.SessionID, settleAbandonedTurnClock(ctx, s, row)); err != nil {
 				return settled, err
 			}
-			settled++
+			if !left.Has(bootrecovery.ItemChat, row.SessionID) {
+				settled++
+			}
 		}
-		if len(rows) < abandonedTurnClockPageSize {
-			return settled, nil
+		if more, err := left.NextPage(abandonedTurnClockPageSize, len(rows), settled-before); !more || err != nil {
+			return settled, errors.Join(err, left.Err())
 		}
 	}
 }

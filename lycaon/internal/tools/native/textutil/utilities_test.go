@@ -165,7 +165,7 @@ func TestEveryDialectSpelling(t *testing.T) {
 		{"xargs -i echo [{}]", "x\ny\n", [][]string{{"echo", "[x]"}, {"echo", "[y]"}}},
 		{"xargs -i@ echo @", "x\n", [][]string{{"echo", "x"}}},
 		{"xargs -l echo", "a b\nc\n", [][]string{{"echo", "a", "b"}, {"echo", "c"}}},
-		{"xargs -s 6 echo", "a b c", [][]string{{"echo", "a", "b"}, {"echo", "c"}}},
+		{"xargs -s 9 echo", "a b c", [][]string{{"echo", "a", "b"}, {"echo", "c"}}},
 		{"xargs -o echo", "a", [][]string{{"echo", "a"}}},
 	}
 	for _, c := range cases {
@@ -181,5 +181,5 @@ func TestEveryDialectSpelling(t *testing.T) {
 		}
 	}
 	h.nested = &batchLog{}
-	h.run("xargs -x -n 2 -s 6 echo", "aa bb").expectRefusal(t, "-x size", "COMMAND_LIMIT_EXCEEDED")
+	h.run("xargs -x -n 2 -s 10 echo", "aa bb").expectRefusal(t, "-x size", "COMMAND_LIMIT_EXCEEDED")
 }

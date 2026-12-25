@@ -1,6 +1,7 @@
 package bialy_test
 
 import (
+	"context"
 	"errors"
 	"math"
 	"os"
@@ -22,7 +23,7 @@ func TestBialyStartupHoldsAdmissionUntilHelloOrReap(t *testing.T) {
 	body := "#!/bin/sh\ntouch '" + marker + "'\nwhile IFS= read -r ignored; do :; done\n"
 	testutil.FailErr(t, "install loading engine", os.WriteFile(cfg.Binary, []byte(body), 0o755))
 	client := bialy.New(cfg)
-	t.Cleanup(func() { _ = client.Close() })
+	t.Cleanup(func() { _ = client.Close(context.Background()) })
 	finished := make(chan error, 1)
 	go func() { finished <- client.Warm(t.Context()) }()
 	testutil.WaitFor(t, "the engine start marker appears", func() bool { _, err := os.Stat(marker); return err == nil })
@@ -32,7 +33,7 @@ func TestBialyStartupHoldsAdmissionUntilHelloOrReap(t *testing.T) {
 	if got := cfg.Resources.HostMemory.Snapshot().ReservedBytes; got != 384 {
 		t.Fatalf("model loading reserved %d bytes, want 384", got)
 	}
-	testutil.FailErr(t, "close loading engine", client.Close())
+	testutil.FailErr(t, "close loading engine", client.Close(t.Context()))
 	if err := <-finished; err == nil {
 		t.Fatal("interrupted load succeeded")
 	}
@@ -79,7 +80,7 @@ func TestBialyStartupRejectsInvalidResourcePlans(t *testing.T) {
 				cfg.Resources.HostBytes = math.MaxUint64
 			}
 			client := bialy.New(cfg)
-			t.Cleanup(func() { _ = client.Close() })
+			t.Cleanup(func() { _ = client.Close(context.Background()) })
 			if err := client.Warm(t.Context()); err == nil {
 				t.Fatal("invalid resource plan accepted")
 			}
@@ -102,11 +103,11 @@ func TestBialyCloseCancelsQueuedStartupWithoutLaunching(t *testing.T) {
 	body := "#!/bin/sh\ntouch '" + marker + "'\n" + strings.TrimPrefix(fakeEngine, "#!/bin/sh\n")
 	testutil.FailErr(t, "install startup marker", os.WriteFile(cfg.Binary, []byte(body), 0o755))
 	client := bialy.New(cfg)
-	t.Cleanup(func() { _ = client.Close() })
+	t.Cleanup(func() { _ = client.Close(context.Background()) })
 	finished := make(chan error, 1)
 	go func() { finished <- client.Warm(t.Context()) }()
 	testutil.WaitFor(t, "host memory is reserved", func() bool { return cfg.Resources.HostMemory.Snapshot().ReservedBytes != 0 })
-	testutil.FailErr(t, "close queued startup", client.Close())
+	testutil.FailErr(t, "close queued startup", client.Close(t.Context()))
 	if err := <-finished; err == nil {
 		t.Fatal("closed startup succeeded")
 	}
@@ -126,7 +127,7 @@ func TestBialyStartupMemoryFailureDoesNotLaunch(t *testing.T) {
 	cfg.Resources = sharedResources(t)
 	cfg.Resources.DeviceBytes = 1024
 	client := bialy.New(cfg)
-	t.Cleanup(func() { _ = client.Close() })
+	t.Cleanup(func() { _ = client.Close(context.Background()) })
 	if err := client.Warm(t.Context()); !errors.Is(err, inference.ErrCapacity) {
 		t.Fatalf("startup capacity refusal: %v", err)
 	}
@@ -141,7 +142,7 @@ func TestBialyStartupIdentityMismatchReleasesResources(t *testing.T) {
 	body := strings.Replace(fakeEngine, `"engine":{`, `"physical_device":{"kind":"pci","address":"0000:04:00.0"},"engine":{`, 1)
 	testutil.FailErr(t, "install wrong-device engine", os.WriteFile(cfg.Binary, []byte(body), 0o755))
 	client := bialy.New(cfg)
-	t.Cleanup(func() { _ = client.Close() })
+	t.Cleanup(func() { _ = client.Close(context.Background()) })
 	if err := client.Warm(t.Context()); !errors.Is(err, inference.ErrIdentity) {
 		t.Fatalf("startup identity refusal: %v", err)
 	}

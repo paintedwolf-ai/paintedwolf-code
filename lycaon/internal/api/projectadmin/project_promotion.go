@@ -3,12 +3,11 @@ package projectadmin
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/project"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -110,14 +109,16 @@ func (s *Promotion) RecoverPromotions(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var recoveryErr error
+	var left bootrecovery.Items
 	for _, promotion := range promotions {
 		p, runErr := s.executeDraftPromote(ctx, promotion.ProjectID, promotion.DestinationPath, promotion.InitGit)
+		if err := left.Settled(ctx, bootrecovery.ItemProject, promotion.ProjectID, runErr); err != nil {
+			return err
+		}
 		if runErr != nil {
-			recoveryErr = errors.Join(recoveryErr, fmt.Errorf("project %s: %w", promotion.ProjectID, runErr))
 			continue
 		}
 		s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, p)
 	}
-	return errors.Join(recoveryErr, s.Roots.ScanCadence.ReconcileDraftRoots(ctx, enginepaths.DraftsRootUnder(s.Roots.DataDir), s.Roots.rootStillAttached))
+	return errors.Join(left.Err(), s.Roots.ScanCadence.ReconcileRoots(ctx))
 }
