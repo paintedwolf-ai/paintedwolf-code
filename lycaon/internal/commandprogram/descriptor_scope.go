@@ -299,7 +299,7 @@ func (s *descriptorScope) prepare(ctx context.Context, f *frame, statement comma
 				s.writes[1], s.writes[2] = mutation, mutation
 			}
 		case ">&":
-			src, _ := strconv.Atoi(staticWord(r.Target))
+			src := copiedDescriptor(r)
 			if fd >= 0 && fd < len(s.writes) && src >= 0 && src < len(s.writes) {
 				s.writes[fd] = s.writes[src]
 			}

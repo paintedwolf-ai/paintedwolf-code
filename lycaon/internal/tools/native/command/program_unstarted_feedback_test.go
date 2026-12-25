@@ -113,7 +113,7 @@ func TestReceiptStatesWhichStatementsBegan(t *testing.T) {
 			"trap 'echo one' EXIT": reached, "echo one": reached, "echo two": reached,
 		},
 		"eval 'echo one'; exit 3; echo two": {
-			"eval 'echo one'": reached, "exit 3": reached, "echo two": notStarted,
+			"eval 'echo one'": reached, "echo one": reached, "exit 3": reached, "echo two": notStarted,
 		},
 		"echo ${missing?}; echo two": {
 			"echo ${missing?}": reached, "echo two": notStarted,
@@ -162,27 +162,36 @@ func TestCommandsRunWhereverAWordExpands(t *testing.T) {
 			if out.Refusal != nil || out.Status != 0 {
 				t.Fatalf("the program did not succeed: %s", raw)
 			}
-			var reached int
-			testutil.FailErr(t, "read the statements", f.Database.QueryRowContext(t.Context(),
-				"SELECT COUNT(*) FROM invocation_program_nodes WHERE program_id=? AND state='reached'", out.ProgramID).Scan(&reached))
-			if reached < 2 {
-				t.Errorf("%d statements reached, want the program's own and the command inside it: %s", reached, raw)
+			got := storedStates(t, f.Database, out.ProgramID, source)
+			for text, state := range got {
+				if strings.HasPrefix(text, inner) && state == "reached" {
+					return
+				}
 			}
+			t.Errorf("%q is not among the statements reached: %v", inner, got)
 		})
 	}
 }
 
+// storedStates returns the state of each statement by its text. The text of an
+// eval in the source is a unit of its own.
 func storedStates(t *testing.T, database *db.Store, programID, source string) map[string]string {
 	t.Helper()
-	rows, err := database.QueryContext(t.Context(), "SELECT start_byte, end_byte, state FROM invocation_program_nodes WHERE program_id=?", programID)
+	rows, err := database.QueryContext(t.Context(), "SELECT source_unit_id, start_byte, end_byte, state FROM invocation_program_nodes WHERE program_id=?", programID)
 	testutil.FailErr(t, "read the statements", err)
 	defer func() { _ = rows.Close() }()
+	_, evaluated, _ := strings.Cut(source, "eval '")
+	evaluated, _, _ = strings.Cut(evaluated, "'")
 	states := map[string]string{}
 	for rows.Next() {
 		var start, end int
-		var state string
-		testutil.FailErr(t, "read a statement", rows.Scan(&start, &end, &state))
-		states[strings.TrimRight(source[start:end], "; &")] = state
+		var unit, state string
+		testutil.FailErr(t, "read a statement", rows.Scan(&unit, &start, &end, &state))
+		text := evaluated
+		if unit == "submitted" {
+			text = source
+		}
+		states[strings.TrimRight(text[start:end], "; &")] = state
 	}
 	testutil.FailErr(t, "read every statement", rows.Err())
 	return states

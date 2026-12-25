@@ -26,8 +26,9 @@ type Place struct {
 	Requoted bool
 }
 
-// WalkPlan visits everything in the statements in source order, at any depth:
-// whatever can hold a command is entered.
+// WalkPlan visits everything in the statements at any depth: whatever can hold
+// a command is entered. The order is the source's, except that the redirects of
+// a statement come before its command.
 func WalkPlan(statements []Statement, visitor PlanVisitor) {
 	planWalker{PlanVisitor: visitor}.statements(statements)
 }
