@@ -34,31 +34,47 @@ func NewRuleApprovalGate(store *ApprovalStore, sources Sources) hitl.ApprovalGat
 	}
 }
 
+// actionPolicy is the settings one action is judged by.
+type actionPolicy struct {
+	config          ApprovalConfig
+	layers          ApprovalRuleLayers
+	promptsDisabled bool
+}
+
+func (g *RuleApprovalGate) policyFor(ctx context.Context, action hitl.ProposedAction) actionPolicy {
+	scope, ref := approvalScopeRef(action)
+	cfg := g.store.EffectiveConfig(ref)
+	return actionPolicy{
+		config: cfg, layers: EffectiveApprovalRuleLayers(ctx, g.store, g.sources.ApprovalRules, scope, ref),
+		promptsDisabled: confine.BypassEnabled() || (cfg.NeverAsk != nil && *cfg.NeverAsk),
+	}
+}
+
 // Evaluate applies enforcement before discretionary approval policy.
 func (g *RuleApprovalGate) Evaluate(ctx context.Context, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	if g.store == nil {
 		return &hitl.ApprovalResult{}, nil
 	}
+	return g.evaluate(ctx, action, g.policyFor(ctx, action)), nil
+}
 
-	scope, ref := approvalScopeRef(action)
-	cfg := g.store.EffectiveConfig(ref)
-	layers := EffectiveApprovalRuleLayers(ctx, g.store, g.sources.ApprovalRules, scope, ref)
+func (g *RuleApprovalGate) evaluate(ctx context.Context, action hitl.ProposedAction, policy actionPolicy) *hitl.ApprovalResult {
+	cfg, layers := policy.config, policy.layers
 
 	// The path resolver applies the same predicate, so no card offers what it refuses.
 	if res := controlPlaneDenyResult(ctx, action); res != nil {
-		return res, nil
+		return res
 	}
 
 	// Deny rules remain active when prompts are disabled.
 	if rule, ok := denyRuleForLayers(layers, action); ok {
 		return deniedByRules(
 			matchingDenyRules(layers, action), rule, commandTextForAction(action),
-		), nil
+		)
 	}
 
-	promptsDisabled := confine.BypassEnabled() || (cfg.NeverAsk != nil && *cfg.NeverAsk)
-	if promptsDisabled {
-		return &hitl.ApprovalResult{}, nil
+	if policy.promptsDisabled {
+		return &hitl.ApprovalResult{}
 	}
 	uncovered := withoutReviewedControlPlaneReads(ctx, action)
 	facts, detections, matchedRules := g.factsForAction(uncovered, cfg, layers)
@@ -66,11 +82,11 @@ func (g *RuleApprovalGate) Evaluate(ctx context.Context, action hitl.ProposedAct
 	res := &hitl.ApprovalResult{Detections: detections}
 	matches := approvalRuleMatches(matchedRules, commandTextForAction(action))
 	if verdict != gate.Ask {
-		return res, nil
+		return res
 	}
 	asked := &hitl.ApprovalResult{Detections: detections, Decision: decision, MatchedRules: matches, Shown: hitl.ShowAction(uncovered)}
 	if hitl.CurrentActionReviewCovers(action, asked) {
-		return res, nil
+		return res
 	}
 	res = asked
 	res.FileAccess = g.currentActionFileAccess(uncovered)
@@ -78,7 +94,7 @@ func (g *RuleApprovalGate) Evaluate(ctx context.Context, action hitl.ProposedAct
 	if !facts.Leased && g.grants != nil && g.grants.hasExactActionSet(action.Scope.ChatSession()) {
 		res.GrantDelta = "This action was not in the approved action set."
 	}
-	return res, nil
+	return res
 }
 
 // deniedByRules renders an enforcement block with rule citations.

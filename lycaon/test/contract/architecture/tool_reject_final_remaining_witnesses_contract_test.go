@@ -276,7 +276,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	if nonHuman == nil || nonHuman.Data["approval_refused_automatically"] != true || nonHuman.Data["path"] != sockPath {
 		t.Fatalf("combined policy refusal = %+v", nonHuman)
 	}
-	combined := executionPackage + ".reviewPreInvokeApprovals"
+	combined := executionPackage + ".reviewedAccessReject"
 	witnesses.record(t, "combined invocation capability non-human refusal", err, policycode.SandboxApprovalUnavailable.String(),
 		"field github.com/lycaon/lycaon/internal/hitl.CheckpointResponse.Status",
 		rejectinventory.Source{Function: combined, Target: executionPackage + ".approvalRefusalReject"})
@@ -297,7 +297,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		t.Fatalf("combined human refusal = %+v", human)
 	}
 	witnesses.record(t, "combined invocation capability human refusal", err, policycode.SandboxSocketPathDenied.String(),
-		rejectinventory.DecisionIdentity(hitl.CheckpointAuthorizes),
+		"field github.com/lycaon/lycaon/internal/hitl.CheckpointResponse.Status",
 		rejectinventory.Source{Function: combined, Target: executionPackage + ".isolationCheckpointReject"})
 
 	execPkgEgress := newBatch7Executor(t)

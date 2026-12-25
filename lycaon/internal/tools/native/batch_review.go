@@ -13,13 +13,14 @@ const maxBatchPreviewBytes = 1 << 20
 
 var errReviewPending = errors.New("file change awaits the review of its batch")
 
-// ReviewPathBatch asks once for every change of a call over several paths that
-// needs a person, and returns the context the call then runs under. prepare runs
-// the call's own work for each path in turn; it stops at the review, so nothing
-// changes. A decline is given back at the turn of the change it answers, and the
-// paths before it are handled as if each had been asked alone.
-func ReviewPathBatch(ctx context.Context, tc tools.ToolContext, paths []string, prepare func(tools.ToolContext, string) error) tools.ToolContext {
-	if len(paths) < 2 || tc.Files.FileChangeAsks == nil {
+// ReviewBatch asks once for every change of a call in several steps that needs
+// a person, and returns the context the call then runs under. A step makes one
+// change, usually to one path. prepare runs the call's own work for each step in
+// turn; it stops at the review, so nothing changes. A decline is given back at
+// the turn of the change it answers, and the steps before it are handled as if
+// each had been asked alone.
+func ReviewBatch[S any](ctx context.Context, tc tools.ToolContext, steps []S, prepare func(tools.ToolContext, S) error) tools.ToolContext {
+	if len(steps) < 2 || tc.Files.FileChangeAsks == nil {
 		return tc
 	}
 	var asked []tools.FileChange
@@ -46,9 +47,9 @@ func ReviewPathBatch(ctx context.Context, tc tools.ToolContext, paths []string, 
 		}
 		return errReviewPending
 	}
-	for _, path := range paths {
+	for _, step := range steps {
 		reached = false
-		if err := prepare(preparing, path); err != nil && !(reached && errors.Is(err, errReviewPending)) {
+		if err := prepare(preparing, step); err != nil && !(reached && errors.Is(err, errReviewPending)) {
 			break
 		}
 	}

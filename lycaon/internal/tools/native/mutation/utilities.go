@@ -48,16 +48,27 @@ func (inv *invocation) each(operands []string, op func(string) (int, error)) err
 // eachReviewed is each for an operation that changes every operand on its own.
 // What a person has to answer about any of them is asked once, before the first.
 func (inv *invocation) eachReviewed(operands []string, op func(*invocation, string) (int, error)) error {
-	inv.tc = native.ReviewPathBatch(inv.ctx, inv.tc, operands, func(tc tools.ToolContext, operand string) error {
-		preparing := *inv
-		preparing.tc, preparing.stdout, preparing.stderr = tc, io.Discard, io.Discard
-		_, err := op(&preparing, operand)
-		if _, goesOn := ordinary(err); goesOn {
-			return nil
-		}
-		return err
+	inv.tc = native.ReviewBatch(inv.ctx, inv.tc, operands, func(tc tools.ToolContext, operand string) error {
+		_, err := op(inv.preparing(tc), operand)
+		return stopping(err)
 	})
 	return inv.each(operands, func(operand string) (int, error) { return op(inv, operand) })
+}
+
+// preparing is the invocation while its changes are prepared for one review:
+// what it reports is said when the operation runs.
+func (inv *invocation) preparing(tc tools.ToolContext) *invocation {
+	preparing := *inv
+	preparing.tc, preparing.stdout, preparing.stderr = tc, io.Discard, io.Discard
+	return &preparing
+}
+
+// stopping is err unless it is a failure the utility reports and goes on from.
+func stopping(err error) error {
+	if _, goesOn := ordinary(err); goesOn {
+		return nil
+	}
+	return err
 }
 
 func runRm(inv *invocation) error {
@@ -164,7 +175,7 @@ func runCp(inv *invocation) error {
 		return err
 	}
 	defer operation.Close()
-	return inv.each(sources, func(operand string) (int, error) {
+	err = inv.each(sources, func(operand string) (int, error) {
 		source, err := inv.bindInput(operand)
 		if err != nil {
 			return 0, err
@@ -192,6 +203,7 @@ func runCp(inv *invocation) error {
 		}
 		return result.Effects, err
 	})
+	return inv.copied(err, 1)
 }
 
 func runMkdir(inv *invocation) error {

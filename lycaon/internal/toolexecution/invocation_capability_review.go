@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -18,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -170,12 +168,7 @@ func reviewPreInvokeApprovals(
 			return ctx, toolPolicyDeclineErr(e, final)
 		}
 		denialCode, denialPath := capabilityReviewDenialCodeAndPath(plan)
-		var reject *toolrejection.ToolReject
-		if final != nil && final.Status == hitl.DecisionStatusRejected && final.ResolvedBy != authzledger.ResolvedByHuman {
-			reject = approvalRefusalReject(denialCode, isolation.PathDenialNonHumanRejected, final.ResolvedBy, "")
-		} else {
-			reject = isolationCheckpointReject(denialCode, final)
-		}
+		reject := reviewedAccessReject(denialCode, final)
 		if denialPath != "" {
 			if reject.Data == nil {
 				reject.Data = map[string]any{}
@@ -186,6 +179,9 @@ func reviewPreInvokeApprovals(
 		return ctx, e.Approvals.rejectApprovalErr(ctx, tool, tc.Identity.Agent, inspectArgs, reject)
 	}
 	commitPreRunEgressApprovals(e, ctx, collected.pendingEgress)
+	for _, review := range collected.toolPolicyReviews {
+		openProgramReads(tc, final, *review.Request.ProposedAction, review.Request.Explanation, review.Request.Decision)
+	}
 	if len(collected.toolPolicyApprovals) > 0 {
 		approved := slices.Clone(collected.toolPolicyApprovals)
 		for i := range approved {

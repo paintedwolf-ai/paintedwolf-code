@@ -106,7 +106,7 @@ func (t *DeleteTool) Delete(ctx context.Context, in DeleteInput, tctx tools.Tool
 	remove := func(tctx tools.ToolContext, path string) error {
 		return t.deletePath(ctx, in, path, tctx, &result)
 	}
-	tctx = ReviewPathBatch(ctx, tctx, in.Paths, remove)
+	tctx = ReviewBatch(ctx, tctx, in.Paths, remove)
 	for _, path := range in.Paths {
 		if err := ctx.Err(); err != nil {
 			return result, err
@@ -251,7 +251,7 @@ func inspectDeleteTree(ctx context.Context, b *sandbox.Boundary, tctx tools.Tool
 			return nil
 		}
 	}
-	err = walkMutationTree(ctx, root, selected.EffectLocation().Rel, ".", visit, after, memory)
+	err = walkMutationTree(ctx, root, selected.EffectLocation().Rel, ".", nil, visit, after, memory)
 	return summary, err
 }
 

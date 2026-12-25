@@ -108,6 +108,7 @@ func TestOneActionAsksOnce(t *testing.T) {
 		"copy onto":                  {command: "cp notes.txt ~/.ssh/config", after: map[string]string{protected: "beta\n"}},
 		"redirect":                   {command: "echo beta > ~/.ssh/config", after: map[string]string{protected: "beta\n"}},
 		"remove":                     {command: "rm ~/.ssh/config", after: map[string]string{protected: gone}},
+		"compress":                   {command: "gzip ~/.ssh/config", after: map[string]string{protected: gone}},
 		"move away":                  {command: "mv ~/.ssh/config moved.txt", after: map[string]string{protected: gone, "moved.txt": "alpha\n"}},
 		"change mode":                {command: "chmod 700 ~/.ssh/config", after: map[string]string{protected: "mode 700"}},
 		"script from a file":         {command: "sed -i -f edit.sed ~/.ssh/config", after: map[string]string{protected: "beta\n"}},
@@ -123,6 +124,7 @@ func TestOneActionAsksOnce(t *testing.T) {
 				} {
 					testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(path), 0o755))
 					testutil.FailErr(t, "drop what the last case left", os.RemoveAll(path))
+					testutil.FailErr(t, "drop its compressed form", os.RemoveAll(path+".gz"))
 					testutil.FailErr(t, "seed file", os.WriteFile(path, []byte(body), 0o644))
 				}
 				model := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{

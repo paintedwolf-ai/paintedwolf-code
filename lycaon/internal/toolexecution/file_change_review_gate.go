@@ -3,16 +3,76 @@ package toolexecution
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/pathgrant"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
+
+// callAction is the action of the running call without its files, which each
+// question about it adds.
+func callAction(tool string, args map[string]any, tc tools.ToolContext, confReq confine.Request) hitl.ProposedAction {
+	return hitl.ProposedAction{
+		Invocation: hitl.ActionInvocation{
+			NativeInputs: tc.Invocation.NativeInputs,
+			// Command and entry-tool rules judge the stage that made these changes.
+			BoundStages:        toolcontract.CloneExecutionStages(tc.Invocation.NativeStages),
+			Tool:               tool,
+			EntryTool:          tc.Invocation.EntryTool,
+			Args:               args,
+			ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
+			ActionID:           tc.EffectActionID(),
+		},
+		Scope: hitl.ActionScope{
+			ProjectID:          tc.Identity.ProjectID,
+			ProjectDir:         tc.ActiveRootPath(),
+			SessionID:          tc.Identity.SessionID,
+			RootSessionID:      tc.ChatSessionID(),
+			SessionScratchRoot: tc.Host.SessionScratchDir,
+			SessionOutputRoot:  tc.Host.SessionOutputDir,
+			GrantedWriteRoots:  append([]string(nil), confReq.GrantedWriteRoots...),
+		},
+		Execution: hitl.ActionExecution{Contained: hitl.ContainedForRequest(confReq)},
+	}
+}
+
+// reviewedAs lets the receipt of the call's own approval answer for action, a
+// part of that call.
+func reviewedAs(action *hitl.ProposedAction, args map[string]any, tc tools.ToolContext, confReq confine.Request) {
+	if review := tc.CurrentActionReview(args, confReq); review != nil {
+		review.ActionKey = hitl.ActionKeyForCurrentReview(*action)
+		action.Invocation.CurrentActionReview = review
+	}
+}
+
+// leftOutFiles returns what the call's walks pass over. What lies in a place the
+// call changes stays in: its question covers the place with its contents.
+func (e *Boundary) leftOutFiles(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext) sandbox.LeftOutFiles {
+	if e.Approvals.approvalGate == nil {
+		return nil
+	}
+	var changes []string
+	for _, target := range nativePathTargetsFromArgs(tool, args, tc.Invocation.NativeOperation) {
+		if path, err := tools.ApprovalFilePath(tc, target.Path); err == nil && target.Write {
+			changes = append(changes, path)
+		}
+	}
+	// Stored listings outlive the call that asked for them.
+	ctx = context.WithoutCancel(ctx)
+	return tools.NewLeftOutFiles(tc, changes, func() *hitl.ReadHolds {
+		confReq := e.actionConfineRequest(ctx, tc)
+		action := callAction(tool, args, tc, confReq)
+		reviewedAs(&action, args, tc, confReq)
+		return e.Approvals.approvalGate.ReadHolds(ctx, action)
+	})
+}
 
 // fileChangeReviews builds the review of prepared changes for one call, and the
 // question whether a change needs a person at all.
@@ -45,31 +105,8 @@ func (e *Boundary) fileChangeReviews(tool string, args map[string]any, tc tools.
 			return hitl.ProposedAction{}, nil, refuseUngatedChanges(ctx, changes, policyTarget)
 		}
 		confReq := e.actionConfineRequest(ctx, tc)
-		action := hitl.ProposedAction{
-			Invocation: hitl.ActionInvocation{
-				NativeInputs: tc.Invocation.NativeInputs,
-				// Command and entry-tool rules judge the stage that made these changes.
-				BoundStages:        toolcontract.CloneExecutionStages(tc.Invocation.NativeStages),
-				Tool:               tool,
-				EntryTool:          tc.Invocation.EntryTool,
-				Args:               args,
-				CallFiles:          callFiles(),
-				ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
-				ActionID:           tc.EffectActionID(),
-			},
-			Scope: hitl.ActionScope{
-				ProjectID:          tc.Identity.ProjectID,
-				ProjectDir:         tc.ActiveRootPath(),
-				SessionID:          tc.Identity.SessionID,
-				RootSessionID:      tc.ChatSessionID(),
-				SessionScratchRoot: tc.Host.SessionScratchDir,
-				SessionOutputRoot:  tc.Host.SessionOutputDir,
-				GrantedWriteRoots:  append([]string(nil), confReq.GrantedWriteRoots...),
-			},
-			Execution: hitl.ActionExecution{
-				Contained: hitl.ContainedForRequest(confReq),
-			},
-		}
+		action := callAction(tool, args, tc, confReq)
+		action.Invocation.CallFiles = callFiles()
 		files, policies := map[string]int{}, map[string]bool{}
 		for _, change := range changes {
 			action.Mutations.RecoveryLoss = action.Mutations.RecoveryLoss || change.RecoveryLoss
@@ -98,10 +135,7 @@ func (e *Boundary) fileChangeReviews(tool string, args map[string]any, tc tools.
 		// The tool call's receipt already matches this invocation, its arguments
 		// and its boundary. The changes are part of that action, so its approval
 		// holds for them as far as it named their files and reasons.
-		if review := current().CurrentActionReview(args, confReq); review != nil {
-			review.ActionKey = hitl.ActionKeyForCurrentReview(action)
-			action.Invocation.CurrentActionReview = review
-		}
+		reviewedAs(&action, args, current(), confReq)
 		result, err := e.Approvals.approvalGate.Evaluate(ctx, action)
 		if err == nil && result != nil && result.Denied {
 			err = &toolrejection.ToolReject{Code: result.DenyCode, Data: map[string]any{"path": result.DenySubject, "tool": tool}}
