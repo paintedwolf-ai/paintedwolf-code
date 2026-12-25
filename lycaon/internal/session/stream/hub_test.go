@@ -83,6 +83,34 @@ func TestLiveStreamDoneAndUnsubscribeAreSynchronized(t *testing.T) {
 	}
 }
 
+// Generation can pause after any count, so a reader that fell behind still ends
+// at the newest one, also when the text begins and the count ends.
+func TestASlowReaderEndsAtTheNewestCount(t *testing.T) {
+	const sessionID, messageID = "chat", "draft"
+	for missed := 1; missed <= 24; missed++ {
+		for _, textBegins := range []bool{false, true} {
+			mgr := New()
+			ch, unsubscribe := mgr.Subscribe(messageID)
+			for i := range missed {
+				mgr.CacheComposing(sessionID, messageID, 16*(i+1))
+			}
+			want := 16 * missed
+			if textBegins {
+				mgr.CacheLive(sessionID, messageID, "", nil, want)
+				want = 0
+			}
+			var last Frame
+			for len(ch) > 0 {
+				last = <-ch
+			}
+			unsubscribe()
+			if last.Done || last.ComposingTokens != want {
+				t.Fatalf("after %d counts, text begins %t: the reader stands at %+v, want %d", missed, textBegins, last, want)
+			}
+		}
+	}
+}
+
 func TestAFullSubscriptionStillEnds(t *testing.T) {
 	mgr := New()
 	const sessionID, messageID = "chat", "draft"
