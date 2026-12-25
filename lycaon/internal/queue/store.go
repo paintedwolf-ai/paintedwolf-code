@@ -30,8 +30,8 @@ type draft struct {
 	// written since the app started. arranging is an in-memory-only hold while
 	// the user rearranges the draft and ends with the host.
 	hold, holdRead, arranging bool
-	sending        []string
-	revision       uint64
+	sending                   []string
+	revision                  uint64
 	// taken lists the prompts of the latest claimed turn in its order.
 	taken []string
 }
