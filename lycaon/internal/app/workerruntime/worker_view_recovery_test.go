@@ -64,7 +64,8 @@ func TestRestartAfterCrashInEveryPhaseExposesOnlyCompleteCheckpoints(t *testing.
 			engine := f.boot()
 			testutil.FailErr(t, "startup recovery", engine.RecoverWorkerViews(t.Context()))
 
-			if got := f.script.calls(); len(got) != 1 || got[0] != task.ID {
+			// Every removal settles again before it begins, so the same connection may be asked for twice.
+			if got := slices.Compact(f.script.calls()); len(got) != 1 || got[0] != task.ID {
 				t.Fatalf("settled connections = %v", got)
 			}
 			if got := f.readBranch(task.WorkspaceRoot, "app.txt"); got != "checkpoint-A\n" {

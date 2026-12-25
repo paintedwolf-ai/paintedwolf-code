@@ -485,6 +485,9 @@ func TestNothingAWorkerWroteIsRemovedUnheld(t *testing.T) {
 				if s == "L" && strings.ContainsAny(r[last+1:], "XSUDE") {
 					continue // Landing writes the landed files back over what a later round could not publish.
 				}
+				if s == "L" && strings.Contains(r, "M") {
+					continue // Landing compares with the base, which went with the record.
+				}
 				for _, e := range c.ends {
 					if strings.Contains(r, "U") && strings.Contains(e, "W") {
 						continue // A later round cannot publish either.
