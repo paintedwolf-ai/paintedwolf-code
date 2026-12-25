@@ -60,6 +60,7 @@ type ReplaceRequest struct {
 	ReviewStaged func(Target, Result) error
 	// BeforeCommit revalidates the destination under the lock.
 	BeforeCommit func(Target, Result) error
+	noReplace    bool
 }
 
 // RemoveRequest describes a descriptor-relative deletion.
@@ -192,6 +193,38 @@ func lockTarget(loc Location) func() {
 // Replace atomically commits a stream through one held parent.
 func Replace(req ReplaceRequest) (Result, error) {
 	return replace(req, nil)
+}
+
+// CreateExclusive atomically writes a new file through a staging file in the
+// same parent directory and publishes it without replacing an existing entry,
+// returning an error matching os.ErrExist if the target already exists.
+func CreateExclusive(req ReplaceRequest) (Result, error) {
+	req.noReplace = true
+	return replace(req, nil)
+}
+
+// IsStagingTempName reports whether name matches the staging filename pattern
+// written by Replace and CreateExclusive (".<target>.<24-hex>.tmp").
+func IsStagingTempName(name string) bool {
+	if !strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".tmp") {
+		return false
+	}
+	trimmed := strings.TrimSuffix(name[1:], ".tmp")
+	dot := strings.LastIndexByte(trimmed, '.')
+	if dot <= 0 {
+		return false
+	}
+	nonce := trimmed[dot+1:]
+	if len(nonce) != 24 {
+		return false
+	}
+	for i := range len(nonce) {
+		c := nonce[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // PathLocation scopes an effect to a file's immediate parent.

@@ -128,6 +128,7 @@ func NewRetainedObjectStoreContext(ctx context.Context, rootDir string) (*Retain
 	if err := initStockFromDiskLocked(ctx, s); err != nil {
 		return nil, err
 	}
+	sweepAbandonedLeaseStagingAtStartup(ctx, s)
 	problems, err := loadPersistedLeasesLocked(s, ctx.Err)
 	if err != nil {
 		return nil, err
@@ -557,6 +558,33 @@ func marshalStoreLeaseRecord(rec *leaseRecord) ([]byte, error) {
 	})
 }
 
+// sweepAbandonedLeaseStagingAtStartup removes leftover fseffect staging temp
+// files from an interrupted lease write in a prior process so strict GC and
+// orphan reconciliation are not blocked after a crash.
+func sweepAbandonedLeaseStagingAtStartup(ctx context.Context, s *RetainedObjectStore) {
+	if s == nil || s.rootDir == "" {
+		return
+	}
+	leasesDir := filepath.Join(s.rootDir, "leases")
+	entries, err := os.ReadDir(leasesDir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return
+		}
+		name := entry.Name()
+		if entry.IsDir() || fseffect.IsStaging(leasesDir, name) || !fseffect.IsStagingTempName(name) {
+			continue
+		}
+		entryPath := filepath.Join(leasesDir, name)
+		if rmErr := os.Remove(entryPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			slog.WarnContext(ctx, "privategit: failed to remove abandoned lease staging file at startup", "path", entryPath, "err", rmErr)
+		}
+	}
+}
+
 func createStoreLeaseRecordExclusiveLocked(s *RetainedObjectStore, rec *leaseRecord) error {
 	if s == nil || rec == nil {
 		return nil
@@ -571,33 +599,13 @@ func createStoreLeaseRecordExclusiveLocked(s *RetainedObjectStore, rec *leaseRec
 	if err != nil {
 		return err
 	}
-	dst := storeLeaseRecordPath(s, rec.id)
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	writeErr := func() error {
-		if _, wErr := f.Write(payload); wErr != nil {
-			return wErr
-		}
-		if sErr := f.Sync(); sErr != nil {
-			return sErr
-		}
-		return f.Close()
-	}()
-	if writeErr != nil {
-		_ = f.Close()
-		_ = os.Remove(dst)
-		return writeErr
-	}
-	if dir, dErr := os.Open(filepath.Dir(dst)); dErr == nil {
-		_ = dir.Sync()
-		_ = dir.Close()
-	}
-	return nil
+	_, err = fseffect.CreateExclusive(fseffect.ReplaceRequest{
+		Location: fseffect.PathLocation(storeLeaseRecordPath(s, rec.id)),
+		Source:   bytes.NewReader(payload),
+		Mode:     0o600,
+		DirMode:  0o755,
+	})
+	return err
 }
 
 func persistStoreLeaseRecordLocked(s *RetainedObjectStore, rec *leaseRecord) error {
