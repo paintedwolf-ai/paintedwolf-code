@@ -12,10 +12,12 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
 
 // collectedWorker is a worker that published one checkpoint, cp-<name>.
@@ -564,21 +566,31 @@ func TestCheckpointGitLeaseSingleAndReconciledOnReopen(t *testing.T) {
 		t.Parallel()
 		fx := newRecoveryFixture(t)
 		ctx := t.Context()
-		view, err := fx.mountedAdp.Prepare(ctx, fx.prepareRequest("view-empty-git"))
+		emptyTrunk := filepath.Join(fx.baseDir, "empty-trunk")
+		testutil.FailErr(t, "mkdir empty trunk", os.MkdirAll(emptyTrunk, 0o755))
+		gittest.Init(t, emptyTrunk)
+		view, err := fx.mountedAdp.Prepare(ctx, adapter.PrepareRequest{
+			ViewID:     "view-empty-git",
+			BackingDir: filepath.Join(fx.baseDir, "backing-view-empty-git"),
+			RuntimeDir: filepath.Join(fx.baseDir, "runtime"),
+			Grants: []adapter.RootGrant{
+				{RootID: "primary", Label: "primary", SourcePath: emptyTrunk, IsPrimary: true},
+			},
+		})
 		testutil.FailErr(t, "prepare view", err)
 		testutil.FailErr(t, "bind private git", fx.mountedAdp.BindPrivateGit(view.ViewID, "w-empty", fx.gitMgr))
 		_, err = privategit.NewGitExecutor(fx.gitMgr, view.ViewID).Run(ctx, ".", "status")
-		testutil.FailErr(t, "git status to initialize repo without new objects", err)
+		testutil.FailErr(t, "git status to initialize unborn repo", err)
 		cpGit, err := fx.gitMgr.CaptureCheckpointGitState(ctx, view.ViewID, "cp-empty-git")
 		testutil.FailErr(t, "capture empty git state", err)
 		_, err = fx.mountedAdp.Release(ctx, view.ViewID)
 		testutil.FailErr(t, "release view", err)
 		testutil.FailErr(t, "release private git view", fx.gitMgr.ReleaseView(view.ViewID))
 		if len(cpGit.Artifact.ReachableOIDs) != 0 {
-			t.Fatalf("ReachableOIDs = %v, want empty when no private objects exist", cpGit.Artifact.ReachableOIDs)
+			t.Fatalf("ReachableOIDs = %v, want empty when no objects exist", cpGit.Artifact.ReachableOIDs)
 		}
 		if cpGit.Artifact.LeaseID != "" {
-			t.Fatalf("LeaseID = %q, want empty when no private objects exist", cpGit.Artifact.LeaseID)
+			t.Fatalf("LeaseID = %q, want empty when no objects exist", cpGit.Artifact.LeaseID)
 		}
 		if got := fx.gitMgr.Store().ActiveLeases(); got != 0 {
 			t.Fatalf("ActiveLeases = %d, want 0", got)
