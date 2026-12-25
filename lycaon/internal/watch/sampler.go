@@ -379,7 +379,7 @@ func applySubscriberProbeOutcome(s *Store, ctx context.Context, sub probeSubscri
 		return false, nil
 	}
 
-	if allowed, _, err := checkWatchAuthority(s, ctx, reg); err != nil {
+	if allowed, _, err := checkWatchAuthority(s, ctx, reg, cond.Kind); err != nil {
 		return false, err
 	} else if !allowed {
 		return true, s.MarkSourceLost(ctx, reg.WatchID)

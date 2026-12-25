@@ -290,7 +290,7 @@ func TestCancelMidRound(t *testing.T) {
 	// Wait until the worker's execution context is canceled while still held at release barrier.
 	<-ctxCanceled
 	during, ok := q.Get(jobID)
-	if !ok || during.Status != api.WorkerStatusRunning || during.Result != nil || !isJobCancellationRequested(t.Context(), q, jobID) {
+	if !ok || during.Status != api.WorkerStatusRunning || during.Result != nil || !stopRequested(t, q, jobID) {
 		t.Fatalf("mid-round job before runtime join = %+v, want running with cancellation requested and nil result", during)
 	}
 
@@ -963,7 +963,7 @@ func TestStaleAttemptCannotCancelReplacement(t *testing.T) {
 	if won {
 		t.Fatal("stale attempt requested cancellation on replacement")
 	}
-	if isJobCancellationRequested(t.Context(), q, jobID) {
+	if stopRequested(t, q, jobID) {
 		t.Fatal("stale attempt set cancellation_requested on replacement")
 	}
 
@@ -1147,10 +1147,10 @@ func TestTypedRefusalsAndRestartMidCancellation(t *testing.T) {
 		testutil.FailErr(t, "settle round", err)
 
 		ops := &workerops.Service{
-			Reader:     workerops.Reader{Records: records, Jobs: services.Queue, Decisions: decisions},
-			Agents:     prompts.AgentMutationCapable,
-			WakeParked: func(context.Context, string) error { return nil },
-			Release:    services.Queue.ReleaseAdmitted,
+			Reader:           workerops.Reader{Records: records, Jobs: services.Queue, Decisions: decisions},
+			Agents:           prompts.AgentMutationCapable,
+			ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
+			Release:          services.Queue.ReleaseAdmitted,
 		}
 		reg := tools.NewDefaultRegistry()
 		testutil.FailErr(t, "register worker_cancel", RegisterWorkerCancelTool(reg, CancelToolDeps{

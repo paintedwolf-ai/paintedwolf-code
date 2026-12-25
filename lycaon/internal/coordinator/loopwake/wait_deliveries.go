@@ -2,11 +2,12 @@ package loopwake
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
@@ -16,14 +17,22 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// RecoveredWaitFailure describes a recoverable host failure surfaced when a
-// recovered whole-set wait exhausts bounded rechecks without a known reading.
+// RecoveredWaitFailure is a recovered wait on all workers whose worker state
+// needs repair before anything can judge it.
 type RecoveredWaitFailure struct {
 	SessionID string
 	ProjectID string
 	LeaseID   string
 	Condition awaitstore.Condition
 	Err       error
+}
+
+// EndedWait is a wait's end that the session's next turn opens with.
+type EndedWait struct {
+	// MessageID is the wait's ID, so the chat itself shows that it has the
+	// result.
+	MessageID string
+	Condition awaitstore.Condition
 }
 
 type WaitDeliveriesDeps struct {
@@ -43,10 +52,10 @@ type WaitDeliveries struct {
 	deliveryMu   sync.Mutex
 	waitWinners  sync.Map
 	batchResumes sync.Map
-	// endedWaits holds wait ends that no resume turn delivers; the session's
-	// next turn opens with them.
+	// endedWaits holds wait ends that no resume turn delivers, until the
+	// session's next turn has stored them.
 	endedMu       sync.Mutex
-	endedWaits    map[string][]awaitstore.Condition
+	endedWaits    map[string][]EndedWait
 	Admission     *Admission
 	Turns         *HostTurns
 	Subscriptions *WaitSubscriptions
@@ -152,7 +161,7 @@ func (l *WaitDeliveries) runWaitResumeAsync(ctx context.Context, sessionID strin
 	})
 }
 func (l *WaitDeliveries) runWaitResume(ctx context.Context, sessionID string, winner *waitWinner) {
-	if winner == nil || winner.retryScheduled.Load() || l.Turns.hostTurnBlocked(ctx, sessionID) || !l.sameWaitWinner(sessionID, winner) {
+	if winner == nil || winner.waiting.Load() || l.Turns.hostTurnBlocked(ctx, sessionID) || !l.sameWaitWinner(sessionID, winner) {
 		return
 	}
 	if _, loaded := l.Turns.promptActive.LoadOrStore(sessionID, struct{}{}); loaded {
@@ -185,8 +194,8 @@ func (l *WaitDeliveries) runWaitResume(ctx context.Context, sessionID string, wi
 			l.Subscriptions.Nudges.deliverNudge(ctx, sessionID, pending)
 		}
 	}()
-	// Recheck winner identity, retry backoff, and host-turn block after acquiring promptActive.
-	if winner.retryScheduled.Load() || l.Turns.hostTurnBlocked(ctx, sessionID) || !l.sameWaitWinner(sessionID, winner) {
+	// Recheck winner identity, a held delivery, and host-turn block after acquiring promptActive.
+	if winner.waiting.Load() || l.Turns.hostTurnBlocked(ctx, sessionID) || !l.sameWaitWinner(sessionID, winner) {
 		redrain = !l.sameWaitWinner(sessionID, winner)
 		return
 	}
@@ -200,7 +209,7 @@ func (l *WaitDeliveries) runWaitResume(ctx context.Context, sessionID string, wi
 	}
 	deps := l.loopDeps()
 	if deps.RunWaitResume == nil {
-		l.scheduleWaitResumeRetry(ctx, sessionID, winner, "wait resume runner unavailable")
+		l.holdResume(ctx, sessionID, winner, "wait resume runner unavailable")
 		return
 	}
 	var batchEntry *activeBatchResume
@@ -217,12 +226,17 @@ func (l *WaitDeliveries) runWaitResume(ctx context.Context, sessionID string, wi
 	})
 	requeue = l.takeRecoveryBatchWakes(sessionID, batchEntry)
 	if !l.sameWaitWinner(sessionID, winner) {
+		redrain = true
+		var unbegun *UnbegunTurnError
+		if errors.As(err, &unbegun) && unbegun.ReceiptID != "" {
+			l.Subscriptions.Nudges.holdWaitReceipt(ctx, sessionID, winner, unbegun)
+			return
+		}
 		result := actionoutcome.WakeResult(api.WakeReasonTurnSettled)
 		if err != nil {
 			result = actionoutcome.WakeResult(api.WakeReasonLookupFailed)
 		}
 		winner.handoff.Resolve(result)
-		redrain = true
 		return
 	}
 	if !l.Turns.hostTurnBlocked(ctx, sessionID) {
@@ -230,41 +244,33 @@ func (l *WaitDeliveries) runWaitResume(ctx context.Context, sessionID string, wi
 		if err != nil {
 			cause = err.Error()
 		}
-		l.scheduleWaitResumeRetry(ctx, sessionID, winner, cause)
+		l.holdResume(ctx, sessionID, winner, cause)
 	}
 }
 func (l *WaitDeliveries) deliverUnknownWaitFailure(ctx context.Context, sessionID string, winner *waitWinner) {
 	if l == nil || winner == nil {
 		return
 	}
-	err := l.surfaceRecoveredWaitFailure(ctx, RecoveredWaitFailure{
-		SessionID: strings.TrimSpace(sessionID),
-		ProjectID: winner.ProjectID,
-		LeaseID:   winner.LeaseID,
-		Condition: winner.Condition,
-		Err: &workeroutcomes.ReadUnknownError{
-			Kind:      workeroutcomes.ReadUnknownReadFailed,
+	if !winner.surfaced.Load() {
+		if err := l.surfaceRecoveredWaitFailure(ctx, RecoveredWaitFailure{
 			SessionID: strings.TrimSpace(sessionID),
-			Detail:    winner.Condition.Report,
-		},
-	})
-	if err != nil {
-		// Leave the durable resume undelivered for later recovery, but clear the
-		// in-memory winner so nudges do not spin in an unbounded retry loop.
-		slog.ErrorContext(ctx, "surface unknown wait failure failed; preserving durable resume",
-			"session_id", sessionID, "project_id", winner.ProjectID, "lease_id", winner.LeaseID, "error", err)
-		if l.waitWinners.CompareAndDelete(strings.TrimSpace(sessionID), winner) {
-			l.publishDeliveryActivity(ctx, winner.activity)
+			ProjectID: winner.ProjectID,
+			LeaseID:   winner.LeaseID,
+			Condition: winner.Condition,
+			Err: &workeroutcomes.ReadUnknownError{
+				Kind:      workeroutcomes.ReadUnknownReadFailed,
+				SessionID: strings.TrimSpace(sessionID),
+				Detail:    winner.Condition.Report,
+			},
+		}); err != nil {
+			l.holdResume(ctx, sessionID, winner, err.Error())
+			return
 		}
-		winner.handoff.Resolve(actionoutcome.WakeResult(api.WakeReasonLookupFailed))
-		return
+		winner.surfaced.Store(true)
 	}
 	if err := l.markWaitWinnerDelivered(ctx, sessionID, winner, nil); err != nil {
-		slog.WarnContext(ctx, "mark unknown wait winner delivered failed",
-			"session_id", sessionID, "lease_id", winner.LeaseID, "error", err)
-		if l.waitWinners.CompareAndDelete(strings.TrimSpace(sessionID), winner) {
-			l.publishDeliveryActivity(ctx, winner.activity)
-		}
+		l.holdResume(ctx, sessionID, winner, err.Error())
+		return
 	}
 	winner.handoff.Resolve(actionoutcome.WakeResult(api.WakeReasonLookupFailed))
 }
@@ -284,10 +290,10 @@ func (l *WaitDeliveries) surfaceRecoveredWaitFailure(ctx context.Context, failur
 				"error", err)
 			return err
 		}
-		l.rememberEndedWait(failure.SessionID, failure.Condition)
+		l.rememberEndedWait(failure.SessionID, EndedWait{MessageID: failure.LeaseID, Condition: failure.Condition})
 		return nil
 	}
-	l.rememberEndedWait(failure.SessionID, failure.Condition)
+	l.rememberEndedWait(failure.SessionID, EndedWait{MessageID: failure.LeaseID, Condition: failure.Condition})
 	slog.ErrorContext(ctx, "recovered whole-set wait surfaced host failure",
 		"component", "coordinator_loop",
 		"session_id", failure.SessionID,
@@ -453,29 +459,26 @@ func (l *WaitDeliveries) retainBatchCompletion(sessionID string, pending pending
 	return true
 }
 
-func (l *WaitDeliveries) scheduleWaitResumeRetry(ctx context.Context, sessionID string, winner *waitWinner, cause string) {
-	if winner == nil || !l.sameWaitWinner(sessionID, winner) || !winner.retryScheduled.CompareAndSwap(false, true) {
+// holdResume keeps a wait's result that could not be delivered for the queue's
+// next pass.
+func (l *WaitDeliveries) holdResume(ctx context.Context, sessionID string, winner *waitWinner, cause string) {
+	if winner == nil || !l.sameWaitWinner(sessionID, winner) || !winner.waiting.CompareAndSwap(false, true) {
 		return
 	}
-	attempt := winner.retryAttempt.Add(1)
-	delay := waitResumeRetryDelay(attempt)
-	slog.WarnContext(ctx, "wait resume delivery deferred", "session_id", sessionID, "lease_id", winner.LeaseID,
-		"retry_attempt", attempt, "retry_in", delay, "cause", cause)
-	l.Turns.spawnAsyncTurn(ctx, sessionID, func(ctx context.Context) {
-		timer := time.NewTimer(delay)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			winner.retryScheduled.Store(false)
-			return
-		case <-timer.C:
-		}
-		winner.retryScheduled.Store(false)
-		l.runWaitResume(ctx, sessionID, winner)
+	slog.WarnContext(ctx, "a wait's result is held until it can be delivered",
+		"component", loopLogComponent, "session_id", sessionID, "lease_id", winner.LeaseID, "cause", cause)
+}
+
+// askAgain delivers every result that no turn has had.
+func (l *WaitDeliveries) askAgain(ctx context.Context) {
+	l.waitWinners.Range(func(key, value any) bool {
+		value.(*waitWinner).waiting.Store(false)
+		l.runWaitResumeAsync(context.WithoutCancel(ctx), key.(string))
+		return true
 	})
 }
 
-func (l *WaitDeliveries) rememberEndedWait(sessionID string, winner awaitstore.Condition) {
+func (l *WaitDeliveries) rememberEndedWait(sessionID string, ended EndedWait) {
 	sessionID = strings.TrimSpace(sessionID)
 	if l == nil || sessionID == "" {
 		return
@@ -483,30 +486,47 @@ func (l *WaitDeliveries) rememberEndedWait(sessionID string, winner awaitstore.C
 	l.endedMu.Lock()
 	defer l.endedMu.Unlock()
 	if l.endedWaits == nil {
-		l.endedWaits = map[string][]awaitstore.Condition{}
+		l.endedWaits = map[string][]EndedWait{}
 	}
-	l.endedWaits[sessionID] = append(l.endedWaits[sessionID], winner)
+	l.endedWaits[sessionID] = append(l.endedWaits[sessionID], ended)
 }
 
-// TakeEndedWaits returns, once, the wait ends the session's next turn opens
-// with, oldest first.
-func (l *WaitDeliveries) TakeEndedWaits(ctx context.Context, sessionID string) []awaitstore.Condition {
-	if l == nil {
-		return nil
-	}
+// DeliverEndedWaits hands the session's opening turn the wait ends it has not
+// had, oldest first. Each stays held until show has stored its message.
+func (l *WaitDeliveries) DeliverEndedWaits(ctx context.Context, sessionID string, show func(EndedWait) error) error {
 	sessionID = strings.TrimSpace(sessionID)
-	l.endedMu.Lock()
-	ended := l.endedWaits[sessionID]
-	delete(l.endedWaits, sessionID)
-	l.endedMu.Unlock()
-	for i, winner := range ended {
-		presented, err := l.Subscriptions.WatchStore().PresentWait(ctx, sessionID, "", winner)
-		if err != nil {
-			winner.Report = ""
-			ended[i] = winner
-			continue
+	for {
+		l.endedMu.Lock()
+		held := l.endedWaits[sessionID]
+		l.endedMu.Unlock()
+		if len(held) == 0 {
+			return nil
 		}
-		ended[i] = presented
+		ended := held[0]
+		presented, err := l.Subscriptions.WatchStore().PresentWait(ctx, sessionID, "", ended.Condition)
+		if err != nil {
+			return err
+		}
+		if err := show(EndedWait{MessageID: ended.MessageID, Condition: presented}); err != nil {
+			return err
+		}
+		l.dropEndedWait(sessionID, ended.MessageID)
 	}
-	return ended
+}
+
+func (l *WaitDeliveries) dropEndedWait(sessionID, messageID string) {
+	l.endedMu.Lock()
+	defer l.endedMu.Unlock()
+	rest := slices.DeleteFunc(slices.Clone(l.endedWaits[sessionID]), func(ended EndedWait) bool { return ended.MessageID == messageID })
+	if len(rest) == 0 {
+		delete(l.endedWaits, sessionID)
+		return
+	}
+	l.endedWaits[sessionID] = rest
+}
+
+func (l *WaitDeliveries) forgetEndedWaits(sessionID string) {
+	l.endedMu.Lock()
+	delete(l.endedWaits, strings.TrimSpace(sessionID))
+	l.endedMu.Unlock()
 }
