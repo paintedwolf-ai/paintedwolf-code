@@ -83,6 +83,7 @@ func (m *Service) Prepare(ctx context.Context, sessionID string, in promptinput.
 	switch chat.IdleDisposition {
 	case api.SessionIdleDispositionTurnError, api.SessionIdleDispositionInterrupted, api.SessionIdleDispositionUserStopped:
 		recoverable = true
+	case api.SessionIdleDispositionCompleted:
 	}
 	for _, s := range state.Sessions {
 		if s.ID == sessionID && s.Status == api.SessionStatusBusy {

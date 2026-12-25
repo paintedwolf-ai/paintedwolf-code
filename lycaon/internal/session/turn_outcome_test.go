@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -14,7 +15,7 @@ import (
 // readTurnOutcome reads the chat as a window opened after an engine restart receives it.
 func readTurnOutcome(t *testing.T, st *store.Repositories, sessionID string) api.SessionIdleDisposition {
 	t.Helper()
-	sess, err := store.NewSQL(st.DB()).Sessions.Get(t.Context(), sessionID)
+	sess, err := store.NewSQL(st.DB().(db.ReadHandle)).Sessions.Get(t.Context(), sessionID)
 	testutil.FailErr(t, "read chat", err)
 	return sess.IdleDisposition
 }
