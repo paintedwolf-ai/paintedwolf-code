@@ -4,13 +4,13 @@ import { createQueueController } from "./queue-controller.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 
 const mocks = vi.hoisted(() => ({
-  setQueueHold: vi.fn(async () => undefined),
+  setQueueHold: vi.fn<(...args: unknown[]) => Promise<void>>(async () => undefined),
   fireQueueItemNow: vi.fn(async () => undefined),
   removeQueueItems: vi.fn(async () => undefined),
   linkQueueItems: vi.fn(async () => undefined),
   unlinkQueueItems: vi.fn(async () => undefined),
   reorderQueue: vi.fn(async () => undefined),
-  updateQueueItem: vi.fn(async () => undefined),
+  updateQueueItem: vi.fn<(...args: unknown[]) => Promise<void>>(async () => undefined),
   sendQueue: vi.fn(async () => undefined),
   cancelQueueSend: vi.fn(async () => undefined),
 }));
@@ -178,9 +178,11 @@ describe("createQueueController", () => {
           };
         }),
     );
-    mocks.setQueueHold.mockImplementation(async (_s, _c, _sid, hold, transient) => {
-      seenRevisions.push(`hold(${hold},${Boolean(transient)}):${state.queueDraft.revision}`);
-    });
+    mocks.setQueueHold.mockImplementation(
+      async (_s: unknown, _c: unknown, _sid: unknown, hold: unknown, transient: unknown) => {
+        seenRevisions.push(`hold(${String(hold)},${Boolean(transient)}):${state.queueDraft.revision}`);
+      },
+    );
     const queue = createRoot((dispose) => {
       onTestFinished(dispose);
       return createQueueController({
