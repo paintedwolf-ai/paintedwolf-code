@@ -120,7 +120,7 @@ func runAllKicksAndNudges(
 		return err
 	}
 	if err := family(kickFamilyWorker, func() error {
-		return sweep.workerKicks(ctx, anchorReg, informKickIDs(anchorReg, "worker-"), wReps)
+		return sweep.workerKicks(ctx, anchorReg, workerKickIDs(anchorReg), wReps)
 	}); err != nil {
 		return err
 	}

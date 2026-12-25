@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/editorturn"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -213,7 +214,25 @@ func (p *skillCaseProducer) Knobs(site, recipient string) []casegen.Knob {
 	if recipient != interactions.RecipientCoordinator && recipient != interactions.RecipientWorker {
 		return nil
 	}
-	return readerKnobs(p.siteFacts(site))
+	facts := p.siteFacts(site)
+	knobs := readerKnobs(facts)
+	if recipient == interactions.RecipientWorker {
+		var scoped []string
+		for _, f := range facts {
+			if slices.ContainsFunc(factTools(f), sessionScoped) {
+				scoped = append(scoped, f)
+			}
+		}
+		if len(scoped) > 0 {
+			knobs = append(knobs, casegen.Knob{Name: "session", Facts: scoped, Values: []any{false, true}, Labels: []string{"worker", "editor-turn"}})
+		}
+	}
+	return knobs
+}
+
+// sessionScoped reports whether only one session shape admits tool.
+func sessionScoped(tool string) bool {
+	return toolcontract.AdmitsSession(tool, true) != toolcontract.AdmitsSession(tool, false)
 }
 
 var runnerSchemaFields = []struct{ fact, field string }{
@@ -294,6 +313,7 @@ type skillCase struct {
 	scratch    string
 	git        string
 	omitFields []string
+	editorTurn bool
 }
 
 func caseOf(knobs []casegen.Knob, s casegen.Setting) skillCase {
@@ -316,6 +336,8 @@ func caseOf(knobs []casegen.Knob, s casegen.Setting) skillCase {
 					set(t, toolAbsent)
 				}
 			}
+		case k.Name == "session":
+			c.editorTurn = v.(bool)
 		case k.Name == "effects":
 			c.effects = v.(toolcontract.CommandEffects)
 		case k.Name == "roots":
@@ -401,9 +423,15 @@ func (p *skillCaseProducer) reader(recipient string, extra []string, c skillCase
 		return r, err == nil, err
 	}
 	// A worker with roots starts from the implementer's tools; one without
-	// starts from web_research, the stock profile spawned without roots.
+	// starts from web_research, the stock profile spawned without roots. An
+	// editor turn runs on its preset's tools and always has the file's root.
 	baseID := "implement"
-	if c.roots == 0 {
+	switch {
+	case c.editorTurn && c.roots == 0:
+		return prompts.Reader{}, false, nil
+	case c.editorTurn:
+		baseID, extra = editorturn.ToolProfileID, nil
+	case c.roots == 0:
 		baseID = "web_research"
 	}
 	var base sandbox.ToolProfile
@@ -416,8 +444,8 @@ func (p *skillCaseProducer) reader(recipient string, extra []string, c skillCase
 	profile := sandbox.ToolProfile{ID: skillCaseProfileID, Tools: map[string]bool{}, StickyTools: map[string]bool{}, DeferredTools: map[string]bool{}, WriteGlobs: base.WriteGlobs, ReadGlobs: base.ReadGlobs, CommandEffects: c.effects}
 	var immediate, deferred []string
 	for _, name := range names {
-		// toolpolicy's listing drops addressed-session tools from a worker child.
-		if strings.HasSuffix(name, "*") || profile.Tools[name] || !toolcontract.AdmitsSession(name, true) {
+		// toolpolicy's listing drops the tools of the other session shape.
+		if strings.HasSuffix(name, "*") || profile.Tools[name] || !toolcontract.AdmitsSession(name, !c.editorTurn) {
 			continue
 		}
 		switch c.tools[name] {
@@ -579,7 +607,7 @@ const (
 		"capability_request.host_resources (command, terminal_open, verify); native-tools.yaml lists all three under requires_worker_branch, so the agent is " +
 		"mutation-capable and internal/worker/task_tool.go refuses its zero-root spawn (WORKER_WORKSPACE_REQUIRED)"
 	srcWorkerChildTools = "internal/toolpolicy/engine.go:ListForPrompt drops tools whose contract admits only worker children " +
-		"(native-tools.yaml session_scope request_decision: worker_child) from a coordinator"
+		"(native-tools.yaml session_scope request_decision, message_coordinator: worker_child) from a coordinator"
 	srcCoordinatorBranch = "internal/session/workerworkspace/worker_tool_coord.go:OnWorkerBranch is false for a session without a parent"
 )
 

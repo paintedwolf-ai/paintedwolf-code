@@ -4,7 +4,7 @@ Use this workflow to turn "it's broken in prod" into captured evidence and a pro
 
 ## Workflow
 
-1. Establish identity and environment first, with the cloud's identity command, and confirm with the user{% if not is_coordinator %} through your coordinator{% endif %} which environment the failing service runs in. Debugging the wrong environment produces confident nonsense.
+1. Establish identity and environment first, with the cloud's identity command, and confirm with the user{% if profile_has_message_coordinator %} through your coordinator{% endif %} which environment the failing service runs in. Debugging the wrong environment produces confident nonsense.
 2. Find the service's own account of the failure — its log group, log bucket, or monitor stream. Read a bounded time window around the failure reports, filtered to error severity first, rather than tailing everything.
 3. Correlate the failure onset with change events — the last deploy time, configuration edits, scaling events, dependency incidents. State the deploy time and the first-error time side by side; the gap between them is usually the finding.
 4. Read the service's current configuration (environment, resource limits, timeouts, permissions) with the read verbs and compare against what the code expects. A permission denial or a truncated timeout in the logs names its own fix.

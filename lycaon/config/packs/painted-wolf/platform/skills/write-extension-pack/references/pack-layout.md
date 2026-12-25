@@ -74,7 +74,7 @@ MCP providers and scanners stay in Settings / user catalogs. A pack refers to sc
 | Swap | Fork a thin leaf and apply a profile that disables the stock pack, or set `own` on colliding ids |
 | Surgical own | `own` one colliding unit id to the fork; leave the rest of stock effective. Contribution and detection-pack ids cannot collide, so they are never the answer here |
 
-Do not infer collision mode from task prose — ask the human.
+Do not infer collision mode from task prose — ask the user{% if profile_has_message_coordinator %} through your coordinator{% endif %}.
 
 ## Author loop commands
 
@@ -87,6 +87,6 @@ Do not infer collision mode from task prose — ask the human.
 ./task extensions -- own <unit-id> <pack-id> …
 ```
 
-Linked-folder (`kind: path`) installs do not copy bodies into the cache. After edits, the user can choose **Reload from disk** in Settings → Extensions, or run `./task extensions -- reload <pack-id>`. Inspect effective units and diagnostics before declaring the contribution active. Open sessions may need a new turn after reload.
+Linked-folder (`kind: path`) installs do not copy bodies into the cache. After edits, run `./task extensions -- reload <pack-id>`, or ask the user{% if profile_has_message_coordinator %} through your coordinator{% endif %} to choose **Reload from disk** in Settings → Extensions. Inspect effective units and diagnostics before declaring the contribution active. Open sessions may need a new turn after reload.
 
 Optional read-only verify verbs in the shipped app: `pw rules test` and `pw prompts render`.

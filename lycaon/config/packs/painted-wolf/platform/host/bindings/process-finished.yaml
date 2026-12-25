@@ -1,7 +1,5 @@
 # Inform Binding. Anchor catalog is lifecycle SSOT.
 'on': process.finished
-selector:
-  surface: coordinator
 effect: inform
 render: coordinator-process-finished
 tier: builtin

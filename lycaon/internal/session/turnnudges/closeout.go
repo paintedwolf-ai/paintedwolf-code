@@ -38,11 +38,7 @@ func (m *Service) renderBinding(
 	if m == nil || sess == nil {
 		return promptloop.HostNudge{}
 	}
-	surf := "coordinator"
-	if sess.IsWorkerChild() {
-		surf = "worker"
-	}
-	resolved, ok := anchor.ResolveInformTarget(ctx, id, anchor.MatchContext{Surface: surf, SessionID: sess.ID})
+	resolved, ok := anchor.ResolveInformTarget(ctx, id, anchor.MatchContext{Surface: anchor.SessionSurface(sess), SessionID: sess.ID})
 	if !ok || resolved.Binding == nil {
 		return promptloop.HostNudge{}
 	}

@@ -11,7 +11,7 @@ Every cloud workflow here is read-only. Run the provider CLI in `command`, decla
 
 ## Rules for every provider
 
-1. **Establish identity and scope first** and record them in the evidence: `aws sts get-caller-identity`, `az account show`, or `gcloud auth list` plus `gcloud config list`. Confirm with the user{% if not is_coordinator %} through your coordinator{% endif %} which account, subscription, or project the question is about.
+1. **Establish identity and scope first** and record them in the evidence: `aws sts get-caller-identity`, `az account show`, or `gcloud auth list` plus `gcloud config list`. Confirm with the user{% if profile_has_message_coordinator %} through your coordinator{% endif %} which account, subscription, or project the question is about.
 2. **Name scope on every command**: `--region`/`--profile`, `--subscription`, or `--project`. Never rely on ambient defaults.
 3. **Read with read verbs only** (`describe`, `list`, `get`, `show`) and capture JSON with a query filter (`--query`, `--format=json --filter`). Bound every listing with a limit or filter.
 4. **Keep absence scoped.** Absent in this region, subscription, or project proves nothing about the others.
