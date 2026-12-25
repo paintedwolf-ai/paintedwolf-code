@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan"
 	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
+	scanmock "github.com/lycaon/lycaon/internal/scan/scantest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/scantest"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -39,7 +40,10 @@ func TestScansFollowWhoWorksInAFolder(t *testing.T) {
 	store, registry := scan.NewSQLStore(database), project.NewSQLRegistry(database)
 	now := time.Now().UTC()
 	cadence := func() *scancadence.Service {
-		scanners, gates := contractfixture.MultiScannerRegistry{}, scancfg.DefaultGatesConfig()
+		scanners := &scanmock.MockRegistry{Scanners: []scan.CodeScanner{
+			&scanmock.MockScanner{IDVal: "sast", CategoryList: []wire.ScanCategory{wire.ScanCategorySAST, wire.ScanCategorySecurity}},
+		}}
+		gates := scancfg.DefaultGatesConfig()
 		coordinator := scantest.Coordinator(t, store, nil)
 		c := scancadence.New(store, coordinator, scanners, nil, gates, &scan.TriggerService{Coordinator: coordinator, Registry: scanners, Gates: gates})
 		c.Now = func() time.Time { return now }
