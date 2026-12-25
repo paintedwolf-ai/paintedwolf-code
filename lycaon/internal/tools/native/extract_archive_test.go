@@ -395,7 +395,7 @@ func TestExtractArchiveCatalogCeilingsAtBoundaryAndOnePast(t *testing.T) {
 	tmpDir := t.TempDir()
 	tctx := nativefixture.Context(tmpDir)
 	tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
-	dest, _, err := tool.prepareDest(t.Context(), tctx, "out", tctx.ProfileID(), &extractBudget{})
+	dest, _, err := tool.prepareDest(t.Context(), tctx, "out", tctx.ProfileID())
 	testutil.FailErr(t, "prepare destination", err)
 	sink := extractSink{ctx: t.Context(), tctx: tctx, dest: resolvedMutationTarget(dest)}
 
