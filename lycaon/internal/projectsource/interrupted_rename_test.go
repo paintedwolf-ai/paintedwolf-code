@@ -7,7 +7,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -21,8 +20,8 @@ import (
 // that never ran.
 func TestInterruptedRenameIsKnownByItsEntry(t *testing.T) {
 	content := []byte("text\n")
-	stops := map[string]func(*testing.T, *SourceMutationService, *project.Project, string) string{
-		"person": func(t *testing.T, service *SourceMutationService, p *project.Project, _ string) string {
+	stops := map[string]func(*testing.T, *SourceMutationService, *Project, string) string{
+		"person": func(t *testing.T, service *SourceMutationService, p *Project, _ string) string {
 			id := uuid.NewString()
 			_, err := service.Journal.db.ExecContext(t.Context(), `CREATE TRIGGER stop_rename BEFORE UPDATE ON source_mutations WHEN NEW.status='file_applied' BEGIN SELECT RAISE(ABORT,'stopped'); END`)
 			testutil.FailErr(t, "prepare the stop", err)
@@ -33,7 +32,7 @@ func TestInterruptedRenameIsKnownByItsEntry(t *testing.T) {
 			testutil.FailErr(t, "end the stop", err)
 			return id
 		},
-		"agent": func(t *testing.T, service *SourceMutationService, p *project.Project, root string) string {
+		"agent": func(t *testing.T, service *SourceMutationService, p *Project, root string) string {
 			sha, from, to := textfile.SHA256(content), filepath.Join(root, "a.txt"), filepath.Join(root, "b.txt")
 			pending, err := service.PrepareEffect(t.Context(), sourceeffect.Plan{
 				Record: sourceledger.RecordInput{

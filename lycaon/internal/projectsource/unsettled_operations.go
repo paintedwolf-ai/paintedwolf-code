@@ -83,30 +83,18 @@ func (r *sourceMutationRow) heldEntries() []sourceEntry {
 	if r.Status == SourceMutationFailed && r.Plan.Kind == sourcePlanRename {
 		return []sourceEntry{{r.Plan.BranchID, r.Plan.RootID, r.Plan.FromPath}}
 	}
-	return append(r.Plan.movedEntries(), r.unread...)
+	return r.Plan.movedEntries()
 }
 
 // knownPlan reads a recorded plan as far as this version understands it. A plan
-// that another version wrote differently holds the places it names and no
-// others. Recover reports such an operation.
-func knownPlan(raw string) (plan sourceMutationPlan, unread []sourceEntry) {
-	if json.Unmarshal([]byte(raw), &plan) == nil {
-		return plan, nil
+// that another version wrote differently keeps no place busy, since this version
+// can never end its operation. Its record stays, and Recover reports it.
+func knownPlan(raw string) sourceMutationPlan {
+	var plan sourceMutationPlan
+	if json.Unmarshal([]byte(raw), &plan) != nil {
+		return sourceMutationPlan{}
 	}
-	var places struct {
-		BranchID sourcebranch.ID `json:"branch_id"`
-		RootID   string          `json:"root_id"`
-		Path     string          `json:"path"`
-		FromPath string          `json:"from_path"`
-		ToPath   string          `json:"to_path"`
-	}
-	_ = json.Unmarshal([]byte(raw), &places)
-	for _, path := range []string{places.Path, places.FromPath, places.ToPath} {
-		if path != "" {
-			unread = append(unread, sourceEntry{places.BranchID, places.RootID, path})
-		}
-	}
-	return sourceMutationPlan{}, unread
+	return plan
 }
 
 // UnsettledOperation names an operation that moves, removes or restores an
@@ -147,7 +135,7 @@ func (s *SourceMutationService) unsettledMoves(ctx context.Context, projectID st
 		if err := rows.Scan(&row.ID, &row.Status, &raw); err != nil {
 			return nil, err
 		}
-		row.Plan, row.unread = knownPlan(raw)
+		row.Plan = knownPlan(raw)
 		out = append(out, row)
 	}
 	return out, rows.Err()
@@ -167,7 +155,7 @@ func (s *SourceMutationService) settleStoppedMoves(ctx context.Context, projectI
 		return err
 	}
 	for _, row := range rows {
-		if !row.Status.IsInFlight() || row.unread != nil || len(row.Plan.movedEntries()) == 0 || s.Paths.running(row.Plan) {
+		if !row.Status.IsInFlight() || len(row.Plan.movedEntries()) == 0 || s.Paths.running(row.Plan) {
 			continue
 		}
 		if err := s.recoverOne(ctx, row, memory); err != nil {

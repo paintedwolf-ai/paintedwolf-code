@@ -174,8 +174,7 @@ func (s *SourceMutationJournal) ObservationScope(ctx context.Context, tx *sql.Tx
 		if err := rows.Scan(&raw); err != nil {
 			return nil, err
 		}
-		plan, unread := knownPlan(raw)
-		pending = append(append(pending, plan.observationPaths()...), unread...)
+		pending = append(pending, knownPlan(raw).observationPaths()...)
 	}
 	return pending, rows.Err()
 }

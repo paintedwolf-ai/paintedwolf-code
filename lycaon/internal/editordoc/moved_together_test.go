@@ -9,7 +9,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -100,7 +99,7 @@ func TestDocumentsOfOneStepFollowTheirOwnFiles(t *testing.T) {
 
 // What the host recorded about an operation can be more than this version
 // understands. That operation keeps its own paths, and all others go on.
-func TestAnUnreadableOperationHoldsOnlyItsOwnPaths(t *testing.T) {
+func TestAnUnreadableOperationLeavesItsPathsFree(t *testing.T) {
 	f := newStepFixture(t)
 	f.write(t, "held.txt", "held\n")
 	for _, plan := range []string{``, fmt.Sprintf(`{"kind":"later","root_id":%q,"from_path":"held.txt"}`, f.rootID)} {
@@ -112,15 +111,15 @@ func TestAnUnreadableOperationHoldsOnlyItsOwnPaths(t *testing.T) {
 	if d := f.document(t); d.Path != "b.txt" {
 		t.Fatalf("the document is at %s", d.Path)
 	}
-	var unfinished *projectsource.UnfinishedOperationError
-	if err := f.rename(t.Context(), uuid.NewString(), "held.txt", "free.txt"); !errors.As(err, &unfinished) || unfinished.Path != "held.txt" {
-		t.Fatalf("the held file was not refused by its name: %v", err)
+	if d := f.open(t, "held.txt"); d.Draft != "held\n" {
+		t.Fatalf("the file named by an unreadable operation opened with %q", d.Draft)
 	}
+	testutil.FailErr(t, "rename the named file", f.rename(t.Context(), uuid.NewString(), "held.txt", "free.txt"))
 	if err := f.mutations.Recover(t.Context()); err == nil {
 		t.Fatal("recovery kept quiet about operations it cannot read")
 	}
-	if held := f.disk(t, "held.txt"); held != "held\n" {
-		t.Fatalf("the held file holds %q", held)
+	if held := f.disk(t, "free.txt"); held != "held\n" {
+		t.Fatalf("the renamed file holds %q", held)
 	}
 }
 

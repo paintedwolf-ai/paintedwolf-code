@@ -9,9 +9,9 @@ effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
 message: earlier file operation is not finished
-what: 'An earlier move or removal of `{{ paintedwolf.path }}` stopped partway, so this call changed nothing.'
+what: 'An earlier file operation at `{{ paintedwolf.path }}` stopped before it was finished, so this call changed nothing.'
 cause: The host tried to finish the earlier operation before this call and could not.
-why: Its files are neither at their old place nor safely at the new one, so a change here could be lost.
+why: Its files may already be at their new place while the host's record still has them at the old one. Another change here would build on a record that may be wrong.
 fix: Repeat the call once; the host tries again to finish the earlier operation first. If it is refused again, tell the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} which path is held.
 instead: Branch on Code; work on files outside that path
 x-paintedwolf-scenarios:

@@ -11,8 +11,8 @@ message: >-
   this path.{% endif %}
 suggested_action: >-
   {% if path %}Try again: the earlier operation is finished first if possible.
-  If a move needs recovery, resolve that first.{% else %}Wait for it to finish,
-  then try again.{% endif %} You can keep editing other files.
+  If it stops again and is listed below the file tree, choose Retry
+  there.{% else %}Wait for it to finish, then try again.{% endif %} You can keep editing other files.
 scenarios:
   - id: default
   - id: unfinished
