@@ -108,9 +108,8 @@ func namesRevisionFile(operand string) bool {
 }
 
 // excluded returns the pathspecs that keep held files out of a read whose files
-// args lists. A form
-// that stops after a number of commits reaches further once some are excluded,
-// so it lists again until no further file is held.
+// args lists. A form that stops after a number of commits reaches further once
+// some are excluded, so it lists again until no further file is held.
 func (r leavingRead) excluded(ctx context.Context, args []string) ([]string, []byte, int, error) {
 	var excluded []string
 	for {
