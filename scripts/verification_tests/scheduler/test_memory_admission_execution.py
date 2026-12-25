@@ -408,6 +408,26 @@ class MemoryAdmissionTests(unittest.TestCase):
         self.assertEqual(snap_res["operations"]["c"]["first_blocker"]["kind"], "memory")
         self.assertNotIn("_mem_ctx", snap_res["host"])
 
+    def test_lint_scope_analysis_width_reads_memory_constants_from_single_source(self):
+        import ast
+        lint_scope_path = SCRIPTS / "ci_policy" / "lint_scope.py"
+        tree = ast.parse(lint_scope_path.read_text(encoding="utf-8"), filename=str(lint_scope_path))
+        imported = {
+            alias.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom) and node.module == "verification_lifecycle.memory"
+            for alias in node.names
+        }
+        self.assertTrue(
+            {"MEMORY_PER_WORKER_MIB", "LINT_FULL_INITIAL_MIB", "LINT_FULL_WORKER_STEP_MIB"}.issubset(imported)
+        )
+        fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "analysis_width")
+        literals = {
+            n.value for n in ast.walk(fn)
+            if isinstance(n, ast.Constant) and type(n.value) is int and n.value > 1
+        }
+        self.assertEqual(literals, set(), f"unexpected numeric memory literals in analysis_width: {literals}")
+
 
 if __name__ == "__main__":
     unittest.main()

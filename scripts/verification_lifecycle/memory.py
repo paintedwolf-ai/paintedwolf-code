@@ -22,6 +22,11 @@ MEMORY_PER_WORKER_MIB = 2 * MIB_PER_GIB
 SYSTEM_RESERVE_MIN_MIB = 2 * MIB_PER_GIB
 SYSTEM_RESERVE_RATIO = 0.15
 
+# Full Go lint peaked at 10,963 MiB with one worker and 11,672 MiB with two;
+# analysis_width() reads these alongside MEMORY_PER_WORKER_MIB from this module.
+LINT_FULL_INITIAL_MIB = 11 * MIB_PER_GIB
+LINT_FULL_WORKER_STEP_MIB = 768
+
 SEED_MEMORY_FLOORS_MIB = {
     "arch-lint:changes": 12 * MIB_PER_GIB,
     "arch-lint:report": 12 * MIB_PER_GIB,
