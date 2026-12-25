@@ -54,7 +54,7 @@ func TestRenameListsSourceAndDestinationInChangedFiles(t *testing.T) {
 	testutil.FailErr(t, "seed source", os.WriteFile(src, []byte("hello\n"), 0o644))
 
 	tctx.Effects.Out = &tools.ToolInvocationOut{}
-	testutil.FailErr(t, "rename file", renameAgentEntry(ctx, tctx, testMutationTarget(src), testMutationTarget(dst), 0, nil, nil))
+	testutil.FailErr(t, "rename file", renameAgentEntry(ctx, tctx, testMutationTarget(src), testMutationTarget(dst), nil, renameTreeReview{}))
 
 	if !slices.Equal(tctx.Effects.Out.ChangedFiles.Paths, []string{dst, src}) {
 		t.Fatalf("ChangedFiles.Paths = %v, want [%s %s]", tctx.Effects.Out.ChangedFiles.Paths, dst, src)

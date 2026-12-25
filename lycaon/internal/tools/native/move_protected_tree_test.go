@@ -2,13 +2,13 @@ package native
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -73,14 +73,14 @@ func TestMoveProtectedTreeUsesOneCardAndLeavesPlainFoldersQuiet(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			tc.setup(t, root)
-			tool := &MoveTool{Boundary: &sandbox.Boundary{ProjectDir: root}}
+			tool := &MoveTool{Boundary: nativefixture.Boundary()}
 			tctx := nativefixture.Context(root)
 
 			// Without a reviewer, moving protected files must fail closed.
 			tctx.Files.FileChangeReview = nil
 			_, err := tool.Move(t.Context(), MoveInput{Pairs: []FilePair{{From: tc.from, To: tc.to}}, Directories: true}, tctx)
 			var reject *toolrejection.ToolReject
-			if err == nil || !toolrejection.As(err, &reject) || reject.Code != policycode.FileChangeApprovalUnavailable {
+			if err == nil || !errors.As(err, &reject) || reject.Code != policycode.FileChangeApprovalUnavailable {
 				t.Fatalf("without reviewer: err = %v, want %s", err, policycode.FileChangeApprovalUnavailable)
 			}
 
@@ -115,7 +115,7 @@ func TestMoveProtectedTreeUsesOneCardAndLeavesPlainFoldersQuiet(t *testing.T) {
 		t.Parallel()
 		root := t.TempDir()
 		writeFile(t, root, "plain/notes.txt", "hello\n")
-		tool := &MoveTool{Boundary: &sandbox.Boundary{ProjectDir: root}}
+		tool := &MoveTool{Boundary: nativefixture.Boundary()}
 		tctx := nativefixture.Context(root)
 		tctx.Files.FileChangeReview = nil
 		_, err := tool.Move(t.Context(), MoveInput{Pairs: []FilePair{{From: "plain", To: "plain-moved"}}, Directories: true}, tctx)

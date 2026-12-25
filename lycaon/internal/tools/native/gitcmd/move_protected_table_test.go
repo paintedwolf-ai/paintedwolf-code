@@ -11,10 +11,10 @@ import (
 	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 )
 
 // TestProtectedMoveMatrix covers direction (out, in, both, parent folder
@@ -120,7 +120,7 @@ func TestProtectedMoveMatrix(t *testing.T) {
 					tc.Source.WorkerBranchRoot = root
 					tc.Source.Roots = []projectroot.RootRef{{ID: "r1", Path: root}}
 				}
-				tool := &native.MoveTool{Boundary: &sandbox.Boundary{ProjectDir: root}}
+				tool := &native.MoveTool{Boundary: nativefixture.Boundary()}
 
 				// Refuses without a reviewer.
 				tc.Files.FileChangeReview = nil
@@ -194,8 +194,8 @@ func TestProtectedMoveMatrix(t *testing.T) {
 
 			t.Run(prefix+"/started_program", func(t *testing.T) {
 				t.Parallel()
-				if status := confine.Probe(); !status.Available {
-					t.Skipf("confinement unavailable: %s", status.Reason)
+				if !confine.Available() {
+					t.Skip("confinement unavailable on this host")
 				}
 				self, err := os.Executable()
 				testutil.FailErr(t, "os.Executable", err)
