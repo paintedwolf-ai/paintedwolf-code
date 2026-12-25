@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/gitrepo"
@@ -175,38 +174,6 @@ func (s Snapshot) Entry(rootID, rel string) (Entry, bool) {
 		}
 	}
 	return Entry{}, false
-}
-
-// Snapshot returns a ready generation, joining an in-flight build when needed.
-func (c *Catalog) Snapshot(ctx context.Context, projectID string, roots []Root) (Snapshot, error) {
-	return c.snapshot(ctx, projectID, roots, rebuildAlways)
-}
-
-// snapshot returns a generation built under the given rebuild policy. With an
-// error it holds what each root had before.
-func (c *Catalog) snapshot(ctx context.Context, projectID string, roots []Root, policy rebuildPolicy) (Snapshot, error) {
-	if c == nil {
-		return Snapshot{}, errors.New("source catalog is nil")
-	}
-	cleaned, err := cleanRoots(roots)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	parts := make([]Snapshot, len(cleaned))
-	errs := make([]error, len(cleaned))
-	var wg sync.WaitGroup
-	for i, root := range cleaned {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			parts[i], errs[i] = c.snapshotRoot(ctx, projectID, root, policy)
-		}()
-	}
-	wg.Wait()
-	if len(parts) == 1 {
-		return parts[0], errs[0]
-	}
-	return combineSnapshots(cleaned, parts), errors.Join(errs...)
 }
 
 // observedChanges drops the changed paths that fall below a boundary of the
