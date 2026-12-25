@@ -44,7 +44,7 @@ func TestPythonFilesHaveTheOriginOfWhatTheProgramRead(t *testing.T) {
 		},
 	} {
 		for _, direct := range []bool{true, false} {
-			t.Run(name+map[bool]string{true: " by python", false: " by command"}[direct], func(t *testing.T) {
+			t.Run(name+map[bool]string{true: " by python", false: " by pytest"}[direct], func(t *testing.T) {
 				f := originFixture(t)
 				runner := usePython(f, svc)
 				code := "import os, shutil\n" + program.code
@@ -55,8 +55,9 @@ func TestPythonFilesHaveTheOriginOfWhatTheProgramRead(t *testing.T) {
 						t.Fatalf("Python failed: %s", raw)
 					}
 				} else {
-					testutil.FailErr(t, "write the program", os.WriteFile(filepath.Join(f.Dir, "step.py"), []byte(code), 0o600))
-					runOriginCommand(t, f, `export scratch; python3 step.py`, false)
+					testCode := "import os, shutil\ndef test_step():\n    " + program.code + "\n"
+					testutil.FailErr(t, "write the test", os.WriteFile(filepath.Join(f.Dir, "test_step.py"), []byte(testCode), 0o600))
+					runOriginCommand(t, f, `export scratch; pytest -q test_step.py`, false)
 				}
 				assertFileOrigins(t, f, program.want)
 			})
@@ -65,8 +66,8 @@ func TestPythonFilesHaveTheOriginOfWhatTheProgramRead(t *testing.T) {
 	t.Run("piped", func(t *testing.T) {
 		f := originFixture(t)
 		usePython(f, svc)
-		runOriginCommand(t, f, `cat page.txt | python3 -c "import sys; open('new.txt', 'w').write(sys.stdin.read())"`, false)
-		assertFileOrigins(t, f, map[string]string{"new.txt": pageURL})
+		runOriginCommand(t, f, `cat page.txt | markdown-it > new.html`, false)
+		assertFileOrigins(t, f, map[string]string{"new.html": pageURL})
 	})
 }
 
