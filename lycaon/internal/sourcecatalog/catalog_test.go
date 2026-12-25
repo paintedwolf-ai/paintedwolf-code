@@ -228,7 +228,7 @@ func TestCatalogSnapshotRebuildsAfterServingAMovingGeneration(t *testing.T) {
 	if !observed.Moving || observed.Revision != moving.Revision || builds.Load() != 1 {
 		t.Fatalf("observed moving=%t revision=%d builds=%d, want revision %d without another build", observed.Moving, observed.Revision, builds.Load(), moving.Revision)
 	}
-	if catalog.refreshing(rootKey("p1", requestRoot)) {
+	if catalog.held(rootKey("p1", requestRoot), requestRoot).Refreshing {
 		t.Fatal("serving the moving snapshot left a build claimed")
 	}
 

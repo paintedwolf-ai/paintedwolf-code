@@ -24,7 +24,7 @@ type claimResult struct {
 	snapshot Snapshot
 	building bool
 	build    bool
-	done     <-chan struct{}
+	attempt  *buildAttempt
 	context  context.Context
 }
 
@@ -45,27 +45,40 @@ const (
 // snapshotRoot joins discovery without owning its lifetime.
 func (c *Catalog) snapshotRoot(ctx context.Context, projectID string, root Root, policy rebuildPolicy) (Snapshot, error) {
 	key := rootKey(projectID, root)
+	var lastUnresolved error
 	for range maxRootBuildAttempts {
 		claim := c.claim(ctx, key, projectID, []Root{root}, policy)
 		if claim.build {
 			go c.runRootBuild(claim.context, projectID, root, key, 0) //nolint:contextcheck // claim derives and registers this cancelable context from ctx.
 		}
 		if claim.building || claim.build {
+			if !claim.build && c.onJoinWait != nil {
+				c.onJoinWait()
+			}
 			select {
 			case <-ctx.Done():
-				return c.snapshotAfterCancel(key, root, ctx.Err())
-			case <-claim.done:
+				return c.held(key, root), fmt.Errorf("catalog root %s: %w", root.ID, ctx.Err())
+			case <-claim.attempt.done:
+			}
+			if err := claim.attempt.err; unresolvedBuild(err) {
+				lastUnresolved = err
+				continue
+			} else if err != nil {
+				held := c.held(key, root)
+				if held.State == StateReady {
+					err = fmt.Errorf("%w: %w", ErrRefreshUnresolved, err)
+				}
+				return held, fmt.Errorf("catalog root %s: %w", root.ID, err)
 			}
 		}
-		published := c.published(key)
-		if published.State == StateFailed {
-			return published, errors.New(published.Error)
-		}
-		if published.State == StateReady {
+		if published := c.published(key); published.State == StateReady {
 			return published, nil
 		}
 	}
-	return c.published(key), nil
+	if lastUnresolved != nil {
+		return c.held(key, root), fmt.Errorf("catalog root %s: %w: %w", root.ID, ErrRefreshUnresolved, lastUnresolved)
+	}
+	return c.held(key, root), fmt.Errorf("catalog root %s: %w", root.ID, ErrRefreshUnresolved)
 }
 
 // runRootBuild detaches admitted walks from request cancellation.
@@ -91,14 +104,6 @@ func (c *Catalog) runRootBuild(ctx context.Context, projectID string, root Root,
 			"entries", len(snapshot.Entries), "moving", snapshot.Moving)
 	}
 	c.publish(key, snapshot, buildErr)
-}
-
-func (c *Catalog) snapshotAfterCancel(key string, root Root, err error) (Snapshot, error) {
-	published := c.published(key)
-	if published.State == StateReady {
-		return published, nil
-	}
-	return Snapshot{}, fmt.Errorf("catalog root %s: %w", root.ID, err)
 }
 
 // Current returns the last complete generation immediately and starts refresh
@@ -164,7 +169,7 @@ func (c *Catalog) buildRoot(
 	defer release()
 	epoch = repochange.CurrentEpoch(root.Path)
 	snapshot, err := c.reconcile(ctx, projectID, root)
-	if err != nil {
+	if err != nil || snapshot.Moving {
 		return snapshot, err
 	}
 	if !repochange.EpochCurrent(root.Path, epoch) {
@@ -207,14 +212,14 @@ func (c *Catalog) claim(ctx context.Context, key, projectID string, roots []Root
 	rec.lastUsed = now
 	if rec.building || (!rec.stale && rec.snapshot.State == StateReady) ||
 		(policy == rebuildExceptMoving && rec.snapshot.Moving) {
-		return claimResult{snapshot: rec.snapshot, building: rec.building, done: rec.done}
+		return claimResult{snapshot: rec.snapshot, building: rec.building, attempt: rec.attempt}
 	}
 	rec.building = true
-	rec.done = make(chan struct{})
+	rec.attempt = &buildAttempt{done: make(chan struct{})}
 	buildCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	rec.cancel = cancel
 	c.evictLocked(key)
-	return claimResult{snapshot: rec.snapshot, building: true, build: true, done: rec.done, context: buildCtx}
+	return claimResult{snapshot: rec.snapshot, building: true, build: true, attempt: rec.attempt, context: buildCtx}
 }
 
 func (c *Catalog) publish(key string, snapshot Snapshot, buildErr error) Snapshot {
@@ -263,7 +268,7 @@ func (c *Catalog) publish(key string, snapshot Snapshot, buildErr error) Snapsho
 		rec.mustAdvanceRevision = false
 		rec.validatedAt = c.now()
 	}
-	rec.settle()
+	rec.settle(buildErr)
 	c.evictLocked(key)
 	return rec.snapshot
 }
@@ -330,13 +335,7 @@ func (c *Catalog) serveGeneration(ctx context.Context, projectID string, roots [
 	}
 	parts := make([]Snapshot, 0, len(cleaned))
 	for _, root := range cleaned {
-		out := c.published(rootKey(projectID, root))
-		if out.State == "" {
-			out.State = StateWarming
-			out.Roots = []Root{root}
-		}
-		out.Refreshing = c.refreshing(rootKey(projectID, root))
-		parts = append(parts, out)
+		parts = append(parts, c.held(rootKey(projectID, root), root))
 	}
 	if len(parts) == 1 {
 		return parts[0]
@@ -344,11 +343,21 @@ func (c *Catalog) serveGeneration(ctx context.Context, projectID string, roots [
 	return combineSnapshots(cleaned, parts)
 }
 
-func (c *Catalog) refreshing(key string) bool {
+// held returns what root's readers can have without a build: the published
+// generation, or a warming one while cold, and whether a build is in flight.
+func (c *Catalog) held(key string, root Root) Snapshot {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	rec := c.records[key]
-	return rec != nil && rec.building
+	var out Snapshot
+	if rec := c.records[key]; rec != nil {
+		out = rec.snapshot
+		out.Refreshing = rec.building
+	}
+	if out.State == "" {
+		out.State = StateWarming
+		out.Roots = []Root{root}
+	}
+	return out
 }
 
 // Observe joins cold or invalidated builds and otherwise serves the completed generation.
@@ -361,21 +370,26 @@ func (c *Catalog) Observe(ctx context.Context, projectID string, roots []Root) (
 }
 
 // ObserveWithin serves the last complete generation, waiting at most grace for
-// the build replacing an unservable one; the bool reports whether it is current.
+// the build replacing an unservable one; the bool reports whether it is settled.
 // The build outlives the wait. With no complete generation, the error wraps
-// the expired wait.
+// the expired wait or the failure of the build.
 func (c *Catalog) ObserveWithin(ctx context.Context, projectID string, roots []Root, grace time.Duration) (Snapshot, bool, error) {
-	current, _, servable := c.currentGeneration(ctx, projectID, roots)
+	current, settled, servable := c.currentGeneration(ctx, projectID, roots)
 	if servable && current.State == StateReady {
-		return current, true, nil
+		return current, settled, nil
 	}
 	joinCtx, cancel := context.WithTimeout(ctx, grace)
 	defer cancel()
-	snapshot, err := c.snapshot(joinCtx, projectID, roots, rebuildAlways)
-	if err != nil {
-		return Snapshot{}, false, err
+	joined, err := c.snapshot(joinCtx, projectID, roots, rebuildAlways)
+	if joined.State != StateReady {
+		return joined, false, err
 	}
-	return snapshot, joinCtx.Err() == nil, nil
+	if err == nil {
+		if current, settled = c.CurrentSettled(ctx, projectID, roots); settled {
+			return current, true, nil
+		}
+	}
+	return joined, false, nil
 }
 
 // reconcileRequest names a root whose generation needs another pass; full
@@ -399,6 +413,9 @@ func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots
 	servable := true
 	reconcile := make([]reconcileRequest, 0, len(cleaned))
 	for _, root := range cleaned {
+		// Asked before the generation is read: a delivery that ends in between
+		// has marked it stale.
+		delivering := repochange.Delivering(root.watchRoot(), root.Path)
 		part := c.Current(ctx, projectID, []Root{root})
 		parts = append(parts, part)
 		if part.State != StateReady {
@@ -421,7 +438,7 @@ func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots
 		}
 		complete := repochange.Coverage(root.watchRoot()).Complete
 		epoch, ok := part.Epochs[root.ID]
-		if !ok || !repochange.EpochCurrent(root.Path, epoch) {
+		if delivering || !ok || !repochange.EpochCurrent(root.Path, epoch) {
 			// With complete coverage the watcher has delivered, or is delivering,
 			// every change behind the advance; they decide what is reconciled.
 			settled = false
@@ -442,7 +459,11 @@ func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots
 	return current, settled, servable, reconcile
 }
 
+// reconcile brings root's generation up to the changes delivered so far. It is
+// moving when a known change was still on its way as those were taken; a full
+// walk reads that change from the disk.
 func (c *Catalog) reconcile(ctx context.Context, projectID string, root Root) (Snapshot, error) {
+	delivering := repochange.Delivering(root.watchRoot(), root.Path)
 	c.mu.Lock()
 	rec := c.records[rootKey(projectID, root)]
 	base := rec.snapshot
@@ -458,12 +479,15 @@ func (c *Catalog) reconcile(ctx context.Context, projectID string, root Root) (S
 	if full || !repochange.Coverage(root.watchRoot()).Complete {
 		return c.build(ctx, []Root{root}, policy)
 	}
-	if len(paths) == 0 {
-		// The watcher delivered nothing that touches this tree since base.
-		base.Moving = false
-		return base, nil
+	snapshot := base
+	if len(paths) > 0 {
+		var err error
+		if snapshot, err = reconcilePaths(ctx, root, base, paths, policy); err != nil {
+			return snapshot, err
+		}
 	}
-	return reconcilePaths(ctx, root, base, paths, policy)
+	snapshot.Moving = delivering
+	return snapshot, nil
 }
 
 func reconcilePaths(ctx context.Context, root Root, base Snapshot, changed []string, policy walkPolicy) (Snapshot, error) {
