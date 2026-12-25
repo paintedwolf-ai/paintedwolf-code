@@ -24,16 +24,25 @@ type discoveredView struct {
 }
 
 // discoverRecordedViews reads durable job metadata and adapter connection records. Every
-// result names one recorded identity; nothing is inferred from mount paths or the kernel.
-func discoverRecordedViews(ctx context.Context, branchRoot string) ([]discoveredView, []recovery.WorkerRuntimeReport, error) {
+// result names one recorded identity; nothing is inferred from mount paths or the kernel. away names
+// the workers whose volume is absent: their records cannot be read, so nothing is decided for them.
+func discoverRecordedViews(ctx context.Context, branchRoot string, coord *recovery.Coordinator) (found []discoveredView, refusals []recovery.WorkerRuntimeReport, away map[string]struct{}, err error) {
 	trees, err := ListJobTrees(ctx, branchRoot)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
+	away = make(map[string]struct{})
 	var views []discoveredView
 	var refused []recovery.WorkerRuntimeReport
 	seen := make(map[string]struct{})
 	for _, tree := range trees {
+		if tree.Unavailable {
+			away[tree.JobID], seen[tree.JobID] = struct{}{}, struct{}{}
+			if journal, err := coord.LoadWorkerJournal(tree.JobID); err == nil {
+				seen[journal.ViewID] = struct{}{}
+			}
+			continue
+		}
 		view, ok, err := recordedViewForBranch(branchRoot, tree.JobID, tree.Root)
 		if err != nil {
 			refused = append(refused, recovery.WorkerRuntimeReport{
@@ -49,9 +58,9 @@ func discoverRecordedViews(ctx context.Context, branchRoot string) ([]discovered
 	}
 	orphans, orphanRefused, err := discoverOrphanConnections(branchRoot, seen)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return append(views, orphans...), append(refused, orphanRefused...), nil
+	return append(views, orphans...), append(refused, orphanRefused...), away, nil
 }
 
 // discoverOrphanConnections finds mounts recorded before their job metadata completed. The view
@@ -173,17 +182,18 @@ func (m *Manager) recoveryCoordinatorForJob(jobID string) (*recovery.Coordinator
 
 // RecoverWorkerViews runs once at engine startup, before any worker can run: it settles every
 // recorded mount and writer left by an earlier process, preserves interrupted work and marks
-// each lost mounted tree for rebuild. One stuck worker never blocks the others or the engine.
+// each lost mounted tree for rebuild. One stuck worker never blocks the others or the engine, and a
+// worker whose volume is absent is settled by the claim that finds the volume back.
 func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRuntimeReport, error) {
 	coord := m.recoveryCoordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if coord == nil {
 		return nil, nil
 	}
-	discovered, reports, err := discoverRecordedViews(ctx, m.branchRoot)
+	m.dropUnservedViews()
+	discovered, reports, refused, err := discoverRecordedViews(ctx, m.branchRoot, coord)
 	if err != nil {
 		return nil, err
 	}
-	refused := make(map[string]struct{}, len(reports))
 	for _, report := range reports {
 		refused[report.WorkerID] = struct{}{}
 	}
@@ -345,6 +355,14 @@ func (m *Manager) BranchUsable(root string) (bool, error) {
 // caller's other rebuild source still gets its turn.
 func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool, error) {
 	name := BranchName(root)
+	if complete, err := branchTreeComplete(root); err != nil {
+		return false, err
+	} else if complete {
+		// Startup could not settle a view whose volume was absent.
+		if err := m.SettleBranchRuntime(ctx, root); err != nil {
+			return false, err
+		}
+	}
 	coord, journal, err := m.recoveryCoordinatorForJob(name) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if errors.Is(err, os.ErrNotExist) || coord == nil {
 		return false, nil

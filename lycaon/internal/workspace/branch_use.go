@@ -165,11 +165,26 @@ func removeBranchLocks(branchRoot string) {
 	_ = os.Remove(branchRoot + provisionLockSuffix)
 }
 
-// BranchTreePresent reports whether the branch tree is on disk and, when it
-// carries an eviction record, that the record says the snapshot is complete.
-// A tree with no record was never evicted and reads as present. An error
-// leaves it unknown whether the tree is there, as while its volume is absent.
+// BranchTreePresent reports whether the branch tree can be used as it is: it is on disk, its record
+// says the snapshot is complete, and this engine serves it if it is mounted, since an unserved mount
+// point holds none of the worker's files. A tree with no record was never evicted and reads as
+// present. An error leaves the answer unknown, as while the tree's volume is absent.
 func BranchTreePresent(branchRoot string) (bool, error) {
+	complete, err := branchTreeComplete(branchRoot)
+	if err != nil || !complete {
+		return false, err
+	}
+	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return meta.PreparationKind != adapter.PreparationMounted || branchViewServed(branchRoot), nil
+}
+
+func branchTreeComplete(branchRoot string) (bool, error) {
 	branchRoot, err := cleanBranchRoot(branchRoot)
 	if err != nil {
 		return false, err
