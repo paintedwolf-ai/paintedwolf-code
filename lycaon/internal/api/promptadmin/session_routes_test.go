@@ -3,6 +3,7 @@ package promptadmin
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -10,11 +11,15 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/taskgroup"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/promptattach"
+	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/promptinput"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/apitestdeps"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -23,6 +28,7 @@ import (
 type sessionRoutes struct {
 	router     http.Handler
 	store      *sessionstore.Repositories
+	sessions   *session.Host
 	submission *Submission
 	sessionID  string
 }
@@ -51,7 +57,7 @@ func newSessionRoutes(t *testing.T) sessionRoutes {
 	r.Get("/v1/sessions/{id}/queue", queue.HandleGetQueue)
 	r.Patch("/v1/sessions/{id}/queue", queue.HandleUpdateSessionQueue)
 	r.Post("/v1/sessions/{id}/prompts", submission.HandlePrompt)
-	return sessionRoutes{router: r, store: deps.Store, submission: submission, sessionID: sess.ID}
+	return sessionRoutes{router: r, store: deps.Store, sessions: deps.Sessions, submission: submission, sessionID: sess.ID}
 }
 
 func (s sessionRoutes) serve(t *testing.T, method, target, body string) *httptest.ResponseRecorder {
@@ -150,6 +156,46 @@ func TestSessionQueueReadsAndRefusesMalformedEdits(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestResumeClearsUnfinishedArrangeHoldThroughQueueAPI(t *testing.T) {
+	ctx := t.Context()
+	s := newSessionRoutes(t)
+	queuePath := "/v1/sessions/" + s.sessionID + "/queue"
+
+	row, _, err := s.sessions.Submissions.AdmitPrompt(ctx, s.sessionID, uuid.NewString(), "Run after resume.", promptinput.Input{
+		TurnKind: turnkind.User,
+		Text:     "Run after resume.",
+	})
+	testutil.FailErr(t, "admit queued prompt", err)
+	testutil.FailErr(t, "route draft", s.sessions.Submissions.RouteDraft(ctx, row, "Run after resume."))
+
+	rev := s.sessions.Chats.Drafts.Snapshot(s.sessionID).Revision
+	arrangeResp := s.serve(t, http.MethodPatch, queuePath, fmt.Sprintf(`{"op":"hold","hold":true,"transient":true,"expected_revision":%d}`, rev))
+	if arrangeResp.Code != http.StatusOK {
+		t.Fatalf("arrange hold status = %d body = %s", arrangeResp.Code, arrangeResp.Body.String())
+	}
+	var arranging wire.QueueDraft
+	testutil.FailErr(t, "decode arrange hold draft", json.Unmarshal(arrangeResp.Body.Bytes(), &arranging))
+	if !arranging.Hold {
+		t.Fatalf("arrange hold draft = %+v, want Hold=true", arranging)
+	}
+
+	// No transient release arrives; the user resumes the queue directly.
+	resumeResp := s.serve(t, http.MethodPatch, queuePath, fmt.Sprintf(`{"op":"hold","hold":false,"expected_revision":%d}`, arranging.Revision))
+	if resumeResp.Code != http.StatusOK {
+		t.Fatalf("resume hold status = %d body = %s", resumeResp.Code, resumeResp.Body.String())
+	}
+	var resumed wire.QueueDraft
+	testutil.FailErr(t, "decode resumed draft", json.Unmarshal(resumeResp.Body.Bytes(), &resumed))
+	if resumed.Hold {
+		t.Fatalf("resumed draft = %+v, want Hold=false", resumed)
+	}
+
+	testutil.WaitFor(t, "queued prompt completes after resume", func() bool {
+		stored, getErr := s.store.Submissions.GetPromptSubmission(ctx, row.ID)
+		return getErr == nil && stored != nil && stored.Status == sessionstore.PromptSubmissionComplete
+	})
 }
 
 func itoa[T ~int | ~int64 | ~uint64](v T) string {

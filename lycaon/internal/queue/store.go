@@ -360,13 +360,17 @@ func (s *Store) MoveFront(sessionID string, expectedRevision uint64, ids []strin
 }
 
 // SetHold toggles the stored drain-hold flag, suppressing round-end draining
-// across restarts. commit stores the change first.
+// across restarts. Ending the pause clears any in-memory arrange hold as well
+// so resume always unblocks the queue. commit stores the change first.
 func (s *Store) SetHold(sessionID string, expectedRevision uint64, hold bool, commit func() error) (api.QueueDraft, error) {
 	return s.mutateCommitted(sessionID, expectedRevision, true, func(d *draft) error {
 		if err := d.requireEditable(); err != nil {
 			return err
 		}
 		d.hold, d.holdRead = hold, true
+		if !hold {
+			d.arranging = false
+		}
 		return nil
 	}, commit)
 }
