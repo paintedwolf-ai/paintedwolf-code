@@ -10,14 +10,14 @@ import (
 
 func init() { execpkg.SetViewProcessRecorder(recorderForViewDirectory) }
 
-// recorderForViewDirectory names the recorder of the mounted view holding dir. It never resolves dir,
+// recorderForViewDirectory names the recorder of the branch whose view holds dir. It never resolves dir,
 // because a stat there could wait on the view's own server.
 func recorderForViewDirectory(dir string) func(pid int) error {
 	clean := filepath.Clean(dir)
 	var recorder func(pid int) error
 	sharedBranchViews.Range(func(key, raw any) bool {
 		st := raw.(branchViewState)
-		if st.selection.Facts.PreparationKind != adapter.PreparationMounted || !viewsHold(st.views, clean) {
+		if !viewsHold(st.views, clean) {
 			return true
 		}
 		recorder = BranchProcessRecorder(key.(string))

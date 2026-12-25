@@ -24,16 +24,19 @@ func (m *Manager) CreateWorkerWorkspace(ctx context.Context, primaryDir, jobID s
 	return binding, err
 }
 
-// DestroyWorkerWorkspace releases a branch's views, proves no mount remains in it, drops its retention,
-// deletes it and forgets its placement. Any failure keeps the branch and its metadata: the view is still
-// in custody, and recursive removal through a live mount would delete the worker's result. A branch on
-// an absent volume keeps its record until the volume returns.
+// DestroyWorkerWorkspace ends the programs started in a branch, releases its views, proves no mount
+// remains in it, drops its retention, deletes it and forgets its placement. Any failure keeps the branch
+// and its metadata: the view is still in custody, and recursive removal through a live mount would delete
+// the worker's result. A branch on an absent volume keeps its record until the volume returns.
 func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) error {
 	if binding == nil || strings.TrimSpace(binding.Root) == "" {
 		return nil
 	}
 	root := strings.TrimSpace(binding.Root)
 	if err := branchVolumeAvailable(root); err != nil {
+		return err
+	}
+	if err := endBranchWriters(root); err != nil {
 		return err
 	}
 	jobID := jobIDForBranch(root)

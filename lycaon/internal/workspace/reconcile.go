@@ -338,7 +338,7 @@ func removeJobSandboxTreeAndMeta(root string) error {
 	if root == "" {
 		return fmt.Errorf("sandbox root required")
 	}
-	if err := RefuseMountedBranch(root); err != nil {
+	if err := errors.Join(endBranchWriters(root), RefuseMountedBranch(root)); err != nil {
 		return err
 	}
 	meta := enginepaths.MetaDirForBranchRoot(root)

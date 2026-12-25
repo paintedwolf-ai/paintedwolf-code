@@ -4,18 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
-	"syscall"
-	"time"
+	"sync"
 
+	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
-	"github.com/lycaon/lycaon/internal/osprocess"
-)
-
-const (
-	processStopBound    = 10 * time.Second
-	processStopInterval = 50 * time.Millisecond
 )
 
 // settleRecordedIdentity stops a view's recorded writers, then settles its connection, and only
@@ -122,58 +115,35 @@ func collectMountBoundaries(paths []string, receipt *MountSettlementReceipt) err
 	return nil
 }
 
-// RecordedProcessController stops only processes whose recorded incarnation still runs, and
+// RecordedProcessController ends the commands whose first process is recorded, and
 // never touches a PID another process has since reused.
 type RecordedProcessController struct{}
 
-// SettleProcesses signals the recorded incarnations and waits, bounded, for proof they ended.
-func (RecordedProcessController) SettleProcesses(ctx context.Context, workerID, viewID string, recorded []adapter.ProcessIdentity) (ProcessSettlementReceipt, error) {
+// SettleProcesses ends each recorded command together with the programs it left.
+func (RecordedProcessController) SettleProcesses(_ context.Context, workerID, viewID string, recorded []adapter.ProcessIdentity) (ProcessSettlementReceipt, error) {
 	receipt := ProcessSettlementReceipt{WorkerID: workerID, ViewID: viewID}
-	for _, process := range recorded {
-		if process.Ended() {
-			continue
+	ends := make([]error, len(recorded))
+	var ending sync.WaitGroup
+	for i, process := range recorded {
+		if first, thisBoot := process.Incarnation(); thisBoot {
+			ending.Go(func() { ends[i] = exec.EndRecorded(first) })
 		}
-		if err := killRecordedProcess(process); err != nil {
+	}
+	ending.Wait()
+	for i, process := range recorded {
+		if ends[i] == nil {
+			receipt.StoppedPIDs = append(receipt.StoppedPIDs, process.PID)
+		} else {
 			receipt.SurvivingPIDs = append(receipt.SurvivingPIDs, process.PID)
-			return receipt, fmt.Errorf("stop recorded process %d: %w", process.PID, err)
-		}
-		receipt.StoppedPIDs = append(receipt.StoppedPIDs, process.PID)
-	}
-	deadline := time.Now().Add(processStopBound)
-	for {
-		receipt.SurvivingPIDs = receipt.SurvivingPIDs[:0]
-		for _, process := range recorded {
-			if !process.Ended() {
-				receipt.SurvivingPIDs = append(receipt.SurvivingPIDs, process.PID)
-			}
-		}
-		if len(receipt.SurvivingPIDs) == 0 {
-			receipt.Settled = true
-			return receipt, nil
-		}
-		if time.Now().After(deadline) {
-			return receipt, nil
-		}
-		select {
-		case <-ctx.Done():
-			return receipt, ctx.Err()
-		case <-time.After(processStopInterval):
 		}
 	}
-}
-
-// killRecordedProcess signals only the recorded incarnation, so a reused PID is never killed.
-func killRecordedProcess(process adapter.ProcessIdentity) error {
-	err := osprocess.Signal(osprocess.Incarnation{PID: process.PID, Start: process.Started}, syscall.SIGKILL)
-	if errors.Is(err, os.ErrProcessDone) {
-		return nil
-	}
-	return err
+	receipt.Settled = len(receipt.SurvivingPIDs) == 0
+	return receipt, errors.Join(ends...)
 }
 
 // RecordWorkerProcess adds a started writer's identity to its view's record before the process
-// can mutate, so a later engine can settle it. Writers that ended leave the record, which keeps it
-// to the view's live processes however many commands the worker runs.
+// can mutate, so a later engine can settle it. A command leaves the record once no program of it can
+// run, which keeps the record short however many commands the worker runs.
 func (c *Coordinator) RecordWorkerProcess(workerID, viewID string, process adapter.ProcessIdentity) error {
 	c.identityMu.Lock()
 	defer c.identityMu.Unlock()
@@ -186,7 +156,7 @@ func (c *Coordinator) RecordWorkerProcess(workerID, viewID string, process adapt
 	}
 	live := ident.RecordedProcesses[:0]
 	for _, recorded := range ident.RecordedProcesses {
-		if !recorded.Ended() {
+		if first, thisBoot := recorded.Incarnation(); thisBoot && exec.RecordedMayRun(first) {
 			live = append(live, recorded)
 		}
 	}

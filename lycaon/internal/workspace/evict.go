@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 
@@ -36,7 +37,7 @@ func removeEvictedTree(ctx context.Context, branchRoot string) error {
 		return err
 	}
 	defer releaseProvision()
-	if err := RefuseMountedBranch(branchRoot); err != nil {
+	if err := errors.Join(endBranchWriters(branchRoot), RefuseMountedBranch(branchRoot)); err != nil {
 		return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}
 	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)

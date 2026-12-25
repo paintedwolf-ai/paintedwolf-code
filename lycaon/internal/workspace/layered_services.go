@@ -213,18 +213,16 @@ func settleBranchLayeredView(ctx context.Context, branchRoot string, view *branc
 	return nil
 }
 
-// BranchProcessRecorder returns the launch hook naming each process started in branchRoot's mounted
-// view. The view is looked up at each start because recovery can rebuild it on another adapter.
+// BranchProcessRecorder returns the launch hook naming each process started in branchRoot, so that the
+// folder stays until it has ended: in the recovery record of a mounted view, else in memory. The view is
+// looked up at each start because recovery can rebuild it on another adapter.
 func BranchProcessRecorder(branchRoot string) func(pid int) error {
 	clean := filepath.Clean(branchRoot)
 	return func(pid int) error {
-		raw, ok := sharedBranchViews.Load(clean)
-		if !ok {
-			return nil
-		}
-		st := raw.(branchViewState)
+		raw, _ := sharedBranchViews.Load(clean)
+		st, _ := raw.(branchViewState)
 		if st.selection.Facts.PreparationKind != adapter.PreparationMounted || len(st.views) == 0 || st.views[0] == nil {
-			return nil
+			return recordBranchWriter(clean, pid)
 		}
 		if st.writers == nil {
 			return fmt.Errorf("mounted view of %s has no recovery record for its writers", clean)

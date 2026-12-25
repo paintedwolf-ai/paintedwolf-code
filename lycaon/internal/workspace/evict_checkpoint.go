@@ -86,7 +86,7 @@ func EvictVerifiedCheckpointBranch(ctx context.Context, branchRoot string, coord
 		return nil, err
 	}
 	defer releaseUse()
-	if err := RefuseMountedBranch(branchRoot); err != nil {
+	if err := errors.Join(endBranchWriters(branchRoot), RefuseMountedBranch(branchRoot)); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}
 	rep, err := coord.EvictDisposableWorkingMaterial(ctx, workerID, viewID, backingDir)
