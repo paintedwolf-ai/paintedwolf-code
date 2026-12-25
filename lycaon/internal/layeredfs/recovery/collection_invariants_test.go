@@ -642,9 +642,14 @@ func TestReleaseWorkerResultKeepsJournalWhenBackingDirRemovalFails(t *testing.T)
 	nestedDir := filepath.Join(backingDir, "nested")
 	testutil.FailErr(t, "mkdir nested backing", os.MkdirAll(nestedDir, 0o755))
 	testutil.FailErr(t, "write nested file", os.WriteFile(filepath.Join(nestedDir, "keep.txt"), []byte("keep"), 0o644))
-	testutil.FailErr(t, "record journal", fx.coord.RecordWorkerJournal(WorkerJournal{
-		WorkerID:   "w-backing-refused",
-		BackingDir: backingDir,
+	testutil.FailErr(t, "save journal", fx.coord.SaveWorkerJournal(recovery.WorkerLifecycleJournal{
+		FormatVersion: recovery.FormatVersion,
+		WorkerID:      "w-backing-refused",
+		ViewID:        "view-backing-refused",
+		TaskID:        "task-backing-refused",
+		ProjectID:     "project",
+		AdapterID:     fx.mountedAdp.ID(),
+		BackingDir:    backingDir,
 	}))
 
 	// Lock nestedDir so os.RemoveAll(backingDir) fails on the first release.
