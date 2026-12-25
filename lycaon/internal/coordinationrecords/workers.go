@@ -139,8 +139,9 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			StartedAt:      startedAt,
 			UpdatedAt:      updatedAt,
 			EndedAt:        endedAt,
-			// Its scope alone is an agent's, and every worker has one.
-			RowUntrusted: true,
+			// An assignment is in the words of the session that reads it, unless it
+			// was copied. The reason for a wait is the worker's.
+			RowUntrusted: rec.TextCopied || bw.ParkedReason != "",
 		}
 		workerAssignment(&row, rec, taskByID[bw.LatestJobID], taskByID)
 		out = append(out, row)

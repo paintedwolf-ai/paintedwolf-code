@@ -373,23 +373,26 @@ func TestTextAWriteReturnsIsReadLikeASelect(t *testing.T) {
 	}
 }
 
-// A service is told whether a row's text may be another's: the statement read
-// saved rows of the relation, or the call read text this app did not author.
+// A service is told whether a row's text may be another's, because the call read
+// text this app did not author.
 func TestARequestSaysWhetherItsTextIsCopied(t *testing.T) {
 	const own = "INSERT INTO records.shared_findings(summary, body) VALUES ('new', 'mine')"
 	for name, tc := range map[string]struct {
 		sql    string
 		copied []bool
+		// trusted means that the saved rows are in the session's own words.
+		trusted bool
 	}{
-		"its own words":            {own, []bool{false}},
-		"after a trusted column":   {"SELECT finding_id FROM records.shared_findings; " + own, []bool{false}},
-		"after untrusted text":     {"SELECT body FROM records.shared_findings; " + own, []bool{true}},
-		"from the relation itself": {"INSERT INTO records.shared_findings(summary, body) SELECT 'new', body FROM records.shared_findings", []bool{true}},
-		"each statement its own":   {"BEGIN; " + own + "; INSERT INTO records.shared_findings(summary, body) SELECT 'copy', body FROM records.shared_findings WHERE summary = 'saved'; COMMIT", []bool{false, true}},
+		"its own words":            {sql: own, copied: []bool{false}},
+		"after a trusted column":   {sql: "SELECT finding_id FROM records.shared_findings; " + own, copied: []bool{false}},
+		"after untrusted text":     {sql: "SELECT body FROM records.shared_findings; " + own, copied: []bool{true}},
+		"from the relation itself": {sql: "INSERT INTO records.shared_findings(summary, body) SELECT 'new', body FROM records.shared_findings", copied: []bool{true}},
+		"each statement its own":   {sql: "BEGIN; " + own + "; INSERT INTO records.shared_findings(summary, body) SELECT 'copy', body FROM records.shared_findings WHERE summary = 'saved'; COMMIT", copied: []bool{false, true}},
+		"from its own saved rows":  {sql: "INSERT INTO records.shared_findings(summary, body) SELECT 'new', body FROM records.shared_findings", copied: []bool{false}, trusted: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newRecordsHost(t)
-			h.bench.Untrusted = true
+			h.bench.Untrusted = !tc.trusted
 			_, _, err := h.run("seed", recordcommitstest.Relations(), recordsPath, "INSERT INTO shared_findings(summary, body) VALUES ('saved', 'text')")
 			testutil.FailErr(t, "seed", err)
 			var copied []bool

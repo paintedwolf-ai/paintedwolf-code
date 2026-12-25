@@ -509,11 +509,10 @@ func (t *table) settledBy(r recordrelations.WriteRequest, op recordrelations.Wri
 	return r
 }
 
-// mayCopy reports whether the statement can hold text that is not the agent's:
-// it read saved rows of the relation it writes, or this call read text that this
-// app did not author.
+// mayCopy reports whether the statement can hold text that is not the agent's,
+// because this call read text that this app did not author.
 func (t *table) mayCopy() bool {
-	return t.m.ReadSavedRows(t.rel.object.Name) || t.m.untrusted || t.m.staging.statement.Untrusted
+	return t.m.untrusted || t.m.staging.statement.Untrusted
 }
 
 func (t *table) stage(rowID int64, r recordrelations.WriteRequest, form recordrelations.WriteFormKind) {
