@@ -261,8 +261,13 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	e.observeRunningConfinement()
 	stateGitNoRepository(e)
 	stateGrepStops(e)
-	result := ParkedProgramResult{ProgramID: programID, State: "parked", Reason: reason, LeaseID: parked.LeaseID()}
-	if contract, ok := toolcontract.Lookup(run.tool); ok && contract.ProgramResultVersion > 0 {
+	content, ok := formatParkedProgramResult(run.tool, programID, reason, parked.LeaseID(), wakeUntil)
+	return content, ok, false
+}
+
+func formatParkedProgramResult(tool, programID, reason, leaseID string, wakeUntil time.Time) (string, bool) {
+	result := ParkedProgramResult{ProgramID: programID, State: "parked", Reason: reason, LeaseID: leaseID}
+	if contract, ok := toolcontract.Lookup(tool); ok && contract.ProgramResultVersion > 0 {
 		result.ResultVersion = contract.ProgramResultVersion
 	}
 	if !wakeUntil.IsZero() {
@@ -270,9 +275,9 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	}
 	content, err := literaljson.Marshal(result)
 	if err != nil {
-		return "", false, false
+		return "", false
 	}
-	return string(content), true, false
+	return string(content), true
 }
 
 // interruptProgram stops a parked program at its waiting statement and
