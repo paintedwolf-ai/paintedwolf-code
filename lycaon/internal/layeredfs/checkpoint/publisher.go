@@ -70,7 +70,7 @@ type publishOutcome struct {
 	err error
 }
 
-// Publisher executes the 6-step checkpoint publication transaction with request coalescing.
+// Publisher executes the 4-step checkpoint publication transaction with request coalescing.
 type Publisher struct {
 	cfg    PublisherConfig
 	seq    atomic.Uint64
@@ -90,7 +90,7 @@ func NewPublisher(cfg PublisherConfig) (*Publisher, error) {
 	return &Publisher{cfg: cfg}, nil
 }
 
-// Publish executes or coalesces a durable 6-step checkpoint publication transaction.
+// Publish executes or coalesces a durable 4-step checkpoint publication transaction.
 func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (PublishResult, error) {
 	if req.Trigger == "" {
 		req.Trigger = TriggerExplicitCapture
