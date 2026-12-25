@@ -485,9 +485,9 @@ func guidanceDerived(site interactions.ConditionSite, recipient string) independ
 // the run's current phase, which its manifest declares.
 func registerGuidanceExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	const reason = "an active run's snapshot (runtime.Snapshots.Project) carries every manifest phase, at least one (definition/manifest.go), and the current phase's exit"
-	for _, branch := range []string{"guidance/active-workflow@L31:C4:if", "guidance/active-workflow@L33:C4:if", "guidance/active-workflow@L51:C39:if"} {
+	for _, branch := range []string{"guidance/active-workflow@L32:C4:if", "guidance/active-workflow@L34:C4:if", "guidance/active-workflow@L52:C39:if"} {
 		tracker.ExpectZeroTemplateBranch(branch, hoststate.ExpectedZeroFalse, reason)
 	}
-	tracker.ExpectZeroTemplateBranch("guidance/active-workflow@L49:C27:if", hoststate.ExpectedZeroFalse,
+	tracker.ExpectZeroTemplateBranch("guidance/active-workflow@L50:C27:if", hoststate.ExpectedZeroFalse,
 		"every shipped guidance/gate-feedback/*.yaml leaf declares an unconditional missing signal (when: \"true\"), so feedback.ProjectObligations always lists what is missing")
 }
