@@ -32,7 +32,13 @@ func EvaluateFinal(ctx context.Context, filename string, after []byte) Change {
 	if overridden(ctx) {
 		return Change{Transition: TransitionAllowed, After: Report{Status: StatusOverridden}}
 	}
-	report := Analyze(ctx, "", filename, after, tsparse.Validation)
+	analyze := func() Report { return Analyze(ctx, "", filename, after, tsparse.Validation) }
+	var report Report
+	if ctx.Err() != nil {
+		report = analyze()
+	} else {
+		report = processFinalVerdicts.report(filename, after, analyze)
+	}
 	change := Change{After: report, Transition: TransitionAllowed}
 	switch report.Status {
 	case StatusBroken:
