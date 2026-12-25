@@ -208,7 +208,8 @@ func TestWorkspaceSnapshotDetectsFileChange(t *testing.T) {
 		t.Fatalf("baseline = %+v", baseline)
 	}
 	testutil.FailErr(t, "change file", os.WriteFile(path, []byte("v2-longer"), 0o644))
-	changed := session.DiffWorkspaceSnapshot(dir, baseline)
+	changed, err := session.DiffWorkspaceSnapshot(dir, baseline)
+	testutil.FailErr(t, "compare with the snapshot", err)
 	if len(changed) != 1 || changed[0] != "src/a.go" {
 		t.Fatalf("changed = %v", changed)
 	}
@@ -249,7 +250,8 @@ func TestWorkspaceSnapshotDetectsDeletion(t *testing.T) {
 	baseline, err := session.SnapshotWorkspace(dir)
 	testutil.FailErr(t, "snapshot workspace", err)
 	testutil.FailErr(t, "remove file", os.Remove(path))
-	changed := session.DiffWorkspaceSnapshot(dir, baseline)
+	changed, err := session.DiffWorkspaceSnapshot(dir, baseline)
+	testutil.FailErr(t, "compare with the snapshot", err)
 	if len(changed) != 1 || changed[0] != "gone.go" {
 		t.Fatalf("changed = %v", changed)
 	}

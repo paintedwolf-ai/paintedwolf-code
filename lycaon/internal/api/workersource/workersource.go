@@ -163,6 +163,8 @@ func WriteFailure(w http.ResponseWriter, responses *httpio.Responder, err error)
 		responses.Fail(w, wire.ApiErrorCodeWorkerWorkspaceGone, "worker workspace is no longer available")
 	case workerworkspace.FaultVolumeUnavailable:
 		responses.Fail(w, wire.ApiErrorCodeWorkerWorkspaceVolumeUnavailable, "worker workspace volume is not connected")
+	case workerworkspace.FaultStorageFull:
+		responses.Fail(w, wire.ApiErrorCodeWorkerWorkspaceDiskFull, "not enough free space for the worker workspace; free some space and try again")
 	default:
 		responses.Fail(w, wire.ApiErrorCodeSourceUnavailable, "worker workspace is temporarily unavailable")
 	}

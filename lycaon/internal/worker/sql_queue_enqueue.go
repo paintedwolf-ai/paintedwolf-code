@@ -244,7 +244,7 @@ func (q *SQLQueue) RequestClaimCancellation(ctx context.Context, claimed *api.Wo
 
 // FinishCanceled records cancellation after execution exits and its runtime settled.
 func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api.WorkerResult) error {
-	if err := q.Branches.settleCanceledRuntime(ctx, jobID); err != nil {
+	if err := q.Branches.releaseStoppedRuntime(ctx, jobID); err != nil {
 		return err
 	}
 	if result == nil {
@@ -305,7 +305,10 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *a
 	if task.Status.IsTerminal() {
 		return nil
 	}
-	kept := q.Branches.keptCheckpoint(ctx, task)
+	kept, err := q.Branches.keepChanges(ctx, task)
+	if err != nil {
+		return err
+	}
 	var won bool
 	if err := q.Branches.retryOnFullDisk(func() (err error) {
 		won, err = q.store.CancelJob(ctx, jobID, result, kept)

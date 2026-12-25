@@ -76,6 +76,16 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
+	// An attempt that lost its claim shares its workspace with the one that replaced it, so it must not
+	// publish from it. Renewing asks and holds the claim until the failure commits.
+	var current bool
+	err := q.Branches.retryOnFullDisk(func() (err error) {
+		current, err = q.store.RenewClaim(ctx, claimed.ID, claimed.ClaimToken)
+		return err
+	})
+	if err != nil || !current {
+		return false, err
+	}
 	msg, failure, _ := executionFailure(q.failureCatalog, runErr)
 	task := claimed
 	if strings.TrimSpace(task.WorkspaceRoot) == "" {
@@ -88,9 +98,16 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 			task = loaded
 		}
 	}
-	kept := q.Branches.keptCheckpoint(ctx, task)
+	kept, err := q.Branches.keepChanges(ctx, task)
+	if err != nil {
+		return false, fmt.Errorf("read worker %s to keep its changes: %w", claimed.ID, err)
+	}
 	criteriaJSON := q.evaluateRoundCriteria(ctx, task, false, "", nil)
-	won, err := q.store.FailJob(ctx, claimed, msg, failure, kept, criteriaJSON)
+	var won bool
+	err = q.Branches.retryOnFullDisk(func() (err error) {
+		won, err = q.store.FailJob(ctx, claimed, msg, failure, kept, criteriaJSON)
+		return err
+	})
 	if err != nil {
 		return false, err
 	}
@@ -184,11 +201,15 @@ func (q *SQLQueue) evaluateRoundCriteria(
 	roots := q.Branches.rootRefs(ctx, task)
 	var diverged []string
 	if strings.TrimSpace(task.WorkspaceRoot) != "" {
-		if paths, handled, err := workspace.OverlayWorkspaceDivergencePaths(ctx, task.WorkspaceRoot); handled && err == nil {
-			diverged = paths
-		} else {
-			diverged = session.OverlayWorkspaceDivergencePaths(task, roots) //nolint:contextcheck // Divergence summary inspects baseline snapshots synchronously.
+		paths, handled, err := workspace.OverlayWorkspaceDivergencePaths(ctx, task.WorkspaceRoot)
+		if !handled {
+			paths, err = session.OverlayWorkspaceDivergencePaths(ctx, task, roots)
 		}
+		if err != nil {
+			workerWorkspaceLog.Warn("round settles without criteria outcomes", "job_id", task.ID, "error", err)
+			return ""
+		}
+		diverged = paths
 	}
 	projectDir := strings.TrimSpace(task.WorkspacePath)
 	if projectDir == "" {

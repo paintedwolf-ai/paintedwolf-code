@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -204,6 +205,7 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 		updates = append(updates, MergeStatusUpdate{JobID: child.ID, Status: api.WorkerMergeStatusOrphaned})
 		out.Orphaned = append(out.Orphaned, child.ID)
 	}
+	_, rejected, _ := workspace.BranchCheckpoint(task.WorkspaceRoot)
 	if s.Store != nil {
 		commitCtx, cancel := promoteCleanupContext(ctx)
 		err := s.Store.SetMergeStatuses(commitCtx, updates)
@@ -216,7 +218,7 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 		s.reviews.replace(update.JobID, nil)
 	}
 	s.clearReconcilePaths(sessionID)
-	if err := s.teardownBranch(ctx, task); err != nil {
+	if err := s.teardownBranch(ctx, task, rejected); err != nil {
 		slog.WarnContext(ctx, "rejected overlay cleanup deferred", "overlay_id", overlayID, "err", err)
 	} else if s.Store != nil {
 		cleanupCtx, cancel := promoteCleanupContext(ctx)

@@ -178,6 +178,8 @@ type promoteFinishInput struct {
 	claim         *mergeApplyClaim
 	facts         promotionSourceFacts
 	childStatuses []MergeStatusUpdate
+	// lease is given back once the promotion is committed, because the branch goes then.
+	lease *BranchLease
 }
 
 func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishInput) error {
@@ -228,7 +230,8 @@ func (s *MergeService) commitCompletedPromotion(ctx context.Context, in promoteF
 	postCtx := context.WithoutCancel(ctx)
 	in.facts.documents.release(postCtx, true)
 	s.clearReconcilePaths(in.sessionID)
-	s.finalizeMergedOverlay(postCtx, in.task, in.jobID, plan)
+	in.lease.Release()
+	s.finalizeMergedOverlay(postCtx, in.task, in.jobID, in.checkpointID, plan)
 	if _, refreshErr := s.Lanes.Refresh(postCtx, in.task, s.taskRootRefs(postCtx, in.task)); refreshErr != nil {
 		slog.WarnContext(postCtx, "lane refresh after promotion deferred", "job_id", in.jobID, "err", refreshErr)
 		in.out.Error = refreshErr.Error()
@@ -238,7 +241,7 @@ func (s *MergeService) commitCompletedPromotion(ctx context.Context, in promoteF
 	return nil
 }
 
-func (s *MergeService) finalizeMergedOverlay(ctx context.Context, task *api.WorkerTask, jobID string, plan obligation.Plan) {
+func (s *MergeService) finalizeMergedOverlay(ctx context.Context, task *api.WorkerTask, jobID, checkpointID string, plan obligation.Plan) {
 	if s.Scans != nil && !plan.Empty() {
 		if err := s.Scans.PublishObligation(ctx, plan); err != nil {
 			slog.WarnContext(ctx, "scan obligation publication deferred", "landed_change_id", plan.ID, "scan_id", plan.ScanID, "err", err)
@@ -250,7 +253,7 @@ func (s *MergeService) finalizeMergedOverlay(ctx context.Context, task *api.Work
 	if s.OnPromoted != nil && task != nil {
 		s.OnPromoted(ctx, *task)
 	}
-	if err := s.teardownBranch(ctx, task); err != nil {
+	if err := s.teardownBranch(ctx, task, checkpointID); err != nil {
 		slog.WarnContext(ctx, "merged overlay cleanup deferred", "job_id", jobID, "err", err)
 		return
 	}

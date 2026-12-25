@@ -102,8 +102,8 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	return task, nil
 }
 
-// restoreClaimedTree rebuilds a workspace whose tree was lost since an earlier claim recorded it,
-// as a restart or retention loses it.
+// restoreClaimedTree gives a round the newest files of its workspace. A tree that was lost is rebuilt from
+// its last checkpoint: a restart, a stop that released the view, or retention loses it.
 func (b *BranchService) restoreClaimedTree(ctx context.Context, task *api.WorkerTask) error {
 	b.mu.Lock()
 	ws := b.workerWorkspace
@@ -222,7 +222,11 @@ func (b *BranchService) bindWorkerBranch(ctx context.Context, task *api.WorkerTa
 	}
 	// A view captured by checkpoint keeps nothing here: hashing the tree is what claiming must not do.
 	baselinePath := ""
-	if !workspace.BranchUsesCheckpoints(binding.Root) {
+	uses, err := workspace.BranchUsesCheckpoints(binding.Root)
+	if err != nil {
+		return fmt.Errorf("%w: branch record: %w", ErrWorkerBranchClaimFailed, err)
+	}
+	if !uses {
 		if !owned {
 			roots, err := workspace.BranchRootRefs(binding.Root)
 			if err != nil {
@@ -333,7 +337,8 @@ func (b *BranchService) decorateWorkspacePreparations(tasks []api.WorkerTask) {
 	}
 }
 
-// overlayDivergesFromProject checks the full branch against the project.
+// overlayDivergesFromProject checks the full branch against the project. A branch that cannot be compared
+// may diverge.
 func (b *BranchService) overlayDivergesFromProject(ctx context.Context, task *api.WorkerTask) bool {
 	if task == nil || !task.EffectiveScope().IsWrite() {
 		return false
@@ -341,7 +346,8 @@ func (b *BranchService) overlayDivergesFromProject(ctx context.Context, task *ap
 	b.mu.Lock()
 	projects := b.projects
 	b.mu.Unlock()
-	return len(session.OverlayWorkspaceDivergencePaths(task, TaskRootRefs(ctx, task, projects))) > 0 //nolint:contextcheck // The divergence summary reads the core, which takes no context.
+	paths, err := session.OverlayWorkspaceDivergencePaths(ctx, task, TaskRootRefs(ctx, task, projects))
+	return err != nil || len(paths) > 0
 }
 
 func (b *BranchService) destroyWorkerWorkspace(ctx context.Context, task *api.WorkerTask) {
@@ -365,8 +371,37 @@ func (b *BranchService) destroyWorkerWorkspace(ctx context.Context, task *api.Wo
 	if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
 		workerWorkspaceLog.Warn("failed to clear workspace checkpoint mark before destroy", "job_id", task.ID, "error", err)
 	}
-	if err := ws.DestroyWorkerWorkspace(context.WithoutCancel(ctx), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}); err != nil {
+	if err := ws.DestroyWorkerWorkspace(context.WithoutCancel(ctx), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot, Removal: b.endedRoundGrounds(task.ID)}); err != nil {
 		workerWorkspaceLog.Warn("worker workspace left in custody", "job_id", task.ID, "error", err)
+	}
+}
+
+// endedRoundGrounds reads an ended round again when its workspace is about to go: another claim may
+// have started it since.
+func (b *BranchService) endedRoundGrounds(jobID string) func(context.Context) (workspace.RemovalGrounds, error) {
+	return func(ctx context.Context) (workspace.RemovalGrounds, error) {
+		task, ok, err := b.store.readTask(ctx, jobID)
+		if err != nil || !ok {
+			return workspace.RemovalGrounds{Unsealed: UnsealedBaselineOf(nil)}, err
+		}
+		held, err := b.holdsLane(ctx, task)
+		return workspace.RemovalGrounds{InUse: held || !task.Status.IsTerminal(), Unsealed: UnsealedBaselineOf(task)}, err
+	}
+}
+
+// UnsealedBaselineOf names the base of an ended round's tree, or nil when an overlay holds what the round
+// changed. A branch without a job has no base that anything names. Only a tree of an earlier format, or one
+// whose record is gone, needs it.
+func UnsealedBaselineOf(task *api.WorkerTask) *workspace.UnsealedBaseline {
+	if task == nil {
+		return &workspace.UnsealedBaseline{}
+	}
+	if strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
+		return nil
+	}
+	return &workspace.UnsealedBaseline{
+		Path:    strings.TrimSpace(task.WorkspaceBaselinePath),
+		Primary: projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath, IsPrimary: true},
 	}
 }
 

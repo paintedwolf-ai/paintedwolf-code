@@ -7,9 +7,11 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/branchretention"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
@@ -132,6 +134,38 @@ func (w *laneWorker) useRecords(records *workerrecords.Store) {
 	w.engine.Queue.Branches.SetWorkerLanes(w.lanes)
 }
 
+// A round that was stopped leaves its worker able to deliver from the workspace that it keeps.
+func TestTheRoundAfterAStopDeliversFromTheKeptWorkspace(t *testing.T) {
+	f := newEngineFixture(t)
+	f.bindWorkspace(materializedSelector())
+	w := f.newLaneWorker()
+	stopped := w.startRound("job-1")
+	writeTreeFile(t, stopped.WorkspaceRoot, "app.txt", "first round\n")
+	testutil.FailErr(t, "stop the round", w.engine.Queue.Cancel(t.Context(), stopped.ID, nil))
+
+	next := w.startRound("job-2")
+	if next.WorkspaceRoot != stopped.WorkspaceRoot {
+		t.Fatalf("the next round runs in %s, want %s", next.WorkspaceRoot, stopped.WorkspaceRoot)
+	}
+	writeTreeFile(t, next.WorkspaceRoot, "keep.txt", "second round\n")
+	_, err := w.engine.Queue.Complete(t.Context(), next, api.WorkerResult{Status: "complete", Summary: "done"})
+	testutil.FailErr(t, "finish the next round", err)
+
+	dir, id, ok := workspace.BranchCheckpoint(next.WorkspaceRoot)
+	if !ok {
+		t.Fatal("the next round delivered no checkpoint")
+	}
+	store, err := checkpoint.NewStore(dir)
+	testutil.FailErr(t, "open the checkpoints", err)
+	delivered, err := store.LoadManifest(id)
+	testutil.FailErr(t, "read the delivery", err)
+	for _, path := range []string{"app.txt", "keep.txt"} {
+		if !slices.ContainsFunc(delivered.Entries, func(e checkpoint.ManifestEntry) bool { return e.Path.Rel == path }) {
+			t.Errorf("the delivery lacks %s: %+v", path, delivered.Entries)
+		}
+	}
+}
+
 // Records that cannot be read do not say that a workspace belongs to no worker, so a stop then
 // leaves it in place and is not recorded.
 func TestAnUnreadableRecordDoesNotDeleteAWorkersWorkspace(t *testing.T) {
@@ -211,7 +245,7 @@ func TestAWorkersWorkspaceIsNeverDeletedOnAnUnansweredRead(t *testing.T) {
 					}
 					database := f.failableQueue()
 					defer func() { fired = database.Fired() }()
-					f.bindWorkspace(adapter.NewSelector("", nil, nil, adapter.NewEagerCopyAdapter()))
+					f.bindWorkspace(materializedSelector())
 					deleted := &deletedWorkspaces{Manager: f.engine.Workspace}
 					f.engine.Queue.Branches.SetWorkerWorkspaceManager(deleted)
 					w := f.newLaneWorker()
@@ -670,9 +704,23 @@ func TestARoundsChangesSurviveAFailedReadOfItsJob(t *testing.T) {
 					if kept := f.keptChange(task, "app.txt"); kept != edit {
 						t.Fatalf("kept %q", kept)
 					}
-					// Nothing names an ended round's workspace unless its result is pending.
-					if _, err := os.Lstat(task.WorkspaceRoot); err == nil && got.MergeStatus != api.WorkerMergeStatusPending {
-						t.Fatalf("the changes are only in a workspace of a round with merge status %q", got.MergeStatus)
+					// A result that waits for a decision can still be opened after the next start, also once its
+					// space was reclaimed. Any other workspace that a failed read left behind goes then, and its
+					// changes move.
+					f.boot()
+					f.reconcile()
+					if got.MergeStatus == api.WorkerMergeStatusPending {
+						if report, err := branchretention.ReclaimSealed(t.Context(), f.engine.BranchRetentionDeps()); err != nil || report.EvictedIdle+report.EvictedBudget != 1 {
+							t.Fatalf("reclaim: %+v, %v", report, err)
+						}
+						_, lease, _, err := f.engine.Queue.Branches.EnsureWorkerBranch(t.Context(), task.ID)
+						testutil.FailErr(t, "open the undecided result", err)
+						defer lease.Release()
+					} else if _, err := os.Lstat(task.WorkspaceRoot); err == nil {
+						t.Fatalf("the workspace of a round with merge status %q stays", got.MergeStatus)
+					}
+					if kept := f.keptChange(task, "app.txt"); kept != edit {
+						t.Fatalf("kept %q after the next start", kept)
 					}
 					_, err = f.engine.ReconcileWorkerSandboxes(t.Context(), []string{f.project})
 					testutil.FailErr(t, "clean up when the project opens", err)
@@ -825,5 +873,52 @@ func TestARecordedStopFinishesWithADamagedLease(t *testing.T) {
 	testutil.FailErr(t, "recover", err)
 	if got, _ := f.engine.Queue.Get(task.ID); got == nil || got.Status != api.WorkerStatusCanceled {
 		t.Fatalf("the worker is %+v", got)
+	}
+}
+
+// A finished round whose changes nothing captured is not recorded as one that has none.
+func TestARoundDoesNotFinishWithoutTheChangesItCouldNotCapture(t *testing.T) {
+	for name, closed := range map[string]bool{"its view is gone": false, "its record cannot be read": true} {
+		t.Run(name, func(t *testing.T) {
+			if closed && os.Geteuid() == 0 {
+				t.Skip("root reads a closed file")
+			}
+			f := newEngineFixture(t)
+			_, err := f.engine.Queue.Enqueue(t.Context(), api.WorkerTask{
+				ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.project, WorkspaceRootID: fixtureRootID,
+				Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
+				AgentType: "implementer", Prompt: "Change app.txt", Brief: "Change app.txt",
+			})
+			testutil.FailErr(t, "enqueue", err)
+			task, err := f.engine.Queue.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+			testutil.FailErr(t, "claim", err)
+
+			// The workspace an engine finds when it has no view of it.
+			task.WorkspaceRoot = filepath.Join(f.engine.BranchRoot, "project", task.ID)
+			writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
+			metaDir := enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot)
+			testutil.FailErr(t, "write the record", workspace.WriteJobMeta(metaDir, workspace.JobMeta{
+				FormatVersion: workspace.JobMetaFormatV2, SnapshotComplete: true,
+				Roots:              []workspace.JobMetaRoot{{ID: fixtureRootID, Label: fixtureRootID, Path: f.project, IsPrimary: true}},
+				JobMetaPreparation: workspace.JobMetaPreparation{PreparationKind: adapter.PreparationMounted, VisibilityMode: adapter.VisibilityLive},
+			}))
+			record := filepath.Join(metaDir, "state.json")
+			if closed {
+				testutil.FailErr(t, "close the record", os.Chmod(record, 0))
+				if _, err := os.ReadFile(record); !errors.Is(err, os.ErrPermission) {
+					t.Fatalf("the closed record can be read: %v", err)
+				}
+			}
+
+			won, err := f.engine.Queue.Complete(t.Context(), task, api.WorkerResult{Status: "complete", Summary: "done"})
+			testutil.FailErr(t, "open the record", os.Chmod(record, 0o600))
+			if err == nil {
+				got, _ := f.engine.Queue.Get(task.ID)
+				t.Fatalf("the round finished: won=%v status=%s merge=%q", won, got.Status, got.MergeStatus)
+			}
+			if edit := f.keptChange(task, "app.txt"); edit != "unpromoted edit\n" {
+				t.Fatalf("the workspace has %q", edit)
+			}
+		})
 	}
 }

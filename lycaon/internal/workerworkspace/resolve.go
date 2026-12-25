@@ -33,6 +33,7 @@ const (
 	FaultCleared           FaultKind = "cleared"
 	FaultGone              FaultKind = "gone"
 	FaultVolumeUnavailable FaultKind = "volume_unavailable"
+	FaultStorageFull       FaultKind = "storage_full"
 	FaultUnavailable       FaultKind = "unavailable"
 )
 
@@ -386,6 +387,8 @@ func mapBranchLeaseError(err error) error {
 	switch {
 	case errors.Is(err, workspace.ErrBranchVolumeUnavailable):
 		return &Fault{Kind: FaultVolumeUnavailable, Message: "worker workspace volume is not connected", Cause: err}
+	case errors.Is(err, workspace.ErrWorkspaceStorageExhausted):
+		return &Fault{Kind: FaultStorageFull, Message: "not enough free space for the worker workspace", Cause: err}
 	case errors.Is(err, worker.ErrWorkerBranchCleared):
 		return &Fault{Kind: FaultCleared, Restorable: true, Message: "worker workspace was cleared to save space", Cause: err}
 	case errors.Is(err, worker.ErrWorkerBranchGone):
