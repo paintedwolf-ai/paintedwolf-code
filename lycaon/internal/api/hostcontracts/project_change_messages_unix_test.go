@@ -20,7 +20,9 @@ import (
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -97,6 +99,7 @@ func TestSaveWaitsForTheMessagesOfAChat(t *testing.T) {
 
 func TestMessageSentDuringASaveRunsAfterIt(t *testing.T) {
 	b := newBusyProject(t)
+	b.host.Coordinator.Runtime.Kicks().SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: testpath.ModuleRoot()}))
 	var mu sync.Mutex
 	var folders []string
 	b.host.Coordinator.Model.LLM = chatModel{MockProvider: llm.NewMockProvider(nil), during: func(ctx context.Context) {
@@ -114,8 +117,7 @@ func TestMessageSentDuringASaveRunsAfterIt(t *testing.T) {
 		b.send("hello")
 		b.awaitTurn()
 	}}
-	b.requireAccepted()
-	b.requireSaved()
+	b.requireSavedAtOnce()
 	b.requireMessages("complete")
 	mu.Lock()
 	defer mu.Unlock()
@@ -190,8 +192,7 @@ func TestUnsavedTextOutlivesTheSaveOfItsProject(t *testing.T) {
 		OperationID: uuid.NewString(), ClientID: "window", ExpectedRevision: opened.Revision, Content: "unsaved", EOL: "lf",
 	}, http.StatusOK)
 
-	b.requireAccepted()
-	b.requireSaved()
+	b.requireSavedAtOnce()
 	file := filepath.Join(b.destination, "idea.txt")
 	if got, err := os.ReadFile(file); err != nil || string(got) != "idea" {
 		t.Fatalf("the file after the save of the project = %q, %v", got, err)
