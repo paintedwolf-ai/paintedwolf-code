@@ -529,7 +529,7 @@ func buildOverlayAndEnvSeeds(
 			for _, at := range []struct {
 				wf        WorkflowState
 				surfaceID string
-			}{{wf: WorkflowAmbientIdle}, {wf: WorkflowWorkersInFlight}, {WorkflowActivePhase, "implement_synthesis"}} {
+			}{{wf: WorkflowAmbientIdle}, {wf: WorkflowWorkersInFlight}, {wf: WorkflowPendingOverlays}, {WorkflowActivePhase, "implement_synthesis"}} {
 				seeds = append(seeds, coordinatorSeed{
 					mode: mode, posture: api.SessionPostureBuild, wf: at.wf, surfaceID: at.surfaceID, roots: RootsSingleGit,
 					loading: load, web: true, recordsDenied: true,

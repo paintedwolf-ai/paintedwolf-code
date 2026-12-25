@@ -457,7 +457,7 @@ func selectCellsForRejectedRule(rule *oar.Rule, rIdx int, cells []AuthCell) []Au
 			fmt.Fprintf(&toolBits, "|%s=%d", t, cell.Auth.Reach.Status(t))
 		}
 		sig := fmt.Sprintf(
-			"%s|%s|%s|%s|%s|cmd=%t|req=%t|ask=%t|mp=%t|fu=%t|ws=%t|mut=%v|ext=%v|git=%v%s",
+			"%s|%s|%s|%s|%s|cmd=%t|req=%t|ask=%t|mp=%t|fu=%t|ws=%t|mut=%v|ext=%v|git=%v|crec=%v|srec=%v%s",
 			cell.Role, cell.Mode, cell.Posture, surfPart, profPart,
 			slices.Contains(cell.Auth.Offered, "command"),
 			slices.Contains(cell.Auth.Offered, "request_tools"),
@@ -468,6 +468,8 @@ func selectCellsForRejectedRule(rule *oar.Rule, rIdx int, cells []AuthCell) []Au
 			facts["profile_command_mutation"],
 			facts["profile_command_external_exec"],
 			facts["has_git"],
+			facts["coordination_records"] != "",
+			facts["session_records"] != "",
 			toolBits.String(),
 		)
 		if !seen[sig] || (rIdx+cIdx)%12 == 0 {

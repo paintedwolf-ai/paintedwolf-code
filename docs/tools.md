@@ -89,11 +89,11 @@ Result prose is presentation; outcomes, codes, handles, verdicts, and evidence r
 
 ## Surfaces and turn plan
 
-A profile declares what an agent role may request: tools, filesystem scope, `command_effects` (`read_only`, `mutation`, `external_exec`, `network_egress`) and budgets. Coordinator surfaces and session posture narrow it further. The profile answers what may be requested; the effect boundary still decides each effect.
+A profile declares what an agent role may request: tools, filesystem scope, `command_effects` (`read_only`, `mutation`, `external_exec`, `network_egress`) and budgets. Surfaces and posture narrow it further; the effect boundary still decides each effect.
 
-`command_scope: records`, on a profile or a surface, limits `command` to the host's records and the attached skill files. It is resolved once per call and carried by the invocation, so path resolution, file tests, globs, redirections and jobs refuse everything else, however a program asks. Such a call only reads. A project without a folder always runs under it.
+`command_scope: records`, on a profile or surface, limits `command` to host records and attached skills. Resolved once per call and carried by the invocation, it makes path resolution, file tests, globs, redirections and jobs refuse everything else. Such calls only read; folderless projects always use it.
 
-Each model call compiles one typed tool plan from the surface, profile, attached folders, live resources, activations and MCP definitions. The provider's schemas, invocation reachability and `request_tools` all read that plan. A surface's `floor` is offered on every call; `loadable` tools join when the turn decision predicts them, `request_tools` asks for them or the chat used them. A call to a tool not offered receives `TOOL_NOT_OFFERED` without running, so the model can load it. A surface that fails to compile is closed, never unrestricted.
+Each model call compiles one typed tool plan from the surface, profile, attached folders, live resources, activations and MCP definitions, which schemas, reachability and `request_tools` all read. A surface's `floor` is always offered; `loadable` tools join on turn decision, `request_tools` or prior use. Calling an unoffered tool returns `TOOL_NOT_OFFERED` without running. A surface that fails to compile is closed, never unrestricted.
 
 Calls in one response run together only as their `batch_policy` allows: `serial` for anything that mutates, spawns or holds a resource; `shared` for different bounded reads; `same_tool` for calls to one name. Each keeps its own receipt.
 
@@ -101,9 +101,9 @@ Calls in one response run together only as their `batch_policy` allows: `serial`
 
 Programs and repository walks return handles after a bounded foreground wait.
 
-- **Command jobs.** A `running` program continues in order without replay. `command_output` reads retained output. `command_stop` requests cancellation of the program and its jobs, limited to host-launched processes. Check `running` separately from `stop_requested`.
-- **Held calls.** Only read-only `detach_after_budget` tools (`summarize`, `survey_repo`) can return `{"running": true, "handle": "held-1", "tool": "summarize", "waited_ms": 30000}`. Effects settle within their turn. `held_result` reads outcomes. `held_stop` or restart ends the call.
-- **Waits and watches.** `wait` parks without occupying a worker slot until a handle, worker, watch match, HTTP status, port or timeout settles it. Programs blocked solely on `sleep` or `wait` share this durable, idempotent lease. Restart interrupts them without replay. `watch` registers alternatives while work continues. Delivered matches earn citable `watch_match#N` receipts. One-shot timers select the earliest alternative. Delays must end before expiry. Local timers use the first repeated minute or first valid minute after a gap. After sleep or restart, agent timers group missed ticks. Standing timers record each miss and consider only the newest instant for catch-up within one period or 24 hours, whichever is shorter.
+- **Command jobs.** A `running` program continues without replay. `command_output` reads retained output; `command_stop` cancels host-launched processes. Check `running` separately from `stop_requested`.
+- **Held calls.** Only read-only `detach_after_budget` tools (`summarize`, `survey_repo`) return `{"running": true, "handle": "held-1", "tool": "summarize", "waited_ms": 30000}`. Effects settle within their turn; `held_result` reads outcomes, and `held_stop` or restart ends the call.
+- **Waits and watches.** `wait` parks without holding a worker slot until a handle, worker, watch match, HTTP status, port or timeout settles it. Programs blocked only on `sleep` or `wait` share this durable, idempotent lease; restart interrupts without replay. `watch` registers alternatives while work continues and emits citable `watch_match#N` receipts. One-shot timers take the earliest alternative, and delays must end before expiry. Local timers use the first repeated or valid minute after a gap. After sleep or restart, agent timers coalesce missed ticks; standing timers record each miss and catch up only the newest instant within one period or 24 hours, whichever is shorter.
 
 ### Interactive exec (PTY)
 
@@ -131,7 +131,7 @@ The source ledger records every project change with its actor, read through one 
 
 ### Promotion
 
-Promotion checks current evidence, conflicts and the syntax health of the prepared bytes, then lands the overlay atomically. What a model sees of a worker's changes is a bounded summary; the overlay manifest stays the complete record, and a spill manifest lists anything the summary omits ([Changed paths](worker-result-contract.md#changed-paths)). A `path` naming a folder selects everything below it, to preview or to drop. Dropped paths report `dropped`, and the project keeps what it had. `shelve_overlay` keeps a result unlanded with a reason; `reject_overlay` discards it.
+Promotion checks current evidence, conflicts and syntax health, then lands the overlay atomically. The model sees a bounded summary; the overlay manifest stays complete, and a spill manifest lists omitted paths ([Changed paths](worker-result-contract.md#changed-paths)). Naming a folder selects everything below it to preview or drop; dropped paths report `dropped` and leave the project unchanged. `shelve_overlay` keeps a result unlanded with a reason; `reject_overlay` discards it.
 
 ### Scan visibility (host inject)
 
