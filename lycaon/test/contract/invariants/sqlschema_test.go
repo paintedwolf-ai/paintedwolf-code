@@ -161,8 +161,9 @@ func WorkerTaskOverlayOpen(task *WorkerTask) bool {
 `
 	base := func(extra map[string]string) map[string]string {
 		files := map[string]string{
-			invariants.SchemaPath:          "CREATE TABLE worker_jobs (id TEXT PRIMARY KEY, status TEXT, merge_status TEXT) STRICT;\n",
-			"lycaon/pkg/api/worker_stub.go": apiStub,
+			invariants.SchemaPath:             "CREATE TABLE worker_jobs (id TEXT PRIMARY KEY, status TEXT, merge_status TEXT) STRICT;\n",
+			"lycaon/pkg/api/worker_stub.go":   apiStub,
+			"lycaon/internal/sample/dummy.go": "package sample\n",
 		}
 		for k, v := range extra {
 			files[k] = v
