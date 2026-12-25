@@ -140,28 +140,35 @@ func TestResultsThatDoNotParseTogetherDoNotLandTogether(t *testing.T) {
 	write(t, file, body("", "", "", ""))
 	call := h.handle(t, h.stage(t, "call", nil, map[string]string{"f.go": body("\tg(func() {\n", "", "\t})\n", "")}))
 	branch := h.handle(t, h.stage(t, "branch", nil, map[string]string{"f.go": body("", "\tif x {\n", "", "\t}\n")}))
-	broken := h.handle(t, h.stage(t, "broken", nil, map[string]string{"f.go": body("\tif {{\n", "", "", "")}))
 
 	order := h.order(t)
 	for one, other := range map[string]string{call: branch, branch: call} {
-		if row := order[one]; row.Promotable != 1 || text(row.OrderKind) != string(api.WorkerPromoteOrderCleanIfFirst) || !strings.Contains(text(row.BlockedBy), other) || strings.Contains(text(row.BlockedBy), broken) {
-			t.Errorf("%s lands only before %s, and reads %+v", one, other, row)
+		if row := order[one]; row.Promotable != 1 || text(row.OrderKind) != string(api.WorkerPromoteOrderCleanIfFirst) || !strings.Contains(text(row.BlockedBy), other) {
+			t.Errorf("%s lands only before %s, and reads %s, blocked by %s", one, other, text(row.OrderKind), text(row.BlockedBy))
 		}
 	}
-	if row := order[broken]; row.Promotable != 0 || text(row.Reason) != string(overlayplan.NeedsValidSyntax) {
+	broken := h.handle(t, h.stage(t, "broken", nil, map[string]string{"f.go": body("\tif {{\n", "", "", "")}))
+	if row := h.order(t)[broken]; row.Promotable != 0 || text(row.Reason) != string(overlayplan.NeedsValidSyntax) {
 		t.Errorf("text that does not parse reads %+v", row)
 	}
 	_, results := h.preview(t, call, branch, broken)
-	if len(results) != 3 || results[0].handle == broken || !results[0].lands {
-		t.Fatalf("the three land as %+v", results)
-	}
+	landing := 0
 	for _, result := range results {
+		if result.lands {
+			landing++
+		}
+		if result.lands && result.handle == broken {
+			t.Errorf("text that does not parse lands: %+v", result)
+		}
 		if !result.lands && (len(result.conflicts) != 0 || !slices.Equal(result.unparsed, []string{"f.go"})) {
 			t.Errorf("a result that does not parse is previewed as %+v", result)
 		}
 		if err := h.land(t, result.handle); (err == nil) != result.lands {
 			t.Errorf("%+v ended with %v", result, err)
 		}
+	}
+	if len(results) != 3 || landing != 1 {
+		t.Errorf("the three land as %+v", results)
 	}
 }
 

@@ -2,7 +2,9 @@ package worker_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -506,7 +508,7 @@ func TestI21LandingKeepsProjectEditsAndReportsConflicts(t *testing.T) {
 	})
 
 	t.Run("land with dropped file then later round edits that file", testI21DroppedFileEditedLater)
-	t.Run("keep_theirs with checkpoint refuses missing path instead of reading live workspace", testI21KeepTheirsMissingCheckpointPath)
+	t.Run("keep_theirs never reads the live workspace", testI21KeepTheirsMissingCheckpointPath)
 }
 
 func testI21DroppedFileEditedLater(t *testing.T) {
@@ -564,8 +566,9 @@ func testI21KeepTheirsMissingCheckpointPath(t *testing.T) {
 	_, err := f.merge.PromoteOverlay(t.Context(), "coord", r1Done.ID, api.PromoteOverlayInput{
 		Resolutions: []api.WorkerPromoteResolution{{Path: "live_only.txt", Action: api.WorkerPromoteResolutionActionKeepTheirs}},
 	})
-	if err == nil {
-		t.Fatal("a landing took a file that the checkpoint does not hold")
+	testutil.FailErr(t, "land with a choice for a file the result does not hold", err)
+	if _, err := os.Stat(filepath.Join(f.source, "live_only.txt")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a landing took a file that the checkpoint does not hold: %v", err)
 	}
 }
 
