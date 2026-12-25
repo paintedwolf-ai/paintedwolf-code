@@ -4623,7 +4623,7 @@ WITH page AS (
 ), requested(id) AS (
     SELECT CAST(entry.value AS TEXT) FROM page, json_each(page.versions) AS entry
 )
-SELECT v.id, v.root_id, v.path
+SELECT v.id, v.root_id, v.path, object.storage_relpath
 FROM requested
 CROSS JOIN source_versions v ON v.id = requested.id
 CROSS JOIN source_blob_objects object ON object.sha256 = v.content_sha256
@@ -4636,9 +4636,10 @@ type ListStoredSourceVersionsParams struct {
 }
 
 type ListStoredSourceVersionsRow struct {
-	ID     string `json:"id"`
-	RootID string `json:"root_id"`
-	Path   string `json:"path"`
+	ID             string `json:"id"`
+	RootID         string `json:"root_id"`
+	Path           string `json:"path"`
+	StorageRelpath string `json:"storage_relpath"`
 }
 
 // versions is a JSON array of version ids; one row per version whose bytes are stored.
@@ -4652,7 +4653,12 @@ func (q *Queries) ListStoredSourceVersions(ctx context.Context, arg ListStoredSo
 	var items []ListStoredSourceVersionsRow
 	for rows.Next() {
 		var i ListStoredSourceVersionsRow
-		if err := rows.Scan(&i.ID, &i.RootID, &i.Path); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.RootID,
+			&i.Path,
+			&i.StorageRelpath,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

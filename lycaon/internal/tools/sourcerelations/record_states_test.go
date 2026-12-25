@@ -3,6 +3,7 @@ package sourcerelations_test
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -42,6 +43,7 @@ type sourceHistory struct {
 	t      *testing.T
 	store  *sourceledger.Store
 	db     db.Handle
+	blobs  string
 	root   projectroot.RootRef
 	floor  *sessionFloor
 	clock  time.Time
@@ -51,8 +53,9 @@ type sourceHistory struct {
 func newSourceHistory(t *testing.T) *sourceHistory {
 	t.Helper()
 	handle := testdbfixture.OpenPath(t, filepath.Join(t.TempDir(), "app.db"))
+	blobs := filepath.Join(t.TempDir(), "blobs")
 	h := &sourceHistory{
-		t: t, db: handle, store: sourceledger.New(handle, filepath.Join(t.TempDir(), "blobs"), sourceledger.Timing{}),
+		t: t, db: handle, blobs: blobs, store: sourceledger.New(handle, blobs, sourceledger.Timing{}),
 		root: projectroot.RootRef{ID: "r1", Label: "app", Path: t.TempDir(), IsPrimary: true}, clock: time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC),
 		allows: func(path string) bool { return !strings.HasPrefix(path, "private/") },
 	}
@@ -202,6 +205,23 @@ func TestSourceRecordsSayWhatTheyLack(t *testing.T) {
 				t.Errorf("%s: %s lacks %+v, status %d", state, sql, res.Coverage, res.Status)
 			}
 		}
+	}
+}
+
+// A version whose stored bytes are gone from disk offers no file.
+func TestVersionWithLostBytesHasNoPath(t *testing.T) {
+	h := newSourceHistory(t)
+	h.record(api.SourceChangeOpCreate, "", "", "a.go", "", "one\n")
+	h.record(api.SourceChangeOpWrite, "", "", "a.go", "one\n", "two\n")
+	var object string
+	testutil.FailErr(t, "find the first version's bytes", h.db.QueryRowContext(t.Context(),
+		`SELECT object.storage_relpath FROM source_blob_objects object JOIN source_versions v ON v.content_sha256 = object.sha256 WHERE v.id = ?1`,
+		h.versions("a.go")[0]).Scan(&object))
+	testutil.FailErr(t, "lose the first version's bytes", os.Remove(filepath.Join(h.blobs, object)))
+	out, _, err := recordtest.Query(t.Context(), h.readers(), false, "SELECT version_path IS NOT NULL, parent_version_path IS NOT NULL FROM source_changes ORDER BY seq")
+	testutil.FailErr(t, "read changes", err)
+	if out != "0|0\n1|0" {
+		t.Fatalf("offered paths = %q, want only the second version's", out)
 	}
 }
 

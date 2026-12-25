@@ -35,6 +35,10 @@ func TestOneCommandCannotSaveWhatItReadFromATranscript(t *testing.T) {
 	if got.Refusal == nil || got.Refusal.Code != policycode.CommandRecordsCopyRefused.String() {
 		t.Fatalf("save of a piped transcript read: status=%d refusal=%+v, want COMMAND_RECORDS_COPY_REFUSED", got.Status, got.Refusal)
 	}
+	got = callComposedProgram(t, f, `sqlite3 `+root+` "CREATE TABLE late(x)"; `+read+` & wait $!; sqlite3 `+root+` "INSERT INTO late VALUES ('private words')"`)
+	if got.Refusal == nil || got.Refusal.Code != policycode.CommandRecordsCopyRefused.String() {
+		t.Fatalf("save after a background transcript read: status=%d refusal=%+v, want COMMAND_RECORDS_COPY_REFUSED", got.Status, got.Refusal)
+	}
 	for _, script := range []string{read, save("kept")} {
 		if got := callComposedProgram(t, f, script); got.Status != 0 || got.Refusal != nil {
 			t.Fatalf("%s: status=%d refusal=%+v, want success", script, got.Status, got.Refusal)
@@ -43,5 +47,9 @@ func TestOneCommandCannotSaveWhatItReadFromATranscript(t *testing.T) {
 	list := callComposedProgram(t, f, `sqlite3 `+root+` "SELECT name FROM main.sqlite_schema WHERE name IN ('copied','piped','kept')"`)
 	if list.Status != 0 || list.Stdout != "kept\n" {
 		t.Fatalf("saved tables: status=%d stdout=%q refusal=%+v, want only kept", list.Status, list.Stdout, list.Refusal)
+	}
+	late := callComposedProgram(t, f, `sqlite3 `+root+` "SELECT count(*) FROM late"`)
+	if late.Status != 0 || late.Stdout != "0\n" {
+		t.Fatalf("rows saved after a background read: status=%d stdout=%q refusal=%+v, want none", late.Status, late.Stdout, late.Refusal)
 	}
 }

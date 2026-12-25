@@ -268,7 +268,7 @@ WITH page AS (
 ), requested(id) AS (
     SELECT CAST(entry.value AS TEXT) FROM page, json_each(page.versions) AS entry
 )
-SELECT v.id, v.root_id, v.path
+SELECT v.id, v.root_id, v.path, object.storage_relpath
 FROM requested
 CROSS JOIN source_versions v ON v.id = requested.id
 CROSS JOIN source_blob_objects object ON object.sha256 = v.content_sha256
