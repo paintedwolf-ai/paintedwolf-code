@@ -1121,7 +1121,7 @@ func TestResolveSurvivesSiblingUnreadableWorkerAndRejectsUnreadableLaterRound(t 
 	}
 
 	// An unreadable later round of the healthy worker fails its own Resolve.
-	_, err = db.New(database.SQL()).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
+	_, err = db.New(database).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
 		SettledAt: db.NullString(time.Now().UTC().Format(time.RFC3339)), JobID: goodJob,
 	})
 	testutil.FailErr(t, "settle good round 1", err)
