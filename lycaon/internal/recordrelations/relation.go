@@ -71,6 +71,7 @@ type Relation struct {
 	Persistable         bool
 	Completeness        Completeness
 	Requires            []Require
+	ReadsFrom           string
 	// Columns are the visible DDL columns in order; Arguments are the hidden
 	// columns that carry table-valued arguments, after them.
 	Columns   []string
@@ -116,6 +117,10 @@ func Lookup(name string) (Relation, bool) {
 // []byte or nil).
 type Request struct {
 	Equal map[string]any
+	// From is the least value of the relation's ReadsFrom column that the
+	// statement wants, or nil. SQLite checks each row again, so it only spares
+	// work.
+	From *int64
 }
 
 // FilterRequiredError reports a read without a value it requires. Column is a

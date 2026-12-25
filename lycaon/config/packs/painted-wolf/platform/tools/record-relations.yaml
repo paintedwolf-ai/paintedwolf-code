@@ -15,6 +15,7 @@
 # completeness  delivery_only | retained_body | ledger_window | git_history | inventory_revision
 # requires      columns a read must pin by equality, each with the relation and
 #               column a host-built example takes a value from (newest by order)
+# reads_from    integer column whose lower bound the reader applies itself
 # fields        fields of the reader's typed result that are not a same-named
 #               column of the relation their declaring type becomes rows of
 #               (a sibling relation's column does not count), keyed by Go type
@@ -971,6 +972,7 @@ relations:
     untrusted: []
     persistable: false
     completeness: ledger_window
+    reads_from: seq
     reader: none
   requirements:
     database: records

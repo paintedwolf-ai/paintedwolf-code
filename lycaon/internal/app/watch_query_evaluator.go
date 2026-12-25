@@ -203,9 +203,25 @@ func (e *appWatchQueryEvaluator) occurrenceSource(analysis *sqlshape.Analysis) (
 	return occurrenceSource{relation: quoteSQLIdent(schema) + "." + quoteSQLIdent(name), sequence: spec.OccurrenceKey, epoch: spec.EpochColumn}, nil
 }
 
-// occurrenceWatermark reads an occurrence relation's bounds through the same
-// managed reader as its rows.
-func (r *watchReader) occurrenceWatermark(source occurrenceSource) (queryengine.OccurrenceWatermark, error) {
+// watermarkSince reads the bounds of an occurrence relation for a subscription
+// that has examined it up to a number. The rows from that number on show what is
+// new. When they do not continue it, only the whole relation says what is left.
+func (r *watchReader) watermarkSince(source occurrenceSource, epoch string, examined int64) (queryengine.OccurrenceWatermark, error) {
+	if examined > 0 {
+		mark, err := r.occurrenceWatermark(source, examined)
+		if err != nil {
+			return mark, err
+		}
+		if mark.OldestRetainedSeq == examined && mark.Epoch == epoch {
+			return mark, nil
+		}
+	}
+	return r.occurrenceWatermark(source, 0)
+}
+
+// occurrenceWatermark reads the bounds of an occurrence relation from a number
+// on, through the same managed reader as its rows.
+func (r *watchReader) occurrenceWatermark(source occurrenceSource, from int64) (queryengine.OccurrenceWatermark, error) {
 	var mark queryengine.OccurrenceWatermark
 	sequence := quoteSQLIdent(source.sequence)
 	epoch := "NULL"
@@ -216,11 +232,11 @@ func (r *watchReader) occurrenceWatermark(source occurrenceSource) (queryengine.
 		order string
 		into  *int64
 	}{{"ASC", &mark.OldestRetainedSeq}, {"DESC", &mark.LatestSeq}} {
-		prepared, err := r.Prepare("SELECT " + sequence + ", " + epoch + " FROM " + source.relation + " ORDER BY " + sequence + " " + end.order + " LIMIT 1")
+		prepared, err := r.Prepare("SELECT " + sequence + ", " + epoch + " FROM " + source.relation + " WHERE " + sequence + " >= ? ORDER BY " + sequence + " " + end.order + " LIMIT 1")
 		if err != nil {
 			return mark, err
 		}
-		_, rows, err := r.query(prepared)
+		_, rows, err := r.query(prepared, from)
 		if err != nil {
 			return mark, err
 		}
@@ -263,7 +279,7 @@ func (m *watchWatermark) Read(ctx context.Context) (queryengine.PositionVector, 
 	if err != nil || m.reader == nil {
 		return pos, queryengine.OccurrenceWatermark{}, err
 	}
-	mark, err := m.reader.occurrenceWatermark(m.source)
+	mark, err := m.reader.occurrenceWatermark(m.source, 0)
 	if err != nil {
 		return pos, queryengine.OccurrenceWatermark{}, fmt.Errorf("read occurrence watermark of %s: %w", m.source.relation, watchReadError(ctx, err))
 	}
@@ -381,7 +397,7 @@ func (e *appWatchQueryEvaluator) evaluate(ctx context.Context, reader *watchRead
 		if occurrence, err = e.occurrenceSource(sub.Analysis); err != nil {
 			return snap, err
 		}
-		mark, err := reader.occurrenceWatermark(occurrence)
+		mark, err := reader.watermarkSince(occurrence, sub.OccurrenceEpoch, sub.ExaminedThrough)
 		if err != nil {
 			return snap, err
 		}
@@ -397,7 +413,7 @@ func (e *appWatchQueryEvaluator) evaluate(ctx context.Context, reader *watchRead
 		if prepared, err = reader.Prepare(occurrencePage(req.SQL, occurrence.sequence)); err != nil {
 			return snap, err
 		}
-		args = append(args, after, string(owedJSON), int64(queryengine.OccurrencePageSize))
+		args = append(args, slices.Min(append(owed, after+1)), after, string(owedJSON), int64(queryengine.OccurrencePageSize))
 	}
 	columns, rows, err := reader.query(prepared, args...)
 	if err != nil {
@@ -423,12 +439,13 @@ func watchArgs(params []sqlshape.ParamValue) []any {
 }
 
 // occurrencePage limits an occurrence statement to its owed rows and the next
-// ones after a sequence number, in order. The number, the owed ones as JSON and
-// the size of a page bind after the statement's own parameters.
+// ones after a sequence number, in order. The least of these, from which the
+// relation is read, the number, the owed ones as JSON and the size of a page bind
+// after the statement's own parameters.
 func occurrencePage(statement, sequence string) string {
 	column := quoteSQLIdent(sequence)
 	return "SELECT * FROM (\n" + strings.TrimRight(statement, "; \t\r\n") + "\n) WHERE " + column +
-		" > ? OR " + column + " IN (SELECT value FROM json_each(?)) ORDER BY " + column + " LIMIT ?"
+		" >= ? AND (" + column + " > ? OR " + column + " IN (SELECT value FROM json_each(?))) ORDER BY " + column + " LIMIT ?"
 }
 
 // watchRows types result rows. Provenance and persistence are facts of the

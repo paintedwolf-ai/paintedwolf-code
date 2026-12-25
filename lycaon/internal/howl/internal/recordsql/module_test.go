@@ -345,3 +345,63 @@ func TestReadCacheKeyIsolatesCollidingAndTypedFilters(t *testing.T) {
 		t.Fatal("colliding string constraint sets produced equal readCacheKey")
 	}
 }
+
+// A lower bound spares the reader work and never changes what a statement
+// returns. "+seq" keeps SQLite from passing the same bound on. However many
+// bounds a join asks for, the relation is read twice for its outer side and
+// twice for its inner side at most.
+func TestALowerBoundOnlySparesWork(t *testing.T) {
+	const last = 6
+	var requests []recordrelations.Request
+	m, c := openRecordsWithReaders(t, &recordrelations.Readers{
+		Events: func(_ context.Context, req recordrelations.Request) ([]recordrelations.EventsRow, []recordrelations.Incomplete, error) {
+			requests = append(requests, req)
+			var rows []recordrelations.EventsRow
+			for seq := int64(1); seq <= last; seq++ {
+				if req.From == nil || seq >= *req.From {
+					rows = append(rows, recordrelations.EventsRow{Seq: seq, Epoch: "e", Kind: "worker_finished"})
+				}
+			}
+			return rows, nil, nil
+		},
+	})
+	run := func(query string) (out []int64) {
+		t.Helper()
+		requests = nil
+		m.Begin(t.Context())
+		defer m.End()
+		rows, err := c.QueryContext(t.Context(), query)
+		testutil.FailErr(t, query, err)
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var n int64
+			testutil.FailErr(t, "scan "+query, rows.Scan(&n))
+			out = append(out, n)
+		}
+		testutil.FailErr(t, query, rows.Err())
+		return out
+	}
+	for _, condition := range []string{
+		"> 3", ">= 3", "> 0", "> 6", "> -9", "> 3.5", ">= 3.5", "> '3'", "> NULL", "> 9223372036854775807",
+		"> 2 AND a.seq >= 4", "BETWEEN 2 AND 4", "= 4", "> 4 OR a.seq IN (1, 2)", ">= 2 AND (a.seq > 4 OR a.seq IN (2))",
+	} {
+		bounded := "SELECT a.seq FROM events a WHERE a.seq " + condition + " ORDER BY 1"
+		if got, want := run(bounded), run(strings.ReplaceAll(bounded, "a.seq ", "+a.seq ")); !slices.Equal(got, want) {
+			t.Errorf("%s returned %v, want %v", condition, got, want)
+		}
+	}
+	for _, on := range []string{"b.seq > a.seq", "b.seq >= 7 - a.seq"} {
+		joined := "SELECT a.seq * 10 + b.seq FROM events a CROSS JOIN events b ON " + on + " ORDER BY 1"
+		got := run(joined)
+		if len(requests) > 4 {
+			t.Errorf("%s read the relation %d times", on, len(requests))
+		}
+		if want := run(strings.Replace(joined, "ON b.seq", "ON +b.seq", 1)); !slices.Equal(got, want) {
+			t.Errorf("%s returned %v, want %v", on, got, want)
+		}
+	}
+	run("SELECT seq FROM events WHERE seq > 4")
+	if len(requests) != 1 || requests[0].From == nil || *requests[0].From != 5 {
+		t.Errorf("the reader was asked %+v", requests)
+	}
+}

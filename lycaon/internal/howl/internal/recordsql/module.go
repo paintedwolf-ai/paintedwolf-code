@@ -50,7 +50,7 @@ type Module struct {
 	boundTables            map[string]map[string]bool
 	statement              context.Context
 	statementNum           int
-	reads                  map[string][]recordrelations.ReadRow
+	reads                  map[string]boundedRead
 	readCols               map[string]map[string]bool
 	untrusted              bool
 	statementReads         []ReadOrigin
@@ -227,7 +227,7 @@ func (m *Module) BeginStatement(ctx context.Context, statement int) {
 	m.End()
 	m.statement = recordrelations.WithStatementScope(ctx)
 	m.statementNum = statement
-	m.reads = map[string][]recordrelations.ReadRow{}
+	m.reads = map[string]boundedRead{}
 	m.readCols = nil
 	m.untrusted = false
 	m.statementReads = nil
@@ -349,8 +349,12 @@ type table struct {
 // no other plan, Filter reports the missing value instead of reading.
 const costMissing = 1e12
 
-// BestIndex consumes every usable equality. Omit stays false, so SQLite
-// rechecks each constraint against the returned rows.
+// boundMark stands for a lower bound on the ReadsFrom column in the index string.
+var boundMark = map[vtab.ConstraintOp]string{vtab.OpGT: ">", vtab.OpGE: ">="}
+
+// BestIndex consumes every usable equality and one lower bound on the column
+// that the reader reads from. Omit stays false, so SQLite rechecks each
+// constraint against the returned rows.
 func (t *table) BestIndex(info *vtab.IndexInfo) error {
 	pinned := map[int]bool{}
 	var used []string
@@ -370,11 +374,20 @@ func (t *table) BestIndex(info *vtab.IndexInfo) error {
 		arg++
 		used = append(used, strconv.Itoa(c.Column))
 	}
-	info.IdxStr = strings.Join(used, ",")
 	info.EstimatedCost, info.EstimatedRows = 1000, 1000
-	if len(used) > 0 {
+	bound := slices.IndexFunc(info.Constraints, func(c vtab.Constraint) bool {
+		return c.Usable && (c.Op == vtab.OpGT || c.Op == vtab.OpGE) && t.rel.catalog.ReadsFrom != "" &&
+			c.Column == t.rel.object.Position(t.rel.catalog.ReadsFrom)
+	})
+	if bound >= 0 {
+		info.Constraints[bound].ArgIndex = arg
+		used = append(used, boundMark[info.Constraints[bound].Op])
+		info.EstimatedCost, info.EstimatedRows = 100, 100
+	}
+	if arg > 0 {
 		info.EstimatedCost, info.EstimatedRows = 10, 10
 	}
+	info.IdxStr = strings.Join(used, ",")
 	if t.missing(pinned) != "" {
 		info.IdxNum = 1
 		info.EstimatedCost = costMissing
@@ -426,6 +439,13 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 	req := recordrelations.Request{Equal: map[string]any{}}
 	if idxStr != "" {
 		for i, field := range strings.Split(idxStr, ",") {
+			if field == boundMark[vtab.OpGT] || field == boundMark[vtab.OpGE] {
+				if i >= len(vals) {
+					return errors.New("invalid record filter")
+				}
+				req.From = lowerBound(field, vals[i])
+				continue
+			}
 			col, err := strconv.Atoi(field)
 			if err != nil || col < 0 || col >= len(cols) || i >= len(vals) {
 				return errors.New("invalid record filter")
@@ -474,7 +494,12 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 		}
 	}
 	key := readCacheKey(t.alias, t.rel.object.Name, req.Equal)
-	rows, ok := t.m.reads[key]
+	read, ok := t.m.reads[key]
+	if ok && !read.covers(req.From) {
+		// A second, lower bound is one of many, as in a join. Read everything once.
+		ok, req.From = false, nil
+	}
+	rows := read.rows
 	if !ok {
 		switch t.rel.catalog.Name {
 		case recordrelations.Coverage:
@@ -503,7 +528,7 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 		if reach := t.m.reach[t.alias]; reach != nil {
 			rows = reach.FilterReadRows(t.rel.catalog.Name, rows, scopeVal)
 		}
-		t.m.reads[key] = rows
+		t.m.reads[key] = boundedRead{from: req.From, rows: rows}
 	}
 	c.rows, c.offset = rows, 0
 	c.untrustedEligible = t.hasUntrustedRead()
@@ -601,6 +626,30 @@ func (m *Module) coverageRows() [][]any {
 }
 
 func (c *cursor) Close() error { c.rows, c.args = nil, nil; return nil }
+
+// boundedRead is what one read of a relation returned from a lower bound on.
+type boundedRead struct {
+	from *int64
+	rows []recordrelations.ReadRow
+}
+
+// covers reports whether the read holds every row from a bound on.
+func (r boundedRead) covers(from *int64) bool {
+	return r.from == nil || from != nil && *from >= *r.from
+}
+
+// lowerBound returns the least integer that a bound admits, or nil for a value
+// that SQLite compares in another way.
+func lowerBound(mark string, value vtab.Value) *int64 {
+	least, ok := value.(int64)
+	if !ok || mark == boundMark[vtab.OpGT] && least == math.MaxInt64 {
+		return nil
+	}
+	if mark == boundMark[vtab.OpGT] {
+		least++
+	}
+	return &least
+}
 
 // readCacheKey encodes alias, relation name, and the full typed equality map
 // unambiguously so distinct filters (such as sha="a subject:b" vs sha="a" and

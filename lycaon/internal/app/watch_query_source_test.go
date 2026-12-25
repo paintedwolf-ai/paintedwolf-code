@@ -488,16 +488,16 @@ func TestWatchRevisionInputsNameHostTables(t *testing.T) {
 	}
 }
 
-// occurrenceCatalog presents one state relation as an occurrence relation.
+// occurrenceCatalog presents one relation as an occurrence relation.
 type occurrenceCatalog struct {
 	sqlshape.CatalogView
-	relation, sequence string
+	relation, sequence, epoch string
 }
 
 func (c occurrenceCatalog) LookupRelation(schema, name string) (sqlshape.RelationSpec, bool) {
 	spec, ok := c.CatalogView.LookupRelation(schema, name)
 	if ok && name == c.relation {
-		spec.Kind, spec.OccurrenceKey = sqlshape.RelationOccurrence, c.sequence
+		spec.Watchable, spec.Kind, spec.OccurrenceKey, spec.EpochColumn = true, sqlshape.RelationOccurrence, c.sequence, c.epoch
 	}
 	return spec, ok
 }
@@ -582,5 +582,70 @@ func TestAnOccurrenceBacklogIsReadInPages(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("read %d occurrences, want %d in order: %v", len(got), len(want), got)
+	}
+}
+
+// A wake reads the events after the ones it has examined, and those still owed,
+// however many came before. What is left over when the numbering does not go on
+// is still found in the whole log.
+func TestAWakeReadsOnlyNewEvents(t *testing.T) {
+	const examined = 40
+	oldest, last, epoch := int64(1), int64(examined+2), "e1"
+	var read []int64
+	f := newWatchReadFixture(t, func(rowIdentity) *recordrelations.Readers {
+		return &recordrelations.Readers{Events: func(_ context.Context, req recordrelations.Request) ([]recordrelations.EventsRow, []recordrelations.Incomplete, error) {
+			var rows []recordrelations.EventsRow
+			for seq := oldest; seq <= last; seq++ {
+				if req.From == nil || seq >= *req.From {
+					rows = append(rows, recordrelations.EventsRow{Seq: seq, Epoch: epoch, Kind: "worker_finished"})
+					read = append(read, seq)
+				}
+			}
+			return rows, nil, nil
+		}}
+	}, recordrelations.Kinds()...)
+	f.catalog = occurrenceCatalog{CatalogView: f.catalog, relation: "events", sequence: "seq", epoch: "epoch"}
+	f.evaluator = f.newEvaluator()
+	req := f.request("$db/records.db", "SELECT seq, epoch FROM events WHERE kind = 'worker_finished'")
+	req.Mode = sqlshape.ModeOccurrence
+	sub := f.subscription(t, req)
+	sub.OccurrenceEpoch, sub.ExaminedThrough = epoch, examined
+	evaluate := func() queryengine.EvalSnapshot {
+		t.Helper()
+		read = nil
+		snap, err := f.evaluator.Evaluate(t.Context(), f.route, sub)
+		testutil.FailErr(t, "evaluate", err)
+		return snap
+	}
+	numbers := func(snap queryengine.EvalSnapshot) (out []int64) {
+		for _, row := range snap.Rows {
+			out = append(out, row.OccurrenceSeq)
+		}
+		return out
+	}
+
+	snap := evaluate()
+	if got := numbers(snap); !slices.Equal(got, []int64{examined + 1, examined + 2}) || snap.LatestOccurrenceSeq != last {
+		t.Fatalf("the new events are %v up to %d", got, snap.LatestOccurrenceSeq)
+	}
+	if least := slices.Min(read); least < examined {
+		t.Errorf("event %d was read again", least)
+	}
+	sub.PendingOccRows = []queryengine.Row{{OccurrenceEpoch: epoch, OccurrenceSeq: examined - 3}}
+	if got := numbers(evaluate()); !slices.Equal(got, []int64{examined - 3, examined + 1, examined + 2}) {
+		t.Fatalf("with one owed the events are %v", got)
+	}
+	if least := slices.Min(read); least < examined-3 {
+		t.Errorf("event %d was read again with one owed", least)
+	}
+	sub.PendingOccRows = nil
+
+	oldest = examined + 2
+	if snap := evaluate(); snap.OldestRetainedSeq != oldest || snap.LatestOccurrenceSeq != last {
+		t.Errorf("after a loss the log reaches from %d to %d", snap.OldestRetainedSeq, snap.LatestOccurrenceSeq)
+	}
+	oldest, last, epoch = 1, 5, "e2"
+	if snap := evaluate(); snap.OccurrenceEpoch != epoch || snap.OldestRetainedSeq != 1 || snap.LatestOccurrenceSeq != last || len(snap.Rows) != 5 {
+		t.Errorf("a new numbering reads as %+v", snap)
 	}
 }
