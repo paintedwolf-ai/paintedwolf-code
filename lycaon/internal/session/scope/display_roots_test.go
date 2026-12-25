@@ -122,6 +122,9 @@ func TestProjectReadErrorPropagatesAcrossScopeCallers(t *testing.T) {
 	if got := svc.PromptRoots(t.Context(), sess); got != nil {
 		t.Fatalf("PromptRoots = %v, want nil when project unreadable", got)
 	}
+	if rows, count, activePath, omitted := svc.PromptRootRows(t.Context(), sess); rows != nil || count != 0 || activePath != "" || omitted != 0 {
+		t.Fatalf("PromptRootRows = (%v, %d, %q, %d), want empty when project unreadable", rows, count, activePath, omitted)
+	}
 	roots, active := svc.DisplayRoots(t.Context(), "s1")
 	if active != "r1" || len(roots) != 1 || roots[0].Path != "/recorded/workspace" || roots[0].ID != "r1" {
 		t.Fatalf("DisplayRoots = (%+v, %q), want recorded fallback path", roots, active)
