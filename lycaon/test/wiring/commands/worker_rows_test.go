@@ -12,10 +12,12 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -190,13 +192,6 @@ func TestAnApprovedStartFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 		change func(*testing.T, *commandProgramSession)
 		code   string
 	}{
-		"the chat turns to Ask": {
-			change: func(t *testing.T, s *commandProgramSession) {
-				_, err := s.h.Store.Sessions.SetMode(t.Context(), s.session, wire.SessionModeAsk)
-				testutil.FailErr(t, "turn to Ask", err)
-			},
-			code: policycode.SessionAskModeActive.String(),
-		},
 		"the project denies the tool": {
 			change: func(t *testing.T, s *commandProgramSession) {
 				testutil.FailErr(t, "write overlay", os.WriteFile(filepath.Join(settingsoverlay.Dir(s.dir), settingsoverlay.BasenameRecordsOverlay), []byte("deny_tools: [task]\n"), 0o600))
@@ -217,6 +212,35 @@ func TestAnApprovedStartFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 				t.Errorf("result does not carry %s: %s", c.code, got)
 			}
 		})
+	}
+}
+
+// A commit is judged and prepared again by the folders that the project has then.
+func TestAWaitingCommitSeesTheFoldersOfItsProject(t *testing.T) {
+	s := newProgramHost(t).withClient(t, programModel(map[string]any{"command": "pwd"}), wire.CreateSessionRequest{}, "")
+	registry := s.h.Server.Sources.Workspace.ProjectRegistry
+	call := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: s.session, ProjectID: s.project}}
+	folders := func() []string {
+		t.Helper()
+		var err error
+		call, err = s.h.Sessions.Manager.ToolContext.Current(t.Context(), call)
+		testutil.FailErr(t, "current context", err)
+		var ids []string
+		for _, root := range call.Source.Roots {
+			ids = append(ids, root.ID)
+		}
+		return ids
+	}
+	before := folders()
+	change, err := registry.AttachRoot(t.Context(), s.project, project.AttachRootParams{Path: t.TempDir(), Label: "second"})
+	testutil.FailErr(t, "attach a folder", err)
+	if got := folders(); len(got) != len(before)+1 || !slices.Contains(got, change.Added.ID) {
+		t.Fatalf("folders %v after %s was attached to %v", got, change.Added.ID, before)
+	}
+	_, err = registry.DetachRoot(t.Context(), s.project, change.Added.ID)
+	testutil.FailErr(t, "detach it", err)
+	if got := folders(); !slices.Equal(got, before) {
+		t.Fatalf("folders %v after the detachment, want %v", got, before)
 	}
 }
 

@@ -26,8 +26,7 @@ type RecordWrites struct {
 	Preparers map[string]func(tools.ToolContext) recordcommits.Preparer
 	// Profiles says what the call's profile may write.
 	Profiles recordaccess.Profiles
-	// Current brings a tool call's context to the mode and the folders that its
-	// session has now.
+	// Current brings a tool call's context to the folders that its project has now.
 	Current func(context.Context, tools.ToolContext) (tools.ToolContext, error)
 	// Relations replaces the compiled catalog. Production leaves it nil.
 	Relations []recordrelations.Relation
@@ -68,7 +67,7 @@ func writeMode(tc tools.ToolContext) recordrelations.WriteMode {
 	return recordrelations.WriteModeNormal
 }
 
-// admit judges a commit by the mode, folders, profile and rules that hold when
+// admit judges a commit by the folders, profile and rules that hold when
 // it is asked, and returns preparers that work by the same ones.
 func (r *Records) admit(ctx context.Context, tc tools.ToolContext, requests []recordrelations.WriteRequest) (map[string]recordcommits.Preparer, error) {
 	tc, err := r.writes.Current(ctx, tc)
