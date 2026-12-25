@@ -49,7 +49,7 @@ func fixture(t *testing.T) (*Owner, *registry, string) {
 	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
 	id := uuid.NewString()
 	reg := &registry{rows: map[string]*project.Project{id: {ID: id, Name: "Remove me"}}}
-	owner := &Owner{Run: func(ctx context.Context, work func(context.Context)) { work(context.WithoutCancel(ctx)) }, Projects: reg, Extensions: extstatetest.Owner(t), Store: NewStore(testdbfixture.Open(t, "removals.db")), SuggestionsApply: func(project.Project) bool { return true }}
+	owner := &Owner{Run: func(ctx context.Context, work func(context.Context)) { work(context.WithoutCancel(ctx)) }, Projects: reg, Extensions: extstatetest.Owner(t), Store: NewStore(testdbfixture.Open(t, "removals.db")), SuggestionsApply: func(project.Project) (bool, error) { return true, nil }}
 	owner.Delete = func(_ context.Context, id string, _ bool, _ func(wire.ProjectRemovalProgress)) error {
 		delete(reg.rows, id)
 		return nil
@@ -108,7 +108,7 @@ func TestAssessmentNeverTreatsUnknownAsAbsent(t *testing.T) {
 			p := addProject(t, reg)
 			switch mode {
 			case "disabled":
-				o.SuggestionsApply = func(project.Project) bool { return false }
+				o.SuggestionsApply = func(project.Project) (bool, error) { return false, nil }
 			case "malformed":
 				suggestion(t, p, "format: [broken")
 			case "missing_root":
