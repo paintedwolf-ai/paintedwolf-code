@@ -32,6 +32,10 @@ func readoptMaterializedRepos(ctx context.Context, services *layeredServices, br
 	if record.Format != materializedGitFormat {
 		return fmt.Errorf("%w: unsupported materialized Git record format %d", recovery.ErrIncompleteCheckpoint, record.Format)
 	}
+	granted := make([]string, 0, len(record.Views))
+	for _, gitView := range record.Views {
+		granted = append(granted, gitView.TrunkDir)
+	}
 	for _, gitView := range record.Views {
 		resolvedWT, err := confinedWorktree(branchRoot, gitView.WorktreeDir, gitView.WorktreeRel)
 		if err != nil {
@@ -41,7 +45,7 @@ func readoptMaterializedRepos(ctx context.Context, services *layeredServices, br
 		if gitView.BranchDir != "" {
 			gitView.BranchDir = branchRoot
 		}
-		if err := reattachMaterializedRepos(ctx, services, branchRoot, gitView); err != nil {
+		if err := reattachMaterializedRepos(ctx, services, branchRoot, gitView, granted); err != nil {
 			return err
 		}
 		if err := adoptGitView(ctx, services, gitView, core, nil, gitView.Repos); err != nil {
@@ -79,7 +83,8 @@ func confinedWorktree(branchRoot, worktreeDir, worktreeRel string) (string, erro
 }
 
 // reattachMaterializedRepos keeps what each installed repository names before the view is adopted.
-func reattachMaterializedRepos(ctx context.Context, services *layeredServices, branchRoot string, gitView materializedGitView) error {
+// granted are the project's folders.
+func reattachMaterializedRepos(ctx context.Context, services *layeredServices, branchRoot string, gitView materializedGitView, granted []string) error {
 	if services == nil || services.privateGit == nil || services.privateGit.Store() == nil {
 		return fmt.Errorf("%w: private Git store is unavailable", recovery.ErrIncompleteCheckpoint)
 	}
@@ -93,12 +98,13 @@ func reattachMaterializedRepos(ctx context.Context, services *layeredServices, b
 		}
 		// The repository's own alternates name no source: a worker could have written them.
 		sources := []string{adapter.RetainedGitObjectsDir(branchRuntimeDir(branchRoot))}
-		if gitView.TrunkDir != "" {
-			sources = append(sources, filepath.Join(gitView.TrunkDir, filepath.FromSlash(repoRel), ".git", "objects"))
-		}
+		// The project may have moved on since the copy. What it no longer gives matters only if an
+		// object is missing.
+		fromProject, projectErr := services.privateGit.SourceObjectDirs(gitView.ViewID, gitView.TrunkDir, repoRel, granted)
+		sources = append(sources, fromProject...)
 		gitDir := filepath.Join(gitView.WorktreeDir, filepath.FromSlash(repoRel), ".git")
 		if err := services.privateGit.ReattachInstalledRepo(ctx, branchRoot, gitDir, at, sources...); err != nil {
-			return fmt.Errorf("%w: materialized repository %s of view %s: %w", recovery.ErrIncompleteCheckpoint, repoRel, gitView.ViewID, err)
+			return fmt.Errorf("%w: materialized repository %s of view %s: %w", recovery.ErrIncompleteCheckpoint, repoRel, gitView.ViewID, errors.Join(err, projectErr))
 		}
 	}
 	return nil
