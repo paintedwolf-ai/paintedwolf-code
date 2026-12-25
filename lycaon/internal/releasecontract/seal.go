@@ -183,18 +183,14 @@ func (g gitRelease) preload(paths ...string) (gitRelease, error) {
 }
 
 func (g gitRelease) listBlobs(paths ...string) (map[string]string, []string, error) {
-	args := append([]string{"ls-tree", "-r", "-z", g.tag, "--"}, paths...)
-	out, err := g.run(args...)
+	entries, err := g.readPaths(append([]string{"ls-tree", "-r", g.tag, "--"}, paths...)...)
 	if err != nil {
 		return nil, nil, err
 	}
 	tree := make(map[string]string)
 	seen := make(map[string]bool)
 	var shas []string
-	for _, entry := range strings.Split(string(out), "\x00") {
-		if entry == "" {
-			continue
-		}
+	for _, entry := range entries {
 		meta, file, ok := strings.Cut(entry, "\t")
 		fields := strings.Fields(meta)
 		if !ok || len(fields) != 3 || fields[1] != "blob" {
@@ -273,17 +269,23 @@ func (g gitRelease) list(dir string) ([]string, error) {
 		sort.Strings(names)
 		return names, nil
 	}
-	out, err := g.run("ls-tree", "--name-only", "-z", g.tag, "--", dir+"/")
+	names, err := g.readPaths("ls-tree", "--name-only", g.tag, "--", dir+"/")
+	for i := range names {
+		names[i] = path.Base(names[i])
+	}
+	return names, err
+}
+
+func (g gitRelease) readPaths(args ...string) ([]string, error) {
+	var records []string
+	err := gitexec.ReadPaths(g.ctx, g.repoRoot, args, gitexec.Opts{}, func(record []byte) error {
+		records = append(records, string(record))
+		return nil
+	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
-	var names []string
-	for _, rel := range strings.Split(string(out), "\x00") {
-		if rel != "" {
-			names = append(names, path.Base(rel))
-		}
-	}
-	return names, nil
+	return records, nil
 }
 
 func (g gitRelease) run(args ...string) ([]byte, error) {

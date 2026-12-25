@@ -617,67 +617,31 @@ func collectCapturedRefAndIndexOIDs(ctx context.Context, stageGitDir string) ([]
 	}
 	idxPath := filepath.Join(stageGitDir, "index")
 	if _, err := os.Stat(idxPath); err == nil {
-		sink := &lsFilesStageSink{seen: make(map[string]struct{})}
-		out, code, gErr := gitexec.RunTo(ctx, filepath.Dir(stageGitDir), []string{"--git-dir=" + stageGitDir, "ls-files", "--stage"}, gitexec.Opts{
-			Profile:   gitexec.ProfileHermetic,
-			IndexFile: idxPath,
-		}, sink)
-		sink.flush()
-		if gErr != nil || code != 0 {
-			return nil, nil, fmt.Errorf("%w: invalid git index (exit %d): %w: %s", ErrCorruptObjectStore, code, gErr, strings.TrimSpace(string(out)))
-		}
-		seen := make(map[string]struct{}, len(oids)+len(sink.oids))
+		seen := make(map[string]struct{}, len(oids))
 		for _, oid := range oids {
 			seen[oid] = struct{}{}
 		}
-		for _, oid := range sink.oids {
-			if _, exists := seen[oid]; !exists {
+		err := gitexec.ReadPaths(ctx, filepath.Dir(stageGitDir), []string{"--git-dir=" + stageGitDir, "ls-files", "--stage"}, gitexec.Opts{
+			Profile:   gitexec.ProfileHermetic,
+			IndexFile: idxPath,
+		}, func(record []byte) error {
+			fields := bytes.Fields(record)
+			if len(fields) < 2 || string(fields[0]) == "160000" || len(fields[1]) != 40 {
+				return nil
+			}
+			oid := strings.ToLower(string(fields[1]))
+			if _, exists := seen[oid]; !exists && isHexString(oid) {
 				seen[oid] = struct{}{}
 				oids = append(oids, oid)
 			}
+			return nil
+		})
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w: invalid git index: %w", ErrCorruptObjectStore, err)
 		}
 	} else if !os.IsNotExist(err) {
 		return nil, nil, fmt.Errorf("%w: stat git index %s: %w", ErrCorruptObjectStore, idxPath, err)
 	}
 	sort.Strings(oids)
 	return oids, refs, nil
-}
-
-type lsFilesStageSink struct {
-	rem  []byte
-	seen map[string]struct{}
-	oids []string
-}
-
-func (s *lsFilesStageSink) Write(p []byte) (int, error) {
-	s.rem = append(s.rem, p...)
-	for {
-		nl := bytes.IndexByte(s.rem, '\n')
-		if nl < 0 {
-			break
-		}
-		s.parseLine(s.rem[:nl])
-		s.rem = s.rem[nl+1:]
-	}
-	return len(p), nil
-}
-
-func (s *lsFilesStageSink) flush() {
-	if len(s.rem) > 0 {
-		s.parseLine(s.rem)
-		s.rem = nil
-	}
-}
-
-func (s *lsFilesStageSink) parseLine(line []byte) {
-	fields := bytes.Fields(line)
-	if len(fields) >= 2 && string(fields[0]) != "160000" && len(fields[1]) == 40 {
-		oid := strings.ToLower(string(fields[1]))
-		if isHexString(oid) {
-			if _, ok := s.seen[oid]; !ok {
-				s.seen[oid] = struct{}{}
-				s.oids = append(s.oids, oid)
-			}
-		}
-	}
 }

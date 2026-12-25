@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
 // RestoreFile describes one exact file Git will restore, including index-only changes.
@@ -153,6 +154,7 @@ func (r *restoreReview) prepareFiles(ctx context.Context, dir string, staged, wo
 		ordered = append(ordered, path)
 	}
 	sort.Strings(ordered)
+	var replaced []RestoreFile // by path from the repository root
 	for _, path := range ordered {
 		rel, err := filepath.Rel(prefix, filepath.FromSlash(path))
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
@@ -168,6 +170,8 @@ func (r *restoreReview) prepareFiles(ctx context.Context, dir string, staged, wo
 				return err
 			}
 			r.appendFile(RestoreFile{Path: filepath.ToSlash(rel), Before: before, After: after})
+			before.Bytes, after.Bytes = nil, nil
+			replaced = append(replaced, RestoreFile{Path: path, Before: before, After: after})
 		}
 		if staged {
 			before, err := readRestoreTreeFile(ctx, top, r.indexTree, path)
@@ -181,7 +185,11 @@ func (r *restoreReview) prepareFiles(ctx context.Context, dir string, staged, wo
 			r.appendFile(RestoreFile{Path: filepath.ToSlash(rel), IndexOnly: true, Before: before, After: after})
 		}
 	}
-	return nil
+	repo, ok := gitrepo.Discover(top)
+	if !ok {
+		return fmt.Errorf("restore repository root is unavailable")
+	}
+	return refuseUnkeptText(ctx, repo, replaced, !staged)
 }
 
 func (r *restoreReview) appendFile(file RestoreFile) {
@@ -200,9 +208,9 @@ func (r *restoreReview) prepareTree(ctx context.Context, top, label, tree string
 	if _, err := restoreGit(ctx, top, opts, "read-tree", tree); err != nil {
 		return "", nil, err
 	}
-	args := append([]string{"--literal-pathspecs", "ls-files", "-z", "--"}, paths...)
+	args := append([]string{"--literal-pathspecs", "ls-files", "--"}, paths...)
 	var selected []string
-	if err := gitexec.RunRecords(ctx, top, args, opts, func(path []byte) error {
+	if err := gitexec.ReadPaths(ctx, top, args, opts, func(path []byte) error {
 		selected = append(selected, string(path))
 		return nil
 	}); err != nil {

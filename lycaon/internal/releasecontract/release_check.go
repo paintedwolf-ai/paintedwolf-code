@@ -27,7 +27,7 @@ func CheckCompatibility(ctx context.Context, repoRoot, baseline string, out io.W
 		return err
 	}
 	dirtySuffix := ""
-	if status, statusErr := git.run("status", "--porcelain", "--untracked-files=normal"); statusErr == nil && len(bytes.TrimSpace(status)) > 0 {
+	if status, statusErr := git.readPaths("status", "--porcelain", "--untracked-files=normal"); statusErr == nil && len(status) > 0 {
 		dirtySuffix = " (dirty)"
 	}
 	fmt.Fprintf(out, "Release compatibility source: %s%s\n", bytes.TrimSpace(source), dirtySuffix)
@@ -271,11 +271,7 @@ func (g gitRelease) paths(dir string) ([]string, error) {
 		sort.Strings(files)
 		return files, nil
 	}
-	raw, err := g.run("ls-tree", "-r", "--name-only", "-z", g.tag, "--", dir+"/")
-	if err != nil {
-		return nil, err
-	}
-	return strings.FieldsFunc(string(raw), func(r rune) bool { return r == 0 }), nil
+	return g.readPaths("ls-tree", "-r", "--name-only", g.tag, "--", dir+"/")
 }
 
 func (d diskRelease) paths(dir string) ([]string, error) {

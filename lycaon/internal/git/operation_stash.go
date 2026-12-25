@@ -93,8 +93,8 @@ func (p *operationPlan) stashPaths(ctx context.Context, dir string) ([]string, e
 		return nil
 	}
 	for _, ref := range []string{p.stashOID, p.stashOID + "^2"} {
-		args := []string{"diff", "--name-only", "--no-renames", "-z", p.stashOID + "^1", ref, "--"}
-		if err := gitexec.RunRecords(ctx, dir, args, p.opts, collect); err != nil {
+		args := []string{"diff", "--name-only", "--no-renames", p.stashOID + "^1", ref, "--"}
+		if err := gitexec.ReadPaths(ctx, dir, args, p.opts, collect); err != nil {
 			return nil, err
 		}
 	}
@@ -103,7 +103,7 @@ func (p *operationPlan) stashPaths(ctx context.Context, dir string) ([]string, e
 		return nil, err
 	}
 	if untracked != "" {
-		if err := gitexec.RunRecords(ctx, dir, []string{"ls-tree", "-r", "--name-only", "-z", untracked, "--"}, p.opts, collect); err != nil {
+		if err := gitexec.ReadPaths(ctx, dir, []string{"ls-tree", "-r", "--name-only", untracked, "--"}, p.opts, collect); err != nil {
 			return nil, err
 		}
 	}

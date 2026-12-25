@@ -221,12 +221,18 @@ func (p *lastTouchParser) record(record []byte) error {
 	return nil
 }
 
+// parseRepoPath keeps Git's own bytes, which need not be UTF-8. Such a name works
+// in a Git command and on disk; where text is required, NamedPath tells.
 func parseRepoPath(raw []byte) (string, error) {
 	if len(raw) == 0 {
 		return "", fmt.Errorf("parse git path: empty path")
 	}
-	if !utf8.Valid(raw) {
-		return "", fmt.Errorf("parse git path: non-UTF-8 path is unsupported")
-	}
 	return string(raw), nil
 }
+
+// NamedPath reports whether a path can be shown, stored and asked for. A list
+// of changes counts the files that fail it.
+func NamedPath(path string) bool { return utf8.ValidString(path) }
+
+// PathText is the path for a message.
+func PathText(path string) string { return strings.ToValidUTF8(path, "\uFFFD") }

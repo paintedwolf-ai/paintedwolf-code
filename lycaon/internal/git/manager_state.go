@@ -102,13 +102,13 @@ func (m *gitCommitManager) TreeOIDs(ctx context.Context, projectDir, ref string,
 }
 
 func readTreeOIDs(ctx context.Context, dir, ref string, paths []string) (map[string]string, error) {
-	args := []string{"--no-replace-objects", "ls-tree", "-r", "-z", ref, "--"}
+	args := []string{"--no-replace-objects", "ls-tree", "-r", ref, "--"}
 	for _, path := range paths {
 		args = append(args, ":(literal)"+path)
 	}
 	requested := len(paths)
 	oids := make(map[string]string, requested)
-	err := gitexec.RunRecords(ctx, dir, args, hermeticOpts(0), func(raw []byte) error {
+	err := gitexec.ReadPaths(ctx, dir, args, hermeticOpts(0), func(raw []byte) error {
 		meta, path, ok := strings.Cut(string(raw), "\t")
 		if !ok {
 			return fmt.Errorf("malformed git tree record")

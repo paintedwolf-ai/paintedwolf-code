@@ -214,7 +214,7 @@ func (m *gitCommitManager) CommitReview(ctx context.Context, projectDir string, 
 }
 
 func readCommitReview(ctx context.Context, dir string, opts CommitReviewOptions, bounded bool) (CommitReviewPage, error) {
-	args := []string{"--no-replace-objects", "--attr-source=" + opts.After, "diff-tree", "--no-commit-id", "-r", "-z", "--no-abbrev", "--relative", "--find-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none"}
+	args := []string{"--no-replace-objects", "--attr-source=" + opts.After, "diff-tree", "--no-commit-id", "-r", "--no-abbrev", "--relative", "--find-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none"}
 	if opts.Before == "" {
 		args = append(args, "--root", opts.After)
 	} else {
@@ -223,7 +223,7 @@ func readCommitReview(ctx context.Context, dir string, opts CommitReviewOptions,
 	parser := newCommitReviewParser(opts)
 	parser.bounded = bounded
 	rawArgs := append(append([]string{}, args...), "--raw", "--", ".")
-	if err := gitexec.RunRecords(ctx, dir, rawArgs, hermeticOpts(0), parser.raw); err != nil {
+	if err := gitexec.ReadPaths(ctx, dir, rawArgs, hermeticOpts(0), parser.raw); err != nil {
 		return CommitReviewPage{}, err
 	}
 	if parser.pending != nil {
@@ -233,7 +233,7 @@ func readCommitReview(ctx context.Context, dir string, opts CommitReviewOptions,
 		return parser.page, nil
 	}
 	statArgs := append(append([]string{}, args...), "--numstat", "--", ".")
-	if err := gitexec.RunRecords(ctx, dir, statArgs, hermeticOpts(0), parser.stat); err != nil {
+	if err := gitexec.ReadPaths(ctx, dir, statArgs, hermeticOpts(0), parser.stat); err != nil {
 		return CommitReviewPage{}, err
 	}
 	if parser.statPaths != 0 {

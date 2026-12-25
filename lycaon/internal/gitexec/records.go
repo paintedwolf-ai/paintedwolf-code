@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 )
 
 // MaxRecordBytes bounds one NUL-delimited protocol record, not the stream.
@@ -33,6 +35,21 @@ func RunRecords(ctx context.Context, dir string, args []string, opts Opts, consu
 		return errors.New("git enumeration ended inside a record")
 	}
 	return nil
+}
+
+// ReadPaths is the one reader of the lists of paths Git prints: it asks for
+// records, because Git quotes most names in a list of lines. It delivers each
+// record as RunRecords does.
+func ReadPaths(ctx context.Context, dir string, args []string, opts Opts, consume func([]byte) error) error {
+	at := slices.IndexFunc(args, func(arg string) bool { return !strings.HasPrefix(arg, "-") })
+	if at < 0 {
+		return errors.New("git path list has no command")
+	}
+	at++
+	if args[at-1] == "worktree" && at < len(args) {
+		at++
+	}
+	return RunRecords(ctx, dir, slices.Insert(slices.Clone(args), at, "-z"), opts, consume)
 }
 
 type recordWriter struct {

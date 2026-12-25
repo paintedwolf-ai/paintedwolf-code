@@ -59,7 +59,7 @@ func prepareOperation(ctx context.Context, repo gitrepo.Repo, plan operationPlan
 	if len(p.addPaths()) == 0 && p.inputs[filepath.Join(repo.GitDir, "index")].SHA256 == p.result.Before.Index {
 		p.status = rawStatus
 	} else {
-		raw, err := restoreGit(ctx, repo.Root, hermeticOpts(0), p.statusArgs()...)
+		raw, err := p.readStatus(ctx, repo.Root)
 		if err != nil {
 			return nil, err
 		}
@@ -73,6 +73,13 @@ func prepareOperation(ctx context.Context, repo gitrepo.Repo, plan operationPlan
 	if err = p.rehearse(ctx, repo); err != nil {
 		p.close()
 		return nil, err
+	}
+	// A stash holds what it takes away.
+	if p.request.Kind != "stash" {
+		if err = refuseUnkeptText(ctx, repo, p.files, false); err != nil {
+			p.close()
+			return nil, err
+		}
 	}
 	if err = p.validate(ctx, repo); err != nil {
 		p.close()
@@ -244,9 +251,9 @@ func (p *preparedOperation) copyLocalChanges(ctx context.Context, repo gitrepo.R
 		return nil, nil
 	}
 	var staged []string
-	stagedArgs := []string{"diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD", "--"}
+	stagedArgs := []string{"diff", "--cached", "--name-only", "--no-renames", "HEAD", "--"}
 	if p.result.Before.Head == "" {
-		stagedArgs = []string{"ls-files", "--cached", "-z", "--"}
+		stagedArgs = []string{"ls-files", "--cached", "--"}
 	}
 	stagedArgs = append(stagedArgs, p.addPaths()...)
 	staged, err := gitPaths(ctx, repo.Root, stagedArgs...)
@@ -264,7 +271,7 @@ func (p *preparedOperation) copyLocalChanges(ctx context.Context, repo gitrepo.R
 			return nil, err
 		}
 	}
-	dirtyArgs := []string{"ls-files", "--modified", "--deleted", "--others", "--exclude-standard", "-z"}
+	dirtyArgs := []string{"ls-files", "--modified", "--deleted", "--others", "--exclude-standard"}
 	if paths := p.addPaths(); len(paths) > 0 {
 		dirtyArgs = append(dirtyArgs, "--")
 		dirtyArgs = append(dirtyArgs, paths...)
@@ -275,7 +282,7 @@ func (p *preparedOperation) copyLocalChanges(ctx context.Context, repo gitrepo.R
 	}
 	recordOperationVisits(ctx, len(dirty))
 	if paths := p.addPaths(); len(paths) > 0 {
-		trackedArgs := append([]string{"ls-files", "--cached", "-z", "--"}, paths...)
+		trackedArgs := append([]string{"ls-files", "--cached", "--"}, paths...)
 		tracked, err := gitPaths(ctx, repo.Root, trackedArgs...)
 		if err != nil {
 			return nil, err
@@ -351,14 +358,14 @@ func (p *preparedOperation) rehearseResult(ctx context.Context, repo gitrepo.Rep
 			candidates = append(candidates, diffOperationIndexPaths(indexBefore, indexAfter)...)
 		} else {
 			if p.result.Before.Head != "" && after.Head != "" && p.result.Before.Head != after.Head {
-				changed, err := gitPaths(ctx, scratch, "diff", "--name-only", "--no-renames", "-z", p.result.Before.Head, after.Head, "--")
+				changed, err := gitPaths(ctx, scratch, "diff", "--name-only", "--no-renames", p.result.Before.Head, after.Head, "--")
 				if err != nil {
 					return err
 				}
 				candidates = append(candidates, changed...)
 			}
 			if after.Dirty {
-				changedArgs := []string{"ls-files", "--modified", "--deleted", "--others", "--exclude-standard", "-z"}
+				changedArgs := []string{"ls-files", "--modified", "--deleted", "--others", "--exclude-standard"}
 				changed, err := gitPaths(ctx, scratch, changedArgs...)
 				if err != nil {
 					return err
@@ -466,7 +473,7 @@ func (p *preparedOperation) validate(ctx context.Context, repo gitrepo.Repo) err
 	if state.Head != p.result.Before.Head || state.Branch != p.result.Before.Branch || state.Stash != p.result.Before.Stash || state.MergeHead != p.result.Before.MergeHead {
 		return operationRefusal("repository_changed_during_review")
 	}
-	raw, err := restoreGit(ctx, repo.Root, hermeticOpts(0), p.statusArgs()...)
+	raw, err := p.readStatus(ctx, repo.Root)
 	if err != nil {
 		return err
 	}

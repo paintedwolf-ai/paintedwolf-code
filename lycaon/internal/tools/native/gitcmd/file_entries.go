@@ -1,14 +1,14 @@
 package gitcmd
 
 import (
-	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"path/filepath"
 	"sort"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -21,41 +21,34 @@ type trackedEntry struct {
 // trackedEntries reads the exact index records, including paths containing
 // whitespace. Conflict records remain scoped to their paths.
 func trackedEntries(ctx context.Context, p Prepared, root string, paths []string, literal bool) ([]trackedEntry, error) {
-	var output bytes.Buffer
-	out := &meteredOutput{ctx: ctx, w: &output, maximum: p.owners.limit("stream_bytes")}
-	args := []string{"ls-files", "--stage", "-z", "--"}
+	args := []string{"ls-files", "--stage", "--"}
 	for _, path := range paths {
 		if literal {
 			path = ":(literal)" + path
 		}
 		args = append(args, path)
 	}
-	diagnostics, code, err := (git.CommandReader{}).ReadCommand(ctx, root, args, nil, out)
-	if err != nil {
-		return nil, err
-	}
-	if out.err != nil {
-		return nil, out.err
-	}
-	if code != 0 {
-		return nil, fmt.Errorf("read index: %s", bytes.TrimSpace(diagnostics))
-	}
 	var entries []trackedEntry
 	conflicts := map[string]string{}
-	for _, record := range strings.Split(output.String(), "\x00") {
-		if record == "" {
-			continue
+	budget := &meteredOutput{ctx: ctx, w: io.Discard, maximum: p.owners.limit("stream_bytes")}
+	err := gitexec.ReadPaths(ctx, root, args, gitexec.Opts{Profile: gitexec.ProfileHermetic}, func(record []byte) error {
+		if _, err := budget.Write(record); err != nil {
+			return err
 		}
-		meta, name, ok := strings.Cut(record, "\t")
+		meta, name, ok := strings.Cut(string(record), "\t")
 		fields := strings.Fields(meta)
 		if !ok || len(fields) != 3 {
-			return nil, fmt.Errorf("malformed index record")
+			return fmt.Errorf("malformed index record")
 		}
 		if fields[2] != "0" {
 			conflicts[name] += meta + ";"
-			continue
+			return nil
 		}
 		entries = append(entries, trackedEntry{path: name, mode: fields[0], oid: fields[1]})
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read index: %w", err)
 	}
 	for name, records := range conflicts {
 		entries = append(entries, trackedEntry{path: name, unmerged: records})

@@ -306,6 +306,11 @@ describe("GitStrip", () => {
     expect(list.textContent).toContain("src/ui/login.tsx");
   });
 
+  it("counts a change that has no usable file name beside the listed ones", () => {
+    const { container } = render(() => <GitStrip {...base} status={loaded({ ...dirty, changed_count: dirty.files.length + 1 })} />);
+    expect(container.querySelector(".git-strip__count-n")?.textContent).toBe(String(dirty.files.length + 1));
+  });
+
   it("renders unattributed paths as plain text without a link", () => {
     const status: GitWorkspaceStatus = {
       ...dirty,

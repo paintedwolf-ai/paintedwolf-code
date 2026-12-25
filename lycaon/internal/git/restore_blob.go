@@ -16,7 +16,7 @@ import (
 
 // Index previews use stored blobs, without checkout filters or line-ending conversion.
 func readRestoreTreeFile(ctx context.Context, dir, tree, path string) (RestoreContent, error) {
-	raw, err := restoreGit(ctx, dir, hermeticOpts(0), "--literal-pathspecs", "ls-tree", "-z", tree, "--", path)
+	raw, err := readPathList(ctx, dir, "--literal-pathspecs", "ls-tree", tree, "--", path)
 	if err != nil {
 		return RestoreContent{}, err
 	}

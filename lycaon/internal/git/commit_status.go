@@ -3,6 +3,7 @@ package git
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
@@ -12,6 +13,8 @@ import (
 type CommitStatus struct {
 	Head  string
 	Files []CommitStatusFile
+	// Unnamed counts the changes that Files cannot name; see NamedPath.
+	Unnamed int
 }
 
 type CommitStatusFile struct {
@@ -24,7 +27,7 @@ func (m *gitDiffStatusManager) CommitStatus(ctx context.Context, projectDir stri
 		return CommitStatus{}, err
 	}
 	var p commitStatusParser
-	err = gitexec.RunRecords(ctx, dir, []string{"status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--ignore-submodules=none"}, hermeticOpts(0), p.record)
+	err = gitexec.ReadPaths(ctx, dir, []string{"status", "--porcelain=v2", "--branch", "--untracked-files=all", "--ignore-submodules=none"}, hermeticOpts(0), p.record)
 	if err != nil {
 		return CommitStatus{}, err
 	}
@@ -77,6 +80,11 @@ func (p *commitStatusParser) finish() (CommitStatus, error) {
 	if !p.seenHead {
 		return CommitStatus{}, fmt.Errorf("git status did not report HEAD")
 	}
+	changed := len(p.out.Files)
+	p.out.Files = slices.DeleteFunc(p.out.Files, func(file CommitStatusFile) bool {
+		return !NamedPath(file.Path) || !NamedPath(file.FromPath)
+	})
+	p.out.Unnamed = changed - len(p.out.Files)
 	return p.out, nil
 }
 

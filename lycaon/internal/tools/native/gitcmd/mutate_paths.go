@@ -1,7 +1,6 @@
 package gitcmd
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -147,17 +146,12 @@ func expandRestorePaths(ctx context.Context, p Prepared, dir, repoRoot string, r
 			}
 		}
 		if strings.TrimSpace(source) != "" {
-			for _, diffArgs := range [][]string{{"diff", "--name-only", source}, {"diff", "--cached", "--name-only", source}} {
-				var buf bytes.Buffer
-				args := append([]string{}, diffArgs...)
-				if rel != "." {
-					args = append(args, "--", rel)
-				}
-				if _, code, err := (git.CommandReader{}).ReadCommand(ctx, repoRoot, args, nil, &buf); err == nil && code == 0 {
-					for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
-						add(strings.TrimSpace(line))
-					}
-				}
+			differing, err := git.PathsDifferingFrom(ctx, repoRoot, source, rel)
+			if err != nil {
+				return nil, err
+			}
+			for _, path := range differing {
+				add(path)
 			}
 		}
 	}
@@ -178,7 +172,7 @@ func expandStashPaths(ctx context.Context, p Prepared, dir, repoRoot string, raw
 		return nil, err
 	}
 	var dirty []string
-	for _, f := range status.Files {
+	for _, f := range status.Changes() {
 		if strings.HasPrefix(f.Status, "!") {
 			continue
 		}

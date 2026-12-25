@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -282,19 +283,16 @@ func (r *fileMutation) headEntryMatches(head string, entry trackedEntry) (bool, 
 			return got.mode == entry.mode && got.oid == entry.oid, nil
 		}
 	}
-	var output bytes.Buffer
-	diagnostics, code, err := (git.CommandReader{}).ReadCommand(r.ctx, r.repo.Root, []string{"ls-tree", "-z", head, "--", ":(literal)" + entry.path}, nil, &output)
-	if err != nil {
-		return false, err
-	}
-	if code != 0 {
-		return false, fmt.Errorf("read HEAD entry: %s", diagnostics)
-	}
-	meta, _, _ := strings.Cut(output.String(), "\t")
-	fields := strings.Fields(meta)
 	var cached trackedEntry
-	if len(fields) == 3 {
-		cached = trackedEntry{path: entry.path, mode: fields[0], oid: fields[2]}
+	err := gitexec.ReadPaths(r.ctx, r.repo.Root, []string{"ls-tree", head, "--", ":(literal)" + entry.path}, gitexec.Opts{Profile: gitexec.ProfileHermetic}, func(record []byte) error {
+		meta, _, _ := strings.Cut(string(record), "\t")
+		if fields := strings.Fields(meta); len(fields) == 3 {
+			cached = trackedEntry{path: entry.path, mode: fields[0], oid: fields[2]}
+		}
+		return nil
+	})
+	if err != nil {
+		return false, fmt.Errorf("read HEAD entry: %w", err)
 	}
 	if r.headEntries == nil {
 		r.headEntries = map[string]trackedEntry{}

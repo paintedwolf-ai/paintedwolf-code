@@ -637,7 +637,7 @@ export function GitStrip(props: Props) {
                 aria-expanded={filesOpen() ? "true" : "false"}
                 onClick={toggleFiles}
               >
-                <span class="git-strip__count-n">{files().length}</span> changed
+                <span class="git-strip__count-n">{status()?.changed_count ?? 0}</span> changed
               </button>
             </Show>
           </>,

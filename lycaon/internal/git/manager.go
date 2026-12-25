@@ -3,6 +3,7 @@ package git
 
 import (
 	"context"
+	"slices"
 	"time"
 )
 
@@ -24,8 +25,16 @@ type GitStatus struct {
 	StagedCount   int              `json:"staged_count"`
 	UnstagedCount int              `json:"unstaged_count"`
 	Files         []GitStatusEntry `json:"files,omitempty"`
+	// Unnamed holds the changes that Files cannot name; see NamedPath.
+	Unnamed       []GitStatusEntry `json:"-"`
 	RecentCommits []string         `json:"recent_commits,omitempty"`
 }
+
+// Changes lists every changed file, those without a usable name included.
+func (s *GitStatus) Changes() []GitStatusEntry { return slices.Concat(s.Files, s.Unnamed) }
+
+// ChangedCount counts every changed file.
+func (s *GitStatus) ChangedCount() int { return len(s.Files) + len(s.Unnamed) }
 
 // GitDiffStatEntry summarizes line changes for one path. Untracked marks a
 // file git diff itself would not list, included on request as an addition.

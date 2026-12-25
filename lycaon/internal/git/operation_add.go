@@ -25,13 +25,13 @@ func (p *preparedOperation) addPaths() []string {
 	return p.request.Paths
 }
 
-func (p *preparedOperation) statusArgs() []string {
-	args := []string{"status", "--porcelain=v1", "-z", "--untracked-files=all"}
+func (p *preparedOperation) readStatus(ctx context.Context, root string) ([]byte, error) {
+	args := []string{"status", "--porcelain=v1", "--untracked-files=all"}
 	if paths := p.addPaths(); len(paths) > 0 {
 		args = append(args, "--")
 		args = append(args, paths...)
 	}
-	return args
+	return readPathList(ctx, root, args...)
 }
 
 func (p *preparedOperation) copyNestedRepo(ctx context.Context, root, scratch, path string) error {

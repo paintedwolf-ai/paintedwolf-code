@@ -176,7 +176,7 @@ func applyWorktreeDiskRemoval(
 			return false
 		}
 		if st.Dirty {
-			failDirtyWorktree(s, w, r.Context(), proj, b, primaryCheckoutID, st.Files)
+			failDirtyWorktree(s, w, r.Context(), proj, b, primaryCheckoutID, st)
 			return false
 		}
 		return runGuardedWorktreeAdminOp(
@@ -236,15 +236,15 @@ func failDirtyWorktree(
 	proj *project.Project,
 	b *store.WorktreeBinding,
 	primaryCheckoutID string,
-	files []git.GitStatusEntry,
+	status *git.GitStatus,
 ) {
 	const msg = "The worktree has uncommitted changes. Commit or discard them first."
-	if len(files) == 0 {
+	if len(status.Files) == 0 {
 		s.responses.FailDetails(w, wire.ApiErrorCodeWorktreeDirty, map[string]any{
 			"blocker":       "dirty_worktree",
 			"repo_id":       b.RepoID,
 			"worktree_id":   primaryCheckoutID,
-			"changed_count": 0,
+			"changed_count": status.ChangedCount(),
 		}, msg)
 		return
 	}
@@ -254,13 +254,13 @@ func failDirtyWorktree(
 			roots = projected.SourceRoots()
 		}
 	}
-	rootID, rootRel := attributeChangedFile(b.WorktreePath, files[0].Path, roots)
+	rootID, rootRel := attributeChangedFile(b.WorktreePath, status.Files[0].Path, roots)
 	if rootID != "" {
 		s.responses.FailDetails(w, wire.ApiErrorCodeWorktreeDirty, map[string]any{
 			"blocker":       "dirty_worktree",
 			"repo_id":       b.RepoID,
 			"worktree_id":   primaryCheckoutID,
-			"changed_count": len(files),
+			"changed_count": status.ChangedCount(),
 			"root_id":       rootID,
 			"path":          rootRel,
 		}, msg)
@@ -270,8 +270,8 @@ func failDirtyWorktree(
 		"blocker":       "dirty_worktree",
 		"repo_id":       b.RepoID,
 		"worktree_id":   primaryCheckoutID,
-		"changed_count": len(files),
-		"path":          files[0].Path,
+		"changed_count": status.ChangedCount(),
+		"path":          status.Files[0].Path,
 	}, msg)
 }
 

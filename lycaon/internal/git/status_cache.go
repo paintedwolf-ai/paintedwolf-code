@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -421,6 +422,7 @@ func cloneStatus(st *GitStatus) *GitStatus {
 	if st.Files != nil {
 		cp.Files = append([]GitStatusEntry(nil), st.Files...)
 	}
+	cp.Unnamed = slices.Clone(st.Unnamed)
 	if st.RecentCommits != nil {
 		cp.RecentCommits = append([]string(nil), st.RecentCommits...)
 	}

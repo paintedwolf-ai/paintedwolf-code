@@ -68,7 +68,12 @@ func (m *gitDiffStatusManager) Status(ctx context.Context, projectDir string) (*
 		status.HeadShort = head
 	}
 	for _, entry := range entries {
-		status.Files = append(status.Files, GitStatusEntry{Path: entry.path, OldPath: entry.from, Status: entry.status})
+		change := GitStatusEntry{Path: entry.path, OldPath: entry.from, Status: entry.status}
+		if NamedPath(entry.path) && NamedPath(entry.from) {
+			status.Files = append(status.Files, change)
+		} else {
+			status.Unnamed = append(status.Unnamed, change)
+		}
 		if entry.status[0] != ' ' && entry.status[0] != '?' {
 			status.StagedCount++
 		}
@@ -91,12 +96,12 @@ func (m *gitDiffStatusManager) StatusIgnored(ctx context.Context, projectDir str
 		return nil, fmt.Errorf("paths are required for ignored status")
 	}
 	// A status read must not write the index.
-	args := []string{"--no-optional-locks", "status", "--porcelain=v1", "-z", "--ignored=matching", "--"}
+	args := []string{"--no-optional-locks", "status", "--porcelain=v1", "--ignored=matching", "--"}
 	for _, p := range paths {
 		args = append(args, filepath.ToSlash(p))
 	}
 	var p porcelainParser
-	if err := gitexec.RunRecords(ctx, dir, args, hermeticOpts(0), p.record); err != nil {
+	if err := gitexec.ReadPaths(ctx, dir, args, hermeticOpts(0), p.record); err != nil {
 		return nil, err
 	}
 	_, entries, err := p.finish()
@@ -225,7 +230,7 @@ func (m *gitDiffStatusManager) UntrackedPaths(ctx context.Context, projectDir st
 	if err != nil {
 		return nil, err
 	}
-	args := []string{"ls-files", "-z", "--others", "--exclude-standard"}
+	args := []string{"ls-files", "--others", "--exclude-standard"}
 	if len(paths) > 0 {
 		args = append(args, "--")
 		for _, p := range paths {
@@ -235,7 +240,7 @@ func (m *gitDiffStatusManager) UntrackedPaths(ctx context.Context, projectDir st
 		}
 	}
 	var out []string
-	err = gitexec.RunRecords(ctx, dir, args, hermeticOpts(0), func(raw []byte) error {
+	err = gitexec.ReadPaths(ctx, dir, args, hermeticOpts(0), func(raw []byte) error {
 		rel, err := parseRepoPath(raw)
 		if err != nil {
 			return err
@@ -294,21 +299,21 @@ func (m *gitDiffStatusManager) DiffStat(ctx context.Context, projectDir string, 
 	if err != nil {
 		return nil, err
 	}
-	args, err := diffArgs([]string{"diff", "-M", "--numstat", "-z"}, opts)
+	args, err := diffArgs([]string{"diff", "-M", "--numstat"}, opts)
 	if err != nil {
 		return nil, err
 	}
 	var p numstatParser
-	if err := gitexec.RunRecords(ctx, dir, args, hermeticOpts(0), p.record); err != nil {
+	if err := gitexec.ReadPaths(ctx, dir, args, hermeticOpts(0), p.record); err != nil {
 		return nil, err
 	}
 	stats, err := p.finish()
 	if err != nil || len(stats) == 0 {
 		return stats, err
 	}
-	if rawArgs, rawErr := diffArgs([]string{"diff", "-M", "--raw", "--no-abbrev", "-z"}, opts); rawErr == nil {
+	if rawArgs, rawErr := diffArgs([]string{"diff", "-M", "--raw", "--no-abbrev"}, opts); rawErr == nil {
 		var rp rawDiffParser
-		if gitexec.RunRecords(ctx, dir, rawArgs, hermeticOpts(0), rp.record) == nil {
+		if gitexec.ReadPaths(ctx, dir, rawArgs, hermeticOpts(0), rp.record) == nil {
 			if rawEntries, finErr := rp.finish(); finErr == nil {
 				byPath := make(map[string]rawDiffEntry, len(rawEntries))
 				for _, entry := range rawEntries {
@@ -335,9 +340,9 @@ func (m *gitDiffStatusManager) LastTouchByPath(ctx context.Context, projectDir s
 	if err != nil {
 		return nil, err
 	}
-	args := []string{"log", "--no-merges", "-z", "--format=%x1e%ct", "--name-only"}
+	args := []string{"log", "--no-merges", "--format=%x1e%ct", "--name-only"}
 	p := lastTouchParser{result: make(map[string]time.Time)}
-	if err := gitexec.RunRecords(ctx, dir, args, hermeticOpts(0), p.record); err != nil {
+	if err := gitexec.ReadPaths(ctx, dir, args, hermeticOpts(0), p.record); err != nil {
 		return nil, err
 	}
 	return p.result, nil
@@ -761,12 +766,12 @@ func renameSource(entry porcelainEntry) string {
 
 func readPorcelainStatus(ctx context.Context, dir string, branch bool) (string, []porcelainEntry, error) {
 	// A status read must not write the index.
-	args := []string{"--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"}
+	args := []string{"--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all"}
 	if branch {
 		args = append(args, "-b")
 	}
 	var p porcelainParser
-	if err := gitexec.RunRecords(ctx, dir, args, hermeticOpts(0), p.record); err != nil {
+	if err := gitexec.ReadPaths(ctx, dir, args, hermeticOpts(0), p.record); err != nil {
 		return "", nil, err
 	}
 	return p.finish()

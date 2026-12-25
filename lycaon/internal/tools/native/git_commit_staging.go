@@ -92,7 +92,7 @@ func splitAuthored(authored, changed []string) git.CommitStaging {
 			continue
 		}
 		out.ExcludedCount++
-		if len(out.Excluded) < maxReportedExcludedPaths {
+		if len(out.Excluded) < maxReportedExcludedPaths && git.NamedPath(slash) {
 			out.Excluded = append(out.Excluded, slash)
 		}
 	}

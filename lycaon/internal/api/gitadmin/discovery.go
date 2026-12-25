@@ -77,7 +77,7 @@ func (s *Handler) populateGitRepoSummary(ctx context.Context, entry *wire.GitRep
 	entry.Dirty = status.Dirty
 	entry.StagedCount = status.StagedCount
 	entry.UnstagedCount = status.UnstagedCount
-	entry.ChangedCount = len(status.Files)
+	entry.ChangedCount = status.ChangedCount()
 }
 
 // LoadOrderedRepos orders the project's repositories over roots. A session's

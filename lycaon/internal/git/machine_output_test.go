@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	lyexec "github.com/lycaon/lycaon/internal/exec"
@@ -49,6 +51,57 @@ func TestMachineOutputPreservesUnusualPathsAndMixedStatus(t *testing.T) {
 	}
 }
 
+// One file name that is not UTF-8 is counted. Every other change keeps its path.
+func TestChangesStayVisibleBesideANameThatIsNotUTF8(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	initGitRepo(t, dir)
+	testutil.FailErr(t, "write tracked file", os.WriteFile(filepath.Join(dir, "tracked.txt"), []byte("one\n"), 0o600))
+	runTestGit(t, dir, "add", "tracked.txt")
+	runTestGit(t, dir, "commit", "-m", "initial")
+	blob := strings.TrimSpace(runTestGit(t, dir, "rev-parse", "HEAD:tracked.txt"))
+	// Not every file system stores such a name, so only the index holds it.
+	runTestGit(t, dir, "update-index", "--add", "--cacheinfo", "100644,"+blob+",caf\xe9.txt")
+	testutil.FailErr(t, "edit tracked file", os.WriteFile(filepath.Join(dir, "tracked.txt"), []byte("two\n"), 0o600))
+	testutil.FailErr(t, "write new file", os.WriteFile(filepath.Join(dir, "new.txt"), []byte("new\n"), 0o600))
+
+	mgr := NewManager()
+	want := []string{"new.txt", "tracked.txt"}
+	status, err := mgr.Status(t.Context(), dir)
+	testutil.FailErr(t, "read status", err)
+	var shown []string
+	for _, file := range status.Files {
+		shown = append(shown, file.Path)
+	}
+	slices.Sort(shown)
+	if !slices.Equal(shown, want) || !slices.Equal(status.Unnamed, []GitStatusEntry{{Path: "caf\xe9.txt", Status: "AD"}}) || status.ChangedCount() != 3 || status.StagedCount != 1 || status.UnstagedCount != 3 {
+		t.Errorf("status = %+v", status)
+	}
+	commit, err := mgr.CommitStatus(t.Context(), dir)
+	testutil.FailErr(t, "read commit status", err)
+	if len(commit.Files) != 2 || commit.Unnamed != 1 {
+		t.Errorf("commit status = %+v", commit)
+	}
+	state, err := readRepositoryState(t.Context(), dir)
+	testutil.FailErr(t, "read repository state", err)
+	if !state.Dirty {
+		t.Error("repository state is clean")
+	}
+}
+
+// A rename needs both names, so one that is not UTF-8 makes it one counted change.
+func TestRenameWithANameThatIsNotUTF8IsOneCountedChange(t *testing.T) {
+	t.Parallel()
+	for _, names := range [][2]string{{"caf\xe9.txt", "old.txt"}, {"new.txt", "caf\xe9.txt"}} {
+		long, err := parseCommitStatus([]byte(strings.Join([]string{"# branch.oid abc",
+			"2 R. N... 100644 100644 100644 a a R100 " + names[0], names[1], "? kept.txt", ""}, "\x00")))
+		testutil.FailErr(t, "parse commit status", err)
+		if len(long.Files) != 1 || long.Files[0].Path != "kept.txt" || long.Unnamed != 1 {
+			t.Errorf("commit status of %q = %+v", names, long)
+		}
+	}
+}
+
 func TestRepositoryMutationLeaseSpansLinkedWorktrees(t *testing.T) {
 	t.Parallel()
 	mgr, dir := initWorktreeRepo(t)
@@ -72,7 +125,7 @@ func TestRepositoryMutationLeaseSpansLinkedWorktrees(t *testing.T) {
 	}
 }
 
-func runTestGit(t *testing.T, dir string, args ...string) {
+func runTestGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = lyexec.InheritedEnviron()
@@ -80,4 +133,5 @@ func runTestGit(t *testing.T, dir string, args ...string) {
 	if err != nil {
 		t.Fatalf("git %v: %v: %s", args, err, out)
 	}
+	return string(out)
 }
