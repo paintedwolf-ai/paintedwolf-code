@@ -2,12 +2,14 @@ package projectadmin
 
 import (
 	"context"
+	"errors"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"log/slog"
 	"net/http"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/projectcontrol"
@@ -35,10 +37,10 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 		s.responses.ProjectLookupError(w, r, err)
 		return
 	}
-	detachedPath := ""
+	detachedPath, detachedLabel := "", ""
 	for _, root := range before.Roots {
 		if root.ID == rootID {
-			detachedPath = root.Path
+			detachedPath, detachedLabel = root.Path, root.Label
 			break
 		}
 	}
@@ -53,7 +55,7 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if dependents.HasAny() && !force {
-		s.Projects.writeRootBusy(w, dependents)
+		s.Projects.writeRootBusy(w, dependents.Details())
 		return
 	}
 	resumeCatalog, err := sourcecatalog.Process().Trees.FenceBindings(r.Context(), id, []string{detachedPath})
@@ -62,8 +64,16 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer resumeCatalog()
+	var ended projectcontrol.RootDependents
 	if force && dependents.HasAny() {
-		if err := s.Sessions.ProjectControl.ForceCancelForRootDetach(r.Context(), id, rootID, dependents, detachedPath); err != nil {
+		ended, err = s.Sessions.ProjectControl.ForceCancelForRootDetach(r.Context(), id, rootID, dependents)
+		if left, ok := errors.AsType[*projectcontrol.StillInUseError](err); ok {
+			slog.WarnContext(r.Context(), "folder kept after a forced removal", "project_id", id, "root_id", rootID, "error", err)
+			left.Dependents.Documents = dependents.Documents
+			s.Projects.writeRootBusy(w, left.Details())
+			return
+		}
+		if err != nil {
 			s.responses.InternalError(w, r, err)
 			return
 		}
@@ -85,6 +95,9 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		s.responses.ProjectRegistryError(w, r, err)
 		return
+	}
+	if err := s.Sessions.ProjectControl.EnqueueRootDetachCanceledKick(r.Context(), id, rootID, detachedLabel, ended); err != nil {
+		slog.WarnContext(r.Context(), "report work ended with a removed folder", "project_id", id, "error", err)
 	}
 	s.forgetRemovedEditorDocuments(dependents)
 	s.sourceViews.InvalidateProjectSourceViews(id)
@@ -116,7 +129,7 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 	}
 	s.sourceWatch.ScheduleSourceInventory(r.Context(), id)
 	s.Projects.publishProjectLifecycleEvent(r.Context(), wire.ProjectEventUpdated, change.After)
-	w.WriteHeader(http.StatusNoContent)
+	httpio.WriteJSON(w, http.StatusOK, wire.ProjectRootRemovalResult{Project: project.ToAPI(change.After), MergedFiles: ended.MergedFiles()})
 }
 
 //nolint:contextcheck // Inventory resumes under the server lifetime after mutation cleanup.

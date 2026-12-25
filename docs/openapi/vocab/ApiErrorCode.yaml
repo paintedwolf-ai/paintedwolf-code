@@ -636,7 +636,8 @@ values:
   - id: root_busy
     status: 409
     comment: >-
-      folder has in-flight dependents; use ?force=true to cancel
+      folder has in-flight dependents; use ?force=true to cancel. A forced
+      removal answers with the work it could not end
   - id: duplicate_root
     status: 409
     comment: >-

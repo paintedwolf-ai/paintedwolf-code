@@ -6,7 +6,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
@@ -20,9 +19,6 @@ type Sessions interface {
 	UpdateSession(ctx context.Context, id string, fn func(*api.Session)) error
 }
 
-type TranscriptStore interface {
-	ReadSourceTurn(ctx context.Context, id string, number int) (messageview.SourceTurn, error)
-}
 type Projects interface {
 	Get(context.Context, string) (*project.Project, error)
 }
@@ -31,6 +27,7 @@ type Workers interface {
 }
 type WorkerAbort interface {
 	AbortWorkersForRoot(context.Context, string, string, []projectroot.RootRef, string) error
+	AbortWorkersForProject(ctx context.Context, projectID, reason string) error
 }
 type Stops interface {
 	Abort(context.Context, string, string) error
@@ -57,13 +54,15 @@ type Transcript interface {
 type Anchors interface {
 	Emit(context.Context, string, anchor.ID, anchor.Envelope)
 }
-type OverlayPromoter interface {
-	PromoteOverlay(context.Context, string, string, api.PromoteOverlayInput) (api.WorkerMergeResult, error)
-	RejectOverlay(context.Context, string, string, string) (api.OverlayRejectOutcome, error)
+
+// OpenChanges ends the changes of workers whose folder or project goes.
+type OpenChanges interface {
+	GiveUpOverlay(ctx context.Context, overlayID, reason string) (api.OverlayRejectOutcome, error)
+	LeftByInterruptedMerge(ctx context.Context, overlayID string) ([]string, error)
 }
+
 type Service struct {
 	sessionStore              Sessions
-	transcriptStore           TranscriptStore
 	projects                  Projects
 	workers                   Workers
 	workerAbort               WorkerAbort
@@ -75,7 +74,7 @@ type Service struct {
 	instructions              Instructions
 	transcript                Transcript
 	anchors                   Anchors
-	overlayPromoter           OverlayPromoter
+	changes                   OpenChanges
 	rootHistory               *projectroot.History
 	pendingRootBaselines      sync.Map
 	lastSessionPosture        sync.Map
@@ -86,8 +85,8 @@ type Service struct {
 	names                     workercompletion.WorkerNames
 }
 
-func New(sessionStore Sessions, transcriptStore TranscriptStore, stops Stops, status Status, admission Admission, batch Batch, instructions Instructions, transcript Transcript) *Service {
-	return &Service{sessionStore: sessionStore, transcriptStore: transcriptStore, stops: stops, status: status, admission: admission, batch: batch, instructions: instructions, transcript: transcript}
+func New(sessionStore Sessions, stops Stops, status Status, admission Admission, batch Batch, instructions Instructions, transcript Transcript) *Service {
+	return &Service{sessionStore: sessionStore, stops: stops, status: status, admission: admission, batch: batch, instructions: instructions, transcript: transcript}
 }
 func (s *Service) SetProjects(projects Projects) {
 	s.projects = projects

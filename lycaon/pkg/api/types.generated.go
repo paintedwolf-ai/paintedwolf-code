@@ -7648,6 +7648,8 @@ type ProjectRemovalResult struct {
 	Sessions          int                       `json:"sessions"`
 	Workers           int                       `json:"workers"`
 	Overlays          int                       `json:"overlays"`
+	// Files that an interrupted merge left changed and that cannot be restored, named by their folder. The removal leaves them as they are.
+	MergedFiles []string `json:"merged_files,omitempty"`
 	// Running background commands in this project that blocked an unforced removal.
 	BackgroundProcesses []ProjectBackgroundProcess `json:"background_processes,omitempty"`
 }
@@ -7675,6 +7677,23 @@ type ProjectRoot struct {
 	AddedAt                  time.Time `json:"added_at"`
 	// Engine-created draft workspace or user-attached folder.
 	Kind string `json:"kind"`
+}
+
+// ProjectRootRemovalResult
+type ProjectRootRemovalResult struct {
+	Project Project `json:"project"`
+	// Files that an interrupted merge left changed and that cannot be restored, named by their folder. The removal leaves them as they are.
+	MergedFiles []string `json:"merged_files"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ProjectRootRemovalResult) MarshalJSON() ([]byte, error) {
+	type wire ProjectRootRemovalResult
+	value := wire(v)
+	if value.MergedFiles == nil {
+		value.MergedFiles = []string{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ProjectSettingsRejectedRow

@@ -3702,10 +3702,14 @@ paths:
           schema:
             type: boolean
             default: false
-          description: When true, cancel in-flight dependents then detach; otherwise bound work refuses the detach with root_busy.
+          description: When true, cancel in-flight dependents then detach; otherwise bound work refuses the detach with root_busy. The folder stays when some of that work does not end.
       responses:
-        '204':
+        '200':
           description: Root detached
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectRootRemovalResult'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -3715,7 +3719,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: Folder has in-flight dependents (root_busy)
+          description: Folder has in-flight dependents, or a forced removal could not end them all (root_busy)
           content:
             application/json:
               schema:
@@ -38412,6 +38416,11 @@ components:
         overlays:
           type: integer
           minimum: 0
+        merged_files:
+          type: array
+          description: Files that an interrupted merge left changed and that cannot be restored, named by their folder. The removal leaves them as they are.
+          items:
+            type: string
         background_processes:
           type: array
           description: Running background commands in this project that blocked an unforced removal.
@@ -38757,6 +38766,21 @@ components:
         init_git:
           type: boolean
           description: Initialise a git repository in the staged workspace before installation.
+    ProjectRootRemovalResult:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - project
+        - merged_files
+      properties:
+        project:
+          $ref: '#/components/schemas/Project'
+        merged_files:
+          type: array
+          description: Files that an interrupted merge left changed and that cannot be restored, named by their folder. The removal leaves them as they are.
+          items:
+            type: string
     UpdateProjectRootRequest:
       x-go-generate: true
       type: object

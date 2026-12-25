@@ -49,7 +49,7 @@ func TestProjectRemovalRetiresScansOnlyAfterLastAttachment(t *testing.T) {
 					url := "/v1/projects/" + p.ID + "/roots/" + p.Roots[0].ID
 					response := httptest.NewRecorder()
 					srv.ServeHTTP(response, contractfixture.NewAuthedRequest(http.MethodDelete, url, nil))
-					if response.Code != http.StatusNoContent {
+					if response.Code != http.StatusOK {
 						t.Fatalf("detach status=%d body=%s", response.Code, response.Body.String())
 					}
 					return

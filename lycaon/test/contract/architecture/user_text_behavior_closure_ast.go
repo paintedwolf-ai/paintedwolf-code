@@ -82,7 +82,8 @@ var coordinatorOccurrenceGates = map[string]bool{
 	"changes":                          true, // projectroot.DiffRoots rows in RootsChangedKickData
 	"active_root":                      true, // projectroot.ActiveRoot in RootsChangedKickData
 	"session_folder_changed":           true, // session folder change in EnqueueRootsChangedKick
-	"label":                            true, // detached root label in enqueueRootDetachCanceledKick
+	"label":                            true, // detached root label in EnqueueRootDetachCanceledKick
+	"workers":                          true, // workers ended with a removed folder in EnqueueRootDetachCanceledKick
 	"evidence_digest":                  true,
 	"command_refusal":                  true,
 	"held_call_handle":                 true, // host-supplied handle of a settled held call

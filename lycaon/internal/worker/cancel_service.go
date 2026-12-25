@@ -88,16 +88,30 @@ func (s *CancelService) AbortWorkersForRoot(ctx context.Context, projectID, root
 	if !ok {
 		return nil
 	}
+	return s.abortProjectTasks(ctx, projectID, reason, func(task api.WorkerTask) bool {
+		return projectroot.WorkerTaskBindsRoot(task, detached, projectRoots)
+	})
+}
+
+// AbortWorkersForProject immediately aborts every in-flight job of a project.
+func (s *CancelService) AbortWorkersForProject(ctx context.Context, projectID, reason string) error {
+	projectID = strings.TrimSpace(projectID)
+	if s == nil || s.Tasks == nil || s.Queue == nil || projectID == "" {
+		return nil
+	}
+	return s.abortProjectTasks(ctx, projectID, reason, func(api.WorkerTask) bool { return true })
+}
+
+func (s *CancelService) abortProjectTasks(ctx context.Context, projectID, reason string, selects func(api.WorkerTask) bool) error {
 	fenceCtx, cancel := cancellationFenceContext(ctx)
 	defer cancel()
-	tasks, err := s.Tasks.List(fenceCtx, projectID,
-		api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld)
+	tasks, err := s.Tasks.List(fenceCtx, projectID, api.WorkerStatusUnsettledValues()...)
 	if err != nil {
 		return err
 	}
 	var selected []api.WorkerTask
 	for _, task := range tasks {
-		if projectroot.WorkerTaskBindsRoot(task, detached, projectRoots) {
+		if selects(task) {
 			selected = append(selected, task)
 		}
 	}
@@ -120,10 +134,7 @@ func (s *CancelService) AbortAllWorkers(ctx context.Context, sessionID, projectI
 		fenceCtx,
 		projectID,
 		sessionID,
-		api.WorkerStatusPending,
-		api.WorkerStatusRunning,
-		api.WorkerStatusWaiting,
-		api.WorkerStatusHeld,
+		api.WorkerStatusUnsettledValues()...,
 	)
 	if err != nil {
 		return err
