@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -40,7 +41,6 @@ func TestParallelWorkerRecordFindingSiblingInjectWiring(t *testing.T) {
 		AgentType:       "implementer",
 		Prompt:          "leg a",
 		Brief:           "fixture",
-		Status:          wire.WorkerStatusRunning,
 		WorkspaceRoot:   overlayA,
 		Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"src/**"}},
 		CreatedAt:       spawnAt,
@@ -51,24 +51,19 @@ func TestParallelWorkerRecordFindingSiblingInjectWiring(t *testing.T) {
 		AgentType:       "implementer",
 		Prompt:          "leg b",
 		Brief:           "fixture",
-		Status:          wire.WorkerStatusRunning,
 		WorkspaceRoot:   overlayB,
 		Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"pkg/**"}},
 		CreatedAt:       spawnAt,
 	}
 	testutil.FailErr(t, "defaults a", worker.ApplyEnqueueDefaults(&taskA, project.ProjectScope{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir}, worker.DefaultWorkersConfig()))
 	testutil.FailErr(t, "defaults b", worker.ApplyEnqueueDefaults(&taskB, project.ProjectScope{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir}, worker.DefaultWorkersConfig()))
-	_, err = h.Workers.Queue.Enqueue(ctx, taskA)
-	testutil.FailErr(t, "enqueue a", err)
-	_, err = h.Workers.Queue.Enqueue(ctx, taskB)
-	testutil.FailErr(t, "enqueue b", err)
+	workerseed.Send(t, h.DB, h.Workers.Queue, taskA)
+	workerseed.Claim(t, h.Workers.Queue, taskA.ID)
+	workerseed.Send(t, h.DB, h.Workers.Queue, taskB)
+	workerseed.Claim(t, h.Workers.Queue, taskB.ID)
 
-	childA, err := h.Store.Sessions.CreateChild(ctx, parent, wire.SpawnChildRequest{AgentType: "implementer", Prompt: "leg a"})
-	testutil.FailErr(t, "create child a", err)
-	childB, err := h.Store.Sessions.CreateChild(ctx, parent, wire.SpawnChildRequest{AgentType: "implementer", Prompt: "leg b"})
-	testutil.FailErr(t, "create child b", err)
-	testutil.FailErr(t, "link a", h.Workers.Queue.SetChildSessionID(ctx, taskA.ID, childA.ID))
-	testutil.FailErr(t, "link b", h.Workers.Queue.SetChildSessionID(ctx, taskB.ID, childB.ID))
+	childA := workerseed.OpenChat(t, h.DB, h.Workers.Queue, taskA.ID)
+	childB := workerseed.OpenChat(t, h.DB, h.Workers.Queue, taskB.ID)
 
 	configDir := filepath.Join(dir, "internal", "config")
 	testutil.FailErr(t, "create config dir", os.MkdirAll(configDir, 0o755))

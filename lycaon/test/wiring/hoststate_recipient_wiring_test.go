@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -207,8 +208,7 @@ func TestWorkerPartialLoadingOffersOnlyTheLoadedTool(t *testing.T) {
 	testutil.FailErr(t, "worker defaults", worker.ApplyEnqueueDefaults(
 		&task, project.ProjectScope{ProjectID: parent.ProjectID, WorkspacePath: dir}, worker.DefaultWorkersConfig(),
 	))
-	_, err = h.Workers.Queue.Enqueue(ctx, task)
-	testutil.FailErr(t, "enqueue worker", err)
+	workerseed.Send(t, h.DB, h.Workers.Queue, task)
 	claimed, err := h.Workers.Queue.ClaimNext(ctx, worker.ClaimRequest{
 		ProjectID: parent.ProjectID, ExecutionTarget: api.ExecutionTargetLocal, ClaimedBy: "partial-loading-test",
 	})

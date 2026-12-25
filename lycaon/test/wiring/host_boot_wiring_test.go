@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/processfixture"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/usernotice"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -87,11 +88,10 @@ func TestRunStopSettlesWorkersThroughTheSessionTranscript(t *testing.T) {
 	testutil.FailErr(t, "start workflow", err)
 
 	jobID := uuid.NewString()
-	_, err = h.Workers.Queue.EnqueueWithProjectID(ctx, sess.ProjectID, wire.WorkerTask{
+	workerseed.Send(t, h.DB, h.Workers.Queue, wire.WorkerTask{
 		ID: jobID, Prompt: "fixture", Brief: "fixture", ParentSessionID: sess.ID, ProjectID: sess.ProjectID,
 		WorkflowRunID: run.ID, AgentType: "implementer", Status: wire.WorkerStatusPending,
 	})
-	testutil.FailErr(t, "enqueue worker", err)
 	requested, err := h.Workers.Queue.RequestCancellation(ctx, jobID)
 	testutil.FailErr(t, "request cancellation", err)
 	if !requested {

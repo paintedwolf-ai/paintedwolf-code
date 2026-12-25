@@ -56,6 +56,18 @@ func SendNext(t testing.TB, database db.ReadHandle, queue *worker.SQLQueue, work
 	return Sent{WorkerID: workerID, JobID: sent.JobID}
 }
 
+// Claim starts a sent job the way a local executor does. It fails when another
+// job is claimed first.
+func Claim(t testing.TB, queue *worker.SQLQueue, jobID string) *api.WorkerTask {
+	t.Helper()
+	claimed, err := queue.ClaimNext(t.Context(), worker.ClaimRequest{ClaimedBy: "seed", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim worker job", err)
+	if claimed == nil || claimed.ID != jobID {
+		t.Fatalf("claimed %+v, want job %s", claimed, jobID)
+	}
+	return claimed
+}
+
 // OpenChat creates the chat that runs a sent job and binds it, as the executor
 // does.
 func OpenChat(t testing.TB, database db.ReadHandle, queue *worker.SQLQueue, jobID string) *api.Session {

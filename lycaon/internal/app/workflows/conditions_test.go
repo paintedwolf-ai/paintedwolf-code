@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/session/profiles"
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -36,7 +38,7 @@ func buildWorkerCycleConditionRuntime(
 	t *testing.T,
 	withQueue bool,
 	withWorkerState bool,
-) (*Runtime, *worker.SQLQueue, func()) {
+) (*Runtime, *db.Store, *worker.SQLQueue) {
 	t.Helper()
 	database := testdbfixture.Open(t, "workflow-cond.db")
 	testdbseed.InsertSessionWithRoot(t, database, "session", testdbseed.DefaultProjectID, t.TempDir())
@@ -68,17 +70,16 @@ func buildWorkerCycleConditionRuntime(
 		condDeps.WorkerState = st
 	}
 	testutil.FailErr(t, "build conditions", rt.BuildConditions(t.Context(), condDeps))
-	return rt, workers.Queue, func() { _ = database.Close() }
+	return rt, database, workers.Queue
 }
 
-func enqueueAndCompletePendingDelivery(t *testing.T, queue *worker.SQLQueue, name string) string {
+func enqueueAndCompletePendingDelivery(t *testing.T, database *db.Store, queue *worker.SQLQueue, name string) string {
 	t.Helper()
-	jobID, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+	jobID := workerseed.Send(t, database, queue, api.WorkerTask{
 		ParentSessionID: "session", ProjectID: testdbseed.DefaultProjectID,
 		WorkerName: name, AgentType: "path-explorer", Prompt: "p", Brief: "b",
 		ExecutionTarget: api.ExecutionTargetLocal,
-	})
-	testutil.FailErr(t, "enqueue "+name, err)
+	}).JobID
 	claimed, err := queue.ClaimNext(t.Context(), worker.ClaimRequest{
 		ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "t", ExecutionTarget: api.ExecutionTargetLocal,
 	})
@@ -108,8 +109,8 @@ func TestWorkerCycleReadyConditionEvaluation(t *testing.T) {
 		}
 		t.Run(mode+"_terminal_publisher_exclusion", func(t *testing.T) {
 			t.Parallel()
-			rt, queue, _ := buildWorkerCycleConditionRuntime(t, true, withState)
-			job1 := enqueueAndCompletePendingDelivery(t, queue, "w1")
+			rt, database, queue := buildWorkerCycleConditionRuntime(t, true, withState)
+			job1 := enqueueAndCompletePendingDelivery(t, database, queue, "w1")
 			if ok, err := evalWorkerCycleReady(t, rt, ""); err != nil || ok {
 				t.Fatalf("without exclusion: ok=%t err=%v, want false nil", ok, err)
 			}
@@ -119,12 +120,11 @@ func TestWorkerCycleReadyConditionEvaluation(t *testing.T) {
 			if ok, err := evalWorkerCycleReady(t, rt, job1); err != nil || !ok {
 				t.Fatalf("exact terminal publisher alone: ok=%t err=%v, want true nil", ok, err)
 			}
-			_, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+			workerseed.Send(t, database, queue, api.WorkerTask{
 				ParentSessionID: "session", ProjectID: testdbseed.DefaultProjectID,
 				WorkerName: "w2", AgentType: "path-explorer", Prompt: "p2", Brief: "b2",
 				ExecutionTarget: api.ExecutionTargetLocal,
 			})
-			testutil.FailErr(t, "enqueue sibling w2", err)
 			if ok, err := evalWorkerCycleReady(t, rt, job1); err != nil || ok {
 				t.Fatalf("with active sibling: ok=%t err=%v, want false nil", ok, err)
 			}
@@ -138,14 +138,13 @@ func TestWorkerCycleReadyConditionEvaluation(t *testing.T) {
 		}
 		t.Run(mode+"_parked_worker_holds_until_the_set_settles", func(t *testing.T) {
 			t.Parallel()
-			rt, queue, _ := buildWorkerCycleConditionRuntime(t, true, withState)
-			settled := enqueueAndCompletePendingDelivery(t, queue, "w-settled")
-			parkedID, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+			rt, database, queue := buildWorkerCycleConditionRuntime(t, true, withState)
+			settled := enqueueAndCompletePendingDelivery(t, database, queue, "w-settled")
+			parkedID := workerseed.Send(t, database, queue, api.WorkerTask{
 				ParentSessionID: "session", ProjectID: testdbseed.DefaultProjectID,
 				WorkerName: "w-parked", AgentType: "path-explorer", Prompt: "p", Brief: "b",
 				ExecutionTarget: api.ExecutionTargetLocal,
-			})
-			testutil.FailErr(t, "enqueue parked", err)
+			}).JobID
 			claimed, err := queue.ClaimNext(t.Context(), worker.ClaimRequest{
 				ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "t", ExecutionTarget: api.ExecutionTargetLocal,
 			})
@@ -179,13 +178,12 @@ func TestWorkerCycleReadyConditionEvaluation(t *testing.T) {
 
 	t.Run("parked-only worker blocks idle", func(t *testing.T) {
 		t.Parallel()
-		rt, queue, _ := buildWorkerCycleConditionRuntime(t, true, false)
-		_, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+		rt, database, queue := buildWorkerCycleConditionRuntime(t, true, false)
+		workerseed.Send(t, database, queue, api.WorkerTask{
 			ParentSessionID: "session", ProjectID: testdbseed.DefaultProjectID,
 			WorkerName: "w-parked", AgentType: "path-explorer", Prompt: "p", Brief: "b",
 			ExecutionTarget: api.ExecutionTargetLocal,
 		})
-		testutil.FailErr(t, "enqueue parked", err)
 		claimed, err := queue.ClaimNext(t.Context(), worker.ClaimRequest{
 			ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "t", ExecutionTarget: api.ExecutionTargetLocal,
 		})
@@ -204,8 +202,8 @@ func TestWorkerCycleReadyConditionEvaluation(t *testing.T) {
 
 	t.Run("failed storage read propagates error rather than satisfying idle", func(t *testing.T) {
 		t.Parallel()
-		rt, _, closeDB := buildWorkerCycleConditionRuntime(t, true, false)
-		closeDB()
+		rt, database, _ := buildWorkerCycleConditionRuntime(t, true, false)
+		testutil.FailErr(t, "close database", database.Close())
 		ok, err := evalWorkerCycleReady(t, rt, "")
 		if err == nil || ok {
 			t.Fatalf("closed db returned ok=%t err=%v, want false and non-nil error", ok, err)

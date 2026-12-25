@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -38,8 +39,7 @@ func TestOutboxBearingStoresDeliverThroughTheServedHubWiring(t *testing.T) {
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	}
 	testutil.FailErr(t, "defaults", worker.ApplyEnqueueDefaults(&task, project.ProjectScope{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir}, worker.DefaultWorkersConfig()))
-	_, err = h.Workers.Queue.Enqueue(ctx, task)
-	testutil.FailErr(t, "enqueue worker", err)
+	workerseed.Send(t, h.DB, h.Workers.Queue, task)
 	requireOutboxRow(t, h, before, "worker queue")
 
 	pending := map[wire.EventTopic]bool{wire.EventTopicMessage: true, wire.EventTopicWorker: true}

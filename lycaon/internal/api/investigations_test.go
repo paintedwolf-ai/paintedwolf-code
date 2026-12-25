@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -119,9 +120,8 @@ func activeInvestigation(t *testing.T) (*workerHistoryTestEnv, string, func(stri
 	ctx := t.Context()
 	e, root, run := investigationFixture(t)
 	q := e.queue
-	id, err := q.EnqueueWithProjectID(ctx, e.projectID, wire.WorkerTask{ParentSessionID: e.sessionID, AgentType: "implementer", Brief: "review", Prompt: "review", ExecutionTarget: wire.ExecutionTargetLocal})
-	testutil.FailErr(t, "enqueue", err)
-	_, err = q.ClaimNext(ctx, worker.ClaimRequest{ClaimedBy: "runner", ExecutionTarget: wire.ExecutionTargetLocal})
+	id := workerseed.Send(t, e.sqlDB, q, wire.WorkerTask{ParentSessionID: e.sessionID, AgentType: "implementer", Brief: "review", Prompt: "review", ExecutionTarget: wire.ExecutionTargetLocal}).JobID
+	_, err := q.ClaimNext(ctx, worker.ClaimRequest{ClaimedBy: "runner", ExecutionTarget: wire.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim", err)
 	testutil.FailErr(t, "bind worker", q.SetChildSessionID(ctx, id, e.childID))
 	return e, root, run, id
@@ -263,13 +263,10 @@ func TestFinishedRoundStaysAdoptableWhileItsWorkerGoesOn(t *testing.T) {
 	coord := workerrecords.Actor{SessionID: e.sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: e.sessionID}
 	created, err := e.records.CreateWorker(ctx, coord, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{Name: "scout", AgentType: "implementer", ScopeMode: "write", ChildSessionID: e.childID})
 	testutil.FailErr(t, "create worker", err)
-	start := func(op string) wire.WorkerTask {
+	start := func() wire.WorkerTask {
 		t.Helper()
-		id, err := e.queue.EnqueueWithProjectID(ctx, e.projectID, wire.WorkerTask{ParentSessionID: e.sessionID, ChildSessionID: e.childID, AgentType: "implementer", Brief: "review", Prompt: "review", ExecutionTarget: wire.ExecutionTargetLocal})
-		testutil.FailErr(t, "enqueue", err)
-		_, err = e.records.AdmitRound(ctx, coord, workerrecords.Op{ID: op}, created.WorkerID, workerrecords.RoundSpec{JobID: id, ExecutionTarget: "local"})
-		testutil.FailErr(t, "admit round", err)
-		_, err = e.queue.ClaimNext(ctx, worker.ClaimRequest{ClaimedBy: "runner", ExecutionTarget: wire.ExecutionTargetLocal})
+		id := workerseed.SendNext(t, e.sqlDB, e.queue, created.WorkerID, wire.WorkerTask{ParentSessionID: e.sessionID, ChildSessionID: e.childID, AgentType: "implementer", Brief: "review", Prompt: "review", ExecutionTarget: wire.ExecutionTargetLocal}).JobID
+		_, err := e.queue.ClaimNext(ctx, worker.ClaimRequest{ClaimedBy: "runner", ExecutionTarget: wire.ExecutionTargetLocal})
 		testutil.FailErr(t, "claim", err)
 		task, ok, err := e.tasks.ReadTask(ctx, id)
 		if err != nil || !ok {
@@ -311,10 +308,10 @@ func TestFinishedRoundStaysAdoptableWhileItsWorkerGoesOn(t *testing.T) {
 		}
 	}
 
-	first := start("round-1")
+	first := start()
 	run(e.childID, "CREATE TABLE notes AS SELECT 'first' AS note")
 	finish(first)
-	second := start("round-2")
+	second := start()
 	during := offers()
 	if len(during) != 1 || during[1].Table == "" {
 		t.Fatalf("a running next round withdrew the finished one: %+v", during)
@@ -414,8 +411,11 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 	if _, _, ro := review.Operand(entry.RootID(), entry.Label); !ro {
 		t.Fatal("completed worker exposed as writable")
 	}
-	next, err := e.queue.EnqueueWithProjectID(ctx, e.projectID, wire.WorkerTask{ParentSessionID: e.sessionID, ChildSessionID: e.childID, AgentType: "implementer", Brief: "next", Prompt: "next", ExecutionTarget: wire.ExecutionTargetLocal, CreatedAt: task.CreatedAt.AddDate(0, 0, 1)})
-	testutil.FailErr(t, "replacement", err)
+	round, found, err := e.records.RoundByJob(ctx, id)
+	if err != nil || !found {
+		t.Fatalf("read settled round: found=%t err=%v", found, err)
+	}
+	next := workerseed.SendNext(t, e.sqlDB, e.queue, round.WorkerID, wire.WorkerTask{ParentSessionID: e.sessionID, ChildSessionID: e.childID, AgentType: "implementer", Brief: "next", Prompt: "next", ExecutionTarget: wire.ExecutionTargetLocal, CreatedAt: task.CreatedAt.AddDate(0, 0, 1)}).JobID
 	denied(ctx)
 	host.Workspace.RefreshDatabaseRows(active, sess.ID, profile, kick)
 	if _, ok := kick["after"].([]map[string]any)[0]["database_candidate"]; ok {

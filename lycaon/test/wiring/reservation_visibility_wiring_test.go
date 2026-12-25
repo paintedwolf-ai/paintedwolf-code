@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -49,29 +50,25 @@ func reservedHandoff(t *testing.T) handoffReservation {
 
 	taskA := wire.WorkerTask{
 		ID: "job-a", ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir,
-		AgentType: "implementer", Prompt: "Timer leg", Brief: "Timer leg", Status: wire.WorkerStatusRunning,
+		AgentType: "implementer", Prompt: "Timer leg", Brief: "Timer leg",
 		WorkspaceRoot: overlayA, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"shellsim/**"}},
 		CreatedAt: spawnAt, LegID: "timer-leg",
 	}
 	taskB := wire.WorkerTask{
 		ID: "job-b", ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir,
-		AgentType: "implementer", Prompt: "Parser leg", Brief: "Parser leg", Status: wire.WorkerStatusRunning,
+		AgentType: "implementer", Prompt: "Parser leg", Brief: "Parser leg",
 		Scope:     &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"pkg/**"}},
 		CreatedAt: spawnAt,
 	}
 	testutil.FailErr(t, "defaults", worker.ApplyEnqueueDefaults(&taskA, project.ProjectScope{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir}, worker.DefaultWorkersConfig()))
 	testutil.FailErr(t, "defaults", worker.ApplyEnqueueDefaults(&taskB, project.ProjectScope{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir}, worker.DefaultWorkersConfig()))
-	_, err = h.Workers.Queue.Enqueue(ctx, taskA)
-	testutil.FailErr(t, "enqueue a", err)
-	_, err = h.Workers.Queue.Enqueue(ctx, taskB)
-	testutil.FailErr(t, "enqueue b", err)
+	workerseed.Send(t, h.DB, h.Workers.Queue, taskA)
+	workerseed.Claim(t, h.Workers.Queue, taskA.ID)
+	workerseed.Send(t, h.DB, h.Workers.Queue, taskB)
+	workerseed.Claim(t, h.Workers.Queue, taskB.ID)
 
-	childA, err := h.Store.Sessions.CreateChild(ctx, parent, wire.SpawnChildRequest{AgentType: "implementer", Prompt: "Timer leg"})
-	testutil.FailErr(t, "create child a", err)
-	childB, err := h.Store.Sessions.CreateChild(ctx, parent, wire.SpawnChildRequest{AgentType: "implementer", Prompt: "Parser leg"})
-	testutil.FailErr(t, "create child b", err)
-	testutil.FailErr(t, "link a", h.Workers.Queue.SetChildSessionID(ctx, taskA.ID, childA.ID))
-	testutil.FailErr(t, "link b", h.Workers.Queue.SetChildSessionID(ctx, taskB.ID, childB.ID))
+	childA := workerseed.OpenChat(t, h.DB, h.Workers.Queue, taskA.ID)
+	childB := workerseed.OpenChat(t, h.DB, h.Workers.Queue, taskB.ID)
 
 	_, err = h.ToolRegistry.Run(ctx, "handoff_reserve", map[string]any{
 		"paths": []string{reservedPath},
@@ -200,7 +197,7 @@ func TestPeerWorkerRequestCarriesReservationAndCatchesMissingDeliveryFault(t *te
 	overlayA := filepath.Join(dir, settingsoverlay.DirName(), "overlays", "job-peer-a")
 	taskA := wire.WorkerTask{
 		ID: "job-peer-a", ParentSessionID: parent.ID, ProjectID: parent.ProjectID, WorkspacePath: dir,
-		AgentType: "implementer", Prompt: "Timer leg", Brief: "Timer leg", Status: wire.WorkerStatusRunning,
+		AgentType: "implementer", Prompt: "Timer leg", Brief: "Timer leg",
 		WorkspaceRoot: overlayA, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"shellsim/**"}},
 		CreatedAt: spawnAt, LegID: "timer-leg",
 	}
@@ -213,14 +210,11 @@ func TestPeerWorkerRequestCarriesReservationAndCatchesMissingDeliveryFault(t *te
 	scope := project.ProjectScope{ProjectID: parent.ProjectID, WorkspacePath: dir}
 	testutil.FailErr(t, "defaults a", worker.ApplyEnqueueDefaults(&taskA, scope, worker.DefaultWorkersConfig()))
 	testutil.FailErr(t, "defaults b", worker.ApplyEnqueueDefaults(&taskB, scope, worker.DefaultWorkersConfig()))
-	_, err = h.Workers.Queue.Enqueue(ctx, taskA)
-	testutil.FailErr(t, "enqueue a", err)
-	_, err = h.Workers.Queue.Enqueue(ctx, taskB)
-	testutil.FailErr(t, "enqueue b", err)
+	workerseed.Send(t, h.DB, h.Workers.Queue, taskA)
+	workerseed.Claim(t, h.Workers.Queue, taskA.ID)
+	workerseed.Send(t, h.DB, h.Workers.Queue, taskB)
 
-	childA, err := h.Store.Sessions.CreateChild(ctx, parent, wire.SpawnChildRequest{AgentType: "implementer", Prompt: "Timer leg"})
-	testutil.FailErr(t, "create child a", err)
-	testutil.FailErr(t, "link a", h.Workers.Queue.SetChildSessionID(ctx, taskA.ID, childA.ID))
+	childA := workerseed.OpenChat(t, h.DB, h.Workers.Queue, taskA.ID)
 
 	_, err = h.ToolRegistry.Run(ctx, "handoff_reserve", map[string]any{
 		"paths": []string{reservedPath},
