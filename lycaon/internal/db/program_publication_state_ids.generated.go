@@ -10,17 +10,34 @@ const (
 	ProgramPublicationStatePreparing ProgramPublicationState = "preparing"
 	ProgramPublicationStateStaged    ProgramPublicationState = "staged"
 	ProgramPublicationStateCommitted ProgramPublicationState = "committed"
+	ProgramPublicationStateAbandoned ProgramPublicationState = "abandoned"
 )
 
 var allProgramPublicationStateValues = []ProgramPublicationState{
 	ProgramPublicationStatePreparing,
 	ProgramPublicationStateStaged,
 	ProgramPublicationStateCommitted,
+	ProgramPublicationStateAbandoned,
 }
 
 // AllProgramPublicationStateValues returns every ProgramPublicationState in vocab order.
 func AllProgramPublicationStateValues() []ProgramPublicationState {
 	return append([]ProgramPublicationState(nil), allProgramPublicationStateValues...)
+}
+
+// IsUnfinished reports whether the value is in the unfinished group: The
+// publication may still finish unless materialized.
+func (v ProgramPublicationState) IsUnfinished() bool {
+	switch v {
+	case ProgramPublicationStatePreparing, ProgramPublicationStateStaged, ProgramPublicationStateCommitted:
+		return true
+	}
+	return false
+}
+
+// ProgramPublicationStateUnfinishedValues returns the unfinished group in vocab order.
+func ProgramPublicationStateUnfinishedValues() []ProgramPublicationState {
+	return []ProgramPublicationState{ProgramPublicationStatePreparing, ProgramPublicationStateStaged, ProgramPublicationStateCommitted}
 }
 
 // IsWritten reports whether the value is in the written group: The publication

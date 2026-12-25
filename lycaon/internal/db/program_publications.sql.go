@@ -9,6 +9,25 @@ import (
 	"context"
 )
 
+const abandonProgramPublication = `-- name: AbandonProgramPublication :execrows
+UPDATE invocation_program_publications
+SET state = 'abandoned'
+WHERE program_id = ?1 AND session_id = ?2 AND state = 'preparing'
+`
+
+type AbandonProgramPublicationParams struct {
+	ProgramID string `json:"program_id"`
+	SessionID string `json:"session_id"`
+}
+
+func (q *Queries) AbandonProgramPublication(ctx context.Context, arg AbandonProgramPublicationParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, abandonProgramPublication, arg.ProgramID, arg.SessionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const beginProgramPublication = `-- name: BeginProgramPublication :execrows
 INSERT INTO invocation_program_publications (program_id, session_id)
 SELECT p.id, r.session_id

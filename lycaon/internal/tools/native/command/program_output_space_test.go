@@ -40,6 +40,10 @@ func (a *trackingSpillAdmission) ReserveSpill(_ context.Context, n int64) (func(
 	}, nil
 }
 
+func (a *trackingSpillAdmission) ReserveKept(_ context.Context, _ tooloutput.KeptPart, n int64) (func(), error) {
+	return a.ReserveSpill(context.Background(), n)
+}
+
 func (a *trackingSpillAdmission) ReserveProgramState(_ context.Context, n int64) (func(), error) {
 	return a.ReserveSpill(context.Background(), n)
 }
@@ -62,8 +66,7 @@ func TestRetainOutcomeClosesSpillOnNonLimitOrScreenError(t *testing.T) {
 		{name: "screen_error", screenErr: errors.New("screen failed"), wantText: "screen failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			blobs, err := blobstore.Open(filepath.Join(t.TempDir(), "blobs"))
-			testutil.FailErr(t, "open blobs", err)
+			blobs := blobstore.Store{Root: filepath.Join(t.TempDir(), "blobs")}
 			admission := &trackingSpillAdmission{}
 			spill, err := tooloutput.RetainScreenedStream(ctx, tooloutput.ScreenedReader(io.NopCloser(bytes.NewReader([]byte("retained output bytes\n")))), tooloutput.StreamSpillOptions{
 				Store:         blobs,
@@ -88,8 +91,7 @@ func TestRetainOutcomeClosesSpillOnNonLimitOrScreenError(t *testing.T) {
 			if admission.current() != 0 {
 				t.Fatalf("spill reservation leaked: %d bytes still held", admission.current())
 			}
-			// Releasing the claim allows the blob to be collected without errStillClaimed.
-			if err := blobs.Release(ctx, spill.BlobReference, "claim-"+tc.name); err != nil {
+			if err := blobs.Release("claim-"+tc.name, []string{spill.Blob.Reference}); err != nil {
 				t.Fatalf("blob release after spill.Close: %v", err)
 			}
 		})
@@ -98,22 +100,21 @@ func TestRetainOutcomeClosesSpillOnNonLimitOrScreenError(t *testing.T) {
 
 func TestSessionOutputsConnectsPerChatWithoutHoldingGlobalLock(t *testing.T) {
 	ctx := t.Context()
-	f := testdbfixture.Open(t)
-	testdbseed.InsertProject(t, f.DB, "proj-1", t.TempDir())
-	testdbseed.InsertSession(t, f.DB, "chat-a", "proj-1")
-	testdbseed.InsertSession(t, f.DB, "chat-b", "proj-1")
+	dbStore := testdbfixture.Open(t, "session-outputs")
+	testdbseed.InsertProject(t, dbStore, "proj-1", t.TempDir())
+	testdbseed.InsertSession(t, dbStore, "chat-a", "proj-1")
+	testdbseed.InsertSession(t, dbStore, "chat-b", "proj-1")
 
-	blobs, err := blobstore.Open(filepath.Join(t.TempDir(), "blobs"))
-	testutil.FailErr(t, "open blobs", err)
-	rec := invocation.NewSQLRecorder(f.DB)
+	blobs := blobstore.Store{Root: filepath.Join(t.TempDir(), "blobs")}
+	rec := invocation.NewSQLRecorder(dbStore)
 	rt := &ProgramRuntime{Recorder: rec, Blobs: blobs}
 
 	// Seed one unfinished releasing row in chat-a so chat-a's Connect invokes Remove.
-	_, err = f.DB.ExecContext(ctx, `INSERT INTO invocation_receipts (id, session_id, tool_name, tool_call_id, arguments_json, status, started_at, settled_at) VALUES ('rec-a', 'chat-a', 'command', 'call-a', '{}', 'completed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z')`)
+	_, err := dbStore.ExecContext(ctx, `INSERT INTO invocation_receipts (id, session_id, tool_name, tool_call_id, arguments_json, status, started_at, settled_at) VALUES ('rec-a', 'chat-a', 'command', 'call-a', '{}', 'completed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z')`)
 	testutil.FailErr(t, "seed receipt", err)
-	_, err = f.DB.ExecContext(ctx, `INSERT INTO invocation_programs (id, parent_receipt_id, language_version, catalog_digest, source_digest, source_ref, state, started_at, settled_at) VALUES ('prog-a', 'rec-a', '1', 'cat', 'src', 'ref', 'completed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z')`)
+	_, err = dbStore.ExecContext(ctx, `INSERT INTO invocation_programs (id, parent_receipt_id, language_version, catalog_digest, source_digest, source_ref, state, started_at, settled_at) VALUES ('prog-a', 'rec-a', '1', 'cat', 'src', 'ref', 'completed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z')`)
 	testutil.FailErr(t, "seed program", err)
-	_, err = f.DB.ExecContext(ctx, `INSERT INTO invocation_program_outputs (id, program_id, stream, total_bytes, sha256, retained_bytes, state, created_at) VALUES ('out-a', 'prog-a', 'stdout', 100, 'abc', 100, 'releasing', '2026-01-01T00:00:00Z')`)
+	_, err = dbStore.ExecContext(ctx, `INSERT INTO invocation_program_outputs (id, program_id, stream, total_bytes, sha256, retained_bytes, state, created_at) VALUES ('out-a', 'prog-a', 'stdout', 100, 'abc', 100, 'releasing', '2026-01-01T00:00:00Z')`)
 	testutil.FailErr(t, "seed releasing output", err)
 
 	// Configure chat-a's space with a blocking+fail-once connect hook via a small space wrapper.
@@ -155,7 +156,7 @@ func TestSessionOutputsConnectsPerChatWithoutHoldingGlobalLock(t *testing.T) {
 
 	// Verify failed Connect is retried on the next sessionOutputs call.
 	resC := rt.sessionResources("chat-a")
-	resC.space = outputspace.New(f.DB, "chat-a", outputspace.Limits{Total: 1 << 20, Result: 1 << 18, Start: 1 << 16})
+	resC.space = outputspace.New(dbStore, "chat-a", outputspace.Limits{Total: 1 << 20, Result: 1 << 18, Start: 1 << 16})
 	origRec := rt.Recorder
 	rt.Recorder = nil
 	if _, err := rt.sessionOutputs(ctx, "chat-a", dirA); err == nil {
@@ -170,7 +171,7 @@ func TestSessionOutputsConnectsPerChatWithoutHoldingGlobalLock(t *testing.T) {
 	}
 	// Verify out-a's unfinished releasing row was cleaned up by Connect.
 	var state string
-	testutil.FailErr(t, "read output state", f.DB.QueryRowContext(ctx, `SELECT state FROM invocation_program_outputs WHERE id='out-a'`).Scan(&state))
+	testutil.FailErr(t, "read output state", dbStore.QueryRowContext(ctx, `SELECT state FROM invocation_program_outputs WHERE id='out-a'`).Scan(&state))
 	if state != "released" {
 		t.Fatalf("out-a state = %q after Connect; want released", state)
 	}
