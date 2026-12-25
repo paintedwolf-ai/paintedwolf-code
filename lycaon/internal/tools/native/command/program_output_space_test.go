@@ -130,8 +130,8 @@ func TestSessionOutputsConnectsPerChatWithoutHoldingGlobalLock(t *testing.T) {
 	_, err = dbStore.ExecContext(ctx, `INSERT INTO invocation_programs (id, parent_receipt_id, root_execution_id, language_version, catalog_digest, source_unit_id, source_digest, source_ref, source_exact, plan_ref, syntax_validated, state, started_at, settled_at)
 		VALUES ('prog-a', 'rec-a', 'exec-a', 1, 'cat', 'u', 'src', 'ref', 1, 'p', 1, 'completed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z')`)
 	testutil.FailErr(t, "seed program", err)
-	_, err = dbStore.ExecContext(ctx, `INSERT INTO invocation_program_outputs (id, program_id, stream, reference, retention_claim_id, initiating_claim_id, blob_json, complete, redacted, mappings_json, created_at, state, retained_bytes)
-		VALUES ('out-a', 'prog-a', 'stdout', 'ref-a', 'claim-a', 'claim-a', ?, 1, 0, '[]', '2026-01-01T00:00:00Z', 'releasing', 100)`, string(blobJSON))
+	_, err = dbStore.ExecContext(ctx, `INSERT INTO invocation_program_outputs (id, program_id, stream, reference, retention_claim_id, initiating_claim_id, blob_id, blob_json, complete, redacted, mappings_json, created_at, state, retained_bytes)
+		VALUES ('out-a', 'prog-a', 'stdout', 'ref-a', 'claim-a', 'claim-a', ?, ?, 1, 0, '[]', '2026-01-01T00:00:00Z', 'releasing', 100)`, blob.ID, string(blobJSON))
 	testutil.FailErr(t, "seed releasing output", err)
 
 	// Configure chat-a's space with a blocking+fail-once connect hook via a small space wrapper.
