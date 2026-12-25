@@ -43,13 +43,43 @@ func resolvePromotionDestination(destPath string) (string, error) {
 	return folder, nil
 }
 
+// removeIfEmpty removes the folder at path if it holds nothing, and says whether
+// nothing is there now. A link or a file is not an empty folder.
+func removeIfEmpty(path string) (gone bool, err error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil || !info.IsDir() {
+		return false, err
+	}
+	empty, err := dirIsEmpty(path)
+	if err != nil || !empty {
+		return false, err
+	}
+	if err := os.Remove(filepath.Join(path, finderFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if empty, readErr := dirIsEmpty(path); readErr == nil && !empty {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+// finderFile is what Finder leaves in a folder it has shown.
+const finderFile = ".DS_Store"
+
+// dirIsEmpty reports whether a folder holds nothing but Finder's own file.
 func dirIsEmpty(dir string) (bool, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return false, err
 	}
 	for _, entry := range entries {
-		if entry.Name() == ".DS_Store" {
+		if entry.Name() == finderFile {
 			continue
 		}
 		return false, nil
@@ -58,12 +88,12 @@ func dirIsEmpty(dir string) (bool, error) {
 }
 
 // leftoverDraft returns the folder where a save to a folder may have left files
-// of the person: the prepared copy of a stopped save, or after the save the old
-// draft path unless the folder there is known to be gone or empty; then a moved
-// draft that was not removed. The folders are the record. While a save goes on,
-// they only wait for its next step.
+// of the person: the prepared copy of a stopped or canceling save, or after
+// commit the old draft path unless the folder there is known to be gone or
+// empty; then the place the draft was moved to is named. The folders themselves
+// are the record. While a save goes on, they only wait for its next step.
 func leftoverDraft(p *Project) (string, error) {
-	if p.Promotion != nil && p.Promotion.RecoveryCode == PromotionRecoveryNone && !p.Promotion.CancelRequested {
+	if p.Promotion != nil && p.Promotion.RecoveryCode == PromotionRecoveryNone && !p.Promotion.CancelRequested && !p.Promotion.Outcome.StoreFailed {
 		return "", nil
 	}
 	if p.IsDraft {

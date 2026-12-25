@@ -64,6 +64,7 @@ type processRuntimeState struct {
 	completedPersonWait *time.Duration
 	exitObservation     *ExitObservation
 	programStopCode     string
+	unstarted           UnstartedStatements
 }
 
 func (p *Process) livenessLocked() api.JobLiveness {

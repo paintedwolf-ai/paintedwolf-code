@@ -50,6 +50,9 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 		defer completion.ReleaseNotices()
 	}
 	defer completion.IndexWatch.Release()
+	if m != nil && m.commandEnded != nil {
+		defer m.commandEnded(ctx, completion.ProjectID)
+	}
 	if m == nil || strings.TrimSpace(completion.SessionID) == "" {
 		return
 	}
@@ -269,6 +272,10 @@ func CommandCompletionDigest(completion bgprocess.Completion) string {
 		if stop.Feedback != "" {
 			digest += "\n" + truncateUTF8Head(stop.Feedback, maxTailBytes)
 		}
+	}
+	// Rendered feedback already names them.
+	if rest := completion.ProgramStop.Unstarted; rest.Count > 0 && completion.ProgramStop.Feedback == "" {
+		digest += fmt.Sprintf("\nnot_started_count=%d not_started=%s", rest.Count, rest.First)
 	}
 	if receipt := completion.ProgramReceipt; receipt != nil {
 		if receipt.ProgramID != "" {
