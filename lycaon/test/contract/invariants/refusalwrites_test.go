@@ -43,11 +43,12 @@ func (e *ToolReject) Clone() *ToolReject {
 		cp := *e.Redirect
 		cp.References = append([]string(nil), e.Redirect.References...)
 		if e.Redirect.Hops != nil {
-			cp.Hops = make(Hops, len(e.Redirect.Hops))
+			hops := make(Hops, len(e.Redirect.Hops))
 			for i, hop := range e.Redirect.Hops {
 				hop.Notes = append([]string(nil), hop.Notes...)
-				cp.Hops[i] = hop
+				hops[i] = hop
 			}
+			cp.Hops = hops
 		}
 		clone.Redirect = &cp
 	}
