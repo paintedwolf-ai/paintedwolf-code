@@ -252,11 +252,7 @@ func validateFzfTerminalArgs(args []string) error {
 		if errors.As(err, &bindErr) {
 			return &toolrejection.ToolReject{
 				Code: bindErr.Code,
-				Data: map[string]any{
-					"command": "fzf",
-					"option":  bindErr.Word,
-					"detail":  bindErr.Detail,
-				},
+				Data: bindErr.Facts(),
 			}
 		}
 		return err
