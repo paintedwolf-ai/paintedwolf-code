@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -166,7 +167,7 @@ func AdmissionRefused(err error) bool {
 	if errors.As(err, &moved) {
 		return true
 	}
-	return errors.Is(err, ErrRoundUnsettled) || errors.Is(err, ErrWorkerClosed) ||
+	return runstate.IsEnded(err) || errors.Is(err, ErrRoundUnsettled) || errors.Is(err, ErrWorkerClosed) ||
 		errors.Is(err, ErrMessageTooLarge) || errors.Is(err, ErrInvalidRound) || errors.Is(err, ErrWorkerNotFound)
 }
 
@@ -202,6 +203,9 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 	if _, err := q.GetWorkerRoundByJob(ctx, spec.JobID); err == nil {
 		return RoundReceipt{}, ErrJobBinding
 	} else if !db.IsNoRows(err) {
+		return RoundReceipt{}, err
+	}
+	if err := runstate.RequireOpenRun(ctx, q, db.StringFromNull(job.WorkflowRunID)); err != nil {
 		return RoundReceipt{}, err
 	}
 	// Nothing settles a round admitted after its job ended.

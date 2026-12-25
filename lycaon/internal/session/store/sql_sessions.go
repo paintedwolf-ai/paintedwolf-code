@@ -255,14 +255,16 @@ func getSessionSQL(ctx context.Context, s *sqlCore, id string) (*api.Session, er
 		return nil, err
 	}
 	sess.UntrustedContent = untrusted
-	if turnSource, err := (&sqlTranscript{core: s}).ReadSourceTurn(ctx, sess.ID, 0); err == nil {
-		sess.CurrentTurn = turnSource.Number
+	turnSource, err := (&sqlTranscript{core: s}).ReadSourceTurn(ctx, sess.ID, 0)
+	if err != nil {
+		return nil, err
 	}
+	sess.CurrentTurn = turnSource.Number
 	reconcileProjectSpills(ctx, s, sess.ProjectID)
 	return sess, nil
 }
 
-// List returns all sessions.
+// List returns all sessions without their current turn.
 func (s *sqlSessions) List(ctx context.Context) ([]*api.Session, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -285,9 +287,6 @@ func (s *sqlSessions) List(ctx context.Context) ([]*api.Session, error) {
 			return nil, err
 		}
 		sess.UntrustedContent = untrusted
-		if turnSource, err := (&sqlTranscript{core: s.core}).ReadSourceTurn(ctx, sess.ID, 0); err == nil {
-			sess.CurrentTurn = turnSource.Number
-		}
 		out = append(out, sess)
 	}
 	return out, nil

@@ -1,4 +1,4 @@
-import { createSignal, onCleanup, Show, untrack } from "solid-js";
+import { createSignal, Show } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { SCHEMA_BOUNDS } from "../../api/schema-bounds.generated.ts";
 import type { DatabaseArchiveRequest, DatabaseArchiveResult, SessionDatabase } from "../../api/types.ts";
@@ -8,141 +8,139 @@ import { downloadExport } from "../../platform/files/save-file.ts";
 import { isTauriRuntime } from "../../platform/runtime.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { DenInput } from "../primitives/DenInput.tsx";
+import { type PendingRequest, PendingRequests, type RequestProgress } from "./pending-requests.ts";
 
-type Props = { client: LycaonClient; sessionId: string; row: SessionDatabase };
-type Pending = { request: DatabaseArchiveRequest; result: DatabaseArchiveResult };
+// A review stays bound to the database it showed. Once submitted, only its
+// receipt can be checked, whatever the database has become.
+type ArchiveOperation = RequestProgress & { request: DatabaseArchiveRequest; name: string; result?: DatabaseArchiveResult };
+type PendingArchive = PendingRequest<ArchiveOperation>;
+const archives = new PendingRequests<ArchiveOperation>();
+
+type Props = { requestKey: string; client: LycaonClient; sessionId: string; row: SessionDatabase };
 // The wire bound counts base64 characters, four for every three bytes.
 const imageLimit = (SCHEMA_BOUNDS.DatabaseArchiveRequest.image.maxLength / 4) * 3;
 
+/** Opens the chosen table, file or checkpoint for review. */
+async function inspect(operation: PendingArchive, client: LycaonClient, sessionId: string, file?: File) {
+  try {
+    if (operation.value.request.action === "import") {
+      if (isTauriRuntime()) {
+        file = (await pickNativeAttachmentFiles({ title: "Import SQLite table", multiple: false, maxBytes: imageLimit }))?.[0];
+        if (!file) return operation.remove();
+      }
+      if (!file || file.size > imageLimit || file.size === 0) throw new Error("Invalid size");
+      const image = base64FromBytes(new Uint8Array(await file.arrayBuffer()));
+      operation.update({ request: { ...operation.value.request, image } });
+    }
+    const { request } = operation.value;
+    const result = await client.reviewSessionDatabaseArchive(sessionId, request);
+    if (result.generation !== request.generation || !result.digest || !result.tables.length || result.image) throw new Error("Invalid review");
+    operation.update({ state: "reviewed", result });
+  } catch {
+    operation.update({ state: "ended", message: "Review unavailable. Check the table name, file and database generation." });
+  }
+}
+
+/** Carries out what the person approved, or asks for the receipt of a commit whose answer was lost. */
+async function submit(operation: PendingArchive, client: LycaonClient, sessionId: string) {
+  const { request, state, result: reviewed } = operation.value;
+  if (!reviewed) return;
+  const checking = state !== "reviewed";
+  operation.update({
+    state: request.action === "export" ? "exporting" : "committing",
+    message: "", sender: client, request: { ...request, image: "" },
+  });
+  const send = async () => {
+    const result = await client.reviewSessionDatabaseArchive(sessionId, {
+      ...request, mode: checking ? "check" : "apply", digest: reviewed.digest,
+    });
+    if (result.digest !== reviewed.digest) throw new Error("Mismatched receipt");
+    return result;
+  };
+  if (request.action === "export") {
+    try {
+      const download = await downloadExport(async () => {
+        const { image } = await send();
+        if (!image) throw new Error("Missing SQLite file");
+        return new Blob([Uint8Array.from(bytesFromBase64(image))], { type: "application/vnd.sqlite3" });
+      }, "investigation.sqlite");
+      if (download.kind === "cancelled") operation.update({ state: "reviewed" });
+      else operation.update({ state: "ended", message: "SQLite file sent to the chosen destination." });
+    } catch {
+      operation.update({ state: "reviewed", message: "Export not confirmed." });
+    }
+    return;
+  }
+  try {
+    const receipt = await send();
+    operation.update({ state: "ended", message: `Committed at generation ${receipt.generation}. Refresh to see current tables.` });
+  } catch {
+    operation.update({ state: "unconfirmed", message: "Commit unconfirmed. Check the receipt before starting another operation." });
+  }
+}
+
 export function DatabaseArchiveActions(props: Props) {
-  const [open, setOpen] = createSignal(false);
+  const operation = () => archives.at(props.requestKey);
+  const [chosen, setChosen] = createSignal<boolean>();
+  const open = () => chosen() ?? operation() !== undefined;
   const [table, setTable] = createSignal("");
-  const [pending, setPending] = createSignal<Pending>();
-  const [busy, setBusy] = createSignal(false);
-  const [status, setStatus] = createSignal("");
-  const [uncertain, setUncertain] = createSignal(false);
-  // Pin this mount's recipient. current() checks the live props at both
-  // sides of every asynchronous approval, including native file selection.
-  const { client, row, sessionId: session } = untrack(() => ({
-    client: props.client, row: props.row, sessionId: props.sessionId,
-  }));
-  let closed = false;
+  const busy = () => operation()?.waitsFor(props.client) ?? false;
+  const changed = () => {
+    const value = operation()?.value;
+    return value?.state === "reviewed" && (value.name !== props.row.name || value.request.generation !== props.row.generation);
+  };
+  /** The reviewed or submitted operation, until it ends. */
+  const pending = () => {
+    const current = operation();
+    return current?.value.result && current.value.state !== "ended" && !changed() ? current : undefined;
+  };
+  const status = () => changed()
+    ? "The database changed after this review. Review it again before continuing."
+    : operation()?.value.message ?? "";
   let importInput: HTMLInputElement | undefined;
-  onCleanup(() => { closed = true; });
-  function current() {
-    if (closed || props.client !== client || props.row !== row || props.sessionId !== session || row.read_only)
-      throw new Error("Review closed");
-  }
-  function reset() {
-    setPending(undefined);
-    setStatus("");
-    setUncertain(false);
-  }
 
-  async function inspect(action: DatabaseArchiveRequest["action"], file?: File) {
+  function review(action: DatabaseArchiveRequest["action"], file?: File) {
     if (busy()) return;
-    reset();
-    setBusy(true);
-    try {
-      current();
-      if (action === "import" && isTauriRuntime()) {
-        const selected = await pickNativeAttachmentFiles({ title: "Import SQLite table", multiple: false, maxBytes: imageLimit });
-        if (!selected?.[0]) return;
-        file = selected[0];
-      }
-      if (action === "import" && (!file || file.size > imageLimit || file.size === 0)) throw new Error("Invalid size");
-      const request: DatabaseArchiveRequest = {
-        action,
-        mode: "inspect",
-        operation_id: crypto.randomUUID(),
-        root_id: row.root_id,
-        generation: row.generation,
-        digest: "",
-        table: action === "export" ? table() : "",
-        image: file ? base64FromBytes(new Uint8Array(await file.arrayBuffer())) : "",
-      };
-      current();
-      const result = await client.reviewSessionDatabaseArchive(session, request);
-      current();
-      if (result.generation !== row.generation || !result.digest || !result.tables.length || result.image) throw new Error("Invalid review");
-      setPending({ request, result });
-    } catch {
-      setStatus("Review unavailable. Check the table name, file and database generation.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function confirm(item: Pending) {
-    if (busy() || item !== pending()) return;
-    setBusy(true);
-    const request = item.request;
-    const checking = uncertain();
-    async function submit() {
-      current();
-      const result = await client.reviewSessionDatabaseArchive(session, {
-        ...request,
-        mode: checking ? "check" : "apply",
-        image: checking ? "" : request.image,
-        digest: item.result.digest,
-      });
-      current();
-      if (result.digest !== item.result.digest) throw new Error("Mismatched receipt");
-      return result;
-    }
-    try {
-      if (request.action === "export") {
-        const download = await downloadExport(async () => {
-          const result = await submit();
-          if (!result.image) throw new Error("Missing SQLite file");
-          const bytes = Uint8Array.from(bytesFromBase64(result.image));
-          return new Blob([bytes], { type: "application/vnd.sqlite3" });
-        }, "investigation.sqlite");
-        if (download.kind === "cancelled") return;
-        reset();
-        setStatus("SQLite file sent to the chosen destination.");
-      } else {
-        const receipt = await submit();
-        reset();
-        setStatus(`Committed at generation ${receipt.generation}. Refresh to see current tables.`);
-      }
-    } catch {
-      if (request.action !== "export") setUncertain(true);
-      setStatus(request.action === "export" ? "Export not confirmed." : "Commit unconfirmed. Check the receipt before starting another operation.");
-    } finally {
-      setBusy(false);
-    }
+    const { client, row } = props;
+    const started = archives.start(props.requestKey, {
+      state: "reviewing", message: "", sender: client, name: row.name,
+      request: {
+        action, mode: "inspect", operation_id: crypto.randomUUID(), root_id: row.root_id, generation: row.generation,
+        digest: "", table: action === "export" ? table() : "", image: "",
+      },
+    });
+    if (started) void inspect(started, client, props.sessionId, file);
   }
 
   return <>
-    <DenButton compact variant="secondary" disabled={busy()} onClick={() => { reset(); setOpen(!open()); }}>
+    <DenButton compact variant="secondary" disabled={busy() && operation()?.value.state !== "reviewing"} onClick={() => { if (!operation()?.open) operation()?.remove(); setChosen(!open()); }}>
       Files and recovery
     </DenButton>
     <Show when={open()}>
       <Show when={!pending()}>
         <DenInput aria-label="Table to export" value={table()} disabled={busy()} onInput={(event) => setTable(event.currentTarget.value)} />
-        <DenButton compact variant="secondary" disabled={busy() || !table()} onClick={() => void inspect("export")}>Review export</DenButton>
+        <DenButton compact variant="secondary" disabled={busy() || !table()} onClick={() => review("export")}>Review export</DenButton>
         <Show when={!isTauriRuntime()}>
           <input ref={importInput} type="file" hidden aria-label="Review SQLite import" disabled={busy()} onChange={(event) => {
             const file = event.currentTarget.files?.[0];
             event.currentTarget.value = "";
-            if (file) void inspect("import", file);
+            if (file) review("import", file);
           }} />
         </Show>
         <DenButton compact variant="secondary" disabled={busy()} onClick={() => {
-          if (isTauriRuntime()) void inspect("import");
+          if (isTauriRuntime()) review("import");
           else importInput?.click();
         }}>Review import</DenButton>
-        <DenButton compact variant="secondary" disabled={busy()} onClick={() => void inspect("restore")}>Review recovery</DenButton>
+        <DenButton compact variant="secondary" disabled={busy()} onClick={() => review("restore")}>Review recovery</DenButton>
       </Show>
       <Show when={pending()} keyed>{(item) => <>
-        <p>{item.request.action} · {row.name} · generation {item.result.generation} · tables {item.result.tables.join(", ")}</p>
-        <p>Inputs {item.result.sources.join(", ")} {item.result.source_generation ? `at generation ${item.result.source_generation}` : ""}</p>
-        <Show when={item.request.action === "restore"}><p>Replace {item.result.replaced_rows} current rows with the saved checkpoint.</p></Show>
-        <DenButton variant="primary" disabled={busy()} onClick={() => void confirm(item)}>
-          {uncertain() ? "Check transfer receipt" : `Approve ${item.request.action}`}
+        <p>{item.value.request.action} · {item.value.name} · generation {item.value.result?.generation} · tables {item.value.result?.tables.join(", ")}</p>
+        <p>Inputs {item.value.result?.sources.join(", ")} {item.value.result?.source_generation ? `at generation ${item.value.result.source_generation}` : ""}</p>
+        <Show when={item.value.request.action === "restore"}><p>Replace {item.value.result?.replaced_rows} current rows with the saved checkpoint.</p></Show>
+        <DenButton variant="primary" disabled={busy()} onClick={() => { if (!busy()) void submit(item, props.client, props.sessionId); }}>
+          {item.open ? "Check transfer receipt" : `Approve ${item.value.request.action}`}
         </DenButton>
-        <DenButton variant="ghost" disabled={busy()} onClick={reset}>Dismiss review</DenButton>
+        <DenButton variant="ghost" disabled={busy()} onClick={() => item.remove()}>Dismiss review</DenButton>
       </>}</Show>
       <p role="status">{status()}</p>
     </Show>

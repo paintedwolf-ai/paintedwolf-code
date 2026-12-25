@@ -172,6 +172,7 @@ func (f *settlementFixture) seedAndClaim(t *testing.T, task api.WorkerTask, revi
 // no gap, no accounting, and runtime-release claim gating.
 func TestSettlementAdmitsContinuationAtomically(t *testing.T) {
 	f := newSettlementFixture(t, 4)
+	testdbseed.InsertWorkflowRun(t, f.db, "run-1", "coord", testdbseed.DefaultProjectID)
 	reviewSubj := json.RawMessage(`{"result_id":"res-prev","worker_id":"w-prev","job_id":"job-prev","checkpoint_id":"cp-prev"}`)
 	claimed := f.seedAndClaim(t, api.WorkerTask{
 		ID:              "job-1",
@@ -326,6 +327,30 @@ func TestSettlementProvenanceAndBlockedFrame(t *testing.T) {
 					t.Fatalf("frame after blocked = %+v ok=%v", frame, ok)
 				}
 			}
+		})
+	}
+}
+
+// A result that arrives after its job's run has ended is recorded like any
+// other. Only the next round is refused, whether or not the worker names the run.
+func TestResultOfAnEndedRunIsRecordedWithoutANextRound(t *testing.T) {
+	for _, status := range api.WorkflowRunStatusTerminalValues() {
+		t.Run(string(status), func(t *testing.T) {
+			f := newSettlementFixture(t, 4)
+			testdbseed.InsertWorkflowRun(t, f.db, "run-1", "coord", testdbseed.DefaultProjectID)
+			claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", WorkflowRunID: "run-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, nil)
+			_, err := f.db.ExecContext(t.Context(), `UPDATE workflow_runs SET status = ?, completed_at = updated_at WHERE id = 'run-1'`, string(status))
+			testutil.FailErr(t, "end the run", err)
+			comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, api.WorkerResult{
+				Status:           string(api.WorkerSummaryStatusPartial),
+				Provenance:       api.WorkerResultProvenanceCompleteLeg,
+				CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
+			}, claimed.ClaimToken, "", false, "", "", "")
+			testutil.FailErr(t, "record the result", err)
+			if !comp.Committed || comp.NextJobID != "" || comp.NextRefused != api.WorkerRoundNextRefusedWorkflowStopped {
+				t.Fatalf("completion = %+v, want it recorded without a next round", comp)
+			}
+			f.assertNoNextRound(t, api.WorkerRoundNextRefusedWorkflowStopped)
 		})
 	}
 }
