@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -54,11 +55,17 @@ func (l *toolBatch) settlementHostFault(tc api.ToolCall, assistantMessageID stri
 	return singleToolOutcome{toolName: tc.Name, toolMsg: msg, endTurn: fault}
 }
 
-// unreadReview is the failed read of a workflow's review a call was refused
-// for. It ends the turn held, and the next turn reads again.
-func unreadReview(result *api.ToolResult) error {
+// unreadReview is the failed read or missing phase of a workflow's review a
+// call was refused for. It preserves a typed cause when present, and otherwise
+// ends the turn held so the next turn reads again.
+func unreadReview(result *api.ToolResult, cause error) error {
 	if result == nil || !slices.Contains(result.Codes, policycode.WorkflowReviewUnread.String()) {
 		return nil
+	}
+	if tr := toolrejection.AsToolReject(cause); tr != nil {
+		if inner := tr.Unwrap(); inner != nil {
+			return inner
+		}
 	}
 	return &noticeerr.UnreadError{Fact: "workflow review", Cause: errors.New("the change was refused")}
 }

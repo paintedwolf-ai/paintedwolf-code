@@ -53,10 +53,10 @@ func (s *ContentApplyService) RequiresReview(ctx context.Context, tool string, r
 		name, review, err := s.Workflow.ContentReview(ctx, tctx.Identity.SessionID)
 		if err != nil {
 			slog.WarnContext(ctx, "change refused: workflow review could not be read", "session_id", tctx.Identity.SessionID, "error", err)
-			return ReviewNeed{}, &toolrejection.ToolReject{
+			return ReviewNeed{}, (&toolrejection.ToolReject{
 				Code: policycode.WorkflowReviewUnread, FailureClass: api.FailureClassOwnerError, Retryable: true,
 				Data: map[string]any{"path": path, "tool": tool},
-			}
+			}).WithCause(err)
 		}
 		if workflowReviewCovers(review, tool, root, path) {
 			return ReviewNeed{Required: true, Workflow: name}, nil

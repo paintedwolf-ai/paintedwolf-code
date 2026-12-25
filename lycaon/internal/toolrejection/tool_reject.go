@@ -41,6 +41,23 @@ type ToolReject struct {
 	FailureClass  string
 	Retryable     bool
 	OwnerRef      string
+	cause         error
+}
+
+// WithCause attaches the underlying typed error to a ToolReject for errors.Is/As
+// inspection without exposing it as rendered model prose.
+func (e *ToolReject) WithCause(err error) *ToolReject {
+	if e != nil {
+		e.cause = err
+	}
+	return e
+}
+
+func (e *ToolReject) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.cause
 }
 
 // ProtectedRedirect carries the already screened facts for a refused redirect.

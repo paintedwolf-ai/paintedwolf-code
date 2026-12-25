@@ -22,7 +22,7 @@ func (m *SessionPolicy) ContentReview(ctx context.Context, sessionID string) (st
 		}
 		phase, phaseErr := manifest.CurrentPhase(run)
 		if phaseErr != nil {
-			return "", nil, runstate.Unread("phase of run", phaseErr)
+			return "", nil, phaseErr
 		}
 		if review := manifest.ContentReview(phase); review != nil {
 			return cmp.Or(manifest.Name, manifest.ID), review, nil

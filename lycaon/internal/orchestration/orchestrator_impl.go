@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/hostctx"
-	"github.com/lycaon/lycaon/internal/workcount"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -167,6 +167,10 @@ func (o *OrchestratorImpl) Run(ctx context.Context, req RunRequest) (*RunResult,
 		if err := o.ensureWorkspaceManager(); err != nil {
 			return nil, o.settleRunFailure(ctx, wfRun, "", err)
 		}
+	}
+	if wfRun != nil && o.workflows != nil && o.workflows.UnreadWaits != nil {
+		projectID, _ := resolved.Input["project_id"].(string)
+		defer o.workflows.UnreadWaits.Follow(runstate.RunRef{ID: wfRun.runID, SessionID: resolved.SessionID, ProjectID: projectID})()
 	}
 	var result *RunResult
 	switch resolved.Topology.Pattern {
@@ -409,10 +413,8 @@ func (o *OrchestratorImpl) runPipeline(ctx context.Context, req RunRequest, wf *
 		for _, result := range results {
 			state.outputs[result.stage] = result.output
 			state.completed[result.stage] = true
-			if o.workflows != nil && state.workflowRunID != "" {
-				if err := o.workflows.Topology.MarkTopologyStageComplete(ctx, state.workflowRunID, result.stage, result.output, ""); err != nil {
-					return nil, err
-				}
+			if err := o.markStageComplete(ctx, state, result.stage, result.output, ""); err != nil {
+				return nil, err
 			}
 		}
 		o.refreshRunPhase(ctx, state)
@@ -454,14 +456,11 @@ func newPipelineRunState(runID string, stageCount int, req RunRequest, wf *workf
 }
 
 func (o *OrchestratorImpl) markCompletedPipelineStages(ctx context.Context, stages []PipelineStage, state *runState) error {
-	if o.workflows == nil || state.workflowRunID == "" {
-		return nil
-	}
 	for _, stage := range stages {
 		if !state.completed[stage.Name] {
 			continue
 		}
-		if err := o.workflows.Topology.MarkTopologyStageComplete(ctx, state.workflowRunID, stage.Name, state.outputs[stage.Name], ""); err != nil {
+		if err := o.markStageComplete(ctx, state, stage.Name, state.outputs[stage.Name], ""); err != nil {
 			return err
 		}
 	}
@@ -519,7 +518,7 @@ func (o *OrchestratorImpl) setupPipelineBatch(
 	if batchID == "" {
 		if state.workflowRunID != "" {
 			var err error
-			batchID, _, err = o.workers.BatchByWorkflowRun(ctx, state.workflowRunID)
+			batchID, _, err = o.batchByWorkflowRun(ctx, state.workflowRunID)
 			if err != nil {
 				return "", err
 			}
@@ -671,28 +670,25 @@ func (o *OrchestratorImpl) executePipelineStage(
 		return pipelineStageResult{}, newRunFailure(RunFailureCodeStageMissing, stage.Name, fmt.Errorf("pipeline stage %q missing unit", stage.Name))
 	}
 	if len(stage.InputFrom) > 0 {
-		unit, err := o.workers.GetUnit(ctx, batchID, unitID)
+		unit, err := o.readUnit(ctx, state.workflowRunID, batchID, unitID)
 		if err != nil {
 			return pipelineStageResult{}, err
 		}
 		if unit.Status == api.LegStatusPending {
 			unit.Prompt = buildStagePrompt(req.Topology, stage, state.outputs, state.blueprintPath)
-			if err := o.workers.UpdateUnit(ctx, batchID, *unit); err != nil {
+			if err := o.updateUnit(ctx, state.workflowRunID, batchID, *unit); err != nil {
 				return pipelineStageResult{}, err
 			}
 		}
 	}
 	for {
-		unit, err := o.workers.GetUnit(ctx, batchID, unitID)
+		unit, err := o.readUnit(ctx, state.workflowRunID, batchID, unitID)
 		if err != nil {
 			return pipelineStageResult{}, err
 		}
 		switch unit.Status {
 		case api.LegStatusPending:
-			if err := o.assertWorkflowRunnable(ctx, state.workflowRunID); err != nil {
-				return pipelineStageResult{}, err
-			}
-			if _, err := o.workers.DispatchUnit(ctx, batchID, unitID); err != nil {
+			if err := o.dispatchUnit(ctx, state.workflowRunID, batchID, unitID); err != nil {
 				return pipelineStageResult{}, err
 			}
 		case api.LegStatusComplete:
@@ -705,17 +701,10 @@ func (o *OrchestratorImpl) executePipelineStage(
 			return pipelineStageResult{}, newRunFailure(RunFailureCodeStageFailed, stage.Name, fmt.Errorf("pipeline stage %q %s", stage.Name, unit.Status))
 		case api.LegStatusDispatched, api.LegStatusRunning, api.LegStatusHeld, api.LegStatusRetryPending:
 		}
-		if _, err := o.waitForUnit(ctx, batchID, unitID); err != nil {
+		if _, err := o.waitForUnit(ctx, state.workflowRunID, batchID, unitID); err != nil {
 			return pipelineStageResult{}, err
 		}
 	}
-}
-
-func (o *OrchestratorImpl) assertWorkflowRunnable(ctx context.Context, workflowRunID string) error {
-	if o.workflows != nil && strings.TrimSpace(workflowRunID) != "" {
-		return o.workflows.Policy.AssertRunnable(ctx, workflowRunID)
-	}
-	return nil
 }
 
 func (o *OrchestratorImpl) refreshRunPhase(ctx context.Context, state *runState) {
@@ -731,100 +720,6 @@ func (o *OrchestratorImpl) refreshRunPhase(ctx context.Context, state *runState)
 		state.phase = run.CurrentPhase
 	}
 	o.mu.Unlock()
-}
-
-func (o *OrchestratorImpl) waitForWorkflowStagePhase(ctx context.Context, state *runState, stage string) error {
-	if o == nil || o.workflows == nil || state == nil || strings.TrimSpace(state.workflowRunID) == "" {
-		return nil
-	}
-	allowed := state.stagePhases[strings.TrimSpace(stage)]
-	if len(allowed) == 0 {
-		return nil
-	}
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	tick := workcount.StartPoll(ctx, "orchestration.OrchestratorImpl.waitForWorkflowStagePhase", 100*time.Millisecond)
-	defer tick.Stop()
-	for {
-		if err := o.workflows.Policy.AssertRunnable(ctx, state.workflowRunID); err != nil {
-			return err
-		}
-		run, err := o.workflows.Runs.Get(ctx, state.workflowRunID)
-		if err != nil {
-			return err
-		}
-		phase := strings.TrimSpace(run.CurrentPhase)
-		o.mu.Lock()
-		if !state.cancelRequested {
-			state.phase = phase
-		}
-		o.mu.Unlock()
-		if allowed[phase] {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-			tick.Wake()
-		}
-	}
-}
-
-func (o *OrchestratorImpl) settleUnits(ctx context.Context, batchID string, unitIDs []string) ([]*TopologyUnit, error) {
-	settled := make([]*TopologyUnit, len(unitIDs))
-	ticker := time.NewTicker(25 * time.Millisecond)
-	defer ticker.Stop()
-	tick := workcount.StartPoll(ctx, "orchestration.OrchestratorImpl.settleUnits", 25*time.Millisecond)
-	defer tick.Stop()
-	for {
-		open := 0
-		for i, unitID := range unitIDs {
-			if settled[i] != nil {
-				continue
-			}
-			unit, err := o.workers.GetUnit(ctx, batchID, unitID)
-			if err != nil {
-				return nil, err
-			}
-			if unit.Status.IsTerminal() {
-				settled[i] = unit
-				continue
-			}
-			open++
-		}
-		if open == 0 {
-			return settled, nil
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-ticker.C:
-			tick.Wake()
-		}
-	}
-}
-
-func (o *OrchestratorImpl) waitForUnit(ctx context.Context, batchID, unitID string) (*TopologyUnit, error) {
-	ticker := time.NewTicker(25 * time.Millisecond)
-	defer ticker.Stop()
-	tick := workcount.StartPoll(ctx, "orchestration.OrchestratorImpl.waitForUnit", 25*time.Millisecond)
-	defer tick.Stop()
-	for {
-		unit, err := o.workers.GetUnit(ctx, batchID, unitID)
-		if err != nil {
-			return nil, err
-		}
-		if unit.Status.IsTerminal() {
-			return unit, nil
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-ticker.C:
-			tick.Wake()
-		}
-	}
 }
 
 func copyStringMap(in map[string]string) map[string]string {

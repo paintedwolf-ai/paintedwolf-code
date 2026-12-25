@@ -1,7 +1,6 @@
 package definition
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -462,7 +461,7 @@ func (m Manifest) PhaseForRun(run *api.WorkflowRun, id string) (PhaseDef, bool) 
 func (m Manifest) CurrentPhase(run *api.WorkflowRun) (PhaseDef, error) {
 	def, ok := m.PhaseForRun(run, run.CurrentPhase)
 	if !ok {
-		return PhaseDef{}, fmt.Errorf("workflow %q has no current phase %q", run.WorkflowID, run.CurrentPhase)
+		return PhaseDef{}, &PhaseMissingError{WorkflowID: run.WorkflowID, Version: run.WorkflowVersion, Phase: run.CurrentPhase}
 	}
 	return def, nil
 }

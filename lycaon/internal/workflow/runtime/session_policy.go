@@ -143,7 +143,7 @@ func (m *SessionPolicy) activePhase(ctx context.Context, sessionID string) (*api
 	}
 	phase, err := manifest.CurrentPhase(active)
 	if err != nil {
-		return nil, workflowdef.Manifest{}, workflowdef.PhaseDef{}, runstate.Unread("phase of run", err)
+		return nil, workflowdef.Manifest{}, workflowdef.PhaseDef{}, err
 	}
 	return active, manifest, phase, nil
 }
@@ -289,7 +289,10 @@ func (m *SessionPolicy) AssertRunnable(ctx context.Context, runID string) error 
 	switch run.Status {
 	case api.WorkflowRunStatusRunning:
 		if m != nil && m.Resolver != nil {
-			_, err := m.Resolver.ForRun(ctx, run)
+			manifest, err := m.Resolver.ForRun(ctx, run)
+			if err == nil {
+				_, err = manifest.CurrentPhase(run)
+			}
 			return runstate.Unread("workflow of run", err)
 		}
 		return nil

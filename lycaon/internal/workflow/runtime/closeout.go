@@ -27,7 +27,7 @@ func (m *SessionPolicy) ActiveCloseoutGateState(ctx context.Context, sessionID s
 	}
 	def, err := manifest.CurrentPhase(active)
 	if err != nil {
-		return state, runstate.Unread("phase of run", err)
+		return state, err
 	}
 	if !def.Closeout.Gated() && def.ReviewLoop == nil {
 		return state, nil
