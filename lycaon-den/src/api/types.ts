@@ -14740,6 +14740,8 @@ export interface components {
             sessions: number;
             workers: number;
             overlays: number;
+            /** @description Files that an interrupted merge left changed and that cannot be restored, named by their folder. The removal leaves them as they are. */
+            merged_files?: string[];
             /** @description Running background commands in this project that blocked an unforced removal. */
             background_processes?: components["schemas"]["ProjectBackgroundProcess"][];
         };
@@ -14888,6 +14890,11 @@ export interface components {
             root_path: string;
             /** @description Initialise a git repository in the staged workspace before installation. */
             init_git?: boolean;
+        };
+        ProjectRootRemovalResult: {
+            project: components["schemas"]["Project"];
+            /** @description Files that an interrupted merge left changed and that cannot be restored, named by their folder. The removal leaves them as they are. */
+            merged_files: string[];
         };
         UpdateProjectRootRequest: {
             is_primary?: boolean;
@@ -23581,11 +23588,13 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Root detached */
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ProjectRootRemovalResult"];
+                };
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
@@ -35764,6 +35773,7 @@ export type ManagedSecretRevealChallenge = components["schemas"]["ManagedSecretR
 export type CompleteManagedSecretRevealRequest = components["schemas"]["CompleteManagedSecretRevealRequest"];
 export type ManagedSecretRevealResponse = components["schemas"]["ManagedSecretRevealResponse"];
 export type PromoteProjectRequest = components["schemas"]["PromoteProjectRequest"];
+export type ProjectRootRemovalResult = components["schemas"]["ProjectRootRemovalResult"];
 export type UpdateProjectRootRequest = components["schemas"]["UpdateProjectRootRequest"];
 export type SourceOperationState = components["schemas"]["SourceOperationState"];
 export type SourceOperationPhase = components["schemas"]["SourceOperationPhase"];

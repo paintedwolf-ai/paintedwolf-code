@@ -129,7 +129,7 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 	}
 	s.sourceWatch.ScheduleSourceInventory(r.Context(), id)
 	s.Projects.publishProjectLifecycleEvent(r.Context(), wire.ProjectEventUpdated, change.After)
-	httpio.WriteJSON(w, http.StatusOK, wire.ProjectRootRemovalResult{Project: project.ToAPI(change.After), MergedFiles: append([]string{}, ended.MergedFiles()...)})
+	httpio.WriteJSON(w, http.StatusOK, wire.ProjectRootRemovalResult{Project: project.ToAPI(change.After), MergedFiles: ended.MergedFiles()})
 }
 
 //nolint:contextcheck // Inventory resumes under the server lifetime after mutation cleanup.
