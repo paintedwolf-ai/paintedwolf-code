@@ -148,7 +148,7 @@ describe("detachProjectRoot", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("sends the explicit force query only for confirmed removal", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ id: "p1", roots: [] }));
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ project: { id: "p1", roots: [] }, merged_files: [] }));
     vi.stubGlobal("fetch", fetchMock);
     const client = createLycaonClient({
       baseUrl: "http://127.0.0.1:8787",

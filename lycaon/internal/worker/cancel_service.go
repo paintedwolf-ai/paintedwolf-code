@@ -145,7 +145,10 @@ func (s *CancelService) AbortAllWorkers(ctx context.Context, sessionID, projectI
 func (s *CancelService) abortTasks(ctx context.Context, tasks []api.WorkerTask, reason string) error {
 	cancelErr := requestWorkerCancellations(ctx, s.Queue, tasks)
 	for _, task := range tasks {
-		if _, err := s.cancelTask(ctx, &task, strings.TrimSpace(task.ParentSessionID), reason, CancelImmediate); err != nil {
+		releaseCtx, cancel := workerReleaseContext(ctx, defaultRunStopReleaseTimeout)
+		_, err := s.cancelTask(releaseCtx, &task, strings.TrimSpace(task.ParentSessionID), reason, CancelImmediate)
+		cancel()
+		if err != nil {
 			var reject *toolrejection.ToolReject
 			if errors.As(err, &reject) && reject.Code == policycode.WorkerCancelTerminal {
 				continue
@@ -282,6 +285,15 @@ func cancellationFenceContext(ctx context.Context) (context.Context, context.Can
 		deadline = callerDeadline
 	}
 	return context.WithDeadline(context.WithoutCancel(ctx), deadline)
+}
+
+// workerReleaseContext limits the wait for a stopped worker to exit, unless the
+// caller already does.
+func workerReleaseContext(ctx context.Context, limit time.Duration) (context.Context, context.CancelFunc) {
+	if _, ok := ctx.Deadline(); ok {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, limit)
 }
 
 func isWorkerReleaseTimeout(ctx context.Context, err error) bool {

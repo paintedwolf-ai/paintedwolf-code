@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -161,6 +162,9 @@ func (r *recordingOutcomeRecorder) OnOutcomeDelivered(context.Context, api.Worke
 
 func expireRuntimeRelease(q *SQLQueue, poller *LocalWorkerPoller) {
 	q.SetRunningCancel(func(ctx context.Context, jobID string) error {
+		if _, limited := ctx.Deadline(); !limited {
+			return errors.New("the wait for a stopped worker has no limit")
+		}
 		// Start with an expired deadline after the durable cancellation fence.
 		releaseCtx, cancel := context.WithDeadline(ctx, time.Now())
 		defer cancel()
@@ -168,8 +172,21 @@ func expireRuntimeRelease(q *SQLQueue, poller *LocalWorkerPoller) {
 	})
 }
 
-func TestAbortAllWorkersBoundsSlowWorkerAndPollerSettlesLateExit(t *testing.T) {
+func TestAbortBoundsSlowWorkerAndPollerSettlesLateExit(t *testing.T) {
+	for name, abort := range map[string]func(context.Context, *CancelService) error{
+		"chat": func(ctx context.Context, svc *CancelService) error {
+			return svc.AbortAllWorkers(ctx, "parent", testdbseed.DefaultProjectID, "user stopped")
+		},
+		"project": func(ctx context.Context, svc *CancelService) error {
+			return svc.AbortWorkersForProject(ctx, testdbseed.DefaultProjectID, "project deletion")
+		},
+	} {
+		t.Run(name, func(t *testing.T) { requireAbortBoundsSlowWorker(t, abort) })
+	}
+}
 
+func requireAbortBoundsSlowWorker(t *testing.T, abort func(context.Context, *CancelService) error) {
+	t.Helper()
 	q := cancellationQueue(t)
 	exec := &slowUnwindingExecutor{
 		started: make(chan struct{}),
@@ -184,10 +201,10 @@ func TestAbortAllWorkersBoundsSlowWorkerAndPollerSettlesLateExit(t *testing.T) {
 	<-exec.started
 
 	svc := &CancelService{Queue: q, Tasks: q.reads}
-	testutil.FailErr(t, "AbortAllWorkers with release timeout", svc.AbortAllWorkers(t.Context(), "parent", testdbseed.DefaultProjectID, "user stopped"))
+	testutil.FailErr(t, "abort with release timeout", abort(t.Context(), svc))
 
 	// A second sweep after timeout returns immediately without blocking or finalizing early.
-	testutil.FailErr(t, "repeat AbortAllWorkers after timeout", svc.AbortAllWorkers(t.Context(), "parent", testdbseed.DefaultProjectID, "user stopped"))
+	testutil.FailErr(t, "repeat the abort after timeout", abort(t.Context(), svc))
 
 	// While the worker goroutine is still unwinding, the job remains running with
 	// cancellation requested and maintenance does not block or double-settle it.

@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -30,7 +31,8 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 // GiveUpOverlay closes an open overlay because its folder or project goes,
 // whether or not its chat still exists. A merge that a crash interrupted is
 // rolled back first. Where that is refused its files stay as they are, and the
-// outcome names them. Only a merge that still runs is refused.
+// outcome names them, also next to an error. Only a merge that still runs is
+// refused.
 func (s *MergeService) GiveUpOverlay(ctx context.Context, overlayID, reason string) (api.OverlayRejectOutcome, error) {
 	return s.withLockedOverlay(ctx, overlayID, func(ctx context.Context, task *api.WorkerTask) (api.OverlayRejectOutcome, error) {
 		if task.MergeStatus.IsUnclaimed() {
@@ -52,7 +54,7 @@ func (s *MergeService) GiveUpOverlay(ctx context.Context, overlayID, reason stri
 		}
 		out, err := s.closeOverlay(ctx, task, reason, claim)
 		if err != nil {
-			return out, err
+			return api.OverlayRejectOutcome{MergedFiles: merged}, errors.Join(err, s.reopenRestoredMerge(ctx, task.ID, claim, merged))
 		}
 		out.MergedFiles = merged
 		if err := removePromoteRecords(s.hostDataDirFor(task), task.ID); err != nil {
@@ -75,6 +77,18 @@ func (s *MergeService) endInterruptedMerge(ctx context.Context, task *api.Worker
 		return displayPaths(roots, inspectPromoteTransaction(dir, task.ID, promote, task).Changed), nil
 	}
 	return nil, nil
+}
+
+// reopenRestoredMerge ends the claim on a change that could not be closed, so
+// that the next attempt need not wait for it to lapse. A change with files left
+// behind keeps it, since only an interrupted merge names them.
+func (s *MergeService) reopenRestoredMerge(ctx context.Context, jobID, claim string, left []string) error {
+	if len(left) > 0 {
+		return nil
+	}
+	cleanupCtx, cancel := promoteCleanupContext(ctx)
+	defer cancel()
+	return s.Store.ReleaseMergeApply(cleanupCtx, jobID, claim)
 }
 
 // LeftByInterruptedMerge names the files that a crash during this overlay's

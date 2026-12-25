@@ -187,9 +187,13 @@ func (w *openChangeWorld) writeInterruptedMerge(dir string) {
 
 func (w *openChangeWorld) lapseClaim() {
 	w.t.Helper()
-	_, err := w.h.Store.DB().ExecContext(w.t.Context(),
-		`UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, w.job)
-	testutil.FailErr(w.t, "let the claim lapse", err)
+	w.exec("let the claim lapse", `UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, w.job)
+}
+
+func (w *openChangeWorld) exec(step, statement string, args ...any) {
+	w.t.Helper()
+	_, err := w.h.Store.DB().ExecContext(w.t.Context(), statement, args...)
+	testutil.FailErr(w.t, step, err)
 }
 
 func (w *openChangeWorld) call(method, path, body string, want int) []byte {
@@ -300,6 +304,37 @@ func TestRemovalHeedsEveryOpenChange(t *testing.T) {
 				t.Errorf("change after the forced removal = %q; want it given up", got.MergeStatus)
 			}
 			w.requireFilesTold(plain, forced)
+		})
+	}
+}
+
+// A change that cannot be closed keeps the folder or project, and the answer
+// still names the files that its merge left changed.
+func TestRemovalNamesMergedFilesWhenAChangeCannotBeClosed(t *testing.T) {
+	h := wiring.BuildForTest(t)
+	httpSrv := httptest.NewServer(h.Server)
+	t.Cleanup(httpSrv.Close)
+	for _, c := range []openChangeCase{
+		{change: claimExpired, status: wire.WorkerStatusComplete, folders: 1},
+		{change: claimBeyondRollback, status: wire.WorkerStatusComplete, folders: 1},
+		{change: claimExpired, status: wire.WorkerStatusComplete, folders: 1, wholeProject: true},
+		{change: claimBeyondRollback, status: wire.WorkerStatusComplete, folders: 1, wholeProject: true},
+	} {
+		t.Run(c.String(), func(t *testing.T) {
+			w := newOpenChangeWorld(t, h, httpSrv.URL, c)
+			w.exec("refuse the closing", `CREATE TRIGGER refuse_closing BEFORE UPDATE OF merge_status ON worker_jobs
+				WHEN NEW.merge_status = 'rejected' BEGIN SELECT RAISE(ABORT, 'closing refused'); END`)
+			kept := w.remove(true)
+			w.exec("allow the closing", `DROP TRIGGER refuse_closing`)
+			w.requireStays("forced removal that cannot close the change", kept)
+			if c.change == claimBeyondRollback {
+				w.lapseClaim()
+			}
+			forced := w.remove(true)
+			if !forced.removed {
+				t.Fatalf("next forced removal: %s; want it done", forced.text)
+			}
+			w.requireFilesTold(kept, forced)
 		})
 	}
 }

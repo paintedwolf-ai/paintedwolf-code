@@ -26,15 +26,16 @@ const (
 // or project stays until a later attempt ends it.
 type StillInUseError struct {
 	Dependents RootDependents
-	// GivenUp are the changes that the attempt did close.
-	GivenUp []RootDependentOverlay
-	Err     error
+	// LeftFiles are the files that the attempt found an interrupted merge to
+	// leave changed, whether or not it then closed the change.
+	LeftFiles []string
+	Err       error
 }
 
-// MergedFiles names the files that interrupted merges leave changed, of the
-// changes given up and of the ones still open.
+// MergedFiles names the files that interrupted merges leave changed, those of
+// the attempt and those of the changes still open.
 func (e *StillInUseError) MergedFiles() []string {
-	return idset.UnionSorted(mergedFiles(e.GivenUp), e.Dependents.MergedFiles())
+	return idset.UnionSorted(e.LeftFiles, e.Dependents.MergedFiles())
 }
 
 // Details returns what is left and the files that merges leave changed.
@@ -138,13 +139,13 @@ func (m *Service) forceCancelDependents(ctx context.Context, removal forcedRemov
 	if err != nil {
 		return RootDependents{}, errors.Join(append(errs, err)...)
 	}
-	givenUp, err := m.giveUpChanges(ctx, open.Overlays, removal.reason)
+	givenUp, leftFiles, err := m.giveUpChanges(ctx, open.Overlays, removal.reason)
 	errs = append(errs, err, m.stopCommands(ctx, removal, dependents.BackgroundProcesses))
 
 	left, err := removal.inventory(ctx)
 	if err := errors.Join(append(errs, err)...); left.HasAny() || err != nil {
-		if left.HasAny() || len(mergedFiles(givenUp)) > 0 {
-			err = &StillInUseError{Dependents: left, GivenUp: givenUp, Err: err}
+		if left.HasAny() || len(leftFiles) > 0 {
+			err = &StillInUseError{Dependents: left, LeftFiles: leftFiles, Err: err}
 		}
 		return RootDependents{}, err
 	}
@@ -183,16 +184,19 @@ func (m *Service) stopTurns(ctx context.Context, sessions []RootDependentSession
 	return errors.Join(errs...)
 }
 
-// giveUpChanges rejects open changes and returns the ones it closed. Rejecting
-// one also closes the changes built on it.
-func (m *Service) giveUpChanges(ctx context.Context, open []RootDependentOverlay, reason string) ([]RootDependentOverlay, error) {
+// giveUpChanges rejects open changes and returns the ones it closed, and the
+// files that interrupted merges leave changed. Rejecting one also closes the
+// changes built on it.
+func (m *Service) giveUpChanges(ctx context.Context, open []RootDependentOverlay, reason string) ([]RootDependentOverlay, []string, error) {
 	var closed []RootDependentOverlay
+	var leftFiles []string
 	var errs []error
 	withAnother := map[string]bool{}
 	for _, change := range open {
 		if !withAnother[change.JobID] {
 			out, err := m.GiveUpChange(ctx, change.SessionID, change.OverlayID, reason)
 			change.MergedFiles = out.MergedFiles
+			leftFiles = append(leftFiles, out.MergedFiles...)
 			for _, id := range slices.Concat(out.Orphaned, out.Later) {
 				withAnother[id] = true
 			}
@@ -206,7 +210,7 @@ func (m *Service) giveUpChanges(ctx context.Context, open []RootDependentOverlay
 		}
 		closed = append(closed, change)
 	}
-	return closed, errors.Join(errs...)
+	return closed, leftFiles, errors.Join(errs...)
 }
 
 func (m *Service) stopCommands(ctx context.Context, removal forcedRemoval, commands []RootDependentBackgroundProcess) error {

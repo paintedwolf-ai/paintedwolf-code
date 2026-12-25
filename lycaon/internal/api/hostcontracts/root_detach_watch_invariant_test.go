@@ -87,10 +87,10 @@ func TestDetachRootRemovesDetachedWatcherAndKeepsSurvivorLive(t *testing.T) {
 	contractfixture.DrainBackground(t, srv)
 
 	if cov := repochange.Coverage(detached); cov.Watching {
-		t.Fatalf("detached root still watched after HTTP 204: %+v", cov)
+		t.Fatalf("detached root still watched after its removal: %+v", cov)
 	}
 	if repochange.DirWatched(detached, "nested") {
-		t.Fatal("detached child directory still watched after HTTP 204")
+		t.Fatal("detached child directory still watched after its removal")
 	}
 	if cov := repochange.Coverage(surviving); !cov.Watching || !cov.Complete {
 		t.Fatalf("surviving root coverage disrupted after peer detach: %+v", cov)

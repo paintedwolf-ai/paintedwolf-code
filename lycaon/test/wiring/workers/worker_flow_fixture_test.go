@@ -39,6 +39,14 @@ func newWorkerFlow(t *testing.T, name string) *workerFlow {
 	var h *wiring.Harness
 	scripts := wiring.NewQueuedWorkerScripts()
 	h = wiring.BuildForTest(t, wiring.WithLLMClient(scripts.Mock(&h)), wiring.WithoutCoordinatorLoop())
+	f := workerFlowOn(t, h, name)
+	f.scripts = scripts
+	return f
+}
+
+// workerFlowOn is newWorkerFlow on a host whose model the test answers for.
+func workerFlowOn(t *testing.T, h *wiring.Harness, name string) *workerFlow {
+	t.Helper()
 	off := false
 	testutil.FailErr(t, "disable scanners", h.Boards.Snapshot.SecurityScanners.PutGlobal(settings.SecurityScannersUserOverlay{Enabled: &off}))
 	ctx := h.OwnerCtx(t, t.Context())
@@ -48,7 +56,7 @@ func newWorkerFlow(t *testing.T, name string) *workerFlow {
 	testutil.FailErr(t, "create session", err)
 	h.SeedProgress(t, ctx, sess.ID)
 	return &workerFlow{
-		t: t, h: h, scripts: scripts, sess: sess, dir: dir, ctx: ctx,
+		t: t, h: h, sess: sess, dir: dir, ctx: ctx,
 		actor: workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID},
 		call:  h.CoordinatorToolContext(t, ctx, sess, dir),
 	}
