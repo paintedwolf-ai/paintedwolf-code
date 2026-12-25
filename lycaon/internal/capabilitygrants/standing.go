@@ -38,6 +38,8 @@ type Call struct {
 	// HostResources and HostProcesses are what the call was approved to reach
 	// besides its boundary.
 	HostResources, HostProcesses bool
+	// Confined is whether a sandbox can be set up for the session's commands.
+	Confined bool
 	// Live is the widest live scope of each field, from LiveScopes.
 	Live map[string]hitl.ApprovalGrantScope
 	// Offered are the fields the agent's process tools accept.
@@ -56,7 +58,7 @@ func (c Call) Standings(verdict func(toolcontract.Capability) (*hitl.ApprovalRes
 		if held&capability != 0 {
 			scope = WiderScope(hitl.ApprovalGrantScopeOnce, scope)
 		}
-		if !supports(routes, capability) || scope == "" && !slices.Contains(c.Offered, field) {
+		if !c.supports(routes, capability) || scope == "" && !slices.Contains(c.Offered, field) {
 			out = append(out, Standing{Field: field, State: StateUnsupported})
 			continue
 		}
@@ -105,12 +107,15 @@ func (c Call) held() toolcontract.Capability {
 	return held
 }
 
-// supports reports whether this platform's boundary can carry a capability.
-// Only host execution runs without one.
-func supports(routes confine.RouteSupport, capability toolcontract.Capability) bool {
+// supports reports whether the session's boundary can carry a capability. Only
+// host execution runs without one, and only these two are refused for want of
+// one that applies.
+func (c Call) supports(routes confine.RouteSupport, capability toolcontract.Capability) bool {
 	switch capability {
 	case toolcontract.CapabilityHostExecution:
 		return true
+	case toolcontract.CapabilityProcessControl, toolcontract.CapabilityCredentialStore:
+		return routes.ProcessSandbox && c.Confined
 	case toolcontract.CapabilitySocket:
 		return routes.UnixSocketGrants
 	case toolcontract.CapabilityDirectIP:

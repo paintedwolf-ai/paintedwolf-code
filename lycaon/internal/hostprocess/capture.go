@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"maps"
+	"os"
 	"slices"
 	"time"
 
@@ -23,10 +24,14 @@ type Capture struct {
 	At        time.Time
 	Processes []CapturedProcess
 	Listeners []PortHolder
-	// Unread counts live processes the host refused to describe.
-	Unread int
-	// ListenersComplete is false when the host withheld sockets.
-	ListenersComplete bool
+	// Unread counts live processes the host refused to describe, and OwnUnread
+	// those of them the session may have started.
+	Unread, OwnUnread int
+	// ProcessesComplete is false when the host left processes out of its list.
+	ProcessesComplete bool
+	// ListenersComplete is false when the host withheld sockets, and
+	// OwnListenersComplete when one it could not attribute may be the session's.
+	ListenersComplete, OwnListenersComplete bool
 }
 
 // CaptureHost observes this host for a session.
@@ -50,14 +55,22 @@ func (s *Service) Capture(ctx context.Context, session string) (Capture, error) 
 	if err != nil {
 		return Capture{}, err
 	}
-	return Capture{At: at, Processes: seen.sorted(), Listeners: seen.holders(table), Unread: seen.unread, ListenersComplete: table.Complete}, nil
+	holders := seen.holders(table)
+	return Capture{
+		At: at, Processes: seen.sorted(), Listeners: holders, Unread: seen.unread, OwnUnread: seen.ownUnread,
+		// The first process always runs, so a list without it is a partial one.
+		ProcessesComplete:    slices.Contains(pids, 1),
+		ListenersComplete:    table.Complete,
+		OwnListenersComplete: seen.ownUnread == 0 && !seen.mayHoldUnnamed(holders, uint32(os.Geteuid())), //nolint:gosec // A user ID fits.
+	}, nil
 }
 
 // observed is a set of processes read in one pass, with their descent.
 type observed struct {
 	processes map[int]*CapturedProcess
-	// unread counts live processes that could not be described.
-	unread int
+	// unread counts live processes that could not be described, and ownUnread
+	// those whose number the walk found among the session's descendants.
+	unread, ownUnread int
 }
 
 // attribute reads the processes at pids and says which the session started. A
@@ -66,6 +79,7 @@ type observed struct {
 // a number, which the host can reuse.
 func (s *Service) attribute(ctx context.Context, session string, pids []int) (observed, error) {
 	seen := observed{processes: make(map[int]*CapturedProcess, len(pids))}
+	refused := map[int]bool{}
 	for _, pid := range pids {
 		if err := ctx.Err(); err != nil {
 			return observed{}, err
@@ -78,6 +92,7 @@ func (s *Service) attribute(ctx context.Context, session string, pids []int) (ob
 		case err == nil:
 			seen.processes[pid] = &CapturedProcess{Process: process}
 		case ProcessExists(pid):
+			refused[pid] = true
 			seen.unread++
 		}
 	}
@@ -88,6 +103,9 @@ func (s *Service) attribute(ctx context.Context, session string, pids []int) (ob
 	for pid, launch := range launches {
 		before := seen.processes[pid]
 		if before == nil {
+			if refused[pid] {
+				seen.ownUnread++
+			}
 			continue
 		}
 		after, err := s.inspect(pid)
@@ -95,8 +113,9 @@ func (s *Service) attribute(ctx context.Context, session string, pids []int) (ob
 			// The number changed hands around the walk, so its holder now is
 			// live and its descent unknown.
 			delete(seen.processes, pid)
-			if err == nil {
+			if err == nil || ProcessExists(pid) {
 				seen.unread++
+				seen.ownUnread++
 			}
 			continue
 		}
@@ -140,6 +159,18 @@ func (o observed) holders(table lineage.ListenerTable) []PortHolder {
 			a.Socket.Address.Compare(b.Socket.Address), cmp.Compare(holderPID(a), holderPID(b)))
 	})
 	return out
+}
+
+// mayHoldUnnamed reports whether a socket without a named holder may be the
+// session's: another user runs one of its processes and owns that socket.
+func (o observed) mayHoldUnnamed(holders []PortHolder, self uint32) bool {
+	others := map[uint32]bool{}
+	for _, process := range o.processes {
+		if process.Owned && process.UID != self {
+			others[process.UID] = true
+		}
+	}
+	return slices.ContainsFunc(holders, func(h PortHolder) bool { return h.Process == nil && others[h.Socket.UID] })
 }
 
 func holderPID(h PortHolder) int {

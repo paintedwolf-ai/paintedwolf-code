@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 f9a077b0d1cd1b4ac221e4d983338967a2f67ab156f60fe6ce862aa13a416074
+DDL SHA-256 a94ab2f36d3383750eb38877d9e7c5e73dcc043732e2f874697c8b2ae604593e
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -432,19 +432,25 @@ CREATE TABLE messages(message_id TEXT NOT NULL PRIMARY KEY, ord INTEGER NOT NULL
 ## records.message_parts
 
 ```sql
-CREATE TABLE message_parts(message_id TEXT NOT NULL, part_ord INTEGER NOT NULL, kind TEXT NOT NULL, tool TEXT, tool_call_id TEXT, handle_id TEXT, arguments TEXT, body TEXT, source_seq INTEGER NOT NULL, PRIMARY KEY(message_id,part_ord));
+CREATE TABLE message_parts(message_id TEXT NOT NULL, part_ord INTEGER NOT NULL, kind TEXT NOT NULL, tool TEXT, handle_id TEXT, arguments TEXT, body TEXT, PRIMARY KEY(message_id,part_ord));
 ```
 
 ## records.observations
 
 ```sql
-CREATE TABLE observations(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, message_id TEXT, worker_id TEXT, agent_type TEXT, leg_id TEXT, run_id TEXT, tool TEXT NOT NULL, kind TEXT NOT NULL, shape TEXT, root_id TEXT, path TEXT, line INTEGER, end_line INTEGER, url TEXT, status TEXT NOT NULL, exit_code INTEGER, rejection_code TEXT, untrusted INTEGER NOT NULL, trust TEXT, verified INTEGER NOT NULL, resolution TEXT NOT NULL, line_count INTEGER NOT NULL, complete INTEGER NOT NULL, snippet TEXT, created_at TEXT NOT NULL, scope TEXT HIDDEN, PRIMARY KEY(session_id,handle_id));
+CREATE TABLE observations(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, message_id TEXT, worker_id TEXT, agent_type TEXT, leg_id TEXT, run_id TEXT, tool TEXT NOT NULL, operation TEXT, kind TEXT NOT NULL, root_id TEXT, path TEXT, line INTEGER, end_line INTEGER, url TEXT, status TEXT NOT NULL, exit_code INTEGER, rejection_code TEXT, untrusted INTEGER NOT NULL, trust TEXT, verified INTEGER NOT NULL, resolution TEXT NOT NULL, is_current INTEGER, line_count INTEGER NOT NULL, complete INTEGER NOT NULL, snippet TEXT, created_at TEXT NOT NULL, scope TEXT HIDDEN, PRIMARY KEY(session_id,handle_id));
 ```
 
 ## records.observation_lines
 
 ```sql
-CREATE TABLE observation_lines(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, line_no INTEGER NOT NULL /* skips the lines a result left out */, stream TEXT /* stdout or stderr; the lines of stderr follow those of stdout */, text TEXT NOT NULL, scope TEXT HIDDEN, PRIMARY KEY(session_id,handle_id,line_no));
+CREATE TABLE observation_lines(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, line_no INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY(session_id,handle_id,line_no));
+```
+
+## records.held_calls
+
+```sql
+CREATE TABLE held_calls(held_id TEXT NOT NULL PRIMARY KEY, tool TEXT NOT NULL, state TEXT NOT NULL, outcome TEXT, rejection_codes TEXT, stopped INTEGER NOT NULL, elapsed_ms INTEGER NOT NULL, result_handle TEXT, started_at TEXT NOT NULL, settled_at TEXT);
 ```
 
 ## records.process_details
@@ -456,7 +462,7 @@ CREATE TABLE process_details(id TEXT NOT NULL PRIMARY KEY, incarnation TEXT NOT 
 ## records.output
 
 ```sql
-CREATE TABLE output(seq INTEGER NOT NULL /* order across tasks within one epoch; read on with seq > the last one seen, from seq > 0 */, epoch TEXT NOT NULL /* one run of the app; seq starts again in the next */, task_id TEXT NOT NULL, "offset" INTEGER NOT NULL /* first byte in the task's whole output */, end_offset INTEGER NOT NULL /* the byte after the last */, text TEXT NOT NULL, PRIMARY KEY(task_id,epoch,"offset"));
+CREATE TABLE output(seq INTEGER NOT NULL /* order across tasks within one epoch; read on with this epoch and seq > the last one seen, from seq > 0 */, epoch TEXT NOT NULL /* one run of the app; seq starts again in the next */, task_id TEXT NOT NULL, "offset" INTEGER NOT NULL /* first byte in the task's whole output */, end_offset INTEGER NOT NULL /* the byte after the last */, text TEXT NOT NULL, PRIMARY KEY(task_id,epoch,"offset"));
 ```
 
 ## records.network
@@ -468,7 +474,7 @@ CREATE TABLE network(task_id TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT
 ## records.confinement
 
 ```sql
-CREATE TABLE confinement(task_id TEXT NOT NULL PRIMARY KEY, confined INTEGER NOT NULL, host_execution INTEGER NOT NULL, network_mode TEXT, network_posture TEXT, boundary_refusal TEXT /* 'subject' when a refused destination in network explains the failure; NULL does not rule out a refused file */, socks_proxy INTEGER NOT NULL /* 1 when the program's environment names the app's proxy */, process_control INTEGER NOT NULL, credential_store INTEGER NOT NULL, local_listen INTEGER NOT NULL, local_listen_ports TEXT, loopback_connect INTEGER NOT NULL, loopback_connect_ports TEXT, remote_package_environment TEXT, remote_package_hosts TEXT, remote_package_read_paths TEXT, settled_processes INTEGER NOT NULL, sandbox_refusals_omitted INTEGER NOT NULL, refusal_witness TEXT /* incomplete or unavailable when sandbox_refusals may lack some; always incomplete on Linux */);
+CREATE TABLE confinement(task_id TEXT NOT NULL PRIMARY KEY, confined INTEGER NOT NULL, host_execution INTEGER NOT NULL, network_mode TEXT, network_posture TEXT, boundary_refusal TEXT /* 'subject' when a refused destination in network explains the failure; NULL does not rule out a refused file */, socks_proxy INTEGER NOT NULL /* 1 when the program's environment names the app's proxy */, process_control INTEGER NOT NULL, credential_store INTEGER NOT NULL, local_listen INTEGER NOT NULL, local_listen_ports TEXT, loopback_connect INTEGER NOT NULL, loopback_connect_ports TEXT, remote_package_environment TEXT, remote_package_hosts TEXT, remote_package_read_paths TEXT, settled_processes INTEGER NOT NULL, sandbox_refusals_omitted INTEGER /* NULL when not all were counted */, refusal_witness TEXT /* incomplete or unavailable when sandbox_refusals may lack some; always incomplete on Linux */);
 ```
 
 ## records.sandbox_refusals
@@ -552,25 +558,25 @@ CREATE TABLE host_resources(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, na
 ## records.sandbox_roots
 
 ```sql
-CREATE TABLE sandbox_roots(path TEXT NOT NULL, access TEXT NOT NULL, source TEXT NOT NULL, PRIMARY KEY(path,access));
+CREATE TABLE sandbox_roots(path TEXT NOT NULL /* what the sandbox was opened for; other paths may be readable too */, access TEXT NOT NULL, source TEXT NOT NULL, PRIMARY KEY(path,access));
 ```
 
 ## records.grants
 
 ```sql
-CREATE TABLE grants(name TEXT NOT NULL PRIMARY KEY, state TEXT NOT NULL, scope TEXT, ask_required INTEGER);
+CREATE TABLE grants(name TEXT NOT NULL PRIMARY KEY, state TEXT NOT NULL /* for a command; a rule may still refuse the target of a requestable one */, scope TEXT, ask_required INTEGER /* NULL when it depends on the target */);
 ```
 
 ## records.processes
 
 ```sql
-CREATE TABLE processes(pid INTEGER NOT NULL, incarnation TEXT NOT NULL /* tells this process from others that had its pid */, ppid INTEGER NOT NULL, name TEXT NOT NULL, state TEXT, owned INTEGER NOT NULL, job_id TEXT, started_at TEXT, cpu_ms INTEGER, resident_bytes INTEGER, captured_at TEXT NOT NULL, PRIMARY KEY(pid,incarnation));
+CREATE TABLE processes(pid INTEGER NOT NULL /* only what this session started, unless the call requests process_control */, incarnation TEXT NOT NULL /* tells this process from others that had its pid */, ppid INTEGER NOT NULL, name TEXT NOT NULL, state TEXT, owned INTEGER NOT NULL, job_id TEXT, started_at TEXT, cpu_ms INTEGER, resident_bytes INTEGER, captured_at TEXT NOT NULL, PRIMARY KEY(pid,incarnation));
 ```
 
 ## records.listening_ports
 
 ```sql
-CREATE TABLE listening_ports(port INTEGER NOT NULL, protocol TEXT NOT NULL, address TEXT NOT NULL, pid INTEGER, incarnation TEXT, owned INTEGER, job_id TEXT, captured_at TEXT NOT NULL, PRIMARY KEY(port,protocol,address,pid));
+CREATE TABLE listening_ports(port INTEGER NOT NULL /* only this session's, unless the call requests process_control; no row does not mean it is free */, protocol TEXT NOT NULL, address TEXT NOT NULL, pid INTEGER, incarnation TEXT, owned INTEGER, job_id TEXT, captured_at TEXT NOT NULL, PRIMARY KEY(port,protocol,address,pid));
 ```
 
 ## records.system_info
@@ -594,7 +600,7 @@ CREATE TABLE endpoint_readiness(target TEXT NOT NULL, protocol TEXT NOT NULL, me
 ## records.coverage
 
 ```sql
-CREATE TABLE coverage(relation TEXT NOT NULL, reason TEXT NOT NULL, subject TEXT, count INTEGER NOT NULL);
+CREATE TABLE coverage(relation TEXT NOT NULL, reason TEXT NOT NULL, subject TEXT, count INTEGER NOT NULL /* how much is missing; 1 when the number is not known */);
 ```
 
 ## records.costs

@@ -114,7 +114,7 @@ One ordered rule list, `confine.FilesystemRules`, renders the macOS profile, com
 
 ### Host processes and exceptional execution
 
-Native process tools inspect and signal the session's own descendants without a sandbox, rechecked before delivery so PID reuse cannot redirect a signal. For anything else, `command` and `verify` accept `process_control`, `credential_store` (read-only OS credential store, never the app vault) or `host_execution` (no sandbox). Each asks once per chat at every posture. Revocation applies from the next decision; a running process keeps what the kernel already admitted.
+Native process tools inspect and signal the session's own descendants without a sandbox, rechecked before delivery so PID reuse cannot redirect a signal. For anything else, `command` and `verify` accept `process_control`, `credential_store` (read-only OS credential store, never the app vault) or `host_execution` (no sandbox). `process_control` also lists other programs on the machine: their names, owners, resource use and open ports, never their arguments or environment. `lsof` accepts the same approval. Each asks once per chat at every posture. Revocation applies from the next decision; a running process keeps what the kernel already admitted.
 
 ### Egress
 

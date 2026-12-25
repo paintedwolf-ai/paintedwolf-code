@@ -23,6 +23,8 @@ type ExecutionCapabilitySpec struct {
 	Capability     ExecutionCapability
 	Coverage       string
 	ElevatedEffect api.ElevatedAccessEffect
+	// Within names the wider capability whose approval also allows this one.
+	Within ExecutionCapability
 }
 
 // executionCapabilityRegistry is the single ordered source of truth for execution capabilities.
@@ -34,7 +36,7 @@ var executionCapabilityRegistry = []ExecutionCapabilitySpec{
 	},
 	{
 		Capability:     ExecutionCapabilityProcessControl,
-		Coverage:       "commands signaling outside their sandbox in this chat; filesystem and network restrictions remain applied",
+		Coverage:       "commands in this chat signaling outside their sandbox and listing other programs' processes and open ports; filesystem and network restrictions remain applied",
 		ElevatedEffect: api.ElevatedAccessEffectProcessControl,
 	},
 	{
@@ -45,6 +47,7 @@ var executionCapabilityRegistry = []ExecutionCapabilitySpec{
 	{
 		Capability: ExecutionCapabilityProcessList,
 		Coverage:   "host process inspection in this chat, without process arguments or environment",
+		Within:     ExecutionCapabilityProcessControl,
 	},
 	{
 		Capability:     ExecutionCapabilityProcessSignal,

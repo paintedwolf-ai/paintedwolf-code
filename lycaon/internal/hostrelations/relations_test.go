@@ -41,7 +41,7 @@ func source(external bool, calls *int) *Source {
 		Capture: func(context.Context, string) (hostprocess.Capture, error) {
 			*calls++
 			return hostprocess.Capture{
-				At: time.Unix(int64(*calls), 0), ListenersComplete: true,
+				At: time.Unix(int64(*calls), 0), ProcessesComplete: true, ListenersComplete: true, OwnListenersComplete: true,
 				Processes: []hostprocess.CapturedProcess{*mine, *other},
 				Listeners: []hostprocess.PortHolder{socket(4000, mine), socket(5000, other), socket(6000, nil)},
 			}, nil
@@ -83,6 +83,42 @@ func TestExternalProcessesNeedApproval(t *testing.T) {
 		}
 		if unknown := ports[2]; unknown.Pid != nil || unknown.Owned != nil || unknown.Incarnation != nil {
 			t.Fatalf("an unnamed holder was described: %+v", unknown)
+		}
+	}
+}
+
+// A read says what is missing from what it may show: the session's own view
+// names only its own gaps, an approved one those of the whole host.
+func TestReadsReportTheGapsOfTheirOwnView(t *testing.T) {
+	gap := func(relation string, count int64) []recordrelations.Incomplete {
+		return []recordrelations.Incomplete{{Reason: recordrelations.ReasonUnobserved, Subject: relation, Count: count}}
+	}
+	for _, tc := range []struct {
+		name                                    string
+		capture                                 hostprocess.Capture
+		processes, ports, allProcesses, allPort []recordrelations.Incomplete
+	}{
+		{"another program unread", hostprocess.Capture{Unread: 3, ProcessesComplete: true, OwnListenersComplete: true},
+			nil, nil, gap("processes", 3), gap("listening_ports", 1)},
+		{"the session's program unread", hostprocess.Capture{Unread: 1, OwnUnread: 1, ProcessesComplete: true, ListenersComplete: true},
+			gap("processes", 1), gap("listening_ports", 1), gap("processes", 1), nil},
+		{"the list is partial", hostprocess.Capture{ListenersComplete: true, OwnListenersComplete: true},
+			nil, nil, gap("processes", 1), nil},
+	} {
+		for _, external := range []bool{false, true} {
+			readers := &recordrelations.Readers{}
+			Bind(readers, &Source{External: external, Runs: func(string) map[string]string { return nil }, Capture: func(context.Context, string) (hostprocess.Capture, error) { return tc.capture, nil }})
+			_, processes, err := readers.Processes(t.Context(), recordrelations.Request{})
+			testutil.FailErr(t, "read processes", err)
+			_, ports, err := readers.ListeningPorts(t.Context(), recordrelations.Request{})
+			testutil.FailErr(t, "read listening ports", err)
+			wantProcesses, wantPorts := tc.processes, tc.ports
+			if external {
+				wantProcesses, wantPorts = tc.allProcesses, tc.allPort
+			}
+			if !slices.Equal(processes, wantProcesses) || !slices.Equal(ports, wantPorts) {
+				t.Errorf("%s, external %t: gaps %+v and %+v, want %+v and %+v", tc.name, external, processes, ports, wantProcesses, wantPorts)
+			}
 		}
 	}
 }

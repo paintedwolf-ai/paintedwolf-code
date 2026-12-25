@@ -12,32 +12,40 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostprocess"
-
 	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
-// lsofReview answers the host process inspection review and counts it.
+// lsofReview is the approval gate that answers a host process listing, and counts them.
 type lsofReview struct {
+	hitl.ApprovalGate
 	calls int
 	err   error
 }
 
-func (r *lsofReview) install(f *programFixture) {
-	f.Configure = func(tc *tools.ToolContext) {
-		tc.Execution.ProcessReview = func(_ context.Context, operation string, processes []hostprocess.Process) error {
-			r.calls++
-			if operation != "list" || len(processes) != 0 {
-				return fmt.Errorf("unexpected review %s %v", operation, processes)
-			}
-			return r.err
-		}
+func (r *lsofReview) install(t *testing.T, f *programFixture) {
+	t.Helper()
+	r.ApprovalGate = settings.NewBypassApprovalGate()
+	approvals := f.Runtime.Executor.Approvals
+	approvals.SetCheckpointManager(t.Context(), nil, r)
+	t.Cleanup(func() {
+		testutil.FailErr(t, "release approvals", approvals.ReleaseEgressResolver(context.WithoutCancel(t.Context())))
+	})
+}
+
+func (r *lsofReview) Evaluate(_ context.Context, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
+	if action.Execution.ProcessAccess != gate.ProcessAccessList {
+		return &hitl.ApprovalResult{}, nil
 	}
+	r.calls++
+	return &hitl.ApprovalResult{}, r.err
 }
 
 // A listener this test process holds is outside the program's session. After
@@ -53,7 +61,7 @@ func TestProgramEntryLsofNamesHostListenersOnlyAfterApproval(t *testing.T) {
 	testutil.FailErr(t, "observe test process", err)
 	f := newProgramFixture(t)
 	review := &lsofReview{}
-	review.install(f)
+	review.install(t, f)
 
 	out, err := f.call(t, t.Context(), fmt.Sprintf("lsof -nP -iTCP:%d -sTCP:LISTEN", port))
 	testutil.FailErr(t, "approved lsof", err)
@@ -86,12 +94,6 @@ func TestProgramEntryLsofNamesHostListenersOnlyAfterApproval(t *testing.T) {
 	if outcome.Status != 1 || outcome.Stdout != "" || outcome.Refusal != nil ||
 		strings.TrimSuffix(outcome.Stderr, command.LsofWithheldNote) != fmt.Sprintf("lsof: port %d is held outside this session; host process inspection was not approved, so those holders were not inspected\n", port) {
 		t.Fatalf("denied lsof %s", out)
-	}
-	f.Configure = nil
-	out, err = f.call(t, t.Context(), fmt.Sprintf("lsof -i :%d", port))
-	testutil.FailErr(t, "lsof without a reviewer", err)
-	if outcome := decodeOutcome(t, out); outcome.Status != 1 || outcome.Stdout != "" || !strings.Contains(outcome.Stderr, "host process inspection is unavailable here, so those holders were not inspected") {
-		t.Fatalf("lsof without a reviewer %s", out)
 	}
 	if review.calls != 3 {
 		t.Fatalf("listings took %d reviews, want 3", review.calls)
@@ -138,7 +140,7 @@ func TestProgramEntryLsofKeepsJobIdentityAndUnknownHolders(t *testing.T) {
 	}}
 	f.Runtime.Ports = ports
 	review := &lsofReview{err: &toolrejection.ToolReject{Code: policycode.SandboxExecutionCapabilityDenied}}
-	review.install(f)
+	review.install(t, f)
 
 	jobRows := []string{
 		fmt.Sprintf("%s %d %d IPv4 TCP 127.0.0.1:3000 (LISTEN) [session job #1 %d]", job.Name, jobPID, job.UID, jobPID),
@@ -196,7 +198,7 @@ func TestProgramEntryLsofSaysAWithheldTableLeavesAPortUnknown(t *testing.T) {
 	f := newProgramFixture(t)
 	f.Runtime.Ports = &fixedPorts{withheld: true}
 	review := &lsofReview{}
-	review.install(f)
+	review.install(t, f)
 	out, err := f.call(t, t.Context(), "lsof -i :3000")
 	testutil.FailErr(t, "lsof", err)
 	outcome := decodeOutcome(t, out)

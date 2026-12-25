@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -327,20 +328,97 @@ func TestRefusalWatchGivesUpWhenTheStreamNeverGoesLive(t *testing.T) {
 	}
 }
 
-func TestRefusalFeedBoundsDistinctRefusals(t *testing.T) {
-	feed := &refusalFeed{witness: WitnessKernel, keys: map[refusalIdentity]int{}}
-	for i := range maxActionRefusals + 5 {
-		feed.record(kernelRefusal{Operation: "file-write-create", Target: "/tmp/f" + strconv.Itoa(i), Count: 1})
+// However the refusals of an action reach the account, one report each or
+// joined from its stages, their number is exact or not known.
+func TestDistinctRefusalsAreCountedExactlyOrNotKnown(t *testing.T) {
+	refuse := func(from, to int) SandboxRefusals {
+		feed := newRefusalFeed(FilesystemRules{})
+		for i := from; i < to; i++ {
+			for range 2 {
+				feed.record(kernelRefusal{Operation: "file-write-create", Target: "/tmp/f" + strconv.Itoa(i), Count: 1})
+			}
+		}
+		return feed.snapshot()
 	}
-	feed.record(kernelRefusal{Operation: "file-write-create", Target: "/tmp/f0", Count: 1})
-	got := feed.snapshot()
-	if len(got.Refusals) != maxActionRefusals || got.Omitted != 5 || got.Refusals[0].Count != 2 {
-		t.Fatalf("feed kept %d refusals, omitted %d, first count %d", len(got.Refusals), got.Omitted, got.Refusals[0].Count)
+	const most = maxActionRefusals + maxOmittedRefusals
+	for _, distinct := range []int{0, 1, maxActionRefusals, maxActionRefusals + 1, most, most + 1, 2 * most} {
+		half := distinct / 2
+		for name, got := range map[string]SandboxRefusals{
+			"one stage":          refuse(0, distinct),
+			"two stages":         refuse(0, half).Merge(refuse(half, distinct)),
+			"overlapping stages": refuse(0, distinct).Merge(refuse(half, distinct)),
+			"again":              refuse(0, half).Merge(refuse(0, distinct)),
+		} {
+			counted := got.Counted()
+			if known := distinct <= most; (counted != nil) != known || known && *counted != distinct || (got.Witness == WitnessKernel) != known {
+				t.Errorf("%s: %d refusals counted as %v with witness %s", name, distinct, counted, got.Witness)
+			}
+			if len(got.Refusals) != min(distinct, maxActionRefusals) {
+				t.Errorf("%s: listed %d of %d refusals", name, len(got.Refusals), distinct)
+			}
+		}
+	}
+	if got := refuse(0, 1).Merge(refuse(0, 1)).Refusals[0].Count; got != 4 {
+		t.Errorf("four reports of one refusal counted as %d", got)
+	}
+}
+
+// A shortened report names its action only through its process. It is another
+// app's when that process is older than the host, and may be any running
+// action's when it is younger or gone.
+func TestAShortenedReportNobodyCanPlaceIsLost(t *testing.T) {
+	gone, young := exec.CommandContext(t.Context(), "true"), exec.CommandContext(t.Context(), "cat")
+	if err := gone.Run(); err != nil {
+		t.Fatal(err)
+	}
+	stdin, err := young.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := young.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = stdin.Close(), young.Wait() })
+	for _, tt := range []struct {
+		name  string
+		pid   int
+		known bool
+	}{{"gone", gone.Process.Pid, false}, {"younger than the host", young.Process.Pid, false}, {"older than the host", 1, true}} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := &refusalWatchT{feeds: map[string]*refusalFeed{}, lineages: map[string]*refusalFeed{}, probes: map[string]*refusalProbe{}, state: watchLive}
+			feed := w.register(testTag, FilesystemRules{})
+			w.deliver(streamLine{refusal: kernelRefusal{PID: tt.pid, Operation: "file-write-create", Target: "/a/long", Count: 1, Truncated: true}})
+			if got := feed.snapshot(); (got.Counted() != nil) != tt.known {
+				t.Fatalf("reports = %+v, want counted %t", got, tt.known)
+			}
+		})
+	}
+}
+
+// The kernel can cut two targets to the same text, so a second such report makes
+// the number not known, in one action and across a program's stages.
+func TestShortenedTargetsAreNotCountedAsOne(t *testing.T) {
+	report := kernelRefusal{Operation: "file-write-create", Target: "/a/long", Count: 1}
+	for _, truncated := range []bool{false, true} {
+		report.Truncated = truncated
+		one, two := newRefusalFeed(FilesystemRules{}), newRefusalFeed(FilesystemRules{})
+		one.record(report)
+		two.record(report)
+		if got := one.snapshot().Counted(); got == nil || *got != 1 {
+			t.Fatalf("truncated=%t: one report counted as %v", truncated, got)
+		}
+		stages := one.snapshot().Merge(two.snapshot())
+		one.record(report)
+		for name, seen := range map[string]SandboxRefusals{"one action": one.snapshot(), "two stages": stages} {
+			if (seen.Counted() == nil) != truncated || len(seen.Refusals) != 1 || seen.Refusals[0].Count != 2 {
+				t.Fatalf("truncated=%t, %s: %+v", truncated, name, seen)
+			}
+		}
 	}
 }
 
 func TestRefusalFeedSuppressesBenignSocketProbes(t *testing.T) {
-	feed := &refusalFeed{witness: WitnessKernel, keys: map[refusalIdentity]int{}}
+	feed := newRefusalFeed(FilesystemRules{})
 	heard := atomic.Int32{}
 	feed.listen(func() { heard.Add(1) })
 

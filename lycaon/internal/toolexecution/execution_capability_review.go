@@ -111,7 +111,10 @@ func (e *ProcessAuthority) executionCapabilityAction(ctx context.Context, tool s
 func (e *ProcessAuthority) CapabilityStandings(ctx context.Context, tc tools.ToolContext, offered []string) ([]capabilitygrants.Standing, error) {
 	e.Boundary.applySessionListenGrant(ctx, &tc)
 	e.Boundary.applySessionLoopbackGrant(ctx, &tc)
+	sandboxed := tc
+	sandboxed.Execution.HostExecution = false
 	call := capabilitygrants.Call{
+		Confined:      e.executionCapabilityAction(ctx, "command", map[string]any{}, sandboxed).Execution.Contained.FSJailed,
 		Request:       e.Boundary.actionConfineRequest(ctx, tc),
 		HostResources: len(tc.Host.HostResources) > 0, HostProcesses: tc.ObservesHostProcesses(),
 		Offered: offered,
@@ -125,8 +128,11 @@ func (e *ProcessAuthority) CapabilityStandings(ctx context.Context, tc tools.Too
 }
 
 // executionVerdict is policy's answer to a command that requests one
-// execution capability, or nil for a field whose answer needs a target.
+// capability, or nil for a field whose answer needs a target.
 func (e *ProcessAuthority) executionVerdict(ctx context.Context, tc tools.ToolContext, capability toolcontract.Capability) (*hitl.ApprovalResult, error) {
+	if capability == toolcontract.CapabilityDirectIP {
+		return e.Capabilities.directIPVerdict(ctx, tc)
+	}
 	tc.Execution.ProcessControl = capability == toolcontract.CapabilityProcessControl
 	tc.Execution.CredentialStore = capability == toolcontract.CapabilityCredentialStore
 	tc.Execution.HostExecution = capability == toolcontract.CapabilityHostExecution

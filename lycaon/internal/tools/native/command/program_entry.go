@@ -532,7 +532,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 	}()
 	jobs := r.Supervisor.Jobs(tc.Identity.SessionID, tc.Identity.ProjectID)
 	builtins := jobBuiltins(jobs, run.commands)
-	listeners := listenerInspection{sessionID: tc.Identity.SessionID, jobs: jobs, ports: r.Ports, review: tc.Execution.ProcessReview}
+	listeners := listenerInspection{sessionID: tc.Identity.SessionID, jobs: jobs, ports: r.Ports}
 	natives := map[string]NativeOperation{
 		"kill":        killOperation(jobs, run.commands["kill"]),
 		"lsof":        listeners.operation(run.commands["lsof"]),

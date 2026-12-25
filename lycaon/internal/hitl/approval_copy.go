@@ -161,8 +161,8 @@ const (
 )
 
 const (
-	ProcessControlWhat     = "This command can signal processes outside its sandbox. Filesystem and network restrictions remain applied; individual signal targets are not observed."
-	ProcessControlIfWrong  = "It can interrupt processes your account may signal, including Painted Wolf Code and other tasks."
+	ProcessControlWhat     = "This command can signal processes outside its sandbox, and list the names, owners, resource use and open ports of other programs on this machine. Filesystem and network restrictions remain applied; individual signal targets are not observed."
+	ProcessControlIfWrong  = "It can interrupt processes your account may signal, including Painted Wolf Code and other tasks. What it lists can reveal other applications and work on this machine."
 	CredentialStoreWhat    = "This command can read credentials from the operating system's credential store. Filesystem, write, and network restrictions remain applied."
 	CredentialStoreIfWrong = "It can read saved logins and tokens that your account's credential store permits without an interactive prompt."
 	HostExecutionWhat      = "This command runs outside the command sandbox. Filesystem access, network destinations, and process effects are not restricted by that sandbox."
