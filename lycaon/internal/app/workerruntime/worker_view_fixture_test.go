@@ -75,10 +75,12 @@ type engineFixture struct {
 	dataRoot  string
 	project   string
 	script    *connectionScript
-	writeHook func(dir, name string, raw []byte) error
-	faults    recovery.FaultInjector
-	engine    *Runtime
-	views     *adapter.ActiveViewRegistry
+	// recoveries settles the mounts an earlier engine left; nil means script.
+	recoveries map[adapter.AdapterID]adapter.ConnectionRecovery
+	writeHook  func(dir, name string, raw []byte) error
+	faults     recovery.FaultInjector
+	engine     *Runtime
+	views      *adapter.ActiveViewRegistry
 	// selector is the next boot's workspace selector; nil means this host's unenforced selector.
 	selector *adapter.Selector
 	// files is how the engine copies files; a test with a second volume sets it.
@@ -108,6 +110,10 @@ func newEngineFixtureOn(t *testing.T, database *db.Store) *engineFixture {
 
 func (f *engineFixture) boot() *Runtime {
 	f.t.Helper()
+	recoveries := f.recoveries
+	if recoveries == nil {
+		recoveries = map[adapter.AdapterID]adapter.ConnectionRecovery{adapter.AdapterFUSELinux: f.script}
+	}
 	engine := New(f.database, nil, worker.WorkersConfig{})
 	engine.BranchRoot = enginepaths.WorkerBranchesRootUnder(f.dataRoot)
 	root := enginepaths.WorkerRecoveryRootUnder(f.stateRoot)
@@ -116,7 +122,7 @@ func (f *engineFixture) boot() *Runtime {
 	coordinator, err := recovery.NewCoordinator(recovery.CoordinatorConfig{
 		RootDir: filepath.Join(root, "state"), CheckpointStore: store, CurrentBootID: "test-boot",
 		ProcessCtrl:     recovery.RecordedProcessController{},
-		MountReconciler: recovery.ConnectionReconciler{Recoveries: map[adapter.AdapterID]adapter.ConnectionRecovery{adapter.AdapterFUSELinux: f.script}},
+		MountReconciler: recovery.ConnectionReconciler{Recoveries: recoveries},
 		WriteHook:       f.writeHook,
 		FaultInjector:   f.faults,
 	})

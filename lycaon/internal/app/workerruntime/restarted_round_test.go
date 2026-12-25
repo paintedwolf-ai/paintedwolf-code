@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
@@ -30,9 +31,16 @@ var notesPath = layeredfs.QualifiedPath{RootID: fixtureRootID, Rel: "notes.txt"}
 // roundKind is one way a write job gets its folder.
 type roundKind struct {
 	lane, mounted bool
+	// system mounts through the operating system instead of a stand-in.
+	system bool
 }
 
 func (k roundKind) selector(unmount func(context.Context, string, string) error) *adapter.Selector {
+	if k.system {
+		selector := workspace.HostSelector()
+		selector.BudgetFor = adaptertest.ZeroBudget
+		return selector
+	}
 	if k.mounted {
 		return mountedSelectorReleasing(unmount)
 	}
@@ -58,7 +66,12 @@ type roundHost struct {
 
 func newRoundHost(t *testing.T, kind roundKind) *roundHost {
 	t.Helper()
-	h := &roundHost{engineFixture: newEngineFixture(t), kind: kind,
+	return newRoundHostOver(t, newEngineFixture(t), kind)
+}
+
+func newRoundHostOver(t *testing.T, fixture *engineFixture, kind roundKind) *roundHost {
+	t.Helper()
+	h := &roundHost{engineFixture: fixture, kind: kind,
 		coord: workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}}
 	h.restart()
 	testdbseed.InsertSession(t, h.database, "coord", testdbseed.DefaultProjectID)
@@ -142,7 +155,7 @@ func (h *roundHost) turn(jobID string) (string, error) {
 
 func (h *roundHost) write(task *api.WorkerTask, path layeredfs.QualifiedPath, content string) {
 	h.t.Helper()
-	if !h.kind.mounted {
+	if !h.kind.mounted || h.kind.system {
 		testutil.FailErr(h.t, "write "+path.Rel, os.WriteFile(filepath.Join(task.WorkspaceRoot, path.Rel), []byte(content), 0o644))
 		return
 	}
@@ -154,7 +167,7 @@ func (h *roundHost) requireFile(task *api.WorkerTask, path layeredfs.QualifiedPa
 	h.t.Helper()
 	var got []byte
 	var err error
-	if h.kind.mounted {
+	if h.kind.mounted && !h.kind.system {
 		got, err = h.liveView(task.WorkspaceRoot).Core.ReadFile(path)
 	} else {
 		got, err = os.ReadFile(filepath.Join(task.WorkspaceRoot, path.Rel))
