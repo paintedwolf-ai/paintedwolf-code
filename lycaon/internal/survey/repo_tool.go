@@ -56,6 +56,7 @@ type RepoResponse struct {
 	Altitude         string          `json:"altitude,omitempty"`
 	Resolution       string          `json:"resolution,omitempty"`
 	InventoryState   string          `json:"inventory_state,omitempty"`
+	InventoryError   string          `json:"inventory_error,omitempty"`
 	EntriesExamined  int             `json:"entries_examined,omitempty"`
 	InventoryEntries int             `json:"inventory_entries,omitempty"`
 	Groups           int             `json:"groups,omitempty"`
@@ -154,6 +155,7 @@ func buildRepoResponse(result *RunResult) RepoResponse {
 		Altitude:         result.Coverage.Altitude,
 		Resolution:       result.Coverage.Resolution,
 		InventoryState:   result.Coverage.InventoryState,
+		InventoryError:   result.Coverage.InventoryError,
 		EntriesExamined:  result.Coverage.EntriesExamined,
 		InventoryEntries: result.Coverage.InventoryEntries,
 		Groups:           result.Coverage.Groups,

@@ -3,6 +3,7 @@ package coordinationrecords
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -156,51 +157,49 @@ func (d Deps) reviewSubjectPermitted(s ReviewSubjectRecord) bool {
 	return d.ReviewAssignments[assignID]
 }
 
-// hasVisibleRoot requires a positive root binding against VisibleRoots.
-func (d Deps) hasVisibleRoot(rootID string) bool {
-	rootID = strings.TrimSpace(rootID)
-	if rootID == "" || d.VisibleRoots == nil {
+// reviewPathInReach reports whether a bound path is in a folder in reach. A path
+// that several tasks or scans share is out of reach when one of their folders
+// is. With no folder recorded, nothing says that it is out of reach.
+func (d Deps) reviewPathInReach(p ReviewPath) bool {
+	if p.Withheld {
 		return false
 	}
-	return d.VisibleRoots[rootID]
+	if p.RootID != "" {
+		return d.VisibleRoots[p.RootID]
+	}
+	return !slices.ContainsFunc(p.Folders, func(folder string) bool { return !d.VisibleRoots[folder] })
 }
 
 func (d Deps) projectAuthorizedFacts(facts []ReviewSubjectFact) []ReviewSubjectFact {
 	out := make([]ReviewSubjectFact, 0, len(facts))
 	for _, f := range facts {
-		hasPath := strings.TrimSpace(f.Path) != ""
-		hasRoot := strings.TrimSpace(f.RootID) != ""
-		if hasPath || hasRoot {
-			// Path-bearing or root-scoped facts require a positive visible root binding.
-			if !d.hasVisibleRoot(f.RootID) {
-				continue
-			}
+		if d.reviewPathInReach(f.ReviewPath) {
+			out = append(out, f)
 		}
-		// Legitimate rootless facts (both Path and RootID empty) are preserved.
-		out = append(out, f)
 	}
 	return out
 }
 
 func (d Deps) projectAuthorizedCandidate(c ReviewSubjectCandidate) ReviewSubjectCandidate {
 	out := ReviewSubjectCandidate{Revision: c.Revision, Summary: c.Summary, Items: nil}
-	redacted := false
 	for _, item := range c.Items {
-		hasPath := strings.TrimSpace(item.Path) != ""
-		hasRoot := strings.TrimSpace(item.RootID) != ""
-		if hasPath || hasRoot {
-			if !d.hasVisibleRoot(item.RootID) {
-				redacted = true
-				continue
-			}
+		if d.reviewPathInReach(item.ReviewPath) {
+			out.Items = append(out.Items, item)
 		}
-		out.Items = append(out.Items, item)
 	}
 	// Never carry an opaque summary across partial redaction.
-	if redacted {
+	if len(out.Items) < len(c.Items) {
 		out.Summary = ""
 	}
 	return out
+}
+
+// placedPath names a path with its folder, or alone when that is not recorded.
+func placedPath(rootID, path string) string {
+	if rootID == "" {
+		return path
+	}
+	return rootID + ":" + path
 }
 
 func renderSubject(facts []ReviewSubjectFact, candidate ReviewSubjectCandidate) string {
@@ -210,14 +209,14 @@ func renderSubject(facts []ReviewSubjectFact, candidate ReviewSubjectCandidate) 
 	}
 	for _, f := range facts {
 		if f.Path != "" {
-			lines = append(lines, fmt.Sprintf("%s:%s (%s)", f.RootID, f.Path, f.Kind))
+			lines = append(lines, fmt.Sprintf("%s (%s)", placedPath(f.RootID, f.Path), f.Kind))
 		} else if f.Detail != "" {
 			lines = append(lines, f.Detail)
 		}
 	}
 	for _, item := range candidate.Items {
 		if item.Path != "" {
-			lines = append(lines, fmt.Sprintf("%s:%s", item.RootID, item.Path))
+			lines = append(lines, placedPath(item.RootID, item.Path))
 		}
 	}
 	return strings.Join(lines, "\n")
