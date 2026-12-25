@@ -119,6 +119,7 @@ func sendHandoff(h handoff, fd int) error {
 // sandbox's socket calls.
 type supervisor struct {
 	control     *os.File
+	fs          Filesystem
 	network     Network
 	socketRefs  *socketReferences
 	credentials *linuxbus.CredentialReadPool
@@ -144,7 +145,7 @@ type supervisor struct {
 	beforeSocketConnect func()
 }
 
-func newSupervisor(control *os.File, network Network, refusals io.Writer) (*supervisor, error) {
+func newSupervisor(control *os.File, fs Filesystem, network Network, refusals io.Writer) (*supervisor, error) {
 	refs, err := retainSocketReferences(network)
 	if err != nil {
 		return nil, err
@@ -161,7 +162,7 @@ func newSupervisor(control *os.File, network Network, refusals io.Writer) (*supe
 	return &supervisor{
 		credentials: credentials,
 		socketRefs:  refs,
-		control:     control, network: network, factory: factory,
+		control:     control, fs: fs, network: network, factory: factory,
 		relays: newDatagramRelays(network, factory), host: newHostSockets(),
 		refusals: &refusalLines{w: refusals}, targets: newTargetHandles(),
 		beforeSocketConnect: loadSocketConnectPauseHook(),

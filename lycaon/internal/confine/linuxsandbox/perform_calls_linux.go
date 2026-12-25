@@ -243,10 +243,10 @@ func errnoResult(err error) pathResult {
 // readableHandle exchanges a path handle for one that also reads. The kernel
 // gives a caller no path handle that another process opened. A folder or file
 // serves the same uses through a readable one. This process opens it under the
-// caller's own mounts and Landlock rules, so what the caller may not read is
-// refused here too. For anything else openat2 answers as on a kernel that
-// lacks it.
-func readableHandle(fd int) (int, error) {
+// caller's own mounts and Landlock rules, and refuses read-denied locations so
+// a late-appearing protected folder cannot be opened for listing either. For
+// anything else openat2 answers as on a kernel that lacks it.
+func (f creationFloors) readableHandle(fd int) (int, error) {
 	defer func() { _ = unix.Close(fd) }()
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
@@ -254,6 +254,13 @@ func readableHandle(fd int) (int, error) {
 	}
 	if kind := st.Mode & unix.S_IFMT; kind != unix.S_IFDIR && kind != unix.S_IFREG {
 		return -1, unix.ENOSYS
+	}
+	where, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
+	if err != nil {
+		return -1, err
+	}
+	if f.hidesReadPath(where) {
+		return -1, unix.EACCES
 	}
 	return unix.Open("/proc/self/fd/"+strconv.Itoa(fd), unix.O_RDONLY|unix.O_CLOEXEC, 0)
 }
@@ -265,7 +272,7 @@ func (f creationFloors) open(dirfd int, call pathCall) (pathResult, int) {
 		// An openat2 that neither creates nor writes is the caller's own open.
 		fd, err := unix.Openat2(dirfd, call.Path, &how)
 		if err == nil && call.Flags&unix.O_PATH != 0 {
-			fd, err = readableHandle(fd)
+			fd, err = f.readableHandle(fd)
 		}
 		return errnoResult(err), fd
 	}

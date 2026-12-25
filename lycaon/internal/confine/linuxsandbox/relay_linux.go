@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -85,7 +86,9 @@ func Relaunch(self string, args []string, plan []byte, network Network, marker, 
 	if refusals != nil {
 		lines = refusals
 	}
-	sup, err := newSupervisor(control, network, lines)
+	var parsed Plan
+	_ = json.Unmarshal(plan, &parsed)
+	sup, err := newSupervisor(control, parsed.Filesystem, network, lines)
 	if err != nil {
 		_ = read.Close()
 		_ = write.Close()
