@@ -68,7 +68,7 @@ func TestServeRecoveryRunsHealthyChatAlongsideUnreadableAndSealedPrompts(t *test
 			_, err := seed.ExecContext(t.Context(),
 				`INSERT INTO prompt_submissions (id, session_id, project_id, input_digest, input_json, status, origin, submitted_by, admission_seq, created_at)
 				 VALUES (?, ?, ?, ?, ?, 'queued', 'user', ?, 1, ?)`,
-				tc.submissionID, tc.sessionID, testdbseed.DefaultProjectID, tc.submissionID, tc.inputJSON, testutil.HostOwner().ID, now,
+				tc.submissionID, tc.sessionID, testdbseed.DefaultProjectID, tc.submissionID, tc.inputJSON, testdbseed.OwnerID(t, seed), now,
 			)
 			testutil.FailErr(t, "seed "+tc.submissionID, err)
 		}
