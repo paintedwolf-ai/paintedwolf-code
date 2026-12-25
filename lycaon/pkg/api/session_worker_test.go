@@ -87,7 +87,7 @@ func TestReviewSettlementRequiresClosedOverlay(t *testing.T) {
 			}
 			stale := task
 			stale.Status = status
-			if WorkerTaskOverlayOpen(&stale) || WorkerReviewSucceeded(stale) {
+			if WorkerTaskOverlayOpen(&stale) != wantOpen || WorkerReviewSucceeded(stale) {
 				t.Errorf("stale grade on %q with merge %q changed settlement", status, merge)
 			}
 		}

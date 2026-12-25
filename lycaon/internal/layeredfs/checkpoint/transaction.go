@@ -188,6 +188,38 @@ func RecoverTransaction(ctx context.Context, cfg TransactionConfig) (found bool,
 	return true, newTransaction(cfg, journal).rollback(ctx)
 }
 
+// TransactionRemains is what an interrupted promotion left in its targets.
+type TransactionRemains struct {
+	// Blocked says why rollback would refuse. It is nil when rollback can run.
+	Blocked error
+	// Changed holds the absolute paths of files that are not known to be in
+	// their state from before the promotion.
+	Changed []string
+}
+
+// InspectTransaction reports on the promotion a crash left in cfg.Dir and
+// changes nothing.
+func InspectTransaction(cfg TransactionConfig) TransactionRemains {
+	journal, found, err := newTransaction(cfg, transactionJournal{}).loadJournal()
+	if !found || (err == nil && journal.Phase == transactionPhasePrepared) {
+		return TransactionRemains{Blocked: err}
+	}
+	txn := newTransaction(cfg, journal)
+	defer txn.targets.releaseRoots()
+	if err == nil {
+		err = txn.validateTargets(journal)
+	}
+	remains := TransactionRemains{Blocked: err}
+	for _, target := range journal.Targets {
+		current, err := txn.captureTarget(target.Path)
+		if err == nil && (current.Kind == layeredfs.EntryDirectory || sameTarget(current, target.Before)) {
+			continue
+		}
+		remains.Changed = append(remains.Changed, filepath.Join(journal.Roots[target.Path.RootID].Path, target.Path.Rel))
+	}
+	return remains
+}
+
 // ReadTransactionID names the promotion recorded in dir, for settlement against its commit fact.
 func ReadTransactionID(dir string) (string, bool, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, transactionJournalName))

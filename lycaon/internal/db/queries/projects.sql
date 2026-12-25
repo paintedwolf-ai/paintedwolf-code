@@ -119,11 +119,11 @@ SELECT (
             'complete', 'failed', 'canceled'
             -- codegen:WorkerStatus.terminal:end
         )
-        OR (status = 'complete' AND merge_status IN (
+        OR merge_status IN (
             -- codegen:WorkerMergeStatus.in_flight:start
             'pending', 'applying', 'rebasing'
             -- codegen:WorkerMergeStatus.in_flight:end
-        ))
+        )
       )
 ) AS count;
 
@@ -201,11 +201,11 @@ SELECT (
             'complete', 'failed', 'canceled'
             -- codegen:WorkerStatus.terminal:end
         )
-        OR (status = 'complete' AND merge_status IN (
+        OR merge_status IN (
             -- codegen:WorkerMergeStatus.in_flight:start
             'pending', 'applying', 'rebasing'
             -- codegen:WorkerMergeStatus.in_flight:end
-        ))
+        )
       )
 ) AS count;
 
@@ -223,20 +223,20 @@ WHERE id = ? AND project_id = ? AND kind = 'draft';
 INSERT INTO project_promotions (
     project_id, root_id, source_path, destination_path, stage_path,
     reservation_path, init_git, phase, source_sha256, manifest_sha256,
-    created_at, updated_at, draft_identity, draft_moved, recovery_code
-) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', '', '', ?, ?, '', 0, '');
+    created_at, updated_at, destination_identity, recovery_code
+) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', '', '', ?, ?, '', '');
 
 -- name: GetProjectPromotion :one
 SELECT project_id, root_id, source_path, destination_path, stage_path,
        reservation_path, init_git, phase, source_sha256, manifest_sha256,
-       created_at, updated_at, draft_identity, draft_moved, recovery_code
+       created_at, updated_at, destination_identity, recovery_code
 FROM project_promotions
 WHERE project_id = ?;
 
 -- name: ListProjectPromotions :many
 SELECT project_id, root_id, source_path, destination_path, stage_path,
        reservation_path, init_git, phase, source_sha256, manifest_sha256,
-       created_at, updated_at, draft_identity, draft_moved, recovery_code
+       created_at, updated_at, destination_identity, recovery_code
 FROM project_promotions
 ORDER BY created_at;
 
@@ -245,15 +245,10 @@ UPDATE project_promotions
 SET phase = ?, source_sha256 = ?, manifest_sha256 = ?, recovery_code = ?, updated_at = ?
 WHERE project_id = ? AND phase = ?;
 
--- name: RecordProjectPromotionDraftIdentity :execrows
+-- name: CommitProjectPromotion :execrows
 UPDATE project_promotions
-SET draft_identity = ?, updated_at = ?
-WHERE project_id = ? AND phase = 'committed' AND draft_identity = '' AND draft_moved = 0;
-
--- name: MarkProjectPromotionDraftMoved :execrows
-UPDATE project_promotions
-SET draft_moved = 1, updated_at = ?
-WHERE project_id = ? AND phase = 'committed' AND draft_identity != '' AND draft_moved = 0;
+SET phase = 'committed', destination_identity = ?, recovery_code = '', updated_at = ?
+WHERE project_id = ? AND phase = 'installed';
 
 -- name: DeleteProjectPromotion :exec
 DELETE FROM project_promotions

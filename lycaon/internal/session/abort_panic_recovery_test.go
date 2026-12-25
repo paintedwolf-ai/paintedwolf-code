@@ -34,6 +34,10 @@ func (panicSessionWorkerAbort) AbortAllWorkers(context.Context, string, string, 
 	panic("boom: worker abort panicked")
 }
 
+func (p panicSessionWorkerAbort) AbortWorkersForProject(ctx context.Context, projectID, reason string) error {
+	return p.AbortWorkersForRoot(ctx, projectID, "", nil, reason)
+}
+
 func (panicSessionWorkerAbort) AbortWorkersForRoot(context.Context, string, string, []projectroot.RootRef, string) error {
 	return nil
 }
@@ -220,6 +224,10 @@ func TestAbortRetainsAddressedQueuedTurn(t *testing.T) {
 	if running.Status != store.PromptSubmissionInterrupted {
 		t.Fatalf("running receipt status = %q, want interrupted", running.Status)
 	}
+}
+
+func (s *stubSessionWorkerAbort) AbortWorkersForProject(ctx context.Context, projectID, reason string) error {
+	return s.AbortWorkersForRoot(ctx, projectID, "", nil, reason)
 }
 
 func (s *stubSessionWorkerAbort) AbortWorkersForRoot(_ context.Context, _, _ string, _ []projectroot.RootRef, _ string) error {

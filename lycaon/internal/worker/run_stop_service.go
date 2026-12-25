@@ -47,7 +47,7 @@ func (s *RunStopService) CancelWorkersByRunID(ctx context.Context, runID, reason
 		return nil
 	}
 	tasks, err := s.Tasks.ListByWorkflowRunID(context.WithoutCancel(ctx), runID,
-		api.WorkerStatusPending, api.WorkerStatusHeld, api.WorkerStatusRunning, api.WorkerStatusWaiting)
+		api.WorkerStatusUnsettledValues()...)
 	if err != nil {
 		return err
 	}
@@ -166,14 +166,11 @@ func (s *RunStopService) cancelTask(ctx context.Context, task api.WorkerTask, re
 }
 
 func (s *RunStopService) releaseContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	if _, ok := ctx.Deadline(); ok {
-		return ctx, func() {}
-	}
 	timeout := defaultRunStopReleaseTimeout
 	if s != nil && s.ReleaseTimeout > 0 {
 		timeout = s.ReleaseTimeout
 	}
-	return context.WithTimeout(ctx, timeout)
+	return workerReleaseContext(ctx, timeout)
 }
 
 func (s *RunStopService) holdTask(ctx context.Context, task api.WorkerTask, occurrenceID string) error {

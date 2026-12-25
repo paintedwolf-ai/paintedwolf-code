@@ -261,8 +261,11 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 		return err
 	}
 	if err := b.registerRecovery(bootrecovery.Entry{
-		Name: "project-promotions", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
-		Run: b.server.Server.Admin.Project.Promotion.RecoverPromotions,
+		// A save waits for what uses its project, so it asks once the chats and
+		// merges of the last engine are settled.
+		Name: "project-promotions", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
+		After: []string{"session-turns", "worker-merge-applies"},
+		Run:   b.server.Server.Admin.Project.Promotion.RecoverPromotions,
 	}); err != nil {
 		return err
 	}
@@ -324,8 +327,8 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 		return err
 	}
 	editorDocuments := editordoc.New(editorStore, b.storage.SourceLedger, b.storage.SourceLedger.History, b.storage.Projects, documentcore.New)
-	if b.worker.merge != nil {
-		b.worker.merge.Documents = editorDocuments
+	if b.workerRuntime.Merge != nil {
+		b.workerRuntime.Merge.Documents = editorDocuments
 	}
 	b.startup.resources.Track("editor-documents", 86, editorDocuments.Close)
 	if err := b.registerRecovery(bootrecovery.Entry{

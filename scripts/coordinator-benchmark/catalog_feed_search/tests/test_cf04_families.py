@@ -47,7 +47,7 @@ class TestF07RefinedEvidence(unittest.TestCase):
 
                 def detach_root(pid, rid, *, force):
                     self.assertEqual((pid, rid, force), ("project", "detached", True))
-                    return SimpleNamespace(status=409 if defect == "detach rejected" else 204)
+                    return SimpleNamespace(status=409 if defect == "detach rejected" else 200)
 
                 def read_watches(_pid):
                     counts.append(1)
@@ -125,7 +125,7 @@ class TestF07LifecycleEvidence(unittest.TestCase):
                 client.attach_root.return_value = SimpleNamespace(status=201, json_body={"roots": [
                     {"id": "root1", "path": str(work / "other" if defect == "no attributed second root" else second)},
                 ]})
-                client.detach_root.return_value = SimpleNamespace(status=204)
+                client.detach_root.return_value = SimpleNamespace(status=200)
                 root_rows = [{"id": "root0", "watch": {"state": "live"}}]
                 second_rows = root_rows + [{"id": "root1", "watch": {"state": "live"}}]
                 workspace = {"roots": [{"id": "new", "watch": {"state": "live"}}]} if defect == "stale root identity" else {"roots": root_rows}

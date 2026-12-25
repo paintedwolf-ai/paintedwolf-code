@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -37,10 +36,9 @@ func (m *Service) EnqueueRootsChangedKick(ctx context.Context, projectID string,
 		for _, r := range after {
 			remaining[r.ID] = struct{}{}
 		}
-		sessionIDs := m.projectSessionIDs(ctx, projectID)
 		for _, r := range before {
 			if _, ok := remaining[r.ID]; !ok && strings.TrimSpace(r.Path) != "" {
-				_ = m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessionIDs, r.Path, nil, bgprocess.TerminationRootDetached)
+				m.stopLeftoverCommands(ctx, projectID, r.Path)
 			}
 		}
 	}

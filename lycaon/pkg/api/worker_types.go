@@ -297,6 +297,9 @@ type OverlayRejectOutcome struct {
 	Later []string `json:"later_overlay_ids,omitempty"`
 	// Orphaned names the stacked results the rejection orphaned.
 	Orphaned []string `json:"orphaned_overlay_ids,omitempty"`
+	// MergedFiles names files that an interrupted merge of these changes left
+	// changed and that could not be restored.
+	MergedFiles []string `json:"merged_files,omitempty"`
 }
 
 // WorkspaceNotClonableReason says why a worker branch cannot clone its source.
@@ -433,9 +436,10 @@ func ValidateWorkerMergeStatus(status WorkerMergeStatus) error {
 	return fmt.Errorf("unknown worker merge status %q", status)
 }
 
-// WorkerTaskOverlayOpen reports write workers whose branch changes are not yet on primary.
+// WorkerTaskOverlayOpen reports a worker's change whose merge has not ended,
+// whatever became of the worker.
 func WorkerTaskOverlayOpen(task *WorkerTask) bool {
-	if task == nil || task.Status != WorkerStatusComplete {
+	if task == nil {
 		return false
 	}
 	// Omitted means no overlay. An unfamiliar nonempty phase is not proof

@@ -46,6 +46,7 @@ export type ClientNoticeKind =
   | "project_removal_unconfirmed"
   | "provider_check_unfinished"
   | "readiness_recheck_failed"
+  | "removal_left_merged_files"
   | "session_create_failed"
   | "session_load_failed"
   | "standing_watch_disabled"
@@ -225,6 +226,11 @@ export const CLIENT_NOTICES: Readonly<Record<ClientNoticeKind, ClientNoticeCopy>
   readiness_recheck_failed: {
     title: "Could not check again",
     message: "The app could not verify whether this issue has changed.",
+    scope: "app",
+  },
+  removal_left_merged_files: {
+    title: "Files changed by an interrupted merge",
+    message: "An interrupted merge was changing files that cannot be restored.",
     scope: "app",
   },
   session_create_failed: {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -138,6 +139,28 @@ func recoverPromoteTransaction(ctx context.Context, dataDir, jobID string, promo
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(task, promote.Roots),
 	})
 	return shipped || found, err
+}
+
+// inspectPromoteTransaction reports, for both kinds of journal, what a crash
+// left for this job. It changes nothing.
+func inspectPromoteTransaction(dataDir, jobID string, promote PromoteRoots, task *api.WorkerTask) checkpoint.TransactionRemains {
+	shipped := inspectShippedPromoteJournal(dataDir, jobID, promote, task)
+	current := checkpoint.InspectTransaction(checkpoint.TransactionConfig{
+		Dir:                   promoteTransactionDir(dataDir, jobID),
+		AuthorizedRootGitDirs: authorizedPromoteGitDirs(task, promote.Roots),
+	})
+	return checkpoint.TransactionRemains{
+		Blocked: errors.Join(shipped.Blocked, current.Blocked),
+		Changed: idset.UnionSorted(shipped.Changed, current.Changed),
+	}
+}
+
+// removePromoteRecords drops the journals of a job whose end is recorded.
+func removePromoteRecords(dataDir, jobID string) error {
+	return errors.Join(
+		checkpoint.RemoveTransactionRecord(promoteTransactionDir(dataDir, jobID)),
+		removeShippedPromoteJournal(shippedPromoteJournalPath(dataDir, jobID)),
+	)
 }
 
 func promoteStateMatches(exists bool, mode os.FileMode, content []byte, wantExists bool, wantMode os.FileMode, wantSHA string) bool {

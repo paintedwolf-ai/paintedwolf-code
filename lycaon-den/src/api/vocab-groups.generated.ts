@@ -1854,7 +1854,8 @@ export function isWorkerMergeStatus(value: string | undefined): value is WorkerM
 
 /**
  * in_flight: The overlay still has a merge to run or one under way, so its
- * project is busy and the overlay stays live.
+ * project is busy and the overlay stays live, whatever became of its worker.
+ * This is what an open change means.
  */
 export function isWorkerMergeStatusInFlight(value: string | undefined): boolean {
   return isWorkerMergeStatus(value) && (WORKER_MERGE_STATUS_GROUPS[value] as readonly WorkerMergeStatusGroup[]).includes("in_flight");

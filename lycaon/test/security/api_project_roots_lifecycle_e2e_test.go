@@ -45,7 +45,7 @@ func TestDetachThenReadDenied(t *testing.T) {
 	req := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+project.ID+"/roots/"+rootID, nil)
 	w := httptest.NewRecorder()
 	h.Server.ServeHTTP(w, req)
-	if w.Code != http.StatusNoContent {
+	if w.Code != http.StatusOK {
 		t.Fatalf("detach status = %d body = %s", w.Code, w.Body.String())
 	}
 

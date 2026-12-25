@@ -81,16 +81,16 @@ func TestDetachRootRemovesDetachedWatcherAndKeepsSurvivorLive(t *testing.T) {
 	req := contractfixture.NewAuthedRequest(http.MethodDelete, "/v1/projects/"+p.ID+"/roots/"+detachedID, nil)
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNoContent {
+	if rec.Code != http.StatusOK {
 		t.Fatalf("detach status = %d body = %s", rec.Code, rec.Body.String())
 	}
 	contractfixture.DrainBackground(t, srv)
 
 	if cov := repochange.Coverage(detached); cov.Watching {
-		t.Fatalf("detached root still watched after HTTP 204: %+v", cov)
+		t.Fatalf("detached root still watched after its removal: %+v", cov)
 	}
 	if repochange.DirWatched(detached, "nested") {
-		t.Fatal("detached child directory still watched after HTTP 204")
+		t.Fatal("detached child directory still watched after its removal")
 	}
 	if cov := repochange.Coverage(surviving); !cov.Watching || !cov.Complete {
 		t.Fatalf("surviving root coverage disrupted after peer detach: %+v", cov)
@@ -191,7 +191,7 @@ func TestDetachRootPreservesWatchSharedWithAnotherProject(t *testing.T) {
 	req := contractfixture.NewAuthedRequest(http.MethodDelete, "/v1/projects/"+pA.ID+"/roots/"+sharedRootID, nil)
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNoContent {
+	if rec.Code != http.StatusOK {
 		t.Fatalf("detach shared status = %d body = %s", rec.Code, rec.Body.String())
 	}
 	contractfixture.DrainBackground(t, srv)

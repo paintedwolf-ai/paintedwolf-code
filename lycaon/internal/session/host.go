@@ -140,6 +140,17 @@ func (m *Host) LoopbackProvenance() LoopbackProvenanceResolver {
 	return m.loopbackProv
 }
 
+// announceEndedWork tells turn admission when work that kept a project busy has
+// ended, so that a save waiting for it starts. A message can end without a turn,
+// which its state reports. Admission sees the end of a turn and of a chat's round,
+// workers included, by itself.
+func (m *Host) announceEndedWork() {
+	m.Processes.SetCommandEnded(m.Admission.ProjectWorkEnded)
+	m.Chats.SetOnDeleted(m.Admission.ProjectWorkEnded)
+	m.Stops.SetStopped(m.Admission.MaybePromote)
+	m.Runner.SubmissionState.SetChanged(m.Admission.MaybePromote)
+}
+
 // NewHost acquires the session domains and binds their shared resources.
 func NewHost(store *sessionstore.Repositories, modelSources Models, registry tools.ToolRegistry) *Host {
 	client, svc, cfg, tracker := modelSources.Client, modelSources.Provider, modelSources.Limits, modelSources.Cost
@@ -281,10 +292,12 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	m.Coordinator.Loading.SetHostFacts(m.ReaderFacts.HostFacts)
 	m.Workers.Harness = workerharness.New(store.Transcript, store.Evidence, m.Profiles, m.ToolContext, m.Workers.Workspaces, m.Workspace, registry, m.Verification, OverlaySourceProofForWorkspaces(m.Workers.Workspaces))
 	m.Admission.Bind(m.Runner, turnSettlement, m.Submissions)
+	m.announceEndedWork()
 	m.Coordinator.Closeout = closeoutassembly.New(store.Sessions, store.Transcript, store.Evidence, m.Workspace, m.Verification.Evidence)
 	m.Coordinator.Closeout.SetSourceVerification(m.Verification)
-	m.ProjectControl = projectcontrol.New(store.Sessions, store.Transcript, m.Stops, turnStatus, m.Admission, m.Coordinator.Batch, turnInstructions, turnTranscript)
+	m.ProjectControl = projectcontrol.New(store.Sessions, m.Stops, turnStatus, m.Admission, m.Coordinator.Batch, turnInstructions, turnTranscript)
 	m.ProjectControl.SetRootHistory(m.Workspace.RootHistory())
+	m.ProjectControl.SetPrompts(turnSubmissionState)
 	m.Profiles.SetPostureObserver(m.ProjectControl.ObserveSessionPosture)
 	m.Profiles.SetExternalObserver(m.ProjectControl.ObserveSessionCommandExternal)
 	m.Coordinator.Guards = turnguards.New(store.Sessions, m.ToolPolicy, m.Verification, m.Coordinator.Feedback, workerState, m.Workers, m.Workspace, m.Coordinator.Batch, m.Coordinator.ProgressClosure, turnCloseouts, m.Profiles, m.Limits)

@@ -36,10 +36,17 @@ type Failure struct {
 	Message                                string
 	Details                                map[string]any
 	Documents, Sessions, Workers, Overlays int
+	MergedFiles                            []string
 	BackgroundProcesses                    []wire.ProjectBackgroundProcess
 }
 
 func (f *Failure) Error() string { return f.Message }
+
+// Outcome is what a deletion ended that a person has to know.
+type Outcome struct {
+	// MergedFiles names files that interrupted merges left changed.
+	MergedFiles []string
+}
 
 // Owner settles deletion before optional cleanup and never replays interrupted effects.
 type Owner struct {
@@ -50,7 +57,7 @@ type Owner struct {
 	Projects         ProjectReader
 	Extensions       *extensionstate.Owner
 	SuggestionsApply func(project.Project) bool
-	Delete           func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) error
+	Delete           func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) (Outcome, error)
 	Run              func(context.Context, func(context.Context))
 	Store            *Store
 	mu               sync.Mutex
@@ -161,7 +168,9 @@ func (o *Owner) execute(ctx context.Context, projectID string, req wire.ProjectR
 		}
 	}
 	var work db.WorkTally
-	if err := o.Delete(db.WithWorkTally(ctx, &work), projectID, req.Force, func(progress wire.ProjectRemovalProgress) { o.progress(req.OperationID, progress) }); err != nil {
+	outcome, err := o.Delete(db.WithWorkTally(ctx, &work), projectID, req.Force, func(progress wire.ProjectRemovalProgress) { o.progress(req.OperationID, progress) })
+	result.MergedFiles = outcome.MergedFiles
+	if err != nil {
 		slog.WarnContext(ctx, "project removal did not complete", "project_id", projectID, "operation_id", req.OperationID, "err", err)
 		result = o.deletionFailure(receiptCtx, result, err)
 		o.settleManagedFiles(receiptCtx, &result)
@@ -199,6 +208,7 @@ func (o *Owner) deletionFailure(ctx context.Context, result wire.ProjectRemovalR
 		if errors.As(cause, &failure) {
 			result.FailureCode, result.Reason = string(failure.Code), failure.Message
 			result.Documents, result.Sessions, result.Workers, result.Overlays = failure.Documents, failure.Sessions, failure.Workers, failure.Overlays
+			result.MergedFiles = failure.MergedFiles
 			if len(failure.BackgroundProcesses) > 0 {
 				result.BackgroundProcesses = append([]wire.ProjectBackgroundProcess(nil), failure.BackgroundProcesses...)
 			}

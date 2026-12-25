@@ -50,9 +50,9 @@ func fixture(t *testing.T) (*Owner, *registry, string) {
 	id := uuid.NewString()
 	reg := &registry{rows: map[string]*project.Project{id: {ID: id, Name: "Remove me"}}}
 	owner := &Owner{Run: func(ctx context.Context, work func(context.Context)) { work(context.WithoutCancel(ctx)) }, Projects: reg, Extensions: extstatetest.Owner(t), Store: NewStore(testdbfixture.Open(t, "removals.db")), SuggestionsApply: func(project.Project) bool { return true }}
-	owner.Delete = func(_ context.Context, id string, _ bool, _ func(wire.ProjectRemovalProgress)) error {
+	owner.Delete = func(_ context.Context, id string, _ bool, _ func(wire.ProjectRemovalProgress)) (Outcome, error) {
 		delete(reg.rows, id)
-		return nil
+		return Outcome{}, nil
 	}
 	return owner, reg, id
 }
@@ -151,8 +151,8 @@ func TestAssessmentRetainsDeclaredReferences(t *testing.T) {
 func TestFailedDeletionKeepsExtensions(t *testing.T) {
 	o, _, id := fixture(t)
 	install(t, o, id, "acme/one")
-	o.Delete = func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) error {
-		return &Failure{Code: "root_busy", Message: "busy", Documents: 2}
+	o.Delete = func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) (Outcome, error) {
+		return Outcome{}, &Failure{Code: "root_busy", Message: "busy", Documents: 2}
 	}
 	req := review(t, o, id, "acme/one")
 	result, err := o.Remove(t.Context(), id, req)
@@ -174,9 +174,9 @@ func TestRemovalBatchAndExactRetry(t *testing.T) {
 	}
 	assertInstalled(t, o, "acme/one", false)
 	assertInstalled(t, o, "acme/two", false)
-	o.Delete = func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) error {
+	o.Delete = func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) (Outcome, error) {
 		t.Fatal("retry repeated deletion")
-		return nil
+		return Outcome{}, nil
 	}
 	replay, err := o.Remove(t.Context(), id, req)
 	testutil.FailErr(t, "replay", err)
@@ -200,10 +200,10 @@ func TestEvidenceChangesBeforeAndDuringDeletion(t *testing.T) {
 				suggestion(t, p, "format: 1\nsuggest:\n  - id: acme/one\n    source: https://example.com/one.git\n")
 			}
 			if during {
-				o.Delete = func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) error {
+				o.Delete = func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) (Outcome, error) {
 					delete(reg.rows, id)
 					change()
-					return nil
+					return Outcome{}, nil
 				}
 			} else {
 				change()
@@ -269,10 +269,10 @@ func TestDeviceMutationAfterDeleteRetainsExtensions(t *testing.T) {
 	o, reg, id := fixture(t)
 	install(t, o, id, "acme/one")
 	req := review(t, o, id, "acme/one")
-	o.Delete = func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) error {
+	o.Delete = func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) (Outcome, error) {
 		delete(reg.rows, id)
 		extstatetest.Apply(t, o.Extensions, extstatetest.DeviceScope(), extensionstate.SetPackEnabledOp{PackID: "acme/one", Enabled: false})
-		return nil
+		return Outcome{}, nil
 	}
 	result, err := o.Remove(t.Context(), id, req)
 	testutil.FailErr(t, "remove", err)
@@ -287,12 +287,12 @@ func TestDuplicateConcurrentRequestExecutesOnce(t *testing.T) {
 	req := wire.ProjectRemovalRequest{OperationID: uuid.NewString()}
 	entered, release := make(chan struct{}), make(chan struct{})
 	calls := 0
-	o.Delete = func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) error {
+	o.Delete = func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) (Outcome, error) {
 		calls++
 		close(entered)
 		<-release
 		delete(reg.rows, id)
-		return nil
+		return Outcome{}, nil
 	}
 	type outcome struct {
 		result wire.ProjectRemovalResult
@@ -321,11 +321,11 @@ func TestSecondOperationWhileRunningIsRefused(t *testing.T) {
 	o.Run = func(ctx context.Context, work func(context.Context)) {
 		go func() { defer close(done); work(context.WithoutCancel(ctx)) }()
 	}
-	o.Delete = func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) error {
+	o.Delete = func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) (Outcome, error) {
 		close(entered)
 		<-release
 		delete(reg.rows, id)
-		return nil
+		return Outcome{}, nil
 	}
 	first := wire.ProjectRemovalRequest{OperationID: uuid.NewString()}
 	accepted, err := o.Remove(t.Context(), id, first)

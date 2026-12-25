@@ -51,6 +51,7 @@ type Service struct {
 	nudges       Nudges
 	watches      *watch.Store
 	database     db.Handle
+	commandEnded func(ctx context.Context, projectID string)
 }
 
 func New(database db.Handle, sessions Sessions, verification Verification, policy ToolPolicy, guidance Guidance) *Service {
@@ -72,6 +73,11 @@ func (s *Service) observe(ctx context.Context, sessionID, handle string) {
 	`, sessionID, strings.TrimSpace(handle)); err != nil {
 		slog.ErrorContext(ctx, "observe command completion", "session_id", sessionID, "handle", handle, "err", err)
 	}
+}
+
+// SetCommandEnded sets what hears the project of every visible command that ended.
+func (s *Service) SetCommandEnded(fn func(ctx context.Context, projectID string)) {
+	s.commandEnded = fn
 }
 
 func (s *Service) SetLoop(waits Waits, nudges Nudges) { s.waits, s.nudges = waits, nudges }

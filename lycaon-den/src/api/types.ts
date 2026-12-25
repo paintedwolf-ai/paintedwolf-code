@@ -14781,10 +14781,15 @@ export interface components {
             /** @enum {string} */
             phase: "queued" | "staged" | "installed" | "committed";
             /**
-             * @description Typed recovery state when a promotion step stopped and kept its phase.
+             * @description Typed reason why the promotion stopped and kept its phase.
              * @enum {string}
              */
-            recovery_code?: "draft_changed" | "destination_not_empty" | "cleanup_failed" | "removal_conflict" | "step_failed";
+            recovery_code?: "draft_changed" | "destination_not_empty" | "cleanup_failed" | "step_failed" | "store_failed";
+            /**
+             * @description What the save waits for while the project is in use.
+             * @enum {string}
+             */
+            waiting_for?: "chat" | "worker" | "changes" | "command" | "in_use";
             /** Format: date-time */
             updated_at: string;
         };
@@ -14924,6 +14929,8 @@ export interface components {
             sessions: number;
             workers: number;
             overlays: number;
+            /** @description Files that an interrupted merge left changed and that cannot be restored, named by their folder. The removal leaves them as they are. */
+            merged_files?: string[];
             /** @description Running background commands in this project that blocked an unforced removal. */
             background_processes?: components["schemas"]["ProjectBackgroundProcess"][];
         };
@@ -15072,6 +15079,11 @@ export interface components {
             root_path: string;
             /** @description Initialise a git repository in the staged workspace before installation. */
             init_git?: boolean;
+        };
+        ProjectRootRemovalResult: {
+            project: components["schemas"]["Project"];
+            /** @description Files that an interrupted merge left changed and that cannot be restored, named by their folder. The removal leaves them as they are. */
+            merged_files: string[];
         };
         UpdateProjectRootRequest: {
             is_primary?: boolean;
@@ -23910,7 +23922,7 @@ export interface operations {
     detachProjectRoot: {
         parameters: {
             query?: {
-                /** @description When true, cancel in-flight dependents then detach; otherwise bound work refuses the detach with root_busy. */
+                /** @description When true, cancel in-flight dependents then detach; otherwise bound work refuses the detach with root_busy. The folder stays when some of that work does not end. */
                 force?: boolean;
             };
             header?: never;
@@ -23923,17 +23935,19 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Root detached */
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ProjectRootRemovalResult"];
+                };
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Folder has in-flight dependents (root_busy) */
+            /** @description Folder has in-flight dependents, or a forced removal could not end them all (root_busy) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -36118,6 +36132,7 @@ export type ManagedSecretRevealChallenge = components["schemas"]["ManagedSecretR
 export type CompleteManagedSecretRevealRequest = components["schemas"]["CompleteManagedSecretRevealRequest"];
 export type ManagedSecretRevealResponse = components["schemas"]["ManagedSecretRevealResponse"];
 export type PromoteProjectRequest = components["schemas"]["PromoteProjectRequest"];
+export type ProjectRootRemovalResult = components["schemas"]["ProjectRootRemovalResult"];
 export type UpdateProjectRootRequest = components["schemas"]["UpdateProjectRootRequest"];
 export type SourceOperationState = components["schemas"]["SourceOperationState"];
 export type SourceOperationPhase = components["schemas"]["SourceOperationPhase"];

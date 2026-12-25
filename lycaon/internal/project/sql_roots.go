@@ -3,7 +3,6 @@ package project
 import (
 	"context"
 	"database/sql"
-	_ "embed"
 	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -56,7 +55,7 @@ func (r *SQLRegistry) attachRootLocked(ctx context.Context, id string, params At
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := r.queries.WithTx(tx)
-	before, err := loadProject(ctx, q, id)
+	before, err := r.loadProject(ctx, q, id)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +77,7 @@ func (r *SQLRegistry) attachRootLocked(ctx context.Context, id string, params At
 	if err := q.BumpProjectRootsGeneration(ctx, id); err != nil {
 		return nil, err
 	}
-	after, err := loadProject(ctx, q, id)
+	after, err := r.loadProject(ctx, q, id)
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +119,7 @@ func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := r.queries.WithTx(tx)
-	before, err := loadProject(ctx, q, id)
+	before, err := r.loadProject(ctx, q, id)
 	if err != nil {
 		return nil, err
 	}
@@ -146,28 +145,28 @@ func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (
 	if err != nil {
 		return nil, err
 	}
+	var blockers int64
+	if len(allRoots) > 1 {
+		blockers, err = q.CountProjectBlockingDependents(ctx, id)
+	} else {
+		blockers, err = q.CountRootBlockingDependents(ctx, db.CountRootBlockingDependentsParams{
+			ProjectID: id,
+			RootID:    db.NullString(rootID),
+		})
+	}
+	if err != nil {
+		return nil, err
+	}
+	// A forced removal discards unsaved edits, never work that still runs.
 	if !forcedLifecycle(ctx) {
-		var blockers int64
-		if len(allRoots) > 1 {
-			if err := tx.QueryRowContext(ctx, rootBlockersSQL, id, id).Scan(&blockers); err != nil {
-				return nil, err
-			}
-		} else {
-			blockers, err = q.CountRootBlockingDependents(ctx, db.CountRootBlockingDependentsParams{
-				ProjectID: id,
-				RootID:    db.NullString(rootID),
-			})
-			if err != nil {
-				return nil, err
-			}
-		}
 		var dirtyDocuments int64
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM editor_documents WHERE project_id = ? AND root_id = ? AND dirty = 1`, id, rootID).Scan(&dirtyDocuments); err != nil {
 			return nil, err
 		}
-		if blockers+dirtyDocuments > 0 {
-			return nil, ErrRootBusy
-		}
+		blockers += dirtyDocuments
+	}
+	if blockers > 0 {
+		return nil, ErrRootBusy
 	}
 	wasPrimary := rootRow.IsPrimary != 0
 	remaining := make([]db.ProjectRoots, 0, len(allRoots)-1)
@@ -223,7 +222,7 @@ func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (
 	if err := q.BumpProjectRootsGeneration(ctx, id); err != nil {
 		return nil, err
 	}
-	after, err := loadProject(ctx, q, id)
+	after, err := r.loadProject(ctx, q, id)
 	if err != nil {
 		return nil, err
 	}
@@ -278,7 +277,7 @@ func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, pa
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := r.queries.WithTx(tx)
-	before, err := loadProject(ctx, q, id)
+	before, err := r.loadProject(ctx, q, id)
 	if err != nil {
 		return nil, err
 	}
@@ -378,7 +377,7 @@ func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, pa
 			return nil, err
 		}
 	}
-	after, err := loadProject(ctx, q, id)
+	after, err := r.loadProject(ctx, q, id)
 	if err != nil {
 		return nil, err
 	}
@@ -518,6 +517,3 @@ func rootsFromRows(rows []db.ProjectRoots) ([]Root, error) {
 	}
 	return out, nil
 }
-
-//go:embed root_blockers.sql
-var rootBlockersSQL string

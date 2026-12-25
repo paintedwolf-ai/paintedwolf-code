@@ -113,7 +113,7 @@ func (f *movedFolder) detach(t *testing.T, p *project.Project, path string) {
 		}
 		rec := httptest.NewRecorder()
 		f.srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodDelete, "/v1/projects/"+p.ID+"/roots/"+root.ID, nil))
-		if rec.Code != http.StatusNoContent {
+		if rec.Code != http.StatusOK {
 			t.Fatalf("detach = %d body = %s", rec.Code, rec.Body.String())
 		}
 		contractfixture.DrainBackground(t, f.srv)

@@ -118,7 +118,7 @@ describe("workspace root detach running commands", () => {
           details: { background_processes: [bg1] },
         }),
       )
-      .mockResolvedValueOnce({ id: "project", roots: [] });
+      .mockResolvedValueOnce({ project: { id: "project", roots: [] }, merged_files: [] });
     seams.listBg
       .mockResolvedValueOnce({ processes: [bg1, bg2] })
       .mockResolvedValueOnce({ processes: [bg1, bg2] });
@@ -152,5 +152,52 @@ describe("workspace root detach running commands", () => {
     seams.confirm.mockReset().mockResolvedValueOnce(false);
     await lifecycle.detachProjectRoot("project", "root-2");
     expect(seams.detachRoot).toHaveBeenCalledTimes(1);
+  });
+
+  it("names what a forced removal left and lets the person try again or stop", async () => {
+    vi.clearAllMocks();
+    const busy = (details: Record<string, unknown>) => new LycaonApiError("Folder is in use", 409, "root_busy", { details });
+    seams.listBg.mockReset().mockResolvedValue({ processes: [] });
+    const upsert = vi.fn();
+    const lifecycle = createRoot((dispose) => {
+      onTestFinished(dispose);
+      return createProjectLifecycle({
+        projects: { byId: () => undefined, upsert, applyPatch: vi.fn() },
+        activeProjectId: () => "project",
+        activeProject: () => null,
+        report: seams.report,
+      });
+    });
+    const attempts = () => seams.detachRoot.mock.calls.map(([, , opts]) => Boolean(opts?.force));
+
+    seams.confirm.mockReset().mockResolvedValue(true);
+    seams.detachRoot.mockReset()
+      .mockRejectedValueOnce(busy({ workers: [{}, {}] }))
+      .mockRejectedValueOnce(busy({ overlays: [{}] }))
+      .mockResolvedValueOnce({ project: { id: "project", roots: [] }, merged_files: [] });
+    await lifecycle.detachProjectRoot("project", "root-2");
+    expect(attempts()).toEqual([false, true, true]);
+    expect(seams.confirm).toHaveBeenCalledTimes(2);
+    expect(seams.confirm.mock.calls[1]?.[0]?.message).toContain("1 unmerged worker result");
+    expect(upsert).toHaveBeenCalledOnce();
+
+    // A question names the files of an interrupted merge; the notice adds only new ones.
+    seams.detachRoot.mockReset()
+      .mockRejectedValueOnce(busy({ overlays: [{}], merged_files: ["asked.txt"] }))
+      .mockResolvedValueOnce({ project: { id: "project", roots: [] }, merged_files: ["asked.txt", "later.txt"] });
+    seams.confirm.mockReset().mockResolvedValue(true);
+    await lifecycle.detachProjectRoot("project", "root-2");
+    expect(upsert).toHaveBeenLastCalledWith({ id: "project", roots: [] });
+    expect(seams.confirm.mock.calls[0]?.[0]?.message).toContain("asked.txt");
+    expect(seams.notify).toHaveBeenCalledOnce();
+    expect(seams.notify.mock.calls[0]?.[0].message).toContain("later.txt");
+    expect(seams.notify.mock.calls[0]?.[0].message).not.toContain("asked.txt");
+
+    upsert.mockClear();
+    seams.confirm.mockReset().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    seams.detachRoot.mockReset().mockRejectedValue(busy({ overlays: [{}] }));
+    await lifecycle.detachProjectRoot("project", "root-2");
+    expect(attempts()).toEqual([false, true]);
+    expect(upsert).not.toHaveBeenCalled();
   });
 });
