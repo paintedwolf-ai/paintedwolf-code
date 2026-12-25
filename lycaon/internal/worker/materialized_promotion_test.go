@@ -496,7 +496,7 @@ func completedWorkerResult(t *testing.T, source string, work func(branch string)
 	if won, err := queue.Complete(ctx, task, api.WorkerResult{Status: "complete"}); err != nil || !won {
 		t.Fatalf("complete: won=%v err=%v", won, err)
 	}
-	return &MergeService{Queue: queue, Branches: queue.Branches, Store: services.Promotions, DataDir: dataDir}, id
+	return &MergeService{Queue: queue.reads, Branches: queue.Branches, Store: services.Promotions, DataDir: dataDir}, id
 }
 
 // The project replaces a folder with a link to another while a worker edits a file in both. Neither
