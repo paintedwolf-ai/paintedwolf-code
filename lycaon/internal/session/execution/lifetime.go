@@ -5,6 +5,7 @@ import (
 
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectliveness"
@@ -16,7 +17,7 @@ import (
 // Lifetime owns prompt exclusion, cancellation, and the project runtime lease.
 type Lifetime struct {
 	scratch         *scratch.Folders
-	processes       interface{ HasRunning(string) bool }
+	processes       *bgprocess.Registry
 	Prompt          promptstate.MutexRegistry
 	Gate            *lifecycle.State
 	promptCancelMu  sync.Mutex
@@ -105,6 +106,6 @@ func (m *Lifetime) Running(sessionID string) bool {
 
 func (m *Lifetime) SetScratch(folders *scratch.Folders) { m.scratch = folders }
 func (m *Lifetime) ScratchFolders() *scratch.Folders    { return m.scratch }
-func (m *Lifetime) SetProcesses(processes interface{ HasRunning(string) bool }) {
+func (m *Lifetime) SetProcesses(processes *bgprocess.Registry) {
 	m.processes = processes
 }

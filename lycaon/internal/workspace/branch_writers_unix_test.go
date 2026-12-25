@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -58,8 +59,8 @@ func TestNobodyWaitsForAnotherFoldersPrograms(t *testing.T) {
 		} {
 			t.Run(end+"/"+name, func(t *testing.T) {
 				manager := newMaterializedManager(t, t.TempDir(), platform.NewSelector(platform.Config{}), nil)
-				folder := func(jobID string) string {
-					binding, err := manager.CreateWorkerWorkspace(t.Context(), materializedSource(t), jobID)
+				folder := func(name enginepaths.BranchName) string {
+					binding, err := manager.CreateWorkerWorkspace(t.Context(), materializedSource(t), name)
 					testutil.FailErr(t, "create a folder", err)
 					return filepath.Clean(binding.Root)
 				}
@@ -80,5 +81,30 @@ func TestNobodyWaitsForAnotherFoldersPrograms(t *testing.T) {
 				testutil.AwaitClosed(t, name, done)
 			})
 		}
+	}
+}
+
+// endsTwice lets somebody else end the same programs while they are being ended.
+type endsTwice struct{ meanwhile func() }
+
+func (p endsTwice) SettleProcesses(ctx context.Context, workerID, viewID string, recorded []adapter.ProcessIdentity) (recovery.ProcessSettlementReceipt, error) {
+	branchPrograms = recovery.RecordedProcessController{}
+	p.meanwhile()
+	return branchPrograms.SettleProcesses(ctx, workerID, viewID, recorded)
+}
+
+// Two may end the programs of one folder at once. Both have ended them.
+func TestAnEndThatSomebodyElseFinishedFirstIsFinished(t *testing.T) {
+	manager := newMaterializedManager(t, t.TempDir(), platform.NewSelector(platform.Config{}), nil)
+	binding, err := manager.CreateWorkerWorkspace(t.Context(), materializedSource(t), "job-ended-twice")
+	testutil.FailErr(t, "create a folder", err)
+	recordCommand(t, binding.Root)
+	defer func(before recovery.ProcessController) { branchPrograms = before }(branchPrograms)
+	branchPrograms = endsTwice{meanwhile: func() {
+		testutil.FailErr(t, "end the programs first", endBranchWriters(t.Context(), binding.Root))
+	}}
+	testutil.FailErr(t, "end the programs second", endBranchWriters(t.Context(), binding.Root))
+	if manager.ProgramsLeft(binding.Root) {
+		t.Error("a program is left although both have ended them")
 	}
 }

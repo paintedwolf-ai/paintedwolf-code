@@ -67,12 +67,12 @@ func TestActiveSandboxBranches(t *testing.T) {
 		{ID: "read-only", Status: api.WorkerStatusRunning, WorkspaceRoot: "/tmp/w5", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}},
 	}
 	got := worker.ActiveSandboxBranches(tasks)
-	for _, id := range []string{"live-run", "await-promote", "w1", "w2"} {
+	for _, id := range []enginepaths.BranchName{"live-run", "await-promote", "w1", "w2"} {
 		if _, ok := got[id]; !ok {
 			t.Fatalf("ActiveSandboxBranches missing %q: %v", id, got)
 		}
 	}
-	for _, id := range []string{"merged", "failed", "read-only", "w3", "w4", "w5"} {
+	for _, id := range []enginepaths.BranchName{"merged", "failed", "read-only", "w3", "w4", "w5"} {
 		if _, ok := got[id]; ok {
 			t.Fatalf("ActiveSandboxBranches should not retain %q: %v", id, got)
 		}

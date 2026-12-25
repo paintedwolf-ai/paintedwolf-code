@@ -41,12 +41,14 @@ func (m *Lifetime) SessionDirectories(ctx context.Context, sess *api.Session) (s
 }
 
 // ReclaimScratch clears every idle session's scratch. A session with a turn in
-// flight or a live process keeps its folder: both can still be writing to it.
+// flight or a live process keeps its folder: both can still be writing to it. A
+// program that could not be ended keeps its folder too, which ErrProgramsLeft says.
 func (m *Lifetime) ReclaimScratch(ctx context.Context) error {
 	if m == nil || m.scratch == nil {
 		return nil
 	}
 	var lookupErrors []error
+	programsLeft := false
 	_, err := m.scratch.Reclaim(ctx, func(name string) (func(), bool) {
 		id, found, err := m.scratch.SessionFor(ctx, name)
 		if errors.Is(err, scratch.ErrMigrationPending) {
@@ -54,6 +56,10 @@ func (m *Lifetime) ReclaimScratch(ctx context.Context) error {
 		}
 		if err != nil {
 			lookupErrors = append(lookupErrors, err)
+			return nil, false
+		}
+		if m.scratch.KeptInUse(name) || found && m.processes != nil && m.processes.Lifecycle.ProgramsLeft(id) {
+			programsLeft = true
 			return nil, false
 		}
 		if found {
@@ -66,6 +72,9 @@ func (m *Lifetime) ReclaimScratch(ctx context.Context) error {
 		}
 		return func() {}, !legacy
 	})
+	if programsLeft {
+		err = errors.Join(err, scratch.ErrProgramsLeft)
+	}
 	return errors.Join(append(lookupErrors, err)...)
 }
 

@@ -19,12 +19,12 @@ import (
 	"github.com/lycaon/lycaon/internal/workspace"
 )
 
-func createBranch(t *testing.T, mgr *workspace.Manager, jobID string) (string, string) {
+func createBranch(t *testing.T, mgr *workspace.Manager, name enginepaths.BranchName) (string, string) {
 	t.Helper()
 	project := t.TempDir()
 	testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(project, "main.go"), []byte("package main\n"), 0o644))
 	roots := []projectroot.RootRef{{ID: "primary", Label: "primary", Path: project, IsPrimary: true}}
-	binding, _, err := mgr.CreateWorkerBranch(context.Background(), roots, "primary", jobID)
+	binding, _, err := mgr.CreateWorkerBranch(context.Background(), roots, "primary", name)
 	testutil.FailErr(t, "create branch", err)
 	return project, binding.Root
 }
@@ -103,7 +103,7 @@ func TestListJobTreesReportsPresenceSizeAndLastUse(t *testing.T) {
 	testutil.FailErr(t, "list", err)
 	byJob := map[string]workspace.JobTree{}
 	for _, tree := range trees {
-		byJob[tree.JobID] = tree
+		byJob[string(tree.Name)] = tree
 	}
 	if len(byJob) != 2 {
 		t.Fatalf("trees = %+v", trees)
@@ -169,7 +169,7 @@ func TestEvictVerifiedCheckpointBranchAndRebuildWithLocalDataInventory(t *testin
 	// Unsealed mutation refuses EvictVerifiedCheckpointBranch.
 	_, err = view.Core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "main.go"}, []byte("package main // unsealed\n"), 0o644)
 	testutil.FailErr(t, "WriteFile unsealed", err)
-	if _, err := workspace.EvictVerifiedCheckpointBranch(t.Context(), root, coord, "job-cp-evict", view.ViewID, view.BackingDir); !errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
+	if _, err := workspace.EvictVerifiedCheckpointBranch(t.Context(), root, coord, view.ViewID, view.BackingDir); !errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
 		t.Fatalf("expected ErrEvictUnsealedWorkRefused, got %v", err)
 	}
 
@@ -178,7 +178,7 @@ func TestEvictVerifiedCheckpointBranchAndRebuildWithLocalDataInventory(t *testin
 	testutil.FailErr(t, "Publish cp-2", err)
 	testutil.FailErr(t, "RecordTransition", coord.RecordTransition("job-cp-evict", view.ViewID, recovery.PhasePublication, recovery.StateCommitted, "cp-2", "publish", nil, false))
 
-	if _, err := workspace.EvictVerifiedCheckpointBranch(t.Context(), root, coord, "job-cp-evict", view.ViewID, view.BackingDir); err != nil {
+	if _, err := workspace.EvictVerifiedCheckpointBranch(t.Context(), root, coord, view.ViewID, view.BackingDir); err != nil {
 		testutil.FailErr(t, "EvictVerifiedCheckpointBranch", err)
 	}
 	recRes, _, err := mgr.RebuildWorkerWorkspaceFromCheckpoint(t.Context(), root, coord, recovery.RecoverRequest{

@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -106,9 +107,16 @@ func TestM14StateReadsMergeAndClaimState(t *testing.T) {
 		"recovering": {Readiness: claim.StateRecoveryRequired},
 		"busy":       {Readiness: claim.StateReady, Command: claim.CommandRunning},
 		"ready":      {Readiness: claim.StateReady, Command: claim.CommandIdle},
+		"held":       {Readiness: claim.StateReady, Command: claim.CommandIdle},
 	}
 	state := workerlane.M14State{
 		Jobs: jobLookup(jobs),
+		RefuseHeld: func(_ context.Context, root string) error {
+			if root == "held" {
+				return workspace.ErrBranchInUse
+			}
+			return nil
+		},
 		BranchState: func(root string) (claim.WorkspaceStateSnapshot, bool) {
 			snap, ok := snaps[root]
 			return snap, ok
@@ -119,7 +127,7 @@ func TestM14StateReadsMergeAndClaimState(t *testing.T) {
 			t.Fatalf("PromotionUnsettled(%s) = %v", job, got)
 		}
 	}
-	for root, want := range map[string][2]bool{"recovering": {true, false}, "busy": {false, true}, "ready": {false, false}, "unknown": {false, false}} {
+	for root, want := range map[string][2]bool{"recovering": {true, false}, "busy": {false, true}, "held": {false, true}, "ready": {false, false}, "unknown": {false, false}} {
 		recovery, holders, _ := state.Readiness(t.Context(), root)
 		if [2]bool{recovery, holders} != want {
 			t.Fatalf("Readiness(%s) = %v %v", root, recovery, holders)

@@ -2,10 +2,12 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/branchretention"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/localdata"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -46,14 +48,14 @@ func (s *LocalData) localDataRegistry() (*localdata.Registry, error) {
 func (s *LocalData) branchRetentionDeps() branchretention.Deps {
 	return branchretention.Deps{
 		BranchRoot: s.workerBranchRoot,
-		Jobs: func(ctx context.Context) (map[string]branchretention.JobState, error) {
+		Jobs: func(ctx context.Context) (map[enginepaths.BranchName]branchretention.JobState, error) {
 			jobs, err := s.branches.ListBranchJobs(ctx)
 			if err != nil {
 				return nil, err
 			}
-			out := make(map[string]branchretention.JobState, len(jobs))
+			out := make(map[enginepaths.BranchName]branchretention.JobState, len(jobs))
 			for _, job := range jobs {
-				out[job.ID] = branchretention.JobState{Sealed: job.Sealed}
+				out[enginepaths.NameBranch(job.ID, 0)] = branchretention.JobState{Sealed: job.Sealed}
 			}
 			return out, nil
 		},
@@ -129,9 +131,13 @@ func (s *LocalData) handleClearLocalData(w http.ResponseWriter, r *http.Request)
 			OK: res.OK,
 		}
 		if !res.OK {
-			s.responses.Logger.WarnContext(r.Context(), "local data bucket clear failed", "bucket", res.ID, "err", res.Error)
+			s.responses.Logger.WarnContext(r.Context(), "local data bucket clear failed", "bucket", res.ID, "err", res.Err)
 			clearRes.Code = wire.ApiErrorCodeInternalError
 			clearRes.Message = "this data could not be cleared"
+			if errors.Is(res.Err, scratch.ErrProgramsLeft) {
+				clearRes.Code = wire.ApiErrorCodeLocalDataInUse
+				clearRes.Message = "some files were kept because a program may still be using them"
+			}
 		}
 		out.Results = append(out.Results, clearRes)
 	}

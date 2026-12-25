@@ -161,7 +161,7 @@ func TestDestroyKeepsTheBranchWhenAViewDoesNotRelease(t *testing.T) {
 			keep := filepath.Join(root, "result.txt")
 			testutil.FailErr(t, "write result", os.WriteFile(keep, []byte("result\n"), 0o644))
 			manager := workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
-			binding := &workspace.Binding{ID: "job-kept", Root: root, Adapter: adp, View: &adapter.PreparedView{ViewID: "view-kept"}}
+			binding := &workspace.Binding{Root: root, Adapter: adp, View: &adapter.PreparedView{ViewID: "view-kept"}}
 
 			if err := manager.DestroyWorkerWorkspace(t.Context(), binding); err == nil {
 				t.Fatal("destroy ignored the failed release")
@@ -177,7 +177,7 @@ func TestDestroyTreatsAViewTheAdapterNoLongerHoldsAsReleased(t *testing.T) {
 	branches := t.TempDir()
 	root := filepath.Join(branches, "project", "job-gone")
 	testutil.FailErr(t, "mkdir branch", os.MkdirAll(root, 0o750))
-	binding := &workspace.Binding{ID: "job-gone", Root: root, Adapter: refusingAdapter{
+	binding := &workspace.Binding{Root: root, Adapter: refusingAdapter{
 		err: &adapter.AdapterError{AdapterID: adapter.AdapterEagerCopy, Op: "release", ReasonCode: adapter.ReasonViewNotFound},
 	}, View: &adapter.PreparedView{ViewID: "view-gone"}}
 	testutil.FailErr(t, "destroy", workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{}).DestroyWorkerWorkspace(t.Context(), binding))

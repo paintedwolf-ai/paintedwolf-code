@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -15,8 +15,8 @@ import (
 
 // Workspaces prepares and evicts workspace branches for a lane.
 type Workspaces interface {
-	CreateWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, viewID string) (*workspace.Binding, workspace.SandboxLayout, error)
-	CreateStackedWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, viewID, parentCheckpointID string) (*workspace.Binding, workspace.SandboxLayout, error)
+	CreateWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID string, name enginepaths.BranchName) (*workspace.Binding, workspace.SandboxLayout, error)
+	CreateStackedWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID string, name enginepaths.BranchName, parentCheckpointID string) (*workspace.Binding, workspace.SandboxLayout, error)
 	EvictWorkerBranch(ctx context.Context, branchRoot string) error
 }
 
@@ -49,7 +49,7 @@ type Service struct {
 	locks      sync.Map
 	// afterBranchCreated is an optional test hook invoked after workspace
 	// branch creation returns and before durable preparation is recorded.
-	afterBranchCreated func(viewID, root string)
+	afterBranchCreated func(name enginepaths.BranchName, root string)
 }
 
 // New returns a lane service.
@@ -173,17 +173,17 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 		return previous, nil
 	}
 	generation := previous.Generation + 1
-	viewID := laneViewID(req.WorkerID, generation)
-	releasePrep, err := workspace.AcquireBranchPreparation(ctx, viewID)
+	name := enginepaths.NameBranch(req.WorkerID, generation)
+	releasePrep, err := workspace.AcquireBranchPreparation(ctx, name)
 	if err != nil {
 		return Binding{}, fmt.Errorf("prepare lane generation %d: %w", generation, err)
 	}
 	defer releasePrep()
 	var binding *workspace.Binding
 	if sel.FromCheckpoint != "" {
-		binding, _, err = s.workspaces.CreateStackedWorkerBranch(ctx, req.Roots, req.ActiveRootID, viewID, sel.FromCheckpoint)
+		binding, _, err = s.workspaces.CreateStackedWorkerBranch(ctx, req.Roots, req.ActiveRootID, name, sel.FromCheckpoint)
 	} else {
-		binding, _, err = s.workspaces.CreateWorkerBranch(ctx, req.Roots, req.ActiveRootID, viewID)
+		binding, _, err = s.workspaces.CreateWorkerBranch(ctx, req.Roots, req.ActiveRootID, name)
 	}
 	if err != nil {
 		return Binding{}, fmt.Errorf("prepare lane generation %d: %w", generation, err)
@@ -192,7 +192,7 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 		return Binding{}, fmt.Errorf("prepare lane generation %d: no branch root", generation)
 	}
 	if s.afterBranchCreated != nil {
-		s.afterBranchCreated(viewID, binding.Root)
+		s.afterBranchCreated(name, binding.Root)
 	}
 	if closed, err := s.isClosed(ctx, req.Actor, req.WorkerID); err != nil {
 		_ = s.workspaces.EvictWorkerBranch(context.WithoutCancel(ctx), binding.Root)
@@ -221,8 +221,4 @@ func (s *Service) current(ctx context.Context, actor workerrecords.Actor, worker
 		return Binding{}, false, err
 	}
 	return Binding{Root: prep.PreparationRef, Generation: prep.BindingGeneration}, true, nil
-}
-
-func laneViewID(workerID string, generation int64) string {
-	return strings.TrimSpace(workerID) + "." + strconv.FormatInt(generation, 10)
 }

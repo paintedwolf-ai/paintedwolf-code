@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -58,12 +59,12 @@ func (f *fakeWorkspaces) create(viewID, parent string) (*workspace.Binding, work
 	return &workspace.Binding{Root: root}, workspace.SandboxLayout{}, nil
 }
 
-func (f *fakeWorkspaces) CreateWorkerBranch(_ context.Context, _ []projectroot.RootRef, _, viewID string) (*workspace.Binding, workspace.SandboxLayout, error) {
-	return f.create(viewID, "")
+func (f *fakeWorkspaces) CreateWorkerBranch(_ context.Context, _ []projectroot.RootRef, _ string, viewID enginepaths.BranchName) (*workspace.Binding, workspace.SandboxLayout, error) {
+	return f.create(string(viewID), "")
 }
 
-func (f *fakeWorkspaces) CreateStackedWorkerBranch(_ context.Context, _ []projectroot.RootRef, _, viewID, parent string) (*workspace.Binding, workspace.SandboxLayout, error) {
-	return f.create(viewID, parent)
+func (f *fakeWorkspaces) CreateStackedWorkerBranch(_ context.Context, _ []projectroot.RootRef, _ string, viewID enginepaths.BranchName, parent string) (*workspace.Binding, workspace.SandboxLayout, error) {
+	return f.create(string(viewID), parent)
 }
 
 func (f *fakeWorkspaces) EvictWorkerBranch(_ context.Context, root string) error {

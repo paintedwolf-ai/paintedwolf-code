@@ -8,6 +8,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/localdata"
 	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -24,8 +25,8 @@ type JobState struct {
 type Deps struct {
 	BranchRoot string
 	// Jobs returns the state of every job that still names a branch tree,
-	// keyed by job id. A tree whose job is unknown is left to reconciliation.
-	Jobs func(ctx context.Context) (map[string]JobState, error)
+	// keyed by its folder. A tree that no job names is left to reconciliation.
+	Jobs func(ctx context.Context) (map[enginepaths.BranchName]JobState, error)
 	// Evict reclaims one tree; it reports workspace.ErrBranchInUse when a
 	// reader holds it, which the sweep treats as "not now".
 	Evict func(ctx context.Context, branchRoot string) error
@@ -68,7 +69,7 @@ func Sweep(ctx context.Context, deps Deps, cfg Config) (Report, error) {
 		}
 		report.Trees++
 		report.AllocatedBytes += tree.AllocatedBytes
-		if state, ok := jobs[tree.JobID]; ok && state.Sealed {
+		if state, ok := jobs[tree.Name]; ok && state.Sealed {
 			candidates = append(candidates, tree)
 		}
 	}
@@ -100,7 +101,7 @@ func Sweep(ctx context.Context, deps Deps, cfg Config) (Report, error) {
 			reason = "budget"
 			report.EvictedBudget++
 		}
-		slog.InfoContext(ctx, "reclaimed worker branch tree", "job_id", tree.JobID,
+		slog.InfoContext(ctx, "reclaimed worker branch tree", "branch", tree.Name,
 			"reason", reason, "allocated_bytes", tree.AllocatedBytes, "last_used", tree.LastUsed)
 	}
 	return report, nil

@@ -286,7 +286,7 @@ func TestRestartReDerivesChangesAndRepositoryState(t *testing.T) {
 	if !found {
 		t.Fatalf("the worker's commit left the checkpoint: refs=%v want %s", manifest.PrivateGit.Refs, commit)
 	}
-	testutil.FailErr(t, "destroy", next.DestroyWorkerWorkspace(t.Context(), &Binding{ID: "job-restart", Root: root}))
+	testutil.FailErr(t, "destroy", next.DestroyWorkerWorkspace(t.Context(), &Binding{Root: root}))
 }
 
 func TestEvictedMaterializedBranchRebuildsFromItsCheckpoint(t *testing.T) {
@@ -311,7 +311,7 @@ func TestEvictedMaterializedBranchRebuildsFromItsCheckpoint(t *testing.T) {
 		}
 	}
 
-	rebuilt, err := mgr.RebuildRecoveredBranch(t.Context(), root, "job-evict")
+	rebuilt, err := mgr.RebuildRecoveredBranch(t.Context(), root)
 	testutil.FailErr(t, "rebuild", err)
 	if !rebuilt {
 		t.Fatal("no rebuild")
@@ -330,7 +330,7 @@ func TestEvictedMaterializedBranchRebuildsFromItsCheckpoint(t *testing.T) {
 	if !handled {
 		t.Fatal("the rebuilt view does not publish")
 	}
-	testutil.FailErr(t, "destroy", mgr.DestroyWorkerWorkspace(t.Context(), &Binding{ID: "job-evict", Root: root}))
+	testutil.FailErr(t, "destroy", mgr.DestroyWorkerWorkspace(t.Context(), &Binding{Root: root}))
 }
 
 func TestCanceledWorkKeepsOnlyWhatChanged(t *testing.T) {
@@ -340,7 +340,7 @@ func TestCanceledWorkKeepsOnlyWhatChanged(t *testing.T) {
 	testutil.FailErr(t, "create", err)
 	testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(binding.Root, "main.go"), []byte("package edited\n"), 0o644))
 	testutil.FailErr(t, "delete", os.Remove(filepath.Join(binding.Root, "gone.go")))
-	testutil.FailErr(t, "retain", mgr.RetainCanceledWork(t.Context(), "job-cancel", binding.Root, "", projectroot.RootRef{ID: projectroot.SingleRootID}))
+	testutil.FailErr(t, "retain", mgr.RetainCanceledWork(t.Context(), binding.Root, "", projectroot.RootRef{ID: projectroot.SingleRootID}))
 	records, err := mgr.recovery.ListInterruptedRecords("job-cancel")
 	testutil.FailErr(t, "list", err)
 	if len(records) != 1 || records[0].UnknownScope || len(records[0].AffectedPaths) != 2 {
@@ -430,27 +430,40 @@ func TestIndexFactsCountACompletelyObservedRoot(t *testing.T) {
 func TestAFolderIsOfferedOnlyWithoutPrograms(t *testing.T) {
 	branches := t.TempDir()
 	first := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
-	for _, known := range []bool{true, false} {
-		binding, err := first.CreateWorkerWorkspace(t.Context(), materializedSource(t), fmt.Sprintf("job-known-%t", known))
-		testutil.FailErr(t, "create", err)
-		if !known {
-			testutil.FailErr(t, "damage the record of its programs", os.WriteFile(branchWritersPath(binding.Root), []byte("{"), 0o600))
-		}
-		releaseBranchClaimState(binding.Root)
-		sharedBranchViews.Delete(filepath.Clean(binding.Root))
-		reports, err := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil).RecoverWorkerViews(t.Context())
-		testutil.FailErr(t, "start the next engine", err)
-		held := slices.ContainsFunc(reports, func(report recovery.WorkerRuntimeReport) bool {
-			return report.WorkerID == binding.ID && !report.Deletable()
-		})
+	offered := func(root string) bool {
 		branchClaimsMu.RLock()
-		_, offered := branchClaimStates[filepath.Clean(binding.Root)]
-		branchClaimsMu.RUnlock()
-		if offered != known || held == known {
-			t.Errorf("programs known %t: the folder is offered %t and its worker held %t", known, offered, held)
-		}
-		if !first.ProgramsLeft(binding.ID, binding.Root) != known {
-			t.Errorf("programs known %t: the worker's record says otherwise", known)
+		defer branchClaimsMu.RUnlock()
+		_, known := branchClaimStates[filepath.Clean(root)]
+		return known
+	}
+	for _, known := range []bool{true, false} {
+		for generation := range int64(2) {
+			name := enginepaths.NameBranch(fmt.Sprintf("known-%t", known), generation)
+			binding, err := first.CreateWorkerWorkspace(t.Context(), materializedSource(t), name)
+			testutil.FailErr(t, "create", err)
+			if !known {
+				testutil.FailErr(t, "damage the record of its programs", os.WriteFile(branchWritersPath(binding.Root), []byte("{"), 0o600))
+			}
+			releaseBranchClaimState(binding.Root)
+			sharedBranchViews.Delete(filepath.Clean(binding.Root))
+			reports, err := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil).RecoverWorkerViews(t.Context())
+			testutil.FailErr(t, "start the next engine", err)
+			held := slices.ContainsFunc(reports, func(report recovery.WorkerRuntimeReport) bool {
+				return report.Branch == binding.ID && !report.Deletable()
+			})
+			if offered(binding.Root) != known || held == known || RefuseHeldBranch(t.Context(), binding.Root) == nil != known {
+				t.Errorf("%s: the folder is offered %t and held %t", name, offered(binding.Root), held)
+			}
+			if !first.ProgramsLeft(binding.Root) != known {
+				t.Errorf("%s: the folder's record says otherwise", name)
+			}
+			if !known {
+				testutil.FailErr(t, "mend the record", os.WriteFile(branchWritersPath(binding.Root), []byte("[]"), 0o600))
+				testutil.FailErr(t, "ask for the folder again", RefuseHeldBranch(t.Context(), binding.Root))
+				if !offered(binding.Root) {
+					t.Errorf("%s: the folder is not offered although nobody is left", name)
+				}
+			}
 		}
 	}
 }

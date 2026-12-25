@@ -11,12 +11,16 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 )
+
+// ErrProgramsLeft reports a folder kept because a program there could not be ended.
+var ErrProgramsLeft = errors.New("a program may still use a session folder")
 
 // ErrInvalidSessionID marks a session id that cannot name one folder.
 var ErrInvalidSessionID = errors.New("invalid session id")
@@ -27,6 +31,9 @@ type Folders struct {
 	stateRoot string
 	names     Names
 	pending   map[string]error
+
+	inUseMu sync.Mutex
+	inUse   map[string]bool
 }
 
 // New locates session work areas under stateRoot.
@@ -86,6 +93,26 @@ func (f *Folders) SessionAreasFor(ctx context.Context, sessionID string) (projec
 		return projectroot.SessionAreas{}, err
 	}
 	return projectroot.SessionAreas{Scratch: dirs.Scratch, Output: dirs.Output}, nil
+}
+
+// KeepInUse marks folders of sessions that are gone while a program may still use
+// them. Nothing else names their session any more.
+func (f *Folders) KeepInUse(names ...string) {
+	f.inUseMu.Lock()
+	defer f.inUseMu.Unlock()
+	if f.inUse == nil {
+		f.inUse = make(map[string]bool, len(names))
+	}
+	for _, name := range names {
+		f.inUse[name] = true
+	}
+}
+
+// KeptInUse reports whether KeepInUse marked the folder.
+func (f *Folders) KeptInUse(name string) bool {
+	f.inUseMu.Lock()
+	defer f.inUseMu.Unlock()
+	return f.inUse[name]
 }
 
 // Remove deletes the folders of the given sessions. A missing folder is not an error.

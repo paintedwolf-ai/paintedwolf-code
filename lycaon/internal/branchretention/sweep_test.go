@@ -29,7 +29,7 @@ func plantTrees(t *testing.T, branchRoot, project string, trees []fixtureTree) m
 	paths := map[string]string{}
 	for _, tree := range trees {
 		testutil.FailErr(t, "seed project", os.WriteFile(filepath.Join(project, "payload.bin"), make([]byte, tree.bytes), 0o644))
-		binding, _, err := mgr.CreateWorkerBranch(context.Background(), roots, "primary", tree.jobID)
+		binding, _, err := mgr.CreateWorkerBranch(context.Background(), roots, "primary", enginepaths.NameBranch(tree.jobID, 0))
 		testutil.FailErr(t, "create "+tree.jobID, err)
 		workspace.TouchBranchUse(binding.Root)
 		stamp := filepath.Join(enginepaths.MetaDirForBranchRoot(binding.Root), "LAST_USED")
@@ -45,7 +45,7 @@ func allocatedByJob(t *testing.T, branchRoot string) map[string]int64 {
 	testutil.FailErr(t, "list trees", err)
 	out := map[string]int64{}
 	for _, tree := range trees {
-		out[tree.JobID] = tree.AllocatedBytes
+		out[string(tree.Name)] = tree.AllocatedBytes
 	}
 	return out
 }
@@ -63,8 +63,8 @@ func TestSweepReclaimsIdleThenBudgetOldestFirst(t *testing.T) {
 	var evicted []string
 	deps := Deps{
 		BranchRoot: branchRoot,
-		Jobs: func(context.Context) (map[string]JobState, error) {
-			return map[string]JobState{
+		Jobs: func(context.Context) (map[enginepaths.BranchName]JobState, error) {
+			return map[enginepaths.BranchName]JobState{
 				"idle-sealed": {Sealed: true}, "idle-unsealed": {Sealed: false},
 				"fresh-old": {Sealed: true}, "fresh-new": {Sealed: true},
 			}, nil
@@ -111,8 +111,8 @@ func TestSweepSkipsLeasedTrees(t *testing.T) {
 	defer release()
 	deps := Deps{
 		BranchRoot: branchRoot,
-		Jobs: func(context.Context) (map[string]JobState, error) {
-			return map[string]JobState{"held": {Sealed: true}}, nil
+		Jobs: func(context.Context) (map[enginepaths.BranchName]JobState, error) {
+			return map[enginepaths.BranchName]JobState{"held": {Sealed: true}}, nil
 		},
 		Evict: workspace.EvictJobTree,
 		Now:   func() time.Time { return now },
@@ -135,7 +135,7 @@ func TestSweepLoopCountsScheduledWakes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		root := t.TempDir()
 		passes := 0
-		deps := Deps{BranchRoot: root, Jobs: func(context.Context) (map[string]JobState, error) {
+		deps := Deps{BranchRoot: root, Jobs: func(context.Context) (map[enginepaths.BranchName]JobState, error) {
 			passes++
 			return nil, nil
 		}}

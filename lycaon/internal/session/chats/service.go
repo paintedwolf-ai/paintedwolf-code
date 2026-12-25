@@ -103,7 +103,9 @@ func (m *Service) removeScratch(ctx context.Context, ids, names []string) {
 	if m.processes != nil {
 		var unused []string
 		for i, name := range names {
-			if !m.processes.Lifecycle.ProgramsLeft(ids[i]) {
+			if m.processes.Lifecycle.ProgramsLeft(ids[i]) {
+				m.scratch.KeepInUse(name)
+			} else {
 				unused = append(unused, name)
 			}
 		}

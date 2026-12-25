@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 )
@@ -132,9 +133,9 @@ const (
 	ReasonSalvageFailed        RecoveryReason = "salvage_failed"
 )
 
-// WorkerRuntimeReport is what startup or pre-deletion settlement established for one worker.
+// WorkerRuntimeReport is what startup or pre-deletion settlement established for one worker branch.
 type WorkerRuntimeReport struct {
-	WorkerID     string
+	Branch       enginepaths.BranchName
 	ViewID       string
 	Disposition  RuntimeDisposition
 	Reason       RecoveryReason
@@ -153,7 +154,7 @@ type RuntimeBlockedError struct {
 }
 
 func (e *RuntimeBlockedError) Error() string {
-	return fmt.Sprintf("recovery: worker %s runtime %s (%s): %v", e.Report.WorkerID, e.Report.Disposition, e.Report.Reason, e.Report.Err)
+	return fmt.Sprintf("recovery: worker branch %s runtime %s (%s): %v", e.Report.Branch, e.Report.Disposition, e.Report.Reason, e.Report.Err)
 }
 
 func (e *RuntimeBlockedError) Unwrap() error { return e.Report.Err }
@@ -162,7 +163,7 @@ func (e *RuntimeBlockedError) Unwrap() error { return e.Report.Err }
 // preserves interrupted work. It never reconstructs a view, so it is safe before deletion, and
 // each step tolerates a retry after a crash in any other.
 func (c *Coordinator) RecoverWorkerRuntime(ctx context.Context, workerID string) WorkerRuntimeReport {
-	report := WorkerRuntimeReport{WorkerID: workerID}
+	report := WorkerRuntimeReport{Branch: enginepaths.BranchName(workerID)}
 	idents, err := c.ListMountIdentities(workerID)
 	if err != nil {
 		return report.refuse(err)

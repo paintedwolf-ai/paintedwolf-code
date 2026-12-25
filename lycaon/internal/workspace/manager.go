@@ -132,7 +132,7 @@ func reportPreparation(ctx context.Context, progress PreparationProgress) {
 // Binding is one isolated worker sandbox: a view of the project tree living
 // outside the repo. There is no git interaction and no linked worktree.
 type Binding struct {
-	ID          string
+	ID          enginepaths.BranchName
 	Root        string
 	Selection   WorkspaceStrategySelection
 	View        *adapter.PreparedView
@@ -355,7 +355,7 @@ func LookupBranchPreparedView(branchRoot string) (*adapter.PreparedView, adapter
 	}
 	viewID := strings.TrimSpace(meta.PreparedViewID)
 	if viewID == "" {
-		viewID = jobIDForBranch(clean)
+		viewID = string(enginepaths.BranchNameOf(clean))
 	}
 	return nil, *meta.AdapterFacts, viewID, true
 }

@@ -159,7 +159,7 @@ func runWorkerLifecyclePhase(t *testing.T, root, phase string, mounted, sourceCo
 	testutil.FailErr(t, "recover worker views in fresh process", err)
 	recoveredCheckpoint := ""
 	for _, report := range reports {
-		if report.WorkerID != fields[0] {
+		if string(report.Branch) != fields[0] {
 			continue
 		}
 		if report.Err != nil || report.Disposition != recovery.RuntimeSettled {
@@ -180,7 +180,7 @@ func runWorkerLifecyclePhase(t *testing.T, root, phase string, mounted, sourceCo
 	t.Cleanup(func() {
 		lease.Release()
 		if !cleaned {
-			testutil.FailErr(t, "cleanup failed lifecycle", manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}))
+			testutil.FailErr(t, "cleanup failed lifecycle", manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{Root: task.WorkspaceRoot}))
 		}
 	})
 	assertFileHolds(t, filepath.Join(task.WorkspaceRoot, "main.go"), "package worker\n")
@@ -215,7 +215,7 @@ func runWorkerLifecyclePhase(t *testing.T, root, phase string, mounted, sourceCo
 	trace("post-promote-source-verified")
 	lease.Release()
 	trace("cleanup-destroy-start")
-	testutil.FailErr(t, "cleanup worker", manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}))
+	testutil.FailErr(t, "cleanup worker", manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{Root: task.WorkspaceRoot}))
 	trace("cleanup-destroy-returned")
 	cleaned = true
 	if _, err := os.Stat(task.WorkspaceRoot); !errors.Is(err, fs.ErrNotExist) {

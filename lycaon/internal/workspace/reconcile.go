@@ -17,7 +17,7 @@ import (
 
 // SandboxSettler proves nothing recorded can still reach a worker's data. An error
 // keeps the sandbox, and the settler retains the state a later retry resumes from.
-type SandboxSettler func(ctx context.Context, jobID, root string) error
+type SandboxSettler func(ctx context.Context, root string) error
 
 // ReconcileStaleSandboxes removes branch trees whose directory name current state does not
 // retain, settling each one first. A blocked candidate is kept and reported; the rest proceed.
@@ -25,14 +25,14 @@ func ReconcileStaleSandboxes(
 	ctx context.Context,
 	branchRoot, primaryDir string,
 	settle SandboxSettler,
-	loadRetainedBranches func(context.Context) (map[string]struct{}, error),
+	loadRetainedBranches func(context.Context) (map[enginepaths.BranchName]struct{}, error),
 ) (removed int, err error) {
 	stateRoot := filepath.Dir(strings.TrimSpace(branchRoot))
 	listing, err := listAllSandboxEntries(stateRoot, branchRoot, primaryDir)
 	if err != nil {
 		return 0, err
 	}
-	retainJobIDs, err := loadRetainedBranches(ctx)
+	retained, err := loadRetainedBranches(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -52,7 +52,7 @@ func ReconcileStaleSandboxes(
 		if err := ctx.Err(); err != nil {
 			return removed, errors.Join(append(blocked, err)...)
 		}
-		if _, keep := retainJobIDs[dir.jobID]; keep && !placedTreeSuperseded(stateRoot, dir.root) {
+		if _, keep := retained[dir.name]; keep && !placedTreeSuperseded(stateRoot, dir.root) {
 			continue
 		}
 		didRemove, blockedErr, fatalErr := reconcileStaleSandboxCandidate(ctx, stateRoot, primaryDir, dir, settle, loadRetainedBranches)
@@ -67,7 +67,7 @@ func ReconcileStaleSandboxes(
 			removed++
 		}
 	}
-	orphans, err := removeUnretainedOrphanMeta(ctx, stateRoot, primaryDir, listing.metas, retainJobIDs, loadRetainedBranches)
+	orphans, err := removeUnretainedOrphanMeta(ctx, stateRoot, primaryDir, listing.metas, retained, loadRetainedBranches)
 	if err != nil {
 		return removed, errors.Join(append(blocked, err)...)
 	}
@@ -79,9 +79,9 @@ func reconcileStaleSandboxCandidate(
 	stateRoot, primaryDir string,
 	dir sandboxDir,
 	settle SandboxSettler,
-	loadRetainedBranches func(context.Context) (map[string]struct{}, error),
+	loadRetainedBranches func(context.Context) (map[enginepaths.BranchName]struct{}, error),
 ) (removed bool, blockedErr error, fatalErr error) {
-	releaseLifecycle, err := acquireBranchReconcile(ctx, dir.jobID)
+	releaseLifecycle, err := acquireBranchReconcile(ctx, dir.name)
 	if err != nil {
 		return false, nil, err
 	}
@@ -116,11 +116,11 @@ func reconcileStaleSandboxCandidate(
 		releaseFileLocks()
 		return false, nil, err
 	}
-	if _, keep := latestRetained[dir.jobID]; keep && !placedTreeSuperseded(stateRoot, dir.root) {
+	if _, keep := latestRetained[dir.name]; keep && !placedTreeSuperseded(stateRoot, dir.root) {
 		releaseFileLocks()
 		return false, nil, nil
 	}
-	if err := settleBeforeRemoval(ctx, settle, dir.jobID, dir.root); err != nil {
+	if err := settleBeforeRemoval(ctx, settle, dir.root); err != nil {
 		releaseFileLocks()
 		return false, err, nil
 	}
@@ -135,16 +135,16 @@ func reconcileStaleSandboxCandidate(
 	}
 	slog.InfoContext(ctx, "removed stale worker sandbox",
 		"project_dir", strings.TrimSpace(primaryDir),
-		"job_id", dir.jobID,
+		"branch", dir.name,
 		"path", dir.root,
 	)
 	return true, nil, nil
 }
 
-func settleBeforeRemoval(ctx context.Context, settle SandboxSettler, jobID, root string) error {
+func settleBeforeRemoval(ctx context.Context, settle SandboxSettler, root string) error {
 	if settle != nil {
-		if err := settle(ctx, jobID, root); err != nil {
-			return fmt.Errorf("settle worker %s before removal: %w", jobID, err)
+		if err := settle(ctx, root); err != nil {
+			return fmt.Errorf("settle worker branch %s before removal: %w", enginepaths.BranchNameOf(root), err)
 		}
 	}
 	return RefuseMountedBranch(root)
@@ -188,8 +188,8 @@ func RefuseMountedBranch(root string) error {
 }
 
 type sandboxDir struct {
-	jobID string
-	root  string
+	name enginepaths.BranchName
+	root string
 }
 
 type sandboxListing struct {
@@ -216,31 +216,31 @@ func listSandboxEntries(branchRoot, primaryDir string) (sandboxListing, error) {
 			continue
 		}
 		if enginepaths.IsJobMetaDirName(name) {
-			jobID := strings.TrimSuffix(name, enginepaths.JobMetaDirSuffix)
-			if jobID == "" {
+			branch := strings.TrimSuffix(name, enginepaths.JobMetaDirSuffix)
+			if branch == "" {
 				continue
 			}
 			listing.metas = append(listing.metas, sandboxDir{
-				jobID: jobID,
-				root:  filepath.Join(parent, name),
+				name: enginepaths.BranchName(branch),
+				root: filepath.Join(parent, name),
 			})
 			continue
 		}
 		listing.jobs = append(listing.jobs, sandboxDir{
-			jobID: name,
-			root:  filepath.Join(parent, name),
+			name: enginepaths.BranchName(name),
+			root: filepath.Join(parent, name),
 		})
 	}
 	if len(listing.metas) == 0 {
 		return listing, nil
 	}
-	haveJob := make(map[string]struct{}, len(listing.jobs))
+	haveJob := make(map[enginepaths.BranchName]struct{}, len(listing.jobs))
 	for _, job := range listing.jobs {
-		haveJob[job.jobID] = struct{}{}
+		haveJob[job.name] = struct{}{}
 	}
 	orphans := listing.metas[:0]
 	for _, meta := range listing.metas {
-		if _, ok := haveJob[meta.jobID]; ok {
+		if _, ok := haveJob[meta.name]; ok {
 			continue
 		}
 		orphans = append(orphans, meta)
@@ -253,15 +253,15 @@ func removeUnretainedOrphanMeta(
 	ctx context.Context,
 	stateRoot, primaryDir string,
 	metas []sandboxDir,
-	retainJobIDs map[string]struct{},
-	loadRetainedBranches func(context.Context) (map[string]struct{}, error),
+	retained map[enginepaths.BranchName]struct{},
+	loadRetainedBranches func(context.Context) (map[enginepaths.BranchName]struct{}, error),
 ) (int, error) {
 	removed := 0
 	for _, meta := range metas {
 		if err := ctx.Err(); err != nil {
 			return removed, err
 		}
-		if _, keep := retainJobIDs[meta.jobID]; keep {
+		if _, keep := retained[meta.name]; keep {
 			continue
 		}
 		didRemove, err := reconcileOrphanMetaCandidate(ctx, stateRoot, primaryDir, meta, loadRetainedBranches)
@@ -279,9 +279,9 @@ func reconcileOrphanMetaCandidate(
 	ctx context.Context,
 	stateRoot, primaryDir string,
 	meta sandboxDir,
-	loadRetainedBranches func(context.Context) (map[string]struct{}, error),
+	loadRetainedBranches func(context.Context) (map[enginepaths.BranchName]struct{}, error),
 ) (bool, error) {
-	releaseLifecycle, err := acquireBranchReconcile(ctx, meta.jobID)
+	releaseLifecycle, err := acquireBranchReconcile(ctx, meta.name)
 	if err != nil {
 		return false, err
 	}
@@ -289,7 +289,7 @@ func reconcileOrphanMetaCandidate(
 	if _, err := os.Lstat(meta.root); errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
-	jobRoot := filepath.Join(filepath.Dir(meta.root), meta.jobID)
+	jobRoot := filepath.Join(filepath.Dir(meta.root), string(meta.name))
 	if info, err := os.Stat(jobRoot); err == nil && info.IsDir() {
 		return false, nil
 	}
@@ -308,7 +308,7 @@ func reconcileOrphanMetaCandidate(
 		releaseProvision()
 		return false, err
 	}
-	if _, keep := latestRetained[meta.jobID]; keep {
+	if _, keep := latestRetained[meta.name]; keep {
 		releaseProvision()
 		return false, nil
 	}
@@ -327,7 +327,7 @@ func reconcileOrphanMetaCandidate(
 	}
 	slog.InfoContext(ctx, "removed orphan worker sandbox meta",
 		"project_dir", strings.TrimSpace(primaryDir),
-		"job_id", meta.jobID,
+		"branch", meta.name,
 		"path", meta.root,
 	)
 	return true, nil

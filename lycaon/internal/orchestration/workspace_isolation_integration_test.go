@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
@@ -27,10 +28,10 @@ type dirWorkspaceBinder struct {
 	mu sync.Mutex
 }
 
-func (b *dirWorkspaceBinder) CreateWorkerWorkspace(_ context.Context, primaryDir, unitID string) (*workspace.Binding, error) {
+func (b *dirWorkspaceBinder) CreateWorkerWorkspace(_ context.Context, primaryDir string, unitID enginepaths.BranchName) (*workspace.Binding, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	root := filepath.Join(primaryDir, settingsoverlay.DirName(), "mock-wt", unitID)
+	root := filepath.Join(primaryDir, settingsoverlay.DirName(), "mock-wt", string(unitID))
 	if err := os.MkdirAll(root, 0o750); err != nil {
 		return nil, err
 	}

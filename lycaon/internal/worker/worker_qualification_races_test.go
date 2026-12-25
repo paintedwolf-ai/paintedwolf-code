@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -53,7 +54,7 @@ type faultWorkspaces struct {
 	evicted   []string
 }
 
-func (w *faultWorkspaces) CreateWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, viewID string) (*workspace.Binding, workspace.SandboxLayout, error) {
+func (w *faultWorkspaces) CreateWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID string, viewID enginepaths.BranchName) (*workspace.Binding, workspace.SandboxLayout, error) {
 	w.calls.Add(1)
 	w.mu.Lock()
 	enter, exit, fail := w.enterGate, w.exitGate, w.failErr
@@ -71,7 +72,7 @@ func (w *faultWorkspaces) CreateWorkerBranch(ctx context.Context, roots []projec
 	return w.inner.CreateWorkerBranch(ctx, roots, activeRootID, viewID)
 }
 
-func (w *faultWorkspaces) CreateStackedWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, viewID, parentCheckpointID string) (*workspace.Binding, workspace.SandboxLayout, error) {
+func (w *faultWorkspaces) CreateStackedWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID string, viewID enginepaths.BranchName, parentCheckpointID string) (*workspace.Binding, workspace.SandboxLayout, error) {
 	w.calls.Add(1)
 	w.mu.Lock()
 	fail := w.failErr

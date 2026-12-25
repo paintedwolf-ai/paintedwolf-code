@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -54,7 +55,7 @@ func TestCompletionCoverageValidationUsesDurableWorkerIdentity(t *testing.T) {
 	}
 	jobs, err := runtime.BranchRetentionDeps().Jobs(t.Context())
 	testutil.FailErr(t, "load durable branch retention jobs", err)
-	if _, ok := jobs[id]; !ok || jobs[id].Sealed {
+	if _, ok := jobs[enginepaths.NameBranch(id, 0)]; !ok || jobs[enginepaths.NameBranch(id, 0)].Sealed {
 		t.Fatalf("pending completion lost unsealed branch retention: %+v", jobs)
 	}
 	canceled, cancel := context.WithCancel(t.Context())

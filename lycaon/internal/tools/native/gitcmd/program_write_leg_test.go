@@ -56,6 +56,7 @@ func newGitProgramFixture(t *testing.T, workerBranch bool) *gitProgramFixture {
 		tc.Effects.Out = f.out
 		if workerBranch {
 			tc.Source.SourceWorkspaceKind, tc.Identity.WorkerJobID = api.SourceWorkspaceKindWorker, "job-1"
+			tc.Source.WorkerBranch = "job-1"
 			tc.Source.WorkerBranchRoot, tc.Source.BranchWorkspace = f.Dir, programBranch{}
 		}
 	}

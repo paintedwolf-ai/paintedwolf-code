@@ -13,9 +13,9 @@ import (
 	"github.com/lycaon/lycaon/internal/workspace"
 )
 
-func seedSandbox(t *testing.T, sandboxRoot, primary, jobID string) string {
+func seedSandbox(t *testing.T, sandboxRoot, primary string, name enginepaths.BranchName) string {
 	t.Helper()
-	dir := enginepaths.JobBranchDir(sandboxRoot, primary, jobID)
+	dir := enginepaths.JobBranchDir(sandboxRoot, primary, name)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		testutil.FailErr(t, "mkdir sandbox", err)
 	}
@@ -25,8 +25,8 @@ func seedSandbox(t *testing.T, sandboxRoot, primary, jobID string) string {
 	return dir
 }
 
-func retainedJobIDs(ids map[string]struct{}) func(context.Context) (map[string]struct{}, error) {
-	return func(context.Context) (map[string]struct{}, error) { return ids, nil }
+func retainedJobIDs(ids map[enginepaths.BranchName]struct{}) func(context.Context) (map[enginepaths.BranchName]struct{}, error) {
+	return func(context.Context) (map[enginepaths.BranchName]struct{}, error) { return ids, nil }
 }
 
 func TestReconcileStaleSandboxesRemovesOrphans(t *testing.T) {
@@ -35,7 +35,7 @@ func TestReconcileStaleSandboxesRemovesOrphans(t *testing.T) {
 	stale := seedSandbox(t, sandboxRoot, primary, "stale-id")
 	keep := seedSandbox(t, sandboxRoot, primary, "keep-id")
 
-	retain := map[string]struct{}{"keep-id": {}}
+	retain := map[enginepaths.BranchName]struct{}{"keep-id": {}}
 	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, nil, retainedJobIDs(retain))
 	testutil.FailErr(t, "ReconcileStaleSandboxes", err)
 	if removed != 1 {
@@ -57,7 +57,7 @@ func TestReconcileStaleSandboxesIgnoresConcurrentCreate(t *testing.T) {
 
 	removed, err := workspace.ReconcileStaleSandboxes(
 		context.Background(), sandboxRoot, primary, nil,
-		func(context.Context) (map[string]struct{}, error) {
+		func(context.Context) (map[enginepaths.BranchName]struct{}, error) {
 			created = seedSandbox(t, sandboxRoot, primary, "new-id")
 			return nil, nil
 		},
@@ -91,9 +91,9 @@ func TestReconcileStaleSandboxesScopedPerProject(t *testing.T) {
 	}
 }
 
-func seedSandboxPair(t *testing.T, sandboxRoot, primary, jobID string) (jobDir, metaDir string) {
+func seedSandboxPair(t *testing.T, sandboxRoot, primary string, name enginepaths.BranchName) (jobDir, metaDir string) {
 	t.Helper()
-	jobDir = seedSandbox(t, sandboxRoot, primary, jobID)
+	jobDir = seedSandbox(t, sandboxRoot, primary, name)
 	metaDir = enginepaths.MetaDirForBranchRoot(jobDir)
 	if err := os.MkdirAll(metaDir, 0o700); err != nil {
 		testutil.FailErr(t, "mkdir meta", err)
@@ -110,7 +110,7 @@ func TestReconcileStaleSandboxesRemovesJobAndMetaTogether(t *testing.T) {
 	staleJob, staleMeta := seedSandboxPair(t, sandboxRoot, primary, "stale-id")
 	keepJob, keepMeta := seedSandboxPair(t, sandboxRoot, primary, "keep-id")
 
-	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, nil, retainedJobIDs(map[string]struct{}{"keep-id": {}}))
+	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, nil, retainedJobIDs(map[enginepaths.BranchName]struct{}{"keep-id": {}}))
 	testutil.FailErr(t, "ReconcileStaleSandboxes", err)
 	if removed != 1 {
 		t.Fatalf("removed = %d want 1", removed)
@@ -134,7 +134,7 @@ func TestReconcileStaleSandboxesDoesNotTreatMetaAsJob(t *testing.T) {
 	primary := t.TempDir()
 	job, meta := seedSandboxPair(t, sandboxRoot, primary, "81157094-653f-4496-b675-dcf887c2d4b4")
 
-	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, nil, retainedJobIDs(map[string]struct{}{
+	removed, err := workspace.ReconcileStaleSandboxes(context.Background(), sandboxRoot, primary, nil, retainedJobIDs(map[enginepaths.BranchName]struct{}{
 		"81157094-653f-4496-b675-dcf887c2d4b4": {},
 	}))
 	testutil.FailErr(t, "ReconcileStaleSandboxes", err)

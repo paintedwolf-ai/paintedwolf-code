@@ -23,7 +23,7 @@ func TestSandboxReconciliationPreservesDetachedDurableWorker(t *testing.T) {
 	detached, current := t.TempDir(), t.TempDir()
 	id, err := runtime.Queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "Inspect source", Brief: "Inspect source", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "enqueue retained worker", err)
-	retained := enginepaths.JobBranchDir(runtime.BranchRoot, detached, id)
+	retained := enginepaths.JobBranchDir(runtime.BranchRoot, detached, enginepaths.NameBranch(id, 0))
 	orphan := enginepaths.JobBranchDir(runtime.BranchRoot, detached, "orphan")
 	for _, dir := range []string{retained, orphan} {
 		testutil.FailErr(t, "create sandbox", os.MkdirAll(dir, 0755))

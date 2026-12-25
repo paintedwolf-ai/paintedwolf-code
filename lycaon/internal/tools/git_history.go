@@ -16,7 +16,7 @@ func GitHistoryContext(ctx context.Context, tc ToolContext) (context.Context, er
 		return ctx, nil
 	}
 	writeRoot := strings.TrimSpace(HostWriteRoot(tc))
-	privWorktree, finish, managed, _ := privategit.PrepareViewGitOperation(ctx, writeRoot, tc.Identity.WorkerJobID)
+	privWorktree, finish, managed, _ := privategit.PrepareViewGitOperation(ctx, writeRoot, tc.Source.WorkerBranch)
 	if finish != nil {
 		_ = finish()
 	}

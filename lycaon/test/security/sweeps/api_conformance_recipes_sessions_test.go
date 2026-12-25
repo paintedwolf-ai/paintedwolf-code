@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/blueprint"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostcmd"
@@ -680,7 +681,7 @@ func sessionPrepareRestoreWorkspace(ctx context.Context, s *conformanceSweep, _ 
 		// restorable workspace a person reopens.
 		jobID := uuid.NewString()
 		roots := []projectroot.RootRef{{ID: root.ID, Label: root.Label, Path: root.Path, IsPrimary: true}}
-		branch, _, err := s.host.Workers.Workspace.CreateWorkerBranch(ctx, roots, root.ID, jobID)
+		branch, _, err := s.host.Workers.Workspace.CreateWorkerBranch(ctx, roots, root.ID, enginepaths.NameBranch(jobID, 0))
 		if err != nil {
 			return bound{}, err
 		}

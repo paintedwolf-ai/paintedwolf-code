@@ -156,10 +156,10 @@ func hasExplicitParentEntry(layers []layeredfs.ParentLayer, path layeredfs.Quali
 	return false, nil
 }
 
-func openBranchParentLayers(ctx context.Context, services *layeredServices, branchRoot string, meta JobMeta, jobID string) ([]layeredfs.ParentLayer, []string, error) {
+func openBranchParentLayers(ctx context.Context, services *layeredServices, branchRoot string, meta JobMeta) ([]layeredfs.ParentLayer, []string, error) {
 	parentIDs := append([]string(nil), meta.ParentCheckpointIDs...)
-	if len(parentIDs) == 0 && services != nil && jobID != "" {
-		if j, err := services.recovery.LoadWorkerJournal(jobID); err == nil && len(j.ParentCheckpointIDs) > 0 {
+	if len(parentIDs) == 0 && services != nil {
+		if j, err := services.recovery.LoadWorkerJournal(string(enginepaths.BranchNameOf(branchRoot))); err == nil && len(j.ParentCheckpointIDs) > 0 {
 			parentIDs = append([]string(nil), j.ParentCheckpointIDs...)
 		}
 	}
@@ -182,12 +182,12 @@ func openBranchParentLayers(ctx context.Context, services *layeredServices, bran
 	return layers, parentIDs, err
 }
 
-func recoveredParentCheckpointIDs(services *layeredServices, branchRoot, jobID string) []string {
+func recoveredParentCheckpointIDs(services *layeredServices, branchRoot string) []string {
 	if meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot)); err == nil && len(meta.ParentCheckpointIDs) > 0 {
 		return append([]string(nil), meta.ParentCheckpointIDs...)
 	}
-	if services != nil && jobID != "" {
-		if j, err := services.recovery.LoadWorkerJournal(jobID); err == nil && len(j.ParentCheckpointIDs) > 0 {
+	if services != nil {
+		if j, err := services.recovery.LoadWorkerJournal(string(enginepaths.BranchNameOf(branchRoot))); err == nil && len(j.ParentCheckpointIDs) > 0 {
 			return append([]string(nil), j.ParentCheckpointIDs...)
 		}
 	}

@@ -57,7 +57,7 @@ func TestReconcileSandboxRootsPreservesRetainedHistoryAfterProjectMoves(t *testi
 	metaPath := filepath.Join(enginepaths.MetaDirForBranchRoot(sealed), "state.json")
 	testutil.FailErr(t, "write retained topology", os.WriteFile(metaPath, []byte("retained topology"), 0o600))
 	testutil.FailErr(t, "evict sealed tree", os.RemoveAll(sealed))
-	jobs := map[string]struct{}{"sealed": {}, "unsealed": {}}
+	jobs := map[enginepaths.BranchName]struct{}{"sealed": {}, "unsealed": {}}
 	_, err := workspace.ReconcileSandboxRoots(t.Context(), branchRoot, []string{currentProject}, nil, retainedJobIDs(jobs))
 	testutil.FailErr(t, "reconcile relocated project", err)
 	body, err := os.ReadFile(metaPath)
@@ -84,9 +84,9 @@ func TestReconcileSandboxRootsLoadsOwnershipAfterEnumeratingCandidates(t *testin
 	branches, prior := t.TempDir(), t.TempDir()
 	job := seedSandbox(t, branches, prior, "provisioning")
 	var publishedAfterEnumeration string
-	load := func(context.Context) (map[string]struct{}, error) {
+	load := func(context.Context) (map[enginepaths.BranchName]struct{}, error) {
 		publishedAfterEnumeration = seedSandbox(t, branches, prior, "published-later")
-		return map[string]struct{}{"provisioning": {}}, nil
+		return map[enginepaths.BranchName]struct{}{"provisioning": {}}, nil
 	}
 	_, err := workspace.ReconcileSandboxRoots(t.Context(), branches, nil, nil, load)
 	testutil.FailErr(t, "reconcile provisioning interleaving", err)

@@ -135,9 +135,9 @@ type Status struct {
 
 // ClearResult is the per-bucket outcome for a clear request.
 type ClearResult struct {
-	ID    string
-	OK    bool
-	Error string
+	ID  string
+	OK  bool
+	Err error
 }
 
 // StatusAll returns status in catalog order.
@@ -350,11 +350,7 @@ func (r *Registry) ClearBuckets(ctx context.Context, ids []string) ([]ClearResul
 	results := make([]ClearResult, 0, len(ids))
 	for _, id := range ids {
 		err := r.ClearOne(ctx, id)
-		res := ClearResult{ID: id, OK: err == nil}
-		if err != nil {
-			res.Error = err.Error()
-		}
-		results = append(results, res)
+		results = append(results, ClearResult{ID: id, OK: err == nil, Err: err})
 	}
 	return results, nil
 }

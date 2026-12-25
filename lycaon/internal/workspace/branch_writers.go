@@ -82,7 +82,11 @@ func forgetBranchWriters(root string, ended []adapter.ProcessIdentity) error {
 	}
 	writers = slices.DeleteFunc(writers, func(writer adapter.ProcessIdentity) bool { return slices.Contains(ended, writer) })
 	if len(writers) == 0 {
-		return os.Remove(branchWritersPath(root))
+		// Another end may have removed the record already.
+		if err := os.Remove(branchWritersPath(root)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
 	}
 	return storeBranchWriters(root, writers)
 }
@@ -97,7 +101,7 @@ func endBranchWriters(ctx context.Context, branchRoot string) error {
 		if err != nil || len(writers) == 0 {
 			return err
 		}
-		if _, err := branchPrograms.SettleProcesses(ctx, jobIDForBranch(root), "", writers); err != nil {
+		if _, err := branchPrograms.SettleProcesses(ctx, string(enginepaths.BranchNameOf(root)), "", writers); err != nil {
 			return fmt.Errorf("worker branch %s is still in use: %w", root, err)
 		}
 		if err := errors.Join(forgetBranchWriters(root, writers), ctx.Err()); err != nil {
@@ -117,7 +121,7 @@ func refuseUsedBranch(branchRoot string) error {
 
 // ProgramsLeft reports whether a program started in a worker's folder may still
 // run, by the folder's own records. A record that cannot be read proves nothing.
-func (m *Manager) ProgramsLeft(jobID, branchRoot string) bool {
+func (m *Manager) ProgramsLeft(branchRoot string) bool {
 	if m == nil || strings.TrimSpace(branchRoot) == "" {
 		return false
 	}
@@ -126,7 +130,7 @@ func (m *Manager) ProgramsLeft(jobID, branchRoot string) bool {
 		return true
 	}
 	if coord := m.recoveryCoordinator(); coord != nil {
-		views, err := coord.ListMountIdentities(jobID)
+		views, err := coord.ListMountIdentities(string(enginepaths.BranchNameOf(branchRoot)))
 		if err != nil {
 			return true
 		}

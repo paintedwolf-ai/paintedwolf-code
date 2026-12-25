@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
@@ -79,7 +80,7 @@ func (l *BranchLease) Release() {
 // CheckpointBranchRebuilder reconstructs a tree from its worker's retained checkpoint, and
 // reports false when no checkpoint applies.
 type CheckpointBranchRebuilder interface {
-	RebuildRecoveredBranch(ctx context.Context, root, jobID string) (bool, error)
+	RebuildRecoveredBranch(ctx context.Context, root string) (bool, error)
 }
 
 // EvictBranch applies the workspace recovery rules before reclaiming a sealed tree.
@@ -130,7 +131,7 @@ func ensureWorkerBranch(ctx context.Context, task *api.WorkerTask, ws WorkerWork
 			release()
 			return nil, BranchEnsureReport{}, fmt.Errorf("clear checkpoint mark before rebuild %s: %w", task.ID, err)
 		}
-		rebuilt, err := rebuilder.RebuildRecoveredBranch(ctx, root, task.ID)
+		rebuilt, err := rebuilder.RebuildRecoveredBranch(ctx, root)
 		if err != nil {
 			release()
 			return nil, BranchEnsureReport{}, fmt.Errorf("rebuild worker branch %s from checkpoint: %w", task.ID, err)
@@ -231,7 +232,7 @@ type BranchJob struct {
 	ProjectID string
 	// Branch names the job's branch directory: the job's own, or the lane
 	// of the worker whose round it ran.
-	Branch string
+	Branch enginepaths.BranchName
 	// Sealed reports a completed overlay whose changes are on record, so its
 	// tree can be reclaimed and rebuilt.
 	Sealed bool
@@ -396,10 +397,7 @@ func (s *MergeService) teardownBranch(ctx context.Context, task *api.WorkerTask)
 	if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
 		slog.WarnContext(cleanupCtx, "failed to clear workspace checkpoint mark before teardown", "job_id", task.ID, "error", err)
 	}
-	return s.Workspace.DestroyWorkerWorkspace(cleanupCtx, &workspace.Binding{
-		ID:   task.ID,
-		Root: task.WorkspaceRoot,
-	})
+	return s.Workspace.DestroyWorkerWorkspace(cleanupCtx, &workspace.Binding{Root: task.WorkspaceRoot})
 }
 
 // holdBranch leases the overlay's branch tree for a merge read, rebuilding a

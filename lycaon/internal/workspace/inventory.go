@@ -45,9 +45,9 @@ func BuildLocalDataInventory(
 			continue
 		}
 		inv.Entries = append(inv.Entries, recovery.InventoryEntry{
-			ID:        "branch-" + t.ProjectKey + "-" + t.JobID,
-			Bucket:    classifyBranchTree(coord, t.JobID),
-			WorkerID:  t.JobID,
+			ID:        "branch-" + t.ProjectKey + "-" + string(t.Name),
+			Bucket:    classifyBranchTree(coord, t.Name),
+			WorkerID:  string(t.Name),
 			Path:      t.Root,
 			Bytes:     t.AllocatedBytes,
 			UpdatedAt: t.LastUsed,
@@ -60,7 +60,7 @@ func BuildLocalDataInventory(
 // disk or evicted down to its .meta record.
 type JobTree struct {
 	ProjectKey string
-	JobID      string
+	Name       enginepaths.BranchName
 	Root       string
 	Present    bool
 	// Unavailable marks a recorded branch whose volume is absent. Nothing is
@@ -75,11 +75,11 @@ type JobTree struct {
 
 // classifyBranchTree separates a tree a retained checkpoint can rebuild from one that may hold
 // the only copy of its work, including when its recovery record cannot be read.
-func classifyBranchTree(coord *recovery.Coordinator, jobID string) recovery.InventoryBucket {
+func classifyBranchTree(coord *recovery.Coordinator, name enginepaths.BranchName) recovery.InventoryBucket {
 	if coord == nil {
 		return recovery.BucketInterruptedWorkingData
 	}
-	journal, err := coord.LoadWorkerJournal(jobID)
+	journal, err := coord.LoadWorkerJournal(string(name))
 	if err == nil && journal.LastPublishedCheckpointID != "" && journal.ActivePhase == "" {
 		return recovery.BucketDisposableRuntimeCache
 	}
@@ -110,7 +110,7 @@ func ListJobTrees(ctx context.Context, branchRoot string) ([]JobTree, error) {
 	}
 	for _, branch := range placed {
 		if !branch.Available {
-			mergeJobTree(byBranch, JobTree{ProjectKey: branch.ProjectKey, JobID: branch.JobID, Root: branch.Root, Unavailable: true}, false)
+			mergeJobTree(byBranch, JobTree{ProjectKey: branch.ProjectKey, Name: enginepaths.BranchName(branch.JobID), Root: branch.Root, Unavailable: true}, false)
 		}
 	}
 	out := make([]JobTree, 0, len(byBranch))
@@ -121,7 +121,7 @@ func ListJobTrees(ctx context.Context, branchRoot string) ([]JobTree, error) {
 		if out[i].ProjectKey != out[j].ProjectKey {
 			return out[i].ProjectKey < out[j].ProjectKey
 		}
-		return out[i].JobID < out[j].JobID
+		return out[i].Name < out[j].Name
 	})
 	return out, nil
 }
@@ -129,7 +129,7 @@ func ListJobTrees(ctx context.Context, branchRoot string) ([]JobTree, error) {
 // mergeJobTree keeps one row per job. A state-folder tree wins, as it does when
 // resolving; otherwise the placed record replaces its state-folder layout record.
 func mergeJobTree(byBranch map[string]JobTree, tree JobTree, inState bool) {
-	key := workerplacement.BranchKey(tree.ProjectKey, tree.JobID)
+	key := workerplacement.BranchKey(tree.ProjectKey, string(tree.Name))
 	if existing, ok := byBranch[key]; ok && existing.Present && !inState {
 		return
 	}
@@ -170,11 +170,11 @@ func listProjectJobTrees(ctx context.Context, parent, projectKey string) ([]JobT
 		return nil, err
 	}
 	byJob := map[string]*JobTree{}
-	tree := func(jobID string) *JobTree {
-		t, ok := byJob[jobID]
+	tree := func(name string) *JobTree {
+		t, ok := byJob[name]
 		if !ok {
-			t = &JobTree{ProjectKey: projectKey, JobID: jobID, Root: filepath.Join(parent, jobID)}
-			byJob[jobID] = t
+			t = &JobTree{ProjectKey: projectKey, Name: enginepaths.BranchName(name), Root: filepath.Join(parent, name)}
+			byJob[name] = t
 		}
 		return t
 	}

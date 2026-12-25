@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -33,9 +34,33 @@ func ProjectBranchDir(branchRoot, projectDir string) string {
 	return filepath.Join(strings.TrimSpace(branchRoot), ProjectKey(projectDir))
 }
 
-// JobBranchDir returns the worker-branch root for a single write-worker job.
-func JobBranchDir(branchRoot, projectDir, jobID string) string {
-	return filepath.Join(ProjectBranchDir(branchRoot, projectDir), strings.TrimSpace(jobID))
+// BranchName names a worker's branch folder and whatever is recorded under that
+// name: its recovery journal, its views and its private Git. It is not a job's ID.
+// A worker in rounds keeps its folder from job to job, so only a job without a
+// round has a folder of its own name.
+type BranchName string
+
+// NameBranch names a folder of a worker in rounds by the lane generation, which
+// starts at 1. A job that runs no round has generation 0.
+func NameBranch(ownerID string, generation int64) BranchName {
+	name := strings.TrimSpace(ownerID)
+	if name != "" && generation > 0 {
+		name += "." + strconv.FormatInt(generation, 10)
+	}
+	return BranchName(name)
+}
+
+// BranchNameOf reads the name from a branch folder's path, "" for no path.
+func BranchNameOf(branchRoot string) BranchName {
+	if branchRoot = strings.TrimSpace(branchRoot); branchRoot == "" {
+		return ""
+	}
+	return BranchName(filepath.Base(filepath.Clean(branchRoot)))
+}
+
+// JobBranchDir returns the folder of a worker branch.
+func JobBranchDir(branchRoot, projectDir string, name BranchName) string {
+	return filepath.Join(ProjectBranchDir(branchRoot, projectDir), strings.TrimSpace(string(name)))
 }
 
 // JobMetaDirSuffix names the host-only sibling of a job tree.

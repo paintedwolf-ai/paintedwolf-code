@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/branchretention"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
@@ -465,8 +466,8 @@ func TestRetentionEvictsVerifiedCheckpointAndLeaseRebuildsIt(t *testing.T) {
 func sweepSealed(t *testing.T, engine *Runtime, jobID string) branchretention.Report {
 	t.Helper()
 	deps := engine.BranchRetentionDeps()
-	deps.Jobs = func(context.Context) (map[string]branchretention.JobState, error) {
-		return map[string]branchretention.JobState{jobID: {Sealed: true}}, nil
+	deps.Jobs = func(context.Context) (map[enginepaths.BranchName]branchretention.JobState, error) {
+		return map[enginepaths.BranchName]branchretention.JobState{enginepaths.NameBranch(jobID, 0): {Sealed: true}}, nil
 	}
 	report, err := branchretention.ReclaimSealed(t.Context(), deps)
 	testutil.FailErr(t, "sweep", err)
@@ -632,7 +633,7 @@ func TestRebuiltMountedViewPublishesAndSettlesLikeAClaimedOne(t *testing.T) {
 		t.Fatalf("handled=%v recorded=%q journal=%q", handled, recorded, journal.LastPublishedCheckpointID)
 	}
 
-	testutil.FailErr(t, "destroy", engine.Workspace.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: root}))
+	testutil.FailErr(t, "destroy", engine.Workspace.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{Root: root}))
 	if _, ok := consumer.LookupBranchEngine(root); ok {
 		t.Fatal("settlement left the rebuilt view's engine registered")
 	}
@@ -648,7 +649,7 @@ func TestSettlingALiveViewWithdrawsItsEngine(t *testing.T) {
 	if _, ok := consumer.LookupBranchEngine(task.WorkspaceRoot); !ok {
 		t.Fatal("claim registered no engine")
 	}
-	testutil.FailErr(t, "settle", f.engine.Workspace.SettleBranchRuntime(t.Context(), task.ID, task.WorkspaceRoot))
+	testutil.FailErr(t, "settle", f.engine.Workspace.SettleBranchRuntime(t.Context(), task.WorkspaceRoot))
 	if _, ok := consumer.LookupBranchEngine(task.WorkspaceRoot); ok {
 		t.Fatal("settlement left the engine registered")
 	}

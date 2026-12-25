@@ -228,7 +228,7 @@ func BranchProcessRecorder(branchRoot string) func(osprocess.Incarnation) error 
 		if st.writers == nil {
 			return fmt.Errorf("mounted view of %s has no recovery record for its writers", clean)
 		}
-		return st.writers.RecordWorkerProcess(jobIDForBranch(clean), st.views[0].ViewID, adapter.IdentityOf(first))
+		return st.writers.RecordWorkerProcess(string(enginepaths.BranchNameOf(clean)), st.views[0].ViewID, adapter.IdentityOf(first))
 	}
 }
 

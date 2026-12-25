@@ -20,7 +20,9 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/osprocess"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -87,7 +89,7 @@ func TestAWorkersFolderOutlivesEveryProgramStartedThere(t *testing.T) {
 						testutil.FailErr(t, "wait for another command", next.Wait())
 					}
 					destroy := func() error {
-						return fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot})
+						return fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{Root: task.WorkspaceRoot})
 					}
 					err := destroy()
 					if err == nil && writer.Phase().MayRun() {
@@ -149,18 +151,11 @@ func TestTheNextEngineEndsProgramsLeftInEveryWorkersFolder(t *testing.T) {
 		}{
 			"nothing fails": {damage: func(*testing.T, *layeredWorkerFixture, *api.WorkerTask) {}},
 			"the record of its programs cannot be read": {unknown: true, damage: func(t *testing.T, fixture *layeredWorkerFixture, task *api.WorkerTask) {
-				record := filepath.Join(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot), "writers.json")
-				if kind == "mounted" {
-					record = filepath.Join(openFixtureRecovery(t, fixture.branches).RootDir(), "mounts", task.ID+"__"+task.ID+".json")
-				}
-				if _, err := os.Stat(record); err != nil {
-					t.Fatalf("the programs of the folder are not recorded there: %v", err)
-				}
-				overwrite(t, record)
+				overwrite(t, programsRecord(t, fixture, kind, task))
 			}},
 			"its view cannot be recovered": {held: true, only: "mounted", damage: func(t *testing.T, fixture *layeredWorkerFixture, task *api.WorkerTask) {
 				writeThroughClaimedView(t, fixture.views, task, "main.go", unsaved)
-				overwrite(t, filepath.Join(openFixtureRecovery(t, fixture.branches).RootDir(), "journals", task.ID+".json"))
+				overwrite(t, filepath.Join(openFixtureRecovery(t, fixture.branches).RootDir(), "journals", filepath.Base(task.WorkspaceRoot)+".json"))
 			}},
 			"its result cannot be read": {damage: func(t *testing.T, _ *layeredWorkerFixture, task *api.WorkerTask) {
 				meta := enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot)
@@ -174,45 +169,158 @@ func TestTheNextEngineEndsProgramsLeftInEveryWorkersFolder(t *testing.T) {
 			if first.only != "" && first.only != kind {
 				continue
 			}
-			t.Run(kind+"/"+name, func(t *testing.T) {
-				fixture := newLayeredWorkerFixture(t, selector())
-				fixture.manager.WithRecovery(openFixtureRecovery(t, fixture.branches))
-				fixture.queue.maxRunning = 2
-				tasks := []*api.WorkerTask{fixture.claim(t), fixture.claim(t)}
-				slices.SortFunc(tasks, func(a, b *api.WorkerTask) int { return strings.Compare(a.ID, b.ID) })
-				writers := map[string]osprocess.Incarnation{}
-				for _, task := range tasks {
-					cmd, writer := startWriter(t, task.WorkspaceRoot, "wait")
-					testutil.FailErr(t, "record command", workspace.BranchProcessRecorder(task.WorkspaceRoot)(startedAs(t, cmd)))
-					go func() { _ = cmd.Wait() }()
-					writers[task.ID] = writer
-				}
-				first.damage(t, fixture, tasks[0])
+			for _, round := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/in a round %t", kind, name, round), func(t *testing.T) {
+					fixture := newLayeredWorkerFixture(t, selector())
+					fixture.manager.WithRecovery(openFixtureRecovery(t, fixture.branches))
+					fixture.queue.maxRunning = 2
+					tasks := []*api.WorkerTask{fixture.claimIn(t, round), fixture.claimIn(t, round)}
+					slices.SortFunc(tasks, func(a, b *api.WorkerTask) int { return strings.Compare(a.ID, b.ID) })
+					writers := map[string]osprocess.Incarnation{}
+					for _, task := range tasks {
+						cmd, writer := startWriter(t, task.WorkspaceRoot, "wait")
+						testutil.FailErr(t, "record command", workspace.BranchProcessRecorder(task.WorkspaceRoot)(startedAs(t, cmd)))
+						go func() { _ = cmd.Wait() }()
+						writers[task.ID] = writer
+					}
+					first.damage(t, fixture, tasks[0])
 
-				// Whatever fails for the first folder is returned; it is the workers that count here.
-				err := SettleWorkerViewsAtStartup(t.Context(), fixture.queue, fixture.queue.Branches, fixture.manager)
-				for i, task := range tasks {
-					unknown := first.unknown && i == 0
-					if left := writers[task.ID].Phase().MayRun(); left != unknown {
-						t.Errorf("a program still writes into folder %d: %t (start: %v)", i, left, err)
-					}
-					// A mounted view without a result is given up, which ends its worker. One that is held does not end.
-					current, known := fixture.queue.Get(task.ID)
-					held := known && !current.Status.IsTerminal() && isJobCancellationRequested(t.Context(), fixture.queue, task.ID)
-					if want := unknown || first.held && i == 0; held != want {
-						t.Errorf("worker %d is held: %t, want %t (start: %v)", i, held, want, err)
-					}
-					if first.held && i == 0 && !folderHolds(t, enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot), unsaved) {
-						t.Error("the changes that no result has yet are gone")
-					}
-					if kind == "copied" {
-						if _, err := os.Stat(filepath.Join(task.WorkspaceRoot, "written")); err != nil {
-							t.Errorf("folder %d lost what was written: %v", i, err)
+					// Whatever fails for the first folder is returned; it is the workers that count here.
+					err := SettleWorkerViewsAtStartup(t.Context(), fixture.queue, fixture.queue.Branches, fixture.manager)
+					for i, task := range tasks {
+						unknown := first.unknown && i == 0
+						if left := writers[task.ID].Phase().MayRun(); left != unknown {
+							t.Errorf("a program still writes into folder %d: %t (start: %v)", i, left, err)
+						}
+						// A mounted view without a result is given up, which ends its worker. One that is held does not end.
+						current, known := fixture.queue.Get(task.ID)
+						held := known && !current.Status.IsTerminal() && isJobCancellationRequested(t.Context(), fixture.queue, task.ID)
+						if round {
+							_, claimErr := fixture.queue.Branches.ClaimWorkerBranch(t.Context(), task.ID)
+							held = claimErr != nil
+						}
+						if want := unknown || first.held && i == 0; held != want {
+							t.Errorf("worker %d is held: %t, want %t (start: %v)", i, held, want, err)
+						}
+						if first.held && i == 0 && !folderHolds(t, enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot), unsaved) {
+							t.Error("the changes that no result has yet are gone")
+						}
+						if kind == "copied" {
+							if _, err := os.Stat(filepath.Join(task.WorkspaceRoot, "written")); err != nil {
+								t.Errorf("folder %d lost what was written: %v", i, err)
+							}
 						}
 					}
+				})
+			}
+		}
+	}
+}
+
+// programsRecord names the file that says which programs were started in a folder.
+func programsRecord(t *testing.T, fixture *layeredWorkerFixture, kind string, task *api.WorkerTask) string {
+	t.Helper()
+	record := filepath.Join(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot), "writers.json")
+	if kind == "mounted" {
+		name := filepath.Base(task.WorkspaceRoot)
+		record = filepath.Join(openFixtureRecovery(t, fixture.branches).RootDir(), "mounts", name+"__"+name+".json")
+	}
+	if _, err := os.Stat(record); err != nil {
+		t.Fatalf("the programs of the folder are not recorded there: %v", err)
+	}
+	return record
+}
+
+// Whoever asks about a folder gets the answer for that folder, whether or not it is
+// named after the job that runs there: which programs are left, and its private Git.
+func TestAFolderIsKnownByItsOwnName(t *testing.T) {
+	for kind, selector := range map[string]func() *adapter.Selector{
+		"mounted": fixtureMountedSelector, "copied": func() *adapter.Selector { return nil },
+	} {
+		for _, round := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/in a round %t", kind, round), func(t *testing.T) {
+				fixture := newLayeredWorkerFixture(t, selector())
+				fixture.manager.WithRecovery(openFixtureRecovery(t, fixture.branches))
+				task := fixture.claimIn(t, round)
+				if _, finish, managed, err := privategit.PrepareViewGitOperation(t.Context(), task.WorkspaceRoot, enginepaths.BranchNameOf(task.WorkspaceRoot)); err != nil || !managed {
+					t.Errorf("a Git command in the folder: managed %t, error %v", managed, err)
+				} else if err := finish(); err != nil {
+					t.Errorf("finish the Git command: %v", err)
+				}
+				if fixture.manager.ProgramsLeft(task.WorkspaceRoot) {
+					t.Error("a program is left before one was started")
+				}
+				cmd, writer := startWriter(t, task.WorkspaceRoot, "exit 0")
+				testutil.FailErr(t, "record command", workspace.BranchProcessRecorder(task.WorkspaceRoot)(startedAs(t, cmd)))
+				_ = cmd.Wait()
+				if !fixture.manager.ProgramsLeft(task.WorkspaceRoot) {
+					t.Error("no program is left while one writes into the folder")
+				}
+				testutil.FailErr(t, "end the program", syscall.Kill(writer.PID, syscall.SIGKILL))
+				testutil.WaitFor(t, "the program ends", func() bool { return !writer.Phase().MayRun() })
+				if fixture.manager.ProgramsLeft(task.WorkspaceRoot) {
+					t.Error("a program is left although it has ended")
 				}
 			})
 		}
+	}
+}
+
+// A folder that a program of an earlier engine may still write into takes no later
+// round of its worker either. It is offered again once the programs are known to
+// have ended, by the same engine.
+func TestAHeldFolderTakesTheNextRoundOnceItsProgramsHaveEnded(t *testing.T) {
+	for kind, selector := range map[string]func() *adapter.Selector{
+		"mounted": fixtureMountedSelector, "copied": func() *adapter.Selector { return nil },
+	} {
+		t.Run(kind, func(t *testing.T) {
+			fixture := newLayeredWorkerFixture(t, selector())
+			fixture.manager.WithRecovery(openFixtureRecovery(t, fixture.branches))
+			worker := fixture.newRoundWorker(t)
+			first := fixture.claimEnqueued(t, worker.enqueue(t))
+			cmd, writer := startWriter(t, first.WorkspaceRoot, "exit 0")
+			testutil.FailErr(t, "record command", workspace.BranchProcessRecorder(first.WorkspaceRoot)(startedAs(t, cmd)))
+			_ = cmd.Wait()
+			record := programsRecord(t, fixture, kind, first)
+			raw, err := os.ReadFile(record)
+			testutil.FailErr(t, "read the record", err)
+			testutil.FailErr(t, "damage the record", os.WriteFile(record, []byte("{"), 0o600))
+			testutil.FailErr(t, "start the next engine", SettleWorkerViewsAtStartup(t.Context(), fixture.queue, fixture.queue.Branches, fixture.manager))
+
+			end := func(task *api.WorkerTask) {
+				t.Helper()
+				if won, err := fixture.queue.Fail(t.Context(), task, os.ErrDeadlineExceeded); err != nil || !won {
+					t.Fatalf("end the round: won=%t err=%v", won, err)
+				}
+			}
+			next := func() (*api.WorkerTask, string, error) {
+				t.Helper()
+				job := worker.enqueue(t)
+				claimed, err := fixture.queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+				testutil.FailErr(t, "claim the next round", err)
+				branch, err := fixture.queue.Branches.ClaimWorkerBranch(t.Context(), job)
+				if err != nil {
+					return claimed, "", err
+				}
+				return claimed, branch.WorkspaceRoot, nil
+			}
+			end(first)
+			second, root, err := next()
+			if err == nil {
+				t.Errorf("the next round runs in %s while a program may write there", root)
+			}
+			if !writer.Phase().MayRun() {
+				t.Error("the program ended, so the refusal shows nothing")
+			}
+			end(second)
+
+			testutil.FailErr(t, "end the program", syscall.Kill(writer.PID, syscall.SIGKILL))
+			testutil.WaitFor(t, "the program ends", func() bool { return !writer.Phase().MayRun() })
+			testutil.FailErr(t, "mend the record", os.WriteFile(record, raw, 0o600))
+			if _, root, err := next(); err != nil || root != first.WorkspaceRoot {
+				t.Errorf("after the program ended the next round runs in %q with %v, want %s", root, err, first.WorkspaceRoot)
+			}
+		})
 	}
 }
 
@@ -265,7 +373,7 @@ func TestEveryStopOfAWorkersJobsSaysWhatItLeft(t *testing.T) {
 					t.Fatalf("the stop returned %v, want it complete: %t", err, complete)
 				}
 				release := func() error {
-					return fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot})
+					return fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{Root: task.WorkspaceRoot})
 				}
 				if !complete {
 					err := release()

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/call"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
@@ -92,12 +93,9 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 			tctx.Source.BranchWorkspace = nil
 			return tctx, err
 		}
-		tctx.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
+		attachBranch(&tctx, root)
 		tctx.Source.WorkerSourceRoots = workerSourceRootPaths(layout.Roots)
 		tctx.Source.Roots = layout.Roots
-		tctx.Source.WorkerBranchRoot = root
-		tctx.Source.RecordViewProcess = workspace.BranchProcessRecorder(root)
-		tctx.Source.WorkerViewBoundary = workspace.BranchViewBoundary(root)
 		tctx.Source.WorkerBaselinePath = task.WorkspaceBaselinePath
 		branchState, err := m.branchState(root)
 		if err != nil {
@@ -267,10 +265,7 @@ func (m *Service) EnsureBranch(ctx context.Context, tctx tools.ToolContext) (too
 	if root == "" {
 		return tctx, fmt.Errorf("worker branch claim returned empty root")
 	}
-	tctx.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
-	tctx.Source.WorkerBranchRoot = root
-	tctx.Source.RecordViewProcess = workspace.BranchProcessRecorder(root)
-	tctx.Source.WorkerViewBoundary = workspace.BranchViewBoundary(root)
+	attachBranch(&tctx, root)
 	tctx.Source.WorkerBaselinePath = task.WorkspaceBaselinePath
 	layout, err := workspace.LoadBranchLayout(root)
 	if err != nil {
@@ -313,4 +308,13 @@ func (m *Service) ReleaseReservations(ctx context.Context, parentSessionID, jobI
 		return nil
 	}
 	return m.calls.ReleaseAll(ctx, parentSessionID, jobID)
+}
+
+// attachBranch makes a worker's branch folder the source of its tools.
+func attachBranch(tctx *tools.ToolContext, root string) {
+	tctx.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
+	tctx.Source.WorkerBranchRoot = root
+	tctx.Source.WorkerBranch = enginepaths.BranchNameOf(root)
+	tctx.Source.RecordViewProcess = workspace.BranchProcessRecorder(root)
+	tctx.Source.WorkerViewBoundary = workspace.BranchViewBoundary(root)
 }

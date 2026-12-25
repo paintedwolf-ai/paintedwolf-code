@@ -14,13 +14,13 @@ import (
 )
 
 // CreateWorkerWorkspace creates a complete single-root branch.
-func (m *Manager) CreateWorkerWorkspace(ctx context.Context, primaryDir, jobID string) (*Binding, error) {
+func (m *Manager) CreateWorkerWorkspace(ctx context.Context, primaryDir string, name enginepaths.BranchName) (*Binding, error) {
 	primary, err := absDir(primaryDir)
 	if err != nil {
 		return nil, err
 	}
 	roots := []projectroot.RootRef{{ID: projectroot.SingleRootID, Label: filepath.Base(primary), Path: primary, IsPrimary: true}}
-	binding, _, err := m.CreateWorkerBranch(ctx, roots, projectroot.SingleRootID, jobID)
+	binding, _, err := m.CreateWorkerBranch(ctx, roots, projectroot.SingleRootID, name)
 	return binding, err
 }
 
@@ -39,14 +39,13 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 	if err := endBranchWriters(ctx, root); err != nil {
 		return err
 	}
-	jobID := jobIDForBranch(root)
-	if err := m.releaseBranchRuntime(binding, root, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	if err := m.releaseBranchRuntime(binding, root); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 		return err
 	}
 	if err := RefuseMountedBranch(root); err != nil {
 		return err
 	}
-	if err := m.releaseBranchRetention(jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	if err := m.releaseBranchRetention(root); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 		return err
 	}
 	releaseBranchClaimState(root)
@@ -59,8 +58,8 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 	return forgetPlacedBranch(ctx, m.stateRoot, root)
 }
 
-func (m *Manager) releaseBranchRuntime(binding *Binding, root, jobID string) error {
-	mounted, err := m.settleMountedBranch(root, jobID)
+func (m *Manager) releaseBranchRuntime(binding *Binding, root string) error {
+	mounted, err := m.settleMountedBranch(root)
 	if err != nil {
 		return err
 	}
@@ -80,7 +79,7 @@ func (m *Manager) releaseBranchRuntime(binding *Binding, root, jobID string) err
 
 // releaseBranchRetention drops what recovery retained for a worker whose branch is going away, for a
 // result promoted or discarded. Collection removes only what nothing else still references.
-func (m *Manager) releaseBranchRetention(jobID string) error {
+func (m *Manager) releaseBranchRetention(branchRoot string) error {
 	if strings.TrimSpace(m.branchRoot) == "" {
 		return nil
 	}
@@ -88,12 +87,12 @@ func (m *Manager) releaseBranchRetention(jobID string) error {
 	if err != nil {
 		return err
 	}
-	return services.recovery.ReleaseWorkerResult(jobID)
+	return services.recovery.ReleaseWorkerResult(string(enginepaths.BranchNameOf(branchRoot)))
 }
 
 // settleMountedBranch releases the branch's mounted view when it has one. On failure the caller must
 // keep the branch and its metadata: the view is still in custody, and the directory may still be a mount.
-func (m *Manager) settleMountedBranch(branchRoot, jobID string) (bool, error) {
+func (m *Manager) settleMountedBranch(branchRoot string) (bool, error) {
 	branchClaimsMu.RLock()
 	rec, ok := branchClaimStates[filepath.Clean(branchRoot)]
 	branchClaimsMu.RUnlock()
@@ -107,10 +106,11 @@ func (m *Manager) settleMountedBranch(branchRoot, jobID string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if !services.coordinator.SettlementUnresolved(jobID) {
+	viewID := string(enginepaths.BranchNameOf(branchRoot))
+	if !services.coordinator.SettlementUnresolved(viewID) {
 		return false, nil
 	}
-	return true, services.coordinator.ReleaseWorkerView(context.Background(), jobID, services.retention)
+	return true, services.coordinator.ReleaseWorkerView(context.Background(), viewID, services.retention)
 }
 
 func markSnapshotCompleteWithClaim(branchRoot string, choice WorkspaceStrategySelection, view *adapter.PreparedView, cv *claim.ClaimedView, hints []string) error {
@@ -159,7 +159,7 @@ func snapshotFromJobMeta(branchRoot string, meta JobMeta) claim.WorkspaceStateSn
 		gitState = claim.GitInitLazyPending
 	}
 	return claim.WorkspaceStateSnapshot{
-		Identity:       claim.ClaimIdentity{WorkerID: jobIDForBranch(branchRoot), ViewID: meta.ViewID, SourceGeneration: uint64(max(meta.SourceGeneration, 0))},
+		Identity:       claim.ClaimIdentity{WorkerID: string(enginepaths.BranchNameOf(branchRoot)), ViewID: meta.ViewID, SourceGeneration: uint64(max(meta.SourceGeneration, 0))},
 		Readiness:      claim.StateReady,
 		Adapter:        claim.AdapterMetadataFacts{AdapterID: meta.AdapterID, PreparationKind: meta.PreparationKind, SourceVisibility: meta.VisibilityMode, CopiedEntries: meta.CopiedEntries, CopiedBytes: meta.CopiedBytes, PendingGitInit: meta.PendingGitInit},
 		SelectedRoots:  roots,
@@ -170,6 +170,6 @@ func snapshotFromJobMeta(branchRoot string, meta JobMeta) claim.WorkspaceStateSn
 	}
 }
 
-func (m *Manager) jobRoot(primaryDir, jobID string) string {
-	return enginepaths.JobBranchDir(m.branchRoot, primaryDir, jobID)
+func (m *Manager) jobRoot(primaryDir string, name enginepaths.BranchName) string {
+	return enginepaths.JobBranchDir(m.branchRoot, primaryDir, name)
 }

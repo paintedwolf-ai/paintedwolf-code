@@ -32,6 +32,7 @@ func TestACOP02RevParseProbeFallsThroughToPwdOnAWriteLeg(t *testing.T) {
 		}
 		tc.Effects.Out = out
 		tc.Source.SourceWorkspaceKind, tc.Identity.WorkerJobID = api.SourceWorkspaceKindWorker, "job-1"
+		tc.Source.WorkerBranch = "job-1"
 		tc.Source.WorkerBranchRoot, tc.Source.BranchWorkspace = f.Dir, writeLegWorkspace{}
 	}
 	outcome := callComposedProgram(t, f, `git rev-parse --show-toplevel 2>/dev/null || pwd`)
@@ -58,6 +59,7 @@ func TestWorkerBranchPinnedMutationsApplyAcrossCommandAndFormTool(t *testing.T) 
 			configure(tc)
 		}
 		tc.Source.SourceWorkspaceKind, tc.Identity.WorkerJobID = api.SourceWorkspaceKindWorker, "job-1"
+		tc.Source.WorkerBranch = "job-1"
 		tc.Source.WorkerBranchRoot, tc.Source.BranchWorkspace = f.Dir, writeLegWorkspace{}
 	}
 	path := filepath.Join(f.Dir, "main.go")

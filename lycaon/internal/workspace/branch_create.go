@@ -155,7 +155,7 @@ func prepareMountedWorkspaceView(ctx context.Context, m *Manager, binding *Bindi
 		return nil, nil, err
 	}
 	primaryPath := primarySourcePath(sources)
-	tracker, err := observation.NewTracker(observation.TrackerConfig{ViewID: binding.ID, Facts: observation.UnknownVisibilityFacts(string(choice.AdapterID))})
+	tracker, err := observation.NewTracker(observation.TrackerConfig{ViewID: string(binding.ID), Facts: observation.UnknownVisibilityFacts(string(choice.AdapterID))})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -167,9 +167,9 @@ func prepareMountedWorkspaceView(ctx context.Context, m *Manager, binding *Bindi
 		HiddenPaths: m.hiddenEnginePaths(),
 		HiddenNames: m.hiddenEngineNames(),
 		Identity: claim.ClaimIdentity{
-			WorkerID:         binding.ID,
+			WorkerID:         string(binding.ID),
 			ProjectID:        projectID,
-			ViewID:           binding.ID,
+			ViewID:           string(binding.ID),
 			SourceGeneration: 1,
 		},
 		Storage: claim.ClaimStorage{
@@ -197,13 +197,13 @@ func prepareMountedWorkspaceView(ctx context.Context, m *Manager, binding *Bindi
 		return nil, nil, err
 	}
 	if len(sources) > 1 {
-		if err := services.privateGit.BindViewBranch(binding.ID, binding.Root); err != nil {
-			return nil, nil, errors.Join(err, rollBackClaim(ctx, services, binding.ID, binding.ID))
+		if err := services.privateGit.BindViewBranch(string(binding.ID), binding.Root); err != nil {
+			return nil, nil, errors.Join(err, rollBackClaim(ctx, services, string(binding.ID), string(binding.ID)))
 		}
 	}
 	layered, err := bindViewConsumer(binding.Root, cv, projectID, tracker, services)
 	if err != nil {
-		return nil, nil, errors.Join(err, rollBackClaim(ctx, services, binding.ID, binding.ID))
+		return nil, nil, errors.Join(err, rollBackClaim(ctx, services, string(binding.ID), string(binding.ID)))
 	}
 	recordBranchClaimState(binding.Root, cv, snap, layered)
 	return cv.Prepared, cv, nil
@@ -220,26 +220,27 @@ func rollBackClaim(ctx context.Context, services *layeredServices, workerID, vie
 
 // adoptRecoveredMountedView gives a view recovery rebuilt the records a claim gives a new one: an
 // Engine for its consumers, a publisher for completion, and settlement through the coordinator.
-func (m *Manager) adoptRecoveredMountedView(ctx context.Context, branchRoot, jobID, projectID string, adp adapter.Adapter, view *adapter.PreparedView) error {
+func (m *Manager) adoptRecoveredMountedView(ctx context.Context, branchRoot, projectID string, adp adapter.Adapter, view *adapter.PreparedView) error {
 	services, err := m.layered() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if err != nil {
 		return err
 	}
+	workerID := string(enginepaths.BranchNameOf(branchRoot))
 	tracker, err := observation.NewTracker(observation.TrackerConfig{ViewID: view.ViewID, Facts: observation.UnknownVisibilityFacts(string(adp.ID()))})
 	if err != nil {
 		return err
 	}
 	cv, err := services.coordinator.AdoptPreparedView(ctx, claim.ClaimRequest{
-		Identity:            claim.ClaimIdentity{WorkerID: jobID, ProjectID: projectID, ViewID: view.ViewID, SourceGeneration: 1},
+		Identity:            claim.ClaimIdentity{WorkerID: workerID, ProjectID: projectID, ViewID: view.ViewID, SourceGeneration: 1},
 		Hooks:               claim.ClaimHooks{Retention: services.retention, PrivateGit: services.privateGit},
-		ParentCheckpointIDs: recoveredParentCheckpointIDs(services, branchRoot, jobID),
+		ParentCheckpointIDs: recoveredParentCheckpointIDs(services, branchRoot),
 	}, adp, view)
 	if err != nil {
 		return err
 	}
 	layered, err := bindViewConsumer(branchRoot, cv, projectID, tracker, services)
 	if err != nil {
-		return errors.Join(err, rollBackClaim(ctx, services, jobID, view.ViewID))
+		return errors.Join(err, rollBackClaim(ctx, services, workerID, view.ViewID))
 	}
 	recordBranchClaimState(branchRoot, cv, cv.State, layered)
 	return nil
@@ -252,7 +253,7 @@ func viewWritersHeldByBarrier(context.Context, string) error { return nil }
 
 // refuseLiveBranchView stops a rebuild from recursing through a mount or discarding an unsettled
 // view. A record whose view something else settled, such as recovery, no longer holds the branch.
-func (m *Manager) refuseLiveBranchView(branchRoot, jobID string) error {
+func (m *Manager) refuseLiveBranchView(branchRoot string) error {
 	if err := RefuseMountedBranch(branchRoot); err != nil {
 		return err
 	}
@@ -260,8 +261,8 @@ func (m *Manager) refuseLiveBranchView(branchRoot, jobID string) error {
 	if err != nil {
 		return err
 	}
-	if services.coordinator.SettlementUnresolved(jobID) {
-		return fmt.Errorf("%w: view %q", claim.ErrSettlementUnresolved, jobID)
+	if viewID := string(enginepaths.BranchNameOf(branchRoot)); services.coordinator.SettlementUnresolved(viewID) {
+		return fmt.Errorf("%w: view %q", claim.ErrSettlementUnresolved, viewID)
 	}
 	branchClaimsMu.RLock()
 	rec := branchClaimStates[filepath.Clean(branchRoot)]
@@ -302,9 +303,8 @@ func (m *Manager) createBranchSkeleton(
 	ctx context.Context,
 	branchRoot string,
 	layout SandboxLayout,
-	jobID string,
 ) (*Binding, error) {
-	if err := m.refuseLiveBranchView(branchRoot, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	if err := m.refuseLiveBranchView(branchRoot); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 		return nil, err
 	}
 	if err := os.MkdirAll(filepath.Dir(branchRoot), 0o700); err != nil {
@@ -337,7 +337,7 @@ func (m *Manager) createBranchSkeleton(
 		return nil, err
 	}
 	reportPreparation(ctx, PreparationProgress{Stage: "branch_created"})
-	return &Binding{ID: jobID, Root: branchRoot}, nil
+	return &Binding{ID: enginepaths.BranchNameOf(branchRoot), Root: branchRoot}, nil
 }
 
 func validateBranchDirectories(branchRoot string, layout SandboxLayout) error {

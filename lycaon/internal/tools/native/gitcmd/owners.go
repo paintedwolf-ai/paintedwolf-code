@@ -349,10 +349,10 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 // worker may touch, and the form is refused rather than run against whatever Git would discover.
 func (p Prepared) enterWorkerView(ctx context.Context, tc tools.ToolContext) (func() error, error) {
 	noop := func() error { return nil }
-	if tc.Identity.WorkerJobID == "" || strings.TrimSpace(tc.Source.WorkerBranchRoot) == "" {
+	if tc.Source.WorkerBranch == "" {
 		return noop, nil
 	}
-	_, finish, managed, err := privategit.PrepareManagerViewOperation(ctx, p.owners.PrivateGit, tools.HostWriteRoot(tc), tc.Identity.WorkerJobID)
+	_, finish, managed, err := privategit.PrepareManagerViewOperation(ctx, p.owners.PrivateGit, tools.HostWriteRoot(tc), tc.Source.WorkerBranch)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, privategit.ErrNoSourceRepository) {
 		// The view's sources hold no repository, which Git itself reports to the form.
 		return noop, nil

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"os"
 	"path/filepath"
@@ -441,7 +442,7 @@ func promoteSyntheticFiles(t *testing.T, jobID string, count, fileBytes int) (ap
 	roots := []projectroot.RootRef{{
 		ID: rootID, Label: "project", Path: primary, IsPrimary: true,
 	}}
-	binding, _, err := manager.CreateWorkerBranch(ctx, roots, rootID, jobID)
+	binding, _, err := manager.CreateWorkerBranch(ctx, roots, rootID, enginepaths.NameBranch(jobID, 0))
 	testutil.FailErr(t, "create worker branch", err)
 	overlay := binding.Root
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"books/**"}}

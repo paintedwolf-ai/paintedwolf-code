@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/branchgen"
 	"github.com/lycaon/lycaon/internal/branchretention"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -77,14 +78,14 @@ func New(database *db.Store, outbox *eventoutbox.Outbox, workersCfg worker.Worke
 func (r *Runtime) BranchRetentionDeps() branchretention.Deps {
 	return branchretention.Deps{
 		BranchRoot: r.BranchRoot,
-		Jobs: func(ctx context.Context) (map[string]branchretention.JobState, error) {
+		Jobs: func(ctx context.Context) (map[enginepaths.BranchName]branchretention.JobState, error) {
 			jobs, err := r.Queue.Branches.ListBranchJobs(ctx)
 			if err != nil {
 				return nil, err
 			}
-			out := make(map[string]branchretention.JobState, len(jobs))
+			out := make(map[enginepaths.BranchName]branchretention.JobState, len(jobs))
 			for _, job := range jobs {
-				out[job.ID] = branchretention.JobState{Sealed: job.Sealed}
+				out[enginepaths.NameBranch(job.ID, 0)] = branchretention.JobState{Sealed: job.Sealed}
 			}
 			return out, nil
 		},
@@ -141,14 +142,14 @@ func (r *Runtime) ReconcileWorkerSandboxes(ctx context.Context, roots []string) 
 	if r.BranchRoot == "" || r.Queue == nil {
 		return 0, nil
 	}
-	loadRetainedJobs := func(c context.Context) (map[string]struct{}, error) {
+	loadRetainedJobs := func(c context.Context) (map[enginepaths.BranchName]struct{}, error) {
 		jobs, err := r.Queue.Branches.ListBranchJobs(c)
 		if err != nil {
 			return nil, err
 		}
-		retained := make(map[string]struct{}, len(jobs))
+		retained := make(map[enginepaths.BranchName]struct{}, len(jobs))
 		for _, job := range jobs {
-			retained[job.ID] = struct{}{}
+			retained[enginepaths.NameBranch(job.ID, 0)] = struct{}{}
 			if job.Branch != "" {
 				retained[job.Branch] = struct{}{}
 			}

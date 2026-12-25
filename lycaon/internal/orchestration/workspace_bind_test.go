@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
 
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -21,12 +22,12 @@ type stubWorkspaceBinder struct {
 	creates      int
 }
 
-func (s *stubWorkspaceBinder) CreateWorkerWorkspace(_ context.Context, _, unitID string) (*workspace.Binding, error) {
+func (s *stubWorkspaceBinder) CreateWorkerWorkspace(_ context.Context, _ string, unitID enginepaths.BranchName) (*workspace.Binding, error) {
 	s.creates++
 	if s.failCreateOn == s.creates {
 		return nil, fmt.Errorf("create worker workspace forced failure")
 	}
-	b := &workspace.Binding{ID: unitID, Root: "/tmp/" + unitID}
+	b := &workspace.Binding{ID: unitID, Root: "/tmp/" + string(unitID)}
 	s.created = append(s.created, b)
 	return b, nil
 }

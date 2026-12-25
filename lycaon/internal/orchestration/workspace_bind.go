@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // WorkspaceBinder creates and destroys per-worker isolated workspace copies.
 type WorkspaceBinder interface {
-	CreateWorkerWorkspace(ctx context.Context, primaryDir, unitID string) (*workspace.Binding, error)
+	CreateWorkerWorkspace(ctx context.Context, primaryDir string, name enginepaths.BranchName) (*workspace.Binding, error)
 	DestroyWorkerWorkspace(ctx context.Context, binding *workspace.Binding) error
 }
 
@@ -47,13 +48,13 @@ func (o *OrchestratorImpl) bindUnitWorkspacesIfIsolated(
 		if unit.Status != api.LegStatusPending || unit.WorkspaceID != "" {
 			continue
 		}
-		binding, err := o.workspaces.CreateWorkerWorkspace(ctx, projectDir, unitID)
+		binding, err := o.workspaces.CreateWorkerWorkspace(ctx, projectDir, enginepaths.NameBranch(unitID, 0))
 		if err != nil {
 			o.destroyBindings(ctx, bindings)
 			return nil, err
 		}
 		unit.WorkspaceRoot = binding.Root
-		unit.WorkspaceID = binding.ID
+		unit.WorkspaceID = string(binding.ID)
 		if err := o.workers.UpdateUnit(ctx, batchID, *unit); err != nil {
 			o.destroyBindings(ctx, append(bindings, binding))
 			return nil, err

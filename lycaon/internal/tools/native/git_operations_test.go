@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
@@ -124,7 +125,7 @@ func setupAdapterWorkerView(t *testing.T, trunkDir, adapter string) (*privategit
 		TrunkDir: trunkDir, MountPath: wtDoubleDir, Mounted: true,
 		Core: core, MountID: "unit-mount-" + adapter, Active: true,
 	}))
-	wtDir, finish, _, err := privategit.PrepareManagerViewOperation(t.Context(), mgr, trunkDir, workerID)
+	wtDir, finish, _, err := privategit.PrepareManagerViewOperation(t.Context(), mgr, trunkDir, enginepaths.BranchName(workerID))
 	testutil.FailErr(t, "PrepareManagerViewOperation", err)
 	_ = finish()
 	return mgr, workerID, wtDir, func(rel, content string) {
@@ -146,7 +147,7 @@ func verifyWorkerWriteLegGitTools(t *testing.T, adapter string) {
 
 	mgr, workerID, wtDir, writeViewFile := setupAdapterWorkerView(t, trunkDir, adapter)
 	tc := nativefixture.Context(wtDir)
-	tc.Identity.WorkerJobID = workerID
+	tc.Source.WorkerBranch = enginepaths.BranchName(workerID)
 	tc.Source.WorkerBranchRoot = wtDir
 	tc.Source.BranchWorkspace = testutil.CompleteBranchWorkspace{}
 	boundary := nativefixture.Boundary(t)
@@ -221,7 +222,7 @@ func TestWorkerGitRejectsUnbranchedWriteLegAndBlocksNativeGitInternalsWrite(t *t
 	}
 	refused("no branch root", tc)
 	branched := tc
-	branched.Source.WorkerBranchRoot = dir
+	branched.Source.WorkerBranchRoot, branched.Source.WorkerBranch = dir, "worker-unbranched"
 	branched.Source.BranchWorkspace = testutil.CompleteBranchWorkspace{}
 	refused("a branch root and a manager but no prepared view", branched)
 

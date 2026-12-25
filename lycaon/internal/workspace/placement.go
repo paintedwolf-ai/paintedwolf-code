@@ -153,17 +153,17 @@ func (m *Manager) completeBranch(logicalRoot string, layout SandboxLayout) (stri
 // nothing placed is ever unknown to the registry. A placed branch also keeps a
 // layout record under its logical address: backups retain it, and on another
 // device, where no registry names the volume, the job rebuilds from it.
-func (m *Manager) createPlacedSkeleton(ctx context.Context, logicalRoot, branchRoot string, layout SandboxLayout, jobID string, decision workerplacement.Decision) (*Binding, error) {
+func (m *Manager) createPlacedSkeleton(ctx context.Context, logicalRoot, branchRoot string, layout SandboxLayout, decision workerplacement.Decision) (*Binding, error) {
 	if decision.Folder != nil {
-		projectKey, _ := branchIdentity(logicalRoot)
-		if err := workerplacement.RecordBranch(ctx, m.stateRoot, decision.Folder.ID, projectKey, jobID); err != nil {
+		projectKey, branch := branchIdentity(logicalRoot)
+		if err := workerplacement.RecordBranch(ctx, m.stateRoot, decision.Folder.ID, projectKey, branch); err != nil {
 			return nil, err
 		}
 		if err := WriteJobMeta(enginepaths.MetaDirForBranchRoot(logicalRoot), jobMetaFromLayout(layout)); err != nil {
 			return nil, errors.Join(err, forgetPlacedBranch(ctx, m.stateRoot, branchRoot))
 		}
 	}
-	binding, err := m.createBranchSkeleton(ctx, branchRoot, layout, jobID)
+	binding, err := m.createBranchSkeleton(ctx, branchRoot, layout)
 	if err != nil {
 		return nil, errors.Join(err, forgetPlacedBranch(ctx, m.stateRoot, branchRoot))
 	}

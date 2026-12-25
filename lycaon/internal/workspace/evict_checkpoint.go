@@ -34,8 +34,8 @@ var ErrBranchRetained = errors.New("worker branch is retained")
 // EvictWorkerBranch is the retention path. A worker with a recovery journal evicts only from a
 // complete verified checkpoint; any other tree evicts on its sealed overlay record.
 func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string) error {
-	jobID := jobIDForBranch(branchRoot)
-	coord, journal, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	workerID := string(enginepaths.BranchNameOf(branchRoot))
+	coord, journal, err := m.recoveryCoordinatorForBranch(branchRoot) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if errors.Is(err, os.ErrNotExist) || coord == nil {
 		if evictErr := EvictJobTree(ctx, branchRoot); evictErr != nil {
 			return evictErr
@@ -46,14 +46,14 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string) erro
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}
-	idents, err := coord.ListMountIdentities(jobID)
+	idents, err := coord.ListMountIdentities(workerID)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}
 	if len(idents) > 0 {
-		return fmt.Errorf("%w: %d recorded views of %s have not settled", ErrBranchRetained, len(idents), jobID)
+		return fmt.Errorf("%w: %d recorded views of %s have not settled", ErrBranchRetained, len(idents), workerID)
 	}
-	if _, err := EvictVerifiedCheckpointBranch(ctx, branchRoot, coord, jobID, journal.ViewID, journal.BackingDir); err != nil {
+	if _, err := EvictVerifiedCheckpointBranch(ctx, branchRoot, coord, journal.ViewID, journal.BackingDir); err != nil {
 		if errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
 			return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 		}
@@ -69,7 +69,7 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string) erro
 // EvictVerifiedCheckpointBranch evicts a worker branch tree and disposable working material only
 // when no reader holds the branch and a complete, verified checkpoint in coord can rebuild it.
 // The lease is taken first, so a refusal leaves a reader's working material untouched.
-func EvictVerifiedCheckpointBranch(ctx context.Context, branchRoot string, coord *recovery.Coordinator, workerID, viewID, backingDir string) (*recovery.EvictionReport, error) {
+func EvictVerifiedCheckpointBranch(ctx context.Context, branchRoot string, coord *recovery.Coordinator, viewID, backingDir string) (*recovery.EvictionReport, error) {
 	if coord == nil {
 		return nil, fmt.Errorf("evict checkpoint branch: coordinator is required")
 	}
@@ -79,7 +79,7 @@ func EvictVerifiedCheckpointBranch(ctx context.Context, branchRoot string, coord
 	}
 	var report *recovery.EvictionReport
 	err = evictUnusedBranch(ctx, branchRoot, func() (err error) {
-		if report, err = coord.EvictDisposableWorkingMaterial(ctx, workerID, viewID, backingDir); err != nil {
+		if report, err = coord.EvictDisposableWorkingMaterial(ctx, string(enginepaths.BranchNameOf(branchRoot)), viewID, backingDir); err != nil {
 			return err
 		}
 		return removeEvictedTree(ctx, branchRoot)

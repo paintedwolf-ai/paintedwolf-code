@@ -41,12 +41,14 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue WorkerQueue, branches
 	reports, err := views.RecoverWorkerViews(ctx)
 	errs := []error{err}
 	for _, report := range reports {
-		task, ok := queue.Get(report.WorkerID)
+		// Only a job without a round has a folder of its own name. A round's folder is
+		// held itself, whichever job would run in it.
+		task, ok := queue.Get(string(report.Branch))
 		if !ok || task == nil || task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
 			continue
 		}
 		if err := settleRecoveredTask(ctx, queue, branches, task, report); err != nil {
-			errs = append(errs, fmt.Errorf("recover worker %s view: %w", report.WorkerID, err))
+			errs = append(errs, fmt.Errorf("recover worker %s view: %w", report.Branch, err))
 		}
 	}
 	return errors.Join(errs...)

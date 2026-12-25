@@ -25,22 +25,22 @@ func TestReconcileStaleSandboxesWaitsAndRevalidatesUnderPreparationGuard(t *test
 
 	siblingJob, siblingMeta := seedSandboxPair(t, sandboxRoot, primary, "sibling-worker.1")
 	staleJob, staleMeta := seedSandboxPair(t, sandboxRoot, primary, "stale-worker.1")
-	inFlightID := "inflight-worker.1"
+	inFlightID := enginepaths.BranchName("inflight-worker.1")
 
 	releasePrep, err := workspace.AcquireBranchPreparation(t.Context(), inFlightID)
 	testutil.FailErr(t, "AcquireBranchPreparation", err)
 	inFlightJob, inFlightMeta := seedSandboxPair(t, sandboxRoot, primary, inFlightID)
 
 	var mu sync.Mutex
-	retained := map[string]struct{}{"sibling-worker.1": {}}
+	retained := map[enginepaths.BranchName]struct{}{"sibling-worker.1": {}}
 	snapshotTaken := make(chan struct{})
 	var snapshotOnce sync.Once
 
 	var settledMu sync.Mutex
-	settled := map[string]int{}
-	settle := func(_ context.Context, jobID, _ string) error {
+	settled := map[enginepaths.BranchName]int{}
+	settle := func(_ context.Context, root string) error {
 		settledMu.Lock()
-		settled[jobID]++
+		settled[enginepaths.BranchNameOf(root)]++
 		settledMu.Unlock()
 		return nil
 	}
@@ -52,9 +52,9 @@ func TestReconcileStaleSandboxesWaitsAndRevalidatesUnderPreparationGuard(t *test
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
 			t.Context(), sandboxRoot, primary, settle,
-			func(context.Context) (map[string]struct{}, error) {
+			func(context.Context) (map[enginepaths.BranchName]struct{}, error) {
 				mu.Lock()
-				cp := make(map[string]struct{}, len(retained))
+				cp := make(map[enginepaths.BranchName]struct{}, len(retained))
 				for k := range retained {
 					cp[k] = struct{}{}
 				}
@@ -114,7 +114,7 @@ func TestReconcileStaleSandboxesProtectsOrphanMetaDuringPreparation(t *testing.T
 	sandboxRoot := t.TempDir()
 	primary := t.TempDir()
 
-	inFlightID := "meta-first.1"
+	inFlightID := enginepaths.BranchName("meta-first.1")
 	releasePrep, err := workspace.AcquireBranchPreparation(t.Context(), inFlightID)
 	testutil.FailErr(t, "AcquireBranchPreparation", err)
 
@@ -128,7 +128,7 @@ func TestReconcileStaleSandboxesProtectsOrphanMetaDuringPreparation(t *testing.T
 	testutil.FailErr(t, "mkdir stale orphan meta", os.MkdirAll(staleOrphanMeta, 0o700))
 
 	var mu sync.Mutex
-	retained := map[string]struct{}{}
+	retained := map[enginepaths.BranchName]struct{}{}
 	snapshotTaken := make(chan struct{})
 	var snapshotOnce sync.Once
 
@@ -139,9 +139,9 @@ func TestReconcileStaleSandboxesProtectsOrphanMetaDuringPreparation(t *testing.T
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
 			t.Context(), sandboxRoot, primary, nil,
-			func(context.Context) (map[string]struct{}, error) {
+			func(context.Context) (map[enginepaths.BranchName]struct{}, error) {
 				mu.Lock()
-				cp := make(map[string]struct{}, len(retained))
+				cp := make(map[enginepaths.BranchName]struct{}, len(retained))
 				for k := range retained {
 					cp[k] = struct{}{}
 				}
@@ -181,7 +181,7 @@ func TestReconcileStaleSandboxesReclaimsInterruptedPreparation(t *testing.T) {
 	primary := t.TempDir()
 
 	siblingJob, siblingMeta := seedSandboxPair(t, sandboxRoot, primary, "sibling.1")
-	abortedID := "aborted.1"
+	abortedID := enginepaths.BranchName("aborted.1")
 
 	releasePrep, err := workspace.AcquireBranchPreparation(t.Context(), abortedID)
 	testutil.FailErr(t, "AcquireBranchPreparation", err)
@@ -196,11 +196,11 @@ func TestReconcileStaleSandboxesReclaimsInterruptedPreparation(t *testing.T) {
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
 			t.Context(), sandboxRoot, primary, nil,
-			func(context.Context) (map[string]struct{}, error) {
+			func(context.Context) (map[enginepaths.BranchName]struct{}, error) {
 				if calls.Add(1) == 1 {
 					close(snapshotTaken)
 				}
-				return map[string]struct{}{"sibling.1": {}}, nil
+				return map[enginepaths.BranchName]struct{}{"sibling.1": {}}, nil
 			},
 		)
 	}()
@@ -233,7 +233,7 @@ func TestReconcileStaleSandboxesHonorsContextCancelWhileWaiting(t *testing.T) {
 	sandboxRoot := t.TempDir()
 	primary := t.TempDir()
 
-	heldID := "slow-prep.1"
+	heldID := enginepaths.BranchName("slow-prep.1")
 	releasePrep, err := workspace.AcquireBranchPreparation(t.Context(), heldID)
 	testutil.FailErr(t, "AcquireBranchPreparation", err)
 	defer releasePrep()
@@ -245,7 +245,7 @@ func TestReconcileStaleSandboxesHonorsContextCancelWhileWaiting(t *testing.T) {
 	go func() {
 		_, err := workspace.ReconcileStaleSandboxes(
 			ctx, sandboxRoot, primary, nil,
-			func(context.Context) (map[string]struct{}, error) {
+			func(context.Context) (map[enginepaths.BranchName]struct{}, error) {
 				close(snapshotTaken)
 				return nil, nil
 			},

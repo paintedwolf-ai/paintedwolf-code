@@ -21,10 +21,10 @@ import (
 
 type barrierWorkspaces struct {
 	inner     *workspace.Manager
-	onCreated func(viewID string, binding *workspace.Binding) error
+	onCreated func(viewID enginepaths.BranchName, binding *workspace.Binding) error
 }
 
-func (w *barrierWorkspaces) CreateWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, viewID string) (*workspace.Binding, workspace.SandboxLayout, error) {
+func (w *barrierWorkspaces) CreateWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID string, viewID enginepaths.BranchName) (*workspace.Binding, workspace.SandboxLayout, error) {
 	binding, layout, err := w.inner.CreateWorkerBranch(ctx, roots, activeRootID, viewID)
 	if err != nil {
 		return nil, workspace.SandboxLayout{}, err
@@ -37,7 +37,7 @@ func (w *barrierWorkspaces) CreateWorkerBranch(ctx context.Context, roots []proj
 	return binding, layout, nil
 }
 
-func (w *barrierWorkspaces) CreateStackedWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, viewID, parentCheckpointID string) (*workspace.Binding, workspace.SandboxLayout, error) {
+func (w *barrierWorkspaces) CreateStackedWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID string, viewID enginepaths.BranchName, parentCheckpointID string) (*workspace.Binding, workspace.SandboxLayout, error) {
 	return w.inner.CreateStackedWorkerBranch(ctx, roots, activeRootID, viewID, parentCheckpointID)
 }
 
@@ -88,7 +88,7 @@ func newRealReconcileFixture(t *testing.T) *realReconcileFixture {
 	})
 	testutil.FailErr(t, "admit sibling", err)
 	t.Cleanup(func() {
-		_ = mgr.DestroyWorkerWorkspace(context.Background(), &workspace.Binding{ID: laneViewID(sibling.WorkerID, siblingBinding.Generation), Root: siblingBinding.Root})
+		_ = mgr.DestroyWorkerWorkspace(context.Background(), &workspace.Binding{Root: siblingBinding.Root})
 	})
 
 	// Create the target worker whose preparation will race with reconcile.
@@ -122,14 +122,14 @@ func newRealReconcileFixture(t *testing.T) *realReconcileFixture {
 	}
 }
 
-func (f *realReconcileFixture) loadRetainedBranches(ctx context.Context) (map[string]struct{}, error) {
+func (f *realReconcileFixture) loadRetainedBranches(ctx context.Context) (map[enginepaths.BranchName]struct{}, error) {
 	roots, err := f.records.OpenLaneRoots(ctx)
 	if err != nil {
 		return nil, err
 	}
-	retained := make(map[string]struct{}, len(roots))
+	retained := make(map[enginepaths.BranchName]struct{}, len(roots))
 	for _, root := range roots {
-		retained[filepath.Base(filepath.Clean(root))] = struct{}{}
+		retained[enginepaths.BranchNameOf(root)] = struct{}{}
 	}
 	return retained, nil
 }
@@ -140,11 +140,11 @@ func (f *realReconcileFixture) loadRetainedBranches(ctx context.Context) (map[st
 // and still cleans up a genuinely stale candidate.
 func TestSwitchLaneProtectsTreeAndMetaDuringCreateWorkerBranch(t *testing.T) {
 	f := newRealReconcileFixture(t)
-	wantViewID := laneViewID(f.workerID, 1)
+	wantViewID := enginepaths.NameBranch(f.workerID, 1)
 
 	inCreate := make(chan string, 1)
 	releaseCreate := make(chan struct{})
-	f.ws.onCreated = func(viewID string, binding *workspace.Binding) error {
+	f.ws.onCreated = func(viewID enginepaths.BranchName, binding *workspace.Binding) error {
 		if viewID == wantViewID {
 			inCreate <- binding.Root
 			<-releaseCreate
@@ -165,7 +165,7 @@ func TestSwitchLaneProtectsTreeAndMetaDuringCreateWorkerBranch(t *testing.T) {
 
 	createdRoot := <-inCreate
 	t.Cleanup(func() {
-		_ = f.mgr.DestroyWorkerWorkspace(context.Background(), &workspace.Binding{ID: wantViewID, Root: createdRoot})
+		_ = f.mgr.DestroyWorkerWorkspace(context.Background(), &workspace.Binding{Root: createdRoot})
 	})
 
 	// Run reconcile while CreateWorkerBranch is paused (tree + .meta exist on
@@ -173,7 +173,7 @@ func TestSwitchLaneProtectsTreeAndMetaDuringCreateWorkerBranch(t *testing.T) {
 	snapshotTaken := make(chan struct{})
 	var snapshotCalls atomic.Int32
 	var settledMu sync.Mutex
-	settled := map[string]int{}
+	settled := map[enginepaths.BranchName]int{}
 	reconcileDone := make(chan struct{})
 	var removed int
 	var reconcileErr error
@@ -181,13 +181,13 @@ func TestSwitchLaneProtectsTreeAndMetaDuringCreateWorkerBranch(t *testing.T) {
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
 			t.Context(), f.sandboxRoot, f.primaryDir,
-			func(_ context.Context, jobID, _ string) error {
+			func(_ context.Context, root string) error {
 				settledMu.Lock()
-				settled[jobID]++
+				settled[enginepaths.BranchNameOf(root)]++
 				settledMu.Unlock()
 				return nil
 			},
-			func(ctx context.Context) (map[string]struct{}, error) {
+			func(ctx context.Context) (map[enginepaths.BranchName]struct{}, error) {
 				res, err := f.loadRetainedBranches(ctx)
 				if snapshotCalls.Add(1) == 1 {
 					close(snapshotTaken)
@@ -246,11 +246,11 @@ func TestSwitchLaneProtectsTreeAndMetaDuringCreateWorkerBranch(t *testing.T) {
 // commits, and preserves the new lane while cleaning the stale candidate.
 func TestSwitchLaneProtectsIntervalBetweenCreateReturnAndRecordPreparation(t *testing.T) {
 	f := newRealReconcileFixture(t)
-	wantViewID := laneViewID(f.workerID, 1)
+	wantViewID := enginepaths.NameBranch(f.workerID, 1)
 
 	inInterval := make(chan string, 1)
 	releaseInterval := make(chan struct{})
-	f.lanes.afterBranchCreated = func(viewID, root string) {
+	f.lanes.afterBranchCreated = func(viewID enginepaths.BranchName, root string) {
 		if viewID == wantViewID {
 			inInterval <- root
 			<-releaseInterval
@@ -270,7 +270,7 @@ func TestSwitchLaneProtectsIntervalBetweenCreateReturnAndRecordPreparation(t *te
 
 	createdRoot := <-inInterval
 	t.Cleanup(func() {
-		_ = f.mgr.DestroyWorkerWorkspace(context.Background(), &workspace.Binding{ID: wantViewID, Root: createdRoot})
+		_ = f.mgr.DestroyWorkerWorkspace(context.Background(), &workspace.Binding{Root: createdRoot})
 	})
 
 	// Confirm the preparation has NOT been recorded yet.
@@ -283,7 +283,7 @@ func TestSwitchLaneProtectsIntervalBetweenCreateReturnAndRecordPreparation(t *te
 	snapshotTaken := make(chan struct{})
 	var snapshotCalls atomic.Int32
 	var settledMu sync.Mutex
-	settled := map[string]int{}
+	settled := map[enginepaths.BranchName]int{}
 	reconcileDone := make(chan struct{})
 	var removed int
 	var reconcileErr error
@@ -291,13 +291,13 @@ func TestSwitchLaneProtectsIntervalBetweenCreateReturnAndRecordPreparation(t *te
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
 			t.Context(), f.sandboxRoot, f.primaryDir,
-			func(_ context.Context, jobID, _ string) error {
+			func(_ context.Context, root string) error {
 				settledMu.Lock()
-				settled[jobID]++
+				settled[enginepaths.BranchNameOf(root)]++
 				settledMu.Unlock()
 				return nil
 			},
-			func(ctx context.Context) (map[string]struct{}, error) {
+			func(ctx context.Context) (map[enginepaths.BranchName]struct{}, error) {
 				res, err := f.loadRetainedBranches(ctx)
 				if snapshotCalls.Add(1) == 1 {
 					close(snapshotTaken)
@@ -357,11 +357,11 @@ func TestSwitchLaneProtectsIntervalBetweenCreateReturnAndRecordPreparation(t *te
 // both the orphaned tree and its metadata while preserving live siblings.
 func TestSwitchLaneInterruptedPreparationIsReclaimedByReconcile(t *testing.T) {
 	f := newRealReconcileFixture(t)
-	wantViewID := laneViewID(f.workerID, 1)
+	wantViewID := enginepaths.NameBranch(f.workerID, 1)
 
 	inCreate := make(chan string, 1)
 	releaseCreate := make(chan struct{})
-	f.ws.onCreated = func(viewID string, binding *workspace.Binding) error {
+	f.ws.onCreated = func(viewID enginepaths.BranchName, binding *workspace.Binding) error {
 		if viewID == wantViewID {
 			inCreate <- binding.Root
 			<-releaseCreate
@@ -390,7 +390,7 @@ func TestSwitchLaneInterruptedPreparationIsReclaimedByReconcile(t *testing.T) {
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
 			t.Context(), f.sandboxRoot, f.primaryDir, nil,
-			func(ctx context.Context) (map[string]struct{}, error) {
+			func(ctx context.Context) (map[enginepaths.BranchName]struct{}, error) {
 				res, err := f.loadRetainedBranches(ctx)
 				if snapshotCalls.Add(1) == 1 {
 					close(snapshotTaken)

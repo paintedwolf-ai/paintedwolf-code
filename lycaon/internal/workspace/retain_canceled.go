@@ -25,18 +25,19 @@ var errNoRecoveryCoordinator = errors.New("no recovery coordinator to retain wor
 // that may never return must not stop the cancel. A failure to retain leaves the tree in place
 // and reports the worker unresolved. primary is the task's root, which qualifies changed paths
 // when the branch recorded no layout.
-func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselinePath string, primary projectroot.RootRef) error {
+func (m *Manager) RetainCanceledWork(ctx context.Context, root, baselinePath string, primary projectroot.RootRef) error {
 	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	viewID := jobID
+	workerID := string(enginepaths.BranchNameOf(root))
+	viewID := workerID
 	primary.IsPrimary = true
 	roots := []projectroot.RootRef{primary}
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
-		return unresolvedRetention(jobID, viewID, root, err)
+		return unresolvedRetention(viewID, root, err)
 	case meta.PreparationKind == adapter.PreparationMounted:
 		return nil
 	default:
@@ -45,24 +46,24 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselineP
 		}
 		layout, err := layoutFromJobMeta(meta)
 		if err != nil {
-			return unresolvedRetention(jobID, viewID, root, err)
+			return unresolvedRetention(viewID, root, err)
 		}
 		roots = layout.Roots
 	}
 	if m.recovery == nil {
-		return unresolvedRetention(jobID, viewID, root, errNoRecoveryCoordinator)
+		return unresolvedRetention(viewID, root, errNoRecoveryCoordinator)
 	}
 	changed, err := m.changedWorkingFilesOf(ctx, root, baselinePath, roots)
 	switch {
 	case err == nil:
-		_, err = m.recovery.PreserveChangedWorkingFiles(jobID, viewID, "changed paths of a canceled worker", changed)
+		_, err = m.recovery.PreserveChangedWorkingFiles(workerID, viewID, "changed paths of a canceled worker", changed)
 	case ctx.Err() != nil:
 		// The caller gave up; this says nothing about the baseline.
 	default:
-		_, err = m.recovery.PreserveWholeWorkingTree(jobID, viewID, fmt.Sprintf("changes of a canceled worker could not be listed: %v", err), root)
+		_, err = m.recovery.PreserveWholeWorkingTree(workerID, viewID, fmt.Sprintf("changes of a canceled worker could not be listed: %v", err), root)
 	}
 	if err != nil {
-		return unresolvedRetention(jobID, viewID, root, err)
+		return unresolvedRetention(viewID, root, err)
 	}
 	return nil
 }
@@ -143,11 +144,11 @@ func entryAbsent(err error) bool {
 	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
-func unresolvedRetention(jobID, viewID, root string, err error) error {
+func unresolvedRetention(viewID, root string, err error) error {
 	return &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
-		WorkerID: jobID, ViewID: viewID, Disposition: recovery.RuntimeUnresolved, Reason: recovery.ReasonSalvageFailed,
+		Branch: enginepaths.BranchNameOf(root), ViewID: viewID, Disposition: recovery.RuntimeUnresolved, Reason: recovery.ReasonSalvageFailed,
 		Err: &recovery.UnresolvedSettlementError{
-			WorkerID: jobID, ViewID: viewID, RetainedCustody: true, RetainedStorageRefs: []string{root},
+			WorkerID: string(enginepaths.BranchNameOf(root)), ViewID: viewID, RetainedCustody: true, RetainedStorageRefs: []string{root},
 			Reason: fmt.Sprintf("retain changed paths of canceled worker: %v", err), Cause: err,
 		},
 	}}

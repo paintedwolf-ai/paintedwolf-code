@@ -21,11 +21,13 @@ type M14State struct {
 	Jobs JobLookup
 	// BranchState returns a branch's recorded claim snapshot.
 	BranchState func(root string) (claim.WorkspaceStateSnapshot, bool)
+	// RefuseHeld reports why a branch an earlier engine left may not be used yet.
+	RefuseHeld func(ctx context.Context, root string) error
 }
 
 // NewM14State reads branch state from the workspace package.
 func NewM14State(jobs JobLookup) M14State {
-	return M14State{Jobs: jobs, BranchState: func(root string) (claim.WorkspaceStateSnapshot, bool) {
+	return M14State{Jobs: jobs, RefuseHeld: workspace.RefuseHeldBranch, BranchState: func(root string) (claim.WorkspaceStateSnapshot, bool) {
 		snap, _, ok := workspace.BranchWorkspaceState(root)
 		return snap, ok
 	}}
@@ -48,8 +50,12 @@ func (s M14State) PromotionUnsettled(_ context.Context, jobID string) (bool, err
 	}
 }
 
-// Readiness reports a lane that needs recovery or still runs commands.
-func (s M14State) Readiness(_ context.Context, root string) (bool, bool, error) {
+// Readiness reports a lane that needs recovery or still runs commands. A lane
+// held since engine start is asked first: once it is free, its state is new.
+func (s M14State) Readiness(ctx context.Context, root string) (bool, bool, error) {
+	if s.RefuseHeld(ctx, root) != nil {
+		return false, true, nil
+	}
 	snap, ok := s.BranchState(root)
 	if !ok {
 		return false, false, nil

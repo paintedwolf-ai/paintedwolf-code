@@ -577,6 +577,7 @@ export const API_ERROR_CODE = {
   PROJECT_APPROVALS_NEED_REPAIR: "project_approvals_need_repair",
   ROOT_NOT_FOUND: "root_not_found",
   ROOT_BUSY: "root_busy",
+  LOCAL_DATA_IN_USE: "local_data_in_use",
   DUPLICATE_ROOT: "duplicate_root",
   DUPLICATE_ROOT_LABEL: "duplicate_root_label",
   PROJECT_REMOVAL_ASSESSMENT_CHANGED: "project_removal_assessment_changed",

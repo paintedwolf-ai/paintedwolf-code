@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -15,7 +16,7 @@ func ReconcileProjectSandboxes(
 	loadTasks func(context.Context) ([]api.WorkerTask, error),
 	laneRoots func(context.Context) ([]string, error),
 ) (removed int, err error) {
-	return workspace.ReconcileStaleSandboxes(ctx, sandboxRoot, primaryDir, settle, func(ctx context.Context) (map[string]struct{}, error) {
+	return workspace.ReconcileStaleSandboxes(ctx, sandboxRoot, primaryDir, settle, func(ctx context.Context) (map[enginepaths.BranchName]struct{}, error) {
 		tasks, loadErr := loadTasks(ctx)
 		if loadErr != nil {
 			return nil, loadErr
@@ -34,7 +35,7 @@ func ReconcileProjectSandboxes(
 }
 
 // RetainLanes adds every open worker's current lane to retained branch names.
-func RetainLanes(ctx context.Context, retained map[string]struct{}, laneRoots func(context.Context) ([]string, error)) error {
+func RetainLanes(ctx context.Context, retained map[enginepaths.BranchName]struct{}, laneRoots func(context.Context) ([]string, error)) error {
 	if laneRoots == nil {
 		return nil
 	}
@@ -43,24 +44,24 @@ func RetainLanes(ctx context.Context, retained map[string]struct{}, laneRoots fu
 		return err
 	}
 	for _, root := range roots {
-		if name := branchName(root); name != "" {
+		if name := enginepaths.BranchNameOf(root); name != "" {
 			retained[name] = struct{}{}
 		}
 	}
 	return nil
 }
 
-func retainTaskBranch(retained map[string]struct{}, task api.WorkerTask) {
-	retained[task.ID] = struct{}{}
-	if name := branchName(task.WorkspaceRoot); name != "" {
+func retainTaskBranch(retained map[enginepaths.BranchName]struct{}, task api.WorkerTask) {
+	retained[enginepaths.NameBranch(task.ID, 0)] = struct{}{}
+	if name := enginepaths.BranchNameOf(task.WorkspaceRoot); name != "" {
 		retained[name] = struct{}{}
 	}
 }
 
 // ActiveSandboxBranches returns the branch names whose on-disk trees
 // project-open reconciliation keeps for live and pending jobs.
-func ActiveSandboxBranches(tasks []api.WorkerTask) map[string]struct{} {
-	out := make(map[string]struct{})
+func ActiveSandboxBranches(tasks []api.WorkerTask) map[enginepaths.BranchName]struct{} {
+	out := make(map[enginepaths.BranchName]struct{})
 	for _, task := range tasks {
 		if !task.EffectiveScope().IsWrite() {
 			continue

@@ -135,7 +135,7 @@ func TestMaterializedStackedWorkerStartsFromItsParentsSealedResult(t *testing.T)
 	if !foundBase {
 		t.Fatal("child checkpoint lost changed main.go")
 	}
-	testutil.FailErr(t, "destroy child", fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: child.ID, Root: child.WorkspaceRoot}))
+	testutil.FailErr(t, "destroy child", fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{Root: child.WorkspaceRoot}))
 	claims, err = coordinator.ListClaims()
 	testutil.FailErr(t, "claims after destroy", err)
 	for _, claim := range claims {
@@ -195,7 +195,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 		t.Fatalf("the parent worker did not get a mounted view: %+v", snap.Adapter)
 	}
 	t.Cleanup(func() {
-		_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: parent.ID, Root: parent.WorkspaceRoot})
+		_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{Root: parent.WorkspaceRoot})
 	})
 	completed := fixture.completeWithChange(t, parent, func() { write(t, parent, "main.go", "package parent\n") })
 	_, parentManifest, published, err := session.OpenTaskCheckpointStore(completed, "")
@@ -208,7 +208,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 
 	child := fixture.claimChild(t, parent.ID)
 	t.Cleanup(func() {
-		_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: child.ID, Root: child.WorkspaceRoot})
+		_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{Root: child.WorkspaceRoot})
 	})
 	view := requireMountedView(t, fixture.views, child.WorkspaceRoot)
 	seen, err := view.Core.ReadFile(layeredfs.QualifiedPath{RootID: view.PrimaryRootID, Rel: "main.go"})
@@ -343,7 +343,7 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 	}
 	testutil.FailErr(t, "finish prepare", finish())
 	testutil.FailErr(t, "write in secondary", os.WriteFile(filepath.Join(worktree, "added.txt"), []byte("added\n"), 0o644))
-	gitExec := privategit.NewGitExecutor(privateGit, privategit.SecondaryViewID(binding.ID, "s"))
+	gitExec := privategit.NewGitExecutor(privateGit, privategit.SecondaryViewID(string(binding.ID), "s"))
 	_, err = gitExec.Run(t.Context(), ".", "add", "added.txt")
 	testutil.FailErr(t, "add", err)
 	_, err = gitExec.Run(t.Context(), ".", "commit", "-m", "worker commit")
@@ -361,7 +361,7 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 	if !handled {
 		t.Fatal("mounted branch was not published")
 	}
-	task := &api.WorkerTask{ID: binding.ID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: roots[0].Path, WorkspaceRoot: binding.Root}
+	task := &api.WorkerTask{ID: string(binding.ID), ProjectID: testdbseed.DefaultProjectID, WorkspacePath: roots[0].Path, WorkspaceRoot: binding.Root}
 	_, manifest, published, err := session.OpenTaskCheckpointStore(task, "")
 	testutil.FailErr(t, "open checkpoint", err)
 	if !published {
@@ -378,7 +378,7 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 	txn, err := checkpoint.BeginTransaction(checkpoint.TransactionConfig{Dir: filepath.Join(base, "tx"), ID: "roots"})
 	testutil.FailErr(t, "begin", err)
 	testutil.FailErr(t, "apply", session.ApplyTaskCheckpoint(t.Context(), txn, task, roots, ""))
-	imported := gittest.Run(t, roots[1].Path, "for-each-ref", "--format=%(objectname)", "refs/lycaon/workers/"+binding.ID)
+	imported := gittest.Run(t, roots[1].Path, "for-each-ref", "--format=%(objectname)", "refs/lycaon/workers/"+string(binding.ID))
 	if !strings.Contains(imported, commit) {
 		t.Fatalf("secondary ref not imported: %q", imported)
 	}

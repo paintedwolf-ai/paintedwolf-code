@@ -103,9 +103,11 @@ func TestFailedScratchMigrationProtectsLegacyAndDestination(t *testing.T) {
 }
 
 // Whoever deletes a chat or a project gets that at the first try. A program that
-// could not be ended keeps only the scratch folder of its own chat.
+// could not be ended keeps only the scratch folder of its own chat. Clearing the
+// scratch of all chats by hand keeps that folder too, and says so.
 func TestADeletedChatLeavesOnlyTheScratchThatAProgramMayUse(t *testing.T) {
 	for name, remove := range map[string]func(*testing.T, scratchFixture){
+		"nothing": nil,
 		"chat": func(t *testing.T, f scratchFixture) {
 			testutil.FailErr(t, "delete the chat", f.mgr.Chats.Delete(t.Context(), f.root.ID))
 		},
@@ -133,9 +135,18 @@ func TestADeletedChatLeavesOnlyTheScratchThatAProgramMayUse(t *testing.T) {
 				})
 				testutil.FailErr(t, "start a job", err)
 
-				remove(t, f)
-				if _, err := f.store.Sessions.Get(t.Context(), f.root.ID); !errors.Is(err, store.ErrSessionNotFound) {
-					t.Errorf("the deleted chat reads as %v", err)
+				if remove == nil {
+					if err := registry.Lifecycle.StopTurnProcesses(t.Context(), f.root.ID, bgprocess.TerminationStoppedByUser); errors.Is(err, exec.ErrStopIncomplete) == complete {
+						t.Errorf("stopping the chat's job returned %v", err)
+					}
+				} else {
+					remove(t, f)
+					if _, err := f.store.Sessions.Get(t.Context(), f.root.ID); !errors.Is(err, store.ErrSessionNotFound) {
+						t.Errorf("the deleted chat reads as %v", err)
+					}
+				}
+				if err := f.mgr.Runner.Execution.ReclaimScratch(t.Context()); errors.Is(err, scratch.ErrProgramsLeft) == complete || complete && err != nil {
+					t.Errorf("clearing the scratch of all chats returned %v", err)
 				}
 				if _, err := os.Stat(used); errors.Is(err, os.ErrNotExist) != complete {
 					t.Errorf("its scratch folder reads as %v", err)

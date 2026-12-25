@@ -242,8 +242,8 @@ func TestUnsealedWorkerEditsSurviveRelocatedArchive(t *testing.T) {
 // names no selection, whose result its baseline and sealed overlay carry. Retained jobs keep that path.
 type earlierFormatBranches struct{ *workspace.Manager }
 
-func (e earlierFormatBranches) CreateWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, jobID string) (*workspace.Binding, workspace.SandboxLayout, error) {
-	return e.CreateWorkerWorkspaceFromSources(ctx, roots, roots, activeRootID, jobID)
+func (e earlierFormatBranches) CreateWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID string, jobID enginepaths.BranchName) (*workspace.Binding, workspace.SandboxLayout, error) {
+	return e.CreateWorkerWorkspaceFromSources(ctx, roots, roots, activeRootID, string(jobID))
 }
 
 func (e earlierFormatBranches) CreateWorkerWorkspaceFromSources(_ context.Context, roots, sources []projectroot.RootRef, _, jobID string) (*workspace.Binding, workspace.SandboxLayout, error) {
@@ -274,7 +274,7 @@ func (e earlierFormatBranches) CreateWorkerWorkspaceFromSources(_ context.Contex
 	if err := workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(root), meta); err != nil {
 		return nil, workspace.SandboxLayout{}, err
 	}
-	return &workspace.Binding{ID: jobID, Root: root}, workspace.SandboxLayout{Roots: roots}, nil
+	return &workspace.Binding{Root: root}, workspace.SandboxLayout{Roots: roots}, nil
 }
 
 func TestCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T) {
@@ -435,7 +435,7 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	// Recreate the integration target at project and promote the restored checkpoint (files + Git refs/objects).
 	svc := &MergeService{Queue: restored, Branches: restored.Branches, Store: restoredServices.Promotions, Workspace: manager, DataDir: newRoot}
 	promoteRestoredCheckpoint(t, svc, project, id, origCheckpointID, workerCommit)
-	testutil.FailErr(t, "destroy", manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: id, Root: task.WorkspaceRoot}))
+	testutil.FailErr(t, "destroy", manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{Root: task.WorkspaceRoot}))
 }
 
 // promoteRestoredCheckpoint recreates the target repository and promotes the restored checkpoint
@@ -555,7 +555,7 @@ func TestUnfinishedMaterializedWorkerGitAndEditsSurviveRelocatedArchiveWithTrunk
 	if !slices.Contains(manifest.PrivateGit.RetainedObjects, initialHead) || !slices.Contains(manifest.PrivateGit.RetainedObjects, workerCommit) {
 		t.Fatalf("checkpoint lost commit history: %v", manifest.PrivateGit.RetainedObjects)
 	}
-	testutil.FailErr(t, "destroy", manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: id, Root: task.WorkspaceRoot}))
+	testutil.FailErr(t, "destroy", manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{Root: task.WorkspaceRoot}))
 }
 
 // openEngineRecovery opens the recovery coordinator where the engine keeps it under stateRoot.

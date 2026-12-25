@@ -52,10 +52,11 @@ func (m *Manager) CreateWorkerWorkspaceSelected(
 	roots []projectroot.RootRef,
 	selection adapter.WorkspaceSelection,
 	taskPathHints []string,
-	activeRootID, jobID string,
+	activeRootID string,
+	name enginepaths.BranchName,
 ) (*Binding, SandboxLayout, error) {
 	ctx = WithWorkspaceSelection(ctx, selection, taskPathHints...)
-	return m.CreateWorkerBranch(ctx, roots, activeRootID, jobID)
+	return m.CreateWorkerBranch(ctx, roots, activeRootID, name)
 }
 
 func applyWorkspaceSelectionToLayout(
@@ -95,33 +96,36 @@ func applyWorkspaceSelectionToLayout(
 }
 
 // CreateWorkerBranch creates a worker's branch over live project roots.
-func (m *Manager) CreateWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, jobID string) (*Binding, SandboxLayout, error) {
-	return createWorkerWorkspaceFromSources(ctx, m, roots, roots, activeRootID, jobID, "")
+func (m *Manager) CreateWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID string, name enginepaths.BranchName) (*Binding, SandboxLayout, error) {
+	return createWorkerWorkspaceFromSources(ctx, m, roots, roots, activeRootID, name, "")
 }
 
 // CreateWorkerWorkspaceFromSources prepares a view of sources under canonical root identities.
 func (m *Manager) CreateWorkerWorkspaceFromSources(
 	ctx context.Context,
 	roots, sourceRoots []projectroot.RootRef,
-	activeRootID, jobID string,
+	activeRootID string,
+	name enginepaths.BranchName,
 ) (*Binding, SandboxLayout, error) {
-	return createWorkerWorkspaceFromSources(ctx, m, roots, sourceRoots, activeRootID, jobID, "")
+	return createWorkerWorkspaceFromSources(ctx, m, roots, sourceRoots, activeRootID, name, "")
 }
 
 // CreateStackedWorkerBranch creates a worker's branch over live project roots and a parent's immutable
 // checkpoint. Nothing reads the parent's working tree.
-func (m *Manager) CreateStackedWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, jobID, parentCheckpointID string) (*Binding, SandboxLayout, error) {
+func (m *Manager) CreateStackedWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID string, name enginepaths.BranchName, parentCheckpointID string) (*Binding, SandboxLayout, error) {
 	if strings.TrimSpace(parentCheckpointID) == "" {
-		return nil, SandboxLayout{}, fmt.Errorf("stacked worker %q names no parent checkpoint", jobID)
+		return nil, SandboxLayout{}, fmt.Errorf("stacked worker %q names no parent checkpoint", name)
 	}
-	return createWorkerWorkspaceFromSources(ctx, m, roots, roots, activeRootID, jobID, parentCheckpointID)
+	return createWorkerWorkspaceFromSources(ctx, m, roots, roots, activeRootID, name, parentCheckpointID)
 }
 
 func createWorkerWorkspaceFromSources(
 	ctx context.Context,
 	m *Manager,
 	roots, sourceRoots []projectroot.RootRef,
-	activeRootID, jobID, parentCheckpointID string,
+	activeRootID string,
+	name enginepaths.BranchName,
+	parentCheckpointID string,
 ) (*Binding, SandboxLayout, error) {
 	if len(roots) == 0 {
 		return nil, SandboxLayout{}, fmt.Errorf("project roots required")
@@ -129,9 +133,8 @@ func createWorkerWorkspaceFromSources(
 	if len(sourceRoots) != len(roots) {
 		return nil, SandboxLayout{}, fmt.Errorf("workspace source roots do not match project roots")
 	}
-	jobID = strings.TrimSpace(jobID)
-	if jobID == "" {
-		jobID = uuid.NewString()
+	if name = enginepaths.NameBranch(string(name), 0); name == "" {
+		name = enginepaths.NameBranch(uuid.NewString(), 0)
 	}
 	layout := SandboxLayout{Roots: append([]projectroot.RootRef(nil), roots...)}
 	sources := SandboxLayout{Roots: append([]projectroot.RootRef(nil), sourceRoots...)}
@@ -169,12 +172,12 @@ func createWorkerWorkspaceFromSources(
 	if err != nil {
 		return nil, SandboxLayout{}, err
 	}
-	releasePrep, err := AcquireBranchPreparation(ctx, jobID)
+	releasePrep, err := AcquireBranchPreparation(ctx, name)
 	if err != nil {
 		return nil, SandboxLayout{}, err
 	}
 	defer releasePrep()
-	logicalRoot := m.jobRoot(keyPath, jobID)
+	logicalRoot := m.jobRoot(keyPath, name)
 	release, err := acquireWorkspaceProvisionLock(ctx, logicalRoot)
 	if err != nil {
 		return nil, SandboxLayout{}, err
@@ -183,7 +186,7 @@ func createWorkerWorkspaceFromSources(
 	if existing, err := m.completeBranch(logicalRoot, layout); err != nil {
 		return nil, SandboxLayout{}, err
 	} else if existing != "" {
-		b := &Binding{ID: jobID, Root: existing}
+		b := &Binding{ID: name, Root: existing}
 		if sel, view, ok := m.lookupBranchViews(existing); ok {
 			b.Selection, b.View, b.Adapter = sel, view, sel.Adapter
 		}
@@ -193,7 +196,7 @@ func createWorkerWorkspaceFromSources(
 	if err != nil {
 		return nil, SandboxLayout{}, classifyProvisionError(err)
 	}
-	branchRoot := enginepaths.JobBranchDir(decision.Base, keyPath, jobID)
+	branchRoot := enginepaths.JobBranchDir(decision.Base, keyPath, name)
 	if err := workerplacement.AssertOutsideRoots(branchRoot, placementRoots(layout.Roots, sources.Roots)); err != nil {
 		return nil, SandboxLayout{}, err
 	}
@@ -204,7 +207,7 @@ func createWorkerWorkspaceFromSources(
 		}
 		defer releasePlaced()
 	}
-	binding, err := m.createPlacedSkeleton(ctx, logicalRoot, branchRoot, layout, jobID, decision)
+	binding, err := m.createPlacedSkeleton(ctx, logicalRoot, branchRoot, layout, decision)
 	if err != nil {
 		return nil, SandboxLayout{}, err
 	}
@@ -286,7 +289,7 @@ func snapshotSourceRoots(ctx context.Context, m *Manager, binding *Binding, sour
 			_, err = prepare(ctx, recovery.StackedParents{})
 		} else {
 			_, err = services.recovery.PrepareStackedWorkerView(ctx, recovery.StackedViewRequest{
-				ChildWorkerID: binding.ID, ChildViewID: binding.ID, ProjectID: projectID,
+				ChildWorkerID: string(binding.ID), ChildViewID: string(binding.ID), ProjectID: projectID,
 				ParentCheckpointID: parentCheckpointID, AdapterID: choice.Adapter.ID(),
 				Prepare: prepare,
 				// The caller destroys a branch whose creation failed, which settles its views.
@@ -346,9 +349,6 @@ func placementPreparation(decision workerplacement.Decision) Preparation {
 	}
 	return out
 }
-
-// jobIDForBranch is the branch directory name: the worker job id.
-func jobIDForBranch(branchRoot string) string { return filepath.Base(filepath.Clean(branchRoot)) }
 
 // BranchRootRefs returns branch paths with canonical root identities.
 func BranchRootRefs(branchRoot string) ([]projectroot.RootRef, error) {
