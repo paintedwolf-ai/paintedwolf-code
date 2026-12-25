@@ -131,7 +131,7 @@ func TestOfferedRecordQueriesOpenTheDatabaseThatServed(t *testing.T) {
 func TestEveryIncompleteReasonIsExplained(t *testing.T) {
 	recordsFixture(t, nil)
 	explained := map[string]recordrelations.IncompleteReason{}
-	for _, reason := range recordrelations.AllIncompleteReasons {
+	for _, reason := range recordrelations.IncompleteReasons() {
 		meaning, err := incompleteMeaning(t.Context(), shell.Result{IncompleteEvidence: true, Coverage: []recordrelations.CoverageEntry{{Relation: recordrelations.ScanFindings, Reason: reason}}})
 		testutil.FailErr(t, "incomplete meaning", err)
 		_, explanation, _ := strings.Cut(meaning, "("+string(reason)+"):")

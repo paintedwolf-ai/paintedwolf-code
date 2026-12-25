@@ -31,8 +31,7 @@ const (
 	ReasonNotStarted IncompleteReason = "not_started"
 )
 
-// AllIncompleteReasons is the closed set of typed incompleteness reasons.
-var AllIncompleteReasons = [...]IncompleteReason{
+var incompleteReasons = []IncompleteReason{
 	ReasonSettling,
 	ReasonUnrecordedHistory,
 	ReasonShallowHistory,
@@ -46,9 +45,12 @@ var AllIncompleteReasons = [...]IncompleteReason{
 	ReasonNotStarted,
 }
 
+// IncompleteReasons returns the closed set of typed incompleteness reasons.
+func IncompleteReasons() []IncompleteReason { return slices.Clone(incompleteReasons) }
+
 // ValidIncompleteReason reports whether r is in the closed reason set.
 func ValidIncompleteReason(r IncompleteReason) bool {
-	return slices.Contains(AllIncompleteReasons[:], r)
+	return slices.Contains(incompleteReasons, r)
 }
 
 // Allows reports whether a relation with completeness rule c may report reason r.
@@ -103,7 +105,7 @@ type CoverageEntry struct {
 // DistinctReasons lists each reason of entries once, in the closed set's order.
 func DistinctReasons(entries []CoverageEntry) []string {
 	var out []string
-	for _, reason := range AllIncompleteReasons {
+	for _, reason := range IncompleteReasons() {
 		if slices.ContainsFunc(entries, func(e CoverageEntry) bool { return e.Reason == reason }) {
 			out = append(out, string(reason))
 		}

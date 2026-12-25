@@ -399,7 +399,7 @@ func renderStructuralGuidanceVariants(
 	sum *CartesianSummary,
 ) error {
 	var recordGaps []map[string]any
-	for _, reason := range recordrelations.AllIncompleteReasons {
+	for _, reason := range recordrelations.IncompleteReasons() {
 		recordGaps = append(recordGaps, map[string]any{"relation": "git_commits", "reason": string(reason)})
 	}
 	cases := []struct {
