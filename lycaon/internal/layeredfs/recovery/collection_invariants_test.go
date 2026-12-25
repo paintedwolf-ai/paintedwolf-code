@@ -814,8 +814,23 @@ func TestRemoveCheckpointStopsAfterEachStepAndNextCleanupFinishes(t *testing.T) 
 				if !slices.Contains(report.RetainedCheckpoints, cpID) {
 					t.Fatalf("RetainedCheckpoints = %v, want %s kept whole when rename failed", report.RetainedCheckpoints, cpID)
 				}
-				if _, mErr := fx.cpStore.ReadManifest(cpID); mErr != nil {
+				m, mErr := fx.cpStore.ReadManifest(cpID)
+				if mErr != nil {
 					t.Fatalf("kept checkpoint manifest broken after refused rename: %v", mErr)
+				}
+				if len(m.Entries) == 0 {
+					t.Fatalf("kept checkpoint manifest has no entries")
+				}
+				for _, entry := range m.Entries {
+					if entry.Final.SHA256 != "" {
+						raw, bErr := fx.cpStore.ReadBlob(entry.Final.SHA256)
+						if bErr != nil || string(raw) != "payload-"+step {
+							t.Fatalf("kept checkpoint blob %s unreadable after refused rename: raw=%q err=%v", entry.Final.SHA256, string(raw), bErr)
+						}
+					}
+				}
+				if gotLatest, lErr := fx.cpStore.LatestCheckpointID(); lErr != nil || gotLatest != cpID {
+					t.Fatalf("latest after refused rename = (%q, %v), want %q", gotLatest, lErr, cpID)
 				}
 				testutil.FailErr(t, "restore removing 0755", os.Chmod(removingDir, 0o755))
 
