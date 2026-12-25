@@ -552,7 +552,7 @@ func (hf *confinedTempFile) Utimens(atim, mtim int64) experimentalsys.Errno {
 	}
 	rel := hf.currentRel()
 	if rel == "" {
-		return experimentalsys.ENOENT
+		return experimentalsys.EACCES
 	}
 	relOS := filepath.FromSlash(rel)
 	curInfo, err := hf.fs.root.Lstat(relOS)
