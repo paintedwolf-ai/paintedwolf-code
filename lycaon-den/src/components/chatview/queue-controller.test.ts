@@ -4,13 +4,13 @@ import { createQueueController } from "./queue-controller.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 
 const mocks = vi.hoisted(() => ({
-  setQueueHold: vi.fn(async () => undefined),
+  setQueueHold: vi.fn<(...args: unknown[]) => Promise<void>>(async () => undefined),
   fireQueueItemNow: vi.fn(async () => undefined),
   removeQueueItems: vi.fn(async () => undefined),
   linkQueueItems: vi.fn(async () => undefined),
   unlinkQueueItems: vi.fn(async () => undefined),
   reorderQueue: vi.fn(async () => undefined),
-  updateQueueItem: vi.fn(async () => undefined),
+  updateQueueItem: vi.fn<(...args: unknown[]) => Promise<void>>(async () => undefined),
   sendQueue: vi.fn(async () => undefined),
   cancelQueueSend: vi.fn(async () => undefined),
 }));
@@ -34,54 +34,80 @@ function makeController(hold = false, onSend?: () => void) {
   });
 }
 
+const flushPromises = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
 describe("createQueueController", () => {
-  it("beginArrange holds and endArrange releases when not paused", () => {
+  it("beginArrange holds and endArrange releases its transient hold", async () => {
+    mocks.setQueueHold.mockClear();
     const queue = makeController(false);
     flush(() => queue.beginArrange());
+    await flushPromises();
     expect(queue.arranging()).toBe(true);
     expect(mocks.setQueueHold).toHaveBeenLastCalledWith(
       expect.anything(),
       expect.anything(),
       "sess-1",
       true,
+      true,
     );
     flush(() => queue.endArrange());
+    await flushPromises();
     expect(queue.arranging()).toBe(false);
     expect(mocks.setQueueHold).toHaveBeenLastCalledWith(
       expect.anything(),
       expect.anything(),
       "sess-1",
       false,
+      true,
     );
   });
 
-  it("an explicit pause survives an arrange cycle", () => {
+  it("arranging tracks its own transient hold independently of an explicit pause", async () => {
     mocks.setQueueHold.mockClear();
     const queue = makeController(true);
     flush(() => queue.beginArrange());
     flush(() => queue.endArrange());
-    expect(mocks.setQueueHold).not.toHaveBeenCalled();
+    await flushPromises();
+    expect(mocks.setQueueHold).toHaveBeenNthCalledWith(
+      1,
+      expect.anything(),
+      expect.anything(),
+      "sess-1",
+      true,
+      true,
+    );
+    expect(mocks.setQueueHold).toHaveBeenNthCalledWith(
+      2,
+      expect.anything(),
+      expect.anything(),
+      "sess-1",
+      false,
+      true,
+    );
   });
 
-  it("nested arranges release only once, on the last end", () => {
+  it("nested arranges release only once, on the last end", async () => {
     mocks.setQueueHold.mockClear();
     const queue = makeController(false);
     flush(() => queue.beginArrange());
     flush(() => queue.beginArrange());
     flush(() => queue.endArrange());
+    await flushPromises();
     expect(queue.arranging()).toBe(true);
     expect(mocks.setQueueHold).toHaveBeenCalledTimes(1);
     flush(() => queue.endArrange());
+    await flushPromises();
     expect(queue.arranging()).toBe(false);
     expect(mocks.setQueueHold).toHaveBeenLastCalledWith(
       expect.anything(),
       expect.anything(),
       "sess-1",
       false,
+      true,
     );
   });
 
-  it("releases a live arrange-hold on teardown", () => {
+  it("releases a live arrange-hold on teardown", async () => {
     let dispose!: () => void;
     const queue = createRoot((d) => {
       dispose = d;
@@ -91,23 +117,91 @@ describe("createQueueController", () => {
       });
     });
     flush(() => queue.beginArrange());
+    await flushPromises();
     mocks.setQueueHold.mockClear();
     dispose();
+    await flushPromises();
     expect(mocks.setQueueHold).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
       "sess-1",
       false,
+      true,
     );
   });
 
-  it("setPaused writes the flag and rebases the arrange restore target", () => {
+  it("pausing while arranging stores the pause and still releases the transient arrange hold", async () => {
+    mocks.setQueueHold.mockClear();
     const queue = makeController(false);
     flush(() => queue.beginArrange());
     queue.setPaused(true);
-    mocks.setQueueHold.mockClear();
     flush(() => queue.endArrange());
-    expect(mocks.setQueueHold).not.toHaveBeenCalled();
+    await flushPromises();
+    expect(mocks.setQueueHold).toHaveBeenNthCalledWith(
+      1,
+      expect.anything(),
+      expect.anything(),
+      "sess-1",
+      true,
+      true,
+    );
+    expect(mocks.setQueueHold).toHaveBeenNthCalledWith(
+      2,
+      expect.anything(),
+      expect.anything(),
+      "sess-1",
+      true,
+    );
+    expect(mocks.setQueueHold).toHaveBeenNthCalledWith(
+      3,
+      expect.anything(),
+      expect.anything(),
+      "sess-1",
+      false,
+      true,
+    );
+  });
+
+  it("serializes edit/reorder and endArrange so release sees the updated revision", async () => {
+    mocks.setQueueHold.mockClear();
+    mocks.updateQueueItem.mockClear();
+    const state = { queueDraft: { queue_items: [], hold: false, sending: false, revision: 1 } };
+    let resolveUpdate!: () => void;
+    const seenRevisions: string[] = [];
+    mocks.updateQueueItem.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          seenRevisions.push(`update:${state.queueDraft.revision}`);
+          resolveUpdate = () => {
+            state.queueDraft.revision = 2;
+            resolve();
+          };
+        }),
+    );
+    mocks.setQueueHold.mockImplementation(
+      async (_s: unknown, _c: unknown, _sid: unknown, hold: unknown, transient: unknown) => {
+        seenRevisions.push(`hold(${String(hold)},${Boolean(transient)}):${state.queueDraft.revision}`);
+      },
+    );
+    const queue = createRoot((dispose) => {
+      onTestFinished(dispose);
+      return createQueueController({
+        appStore: { state } as unknown as AppStore,
+        sessionId: () => "sess-1",
+      });
+    });
+
+    flush(() => queue.beginArrange());
+    await flushPromises();
+    queue.update("item-1", "edited");
+    flush(() => queue.endArrange());
+    await flushPromises();
+    // Release must not fire until update settles.
+    expect(seenRevisions).toEqual(["hold(true,true):1", "update:1"]);
+    resolveUpdate();
+    await flushPromises();
+    expect(seenRevisions).toEqual(["hold(true,true):1", "update:1", "hold(false,true):2"]);
+    mocks.setQueueHold.mockImplementation(async () => undefined);
   });
 
   it("send reports intent once before reservation, and cancel does not report it", () => {
@@ -119,11 +213,12 @@ describe("createQueueController", () => {
     expect(onSend).toHaveBeenCalledTimes(1);
   });
 
-  it("fireNow reports the explicit user send before posting", () => {
+  it("fireNow reports the explicit user send before posting", async () => {
     const onSend = vi.fn();
     const queue = makeController(false, onSend);
     queue.fireNow("a");
     expect(onSend).toHaveBeenCalledTimes(1);
+    await flushPromises();
     expect(mocks.fireQueueItemNow).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
@@ -132,30 +227,33 @@ describe("createQueueController", () => {
     );
   });
 
-  it("routes item actions to the queue API", () => {
+  it("routes item actions to the queue API", async () => {
     const queue = makeController(false);
     queue.fireNow("a");
+    queue.remove("a");
+    queue.reorder(["b", "a"]);
+    queue.update("a", "edited");
+    queue.send();
+    queue.cancelSend();
+    await flushPromises();
     expect(mocks.fireQueueItemNow).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
       "sess-1",
       "a",
     );
-    queue.remove("a");
     expect(mocks.removeQueueItems).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
       "sess-1",
       ["a"],
     );
-    queue.reorder(["b", "a"]);
     expect(mocks.reorderQueue).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
       "sess-1",
       ["b", "a"],
     );
-    queue.update("a", "edited");
     expect(mocks.updateQueueItem).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
@@ -163,13 +261,11 @@ describe("createQueueController", () => {
       "a",
       "edited",
     );
-    queue.send();
     expect(mocks.sendQueue).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
       "sess-1",
     );
-    queue.cancelSend();
     expect(mocks.cancelQueueSend).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),

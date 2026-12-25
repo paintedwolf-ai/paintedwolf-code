@@ -25966,6 +25966,9 @@ components:
         hold:
           x-go-pointer: true
           type: boolean
+        transient:
+          type: boolean
+          description: When true on op "hold", holds the queue in memory only while the user arranges waiting prompts; it ends when the host exits and leaves any stored pause unchanged.
         text:
           x-go-pointer: true
           type: string
