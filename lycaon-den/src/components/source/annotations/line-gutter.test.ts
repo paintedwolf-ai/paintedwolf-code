@@ -601,7 +601,7 @@ describe("line gutter — removed lines", () => {
     setScopeDeletedLines(view, "folded");
     const onShow = vi.fn();
     const onOpen = vi.fn();
-    setLineGutterCutHandlers(view, { onShow, onHide: vi.fn(), onOpen });
+    setLineGutterCutHandlers(view, { onShow, onHide: vi.fn(), onOpen, onChange: vi.fn() });
     const cut = cuts(view)[0]!;
     cut.dispatchEvent(new FocusEvent("focus"));
     expect(onShow).toHaveBeenCalledWith(
@@ -621,7 +621,7 @@ describe("line gutter — removed lines", () => {
       setScopeDeletedLines(view, "folded");
       const onShow = vi.fn();
       const onHide = vi.fn();
-      setLineGutterCutHandlers(view, { onShow, onHide, onOpen: vi.fn() });
+      setLineGutterCutHandlers(view, { onShow, onHide, onOpen: vi.fn(), onChange: vi.fn() });
       const cut = cuts(view)[0]!;
       cut.dispatchEvent(new MouseEvent("mouseenter"));
       expect(onShow).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), "pointer");
@@ -731,7 +731,7 @@ describe("line gutter — line facts activation", () => {
     setLineGutterRestoreHandler(v, { onRestore: vi.fn() });
     setLineGutterProvenanceHandlers(v, { onActivate: vi.fn() });
     setLineGutterFindingHandlers(v, { onActivate: vi.fn() });
-    setLineGutterCutHandlers(v, { onShow: vi.fn(), onHide: vi.fn(), onOpen: vi.fn() });
+    setLineGutterCutHandlers(v, { onShow: vi.fn(), onHide: vi.fn(), onOpen: vi.fn(), onChange: vi.fn() });
     v.contentDOM.querySelectorAll(".cm-line")[1]!.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
     const onOpen = vi.fn();
     const onDismiss = vi.fn();
