@@ -7,16 +7,16 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -37,16 +37,88 @@ func approveCapabilitySecretPermission(ctx context.Context, tc tools.ToolContext
 	}
 }
 
+// preInvokeToolPolicyApproved is one command's part of the call's card. nodes
+// places the command in the submitted source; the entry's own part has none.
 type preInvokeToolPolicyApproved struct {
+	tool     string
+	nodes    []string
 	final    *hitl.CheckpointResponse
 	approval *hitl.ApprovalResult
+}
+
+// shownTo returns what the card showed for the command now starting. Its reasons
+// hold for the whole call, the files it named only for the command naming them.
+func (p preInvokeToolPolicyApproved) shownTo(tool string, tc tools.ToolContext) *hitl.ApprovalResult {
+	if p.isAbout(tool, tc) {
+		return p.approval
+	}
+	approval := *p.approval
+	approval.Shown.Files = nil
+	return &approval
+}
+
+func (p preInvokeToolPolicyApproved) isAbout(tool string, tc tools.ToolContext) bool {
+	op := tc.Invocation.NativeOperation
+	if op == nil {
+		return tool == p.tool && len(p.nodes) == 0
+	}
+	in := op.Invocation()
+	return in.SourceUnitID == commandprogram.SubmittedSourceUnit && slices.Contains(p.nodes, in.Identity.NodeID)
+}
+
+// accessFor returns the file access of this part of the card for the command
+// now starting. What another command may read is no answer to sending it, and a
+// sensitive file is open to another command only for reading.
+func (p preInvokeToolPolicyApproved) accessFor(tool string, tc tools.ToolContext) []pathgrant.Path {
+	op := tc.Invocation.NativeOperation
+	if op == nil || len(p.nodes) == 0 || op.OnlyReads() || p.isAbout(tool, tc) {
+		return p.approval.FileAccess
+	}
+	if op.ReadUse().MaySend {
+		return nil
+	}
+	sensitive := hitl.SensitiveSubjects(p.approval.Decision)
+	return slices.DeleteFunc(slices.Clone(p.approval.FileAccess), func(access pathgrant.Path) bool {
+		return access.Access == pathgrant.AccessRead && slices.Contains(sensitive, access.Path)
+	})
+}
+
+// namedFiles records the files a command's own words can name, as they are while
+// its card is still being prepared. A command with a word known only when it is
+// reached names none, and what it changes is asked then.
+func namedFiles(op commandprogram.ResolvedNativeOperation, tc tools.ToolContext) []hitl.ShownFile {
+	if op.Dynamic || len(op.Argv) == 0 {
+		return nil
+	}
+	var files []hitl.ShownFile
+	for _, word := range op.Argv[1:] {
+		names := []string{word}
+		if _, value, ok := strings.Cut(word, "="); ok && strings.HasPrefix(word, "-") {
+			names = append(names, value)
+		}
+		for _, name := range names {
+			if name == "" {
+				continue
+			}
+			abs, err := tools.ApprovalFilePath(tc, name)
+			if err != nil {
+				continue
+			}
+			if path := fspath.CanonicalPath(abs); path != "" {
+				files = append(files, hitl.ShownFile{
+					ActionFile: hitl.ActionFile{Named: name, Path: path, Change: hitl.FileNamed}, Revision: fspath.Revision(path),
+				})
+			}
+		}
+	}
+	return files
 }
 
 type preparedPreInvokeCollection struct {
 	reviews             []*hitl.PreparedApproval
 	pendingEgress       []preRunEgressApproval
 	toolPolicyReviews   []*hitl.PreparedApproval
-	toolPolicyApprovals map[string]*hitl.ApprovalResult
+	toolPolicyApprovals []preInvokeToolPolicyApproved
 	secretPermission    *hitl.SecretPermission
 }
 
@@ -117,12 +189,7 @@ func reviewPreInvokeApprovals(
 			return ctx, toolPolicyDeclineErr(e, final)
 		}
 		denialCode, denialPath := capabilityReviewDenialCodeAndPath(plan)
-		var reject *toolrejection.ToolReject
-		if final != nil && final.Status == hitl.DecisionStatusRejected && final.ResolvedBy != authzledger.ResolvedByHuman {
-			reject = approvalRefusalReject(denialCode, isolation.PathDenialNonHumanRejected, final.ResolvedBy, "")
-		} else {
-			reject = isolationCheckpointReject(denialCode, final)
-		}
+		reject := reviewedAccessReject(denialCode, final)
 		if denialPath != "" {
 			if reject.Data == nil {
 				reject.Data = map[string]any{}
@@ -133,15 +200,15 @@ func reviewPreInvokeApprovals(
 		return ctx, e.Approvals.rejectApprovalErr(ctx, tool, tc.Identity.Agent, inspectArgs, reject)
 	}
 	commitPreRunEgressApprovals(e, ctx, collected.pendingEgress)
+	for _, review := range collected.toolPolicyReviews {
+		openProgramReads(tc, final, *review.Request.ProposedAction, review.Request.Explanation, review.Request.Decision)
+	}
 	if len(collected.toolPolicyApprovals) > 0 {
-		approvedByTool := make(map[string]preInvokeToolPolicyApproved, len(collected.toolPolicyApprovals))
-		for evalTool, approval := range collected.toolPolicyApprovals {
-			approvedByTool[evalTool] = preInvokeToolPolicyApproved{
-				final:    final,
-				approval: approval,
-			}
+		approved := slices.Clone(collected.toolPolicyApprovals)
+		for i := range approved {
+			approved[i].final = final
 		}
-		ctx = context.WithValue(ctx, preInvokeToolPolicyApprovedKey{}, approvedByTool)
+		ctx = tools.WithOwnRevisions(context.WithValue(ctx, preInvokeToolPolicyApprovedKey{}, approved))
 	}
 	if raise.SecretScreenHit && collected.secretPermission != nil {
 		ctx = context.WithValue(ctx, capabilityReviewSecretKey{}, collected.secretPermission)
@@ -421,7 +488,7 @@ func (e *Executor) collectToolPolicyReviews(
 
 		// stage is the reached command a stage evaluation decides; the entry's
 		// own evaluation has none.
-		evalPolicy := func(evalTool string, stage toolcontract.CommandSpecification, evalArgs map[string]any) error {
+		evalPolicy := func(evalTool string, stage toolcontract.CommandSpecification, evalArgs map[string]any, named []hitl.ShownFile, nodes ...string) error {
 			evalTC := prepTC
 			reached := stage.Name != ""
 			unbound := false
@@ -471,14 +538,21 @@ func (e *Executor) collectToolPolicyReviews(
 			}
 			if review != nil {
 				out.toolPolicyReviews = append(out.toolPolicyReviews, review)
-				if out.toolPolicyApprovals == nil {
-					out.toolPolicyApprovals = map[string]*hitl.ApprovalResult{}
+				if capturedApproval != nil {
+					capturedApproval.Shown.Files = append(capturedApproval.Shown.Files, named...)
+					out.toolPolicyApprovals = append(out.toolPolicyApprovals, preInvokeToolPolicyApproved{tool: evalTool, nodes: nodes, approval: capturedApproval})
 				}
-				out.toolPolicyApprovals[evalTool] = capturedApproval
 			}
 			return nil
 		}
 
+		sameForm := func(op commandprogram.ResolvedNativeOperation) string {
+			return e.Metadata.registry.ProgramStageTool(op.Tool, op.Command) + "\x00" + strconv.FormatBool(op.Dynamic) + "\x00" + strings.Join(op.Argv, "\x00")
+		}
+		nodes := map[string][]string{}
+		for _, op := range resolvedOps {
+			nodes[sameForm(op)] = append(nodes[sameForm(op)], op.Node)
+		}
 		evaluatedLowered := map[string]bool{}
 		for _, op := range resolvedOps {
 			// A reached stage runs as its own native operation: the catalog
@@ -488,17 +562,17 @@ func (e *Executor) collectToolPolicyReviews(
 			stageTool := e.Metadata.registry.ProgramStageTool(op.Tool, op.Command)
 			review := op.Review
 			review.OperationID = stageTool
-			opKey := stageTool + "\x00" + strings.Join(op.Argv, "\x00")
+			opKey := sameForm(op)
 			if evaluatedLowered[opKey] {
 				continue
 			}
 			evaluatedLowered[opKey] = true
-			if err := evalPolicy(stageTool, op.Spec, review.Arguments()); err != nil {
+			if err := evalPolicy(stageTool, op.Spec, review.Arguments(), namedFiles(op, prepTC), nodes[opKey]...); err != nil {
 				return err
 			}
 		}
 		if len(out.reviews) > 0 {
-			if err := evalPolicy(tool, toolcontract.CommandSpecification{}, inspectArgs); err != nil {
+			if err := evalPolicy(tool, toolcontract.CommandSpecification{}, inspectArgs, nil); err != nil {
 				return err
 			}
 		}

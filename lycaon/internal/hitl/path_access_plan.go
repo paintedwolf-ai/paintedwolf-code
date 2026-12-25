@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -31,6 +32,10 @@ type ApprovalPathSubject struct {
 	Create    []string         `json:"create,omitempty"`
 }
 
+// maxLastingPathSubjects bounds the files a card offers to keep open. A larger
+// action is allowed once; nobody chooses a folder for each of its files.
+const maxLastingPathSubjects = 32
+
 // PathAccessPlanOption configures optional presentation and gate metadata on
 // PathAccessPlan without complicating the canonical two-argument signature.
 type PathAccessPlanOption func(*pathAccessPlanConfig)
@@ -47,6 +52,15 @@ type pathAccessPlanConfig struct {
 	creations       map[string][]ApprovedWriteRootCreation
 	quietOptions    []ApprovalOption
 	afterRefusal    bool
+	programRead     *OptionCopy
+}
+
+// WithPathProgramRead words "Allow once" for a read that the later commands of
+// the program share. It applies only where ProgramReads names such a read.
+func WithPathProgramRead(copy *OptionCopy) PathAccessPlanOption {
+	return func(cfg *pathAccessPlanConfig) {
+		cfg.programRead = copy
+	}
 }
 
 // WithPathDecision attaches the gate decision that raised the path_access card.
@@ -180,6 +194,9 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 		ceiling = cfg.reuseCeiling
 	}
 	options := pathAccessDurationOptions(wireSubjects, action, ceiling, cfg.creations)
+	if len(wireSubjects) > maxLastingPathSubjects {
+		options = options[:1]
+	}
 	if cfg.afterRefusal {
 		for i := range options {
 			if options[i].Rung == ApprovalRungOnce {
@@ -187,6 +204,13 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 				options[i].Note = "This command has already finished; choose a duration for future commands."
 			}
 		}
+	}
+	if reads := ProgramReads(action, cfg.decision); cfg.programRead != nil && len(reads) > 0 {
+		words := *cfg.programRead
+		if words.Sensitive != nil && slices.ContainsFunc(reads, func(read ProgramRead) bool { return read.Sensitive }) {
+			words = *words.Sensitive
+		}
+		options[0].Coverage, options[0].ExpiresWhen, options[0].ReaskWhen = words.Coverage, words.ExpiresWhen, words.ReaskWhen
 	}
 	options = append(options, cfg.quietOptions...)
 
@@ -252,8 +276,10 @@ func pathAccessTitle(subjects []ApprovalPathSubject) string {
 		return "Read a key or credential file"
 	case hasRead && !hasWrite:
 		return "Read outside the project"
+	case hasExact:
+		return "Read and write files, including a key or credential file"
 	default:
-		return "Access files outside the project"
+		return "Read and write files outside the project"
 	}
 }
 
@@ -592,8 +618,35 @@ func materializePathRungs(plan *ApprovalPlan, option ApprovalOption, rungs []int
 	return out, nil
 }
 
-// SelectedFileSubject binds a filesystem decision to the reviewed operand.
-func SelectedFileSubject(action ProposedAction, target gate.FileTarget) (pathgrant.Subject, bool) {
+// SelectedFileSubjects binds every crossing a filesystem decision asks about to
+// its reviewed operand. It returns none when one of them has no absolute path.
+func SelectedFileSubjects(action ProposedAction, file gate.FileTarget) ([]pathgrant.Subject, error) {
+	var subjects []pathgrant.Subject
+	for _, target := range append([]gate.FileTarget{file}, file.Others...) {
+		if !filepath.IsAbs(target.Path) {
+			return nil, nil
+		}
+		subject, ok := selectedFileSubject(action, target)
+		if !ok {
+			return nil, errors.New("selected file no longer matches the reviewed action")
+		}
+		subjects = append(subjects, subject)
+	}
+	var out []pathgrant.Subject
+	for i, subject := range subjects {
+		// Writing a file includes reading it.
+		if !slices.ContainsFunc(subjects, func(other pathgrant.Subject) bool {
+			return other.Path == subject.Path && other.Access != subject.Access && other.Access.Permits(subject.Access)
+		}) && !slices.ContainsFunc(subjects[:i], func(other pathgrant.Subject) bool {
+			return other.Path == subject.Path && other.Access == subject.Access
+		}) {
+			out = append(out, subject)
+		}
+	}
+	return out, nil
+}
+
+func selectedFileSubject(action ProposedAction, target gate.FileTarget) (pathgrant.Subject, bool) {
 	var access pathgrant.Access
 	switch target.Mode {
 	case gate.ModeRead:
@@ -616,4 +669,82 @@ func SelectedFileSubject(action ProposedAction, target gate.FileTarget) (pathgra
 	}
 	subject, err := pathgrant.FileToolSubject(action.Invocation.Tool, target.Path, access, target.Exists)
 	return subject, err == nil
+}
+
+// ProgramRead is one place an answer opened for the rest of a program.
+type ProgramRead struct {
+	Place pathgrant.Path
+	// Sensitive marks a file that asks wherever it lies. Its answer holds for
+	// commands that only read.
+	Sensitive bool
+}
+
+// ProgramReads names the places a yes to this decision opens for the rest of
+// the program: those of a card that asks only about reading. A folder that
+// merely holds a sensitive place counts; that place asks on its own. Of the
+// sensitive places only a file that the card's own command reads and does
+// nothing else with counts, never a folder. A card with any other reason
+// answers its own action alone.
+func ProgramReads(action ProposedAction, decision *gate.Decision) []ProgramRead {
+	if decision == nil || decision.File == nil {
+		return nil
+	}
+	if action.Invocation.EntryTool == "" && !toolcontract.IsClass(action.Invocation.Tool, toolcontract.ClassProgramExecution) {
+		return nil
+	}
+	for _, reason := range decision.Gates() {
+		if reason != api.GateOutsideRootsRead && reason != api.GateSensitiveLocation {
+			return nil
+		}
+	}
+	for _, target := range append([]gate.FileTarget{*decision.File}, decision.File.Others...) {
+		if target.Mode != gate.ModeRead || asksItself(target) && (!action.Invocation.OnlyReads || !readsContent(action, target.Path)) {
+			return nil
+		}
+	}
+	sensitive := SensitiveSubjects(decision)
+	subjects, err := SelectedFileSubjects(action, *decision.File)
+	if err != nil {
+		return nil
+	}
+	reads := make([]ProgramRead, 0, len(subjects))
+	for _, subject := range subjects {
+		read := ProgramRead{
+			Place:     pathgrant.Path{Path: subject.Path, Access: pathgrant.AccessRead, Tree: subject.Folder},
+			Sensitive: slices.Contains(sensitive, subject.Path),
+		}
+		if read.Sensitive && subject.Folder {
+			return nil
+		}
+		reads = append(reads, read)
+	}
+	return reads
+}
+
+// asksItself reports a target that a sensitive place names, rather than one
+// that merely holds such a place.
+func asksItself(target gate.FileTarget) bool {
+	return (target.Sensitive || target.ProtectedSubject) && !target.OnlyHolds
+}
+
+// SensitiveSubjects lists the canonical paths on a card that ask because of
+// what they are.
+func SensitiveSubjects(decision *gate.Decision) []string {
+	if decision == nil || decision.File == nil {
+		return nil
+	}
+	var paths []string
+	for _, target := range append([]gate.FileTarget{*decision.File}, decision.File.Others...) {
+		if asksItself(target) {
+			paths = append(paths, pathgrant.Canonical(target.Path))
+		}
+	}
+	return paths
+}
+
+// readsContent reports whether the action reads what the named file holds.
+func readsContent(action ProposedAction, path string) bool {
+	return !slices.ContainsFunc(action.Invocation.NativePathTargets, func(target NativePathTarget) bool {
+		return target.NamesOnly && strings.TrimSpace(target.Path) == path
+	})
 }

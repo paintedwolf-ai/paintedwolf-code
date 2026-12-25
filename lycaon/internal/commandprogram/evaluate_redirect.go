@@ -86,7 +86,7 @@ func (s *descriptorScope) bind(ctx context.Context, g *frame, r commandsurface.P
 				return nil, false, nil
 			}
 		}
-		input, err := s.input.OpenInput(ctx, InputDestination{Invocation: child.inv, Redirect: r, Target: field})
+		input, err := s.input.OpenInput(ctx, InputDestination{Invocation: child.inv, Redirect: r, Target: field, Reader: s.reader, ReaderStreams: s.readerStreams})
 		if err != nil {
 			if stop := g.redirectFailure(ctx, child, r.Operator, field.Value, err); stop != nil {
 				return nil, true, stop

@@ -63,9 +63,11 @@ type trackedInputRedirection struct {
 	inner commandprogram.InputRedirection
 	paths *projectpaths.ProgramPaths
 	run   *programRun
+	use   func(context.Context, commandprogram.InputDestination) toolcontract.ReadUse
 }
 
 func (in *trackedInputRedirection) OpenInput(ctx context.Context, destination commandprogram.InputDestination) (io.ReadCloser, error) {
+	destination.Use = in.use(ctx, destination)
 	rc, err := in.inner.OpenInput(ctx, destination)
 	if err != nil || rc == nil {
 		return rc, err
@@ -110,7 +112,17 @@ func (d *ProgramDispatcher) wrapInputRedirection(in commandprogram.InputRedirect
 	if in == nil || d == nil || d.run == nil {
 		return in
 	}
-	return &trackedInputRedirection{inner: in, paths: paths, run: d.run}
+	return &trackedInputRedirection{inner: in, paths: paths, run: d.run, use: d.inputUse}
+}
+
+// inputUse is what the command behind an input redirect does with it. Without
+// one known command it may do anything.
+func (d *ProgramDispatcher) inputUse(ctx context.Context, destination commandprogram.InputDestination) toolcontract.ReadUse {
+	if len(destination.Reader) == 0 {
+		return toolcontract.ReadUseOf(toolcontract.AllCommandEffects())
+	}
+	use := d.commandsUse(ctx, [][]string{destination.Reader.Values()}, 0)
+	return toolcontract.ReadUseOf(use.effects | destination.ReaderStreams)
 }
 
 func classifyOutputStream(w io.Writer) outputStreamClass {

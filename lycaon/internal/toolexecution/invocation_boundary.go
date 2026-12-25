@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -121,7 +122,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	if err != nil {
 		return nil, tc, false, err
 	}
-	e.applySocketPreflight(&tc, socketPreflight)
+	e.Capabilities.applySocketPreflight(&tc, socketPreflight)
 	tc.Local.AuthzRecorder = e.Approvals.authzRecorder
 	directPreflight, err := e.Capabilities.preflightDirectIPCapability(
 		ctx,
@@ -133,7 +134,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	if err != nil {
 		return nil, tc, false, err
 	}
-	e.applyDirectIPPreflight(&tc, directPreflight, args)
+	e.Capabilities.applyDirectIPPreflight(&tc, directPreflight, args)
 	// Live leases first, then combined or single-axis preflight.
 	e.Boundary.applySessionListenGrant(ctx, &tc)
 	e.Boundary.applySessionLoopbackGrant(ctx, &tc)
@@ -234,7 +235,7 @@ func (e *Executor) ReviewProgramCallCapabilities(
 	if err != nil {
 		return ctx, nil, tc, err
 	}
-	e.applySocketPreflight(&tc, socketPreflight)
+	e.Capabilities.applySocketPreflight(&tc, socketPreflight)
 	tc.Local.AuthzRecorder = e.Approvals.authzRecorder
 	directPreflight, err := e.Capabilities.preflightDirectIPCapability(
 		ctx,
@@ -246,7 +247,7 @@ func (e *Executor) ReviewProgramCallCapabilities(
 	if err != nil {
 		return ctx, nil, tc, err
 	}
-	e.applyDirectIPPreflight(&tc, directPreflight, args)
+	e.Capabilities.applyDirectIPPreflight(&tc, directPreflight, args)
 	e.Boundary.applySessionListenGrant(ctx, &tc)
 	e.Boundary.applySessionLoopbackGrant(ctx, &tc)
 	listenPreflight, connectPreflight, err := e.Capabilities.preflightLocalNetworkCapability(ctx, tool, args, tc)
@@ -292,43 +293,43 @@ func (e *Executor) applyPreInvokePolicy(
 	// The call's one card carried every tool-policy reason decided before the
 	// run. A reached stage may run under a different identity than the one
 	// decided, so its review records all of them; coverage still requires each
-	// reason the stage cites to have been on that card.
-	if approvedByTool, ok := ctx.Value(preInvokeToolPolicyApprovedKey{}).(map[string]preInvokeToolPolicyApproved); ok {
+	// reason the stage cites, and each file it changes, to have been on that card.
+	if approved, ok := ctx.Value(preInvokeToolPolicyApprovedKey{}).([]preInvokeToolPolicyApproved); ok {
 		var final *hitl.CheckpointResponse
 		fileAccess := slices.Clone(tc.Files.ApprovedFileAccess)
-		for _, key := range slices.Sorted(maps.Keys(approvedByTool)) {
-			preApproved := approvedByTool[key]
+		for _, preApproved := range approved {
 			if !hitl.CheckpointAuthorizes(preApproved.final) || preApproved.approval == nil {
 				continue
 			}
-			fileAccess = append(fileAccess, preApproved.approval.FileAccess...)
+			fileAccess = append(fileAccess, preApproved.accessFor(tool, *tc)...)
 			tc.Files.ApprovedFileAccess = fileAccess
+			confReq = e.Boundary.approvedConfineRequest(ctx, *tc, confReq)
 			priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
-			tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(priorEval), preApproved.approval)
+			tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(priorEval), preApproved.shownTo(tool, *tc))
 			final = preApproved.final
 		}
+		tc.AcceptOwnRevisions(ctx)
 		if final != nil {
 			priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
 			recordAuthorizedCheckpoint(ctx, proposedActionFromPolicy(priorEval), final)
 		}
 	}
-	policyEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
-	policyEval.CurrentActionReview = tc.CurrentActionReview(args, confReq)
-	policyEval.BoundaryApprovalSatisfied = boundaryApprovalSatisfied
-	policyEval.PolicyWritesReviewed = boundaryApprovalSatisfied &&
-		tc.HasExecutionApproval() &&
-		(confReq.HostExecution || confReq.ProcessControl || confReq.CredentialStore)
-	decision, err := e.Metadata.policy.Evaluate(ctx, policyEval)
-	if err != nil {
-		return nil, err
+	if output := tc.Files.OutputApproval; output != nil && output.ExecutionID == tc.Invocation.ID {
+		confReq = e.Boundary.approvedConfineRequest(ctx, *tc, confReq)
+		priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
+		tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(priorEval), output.Shown)
 	}
-	if err := e.Approvals.checkPolicyDecision(ctx, policyEval, decision); err != nil {
+	policyEval, decision, err := e.decideInvocation(ctx, tool, profileID, args, tc, confReq, boundaryApprovalSatisfied, nil)
+	if err != nil {
 		return nil, err
 	}
 	if len(tc.Files.PolicyWriteGrants) != 0 && (e.Approvals.approvalGate == nil || e.Approvals.checkpointMgr == nil) {
 		return nil, fmt.Errorf("agent policy write requires the approval gate")
 	}
-	if tc.Invocation.Contract.Supports(toolcontract.CapabilityFileChange) {
+	// A file change is asked when it is prepared, with its content. What the
+	// action reads is opened before that, so such an action asks first.
+	asksToRead := decision.RequiresApproval && decision.Approval != nil && decision.Approval.Decision.ReadsFile()
+	if tc.Invocation.Contract.Supports(toolcontract.CapabilityFileChange) && !asksToRead {
 		if decision.RequiresApproval && (e.Approvals.approvalGate == nil || e.Approvals.checkpointMgr == nil) {
 			return nil, fmt.Errorf("file change approval checkpoints not configured")
 		}
@@ -353,8 +354,23 @@ func (e *Executor) applyPreInvokePolicy(
 		if e.Approvals.checkpointMgr == nil {
 			return nil, fmt.Errorf("tool approval checkpoints not configured")
 		}
+		answered := func() {}
+		if decision.Approval != nil && len(hitl.ProgramReads(proposedActionFromPolicy(policyEval), decision.Approval.Decision)) > 0 {
+			if answered, err = tc.Files.ProgramReads.Ask(ctx); err != nil {
+				return nil, err
+			}
+			if tc.AdoptProgramReads(tc.ReadUse()) {
+				answered()
+				confReq = e.Boundary.approvedConfineRequest(ctx, *tc, confReq)
+				if policyEval, decision, err = e.decideInvocation(ctx, tool, profileID, args, tc, confReq, boundaryApprovalSatisfied, nil); err != nil {
+					return nil, err
+				}
+				continue
+			}
+		}
 		reviewedApproval := decision.Approval
 		runArgs, err := e.Approvals.awaitApproval(ctx, tool, args, tc, reviewedApproval, confReq)
+		answered()
 		if err != nil {
 			return nil, err
 		}
@@ -366,22 +382,49 @@ func (e *Executor) applyPreInvokePolicy(
 		if e.Boundary.pathGrantsSource != nil {
 			tc.Files.PathGrants = e.Boundary.pathGrants(*tc)
 		}
-		policyEval = e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
-		tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(policyEval), reviewedApproval)
-		policyEval.CurrentActionReview = tc.CurrentActionReview(args, confReq)
-		policyEval.BoundaryApprovalSatisfied = boundaryApprovalSatisfied
-		policyEval.PolicyWritesReviewed = boundaryApprovalSatisfied &&
-			tc.HasExecutionApproval() &&
-			(confReq.HostExecution || confReq.ProcessControl || confReq.CredentialStore)
-		decision, err = e.Metadata.policy.Evaluate(ctx, policyEval)
-		if err != nil {
-			return nil, err
-		}
-		if err := e.Approvals.checkPolicyDecision(ctx, policyEval, decision); err != nil {
+		confReq = e.Boundary.approvedConfineRequest(ctx, *tc, confReq)
+		if policyEval, decision, err = e.decideInvocation(ctx, tool, profileID, args, tc, confReq, boundaryApprovalSatisfied, reviewedApproval); err != nil {
 			return nil, err
 		}
 	}
 	return args, nil
+}
+
+// decideInvocation puts the invocation, as it stands, before the policy. An
+// answer just given is recorded first, so the decision knows what it covered.
+func (e *Executor) decideInvocation(
+	ctx context.Context,
+	tool, profileID string,
+	args map[string]any,
+	tc *tools.ToolContext,
+	confReq confine.Request,
+	boundaryApprovalSatisfied bool,
+	answered *hitl.ApprovalResult,
+) (platform.PolicyContext, *platform.PolicyDecision, error) {
+	policyEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
+	if answered != nil {
+		tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(policyEval), answered)
+	}
+	policyEval.CurrentActionReview = tc.CurrentActionReview(args, confReq)
+	policyEval.BoundaryApprovalSatisfied = boundaryApprovalSatisfied
+	policyEval.PolicyWritesReviewed = boundaryApprovalSatisfied &&
+		tc.HasExecutionApproval() &&
+		(confReq.HostExecution || confReq.ProcessControl || confReq.CredentialStore)
+	decision, err := e.Metadata.policy.Evaluate(ctx, policyEval)
+	if err != nil {
+		return policyEval, nil, err
+	}
+	return policyEval, decision, e.Approvals.checkPolicyDecision(ctx, policyEval, decision)
+}
+
+// approvedConfineRequest is the boundary the action runs under once an approval
+// opened its files, so the approval's receipt still matches at the launch and at
+// the write. An execution permit already fixed its own boundary.
+func (e *Boundary) approvedConfineRequest(ctx context.Context, tc tools.ToolContext, reviewed confine.Request) confine.Request {
+	if tc.HasExecutionApproval() {
+		return reviewed
+	}
+	return e.actionConfineRequest(ctx, tc)
 }
 
 func (b *Boundary) preflightFileAccess(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext) error {
@@ -395,7 +438,7 @@ func (b *Boundary) preflightFileAccess(ctx context.Context, tool string, args ma
 }
 
 // applySocketPreflight carries the socket preflight's authority into the call.
-func (e *Executor) applySocketPreflight(tc *tools.ToolContext, preflight *socketCapabilityPreflightResult) {
+func (e *Capabilities) applySocketPreflight(tc *tools.ToolContext, preflight *socketCapabilityPreflightResult) {
 	if preflight == nil {
 		return
 	}
@@ -403,13 +446,13 @@ func (e *Executor) applySocketPreflight(tc *tools.ToolContext, preflight *socket
 	tc.Socket.DurableSocketGrants = append([]confine.SocketGrant(nil), preflight.DurableSocketGrants...)
 	tc.Socket.AuthorizedSocketDigests = append([]string(nil), preflight.AuthorizedSocketDigests...)
 	tc.Socket.SocketActionDigest = preflight.ActionDigest
-	tc.Socket.SocketCapabilityRuntime = e.Capabilities.socketRuntime
+	tc.Socket.SocketCapabilityRuntime = e.socketRuntime
 	tc.Socket.SocketAuthorizationSource = preflight.AuthorizationSource
 	tc.Socket.SocketScopes = maps.Clone(preflight.SocketScopes)
 }
 
 // applyDirectIPPreflight carries the direct-network preflight into the call.
-func (e *Executor) applyDirectIPPreflight(tc *tools.ToolContext, preflight *directIPCapabilityPreflightResult, args map[string]any) {
+func (e *Capabilities) applyDirectIPPreflight(tc *tools.ToolContext, preflight *directIPCapabilityPreflightResult, args map[string]any) {
 	if preflight == nil {
 		return
 	}
@@ -419,8 +462,8 @@ func (e *Executor) applyDirectIPPreflight(tc *tools.ToolContext, preflight *dire
 	tc.Direct.DirectIPRequestDigest = preflight.RequestDigest
 	tc.Direct.DirectIPConfineDigest = preflight.ConfineDigest
 	tc.Direct.DirectIPAuthorized = preflight.Authorized
-	tc.Direct.DirectIPCapabilityRuntime = e.Capabilities.directIPRuntime
-	tc.Direct.DirectIPLifecycle = e.Capabilities.directIPLifecycle
+	tc.Direct.DirectIPCapabilityRuntime = e.directIPRuntime
+	tc.Direct.DirectIPLifecycle = e.directIPLifecycle
 	tc.Direct.DirectIPBackground = capabilityrequest.BoolArg(args, "background")
 }
 

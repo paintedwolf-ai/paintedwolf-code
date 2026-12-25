@@ -23,23 +23,40 @@ type FileChange struct {
 	Preview      api.ApprovalFileChange
 	Path         string
 	FromPath     string
+	// Kind says what happens to the files. Empty means the preview's content.
+	Kind hitl.FileChangeKind
+}
+
+// Target states what the change does to one of its paths, exactly enough that
+// another change of the same file is not mistaken for it.
+func (c FileChange) Target(path string) hitl.NativePathTarget {
+	kind := c.Kind
+	switch {
+	case c.Preview.Target == FileChangeTargetIndex:
+		kind = hitl.FileStaging
+	case kind == "":
+		kind = hitl.FileContent
+	}
+	result := c.Preview.Operation + ":" + c.Preview.AfterSHA256 + ":" + c.Preview.PreviewNote
+	if c.FromPath != "" {
+		result += ":" + c.FromPath + ":" + c.Path
+	}
+	return hitl.NativePathTarget{Path: path, Write: true, Change: kind, Result: result, RecoveryLoss: c.RecoveryLoss}
 }
 
 // FileChangeReviewer runs the ordinary approval gate with prepared file evidence.
 type FileChangeReviewer func(context.Context, []FileChange) error
+
+// FileChangeAsks reports whether a prepared change needs a person's answer. An
+// error means the change is refused without asking.
+type FileChangeAsks func(context.Context, FileChange) (bool, error)
 
 // ReviewFileChanges authorizes prepared changes before they reach their destinations.
 func (tc ToolContext) ReviewFileChanges(ctx context.Context, changes ...FileChange) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	var targets []agentpolicy.Target
-	for _, change := range changes {
-		for _, path := range []string{change.Path, change.FromPath} {
-			targets = append(targets, agentpolicy.Target{Path: path, Mutation: true})
-		}
-	}
-	if err := tc.CheckPolicyTargets(ctx, targets); err != nil {
+	if err := tc.checkChangeTargets(ctx, changes...); err != nil {
 		return err
 	}
 	if tc.Files.FileChangeReview != nil {
@@ -65,6 +82,16 @@ func (tc ToolContext) ReviewFileChanges(ctx context.Context, changes ...FileChan
 		}
 	}
 	return nil
+}
+
+func (tc ToolContext) checkChangeTargets(ctx context.Context, changes ...FileChange) error {
+	var targets []agentpolicy.Target
+	for _, change := range changes {
+		for _, path := range []string{change.Path, change.FromPath} {
+			targets = append(targets, agentpolicy.Target{Path: path, Mutation: true})
+		}
+	}
+	return tc.CheckPolicyTargets(ctx, targets)
 }
 
 // AgentPolicyTarget classifies a change against this invocation's project roots.

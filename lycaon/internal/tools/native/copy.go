@@ -49,6 +49,9 @@ type CopyInput struct {
 	// Preserve copies permission bits and access/modification times.
 	Preserve     bool
 	MaxFileBytes int64
+	// Moves reports that the source is removed after the copy, so nothing found
+	// in it stays behind.
+	Moves bool
 }
 
 // CopyResult lists written files in order, including those already written
@@ -158,12 +161,11 @@ func (op *CopyOperation) CopyPair(ctx context.Context, pair FilePair, tctx tools
 		return result, err
 	}
 	if op.reads == nil {
-		// Mutation scope still resolves every source; only its held read root is reused.
 		op.reads = projectpaths.NewReadSession(nil, tctx)
 	}
 	in, t := op.input, op.tool
 	if in.Recursive {
-		source, err := assertCopyWritePath(ctx, t.Boundary, tctx, pair.From, tctx.ProfileID())
+		source, err := assertCopySourcePath(ctx, t.Boundary, tctx, pair.From, tctx.ProfileID())
 		if err != nil {
 			return result, err
 		}
@@ -192,7 +194,7 @@ func (op *CopyOperation) copyFile(ctx context.Context, tctx tools.ToolContext, p
 	prof := tctx.ProfileID()
 	fromSlash, toSlash := filepath.ToSlash(pair.From), filepath.ToSlash(pair.To)
 	srcResolved, err := assertMutationFileSource(ctx, t.Boundary, tctx, pair.From, prof, "copy",
-		policycode.CopyNotFound, policycode.CopyIsDirectory, policycode.CopySymlinkEscape, assertCopyWritePath)
+		policycode.CopyNotFound, policycode.CopyIsDirectory, policycode.CopySymlinkEscape, assertCopySourcePath)
 	if err != nil {
 		return err
 	}

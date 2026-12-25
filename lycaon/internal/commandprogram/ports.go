@@ -439,6 +439,13 @@ type InputDestination struct {
 	Invocation toolcontract.OperationInvocation
 	Redirect   commandsurface.ProgramRedirect
 	Target     Field
+	// Reader is the one command the shell gives this input to, and
+	// ReaderStreams what its own redirects do. A group, loop or function
+	// leaves Reader empty.
+	Reader        Fields
+	ReaderStreams toolcontract.CommandEffects
+	// Use is what that command declares; the dispatcher fills it in.
+	Use toolcontract.ReadUse
 }
 
 // InputRedirection opens a `<` operand through the read owner. The returned

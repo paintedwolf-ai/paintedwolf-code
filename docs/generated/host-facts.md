@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 805 |
+| OAR host facts | 808 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 96 |
 | Reader fact families | 6 |
@@ -241,6 +241,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.content_type` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `FETCH_URL_DEST_REQUIRED (copy)`, `FETCH_URL_TYPE_UNSUPPORTED (copy)`, `HTTP_REQUEST_WEB_PAGE (copy)` |
 | `paintedwolf.controlled_header` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `HTTP_REQUEST_HEADER_CONTROLLED (copy)` |
 | `paintedwolf.cookie_jar_name` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | 0 shipped consumers; available to extensions |
+| `paintedwolf.copy_lacks_files` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `FILES_LEFT_OUT (copy)` |
 | `paintedwolf.count` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `ASK_USER_SECRET_ARTIFACTS_FORBIDDEN (copy)`, `CAPTURE_ACTIONS_BOUNDS (copy)`, `COMMAND_CONCURRENCY_CAP_REACHED (copy)`, `COMMAND_FAILURE_LOOP (copy)`, `DOOM_LOOP_CODE_REPEAT (copy)`, `DOOM_LOOP_REPEAT (copy)`, `JQ_EDIT_RESULT_COUNT (copy)`, `MEASURE_SELECTORS_BOUNDS (copy)`, `MEASURE_SELECTOR_AMBIGUOUS (copy)`, `REQUEST_DECISION_ARTIFACT_ARITY (copy)`, `SANDBOX_SOCKET_PATH_LIMIT (copy)`, `VIDEO_FRAMES_BOUNDS (copy)` |
 | `paintedwolf.credential_decisions` | `int` | `internal/oar.CounterStore` (`lycaon/internal/oar/counters.go`, `engine_counter`) | all applicable anchors | `engine_counter` · `zero_default` · `engine` | `CREDENTIAL_LITERAL`, `WEAK_CREDENTIAL_LITERAL` |
 | `paintedwolf.credential_distinct_words` | `int` | `internal/oar.CredentialFacts` (`lycaon/internal/oar/context_facts.go`, `pure_derivation`) | anchors: `credential.assignment` | `lazy` · `zero_default` · `authoritative` | `CREDENTIAL_LITERAL`, `WEAK_CREDENTIAL_LITERAL` |
@@ -374,6 +375,8 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.large_read_forms_loadable_without_schema` | `bool` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | `READ_FILE_TOO_LARGE (copy)` |
 | `paintedwolf.last_assistant` | `string` | `internal/oar.SessionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `COORDINATOR_BATCH_ALREADY_CLOSED`, `COORDINATOR_CLOSEOUT_NO_ANSWER`, `COORDINATOR_HOST_TURN_REQUIRES_WAIT`, `COORDINATOR_TASK_ENVELOPE_ECHO` |
 | `paintedwolf.last_audit_ungrounded` | `bool` | `internal/oar.GroundingFacts` (`lycaon/internal/oar/context_facts.go`, `ledger_record`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `AMBIENT_UNGROUNDED_COMPLETION` |
+| `paintedwolf.left_out_count` | `int` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `FILES_LEFT_OUT`, `FILES_LEFT_OUT (copy)` |
+| `paintedwolf.left_out_locations` | `list<string>` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `FILES_LEFT_OUT (copy)` |
 | `paintedwolf.leg_id` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COORDINATOR_CRITERIA_UNMET (copy)`, `COORDINATOR_UNGROUNDED_CLAIM (copy)` |
 | `paintedwolf.limit` | `int` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `HELD_CALL_CAP_REACHED (copy)`, `SANDBOX_SOCKET_PATH_LIMIT (copy)` |
 | `paintedwolf.limit_id` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_LIMIT_EXCEEDED (copy)`, `GREP_MATCH_BUDGET (copy)` |

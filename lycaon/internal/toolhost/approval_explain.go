@@ -15,12 +15,15 @@ type registryExplainer struct {
 
 func (r *registryExplainer) ExplainApproval(action hitl.ProposedAction) toolapproval.ApprovalExplanation {
 	tier := settings.ClassifyTier(action)
-	copy := r.reg.ExplainAction(action, tier).Copy
+	explained := r.reg.ExplainAction(action, tier)
+	copy := explained.Copy
 	return toolapproval.ApprovalExplanation{
 		What:      copy.What,
 		Who:       copy.Who,
 		IfWrong:   copy.IfWrong,
 		AllowLine: copy.AllowLine,
+
+		ProgramRead: explained.ProgramRead,
 	}
 }
 
