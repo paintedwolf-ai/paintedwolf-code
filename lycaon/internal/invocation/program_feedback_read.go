@@ -77,12 +77,7 @@ func (r *SQLRecorder) readProgramFeedback(ctx context.Context, session, program,
 			baseRelease()
 		}
 	}()
-	var tx *sql.Tx
-	if reader, ok := r.database.(db.ReadHandle); ok {
-		tx, err = reader.BeginReadTx(ctx)
-	} else {
-		tx, err = r.database.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	}
+	tx, err := db.BeginReadSnapshot(ctx, r.database)
 	if err != nil {
 		return nil, err
 	}

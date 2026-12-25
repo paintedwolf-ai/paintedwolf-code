@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -146,7 +147,7 @@ func recordDeliveryReceipt(ctx context.Context, tx *sql.Tx, programID, outputID,
 
 func (r *SQLRecorder) bindProgramDelivery(ctx context.Context, in ProgramSourceDelivery, spans []toolcontract.StreamSourceMapping, admission ProgramFeedbackAdmission) (string, []toolcontract.StreamSourceMapping, func(), error) {
 	var none []toolcontract.StreamSourceMapping
-	tx, err := beginOutputRead(ctx, r.database)
+	tx, err := db.BeginReadSnapshot(ctx, r.database)
 	if err != nil {
 		return "", none, nil, err
 	}

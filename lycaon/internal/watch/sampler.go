@@ -9,9 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net"
-	"net/netip"
-	"net/url"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -21,12 +18,8 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/descriptors"
-	"github.com/lycaon/lycaon/internal/egress"
-	"github.com/lycaon/lycaon/internal/egressclass"
-	"github.com/lycaon/lycaon/internal/egressgate"
-	"github.com/lycaon/lycaon/internal/outboundhttp"
-	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/readiness"
 	"github.com/lycaon/lycaon/internal/watchkind"
 )
 
@@ -47,9 +40,9 @@ type ProbeKey struct {
 type probeOutcome struct {
 	Known     bool
 	Satisfied bool
-	Denied    bool
-	Code      string
 	Status    int
+	// Barrier says why the session may not reach the endpoint, if it may not.
+	Barrier string
 }
 
 type probeSubscriber struct {
@@ -362,7 +355,7 @@ func readinessCursorKeys(altIdx int) (armedKey, epKey string) {
 }
 
 func applySubscriberProbeOutcome(s *Store, ctx context.Context, sub probeSubscriber, cond awaitstore.Condition, out probeOutcome) (bool, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.BeginReadSnapshot(ctx, s.db)
 	if err != nil {
 		return false, err
 	}
@@ -384,8 +377,14 @@ func applySubscriberProbeOutcome(s *Store, ctx context.Context, sub probeSubscri
 	} else if !allowed {
 		return true, s.MarkSourceLost(ctx, reg.WatchID)
 	}
-	if out.Denied {
-		return true, s.MarkSourceLost(ctx, reg.WatchID)
+	if out.Barrier != "" {
+		ev := endpointEvidence(cond)
+		ev["reason"] = out.Barrier
+		_, _, err := s.RecordMatch(ctx, reg.WatchID, MatchInput{
+			SourceKind: cond.Kind, OccurrenceID: fmt.Sprintf("%s:%d:%s", cond.Kind, sub.altIdx, out.Barrier),
+			Outcome: awaitstore.OutcomeDenied, Evidence: ev, SourceLost: true,
+		}, nil)
+		return true, err
 	}
 	// Unknown or inaccessible probe state neither proves readiness nor re-arms a level predicate.
 	if !out.Known {
@@ -408,16 +407,9 @@ func applySubscriberProbeOutcome(s *Store, ctx context.Context, sub probeSubscri
 	ep, _ := strconv.Atoi(reg.Cursors[epKey])
 	ep++
 	occID := fmt.Sprintf("%s:%d:ep%d", cond.Kind, sub.altIdx, ep)
-	ev := map[string]any{
-		"kind": cond.Kind,
-	}
+	ev := endpointEvidence(cond)
 	if cond.Kind == "http_ready" {
-		ev["url"] = cond.URL
-		ev["method"] = cond.Method
 		ev["status"] = out.Status
-	} else {
-		ev["host"] = cond.Host
-		ev["port"] = cond.Port
 	}
 	_, _, err = s.RecordMatch(ctx, reg.WatchID, MatchInput{
 		SourceKind:   cond.Kind,
@@ -429,6 +421,16 @@ func applySubscriberProbeOutcome(s *Store, ctx context.Context, sub probeSubscri
 		epKey:    strconv.Itoa(ep),
 	})
 	return true, err
+}
+
+func endpointEvidence(cond awaitstore.Condition) map[string]any {
+	ev := map[string]any{"kind": cond.Kind}
+	if cond.Kind == "http_ready" {
+		ev["url"], ev["method"] = cond.URL, cond.Method
+	} else {
+		ev["host"], ev["port"] = cond.Host, cond.Port
+	}
+	return ev
 }
 
 func updateWatchCursor(s *Store, ctx context.Context, watchID, key, val string) error {
@@ -452,33 +454,6 @@ func executeReadinessProbe(ctx context.Context, grp *probeGroup) probeOutcome {
 
 func probeHTTPReady(ctx context.Context, grp *probeGroup) probeOutcome {
 	cond := grp.condition
-	parsedURL, err := url.Parse(cond.URL)
-	if err != nil {
-		return probeOutcome{}
-	}
-	isLoopback := egress.SyntacticLoopback(parsedURL.Hostname())
-	if isLoopback && !loopbackURLCovered(grp.authority, parsedURL) {
-		return probeOutcome{Denied: true, Code: "LOOPBACK_PORT_REVOKED"}
-	}
-	rootSess := strings.TrimSpace(grp.authority.RootSessionID)
-	if rootSess == "" {
-		rootSess = grp.owner.SessionID
-	}
-	toolCallID := strings.TrimSpace(grp.toolCallID)
-	if toolCallID == "" {
-		toolCallID = grp.id
-	}
-	cmd := confine.EgressCommand{
-		SessionID:     grp.owner.SessionID,
-		RootSessionID: rootSess,
-		ProjectID:     grp.owner.ProjectID,
-		ProjectDir:    grp.authority.ProjectDir,
-		ToolCallID:    toolCallID,
-		Image:         "watch",
-	}
-	defer confine.ForgetEgressAction(cmd.SessionID, cmd.ToolCallID)
-
-	reqCtx := egressgate.WithAttribution(ctx, cmd)
 	method := strings.ToUpper(strings.TrimSpace(cond.Method))
 	if method == "" {
 		method = "GET"
@@ -490,89 +465,53 @@ func probeHTTPReady(ctx context.Context, grp *probeGroup) probeOutcome {
 	if sMax == 0 {
 		sMax = 399
 	}
-	resp, err := outboundhttp.Do(reqCtx, outboundhttp.Request{
-		Class:        egressclass.AgentHTTPRequest,
-		Method:       method,
-		URL:          cond.URL,
-		Timeout:      2 * time.Second,
-		Redirects:    outboundhttp.RedirectNone,
-		DiscardBody:  true,
-		AllowAddress: samplerLoopbackPolicy(grp.authority),
-		BeforeHop: func(hopCtx context.Context, hopURL *url.URL) error {
-			return egressgate.AwaitHTTPRequest(hopCtx, hopURL, method)
-		},
-	})
-	if _, denied := egressgate.Denied(reqCtx); denied {
-		return probeOutcome{Denied: true, Code: policycode.HttpRequestHostDenied.String()}
-	}
-	if err != nil {
-		// On loopback, connection refusal is an observed not-ready state; DNS/context errors stay unknown.
-		if isLoopback && ctx.Err() == nil {
-			return probeOutcome{Known: true, Satisfied: false}
-		}
-		return probeOutcome{Known: false}
-	}
-	ok := resp.Status >= sMin && resp.Status <= sMax
-	return probeOutcome{Known: true, Satisfied: ok, Status: resp.Status}
+	access := samplerAccess(grp)
+	defer confine.ForgetEgressAction(access.Command.SessionID, access.Command.ToolCallID)
+	result := readiness.HTTP(ctx, access, method, cond.URL)
+	return sampledOutcome(result, result.Status >= sMin && result.Status <= sMax)
 }
 
 func probePortReady(ctx context.Context, grp *probeGroup) probeOutcome {
-	cond := grp.condition
-	if !samplerPortCovered(grp.authority, cond.Port) {
-		return probeOutcome{Denied: true, Code: "LOOPBACK_PORT_REVOKED"}
-	}
-	host := strings.TrimSpace(cond.Host)
+	host := strings.TrimSpace(grp.condition.Host)
 	if host == "" {
 		host = "localhost"
 	}
-	lookupCtx, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
-	addrs, err := net.DefaultResolver.LookupNetIP(lookupCtx, "ip", host)
-	if err != nil || len(addrs) == 0 {
-		return probeOutcome{Known: false}
-	}
-	dialer := net.Dialer{Timeout: 500 * time.Millisecond}
-	dial := descriptors.Process().Dial(dialer.DialContext)
-	sawLoopback := false
-	for _, addr := range addrs {
-		if !addr.IsLoopback() {
-			return probeOutcome{Denied: true, Code: "NON_LOOPBACK_TARGET"}
-		}
-		sawLoopback = true
-		conn, dialErr := dial(ctx, "tcp", net.JoinHostPort(addr.String(), strconv.Itoa(int(cond.Port))))
-		if errors.Is(dialErr, descriptors.ErrCapacity) || descriptors.Classify(dialErr) != descriptors.NoLimit {
-			return probeOutcome{Known: false}
-		}
-		if dialErr == nil {
-			_ = conn.Close()
-			return probeOutcome{Known: true, Satisfied: true}
-		}
-	}
-	if sawLoopback && ctx.Err() == nil {
-		return probeOutcome{Known: true, Satisfied: false}
-	}
-	return probeOutcome{Known: false}
+	return sampledOutcome(readiness.TCP(ctx, samplerAccess(grp), host, grp.condition.Port), true)
 }
 
-func samplerLoopbackPolicy(auth Authority) func(netip.Addr, uint16) bool {
-	return func(addr netip.Addr, port uint16) bool {
-		return addr.IsLoopback() && samplerPortCovered(auth, port)
+// sampledOutcome reads a check for a condition that an answer satisfies when
+// accepted.
+func sampledOutcome(result readiness.Result, accepted bool) probeOutcome {
+	switch result.Verdict {
+	case readiness.Answered:
+		return probeOutcome{Known: true, Satisfied: accepted, Status: result.Status}
+	case readiness.Silent:
+		return probeOutcome{Known: true}
+	case readiness.OutOfReach:
+		return probeOutcome{Barrier: "out_of_reach"}
+	case readiness.HostDenied:
+		return probeOutcome{Barrier: "host_denied"}
+	case readiness.Unknown:
 	}
+	return probeOutcome{}
 }
 
-func loopbackURLCovered(auth Authority, u *url.URL) bool {
-	port := 80
-	if strings.EqualFold(u.Scheme, "https") {
-		port = 443
+func samplerAccess(grp *probeGroup) readiness.Access {
+	root := strings.TrimSpace(grp.authority.RootSessionID)
+	if root == "" {
+		root = grp.owner.SessionID
 	}
-	if u.Port() != "" {
-		p, err := strconv.Atoi(u.Port())
-		if err != nil {
-			return false
-		}
-		port = p
+	call := strings.TrimSpace(grp.toolCallID)
+	if call == "" {
+		call = grp.id
 	}
-	return samplerPortCovered(auth, uint16(port))
+	return readiness.Access{
+		Command: confine.EgressCommand{
+			SessionID: grp.owner.SessionID, RootSessionID: root, ProjectID: grp.owner.ProjectID,
+			ProjectDir: grp.authority.ProjectDir, ToolCallID: call, Image: "watch",
+		},
+		Loopback: func(port uint16) bool { return samplerPortCovered(grp.authority, port) },
+	}
 }
 
 func samplerPortCovered(auth Authority, port uint16) bool {

@@ -19,7 +19,8 @@ var Family = invariants.Family{
 	Name: "message-classifier",
 	Invariants: []invariants.Invariant{
 		{
-			Name: "go-message-kind-and-payload-not-mixed",
+			Name:  "go-message-kind-and-payload-not-mixed",
+			Claim: "A message classifier decides on the message kind alone, never on whether payload fields are present.",
 			Anchors: []invariants.Anchor{
 				invariants.Decl("pkg/api", "Message"),
 			},
@@ -217,10 +218,7 @@ func inspectFunc(
 	slices.Sort(fields)
 	// A report guard may validate its metadata without admitting other
 	// payload tests such as inferring a tool step from ToolCalls.
-	if r.Exempt(key + ":" + strings.Join(fields, ",")) {
-		return
-	}
-	r.ReportAt(body.Pos(), "%s classifies using api.Message.Kind together with payload presence (%s)", key, strings.Join(fields, ", "))
+	r.ReportAt(body.Pos(), key+":"+strings.Join(fields, ","), "%s classifies using api.Message.Kind together with payload presence (%s)", key, strings.Join(fields, ", "))
 }
 
 func collectPayloadAliases(pkg *invariants.TypedPackage, body *ast.BlockStmt, payloadFields map[string]bool) map[types.Object]string {

@@ -87,13 +87,7 @@ func (s *Service) history(ctx context.Context, req Request) (*Result, error) {
 	}
 	coordinates := *req.History
 	h := &coordinates
-	var tx *sql.Tx
-	var err error
-	if reader, ok := s.db.(db.ReadHandle); ok {
-		tx, err = reader.BeginReadTx(ctx)
-	} else {
-		tx, err = s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	}
+	tx, err := db.BeginReadSnapshot(ctx, s.db)
 	if err != nil {
 		return nil, err
 	}

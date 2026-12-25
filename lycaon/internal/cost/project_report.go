@@ -60,13 +60,7 @@ func (t *SQLTracker) ProjectReport(ctx context.Context, projectID string, query 
 		}
 		cursor = c
 	}
-	var tx *sql.Tx
-	var err error
-	if reader, ok := t.db.(db.ReadHandle); ok {
-		tx, err = reader.BeginReadTx(ctx)
-	} else {
-		tx, err = t.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	}
+	tx, err := db.BeginReadSnapshot(ctx, t.db)
 	if err != nil {
 		return api.ProjectCostReport{}, err
 	}

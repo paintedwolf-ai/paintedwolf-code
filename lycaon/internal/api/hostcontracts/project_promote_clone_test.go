@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -206,10 +207,13 @@ func TestPromotionRecoveryConfinesEachStopToItsProject(t *testing.T) {
 	}
 
 	promotion.MutationGate.EndMutation(gateBusy.ID)
+	testutil.FailErr(t, "wait for the background", srv.WaitForBackground(ctx))
+	requireSaved(gateBusy.ID)
 	setStatus("idle")
 	testutil.FailErr(t, "empty destination", os.Remove(theirs))
-	for _, held := range []*project.Project{gateBusy, sessionBusy, stopped} {
+	for _, held := range []*project.Project{sessionBusy, stopped} {
 		promotion.TryRunPromotion(ctx, held.ID)
+		testutil.FailErr(t, "wait for the background", srv.WaitForBackground(ctx))
 		requireSaved(held.ID)
 	}
 }
@@ -219,11 +223,11 @@ type failingCommitRegistry struct {
 	projectID string
 }
 
-func (r failingCommitRegistry) CommitPromotion(ctx context.Context, projectID string) (*project.Project, error) {
+func (r failingCommitRegistry) CommitPromotion(ctx context.Context, projectID, identity string) (*project.Project, error) {
 	if projectID == r.projectID {
 		return nil, sql.ErrConnDone
 	}
-	return r.Registry.CommitPromotion(ctx, projectID)
+	return r.Registry.CommitPromotion(ctx, projectID, identity)
 }
 
 func TestPromotionRecoveryReturnsAStoreFailureAfterTheOtherProjects(t *testing.T) {
@@ -259,5 +263,153 @@ func TestProjectReportsFilesAtItsOldDraftPlaceWhileTheyAreThere(t *testing.T) {
 	testutil.FailErr(t, "remove folder", os.RemoveAll(old))
 	if got := readProject(t, srv, p.ID).LeftoverDraftPath; got != "" {
 		t.Fatalf("leftover draft path = %q after the folder went", got)
+	}
+}
+
+// writeHookRegistry calls before ahead of every durable promotion write; an
+// error it returns is that write's failure.
+type writeHookRegistry struct {
+	project.Registry
+	before func(write string) error
+}
+
+func (r writeHookRegistry) AdvancePromotion(ctx context.Context, id string, from, to project.PromotionPhase, source, manifest string, code project.PromotionRecoveryCode) (*project.Promotion, error) {
+	if err := r.before(string(to)); err != nil {
+		return nil, err
+	}
+	return r.Registry.AdvancePromotion(ctx, id, from, to, source, manifest, code)
+}
+
+func (r writeHookRegistry) CommitPromotion(ctx context.Context, id, identity string) (*project.Project, error) {
+	if err := r.before(string(project.PromotionCommitted)); err != nil {
+		return nil, err
+	}
+	return r.Registry.CommitPromotion(ctx, id, identity)
+}
+
+func (r writeHookRegistry) DeletePromotion(ctx context.Context, id string) error {
+	if err := r.before("intent deleted"); err != nil {
+		return err
+	}
+	return r.Registry.DeletePromotion(ctx, id)
+}
+
+var promotionWriteNames = []string{"staged", "installed", "committed", "intent deleted"}
+
+func requestPromotion(ctx context.Context, srv *hostapi.Server, projectID, destination string) int {
+	req := contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+projectID+"/promotion",
+		strings.NewReader(`{"root_path":"`+destination+`"}`)).WithContext(ctx)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	return w.Code
+}
+
+func TestSaveOutlivesTheWindowThatAskedForIt(t *testing.T) {
+	for _, write := range promotionWriteNames {
+		t.Run(write, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			srv, reg := contractfixture.NewProjectOverlayTestServer(t)
+			p, err := reg.Create(t.Context(), project.CreateParams{Draft: true})
+			testutil.FailErr(t, "create draft", err)
+			testutil.FailErr(t, "write draft", os.WriteFile(filepath.Join(p.Roots[0].Path, "idea.txt"), []byte("idea"), 0o600))
+			window, reload := context.WithCancel(t.Context())
+			defer reload()
+			reached := false
+			srv.Admin.Project.Promotion.Registry = writeHookRegistry{Registry: reg, before: func(at string) error {
+				if at == write {
+					reached = true
+					reload()
+				}
+				return nil
+			}}
+			requestPromotion(window, srv, p.ID, t.TempDir())
+			testutil.FailErr(t, "wait for the background", srv.WaitForBackground(t.Context()))
+			if got := readProject(t, srv, p.ID); !reached || got.IsDraft || got.Promotion != nil {
+				t.Fatalf("project after the reload (write reached: %t) = %#v", reached, got.Promotion)
+			}
+		})
+	}
+}
+
+// A save asked for while a request of the project still runs goes on after it.
+func TestSaveGoesOnOnceTheProjectIsFree(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	srv, reg := contractfixture.NewProjectOverlayTestServer(t)
+	p, err := reg.Create(t.Context(), project.CreateParams{Draft: true})
+	testutil.FailErr(t, "create draft", err)
+	release, err := srv.Admin.Project.Promotion.MutationGate.BeginRuntime(p.ID)
+	testutil.FailErr(t, "begin a request", err)
+	if code := requestPromotion(t.Context(), srv, p.ID, t.TempDir()); code != http.StatusAccepted {
+		t.Fatalf("save status = %d want accepted", code)
+	}
+	release()
+	testutil.FailErr(t, "wait for the background", srv.WaitForBackground(t.Context()))
+	if got := readProject(t, srv, p.ID); got.IsDraft || got.Promotion != nil {
+		t.Fatalf("project after the request ended = %#v", got.Promotion)
+	}
+}
+
+// A project whose save ended says so and can go on, whichever write failed.
+func TestSaveThatEndedOnAStoreFailureCanBeRetriedOrCanceled(t *testing.T) {
+	for _, write := range promotionWriteNames {
+		for _, cancel := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/cancel=%t", write, cancel), func(t *testing.T) {
+				t.Setenv("HOME", t.TempDir())
+				srv, reg := contractfixture.NewProjectOverlayTestServer(t)
+				p, err := reg.Create(t.Context(), project.CreateParams{Draft: true})
+				testutil.FailErr(t, "create draft", err)
+				testutil.FailErr(t, "write draft", os.WriteFile(filepath.Join(p.Roots[0].Path, "idea.txt"), []byte("idea"), 0o600))
+				fail := true
+				srv.Admin.Project.Promotion.Registry = writeHookRegistry{Registry: reg, before: func(at string) error {
+					if fail && at == write {
+						return sql.ErrConnDone
+					}
+					return nil
+				}}
+				destination := t.TempDir()
+				if code := requestPromotion(t.Context(), srv, p.ID, destination); code != http.StatusInternalServerError {
+					t.Fatalf("save status = %d want the store failure", code)
+				}
+				got := readProject(t, srv, p.ID)
+				if got.Promotion == nil || got.Promotion.RecoveryCode != "store_failed" {
+					t.Fatalf("project after the failure = %#v want store_failed", got.Promotion)
+				}
+				renamed, err := reg.Patch(t.Context(), p.ID, project.PatchParams{Name: new("Renamed")})
+				testutil.FailErr(t, "rename the project", err)
+				if code := project.ToAPI(renamed).Promotion.RecoveryCode; code != "store_failed" {
+					t.Fatalf("an unrelated change reports %q", code)
+				}
+				listed, err := reg.List(t.Context())
+				testutil.FailErr(t, "list projects", err)
+				if len(listed) != 1 || project.ToAPI(&listed[0]).Promotion.RecoveryCode != "store_failed" {
+					t.Fatalf("listed projects = %#v", listed)
+				}
+				fail = false
+				if !cancel {
+					if code := requestPromotion(t.Context(), srv, p.ID, destination); code != http.StatusCreated {
+						t.Fatalf("retry status = %d", code)
+					}
+					if got := readProject(t, srv, p.ID); got.IsDraft || got.Promotion != nil {
+						t.Fatalf("project after the retry = %#v", got.Promotion)
+					}
+					return
+				}
+				w := httptest.NewRecorder()
+				srv.ServeHTTP(w, contractfixture.NewAuthedRequest(http.MethodDelete, "/v1/projects/"+p.ID+"/promotion", nil))
+				got = readProject(t, srv, p.ID)
+				if committed := got.Promotion != nil; committed == got.IsDraft || (w.Code == http.StatusNoContent) == committed {
+					t.Fatalf("cancel status = %d, project = %#v", w.Code, got.Promotion)
+				}
+				if !got.IsDraft {
+					return
+				}
+				_, err = srv.Admin.Project.Promotion.PromotionEngine().Create(t.Context(), p.ID, destination, false)
+				testutil.FailErr(t, "queue another save", err)
+				if got := readProject(t, srv, p.ID); got.Promotion.RecoveryCode != "" {
+					t.Fatalf("a new save starts as %q", got.Promotion.RecoveryCode)
+				}
+			})
+		}
 	}
 }

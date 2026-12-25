@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 )
 
@@ -147,7 +148,7 @@ func reconcileDecisionStatus(ctx context.Context, s *Store, reg Registration, sn
 }
 
 func readRegistrationReceipt(ctx context.Context, s *Store, watchID string) (RegisterReceipt, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.BeginReadSnapshot(ctx, s.db)
 	if err != nil {
 		return RegisterReceipt{}, err
 	}

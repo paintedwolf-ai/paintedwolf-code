@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/blobstore"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 )
@@ -237,7 +238,7 @@ func (r *SQLRecorder) ReadProgramOutputMappings(ctx context.Context, sessionID, 
 	if err != nil {
 		return nil, err
 	}
-	tx, err := beginOutputRead(ctx, r.database)
+	tx, err := db.BeginReadSnapshot(ctx, r.database)
 	if err != nil {
 		return nil, err
 	}

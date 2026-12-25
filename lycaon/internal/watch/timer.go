@@ -11,6 +11,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/db"
 )
 
 const timerAnchorCursorKey = "timer:anchor"
@@ -251,7 +252,7 @@ func earliestWatchTimer(reg Registration, now time.Time) (int, time.Time) {
 }
 
 func fireWatchTimer(ctx context.Context, s *Store, watchID string, now time.Time) error {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := db.BeginReadSnapshot(ctx, s.db)
 	if err != nil {
 		return err
 	}
@@ -325,7 +326,7 @@ func fireWatchTimer(ctx context.Context, s *Store, watchID string, now time.Time
 		}
 	}
 
-	rtx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	rtx, err := db.BeginReadSnapshot(ctx, s.db)
 	if err != nil {
 		return err
 	}

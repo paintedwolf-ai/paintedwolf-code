@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/blobstore"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 )
@@ -128,7 +129,7 @@ func (r *ProgramOutputRetention) Open(ctx context.Context, session, program, ref
 		return nil, fmt.Errorf("output query admission returned no lease")
 	}
 	defer scratch()
-	tx, err := beginOutputRead(ctx, r.recorder.database)
+	tx, err := db.BeginReadSnapshot(ctx, r.recorder.database)
 	if err != nil {
 		return nil, err
 	}

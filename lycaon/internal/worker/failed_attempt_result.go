@@ -12,25 +12,40 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// latestAcceptedReport reads the report the host accepted for a job and when;
+// it is nil when there is none.
+func latestAcceptedReport(ctx context.Context, q *db.Queries, jobID string) (*api.WorkerReportAcceptance, string, error) {
+	row, err := q.LatestAcceptedWorkerReport(ctx, jobID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	var acceptance api.WorkerReportAcceptance
+	if err := json.Unmarshal([]byte(row.Acceptance), &acceptance); err != nil {
+		return nil, "", err
+	}
+	if acceptance.WorkerID != jobID || acceptance.Report == nil || acceptance.Grounding == nil {
+		return nil, "", nil
+	}
+	return &acceptance, row.AcceptedAt, nil
+}
+
 // failedAttemptResult reads only findings committed to this job's root worklog
 // and a host-accepted report attached to this job's child tool result. Raw
 // child input, command output and unaccepted model reports remain child-local.
 func failedAttemptResult(ctx context.Context, q *db.Queries, jobID string) (api.WorkerResult, error) {
 	result := api.WorkerResult{Status: "failed"}
 	report := &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusBlocked}
-	encoded, err := q.LastFailedWorkerAcceptedReport(ctx, jobID)
-	if err == nil {
-		var acceptance api.WorkerReportAcceptance
-		if err := json.Unmarshal([]byte(encoded), &acceptance); err != nil {
-			return result, err
-		}
-		if acceptance.WorkerID == jobID && acceptance.Report != nil && acceptance.Grounding != nil {
-			report = acceptance.Report
-			result.Grounding = acceptance.Grounding
-			result.ReportEvaluated = true
-		}
-	} else if !errors.Is(err, sql.ErrNoRows) {
+	acceptance, _, err := latestAcceptedReport(ctx, q, jobID)
+	if err != nil {
 		return result, err
+	}
+	if acceptance != nil {
+		report = acceptance.Report
+		result.Grounding = acceptance.Grounding
+		result.ReportEvaluated = true
 	}
 	notes, err := q.ListFailedWorkerFindingNotes(ctx, jobID)
 	if err != nil {

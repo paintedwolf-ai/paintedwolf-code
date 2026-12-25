@@ -3,7 +3,9 @@ package records_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -409,6 +411,112 @@ func TestScopedScanTruncationReportsIncompleteEvidence(t *testing.T) {
 	}
 	if resFull.IncompleteEvidence || resFull.Status != 0 {
 		t.Fatalf("complete scan_runs result = {IncompleteEvidence:%v Status:%d}, want {false 0}", resFull.IncompleteEvidence, resFull.Status)
+	}
+}
+
+// A listing or lookup of scans reads beside a write, and after the store refused
+// further writes.
+func TestScopedScansAreReadWithoutTheWriter(t *testing.T) {
+	ctx := t.Context()
+	store := testdbfixture.Open(t, "scan_reads.db")
+	sqlStore := scanbase.NewSQLStore(store)
+	t0 := time.Date(2026, 12, 22, 5, 0, 0, 0, time.UTC)
+	held := seedCompletedScan(t, ctx, sqlStore, "/repo/reads", "opengrep", "fp-held", "rule.reads")
+	outside := seedCompletedScan(t, ctx, sqlStore, "/repo/reads", "opengrep", "fp-outside", "rule.reads")
+	testutil.FailErr(t, "insert pass", sqlStore.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
+		ID: "pass-reads", CanonicalPath: "/repo/reads", Scanners: []string{"opengrep"},
+		Trigger: api.ScanTriggerManual, RequestedAt: t0, StartOrder: 1,
+		RequiredRoots: []scanbase.RequiredRoot{{RootID: "root-r", Incarnation: "inc-1", ProjectID: "proj-r", CanonicalPath: "/repo/reads"}},
+	}))
+	bindScanToPass(t, ctx, store, "pass-reads", "/repo/reads", held, t0)
+	want := map[string]string{held: "pass-reads", outside: ""}
+
+	readAll := func(ctx context.Context, when string) {
+		t.Helper()
+		scans, _, err := sqlStore.FullPasses.ListScopedScans(ctx, "proj-r", "root-r", "inc-1", "/repo/reads", 10, false)
+		if err != nil {
+			t.Fatalf("list scans %s: %v (%v)", when, err, context.Cause(ctx))
+		}
+		listed := map[string]string{}
+		for _, scan := range scans {
+			listed[scan.ID] = scan.AssessmentID
+		}
+		if !maps.Equal(listed, want) {
+			t.Fatalf("scans %s = %v, want %v", when, listed, want)
+		}
+		for scanID, passID := range want {
+			got, visible, err := sqlStore.FullPasses.ResolveScanPassForScope(ctx, "proj-r", "root-r", "inc-1", "/repo/reads", scanID)
+			if err != nil {
+				t.Fatalf("look up a scan %s: %v (%v)", when, err, context.Cause(ctx))
+			}
+			if !visible || got != passID {
+				t.Fatalf("pass of %s %s = (%q, %v), want (%q, true)", scanID, when, got, visible, passID)
+			}
+		}
+	}
+
+	write, err := store.BeginTx(ctx, nil)
+	testutil.FailErr(t, "open a write", err)
+	defer func() { _ = write.Rollback() }()
+	// A read that queues behind the write would wait for ever; end it with the reason.
+	reads, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	waitedBefore := store.Stats().Writer.WaitCount
+	go func() {
+		for reads.Err() == nil {
+			if store.Stats().Writer.WaitCount > waitedBefore {
+				stop(errors.New("a read waits for the writer"))
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	readAll(reads, "during a write")
+	testutil.FailErr(t, "end the write", write.Rollback())
+	stop(nil)
+
+	_, err = store.ExecContext(ctx, "PRAGMA foreign_keys=OFF; INSERT INTO project_roots(id,project_id,path,label,added_at) VALUES('broken','missing','/missing','missing','2026-01-01T00:00:00.000000000Z'); PRAGMA foreign_keys=ON")
+	testutil.FailErr(t, "damage the store", err)
+	if err := db.AuditIntegrity(ctx, store); !errors.Is(err, db.ErrStoreIncompatible) || store.Failure() == nil {
+		t.Fatalf("audit = %v, recorded failure = %v, want a recorded failure", err, store.Failure())
+	}
+	readAll(ctx, "after a store failure")
+}
+
+// joiningStore lets a scan join a pass before the second query that reads the
+// store outside a transaction.
+type joiningStore struct {
+	*db.Store
+	join    func()
+	queries int
+}
+
+func (s *joiningStore) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if s.queries++; s.queries == 2 {
+		s.join()
+	}
+	return s.Store.QueryContext(ctx, query, args...)
+}
+
+// A lookup finds a scan that joins its pass meanwhile: the scan is in no pass or in
+// that one, never absent from both.
+func TestAScanThatJoinsAPassStaysVisible(t *testing.T) {
+	ctx := t.Context()
+	store := testdbfixture.Open(t, "scan_joins.db")
+	seed := scanbase.NewSQLStore(store)
+	t0 := time.Date(2026, 12, 22, 5, 0, 0, 0, time.UTC)
+	scanID := seedCompletedScan(t, ctx, seed, "/repo/joins", "opengrep", "fp-joins", "rule.joins")
+	testutil.FailErr(t, "insert pass", seed.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
+		ID: "pass-joins", CanonicalPath: "/repo/joins", Scanners: []string{"opengrep"},
+		Trigger: api.ScanTriggerManual, RequestedAt: t0, StartOrder: 1,
+		RequiredRoots: []scanbase.RequiredRoot{{RootID: "root-j", Incarnation: "inc-1", ProjectID: "proj-j", CanonicalPath: "/repo/joins"}},
+	}))
+	passes := scanbase.NewSQLStore(&joiningStore{Store: store, join: func() {
+		bindScanToPass(t, ctx, store, "pass-joins", "/repo/joins", scanID, t0)
+	}}).FullPasses
+	passID, visible, err := passes.ResolveScanPassForScope(ctx, "proj-j", "root-j", "inc-1", "/repo/joins", scanID)
+	testutil.FailErr(t, "look up the scan", err)
+	if !visible {
+		t.Fatalf("scan %s is in pass %q and not visible", scanID, passID)
 	}
 }
 

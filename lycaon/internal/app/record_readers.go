@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"slices"
 	"strings"
 
@@ -12,8 +13,10 @@ import (
 	"github.com/lycaon/lycaon/internal/app/workflows"
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
 	"github.com/lycaon/lycaon/internal/cost"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/processrelations"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
@@ -25,7 +28,7 @@ import (
 )
 
 // recordReaders answers the coordination, review, overlay, catalog, cost,
-// secret, source and Git record relations of one invocation from the owners of
+// secret, process, source and Git record relations of one invocation from the owners of
 // that state.
 type recordReaders struct {
 	host      *toolhost.Runtime
@@ -36,12 +39,13 @@ type recordReaders struct {
 	security  *security.Runtime
 	workflows *workflows.Runtime
 	costs     cost.CostTracker
+	database  *db.Store
 }
 
 func (b *serveBuilder) recordReaders() recordReaders {
 	return recordReaders{
 		host: b.execution.Host, git: b.git.mgr, sessions: b.sessions, workers: b.workerRuntime,
-		boards: b.boards, security: b.security, workflows: b.workflows, costs: b.providers.Costs,
+		boards: b.boards, security: b.security, workflows: b.workflows, costs: b.providers.Costs, database: b.storage.Database,
 	}
 }
 
@@ -52,8 +56,29 @@ func (b *serveBuilder) wireRecordReaders() {
 	}
 	readers := b.recordReaders()
 	b.sessions.Manager.ToolContext.AddRecordReaderBinder(readers.bindCoordination)
+	b.sessions.Manager.ToolContext.AddRecordReaderBinder(readers.bindProcesses)
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindSource)
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindGit)
+}
+
+// bindProcesses attaches the commands this session started.
+func (r recordReaders) bindProcesses(_ context.Context, tctx tools.ToolContext, readers *recordrelations.Readers) {
+	processes := r.sessions.Manager.Processes
+	if processes == nil || processes.Background == nil || r.database == nil {
+		return
+	}
+	processrelations.Bind(readers, processrelations.Source{
+		SessionID: tctx.Identity.SessionID,
+		Jobs:      processes.Background,
+		Snapshot: func(ctx context.Context, read func(*sql.Tx) error) error {
+			tx, err := r.database.BeginReadTx(ctx)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = tx.Rollback() }()
+			return read(tx)
+		},
+	})
 }
 
 // bindGit attaches one visible root's Git history and status, read from

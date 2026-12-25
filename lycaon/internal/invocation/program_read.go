@@ -193,8 +193,5 @@ func (r *SQLRecorder) beginProgramRead(ctx context.Context) (*sql.Tx, error) {
 	if r == nil || r.database == nil {
 		return nil, fmt.Errorf("invocation recorder is not configured")
 	}
-	if reader, ok := r.database.(db.ReadHandle); ok {
-		return reader.BeginReadTx(ctx)
-	}
-	return r.database.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	return db.BeginReadSnapshot(ctx, r.database)
 }
