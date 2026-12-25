@@ -481,19 +481,11 @@ func (s *Store) TextCopied(ctx context.Context, jobID string) (bool, error) {
 	return copied != 0, err
 }
 
-// MarkTextCopied records that the worker holds text that its coordinator copied.
-func (s *Store) MarkTextCopied(ctx context.Context, actor Actor, workerID string) error {
-	if err := actor.check(); err != nil {
-		return err
-	}
-	return s.transact(ctx, func(q *db.Queries, _ *sql.Tx) error {
-		w, err := coordinatorWorker(ctx, q, actor, workerID)
-		if err != nil {
-			return err
-		}
-		_, err = q.SetWorkerTextCopied(ctx, db.SetWorkerTextCopiedParams{UpdatedAt: s.stamp(), ID: w.ID})
-		return err
-	})
+// StopReason is why a coordinator stops a worker. Copied means that the
+// coordinator copied the text, which the worker then holds.
+type StopReason struct {
+	Text   string
+	Copied bool
 }
 
 // RequestStop records a stop request and its reason on the worker's row and
@@ -501,22 +493,22 @@ func (s *Store) MarkTextCopied(ctx context.Context, actor Actor, workerID string
 // empty when the worker currently has no unsettled round. A running round reads
 // the request before its next step and closes out; a round that no executor
 // holds is fenced here, so nothing can claim it afterwards.
-func (s *Store) RequestStop(ctx context.Context, actor Actor, workerID, reason string) (string, error) {
+func (s *Store) RequestStop(ctx context.Context, actor Actor, workerID string, reason StopReason) (string, error) {
 	return s.requestStop(ctx, actor, workerID, reason, false)
 }
 
 // Withdraw stops a worker that has not run and closes it, at once or together
 // with the settlement of its waiting round, whose job it returns.
-func (s *Store) Withdraw(ctx context.Context, actor Actor, op Op, workerID, reason string) (string, error) {
+func (s *Store) Withdraw(ctx context.Context, actor Actor, op Op, workerID string, reason StopReason) (string, error) {
 	jobID, err := s.requestStop(ctx, actor, workerID, reason, true)
 	if err != nil || jobID != "" {
 		return jobID, err
 	}
-	_, err = s.Close(ctx, actor, op, workerID, withdrawalReason(reason))
+	_, err = s.Close(ctx, actor, op, workerID, withdrawalReason(reason.Text))
 	return "", err
 }
 
-func (s *Store) requestStop(ctx context.Context, actor Actor, workerID, reason string, withdraw bool) (string, error) {
+func (s *Store) requestStop(ctx context.Context, actor Actor, workerID string, reason StopReason, withdraw bool) (string, error) {
 	if err := actor.check(); err != nil {
 		return "", err
 	}
@@ -531,13 +523,19 @@ func (s *Store) requestStop(ctx context.Context, actor Actor, workerID, reason s
 			return err
 		}
 		now := s.stamp()
+		text := strings.TrimSpace(reason.Text)
 		if _, err := q.RecordWorkerStopRequested(ctx, db.RecordWorkerStopRequestedParams{
 			RequestedAt: now,
-			Reason:      strings.TrimSpace(reason),
+			Reason:      text,
 			Withdraws:   withdraws,
 			ID:          w.ID,
 		}); err != nil {
 			return err
+		}
+		if reason.Copied && text != "" {
+			if _, err := q.SetWorkerTextCopied(ctx, db.SetWorkerTextCopiedParams{UpdatedAt: now, ID: w.ID}); err != nil {
+				return err
+			}
 		}
 		round, err := q.GetUnsettledWorkerRound(ctx, w.ID)
 		if db.IsNoRows(err) {

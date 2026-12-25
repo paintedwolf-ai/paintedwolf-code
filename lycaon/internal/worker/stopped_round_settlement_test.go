@@ -32,7 +32,7 @@ func (f *settlementFixture) instruct(t *testing.T, opID, body string) int64 {
 
 func (f *settlementFixture) requestStop(t *testing.T) {
 	t.Helper()
-	_, err := f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID, "no longer needed")
+	_, err := f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID, workerrecords.StopReason{Text: "no longer needed"})
 	testutil.FailErr(t, "request stop", err)
 }
 
@@ -449,7 +449,7 @@ func TestAStoppedWorkerClosesOutWhenItRunsAgain(t *testing.T) {
 	testutil.FailErr(t, "admit round", err)
 	claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim", err)
-	_, err = mgr.WorkerRecords.RequestStop(t.Context(), coordinator, w.WorkerID, stopReason)
+	_, err = mgr.WorkerRecords.RequestStop(t.Context(), coordinator, w.WorkerID, workerrecords.StopReason{Text: stopReason})
 	testutil.FailErr(t, "stop", err)
 
 	result, err := exec.Execute(t.Context(), *claimed, WorkerRunContext{ProjectDir: claimed.WorkspacePath})

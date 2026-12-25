@@ -1079,7 +1079,7 @@ func TestStopOrderedOnWorkerRowAndNamedEarlierJob(t *testing.T) {
 			ID:    "job-stop-first",
 			Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 		}, nil)
-		unsettledJobID, err := f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID, "no longer needed")
+		unsettledJobID, err := f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID, workerrecords.StopReason{Text: "no longer needed"})
 		testutil.FailErr(t, "request stop", err)
 		if unsettledJobID != claimed.ID {
 			t.Fatalf("unsettledJobID = %q, want %q", unsettledJobID, claimed.ID)
@@ -1201,7 +1201,7 @@ func TestNewInstructionClearsStopWhileOutstandingDoesNot(t *testing.T) {
 	}, nil)
 	_, err := f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: "msg-before-stop"}, f.worker.WorkerID, workerrecords.MessageSpec{Body: "earlier note"})
 	testutil.FailErr(t, "append pre-stop message", err)
-	_, err = f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID, "no longer needed")
+	_, err = f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID, workerrecords.StopReason{Text: "no longer needed"})
 	testutil.FailErr(t, "request stop", err)
 	comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialDeliveredResult("part 1"), claimed.ClaimToken, "", false, "", "", "")
 	testutil.FailErr(t, "complete after stop", err)
@@ -1254,7 +1254,7 @@ func TestMessageDuringStopDoesNotCancelStop(t *testing.T) {
 		if pre.Seq != 1 {
 			t.Fatalf("pre-stop seq = %d, want 1", pre.Seq)
 		}
-		_, err = f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID, "no longer needed")
+		_, err = f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID, workerrecords.StopReason{Text: "no longer needed"})
 		testutil.FailErr(t, "request stop", err)
 		post, err := f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: "msg-during-stop"}, f.worker.WorkerID, workerrecords.MessageSpec{Body: "stop that and do this"})
 		testutil.FailErr(t, "append message during stop", err)
@@ -1276,7 +1276,7 @@ func TestMessageDuringStopDoesNotCancelStop(t *testing.T) {
 		}
 
 		// A second coordinator stop advances stop_requested_seq to the current sequence.
-		_, err = f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID, "no longer needed")
+		_, err = f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID, workerrecords.StopReason{Text: "no longer needed"})
 		testutil.FailErr(t, "second coordinator request stop", err)
 		w, err = f.records.Worker(t.Context(), f.coord, f.worker.WorkerID)
 		testutil.FailErr(t, "read worker after second coordinator stop", err)
@@ -1321,7 +1321,7 @@ func TestMessageDuringStopDoesNotCancelStop(t *testing.T) {
 			ID:    "job-stop-zero-seq",
 			Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 		}, nil)
-		_, err := f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID, "no longer needed")
+		_, err := f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID, workerrecords.StopReason{Text: "no longer needed"})
 		testutil.FailErr(t, "request stop", err)
 		w, err := f.records.Worker(t.Context(), f.coord, f.worker.WorkerID)
 		testutil.FailErr(t, "read worker", err)

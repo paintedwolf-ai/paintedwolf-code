@@ -467,7 +467,7 @@ func TestAWithdrawnWorkerClosesAfterARestart(t *testing.T) {
 	testutil.FailErr(t, "resolve", err)
 	tx, err := f.db.BeginTx(t.Context(), nil)
 	testutil.FailErr(t, "begin", err)
-	stop, err := f.ops.StopTx(t.Context(), tx, f.coord, workerrecords.Op{ID: "stop"}, w.ID, "not needed", false)
+	stop, err := f.ops.StopTx(t.Context(), tx, f.coord, workerrecords.Op{ID: "stop"}, w.ID, workerrecords.StopReason{Text: "not needed"})
 	testutil.FailErr(t, "record the stop", err)
 	testutil.FailErr(t, "commit", tx.Commit())
 	if !stop.Withdrawn || stop.JobID == "" {
