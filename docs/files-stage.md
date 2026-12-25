@@ -76,7 +76,7 @@ Line numbers, folding, findings, restore and the change bar share one fixed-widt
 
 ### Inline edit and selection verbs
 
-Inline edit, the selection verbs and **This file** rename run as declared editor actions: the command names the action, and the host renders its pack prompt rather than accepting client-authored prose. Model output never reaches a buffer from the client; changes land through the normal tool write path, attributed and reviewable, with a hunk review after they apply.
+Inline edit, the selection verbs and **This file** rename run as declared editor actions: the command names the action, and the host renders its pack prompt rather than accepting client-authored prose. Model output never reaches a buffer from the client; changes land through the normal tool write path, attributed and reviewable, with a review after they apply. The review compares the open document with its text before the action: accepting a change keeps it, and restoring its lines is an edit of the open document.
 
 ## Secret spans
 

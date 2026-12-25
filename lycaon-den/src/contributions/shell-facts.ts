@@ -44,6 +44,8 @@ export type ShellFactState = {
   fileSummariesKnown: boolean;
   /** The active Files editor shows a past version rather than the working file. */
   filesVersionHistorical: boolean;
+  /** The caret of the active editable document is in a change that can be restored. */
+  filesLinesRestorable: boolean;
   peerOpenAvailable: boolean;
   peerViewsPresent: boolean;
   /** The system package installs and owns the pw command. */
@@ -94,6 +96,7 @@ const FACT_BINDERS: Record<
   file_summaries_on: (s) => s.fileSummariesOn,
   file_summaries_known: (s) => s.fileSummariesKnown,
   files_version_historical: (s) => s.filesVersionHistorical,
+  files_lines_restorable: (s) => s.filesLinesRestorable,
   peer_open_available: (s) => s.peerOpenAvailable,
   peer_views_present: (s) => s.peerViewsPresent,
   shell_command_packaged: (s) => s.shellCommandPackaged,

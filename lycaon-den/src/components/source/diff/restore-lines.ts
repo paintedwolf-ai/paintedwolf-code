@@ -9,9 +9,9 @@ export const RESTORE_LINES_LABEL = "Restore these lines";
 /** Changed lines with the two texts their line numbers count in. */
 export type RestorableLines = { hunk: DiffLineHunk; doc: Text; original: Text };
 
-/** Line numbers hold only for the texts they were read from. */
+/** Whether the editor still shows the text and the comparison the lines were read from. */
 export function restorableNow(state: EditorState, lines: RestorableLines): boolean {
-  return !state.readOnly && state.doc === lines.doc && editorScopeDiffOriginalDoc(state) === lines.original;
+  return state.doc === lines.doc && editorScopeDiffOriginalDoc(state) === lines.original;
 }
 
 /**
@@ -20,7 +20,7 @@ export function restorableNow(state: EditorState, lines: RestorableLines): boole
  * back this edit.
  */
 export function restoreLines(view: EditorView, lines: RestorableLines): void {
-  if (!restorableNow(view.state, lines)) return;
+  if (view.state.readOnly || view.state.doc !== lines.doc) return;
   view.dispatch({
     changes: hunkRestoreChange(lines.doc, lines.original, lines.hunk),
     userEvent: "input.restore",

@@ -1,6 +1,6 @@
 import type { SourceFileVersion } from "../../api/types.ts";
 import { restorableAtCaret } from "../../components/source/annotations/line-gutter.ts";
-import { restoreLines, type RestorableLines } from "../../components/source/diff/restore-lines.ts";
+import { restorableNow, restoreLines, type RestorableLines } from "../../components/source/diff/restore-lines.ts";
 import type { FileHistoryCommit } from "../history/file-history-model.ts";
 import { applyFileUndos, type FileMutationOutcome, type FileUndo } from "../commands/file-mutations.ts";
 import { revertFileToBaseline } from "../history/file-revert.ts";
@@ -183,7 +183,7 @@ export function createFileRestoration({ projectId, client, sourceSessionId, acti
     if (!buf || isComposedBufferKind(buf.kind)) return;
     const view = getFilesEditorView(projectId(), buf.key);
     const lines = view && (named ?? restorableAtCaret(view));
-    if (view && lines) restoreLines(view, lines);
+    if (view && lines && restorableNow(view.state, lines)) restoreLines(view, lines);
   };
 
   return { runFileRevert, runSelectedVersionRestore, runListedRestore, runDeletedFileRestore, runFileUndo, runRestoreLines };

@@ -5,7 +5,7 @@ keywords:
   - "reject this change"
 category: "buffers"
 when:
-  fact: "files_stage_active"
+  fact: "files_lines_restorable"
 action:
   kind: native_ui
   handler: "files.rejectHunk"

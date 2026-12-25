@@ -321,6 +321,7 @@ async function executeEditorAction(
     ctx.onError("This editor action is no longer available.");
     return;
   }
+  const original = ctx.view.state.doc;
   const beforeRead = await ctx.client.getProjectSource(ctx.projectId, ctx.path, {
     rootId: ctx.rootId,
     sessionId: ctx.sessionId,
@@ -387,19 +388,7 @@ async function executeEditorAction(
   if (after === before) {
     throw new Error("No changes were made to this file. Review the conversation for the action’s result.");
   }
-  if (!afterRead.sha256 || !afterRead.encoding) {
-    throw new Error("Applied file did not return editable source identity");
-  }
-  ctx.onHunkReview({
-    projectId: ctx.projectId,
-    sessionId: ctx.sessionId,
-    rootId: ctx.rootId,
-    path: ctx.path,
-    before,
-    after,
-    headSha256: afterRead.sha256,
-    encoding: afterRead.encoding,
-  });
+  ctx.onHunkReview({ projectId: ctx.projectId, bufferKey: ctx.bufferKey, original });
 }
 
 async function readAssistantProseAfter(
