@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -82,6 +83,13 @@ func assertDefaultNativeAOT(t *testing.T, svc *portablepython.Service) {
 	}
 }
 
+// missingService ends a test whose bundled Python did not open.
+func missingService(t *testing.T, err error) {
+	t.Helper()
+	_, lookup := portablepython.DiscoverImageDir()
+	bundledpython.Missing(t, lookup == nil, err)
+}
+
 func newNativeQualService(t *testing.T, receiptDir string) *portablepython.Service {
 	t.Helper()
 	if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" && strings.TrimSpace(os.Getenv(portablepython.EnvImageDir)) != "" {
@@ -100,10 +108,7 @@ func newNativeQualService(t *testing.T, receiptDir string) *portablepython.Servi
 	}
 	svc, err := portablepython.NewService(context.Background(), cfg)
 	if err != nil {
-		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
-			t.Fatalf("failed to initialize Portable Python service from installed image: %v", err)
-		}
-		t.Skipf("no installed Portable Python image discovered (set LYCAON_ENGINE_ROOT or stage image): %v", err)
+		missingService(t, err)
 	}
 	t.Cleanup(func() { _ = svc.Close(context.Background()) })
 	assertDefaultNativeAOT(t, svc)
@@ -305,7 +310,7 @@ func (zeroEntropy) Read(p []byte) (int, error) {
 
 func TestNativeQual_PairedDenialAndFuelControls(t *testing.T) {
 	svc := newNativeQualService(t, "")
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("paired_denial_blocked_txt_native_vs_wazero_control", func(t *testing.T) {
 		ctrlBackend := platformWazeroControlBackend()
@@ -336,7 +341,7 @@ except OSError as e:
 					}
 					return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 				},
-				Limits: pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
+				Limits: pythonruntime.ResourceLimits{Timeout: testutil.WaitTimeout(t)},
 			})
 			contractcheck.FailErr(t, "execute denied open "+label, err)
 			if resp.Backend != wantBackend {
@@ -394,7 +399,7 @@ except OSError as e:
 					RawArgs: map[string]any{"code": code},
 					CallID:  "call-fuel-" + label, Actor: "coordinator", View: "primary", Surface: "agent", Roots: roots,
 					Env:    map[string]string{"PYTHONHASHSEED": "0"},
-					Limits: pythonruntime.ResourceLimits{MaxGuestWork: maxFuel, Timeout: 60 * time.Second},
+					Limits: pythonruntime.ResourceLimits{MaxGuestWork: maxFuel, Timeout: testutil.WaitTimeout(t)},
 				}
 			}
 			measure, err := detSvc.ExecuteTool(ctx, baseReq(portablepython.DefaultMaxGuestWork))

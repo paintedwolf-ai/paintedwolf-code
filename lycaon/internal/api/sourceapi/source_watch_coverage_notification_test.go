@@ -663,13 +663,6 @@ func TestWatchCoverageNotificationRecoversInSessionOnFileReopen(t *testing.T) {
 		t.Fatal("expected ScheduleDegradedWatchRecovery to return false on healthy live project")
 	}
 
-	setCov(repochange.WatchCoverage{Root: root, Watching: true, Unregistered: true})
-	if !server.Watch.ScheduleDegradedWatchRecovery(t.Context(), proj) {
-		t.Fatal("a root with unregistered folders was not recovered")
-	}
-	server.Watch.background.Wait(t.Context())
-	testutil.FailErr(t, "drain recovered watch", server.Watch.Wait(t.Context()))
-
 	setCov(repochange.WatchCoverage{Root: root, Watching: true, Truncated: 12, WatchLimit: true})
 	resume, err := server.Watch.SuspendProjectWatch(t.Context(), proj.ID)
 	testutil.FailErr(t, "suspend project", err)

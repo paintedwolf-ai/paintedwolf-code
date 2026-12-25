@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -109,12 +110,25 @@ type RootSource interface {
 	Get(ctx context.Context, projectID string) (*project.Project, error)
 }
 
-func New(store *Store, ledger Ledger, history *sourceledger.History, roots RootSource) *Service {
+// EngineStarter constructs the document-core engine for an editor service.
+type EngineStarter func(context.Context) (*documentcore.Engine, error)
+
+// New constructs an editor service with an explicit document-core engine starter.
+func New(store *Store, ledger Ledger, history *sourceledger.History, roots RootSource, startEngine EngineStarter) *Service {
 	if ledger == nil {
 		panic("editor document ledger is required")
 	}
+	if startEngine == nil {
+		panic("editor document engine starter is required")
+	}
 	s := &Service{
-		serviceCore: serviceCore{store: store, ledger: ledger, history: history, roots: roots},
+		serviceCore: serviceCore{
+			replicas: replicaRuntime{newEngine: startEngine},
+			store:    store,
+			ledger:   ledger,
+			history:  history,
+			roots:    roots,
+		},
 		PresenceService: PresenceService{
 			clock:         commandprogram.SystemClock(),
 			windowNumbers: make(map[string]int),

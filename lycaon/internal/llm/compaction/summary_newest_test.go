@@ -82,7 +82,7 @@ func TestSummaryKeepsNewestAcrossThreePagesAndEvictsOldest(t *testing.T) {
 		{ID: "m3", Ord: 3, Role: string(api.MessageRoleAssistant), Content: "page-3 " + strings.Repeat("c", 1193)},
 	}
 
-	summary, sources, err := c.summarizePrefix(t.Context(), SessionInfo{ID: "s-three-pages"}, rows, nil)
+	summary, sources, _, err := c.summarizePrefix(t.Context(), SessionInfo{ID: "s-three-pages"}, rows, nil)
 	testutil.FailErr(t, "summarize three pages", err)
 	if call != 3 {
 		t.Fatalf("summarizer calls = %d, want 3", call)
@@ -115,7 +115,7 @@ func TestSummaryKeepsNewestAcrossThreePagesAndEvictsOldest(t *testing.T) {
 		t.Fatalf("dispositions = %+v, want m1=reference m2=summary_and_reference m3=summary_and_reference", disps)
 	}
 
-	record := continuationFor(SessionInfo{ID: "s-three-pages"}, rows, summary, sources, nil)
+	record := continuationFor(SessionInfo{ID: "s-three-pages"}, rows, summary, sources, nil, prefixGapState{}, DefaultCompactionConfig().MaxContinuationSources)
 	if record.SummaryThroughOrd != 3 {
 		t.Fatalf("SummaryThroughOrd = %d, want 3", record.SummaryThroughOrd)
 	}
@@ -145,7 +145,7 @@ func TestSummaryPartialEvictionKeepsSourceSummarizedUntilLastItemLeaves(t *testi
 	c.cfg.SummaryMessageTokens = 500
 	c.cfg.ChunkMaxPerPass = 8
 
-	summary, sources, err := c.summarizePrefix(t.Context(), SessionInfo{ID: "s-partial-evict"}, rows, nil)
+	summary, sources, _, err := c.summarizePrefix(t.Context(), SessionInfo{ID: "s-partial-evict"}, rows, nil)
 	testutil.FailErr(t, "summarize with partial eviction", err)
 	if call != 3 {
 		t.Fatalf("calls = %d, want 3", call)
@@ -164,7 +164,7 @@ func TestSummaryPartialEvictionKeepsSourceSummarizedUntilLastItemLeaves(t *testi
 	rows4[len(rows)] = ContextMessage{ID: "m4", Ord: 4, Role: string(api.MessageRoleAssistant), Content: "row-4 " + strings.Repeat("d", 1094)}
 	replies = append(replies, []string{"p4-fact-01"})
 	call = 0
-	summary4, sources4, err := c.summarizePrefix(t.Context(), SessionInfo{ID: "s-full-evict"}, rows4, nil)
+	summary4, sources4, _, err := c.summarizePrefix(t.Context(), SessionInfo{ID: "s-full-evict"}, rows4, nil)
 	testutil.FailErr(t, "summarize with full eviction of page 1", err)
 	if call != 4 {
 		t.Fatalf("calls = %d, want 4", call)
@@ -202,7 +202,7 @@ func TestSummaryLaterObservationAndDuplicateKeepNewestPositionAndRange(t *testin
 	c.cfg.SummaryMessageTokens = 500
 	c.cfg.ChunkMaxPerPass = 8
 
-	summary, sources, err := c.summarizePrefix(t.Context(), SessionInfo{ID: "s-dup"}, rows, nil)
+	summary, sources, _, err := c.summarizePrefix(t.Context(), SessionInfo{ID: "s-dup"}, rows, nil)
 	testutil.FailErr(t, "summarize with duplicate and updated subject", err)
 	if call != 3 {
 		t.Fatalf("calls = %d, want 3", call)
@@ -317,7 +317,7 @@ func TestSummaryOversizedSingleSourceSplitAcrossThreePagesSameOrdinal(t *testing
 	rows := []ContextMessage{
 		{ID: "big-7", Ord: 7, Role: string(api.MessageRoleAssistant), Content: strings.Repeat("x", 3000)},
 	}
-	summary, sources, err := c.summarizePrefix(t.Context(), SessionInfo{ID: "s-same-ord-dup"}, rows, nil)
+	summary, sources, _, err := c.summarizePrefix(t.Context(), SessionInfo{ID: "s-same-ord-dup"}, rows, nil)
 	testutil.FailErr(t, "summarize 3-page oversized source", err)
 	if call != 3 {
 		t.Fatalf("calls = %d, want 3", call)
@@ -412,9 +412,9 @@ func TestSummaryTwoGenerationsRecomputePriorDispositionsAndCoverage(t *testing.T
 		{ID: "m1", Ord: 1, Role: string(api.MessageRoleAssistant), Content: "g1-row-1 " + strings.Repeat("a", 1391)},
 		{ID: "m2", Ord: 2, Role: string(api.MessageRoleAssistant), Content: "g1-row-2 " + strings.Repeat("b", 1281)},
 	}
-	sum1, src1, err := c1.summarizePrefix(t.Context(), SessionInfo{ID: "s-two-gen"}, gen1Rows, nil)
+	sum1, src1, _, err := c1.summarizePrefix(t.Context(), SessionInfo{ID: "s-two-gen"}, gen1Rows, nil)
 	testutil.FailErr(t, "summarize generation 1", err)
-	gen1Record := continuationFor(SessionInfo{ID: "s-two-gen"}, gen1Rows, sum1, src1, nil)
+	gen1Record := continuationFor(SessionInfo{ID: "s-two-gen"}, gen1Rows, sum1, src1, nil, prefixGapState{}, DefaultCompactionConfig().MaxContinuationSources)
 	if gen1Record.SummaryThroughOrd != 2 || len(gen1Record.Summary.Facts) != 16 {
 		t.Fatalf("gen1 record = %+v", gen1Record)
 	}
@@ -433,9 +433,9 @@ func TestSummaryTwoGenerationsRecomputePriorDispositionsAndCoverage(t *testing.T
 	gen2Rows := []ContextMessage{
 		{ID: "m3", Ord: 3, Role: string(api.MessageRoleAssistant), Content: "g2-row-3 " + strings.Repeat("c", 1141)},
 	}
-	sum2, src2, err := c2.summarizePrefix(t.Context(), SessionInfo{ID: "s-two-gen", PriorContinuation: gen1Record}, gen2Rows, nil)
+	sum2, src2, _, err := c2.summarizePrefix(t.Context(), SessionInfo{ID: "s-two-gen", PriorContinuation: gen1Record}, gen2Rows, nil)
 	testutil.FailErr(t, "summarize generation 2", err)
-	gen2Record := continuationFor(SessionInfo{ID: "s-two-gen", PriorContinuation: gen1Record}, gen2Rows, sum2, src2, nil)
+	gen2Record := continuationFor(SessionInfo{ID: "s-two-gen", PriorContinuation: gen1Record}, gen2Rows, sum2, src2, nil, prefixGapState{}, DefaultCompactionConfig().MaxContinuationSources)
 
 	wantFacts := append(numberedLines("g1-p2-fact", 8), numberedLines("g2-p3-fact", 8)...)
 	if !slices.Equal(summaryItemTexts(gen2Record.Summary.Facts), wantFacts) {
@@ -465,18 +465,18 @@ func TestSummaryTwoGenerationsRecomputePriorDispositionsAndCoverage(t *testing.T
 	if evictedM1 == nil || !evictedM1.SummaryEvicted {
 		t.Fatalf("reloaded m1 provenance lost SummaryEvicted: %+v", reloaded.Sources)
 	}
-	if hasPendingReferenceSource(reloaded.Sources) {
+	if slices.ContainsFunc(reloaded.Sources, messageview.ContinuationSource.IsPendingReference) {
 		t.Fatalf("evicted oldest source falsely reported as pending: %+v", reloaded.Sources)
 	}
-	reoffered, err := synthesisPrefix(t.Context(), SessionInfo{
+	reoffered, err := prepareSynthesisPrefix(t.Context(), SessionInfo{
 		PriorContinuation: &reloaded,
 		ReadSource: func(_ context.Context, id string) (api.Message, bool, error) {
 			return api.Message{ID: id, Role: api.MessageRoleAssistant, Content: "loaded " + id}, true, nil
 		},
-	}, nil)
-	testutil.FailErr(t, "synthesisPrefix on evicted source", err)
-	if len(reoffered) != 0 {
-		t.Fatalf("synthesisPrefix re-offered evicted source: %+v", reoffered)
+	}, nil, c2.cfg)
+	testutil.FailErr(t, "prepareSynthesisPrefix on evicted source", err)
+	if len(reoffered.prefix) != 0 {
+		t.Fatalf("prepareSynthesisPrefix re-offered evicted source: %+v", reoffered)
 	}
 }
 
@@ -503,7 +503,7 @@ func TestOldestUnavailableSourceRemainsPendingUnlikeEvictedPage(t *testing.T) {
 	notOffered, err := applySynthesisResult(prior, compactionSummary{
 		NextSummaryPageID: 2,
 		Facts:             prior.Summary.Facts,
-	}, nil, nil)
+	}, nil, prefixGapState{}, DefaultCompactionConfig().MaxContinuationSources, nil)
 	testutil.FailErr(t, "applySynthesisResult with unavailable oldest source", err)
 	if notOffered.Reason != messageview.ContinuationReasonReferencesOnly {
 		t.Fatalf("Reason = %q, want %q when oldest source was never evicted", notOffered.Reason, messageview.ContinuationReasonReferencesOnly)
@@ -521,7 +521,7 @@ func TestOldestUnavailableSourceRemainsPendingUnlikeEvictedPage(t *testing.T) {
 		},
 	}, []messageview.ContinuationSource{
 		{MessageID: "m1", Ord: 1, Disposition: "summarized", SummaryPages: []uint64{2}, SummaryComplete: true},
-	}, nil)
+	}, prefixGapState{}, DefaultCompactionConfig().MaxContinuationSources, nil)
 	testutil.FailErr(t, "applySynthesisResult closing gap", err)
 	if closed.SummaryThroughOrd != 2 || closed.Reason != messageview.ContinuationReasonSummarized {
 		t.Fatalf("closed = (through=%d, reason=%q), want (2, %q)", closed.SummaryThroughOrd, closed.Reason, messageview.ContinuationReasonSummarized)

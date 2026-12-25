@@ -33,6 +33,7 @@ type ProjectProcess struct {
 	StartedAt         time.Time
 	EndedAt           *time.Time
 	Running           bool
+	Liveness          api.JobLiveness
 	HasExit           bool
 	ExitCode          int
 	TerminationReason TerminationReason
@@ -110,6 +111,33 @@ func (r *processTable) indexProjectProcessLocked(proc *Process) (api.ProjectBack
 		Action:    "started",
 		Revision:  rev,
 		Running:   true,
+		Liveness:  proc.livenessLocked(),
+		Ports:     append([]string(nil), r.ports[proc.Handle]...),
+	}, true
+}
+
+func (r *processTable) updateProjectLivenessLocked(proc *Process) (api.ProjectBackgroundEvent, bool) {
+	if proc == nil || proc.silent || proc.discarded || proc.ProjectID == "" {
+		return api.ProjectBackgroundEvent{}, false
+	}
+	projectID := proc.ProjectID
+	if r.projectProcs[projectID] == nil || r.projectProcs[projectID][proc.Handle] == nil {
+		return api.ProjectBackgroundEvent{}, false
+	}
+	r.projectRevisions[projectID]++
+	rev := r.projectRevisions[projectID]
+	ownerSession := proc.RootSessionID
+	if ownerSession == "" {
+		ownerSession = proc.SessionID
+	}
+	return api.ProjectBackgroundEvent{
+		ProjectID: projectID,
+		ProcessID: proc.Handle,
+		SessionID: ownerSession,
+		Action:    "liveness_changed",
+		Revision:  rev,
+		Running:   proc.running,
+		Liveness:  proc.livenessLocked(),
 		Ports:     append([]string(nil), r.ports[proc.Handle]...),
 	}, true
 }
@@ -275,6 +303,7 @@ func snapshotProjectRowLocked(r *processTable, proc *Process) pendingProjectRow 
 			StartedAt:         proc.startedAt,
 			EndedAt:           endedAt,
 			Running:           proc.running,
+			Liveness:          proc.livenessLocked(),
 			HasExit:           proc.hasExit,
 			ExitCode:          proc.exitCode,
 			TerminationReason: reason,
@@ -489,11 +518,12 @@ func (r *ProcessLifecycle) StopProjectProcess(
 	}
 	r.jobs.mu.Unlock()
 	r.killProcess(proc, reason)
-	running, hasExit, exitCode, settledReason := r.jobs.exitState(proc)
+	running, hasExit, exitCode, settledReason, liveness := r.jobs.exitState(proc)
 	out := &api.BackgroundProcessStopResult{
 		ProcessID:         handle,
 		StopRequested:     true,
 		Running:           running,
+		Liveness:          liveness,
 		TerminationReason: api.BackgroundProcessTerminationReason(settledReason),
 	}
 	if hasExit {
@@ -524,13 +554,15 @@ func (r *ProcessLifecycle) DisposeProject(ctx context.Context, projectID string,
 			}
 		}
 	}
+	for sessionID, forgetting := range r.jobs.forgetting {
+		if anyInProject(forgetting, projectID) {
+			r.jobs.beginDrainLocked(sessionID)
+		}
+	}
 	var drains []*sessionDrain
 	for _, drain := range r.jobs.drains {
-		for _, proc := range drain.procs {
-			if proc.ProjectID == projectID {
-				drains = append(drains, drain)
-				break
-			}
+		if drain.inProject(projectID) {
+			drains = append(drains, drain)
 		}
 	}
 	r.jobs.mu.Unlock()
@@ -544,9 +576,7 @@ func (r *ProcessLifecycle) DisposeProject(ctx context.Context, projectID string,
 		// A newer teardown may already own new jobs under this project.
 		owned := len(r.jobs.projectProcs[projectID]) != 0
 		for _, pending := range r.jobs.drains {
-			for _, proc := range pending.procs {
-				owned = owned || proc.ProjectID == projectID
-			}
+			owned = owned || pending.inProject(projectID)
 		}
 		if !owned {
 			delete(r.jobs.deletingProjects, projectID)

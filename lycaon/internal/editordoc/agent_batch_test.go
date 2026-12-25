@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -86,7 +87,7 @@ func TestAgentBatchPublishesOnlyAfterBothHeadsCommitAndReplaysAfterRestart(t *te
 		t.Fatalf("accepted events = %d", seen)
 	}
 	testutil.FailErr(t, "close first service", f.service.Close(t.Context()))
-	restarted := New(f.store, f.recorder, f.recorder.History, fixedRoots{p: f.project})
+	restarted := New(f.store, f.recorder, f.recorder.History, fixedRoots{p: f.project}, documentcore.New)
 	closeServiceAtCleanup(t, restarted)
 	replayed, err := restarted.ApplyAgentEdits(t.Context(), inputs)
 	testutil.FailErr(t, "replay batch", err)

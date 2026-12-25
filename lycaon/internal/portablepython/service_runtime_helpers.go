@@ -66,7 +66,7 @@ func (s *Service) executePreview(
 	s.lifecycleMu.Lock()
 	if s.closing {
 		s.lifecycleMu.Unlock()
-		_ = pl.Stop(ctx)
+		_ = pl.Stop(context.WithoutCancel(ctx))
 		return nil, pythonruntime.ErrRuntimeClosed
 	}
 	if s.activePreviews == nil {
@@ -135,14 +135,6 @@ func mergeProtectedPaths(defaults, extra []string) []string {
 }
 
 func (s *Service) executePipModule(execID string, args []string, managedRequestHelp bool) (*ToolResponse, error) {
-	if len(args) > 0 && (args[0] == "help" || args[0] == "-h" || args[0] == "--help") {
-		return &ToolResponse{
-			ExecutionID:     execID,
-			ExitCode:        0,
-			CleanCompletion: true,
-			Stdout:          s.PackageHelp(),
-		}, nil
-	}
 	pipRes, err := pythoncatalog.ExecuteReadOnlyPip(s.catalogManifest, args, managedRequestHelp)
 	if err != nil {
 		return nil, err

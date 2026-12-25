@@ -57,7 +57,8 @@ tasks:
     internal: true
     dir: scripts/commentlint
     cmds:
-      - go test -timeout 0 ./...
+      # The lane's one time limit, so t.Deadline() is set and a hang ends with Go's stacks.
+      - go test -timeout "$(python3 {{.SCRIPTS_DIR}}/test-execution.py backstop --name comments:check)s" ./...
 
   comments:check:
     desc: Test the source comment scanner and scan the repository
@@ -528,7 +529,7 @@ tasks:
     desc: CI guard — fail on bare t.Fatal(err) patterns, or tests whose verdict depends on elapsed time (Go, Python, TypeScript, Rust)
     cmds:
       - python3 {{.SCRIPTS_DIR}}/rewrite-fail-messages.py --check
-      - go -C {{.SCRIPTS_DIR}}/testsleep test -timeout 0 ./...
+      - go -C {{.SCRIPTS_DIR}}/testsleep test -timeout "$(python3 {{.SCRIPTS_DIR}}/test-execution.py backstop --name test:fail-messages:check)s" ./...
       - go -C {{.SCRIPTS_DIR}}/testsleep run . --root ../../lycaon
       - python3 {{.SCRIPTS_DIR}}/testclock/check.py
 
@@ -546,9 +547,10 @@ tasks:
     desc: 'Apply the Go cache size budget, trim compiled and diagnostic caches unused for more than a week, and remove abandoned Go temp'
     summary: |
       Verification already applies the Go cache budget (GOCACHE_MAX_GIB and
-      GOCACHE_TARGET_GIB) and the temp-directory sweep automatically; eviction waits
-      until no other operation holds a worker. This target does it now, also clears
-      week-old lint diagnostics, and takes GOCACHE_TRIM_UNUSED_HOURS.
+      GOCACHE_TARGET_GIB) and the temp-directory sweep automatically, beside other
+      work. Entries a running operation can hold are kept, even over the budget. This
+      target does it now, also clears week-old lint diagnostics, and takes
+      GOCACHE_TRIM_UNUSED_HOURS.
     cmds:
       - bash {{.SCRIPTS_DIR}}/gocache-trim.sh
 

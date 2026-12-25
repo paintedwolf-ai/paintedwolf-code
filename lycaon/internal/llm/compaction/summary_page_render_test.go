@@ -304,7 +304,7 @@ func TestSummaryPagesCutToTightRemaindersAndRetryBudget(t *testing.T) {
 	cfg.SummaryMessageTokens = 96
 	cfg.ChunkMaxPerPass = 8
 	summarizer := &retryOnceSummarizer{failCall: 1}
-	_, sources, err := NewSimpleCompactor(cfg, summarizer).summarizePrefix(t.Context(), info, []ContextMessage{row}, nil)
+	_, sources, _, err := NewSimpleCompactor(cfg, summarizer).summarizePrefix(t.Context(), info, []ContextMessage{row}, nil)
 	testutil.FailErr(t, "retry with smaller budget", err)
 	if len(summarizer.prompts) < 2 {
 		t.Fatalf("expected retry, got %d calls", len(summarizer.prompts))
@@ -427,7 +427,7 @@ func TestSummaryPagesOversizedMiddleRowConsumedInOrderAndRespectsCallLimit(t *te
 	cfg.SummaryMessageTokens = 64
 	cfg.ChunkMaxPerPass = 16
 	fullSum := &retryOnceSummarizer{}
-	_, sources, err := NewSimpleCompactor(cfg, fullSum).summarizePrefix(t.Context(), SessionInfo{ID: "order"}, rows, nil)
+	_, sources, _, err := NewSimpleCompactor(cfg, fullSum).summarizePrefix(t.Context(), SessionInfo{ID: "order"}, rows, nil)
 	testutil.FailErr(t, "summarize full sequence", err)
 	if len(fullSum.prompts) < 2 {
 		t.Fatalf("expected multiple calls for oversized middle row, got %d", len(fullSum.prompts))
@@ -452,7 +452,7 @@ func TestSummaryPagesOversizedMiddleRowConsumedInOrderAndRespectsCallLimit(t *te
 	cfgLimited := cfg
 	cfgLimited.ChunkMaxPerPass = 1
 	limitedSum := &retryOnceSummarizer{}
-	_, limitedSources, err := NewSimpleCompactor(cfgLimited, limitedSum).summarizePrefix(t.Context(), SessionInfo{ID: "limit"}, rows, nil)
+	_, limitedSources, _, err := NewSimpleCompactor(cfgLimited, limitedSum).summarizePrefix(t.Context(), SessionInfo{ID: "limit"}, rows, nil)
 	if err == nil {
 		t.Fatal("expected work budget exhausted error")
 	}

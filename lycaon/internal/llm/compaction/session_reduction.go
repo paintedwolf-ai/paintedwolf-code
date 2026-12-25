@@ -48,11 +48,11 @@ func (c *SimpleCompactor) compactSession(ctx context.Context, info SessionInfo, 
 			return sessionReduction{reason: prior.Reason, cacheHit: true}, nil
 		}
 	}
-	summary, sources, summaryErr := c.summarizePrefix(ctx, info, page.source, nil)
+	summary, sources, gap, summaryErr := c.summarizePrefix(ctx, info, page.source, nil)
 	if ctx.Err() != nil {
 		return sessionReduction{reason: "failed"}, ctx.Err()
 	}
-	record := continuationFor(info, page.source, summary, sources, summaryErr)
+	record := continuationFor(info, page.source, summary, sources, summaryErr, gap, c.cfg.MaxContinuationSources)
 	record.Window = c.cfg.ModelContextWindow
 	c.rankContinuation(ctx, info, record)
 	text, err := RenderContinuation(ctx, record, info.RecallAvailable, 0)
@@ -140,12 +140,12 @@ func remainingCompactionRows(rows []ContextMessage, removed map[string]struct{})
 	return out
 }
 
-func continuationFor(info SessionInfo, removed []ContextMessage, summary compactionSummary, sources []messageview.ContinuationSource, summaryErr error) *messageview.Continuation {
-	record := &messageview.Continuation{Format: messageview.ContinuationFormat, Sources: mergeContinuationSources(info.PriorContinuation, sources),
-		Receiver: info.Model, Reason: messageview.ContinuationReasonSummarized}
-	if info.PriorContinuation != nil {
-		record.ThroughOrd = info.PriorContinuation.ThroughOrd
-		record.RemovedRows = info.PriorContinuation.RemovedRows
+func continuationFor(info SessionInfo, removed []ContextMessage, summary compactionSummary, sources []messageview.ContinuationSource, summaryErr error, gap prefixGapState, maxSources int) *messageview.Continuation {
+	record := &messageview.Continuation{Format: messageview.ContinuationFormat, Receiver: info.Model}
+	if prior := info.PriorContinuation; prior != nil {
+		record.ThroughOrd = prior.ThroughOrd
+		record.RemovedRows = prior.RemovedRows
+		record.SummaryThroughOrd = prior.SummaryThroughOrd
 	}
 	for _, row := range removed {
 		if row.Ord > record.ThroughOrd {
@@ -155,12 +155,6 @@ func continuationFor(info SessionInfo, removed []ContextMessage, summary compact
 			record.RemovedRows++
 		}
 	}
-	reconcileSourceDispositions(record.Sources, summary)
-	record.SummaryThroughOrd = summarizedThrough(record.Sources)
-	if summaryErr != nil || record.SummaryThroughOrd < record.ThroughOrd || hasPendingReferenceSource(record.Sources) {
-		record.Reason = messageview.ContinuationReasonReferencesOnly
-	}
-	record.NextSummaryPageID = summary.NextSummaryPageID
-	record.Summary = summaryRecord(summary)
+	applyCoverage(record, mergeAllContinuationSources(info.PriorContinuation, sources), summary, gap, maxSources, summaryErr)
 	return record
 }

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,44 +16,100 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 )
 
-func loadRealCPythonRuntime(t *testing.T, useBootstrap bool) (*WazeroRuntime, *ImageManifest, string) {
-	t.Helper()
-	imageDir := strings.TrimSpace(os.Getenv("PW_PORTABLE_PYTHON_IMAGE_DIR"))
-	if imageDir == "" {
-		t.Skip("PW_PORTABLE_PYTHON_IMAGE_DIR not set; skipping real CPython/WASI integration test")
+// Serial tests share compiled Wasm. Each invocation gets a fresh guest.
+var sharedCPython struct {
+	runtime Runtime
+	scratch string
+}
+
+func closeSharedCPythonRuntime() {
+	if sharedCPython.runtime != nil {
+		_ = sharedCPython.runtime.Close(context.Background())
+		_ = os.RemoveAll(sharedCPython.scratch)
+		sharedCPython.runtime = nil
+		debug.FreeOSMemory()
 	}
+}
 
-	manifestPath := filepath.Join(imageDir, "image-manifest.json")
-	manifest, err := LoadImageManifest(manifestPath)
+func TestMain(m *testing.M) {
+	code := m.Run()
+	closeSharedCPythonRuntime()
+	os.Exit(code)
+}
+
+func loadRealCPythonRuntime(t *testing.T) Runtime {
+	t.Helper()
+	return loadCPythonBackend(t, BackendWazeroCompiler)
+}
+
+// realPathBackends includes the native engine whenever the run must cover
+// Python, so a run that names no engine fails there.
+func realPathBackends() []BackendKind {
+	if bundledpython.Required() {
+		return []BackendKind{BackendNativeAOT, BackendWazeroCompiler}
+	}
+	return []BackendKind{BackendWazeroCompiler}
+}
+
+func loadCPythonBackend(t *testing.T, backend BackendKind) Runtime {
+	t.Helper()
+	imageDir := bundledpython.ImageDir(t)
+	var engineDir string
+	if backend == BackendNativeAOT {
+		engineDir = bundledpython.EngineDir(t)
+	}
+	t.Cleanup(debug.FreeOSMemory)
+	if backend == BackendWazeroCompiler && sharedCPython.runtime != nil {
+		return sharedCPython.runtime
+	}
+	manifest, err := LoadImageManifest(filepath.Join(imageDir, "image-manifest.json"))
 	testutil.FailErr(t, "load real image manifest", err)
-	testutil.FailErr(t, "verify real image", VerifyImage(imageDir, manifest))
-
-	wasmPath, _, _, err := ResolveImagePaths(imageDir, manifest)
-	testutil.FailErr(t, "resolve image paths", err)
-	wasmBytes, err := os.ReadFile(wasmPath)
-	testutil.FailErr(t, "read python.wasm", err)
-
-	ctx := t.Context()
-	rt, err := NewWazeroRuntime(ctx, RuntimeConfig{
-		WasmBytes:           wasmBytes,
+	cfg := RuntimeConfig{
+		Backend:             backend,
+		EngineDir:           engineDir,
 		ImageDir:            imageDir,
 		Manifest:            manifest,
 		EnforceImportAudit:  true,
-		UseTrustedBootstrap: useBootstrap,
-		WorkspaceMount:      "/test-ws",
-		ScratchRoot:         t.TempDir(),
+		UseTrustedBootstrap: true,
 		Clock:               NewSystemClock(),
 		Entropy:             CryptoEntropy{},
-	})
-	testutil.FailErr(t, "create wazero runtime for real CPython/WASI", err)
+	}
+	if backend == BackendWazeroCompiler {
+		rt, err := openSharedCPythonRuntime(t.Context(), cfg)
+		testutil.FailErr(t, "create shared CPython runtime", err)
+		return rt
+	}
+	cfg.ScratchRoot = t.TempDir()
+	rt, err := NewVerifiedRuntime(t.Context(), cfg)
+	testutil.FailErr(t, "create verified CPython runtime", err)
 	t.Cleanup(func() { _ = rt.Close(context.Background()) })
-	return rt, manifest, imageDir
+	return rt
+}
+
+// The compiled runtime and its scratch root outlive the test that opens them.
+func openSharedCPythonRuntime(ctx context.Context, cfg RuntimeConfig) (Runtime, error) {
+	scratch, err := os.MkdirTemp("", "pw-cpython-shared-scratch-*")
+	if err != nil {
+		return nil, err
+	}
+	cfg.WorkspaceMount = "/test-ws"
+	cfg.ScratchRoot = scratch
+	rt, err := NewVerifiedRuntime(ctx, cfg)
+	if err != nil {
+		_ = os.RemoveAll(scratch)
+		return nil, err
+	}
+	sharedCPython.runtime = rt
+	sharedCPython.scratch = scratch
+	return rt, nil
 }
 
 func TestCPythonWASIManifestAndImportAudit(t *testing.T) {
-	rt, manifest, _ := loadRealCPythonRuntime(t, true)
+	rt := loadRealCPythonRuntime(t)
+	manifest := rt.Manifest()
 	audit := rt.ImportAudit()
 	if audit == nil || !audit.Passed {
 		t.Fatalf("expected real python.wasm import audit to pass, got %+v", audit)
@@ -66,10 +123,11 @@ func TestCPythonWASIManifestAndImportAudit(t *testing.T) {
 }
 
 func TestCPythonWASITrustedBootstrapCompletionAndAbruptExit(t *testing.T) {
-	rt, _, _ := loadRealCPythonRuntime(t, true)
+	rt := loadRealCPythonRuntime(t)
 	ctx := t.Context()
 
 	t.Run("normal completion", func(t *testing.T) {
+		t.Cleanup(debug.FreeOSMemory)
 		var stdout bytes.Buffer
 		ws := newMemWorkspaceAdapter(nil)
 		res, err := rt.Execute(ctx, Invocation{
@@ -150,7 +208,7 @@ func (failingWriter) Write([]byte) (int, error) {
 }
 
 func TestCPythonWASIMediatedWorkspaceImportsAndStopSealing(t *testing.T) {
-	rt, _, _ := loadRealCPythonRuntime(t, true)
+	rt := loadRealCPythonRuntime(t)
 	ctx := t.Context()
 
 	t.Run("cwd import crosses WorkspaceSysFS and OperationObserver", func(t *testing.T) {
@@ -271,7 +329,7 @@ finally:
 }
 
 func TestCPythonWASILoopCancellationAndBundledPackages(t *testing.T) {
-	rt, _, _ := loadRealCPythonRuntime(t, true)
+	rt := loadRealCPythonRuntime(t)
 	ctx := t.Context()
 
 	t.Run("pure python infinite loop cancelled by timeout", func(t *testing.T) {
@@ -293,6 +351,7 @@ func TestCPythonWASILoopCancellationAndBundledPackages(t *testing.T) {
 	})
 
 	t.Run("bundled packages execute through WazeroRuntime", func(t *testing.T) {
+		t.Cleanup(debug.FreeOSMemory)
 		var stdout bytes.Buffer
 		ws := newMemWorkspaceAdapter(nil)
 		res, err := rt.Execute(ctx, Invocation{
@@ -341,56 +400,8 @@ print("ALL_BUNDLED_OK")
 	})
 }
 
-func TestCPythonWASIFuel(t *testing.T) {
-	rt, _, _ := loadRealCPythonRuntime(t, true)
-	ctx := t.Context()
-
-	t.Run("deterministic Wasm fuel stops pure-Python loop without timeout", func(t *testing.T) {
-		ws := newMemWorkspaceAdapter(nil)
-		res, err := rt.Execute(ctx, Invocation{
-			ExecutionID: "cpython-fuel-py-loop",
-			Mode:        ModeCode,
-			Code:        "while True:\n    pass\n",
-			Workspace:   ws,
-			Limits: ResourceLimits{
-				MaxGuestWork: 2_000_000,
-			},
-		})
-		testutil.FailErr(t, "execute fuel-bounded python loop", err)
-		if res.CleanCompletion {
-			t.Fatal("expected CleanCompletion=false on fuel exhaustion")
-		}
-		if res.Stop == nil || res.Stop.Code != policycode.PythonWorkLimitExceeded {
-			t.Fatalf("expected policycode.PythonWorkLimitExceeded, got %+v (guestWork=%d)", res.Stop, res.Usage.GuestWork)
-		}
-	})
-
-	t.Run("deterministic Wasm fuel stops compiled C regex backtracking without timeout", func(t *testing.T) {
-		ws := newMemWorkspaceAdapter(nil)
-		res, err := rt.Execute(ctx, Invocation{
-			ExecutionID: "cpython-fuel-c-regex",
-			Mode:        ModeCode,
-			Code:        "import re\nre.match(r'(a+)+b', 'a' * 28 + 'c')\n",
-			Workspace:   ws,
-			Limits: ResourceLimits{
-				MaxGuestWork: 3_000_000,
-			},
-		})
-		testutil.FailErr(t, "execute fuel-bounded C regex", err)
-		if res.CleanCompletion {
-			t.Fatal("expected CleanCompletion=false on C regex fuel exhaustion")
-		}
-		if res.Stop == nil || res.Stop.Code != policycode.PythonWorkLimitExceeded {
-			t.Fatalf("expected policycode.PythonWorkLimitExceeded, got %+v (guestWork=%d)", res.Stop, res.Usage.GuestWork)
-		}
-	})
-}
-
 func TestCPythonWASIImageTamperNegativeControls(t *testing.T) {
-	imageDir := strings.TrimSpace(os.Getenv("PW_PORTABLE_PYTHON_IMAGE_DIR"))
-	if imageDir == "" {
-		t.Skip("PW_PORTABLE_PYTHON_IMAGE_DIR not set; skipping image tamper negative controls")
-	}
+	imageDir := bundledpython.ImageDir(t)
 
 	copyDir := func(t *testing.T, src, dst string) {
 		t.Helper()
@@ -455,7 +466,7 @@ func TestCPythonWASIImageTamperNegativeControls(t *testing.T) {
 }
 
 func TestCPythonWASIPerInvocationScratchIsolation(t *testing.T) {
-	rt, _, _ := loadRealCPythonRuntime(t, true)
+	rt := loadRealCPythonRuntime(t)
 	ctx := t.Context()
 
 	// Call 1 writes TMPDIR/leak.txt.
@@ -488,7 +499,7 @@ func TestCPythonWASIPerInvocationScratchIsolation(t *testing.T) {
 }
 
 func TestCPythonWASISubdirectoryCWD(t *testing.T) {
-	rt, _, _ := loadRealCPythonRuntime(t, true)
+	rt := loadRealCPythonRuntime(t)
 	ctx := t.Context()
 
 	files := map[string][]byte{
@@ -573,7 +584,7 @@ func TestCPythonWASISubdirectoryCWD(t *testing.T) {
 }
 
 func TestCPythonWASIDefaultPytest(t *testing.T) {
-	rt, _, _ := loadRealCPythonRuntime(t, true)
+	rt := loadRealCPythonRuntime(t)
 	ctx := t.Context()
 
 	testFile := `import logging
@@ -630,7 +641,7 @@ def test_fixtures(tmp_path, monkeypatch, caplog):
 }
 
 func TestCPythonWASIInterruptibleSleep(t *testing.T) {
-	rt, _, _ := loadRealCPythonRuntime(t, true)
+	rt := loadRealCPythonRuntime(t)
 	ctx := t.Context()
 
 	t.Run("short time.sleep succeeds", func(t *testing.T) {

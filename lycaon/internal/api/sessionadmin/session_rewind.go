@@ -57,12 +57,17 @@ func (s *Rewind) HandleRewindSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Rewind) writeRewindError(w http.ResponseWriter, r *http.Request, err error) {
+	if s.responses.ConfinementError(w, r, err) {
+		return
+	}
 	var blocked *sourceledger.RewindBlockedError
 	switch {
 	case errors.As(err, &blocked):
 		s.responses.Fail(w, wire.ApiErrorCodeRewindBlocked, "files changed since this turn block the rewind")
 	case errors.Is(err, checkpointcontrol.ErrRewindPlanChanged):
 		s.responses.Fail(w, wire.ApiErrorCodeRewindPlanChanged, "the rewind plan changed; preview it again")
+	case errors.Is(err, checkpointcontrol.ErrWorkersInFlight):
+		s.responses.FailDetails(w, wire.ApiErrorCodeSessionNotIdle, map[string]any{"blocker": httpio.BlockerActiveWork}, "a worker of this chat is still running")
 	case errors.Is(err, checkpointcontrol.ErrSessionNotIdle):
 		s.responses.Fail(w, wire.ApiErrorCodeSessionNotIdle, "chat has a turn in flight")
 	case errors.Is(err, checkpointcontrol.ErrRewindAnchorIneligible):
