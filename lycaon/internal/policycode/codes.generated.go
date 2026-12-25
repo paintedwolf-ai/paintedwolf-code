@@ -166,7 +166,6 @@ var (
 	EditTargetChangedByOthers                   = Code{"EDIT_TARGET_CHANGED_BY_OTHERS", api.ToolResultUiVisibilityBenign}
 	EditorDocumentChanging                      = Code{"EDITOR_DOCUMENT_CHANGING", api.ToolResultUiVisibilityBenign}
 	EditorDocumentFileUnread                    = Code{"EDITOR_DOCUMENT_FILE_UNREAD", api.ToolResultUiVisibilityBenign}
-	EditorDocumentMoveUnfinished                = Code{"EDITOR_DOCUMENT_MOVE_UNFINISHED", api.ToolResultUiVisibilityBenign}
 	EditorDocumentReadRequired                  = Code{"EDITOR_DOCUMENT_READ_REQUIRED", api.ToolResultUiVisibilityBenign}
 	EditorconfigMismatch                        = Code{"EDITORCONFIG_MISMATCH", api.ToolResultUiVisibilityBenign}
 	EnvKeyInvalid                               = Code{"ENV_KEY_INVALID", api.ToolResultUiVisibilityBenign}
