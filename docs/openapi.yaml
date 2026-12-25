@@ -33951,7 +33951,6 @@ components:
         - evidence_policy
         - recovery_policy
         - status
-        - invoked
         - evidence
         - started_at
       additionalProperties: false
@@ -33984,8 +33983,13 @@ components:
           $ref: '#/components/schemas/InvocationRecoveryPolicy'
         status:
           $ref: '#/components/schemas/InvocationStatus'
+        owner_started:
+          type: boolean
+          description: True once the host recorded that control was about to enter the tool handler.
         invoked:
           type: boolean
+          x-go-pointer: true
+          description: Whether the tool handler ran. False means execution never started; true means it ran; absent means the call was interrupted after the start mark so whether it ran is unknown.
         evidence:
           $ref: '#/components/schemas/InvocationEvidence'
         failure:

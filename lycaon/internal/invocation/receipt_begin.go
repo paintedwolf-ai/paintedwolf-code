@@ -53,6 +53,7 @@ func (r *SQLRecorder) Begin(ctx context.Context, in Start) (*api.InvocationRecei
 		Owner: in.Contract.Owner, Lifecycle: in.Contract.Lifecycle.String(),
 		Reversibility: in.Contract.Reversibility.String(), EvidencePolicy: string(in.Contract.Evidence()),
 		RecoveryPolicy: string(in.Contract.Recovery()), Status: api.InvocationStatusRunning,
+		Invoked:  api.InvocationInvokedPtr(false),
 		Evidence: api.InvocationEvidence{Kind: "pending"}, StartedAt: started,
 	}, nil
 }

@@ -5885,21 +5885,24 @@ type InvocationIsolation struct {
 
 // InvocationReceipt
 type InvocationReceipt struct {
-	ID             string               `json:"id"`
-	Tool           string               `json:"tool"`
-	ToolCallID     string               `json:"tool_call_id"`
-	ContractDigest string               `json:"contract_digest"`
-	ArgsDigest     string               `json:"args_digest"`
-	Owner          string               `json:"owner"`
-	Lifecycle      string               `json:"lifecycle"`
-	Reversibility  string               `json:"reversibility"`
-	EvidencePolicy string               `json:"evidence_policy"`
-	RecoveryPolicy string               `json:"recovery_policy"`
-	Status         InvocationStatus     `json:"status"`
-	Invoked        bool                 `json:"invoked"`
-	Evidence       InvocationEvidence   `json:"evidence"`
-	Failure        *InvocationFailure   `json:"failure,omitempty"`
-	Isolation      *InvocationIsolation `json:"isolation,omitempty"`
+	ID             string           `json:"id"`
+	Tool           string           `json:"tool"`
+	ToolCallID     string           `json:"tool_call_id"`
+	ContractDigest string           `json:"contract_digest"`
+	ArgsDigest     string           `json:"args_digest"`
+	Owner          string           `json:"owner"`
+	Lifecycle      string           `json:"lifecycle"`
+	Reversibility  string           `json:"reversibility"`
+	EvidencePolicy string           `json:"evidence_policy"`
+	RecoveryPolicy string           `json:"recovery_policy"`
+	Status         InvocationStatus `json:"status"`
+	// True once the host recorded that control was about to enter the tool handler.
+	OwnerStarted bool `json:"owner_started,omitempty"`
+	// Whether the tool handler ran. False means execution never started; true means it ran; absent means the call was interrupted after the start mark so whether it ran is unknown.
+	Invoked   *bool                `json:"invoked,omitempty"`
+	Evidence  InvocationEvidence   `json:"evidence"`
+	Failure   *InvocationFailure   `json:"failure,omitempty"`
+	Isolation *InvocationIsolation `json:"isolation,omitempty"`
 	// Host worktree generation after this invocation settled. Verification evidence applies only while this exact generation remains current.
 	SourceRevision string `json:"source_revision,omitempty"`
 	// SHA-256 identity of the workspace root, without exposing its local path.
