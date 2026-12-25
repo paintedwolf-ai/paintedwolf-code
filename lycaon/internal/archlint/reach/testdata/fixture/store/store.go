@@ -69,6 +69,14 @@ var listLedger string
 // Ledger reads a table only through an embedded statement.
 func Ledger() string { exec(listLedger); return ledgerTable }
 
+// querySchema declares tables that users read with their own statements.
+//
+//go:embed query.sql
+var querySchema string
+
+// Query creates the queried tables.
+func Query() { exec(querySchema) }
+
 type sealed interface{ sealed() }
 
 type impl struct{}

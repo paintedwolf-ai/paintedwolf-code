@@ -51,6 +51,11 @@ type Config struct {
 	// Schema is the complete fresh schema; empty skips the liveness of tables
 	// and columns, including the columns of stores that code creates.
 	Schema string
+	// Queried names the //go:embed variables, as "import/path.name", whose
+	// tables users read with SQL of their own. No program needs to read their
+	// columns. That also covers tables there that users fill for a program, so
+	// a column the program stops reading is not reported.
+	Queried []string
 	// Product names the main packages that ship to users; what only other
 	// roots reach does not count as the product emitting or reading anything.
 	Product []string
@@ -70,6 +75,7 @@ type pass struct {
 	keysSet   map[string]bool
 	keysRead  map[string]archlint.Finding
 	embedded  map[types.Object]string // //go:embed variables → their file's text
+	queried   map[string]bool         // texts of the schemas Config.Queried names
 	product   productFlow
 	config    configFlow
 }
@@ -213,6 +219,7 @@ func load(cfg Config, goos string) (*pass, error) {
 	prog.Build()
 	res := rta.Analyze(roots, false)
 
+	embedded := embeddedStrings(initial)
 	p := &pass{
 		compiled:  map[string]archlint.Finding{},
 		reachable: map[string]bool{},
@@ -220,7 +227,8 @@ func load(cfg Config, goos string) (*pass, error) {
 		texts:     map[sqlText]string{},
 		keysSet:   map[string]bool{},
 		keysRead:  map[string]archlint.Finding{},
-		embedded:  embeddedStrings(initial),
+		embedded:  embedded,
+		queried:   queriedTexts(cfg.Queried, embedded),
 	}
 	if len(cfg.Product) > 0 {
 		productRoots, err := productMains(lc, pkgs, cfg.Product)

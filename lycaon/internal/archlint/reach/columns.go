@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"go/token"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -200,17 +201,26 @@ func (r *columnReads) add(text string) (tables, fragment []string) {
 
 // writeOnlyColumns reports columns of the schema file, and of the tables
 // reachable code creates, that no reachable statement reads. A table that
-// unread already names is not reported again column by column.
+// unread already names is not reported again column by column, and a queried
+// schema's columns are read by its users.
 func writeOnlyColumns(schema Schema, unread []archlint.Finding, passes []*pass) []archlint.Finding {
-	texts := map[sqlText]string{}
+	texts, queried := map[sqlText]string{}, map[string]bool{}
 	for _, p := range passes {
+		maps.Copy(queried, p.queried)
 		for text, pos := range p.texts {
 			texts[text] = pos
 		}
 	}
 	columns := slices.Clone(schema.Columns)
+	reads := columnReads{tables: map[string]bool{}, read: map[string]bool{}}
 	for text, pos := range texts {
-		columns = append(columns, createdColumns(text.text, func(int) string { return pos })...)
+		created := createdColumns(text.text, func(int) string { return pos })
+		for _, c := range created {
+			reads.tables[c.Table] = true
+		}
+		if !queried[text.text] {
+			columns = append(columns, created...)
+		}
 	}
 	// Two stores may each have a table of one name; the first place is named.
 	slices.SortFunc(columns, func(a, b Column) int {
@@ -218,7 +228,6 @@ func writeOnlyColumns(schema Schema, unread []archlint.Finding, passes []*pass) 
 	})
 	columns = slices.CompactFunc(columns, func(a, b Column) bool { return a.Table == b.Table && a.Name == b.Name })
 
-	reads := columnReads{tables: map[string]bool{}, read: map[string]bool{}}
 	for _, c := range columns {
 		reads.tables[c.Table] = true
 	}
