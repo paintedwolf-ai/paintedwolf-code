@@ -418,7 +418,6 @@ func copyFileAtomicReadOnlyFromRoot(ctx context.Context, srcRoot *os.Root, rel, 
 // checkpoint lease for which hasHolder returns false. Any unreadable or invalid lease file
 // fails closed with ErrCorruptObjectStore before releasing anything.
 func (s *RetainedObjectStore) ReleaseOrphanedCheckpointLeases(
-	ctx context.Context,
 	hasHolder func(leaseID, checkpointID string) (bool, error),
 ) ([]string, error) {
 	if hasHolder == nil {
@@ -426,7 +425,7 @@ func (s *RetainedObjectStore) ReleaseOrphanedCheckpointLeases(
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := loadPersistedLeasesFromDiskLocked(ctx, s); err != nil {
+	if err := loadPersistedLeasesFromDiskLocked(nil, s); err != nil {
 		return nil, err
 	}
 	var ids []string

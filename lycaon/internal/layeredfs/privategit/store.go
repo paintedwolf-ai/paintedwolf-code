@@ -464,8 +464,10 @@ func loadPersistedLeasesFromDiskLocked(ctx context.Context, s *RetainedObjectSto
 		return fmt.Errorf("%w: read store leases dir %s: %w", ErrCorruptObjectStore, leasesDir, err)
 	}
 	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return err
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 		}
 		name := entry.Name()
 		if fseffect.IsStaging(leasesDir, name) {
