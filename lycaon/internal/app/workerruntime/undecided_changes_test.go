@@ -363,7 +363,7 @@ func TestStoppedCopyWithUnreadableStatManifestOffersChangesOnNextStart(t *testin
 	if publishHits == 0 {
 		t.Fatal("cancel did not reach publication before releasing the stopped branch")
 	}
-	if w.engine.Workspace.BranchHasView(round.WorkspaceRoot) {
+	if workspace.BranchHasView(round.WorkspaceRoot) {
 		t.Fatal("stopped branch still has a live view; unreadable manifest path was not exercised")
 	}
 	testutil.FailErr(t, "restore manifest permissions", os.Chmod(manifest, 0o600))
