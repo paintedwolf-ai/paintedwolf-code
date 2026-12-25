@@ -142,53 +142,27 @@ func RecordDecisionTransitionTx(ctx context.Context, tx *sql.Tx, decisionID stri
 	return nil
 }
 
-// ClearOpenDecisionsForChildTx records a cleared transition for every currently
-// open decision belonging to childSessionID inside tx.
-func ClearOpenDecisionsForChildTx(ctx context.Context, tx *sql.Tx, childSessionID string, at time.Time) error {
+// ClearDecisionsOfJobTx records that every decision jobID still waits for was
+// cleared.
+func ClearDecisionsOfJobTx(ctx context.Context, tx *sql.Tx, jobID string, at time.Time) error {
 	if tx == nil {
 		return errors.New("questionledgers: transaction required")
 	}
-	childSessionID = strings.TrimSpace(childSessionID)
-	if childSessionID == "" {
-		return nil
-	}
-	ids, err := openDecisionsOfChildTx(ctx, tx, childSessionID)
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO worker_decision_log (
+			decision_id, transition, parent_session_id, child_session_id, job_id, created_at
+		)
+		SELECT o.decision_id, ?, o.parent_session_id, o.child_session_id, o.job_id, ?
+		FROM worker_decision_log o
+		WHERE o.job_id = ? AND o.transition = 'opened'
+		  AND NOT EXISTS (
+		      SELECT 1 FROM worker_decision_log d
+		      WHERE d.decision_id = o.decision_id AND d.transition != 'opened')`,
+		string(DecisionCleared), timelayout.Format(at.UTC()), strings.TrimSpace(jobID))
 	if err != nil {
-		return err
-	}
-	for _, id := range ids {
-		if err := RecordDecisionTransitionTx(ctx, tx, id, DecisionCleared, at); err != nil {
-			return err
-		}
+		return fmt.Errorf("clear decisions of job %s: %w", jobID, err)
 	}
 	return nil
-}
-
-func openDecisionsOfChildTx(ctx context.Context, tx *sql.Tx, childSessionID string) (ids []string, err error) {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT d.decision_id
-		FROM worker_decision_log d
-		WHERE d.child_session_id = ?
-		  AND d.transition = 'opened'
-		  AND NOT EXISTS (
-		      SELECT 1 FROM worker_decision_log d2
-		      WHERE d2.decision_id = d.decision_id
-		        AND d2.transition != 'opened'
-		  )`,
-		childSessionID,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("list open decisions for child: %w", err)
-	}
-	defer func() { err = errors.Join(err, rows.Close()) }()
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
 }
 
 // decisionLogSelect reads each opened decision with its furthest transition.

@@ -10,29 +10,171 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/questionledgers"
+	"github.com/lycaon/lycaon/internal/questionrelations"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// releasedStore opens a copy of the store that 1.0.2 left, with one of its sessions.
+func releasedStore(t *testing.T) (path string, conn *sql.DB, projectID, sessionID string) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "upgrade-corpus", "1.0.2", "store.db"))
+	testutil.FailErr(t, "read released store", err)
+	path = filepath.Join(t.TempDir(), "store.db")
+	testutil.FailErr(t, "copy released store", os.WriteFile(path, raw, 0o600))
+	conn, err = sql.Open("sqlite", path)
+	testutil.FailErr(t, "open released store", err)
+	testutil.FailErr(t, "find a released session", conn.QueryRow(`SELECT project_id, id FROM sessions LIMIT 1`).Scan(&projectID, &sessionID))
+	return path, conn, projectID, sessionID
+}
+
+// seedReleased runs statements of the released shape, each with its arguments.
+func seedReleased(t *testing.T, conn *sql.DB, statements ...[]any) {
+	t.Helper()
+	for _, statement := range statements {
+		query, _ := statement[0].(string)
+		_, err := conn.Exec(query, statement[1:]...)
+		testutil.FailErr(t, query, err)
+	}
+}
+
+const (
+	releasedChildSQL = `INSERT INTO sessions (id, project_id, owner_person_id, posture, parent_session_id, title, created_at, updated_at, activity_at)
+		SELECT ?, project_id, owner_person_id, posture, id, 'worker', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z'
+		FROM sessions WHERE id = ?`
+	releasedJobSQL = `INSERT INTO worker_jobs
+		(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, workspace_key, created_at, completed_at)
+		VALUES (?, ?, ?, ?, 'implementer', ?, 'work', 'work', ?, '2026-10-01T00:00:01Z', '2026-10-01T00:05:00Z')`
+	releasedDecisionSQL = `INSERT INTO worker_decisions (child_session_id, job_id, decision_json, created_at) VALUES (?, ?, ?, '2026-10-01T00:00:02Z')`
+)
+
+// What ended before the upgrade reads as ended after it: a job keeps no question
+// and no wait, and a scan has the event of its end, which writing it again
+// does not repeat.
+func TestWhatEndedBeforeTheUpgradeStaysEnded(t *testing.T) {
+	ctx := t.Context()
+	path, conn, projectID, parentID := releasedStore(t)
+	for _, status := range api.WorkerStatusTerminalValues() {
+		job, child := "job-"+string(status), "child-"+string(status)
+		seedReleased(t, conn,
+			[]any{releasedChildSQL, child, parentID},
+			[]any{releasedJobSQL, job, projectID, parentID, child, status, "ws-" + job},
+			[]any{releasedDecisionSQL, child, job, `{"worker_id":"` + job + `","question":"Which format?"}`},
+			[]any{`INSERT INTO wait_leases (id, session_id, project_id, worker_job_id, tool_call_id, profile_id, status, until_complete, conditions_json, created_at, updated_at)
+				VALUES (?, ?, ?, ?, 'call', 'profile', 'armed', 0, '[]', '2026-10-01T00:00:03Z', '2026-10-01T00:00:03Z')`, "wait-" + job, child, projectID, job},
+		)
+	}
+	outcomes := map[string]string{}
+	for _, status := range api.AllCodeScanStatusValues() {
+		mapped, err := questionledgers.MapScanStatus(status)
+		testutil.FailErr(t, "map scan status "+string(status), err)
+		if mapped.State != questionledgers.TaskDone {
+			continue
+		}
+		id := "scan-" + string(status)
+		outcomes[id] = string(mapped.Outcome)
+		seedReleased(t, conn,
+			[]any{`INSERT INTO code_scans (id, canonical_path, categories_json, status, created_at, completed_at, reuse_key)
+				VALUES (?, '/tmp/scanned', '["security"]', ?, '2026-10-01T00:00:01Z', '2026-10-01T00:06:00Z', ?)`, id, status, id},
+			[]any{`INSERT INTO session_scan_bindings (session_id, scan_id, created_at) VALUES (?, ?, '2026-10-01T00:00:01Z')`, parentID, id},
+		)
+	}
+	testutil.FailErr(t, "close released store", conn.Close())
+	testutil.FailErr(t, "upgrade released store", db.UpgradeStaged(ctx, path))
+	upgraded, err := sql.Open("sqlite", path)
+	testutil.FailErr(t, "open upgraded store", err)
+	defer func() { _ = upgraded.Close() }()
+
+	var left int
+	testutil.FailErr(t, "count what ended jobs left open", upgraded.QueryRow(`SELECT
+		(SELECT count(*) FROM worker_decisions WHERE job_id LIKE 'job-%') + (SELECT count(*) FROM worker_decision_log WHERE job_id LIKE 'job-%') +
+		(SELECT count(*) FROM wait_leases WHERE worker_job_id LIKE 'job-%' AND status = 'armed')`).Scan(&left))
+	if left != 0 {
+		t.Fatalf("ended jobs have %d open records after the upgrade", left)
+	}
+
+	tx, err := upgraded.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin", err)
+	defer func() { _ = tx.Rollback() }()
+	rc := questionrelations.ReaderContext{Tx: tx, Reach: recordrelations.Reach{
+		Topology: recordrelations.Topology{SessionID: parentID}, Kinds: recordrelations.AllKinds(),
+	}}
+	finished := func(equal map[string]any) map[string]recordrelations.EventsRow {
+		t.Helper()
+		rows, gaps, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{Equal: equal})
+		testutil.FailErr(t, "read events", err)
+		if len(gaps) != 0 {
+			t.Fatalf("events are incomplete: %+v", gaps)
+		}
+		out := map[string]recordrelations.EventsRow{}
+		for _, row := range rows {
+			if row.Kind == "scan_finished" && row.TaskId != nil && outcomes[*row.TaskId] != "" {
+				if _, twice := out[*row.TaskId]; twice {
+					t.Fatalf("%s ended twice", *row.TaskId)
+				}
+				out[*row.TaskId] = row
+			}
+		}
+		return out
+	}
+	all := finished(nil)
+	for id, outcome := range outcomes {
+		row, ok := all[id]
+		if !ok || row.TaskOutcome == nil || *row.TaskOutcome != outcome {
+			t.Fatalf("%s reads as %+v, want one end as %s", id, row, outcome)
+		}
+		if same := finished(map[string]any{"epoch": row.Epoch}); len(same) != len(outcomes) {
+			t.Fatalf("epoch %s, as a row names it, selects %d ends, want %d", row.Epoch, len(same), len(outcomes))
+		}
+		bounds, recorded, err := questionledgers.ReadTaskBoundsTx(ctx, tx, id, parentID, activeEpoch(t, tx), "coordination,session")
+		testutil.FailErr(t, "read bounds of "+id, err)
+		if !recorded || bounds.Settled == nil || row.Seq <= bounds.Started || row.Seq > *bounds.Settled {
+			t.Fatalf("%s ended at %d, outside its bounds %+v", id, row.Seq, bounds)
+		}
+		testutil.FailErr(t, "write the end of "+id+" again", questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+			Kind: "scan_finished", TaskID: id, SourceRecordID: id, TaskOutcome: outcome,
+		}))
+	}
+	if again := finished(nil); len(again) != len(all) {
+		t.Fatalf("writing the ends again made %d events of %d", len(again), len(all))
+	}
+}
+
+func activeEpoch(t *testing.T, tx *sql.Tx) string {
+	t.Helper()
+	epoch, ok, err := questionledgers.ActiveEpochTx(t.Context(), tx)
+	testutil.FailErr(t, "read ledger epoch", err)
+	if !ok {
+		t.Fatal("the upgraded store has no ledger epoch")
+	}
+	return epoch
+}
+
+// An upgrade that a stored decision stops names the row, so a person can act on it.
+func TestTheUpgradeNamesTheDecisionItCannotRead(t *testing.T) {
+	path, conn, projectID, parentID := releasedStore(t)
+	seedReleased(t, conn,
+		[]any{releasedChildSQL, "child-odd", parentID},
+		[]any{releasedJobSQL, "job-odd", projectID, parentID, "child-odd", api.WorkerStatusHeld, "ws-odd"},
+		[]any{releasedDecisionSQL, "child-odd", "job-odd", `[]`},
+	)
+	testutil.FailErr(t, "close released store", conn.Close())
+	err := db.UpgradeStaged(t.Context(), path)
+	if err == nil || !strings.Contains(err.Error(), "job-odd") || !strings.Contains(err.Error(), "child-odd") {
+		t.Fatalf("upgrade with an unreadable decision = %v, want the job and the session named", err)
+	}
+}
 
 // A decision that a released build left open is in the ledger after the upgrade,
 // with an ID, its opening and its event, and later events follow it.
 func TestAReleasedOpenDecisionJoinsTheLedger(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "upgrade-corpus", "1.0.2", "store.db"))
-	testutil.FailErr(t, "read released store", err)
-	dbPath := filepath.Join(t.TempDir(), "store.db")
-	testutil.FailErr(t, "copy released store", os.WriteFile(dbPath, raw, 0o600))
-
-	conn, err := sql.Open("sqlite", dbPath)
-	testutil.FailErr(t, "open v1.0.2 corpus store", err)
-
-	var projectID, parentID string
-	testutil.FailErr(t, "find existing project and session",
-		conn.QueryRow(`SELECT project_id, id FROM sessions LIMIT 1`).Scan(&projectID, &parentID))
-
+	dbPath, conn, projectID, parentID := releasedStore(t)
 	const (
 		childID = "v102-child-sess"
 		jobID   = "v102-worker-job"
 	)
-	_, err = conn.Exec(`
+	_, err := conn.Exec(`
 		INSERT INTO sessions (id, project_id, owner_person_id, posture, parent_session_id, title, created_at, updated_at, activity_at)
 		SELECT ?, project_id, owner_person_id, posture, id, 'v1.0.2 child worker', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z'
 		FROM sessions WHERE id = ?`,

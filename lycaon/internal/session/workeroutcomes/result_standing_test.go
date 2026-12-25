@@ -174,7 +174,8 @@ func TestResultStandingsNeverGuess(t *testing.T) {
 		VALUES ('worker', 1, 'unsettled', 'local', 'op', '2026-05-01T10:00:00Z')`)
 	testutil.FailErr(t, "insert unsettled round", err)
 	for _, id := range []string{"unreadable", "unsettled", "missing"} {
-		if got, err := readStandings(t, database, "finished", id); !errors.Is(err, workeroutcomes.ErrResultStandingUnknown) {
+		got, err := readStandings(t, database, "finished", id)
+		if !errors.Is(err, workeroutcomes.ErrResultStandingUnknown) || len(got) != 1 || got["finished"] != workerstate.StandingComplete {
 			t.Fatalf("%s: standings %v, err %v", id, got, err)
 		}
 	}

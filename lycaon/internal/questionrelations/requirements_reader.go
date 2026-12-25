@@ -15,74 +15,53 @@ import (
 // pushdown. Every guard-backed kind reads its authoritative owner fact and
 // returns ErrGuardUnavailable rather than fabricating a met row when an owner
 // is missing.
-func ReadRequirements(ctx context.Context, rc ReaderContext, req recordrelations.Request) ([]recordrelations.RequirementsRow, error) {
+func ReadRequirements(ctx context.Context, rc ReaderContext, req recordrelations.Request) ([]recordrelations.RequirementsRow, []recordrelations.Incomplete, error) {
 	if rc.Tx == nil {
-		return nil, errors.New("questionrelations: read transaction required")
+		return nil, nil, errors.New("questionrelations: read transaction required")
 	}
 	sessionID := rc.sessionID()
 	if sessionID == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
-	kindFilter := stringFilter(req, "kind")
 	idFilter := stringFilter(req, "id")
+	shown, withheld := rc.wantedKinds(requirementKinds, stringFilter(req, "kind"))
 
 	var out []recordrelations.RequirementsRow
-
-	// 1. workers_idle (coordinator only, always present)
-	if (kindFilter == "" || kindFilter == "workers_idle") && !rc.isWorker() && rc.canReadKind(recordrelations.CoordinationKind) {
-		id := "workers_idle:" + sessionID
-		if idFilter == "" || idFilter == id {
-			row, err := readWorkersIdleRequirement(ctx, rc, sessionID, id)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, row)
+	// Each of these is one row that is always there.
+	for _, single := range []struct {
+		kind string
+		read func(context.Context, ReaderContext, string, string) (recordrelations.RequirementsRow, error)
+	}{
+		{"workers_idle", readWorkersIdleRequirement},
+		{"scans_settled", readScansSettledRequirement},
+		{"user_input", readUserInputRequirement},
+	} {
+		id := single.kind + ":" + sessionID
+		if !shown[single.kind] || (idFilter != "" && idFilter != id) {
+			continue
 		}
-	}
-
-	// 2. scans_settled (coordinator and worker, always present, per-session)
-	if (kindFilter == "" || kindFilter == "scans_settled") && rc.canReadKind(recordrelations.SessionKind) {
-		id := "scans_settled:" + sessionID
-		if idFilter == "" || idFilter == id {
-			row, err := readScansSettledRequirement(ctx, rc, sessionID, id)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, row)
+		row, err := single.read(ctx, rc, sessionID, id)
+		if err != nil {
+			return nil, nil, err
 		}
+		out = append(out, row)
 	}
-
-	// 3. user_input (coordinator only, always present)
-	if (kindFilter == "" || kindFilter == "user_input") && !rc.isWorker() && rc.canReadKind(recordrelations.CoordinationKind) {
-		id := "user_input:" + sessionID
-		if idFilter == "" || idFilter == id {
-			row, err := readUserInputRequirement(ctx, rc, sessionID, id)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, row)
-		}
-	}
-
-	// 4. decision (coordinator sees all; worker sees own)
-	if (kindFilter == "" || kindFilter == "decision") && rc.canReadKind(recordrelations.CoordinationKind) {
+	if shown["decision"] {
 		rows, err := readDecisionRequirements(ctx, rc, sessionID, idFilter)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		out = append(out, rows...)
 	}
-
-	// 5. promotion (coordinator only)
-	if (kindFilter == "" || kindFilter == "promotion") && !rc.isWorker() && rc.canReadKind(recordrelations.CoordinationKind) {
-		rows, err := readPromotionRequirements(ctx, rc, sessionID, idFilter)
+	var unreadable []recordrelations.Incomplete
+	if shown["promotion"] {
+		rows, gaps, err := readPromotionRequirements(ctx, rc, sessionID, idFilter)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		out = append(out, rows...)
+		out, unreadable = append(out, rows...), gaps
 	}
-
-	return out, nil
+	return out, gapsOfRead(withheld, unreadable, idFilter, len(out)), nil
 }
 
 func readWorkersIdleRequirement(ctx context.Context, rc ReaderContext, sessionID, id string) (recordrelations.RequirementsRow, error) {
@@ -90,10 +69,14 @@ func readWorkersIdleRequirement(ctx context.Context, rc ReaderContext, sessionID
 		return recordrelations.RequirementsRow{}, fmt.Errorf("%w: WorkerCycleIsIdle", ErrGuardUnavailable)
 	}
 	idle, err := rc.Guards.WorkerCycleIsIdle(ctx, rc.Tx, sessionID)
-	if err != nil {
+	undecided := errors.Is(err, ErrGuardUndecided)
+	if err != nil && !undecided {
 		return recordrelations.RequirementsRow{}, err
 	}
 	state, reason := string(questionledgers.ReqOpen), "workers_running"
+	if undecided {
+		state, reason = string(questionledgers.ReqUnknown), "worker_needs_recovery"
+	}
 	if idle {
 		state, reason = string(questionledgers.ReqMet), "idle"
 	}
@@ -200,22 +183,24 @@ func readDecisionRequirements(ctx context.Context, rc ReaderContext, sessionID, 
 	return out, nil
 }
 
-func readPromotionRequirements(ctx context.Context, rc ReaderContext, sessionID, idFilter string) ([]recordrelations.RequirementsRow, error) {
+func readPromotionRequirements(ctx context.Context, rc ReaderContext, sessionID, idFilter string) ([]recordrelations.RequirementsRow, []recordrelations.Incomplete, error) {
 	results, err := workerrecords.ReadWorkerResultsTx(ctx, rc.Tx, sessionID, false, "")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var out []recordrelations.RequirementsRow
+	var unreadable []recordrelations.Incomplete
 	for _, r := range results {
-		if !r.KeptChanges {
-			continue
-		}
-		state, reason, ok := questionledgers.MapPromotionState(r.MergeStatus, r.ChangeState)
-		if !ok {
-			continue
-		}
 		id := "promotion:" + r.ResultID
-		if idFilter != "" && idFilter != id {
+		if !r.KeptChanges || (idFilter != "" && idFilter != id) {
+			continue
+		}
+		state, reason, err := questionledgers.MapPromotionState(r.MergeStatus, r.ChangeState)
+		if err != nil {
+			unreadable = append(unreadable, unreadableRecord(id))
+			continue
+		}
+		if state == "" {
 			continue
 		}
 		out = append(out, recordrelations.RequirementsRow{
@@ -226,7 +211,7 @@ func readPromotionRequirements(ctx context.Context, rc ReaderContext, sessionID,
 			Reason:  optString(reason),
 		})
 	}
-	return out, nil
+	return out, unreadable, nil
 }
 
 // ReadDecisionDetails computes decision_details rows inside rc.Tx.
@@ -234,7 +219,7 @@ func ReadDecisionDetails(ctx context.Context, rc ReaderContext, req recordrelati
 	if rc.Tx == nil {
 		return nil, errors.New("questionrelations: read transaction required")
 	}
-	if !rc.canReadKind(recordrelations.CoordinationKind) {
+	if !rc.Reach.Readable(recordrelations.CoordinationKind) {
 		return nil, nil
 	}
 	decisions, err := questionledgers.ListDecisionsTx(ctx, rc.Tx, rc.sessionID(), rc.isWorker(), stringFilter(req, "id"))

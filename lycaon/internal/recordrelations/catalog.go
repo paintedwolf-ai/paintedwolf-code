@@ -142,8 +142,11 @@ const ReaderNone Reader = "none"
 
 // Entry is one catalog entry as authored.
 type Entry struct {
-	Database            Database            `yaml:"database"`
-	Kind                Kind                `yaml:"kind"`
+	Database Database `yaml:"database"`
+	Kind     Kind     `yaml:"kind"`
+	// FurtherKinds are the kinds of rows that do not have the relation's own
+	// kind. Each row has exactly one kind.
+	FurtherKinds        []Kind              `yaml:"further_kinds,omitempty"`
 	Owner               string              `yaml:"owner"`
 	ExecutionCapability ExecutionCapability `yaml:"execution_capability,omitempty"`
 	Evidence            Evidence            `yaml:"evidence"`
@@ -217,6 +220,14 @@ func (e Entry) validate() error {
 	}
 	if !slices.Contains(allKinds, e.Kind) {
 		return fmt.Errorf("unknown record kind %q", e.Kind)
+	}
+	for i, k := range e.FurtherKinds {
+		if !slices.Contains(allKinds, k) || k == e.Kind || slices.Contains(e.FurtherKinds[:i], k) {
+			return fmt.Errorf("further kind %q is unknown or named twice", k)
+		}
+	}
+	if len(e.FurtherKinds) > 0 && (e.Database == RootDatabase || e.ExecutionCapability != ExecutionNone) {
+		return errors.New("a root relation and one that starts an execution have a single kind")
 	}
 	if !slices.Contains(executionCapabilities, e.ExecutionCapability) {
 		return fmt.Errorf("unknown execution_capability %q", e.ExecutionCapability)

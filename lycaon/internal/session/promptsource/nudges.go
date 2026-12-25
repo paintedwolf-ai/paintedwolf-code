@@ -105,13 +105,13 @@ func (m *Nudges) WorkerJob(_ context.Context, workerJobID string) (*api.WorkerTa
 }
 
 // consumptionNotice measures a worker round and tells its coordinator.
-func (m *Nudges) consumptionNotice(ctx context.Context, sess *api.Session, workerJobID string, modelCalls int) {
+func (m *Nudges) consumptionNotice(ctx context.Context, sess *api.Session, workerJobID string, modelCalls int) error {
 	if m == nil || m.RoundNotice == nil || sess == nil {
-		return
+		return nil
 	}
 	task, ok := m.WorkerJob(ctx, workerJobID)
 	if !ok || task == nil {
-		return
+		return nil
 	}
 	facts := kick.WorkerRoundNoticeFacts{JobID: task.ID, AgentType: task.AgentType, Kind: kick.RoundNoticeConsumption, ModelCalls: modelCalls}
 	if since := roundStart(task); m.RoundUsage != nil && !since.IsZero() {
@@ -121,9 +121,7 @@ func (m *Nudges) consumptionNotice(ctx context.Context, sess *api.Session, worke
 			slog.WarnContext(ctx, "measure worker round", "worker_job_id", task.ID, "error", err)
 		}
 	}
-	if err := m.RoundNotice(ctx, sess.ParentSessionID, facts); err != nil {
-		slog.WarnContext(ctx, "raise worker consumption notice", "worker_job_id", task.ID, "error", err)
-	}
+	return m.RoundNotice(ctx, sess.ParentSessionID, facts)
 }
 
 // roundStart is when the job began running, or when it was created.

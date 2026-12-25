@@ -133,19 +133,20 @@ func TestStatusMappingsAreTotalAndRejectUnknown(t *testing.T) {
 		wantState     questionledgers.RequirementState
 		wantReason    string
 	}{
+		{"", "", "", ""},
 		{"pending", "", questionledgers.ReqOpen, "awaiting_promotion"},
-		{"applying", "", questionledgers.ReqMet, "promoting"},
-		{"rebasing", "", questionledgers.ReqMet, "promoting"},
+		{"applying", "", questionledgers.ReqOpen, "promoting"},
+		{"rebasing", "", questionledgers.ReqOpen, "promoting"},
 		{"merged", "", questionledgers.ReqMet, "promoted"},
 		{"rejected", "", questionledgers.ReqVoid, "rejected"},
 		{"pending", "shelved", questionledgers.ReqVoid, "shelved"},
 		{"aborted", "", questionledgers.ReqVoid, "withdrawn"},
 		{"orphaned", "", questionledgers.ReqVoid, "withdrawn"},
 	} {
-		st, reason, ok := questionledgers.MapPromotionState(tc.merge, tc.change)
-		if !ok || st != tc.wantState || reason != tc.wantReason {
-			t.Fatalf("MapPromotionState(%q,%q) = (%q,%q,%v), want (%q,%q,true)",
-				tc.merge, tc.change, st, reason, ok, tc.wantState, tc.wantReason)
+		st, reason, err := questionledgers.MapPromotionState(tc.merge, tc.change)
+		if err != nil || st != tc.wantState || reason != tc.wantReason {
+			t.Fatalf("MapPromotionState(%q,%q) = (%q,%q,%v), want (%q,%q)",
+				tc.merge, tc.change, st, reason, err, tc.wantState, tc.wantReason)
 		}
 	}
 }
@@ -179,10 +180,10 @@ func TestAlwaysPresentRequirementsGuardUnavailabilityAndPerSessionScans(t *testi
 		Tx:    tx,
 		Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "sess-a"}},
 	}
-	if _, err := questionrelations.ReadRequirements(ctx, missingRC, recordrelations.Request{Equal: map[string]any{"kind": "workers_idle"}}); !errors.Is(err, questionrelations.ErrGuardUnavailable) {
+	if _, _, err := questionrelations.ReadRequirements(ctx, missingRC, recordrelations.Request{Equal: map[string]any{"kind": "workers_idle"}}); !errors.Is(err, questionrelations.ErrGuardUnavailable) {
 		t.Fatalf("missing WorkerCycleIsIdle err = %v, want ErrGuardUnavailable", err)
 	}
-	if _, err := questionrelations.ReadRequirements(ctx, missingRC, recordrelations.Request{Equal: map[string]any{"kind": "user_input"}}); !errors.Is(err, questionrelations.ErrGuardUnavailable) {
+	if _, _, err := questionrelations.ReadRequirements(ctx, missingRC, recordrelations.Request{Equal: map[string]any{"kind": "user_input"}}); !errors.Is(err, questionrelations.ErrGuardUnavailable) {
 		t.Fatalf("missing HasPendingUserInput err = %v, want ErrGuardUnavailable", err)
 	}
 
@@ -191,7 +192,7 @@ func TestAlwaysPresentRequirementsGuardUnavailabilityAndPerSessionScans(t *testi
 		Reach:  recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "sess-a"}},
 		Guards: idleGuards(true, false),
 	}
-	reqsA, err := questionrelations.ReadRequirements(ctx, rcA, recordrelations.Request{})
+	reqsA, _, err := questionrelations.ReadRequirements(ctx, rcA, recordrelations.Request{})
 	if err != nil {
 		testutil.FailErr(t, "read reqs A", err)
 	}
@@ -209,7 +210,7 @@ func TestAlwaysPresentRequirementsGuardUnavailabilityAndPerSessionScans(t *testi
 		Reach:  recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "sess-b"}},
 		Guards: idleGuards(true, false),
 	}
-	reqsB, err := questionrelations.ReadRequirements(ctx, rcB, recordrelations.Request{Equal: map[string]any{"kind": "scans_settled"}})
+	reqsB, _, err := questionrelations.ReadRequirements(ctx, rcB, recordrelations.Request{Equal: map[string]any{"kind": "scans_settled"}})
 	if err != nil || len(reqsB) != 1 || reqsB[0].State != "open" {
 		t.Fatalf("sess-b scans_settled = (%+v, %v), want single open row", reqsB, err)
 	}
@@ -259,27 +260,36 @@ func TestReadEventsKeepsToTheReadersEpoch(t *testing.T) {
 	}
 	// ReadEvents returns the reader's own epoch and numbering, not those of the store.
 	fullBasis, _ := questionledgers.CanonicalBasis(nil)
-	wantVisEpoch := questionledgers.DeriveVisibilityEpoch(epoch, "coord-1", fullBasis)
-	evs, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{})
+	wantVisEpoch, stored, err := questionledgers.LookupVisibilityBasisTx(ctx, rtx, "coord-1", epoch, fullBasis)
+	testutil.FailErr(t, "read the epoch of the reader's view", err)
+	if !stored || wantVisEpoch == epoch {
+		t.Fatalf("view epoch = %q (stored %v), want one of its own", wantVisEpoch, stored)
+	}
+	evs, _, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{})
 	if err != nil {
 		testutil.FailErr(t, "read events", err)
 	}
 	if len(evs) != 1 || evs[0].Epoch != wantVisEpoch || evs[0].Seq != 1 || evs[0].Kind != "notice" {
 		t.Fatalf("ReadEvents = %+v, want 1 row in visible_epoch %q at seq=1", evs, wantVisEpoch)
 	}
+	// The epoch a row names selects that row again.
+	same, _, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{Equal: map[string]any{"epoch": evs[0].Epoch}})
+	if err != nil || len(same) != 1 {
+		t.Fatalf("events of the epoch the reader was given = (%+v, %v), want that event", same, err)
+	}
 	// Asking for another epoch narrows the view and never replaces it.
-	other, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{Equal: map[string]any{"epoch": epoch}})
+	other, _, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{Equal: map[string]any{"epoch": epoch}})
 	if err != nil || len(other) != 0 {
 		t.Fatalf("events of the store's own epoch = (%+v, %v), want none", other, err)
 	}
 	// SQLite passes on the values of a joined column too, so a value that no
 	// event has selects nothing.
-	none, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
+	none, _, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
 	if err != nil || len(none) != 0 {
 		t.Fatalf("events of a kind that does not exist = (%+v, %v), want none", none, err)
 	}
 	// A notice neither starts nor settles a task.
-	tasks, err := questionrelations.ReadTasks(ctx, rc, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
+	tasks, _, err := questionrelations.ReadTasks(ctx, rc, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
 	if err != nil || len(tasks) != 1 {
 		t.Fatalf("ReadTasks = (%+v, %v), want 1 task", tasks, err)
 	}
@@ -369,7 +379,7 @@ func TestGrantFilteredEventsHaveNoHiddenGapsAndTaskWatermarksSettleOnce(t *testi
 			Topology: recordrelations.Topology{SessionID: "coord-1"},
 		},
 	}
-	sessEvs, err := questionrelations.ReadEvents(ctx, sessionOnlyRC, recordrelations.Request{})
+	sessEvs, _, err := questionrelations.ReadEvents(ctx, sessionOnlyRC, recordrelations.Request{})
 	if err != nil {
 		testutil.FailErr(t, "read session-only events", err)
 	}
@@ -383,7 +393,7 @@ func TestGrantFilteredEventsHaveNoHiddenGapsAndTaskWatermarksSettleOnce(t *testi
 		Reach:  recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "coord-1"}},
 		Guards: settledGuards(),
 	}
-	noticeEvs, err := questionrelations.ReadEvents(ctx, fullRC, recordrelations.Request{Equal: map[string]any{"kind": "notice"}})
+	noticeEvs, _, err := questionrelations.ReadEvents(ctx, fullRC, recordrelations.Request{Equal: map[string]any{"kind": "notice"}})
 	if err != nil || len(noticeEvs) != 1 || noticeEvs[0].Seq != 5 {
 		t.Fatalf("filtered notice event = (%+v, %v), want stable seq=5", noticeEvs, err)
 	}
@@ -391,7 +401,7 @@ func TestGrantFilteredEventsHaveNoHiddenGapsAndTaskWatermarksSettleOnce(t *testi
 		t.Fatalf("distinct visibility bases shared the same epoch %q; must have distinct opaque epochs", noticeEvs[0].Epoch)
 	}
 
-	tasks, err := questionrelations.ReadTasks(ctx, fullRC, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
+	tasks, _, err := questionrelations.ReadTasks(ctx, fullRC, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
 	if err != nil || len(tasks) != 1 || tasks[0].StartedSeq == nil || *tasks[0].StartedSeq != 1 || tasks[0].SettledSeq == nil || *tasks[0].SettledSeq != 4 {
 		t.Fatalf("job-1 watermarks = %+v, want started_seq=1 settled_seq=4", tasks)
 	}
@@ -400,33 +410,35 @@ func TestGrantFilteredEventsHaveNoHiddenGapsAndTaskWatermarksSettleOnce(t *testi
 	// answer the row is refused instead of saying no.
 	for name, guards := range map[string]questionrelations.GuardFacts{
 		"no fact": {},
-		"no answer for the job": {ResultCarriesOn: func(context.Context, *sql.Tx, []string) (map[string]bool, error) {
-			return map[string]bool{}, nil
+		"a failed read": {ResultCarriesOn: func(context.Context, *sql.Tx, []string) (map[string]bool, error) {
+			return nil, sql.ErrConnDone
 		}},
 	} {
 		rc := fullRC
 		rc.Guards = guards
-		if rows, err := questionrelations.ReadTasks(ctx, rc, recordrelations.Request{Equal: map[string]any{"kind": "worker"}}); err == nil {
+		if rows, _, err := questionrelations.ReadTasks(ctx, rc, recordrelations.Request{Equal: map[string]any{"kind": "worker"}}); err == nil {
 			t.Fatalf("%s: finished worker = %+v, want an error", name, rows)
 		}
+	}
+	// A job whose own records cannot say is named as missing from the answer.
+	unreadable := fullRC
+	unreadable.Guards = questionrelations.GuardFacts{ResultCarriesOn: func(context.Context, *sql.Tx, []string) (map[string]bool, error) {
+		return map[string]bool{}, nil
+	}}
+	rows, gaps, err := questionrelations.ReadTasks(ctx, unreadable, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
+	testutil.FailErr(t, "read tasks beside an unreadable job", err)
+	if want := (recordrelations.Incomplete{Reason: recordrelations.ReasonUnreadableRecord, Subject: "job-1", Count: 1}); len(rows) != 0 || len(gaps) != 1 || gaps[0] != want {
+		t.Fatalf("unreadable job = %+v with gaps %+v, want no row and %+v", rows, gaps, want)
 	}
 }
 
 func TestElapsedAndCalendarTimeRelations(t *testing.T) {
 	base := time.Date(2026, 3, 8, 6, 0, 0, 0, time.UTC)
 
-	oneShot := questionrelations.ReadElapsed(questionrelations.ReaderContext{Now: func() time.Time { return base }})
+	oneShot := questionrelations.ReadElapsed()
 	if len(oneShot) != 1 || oneShot[0].Ms != 0 {
 		t.Fatalf("one-shot elapsed = %+v, want [{Ms:0}]", oneShot)
 	}
-	sub := questionrelations.ReadElapsed(questionrelations.ReaderContext{
-		Now:          func() time.Time { return base.Add(1500 * time.Millisecond) },
-		ElapsedSince: base,
-	})
-	if len(sub) != 1 || sub[0].Ms != 1500 {
-		t.Fatalf("subscription elapsed = %+v, want [{Ms:1500}]", sub)
-	}
-
 	// The repeated hour is due in its first pass, and the missing hour never shows.
 	for now, want := range map[string][2]string{
 		"2026-11-01T05:30:00Z": {"01:30", "2026-11-01T05:30:00Z"},
@@ -447,6 +459,19 @@ func TestElapsedAndCalendarTimeRelations(t *testing.T) {
 	if _, err := questionrelations.ReadCalendar(questionrelations.ReaderContext{Now: func() time.Time { return base }},
 		recordrelations.Request{Equal: map[string]any{"zone": "Nowhere/Land"}}); err == nil {
 		t.Error("an unknown zone was read as another one")
+	}
+	// Local is the host's zone, and a host that does not name its own needs one named.
+	local := recordrelations.Request{Equal: map[string]any{"zone": "Local"}}
+	rows, err := questionrelations.ReadCalendar(questionrelations.ReaderContext{Now: func() time.Time { return base }, DefaultZone: "Asia/Kathmandu"}, local)
+	testutil.FailErr(t, "read the calendar in the local zone", err)
+	if len(rows) != 1 || rows[0].Zone != "Asia/Kathmandu" {
+		t.Errorf("local calendar = %+v, want the host's zone", rows)
+	}
+	for _, req := range []recordrelations.Request{local, {}} {
+		var missing *recordrelations.FilterRequiredError
+		if _, err := questionrelations.ReadCalendar(questionrelations.ReaderContext{Now: func() time.Time { return base }}, req); !errors.As(err, &missing) || missing.Column != "zone" {
+			t.Errorf("calendar on a host without a zone name = %v, want a request for the zone", err)
+		}
 	}
 }
 
@@ -501,14 +526,14 @@ func TestDecisionRequirementVisibilityAndClearing(t *testing.T) {
 		testutil.FailErr(t, "begin read tx", err)
 	}
 	defer func() { _ = rtx.Rollback() }()
-	coordReqs, err := questionrelations.ReadRequirements(ctx, questionrelations.ReaderContext{
+	coordReqs, _, err := questionrelations.ReadRequirements(ctx, questionrelations.ReaderContext{
 		Tx:    rtx,
 		Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "coord-1"}},
 	}, recordrelations.Request{Equal: map[string]any{"kind": "decision"}})
 	if err != nil || len(coordReqs) != 1 || coordReqs[0].Id != decID || coordReqs[0].State != "open" {
 		t.Fatalf("coord decision reqs = (%+v, %v), want 1 open row %s", coordReqs, err, decID)
 	}
-	w2Reqs, err := questionrelations.ReadRequirements(ctx, questionrelations.ReaderContext{
+	w2Reqs, _, err := questionrelations.ReadRequirements(ctx, questionrelations.ReaderContext{
 		Tx:    rtx,
 		Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "worker-2", IsWorker: true}},
 	}, recordrelations.Request{Equal: map[string]any{"kind": "decision"}})
@@ -521,7 +546,7 @@ func TestDecisionRequirementVisibilityAndClearing(t *testing.T) {
 	if err != nil {
 		testutil.FailErr(t, "begin clear tx", err)
 	}
-	if err := questionledgers.ClearOpenDecisionsForChildTx(ctx, ctxTx, "worker-1", time.Now().UTC()); err != nil {
+	if err := questionledgers.ClearDecisionsOfJobTx(ctx, ctxTx, "job-1", time.Now().UTC()); err != nil {
 		testutil.FailErr(t, "clear decision", err)
 	}
 	if err := ctxTx.Commit(); err != nil {
@@ -532,7 +557,7 @@ func TestDecisionRequirementVisibilityAndClearing(t *testing.T) {
 		testutil.FailErr(t, "begin read tx 2", err)
 	}
 	defer func() { _ = rtx2.Rollback() }()
-	afterReqs, err := questionrelations.ReadRequirements(ctx, questionrelations.ReaderContext{
+	afterReqs, _, err := questionrelations.ReadRequirements(ctx, questionrelations.ReaderContext{
 		Tx:    rtx2,
 		Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "coord-1"}},
 	}, recordrelations.Request{Equal: map[string]any{"kind": "decision"}})
@@ -620,7 +645,7 @@ func TestRestrictedBasisStableAcrossKindFilterAndLaterReads(t *testing.T) {
 	rc := questionrelations.ReaderContext{Tx: rtx, Reach: restrictedReach, Guards: settledGuards()}
 
 	// Unfiltered restricted read: seq = 1 (notice), 2 (worker_finished), 3 (result_published).
-	allEvs, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{})
+	allEvs, _, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{})
 	if err != nil || len(allEvs) != 3 {
 		t.Fatalf("restricted unfiltered = (%+v, %v), want 3 rows", allEvs, err)
 	}
@@ -631,14 +656,14 @@ func TestRestrictedBasisStableAcrossKindFilterAndLaterReads(t *testing.T) {
 	}
 	visEpoch := allEvs[0].Epoch
 
-	resEvs, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{
+	resEvs, _, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{
 		Equal: map[string]any{"kind": "result_published"},
 	})
 	if err != nil || len(resEvs) != 1 || resEvs[0].Seq != 3 || resEvs[0].Epoch != visEpoch {
 		t.Fatalf("filtered result_published = (%+v, %v), want single row seq=3 epoch=%s", resEvs, err, visEpoch)
 	}
 
-	tasks, err := questionrelations.ReadTasks(ctx, rc, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
+	tasks, _, err := questionrelations.ReadTasks(ctx, rc, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
 	if err != nil || len(tasks) != 1 || tasks[0].StartedSeq == nil || *tasks[0].StartedSeq != 1 || tasks[0].SettledSeq == nil || *tasks[0].SettledSeq != 3 {
 		t.Fatalf("restricted tasks = (%+v, %v), want started_seq=1 settled_seq=3", tasks, err)
 	}
@@ -652,7 +677,7 @@ func TestRestrictedBasisStableAcrossKindFilterAndLaterReads(t *testing.T) {
 	defer func() { _ = rtx2.Rollback() }()
 	rc2 := questionrelations.ReaderContext{Tx: rtx2, Reach: restrictedReach, Guards: settledGuards()}
 
-	afterEvs, err := questionrelations.ReadEvents(ctx, rc2, recordrelations.Request{})
+	afterEvs, _, err := questionrelations.ReadEvents(ctx, rc2, recordrelations.Request{})
 	if err != nil || len(afterEvs) == 0 {
 		t.Fatalf("later restricted events = (%+v, %v)", afterEvs, err)
 	}
@@ -660,7 +685,7 @@ func TestRestrictedBasisStableAcrossKindFilterAndLaterReads(t *testing.T) {
 	if last.Kind != "result_published" || last.Seq != 3 || last.Epoch != visEpoch {
 		t.Fatalf("later last event = %+v, want result_published seq=3 epoch=%s", last, visEpoch)
 	}
-	afterTasks, err := questionrelations.ReadTasks(ctx, rc2, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
+	afterTasks, _, err := questionrelations.ReadTasks(ctx, rc2, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
 	if err != nil || len(afterTasks) != 1 || afterTasks[0].StartedSeq == nil || *afterTasks[0].StartedSeq != 1 || afterTasks[0].SettledSeq == nil || *afterTasks[0].SettledSeq != 3 {
 		t.Fatalf("later restricted tasks = (%+v, %v), want unchanged started_seq=1 settled_seq=3", afterTasks, err)
 	}
@@ -736,7 +761,7 @@ func TestLateChildBindingCapturesTrueStartBoundary(t *testing.T) {
 	defer func() { _ = rtx.Rollback() }()
 
 	// Parent sees started_seq=0, settled_seq=1 (its original start boundary preserved).
-	parentTasks, err := questionrelations.ReadTasks(ctx, questionrelations.ReaderContext{
+	parentTasks, _, err := questionrelations.ReadTasks(ctx, questionrelations.ReaderContext{
 		Tx:     rtx,
 		Reach:  recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "coord-1"}},
 		Guards: settledGuards(),
@@ -746,7 +771,7 @@ func TestLateChildBindingCapturesTrueStartBoundary(t *testing.T) {
 	}
 
 	// The child was bound after two of its own events.
-	childTasks, err := questionrelations.ReadTasks(ctx, questionrelations.ReaderContext{
+	childTasks, _, err := questionrelations.ReadTasks(ctx, questionrelations.ReaderContext{
 		Tx:     rtx,
 		Reach:  recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "worker-reused", IsWorker: true}},
 		Guards: settledGuards(),

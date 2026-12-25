@@ -3,6 +3,7 @@ package questionrelations_test
 import (
 	"database/sql"
 	"maps"
+	"slices"
 	"testing"
 	"time"
 
@@ -14,7 +15,7 @@ import (
 )
 
 // Every row belongs to one record kind. A session that may read only that kind
-// sees it, and one that may read only the other does not.
+// sees it, and one that may read only the other is told that it is withheld.
 func TestEachRowIsShownForItsOwnKindOnly(t *testing.T) {
 	ctx, store := t.Context(), openTestDB(t)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -47,6 +48,19 @@ func TestEachRowIsShownForItsOwnKindOnly(t *testing.T) {
 	defer func() { _ = tx.Rollback() }()
 	guards := idleGuards(true, false)
 	guards.ResultCarriesOn = settledGuards().ResultCarriesOn
+	withheld := func(name recordrelations.Name, readable map[recordrelations.Kind]bool, gaps []recordrelations.Incomplete) {
+		t.Helper()
+		rel, _ := recordrelations.Lookup(string(name))
+		var want []recordrelations.Incomplete
+		for _, kind := range rel.Kinds() {
+			if !readable[kind] {
+				want = append(want, recordrelations.Incomplete{Reason: recordrelations.ReasonWithheldKind, Subject: string(kind), Count: 1})
+			}
+		}
+		if !slices.Equal(gaps, want) {
+			t.Errorf("%s with %v readable reports gaps %+v, want %+v", name, readable, gaps, want)
+		}
+	}
 	shown := func(kinds ...recordrelations.Kind) map[string]bool {
 		t.Helper()
 		rc := questionrelations.ReaderContext{Tx: tx, Guards: guards, Reach: recordrelations.Reach{
@@ -56,18 +70,21 @@ func TestEachRowIsShownForItsOwnKindOnly(t *testing.T) {
 			rc.Reach.Kinds[kind] = true
 		}
 		out, all := map[string]bool{}, recordrelations.Request{}
-		tasks, err := questionrelations.ReadTasks(ctx, rc, all)
+		tasks, gaps, err := questionrelations.ReadTasks(ctx, rc, all)
 		testutil.FailErr(t, "read tasks", err)
+		withheld(recordrelations.Tasks, rc.Reach.Kinds, gaps)
 		for _, row := range tasks {
 			out["task "+row.Kind] = true
 		}
-		requirements, err := questionrelations.ReadRequirements(ctx, rc, all)
+		requirements, gaps, err := questionrelations.ReadRequirements(ctx, rc, all)
 		testutil.FailErr(t, "read requirements", err)
+		withheld(recordrelations.Requirements, rc.Reach.Kinds, gaps)
 		for _, row := range requirements {
 			out["requirement "+row.Kind] = true
 		}
-		events, err := questionrelations.ReadEvents(ctx, rc, all)
+		events, gaps, err := questionrelations.ReadEvents(ctx, rc, all)
 		testutil.FailErr(t, "read events", err)
+		withheld(recordrelations.Events, rc.Reach.Kinds, gaps)
 		for _, row := range events {
 			out["event "+row.Kind] = true
 		}
