@@ -31,11 +31,11 @@ func (e *countingDeclExtractor) ExtractDeclarations(_ context.Context, relPath s
 	e.counts[relPath]++
 	e.mu.Unlock()
 
-	var decls []declindex.RawDeclaration
+	var decls []declindex.ExtractedDeclaration
 	for idx, line := range strings.Split(string(content), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 3 && fields[0] == "DECL" {
-			decls = append(decls, declindex.RawDeclaration{
+			decls = append(decls, declindex.ExtractedDeclaration{
 				Name: fields[2],
 				Kind: fields[1],
 				Line: idx + 1,
