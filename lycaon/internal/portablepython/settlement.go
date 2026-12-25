@@ -54,12 +54,12 @@ type stagedRoot struct {
 	image    shell.PreparedImage
 }
 
-func (p *settlementPlan) release(ctx context.Context, keepImages bool) {
+func (p *settlementPlan) release(ctx context.Context) {
 	for i := range p.roots {
 		p.roots[i].prepared.Release()
 	}
 	if p.held != nil {
-		p.held.Release(ctx, keepImages)
+		p.held.Release(ctx)
 		p.held = nil
 	}
 }
@@ -86,7 +86,7 @@ func (s *settlement) settle(ctx context.Context, clean bool) (*DatabaseSettlemen
 	}
 	err := s.ask(ctx, plan)
 	if err == nil && len(plan.roots) == 0 && len(plan.files) == 0 {
-		plan.release(ctx, false)
+		plan.release(ctx)
 		return s.unchanged()
 	}
 	if err == nil {
@@ -98,7 +98,7 @@ func (s *settlement) settle(ctx context.Context, clean bool) (*DatabaseSettlemen
 		err = s.store.Decide(ctx, record, plan.files)
 	}
 	if err != nil {
-		plan.release(ctx, false)
+		plan.release(ctx)
 		return s.refuse(ctx, plan, err)
 	}
 	return s.carryOut(ctx, plan, record)
@@ -214,7 +214,7 @@ func (s *settlement) carryOut(ctx context.Context, plan *settlementPlan, record 
 	}
 	err := work.finish(ctx, &record, newSettlementSteps(plan.files))
 	s.overlay.ClearOverlay()
-	plan.release(ctx, err != nil || record.Outcome == DatabaseDecided)
+	plan.release(ctx)
 	if err != nil && record.Outcome != DatabaseDecided {
 		// Every change has its end. The next finish closes the record.
 		slog.WarnContext(ctx, "the record of a finished Python change could not be closed", "execution_id", record.ExecutionID, "error", err)

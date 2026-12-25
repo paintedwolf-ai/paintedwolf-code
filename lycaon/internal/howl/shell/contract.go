@@ -93,8 +93,9 @@ type Held interface {
 	// Seal takes the operation that CommitStaged used for each root.
 	Seal(ctx context.Context, operations map[string]string) ([]PreparedImage, error)
 	Place(ctx context.Context, image PreparedImage) error
-	// Release gives the writers back. Images stay if a decided change needs them.
-	Release(ctx context.Context, keepImages bool)
+	// Release gives the writers back. An image stays if a decided change still
+	// needs it.
+	Release(ctx context.Context)
 }
 
 // PreparedImage is a database as one program leaves it. Prior is the

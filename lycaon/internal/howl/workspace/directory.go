@@ -117,6 +117,14 @@ type Placer interface {
 // called before the first use of d.
 func (d *Directory) Decide(decisions Decisions) { d.decisions = decisions }
 
+// needed reports whether a decided change still needs image.
+func (d *Directory) needed(ctx context.Context, image string) (bool, error) {
+	if d.decisions == nil {
+		return false, nil
+	}
+	return d.decisions.Waiting(ctx, image)
+}
+
 func (d *Directory) finishDecided(ctx context.Context, key string) error {
 	if d.decisions == nil {
 		return nil
