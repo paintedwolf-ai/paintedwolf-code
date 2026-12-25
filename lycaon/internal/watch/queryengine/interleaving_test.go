@@ -689,9 +689,15 @@ func TestAFireIsWholeOrGoneHoweverALookEnds(t *testing.T) {
 						prepare(j)
 						j.engine.ReconsiderVisibility(t.Context())
 						was := j.during(n, func(step string) {
-							if fire, ok := ask(); ok {
-								t.Fatalf("at %q a wait is shown %+v, which the look may take back", step, fire.Envelope.Rows)
+							fire, ok := ask()
+							if !ok {
+								return
 							}
+							// The notice that a stored look leaves belongs to every view.
+							if fire.Envelope.Reason != DeliveryBasisChanged || len(fire.Envelope.Rows) != 0 {
+								t.Fatalf("at %q a wait is shown %s with rows %+v, which the look may take back", step, fire.Envelope.Reason, fire.Envelope.Rows)
+							}
+							fire.Release()
 						})
 						j.engine.StepScheduler(t.Context())
 						reached, j.onStep = was(), nil
