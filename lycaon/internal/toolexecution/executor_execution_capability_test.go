@@ -264,7 +264,7 @@ func TestCapabilityStandingsMatchTheInvocation(t *testing.T) {
 			}
 			for _, request := range requests {
 				field := request.field
-				manager := &asyncHITL{requested: make(chan struct{}, 4)}
+				manager := &permittingHITL{asyncHITL: &asyncHITL{requested: make(chan struct{}, 4)}, approvals: approvals}
 				manager.approve()
 				executor.Approvals.SetCheckpointManager(t.Context(), manager, approvals)
 				before := standing(field)
@@ -292,6 +292,34 @@ func TestCapabilityStandingsMatchTheInvocation(t *testing.T) {
 			}
 		})
 	}
+}
+
+// permittingHITL answers a card as a person does who allows this one action: it
+// installs the authority of that option before the approval is seen.
+type permittingHITL struct {
+	*asyncHITL
+	approvals hitl.ApprovalGate
+}
+
+func (m *permittingHITL) RequestCheckpoint(ctx context.Context, request hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
+	plan, err := hitl.CompileCheckpointApprovalPlan(request)
+	if err != nil {
+		return nil, err
+	}
+	for _, option := range plan.Options {
+		if option.Kind != hitl.ApprovalOptionCurrentAction {
+			continue
+		}
+		for _, delta := range option.Authority {
+			if delta.Grant == nil {
+				continue
+			}
+			if _, err := m.approvals.ApplyGrant(*delta.Grant); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return m.asyncHITL.RequestCheckpoint(ctx, request)
 }
 
 // executionLease is the chat grant the card itself offered.
