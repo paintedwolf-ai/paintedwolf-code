@@ -107,7 +107,7 @@ func (n *network) attach(tr *http.Transport) {
 		n.mu.Lock()
 		n.dialed = append(n.dialed, address)
 		n.mu.Unlock()
-		local, ok := n.servers[address]
+		local, ok := n.servers[strings.ToLower(address)]
 		if !ok {
 			return nil, &net.AddrError{Err: "no such host in this test", Addr: address}
 		}
