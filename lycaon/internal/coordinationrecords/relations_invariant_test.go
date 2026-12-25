@@ -2,10 +2,12 @@ package coordinationrecords
 
 import (
 	"context"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -258,6 +260,48 @@ func TestAPathSharedByTasksIsHiddenByOneFolderOutOfReach(t *testing.T) {
 		inFacts, inCandidate := strings.Contains(*rows[0].Facts, "shared.go"), strings.Contains(*rows[0].Candidate, "shared.go")
 		if inFacts != tc.visible || inCandidate != tc.visible || (len(gaps) == 0) != tc.visible {
 			t.Errorf("%s: path in facts %t, in candidate %t, gaps %+v, want it shown %t", name, inFacts, inCandidate, gaps, tc.visible)
+		}
+	}
+}
+
+// A path in no folder is withheld from a reader limited to some folders, and
+// shown without a folder to every other.
+func TestAWorkersPathInNoFolderIsWithheldNotLost(t *testing.T) {
+	near := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "a.go")
+	for name, tc := range map[string]struct {
+		reach map[string]bool
+		files []string
+		want  []string
+		gap   bool
+	}{
+		"limited, inside":        {map[string]bool{"near": true}, []string{"b.go"}, []string{"near:b.go"}, false},
+		"limited, the folder":    {map[string]bool{"near": true}, []string{"."}, []string{"near:."}, false},
+		"limited, outside":       {map[string]bool{"near": true}, []string{outside}, nil, true},
+		"limited, climbs out":    {map[string]bool{"near": true}, []string{"b.go", "../a.go"}, []string{"near:b.go"}, true},
+		"limited, other folder":  {map[string]bool{"far": true}, []string{"."}, nil, true},
+		"unlimited, outside":     {nil, []string{outside}, []string{outside}, false},
+		"unlimited, blank entry": {nil, []string{" "}, nil, false},
+	} {
+		readers := &recordrelations.Readers{}
+		Bind(readers, Deps{
+			SessionID: "sess-coord", VisibleRoots: tc.reach, Roots: []projectroot.RootRef{{ID: "near", Label: "near", Path: near}},
+			Workers: &stubWorkerSource{tasks: []api.WorkerTask{{ID: "job-1", WorkspaceRootID: "near", Files: tc.files}}},
+		})
+		rows, gaps, err := readers.WorkerPaths(t.Context(), recordrelations.Request{})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var got []string
+		for _, row := range rows {
+			if row.RootId == nil {
+				got = append(got, row.Path)
+				continue
+			}
+			got = append(got, *row.RootId+":"+row.Path)
+		}
+		if !slices.Equal(got, tc.want) || (len(gaps) != 0) != tc.gap {
+			t.Errorf("%s: paths %v, gaps %+v, want %v and a gap %t", name, got, gaps, tc.want, tc.gap)
 		}
 	}
 }

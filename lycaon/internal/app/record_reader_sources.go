@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
@@ -294,6 +295,8 @@ func manifestEntryChangeKind(me checkpoint.ManifestEntry) string {
 type appReviewSource struct {
 	assignments *workflowreview.Assignments
 	roots       []projectroot.RootRef
+	// readable is the reader's path filter for one root.
+	readable func(projectroot.RootRef) sourcerelations.Readable
 }
 
 func (s appReviewSource) listAllBindings(ctx context.Context, runID, phase string) ([]reviewcoverage.Binding, error) {
