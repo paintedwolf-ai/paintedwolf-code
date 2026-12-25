@@ -1,6 +1,7 @@
 package recovery
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -8,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/fseffect"
 )
 
 // ErrRecordUnreadable reports a record of started programs or mounts that cannot be
@@ -27,7 +30,9 @@ func MarkRecordBoot(record, boot string) error {
 	if _, err := os.Lstat(mark); err == nil {
 		return nil
 	}
-	if err := os.WriteFile(mark, nil, 0o600); err != nil {
+	if _, err := fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.PathLocation(mark), Source: bytes.NewReader(nil), Mode: 0o600,
+	}); err != nil {
 		return err
 	}
 	return removeBootMarks(record, filepath.Base(mark))

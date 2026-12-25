@@ -41,8 +41,10 @@ type heldBranch struct {
 	stopTried bool
 	// hold is what the last look found.
 	hold atomic.Pointer[Hold]
-	// failure is what the last recovery failed with, reported once and not every round.
-	failure string
+	// reported records whether a non-command recovery failure has already been
+	// surfaced for the current hold state, so it is reported once and not every round.
+	reported     bool
+	reportedHold Hold
 }
 
 func (h *heldBranch) waitsFor(err error) Hold {
@@ -93,8 +95,9 @@ func RecoverHeldBranches(ctx context.Context) (freed bool, err error) {
 		if err == nil {
 			heldBranches.CompareAndDelete(root, value)
 			freed = true
-		} else if hold := held.waitsFor(err); hold.Commands == 0 && err.Error() != held.failure {
-			held.failure = err.Error()
+		} else if hold := held.waitsFor(err); hold.Commands == 0 && (!held.reported || hold != held.reportedHold) {
+			held.reported = true
+			held.reportedHold = hold
 			errs = append(errs, err)
 		}
 		return ctx.Err() == nil

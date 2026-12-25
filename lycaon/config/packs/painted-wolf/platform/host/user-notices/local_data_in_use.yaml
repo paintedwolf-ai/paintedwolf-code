@@ -1,0 +1,8 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+title: Local data is in use
+message: Some files were kept because a program may still be using them.
+suggested_action: Wait for the running programs to exit or stop them, then clear the data again.
+scenarios:
+  - id: default
+    vars: {}
