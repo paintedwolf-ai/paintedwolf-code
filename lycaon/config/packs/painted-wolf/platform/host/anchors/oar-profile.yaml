@@ -629,6 +629,9 @@ host_facts:
  - name: paintedwolf.database_python
    type: bool
    diagnostic: true
+ - name: paintedwolf.database_query
+   type: bool
+   diagnostic: true
  - name: paintedwolf.database_raw_read
    type: bool
    diagnostic: true

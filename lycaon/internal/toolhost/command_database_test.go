@@ -439,6 +439,9 @@ func TestDatabaseStopNamesOneExplainedReason(t *testing.T) {
 		if (table != nil) != (reason == string(kind)) || table == nil && reason != "" || table != nil && table.Words[reason].Cause == "" {
 			t.Fatalf("%s: %s reason %q, explained by %+v", kind, stop.Code, reason, table)
 		}
+		if asked, _ := stop.Data["database_query"].(bool); asked != (kind == shell.RecordsCoded) {
+			t.Fatalf("%s: %s says it answers a query: %v", kind, stop.Code, asked)
+		}
 		if !stop.NoFallback ||
 			stop.Data["database_commits"] != int64(2) || stop.Data["database_generation"] != int64(7) ||
 			stop.Data["database_partial"] != true || stop.Data["database_line"] != int64(3) || stop.Data["database_text"] != "`SELECT 1`" || stop.Data["database_unresolved_calls"] != int64(14) || stop.Data["database_limited_files"] != int64(3) || stop.Data["database_limited_prefix"] != true {
