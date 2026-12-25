@@ -148,6 +148,7 @@ func wakeSources(t *testing.T) map[string]func(*testing.T, *wokenHost) {
 
 // A wake ends only with its turn, whichever step of the store fails on the way.
 func TestAWakeHasItsTurnWhicheverStepFails(t *testing.T) {
+	t.Parallel()
 	sources := wakeSources(t)
 	for _, name := range slices.Sorted(maps.Keys(sources)) {
 		t.Run(name, func(t *testing.T) {

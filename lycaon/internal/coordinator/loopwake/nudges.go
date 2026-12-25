@@ -164,6 +164,28 @@ func buildWakeDedupKey(sessionID, runID string, wake anchor.ID, legID, completin
 	}
 }
 
+// retryWaitWork asks again for what a held wake owes the session's waits, and
+// reports whether that is all the wake is for.
+func (l *Nudges) retryWaitWork(ctx context.Context, sessionID string, pending pendingLoopWake) bool {
+	switch {
+	case pending.recoverOwedOnRetry:
+		if err := recoverOwedWorkerWakesForSession(ctx, l.Subscriptions, l.Subscriptions.durableWaitStore(), sessionID); err != nil {
+			l.holdUnread(ctx, sessionID, pending, err)
+			return true
+		}
+		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
+	case pending.recoveredWait != nil:
+		pending.ticket.QueuedRetry()
+		l.Subscriptions.recheckRecoveredWait(ctx, sessionID, pending)
+	case pending.endsWaitOnly:
+		pending.ticket.QueuedRetry()
+		l.Subscriptions.resolveSubscribedWorkerWait(ctx, sessionID, pending)
+	default:
+		return false
+	}
+	return true
+}
+
 func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pendingLoopWake) {
 	// Retried and released continuations follow the same dispatch path as their first attempt.
 	if pending.settlementContinuation || pending.receiptID != "" {
@@ -179,22 +201,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonUserStopped, "", "")
 		return
 	}
-	if pending.recoverOwedOnRetry {
-		if err := recoverOwedWorkerWakesForSession(ctx, l.Subscriptions, l.Subscriptions.durableWaitStore(), sessionID); err != nil {
-			l.holdUnread(ctx, sessionID, pending, err)
-			return
-		}
-		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
-		return
-	}
-	if pending.recoveredWait != nil {
-		pending.ticket.QueuedRetry()
-		l.Subscriptions.recheckRecoveredWait(ctx, sessionID, pending)
-		return
-	}
-	if pending.endsWaitOnly {
-		pending.ticket.QueuedRetry()
-		l.Subscriptions.resolveSubscribedWorkerWait(ctx, sessionID, pending)
+	if l.retryWaitWork(ctx, sessionID, pending) {
 		return
 	}
 	if owed, err := l.Subscriptions.checkWorkerCompletion(ctx, sessionID, wake, completingJobID); err != nil {
