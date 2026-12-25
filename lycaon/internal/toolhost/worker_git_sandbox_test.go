@@ -47,7 +47,7 @@ func TestARebuiltWorkerCommitsInEveryFolderOfItsProject(t *testing.T) {
 			for _, id := range []string{"first", "second"} {
 				dir, err := projectroot.BranchDirForID(id)
 				testutil.FailErr(t, "name the folder of "+id, err)
-				folders = append(folders, dir)
+				folders = append(folders, filepath.Join(w.root, dir))
 			}
 			for _, dir := range folders {
 				w.commitIn(dir, "before")
