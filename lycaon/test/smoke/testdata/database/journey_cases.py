@@ -93,6 +93,17 @@ def await_state(observe, ready, detail):
         time.sleep(.1)
 
 
+def create_file(client, url, source):
+    """Create an empty file. The host can answer before the create has ended."""
+    operation = str(uuid4())
+    answer = client.request(url + "/source", dict(**source, kind="file", operation_id=operation))
+    if answer.get("operation_id") != operation:
+        return
+    ended = answer if answer["complete"] else await_state(
+        lambda: client.request(f"{url}/source/operations/{operation}"), lambda state: state["complete"], "file creation")
+    require(ended["state"] == "completed", f"file creation ended as {ended}")
+
+
 def functions(script, client, session, operand, label, expected):
     """One model-visible observation of the live function set, in name order."""
     query = f"SELECT '{label}='||group_concat(name, ',') FROM (SELECT name FROM definitions WHERE kind='function' ORDER BY name)"
