@@ -60,7 +60,7 @@ func (b claimBook) claimDueSeries(ctx context.Context, canonical string) ([]scan
 			continue
 		case scanbase.ScannerSelected:
 		}
-		if _, err := refreshAvailabilityLocked(ctx, b.c, row); err != nil {
+		if err := refreshAvailabilityLocked(ctx, b.c, row); err != nil {
 			return nil, err
 		}
 		if row.Unavailable() {

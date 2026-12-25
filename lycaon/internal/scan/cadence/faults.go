@@ -103,15 +103,12 @@ func clearAvailabilityIfRecoveredLocked(ctx context.Context, c *Service, row *sc
 	return true, nil
 }
 
-func refreshAvailabilityLocked(ctx context.Context, c *Service, row *scanbase.SeriesRow) (bool, error) {
+func refreshAvailabilityLocked(ctx context.Context, c *Service, row *scanbase.SeriesRow) error {
 	cleared, err := clearAvailabilityIfRecoveredLocked(ctx, c, row)
 	if err != nil || !cleared {
-		return false, err
+		return err
 	}
-	if err := (seriesPlanner{c: c}).storeLocked(ctx, row); err != nil {
-		return false, err
-	}
-	return true, nil
+	return (seriesPlanner{c: c}).storeLocked(ctx, row)
 }
 
 func reconcileUnavailable(ctx context.Context, c *Service) {
@@ -131,7 +128,7 @@ func reconcileUnavailable(ctx context.Context, c *Service) {
 			continue
 		}
 		for i := range rows {
-			if _, err := refreshAvailabilityLocked(ctx, c, &rows[i]); err != nil {
+			if err := refreshAvailabilityLocked(ctx, c, &rows[i]); err != nil {
 				slog.WarnContext(ctx, "refresh scan series availability", "scanner_id", rows[i].ScannerID, "error", err)
 			}
 		}
