@@ -31,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/recordaccess"
+	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
@@ -276,11 +277,22 @@ func (r stubReviewAssignmentsRepo) ReviewBindings(_ context.Context, runID, phas
 	return out, nil
 }
 
+type stubScanInventory map[string]*api.CodeScan
+
+func (s stubScanInventory) RunScans(context.Context, string) ([]api.CodeScan, error) {
+	return nil, nil
+}
+
+func (s stubScanInventory) Scan(_ context.Context, id string) (*api.CodeScan, error) {
+	return s[id], nil
+}
+
 // TestAppReviewSourceRootProjectionCandidateAndKeyedLookup exercises
 // appReviewSource and resolveReviewPathRoot:
 //   - binds paths through canonical projectroot owner and positive task bindings;
 //   - handles overlapping roots in either order;
 //   - shows a plain path whose folder is not recorded without one;
+//   - binds a scan's path to the scan's folder and shows only files the reader may read;
 //   - rejects unbound @label qualified paths and traversal escapes;
 //   - preserves legitimate punctuation (including ':') and legitimate rootless facts;
 //   - preserves authorized structured candidate items without carrying opaque subject across redaction;
@@ -340,6 +352,11 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 					{ID: "ob-unbound-qual", Kind: "worker_scope", Subject: "unbound-qualified-must-fail-closed", Paths: []string{"@unknown/escape.go"}, Tasks: []string{"task-vis"}},
 					{ID: "ob-escape", Kind: "worker_scope", Subject: "traversal-must-fail-closed", Paths: []string{"../outside.go"}, Tasks: []string{"task-vis"}},
 					{ID: "ob-unbound", Kind: "worker_scope", Subject: "opaque-unbound-subject", Paths: []string{"unbound.go"}},
+					{ID: "ob-scan-vis", Kind: "source_changed", Paths: []string{"scanned.go"}, Scans: []string{"scan-vis"}},
+					{ID: "ob-scan-hid", Kind: "source_changed", Paths: []string{"far.go"}, Scans: []string{"scan-hid"}},
+					{ID: "ob-scan-both", Kind: "source_changed", Paths: []string{"both.go"}, Scans: []string{"scan-vis", "scan-hid"}},
+					{ID: "ob-scan-denied", Kind: "source_changed", Paths: []string{"denied.go"}, Scans: []string{"scan-vis"}},
+					{ID: "ob-scan-gone", Kind: "source_changed", Paths: []string{"gone.go"}, Scans: []string{"scan-gone"}},
 					{ID: "ob-rootless", Kind: "policy", Subject: "legitimate rootless policy check"},
 				},
 			},
@@ -349,15 +366,23 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 					{ID: "ob-vis", Disposition: "satisfied", Reason: "visible reason"},
 					{ID: "ob-hid", Disposition: "material_open", Reason: "hidden reason must not leak"},
 					{ID: "ob-unresolved-task", Disposition: "material_open", Reason: "unresolved task reason must not leak"},
+					{ID: "ob-scan-vis", Disposition: "satisfied"},
+					{ID: "ob-scan-hid", Disposition: "satisfied"},
+					{ID: "ob-scan-denied", Disposition: "satisfied"},
 					{ID: "ob-rootless", Disposition: "satisfied", Reason: "rootless reason survives"},
 				},
 			},
 		},
 	}
 	bindings = append(bindings, targetBinding)
+	bindings[0].Subject.Facts.Obligations = []reviewcoverage.Fact{{ID: "ob-nowhere", Kind: "worker_scope", Paths: []string{"../outside.go"}}}
 	byID[targetBinding.ID] = targetBinding
 
 	assigns := &workflowreview.Assignments{
+		Coverage: &workflowreview.Coverage{Inventory: stubScanInventory{
+			"scan-vis": {ID: "scan-vis", CanonicalPath: scanRootPath(childDir)},
+			"scan-hid": {ID: "scan-hid", CanonicalPath: scanRootPath(hidDir)},
+		}},
 		Runs:    stubWorkflowRunRepo{run: run},
 		Records: stubReviewAssignmentsRepo{bindings: bindings, byID: byID},
 		WorkerTasks: func(_ context.Context, _ string) ([]api.WorkerTask, error) {
@@ -377,6 +402,11 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 			{ID: "root-vis", Label: "vis", Path: childDir},
 			{ID: "root-hid", Label: "hid", Path: hidDir},
 		},
+		readable: func(projectroot.RootRef) sourcerelations.Readable {
+			return func(context.Context) (func(string) bool, error) {
+				return func(rel string) bool { return rel != "denied.go" }, nil
+			}
+		},
 	}
 	allAssigns, err := revSrc.Assignments(ctx, "sess-coord")
 	if err != nil || len(allAssigns) != 105 {
@@ -395,6 +425,15 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 		ReviewAssignments: map[string]bool{"job-105": true},
 		Reviews:           revSrc,
 	})
+	coordinator := &recordrelations.Readers{}
+	coordinationrecords.Bind(coordinator, coordinationrecords.Deps{
+		SessionID: "sess-coord", ActiveRunID: run.ID, Reviews: revSrc, Roots: revSrc.roots,
+		VisibleRoots: map[string]bool{"root-parent": true, "root-vis": true, "root-hid": true},
+	})
+	nowhere, gaps, err := coordinator.ReviewSubjects(ctx, recordrelations.Request{Equal: map[string]any{"assignment_id": "job-001"}})
+	if err != nil || len(nowhere) != 1 || len(gaps) != 1 || gaps[0].Reason != recordrelations.ReasonWithheld {
+		t.Fatalf("a subject whose path is in no folder = %+v, gaps %+v, err %v, want it reported as withheld", nowhere, gaps, err)
+	}
 	subjs, _, err := workerReaders.ReviewSubjects(ctx, recordrelations.Request{})
 	if err != nil || len(subjs) != 1 || subjs[0].AssignmentId != "job-105" {
 		t.Fatalf("worker ReviewSubjects = %+v err=%v", subjs, err)
@@ -406,7 +445,7 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 	if !strings.Contains(*s.Facts, `"path":"dir/file:v2.go"`) {
 		t.Fatalf("legitimate colon punctuation in filename was mangled or dropped: %s", *s.Facts)
 	}
-	for _, forbidden := range []string{"root-hid", "shared.go", "unresolved-task-subject", "opaque-unbound-subject", "escape.go", "outside.go", "opaque-visible-subject"} {
+	for _, forbidden := range []string{"root-hid", "shared.go", "unresolved-task-subject", "opaque-unbound-subject", "escape.go", "outside.go", "opaque-visible-subject", "far.go", "both.go", "denied.go", "gone.go"} {
 		if strings.Contains(*s.Facts, forbidden) || strings.Contains(s.Subject, forbidden) {
 			t.Fatalf("forbidden token %q leaked into review subject: facts=%s subject=%s", forbidden, *s.Facts, s.Subject)
 		}
@@ -416,13 +455,16 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 			t.Fatalf("path without a recorded folder missing: %s in %s", folderless, *s.Facts)
 		}
 	}
+	if want := `{"id":"ob-scan-vis","kind":"source_changed","root_id":"root-vis","path":"scanned.go"}`; !strings.Contains(*s.Facts, want) {
+		t.Fatalf("path of a scan without its folder: want %s in %s", want, *s.Facts)
+	}
 	if !strings.Contains(*s.Facts, "legitimate rootless policy check") {
 		t.Fatalf("legitimate rootless fact missing: %s", *s.Facts)
 	}
 	if s.Candidate == nil || !strings.Contains(*s.Candidate, `"id":"ob-vis"`) || !strings.Contains(*s.Candidate, `"disposition":"satisfied"`) || !strings.Contains(*s.Candidate, `"id":"ob-rootless"`) {
 		t.Fatalf("authorized structured candidate items missing: %v", s.Candidate)
 	}
-	for _, forbidden := range []string{"ob-hid", "hidden reason", "unresolved task reason"} {
+	for _, forbidden := range []string{"ob-hid", "ob-scan-hid", "ob-scan-denied", "hidden reason", "unresolved task reason"} {
 		if strings.Contains(*s.Candidate, forbidden) {
 			t.Fatalf("forbidden candidate token %q leaked: %s", forbidden, *s.Candidate)
 		}
