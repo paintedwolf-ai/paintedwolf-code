@@ -23,7 +23,7 @@ SCHEDULER_ENV = {"PW_TEST_EXECUTION_ROOT", "PW_TEST_EXECUTION_TICKET", "PW_TEST_
                  "PW_TEST_NESTED_STAGE_EVENTS", "PW_TEST_NESTED_STAGE_RAW",
                  "PW_TEST_NESTED_PACKAGE_STARTS", "PW_TEST_NESTED_PACKAGES",
                  "PW_TEST_STAGE_ID", "PW_TEST_BATCH_DIRECTORY", "PW_TEST_SCRATCH_ROOT", "PW_TEST_MODULE_ROOT",
-                 "PW_REPO_SNAPSHOT_TOKEN", "PW_TEST_KEEP_GOING"}
+                 "PW_REPO_SNAPSHOT_TOKEN", "PW_TEST_KEEP_GOING", "PW_TEST_JOB_EVIDENCE_PATH"}
 # Verification is offline and fixtures are repository-local, so proxy routes stay
 # out of a shared, replayable stage.
 NETWORK_ENV = {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
@@ -76,7 +76,12 @@ def identity(value):
 
 
 def declared_variable(name, declaration):
-    return name in declaration["names"] or name.startswith(tuple(declaration["prefixes"]))
+    return (name in declaration["names"] or name in declaration.get("comparable_names", ())
+            or name.startswith(tuple(declaration["prefixes"])))
+
+
+def comparable_variable(name, declaration):
+    return name in declaration.get("comparable_names", ())
 
 
 def execution_environment(environment, declaration=None):
@@ -181,10 +186,12 @@ def catalog():
         if not isinstance(recipe.get("report_all_failures", False), bool):
             raise ValueError(f"verification {name} declares report_all_failures as a boolean")
     environment = value["environment"]
-    if (not isinstance(environment, dict) or set(environment) != {"names", "prefixes"}
+    if (not isinstance(environment, dict) or not {"names", "prefixes"}.issubset(environment)
+            or set(environment) - {"names", "prefixes", "comparable_names"}
             or not all(isinstance(items, list) and all(isinstance(item, str) and item for item in items)
-                       for items in environment.values())):
-        raise ValueError("the verification environment declares names and prefixes")
+                       for items in environment.values())
+            or not set(environment["names"]).isdisjoint(environment.get("comparable_names", ()))):
+        raise ValueError("the verification environment declares disjoint names, comparable_names, and prefixes")
     if not valid_fuzz(value["fuzz"]):
         raise ValueError("the fuzz section declares tags, smoke_seconds and seconds per ./package target")
     not_run = value["not_run"]

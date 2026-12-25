@@ -260,6 +260,7 @@ class DigestDelivery(support.BatchFixture):
         self.assertEqual(log.read_text().count(LINKER), 1200)
         self.assertEqual((log.parent / "batch.log").read_text().count(LINKER), 1200)
         self.assertIn(f"{receipt['names'][0]}: failed", stderr)
+        self.assertTrue(any(receipt["source_tree"] in line and receipt["source_commit"] in line for line in lines), lines)
 
     def test_ac_ver_02_passing_requests_have_no_digest_and_keep_their_receipt(self):
         process = self.start("build", env=self.noisy("build", self.noise()))

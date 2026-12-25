@@ -26,6 +26,7 @@ from verification_lifecycle import go_scratch, wait_advisory
 from verification_lifecycle.package_workers import PackageTail, allocate
 from verification_lifecycle.terminal import TerminalSettlement
 from verification_lifecycle.completion import Publisher
+from verification_lifecycle.provenance import build_receipt, completion_notice
 from verification_cache import Maintenance
 from verification_results import GO_TERMINAL_ACTIONS
 from verification_state import read_json, read_state, write_json
@@ -473,27 +474,15 @@ class Executor:
 
     def receipt(self, request, status, code, reason=None):
         ticket = request["ticket"]
-        value = {"request": ticket, "names": request["plan"]["names"], "batch_id": self.directory.name,
-                 "source_root": request["source"], "source_commit": self.source, "source_tree": self.tree,
-                 "status": status, "exit_code": code, "queued_at": request["queued_at"],
-                 "started_at": self.started, "finished_at": time.time(), "compatibility": request["compatibility"],
-                 "evidence": self.ordered_evidence(ticket),
-                 "unverified_stages": [stage["name"] for index, stage in enumerate(request["plan"]["stages"])
-                                       if index not in self.completed[ticket] and index not in self.evidence[ticket]]}
-        # A shared stage can contribute to several requests. Include each
-        # completed reservation once, without another request's package list.
-        used = {stage_id for evidence in value["evidence"] for outcome in evidence["results"].values()
-                for stage_id in (outcome["stage_id"], *outcome.get("prior_stage_ids", ()))}
-        released = [{k: stage[k] for k in ("stage_id", "workers", "started_at", "finished_at", "released")}
-                    for stage in self.stages if stage.get("released") and stage["stage_id"] in used]
-        if released:
-            value["worker_releases"] = released
-        if reason:
-            value["reason"] = reason
+        unverified = [stage["name"] for index, stage in enumerate(request["plan"]["stages"])
+                      if index not in self.completed[ticket] and index not in self.evidence[ticket]]
+        value = build_receipt(request, self.directory.name, self.source, self.tree, status, code, self.started,
+                              self.ordered_evidence(ticket), unverified, self.stages, self.catalog,
+                              self.selections, Path.cwd(), reason=reason)
         write_json(self.directory / (ticket + ".json"), value)
         self.completion.receipt(value)
         self.finished.add(ticket)
-        print(f"test execution: {', '.join(value['names'])}: {status}; receipt {self.directory / (ticket + '.json')}", flush=True)
+        print(completion_notice(value, self.directory / (ticket + ".json")), flush=True)
         tiers = tier_tags(self.catalog)
         for evidence in value["evidence"]:
             if evidence.get("excluded_tests"):

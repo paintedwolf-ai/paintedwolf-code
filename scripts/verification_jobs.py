@@ -15,7 +15,7 @@ import uuid
 from artifact_paths import artifact_root
 from verification_lifecycle.digest import deliver, job_digest
 from verification_plan import EXIT_UNVERIFIED, outcome_exit
-from verification_state import read_json, write_json
+from verification_state import read_json, read_optional, write_json
 
 
 def job_directory(root, job_id):
@@ -86,11 +86,13 @@ def supervise(directory, binary, root, arguments, script, lock_file):
         code = 2
         error = None
         with (directory / "output.log").open("ab", buffering=0) as log:
+            evidence_path = directory / "evidence.json"
             try:
                 # Retain the completion lock if the supervisor dies before its command.
                 options = {"pass_fds": (completion.fileno(),)} if os.name != "nt" else {}
+                child_env = {**os.environ, "PW_TEST_JOB_EVIDENCE_PATH": str(evidence_path)}
                 child = subprocess.Popen([sys.executable, script, "task", "--", binary, root, *arguments],
-                                         cwd=root, stdin=subprocess.DEVNULL, stdout=log, stderr=log, **options)
+                                         cwd=root, env=child_env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, **options)
                 code = child.wait()
             except KeyboardInterrupt:
                 if child is not None:
@@ -99,9 +101,16 @@ def supervise(directory, binary, root, arguments, script, lock_file):
                 code = 130
             except OSError as failure:
                 error = str(failure)
+            sep = arguments.index("--") if "--" in arguments else len(arguments)
+            names = [a for a in arguments[:sep] if not a.startswith("-") and "=" not in a] or ["check-fast"]
+            selection = arguments[sep + 1:] if sep < len(arguments) else []
+            evidence = read_optional(evidence_path)
+            if not isinstance(evidence, dict):
+                evidence = {"names": names, "selection": selection, "source_commit": None,
+                            "source_tree": None, "receipt": None, "historical": True}
             result = {"job_id": directory.name, "state": "completed" if error is None else "unverified",
                       "exit_code": code if code >= 0 else 128 - code,
-                      "finished_at": time.time(), "log": str(directory / "output.log")}
+                      "finished_at": time.time(), "log": str(directory / "output.log"), **evidence}
             if error:
                 result["reason"] = error
             write_json(directory / "result.json", result)
