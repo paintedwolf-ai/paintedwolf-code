@@ -281,7 +281,7 @@ type FSConfig interface {
 `,
 	"lycaon/go.mod": invariantstest.FixtureModule + "\nrequire github.com/tetratelabs/wazero v1.0.0\n\nreplace github.com/tetratelabs/wazero => ./wazerostub\n",
 	"lycaon/internal/portablepython/placeholder.go": "package portablepython\n",
-	"lycaon/internal/pythonruntime/mounts.go": `package pythonruntime
+	"lycaon/internal/pythonruntime/native_wasi_host_fs.go": `package pythonruntime
 
 import (
 	"github.com/tetratelabs/wazero"

@@ -10,6 +10,8 @@ import (
 	guidancetestsetup "github.com/lycaon/lycaon/internal/testsetup/guidance"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/promptrender"
+
+	"github.com/paintedwolf-ai/snib/snibtest"
 )
 
 func TestMain(m *testing.M) {
@@ -26,7 +28,7 @@ func TestMain(m *testing.M) {
 	// Guidance cases render through the process renderer a session build
 	// installs; no rule may depend on another installing it first.
 	guidancetestsetup.Install()
-	code := m.Run()
+	code := snibtest.Run(m, promptrender.Family)
 	if corpus, err := invariants.Shared(); err == nil {
 		if err := corpus.Close(); err != nil {
 			println("promptrender:", err.Error())
