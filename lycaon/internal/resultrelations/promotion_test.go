@@ -586,21 +586,65 @@ func TestOverlapsSurviveAnotherUnreadableResult(t *testing.T) {
 	}
 }
 
-// Asking for one result or workspace answers what filtering every row would.
-func TestARelationReadsOnlyWhatIsAsked(t *testing.T) {
+// A statement that asks for a value of any column gets every row that has it, so a
+// row that is listed can also be looked up and joined on.
+func TestEveryListedRowIsFoundByItsColumns(t *testing.T) {
+	h := newHost(t)
+	base, child, rival := h.hire(t, "base"), h.hire(t, "child"), h.hire(t, "rival")
+	h.round(t, base, nil, h.finish)
+	h.round(t, child, base, h.finish)
+	for _, w := range []*hired{rival, h.hire(t, "other")} {
+		h.start(t, w, nil)
+		write(t, h.edit(t, w, "root-a", "main.go"), "package main // "+w.session+"\n")
+		h.finish(t, w)
+	}
+	found := map[recordrelations.Name]bool{}
+	for actor, sessionID := range map[string]string{
+		"coordinator": coordinator, "worker built on another": child.session, "worker with a rival": rival.session,
+		"worker without a workspace": h.hire(t, "waiting").session,
+	} {
+		readers := h.readers(sessionID)
+		for _, relation := range recordrelations.All() {
+			if len(relation.Requires) > 0 {
+				continue
+			}
+			all, _, err := readers.Read(t.Context(), relation.Name, recordrelations.Request{})
+			if errors.Is(err, recordrelations.ErrNoReader) {
+				continue
+			}
+			testutil.FailErr(t, "read "+string(relation.Name), err)
+			found[relation.Name] = found[relation.Name] || len(all) > 0
+			for at, column := range relation.Columns {
+				for _, row := range all {
+					if row[at] == nil {
+						continue
+					}
+					got, _, err := readers.Read(t.Context(), relation.Name, recordrelations.Request{Equal: map[string]any{column: row[at]}})
+					testutil.FailErr(t, "look up in "+string(relation.Name), err)
+					other := func(r []any) bool { return r[at] != row[at] }
+					if want, got := slices.DeleteFunc(slices.Clone(all), other), slices.DeleteFunc(got, other); !reflect.DeepEqual(got, want) {
+						t.Errorf("%s: %s with %s = %v reads %v, want %v", actor, relation.Name, column, row[at], got, want)
+					}
+				}
+			}
+		}
+	}
+	for name, seen := range found {
+		if !seen {
+			t.Errorf("no actor has a row of %s", name)
+		}
+	}
+	if len(found) == 0 {
+		t.Error("no relation was read")
+	}
+}
+
+// A statement about one result does not read another.
+func TestAStatementReadsOnlyTheResultItNames(t *testing.T) {
 	h := newHost(t)
 	base, child := h.hire(t, "base"), h.hire(t, "child")
 	h.round(t, base, nil, h.finish)
 	h.round(t, child, base, h.finish)
-	readers := h.readers(coordinator)
-	sameWhenAsked(t, readers.OverlayPaths, "overlay_id", func(r recordrelations.OverlayPathsRow) string { return r.OverlayId })
-	sameWhenAsked(t, readers.PromotionOrder, "overlay_id", func(r recordrelations.PromotionOrderRow) string { return r.OverlayId })
-	sameWhenAsked(t, readers.OverlayConflicts, "overlay_id", func(r recordrelations.OverlayConflictsRow) string { return r.OverlayId })
-	sameWhenAsked(t, readers.Workspaces, "workspace_id", func(r recordrelations.WorkspacesRow) string { return r.WorkspaceId })
-	own := h.readers(child.session)
-	sameWhenAsked(t, own.IncludedResults, "workspace_id", func(r recordrelations.IncludedResultsRow) string { return r.WorkspaceId })
-
-	// An unread result is not read for a statement about another.
 	unread := h.source
 	failing := base.task.ID
 	unread.Roots = func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {
@@ -613,20 +657,4 @@ func TestARelationReadsOnlyWhatIsAsked(t *testing.T) {
 	resultrelations.Bind(&readersOfOne, unread, recordrelations.Topology{SessionID: coordinator})
 	_, _, err := readersOfOne.OverlayPaths(t.Context(), recordrelations.Request{Equal: map[string]any{"overlay_id": h.handle(t, child)}})
 	testutil.FailErr(t, "read one result", err)
-}
-
-func sameWhenAsked[Row any](t *testing.T, read func(context.Context, recordrelations.Request) ([]Row, []recordrelations.Incomplete, error), column string, key func(Row) string) {
-	t.Helper()
-	all := rows(t, read)
-	if len(all) == 0 {
-		t.Fatalf("%T has no rows to compare", all)
-	}
-	for _, row := range append(slices.Clone(all), *new(Row)) {
-		want := slices.DeleteFunc(slices.Clone(all), func(r Row) bool { return key(r) != key(row) })
-		got, _, err := read(t.Context(), recordrelations.Request{Equal: map[string]any{column: key(row)}})
-		testutil.FailErr(t, "read filtered relation", err)
-		if len(got) != len(want) || len(got) > 0 && !reflect.DeepEqual(got, want) {
-			t.Fatalf("%s = %q reads %+v, want %+v", column, key(row), got, want)
-		}
-	}
 }
