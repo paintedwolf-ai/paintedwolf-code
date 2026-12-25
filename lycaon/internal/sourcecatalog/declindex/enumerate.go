@@ -172,8 +172,8 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	}
 
 	proof := currentProof(ctx, req, cleanIdx)
-	if seq, owed, ok := store.matchesCoverage(proof, meta, req); ok {
-		return m.enumerateCovered(ctx, db, store, req, extractor, parserVersion, cleanIdx, proof, meta, seq, owed, subtree, drafts, draftPaths)
+	if seq, snapshotID, owed, ok := store.matchesCoverage(proof, meta, req); ok {
+		return m.enumerateCovered(ctx, db, store, req, extractor, parserVersion, cleanIdx, proof, meta, seq, snapshotID, owed, subtree, drafts, draftPaths)
 	}
 	// Without a clean catalog only a tree walk can list the files, and a
 	// warm-only caller asked for what the store already proves.
@@ -694,6 +694,7 @@ func (m *Manager) enumerateCovered(
 	proof coverageProof,
 	meta metaRecord,
 	seq uint64,
+	snapshotID uint64,
 	owed []string,
 	subtree string,
 	drafts map[string][]byte,
@@ -798,9 +799,7 @@ func (m *Manager) enumerateCovered(
 			resolvedPaths = append(resolvedPaths, f.Path)
 		}
 	}
-	if currentProof(ctx, req, cleanIdx) == proof && !m.isRootFenced(req.ProjectID, store.rootPath) {
-		store.updateCoverageOwed(proof, seq, revision, resolvedPaths)
-	}
+	store.updateCoverageOwed(snapshotID, seq, revision, resolvedPaths)
 
 	reused := max(0, totalFiles-len(draftPaths)-len(resolvedPaths))
 	res, err := finalizeResult(
@@ -810,7 +809,10 @@ func (m *Manager) enumerateCovered(
 	if err != nil {
 		return res, err
 	}
-	if currentProof(ctx, req, cleanIdx) != proof || m.isRootFenced(req.ProjectID, store.rootPath) || store.hasDirtyAfter(seq) {
+	updatedMeta := meta
+	updatedMeta.revision = revision
+	updatedMeta.totalFiles = totalFiles
+	if !m.revalidateCoverage(ctx, db, store, req, cleanIdx, proof, updatedMeta, seq) {
 		if err := ctx.Err(); err != nil {
 			return DeclarationResult{}, err
 		}
@@ -825,6 +827,6 @@ func (m *Manager) revalidateCoverage(ctx context.Context, db *sql.DB, store *Sto
 		currentProof(ctx, req, idx) != proof || m.isRootFenced(req.ProjectID, store.rootPath) {
 		return false
 	}
-	verified, _, ok := store.matchesCoverage(proof, current, req)
+	verified, _, _, ok := store.matchesCoverage(proof, current, req)
 	return ok && verified == seq
 }

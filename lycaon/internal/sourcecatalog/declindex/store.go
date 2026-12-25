@@ -388,6 +388,7 @@ type Store struct {
 	warming         bool
 	warmDone        chan struct{}
 	warmCancel      context.CancelFunc
+	coverageID      uint64
 	coverage        *coverageSnapshot
 }
 
@@ -561,6 +562,7 @@ func currentProof(ctx context.Context, req Query, idx CleanIndex) coverageProof 
 func (p coverageProof) valid() bool { return p.catalog || p.watch.Valid }
 
 type coverageSnapshot struct {
+	id            uint64
 	proof         coverageProof
 	parserVersion string
 	revision      uint64
@@ -581,12 +583,6 @@ func (s *Store) hasDirtyAfterLocked(verifiedSeq uint64) bool {
 	return false
 }
 
-func (s *Store) hasDirtyAfter(verifiedSeq uint64) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.retired || s.hasDirtyAfterLocked(verifiedSeq)
-}
-
 func (s *Store) recordCoverage(ws coverageSnapshot) {
 	if len(ws.owedReads) > 0 {
 		owed := slices.Clone(ws.owedReads)
@@ -600,27 +596,29 @@ func (s *Store) recordCoverage(ws coverageSnapshot) {
 	if s.retired || s.hasDirtyAfterLocked(ws.verifiedSeq) {
 		return
 	}
+	s.coverageID++
+	ws.id = s.coverageID
 	// Independent scopes do not prove their union.
 	s.coverage = &ws
 }
 
-func (s *Store) matchesCoverage(proof coverageProof, meta metaRecord, req Query) (uint64, []string, bool) {
+func (s *Store) matchesCoverage(proof coverageProof, meta metaRecord, req Query) (uint64, uint64, []string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ws := s.coverage
 	if s.retired || ws == nil || !proof.valid() || ws.proof != proof ||
 		ws.parserVersion != meta.parserVersion || ws.revision != meta.revision ||
 		req.Scope.Mask()&^ws.verifiedScope != 0 || s.hasDirtyAfterLocked(ws.verifiedSeq) {
-		return 0, nil, false
+		return 0, 0, nil, false
 	}
-	return ws.verifiedSeq, slices.Clone(ws.owedReads), true
+	return ws.verifiedSeq, ws.id, slices.Clone(ws.owedReads), true
 }
 
-func (s *Store) updateCoverageOwed(proof coverageProof, verifiedSeq, newRevision uint64, resolvedPaths []string) {
+func (s *Store) updateCoverageOwed(snapshotID, verifiedSeq, newRevision uint64, resolvedPaths []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ws := s.coverage
-	if s.retired || ws == nil || ws.proof != proof || ws.verifiedSeq != verifiedSeq || s.hasDirtyAfterLocked(verifiedSeq) {
+	if s.retired || ws == nil || ws.id != snapshotID || ws.verifiedSeq != verifiedSeq || s.hasDirtyAfterLocked(verifiedSeq) {
 		return
 	}
 	if newRevision > ws.revision {
