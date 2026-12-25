@@ -79,9 +79,9 @@ func TestSummarizeIndexedPagesCoverWideDirectory(t *testing.T) {
 	tool.Caps.Gather.MaxBytes = 1024
 	tool.Catalog = sourcecatalog.New()
 	seen := map[string]bool{}
-	args := map[string]any{"path": ".", "task": "item"}
+	args := SummarizeRequest{Path: ".", Task: "item"}
 	for page := 0; page < 20; page++ {
-		raw, err := tool.Run(t.Context(), args, nativefixture.Context(dir))
+		raw, err := briefingJSON(t.Context(), tool, args, nativefixture.Context(dir))
 		testutil.FailErr(t, "summarize indexed page", err)
 		res := decodeSummarizeResponse(t, raw)
 		if !res.Coverage.Complete || res.Coverage.FilesTotal != 93 || res.Coverage.ChildrenTotal != 93 {
@@ -99,7 +99,7 @@ func TestSummarizeIndexedPagesCoverWideDirectory(t *testing.T) {
 		if res.Coverage.NextCursor == "" {
 			break
 		}
-		args = map[string]any{"path": ".", "task": "item", "cursor": res.Coverage.NextCursor}
+		args = SummarizeRequest{Path: ".", Task: "item", Cursor: res.Coverage.NextCursor}
 	}
 	if len(seen) != 93 {
 		t.Fatalf("represented %d unique files, want 93", len(seen))
@@ -118,7 +118,7 @@ func TestSummarizeTaskFindsBranchOutsideFirstCatalogPage(t *testing.T) {
 	_ = observed
 	tool.Caps.Pack.SubtreeFanoutMax = 8
 	tool.Caps.Gather.MetadataNodes = 64
-	raw, err := tool.Run(t.Context(), map[string]any{"path": ".", "task": "authorization permissions"}, nativefixture.Context(dir))
+	raw, err := briefingJSON(t.Context(), tool, SummarizeRequest{Task: "authorization permissions", Path: "."}, nativefixture.Context(dir))
 	testutil.FailErr(t, "summarize relevant branch", err)
 	res := decodeSummarizeResponse(t, raw)
 	if res.Coverage.FilesTotal != 101 {
@@ -146,17 +146,17 @@ func TestSummarizeCursorRejectsChangedGenerationAndTask(t *testing.T) {
 	_ = observed
 	tool.Catalog = sourcecatalog.New()
 	tool.Caps.Pack.SubtreeFanoutMax = 4
-	raw, err := tool.Run(t.Context(), map[string]any{"path": ".", "task": "original"}, nativefixture.Context(dir))
+	raw, err := briefingJSON(t.Context(), tool, SummarizeRequest{Task: "original", Path: "."}, nativefixture.Context(dir))
 	testutil.FailErr(t, "first page", err)
 	cursor := decodeSummarizeResponse(t, raw).Coverage.NextCursor
 	if cursor == "" {
 		t.Fatal("missing continuation")
 	}
-	_, err = tool.Run(t.Context(), map[string]any{"path": ".", "task": "changed", "cursor": cursor}, nativefixture.Context(dir))
+	_, err = briefingJSON(t.Context(), tool, SummarizeRequest{Task: "changed", Path: ".", Cursor: cursor}, nativefixture.Context(dir))
 	assertSummarizeReject(t, err, "SUMMARIZE_CURSOR_STALE")
 	writeFile(t, dir, "file-00.go", "package sample\nfunc Changed() {}\n")
 	tool.Catalog.InvalidateRoot(dir, "file-00.go")
-	_, err = tool.Run(t.Context(), map[string]any{"path": ".", "task": "original", "cursor": cursor}, nativefixture.Context(dir))
+	_, err = briefingJSON(t.Context(), tool, SummarizeRequest{Task: "original", Path: ".", Cursor: cursor}, nativefixture.Context(dir))
 	assertSummarizeReject(t, err, "SUMMARIZE_CURSOR_STALE")
 }
 
@@ -233,9 +233,9 @@ func TestSummarizePatternDetailBudgetProducesContinuation(t *testing.T) {
 	tool.Caps.Gather.MaxBytes = 128
 	tool.Caps.Gather.FileReadBytes = 128
 	seen := map[string]bool{}
-	args := map[string]any{"path": ".", "pattern": "Needle"}
+	args := SummarizeRequest{Path: ".", Pattern: "Needle"}
 	for page := range 3 {
-		raw, err := tool.Run(t.Context(), args, nativefixture.Context(dir))
+		raw, err := briefingJSON(t.Context(), tool, args, nativefixture.Context(dir))
 		testutil.FailErr(t, "bounded pattern page", err)
 		res := decodeSummarizeResponse(t, raw)
 		if res.Coverage.MatchesObserved != page+1 || observed.Orchestration.Curator.SourceBytesRead > 128 {
@@ -247,7 +247,7 @@ func TestSummarizePatternDetailBudgetProducesContinuation(t *testing.T) {
 		if res.Coverage.NextCursor == "" {
 			break
 		}
-		args = map[string]any{"path": ".", "pattern": "Needle", "cursor": res.Coverage.NextCursor}
+		args = SummarizeRequest{Path: ".", Pattern: "Needle", Cursor: res.Coverage.NextCursor}
 	}
 	if len(seen) != 3 {
 		t.Fatalf("pattern detail visited %d files", len(seen))

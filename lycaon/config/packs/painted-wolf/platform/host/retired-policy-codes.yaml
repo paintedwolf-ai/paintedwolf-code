@@ -21,19 +21,25 @@ retired_codes:
   BANNER_TASK_QUEUED: {ui_visibility: normal, successors: [COORDINATOR_WORKER_IN_FLIGHT]}
   BANNER_WORKER_INFLIGHT_ROSTER: {ui_visibility: normal, successors: [COORDINATOR_WORKER_IN_FLIGHT]}
   BOARD_EMPTY_SKIP_TO_VERIFY: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.board_empty_skip_to_verify, version: 1}}
+  CHMOD_BULK_DENIED: {ui_visibility: benign, successors: [COMMAND_LIMIT_EXCEEDED]}
+  CHOWN_BULK_DENIED: {ui_visibility: benign, successors: [COMMAND_LIMIT_EXCEEDED]}
+  CHOWN_RECURSIVE_DENIED: {ui_visibility: benign, successors: [COMMAND_OPTION_UNSUPPORTED]}
   COMMAND_OUTPUT_READ_UNAVAILABLE: {ui_visibility: benign, successors: [SESSION_OUTPUT_UNAVAILABLE]}
   COORDINATOR_CLOSEOUT_ENVELOPE_ONLY: {ui_visibility: benign, successors: [COORDINATOR_CLOSEOUT_NO_ANSWER]}
   COORDINATOR_DELEGATE_DISPATCH_USE_TASK: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
+  COPY_BULK_DENIED: {ui_visibility: benign, successors: [COMMAND_LIMIT_EXCEEDED]}
   DECISION_JOB_ID_MISMATCH: {ui_visibility: benign, successors: [DECISION_CHANGED]}
   DECISION_SESSION_MISMATCH: {ui_visibility: benign, successors: [WORKER_NAME_UNKNOWN]}
   DELEGATE_DISPATCH_LEG_NOT_PENDING: {ui_visibility: benign, successors: [INSTRUCT_WORKER_CLOSED, INSTRUCT_WORKER_ASKING]}
   DELEGATE_DISPATCH_LEG_REQUIRED: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
+  DELETE_BULK_DENIED: {ui_visibility: benign, successors: [COMMAND_LIMIT_EXCEEDED]}
   DIFF_FILE_TOO_LARGE: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.diff_file_too_large, version: 1}}
   FIND_OVERFLOW_NARROW: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.find_overflow_narrow, version: 1}}
   GIT_OPERATION_FAILED: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.git_operation_failed, version: 1}}
   GREP_DEADLINE_EXCEEDED: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.grep_deadline_exceeded, version: 1}}
   GREP_SCOPE_REQUIRED: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.grep_scope_required, version: 1}}
   HTTP_REQUEST_RESPONSE_PATH_DENIED: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.http_request_response_path_denied, version: 1}}
+  MOVE_BULK_DENIED: {ui_visibility: benign, successors: [COMMAND_LIMIT_EXCEEDED]}
   PROGRESS_NESTED_LINE: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
   PROGRESS_TOO_MANY_LINES: {ui_visibility: benign, successors: [PROGRESS_TOO_MANY_ROWS]}
   READ_OFFSET_BEYOND_EOF: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.read_offset_beyond_eof, version: 1}}

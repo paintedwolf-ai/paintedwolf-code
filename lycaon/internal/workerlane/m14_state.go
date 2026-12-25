@@ -12,7 +12,7 @@ import (
 
 // JobLookup reads a job's promotion state.
 type JobLookup interface {
-	Get(jobID string) (*api.WorkerTask, bool)
+	ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error)
 }
 
 // M14State reads lane readiness from branch claim state and landing state from
@@ -25,17 +25,14 @@ type M14State struct {
 
 // NewM14State reads branch state from the workspace package.
 func NewM14State(jobs JobLookup) M14State {
-	return M14State{Jobs: jobs, BranchState: func(root string) (claim.WorkspaceStateSnapshot, bool) {
-		snap, _, ok := workspace.BranchWorkspaceState(root)
-		return snap, ok
-	}}
+	return M14State{Jobs: jobs, BranchState: workspace.BranchWorkspaceState}
 }
 
 // PromotionUnsettled reports a landing still applying or rebasing.
-func (s M14State) PromotionUnsettled(_ context.Context, jobID string) (bool, error) {
-	task, ok := s.Jobs.Get(strings.TrimSpace(jobID))
-	if !ok || task == nil {
-		return false, nil
+func (s M14State) PromotionUnsettled(ctx context.Context, jobID string) (bool, error) {
+	task, ok, err := s.Jobs.ReadTask(ctx, strings.TrimSpace(jobID))
+	if err != nil || !ok {
+		return false, err
 	}
 	switch task.MergeStatus {
 	case api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing:
@@ -48,14 +45,13 @@ func (s M14State) PromotionUnsettled(_ context.Context, jobID string) (bool, err
 	}
 }
 
-// Readiness reports a lane that needs recovery or still runs commands.
-func (s M14State) Readiness(_ context.Context, root string) (bool, bool, error) {
+// Readiness reports a lane that needs recovery.
+func (s M14State) Readiness(_ context.Context, root string) (bool, error) {
 	snap, ok := s.BranchState(root)
 	if !ok {
-		return false, false, nil
+		return false, nil
 	}
-	recovery := snap.Readiness == claim.StateRecoveryRequired || snap.Readiness == claim.StateFailedPreparation
-	return recovery, snap.Command == claim.CommandRunning, nil
+	return snap.Readiness == claim.StateRecoveryRequired || snap.Readiness == claim.StateFailedPreparation, nil
 }
 
 var _ LaneState = M14State{}

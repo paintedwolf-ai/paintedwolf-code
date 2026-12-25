@@ -30,6 +30,7 @@ const (
 	VerifyDetectFileName      = "verify-detect.json"
 	ScratchDirName            = "scratch"
 	SessionOutputDirName      = "session-output"
+	SessionDatabaseDirName    = "session-databases"
 	// ProgramTempDirName is the folder inside session scratch that programs
 	// receive as TMPDIR.
 	ProgramTempDirName = ".tmp"
@@ -146,6 +147,9 @@ func ProjectCheckpointDir(checkpointRoot, projectDir string) string {
 
 // ActionWorkRootUnder holds private staging directories for active tool invocations.
 func ActionWorkRootUnder(stateRoot string) string { return filepath.Join(stateRoot, "action-work") }
+
+// ActionWorkPrefix starts the name of every directory in ActionWorkRootUnder.
+const ActionWorkPrefix = "action-"
 
 // ScratchRootUnder returns the parent of every session's scratch folder. Only
 // the engine writes it, so no agent can replace another session's folder.

@@ -70,21 +70,18 @@ func seedValidPlanContent(t *testing.T, blueprintMgr *blueprint.Manager, bluepri
 
 func registryDepsForTests(mgr *workflow.RunManager, blueprintMgr *blueprint.Manager, base conditions.RegistryDeps) conditions.RegistryDeps {
 	if blueprintMgr != nil {
-		base.BlueprintGet = func(ctx context.Context, path string) (*api.Blueprint, error) {
-			return blueprintMgr.Get(ctx, testdbseed.DefaultProjectID, path)
-		}
 		base.BlueprintContent = func(_ context.Context, projectDir, relPath string) (string, error) {
 			return workflowblueprintfiles.ReadBlueprintFile(projectDir, relPath)
 		}
 	}
 	if base.ChildRunStatus == nil && mgr != nil && mgr.Store != nil {
 		store := mgr.Store
-		base.ChildRunStatus = func(parentRunID string) (string, bool) {
-			child, err := store.Runs.LatestChildByParentRunID(context.Background(), parentRunID)
+		base.ChildRunStatus = func(ctx context.Context, parentRunID string) (string, error) {
+			child, err := store.Runs.LatestChildByParentRunID(ctx, parentRunID)
 			if err != nil || child == nil || !child.Status.IsTerminal() {
-				return "", false
+				return "", err
 			}
-			return string(child.Status), true
+			return string(child.Status), nil
 		}
 	}
 	return base

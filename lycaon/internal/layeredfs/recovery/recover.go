@@ -37,20 +37,6 @@ type RecoveryResult struct {
 	SettledMount        MountSettlementReceipt
 }
 
-// RebuildAdapterRequest specifies switching a worker view to a new Adapter without relabeling live mounts
-// or discarding working data.
-type RebuildAdapterRequest struct {
-	WorkerID            string
-	CurrentView         *adapter.PreparedView
-	CurrentAdapter      adapter.Adapter
-	TargetAdapter       adapter.Adapter
-	NewViewID           string
-	PrepareReq          adapter.PrepareRequest
-	CheckpointID        string
-	Publisher           *checkpoint.Publisher
-	CaptureBeforeSwitch bool
-}
-
 // RecoverWorkerView validates worker identity and journal state and settles any surviving same-boot
 // processes and mounts belonging to this worker. A mounted view whose engine exited in this boot
 // resumes its working storage; otherwise incomplete working data is salvaged and a fresh view is
@@ -165,87 +151,4 @@ func finishRecovery(
 		SettledProcesses:     procReceipt,
 		SettledMount:         mountReceipt,
 	}, nil
-}
-
-// RebuildWithAdapter reconstructs validated checkpoint state on TargetAdapter before becoming ready,
-// never relabeling a live mount or discarding unsealed working data.
-func (c *Coordinator) RebuildWithAdapter(ctx context.Context, req RebuildAdapterRequest) (*adapter.PreparedView, error) {
-	return rebuildWithAdapter(ctx, c, req)
-}
-
-func rebuildWithAdapter(ctx context.Context, c *Coordinator, req RebuildAdapterRequest) (*adapter.PreparedView, error) {
-	if req.TargetAdapter == nil || req.WorkerID == "" {
-		return nil, fmt.Errorf("recovery: WorkerID and TargetAdapter are required")
-	}
-	j, err := c.LoadWorkerJournal(req.WorkerID)
-	if err != nil {
-		return nil, err
-	}
-	cpID := req.CheckpointID
-	if cpID == "" {
-		cpID = j.LastPublishedCheckpointID
-	}
-
-	if req.CurrentView != nil {
-		if req.CurrentView.ViewID == req.NewViewID || (req.PrepareReq.ViewID != "" && req.PrepareReq.ViewID == req.CurrentView.ViewID) {
-			return nil, fmt.Errorf("%w: adapter switch must prepare a new view, not relabel live view %s", ErrActiveUnsealedWork, req.CurrentView.ViewID)
-		}
-		if req.CaptureBeforeSwitch && req.Publisher != nil {
-			pubRes, pErr := req.Publisher.Publish(ctx, checkpoint.PublishRequest{
-				Trigger: checkpoint.TriggerExplicitCapture,
-			})
-			if pErr != nil {
-				return nil, pErr
-			}
-			cpID = pubRes.Manifest.CheckpointID
-			j.LastPublishedCheckpointID = cpID
-			if err := c.SaveWorkerJournal(j); err != nil {
-				return nil, err
-			}
-		} else if cpID != "" {
-			if m, vErr := c.VerifyCheckpointReconstructible(ctx, cpID); vErr == nil {
-				if hasUnsealedMutationsBeyondCheckpoint(req.CurrentView.BackingDir, m) {
-					return nil, fmt.Errorf("%w: view %s has unsealed working mutations beyond %s",
-						ErrActiveUnsealedWork, req.CurrentView.ViewID, cpID)
-				}
-			}
-		} else {
-			return nil, fmt.Errorf("%w: no checkpoint available to rebuild view %s", ErrNoValidCheckpoint, req.CurrentView.ViewID)
-		}
-	}
-
-	manifest, err := c.VerifyCheckpointReconstructible(ctx, cpID)
-	if err != nil {
-		return nil, err
-	}
-
-	newView, err := reconstructViewFromManifest(ctx, c, req.WorkerID, req.NewViewID, req.TargetAdapter, req.PrepareReq, manifest)
-	if err != nil {
-		return nil, err
-	}
-
-	if req.CurrentView != nil && req.CurrentAdapter != nil {
-		relReceipt, rErr := req.CurrentAdapter.Release(ctx, req.CurrentView.ViewID)
-		if rErr != nil || !relReceipt.Settled {
-			_, _ = req.TargetAdapter.Release(ctx, newView.ViewID)
-			return nil, &UnresolvedSettlementError{
-				WorkerID:        req.WorkerID,
-				ViewID:          req.CurrentView.ViewID,
-				MountBusy:       !relReceipt.Settled,
-				Reason:          "previous adapter view failed to settle during adapter switch",
-				RetainedCustody: true,
-				Cause:           rErr,
-			}
-		}
-		if err := forgetSettledView(c, req.WorkerID, req.CurrentView.ViewID); err != nil {
-			return nil, err
-		}
-	}
-
-	j.ViewID = newView.ViewID
-	j.AdapterID = req.TargetAdapter.ID()
-	if err := c.SaveWorkerJournal(j); err != nil {
-		return nil, err
-	}
-	return newView, nil
 }

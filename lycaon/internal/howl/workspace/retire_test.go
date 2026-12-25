@@ -1,0 +1,120 @@
+package workspace
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"path/filepath"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+type retirementInventory struct{ Inventory }
+
+func (r retirementInventory) WithInventory(_ context.Context, visit func(Inventory) error) error {
+	return visit(r.Inventory)
+}
+
+func TestDirectoryRetirement(t *testing.T) {
+	for _, state := range []string{"idle", "capture", "guard", "leases"} {
+		t.Run(state, func(t *testing.T) {
+			ctx := t.Context()
+			d := NewDirectory(t.TempDir(), nil)
+			t.Cleanup(func() { testutil.FailErr(t, "close retired directory", d.Close()) })
+			r := retirementInventory{Inventory{
+				Scope: Scope{Project: "project", Session: "chat", Actor: "coordinator"},
+				Roots: []Root{{ID: "one", Label: "One", Authority: "v1", Visible: true}},
+			}}
+			f, err := d.Capture(ctx, r, r.Scope)
+			testutil.FailErr(t, "capture", err)
+			db := d.ledger.db
+			testutil.FailErr(t, "check live ledger", db.PingContext(ctx))
+			retireBusy := func() error {
+				if !errors.Is(d.Close(), ErrBusy) {
+					t.Fatal("clear crossed active work")
+				}
+				testutil.FailErr(t, "retire", d.Retire())
+				testutil.FailErr(t, "repeat retirement", d.Retire())
+				if !errors.Is(d.Close(), ErrBusy) {
+					t.Fatal("retirement permitted premature backing removal")
+				}
+				return db.PingContext(ctx)
+			}
+			switch state {
+			case "idle":
+				testutil.FailErr(t, "retire", d.Retire())
+			case "capture":
+				r.Reserve = func(string) error { return retireBusy() }
+				_, err = d.Capture(ctx, r, r.Scope)
+				testutil.FailErr(t, "drain capture", err)
+			case "guard":
+				testutil.FailErr(t, "drain callback", f.Guard(ctx, []string{f.entries[0].Key}, retireBusy))
+			case "leases":
+				first, err := d.pin(ctx, false)
+				testutil.FailErr(t, "first hold", err)
+				last, err := d.pin(ctx, false)
+				testutil.FailErr(t, "second hold", err)
+				testutil.FailErr(t, "hold ledger", retireBusy())
+				first()
+				testutil.FailErr(t, "remaining hold", db.PingContext(ctx))
+				if _, err := f.Visible(ctx); !errors.Is(err, ErrUnavailable) {
+					t.Fatalf("reused retiring frame: %v", err)
+				}
+				last()
+			}
+			if db.PingContext(ctx) == nil {
+				t.Fatal("last release retained the SQL pool")
+			}
+			if _, err := f.Visible(ctx); !errors.Is(err, ErrUnavailable) {
+				t.Fatalf("reused retired frame: %v", err)
+			}
+			if _, err := d.Capture(ctx, r, r.Scope); !errors.Is(err, ErrUnavailable) {
+				t.Fatalf("reopened retired directory: %v", err)
+			}
+			testutil.FailErr(t, "repeat retirement", d.Retire())
+		})
+	}
+}
+
+type failedReleaseConnector struct {
+	failure error
+}
+type failedReleaseConn struct {
+	driver.Conn
+	failure error
+}
+
+func (c failedReleaseConnector) Driver() driver.Driver { return nil }
+func (c failedReleaseConnector) Connect(context.Context) (driver.Conn, error) {
+	return failedReleaseConn{failure: c.failure}, nil
+}
+func (c failedReleaseConn) Close() error { return c.failure }
+
+func TestDirectoryRetirementFailureIsSticky(t *testing.T) {
+	for _, deferred := range []bool{false, true} {
+		failure := errors.New("pool close failed")
+		db := sql.OpenDB(failedReleaseConnector{failure: failure})
+		testutil.FailErr(t, "open test pool", db.PingContext(t.Context()))
+		d := NewDirectory(filepath.Join(t.TempDir(), "unused"), nil)
+		d.ledger = &Ledger{db: db}
+		if deferred {
+			unpin, err := d.pin(t.Context(), false)
+			testutil.FailErr(t, "pin", err)
+			testutil.FailErr(t, "defer retirement", d.Retire())
+			if err := d.Close(); !errors.Is(err, ErrBusy) {
+				t.Fatal("removed held ledger", err)
+			}
+			unpin()
+		}
+		for _, closePool := range []func() error{d.Retire, d.Close, d.Retire, d.Close} {
+			if err := closePool(); !errors.Is(err, failure) {
+				t.Fatalf("lost release failure (deferred=%v): %v", deferred, err)
+			}
+		}
+		if _, err := d.pin(t.Context(), false); !errors.Is(err, ErrUnavailable) {
+			t.Fatal("reopened failed store", err)
+		}
+	}
+}

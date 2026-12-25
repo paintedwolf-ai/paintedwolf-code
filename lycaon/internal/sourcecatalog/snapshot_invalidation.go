@@ -54,23 +54,28 @@ func (c *Catalog) InvalidateRootChange(rootPath string, contentPaths []string, s
 		return
 	}
 	c.invalidateRootStructure(rootPath, structural)
-	c.observeRecords(rootPath)
+	c.adoptEpoch(rootPath)
 }
 
-// observeEpoch classifies an epoch advance that left rootPath's tree unchanged.
-func (c *Catalog) observeEpoch(rootPath string) {
+// adoptEpoch takes over rootPath's current epoch for each generation with
+// nothing pending. While a change that may touch it is on its way, a
+// generation keeps its epoch; the end of the delivery calls again.
+func (c *Catalog) adoptEpoch(rootPath string) {
 	rootPath = cleanAbs(rootPath)
 	if c == nil || rootPath == "" {
 		return
 	}
 	c.observeRecords(rootPath)
-	c.Trees.observeTreeEpoch(rootPath)
+	c.Trees.adoptTreeEpoch(rootPath)
 }
 
 // observeRecords marks rootPath's current epoch classified. A generation with
 // nothing pending adopts it, so a change that left the tree alone costs no walk.
 func (c *Catalog) observeRecords(rootPath string) {
 	epoch := repochange.CurrentEpoch(rootPath)
+	if repochange.Delivering(rootPath, rootPath) {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, rec := range c.records {
@@ -79,7 +84,7 @@ func (c *Catalog) observeRecords(rootPath string) {
 				continue
 			}
 			rec.observed = epoch
-			if _, pinned := rec.snapshot.Epochs[root.ID]; pinned && !rec.building && !rec.stale {
+			if _, pinned := rec.snapshot.Epochs[root.ID]; pinned && rec.build == nil && !rec.stale {
 				rec.snapshot = rec.snapshot.pinnedAt(root.ID, epoch)
 			}
 			break
@@ -103,9 +108,7 @@ func (c *Catalog) invalidateRootStructure(rootPath string, structural repochange
 	}
 	if len(structural.Paths) > 0 {
 		c.Trees.invalidateTrees(rootPath, structural.Paths, structural.Through)
-		return
 	}
-	c.Trees.observeTreeEpoch(rootPath)
 }
 
 // requestReconcile asks for root's next generation. A full request re-walks
@@ -151,7 +154,7 @@ func (c *Catalog) markRootStale(rootPath string, advanceRevision bool, paths ...
 				// Unobserved descendants do not invalidate this generation. A walk
 				// in flight keeps every path: its boundaries are not known yet.
 				observed := changed
-				if !rec.building {
+				if rec.build == nil {
 					observed = rec.snapshot.observedChanges(root, changed)
 				}
 				if len(observed) == 0 {
@@ -232,7 +235,7 @@ func (c *Catalog) evictOldestLocked(keep string, filter poolFilter) bool {
 	var oldestKey string
 	var oldest time.Time
 	for key, rec := range c.records {
-		if key == keep || rec.building {
+		if key == keep || rec.build != nil {
 			continue
 		}
 		if filter.match && rec.scoped != filter.scoped {
@@ -280,7 +283,7 @@ func treeStoreEvictableLocked(store projectionStore) bool {
 		return false
 	}
 	if index, ok := store.(*indexStore); ok {
-		if index.holders > 0 || index.navigation.Active() || len(index.pins.held) > 0 || index.checkpoint.Active() || index.projections > 0 {
+		if index.holders > 0 || index.navigation.Active() || len(index.pins.held) > 0 || index.checkpoint.Active() || index.overlays > 0 {
 			return false
 		}
 	}

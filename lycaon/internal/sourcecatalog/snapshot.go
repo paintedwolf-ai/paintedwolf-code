@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/gitrepo"
@@ -177,47 +176,6 @@ func (s Snapshot) Entry(rootID, rel string) (Entry, bool) {
 	return Entry{}, false
 }
 
-// Snapshot returns a ready generation, joining an in-flight build when needed.
-func (c *Catalog) Snapshot(ctx context.Context, projectID string, roots []Root) (Snapshot, error) {
-	return c.snapshot(ctx, projectID, roots, rebuildAlways)
-}
-
-// snapshot returns a ready generation under the given rebuild policy.
-func (c *Catalog) snapshot(ctx context.Context, projectID string, roots []Root, policy rebuildPolicy) (Snapshot, error) {
-	if c == nil {
-		return Snapshot{}, errors.New("source catalog is nil")
-	}
-	cleaned, err := cleanRoots(roots)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	type result struct {
-		snapshot Snapshot
-		err      error
-	}
-	results := make([]result, len(cleaned))
-	var wg sync.WaitGroup
-	for i, root := range cleaned {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			results[i].snapshot, results[i].err = c.snapshotRoot(ctx, projectID, root, policy)
-		}()
-	}
-	wg.Wait()
-	parts := make([]Snapshot, 0, len(results))
-	for _, result := range results {
-		if result.err != nil {
-			return combineSnapshots(cleaned, parts), result.err
-		}
-		parts = append(parts, result.snapshot)
-	}
-	if len(parts) == 1 {
-		return parts[0], nil
-	}
-	return combineSnapshots(cleaned, parts), nil
-}
-
 // observedChanges drops the changed paths that fall below a boundary of the
 // generation. Paths the generation cannot place are kept.
 func (s Snapshot) observedChanges(root Root, paths []string) []string {
@@ -319,7 +277,7 @@ func buildSnapshot(ctx context.Context, roots []Root, policy walkPolicy) (Snapsh
 			if repochange.IsPrivatePath(item.Abs) {
 				return sandbox.SurveySkipDir, nil
 			}
-			if err := nextMetadataEntry(ctx); err != nil {
+			if err := nextMetadataEntry(ctx, item.Abs); err != nil {
 				return sandbox.SurveyStop, err
 			}
 			info, infoErr := item.DirEntry.Info()

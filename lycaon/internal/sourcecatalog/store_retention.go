@@ -14,6 +14,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 )
 
 // treeTouchInterval bounds how often an open stamps last use on the file.
@@ -190,6 +192,7 @@ func (c *TreeStores) ClearTreeStores(ctx context.Context, clearStorage func() er
 	c.mu.Lock()
 	c.trees = nil
 	c.mu.Unlock()
+	c.clearDeclarationStores(ctx)
 	if clearStorage == nil {
 		return nil
 	}
@@ -215,6 +218,7 @@ func (c *TreeStores) ReleaseTreeRoot(ctx context.Context, rootPath string) error
 	retirement := c.beginRootRetirement("", rootPath)
 	c.treeLifecycle.Unlock()
 	defer c.closeGate(gate)
+	c.releaseDeclarationRoot(ctx, rootPath)
 	return retirement.finish(ctx)
 }
 
@@ -393,6 +397,7 @@ func (c *TreeStores) SuspendProjectStores(projectID string) {
 	}
 	var closes deferredCloses
 	defer func() { closes.run() }()
+	c.suspendProjectDeclarations(projectID)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for key, s := range c.trees {
@@ -459,9 +464,9 @@ func (c *Catalog) Drain(ctx context.Context) error {
 	c.mu.Lock()
 	var pending []<-chan struct{}
 	for _, rec := range c.records {
-		if rec.building {
-			rec.cancel()
-			pending = append(pending, rec.done)
+		if rec.build != nil {
+			rec.build.cancel()
+			pending = append(pending, rec.build.done)
 		}
 	}
 
@@ -527,6 +532,9 @@ func (c *TreeStores) Drain(ctx context.Context) error {
 		case <-done:
 		}
 	}
+	if err := c.drainDeclarations(ctx); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -537,15 +545,16 @@ type TreeStores struct {
 	limit         int
 	treeDir       string
 	treeLifecycle treeRWMutex
+	fencedMu      sync.Mutex
 	fenced        map[rootBinding]int
 	// gates hold new stores back while lifecycle work does its file I/O
 	// outside the tree locks. Guarded by treeLifecycle.
 	gates  treeGates
 	broker *backgroundwork.Broker
+	// volumes reads the mounts below a root; nil reads the system's.
+	volumes func(string) fspath.Volumes
 	// watch opens a root's change watch; nil leaves roots unwatched.
-	watch           func(context.Context, string)
-	attachmentsMu   sync.Mutex
-	attachments     []*attachmentRegistration
+	watch           func(context.Context, string) error
 	Directories     *Directories
 	scopesMu        sync.RWMutex
 	scopes          ScopeProvider
@@ -554,4 +563,13 @@ type TreeStores struct {
 	diagSampler     *DiagnosticSampler
 	diagActive      bool
 	coverage        atomic.Pointer[func(CoverageChange)]
+	declOnce        sync.Once
+	decl            *declindex.Manager
+}
+
+func (c *TreeStores) volumesBelow(dir string) fspath.Volumes {
+	if c.volumes != nil {
+		return c.volumes(dir)
+	}
+	return fspath.VolumesBelow(dir)
 }

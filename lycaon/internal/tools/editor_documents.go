@@ -116,6 +116,8 @@ type EditorDocumentPath struct {
 // EditorDocumentEdit is one agent edit applied through an open document.
 // ExpectedRevision is the revision the content was computed against.
 type EditorDocumentEdit struct {
+	// RetainDraft accepts the reviewed edit without publishing unrelated draft content.
+	RetainDraft      bool
 	DocumentID       string
 	ExpectedRevision int64
 	ReviewedRevision int64
@@ -203,8 +205,6 @@ type EditorDocuments interface {
 	// Overlapping changes return ErrEditorDocumentMoved without changing the
 	// read basis; a failed publication of an accepted edit is a result.
 	ApplyAgentEdit(ctx context.Context, projectID string, edit EditorDocumentEdit) (EditorDocumentApplied, error)
-	// ApplyAgentEdits commits a validated document set before publishing individual files.
-	ApplyAgentEdits(ctx context.Context, projectID string, edits []EditorDocumentEdit) ([]EditorDocumentApplied, error)
 }
 
 // ProjectDocuments returns the shared document view for this project's own tree.

@@ -1,7 +1,6 @@
 package rules
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/boolexpr"
@@ -107,21 +106,3 @@ func TestMatchWhenUnknownConditionIsAnError(t *testing.T) {
 		t.Fatal("validation must reject an unknown condition")
 	}
 }
-
-// A registered condition that fails to run is operational, not an authoring
-// error: the leaf reads false and the tool call is not rejected.
-func TestMatchWhenOperationalConditionErrorDoesNotReject(t *testing.T) {
-	reg := conditions.NewRegistry()
-	_ = reg.Register("approval_denied", func(_ conditions.EvalContext) (bool, error) {
-		return false, errNotAvailable
-	})
-	ok, err := MatchWhen(reg, map[string]any{"approval_denied": true}, EvalContext{})
-	if err != nil {
-		t.Fatalf("operational failure must not become a rule error: %v", err)
-	}
-	if ok {
-		t.Fatal("an unreadable condition must not match")
-	}
-}
-
-var errNotAvailable = errors.New("fact not available")

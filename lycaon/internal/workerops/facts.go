@@ -19,6 +19,7 @@ import (
 // Jobs reads worker jobs.
 type Jobs interface {
 	Get(jobID string) (*api.WorkerTask, bool)
+	ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error)
 }
 
 // Decisions reads a child session's pending decision.
@@ -319,9 +320,7 @@ func (r Reader) round(ctx context.Context, w workerrecords.Worker, latest worker
 	if found {
 		switch job.Status {
 		case api.WorkerStatusHeld:
-			// A job suspended on its decision is held too; it waits on the
-			// coordinator's answer, not on a prerequisite.
-			out.Held = !out.DecisionPending
+			out.Hold(workerstate.HoldReason(job.HoldReason))
 		case api.WorkerStatusPending:
 			// A job waits on its prerequisites before it queues for a slot.
 			waiting, err := PrerequisitePending(ctx, r.Records.LatestRoundJob, r.Jobs.Get, job)

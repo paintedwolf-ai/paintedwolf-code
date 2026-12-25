@@ -96,16 +96,10 @@ func (o *Owners) SelectMode(argv commandprogram.Fields) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	opts, err := parseOptions(bound)
-	if err != nil {
+	if _, err := parseOptions(bound); err != nil {
 		return "", false
 	}
-	return transferMode(opts), true
-}
-
-// A response can update a managed jar even when the body goes to stdout.
-func transferMode(opts options) string {
-	return commandmode.CurlTransferMode(opts.managedCookies != "", len(opts.captures) > 0, opts.output, opts.dumpHeader, opts.cookieJar)
+	return commandmode.SelectMode(o.spec, bound)
 }
 
 // Prepare binds argv through the catalog grammar and validates every form
@@ -134,9 +128,9 @@ func (o *Owners) Prepare(program mutation.Program, request commandprogram.Operat
 		return Prepared{}, err
 	}
 	opts.unixSocket = socketOperand(program.Paths.Cwd().Abs, opts.unixSocket)
-	mode := transferMode(opts)
+	mode, _ := commandmode.SelectMode(o.spec, bound)
 	review := bound.Review(o.operation)
-	review.PathTargets = curlPathTargets(opts)
+	review.PathTargets = opts.pathTargets()
 	review.Record, review.Represented = requestRecord(opts)
 	var ports []uint16
 	if opts.unixSocket == "" {
@@ -156,61 +150,6 @@ func socketOperand(cwd, operand string) string {
 		return operand
 	}
 	return filepath.Join(cwd, operand)
-}
-
-func curlPathTargets(opts options) []commandprogram.PathTarget {
-	targets := []commandprogram.PathTarget{}
-	add := func(path string, write bool) {
-		if path != "" && path != "-" && path != "/dev/null" {
-			targets = append(targets, commandprogram.PathTarget{Path: path, Write: write})
-		}
-	}
-	for _, path := range []string{opts.output, opts.dumpHeader, opts.cookieJar} {
-		add(path, true)
-	}
-	for _, path := range []string{opts.upload, opts.tls.cacert, opts.tls.capath, opts.tls.cert, opts.tls.key} {
-		add(path, false)
-	}
-	for _, path := range opts.cookies {
-		if !strings.Contains(path, "=") {
-			add(path, false)
-		}
-	}
-	for _, part := range opts.data {
-		switch {
-		case part.kind == "urlencode":
-			add(urlencodedFile(part.value), false)
-		case part.kind != "raw" && strings.HasPrefix(part.value, "@"):
-			add(strings.TrimPrefix(part.value, "@"), false)
-		}
-	}
-	for _, value := range opts.json {
-		if path, ok := strings.CutPrefix(value, "@"); ok {
-			add(path, false)
-		}
-	}
-	for _, form := range opts.forms {
-		_, value, ok := strings.Cut(form, "=")
-		switch {
-		case ok && strings.HasPrefix(value, "@"):
-			path, _, _ := strings.Cut(strings.TrimPrefix(value, "@"), ";")
-			add(path, false)
-		case ok && strings.HasPrefix(value, "<"):
-			add(strings.TrimPrefix(value, "<"), false)
-		}
-	}
-	return targets
-}
-
-// urlencodedFile is the file a --data-urlencode value reads: @file or
-// name@file, where @ comes before any =.
-func urlencodedFile(value string) string {
-	eq := strings.IndexByte(value, '=')
-	at := strings.IndexByte(value, '@')
-	if at >= 0 && (eq < 0 || at < eq) {
-		return value[at+1:]
-	}
-	return ""
 }
 
 func loopbackPorts(raw string, dial []outboundhttp.ResolveMapping) []uint16 {

@@ -36,7 +36,7 @@ type WorkerTouchEnricher interface {
 }
 
 // ActiveReservationLister returns handoff_reserve holds for a coordinator session.
-type ActiveReservationLister func(sessionID string) []api.BoardReservationEntry
+type ActiveReservationLister func(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
 
 type WorkflowRuns interface {
 	ActiveBySession(context.Context, string) (*api.WorkflowRun, error)
@@ -61,7 +61,7 @@ type ScanComparer interface {
 
 // SnapshotBuilder assembles BoardSnapshot DTOs from worker and repository state.
 type SnapshotBuilder struct {
-	Workers            worker.WorkerQueue
+	Tasks              worker.WorkerTasks
 	Touches            WorkerTouchEnricher
 	ActiveReservations ActiveReservationLister
 	Workflow           *WorkflowRunSource
@@ -109,15 +109,12 @@ func (b *SnapshotBuilder) Build(ctx context.Context, projectID, workspacePath, s
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if level == "" {
-		level = api.BoardDetailLevelCompact
-	}
 	sessionID = strings.TrimSpace(sessionID)
 
 	var tasks []api.WorkerTask
-	if b.Workers != nil && sessionID != "" {
+	if b.Tasks != nil && sessionID != "" {
 		var err error
-		tasks, err = b.Workers.ListBySession(ctx, projectID, sessionID)
+		tasks, err = b.Tasks.ListBySession(ctx, projectID, sessionID)
 		if err != nil {
 			return nil, err
 		}
@@ -168,7 +165,7 @@ func (b *SnapshotBuilder) Build(ctx context.Context, projectID, workspacePath, s
 	}
 	packboard.EnrichSnapshotStandingFlags(snap, facts.flags)
 	if b.ActiveReservations != nil && sessionID != "" {
-		packboard.EnrichSnapshotReservationsForSession(sessionID, snap, b.ActiveReservations)
+		packboard.EnrichSnapshotReservationsForSession(ctx, sessionID, snap, b.ActiveReservations)
 	}
 	snap.PackContentHash = PackContentHash(*snap, now)
 	observability.LogLatency("board_snapshot", "board snapshot built", buildStart,
@@ -182,7 +179,7 @@ func (b *SnapshotBuilder) Build(ctx context.Context, projectID, workspacePath, s
 		"git_ms", facts.gitMs,
 		"scans_ms", facts.scansMs,
 		"git_cache_hit", facts.gitCacheHit,
-		"change_signal", string(facts.changeSignal),
+		"change_signal", facts.changeSignal,
 		"flags_ms", facts.flagsMs,
 	)
 	return snap, nil
@@ -268,12 +265,12 @@ func compareAssessmentMembers(ctx context.Context, comparer ScanComparer, previo
 	return responses, len(responses) == len(previous)
 }
 
-func (b *SnapshotBuilder) loadGit(ctx context.Context, projectID, projectDir string, roots []projectroot.RootRef) (*api.BoardGitSlice, bool, repochange.Source) {
+func (b *SnapshotBuilder) loadGit(ctx context.Context, projectID, projectDir string, roots []projectroot.RootRef) (*api.BoardGitSlice, bool, []repochange.Source) {
 	if strings.TrimSpace(projectDir) == "" {
-		return nil, false, ""
+		return nil, false, nil
 	}
 	if b.StatusCache == nil && b.Git == nil {
-		return nil, false, ""
+		return nil, false, nil
 	}
 
 	activeRootID := rootIDForPath(roots, projectDir)
@@ -321,7 +318,7 @@ func (b *SnapshotBuilder) loadGit(ctx context.Context, projectID, projectDir str
 				RepoID:    repo.ID,
 				Label:     repo.Label,
 				Others:    []api.BoardGitRepoLine{},
-			}, true, ""
+			}, true, nil
 		}
 	}
 
@@ -404,19 +401,19 @@ func boardRepoSetGeneration(roots []projectroot.RootRef) int {
 	return int(hash.Sum32())
 }
 
-func (b *SnapshotBuilder) gitStatus(ctx context.Context, dir string) (*git.GitStatus, bool, repochange.Source, error) {
+func (b *SnapshotBuilder) gitStatus(ctx context.Context, dir string) (*git.GitStatus, bool, []repochange.Source, error) {
 	if b.StatusCache != nil {
 		cached, found, e := b.StatusCache.PeekOrRevalidate(ctx, dir)
 		if !found {
-			return nil, false, "", e
+			return nil, false, nil, e
 		}
 		return cached.Status, cached.CacheHit, cached.ChangeSignal, e
 	}
 	if b.Git != nil {
 		st, err := b.Git.Status(ctx, dir)
-		return st, false, "", err
+		return st, false, nil, err
 	}
-	return nil, false, "", nil
+	return nil, false, nil, nil
 }
 
 func rootIDForPath(roots []projectroot.RootRef, path string) string {

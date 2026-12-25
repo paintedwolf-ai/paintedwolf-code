@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -68,8 +69,12 @@ func TestRetiredScratchOperandsRefuseBeforeEffectInAllThreeTools(t *testing.T) {
 			if reject == nil || reject.Code != policycode.CommandScratchOperandRetired {
 				t.Fatalf("%s %q: err = %v, want %s", tool, tcCase.command, err, policycode.CommandScratchOperandRetired)
 			}
-			if reject.Data["retired_word"] != tcCase.wantWord || reject.Data["successor_word"] != tcCase.wantSucc {
-				t.Fatalf("%s %q: reject.Data = %+v, want retired_word=%q successor_word=%q", tool, tcCase.command, reject.Data, tcCase.wantWord, tcCase.wantSucc)
+			wantSucc := tcCase.wantSucc
+			if tool == "terminal_open" {
+				wantSucc = "." + strings.TrimPrefix(wantSucc, `"$scratch"`)
+			}
+			if reject.Data["retired_word"] != tcCase.wantWord || reject.Data["successor_word"] != wantSucc {
+				t.Fatalf("%s %q: reject.Data = %+v, want retired_word=%q successor_word=%q", tool, tcCase.command, reject.Data, tcCase.wantWord, wantSucc)
 			}
 			if entered {
 				t.Fatalf("%s %q: handler ran despite pre-effect refusal", tool, tcCase.command)
@@ -212,7 +217,7 @@ func TestFP02RetiredVariableRefusesBeforeEffectAcrossAllThreeTools(t *testing.T)
 				t.Fatalf("%s address_in_command = %v; want true", toolName, rej.Data["address_in_command"])
 			}
 			vars, _ := rej.Data["attached_folder_variables"].([]string)
-			if !slices.Contains(vars, "$my_app_2 (session folder)") || !slices.Contains(vars, "$scratch") || !slices.Contains(vars, "$output") {
+			if !slices.Contains(vars, "$my_app_2 (session folder)") || !slices.Contains(vars, "$scratch") || slices.Contains(vars, "$output") == (toolName == "terminal_open") {
 				t.Fatalf("%s attached_folder_variables = %v", toolName, vars)
 			}
 			if slices.Contains(vars, "$my_app") {

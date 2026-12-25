@@ -53,13 +53,22 @@ func (r *SQLRegistry) CreatePromotion(
 	if err != nil {
 		return nil, err
 	}
+	p, err := r.createPromotionLocked(ctx, projectID, folder, initGit)
+	if err == nil {
+		r.notifyProjectEvents()
+	}
+	return p, err
+}
+func (r *SQLRegistry) createPromotionLocked(ctx context.Context, projectID, folder string, initGit bool) (*Promotion, error) {
+	lock := r.folders.acquire(projectID)
+	defer lock.Unlock()
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := r.queries.WithTx(tx)
-	p, err := loadProject(ctx, q, projectID)
+	p, err := r.loadProject(ctx, q, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -97,11 +106,30 @@ func (r *SQLRegistry) CreatePromotion(
 	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, p); err != nil {
 		return nil, err
 	}
+	// An outcome left by an earlier promotion must not show on this one.
+	r.SetPromotionOutcome(projectID, PromotionOutcome{})
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	r.notifyProjectEvents()
+	r.databases.advanceEpoch(root.ID)
+	lock.changes.Add(1)
 	return promotion, nil
+}
+
+// SetPromotionOutcome records how the project's last promotion run ended, so that
+// the project does not claim to be saving.
+func (r *SQLRegistry) SetPromotionOutcome(projectID string, outcome PromotionOutcome) {
+	if outcome == (PromotionOutcome{}) {
+		r.promotionOutcomes.Delete(projectID)
+		return
+	}
+	r.promotionOutcomes.Store(projectID, outcome)
+}
+
+func (r *SQLRegistry) promotionOutcome(projectID string) PromotionOutcome {
+	outcome, _ := r.promotionOutcomes.Load(projectID)
+	known, _ := outcome.(PromotionOutcome)
+	return known
 }
 
 func (r *SQLRegistry) GetPromotion(ctx context.Context, projectID string) (*Promotion, error) {
@@ -135,7 +163,8 @@ func (r *SQLRegistry) AdvancePromotion(
 	ctx context.Context,
 	projectID string,
 	from, to PromotionPhase,
-	sourceSHA256, manifestSHA256, lastError string,
+	sourceSHA256, manifestSHA256 string,
+	recoveryCode PromotionRecoveryCode,
 ) (*Promotion, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -147,7 +176,7 @@ func (r *SQLRegistry) AdvancePromotion(
 		Phase:          string(to),
 		SourceSha256:   strings.TrimSpace(sourceSHA256),
 		ManifestSha256: strings.TrimSpace(manifestSHA256),
-		LastError:      strings.TrimSpace(lastError),
+		RecoveryCode:   string(recoveryCode),
 		UpdatedAt:      timelayout.Format(time.Now().UTC()),
 		ProjectID:      projectID,
 		Phase_2:        string(from),
@@ -158,7 +187,7 @@ func (r *SQLRegistry) AdvancePromotion(
 	if n != 1 {
 		return nil, ErrPromotionPhase
 	}
-	p, err := loadProject(ctx, q, projectID)
+	p, err := r.loadProject(ctx, q, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +201,84 @@ func (r *SQLRegistry) AdvancePromotion(
 	return clonePromotion(p.Promotion), nil
 }
 
-func (r *SQLRegistry) CommitPromotion(ctx context.Context, projectID string) (*Project, error) {
+func (r *SQLRegistry) RequestPromotionCancel(ctx context.Context, projectID string) (*Promotion, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := r.queries.WithTx(tx)
+	n, err := q.RequestProjectPromotionCancel(ctx, db.RequestProjectPromotionCancelParams{
+		UpdatedAt: timelayout.Format(time.Now().UTC()),
+		ProjectID: projectID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if n != 1 {
+		return nil, ErrPromotionPhase
+	}
+	p, err := r.loadProject(ctx, q, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if p.Promotion != nil {
+		p.Promotion.Outcome = PromotionOutcome{}
+	}
+	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, p); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	r.SetPromotionOutcome(projectID, PromotionOutcome{})
+	r.notifyProjectEvents()
+	return clonePromotion(p.Promotion), nil
+}
+
+func (r *SQLRegistry) RecordPromotionStop(
+	ctx context.Context,
+	projectID string,
+	phase PromotionPhase,
+	recoveryCode PromotionRecoveryCode,
+) (*Promotion, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := r.queries.WithTx(tx)
+	n, err := q.RecordProjectPromotionStop(ctx, db.RecordProjectPromotionStopParams{
+		RecoveryCode: string(recoveryCode),
+		UpdatedAt:    timelayout.Format(time.Now().UTC()),
+		ProjectID:    projectID,
+		Phase:        string(phase),
+	})
+	if err != nil {
+		return nil, err
+	}
+	if n != 1 {
+		return nil, ErrPromotionPhase
+	}
+	p, err := r.loadProject(ctx, q, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if p.Promotion != nil {
+		p.Promotion.Outcome = PromotionOutcome{}
+	}
+	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, p); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	r.SetPromotionOutcome(projectID, PromotionOutcome{})
+	r.notifyProjectEvents()
+	return clonePromotion(p.Promotion), nil
+}
+
+func (r *SQLRegistry) CommitPromotion(ctx context.Context, projectID, destinationIdentity string) (*Project, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -188,7 +294,7 @@ func (r *SQLRegistry) CommitPromotion(ctx context.Context, projectID string) (*P
 		return nil, err
 	}
 	defer unlock()
-	p, after, err := r.commitPromotionLocked(ctx, projectID, pending)
+	p, after, err := r.commitPromotionLocked(ctx, projectID, destinationIdentity, pending)
 	if err != nil {
 		return nil, err
 	}
@@ -199,9 +305,9 @@ func (r *SQLRegistry) CommitPromotion(ctx context.Context, projectID string) (*P
 	return after, nil
 }
 
-func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID string, pending *Promotion) (*Project, *Project, error) {
-	r.rootVarMu.Lock()
-	defer r.rootVarMu.Unlock()
+func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID, destinationIdentity string, pending *Promotion) (*Project, *Project, error) {
+	lock := r.folders.acquire(projectID)
+	defer lock.Unlock()
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, nil, err
@@ -222,13 +328,14 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID strin
 	if promotion.DestinationPath != pending.DestinationPath {
 		return nil, nil, ErrPromotionPhase
 	}
-	if promotion.Phase != PromotionInstalled {
+	if promotion.Phase != PromotionInstalled || promotion.CancelRequested {
 		return nil, nil, fmt.Errorf("%w: have %s want %s", ErrPromotionPhase, promotion.Phase, PromotionInstalled)
 	}
-	p, err := loadProject(ctx, q, projectID)
+	p, err := r.loadProject(ctx, q, projectID)
 	if err != nil {
 		return nil, nil, err
 	}
+	r.nameChats(p)
 	root, err := DraftPromotionRoot(p)
 	if err != nil {
 		return nil, nil, err
@@ -236,8 +343,8 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID strin
 	if root.ID != promotion.RootID || !SamePath(root.Path, promotion.SourcePath) {
 		return nil, nil, ErrDraftRootInvariant
 	}
-	promotedLabel := deriveUniqueRootLabel(nil, promotion.DestinationPath)
-	retired := r.retiredVariablesLocked(projectID)
+	promotedLabel := deriveUniqueRootLabel(r.databases.labels(projectID), promotion.DestinationPath)
+	retired := r.assignmentReserved(projectID)
 	if root.Variable != "" && root.Label != promotedLabel {
 		if retired == nil {
 			retired = map[string]struct{}{}
@@ -265,13 +372,10 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID strin
 			return nil, nil, err
 		}
 	}
-	n, err := q.AdvanceProjectPromotion(ctx, db.AdvanceProjectPromotionParams{
-		Phase:          string(PromotionCommitted),
-		SourceSha256:   promotion.SourceSHA256,
-		ManifestSha256: promotion.ManifestSHA256,
-		UpdatedAt:      timelayout.Format(time.Now().UTC()),
-		ProjectID:      projectID,
-		Phase_2:        string(PromotionInstalled),
+	n, err := q.CommitProjectPromotion(ctx, db.CommitProjectPromotionParams{
+		DestinationIdentity: destinationIdentity,
+		UpdatedAt:           timelayout.Format(time.Now().UTC()),
+		ProjectID:           projectID,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -279,7 +383,11 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID strin
 	if n != 1 {
 		return nil, nil, ErrPromotionPhase
 	}
-	after, err := loadProject(ctx, q, projectID)
+	after, err := r.loadProject(ctx, q, projectID)
+	if err != nil {
+		return nil, nil, err
+	}
+	publish, err := r.databases.record(ctx, q, p, after)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -289,8 +397,11 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID strin
 	if err := tx.Commit(); err != nil {
 		return nil, nil, err
 	}
+	publish()
+	lock.changes.Add(1)
+	r.databases.advanceEpoch(root.ID)
 	if root.Variable != "" && root.Variable != promotedVariable {
-		r.recordRetiredVariableLocked(projectID, root.Variable)
+		r.recordRetiredVariable(projectID, root.Variable)
 	}
 	return p, after, nil
 }
@@ -319,7 +430,7 @@ func (r *SQLRegistry) DeletePromotion(ctx context.Context, projectID string) err
 	if err := q.DeleteProjectPromotion(ctx, projectID); err != nil {
 		return err
 	}
-	p, err := loadProject(ctx, q, projectID)
+	p, err := r.loadProject(ctx, q, projectID)
 	if err != nil {
 		return err
 	}
@@ -347,7 +458,7 @@ func (r *SQLRegistry) CancelPromotion(ctx context.Context, projectID string) (*P
 	if n != 1 {
 		return nil, ErrPromotionPhase
 	}
-	p, err := loadProject(ctx, q, projectID)
+	p, err := r.loadProject(ctx, q, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -357,6 +468,7 @@ func (r *SQLRegistry) CancelPromotion(ctx context.Context, projectID string) (*P
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	r.SetPromotionOutcome(projectID, PromotionOutcome{})
 	r.notifyProjectEvents()
 	return p, nil
 }

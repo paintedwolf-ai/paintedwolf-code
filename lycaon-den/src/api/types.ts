@@ -513,6 +513,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sessions/{id}/archives": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Inspect or approve a scoped database export, import or checkpoint restoration */
+        post: operations["reviewSessionDatabaseArchive"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/{id}/investigations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find committed tables eligible for a worker handoff */
+        get: operations["listSessionInvestigations"];
+        put?: never;
+        /** Copy one reviewed investigation into a new table */
+        post: operations["transferSessionInvestigation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sessions/{id}/rewind": {
         parameters: {
             query?: never;
@@ -809,6 +844,40 @@ export interface paths {
         get: operations["getSessionProgress"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/{id}/databases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List authorized chat database metadata and source preview dispositions */
+        get: operations["listSessionDatabases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/{id}/databases/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Inspect, explicitly apply or cancel one source edit proposal by digest */
+        post: operations["reviewSessionDatabase"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6079,6 +6148,71 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        InvestigationOffer: {
+            owner: string;
+            digest: string;
+            worker: string;
+            /** @description The worker round that holds or receives the table. */
+            round?: number;
+            table: string;
+            adopt: boolean;
+            /** Format: int64 */
+            source_generation: number;
+            /** Format: int64 */
+            destination_generation: number;
+            partial: boolean;
+        };
+        InvestigationOptions: {
+            next_cursor?: string;
+            offers: components["schemas"]["InvestigationOffer"][];
+        };
+        InvestigationTransfer: {
+            /** @enum {string} */
+            action: "copy" | "check";
+            /** Format: uuid */
+            root_id: string;
+            adopt: boolean;
+            /** Format: uuid */
+            operation_id: string;
+            owner: string;
+            digest: string;
+            destination: string;
+        };
+        InvestigationReceipt: {
+            /** Format: int64 */
+            generation: number;
+            partial: boolean;
+        };
+        DatabaseArchiveRequest: {
+            /** @enum {string} */
+            action: "export" | "import" | "restore";
+            /** @enum {string} */
+            mode: "inspect" | "apply" | "check";
+            /** Format: uuid */
+            root_id: string;
+            /** Format: int64 */
+            generation: number;
+            /** Format: uuid */
+            operation_id: string;
+            table: string;
+            digest: string;
+            /** @description Base64 of the approved SQLite file for import */
+            image: string;
+        };
+        DatabaseArchiveResult: {
+            /** Format: int64 */
+            generation: number;
+            /** Format: int64 */
+            source_generation: number;
+            digest: string;
+            tables: string[];
+            sources: string[];
+            /** Format: int64 */
+            replaced_rows: number;
+            partial: boolean;
+            /** @description Base64 SQLite image only on approved export */
+            image: string;
+        };
         /** @description A human who acts on this host. Durable authorship names a person by id; the window or tab they used is a separate client id. */
         Person: {
             /** Format: uuid */
@@ -6237,7 +6371,10 @@ export interface components {
             checked_at: string;
             fingerprint: string;
         };
-        /** @enum {string} */
+        /**
+         * @description How much board detail a read renders.
+         * @enum {string}
+         */
         BoardDetailLevel: "status" | "compact" | "full" | "forensic";
         /** @description Present only when detail_level is forensic. Full worker job records for host debugging — not for routine coordination. */
         BoardForensicWorkers: {
@@ -7407,6 +7544,8 @@ export interface components {
             is_draft: boolean;
             /** @description Durable save-to-folder progress, or null when no transition is active. */
             promotion: components["schemas"]["ProjectPromotion"] | null;
+            /** @description A folder that can hold files of the person after a save to a folder: the old draft folder once the project is saved, absent when it is known to be gone or empty; or the prepared copy of a save that stopped while the chosen folder was set aside. */
+            leftover_draft_path?: string;
             /**
              * Format: date-time
              * @description Newest activity_at among the project's sessions; null when it has none.
@@ -9529,6 +9668,52 @@ export interface components {
             /** @description Producer session IDs for live artifacts in the project, newest first. */
             session_ids: string[];
         };
+        SessionDatabases: {
+            entries: components["schemas"]["SessionDatabase"][];
+        };
+        SessionDatabase: {
+            /** Format: uuid */
+            root_id: string;
+            label: string;
+            name: string;
+            /** Format: int64 */
+            generation: number;
+            /** Format: int64 */
+            bytes: number;
+            last_commit: string;
+            partial: boolean;
+            read_only: boolean;
+            plans: components["schemas"]["DatabasePlan"][];
+        };
+        DatabaseImpact: {
+            table: string;
+            effect: string;
+            /** Format: int64 */
+            existing_rows: number;
+        };
+        DatabasePlan: {
+            proposal_id: string;
+            digest: string;
+            operation: string;
+            state: string;
+            files: number;
+            reason: string;
+            /** Format: int64 */
+            generation: number;
+            parameter_count: number;
+            impacts: components["schemas"]["DatabaseImpact"][];
+        };
+        DatabaseReviewRequest: {
+            /** Format: uuid */
+            root_id: string;
+            proposal_id: string;
+            digest: string;
+            action: string;
+        };
+        DatabaseReviewResult: {
+            plan: components["schemas"]["DatabasePlan"];
+            changes: components["schemas"]["ApprovalFileChange"][];
+        };
         ArtifactListResponse: {
             artifacts: components["schemas"]["ArtifactListItem"][];
             /** @description Opaque cursor for the next project artifact page; empty at the end. */
@@ -11078,7 +11263,7 @@ export interface components {
          * @description What qualifies a worker's state.
          * @enum {string}
          */
-        WorkerStateReason: "queued" | "parked" | "approval_wait" | "prerequisite" | "result_unaccounted" | "changes_unresolved" | "no_report" | "recovery_required" | "withdrawn" | "session_unusable";
+        WorkerStateReason: "queued" | "parked" | "approval_wait" | "prerequisite" | "run_paused" | "result_unaccounted" | "changes_unresolved" | "no_report" | "recovery_required" | "withdrawn" | "session_unusable";
         /**
          * @description What became of a worker's latest result.
          * @enum {string}
@@ -12534,7 +12719,7 @@ export interface components {
          * @description Closed reason why the credential indexer is running the current step.
          * @enum {string}
          */
-        CredentialIndexingStepReason: "cold_admit" | "delta_refresh" | "full_refresh" | "coverage_repair" | "publication_wait";
+        CredentialIndexingStepReason: "cold_admit" | "delta_refresh" | "full_refresh";
         /** @description One attached root's credential-file pass that a session waits on. Counts cover the current pass and are observations, not a completion estimate. */
         CredentialIndexingProgress: {
             /** Format: uuid */
@@ -13789,7 +13974,7 @@ export interface components {
          * @description What one reviewed target of an approval subject is.
          * @enum {string}
          */
-        ApprovalTargetKind: "action" | "action_set" | "tool" | "host_resource" | "package" | "socket" | "destination" | "direct_ip" | "secret" | "secret_recipient" | "process_inventory" | "process" | "process_control" | "credential_store" | "host_execution" | "local_port" | "local_listen" | "loopback_connect" | "path" | "read_path" | "write_root" | "credential_file" | "key_material" | "control_plane_read" | "control_plane_write";
+        ApprovalTargetKind: "action" | "action_set" | "tool" | "host_resource" | "package" | "socket" | "destination" | "direct_ip" | "secret" | "secret_recipient" | "process_inventory" | "process" | "process_control" | "credential_store" | "host_execution" | "local_port" | "local_listen" | "loopback_connect" | "path" | "read_path" | "write_root" | "credential_file" | "key_material" | "control_plane_read" | "control_plane_write" | "records";
         /**
          * @description Registry identity the host resolved for a package target.
          * @enum {string}
@@ -14236,7 +14421,7 @@ export interface components {
             line: number;
             column: number;
             /** @enum {string} */
-            state: "not_started" | "reached" | "untaken";
+            state: "not_started" | "reached";
         };
         CommandProgramReceiptPage: {
             program: components["schemas"]["CommandProgramReceipt"];
@@ -14600,7 +14785,16 @@ export interface components {
             init_git: boolean;
             /** @enum {string} */
             phase: "queued" | "staged" | "installed" | "committed";
-            last_error: string;
+            /**
+             * @description Typed reason why the promotion stopped and kept its phase.
+             * @enum {string}
+             */
+            recovery_code?: "draft_changed" | "destination_not_empty" | "cleanup_failed" | "step_failed" | "store_failed";
+            /**
+             * @description What the save waits for while the project is in use.
+             * @enum {string}
+             */
+            waiting_for?: "chat" | "worker" | "changes" | "command" | "in_use";
             /** Format: date-time */
             updated_at: string;
         };
@@ -17501,6 +17695,8 @@ export interface components {
             /** @description Host-projected activity label from the active workflow manifest phase. */
             current_phase_label: string;
             human_approval_awaiting?: boolean;
+            /** @description What the current Blueprint still needs before it can be approved. Absent when nothing is missing, or when the phase asks for no approval. */
+            blueprint_missing?: string[];
             request?: components["schemas"]["WorkflowRequestSpec"];
             request_state?: components["schemas"]["WorkflowRequestState"];
             /** @description Host-authorized document download after the workflow stored its enabled report and reached a terminal state: an accepted report completes the run, and one the host did not accept fails it with `REPORT_NOT_ACCEPTED`. */
@@ -18193,13 +18389,15 @@ export interface components {
          */
         SourceVerify: "stat" | "content";
         /**
-         * @description Closed set of rebuildable local-data bucket ids.
+         * @description Closed set of storage groups a person can measure and clear.
          * @enum {string}
          */
-        LocalDataBucketId: "web_index" | "source_observations" | "source_catalog" | "fetch_cache" | "osv_cache" | "modelfeed" | "pricing_cache" | "browser_cache" | "extension_cache" | "debug_logs" | "scan_scratch" | "worker_branches" | "session_scratch";
+        LocalDataBucketId: "web_index" | "source_observations" | "source_catalog" | "fetch_cache" | "osv_cache" | "modelfeed" | "pricing_cache" | "browser_cache" | "extension_cache" | "debug_logs" | "scan_scratch" | "worker_branches" | "session_scratch" | "investigations";
         LocalDataBucketStatus: {
             id: components["schemas"]["LocalDataBucketId"];
             present: boolean;
+            /** @description Whether the host makes this content again after it is cleared. Clearing any other group loses it. */
+            rebuildable: boolean;
             /**
              * Format: int64
              * @description Best-effort on-disk size; may be omitted when unknown
@@ -18246,7 +18444,7 @@ export interface components {
          * @description A store whose retained bytes Storage settings reports.
          * @enum {string}
          */
-        HistoryStorageLaneId: "store.db" | "store.db-wal" | "store.db-shm" | "store.db-journal" | "artifact_cleanup" | "attachments" | "checkpoint_content" | "source_content" | "model_and_evidence" | "recordings" | "artifacts" | "document-outbox" | "upgrade-recovery" | "worker-branches" | "session-checkpoints" | "drafts" | "worker-baselines" | "restore_recovery" | "web_index" | "source_observations" | "source_catalog" | "fetch_cache" | "osv_cache" | "modelfeed" | "pricing_cache" | "browser_cache" | "extension_cache" | "debug_logs" | "scan_scratch" | "session_scratch";
+        HistoryStorageLaneId: "store.db" | "store.db-wal" | "store.db-shm" | "store.db-journal" | "artifact_cleanup" | "attachments" | "checkpoint_content" | "source_content" | "model_and_evidence" | "recordings" | "artifacts" | "document-outbox" | "upgrade-recovery" | "worker-branches" | "session-checkpoints" | "drafts" | "worker-baselines" | "restore_recovery" | "web_index" | "source_observations" | "source_catalog" | "fetch_cache" | "osv_cache" | "modelfeed" | "pricing_cache" | "browser_cache" | "extension_cache" | "debug_logs" | "scan_scratch" | "session_scratch" | "investigations";
         HistoryStorageLane: {
             id: components["schemas"]["HistoryStorageLaneId"];
             /**
@@ -21600,6 +21798,105 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    reviewSessionDatabaseArchive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabaseArchiveRequest"];
+            };
+        };
+        responses: {
+            /** @description Review details or final operation result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseArchiveResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listSessionInvestigations: {
+        parameters: {
+            query: {
+                root_id: string;
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized parent and worker transfers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvestigationOptions"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            default: components["responses"]["Error"];
+        };
+    };
+    transferSessionInvestigation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvestigationTransfer"];
+            };
+        };
+        responses: {
+            /** @description Committed destination generation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvestigationReceipt"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
     rewindSession: {
         parameters: {
             query?: never;
@@ -22047,6 +22344,63 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listSessionDatabases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Committed metadata without SQL, query rows or private paths */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionDatabases"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    reviewSessionDatabase: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabaseReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Exact source diff for review or settled disposition */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseReviewResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
             default: components["responses"]["Error"];
         };
     };
@@ -34933,6 +35287,12 @@ export interface operations {
 // ---------------------------------------------------------------------------
 // Flat named exports — call sites import these names directly.
 // ---------------------------------------------------------------------------
+export type InvestigationOffer = components["schemas"]["InvestigationOffer"];
+export type InvestigationOptions = components["schemas"]["InvestigationOptions"];
+export type InvestigationTransfer = components["schemas"]["InvestigationTransfer"];
+export type InvestigationReceipt = components["schemas"]["InvestigationReceipt"];
+export type DatabaseArchiveRequest = components["schemas"]["DatabaseArchiveRequest"];
+export type DatabaseArchiveResult = components["schemas"]["DatabaseArchiveResult"];
 export type Person = components["schemas"]["Person"];
 export type PersonRole = components["schemas"]["PersonRole"];
 export type HostInfo = components["schemas"]["HostInfo"];
@@ -35246,6 +35606,12 @@ export type ExternalAccessDirectScope = components["schemas"]["ExternalAccessDir
 export type ExternalAccessDetection = components["schemas"]["ExternalAccessDetection"];
 export type ArtifactListItem = components["schemas"]["ArtifactListItem"];
 export type ArtifactListFacets = components["schemas"]["ArtifactListFacets"];
+export type SessionDatabases = components["schemas"]["SessionDatabases"];
+export type SessionDatabase = components["schemas"]["SessionDatabase"];
+export type DatabaseImpact = components["schemas"]["DatabaseImpact"];
+export type DatabasePlan = components["schemas"]["DatabasePlan"];
+export type DatabaseReviewRequest = components["schemas"]["DatabaseReviewRequest"];
+export type DatabaseReviewResult = components["schemas"]["DatabaseReviewResult"];
 export type ArtifactListResponse = components["schemas"]["ArtifactListResponse"];
 export type WorkerSummaryStatus = components["schemas"]["WorkerSummaryStatus"];
 export type WorkerBlockerClass = components["schemas"]["WorkerBlockerClass"];

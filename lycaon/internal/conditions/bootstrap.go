@@ -10,9 +10,6 @@ import (
 type RegistryDeps struct {
 	SessionWorkIDs          func(ctx context.Context, sessionID string) ([]string, error)
 	Evidence                EvidenceReader
-	GroundingBlocked        func(ctx context.Context, sessionID string) (bool, error)
-	DoomLoopExceeded        func(ctx context.Context, sessionID string) (bool, error)
-	BlueprintGet            func(ctx context.Context, blueprintPath string) (*api.Blueprint, error)
 	PlanCloseout            func(ctx context.Context, sessionID string) (bool, error)
 	SourceVerifyPassed      func(ctx context.Context, sessionID string) (bool, error)
 	DeliveryReported        func(ctx context.Context, sessionID, runID, phase string) (bool, error)
@@ -29,10 +26,9 @@ type RegistryDeps struct {
 	BlueprintContent func(ctx context.Context, projectDir, relPath string) (string, error)
 }
 
-// NewDefaultRegistry registers bundled workflow and rule conditions.
-func NewDefaultRegistry(deps RegistryDeps) (*ConditionRegistry, error) {
-	reg := NewRegistry()
-	core := CoreDeps{
+// core selects what the core and scan conditions read.
+func (deps RegistryDeps) core() CoreDeps {
+	return CoreDeps{
 		SessionWorkIDs:          deps.SessionWorkIDs,
 		Evidence:                deps.Evidence,
 		PlanCloseout:            deps.PlanCloseout,
@@ -42,11 +38,14 @@ func NewDefaultRegistry(deps RegistryDeps) (*ConditionRegistry, error) {
 		SourceSnapshots:         deps.SourceSnapshots,
 		ScanProactiveCategories: deps.ScanProactiveCategories,
 		SecurityScannersEnabled: deps.SecurityScannersEnabled,
-		GroundingBlocked:        deps.GroundingBlocked,
-		DoomLoopExceeded:        deps.DoomLoopExceeded,
 		ApprovalDenied:          deps.ApprovalDenied,
 	}
-	if err := RegisterCoreConditions(reg, core); err != nil {
+}
+
+// NewDefaultRegistry registers bundled workflow and rule conditions.
+func NewDefaultRegistry(deps RegistryDeps) (*ConditionRegistry, error) {
+	reg := NewRegistry()
+	if err := RegisterCoreConditions(reg, deps.core()); err != nil {
 		return nil, err
 	}
 	if err := RegisterPlanDomain(reg, deps); err != nil {

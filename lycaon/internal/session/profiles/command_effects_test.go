@@ -305,7 +305,7 @@ func TestConstrainCommandProfilesProjectsReadOnlyCommandSchema(t *testing.T) {
 	origEffects := maps.Clone(input.DescriptionEffects)
 	origTags := slices.Clone(input.Tags)
 	origPropsCount := len(input.ArgsSchema["properties"].(map[string]any))
-	projected := toolexecution.ProjectCommandMeta(input, coordinatorEffects, false)
+	projected := toolexecution.ProjectCommandMeta(input, coordinatorEffects, false, true)
 	// ProjectCommandMeta must be pure and leave its input ToolMeta untouched.
 	projected.DescriptionEffects["mutation"] = "mutated"
 	projected.Tags[0] = "mutated"

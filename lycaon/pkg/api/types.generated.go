@@ -3693,6 +3693,99 @@ type CurrentComparisonSource struct {
 	DecodeAs   string `json:"decode_as,omitempty"`
 }
 
+// DatabaseArchiveRequest
+type DatabaseArchiveRequest struct {
+	Action      string `json:"action"`
+	Mode        string `json:"mode"`
+	RootID      string `json:"root_id"`
+	Generation  int64  `json:"generation"`
+	OperationID string `json:"operation_id"`
+	Table       string `json:"table"`
+	Digest      string `json:"digest"`
+	// Base64 of the approved SQLite file for import
+	Image string `json:"image"`
+}
+
+// DatabaseArchiveResult
+type DatabaseArchiveResult struct {
+	Generation       int64    `json:"generation"`
+	SourceGeneration int64    `json:"source_generation"`
+	Digest           string   `json:"digest"`
+	Tables           []string `json:"tables"`
+	Sources          []string `json:"sources"`
+	ReplacedRows     int64    `json:"replaced_rows"`
+	Partial          bool     `json:"partial"`
+	// Base64 SQLite image only on approved export
+	Image string `json:"image"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v DatabaseArchiveResult) MarshalJSON() ([]byte, error) {
+	type wire DatabaseArchiveResult
+	value := wire(v)
+	if value.Tables == nil {
+		value.Tables = []string{}
+	}
+	if value.Sources == nil {
+		value.Sources = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// DatabaseImpact
+type DatabaseImpact struct {
+	Table        string `json:"table"`
+	Effect       string `json:"effect"`
+	ExistingRows int64  `json:"existing_rows"`
+}
+
+// DatabasePlan
+type DatabasePlan struct {
+	ProposalID     string           `json:"proposal_id"`
+	Digest         string           `json:"digest"`
+	Operation      string           `json:"operation"`
+	State          string           `json:"state"`
+	Files          int              `json:"files"`
+	Reason         string           `json:"reason"`
+	Generation     int64            `json:"generation"`
+	ParameterCount int              `json:"parameter_count"`
+	Impacts        []DatabaseImpact `json:"impacts"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v DatabasePlan) MarshalJSON() ([]byte, error) {
+	type wire DatabasePlan
+	value := wire(v)
+	if value.Impacts == nil {
+		value.Impacts = []DatabaseImpact{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// DatabaseReviewRequest
+type DatabaseReviewRequest struct {
+	RootID     string `json:"root_id"`
+	ProposalID string `json:"proposal_id"`
+	Digest     string `json:"digest"`
+	Action     string `json:"action"`
+}
+
+// DatabaseReviewResult
+type DatabaseReviewResult struct {
+	Plan    DatabasePlan         `json:"plan"`
+	Changes []ApprovalFileChange `json:"changes"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v DatabaseReviewResult) MarshalJSON() ([]byte, error) {
+	type wire DatabaseReviewResult
+	value := wire(v)
+	if value.Changes == nil {
+		value.Changes = []ApprovalFileChange{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // DenPerfEvent
 type DenPerfEvent struct {
 	// Den-side observation time (RFC 3339)
@@ -5860,6 +5953,53 @@ type IndexWarmingMeta struct {
 	SkipReason string               `json:"skip_reason,omitempty"`
 }
 
+// InvestigationOffer
+type InvestigationOffer struct {
+	Owner  string `json:"owner"`
+	Digest string `json:"digest"`
+	Worker string `json:"worker"`
+	// The worker round that holds or receives the table.
+	Round                 int    `json:"round,omitempty"`
+	Table                 string `json:"table"`
+	Adopt                 bool   `json:"adopt"`
+	SourceGeneration      int64  `json:"source_generation"`
+	DestinationGeneration int64  `json:"destination_generation"`
+	Partial               bool   `json:"partial"`
+}
+
+// InvestigationOptions
+type InvestigationOptions struct {
+	NextCursor string               `json:"next_cursor,omitempty"`
+	Offers     []InvestigationOffer `json:"offers"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v InvestigationOptions) MarshalJSON() ([]byte, error) {
+	type wire InvestigationOptions
+	value := wire(v)
+	if value.Offers == nil {
+		value.Offers = []InvestigationOffer{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// InvestigationReceipt
+type InvestigationReceipt struct {
+	Generation int64 `json:"generation"`
+	Partial    bool  `json:"partial"`
+}
+
+// InvestigationTransfer
+type InvestigationTransfer struct {
+	Action      string `json:"action"`
+	RootID      string `json:"root_id"`
+	Adopt       bool   `json:"adopt"`
+	OperationID string `json:"operation_id"`
+	Owner       string `json:"owner"`
+	Digest      string `json:"digest"`
+	Destination string `json:"destination"`
+}
+
 // InvocationEvidence
 type InvocationEvidence struct {
 	Kind     string `json:"kind"`
@@ -6027,6 +6167,8 @@ type LeaveEditorDocumentRequest struct {
 type LocalDataBucketStatus struct {
 	ID      LocalDataBucketId `json:"id"`
 	Present bool              `json:"present"`
+	// Whether the host makes this content again after it is cleared. Clearing any other group loses it.
+	Rebuildable bool `json:"rebuildable"`
 	// Best-effort on-disk size; may be omitted when unknown
 	Bytes int64 `json:"bytes,omitempty"`
 	// Recorded entries on a volume that is absent right now; not in bytes, and left alone by clearing
@@ -7224,6 +7366,8 @@ type Project struct {
 	IsDraft bool `json:"is_draft"`
 	// Durable save-to-folder progress, or null when no transition is active.
 	Promotion *ProjectPromotion `json:"promotion"`
+	// A folder that can hold files of the person after a save to a folder: the old draft folder once the project is saved, absent when it is known to be gone or empty; or the prepared copy of a save that stopped while the chosen folder was set aside.
+	LeftoverDraftPath string `json:"leftover_draft_path,omitempty"`
 	// Product-render VisualArtifact id for the home-page project card (capture or render).
 	CoverArtifactID *string `json:"cover_artifact_id,omitempty"`
 	// Root session id for fetching cover bytes via GET /v1/sessions/{id}/artifacts/{artifact_id}.
@@ -7397,11 +7541,14 @@ func (v ProjectListResponse) MarshalJSON() ([]byte, error) {
 
 // ProjectPromotion
 type ProjectPromotion struct {
-	DestinationPath string    `json:"destination_path"`
-	InitGit         bool      `json:"init_git"`
-	Phase           string    `json:"phase"`
-	LastError       string    `json:"last_error"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	DestinationPath string `json:"destination_path"`
+	InitGit         bool   `json:"init_git"`
+	Phase           string `json:"phase"`
+	// Typed reason why the promotion stopped and kept its phase.
+	RecoveryCode string `json:"recovery_code,omitempty"`
+	// What the save waits for while the project is in use.
+	WaitingFor string    `json:"waiting_for,omitempty"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 // ProjectRemovalAssessment
@@ -9531,6 +9678,44 @@ type SessionContextResponse struct {
 	BudgetRemaining      int `json:"budget_remaining"`
 	CompactionGeneration int `json:"compaction_generation"`
 	OversizedChunks      int `json:"oversized_chunks"`
+}
+
+// SessionDatabase
+type SessionDatabase struct {
+	RootID     string         `json:"root_id"`
+	Label      string         `json:"label"`
+	Name       string         `json:"name"`
+	Generation int64          `json:"generation"`
+	Bytes      int64          `json:"bytes"`
+	LastCommit string         `json:"last_commit"`
+	Partial    bool           `json:"partial"`
+	ReadOnly   bool           `json:"read_only"`
+	Plans      []DatabasePlan `json:"plans"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SessionDatabase) MarshalJSON() ([]byte, error) {
+	type wire SessionDatabase
+	value := wire(v)
+	if value.Plans == nil {
+		value.Plans = []DatabasePlan{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// SessionDatabases
+type SessionDatabases struct {
+	Entries []SessionDatabase `json:"entries"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SessionDatabases) MarshalJSON() ([]byte, error) {
+	type wire SessionDatabases
+	value := wire(v)
+	if value.Entries == nil {
+		value.Entries = []SessionDatabase{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SessionEvent
@@ -13698,10 +13883,12 @@ type WorkflowRunUi struct {
 	// Selected workflow definition, including versions retired from the start catalog.
 	Definition *WorkflowSummary `json:"definition,omitempty"`
 	// Host-projected activity label from the active workflow manifest phase.
-	CurrentPhaseLabel     string                `json:"current_phase_label"`
-	HumanApprovalAwaiting bool                  `json:"human_approval_awaiting,omitempty"`
-	Request               *WorkflowRequestSpec  `json:"request,omitempty"`
-	RequestState          *WorkflowRequestState `json:"request_state,omitempty"`
+	CurrentPhaseLabel     string `json:"current_phase_label"`
+	HumanApprovalAwaiting bool   `json:"human_approval_awaiting,omitempty"`
+	// What the current Blueprint still needs before it can be approved. Absent when nothing is missing, or when the phase asks for no approval.
+	BlueprintMissing []string              `json:"blueprint_missing,omitempty"`
+	Request          *WorkflowRequestSpec  `json:"request,omitempty"`
+	RequestState     *WorkflowRequestState `json:"request_state,omitempty"`
 	// Host-authorized document download after the workflow stored its enabled report and reached a terminal state: an accepted report completes the run, and one the host did not accept fails it with `REPORT_NOT_ACCEPTED`.
 	ReportAvailable bool `json:"report_available,omitempty"`
 	// The current phase is the workflow's last. A run rests here with status still "running" until the next advance finds no target, so a client that paints activity from the phase label must stop when this is true.
@@ -13822,6 +14009,13 @@ const DefaultWorkflowID = "default"
 
 // Bounds declared by the schemas marked x-export-bounds.
 const (
+	InvestigationTransferDigestMinLength              = 64
+	InvestigationTransferDigestMaxLength              = 64
+	InvestigationTransferDestinationMinLength         = 1
+	InvestigationTransferDestinationMaxLength         = 256
+	DatabaseArchiveRequestTableMaxLength              = 256
+	DatabaseArchiveRequestDigestMaxLength             = 64
+	DatabaseArchiveRequestImageMaxLength              = 11184812
 	WatchCalendarScheduleDaysMinItems                 = 1
 	WatchCalendarScheduleDaysMaxItems                 = 7
 	WatchCalendarScheduleTimesMinItems                = 1

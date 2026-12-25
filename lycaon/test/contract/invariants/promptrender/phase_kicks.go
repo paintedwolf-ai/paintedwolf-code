@@ -35,7 +35,7 @@ func (k *kickSweep) phaseKicks(ctx context.Context, wfReg *workflowdef.Registry,
 			if err != nil {
 				return err
 			}
-			for _, ev := range phaseEvents(m, p, b, anchorReg) {
+			for _, ev := range phaseEvents(ctx, m, p, b, anchorReg) {
 				for _, cr := range byBinding[b.Key()] {
 					if err := k.phaseKick(ctx, wfKey, p.ID, ev, cr); err != nil {
 						return err
@@ -68,11 +68,11 @@ func boundRecipients(reps []coordRep) map[string][]coordRep {
 	return out
 }
 
-func phaseEvents(m workflowdef.Manifest, p workflowdef.PhaseDef, b hoststate.PhaseBinding, anchorReg *anchor.Registry) []phaseEvent {
+func phaseEvents(ctx context.Context, m workflowdef.Manifest, p workflowdef.PhaseDef, b hoststate.PhaseBinding, anchorReg *anchor.Registry) []phaseEvent {
 	var out []phaseEvent
 	for _, in := range m.Injects {
 		if in.On == "phase.entered" && in.Selector.Phase != nil && *in.Selector.Phase == p.ID {
-			out = append(out, phaseEvent{render: in.Render, variants: phaseKickVariants()})
+			out = append(out, phaseEvent{render: in.Render, variants: phaseKickVariants(ctx)})
 		}
 	}
 	exit := workflowpresentation.ProjectPhaseExit(m, p, nil, nil).InjectView()

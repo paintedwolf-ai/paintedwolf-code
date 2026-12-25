@@ -40,17 +40,10 @@ type ClaimRequest struct {
 type WorkerQueue interface {
 	TaskAdmission
 	Enqueue(ctx context.Context, task api.WorkerTask) (string, error)
-	PrepareEnqueue(ctx context.Context, projectID string, task *api.WorkerTask) error
-	PublishEnqueued(ctx context.Context, jobID string)
 	ClaimNext(ctx context.Context, req ClaimRequest) (*api.WorkerTask, error)
 	Complete(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error)
 	// Retry closes the current attempt and returns the semantic job to pending.
 	Retry(ctx context.Context, claimed *api.WorkerTask, err error) (bool, error)
-	// AttemptsSpent counts the attempts that weigh against the job's budget. One
-	// that ended in a wait or a question did what it should and does not.
-	// An accepted report leaves only settling, which has a budget of its own:
-	// reported says so, and only later attempts count.
-	AttemptsSpent(ctx context.Context, jobID string) (spent int, reported bool, err error)
 	Park(ctx context.Context, claimed *api.WorkerTask) (bool, error)
 	ResumeReadyWaits(ctx context.Context) (int, error)
 	Fail(ctx context.Context, claimed *api.WorkerTask, err error) (bool, error)
@@ -60,10 +53,18 @@ type WorkerQueue interface {
 	StopExecution(ctx context.Context, id string) error
 	Cancel(ctx context.Context, id string, result *api.WorkerResult) error
 	FinishCanceled(ctx context.Context, id string, result *api.WorkerResult) error
-	Hold(ctx context.Context, id string) error
 	// ReleaseAdmitted makes a job enqueued held claimable once its worker
 	// round is recorded.
 	ReleaseAdmitted(ctx context.Context, id string) error
+	SetChildSessionID(ctx context.Context, jobID, childSessionID string) error
+	PublishWorkerProgress(ctx context.Context, workerJobID string, snap workerprogress.Snapshot, checkpoint bool) error
+	RenewClaim(ctx context.Context, jobID, claimToken string) (bool, error)
+	RecoverExpiredClaims(ctx context.Context) ([]api.WorkerTask, error)
+	MarkOutcomeDelivered(ctx context.Context, jobID string) error
+}
+
+// WorkerTasks reads persisted worker jobs; it changes none of them.
+type WorkerTasks interface {
 	List(ctx context.Context, projectID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 	ListSessionPage(ctx context.Context, query SessionPageQuery) (SessionPage, error)
 	ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
@@ -72,14 +73,16 @@ type WorkerQueue interface {
 	ListByWorkspacePath(ctx context.Context, workspacePath string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 	Get(jobID string) (*api.WorkerTask, bool)
 	ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error)
+	// AttemptsSpent counts the attempts that weigh against the job's budget. One
+	// that ended in a wait or a question did what it should and does not.
+	// An accepted report leaves only settling, which has a budget of its own:
+	// reported says so, and only later attempts count.
+	AttemptsSpent(ctx context.Context, jobID string) (spent int, reported bool, err error)
 	GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool)
-	SetChildSessionID(ctx context.Context, jobID, childSessionID string) error
-	PublishWorkerProgress(ctx context.Context, workerJobID string, snap workerprogress.Snapshot, checkpoint bool) error
-	RenewClaim(ctx context.Context, jobID, claimToken string) (bool, error)
-	RecoverExpiredClaims(ctx context.Context) ([]api.WorkerTask, error)
 	ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error)
-	MarkOutcomeDelivered(ctx context.Context, jobID string) error
 }
+
+var _ WorkerTasks = (*TaskReads)(nil)
 
 // admitWorkerTransition holds session admission until the claim transition commits.
 func admitWorkerTransition(ctx context.Context, admission TaskAdmission, claimed *api.WorkerTask, transition func() (bool, error)) (bool, error) {
@@ -226,8 +229,8 @@ func (e *PermanentExecutionError) Unwrap() error {
 // settleFailedClaim returns a claim that ended in runErr to the queue, or
 // fails its job. What stopped the model no longer matters once its report was
 // accepted: the next attempt settles the job without it.
-func settleFailedClaim(ctx context.Context, queue WorkerQueue, claimed *api.WorkerTask, runErr error) (won, returned bool, err error) {
-	spent, reported, err := queue.AttemptsSpent(ctx, claimed.ID)
+func settleFailedClaim(ctx context.Context, queue WorkerQueue, tasks WorkerTasks, claimed *api.WorkerTask, runErr error) (won, returned bool, err error) {
+	spent, reported, err := tasks.AttemptsSpent(ctx, claimed.ID)
 	if err != nil {
 		return false, false, err
 	}

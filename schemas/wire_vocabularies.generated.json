@@ -718,7 +718,8 @@
         "credential_file",
         "key_material",
         "control_plane_read",
-        "control_plane_write"
+        "control_plane_write",
+        "records"
       ]
     },
     "ArtifactRetentionClass": {
@@ -746,6 +747,21 @@
         "session_deleted",
         "blueprint_deleted"
       ]
+    },
+    "BoardDetailLevel": {
+      "values": [
+        "status",
+        "compact",
+        "full",
+        "forensic"
+      ],
+      "groups": {
+        "lists_workers": [
+          "compact",
+          "full",
+          "forensic"
+        ]
+      }
     },
     "BriefingAttemptStatus": {
       "values": [
@@ -1308,9 +1324,7 @@
       "values": [
         "cold_admit",
         "delta_refresh",
-        "full_refresh",
-        "coverage_repair",
-        "publication_wait"
+        "full_refresh"
       ]
     },
     "DetectionPackRejectCode": {
@@ -1677,6 +1691,37 @@
         "checkstyle"
       ]
     },
+    "GraphEdgeKind": {
+      "values": [
+        "value",
+        "argument",
+        "result",
+        "control",
+        "effect",
+        "member",
+        "contains",
+        "resolves",
+        "invokes",
+        "imports",
+        "selector_input"
+      ],
+      "groups": {
+        "dependency": [
+          "value",
+          "argument",
+          "result",
+          "control",
+          "effect"
+        ]
+      }
+    },
+    "GraphSupport": {
+      "values": [
+        "supported",
+        "partial",
+        "inapplicable"
+      ]
+    },
     "HistoryStorageLaneId": {
       "values": [
         "store.db",
@@ -1708,7 +1753,8 @@
         "extension_cache",
         "debug_logs",
         "scan_scratch",
-        "session_scratch"
+        "session_scratch",
+        "investigations"
       ]
     },
     "HomeStartDisposition": {
@@ -1918,8 +1964,7 @@
     "InvocationProgramNodeState": {
       "values": [
         "not_started",
-        "reached",
-        "untaken"
+        "reached"
       ]
     },
     "InvocationProgramState": {
@@ -2070,8 +2115,24 @@
         "debug_logs",
         "scan_scratch",
         "worker_branches",
-        "session_scratch"
-      ]
+        "session_scratch",
+        "investigations"
+      ],
+      "groups": {
+        "rebuildable": [
+          "web_index",
+          "source_observations",
+          "source_catalog",
+          "fetch_cache",
+          "osv_cache",
+          "modelfeed",
+          "pricing_cache",
+          "browser_cache",
+          "extension_cache",
+          "scan_scratch",
+          "worker_branches"
+        ]
+      }
     },
     "LocalModelSelectionState": {
       "values": [
@@ -2596,6 +2657,12 @@
         "error",
         "warning",
         "info"
+      ]
+    },
+    "ScanPassState": {
+      "values": [
+        "running",
+        "settled"
       ]
     },
     "ScanSourceSnapshot": {
@@ -3196,6 +3263,55 @@
           "error"
         ]
       }
+    },
+    "TransitionCheckKind": {
+      "values": [
+        "revision",
+        "run_status",
+        "child_run",
+        "manifest",
+        "target",
+        "actor",
+        "ask_phase",
+        "scaffold",
+        "user_input",
+        "gate",
+        "human_approval",
+        "obligation",
+        "entry"
+      ],
+      "groups": {
+        "phase_gate": [
+          "gate",
+          "human_approval",
+          "obligation"
+        ]
+      }
+    },
+    "TransitionCheckState": {
+      "values": [
+        "met",
+        "open",
+        "blocked",
+        "unknown"
+      ]
+    },
+    "TransitionReason": {
+      "values": [
+        "not_runnable",
+        "ask_phase_restricted",
+        "manifest_unavailable",
+        "scaffold_unavailable",
+        "pending_input",
+        "gate_unmet",
+        "child_gate_unmet",
+        "target_entry_unmet",
+        "obligation_held",
+        "human_approval_pending",
+        "child_run_open",
+        "target_not_found",
+        "evaluation_failed"
+      ]
     },
     "TurnCancellationSource": {
       "values": [

@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 )
 
 // Resolved anchors a model path under an attached or approved root.
@@ -77,8 +78,9 @@ func ResolveWrite(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolConte
 	return resolved, nil
 }
 
-// ResolveGitStage checks staging scope without applying content-write policy or recording file edits.
-func ResolveGitStage(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (Resolved, error) {
+// ResolveReview resolves a path inside the attached roots that the caller may
+// both read and write. It records no edit.
+func ResolveReview(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (Resolved, error) {
 	resolved, err := resolveMutationScope(ctx, b, tctx, modelPath)
 	if err != nil {
 		return Resolved{}, err
@@ -100,6 +102,9 @@ func resolveMutationScope(ctx context.Context, b *sandbox.Boundary, tctx tools.T
 	if err != nil {
 		return Resolved{}, err
 	}
+	if err := checkResolvedLink(ctx, tctx, resolved); err != nil {
+		return Resolved{}, err
+	}
 	// Resolution can expose repository metadata hidden by its input spelling.
 	if class, denied := repositoryMetadataClass(resolved.ScopeRel); denied {
 		return Resolved{}, gitInternalsWriteReject(resolved.DisplayPath, class)
@@ -111,13 +116,9 @@ func resolveMutationScope(ctx context.Context, b *sandbox.Boundary, tctx tools.T
 func ChildResolved(tctx tools.ToolContext, parent Resolved, rel string) Resolved {
 	abs := filepath.Join(parent.Abs, rel)
 	scopeRel := projectroot.ScopeRel(parent.Root, abs)
-	return Resolved{
-		Abs:         abs,
-		DisplayPath: QualifyAbs(tctx, parent.Root, abs),
-		ScopeRel:    scopeRel,
-		Root:        parent.Root,
-		External:    parent.External,
-	}
+	child := parent
+	child.Abs, child.DisplayPath, child.ScopeRel = abs, QualifyAbs(tctx, parent.Root, abs), scopeRel
+	return child
 }
 
 // IsSpecialMutationRel reports whether rel names repository metadata or recovery paths.
@@ -420,6 +421,9 @@ func FolderVariables(tctx tools.ToolContext) map[string]string {
 	if output := strings.TrimSpace(tctx.Host.SessionOutputDir); output != "" {
 		vars[projectroot.VirtualOutputLabel] = filepath.Clean(output)
 	}
+	if f := tctx.Host.Databases; f != nil {
+		vars[f.Namespace()] = DatabaseDir(tctx)
+	}
 	return vars
 }
 
@@ -536,7 +540,9 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 	} else {
 		display += "/" + scopeRel
 	}
-	if b != nil {
+	rootID, compressed, toolOutput := area, false, area == projectroot.VirtualOutputLabel
+	isVersionRead := toolOutput && op == sandbox.PathOpRead && strings.HasPrefix(scopeRel, "versions/")
+	if b != nil && !isVersionRead {
 		if op == sandbox.PathOpRead {
 			err = b.AssertReadScope(ctx, dir, scopeRel, tctx.ProfileID())
 		} else {
@@ -546,7 +552,25 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 			return Resolved{}, false, err
 		}
 	}
-	rootID, compressed, toolOutput := area, false, area == projectroot.VirtualOutputLabel
+	if isVersionRead {
+		// A version is authorized as the source file it holds, not as a file
+		// under @output/versions/, so project read rules apply to its real path.
+		auth := sourcerelations.ResolveVersionAuthority(ctx, b, tctx)
+		if _, _, mErr := sourcerelations.MaterializeVersionFile(ctx, tctx, auth, dir, scopeRel); mErr != nil {
+			if vnr, ok := sourcerelations.IsVersionNotRetained(mErr); ok {
+				return Resolved{}, true, vnr.ToolReject("read")
+			}
+			if errors.Is(mErr, os.ErrNotExist) {
+				// Reserve @output/versions/ against generic @output/ fallback so a
+				// newly ineligible reader never reads a previously materialized file.
+				return Resolved{}, true, &toolrejection.ToolReject{
+					Code: policycode.ReadPathNotFound,
+					Data: map[string]any{"path": display, "tool": "read"},
+				}
+			}
+			return Resolved{}, true, mErr
+		}
+	}
 	if host := strings.TrimSpace(tctx.Host.HostDataDir); toolOutput && host != "" && dir == filepath.Clean(host) && tooloutput.IsAgentWireSpillRel(scopeRel) {
 		// Spill files keep the host-data identity their bare spelling uses.
 		rootID = hostDataRootID

@@ -21,9 +21,11 @@ func TestCommandJobsFactsFollowEachLedgerState(t *testing.T) {
 	workerReader := testWorkerReader(t)
 	running := bgprocess.JobSnapshot{Handle: "server", Mode: bgprocess.JobModeBackground, OriginTool: "command", StartedAt: now.Add(-time.Minute)}
 	watched := bgprocess.JobSnapshot{Handle: "watched-build", WatchHandle: "watch-3", Mode: bgprocess.JobModeBackground, OriginTool: "command", StartedAt: now.Add(-time.Minute)}
-	exited := bgprocess.JobSnapshot{Handle: "crashed", OriginTool: "command", StartedAt: now.Add(-time.Minute), Exited: true, ExitCode: 1}
+	exited := bgprocess.JobSnapshot{Handle: "crashed", OriginTool: "command", StartedAt: now.Add(-time.Minute), Exited: true, ExitCode: 1, Refusals: new(0)}
 	refused := exited
-	refused.Handle, refused.Refusals = "refused", 2
+	refused.Handle, refused.Refusals = "refused", new(2)
+	lost := exited
+	lost.Handle, lost.Refusals = "lost", nil
 	held := heldcall.Running{Handle: "held", Tool: "find", Elapsed: time.Minute}
 	for _, tc := range []struct {
 		name                                   string
@@ -36,6 +38,7 @@ func TestCommandJobsFactsFollowEachLedgerState(t *testing.T) {
 		{"watched and unwatched", []bgprocess.JobSnapshot{watched, running}, nil, true, false, true, true},
 		{"exited only", []bgprocess.JobSnapshot{exited}, nil, false, true, false, false},
 		{"exited with refusals", []bgprocess.JobSnapshot{refused}, nil, false, true, false, false},
+		{"exited with lost reports", []bgprocess.JobSnapshot{lost}, nil, false, true, false, false},
 		{"running and exited", []bgprocess.JobSnapshot{running, exited}, nil, true, true, false, true},
 		{"held only", nil, []heldcall.Running{held}, false, false, false, true},
 		{"held and exited", []bgprocess.JobSnapshot{exited}, []heldcall.Running{held}, false, true, false, true},
@@ -53,7 +56,9 @@ func TestCommandJobsFactsFollowEachLedgerState(t *testing.T) {
 					t.Fatalf("row %d = %+v for %+v", i, row, job)
 				}
 				_, hasElapsed := row["elapsed"]
-				if job.Exited && (row["exit_code"] != job.ExitCode || row["refusals"] != job.Refusals || hasElapsed) {
+				count, known := row["refusals"]
+				if job.Exited && (row["exit_code"] != job.ExitCode || hasElapsed || known != (job.Refusals != nil) ||
+					known == row["refusals_unknown"] || known && count != *job.Refusals) {
 					t.Fatalf("exited row %d = %+v", i, row)
 				}
 				if !job.Exited && (row["mode"] != job.Mode || !hasElapsed) {

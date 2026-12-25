@@ -2,28 +2,73 @@
 
 package osprocess
 
-import "golang.org/x/sys/unix"
+import (
+	"errors"
+	"syscall"
 
-// SessionMembers lists every process whose session id is sid, whatever
-// process group it moved itself into. The leader is included while it exists.
-func SessionMembers(sid int) []int {
-	if sid <= 0 {
-		return nil
+	"golang.org/x/sys/unix"
+)
+
+func defaultDarwinSessionOps() sessionScanOps {
+	return sessionScanOps{
+		listPIDs: func() ([]int, error) {
+			procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
+			if err != nil {
+				return nil, err
+			}
+			pids := make([]int, len(procs))
+			for i := range procs {
+				pids[i] = int(procs[i].Proc.P_pid)
+			}
+			return pids, nil
+		},
+		sessionOf: unix.Getsid,
+		probeProcess: func(pid int) error {
+			return syscall.Kill(pid, 0)
+		},
 	}
-	procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
+}
+
+// SessionMembers lists every process whose session id is sid and reports
+// whether the kernel process-table scan was complete, incomplete for at least
+// one live possible member, or failed to read the process table.
+func SessionMembers(sid int) ([]int, SessionListingStatus) {
+	return listSessionMembersWithOps(sid, defaultDarwinSessionOps())
+}
+
+// InspectSessionMember binds a candidate PID listed in session sid and
+// distinguishes a verified member from a known exit/replacement or an
+// uncertain inspection failure.
+func InspectSessionMember(pid, sid int) (Incarnation, SessionInspection) {
+	if pid <= 0 || sid <= 0 {
+		return Incarnation{}, SessionMemberAbsentOrReplaced
+	}
+	start, ok := StartTime(pid)
+	if !ok {
+		if !Alive(pid) {
+			return Incarnation{}, SessionMemberAbsentOrReplaced
+		}
+		return Incarnation{}, SessionMemberUncertain
+	}
+	got, err := unix.Getsid(pid)
 	if err != nil {
-		return nil
-	}
-	var members []int
-	for i := range procs {
-		pid := int(procs[i].Proc.P_pid)
-		if pid <= 0 {
-			continue
+		if errors.Is(err, syscall.ESRCH) || !Alive(pid) {
+			return Incarnation{}, SessionMemberAbsentOrReplaced
 		}
-		// Another user's process answers EPERM and is not ours to signal anyway.
-		if got, err := unix.Getsid(pid); err == nil && got == sid {
-			members = append(members, pid)
-		}
+		return Incarnation{}, SessionMemberUncertain
 	}
-	return members
+	if got != sid {
+		return Incarnation{}, SessionMemberAbsentOrReplaced
+	}
+	after, ok := StartTime(pid)
+	if !ok {
+		if !Alive(pid) {
+			return Incarnation{}, SessionMemberAbsentOrReplaced
+		}
+		return Incarnation{}, SessionMemberUncertain
+	}
+	if after != start {
+		return Incarnation{}, SessionMemberAbsentOrReplaced
+	}
+	return Incarnation{PID: pid, Start: start}, SessionMemberVerified
 }

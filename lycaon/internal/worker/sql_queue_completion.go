@@ -117,7 +117,7 @@ func (q *SQLQueue) retryAdmitted(ctx context.Context, claimed *api.WorkerTask, r
 	}
 	msg, failure, outage := executionFailure(q.failureCatalog, runErr)
 	if outage {
-		spent, _, err := q.AttemptsSpent(ctx, claimed.ID)
+		spent, _, err := q.reads.AttemptsSpent(ctx, claimed.ID)
 		if err != nil {
 			return false, err
 		}
@@ -130,15 +130,6 @@ func (q *SQLQueue) retryAdmitted(ctx context.Context, claimed *api.WorkerTask, r
 	q.changes.byID(ctx, claimed.ID)
 	q.NotifyRunnable()
 	return true, nil
-}
-
-func (q *SQLQueue) AttemptsSpent(ctx context.Context, jobID string) (int, bool, error) {
-	report, acceptedAt, err := latestAcceptedReport(ctx, q.store.queries, jobID)
-	if err != nil {
-		return 0, false, err
-	}
-	spent, err := q.store.queries.CountWorkerAttemptsAfter(ctx, db.CountWorkerAttemptsAfterParams{WorkerJobID: jobID, After: acceptedAt})
-	return int(spent), report != nil, err
 }
 
 func (q *SQLQueue) Park(ctx context.Context, claimed *api.WorkerTask) (bool, error) {
@@ -158,7 +149,7 @@ func (q *SQLQueue) parkAdmitted(ctx context.Context, claimed *api.WorkerTask) (b
 // ResumeReadyWaits atomically expires deadlines and makes every resolved worker runnable.
 func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
 	now := timelayout.Format(time.Now().UTC())
-	tx, err := q.db.BeginTx(ctx, nil)
+	tx, err := q.store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -256,4 +247,10 @@ func notifyRoundSettled(ctx context.Context, q *SQLQueue, task *api.WorkerTask) 
 	if onSettled != nil {
 		onSettled(ctx, task.ParentSessionID)
 	}
+}
+
+// MarkOutcomeDelivered records that a settled round's outcome reached its
+// coordinator.
+func (q *SQLQueue) MarkOutcomeDelivered(ctx context.Context, jobID string) error {
+	return q.store.MarkOutcomeDelivered(ctx, jobID)
 }

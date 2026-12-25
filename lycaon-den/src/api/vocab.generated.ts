@@ -1003,6 +1003,7 @@ export const APPROVAL_TARGET_KIND = {
   KEY_MATERIAL: "key_material",
   CONTROL_PLANE_READ: "control_plane_read",
   CONTROL_PLANE_WRITE: "control_plane_write",
+  RECORDS: "records",
 } as const satisfies Record<string, ApprovalTargetKind>;
 
 export const ARTIFACT_CHANGE_OP = {
@@ -1382,8 +1383,6 @@ export const CREDENTIAL_INDEXING_STEP_REASON = {
   COLD_ADMIT: "cold_admit",
   DELTA_REFRESH: "delta_refresh",
   FULL_REFRESH: "full_refresh",
-  COVERAGE_REPAIR: "coverage_repair",
-  PUBLICATION_WAIT: "publication_wait",
 } as const satisfies Record<string, CredentialIndexingStepReason>;
 
 export const DETECTION_PACK_REJECT_CODE = {
@@ -1716,6 +1715,7 @@ export const HISTORY_STORAGE_LANE_ID = {
   DEBUG_LOGS: "debug_logs",
   SCAN_SCRATCH: "scan_scratch",
   SESSION_SCRATCH: "session_scratch",
+  INVESTIGATIONS: "investigations",
 } as const satisfies Record<string, HistoryStorageLaneId>;
 
 export const HOST_CAPABILITY = {
@@ -1907,6 +1907,7 @@ export const LOCAL_DATA_BUCKET_ID = {
   SCAN_SCRATCH: "scan_scratch",
   WORKER_BRANCHES: "worker_branches",
   SESSION_SCRATCH: "session_scratch",
+  INVESTIGATIONS: "investigations",
 } as const satisfies Record<string, LocalDataBucketId>;
 
 export const LOCAL_MODEL_SELECTION_STATE = {
@@ -3191,6 +3192,7 @@ export const WORKER_STATE_REASON = {
   PARKED: "parked",
   APPROVAL_WAIT: "approval_wait",
   PREREQUISITE: "prerequisite",
+  RUN_PAUSED: "run_paused",
   RESULT_UNACCOUNTED: "result_unaccounted",
   CHANGES_UNRESOLVED: "changes_unresolved",
   NO_REPORT: "no_report",

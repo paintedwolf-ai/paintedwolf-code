@@ -53,6 +53,11 @@ func TestUnixGuardKillsGroupAfterLeaderIsReaped(t *testing.T) {
 	waitForProcessGone(t, grandchild)
 }
 
+// listing answers a session scan with pids, whatever session they belong to.
+func listing(pids ...int) func(int) ([]int, osprocess.SessionListingStatus) {
+	return func(int) ([]int, osprocess.SessionListingStatus) { return pids, osprocess.SessionListingComplete }
+}
+
 func TestReapedSessionReuseNeverSignalsStandInProcess(t *testing.T) {
 	bystander := exec.Command("cat")
 	stdin, err := bystander.StdinPipe()
@@ -85,7 +90,7 @@ func TestReapedSessionReuseNeverSignalsStandInProcess(t *testing.T) {
 
 		// Simulate the emptied session ID being reused by bystander after reap.
 		var groupSignals []osprocess.Incarnation
-		g.ops.sessionMembers = func(int) []int { return []int{bystander.Process.Pid} }
+		g.ops.sessionMembers = listing(bystander.Process.Pid)
 		g.ops.signalGroup = func(leader osprocess.Incarnation, sig syscall.Signal) error {
 			groupSignals = append(groupSignals, leader)
 			return osprocess.SignalGroup(leader, sig)
@@ -144,12 +149,12 @@ func TestReapedSessionReuseNeverSignalsStandInProcess(t *testing.T) {
 			close(stage0Reaped)
 			return exited
 		}
-		g0.ops.sessionMembers = func(int) []int {
+		g0.ops.sessionMembers = func(sid int) ([]int, osprocess.SessionListingStatus) {
 			select {
 			case <-stage0Reaped:
-				return []int{bystander.Process.Pid}
+				return listing(bystander.Process.Pid)(sid)
 			default:
-				return nil
+				return listing()(sid)
 			}
 		}
 
@@ -211,14 +216,15 @@ func TestMemberReplacedBetweenScanAndSignalReceivesNoSignal(t *testing.T) {
 	testutil.FailErr(t, "start leader", cmd.Start())
 	testutil.FailErr(t, "onStarted", g.onStarted(cmd))
 
-	// During the pre-reap snapshot, the member PID was observed with an earlier
-	// start timestamp; before signal delivery it exited and bystander took its PID.
-	g.ops.sessionMembers = func(int) []int { return []int{bystander.Process.Pid} }
-	g.ops.incarnationOf = func(pid int) (osprocess.Incarnation, bool) {
-		if pid == bystander.Process.Pid {
-			return osprocess.Incarnation{PID: pid, Start: bystanderInc.Start - 1}, true
+	// During the pre-reap snapshot, the member PID was observed in the leader's
+	// session with an earlier start timestamp; before signal delivery it exited
+	// and bystander took its PID.
+	g.ops.sessionMembers = listing(bystander.Process.Pid)
+	g.ops.inspectSessionMember = func(pid, sid int) (osprocess.Incarnation, osprocess.SessionInspection) {
+		if pid == bystander.Process.Pid && sid == g.leader.PID {
+			return osprocess.Incarnation{PID: pid, Start: bystanderInc.Start - 1}, osprocess.SessionMemberVerified
 		}
-		return osprocess.IncarnationOf(pid)
+		return osprocess.InspectSessionMember(pid, sid)
 	}
 
 	testutil.FailErr(t, "guard wait", g.wait(cmd))
@@ -437,8 +443,7 @@ func unobservedExit(_ *testing.T, s *ptySession, g *unixGuard) func() {
 	var once sync.Once
 	members := g.ops.sessionMembers
 	g.ops.awaitExit = func(int) bool { return false }
-	g.ops.sessionMembers = func(pid int) []int {
-		// The waiter's snapshot holds the guard lock, so Close signals after it.
+	g.ops.sessionMembers = func(pid int) ([]int, osprocess.SessionListingStatus) {
 		once.Do(func() { close(snapshotted) })
 		return members(pid)
 	}
@@ -450,7 +455,7 @@ func unobservedExit(_ *testing.T, s *ptySession, g *unixGuard) func() {
 // then lets signals through again for Close.
 func refusedTermination(_ *testing.T, s *ptySession, g *unixGuard) func() {
 	var accept atomic.Bool
-	signalProcess, signalGroup := g.ops.signalProcess, g.ops.signalGroup
+	signalProcess, signalGroup, signalMember := g.ops.signalProcess, g.ops.signalGroup, g.ops.signalSessionMember
 	g.ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
 		if !accept.Load() {
 			return syscall.ESRCH
@@ -462,6 +467,12 @@ func refusedTermination(_ *testing.T, s *ptySession, g *unixGuard) func() {
 			return syscall.ESRCH
 		}
 		return signalGroup(inc, sig)
+	}
+	g.ops.signalSessionMember = func(inc osprocess.Incarnation, sid int, sig syscall.Signal) error {
+		if !accept.Load() {
+			return syscall.ESRCH
+		}
+		return signalMember(inc, sid, sig)
 	}
 	return func() {
 		s.Kill()
@@ -475,6 +486,7 @@ func failedLookup(_ *testing.T, _ *ptySession, g *unixGuard) func() {
 	refuse := func(osprocess.Incarnation, syscall.Signal) error { return syscall.ESRCH }
 	g.ops.signalProcess = refuse
 	g.ops.signalGroup = refuse
+	g.ops.signalSessionMember = func(osprocess.Incarnation, int, syscall.Signal) error { return syscall.ESRCH }
 	g.ops.incarnationOf = func(int) (osprocess.Incarnation, bool) { return osprocess.Incarnation{}, false }
 	return nil
 }
@@ -519,15 +531,13 @@ func TestPTYCloseReturnsUnconfirmedOnPartialDescendantDelivery(t *testing.T) {
 	t.Cleanup(func() { _ = syscall.Kill(descendant, syscall.SIGKILL) })
 
 	var descendantSignaled atomic.Bool
-	realSignal := guard.ops.signalProcess
+	signalMember := guard.ops.signalSessionMember
 	// Simulate group acceptance by a descendant while direct delivery to the
 	// leader itself is refused; descendant signals still run for tree cleanup.
 	guard.ops.signalGroup = func(osprocess.Incarnation, syscall.Signal) error { return nil }
-	guard.ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
-		if inc == leader {
-			return syscall.EPERM
-		}
-		err := realSignal(inc, sig)
+	guard.ops.signalProcess = func(osprocess.Incarnation, syscall.Signal) error { return syscall.EPERM }
+	guard.ops.signalSessionMember = func(inc osprocess.Incarnation, sid int, sig syscall.Signal) error {
+		err := signalMember(inc, sid, sig)
 		if inc.PID == descendant && err == nil {
 			descendantSignaled.Store(true)
 		}

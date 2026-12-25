@@ -18,6 +18,20 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcescope"
 )
 
+// droppedWindows records event windows the kernel dropped.
+type droppedWindows struct {
+	// open holds between a dropped window and the resync that closes it.
+	open  bool
+	count int
+}
+
+// watchCapacity records that the kernel refused the last registration for lack
+// of per-user watch capacity, until a later registration succeeds.
+type watchCapacity struct {
+	reached  bool
+	reported bool
+}
+
 type worktreeWatcher struct {
 	root    string
 	watcher PlatformWatcher
@@ -36,8 +50,6 @@ type worktreeWatcher struct {
 	spent           int
 	truncated       int
 	policyUnwatched int
-	cred            credentialWatchState
-	lossEpoch       uint64
 	incarnation     uint64
 	scope           *sourcescope.Scope
 	reported        bool
@@ -45,15 +57,9 @@ type worktreeWatcher struct {
 	closed          bool
 	startup         watchStartup
 	opened          Epoch
-	// overflowed holds between a dropped event window and the resync that
-	// closes it; overflows counts the windows for diagnostics.
-	overflowed bool
-	overflows  int
-	// watchLimit records that the kernel refused the last registration for
-	// lack of per-user watch capacity, until a later registration succeeds.
-	watchLimit    bool
-	limitReported bool
-	streamErrors  uint64
+	overflow        droppedWindows
+	watchLimit      watchCapacity
+	streamErrors    uint64
 	// rootInfo is the directory identity captured when the root bound; a stat
 	// failure or identity change (e.g. unmounted volume) marks the watcher faulted.
 	rootInfo os.FileInfo
@@ -171,7 +177,7 @@ func (w *worktreeWatcher) addDirFor(path string, cost int, consumer watchConsume
 		w.noteRegistrationFailureLocked(path, err)
 		return addFailed
 	}
-	w.watchLimit = false
+	w.watchLimit.reached = false
 	w.watched[path] = cost
 	if w.watchOwners == nil {
 		w.watchOwners = map[string]watchConsumers{}
@@ -187,17 +193,17 @@ func (w *worktreeWatcher) noteRegistrationFailureLocked(path string, err error) 
 	if !errors.Is(err, syscall.ENOSPC) {
 		return
 	}
-	w.watchLimit = true
-	if w.limitReported {
+	w.watchLimit.reached = true
+	if w.watchLimit.reported {
 		return
 	}
-	w.limitReported = true
+	w.watchLimit.reported = true
 	slog.Debug("watch coverage will refresh on the next inventory pass", "watched_dirs", len(w.watched))
 }
 
 // repriceDir keeps the budget aligned with kqueue as entries appear and
 // disappear. If a directory becomes too wide or the process budget is spent,
-// its watch is dropped and the polling path becomes authoritative.
+// its watch is dropped and it counts as unwatched.
 func (w *worktreeWatcher) repriceDir(path string, cost int) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -212,17 +218,12 @@ func (w *worktreeWatcher) repriceDir(path string, cost int) bool {
 	}
 	delta := cost - previous
 	if cost > descriptors.DirectoryCostCeiling() || (delta > 0 && !w.budget.Take(delta)) {
-		owners := w.consumersOfLocked(path)
 		_ = w.watcher.Remove(path)
 		delete(w.watched, path)
 		delete(w.watchOwners, path)
-		w.cred.deleteWatchedInfo(path)
 		w.refs.forget(path)
 		w.spent -= previous
 		w.budget.Give(previous)
-		if owners&watchConsumerCredential != 0 {
-			w.recordCredExhaustedLocked(path, true)
-		}
 		return false
 	}
 	if delta < 0 {
@@ -245,7 +246,6 @@ func (w *worktreeWatcher) forgetRemovedTree(path string) {
 		}
 		w.removeWatchLocked(watched, cost)
 	}
-	w.cred.forgetTree(path, prefix)
 }
 
 // removeWatchLocked drops one physical watch and returns its descriptor cost.
@@ -253,7 +253,6 @@ func (w *worktreeWatcher) removeWatchLocked(watched string, cost int) {
 	_ = w.watcher.Remove(watched)
 	delete(w.watched, watched)
 	delete(w.watchOwners, watched)
-	w.cred.deleteWatchedInfo(watched)
 	w.refs.forget(watched)
 	w.spent -= cost
 	w.budget.Give(cost)
@@ -322,7 +321,6 @@ func (w *worktreeWatcher) verifyRootHealth() bool {
 	w.mu.Lock()
 	if !w.closed && !w.faulted {
 		w.faulted = true
-		w.lossEpoch++
 		transitioned = true
 		w.vanished = rootMissing
 	}
@@ -473,8 +471,8 @@ func (w *worktreeWatcher) coverageLocked() WatchCoverage {
 	return WatchCoverage{
 		Root: w.root, Watching: true, Watched: len(w.watched),
 		Truncated: w.truncated, PolicyUnwatched: w.policyUnwatched,
-		Complete:  w.truncated == 0 && !w.startup.starting && !w.startup.openingPending && !w.faulted && !w.overflowed,
-		Recursive: w.recursive, Faulted: w.faulted, Overflows: w.overflows, WatchLimit: w.watchLimit,
+		Complete:  w.truncated == 0 && !w.startup.starting && !w.startup.openingPending && !w.faulted && !w.overflow.open,
+		Recursive: w.recursive, Faulted: w.faulted, Overflows: w.overflow.count, WatchLimit: w.watchLimit.reached,
 		Incarnation: w.incarnation, Opened: w.opened,
 	}
 }
@@ -521,7 +519,6 @@ func (w *worktreeWatcher) loop(ctx context.Context, initial <-chan struct{}) {
 			if !ok {
 				return
 			}
-			w.bumpLossEpoch()
 			w.debounce.NotifyWorktreeChangesWithCause(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseWatcherResync)
 			w.refs.reconcile(ctx, w.addRefDir)
 		case ack := <-w.syncCh:
@@ -538,7 +535,6 @@ func (w *worktreeWatcher) handleWatcherError(ctx context.Context, err error) {
 	overflow := errors.Is(err, fsnotify.ErrEventOverflow)
 	w.mu.Lock()
 	w.streamErrors++
-	w.lossEpoch++
 	if !overflow {
 		w.faulted = true
 	}
@@ -628,7 +624,6 @@ func (w *worktreeWatcher) handleWatcherEvent(ctx context.Context, ev fsnotify.Ev
 		return
 	}
 	if w.scope.BoundaryPath(relSlash, false) != "" {
-		w.handleCredentialBoundaryEvent(ctx, ev, relSlash)
 		return
 	}
 	// A symlink is an entry of its parent; the tree it points at is
@@ -642,23 +637,8 @@ func (w *worktreeWatcher) handleWatcherEvent(ctx context.Context, ev fsnotify.Ev
 	}
 	if ev.Op&fsnotify.Create != 0 && isDir && !w.recursive {
 		if w.scope.BoundaryDir(relSlash) == "" && !w.isWatchedBy(ev.Name, watchConsumerCatalog) {
-			changes, boundaryDirs := w.adoptCreatedTreeWithBoundaries(ev.Name, relSlash)
-			if w.isCredentialRegistered() {
-				for _, bd := range boundaryDirs {
-					credChanges := w.adoptCredentialTree(bd.abs, bd.rel)
-					if len(credChanges) > 0 && credChanges[0].Path == "." && credChanges[0].Kind == WorktreeChangeResync && w.cred.debounce != nil {
-						w.cred.debounce.NotifyWorktreeChanges(ctx, w.root, credChanges, SourceWatcher)
-					}
-				}
-			}
-			w.debounce.NotifyWorktreeChanges(ctx, w.root, changes, SourceWatcher)
+			w.debounce.NotifyWorktreeChanges(ctx, w.root, w.adoptCreatedTree(ev.Name, relSlash), SourceWatcher)
 			return
-		}
-		if w.scope.BoundaryDir(relSlash) != "" && w.isCredentialRegistered() && !w.credentialExcluded(relSlash) && !w.isWatchedBy(ev.Name, watchConsumerCredential) {
-			credChanges := w.adoptCredentialTree(ev.Name, relSlash)
-			if len(credChanges) > 0 && credChanges[0].Path == "." && credChanges[0].Kind == WorktreeChangeResync && w.cred.debounce != nil {
-				w.cred.debounce.NotifyWorktreeChanges(ctx, w.root, credChanges, SourceWatcher)
-			}
 		}
 	}
 	w.debounce.NotifyWorktreeChanges(ctx, w.root, []WorktreeChange{{Path: relSlash, Kind: classifyWatcherChange(ev.Op, isDir, statErr)}}, SourceWatcher)
@@ -670,15 +650,15 @@ func (w *worktreeWatcher) handleWatcherEvent(ctx context.Context, ev fsnotify.Ev
 // window counts as incomplete only until that delivery returns.
 func (w *worktreeWatcher) recoverOverflow(ctx context.Context) {
 	w.mu.Lock()
-	w.overflowed = true
-	w.overflows++
-	count := w.overflows
+	w.overflow.open = true
+	w.overflow.count++
+	count := w.overflow.count
 	w.mu.Unlock()
 	slog.WarnContext(ctx, "worktree watcher event queue overflowed; rescanning the root", "root_hash", observability.OpaqueRootHash(w.root), "overflows", count)
 	Notify(ctx, Event{ProjectDir: w.root, Kind: WorktreeChanged, Changes: []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, Source: SourceWatcher, ProducerCause: CauseWatcherOverflow})
 	w.refs.reconcile(ctx, w.addRefDir)
 	w.mu.Lock()
-	w.overflowed = false
+	w.overflow.open = false
 	w.mu.Unlock()
 }
 
@@ -721,7 +701,6 @@ func (w *worktreeWatcher) close() {
 		w.spent = 0
 		w.watched = map[string]int{}
 		w.watchOwners = map[string]watchConsumers{}
-		w.cred.clearAll()
 		w.mu.Unlock()
 		if w.budget != nil {
 			w.budget.Give(spent)

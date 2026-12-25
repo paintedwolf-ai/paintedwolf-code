@@ -4,11 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -96,16 +96,9 @@ func insertCanceledWorkerResult(ctx context.Context, tx *sql.Tx, jobID, claimTok
 	})
 }
 
-// ReleaseAdmittedJob makes a held job whose round is recorded claimable.
+// ReleaseAdmittedJob ends the hold of a job whose round is recorded.
 func (s *SQLStore) ReleaseAdmittedJob(ctx context.Context, id string) (bool, error) {
 	return s.casInTx(ctx, id, func(q *db.Queries) (int64, error) {
 		return q.ReleaseAdmittedWorkerJob(ctx, id)
-	})
-}
-
-// HoldJob moves a pending job to held (CAS on pending).
-func (s *SQLStore) HoldJob(ctx context.Context, id string) (bool, error) {
-	return s.casInTx(ctx, id, func(q *db.Queries) (int64, error) {
-		return q.HoldWorkerJob(ctx, id)
 	})
 }

@@ -49,7 +49,7 @@ func TestEmptyCheckpointPromotionRollsBackRefsOnCommitFailure(t *testing.T) {
 	_, err = store.SetWorkerWorkspace(ctx, id, overlay, baseline)
 	testutil.FailErr(t, "bind worker", err)
 	testutil.FailErr(t, "pending worker", queueServices.Promotions.SetMergeStatus(ctx, id, api.WorkerMergeStatusPending))
-	svc := &MergeService{Queue: queue, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: t.TempDir()}
+	svc := &MergeService{Queue: queue.reads, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: t.TempDir()}
 	_, err = sqlDB.ExecContext(ctx, `CREATE TRIGGER reject_refs_completion BEFORE UPDATE OF merge_status ON worker_jobs WHEN NEW.merge_status='merged' BEGIN SELECT RAISE(ABORT,'reject refs completion'); END`)
 	testutil.FailErr(t, "completion fault", err)
 	if _, err = svc.PromoteOverlay(ctx, "parent", id, api.PromoteOverlayInput{}); err == nil {
@@ -60,7 +60,7 @@ func TestEmptyCheckpointPromotionRollsBackRefsOnCommitFailure(t *testing.T) {
 			t.Fatalf("refs-only rollback retained %s: %v", ref, err)
 		}
 	}
-	if task, ok := queue.Get(id); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+	if task, ok := queue.reads.Get(id); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("refs-only rollback status=%+v", task)
 	}
 	_, err = sqlDB.ExecContext(ctx, `DROP TRIGGER reject_refs_completion`)
@@ -131,10 +131,11 @@ func TestCheckpointPromotionSingleStageCleanAndStage1Resolutions(t *testing.T) {
 	rawBin := []byte{0xff, 0xfe, 0x00, 0x01, 0x80}
 	_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "bin.dat"}, rawBin, 0o640)
 	testutil.FailErr(t, "worker bin.dat", err)
-	testutil.FailErr(t, "worker remove obsolete.txt", core.RemoveAll(layeredfs.QualifiedPath{RootID: "primary", Rel: "obsolete.txt"}))
+	testutil.FailErr(t, "worker remove obsolete.txt", core.Unlink(layeredfs.QualifiedPath{RootID: "primary", Rel: "obsolete.txt"}, false))
 	_, err = core.SetAttr(layeredfs.QualifiedPath{RootID: "primary", Rel: "exec.sh"}, layeredfs.SetAttrRequest{Mode: new(fs.FileMode(0o755))})
 	testutil.FailErr(t, "worker chmod exec.sh", err)
-	testutil.FailErr(t, "worker remove replaced dir", core.RemoveAll(layeredfs.QualifiedPath{RootID: "primary", Rel: "replaced"}))
+	testutil.FailErr(t, "worker remove replaced child", core.Unlink(layeredfs.QualifiedPath{RootID: "primary", Rel: "replaced/child.txt"}, false))
+	testutil.FailErr(t, "worker remove replaced dir", core.Unlink(layeredfs.QualifiedPath{RootID: "primary", Rel: "replaced"}, true))
 	_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "replaced"}, []byte("now-a-file\n"), 0o644)
 	testutil.FailErr(t, "worker write replaced file", err)
 	_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "conflict.txt"}, []byte("worker-v2\n"), 0o644)
@@ -166,7 +167,7 @@ func TestCheckpointPromotionSingleStageCleanAndStage1Resolutions(t *testing.T) {
 	testutil.FailErr(t, "trunk app.go", os.WriteFile(filepath.Join(primary, "app.go"), []byte("package app\n\nfunc A() int { return 10 }\n\nfunc B() int { return 2 }\n"), 0o644))
 	testutil.FailErr(t, "trunk conflict.txt", os.WriteFile(filepath.Join(primary, "conflict.txt"), []byte("trunk-v2\n"), 0o644))
 
-	svc := &MergeService{Queue: queue, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: t.TempDir()}
+	svc := &MergeService{Queue: queue.reads, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: t.TempDir()}
 	_, err = svc.PreviewForSession(ctx, "parent-dedup", jobID, "summary", nil)
 	testutil.FailErr(t, "PreviewForSession", err)
 

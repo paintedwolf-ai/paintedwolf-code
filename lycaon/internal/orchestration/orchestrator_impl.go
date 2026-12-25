@@ -42,7 +42,6 @@ type OrchestratorImpl struct {
 
 type runState struct {
 	runID           string
-	batchID         string
 	workflowRunID   string
 	workflowID      string
 	workflowVersion string
@@ -54,8 +53,6 @@ type runState struct {
 	phase           string
 	active          bool
 	completedAt     time.Time
-	cancelReason    TerminationReason
-	cancelRequested bool
 }
 
 const runRetentionWindow = 10 * time.Minute
@@ -388,9 +385,6 @@ func (o *OrchestratorImpl) runPipeline(ctx context.Context, req RunRequest, wf *
 
 	batchID, err := o.setupPipelineBatch(ctx, req, sessionID, projectDir, stages, state)
 	if err != nil {
-		return nil, err
-	}
-	if err := o.bindRunBatch(ctx, state, batchID); err != nil {
 		return nil, err
 	}
 	if err := o.markCompletedPipelineStages(ctx, stages, state); err != nil {
@@ -727,9 +721,7 @@ func (o *OrchestratorImpl) refreshRunPhase(ctx context.Context, state *runState)
 		return
 	}
 	o.mu.Lock()
-	if !state.cancelRequested {
-		state.phase = run.CurrentPhase
-	}
+	state.phase = run.CurrentPhase
 	o.mu.Unlock()
 }
 
@@ -755,9 +747,7 @@ func (o *OrchestratorImpl) waitForWorkflowStagePhase(ctx context.Context, state 
 		}
 		phase := strings.TrimSpace(run.CurrentPhase)
 		o.mu.Lock()
-		if !state.cancelRequested {
-			state.phase = phase
-		}
+		state.phase = phase
 		o.mu.Unlock()
 		if allowed[phase] {
 			return nil

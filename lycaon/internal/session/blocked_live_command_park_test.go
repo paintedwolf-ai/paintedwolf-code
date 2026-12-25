@@ -104,8 +104,8 @@ func TestBranchWorkspaceRejectsMissingMeta(t *testing.T) {
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(dir, "only.txt"), []byte("x"), 0o644))
 	roots := []projectroot.RootRef{{ID: "p", Label: "root", Path: dir, IsPrimary: true}}
 	mgr := workspace.NewManager(filepath.Join(base, "branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
-	binding, _, err := mgr.CreateWorkerWorkspaceFromSources(context.Background(), roots, roots, "p", "job-meta")
-	testutil.FailErr(t, "CreateWorkerWorkspaceFromSources", err)
+	binding, _, err := mgr.CreateWorkerBranch(context.Background(), roots, "p", "job-meta")
+	testutil.FailErr(t, "CreateWorkerBranch", err)
 	testutil.FailErr(t, "remove meta", os.RemoveAll(enginepaths.MetaDirForBranchRoot(binding.Root)))
 
 	branch, err := newBranchWorkspace(binding.Root)
@@ -126,7 +126,7 @@ func TestBranchWorkspaceRejectsInvalidMultiRootPath(t *testing.T) {
 		{ID: "secondary", Label: "docs", Path: secondary},
 	}
 	mgr := workspace.NewManager(filepath.Join(base, "branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
-	binding, _, err := mgr.CreateWorkerWorkspaceFromSources(context.Background(), roots, roots, "primary", "job-roots")
+	binding, _, err := mgr.CreateWorkerBranch(context.Background(), roots, "primary", "job-roots")
 	testutil.FailErr(t, "create branch", err)
 	branch, err := newBranchWorkspace(binding.Root)
 	testutil.FailErr(t, "new branch workspace", err)
@@ -146,8 +146,8 @@ func TestEnsureWorkerBranchRestoresPrimaryReadDeniesFromMetadata(t *testing.T) {
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(primary, "module.py"), []byte("value = 1\n"), 0o644))
 	roots := []projectroot.RootRef{{ID: "primary", Label: "app", Path: primary, IsPrimary: true}}
 	workspaceManager := workspace.NewManager(filepath.Join(base, "branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
-	binding, _, err := workspaceManager.CreateWorkerWorkspaceFromSources(
-		context.Background(), roots, roots, "primary", "job-read-deny",
+	binding, _, err := workspaceManager.CreateWorkerBranch(
+		context.Background(), roots, "primary", "job-read-deny",
 	)
 	testutil.FailErr(t, "create branch", err)
 	branch, err := newBranchWorkspace(binding.Root)
@@ -161,7 +161,20 @@ func TestEnsureWorkerBranchRestoresPrimaryReadDeniesFromMetadata(t *testing.T) {
 }
 
 // jobLister serves fixed worker jobs for one parent session.
+// unboundWorkerTasks answers the project and database reads of a fake that
+// has neither: no project worker and no database assignment.
+type unboundWorkerTasks struct{}
+
+func (unboundWorkerTasks) List(context.Context, string, ...api.WorkerStatus) ([]api.WorkerTask, error) {
+	return nil, nil
+}
+
+func (unboundWorkerTasks) DatabaseAssignment(context.Context, string, string, string, string) (string, int64, api.WorkerStatus, error) {
+	return "", 0, "", nil
+}
+
 type jobLister struct {
+	unboundWorkerTasks
 	tasks []api.WorkerTask
 }
 
@@ -193,7 +206,7 @@ func TestCloseoutEvidenceListsDispatchedLegsSinceTheIntent(t *testing.T) {
 		{ID: "plain", ParentSessionID: parent.ID, ChildSessionID: "child-plain", CreatedAt: intent.Add(2 * time.Minute)},
 		{ID: "pending", ParentSessionID: parent.ID, CreatedAt: intent.Add(3 * time.Minute)},
 		{ID: "other", ParentSessionID: "someone-else", ChildSessionID: "child-other", CreatedAt: intent.Add(time.Minute)},
-	}}, nil)
+	}}, nil, nil, nil)
 
 	legs, err := mgr.Verification.Evidence.WorkerLegs(t.Context(), parent.ID, intent)
 	testutil.FailErr(t, "worker legs", err)
@@ -230,14 +243,14 @@ func TestWorkflowEvidenceSurvivesLaterUserMessagesAndCompaction(t *testing.T) {
 		{ID: "original", ParentSessionID: parent.ID, ChildSessionID: child.ID, AgentType: "skeptic", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}}, WorkflowRunID: run.ID, WorkflowPhase: run.CurrentPhase, CreatedAt: before},
 		{ID: "unrelated", ParentSessionID: parent.ID, ChildSessionID: "other", AgentType: "skeptic", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}}, WorkflowRunID: "another-run", CreatedAt: before.Add(time.Hour)},
 	}
-	mgr.SetWorkerQueue(jobLister{tasks: tasks}, nil)
+	mgr.SetWorkerQueue(jobLister{tasks: tasks}, nil, nil, nil)
 	legs, err := mgr.Verification.Evidence.WorkerLegs(t.Context(), parent.ID, before.Add(time.Minute))
 	testutil.FailErr(t, "read run evidence", err)
 	if len(legs) != 1 || legs[0].ChildSessionID != child.ID {
 		t.Fatalf("run evidence = %+v", legs)
 	}
 	tasks = append(tasks, api.WorkerTask{ID: "previous-phase", ParentSessionID: parent.ID, ChildSessionID: "earlier-phase-child", AgentType: "skeptic", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}}, WorkflowRunID: run.ID, WorkflowPhase: "claims", CreatedAt: before})
-	mgr.SetWorkerQueue(jobLister{tasks: tasks}, nil)
+	mgr.SetWorkerQueue(jobLister{tasks: tasks}, nil, nil, nil)
 	reviewers, err := mgr.Coordinator.Closeout.ReviewerEvidence(t.Context(), parent.ID, []api.Message{{Role: api.MessageRoleUser, CreatedAt: before.Add(time.Minute)}}, []string{"skeptic"})
 	testutil.FailErr(t, "read reviewers without summaries", err)
 	if len(reviewers) != 1 || len(reviewers[0].LegIDs) != 1 || reviewers[0].LegIDs[0] != child.ID {

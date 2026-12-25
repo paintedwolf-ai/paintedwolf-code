@@ -52,6 +52,10 @@ type NextStep struct {
 	// Probe is the invocation the host checks for reach when Program shows the
 	// reader placeholder words such as a line range. It names the same program.
 	Probe []string `yaml:"probe,omitempty"`
+	// Operands are Program word positions whose rendered value is a command
+	// word the host already quoted, such as a database operand; it is shown
+	// verbatim so its variable expands.
+	Operands []int `yaml:"operands,omitempty"`
 	// Pick maps dotted argument paths to list facts; the reader needs one entry.
 	Pick map[string]string `yaml:"pick,omitempty"`
 	// Complete says Args is the whole call rather than a shape to finish.
@@ -142,6 +146,11 @@ func (l *Loader) validateNextStep(step NextStep, known map[string]bool, selector
 		}
 		if !nativeProgramKnown(step.Program[0]) {
 			return fmt.Errorf("%s: %q is not a native program", where, step.Program[0])
+		}
+	}
+	for _, i := range step.Operands {
+		if i < 1 || i >= len(step.Program) {
+			return fmt.Errorf("%s: operand %d is not an argument of the program", where, i)
 		}
 	}
 	if len(step.Probe) > 0 && (len(step.Program) == 0 || step.Probe[0] != step.Program[0]) {
@@ -393,6 +402,10 @@ func assembleNextStepFacts(prefix string, steps []NextStep, gc *GuardContext, fa
 // A step the request cannot reach is left out, or replaced by its Otherwise. A
 // step whose facts could not be assembled is left out and reported in Err.
 func ResolveNextSteps(ctx context.Context, r *Rule, gc *GuardContext) ResolvedSteps {
+	return resolveNextSteps(ctx, newEvalHolder(gc, nil, nil), r, gc)
+}
+
+func resolveNextSteps(ctx context.Context, holder *evalHolder, r *Rule, gc *GuardContext) ResolvedSteps {
 	var out ResolvedSteps
 	if r == nil || r.NextSteps == nil || gc == nil {
 		return out
@@ -405,12 +418,12 @@ func ResolveNextSteps(ctx context.Context, r *Rule, gc *GuardContext) ResolvedSt
 	}
 	failed := map[string]error{}
 	assembleNextStepFacts("steps", r.NextSteps.Steps, gc, failed)
-	facts, actErr := ProjectActivation(gc)
+	facts, actErr := holder.activationFor(gc)
 	if actErr != nil {
 		out.Err = actErr
 		return out
 	}
-	resolver := stepResolver{rule: r, gc: gc, facts: facts, resolutions: resolutions, failed: failed, recorder: selectRuleRecorder(ctx, installed)}
+	resolver := stepResolver{rule: r, gc: gc, holder: holder, facts: facts, resolutions: resolutions, failed: failed, recorder: selectRuleRecorder(ctx, installed)}
 	var sentences []string
 	for i, step := range r.NextSteps.Steps {
 		text, calls := resolver.resolve(ctx, fmt.Sprintf("steps[%d]", i), i, step)
@@ -449,6 +462,7 @@ func appendUnselectedAlternatives(r *Rule, parentPrefix string, startIdx int, al
 type stepResolver struct {
 	rule        *Rule
 	gc          *GuardContext
+	holder      *evalHolder
 	facts       map[string]any
 	resolutions *[]StepResolution
 	failed      map[string]error
@@ -489,7 +503,7 @@ func (sr stepResolver) resolve(ctx context.Context, branchPrefix string, stepInd
 		return "", nil
 	}
 	hasGuard := strings.TrimSpace(step.When) != ""
-	applies, inputs, err := evalCondition(newEvalHolder(gc, nil, nil), step.When, gc, nil, false)
+	applies, inputs, err := evalCondition(sr.holder, step.When, gc, nil)
 	switch {
 	case hasGuard && err == nil:
 		recordRuleBranch(sr.recorder, ruleID, branchPrefix+".when", stepIndex, gc, applies)
@@ -594,7 +608,10 @@ func stepCall(step NextStep, gc *GuardContext, facts map[string]any) (toolreach.
 		if !ok {
 			return toolreach.Call{}, false
 		}
-		call := toolreach.ProgramCall(words...)
+		call, ok := toolreach.ProgramCallWithOperands(words, step.Operands)
+		if !ok {
+			return toolreach.Call{}, false
+		}
 		if len(step.Probe) > 0 {
 			probe, ok := renderProgramWords(step.Probe, facts)
 			if !ok {

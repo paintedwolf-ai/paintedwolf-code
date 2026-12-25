@@ -119,7 +119,7 @@ func TestFlushOrdersBurstEditsIntoDebouncerBeforeBarrierAcknowledges(t *testing.
 	if ent != nil {
 		changes = make(map[string]WorktreeChangeKind, len(ent.changes))
 		for p, k := range ent.changes {
-			changes[p] = k
+			changes[p.path] = k
 		}
 	}
 	r.debounce.mu.Unlock()

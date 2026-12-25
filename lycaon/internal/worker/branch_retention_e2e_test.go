@@ -85,7 +85,7 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 	if !committed {
 		t.Fatal("completion was not committed")
 	}
-	task, ok := q.Get(id)
+	task, ok := q.reads.Get(id)
 	if !ok || task.MergeStatus != api.WorkerMergeStatusPending || task.WorkspaceOverlayPath == "" {
 		t.Fatalf("task after completion = %+v", task)
 	}
@@ -100,7 +100,7 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 	if relocate {
 		qServices, mgr = relocateWorkerInstallation(t, sqlDB, id)
 		q = qServices.Queue
-		task, ok = q.Get(id)
+		task, ok = q.reads.Get(id)
 		if !ok {
 			t.Fatal("restored worker missing")
 		}
@@ -144,7 +144,7 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 	lease.Release()
 	testutil.FailErr(t, "evict again", workspace.EvictJobTree(ctx, root))
 
-	svc := &MergeService{Queue: q, Branches: q.Branches, Store: qServices.Promotions, Workspace: mgr, DataDir: t.TempDir()}
+	svc := &MergeService{Queue: q.reads, Branches: q.Branches, Store: qServices.Promotions, Workspace: mgr, DataDir: t.TempDir()}
 	out, err := svc.PromoteOverlay(ctx, "", id, api.PromoteOverlayInput{})
 	testutil.FailErr(t, "promote after eviction", err)
 	if out.Status != api.WorkerMergeStatusMerged {
@@ -214,7 +214,7 @@ func TestUnsealedWorkerEditsSurviveRelocatedArchive(t *testing.T) {
 	testutil.FailErr(t, "write unsettled branch edit", os.WriteFile(filepath.Join(task.WorkspaceRoot, "main.go"), []byte("package unfinished\n"), 0o600))
 	restoredServices, _ := relocateWorkerInstallation(t, database, id)
 	restored := restoredServices.Queue
-	task, ok := restored.Get(id)
+	task, ok := restored.reads.Get(id)
 	if !ok || task.WorkspaceOverlayPath != "" {
 		t.Fatal("unsealed worker state changed")
 	}
@@ -242,20 +242,16 @@ func TestUnsealedWorkerEditsSurviveRelocatedArchive(t *testing.T) {
 // names no selection, whose result its baseline and sealed overlay carry. Retained jobs keep that path.
 type earlierFormatBranches struct{ *workspace.Manager }
 
-func (e earlierFormatBranches) CreateWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, jobID string) (*workspace.Binding, workspace.SandboxLayout, error) {
-	return e.CreateWorkerWorkspaceFromSources(ctx, roots, roots, activeRootID, jobID)
-}
-
-func (e earlierFormatBranches) CreateWorkerWorkspaceFromSources(_ context.Context, roots, sources []projectroot.RootRef, _, jobID string) (*workspace.Binding, workspace.SandboxLayout, error) {
-	root := filepath.Join(e.BranchBase(), enginepaths.ProjectKey(sources[0].Path), jobID)
+func (e earlierFormatBranches) CreateWorkerBranch(_ context.Context, roots []projectroot.RootRef, _, jobID string) (*workspace.Binding, workspace.SandboxLayout, error) {
+	root := filepath.Join(e.BranchBase(), enginepaths.ProjectKey(roots[0].Path), jobID)
 	if err := os.MkdirAll(root, 0o750); err != nil {
 		return nil, workspace.SandboxLayout{}, err
 	}
-	if err := filepath.WalkDir(sources[0].Path, func(path string, d fs.DirEntry, walkErr error) error {
+	if err := filepath.WalkDir(roots[0].Path, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil || d.IsDir() {
 			return walkErr
 		}
-		rel, err := filepath.Rel(sources[0].Path, path)
+		rel, err := filepath.Rel(roots[0].Path, path)
 		if err != nil {
 			return err
 		}
@@ -402,7 +398,7 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	_, err = manager.RecoverWorkerViews(ctx)
 	testutil.FailErr(t, "startup recovery", err)
 
-	task, ok = restored.Get(id)
+	task, ok = restored.reads.Get(id)
 	if !ok {
 		t.Fatal("restored worker missing")
 	}
@@ -433,7 +429,7 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	}
 
 	// Recreate the integration target at project and promote the restored checkpoint (files + Git refs/objects).
-	svc := &MergeService{Queue: restored, Branches: restored.Branches, Store: restoredServices.Promotions, Workspace: manager, DataDir: newRoot}
+	svc := &MergeService{Queue: restored.reads, Branches: restored.Branches, Store: restoredServices.Promotions, Workspace: manager, DataDir: newRoot}
 	promoteRestoredCheckpoint(t, svc, project, id, origCheckpointID, workerCommit)
 	testutil.FailErr(t, "destroy", manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: id, Root: task.WorkspaceRoot}))
 }
@@ -530,7 +526,7 @@ func TestUnfinishedMaterializedWorkerGitAndEditsSurviveRelocatedArchiveWithTrunk
 	_, err = manager.RecoverWorkerViews(ctx)
 	testutil.FailErr(t, "startup recovery with original host and trunk absent", err)
 
-	task, ok := restored.Get(id)
+	task, ok := restored.reads.Get(id)
 	if !ok {
 		t.Fatal("restored unfinished worker missing")
 	}

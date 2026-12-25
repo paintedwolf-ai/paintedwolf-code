@@ -56,13 +56,13 @@ func TestPlacedWorkerSurvivesEjectAndRelocatesThroughBackup(t *testing.T) {
 	if !filepath.IsLocal(stored) || !strings.HasPrefix(stored, enginepaths.WorkerBranchesDirName+"/") {
 		t.Fatalf("the store holds a volume path: %s", stored)
 	}
-	read, ok := queue.Get(id)
+	read, ok := queue.reads.Get(id)
 	if !ok || read.WorkspaceRoot != root {
 		t.Fatalf("resolved root = %+v", read)
 	}
 
 	volume.Eject(t)
-	read, ok = queue.Get(id)
+	read, ok = queue.reads.Get(id)
 	if !ok || read.WorkspaceRoot != root {
 		t.Fatalf("resolved root while ejected = %+v", read)
 	}
@@ -87,7 +87,7 @@ func TestPlacedWorkerSurvivesEjectAndRelocatesThroughBackup(t *testing.T) {
 
 	relocatedServices, _ := relocateWorkerInstallation(t, database, id)
 	relocated := relocatedServices.Queue
-	moved, ok := relocated.Get(id)
+	moved, ok := relocated.reads.Get(id)
 	if !ok || strings.HasPrefix(moved.WorkspaceRoot, volume.Root) {
 		t.Fatalf("restored root = %+v", moved)
 	}

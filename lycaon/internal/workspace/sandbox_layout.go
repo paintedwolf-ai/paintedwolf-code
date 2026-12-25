@@ -45,19 +45,6 @@ func validateLayout(layout SandboxLayout) error {
 	return nil
 }
 
-// CreateWorkerWorkspaceSelected narrows attached roots and subroots using an explicit WorkspaceSelection
-// (keeping informational taskPathHints separate) before provisioning the worker workspace.
-func (m *Manager) CreateWorkerWorkspaceSelected(
-	ctx context.Context,
-	roots []projectroot.RootRef,
-	selection adapter.WorkspaceSelection,
-	taskPathHints []string,
-	activeRootID, jobID string,
-) (*Binding, SandboxLayout, error) {
-	ctx = WithWorkspaceSelection(ctx, selection, taskPathHints...)
-	return m.CreateWorkerBranch(ctx, roots, activeRootID, jobID)
-}
-
 func applyWorkspaceSelectionToLayout(
 	layout, sources SandboxLayout,
 	selection adapter.WorkspaceSelection,
@@ -96,16 +83,7 @@ func applyWorkspaceSelectionToLayout(
 
 // CreateWorkerBranch creates a worker's branch over live project roots.
 func (m *Manager) CreateWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, jobID string) (*Binding, SandboxLayout, error) {
-	return createWorkerWorkspaceFromSources(ctx, m, roots, roots, activeRootID, jobID, "")
-}
-
-// CreateWorkerWorkspaceFromSources prepares a view of sources under canonical root identities.
-func (m *Manager) CreateWorkerWorkspaceFromSources(
-	ctx context.Context,
-	roots, sourceRoots []projectroot.RootRef,
-	activeRootID, jobID string,
-) (*Binding, SandboxLayout, error) {
-	return createWorkerWorkspaceFromSources(ctx, m, roots, sourceRoots, activeRootID, jobID, "")
+	return createWorkerWorkspace(ctx, m, roots, activeRootID, jobID, "")
 }
 
 // CreateStackedWorkerBranch creates a worker's branch over live project roots and a parent's immutable
@@ -114,44 +92,31 @@ func (m *Manager) CreateStackedWorkerBranch(ctx context.Context, roots []project
 	if strings.TrimSpace(parentCheckpointID) == "" {
 		return nil, SandboxLayout{}, fmt.Errorf("stacked worker %q names no parent checkpoint", jobID)
 	}
-	return createWorkerWorkspaceFromSources(ctx, m, roots, roots, activeRootID, jobID, parentCheckpointID)
+	return createWorkerWorkspace(ctx, m, roots, activeRootID, jobID, parentCheckpointID)
 }
 
-func createWorkerWorkspaceFromSources(
+func createWorkerWorkspace(
 	ctx context.Context,
 	m *Manager,
-	roots, sourceRoots []projectroot.RootRef,
+	roots []projectroot.RootRef,
 	activeRootID, jobID, parentCheckpointID string,
 ) (*Binding, SandboxLayout, error) {
 	if len(roots) == 0 {
 		return nil, SandboxLayout{}, fmt.Errorf("project roots required")
-	}
-	if len(sourceRoots) != len(roots) {
-		return nil, SandboxLayout{}, fmt.Errorf("workspace source roots do not match project roots")
 	}
 	jobID = strings.TrimSpace(jobID)
 	if jobID == "" {
 		jobID = uuid.NewString()
 	}
 	layout := SandboxLayout{Roots: append([]projectroot.RootRef(nil), roots...)}
-	sources := SandboxLayout{Roots: append([]projectroot.RootRef(nil), sourceRoots...)}
 	for i := range layout.Roots {
 		abs, err := absDir(layout.Roots[i].Path)
 		if err != nil {
 			return nil, SandboxLayout{}, err
 		}
 		layout.Roots[i].Path = abs
-		sourceAbs, err := absDir(sources.Roots[i].Path)
-		if err != nil {
-			return nil, SandboxLayout{}, err
-		}
-		sources.Roots[i].Path = sourceAbs
-		if layout.Roots[i].ID != sources.Roots[i].ID ||
-			layout.Roots[i].Label != sources.Roots[i].Label ||
-			layout.Roots[i].IsPrimary != sources.Roots[i].IsPrimary {
-			return nil, SandboxLayout{}, fmt.Errorf("workspace source root %d identity mismatch", i)
-		}
 	}
+	sources := SandboxLayout{Roots: append([]projectroot.RootRef(nil), layout.Roots...)}
 	if sel, _, ok := workspaceSelectionFromContext(ctx); ok {
 		var selErr error
 		layout, sources, activeRootID, selErr = applyWorkspaceSelectionToLayout(layout, sources, sel, activeRootID)

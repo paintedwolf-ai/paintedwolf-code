@@ -67,7 +67,7 @@ func TestMaterializedWorkerPromotesThreeWayFromItsPristineBase(t *testing.T) {
 	moved[8] = "NINE"
 	testutil.FailErr(t, "source moves", os.WriteFile(filepath.Join(source, "notes.txt"), []byte(strings.Join(moved, "\n")+"\n"), 0o644))
 
-	service := &MergeService{Queue: queue, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: dataDir}
+	service := &MergeService{Queue: queue.reads, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: dataDir}
 	result, err := service.PromoteOverlay(ctx, "parent", id, api.PromoteOverlayInput{})
 	testutil.FailErr(t, "promote", err)
 	if result.Status != api.WorkerMergeStatusMerged {
@@ -160,7 +160,7 @@ func setupLinkedWorktreePromoteFixture(t *testing.T, editWorker bool) linkedWork
 	}
 
 	service := &MergeService{
-		Queue:    queue,
+		Queue:    queue.reads,
 		Branches: queue.Branches,
 		Store:    queueServices.Promotions,
 		DataDir:  dataDir,
@@ -496,7 +496,7 @@ func completedWorkerResult(t *testing.T, source string, work func(branch string)
 	if won, err := queue.Complete(ctx, task, api.WorkerResult{Status: "complete"}); err != nil || !won {
 		t.Fatalf("complete: won=%v err=%v", won, err)
 	}
-	return &MergeService{Queue: queue, Branches: queue.Branches, Store: services.Promotions, DataDir: dataDir}, id
+	return &MergeService{Queue: queue.reads, Branches: queue.Branches, Store: services.Promotions, DataDir: dataDir}, id
 }
 
 // The project replaces a folder with a link to another while a worker edits a file in both. Neither

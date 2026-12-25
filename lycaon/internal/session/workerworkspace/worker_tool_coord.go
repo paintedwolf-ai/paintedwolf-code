@@ -72,6 +72,21 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	}
 	tctx.Source.ReadOnly = tctx.Source.ReadOnly || !task.EffectiveScope().IsWrite()
 	tctx.Identity.WorkerJobID = task.ID
+	tctx.Identity.WorkerRecordID = strings.TrimSpace(task.WorkerRecordID)
+	tctx.Identity.WorkerLegID = strings.TrimSpace(task.LegID)
+	// SandboxID is left empty until an actual isolation-owner binding supplies it;
+	// task.RunnerID selects an execution runner and does not establish distinct sandbox ownership.
+	if m.reviewAssignments != nil {
+		binding, err := m.reviewAssignments.ReviewBinding(ctx, task.ID)
+		if err != nil {
+			return tctx, fmt.Errorf("review assignment lookup: %w", err)
+		}
+		if binding != nil {
+			if aid := strings.TrimSpace(binding.ID); aid != "" {
+				tctx.Host.ReviewAssignments = map[string]bool{aid: true}
+			}
+		}
+	}
 	// A worker addresses its own workspace only once it has a private branch;
 	// a read-scoped worker reads the project tree and its open documents.
 	tctx.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
@@ -186,7 +201,11 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 		return nil
 	}
 	if m.tasks != nil {
-		if task, ok := m.tasks.Get(tctx.Identity.WorkerJobID); ok && task != nil {
+		task, ok, err := m.tasks.ReadTask(ctx, tctx.Identity.WorkerJobID)
+		if err != nil {
+			return fmt.Errorf("read worker job scope: %w", err)
+		}
+		if ok {
 			if scope := task.EffectiveScope(); !scope.IsWrite() {
 				return &toolrejection.ToolReject{
 					Code: policycode.TaskScopeReadMutationDenied,

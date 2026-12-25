@@ -36,7 +36,7 @@ type ConditionDependencies struct {
 	GatesCfg                scancfg.GatesConfig
 	SecurityScannersEnabled func() bool
 	Checkpoints             hitl.CheckpointManager
-	WorkerQueue             *worker.SQLQueue
+	WorkerTasks             *worker.TaskReads
 	WorkerFacts             workeroutcomes.WorkerFactsPort
 	WorkerState             *workeroutcomes.State
 	Agents                  *orchestration.MemoryAgentRegistry
@@ -78,14 +78,14 @@ func (r *Runtime) BuildConditions(ctx context.Context, deps ConditionDependencie
 			}
 			var ledger workeroutcomes.CycleLedger
 			var bounded workeroutcomes.BoundedParentLedger
-			if deps.WorkerQueue != nil {
-				ledger = deps.WorkerQueue
-				bounded = deps.WorkerQueue.ParentReads
+			if deps.WorkerTasks != nil {
+				ledger = deps.WorkerTasks
+				bounded = deps.WorkerTasks.ParentReads
 			}
 			reading, err := workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{
 				ProjectID:            projectID,
 				CoordinatorSessionID: sessionID,
-				WorkerEnabled:        deps.WorkerQueue != nil,
+				WorkerEnabled:        deps.WorkerTasks != nil,
 				Ledger:               ledger,
 				BoundedLedger:        bounded,
 				Facts:                deps.WorkerFacts,
@@ -99,12 +99,12 @@ func (r *Runtime) BuildConditions(ctx context.Context, deps ConditionDependencie
 			}
 			return ws.Satisfied, nil
 		},
-		ChildRunStatus: func(parentRunID string) (string, bool) {
-			child, cErr := r.Store.Runs.LatestChildByParentRunID(ctx, parentRunID)
-			if cErr != nil || child == nil {
-				return "", false
+		ChildRunStatus: func(ctx context.Context, parentRunID string) (string, error) {
+			child, err := r.Store.Runs.LatestChildByParentRunID(ctx, parentRunID)
+			if err != nil || child == nil {
+				return "", err
 			}
-			return string(child.Status), true
+			return string(child.Status), nil
 		},
 	})
 	if err != nil {

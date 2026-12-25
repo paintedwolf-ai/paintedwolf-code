@@ -598,7 +598,7 @@ func fixedJobSnapshots(occ jobOccKind, now time.Time) []bgprocess.JobSnapshot {
 	case occExitedOnly:
 		return []bgprocess.JobSnapshot{{
 			Handle: "cmd-8", Mode: bgprocess.JobModeBackground, OriginTool: "command",
-			StartedAt: now.Add(-12 * time.Second), Exited: true, ExitCode: 2, Refusals: 1,
+			StartedAt: now.Add(-12 * time.Second), Exited: true, ExitCode: 2, Refusals: new(1),
 		}}
 	default:
 		return nil

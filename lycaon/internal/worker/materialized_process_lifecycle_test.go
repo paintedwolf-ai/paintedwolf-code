@@ -170,7 +170,7 @@ func runWorkerLifecyclePhase(t *testing.T, root, phase string, mounted, sourceCo
 	if recoveredCheckpoint == "" {
 		t.Fatalf("recovery did not report the recorded worker checkpoint: %+v", reports)
 	}
-	task, ok := queue.Get(fields[0])
+	task, ok := queue.reads.Get(fields[0])
 	if !ok {
 		t.Fatal("restart lost worker")
 	}
@@ -197,7 +197,7 @@ func runWorkerLifecyclePhase(t *testing.T, root, phase string, mounted, sourceCo
 	if string(base) != "package main\n" {
 		t.Fatalf("retained base = %q", base)
 	}
-	service := &MergeService{Queue: queue, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: testbaseline.DataDir(t, database), Workspace: manager}
+	service := &MergeService{Queue: queue.reads, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: testbaseline.DataDir(t, database), Workspace: manager}
 	testutil.FailErr(t, "recover merge transactions", service.RecoverOrphanedMergeApplies(t.Context()))
 	if sourceConflict {
 		assertRecoveredSourceConflict(t, service, task, source, manifest.CheckpointID, fields[1])
@@ -235,7 +235,7 @@ func runPrepareLifecyclePhase(t *testing.T, fixture *layeredWorkerFixture, root 
 	trace("claim-start")
 	task := fixture.claim(t)
 	trace("claim-complete")
-	snap, _, ok := workspace.BranchWorkspaceState(task.WorkspaceRoot)
+	snap, ok := workspace.BranchWorkspaceState(task.WorkspaceRoot)
 	expected := adapter.PreparationMaterialized
 	if mounted {
 		expected = adapter.PreparationMounted

@@ -122,3 +122,53 @@ func TestSignalGroupRequiresLiveVerifiedLeader(t *testing.T) {
 		t.Fatalf("SignalGroup on reaped leader = %v, want ESRCH", err)
 	}
 }
+
+func TestSignalSessionMemberRequiresMatchingSessionAndIncarnation(t *testing.T) {
+	cmd := exec.Command("cat")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatalf("stdin pipe: %v", err)
+	}
+	defer func() { _ = stdin.Close() }()
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start session leader: %v", err)
+	}
+	defer func() {
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	}()
+
+	inc, ok := IncarnationOf(cmd.Process.Pid)
+	if !ok {
+		t.Fatalf("incarnation of %d unavailable", cmd.Process.Pid)
+	}
+
+	// Wrong session ID with matching incarnation must be refused.
+	if err := SignalSessionMember(inc, os.Getpid(), syscall.SIGKILL); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("SignalSessionMember(wrong sid) = %v, want ESRCH", err)
+	}
+	// Wrong incarnation with matching session ID must be refused.
+	if err := SignalSessionMember(Incarnation{PID: inc.PID, Start: inc.Start + 1}, inc.PID, syscall.SIGKILL); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("SignalSessionMember(wrong start) = %v, want ESRCH", err)
+	}
+	// Invalid arguments must be refused.
+	if err := SignalSessionMember(inc, 0, syscall.SIGKILL); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("SignalSessionMember(sid=0) = %v, want ESRCH", err)
+	}
+	if !inc.Alive() {
+		t.Fatal("mismatched SignalSessionMember killed live target")
+	}
+
+	// Matching session and incarnation delivers the signal.
+	if err := SignalSessionMember(inc, inc.PID, syscall.SIGKILL); err != nil {
+		t.Fatalf("SignalSessionMember(matching) = %v", err)
+	}
+	_ = cmd.Wait()
+
+	if err := SignalSessionMember(inc, inc.PID, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("SignalSessionMember on reaped target = %v, want ESRCH", err)
+	}
+}

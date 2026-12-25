@@ -1,8 +1,9 @@
 package sourcecatalog
 
 // CoverageChange is one root's file index coverage after its meaning changed:
-// a pass started, the first readable or a final generation published, or a
-// pass failed. Batches within a pass do not change it.
+// a pass started, the first readable or a final generation published, a pass
+// failed, or a change a reader was told of finished its delivery. Batches within
+// a pass do not change it.
 type CoverageChange struct {
 	ProjectID string
 	RootID    string
@@ -22,7 +23,7 @@ func (c *TreeStores) ObserveCoverage(observe func(CoverageChange)) func() {
 func (s *storeCore) coverageLocked() CoverageChange {
 	status := s.status
 	status.Instance = s.instance
-	status.Refreshing = s.refreshingLocked()
+	status.Refreshing = s.awaitingLocked() || s.refreshingLocked()
 	return CoverageChange{ProjectID: s.projectID, RootID: s.root.ID, Status: status}
 }
 

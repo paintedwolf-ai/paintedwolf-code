@@ -12,13 +12,16 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/osprocess"
+	"github.com/lycaon/lycaon/internal/sandboxmark"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -26,17 +29,77 @@ import (
 const reaperRoleEnv = "PW_TEST_REAPER_ROLE"
 
 // startGroup starts a leader in its own process group with one background
-// descendant, returning both pids once the descendant has reported itself.
+// sleep descendant. The leader explicitly retains the reaper role via Wait on
+// its child while staying alive until stdin closes or it is killed, and
+// ownership-aware cleanup is registered before waiting for the PID file.
 func startGroup(t *testing.T) (leader, descendant int) {
 	t.Helper()
+	self, err := os.Executable()
+	testutil.FailErr(t, "locate test binary", err)
 	pidFile := filepath.Join(t.TempDir(), "descendant.pid")
-	cmd := exec.Command("sh", "-c", fmt.Sprintf("sleep 30 & echo $! > %s; sleep 30", strconv.Quote(pidFile)))
+	cmd := exec.Command(self, "-test.run=^TestReaperHelperProcess$", "-test.v=false")
+	cmd.Env = append(os.Environ(), reaperRoleEnv+"=group-leader:"+pidFile)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	stdin, err := cmd.StdinPipe()
+	testutil.FailErr(t, "group leader stdin", err)
 	testutil.FailErr(t, "start group leader", cmd.Start())
-	go func() { _ = cmd.Wait() }()
+	leaderInc, ok := osprocess.IncarnationOf(cmd.Process.Pid)
+	if !ok {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		t.Fatal("failed to read group leader incarnation")
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
+	var descendantInc atomic.Pointer[osprocess.Incarnation]
+	t.Cleanup(func() {
+		_ = stdin.Close()
+		_ = osprocess.SignalGroup(leaderInc, syscall.SIGKILL)
+		if d := descendantInc.Load(); d != nil {
+			_ = osprocess.Signal(*d, syscall.SIGKILL)
+		}
+		select {
+		case <-waited:
+		case <-time.After(5 * time.Second):
+			t.Errorf("group leader %d did not exit during cleanup", leaderInc.PID)
+		}
+		if d := descendantInc.Load(); d != nil {
+			deadline := time.Now().Add(5 * time.Second)
+			for !d.Ended() && time.Now().Before(deadline) {
+				time.Sleep(10 * time.Millisecond)
+			}
+			if !d.Ended() {
+				t.Errorf("group descendant %d remained alive after cleanup", d.PID)
+			}
+		}
+	})
 	descendant = waitForPIDFile(t, pidFile)
-	t.Cleanup(func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+	if inc, ok := osprocess.IncarnationOf(descendant); ok {
+		descendantInc.Store(&inc)
+	}
 	return cmd.Process.Pid, descendant
+}
+
+func runGroupLeaderHelper(pidFile string) {
+	child := exec.Command("sleep", "30")
+	if err := child.Start(); err != nil {
+		fmt.Fprintf(os.Stderr, "start descendant: %v\n", err)
+		os.Exit(1)
+	}
+	childDone := make(chan struct{})
+	go func() {
+		defer close(childDone)
+		_ = child.Wait()
+	}()
+	if err := os.WriteFile(pidFile, []byte(strconv.Itoa(child.Process.Pid)+"\n"), 0o600); err != nil {
+		_ = child.Process.Kill()
+		<-childDone
+		os.Exit(1)
+	}
+	_, _ = io.Copy(io.Discard, os.Stdin)
+	_ = child.Process.Kill()
+	<-childDone
+	os.Exit(0)
 }
 
 func reapLines(lines ...string) {
@@ -167,9 +230,9 @@ func TestReaperKillsWhatRunsUnderTheSandboxMarkAndRemovesIt(t *testing.T) {
 	}
 	var asked []string
 	ops := defaultReaperOps()
-	ops.markedProcesses = func(dir string) []osprocess.Incarnation {
+	ops.markedProcesses = func(dir string) ([]osprocess.Incarnation, error) {
 		asked = append(asked, dir)
-		return []osprocess.Incarnation{marked}
+		return []osprocess.Incarnation{marked}, nil
 	}
 	reapWithOps(strings.NewReader("+b"+mark+"\n+b"+mark+"\n+brelative/mark\n"), ops)
 	waitForProcessGone(t, descendant)
@@ -246,6 +309,9 @@ func TestReaperHelperProcess(t *testing.T) {
 	role, dir, _ := strings.Cut(os.Getenv(reaperRoleEnv), ":")
 	switch role {
 	case "engine", "engine-group":
+	case "group-leader":
+		runGroupLeaderHelper(dir)
+		return
 	case "action-workspace":
 		runActionWorkspaceReaperHelper(dir)
 		return
@@ -307,6 +373,38 @@ func TestReaperRemovesOnlyTheTrackedActionWorkspace(t *testing.T) {
 	}
 	_, err = os.Stat(other.Path())
 	testutil.FailErr(t, "untracked action directory must remain", err)
+}
+
+func TestEndedWorkIsRemovedAndThisBootsWorkStays(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", state)
+	live, err := confine.NewActionWorkspace()
+	testutil.FailErr(t, "create action directory", err)
+	marks := filepath.Join(state, sandboxmark.DirectoryName)
+	liveMark := filepath.Join(marks, osprocess.TagWithBoot("")+"42-0011")
+	ended := []string{
+		filepath.Join(filepath.Dir(live.Path()), enginepaths.ActionWorkPrefix+"00000000-1"),
+		filepath.Join(marks, "00000000-42-0011"),
+	}
+	for _, dir := range append(ended, liveMark) {
+		testutil.FailErr(t, "create "+dir, os.MkdirAll(dir, 0o700))
+		testutil.FailErr(t, "fill "+dir, os.WriteFile(filepath.Join(dir, "own"), nil, 0o400))
+	}
+	for _, want := range []int{len(ended), 0} {
+		if removed, err := RemoveEndedWork(); err != nil || removed != want {
+			t.Fatalf("removed = %d, %v want %d", removed, err, want)
+		}
+	}
+	for _, dir := range ended {
+		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s of an earlier boot remains: %v", dir, err)
+		}
+	}
+	for _, dir := range []string{live.Path(), liveMark} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Errorf("%s of this boot is gone: %v", dir, err)
+		}
+	}
 }
 
 func TestReaperDirPathStaysInsideTheTempRoot(t *testing.T) {

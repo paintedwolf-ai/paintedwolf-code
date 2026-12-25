@@ -193,7 +193,7 @@ func (h hookWorkflowReports) MaybeDeliverTopologyReport(ctx context.Context, ses
 type noopWorkflowPolicy struct{}
 
 func (noopWorkflowPolicy) AssertSessionCompletion(context.Context, string) error { return nil }
-func (noopWorkflowPolicy) CurrentPhase(context.Context, string) string           { return "" }
+func (noopWorkflowPolicy) CurrentPhase(context.Context, string) (string, error)  { return "", nil }
 
 func TestQuiescenceSettlement_StaleWakeDropsAfterDeferredRegistration(t *testing.T) {
 	ctx := t.Context()

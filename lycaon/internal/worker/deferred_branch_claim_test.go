@@ -83,7 +83,7 @@ func TestClaimNextDoesNotProvisionBranch(t *testing.T) {
 	}
 	again, err := q.Branches.ClaimWorkerBranch(context.Background(), id)
 	testutil.FailErr(t, "ClaimWorkerBranch idempotent", err)
-	persisted, ok := q.Get(id)
+	persisted, ok := q.reads.Get(id)
 	if !ok || persisted.WorkspaceRoot != claimed.WorkspaceRoot || persisted.WorkspaceBaselinePath != "" {
 		t.Fatalf("checkpoint workspace binding did not survive SQL read: %+v", persisted)
 	}
@@ -149,7 +149,7 @@ func TestClaimWorkerBranchMountedViewSkipsBaselineTreeWalkAndExposesWorkspaceSta
 		t.Fatalf("mounted checkpoint binding: root=%q baseline=%q", claimed.WorkspaceRoot, claimed.WorkspaceBaselinePath)
 	}
 
-	view := requireMountedView(t, sel.Registry, claimed.WorkspaceRoot)
+	view := requireMountedView(t, sel, claimed.WorkspaceRoot)
 	if stats := view.Core.Stats(); stats.LowerDirReads != 0 {
 		t.Fatalf("expected 0 lower ReadDir walks across mounted ClaimWorkerBranch + baseline bind, got %d", stats.LowerDirReads)
 	}
@@ -160,8 +160,8 @@ func TestClaimWorkerBranchMountedViewSkipsBaselineTreeWalkAndExposesWorkspaceSta
 		t.Fatalf("expected Format-v2 mounted live JobMeta, got %+v", meta)
 	}
 
-	snap, receipt, ok := workspace.BranchWorkspaceState(claimed.WorkspaceRoot)
-	if !ok || snap.Readiness != claim.StateReady || snap.GitInit != claim.GitInitLazyPending || receipt.AdapterID != adapter.AdapterNFSDarwin {
-		t.Fatalf("unexpected branch workspace state: ok=%v snap=%+v receipt=%+v", ok, snap, receipt)
+	snap, ok := workspace.BranchWorkspaceState(claimed.WorkspaceRoot)
+	if !ok || snap.Readiness != claim.StateReady || snap.Adapter.AdapterID != adapter.AdapterNFSDarwin {
+		t.Fatalf("unexpected branch workspace state: ok=%v snap=%+v", ok, snap)
 	}
 }

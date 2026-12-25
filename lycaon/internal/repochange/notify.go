@@ -4,6 +4,7 @@ package repochange
 import (
 	"context"
 	"path/filepath"
+	"slices"
 )
 
 // Kind selects which cache projections become stale.
@@ -84,7 +85,9 @@ type Event struct {
 	Paths []string
 	// Changes classifies WorktreeChanged paths from structured producer facts.
 	Changes []WorktreeChange
-	// Source is who produced the signal (mutation|watcher|git_host|ttl).
+	// Source is who reported an event that names no changes. A producer may
+	// state it here for all its changes; delivery then moves it onto each
+	// change, because one delivered event can join several producers.
 	Source Source
 	// ProducerCause is a bounded diagnostic origin tag for this event.
 	ProducerCause ProducerCause
@@ -113,9 +116,27 @@ const (
 	WorktreeChangeResync
 )
 
+// WorktreeChange is one path as one source reported it. A path two sources
+// reported appears once for each.
 type WorktreeChange struct {
-	Path string
-	Kind WorktreeChangeKind
+	Path   string
+	Kind   WorktreeChangeKind
+	Source Source
+}
+
+// Sources lists each distinct source that reported part of ev.
+func (ev Event) Sources() []Source {
+	if ev.Source != "" {
+		return []Source{ev.Source}
+	}
+	var sources []Source
+	for _, change := range ev.Changes {
+		if change.Source != "" && !slices.Contains(sources, change.Source) {
+			sources = append(sources, change.Source)
+		}
+	}
+	slices.Sort(sources)
+	return sources
 }
 
 type StructuralPathSet struct {
@@ -134,11 +155,11 @@ func StructuralPaths(ev Event) StructuralPathSet {
 	if opening, ok := ev.PureOpening(); ok {
 		through = opening.Epoch
 	}
-	changes := normalizeWorktreeChanges(canonicalDir(ev.ProjectDir), ev.Paths, ev.Changes)
+	changes := normalizeWorktreeChanges(canonicalDir(ev.ProjectDir), ev.Paths, ev.Changes, ev.Source)
 	if len(changes) == 0 {
 		return StructuralPathSet{Full: true, Through: through}
 	}
-	paths := make([]string, 0, len(changes))
+	structural := make([]WorktreeChange, 0, len(changes))
 	for _, change := range changes {
 		switch change.Kind {
 		case WorktreeChangeContent:
@@ -146,10 +167,10 @@ func StructuralPaths(ev Event) StructuralPathSet {
 		case WorktreeChangeResync:
 			return StructuralPathSet{Full: true, Through: through}
 		default:
-			paths = append(paths, change.Path)
+			structural = append(structural, change)
 		}
 	}
-	return StructuralPathSet{Paths: paths, Through: through}
+	return StructuralPathSet{Paths: pathsFromChanges(structural), Through: through}
 }
 
 // Epoch is one process-monotonic worktree generation.
@@ -165,36 +186,55 @@ type Observer func(ctx context.Context, ev Event)
 // caches.
 func RegisterObserver(obs Observer) func() { return sharedBus.register(obs) }
 
+// RegisterDelivered subscribes to the end of deliveries on the shared stream.
+// observe runs once every observer has the change, and must not block.
+func RegisterDelivered(observe func(root string)) func() { return sharedBus.delivered.add(observe) }
+
 // Notify publishes ev on the shared stream.
 func Notify(ctx context.Context, ev Event) { sharedBus.notify(ctx, ev) }
 
-func normalizeWorktreeChanges(dir string, paths []string, changes []WorktreeChange) []WorktreeChange {
-	byPath := make(map[string]WorktreeChangeKind, len(paths)+len(changes))
-	order := make([]string, 0, len(paths)+len(changes))
-	remember := func(path string, kind WorktreeChangeKind) {
-		path = normalizePathForRoot(dir, path)
+// reportedPath identifies one source's report of one path.
+type reportedPath struct {
+	path   string
+	source Source
+}
+
+// normalizeWorktreeChanges merges repeated reports of a path by one source.
+// source names the producer of changes that carry none, and of paths.
+func normalizeWorktreeChanges(dir string, paths []string, changes []WorktreeChange, source Source) []WorktreeChange {
+	kinds := make(map[reportedPath]WorktreeChangeKind, len(paths)+len(changes))
+	order := make([]reportedPath, 0, len(paths)+len(changes))
+	classified := make(map[string]struct{}, len(changes))
+	remember := func(path string, kind WorktreeChangeKind, source Source) {
 		if path == "" {
 			return
 		}
-		if previous, found := byPath[path]; found {
-			byPath[path] = mergeWorktreeChangeKind(previous, kind)
+		key := reportedPath{path: path, source: source}
+		previous, found := kinds[key]
+		if !found {
+			order = append(order, key)
+			kinds[key] = kind
 			return
 		}
-		order = append(order, path)
-		byPath[path] = kind
+		kinds[key] = mergeWorktreeChangeKind(previous, kind)
 	}
 	for _, change := range changes {
-		remember(change.Path, change.Kind)
+		path := normalizePathForRoot(dir, change.Path)
+		classified[path] = struct{}{}
+		if change.Source == "" {
+			change.Source = source
+		}
+		remember(path, change.Kind, change.Source)
 	}
 	for _, path := range paths {
 		normalized := normalizePathForRoot(dir, path)
-		if _, found := byPath[normalized]; !found {
-			remember(normalized, WorktreeChangeUnknown)
+		if _, found := classified[normalized]; !found {
+			remember(normalized, WorktreeChangeUnknown, source)
 		}
 	}
 	result := make([]WorktreeChange, 0, len(order))
-	for _, path := range order {
-		result = append(result, WorktreeChange{Path: path, Kind: byPath[path]})
+	for _, key := range order {
+		result = append(result, WorktreeChange{Path: key.path, Kind: kinds[key], Source: key.source})
 	}
 	return result
 }
@@ -228,9 +268,15 @@ func relWithinRoot(root, cand string) (string, bool) {
 	return filepath.ToSlash(rel), true
 }
 
+// pathsFromChanges names each changed path once.
 func pathsFromChanges(changes []WorktreeChange) []string {
 	paths := make([]string, 0, len(changes))
+	seen := make(map[string]struct{}, len(changes))
 	for _, change := range changes {
+		if _, found := seen[change.Path]; found {
+			continue
+		}
+		seen[change.Path] = struct{}{}
 		paths = append(paths, change.Path)
 	}
 	return paths
@@ -252,12 +298,6 @@ func mergeWorktreeChangeKind(left, right WorktreeChangeKind) WorktreeChangeKind 
 	return WorktreeChangeUnknown
 }
 
-// PhysicalKey resolves dir to its canonical physical directory key outside
-// caller locks so lock-held epoch/debouncer comparisons avoid filesystem I/O.
-func PhysicalKey(dir string) string {
-	return physicalDir(dir)
-}
-
 // CurrentEpoch returns the current generation, initializing a clean root at one.
 func CurrentEpoch(root string) Epoch {
 	return CurrentEpochByKey(physicalDir(root))
@@ -269,9 +309,3 @@ func CurrentEpochByKey(key string) Epoch { return sharedBus.epochs.current(key) 
 
 // EpochCurrent reports whether root still has the supplied generation.
 func EpochCurrent(root string, epoch Epoch) bool { return CurrentEpoch(root) == epoch }
-
-// EpochCurrentByKey reports whether a pre-resolved physical key still has the
-// supplied generation without performing filesystem canonicalization.
-func EpochCurrentByKey(key string, epoch Epoch) bool {
-	return key != "" && CurrentEpochByKey(key) == epoch
-}

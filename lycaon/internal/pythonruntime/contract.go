@@ -97,36 +97,40 @@ type MountSpec struct {
 	Branch    string
 	Adapter   WorkspaceAdapter
 	ReadOnly  bool
+	// Materialize puts a file the host creates on demand in place before the
+	// guest reads it. It returns nil for every other path.
+	Materialize func(ctx context.Context, relPath string) error
 }
 
 // Invocation configures one fresh guest execution.
 type Invocation struct {
-	ExecutionID    string
-	Actor          string
-	View           string
-	Surface        string
-	Mode           ExecutionMode
-	Code           string
-	Script         string
-	Module         string
-	CLI            string
-	ConsoleEntry   string
-	CWD            string
-	Args           []string
-	Env            map[string]string
-	Stdin          io.Reader
-	Stdout         io.Writer
-	Stderr         io.Writer
-	Limits         ResourceLimits
-	Workspace      WorkspaceAdapter
-	Mounts         []MountSpec
-	ViewGate       *ViewGate
-	TempGuestPath  string
-	TempHostFS     experimentalsys.FS
-	Observer       OperationObserver
-	StopLatch      *StopLatch
-	ExtraSysMounts map[string]experimentalsys.FS
-	HTTPBridgePath string
+	ExecutionID       string
+	Actor             string
+	View              string
+	Surface           string
+	Mode              ExecutionMode
+	Code              string
+	Script            string
+	Module            string
+	CLI               string
+	ConsoleEntry      string
+	CWD               string
+	Args              []string
+	Env               map[string]string
+	Stdin             io.Reader
+	Stdout            io.Writer
+	Stderr            io.Writer
+	Limits            ResourceLimits
+	Workspace         WorkspaceAdapter
+	Mounts            []MountSpec
+	ViewGate          *ViewGate
+	TempGuestPath     string
+	TempHostFS        experimentalsys.FS
+	Observer          OperationObserver
+	StopLatch         *StopLatch
+	ExtraSysMounts    map[string]experimentalsys.FS
+	HTTPBridgePath    string
+	DatabaseNamespace string
 }
 
 // Validate checks that exactly one execution mode is configured with its

@@ -56,8 +56,8 @@ func TestSnapshotBuilderWithholdsProgressiveRepoBrief(t *testing.T) {
 
 func TestSnapshotBuilderBuild_Empty(t *testing.T) {
 	b := &SnapshotBuilder{
-		Workers: workertest.NewQueue(t, 10, testdbseed.DefaultProjectID),
-		Repo:    repotest.NewProvider(t),
+		Tasks: workertest.NewTasks(t, 10, testdbseed.DefaultProjectID),
+		Repo:  repotest.NewProvider(t),
 	}
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -97,20 +97,9 @@ func TestSnapshotBuilderBuild_NilStores(t *testing.T) {
 	}
 }
 
-func TestSnapshotBuilderBuild_DefaultDetailLevel(t *testing.T) {
-	b := &SnapshotBuilder{Repo: repotest.NewProvider(t)}
-	ctx := context.Background()
-
-	snap, err := b.Build(ctx, testdbseed.DefaultProjectID, t.TempDir(), "sess-1", "", nil)
-	testutil.FailErr(t, "b.Build failed", err)
-	if snap.DetailLevel != api.BoardDetailLevelCompact {
-		t.Fatalf("DetailLevel = %q, want compact", snap.DetailLevel)
-	}
-}
-
 func TestSnapshotBuilderBuild_IncludesWorkers(t *testing.T) {
-	queue := workertest.NewQueue(t, 10, testdbseed.DefaultProjectID, "sess-1", "sess-2")
-	b := &SnapshotBuilder{Workers: queue, Repo: repotest.NewProvider(t)}
+	queue, queueReads := workertest.NewQueue(t, 10, testdbseed.DefaultProjectID, "sess-1", "sess-2")
+	b := &SnapshotBuilder{Tasks: queueReads, Repo: repotest.NewProvider(t)}
 	ctx := context.Background()
 	dir := t.TempDir()
 	otherDir := t.TempDir()
@@ -157,8 +146,8 @@ func TestSnapshotBuilderBuild_IncludesWorkers(t *testing.T) {
 }
 
 func TestSnapshotBuilderBuild_WorkersScopedToSession(t *testing.T) {
-	queue := workertest.NewQueue(t, 10, testdbseed.DefaultProjectID, "sess-a", "sess-b")
-	b := &SnapshotBuilder{Workers: queue, Repo: repotest.NewProvider(t)}
+	queue, queueReads := workertest.NewQueue(t, 10, testdbseed.DefaultProjectID, "sess-a", "sess-b")
+	b := &SnapshotBuilder{Tasks: queueReads, Repo: repotest.NewProvider(t)}
 	ctx := context.Background()
 	dir := t.TempDir()
 
@@ -246,8 +235,8 @@ func TestSnapshotBuilderBuild_WorkflowRunScopedToSession(t *testing.T) {
 
 func TestSnapshotBuilderBuild_CanceledContext(t *testing.T) {
 	b := &SnapshotBuilder{
-		Workers: workertest.NewQueue(t, 10, testdbseed.DefaultProjectID),
-		Repo:    repotest.NewProvider(t),
+		Tasks: workertest.NewTasks(t, 10, testdbseed.DefaultProjectID),
+		Repo:  repotest.NewProvider(t),
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -426,7 +415,7 @@ func TestSnapshotBuilderLoadScansSkipsCompareWhenRunning(t *testing.T) {
 func TestSnapshotBuilderBuildEnrichesActiveReservations(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	queue := workertest.NewQueue(t, 10, testdbseed.DefaultProjectID, "sess-1")
+	queue, queueReads := workertest.NewQueue(t, 10, testdbseed.DefaultProjectID, "sess-1")
 	task := api.WorkerTask{
 		Prompt: "fixture",
 		Brief:  "fixture",
@@ -438,16 +427,16 @@ func TestSnapshotBuilderBuildEnrichesActiveReservations(t *testing.T) {
 	testutil.FailErr(t, "enqueue", err)
 
 	b := &SnapshotBuilder{
-		Workers: queue,
-		Repo:    repotest.NewProvider(t),
-		ActiveReservations: func(sessionID string) []api.BoardReservationEntry {
+		Tasks: queueReads,
+		Repo:  repotest.NewProvider(t),
+		ActiveReservations: func(_ context.Context, sessionID string) ([]api.BoardReservationEntry, error) {
 			if sessionID != "sess-1" {
-				return nil
+				return nil, nil
 			}
 			return []api.BoardReservationEntry{{
 				Path:  "pkg/foo.go",
 				JobID: "job-a",
-			}}
+			}}, nil
 		},
 	}
 	snap, err := b.Build(ctx, testdbseed.DefaultProjectID, dir, "sess-1", api.BoardDetailLevelCompact, nil)

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -36,22 +37,34 @@ func promotionOps(t *testing.T, changed, others int) (preview, apply map[string]
 	testutil.FailErr(t, "publish", err)
 	promoter, err := NewPromoter(PromoterConfig{Store: store, TargetRoots: map[string]string{"primary": primary}, PrimaryRoot: "primary"})
 	testutil.FailErr(t, "promoter", err)
+	previewed, landed := &operationCounter{}, &operationCounter{}
+	promoter.targets.observe = previewed.add
 	reviewed, err := promoter.Preview(t.Context(), PreviewRequest{CheckpointID: "cp-ops"})
 	testutil.FailErr(t, "preview", err)
-	preview = promoter.SourceOps().Counts()
 	txn, err := BeginTransaction(TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "ops"})
 	testutil.FailErr(t, "begin", err)
+	promoter.targets.observe, txn.targets.observe = landed.add, landed.add
 	_, err = txn.ApplyCheckpoint(t.Context(), promoter, ApplyRequest{Preview: reviewed})
 	testutil.FailErr(t, "apply", err)
 	testutil.FailErr(t, "commit", txn.Commit())
-	apply = txn.SourceOps().Counts()
-	for kind, n := range promoter.SourceOps().Counts() {
-		apply[kind] += n - preview[kind]
-	}
 	if got, err := os.ReadFile(filepath.Join(primary, "edit-000.txt")); err != nil || string(got) != "after\n" {
 		t.Fatalf("promotion did not land: %q %v", got, err)
 	}
-	return preview, apply
+	return previewed.counts, landed.counts
+}
+
+type operationCounter struct {
+	mu     sync.Mutex
+	counts map[string]int64
+}
+
+func (c *operationCounter) add(kind string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.counts == nil {
+		c.counts = map[string]int64{}
+	}
+	c.counts[kind]++
 }
 
 // A promotion's operations on its target depend on the files it changes, not on how many others the

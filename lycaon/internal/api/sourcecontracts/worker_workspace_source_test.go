@@ -46,8 +46,9 @@ var tinyPNG = []byte{
 func setupWorkerSourceFixture(t *testing.T) (*hostapi.Server, *wire.Project, wire.Session, string, string, string, string) {
 	t.Helper()
 	database := testdbfixture.Open(t, "worker_workspace_http.db")
-	queue := worker.NewSQLServices(database, 1).Queue
-	srv := contractfixture.NewTestServer(t, contractfixture.WithWorkers(queue), func(d *hostapi.Dependencies) {
+	queueServices := worker.NewSQLServices(database, 1)
+	queue := queueServices.Queue
+	srv := contractfixture.NewTestServer(t, contractfixture.WithWorkers(queue, queueServices.Tasks), func(d *hostapi.Dependencies) {
 		d.Core.Database = database
 		d.Core.Store = store.NewSQL(database)
 		d.Core.Projects = project.NewSQLRegistry(database)
@@ -439,7 +440,7 @@ func TestMountedWorkerReadRecordsZeroObservationsAndZeroNegativeLookups(t *testi
 		}
 	}
 
-	if obs := len(tracker.Observations()); obs != 0 {
+	if obs := len(tracker.BindVerificationReceipt("reads", "", nil).ObservedSources); obs != 0 {
 		t.Fatalf("human reads polluted worker observations: count=%d", obs)
 	}
 	// Prove zero negative lookups via the existing production CoherenceTracker
@@ -462,7 +463,7 @@ func TestMountedWorkerReadRecordsZeroObservationsAndZeroNegativeLookups(t *testi
 	if _, err := engine.ReadEvidence(t.Context(), layeredfs.QualifiedPath{RootID: rootID, Rel: "agent-missing.go"}); err == nil {
 		t.Fatal("agent ReadEvidence(agent-missing.go) unexpectedly succeeded")
 	}
-	if obs := len(tracker.Observations()); obs != 1 {
+	if obs := len(tracker.BindVerificationReceipt("reads", "", nil).ObservedSources); obs != 1 {
 		t.Fatalf("positive control: agent ReadEvidence observations = %d, want 1", obs)
 	}
 	negEvents := tracker.RecordWorkerMutation(layeredfs.QualifiedPath{RootID: rootID, Rel: "agent-missing.go"}, observation.TrunkWriteInPlace)

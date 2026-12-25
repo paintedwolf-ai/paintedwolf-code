@@ -6,6 +6,7 @@ import (
 	"maps"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -50,6 +52,19 @@ func (p *ApprovalPolicyEngine) CommandEffects(ctx context.Context, profileID str
 		return 0, nil
 	}
 	return p.profile.CommandEffects(ctx, profileID)
+}
+
+// ProfileRecordsReach delegates to the underlying profile policy engine.
+func (p *ApprovalPolicyEngine) ProfileRecordsReach(
+	ctx context.Context,
+	sessionID string,
+	profileID string,
+	topology recordrelations.Topology,
+) (recordrelations.Reach, bool) {
+	if p == nil || p.profile == nil {
+		return recordrelations.Reach{}, false
+	}
+	return p.profile.ProfileRecordsReach(ctx, sessionID, profileID, topology)
 }
 
 // EvaluateForList returns tools allowed by the sandbox profile only (not approval ask/deny).
@@ -241,7 +256,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 			Args:                eval.ToolArgs,
 			Files:               append(filesFromArgs(eval.ToolName, eval.ToolArgs, eval.PathArguments, eval.NativeOperation), policyWritePaths(confReq)...),
 			ResolvedFiles:       append(append([]string(nil), eval.ResolvedFiles...), policyWritePaths(confReq)...),
-			NativePathTargets:   append([]hitl.NativePathTarget(nil), eval.NativePathTargets...),
+			NativePathTargets:   slices.Clone(eval.NativePathTargets),
 			ApprovedFileAccess:  append([]pathgrant.Path(nil), eval.ApprovedFileAccess...),
 			CurrentActionReview: eval.CurrentActionReview,
 			ActionID:            eval.ActionID,

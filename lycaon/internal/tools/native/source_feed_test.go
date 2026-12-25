@@ -64,9 +64,7 @@ func TestAgentCreateAndOverwriteEmitSourceChanged(t *testing.T) {
 	tctx.Identity.UserTurn = 4
 
 	wt := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	_, err := wt.Run(context.Background(), map[string]any{
-		"path": "agent.go", "content": "package agent\n",
-	}, tctx)
+	_, err := wt.Apply(context.Background(), WriteInput{Path: "agent.go", Content: "package agent\n"}, tctx)
 	testutil.FailErr(t, "write", err)
 	got := hub.take()
 	if len(got) != 1 || got[0].Origin != api.SourceChangeOriginAgent || got[0].Op != api.SourceChangeOpCreate || got[0].Turn != 4 {
@@ -77,9 +75,7 @@ func TestAgentCreateAndOverwriteEmitSourceChanged(t *testing.T) {
 	}
 
 	et := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	_, err = et.Run(context.Background(), map[string]any{
-		"path": "agent.go", "content": "package edited\n",
-	}, tctx)
+	_, err = et.Apply(context.Background(), WriteInput{Path: "agent.go", Content: "package edited\n"}, tctx)
 	testutil.FailErr(t, "edit", err)
 	got = hub.take()
 	if len(got) != 1 || got[0].Origin != api.SourceChangeOriginAgent || got[0].Op != api.SourceChangeOpWrite {
@@ -111,9 +107,7 @@ func TestAgentMkdirEmitsSourceChanged(t *testing.T) {
 	dir := t.TempDir()
 	tctx := nativefixture.Context(dir)
 	tctx.Identity.ProjectID = "proj-agent-mkdir"
-	_, err := (&MkdirTool{Boundary: nativefixture.Boundary(t)}).Run(context.Background(), map[string]any{
-		"paths": []any{"generated/nested"},
-	}, tctx)
+	_, err := (&MkdirTool{Boundary: nativefixture.Boundary(t)}).Mkdir(context.Background(), MkdirInput{Paths: []string{"generated/nested"}, Mode: 0o755}, tctx)
 	testutil.FailErr(t, "mkdir", err)
 
 	got := hub.take()
@@ -135,9 +129,7 @@ func TestAgentUTF16WriteEmitsRawEncodedSHA(t *testing.T) {
 	tctx := nativefixture.Context(dir)
 	tctx.Identity.ProjectID = "proj-agent-utf16"
 
-	_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Run(context.Background(), map[string]any{
-		"path": "wide.txt", "content": "after\n",
-	}, tctx)
+	_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Apply(context.Background(), WriteInput{Path: "wide.txt", Content: "after\n"}, tctx)
 	testutil.FailErr(t, "edit UTF-16", err)
 	want := testutil.EncodeTextFixture(t, "after\n", textfile.UTF16BEBOM)
 	gotRaw, err := os.ReadFile(path)
@@ -203,7 +195,7 @@ func TestAgentWriteEventKeepsObservedKindAfterRacedReplacement(t *testing.T) {
 		replaced = true
 		return nil
 	}}
-	_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Run(t.Context(), map[string]any{"path": "file", "content": "published"}, tc)
+	_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Apply(t.Context(), WriteInput{Path: "file", Content: "published"}, tc)
 	testutil.FailErr(t, "publish actual write and event", err)
 	info, err := os.Stat(path)
 	testutil.FailErr(t, "inspect external replacement", err)

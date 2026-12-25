@@ -2,6 +2,7 @@ package repochange
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -13,11 +14,16 @@ import (
 var epochBoot = uuid.NewString()
 
 // epochSequence numbers one stream's generations per physical root and tracks
-// the publication still delivering each generation.
+// the publications still delivering one.
 type epochSequence struct {
 	mu         sync.Mutex
 	byDir      map[string]uint64
 	publishing map[publicationKey]chan struct{}
+}
+
+type publicationKey struct {
+	root       string
+	generation uint64
 }
 
 func (s *epochSequence) advance(key string) Epoch {
@@ -47,17 +53,20 @@ func (s *epochSequence) current(key string) Epoch {
 	return Epoch{BootID: epochBoot, Value: s.byDir[key]}
 }
 
-// publicationAfter returns the completion channel of the publication carrying
-// the generation immediately after prior, or nil when none is in flight.
-func (s *epochSequence) publicationAfter(key string, prior Epoch) <-chan struct{} {
-	if key == "" || prior.BootID != epochBoot {
-		return nil
-	}
+// delivery returns the end of one running delivery for key, apart from those
+// starting at one of except, or nil when none is running.
+func (s *epochSequence) delivery(key string, except []uint64) <-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.publishing[publicationKey{root: key, generation: prior.Value + 1}]
+	for publication, done := range s.publishing {
+		if publication.root == key && !slices.Contains(except, publication.generation) {
+			return done
+		}
+	}
+	return nil
 }
 
+// begin advances key and records the new generation as still being delivered.
 func (s *epochSequence) begin(key string, done chan struct{}) Epoch {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -69,65 +78,70 @@ func (s *epochSequence) begin(key string, done chan struct{}) Epoch {
 	return epoch
 }
 
-func (s *epochSequence) finish(key string, epoch Epoch, done chan struct{}) {
+func (s *epochSequence) finish(key string, epoch Epoch) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.publishing, publicationKey{root: key, generation: epoch.Value})
-	close(done)
+}
+
+// observerList holds callbacks in registration order.
+type observerList[T any] struct {
+	mu   sync.RWMutex
+	byID map[uint64]T
+	seq  uint64
+}
+
+func (l *observerList[T]) add(observer T) func() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.byID == nil {
+		l.byID = make(map[uint64]T)
+	}
+	l.seq++
+	id := l.seq
+	l.byID[id] = observer
+	return sync.OnceFunc(func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		delete(l.byID, id)
+	})
+}
+
+func (l *observerList[T]) snapshot() []T {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	out := make([]T, 0, len(l.byID))
+	for _, id := range slices.Sorted(maps.Keys(l.byID)) {
+		out = append(out, l.byID[id])
+	}
+	return out
 }
 
 // eventBus normalizes, numbers and delivers one stream of change events.
-// The shared stream invalidates source caches; the credential stream carries
-// catalog-excluded paths only the credential consumer reads.
 type eventBus struct {
-	name      string
 	epochs    epochSequence
-	obsMu     sync.RWMutex
-	observers map[uint64]Observer
-	obsSeq    uint64
+	observers observerList[Observer]
+	// delivered hears the end of each delivery, after every observer.
+	delivered observerList[func(root string)]
 }
 
-var (
-	sharedBus     = &eventBus{name: "shared"}
-	credentialBus = &eventBus{name: "credential"}
-)
+var sharedBus = &eventBus{}
 
 func (b *eventBus) register(obs Observer) func() {
 	if obs == nil {
 		return func() {}
 	}
-	b.obsMu.Lock()
-	if b.observers == nil {
-		b.observers = make(map[uint64]Observer)
-	}
-	b.obsSeq++
-	id := b.obsSeq
-	b.observers[id] = obs
-	b.obsMu.Unlock()
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			b.obsMu.Lock()
-			delete(b.observers, id)
-			b.obsMu.Unlock()
-		})
-	}
+	return b.observers.add(obs)
 }
 
-// snapshot returns observers in registration order.
-func (b *eventBus) snapshot() []Observer {
-	b.obsMu.RLock()
-	defer b.obsMu.RUnlock()
-	ids := make([]uint64, 0, len(b.observers))
-	for id := range b.observers {
-		ids = append(ids, id)
+// finish ends the delivery that began at epoch. Whoever waits for done finds
+// the listeners told.
+func (b *eventBus) finish(dir, key string, epoch Epoch, done chan struct{}) {
+	b.epochs.finish(key, epoch)
+	for _, fn := range b.delivered.snapshot() {
+		fn(dir)
 	}
-	slices.Sort(ids)
-	out := make([]Observer, 0, len(ids))
-	for _, id := range ids {
-		out = append(out, b.observers[id])
-	}
-	return out
+	close(done)
 }
 
 // notify publishes ev, assigning the next generation when the producer did
@@ -142,21 +156,20 @@ func (b *eventBus) notify(ctx context.Context, ev Event) {
 	}
 	ev.ProjectDir = dir
 	if ev.Kind == WorktreeChanged {
-		ev.Changes = normalizeWorktreeChanges(dir, ev.Paths, ev.Changes)
-		ev.Paths = pathsFromChanges(ev.Changes)
-	}
-	if ev.Kind == WorktreeChanged && ev.Source == SourceWatcher && len(ev.Changes) > 0 {
-		changes := ev.Changes[:0]
-		for _, change := range ev.Changes {
-			if !privateWatcherNotice(dir, change.Path) {
-				changes = append(changes, change)
+		reported := normalizeWorktreeChanges(dir, ev.Paths, ev.Changes, ev.Source)
+		if len(reported) > 0 {
+			ev.Source = ""
+		}
+		ev.Changes = make([]WorktreeChange, 0, len(reported))
+		for _, change := range reported {
+			if change.Source != SourceWatcher || !privateWatcherNotice(dir, change.Path) {
+				ev.Changes = append(ev.Changes, change)
 			}
 		}
-		if len(changes) == 0 {
+		if len(reported) > 0 && len(ev.Changes) == 0 {
 			return
 		}
-		ev.Changes = changes
-		ev.Paths = pathsFromChanges(changes)
+		ev.Paths = pathsFromChanges(ev.Changes)
 	}
 	pubStarted := time.Now()
 	pubSeq := publicationSeq.Add(1)
@@ -164,7 +177,7 @@ func (b *eventBus) notify(ctx context.Context, ev Event) {
 		root := physicalDir(dir)
 		done := make(chan struct{})
 		epoch := b.epochs.begin(root, done)
-		defer b.epochs.finish(root, epoch, done)
+		defer b.finish(dir, root, epoch, done)
 		ev.FirstWorktreeEpoch = epoch.Value
 		ev.WorktreeEpoch = epoch.Value
 		ev.EpochBootID = epoch.BootID
@@ -175,8 +188,8 @@ func (b *eventBus) notify(ctx context.Context, ev Event) {
 	if _, ok := ev.PureOpening(); !ok {
 		ev.Opening = OpeningProvenance{}
 	}
-	for _, fn := range b.snapshot() {
+	for _, fn := range b.observers.snapshot() {
 		fn(ctx, ev)
 	}
-	logPublicationEvent(ctx, b.name, ev, pubSeq, pubStarted)
+	logPublicationEvent(ctx, ev, pubSeq, pubStarted)
 }

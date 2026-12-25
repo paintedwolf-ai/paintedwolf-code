@@ -185,16 +185,13 @@ func newTransaction(cfg TransactionConfig, journal transactionJournal) *Transact
 			links[target.Path] = true
 		}
 	}
-	targets := &promotionTargets{roots: roots, ops: &SourceOps{}}
+	targets := &promotionTargets{roots: roots}
 	targets.holdRoots()
 	return &Transaction{
 		cfg: cfg, dir: cfg.Dir, journal: journal, index: index, targets: targets,
 		links: links, respelled: respelled,
 	}
 }
-
-// SourceOps counts what this promotion did to its target roots.
-func (txn *Transaction) SourceOps() *SourceOps { return txn.targets.ops }
 
 // RecoverTransaction rolls back a promotion a crash left in dir. It is idempotent, and a record it
 // cannot trust refuses without changing the record or any target.
