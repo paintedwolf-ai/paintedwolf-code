@@ -44,6 +44,15 @@ pub(super) const MIRRORS: &[Entry] = &[
         },
     },
     Entry {
+        file: "src/app_exit/confirmation.rs",
+        rust_type: "GitChangeFact",
+        binding: Binding::Mirror {
+            fixture: "running_git_change",
+            ignored: &[],
+            forward: None,
+        },
+    },
+    Entry {
         file: "src/files/project_roots.rs",
         rust_type: "ProjectRootsResponse",
         binding: Binding::Mirror {

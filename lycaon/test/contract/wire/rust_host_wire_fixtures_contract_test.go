@@ -43,6 +43,7 @@ func TestRustHostWireFixturesMatchGoTypes(t *testing.T) {
 	root := contractcheck.RepoRoot(t)
 	fixtures := map[string]rustHostWireFixture{
 		"power_settings_response":        goTypeFixture(t, "pkg/api.PowerSettingsResponse", wire.PowerSettingsResponse{}),
+		"running_git_change":             goTypeFixture(t, "pkg/api.RunningGitChange", wire.RunningGitChange{}),
 		"project_background_process":     goTypeFixture(t, "pkg/api.ProjectBackgroundProcess", wire.ProjectBackgroundProcess{}),
 		"project":                        goTypeFixture(t, "pkg/api.Project", wire.Project{}),
 		"project_event":                  goTypeFixture(t, "pkg/api.ProjectEvent", wire.ProjectEvent{}),
