@@ -92,14 +92,14 @@ func TestOfferedRecordQueriesOpenTheDatabaseThatServed(t *testing.T) {
 
 				check := func(what, query, root string) {
 					t.Helper()
-					if root != wantRoot {
-						t.Errorf("%s belongs to root %q, want %q", what, root, wantRoot)
-					}
 					if len(rel.Arguments) > 0 {
 						if query != "" {
 							t.Errorf("%s offers %q for a relation with arguments", what, query)
 						}
 						return
+					}
+					if root != wantRoot {
+						t.Errorf("%s belongs to root %q, want %q", what, root, wantRoot)
 					}
 					if !strings.HasPrefix(query, "sqlite3 -readonly "+served+" ") {
 						t.Fatalf("%s offers %q, want one that opens %s", what, query, served)

@@ -189,6 +189,10 @@ func TestBoundedAcquisitionAndBudgets(t *testing.T) {
 		if shell.Kind(err) != shell.BudgetExceeded {
 			t.Fatalf("single large commit kind = %q (%v), want %q", shell.Kind(err), err, shell.BudgetExceeded)
 		}
+		_, _, err = readers.GitCommitFiles(t.Context(), recordrelations.Request{Equal: map[string]any{"sha": sha}})
+		if limit, ok := errors.AsType[*recordrelations.WorkLimitError](err); !ok || !slices.Equal(limit.NarrowBy, []string{"path"}) {
+			t.Fatalf("pinned commit limit = %+v (%v), want path as the only filter left", limit, err)
+		}
 
 		// Narrowing with path stays within budget and succeeds.
 		stdout.Reset()
@@ -213,6 +217,7 @@ func TestBoundedAcquisitionAndBudgets(t *testing.T) {
 		runGitFixture(t, repoDir, "commit", "-m", "base")
 		for i := range 5 {
 			runGitFixture(t, repoDir, "branch", fmt.Sprintf("b%d", i))
+			runGitFixture(t, repoDir, "branch", fmt.Sprintf("team/%d", i))
 			writeFixtureFile(t, filepath.Join(repoDir, fmt.Sprintf("dirty%d.txt", i)), []byte("dirty\n"))
 		}
 
@@ -226,13 +231,12 @@ func TestBoundedAcquisitionAndBudgets(t *testing.T) {
 		readers := &recordrelations.Readers{}
 		bounded.Bind(readers)
 		_, _, refsErr := readers.GitRefs(t.Context(), recordrelations.Request{})
-		_, _, pinnedErr := readers.GitRefs(t.Context(), recordrelations.Request{Equal: map[string]any{"name": "refs/heads"}})
 		_, _, statusErr := readers.GitStatus(t.Context(), recordrelations.Request{})
 		for _, tc := range []struct {
 			relation recordrelations.Name
 			err      error
 			narrow   []string
-		}{{"git_refs", refsErr, []string{"name"}}, {"git_refs", pinnedErr, nil}, {"git_status", statusErr, []string{"path"}}} {
+		}{{"git_refs", refsErr, []string{"name"}}, {"git_status", statusErr, []string{"path"}}} {
 			limit, ok := errors.AsType[*recordrelations.WorkLimitError](tc.err)
 			if !ok || limit.Relation != tc.relation || !slices.Equal(limit.NarrowBy, tc.narrow) || shell.Kind(tc.err) != shell.BudgetExceeded {
 				t.Fatalf("%s limit = %+v (%v), want filters %v", tc.relation, limit, tc.err, tc.narrow)
@@ -246,6 +250,11 @@ func TestBoundedAcquisitionAndBudgets(t *testing.T) {
 		testutil.FailErr(t, "narrowed ref", err)
 		if len(narrowRef) != 1 || narrowRef[0].Name != "refs/heads/b1" {
 			t.Fatalf("narrowed ref = %+v", narrowRef)
+		}
+		above, _, err := bounded.Refs(t.Context(), recordrelations.Request{Equal: map[string]any{"name": "refs/heads/team"}})
+		testutil.FailErr(t, "name above several refs", err)
+		if len(above) != 0 {
+			t.Fatalf("refs named refs/heads/team = %+v, want none", above)
 		}
 
 		if _, _, err := bounded.Status(t.Context(), recordrelations.Request{}); !errors.Is(err, gitrelations.ErrWorkBudget) {

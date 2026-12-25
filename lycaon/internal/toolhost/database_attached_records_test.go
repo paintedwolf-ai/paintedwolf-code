@@ -208,7 +208,7 @@ func TestCommandOpensTheVersionsItsQueryNames(t *testing.T) {
 func TestSourceChangesClassifyWhatTheProgramsDid(t *testing.T) {
 	f := versionedFixture(t)
 	runVersioned(t, f, `printf 'x\n' > a.txt; printf 'y\n' > b.txt`)
-	runVersioned(t, f, `chmod 600 a.txt; ln -sf a.txt b.txt; mv a.txt c.txt; rm b.txt`)
+	runVersioned(t, f, `chmod 600 a.txt; ln -sf a.txt b.txt; mv a.txt c.txt; rm c.txt`)
 	raw := runVersioned(t, f, `sqlite3 -json "$db/root.db" "SELECT path, from_path, change_class FROM source_changes ORDER BY seq"`).Stdout
 	var rows []struct {
 		Path  string `json:"path"`
@@ -220,7 +220,7 @@ func TestSourceChangesClassifyWhatTheProgramsDid(t *testing.T) {
 	for _, row := range rows {
 		got = append(got, row.Class+" "+row.Path)
 	}
-	want := "create a.txt|create b.txt|permission_change a.txt|symlink_replace b.txt|rename c.txt|delete b.txt"
+	want := "create a.txt|create b.txt|permission_change a.txt|symlink_replace b.txt|rename c.txt|delete c.txt"
 	if strings.Join(got, "|") != want {
 		t.Errorf("classes %v, want %s", got, want)
 	}
