@@ -125,7 +125,7 @@ func TestEvaluationFaultMatrixPreservesLiveStateAndRecovers(t *testing.T) {
 	clk := &manualClock{now: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)}
 	route := RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "o1", Role: "coordinator", VisibilityFingerprint: "v1"}
 
-	// Case A: One-shot satisfied watch + CommitEvaluationAtomic failure -> live watch stays armed (not terminal), retries on next step.
+	// Case A: a one-shot watch whose fire could not be stored stays armed and tries again.
 	rev := int64(1)
 	var rows []Row
 	var deliveries []DeliveryEnvelope

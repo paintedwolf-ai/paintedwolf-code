@@ -325,7 +325,7 @@ func TestCancelPersistenceFailClosedRestoreAndDeliveryAck(t *testing.T) {
 		t.Fatalf("revoked watch must emit only owed terminal(authority_lost) notice with 0 rows, got: %+v", revokedDel)
 	}
 
-	// 4. Register a second watch, verify typed param preserved across restore, then Cancel and verify fresh engine does not reactivate.
+	// 4. A restored watch keeps its typed parameter, and a canceled one is not restored.
 	eng2 := NewEngine(Config{
 		BootID: "b2", Clock: clk, Catalog: baseCatalog(), Evaluator: makeEval(false),
 		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: store,
