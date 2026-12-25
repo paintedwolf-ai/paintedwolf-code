@@ -416,11 +416,6 @@ func (s *Service) SetHTTPReadTimer(f outboundhttp.IdleTimerFactory) { s.httpRead
 // SetDefaultTLS supplies the roots used by the native client for test receivers.
 func (s *Service) SetDefaultTLS(material *outboundhttp.ClientTLS) { s.defaultTLS.Store(material) }
 
-// PackageHelp renders the full inventory of the verified manifest.
-func (s *Service) PackageHelp() string {
-	return pythoncatalog.RenderPackageHelp(s.catalogManifest)
-}
-
 // ActivePreviewJobs returns snapshots of all currently active supervised
 // preview listeners owned by this Service.
 func (s *Service) ActivePreviewJobs() []pythonadmission.PreviewListenerRecord {

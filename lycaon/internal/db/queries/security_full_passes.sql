@@ -15,6 +15,75 @@ WHERE canonical_path = sqlc.arg(canonical_path)
 ORDER BY requested_at DESC, rowid DESC
 LIMIT sqlc.arg(max_passes);
 
+-- The one definition of which passes a project or folder has, and of their order,
+-- newest first. No project selects every pass. A pass recorded without its roots
+-- belongs to its folder. A scan id selects through the indexes of that scan alone.
+-- name: ListFullPassesInOrder :many
+SELECT p.id, p.scanners_json, p.required_roots_json, p.start_order,
+       CAST(CASE WHEN p.started_at != '' THEN p.started_at ELSE p.requested_at END AS TEXT) AS effective_at
+FROM security_full_passes AS p
+WHERE p.id IN (
+    SELECT id FROM security_full_passes WHERE CAST(sqlc.arg(scan_id) AS TEXT) = ''
+    UNION
+    SELECT assessment_id FROM scan_run_facts WHERE scan_id = CAST(sqlc.arg(scan_id) AS TEXT)
+    UNION
+    SELECT assessment_id FROM assessment_scan_bindings WHERE scan_id = CAST(sqlc.arg(scan_id) AS TEXT)
+  )
+  AND (sqlc.narg(project_id) IS NULL
+    OR EXISTS (
+      SELECT 1 FROM json_each(p.required_roots_json) AS root
+      WHERE json_extract(root.value, '$.project_id') = sqlc.narg(project_id)
+        AND (CAST(sqlc.arg(root_id) AS TEXT) = '' OR json_extract(root.value, '$.root_id') = CAST(sqlc.arg(root_id) AS TEXT))
+        AND (CAST(sqlc.arg(incarnation) AS TEXT) = '' OR json_extract(root.value, '$.incarnation') = CAST(sqlc.arg(incarnation) AS TEXT))
+    )
+    OR p.canonical_path = sqlc.arg(canonical_path) AND p.required_roots_json = '[]')
+ORDER BY effective_at DESC, p.start_order DESC, p.id DESC;
+
+-- Scans of one folder, or one scan by id, each with the first of the given passes
+-- that holds it. A changed folder is scanned for whoever works in it, so a scan in
+-- no pass at all belongs to its folder and has no pass id. A scan that only other
+-- passes hold is left out. passes_json lists id and at in the order of the passes.
+-- name: ListScansWithPass :many
+WITH input AS (SELECT CAST(sqlc.arg(passes_json) AS TEXT) AS passes),
+selected AS (
+    SELECT listed.id, listed.created_at FROM code_scans AS listed
+    WHERE listed.canonical_path = sqlc.arg(canonical_path) AND CAST(sqlc.arg(scan_id) AS TEXT) = ''
+    UNION ALL
+    SELECT named.id, named.created_at FROM code_scans AS named WHERE named.id = CAST(sqlc.arg(scan_id) AS TEXT)
+),
+passes AS (
+    SELECT CAST(entry.key AS INTEGER) AS place, CAST(json_extract(entry.value, '$.id') AS TEXT) AS id,
+           CAST(json_extract(entry.value, '$.at') AS TEXT) AS effective_at
+    FROM input, json_each(input.passes) AS entry
+),
+placed AS (
+    SELECT held.scan_id, CAST(MIN(held.place) AS INTEGER) AS place FROM (
+        SELECT facts.scan_id, passes.place FROM passes
+        CROSS JOIN scan_run_facts AS facts ON facts.assessment_id = passes.id
+        UNION ALL
+        SELECT binding.scan_id, passes.place FROM passes
+        CROSS JOIN assessment_scan_bindings AS binding ON binding.assessment_id = passes.id
+    ) AS held
+    GROUP BY held.scan_id
+)
+SELECT selected.id, CAST(COALESCE(passes.id, '') AS TEXT) AS pass_id
+FROM selected
+LEFT JOIN placed ON placed.scan_id = selected.id
+LEFT JOIN passes ON passes.place = placed.place
+WHERE passes.id IS NOT NULL
+   OR NOT EXISTS (
+        SELECT 1 FROM scan_run_facts AS facts
+        JOIN security_full_passes AS held ON held.id = facts.assessment_id
+        WHERE facts.scan_id = selected.id
+    ) AND NOT EXISTS (
+        SELECT 1 FROM assessment_scan_bindings AS binding
+        JOIN security_full_passes AS held ON held.id = binding.assessment_id
+        WHERE binding.scan_id = selected.id
+    )
+ORDER BY COALESCE(passes.effective_at, selected.created_at) DESC, passes.place IS NULL, passes.place,
+         selected.created_at DESC, selected.id DESC
+LIMIT sqlc.arg(max_scans);
+
 -- name: ListFullPassIDsWithoutRoots :many
 SELECT id FROM security_full_passes
 WHERE canonical_path = sqlc.arg(canonical_path) AND required_roots_json = '[]'

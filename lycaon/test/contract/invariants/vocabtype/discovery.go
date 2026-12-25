@@ -210,7 +210,7 @@ func unwrappedVocabExpr(pkg *invariants.TypedPackage, reg *Registry, expr ast.Ex
 // including direct string literals and explicit VocabType("literal") casts.
 func nonEmptyStringLit(pkg *invariants.TypedPackage, expr ast.Expr) (string, token.Pos, bool) {
 	expr = ast.Unparen(expr)
-	if s, ok := invariants.StringLit(expr); ok && s != "" {
+	if s, ok := invariants.LiteralString(expr); ok && s != "" {
 		return s, expr.Pos(), true
 	}
 	call, ok := expr.(*ast.CallExpr)
@@ -218,7 +218,7 @@ func nonEmptyStringLit(pkg *invariants.TypedPackage, expr ast.Expr) (string, tok
 		return "", token.NoPos, false
 	}
 	if tv, ok := pkg.Info.Types[call.Fun]; ok && tv.IsType() {
-		if s, ok := invariants.StringLit(call.Args[0]); ok && s != "" {
+		if s, ok := invariants.LiteralString(call.Args[0]); ok && s != "" {
 			return s, call.Args[0].Pos(), true
 		}
 	}

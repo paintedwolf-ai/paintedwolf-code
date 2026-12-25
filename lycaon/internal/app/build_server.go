@@ -51,7 +51,7 @@ import (
 func (b *serveBuilder) wireRuntimeServices() error {
 	b.events.Publisher.Board = b.boards.Snapshot
 	b.interactions = *interactions.New(b.events.Publisher, b.startup.resources)
-	if err := b.interactions.Build(b.sessions.Manager.Processes.HandleCommandCompletion, b.sessions.Manager.Processes.HandleCommandRefusal, b.sessions.Manager.Processes.HandleHeldCallSettled, b.sessions.Manager.Resources.RegisterCleanup); err != nil {
+	if err := b.interactions.Build(b.sessions.Manager.Processes.HandleCommandCompletion, b.sessions.Manager.Processes.HandleCommandRefusal, b.sessions.Manager.Processes.HandleHeldCallSettled, b.sessions.Manager.Processes.Runs, b.sessions.Manager.Resources.RegisterCleanup); err != nil {
 		return err
 	}
 	b.execution.Host.Commands.SetBackgroundRegistry(b.interactions.Processes)
@@ -262,8 +262,11 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 		return err
 	}
 	if err := b.registerRecovery(bootrecovery.Entry{
-		Name: "project-promotions", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
-		Run: b.server.Server.Admin.Project.Promotion.RecoverPromotions,
+		// A save waits for what uses its project, so it asks once the chats and
+		// merges of the last engine are settled.
+		Name: "project-promotions", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
+		After: []string{"session-turns", "worker-merge-applies"},
+		Run:   b.server.Server.Admin.Project.Promotion.RecoverPromotions,
 	}); err != nil {
 		return err
 	}
@@ -437,6 +440,7 @@ func (b *serveBuilder) wireOrchestrator() error {
 	b.workerRuntime.Queue.SetRunningCancel(b.worker.poller.Abort)
 	b.worker.poller.Quiet = b.quietRounds()
 	b.worker.poller.Blocked = b.blockedPrerequisites()
+	b.worker.poller.Parked = b.wakeParkedWorker
 	return nil
 }
 

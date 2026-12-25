@@ -1331,22 +1331,39 @@ type PersonActions struct {
 	RecordedAt     string `json:"recorded_at"`
 }
 
+type ProcessRuns struct {
+	Handle      string         `json:"handle"`
+	Attempt     int64          `json:"attempt"`
+	SessionID   string         `json:"session_id"`
+	Incarnation string         `json:"incarnation"`
+	Mode        string         `json:"mode"`
+	Command     string         `json:"command"`
+	StartedAt   string         `json:"started_at"`
+	EndedAt     sql.NullString `json:"ended_at"`
+	Outcome     sql.NullString `json:"outcome"`
+	SubState    sql.NullString `json:"sub_state"`
+	Reason      sql.NullString `json:"reason"`
+	Failure     sql.NullString `json:"failure"`
+	ExitCode    sql.NullInt64  `json:"exit_code"`
+	Signal      sql.NullString `json:"signal"`
+	Refusals    sql.NullInt64  `json:"refusals"`
+}
+
 type ProjectPromotions struct {
-	ProjectID       string `json:"project_id"`
-	RootID          string `json:"root_id"`
-	SourcePath      string `json:"source_path"`
-	DestinationPath string `json:"destination_path"`
-	StagePath       string `json:"stage_path"`
-	ReservationPath string `json:"reservation_path"`
-	InitGit         int64  `json:"init_git"`
-	Phase           string `json:"phase"`
-	SourceSha256    string `json:"source_sha256"`
-	ManifestSha256  string `json:"manifest_sha256"`
-	CreatedAt       string `json:"created_at"`
-	UpdatedAt       string `json:"updated_at"`
-	DraftIdentity   string `json:"draft_identity"`
-	DraftMoved      int64  `json:"draft_moved"`
-	RecoveryCode    string `json:"recovery_code"`
+	ProjectID           string `json:"project_id"`
+	RootID              string `json:"root_id"`
+	SourcePath          string `json:"source_path"`
+	DestinationPath     string `json:"destination_path"`
+	StagePath           string `json:"stage_path"`
+	ReservationPath     string `json:"reservation_path"`
+	InitGit             int64  `json:"init_git"`
+	Phase               string `json:"phase"`
+	SourceSha256        string `json:"source_sha256"`
+	ManifestSha256      string `json:"manifest_sha256"`
+	CreatedAt           string `json:"created_at"`
+	UpdatedAt           string `json:"updated_at"`
+	DestinationIdentity string `json:"destination_identity"`
+	RecoveryCode        string `json:"recovery_code"`
 }
 
 type ProjectRemovals struct {

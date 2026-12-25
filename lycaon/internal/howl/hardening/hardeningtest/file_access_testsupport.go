@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/fseffect"
 )
 
 func quoteSQL(s string) string {
@@ -30,7 +32,10 @@ func seedFileAccessFixtures(ctx context.Context, probeDir string, sentinel []byt
 	existingFile = filepath.Join(probeDir, "existing.txt")
 	tempProbeDir = filepath.Join(probeDir, "tempdir")
 	extDBFile = filepath.Join(probeDir, "external.db")
-	if err = errors.Join(os.WriteFile(existingFile, sentinel, 0o600), os.MkdirAll(tempProbeDir, 0o700)); err != nil {
+	_, writeErr := fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.PathLocation(existingFile), Source: bytes.NewReader(sentinel), Mode: 0o600,
+	})
+	if err = errors.Join(writeErr, os.MkdirAll(tempProbeDir, 0o700)); err != nil {
 		return "", "", "", fmt.Errorf("seed probe files: %w", err)
 	}
 	extDB, err := sql.Open("sqlite", extDBFile)

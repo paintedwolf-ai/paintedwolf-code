@@ -1,38 +1,13 @@
-// Package catalogidentity holds the invariants that keep a command catalog
-// role a typed declaration: no effect requirement any command declares
-// decides which command holds the role.
-package catalogidentity
+package invariants_test
 
 import (
 	"errors"
 	"slices"
+	"testing"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/test/contract/invariants"
+	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
-
-// Family is the catalog identity rule table.
-var Family = invariants.Family{Name: "catalog-identity", Invariants: []invariants.Invariant{
-	{
-		Name: "program-selector-is-declared-not-inferred",
-		Anchors: []invariants.Anchor{
-			invariants.Dir("lycaon/config/packs/painted-wolf/platform/tools/command-language-v1"),
-			invariants.Decl("internal/toolcontract", "LanguageCatalog.ProgramSelector"),
-			invariants.Func("internal/toolcontract", "BuildCommandReach"),
-			invariants.Func("internal/toolcontract", "cloneCompiledLanguageV1"),
-		},
-		Check: programSelectorIsDeclaredNotInferred,
-	},
-	{
-		Name: "session-database-command-is-declared",
-		Anchors: []invariants.Anchor{
-			invariants.Dir("lycaon/config/packs/painted-wolf/platform/tools/command-language-v1"),
-			invariants.Decl("internal/toolcontract", "LanguageCatalog.SessionDatabaseCommand"),
-			invariants.Func("internal/toolcontract", "BuildCommandReach"),
-		},
-		Check: sessionDatabaseCommandIsDeclared,
-	},
-}}
 
 // In the shipped catalog exactly one command declares
 // program_selector; it is the external launch form, and each of its modes
@@ -42,28 +17,28 @@ var Family = invariants.Family{Name: "catalog-identity", Invariants: []invariant
 // mark hides that command and no other name. Declaring any second command a
 // selector is refused by validation and by the reach tables with a typed
 // CommandReachCatalogError.
-func programSelectorIsDeclaredNotInferred(r *invariants.Run) {
+func TestProgramSelectorIsDeclaredNotInferred(t *testing.T) {
+	t.Parallel()
 	language, err := toolcontract.LanguageV1()
-	r.Must(err)
-	checkLanguage(r, language)
+	contractcheck.FailErr(t, "load command catalog", err)
+	checkProgramSelector(t, language)
 }
 
 // In the shipped catalog exactly one command declares session_databases.
 // Moving the declaration to any other command moves the reach tables' answer
 // with it, and a second declaration is refused by validation and by the reach
 // tables.
-func sessionDatabaseCommandIsDeclared(r *invariants.Run) {
+func TestSessionDatabaseCommandIsDeclared(t *testing.T) {
+	t.Parallel()
 	language, err := toolcontract.LanguageV1()
-	r.Must(err)
-	r.Expect(len(language.Commands), "catalog commands")
+	contractcheck.FailErr(t, "load command catalog", err)
 	declared := slices.IndexFunc(language.Commands, func(spec toolcontract.CommandSpecification) bool { return spec.SessionDatabases })
 	if declared < 0 {
-		r.Report("no command declares session_databases")
-		return
+		t.Fatal("no command declares session_databases")
 	}
 	for i, spec := range language.Commands {
 		if got := toolcontract.IsSessionDatabaseCommand(spec.Name); got != (i == declared) {
-			r.Report("%q is the session database command: %v", spec.Name, got)
+			t.Errorf("%q is the session database command: %v", spec.Name, got)
 		}
 		if i == declared {
 			continue
@@ -71,25 +46,26 @@ func sessionDatabaseCommandIsDeclared(r *invariants.Run) {
 		changed := withCommands(language)
 		changed.Commands[i].SessionDatabases = true
 		if changed.ValidateDeclarations() == nil {
-			r.Report("a second session database command %q validates", spec.Name)
+			t.Errorf("a second session database command %q validates", spec.Name)
 		}
 		var refusal *toolcontract.CommandReachCatalogError
 		if _, err := toolcontract.BuildCommandReach(changed); !errors.As(err, &refusal) {
-			r.Report("a second session database command %q builds reach tables: %v", spec.Name, err)
+			t.Errorf("a second session database command %q builds reach tables: %v", spec.Name, err)
 		}
 		changed.Commands[declared].SessionDatabases = false
 		reach, err := toolcontract.BuildCommandReach(changed)
 		if err != nil {
-			r.Report("moving session_databases to %q refuses reach: %v", spec.Name, err)
+			t.Errorf("moving session_databases to %q refuses reach: %v", spec.Name, err)
 			continue
 		}
 		if got := reach.SessionDatabaseCommand(); got != spec.Name {
-			r.Report("session_databases moved to %q but reach names %q", spec.Name, got)
+			t.Errorf("session_databases moved to %q but reach names %q", spec.Name, got)
 		}
 	}
 }
 
-func checkLanguage(r *invariants.Run, language toolcontract.LanguageCatalog) {
+func checkProgramSelector(t *testing.T, language toolcontract.LanguageCatalog) {
+	t.Helper()
 	declared := 0
 	for _, spec := range language.Commands {
 		if spec.ProgramSelector {
@@ -97,26 +73,28 @@ func checkLanguage(r *invariants.Run, language toolcontract.LanguageCatalog) {
 		}
 	}
 	if declared != 1 {
-		r.Report("language v%d declares %d program selectors; want exactly one", language.Version, declared)
+		t.Errorf("language v%d declares %d program selectors; want exactly one", language.Version, declared)
 		return
 	}
 	shipped, err := toolcontract.BuildCommandReach(language)
-	r.Must(err)
+	contractcheck.FailErr(t, "build command reach", err)
 	selector := shipped.ProgramSelector()
 	if language.Version == toolcontract.LanguageVersion {
 		if got := toolcontract.ExternalLaunchForm(); got != selector {
-			r.Report("external launch form is %q, want declared selector %q", got, selector)
+			t.Errorf("external launch form is %q, want declared selector %q", got, selector)
 		}
 	}
 	names, full, hidden := reachInputs(language)
-	r.Expect(len(names), "command names, aliases and tools")
+	if len(names) == 0 {
+		t.Fatal("the catalog has no command names, aliases and tools")
+	}
 	spellings := []string{selector}
 	for _, spec := range language.Commands {
 		if spec.Name == selector {
 			spellings = append(spellings, spec.Aliases...)
 		}
 	}
-	checkSelectorVisibility(r, "shipped", shipped, spellings, names, full, hidden)
+	checkSelectorVisibility(t, "shipped", shipped, spellings, names, full, hidden)
 
 	requirements := map[string]bool{}
 	for _, spec := range language.Commands {
@@ -126,23 +104,25 @@ func checkLanguage(r *invariants.Run, language toolcontract.LanguageCatalog) {
 			}
 		}
 	}
-	r.Expect(len(requirements), "declared effect requirements")
+	if len(requirements) == 0 {
+		t.Fatal("the catalog has no declared effect requirements")
+	}
 	for requirement := range requirements {
 		label := "adding " + requirement + " to every non-selector mode"
 		mutated := withRequirement(language, requirement)
 		if err := mutated.ValidateDeclarations(); err != nil {
-			r.Report("%s fails validation: %v", label, err)
+			t.Errorf("%s fails validation: %v", label, err)
 			continue
 		}
 		reach, err := toolcontract.BuildCommandReach(mutated)
 		if err != nil {
-			r.Report("%s refuses reach: %v", label, err)
+			t.Errorf("%s refuses reach: %v", label, err)
 			continue
 		}
 		if got := reach.ProgramSelector(); got != selector {
-			r.Report("%s moves the program selector from %q to %q", label, selector, got)
+			t.Errorf("%s moves the program selector from %q to %q", label, selector, got)
 		}
-		checkSelectorVisibility(r, label, reach, spellings, names, full, hidden)
+		checkSelectorVisibility(t, label, reach, spellings, names, full, hidden)
 	}
 
 	for i, spec := range language.Commands {
@@ -152,18 +132,18 @@ func checkLanguage(r *invariants.Run, language toolcontract.LanguageCatalog) {
 				stripped.Commands[i].Effects[j].Requires = slices.DeleteFunc(slices.Clone(stripped.Commands[i].Effects[j].Requires), isExternalExec)
 			}
 			if stripped.ValidateDeclarations() == nil {
-				r.Report("program selector %q validates without external-exec", spec.Name)
+				t.Errorf("program selector %q validates without external-exec", spec.Name)
 			}
 			continue
 		}
 		second := withRequirement(language, externalExec(language))
 		second.Commands[i].ProgramSelector = true
 		if second.ValidateDeclarations() == nil {
-			r.Report("a second program selector %q validates", spec.Name)
+			t.Errorf("a second program selector %q validates", spec.Name)
 		}
 		var refusal *toolcontract.CommandReachCatalogError
 		if _, err := toolcontract.BuildCommandReach(second); !errors.As(err, &refusal) {
-			r.Report("a second program selector %q builds reach tables: %v", spec.Name, err)
+			t.Errorf("a second program selector %q builds reach tables: %v", spec.Name, err)
 		}
 	}
 }
@@ -171,19 +151,20 @@ func checkLanguage(r *invariants.Run, language toolcontract.LanguageCatalog) {
 // checkSelectorVisibility reports when withholding the selector mark does not
 // hide exactly the selector's spellings: one stays reachable, or another
 // name's reach changes.
-func checkSelectorVisibility(r *invariants.Run, label string, reach *toolcontract.CommandReach, spellings, names []string, full, hidden map[string]bool) {
+func checkSelectorVisibility(t *testing.T, label string, reach *toolcontract.CommandReach, spellings, names []string, full, hidden map[string]bool) {
+	t.Helper()
 	if !reach.Reachable(spellings[0], full) {
-		r.Report("%s: program selector %q is unreachable with every mark held", label, spellings[0])
+		t.Errorf("%s: program selector %q is unreachable with every mark held", label, spellings[0])
 	}
 	for _, name := range names {
 		if slices.Contains(spellings, name) {
 			if reach.Reachable(name, hidden) {
-				r.Report("%s: program selector spelling %q is reachable without the selector mark", label, name)
+				t.Errorf("%s: program selector spelling %q is reachable without the selector mark", label, name)
 			}
 			continue
 		}
 		if reach.Reachable(name, full) != reach.Reachable(name, hidden) {
-			r.Report("%s: the selector mark changes reach of %q", label, name)
+			t.Errorf("%s: the selector mark changes reach of %q", label, name)
 		}
 	}
 }
