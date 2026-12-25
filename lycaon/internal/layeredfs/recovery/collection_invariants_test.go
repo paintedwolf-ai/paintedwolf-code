@@ -538,7 +538,7 @@ func TestCheckpointGitLeaseSingleAndReconciledOnReopen(t *testing.T) {
 		badLease := filepath.Join(leasesDir, "lease-checkpoint-999999.json")
 		testutil.FailErr(t, "write corrupt lease", os.WriteFile(badLease, []byte("{"), 0o600))
 
-		if _, err := fx.gitMgr.Store().ReleaseOrphanedCheckpointLeases(t.Context(), func(_, _ string) (bool, error) {
+		if _, err := fx.gitMgr.Store().ReleaseOrphanedCheckpointLeases(func(_, _ string) (bool, error) {
 			return false, nil
 		}); !errors.Is(err, privategit.ErrCorruptObjectStore) {
 			t.Fatalf("ReleaseOrphanedCheckpointLeases err = %v, want ErrCorruptObjectStore", err)

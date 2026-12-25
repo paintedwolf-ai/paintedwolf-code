@@ -161,7 +161,7 @@ func releaseClaim(c *Coordinator, claimID string) error {
 // reconcileOrphanedCheckpointLeases releases persisted checkpoint Git leases whose checkpoint no
 // longer exists (or duplicate checkpoint leases superseded by a claim's lease). It fails closed
 // without releasing anything if claims, checkpoints, or any lease file cannot be read.
-func reconcileOrphanedCheckpointLeases(ctx context.Context, c *Coordinator) error {
+func reconcileOrphanedCheckpointLeases(c *Coordinator) error {
 	if c.cfg.GitStore == nil || c.cfg.CheckpointStore == nil {
 		return nil
 	}
@@ -190,7 +190,7 @@ func reconcileOrphanedCheckpointLeases(ctx context.Context, c *Coordinator) erro
 			heldCheckpoints[cpID] = true
 		}
 	}
-	_, err = c.cfg.GitStore.ReleaseOrphanedCheckpointLeases(ctx, func(leaseID, checkpointID string) (bool, error) {
+	_, err = c.cfg.GitStore.ReleaseOrphanedCheckpointLeases(func(leaseID, checkpointID string) (bool, error) {
 		if heldLeases[leaseID] {
 			return true, nil
 		}
