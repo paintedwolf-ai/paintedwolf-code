@@ -1,7 +1,9 @@
 package workspace
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -23,7 +25,7 @@ func TestCopyTreeExactPreservesManifest(t *testing.T) {
 
 	wantHash, err := TreeSHA256(ctx, source)
 	testutil.FailErr(t, "hash source", err)
-	testutil.FailErr(t, "copy exact tree", CopyTreeExact(ctx, source, destination))
+	testutil.FailErr(t, "copy exact tree", CopyTreeExact(ctx, source, destination, nil, 0, nil))
 	gotHash, err := TreeSHA256(ctx, destination)
 	testutil.FailErr(t, "hash destination", err)
 	if gotHash != wantHash {
@@ -77,5 +79,30 @@ func TestFlushTreeReachesEveryEntryAndLeavesItAsItIs(t *testing.T) {
 	testutil.FailErr(t, "make one entry unreadable", os.Chmod(object, 0))
 	if err := FlushTree(t.Context(), root); err == nil {
 		t.Fatal("an entry that could not be flushed went unsaid")
+	}
+}
+
+func TestCopyTreeExactErrorPreservesFilesPlacedInDestination(t *testing.T) {
+	parent := t.TempDir()
+	source := filepath.Join(parent, "source")
+	destination := filepath.Join(parent, "destination")
+	testutil.FailErr(t, "create source", os.Mkdir(source, 0o700))
+	testutil.FailErr(t, "write large file", os.WriteFile(filepath.Join(source, "large.bin"), bytes.Repeat([]byte("x"), 64*1024), 0o600))
+
+	errStop := errors.New("stop mid-copy")
+	theirs := filepath.Join(destination, "theirs.txt")
+	err := CopyTreeExact(t.Context(), source, destination, nil, 0, &CopyTreeRecorder{
+		AfterChunk: func(_ string, _ int64) error {
+			if writeErr := os.WriteFile(theirs, []byte("keep"), 0o600); writeErr != nil {
+				return writeErr
+			}
+			return errStop
+		},
+	})
+	if !errors.Is(err, errStop) {
+		t.Fatalf("copy error = %v want errStop", err)
+	}
+	if got, readErr := os.ReadFile(theirs); readErr != nil || string(got) != "keep" {
+		t.Fatalf("file placed in destination during failed copy = %q err=%v", got, readErr)
 	}
 }

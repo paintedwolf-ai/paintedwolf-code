@@ -84,10 +84,20 @@ const (
 	writeIntentDeleted   = "intent deleted"
 	writeStopped         = "stopped step"
 	writeCancelRequested = "cancel requested"
+	writeCancelCompleted = "cancel completed"
 )
 
 func (r *promotionWrites) DeletePromotion(ctx context.Context, id string) error {
 	return r.write(writeIntentDeleted, func() error { return r.Registry.DeletePromotion(ctx, id) })
+}
+
+func (r *promotionWrites) CancelPromotion(ctx context.Context, id string) (*Project, error) {
+	var out *Project
+	err := r.write(writeCancelCompleted, func() (err error) {
+		out, err = r.Registry.CancelPromotion(ctx, id)
+		return err
+	})
+	return out, err
 }
 
 // at returns an around function that calls act on one side of one write.

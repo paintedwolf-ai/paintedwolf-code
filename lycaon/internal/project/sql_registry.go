@@ -30,6 +30,15 @@ type SQLRegistry struct {
 	retiredVars          map[string]map[string]struct{}
 	// promotionOutcomes maps a project ID to its PromotionOutcome.
 	promotionOutcomes sync.Map
+	// leftoverDraftFn overrides leftoverDraft inspection in tests.
+	leftoverDraftFn func(context.Context, *Project) (string, error)
+}
+
+func (r *SQLRegistry) inspectLeftoverDraft(ctx context.Context, p *Project) (string, error) {
+	if r != nil && r.leftoverDraftFn != nil {
+		return r.leftoverDraftFn(ctx, p)
+	}
+	return leftoverDraft(ctx, p)
 }
 
 // SetRootHistory binds the engine's in-memory root history so new attaches and
@@ -219,7 +228,14 @@ func (r *SQLRegistry) Get(ctx context.Context, id string) (*Project, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return r.loadProject(ctx, r.queries, id)
+	p, err := r.loadProject(ctx, r.queries, id)
+	if err != nil {
+		return nil, err
+	}
+	if p.LeftoverDraft, err = r.inspectLeftoverDraft(ctx, p); err != nil {
+		return nil, err
+	}
+	return p, nil
 }
 
 func (r *SQLRegistry) GetForRemoval(ctx context.Context, id string) (*Project, error) {
@@ -290,7 +306,7 @@ func (r *SQLRegistry) List(ctx context.Context) ([]Project, error) {
 		if parseErr != nil {
 			return nil, parseErr
 		}
-		promotion.Outcome = r.promotionOutcome(promotion.ProjectID)
+		promotion.Outcome = r.promotionOutcomeFor(promotion)
 		promotions[promotion.ProjectID] = promotion
 	}
 	out := make([]Project, 0, len(rows))
@@ -306,7 +322,7 @@ func (r *SQLRegistry) List(ctx context.Context) ([]Project, error) {
 			return nil, err
 		}
 		p.Promotion = promotions[p.ID]
-		if p.LeftoverDraft, err = leftoverDraft(p); err != nil {
+		if p.LeftoverDraft, err = r.inspectLeftoverDraft(ctx, p); err != nil {
 			return nil, err
 		}
 		p.Outside = outsideRoot(p.ID, outside[p.ID], p.CreatedAt)
