@@ -270,7 +270,7 @@ func readRepositoryMetadata(ctx context.Context, dir string) (RepositoryState, e
 		return state, err
 	}
 	state.StashLog = stashLog.SHA256
-	if state.Stash, known = fromFiles(resolveRef(repo, "refs/stash")); !known {
+	if state.Stash, known = referenceFromFiles(repo, "refs/stash"); !known {
 		if state.Stash, err = resolveOptionalObjectWithGit(ctx, dir, "refs/stash"); err != nil {
 			return state, err
 		}

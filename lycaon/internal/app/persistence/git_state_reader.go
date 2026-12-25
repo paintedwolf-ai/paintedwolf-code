@@ -2,7 +2,6 @@ package persistence
 
 import (
 	"context"
-	"errors"
 
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
@@ -23,12 +22,9 @@ func (r gitStateReader) HeadState(ctx context.Context, rootAbs string) gitstate.
 	if _, ok := gitrepo.Discover(rootAbs); !ok {
 		return gitstate.State{Repo: gitstate.RepoAbsent}
 	}
-	head, err := git.ReadHeadSHA(rootAbs)
-	if err != nil && !errors.Is(err, git.ErrRefNotFound) {
-		// Only Git can say what the files do not tell.
-		if head, err = git.ResolveOptionalObject(ctx, rootAbs, "HEAD"); err != nil {
-			return gitstate.State{Repo: gitstate.RepoUnreadable}
-		}
+	head, _, err := git.ResolveFullRef(ctx, rootAbs, "HEAD")
+	if err != nil {
+		return gitstate.State{Repo: gitstate.RepoUnreadable}
 	}
 	// A branch without commits still names itself: a repository with an empty
 	// position, not an unreadable one.
@@ -43,7 +39,7 @@ func (r gitStateReader) RefLogHead(ctx context.Context, rootAbs string, limit in
 	}
 	out := make([]gitstate.RefLogEntry, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, gitstate.RefLogEntry{Commit: row.Commit, Subject: row.Subject})
+		out = append(out, gitstate.RefLogEntry{Commit: row.Commit, When: row.When, Subject: row.Subject})
 	}
 	return out, nil
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -100,7 +101,11 @@ func (s *Git) observeRootGitState(ctx context.Context, projectID string, root Ro
 			reflog = entries
 		}
 	}
-	transitions := gitstate.Classify(prev, next, reflog)
+	since, err := time.Parse(time.RFC3339Nano, prevRow.ObservedTs)
+	if err != nil {
+		return "", fmt.Errorf("read the time of a Git position: %w", err)
+	}
+	transitions := gitstate.Classify(prev, next, since, reflog)
 	return s.commitGitTransitions(ctx, projectID, root.ID, prevRow, next, transitions, now, attribution)
 }
 

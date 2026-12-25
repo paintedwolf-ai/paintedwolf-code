@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/sourceblob"
@@ -84,6 +85,35 @@ func TestObserveGitStateSeedsSilentlyThenMintsTransitions(t *testing.T) {
 	testutil.FailErr(t, "re-observe", err)
 	if len(terminal) != 0 {
 		t.Fatalf("unmoved position minted transitions: %+v", terminal)
+	}
+}
+
+// An earlier version stored no commit for a repository it could not read.
+func TestObserveGitStateTakesAMissedCommitAsTheBaseline(t *testing.T) {
+	store, ctx := openLedger(t)
+	path := testRoots[0].Path
+	reader := &fakeGitReader{states: map[string]gitstate.State{path: {Repo: gitstate.RepoPresent, HeadRef: "main"}}}
+	store.Git.SetGitReader(reader)
+	_, err := store.Git.ObserveGitState(ctx, "p1", testRoots)
+	testutil.FailErr(t, "store a position without a commit", err)
+
+	old := time.Now().Add(-time.Hour)
+	reader.states[path] = gitstate.State{Repo: gitstate.RepoPresent, HeadCommit: "bbb", HeadRef: "main"}
+	reader.logs = map[string][]gitstate.RefLogEntry{path: {
+		{Commit: "bbb", When: old, Subject: "commit: more"},
+		{Commit: "aaa", When: old, Subject: "commit (initial): begin"},
+	}}
+	_, err = store.Git.ObserveGitState(ctx, "p1", testRoots)
+	testutil.FailErr(t, "observe the commit", err)
+	reader.states[path] = gitstate.State{Repo: gitstate.RepoPresent, HeadCommit: "ccc", HeadRef: "main"}
+	reader.logs[path] = append([]gitstate.RefLogEntry{{Commit: "ccc", When: time.Now(), Subject: "commit: new"}}, reader.logs[path]...)
+	_, err = store.Git.ObserveGitState(ctx, "p1", testRoots)
+	testutil.FailErr(t, "observe a new commit", err)
+
+	transitions, err := store.Git.GitTransitionsBetween(ctx, "p1", 0, 0, 10)
+	testutil.FailErr(t, "list transitions", err)
+	if len(transitions) != 1 || transitions[0].FromCommit != "bbb" || transitions[0].ToCommit != "ccc" {
+		t.Fatalf("transitions = %+v, want only the new commit", transitions)
 	}
 }
 

@@ -3,6 +3,7 @@ package git
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -35,7 +36,7 @@ func headFromFiles(repo gitrepo.Repo) (branch, oid string, err error) {
 	}
 	if ref, ok := headSymref(head); ok {
 		branch = strings.TrimPrefix(ref, branchRefPrefix)
-		if !fullReference(ref) {
+		if !FullReference(ref) {
 			return branch, "", fmt.Errorf("HEAD names no reference: %q", ref)
 		}
 		oid, err = resolveRef(repo, ref)
@@ -47,21 +48,19 @@ func headFromFiles(repo gitrepo.Repo) (branch, oid string, err error) {
 	return "", head, nil
 }
 
-// ResolveFullRef resolves a full refs/... reference in projectDir across worktree-local,
-// loose, symref, and packed-refs storage without spawning git. Missing refs return ("", false, nil).
-func ResolveFullRef(projectDir, ref string) (string, bool, error) {
+// ResolveFullRef reads the object of HEAD or of a full reference name. A reference
+// that is known to be absent gives ("", false, nil). Git is asked only where the
+// files cannot tell.
+func ResolveFullRef(ctx context.Context, projectDir, ref string) (string, bool, error) {
 	repo, err := discoverRepo(projectDir)
 	if err != nil {
 		return "", false, err
 	}
-	oid, err := resolveRef(repo, ref)
-	if err != nil {
-		if errors.Is(err, ErrRefNotFound) {
-			return "", false, nil
-		}
-		return "", false, err
+	oid, known := referenceFromFiles(repo, ref)
+	if !known {
+		oid, err = resolveOptionalObjectWithGit(ctx, projectDir, ref)
 	}
-	return oid, true, nil
+	return oid, oid != "", err
 }
 
 // ReadBranch returns the current branch name from HEAD, or "" when detached.
@@ -114,62 +113,6 @@ func gitLine(raw []byte) string {
 	return strings.TrimSuffix(string(raw), "\n")
 }
 
-// AheadBehind is the divergence of the current branch from its upstream tip.
-type AheadBehind struct {
-	Ahead  int
-	Behind int
-	// Upstream is remotes/<remote>/<branch> path when configured; empty if none.
-	Upstream string
-	// Exact marks counts resolved without a commit walk.
-	Exact bool
-}
-
-// ReadAheadBehind resolves equal tips directly and leaves divergent counts inexact.
-func ReadAheadBehind(projectDir string) (AheadBehind, error) {
-	repo, err := discoverRepo(projectDir)
-	if err != nil {
-		return AheadBehind{}, err
-	}
-	branch, err := ReadBranch(projectDir)
-	if err != nil {
-		return AheadBehind{}, err
-	}
-	if branch == "" {
-		return AheadBehind{Exact: true}, nil
-	}
-	upstream, err := readBranchUpstream(repo, branch)
-	if err != nil {
-		// Configuration errors defer counting to Git.
-		return AheadBehind{}, err
-	}
-	if !upstream.configured {
-		// A branch without an upstream has no divergence.
-		return AheadBehind{Exact: true}, nil
-	}
-	localSHA, err := resolveRef(repo, branchRefPrefix+branch)
-	if err != nil {
-		return AheadBehind{}, err
-	}
-	// The merge ref names a branch; its fetched tip is a remote-tracking ref.
-	short := strings.TrimPrefix(upstream.merge, branchRefPrefix)
-	upstreamRef := "refs/remotes/" + upstream.remote + "/" + short
-	upSHA, err := resolveRef(repo, upstreamRef)
-	if err != nil && !errors.Is(err, ErrRefNotFound) {
-		return AheadBehind{}, err
-	}
-	if err != nil {
-		// An unfetched upstream has no tip to compare.
-		return AheadBehind{Upstream: upstreamRef, Exact: true}, nil //nolint:nilerr // no upstream tip to compare against
-	}
-	out := AheadBehind{Upstream: upstreamRef}
-	if localSHA == upSHA {
-		out.Exact = true
-		return out, nil
-	}
-	// Divergent tips require a commit walk.
-	return out, nil
-}
-
 // discoverRepo searches ancestors and separates worktree state from shared state.
 func discoverRepo(projectDir string) (gitrepo.Repo, error) {
 	repo, ok := gitrepo.Discover(projectDir)
@@ -207,7 +150,7 @@ var maxPackedRefsBytes int64 = 16 << 20
 // returns ErrRefNotFound for a reference that is known to be absent; any other
 // error means that the files cannot tell.
 func resolveRef(repo gitrepo.Repo, ref string) (string, error) {
-	if !fullReference(ref) {
+	if !FullReference(ref) {
 		return "", fmt.Errorf("%w: %s", ErrRefNotFound, ref)
 	}
 	for range maxSymrefDepth + 1 {
@@ -219,7 +162,7 @@ func resolveRef(repo gitrepo.Repo, ref string) (string, error) {
 		if !symbolic {
 			return value, nil
 		}
-		if !fullReference(target) {
+		if !FullReference(target) {
 			return "", fmt.Errorf("ref %q names no reference: %q", ref, target)
 		}
 		ref = target
@@ -227,8 +170,8 @@ func resolveRef(repo gitrepo.Repo, ref string) (string, error) {
 	return "", fmt.Errorf("symref depth limit exceeded resolving %q", ref)
 }
 
-// fullReference reports whether Git allows a reference of this name.
-func fullReference(ref string) bool {
+// FullReference reports whether Git allows a reference of this full name.
+func FullReference(ref string) bool {
 	return strings.HasPrefix(ref, "refs/") && branchNameShape(ref)
 }
 
@@ -422,58 +365,4 @@ func resolvePackedRef(commonDir, ref string) (string, error) {
 		return "", fmt.Errorf("%w: %s", ErrRefNotFound, ref)
 	}
 	return found, nil
-}
-
-// branchUpstream is the upstream one branch names in config.
-type branchUpstream struct {
-	remote string
-	merge  string
-	// configured is true only when the branch names both halves. Kept distinct from a read
-	// failure, which is an error: "no upstream" is an answer, "cannot tell" is not.
-	configured bool
-}
-
-// readBranchUpstream reads remote and merge keys from shared config.
-// Worktree overrides require full config resolution.
-func readBranchUpstream(repo gitrepo.Repo, branch string) (branchUpstream, error) {
-	if _, err := os.Stat(filepath.Join(repo.GitDir, "config.worktree")); err == nil {
-		return branchUpstream{}, fmt.Errorf("per-worktree config may override branch settings")
-	}
-	raw, err := os.ReadFile(filepath.Join(repo.CommonDir, "config"))
-	if err != nil {
-		return branchUpstream{}, err
-	}
-	var remote, merge string
-	section := []byte("[branch \"" + branch + "\"]")
-	idx := bytes.Index(raw, section)
-	if idx < 0 {
-		return branchUpstream{}, nil
-	}
-	rest := raw[idx+len(section):]
-	if next := bytes.IndexByte(rest, '['); next >= 0 {
-		rest = rest[:next]
-	}
-	sc := bufio.NewScanner(bytes.NewReader(rest))
-	for sc.Scan() {
-		line := trimGitSpace(sc.Bytes())
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
-			continue
-		}
-		key, val, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-		key = strings.Trim(key, gitSpace)
-		val = strings.Trim(val, gitSpace)
-		switch key {
-		case "remote":
-			remote = val
-		case "merge":
-			merge = val
-		}
-	}
-	if err := sc.Err(); err != nil {
-		return branchUpstream{}, err
-	}
-	return branchUpstream{remote: remote, merge: merge, configured: remote != "" && merge != ""}, nil
 }

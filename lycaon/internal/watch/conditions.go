@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -340,21 +341,11 @@ func parseGitRefCondition(prefix string, obj map[string]any) (awaitstore.Conditi
 		return awaitstore.Condition{}, err
 	}
 	ref, ok := obj["ref"].(string)
-	ref = strings.TrimSpace(ref)
-	if !ok || !isValidFullGitRef(ref) {
+	ref = strings.Trim(ref, " \t\r\n")
+	if !ok || !git.FullReference(ref) {
 		return awaitstore.Condition{}, invalidField(prefix+".ref", "git_ref requires a full ref name beginning with refs/")
 	}
 	return awaitstore.Condition{Kind: "git_ref", Root: rootLabel, Ref: ref}, nil
-}
-
-func isValidFullGitRef(ref string) bool {
-	if !strings.HasPrefix(ref, "refs/") || len(ref) <= len("refs/") || strings.HasSuffix(ref, "/") || strings.HasSuffix(ref, ".lock") {
-		return false
-	}
-	if strings.Contains(ref, "..") || strings.Contains(ref, "//") || strings.Contains(ref, "@{") {
-		return false
-	}
-	return !strings.ContainsAny(ref, " \t\r\n~^:?*[\\")
 }
 
 func parseTimerCondition(prefix string, obj map[string]any, now, effectiveExpiry time.Time) (awaitstore.Condition, error) {

@@ -198,7 +198,7 @@ func TestReferencesAreReadAsGitReadsThem(t *testing.T) {
 					}
 				}
 				for _, reference := range references {
-					oid, exists, err := ResolveFullRef(dir, reference)
+					oid, exists, err := ResolveFullRef(t.Context(), dir, reference)
 					if want := git(reference); err != nil || oid != want || exists != (want != "") {
 						t.Errorf("reference %q = %q, %t, %v, want %q", reference, oid, exists, err, want)
 					}
@@ -238,6 +238,10 @@ func TestNamesEndAsGitWritesThem(t *testing.T) {
 	branches, err := m.Branches(t.Context(), dir, 10)
 	if err != nil || !slices.Contains(branches, GitBranchEntry{Name: branch, Current: true}) {
 		t.Errorf("branches = %+v, %v", branches, err)
+	}
+	log, err := m.RefLogHead(t.Context(), dir, 1)
+	if err != nil || len(log) != 1 || !strings.HasSuffix(log[0].Subject, " to "+branch) || log[0].When.IsZero() {
+		t.Errorf("last movement of HEAD = %+v, %v", log, err)
 	}
 	top, ok, _ := probeToplevel(t.Context(), dir)
 	if !ok || filepath.Base(top) != filepath.Base(dir) {

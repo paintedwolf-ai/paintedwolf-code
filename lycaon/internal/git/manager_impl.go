@@ -616,40 +616,6 @@ func (m *gitBranchManager) Branch(ctx context.Context, projectDir string) (strin
 	return gitLine(out), nil
 }
 
-// AheadBehindCounts returns divergence from upstream.
-func (m *gitBranchManager) AheadBehindCounts(ctx context.Context, projectDir string) (ahead, behind int, upstream string, err error) {
-	ab, ferr := ReadAheadBehind(projectDir)
-	if ferr == nil && ab.Exact {
-		return ab.Ahead, ab.Behind, ab.Upstream, nil
-	}
-	dir, err := repositoryProjectDir(projectDir)
-	if err != nil {
-		return 0, 0, "", err
-	}
-	branch, err := m.Branch(ctx, dir)
-	if err != nil || branch == "" {
-		return 0, 0, ab.Upstream, err
-	}
-	up := "@{upstream}"
-	if ab.Upstream != "" {
-		up = strings.TrimPrefix(ab.Upstream, "refs/")
-	}
-	out, code, err := gitexec.Run(ctx, dir, []string{"rev-list", "--left-right", "--count", gitargv.EndOfOptions, branch + "..." + up}, hermeticOpts(0))
-	if err != nil {
-		return 0, 0, ab.Upstream, err
-	}
-	if code != 0 {
-		return 0, 0, ab.Upstream, fmt.Errorf("git rev-list failed: %s", strings.TrimSpace(string(out)))
-	}
-	fields := strings.Fields(strings.TrimSpace(string(out)))
-	if len(fields) != 2 {
-		return 0, 0, ab.Upstream, fmt.Errorf("unexpected rev-list output: %q", string(out))
-	}
-	ahead, _ = strconv.Atoi(fields[0])
-	behind, _ = strconv.Atoi(fields[1])
-	return ahead, behind, ab.Upstream, nil
-}
-
 // CreateBranch creates and checks out a branch.
 func (m *gitBranchManager) CreateBranch(ctx context.Context, projectDir string, branch string) error {
 	dir, err := repositoryProjectDir(projectDir)

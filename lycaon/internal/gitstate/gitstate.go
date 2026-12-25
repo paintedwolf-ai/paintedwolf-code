@@ -6,6 +6,7 @@ package gitstate
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -36,6 +37,7 @@ func (s State) Equal(other State) bool {
 // and git's action subject (for example "checkout: moving from main to work").
 type RefLogEntry struct {
 	Commit  string
+	When    time.Time
 	Subject string
 }
 
@@ -56,8 +58,9 @@ const MaxTransitionsPerObservation = 16
 // Classify explains how a root moved from prev to next, returning transitions
 // oldest first. The reflog lists HEAD entries newest first. A movement the
 // reflog cannot explain yields one unknown transition; an empty result means
-// the position did not move.
-func Classify(prev, next State, reflog []RefLogEntry) []Transition {
+// the position did not move, or that prev, observed at the time since, missed the
+// commit that was there: next is then where the record begins.
+func Classify(prev, next State, since time.Time, reflog []RefLogEntry) []Transition {
 	if prev.Equal(next) {
 		return nil
 	}
@@ -66,6 +69,9 @@ func Classify(prev, next State, reflog []RefLogEntry) []Transition {
 	}
 	if prev.HeadCommit == next.HeadCommit {
 		return []Transition{classifyRefOnlyChange(prev, next, reflog)}
+	}
+	if prev.HeadCommit == "" && missedCommit(since, reflog) {
+		return []Transition{}
 	}
 	explaining, found := explainingEntries(prev, reflog)
 	if !found || len(explaining) == 0 {
@@ -122,17 +128,35 @@ func classifyRefOnlyChange(prev, next State, reflog []RefLogEntry) Transition {
 	return out
 }
 
+// missedCommit reports whether HEAD had a commit when a position without one was
+// observed: the log goes back beyond that time without a first commit since. A
+// branch begun beside others has its own first commit.
+func missedCommit(since time.Time, reflog []RefLogEntry) bool {
+	for _, entry := range reflog {
+		// The log counts whole seconds.
+		if entry.When.Before(since.Truncate(time.Second)) {
+			return true
+		}
+		if firstCommit(entry) {
+			return false
+		}
+	}
+	return false
+}
+
+func firstCommit(entry RefLogEntry) bool {
+	action, _ := parseSubject(entry.Subject)
+	return action == "commit (initial)"
+}
+
 // explainingEntries returns the reflog rows newer than prev's position. Each
 // row records the commit HEAD ended at, so the row holding prev's commit is
 // the movement that created prev and is excluded.
 func explainingEntries(prev State, reflog []RefLogEntry) ([]RefLogEntry, bool) {
-	if prev.HeadCommit == "" && len(reflog) > 0 {
-		action, _ := parseSubject(reflog[len(reflog)-1].Subject)
-		if action == "commit (initial)" {
-			return reflog, true
-		}
-	}
 	for i, entry := range reflog {
+		if prev.HeadCommit == "" && firstCommit(entry) {
+			return reflog[:i+1], true
+		}
 		if entry.Commit == prev.HeadCommit {
 			return reflog[:i], true
 		}
@@ -190,9 +214,9 @@ func collapseEntries(prev, next State, entries []RefLogEntry) Transition {
 func parseSubject(subject string) (action, detail string) {
 	action, detail, ok := strings.Cut(subject, ":")
 	if !ok {
-		return strings.TrimSpace(subject), ""
+		return subject, ""
 	}
-	return strings.TrimSpace(action), strings.TrimSpace(detail)
+	return action, strings.TrimPrefix(detail, " ")
 }
 
 // kindForAction maps a reflog action to the closed wire vocabulary.
@@ -238,7 +262,7 @@ func checkoutDestination(detail string) string {
 		return ""
 	}
 	if idx := strings.LastIndex(rest, " to "); idx >= 0 {
-		return strings.TrimSpace(rest[idx+len(" to "):])
+		return rest[idx+len(" to "):]
 	}
 	return ""
 }

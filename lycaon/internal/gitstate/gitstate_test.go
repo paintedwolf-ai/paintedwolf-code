@@ -3,6 +3,7 @@ package gitstate
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -12,22 +13,22 @@ func repoAt(commit, ref string) State {
 }
 
 func TestClassifyUnmovedPositionIsSilent(t *testing.T) {
-	if got := Classify(repoAt("aaa", "main"), repoAt("aaa", "main"), nil); len(got) != 0 {
+	if got := Classify(repoAt("aaa", "main"), repoAt("aaa", "main"), time.Time{}, nil); len(got) != 0 {
 		t.Fatalf("transitions = %+v", got)
 	}
 }
 
 func TestClassifyRepoLifecycle(t *testing.T) {
-	appeared := Classify(State{Repo: RepoAbsent}, repoAt("aaa", "main"), nil)
+	appeared := Classify(State{Repo: RepoAbsent}, repoAt("aaa", "main"), time.Time{}, nil)
 	if len(appeared) != 1 || appeared[0].Kind != api.SourceGitChangeRepoAppeared ||
 		appeared[0].ToCommit != "aaa" || appeared[0].ToRef != "main" {
 		t.Fatalf("appeared = %+v", appeared)
 	}
-	gone := Classify(repoAt("aaa", "main"), State{Repo: RepoAbsent}, nil)
+	gone := Classify(repoAt("aaa", "main"), State{Repo: RepoAbsent}, time.Time{}, nil)
 	if len(gone) != 1 || gone[0].Kind != api.SourceGitChangeRepoGone || gone[0].FromCommit != "aaa" {
 		t.Fatalf("gone = %+v", gone)
 	}
-	if got := Classify(State{Repo: RepoAbsent}, State{Repo: RepoUnreadable}, nil); len(got) != 0 {
+	if got := Classify(State{Repo: RepoAbsent}, State{Repo: RepoUnreadable}, time.Time{}, nil); len(got) != 0 {
 		t.Fatalf("absent-to-unreadable narrated: %+v", got)
 	}
 }
@@ -52,7 +53,7 @@ func TestClassifySingleReflogActions(t *testing.T) {
 		{"clone: from https://example.com/repo.git", api.SourceGitChangeClone, "from https://example.com/repo.git"},
 	}
 	for _, tc := range cases {
-		got := Classify(repoAt("aaa", "main"), repoAt("bbb", "main"), []RefLogEntry{
+		got := Classify(repoAt("aaa", "main"), repoAt("bbb", "main"), time.Time{}, []RefLogEntry{
 			{Commit: "bbb", Subject: tc.subject},
 			{Commit: "aaa", Subject: "commit: earlier"},
 		})
@@ -70,7 +71,7 @@ func TestClassifySingleReflogActions(t *testing.T) {
 }
 
 func TestClassifyExpandsAMultiEntryRun(t *testing.T) {
-	got := Classify(repoAt("aaa", "main"), repoAt("ccc", "work"), []RefLogEntry{
+	got := Classify(repoAt("aaa", "main"), repoAt("ccc", "work"), time.Time{}, []RefLogEntry{
 		{Commit: "ccc", Subject: "commit: Second"},
 		{Commit: "bbb", Subject: "checkout: moving from main to work"},
 		{Commit: "aaa", Subject: "commit: earlier"},
@@ -91,7 +92,7 @@ func TestClassifyExpandsAMultiEntryRun(t *testing.T) {
 
 func TestClassifyUnexplainedMovementIsUnknown(t *testing.T) {
 	// prev's commit never appears: the reflog expired or belongs to a fresh clone.
-	got := Classify(repoAt("aaa", "main"), repoAt("bbb", "main"), []RefLogEntry{
+	got := Classify(repoAt("aaa", "main"), repoAt("bbb", "main"), time.Time{}, []RefLogEntry{
 		{Commit: "bbb", Subject: "commit: unrelated"},
 		{Commit: "zzz", Subject: "commit: unrelated"},
 	})
@@ -104,15 +105,22 @@ func TestClassifyUnexplainedMovementIsUnknown(t *testing.T) {
 }
 
 func TestClassifyRefOnlyChange(t *testing.T) {
-	confirmed := Classify(repoAt("aaa", "main"), repoAt("aaa", "work"), []RefLogEntry{
+	confirmed := Classify(repoAt("aaa", "main"), repoAt("aaa", "work"), time.Time{}, []RefLogEntry{
 		{Commit: "aaa", Subject: "checkout: moving from main to work"},
 	})
 	if len(confirmed) != 1 || confirmed[0].Kind != api.SourceGitChangeCheckout {
 		t.Fatalf("confirmed = %+v", confirmed)
 	}
+	const wide = "end\u3000"
+	confirmed = Classify(repoAt("aaa", "main"), repoAt("aaa", wide), time.Time{}, []RefLogEntry{
+		{Commit: "aaa", Subject: "checkout: moving from main to " + wide},
+	})
+	if len(confirmed) != 1 || confirmed[0].Kind != api.SourceGitChangeCheckout {
+		t.Fatalf("a branch that ends in a wide space = %+v", confirmed)
+	}
 	// A rename (branch -m) writes no HEAD reflog entry; the movement is stated
 	// as unexplained, never guessed to be a checkout.
-	unexplained := Classify(repoAt("aaa", "main"), repoAt("aaa", "renamed"), []RefLogEntry{
+	unexplained := Classify(repoAt("aaa", "main"), repoAt("aaa", "renamed"), time.Time{}, []RefLogEntry{
 		{Commit: "aaa", Subject: "commit: earlier"},
 	})
 	if len(unexplained) != 1 || unexplained[0].Kind != api.SourceGitChangeUnknown {
@@ -128,7 +136,7 @@ func TestClassifyCollapsesAnOverlongRun(t *testing.T) {
 		})
 	}
 	reflog = append(reflog, RefLogEntry{Commit: "aaa", Subject: "commit: base"})
-	got := Classify(repoAt("aaa", "main"), repoAt(reflog[0].Commit, "main"), reflog)
+	got := Classify(repoAt("aaa", "main"), repoAt(reflog[0].Commit, "main"), time.Time{}, reflog)
 	if len(got) != 1 || got[0].Kind != api.SourceGitChangeOther {
 		t.Fatalf("transitions = %+v", got)
 	}
@@ -138,7 +146,7 @@ func TestClassifyCollapsesAnOverlongRun(t *testing.T) {
 }
 
 func TestClassifyUnrecognizedActionIsOtherWithDetail(t *testing.T) {
-	got := Classify(repoAt("aaa", "main"), repoAt("bbb", "main"), []RefLogEntry{
+	got := Classify(repoAt("aaa", "main"), repoAt("bbb", "main"), time.Time{}, []RefLogEntry{
 		{Commit: "bbb", Subject: "filter-branch: rewritten"},
 		{Commit: "aaa", Subject: "commit: earlier"},
 	})
@@ -147,5 +155,36 @@ func TestClassifyUnrecognizedActionIsOtherWithDetail(t *testing.T) {
 	}
 	if got[0].Detail != "filter-branch: rewritten" {
 		t.Fatalf("detail = %q", got[0].Detail)
+	}
+}
+
+// A position without a commit is followed by a first commit, or it was not read
+// rightly. What happened before it was observed is never new.
+func TestClassifyRecordsOnlyWhatFollowsAPositionWithoutACommit(t *testing.T) {
+	observed := time.Unix(1000, 500)
+	older := RefLogEntry{Commit: "aaa", When: time.Unix(900, 0), Subject: "commit (initial): begin"}
+	first := RefLogEntry{Commit: "bbb", When: time.Unix(1000, 0), Subject: "commit (initial): begin here"}
+	second := RefLogEntry{Commit: "ccc", When: time.Unix(1100, 0), Subject: "commit: go on"}
+	for name, tc := range map[string]struct {
+		reflog []RefLogEntry
+		want   int
+	}{
+		"first commits of the repository": {[]RefLogEntry{second, first}, 2},
+		"a new branch beside others":      {[]RefLogEntry{second, first, older}, 2},
+		"commits that were not seen":      {[]RefLogEntry{second, older}, 0},
+		"nothing since":                   {[]RefLogEntry{older}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			next := repoAt(tc.reflog[0].Commit, "main")
+			got := Classify(repoAt("", "main"), next, observed, tc.reflog)
+			if len(got) != tc.want {
+				t.Fatalf("transitions = %+v, want %d", got, tc.want)
+			}
+			for _, transition := range got {
+				if transition.ToCommit == older.Commit {
+					t.Fatalf("an old movement was recorded: %+v", got)
+				}
+			}
+		})
 	}
 }

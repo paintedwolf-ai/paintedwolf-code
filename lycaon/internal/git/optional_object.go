@@ -33,17 +33,11 @@ func objectFromFiles(dir, selector string) (oid string, known bool, err error) {
 		if !ok || repo.CommonDir == "" {
 			return "", false, nil
 		}
-		// Git says what is wrong with what cannot be read here.
-		switch {
-		case oid == "HEAD":
-			_, head, err := headFromFiles(repo)
-			oid, known = fromFiles(head, err)
-		case fullReference(oid):
-			oid, known = fromFiles(resolveRef(repo, oid))
-		default:
+		if oid != "HEAD" && !FullReference(oid) {
 			return "", false, nil
 		}
-		if oid == "" {
+		// Git says what is wrong with what cannot be read here.
+		if oid, known = referenceFromFiles(repo, oid); oid == "" {
 			return "", known, nil
 		}
 	}
@@ -52,6 +46,15 @@ func objectFromFiles(dir, selector string) (oid string, known bool, err error) {
 		return "", false, err
 	}
 	return oid, true, nil
+}
+
+// referenceFromFiles reads HEAD or a full reference name.
+func referenceFromFiles(repo gitrepo.Repo, ref string) (oid string, known bool) {
+	if ref == "HEAD" {
+		_, oid, err := headFromFiles(repo)
+		return fromFiles(oid, err)
+	}
+	return fromFiles(resolveRef(repo, ref))
 }
 
 // fromFiles tells what the reader of references found: an object, nothing, or
@@ -170,7 +173,7 @@ func objectReadable(ctx context.Context, dir, object string) (bool, error) {
 // files are asked first.
 func referenceExists(ctx context.Context, dir, ref string) (bool, error) {
 	if repo, ok := gitrepo.Discover(dir); ok && strings.HasPrefix(ref, "refs/") {
-		if oid, known := fromFiles(resolveRef(repo, ref)); known {
+		if oid, known := referenceFromFiles(repo, ref); known {
 			return oid != "", nil
 		}
 	}
