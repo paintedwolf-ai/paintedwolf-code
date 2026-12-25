@@ -123,6 +123,7 @@ func (r *Output) settle(ctx context.Context, proc *Process, exit jobExit) {
 	}
 	// A stop from here on finds nothing to stop, so the recorded reason stands.
 	proc.settling, proc.onStop = true, nil
+	proc.program.endLocked()
 	if exit.observation != nil {
 		observation := *exit.observation
 		proc.settledObservation = &observation

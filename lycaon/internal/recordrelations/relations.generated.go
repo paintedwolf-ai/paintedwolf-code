@@ -161,12 +161,12 @@ type ConfinementRow struct {
 	RemotePackageHosts       *string
 	RemotePackageReadPaths   *string
 	SettledProcesses         int64
-	SandboxRefusalsOmitted   int64
+	SandboxRefusalsOmitted   *int64
 	RefusalWitness           *string
 }
 
 func (r ConfinementRow) values() []any {
-	return []any{r.TaskId, r.Confined, r.HostExecution, text(r.NetworkMode), text(r.NetworkPosture), text(r.BoundaryRefusal), r.SocksProxy, r.ProcessControl, r.CredentialStore, r.LocalListen, text(r.LocalListenPorts), r.LoopbackConnect, text(r.LoopbackConnectPorts), text(r.RemotePackageEnvironment), text(r.RemotePackageHosts), text(r.RemotePackageReadPaths), r.SettledProcesses, r.SandboxRefusalsOmitted, text(r.RefusalWitness)}
+	return []any{r.TaskId, r.Confined, r.HostExecution, text(r.NetworkMode), text(r.NetworkPosture), text(r.BoundaryRefusal), r.SocksProxy, r.ProcessControl, r.CredentialStore, r.LocalListen, text(r.LocalListenPorts), r.LoopbackConnect, text(r.LoopbackConnectPorts), text(r.RemotePackageEnvironment), text(r.RemotePackageHosts), text(r.RemotePackageReadPaths), r.SettledProcesses, integer(r.SandboxRefusalsOmitted), text(r.RefusalWitness)}
 }
 func (r ConfinementRow) isUntrusted() bool { return false }
 

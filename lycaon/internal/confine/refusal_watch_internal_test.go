@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -327,20 +328,66 @@ func TestRefusalWatchGivesUpWhenTheStreamNeverGoesLive(t *testing.T) {
 	}
 }
 
-func TestRefusalFeedBoundsDistinctRefusals(t *testing.T) {
-	feed := &refusalFeed{witness: WitnessKernel, keys: map[refusalIdentity]int{}}
-	for i := range maxActionRefusals + 5 {
-		feed.record(kernelRefusal{Operation: "file-write-create", Target: "/tmp/f" + strconv.Itoa(i), Count: 1})
+// However the refusals of an action reach the account, one report each or
+// joined from its stages, their number is exact or not known.
+func TestDistinctRefusalsAreCountedExactlyOrNotKnown(t *testing.T) {
+	refuse := func(from, to int) SandboxRefusals {
+		feed := newRefusalFeed(FilesystemRules{})
+		for i := from; i < to; i++ {
+			for range 2 {
+				feed.record(kernelRefusal{Operation: "file-write-create", Target: "/tmp/f" + strconv.Itoa(i), Count: 1})
+			}
+		}
+		return feed.snapshot()
 	}
-	feed.record(kernelRefusal{Operation: "file-write-create", Target: "/tmp/f0", Count: 1})
-	got := feed.snapshot()
-	if len(got.Refusals) != maxActionRefusals || got.Omitted != 5 || got.Refusals[0].Count != 2 {
-		t.Fatalf("feed kept %d refusals, omitted %d, first count %d", len(got.Refusals), got.Omitted, got.Refusals[0].Count)
+	const most = maxActionRefusals + maxOmittedRefusals
+	for _, distinct := range []int{0, 1, maxActionRefusals, maxActionRefusals + 1, most, most + 1, 2 * most} {
+		half := distinct / 2
+		for name, got := range map[string]SandboxRefusals{
+			"one stage":          refuse(0, distinct),
+			"two stages":         refuse(0, half).Merge(refuse(half, distinct)),
+			"overlapping stages": refuse(0, distinct).Merge(refuse(half, distinct)),
+			"again":              refuse(0, half).Merge(refuse(0, distinct)),
+		} {
+			counted := got.Counted()
+			if known := distinct <= most; (counted != nil) != known || known && *counted != distinct || (got.Witness == WitnessKernel) != known {
+				t.Errorf("%s: %d refusals counted as %v with witness %s", name, distinct, counted, got.Witness)
+			}
+			if len(got.Refusals) != min(distinct, maxActionRefusals) {
+				t.Errorf("%s: listed %d of %d refusals", name, len(got.Refusals), distinct)
+			}
+		}
+	}
+	if got := refuse(0, 1).Merge(refuse(0, 1)).Refusals[0].Count; got != 4 {
+		t.Errorf("four reports of one refusal counted as %d", got)
+	}
+}
+
+// A shortened report names its action only through its process. When the
+// process is gone, it may be any running action's; while it runs, another app's.
+func TestAShortenedReportOfAGoneProcessIsLost(t *testing.T) {
+	gone := exec.CommandContext(t.Context(), "true")
+	if err := gone.Run(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name  string
+		pid   int
+		known bool
+	}{{"gone", gone.Process.Pid, false}, {"running", os.Getppid(), true}} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := &refusalWatchT{feeds: map[string]*refusalFeed{}, lineages: map[string]*refusalFeed{}, probes: map[string]*refusalProbe{}, state: watchLive}
+			feed := w.register(testTag, FilesystemRules{})
+			w.deliver(streamLine{refusal: kernelRefusal{PID: tt.pid, Operation: "file-write-create", Target: "/a/long", Count: 1, Truncated: true}})
+			if got := feed.snapshot(); (got.Counted() != nil) != tt.known {
+				t.Fatalf("reports = %+v, want counted %t", got, tt.known)
+			}
+		})
 	}
 }
 
 func TestRefusalFeedSuppressesBenignSocketProbes(t *testing.T) {
-	feed := &refusalFeed{witness: WitnessKernel, keys: map[refusalIdentity]int{}}
+	feed := newRefusalFeed(FilesystemRules{})
 	heard := atomic.Int32{}
 	feed.listen(func() { heard.Add(1) })
 

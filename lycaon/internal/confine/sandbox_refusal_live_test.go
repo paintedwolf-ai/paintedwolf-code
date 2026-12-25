@@ -301,7 +301,7 @@ func TestConfinedSysVIPCPrivateObjects(t *testing.T) {
 	if refusals.Witness != liveRefusalWitness {
 		t.Fatalf("refusal witness = %q, want %q", refusals.Witness, liveRefusalWitness)
 	}
-	if len(refusals.Refusals) != 0 || refusals.Omitted != 0 {
+	if len(refusals.Refusals) != 0 || len(refusals.Omitted) != 0 {
 		t.Fatalf("expected zero refusals, got %+v", refusals)
 	}
 
@@ -519,7 +519,7 @@ func TestToolchainStartupUnderConfinement(t *testing.T) {
 }
 
 func startupReportsMatch(reports confine.SandboxRefusals, writesHome bool) bool {
-	if reports.Witness != liveRefusalWitness || reports.Omitted != 0 {
+	if reports.Witness != liveRefusalWitness || len(reports.Omitted) != 0 {
 		return false
 	}
 	for _, r := range reports.Refusals {
@@ -549,7 +549,7 @@ func TestStartupRefusalsSurviveStageComposition(t *testing.T) {
 	}
 	for _, other := range []confine.SandboxRefusals{
 		floor, redacted.Merge(write), write.Merge(redacted),
-		{Witness: liveRefusalWitness, Omitted: 1},
+		{Witness: liveRefusalWitness, Omitted: []confine.SandboxRefusal{{Count: 1}}},
 		{Witness: confine.WitnessUnavailable},
 	} {
 		for _, paired := range []confine.SandboxRefusals{other, redacted.Merge(other), other.Merge(write)} {

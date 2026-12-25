@@ -73,6 +73,18 @@ type programStages struct {
 	transports     []confine.GitTransportObservation
 }
 
+// endLocked closes the account of a program whose job is over. What a stage
+// that did not settle still reports has nowhere to go, so its last refusals are
+// lost.
+func (p *programStages) endLocked() {
+	for _, lease := range p.live {
+		p.settled = p.settled.Merge(lease.Refusals()).Losing(confine.WitnessIncomplete)
+		p.network = append(p.network, lease.ObservedHosts()...)
+		p.networkOmitted += lease.HostsOmitted()
+	}
+	p.live = nil
+}
+
 // JobConfinement is a job's confinement facts captured at one moment. A pipeline
 // job reads its own spawn; a program job reads the stages it launched.
 type JobConfinement struct {
