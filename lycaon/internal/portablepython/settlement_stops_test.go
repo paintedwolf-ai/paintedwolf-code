@@ -892,7 +892,7 @@ func TestSettlementResumeKeepsUnavailableFolderOpenAndWritesReadyFolder(t *testi
 		}
 		first.request.MutationDoor = interruptedDoor{native.NewPythonMutationDoor(tools.ToolContext{}, bothRoots), at}
 		first.request.Code = "open('/r1/a.txt', 'w').write('from-r1')\nopen('/r2/b.txt', 'w').write('from-r2')\n"
-		_, _ = first.service.Execute(t.Context(), first.request)
+		_, _ = first.service.Run(t.Context(), first.request)
 		first.stop(t)
 		if n := chat.count(t, "SELECT count(content) FROM python_settlement_steps WHERE finished = 0"); n != 2 {
 			t.Fatalf("expected 2 open steps with content after stop, got %d", n)
@@ -961,7 +961,7 @@ func TestSettlementResumeKeepsUnavailableFolderOpenAndWritesReadyFolder(t *testi
 		}
 		first.request.MutationDoor = interruptedDoor{native.NewPythonMutationDoor(tools.ToolContext{}, r1Only), at}
 		first.request.Code = "open('/r1/only.txt', 'w').write('only-r1')\n"
-		_, _ = first.service.Execute(t.Context(), first.request)
+		_, _ = first.service.Run(t.Context(), first.request)
 		first.stop(t)
 		if n := chat.count(t, "SELECT count(content) FROM python_settlement_steps WHERE finished = 0"); n != 1 {
 			t.Fatalf("expected 1 open step with content after stop, got %d", n)
