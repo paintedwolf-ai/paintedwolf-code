@@ -434,7 +434,7 @@ func (r *Runtime) SetOverlayMergePlan(fn func(ctx context.Context, sessionID str
 }
 
 // SetActiveReservations wires handoff_reserve holds into pack board inject.
-func (r *Runtime) SetActiveReservations(fn func(sessionID string) []api.BoardReservationEntry) {
+func (r *Runtime) SetActiveReservations(fn func(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)) {
 	if r == nil {
 		return
 	}

@@ -49,7 +49,7 @@ func (reservationSessions) Get(context.Context, string) (*api.Session, error) {
 }
 
 func TestPeerReservationsHideOwnHoldsAndRetainSiblingLabels(t *testing.T) {
-	rows := &reservationRows{rows: []call.ActiveReservation{{Path: " own.txt ", Agent: " own "}, {Path: "peer.txt", Agent: "peer"}, {Path: "other.txt", Agent: "elsewhere"}, {Path: "brief.txt", Agent: "brief"}, {Path: "invalid.txt"}, {Agent: "peer"}}}
+	rows := &reservationRows{rows: []call.ActiveReservation{{Path: " own.txt ", Agent: " own "}, {Path: "peer.txt", Agent: "peer"}, {Path: "other.txt", Agent: "elsewhere"}, {Path: "brief.txt", Agent: "brief"}, {Path: "invalid.txt"}, {Agent: "peer"}, {Path: "orphan.txt", Agent: "gone"}}}
 	jobs := reservationJobs{jobs: map[string]*api.WorkerTask{"own": {ID: "own", LegID: "local", WorkspaceRootID: "app"}, "peer": {ID: "peer", LegID: "review", WorkspaceRootID: "app"}, "elsewhere": {ID: "elsewhere", WorkspaceRootID: "docs"}, "brief": {ID: "brief", WorkspaceRootID: "app", Brief: "inspect changed bytes\nmore details"}}}
 	service := New(reservationSessions{}, reservationRoots{{ID: "app", Label: "app", Path: t.TempDir()}}, nil)
 	service.calls = rows
@@ -60,11 +60,12 @@ func TestPeerReservationsHideOwnHoldsAndRetainSiblingLabels(t *testing.T) {
 	ctx := workercontext.WithJob(t.Context(), "own")
 	peers, err := service.PeerReservations(ctx, "child")
 	testutil.FailErr(t, "peer holds", err)
-	if rows.session != "parent" || len(peers) != 2 || peers[0].Path != "peer.txt" || peers[0].Worker != "reviewer" || peers[0].LegLabel != "review" || peers[1].LegLabel != "inspect changed bytes" {
+	if rows.session != "parent" || len(peers) != 3 || peers[2].Path != "orphan.txt" || peers[0].Path != "peer.txt" || peers[0].Worker != "reviewer" || peers[0].LegLabel != "review" || peers[1].LegLabel != "inspect changed bytes" {
 		t.Fatalf("peer holds=%+v lookup=%q", peers, rows.session)
 	}
-	board := service.ReservationEntries(" parent ")
-	if rows.session != "parent" || len(board) != 4 || board[0].Path != "own.txt" || board[0].JobID != "own" || board[0].LegLabel != "local" {
+	board, err := service.Reservations(ctx, " parent ")
+	testutil.FailErr(t, "board holds", err)
+	if rows.session != "parent" || len(board) != 5 || board[0].Path != "own.txt" || board[0].JobID != "own" || board[0].LegLabel != "local" {
 		t.Fatalf("board holds=%+v lookup=%q", board, rows.session)
 	}
 
