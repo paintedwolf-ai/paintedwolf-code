@@ -445,7 +445,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		feedbackCtx = context.WithoutCancel(ctx)
 	}
 	jobs := r.Supervisor.Jobs(run.root.SessionID, run.tc.Identity.ProjectID)
-	unstarted := run.unstartedStatements(append(evaluated.Unstarted, jobs.joinedUnstarted(ctx)...))
+	unstarted := run.unstartedStatements(evaluated.Starts.Unstarted(jobs.startedJobs(ctx)...))
 	refusal, releaseFeedback, feedbackErr := r.feedback(feedbackCtx, run, e.dispatcher, e.stderr, unstarted, evalErr)
 	if feedbackErr != nil || settleErr != nil {
 		releaseFeedback()

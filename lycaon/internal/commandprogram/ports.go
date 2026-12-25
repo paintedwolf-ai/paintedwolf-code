@@ -401,10 +401,11 @@ type ProgressAdmission interface {
 // It settles one aggregate and preserves already-settled child owner facts.
 // StartJob supervises a statement-trailing & job: run receives the job's own
 // lifetime context, its registry handle and the bounded output streams the
-// supervisor owns for it; cwd and environment are already captured.
+// supervisor owns for it; cwd and environment are already captured. The job's
+// record of statement starts stays readable while it runs and after its end.
 type ProgramSupervision interface {
 	RunProgram(context.Context, toolcontract.OperationInvocation, func(context.Context) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error)
-	StartJob(context.Context, toolcontract.OperationInvocation, func(context.Context, string, Streams) (toolcontract.ProducerResult, error)) (StartedJob, error)
+	StartJob(context.Context, toolcontract.OperationInvocation, *StatementStarts, func(context.Context, string, Streams) (toolcontract.ProducerResult, error)) (StartedJob, error)
 }
 
 // StartedJob names one & job in the shell's and the host's address spaces.

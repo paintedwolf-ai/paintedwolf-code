@@ -30,6 +30,11 @@ func TestRefusalStatesWhatItKeptFromStarting(t *testing.T) {
 		{"nothing ran", "mkdir new; wc -l notes.txt", "wc -l notes.txt", 1, false},
 		{"evaluated text", "cat notes.txt; eval 'mkdir new; wc -l notes.txt'", "wc -l notes.txt", 1, true},
 		{"joined job", "cat notes.txt; { mkdir new; wc -l notes.txt; } & wait", "wc -l notes.txt", 1, true},
+		{"one of the joined jobs refused", "for d in a b; do { [[ $d = a ]] || mkdir new; cat notes.txt; } & done; wait", "", nil, false},
+		{"all joined jobs refused", "cat notes.txt; for d in a b; do { mkdir new; wc -l notes.txt; } & done; wait", "wc -l notes.txt", 1, true},
+		{"joined call of a function that ran", "run() { [[ $1 = go ]] || mkdir new; wc -l notes.txt; }; run go; run x & wait", "", nil, false},
+		{"text evaluated twice", "for d in a b; do eval '[[ $d = a ]] || mkdir new; wc -l notes.txt'; done", "", nil, false},
+		{"exit trap", "trap 'wc -l notes.txt' EXIT; cat notes.txt; mkdir new", "wc -l notes.txt", 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw, err := f.Call(t, t.Context(), tc.command)

@@ -173,11 +173,12 @@ func (f *frame) background(ctx context.Context, s commandsurface.Statement) erro
 	}
 	job.wait, _ = f.wait.Fork()
 	job.io.wait = job.wait
-	job.parent, job.loops, job.returnable, job.starts = run.inv, 0, false, newStatementStarts()
+	job.parent, job.loops, job.returnable, job.starts = run.inv, 0, false, newStatementStarts(run.inv.SourceUnitID)
+	job.leave(s)
 	statement := s
 	statement.Background = false
 	releaseDescriptors := job.io.retain()
-	started, err := f.e.ports.Supervision.StartJob(ctx, run.inv, func(jobCtx context.Context, handle string, streams Streams) (toolcontract.ProducerResult, error) {
+	started, err := f.e.ports.Supervision.StartJob(ctx, run.inv, job.starts, func(jobCtx context.Context, handle string, streams Streams) (toolcontract.ProducerResult, error) {
 		defer release()
 		defer job.wait.finish()
 		job.wait.Job(handle)
@@ -192,9 +193,6 @@ func (f *frame) background(ctx context.Context, s commandsurface.Statement) erro
 		}
 		eligible := err == nil && job.publish.eligible()
 		err = errors.Join(err, releaseDescriptors(jobCtx, eligible))
-		if left := job.starts.unstarted(job.parent.SourceUnitID); err != nil && len(left) > 0 {
-			err = &StoppedJobError{Unstarted: left, Err: err}
-		}
 		return result, err
 	})
 	if err != nil {

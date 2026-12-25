@@ -58,14 +58,20 @@ func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig 
 		return signal{}, err
 	}
 	if s.Background {
-		return signal{}, f.background(ctx, s)
+		err := f.background(ctx, s)
+		if f.halted(err) {
+			f.leaveAs(leftStatement{shared: true}, within(s.Command))
+		}
+		return signal{}, err
 	}
+	rest := within(s.Command)
 	defer func() {
-		if f.halted(err) && f.starts.began(f.parent.SourceUnitID, []commandsurface.Statement{s}) {
-			f.leave(f.starts.inside(f.parent.SourceUnitID, s.Command)...)
+		if f.halted(err) && f.starts.began(statementKey{f.parent.SourceUnitID, s.ID}) {
+			f.leave(rest...)
 		}
 	}()
 	inner := *f
+	inner.rest = &rest
 	inner.errexitIgnored = f.errexitIgnored || s.Negated
 	inner.procSubst = newProcSubstScope(f.procSubst)
 	var descriptors *descriptorScope
@@ -202,6 +208,7 @@ func (f *frame) condition(ctx context.Context, list []commandsurface.Statement) 
 
 func (f *frame) conditional(ctx context.Context, s commandsurface.Statement, c commandsurface.Conditional) (signal, error) {
 	for branch := &c; branch != nil; branch = branch.Else {
+		*f.rest = undecided(branch)
 		taken := true
 		if len(branch.Condition) > 0 {
 			ok, sig, err := f.condition(ctx, branch.Condition)
@@ -211,9 +218,11 @@ func (f *frame) conditional(ctx context.Context, s commandsurface.Statement, c c
 			taken = ok
 		}
 		if taken {
+			*f.rest = branch.Then
 			return f.statements(ctx, branch.Then)
 		}
 	}
+	*f.rest = nil
 	return signal{}, f.state.compoundStatus(s.SyntaxLocation, "if", 0)
 }
 
@@ -441,6 +450,7 @@ func (f *frame) caseStatement(ctx context.Context, s commandsurface.Statement, c
 				return signal{}, f.stateRefusal(item.SyntaxLocation, err)
 			}
 			if matched {
+				*f.rest = item.Body
 				if len(item.Body) == 0 {
 					return signal{}, f.state.compoundStatus(s.SyntaxLocation, "case", 0)
 				}
@@ -448,5 +458,6 @@ func (f *frame) caseStatement(ctx context.Context, s commandsurface.Statement, c
 			}
 		}
 	}
+	*f.rest = nil
 	return signal{}, f.state.compoundStatus(s.SyntaxLocation, "case", 0)
 }
