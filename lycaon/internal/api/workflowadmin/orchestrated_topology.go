@@ -39,13 +39,17 @@ func (s *Topology) StartOrchestratedTopologyForRun(ctx context.Context, sessionI
 	if err != nil || sess == nil {
 		return
 	}
-	if _, active := s.activeTopologyRuns.LoadOrStore(run.ID, struct{}{}); active {
+	token := new(struct{})
+	if _, active := s.activeTopologyRuns.LoadOrStore(run.ID, token); active {
 		return
+	}
+	releaseMark := func() {
+		s.activeTopologyRuns.CompareAndDelete(run.ID, token)
 	}
 	ctx, release := actionoutcome.Producer(ctx)
 	s.background.Go(ctx, func(runCtx context.Context) {
 		defer release()
-		defer s.activeTopologyRuns.Delete(run.ID)
+		defer releaseMark()
 		_, runErr := s.Orchestrator.Run(runCtx, orchestration.RunRequest{
 			SessionID:       sessionID,
 			WorkflowID:      run.WorkflowID,
@@ -59,34 +63,46 @@ func (s *Topology) StartOrchestratedTopologyForRun(ctx context.Context, sessionI
 				"blueprint_path":   run.BlueprintPath,
 			},
 		})
-		// Release activeTopologyRuns before waking so a prompt advance into the
-		// next bound phase can immediately start its pipeline.
-		s.activeTopologyRuns.Delete(run.ID)
+		// Release only this goroutine's mark before waking or restarting so a
+		// later pipeline's mark can never be removed by our deferred cleanup.
+		releaseMark()
 		if runErr != nil && runCtx.Err() == nil {
 			slog.ErrorContext(runCtx, "topology settlement failed", "workflow_run_id", run.ID, "err", runErr)
-			if s.Sessions != nil && s.Sessions.Coordinator != nil && s.Sessions.Coordinator.Runtime != nil {
-				loop := s.Sessions.Coordinator.Runtime.CoordinatorLoop()
-				if orchestration.IsAdvancePhaseError(runErr) {
-					heldPhase := run.CurrentPhase
-					stillRunning := true
-					if current, getErr := s.Runs.Runs.Get(runCtx, run.ID); getErr == nil && current != nil {
-						stillRunning = current.Status == wire.WorkflowRunStatusRunning
-						if strings.TrimSpace(current.CurrentPhase) != "" {
-							heldPhase = current.CurrentPhase
-						}
-					}
-					if stillRunning {
-						loop.Waits.BreakSleep(runCtx, sessionID, "topology_advance_failed", false)
-						_ = loop.Nudges.Nudge(runCtx, sessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{
-							Vars: map[string]any{"advance_held_phase": heldPhase},
-						})
+			if fromPhase, isAdvanceErr := orchestration.AdvancePhaseErrorFrom(runErr); isAdvanceErr {
+				current, getErr := s.Runs.Runs.Get(runCtx, run.ID)
+				if getErr == nil && current != nil {
+					if current.Status != wire.WorkflowRunStatusRunning {
+						s.breakTopologySleep(runCtx, sessionID, "topology_settlement_failed")
 						return
 					}
+					if curPhase := strings.TrimSpace(current.CurrentPhase); curPhase != "" && fromPhase != "" && curPhase != fromPhase {
+						// The advance committed before a post-commit hook failed; start the phase the run now stands in.
+						s.StartOrchestratedTopologyForRun(runCtx, sessionID, current)
+						return
+					}
+					if fromPhase == "" {
+						fromPhase = strings.TrimSpace(current.CurrentPhase)
+					}
 				}
-				loop.Waits.BreakSleep(runCtx, sessionID, "topology_settlement_failed", false)
+				if s.Sessions != nil && s.Sessions.Coordinator != nil && s.Sessions.Coordinator.Runtime != nil {
+					loop := s.Sessions.Coordinator.Runtime.CoordinatorLoop()
+					loop.Waits.BreakSleep(runCtx, sessionID, "topology_advance_failed", false)
+					_ = loop.Nudges.Nudge(runCtx, sessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{
+						Vars: map[string]any{"advance_held_phase": fromPhase},
+					})
+				}
+				return
 			}
+			s.breakTopologySleep(runCtx, sessionID, "topology_settlement_failed")
 		}
 	})
+}
+
+func (s *Topology) breakTopologySleep(ctx context.Context, sessionID, reason string) {
+	if s.Sessions == nil || s.Sessions.Coordinator == nil || s.Sessions.Coordinator.Runtime == nil {
+		return
+	}
+	s.Sessions.Coordinator.Runtime.CoordinatorLoop().Waits.BreakSleep(ctx, sessionID, reason, false)
 }
 
 // RecoverOrchestratedTopologies restarts settlement for durable running runs.

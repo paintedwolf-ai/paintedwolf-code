@@ -121,9 +121,13 @@ func newTopologyAdvanceFixture(t *testing.T, rawErrText string) *topologyAdvance
 		},
 	}
 
+	var failErr error
+	if rawErrText != "" {
+		failErr = errors.New(rawErrText)
+	}
 	spyTopo := &failOnceAdvanceTopology{
 		inner:           wfMgr.Phases,
-		failNextAdvance: errors.New(rawErrText),
+		failNextAdvance: failErr,
 	}
 
 	stock := extpackstest.StockCatalog(t)
@@ -374,4 +378,209 @@ func TestNonAdvanceTopologyFailureUnparksWithoutAdvanceHeldNudge(t *testing.T) {
 	if gotNudged || gotPrompted {
 		t.Fatalf("non-advance topology failure triggered wake: nudged=%v prompted=%v, want false/false", gotNudged, gotPrompted)
 	}
+}
+
+func TestCommittedAdvanceWithFailingEntryHookStartsNextPhaseWithoutAdvanceHeldNudge(t *testing.T) {
+	f := newTopologyAdvanceFixture(t, "")
+	ctx := t.Context()
+	wfMgr := f.handler.RunControl.Workflows
+	sess := f.sess
+	rec := f.rec
+
+	// No failure on TryAutoAdvance itself; instead PhaseEnterHook fails once when entering triage.
+	var (
+		mu          sync.Mutex
+		failedOnce  bool
+		nudged      bool
+		prompted    bool
+		hookStarted int
+	)
+	wfMgr.Phases.PhaseEnterHook = func(enterCtx context.Context, rc *workflowphases.RunContext, _ workflowdef.PhaseDef) error {
+		if rc == nil || rc.CurrentPhase != "triage" {
+			return nil
+		}
+		mu.Lock()
+		if !failedOnce {
+			failedOnce = true
+			mu.Unlock()
+			return errors.New("transient entry hook failure")
+		}
+		hookStarted++
+		mu.Unlock()
+		current, getErr := wfMgr.Store.Runs.Get(enterCtx, rc.RunID)
+		if getErr != nil || current == nil {
+			return getErr
+		}
+		f.handler.Topology.StartOrchestratedTopologyForRun(enterCtx, rc.SessionID, current)
+		return nil
+	}
+
+	loopDeps := loopwake.LoopDeps{
+		GetSession: f.sessions.Sessions.Get,
+		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
+			return s != nil && !s.IsWorkerChild()
+		},
+		ParentWorkerReading: func(_ context.Context, s *wire.Session) (workeroutcomes.ParentReading, error) {
+			return workeroutcomes.ParentReading{CoordinatorSessionID: s.ID, Known: true}, nil
+		},
+		WorkflowSource: &loopwake.WorkflowDomains{
+			Runs:        wfMgr.Store.Runs,
+			Approvals:   noHumanApproval{},
+			Obligations: wfMgr.Obligations,
+		},
+		HostWakeActionable: loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
+			GetMessages: f.sessions.Transcript.GetMessages,
+			ActiveRun:   wfMgr.Store.Runs.ActiveBySession,
+		}),
+		QueueInform: func(context.Context, string, anchor.ID, anchor.Envelope) {
+			mu.Lock()
+			nudged = true
+			mu.Unlock()
+		},
+		RunPrompt: func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+			mu.Lock()
+			prompted = true
+			mu.Unlock()
+			return &promptresult.Result{}, nil
+		},
+	}
+	f.handler.Topology.Sessions.Coordinator.Runtime = coordinator.NewRuntime(coordinator.RuntimeDeps{
+		LoopWakeDeps: func() loopwake.LoopDeps { return loopDeps },
+	})
+
+	run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
+		WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "check bugs",
+	})
+	testutil.FailErr(t, "StartHuman bugbash", err)
+
+	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
+
+	testutil.WaitFor(t, "triage pipeline runs after post-commit hook error and advances to expand", func() bool {
+		cur, getErr := wfMgr.Store.Runs.Get(ctx, run.ID)
+		return getErr == nil && cur != nil && cur.CurrentPhase == "expand"
+	})
+
+	mu.Lock()
+	gotNudged, gotPrompted := nudged, prompted
+	mu.Unlock()
+	if gotNudged || gotPrompted {
+		t.Fatalf("committed advance triggered advance_held_phase wake: nudged=%v prompted=%v, want false/false", gotNudged, gotPrompted)
+	}
+	if got := rec.dispatched(); len(got) != 4 {
+		t.Fatalf("dispatched stages = %d (%v), want 4 (triage must run once)", len(got), got)
+	}
+}
+
+func TestOldTopologyGoroutineExitDoesNotClearNewPipelineMark(t *testing.T) {
+	f := newTopologyAdvanceFixture(t, "transient-advance-err")
+	ctx := t.Context()
+	wfMgr := f.handler.RunControl.Workflows
+	sess := f.sess
+
+	secondStarted := make(chan struct{})
+	releaseSecond := make(chan struct{})
+	firstExited := make(chan struct{})
+	var (
+		mu          sync.Mutex
+		runCount    int
+		triageCalls int
+	)
+	inner := f.handler.Topology.Orchestrator
+	// Wrap inner so hunt runs normally (and fails advance once), while triage blocks on releaseSecond.
+	f.handler.Topology.Orchestrator = runFuncOrchestrator{
+		Orchestrator: inner,
+		run: func(runCtx context.Context, req orchestration.RunRequest) (*orchestration.RunResult, error) {
+			mu.Lock()
+			runCount++
+			call := runCount
+			mu.Unlock()
+			if call == 1 {
+				return inner.Run(runCtx, req)
+			}
+			mu.Lock()
+			triageCalls++
+			tc := triageCalls
+			mu.Unlock()
+			if tc == 1 {
+				close(secondStarted)
+				<-releaseSecond
+			}
+			return &orchestration.RunResult{}, nil
+		},
+	}
+
+	loopDeps := loopwake.LoopDeps{
+		GetSession: f.sessions.Sessions.Get,
+		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
+			return s != nil && !s.IsWorkerChild()
+		},
+		ParentWorkerReading: func(_ context.Context, s *wire.Session) (workeroutcomes.ParentReading, error) {
+			return workeroutcomes.ParentReading{CoordinatorSessionID: s.ID, Known: true}, nil
+		},
+		WorkflowSource: &loopwake.WorkflowDomains{
+			Runs:        wfMgr.Store.Runs,
+			Approvals:   noHumanApproval{},
+			Obligations: wfMgr.Obligations,
+		},
+		HostWakeActionable: loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
+			GetMessages: f.sessions.Transcript.GetMessages,
+			ActiveRun:   wfMgr.Store.Runs.ActiveBySession,
+		}),
+		QueueInform: func(informCtx context.Context, _ string, _ anchor.ID, _ anchor.Envelope) {
+			// Start the second pipeline synchronously BEFORE the first goroutine returns and runs its defer.
+			active, err := wfMgr.Store.Runs.ActiveBySession(informCtx, sess.ID)
+			if err == nil && active != nil {
+				advanced, advErr := wfMgr.Phases.Advance(informCtx, active.ID)
+				if advErr == nil && advanced != nil {
+					f.handler.Topology.StartOrchestratedTopologyForRun(informCtx, sess.ID, advanced)
+					<-secondStarted
+				}
+			}
+			close(firstExited)
+		},
+		RunPrompt: func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+			return &promptresult.Result{}, nil
+		},
+	}
+	f.handler.Topology.Sessions.Coordinator.Runtime = coordinator.NewRuntime(coordinator.RuntimeDeps{
+		LoopWakeDeps: func() loopwake.LoopDeps { return loopDeps },
+	})
+
+	run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
+		WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "check bugs",
+	})
+	testutil.FailErr(t, "StartHuman bugbash", err)
+
+	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
+
+	select {
+	case <-firstExited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for first goroutine wake and second pipeline start")
+	}
+	// Give the first goroutine's deferred cleanup time to return, then try starting triage again.
+	time.Sleep(50 * time.Millisecond)
+	current, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "reload triage run", err)
+	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, current)
+	close(releaseSecond)
+	time.Sleep(50 * time.Millisecond)
+
+	mu.Lock()
+	gotTriageCalls := triageCalls
+	mu.Unlock()
+	if gotTriageCalls != 1 {
+		t.Fatalf("triage pipeline invocations = %d, want 1 (first goroutine defer must not clear second mark)", gotTriageCalls)
+	}
+}
+
+type runFuncOrchestrator struct {
+	orchestration.Orchestrator
+	run func(context.Context, orchestration.RunRequest) (*orchestration.RunResult, error)
+}
+
+func (r runFuncOrchestrator) Run(ctx context.Context, req orchestration.RunRequest) (*orchestration.RunResult, error) {
+	return r.run(ctx, req)
 }

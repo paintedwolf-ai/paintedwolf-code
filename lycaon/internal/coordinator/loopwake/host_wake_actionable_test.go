@@ -3,13 +3,17 @@ package loopwake_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -383,5 +387,89 @@ func TestBuildHostWakeActionableAdvanceHeldPhase(t *testing.T) {
 				t.Fatalf("HostWakeActionable(%s) = %q, want %q", tc.name, got, tc.want)
 			}
 		})
+	}
+}
+
+type stubActiveRunSource struct {
+	active func(context.Context, string) (*api.WorkflowRun, error)
+}
+
+func (s stubActiveRunSource) ActiveBySession(ctx context.Context, sessionID string) (*api.WorkflowRun, error) {
+	return s.active(ctx, sessionID)
+}
+
+func (stubActiveRunSource) GetScaffoldVars(context.Context, string) (map[string]any, error) {
+	return nil, nil
+}
+
+type noOpApproval struct{}
+
+func (noOpApproval) HumanApprovalAwaiting(context.Context, string) (bool, error) { return false, nil }
+
+type noOpObligation struct{}
+
+func (noOpObligation) HostObligationHeld(context.Context, string) (bool, error) { return false, nil }
+
+func TestPhaseAdvancedWakeRetriesOnLookupFailureAndDeliversTurn(t *testing.T) {
+	loop := loopwake.NewLoopEngine()
+	var (
+		mu          sync.Mutex
+		lookupCalls int
+		gotPhase    string
+		turnDone    = make(chan struct{})
+	)
+	activeRun := func(_ context.Context, _ string) (*api.WorkflowRun, error) {
+		mu.Lock()
+		lookupCalls++
+		call := lookupCalls
+		mu.Unlock()
+		// Fail once during admission lookup and once during actionability lookup.
+		if call == 1 || call == 3 {
+			return nil, errors.New("transient workflow store read failure")
+		}
+		return &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt"}, nil
+	}
+	loop.SetDeps(loopwake.LoopDeps{
+		GetSession: func(_ context.Context, id string) (*api.Session, error) {
+			return &api.Session{ID: id}, nil
+		},
+		Limits: func(context.Context, *api.Session) settings.SessionLimits {
+			return settings.DefaultSessionLimits()
+		},
+		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
+		WorkflowSource: &loopwake.WorkflowDomains{
+			Runs:        stubActiveRunSource{active: activeRun},
+			Approvals:   noOpApproval{},
+			Obligations: noOpObligation{},
+		},
+		HostWakeActionable: loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
+			ActiveRun: activeRun,
+		}),
+		RunPrompt: func(_ context.Context, in loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+			mu.Lock()
+			gotPhase, _ = in.Env.Vars["advance_held_phase"].(string)
+			mu.Unlock()
+			close(turnDone)
+			return &promptresult.Result{}, nil
+		},
+	})
+
+	_ = loop.Nudges.Nudge(t.Context(), "sess-1", anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{
+		Vars: map[string]any{"advance_held_phase": "hunt"},
+	})
+
+	select {
+	case <-turnDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for retried advance_held_phase coordinator turn after transient lookup failure")
+	}
+	mu.Lock()
+	calls, phase := lookupCalls, gotPhase
+	mu.Unlock()
+	if calls < 2 {
+		t.Fatalf("ActiveRun calls = %d, want >= 2 (retry after initial lookup failure)", calls)
+	}
+	if phase != "hunt" {
+		t.Fatalf("delivered advance_held_phase = %q, want hunt", phase)
 	}
 }
