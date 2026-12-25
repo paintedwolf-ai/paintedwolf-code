@@ -82,7 +82,7 @@ func (v *DatabaseView) readFacts(ctx context.Context, q relation.Question, read 
 	query, facts := v.factQuery()
 	facts.Drafts, facts.Unwatched, facts.MaxUnread = drafts, !v.catalogProven, maxUnreadFacts
 	var filling *relation.Filling
-	_, err = v.Catalog.Trees.ReadFacts(ctx, query, facts, func(s declindex.FactSnapshot) error {
+	res, err := v.Catalog.Trees.ReadFacts(ctx, query, facts, func(s declindex.FactSnapshot) error {
 		filling = nil
 		if unread := s.Reader.Unread; unread.Left() > 0 {
 			filling = &relation.Filling{Read: unread.Total - unread.Left(), Total: unread.Total}
@@ -99,11 +99,11 @@ func (v *DatabaseView) readFacts(ctx context.Context, q relation.Question, read 
 		}
 		return read(files, partial, s.Reader)
 	})
-	if filling != nil {
+	if filling != nil || res.Retry {
 		v.fillFacts(ctx)
-		if ctx.Err() != nil {
-			return errors.Join(filling, ctx.Err())
-		}
+	}
+	if filling != nil && ctx.Err() != nil {
+		return errors.Join(filling, ctx.Err())
 	}
 	return err
 }

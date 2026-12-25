@@ -373,7 +373,7 @@ func (r *reconciled) readNext(ctx context.Context, rows persistedRows, unread *f
 }
 
 func stored(osRoot *os.Root, opener *rootFileOpener, m *Manager, req Query) persistedRows {
-	return persistedRows{osRoot: osRoot, opener: opener, stampOf: m.stampOf, floorOf: m.changeFloor, keepFailures: req.WarmOnly}
+	return persistedRows{osRoot: osRoot, opener: opener, stampOf: m.stampOf, floorOf: m.changeFloor, keepFailures: req.keepsFailures()}
 }
 
 func (m *Manager) reconcileStore(
