@@ -217,6 +217,12 @@ func followFinal(dirfd int, path string, resolve uint64) (parent, error) {
 	for hops := 0; hops <= maxSymlinkHops; hops++ {
 		p, err := resolveParent(dirfd, path, resolve)
 		if hops > 0 && errors.Is(err, errPlainName) {
+			// Verify the target against the caller's resolve limits before reporting EISDIR.
+			fd, openErr := unix.Openat2(dirfd, path, &unix.OpenHow{Flags: unix.O_PATH | unix.O_CLOEXEC, Resolve: resolve})
+			if openErr != nil {
+				return p, openErr
+			}
+			_ = unix.Close(fd)
 			// The caller's own path may be handed on as it is, never through a link.
 			return p, unix.EISDIR
 		}
