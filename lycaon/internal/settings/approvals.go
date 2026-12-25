@@ -947,7 +947,7 @@ func validateApprovalConfig(cfg ApprovalConfig) error {
 			}
 		}
 		if grant.Category == ApprovalCategorySecretRedact {
-			if grant.ExpiresAt == nil || strings.TrimSpace(grant.ProjectID) == "" {
+			if grant.ExpiresAt == nil || (grant.Scope == hitl.ApprovalGrantScopeProject && strings.TrimSpace(grant.ProjectID) == "") {
 				return fmt.Errorf("secret_redact grant must be an expiring rule bound to a canonical project")
 			}
 			if grant.Scope != hitl.ApprovalGrantScopeProject && grant.Scope != hitl.ApprovalGrantScopeDevice {

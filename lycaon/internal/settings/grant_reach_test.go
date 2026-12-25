@@ -98,7 +98,9 @@ func TestDeviceGrantsHoldWhereTheirReachSays(t *testing.T) {
 					grant, _ = capture("service")
 				}
 				grant.ID, grant.Title, grant.Category, grant.Scope, grant.ProjectID = "saved", "saved", ApprovalCategory(category), hitl.ApprovalGrantScopeDevice, tc.project
-				grant.GrantedByPersonID, grant.GrantedAt = testutil.HostOwner().ID, time.Now().UTC()
+				now := time.Now().UTC()
+				exp := now.Add(24 * time.Hour)
+				grant.GrantedByPersonID, grant.GrantedAt, grant.ExpiresAt = testutil.HostOwner().ID, now, &exp
 				if tc.onDisk {
 					data, err := yaml.Marshal(ApprovalConfig{Grants: []ApprovalGrant{grant}})
 					testutil.FailErr(t, "encode the saved approval", err)

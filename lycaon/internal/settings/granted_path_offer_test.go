@@ -68,8 +68,12 @@ func TestFilesystemLadderInstallsTheGrantedPath(t *testing.T) {
 	_, offers := filesystemCard(t, action)
 
 	for _, offer := range offers {
-		if offer.Grant.ProjectID != "project-1" {
-			t.Fatalf("%s: project id = %q", offer.Scope, offer.Grant.ProjectID)
+		wantProjectID := "project-1"
+		if offer.Scope == hitl.ApprovalGrantScopeDevice {
+			wantProjectID = ""
+		}
+		if offer.Grant.ProjectID != wantProjectID {
+			t.Fatalf("%s: project id = %q, want %q", offer.Scope, offer.Grant.ProjectID, wantProjectID)
 		}
 		if len(offer.Authority) != 1 {
 			t.Fatalf("%s: authority deltas = %d, want 1", offer.Scope, len(offer.Authority))
