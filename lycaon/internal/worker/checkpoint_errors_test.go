@@ -112,7 +112,7 @@ func TestAllCheckpointSentinelErrorsMapToToolRejectionCode(t *testing.T) {
 	}
 
 	other := errors.New("unrelated host error")
-	if got := svc.translateCheckpointError(t.Context(), "job-1", other); got != other {
+	if got := svc.translateCheckpointError(t.Context(), "job-1", other); !errors.Is(got, other) || toolrejection.AsToolReject(got) != nil {
 		t.Fatalf("non-checkpoint error was rewritten: %v", got)
 	}
 }
