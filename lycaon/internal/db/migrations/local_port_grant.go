@@ -157,7 +157,7 @@ FROM chat_grants ORDER BY chat_session_id ASC, checkpoint_id ASC, id ASC`)
 				continue
 			}
 			extra := r
-			extra.id = derivedExtraGrantID(r.id, idx)
+			extra.id = grantrewrite.DerivedExtraGrantID(r.id, idx)
 			addEntry(extra, dm, newBody, newDigest, true, true)
 		}
 	}

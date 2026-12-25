@@ -2,10 +2,8 @@ package migrations
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	_ "embed"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -162,7 +160,7 @@ FROM chat_grants ORDER BY chat_session_id ASC, checkpoint_id ASC, id ASC`)
 				continue
 			}
 			extra := r
-			extra.id = derivedExtraGrantID(r.id, idx)
+			extra.id = grantrewrite.DerivedExtraGrantID(r.id, idx)
 			extra.deltaJSON = string(rawDelta)
 			extra.authorityBody = newBody
 			extra.authorityDigest = newDigest
@@ -193,11 +191,6 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		}
 	}
 	return nil
-}
-
-func derivedExtraGrantID(baseID string, index int) string {
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d", baseID, index)))
-	return "grant_" + hex.EncodeToString(sum[:8])
 }
 
 type checkpointAuthorityRow struct {

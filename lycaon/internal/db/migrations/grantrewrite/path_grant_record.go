@@ -16,6 +16,11 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 )
 
+func DerivedExtraGrantID(baseID string, index int) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d", baseID, index)))
+	return "grant_" + hex.EncodeToString(sum[:8])
+}
+
 func canonicalMigrationPath(raw string) string {
 	path := strings.TrimSpace(raw)
 	if path == "" || strings.ContainsRune(path, 0) {
@@ -165,7 +170,7 @@ func rewritePathListDelta(d map[string]any, listField, access string, tree bool)
 		}
 		if i > 0 {
 			if baseID, _ := g["id"].(string); baseID != "" {
-				g["id"] = derivedExtraGrantID(baseID, i)
+				g["id"] = DerivedExtraGrantID(baseID, i)
 			}
 		}
 		if ttl := d["ttl_seconds"]; ttl != nil {
