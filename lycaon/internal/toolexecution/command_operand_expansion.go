@@ -57,7 +57,7 @@ func (e *Boundary) rejectRetiredScratchOperands(
 		return nil
 	}
 	if retired, ok := commandsurface.FindRetiredScratchOperand(args); ok {
-		return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, retiredScratchReject(retired))
+		return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, retiredScratchReject(retired, tools.CommandRunsAsWritten(tool, args)))
 	}
 	return nil
 }
@@ -89,7 +89,7 @@ func (e *Boundary) rejectRetiredFolderVariables(
 		if !stale {
 			return nil
 		}
-		reject := tools.RootNotAttachedCommandReject(tc, rawRef, rec)
+		reject := tools.RootNotAttachedCommandReject(tc, rawRef, rec, tools.CommandRunsAsWritten(tool, args))
 		if e.Rejections != nil {
 			return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
 		}
@@ -122,16 +122,14 @@ func (e *Boundary) rejectRetiredFolderVariables(
 // approval, confinement, package preflight, secret inspection) without
 // mutating the executable command source passed to the evaluator.
 // Supports both the command string and pipeline array input forms.
-// Only a program expands variables: a terminal and a capture run the words of
-// their command as they are, so those are read as written.
+// A command that runs as written is read as written.
 func (e *Boundary) inspectionArgsForFolderVariables(
 	ctx context.Context,
 	tool string,
 	args map[string]any,
 	tc tools.ToolContext,
 ) map[string]any {
-	if !toolcontract.IsClass(tool, toolcontract.ClassProgramExecution) ||
-		tools.CommandArgSet(args, tools.CommandTerminalCapture) || tools.CommandArgSet(args, tools.CommandSnapshotCapture) {
+	if !toolcontract.IsClass(tool, toolcontract.ClassCommandSurface) || tools.CommandRunsAsWritten(tool, args) {
 		return args
 	}
 	vars := projectpaths.FolderVariables(tc)
@@ -242,12 +240,17 @@ func withStages(args map[string]any, stages []exec.Stage) map[string]any {
 
 // retiredScratchReject builds the structured refusal for a retired @scratch
 // operand matched before execution.
-func retiredScratchReject(retired commandsurface.RetiredScratchOperand) *toolrejection.ToolReject {
+func retiredScratchReject(retired commandsurface.RetiredScratchOperand, asWritten bool) *toolrejection.ToolReject {
+	successor := retired.Successor
+	if asWritten {
+		successor = retired.Relative
+	}
 	return &toolrejection.ToolReject{
 		Code: policycode.CommandScratchOperandRetired,
 		Data: map[string]any{
-			"retired_word":   retired.Word,
-			"successor_word": retired.Successor,
+			"retired_word":    retired.Word,
+			"successor_word":  successor,
+			"runs_as_written": asWritten,
 		},
 	}
 }
