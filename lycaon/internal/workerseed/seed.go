@@ -21,7 +21,7 @@ type Sent struct {
 
 // Send records a worker for task and sends its first round. The task names an
 // existing parent chat.
-func Send(t testing.TB, database db.Handle, queue *worker.SQLQueue, task api.WorkerTask) Sent {
+func Send(t testing.TB, database db.ReadHandle, queue *worker.SQLQueue, task api.WorkerTask) Sent {
 	t.Helper()
 	if task.ID == "" {
 		task.ID = uuid.NewString()
@@ -35,7 +35,7 @@ func Send(t testing.TB, database db.Handle, queue *worker.SQLQueue, task api.Wor
 }
 
 // SendNext sends a recorded worker its next round.
-func SendNext(t testing.TB, database db.Handle, queue *worker.SQLQueue, workerID string, task api.WorkerTask) Sent {
+func SendNext(t testing.TB, database db.ReadHandle, queue *worker.SQLQueue, workerID string, task api.WorkerTask) Sent {
 	t.Helper()
 	if task.ID == "" {
 		task.ID = uuid.NewString()
@@ -58,7 +58,7 @@ func SendNext(t testing.TB, database db.Handle, queue *worker.SQLQueue, workerID
 
 // OpenChat creates the chat that runs a sent job and binds it, as the executor
 // does.
-func OpenChat(t testing.TB, database db.Handle, queue *worker.SQLQueue, jobID string) *api.Session {
+func OpenChat(t testing.TB, database db.ReadHandle, queue *worker.SQLQueue, jobID string) *api.Session {
 	t.Helper()
 	task, found := worker.NewSQLServices(database, 1).Tasks.Get(jobID)
 	if !found {

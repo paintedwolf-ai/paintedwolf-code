@@ -231,7 +231,7 @@ func TestPollerRecoversExecutorPanic(t *testing.T) {
 func TestPollerRetriesTerminalCommit(t *testing.T) {
 	base := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
 	queue := &flakyCompleteQueue{SQLQueue: base}
-	id := sendWorker(t, queue, api.WorkerTask{AgentType: "implementer",
+	id := sendWorker(t, queue.SQLQueue, api.WorkerTask{AgentType: "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: "parent",
@@ -436,7 +436,7 @@ func (q *failingCompleteQueue) Complete(context.Context, *api.WorkerTask, api.Wo
 func TestPollerTransitionsToRetryWhenCompletionCommitFailsWithAttemptsRemaining(t *testing.T) {
 	base := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
 	queue := &failingCompleteQueue{SQLQueue: base, err: errors.New("transient completion failure")}
-	id := sendWorker(t, queue, api.WorkerTask{AgentType: "implementer",
+	id := sendWorker(t, queue.SQLQueue, api.WorkerTask{AgentType: "implementer",
 		Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 	})
@@ -463,7 +463,7 @@ func TestPollerTransitionsToRetryWhenCompletionCommitFailsWithAttemptsRemaining(
 func TestPollerTransitionsToFailureWhenCompletionCommitFailsExhausted(t *testing.T) {
 	base := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
 	queue := &failingCompleteQueue{SQLQueue: base, err: errors.New("terminal completion failure")}
-	id := sendWorker(t, queue, api.WorkerTask{AgentType: "implementer",
+	id := sendWorker(t, queue.SQLQueue, api.WorkerTask{AgentType: "implementer",
 		Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 		Attempt: 3,

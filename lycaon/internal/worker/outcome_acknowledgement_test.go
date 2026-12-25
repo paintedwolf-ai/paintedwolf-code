@@ -33,7 +33,7 @@ func TestCanceledOutcomeRetainsItsResultAcrossDeliveryRetry(t *testing.T) {
 	for _, hasReport := range []bool{false, true} {
 		t.Run(map[bool]string{false: "host-only", true: "change-report"}[hasReport], func(t *testing.T) {
 			queue := &acknowledgementQueue{SQLQueue: newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent"), ackError: errors.New("acknowledgement unavailable")}
-			id := sendWorker(t, queue, api.WorkerTask{AgentType: "implementer",
+			id := sendWorker(t, queue.SQLQueue, api.WorkerTask{AgentType: "implementer",
 				Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
 			})
 			want := api.WorkerResult{Status: "canceled", Response: "canceled"}
@@ -103,7 +103,7 @@ func (r *acknowledgementRecorder) OnOutcomeDelivered(ctx context.Context, _ api.
 
 func TestParentReleaseFollowsCommittedOutcomeAcknowledgement(t *testing.T) {
 	queue := &acknowledgementQueue{SQLQueue: newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent"), ackError: errors.New("acknowledgement unavailable")}
-	id := sendWorker(t, queue, api.WorkerTask{AgentType: "implementer",
+	id := sendWorker(t, queue.SQLQueue, api.WorkerTask{AgentType: "implementer",
 		Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 	})
