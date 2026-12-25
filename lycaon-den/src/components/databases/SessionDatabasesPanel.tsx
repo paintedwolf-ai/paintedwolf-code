@@ -5,7 +5,8 @@ import type { DatabasePlan, DatabaseReviewResult, SessionDatabase } from "../../
 import { ApprovalFileChanges } from "../checkpoint/ApprovalFileChanges.tsx";
 import { formatBytes } from "../../format/format-bytes.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
-import { InvestigationActions, InvestigationReceipts } from "./InvestigationActions.tsx";
+import { InvestigationActions } from "./InvestigationActions.tsx";
+import { requestKey } from "./pending-requests.ts";
 
 type Props = {
   client: LycaonClient;
@@ -16,7 +17,6 @@ type Props = {
 };
 
 export function SessionDatabasesPanel(props: Props) {
-  const pendingInvestigations = new InvestigationReceipts();
   const [open, setOpen] = createSignal(false);
   const [entries, setEntries] = createSignal<SessionDatabase[]>([]);
   const [selection, setSelection] = createSignal<DatabaseReviewResult>();
@@ -118,11 +118,11 @@ export function SessionDatabasesPanel(props: Props) {
             <strong>{row.name}</strong> · {row.label}
             <p>Generation {row.generation}{row.bytes ? ` · ${formatBytes(row.bytes)}` : ""}{row.read_only ? " · Read only" : ""}</p>
             <Show when={row.last_commit}><p>Last saved {new Date(row.last_commit).toLocaleString()}</p></Show>
-            <Show when={!props.review && !row.read_only}>
-              <DatabaseArchiveActions client={props.client} sessionId={props.sessionId} row={row} />
-              <InvestigationActions pending={pendingInvestigations} projectId={props.projectId} client={props.client} sessionId={props.sessionId} rootId={row.root_id}
+            <Show when={!props.review && !row.read_only && requestKey(props.client, props.projectId, props.sessionId, row.root_id)} keyed>{(key) => <>
+              <DatabaseArchiveActions requestKey={key} client={props.client} sessionId={props.sessionId} row={row} />
+              <InvestigationActions requestKey={key} client={props.client} sessionId={props.sessionId} rootId={row.root_id}
                 name={row.name} generation={row.generation} />
-            </Show>
+            </>}</Show>
             <For each={row.plans}>{(plan) => (
               <div>
                 <Show when={plan.operation === "SQL"} fallback={<p>{plan.operation} · {plan.files} files · {plan.state} {plan.reason}</p>}>

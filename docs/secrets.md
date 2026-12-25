@@ -130,6 +130,10 @@ Requests the host makes for itself (compaction, titles, summaries) never need a 
 
 Outbound rewriting acts on the provider-bound copy; durable redaction is the commit rule for every stored copy, card or not. Redaction precedes truncation, so a cap cannot cut a value into an unrecognized fragment. Den renders masks only from host metadata, never from marker text. Captures are screened by their owners before publication: terminal grids and browser pixels are masked in place without changing geometry, and a projection that cannot complete suppresses output rather than claiming redaction it did not perform.
 
+A value can become known after text that holds it was stored. A sweep then screens the messages of the chat and its workers again, their recorded tool results (body, paths, addresses, titles and matched lines) and the search rows of both. One matcher screens a result and the message that cites it, so `recall` reads what the transcript shows, and a mask keeps the line breaks it covers so line citations still hold. What cannot be rewritten waits for the next sweep. An earlier body is reclaimed once no record refers to it.
+
+Every other stored copy keeps the screening it was stored with, for example raw model output, retained output files, compaction views, draft versions, worker briefs and backups.
+
 ## Lifecycle
 
 A capability is active, past its agent-use deadline (agent use stops, human reveal continues), unavailable (bytes missing; supplying a value restores the reference), or revoked, the only terminal state. Scope never decides lifetime, because a managed secret stands for a credential that outlives the chat: deleting a chat revokes nothing, and no agent can spend its capabilities afterwards. The agent may revoke what the host supplied; a person revokes what a person supplied.
@@ -156,6 +160,7 @@ Extension packs can add recognition through credential-slot units; the [example 
 
 - Agent-visible records carry variables, references or redaction markers, never managed plaintext; only the execution owner and the outbound screen hold resolved bytes.
 - Durable redaction precedes truncation and every persistence fan-out.
+- After a sweep, no message or recorded result of the chat holds a value the sweep masks.
 - Plaintext of a person-held value leaves only under a reviewed release while its chat is unlocked, and both rest on fresh native presence.
 - Custody and unlocks never rest on storage a same-user process can rewrite.
 - Vault contents never leave this host; references resolve only where their vault is.

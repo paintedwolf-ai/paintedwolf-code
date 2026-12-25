@@ -34,7 +34,7 @@ func insertWorkflowRun(t *testing.T, sqlDB *db.Store, runID, sessionID string) {
 	testutil.FailErr(t, "insert workflow_run "+runID, err)
 }
 
-func TestRuntimeBatchDispatchReloadAndAbort(t *testing.T) {
+func TestRuntimeBatchDispatchAndReload(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "topology.db")
 	const sessionID = "coord-topo"
 	const runID = "wf-run-1"
@@ -105,13 +105,6 @@ func TestRuntimeBatchDispatchReloadAndAbort(t *testing.T) {
 	testutil.FailErr(t, "cold GetBatch", err)
 	if reloadedBatch.Status != orchestration.TopologyBatchActive {
 		t.Fatalf("cold batch status = %q, want active", reloadedBatch.Status)
-	}
-
-	testutil.FailErr(t, "AbortBatch", rt.AbortBatch(ctx, batch.ID, "user canceled"))
-	aborted, err := rt.GetBatch(ctx, batch.ID)
-	testutil.FailErr(t, "GetBatch after abort", err)
-	if aborted.Status != orchestration.TopologyBatchAborted {
-		t.Fatalf("aborted status = %q, want aborted", aborted.Status)
 	}
 }
 

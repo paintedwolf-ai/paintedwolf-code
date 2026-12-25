@@ -87,7 +87,7 @@ func TestRefreshDemandIgnoresExcludedChurnAndRebuildsChangedScope(t *testing.T) 
 }
 
 func TestPublicationPreservesResyncReceivedAfterItsPlan(t *testing.T) {
-	tracker := newDeltaTracker()
+	tracker := newDeltaTracker(processWatcher())
 	root := t.TempDir()
 	planSequence := tracker.sequence()
 	tracker.observe(context.Background(), repochange.Event{

@@ -45,8 +45,7 @@ func copyPY10Fixture(t *testing.T, wsDir, name string) {
 
 func newPY10Service(t *testing.T, receiptDir string) *portablepython.Service {
 	t.Helper()
-	requireStrict := os.Getenv("PW_REQUIRE_PY10") == "1" || os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1"
-	if requireStrict {
+	if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
 		if strings.TrimSpace(os.Getenv(portablepython.EnvImageDir)) != "" {
 			t.Fatalf("%s must be UNSET during PY10 qualification", portablepython.EnvImageDir)
 		}
@@ -67,10 +66,7 @@ func newPY10Service(t *testing.T, receiptDir string) *portablepython.Service {
 	}
 	svc, err := portablepython.NewService(context.Background(), cfg)
 	if err != nil {
-		if requireStrict {
-			t.Fatalf("failed to initialize PY10 Portable Python service: %v", err)
-		}
-		t.Skipf("no staged Portable Python service available (set LYCAON_ENGINE_ROOT): %v", err)
+		missingService(t, err)
 	}
 	t.Cleanup(func() { _ = svc.Close(context.Background()) })
 

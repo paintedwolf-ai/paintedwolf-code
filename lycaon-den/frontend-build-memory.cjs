@@ -1,4 +1,3 @@
-// Preload in the rehearsal so Tauri runs its ordinary frontend build.
 const { basename } = require("node:path");
 const { getHeapStatistics } = require("node:v8");
 const { isMainThread } = require("node:worker_threads");
