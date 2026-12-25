@@ -146,8 +146,8 @@ func lookupManagerView(mgr *Manager, rootOrBranchDir, workerID string) (*managed
 }
 
 // PrepareViewGitOperation ensures private Git metadata is initialized on first use for an
-// active worker view, synchronizes layeredfs.Core overlay changes into the private worktree
-// stage before a Git operation, and returns a finish callback to sync worktree mutations back.
+// active worker view, brings private Git state up to date before a Git operation, and returns a
+// callback that settles it afterwards. The worktree itself is never written.
 func PrepareViewGitOperation(
 	ctx context.Context,
 	rootOrBranchDir, workerID string,
@@ -240,24 +240,19 @@ func prepareManagedViewOperation(
 	if err := syncViewGitOverlay(view); err != nil {
 		return "", noop, true, err
 	}
-	if err := syncCoreOverlayToWorktree(view); err != nil {
-		return "", noop, true, err
-	}
-	before := captureWorktreeMutationBaseline(view, view.worktreeDir)
 	// A canceled command has already written its objects, so they are kept all the same.
 	finish := func() error {
 		// The overlay may hold refs and objects of this command, so without it an older repository is kept.
 		carried := syncViewGitOverlay(view)
-		files := syncWorktreeMutationsToCore(view, ".", before)
 		objects := errors.Join(carried, retainNewPrivateObjects(context.WithoutCancel(ctx), mgr, view, "."))
-		if files == nil && objects == nil {
+		if objects == nil {
 			return nil
 		}
 		head := ""
 		if carried == nil {
 			head = currentHead(mgr, view)
 		}
-		return &KeepError{Worktree: view.worktreeDir, Head: head, Files: files, Objects: objects, Cause: causeOf(objects)}
+		return &KeepError{Worktree: view.worktreeDir, Head: head, Objects: objects, Cause: causeOf(objects)}
 	}
 	return view.worktreeDir, finish, true, nil
 }

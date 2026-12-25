@@ -97,14 +97,12 @@ func TestTheFactsNameWhatWasNotKeptAndWhy(t *testing.T) {
 		kept privategit.KeepError
 		want map[string]any
 	}{
-		"files only": {privategit.KeepError{Worktree: own, Head: "abc", Files: failed},
-			map[string]any{"git_files_not_taken_over": true, "git_objects_not_copied": false, "git_head": "abc"}},
 		"no time left": {privategit.KeepError{Worktree: own, Head: "abc", Objects: failed, Cause: privategit.CauseCheckTimedOut},
-			map[string]any{"git_files_not_taken_over": false, "git_objects_not_copied": true, "git_head": "abc", "git_check_timed_out": true}},
+			map[string]any{"git_objects_not_copied": true, "git_head": "abc", "git_check_timed_out": true}},
 		"a limit": {privategit.KeepError{Worktree: own, Objects: &privategit.TooManyEntriesError{Kind: privategit.EntriesRefs, Limit: 7}},
-			map[string]any{"git_files_not_taken_over": false, "git_objects_not_copied": true, "git_head": "", "git_too_many_refs": true, "limit": 7}},
+			map[string]any{"git_objects_not_copied": true, "git_head": "", "git_too_many_refs": true, "limit": 7}},
 		"not known, in another repository": {privategit.KeepError{Worktree: other, Head: "abc", Objects: failed},
-			map[string]any{"git_files_not_taken_over": false, "git_objects_not_copied": true, "git_repository": other}},
+			map[string]any{"git_objects_not_copied": true, "git_repository": other}},
 	} {
 		if got := p.keepFacts(&tc.kept); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: %v, want %v", name, got, tc.want)

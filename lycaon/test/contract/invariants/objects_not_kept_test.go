@@ -19,7 +19,7 @@ func TestObjectsNotKeptRuleFindsACauseThatIsNotTold(t *testing.T) {
 		{name: "no fact", cause: `const CauseNew KeepCause = "new"`, want: invariantstest.Violates},
 		{name: "a fact the policy does not take", cause: `const CauseNew KeepCause = "new"`, fact: `privategit.CauseNew: "git_new",`, want: invariantstest.Violates},
 		// The policy takes this fact and has an example for it, but its cause says nothing about it.
-		{name: "a fact without words", cause: `const CauseNew KeepCause = "new"`, fact: `privategit.CauseNew: "git_files_not_taken_over",`, want: invariantstest.Violates},
+		{name: "a fact without words", cause: `const CauseNew KeepCause = "new"`, fact: `privategit.CauseNew: "git_command_succeeded",`, want: invariantstest.Violates},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

@@ -95,7 +95,7 @@ func (w *workerFolder) requireOrdinaryGitWorks() {
 	w.run(`git add side.txt`)
 	w.run(`git commit -q -m side -- side.txt`)
 	w.run(`git rebase -q -`)
-	if got := w.run(`git log --format=%s -4; git show HEAD:new.txt; cat side.txt`); got != "side\nthird\nsecond\nfirst\nset aside\nside\n" {
+	if got := w.run(`git log --format=%s -4; cat new.txt side.txt; git status --porcelain`); got != "side\nthird\nsecond\nfirst\nset aside\nside\n" {
 		w.t.Fatalf("after the rebase: %q", got)
 	}
 	if got := w.run(`git worktree list --porcelain | grep -c '^worktree '`); got != "1\n" {

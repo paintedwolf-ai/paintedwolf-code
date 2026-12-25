@@ -28,6 +28,7 @@ type workerFolder struct {
 	t       *testing.T
 	name    string
 	root    string
+	source  map[string]folderEntry
 	mounted bool
 	manager *workspace.Manager
 	program *programtest.Fixture
@@ -96,7 +97,9 @@ func newWorkerFolder(t *testing.T, mounted bool, sourceIDs ...string) *workerFol
 		tc.Source.WorkerBranchName = workspace.BranchName(binding.Root)
 		tc.Source.WorkerViewBoundary, tc.Source.RecordViewProcess = workspace.BranchViewBoundary(binding.Root), workspace.BranchProcessRecorder(binding.Root)
 	}
-	return &workerFolder{t: t, name: folder, root: binding.Root, mounted: mounted, manager: manager, program: program}
+	w := &workerFolder{t: t, name: folder, root: binding.Root, mounted: mounted, manager: manager, program: program}
+	w.source = w.snapshot()
+	return w
 }
 
 // rebuild seals the worker's folder, takes it away and rebuilds it from the checkpoint.

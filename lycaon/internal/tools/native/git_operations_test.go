@@ -130,6 +130,7 @@ func setupAdapterWorkerView(t *testing.T, trunkDir, adapter string) (*privategit
 	return mgr, workerID, wtDir, func(rel, content string) {
 		_, wErr := core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: rel}, []byte(content), 0o644)
 		testutil.FailErr(t, "write core overlay file", wErr)
+		testutil.FailErr(t, "write mounted file", os.WriteFile(filepath.Join(wtDoubleDir, rel), []byte(content), 0o644))
 	}
 }
 

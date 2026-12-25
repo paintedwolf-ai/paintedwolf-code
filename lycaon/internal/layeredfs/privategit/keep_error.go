@@ -22,26 +22,19 @@ type KeepError struct {
 	Worktree string
 	// Head is the commit that repository is at, empty when it has none that can be read.
 	Head string
-	// Files is set when files the command wrote were not taken over.
-	Files error
 	// Objects is set when objects the command wrote may be missing from the store, for Cause.
 	Objects error
 	Cause   KeepCause
 }
 
 func (e *KeepError) Error() string {
-	return "keep what the worker's Git wrote: " + errors.Join(e.Files, e.Objects).Error()
+	if e.Objects == nil {
+		return "keep what the worker's Git wrote"
+	}
+	return "keep what the worker's Git wrote: " + e.Objects.Error()
 }
 
-func (e *KeepError) Unwrap() []error {
-	var errs []error
-	for _, err := range []error{e.Files, e.Objects} {
-		if err != nil {
-			errs = append(errs, err)
-		}
-	}
-	return errs
-}
+func (e *KeepError) Unwrap() error { return e.Objects }
 
 type causedError struct {
 	cause KeepCause
