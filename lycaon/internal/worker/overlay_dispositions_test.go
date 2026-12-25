@@ -34,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -948,11 +949,11 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 			t.Fatalf("empty session roots data = %+v", rej.Data)
 		}
 
-		if got := firstNonOutsideRootPath([]projectroot.RootRef{{ID: "out", Path: realDir, Outside: true}}); got != "" {
-			t.Fatalf("firstNonOutsideRootPath(outside only) = %q, want empty", got)
+		if got, _ := workerlane.FirstNonOutsideRoot([]projectroot.RootRef{{ID: "out", Path: realDir, Outside: true}}); got != "" {
+			t.Fatalf("FirstNonOutsideRoot(outside only) = %q, want empty", got)
 		}
-		if got := promoteRootLabel(projectroot.RootRef{Path: realDir}); got != filepath.Base(realDir) {
-			t.Fatalf("promoteRootLabel(path only) = %q, want %q", got, filepath.Base(realDir))
+		if got := workerlane.RootLabel(projectroot.RootRef{Path: realDir}); got != filepath.Base(realDir) {
+			t.Fatalf("RootLabel(path only) = %q, want %q", got, filepath.Base(realDir))
 		}
 	})
 
