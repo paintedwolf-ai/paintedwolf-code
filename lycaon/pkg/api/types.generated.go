@@ -9209,10 +9209,11 @@ type SecretSpan struct {
 
 // SecurityBaseline The generation automatic scanning measures change against.
 type SecurityBaseline struct {
-	SnapshotID            string    `json:"snapshot_id"`
-	CreatedAt             time.Time `json:"created_at"`
-	FileCount             int       `json:"file_count"`
-	UnobservedDirectories int       `json:"unobserved_directories"`
+	SnapshotID string    `json:"snapshot_id"`
+	CreatedAt  time.Time `json:"created_at"`
+	FileCount  int       `json:"file_count"`
+	// Folders and files this generation could not observe.
+	UnobservedPaths int `json:"unobserved_paths"`
 }
 
 // SecurityFinding
