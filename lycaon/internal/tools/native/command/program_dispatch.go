@@ -485,8 +485,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	review := prepared.Review
 	review.OperationID = operationDef.Facts().Identity
 	review.PathTargets = nativeReviewPathTargets(ctx, d.run.tc, spec.Name, d.paths.Cwd().Abs, review.PathTargets)
-	request.ReviewedInputs = d.reviewableInputs(ctx, operationDef.Facts().Contract, request)
-	review.Inputs = d.absoluteInputs(request.ReviewedInputs)
+	request.ReviewedInputs, review.Inputs = reviewableInputs(ctx, d.paths, operationDef.Facts().Contract, request)
 	tracker := &trackingWriter{w: nonNilWriter(streams.Error)}
 	runStreams := streams
 	runStreams.Error = tracker

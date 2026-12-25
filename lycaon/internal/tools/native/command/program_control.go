@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
-	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcommand"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -149,9 +148,10 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 		return ownerFailure(err), err
 	}
 	arguments := map[string]any{"argv": request.Argv.Values(), "source_unit_id": request.Invocation.SourceUnitID, "source_start_byte": request.Invocation.Span.StartByte, "source_end_byte": request.Invocation.Span.EndByte}
-	request.ReviewedInputs = d.reviewableInputs(ctx, definition.ReadOnlyFacts().Contract, request)
-	if len(exactReads) > 0 || len(request.ReviewedInputs) > 0 {
-		(toolcontract.CommandPaths{Reads: exactReads, Inputs: d.absoluteInputs(request.ReviewedInputs)}).Put(arguments)
+	inputs, inputFiles := reviewableInputs(ctx, d.paths, definition.ReadOnlyFacts().Contract, request)
+	request.ReviewedInputs = inputs
+	if len(exactReads) > 0 || len(inputFiles) > 0 {
+		(toolcontract.CommandPaths{Reads: exactReads, Inputs: inputFiles}).Put(arguments)
 	}
 	if launches {
 		arguments = d.run.nativeArguments(arguments, definition.ReadOnlyFacts().Contract, nil)
@@ -187,46 +187,6 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 		d.shared.mu.Unlock()
 	}
 	return result.Producer, joinSettle(runErr, d.settle(ctx, child, result.Producer, result.OwnerInvoked || marker.OwnerStartRecorded, result.HostStopCode))
-}
-
-// reviewableInputs are the files behind the command's own "<" redirects that its
-// review can answer for. A command that changes files is reviewed for its change,
-// so its redirect asks for itself. Host state, and for a worker a file outside
-// its branch, stays with the redirect too, which refuses it.
-func (d *ProgramDispatcher) reviewableInputs(ctx context.Context, contract toolcontract.Contract, request commandprogram.OperationRequest) []string {
-	if contract.Supports(toolcontract.CapabilityFileChange) {
-		return nil
-	}
-	tc := d.paths.ToolContext()
-	var inputs []string
-	for _, input := range request.InputFiles() {
-		path := d.absoluteInputs([]string{input})[0]
-		if _, err := pathgrant.InputRedirectSubject(path); err != nil {
-			continue
-		}
-		if confine.ControlPlanePathDenied(path, false, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir) {
-			continue
-		}
-		if tc.Source.WorkerBranchRoot != "" {
-			if _, err := d.paths.Bind(ctx, input, false); err != nil {
-				continue
-			}
-		}
-		inputs = append(inputs, input)
-	}
-	return inputs
-}
-
-func (d *ProgramDispatcher) absoluteInputs(inputs []string) []string {
-	targets := make([]commandprogram.PathTarget, len(inputs))
-	for i, input := range inputs {
-		targets[i].Path = input
-	}
-	paths := make([]string, len(inputs))
-	for i, target := range absolutePathTargets(d.paths.Cwd().Abs, d.run.tc.Host.SessionScratchDir, targets) {
-		paths[i] = target.Path
-	}
-	return paths
 }
 
 // runProducer opens the evaluator's descriptor scope only after reached-owner
