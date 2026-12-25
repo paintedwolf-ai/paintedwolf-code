@@ -28,6 +28,8 @@ type wrapper struct {
 	Mode         string   `yaml:"mode"`
 	CommandFlags []string `yaml:"command_flags"`
 	ValueFlags   []string `yaml:"value_flags"`
+	// Operands is how many words of its own the wrapper takes before the command.
+	Operands int `yaml:"operands"`
 }
 
 type manager struct {
@@ -38,8 +40,12 @@ type manager struct {
 	// Registry names the manager's entry in the public registry catalog.
 	Registry string `yaml:"registry"`
 	// DownloadHosts are general-purpose sites only a package action may reach.
-	DownloadHosts []string      `yaml:"download_hosts"`
-	Commands      []commandRule `yaml:"commands"`
+	DownloadHosts []string `yaml:"download_hosts"`
+	// LeadingValueFlags and LeadingSwitches are options the tool takes before its
+	// verb. An unknown one leaves the command unrecognized.
+	LeadingValueFlags []string      `yaml:"leading_value_flags"`
+	LeadingSwitches   []string      `yaml:"leading_switches"`
+	Commands          []commandRule `yaml:"commands"`
 	// RegistryFiles are the settings in which this manager may name registries.
 	RegistryFiles []registryFile `yaml:"registry_files"`
 	// ScopeEnvironment names the variable for the registry of one name scope.
@@ -138,7 +144,7 @@ func loadCatalog() (*catalog, error) {
 			r.PackageFlags = trimmedStrings(r.PackageFlags)
 			r.RegistryFlags = trimmedStrings(r.RegistryFlags)
 			r.VersionFlags = trimmedStrings(r.VersionFlags)
-			r.ValueFlags = trimmedStrings(r.ValueFlags)
+			r.ValueFlags = append(trimmedStrings(r.ValueFlags), m.LeadingValueFlags...)
 			if r.Executable == "" || r.Operation == "" || !validPackageMode(r.PackageMode) {
 				return nil, fmt.Errorf("package execution catalog: %s command %d is incomplete", m.ID, j)
 			}
@@ -163,7 +169,7 @@ func loadCatalog() (*catalog, error) {
 
 func validWrapperMode(mode string) bool {
 	switch mode {
-	case "command_after_options", "command_after_options_and_assignments", "module_command", "shell_command":
+	case "command_after_options", "command_after_options_and_assignments", "module_command", "shell_command", "posix_shell_command":
 		return true
 	default:
 		return false
@@ -200,7 +206,7 @@ func (c *catalog) classifyStages(stages []exec.Stage, variables []string, depth 
 		variables := slices.AppendSeq(slices.Clone(variables), maps.Keys(stage.Env))
 		matched := false
 		for _, candidate := range c.byExecutable[executable] {
-			if found, ok := classifyRule(candidate, stage.Args); ok {
+			if found, ok := classifyRule(candidate, candidate.manager.verbFirst(stage.Args)); ok {
 				found.readSources(variables, stage.Args)
 				found.wrapped = depth > 0
 				matches = append(matches, found)
@@ -223,6 +229,23 @@ func (c *catalog) classifyStages(stages []exec.Stage, variables []string, depth 
 		}
 	}
 	return matches
+}
+
+// verbFirst drops the options a tool takes before its verb.
+func (m manager) verbFirst(args []string) []string {
+	rest := args
+	for len(rest) > 0 && strings.HasPrefix(rest[0], "-") {
+		key, _, inline := strings.Cut(rest[0], "=")
+		switch {
+		case slices.Contains(m.LeadingSwitches, rest[0]), inline && slices.Contains(m.LeadingValueFlags, key):
+			rest = rest[1:]
+		case len(rest) > 1 && slices.Contains(m.LeadingValueFlags, key):
+			rest = rest[2:]
+		default:
+			return args
+		}
+	}
+	return rest
 }
 
 func executionFromMatches(matches []classified) (*Execution, bool) {
@@ -274,10 +297,13 @@ func unwrapStage(w wrapper, args []string) ([]exec.Stage, bool) {
 			}
 		}
 		return nil, false
-	case "shell_command":
+	case "shell_command", "posix_shell_command":
 		flags := stringSet(w.CommandFlags)
 		for i, arg := range args {
-			if _, ok := flags[arg]; ok && i+1 < len(args) {
+			_, ok := flags[arg]
+			// A POSIX shell takes its switches joined, as in "-xc".
+			ok = ok || w.Mode == "posix_shell_command" && len(arg) > 1 && arg[0] == '-' && arg[1] != '-' && strings.Contains(arg, "c")
+			if ok && i+1 < len(args) {
 				stages, err := exec.StagesFromCommandLine(args[i+1])
 				return stages, err == nil
 			}
@@ -285,10 +311,11 @@ func unwrapStage(w wrapper, args []string) ([]exec.Stage, bool) {
 		return nil, false
 	case "command_after_options", "command_after_options_and_assignments":
 		valueFlags := stringSet(w.ValueFlags)
+		operands := w.Operands
 		for i := 0; i < len(args); i++ {
 			arg := args[i]
 			if arg == "--" {
-				i++
+				i += 1 + operands
 				if i < len(args) {
 					return []exec.Stage{{Name: args[i], Args: append([]string(nil), args[i+1:]...)}}, true
 				}
@@ -305,6 +332,10 @@ func unwrapStage(w wrapper, args []string) ([]exec.Stage, bool) {
 				continue
 			}
 			if w.Mode == "command_after_options_and_assignments" && strings.Contains(arg, "=") {
+				continue
+			}
+			if operands > 0 {
+				operands--
 				continue
 			}
 			return []exec.Stage{{Name: arg, Args: append([]string(nil), args[i+1:]...)}}, true

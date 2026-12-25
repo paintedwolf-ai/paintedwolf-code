@@ -13,17 +13,35 @@ wrappers:
     value_flags: [-u, --unset, -C, --chdir]
   - executable: command
     mode: command_after_options
+  - executable: exec
+    mode: command_after_options
+    value_flags: [-a]
+  - executable: nohup
+    mode: command_after_options
+  - executable: nice
+    mode: command_after_options
+    value_flags: [-n, --adjustment]
+  - executable: time
+    mode: command_after_options
+    value_flags: [-f, --format, -o, --output]
+  - executable: timeout
+    mode: command_after_options
+    value_flags: [-k, --kill-after, -s, --signal]
+    operands: 1
+  - executable: xargs
+    mode: command_after_options
+    value_flags: [-a, -d, -E, -I, -J, -L, -n, -P, -R, -S, -s]
   - executable: sh
-    mode: shell_command
+    mode: posix_shell_command
     command_flags: [-c]
   - executable: bash
-    mode: shell_command
-    command_flags: [-c, -lc]
+    mode: posix_shell_command
+    command_flags: [-c]
   - executable: zsh
-    mode: shell_command
-    command_flags: [-c, -lc]
+    mode: posix_shell_command
+    command_flags: [-c]
   - executable: dash
-    mode: shell_command
+    mode: posix_shell_command
     command_flags: [-c]
   - executable: python
     mode: module_command
@@ -76,6 +94,8 @@ managers:
     registry_environment: [npm_config_registry]
     settings_environment: [npm_config_userconfig, npm_config_globalconfig]
     settings_flags: [--userconfig, --globalconfig]
+    leading_value_flags: [--prefix, -C]
+    leading_switches: [--silent, -s, --workspaces, -ws]
     commands:
       - executable: npx
         operation: remote_execute
@@ -119,6 +139,8 @@ managers:
     registry_environment: [npm_config_registry]
     settings_environment: [npm_config_userconfig, npm_config_globalconfig]
     settings_flags: [--userconfig, --globalconfig]
+    leading_value_flags: [--dir, -C]
+    leading_switches: [--silent, -s, --recursive, -r]
     commands:
       - executable: pnpx
         operation: remote_execute
@@ -158,6 +180,8 @@ managers:
     registry_environment: [npm_config_registry, yarn_registry, yarn_npm_registry_server]
     settings_environment: [npm_config_userconfig, npm_config_globalconfig, yarn_rc_filename]
     settings_flags: [--userconfig, --globalconfig]
+    leading_value_flags: [--cwd]
+    leading_switches: [--silent, -s]
     commands:
       - executable: yarn
         verbs: [dlx]
