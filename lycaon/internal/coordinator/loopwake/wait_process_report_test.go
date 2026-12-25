@@ -6,6 +6,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // recordDeliveries captures each resumed wait's winner.
@@ -75,8 +77,19 @@ func TestRefusalEndsTheProcessWaitWithItsReport(t *testing.T) {
 }
 
 func TestWorkerOwnedWaitBuildsRefusalReportOnlyOnMatch(t *testing.T) {
-	loop, store, _ := completionWaitFixture(t)
-	_, err := store.Arm(t.Context(), awaitstore.Lease{
+	database := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertSession(t, database, "s1", testdbseed.DefaultProjectID)
+	_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs
+		(id, project_id, parent_session_id, agent_type, prompt, brief, created_at)
+		VALUES ('job-1', ?, 's1', 'implementer', 'fixture', 'fixture', ?)`,
+		testdbseed.DefaultProjectID, time.Now().UTC().Format(time.RFC3339Nano))
+	testutil.FailErr(t, "seed worker job", err)
+	store := &awaitstore.Store{DB: database}
+	loop := NewLoopEngine()
+	loop.Subscriptions.SetWaitStore(store)
+	t.Cleanup(func() { loop.ForgetSession(context.Background(), "s1") })
+
+	_, err = store.Arm(t.Context(), awaitstore.Lease{
 		SessionID:   "s1",
 		ProjectID:   testdbseed.DefaultProjectID,
 		WorkerJobID: "job-1",
