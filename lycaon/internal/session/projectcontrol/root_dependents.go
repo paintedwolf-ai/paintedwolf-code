@@ -3,6 +3,7 @@ package projectcontrol
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/project"
@@ -60,29 +61,44 @@ type RootDependents struct {
 	BackgroundProcesses []RootDependentBackgroundProcess `json:"background_processes"`
 }
 
-// use is one kind of dependent: how many there are, and what a waiting save says
-// about them.
+// use is one kind of dependent. Each of them holds up the removal of a folder.
 type use struct {
 	count int
-	wait  project.PromotionWait
+	// wait names the kind to a save that waits for it; none does not hold one up.
+	wait project.PromotionWait
+	// holdsFolderList is set when the folders of the project must not be added to,
+	// renamed or reordered under it.
+	holdsFolderList bool
 }
 
 // uses is the one list of the kinds, the most telling one first.
 func (d RootDependents) uses() []use {
 	return []use{
-		{len(d.Sessions), project.PromotionWaitChat},
-		{len(d.Workers), project.PromotionWaitWorker},
-		{len(d.Overlays), project.PromotionWaitChanges},
-		{len(d.BackgroundProcesses), project.PromotionWaitCommand},
-		{len(d.Documents), project.PromotionWaitInUse},
+		{count: len(d.Sessions), wait: project.PromotionWaitChat, holdsFolderList: true},
+		{count: len(d.Workers), wait: project.PromotionWaitWorker, holdsFolderList: true},
+		{count: len(d.Overlays), wait: project.PromotionWaitChanges, holdsFolderList: true},
+		// A command works in one folder, which stays where it is when the list changes.
+		{count: len(d.BackgroundProcesses), wait: project.PromotionWaitCommand},
+		// A document belongs to the folder's identity, not to its place, and keeps
+		// its unsaved text when the folder moves.
+		{count: len(d.Documents)},
 	}
 }
 
-func (d RootDependents) HasAny() bool { return d.waitsFor() != project.PromotionWaitNone }
+// HasAny reports whether anything here breaks when a folder is removed.
+func (d RootDependents) HasAny() bool {
+	return slices.ContainsFunc(d.uses(), func(u use) bool { return u.count > 0 })
+}
 
+// HoldsFolderList reports whether the project's list of folders must stay as it is.
+func (d RootDependents) HoldsFolderList() bool {
+	return slices.ContainsFunc(d.uses(), func(u use) bool { return u.count > 0 && u.holdsFolderList })
+}
+
+// waitsFor names the first use that a save has to wait for.
 func (d RootDependents) waitsFor() project.PromotionWait {
 	for _, u := range d.uses() {
-		if u.count > 0 {
+		if u.count > 0 && u.wait != project.PromotionWaitNone {
 			return u.wait
 		}
 	}

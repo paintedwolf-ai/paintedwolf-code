@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -112,5 +113,81 @@ func TestRefusedMutationRunsOnceTheProjectIsFree(t *testing.T) {
 			return func() {}
 		}))
 		gate.EndMutation("p1")
+	}
+}
+
+func TestTurnWaitsForTheEndOfAMutation(t *testing.T) {
+	type outcome struct {
+		release func()
+		err     error
+	}
+	stopped := errors.New("stopped")
+	for _, tc := range []struct {
+		name string
+		end  func(gate *MutationGate, stop context.CancelCauseFunc)
+		want error
+	}{
+		{"mutation ends", func(gate *MutationGate, _ context.CancelCauseFunc) { gate.EndMutation("p1") }, nil},
+		{"turn is stopped", func(_ *MutationGate, stop context.CancelCauseFunc) { stop(stopped) }, stopped},
+		{"project is removed", func(gate *MutationGate, _ context.CancelCauseFunc) { gate.RefuseTurns("p1") }, ErrMutationInProgress},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				gate := NewMutationGate()
+				testutil.FailErr(t, "begin mutation", gate.BeginMutation("p1"))
+				saved := 0
+				save := func(error) func() { return func() { saved++ } }
+				if err := gate.BeginMutationOrLater("p1", save); err == nil {
+					t.Fatal("a second mutation was admitted")
+				}
+				ctx, stop := context.WithCancelCause(t.Context())
+				defer stop(nil)
+				settled := make(chan outcome, 1)
+				go func() {
+					release, err := gate.AwaitTurn(ctx, "p1", false)
+					settled <- outcome{release, err}
+				}()
+				synctest.Wait()
+				if len(settled) != 0 {
+					t.Fatal("the turn did not wait")
+				}
+				tc.end(gate, stop)
+				synctest.Wait()
+				got := <-settled
+				if !errors.Is(got.err, tc.want) {
+					t.Fatalf("turn = %v want %v", got.err, tc.want)
+				}
+				if got.err == nil {
+					if saved != 0 {
+						t.Fatal("the waiting mutation went before the turn")
+					}
+					got.release()
+				} else {
+					gate.EndMutation("p1")
+				}
+				if saved != 1 {
+					t.Fatalf("the waiting mutation ran %d times want once", saved)
+				}
+				testutil.FailErr(t, "the project is free", gate.BeginMutation("p1"))
+			})
+		})
+	}
+}
+
+func TestDrainAdmitsTheWorkerThatARuntimeMayWaitFor(t *testing.T) {
+	gate := NewMutationGate()
+	releaseRuntime, err := gate.BeginRuntime("p1")
+	testutil.FailErr(t, "begin runtime", err)
+	_, err = gate.BeginDrainingMutation("p1")
+	testutil.FailErr(t, "begin drain", err)
+	releaseWorker, err := gate.AwaitTurn(t.Context(), "p1", true)
+	testutil.FailErr(t, "begin the worker's turn", err)
+	releaseRuntime()
+	if gate.MutationDrained("p1") {
+		t.Fatal("the drain did not wait for the worker")
+	}
+	releaseWorker()
+	if !gate.MutationDrained("p1") {
+		t.Fatal("the drain did not end")
 	}
 }

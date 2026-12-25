@@ -23,7 +23,11 @@ type Props = {
 };
 
 function PromotionStatus(props: Props) {
-  const status = () => promotionStatusView(props.promotion);
+  const status = () => promotionStatusView(props.promotion, props.leftoverDraftPath);
+  const draftNamed = () => {
+    const view = status();
+    return view?.kind === "stopped" && view.namesDraft;
+  };
   const canRetry = () => status()?.kind === "stopped";
   const canCancel = () => {
     const view = status();
@@ -34,7 +38,7 @@ function PromotionStatus(props: Props) {
       <Show when={status()}>
         {(view) => (
           <p
-            class="project-folders__hint project-folders__hint--pending"
+            class={["project-folders__hint project-folders__hint--pending", { "project-folders__hint--path": draftNamed() }]}
             data-testid="project-folder-promote-pending"
           >
             {view().text}
@@ -58,9 +62,11 @@ function PromotionStatus(props: Props) {
       <Show when={props.leftoverDraftPath}>
         {(path) => (
           <>
-            <p class="project-folders__hint project-folders__hint--path" data-testid="project-folder-leftover">
-              {PROMOTION_COPY.leftover(path())}
-            </p>
+            <Show when={!draftNamed()}>
+              <p class="project-folders__hint project-folders__hint--path" data-testid="project-folder-leftover">
+                {PROMOTION_COPY.leftover(path())}
+              </p>
+            </Show>
             <Show when={props.onShowLeftover}>
               {(show) => (
                 <div class="project-folders__promotion-actions">

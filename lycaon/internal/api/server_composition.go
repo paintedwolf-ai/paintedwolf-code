@@ -85,7 +85,6 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		deps.Core.Sessions.ViewContexts.SetWorkerWorkspaces(workerWorkspaceViewAdapter{service: workerWorkspaces})
 	}
 	var attachmentStore func(context.Context, string) (blobstore.Store, bool)
-	var tryRunPromotion func(context.Context, string)
 	s.Sources = sourceapi.New(&s.responses, &s.background, sourceOperations, sourceapi.Deps{Branches: deps.Workflow.Branches,
 		Git: &s.Admin.Git, MutationGate: deps.Core.MutationGate,
 		CatalogSnapshot: deps.Source.CatalogSnapshot, WatchNeedsSeed: deps.Source.WatchNeedsSeed,
@@ -100,7 +99,7 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		SecretSpans: deps.Approvals.SecretSpans, SessionStore: deps.Core.Store, SourceInventory: deps.Source.SourceInventory,
 		ScratchFolders: deps.Core.Sessions.Runner.Execution.ScratchFolders(),
 		SourceLedger:   deps.Source.SourceLedger, SourceMutations: deps.Source.SourceMutations, VisualStore: deps.Source.VisualStore,
-		Tasks: deps.Workflow.Tasks, WorkerWorkspaces: workerWorkspaces, AttachmentStore: func(ctx context.Context, id string) (blobstore.Store, bool) { return attachmentStore(ctx, id) }, TryRunPromotion: func(ctx context.Context, id string) { tryRunPromotion(ctx, id) },
+		Tasks: deps.Workflow.Tasks, WorkerWorkspaces: workerWorkspaces, AttachmentStore: func(ctx context.Context, id string) (blobstore.Store, bool) { return attachmentStore(ctx, id) },
 	})
 	s.Search = searchadmin.New(&s.responses, searchadmin.Dependencies{Database: deps.Core.Database, Projects: deps.Core.Projects, SessionStore: deps.Core.Store.Sessions, Rerank: deps.Providers.Rerank, EditorDocuments: deps.Source.EditorDocuments, SourceMutations: deps.Source.SourceMutations, ChatAffiliation: s.Sources.Workspace.UserSourceChatAffiliation, WriteSourceError: s.Sources.Workspace.WriteProjectSourceError})
 	var promptChatGrants promptadmin.ChatGrantStore
@@ -154,7 +153,6 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		LLMService: deps.Providers.LLM, FirstTurns: homestartadmin.HostFirstTurns(deps.Core.Sessions),
 	})
 	attachmentStore = s.Admin.Prompt.Attachments.AttachmentStore
-	tryRunPromotion = s.Admin.Project.Promotion.TryRunPromotion
 	s.Admin.Project.Removal.InitProjectRemoval()
 	s.releaseWatchAttachments = registerWatchAttachments(deps.Core.Projects)
 	s.Admin.Capabilities = capabilityadmin.New(&s.responses, capabilityadmin.Deps{
