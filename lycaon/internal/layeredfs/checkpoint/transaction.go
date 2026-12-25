@@ -192,8 +192,8 @@ func RecoverTransaction(ctx context.Context, cfg TransactionConfig) (found bool,
 type TransactionRemains struct {
 	// Blocked says why rollback would refuse. It is nil when rollback can run.
 	Blocked error
-	// Changed holds the absolute paths of files that differ from their state
-	// before the promotion.
+	// Changed holds the absolute paths of files that are not known to be in
+	// their state from before the promotion.
 	Changed []string
 }
 
@@ -211,9 +211,8 @@ func InspectTransaction(cfg TransactionConfig) TransactionRemains {
 	}
 	remains := TransactionRemains{Blocked: err}
 	for _, target := range journal.Targets {
-		// What cannot be read is not reported as changed.
 		current, err := txn.captureTarget(target.Path)
-		if err != nil || current.Kind == layeredfs.EntryDirectory || sameTarget(current, target.Before) {
+		if err == nil && (current.Kind == layeredfs.EntryDirectory || sameTarget(current, target.Before)) {
 			continue
 		}
 		remains.Changed = append(remains.Changed, filepath.Join(journal.Roots[target.Path.RootID].Path, target.Path.Rel))

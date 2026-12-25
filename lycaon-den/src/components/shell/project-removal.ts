@@ -41,12 +41,12 @@ type RemovalWork = Pick<
 
 const NAMED_FILES = 10;
 
-/** Says which files an interrupted merge changed, or nothing when there are none. */
+/** Says which files an interrupted merge was changing, or nothing when there are none. */
 export function mergedFilesSentence(files: readonly string[] | undefined): string {
   if (!files?.length) return "";
   const more = files.length - NAMED_FILES;
   const named = files.slice(0, NAMED_FILES).join(", ") + (more > 0 ? `, and ${more} more` : "");
-  return `An interrupted merge changed files that cannot be restored. They stay as they are now: ${named}.`;
+  return `An interrupted merge was changing files that cannot be restored. They stay as they are now: ${named}.`;
 }
 
 /** Reports changed files that no question of the same removal has named. */

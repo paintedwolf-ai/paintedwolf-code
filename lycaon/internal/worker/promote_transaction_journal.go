@@ -129,6 +129,9 @@ func inspectShippedPromoteJournal(dataDir, jobID string, promote PromoteRoots, t
 		return checkpoint.TransactionRemains{Blocked: err}
 	}
 	var remains checkpoint.TransactionRemains
+	if journal.JobID != jobID {
+		remains.Blocked = fmt.Errorf("promote transaction identity mismatch for %q", jobID)
+	}
 	for _, mutation := range journal.Mutations {
 		identity, err := promote.locateIdentity(task, mutation.Path)
 		if err != nil {
@@ -138,6 +141,7 @@ func inspectShippedPromoteJournal(dataDir, jobID string, promote PromoteRoots, t
 		current, exists, mode, err := readOptionalPromoteFile(identity.Primary)
 		if err != nil {
 			remains.Blocked = errors.Join(remains.Blocked, err)
+			remains.Changed = append(remains.Changed, identity.Primary)
 			continue
 		}
 		if promoteStateMatches(exists, mode, current, mutation.OriginalExists, os.FileMode(mutation.OriginalMode), contentSHA256(mutation.Original)) {

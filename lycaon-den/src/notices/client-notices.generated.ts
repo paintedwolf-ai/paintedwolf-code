@@ -230,7 +230,7 @@ export const CLIENT_NOTICES: Readonly<Record<ClientNoticeKind, ClientNoticeCopy>
   },
   removal_left_merged_files: {
     title: "Files changed by an interrupted merge",
-    message: "An interrupted merge changed files in the removed folder, and they could not be restored.",
+    message: "An interrupted merge was changing files that cannot be restored.",
     scope: "app",
   },
   session_create_failed: {
