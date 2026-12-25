@@ -429,6 +429,99 @@ class MemoryAdmissionTests(unittest.TestCase):
         }
         self.assertEqual(literals, set(), f"unexpected numeric memory literals in analysis_width: {literals}")
 
+    def test_observed_peak_above_budget_runs_alone_and_blocks_concurrent_peer_without_lockout(self):
+        # 16 GiB host: reserve = ceil(15% of 16384) = 2458 MiB, budget = 13926 MiB.
+        # Five clean runs of lint:full at 12000 MiB give ceil(1.25 * 12000) = 15000 MiB > 13926 MiB budget.
+        # Fixed floor (11264 MiB) fits, so the sixth run must NOT be permanently unschedulable:
+        # it starts alone (capped at budget_mib), and a second job waiting beside it cannot start concurrently.
+        for _ in range(5):
+            history.record_memory_peak(self.queue, "lint:full", sys.platform, 4, 12000)
+        peaks = history.read_memory_peaks(self.queue)
+        mem_16 = _mem(16, 16, rss={})
+        budget_16 = memory_budget_mib(16 * MIB_PER_GIB)
+        self.assertEqual(budget_16, 13926)
+        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "8", "PW_TEST_HOST": "shared"}), \
+                patch("verification_lifecycle.admission.host_memory_mib", return_value=mem_16):
+            lint_spec = {"locks": ["lint"], "shared_locks": [], "workers": 4}
+            peer_spec = {"locks": ["go"], "shared_locks": ["go"], "workers": 1}
+            self.assertIsNone(check_schedulable(
+                {"name": "lint:full", **lint_spec}, capacity_limit=8, memory=mem_16,
+                memory_history=peaks, dedicated=False,
+            ))
+            with resources.Reservation(self.queue, execution.lock_file, "b1", "lint:full",
+                                       lint_spec, 8, order=1) as sixth, \
+                    resources.Reservation(self.queue, execution.lock_file, "b2", "test:digest",
+                                          peer_spec, 8, order=2) as peer:
+                self.assertTrue(sixth.try_acquire())
+                self.assertEqual(sixth.entry["memory_mib"], budget_16)
+                self.assertEqual(sixth.entry["memory_source"], "observed_peak")
+                mem_16["operation_rss_mib"] = {sixth.entry["ticket"]: 2048}
+                # Second job cannot start concurrently while the capped full-budget job runs.
+                self.assertFalse(peer.try_acquire())
+                # Once the sixth run finishes, the waiting peer starts cleanly.
+                sixth.__exit__(None, None, None)
+                mem_16["operation_rss_mib"] = {}
+                self.assertTrue(peer.try_acquire())
+
+    def test_cgroup_v2_and_v1_subtract_reclaimable_file_cache_for_admission(self):
+        import verification_lifecycle.memory as memory_mod
+
+        gib = 1 << 30
+        # 16 GiB container with 14.5 GiB raw usage, of which 12 GiB is reclaimable inactive_file cache:
+        # effective usage is 2.5 GiB -> 13.5 GiB available, so a 2 GiB job is admitted immediately.
+        v2_dir = self.root / "cgroup-v2"
+        v2_dir.mkdir()
+        (v2_dir / "memory.max").write_text(str(16 * gib), encoding="utf-8")
+        (v2_dir / "memory.current").write_text(str(int(14.5 * gib)), encoding="utf-8")
+        (v2_dir / "memory.stat").write_text(f"anon {int(2.5 * gib)}\ninactive_file {12 * gib}\n", encoding="utf-8")
+
+        v1_dir = self.root / "cgroup-v1"
+        v1_dir.mkdir()
+        (v1_dir / "memory.limit_in_bytes").write_text(str(16 * gib), encoding="utf-8")
+        (v1_dir / "memory.usage_in_bytes").write_text(str(int(14.5 * gib)), encoding="utf-8")
+        (v1_dir / "memory.stat").write_text(
+            f"cache {12 * gib}\ninactive_file {1 * gib}\ntotal_inactive_file {12 * gib}\n",
+            encoding="utf-8",
+        )
+
+        missing_dir = self.root / "cgroup-missing"
+        meminfo = self.root / "meminfo"
+        meminfo.write_text("MemTotal:       67108864 kB\nMemAvailable:   60000000 kB\n", encoding="utf-8")
+        cand = {"ticket": "q1", "name": "test:digest", "state": "queued", "workers": 1,
+                "locks": ["go"], "shared_locks": ["go"], "order": 1}
+
+        for label, v2_path, v1_path in (
+            ("cgroup-v2", v2_dir, missing_dir),
+            ("cgroup-v1-total_inactive_file", missing_dir, v1_dir),
+        ):
+            with self.subTest(case=label), \
+                    patch.object(memory_mod, "_MEMINFO_PATH", meminfo), \
+                    patch.object(memory_mod, "_CGROUP_V2_ROOT", v2_path), \
+                    patch.object(memory_mod, "_CGROUP_V1_ROOT", v1_path):
+                info = memory_mod.host_memory_mib()
+                self.assertEqual(info["total_mib"], 16 * MIB_PER_GIB)
+                self.assertEqual(info["available_mib"], int(13.5 * MIB_PER_GIB))
+                dec = decide_operation(cand, [], capacity_limit=8, memory={**info, "operation_rss_mib": {}},
+                                       dedicated=False)
+                self.assertEqual(dec["admission_state"], "admissible")
+
+        # cgroup v1 fallback to inactive_file when total_inactive_file is absent.
+        (v1_dir / "memory.stat").write_text(f"inactive_file {12 * gib}\n", encoding="utf-8")
+        with patch.object(memory_mod, "_MEMINFO_PATH", meminfo), \
+                patch.object(memory_mod, "_CGROUP_V2_ROOT", missing_dir), \
+                patch.object(memory_mod, "_CGROUP_V1_ROOT", v1_dir):
+            info = memory_mod.host_memory_mib()
+            self.assertEqual(info["available_mib"], int(13.5 * MIB_PER_GIB))
+
+        # Missing memory.stat falls back cleanly to raw memory.current without raising.
+        (v2_dir / "memory.stat").unlink()
+        with patch.object(memory_mod, "_MEMINFO_PATH", meminfo), \
+                patch.object(memory_mod, "_CGROUP_V2_ROOT", v2_dir), \
+                patch.object(memory_mod, "_CGROUP_V1_ROOT", missing_dir):
+            info = memory_mod.host_memory_mib()
+            self.assertEqual(info["total_mib"], 16 * MIB_PER_GIB)
+            self.assertEqual(info["available_mib"], int(1.5 * MIB_PER_GIB))
+
 
 if __name__ == "__main__":
     unittest.main()

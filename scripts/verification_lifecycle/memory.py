@@ -53,9 +53,14 @@ def memory_budget_mib(total_mib):
     return max(0, int(total_mib) - reserve)
 
 
-def _read_cgroup_int(path_text):
+_CGROUP_V2_ROOT = Path("/sys/fs/cgroup")
+_CGROUP_V1_ROOT = Path("/sys/fs/cgroup/memory")
+_MEMINFO_PATH = Path("/proc/meminfo")
+
+
+def _read_cgroup_int(path):
     try:
-        raw = Path(path_text).read_text(encoding="utf-8").strip()
+        raw = Path(path).read_text(encoding="utf-8").strip()
     except OSError:
         return None
     if not raw or raw == "max" or not raw.isdigit():
@@ -67,14 +72,44 @@ def _read_cgroup_int(path_text):
     return value
 
 
-def _cgroup_memory_limits():
-    """Return (limit_bytes, current_bytes) for a finite Linux cgroup memory limit, or (None, None)."""
-    v2_limit = _read_cgroup_int("/sys/fs/cgroup/memory.max")
+def _read_cgroup_stat_int(path, keys):
+    """Read the first matching non-negative integer counter from a cgroup memory.stat file."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except OSError:
+        return None
+    stats = {}
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[1].isdigit():
+            stats[parts[0]] = int(parts[1])
+    for key in keys:
+        if key in stats:
+            return stats[key]
+    return None
+
+
+def _cgroup_memory_limits(v2_root=None, v1_root=None):
+    """Return (limit_bytes, effective_current_bytes) for a finite Linux cgroup limit, subtracting
+    reclaimable file cache from memory.stat when available."""
+    v2 = _CGROUP_V2_ROOT if v2_root is None else Path(v2_root)
+    v2_limit = _read_cgroup_int(v2 / "memory.max")
     if v2_limit is not None:
-        return v2_limit, _read_cgroup_int("/sys/fs/cgroup/memory.current")
-    v1_limit = _read_cgroup_int("/sys/fs/cgroup/memory/memory.limit_in_bytes")
+        current = _read_cgroup_int(v2 / "memory.current")
+        if current is not None:
+            reclaimable = _read_cgroup_stat_int(v2 / "memory.stat", ("inactive_file",))
+            if reclaimable is not None:
+                current = max(0, current - reclaimable)
+        return v2_limit, current
+    v1 = _CGROUP_V1_ROOT if v1_root is None else Path(v1_root)
+    v1_limit = _read_cgroup_int(v1 / "memory.limit_in_bytes")
     if v1_limit is not None:
-        return v1_limit, _read_cgroup_int("/sys/fs/cgroup/memory/memory.usage_in_bytes")
+        current = _read_cgroup_int(v1 / "memory.usage_in_bytes")
+        if current is not None:
+            reclaimable = _read_cgroup_stat_int(v1 / "memory.stat", ("total_inactive_file", "inactive_file"))
+            if reclaimable is not None:
+                current = max(0, current - reclaimable)
+        return v1_limit, current
     return None, None
 
 
@@ -108,7 +143,7 @@ def host_memory_mib():
     """Read physical/enclosing memory totals and available memory in MiB (never swap) without raising."""
     total_bytes = None
     available_bytes = None
-    meminfo = Path("/proc/meminfo")
+    meminfo = _MEMINFO_PATH
     if meminfo.is_file():
         try:
             for line in meminfo.read_text(encoding="utf-8").splitlines():

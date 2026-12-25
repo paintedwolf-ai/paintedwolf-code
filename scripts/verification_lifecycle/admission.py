@@ -146,7 +146,10 @@ def request_waiting_admissions(entry):
 
 def check_schedulable(candidate, *, capacity_limit=None, memory=None, pressure=None,
                       memory_history=None, dedicated=None, mem_ctx=None):
-    """Return a permanent unschedulable blocker if no eligible width fits even alone, else None."""
+    """Return a permanent unschedulable blocker if no eligible width fits even alone, else None.
+    Permanent unschedulability depends only on fixed width, fixed floors, and host budget —
+    never on observed peak history, which can only force an operation to run alone."""
+    _ = memory_history
     limit = resources.capacity() if capacity_limit is None else capacity_limit
     ctx = mem_ctx if mem_ctx is not None else memory_context(
         memory=memory, pressure=pressure, dedicated=dedicated,
@@ -154,7 +157,7 @@ def check_schedulable(candidate, *, capacity_limit=None, memory=None, pressure=N
     min_w = minimum(candidate)
     max_w = candidate["workers"]
     if min_w > limit:
-        min_charge, min_source = operation_memory_charge(candidate, min_w, memory_history=memory_history)
+        min_charge, min_source = operation_memory_charge(candidate, min_w, memory_history=None)
         return {
             "kind": "unschedulable",
             "permanent": True,
@@ -170,7 +173,7 @@ def check_schedulable(candidate, *, capacity_limit=None, memory=None, pressure=N
     smallest_charge = None
     smallest_source = None
     for width in range(min_w, min(max_w, limit) + 1):
-        charge, source = operation_memory_charge(candidate, width, memory_history=memory_history)
+        charge, source = operation_memory_charge(candidate, width, memory_history=None)
         if smallest_charge is None or charge < smallest_charge:
             smallest_charge, smallest_source = charge, source
         if charge <= budget:
@@ -357,6 +360,11 @@ def choose_grant(candidate, operations, *, capacity_limit=None, mem_ctx=None,
     for width in widths:
         trial = dict(candidate) if width == max_w else {**candidate, "workers": width, "estimate": None}
         charge_mib, charge_source = operation_memory_charge(trial, width, memory_history=memory_history)
+        if (charge_source == "observed_peak" and ctx["enforced"]
+                and ctx["budget_mib"] is not None and charge_mib > ctx["budget_mib"]):
+            fixed_charge, _ = operation_memory_charge(trial, width, memory_history=None)
+            if fixed_charge <= ctx["budget_mib"]:
+                charge_mib = ctx["budget_mib"]
         trial["memory_mib"] = charge_mib
         trial["memory_source"] = charge_source
         blocker = _check_width_blocker(trial, operations, running, limit, ctx, memory_history, now)
