@@ -6,6 +6,8 @@ import (
 	"path"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -35,11 +37,26 @@ func CanRun(ctx context.Context, words []string, reach recordrelations.Reach) bo
 		if strings.HasPrefix(statement, ".") {
 			continue
 		}
-		if _, err := reader.Prepare(statement); err != nil {
+		if !reader.s.prepares(ctx, statement) {
 			return false
 		}
 	}
 	return true
+}
+
+// prepares compiles one statement under the session's policy without a step.
+func (s *session) prepares(ctx context.Context, text string) bool {
+	text = strings.TrimRight(text, " \t\n\f\r")
+	toks, _, err := sqlconn.Lex(s.store.c, text)
+	if err != nil || len(toks) == 0 {
+		return false
+	}
+	switch admit.Fold(toks[0]) {
+	case ".", ";", "attach", "detach":
+		return false
+	}
+	_, err = s.store.policy.Compile(ctx, s.store.c, text, toks)
+	return err == nil
 }
 
 // schemaBroker leases the shipped layouts in memory, without a host behind them.
