@@ -100,9 +100,9 @@ type indexStore struct {
 	observationInterests observationInterests
 	// content holds the per-projection bloom builds this index feeds.
 	content map[string]*contentBuild
-	// projections counts open ProjectionRows, whose rows live in this store's
+	// overlays counts open tree overlays, whose rows live in this store's
 	// presentation; guarded by mu. The store stays admitted while any is open.
-	projections int
+	overlays int
 	// holders counts open views that keep this root resident between reads;
 	// guarded by mu. Eviction passes over a held store.
 	holders         int
