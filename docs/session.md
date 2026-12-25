@@ -98,6 +98,39 @@ In-memory state is a durable projection (rebuilt from its source), a rebuildable
 
 ---
 
+## Tasks, events and requirements
+
+An agent reads its session's work as tables of `records.db`: `tasks` for what runs or ran, `events` for what happened, `requirements` for what is still open. `lycaon/internal/questionrelations` computes the rows from the stores that hold the facts, all in one read transaction, so the rows of one statement agree with each other. Every column is listed in the [generated schema](../lycaon/internal/howl/schema/README.md).
+
+**A task** is a worker's round or a scan. Its `state` is `queued`, `running`, `waiting` or `done`; `sub_state` keeps the host's own word for it. Only a done task has an `outcome`:
+
+| Outcome | The task |
+|---|---|
+| `succeeded` | reached what it was asked for; its changes may still await promotion |
+| `partial` | ended without finishing, or was held or undecided at its end |
+| `failed` | failed or ran out of time |
+| `canceled` | was stopped |
+| `superseded` | was replaced by another one |
+| `lost`, `not_run` | ended unobserved, or was skipped; no worker or scan ends this way |
+
+`carries_on` says whether the worker works on by itself, so nobody needs to act on the result yet.
+
+**An event** is written in the transaction of the change it reports. When a worker goes quiet, uses much of its budget or cannot start, the event is the only record of that, and the coordinator is told only once it is stored. `seq` counts the events of the kinds that a reader may see, from 1. A session may always see the events of its own workers while their work is open, so they count for every reader, also when a rule withholds them afterwards. The count belongs to an `epoch`: a session whose rights differ has another epoch with a count of its own, so a `seq` means something only together with its `epoch`. `started_seq` and `settled_seq` place a task in the same count. They are empty for a task that ended before the host kept events.
+
+**A requirement** is one thing that has to be true, computed when it is read:
+
+| State | Meaning |
+|---|---|
+| `open` | not true yet; `reason` says what it waits for |
+| `met` | true now |
+| `void` | no longer asked, such as a question whose worker has ended or changes that were rejected |
+| `blocked` | cannot become true without somebody's decision |
+| `unknown` | the host cannot tell, for example while a worker needs recovery |
+
+`workers_idle` applies the rule that wakes the [coordinator](coordination.md). A promotion stays `open` while the changes are being applied, because that can still fail. When a job ends in any way, its open question becomes `void` in the same transaction.
+
+Rows about workers and rows about scans need different permissions. The person is asked about each kind the table can hold before anything is read. If one kind is denied, the other rows are returned and `coverage` names the missing kind with the reason `withheld_kind`. A stored record the host cannot decode is named there as `unreadable_record`, and the other rows stay complete.
+
 ## Machine truth
 
 | Concern | Authority |
