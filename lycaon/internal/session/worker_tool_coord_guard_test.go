@@ -63,8 +63,8 @@ func TestAWriteIsRefusedWhileTheWorkersScopeCannotBeRead(t *testing.T) {
 	testdbseed.InsertSessionWithRoot(t, sessions.DB(), "parent", testdbseed.DefaultProjectID, t.TempDir())
 	mgr := session.NewHost(sessions, session.Models{}, nil)
 	database := &testdbfixture.FailOnce{Handle: sessions.DB()}
-	q := workertest.OnDatabase(t, database, 8)
-	mgr.SetWorkerQueue(q, q.Branches)
+	q, tasks := workertest.OnDatabase(t, database, 8)
+	mgr.SetWorkerQueue(tasks, q, nil, q.Branches)
 	for _, mode := range []api.TaskScopeMode{api.TaskScopeModeRead, api.TaskScopeModeWrite} {
 		t.Run(string(mode), func(t *testing.T) {
 			id, err := q.Enqueue(t.Context(), api.WorkerTask{

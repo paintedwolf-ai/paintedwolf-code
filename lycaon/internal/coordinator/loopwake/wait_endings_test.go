@@ -49,6 +49,7 @@ type endingFixture struct {
 	records  *workerrecords.Store
 	workerID string
 	queue    *worker.SQLQueue
+	tasks    *worker.TaskReads
 	loop     *loopwake.LoopEngine
 	resumed  []loopwake.WaitDelivery
 	stops    int
@@ -120,7 +121,7 @@ var coordinatorActor = workerrecords.Actor{SessionID: "coord", Role: workerrecor
 // start begins an engine over the stored state, as a restarted host does.
 func (f *endingFixture) start() {
 	f.t.Helper()
-	f.queue = workertest.OnDatabase(f.t, f.faults, 1)
+	f.queue, f.tasks = workertest.OnDatabase(f.t, f.faults, 1)
 	f.loop = loopwake.NewLoopEngine()
 	f.loop.Subscriptions.SetWaitStore(f.waits)
 	f.watches = watch.NewStore(f.faults, nil, func(context.Context, watch.Registration) (bool, watch.AuthorityReason, error) { return true, "", nil })
@@ -244,10 +245,11 @@ func (f *endingFixture) parkJob() {
 	}
 }
 
-func (f *endingFixture) instruct() {
+func (f *endingFixture) instruct() workerrecords.MessageRef {
 	f.t.Helper()
-	_, err := f.records.AppendMessage(f.t.Context(), coordinatorActor, workerrecords.Op{ID: "instruct"}, f.workerID, workerrecords.MessageSpec{Body: "the server is up now"})
+	instruction, err := f.records.AppendMessage(f.t.Context(), coordinatorActor, workerrecords.Op{ID: "instruct"}, f.workerID, workerrecords.MessageSpec{Body: "the server is up now"})
 	testutil.FailErr(f.t, "store the instruction", err)
+	return workerrecords.MessageRef{WorkerID: f.workerID, Seq: instruction.Seq}
 }
 
 // pass is what the engine repeats: nothing else happens to the wait.
@@ -324,7 +326,7 @@ func (f *endingFixture) continues(leaseID string) awaitstore.Condition {
 		}
 		return winner
 	}
-	job, found, err := f.queue.ReadTask(f.t.Context(), endingJob)
+	job, found, err := f.tasks.ReadTask(f.t.Context(), endingJob)
 	testutil.FailErr(f.t, "read the job", err)
 	if !found || job.Status != api.WorkerStatusPending {
 		f.t.Fatalf("the worker's job is %+v", job)
@@ -428,11 +430,10 @@ func TestAnInstructionArrivesAfterTheStoreRefusedToWakeItsWorker(t *testing.T) {
 
 func TestAReadInstructionLeavesItsWorkerWaiting(t *testing.T) {
 	f := newEndingFixture(t, true)
-	f.instruct()
+	instruction := f.instruct()
 	reader := workerrecords.Actor{SessionID: endingSession, Role: workerrecords.RoleWorker, PrincipalID: endingSession}
-	page, err := f.records.OpenPageBounded(t.Context(), reader, f.workerID, 0, 1, 0)
-	testutil.FailErr(t, "open the page", err)
-	testutil.FailErr(t, "commit the page", f.records.CommitPage(t.Context(), reader, f.workerID, 0, page.ID))
+	_, err := f.records.Messages.RecordReads(t.Context(), reader, []workerrecords.MessageRef{instruction}, workerrecords.ReadSourcePresented, "response")
+	testutil.FailErr(t, "read the instruction", err)
 	leaseID := f.armWait(time.Time{})
 	f.pass()
 	if status, winner := f.wait(leaseID); status != "armed" {

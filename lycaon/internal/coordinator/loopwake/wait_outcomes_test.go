@@ -246,7 +246,7 @@ func (f *endingFixture) outcome(leaseID string) waitOutcome {
 	report := numberIDs(winner.Report)
 	got := waitOutcome{status: status, kind: winner.Kind, outcome: winner.Outcome, report: report, told: len(f.resumed) + f.opened, stops: f.stops}
 	if f.worker {
-		job, found, err := f.queue.ReadTask(f.t.Context(), endingJob)
+		job, found, err := f.tasks.ReadTask(f.t.Context(), endingJob)
 		testutil.FailErr(f.t, "read the job", err)
 		if !found {
 			f.t.Fatal("the job is gone")
