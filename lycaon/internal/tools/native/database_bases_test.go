@@ -39,6 +39,7 @@ func TestProposalEndsOnlyWhenItsFileWasReadAndDiffers(t *testing.T) {
 		"revision differs":           {&ExecutionRevisionConflict{Path: "a.go"}, workspace.ErrSourceChanged, workspace.ErrSourceChanged},
 		"revision could not be read": {&ExecutionRevisionConflict{Path: "a.go", Cause: io.ErrUnexpectedEOF}, workspace.ErrUnreadable, workspace.ErrUnreadable},
 		"file is gone":               {&ExecutionRevisionConflict{Path: "a.go", Cause: fs.ErrNotExist}, workspace.ErrSourceChanged, workspace.ErrSourceChanged},
+		"file may not be read":       {&ExecutionRevisionConflict{Path: "a.go", Cause: fs.ErrPermission}, workspace.ErrUnreadable, workspace.ErrUnreadable},
 		"text base differs":          {conflict(map[string]any{"text_base_changed": true}), workspace.ErrSourceChanged, workspace.ErrSourceChanged},
 		"text base was not read":     {conflict(nil), workspace.ErrUnreadable, workspace.ErrUnreadable},
 		"document moved":             {tools.ErrEditorDocumentMoved, workspace.ErrSourceChanged, workspace.ErrSourceChanged},
