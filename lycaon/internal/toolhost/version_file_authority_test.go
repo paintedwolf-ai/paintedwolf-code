@@ -1,8 +1,12 @@
 package toolhost
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image"
+	"image/png"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,11 +22,13 @@ import (
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/sourceparse"
+	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/page"
 	surveytools "github.com/lycaon/lycaon/internal/tools/native/survey"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
@@ -67,6 +73,16 @@ func TestVersionFileEffectiveApprovalRulesAcrossAllSurfaces(t *testing.T) {
 		After: []byte("package secret\n"), TS: now.Add(time.Second),
 	}))
 
+	var picture bytes.Buffer
+	testutil.FailErr(t, "encode picture", png.Encode(&picture, image.NewGray(image.Rect(0, 0, 3, 2))))
+	for _, path := range []string{"src/allowed/view.png", "src/view.png"} {
+		testutil.FailErr(t, "record picture", ledgerStore.Record(ctx, sourceledger.RecordInput{
+			RecordLocation: sourceledger.RecordLocation{RootID: "r1", Path: path, EntryKind: sourceledger.EntryKindFile},
+			ProjectID:      "p1", Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginUser,
+			After: picture.Bytes(), TS: now,
+		}))
+	}
+
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{
 			ProjectID: "p1",
@@ -86,6 +102,7 @@ func TestVersionFileEffectiveApprovalRulesAcrossAllSurfaces(t *testing.T) {
 				Files:      ledgerStore.History,
 				Comparison: ledgerStore.Comparisons,
 				Git:        ledgerStore.Git,
+				Authorship: ledgerStore.Walk,
 			},
 		},
 	}
@@ -139,10 +156,6 @@ func TestVersionFileEffectiveApprovalRulesAcrossAllSurfaces(t *testing.T) {
 		if err != nil || argv[1] == path {
 			t.Fatalf("installed program was given %q: %v", argv[1], err)
 		}
-		history, err := (&surveytools.SourceHistoryTool{Boundary: boundary}).Run(ctx, map[string]any{"mode": "effects", "path": path}, tc)
-		if err != nil || !strings.Contains(history, `"op":"create"`) {
-			t.Fatalf("history of the file behind %s = %s, %v", path, history, err)
-		}
 	}
 	testutil.FailErr(t, "python/allowed", pyMat(ctx, allowedVersionPath))
 
@@ -164,6 +177,33 @@ func TestVersionFileEffectiveApprovalRulesAcrossAllSurfaces(t *testing.T) {
 	}
 	_, _, err = sourcerelations.StageExternalVersionArgs(ctx, boundary, tc, []string{"cat", deniedVersionPath})
 	assertRuleRefusal("installed/denied-path", err)
+
+	// 2c. The host's own tools open the path a records row returns, or say why not.
+	summarizer := &surveytools.SummarizeTool{Boundary: boundary, Caps: summarize.DefaultCaps()}
+	for _, tool := range []struct {
+		name, allowed, denied, want string
+		args                        map[string]any
+		run                         tools.ToolHandler
+	}{
+		{"source_history", "src/allowed/a.go", "src/secret.go", `"op":"create"`, map[string]any{"mode": "effects"}, (&surveytools.SourceHistoryTool{Boundary: boundary}).Run},
+		{"summarize", "src/allowed/a.go", "src/secret.go", "package allowed", map[string]any{"task": "explain"}, summarizer.Run},
+		{"view_image", "src/allowed/view.png", "src/view.png", `"width":3`, map[string]any{}, page.ViewImageHandler(page.ViewImageDeps{Boundary: boundary})},
+	} {
+		open := func(version, rel string) (string, error) {
+			args := maps.Clone(tool.args)
+			args["path"] = sourcerelations.VersionPath(outputDir, version, "app", rel)
+			return tool.run(ctx, args, tc)
+		}
+		if out, err := open("head", tool.allowed); err != nil || !strings.Contains(out, tool.want) {
+			t.Errorf("%s of a stored version = %s, %v, want %s", tool.name, out, err, tool.want)
+		}
+		_, err := open("head", tool.denied)
+		assertRuleRefusal(tool.name+"/denied-path", err)
+		var refused *toolrejection.ToolReject
+		if _, err := open("gone", tool.allowed); !errors.As(err, &refused) {
+			t.Errorf("%s of a version that is gone = %v, want the reason", tool.name, err)
+		}
+	}
 
 	// 3. Real deny and ask rules in ApprovalStore withhold across ALL three surfaces
 	//    even after the earlier successful materialization.

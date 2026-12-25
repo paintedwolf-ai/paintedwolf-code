@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -21,10 +22,12 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestPythonLearnsWhichVersionHasNoFile(t *testing.T) {
+// Python opens the path a records row returns, and learns why it cannot.
+func TestPythonOpensAStoredVersionOrLearnsWhy(t *testing.T) {
 	imageDir := strings.TrimSpace(os.Getenv("PW_PORTABLE_PYTHON_IMAGE_DIR"))
 	if imageDir == "" {
 		t.Skip("PW_PORTABLE_PYTHON_IMAGE_DIR not set; the guest needs the staged image")
@@ -39,11 +42,13 @@ func TestPythonLearnsWhichVersionHasNoFile(t *testing.T) {
 	testdbseed.InsertSession(t, sqlDB, "s1", testdbseed.DefaultProjectID)
 	testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, "r1", rootDir)
 	ledger := sourceledger.New(sqlDB, filepath.Join(tmp, "blobs"), sourceledger.Timing{})
-	testutil.FailErr(t, "record file", ledger.Record(ctx, sourceledger.RecordInput{
-		RecordLocation: sourceledger.RecordLocation{RootID: "r1", Path: "a.go", EntryKind: sourceledger.EntryKindFile},
-		ProjectID:      testdbseed.DefaultProjectID, Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginUser,
-		After: []byte("package kept\n"), TS: time.Date(2026, 12, 22, 2, 0, 0, 0, time.UTC),
-	}))
+	for _, name := range []string{"a.go", "secret.go"} {
+		testutil.FailErr(t, "record file", ledger.Record(ctx, sourceledger.RecordInput{
+			RecordLocation: sourceledger.RecordLocation{RootID: "r1", Path: name, EntryKind: sourceledger.EntryKindFile},
+			ProjectID:      testdbseed.DefaultProjectID, Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginUser,
+			After: []byte("package kept\n"), TS: time.Date(2026, 12, 22, 2, 0, 0, 0, time.UTC),
+		}))
+	}
 	rules, err := settings.NewApprovalStoreAt(filepath.Join(tmp, "approvals.yaml"))
 	testutil.FailErr(t, "approval store", err)
 
@@ -52,12 +57,12 @@ func TestPythonLearnsWhichVersionHasNoFile(t *testing.T) {
 	t.Cleanup(func() { _ = svc.Close(context.Background()) })
 	runner := &portablePythonRunner{}
 	runner.SetService(svc)
-	runner.boundary = sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{{ID: "default", Tools: map[string]bool{"python": true}, ReadGlobs: []string{"**"}}})
+	runner.boundary = sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{{ID: "default", Tools: map[string]bool{"python": true}, ReadGlobs: []string{"a.go"}}})
 
-	run := func(code string) guidance.ToolResultFacts {
+	run := func(code string) (string, guidance.ToolResultFacts) {
 		t.Helper()
 		out := &tools.ToolInvocationOut{}
-		_, err := runner.Run(ctx, map[string]any{"code": code}, tools.ToolContext{
+		raw, err := runner.Run(ctx, map[string]any{"code": code}, tools.ToolContext{
 			Identity: tools.InvocationIdentity{ProjectID: testdbseed.DefaultProjectID, SessionID: "s1", Agent: "default", ToolCallID: "call-1"},
 			Host: tools.InvocationHost{
 				SessionOutputDir: outputDir, SessionScratchDir: t.TempDir(),
@@ -71,16 +76,21 @@ func TestPythonLearnsWhichVersionHasNoFile(t *testing.T) {
 			Effects: tools.InvocationEffects{Out: out},
 		})
 		testutil.FailErr(t, "run python", err)
-		return out.Facts
+		return raw, out.Facts
 	}
-	open := func(version string) string {
-		return "import os\nprint(open(os.environ['output'] + '/versions/" + version + "/app/a.go').read())\n"
+	open := func(version, name string) string {
+		path := sourcerelations.VersionPath(outputDir, version, "app", name)
+		return "try:\n    print(open(" + strconv.Quote(path) + ").read())\nexcept PermissionError:\n    print('refused')\n"
 	}
-	if got := run(open("head")).PythonLostVersion; got != nil {
-		t.Fatalf("a retained version was reported lost: %+v", got)
+	raw, facts := run(open("head", "a.go"))
+	if facts.PythonLostVersion != nil || !strings.Contains(raw, "package kept") {
+		t.Fatalf("a retained version read %s, reported lost: %+v", raw, facts.PythonLostVersion)
 	}
-	want := &guidance.PythonLostVersion{Path: "a.go", VersionPath: filepath.Join(outputDir, "versions/gone/app/a.go")}
-	if got := run(open("gone")).PythonLostVersion; !reflect.DeepEqual(got, want) {
-		t.Fatalf("lost version = %+v, want %+v", got, want)
+	if raw, _ := run(open("head", "secret.go")); !strings.Contains(raw, "refused") || strings.Contains(raw, "package kept") {
+		t.Fatalf("a version of a file the rules withhold read %s, want a permission error", raw)
+	}
+	want := &guidance.PythonLostVersion{Path: "a.go", VersionPath: sourcerelations.VersionPath(outputDir, "gone", "app", "a.go")}
+	if _, facts := run(open("gone", "a.go")); !reflect.DeepEqual(facts.PythonLostVersion, want) {
+		t.Fatalf("lost version = %+v, want %+v", facts.PythonLostVersion, want)
 	}
 }
