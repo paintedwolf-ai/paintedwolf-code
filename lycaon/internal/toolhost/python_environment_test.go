@@ -34,14 +34,7 @@ func TestGuestEnvironmentPreservesProgramExportsAndRuntimeNames(t *testing.T) {
 }
 
 func TestGuestEnvironmentRunnerEntries(t *testing.T) {
-	image, err := portablepython.DiscoverImageDir()
-	if err != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
-		t.Skip("staged portable Python image unavailable")
-	}
-	testutil.FailErr(t, "discover portable Python image", err)
-	svc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
-	testutil.FailErr(t, "open portable Python service", err)
-	t.Cleanup(func() { testutil.FailErr(t, "close portable Python service", svc.Close(t.Context())) })
+	svc := bundledPythonService(t)
 
 	f := programtest.New(t, programtest.Options{})
 	runner := &portablePythonRunner{boundary: f.Boundary}
