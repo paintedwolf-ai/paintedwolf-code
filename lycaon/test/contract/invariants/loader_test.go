@@ -276,3 +276,98 @@ func TestOnDemandSyntaxRepeatableAndConcurrent(t *testing.T) {
 		t.Fatalf("stats = %+v, want 1 GoParse and 1 TypeCheck", stats)
 	}
 }
+
+func TestFileRefsGuardedASTLoading(t *testing.T) {
+	t.Parallel()
+	tree := map[string]string{
+		"lycaon/internal/door/door.go": "package door\n\nimport \"os\"\n\nfunc Exit(code int) { os.Exit(code) }\nfunc Local() { Exit(0) }\n",
+		"lycaon/internal/app/clean.go": "package app\n\nfunc clean() {}\n",
+		"lycaon/internal/app/os_no_exit.go": "package app\n\nimport \"os\"\n\nfunc cwd() (string, error) { return os.Getwd() }\n",
+		"lycaon/internal/app/hit.go":   "package app\n\nimport \"os\"\n\nfunc stop() { os.Exit(1) }\n",
+	}
+
+	t.Run("skips non-importing and non-matching files without parsing AST", func(t *testing.T) {
+		t.Parallel()
+		corpus := invariantstest.Fixture(t, tree)
+		osExit := invariants.Identity{Pkg: "os", Name: "Exit"}
+		rule := invariants.Invariant{
+			Name:    "guarded-skip",
+			Anchors: []invariants.Anchor{invariants.Func("internal/door", "Exit")},
+			Check: func(r *invariants.Run) {
+				clean := r.GoFile("internal/app/clean.go")
+				noExit := r.GoFile("internal/app/os_no_exit.go")
+				invariants.FilePackageRefs(r, nil, "os", func(invariants.Reference) {
+					r.Report("nil file should not report")
+				})
+				invariants.FilePackageRefs(r, clean, "os", func(invariants.Reference) {
+					r.Report("clean file should not report")
+				})
+				invariants.FileRefsTo(r, nil, func(invariants.Reference) {
+					r.Report("nil file should not report")
+				}, osExit)
+				invariants.FileRefsTo(r, clean, func(invariants.Reference) {
+					r.Report("clean file should not report")
+				}, osExit)
+				invariants.FileRefsTo(r, noExit, func(invariants.Reference) {
+					r.Report("os_no_exit should not report")
+				}, osExit)
+			},
+		}
+		invariantstest.Expect(t, invariants.Evaluate(corpus, rule), invariantstest.Passes, 0)
+		if base := corpus.Go().Fset.Base(); base != 1 {
+			t.Fatalf("Fset.Base() = %d, want 1 (guarded FilePackageRefs/FileRefsTo must not parse skipped files)", base)
+		}
+	})
+
+	t.Run("finds references in importing and same-package files", func(t *testing.T) {
+		t.Parallel()
+		corpus := invariantstest.Fixture(t, tree)
+		osExit := invariants.Identity{Pkg: "os", Name: "Exit"}
+		doorExit := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/door", Name: "Exit"}
+		rule := invariants.Invariant{
+			Name:    "guarded-match",
+			Anchors: []invariants.Anchor{invariants.Func("internal/door", "Exit")},
+			Check: func(r *invariants.Run) {
+				invariants.FilePackageRefs(r, r.GoFile("internal/app/hit.go"), "os", func(ref invariants.Reference) {
+					r.ReportAt(ref.Pos, "pkg ref %s", ref.Object)
+				})
+				invariants.FileRefsTo(r, r.GoFile("internal/door/door.go"), func(ref invariants.Reference) {
+					r.ReportAt(ref.Pos, "same-pkg ref %s", ref.Object)
+				}, doorExit)
+				invariants.FileRefsTo(r, r.GoFile("internal/app/hit.go"), func(ref invariants.Reference) {
+					r.ReportAt(ref.Pos, "imported ref %s", ref.Object)
+				}, osExit)
+			},
+		}
+		invariantstest.Expect(t, invariants.Evaluate(corpus, rule), invariantstest.Violates, 3)
+	})
+
+	t.Run("fails closed on empty pkg or empty targets", func(t *testing.T) {
+		t.Parallel()
+		corpus := invariantstest.Fixture(t, tree)
+		emptyPkg := invariants.Invariant{
+			Name:    "empty-pkg",
+			Anchors: []invariants.Anchor{invariants.Func("internal/door", "Exit")},
+			Check: func(r *invariants.Run) {
+				invariants.FilePackageRefs(r, r.GoFile("internal/app/clean.go"), "", nil)
+			},
+		}
+		emptyTargets := invariants.Invariant{
+			Name:    "empty-targets",
+			Anchors: []invariants.Anchor{invariants.Func("internal/door", "Exit")},
+			Check: func(r *invariants.Run) {
+				invariants.FileRefsTo(r, r.GoFile("internal/app/clean.go"), nil)
+			},
+		}
+		emptyNameTarget := invariants.Invariant{
+			Name:    "empty-name-target",
+			Anchors: []invariants.Anchor{invariants.Func("internal/door", "Exit")},
+			Check: func(r *invariants.Run) {
+				invariants.FileRefsTo(r, r.GoFile("internal/app/clean.go"), nil, invariants.Identity{Pkg: "os", Name: ""})
+			},
+		}
+		invariantstest.Expect(t, invariants.Evaluate(corpus, emptyPkg), invariantstest.Fails, 0)
+		invariantstest.Expect(t, invariants.Evaluate(corpus, emptyTargets), invariantstest.Fails, 0)
+		invariantstest.Expect(t, invariants.Evaluate(corpus, emptyNameTarget), invariantstest.Fails, 0)
+	})
+}

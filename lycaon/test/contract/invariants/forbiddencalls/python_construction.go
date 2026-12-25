@@ -1,6 +1,7 @@
 package forbiddencalls
 
 import (
+	"bytes"
 	"go/ast"
 	"go/types"
 	"slices"
@@ -47,7 +48,10 @@ func checkBundledPythonRequirement(r *invariants.Run) {
 		if invariants.Under(f, "internal/testutil/bundledpython") {
 			continue
 		}
-		r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+		if !f.Imports("os") || !bytes.Contains(f.Bytes(), []byte("PW_REQUIRE_NATIVE_QUAL")) {
+			continue
+		}
+		invariants.FileRefsTo(r, f, func(ref invariants.Reference) {
 			call, ok := ref.Node.(*ast.CallExpr)
 			if ref.Use != invariants.RefCall || !ok || len(call.Args) != 1 {
 				return

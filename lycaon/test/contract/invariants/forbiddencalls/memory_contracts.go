@@ -51,6 +51,16 @@ var memoryContracts = []invariants.Invariant{{
 			byDir[f.Dir] = append(byDir[f.Dir], f)
 		}
 		for _, files := range byDir {
+			hasSync := false
+			for _, f := range files {
+				if f.Imports("sync") {
+					hasSync = true
+					break
+				}
+			}
+			if !hasSync {
+				continue
+			}
 			checkOnceMemoOwnership(r, files)
 		}
 	},

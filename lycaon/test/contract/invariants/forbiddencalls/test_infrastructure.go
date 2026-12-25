@@ -1,6 +1,7 @@
 package forbiddencalls
 
 import (
+	"bytes"
 	"go/ast"
 	"go/constant"
 	"go/token"
@@ -48,7 +49,7 @@ var testInfrastructure = []invariants.Invariant{{
 			if f.Rel == "internal/testutil/resourceguard/leakcheck.go" {
 				continue
 			}
-			r.PackageRefs(f, f.Syntax(), "go.uber.org/goleak", func(ref invariants.Reference) {
+			invariants.FilePackageRefs(r, f, "go.uber.org/goleak", func(ref invariants.Reference) {
 				r.ReportAt(ref.Pos, "goleak.%s outside resourceguard.VerifyNoLeaks", ref.Object.Name)
 			})
 		}
@@ -59,6 +60,9 @@ var testInfrastructure = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/internal/testsetup")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Tests, testDirs...) {
+			if !f.Imports("testing") || !bytes.Contains(f.Bytes(), []byte("TestMain")) {
+				continue
+			}
 			f.Funcs(func(fn *ast.FuncDecl) {
 				if fn.Name.Name != "TestMain" {
 					return
@@ -85,12 +89,12 @@ var testInfrastructure = []invariants.Invariant{{
 		gitEnable := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/testsetup/git", Name: "Enable"}
 		uses, enables := map[string]string{}, map[string]bool{}
 		for _, f := range r.GoFiles(invariants.Tests, testDirs...) {
-			r.PackageRefs(f, f.Syntax(), gittest, func(invariants.Reference) {
+			invariants.FilePackageRefs(r, f, gittest, func(invariants.Reference) {
 				if uses[f.Dir] == "" {
 					uses[f.Dir] = f.Rel
 				}
 			})
-			r.RefsTo(f, f.Syntax(), func(invariants.Reference) {
+			invariants.FileRefsTo(r, f, func(invariants.Reference) {
 				enables[f.Dir] = true
 			}, gitEnable)
 		}
@@ -126,7 +130,7 @@ var testInfrastructure = []invariants.Invariant{{
 			if f.Dir == "internal/db" && f.PkgName == "db" {
 				continue
 			}
-			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+			invariants.FileRefsTo(r, f, func(ref invariants.Reference) {
 				if ref.Use == invariants.RefCall && len(ref.Node.(*ast.CallExpr).Args) == 0 {
 					return
 				}
@@ -146,21 +150,28 @@ var testInfrastructure = []invariants.Invariant{{
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.AnyGo, testDirs...) {
-			f.Funcs(func(fn *ast.FuncDecl) {
-				name := strings.ToLower(fn.Name.Name)
-				switch {
-				case f.IsTest && !strings.HasPrefix(fn.Name.Name, "Test") && strings.Contains(name, "moduleroot"):
-					r.ReportAt(fn.Pos(), "%s; use configlayout.FindModuleRoot", fn.Name.Name)
-				case f.IsTest && !strings.HasPrefix(fn.Name.Name, "Test") && strings.Contains(name, "reporoot"):
-					r.ReportAt(fn.Pos(), "%s; use testutil.CheckoutRoot", fn.Name.Name)
-				case fn.Name.Name == "initGitRepo" && !invariants.Under(f, "internal/git"):
-					r.ReportAt(fn.Pos(), "initGitRepo; use internal/testutil/gittest")
-				}
-			})
+			src := f.Bytes()
+			lower := bytes.ToLower(src)
+			if bytes.Contains(lower, []byte("moduleroot")) || bytes.Contains(lower, []byte("reporoot")) || bytes.Contains(src, []byte("initGitRepo")) {
+				f.Funcs(func(fn *ast.FuncDecl) {
+					name := strings.ToLower(fn.Name.Name)
+					switch {
+					case f.IsTest && !strings.HasPrefix(fn.Name.Name, "Test") && strings.Contains(name, "moduleroot"):
+						r.ReportAt(fn.Pos(), "%s; use configlayout.FindModuleRoot", fn.Name.Name)
+					case f.IsTest && !strings.HasPrefix(fn.Name.Name, "Test") && strings.Contains(name, "reporoot"):
+						r.ReportAt(fn.Pos(), "%s; use testutil.CheckoutRoot", fn.Name.Name)
+					case fn.Name.Name == "initGitRepo" && !invariants.Under(f, "internal/git"):
+						r.ReportAt(fn.Pos(), "initGitRepo; use internal/testutil/gittest")
+					}
+				})
+			}
 			if invariants.Under(f, "internal/git", "internal/testutil/gittest") {
 				continue
 			}
-			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+			if !bytes.Contains(src, []byte("git")) || !bytes.Contains(src, []byte("init")) {
+				continue
+			}
+			invariants.FileRefsTo(r, f, func(ref invariants.Reference) {
 				if ref.Use != invariants.RefCall {
 					return
 				}

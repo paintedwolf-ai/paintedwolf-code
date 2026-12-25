@@ -3,6 +3,7 @@
 package invariants
 
 import (
+	"bytes"
 	"sync"
 
 	"github.com/paintedwolf-ai/snib"
@@ -95,6 +96,63 @@ func Part[T any](c *Corpus, name string, load func() (T, error)) T {
 // unresolved references recorded during loading into every caller's Run.
 func RunPart[T any](r *Run, name string, load func(*Run) (T, error)) T {
 	return snib.RunPart(r, name, load)
+}
+
+// FilePackageRefs visits references in f to package-level declarations in pkg,
+// skipping f without parsing its AST when f neither belongs to nor imports pkg.
+func FilePackageRefs(r *Run, f *GoFile, pkg string, visit func(Reference)) {
+	if pkg == "" {
+		r.Fatalf("FilePackageRefs: empty package path")
+	}
+	if f == nil || (!f.Imports(pkg) && f.Pkg != pkg) {
+		return
+	}
+	r.PackageRefs(f, f.Syntax(), pkg, visit)
+}
+
+// FileRefsTo visits references in f to any of targets. Files that cannot
+// reference any target (by package import for package-level targets, or by
+// identifier presence in source bytes) are skipped without parsing their AST.
+func FileRefsTo(r *Run, f *GoFile, visit func(Reference), targets ...Identity) {
+	if len(targets) == 0 {
+		r.RefsTo(f, nil, visit)
+		return
+	}
+	if f == nil {
+		return
+	}
+	if fileMayReferenceTargets(f, targets) {
+		r.RefsTo(f, f.Syntax(), visit, targets...)
+	}
+}
+
+func fileMayReferenceTargets(f *GoFile, targets []Identity) bool {
+	pkgMatch := false
+	for _, t := range targets {
+		if t.Name == "" || t.Recv != "" || t.Pkg == "" {
+			pkgMatch = true
+			break
+		}
+		if f.Pkg == t.Pkg || f.Imports(t.Pkg) {
+			pkgMatch = true
+			break
+		}
+	}
+	if !pkgMatch {
+		return false
+	}
+	for _, t := range targets {
+		if t.Name == "" {
+			return true
+		}
+	}
+	src := f.Bytes()
+	for _, t := range targets {
+		if bytes.Contains(src, []byte(t.Name)) {
+			return true
+		}
+	}
+	return false
 }
 
 // Load returns a corpus rooted at root with paintedwolf-code's layout.
