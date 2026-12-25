@@ -236,6 +236,9 @@ func (s *Space) finish(ctx context.Context, items []item) {
 // Released reports whether a published copy, named by its path in the chat's
 // output folder, was given up for newer output.
 func (s *Space) Released(ctx context.Context, program, execution, stream string) (bool, error) {
+	if s.database == nil {
+		return false, nil
+	}
 	var state State
 	err := s.database.QueryRowContext(ctx, `SELECT o.state
 		FROM invocation_program_outputs o

@@ -196,3 +196,12 @@ func TestRunningProgramsLeaveRoomForTheLargestText(t *testing.T) {
 	_, err = space.ReserveRunning(t.Context(), limits.Total-limits.Result)
 	testutil.FailErr(t, "reserve released room", err)
 }
+
+func TestNilDatabaseSpaceReportsNothingReleased(t *testing.T) {
+	space := outputspace.New(nil, "s1", limits)
+	released, err := space.Released(t.Context(), "old", "", "stdout")
+	testutil.FailErr(t, "nil database released check", err)
+	if released {
+		t.Fatal("nil database reported output released")
+	}
+}

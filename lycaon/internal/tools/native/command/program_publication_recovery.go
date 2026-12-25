@@ -155,9 +155,8 @@ func sessionResourcesLocked(r *ProgramRuntime, sessionID string) *sessionOutputR
 // newSessionOutputResources sizes a session's output account from the catalog's
 // session limits. A catalog without them admits nothing.
 func newSessionOutputResources(recorder *invocation.SQLRecorder, sessionID string) *sessionOutputResources {
-	resources := &sessionOutputResources{}
-	if recorder != nil {
-		resources.space = recorder.OutputSpace(sessionID, outputspace.Limits{})
+	resources := &sessionOutputResources{
+		space: recorder.OutputSpace(sessionID, outputspace.Limits{}),
 	}
 	limits, err := toolcontract.CatalogProgramMemoryLimits()
 	catalog, catalogErr := toolcontract.ReadOnlyLanguageV1()
@@ -165,13 +164,11 @@ func newSessionOutputResources(recorder *invocation.SQLRecorder, sessionID strin
 		return resources
 	}
 	accounts := toolcontract.MemoryAccountLimits(catalog.Language.Limits)
-	if recorder != nil {
-		resources.space = recorder.OutputSpace(sessionID, outputspace.Limits{
-			Total:  accounts[toolcontract.MemoryAccountSessionSpill].Maximum,
-			Result: languageSpillLimit(catalog.Language),
-			Start:  commandStartBytes,
-		})
-	}
+	resources.space = recorder.OutputSpace(sessionID, outputspace.Limits{
+		Total:  accounts[toolcontract.MemoryAccountSessionSpill].Maximum,
+		Result: languageSpillLimit(catalog.Language),
+		Start:  commandStartBytes,
+	})
 	// Reading one output, screening another and one program's working storage can
 	// happen at once.
 	limits.Working *= 3
