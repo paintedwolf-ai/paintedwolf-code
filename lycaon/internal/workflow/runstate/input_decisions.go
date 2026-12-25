@@ -73,7 +73,7 @@ func SetFeedbackResponse(vars map[string]any, phaseID, response string) map[stri
 	return vars
 }
 
-func SetDecisionChoices(vars map[string]any, phaseID string, choices []string, comment string) map[string]any {
+func SetDecisionChoices(vars map[string]any, phaseID string, choices []string) map[string]any {
 	vars = CloneVars(vars)
 	bucket, _ := vars["user_decision"].(map[string]any)
 	if bucket == nil {
@@ -86,7 +86,6 @@ func SetDecisionChoices(vars map[string]any, phaseID string, choices []string, c
 	}
 	entry["choice"] = strings.Join(choices, ", ")
 	entry["choices"] = append([]string(nil), choices...)
-	entry["comment"] = strings.TrimSpace(comment)
 	entry["pending"] = false
 	bucket[phaseID] = entry
 	return vars
