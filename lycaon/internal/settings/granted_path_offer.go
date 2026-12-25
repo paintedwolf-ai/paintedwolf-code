@@ -12,8 +12,8 @@ import (
 )
 
 // GrantedPathOffers builds the duration ladder for a filesystem crossing via
-// hitl.PathAccessPlan. One option per duration is returned, each carrying an
-// authority template bound to the subject's access (D9).
+// hitl.PathAccessPlan. One option per duration is returned; selectable options
+// carry an authority template bound to the subject's access.
 func GrantedPathOffers(action hitl.ProposedAction, target gate.FileTarget, decision *gate.Decision, _ *sensitivepath.Catalog) []hitl.ApprovalGrantOffer {
 	if decision == nil {
 		return nil
