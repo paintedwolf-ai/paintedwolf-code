@@ -83,7 +83,7 @@ func (s *RetainedObjectStore) CollectGarbage(ctx context.Context) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if err := loadPersistedLeasesFromDiskLocked(ctx, s); err != nil {
+	if err := loadPersistedLeasesStrictLocked(s, ctx.Err); err != nil {
 		return 0, err
 	}
 
@@ -425,7 +425,7 @@ func (s *RetainedObjectStore) ReleaseOrphanedCheckpointLeases(
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := loadPersistedLeasesLocked(s, nil); err != nil {
+	if err := loadPersistedLeasesStrictLocked(s, nil); err != nil {
 		return err
 	}
 	var ids []string
