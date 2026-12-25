@@ -63,11 +63,11 @@ var approvals = []invariants.Invariant{{
 		}
 	},
 }, {
-	// A project's rules are read from its folder. An action that names the
-	// project alone is judged as if the project had no rules.
-	// The rule reads the fields of a literal. It does not see a scope that is
-	// filled after its literal, nor whether the folder that is named is empty.
+	// The rule reads literals under internal that name their type and their
+	// fields. It does not see one in a list that leaves the type out, a scope
+	// that is filled after its literal, nor whether the folder is empty.
 	Name:    "an-action-names-its-project-with-the-folder",
+	Claim:   "A project's rules are read from its folder, so an action that names its project names the folder too; without it the action is judged as if the project had no rules.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/hitl", "ActionScope.ProjectID"), invariants.Decl("internal/hitl", "ActionScope.ProjectDir")},
 	Check: func(r *invariants.Run) {
 		const hitl = "github.com/lycaon/lycaon/internal/hitl"
