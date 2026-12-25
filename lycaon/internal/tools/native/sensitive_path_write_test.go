@@ -29,9 +29,7 @@ func TestContentMutationToolsReviewCredentialPaths(t *testing.T) {
 		t.Run("write/"+rel, func(t *testing.T) {
 			dir := seedCredentialFile(t, rel)
 			tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
-			_, err := tool.Run(context.Background(), map[string]any{
-				"path": rel, "content": "",
-			}, decliningReview(t, dir, rel))
+			_, err := tool.Apply(context.Background(), WriteInput{Path: rel, Content: ""}, decliningReview(t, dir, rel))
 			assertReviewDeclined(t, err, rel)
 			assertFileUnchanged(t, filepath.Join(dir, filepath.FromSlash(rel)))
 		})
@@ -42,9 +40,7 @@ func TestContentMutationToolsReviewCredentialPaths(t *testing.T) {
 func TestHostMutationToolsReviewCredentialPaths(t *testing.T) {
 	dir := seedCredentialFile(t, ".env")
 	tool := &DeleteTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"paths": []any{".env"},
-	}, decliningReview(t, dir, ".env"))
+	_, err := tool.Delete(context.Background(), DeleteInput{Paths: []string{".env"}}, decliningReview(t, dir, ".env"))
 	assertReviewDeclined(t, err, ".env")
 	assertFileUnchanged(t, filepath.Join(dir, ".env"))
 }
@@ -54,9 +50,7 @@ func TestHostMutationToolsReviewCredentialPaths(t *testing.T) {
 func TestCredentialTemplateStaysWritable(t *testing.T) {
 	dir := t.TempDir()
 	tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	if _, err := tool.Run(context.Background(), map[string]any{
-		"path": ".env.example", "content": "API_KEY=\n",
-	}, nativefixture.Context(dir)); err != nil {
+	if _, err := tool.Apply(context.Background(), WriteInput{Path: ".env.example", Content: "API_KEY=\n"}, nativefixture.Context(dir)); err != nil {
 		testutil.FailErr(t, "write .env.example", err)
 	}
 }

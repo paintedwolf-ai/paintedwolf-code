@@ -307,11 +307,6 @@ func (s *ProgramSupervisor) StopProgram(programID string, reason bgprocess.Termi
 	}
 }
 
-// StopAll stops every session's programs, for the host disable control.
-func (s *ProgramSupervisor) StopAll() []string {
-	return s.end("", ErrProgramStopped, bgprocess.TerminationStoppedByUser)
-}
-
 func (s *ProgramSupervisor) end(sessionID string, cause error, reason bgprocess.TerminationReason) []string {
 	if s == nil {
 		return nil
@@ -324,7 +319,7 @@ func (s *ProgramSupervisor) end(sessionID string, cause error, reason bgprocess.
 	var cancels []context.CancelCauseFunc
 	var jobs []*supervisedJob
 	for id, program := range s.programs {
-		if (sessionID != "" && program.sessionID != sessionID) || program.closed {
+		if program.sessionID != sessionID || program.closed {
 			continue
 		}
 		program.closed = true

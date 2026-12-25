@@ -271,16 +271,3 @@ func (result WriteResult) SettlementRevisions() (accepted, published string) {
 	}
 	return accepted, published
 }
-
-func (result WriteResult) Receipt() string {
-	var receipt string
-	if result.Appended {
-		receipt = fmt.Sprintf("Appended %d bytes to %s (file now %d bytes)", result.InputBytes, result.Path, result.ResultBytes)
-	} else {
-		receipt = fmt.Sprintf("Wrote %d bytes to %s", result.ResultBytes, result.Path)
-	}
-	if result.Note != "" {
-		receipt += "\n" + result.Note
-	}
-	return receipt
-}

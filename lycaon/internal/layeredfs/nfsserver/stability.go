@@ -76,13 +76,6 @@ func (e *stabilityEngine) WriteVerifier() [8]byte {
 	return e.verf
 }
 
-func (e *stabilityEngine) ResetUnstableState() [8]byte {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.pending = make(map[handleKey]*unstableFileState)
-	return rotateVerifierLocked(e)
-}
-
 func (e *stabilityEngine) ReleaseView(vHash uint64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()

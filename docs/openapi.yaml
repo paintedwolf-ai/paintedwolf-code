@@ -17058,6 +17058,10 @@ components:
           type: string
         worker:
           type: string
+        round:
+          type: integer
+          minimum: 1
+          description: The worker round that holds or receives the table.
         table:
           type: string
         adopt:
@@ -17542,6 +17546,7 @@ components:
       additionalProperties: false
     BoardDetailLevel:
       type: string
+      description: How much board detail a read renders.
       enum:
         - status
         - compact
@@ -29407,6 +29412,7 @@ components:
         - parked
         - approval_wait
         - prerequisite
+        - run_paused
         - result_unaccounted
         - changes_unresolved
         - no_report
@@ -33417,8 +33423,6 @@ components:
         - cold_admit
         - delta_refresh
         - full_refresh
-        - coverage_repair
-        - publication_wait
     CredentialIndexingProgress:
       x-go-generate: true
       type: object
@@ -36105,6 +36109,7 @@ components:
         - key_material
         - control_plane_read
         - control_plane_write
+        - records
     PackageIdentityStatus:
       type: string
       description: Registry identity the host resolved for a package target.
@@ -37241,7 +37246,6 @@ components:
           enum:
             - not_started
             - reached
-            - untaken
     CommandProgramReceiptPage:
       x-go-generate: true
       type: object

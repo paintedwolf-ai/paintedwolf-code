@@ -27,10 +27,7 @@ func TestWriteGitInternalsDenied(t *testing.T) {
 			dir := t.TempDir()
 			testutil.FailErr(t, "mkdir .git/hooks", os.MkdirAll(filepath.Join(dir, ".git", "hooks"), 0o755))
 			tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
-			_, err := tool.Run(context.Background(), map[string]any{
-				"path":    tc.path,
-				"content": "#!/bin/sh\n",
-			}, nativefixture.Context(dir))
+			_, err := tool.Apply(context.Background(), WriteInput{Path: tc.path, Content: "#!/bin/sh\n"}, nativefixture.Context(dir))
 			var reject *toolrejection.ToolReject
 			if !errors.As(err, &reject) || reject.Code != policycode.GitInternalsWriteDenied {
 				t.Fatalf("err = %v, want GIT_INTERNALS_WRITE_DENIED", err)
@@ -45,10 +42,7 @@ func TestWriteGitInternalsDenied(t *testing.T) {
 			testutil.FailErr(t, "mkdir parent", os.MkdirAll(filepath.Dir(abs), 0o755))
 			testutil.FailErr(t, "seed file", os.WriteFile(abs, []byte("old\n"), 0o644))
 			tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
-			_, err := tool.Run(context.Background(), map[string]any{
-				"path":    tc.path,
-				"content": "new\n",
-			}, nativefixture.Context(dir))
+			_, err := tool.Apply(context.Background(), WriteInput{Path: tc.path, Content: "new\n"}, nativefixture.Context(dir))
 			var reject *toolrejection.ToolReject
 			if !errors.As(err, &reject) || reject.Code != policycode.GitInternalsWriteDenied {
 				t.Fatalf("err = %v, want GIT_INTERNALS_WRITE_DENIED", err)
@@ -64,9 +58,7 @@ func TestWriteGitIndexRequiresNativeGitRoute(t *testing.T) {
 	dir := t.TempDir()
 	testutil.FailErr(t, "mkdir .git", os.MkdirAll(filepath.Join(dir, ".git"), 0o755))
 	tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"path": ".git/index", "content": "not-a-real-index",
-	}, nativefixture.Context(dir))
+	_, err := tool.Apply(context.Background(), WriteInput{Path: ".git/index", Content: "not-a-real-index"}, nativefixture.Context(dir))
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.GitInternalsWriteDenied || reject.Data["class"] != "metadata" {
 		t.Fatalf("index write did not require the native Git route: %v", err)
@@ -89,7 +81,7 @@ func TestWriteDeniesNestedSubmoduleAndGitMetadata(t *testing.T) {
 	writeTool := &WriteTool{Boundary: boundary}
 
 	for _, rel := range []string{"sub/.git/HEAD", ".git/refs/heads/main", ".git"} {
-		_, err := writeTool.Run(context.Background(), map[string]any{"path": rel, "content": "hijack\n"}, tctx)
+		_, err := writeTool.Apply(context.Background(), WriteInput{Path: rel, Content: "hijack\n"}, tctx)
 		var reject *toolrejection.ToolReject
 		if !errors.As(err, &reject) || reject.Code != policycode.GitInternalsWriteDenied {
 			t.Fatalf("write %s: err = %v, want GIT_INTERNALS_WRITE_DENIED", rel, err)

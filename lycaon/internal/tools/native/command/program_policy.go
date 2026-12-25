@@ -150,7 +150,7 @@ func plainDatabaseWord(parts []commandsurface.WordNode) bool {
 				return false
 			}
 		case commandsurface.ParameterPart:
-			if p.Operator != "" || p.Subscript != "" || p.Index != nil || p.Slice != nil || len(p.Words()) > 0 {
+			if p.Operator != "" || p.Subscript != "" || p.Index != nil || p.Slice != nil || p.Argument != nil || p.Replacement != nil {
 				return false
 			}
 		default:

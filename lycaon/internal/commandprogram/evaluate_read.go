@@ -75,11 +75,18 @@ func (f *frame) readBuiltin(ctx context.Context, s commandsurface.Statement, fie
 			}
 			return ordinaryResult(1), nil
 		}
-		record, escaped, sawDelim, timedOut, readErr := readRecordWithTimeout(ctx, f, s, fields, duration, timed, delim, raw)
+		reader := recordReader{input: f.io.streams.Input, limit: f.e.limits["record_bytes"], delimiter: delim, raw: raw}
+		var record inputRecord
+		var readErr error
+		if timed && !IsNullInput(reader.input) {
+			record, readErr = f.readWithin(ctx, reader, duration, fields)
+		} else {
+			record, readErr = reader.read(ctx)
+		}
 		if readErr != nil {
 			return ownerResult(readErr), readErr
 		}
-		if toolcontract.SecretReferenceTokenPattern.MatchString(string(record)) {
+		if toolcontract.SecretReferenceTokenPattern.MatchString(string(record.text)) {
 			opaqueErr := opaqueSecretError(s.Span, "", "read")
 			return ownerResult(opaqueErr), f.expansionRefusal(s.SyntaxLocation, opaqueErr)
 		}
@@ -87,75 +94,80 @@ func (f *frame) readBuiltin(ctx context.Context, s commandsurface.Statement, fie
 		if !set {
 			ifs = defaultIFS
 		}
-		values := splitReadFields(record, escaped, len(names), !hasTargets && raw, ifs)
+		values := splitReadFields(record.text, record.escaped, len(names), !hasTargets && raw, ifs)
 		for i, name := range names {
 			if err := f.state.vars.Assign(ctx, name, values[i]); err != nil {
 				return ownerResult(err), f.expansionRefusal(s.SyntaxLocation, err)
 			}
 		}
 		status := 0
-		if !sawDelim {
+		if !record.complete {
 			status = 1
 		}
-		if timedOut {
+		if record.timedOut {
 			status = 142
 		}
 		return ordinaryResult(status), nil
 	})
 }
 
-func (f *frame) readRecord(ctx context.Context, loc commandsurface.SyntaxLocation, delim byte, raw bool) ([]byte, []bool, bool, error) {
-	if f.io.streams.Input == nil {
-		return nil, nil, false, nil
+// recordReader takes one delimited record from a stream. Unless raw, a
+// backslash keeps the byte after it literal and joins lines.
+type recordReader struct {
+	input     io.Reader
+	limit     int64
+	delimiter byte
+	raw       bool
+}
+
+// inputRecord is a record's bytes, which of them were escaped, and whether its
+// delimiter came before the input or the time ended.
+type inputRecord struct {
+	text     []byte
+	escaped  []bool
+	complete bool
+	timedOut bool
+}
+
+func (r recordReader) read(ctx context.Context) (inputRecord, error) {
+	var record inputRecord
+	if r.input == nil {
+		return record, nil
 	}
-	limit := f.e.limits["record_bytes"]
-	var record []byte
-	var escaped []bool
+	add := func(c byte, escaped bool) error {
+		record.text, record.escaped = append(record.text, c), append(record.escaped, escaped)
+		if size := int64(len(record.text)); size > r.limit {
+			return &StreamLimitError{Limit: "record_bytes", Maximum: r.limit, Observed: size}
+		}
+		return nil
+	}
 	var b [1]byte
 	for {
 		if err := ctx.Err(); err != nil {
-			return record, escaped, false, err
+			return record, err
 		}
-		n, err := readContext(ctx, f.io.streams.Input, b[:])
+		n, err := readContext(ctx, r.input, b[:])
 		if n > 0 {
-			c := b[0]
-			if !raw && c == '\\' {
-				n2, err2 := readContext(ctx, f.io.streams.Input, b[:])
-				if n2 > 0 {
-					if b[0] == '\n' {
-						continue
-					}
-					record = append(record, b[0])
-					escaped = append(escaped, true)
-				} else {
-					record = append(record, '\\')
-					escaped = append(escaped, false)
+			escaped := !r.raw && b[0] == '\\'
+			if escaped {
+				if n, err = readContext(ctx, r.input, b[:]); n == 0 {
+					b[0], escaped = '\\', false
+				} else if b[0] == '\n' {
+					continue
 				}
-				if int64(len(record)) > limit {
-					return nil, nil, false, f.refuseLimit(loc, "record_bytes", int64(len(record)))
-				}
-				if err2 != nil {
-					if errors.Is(err2, io.EOF) {
-						return record, escaped, false, nil
-					}
-					return record, escaped, false, err2
-				}
-				continue
+			} else if b[0] == r.delimiter {
+				record.complete = true
+				return record, nil
 			}
-			if c == delim {
-				return record, escaped, true, nil
+			if limitErr := add(b[0], escaped); limitErr != nil {
+				return inputRecord{}, limitErr
 			}
-			record = append(record, c)
-			escaped = append(escaped, false)
-			if int64(len(record)) > limit {
-				return nil, nil, false, f.refuseLimit(loc, "record_bytes", int64(len(record)))
-			}
+		}
+		if errors.Is(err, io.EOF) {
+			return record, nil
 		}
 		if err != nil {
-			if errors.Is(err, io.EOF) {
-				return record, escaped, false, nil
-			}
-			return record, escaped, false, err
+			return record, err
 		}
 	}
 }

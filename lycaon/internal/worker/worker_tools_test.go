@@ -19,12 +19,14 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/recordtest"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -72,7 +74,7 @@ func newWorkerToolsFixture(t *testing.T) *workerToolsFixture {
 		Reader:     workerops.Reader{Records: f.records, Jobs: f.queue.reads, Decisions: f.decisions},
 		Agents:     prompts.AgentMutationCapable,
 		WakeParked: func(context.Context, string) error { return nil },
-		Release:    f.queue.ReleaseAdmitted,
+		Held:       f.queue,
 	}
 	testutil.FailErr(t, "register", RegisterWorkerTools(f.reg, WorkerToolDeps{Ops: f.ops, Queue: f.queue, Tasks: f.queue.reads, Plan: plantest.New(t, plantest.Deps(f.records))}))
 	return f
@@ -998,4 +1000,22 @@ func TestInstructWorkerHandlerEnforcesObservedRosterAndPreservesReplay(t *testin
 			t.Fatalf("zero roster rejection changed rounds count=%d want 1", len(rounds))
 		}
 	})
+}
+
+// Every field worker_history returns is a column of workers or worker_rounds or a recorded drop.
+func TestWorkerHistoryIsAccountedByRecordRelations(t *testing.T) {
+	recordtest.AccountFields(t,
+		[]reflect.Type{
+			reflect.TypeFor[workerHistoryResult](),
+			reflect.TypeFor[workerHistoryRound](),
+			reflect.TypeFor[workerHistoryMessage](),
+		},
+		recordtest.Rows{
+			reflect.TypeFor[workerHistoryResult]():  recordrelations.Workers,
+			reflect.TypeFor[workerHistoryRound]():   recordrelations.WorkerRounds,
+			reflect.TypeFor[workerHistoryMessage](): recordrelations.WorkerRounds,
+		},
+		recordrelations.Workers,
+		recordrelations.WorkerRounds,
+	)
 }

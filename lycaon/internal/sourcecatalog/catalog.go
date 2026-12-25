@@ -23,20 +23,23 @@ const (
 	defaultRootRecordLimit   = 8
 	defaultScopedRecordLimit = 24
 	// defaultByteBudget bounds retained entry text across both pools.
-	defaultByteBudget    = 192 << 20
-	maxRootBuildAttempts = 4
+	defaultByteBudget = 192 << 20
 )
 
-// detachedRefreshMaxWait bounds speculative refresh admission.
-const detachedRefreshMaxWait = 30 * time.Second
-
-// ErrRefreshUnresolved reports that bounded catalog refresh attempts ended
-// without settling a current generation.
+// ErrRefreshUnresolved reports a refresh that ended without settling a current
+// generation. The last complete generation, if any, comes with it.
 var ErrRefreshUnresolved = errors.New("source catalog refresh unresolved")
 
-type buildAttempt struct {
-	done          chan struct{}
-	unresolvedErr error
+// rootBuild is one build shared by every read waiting for it. It outlives them,
+// because its generation also serves later reads.
+type rootBuild struct {
+	// readers sets the build's admission priority while anyone waits.
+	readers backgroundwork.PriorityGroup
+	cancel  context.CancelFunc
+	done    chan struct{}
+	// snapshot and err are the result, readable once done is closed.
+	snapshot Snapshot
+	err      error
 }
 
 type record struct {
@@ -49,10 +52,9 @@ type record struct {
 	bytes               int64
 	stale               bool
 	mustAdvanceRevision bool
-	building            bool
-	attempt             *buildAttempt
-	cancel              context.CancelFunc
-	lastUsed            time.Time
+	// build is the build in flight, nil when there is none.
+	build    *rootBuild
+	lastUsed time.Time
 	// validatedAt is the last successful filesystem walk. It bounds reuse when
 	// watcher coverage is incomplete and epoch equality cannot prove freshness.
 	validatedAt time.Time
@@ -65,12 +67,12 @@ type record struct {
 
 // settle ends the record's build. The build context carries its caller's
 // values, such as an HTTP request and the host serving it; the record outlives both.
-func (r *record) settle(unresolvedErr error) {
-	r.building = false
-	r.cancel()
-	r.cancel = nil
-	r.attempt.unresolvedErr = unresolvedErr
-	close(r.attempt.done)
+func (r *record) settle(err error) {
+	build := r.build
+	r.build = nil
+	build.cancel()
+	build.snapshot, build.err = r.snapshot, err
+	close(build.done)
 }
 
 // ScopeProvider supplies walk budgets and traversal order without excluding paths.
@@ -91,7 +93,6 @@ type Catalog struct {
 	byteBudget  int64
 	now         func() time.Time
 	build       func(context.Context, []Root, walkPolicy) (Snapshot, error)
-	onJoinWait  func()
 	Literals    *LiteralSearch
 }
 

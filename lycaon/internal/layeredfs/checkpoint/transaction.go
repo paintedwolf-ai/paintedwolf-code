@@ -37,6 +37,10 @@ const (
 	StepFilesApplied     TransactionStep = "files-applied"
 )
 
+// errAppliedTwice refuses a second set of changes: a transaction has one before-image and one
+// after-image of each target.
+var errAppliedTwice = errors.New("checkpoint: promotion transaction has its changes already")
+
 // ErrTransactionUnfinished refuses to start over a promotion recovery has not settled.
 var ErrTransactionUnfinished = errors.New("checkpoint: unfinished promotion transaction requires recovery")
 
@@ -66,11 +70,14 @@ type Transaction struct {
 	targets       *promotionTargets
 	journal       transactionJournal
 	index         map[layeredfs.QualifiedPath]int
-	origins       map[string]layeredfs.QualifiedPath
-	slots         map[string]string
-	locations     map[string]string
 	keepOriginals bool
 	closed        bool
+
+	// links are the targets that were links. A name beneath one exists only once the link is replaced.
+	links map[layeredfs.QualifiedPath]bool
+	// respelled are the targets that have another target's place in another spelling. Such a target
+	// exists only while the project lists it in its own spelling.
+	respelled map[layeredfs.QualifiedPath]bool
 }
 
 // transactionJournal is the durable fact a restart acts on, including the absolute roots it needs.
@@ -99,7 +106,8 @@ type targetUndo struct {
 	Path   layeredfs.QualifiedPath `json:"path"`
 	Before targetImage             `json:"before"`
 	After  targetImage             `json:"after"`
-	// Prior holds After states of earlier stages this target may still be in.
+	// Prior are states between Before and After: a target that one change takes away and a later one
+	// makes again is absent in between.
 	Prior []targetImage `json:"prior,omitempty"`
 }
 
@@ -163,19 +171,27 @@ func newTransaction(cfg TransactionConfig, journal transactionJournal) *Transact
 	for id, root := range journal.Roots {
 		roots[id] = root.Path
 	}
+	links, respelled := map[layeredfs.QualifiedPath]bool{}, map[layeredfs.QualifiedPath]bool{}
+	spellings := map[layeredfs.QualifiedPath]layeredfs.QualifiedPath{}
 	for i, target := range journal.Targets {
 		index[target.Path] = i
+		// Folding that the volume may not have costs no more than a look at the listing.
+		place := loosely(target.Path)
+		if other, known := spellings[place]; known {
+			respelled[other], respelled[target.Path] = true, true
+		}
+		spellings[place] = target.Path
+		if target.Before.Kind == layeredfs.EntrySymlink {
+			links[target.Path] = true
+		}
 	}
 	targets := &promotionTargets{roots: roots, ops: &SourceOps{}}
 	targets.holdRoots()
 	return &Transaction{
 		cfg: cfg, dir: cfg.Dir, journal: journal, index: index, targets: targets,
-		origins: map[string]layeredfs.QualifiedPath{}, slots: map[string]string{}, locations: map[string]string{},
+		links: links, respelled: respelled,
 	}
 }
-
-// SourceOps counts what this promotion did to its target roots.
-func (txn *Transaction) SourceOps() *SourceOps { return txn.targets.ops }
 
 // RecoverTransaction rolls back a promotion a crash left in dir. It is idempotent, and a record it
 // cannot trust refuses without changing the record or any target.
@@ -235,11 +251,17 @@ func (txn *Transaction) applyChanges(ctx context.Context, roots map[string]strin
 	if txn.closed {
 		return errors.New("checkpoint: promotion transaction is closed")
 	}
+	if len(txn.journal.Targets) > 0 {
+		return errAppliedTwice
+	}
 	if err := txn.addRoots(roots); err != nil {
 		return err
 	}
-	changes = txn.canonicalChanges(changes)
-	if err := txn.addTargets(changes); err != nil {
+	changes, names, err := txn.canonicalChanges(changes)
+	if err != nil {
+		return err
+	}
+	if err := txn.addTargets(changes, names); err != nil {
 		return err
 	}
 	return txn.mutateTargets(ctx, changes, nil)
@@ -434,14 +456,7 @@ func (txn *Transaction) saveJournal(journal transactionJournal) error {
 }
 
 func (txn *Transaction) addRoots(roots map[string]string) error {
-	if !maps.Equal(txn.targets.roots, mergeRoots(txn.targets.roots, roots)) {
-		for id, path := range roots {
-			if existing, found := txn.targets.roots[id]; found && existing != path {
-				return fmt.Errorf("%w: root %q has two targets", layeredfs.ErrInvalidRoot, id)
-			}
-		}
-		txn.targets.roots = mergeRoots(txn.targets.roots, roots)
-	}
+	txn.targets.roots = maps.Clone(roots)
 	identities, err := txn.rootIdentities()
 	if err != nil {
 		return err
@@ -450,47 +465,24 @@ func (txn *Transaction) addRoots(roots map[string]string) error {
 	return nil
 }
 
-func mergeRoots(current, added map[string]string) map[string]string {
-	out := maps.Clone(current)
-	if out == nil {
-		out = map[string]string{}
+// canonicalChanges gives each target one name, whatever root ID, linked folder or spelling a change
+// reaches it by, so a file has one before-image. Two different changes to one target are refused.
+func (txn *Transaction) canonicalChanges(changes []PlannedChange) ([]PlannedChange, *targetNames, error) {
+	plan := newTargetPlan(txn.targets)
+	if err := plan.placeAll(changes); err != nil {
+		return nil, nil, err
 	}
-	maps.Copy(out, added)
-	return out
-}
-
-// canonicalChanges names each target by the first root ID this transaction saw for its location,
-// whatever alias a later stage uses, so a file reached under two IDs has one before-image.
-func (txn *Transaction) canonicalChanges(changes []PlannedChange) []PlannedChange {
-	canonical := map[string]string{}
-	resolvedByRaw := make(map[string]string, len(txn.targets.roots))
-	for _, id := range slices.Sorted(maps.Keys(txn.targets.roots)) {
-		raw := txn.targets.roots[id]
-		location, ok := resolvedByRaw[raw]
-		if !ok {
-			location = raw
-			if resolved, err := filepath.EvalSymlinks(raw); err == nil {
-				location = resolved
-			}
-			resolvedByRaw[raw] = location
-		}
-		if _, seen := txn.locations[location]; !seen {
-			txn.locations[location] = id
-		}
-		canonical[id] = txn.locations[location]
+	shared := plan.sharedTargets()
+	respelled := plan.respellings()
+	placed := plan.changes()
+	if plan.names.unknown != nil {
+		return nil, nil, plan.names.unknown
 	}
-	out := slices.Clone(changes)
-	for i := range out {
-		if id, known := canonical[out[i].Path.RootID]; known {
-			out[i].Path.RootID = id
-		}
-		if source := out[i].HardLinkSource; source != nil {
-			named := *source
-			if id, known := canonical[named.RootID]; known {
-				named.RootID = id
-			}
-			out[i].HardLinkSource = &named
-		}
+	if len(shared) > 0 {
+		return nil, nil, fmt.Errorf("%w: %s and %s", ErrSharedTarget, pathKey(shared[0].First), pathKey(shared[0].Second))
 	}
-	return out
+	for _, path := range respelled {
+		txn.respelled[path] = true
+	}
+	return placed, plan.names, nil
 }

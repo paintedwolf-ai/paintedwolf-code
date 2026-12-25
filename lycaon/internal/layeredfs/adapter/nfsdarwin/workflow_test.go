@@ -3,7 +3,6 @@
 package nfsdarwin_test
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/nfsdarwin"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
@@ -68,8 +68,8 @@ func TestNarrowRealMountedWorkerWorkflowEndToEnd(t *testing.T) {
 		BackingDir:      backingDir,
 		RuntimeDir:      runtimeDir,
 		GitInterceptor:  gitMgr,
-		QuiesceHook:     nfsdarwin.NoopQuiesceHook,
-		FlushClientHook: nfsdarwin.NoWritableMappingsFlushHook,
+		QuiesceHook:     adaptertest.NoHook,
+		FlushClientHook: adaptertest.NoHook,
 		Grants:          []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunkDir, IsPrimary: true}},
 	})
 	if err != nil {
@@ -205,11 +205,7 @@ func publishWorkflowCheckpoint(t *testing.T, adp *nfsdarwin.Adapter, gitMgr *pri
 		ProjectID:        "proj-e2e",
 		SourceGeneration: "gen-e2e-1",
 		SelectedRoots:    []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: trunkDir, IsPrimary: true}},
-		Callbacks: checkpoint.BarrierCallbacks{
-			FlushClientDirtyData: func(ctx context.Context) error {
-				return adp.FlushClientData(ctx, viewID)
-			},
-		},
+		Callbacks:        adaptertest.BarrierCallbacks(adp, viewID),
 	})
 	if err != nil {
 		t.Fatalf("checkpoint.NewPublisher: %v", err)

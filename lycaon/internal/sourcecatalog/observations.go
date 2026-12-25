@@ -67,6 +67,22 @@ func (c *Directories) ObserveDirectory(ctx context.Context, projectID string, ro
 	return c.observeUntil(ctx, store, normalizeDir(dir), request.Entries, request.Priority)
 }
 
+// RelistDirectory reads dir from disk even when no file event reported a change to it.
+func (c *Directories) RelistDirectory(ctx context.Context, projectID string, root Root, dir string, request DirectoryRead) (DirectoryObservation, error) {
+	if err := validateObservationDirectory(root, dir); err != nil {
+		return DirectoryObservation{}, err
+	}
+	store, err := c.trees.indexStore(ctx, projectID, root)
+	if err != nil {
+		return DirectoryObservation{}, err
+	}
+	dir = normalizeDir(dir)
+	store.mu.Lock()
+	store.invalidateListingsLocked([]string{dir})
+	store.mu.Unlock()
+	return c.observeUntil(ctx, store, dir, request.Entries, request.Priority)
+}
+
 func (c *Directories) observeUntil(ctx context.Context, store *indexStore, dir string, limit int, priority backgroundwork.Priority) (DirectoryObservation, error) {
 	releaseInterest := store.observationInterests.join(dir, priority)
 	defer releaseInterest()

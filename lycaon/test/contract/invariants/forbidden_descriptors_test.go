@@ -17,6 +17,8 @@ func TestDescriptorAdmissionOrder(t *testing.T) {
 	for _, row := range []struct {
 		dir, owner, reserve, open, platform string
 	}{
+		{"pathnotice", "kernel.add", "descriptors.TryAcquire", "os.OpenFile(\"probe\", 0, 0)", "darwin"},
+		{"pathnotice", "newKernel", "descriptors.TryAcquire", "unix.InotifyInit1", "linux"},
 		{"scratch", "backingStore.open", "descriptors.TryAcquire", "OpenAnonymous", ""},
 		{"sourcecatalog", "newStructuralScanDirectoryCache", "descriptors.TryAcquire", "openStructuralScanCacheRootFile", ""},
 		{"sourcecatalog", "structuralScanDirectoryCache.remember", "descriptors.TryAcquire", "duplicateStructuralScanDirectoryFile", ""},
@@ -41,7 +43,7 @@ func TestDescriptorAdmissionOrder(t *testing.T) {
 		{"gitexec", "sessionAgentSocket", "descriptors.TryAcquire", "linuxbus.ConnectSession", "linux"},
 		{"descriptors", "Controller.Dial", "TryAcquire", "next", ""},
 	} {
-		if row.platform == "linux" && runtime.GOOS != "linux" || row.platform == "unix" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		if (row.platform == "linux" || row.platform == "darwin") && runtime.GOOS != row.platform || row.platform == "unix" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 			continue
 		}
 		t.Run(row.owner, func(t *testing.T) {
@@ -59,8 +61,8 @@ func descriptorOrderCase(dir, owner, reserve, open string) argumentCase {
 	for _, target := range []string{reserve, open} {
 		pkg, name, imported := strings.Cut(target, ".")
 		switch pkg {
-		case "net":
-			source += "import \"net\"\n"
+		case "net", "os":
+			source += "import \"" + pkg + "\"\n"
 		case "socket":
 			source += "import \"net\"\n"
 			if name == "Accept()" {

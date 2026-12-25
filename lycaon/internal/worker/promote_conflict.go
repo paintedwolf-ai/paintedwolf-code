@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -216,16 +217,20 @@ func readPromoteFile(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-func fillMergeResult(out *api.WorkerMergeResult, assessment PromoteAssessment, opts promoteOutputOpts) {
+func fillMergeResult(ctx context.Context, out *api.WorkerMergeResult, assessment PromoteAssessment, opts promoteOutputOpts) error {
 	if out == nil {
-		return
+		return nil
 	}
 	out.CleanPaths = append([]string(nil), assessment.CleanPaths...)
 	for _, c := range assessment.Conflicts {
 		out.Conflicts = append(out.Conflicts, projectConflictForOutput(c, opts.Detail))
 	}
 	out.PathStatus = buildPathStatus(assessment, out.Applied, opts.Dropped)
-	out.ReadyResolutions = buildReadyResolutions(assessment)
+	ready, err := buildReadyResolutions(ctx, assessment)
+	if err != nil {
+		return err
+	}
+	out.ReadyResolutions = ready
 	out.OverlapJobIDs = allOverlapJobIDs(assessment)
 	if len(assessment.Conflicts) > 0 {
 		out.ConflictDigest = buildConflictDigest(assessment.Conflicts)
@@ -236,6 +241,7 @@ func fillMergeResult(out *api.WorkerMergeResult, assessment PromoteAssessment, o
 		out.PromoteAfter = promoteAfter
 		out.BlockedBy = blockedBy
 	}
+	return nil
 }
 
 func buildConflictDigest(conflicts []PromoteConflict) []api.WorkerPromoteConflictDigest {

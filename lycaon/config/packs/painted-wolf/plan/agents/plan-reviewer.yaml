@@ -2,7 +2,6 @@ id: plan-reviewer
 name: Plan reviewer
 description: Advisory plan markdown review (primary model)
 tool_profile: plan_review_readonly
-exec_mode: none
 capabilities:
   - plan_review
 topology_roles:

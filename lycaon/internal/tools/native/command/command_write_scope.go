@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"path/filepath"
 	"strings"
 
@@ -119,18 +118,14 @@ func mapOrchestrateCommandEffectReject(tctx tools.ToolContext, reject *toolrejec
 	if !isOrchestrateCoordinatorTurn(tctx.ProfileID(), tctx.Turn.TurnSurfaceID) {
 		return nil
 	}
-	clone := *reject
+	clone := reject.Clone()
 	clone.Code = policycode.CoordinatorOrchestrateWriteDenied
-	clone.Data = maps.Clone(reject.Data)
-	if clone.Data == nil {
-		clone.Data = map[string]any{}
-	}
 	clone.Data["profile"] = tctx.ProfileID()
 	clone.Data["turn_surface"] = strings.TrimSpace(tctx.Turn.TurnSurfaceID)
 	clone.Data["workers_in_flight"] = tctx.Turn.WorkersInFlight
 	clone.Data["results_pending"] = tctx.Turn.ResultsPending
 	clone.Data["direct_work_returns"] = tctx.Turn.DirectWorkReturns
-	return &clone
+	return clone
 }
 
 func redirectWriteScopeReject(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, path, profileID, tool string, err error) error {

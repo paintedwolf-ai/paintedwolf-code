@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -112,10 +111,6 @@ type unresolvedInventoryCatalog struct {
 	err error
 }
 
-func (c unresolvedInventoryCatalog) Current(_ context.Context, _ string, roots []sourcecatalog.Root) sourcecatalog.Snapshot {
-	return sourcecatalog.Snapshot{State: sourcecatalog.StateWarming, Roots: roots}
-}
-
 func (c unresolvedInventoryCatalog) ObserveWithin(_ context.Context, _ string, roots []sourcecatalog.Root, _ time.Duration) (sourcecatalog.Snapshot, bool, error) {
 	return sourcecatalog.Snapshot{State: sourcecatalog.StateWarming, Roots: roots}, false, c.err
 }
@@ -127,7 +122,7 @@ func TestSnapshotInventoryFallsBackToLiveOnUnresolvedColdRoot(t *testing.T) {
 	scope := sourceInventory{rootPath: dir, catalogRoot: "root", catalogDir: ".", rootID: "root", base: "."}
 	cat := unresolvedInventoryCatalog{
 		Catalog: sourcecatalog.New(),
-		err:     fmt.Errorf("catalog root root: %w: %w", sourcecatalog.ErrRefreshUnresolved, backgroundwork.ErrAcquireTimeout),
+		err:     fmt.Errorf("catalog root root: %w: %w", sourcecatalog.ErrRefreshUnresolved, context.Canceled),
 	}
 
 	inventory, err := snapshotInventory(t.Context(), cat, "proj", root, scope)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -664,5 +665,177 @@ func TestSparseCaptureWithoutRangeReaderPreservesGapAfterReload(t *testing.T) {
 	if enriched.SummaryThroughOrd != 4 || enriched.UnsummarizedGapOrd != 5 || enriched.Reason != messageview.ContinuationReasonReferencesOnly {
 		t.Fatalf("sparse endpoints falsely cleared omitted gap: through=%d gap=%d reason=%q",
 			enriched.SummaryThroughOrd, enriched.UnsummarizedGapOrd, enriched.Reason)
+	}
+}
+
+func compactMultiPageBaseline(t *testing.T, c *SimpleCompactor, info SessionInfo, rows []ContextMessage, wantThroughOrd int64) CompactionReport {
+	t.Helper()
+	curRows := rows
+	var report CompactionReport
+	var err error
+	var prevThroughOrd int64
+	for step := 0; step < len(rows); step++ {
+		stepInfo := info
+		stepInfo.PriorContinuation = report.Continuation
+		var nextRows []ContextMessage
+		nextRows, report, err = c.Baseline().Compact(t.Context(), stepInfo, curRows, 1)
+		testutil.FailErr(t, fmt.Sprintf("baseline compact page %d", step+1), err)
+		if !report.SessionCompacted || report.Continuation == nil {
+			t.Fatalf("expected baseline session compaction page %d, got %+v", step+1, report)
+		}
+		if report.Continuation.ThroughOrd <= prevThroughOrd {
+			t.Fatalf("baseline compact page %d made no coverage progress: %d -> %d", step+1, prevThroughOrd, report.Continuation.ThroughOrd)
+		}
+		prevThroughOrd = report.Continuation.ThroughOrd
+		curRows = nextRows
+		if report.Continuation.ThroughOrd >= wantThroughOrd {
+			break
+		}
+	}
+	if report.Continuation.ThroughOrd < wantThroughOrd {
+		t.Fatalf("baseline ThroughOrd = %d, want >= %d", report.Continuation.ThroughOrd, wantThroughOrd)
+	}
+	return report
+}
+
+func assertRetainedSourcesMatchCanonical(t *testing.T, got, want *messageview.Continuation, byID map[string]api.Message, maxSources int) {
+	t.Helper()
+	if len(got.Sources) > maxSources || len(got.Sources) != len(want.Sources) {
+		t.Fatalf("recovered sources = %d, want %d (limit %d)", len(got.Sources), len(want.Sources), maxSources)
+	}
+	var prevOrd int64
+	retainedWithHandles := 0
+	for i, src := range got.Sources {
+		if src.Ord <= prevOrd {
+			t.Fatalf("continuation sources out of order or duplicated: ord %d after %d", src.Ord, prevOrd)
+		}
+		prevOrd = src.Ord
+		canon, ok := byID[src.MessageID]
+		if !ok || canon.Ord != src.Ord {
+			t.Fatalf("retained source %+v does not match canonical row", src)
+		}
+		if !slices.Equal(src.Handles, canon.EvidenceHandles) {
+			t.Fatalf("retained source %s handles = %v, want canonical %v", src.MessageID, src.Handles, canon.EvidenceHandles)
+		}
+		if len(canon.EvidenceHandles) > 0 {
+			retainedWithHandles++
+		}
+		wantSrc := want.Sources[i]
+		if src.MessageID != wantSrc.MessageID || src.Ord != wantSrc.Ord || src.Disposition != wantSrc.Disposition || !slices.Equal(src.Handles, wantSrc.Handles) {
+			t.Fatalf("retained source %d diverged from baseline:\n got=%+v\nwant=%+v", i, src, wantSrc)
+		}
+	}
+	if retainedWithHandles == 0 {
+		t.Fatal("positive control failed: expected retained sources with canonical evidence handles")
+	}
+}
+
+func TestReductionCoveragePreservesEvidenceAndZeroReplayCallsAfterReload(t *testing.T) {
+	// Keep bundled call and source limits unchanged; derive fixture size from them.
+	defaults := DefaultCompactionConfig()
+	rowsPerPage := max(1, defaults.SummaryInputTokens/defaults.SummaryMessageTokens)
+	rowCount := max(defaults.MaxContinuationSources+40, (defaults.ChunkMaxPerPass+3)*rowsPerPage+defaults.KeepRecentMessages)
+	var rows []ContextMessage
+	for i := range rowCount {
+		msg := ContextMessage{
+			ID:      fmt.Sprintf("cov-%03d", i+1),
+			Ord:     int64(i + 1),
+			Role:    "assistant",
+			Content: fmt.Sprintf("Coverage observation %03d: %s", i+1, strings.Repeat("module invariant detail ", 260)),
+		}
+		if i >= rowCount-defaults.MaxContinuationSources {
+			msg.EvidenceHandles = []string{fmt.Sprintf("command#cov-%03d", i+1)}
+		}
+		rows = append(rows, msg)
+	}
+	rows = append(rows, ContextMessage{ID: "request", Ord: int64(rowCount + 1), Role: "user", Content: "Continue.", ContextPinned: true})
+	allAPI := ContextMessagesToAPI(rows, nil)
+	byID := make(map[string]api.Message, len(allAPI))
+	for _, msg := range allAPI {
+		byID[msg.ID] = msg
+	}
+	info := SessionInfo{
+		LatestUserRequestID: "request",
+		ReadSource: func(_ context.Context, messageID string) (api.Message, bool, error) {
+			row, ok := byID[messageID]
+			return row, ok, nil
+		},
+		ReadSourcesAfter: func(_ context.Context, afterOrd, throughOrd int64, limit int) ([]api.Message, int64, error) {
+			var out []api.Message
+			for _, msg := range allAPI {
+				if msg.Ord <= afterOrd || msg.Ord > throughOrd {
+					continue
+				}
+				if limit > 0 && len(out) >= limit {
+					return out, msg.Ord, nil
+				}
+				out = append(out, msg)
+			}
+			return out, 0, nil
+		},
+	}
+	makeCompactor := func(sum *sourceCoverageSummarizer) *SimpleCompactor {
+		cfg := DefaultCompactionConfig()
+		cfg.MessageSlice = rowCount
+		return NewSimpleCompactor(cfg, sum)
+	}
+
+	// 1. Uninterrupted multi-pass enrichment baseline across multiple reduction pages.
+	baseSum := &sourceCoverageSummarizer{}
+	baseC := makeCompactor(baseSum)
+	wantThroughOrd := int64((defaults.ChunkMaxPerPass + 2) * rowsPerPage)
+	baseReport := compactMultiPageBaseline(t, baseC, info, rows, wantThroughOrd)
+	if len(baseReport.Continuation.Sources) > defaults.MaxContinuationSources {
+		t.Fatalf("baseline sources = %d, exceeds limit %d", len(baseReport.Continuation.Sources), defaults.MaxContinuationSources)
+	}
+	maxEnrichPasses := 1 + int(baseReport.Continuation.ThroughOrd)/max(1, defaults.ChunkMaxPerPass)
+	baseCont := baseReport.Continuation
+	var err error
+	for pass := 0; pass < maxEnrichPasses && baseCont.Reason != messageview.ContinuationReasonSummarized; pass++ {
+		prevSummary := baseCont.SummaryThroughOrd
+		baseCont, err = baseC.EnrichContinuation(t.Context(), info, nil, baseCont, nil)
+		testutil.FailErr(t, fmt.Sprintf("baseline enrich pass %d", pass), err)
+		if baseCont.SummaryThroughOrd < prevSummary || (baseCont.SummaryThroughOrd == prevSummary && baseCont.Reason != messageview.ContinuationReasonSummarized) {
+			t.Fatalf("baseline enrich pass %d made no progress: through=%d reason=%q", pass, baseCont.SummaryThroughOrd, baseCont.Reason)
+		}
+	}
+	if baseCont.Reason != messageview.ContinuationReasonSummarized ||
+		baseCont.SummaryThroughOrd != baseCont.ThroughOrd ||
+		baseCont.UnsummarizedGapOrd != 0 ||
+		baseSum.calls <= defaults.ChunkMaxPerPass {
+		t.Fatalf("baseline did not settle across multiple passes: calls=%d cont=%+v", baseSum.calls, baseCont)
+	}
+
+	// 2. Persisted reload after Pass 1 must resume from proven coverage with
+	// zero additional calls for already-summarized rows and 0 calls on replay.
+	recSum := &sourceCoverageSummarizer{}
+	recC := makeCompactor(recSum)
+	pass1, err := recC.EnrichContinuation(t.Context(), info, nil, baseReport.Continuation, nil)
+	testutil.FailErr(t, "pass 1 enrich", err)
+	if recSum.calls == 0 || recSum.calls > defaults.ChunkMaxPerPass {
+		t.Fatalf("pass 1 calls = %d, want in [1..%d]", recSum.calls, defaults.ChunkMaxPerPass)
+	}
+	recCont := roundTripContinuation(t, pass1)
+	for pass := 1; pass < maxEnrichPasses && recCont.Reason != messageview.ContinuationReasonSummarized; pass++ {
+		prevSummary := recCont.SummaryThroughOrd
+		recCont, err = recC.EnrichContinuation(t.Context(), info, nil, recCont, nil)
+		testutil.FailErr(t, fmt.Sprintf("recovered enrich pass %d", pass), err)
+		if recCont.SummaryThroughOrd < prevSummary || (recCont.SummaryThroughOrd == prevSummary && recCont.Reason != messageview.ContinuationReasonSummarized) {
+			t.Fatalf("recovered enrich pass %d made no progress: through=%d reason=%q", pass, recCont.SummaryThroughOrd, recCont.Reason)
+		}
+		recCont = roundTripContinuation(t, recCont)
+	}
+	if recSum.calls != baseSum.calls || recCont.ThroughOrd != baseCont.ThroughOrd ||
+		recCont.SummaryThroughOrd != baseCont.SummaryThroughOrd || recCont.UnsummarizedGapOrd != 0 ||
+		recCont.Reason != messageview.ContinuationReasonSummarized {
+		t.Fatalf("recovered continuation diverged: calls=%d/%d got=%+v want=%+v", recSum.calls, baseSum.calls, recCont, baseCont)
+	}
+	assertRetainedSourcesMatchCanonical(t, recCont, baseCont, byID, defaults.MaxContinuationSources)
+
+	callsBeforeReplay := recSum.calls
+	replayed, err := recC.EnrichContinuation(t.Context(), info, nil, roundTripContinuation(t, recCont), nil)
+	testutil.FailErr(t, "replay settled continuation", err)
+	if recSum.calls != callsBeforeReplay || replayed.SummaryThroughOrd != recCont.SummaryThroughOrd || replayed.Reason != messageview.ContinuationReasonSummarized {
+		t.Fatalf("same-coverage replay spent %d extra calls or altered continuation: %+v", recSum.calls-callsBeforeReplay, replayed)
 	}
 }

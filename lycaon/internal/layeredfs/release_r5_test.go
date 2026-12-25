@@ -86,8 +86,7 @@ func TestReleaseViewWaitsForAcquiredCheckpointBarrierAndCompletesOnEndBarrier(t 
 		t.Fatalf("timed out waiting for ReleaseView to complete after EndCheckpointBarrier")
 	}
 
-	snap, err := c.LoadPersistedJournal()
-	testutil.FailErr(t, "LoadPersistedJournal", err)
+	snap := persistedJournal(t, c.cfg.BackingDir)
 	if len(snap.Changes) != 1 || snap.Changes[0].Path != qp {
 		t.Fatalf("expected 1 persisted change for barrier.txt, got %+v", snap.Changes)
 	}

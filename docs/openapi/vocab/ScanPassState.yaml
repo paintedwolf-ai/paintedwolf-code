@@ -1,0 +1,9 @@
+# ScanPassState: stored in the state column of the scan pass relations.
+name: ScanPassState
+go_package: lycaon/internal/scan
+go_untyped: true
+go_const_prefix: PassState
+description: Whether a scan pass still has work in flight.
+values:
+  - id: running
+  - id: settled

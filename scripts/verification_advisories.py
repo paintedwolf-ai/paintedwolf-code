@@ -7,6 +7,7 @@ import sys
 import time
 
 from verification_history import read_history, samples, typical
+from verification_lifecycle import wait_advisory
 from verification_state import read_state, write_json
 
 BLOCKED_SECONDS = 900
@@ -178,6 +179,37 @@ def summary_text(status, waiting, facts):
     return "; ".join(parts)
 
 
+def wait_advisories(status):
+    """Surface observed long-lived test wait samples recorded in each running batch's progress."""
+    for entry in status.get("runs", []):
+        if entry.get("state") != "running" or entry.get("kind") != "batch" or not entry.get("directory"):
+            continue
+        progress = entry.get("progress")
+        if not isinstance(progress, dict):
+            progress = read_state(Path(entry["directory"]) / "progress.json")
+        stages = progress.get("stages") if isinstance(progress, dict) else None
+        if not isinstance(stages, dict):
+            continue
+        waits = []
+        for stage in stages.values():
+            if not isinstance(stage, dict):
+                continue
+            for item in stage.get("wait_advisories", ()):
+                if isinstance(item, dict) and item.get("type") == wait_advisory.RECORD_TYPE:
+                    waits.append(item)
+                    if len(waits) >= wait_advisory.MAX_STATUS_ADVISORIES:
+                        break
+            if len(waits) >= wait_advisory.MAX_STATUS_ADVISORIES:
+                break
+        if not waits:
+            continue
+        sample = waits[0]
+        advisory(entry, "long_lived_wait",
+                 f"{plural(len(waits), 'long-lived wait sample')} observed "
+                 f"(including {sample.get('package', '')} {sample.get('test', '')}: {sample.get('step', '')})",
+                 waits=waits)
+
+
 def observe(queue, status, now=None):
     """Derived queue facts an agent weighs; nothing here changes admission."""
     now = time.time() if now is None else now
@@ -187,6 +219,7 @@ def observe(queue, status, now=None):
     runtime_advisories(queue, status)
     holding_advisory(status, waiting, facts)
     source_advisories(queue, status, now)
+    wait_advisories(status)
     status["advisories"] = queue_advisories(status, waiting, facts)
     status["summary"] = summary_text(status, waiting, facts)
     return status

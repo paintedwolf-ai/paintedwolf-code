@@ -202,8 +202,8 @@ func TestReceiptRevisionCoversEveryVisibleChange(t *testing.T) {
 		testutil.FailErr(t, "restore outputs", lifetime.Restore(t.Context()))
 		attachStream(t, f, lifetime, store, quota, child.Invocation().Identity.ExecutionID, "stdout", "output:stdout", "body", 16)
 	})
-	advance("node marked untaken", func() {
-		testutil.FailErr(t, "mark untaken", f.recorder.MarkUntaken(t.Context(), f.program, "untaken-node"))
+	advance("statement begun", func() {
+		testutil.FailErr(t, "begin statement", f.recorder.ReachNode(t.Context(), f.program, "untaken-node"))
 	})
 	advance("progress refusal", func() {
 		testutil.FailErr(t, "refuse progress", f.recorder.RecordProgressRefusal(t.Context(), f.program, "output:progress-refused"))

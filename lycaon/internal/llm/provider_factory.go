@@ -3,7 +3,6 @@ package llm
 import (
 	"context"
 	"fmt"
-	"net/http"
 
 	"github.com/lycaon/lycaon/internal/catalogruntime"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -18,11 +17,9 @@ import (
 )
 
 type providerBuild struct {
-	localRuntime    *nativegenprovider.Runtime
-	cloudflareUsage *openaicompat.CloudflareUsageCache
-	discoveryClient *http.Client
-	entry           CatalogEntry
-	apiKey          string
+	localRuntime *nativegenprovider.Runtime
+	entry        CatalogEntry
+	apiKey       string
 }
 
 // driverConstructors registers each declared provider kind's adapter.
@@ -99,9 +96,8 @@ var driverConstructors = map[string]catalogruntime.Factory[providerBuild, modelc
 			WithProfile(providerprofile.Litellm()), nil
 	},
 	"cloudflare-workers-ai": func(_ context.Context, build providerBuild) (modelcall.Provider, error) {
-		return openaicompat.NewCloudflare(
-			build.entry.ID, build.entry.BaseURL, build.entry.Models, build.apiKey, build.cloudflareUsage, build.discoveryClient,
-		), nil
+		return openaicompat.New(build.entry.ID, build.entry.BaseURL, build.apiKey, build.entry.Models).
+			WithProfile(providerprofile.CloudflareWorkersAI()), nil
 	},
 	"cerebras": func(_ context.Context, build providerBuild) (modelcall.Provider, error) {
 		return openaicompat.New(build.entry.ID, build.entry.BaseURL, build.apiKey, build.entry.Models).
@@ -125,8 +121,8 @@ var driverConstructors = map[string]catalogruntime.Factory[providerBuild, modelc
 // never served by another kind's.
 var driverFactories = catalogruntime.NewFactorySet(driverConstructors, nil)
 
-func newProviderForEntry(ctx context.Context, entry CatalogEntry, apiKey string, retry providerretry.ProviderHTTPRetry, usage *openaicompat.CloudflareUsageCache, discoveryClient *http.Client, localRuntime *nativegenprovider.Runtime) (modelcall.Provider, error) {
-	p, err := newDriverForEntry(ctx, providerBuild{localRuntime: localRuntime, cloudflareUsage: usage, discoveryClient: discoveryClient, entry: entry, apiKey: apiKey})
+func newProviderForEntry(ctx context.Context, entry CatalogEntry, apiKey string, retry providerretry.ProviderHTTPRetry, localRuntime *nativegenprovider.Runtime) (modelcall.Provider, error) {
+	p, err := newDriverForEntry(ctx, providerBuild{localRuntime: localRuntime, entry: entry, apiKey: apiKey})
 	if err != nil {
 		return nil, err
 	}
@@ -173,8 +169,6 @@ func attachPromptCache(p modelcall.Provider, policy providerprofile.PromptCacheP
 		return t.WithPromptCache(policy)
 	case *vertexexpressprovider.Provider:
 		return t.WithPromptCache(policy)
-	case *openaicompat.CloudflareProvider:
-		return t.WithPromptCache(policy)
 	default:
 		return p
 	}
@@ -194,8 +188,6 @@ func attachHTTPRetry(p modelcall.Provider, policy providerretry.ProviderHTTPRetr
 	case *bedrockprovider.Provider:
 		return t.WithHTTPRetry(policy)
 	case *vertexexpressprovider.Provider:
-		return t.WithHTTPRetry(policy)
-	case *openaicompat.CloudflareProvider:
 		return t.WithHTTPRetry(policy)
 	default:
 		return p
@@ -224,8 +216,6 @@ func configureReasoningWire(p modelcall.Provider, style providerprofile.Reasonin
 	}
 	switch typed := p.(type) {
 	case *openaicompat.Provider:
-		typed.WithReasoningWire(style)
-	case *openaicompat.CloudflareProvider:
 		typed.WithReasoningWire(style)
 	default:
 		return fmt.Errorf("reasoning_wire is only supported by chat-completions transports")

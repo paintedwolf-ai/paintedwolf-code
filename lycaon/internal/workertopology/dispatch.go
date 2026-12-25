@@ -5,14 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-const heldJobCleanupTimeout = 5 * time.Second
 
 // DispatchUnit enqueues a unit's job held, admits its round and releases it. A
 // job whose dispatch fails before the release is canceled; one that cannot be
@@ -45,27 +43,22 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 	}
 	actor := coordinatorActorForSession(batchCopy.SessionID)
 	roundOp := workerrecords.Op{ID: "topology:" + batchID + ":round:" + unitID}
-	if _, err := r.Records.AdmitRound(ctx, actor, roundOp, unitCopy.WorkerID, workerrecords.RoundSpec{
-		JobID:           jobID,
-		ExecutionTarget: string(api.ExecutionTargetLocal),
+	admitted := false
+	if err := workerops.StartHeldJob(ctx, r.Queue, jobID, func() error {
+		_, err := r.Records.AdmitRound(ctx, actor, roundOp, unitCopy.WorkerID, workerrecords.RoundSpec{
+			JobID:           jobID,
+			ExecutionTarget: string(api.ExecutionTargetLocal),
+		})
+		admitted = err == nil
+		return err
 	}); err != nil {
-		return nil, errors.Join(err, r.cancelHeldJob(ctx, jobID))
-	}
-	if err := r.Queue.ReleaseAdmitted(ctx, jobID); err != nil {
-		cancelErr := r.cancelHeldJob(ctx, jobID)
-		if cancelErr != nil {
+		if admitted && errors.Is(err, workerops.ErrHeldJobLeft) {
 			r.recordDispatchedUnit(batchID, unitID, jobID)
 		}
-		return nil, errors.Join(err, cancelErr)
+		return nil, err
 	}
 	r.recordDispatchedUnit(batchID, unitID, jobID)
 	return r.GetUnit(ctx, batchID, unitID)
-}
-
-func (r *Runtime) cancelHeldJob(ctx context.Context, jobID string) error {
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), heldJobCleanupTimeout)
-	defer cancel()
-	return r.Queue.Cancel(cleanupCtx, jobID, nil)
 }
 
 func (r *Runtime) recordDispatchedUnit(batchID, unitID, jobID string) {

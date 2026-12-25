@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -141,7 +142,7 @@ func SyncTaskCheckpointToWorkspace(task *api.WorkerTask, roots []projectroot.Roo
 		return err
 	}
 	replaced := checkpointNonDirectoryEntries(manifest)
-	for _, entry := range manifest.Entries {
+	for _, entry := range manifest.EntriesInLandingOrder() {
 		if beneathCheckpointNonDirectory(entry.Path, replaced) {
 			continue
 		}
@@ -261,60 +262,39 @@ func applyManifestEntryToRoot(store *checkpoint.Store, rootDir string, entry che
 	}
 }
 
-// CheckpointKeepTargetResolutions builds ResolutionKeepTarget entries for any Stage-1 resolved
-// promote paths so Stage-2 checkpoint promotion preserves the bytes Stage-1 already wrote or kept.
-func CheckpointKeepTargetResolutions(task *api.WorkerTask, manifest checkpoint.Manifest, roots []projectroot.RootRef, resolvedPaths []string) map[layeredfs.QualifiedPath]checkpoint.ConflictResolution {
-	if len(resolvedPaths) == 0 {
+// CheckpointResolutions names the choices made for promote paths by the checkpoint paths they decide.
+func CheckpointResolutions(task *api.WorkerTask, manifest checkpoint.Manifest, roots []projectroot.RootRef, choices map[string]checkpoint.ConflictResolution) map[layeredfs.QualifiedPath]checkpoint.ConflictResolution {
+	if len(choices) == 0 {
 		return nil
 	}
-	resolvedSet := make(map[string]struct{}, len(resolvedPaths))
-	for _, p := range resolvedPaths {
-		clean := filepath.ToSlash(filepath.Clean(strings.TrimSpace(p)))
-		if clean != "" && clean != "." {
-			resolvedSet[clean] = struct{}{}
-		}
+	out := make(map[layeredfs.QualifiedPath]checkpoint.ConflictResolution, len(choices))
+	decide := func(path layeredfs.QualifiedPath, choice checkpoint.ConflictResolution) {
+		choice.Path = path
+		out[path] = choice
 	}
-	if len(resolvedSet) == 0 {
-		return nil
-	}
-	out := make(map[layeredfs.QualifiedPath]checkpoint.ConflictResolution, len(resolvedSet)*2)
-	add := func(qp layeredfs.QualifiedPath) {
-		if qp.Rel == "" || qp.Rel == "." {
-			return
-		}
-		out[qp] = checkpoint.ConflictResolution{
-			Path:   qp,
-			Choice: checkpoint.ResolutionKeepTarget,
-		}
-	}
+	left := maps.Clone(choices)
 	for _, entry := range manifest.Entries {
 		rel := QualifyCheckpointPath(entry.Path, roots)
-		if _, ok := resolvedSet[rel]; ok {
-			add(entry.Path)
-			continue
-		}
-		if _, ok := resolvedSet[entry.Path.Rel]; ok {
-			add(entry.Path)
+		if choice, chosen := choices[rel]; chosen {
+			decide(entry.Path, choice)
+			delete(left, rel)
 		}
 	}
+	// A stacked checkpoint also lands paths that only its ancestors changed.
 	primaryID, _ := taskPrimaryRoot(task, roots)
-	for rel := range resolvedSet {
-		if len(roots) > 0 {
-			if abs, rootRef, err := projectroot.ResolveAbs(roots, "", rel); err == nil {
-				cleanSub := filepath.ToSlash(filepath.Clean(projectroot.ScopeRel(rootRef, abs)))
-				add(layeredfs.QualifiedPath{RootID: rootRef.ID, Rel: cleanSub})
-				continue
-			}
-		}
-		if primaryID != "" {
-			add(layeredfs.QualifiedPath{RootID: primaryID, Rel: rel})
+	for rel, choice := range left {
+		if abs, root, err := projectroot.ResolveAbs(roots, "", rel); len(roots) > 0 && err == nil {
+			decide(layeredfs.QualifiedPath{RootID: root.ID, Rel: filepath.Clean(projectroot.ScopeRel(root, abs))}, choice)
+		} else if primaryID != "" {
+			decide(layeredfs.QualifiedPath{RootID: primaryID, Rel: filepath.FromSlash(rel)}, choice)
 		}
 	}
 	return out
 }
 
-// ApplyTaskCheckpoint joins checkpoint and Git ref effects to the promotion transaction.
-func ApplyTaskCheckpoint(ctx context.Context, txn *checkpoint.Transaction, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string, resolvedPaths ...string) error {
+// ApplyTaskCheckpoint joins checkpoint and Git ref effects to the promotion transaction, with the
+// choices made for its paths.
+func ApplyTaskCheckpoint(ctx context.Context, txn *checkpoint.Transaction, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string, choices map[string]checkpoint.ConflictResolution) error {
 	store, manifest, promoter, ok, err := NewTaskCheckpointPromoter(task, roots, checkpointID)
 	if err != nil || !ok {
 		return err
@@ -323,12 +303,11 @@ func ApplyTaskCheckpoint(ctx context.Context, txn *checkpoint.Transaction, task 
 	if rec, exists, lErr := store.LoadPromotionRecord(txID); lErr != nil || (exists && rec.State == checkpoint.PromotionStateApplied) {
 		return lErr
 	}
-	resolutions := CheckpointKeepTargetResolutions(task, manifest, roots, resolvedPaths)
 	cpPreview, err := promoter.Preview(ctx, checkpoint.PreviewRequest{
 		CheckpointID:      manifest.CheckpointID,
 		ExpectedWorkerID:  manifest.WorkerID,
 		ExpectedProjectID: task.ProjectID,
-		Resolutions:       resolutions,
+		Resolutions:       CheckpointResolutions(task, manifest, roots, choices),
 	})
 	if err != nil {
 		return errors.Join(err, txn.Rollback(context.WithoutCancel(ctx)))

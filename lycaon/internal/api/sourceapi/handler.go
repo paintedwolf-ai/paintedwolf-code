@@ -320,6 +320,9 @@ func New(responses *httpio.Responder, background *taskgroup.Group, operations Op
 	h.Editor.OnDocumentOpened = func(ctx context.Context, p *project.Project) {
 		h.Watch.ScheduleDegradedWatchRecovery(ctx, p)
 	}
+	if deps.ProjectViews != nil {
+		h.Editor.OnViewReplaced = newShownFiles(deps.EditorDocuments, deps.ProjectRegistry, deps.ProjectViews, background).refresh
+	}
 	h.Briefings = briefingadmin.New(responses, briefingadmin.Dependencies{EditorDocuments: deps.EditorDocuments, Briefings: deps.Briefings, ProjectRegistry: deps.ProjectRegistry, SessionStore: deps.SessionStore.Sessions, SourceLedger: deps.SourceLedger, WorkerWorkspaces: deps.WorkerWorkspaces})
 	return h
 }

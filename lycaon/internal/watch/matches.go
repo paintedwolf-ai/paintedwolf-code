@@ -17,13 +17,15 @@ import (
 
 // MatchInput describes one producer observation to record against a watch.
 type MatchInput struct {
-	Alternative           int
-	SourceKind            string
-	OccurrenceID          string
-	Outcome               awaitstore.Outcome
-	Evidence              map[string]any
-	RetainedRef           string
-	Restricted            bool
+	Alternative  int
+	SourceKind   string
+	OccurrenceID string
+	Outcome      awaitstore.Outcome
+	Evidence     map[string]any
+	RetainedRef  string
+	Restricted   bool
+	// SourceLost ends the watch with this match, which says why.
+	SourceLost            bool
 	ClaimPresentation     bool
 	ParentGenerationGuard *awaitstore.ParentGenerationGuard
 }
@@ -338,9 +340,12 @@ func insertMatchTx(ctx context.Context, tx *sql.Tx, watchID string, input MatchI
 	nextState := reg.Lifecycle.State
 	var nextOutcome any
 	var endedAt any
-	if !reg.Lifecycle.Repeat {
+	if input.SourceLost || !reg.Lifecycle.Repeat {
 		nextState = StateTerminal
 		nextOutcome = string(OutcomeCompleted)
+		if input.SourceLost {
+			nextOutcome = string(OutcomeSourceLost)
+		}
 		endedAt = nowStr
 	} else if reg.Lifecycle.Outcome != "" {
 		nextOutcome = string(reg.Lifecycle.Outcome)

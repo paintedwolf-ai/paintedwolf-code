@@ -59,14 +59,14 @@ func testBoundary(t *testing.T) *Boundary {
 }
 
 // A per-session profile source that tightens a base profile's scope must be
-// enforced at the path layer — AssertReadScope/AssertWriteScope/ExecMode — not
-// just in tool allow/deny.
+// enforced at the path layer — AssertReadScope/AssertWriteScope — not just in
+// tool allow/deny.
 func TestScopeChecksHonorSessionProfileSource(t *testing.T) {
 	root := t.TempDir()
 	b := testBoundary(t)
 	// Base "implement" has no read/write globs (unrestricted within root) and no
-	// command tool (ExecMode none). The session overlay narrows scope to src/**
-	// and grants command, so both the scope checks and ExecMode must change.
+	// command tool. The session overlay narrows scope to src/** and grants
+	// command, so both the scope checks and the tool check must change.
 	b.SetProfileSource(func(_ context.Context, sessionID string) []ToolProfile {
 		if sessionID != "s1" {
 			return nil
@@ -96,13 +96,11 @@ func TestScopeChecksHonorSessionProfileSource(t *testing.T) {
 	if err := b.AssertReadScope(session, root, "docs/readme.md", "implement"); err == nil {
 		t.Fatal("session overlay must refuse a read outside its narrowed scope")
 	}
-	// ExecMode reads the session-effective profile too: base lacks command, the
-	// overlay grants it.
-	if mode := b.ExecMode(base, "implement"); mode != ExecModeNone {
-		t.Fatalf("boot ExecMode = %v want none", mode)
+	if err := b.AssertToolAllowed(base, "implement", "command", ToolAccessProfile); err == nil {
+		t.Fatal("boot profile must refuse command")
 	}
-	if mode := b.ExecMode(session, "implement"); mode != ExecModeAllowlisted {
-		t.Fatalf("session overlay granted command, ExecMode = %v want allowlisted", mode)
+	if err := b.AssertToolAllowed(session, "implement", "command", ToolAccessProfile); err != nil {
+		t.Fatalf("session overlay must allow the command it grants: %v", err)
 	}
 }
 

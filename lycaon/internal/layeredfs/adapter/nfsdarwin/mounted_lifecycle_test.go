@@ -16,8 +16,10 @@ import (
 	"github.com/lycaon/lycaon/internal/fssync"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/nfsdarwin"
 	"github.com/lycaon/lycaon/internal/layeredfs/nfsserver"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/mappedfile"
 )
 
@@ -58,7 +60,7 @@ func TestOpenThenDeletedFileNeverReachesTheChangeSet(t *testing.T) {
 func TestReleaseKeepsAcknowledgedUnstableBytes(t *testing.T) {
 	v := prepareRealMount(t, nfsdarwin.Config{}, map[string]string{"f": "x"})
 	srv := v.adp.ServerForView(v.id)
-	conn, root := mountTestNFSConn(t, srv.Addr().String(), extraTestExport(t, srv, v.id), uint32(os.Getuid()), uint32(os.Getgid()))
+	conn, root := mountTestNFSConn(t, srv, extraTestExport(t, srv, v.id, uint32(os.Getuid()), uint32(os.Getgid())), uint32(os.Getuid()), uint32(os.Getgid()))
 	defer func() { _ = conn.Close() }()
 	fh := lookupTestNFSFile(t, conn, root, "f", uint32(os.Getuid()), uint32(os.Getgid()))
 	if st := sendTestNFSWrite(t, conn, fh, 0, []byte("held only by the server"), uint32(nfsserver.Unstable), uint32(os.Getuid()), uint32(os.Getgid())); st != 0 {
@@ -100,7 +102,7 @@ func TestMultipleRootsMountSeparatelyAndBarrierCoversBoth(t *testing.T) {
 	adp := nfsdarwin.New(nfsdarwin.Config{})
 	prep, err := adp.Prepare(t.Context(), adapter.PrepareRequest{
 		ViewID: "view-multi", BackingDir: filepath.Join(tmp, "backing"), RuntimeDir: filepath.Join(tmp, "runtime"),
-		QuiesceHook: nfsdarwin.NoopQuiesceHook, FlushClientHook: nfsdarwin.NoWritableMappingsFlushHook,
+		QuiesceHook: adaptertest.NoHook, FlushClientHook: adaptertest.NoHook,
 		Grants: []adapter.RootGrant{
 			{RootID: "first", Label: "first", SourcePath: a, IsPrimary: true},
 			{RootID: "second", Label: "second", SourcePath: b},
@@ -167,11 +169,12 @@ func TestReleaseNeverDeletesThroughAMountItDoesNotRecognize(t *testing.T) {
 	}
 	srv := other.adp.ServerForView(other.id)
 	facts, _ := other.adp.MountFactsForView(other.id)
-	exportPath := extraTestExport(t, srv, other.id)
+	exportPath := extraTestExport(t, srv, other.id, uint32(os.Getuid()), uint32(os.Getgid()))
 	out, err := exec.Command(nfsdarwin.DefaultMountNFSBin, "-o", facts.MountOptions, "127.0.0.1:"+exportPath, nested).CombinedOutput()
 	if err != nil {
 		t.Fatalf("foreign mount: %v (%s)", err, out)
 	}
+	testutil.FailErr(t, "activate foreign export", srv.ActivateExport(exportPath))
 	t.Cleanup(func() { _ = exec.Command(nfsdarwin.DefaultUmountBin, "-f", nested).Run() })
 	if _, err := v.adp.Release(t.Context(), v.id); err == nil {
 		t.Fatal("release removed a runtime dir with a live foreign mount below it")
@@ -393,7 +396,7 @@ func runOneSlotWorkflow() int {
 	adp := nfsdarwin.New(nfsdarwin.Config{})
 	prep, err := adp.Prepare(ctx, adapter.PrepareRequest{
 		ViewID: "view-one-slot", BackingDir: filepath.Join(tmp, "backing"), RuntimeDir: filepath.Join(tmp, "runtime"),
-		QuiesceHook: nfsdarwin.NoopQuiesceHook, FlushClientHook: nfsdarwin.NoWritableMappingsFlushHook,
+		QuiesceHook: adaptertest.NoHook, FlushClientHook: adaptertest.NoHook,
 		Grants: []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunk, IsPrimary: true}},
 	})
 	if err != nil {

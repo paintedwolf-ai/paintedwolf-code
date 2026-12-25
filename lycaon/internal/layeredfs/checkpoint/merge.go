@@ -22,6 +22,7 @@ const (
 	ConflictAddAddDifference  ConflictKind = "add_add_difference"
 	ConflictDirectoryReplaced ConflictKind = "directory_replacement_conflict"
 	ConflictTypeMismatch      ConflictKind = "type_mismatch"
+	ConflictSharedTarget      ConflictKind = "shared_target"
 )
 
 // ResolutionChoice identifies a supported manual resolution strategy for a PromotionConflict.
@@ -193,6 +194,32 @@ func newConflict(entry ManifestEntry, cur TargetObservation, kind ConflictKind, 
 		WorkerFinal:          entry.Final,
 		SupportedResolutions: defaultResolutions(),
 	}
+}
+
+type evaluatedEntry struct {
+	entry   ManifestEntry
+	current TargetObservation
+}
+
+// sharedTargetConflicts reports each path of a shared target once, naming a path it shares it with.
+func sharedTargetConflicts(shared []SharedTarget, evaluated map[layeredfs.QualifiedPath]evaluatedEntry) []PromotionConflict {
+	var conflicts []PromotionConflict
+	seen := map[layeredfs.QualifiedPath]bool{}
+	for _, target := range shared {
+		atFirst, atSecond := target.Messages(target.First.Rel, target.Second.Rel)
+		for path, message := range map[layeredfs.QualifiedPath]string{target.First: atFirst, target.Second: atSecond} {
+			if seen[path] {
+				continue
+			}
+			seen[path] = true
+			at := evaluated[path]
+			conflict := newConflict(at.entry, at.current, ConflictSharedTarget, message)
+			conflict.SupportedResolutions = []ResolutionChoice{ResolutionKeepTarget, ResolutionApplyWorker}
+			conflicts = append(conflicts, *conflict)
+		}
+	}
+	slices.SortFunc(conflicts, func(a, b PromotionConflict) int { return strings.Compare(pathKey(a.Path), pathKey(b.Path)) })
+	return conflicts
 }
 
 func containsBytesSlice(list [][]byte, candidate []byte) bool {

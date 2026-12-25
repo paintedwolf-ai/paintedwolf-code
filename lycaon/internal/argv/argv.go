@@ -11,9 +11,6 @@ import (
 // ShellSyntaxChars require quoting within a command stage.
 const ShellSyntaxChars = ";|&$`<>"
 
-// SubstitutionChars require shell expansion and are rejected.
-const SubstitutionChars = "$`"
-
 var (
 	// ErrCommandRequired reports a missing executable name.
 	ErrCommandRequired = errors.New("command name is required")

@@ -41,12 +41,7 @@ func RegisterRecoveryFacts(ctx context.Context, gc *oar.GuardContext) {
 		gc.Workers.ProfileMutationCapable = true
 	}
 	oar.RegisterRecoveryProvider(gc, oar.KeyOfferedTools, func(*oar.GuardContext) []string { return request.OfferedNames() })
-	observeCommandOp := func(target *oar.GuardContext) error {
-		target.ObserveCommandOperationReach()
-		return nil
-	}
-	gc.RegisterProvider(oar.KeyCommandOperationReachable.Name, observeCommandOp)
-	gc.RegisterProvider(oar.KeyAdmittedCommandForms.Name, observeCommandOp)
+	oar.RegisterCommandOperationProviders(gc)
 	oar.RegisterRecoveryProvider(gc, oar.KeyCommandExternalReachable, func(*oar.GuardContext) bool {
 		return request.Known() && request.ProgramMode("external", "dispatch")
 	})

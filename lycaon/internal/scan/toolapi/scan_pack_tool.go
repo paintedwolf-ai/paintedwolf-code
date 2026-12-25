@@ -82,7 +82,8 @@ func (v ResultViews) runScanPack(
 		}
 		return v.waitForScanPackReceipt(ctx, ids, scanPackWaitDuration(args["timeout_ms"]))
 	}
-	pass, err := requestScanPackPass(ctx, scannerReg, full, projectDir, categories, sessionID)
+	pass, err := requestScanPackPass(ctx, scannerReg, full, projectDir, categories,
+		scanbase.FullScanContext{SessionID: sessionID, ProjectID: strings.TrimSpace(tctx.Identity.ProjectID)})
 	if err != nil {
 		return "", err
 	}
@@ -181,7 +182,7 @@ func enqueuePathScanPack(ctx context.Context, coord scanbase.ScanCoordinator, sc
 }
 
 // requestScanPackPass asks the cadence for a full pass by every selected scanner of the categories.
-func requestScanPackPass(ctx context.Context, scannerReg scanbase.CodeScannerRegistry, full scanbase.FullScanRequester, projectDir string, categories []api.ScanCategory, sessionID string) (scanbase.FullPass, error) {
+func requestScanPackPass(ctx context.Context, scannerReg scanbase.CodeScannerRegistry, full scanbase.FullScanRequester, projectDir string, categories []api.ScanCategory, bind scanbase.FullScanContext) (scanbase.FullPass, error) {
 	scanners := scanbase.ListSelectedScanners(ctx, scannerReg, projectDir, categories...)
 	if len(scanners) == 0 {
 		return scanbase.FullPass{}, fmt.Errorf("%w %v", scancatalog.ErrNoScannerForCategories, categories)
@@ -190,5 +191,5 @@ func requestScanPackPass(ctx context.Context, scannerReg scanbase.CodeScannerReg
 	for _, meta := range scanners {
 		scannerIDs = append(scannerIDs, meta.ID)
 	}
-	return full.RequestFull(ctx, projectDir, scannerIDs, api.ScanTriggerScanPack, scanbase.FullScanContext{SessionID: sessionID})
+	return full.RequestFull(ctx, projectDir, scannerIDs, api.ScanTriggerScanPack, bind)
 }

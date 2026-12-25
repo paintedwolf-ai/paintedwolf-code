@@ -36,9 +36,7 @@ func TestWriteReportsDeclaredEditorConfigMismatchWithoutRewriting(t *testing.T) 
 	tctx := nativefixture.Context(dir)
 	tctx.Effects.Out = &tools.ToolInvocationOut{}
 	content := "def f():\n    x = 1\n\t\n    return x\n"
-	_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Run(context.Background(), map[string]any{
-		"path": "app.py", "content": content,
-	}, tctx)
+	_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Apply(context.Background(), WriteInput{Path: "app.py", Content: content}, tctx)
 	testutil.FailErr(t, "write", err)
 
 	raw, err := os.ReadFile(filepath.Join(dir, "app.py"))
@@ -65,7 +63,7 @@ func TestWriteReportsOnlyLinesItChanged(t *testing.T) {
 
 	clean := nativefixture.Context(dir)
 	clean.Effects.Out = &tools.ToolInvocationOut{}
-	_, err := edit.Run(context.Background(), map[string]any{"path": "a.txt", "content": "old  \nkept\n"}, clean)
+	_, err := edit.Apply(context.Background(), WriteInput{Path: "a.txt", Content: "old  \nkept\n"}, clean)
 	testutil.FailErr(t, "clean edit", err)
 	if clean.Effects.Out.Facts.HasCode(policycode.EditorconfigMismatch) {
 		t.Fatalf("trailing whitespace the edit left alone was attributed to it: %+v", clean.Effects.Out.Facts)
@@ -73,7 +71,7 @@ func TestWriteReportsOnlyLinesItChanged(t *testing.T) {
 
 	dirty := nativefixture.Context(dir)
 	dirty.Effects.Out = &tools.ToolInvocationOut{}
-	_, err = edit.Run(context.Background(), map[string]any{"path": "a.txt", "content": "old  \nkept \n"}, dirty)
+	_, err = edit.Apply(context.Background(), WriteInput{Path: "a.txt", Content: "old  \nkept \n"}, dirty)
 	testutil.FailErr(t, "dirty edit", err)
 	if got := mismatchDetails(t, dirty.Effects.Out)["editorconfig_lines"]; got != "a.txt:2 trim_trailing_whitespace" {
 		t.Fatalf("lines = %v", got)
@@ -84,9 +82,7 @@ func TestWriteWithoutEditorConfigReportsNothing(t *testing.T) {
 	dir := t.TempDir()
 	tctx := nativefixture.Context(dir)
 	tctx.Effects.Out = &tools.ToolInvocationOut{}
-	_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Run(context.Background(), map[string]any{
-		"path": "notes.md", "content": "line with hard break  \n\t\n",
-	}, tctx)
+	_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Apply(context.Background(), WriteInput{Path: "notes.md", Content: "line with hard break  \n\t\n"}, tctx)
 	testutil.FailErr(t, "write", err)
 	if tctx.Effects.Out.Facts.HasCode(policycode.EditorconfigMismatch) {
 		t.Fatalf("no rule is declared, so nothing may be reported: %+v", tctx.Effects.Out.Facts)
@@ -102,9 +98,7 @@ func TestOpenDocumentEditLeavesLineEndingsToTheDocument(t *testing.T) {
 	docs := &fakeEditorDocuments{docs: map[string]*tools.EditorDocumentText{"r1/a.go": openDoc("doc-a", "package draft\n", true)}}
 	tctx := editorCtx(dir, docs)
 	tctx.Effects.Out = &tools.ToolInvocationOut{}
-	_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Run(context.Background(), map[string]any{
-		"path": "a.go", "content": "package agent \n",
-	}, tctx)
+	_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Apply(context.Background(), WriteInput{Path: "a.go", Content: "package agent \n"}, tctx)
 	testutil.FailErr(t, "edit", err)
 	got := mismatchDetails(t, tctx.Effects.Out)
 	if rules := got["editorconfig_rules"]; !reflect.DeepEqual(rules, []string{"trim_trailing_whitespace"}) {

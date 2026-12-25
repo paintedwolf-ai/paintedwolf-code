@@ -49,13 +49,8 @@ func (tx *promoteTransaction) apply(ctx context.Context, promote PromoteRoots, t
 	if len(tx.plans) == 0 {
 		return nil
 	}
-	for _, plan := range tx.plans {
-		if err := context.Cause(ctx); err != nil {
-			return errors.Join(err, tx.txn.Rollback(context.WithoutCancel(ctx)))
-		}
-		if err := verifyPromoteOriginal(promote, task, plan); err != nil {
-			return errors.Join(err, tx.txn.Rollback(context.WithoutCancel(ctx)))
-		}
+	if err := verifyPromoteOriginals(ctx, promote, task, tx.plans); err != nil {
+		return errors.Join(err, tx.txn.Rollback(context.WithoutCancel(ctx)))
 	}
 	roots, changes, err := promoteChanges(promote, task, tx.plans)
 	if err != nil {
@@ -69,6 +64,9 @@ func promoteChanges(promote PromoteRoots, task *api.WorkerTask, plans []promoteM
 	roots := map[string]string{}
 	changes := make([]checkpoint.PlannedChange, 0, len(plans))
 	for _, plan := range plans {
+		if plan.notFile {
+			return nil, nil, fmt.Errorf("%q is a folder or a link, which this result cannot land by a choice", plan.path)
+		}
 		path, rootDir, err := promote.qualifiedTarget(task, plan.path)
 		if err != nil {
 			return nil, nil, err
@@ -105,6 +103,22 @@ func (p PromoteRoots) qualifiedTarget(task *api.WorkerTask, path string) (layere
 		return layeredfs.QualifiedPath{}, "", err
 	}
 	return layeredfs.QualifiedPath{RootID: "promote-" + contentSHA256([]byte(rootDir))[:12], Rel: filepath.FromSlash(id.ScopeRel)}, rootDir, nil
+}
+
+// verifyPromoteOriginals refuses plans whose project file is not the one they were made from.
+func verifyPromoteOriginals(ctx context.Context, promote PromoteRoots, task *api.WorkerTask, plans []promoteMutation) error {
+	for _, plan := range plans {
+		if err := context.Cause(ctx); err != nil {
+			return err
+		}
+		if plan.notFile {
+			continue
+		}
+		if err := verifyPromoteOriginal(promote, task, plan); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func verifyPromoteOriginal(promote PromoteRoots, task *api.WorkerTask, plan promoteMutation) error {

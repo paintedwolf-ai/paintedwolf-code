@@ -237,3 +237,103 @@ digest_release_lock() {
             report = json.loads(Path(result["report"]).read_text())
             self.assertEqual(report["packages"], {package: "pass"})
         self.assertNotEqual(receipts["fixture/good"]["batch_id"], receipts["fixture/shared"]["batch_id"])
+
+    def _install_testutil_wait_fixture(self):
+        helpers = self.repo / "lycaon" / "testutil"
+        helpers.mkdir(exist_ok=True)
+        src = SCRIPT.parent.parent / "lycaon" / "internal" / "testutil"
+        for name in ("wait.go", "wait_report_unix.go"):
+            shutil.copy2(src / name, helpers / name)
+        (self.repo / "lycaon" / "good" / "fixture_test.go").write_text('''package good
+
+import (
+	"os"
+	"testing"
+
+	"fixture/testutil"
+)
+
+func TestFixture(t *testing.T) {
+	t.Run("secretwordcanary", func(t *testing.T) {
+		defer testutil.TrackWaitPhase(t, "session idle disposition", testutil.WaitPhaseSessionIdlePublication)()
+		defer testutil.TrackWaitPhase(t, "source watch recovery", testutil.WaitPhaseSourceWatchRecoveryAfterSeed)()
+		testutil.WaitFor(t, "secretwordcanary", func() bool {
+			_, err := os.Stat(os.Getenv("FIXTURE_RELEASE"))
+			return err == nil
+		})
+	})
+}
+''')
+
+    def test_live_wait_advisory_surfaces_in_test_status_before_receipt_and_clears_on_pass(self):
+        self._install_testutil_wait_fixture()
+        env = {**self.env, "PW_TEST_HEALTH_QUIET_SECONDS": "0.02", "PW_TEST_HEALTH_SAMPLE_SECONDS": "0.005"}
+        run = self.start("test:digest", "--", "./good", env=env)
+        self.queued(1)
+        self.queue.resume()
+
+        def observed_advisory():
+            status = batch.status_details(self.queue)
+            for entry in status["runs"]:
+                if entry.get("kind") != "batch":
+                    continue
+                for item in entry.get("advisories", []):
+                    if item.get("code") == "long_lived_wait":
+                        steps = {w.get("step") for w in item.get("waits", [])}
+                        if {"session_idle_publication", "source_watch_recovery_after_resync"}.issubset(steps):
+                            return status, entry, item
+            return None
+
+        self.await_condition(lambda: observed_advisory() is not None, run)
+        status, entry, advisory = observed_advisory()
+        directory = Path(entry["directory"])
+        # Surfaced live before the stage finishes or writes a final receipt.
+        self.assertFalse((directory / "stage-001.json").exists())
+        waits = advisory["waits"]
+        for expected_phase in ("session_idle_publication", "source_watch_recovery_after_resync"):
+            self.assertTrue(any(
+                w["package"] == "fixture/good" and w["stage"] == "stage-001"
+                and w["test"] == "TestFixture" and w["step"] == expected_phase
+                and w["workers"] >= 1
+                for w in waits
+            ), waits)
+        stage_progress = entry["progress"]["stages"]["stage-001"]["wait_advisories"]
+        self.assertTrue(stage_progress)
+        batch_log = (directory / "batch.log").read_text(errors="replace")
+        self.assertIn("wait advisory: fixture/good TestFixture: session_idle_publication", batch_log)
+        self.assertIn("wait advisory: fixture/good TestFixture: source_watch_recovery_after_resync", batch_log)
+        # Identifier-shaped secret in dynamic subtest and free-form wait description never reaches status, logs, or artifacts.
+        sentinel = "secretwordcanary"
+        self.assertNotIn(sentinel, json.dumps(status))
+        self.assertNotIn(sentinel, batch_log)
+        self.assertNotIn(sentinel, (directory / "progress.json").read_text(errors="replace"))
+        self.assertNotIn(sentinel, (directory / "stage-001-wait-advisories.jsonl").read_text(errors="replace"))
+
+        self.release.touch()
+        self.collect(run)
+        receipt = self.receipts()[0]
+        self.assertEqual(receipt["status"], "passed")
+        self.assertEqual(receipt["exit_code"], 0)
+        self.assertFalse((self.artifacts / "last-run" / "latest-go-failure").exists())
+
+    def test_live_wait_advisory_cancellation_cleans_up_without_blocking_settlement(self):
+        self._install_testutil_wait_fixture()
+        env = {**self.env, "PW_TEST_HEALTH_QUIET_SECONDS": "0.02", "PW_TEST_HEALTH_SAMPLE_SECONDS": "0.005"}
+        run = self.start("test:digest", "--", "./good", env=env)
+        self.queued(1)
+        self.queue.resume()
+
+        def has_advisory():
+            status = batch.status_details(self.queue)
+            return any(
+                item.get("code") == "long_lived_wait"
+                for entry in status["runs"] if entry.get("kind") == "batch"
+                for item in entry.get("advisories", [])
+            )
+
+        self.await_condition(has_advisory, run)
+        run.terminate()
+        self.collected.add(run)
+        run.communicate()
+        self.await_condition(lambda: not self.queue.status()["runs"])
+        self.assertEqual(self.queue.status()["capacity"]["reserved"], 0)

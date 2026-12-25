@@ -14,6 +14,11 @@ var ErrRowLimit = errors.New("SQLite result row limit")
 // values and bounds the variable-width bytes copied out by each Next call.
 func (c *conn) SetRawRowLimit(n int) { c.rowLimit = n }
 
+// SetStatementColumns registers a callback invoked with the executing prepared
+// statement's column-origin metadata when a query opens its result rows.
+// Pass nil after statement execution.
+func (c *conn) SetStatementColumns(fn func([]ColumnInfo)) { c.onColumns = fn }
+
 // SetStatementProgress joins the driver's cancellation hook on a dedicated
 // connection. Return true to interrupt. Pass nil after statement finalization.
 func (c *conn) SetStatementProgress(stop func() bool) {

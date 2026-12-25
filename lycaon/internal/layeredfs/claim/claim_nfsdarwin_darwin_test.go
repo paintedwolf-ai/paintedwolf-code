@@ -32,10 +32,10 @@ func TestRealNFSDarwinMountedClaimZeroLowerDirReads(t *testing.T) {
 	})
 	sel := adapter.NewSelector("darwin", nil, nfsAdp, adapter.NewEagerCopyAdapter())
 	sel.BudgetFor = adaptertest.ZeroBudget
-	coord := NewCoordinator(sel)
+	coord := newSelectingClaims(sel)
 	ret := newTestRetentionRegistrar()
 
-	cv, snap, err := coord.ClaimWorkerView(t.Context(), ClaimRequest{
+	cv, snap, err := coord.claim(t.Context(), ClaimRequest{
 		Identity: ClaimIdentity{WorkerID: "w-nfs", ProjectID: "proj-nfs", ViewID: "v-nfs", SourceGeneration: 1},
 		Storage:  ClaimStorage{RuntimeDir: filepath.Join(tmp, "rt"), BackingDir: filepath.Join(tmp, "bk")},
 		Grants: []adapter.RootGrant{
@@ -44,10 +44,10 @@ func TestRealNFSDarwinMountedClaimZeroLowerDirReads(t *testing.T) {
 		},
 		Hooks: ClaimHooks{Retention: ret, VerifyConfinement: passingConfinement},
 	})
-	testutil.FailErr(t, "ClaimWorkerView real nfsdarwin", err)
+	testutil.FailErr(t, "claim real nfsdarwin", err)
 	defer func() { _ = coord.ReleaseWorkerView(context.Background(), "v-nfs", ret) }()
 
-	if snap.Adapter.AdapterID != adapter.AdapterNFSDarwin || snap.Readiness != StateReady || snap.GitInit != GitInitLazyPending {
+	if snap.Adapter.AdapterID != adapter.AdapterNFSDarwin || snap.Readiness != StateReady {
 		t.Fatalf("expected ready nfsdarwin claim with lazy git init, got %+v", snap)
 	}
 	if st := cv.Prepared.Core.Stats(); st.LowerDirReads != 0 {

@@ -149,18 +149,6 @@ func (s *stubEditorDocs) ApplyAgentEdit(_ context.Context, _ string, edit tools.
 	return tools.EditorDocumentApplied{}, tools.ErrEditorDocumentMoved
 }
 
-func (s *stubEditorDocs) ApplyAgentEdits(ctx context.Context, projectID string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentApplied, error) {
-	out := make([]tools.EditorDocumentApplied, 0, len(edits))
-	for _, edit := range edits {
-		applied, err := s.ApplyAgentEdit(ctx, projectID, edit)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, applied)
-	}
-	return out, nil
-}
-
 func (s *stubEditorDocs) VisitUnsavedDocuments(context.Context, string, sourcebranch.ID, string, string, bool, func(tools.EditorDocumentState) error) error {
 	return nil
 }

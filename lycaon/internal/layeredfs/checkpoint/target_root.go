@@ -1,10 +1,11 @@
 package checkpoint
 
 import (
+	"errors"
 	"io/fs"
 	"os"
-	"sort"
 	"sync"
+	"syscall"
 )
 
 // A promotion's target root is often on a remote volume, where every operation is a round trip.
@@ -27,37 +28,6 @@ func (o *SourceOps) add(kind string) {
 	}
 	o.counts[kind]++
 	o.mu.Unlock()
-}
-
-// Counts returns the operations so far by kind.
-func (o *SourceOps) Counts() map[string]int64 {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	out := make(map[string]int64, len(o.counts))
-	for kind, n := range o.counts {
-		out[kind] = n
-	}
-	return out
-}
-
-// Total is every operation so far.
-func (o *SourceOps) Total() int64 {
-	var total int64
-	for _, n := range o.Counts() {
-		total += n
-	}
-	return total
-}
-
-// Kinds lists the kinds counted so far, for reporting.
-func (o *SourceOps) Kinds() []string {
-	counts := o.Counts()
-	kinds := make([]string, 0, len(counts))
-	for kind := range counts {
-		kinds = append(kinds, kind)
-	}
-	sort.Strings(kinds)
-	return kinds
 }
 
 // targetRoot is an open target root whose operations are counted. A held root stays open for the
@@ -97,6 +67,23 @@ func (r *targetRoot) Open(name string) (*os.File, error) {
 func (r *targetRoot) OpenFile(name string, flag int, perm fs.FileMode) (*os.File, error) {
 	r.ops.add("open")
 	return r.root.OpenFile(name, flag, perm)
+}
+
+// names lists a folder. One that is absent or may not be listed has no names to tell.
+func (r *targetRoot) names(folder string) ([]string, error) {
+	dir, err := r.Open(folder)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.ENOTDIR) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer func() { _ = dir.Close() }()
+	names, err := dir.Readdirnames(-1)
+	if errors.Is(err, syscall.ENOTDIR) {
+		return nil, nil
+	}
+	return names, err
 }
 
 func (r *targetRoot) ReadFile(name string) ([]byte, error) {

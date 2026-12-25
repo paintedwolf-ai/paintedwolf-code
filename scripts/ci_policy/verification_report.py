@@ -98,6 +98,52 @@ def package_memory(root):
     return ranked, len(unavailable)
 
 
+def package_launch(root):
+    """Bounded package planning and launch attribution recorded in ci/timings.json."""
+    path = root / "ci" / "timings.json"
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    launch = data.get("launch") if isinstance(data, dict) else None
+    return launch if isinstance(launch, dict) else None
+
+
+def launch_summary_lines(launch):
+    if not isinstance(launch, dict):
+        return []
+    selected = launch.get("selected")
+    measured = launch.get("measured")
+    unmeasured = launch.get("unmeasured")
+    launched = launch.get("launched")
+    lines = ["#### Package launch", ""]
+    counts = []
+    if type(selected) is int and type(measured) is int and type(unmeasured) is int:
+        counts += [f"{selected} selected", f"{measured} measured", f"{unmeasured} unmeasured"]
+    else:
+        counts.append("plan unavailable")
+    if type(launched) is int:
+        counts.append(f"{launched} launched")
+    else:
+        counts.append("launch stream unavailable")
+    lines += [", ".join(counts) + ".", ""]
+    largest = launch.get("largest")
+    if isinstance(largest, dict) and isinstance(largest.get("package"), str):
+        planned = str(largest["planned_rank"]) if type(largest.get("planned_rank")) is int else "unavailable"
+        observed = str(largest["observed_rank"]) if type(largest.get("observed_rank")) is int else "unavailable"
+        offset_val = largest.get("start_offset")
+        offset = f"{offset_val:.3f}s" if type(offset_val) in (int, float) else "unavailable"
+        seconds_val = largest.get("seconds")
+        duration = f"{seconds_val:.3f}s" if type(seconds_val) in (int, float) else "unavailable"
+        lines += [
+            "| Largest package | Planned rank | Observed rank | Start offset | Duration |",
+            "|---|---:|---:|---:|---:|",
+            f"| `{largest['package']}` | {planned} | {observed} | {offset} | {duration} |",
+            "",
+        ]
+    return lines
+
+
 def memory_summary_lines(measured, unavailable_count, limit=TOP_MEMORY_PACKAGES):
     if not measured and not unavailable_count:
         return []
@@ -257,7 +303,7 @@ def _fallback_summary(max_bytes):
     return FALLBACK_SUMMARY if _utf8_len(FALLBACK_SUMMARY) <= max_bytes else ""
 
 
-def render_summary(status, record, found, measured, unavailable_count, max_bytes=STEP_SUMMARY_MAX_BYTES):
+def render_summary(status, record, found, measured, unavailable_count, launch=None, max_bytes=STEP_SUMMARY_MAX_BYTES):
     """Render a UTF-8 byte-bounded Markdown step summary from measured sections."""
     header = [f"### Verification: {status}", ""]
     if record:
@@ -267,13 +313,15 @@ def render_summary(status, record, found, measured, unavailable_count, max_bytes
             header += ["The task invocation did not return a verdict; inspect the retained evidence.", ""]
     else:
         header += ["No catalog task invocation was recorded; inspect the setup or custom job steps.", ""]
+    launch_section = launch_summary_lines(launch)
     memory_section = memory_summary_lines(measured, unavailable_count)
     artifact_footer = ["Receipts, stage logs, and available reports are retained with this job's artifacts.", ""]
     if _lines_bytes([*header, *artifact_footer]) > max_bytes:
         return _fallback_summary(max_bytes)
-    footer = [*memory_section, *artifact_footer] if (
-        memory_section and _lines_bytes([*header, *memory_section, *artifact_footer]) <= max_bytes
-    ) else artifact_footer
+    footer = list(artifact_footer)
+    for section in (memory_section, launch_section):
+        if section and _lines_bytes([*header, *section, *footer]) <= max_bytes:
+            footer = [*section, *footer]
     if not found:
         return "\n".join([*header, *footer])
     not_passed_header = ["#### Not passed", ""]
@@ -353,5 +401,6 @@ def report(status):
     for failure in found:
         print("\n".join([annotation(failure), *excerpt(failure), ""]), flush=True)
     measured, unavailable_count = package_memory(root)
+    launch = package_launch(root)
     append_summary(os.environ["GITHUB_STEP_SUMMARY"], lambda remaining: render_summary(
-        status, record, found, measured, unavailable_count, max_bytes=remaining))
+        status, record, found, measured, unavailable_count, launch=launch, max_bytes=remaining))

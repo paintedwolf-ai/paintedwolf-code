@@ -32,14 +32,14 @@ func TestSummarizeWireFitLandsUnderWireBudget(t *testing.T) {
 	writeWireFitFixture(t, dir)
 	ctx := context.Background()
 	tctx := nativefixture.Context(dir)
-	args := map[string]any{"path": "pkg/request_dispatch_pipeline.go", "task": "explain the dispatch pipeline"}
+	args := SummarizeRequest{Path: "pkg/request_dispatch_pipeline.go", Task: "explain the dispatch pipeline"}
 
 	caps := summarize.DefaultCaps()
 
 	offCaps := caps
 	offCaps.Pack.WireBudgetTokens = 0
 	offTool := &SummarizeTool{Boundary: nativefixture.Boundary(t), Caps: offCaps}
-	rawOff, err := offTool.Run(ctx, args, tctx)
+	rawOff, err := briefingJSON(ctx, offTool, args, tctx)
 	testutil.FailErr(t, "run without wire fit", err)
 	if got := caps.EstimateTokens(rawOff); got <= caps.Pack.WireBudgetTokens {
 		t.Fatalf("fixture too small: unfitted wire estimate %d ≤ wire budget %d", got, caps.Pack.WireBudgetTokens)
@@ -47,7 +47,7 @@ func TestSummarizeWireFitLandsUnderWireBudget(t *testing.T) {
 
 	var observed summarize.Result
 	tool := &SummarizeTool{Boundary: nativefixture.Boundary(t), Caps: caps, Observe: func(result summarize.Result) { observed = result }}
-	raw, err := tool.Run(ctx, args, tctx)
+	raw, err := briefingJSON(ctx, tool, args, tctx)
 	testutil.FailErr(t, "run with wire fit", err)
 	if got := caps.EstimateTokens(raw); got > caps.Pack.WireBudgetTokens {
 		t.Fatalf("wire estimate %d exceeds wire_budget_tokens %d — payload would spill at commit", got, caps.Pack.WireBudgetTokens)
@@ -76,7 +76,7 @@ func TestSummarizeDirectoryWireFitRetainsImplementingSource(t *testing.T) {
 	}
 	caps := summarize.DefaultCaps()
 	tool := &SummarizeTool{Boundary: nativefixture.Boundary(t), Caps: caps}
-	raw, err := tool.Run(context.Background(), map[string]any{"path": "pkg", "task": "explain service routing"}, nativefixture.Context(dir))
+	raw, err := briefingJSON(context.Background(), tool, SummarizeRequest{Task: "explain service routing", Path: "pkg"}, nativefixture.Context(dir))
 	testutil.FailErr(t, "run directory briefing through wire fit", err)
 	resp := decodeSummarizeResponse(t, raw)
 	if len(resp.Pack.Substance) == 0 || len(resp.Anchors) == 0 {
