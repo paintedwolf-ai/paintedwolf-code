@@ -76,6 +76,16 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 
 	sqlDB := testdbfixture.Open(t, "wiring.db")
 	testdbseed.InsertSession(t, sqlDB, "sess-coord", testdbseed.DefaultProjectID)
+	recStore := workerrecords.New(sqlDB)
+	w, err := recStore.CreateWorker(ctx, workerrecords.Actor{
+		SessionID: "sess-coord", Role: workerrecords.RoleCoordinator, PrincipalID: "sess-coord",
+	}, workerrecords.Op{ID: "create-w-stable"}, workerrecords.WorkerSpec{
+		Name: "alpha", AgentType: "implementer", ScopeMode: "write",
+	})
+	if err != nil {
+		t.Fatalf("CreateWorker: %v", err)
+	}
+	stableWorkerID := w.WorkerID
 
 	b := &serveBuilder{
 		sessions: &sessions.Runtime{
@@ -87,7 +97,7 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 			Snapshot: &board.SnapshotBuilder{
 				NamedWorkers: func(_ context.Context, _ string) ([]api.BoardWorker, error) {
 					return []api.BoardWorker{{
-						WorkerID:  "w-stable-1",
+						WorkerID:  stableWorkerID,
 						Name:      "alpha",
 						AgentType: "implementer",
 						State:     api.WorkerStateWorking,
@@ -98,7 +108,7 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 		},
 		workerRuntime: &workerruntime.Runtime{
 			Tasks:   &worker.TaskReads{},
-			Records: workerrecords.New(sqlDB),
+			Records: recStore,
 		},
 		workflows: &workflows.Runtime{
 			Resolver: workflowcatalog.Resolver{Overlay: reg},
@@ -200,7 +210,7 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 	}
 
 	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{coordProfile})
-	authReach, ok := boundary.RecordsReach(ctx, sess.ID, coordProfile.ID, authorizedDenied, nil, recordrelations.Topology{SessionID: sess.ID, ChildWorkerSessions: map[string]string{"w-stable-1": "sess-child"}})
+	authReach, ok := boundary.RecordsReach(ctx, sess.ID, coordProfile.ID, authorizedDenied, nil, recordrelations.Topology{SessionID: sess.ID, ChildWorkerSessions: map[string]string{stableWorkerID: "sess-child"}})
 	if !ok || !authReach.Kinds[recordrelations.CoordinationKind] {
 		t.Fatalf("authorized boundary.RecordsReach missing coordination kind: ok=%v reach=%+v", ok, authReach)
 	}
@@ -211,8 +221,8 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 	}
 	workerRow, err := authCur.Next()
 	_ = authCur.Close()
-	if err != nil || len(workerRow) != 1 || workerRow[0] != "w-stable-1" {
-		t.Fatalf("authorized SQL workers = (%v, %v), want ([w-stable-1], nil)", workerRow, err)
+	if err != nil || len(workerRow) != 1 || workerRow[0] != stableWorkerID {
+		t.Fatalf("authorized SQL workers = (%v, %v), want ([%s], nil)", workerRow, err, stableWorkerID)
 	}
 
 	// A denied coordination kind leaves CanOrient false and makes SQL refuse workers.
