@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -44,6 +45,29 @@ func (g *ProjectSurfaceGate) Dir(ctx context.Context, projectID, projectDir stri
 		return ""
 	}
 	return projectDir
+}
+
+// PrimaryDir returns the primary folder of projectID when the project's tree
+// settings apply, "" otherwise.
+func (g *ProjectSurfaceGate) PrimaryDir(ctx context.Context, projectID string) (string, error) {
+	if g == nil || g.Surfaces == nil || g.Projects == nil || g.Surface == "" {
+		return "", nil
+	}
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return "", nil
+	}
+	p, err := g.Projects.Get(ctx, projectID)
+	if err != nil {
+		return "", fmt.Errorf("read the project: %w", err)
+	}
+	if p == nil {
+		return "", fmt.Errorf("read the project: project %q not found", projectID)
+	}
+	if !g.Surfaces.Applies(g.Surface, *p) {
+		return "", nil
+	}
+	return project.PrimaryRootPath(p), nil
 }
 
 // AppliesPath resolves a path through its most specific project root.

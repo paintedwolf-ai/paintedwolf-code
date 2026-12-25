@@ -5,7 +5,10 @@ import type {
   ApprovalRuleScope,
   DetectionPackRejectCode,
 } from "../../api/types.ts";
-import { APPROVAL_EFFECT } from "../../api/vocab.generated.ts";
+import {
+  APPROVAL_EFFECT,
+  DETECTION_PACK_REJECT_CODE,
+} from "../../api/vocab.generated.ts";
 
 /** Per-action consequence copy lives in the registry. */
 
@@ -42,7 +45,8 @@ const DETECTION_PACK_REJECT_REASON = {
   project_unknown_id: "No pack with this id is installed on this device.",
   project_fields_forbidden:
     "A project may only turn a pack on, so a row may set id and nothing else. Turning a pack off is a device decision.",
-  project_unreadable: "The file could not be read, so none of it was applied.",
+  project_unreadable:
+    "The file could not be read, so every detection pack runs in this project until it is fixed.",
   duplicate_id: "This id appears more than once.",
   invalid_entry: "This row is not a valid pack entry.",
 } as const satisfies Record<DetectionPackRejectCode, string>;
@@ -125,10 +129,11 @@ export const DETECTIONS_COPY = {
   editHint:
     "Packs you add are copied into your configuration folder. Edit them there and reopen this tab to pick up changes. Packs from an extension are updated by updating that extension.",
 
-  rejectedHeading: "Ignored in this project",
+  rejectedHeading: "Detection packs not applied in this project",
   rejectedHint:
-    "This project's detection-packs.yaml asked for something we could not apply. These lines changed nothing — the packs above are what is actually running here.",
-  rejectedRowLabel: (id: string) => (id ? id : "A row with no id"),
+    "This project's detection-packs.yaml has parts we could not apply. Fix the file to change which packs run here.",
+  rejectedRowLabel: (id: string, code: DetectionPackRejectCode) =>
+    id || (code === DETECTION_PACK_REJECT_CODE.PROJECT_UNREADABLE ? "The whole file" : "A row with no id"),
   rejectedReason: (code: DetectionPackRejectCode): string =>
     Object.hasOwn(DETECTION_PACK_REJECT_REASON, code)
       ? DETECTION_PACK_REJECT_REASON[code]

@@ -28,6 +28,9 @@ func ExplainGate(base ApprovalExplanation, decision *gate.Decision) ApprovalExpl
 		base.IfWrong = "Effects on the far side of this channel are not recorded and cannot be shown to you afterwards."
 	case api.GateAuthorityMisuse:
 		base.What = withDetail(base.What, CitedValue(decision, "detection.rule"))
+		if fault := CitedValue(decision, gate.FactKeyDetectionFault); fault != "" {
+			base.What = withDetail(base.What, "every detection pack runs in this project because we "+fault)
+		}
 		base.IfWrong = authorityMisuseIfWrong(
 			gate.EffectLocation(CitedValue(decision, "effect.location")),
 			gate.EffectRecovery(CitedValue(decision, "effect.recovery")),

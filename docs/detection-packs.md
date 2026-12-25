@@ -82,9 +82,11 @@ Packs come bundled, from installed extensions, or imported into device configura
 - a rule id claimed twice inside one pack makes every definition inert, because nothing distinguishes the intended definition from the accident;
 - a pack cannot contribute files into another provider's pack.
 
-**A project may turn a pack on, never off.** `.paintedwolf/detection-packs.yaml` may enable a device-admitted pack; it cannot disable one or carry rule content. Enabling can only raise more asks, while disabling would let unread repository content decide which rules a person never sees fire. Only the device turns a pack off, in Settings. See [Project overlay](project-overlay.md#detection-packs--project-enable-only).
+**A project may turn a pack on, never off.** `.paintedwolf/detection-packs.yaml` may enable a device-admitted pack; it cannot disable one or carry rule content. Enabling can only raise more asks, while disabling would let unread repository content decide which rules a person never sees fire. Only the device turns a pack off, in Settings. Commands, tool calls, mediated connections and credential minting are matched with the packs that are on in the project they act for; work without a project uses the device's. See [Project overlay](project-overlay.md#detection-packs--project-enable-only).
 
 Content that is not running stays visible in Settings with its reason: unsupported syntax, a shadowed id, a parse failure, a pack turned off, or a rule disabled after it panicked during evaluation. Otherwise "not running" would be indistinguishable from "ran and found nothing." The same holds for the engine: when packs fail to load, the approval gate treats detection as an unreported fact rather than a clean result.
+
+**A project file that cannot be read counts as the strictest it could say.** The file can only turn on packs this device has, so while its choice is unknown every one of them runs in that project. A question still comes only where a rule matches. A card that comes only from this, and the project's Approvals page, name the file and the fault. The same holds for an entry that names no pack; any other entry that cannot be applied is named and leaves the rest of the file in force.
 
 Catalog reloads publish one complete generation; reloading rules never discards chat grants and quiets.
 

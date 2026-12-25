@@ -12,10 +12,14 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type countingMintSource struct{ calls atomic.Int32 }
+type countingMintSource struct {
+	calls   atomic.Int32
+	project atomic.Value
+}
 
-func (s *countingMintSource) MintedCredentialRule(hitl.ProposedAction) (hitl.DetectionMatch, bool) {
+func (s *countingMintSource) MintedCredentialRule(action hitl.ProposedAction) (hitl.DetectionMatch, bool) {
 	s.calls.Add(1)
+	s.project.Store(action.Scope.ProjectID)
 	return hitl.DetectionMatch{}, false
 }
 
@@ -31,7 +35,7 @@ func TestMintedCredentialObservationTracksReloads(t *testing.T) {
 		return nil
 	})
 	manager.SetRememberSecrets(func(string, []secretmatch.Remembered) { t.Error("unmatched output was remembered") })
-	session := &api.Session{ID: "session"}
+	session := &api.Session{ID: "session", ProjectID: "project"}
 	observe := func() { manager.ObserveMintedCredential(t.Context(), session, "command", nil, "output") }
 	first, second := &countingMintSource{}, &countingMintSource{}
 	published.Store(first)
@@ -42,6 +46,9 @@ func TestMintedCredentialObservationTracksReloads(t *testing.T) {
 	observe()
 	if first.calls.Load() != 1 || second.calls.Load() != 1 {
 		t.Fatalf("detector calls = %d, %d; want one per installed source", first.calls.Load(), second.calls.Load())
+	}
+	if first.project.Load() != "project" {
+		t.Errorf("the judged action names project %v", first.project.Load())
 	}
 	var workers sync.WaitGroup
 	workers.Go(func() {

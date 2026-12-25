@@ -168,3 +168,25 @@ func TestFilterPathsKeepsOnlyOwnedApprovedRoots(t *testing.T) {
 		t.Fatalf("FilterPaths = %v, want only %q", kept, outer)
 	}
 }
+
+func TestPrimaryDirReturnsProjectLookupErrors(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	on := trustProjectAt("on", dir, true)
+	on.Roots[0].IsPrimary = true
+	off := trustProjectAt("off", dir, false)
+	off.Roots[0].IsPrimary = true
+	gate := newPathGate(t, on, off)
+	if got, err := gate.PrimaryDir(t.Context(), ""); err != nil || got != "" {
+		t.Fatalf("empty projectID = (%q, %v), want (\"\", nil)", got, err)
+	}
+	if got, err := gate.PrimaryDir(t.Context(), "missing"); err == nil || got != "" {
+		t.Fatalf("missing project = (%q, %v), want lookup error", got, err)
+	}
+	if got, err := gate.PrimaryDir(t.Context(), "off"); err != nil || got != "" {
+		t.Fatalf("surface off = (%q, %v), want (\"\", nil)", got, err)
+	}
+	if got, err := gate.PrimaryDir(t.Context(), "on"); err != nil || got != dir {
+		t.Fatalf("surface on = (%q, %v), want (%q, nil)", got, err, dir)
+	}
+}

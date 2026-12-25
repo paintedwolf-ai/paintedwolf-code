@@ -624,13 +624,17 @@ func authorityMisuse(f Facts) (bool, []Fact, string) {
 	if !reaches && !f.Detection.Local {
 		return false, nil, ""
 	}
-	return true, []Fact{
+	facts := []Fact{
 		fact("detection.rule", firstNonEmpty(f.Detection.RuleTitle, f.Detection.RuleID), "detection_pack"),
 		fact("detection.pack", f.Detection.PackID, "detection_pack"),
 		fact(FactKeyEffectClass, detectionEffectClass(*f.Detection, reaches), "detection_pack"),
 		fact("effect.location", string(EffectLocationOf(reaches)), "detection_pack"),
 		fact("effect.recovery", string(EffectRecoveryOf(f.Detection.Unrecoverable)), "detection_pack"),
-	}, f.Detection.PackID + "/" + f.Detection.RuleID
+	}
+	if f.Detection.ProjectFault != "" {
+		facts = append(facts, fact(FactKeyDetectionFault, f.Detection.ProjectFault, "detection_pack"))
+	}
+	return true, facts, f.Detection.PackID + "/" + f.Detection.RuleID
 }
 
 // detectionEffectClass reports the boundary a match can reach.

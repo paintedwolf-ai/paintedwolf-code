@@ -211,6 +211,7 @@ func detectionFact(m hitl.DetectionMatch) *gate.Match {
 		External:      m.External || !m.Tagged,
 		Local:         m.Local,
 		Unrecoverable: m.Unrecoverable || !m.Tagged,
+		ProjectFault:  m.ProjectFault,
 	}
 }
 

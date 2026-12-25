@@ -43,7 +43,7 @@ func (b *Detections) installCredentialStores() error {
 			return bundled
 		}
 		merged := append([]string(nil), bundled...)
-		return append(merged, current.matcher.CredentialStorePaths()...)
+		return append(merged, current.credentialStorePaths...)
 	})
 	return nil
 }

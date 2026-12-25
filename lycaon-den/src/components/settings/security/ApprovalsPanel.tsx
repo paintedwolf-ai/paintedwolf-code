@@ -23,6 +23,7 @@ import { ProjectSettingsOverrideControl } from "../ProjectSettingsOverrideContro
 import { SettingsScopeLede } from "../SettingsScopeLede.tsx";
 import { SavedApprovalsPanel } from "./SavedApprovalsPanel.tsx";
 import { DetectionsPanel } from "./DetectionsPanel.tsx";
+import { ProjectDetectionsRejected } from "./ProjectDetectionsRejected.tsx";
 import { UnderlineTabs } from "../UnderlineTabs.tsx";
 import { followSettingRevealTab } from "../../../settings/settings-reveal.ts";
 import { settingAnchor, settingLabel } from "../../../settings/settings-registry.ts";
@@ -405,6 +406,9 @@ export function ApprovalsPanel(props: Props) {
             fallback={askEditors()}
           >
             {rejectedSection()}
+            <Show when={tab() === "ask" && props.projectId} keyed>
+              {(projectId) => <ProjectDetectionsRejected client={props.client} projectId={projectId} />}
+            </Show>
             <ProjectSettingsOverrideControl
               settingsPath={PROJECT_SETTINGS_OVERLAY_COPY.settingsPath.approvals}
               enabled={projectOverrideEnabled()}

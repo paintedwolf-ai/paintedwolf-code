@@ -144,6 +144,7 @@ type EgressDetectionCitation struct {
 	RuleID        string
 	RuleTitle     string
 	Level         string
+	ProjectFault  string
 	CorrelationID string
 }
 
@@ -154,6 +155,7 @@ type EgressDetectionObservation struct {
 	Image         string
 	CommandLine   string
 	SessionID     string
+	ProjectID     string
 	ActionID      string
 	Origin        string
 	DecisionStage string
@@ -682,7 +684,7 @@ func (b *egressBrokerT) ruleOrPosture(ctx context.Context, cmd EgressCommand, ep
 	if src, posture := currentEgressDetection(cmd); src != nil {
 		observation := EgressDetectionObservation{
 			Endpoint: ep, Image: cmd.Image, CommandLine: cmd.CommandLine,
-			SessionID: cmd.SessionID, ActionID: cmd.EffectActionID(),
+			SessionID: cmd.SessionID, ProjectID: cmd.ProjectID, ActionID: cmd.EffectActionID(),
 			Origin: origin, DecisionStage: "pre_dial",
 		}
 		if m, ok := src.Match(observation); ok && src.Escalates(m, posture) {

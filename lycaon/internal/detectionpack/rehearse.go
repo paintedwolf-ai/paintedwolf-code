@@ -166,38 +166,56 @@ const rehearsalPosture = gate.PostureStrict
 func ruleMatchesCase(p Pack, rule Rule, fixture FixtureCase, semantics *ActionSemanticsCatalog) bool {
 	solo := &Catalog{Packs: []Pack{{ID: p.ID, Enabled: true, Rules: []Rule{rule}}}}
 	if rule.Source == SourceEgressObserved {
-		hit, ok := NewEgressSource(NewMatcher(solo)).Match(EgressObservation{
-			DestinationHostname: fixture.Command,
-			DestinationPort:     443,
-			Transport:           "http_connect",
-			SessionID:           "rehearsal",
-			ActionID:            "rehearsal-action",
-		}, "", "")
+		hit, ok := NewEgressSource(NewMatcher(solo)).Match(fixture.Connection(), "", "")
 		return ok && hit.RuleID == rule.ID
 	}
-	tool := fixture.Tool
+	source := NewGateSource(NewMatcher(solo), semantics)
+	// Each rule rehearses through the path it takes. A mint rule carries an
+	// inert level and never reaches the ask path.
+	if EffectFromTags(rule.Tags).MintsCredential {
+		hit, ok := source.MintedCredentialRule(fixture.Action())
+		return ok && hit.RuleID == rule.ID
+	}
+	hit, ok := source.MatchAction(fixture.Action(), rehearsalPosture)
+	return ok && hit.RuleID == rule.ID
+}
+
+// Connection is the mediated connection an egress case stands for.
+func (c FixtureCase) Connection() EgressObservation {
+	return EgressObservation{
+		DestinationHostname: c.Command,
+		DestinationPort:     443,
+		Transport:           "http_connect",
+		SessionID:           "rehearsal",
+		ActionID:            "rehearsal-action",
+	}
+}
+
+// Action is the tool call a case stands for, as the approval gate sees it.
+func (c FixtureCase) Action() hitl.ProposedAction {
+	tool := c.Tool
 	if tool == "" {
 		tool = "command"
 	}
-	args := maps.Clone(fixture.Args)
+	args := maps.Clone(c.Args)
 	if args == nil {
 		args = map[string]any{}
 	}
-	if strings.TrimSpace(fixture.Command) != "" {
+	if strings.TrimSpace(c.Command) != "" {
 		if _, exists := args["command"]; !exists {
-			args["command"] = fixture.Command
+			args["command"] = c.Command
 		}
 	}
-	action := hitl.ProposedAction{
+	return hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{
 			Tool:     tool,
 			Args:     args,
-			Files:    fixture.TargetFiles,
+			Files:    c.TargetFiles,
 			ActionID: "rehearsal-action",
 		},
 		Resources: hitl.ActionResources{
-			ApprovalCategory: fixture.ApprovalCategory,
-			ApprovalSubject:  fixture.ApprovalSubject,
+			ApprovalCategory: c.ApprovalCategory,
+			ApprovalSubject:  c.ApprovalSubject,
 		},
 		Scope: hitl.ActionScope{
 			ProjectDir: "/tmp/proj",
@@ -211,15 +229,6 @@ func ruleMatchesCase(p Pack, rule Rule, fixture FixtureCase, semantics *ActionSe
 			},
 		},
 	}
-	source := NewGateSource(NewMatcher(solo), semantics)
-	// Each rule rehearses through the path it takes. A mint rule carries an
-	// inert level and never reaches the ask path.
-	if EffectFromTags(rule.Tags).MintsCredential {
-		hit, ok := source.MintedCredentialRule(action)
-		return ok && hit.RuleID == rule.ID
-	}
-	hit, ok := source.MatchAction(action, rehearsalPosture)
-	return ok && hit.RuleID == rule.ID
 }
 
 // anyRuleMatchesCase is the negative check: a case declared safe must be silent
