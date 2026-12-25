@@ -138,8 +138,8 @@ func mergeCommit(ctx context.Context, dir, source, message string) error {
 }
 
 func abortFailedMerge(ctx context.Context, dir string, mergeOut []byte) error {
-	conflictOut, _, _ := gitexec.Run(ctx, dir, []string{"diff", "--name-only", "--diff-filter=U"}, hermeticOpts(0))
-	paths := splitNonEmptyLines(string(conflictOut))
+	conflictOut, _, _ := gitexec.Run(ctx, dir, []string{"diff", "--name-only", "-z", "--diff-filter=U"}, hermeticOpts(0))
+	paths := strings.FieldsFunc(string(conflictOut), func(r rune) bool { return r == 0 })
 	abortOut, abortCode, abortErr := gitexec.Run(ctx, dir, []string{"merge", "--abort"}, hermeticOpts(0))
 	if abortErr != nil {
 		return fmt.Errorf("git merge failed: %s; merge --abort failed: %w",
@@ -207,7 +207,7 @@ func repoConfigFingerprint(ctx context.Context, toplevel string) (string, error)
 	if code != 0 {
 		return "", fmt.Errorf("git rev-parse --git-common-dir failed: %s", strings.TrimSpace(string(out)))
 	}
-	common := strings.TrimSpace(string(out))
+	common := gitLine(out)
 	if common == "" {
 		return "", fmt.Errorf("git rev-parse --git-common-dir returned empty")
 	}

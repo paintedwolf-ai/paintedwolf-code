@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -27,27 +28,13 @@ func runStash(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 	mut := p.mutations()
 	quiet := has(p.Argv, "-q")
 	switch sub {
-	case "apply", "drop":
+	case "apply", "drop", "pop":
 		id := firstOrDefault(rest, "stash@{0}")
 		res, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "stash", Action: sub, Ref: id, ReinstateIndex: has(p.Argv, "--index")})
-		if err == nil && !quiet && sub == "drop" && res.Status == git.OperationCompleted && strings.TrimSpace(res.Diagnostics) == "" {
-			_, _ = fmt.Fprintf(out, "Dropped %s (%s)\n", id, res.Before.Stash)
+		if (res.Attempted || err == nil) && (err != nil || !res.Status.Succeeded()) {
+			stateStash(tc, sub, res.Stash)
 		}
 		return settleOperate(ctx, p, res, out, stderr, quiet, err)
-	case "pop":
-		id := firstOrDefault(rest, "stash@{0}")
-		applied, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "stash", Action: "apply", Ref: id, ReinstateIndex: has(p.Argv, "--index")})
-		if err != nil || !applied.Status.Succeeded() {
-			return settleOperate(ctx, p, applied, out, stderr, quiet, err)
-		}
-		dropped, dropErr := mut.Operate(ctx, tc, git.OperationRequest{Kind: "stash", Action: "drop", Ref: id})
-		if dropErr != nil {
-			return settleGitError(dropErr, stderr, toolcontract.EffectCompleted)
-		}
-		if !quiet && strings.TrimSpace(dropped.Diagnostics) == "" {
-			_, _ = fmt.Fprintf(out, "Dropped %s (%s)\n", id, applied.Before.Stash)
-		}
-		return settleOperate(ctx, p, applied, out, stderr, quiet, nil)
 	default:
 		includeUntracked := has(p.Argv, "-u")
 		rawPaths := append(append([]string{}, rest...), after...)
@@ -71,6 +58,32 @@ func runStash(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 		}
 		return settleOperate(ctx, p, res, out, stderr, quiet, err)
 	}
+}
+
+// stateStash puts what an unfinished stash command did on the call's result.
+func stateStash(tc tools.ToolContext, action string, done git.StashResult) {
+	out := tc.Effects.Out
+	if out == nil {
+		return
+	}
+	var restore []string
+	for _, command := range done.StoreCommands() {
+		// The native stash command has no store action.
+		restore = append(restore, "external -- "+command)
+	}
+	out.Facts = out.Facts.WithFeedback(policycode.GitStashUnfinished, map[string]any{
+		"git_stash_unfinished":   true,
+		"git_stash_pop":          action == "pop",
+		"git_stash_drop":         action == "drop",
+		"git_stash_in_part":      done.Step == git.StashPartlyApplied,
+		"git_stash_applied":      action != "drop" && done.Step != git.StashUntouched && done.Step != git.StashPartlyApplied,
+		"git_stash_dropped":      done.Step == git.StashDropped,
+		"git_stash_still_listed": done.Step == git.StashStillListed,
+		"git_stash_drop_unknown": done.Step == git.StashDropUnknown,
+		"git_stash_put_back":     done.PutBack,
+		"git_stash_not_put_back": done.NotPutBack,
+		"git_stash_restore":      restore,
+	}, nil)
 }
 
 func runReset(ctx context.Context, p Prepared, tc tools.ToolContext, dir string, repo gitrepo.Repo, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {

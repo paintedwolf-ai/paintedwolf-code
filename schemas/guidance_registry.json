@@ -1107,7 +1107,7 @@
       "branch_instruction": "Keep the current repository state until the precondition is resolved.",
       "category": "recoverable",
       "emit": "guard:git_operation_precondition",
-      "summary": "{% if paintedwolf.git_addressed_session_required %}This Git operation requires the user-addressed session.{% else %}The repository does not satisfy this Git operation’s preconditions.{% endif %}"
+      "summary": "{% if paintedwolf.git_addressed_session_required %}This Git operation requires the user-addressed session.{% else %}{% if paintedwolf.git_linked_storage_missing %}This repository’s Git storage links to another Git directory that is missing or not a Git directory, so nothing was done.{% else %}{% if paintedwolf.git_storage_link_not_followed %}This repository’s Git storage contains a link that is not followed, so nothing was done. The cause names the link, then any parts that would have to link to the same Git directory as it does.{% else %}{% if paintedwolf.git_marks_of_another_bisect %}This checkout holds marks of a bisect that was not started here. A new bisect would overwrite them, so nothing was done.{% else %}The repository does not satisfy this Git operation’s preconditions.{% endif %}{% endif %}{% endif %}{% endif %}"
     },
     "GIT_PATH_DENIED": {
       "branch_instruction": "Branch on Code; fix args and retry once",
@@ -1174,6 +1174,12 @@
       "category": "recoverable",
       "emit": "guard:command_git_remote",
       "summary": "Painted Wolf Code could not mediate the SSH connection{% if paintedwolf.git_transport_command %} for `{{ paintedwolf.git_transport_command }}`{% endif %}{% if paintedwolf.git_transport_destination %} to `{{ paintedwolf.git_transport_destination }}`{% endif %} (exit {{ paintedwolf.git_transport_exit_code }})."
+    },
+    "GIT_STASH_UNFINISHED": {
+      "branch_instruction": "{% if paintedwolf.git_stash_applied %}Do not apply the stash again{% else %}Do not repeat the command unchanged{% endif %}",
+      "category": "informational",
+      "emit": "guard:git_stash_unfinished",
+      "summary": "{% if paintedwolf.git_stash_drop %}{% if paintedwolf.git_stash_dropped %}The stash entry was dropped{% if not paintedwolf.git_stash_put_back %}{% if not paintedwolf.git_stash_restore %}, but a later step failed{% endif %}{% endif %}.{% else %}{% if paintedwolf.git_stash_still_listed %}The stash entry is still listed.{% else %}{% if paintedwolf.git_stash_drop_unknown %}It is not known whether the stash entry was dropped.{% else %}The stash entry was not dropped.{% endif %}{% endif %}{% endif %}{% else %}{% if paintedwolf.git_stash_in_part %}The stash was not applied completely, and files may have changed. Its entry was not dropped.{% else %}{% if not paintedwolf.git_stash_applied %}The stash was not applied. Its entry was not dropped.{% else %}{% if paintedwolf.git_stash_dropped %}The stash was applied and its entry dropped{% if not paintedwolf.git_stash_put_back %}{% if not paintedwolf.git_stash_restore %}, but a later step failed{% endif %}{% endif %}.{% else %}{% if paintedwolf.git_stash_still_listed %}The stash was applied, and its entry is still listed.{% else %}{% if paintedwolf.git_stash_drop_unknown %}The stash was applied. It is not known whether its entry was dropped.{% else %}{% if paintedwolf.git_stash_pop %}The stash was applied. Its entry was not dropped.{% else %}The stash was applied, but a later step failed.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}"
     },
     "GREP_MATCH_BUDGET": {
       "branch_instruction": "{% if paintedwolf.grep_pattern_literal %}Search a narrower range of the input.{% else %}Use a fixed-string search (-F) when regular expressions are unnecessary.{% endif %}",

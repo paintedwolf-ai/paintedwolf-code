@@ -174,6 +174,31 @@ func TestBisectRefusesADirtyTreeAndRunsInAWorktree(t *testing.T) {
 	}
 }
 
+func TestBisectLeavesTheMarksOfAnotherBisect(t *testing.T) {
+	t.Parallel()
+	h := newBisectHarness(t)
+	h.git("update-ref", "refs/bisect/bad", "HEAD~2")
+	marks := h.git("for-each-ref", "refs/bisect/")
+	start := h.exec("git", "bisect", "start", "HEAD", "HEAD~11")
+	start.refused(t, "start over marks", "GIT_OPERATION_PRECONDITION")
+	if _, active := h.bisectFile("BISECT_START"); active || h.git("for-each-ref", "refs/bisect/") != marks {
+		t.Fatal("the refused start changed the marks or recorded a session")
+	}
+	reset := h.exec("git", "bisect", "reset")
+	testutil.FailErr(t, "clear marks", reset.err)
+	if left := h.git("for-each-ref", "refs/bisect/"); left != "" {
+		t.Fatalf("marks left = %q", left)
+	}
+	_, printed, _ := strings.Cut(reset.stdout, "(was ")
+	object, _, _ := strings.Cut(printed, ")")
+	h.git("update-ref", "refs/bisect/bad", object)
+	if again := h.git("for-each-ref", "refs/bisect/"); again != marks {
+		t.Fatalf("marks set again from %q = %q, want %q", reset.stdout, again, marks)
+	}
+	testutil.FailErr(t, "clear marks again", h.exec("git", "bisect", "reset").err)
+	testutil.FailErr(t, "start after reset", h.exec("git", "bisect", "start", "HEAD", "HEAD~11").err)
+}
+
 func TestBisectRunInterruptionLeavesARecordedSession(t *testing.T) {
 	t.Parallel()
 	h := newBisectHarness(t)

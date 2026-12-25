@@ -183,7 +183,7 @@ func reconcileGitRefAlternative(s *Store, ctx context.Context, reg Registration,
 	if !ok || grant.Path == "" {
 		return true, markSourceWatchUnavailable(s, ctx, reg)
 	}
-	oid, exists, err := git.ResolveFullRef(grant.Path, cond.Ref)
+	oid, exists, err := git.ResolveFullRef(ctx, grant.Path, cond.Ref)
 	if err != nil {
 		return true, markSourceWatchUnavailable(s, ctx, reg)
 	}

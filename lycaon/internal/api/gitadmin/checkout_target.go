@@ -350,6 +350,14 @@ func writeCheckoutMutationError(
 	fallbackMessage string,
 	err error,
 ) {
+	if !writeCheckoutGuardError(s, w, err) {
+		s.gitCommandFailed(w, r, fallbackCode, fallbackMessage, err)
+	}
+}
+
+// writeCheckoutGuardError answers an error of the checkout itself, before Git
+// changed anything. It reports whether err was one.
+func writeCheckoutGuardError(s *Handler, w http.ResponseWriter, err error) bool {
 	switch {
 	case errors.Is(err, worktrees.ErrCheckoutNotFound):
 		s.responses.Fail(w, wire.ApiErrorCodeWorktreeNotFound, WorktreeNotFoundMsg)
@@ -358,6 +366,7 @@ func writeCheckoutMutationError(
 	case errors.Is(err, git.ErrExpectedHeadMismatch):
 		s.responses.Fail(w, wire.ApiErrorCodeGitStateChanged, GitStateChangedMsg)
 	default:
-		s.gitCommandFailed(w, r, fallbackCode, fallbackMessage, err)
+		return false
 	}
+	return true
 }

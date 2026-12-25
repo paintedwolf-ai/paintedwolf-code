@@ -211,6 +211,7 @@ var (
 	GitSshTransportDialFailed                   = Code{"GIT_SSH_TRANSPORT_DIAL_FAILED", api.ToolResultUiVisibilityBenign}
 	GitSshTransportLeaseEnded                   = Code{"GIT_SSH_TRANSPORT_LEASE_ENDED", api.ToolResultUiVisibilityBenign}
 	GitSshTransportSetupFailed                  = Code{"GIT_SSH_TRANSPORT_SETUP_FAILED", api.ToolResultUiVisibilityBenign}
+	GitStashUnfinished                          = Code{"GIT_STASH_UNFINISHED", api.ToolResultUiVisibilityBenign}
 	GrepMatchBudget                             = Code{"GREP_MATCH_BUDGET", api.ToolResultUiVisibilityBenign}
 	GrepPathNotFound                            = Code{"GREP_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	GrepRegexInvalid                            = Code{"GREP_REGEX_INVALID", api.ToolResultUiVisibilityBenign}

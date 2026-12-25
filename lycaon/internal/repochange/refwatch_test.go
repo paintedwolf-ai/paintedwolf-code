@@ -176,3 +176,37 @@ func TestRefWatchEmitsForLinkedWorktreeCommonDirectory(t *testing.T) {
 		},
 	)
 }
+
+func TestRefWatchReportsWorktreesOfLinkedStorage(t *testing.T) {
+	t.Cleanup(func() { repochange.ResetDebouncerForTest(context.Background()) })
+	repochangetest.Acquire(t)
+
+	source, root := t.TempDir(), t.TempDir()
+	seedBareGitLayout(t, source)
+	shared, own := filepath.Join(source, ".git"), filepath.Join(root, ".git")
+	testutil.FailErr(t, "mkdir objects", os.MkdirAll(filepath.Join(shared, "objects"), 0o755))
+	worktrees := filepath.Join(own, "worktrees")
+	testutil.FailErr(t, "mkdir worktrees", os.MkdirAll(worktrees, 0o755))
+	testutil.FailErr(t, "write HEAD", os.WriteFile(filepath.Join(own, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644))
+	for _, name := range []string{"config", "info", "objects", "packed-refs", "refs"} {
+		testutil.FailErr(t, "link "+name, os.Symlink(filepath.Join(shared, name), filepath.Join(own, name)))
+	}
+
+	canonical := canonicalTestDir(t, root)
+	var headMoved atomic.Int32
+	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, event repochange.Event) {
+		if event.ProjectDir == canonical && event.Kind == repochange.HeadMoved {
+			headMoved.Add(1)
+		}
+	}))
+	ensureLiveRoot(t, root)
+	repochange.ResetDebouncerForTest(t.Context())
+	before := headMoved.Load()
+	testutil.FailErr(t, "register a worktree", os.Mkdir(filepath.Join(worktrees, "work"), 0o755))
+	waitForRefEvent(t, "the new worktree is reported", 15*time.Second,
+		func() bool { return headMoved.Load() > before },
+		func() string {
+			return fmt.Sprintf("before=%d headMoved=%d coverage=%+v", before, headMoved.Load(), repochange.Coverage(root))
+		},
+	)
+}

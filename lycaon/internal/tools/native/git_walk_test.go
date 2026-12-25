@@ -32,7 +32,7 @@ func (r walkGitReader) RefLogHead(ctx context.Context, path string, limit int) (
 	rows, err := r.manager.RefLogHead(ctx, path, limit)
 	out := make([]gitstate.RefLogEntry, len(rows))
 	for i, row := range rows {
-		out[i] = gitstate.RefLogEntry{Commit: row.Commit, Subject: row.Subject}
+		out[i] = gitstate.RefLogEntry{Commit: row.Commit, When: row.When, Subject: row.Subject}
 	}
 	return out, err
 }

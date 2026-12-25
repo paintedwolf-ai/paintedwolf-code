@@ -270,6 +270,19 @@ func (s *Handler) HandleGitCommit(w http.ResponseWriter, r *http.Request) {
 	httpio.WriteJSON(w, http.StatusOK, s.gitMutationResult(r.Context(), target.Repo, target.Checkout.ID))
 }
 
+// gitStashFailed says what of a stash action was done, so that nobody applies
+// an applied stash again.
+func (s *Handler) gitStashFailed(w http.ResponseWriter, r *http.Request, action string, res git.OperationResult, err error) {
+	if writeCheckoutGuardError(s, w, err) {
+		return
+	}
+	done := res.Stash
+	s.responses.Logger.WarnContext(r.Context(), "git stash failed", "action", action, "effect", res.Effect(), "result", done, "path", r.URL.Path, "err", err)
+	s.responses.FailDetails(w, wire.ApiErrorCodeGitStashFailed, map[string]any{
+		"action": action, "step": string(done.Step), "put_back": done.PutBack, "not_put_back": done.NotPutBack, "restore": strings.Join(done.StoreCommands(), "; "),
+	}, "Git could not finish the stash action.")
+}
+
 // HandleGitStash saves, applies, pops, or drops stash entries in the target checkout.
 func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
 	mgr := s.git
@@ -295,41 +308,22 @@ func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
 	switch action {
 	case "push":
 		if err := mgr.Stash(ctx, target.Repo.Toplevel, req.Message); err != nil {
-			s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitStashFailed, "Git could not stash the changes.", err)
+			s.gitStashFailed(w, r, action, git.OperationResult{}, err)
 			return
 		}
-	case "apply", "drop":
+	case "apply", "drop", "pop":
+		ref := strings.TrimSpace(req.Ref)
+		if ref == "" && action == "pop" {
+			ref = "stash@{0}"
+		}
 		res, err := mgr.Operate(ctx, target.Repo.Toplevel, git.OperationRequest{
 			Kind:           "stash",
 			Action:         action,
-			Ref:            strings.TrimSpace(req.Ref),
-			ReinstateIndex: req.ReinstateIndex,
-		})
-		if err != nil || res.Status == git.OperationFailed {
-			s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitStashFailed, "Git could not update the stash.", err)
-			return
-		}
-	case "pop":
-		ref := strings.TrimSpace(req.Ref)
-		if ref == "" {
-			ref = "stash@{0}"
-		}
-		applied, err := mgr.Operate(ctx, target.Repo.Toplevel, git.OperationRequest{
-			Kind:           "stash",
-			Action:         "apply",
 			Ref:            ref,
 			ReinstateIndex: req.ReinstateIndex,
 		})
-		if err != nil || applied.Status == git.OperationFailed {
-			s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitStashFailed, "Git could not pop the stash.", err)
-			return
-		}
-		if dropped, dErr := mgr.Operate(ctx, target.Repo.Toplevel, git.OperationRequest{
-			Kind:   "stash",
-			Action: "drop",
-			Ref:    ref,
-		}); dErr != nil || dropped.Status == git.OperationFailed {
-			s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitStashFailed, "Git applied the stash, then could not drop the stash entry.", dErr)
+		if err != nil || res.Status == git.OperationFailed {
+			s.gitStashFailed(w, r, action, res, err)
 			return
 		}
 	default:

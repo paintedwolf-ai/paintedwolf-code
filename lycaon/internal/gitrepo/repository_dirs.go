@@ -13,10 +13,10 @@ import (
 const maxAlternateDepth = 5
 
 // RepositoryDirs are the directories Git uses when it opens path as a
-// repository, symlinks resolved: own holds its git directory, the common
-// directory a linked worktree shares and the object store; shared holds every
-// alternate object store, which Git only reads. ok is false when path is
-// neither a work tree nor a bare repository.
+// repository, symlinks resolved: own holds its git directory, the registry
+// directory its commondir names, the common directory holding its storage, and
+// the object store; shared holds every alternate object store, which Git only
+// reads. ok is false when path is neither a work tree nor a bare repository.
 func RepositoryDirs(path string) (own, shared []string, ok bool) {
 	path = filepath.Clean(path)
 	gitDir := ""
@@ -33,17 +33,18 @@ func RepositoryDirs(path string) (own, shared []string, ok bool) {
 	if gitDir == "" {
 		return nil, nil, false
 	}
-	commonDir := readCommonDir(gitDir)
-	if commonDir == "" {
+	registryDir := readRegistryDir(gitDir)
+	if registryDir == "" {
 		return nil, nil, false
 	}
+	commonDir := SharedGitDir(registryDir)
 	add := func(list *[]string, dir string) {
 		if resolved, err := filepath.EvalSymlinks(dir); err == nil && !slices.Contains(own, resolved) && !slices.Contains(shared, resolved) {
 			*list = append(*list, resolved)
 		}
 	}
 	objects := filepath.Join(commonDir, "objects")
-	for _, dir := range []string{gitDir, commonDir, objects} {
+	for _, dir := range []string{gitDir, registryDir, commonDir, objects} {
 		add(&own, dir)
 	}
 	for _, alternate := range alternates(objects, 0) {
@@ -53,12 +54,14 @@ func RepositoryDirs(path string) (own, shared []string, ok bool) {
 }
 
 func isBareRepository(path string) bool {
-	for _, name := range []string{"HEAD", "objects", "refs"} {
+	for _, name := range []string{"objects", "refs"} {
 		if _, err := os.Stat(filepath.Join(path, name)); err != nil {
 			return false
 		}
 	}
-	return true
+	// HEAD can be a link that names a branch without leading to a file.
+	_, err := os.Lstat(filepath.Join(path, "HEAD"))
+	return err == nil
 }
 
 // alternates lists the object stores objects/info/alternates names, each

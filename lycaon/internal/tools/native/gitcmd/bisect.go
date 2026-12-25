@@ -163,19 +163,30 @@ func (b *bisect) start() (int, error) {
 	}
 	start := b.state.Start
 	if !b.state.Active {
+		marks, err := git.BisectMarks(b.ctx, b.root)
+		if err != nil {
+			return 0, err
+		}
+		if len(marks) > 0 {
+			refs := make([]string, len(marks))
+			for i, mark := range marks {
+				refs[i] = mark.Ref
+			}
+			return 0, preconditionReject(&git.OperationError{Reason: "marks_of_another_bisect", Paths: refs})
+		}
 		if start, err = git.BisectStart(b.ctx, b.root); err != nil {
 			return 0, err
 		}
 	}
 	if b.state.Active {
-		if err := git.ClearBisect(b.ctx, b.root); err != nil {
+		if _, err := git.ClearBisect(b.ctx, b.root); err != nil {
 			return 0, err
 		}
 	}
 	b.state = git.BisectState{Active: true, Start: start, New: terms[0], Old: terms[1]}
 	pathspec := ""
 	if len(names) > 0 {
-		pathspec = " " + git.QuoteBisectWords(append([]string{"--"}, names...))
+		pathspec = " " + git.QuoteWords(append([]string{"--"}, names...))
 	}
 	b.state.Names = pathspec
 	files := map[string]string{"BISECT_START": start + "\n", "BISECT_TERMS": terms[0] + "\n" + terms[1] + "\n", "BISECT_NAMES": pathspec + "\n", "BISECT_LOG": ""}
@@ -197,7 +208,7 @@ func (b *bisect) start() (int, error) {
 	}
 	log.WriteString("git bisect start")
 	if len(words) > 0 {
-		log.WriteString(" " + git.QuoteBisectWords(words))
+		log.WriteString(" " + git.QuoteWords(words))
 	}
 	log.WriteString("\n")
 	if err := git.WriteBisect(b.ctx, b.root, files, log.String(), refs); err != nil {
@@ -365,11 +376,24 @@ func (b *bisect) checkout(req git.OperationRequest) (int, error) {
 }
 
 // reset returns to the session's start, or to COMMIT, then clears the
-// session.
+// session. Without a session it clears marks that start would refuse, and names
+// their objects so that they can be set again.
 func (b *bisect) reset(commit string) (int, error) {
 	if !b.state.Active {
-		writeLine(b.out, "We are not bisecting.")
-		return 0, nil
+		marks, err := git.BisectMarks(b.ctx, b.root)
+		if err != nil {
+			return 0, err
+		}
+		if len(marks) == 0 || commit != "" {
+			writeLine(b.out, "We are not bisecting.")
+			return 0, nil
+		}
+		b.effects = true
+		deleted, err := git.ClearBisect(b.ctx, b.root)
+		for _, mark := range deleted {
+			fmt.Fprintf(b.out, "Deleted %s (was %s).\n", mark.Ref, mark.Object)
+		}
+		return 0, err
 	}
 	target := b.state.Start
 	if commit != "" {
@@ -383,7 +407,8 @@ func (b *bisect) reset(commit string) (int, error) {
 		return status, err
 	}
 	b.effects = true
-	return 0, git.ClearBisect(b.ctx, b.root)
+	_, err := git.ClearBisect(b.ctx, b.root)
+	return 0, err
 }
 
 func (b *bisect) log() (int, error) {
@@ -464,7 +489,7 @@ func (b *bisect) run(argv commandprogram.Fields) (toolcontract.ProducerResult, e
 		if err != nil {
 			return b.settle(0, err)
 		}
-		fmt.Fprintf(b.out, "running %s\n", git.QuoteBisectWords(words))
+		fmt.Fprintf(b.out, "running %s\n", git.QuoteWords(words))
 		result, err := b.p.nested.RunNested(b.ctx, b.p.request, argv, environment, commandprogram.Streams{Input: commandprogram.NullInput(), Output: b.out, Error: b.stderr})
 		if err == nil {
 			err = b.ctx.Err()
@@ -479,7 +504,7 @@ func (b *bisect) run(argv commandprogram.Fields) (toolcontract.ProducerResult, e
 		case result.Status == 125:
 			term = "skip"
 		case result.Status < 0 || result.Status >= 128:
-			writeLine(b.stderr, fmt.Sprintf("error: bisect run failed: exit code %d from %s is < 0 or >= 128", result.Status, git.QuoteBisectWords(words)))
+			writeLine(b.stderr, fmt.Sprintf("error: bisect run failed: exit code %d from %s is < 0 or >= 128", result.Status, git.QuoteWords(words)))
 			return b.settle(1, nil)
 		}
 		if err := b.record(term, head); err != nil {

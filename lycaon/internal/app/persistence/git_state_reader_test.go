@@ -3,10 +3,12 @@ package persistence
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
 
 func TestLedgerGitPositionDistinguishesAbsentUnbornCommittedAndBrokenRepositories(t *testing.T) {
@@ -27,8 +29,40 @@ func TestLedgerGitPositionDistinguishesAbsentUnbornCommittedAndBrokenRepositorie
 	if got := reader.HeadState(t.Context(), root); got.Repo != gitstate.RepoPresent || got.HeadCommit != commit || got.HeadRef != "main" {
 		t.Fatalf("committed repository position=%+v", got)
 	}
+	testutil.FailErr(t, "damage committed branch", os.WriteFile(filepath.Join(gitDir, "refs", "heads", "main"), []byte("damaged\n"), 0600))
+	if got := reader.HeadState(t.Context(), root); got.Repo != gitstate.RepoUnreadable {
+		t.Fatalf("a branch that cannot be read was reported as one without commits: %+v", got)
+	}
 	testutil.FailErr(t, "remove unreadable head", os.Remove(filepath.Join(gitDir, "HEAD")))
 	if got := reader.HeadState(t.Context(), root); got.Repo != gitstate.RepoUnreadable || got.HeadCommit != "" {
 		t.Fatalf("broken repository was reported absent or committed:%+v", got)
+	}
+}
+
+func TestLedgerGitPositionIsReadFromTables(t *testing.T) {
+	root := t.TempDir()
+	reader := gitStateReader{}
+	gittest.Run(t, root, "init", "--ref-format=reftable")
+	if got := reader.HeadState(t.Context(), root); got.Repo != gitstate.RepoPresent || got.HeadCommit != "" {
+		t.Fatalf("unborn repository position=%+v", got)
+	}
+	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(root, "a.txt"), []byte("one\n"), 0600))
+	gittest.CommitAll(t, root, "Initial")
+	want := strings.TrimSpace(gittest.Run(t, root, "rev-parse", "HEAD"))
+	if got := reader.HeadState(t.Context(), root); got.Repo != gitstate.RepoPresent || got.HeadCommit != want {
+		t.Fatalf("committed repository position=%+v, want %s", got, want)
+	}
+}
+
+func TestLedgerGitPositionIsReadInACheckoutWithLinkedStorage(t *testing.T) {
+	source, dir := t.TempDir(), filepath.Join(t.TempDir(), "workdir")
+	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(source, "a.txt"), []byte("one\n"), 0600))
+	gittest.InitCommit(t, source, "Initial")
+	gittest.NewWorkdir(t, source, dir)
+	gittest.Run(t, dir, "checkout", "-b", "other")
+	gittest.Run(t, dir, "commit", "--allow-empty", "-m", "Second")
+	want := strings.TrimSpace(gittest.Run(t, dir, "rev-parse", "HEAD"))
+	if got := (gitStateReader{}).HeadState(t.Context(), dir); got.Repo != gitstate.RepoPresent || got.HeadCommit != want || got.HeadRef != "other" {
+		t.Fatalf("position=%+v, want %s on other", got, want)
 	}
 }

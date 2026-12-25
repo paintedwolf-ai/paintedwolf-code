@@ -55,12 +55,12 @@ func (w *refObserver) arm(register func(string) addOutcome) {
 		repo.GitDir,
 		filepath.Join(repo.GitDir, "logs"),
 		filepath.Join(repo.CommonDir, "refs", "heads"),
-		filepath.Join(repo.CommonDir, "worktrees"),
+		repo.WorktreesDir(),
 	)
-	if entries, err := os.ReadDir(filepath.Join(repo.CommonDir, "worktrees")); err == nil {
+	if entries, err := os.ReadDir(repo.WorktreesDir()); err == nil {
 		for _, entry := range entries {
 			if entry.IsDir() {
-				dirs = append(dirs, filepath.Join(repo.CommonDir, "worktrees", entry.Name()))
+				dirs = append(dirs, filepath.Join(repo.WorktreesDir(), entry.Name()))
 			}
 		}
 	}
@@ -101,6 +101,7 @@ func (w *refObserver) discover() (gitrepo.Repo, bool) {
 	repo.Root = w.logical(repo.Root)
 	repo.GitDir = w.logical(repo.GitDir)
 	repo.CommonDir = w.logical(repo.CommonDir)
+	repo.RegistryDir = w.logical(repo.RegistryDir)
 	return repo, true
 }
 
@@ -262,7 +263,7 @@ func refStateFiles(repo gitrepo.Repo, branchDir func(string)) []string {
 			return nil
 		})
 	}
-	worktreesRoot := filepath.Join(repo.CommonDir, "worktrees")
+	worktreesRoot := repo.WorktreesDir()
 	if entries, err := os.ReadDir(worktreesRoot); err == nil {
 		if branchDir != nil {
 			branchDir(worktreesRoot)

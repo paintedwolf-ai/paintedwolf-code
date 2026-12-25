@@ -113,21 +113,21 @@ func (m *gitDiffStatusManager) StatusIgnored(ctx context.Context, projectDir str
 }
 
 func parseStatusBranchLine(rest string, status *GitStatus) {
-	rest = strings.TrimSpace(rest)
+	rest = strings.Trim(rest, gitSpace)
 	if r, ok := strings.CutPrefix(rest, "No commits yet on "); ok {
-		status.Branch = strings.TrimSpace(r)
+		status.Branch = r
 		return
 	}
 	tracking := ""
 	if idx := strings.Index(rest, "["); idx >= 0 {
 		tracking = strings.TrimSuffix(strings.TrimSpace(rest[idx+1:]), "]")
-		rest = strings.TrimSpace(rest[:idx])
+		rest = strings.Trim(rest[:idx], gitSpace)
 	}
 	if idx := strings.Index(rest, "..."); idx >= 0 {
-		status.Branch = strings.TrimSpace(rest[:idx])
-		status.Upstream = strings.TrimSpace(rest[idx+3:])
+		status.Branch = rest[:idx]
+		status.Upstream = rest[idx+3:]
 	} else {
-		status.Branch = strings.TrimSpace(rest)
+		status.Branch = rest
 	}
 	for _, part := range strings.Split(tracking, ",") {
 		part = strings.TrimSpace(part)
@@ -613,41 +613,7 @@ func (m *gitBranchManager) Branch(ctx context.Context, projectDir string) (strin
 	if code != 0 {
 		return "", fmt.Errorf("git branch failed: %s", strings.TrimSpace(string(out)))
 	}
-	return strings.TrimSpace(string(out)), nil
-}
-
-// AheadBehindCounts returns divergence from upstream.
-func (m *gitBranchManager) AheadBehindCounts(ctx context.Context, projectDir string) (ahead, behind int, upstream string, err error) {
-	ab, ferr := ReadAheadBehind(projectDir)
-	if ferr == nil && ab.Exact {
-		return ab.Ahead, ab.Behind, ab.Upstream, nil
-	}
-	dir, err := repositoryProjectDir(projectDir)
-	if err != nil {
-		return 0, 0, "", err
-	}
-	branch, err := m.Branch(ctx, dir)
-	if err != nil || branch == "" {
-		return 0, 0, ab.Upstream, err
-	}
-	up := "@{upstream}"
-	if ab.Upstream != "" {
-		up = strings.TrimPrefix(ab.Upstream, "refs/")
-	}
-	out, code, err := gitexec.Run(ctx, dir, []string{"rev-list", "--left-right", "--count", gitargv.EndOfOptions, branch + "..." + up}, hermeticOpts(0))
-	if err != nil {
-		return 0, 0, ab.Upstream, err
-	}
-	if code != 0 {
-		return 0, 0, ab.Upstream, fmt.Errorf("git rev-list failed: %s", strings.TrimSpace(string(out)))
-	}
-	fields := strings.Fields(strings.TrimSpace(string(out)))
-	if len(fields) != 2 {
-		return 0, 0, ab.Upstream, fmt.Errorf("unexpected rev-list output: %q", string(out))
-	}
-	ahead, _ = strconv.Atoi(fields[0])
-	behind, _ = strconv.Atoi(fields[1])
-	return ahead, behind, ab.Upstream, nil
+	return gitLine(out), nil
 }
 
 // CreateBranch creates and checks out a branch.

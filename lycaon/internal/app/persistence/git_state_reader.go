@@ -10,8 +10,8 @@ import (
 )
 
 // gitStateReader observes live repository positions for the source ledger's
-// transition minting: subprocess-free .git reads for position, the git engine
-// for the reflog.
+// transition minting: .git reads for position where they can tell, the git engine
+// otherwise and for the reflog.
 type gitStateReader struct {
 	mgr *git.Manager
 }
@@ -22,15 +22,12 @@ func (r gitStateReader) HeadState(ctx context.Context, rootAbs string) gitstate.
 	if _, ok := gitrepo.Discover(rootAbs); !ok {
 		return gitstate.State{Repo: gitstate.RepoAbsent}
 	}
-	head, err := git.ReadHeadSHA(rootAbs)
+	head, _, err := git.ResolveFullRef(ctx, rootAbs, "HEAD")
 	if err != nil {
-		// An unborn branch (init, no commits) still names itself: a repository
-		// with an empty position, not an unreadable one.
-		if branch, branchErr := git.ReadBranch(rootAbs); branchErr == nil {
-			return gitstate.State{Repo: gitstate.RepoPresent, HeadRef: branch}
-		}
-		return gitstate.State{Repo: gitstate.RepoUnreadable}
+		return gitstate.State{Repo: gitstate.RepoUnreadable, Reason: err.Error()}
 	}
+	// A branch without commits still names itself: a repository with an empty
+	// position, not an unreadable one.
 	branch, _ := git.ReadBranch(rootAbs)
 	return gitstate.State{Repo: gitstate.RepoPresent, HeadCommit: head, HeadRef: branch}
 }
@@ -42,7 +39,7 @@ func (r gitStateReader) RefLogHead(ctx context.Context, rootAbs string, limit in
 	}
 	out := make([]gitstate.RefLogEntry, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, gitstate.RefLogEntry{Commit: row.Commit, Subject: row.Subject})
+		out = append(out, gitstate.RefLogEntry{Commit: row.Commit, When: row.When, Subject: row.Subject})
 	}
 	return out, nil
 }
