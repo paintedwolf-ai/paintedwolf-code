@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -235,6 +236,10 @@ func (q replayMergeQueue) Get(jobID string) (*wire.WorkerTask, bool) {
 	}
 	cp := *q.task
 	return &cp, true
+}
+
+func (q replayMergeQueue) Lineage(context.Context, string, string) (*resultlineage.Lineage, error) {
+	return resultlineage.New([]resultlineage.Result{{JobID: q.task.ID, Status: q.task.MergeStatus}}, nil), nil
 }
 
 func (q replayMergeQueue) EnsureWorkerBranch(ctx context.Context, jobID string) (*wire.WorkerTask, *worker.BranchLease, worker.BranchEnsureReport, error) {

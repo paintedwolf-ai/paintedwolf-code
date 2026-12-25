@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -111,6 +112,10 @@ func TestMessageNavigationUsesWorkerTree(t *testing.T) {
 type navCountingBranches struct {
 	inner worker.WorkerBranches
 	calls atomic.Int32
+}
+
+func (c *navCountingBranches) Lineage(ctx context.Context, projectID, sessionID string) (*resultlineage.Lineage, error) {
+	return c.inner.Lineage(ctx, projectID, sessionID)
 }
 
 func (c *navCountingBranches) EnsureWorkerBranch(ctx context.Context, jobID string) (*wire.WorkerTask, *worker.BranchLease, worker.BranchEnsureReport, error) {
@@ -232,7 +237,7 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 
 	// 2. Evict worker tree with a retained checkpoint (cleared). Single-reference activation
 	// revalidates without persisting and reports workspace_cleared with zero rebuilds.
-	testutil.FailErr(t, "evict worker tree", workspace.EvictJobTree(t.Context(), branch))
+	testutil.FailErr(t, "evict worker tree", workspace.EvictJobTree(t.Context(), branch, nil))
 	testutil.FailErr(t, "write cleared checkpoint meta", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), workspace.JobMeta{
 		Roots:                     []workspace.JobMetaRoot{{ID: rootID, Label: proj.Roots[0].Label, Path: primary, IsPrimary: true}},
 		SnapshotComplete:          false,
@@ -257,7 +262,7 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 	}
 
 	// 3. Evicted unrecoverable workspace reports workspace_gone without falling back to project.
-	testutil.FailErr(t, "evict gone tree", workspace.EvictJobTree(t.Context(), goneBranch))
+	testutil.FailErr(t, "evict gone tree", workspace.EvictJobTree(t.Context(), goneBranch, nil))
 	p, err := srv.Sources.Workspace.ProjectRegistry.Get(t.Context(), proj.ID)
 	testutil.FailErr(t, "get project", err)
 	owner := people.Person{ID: sess.OwnerPersonID}

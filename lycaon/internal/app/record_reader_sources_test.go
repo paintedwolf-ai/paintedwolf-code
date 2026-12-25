@@ -93,6 +93,15 @@ func (p *workerPair) admitRound(t *testing.T, workerID, jobID string) {
 	testutil.FailErr(t, "AdmitRound "+jobID, err)
 }
 
+// endRound completes a running job and settles its round.
+func (p *workerPair) endRound(t *testing.T, sqlDB *db.Store, jobID, checkpointID string) {
+	t.Helper()
+	_, err := sqlDB.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, jobID)
+	testutil.FailErr(t, "complete "+jobID, err)
+	_, err = sqlDB.ExecContext(t.Context(), `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = ? WHERE job_id = ?`, recordsSeedTime, checkpointID, jobID)
+	testutil.FailErr(t, "settle round "+jobID, err)
+}
+
 // overlayFixture gives each worker one settled round with a result and one
 // without. The first worker's checkpoint is readable and the second's is not.
 type overlayFixture struct {
@@ -116,7 +125,7 @@ func newOverlayFixture(t *testing.T) *overlayFixture {
 	} {
 		_, err := sqlDB.ExecContext(t.Context(), `INSERT INTO worker_jobs (
 			id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, overlay_id, created_at
-		) VALUES (?, ?, 'sess-coord', ?, 'implementer', 'complete', 'p', 'b', ?, ?)`,
+		) VALUES (?, ?, 'sess-coord', ?, 'implementer', 'running', 'p', 'b', ?, ?)`,
 			job.id, testdbseed.DefaultProjectID, job.child, job.overlayID, recordsSeedTime)
 		testutil.FailErr(t, "insert job "+job.id, err)
 		if job.hasResult {
@@ -125,9 +134,7 @@ func newOverlayFixture(t *testing.T) *overlayFixture {
 			testutil.FailErr(t, "insert result "+job.overlayID, err)
 		}
 		f.admitRound(t, job.workerID, job.id)
-		_, err = sqlDB.ExecContext(t.Context(), `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = ? WHERE job_id = ?`,
-			recordsSeedTime, job.checkpointID, job.id)
-		testutil.FailErr(t, "settle round "+job.id, err)
+		f.endRound(t, sqlDB, job.id, job.checkpointID)
 	}
 	f.tasks = worker.NewSQLServices(sqlDB, 2).Tasks
 
@@ -490,7 +497,7 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 
 // boundWorkerFixture runs SQL as a worker through the readers and reach the
 // host binds. Each worker finished one job in a workspace with two visible roots
-// and one outside root.
+// and one outside root. The first worker's conversation is longer than a page.
 type boundWorkerFixture struct {
 	database *db.Store
 	*workerPair
@@ -520,8 +527,8 @@ func newBoundWorkerFixture(t *testing.T) *boundWorkerFixture {
 		"@hidden/secret.go",
 		filepath.Join(rootHidden, "secret_abs.go"),
 		"../escape.go",
-	})
-	f.finishJob(t, sqlDB, f.second, "job-2", "sess-child-2", []string{"peer/other.go"})
+	}, workerrecords.MaxPageMessages+5)
+	f.finishJob(t, sqlDB, f.second, "job-2", "sess-child-2", []string{"peer/other.go"}, 0)
 
 	findingsStore := findings.NewSQLStore(sqlDB)
 	_, err := findingsStore.Append(t.Context(), "sess-coord", "builder-a", "shared finding visible to team", "ref-1", "body")
@@ -546,7 +553,8 @@ func newBoundWorkerFixture(t *testing.T) *boundWorkerFixture {
 	return f
 }
 
-func (f *boundWorkerFixture) finishJob(t *testing.T, sqlDB *db.Store, workerID, jobID, childSessionID string, files []string) {
+// finishJob runs one round whose conversation is more messages longer than its first.
+func (f *boundWorkerFixture) finishJob(t *testing.T, sqlDB *db.Store, workerID, jobID, childSessionID string, files []string, more int) {
 	t.Helper()
 	filesJSON, err := json.Marshal(files)
 	testutil.FailErr(t, "marshal files", err)
@@ -558,11 +566,15 @@ func (f *boundWorkerFixture) finishJob(t *testing.T, sqlDB *db.Store, workerID, 
 	_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO worker_jobs (
 		id, project_id, parent_session_id, child_session_id, workspace_root_id,
 		agent_type, status, prompt, brief, files_json, result_json, created_at
-	) VALUES (?, ?, 'sess-coord', ?, 'root-a', 'implementer', 'complete', 'p', 'b', ?, ?, ?)`,
+	) VALUES (?, ?, 'sess-coord', ?, 'root-a', 'implementer', 'running', 'p', 'b', ?, ?, ?)`,
 		jobID, testdbseed.DefaultProjectID, childSessionID, string(filesJSON), string(resultJSON), recordsSeedTime)
 	testutil.FailErr(t, "insert job "+jobID, err)
 	f.admitRound(t, workerID, jobID)
 	f.message(t, workerID, "op-message-"+jobID, "round one of "+jobID)
+	for i := range more {
+		f.message(t, workerID, fmt.Sprintf("op-more-%s-%d", jobID, i), "more")
+	}
+	f.endRound(t, sqlDB, jobID, "")
 }
 
 func (f *boundWorkerFixture) message(t *testing.T, workerID, opID, body string) {
@@ -654,9 +666,6 @@ func TestWorkerPathsNameTheRootThatHoldsEachFile(t *testing.T) {
 
 func TestLongWorkerConversationKeepsItsFirstMessage(t *testing.T) {
 	f := newBoundWorkerFixture(t)
-	for i := range workerrecords.MaxPageMessages + 5 {
-		f.message(t, f.first, fmt.Sprintf("op-long-%d", i), "more")
-	}
 	_, history, err := f.host.recordReaders().newWorkerRosterSource(testdbseed.DefaultProjectID, "sess-coord").WorkerRounds(t.Context(), f.first)
 	if err != nil || len(history) != workerrecords.MaxPageMessages+6 || history[len(history)-1].Body != "round one of job-1" {
 		t.Fatalf("history has %d messages (%v), want every one back to the first", len(history), err)

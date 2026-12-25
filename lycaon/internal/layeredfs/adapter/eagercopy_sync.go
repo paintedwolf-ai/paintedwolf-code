@@ -93,7 +93,7 @@ type statVisit struct {
 }
 
 // walkRoot lists a root's candidates in walk order and its records with nothing on disk behind them.
-func (s *statCapture) walkRoot(ctx context.Context, rootID, workDir string) ([]statVisit, []statRecord, error) {
+func (s *statCapture) walkRoot(ctx context.Context, rootID, workDir string) ([]statVisit, []statRecord, map[layeredfs.QualifiedPath]struct{}, error) {
 	var visits []statVisit
 	seen := make(map[layeredfs.QualifiedPath]struct{})
 	err := filepath.WalkDir(workDir, func(p string, d fs.DirEntry, walkErr error) error {
@@ -130,7 +130,7 @@ func (s *statCapture) walkRoot(ctx context.Context, rootID, workDir string) ([]s
 		return s.noteVisit(&visits, qp, p, info)
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	var gone []statRecord
 	for qp, rec := range s.current {
@@ -148,7 +148,7 @@ func (s *statCapture) walkRoot(ctx context.Context, rootID, workDir string) ([]s
 		}
 		return gone[i].Rel > gone[j].Rel
 	})
-	return visits, gone, nil
+	return visits, gone, seen, nil
 }
 
 func (s *statCapture) noteVisit(visits *[]statVisit, qp layeredfs.QualifiedPath, p string, info fs.FileInfo) error {
@@ -165,7 +165,7 @@ func (s *statCapture) capture(ctx context.Context, view *PreparedView) error {
 	defer func() { s.stats.ContentBytesRead = s.meter.read.Load() - before }()
 	startedNS := time.Now().UnixNano()
 	for _, r := range view.Roots {
-		visits, gone, err := s.walkRoot(ctx, r.RootID, r.WorkspacePath)
+		visits, gone, seen, err := s.walkRoot(ctx, r.RootID, r.WorkspacePath)
 		if err != nil {
 			return err
 		}
@@ -173,6 +173,9 @@ func (s *statCapture) capture(ctx context.Context, view *PreparedView) error {
 			if err := s.removeEntry(ctx, view.Core, rec); err != nil {
 				return err
 			}
+		}
+		if err := s.reconcileCoreEntries(view.Core, r.RootID, r.WorkspacePath, seen, &visits); err != nil {
+			return err
 		}
 		for _, v := range visits {
 			if err := ctx.Err(); err != nil {
@@ -183,6 +186,97 @@ func (s *statCapture) capture(ctx context.Context, view *PreparedView) error {
 			}
 		}
 	}
+	return nil
+}
+
+// reconcileCoreEntries aligns Core's private entries (such as those applied
+// during checkpoint reconstruction before any stat scan) with disk: unlinks
+// private entries absent from disk or of another kind there, and forces a visit
+// for any path on disk that Core then holds nothing for.
+func (s *statCapture) reconcileCoreEntries(core *layeredfs.Core, rootID, workDir string, seen map[layeredfs.QualifiedPath]struct{}, visits *[]statVisit) error {
+	if core == nil {
+		return nil
+	}
+	changes, err := core.EnumerateChanges(false)
+	if err != nil {
+		return err
+	}
+	visited := make(map[layeredfs.QualifiedPath]fs.FileInfo, len(*visits))
+	for _, v := range *visits {
+		visited[v.qp] = v.info
+	}
+	diskEntry := func(qp layeredfs.QualifiedPath) (string, fs.FileInfo, error) {
+		full := filepath.Join(workDir, filepath.FromSlash(qp.Rel))
+		if info, ok := visited[qp]; ok {
+			return full, info, nil
+		}
+		info, err := os.Lstat(full)
+		return full, info, err
+	}
+	var missing []layeredfs.ChangeEntry
+	var recreated []layeredfs.QualifiedPath
+	for _, ce := range changes {
+		if ce.Path.RootID != rootID || layeredfs.IsGitMetadataPath(ce.Path.Rel) {
+			continue
+		}
+		_, onDisk := seen[ce.Path]
+		if ce.Deleted || ce.Kind == layeredfs.EntryAbsent {
+			if onDisk {
+				recreated = append(recreated, ce.Path)
+			}
+			continue
+		}
+		if !onDisk {
+			missing = append(missing, ce)
+			continue
+		}
+		_, info, err := diskEntry(ce.Path)
+		if errors.Is(err, fs.ErrNotExist) {
+			missing = append(missing, ce)
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !entryKindMatchesMode(ce.Kind, info.Mode()) {
+			missing = append(missing, ce)
+			recreated = append(recreated, ce.Path)
+		}
+	}
+	sort.Slice(missing, func(i, j int) bool {
+		di, dj := strings.Count(missing[i].Path.Rel, "/"), strings.Count(missing[j].Path.Rel, "/")
+		if di != dj {
+			return di > dj
+		}
+		return missing[i].Path.Rel > missing[j].Path.Rel
+	})
+	for _, ce := range missing {
+		if err := core.Unlink(ce.Path, ce.Kind == layeredfs.EntryDirectory); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		delete(s.synced, ce.Path)
+		delete(s.current, ce.Path)
+	}
+	for _, qp := range recreated {
+		// Record that Core holds nothing here, so baseFor does not seed s.synced
+		// with the pristine base and skip writing the recreated entry.
+		s.synced[qp] = layeredfs.BaseCapture{Path: qp, Kind: layeredfs.EntryAbsent}
+		if _, already := visited[qp]; already {
+			continue
+		}
+		full, info, err := diskEntry(qp)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := s.noteVisit(visits, qp, full, info); err != nil {
+			return err
+		}
+	}
+	// A directory is applied before what it holds.
+	slices.SortStableFunc(*visits, func(a, b statVisit) int { return cmp.Compare(a.qp.Rel, b.qp.Rel) })
 	return nil
 }
 
@@ -349,7 +443,7 @@ func (s *statCapture) changedPaths(ctx context.Context, roots []PreparedRoot) ([
 	defer func() { s.stats.ContentBytesRead = s.meter.read.Load() - before }()
 	var out []layeredfs.QualifiedPath
 	for _, r := range roots {
-		visits, gone, err := s.walkRoot(ctx, r.RootID, r.WorkspacePath)
+		visits, gone, _, err := s.walkRoot(ctx, r.RootID, r.WorkspacePath)
 		if err != nil {
 			return nil, err
 		}
@@ -525,7 +619,15 @@ func syncSymlinkEntry(core *layeredfs.Core, qp layeredfs.QualifiedPath, fullPath
 	}
 	if !hasSynced || cur.Kind != layeredfs.EntrySymlink {
 		if _, err := core.Symlink(target, qp); err != nil {
-			return err
+			if !errors.Is(err, os.ErrExist) {
+				return err
+			}
+			if uErr := core.Unlink(qp, false); uErr != nil && !errors.Is(uErr, os.ErrNotExist) {
+				return uErr
+			}
+			if _, err := core.Symlink(target, qp); err != nil {
+				return err
+			}
 		}
 		synced[qp] = layeredfs.BaseCapture{Path: qp, Kind: layeredfs.EntrySymlink, Mode: fs.ModeSymlink | 0o777, Size: int64(len(target)), LinkTarget: target}
 	}

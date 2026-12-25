@@ -98,7 +98,7 @@ func TestRebuildRefusesABranchHoldingALiveView(t *testing.T) {
 	roots := singleRoot(t)
 	binding, _, err := manager.CreateWorkerBranch(t.Context(), roots, "primary", "job-live")
 	testutil.FailErr(t, "create workspace", err)
-	t.Cleanup(func() { _ = manager.DestroyWorkerWorkspace(t.Context(), binding) })
+	t.Cleanup(func() { _ = manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), binding) })
 
 	// The same source and job name the same branch; a label change alone defeats the layout match.
 	relabeled := append([]projectroot.RootRef(nil), roots...)
@@ -129,7 +129,7 @@ func TestMaterializedRootsAreManagedGitViewsForThePrimaryWorker(t *testing.T) {
 	manager := workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{}).WithPrivateGit(privateGit)
 	binding, _, err := manager.CreateWorkerBranch(t.Context(), roots, "p", "job-roots")
 	testutil.FailErr(t, "create workspace", err)
-	t.Cleanup(func() { _ = manager.DestroyWorkerWorkspace(t.Context(), binding) })
+	t.Cleanup(func() { _ = manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), binding) })
 
 	worktree, finish, managed, err := privategit.PrepareManagerViewOperation(t.Context(), privateGit, binding.Root, "job-roots")
 	testutil.FailErr(t, "prepare from the branch", err)

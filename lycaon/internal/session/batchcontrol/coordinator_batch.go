@@ -2,6 +2,7 @@ package batchcontrol
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -91,7 +92,11 @@ func (m *Service) Reconcile(ctx context.Context, sessionID string) {
 	if msgErr != nil {
 		return
 	}
-	if len(surface.PartialWorkerSummaryJobIDs(msgs)) > 0 {
+	rounds, _, roundsErr := m.state.WorkerRounds(ctx, sessionID)
+	if roundsErr != nil {
+		return
+	}
+	if len(workeroutcomes.WorkersNeedingCoordinator(rounds)) > 0 {
 		return
 	}
 	if state.WorkersInFlight > 0 {
@@ -106,30 +111,37 @@ func (m *Service) Reconcile(ctx context.Context, sessionID string) {
 		}
 	}
 	verifyRequired, verifyPassed, _, verifyUnverified := m.verification.WorkflowGateState(ctx, sess, msgs)
-	if !workeroutcomes.BatchReadyForSynthesis(state, msgs, progressSnapshot, verifyRequired, verifyPassed || verifyUnverified) {
+	if !workeroutcomes.BatchReadyForSynthesis(state, rounds, progressSnapshot, verifyRequired, verifyPassed || verifyUnverified) {
 		return
 	}
 
 	if state.BatchPhase == batch.PhaseIntegrate {
-		m.IntegrateComplete(ctx, sess, sessionID)
+		if err := m.IntegrateComplete(ctx, sess, sessionID); err != nil {
+			slog.WarnContext(ctx, "integration not finished: landed worker changes unread", "session_id", sessionID, "error", err)
+			return
+		}
 		m.Apply(ctx, sessionID, batch.EventSynthesisReady, seq)
 		return
 	}
-	if surface.TerminalWorkerCompletionSince(msgs, api.UserIntentBoundary(msgs)) {
+	if workeroutcomes.HasSettledWorkerCompletion(rounds) {
 		m.Apply(ctx, sessionID, batch.EventSynthesisReady, seq)
 	}
 }
 
-func (m *Service) IntegrateComplete(ctx context.Context, sess *api.Session, sessionID string) {
+func (m *Service) IntegrateComplete(ctx context.Context, sess *api.Session, sessionID string) error {
 	if m == nil || sess == nil {
-		return
+		return nil
 	}
-	paths := workeroutcomes.ParentSessionMergedWriteChangedPaths(ctx, m.workerQueue, sess.ProjectID, sess.ID)
+	paths, err := workeroutcomes.ParentSessionMergedWriteChangedPaths(ctx, m.workerQueue, sess.ProjectID, sess.ID)
+	if err != nil {
+		return err
+	}
 	env := anchor.Envelope{}
 	if len(paths) > 0 {
 		env.PromotedPaths = paths
 	}
 	m.guidance.Emit(ctx, sessionID, anchor.OverlayPromoteComplete, env)
+	return nil
 }
 
 func (m *Service) DisarmTerminal(ctx context.Context, sessionID string) {

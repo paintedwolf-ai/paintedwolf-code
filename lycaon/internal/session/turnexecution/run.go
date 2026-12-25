@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/spendguard"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/submissionstate"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -75,6 +76,7 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	if err != nil {
 		return nil, err
 	}
+	submissionstate.MarkTurnStored(ctx)
 	records := m.Coordinator.CoordinatorLoop().Outcomes.For(id)
 	ctx, outcome := actionoutcome.BeginTurn(ctx, records.Turns, id, turnExecution.Turn.ID)
 	outcome.RecoverNotice(&records.Notices, in.RecoveryContinuationID)

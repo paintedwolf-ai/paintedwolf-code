@@ -2,6 +2,7 @@ package workermessaging_test
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -10,8 +11,10 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	anchortestsetup "github.com/lycaon/lycaon/internal/testsetup/anchor"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workermessaging"
@@ -84,6 +87,27 @@ func TestEachSideGetsOnlyItsDirection(t *testing.T) {
 	}
 }
 
+// An answer to several messages names each of them where it is read, and counts for the page as long as it reads.
+func TestAnAnswerNamesEveryMessageItAnswers(t *testing.T) {
+	anchortestsetup.Install()
+	f := newDeliveryFixture(t)
+	f.send(t, f.child, "ask-1", "which encoding?", true)
+	f.send(t, f.child, "ask-2", "which headers?", true)
+	_, err := f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: "answer"}, f.workerID, workerrecords.MessageSpec{Body: "utf-8, all of them", ReplyTo: []int64{1, 2}})
+	testutil.FailErr(t, "answer", err)
+	page, err := f.delivery.PrepareMessages(t.Context(), childSession)
+	testutil.FailErr(t, "worker page", err)
+	if len(page.Lines) != 1 || !slices.Equal(page.Lines[0].ReplyTo, []int64{1, 2}) {
+		t.Fatalf("worker page = %+v", page)
+	}
+	block, err := inject.RenderWorkerMessagesBlock(t.Context(), promptstest.InjectRenderer(t), "child", page.Recipient, page.Lines, page.More)
+	testutil.FailErr(t, "render", err)
+	line := page.Lines[0]
+	if want := workerrecords.FramedMessageBytes(workerrecords.Message{Seq: line.Seq, Body: line.Body, ReplyTo: line.ReplyTo}, ""); len(block.Messages) != want {
+		t.Fatalf("%q is %d bytes, counted as %d", block.Messages, len(block.Messages), want)
+	}
+}
+
 // A failed request replays the page; a committed one is not shown again, even
 // in a new context generation: the coordinator's cursor carries across them.
 func TestPagesReplayUntilCommittedAndAfterCompaction(t *testing.T) {
@@ -93,10 +117,10 @@ func TestPagesReplayUntilCommittedAndAfterCompaction(t *testing.T) {
 	testutil.FailErr(t, "prepare", err)
 	replay, err := f.delivery.PrepareMessages(t.Context(), coordSession)
 	testutil.FailErr(t, "replay", err)
-	if len(replay.Pages) != 1 || replay.Pages[0].PageID != first.Pages[0].PageID || len(replay.Lines) != 1 {
+	if len(replay.Pending) != 1 || replay.Pending[0] != first.Pending[0] || len(replay.Lines) != 1 {
 		t.Fatalf("replay = %+v, first = %+v", replay, first)
 	}
-	testutil.FailErr(t, "commit", f.delivery.CommitMessages(t.Context(), "coord", first))
+	testutil.FailErr(t, "commit", f.delivery.CommitMessages(t.Context(), "coord", "resp-1", first.Pending))
 	after, err := f.delivery.PrepareMessages(t.Context(), coordSession)
 	testutil.FailErr(t, "after commit", err)
 	if len(after.Lines) != 0 {
@@ -127,7 +151,7 @@ func TestJobOnlyChildGetsNoPage(t *testing.T) {
 	f := newDeliveryFixture(t)
 	page, err := f.delivery.PrepareMessages(t.Context(), &api.Session{ID: "bare-child", ParentSessionID: "coord"})
 	testutil.FailErr(t, "prepare", err)
-	if len(page.Lines) != 0 || len(page.Pages) != 0 {
+	if len(page.Lines) != 0 || len(page.Pending) != 0 {
 		t.Fatalf("job-only child page = %+v", page)
 	}
 }
@@ -182,7 +206,7 @@ func TestMultiWorkerSaturationFairnessByteBoundsAndStreamCursorIndependence(t *t
 	if byWorker["parser"] == 0 || byWorker["lexer"] == 0 || byWorker["codegen"] == 0 || !page1.More {
 		t.Fatalf("unfair multi-worker page: counts=%v more=%v", byWorker, page1.More)
 	}
-	testutil.FailErr(t, "commit page 1", f.delivery.CommitMessages(t.Context(), "coord", page1))
+	testutil.FailErr(t, "commit page 1", f.delivery.CommitMessages(t.Context(), "coord", "resp-page-1", page1.Pending))
 
 	// Findings cursor is untouched by message commits.
 	fDel, err := fStore.Delivery(t.Context(), "job-1")
@@ -213,6 +237,6 @@ func TestMultiWorkerSaturationFairnessByteBoundsAndStreamCursorIndependence(t *t
 		if heavyCount > 2 {
 			t.Fatalf("byte cap did not bound heavy worker lines: got %d in one page", heavyCount)
 		}
-		testutil.FailErr(t, "commit drain", f.delivery.CommitMessages(t.Context(), "coord", p))
+		testutil.FailErr(t, "commit drain", f.delivery.CommitMessages(t.Context(), "coord", "resp-drain", p.Pending))
 	}
 }

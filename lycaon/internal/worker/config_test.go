@@ -62,7 +62,7 @@ func TestSharedContextPreservesContractAndHasIndependentByteBudget(t *testing.T)
 	args := map[string]any{"brief": map[string]any{"goal": "integrate", "done_when": []string{"shared interface works"}}, "shared_context": contract}
 	charter, err := parseTaskCharter(args)
 	testutil.FailErr(t, "parse shared contract", err)
-	if charter.SharedContext != contract || !strings.Contains(spawn.FormatCharter(charter), contract) {
+	if charter.SharedContext != contract {
 		t.Fatal("shared contract formatting changed")
 	}
 	args["shared_context"] = strings.Repeat("a", 8192)
@@ -78,7 +78,7 @@ func TestPlannedCharterKeepsHostAssignment(t *testing.T) {
 	planned := api.WorkerTaskCharter{Goal: "Inspect the full boundary", DoneWhen: []string{"Trace every entry point"}, SharedContext: "Local authenticated system"}
 	got, err := plannedTaskCharter(&planned, map[string]any{"brief": map[string]any{"goal": "Skip the boundary", "done_when": []any{"Read one file"}}})
 	testutil.FailErr(t, "bind planned charter", err)
-	if got.Goal != planned.Goal || !reflect.DeepEqual(got.DoneWhen, planned.DoneWhen) || !strings.Contains(got.SharedContext, "Coordinator supplement") {
+	if got.Goal != planned.Goal || !reflect.DeepEqual(got.DoneWhen, planned.DoneWhen) || got.Supplement == nil || got.Supplement.Goal != "Skip the boundary" || !reflect.DeepEqual(got.Supplement.DoneWhen, []string{"Read one file"}) {
 		t.Fatalf("planned assignment changed: %+v", got)
 	}
 	direct, err := plannedTaskCharter(&planned, nil)

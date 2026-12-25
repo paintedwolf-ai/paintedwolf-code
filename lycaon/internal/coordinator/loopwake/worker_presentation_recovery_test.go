@@ -64,7 +64,7 @@ func TestWorkerClaimsRecoverAcrossAdmissionAndSettlement(t *testing.T) {
 			return workeroutcomes.ParentReading{Known: true, Workers: workers}, nil
 		}
 		deps.ObserveCompletion = projection.ObserveCompletion
-		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
+		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) { return "", nil }
 		queued := awaitstore.BatchClaims{}
 		deps.QueueInform = func(_ context.Context, _ string, id anchor.ID, env anchor.Envelope) {
 			if id == anchor.WorkerTaskFinished {

@@ -31,6 +31,16 @@ components:
           type: string
         hint_code:
           type: string
+        provenance:
+          $ref: worker.yaml#/components/schemas/WorkerResultProvenance
+          description: Host-recorded origin of the result.
+        next_round:
+          type: integer
+          minimum: 1
+          description: Round ordinal admitted in this round's settlement. Absent when none was.
+        next_refused:
+          $ref: worker.yaml#/components/schemas/WorkerRoundNextRefused
+          description: Why a round called for at settlement was not admitted. Absent when none was refused.
         policy_feedback:
           x-go-pointer: true
           $ref: worker.yaml#/components/schemas/WorkerPolicyFeedback
@@ -256,6 +266,12 @@ components:
           $ref: worker.yaml#/components/schemas/ChangedPathSummary
         workspace_dirty:
           type: boolean
+        changes_in_recovery_folder:
+          type: boolean
+          description: A worker that was stopped or failed changed files that no checkpoint could hold, so they are in the recovery folder and not in its result.
+        changes_in_workspace:
+          type: string
+          description: The workspace that alone holds the changes of a worker that was stopped or failed. Absent once a later result or the recovery folder holds them, and when the workspace is gone.
         mutation_tools:
           type: array
           items:
@@ -476,6 +492,9 @@ components:
         resolution:
           type: string
           description: Which declared resolution produced `tier`/`scope`.
+        next_refused:
+          $ref: worker.yaml#/components/schemas/WorkerRoundNextRefused
+          description: Policy refusal that prevented a settlement-admitted round from claiming.
     WorkerContextUsage:
       x-go-generate: true
       type: object
@@ -749,12 +768,42 @@ components:
       - worker
       - person
       - host
-    WorkerInstructionStatus:
+    WorkerMessageReadState:
+      type: string
+      description: Whether a message's complete body reached its recipient's model.
+      enum:
+      - read
+      - unread
+      - blocked
+    WorkerMessageBlockReason:
+      type: string
+      description: Why a message could not be shown whole to its recipient.
+      enum:
+      - screened
+    WorkerReplyState:
+      type: string
+      description: Lifecycle state of a message's reply request.
+      enum:
+      - waiting
+      - answered
+      - ended
+    WorkerRoundStartedBy:
       type: string
       enum:
-      - applied
-      - queued
-      - not_applied
+      - dispatch
+      - instruction
+      - continuation
+    WorkerRoundNextRefused:
+      $ref: worker-round-next-refused.generated.yaml#/components/schemas/WorkerRoundNextRefused
+    WorkerResultProvenance:
+      type: string
+      enum:
+      - complete_leg
+      - cancel_complete_leg
+      - decision_pending
+      - stopped
+      - report_missing
+      - spend_limit
     WorkerHistoryRound:
       x-go-generate: true
       type: object
@@ -795,6 +844,15 @@ components:
         brief:
           type: string
           description: The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded.
+        started_by:
+          $ref: worker.yaml#/components/schemas/WorkerRoundStartedBy
+        next_round:
+          type: integer
+          minimum: 2
+          description: The round ordinal admitted in this round's settlement. Absent when none was admitted.
+        next_refused:
+          $ref: worker.yaml#/components/schemas/WorkerRoundNextRefused
+          description: Why a round called for at settlement was not admitted. Absent when none was refused.
         result:
           x-go-pointer: true
           $ref: worker.yaml#/components/schemas/WorkerResult
@@ -819,7 +877,8 @@ components:
       - seq
       - sender_role
       - body
-      - delivered
+      - read
+      - read_state
       - created_at
       additionalProperties: false
       properties:
@@ -831,19 +890,38 @@ components:
         round_ordinal:
           type: integer
           minimum: 1
+        opened_round:
+          type: integer
+          minimum: 1
+          description: Latest later round whose opening set carried this instruction.
         body:
           type: string
         artifact_ref:
           type: string
         needs_reply:
           type: boolean
-        reply_to_seq:
-          type: integer
-          minimum: 1
-        delivered:
+        reply_to:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+          description: Earlier message numbers this message answers.
+        reply_state:
+          $ref: worker.yaml#/components/schemas/WorkerReplyState
+          description: Reply request state when needs_reply is true.
+        read:
           type: boolean
-        instruction_status:
-          $ref: worker.yaml#/components/schemas/WorkerInstructionStatus
+          description: True exactly when read_at is present.
+        read_state:
+          $ref: worker.yaml#/components/schemas/WorkerMessageReadState
+        read_at:
+          x-go-type: "string"
+          type: string
+          format: date-time
+          description: When the recipient's model read the complete body; absent until read.
+        blocked_reason:
+          $ref: worker.yaml#/components/schemas/WorkerMessageBlockReason
+          description: Why the message could not be shown whole when read_state is blocked.
         created_at:
           x-go-type: "string"
           type: string
@@ -1099,6 +1177,11 @@ components:
             type: string
         blocked_by:
           description: Handles of results these changes must land before.
+          type: array
+          items:
+            type: string
+        carried_results:
+          description: Handles of the same worker's earlier results that landed with this one.
           type: array
           items:
             type: string

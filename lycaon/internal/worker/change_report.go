@@ -33,14 +33,12 @@ func hostCancellationResult(ctx context.Context, task api.WorkerTask, reason str
 	}
 }
 
-// Recovered and self-canceled jobs retain the same host observations as explicit stops.
-func cancellationResultForJob(ctx context.Context, tasks WorkerTasks, jobID string, deps ChangeReportDeps) (*api.WorkerResult, error) {
-	task, ok, err := tasks.ReadTask(ctx, jobID)
-	if err != nil || !ok || task.Status.IsTerminal() {
-		return nil, err
+// reportedPaths are the paths a worker was given, which its change summary groups by.
+func reportedPaths(task *api.WorkerTask) []string {
+	if paths := task.EffectiveScope().Paths; len(paths) > 0 {
+		return paths
 	}
-	result := hostCancellationResult(ctx, *task, "", deps)
-	return &result, nil
+	return task.Files
 }
 
 // BuildChangeReport compiles a worker's host-observed changes.
@@ -53,16 +51,10 @@ func BuildChangeReport(ctx context.Context, task api.WorkerTask, deps ChangeRepo
 	}
 	revision, rootDigest := invocation.SourceRevisionForRoot(task.WorkspaceRoot)
 	entries, inspectErr := session.InspectOverlayChangedEntries(ctx, &task, nil, "")
-	var suggested []string
-	if paths := task.EffectiveScope().Paths; len(paths) > 0 {
-		suggested = paths
-	} else {
-		suggested = task.Files
-	}
 	proof, summaryErr := workercompletion.BuildWorkerCompletionProofWithEntries(
 		childMessages,
 		entries,
-		suggested,
+		reportedPaths(&task),
 		workercompletion.SourceRevision{Revision: revision, RootDigest: rootDigest},
 	)
 	if summaryErr != nil {
@@ -146,7 +138,7 @@ func RegisterWorkerCancelTool(reg *tools.DefaultRegistry, deps CancelToolDeps) e
 		}
 		stop, err := deps.Workers.Stop(ctx, coordinatorActor(tctx), op, name, reason, cancel)
 		if err != nil {
-			return "", workerToolReject("worker_cancel", name, "", err)
+			return "", ToolRejectFromError("worker_cancel", name, "", err)
 		}
 		if tctx.Effects.Out != nil {
 			tctx.Effects.Out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: outcome})
@@ -181,7 +173,7 @@ func RegisterAnswerDecisionTool(reg *tools.DefaultRegistry, deps AnswerDecisionT
 		}
 		jobID, unlock, err := deps.Workers.Asking(ctx, coordinatorActor(tctx), name)
 		if err != nil {
-			return "", workerToolReject("answer_decision", name, "", err)
+			return "", ToolRejectFromError("answer_decision", name, "", err)
 		}
 		defer unlock()
 		captureWorkerSubject(tctx, svc.Tasks, jobID)

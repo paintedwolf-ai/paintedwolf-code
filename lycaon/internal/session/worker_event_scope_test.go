@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
+	"github.com/lycaon/lycaon/internal/resourcelifecycle"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
@@ -470,8 +471,8 @@ func TestStopAndDeleteLifecycleForBackgroundAndAwaitedCommands(t *testing.T) {
 		t.Fatalf("cancelled worker still has running background command %s", cancelWorkerHandle)
 	}
 
-	testutil.FailErr(t, "dispose completed worker runtime",
-		mgr.Chats.DisposeRuntime(bgprocess.WithTerminationReason(ctx, bgprocess.TerminationWorkerCompleted), completeWorker.ID))
+	testutil.FailErr(t, "reset completed worker runtime",
+		mgr.Chats.ResetRuntime(bgprocess.WithTerminationReason(ctx, bgprocess.TerminationWorkerCompleted), completeWorker.ID))
 	if reg.HasRunning(completeWorker.ID) {
 		t.Fatalf("completed worker still has running background command %s", completeWorkerHandle)
 	}
@@ -491,6 +492,103 @@ func TestStopAndDeleteLifecycleForBackgroundAndAwaitedCommands(t *testing.T) {
 		t.Fatalf("retired session process published a new completion: %+v", completion)
 	default:
 	}
+}
+
+func TestWorkerRoundBoundariesReleaseBackgroundProcessesAcrossRounds(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sleep fixture is unix-oriented")
+	}
+	ctx := t.Context()
+	mgr, st := newTestManager(t)
+	reg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
+		Complete: func(cctx context.Context, c bgprocess.Completion) {
+			mgr.Processes.HandleCommandCompletion(cctx, c)
+		},
+	})
+	t.Cleanup(func() { _ = reg.Lifecycle.Close(context.Background()) })
+	mgr.SetBackgroundRegistry(reg)
+
+	parent, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent session", err)
+	child, err := st.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
+	testutil.FailErr(t, "create worker child session", err)
+
+	runner := hostcmd.NewRunner()
+	workDir := t.TempDir()
+	startBG := func(label string) string {
+		t.Helper()
+		h, startErr := reg.StartPipeline(ctx, bgprocess.PipelineSpec{
+			SessionID: child.ID, RootSessionID: parent.ID, ProjectID: parent.ProjectID,
+			Runner: runner, Mode: bgprocess.JobModeBackground, OriginTool: "command",
+			Request: hostcmd.Request{
+				Launch:     exec.HostLaunch(label),
+				ProjectDir: workDir,
+				Stages:     []exec.Stage{{Name: "sleep", Args: []string{"30"}}},
+			},
+		})
+		testutil.FailErr(t, "start "+label, startErr)
+		return h
+	}
+
+	// Round 1: start a background process, end the round -> stopped.
+	h1 := startBG("round 1 bg")
+	testutil.FailErr(t, "reset after round 1",
+		mgr.Chats.ResetRuntime(bgprocess.WithTerminationReason(ctx, bgprocess.TerminationWorkerCompleted), child.ID))
+	if reg.HasRunning(child.ID) {
+		t.Fatalf("round 1 bg process %s still running after round 1 reset", h1)
+	}
+
+	// Round 2: start another background process, end the round -> stopped.
+	h2 := startBG("round 2 bg")
+	testutil.FailErr(t, "reset after round 2",
+		mgr.Chats.ResetRuntime(bgprocess.WithTerminationReason(ctx, bgprocess.TerminationWorkerCompleted), child.ID))
+	if reg.HasRunning(child.ID) {
+		t.Fatalf("round 2 bg process %s still running after round 2 reset", h2)
+	}
+
+	// Round 3: child scope is still open and can start a background process.
+	h3 := startBG("round 3 bg")
+	if !reg.HasRunning(child.ID) {
+		t.Fatalf("round 3 bg process %s not running", h3)
+	}
+
+	// Suspend for a decision (resets runtime), then resume and start another process, then end round.
+	testutil.FailErr(t, "reset on decision suspend",
+		mgr.Chats.ResetRuntime(bgprocess.WithTerminationReason(ctx, bgprocess.TerminationWorkerCompleted), child.ID))
+	if reg.HasRunning(child.ID) {
+		t.Fatalf("round 3 bg process %s survived decision suspend reset", h3)
+	}
+	hResumed := startBG("resumed after decision bg")
+	testutil.FailErr(t, "reset after resumed round",
+		mgr.Chats.ResetRuntime(bgprocess.WithTerminationReason(ctx, bgprocess.TerminationWorkerCompleted), child.ID))
+	if reg.HasRunning(child.ID) {
+		t.Fatalf("resumed bg process %s survived round reset", hResumed)
+	}
+
+	// Stop the worker (StopRuntime), then restart in a new round and end it.
+	hBeforeStop := startBG("before stop bg")
+	testutil.FailErr(t, "stop worker runtime", mgr.Workers.Cancellations.StopRuntime(ctx, child.ID))
+	if reg.HasRunning(child.ID) {
+		t.Fatalf("bg process %s survived StopRuntime", hBeforeStop)
+	}
+	hAfterStop := startBG("after stop restart bg")
+	testutil.FailErr(t, "reset after restarted round",
+		mgr.Chats.ResetRuntime(bgprocess.WithTerminationReason(ctx, bgprocess.TerminationWorkerCompleted), child.ID))
+	if reg.HasRunning(child.ID) {
+		t.Fatalf("restarted bg process %s survived round reset", hAfterStop)
+	}
+
+	// Deleting the parent session still disposes and closes the scope permanently,
+	// and disposing the child scope closes it permanently.
+	hBeforeDelete := startBG("before delete bg")
+	testutil.FailErr(t, "dispose child session", mgr.Chats.DisposeRuntime(bgprocess.WithTerminationReason(ctx, bgprocess.TerminationChatDeleted), child.ID))
+	if reg.HasRunning(child.ID) {
+		t.Fatalf("bg process %s survived child scope disposal", hBeforeDelete)
+	}
+	if err := mgr.Resources.Registry.Track(resourcelifecycle.SessionScope(child.ID), "post-dispose", 10, func(context.Context, resourcelifecycle.Scope) error { return nil }); err == nil {
+		t.Fatal("Track succeeded on disposed child scope")
+	}
+	testutil.FailErr(t, "delete parent session", mgr.Chats.Delete(ctx, parent.ID))
 }
 
 func awaitFixtureHTTPOutput(t *testing.T, reg *bgprocess.Registry, changed <-chan struct{}, sessionID, handle, prefix string) string {

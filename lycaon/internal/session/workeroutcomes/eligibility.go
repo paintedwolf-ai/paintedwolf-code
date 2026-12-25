@@ -1,12 +1,13 @@
 package workeroutcomes
 
 import (
+	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/promptresult"
@@ -39,10 +40,10 @@ type ReportEligibilityRequest struct {
 	Inputs EligibilityInputs
 	// Progress is the current scoped plan snapshot.
 	Progress progress.Snapshot
-	// ProgressReadFailed distinguishes an unavailable/failed progress read from
-	// a known plan-free session. An unknown progress read can never certify
-	// ordinary or forced settlement.
-	ProgressReadFailed bool
+	// ProgressUnread is why progress could not be read, as opposed to a known
+	// plan-free session. An unknown progress read can never certify ordinary or
+	// forced settlement.
+	ProgressUnread error
 	// SurfaceMayFinish reports whether the active surface may finish with user prose.
 	SurfaceMayFinish bool
 	// HostCycleTurn indicates a host-originated wake or worker-finished cycle.
@@ -68,9 +69,11 @@ type ReportEligibilityRequest struct {
 // decision consumed by report admission, citation repair gating, draft
 // promotion, final publication, and turn settlement.
 type ReportEligibilityDecision struct {
-	Status                promptresult.EligibilityStatus
-	Eligible              bool
-	BlockReason           ReportEligibilityBlockReason
+	Status      promptresult.EligibilityStatus
+	Eligible    bool
+	BlockReason ReportEligibilityBlockReason
+	// Unread is what kept an unknown decision from being made.
+	Unread                error
 	RemedyCode            string
 	WorkerGeneration      int64
 	ProgressVersion       int64
@@ -95,8 +98,11 @@ type ReportEligibilityDecision struct {
 // surface declaration, and typed turn ownership.
 func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDecision {
 	pendingIDs, allPendingBlockedVerif, planTerminalWithNA := progressEligibilityFacts(req.Progress, req.BlockedVerificationRowIDs)
-	docVersion, docVersionOK := progressVersionInt64(req.Progress.DocumentVersion())
-	progressReadFailed := req.ProgressReadFailed || !docVersionOK || req.Inputs.ProgressVersion < 0
+	docVersion, versionErr := req.Progress.StoredVersion()
+	progressUnread := errors.Join(req.ProgressUnread, versionErr)
+	if req.Inputs.ProgressVersion < 0 {
+		progressUnread = errors.Join(progressUnread, fmt.Errorf("progress version %d: %w", req.Inputs.ProgressVersion, db.ErrDamaged))
+	}
 	d := ReportEligibilityDecision{
 		WorkerGeneration:     req.Inputs.WorkerGeneration,
 		ProgressVersion:      req.Inputs.ProgressVersion,
@@ -107,10 +113,10 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 		PlanTerminalWithNA:   planTerminalWithNA,
 		Inputs:               req.Inputs,
 	}
-	if d.ProgressVersion == 0 && docVersionOK {
+	if d.ProgressVersion == 0 {
 		d.ProgressVersion = docVersion
 	}
-	if progressReadFailed {
+	if progressUnread != nil {
 		d.ProgressVersion = 0
 	}
 	if d.RunID == "" {
@@ -139,7 +145,7 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 	// 2. Separate informational side reply to a direct user turn while a
 	// prior assignment has outstanding work (active workers, open progress, or
 	// delivered/unaccounted results) and this turn has not adopted or modified it.
-	if req.DirectUserSideReply && !req.ReportPhaseActive && !req.ReportPhaseReadFailed && !req.HostCycleTurn && known && !progressReadFailed &&
+	if req.DirectUserSideReply && !req.ReportPhaseActive && !req.ReportPhaseReadFailed && !req.HostCycleTurn && known && progressUnread == nil &&
 		(d.HasActiveWorkers || d.PendingProgressCount > 0 || d.HasUnaccountedResults || d.HasPendingDeliveries) &&
 		!d.HasUnresolvedOverlays && !d.HasAskingDecisions &&
 		!d.HasActionablePrereqs && req.SurfaceMayFinish {
@@ -155,14 +161,18 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 		d.Status = promptresult.EligibilityStatusUnknown
 		d.Eligible = false
 		d.BlockReason = EligibilityBlockUnknownWorkerRead
+		if req.Inputs.Unknown != nil {
+			d.Unread = req.Inputs.Unknown
+		}
 		d.RemedyCode = policycode.CoordinatorHostTurnRequiresWait.String()
 		d.SubstantiveKey = buildSubstantiveKey(req, d, known)
 		return d
 	}
-	if progressReadFailed {
+	if progressUnread != nil {
 		d.Status = promptresult.EligibilityStatusUnknown
 		d.Eligible = false
 		d.BlockReason = EligibilityBlockUnknownProgressRead
+		d.Unread = progressUnread
 		d.RemedyCode = policycode.CoordinatorHostTurnRequiresWait.String()
 		d.SubstantiveKey = buildSubstantiveKey(req, d, false)
 		return d
@@ -242,6 +252,7 @@ func (d ReportEligibilityDecision) Disposition() *promptresult.EligibilityDispos
 	return &promptresult.EligibilityDisposition{
 		Status:                d.Status,
 		BlockReason:           string(d.BlockReason),
+		Unread:                d.Unread,
 		RemedyCode:            d.RemedyCode,
 		WorkerGeneration:      d.WorkerGeneration,
 		ProgressVersion:       d.ProgressVersion,
@@ -259,13 +270,6 @@ func (d ReportEligibilityDecision) Disposition() *promptresult.EligibilityDispos
 		PlanTerminalWithNA:    d.PlanTerminalWithNA,
 		SubstantiveKey:        d.SubstantiveKey,
 	}
-}
-
-func progressVersionInt64(v uint64) (int64, bool) {
-	if v > math.MaxInt64 {
-		return 0, false
-	}
-	return int64(v), true
 }
 
 func progressEligibilityFacts(snap progress.Snapshot, blockedRowIDs map[string]struct{}) (pendingIDs []string, allPendingBlockedVerif bool, terminalWithNA bool) {

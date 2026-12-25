@@ -2,7 +2,7 @@ package coordinationrecords
 
 import (
 	"context"
-	"fmt"
+	"encoding/json"
 	"sort"
 	"strings"
 
@@ -160,9 +160,9 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 		}
 		for _, m := range msgs {
 			r := roundByOrd[m.RoundOrdinal]
-			var replyTo *string
-			if m.ReplyToSeq > 0 {
-				replyTo = strPtr(fmt.Sprintf("[%d]", m.ReplyToSeq))
+			replyTo, err := messageNumbers(m.ReplyTo)
+			if err != nil {
+				return nil, err
 			}
 			out = append(out, recordrelations.WorkerRoundsRow{
 				WorkerId:     w.ID,
@@ -177,6 +177,7 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 				OverlayId:    strPtr(r.ResultID),
 				NeedsReply:   boolInt64(m.NeedsReply),
 				ReplyTo:      replyTo,
+				ReplyState:   strPtr(string(m.ReplyState)),
 				ResultHandle: strPtr(r.ResultID),
 				CreatedAt:    m.CreatedAt,
 				RowUntrusted: m.Body != "",
@@ -399,4 +400,16 @@ func (d Deps) gap(reason recordrelations.IncompleteReason, lacking bool) []recor
 		return nil
 	}
 	return []recordrelations.Incomplete{{Reason: reason, Subject: d.effectiveRootSession(), Count: 1}}
+}
+
+// messageNumbers is a JSON array of the messages a reply answers, nil for a message that answers none.
+func messageNumbers(seqs []int64) (*string, error) {
+	if len(seqs) == 0 {
+		return nil, nil
+	}
+	raw, err := json.Marshal(seqs)
+	if err != nil {
+		return nil, err
+	}
+	return strPtr(string(raw)), nil
 }

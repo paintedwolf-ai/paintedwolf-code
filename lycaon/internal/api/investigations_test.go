@@ -284,6 +284,7 @@ func TestFinishedRoundStaysAdoptableWhileItsWorkerGoesOn(t *testing.T) {
 		if ok, err := e.queue.Complete(ctx, &task, wire.WorkerResult{Status: "complete"}); !ok || err != nil {
 			t.Fatal("complete", ok, err)
 		}
+		testutil.FailErr(t, "deliver outcome", e.queue.MarkOutcomeDelivered(ctx, task.ID))
 	}
 	offers := func() map[int]wire.InvestigationOffer {
 		t.Helper()

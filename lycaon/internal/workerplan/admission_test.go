@@ -132,21 +132,38 @@ func TestConcurrentBlueprintWorkersMayNotWriteTheSamePaths(t *testing.T) {
 	running := env.worker(t, workerrecords.WorkerSpec{Name: "running", BlueprintPath: gatesPlan, WorkflowWorkID: "a", Files: []string{"pkg/a.go"}})
 	env.startRound(t, running.ID, "job-running")
 	next := env.worker(t, workerrecords.WorkerSpec{Name: "next", BlueprintPath: gatesPlan, WorkflowWorkID: "b", Files: []string{"pkg/*"}})
-	admit := func(mode string, after ...string) error {
+	admit := func(mode string, after ...string) (workerplan.RoundAdmissionOutcome, error) {
 		return env.svc.CheckRoundAdmission(t.Context(), workerplan.RoundAdmissionRequest{
 			Actor: env.coord, Tool: "task", ProjectID: testdbseed.DefaultProjectID, Worker: next, ScopeMode: mode, AfterNames: after,
 		})
 	}
 
-	data := wantReject(t, admit(workerrecords.ScopeWrite), "blueprint_write_path_overlap")
+	outcome, err := admit(workerrecords.ScopeWrite)
+	testutil.FailErr(t, "check write overlap", err)
+	if outcome.Refused != api.WorkerRoundNextRefusedWriteOverlap {
+		t.Fatalf("refused = %q, want %q", outcome.Refused, api.WorkerRoundNextRefusedWriteOverlap)
+	}
+	data := wantReject(t, outcome.ToolError(), "blueprint_write_path_overlap")
 	if data["worker"] != "next" || data["overlap_worker"] != "running" {
 		t.Fatalf("rejection data = %v", data)
 	}
-	testutil.FailErr(t, "ordered after the running worker", admit(workerrecords.ScopeWrite, "running"))
-	testutil.FailErr(t, "read round", admit(workerrecords.ScopeRead))
+	outcome, err = admit(workerrecords.ScopeWrite, "running")
+	testutil.FailErr(t, "ordered after the running worker", err)
+	if !outcome.Admitted() {
+		t.Fatalf("ordered after running worker refused: %+v", outcome)
+	}
+	outcome, err = admit(workerrecords.ScopeRead)
+	testutil.FailErr(t, "read round", err)
+	if !outcome.Admitted() {
+		t.Fatalf("read round refused: %+v", outcome)
+	}
 
 	env.settleRound(t, "job-running")
-	testutil.FailErr(t, "after the other worker settled", admit(workerrecords.ScopeWrite))
+	outcome, err = admit(workerrecords.ScopeWrite)
+	testutil.FailErr(t, "after the other worker settled", err)
+	if !outcome.Admitted() {
+		t.Fatalf("after other worker settled refused: %+v", outcome)
+	}
 }
 
 func TestRoundsAreRefusedOnARunThatCannotTakeWork(t *testing.T) {
@@ -155,10 +172,14 @@ func TestRoundsAreRefusedOnARunThatCannotTakeWork(t *testing.T) {
 	w := env.worker(t, workerrecords.WorkerSpec{Name: "bound", WorkflowRunID: "run-1", WorkflowPhase: "implement", WorkflowWorkID: "w1"})
 	env.runs.notRunnable = &runstate.NotRunnableError{RunID: "run-1", Status: api.WorkflowRunStatusPaused, Reason: "paused"}
 
-	err := env.svc.CheckRoundAdmission(t.Context(), workerplan.RoundAdmissionRequest{
+	outcome, err := env.svc.CheckRoundAdmission(t.Context(), workerplan.RoundAdmissionRequest{
 		Actor: env.coord, Tool: "instruct_worker", ProjectID: testdbseed.DefaultProjectID, Worker: w,
 	})
-	data := wantReject(t, err, "workflow_run_not_runnable")
+	testutil.FailErr(t, "check runnable", err)
+	if outcome.Refused != api.WorkerRoundNextRefusedWorkflowStopped {
+		t.Fatalf("refused = %q, want %q", outcome.Refused, api.WorkerRoundNextRefusedWorkflowStopped)
+	}
+	data := wantReject(t, outcome.ToolError(), "workflow_run_not_runnable")
 	if data["tool"] != "instruct_worker" || data["workflow_run_id"] != "run-1" || data["workflow_run_status"] != string(api.WorkflowRunStatusPaused) {
 		t.Fatalf("rejection data = %v", data)
 	}

@@ -37,11 +37,41 @@ func (m *Service) Prompt(ctx context.Context, id string, text string) (*promptre
 func (m *Service) PromptWorker(ctx context.Context, id, jobID, assignment string) (*promptresult.Result, error) {
 	ctx, unlockDispatch := m.LockDispatch(ctx, id)
 	defer unlockDispatch()
+	jobID = strings.TrimSpace(jobID)
+	if receiptID, owed := m.owedResumes.Load(jobID); owed {
+		resp, err := m.ResumeHostTurn(ctx, id, receiptID.(string))
+		var unbegun *loopwake.UnbegunTurnError
+		if !errors.As(err, &unbegun) {
+			m.owedResumes.Delete(jobID)
+		}
+		return resp, err
+	}
 	// Assignment, when present, is the coordinator's instruction for this round.
 	resp, err := m.Input(ctx, id, promptinput.Input{
-		TurnKind: turnkind.User, Text: assignment, WorkerJobID: strings.TrimSpace(jobID),
+		TurnKind: turnkind.User, Text: assignment, WorkerJobID: jobID,
 		WorkerAssignment: strings.TrimSpace(assignment) != "",
 	})
+	if drainErr := m.DrainPromptSubmissions(context.WithoutCancel(ctx), id); drainErr != nil {
+		return nil, errors.Join(err, drainErr)
+	}
+	return resp, err
+}
+
+// PromptWorkerContinuation runs a continuation round's turn. The host opens it
+// with text; without any, the turn continues the child's history.
+func (m *Service) PromptWorkerContinuation(ctx context.Context, id, jobID, text string) (*promptresult.Result, error) {
+	ctx, unlockDispatch := m.LockDispatch(ctx, id)
+	defer unlockDispatch()
+	jobID = strings.TrimSpace(jobID)
+	in := promptinput.Input{TurnKind: turnkind.User, Text: text, WorkerJobID: jobID}
+	if strings.TrimSpace(text) != "" {
+		in.TurnKind = turnkind.HostSignal
+		in.HostSignal = &promptinput.HostSignal{
+			Kind: api.MessageKindWorkerContinuation,
+			ID:   "worker_continuation:" + jobID,
+		}
+	}
+	resp, err := m.Input(ctx, id, in)
 	if drainErr := m.DrainPromptSubmissions(context.WithoutCancel(ctx), id); drainErr != nil {
 		return nil, errors.Join(err, drainErr)
 	}
@@ -146,8 +176,10 @@ func (m *Service) AmbientWakeEligible(ctx context.Context, id string) (eligible 
 	if sess.Status != api.SessionStatusIdle {
 		return false, sess.Status.IsWorking()
 	}
-	if m.hostBlocked != nil && m.hostBlocked(ctx, id) {
-		return false, false
+	if m.hostBlocked != nil {
+		if blocked, err := m.hostBlocked(ctx, id); err != nil || blocked {
+			return false, err != nil
+		}
 	}
 	if m.Gate != nil && m.Gate.InProgress(ctx, id) {
 		return false, false

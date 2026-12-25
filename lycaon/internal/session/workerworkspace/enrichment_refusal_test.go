@@ -38,7 +38,9 @@ func (q *enrichmentJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask
 func (j *enrichmentJobs) Get(id string) (*api.WorkerTask, bool) {
 	return j.task, j.task != nil && id == j.task.ID
 }
-func (j *enrichmentJobs) ReviewsWorker(context.Context, *api.WorkerTask) bool { return false }
+func (j *enrichmentJobs) ReviewsWorker(context.Context, *api.WorkerTask) (bool, error) {
+	return false, nil
+}
 
 func (j *enrichmentJobs) ClaimWorkerBranch(context.Context, string) (*api.WorkerTask, error) {
 	j.claims++

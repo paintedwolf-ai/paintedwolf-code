@@ -1,14 +1,15 @@
 import type {
   WorkerHistoryMessage,
   WorkerHistoryRound,
-  WorkerInstructionStatus,
+  WorkerMessageReadState,
   WorkerMessageSenderRole,
+  WorkerReplyState,
 } from "../../api/types.ts";
 import {
   workerDispositionPresentation,
   type WorkerDispositionBadge,
 } from "./worker-state-presentation.ts";
-import { WORKER_INSTRUCTION_STATUS, WORKER_MESSAGE_SENDER_ROLE } from "../../api/vocab.generated.ts";
+import { WORKER_MESSAGE_READ_STATE, WORKER_MESSAGE_SENDER_ROLE, WORKER_REPLY_STATE } from "../../api/vocab.generated.ts";
 
 export const WORKER_HISTORY_PAGE_LIMIT = 20;
 
@@ -34,14 +35,25 @@ export function workerHistorySenderLabel(role: WorkerMessageSenderRole): string 
   }
 }
 
-export function workerInstructionStatusLabel(status: WorkerInstructionStatus): string {
-  switch (status) {
-    case WORKER_INSTRUCTION_STATUS.APPLIED:
-      return "Applied";
-    case WORKER_INSTRUCTION_STATUS.QUEUED:
-      return "Queued";
-    case WORKER_INSTRUCTION_STATUS.NOT_APPLIED:
-      return "Not applied";
+export function workerMessageReadStateLabel(state: WorkerMessageReadState): string {
+  switch (state) {
+    case WORKER_MESSAGE_READ_STATE.READ:
+      return "Read";
+    case WORKER_MESSAGE_READ_STATE.UNREAD:
+      return "Unread";
+    case WORKER_MESSAGE_READ_STATE.BLOCKED:
+      return "Could not be shown";
+  }
+}
+
+export function workerReplyStateLabel(state: WorkerReplyState): string {
+  switch (state) {
+    case WORKER_REPLY_STATE.WAITING:
+      return "Waiting for a reply";
+    case WORKER_REPLY_STATE.ANSWERED:
+      return "Answered";
+    case WORKER_REPLY_STATE.ENDED:
+      return "Closed without a reply";
   }
 }
 

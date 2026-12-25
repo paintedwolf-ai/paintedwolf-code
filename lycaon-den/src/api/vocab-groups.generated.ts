@@ -1357,6 +1357,7 @@ export const MESSAGE_KIND_GROUPS = {
   host_secret_redaction_notice: [],
   user_continuation: [],
   worker_assignment: [],
+  worker_continuation: [],
   worker_decision_answer: [],
   closeout_blocked: ["structured_host_remedy"],
 } as const satisfies Record<MessageKind, readonly MessageKindGroup[]>;
@@ -1856,22 +1857,30 @@ export function isVerificationRunDispositionBound(value: string | undefined): bo
   return isVerificationRunDisposition(value) && (VERIFICATION_RUN_DISPOSITION_GROUPS[value] as readonly VerificationRunDispositionGroup[]).includes("bound");
 }
 
-export type WorkerMergeStatusGroup = "in_flight" | "refused" | "unclaimed" | "unlanded";
+export type WorkerMergeStatusGroup = "available" | "in_flight" | "refused" | "unclaimed";
 
 /** The groups each WorkerMergeStatus value belongs to. */
 export const WORKER_MERGE_STATUS_GROUPS = {
   pending: ["in_flight", "unclaimed"],
   applying: ["in_flight"],
-  merged: [],
+  merged: ["available"],
   rebasing: ["in_flight", "unclaimed"],
-  orphaned: ["unlanded", "refused"],
-  rejected: ["unlanded", "refused"],
-  aborted: ["unlanded"],
+  orphaned: ["refused"],
+  rejected: ["refused"],
+  aborted: ["available"],
 } as const satisfies Record<WorkerMergeStatus, readonly WorkerMergeStatusGroup[]>;
 
 /** Whether value is a WorkerMergeStatus this build knows. */
 export function isWorkerMergeStatus(value: string | undefined): value is WorkerMergeStatus {
   return value !== undefined && Object.hasOwn(WORKER_MERGE_STATUS_GROUPS, value);
+}
+
+/**
+ * available: The overlay landed or changed nothing, so nothing in it waits to
+ * land and work waiting on it can proceed.
+ */
+export function isWorkerMergeStatusAvailable(value: string | undefined): boolean {
+  return isWorkerMergeStatus(value) && (WORKER_MERGE_STATUS_GROUPS[value] as readonly WorkerMergeStatusGroup[]).includes("available");
 }
 
 /**
@@ -1883,8 +1892,8 @@ export function isWorkerMergeStatusInFlight(value: string | undefined): boolean 
 }
 
 /**
- * refused: The overlay's changes were rejected or lost, so a worker's later
- * rounds cannot build on them.
+ * refused: The overlay's changes were rejected or lost, so nothing can build
+ * on them.
  */
 export function isWorkerMergeStatusRefused(value: string | undefined): boolean {
   return isWorkerMergeStatus(value) && (WORKER_MERGE_STATUS_GROUPS[value] as readonly WorkerMergeStatusGroup[]).includes("refused");
@@ -1896,14 +1905,6 @@ export function isWorkerMergeStatusRefused(value: string | undefined): boolean {
  */
 export function isWorkerMergeStatusUnclaimed(value: string | undefined): boolean {
   return isWorkerMergeStatus(value) && (WORKER_MERGE_STATUS_GROUPS[value] as readonly WorkerMergeStatusGroup[]).includes("unclaimed");
-}
-
-/**
- * unlanded: The overlay's merge ended without landing, so work waiting on its
- * changes cannot proceed.
- */
-export function isWorkerMergeStatusUnlanded(value: string | undefined): boolean {
-  return isWorkerMergeStatus(value) && (WORKER_MERGE_STATUS_GROUPS[value] as readonly WorkerMergeStatusGroup[]).includes("unlanded");
 }
 
 export type WorkerStatusGroup = "contends" | "executing" | "in_progress" | "started_unsettled" | "terminal" | "unleased" | "unsettled" | "unsuccessful";

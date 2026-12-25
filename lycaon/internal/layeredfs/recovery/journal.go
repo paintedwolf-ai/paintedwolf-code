@@ -40,7 +40,6 @@ type Coordinator struct {
 	mountsDir      string
 	interruptedDir string
 	retentionDir   string
-	landingsDir    string
 	inventoryPath  string
 	mu             sync.Mutex
 	// identityMu serializes read-modify-write of a mount identity, since commands start concurrently.
@@ -62,15 +61,14 @@ func NewCoordinator(cfg CoordinatorConfig) (*Coordinator, error) {
 		mountsDir:      filepath.Join(cfg.RootDir, "mounts"),
 		interruptedDir: filepath.Join(cfg.RootDir, "interrupted"),
 		retentionDir:   filepath.Join(cfg.RootDir, "retention"),
-		landingsDir:    filepath.Join(cfg.RootDir, "landings"),
 		inventoryPath:  filepath.Join(cfg.RootDir, "inventory.json"),
 	}
-	for _, d := range []string{c.cfg.RootDir, c.journalsDir, c.mountsDir, c.interruptedDir, c.retentionDir, c.landingsDir} {
+	for _, d := range []string{c.cfg.RootDir, c.journalsDir, c.mountsDir, c.interruptedDir, c.retentionDir} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, fmt.Errorf("recovery: mkdir %s: %w", d, err)
 		}
 	}
-	c.ensureSpaceReserve()
+	c.HoldSpaceReserve()
 	return c, nil
 }
 
@@ -244,6 +242,7 @@ func (c *Coordinator) ListMountIdentities(workerID string) ([]MountIdentityRecor
 	}
 	prefix := workerID + "__"
 	var out []MountIdentityRecord
+	var damaged error
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasPrefix(entry.Name(), prefix) || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
@@ -254,14 +253,15 @@ func (c *Coordinator) ListMountIdentities(workerID string) ([]MountIdentityRecor
 		}
 		var rec MountIdentityRecord
 		if err := decodeVersionedJSON(raw, &rec); err != nil {
-			return nil, err
+			damaged = errors.Join(damaged, fmt.Errorf("mount record %s: %w", entry.Name(), err))
+			continue
 		}
 		// Worker ids may themselves contain the separator, so the prefix only narrows.
 		if rec.WorkerID == workerID {
 			out = append(out, rec)
 		}
 	}
-	return out, nil
+	return out, damaged
 }
 
 // RemoveMountIdentity deletes a settled worker view's mount identity record.

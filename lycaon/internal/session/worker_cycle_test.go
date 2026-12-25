@@ -284,7 +284,7 @@ func TestShouldNudgeCoordinatorLoopAfterWorkerTask(t *testing.T) {
 	}
 }
 
-func TestShouldNudgeCoordinatorLoopAfterWorkerTaskWriteDefersUntilIdle(t *testing.T) {
+func TestShouldNudgeCoordinatorLoopAfterWorkerTaskWriteWakesWithSiblingPending(t *testing.T) {
 	ctx := context.Background()
 	q, qReads := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "parent-1")
 	dir := t.TempDir()
@@ -311,8 +311,13 @@ func TestShouldNudgeCoordinatorLoopAfterWorkerTaskWriteDefersUntilIdle(t *testin
 	})
 	testutil.FailErr(t, "Enqueue write B", err)
 
-	if mgr.Workers.State.ShouldNudge(ctx, parent, testdbseed.DefaultProjectID, writeA) {
-		t.Fatal("expected false for write worker wake while sibling write still pending")
+	// I23 / D20: A completed write worker wakes the coordinator regardless of
+	// sibling activity, while ParentSessionWorkerCycleIdle stays false.
+	if !mgr.Workers.State.ShouldNudge(ctx, parent, testdbseed.DefaultProjectID, writeA) {
+		t.Fatal("expected true for write worker wake even while sibling write is pending")
+	}
+	if idle, err := workeroutcomes.ParentSessionWorkerCycleIdle(ctx, qReads, testdbseed.DefaultProjectID, parent, writeA); err != nil || idle {
+		t.Fatalf("ParentSessionWorkerCycleIdle = (%v, %v), want (false, nil)", idle, err)
 	}
 }
 

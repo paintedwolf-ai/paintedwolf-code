@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workernotice"
 	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func loadWorkerFailureNoticeCatalog(t *testing.T) *usernotice.Catalog {
@@ -74,5 +75,28 @@ func TestRenderExecuteFailureWorkspaceCapacityDetails(t *testing.T) {
 	out := renderer.RenderExecuteFailure(err)
 	if !strings.Contains(out.Message, "30.0 GiB") || !strings.Contains(out.Message, "12.0 GiB") {
 		t.Fatalf("Message = %q want required and available capacity", out.Message)
+	}
+}
+
+func TestRenderExecuteFailureClaimRefusalUsesPackCopyForEveryRefusal(t *testing.T) {
+	renderer := workernotice.NewRenderer(loadWorkerFailureNoticeCatalog(t))
+	generic := renderer.RenderExecuteFailure(errors.New("generic failure"))
+	for _, ref := range api.AllWorkerRoundNextRefusedValues() {
+		out := renderer.RenderExecuteFailure(&worker.ClaimRefusalError{Refusal: ref})
+		if strings.TrimSpace(out.Message) == "" {
+			t.Fatalf("refusal %q rendered empty message", ref)
+		}
+		if out.Message == generic.Message {
+			t.Fatalf("refusal %q fell back to generic message %q", ref, out.Message)
+		}
+		if strings.TrimSpace(out.Title) == "" || out.Title == generic.Title {
+			t.Fatalf("refusal %q title = %q, want non-empty title distinct from generic %q", ref, out.Title, generic.Title)
+		}
+		if strings.TrimSpace(out.SuggestedAction) == "" || out.SuggestedAction == generic.SuggestedAction {
+			t.Fatalf("refusal %q suggested_action = %q, want non-empty action distinct from generic %q", ref, out.SuggestedAction, generic.SuggestedAction)
+		}
+		if strings.Contains(out.Message, "continuation round refused at claim") {
+			t.Fatalf("refusal %q leaked Go error text: %q", ref, out.Message)
+		}
 	}
 }

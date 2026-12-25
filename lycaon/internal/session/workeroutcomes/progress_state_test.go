@@ -149,6 +149,11 @@ func (l *liveCountsLedger) Get(id string) (*api.WorkerTask, bool) {
 	return nil, false
 }
 
+func (l *liveCountsLedger) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, ok := l.Get(id)
+	return task, ok, nil
+}
+
 type liveCountsBatch map[string]any
 
 func (b liveCountsBatch) ScaffoldVarsForSession(context.Context, string) (map[string]any, error) {

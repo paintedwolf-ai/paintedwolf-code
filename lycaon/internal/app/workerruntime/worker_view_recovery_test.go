@@ -3,6 +3,7 @@ package workerruntime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -166,9 +168,6 @@ func TestFailedPromotionKeepsCheckpointForRepairAcrossRestart(t *testing.T) {
 				if !slices.ContainsFunc(claims, func(c recovery.RetentionClaim) bool { return c.Kind == recovery.ClaimPromotion }) {
 					t.Fatalf("promotion claim gone after failure: %+v", claims)
 				}
-				if _, landed, err := engine.Recovery.LoadLandingReceipt("cp-A"); err != nil || landed {
-					t.Fatalf("failed promotion recorded a landing: landed=%v err=%v", landed, err)
-				}
 				raw, err := os.ReadFile(filepath.Join(f.project, "app.txt"))
 				testutil.FailErr(t, "read target", err)
 				if string(raw) != "trunk\n" {
@@ -182,9 +181,6 @@ func TestFailedPromotionKeepsCheckpointForRepairAcrossRestart(t *testing.T) {
 				testutil.FailErr(t, "retry promotion", err)
 				testutil.FailErr(t, "commit retry", retry.Commit())
 				testutil.FailErr(t, "settle retry", engine.Recovery.SettleStackedPromotion("cp-A"))
-				if _, landed, err := engine.Recovery.LoadLandingReceipt("cp-A"); err != nil || !landed {
-					t.Fatalf("retry did not land: landed=%v err=%v", landed, err)
-				}
 				raw, err = os.ReadFile(filepath.Join(f.project, "app.txt"))
 				testutil.FailErr(t, "read landed target", err)
 				if string(raw) != "checkpoint-A\n" {
@@ -247,6 +243,47 @@ func TestRestartWithoutCheckpointFailsWorkerWithTypedReasonAndKeepsWork(t *testi
 	}
 }
 
+// A worker that cannot be read at startup either goes on in its rebuilt
+// workspace or is stopped with its checkpoint kept; it does not fail.
+func TestRestartWithAnUnreadJobStopsTheWorkerAndKeepsItsCheckpoint(t *testing.T) {
+	for nth, fired := 1, true; fired; nth++ {
+		t.Run(fmt.Sprintf("read %d", nth), func(t *testing.T) {
+			f := newEngineFixture(t)
+			task := f.claimMountedWorker()
+			view := f.liveView(task.WorkspaceRoot)
+			mutate(t, view, "checkpoint-A\n")
+			f.publish(task, view, "cp-A")
+
+			engine := f.boot()
+			database := f.failableQueue()
+			f.bindWorkspace(f.selector)
+			var err error
+			database.During("FROM worker_jobs", nth, func() { err = engine.RecoverWorkerViews(t.Context()) })
+			fired = database.Fired()
+			testutil.FailErr(t, "startup recovery", err)
+
+			var stopped bool
+			testutil.FailErr(t, "read stop", f.database.QueryRowContext(t.Context(), `SELECT cancel_requested_at IS NOT NULL FROM worker_jobs WHERE id = ?`, task.ID).Scan(&stopped))
+			got, _ := engine.Tasks.Get(task.ID)
+			if got.Status != api.WorkerStatusRunning || stopped != fired {
+				t.Fatalf("after startup the worker is %s, stop requested=%v", got.Status, stopped)
+			}
+			if !fired {
+				if got := f.readBranch(task.WorkspaceRoot, "app.txt"); got != "checkpoint-A\n" {
+					t.Fatalf("resumed branch shows %q", got)
+				}
+				return
+			}
+			testutil.FailErr(t, "finish the stop", engine.Queue.Cancel(t.Context(), task.ID, nil))
+			if got, _ := engine.Tasks.Get(task.ID); got.Status != api.WorkerStatusCanceled {
+				t.Fatalf("the stopped worker is %s", got.Status)
+			}
+			_, err = engine.Recovery.VerifyCheckpointReconstructible(t.Context(), "cp-A")
+			testutil.FailErr(t, "the worker's checkpoint", err)
+		})
+	}
+}
+
 func TestRestartWithUnresolvedConnectionRetainsDataAndRetries(t *testing.T) {
 	f := newEngineFixture(t)
 	task := f.claimMountedWorker()
@@ -264,7 +301,7 @@ func TestRestartWithUnresolvedConnectionRetainsDataAndRetries(t *testing.T) {
 	if claims := unresolvedClaims(t, engine, task.ID); len(claims) != 1 {
 		t.Fatalf("unresolved custody claims %+v", claims)
 	}
-	if !workspace.BranchTreePresent(task.WorkspaceRoot) {
+	if present, err := workspace.BranchTreePresent(task.WorkspaceRoot); err != nil || !present {
 		t.Fatal("an unresolved branch must not be marked for rebuild")
 	}
 	fenced, ok := engine.Tasks.Get(task.ID)
@@ -378,8 +415,11 @@ func TestCancelReleasesAViewThisEngineServesThroughItsAdapter(t *testing.T) {
 	if idents, err := f.engine.Recovery.ListMountIdentities(task.ID); err != nil || len(idents) != 0 {
 		t.Fatalf("identity after release: %+v err=%v", idents, err)
 	}
-	if records, err := f.engine.Recovery.ListInterruptedRecords(task.ID); err != nil || len(records) != 1 || !quarantineHolds(t, records[0].QuarantineDir, "unsealed\n") {
-		t.Fatalf("unsealed work after cancellation: %+v err=%v", records, err)
+	if records, err := f.engine.Recovery.ListInterruptedRecords(task.ID); err != nil || len(records) != 0 {
+		t.Fatalf("published work also went to the recovery folder: %+v err=%v", records, err)
+	}
+	if got, _ := f.engine.Tasks.Get(task.ID); got.MergeStatus != api.WorkerMergeStatusPending || !slices.Equal(got.Result.ChangeReport.ChangedPaths, []string{"app.txt"}) {
+		t.Fatalf("changes of the stopped worker: %s %+v", got.MergeStatus, got.Result.ChangeReport)
 	}
 }
 
@@ -464,6 +504,23 @@ func TestRetentionEvictsVerifiedCheckpointAndLeaseRebuildsIt(t *testing.T) {
 	}
 }
 
+// A workspace whose tree and record are both missing is reported as gone, not as a failed read.
+func TestAWorkspaceWithoutItsRecordIsGone(t *testing.T) {
+	f := newEngineFixture(t)
+	task := f.claimMaterializedWorker()
+	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "changed\n")
+	won, err := f.engine.Queue.Fail(t.Context(), task, errors.New("provider failed"))
+	if err != nil || !won {
+		t.Fatalf("fail the round: %v, %v", won, err)
+	}
+	engine := f.boot()
+	testutil.FailErr(t, "remove the tree", os.RemoveAll(task.WorkspaceRoot))
+	testutil.FailErr(t, "remove the record", os.RemoveAll(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot)))
+	if _, _, _, err := engine.Queue.Branches.EnsureWorkerBranch(t.Context(), task.ID); !errors.Is(err, worker.ErrWorkerBranchGone) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func sweepSealed(t *testing.T, engine *Runtime, jobID string) branchretention.Report {
 	t.Helper()
 	deps := engine.BranchRetentionDeps()
@@ -524,6 +581,101 @@ func TestInvalidMetadataIsRefusedAndRetainedThroughEveryDeletionPath(t *testing.
 	}
 	if raw, err := os.ReadFile(path); err != nil || string(raw) != string(future) {
 		t.Fatalf("unknown journal changed: %q err=%v", raw, err)
+	}
+}
+
+// A stop is recorded only once the records of what the worker ran could be read. A record that was not
+// read keeps the stop waiting, and the next try ends it. A damaged one can never be read, so it holds up
+// neither a stop nor a failure.
+func TestAStopWaitsForRecordsThatWereNotRead(t *testing.T) {
+	records := map[string]func(f *engineFixture, task *api.WorkerTask) string{
+		"journal": func(f *engineFixture, _ *api.WorkerTask) string {
+			return filepath.Join(enginepaths.WorkerRecoveryRootUnder(f.stateRoot), "state", "journals", "*.json")
+		},
+		"identity": func(f *engineFixture, _ *api.WorkerTask) string {
+			return filepath.Join(enginepaths.WorkerRecoveryRootUnder(f.stateRoot), "state", "mounts", "*.json")
+		},
+		"claim": func(f *engineFixture, _ *api.WorkerTask) string {
+			return filepath.Join(enginepaths.WorkerRecoveryRootUnder(f.stateRoot), "state", "retention", "*.json")
+		},
+		"connection": func(f *engineFixture, _ *api.WorkerTask) string {
+			return filepath.Join(f.engine.BranchRoot, ".adapter", "*", "*", "connections", "*.json")
+		},
+		"branch": func(_ *engineFixture, task *api.WorkerTask) string {
+			return filepath.Join(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot), "state.json")
+		},
+	}
+	setup := func(t *testing.T, pattern func(*engineFixture, *api.WorkerTask) string) (*engineFixture, *api.WorkerTask, []string) {
+		f := newEngineFixture(t)
+		f.coordinator = "coord"
+		testdbseed.InsertSession(t, f.database, f.coordinator, testdbseed.DefaultProjectID)
+		task := f.claimMountedWorker()
+		view := f.liveView(task.WorkspaceRoot)
+		mutate(t, view, "checkpoint-A\n")
+		f.publish(task, view, "cp-A")
+		f.boot()
+		paths, err := filepath.Glob(pattern(f, task))
+		if err != nil || len(paths) == 0 {
+			t.Fatalf("no such record: %v, %v", paths, err)
+		}
+		return f, task, paths
+	}
+	for name, pattern := range records {
+		t.Run(name+" not read", func(t *testing.T) {
+			f, task, paths := setup(t, pattern)
+			for _, path := range paths {
+				testutil.FailErr(t, "close "+path, os.Chmod(path, 0))
+			}
+			err := f.engine.Queue.Cancel(t.Context(), task.ID, nil)
+			got, _ := f.engine.Tasks.Get(task.ID)
+			for _, path := range paths {
+				testutil.FailErr(t, "open "+path, os.Chmod(path, 0o600))
+			}
+			if err == nil || got.Status.IsTerminal() {
+				t.Fatalf("the stop was recorded without reading the %s: %s, %v", name, got.Status, err)
+			}
+			testutil.FailErr(t, "stop again", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+			if got, _ := f.engine.Tasks.Get(task.ID); got.Status != api.WorkerStatusCanceled {
+				t.Fatalf("the stopped worker is %s", got.Status)
+			}
+		})
+		t.Run(name+" damaged", func(t *testing.T) {
+			f, task, paths := setup(t, pattern)
+			for _, path := range paths {
+				testutil.FailErr(t, "damage "+path, os.WriteFile(path, []byte("{"), 0o600))
+			}
+			testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+			got, _ := f.engine.Tasks.Get(task.ID)
+			if got.Status != api.WorkerStatusCanceled {
+				t.Fatalf("the stopped worker is %s", got.Status)
+			}
+			assertChangesAccountedFor(t, got)
+		})
+		t.Run(name+" damaged in a failed round", func(t *testing.T) {
+			f, task, paths := setup(t, pattern)
+			for _, path := range paths {
+				testutil.FailErr(t, "damage "+path, os.WriteFile(path, []byte("{"), 0o600))
+			}
+			if won, err := f.engine.Queue.Fail(t.Context(), task, errors.New("the round failed")); err != nil || !won {
+				t.Fatalf("fail: won=%v, %v", won, err)
+			}
+			got, _ := f.engine.Tasks.Get(task.ID)
+			if got.Status != api.WorkerStatusFailed {
+				t.Fatalf("the failed worker is %s", got.Status)
+			}
+			assertChangesAccountedFor(t, got)
+		})
+	}
+}
+
+// assertChangesAccountedFor checks that the result of an ended round holds its changes or says where they are.
+func assertChangesAccountedFor(t *testing.T, task *api.WorkerTask) {
+	t.Helper()
+	if task.MergeStatus == api.WorkerMergeStatusPending {
+		return
+	}
+	if task.Result == nil || task.Result.ChangeReport == nil || task.Result.ChangeReport.ChangesInWorkspace == "" && !task.Result.ChangeReport.ChangesInRecoveryFolder {
+		t.Fatalf("the result does not say where the changes are: %+v", task.Result)
 	}
 }
 
@@ -625,13 +777,13 @@ func TestRebuiltMountedViewPublishesAndSettlesLikeAClaimedOne(t *testing.T) {
 		t.Fatalf("view %s was not rebuilt", rebuilt.ViewID)
 	}
 	mutate(t, rebuilt, "after-rebuild\n")
-	handled, err := workspace.PublishBranchCheckpoint(t.Context(), root)
+	published, err := workspace.PublishBranchCheckpoint(t.Context(), root)
 	testutil.FailErr(t, "publish rebuilt view", err)
 	journal, err := engine.Recovery.LoadWorkerJournal(task.ID)
 	testutil.FailErr(t, "journal", err)
 	_, recorded, ok := workspace.BranchCheckpoint(root)
-	if !handled || !ok || journal.LastPublishedCheckpointID != recorded || recorded == "cp-A" {
-		t.Fatalf("handled=%v recorded=%q journal=%q", handled, recorded, journal.LastPublishedCheckpointID)
+	if !ok || published != recorded || journal.LastPublishedCheckpointID != recorded || recorded == "cp-A" {
+		t.Fatalf("published=%q recorded=%q journal=%q", published, recorded, journal.LastPublishedCheckpointID)
 	}
 
 	testutil.FailErr(t, "destroy", engine.Workspace.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: root}))
@@ -650,7 +802,8 @@ func TestSettlingALiveViewWithdrawsItsEngine(t *testing.T) {
 	if _, ok := consumer.LookupBranchEngine(task.WorkspaceRoot); !ok {
 		t.Fatal("claim registered no engine")
 	}
-	testutil.FailErr(t, "settle", f.engine.Workspace.SettleBranchRuntime(t.Context(), task.ID, task.WorkspaceRoot))
+	_, err := f.engine.Workspace.SettleBranchRuntime(t.Context(), task.WorkspaceRoot)
+	testutil.FailErr(t, "settle", err)
 	if _, ok := consumer.LookupBranchEngine(task.WorkspaceRoot); ok {
 		t.Fatal("settlement left the engine registered")
 	}

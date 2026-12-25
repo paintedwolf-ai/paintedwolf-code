@@ -64,8 +64,11 @@ func TestDecisionBranchStaysAttachedButCannotBePromoted(t *testing.T) {
 		t.Fatalf("decision worker status = %q want held", task.Status)
 	}
 	// A branch keeps its base either as a checkpoint or as a captured baseline.
-	attached := workspace.BranchUsesCheckpoints(task.WorkspaceRoot) || task.WorkspaceBaselinePath != ""
-	if task.WorkspaceRoot == "" || !workspace.BranchTreePresent(task.WorkspaceRoot) || !attached {
+	uses, err := workspace.BranchUsesCheckpoints(task.WorkspaceRoot)
+	testutil.FailErr(t, "read the decision branch's record", err)
+	present, err := workspace.BranchTreePresent(task.WorkspaceRoot)
+	testutil.FailErr(t, "find the decision branch", err)
+	if !present || (!uses && task.WorkspaceBaselinePath == "") {
 		t.Fatalf("decision branch detached: %+v", task)
 	}
 	if task.MergeStatus != "" {
@@ -171,10 +174,9 @@ func TestWorkerBranchClaimAndReusePreservesSnapshotLineage(t *testing.T) {
 
 	// 3. Round 2 reuses the same lane (still holding "A\n" from v1, NOT refreshed).
 	enqueue("job-round-2")
-	_, err = records.StartRound(ctx, coord, workerrecords.Op{ID: "start-2"}, w.WorkerID, workerrecords.RoundStart{
-		JobID: "job-round-2", ExecutionTarget: "local", Instruction: "retry on reused lane",
-	})
-	testutil.FailErr(t, "start round 2", err)
+	testutil.FailErr(t, "deliver round 1", q.MarkOutcomeDelivered(ctx, "job-round-1"))
+	_, err = records.AdmitRound(ctx, coord, workerrecords.Op{ID: "admit-2"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-round-2", ExecutionTarget: "local"})
+	testutil.FailErr(t, "admit round 2", err)
 	round2 := claim("job-round-2")
 	if round2.WorkspaceRoot != round1.WorkspaceRoot {
 		t.Fatalf("expected round 2 to reuse lane root %s, got %s", round1.WorkspaceRoot, round2.WorkspaceRoot)

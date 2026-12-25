@@ -261,11 +261,11 @@ func TestFinalizeWithoutReportFailsWithItsReason(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		spent      bool
-		provenance string
+		provenance api.WorkerResultProvenance
 		code       string
 	}{
-		{"report missing", false, "report_missing", policycode.WorkerCompletionReportMissing.String()},
-		{"spend limit", true, "spend_limit", policycode.WorkerSpendLimitReached.String()},
+		{"report missing", false, api.WorkerResultProvenanceReportMissing, policycode.WorkerCompletionReportMissing.String()},
+		{"spend limit", true, api.WorkerResultProvenanceSpendLimit, policycode.WorkerSpendLimitReached.String()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resolver := &stubSummaryResolver{msgs: msgs}

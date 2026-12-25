@@ -18,6 +18,20 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// WorkerMessageTooLarge builds the typed rejection for a worker message whose
+// framed UTF-8 byte length exceeds limit.
+func WorkerMessageTooLarge(tool, field string, bytes, limit int) *ToolReject {
+	return &ToolReject{
+		Code: policycode.WorkerMessageTooLarge,
+		Data: map[string]any{
+			"tool":            tool,
+			"rejection_field": field,
+			"bytes":           bytes,
+			"cap":             limit,
+		},
+	}
+}
+
 // ToolReject carries a structured tool-failure observation.
 type ToolReject struct {
 	// FindingBreakerBlocked is set only by the finding audit on a blocking escalation.

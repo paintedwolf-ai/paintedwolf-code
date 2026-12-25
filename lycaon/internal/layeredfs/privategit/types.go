@@ -206,6 +206,7 @@ type CheckpointGitState struct {
 	DeletedRefs  []string               `json:"deleted_refs"`
 	Tags         map[string]string      `json:"tags"`
 	Stashes      []StashEntry           `json:"stashes"`
+	IndexDigest  string                 `json:"index_digest"`
 	Artifact     CheckpointGitArtifacts `json:"artifact"`
 }
 

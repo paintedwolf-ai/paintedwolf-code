@@ -44,6 +44,22 @@ func WorkerMergeStatusByBoardOrder() []WorkerMergeStatus {
 	}
 }
 
+// IsAvailable reports whether the value is in the available group: The overlay
+// landed or changed nothing, so nothing in it waits to land and work waiting
+// on it can proceed.
+func (v WorkerMergeStatus) IsAvailable() bool {
+	switch v {
+	case WorkerMergeStatusMerged, WorkerMergeStatusAborted:
+		return true
+	}
+	return false
+}
+
+// WorkerMergeStatusAvailableValues returns the available group in vocab order.
+func WorkerMergeStatusAvailableValues() []WorkerMergeStatus {
+	return []WorkerMergeStatus{WorkerMergeStatusMerged, WorkerMergeStatusAborted}
+}
+
 // IsInFlight reports whether the value is in the in_flight group: The overlay
 // still has a merge to run or one under way, so its project is busy and the
 // overlay stays live.
@@ -61,8 +77,7 @@ func WorkerMergeStatusInFlightValues() []WorkerMergeStatus {
 }
 
 // IsRefused reports whether the value is in the refused group: The overlay's
-// changes were rejected or lost, so a worker's later rounds cannot build on
-// them.
+// changes were rejected or lost, so nothing can build on them.
 func (v WorkerMergeStatus) IsRefused() bool {
 	switch v {
 	case WorkerMergeStatusOrphaned, WorkerMergeStatusRejected:
@@ -90,19 +105,4 @@ func (v WorkerMergeStatus) IsUnclaimed() bool {
 // WorkerMergeStatusUnclaimedValues returns the unclaimed group in vocab order.
 func WorkerMergeStatusUnclaimedValues() []WorkerMergeStatus {
 	return []WorkerMergeStatus{WorkerMergeStatusPending, WorkerMergeStatusRebasing}
-}
-
-// IsUnlanded reports whether the value is in the unlanded group: The overlay's
-// merge ended without landing, so work waiting on its changes cannot proceed.
-func (v WorkerMergeStatus) IsUnlanded() bool {
-	switch v {
-	case WorkerMergeStatusOrphaned, WorkerMergeStatusRejected, WorkerMergeStatusAborted:
-		return true
-	}
-	return false
-}
-
-// WorkerMergeStatusUnlandedValues returns the unlanded group in vocab order.
-func WorkerMergeStatusUnlandedValues() []WorkerMergeStatus {
-	return []WorkerMergeStatus{WorkerMergeStatusOrphaned, WorkerMergeStatusRejected, WorkerMergeStatusAborted}
 }

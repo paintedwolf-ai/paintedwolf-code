@@ -138,18 +138,23 @@ func TestReleasedJobsBecomeWorkers(t *testing.T) {
 		`SELECT COUNT(*) FROM worker_dependencies WHERE worker_id = ? AND producer_worker_id = ?`, workers["implementer-2"], workers["implementer-1"]).Scan(&producers))
 	testutil.FailErr(t, "count orphan rounds", reader.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM worker_rounds WHERE job_id = 'j6'`).Scan(&orphanRounds))
 	testutil.FailErr(t, "count receipts", reader.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM worker_operations`).Scan(&receipts))
-	if dispositions != 1 || producers != 1 || orphanRounds != 0 || receipts != 0 {
+	if dispositions != 2 || producers != 1 || orphanRounds != 0 || receipts != 0 {
 		t.Fatalf("dispositions %d, prerequisites %d, orphan rounds %d, receipts %d", dispositions, producers, orphanRounds, receipts)
 	}
 
-	// The corpus's own completed job became a worker with one settled round.
+	// The corpus's own completed job became a worker with one settled round
+	// recorded as accounted so upgraded sessions do not appear as needing the coordinator.
 	var released int
 	testutil.FailErr(t, "count released worker", reader.QueryRowContext(t.Context(),
-		`SELECT COUNT(*) FROM worker_rounds r JOIN workers w ON w.id = r.worker_id
+		`SELECT COUNT(*) FROM worker_rounds r
+		 JOIN workers w ON w.id = r.worker_id
+		 JOIN worker_results res ON res.worker_job_id = r.job_id
+		 JOIN worker_result_dispositions d ON d.result_id = res.id
 		 WHERE r.job_id = '5e9f4f43-19b5-462a-98c1-2296f013dc94' AND r.settled_at IS NOT NULL
-		   AND w.child_session_id = '06ed0263-4b18-4402-8ad3-4c924f8ff354'`).Scan(&released))
+		   AND w.child_session_id = '06ed0263-4b18-4402-8ad3-4c924f8ff354'
+		   AND d.accounted_at IS NOT NULL`).Scan(&released))
 	if released != 1 {
-		t.Fatalf("released corpus job rounds = %d", released)
+		t.Fatalf("released corpus job accounted rounds = %d", released)
 	}
 	testutil.FailErr(t, "upgrade again", UpgradeStaged(t.Context(), path))
 }

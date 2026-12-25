@@ -34,6 +34,7 @@ templates:
   survey/grep-scope-dense: structural_guidance
   survey/jq-zoom: structural_guidance
   utility/catalog-discovery: structural_guidance
+  utility/command-result-missing: structural_guidance
   utility/reserved-paths-unread: structural_guidance
   utility/source-remove-permanent: structural_guidance
   agents-md: structural_inject
@@ -42,5 +43,6 @@ templates:
   scan-guidance-ephemeral: structural_inject
   synthesis-evidence: structural_inject
   view-context: structural_inject
+  worker-charter: structural_inject
   worker-messages: structural_inject
   worker-round: structural_inject

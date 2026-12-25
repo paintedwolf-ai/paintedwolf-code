@@ -14,7 +14,7 @@ import (
 type HostWakePolicyDeps struct {
 	DropPendingKicksBeforeBatchSeq func(sessionID string, liveSeq int)
 	DropPendingKicksForBatchSeq    func(sessionID string, batchSeq int)
-	HostWakeActionable             func(ctx context.Context, in HostWakeActionableInput) api.WakeReason
+	HostWakeActionable             func(ctx context.Context, in HostWakeActionableInput) (api.WakeReason, error)
 	WorkflowSource                 *WorkflowDomains
 }
 type HostWakePolicy struct {
@@ -74,102 +74,127 @@ func (l *HostWakePolicy) dropClosedBatchPendingKicks(ctx context.Context, sessio
 		deps.DropPendingKicksForBatchSeq(sessionID, live.Seq)
 	}
 }
-func (l *HostWakePolicy) hostWakeSkipReason(ctx context.Context, in HostWakeActionableInput) (api.WakeReason, bool) {
+
+// hostWakeSkipReason says why a wake gets no turn, or nothing. With
+// WakeReasonLookupFailed it says what could not be read.
+func (l *HostWakePolicy) hostWakeSkipReason(ctx context.Context, in HostWakeActionableInput) (api.WakeReason, error) {
 	if l == nil {
-		return "", false
+		return "", nil
 	}
 	// Always-wake facts bypass worker-idle gating.
 	// Dormant terminal transitions do not start another model turn.
 	if isAlwaysWakeInform(in.Inform) || (isAlwaysWakeNudge(in.Wake) && strings.TrimSpace(in.CompletingJobID) != "") {
-		if l.workflowRunFinished(ctx, in.SessionID) && !l.Subscriptions.overlayPromoteDue(ctx, in.SessionID) && !in.Env.HasWorkerDecision() {
-			return api.WakeReasonWorkflowTerminal, true
+		finished, err := l.workflowRunFinished(ctx, in.SessionID)
+		if err != nil {
+			return api.WakeReasonLookupFailed, err
 		}
-		if phaseAdvancedWake(in) &&
-			!l.Subscriptions.overlayPromoteDue(ctx, in.SessionID) &&
-			!in.Env.HasWorkerDecision() {
-			if reason := l.actionabilityReason(ctx, in); reason != "" {
-				return reason, true
-			}
+		if in.Env.HasWorkerDecision() || !finished && !phaseAdvancedWake(in) {
+			return "", nil
 		}
-		return "", false
+		if due, err := l.Subscriptions.OverlayPromoteDue(ctx, in.SessionID); err != nil {
+			return api.WakeReasonLookupFailed, err
+		} else if due {
+			return "", nil
+		}
+		if finished {
+			return api.WakeReasonWorkflowTerminal, nil
+		}
+		return l.actionabilityReason(ctx, in)
 	}
-	live := l.coordinatorBatchState(ctx, in.SessionID)
+	live, err := l.coordinatorBatchStateStrict(ctx, in.SessionID)
+	if err != nil {
+		return api.WakeReasonLookupFailed, err
+	}
 	if isStaleBatchSeq(live, in.Env) {
 		l.dropStaleBatchWake(ctx, in.SessionID, live)
-		return api.WakeReasonStaleBatch, true
+		return api.WakeReasonStaleBatch, nil
 	}
 	// Open workflow obligations keep timer wakes actionable.
-	if in.Wake == anchor.WaitTimerFired && l.Facts.workflowObligationsOpen(ctx, in.SessionID) {
-		return "", false
+	if in.Wake == anchor.WaitTimerFired {
+		if open, err := l.Facts.workflowObligationsOpen(ctx, in.SessionID); err != nil {
+			return api.WakeReasonLookupFailed, err
+		} else if open {
+			return "", nil
+		}
 	}
 	if in.Wake == anchor.WaitTimerFired && live.Phase == batch.PhaseClosed {
 		l.Waits.disarmTimerOnClosedBatch(ctx, in.SessionID, live)
-		return api.WakeReasonBatchClosed, true
+		return api.WakeReasonBatchClosed, nil
 	}
-	if l.Subscriptions.overlayPromoteDue(ctx, in.SessionID) {
-		return "", false
+	if due, err := l.Subscriptions.OverlayPromoteDue(ctx, in.SessionID); err != nil {
+		return api.WakeReasonLookupFailed, err
+	} else if due {
+		return "", nil
 	}
 	// A worker decision stays actionable during sibling work.
 	if in.Env.HasWorkerDecision() {
-		return "", false
+		return "", nil
 	}
-	reason := l.actionabilityReason(ctx, in)
+	reason, unread := l.actionabilityReason(ctx, in)
 	if in.Wake == anchor.WaitTimerFired {
+		if reason == api.WakeReasonLookupFailed {
+			return reason, unread
+		}
 		if reason != "" {
 			l.Waits.DisarmTimerBackstop(ctx, in.SessionID)
-			return reason, true
+			return reason, unread
 		}
 	}
 	if reason == "" {
-		return "", false
+		return "", nil
 	}
 	if phaseAdvancedWake(in) {
-		return reason, true
+		return reason, unread
 	}
 	// Post-turn drain without a live completing job reuses the existing terminal fact.
 	// An owed worker completion with a live job ID must not be swallowed by a racing closeout draft.
 	if in.PostTurnDrain && in.Wake == anchor.WorkerTaskFinished {
 		if strings.TrimSpace(in.CompletingJobID) == "" || reason == api.WakeReasonLookupFailed ||
-			reason == api.WakeReasonNoRequest || live.Phase == batch.PhaseClosed || l.workflowRunFinished(ctx, in.SessionID) {
-			return reason, true
+			reason == api.WakeReasonNoRequest || live.Phase == batch.PhaseClosed {
+			return reason, unread
+		}
+		if finished, err := l.workflowRunFinished(ctx, in.SessionID); err != nil {
+			return api.WakeReasonLookupFailed, err
+		} else if finished {
+			return reason, unread
 		}
 	}
 	if in.Wake == anchor.WaitTimerFired {
-		return "", false
+		return "", nil
 	}
 	if strings.TrimSpace(in.CompletingJobID) == "" && in.Wake != anchor.WorkerTaskFinished {
-		return "", false
+		return "", nil
 	}
 	if reason == api.WakeReasonLookupFailed {
-		return api.WakeReasonLookupFailed, true
+		return reason, unread
 	}
 	proj, _, readErr := l.Cycles.WholeSetWait(ctx, in.SessionID, in.CompletingJobID)
 	if readErr != nil || !proj.Known {
-		return api.WakeReasonLookupFailed, true
+		return api.WakeReasonLookupFailed, readErr
 	}
 	if proj.Satisfied || proj.InterruptReason == workeroutcomes.WaitInterruptDecision || proj.InterruptReason == workeroutcomes.WaitInterruptPrerequisiteAction {
-		return "", false
+		return "", nil
 	}
-	return api.WakeReasonTurnRearm, true
+	return api.WakeReasonTurnRearm, nil
 }
-func (l *HostWakePolicy) actionabilityReason(ctx context.Context, in HostWakeActionableInput) api.WakeReason {
+func (l *HostWakePolicy) actionabilityReason(ctx context.Context, in HostWakeActionableInput) (api.WakeReason, error) {
 	deps := l.loopDeps()
 	if deps.HostWakeActionable == nil {
-		return ""
+		return "", nil
 	}
 	return deps.HostWakeActionable(ctx, in)
 }
-func (l *HostWakePolicy) workflowRunFinished(ctx context.Context, sessionID string) bool {
+func (l *HostWakePolicy) workflowRunFinished(ctx context.Context, sessionID string) (bool, error) {
 	if l == nil {
-		return false
+		return false, nil
 	}
 	deps := l.loopDeps()
 	if deps.WorkflowSource == nil {
-		return false
+		return false, nil
 	}
 	run, err := deps.WorkflowSource.Runs.ActiveBySession(ctx, sessionID)
 	if err != nil {
-		return false
+		return false, err
 	}
-	return run == nil || run.Status != api.WorkflowRunStatusRunning
+	return run == nil || run.Status != api.WorkflowRunStatusRunning, nil
 }

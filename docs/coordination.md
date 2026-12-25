@@ -76,6 +76,16 @@ Which worker tools reach the coordinator, and whether the sender keeps working, 
 
 A round has no tool-round ceiling. It is bounded as any session is: by spend limits, concurrency admission, operation supervision and bounded repair. A worker that keeps answering in prose instead of calling a tool, or hits a spend ceiling, fails its round with its work kept; the host never writes a report for it. A result without a declared settlement status fails with `WORKER_RESULT_STATUS_MISSING`.
 
+### What follows a round
+
+The host decides whether a worker goes on in the transaction that settles its round, so no moment exists in which a result is stored and its next round is not:
+
+- **Partial result:** the worker continues in a new round without being asked. The part's result is delivered, and it does not wake the coordinator.
+- **Unread instruction:** one that arrived too late for a round that reported, or after the round was stopped, starts the next round.
+- **Otherwise the worker stops,** and so does every round that failed. A result that is not complete asks for the coordinator.
+
+A next round the host does not start is recorded on the settled round with its reason ([`WorkerRoundNextRefused.yaml`](openapi/vocab/WorkerRoundNextRefused.yaml)), and the worker counts as stopped with work left. One reason is the worker's `results_ahead` bound: a worker may not continue by itself while more of its results than that wait to be landed, rejected, shelved or accounted for. An instruction is the coordinator's own decision and is not held by it.
+
 ### Worker scope coordination
 
 Path reservations bind to a worker across rounds until its changes resolve. They make intended scope visible; promotion stays authoritative for conflicts.
@@ -90,6 +100,15 @@ Each write result has an explicit disposition:
 - **Rejected:** the changes are discarded and the workspace resets; the conversation stays.
 - **Shelved:** left unlanded with a stated reason, so the batch can close without discarding the branch.
 - **Open:** awaiting one of the above.
+
+<a id="what-a-result-carries"></a>
+**What a result carries.** A round continues from its worker's earlier changes, and a stacked worker's first round starts on another worker's result, so a result can contain changes that are not in the project yet. Its sealed checkpoint records what it was built on. The host reads that record, down to the first change the project already holds, for every decision about the result:
+
+- Landing a result lands everything it carries in the same transaction. A change that landed before is not applied again.
+- A result that carries rejected work cannot land. Rejecting a result also rejects its worker's later results that carry it, and sets aside other workers' results that do.
+- A worker whose changes were rejected goes on from the newest point that holds no rejected work, or from the project if there is none. If that happens to the result a stacked worker was to start on, its round is told so.
+- A result that shares changes with an unfinished landing waits for it. A landing that was interrupted is undone first.
+- A result whose record cannot be read, or that contains work belonging to no result, cannot land, and no worker starts on it. Only rejected work is ever left out of what a worker starts with.
 
 ---
 

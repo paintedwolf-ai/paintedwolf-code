@@ -1877,6 +1877,24 @@
       "emit": "guard:coordinator",
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has no applicable paths for this operation."
     },
+    "OVERLAY_PROMOTE_PARENT_LANDING": {
+      "branch_instruction": "Do not retry landing this result while the other landing is unfinished",
+      "category": "recoverable",
+      "emit": "guard:coordinator",
+      "summary": "The landing of {% if paintedwolf.base_overlay_id %}result `{{ paintedwolf.base_overlay_id }}`{% else %}another result{% endif %} shares changes with {% if paintedwolf.overlay_id %}result `{{ paintedwolf.overlay_id }}`{% else %}this result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} and is not finished."
+    },
+    "OVERLAY_PROMOTE_PARENT_REJECTED": {
+      "branch_instruction": "Do not retry landing this result",
+      "category": "recoverable",
+      "emit": "guard:coordinator",
+      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} builds on {% if paintedwolf.base_overlay_id %}result `{{ paintedwolf.base_overlay_id }}`, whose changes were rejected{% else %}changes that were rejected{% endif %}."
+    },
+    "OVERLAY_PROMOTE_PARENT_UNRECORDED": {
+      "branch_instruction": "Do not retry landing this result",
+      "category": "recoverable",
+      "emit": "guard:coordinator",
+      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} builds on earlier changes that no result records."
+    },
     "OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED": {
       "branch_instruction": "Preview first, then give tier-appropriate resolutions for every conflict path, then promote.",
       "category": "recoverable",
@@ -1910,7 +1928,7 @@
       "summary": "Overlay {{ paintedwolf.overlay_id }} (stacked on {{ paintedwolf.base_overlay_id }}) has {{ paintedwolf.conflict_count }} path(s) in conflict after rebasing onto the just-promoted parent{% if paintedwolf.conflict_paths %}: {{ paintedwolf.conflict_paths }}{% endif %}"
     },
     "OVERLAY_REJECT_WORKER_WORKING": {
-      "branch_instruction": "Branch on Code; reject once the worker has no round running",
+      "branch_instruction": "Branch on Code; stop the worker, then reject",
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "{% if paintedwolf.worker %}Worker `{{ paintedwolf.worker }}`{% else %}The worker{% endif %} is working on a later round that builds on {% if paintedwolf.overlay_id %}result `{{ paintedwolf.overlay_id }}`{% else %}this result{% endif %}"
@@ -2411,10 +2429,10 @@
       "summary": "Artifact {{ paintedwolf.artifact_id }} has MIME {{ paintedwolf.mime }}, which the decision card cannot preview."
     },
     "RESULT_CHANGES_NOT_ADMITTED": {
-      "branch_instruction": "Branch on Code RESULT_CHANGES_NOT_ADMITTED; do not retry until the worker's state changes",
+      "branch_instruction": "Branch on Code RESULT_CHANGES_NOT_ADMITTED; follow the route for this operation and result change state.",
       "category": "recoverable",
       "emit": "guard:promote_overlay",
-      "summary": "The worker that holds these changes is {{ paintedwolf.state }}, which does not admit this now."
+      "summary": "The named result ({{ paintedwolf.result_change }}) of worker {{ paintedwolf.worker }} ({{ paintedwolf.state }}) does not admit {{ paintedwolf.operation }} now."
     },
     "RESULT_HANDLE_UNKNOWN": {
       "branch_instruction": "Branch on Code RESULT_HANDLE_UNKNOWN; do not retry the same call",
@@ -3785,6 +3803,12 @@
       "emit": "guard:worker",
       "summary": "An attempted file mutation has no confirmed artifact in this worker's completion evidence."
     },
+    "WORKER_MESSAGE_TOO_LARGE": {
+      "branch_instruction": "On WORKER_MESSAGE_TOO_LARGE, shorten `{{ paintedwolf.rejection_field }}` to at most {{ paintedwolf.cap }} UTF-8 bytes{% if paintedwolf.can_write %}, or put longer content in a file or artifact reference{% endif %}.",
+      "category": "recoverable",
+      "emit": "guard:worker_message",
+      "summary": "`{{ paintedwolf.rejection_field }}` is {{ paintedwolf.bytes }} UTF-8 bytes, above the {{ paintedwolf.cap }}-byte limit."
+    },
     "WORKER_NAME_UNKNOWN": {
       "branch_instruction": "Branch on Code WORKER_NAME_UNKNOWN; do not retry the same call",
       "category": "recoverable",
@@ -3801,6 +3825,12 @@
       "branch_instruction": "State that the round settled without a status. Do not present it as complete or rerun completed work merely to obtain a report.",
       "category": "recoverable",
       "summary": "The worker round ended with a result that declared no status the host recognizes."
+    },
+    "WORKER_ROUND_CANCELED": {
+      "branch_instruction": "Do not repeat the same call.",
+      "category": "recoverable",
+      "emit": "guard:instruct_worker",
+      "summary": "The round this call opened was canceled."
     },
     "WORKER_SCOUT_NO_SURVEY_EVIDENCE": {
       "branch_instruction": "Do not mark the leg complete without its required survey evidence; preserve any existing work and report the unresolved scope.",

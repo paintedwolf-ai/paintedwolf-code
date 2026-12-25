@@ -159,18 +159,37 @@ func captureOrPreserveBeforeRelease(
 	if j.LastPublishedCheckpointID != "" {
 		lastManifest, _ = c.cfg.CheckpointStore.LoadManifest(j.LastPublishedCheckpointID)
 	}
-	if hasUnsealedMutationsBeyondCheckpoint(backingDir, lastManifest) {
+	if hasUnsealedMutationsBeyondCheckpoint(c, backingDir, lastManifest) {
+		paths, unknown := changedPathsOfView(req.View)
 		rec, qErr := c.PreserveInterruptedWorkingStorage(
 			req.WorkerID, viewID, j.LastPublishedCheckpointID, backingDir,
-			PhaseRelease, "cancel_preserve_unsealed", nil, false,
+			PhaseRelease, "cancel_preserve_unsealed", paths, unknown,
 			"unsealed working data preserved on cancellation",
 		)
 		if qErr != nil {
-			return nil, nil, qErr
+			return nil, nil, &RuntimeBlockedError{Report: WorkerRuntimeReport{
+				WorkerID: req.WorkerID, ViewID: viewID, Disposition: RuntimeUnresolved, Reason: ReasonSalvageFailed, Err: qErr,
+			}}
 		}
 		return nil, rec, nil
 	}
 	return nil, nil, nil
+}
+
+// changedPathsOfView asks a view that is still served, because its log on disk is written only when it
+// is released.
+func changedPathsOfView(view *adapter.PreparedView) (paths []layeredfs.QualifiedPath, unknown bool) {
+	if view == nil || view.Core == nil {
+		return nil, false
+	}
+	changes, err := view.Core.EnumerateChanges(true)
+	if err != nil {
+		return nil, true
+	}
+	for _, change := range changes {
+		paths = append(paths, change.Path)
+	}
+	return paths, false
 }
 
 // settleMountAndAdapterRelease releases a view this process serves through its adapter. A view

@@ -432,10 +432,16 @@ func TestParentReadingOverlaysAndTerminalDispositions(t *testing.T) {
 		if !r.Obligations().HasUnresolvedOverlays {
 			t.Fatal("expected Obligations().HasUnresolvedOverlays = true")
 		}
+		if got := r.WakeableOverlayJobs(); len(got) != 0 {
+			t.Fatalf("changes of a worker carrying on wait on the coordinator: %v", got)
+		}
 
 		// Settle ordinal 2 with no changes, account both; ordinal 1 overlay still pending.
 		f.settleJob(t, w, 2, job2, api.WorkerStatusComplete, "complete", api.WorkerMergeStatus(""), "", true)
 		r = f.read(t)
+		if got := r.WakeableOverlayJobs(); !slices.Equal(got, []string{job1}) {
+			t.Fatalf("changes waiting on the coordinator = %v, want %s", got, job1)
+		}
 		if !r.WholeSetWait("").Satisfied {
 			t.Fatal("execution should be idle once round 2 settles")
 		}

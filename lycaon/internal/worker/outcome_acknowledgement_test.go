@@ -61,11 +61,11 @@ func TestCanceledOutcomeRetainsItsResultAcrossDeliveryRetry(t *testing.T) {
 			}
 			recorder := &cancellationOutcomeRecorder{}
 			poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), recorder)
-			if err := poller.deliverOutcome(t.Context(), *task); !errors.Is(err, queue.ackError) {
+			if err := poller.Outcomes.deliver(t.Context(), *task); !errors.Is(err, queue.ackError) {
 				t.Fatalf("delivery error=%v", err)
 			}
 			queue.ackError = nil
-			testutil.FailErr(t, "retry canceled outcome", poller.deliverOutcome(t.Context(), *task))
+			testutil.FailErr(t, "retry canceled outcome", poller.Outcomes.deliver(t.Context(), *task))
 			if recorder.failures != 0 || len(recorder.results) != 2 {
 				t.Fatalf("results=%d failures=%d", len(recorder.results), recorder.failures)
 			}
@@ -126,14 +126,14 @@ func TestParentReleaseFollowsCommittedOutcomeAcknowledgement(t *testing.T) {
 	}
 	recorder := &acknowledgementRecorder{tasks: queue.reads}
 	poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), recorder)
-	if err := poller.deliverOutcome(t.Context(), *task); !errors.Is(err, queue.ackError) {
+	if err := poller.Outcomes.deliver(t.Context(), *task); !errors.Is(err, queue.ackError) {
 		t.Fatalf("delivery error = %v, want acknowledgement failure", err)
 	}
 	if recorder.released != 0 {
 		t.Fatal("parent released before acknowledgement committed")
 	}
 	queue.ackError = nil
-	testutil.FailErr(t, "retry acknowledgement", poller.deliverOutcome(t.Context(), *task))
+	testutil.FailErr(t, "retry acknowledgement", poller.Outcomes.deliver(t.Context(), *task))
 	testutil.FailErr(t, "read outcomes at release", recorder.readError)
 	if recorder.released != 1 || recorder.pending != 0 {
 		t.Fatalf("parent release: calls=%d pending outcomes=%d", recorder.released, recorder.pending)
@@ -152,7 +152,7 @@ func TestHeldJobIsReportedOnlyWhileItWaitsForADecision(t *testing.T) {
 			ExecutionTarget: api.ExecutionTargetLocal, Status: api.WorkerStatusHeld, HoldReason: string(reason), Result: &api.WorkerResult{Status: string(api.WorkerSummaryStatusNeedsDecision)},
 		}
 		testutil.FailErr(t, "insert held job", queue.store.InsertTask(t.Context(), task))
-		testutil.FailErr(t, "deliver", poller.deliverOutcome(t.Context(), task))
+		testutil.FailErr(t, "deliver", poller.Outcomes.deliver(t.Context(), task))
 		if len(recorder.results) != want {
 			t.Errorf("held for %s: reported %d times, want %d", reason, len(recorder.results), want)
 		}
@@ -213,7 +213,7 @@ func TestPendingCompletionDeliversOnceUnderTheDeclaredRule(t *testing.T) {
 			recorder := &cancellationOutcomeRecorder{}
 			poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), recorder)
 			for range 2 {
-				testutil.FailErr(t, "deliver pending outcomes", poller.deliverPendingOutcomes(t.Context()))
+				testutil.FailErr(t, "deliver pending outcomes", poller.Outcomes.DeliverPending(t.Context()))
 			}
 			if len(recorder.results) != 1 {
 				t.Fatalf("delivered %d times, want once", len(recorder.results))

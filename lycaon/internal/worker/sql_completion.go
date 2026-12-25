@@ -16,8 +16,11 @@ import (
 
 // JobCompletion records the durable outcome of settling one worker claim.
 type JobCompletion struct {
-	Committed bool
-	Suspended bool
+	Committed   bool
+	Suspended   bool
+	NextJobID   string
+	NextRound   int64
+	NextRefused api.WorkerRoundNextRefused
 }
 
 // CompleteJob commits a job's result. A job that runs a worker round settles
@@ -38,6 +41,7 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 	suspended := decisionErr == nil
 	if suspended {
 		result.Status = string(api.WorkerSummaryStatusNeedsDecision)
+		result.Provenance = api.WorkerResultProvenanceDecisionPending
 		mergeStatus = ""
 		clearWorkspace = false
 		overlayPath = ""
@@ -96,6 +100,15 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 	if attemptRows != 1 {
 		return JobCompletion{}, fmt.Errorf("running worker %s missing active attempt", id)
 	}
+	var next settlementOutcome
+	curJob, curErr := q.GetWorkerJob(ctx, id)
+	if curErr != nil {
+		return JobCompletion{}, curErr
+	}
+	alreadyOrphaned := api.WorkerMergeStatus(strings.TrimSpace(db.StringFromNull(curJob.MergeStatus))) == api.WorkerMergeStatusOrphaned
+	if alreadyOrphaned {
+		mergeStatus = api.WorkerMergeStatusOrphaned
+	}
 	if !suspended {
 		resultID := uuid.NewString()
 		if err := q.InsertWorkerResult(ctx, db.InsertWorkerResultParams{
@@ -114,10 +127,14 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 		if mergeStatus != api.WorkerMergeStatusPending {
 			checkpointID = ""
 		}
-		if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
-			SettledAt: db.NullString(completedAt), CheckpointID: checkpointID, JobID: id,
-		}); err != nil {
+		next, err = s.settleWorkerRoundTx(ctx, tx, q, id, result, mergeStatus, overlayPath, checkpointID, completedAt)
+		if err != nil {
 			return JobCompletion{}, err
+		}
+		if alreadyOrphaned {
+			if err := disposeWorkerRound(ctx, q, id, api.WorkerMergeStatusOrphaned, ""); err != nil {
+				return JobCompletion{}, err
+			}
 		}
 	}
 	if mergeStatus != "" {
@@ -144,41 +161,55 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 		return JobCompletion{}, err
 	}
 	s.notify()
-	return JobCompletion{Committed: true, Suspended: suspended}, nil
+	return JobCompletion{
+		Committed:   true,
+		Suspended:   suspended,
+		NextJobID:   next.nextJobID,
+		NextRound:   next.nextRound,
+		NextRefused: next.nextRefused,
+	}, nil
 }
 
 // FailJob atomically fails the active claim. A non-empty keptCheckpoint is
 // the checkpoint the round's branch published; its changes stay pending.
-func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg string, failure *api.WorkerFailure, keptCheckpoint, criteriaOutcomesJSON string) (bool, error) {
+func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg string, failure *api.WorkerFailure, recovered *api.WorkerChangeReport, keptCheckpoint, criteriaOutcomesJSON string) (bool, settlementOutcome, error) {
 	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
-		return false, fmt.Errorf("claimed worker task required")
+		return false, settlementOutcome{}, fmt.Errorf("claimed worker task required")
 	}
 	failureJSON, err := db.MarshalJSON(failure)
 	if err != nil {
-		return false, err
+		return false, settlementOutcome{}, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, err
+		return false, settlementOutcome{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.queries.WithTx(tx)
 	completedAt := timelayout.Format(time.Now().UTC())
+	result := api.WorkerResult{Status: string(api.WorkerSummaryStatusFailed)}
 	var resultJSON sql.NullString
 	ownerExists, err := q.WorkerJobHasParentSession(ctx, claimed.ID)
 	if err != nil {
-		return false, err
+		return false, settlementOutcome{}, err
 	}
 	if ownerExists != 0 {
 		partial, err := failedAttemptResult(ctx, q, claimed.ID)
 		if err != nil {
-			return false, err
+			return false, settlementOutcome{}, err
 		}
+		partial.ChangeReport = recovered
+		result = partial
 		resultJSON, err = db.MarshalJSON(partial)
 		if err != nil {
-			return false, err
+			return false, settlementOutcome{}, err
 		}
 	}
+	priorJob, priorErr := q.GetWorkerJob(ctx, claimed.ID)
+	if priorErr != nil {
+		return false, settlementOutcome{}, priorErr
+	}
+	alreadyOrphaned := api.WorkerMergeStatus(strings.TrimSpace(db.StringFromNull(priorJob.MergeStatus))) == api.WorkerMergeStatusOrphaned
 	n, err := q.FailWorkerJob(ctx, db.FailWorkerJobParams{
 		PartialResult:  resultJSON,
 		Error:          db.NullString(errMsg),
@@ -189,7 +220,7 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 		ClaimToken:     db.NullString(claimed.ClaimToken),
 	})
 	if err != nil || n != 1 {
-		return n == 1, err
+		return n == 1, settlementOutcome{}, err
 	}
 	attemptRows, err := q.CompleteWorkerAttempt(ctx, db.CompleteWorkerAttemptParams{
 		Status: "terminal_failed", Error: errMsg, FailureJson: failureJSON,
@@ -197,10 +228,10 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 		WorkerJobID: claimed.ID, ClaimToken: claimed.ClaimToken,
 	})
 	if err != nil {
-		return false, err
+		return false, settlementOutcome{}, err
 	}
 	if attemptRows != 1 {
-		return false, fmt.Errorf("running worker %s missing active attempt", claimed.ID)
+		return false, settlementOutcome{}, fmt.Errorf("running worker %s missing active attempt", claimed.ID)
 	}
 	resultID := uuid.NewString()
 	if err := q.InsertWorkerResult(ctx, db.InsertWorkerResultParams{
@@ -208,26 +239,41 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 		ResultJson: resultJSON, Error: errMsg, FailureJson: failureJSON,
 		CreatedAt: completedAt, ClaimToken: claimed.ClaimToken,
 	}); err != nil {
-		return false, err
+		return false, settlementOutcome{}, err
 	}
 	if criteriaOutcomesJSON != "" && criteriaOutcomesJSON != "[]" {
 		if _, err := q.RecordWorkerResultCriteriaOutcomes(ctx, db.RecordWorkerResultCriteriaOutcomesParams{
 			CriteriaOutcomesJson: criteriaOutcomesJSON, ResultID: resultID,
 		}); err != nil {
-			return false, err
+			return false, settlementOutcome{}, err
 		}
 	}
-	if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(completedAt), CheckpointID: keptCheckpoint, JobID: claimed.ID}); err != nil {
-		return false, err
+	var mergeStatus api.WorkerMergeStatus
+	if keptCheckpoint != "" {
+		mergeStatus = api.WorkerMergeStatusPending
+	}
+	next, err := s.settleWorkerRoundTx(ctx, tx, q, claimed.ID, result, mergeStatus, "", keptCheckpoint, completedAt)
+	if err != nil {
+		return false, settlementOutcome{}, err
+	}
+	if alreadyOrphaned {
+		if _, err := q.SetWorkerJobMergeStatus(ctx, db.SetWorkerJobMergeStatusParams{
+			MergeStatus: db.NullString(string(api.WorkerMergeStatusOrphaned)), ID: claimed.ID,
+		}); err != nil {
+			return false, settlementOutcome{}, err
+		}
+		if err := disposeWorkerRound(ctx, q, claimed.ID, api.WorkerMergeStatusOrphaned, ""); err != nil {
+			return false, settlementOutcome{}, err
+		}
 	}
 	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, claimed.ID); err != nil {
-		return false, err
+		return false, settlementOutcome{}, err
 	}
 	if err := tx.Commit(); err != nil {
-		return false, err
+		return false, settlementOutcome{}, err
 	}
 	s.notify()
-	return true, nil
+	return true, next, nil
 }
 
 // RetryJob closes one attempt and makes its semantic job ready again: pending,
@@ -314,4 +360,66 @@ func (s *SQLStore) ParkJob(ctx context.Context, claimed *api.WorkerTask) (bool, 
 	}
 	s.notify()
 	return true, nil
+}
+
+// amendResult rewrites the recorded result of an ended job. amend returns false to leave it as it is.
+func (s *SQLStore) amendResult(ctx context.Context, id string, amend func(*api.WorkerResult) bool) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := s.amendResultTx(ctx, tx, id, amend); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.notify()
+	return nil
+}
+
+func (s *SQLStore) amendResultTx(ctx context.Context, tx *sql.Tx, id string, amend func(*api.WorkerResult) bool) error {
+	q := s.queries.WithTx(tx)
+	job, err := q.GetWorkerJob(ctx, id)
+	if err != nil {
+		return err
+	}
+	var result api.WorkerResult
+	if err := db.UnmarshalJSON(job.ResultJson, &result); err != nil {
+		return fmt.Errorf("read the result of worker %s: %w", id, err)
+	}
+	if !amend(&result) {
+		return nil
+	}
+	resultJSON, err := db.MarshalJSON(result)
+	if err != nil {
+		return err
+	}
+	if err := q.AmendWorkerJobResult(ctx, db.AmendWorkerJobResultParams{ResultJson: resultJSON, ID: id}); err != nil {
+		return err
+	}
+	if err := q.AmendWorkerResult(ctx, db.AmendWorkerResultParams{ResultJson: resultJSON, WorkerJobID: id}); err != nil {
+		return err
+	}
+	return s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, id)
+}
+
+// saveWorkspaceChangesTx ends what earlier results say about changes that only a workspace holds, now that
+// a round of it is recorded with a checkpoint, which holds everything in there.
+func (s *SQLStore) saveWorkspaceChangesTx(ctx context.Context, tx *sql.Tx, workspaceRoot string) error {
+	name := workspaceName(workspaceRoot)
+	jobs, err := s.queries.WithTx(tx).ListWorkerJobsWithChangesInWorkspace(ctx, name)
+	if err != nil {
+		return fmt.Errorf("find results with changes in workspace %s: %w", name, err)
+	}
+	for _, id := range jobs {
+		if err := s.amendResultTx(ctx, tx, id, func(result *api.WorkerResult) bool {
+			result.ChangeReport.ChangesInWorkspace = ""
+			return true
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }

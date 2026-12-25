@@ -2,6 +2,7 @@ package promptsource
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	sessionlimits "github.com/lycaon/lycaon/internal/session/limits"
 	"github.com/lycaon/lycaon/internal/session/loading"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/submissions"
 	"github.com/lycaon/lycaon/internal/session/turnadmission"
 	"github.com/lycaon/lycaon/internal/session/turnclock"
@@ -62,12 +64,15 @@ func (m *Loop) Build() loopwake.LoopDeps {
 		DetachDispatch: submissions.Detached,
 		RunPrompt: func(ctx context.Context, wake loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			// The user turn can commit while this wake waits for the same dispatch lane.
+			if wake.ReceiptID != "" {
+				return m.Submissions.ResumeHostTurn(ctx, wake.SessionID, wake.ReceiptID)
+			}
 			ctx, unlock := m.Submissions.LockDispatch(ctx, wake.SessionID)
 			defer unlock()
 			if wake.WorkflowBackstop() {
 				stopped, err := m.Turns.RetryStoppedAt(ctx, wake.SessionID)
 				if err != nil {
-					return nil, err
+					return nil, loopwake.UnbegunTurn("", err)
 				}
 				if !stopped.IsZero() && (wake.Wake == anchor.WaitTimerFired || !wake.RaisedAt.After(stopped)) {
 					slog.InfoContext(ctx, "workflow wake superseded by stopped turn", "session_id", wake.SessionID, "wake", wake.Wake)
@@ -81,6 +86,13 @@ func (m *Loop) Build() loopwake.LoopDeps {
 		OnRecoveredWaitFailure: m.PublishRecoveredWaitFailure,
 		GetSession: func(ctx context.Context, sessionID string) (*api.Session, error) {
 			return m.SessionStore.Get(ctx, sessionID)
+		},
+		HasMessage: func(ctx context.Context, sessionID, messageID string) (bool, error) {
+			_, err := m.TranscriptStore.GetMessage(ctx, sessionID, messageID)
+			if errors.Is(err, store.ErrMessageNotFound) {
+				return false, nil
+			}
+			return err == nil, err
 		},
 		Limits:         m.Limits.Effective,
 		WorkflowSource: m.Workflow,
@@ -151,32 +163,31 @@ func (m *Loop) Build() loopwake.LoopDeps {
 				return m.Runtime.Kicks().HasQueuedKick(sessionID, kickID)
 			},
 			WorkflowObligationsOpen: m.Guidance.WorkflowObligationsOpen,
-			WorkerName: func(ctx context.Context, jobID string) string {
+			WorkerName: func(ctx context.Context, jobID string) (string, error) {
 				if m == nil || m.WorkerNames == nil {
-					return ""
+					return "", nil
 				}
-				name, ok, err := m.WorkerNames(ctx, jobID)
-				if err != nil || !ok {
-					return ""
-				}
-				return name
+				name, _, err := m.WorkerNames(ctx, jobID)
+				return name, err
 			},
 			ObserveCompletion: m.Results.ObserveCompletion,
-			HostWakeOverlayPromoteDue: func(ctx context.Context, sessionID string) bool {
+			HostWakeOverlayPromoteDue: func(ctx context.Context, sessionID string) (bool, error) {
 				if m == nil {
-					return false
+					return false, nil
 				}
 				sess, err := m.SessionStore.Get(ctx, sessionID)
-				if err != nil || sess == nil {
-					return false
+				if errors.Is(err, store.ErrSessionNotFound) || err == nil && sess == nil {
+					return false, nil
 				}
-				state := m.State.ForSession(ctx, sess)
-				return len(state.PendingOverlayIDs) > 0
+				if err != nil {
+					return false, err
+				}
+				return m.State.HasWakeablePendingOverlay(ctx, sess)
 			},
 			ScanCycleOpen: func(ctx context.Context, sessionID string) bool {
 				return m != nil && m.ScanInFlight != nil && m.ScanInFlight(ctx, sessionID)
 			},
-			OnReadRecoveryExhausted: m.onReadRecoveryExhausted,
+			OnStateNeedsRepair: m.onStateNeedsRepair,
 		},
 		LoopProcessDeps: loopwake.LoopProcessDeps{
 			ProcessRunning: m.Processes.HandlesRunning,
@@ -199,11 +210,12 @@ func (m *Loop) Build() loopwake.LoopDeps {
 		},
 	}
 }
-func (m *Loop) onReadRecoveryExhausted(ctx context.Context, sessionID string, cause error) {
-	slog.ErrorContext(ctx, "coordinator read recovery exhausted", "session_id", sessionID, "error", cause)
+
+func (m *Loop) onStateNeedsRepair(ctx context.Context, sessionID string, cause error) {
+	slog.ErrorContext(ctx, "coordinator state needs repair", "session_id", sessionID, "error", cause)
 	if m != nil && m.Settlement != nil {
 		if err := m.Settlement.SettleBlocked(ctx, sessionID, api.SessionIdleDispositionTurnError, turnsettlement.ReadFailureCode); err != nil {
-			slog.ErrorContext(ctx, "settle read-recovery exhaustion", "session_id", sessionID, "error", err)
+			slog.ErrorContext(ctx, "settle a session whose state needs repair", "session_id", sessionID, "error", err)
 		}
 	}
 	if m != nil && m.Admission != nil {

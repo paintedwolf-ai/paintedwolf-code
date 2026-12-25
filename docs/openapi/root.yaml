@@ -1713,8 +1713,6 @@ components:
       $ref: components/schemas/worker.yaml#/components/schemas/WorkerTask
     WorkerMessageSenderRole:
       $ref: components/schemas/worker.yaml#/components/schemas/WorkerMessageSenderRole
-    WorkerInstructionStatus:
-      $ref: components/schemas/worker.yaml#/components/schemas/WorkerInstructionStatus
     WorkerHistoryRound:
       $ref: components/schemas/worker.yaml#/components/schemas/WorkerHistoryRound
     WorkerHistoryMessage:

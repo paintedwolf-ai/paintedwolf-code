@@ -28,6 +28,7 @@ var readerFreeTemplates = map[string]readerfactspec.ReaderFreeKind{
 	"utility/activity-change-system":    readerfactspec.ReaderFreeKind("utility"),
 	"utility/activity-change-user":      readerfactspec.ReaderFreeKind("utility"),
 	"utility/catalog-discovery":         readerfactspec.ReaderFreeKind("structural_guidance"),
+	"utility/command-result-missing":    readerfactspec.ReaderFreeKind("structural_guidance"),
 	"utility/commit-message-system":     readerfactspec.ReaderFreeKind("utility"),
 	"utility/pick-seeds-system":         readerfactspec.ReaderFreeKind("utility"),
 	"utility/pick-seeds-user":           readerfactspec.ReaderFreeKind("utility"),
@@ -44,6 +45,7 @@ var readerFreeTemplates = map[string]readerfactspec.ReaderFreeKind{
 	"utility/worker-result-system":      readerfactspec.ReaderFreeKind("utility"),
 	"utility/worker-result-user":        readerfactspec.ReaderFreeKind("utility"),
 	"view-context":                      readerfactspec.ReaderFreeKind("structural_inject"),
+	"worker-charter":                    readerfactspec.ReaderFreeKind("structural_inject"),
 	"worker-messages":                   readerfactspec.ReaderFreeKind("structural_inject"),
 	"worker-round":                      readerfactspec.ReaderFreeKind("structural_inject"),
 }

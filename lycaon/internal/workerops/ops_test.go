@@ -49,15 +49,19 @@ type fixture struct {
 	coord          workerrecords.Actor
 	workerID       string
 	enqueued       []workerops.RoundJob
-	woken          []string
+	asked          int
 	released       []string
 	canceled       []string
+	refuseRelease  error
 	observedRounds map[string]int64
 }
 
 func now() string { return timelayout.Format(time.Now().UTC()) }
 
 func (f *fixture) ReleaseAdmitted(_ context.Context, jobID string) error {
+	if f.refuseRelease != nil {
+		return f.refuseRelease
+	}
 	f.released = append(f.released, jobID)
 	return nil
 }
@@ -79,9 +83,9 @@ func newFixture(t *testing.T) *fixture {
 		coord: workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}}
 	f.svc = &workerops.Service{
 		Reader: workerops.Reader{Records: records, Jobs: f.jobs, Decisions: f.dec},
-		WakeParked: func(_ context.Context, jobID string) error {
-			f.woken = append(f.woken, jobID)
-			return nil
+		ResumeReadyWaits: func(context.Context) (int, error) {
+			f.asked++
+			return 0, nil
 		},
 		Held: f,
 		Agents: func(agent string) (bool, bool) {
@@ -260,8 +264,8 @@ func TestEveryQueuedInstructionAsksForTheWake(t *testing.T) {
 			testutil.FailErr(t, "admit", err)
 			receipt, err := f.instruct(t, "send", workerops.Instruction{Worker: "surveyor", Instructions: "the server is up now"}, f.enqueue("unused"))
 			testutil.FailErr(t, "instruct", err)
-			if receipt.Outcome != api.WorkerInstructOutcomeQueued || !reflect.DeepEqual(f.woken, []string{"job-1"}) {
-				t.Fatalf("receipt = %+v woken = %v", receipt, f.woken)
+			if receipt.Outcome != api.WorkerInstructOutcomeQueued || f.asked != 1 {
+				t.Fatalf("receipt = %+v, asked for ready waits %d times", receipt, f.asked)
 			}
 		})
 	}
@@ -398,8 +402,99 @@ func TestInstructReplaysItsFirstReceipt(t *testing.T) {
 		t.Fatalf("queued = %+v, replayed = %+v", queued, replayed)
 	}
 	// The first call may have stopped before it asked.
-	if !reflect.DeepEqual(f.woken, []string{"job-2", "job-2"}) {
-		t.Fatalf("woken = %v", f.woken)
+	if f.asked != 2 {
+		t.Fatalf("asked for ready waits %d times", f.asked)
+	}
+}
+
+// refuse makes one step of an instruction fail until accept.
+func (f *fixture) refuse(t *testing.T, step string) {
+	t.Helper()
+	if step == "" {
+		return
+	}
+	_, err := f.db.ExecContext(t.Context(), `CREATE TRIGGER refuse_step BEFORE INSERT ON `+step+` BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+	testutil.FailErr(t, "refuse "+step, err)
+}
+
+func (f *fixture) accept(t *testing.T) {
+	t.Helper()
+	_, err := f.db.ExecContext(t.Context(), `DROP TRIGGER IF EXISTS refuse_step`)
+	testutil.FailErr(t, "accept writes", err)
+}
+
+// An instruction whose records were refused at any step ends, when it is sent again, where
+// one that did not stop ends. Sent once more after the worker went on, it
+// changes nothing that came later.
+func TestARepeatedInstructionFinishesWhatTheFirstLeft(t *testing.T) {
+	type end struct {
+		receipt          workerops.Receipt
+		released         string
+		asked            bool
+		messages, rounds int
+		accounted        string
+	}
+	read := func(t *testing.T, f *fixture, receipt workerops.Receipt) end {
+		t.Helper()
+		e := end{receipt: receipt, asked: f.asked > 0}
+		if n := len(f.released); n > 0 {
+			e.released = f.released[n-1]
+		}
+		err := f.db.QueryRowContext(t.Context(), `SELECT (SELECT COUNT(*) FROM worker_messages), (SELECT COUNT(*) FROM worker_rounds),
+			(SELECT COALESCE(GROUP_CONCAT(result_id), '') FROM worker_result_dispositions WHERE accounted_at IS NOT NULL)`).Scan(&e.messages, &e.rounds, &e.accounted)
+		testutil.FailErr(t, "read the end", err)
+		return e
+	}
+	for _, tc := range []struct {
+		state string
+		steps []string
+	}{
+		{"delivered", []string{"", "worker_messages", "worker_rounds", "worker_result_dispositions", "worker_operations"}},
+		{"parked", []string{"", "worker_messages", "worker_operations"}},
+	} {
+		var want end
+		for _, step := range tc.steps {
+			t.Run(tc.state+"/"+step, func(t *testing.T) {
+				f := newFixture(t)
+				in := workerops.Instruction{Worker: "surveyor", Instructions: "go on with the encoder", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1}
+				if tc.state == "delivered" {
+					f.round(t, "job-1", "complete", "")
+				} else {
+					f.job(t, "job-1", api.WorkerStatusWaiting, "")
+					_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
+					testutil.FailErr(t, "admit", err)
+				}
+				f.refuse(t, step)
+				receipt, err := f.svc.Instruct(t.Context(), f.coord, op("send"), in, f.enqueue("job-2"))
+				if (err != nil) != (step != "") {
+					t.Fatalf("first call: %v", err)
+				}
+				f.accept(t)
+				if step != "" {
+					receipt, err = f.svc.Instruct(t.Context(), f.coord, op("send"), in, f.enqueue("job-2"))
+					testutil.FailErr(t, "the same call again", err)
+				}
+				got := read(t, f, receipt)
+				if step == "" {
+					want = got
+				}
+				if got != want {
+					t.Fatalf("after a stop at %q:\n got %+v\nwant %+v", step, got, want)
+				}
+				if tc.state != "delivered" {
+					return
+				}
+				if got.accounted != "result-job-1" || got.receipt.Accounted != "result-job-1" {
+					t.Fatalf("the answered result is not accounted for: %+v", got)
+				}
+				f.settle(t, "job-2", "complete", "")
+				receipt, err = f.svc.Instruct(t.Context(), f.coord, op("send"), in, f.enqueue("job-3"))
+				testutil.FailErr(t, "the same call after the round ended", err)
+				if late := read(t, f, receipt); late != got {
+					t.Fatalf("a late repeat changed the records:\n got %+v\nwant %+v", late, got)
+				}
+			})
+		}
 	}
 }
 
@@ -497,6 +592,50 @@ func TestWaitingOnAPrerequisiteAndWithdrawal(t *testing.T) {
 	}
 	if v := f.state(t); v.State != workerstate.Closed {
 		t.Fatalf("after withdrawal: %+v", v)
+	}
+}
+
+// unreadJob is a store in which one job cannot be read.
+type unreadJob struct {
+	jobs
+	id string
+}
+
+func (j unreadJob) Get(id string) (*api.WorkerTask, bool) {
+	if id == j.id {
+		return nil, false
+	}
+	return j.jobs.Get(id)
+}
+
+func (j unreadJob) ReadTask(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
+	if id == j.id {
+		return nil, false, errors.New("job unreadable")
+	}
+	return j.jobs.ReadTask(ctx, id)
+}
+
+// A worker has no state while its round's job or that job's producer cannot be
+// read, so nothing calls it waiting on a prerequisite that has been met.
+func TestAnUnreadJobGivesItsWorkerNoState(t *testing.T) {
+	f := newFixture(t)
+	f.job(t, "producer-job", api.WorkerStatusComplete, "complete")
+	f.job(t, "job-1", api.WorkerStatusPending, "")
+	f.jobs["producer-job"].Result.Status = "complete"
+	f.jobs["job-1"].AfterWorkers = []string{"producer-job"}
+	_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
+	testutil.FailErr(t, "admit", err)
+	w, err := f.records.Worker(t.Context(), f.coord, f.workerID)
+	testutil.FailErr(t, "worker", err)
+	for _, unread := range []string{"producer-job", "job-1"} {
+		reader := f.svc.Reader
+		reader.Jobs = unreadJob{jobs: f.jobs, id: unread}
+		if snap, err := reader.Read(t.Context(), f.coord, w); err == nil {
+			t.Fatalf("with %s unread the worker is %+v", unread, snap.View)
+		}
+	}
+	if v := f.state(t); v.State != workerstate.Working || v.Reason != workerstate.ReasonQueued {
+		t.Fatalf("with both jobs readable: %+v", v)
 	}
 }
 
@@ -641,7 +780,7 @@ func TestReadBoundedParityAndHistoryPagedBounds(t *testing.T) {
 	if p1.Before == 0 || len(p1.Messages) == 0 {
 		t.Fatalf("expected more message pages: len=%d before=%d", len(p1.Messages), p1.Before)
 	}
-	unread, err := f.records.OpenPageBounded(t.Context(), f.coord, f.workerID, 0, 5, workerrecords.MaxHistoryPageBytes)
+	unread, err := f.records.Messages.ListOutstanding(t.Context(), f.coord, f.workerID, workerrecords.OutstandingOptions{Limit: 5, MaxBytes: workerrecords.MaxHistoryPageBytes})
 	testutil.FailErr(t, "unread after history", err)
 	if len(unread.Messages) != 5 {
 		t.Fatalf("unread messages cleared by HistoryPaged: got %d", len(unread.Messages))
@@ -670,5 +809,31 @@ func TestInstructCancelsTheJobOfARefusedRound(t *testing.T) {
 	}
 	if len(f.released) != 0 || !slices.Equal(f.canceled, []string{"job-2"}) {
 		t.Fatalf("released %v and canceled %v, want only job-2 canceled", f.released, f.canceled)
+	}
+}
+
+// A recorded round whose job cannot start would keep its worker busy for good.
+func TestInstructCancelsARecordedRoundThatCannotStart(t *testing.T) {
+	f := newFixture(t)
+	f.round(t, "job-1", "complete", "")
+	f.refuseRelease = errors.New("the queue refused")
+	_, err := f.instruct(t, "instruct-1", workerops.Instruction{Worker: "surveyor", Instructions: "go on"}, f.enqueue("job-2"))
+	if !errors.Is(err, f.refuseRelease) || !slices.Equal(f.canceled, []string{"job-2"}) {
+		t.Fatalf("instruction = %v, canceled %v; want the refusal and job-2 canceled", err, f.canceled)
+	}
+}
+
+// Canceling a job ends its round, so a job that already has one is left alone.
+func TestInstructLeavesTheRoundOfAnotherInstructionAlone(t *testing.T) {
+	f := newFixture(t)
+	f.round(t, "job-1", "complete", "")
+	_, err := f.instruct(t, "instruct-1", workerops.Instruction{Worker: "surveyor", Instructions: "go on"}, func(context.Context, workerops.RoundJob) (string, string, error) {
+		return "job-1", "local", nil
+	})
+	if !errors.Is(err, workerrecords.ErrJobHasRound) {
+		t.Fatalf("instruction on a job with a round = %v, want ErrJobHasRound", err)
+	}
+	if len(f.released) != 0 || len(f.canceled) != 0 {
+		t.Fatalf("released %v and canceled %v, want neither", f.released, f.canceled)
 	}
 }

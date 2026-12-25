@@ -11,7 +11,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -34,7 +36,7 @@ func TestEmptyCheckpointPromotionRollsBackRefsOnCommitFailure(t *testing.T) {
 
 	overlay := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches", id)
 	baseline := testbaseline.Durable(t, "root", sqlDB, id, primary)
-	cpStore := openRecoveryCheckpointStore(t)
+	cpStore := openRecoveryCheckpointStore(t, queue.Branches)
 	core, err := layeredfs.New(layeredfs.Config{ViewID: "refs-only", BackingDir: t.TempDir(), Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: primary, IsPrimary: true}}})
 	testutil.FailErr(t, "worker view", err)
 	defer func() { _ = core.ReleaseView() }()
@@ -80,10 +82,15 @@ func bindRecoveryCheckpoint(t *testing.T, branch, source string, store *checkpoi
 	testutil.FailErr(t, "record branch checkpoint", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(filepath.Clean(branch)), meta))
 }
 
-func openRecoveryCheckpointStore(t *testing.T) *checkpoint.Store {
+// openRecoveryCheckpointStore opens the store that branches read published results from.
+func openRecoveryCheckpointStore(t *testing.T, branches *BranchService) *checkpoint.Store {
 	t.Helper()
-	store, err := checkpoint.NewStore(filepath.Join(enginepaths.WorkerRecoveryRootUnder(t.TempDir()), "checkpoints"))
+	root := enginepaths.WorkerRecoveryRootUnder(t.TempDir())
+	store, err := checkpoint.NewStore(filepath.Join(root, "checkpoints"))
 	testutil.FailErr(t, "open recovery checkpoint store", err)
+	coordinator, err := recovery.NewCoordinator(recovery.CoordinatorConfig{RootDir: filepath.Join(root, "state"), CheckpointStore: store})
+	testutil.FailErr(t, "open recovery coordinator", err)
+	branches.SetWorkerWorkspaceManager(workspace.NewManager(t.TempDir(), platform.NewSelector(platform.Config{}), workspace.Filesystem{}).WithRecovery(coordinator))
 	return store
 }
 
@@ -114,7 +121,7 @@ func TestCheckpointPromotionSingleStageCleanAndStage1Resolutions(t *testing.T) {
 	overlay := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches", jobID)
 	testutil.FailErr(t, "mkdir overlay", os.MkdirAll(overlay, 0o755))
 	baseline := testbaseline.Durable(t, "root", sqlDB, jobID, primary)
-	cpStore := openRecoveryCheckpointStore(t)
+	cpStore := openRecoveryCheckpointStore(t, queue.Branches)
 
 	core, err := layeredfs.New(layeredfs.Config{
 		ViewID: "view-dedup", BackingDir: t.TempDir(),
