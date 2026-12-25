@@ -67,6 +67,7 @@ func newMovedDocuments(t *testing.T, opts ...contractfixture.TestDeps) *movedDoc
 		f.editors.SetSourceMutations(f.mutations)
 		d.Source.EditorDocuments = f.editors
 	})
+	t.Cleanup(func() { testutil.FailErr(t, "close the documents", f.editors.Close(context.Background())) })
 	roots := make([]project.AttachRootParams, 2)
 	for i, label := range []string{"one", "two"} {
 		dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -482,12 +483,12 @@ func TestMoveOntoUnsavedTextLosesNeitherText(t *testing.T) {
 		t.Run(mover, func(t *testing.T) {
 			f := newMovedDocuments(t)
 			f.seed(t, 0, "a.txt", "saved a\n")
-			moving := f.typed(t, 0, "a.txt", "unsaved a\n")
+			moving := f.typed(t, 0, "a.txt", "saved a\n\ntyped a\n")
 			if m.prepare != nil {
 				m.prepare(t, f)
 			}
 			f.seed(t, m.root, m.to, "saved b\n")
-			waiting := f.typed(t, m.root, m.to, "unsaved b\n")
+			waiting := f.typed(t, m.root, m.to, "saved b\n\ntyped b\n")
 			testutil.FailErr(t, "remove the target file", os.Remove(f.abs(m.root, m.to)))
 
 			events := &moveEvents{}
@@ -495,11 +496,12 @@ func TestMoveOntoUnsavedTextLosesNeitherText(t *testing.T) {
 			if m.move(t, f, m.to) != m.outside {
 				t.Fatal("only a program or a worker may move a file onto unsaved text")
 			}
-			if got := f.current(t, moving.ID); got.Draft != "unsaved a\n" || got.Path != m.at || got.Absent != m.outside {
+			if got := f.current(t, moving.ID); got.Draft != "saved a\n\ntyped a\n" || got.Path != m.at || got.Absent != m.outside {
 				t.Fatalf("the moving document is at %s with %q, absent %v", got.Path, got.Draft, got.Absent)
 			}
 			got := f.current(t, waiting.ID)
-			if got.Draft != "unsaved b\n" || got.Path != m.to {
+			// The waiting document takes in the file that a program or a worker brings.
+			if !strings.HasSuffix(got.Draft, "\n\ntyped b\n") || got.Path != m.to {
 				t.Fatalf("the waiting document is at %s with %q", got.Path, got.Draft)
 			}
 			if m.outside {
@@ -514,7 +516,7 @@ func TestMoveOntoUnsavedTextLosesNeitherText(t *testing.T) {
 				t.Fatal("the move is still refused after the text was discarded")
 			}
 			events.requireStaying(t)
-			if got := f.current(t, moving.ID); got.RootID != f.project.Roots[m.root].ID || got.Path != m.to || got.Draft != "unsaved a\n" || got.Absent {
+			if got := f.current(t, moving.ID); got.RootID != f.project.Roots[m.root].ID || got.Path != m.to || got.Draft != "saved a\n\ntyped a\n" || got.Absent {
 				t.Fatalf("after discarding, the document is at %s:%s with %q, absent %v", got.RootID, got.Path, got.Draft, got.Absent)
 			}
 		})
