@@ -452,3 +452,37 @@ func mustLookupCustody(t *testing.T, run *programRun, paths []string) []string {
 	testutil.FailErr(t, "look up custody", err)
 	return urls
 }
+
+type fakeFallbackRecorder struct {
+	recorded []evidence.ProgramHTTPProvenance
+}
+
+func (f *fakeFallbackRecorder) RecordProgramPublicationFallback(_ context.Context, _ evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) error {
+	f.recorded = append(f.recorded, prov)
+	return nil
+}
+
+func TestFolderUnpackObserverUnionsPriorFolderOrigin(t *testing.T) {
+	store := newFakeProvenanceStore()
+	store.seed("sess-1", "archive.tar", "https://archive.example/pkg.tar")
+	fallback := &fakeFallbackRecorder{}
+	run := &programRun{
+		tc:       tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1"}},
+		root:     toolcontract.OperationInvocation{Identity: toolcontract.OperationIdentity{ProgramID: "prog-1"}},
+		custody:  store,
+		fallback: fallback,
+	}
+	run.provenance.origins.add("repo", []string{"https://repo.example/origin"}, true)
+
+	observe := run.folderUnpackObserver(t.Context())
+	testutil.FailErr(t, "record unpack fallback", observe("archive.tar", "repo"))
+	if len(fallback.recorded) != 1 || len(fallback.recorded[0].Origins) != 1 {
+		t.Fatalf("recorded fallbacks = %+v, want 1 entry", fallback.recorded)
+	}
+	got := slices.Clone(fallback.recorded[0].Origins[0].URLs)
+	slices.Sort(got)
+	want := []string{"https://archive.example/pkg.tar", "https://repo.example/origin"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("fallback origins for repo = %v, want %v", got, want)
+	}
+}

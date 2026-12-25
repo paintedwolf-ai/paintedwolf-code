@@ -505,3 +505,39 @@ func TestProgramPublicationConcurrentPublishersCommitCleanly(t *testing.T) {
 		t.Fatalf("custody = %v, want [%s]", urls, downloadURL)
 	}
 }
+
+func TestProgramPublicationFallbackMergesSameFolderURLs(t *testing.T) {
+	ctx := t.Context()
+	st := newSQLTestStore(t)
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	const programID = "merge-two-archives"
+	seedPublicationProgram(t, st, sess.ID, programID)
+	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: sess.WorkspacePath}
+	testutil.FailErr(t, "begin publication", st.Evidence.BeginProgramPublication(ctx, sess.ID, programID))
+
+	const urlA = "https://a.example/one.tar"
+	const urlB = "https://b.example/two.tar"
+	testutil.FailErr(t, "record first archive fallback", st.Evidence.RecordProgramPublicationFallback(ctx, target, evidence.ProgramHTTPProvenance{
+		ProgramID:        programID,
+		ObservedURLs:     []string{urlA},
+		UntrustedContent: true,
+		Origins:          []evidence.FileOrigin{{Path: "out", Folder: true, URLs: []string{urlA}}},
+	}))
+	testutil.FailErr(t, "record second archive fallback into same folder", st.Evidence.RecordProgramPublicationFallback(ctx, target, evidence.ProgramHTTPProvenance{
+		ProgramID:        programID,
+		ObservedURLs:     []string{urlB},
+		UntrustedContent: true,
+		Origins:          []evidence.FileOrigin{{Path: "out", Folder: true, URLs: []string{urlB}}},
+	}))
+
+	// Commit without staging (simulating a stop before StageProgramPublication).
+	testutil.FailErr(t, "recover fallback on commit", st.Evidence.CommitProgramPublication(ctx, sess.ID, programID))
+	urls, err := externalCustody(ctx, st, sess.ID, target.ProjectDir, "out/file.txt")
+	testutil.FailErr(t, "read recovered custody", err)
+	slices.Sort(urls)
+	want := []string{urlA, urlB}
+	if !slices.Equal(urls, want) {
+		t.Fatalf("recovered custody for out/file.txt = %v, want %v", urls, want)
+	}
+}

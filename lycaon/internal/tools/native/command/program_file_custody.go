@@ -93,15 +93,14 @@ type programFallbackRecorder interface {
 // leaves unpacked files without an origin.
 func (r *programRun) folderUnpackObserver(ctx context.Context) func(archivePath, destFolder string) error {
 	return func(archivePath, destFolder string) error {
-		recorder, ok := r.custody.(programFallbackRecorder)
-		if !ok || r.root.Identity.ProgramID == "" {
+		if r.fallback == nil || r.root.Identity.ProgramID == "" {
 			return nil
 		}
 		stored, err := r.storedCustody(ctx)
 		if err != nil {
 			return unreadableOrigins(ctx, err)
 		}
-		urls := r.provenance.origins.of(r.normalizeProvenancePath(archivePath), stored)
+		urls := r.originsOfContent([]string{archivePath}, stored)
 		if len(urls) == 0 {
 			return nil
 		}
@@ -109,15 +108,17 @@ func (r *programRun) folderUnpackObserver(ctx context.Context) func(archivePath,
 		if normDest == "" {
 			return nil
 		}
-		return recorder.RecordProgramPublicationFallback(ctx, evidence.ProgramProvenanceTarget{
+		combined := appendUniqueProvenanceStrings(nil, r.provenance.origins.of(normDest, stored)...)
+		combined = appendUniqueProvenanceStrings(combined, urls...)
+		return r.fallback.RecordProgramPublicationFallback(ctx, evidence.ProgramProvenanceTarget{
 			SessionID:     r.tc.Identity.SessionID,
 			ChatSessionID: r.tc.ChatSessionID(),
 			ProjectDir:    r.projectDir(),
 		}, evidence.ProgramHTTPProvenance{
 			ProgramID:        r.root.Identity.ProgramID,
-			ObservedURLs:     urls,
+			ObservedURLs:     combined,
 			UntrustedContent: true,
-			Origins:          []evidence.FileOrigin{{Path: normDest, Folder: true, URLs: urls}},
+			Origins:          []evidence.FileOrigin{{Path: normDest, Folder: true, URLs: combined}},
 		})
 	}
 }

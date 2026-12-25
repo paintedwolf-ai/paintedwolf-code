@@ -304,7 +304,7 @@ func (ev *sqlEvidence) RecordProgramPublicationFallback(ctx context.Context, tar
 			intent.Provenance.ObservedURLs = appendUniqueURL(intent.Provenance.ObservedURLs, u)
 		}
 		intent.Provenance.UntrustedContent = intent.Provenance.UntrustedContent || prev.Provenance.UntrustedContent
-		intent.Provenance.Origins = append(prev.Provenance.Origins, intent.Provenance.Origins...)
+		intent.Provenance.Origins = mergeFallbackOrigins(prev.Provenance.Origins, intent.Provenance.Origins)
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -323,6 +323,39 @@ func (ev *sqlEvidence) RecordProgramPublicationFallback(ctx context.Context, tar
 		return err
 	}
 	return tx.Commit()
+}
+
+func mergeFallbackOrigins(prev, next []evidence.FileOrigin) []evidence.FileOrigin {
+	type originKey struct {
+		path   string
+		folder bool
+	}
+	merged := make([]evidence.FileOrigin, 0, len(prev)+len(next))
+	index := make(map[originKey]int, len(prev)+len(next))
+	add := func(entries []evidence.FileOrigin) {
+		for _, entry := range entries {
+			key := originKey{path: entry.Path, folder: entry.Folder}
+			if idx, ok := index[key]; ok {
+				for _, u := range entry.URLs {
+					merged[idx].URLs = appendUniqueURL(merged[idx].URLs, u)
+				}
+				continue
+			}
+			var urls []string
+			for _, u := range entry.URLs {
+				urls = appendUniqueURL(urls, u)
+			}
+			index[key] = len(merged)
+			merged = append(merged, evidence.FileOrigin{
+				Path:   entry.Path,
+				URLs:   urls,
+				Folder: entry.Folder,
+			})
+		}
+	}
+	add(prev)
+	add(next)
+	return merged
 }
 
 func appendUniqueURL(dst []string, u string) []string {

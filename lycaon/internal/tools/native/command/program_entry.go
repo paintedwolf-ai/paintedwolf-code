@@ -160,6 +160,7 @@ type programRun struct {
 	progressOutcome     *ProgramProgressOutcome
 	window              *programWindow
 	custody             programCustodyReader
+	fallback            programFallbackRecorder
 	provenance          programProvenanceState
 }
 
