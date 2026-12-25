@@ -92,19 +92,15 @@ func (s *MergeService) validatePromoteTargets(
 }
 
 // touchedPromoteRoots returns the non-outside roots that paths write to, plus
-// any root that receives checkpoint Git refs (including the primary root).
+// the primary root when the checkpoint carries primary Git refs to import.
 func touchedPromoteRoots(task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string, paths []string) []projectroot.RootRef {
 	if len(roots) == 0 {
 		return nil
 	}
-	byID := make(map[string]projectroot.RootRef, len(roots))
 	var primary, firstNonOutside projectroot.RootRef
 	for _, r := range roots {
 		if r.Outside || strings.TrimSpace(r.Path) == "" {
 			continue
-		}
-		if id := strings.TrimSpace(r.ID); id != "" {
-			byID[id] = r
 		}
 		if r.IsPrimary && primary.Path == "" {
 			primary = r
@@ -138,17 +134,10 @@ func touchedPromoteRoots(task *api.WorkerTask, roots []projectroot.RootRef, chec
 			mark(primary)
 		}
 	}
-	if task != nil {
+	if task != nil && primary.Path != "" {
 		if _, manifest, hasCP, err := session.OpenTaskCheckpointStore(task, checkpointID); err == nil && hasCP {
-			if len(manifest.PrivateGit.Refs) > 0 && primary.Path != "" {
+			if len(manifest.PrivateGit.Refs) > 0 {
 				mark(primary)
-			}
-			for rootID, rgit := range manifest.PrivateGit.Roots {
-				if len(rgit.Refs) > 0 {
-					if r, ok := byID[rootID]; ok {
-						mark(r)
-					}
-				}
 			}
 		}
 	}

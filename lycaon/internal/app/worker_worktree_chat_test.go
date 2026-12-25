@@ -732,43 +732,29 @@ func testWorktreeChatTwoFolderLegacyUntouchedChangedLands(t *testing.T) {
 	f := newWorktreeChatWorkerFixture(t, true)
 	_, eff, err := f.runTool(t, "task", "call-2f-legacy-untouched", map[string]any{
 		"agent_type": "implementer",
-		"name":       "legacy-two-folder-foreign-only",
+		"name":       "legacy-two-folder-primary-only",
 		"scope":      map[string]any{"mode": "write"},
-		"brief":      worktreeBrief("write foreign only"),
+		"brief":      worktreeBrief("write primary only"),
 	})
 	testutil.FailErr(t, "spawn", err)
 	claimed := f.claimNextAndBranch(t, eff.Dispatch.WorkerID)
-	_, foreignSub := branchPrimaryAndForeign(t, claimed.WorkspaceRoot)
-	testutil.FailErr(t, "write legacy-foreign.txt", os.WriteFile(filepath.Join(foreignSub, "legacy-foreign.txt"), []byte("ok\n"), 0o644))
+	primarySub, _ := branchPrimaryAndForeign(t, claimed.WorkspaceRoot)
+	testutil.FailErr(t, "write legacy-primary.txt", os.WriteFile(filepath.Join(primarySub, "legacy-primary.txt"), []byte("ok\n"), 0o644))
 	handle := f.completeAndHandle(t, claimed)
 
-	// Simulate an older job without recorded workspace_roots_json while the chat's
-	// untouched primary worktree binding moves to a new worktree.
+	// Simulate an older job without recorded workspace_roots_json while the
+	// untouched second folder is repointed to a new directory.
 	_, err = f.app.DB.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_roots_json = '' WHERE id = ?`, claimed.ID)
 	testutil.FailErr(t, "clear workspace_roots_json", err)
-	gm := git.NewManager()
-	base, err := gm.Branch(t.Context(), f.repoDir)
-	testutil.FailErr(t, "base branch", err)
-	wt2Parent, err := filepath.EvalSymlinks(t.TempDir())
-	testutil.FailErr(t, "eval wt parent", err)
-	wt2 := filepath.Join(wt2Parent, "wt-moved-"+f.sess.ID)
-	branch2 := "session/moved-" + f.sess.ID
-	testutil.FailErr(t, "AddWorktree", gm.AddWorktree(t.Context(), f.repoDir, wt2, branch2, base))
-	testutil.FailErr(t, "PutWorktreeBinding", f.app.Sessions.Store.Sessions.PutWorktreeBinding(t.Context(), store.WorktreeBinding{
-		SessionID:    f.sess.ID,
-		ProjectID:    f.proj.ID,
-		RepoID:       "r-test",
-		Toplevel:     f.repoDir,
-		WorktreePath: wt2,
-		Branch:       branch2,
-		BaseBranch:   base,
-	}))
+	foreign2 := initWorktreeChatRepo(t)
+	_, err = f.app.DB.ExecContext(t.Context(), `UPDATE project_roots SET path = ? WHERE project_id = ? AND id = ?`, foreign2, f.proj.ID, f.proj.Roots[1].ID)
+	testutil.FailErr(t, "repoint untouched foreign root", err)
 
 	if _, _, promErr := f.runTool(t, "promote_overlay", "call-2f-legacy-untouched-prom", map[string]any{"overlay_id": handle}); promErr != nil {
-		t.Fatalf("promote_overlay for legacy job with untouched primary changed failed: %v", promErr)
+		t.Fatalf("promote_overlay for legacy job with untouched folder changed failed: %v", promErr)
 	}
-	if !fileExists(filepath.Join(f.foreignDir, "legacy-foreign.txt")) {
-		t.Errorf("legacy-foreign.txt did NOT land in foreign folder %s", f.foreignDir)
+	if !fileExists(filepath.Join(f.wtPath, "legacy-primary.txt")) {
+		t.Errorf("legacy-primary.txt did NOT land in worktree %s", f.wtPath)
 	}
 }
 
@@ -776,43 +762,29 @@ func testWorktreeChatTwoFolderLegacyTouchedChangedRefuses(t *testing.T) {
 	f := newWorktreeChatWorkerFixture(t, true)
 	_, eff, err := f.runTool(t, "task", "call-2f-legacy-touched", map[string]any{
 		"agent_type": "implementer",
-		"name":       "legacy-two-folder-primary-edit",
+		"name":       "legacy-two-folder-foreign-edit",
 		"scope":      map[string]any{"mode": "write"},
-		"brief":      worktreeBrief("write primary"),
+		"brief":      worktreeBrief("write foreign"),
 	})
 	testutil.FailErr(t, "spawn", err)
 	claimed := f.claimNextAndBranch(t, eff.Dispatch.WorkerID)
-	primarySub, _ := branchPrimaryAndForeign(t, claimed.WorkspaceRoot)
-	testutil.FailErr(t, "write legacy-primary.txt", os.WriteFile(filepath.Join(primarySub, "legacy-primary.txt"), []byte("kept\n"), 0o644))
+	_, foreignSub := branchPrimaryAndForeign(t, claimed.WorkspaceRoot)
+	testutil.FailErr(t, "write legacy-foreign.txt", os.WriteFile(filepath.Join(foreignSub, "legacy-foreign.txt"), []byte("kept\n"), 0o644))
 	handle := f.completeAndHandle(t, claimed)
 
 	_, err = f.app.DB.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_roots_json = '' WHERE id = ?`, claimed.ID)
 	testutil.FailErr(t, "clear workspace_roots_json", err)
-	gm := git.NewManager()
-	base, err := gm.Branch(t.Context(), f.repoDir)
-	testutil.FailErr(t, "base branch", err)
-	wt2Parent, err := filepath.EvalSymlinks(t.TempDir())
-	testutil.FailErr(t, "eval wt parent", err)
-	wt2 := filepath.Join(wt2Parent, "wt-moved2-"+f.sess.ID)
-	branch2 := "session/moved2-" + f.sess.ID
-	testutil.FailErr(t, "AddWorktree", gm.AddWorktree(t.Context(), f.repoDir, wt2, branch2, base))
-	testutil.FailErr(t, "PutWorktreeBinding", f.app.Sessions.Store.Sessions.PutWorktreeBinding(t.Context(), store.WorktreeBinding{
-		SessionID:    f.sess.ID,
-		ProjectID:    f.proj.ID,
-		RepoID:       "r-test",
-		Toplevel:     f.repoDir,
-		WorktreePath: wt2,
-		Branch:       branch2,
-		BaseBranch:   base,
-	}))
+	foreign2 := initWorktreeChatRepo(t)
+	_, err = f.app.DB.ExecContext(t.Context(), `UPDATE project_roots SET path = ? WHERE project_id = ? AND id = ?`, foreign2, f.proj.ID, f.proj.Roots[1].ID)
+	testutil.FailErr(t, "repoint touched foreign root", err)
 
 	_, _, promErr := f.runTool(t, "promote_overlay", "call-2f-legacy-touched-prom", map[string]any{"overlay_id": handle})
 	requireWorktreeRejectCode(t, promErr, policycode.OverlayPromoteTargetMismatch)
-	if fileExists(filepath.Join(f.wtPath, "legacy-primary.txt")) {
-		t.Errorf("legacy-primary.txt unexpectedly landed in old worktree %s", f.wtPath)
+	if fileExists(filepath.Join(f.foreignDir, "legacy-foreign.txt")) {
+		t.Errorf("legacy-foreign.txt unexpectedly landed in old foreign folder %s", f.foreignDir)
 	}
-	if fileExists(filepath.Join(wt2, "legacy-primary.txt")) {
-		t.Errorf("legacy-primary.txt unexpectedly landed in new worktree %s", wt2)
+	if fileExists(filepath.Join(foreign2, "legacy-foreign.txt")) {
+		t.Errorf("legacy-foreign.txt unexpectedly landed in new foreign folder %s", foreign2)
 	}
 	kept, ok := f.app.Workers.Queue.Get(claimed.ID)
 	if !ok || kept == nil || kept.MergeStatus != wire.WorkerMergeStatusPending {
