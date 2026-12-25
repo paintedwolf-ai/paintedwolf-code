@@ -1,6 +1,7 @@
 package git
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -20,13 +21,17 @@ func TestPullFetchesLargeFilesBeforeItChangesTheCheckout(t *testing.T) {
 	gitx(t, "", "init", "-q", "--bare", "-b", "main", bare)
 	url := "file://" + bare
 	author, reader := t.TempDir(), filepath.Join(t.TempDir(), "reader")
-	run := func(args ...string) {
+	runIn := func(dir string, args ...string) {
 		t.Helper()
 		opts := hermeticOpts(0)
 		opts.Identity = &gitexec.Identity{Name: "Ann", Email: "ann@example.test"}
-		if out, code, err := gitexec.Run(t.Context(), author, args, opts); err != nil || code != 0 {
+		if out, code, err := gitexec.Run(t.Context(), dir, args, opts); err != nil || code != 0 {
 			t.Fatalf("git %v: %d %v %s", args, code, err, out)
 		}
+	}
+	run := func(args ...string) {
+		t.Helper()
+		runIn(author, args...)
 	}
 	// A comma separates git-lfs path filters and cannot be escaped.
 	large := "large, one.bin"
@@ -71,5 +76,22 @@ func TestPullFetchesLargeFilesBeforeItChangesTheCheckout(t *testing.T) {
 	testutil.FailErr(t, "read HEAD", err)
 	if small, big := read("a.txt"), read(large); after != head || small != "two\n" || big != "two\n" {
 		t.Fatalf("a refused pull left HEAD %s (was %s), a.txt %q, large file %q", after, head, small, big)
+	}
+
+	// With no large file to be had anywhere, only a pull that moves the branch
+	// needs one.
+	testutil.FailErr(t, "change the large file here", os.WriteFile(filepath.Join(reader, large), []byte("mine\n"), 0o644))
+	runIn(reader, "commit", "-q", "-am", "mine")
+	testutil.FailErr(t, "lose the local copies", os.RemoveAll(filepath.Join(reader, ".git", "lfs", "objects")))
+	head, err = manager.HeadSHA(t.Context(), reader)
+	testutil.FailErr(t, "read HEAD", err)
+	var refusal *PullRefusal
+	if err := manager.Pull(t.Context(), reader); !errors.As(err, &refusal) || refusal.Reason != PullBranchesDiverged {
+		t.Fatalf("a diverged pull = %v, want its own refusal", err)
+	}
+	run("push", "-q", "--force", "origin", "HEAD~1:main")
+	testutil.FailErr(t, "pull while ahead", manager.Pull(t.Context(), reader))
+	if after, err := manager.HeadSHA(t.Context(), reader); err != nil || after != head {
+		t.Fatalf("pulls with nothing to take moved HEAD from %s to %s, %v", head, after, err)
 	}
 }
