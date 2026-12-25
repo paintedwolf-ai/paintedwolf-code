@@ -1,6 +1,6 @@
 import { flush } from "solid-js";
 import "../../test/document-outbox-fixture.ts";
-import { PROJECT, ROOTS, loadedBuffer, resetProjectFilesViewTest, filesViewTestFakes, waitForFilesStageReady } from "./project-files-view-test-harness.ts";
+import { PROJECT, ROOTS, fileIdAt, loadedBuffer, resetProjectFilesViewTest, filesViewTestFakes, waitForFilesStageReady } from "./project-files-view-test-harness.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@solidjs/testing-library";
 import { ProjectFilesView } from "./ProjectFilesView.tsx";
@@ -214,7 +214,7 @@ describe("ProjectFilesView stage chrome", () => {
     for (const listener of fileTabDragListeners) {
       listener({ ...event, phase: "drop" });
     }
-    const incomingKey = fileBufferKey("r1", "src/incoming.ts");
+    const incomingKey = fileBufferKey("r1", "src/incoming.ts", undefined, fileIdAt("src/incoming.ts"));
     await waitFor(() => {
       expect(projectFilesState(PROJECT).order).toEqual([
         incomingKey,

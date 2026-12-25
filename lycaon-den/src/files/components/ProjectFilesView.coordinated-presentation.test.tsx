@@ -2,7 +2,7 @@ import { flush } from "solid-js";
 import "../../test/document-outbox-fixture.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { PROJECT, ROOTS, loadedBuffer, resetProjectFilesViewTest } from "./project-files-view-test-harness.ts";
+import { PROJECT, ROOTS, fileIdAt, loadedBuffer, resetProjectFilesViewTest } from "./project-files-view-test-harness.ts";
 import { stubFilesClient } from "../../test/source-client-fixture.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { createAppStore } from "../../store/app-state.ts";
@@ -50,7 +50,7 @@ async function setup(autoReveal = true) {
   const pane = await screen.findByTestId("files-pane-presentation");
   await waitFor(() => expect(pane.dataset.pending).toBe("false"));
   const second = openFilesBuffer(PROJECT, {
-    intent: "permanent", rootId: "r1", rootLabel: "repo", path: "nested/second.ts",
+    intent: "permanent", rootId: "r1", rootLabel: "repo", fileId: fileIdAt("nested/second.ts"), path: "nested/second.ts",
   });
   const resolveSource = async () => source.resolve(await base.getProjectSource(PROJECT, "nested/second.ts"));
   const row = () => document.querySelector('[data-files-ctx="tree-row"][data-path="nested/second.ts"]');
