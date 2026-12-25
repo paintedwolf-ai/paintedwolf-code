@@ -62,8 +62,16 @@ func executionStateVars(window []api.Message, declared string) map[string]any {
 func executionRowVars(rows []executionStateRow) []map[string]any {
 	out := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
+		invoked := "unknown"
+		if row.Invoked != nil {
+			if *row.Invoked {
+				invoked = "true"
+			} else {
+				invoked = "false"
+			}
+		}
 		vars := map[string]any{
-			"tool": row.Tool, "call_id": row.CallID, "status": row.Status, "invoked": row.Invoked, "code": row.Code,
+			"tool": row.Tool, "call_id": row.CallID, "status": row.Status, "invoked": invoked, "code": row.Code,
 			"path": row.Path, "command": row.Command, "cwd": row.Cwd, "resolvable": row.Resolvable,
 			"source_verdict": row.SourceVerdict, "source_revision": row.SourceRevision, "source_root_digest": row.SourceRootDigest,
 		}

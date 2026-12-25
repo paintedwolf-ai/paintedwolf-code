@@ -174,7 +174,7 @@ func seedMultiPassCompactionSession(t *testing.T, h *durableHistoryHarness, pair
 					Tool:           "command",
 					Outcome:        api.ToolResultOutcomeCompleted,
 					Content:        fmt.Sprintf("Tool %03d output: %s", i, strings.Repeat("verified line ", 200)),
-					Invocation:     &api.InvocationReceipt{ID: fmt.Sprintf("stage-rcpt-%03d", i), ToolCallID: callID, Tool: "command", Invoked: true, Status: "completed", SourceVerdict: "passed"},
+					Invocation:     &api.InvocationReceipt{ID: fmt.Sprintf("stage-rcpt-%03d", i), ToolCallID: callID, Tool: "command", Invoked: api.InvocationInvokedPtr(true), Status: "completed", SourceVerdict: "passed"},
 					CommandProgram: &api.CommandProgramReceipt{ID: fmt.Sprintf("stage-prog-%03d", i), ParentReceiptID: fmt.Sprintf("stage-rcpt-%03d", i), State: "completed", StatusCode: &exitZero},
 				},
 			},

@@ -52,6 +52,16 @@ func (r *recordingRecorder) Begin(_ context.Context, in invocation.Start) (*api.
 	return receipt, nil
 }
 
+func (r *recordingRecorder) MarkStarted(_ context.Context, id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if receipt := r.receipts[id]; receipt != nil {
+		receipt.OwnerStarted = true
+		receipt.Invoked = nil
+	}
+	return nil
+}
+
 func (r *recordingRecorder) Settle(_ context.Context, id string, in invocation.Settlement) (*api.InvocationReceipt, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -64,7 +74,11 @@ func (r *recordingRecorder) Settle(_ context.Context, id string, in invocation.S
 	}
 	r.settled[id] = in
 	receipt.Status = in.Status
-	receipt.Invoked = in.Invoked
+	if in.InvokedUnknown {
+		receipt.Invoked = nil
+	} else {
+		receipt.Invoked = api.InvocationInvokedPtr(in.Invoked)
+	}
 	receipt.Evidence = api.InvocationEvidence{Kind: in.EvidenceKind, Ref: in.EvidenceRef, OwnerRef: in.OwnerRef}
 	receipt.SourceVerdict = in.SourceVerdict
 	return receipt, nil

@@ -139,7 +139,7 @@ func witnessFrom(state fixture.HostState, res turnResult) (rejectinventory.Witne
 		w := rejectinventory.Witness{
 			Tool: r.Tool, Recipient: state.Recipient, State: state.ID,
 			Decision: rejectinventory.DecisionIdentity(fixture.Admit), Inputs: fixture.Args(),
-			Code: r.Failure.Code, FailureClass: r.Failure.Class, Status: string(r.Status), Invoked: r.Invoked,
+			Code: r.Failure.Code, FailureClass: r.Failure.Class, Status: string(r.Status), Invoked: r.WasInvoked(),
 		}
 		if r.Isolation != nil {
 			w.Disposition = r.Isolation.Disposition
@@ -222,6 +222,16 @@ func (l *receiptLog) Begin(_ context.Context, in invocation.Start) (*api.Invocat
 	return &clone, nil
 }
 
+func (l *receiptLog) MarkStarted(_ context.Context, id string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if r, ok := l.receipts[id]; ok {
+		r.OwnerStarted = true
+		r.Invoked = nil
+	}
+	return nil
+}
+
 func (l *receiptLog) Settle(_ context.Context, id string, s invocation.Settlement) (*api.InvocationReceipt, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -233,7 +243,11 @@ func (l *receiptLog) Settle(_ context.Context, id string, s invocation.Settlemen
 		return nil, fmt.Errorf("receipt %s settled twice", id)
 	}
 	now := time.Now().UTC()
-	r.Status, r.Invoked, r.Failure, r.Isolation, r.SettledAt = s.Status, s.Invoked, s.Failure, s.Isolation, &now
+	var invoked *bool
+	if !s.InvokedUnknown {
+		invoked = api.InvocationInvokedPtr(s.Invoked)
+	}
+	r.Status, r.Invoked, r.Failure, r.Isolation, r.SettledAt = s.Status, invoked, s.Failure, s.Isolation, &now
 	clone := *r
 	return &clone, nil
 }

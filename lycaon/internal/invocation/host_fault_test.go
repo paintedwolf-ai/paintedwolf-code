@@ -48,7 +48,7 @@ func TestSQLRecorderSettlesRefusedOutcomeAsHostFault(t *testing.T) {
 			t.Fatalf("refused settlement error = %v", err)
 		}
 		fault := refused.Receipt
-		if fault == nil || fault.Status != api.InvocationStatusError || fault.Invoked != invoked ||
+		if fault == nil || fault.Status != api.InvocationStatusError || fault.WasInvoked() != invoked ||
 			fault.Evidence.Kind != invocation.EvidenceKindHostFault || fault.Isolation != nil ||
 			fault.Failure == nil || fault.Failure.Code != policycode.InvocationSettlementRefused.String() ||
 			fault.Failure.Class != api.FailureClassHostFault || fault.Failure.Retryable {

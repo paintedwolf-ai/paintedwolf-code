@@ -49,7 +49,7 @@ type Operation struct {
 	ArgsDigest      string          `json:"args_sha256,omitempty"`
 	Source          string          `json:"source"`
 	Contract        string          `json:"contract"`
-	Invoked         bool            `json:"invoked"`
+	Invoked         *bool           `json:"invoked,omitempty"`
 	Settlement      Settlement      `json:"settlement"`
 	SemanticOutcome SemanticOutcome `json:"semantic_outcome"`
 	EffectState     EffectState     `json:"effect_state"`
@@ -119,7 +119,7 @@ func (s receiptSource) Operations(_ context.Context, receipt api.InvocationRecei
 		op.FailureCode = receipt.Failure.Code
 	}
 	switch {
-	case !receipt.Invoked:
+	case receipt.NotInvoked():
 		op.EffectState = EffectsNone
 	case op.Settlement == Settled && receipt.Status != api.InvocationStatusInterrupted:
 		op.EffectState = EffectsKnown
@@ -207,10 +207,14 @@ func (s programSource) Operations(ctx context.Context, receipt api.InvocationRec
 }
 
 func executionOperation(identity SourceIdentity, execution api.CommandExecutionReceipt, parentID, sessionID string) Operation {
+	invoked := api.InvocationInvokedPtr(execution.OwnerInvoked)
+	if execution.State == api.CommandExecutionStateInterrupted && execution.OwnerStarted && !execution.OwnerInvoked {
+		invoked = nil
+	}
 	op := Operation{
 		ID: execution.ID, ParentID: parentID, SessionID: sessionID, Tool: execution.NativeCommand,
 		ArgsDigest: execution.ArgumentsDigest, Source: identity.Source, Contract: identity.Contract,
-		Invoked: execution.OwnerInvoked, Settlement: Unsettled, SemanticOutcome: OutcomeUnknown,
+		Invoked: invoked, Settlement: Unsettled, SemanticOutcome: OutcomeUnknown,
 		FailureCode: execution.StopCode, SourceRevision: execution.PublishedRevision,
 	}
 	if execution.State.IsTerminal() {

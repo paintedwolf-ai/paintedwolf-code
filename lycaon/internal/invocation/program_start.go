@@ -108,6 +108,9 @@ func insertProgram(ctx context.Context, tx *sql.Tx, in toolcontract.ProgramStart
 	if state != api.InvocationStatusRunning {
 		return fmt.Errorf("program parent is not running")
 	}
+	if _, err := tx.ExecContext(ctx, `UPDATE invocation_receipts SET owner_started = 1, invoked = NULL WHERE id = ? AND status = 'running'`, in.Version.ParentReceiptID); err != nil {
+		return fmt.Errorf("mark program parent started: %w", err)
+	}
 	events, bytes := programTraceFootprint(in)
 	v := in.Version
 	_, err := tx.ExecContext(ctx, `INSERT INTO invocation_programs (id,parent_receipt_id,root_execution_id,language_version,catalog_digest,source_unit_id,source_digest,source_ref,source_exact,plan_ref,syntax_validated,state,trace_events,trace_bytes,started_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,'running',?,?,?)`, v.ProgramID, v.ParentReceiptID, v.RootExecutionID, v.LanguageVersion, v.CatalogDigest, v.SourceUnitID, v.SourceDigest, v.SourceReference, in.SourceExact, in.PlanReference, in.SyntaxValidated, events, bytes, time.Now().UTC().Format(time.RFC3339Nano))

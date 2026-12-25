@@ -207,7 +207,7 @@ func TestVerifyOpensAndSettlesChildInvocationReceipt(t *testing.T) {
 			t.Fatalf("tool context did not receive child invocation receipt: %+v", f.call.Invocation)
 		}
 		st, ok := rec.settled["child-inv-1"]
-		if !ok || st.Status != api.InvocationStatusCompleted || !st.Invoked || st.SourceVerdict != api.SourceVerdictPassed {
+		if !ok || st.Status != api.InvocationStatusCompleted || !st.WasInvoked() || st.SourceVerdict != api.SourceVerdictPassed {
 			t.Fatalf("unexpected settlement: ok=%v %+v", ok, st)
 		}
 	})

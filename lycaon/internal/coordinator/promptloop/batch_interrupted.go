@@ -80,8 +80,16 @@ func (l *toolBatch) settleToolResult(
 	if ctx.Err() != nil {
 		status = api.InvocationStatusInterrupted
 		evidenceKind = "user_stop"
+		if run.invoked {
+			run.invoked = false
+			run.invokedUnknown = true
+		}
 		if run.failure == nil {
-			run.failure = statedOrOwnerFailure(run.facts, run.contract, run.captures)
+			retryable := !run.invokedUnknown || run.contract.Recovery() == toolcontract.RecoveryNone
+			run.failure = &api.InvocationFailure{
+				Code: policycode.ToolOwnerInterrupted.String(), Class: "interrupted",
+				Retryable: retryable, OwnerRef: invocationFailureOwner(run.contract, run.captures),
+			}
 		}
 	} else if program := run.captures.commandProgram; program != nil && program.State == api.CommandProgramStateRejected {
 		status = api.InvocationStatusRejected
