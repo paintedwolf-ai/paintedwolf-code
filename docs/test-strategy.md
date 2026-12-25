@@ -322,7 +322,8 @@ provisioning, and runs to the end so one round trip reports every failure. A
 cache hit never substitutes for an executed test. Sharded Go lanes place
 measured packages longest-first from the frozen nightly timing map, distribute
 unmeasured packages evenly across shards by count without inventing durations,
-and launch unmeasured packages first within each shard. Step summaries report
+and place unmeasured packages first in planned order within each shard
+(compilation can change actual launch order). Step summaries report
 bounded selection counts alongside the largest actual package's planned rank,
 observed launch rank, monotonic stage start offset, and duration.
 

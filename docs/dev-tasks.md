@@ -357,8 +357,7 @@ waiting rather than processes: `holding_queue`, `queue_backlog`,
 Go verification batches also surface `long_lived_wait` advisories carrying
 bounded observed samples of registered waits (stage, package, test, fixed
 phase identifier, and observation time) before the terminal timeout fires;
-they report observed samples only and remain separate from failure
-attribution. None of
+they remain advisory and separate from failure attribution. None of
 them kills work, releases a lease or changes a result; they are evidence for a
 person or agent deciding whether a run is stuck. `./task test:cancel` withdraws
 one request, writes a `cancelled` receipt through the ordinary lease path, and
