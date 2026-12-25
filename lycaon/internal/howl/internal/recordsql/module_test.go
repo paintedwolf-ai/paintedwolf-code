@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -410,6 +411,54 @@ func TestReaderLearnsWhichColumnsAreRead(t *testing.T) {
 		reqs := rec.reqs[recordrelations.SourceChanges]
 		if len(reqs) != 1 || reqs[0].Reads("version_path") != tc.reads {
 			t.Fatalf("columns %v reached the reader as %+v", tc.columns, reqs)
+		}
+	}
+}
+
+// Over generated bounds a statement returns what plain SQLite returns, and the
+// bound its reader is told never excludes a row the statement keeps.
+func TestLowerBoundsReachTheReader(t *testing.T) {
+	var asked recordrelations.Request
+	readers := &recordrelations.Readers{Output: func(_ context.Context, req recordrelations.Request) ([]recordrelations.OutputRow, []recordrelations.Incomplete, error) {
+		asked = req
+		rows := make([]recordrelations.OutputRow, 0, 9)
+		for i := range int64(9) {
+			rows = append(rows, recordrelations.OutputRow{Seq: i, Epoch: "e", TaskId: "t", Offset: i, EndOffset: i + 1, Text: "x"})
+		}
+		return rows, nil, nil
+	}}
+	m, c := openRecordsWithReaders(t, readers)
+	m.Begin(t.Context())
+	_, err := c.ExecContext(t.Context(), "CREATE TEMP TABLE plain AS SELECT * FROM output")
+	testutil.FailErr(t, "copy rows", err)
+	m.End()
+	count := func(relation, where string) (n int) {
+		t.Helper()
+		m.Begin(t.Context())
+		defer m.End()
+		testutil.FailErr(t, where, c.QueryRowContext(t.Context(), "SELECT count(*) FROM "+relation+" WHERE "+where).Scan(&n))
+		return n
+	}
+	for _, column := range []string{"end_offset", `"offset"`} {
+		for _, op := range []string{">", ">="} {
+			for _, bound := range []string{"-1", "0", "4", "9", "3.5", "'4'", "NULL"} {
+				for _, also := range []string{"", " AND end_offset > 2", " AND task_id = 't'"} {
+					where := column + " " + op + " " + bound + also
+					asked = recordrelations.Request{}
+					if got, want := count("output", where), count("temp.plain", where); got != want {
+						t.Fatalf("%s: %d rows, want %d", where, got, want)
+					}
+					for name, above := range asked.Above {
+						kept := count("temp.plain", where+fmt.Sprintf(" AND %q <= %d", name, above))
+						if kept != 0 {
+							t.Fatalf("%s: told %s above %d, which excludes %d kept rows", where, name, above, kept)
+						}
+					}
+					if _, told := asked.Above[strings.Trim(column, `"`)]; !told && (bound == "0" || bound == "4") && also != " AND end_offset > 2" {
+						t.Fatalf("%s: the reader was not told its bound: %+v", where, asked)
+					}
+				}
+			}
 		}
 	}
 }

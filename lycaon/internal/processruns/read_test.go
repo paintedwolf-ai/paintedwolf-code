@@ -60,16 +60,15 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 					task := processruns.Task{ID: handle, State: processruns.TaskRunning, CurrentAttempt: 1}
 					detail := processruns.Details{ID: handle, Incarnation: "boot-1", Mode: mode, Command: "make " + handle, StartedAt: started}
 					if tracked {
-						known := processruns.Live{Refusals: 5}
+						known := processruns.Live{}
 						if wrote {
 							known.LastWrite, detail.Quiet = new(2*time.Second), new(7*time.Second)
 						}
 						live[handle] = known
-						detail.Refusals = new(5)
 					}
 					if end != nil {
 						final := *end
-						final.At, final.Refusals = started.Add(time.Minute), 2
+						final.At, final.Refusals = started.Add(time.Minute), []*int{nil, new(2)}[number/2%2]
 						if written {
 							_, err := store.End(t.Context(), run, final)
 							testutil.FailErr(t, "record end", err)
@@ -79,7 +78,7 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 							live[handle] = known
 						}
 						task.State, task.SubState, task.Outcome, task.Reason = processruns.TaskDone, final.SubState, final.Outcome, final.Reason
-						detail.EndedAt, detail.Refusals = new(final.At), new(2)
+						detail.EndedAt, detail.Refusals, detail.Unrecorded = new(final.At), final.Refusals, !written
 						detail.ExitCode, detail.Signal, detail.Reason, detail.Failure = final.ExitCode, final.Signal, final.Reason, final.Failure
 					}
 					wantTasks, wantDetails = append(wantTasks, task), append(wantDetails, detail)

@@ -48,7 +48,7 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 	e.observeRunningConfinement()
 	if out := e.callTC.Effects.Out; out != nil {
 		if stamped.Observation.Applied {
-			out.Facts.Confine.Refusals = confine.SandboxRefusals{}
+			out.Facts.Confine = out.Facts.Confine.WithoutStageReports()
 		}
 		out.Facts = tools.ApplyRefusalFacts(out.Facts, stamped)
 	}

@@ -97,7 +97,7 @@ func (l *runLedger) Unrecorded(string) map[string]processruns.End {
 	return owed
 }
 
-func (l *runLedger) Close(context.Context) error { return nil }
+func (l *runLedger) WriteOwed(context.Context) error { return nil }
 
 func (l *runLedger) complete(context.Context, bgprocess.Completion) {
 	l.mu.Lock()
@@ -225,7 +225,8 @@ func TestEveryJobIsRecordedBeforeItIsVisibleAndOnceWhenItEnds(t *testing.T) {
 					testutil.FailErr(t, "start job", err)
 					ending.end(t, registry, handle)
 
-					held := registry.LiveRuns(runSession)[handle].End
+					live, _ := registry.LiveRuns(runSession)
+					held := live[handle].End
 					ledger.mu.Lock()
 					defer ledger.mu.Unlock()
 					if len(ledger.starts) != 1 || ledger.starts[0].Handle != handle || len(ledger.early) != 0 {
@@ -275,7 +276,7 @@ func TestAnEndedRecordFollowsTheLastOutputAndPrecedesEveryNotice(t *testing.T) {
 				for _, chunk := range read.Output.Chunks {
 					output.WriteString(chunk.Text)
 				}
-				rows, err := registry.Output.Rows(t.Context(), start.SessionID, start.Handle)
+				rows, err := registry.Output.Rows(t.Context(), start.SessionID, registry.Output.LastNumber(start.SessionID), start.Handle)
 				if err != nil || len(rows.Tasks) != 1 || !rows.Tasks[0].Ended {
 					t.Errorf("output rows at the end = %+v, %v", rows, err)
 				}
