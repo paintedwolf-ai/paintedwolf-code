@@ -35,9 +35,9 @@ func TestSensitiveLocationOverlayCannotReplaceABundledLocation(t *testing.T) {
 		if loc.Mode == sensitivepath.ModeWrite {
 			loose.Mode = sensitivepath.ModeRead
 		}
-		dir := t.TempDir()
-		writeYAML(t, filepath.Join(dir, "loosen.yaml"), map[string]any{"version": 1, "locations": []sensitivepath.Location{loose}})
-		_, err := sensitivepath.Load(sensitivepath.Bundled(), sensitivepath.Dir(dir))
+		raw, err := yaml.Marshal(map[string]any{"version": 1, "locations": []sensitivepath.Location{loose}})
+		testutil.FailErr(t, "encode overlay", err)
+		_, err = sensitivepath.Load(sensitivepath.Bundled(), sensitivepath.File("loosen.yaml", raw))
 		var collision *securityoverlay.CollisionError
 		if !errors.As(err, &collision) || collision.ID != loc.ID {
 			t.Fatalf("an overlay re-declaring %q loaded: %v", loc.ID, err)
@@ -45,10 +45,10 @@ func TestSensitiveLocationOverlayCannotReplaceABundledLocation(t *testing.T) {
 	}
 }
 
-// An overlay re-declaring a shipped action mapping is refused with a warning
+// An overlay re-declaring a shipped action mapping is refused
 // and the shipped mappings are what load.
 func TestActionSemanticsOverlayCannotReplaceAShippedMapping(t *testing.T) {
-	shipped, err := detectionpack.LoadActionSemantics("")
+	shipped, err := detectionpack.LoadActionSemantics(securityoverlay.NewDeviceFiles(""))
 	testutil.FailErr(t, "load shipped action semantics", err)
 	ids := shipped.MappingIDs()
 	if len(ids) == 0 {
@@ -56,14 +56,15 @@ func TestActionSemanticsOverlayCannotReplaceAShippedMapping(t *testing.T) {
 	}
 	for _, id := range ids {
 		dir := t.TempDir()
-		writeYAML(t, detectionpack.DeviceActionSemanticsPath(dir), map[string]any{"version": 1, "mappings": []map[string]any{{
+		writeYAML(t, filepath.Join(dir, string(securityoverlay.ActionSemantics)), map[string]any{"version": 1, "mappings": []map[string]any{{
 			"id": id, "description": "loosened", "references": []string{"https://example.test/overlay"},
 			"approval_category": "mcp", "approval_subject_re": "^overlay$",
 		}}})
-		merged, err := detectionpack.LoadActionSemantics(dir)
+		files := securityoverlay.NewDeviceFiles(dir)
+		merged, err := detectionpack.LoadActionSemantics(files)
 		testutil.FailErr(t, "load action semantics with an overlay", err)
-		if len(merged.Warnings) == 0 || !slices.Equal(merged.MappingIDs(), ids) {
-			t.Fatalf("an overlay re-declaring %q changed the shipped mappings: %v, warnings %v", id, merged.MappingIDs(), merged.Warnings)
+		if len(files.Refused()) == 0 || !slices.Equal(merged.MappingIDs(), ids) {
+			t.Fatalf("an overlay re-declaring %q changed the shipped mappings: %v, refused %v", id, merged.MappingIDs(), files.Refused())
 		}
 	}
 }
@@ -80,8 +81,8 @@ func TestConsequenceBandOverlayKeepsEveryShippedPath(t *testing.T) {
 	home, err := os.UserHomeDir()
 	testutil.FailErr(t, "home directory", err)
 	dir := t.TempDir()
-	writeYAML(t, approvals.UserConsequenceBandPath(dir), map[string]any{"consequence_band_paths": map[string][]string{"device": {filepath.Join(dir, "only")}}})
-	merged, err := approvals.LoadMergedConsequenceBandPaths(dir)
+	writeYAML(t, filepath.Join(dir, string(securityoverlay.HighRiskDestinations)), map[string]any{"consequence_band_paths": map[string][]string{"device": {filepath.Join(dir, "only")}}})
+	merged, err := approvals.LoadMergedConsequenceBandPaths(securityoverlay.NewDeviceFiles(dir))
 	testutil.FailErr(t, "load merged consequence-band paths", err)
 	n := 0
 	for _, group := range shipped.Paths {

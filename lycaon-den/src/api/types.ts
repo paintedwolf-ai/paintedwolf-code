@@ -10372,6 +10372,8 @@ export interface components {
             defaults?: components["schemas"]["ApprovalDefaults"];
             /** @description Present on project scope. Parts of the project's approvals.yaml the host did not apply. Repository policy can only tighten, so an unreadable file or posture applies as strict with approvals on, and the project's settings cannot be saved until the file is fixed. */
             rejected?: components["schemas"]["ApprovalOverlayRejectedRow"][];
+            /** @description Present on global scope. Files with the person's own protections that the host could not use when it started. */
+            refused_protection_files?: components["schemas"]["RefusedProtectionFile"][];
         };
         DetectionPackList: {
             packs: components["schemas"]["DetectionPack"][];
@@ -18081,6 +18083,14 @@ export interface components {
          * @enum {string}
          */
         ApprovalGrantReach: "chat" | "project" | "every_project";
+        RefusedProtectionFile: {
+            /** @description Path below the configuration directory. */
+            file: string;
+            /** @description What is wrong and on which line. */
+            detail: string;
+            /** @description The last version the host could use applies instead. When false, the file's protections do not apply. */
+            kept: boolean;
+        };
         /** @enum {string} */
         SocketCapabilityAuthority: "outside_sandbox_daemon";
         /** @description One chat-keyed ask suppression (not authority). Listed beside grants by GET /v1/approval-grants; revoked via the same bulk revoke endpoint using quiet_ ids. */
@@ -36041,6 +36051,7 @@ export type ApprovalRuleScope = components["schemas"]["ApprovalRuleScope"];
 export type ManagedApprovalRule = components["schemas"]["ManagedApprovalRule"];
 export type ApprovalOverlayRejectedRow = components["schemas"]["ApprovalOverlayRejectedRow"];
 export type ApprovalGrantReach = components["schemas"]["ApprovalGrantReach"];
+export type RefusedProtectionFile = components["schemas"]["RefusedProtectionFile"];
 export type SocketCapabilityAuthority = components["schemas"]["SocketCapabilityAuthority"];
 export type AskQuiet = components["schemas"]["AskQuiet"];
 export type RevokeApprovalGrantsRequest = components["schemas"]["RevokeApprovalGrantsRequest"];

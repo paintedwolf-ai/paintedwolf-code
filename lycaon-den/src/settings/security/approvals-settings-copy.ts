@@ -164,6 +164,13 @@ export const APPROVALS_SETTINGS_COPY = {
     Object.hasOwn(APPROVAL_OVERLAY_REJECT_REASON, code)
       ? APPROVAL_OVERLAY_REJECT_REASON[code]
       : "This part was not applied for a reason this version can’t show.",
+  refusedFilesHeading: "Protection files we could not read",
+  refusedFilesHint:
+    "These files are in your configuration folder. Fix them, then restart Painted Wolf Code.",
+  refusedFileEffect: (kept: boolean) =>
+    kept
+      ? "The last version we could read still applies."
+      : "The protections in this file do not apply.",
   optionsHeading: "Options",
   baselineHeading: "Always on",
   baselineLines: [

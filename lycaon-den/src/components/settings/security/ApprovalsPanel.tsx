@@ -24,6 +24,7 @@ import { SettingsScopeLede } from "../SettingsScopeLede.tsx";
 import { SavedApprovalsPanel } from "./SavedApprovalsPanel.tsx";
 import { DetectionsPanel } from "./DetectionsPanel.tsx";
 import { ProjectDetectionsRejected } from "./ProjectDetectionsRejected.tsx";
+import { RefusedParts } from "./RefusedParts.tsx";
 import { UnderlineTabs } from "../UnderlineTabs.tsx";
 import { followSettingRevealTab } from "../../../settings/settings-reveal.ts";
 import { settingAnchor, settingLabel } from "../../../settings/settings-registry.ts";
@@ -219,33 +220,30 @@ export function ApprovalsPanel(props: Props) {
   );
 
   const rejectedSection = () => (
-    <Show when={rejectedParts().length > 0}>
-      <section class="den-approvals-block" role="alert" data-testid="approval-rejected">
-        <h3 class="den-settings-overline">
-          {APPROVALS_SETTINGS_COPY.rejectedHeading}
-        </h3>
-        <p class="den-settings-hint">{APPROVALS_SETTINGS_COPY.rejectedHint}</p>
-        <ul class="den-approval-policy-list">
-          <For each={rejectedParts()}>
-            {(row, index) => (
-              <li
-                class="den-approval-policy-rule"
-                data-testid={`approval-rejected-row-${index()}`}
-                data-code={row.code}
-              >
-                <div class="den-approval-policy-rule__head">
-                  <code>{APPROVALS_SETTINGS_COPY.rejectedEntryLabel(row.entry)}</code>
-                </div>
-                <p class="den-settings-hint">
-                  {APPROVALS_SETTINGS_COPY.rejectedReason(row.code)}
-                </p>
-                <p class="den-settings-hint">{row.detail}</p>
-              </li>
-            )}
-          </For>
-        </ul>
-      </section>
-    </Show>
+    <RefusedParts
+      testId="approval-rejected"
+      heading={APPROVALS_SETTINGS_COPY.rejectedHeading}
+      hint={APPROVALS_SETTINGS_COPY.rejectedHint}
+      parts={rejectedParts().map((row) => ({
+        label: APPROVALS_SETTINGS_COPY.rejectedEntryLabel(row.entry),
+        reason: APPROVALS_SETTINGS_COPY.rejectedReason(row.code),
+        detail: row.detail,
+        code: row.code,
+      }))}
+    />
+  );
+
+  const refusedProtectionFiles = () => (
+    <RefusedParts
+      testId="protection-files-refused"
+      heading={APPROVALS_SETTINGS_COPY.refusedFilesHeading}
+      hint={APPROVALS_SETTINGS_COPY.refusedFilesHint}
+      parts={(approvals()?.refused_protection_files ?? []).map((row) => ({
+        label: row.file,
+        reason: APPROVALS_SETTINGS_COPY.refusedFileEffect(row.kept),
+        detail: row.detail,
+      }))}
+    />
   );
 
   const askEditors = () => (
@@ -403,7 +401,7 @@ export function ApprovalsPanel(props: Props) {
           data-testid="approvals-panel-ask"
         >
           <Show when={projectLocal()}
-            fallback={askEditors()}
+            fallback={<>{refusedProtectionFiles()}{askEditors()}</>}
           >
             {rejectedSection()}
             <Show when={tab() === "ask" && props.projectId} keyed>

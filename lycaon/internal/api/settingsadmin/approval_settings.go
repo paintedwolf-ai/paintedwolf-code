@@ -45,6 +45,13 @@ func (s *Handler) approvalConfigResponse(ctx context.Context, scope llm.Settings
 			PackID: rule.Source.PackID, Scope: wire.ApprovalRuleScope(rule.Source.Scope),
 		})
 	}
+	if scope == llm.SettingsScopeGlobal {
+		for _, file := range s.Service.Protections.Refused() {
+			resp.RefusedProtectionFiles = append(resp.RefusedProtectionFiles, wire.RefusedProtectionFile{
+				File: file.File, Detail: file.Detail, Kept: file.Kept,
+			})
+		}
+	}
 	if scope == llm.SettingsScopeProject && projectDir != "" {
 		overlay := s.Service.Approvals.ProjectOverlay(projectDir)
 		global := s.Service.Approvals.Get(llm.SettingsScopeGlobal, settings.ProjectRef{})

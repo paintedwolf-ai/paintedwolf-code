@@ -103,6 +103,7 @@ var configRootRegistry = []ConfigRootEntry{
 	{Name: "local-models", IsDir: true, Class: ClassArchiveExcluded, Reason: "verified local generation model store and seeded weights; excluded from backup archives"},
 	{Name: enginepaths.WorkerPlacementsFileName, IsDir: false, Class: ClassArchiveExcluded, Reason: "this device's registry of worker branch folders on other volumes; its paths mean nothing elsewhere"},
 	{Name: storeFileName + db.StoreUpgradeJournalSuffix, Class: ClassArchiveExcluded, Reason: "journal for atomic store upgrade publication; resolved under the installation lease"},
+	{Name: enginepaths.KeptProtectionsDirName, IsDir: true, Class: ClassDurableDir, IncludeInBackup: true, Reason: "last usable versions of the protection lists the person extends; a list that is broken when the backup is made has no other copy"},
 
 	// Rebuildable state keyed by store.db identities
 	{Name: webIndexFileName, IsDir: false, Class: ClassStoreCoupled, StoreCoupled: true, Bucket: BucketWebIndex, Reason: "rebuildable personal web index SQLite database"},

@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/securityoverlay"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolhost"
@@ -121,8 +122,8 @@ func (r *Detections) EgressSource(projectID string) *detectionpack.EgressSource 
 
 // Load publishes the device's catalog. Load failures leave approval facts
 // incomplete. projects says where a project's own pack settings are read.
-func (b *Detections) Load(configDir string, contributed []detectionpack.Pack, projects func(projectID string) (string, error), authority *toolhost.AuthorityServices) {
-	semantics, semanticsErr := detectionpack.LoadActionSemantics(configDir)
+func (b *Detections) Load(configDir string, protections *securityoverlay.DeviceFiles, contributed []detectionpack.Pack, projects func(projectID string) (string, error), authority *toolhost.AuthorityServices) {
+	semantics, semanticsErr := detectionpack.LoadActionSemantics(protections)
 	if semanticsErr != nil {
 		slog.Warn("detection action semantics unavailable", "error", semanticsErr)
 	}
