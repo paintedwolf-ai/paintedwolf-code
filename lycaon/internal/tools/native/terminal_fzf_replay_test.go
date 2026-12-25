@@ -43,7 +43,7 @@ func TestFzfRecordedSessionsUnderConfinement(t *testing.T) {
 	inv, err := programtest.LoadUpstreamOracles()
 	testutil.FailErr(t, "load upstream oracles", err)
 
-	var sessions []programtest.UpstreamOracle
+	var sessions []programtest.UpstreamOracleCase
 	for _, o := range inv.Oracles {
 		if o.Command == "fzf" && o.ExerciseKind == "pty_interactive" {
 			sessions = append(sessions, o)
