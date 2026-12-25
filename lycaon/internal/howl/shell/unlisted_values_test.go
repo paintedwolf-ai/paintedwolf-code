@@ -136,10 +136,14 @@ func TestUnlistedValueParameterMustCompareToColumn(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", query, err)
 		}
-		for cur.Next() {
-		}
-		if err := cur.Err(); err != nil {
-			t.Fatalf("%s cursor: %v", query, err)
+		for {
+			_, err := cur.Next()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				t.Fatalf("%s cursor: %v", query, err)
+			}
 		}
 		if err := cur.Close(); err != nil {
 			t.Fatalf("%s close: %v", query, err)
