@@ -312,7 +312,7 @@ func (e *PromotionEngine) stage(ctx context.Context, promotion *Promotion) error
 	if err := e.removePreparedCopy(ctx, promotion); err != nil {
 		return err
 	}
-	manifest, state, recorder, err := recordStagePlan(promotion, entries, e.stageHooks)
+	manifest, state, recorder, err := recordStagePlan(promotion, entries, rootMode, e.stageHooks)
 	if err != nil {
 		return err
 	}

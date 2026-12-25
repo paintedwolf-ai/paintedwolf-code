@@ -35,6 +35,7 @@ var errPreparedCopyChanged = errors.New("prepared workspace changed; it was pres
 // staged copy is removed), recording every planned entry in copy order.
 type stageManifest struct {
 	StagePath string                `json:"stage_path"`
+	RootMode  os.FileMode           `json:"root_mode,omitempty"`
 	Entries   []workspace.TreeEntry `json:"entries"`
 }
 
@@ -177,10 +178,11 @@ func markStageRemovalRefused(promotion *Promotion, hooks *stageTestHooks) {
 
 // recordStagePlan announces StagePath and every planned entry from SourcePath
 // once before StagePath is created.
-func recordStagePlan(promotion *Promotion, entries []workspace.TreeEntry, hooks *stageTestHooks) (*stageManifest, *stageState, *workspace.CopyTreeRecorder, error) {
+func recordStagePlan(promotion *Promotion, entries []workspace.TreeEntry, rootMode os.FileMode, hooks *stageTestHooks) (*stageManifest, *stageState, *workspace.CopyTreeRecorder, error) {
 	clearStageRecord(promotion)
 	manifest := &stageManifest{
 		StagePath: filepath.Clean(promotion.StagePath),
+		RootMode:  rootMode.Perm(),
 		Entries:   entries,
 	}
 	if err := writeStageJSON(promotion, stageManifestFilename, manifest, hooks); err != nil {
@@ -458,6 +460,9 @@ func verifyRecordedPreparedCopy(ctx context.Context, promotion *Promotion, state
 		rootInfo, statErr := stageRoot.Stat(".")
 		if statErr != nil {
 			return "", fmt.Errorf("inspect prepared workspace root: %w", statErr)
+		}
+		if manifest.RootMode != 0 && rootInfo.Mode().Perm() != manifest.RootMode.Perm() {
+			return "", errPreparedCopyChanged
 		}
 		digest = workspace.NewTreeDigest(rootInfo)
 	}
