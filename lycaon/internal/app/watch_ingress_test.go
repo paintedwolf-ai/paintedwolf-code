@@ -211,7 +211,7 @@ func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchI
 	_, err = built.DB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'held' WHERE id = ?`, job)
 	testutil.FailErr(t, "park the asking worker", err)
 	testutil.FailErr(t, "answer worker decision", built.Boards.AnswerDecision.Resolver.Resolve(ctx, asked, api.Message{
-		ID: "watch-ingress-answer", SessionID: child, Role: api.MessageRoleUser, Content: "continue", CreatedAt: time.Now().UTC(),
+		ID: "watch-ingress-answer", Role: api.MessageRoleUser, Content: "continue", CreatedAt: time.Now().UTC(),
 	}))
 	_, err = built.DB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'running' WHERE id = ?`, job)
 	testutil.FailErr(t, "resume the worker", err)
