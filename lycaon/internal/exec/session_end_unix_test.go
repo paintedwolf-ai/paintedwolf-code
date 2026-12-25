@@ -318,3 +318,130 @@ func TestReaperLeavesNoProgramStartedWhileItSignals(t *testing.T) {
 		})
 	}
 }
+
+// A known member that calls setsid after being listed still ends by its own
+// identity through both the guard and the companion, directories go only
+// afterwards, and a reused PID with a different start time is never signalled.
+func TestKnownMemberThatCallsSetsidEndsAndMismatchedStartIsSpared(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	testutil.FailErr(t, "locate python3", err)
+	const setsidMember = `import os, pathlib, signal, sys, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+d = pathlib.Path(sys.argv[1])
+(d / "member.tmp").write_text(str(os.getpid()))
+(d / "member.tmp").rename(d / "member.pid")
+while not (d / "go").exists():
+    time.sleep(0.01)
+os.setsid()
+(d / "left.tmp").write_text(str(os.getsid(0)))
+(d / "left.tmp").rename(d / "left.sid")
+time.sleep(30)
+`
+	startBystander := func(t *testing.T) osprocess.Incarnation {
+		t.Helper()
+		bystander := exec.Command("cat")
+		stdin, err := bystander.StdinPipe()
+		testutil.FailErr(t, "bystander stdin", err)
+		t.Cleanup(func() { _ = stdin.Close() })
+		testutil.FailErr(t, "start bystander", bystander.Start())
+		t.Cleanup(func() {
+			if bystander.ProcessState == nil {
+				_ = bystander.Process.Kill()
+				_ = bystander.Wait()
+			}
+		})
+		inc, ok := osprocess.IncarnationOf(bystander.Process.Pid)
+		if !ok {
+			t.Fatal("bystander incarnation unreadable")
+		}
+		return inc
+	}
+
+	t.Run("guard", func(t *testing.T) {
+		dir := t.TempDir()
+		bystander := startBystander(t)
+		raw, err := newRunGuard(ProcessPriorityNormal)
+		testutil.FailErr(t, "newRunGuard", err)
+		guard := raw.(*unixGuard)
+		cmd := exec.CommandContext(context.WithoutCancel(t.Context()), "sh", "-c",
+			fmt.Sprintf("%s -c %s %s </dev/null >/dev/null 2>&1 & exit 0",
+				strconv.Quote(python), strconv.Quote(setsidMember), strconv.Quote(dir)))
+		guard.configure(cmd)
+		testutil.FailErr(t, "start leader", cmd.Start())
+		testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd, nil))
+		memberPID := waitForPIDFile(t, filepath.Join(dir, "member.pid"))
+		t.Cleanup(func() { _ = syscall.Kill(memberPID, syscall.SIGKILL) })
+		memberInc, ok := osprocess.IncarnationOf(memberPID)
+		if !ok {
+			t.Fatal("member incarnation unreadable")
+		}
+		testutil.FailErr(t, "guard wait", guard.wait(cmd))
+		// Add a stale mismatched-start entry for the bystander PID.
+		guard.mu.Lock()
+		guard.snapshot = appendIncarnation(guard.snapshot, osprocess.Incarnation{PID: bystander.PID, Start: bystander.Start - 1})
+		guard.mu.Unlock()
+		testutil.FailErr(t, "tell member to call setsid", os.WriteFile(filepath.Join(dir, "go"), []byte("1"), 0o600))
+		waitForPIDFile(t, filepath.Join(dir, "left.sid"))
+		if memberInc.InSession(guard.leader.PID) {
+			t.Fatal("member is still in the leader's session after setsid")
+		}
+		guard.kill(cmd)
+		testutil.FailErr(t, "guard release", guard.release())
+		waitForProcessGone(t, memberPID)
+		if !bystander.Alive() {
+			t.Fatal("guard signalled bystander whose start time differed")
+		}
+	})
+
+	t.Run("companion", func(t *testing.T) {
+		dir := t.TempDir()
+		bystander := startBystander(t)
+		cmd := exec.CommandContext(context.WithoutCancel(t.Context()), "sh", "-c",
+			fmt.Sprintf("%s -c %s %s </dev/null >/dev/null 2>&1 & exit 0",
+				strconv.Quote(python), strconv.Quote(setsidMember), strconv.Quote(dir)))
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		testutil.FailErr(t, "start leader", cmd.Start())
+		leaderInc, ok := osprocess.IncarnationOf(cmd.Process.Pid)
+		if !ok {
+			t.Fatal("leader incarnation unreadable")
+		}
+		memberPID := waitForPIDFile(t, filepath.Join(dir, "member.pid"))
+		t.Cleanup(func() { _ = syscall.Kill(memberPID, syscall.SIGKILL) })
+		memberInc, ok := osprocess.IncarnationOf(memberPID)
+		if !ok {
+			t.Fatal("member incarnation unreadable")
+		}
+		testutil.FailErr(t, "wait leader", cmd.Wait())
+		testutil.FailErr(t, "tell member to call setsid", os.WriteFile(filepath.Join(dir, "go"), []byte("1"), 0o600))
+		waitForPIDFile(t, filepath.Join(dir, "left.sid"))
+		if memberInc.InSession(leaderInc.PID) {
+			t.Fatal("member is still in the leader's session after setsid")
+		}
+		scratch := filepath.Join(t.TempDir(), "scratch")
+		testutil.FailErr(t, "create scratch", os.Mkdir(scratch, 0o700))
+		ops := defaultReaperOps()
+		deliver := ops.signalProcess
+		dirKeptBeforeKill := false
+		ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
+			if inc == memberInc && sig == syscall.SIGKILL {
+				if _, err := os.Stat(scratch); err == nil {
+					dirKeptBeforeKill = true
+				}
+			}
+			return deliver(inc, sig)
+		}
+		stale := osprocess.Incarnation{PID: bystander.PID, Start: bystander.Start - 1}
+		lines := trackedGroup(leaderInc, memberInc, stale) + "+d" + scratch + "\n"
+		reapWithOps(strings.NewReader(lines), ops)
+		waitForProcessGone(t, memberPID)
+		if !dirKeptBeforeKill {
+			t.Error("directory was removed before the setsid survivor was killed")
+		}
+		if _, err := os.Stat(scratch); !os.IsNotExist(err) {
+			t.Fatalf("directory survived after setsid survivor ended: %v", err)
+		}
+		if !bystander.Alive() {
+			t.Fatal("companion signalled bystander whose start time differed")
+		}
+	})
+}

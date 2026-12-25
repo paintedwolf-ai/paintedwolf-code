@@ -223,3 +223,104 @@ func TestOnlyProgramsLeftHidesNoOtherFailure(t *testing.T) {
 		}
 	}
 }
+
+// Both the guard and the companion end a known member that left the session
+// without touching a reused session number, retry a temporary signal error, and
+// catch a late program started before the keeper was stopped.
+func TestGuardAndCompanionEndSessionsAcrossEdgeCases(t *testing.T) {
+	leader := osprocess.Incarnation{PID: trackedSession, Start: 1}
+	member := osprocess.Incarnation{PID: 101, Start: 2}
+	newLeader := osprocess.Incarnation{PID: trackedSession, Start: 9}
+	stranger := osprocess.Incarnation{PID: 103, Start: 10}
+	late := osprocess.Incarnation{PID: 104, Start: 4}
+
+	cases := map[string]struct {
+		setup func() (*mortalProcesses, []osprocess.Incarnation, []osprocess.Incarnation, []osprocess.Incarnation)
+	}{
+		"a known member leaves the session and the number is used again": {
+			setup: func() (*mortalProcesses, []osprocess.Incarnation, []osprocess.Incarnation, []osprocess.Incarnation) {
+				table := newMortalProcesses()
+				table.sessions[member] = ownSession
+				table.sessions[newLeader] = trackedSession
+				table.sessions[stranger] = trackedSession
+				return table, []osprocess.Incarnation{member}, []osprocess.Incarnation{member}, []osprocess.Incarnation{newLeader, stranger}
+			},
+		},
+		"a signal gets a temporary error": {
+			setup: func() (*mortalProcesses, []osprocess.Incarnation, []osprocess.Incarnation, []osprocess.Incarnation) {
+				table := newMortalProcesses()
+				table.sessions[member] = trackedSession
+				failedOnce := false
+				table.answers[member] = func(sig syscall.Signal) error {
+					if !failedOnce {
+						failedOnce = true
+						return syscall.EAGAIN
+					}
+					if sig == syscall.SIGSTOP {
+						table.phases[member] = osprocess.PhaseStopped
+					}
+					if sig == syscall.SIGKILL {
+						table.end(member)
+					}
+					return nil
+				}
+				return table, []osprocess.Incarnation{member}, []osprocess.Incarnation{member}, nil
+			},
+		},
+		"a late program outside the leader's group": {
+			setup: func() (*mortalProcesses, []osprocess.Incarnation, []osprocess.Incarnation, []osprocess.Incarnation) {
+				table := newMortalProcesses()
+				table.sessions[member] = trackedSession
+				spawned := false
+				table.listed = func() {
+					if !spawned && table.phases[member] != osprocess.PhaseStopped {
+						spawned = true
+						table.sessions[late] = trackedSession
+					}
+				}
+				return table, []osprocess.Incarnation{member}, []osprocess.Incarnation{member, late}, nil
+			},
+		},
+	}
+
+	for name, tc := range cases {
+		for _, path := range []string{"guard", "companion"} {
+			t.Run(path+"/"+name, func(t *testing.T) {
+				table, known, wantEnded, wantSpared := tc.setup()
+				ops := table.companion()
+				signals := recordSignals(&ops.sessionOps)
+
+				if path == "guard" {
+					guard := &unixGuard{
+						ops:        guardOps{sessionOps: ops.sessionOps},
+						leader:     leader,
+						reaped:     true,
+						terminated: true,
+						snapshot:   known,
+					}
+					if err := guard.release(); err != nil {
+						t.Fatalf("guard.release() = %v, want nil", err)
+					}
+				} else {
+					if !removesDirectory(t, trackedGroup(leader, known...), ops) {
+						t.Fatal("companion kept directory after all owned programs should have ended")
+					}
+				}
+
+				for _, inc := range wantEnded {
+					if _, running := table.sessions[inc]; running {
+						t.Errorf("owned program %+v is still running", inc)
+					}
+				}
+				for _, inc := range wantSpared {
+					if _, running := table.sessions[inc]; !running {
+						t.Errorf("unrelated program %+v was killed", inc)
+					}
+					if got := signals.to(inc.PID); len(got) > 0 {
+						t.Errorf("unrelated program %+v received signals %v", inc, got)
+					}
+				}
+			})
+		}
+	}
+}
