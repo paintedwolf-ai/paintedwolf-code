@@ -755,16 +755,17 @@ func observeBoot(t *testing.T, ctx context.Context, h *wiring.Harness, sessID st
 
 func hostWorkloadContext(t *testing.T) (context.Context, context.CancelFunc) {
 	t.Helper()
-	if deadline, ok := t.Deadline(); ok {
+	if deadline, ok := testutil.WaitDeadline(t); ok {
 		return context.WithDeadline(t.Context(), deadline)
 	}
 	return context.WithCancel(t.Context())
 }
 
-func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, script WorkloadScript, winSpec host48WindowSpec, routeKind string) HostWorkloadCellInventory {
+func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWorkloadCellInventory {
 	t.Helper()
+	script, winSpec, routeKind := cell.script, cell.window, cell.route
 	workload := script.ID
-	cellID := fmt.Sprintf("%s/%s/%s", workload, winSpec.ID, routeKind)
+	cellID := cell.id()
 	inv := HostWorkloadCellInventory{
 		CellID:     cellID,
 		Workload:   workload,
@@ -1000,8 +1001,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, script WorkloadScript
 		promptText := host48FirstPrompt(script)
 		runCtx, runCancel := context.WithCancel(ctx)
 		defer runCancel()
-		_, submitErr := h.Sessions.Manager.Submissions.Prompt(runCtx, sess.ID, promptText)
-		testutil.FailErr(t, "submit prompt", submitErr)
+		submitSessionPrompt(t, runCtx, h, sess.ID, promptText, progressFn)
 
 		msgs := awaitSessionSettled(t, ctx, h, sess.ID, fmt.Sprintf("H48 %s/%s complete", workload, winSpec.ID), progressFn)
 		pairedRec.EndBoot1()
@@ -1358,8 +1358,12 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, script WorkloadScript
 		h.SeedProgress(t, ctx, sess.ID)
 		verifySessionAndPlannerBinding(t, ctx, h, sess.ID, client, winSpec.WindowSource)
 		observeBoot(t, ctx, h, sess.ID, pairedRec, ledger)
-		_, submitErr := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, host48FirstPrompt(script))
-		testutil.FailErr(t, "submit worker fanout prompt", submitErr)
+		progressFn := func() int {
+			mu.Lock()
+			defer mu.Unlock()
+			return coordCalls
+		}
+		submitSessionPrompt(t, ctx, h, sess.ID, host48FirstPrompt(script), progressFn)
 
 		var drainWG sync.WaitGroup
 		drained := make(chan error, script.WorkerCount)
@@ -1456,7 +1460,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, script WorkloadScript
 			err := testutil.Receive(t, cellID+" drain pending worker jobs", drained)
 			testutil.FailErr(t, cellID+" drain pending worker jobs", err)
 		}
-		awaitSessionSettled(t, ctx, h, sess.ID, "H48 worker fanout complete", nil)
+		awaitSessionSettled(t, ctx, h, sess.ID, "H48 worker fanout complete", progressFn)
 		// After a host wake turn settles cleanly, OnTurnComplete parks in
 		// awaiting-user sleep (SleepMoverUser) and sets SessionStatusIdle.
 		// Verify the full idle-gate quiescence contract plus zero worker-wait
@@ -1722,8 +1726,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, script WorkloadScript
 			defer cancel()
 			verifySessionAndPlannerBinding(t, ctx, h1, sessID, c1, winSpec.WindowSource)
 			observeBoot(t, ctx, h1, sessID, pairedRec, ledger)
-			_, submitErr := h1.Sessions.Manager.Submissions.Prompt(ctx, sessID, host48FirstPrompt(script))
-			testutil.FailErr(t, "submit boot1 prompt", submitErr)
+			submitSessionPrompt(t, ctx, h1, sessID, host48FirstPrompt(script), progressFn)
 			awaitSessionSettled(t, ctx, h1, sessID, ckptReply, progressFn)
 			bootsCompleted++
 		})
@@ -1742,8 +1745,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, script WorkloadScript
 		defer cancel()
 		verifySessionAndPlannerBinding(t, ctx, h2, sessID, c2, winSpec.WindowSource)
 		observeBoot(t, ctx, h2, sessID, pairedRec, ledger)
-		_, submitErr := h2.Sessions.Manager.Submissions.Prompt(ctx, sessID, boot2Prompt)
-		testutil.FailErr(t, "submit boot2 prompt", submitErr)
+		submitSessionPrompt(t, ctx, h2, sessID, boot2Prompt, progressFn)
 		msgs := awaitSessionSettled(t, ctx, h2, sessID, finalReply, progressFn)
 		pairedRec.EndBoot2()
 		bootsCompleted++
@@ -1807,16 +1809,28 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, script WorkloadScript
 	return inv
 }
 
+// hostCell is one workload, window and route of the matrix.
+type hostCell struct {
+	script WorkloadScript
+	window host48WindowSpec
+	route  string
+}
+
+func (c hostCell) id() string { return c.script.ID + "/" + c.window.ID + "/" + c.route }
+
+// hostMatrix is the selection one build runs.
+type hostMatrix struct {
+	workloads, windows []string
+	cells              []hostCell
+}
+
 // Full qualification sweeps every capacity. Race runs exercise both window
 // policies at the tightest capacity with the same host and worker transitions.
-func TestHostWorkloadMatrix(t *testing.T) {
-	cfg, err := LoadConfigBudgetSnapshot()
-	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
-
+func newHostMatrix(t *testing.T, cfg ConfigBudgetSnapshot) hostMatrix {
+	t.Helper()
 	scripts := ScriptedWorkloads()
 	windows := WindowSweepCells(cfg)
-	outPath := strings.TrimSpace(os.Getenv("PROMPTCACHE_HOST_INVENTORY_OUT"))
-	if testutil.RaceEnabled && outPath == "" && strings.TrimSpace(os.Getenv("PW_CANDIDATE_PAIRED_CAPTURE_DIR")) == "" {
+	if testutil.RaceEnabled && strings.TrimSpace(os.Getenv("PW_CANDIDATE_PAIRED_CAPTURE_DIR")) == "" {
 		const calls = 12 // Two boots with repeated reads, two-step recall and a final response.
 		for i := range scripts {
 			if scripts[i].WorkerCount == 0 {
@@ -1834,58 +1848,64 @@ func TestHostWorkloadMatrix(t *testing.T) {
 		})
 		t.Logf("race workload: %d calls per serial script, full worker fanout, %d-token windows", calls, smallest.PhysicalWindowTokens)
 	}
-	var host48WindowSpecs []host48WindowSpec
+	var matrix hostMatrix
 	for _, w := range windows {
-		host48WindowSpecs = append(host48WindowSpecs, host48WindowSpec{ID: w.ID, WindowTokens: w.PhysicalWindowTokens, WindowSource: string(w.Mode)})
+		matrix.windows = append(matrix.windows, w.ID)
 	}
-	var host48Workloads []string
 	for _, script := range scripts {
-		host48Workloads = append(host48Workloads, script.ID)
-	}
-
-	var mu sync.Mutex
-	inventories := make([]HostWorkloadCellInventory, 0, len(host48Workloads)*len(host48WindowSpecs)*len(host48Routes))
-
-	for _, script := range scripts {
-		t.Run(script.ID, func(t *testing.T) {
-			for _, winSpec := range host48WindowSpecs {
-				t.Run(winSpec.ID, func(t *testing.T) {
-					for _, routeKind := range host48Routes {
-						t.Run(routeKind, func(t *testing.T) {
-							inv := runHost48Cell(t, cfg, script, winSpec, routeKind)
-							if inv.Outcome != HostCellOutcomePassedPositive {
-								t.Fatalf("%s outcome = %q, want %q", inv.CellID, inv.Outcome, HostCellOutcomePassedPositive)
-							}
-							mu.Lock()
-							inventories = append(inventories, inv)
-							mu.Unlock()
-						})
-					}
-				})
+		matrix.workloads = append(matrix.workloads, script.ID)
+		for _, w := range windows {
+			window := host48WindowSpec{ID: w.ID, WindowTokens: w.PhysicalWindowTokens, WindowSource: string(w.Mode)}
+			for _, route := range host48Routes {
+				matrix.cells = append(matrix.cells, hostCell{script: script, window: window, route: route})
 			}
+		}
+	}
+	return matrix
+}
+
+// TestHostWorkloadMatrix runs as many cells beside each other as the package was
+// granted processors. Each runs this test again, for its cell alone.
+func TestHostWorkloadMatrix(t *testing.T) {
+	cfg, err := LoadConfigBudgetSnapshot()
+	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
+	matrix := newHostMatrix(t, cfg)
+	if report := os.Getenv(hostCellReportEnv); report != "" {
+		for _, cell := range matrix.cells {
+			t.Run(cell.id(), func(t *testing.T) { writeHostCell(t, cfg, cell, report) })
+		}
+		return
+	}
+	inventories := make([]HostWorkloadCellInventory, len(matrix.cells))
+	// Parallel cells finish after this function returns and before its cleanup.
+	t.Cleanup(func() { checkHostInventory(t, matrix, inventories) })
+	for i, cell := range matrix.cells {
+		t.Run(cell.id(), func(t *testing.T) {
+			// The race detector sees more orders of events when a host has all processors.
+			if !testutil.RaceEnabled {
+				t.Parallel()
+			}
+			inv := runHostCellProcess(t)
+			if inv.Outcome != HostCellOutcomePassedPositive {
+				t.Fatalf("%s outcome = %q, want %q", inv.CellID, inv.Outcome, HostCellOutcomePassedPositive)
+			}
+			inventories[i] = inv
 		})
 	}
+}
 
-	mu.Lock()
-	summary := BuildHost48CellInventorySummary(inventories)
-	mu.Unlock()
-
+func checkHostInventory(t *testing.T, matrix hostMatrix, inventories []HostWorkloadCellInventory) {
+	t.Helper()
+	ran := slices.DeleteFunc(slices.Clone(inventories), func(inv HostWorkloadCellInventory) bool { return inv.CellID == "" })
+	summary := BuildHost48CellInventorySummary(ran)
 	rawJSON, err := summary.MarshalJSONSummary()
 	testutil.FailErr(t, "marshal 48-cell host inventory", err)
 	t.Logf("Host workload inventory summary:\n%s", rawJSON)
 
-	if outPath != "" {
-		testutil.FailErr(t, "write PROMPTCACHE_HOST_INVENTORY_OUT", os.WriteFile(outPath, []byte(rawJSON+"\n"), 0o600))
-	}
-
 	// Enforce exact completeness and exact per-route counts on full runs.
-	cells := len(host48Workloads) * len(host48WindowSpecs) * len(host48Routes)
+	cells := len(matrix.cells)
 	if summary.TotalCells == cells {
-		windowIDs := make([]string, len(host48WindowSpecs))
-		for i, w := range host48WindowSpecs {
-			windowIDs[i] = w.ID
-		}
-		testutil.FailErr(t, "ValidateComplete48Cells", summary.ValidateComplete48Cells(host48Workloads, windowIDs, host48Routes))
+		testutil.FailErr(t, "ValidateComplete48Cells", summary.ValidateComplete48Cells(matrix.workloads, matrix.windows, host48Routes))
 		if summary.PassedPositive != cells || summary.Failed != 0 {
 			t.Fatalf("host matrix counts = (positive=%d failed=%d), want (%d, 0)", summary.PassedPositive, summary.Failed, cells)
 		}

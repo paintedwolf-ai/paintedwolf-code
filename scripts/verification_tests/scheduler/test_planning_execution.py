@@ -510,6 +510,23 @@ class PlanningTests(unittest.TestCase):
             with self.subTest(raw=raw):
                 self.assertFalse(package_results(raw, 0, 0)["completed"])
 
+    def test_test_seconds_count_every_test_once(self):
+        def passed(test, seconds):
+            return {"Package": "a", "Test": test, "Action": "pass", "Elapsed": seconds}
+        raw = "\n".join(json.dumps(event) for event in [
+            # TestA's own five seconds hold its serial subtest, and that one waited two for the test below it.
+            {"Package": "a", "Test": "TestA/serial", "Action": "run", "Time": "2026-01-01T00:00:00Z"},
+            {"Package": "a", "Test": "TestA/serial/beside", "Action": "pause"}, passed("TestA/serial/beside", 2),
+            {"Package": "a", "Test": "TestA/beside", "Action": "pause"}, {**passed("TestA/serial", 3), "Time": "2026-01-01T00:00:05Z"},
+            {"Package": "a", "Test": "TestA/beside/inner", "Action": "pause"},
+            passed("TestA/beside/inner", 7), passed("TestA/beside", 11), passed("TestA", 5),
+            {"Package": "a", "Test": "TestB", "Action": "pause"}, passed("TestB", 13),
+            # A subtest's own name can hold slashes.
+            {"Package": "a", "Test": "TestB/one/two", "Action": "pause"}, passed("TestB/one/two", 17),
+            {"Package": "a", "Test": "TestC", "Action": "skip", "Elapsed": 2},
+            {"Package": "a", "Action": "pass", "Elapsed": 20}, {"Package": "b", "Action": "pass", "Elapsed": 1}])
+        self.assertEqual(package_results(raw, 0, 0)["test_seconds"], {"a": 55})
+
     def test_a_large_follower_does_not_expand_a_small_oldest_request_without_bound(self):
         stage = planning.expand(["test:digest"])[0]
         oldest = ({}, stage, ["a"])
