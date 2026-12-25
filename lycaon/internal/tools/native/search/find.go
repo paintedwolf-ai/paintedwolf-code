@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/datetext"
+	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"mvdan.cc/sh/v3/pattern"
 )
 
@@ -355,15 +356,21 @@ func (r *findRun) ageTest(value string, unit time.Duration, form string, at func
 }
 
 // permTest is -perm MODE (exact permission and special bits), -MODE (all of
-// them set) or /MODE (any of them set), with an octal MODE.
+// them set) or /MODE (any of them set). A symbolic MODE is the mode it makes of
+// one with no bits.
 func (r *findRun) permTest(value string) (*findNode, error) {
-	kind, digits := byte('='), value
+	kind, spec := byte('='), value
 	if strings.HasPrefix(value, "-") || strings.HasPrefix(value, "/") {
-		kind, digits = value[0], value[1:]
+		kind, spec = value[0], value[1:]
 	}
-	want, err := strconv.ParseUint(digits, 8, 32)
+	want, err := strconv.ParseUint(spec, 8, 32)
+	if err != nil {
+		if mode, ok := nativeutility.SymbolicMode(spec, 0, false); ok {
+			want, err = uint64(mode), nil
+		}
+	}
 	if err != nil || want > 0o7777 {
-		return nil, r.inv.usage(value, "-perm [-/]OCTAL")
+		return nil, r.inv.usage(value, "-perm [-/]MODE, with an octal MODE or a symbolic one such as u+x")
 	}
 	return &findNode{op: "primary", test: func(_ *findRun, e entry) (bool, error) {
 		have := uint64(e.stat.Mode.Perm())
