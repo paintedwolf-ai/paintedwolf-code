@@ -36,7 +36,7 @@ func submissionFailure(code string) *ExecutionFailure {
 		f.Kind, f.Retryable = "provider", true
 	case wire.NoticeCodeProviderRequestRejected, wire.NoticeCodeModelRefused,
 		wire.NoticeCodeProviderNotConfigured, wire.NoticeCodeProviderContextTooSmall,
-		wire.NoticeCodeProviderResponseInterrupted:
+		wire.NoticeCodeProviderResponseInterrupted, wire.NoticeCodeEndpointRedirected:
 		f.Kind = "provider"
 	default:
 	}

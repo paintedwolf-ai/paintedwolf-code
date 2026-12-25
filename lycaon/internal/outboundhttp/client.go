@@ -389,7 +389,7 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 			adv.record.Wire = wire.headers(resp.StatusCode)
 		}
 		hops = append(hops, adv.record)
-		if !sameOrigin(current, adv.next) {
+		if !egress.SameOrigin(current, adv.next) {
 			clientTLS = clientTLS.trustOnly()
 		}
 		method = adv.method
@@ -488,7 +488,7 @@ func (in Request) processRedirect(
 		}
 	}
 	newHops := append(slices.Clone(hops), record)
-	if !sameOrigin(current, next) {
+	if !egress.SameOrigin(current, next) {
 		// Every hop dials the same socket, so another origin would only be
 		// a different name for the reviewed daemon.
 		if in.UnixSocket != "" {
@@ -813,10 +813,6 @@ func isRedirect(code int) bool {
 	default:
 		return false
 	}
-}
-
-func sameOrigin(a, b *url.URL) bool {
-	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Host, b.Host)
 }
 
 func statusLine(resp *http.Response) string {

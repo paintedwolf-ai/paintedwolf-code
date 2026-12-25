@@ -143,6 +143,22 @@ func NewOAuthClient(store *OAuthTokenStore, redirectURI string, httpClient *http
 	}
 }
 
+// discoveryClient reads public metadata, which may be published on another host.
+// The SDK decides its redirects.
+func (c *OAuthClient) discoveryClient() *http.Client {
+	return httpclient.Following(c.http)
+}
+
+// signInAddress is the endpoint as a sign-in names it: without the query or user
+// information, where a person may have put a key.
+func signInAddress(endpoint string) string {
+	u, err := url.Parse(strings.TrimSpace(endpoint))
+	if err != nil {
+		return ""
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawPath: u.RawPath}).String()
+}
+
 func (c *OAuthClient) clock() time.Time {
 	if c.now == nil {
 		return time.Now()
@@ -166,15 +182,22 @@ func (c *OAuthClient) Start(ctx context.Context, entry MCPProviderEntry, project
 	if tr != TransportHTTP {
 		return OAuthStartResult{}, fmt.Errorf("oauth is only supported for HTTP MCP providers")
 	}
-	resource := strings.TrimSpace(entry.URL)
-	prm, scopes, err := c.discoverPRM(ctx, resource)
+	resource := signInAddress(entry.URL)
+	if resource == "" {
+		return OAuthStartResult{}, fmt.Errorf("mcp address cannot be parsed")
+	}
+	found, err := c.discoverPRM(ctx, resource)
 	if err != nil {
 		return OAuthStartResult{}, err
 	}
+	prm, scopes := found.prm, found.scopes
 	if len(prm.AuthorizationServers) == 0 {
 		return OAuthStartResult{}, fmt.Errorf("protected resource metadata has no authorization servers")
 	}
-	asm, err := mcpauth.GetAuthServerMetadata(ctx, prm.AuthorizationServers[0], c.http)
+	asm, err := mcpauth.GetAuthServerMetadata(ctx, prm.AuthorizationServers[0], c.discoveryClient())
+	if found.moved != nil && (err != nil || asm == nil) {
+		return OAuthStartResult{}, found.moved
+	}
 	if err != nil {
 		return OAuthStartResult{}, fmt.Errorf("authorization server metadata: %w", err)
 	}
@@ -438,7 +461,8 @@ func (c *OAuthClient) RefreshAccessToken(ctx context.Context, providerID string)
 	form.Set("grant_type", "refresh_token")
 	form.Set("refresh_token", rec.RefreshToken)
 	form.Set("client_id", rec.ClientID)
-	form.Set("resource", rec.Resource)
+	// Records saved before sign-in left the query out still hold it.
+	form.Set("resource", signInAddress(rec.Resource))
 	if rec.ClientSecret != "" {
 		form.Set("client_secret", rec.ClientSecret)
 	}
@@ -486,15 +510,25 @@ func (c *OAuthClient) resolveClient(ctx context.Context, asm *oauthex.AuthServer
 	return reg.ClientID, reg.ClientSecret, nil
 }
 
-func (c *OAuthClient) discoverPRM(ctx context.Context, mcpServerURL string) (*oauthex.ProtectedResourceMetadata, []string, error) {
+// resourceDiscovery is what an endpoint says about signing in to it.
+type resourceDiscovery struct {
+	prm    *oauthex.ProtectedResourceMetadata
+	scopes []string
+	// moved is set when the endpoint itself redirects elsewhere.
+	moved *httpclient.RedirectRefusedError
+}
+
+// discoverPRM finds the metadata of the protected resource at mcpServerURL.
+func (c *OAuthClient) discoverPRM(ctx context.Context, mcpServerURL string) (resourceDiscovery, error) {
 	// Probe the MCP endpoint for a 401 challenge with resource_metadata.
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, mcpServerURL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`))
 	if err != nil {
-		return nil, nil, err
+		return resourceDiscovery{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	resp, err := c.http.Do(req)
+	moved, _ := httpclient.AsRedirectRefused(err)
 	var challenges []oauthex.Challenge
 	if err == nil && resp != nil {
 		defer func() { _ = resp.Body.Close() }()
@@ -506,28 +540,30 @@ func (c *OAuthClient) discoverPRM(ctx context.Context, mcpServerURL string) (*oa
 
 	metaURL := resourceMetadataURLFromChallenges(challenges)
 	for _, candidate := range protectedResourceMetadataURLs(metaURL, mcpServerURL) {
-		prm, err := oauthex.GetProtectedResourceMetadata(ctx, candidate.url, candidate.resource, c.http)
+		prm, err := oauthex.GetProtectedResourceMetadata(ctx, candidate.url, candidate.resource, c.discoveryClient())
 		if err != nil || prm == nil {
 			continue
 		}
 		if len(prm.AuthorizationServers) == 0 {
-			return nil, nil, fmt.Errorf("protected resource metadata has no authorization servers")
+			return resourceDiscovery{}, fmt.Errorf("protected resource metadata has no authorization servers")
 		}
-		return prm, scopesFromChallenges(challenges), nil
+		return resourceDiscovery{prm: prm, scopes: scopesFromChallenges(challenges), moved: moved}, nil
 	}
 
 	u, err := url.Parse(mcpServerURL)
 	if err != nil {
-		return nil, nil, fmt.Errorf("parse mcp url: %w", err)
+		return resourceDiscovery{}, fmt.Errorf("parse mcp url: %w", err)
 	}
 	root := *u
 	root.Path = ""
-	root.RawQuery = ""
-	root.Fragment = ""
-	return &oauthex.ProtectedResourceMetadata{
-		AuthorizationServers: []string{root.String()},
-		Resource:             mcpServerURL,
-	}, scopesFromChallenges(challenges), nil
+	return resourceDiscovery{
+		prm: &oauthex.ProtectedResourceMetadata{
+			AuthorizationServers: []string{root.String()},
+			Resource:             mcpServerURL,
+		},
+		scopes: scopesFromChallenges(challenges),
+		moved:  moved,
+	}, nil
 }
 
 type prmCandidate struct {
@@ -586,6 +622,10 @@ func (c *OAuthClient) postToken(ctx context.Context, tokenURL string, form url.V
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := c.http.Do(req)
+	if refused, ok := httpclient.AsRedirectRefused(err); ok {
+		// The server named this address, so no setting corrects it.
+		return nil, &tokenEndpointError{Status: refused.Status}
+	}
 	if err != nil {
 		return nil, err
 	}

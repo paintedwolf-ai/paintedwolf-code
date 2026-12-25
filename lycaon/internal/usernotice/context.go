@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/descriptors"
+	"github.com/lycaon/lycaon/internal/httpclient"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
@@ -127,6 +128,9 @@ func ContextFromPromptError(err error) map[string]any {
 		out := providerHTTPContext(e.ProviderID, e.Model, e.Status, 0)
 		if e.Reason != "" {
 			out["reason"] = string(e.Reason)
+		}
+		if refused, ok := httpclient.AsRedirectRefused(e); ok && refused.Address != "" {
+			out["address"] = refused.Address
 		}
 		return out
 	}

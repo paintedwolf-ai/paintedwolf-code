@@ -656,6 +656,7 @@ export const API_ERROR_CODE = {
   PROVIDER_SERVER_ERROR: "provider_server_error",
   THINKING_OVERRIDE_UNAVAILABLE: "thinking_override_unavailable",
   PROVIDER_REQUEST_REJECTED: "provider_request_rejected",
+  ENDPOINT_REDIRECTED: "endpoint_redirected",
   PROVIDER_UNREACHABLE: "provider_unreachable",
   PROVIDER_SILENT: "provider_silent",
   MODEL_REFUSED: "model_refused",
@@ -2141,6 +2142,7 @@ export const NOTICE_ACTION = {
 export const NOTICE_CODE = {
   ATTACHMENT_SCANNED_NO_TEXT: "attachment_scanned_no_text",
   COORDINATOR_NOT_CONTINUED: "coordinator_not_continued",
+  ENDPOINT_REDIRECTED: "endpoint_redirected",
   GROUNDING_ESCALATED: "grounding_escalated",
   HOST_FAULT: "host_fault",
   MODEL_REFUSED: "model_refused",

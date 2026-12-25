@@ -514,7 +514,7 @@ func send(
 		// A redirect carries the request's material again: a same-origin hop
 		// keeps its headers and a 307 or 308 keeps its body. A release revoked
 		// while an earlier hop ran is not replayed.
-		sameOrigin := secretmatch.HTTPOrigin(hop.URL) == secretmatch.HTTPOrigin(spec.target)
+		sameOrigin := egress.SameOrigin(hop.URL, spec.target)
 		resendsBody := strings.EqualFold(hop.Method, spec.method)
 		if !sameOrigin && !resendsBody {
 			return nil
