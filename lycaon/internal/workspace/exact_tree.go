@@ -17,6 +17,20 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
+// ErrCopySourceChanged reports that a source entry no longer matches the plan
+// captured before copying began.
+var ErrCopySourceChanged = errors.New("draft workspace changed while it was staged")
+
+// TreeEntry is one planned entry in a tree snapshot, in deterministic copy order.
+type TreeEntry struct {
+	Rel    string      `json:"rel"`
+	Kind   string      `json:"kind"`
+	Mode   os.FileMode `json:"mode,omitempty"`
+	SHA256 string      `json:"sha256,omitempty"`
+	Size   int64       `json:"size,omitempty"`
+	Target string      `json:"target,omitempty"`
+}
+
 // CopyTreeRecorder receives callbacks as CopyTreeExact writes entries into
 // destination.
 type CopyTreeRecorder struct {
@@ -25,14 +39,98 @@ type CopyTreeRecorder struct {
 	OnSymlink     func(rel, target string) error
 	OnFileCreated func(rel string) error
 	AfterChunk    func(rel string, written int64) error
-	OnFileDone    func(rel, sha256Hex string, size int64) error
 }
 
-// CopyTreeExact copies one complete tree without pruning or deleting the
-// source, notifying rec (when non-nil) as entries are written. On error it
-// leaves destination in place rather than removing files that may have
-// appeared there.
-func CopyTreeExact(ctx context.Context, source, destination string, rec *CopyTreeRecorder) error {
+// PlanTreeExact walks source once in sorted order and captures every entry's
+// kind, permissions, symlink target, or file size and SHA-256, along with the
+// root directory permissions.
+func PlanTreeExact(ctx context.Context, source string) ([]TreeEntry, os.FileMode, error) {
+	sourceRoot, err := os.OpenRoot(source)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = sourceRoot.Close() }()
+	rootInfo, err := sourceRoot.Stat(".")
+	if err != nil {
+		return nil, 0, err
+	}
+	var entries []TreeEntry
+	err = sandbox.SurveyWalk(ctx, source, sandbox.SurveyOptions{
+		IncludeHidden: true, IncludeEngineOverlay: true, IncludeVCSMetadata: true,
+	}, func(entry sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
+		info, infoErr := entry.DirEntry.Info()
+		if infoErr != nil {
+			return sandbox.SurveyContinue, infoErr
+		}
+		planned, planErr := snapshotTreeEntry(sourceRoot, entry.Rel, info)
+		if planErr != nil {
+			return sandbox.SurveyContinue, planErr
+		}
+		entries = append(entries, planned)
+		return sandbox.SurveyContinue, nil
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return entries, rootInfo.Mode().Perm(), nil
+}
+
+func snapshotTreeEntry(root *os.Root, slashRel string, info os.FileInfo) (TreeEntry, error) {
+	rel := filepath.FromSlash(slashRel)
+	perm := info.Mode().Perm()
+	switch {
+	case info.IsDir():
+		return TreeEntry{Rel: slashRel, Kind: "dir", Mode: perm}, nil
+	case info.Mode()&os.ModeSymlink != 0:
+		target, err := root.Readlink(rel)
+		if err != nil {
+			return TreeEntry{}, err
+		}
+		return TreeEntry{Rel: slashRel, Kind: "symlink", Target: target}, nil
+	case info.Mode().IsRegular():
+		sum, size, err := hashFileInRoot(root, rel)
+		if err != nil {
+			return TreeEntry{}, err
+		}
+		return TreeEntry{Rel: slashRel, Kind: "file", Mode: perm, SHA256: sum, Size: size}, nil
+	default:
+		return TreeEntry{}, fmt.Errorf("unsupported file type: %s", rel)
+	}
+}
+
+func hashFileInRoot(root *os.Root, rel string) (string, int64, error) {
+	f, err := root.Open(rel)
+	if err != nil {
+		return "", 0, err
+	}
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return "", 0, err
+	}
+	return hex.EncodeToString(h.Sum(nil)), n, nil
+}
+
+// CopyTreeExact copies exactly the planned entries from source into a new
+// destination, notifying rec (when non-nil) as entries are written. When plan
+// is nil it plans source first. If any source entry differs from plan, it stops
+// immediately with ErrCopySourceChanged. On error it leaves destination in
+// place rather than removing files that may have appeared there.
+func CopyTreeExact(
+	ctx context.Context,
+	source, destination string,
+	plan []TreeEntry,
+	rootMode os.FileMode,
+	rec *CopyTreeRecorder,
+) error {
+	if plan == nil {
+		var err error
+		plan, rootMode, err = PlanTreeExact(ctx, source)
+		if err != nil {
+			return err
+		}
+	}
 	if _, err := os.Lstat(destination); err == nil {
 		return fmt.Errorf("destination already exists: %s", destination)
 	} else if !os.IsNotExist(err) {
@@ -64,62 +162,86 @@ func CopyTreeExact(ctx context.Context, source, destination string, rec *CopyTre
 		return err
 	}
 	defer func() { _ = destinationRoot.Close() }()
-	return copyTreeExact(ctx, source, sourceRoot, destinationRoot, rec)
+	return copyPlannedTreeExact(ctx, sourceRoot, destinationRoot, plan, rootMode, rec)
 }
 
-func copyTreeExact(ctx context.Context, sourcePath string, source, destination *os.Root, rec *CopyTreeRecorder) error {
+func copyPlannedTreeExact(
+	ctx context.Context,
+	source, destination *os.Root,
+	plan []TreeEntry,
+	rootMode os.FileMode,
+	rec *CopyTreeRecorder,
+) error {
 	type directoryMode struct {
 		path string
 		mode os.FileMode
 	}
-	rootInfo, err := source.Stat(".")
-	if err != nil {
-		return err
-	}
-	directories := []directoryMode{{path: ".", mode: rootInfo.Mode().Perm()}}
-	err = sandbox.SurveyWalk(ctx, sourcePath, sandbox.SurveyOptions{
-		IncludeHidden: true, IncludeEngineOverlay: true, IncludeVCSMetadata: true,
-	}, func(entry sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
-		rel := filepath.FromSlash(entry.Rel)
-		info, err := entry.DirEntry.Info()
-		if err != nil {
-			return sandbox.SurveyContinue, err
+	directories := []directoryMode{{path: ".", mode: rootMode}}
+	for _, entry := range plan {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		switch {
-		case entry.IsDir:
+		rel := filepath.FromSlash(entry.Rel)
+		switch entry.Kind {
+		case "dir":
+			info, err := source.Lstat(rel)
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					return ErrCopySourceChanged
+				}
+				return err
+			}
+			if !info.IsDir() {
+				return ErrCopySourceChanged
+			}
 			if err := destination.Mkdir(rel, 0o700); err != nil {
-				return sandbox.SurveyContinue, err
+				return err
 			}
 			if rec != nil && rec.OnDir != nil {
 				if err := rec.OnDir(entry.Rel); err != nil {
-					return sandbox.SurveyContinue, err
+					return err
 				}
 			}
-			directories = append(directories, directoryMode{path: rel, mode: info.Mode().Perm()})
-			return sandbox.SurveyContinue, nil
-		case info.Mode()&os.ModeSymlink != 0:
+			directories = append(directories, directoryMode{path: rel, mode: entry.Mode})
+		case "symlink":
+			info, err := source.Lstat(rel)
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					return ErrCopySourceChanged
+				}
+				return err
+			}
+			if info.Mode()&os.ModeSymlink == 0 {
+				return ErrCopySourceChanged
+			}
 			link, err := source.Readlink(rel)
 			if err != nil {
-				return sandbox.SurveyContinue, err
+				return err
 			}
-			if err := destination.Symlink(link, rel); err != nil {
-				return sandbox.SurveyContinue, err
+			if link != entry.Target {
+				return ErrCopySourceChanged
+			}
+			if err := destination.Symlink(entry.Target, rel); err != nil {
+				return err
 			}
 			if rec != nil && rec.OnSymlink != nil {
-				return sandbox.SurveyContinue, rec.OnSymlink(entry.Rel, link)
+				if err := rec.OnSymlink(entry.Rel, entry.Target); err != nil {
+					return err
+				}
 			}
-			return sandbox.SurveyContinue, nil
-		case info.Mode().IsRegular():
-			return sandbox.SurveyContinue, copyRegularFileExact(ctx, source, destination, rel, info.Mode().Perm(), rec)
+		case "file":
+			if err := copyPlannedRegularFile(ctx, source, destination, rel, entry, rec); err != nil {
+				return err
+			}
 		default:
-			return sandbox.SurveyContinue, fmt.Errorf("unsupported file type: %s", rel)
+			return fmt.Errorf("unsupported planned entry kind %q for %s", entry.Kind, entry.Rel)
 		}
-	})
-	if err != nil {
-		return err
 	}
 	// Apply directory modes after their children are written.
 	for i := len(directories) - 1; i >= 0; i-- {
+		if directories[i].mode == 0 {
+			continue
+		}
 		if err := destination.Chmod(directories[i].path, directories[i].mode); err != nil {
 			return err
 		}
@@ -127,25 +249,37 @@ func copyTreeExact(ctx context.Context, sourcePath string, source, destination *
 	return nil
 }
 
-func copyRegularFileExact(
+func copyPlannedRegularFile(
 	ctx context.Context,
 	source, destination *os.Root,
-	path string,
-	mode os.FileMode,
+	rel string,
+	entry TreeEntry,
 	rec *CopyTreeRecorder,
 ) error {
-	input, err := source.Open(path)
+	info, err := source.Lstat(rel)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return ErrCopySourceChanged
+		}
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() != entry.Size {
+		return ErrCopySourceChanged
+	}
+	input, err := source.Open(rel)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return ErrCopySourceChanged
+		}
 		return err
 	}
 	defer func() { _ = input.Close() }()
-	output, err := destination.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	output, err := destination.OpenFile(rel, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
-	slashRel := filepath.ToSlash(path)
 	if rec != nil && rec.OnFileCreated != nil {
-		if err := rec.OnFileCreated(slashRel); err != nil {
+		if err := rec.OnFileCreated(entry.Rel); err != nil {
 			_ = output.Close()
 			return err
 		}
@@ -156,6 +290,11 @@ func copyRegularFileExact(
 	for {
 		n, readErr := input.Read(buf)
 		if n > 0 {
+			if written+int64(n) > entry.Size {
+				_ = output.Truncate(0)
+				_ = output.Close()
+				return ErrCopySourceChanged
+			}
 			if _, writeErr := output.Write(buf[:n]); writeErr != nil {
 				_ = output.Close()
 				return writeErr
@@ -163,7 +302,7 @@ func copyRegularFileExact(
 			_, _ = hasher.Write(buf[:n])
 			written += int64(n)
 			if rec != nil && rec.AfterChunk != nil {
-				if err := rec.AfterChunk(slashRel, written); err != nil {
+				if err := rec.AfterChunk(entry.Rel, written); err != nil {
 					_ = output.Close()
 					return err
 				}
@@ -181,16 +320,15 @@ func copyRegularFileExact(
 			return err
 		}
 	}
+	if written != entry.Size || hex.EncodeToString(hasher.Sum(nil)) != entry.SHA256 {
+		_ = output.Truncate(0)
+		_ = output.Close()
+		return ErrCopySourceChanged
+	}
 	if err := output.Close(); err != nil {
 		return err
 	}
-	if err := destination.Chmod(path, mode); err != nil {
-		return err
-	}
-	if rec != nil && rec.OnFileDone != nil {
-		return rec.OnFileDone(slashRel, hex.EncodeToString(hasher.Sum(nil)), written)
-	}
-	return nil
+	return destination.Chmod(rel, entry.Mode)
 }
 
 // FlushTree makes a complete tree stable on its volume: every file, then every
