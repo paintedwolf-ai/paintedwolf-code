@@ -59,16 +59,6 @@ func (f *overlayFile) sizeLocked() int64 {
 	return int64(len(f.node.data))
 }
 
-// Unloaded is how much text the next write brings into memory.
-func (f *overlayFile) Unloaded() int64 {
-	f.node.mu.Lock()
-	defer f.node.mu.Unlock()
-	if f.node.text == nil || !f.canWrite() {
-		return 0
-	}
-	return f.node.text.Size()
-}
-
 func (f *overlayFile) Read(p []byte) (int, pythonruntime.Errno) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

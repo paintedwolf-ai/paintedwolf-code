@@ -332,7 +332,7 @@ func TestMeteredBridgeFileGrowthLimits(t *testing.T) {
 // closing the reader releases its descriptor immediately each time.
 func TestRemovedRenamedReplacedReaderReleasesDescriptor(t *testing.T) {
 	const size = textBlockBytes + 1
-	for _, action := range []string{"unlink", "rename", "replace"} {
+	for _, action := range []string{"unlink", "rename", "replace", "truncate_overlay"} {
 		t.Run(action, func(t *testing.T) {
 			dir := t.TempDir()
 			store := &recordingDocumentStore{DocumentStore: NewHostDocumentStore([]HostRootConfig{{ID: "r", Dir: dir}}, nil, nil)}
@@ -345,7 +345,11 @@ func TestRemovedRenamedReplacedReaderReleasesDescriptor(t *testing.T) {
 			for i := range 32 {
 				name := fmt.Sprintf("f-%d.bin", i)
 				testutil.FailErr(t, "write", os.WriteFile(filepath.Join(dir, name), make([]byte, size), 0o600))
-				reader, errno := overlay.Open(t.Context(), pythonruntime.OpenRequest{Path: "/work/" + name, Flags: pythonruntime.OpenRead})
+				openFlags := pythonruntime.OpenRead
+				if action == "truncate_overlay" {
+					openFlags = pythonruntime.OpenRead | pythonruntime.OpenWrite
+				}
+				reader, errno := overlay.Open(t.Context(), pythonruntime.OpenRequest{Path: "/work/" + name, Flags: openFlags})
 				if errno != pythonruntime.ErrnoSuccess {
 					t.Fatalf("iter %d open read: %v", i, errno)
 				}
@@ -361,7 +365,7 @@ func TestRemovedRenamedReplacedReaderReleasesDescriptor(t *testing.T) {
 					if errno := overlay.Rename(t.Context(), "/work/"+src, "/work/"+name); errno != pythonruntime.ErrnoSuccess {
 						t.Fatalf("iter %d rename over open reader: %v", i, errno)
 					}
-				case "replace":
+				case "replace", "truncate_overlay":
 					w, errno := overlay.Open(t.Context(), pythonruntime.OpenRequest{
 						Path:  "/work/" + name,
 						Flags: pythonruntime.OpenWrite | pythonruntime.OpenTruncate,
@@ -371,10 +375,12 @@ func TestRemovedRenamedReplacedReaderReleasesDescriptor(t *testing.T) {
 					}
 					_ = w.Close()
 				}
-				// Reader can still read its pinned bytes before closing.
-				buf := make([]byte, 1)
-				if n, errno := reader.Read(buf); n != 1 || errno != pythonruntime.ErrnoSuccess {
-					t.Fatalf("iter %d read after %s: n=%d errno=%v", i, action, n, errno)
+				if action != "truncate_overlay" {
+					// Reader can still read its pinned bytes before closing.
+					buf := make([]byte, 1)
+					if n, errno := reader.Read(buf); n != 1 || errno != pythonruntime.ErrnoSuccess {
+						t.Fatalf("iter %d read after %s: n=%d errno=%v", i, action, n, errno)
+					}
 				}
 				_ = reader.Close()
 				if len(overlay.texts) != 0 {

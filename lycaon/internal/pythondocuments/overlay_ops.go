@@ -168,6 +168,7 @@ func (a *OverlayAdapter) openExistingOverlayNodeLocked(parentOpID string, ov *ov
 	}
 	if req.Flags&pythonruntime.OpenTruncate != 0 {
 		ov.mu.Lock()
+		oldText := ov.text
 		ov.data, ov.text = nil, nil
 		ov.contentModified = true
 		ov.modTime = a.now().UTC()
@@ -178,6 +179,7 @@ func (a *OverlayAdapter) openExistingOverlayNodeLocked(parentOpID string, ov *ov
 			ov.parentOpID = parentOpID
 		}
 		ov.mu.Unlock()
+		a.releaseTextLocked(oldText)
 		ov.mutationSeq = a.allocSeqLocked()
 		a.recordOverlayEventLocked(parentOpID, "truncate", ov.target, nil, 0, req.OriginFrame)
 	}
