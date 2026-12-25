@@ -185,7 +185,7 @@ func (r *Terminal) waitPTY(ctx context.Context, proc *Process) {
 		return
 	}
 	r.jobs.mu.Lock()
-	r.jobs.pruneCompletedLocked(proc.SessionID)
+	r.jobs.pruneCompletedLocked(proc.SessionID) //nolint:contextcheck // eviction notices run under table lifetime
 	r.jobs.mu.Unlock()
 	if proc.screen != nil {
 		final := proc.screen.snapshot()

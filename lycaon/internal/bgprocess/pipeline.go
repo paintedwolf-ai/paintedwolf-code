@@ -107,7 +107,7 @@ func (r *Registry) StartPipeline(ctx context.Context, spec PipelineSpec) (string
 		cancel()
 		return "", ErrTeardownInProgress
 	}
-	r.jobs.pruneCompletedLocked(sessionID)
+	r.jobs.pruneCompletedLocked(sessionID) //nolint:contextcheck // eviction notices run under table lifetime
 	duplicates, awaited := r.jobs.runningConflictsLocked(sessionID, runKey)
 	if len(duplicates) > 0 {
 		r.jobs.mu.Unlock()
@@ -246,7 +246,7 @@ func (r *Registry) waitProcess(ctx context.Context, proc *Process, stages []exec
 	} else if !proc.stopped || proc.reason == "" {
 		proc.reason = TerminationExited
 	}
-	r.jobs.pruneCompletedLocked(proc.SessionID)
+	r.jobs.pruneCompletedLocked(proc.SessionID) //nolint:contextcheck // eviction notices run under table lifetime
 	delete(r.jobs.ports, proc.Handle)
 	delete(r.jobs.pids, proc.Handle)
 	r.jobs.pruneProjectCompletedLocked(proc.ProjectID)

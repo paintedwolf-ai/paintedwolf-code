@@ -30,7 +30,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	s := &Store{db: db, readDB: readDB, ops: make(chan queuedWrite, opQueueSize), writerEnded: make(chan struct{})}
 	// The index outlives the call that opens it; Close ends its writes.
 	s.writes, s.endWrites = context.WithCancel(context.WithoutCancel(ctx))
-	go s.writeQueued()
+	go s.writeQueued() //nolint:contextcheck // s.writes carries the detached store context
 	return s, nil
 }
 

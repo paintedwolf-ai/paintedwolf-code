@@ -38,17 +38,17 @@ func (r *Registry) Shutdown(ctx context.Context, scope Scope, plan Shutdown) err
 	run := &shutdownRun{plan: plan, scope: scope, own: ctx, spent: func() {}}
 	defer func() { run.spent() }()
 	for _, candidate := range r.takeEntries(scope, state, true) {
-		if run.mustWait(candidate.name) {
+		if run.mustWait(candidate.name) { //nolint:contextcheck // run.own carries ctx across shutdown steps
 			run.waiting = append(run.waiting, candidate)
 			continue
 		}
-		run.close(candidate)
+		run.close(candidate) //nolint:contextcheck // run.own carries ctx across shutdown steps
 	}
 	// Those that wait for a user come last: the others must not lose time to it.
 	for _, candidate := range run.waiting {
-		run.close(candidate)
+		run.close(candidate) //nolint:contextcheck // run.own carries ctx across shutdown steps
 	}
-	unreleased, errs := run.finish()
+	unreleased, errs := run.finish() //nolint:contextcheck // run.own carries ctx across shutdown steps
 	return state.settle(true, unreleased, errs)
 }
 

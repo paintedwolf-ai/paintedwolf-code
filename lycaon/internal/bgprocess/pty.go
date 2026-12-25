@@ -169,7 +169,7 @@ func (r *Terminal) startPTY(
 		proc.screen.Close()
 		return "", ErrTeardownInProgress
 	}
-	r.jobs.pruneCompletedLocked(sessionID)
+	r.jobs.pruneCompletedLocked(sessionID) //nolint:contextcheck // eviction notices run under table lifetime
 	if silent && r.jobs.countRunningAwaitedLocked(sessionID) >= r.jobs.maxAwaited {
 		err := r.jobs.awaitedCapacityErrorLocked(sessionID)
 		r.jobs.mu.Unlock()

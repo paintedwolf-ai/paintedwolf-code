@@ -105,7 +105,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		cancel(nil)
 		return "", ErrTeardownInProgress
 	}
-	r.jobs.pruneCompletedLocked(sessionID)
+	r.jobs.pruneCompletedLocked(sessionID) //nolint:contextcheck // eviction notices run under table lifetime
 	if r.jobs.countRunningBackgroundLocked(sessionID) >= r.jobs.maxBackground {
 		err := r.jobs.backgroundCapacityErrorLocked(sessionID)
 		r.jobs.mu.Unlock()
@@ -159,7 +159,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		if !proc.stopped {
 			proc.reason = TerminationExited
 		}
-		r.jobs.pruneCompletedLocked(proc.SessionID)
+		r.jobs.pruneCompletedLocked(proc.SessionID) //nolint:contextcheck // eviction notices run under table lifetime
 		r.jobs.mu.Unlock()
 		settleCtx := context.WithoutCancel(ctx)
 		observation := r.Output.publishTerminal(settleCtx, proc)

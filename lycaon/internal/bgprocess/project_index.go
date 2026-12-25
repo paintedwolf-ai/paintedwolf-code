@@ -549,14 +549,14 @@ func (r *ProcessLifecycle) DisposeProject(ctx context.Context, projectID string,
 	for sessionID, procs := range r.jobs.sessions {
 		for _, proc := range procs {
 			if proc.ProjectID == projectID {
-				r.jobs.beginDrainLocked(sessionID)
+				r.jobs.beginDrainLocked(sessionID) //nolint:contextcheck // eviction notices run under table lifetime
 				break
 			}
 		}
 	}
 	for sessionID := range r.jobs.owed {
 		if r.jobs.owesProjectLocked(sessionID, projectID) {
-			r.jobs.beginDrainLocked(sessionID)
+			r.jobs.beginDrainLocked(sessionID) //nolint:contextcheck // eviction notices run under table lifetime
 		}
 	}
 	var drains []*sessionDrain

@@ -183,7 +183,7 @@ func (r *ProcessLifecycle) DisposeSession(ctx context.Context, sessionID string,
 		reason = TerminationReasonFromContext(ctx, TerminationChatDeleted)
 	}
 	r.jobs.mu.Lock()
-	drain := r.jobs.beginDrainLocked(sessionID)
+	drain := r.jobs.beginDrainLocked(sessionID) //nolint:contextcheck // eviction notices run under table lifetime
 	r.jobs.abandonOwedLocked(sessionID, reason)
 	r.jobs.mu.Unlock()
 	if drain == nil {
@@ -204,10 +204,10 @@ func (r *ProcessLifecycle) Close(ctx context.Context) error {
 	r.jobs.mu.Lock()
 	r.jobs.closed = true
 	for sessionID := range r.jobs.sessions {
-		r.jobs.beginDrainLocked(sessionID)
+		r.jobs.beginDrainLocked(sessionID) //nolint:contextcheck // eviction notices run under table lifetime
 	}
 	for sessionID := range r.jobs.owed {
-		r.jobs.beginDrainLocked(sessionID)
+		r.jobs.beginDrainLocked(sessionID) //nolint:contextcheck // eviction notices run under table lifetime
 	}
 	drains := make([]*sessionDrain, 0, len(r.jobs.drains))
 	for sessionID, drain := range r.jobs.drains {

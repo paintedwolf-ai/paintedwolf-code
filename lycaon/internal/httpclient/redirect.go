@@ -92,7 +92,7 @@ func followDownload(next *http.Request, via []*http.Request) error {
 			kept[name] = values
 		}
 	}
-	next.Header = kept
+	next.Header = kept // #nosec G119 -- cross-origin download redirect keeps only allowlisted downloadHeaders
 	return nil
 }
 

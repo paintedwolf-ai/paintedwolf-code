@@ -125,7 +125,7 @@ func splitItems(err error) ([]*ItemError, error) {
 	if item, ok := err.(*ItemError); ok { //nolint:errorlint // A wrapped item error is not an item's own.
 		return []*ItemError{item}, nil
 	}
-	joined, ok := err.(interface{ Unwrap() []error }) //nolint:errorlint // Only a join lists several failures.
+	joined, ok := err.(interface{ Unwrap() []error })
 	if !ok {
 		return nil, err
 	}

@@ -245,23 +245,8 @@ func (s *Handler) HandleUpdateApprovals(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 
-		aiRationale := s.Service.Approvals.AIRationaleEnabled()
-		if _, ok := raw["ai_rationale_enabled"]; ok {
-			if raw["ai_rationale_enabled"] == nil {
-				aiRationale = true
-			} else if req.AIRationaleEnabled != nil {
-				aiRationale = *req.AIRationaleEnabled
-			}
-		}
-
-		neverAsk := s.Service.Approvals.NeverAsk()
-		if _, ok := raw["never_ask"]; ok {
-			if raw["never_ask"] == nil {
-				neverAsk = false
-			} else if req.NeverAsk != nil {
-				neverAsk = *req.NeverAsk
-			}
-		}
+		aiRationale := optionalBoolSetting(raw, "ai_rationale_enabled", s.Service.Approvals.AIRationaleEnabled(), true, req.AIRationaleEnabled)
+		neverAsk := optionalBoolSetting(raw, "never_ask", s.Service.Approvals.NeverAsk(), false, req.NeverAsk)
 
 		cfg := settings.ApprovalConfig{
 			Rules:       rules,
@@ -282,4 +267,18 @@ func (s *Handler) HandleUpdateApprovals(w http.ResponseWriter, r *http.Request) 
 	}
 	projectview.PublishSettings(s.Events, s.Projects, r.Context(), wire.SettingsAreaApprovals, string(scope), projectDir, "updated")
 	httpio.WriteJSON(w, http.StatusOK, s.approvalConfigResponse(r.Context(), scope, ref, s.Service.Approvals.Get(scope, ref)))
+}
+
+func optionalBoolSetting(raw map[string]any, key string, current, nullDefault bool, value *bool) bool {
+	val, ok := raw[key]
+	if !ok {
+		return current
+	}
+	if val == nil {
+		return nullDefault
+	}
+	if value != nil {
+		return *value
+	}
+	return current
 }
