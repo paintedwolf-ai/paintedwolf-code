@@ -88,7 +88,7 @@ var compiled = []Relation{
 	{Name: Output, Database: "records", Kind: "session", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "command", Identity: []string{"task_id", "epoch", "offset"}, Content: []string{"text"}}, Untrusted: []string{"text"}, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"seq", "epoch", "task_id", "offset", "end_offset", "text"}, Arguments: nil},
 	{Name: OverlayPaths, Database: "records", Kind: "coordination", Owner: "worker_merge", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"worker_id", "path"}, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"overlay_id", "worker_id", "root_id", "path", "change_kind", "complete"}, Arguments: nil},
 	{Name: PathReservations, Database: "records", Kind: "coordination", Owner: "handoff", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"path", "leg_label"}, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"path", "root_id", "task_id", "leg_label"}, Arguments: nil},
-	{Name: ProcessDetails, Database: "records", Kind: "session", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "command", Identity: []string{"id"}, Content: []string{"exit_code"}}, Untrusted: []string{"command", "failure"}, Persistable: false, Completeness: "ledger_window", Requires: nil, Columns: []string{"id", "incarnation", "mode", "command", "exit_code", "signal", "refusals", "reason", "failure", "started_at", "ended_at", "quiet_ms"}, Arguments: nil},
+	{Name: ProcessDetails, Database: "records", Kind: "session", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "command", Identity: []string{"id"}, Content: []string{"exit_code"}}, Untrusted: []string{"command", "failure", "not_started"}, Persistable: false, Completeness: "ledger_window", Requires: nil, Columns: []string{"id", "incarnation", "mode", "command", "exit_code", "signal", "refusals", "reason", "failure", "not_started", "not_started_count", "started_at", "ended_at", "quiet_ms"}, Arguments: nil},
 	{Name: Processes, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"name"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"pid", "ppid", "name", "state", "owned", "job_id", "started_at"}, Arguments: nil},
 	{Name: ReviewAssignments, Database: "records", Kind: "review", Owner: "board", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"assignment_id", "run_id", "work_id", "agent", "purpose", "job_status", "revision", "predecessor_job_ids"}, Arguments: nil},
 	{Name: ReviewRuns, Database: "records", Kind: "review", Owner: "board", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"questions"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"run_id", "phase", "revision", "work_ids", "questions", "review_prerequisite"}, Arguments: nil},
@@ -531,24 +531,26 @@ func (r PathReservationsRow) isUntrusted() bool { return r.RowUntrusted }
 
 // ProcessDetailsRow is one row of process_details.
 type ProcessDetailsRow struct {
-	Id          string
-	Incarnation string
-	Mode        string
-	Command     string
-	ExitCode    *int64
-	Signal      *string
-	Refusals    *int64
-	Reason      *string
-	Failure     *string
-	StartedAt   string
-	EndedAt     *string
-	QuietMs     *int64
+	Id              string
+	Incarnation     string
+	Mode            string
+	Command         string
+	ExitCode        *int64
+	Signal          *string
+	Refusals        *int64
+	Reason          *string
+	Failure         *string
+	NotStarted      *string
+	NotStartedCount *int64
+	StartedAt       string
+	EndedAt         *string
+	QuietMs         *int64
 	// RowUntrusted marks whether this row carries untrusted content.
 	RowUntrusted bool
 }
 
 func (r ProcessDetailsRow) values() []any {
-	return []any{r.Id, r.Incarnation, r.Mode, r.Command, integer(r.ExitCode), text(r.Signal), integer(r.Refusals), text(r.Reason), text(r.Failure), r.StartedAt, text(r.EndedAt), integer(r.QuietMs)}
+	return []any{r.Id, r.Incarnation, r.Mode, r.Command, integer(r.ExitCode), text(r.Signal), integer(r.Refusals), text(r.Reason), text(r.Failure), text(r.NotStarted), integer(r.NotStartedCount), r.StartedAt, text(r.EndedAt), integer(r.QuietMs)}
 }
 func (r ProcessDetailsRow) isUntrusted() bool { return r.RowUntrusted }
 
