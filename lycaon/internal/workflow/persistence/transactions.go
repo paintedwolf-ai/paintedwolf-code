@@ -211,20 +211,20 @@ func (s *Transactions) insertTreeTeardownTx(ctx context.Context, tx *sql.Tx, run
 	if !planned && run != nil {
 		op = runstate.NewTeardownIntent(run.ID, run.Revision, runstate.WorkerCancelAll, true, reason)
 	}
-	if op == nil {
-		return nil
-	}
-	if op.CancelScope == runstate.WorkerCancelAll {
+	if op != nil && op.CancelScope == runstate.WorkerCancelAll {
 		if err := db.New(tx).RequestWorkflowWorkerCancellation(ctx, db.RequestWorkflowWorkerCancellationParams{
 			RequestedAt: db.NullString(timelayout.Format(time.Now().UTC())), WorkflowRunID: db.NullString(run.ID),
 		}); err != nil {
 			return err
 		}
 	}
-	if op.CancelScope == runstate.WorkerCancelAll || run.Status == api.WorkflowRunStatusPaused {
+	if (op != nil && op.CancelScope == runstate.WorkerCancelAll) || (run != nil && run.Status == api.WorkflowRunStatusPaused) {
 		if err := s.jobs.EnqueueRunJobEventsTx(ctx, tx, s.outbox, run.ID); err != nil {
 			return err
 		}
+	}
+	if op == nil {
+		return nil
 	}
 	return insertTeardownTx(ctx, tx, op)
 }
