@@ -1,6 +1,7 @@
 package backgroundwork
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -229,4 +230,47 @@ func TestBrokerOversizedCPURequestRunsAlone(t *testing.T) {
 		t.Fatalf("reserved CPU units = %d want host capacity 2", used)
 	}
 	release()
+}
+
+// A request reaches its caller's whole graph, and the queue outlives the caller.
+func TestBrokerKeepsOnlyWaitingRequests(t *testing.T) {
+	for name, tc := range map[string]struct {
+		maxWait time.Duration
+		settle  func(release func(), cancel context.CancelFunc)
+		want    error
+	}{
+		"admitted":  {settle: func(release func(), _ context.CancelFunc) { release() }},
+		"timed out": {maxWait: time.Millisecond, settle: func(func(), context.CancelFunc) {}, want: ErrAcquireTimeout},
+		"canceled":  {settle: func(_ func(), cancel context.CancelFunc) { cancel() }, want: context.Canceled},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := New(map[Resource]Limits{ResourceIO: {Total: 1}})
+			release, err := b.Acquire(t.Context(), Request{Resources: []Resource{ResourceIO}})
+			testutil.FailErr(t, "occupy io", err)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			settled := make(chan error, 1)
+			go func() {
+				done, acquireErr := b.Acquire(ctx, Request{MaxWait: tc.maxWait, Resources: []Resource{ResourceIO}})
+				if done != nil {
+					done()
+				}
+				settled <- acquireErr
+			}()
+			if tc.maxWait == 0 {
+				waitForPending(t, b, 1)
+			}
+			tc.settle(release, cancel)
+			if got := <-settled; !errors.Is(got, tc.want) {
+				t.Fatalf("request ended with %v, want %v", got, tc.want)
+			}
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			for slot, kept := range b.pending[:cap(b.pending)] {
+				if kept != nil {
+					t.Fatalf("slot %d of the queue still holds a settled request", slot)
+				}
+			}
+		})
+	}
 }
