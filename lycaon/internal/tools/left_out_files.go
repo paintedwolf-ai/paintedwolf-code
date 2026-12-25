@@ -42,21 +42,13 @@ func (r *LeftOutRecord) State(out *ToolInvocationOut) {
 		return
 	}
 	var patterns []string
-	asks, denies := false, false
 	for _, rule := range r.paths {
 		if !slices.Contains(patterns, rule.Pattern) {
 			patterns = append(patterns, rule.Pattern)
 		}
-		if rule.Effect == "deny" {
-			denies = true
-		} else {
-			asks = true
-		}
 	}
 	slices.Sort(patterns)
-	out.Facts = out.Facts.WithFeedback(policycode.CoveredFilesLeftOut, map[string]any{
-		"left_out_count": len(r.paths), "left_out_rules": patterns, "left_out_asks": asks, "left_out_denies": denies,
-	}, nil)
+	out.Facts = out.Facts.WithFeedback(policycode.CoveredFilesLeftOut, map[string]any{"left_out_count": len(r.paths), "left_out_rules": patterns}, nil)
 }
 
 // leftOutFiles answers for one call what its searches and listings pass over.

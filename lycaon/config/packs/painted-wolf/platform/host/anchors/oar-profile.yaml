@@ -1075,14 +1075,6 @@ host_facts:
    type: list<string>
    observation: Patterns of the path rules that cover what a search or listing left out.
    diagnostic: true
- - name: paintedwolf.left_out_asks
-   type: bool
-   observation: True when a rule that asks covers something left out.
-   diagnostic: true
- - name: paintedwolf.left_out_denies
-   type: bool
-   observation: True when a rule that denies covers something left out.
-   diagnostic: true
  - name: paintedwolf.grep_matched_files
    type: int
    observation: Inputs with at least one selected line.
