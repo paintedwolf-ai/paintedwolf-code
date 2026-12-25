@@ -297,8 +297,8 @@ func (w stubWorkspace) ActivePath(context.Context, *api.Session) (string, error)
 func (w stubWorkspace) SettingsPath(context.Context, *api.Session) string        { return w.path }
 func (w stubWorkspace) RootCount(context.Context, *api.Session) int              { return 1 }
 func (w stubWorkspace) SettingsRoots(context.Context, *api.Session) []string     { return []string{w.path} }
-func (w stubWorkspace) DatabaseFrame(context.Context, *api.Session, string) *workspace.Frame {
-	return nil
+func (w stubWorkspace) DatabaseFrame(context.Context, *api.Session, string) (*workspace.Frame, error) {
+	return nil, nil
 }
 
 func TestPlanCloseoutBlocksUnmetCriteriaAndAssertCompletion(t *testing.T) {

@@ -51,7 +51,7 @@ type Workspace interface {
 	SettingsPath(context.Context, *api.Session) string
 	RootCount(context.Context, *api.Session) int
 	SettingsRoots(context.Context, *api.Session) []string
-	DatabaseFrame(context.Context, *api.Session, string) *workspace.Frame
+	DatabaseFrame(context.Context, *api.Session, string) (*workspace.Frame, error)
 }
 type WorkflowDomains struct {
 	Ambient    WorkflowAmbient
@@ -172,7 +172,11 @@ func (m *Service) ProgramTable(ctx context.Context, profileID, surfaceID string)
 		if filter.RecordTopology, err = m.RecordTopology(ctx, sess); err != nil {
 			return nil
 		}
-		filter.RecordsDatabase = m.Workspace.DatabaseFrame(ctx, sess, profileID).RecordsOperand()
+		databases, err := m.Workspace.DatabaseFrame(ctx, sess, profileID)
+		if err != nil {
+			return nil
+		}
+		filter.RecordsDatabase = databases.RecordsOperand()
 	}
 	table, err := source.ProgramTable(ctx, filter)
 	if err != nil {

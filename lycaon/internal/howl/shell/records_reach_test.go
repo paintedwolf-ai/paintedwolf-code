@@ -407,7 +407,7 @@ func TestRecordsReachNoExistenceLeak(t *testing.T) {
 	}
 
 	kEmpty, dEmpty, mEmpty := probe(nil)
-	kFull, dFull, mFull := probe([]recordrelations.ProcessesRow{{Pid: 42, Ppid: 1, Name: "secret-proc", State: strPtr("running"), Owned: 1, StartedAt: strPtr("2026-12-20T00:00:00Z")}})
+	kFull, dFull, mFull := probe([]recordrelations.ProcessesRow{{Pid: 42, Ppid: 1, Name: "secret-proc", State: strPtr("running"), Owned: new(int64(1)), StartedAt: strPtr("2026-12-20T00:00:00Z")}})
 	if kEmpty != shell.RecordsNotAvailable || kEmpty != kFull {
 		t.Fatalf("existence leaked via ErrorKind: empty=%q full=%q", kEmpty, kFull)
 	}

@@ -166,6 +166,10 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation,
 	if err != nil {
 		return Observation{}, fmt.Errorf("reader facts: workspace roots: %w", err)
 	}
+	databases, err := src.Workspace.DatabaseFrame(ctx, sess, "")
+	if err != nil {
+		return Observation{}, fmt.Errorf("reader facts: session databases: %w", err)
+	}
 	branchRoot, onBranch := src.Workspaces.OnWorkerBranch(ctx, sess)
 	obs := Observation{
 		Session:               sess,
@@ -180,7 +184,7 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation,
 		ApprovalPosture:       src.Profiles.ProjectApprovalPosture(ctx, sess),
 		CommandExternalHidden: src.Profiles.CommandExternalHidden(),
 		DeniedRecordKinds:     src.Profiles.DeniedRecordKinds(ctx, sess),
-		RecordsDatabase:       src.Workspace.DatabaseFrame(ctx, sess, "").RecordsOperand(),
+		RecordsDatabase:       databases.RecordsOperand(),
 		IsRepo:                isRepo,
 	}
 	if r.PythonServices != nil {

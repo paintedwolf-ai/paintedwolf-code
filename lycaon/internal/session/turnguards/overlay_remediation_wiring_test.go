@@ -54,8 +54,8 @@ func (w overlayWiringWorkspace) RootCount(_ context.Context, _ *api.Session) int
 	return len(w.roots)
 }
 
-func (w overlayWiringWorkspace) DatabaseFrame(context.Context, *api.Session, string) *workspace.Frame {
-	return nil
+func (w overlayWiringWorkspace) DatabaseFrame(context.Context, *api.Session, string) (*workspace.Frame, error) {
+	return nil, nil
 }
 
 func (w overlayWiringWorkspace) SettingsRoots(_ context.Context, _ *api.Session) []string {
@@ -88,8 +88,8 @@ func (w overlayAuthoritylessWorkspace) RootCount(context.Context, *api.Session) 
 	return len(w.settingsRoots)
 }
 
-func (w overlayAuthoritylessWorkspace) DatabaseFrame(context.Context, *api.Session, string) *workspace.Frame {
-	return nil
+func (w overlayAuthoritylessWorkspace) DatabaseFrame(context.Context, *api.Session, string) (*workspace.Frame, error) {
+	return nil, nil
 }
 
 func (w overlayAuthoritylessWorkspace) SettingsRoots(context.Context, *api.Session) []string {
