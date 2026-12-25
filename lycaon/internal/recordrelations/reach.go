@@ -51,12 +51,13 @@ func (e *NotAvailableError) Error() string {
 
 // Topology carries the actor's session position, lineage, sandbox, root
 // visibility and review assignment. Reach derives solely from these facts and
-// never from tool names.
+// never from tool names. JobID is the worker's running round.
 type Topology struct {
 	SessionID           string
 	RootSessionID       string
 	LegID               string
 	WorkerID            string
+	JobID               string
 	SandboxID           string
 	IsWorker            bool
 	VisibleRoots        map[string]bool

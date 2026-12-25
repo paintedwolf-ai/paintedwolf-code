@@ -257,7 +257,11 @@ type WriteSpec struct {
 	Columns map[string]WriteColumnSpec `yaml:"columns"`
 	// OwnRows marks a relation whose reader returns only rows of the reading
 	// session, so a change to a row needs no identity in the row itself.
-	OwnRows    bool             `yaml:"own_rows,omitempty"`
+	OwnRows bool `yaml:"own_rows,omitempty"`
+	// JobColumn names the host column that holds the job a row belongs to, on a
+	// relation whose reader also shows the rows of other workers. A worker
+	// changes the rows of its running job and no others.
+	JobColumn  string           `yaml:"job_column,omitempty"`
 	Operations []WriteOperation `yaml:"operations"`
 }
 
@@ -495,6 +499,9 @@ func (w *WriteSpec) validate() error {
 	if len(w.Operations) == 0 {
 		return errors.New("write block requires at least one typed operation")
 	}
+	if err := w.validateJobColumn(); err != nil {
+		return err
+	}
 	seenID := map[string]bool{}
 	for i := range w.Operations {
 		op := &w.Operations[i]
@@ -510,6 +517,26 @@ func (w *WriteSpec) validate() error {
 		}
 	}
 	return validateNonOverlappingOperations(w.Operations)
+}
+
+func (w *WriteSpec) validateJobColumn() error {
+	if w.JobColumn == "" {
+		return nil
+	}
+	if w.Columns[w.JobColumn].Authority != ColumnHost {
+		return fmt.Errorf("job column %q must be a declared host column", w.JobColumn)
+	}
+	if w.OwnRows {
+		return fmt.Errorf("job column %q on a relation that shows only own rows", w.JobColumn)
+	}
+	for _, op := range w.Operations {
+		for _, rule := range op.Owner {
+			if rule.Role != OwnerWorkerLeg {
+				return fmt.Errorf("write operation %q admits %s on rows that belong to a job", op.ID, rule.Role)
+			}
+		}
+	}
+	return nil
 }
 
 func validateWriteOperation(op *WriteOperation, cols map[string]WriteColumnSpec) error {

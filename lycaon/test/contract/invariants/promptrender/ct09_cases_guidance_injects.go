@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/promptattach"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/scan"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
@@ -766,7 +767,11 @@ func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanc
 // result under review, isolated or not, over each overlay view kind.
 func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := workerRepsBy(e.wReps, func(workerRep) bool { return true },
-		func(wr workerRep) string { return offers(wr.auth, "record_finding", "read_findings", "recall") })
+		func(wr workerRep) string {
+			return offers(wr.auth, "record_finding", "read_findings", "recall") +
+				fmt.Sprintf("|res=%v", wr.auth.Reader.CanWriteRecordRelation(recordrelations.PathReservations, recordrelations.WriteFormInsert, "path") &&
+					wr.auth.Reader.CanWriteRecordRelation(recordrelations.PathReservations, recordrelations.WriteFormDelete))
+		})
 	knobs := []casegen.Knob{
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),
 		indexKnob("review", []string{"review_handle"}, []string{"none", "result"}),

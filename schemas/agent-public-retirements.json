@@ -808,6 +808,15 @@
       "handoff_init": [
         "handoff_reserve"
       ],
+      "handoff_release": [
+        "command"
+      ],
+      "handoff_release_all": [
+        "command"
+      ],
+      "handoff_reserve": [
+        "command"
+      ],
       "handoff_health": [
         "pack_board"
       ],

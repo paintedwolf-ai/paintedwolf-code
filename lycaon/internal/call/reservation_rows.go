@@ -1,0 +1,229 @@
+package call
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/agentpresence"
+	"github.com/lycaon/lycaon/internal/recordcommits"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/tools"
+)
+
+// Presence shows which paths a worker session holds.
+type Presence interface {
+	WorkerReserved(ctx context.Context, sessionID string, targets []agentpresence.Target)
+	WorkerReleased(ctx context.Context, sessionID string, targets []agentpresence.Target)
+}
+
+// ReservationRows applies writes to the path_reservations relation as the
+// handoff tools do: an insert reserves and a delete releases.
+type ReservationRows struct {
+	calls    *SQLManager
+	presence Presence
+}
+
+// NewReservationRows binds the relation's writes to the reservations that the
+// handoff tools use.
+func NewReservationRows(calls *SQLManager, presence Presence) *ReservationRows {
+	return &ReservationRows{calls: calls, presence: presence}
+}
+
+var (
+	_ recordcommits.Service  = (*ReservationRows)(nil)
+	_ recordcommits.Notified = (*ReservationRows)(nil)
+	_ recordcommits.Preparer = ReservationRowPreparer{}
+)
+
+const (
+	pathReserved = "reserved"
+	// pathBlocked answers a row whose path another worker holds.
+	pathBlocked  = "blocked"
+	pathReleased = "released"
+)
+
+// ReservationRowPreparer gives the rows of one tool call the worker job that
+// made the call.
+type ReservationRowPreparer struct {
+	Rows *ReservationRows
+	Tool tools.ToolContext
+}
+
+// preparedReservation is a request with everything its row does not say.
+type preparedReservation struct {
+	Path       string `json:"path"`
+	JobID      string `json:"job_id"`
+	SessionID  string `json:"session_id"`
+	ProjectDir string `json:"project_dir"`
+	RootID     string `json:"root_id,omitempty"`
+}
+
+// reservationFacts say which root a changed path is in.
+type reservationFacts struct {
+	RootID string `json:"root_id,omitempty"`
+}
+
+// Prepare refuses a path outside the project and a row of another job.
+func (p ReservationRowPreparer) Prepare(ctx context.Context, _ recordcommits.Commit, requests []recordrelations.WriteRequest) ([]json.RawMessage, error) {
+	if len(requests) == 0 {
+		return nil, nil
+	}
+	job := strings.TrimSpace(p.Tool.Identity.WorkerJobID)
+	if job == "" {
+		return nil, notOwnReservation(requests[0])
+	}
+	holder, err := p.Rows.calls.Holder(ctx, handoffSessionID(nil, p.Tool), job)
+	if err != nil {
+		return nil, reservationRefusal(requests[0], err)
+	}
+	out := make([]json.RawMessage, len(requests))
+	for i, r := range requests {
+		if r.Op == recordrelations.RequestDelete && r.Before["task_id"] != job {
+			return nil, notOwnReservation(r)
+		}
+		path, err := NormalizeRelativePath(requestedPath(r))
+		if err != nil {
+			return nil, reservationRefusal(r, err)
+		}
+		out[i], err = json.Marshal(preparedReservation{
+			Path: path, JobID: holder.Agent, SessionID: holder.SessionID, ProjectDir: holder.ProjectDir,
+			RootID: strings.TrimSpace(p.Tool.Source.ActiveRootID),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("encode prepared path reservation: %w", err)
+		}
+	}
+	return out, nil
+}
+
+func requestedPath(r recordrelations.WriteRequest) string {
+	row := r.Values
+	if r.Op == recordrelations.RequestDelete {
+		row = r.Before
+	}
+	path, _ := row["path"].(string)
+	return path
+}
+
+func notOwnReservation(r recordrelations.WriteRequest) error {
+	return &recordrelations.RequestInvalidError{Table: string(r.Relation), Reason: string(recordrelations.ReasonNotOwnWorker), RowID: requestedPath(r)}
+}
+
+// reservationRefusal makes a decision of the reservations one about its row,
+// under the code that the handoff tools give it. An error that decides nothing
+// stays as it is.
+func reservationRefusal(r recordrelations.WriteRequest, err error) error {
+	for _, decided := range []error{ErrPathEscape, ErrSessionNotFound} {
+		if errors.Is(err, decided) {
+			return &recordrelations.RequestInvalidError{Table: string(r.Relation), Reason: decided.Error(), RowID: requestedPath(r)}
+		}
+	}
+	return err
+}
+
+// Validate refuses a request that was never completed. Whether a path is free is
+// decided when the rows are applied.
+func (s *ReservationRows) Validate(_ context.Context, _ *sql.Tx, _ recordcommits.Commit, _ recordcommits.Owed, requests []recordrelations.WriteRequest) error {
+	for _, r := range requests {
+		if _, err := decodeReservation(r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Apply reserves the inserted paths and releases the deleted ones.
+func (s *ReservationRows) Apply(ctx context.Context, tx *sql.Tx, _ recordcommits.Commit, requests []recordrelations.WriteRequest) ([]recordcommits.RowResult, error) {
+	out := make([]recordcommits.RowResult, len(requests))
+	for i, r := range requests {
+		p, err := decodeReservation(r)
+		if err != nil {
+			return nil, err
+		}
+		result := recordcommits.RowResult{RowID: p.Path, JobID: p.JobID}
+		switch r.Op {
+		case recordrelations.RequestInsert:
+			result.Outcome, result.Changed, err = s.reserve(ctx, tx, p)
+		case recordrelations.RequestDelete:
+			var released []string
+			released, err = s.calls.ReleaseTx(ctx, tx, p.holder(), []string{p.Path})
+			result.Outcome, result.Changed = pathReleased, len(released) > 0
+		default:
+			err = fmt.Errorf("path reservation rows do not take %s", r.Op)
+		}
+		if err != nil {
+			return nil, reservationRefusal(r, err)
+		}
+		if result.Facts, err = json.Marshal(reservationFacts{RootID: p.RootID}); err != nil {
+			return nil, fmt.Errorf("encode path reservation facts: %w", err)
+		}
+		out[i] = result
+	}
+	return out, nil
+}
+
+func (s *ReservationRows) reserve(ctx context.Context, tx *sql.Tx, p preparedReservation) (outcome string, changed bool, err error) {
+	before, err := s.calls.store.within(tx).ListActiveReservations(ctx, p.SessionID)
+	if err != nil {
+		return "", false, err
+	}
+	result, err := s.calls.ReserveTx(ctx, tx, p.holder(), []string{p.Path})
+	if err != nil {
+		return "", false, err
+	}
+	if len(result.Blocked) > 0 {
+		return pathBlocked, false, nil
+	}
+	return pathReserved, !slices.Contains(before, ActiveReservation{Path: p.Path, Agent: p.JobID}), nil
+}
+
+func (p preparedReservation) holder() Holder {
+	return Holder{SessionID: p.SessionID, ProjectDir: p.ProjectDir, Agent: p.JobID}
+}
+
+// decodeReservation restores a prepared request and refuses a field it does not
+// know, so no part of an approved request is dropped.
+func decodeReservation(r recordrelations.WriteRequest) (preparedReservation, error) {
+	var p preparedReservation
+	dec := json.NewDecoder(bytes.NewReader(r.Prepared))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return p, fmt.Errorf("%w: path reservation %d: %w", recordcommits.ErrPreparedUnreadable, r.Position, err)
+	}
+	if p.Path == "" || p.JobID == "" || p.SessionID == "" || p.ProjectDir == "" {
+		return p, fmt.Errorf("%w: path reservation %d is incomplete", recordcommits.ErrPreparedUnreadable, r.Position)
+	}
+	return p, nil
+}
+
+// Committed shows the changed paths on the worker's session, in the order of
+// their rows.
+func (s *ReservationRows) Committed(ctx context.Context, c recordcommits.Commit, rows []recordcommits.RowResult) {
+	if s.presence == nil {
+		return
+	}
+	for _, row := range rows {
+		var facts reservationFacts
+		if err := json.Unmarshal(row.Facts, &facts); err != nil {
+			slog.WarnContext(ctx, "path reservation was not shown", "component", "reservation_rows", "job_id", row.JobID, "error", err)
+			continue
+		}
+		if !row.Changed || facts.RootID == "" {
+			continue
+		}
+		targets := []agentpresence.Target{{RootID: facts.RootID, Path: row.RowID}}
+		switch row.Outcome {
+		case pathReserved:
+			s.presence.WorkerReserved(ctx, c.SessionID, targets)
+		case pathReleased:
+			s.presence.WorkerReleased(ctx, c.SessionID, targets)
+		}
+	}
+}

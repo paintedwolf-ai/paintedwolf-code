@@ -23,7 +23,7 @@ WHERE r.path = sqlc.arg(path) AND r.agent != sqlc.arg(except_agent)
   ) = sqlc.arg(project_dir)
 LIMIT 1;
 
--- name: DeleteCallReservation :exec
+-- name: DeleteCallReservation :execrows
 DELETE FROM call_reservations WHERE session_id = ? AND agent = ? AND path = ?;
 
 -- name: DeleteAgentCallReservations :exec

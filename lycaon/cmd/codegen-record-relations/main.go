@@ -331,6 +331,6 @@ func writeSpec(w *recordrelations.WriteSpec) string {
 			op.ID, strings.Join(owners, ", "), strings.Join(forms, ", "), disc, op.Settles, op.Service, op.Effect, op.Ask,
 			strs(op.StableKey), op.IDColumn, defaults, op.PermanentRows, op.ImmutableRows, op.ReadBackStagedOnly, op.OpensNewRound, strs(op.ReleasedTools))
 	}
-	return fmt.Sprintf("&WriteSpec{Columns: map[string]WriteColumnSpec{%s}, OwnRows: %t, Operations: []WriteOperation{%s}}",
-		strings.Join(cols, ", "), w.OwnRows, strings.Join(ops, ", "))
+	return fmt.Sprintf("&WriteSpec{Columns: map[string]WriteColumnSpec{%s}, OwnRows: %t, JobColumn: %q, Operations: []WriteOperation{%s}}",
+		strings.Join(cols, ", "), w.OwnRows, w.JobColumn, strings.Join(ops, ", "))
 }

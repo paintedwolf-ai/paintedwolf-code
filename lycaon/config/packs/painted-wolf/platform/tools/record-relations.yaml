@@ -388,6 +388,31 @@ relations:
     persistable: false
     completeness: delivery_only
     reader: none
+    write:
+      job_column: task_id
+      columns:
+        path: agent
+        task_id: host
+        leg_label: host
+      operations:
+        - id: path_reservations.reserve
+          owner:
+            - role: worker_leg
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/call.(*ReservationRows).Apply
+          effect: host_state
+          stable_key: [path, task_id]
+          released_tools: [handoff_reserve]
+        - id: path_reservations.release
+          owner:
+            - role: worker_leg
+          forms: [delete]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/call.(*ReservationRows).Apply
+          effect: host_state
+          stable_key: [path, task_id]
+          released_tools: [handoff_release, handoff_release_all]
   overlay_paths:
     database: records
     kind: coordination
