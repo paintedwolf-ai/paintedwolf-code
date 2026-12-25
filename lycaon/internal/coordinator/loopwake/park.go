@@ -128,6 +128,9 @@ type parkedProgram struct {
 	promoting bool
 	closing   bool
 	pending   *parkedEvent
+	// unsettled is how the wait ended when the store could not record it; the
+	// next event records that instead of its own ending.
+	unsettled *awaitstore.Condition
 }
 
 // ParkProgram arms the session's lease on the program's completion once the
@@ -178,6 +181,9 @@ type parkedEvent struct {
 	ctx       context.Context
 	interrupt bool
 	deliver   bool
+	// resume interrupts the program and resolves its lease, so the parked
+	// worker resumes with the program's partial result.
+	resume bool
 }
 
 // Settle resolves the lease on the program's end and starts the resume.
@@ -186,7 +192,7 @@ func (p *parkedProgram) Settle(ctx context.Context, result string, err error) {
 	if err != nil {
 		winner.Outcome, winner.Report = "failed", err.Error()
 	}
-	p.acceptEvent(parkedEvent{winner: winner, ctx: context.WithoutCancel(ctx)})
+	_, _ = p.acceptEvent(parkedEvent{winner: winner, ctx: context.WithoutCancel(ctx)})
 }
 
 func (p *parkedProgram) Promote(ctx context.Context, start func() (tools.PromotedProgram, error)) error {
@@ -215,36 +221,37 @@ func (p *parkedProgram) Promote(ctx context.Context, start func() (tools.Promote
 	p.armed.Unlock()
 
 	if pending != nil {
-		p.finish(*pending)
+		_, _ = p.finish(*pending)
 		return err
 	}
 	winner := programWinner(p.programID, awaitstore.OutcomeRefused, promoted.Result)
 	winner.Handle = promoted.Handle
-	delivered = p.finish(parkedEvent{winner: winner, ctx: context.WithoutCancel(ctx)})
+	delivered, _ = p.finish(parkedEvent{winner: winner, ctx: context.WithoutCancel(ctx)})
 	return err
 }
 
-func (p *parkedProgram) acceptEvent(event parkedEvent) bool {
+// acceptEvent reports whether the event ends the wait.
+func (p *parkedProgram) acceptEvent(event parkedEvent) (bool, error) {
 	p.armed.Lock()
 	switch {
 	case p.closing || p.leaseID == "":
 		p.armed.Unlock()
-		return false
+		return false, nil
 	case p.promoting:
 		if p.pending == nil {
 			p.pending = &event
 		}
 		p.armed.Unlock()
-		return true
+		return true, nil
 	default:
 		p.closing = true
 		p.armed.Unlock()
-		p.finish(event)
-		return true
+		_, err := p.finish(event)
+		return err == nil, err
 	}
 }
 
-func (p *parkedProgram) finish(event parkedEvent) bool {
+func (p *parkedProgram) finish(event parkedEvent) (bool, error) {
 	store, lease := p.loop.durableWaitStore(), p.lease()
 	if cr := p.loop.cacheRefreshManager(); cr != nil {
 		if lease.ID != "" {
@@ -254,26 +261,37 @@ func (p *parkedProgram) finish(event parkedEvent) bool {
 			cr.CancelSession(p.sessionID)
 		}
 	}
+	if p.unsettled != nil {
+		event.winner = *p.unsettled
+	} else if event.resume || event.interrupt {
+		event.winner = programWinner(p.programID, awaitstore.OutcomeInterrupted, p.interrupt(event.ctx))
+	}
 	if !event.interrupt {
 		won := false
 		if store != nil {
-			won, _ = store.SettleLease(event.ctx, lease.ID, "resolved", event.winner)
+			var err error
+			if won, err = store.SettleLease(event.ctx, lease.ID, "resolved", event.winner); err != nil {
+				slog.Warn("parked program's wait not settled", "session", p.sessionID, "lease", lease.ID, "error", err)
+				p.armed.Lock()
+				p.unsettled, p.closing = &event.winner, false
+				p.armed.Unlock()
+				return false, err
+			}
 		}
 		p.loop.parkedPrograms.CompareAndDelete(p.sessionID, p)
 		if won {
 			p.loop.resumeResolvedLease(event.ctx, lease, event.winner)
 		}
-		return won
+		return won, nil
 	}
-	winner := programWinner(p.programID, awaitstore.OutcomeInterrupted, p.interrupt(event.ctx))
 	if store != nil {
-		_, _ = store.SettleLease(event.ctx, lease.ID, "interrupted", winner)
+		_, _ = store.SettleLease(event.ctx, lease.ID, "interrupted", event.winner)
 	}
 	p.loop.parkedPrograms.CompareAndDelete(p.sessionID, p)
 	if event.deliver {
-		p.loop.Deliveries.rememberEndedWait(p.sessionID, winner)
+		p.loop.Deliveries.rememberEndedWait(p.sessionID, event.winner)
 	}
-	return false
+	return false, nil
 }
 
 func (p *parkedProgram) lease() awaitstore.Lease {
@@ -364,9 +382,43 @@ func (l *WaitSubscriptions) interruptParkedProgram(ctx context.Context, sessionI
 	if !ok {
 		return false
 	}
-	return value.(*parkedProgram).acceptEvent(parkedEvent{
+	accepted, _ := value.(*parkedProgram).acceptEvent(parkedEvent{
 		ctx: context.WithoutCancel(ctx), interrupt: true, deliver: deliver,
 	})
+	return accepted
+}
+
+// WakeParkedWorker ends a parked worker's wait when its round holds an
+// instruction it has not been shown, and reports whether it did. The sender
+// asks once the instruction is stored and the queue once the job is parked, so
+// whichever comes last finds the other.
+func (l *WaitSubscriptions) WakeParkedWorker(ctx context.Context, jobID string) (bool, error) {
+	if l == nil {
+		return false, nil
+	}
+	l.depsMu.RLock()
+	hasUnread := l.unreadInstruction
+	l.depsMu.RUnlock()
+	if hasUnread == nil {
+		return false, nil
+	}
+	store := l.durableWaitStore()
+	lease, parked, err := store.ParkedWorkerWait(ctx, jobID)
+	if err != nil || !parked {
+		return false, err
+	}
+	if unread, err := hasUnread(ctx, jobID); err != nil || !unread {
+		return false, err
+	}
+	if _, parksProgram := leaseProgram(lease); parksProgram {
+		value, live := l.parkedPrograms.Load(lease.SessionID)
+		if !live {
+			// Restart recovery resolves the lease of a program the host lost.
+			return false, nil
+		}
+		return value.(*parkedProgram).acceptEvent(parkedEvent{ctx: context.WithoutCancel(ctx), resume: true})
+	}
+	return l.resolveLease(ctx, store, lease, awaitstore.Condition{Kind: "instruction", Outcome: "received"})
 }
 
 func (l *WaitSubscriptions) interruptUnownedLeases(ctx context.Context, sessionID, status, cause string) {
@@ -406,6 +458,14 @@ func (l *WaitSubscriptions) resumeResolvedLease(ctx context.Context, lease await
 	if coordinator {
 		l.Deliveries.runWaitResumeAsync(ctx, lease.SessionID)
 	}
+}
+
+// SetUnreadInstruction installs the reader of whether a job's round holds an
+// instruction its worker has not been shown.
+func (l *WaitSubscriptions) SetUnreadInstruction(read func(ctx context.Context, jobID string) (bool, error)) {
+	l.depsMu.Lock()
+	l.unreadInstruction = read
+	l.depsMu.Unlock()
 }
 
 // SetLostProgramResult installs the program owner's account of a program the
