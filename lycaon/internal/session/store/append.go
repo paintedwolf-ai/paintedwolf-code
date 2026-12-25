@@ -155,60 +155,52 @@ func (s *sqlTranscript) PatchLiveProjection(ctx context.Context, sessionID, mess
 	return tx.Commit()
 }
 
-// carryCheckpointDecision preserves a settled decision across stale row writes.
-func carryCheckpointDecision(msg *api.Message, storedToolResultJSON string) {
-	if msg == nil || msg.ToolResult == nil || msg.ToolResult.CheckpointDecision != nil {
-		return
-	}
-	if strings.TrimSpace(storedToolResultJSON) == "" {
+// carryCheckpointDecisions preserves settled decisions across stale row writes.
+func carryCheckpointDecisions(msg *api.Message, storedToolResultJSON string) {
+	if msg == nil || msg.ToolResult == nil || strings.TrimSpace(storedToolResultJSON) == "" {
 		return
 	}
 	var stored api.ToolResult
 	if err := json.Unmarshal([]byte(storedToolResultJSON), &stored); err != nil {
 		return
 	}
-	if stored.CheckpointDecision == nil {
-		return
+	if msg.ToolResult.CheckpointDecision == nil {
+		msg.ToolResult.CheckpointDecision = stored.CheckpointDecision
 	}
-	decision := *stored.CheckpointDecision
-	msg.ToolResult.CheckpointDecision = &decision
+	if msg.ToolResult.LaterDecision == nil {
+		msg.ToolResult.LaterDecision = stored.LaterDecision
+	}
 }
 
-func applyCheckpointDecisionStampTx(ctx context.Context, tx *sql.Tx, sessionID string, msg *api.Message) (bool, error) {
+// takeCallDecisionsTx puts the first waiting decision of a call into the
+// result that is being recorded. The later ones wait for their own messages.
+func takeCallDecisionsTx(ctx context.Context, tx *sql.Tx, sessionID string, msg *api.Message) error {
 	if msg == nil || msg.Role != api.MessageRoleTool || msg.ToolResult == nil {
-		return false, nil
+		return nil
 	}
 	toolCallID := strings.TrimSpace(msg.ToolResult.ToolCallID)
 	if toolCallID == "" {
-		return false, nil
-	}
-	qtx := db.New(tx)
-	raw, err := qtx.GetCheckpointDecisionStamp(ctx, db.GetCheckpointDecisionStampParams{
-		SessionID: sessionID, ToolCallID: toolCallID,
-	})
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
-		}
-		return false, err
-	}
-	var decision api.CheckpointDecisionMeta
-	if err := json.Unmarshal([]byte(raw), &decision); err != nil {
-		return false, err
-	}
-	msg.ToolResult.CheckpointDecision = &decision
-	return true, nil
-}
-
-func deleteCheckpointDecisionStampTx(ctx context.Context, tx *sql.Tx, sessionID string, msg api.Message) error {
-	toolCallID := ""
-	if msg.ToolResult != nil {
-		toolCallID = strings.TrimSpace(msg.ToolResult.ToolCallID)
-	}
-	if toolCallID == "" {
 		return nil
 	}
-	return db.New(tx).DeleteCheckpointDecisionStamp(ctx, db.DeleteCheckpointDecisionStampParams{
+	qtx := db.New(tx)
+	rows, err := qtx.ListCallCheckpointDecisions(ctx, db.ListCallCheckpointDecisionsParams{
+		SessionID: sessionID, ToolCallID: toolCallID,
+	})
+	if err != nil || len(rows) == 0 {
+		return err
+	}
+	decisions, err := decodeDecisions(rows)
+	if err != nil {
+		return err
+	}
+	msg.ToolResult.CheckpointDecision = &decisions[0]
+	if err := qtx.DeleteCheckpointDecisionStamp(ctx, db.DeleteCheckpointDecisionStampParams{
+		SessionID: sessionID, CheckpointID: decisions[0].CheckpointID,
+	}); err != nil || len(decisions) == 1 {
+		return err
+	}
+	msg.ToolResult.LaterDecision = &decisions[len(decisions)-1]
+	return qtx.MarkCallCheckpointDecisionsLate(ctx, db.MarkCallCheckpointDecisionsLateParams{
 		SessionID: sessionID, ToolCallID: toolCallID,
 	})
 }

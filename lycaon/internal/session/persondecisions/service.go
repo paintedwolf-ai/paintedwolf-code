@@ -16,8 +16,8 @@ import (
 
 type Store interface {
 	GetMessage(ctx context.Context, sessionID, messageID string) (api.Message, error)
-	LateDecisions(ctx context.Context, sessionID string) ([]store.LateDecision, error)
-	SettleLateDecision(ctx context.Context, sessionID string, late store.LateDecision) error
+	LateDecisions(ctx context.Context, sessionID string) ([]api.CheckpointDecisionMeta, error)
+	SettleLateDecision(ctx context.Context, sessionID, checkpointID string) error
 }
 
 type Transcript interface {
@@ -49,15 +49,15 @@ func (m *Service) Take(ctx context.Context, sessionID string) ([]api.Message, er
 		return nil, err
 	}
 	var taken []api.Message
-	for _, entry := range late {
-		if parts := transcript.CheckpointDecisionParts(entry.Decision); len(parts) > 0 {
-			row, err := m.record(ctx, sessionID, decisionMessage(entry.Decision, parts))
+	for _, decision := range late {
+		if parts := transcript.CheckpointDecisionParts(decision); len(parts) > 0 {
+			row, err := m.record(ctx, sessionID, decisionMessage(decision, parts))
 			if err != nil {
 				return nil, err
 			}
 			taken = append(taken, row)
 		}
-		if err := m.store.SettleLateDecision(ctx, sessionID, entry); err != nil {
+		if err := m.store.SettleLateDecision(ctx, sessionID, decision.CheckpointID); err != nil {
 			return nil, err
 		}
 	}

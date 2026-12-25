@@ -43,8 +43,7 @@ func ProjectLifecycleEvidence(projectID, sessionID string, msg api.Message) []In
 		})
 	}
 
-	if msg.ToolResult != nil && msg.ToolResult.CheckpointDecision != nil {
-		dec := msg.ToolResult.CheckpointDecision
+	if dec := msg.ToolResult.NewestDecision(); dec != nil {
 		parts := []string{string(dec.Status), string(dec.Kind)}
 		if tool := strings.TrimSpace(dec.Tool); tool != "" {
 			parts = append(parts, tool)

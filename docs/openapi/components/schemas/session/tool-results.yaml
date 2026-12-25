@@ -179,6 +179,13 @@ components:
         checkpoint_decision:
           x-go-pointer: true
           $ref: "#/components/schemas/CheckpointDecisionMeta"
+          description: The decision the result was recorded with. The model reads it here.
+        later_decision:
+          x-go-pointer: true
+          $ref: "#/components/schemas/CheckpointDecisionMeta"
+          description: >
+            The newest further decision on the call, shown to people. The model
+            reads every further decision in its own person_decision message.
         external_access:
           x-go-pointer: true
           $ref: ../external-access.yaml#/components/schemas/ExternalAccess
@@ -574,11 +581,6 @@ components:
         grant_title:
           type: string
           description: Reviewed host title of the selected lease.
-        after_result:
-          type: boolean
-          description: >
-            The decision came after the call's result was recorded. The model
-            reads it in a later person_decision message, not in this result.
 
 
     SkillActivation:

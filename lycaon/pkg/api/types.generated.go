@@ -1917,8 +1917,6 @@ type CheckpointDecisionMeta struct {
 	GrantScope ApprovalGrantScope `json:"grant_scope,omitempty"`
 	// Reviewed host title of the selected lease.
 	GrantTitle string `json:"grant_title,omitempty"`
-	// The decision came after the call's result was recorded. The model reads it in a later person_decision message, not in this result.
-	AfterResult bool `json:"after_result,omitempty"`
 }
 
 // CheckpointEvent
@@ -12138,10 +12136,13 @@ type ToolResult struct {
 	// Text changes the call made, one per file, from the text before its first write to the text after its last, in the order the files were first written.
 	FileEdits []FileEditSnapshot `json:"file_edits,omitempty"`
 	// Further text changes the call made that file_edits does not hold because the result reached its bound. Source history holds them.
-	FileEditsOmitted   int                     `json:"file_edits_omitted,omitempty"`
-	OverlayPromotion   *OverlayPromotion       `json:"overlay_promotion,omitempty"`
-	Visual             *VisualArtifact         `json:"visual,omitempty"`
+	FileEditsOmitted int               `json:"file_edits_omitted,omitempty"`
+	OverlayPromotion *OverlayPromotion `json:"overlay_promotion,omitempty"`
+	Visual           *VisualArtifact   `json:"visual,omitempty"`
+	// The decision the result was recorded with. The model reads it here.
 	CheckpointDecision *CheckpointDecisionMeta `json:"checkpoint_decision,omitempty"`
+	// The newest further decision on the call, shown to people. The model reads every further decision in its own person_decision message.
+	LaterDecision *CheckpointDecisionMeta `json:"later_decision,omitempty"`
 	// Bounded exceptional external-access detail for this tool result when the host recorded mediated endpoints, local-socket authority, direct IP, or detection citations on the action.
 	ExternalAccess *ExternalAccess `json:"external_access,omitempty"`
 	// Resolved skill behind a skills_read activation. The host stamps every field from the same catalog entry the activation envelope was rendered from, so the skill chicklet never parses that envelope's prose.

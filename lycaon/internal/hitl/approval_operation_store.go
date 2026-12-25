@@ -105,52 +105,56 @@ func (s *SQLStore) commitApprovalOperation(
 	return viaOutbox, nil
 }
 
-// recordCheckpointDecisionTx stages a decision for the model. A call that has
-// no result yet carries it in its result. Otherwise the recorded result shows
-// the decision to people, and the model reads it in a later message.
+// recordCheckpointDecisionTx stages a decision for the model. The first one
+// made before the call's result is recorded goes with that result; every other
+// one gets its own message.
 func recordCheckpointDecisionTx(ctx context.Context, tx *sql.Tx, row StoredCheckpoint, status DecisionStatus) error {
 	toolCallID := checkpointToolCallID(row)
 	if toolCallID == "" {
 		return nil
 	}
 	decision := checkpointDecisionMeta(row, status)
-	if err := attachToRecordedResultTx(ctx, tx, row.SessionID, toolCallID, &decision); err != nil {
+	afterResult, err := showOnRecordedResultTx(ctx, tx, row.SessionID, toolCallID, &decision)
+	if err != nil {
 		return err
 	}
 	raw, err := json.Marshal(decision)
 	if err != nil {
 		return err
 	}
-	return db.New(tx).UpsertCheckpointDecisionStamp(ctx, db.UpsertCheckpointDecisionStampParams{
-		SessionID: row.SessionID, ToolCallID: toolCallID,
-		DecisionJson: string(raw), CreatedAt: timelayout.Format(time.Now().UTC()),
+	var late int64
+	if afterResult {
+		late = 1
+	}
+	return db.New(tx).InsertCheckpointDecisionStamp(ctx, db.InsertCheckpointDecisionStampParams{
+		SessionID: row.SessionID, CheckpointID: row.ID, ToolCallID: toolCallID, DecisionJson: string(raw),
+		AfterResult: late, CreatedAt: timelayout.Format(time.Now().UTC()),
 	})
 }
 
-// attachToRecordedResultTx marks decision as made after the call's result and
-// attaches it to that result, if one is recorded.
-func attachToRecordedResultTx(ctx context.Context, tx *sql.Tx, sessionID, toolCallID string, decision *api.CheckpointDecisionMeta) error {
+// showOnRecordedResultTx shows people the decision on the call's result and
+// reports whether that result is recorded. What the model reads of it stays.
+func showOnRecordedResultTx(ctx context.Context, tx *sql.Tx, sessionID, toolCallID string, decision *api.CheckpointDecisionMeta) (bool, error) {
 	qtx := db.New(tx)
 	rows, err := qtx.ListSessionToolResults(ctx, sessionID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, message := range rows {
 		var result api.ToolResult
 		if err := json.Unmarshal([]byte(message.ToolResultJson.String), &result); err != nil || result.ToolCallID != toolCallID {
 			continue
 		}
-		decision.AfterResult = true
-		result.CheckpointDecision = decision
+		result.LaterDecision = decision
 		updated, err := json.Marshal(result)
 		if err != nil {
-			return err
+			return false, err
 		}
-		return qtx.UpdateMessageToolResult(ctx, db.UpdateMessageToolResultParams{
+		return true, qtx.UpdateMessageToolResult(ctx, db.UpdateMessageToolResultParams{
 			ToolResultJson: db.NullString(string(updated)), ID: message.ID, SessionID: sessionID,
 		})
 	}
-	return nil
+	return false, nil
 }
 
 func (s *SQLStore) rollbackApprovalOperation(ctx context.Context, checkpointID string) error {

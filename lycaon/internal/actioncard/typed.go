@@ -36,7 +36,7 @@ func typedFacts(result api.ToolResult) []api.ActionFact {
 	if dispatch := result.Dispatch; dispatch != nil {
 		facts = append(facts, api.ActionFact{Kind: api.ActionFactWorker, Role: dispatch.AgentType})
 	}
-	if decision := result.CheckpointDecision; decision != nil && decision.Status == api.CheckpointStatusApproved {
+	if decision := result.NewestDecision(); decision != nil && decision.Status == api.CheckpointStatusApproved {
 		facts = append(facts, api.ActionFact{Kind: api.ActionFactStoppedBy, By: "approval", DecidedBy: "person"})
 	}
 	return facts

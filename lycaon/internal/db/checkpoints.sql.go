@@ -79,16 +79,16 @@ func (q *Queries) DeleteChatGrant(ctx context.Context, id string) (int64, error)
 
 const deleteCheckpointDecisionStamp = `-- name: DeleteCheckpointDecisionStamp :exec
 DELETE FROM checkpoint_decision_stamps
-WHERE session_id = ? AND tool_call_id = ?
+WHERE session_id = ? AND checkpoint_id = ?
 `
 
 type DeleteCheckpointDecisionStampParams struct {
-	SessionID  string `json:"session_id"`
-	ToolCallID string `json:"tool_call_id"`
+	SessionID    string `json:"session_id"`
+	CheckpointID string `json:"checkpoint_id"`
 }
 
 func (q *Queries) DeleteCheckpointDecisionStamp(ctx context.Context, arg DeleteCheckpointDecisionStampParams) error {
-	_, err := q.db.ExecContext(ctx, deleteCheckpointDecisionStamp, arg.SessionID, arg.ToolCallID)
+	_, err := q.db.ExecContext(ctx, deleteCheckpointDecisionStamp, arg.SessionID, arg.CheckpointID)
 	return err
 }
 
@@ -161,23 +161,6 @@ func (q *Queries) GetCheckpoint(ctx context.Context, id string) (GetCheckpointRo
 	return i, err
 }
 
-const getCheckpointDecisionStamp = `-- name: GetCheckpointDecisionStamp :one
-SELECT decision_json FROM checkpoint_decision_stamps
-WHERE session_id = ? AND tool_call_id = ?
-`
-
-type GetCheckpointDecisionStampParams struct {
-	SessionID  string `json:"session_id"`
-	ToolCallID string `json:"tool_call_id"`
-}
-
-func (q *Queries) GetCheckpointDecisionStamp(ctx context.Context, arg GetCheckpointDecisionStampParams) (string, error) {
-	row := q.db.QueryRowContext(ctx, getCheckpointDecisionStamp, arg.SessionID, arg.ToolCallID)
-	var decision_json string
-	err := row.Scan(&decision_json)
-	return decision_json, err
-}
-
 const insertCheckpoint = `-- name: InsertCheckpoint :exec
 
 INSERT INTO checkpoints (
@@ -241,6 +224,67 @@ func (q *Queries) InsertCheckpoint(ctx context.Context, arg InsertCheckpointPara
 	return err
 }
 
+const insertCheckpointDecisionStamp = `-- name: InsertCheckpointDecisionStamp :exec
+INSERT INTO checkpoint_decision_stamps (
+    session_id, checkpoint_id, tool_call_id, decision_json, after_result, created_at
+) VALUES (?, ?, ?, ?, ?, ?)
+`
+
+type InsertCheckpointDecisionStampParams struct {
+	SessionID    string `json:"session_id"`
+	CheckpointID string `json:"checkpoint_id"`
+	ToolCallID   string `json:"tool_call_id"`
+	DecisionJson string `json:"decision_json"`
+	AfterResult  int64  `json:"after_result"`
+	CreatedAt    string `json:"created_at"`
+}
+
+func (q *Queries) InsertCheckpointDecisionStamp(ctx context.Context, arg InsertCheckpointDecisionStampParams) error {
+	_, err := q.db.ExecContext(ctx, insertCheckpointDecisionStamp,
+		arg.SessionID,
+		arg.CheckpointID,
+		arg.ToolCallID,
+		arg.DecisionJson,
+		arg.AfterResult,
+		arg.CreatedAt,
+	)
+	return err
+}
+
+const listCallCheckpointDecisions = `-- name: ListCallCheckpointDecisions :many
+SELECT decision_json FROM checkpoint_decision_stamps
+WHERE session_id = ? AND tool_call_id = ? AND after_result = 0
+ORDER BY created_at, checkpoint_id
+`
+
+type ListCallCheckpointDecisionsParams struct {
+	SessionID  string `json:"session_id"`
+	ToolCallID string `json:"tool_call_id"`
+}
+
+func (q *Queries) ListCallCheckpointDecisions(ctx context.Context, arg ListCallCheckpointDecisionsParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listCallCheckpointDecisions, arg.SessionID, arg.ToolCallID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var decision_json string
+		if err := rows.Scan(&decision_json); err != nil {
+			return nil, err
+		}
+		items = append(items, decision_json)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChatGrants = `-- name: ListChatGrants :many
 SELECT chat_session_id, id, checkpoint_id, delta_json, expires_at, authority_format
 FROM chat_grants
@@ -286,30 +330,25 @@ func (q *Queries) ListChatGrants(ctx context.Context) ([]ListChatGrantsRow, erro
 	return items, nil
 }
 
-const listCheckpointDecisionStamps = `-- name: ListCheckpointDecisionStamps :many
-SELECT tool_call_id, decision_json FROM checkpoint_decision_stamps
-WHERE session_id = ?
-ORDER BY created_at, tool_call_id
+const listLateCheckpointDecisions = `-- name: ListLateCheckpointDecisions :many
+SELECT decision_json FROM checkpoint_decision_stamps
+WHERE session_id = ? AND after_result = 1
+ORDER BY created_at, checkpoint_id
 `
 
-type ListCheckpointDecisionStampsRow struct {
-	ToolCallID   string `json:"tool_call_id"`
-	DecisionJson string `json:"decision_json"`
-}
-
-func (q *Queries) ListCheckpointDecisionStamps(ctx context.Context, sessionID string) ([]ListCheckpointDecisionStampsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listCheckpointDecisionStamps, sessionID)
+func (q *Queries) ListLateCheckpointDecisions(ctx context.Context, sessionID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listLateCheckpointDecisions, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListCheckpointDecisionStampsRow
+	var items []string
 	for rows.Next() {
-		var i ListCheckpointDecisionStampsRow
-		if err := rows.Scan(&i.ToolCallID, &i.DecisionJson); err != nil {
+		var decision_json string
+		if err := rows.Scan(&decision_json); err != nil {
 			return nil, err
 		}
-		items = append(items, i)
+		items = append(items, decision_json)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -676,6 +715,21 @@ func (q *Queries) ListSessionToolResults(ctx context.Context, sessionID string) 
 	return items, nil
 }
 
+const markCallCheckpointDecisionsLate = `-- name: MarkCallCheckpointDecisionsLate :exec
+UPDATE checkpoint_decision_stamps SET after_result = 1
+WHERE session_id = ? AND tool_call_id = ?
+`
+
+type MarkCallCheckpointDecisionsLateParams struct {
+	SessionID  string `json:"session_id"`
+	ToolCallID string `json:"tool_call_id"`
+}
+
+func (q *Queries) MarkCallCheckpointDecisionsLate(ctx context.Context, arg MarkCallCheckpointDecisionsLateParams) error {
+	_, err := q.db.ExecContext(ctx, markCallCheckpointDecisionsLate, arg.SessionID, arg.ToolCallID)
+	return err
+}
+
 const measureApprovalOperationAuthority = `-- name: MeasureApprovalOperationAuthority :one
 SELECT authority_format, authority_digest, CAST(length(CAST(authority_body AS BLOB)) AS INTEGER) AS body_bytes
 FROM approval_operations WHERE checkpoint_id = ?
@@ -917,22 +971,6 @@ func (q *Queries) RollbackApprovalOperation(ctx context.Context, arg RollbackApp
 	return err
 }
 
-const settleCheckpointDecisionStamp = `-- name: SettleCheckpointDecisionStamp :exec
-DELETE FROM checkpoint_decision_stamps
-WHERE session_id = ?1 AND tool_call_id = ?2 AND decision_json = ?3
-`
-
-type SettleCheckpointDecisionStampParams struct {
-	SessionID    string `json:"session_id"`
-	ToolCallID   string `json:"tool_call_id"`
-	DecisionJson string `json:"decision_json"`
-}
-
-func (q *Queries) SettleCheckpointDecisionStamp(ctx context.Context, arg SettleCheckpointDecisionStampParams) error {
-	_, err := q.db.ExecContext(ctx, settleCheckpointDecisionStamp, arg.SessionID, arg.ToolCallID, arg.DecisionJson)
-	return err
-}
-
 const updateMessageToolResult = `-- name: UpdateMessageToolResult :exec
 UPDATE messages
 SET tool_result_json = ?1
@@ -1005,32 +1043,6 @@ func (q *Queries) UpsertChatGrant(ctx context.Context, arg UpsertChatGrantParams
 		arg.AuthorityFormat,
 		arg.AuthorityDigest,
 		arg.AuthorityBody,
-	)
-	return err
-}
-
-const upsertCheckpointDecisionStamp = `-- name: UpsertCheckpointDecisionStamp :exec
-INSERT INTO checkpoint_decision_stamps (
-    session_id, tool_call_id, decision_json, created_at
-) VALUES (?, ?, ?, ?)
-ON CONFLICT(session_id, tool_call_id) DO UPDATE SET
-    decision_json = excluded.decision_json,
-    created_at = excluded.created_at
-`
-
-type UpsertCheckpointDecisionStampParams struct {
-	SessionID    string `json:"session_id"`
-	ToolCallID   string `json:"tool_call_id"`
-	DecisionJson string `json:"decision_json"`
-	CreatedAt    string `json:"created_at"`
-}
-
-func (q *Queries) UpsertCheckpointDecisionStamp(ctx context.Context, arg UpsertCheckpointDecisionStampParams) error {
-	_, err := q.db.ExecContext(ctx, upsertCheckpointDecisionStamp,
-		arg.SessionID,
-		arg.ToolCallID,
-		arg.DecisionJson,
-		arg.CreatedAt,
 	)
 	return err
 }
