@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -25,7 +26,7 @@ func reviewAgentMutation(ctx context.Context, tc tools.ToolContext, m agentMutat
 	if err := checkProgress(); err != nil {
 		return err
 	}
-	if err := tc.ReviewFileChanges(ctx, tools.FileChange{Preview: preview, Path: m.AbsPath, FromPath: m.FromAbsPath, RecoveryLoss: m.Unrecoverable}); err != nil {
+	if err := tc.ReviewFileChanges(ctx, m.fileChange(preview, metadata)); err != nil {
 		return err
 	}
 	if err := checkProgress(); err != nil {
@@ -45,6 +46,22 @@ func reviewAgentMutation(ctx context.Context, tc tools.ToolContext, m agentMutat
 	return nil
 }
 
+// fileChange is the mutation as a person reviews it.
+func (m agentMutation) fileChange(preview api.ApprovalFileChange, metadata bool) tools.FileChange {
+	change := tools.FileChange{Preview: preview, Path: m.AbsPath, FromPath: m.FromAbsPath, RecoveryLoss: m.Unrecoverable}
+	switch {
+	case m.Op == api.SourceChangeOpDelete:
+		change.Kind = hitl.FileRemoval
+	case m.Op == api.SourceChangeOpRename:
+		change.Kind = hitl.FileMove
+	case m.IsLink:
+		change.Kind = hitl.FileLink
+	case metadata:
+		change.Kind = hitl.FileMetadata
+	}
+	return change
+}
+
 func reviewHeldAgentMutation(ctx context.Context, tc tools.ToolContext, m agentMutation, target fseffect.Location, held fseffect.Target) error {
 	preview := agentMutationPreview(tc, m, target, fseffect.Location{})
 	checkProgress := func() error {
@@ -56,7 +73,7 @@ func reviewHeldAgentMutation(ctx context.Context, tc tools.ToolContext, m agentM
 	if err := checkProgress(); err != nil {
 		return err
 	}
-	if err := tc.ReviewFileChanges(ctx, tools.FileChange{Preview: preview, Path: m.AbsPath, FromPath: m.FromAbsPath, RecoveryLoss: m.Unrecoverable}); err != nil {
+	if err := tc.ReviewFileChanges(ctx, m.fileChange(preview, false)); err != nil {
 		return err
 	}
 	if err := checkProgress(); err != nil {

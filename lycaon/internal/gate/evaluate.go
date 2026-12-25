@@ -140,6 +140,9 @@ type definition struct {
 	requires         Producer
 	predicate        func(Facts) (bool, []Fact, string)
 	posturePredicate func(Facts, Posture) (bool, []Fact, string)
+	// subjects lists the reasons of a gate that can fire for several at once, so
+	// each is answered and quieted on its own.
+	subjects func(Facts) []string
 }
 
 func definitions() []definition {
@@ -192,6 +195,7 @@ func definitions() []definition {
 			when:      ordinaryAction,
 			requires:  ProducerDetection | ProducerContainment,
 			predicate: authorityMisuse,
+			subjects:  rulesInForce,
 		},
 		{
 			gate:      api.GateSensitiveLocation,
@@ -199,6 +203,7 @@ func definitions() []definition {
 			when:      ordinaryAction,
 			requires:  ProducerFilePath | ProducerLease,
 			predicate: sensitiveLocation,
+			subjects:  sensitiveSubjects,
 		},
 		{
 			gate:      api.GateOutsideRootsWrite,
@@ -206,6 +211,7 @@ func definitions() []definition {
 			when:      ordinaryAction,
 			requires:  ProducerFilePath | ProducerLease,
 			predicate: outsideRootsWrite,
+			subjects:  outsideFolders(api.GateOutsideRootsWrite),
 		},
 		{
 			gate:      api.GateOutsideRootsRead,
@@ -213,6 +219,7 @@ func definitions() []definition {
 			when:      ordinaryAction,
 			requires:  ProducerFilePath | ProducerLease,
 			predicate: outsideRootsRead,
+			subjects:  outsideFolders(api.GateOutsideRootsRead),
 		},
 		{
 			gate:   api.GateSecretExposedOutbound,
@@ -252,6 +259,7 @@ func definitions() []definition {
 			when:      ordinaryAction,
 			requires:  ProducerRule | ProducerLease,
 			predicate: userRule,
+			subjects:  userRuleSubjects,
 		},
 		{
 			gate:      api.GateExplicitApprovalRequest,
@@ -349,7 +357,7 @@ func Evaluate(f Facts, p Posture) (Verdict, *Decision) {
 	p = p.known()
 	var fired []api.ApprovalGate
 	citedByGate := make(map[api.ApprovalGate][]Fact)
-	reasonByGate := make(map[api.ApprovalGate]string)
+	reasonsByGate := make(map[api.ApprovalGate][]string)
 	var missing []Fact
 
 	for _, d := range definitions() {
@@ -376,7 +384,10 @@ func Evaluate(f Facts, p Posture) (Verdict, *Decision) {
 		}
 		fired = append(fired, d.gate)
 		citedByGate[d.gate] = append(citedByGate[d.gate], facts...)
-		reasonByGate[d.gate] = reason
+		reasonsByGate[d.gate] = []string{reason}
+		if d.subjects != nil {
+			reasonsByGate[d.gate] = d.subjects(f)
+		}
 	}
 
 	if len(missing) > 0 {
@@ -403,7 +414,10 @@ func Evaluate(f Facts, p Posture) (Verdict, *Decision) {
 	var structured []Reason
 	for _, firedGate := range fired {
 		cited = append(cited, stampFacts(firedGate, citedByGate[firedGate])...)
-		if reason := reasonByGate[firedGate]; reason != "" {
+		for _, reason := range reasonsByGate[firedGate] {
+			if reason == "" {
+				continue
+			}
 			segment := string(firedGate) + ":" + reason
 			reasons = append(reasons, segment)
 			if parsed, ok := ParseReasonSegment(segment); ok {
@@ -411,17 +425,8 @@ func Evaluate(f Facts, p Posture) (Verdict, *Decision) {
 			}
 		}
 	}
-	var selected *FileTarget
-	if IsFilesystem(fired[0]) && f.File != nil {
-		target := *f.File
-		if target.Exists != nil {
-			exists := *target.Exists
-			target.Exists = &exists
-		}
-		selected = &target
-	}
 	return Ask, &Decision{
-		File:      selected,
+		File:      reviewedFile(f, fired),
 		Primary:   fired[0],
 		Also:      fired[1:],
 		Cited:     cited,
@@ -446,7 +451,7 @@ func agentPolicyChange(f Facts) (bool, []Fact, string) {
 	}
 	cited := make([]Fact, 0, len(f.AgentPolicyPaths))
 	for _, path := range f.AgentPolicyPaths {
-		cited = append(cited, fact("file.path", path, "agent_policy_target"))
+		cited = append(cited, fact(FactKeyFilePath, path, "agent_policy_target"))
 	}
 	return len(cited) > 0, cited, "project_agent_policy"
 }
@@ -617,19 +622,15 @@ func unobservedChannel(f Facts) (bool, []Fact, string) {
 
 // authorityMisuse reviews declared external or local effects. External effects require network reachability.
 // Severity controls posture eligibility; untagged rules count as external.
-// Every match in force is cited; the most severe one names the reason.
+// Every match in force is cited, each with the files it matched.
 func authorityMisuse(f Facts) (bool, []Fact, string) {
 	if f.LeasedExact {
 		return false, nil, ""
 	}
 	var cited []Fact
-	var subject string
 	for _, match := range f.Detections {
 		if !match.InForce(f.Containment) {
 			continue
-		}
-		if subject == "" {
-			subject = match.PackID + "/" + match.RuleID
 		}
 		reaches := match.reachesExternal(f.Containment)
 		cited = append(cited,
@@ -639,8 +640,28 @@ func authorityMisuse(f Facts) (bool, []Fact, string) {
 			fact("effect.location", string(EffectLocationOf(reaches)), "detection_pack"),
 			fact("effect.recovery", string(EffectRecoveryOf(match.Unrecoverable)), "detection_pack"),
 		)
+		cited = append(cited, ruleFileFacts(match.Files, "detection_pack")...)
 	}
-	return len(cited) > 0, cited, subject
+	return len(cited) > 0, cited, ""
+}
+
+// rulesInForce names each matched rule as a reason of its own, most severe first.
+func rulesInForce(f Facts) []string {
+	var subjects []string
+	for _, match := range f.Detections {
+		if match.InForce(f.Containment) {
+			subjects = append(subjects, match.PackID+"/"+match.RuleID)
+		}
+	}
+	return subjects
+}
+
+func ruleFileFacts(files []RuleFile, source string) []Fact {
+	var facts []Fact
+	for _, file := range files {
+		facts = append(facts, fact(FactKeyFilePath, file.Path, source), fact(FactKeyFileMode, string(file.Mode), source))
+	}
+	return facts
 }
 
 // InForce reports whether the declared effect is possible inside the containment.
@@ -664,54 +685,110 @@ func detectionEffectClass(m Match, reaches bool) string {
 	return effect
 }
 
-// sensitiveLocation includes protected subjects inside attached roots. Only
-// granted-path geometry silences it; a host, tool, or MCP lease does not.
-func sensitiveLocation(f Facts) (bool, []Fact, string) {
+// concerns says whether a filesystem gate asks about this crossing. Granted
+// path geometry alone silences it; a host, tool, or MCP lease does not.
+func (t FileTarget) concerns(gate api.ApprovalGate) bool {
+	if gate == api.GateSensitiveLocation {
+		// Protected subjects ask inside attached roots too.
+		return t.ProtectedSubject || t.OutsideRoots && t.Sensitive
+	}
+	asks := api.GateOutsideRootsWrite
+	if t.Mode == ModeRead {
+		asks = api.GateOutsideRootsRead
+	}
+	return gate == asks && t.OutsideRoots && !t.WithinConfinement
+}
+
+// crossings lists the target and the others of its action.
+func (t FileTarget) crossings() []FileTarget {
+	first := t
+	first.Others = nil
+	return append([]FileTarget{first}, t.Others...)
+}
+
+// concerned lists the crossings that any of the gates asks about.
+func (f Facts) concerned(gates ...api.ApprovalGate) []FileTarget {
 	if f.File == nil || f.FileLeased {
-		return false, nil, ""
+		return nil
 	}
-	if !f.File.ProtectedSubject && !(f.File.OutsideRoots && f.File.Sensitive) {
-		return false, nil, ""
+	return slices.DeleteFunc(f.File.crossings(), func(t FileTarget) bool {
+		return !slices.ContainsFunc(gates, t.concerns)
+	})
+}
+
+// reviewedFile is the one set of crossings the fired gates ask about, most
+// severe first. The card's subjects, choices and grants all come from it.
+func reviewedFile(f Facts, fired []api.ApprovalGate) *FileTarget {
+	if !IsFilesystem(fired[0]) {
+		return nil
 	}
-	facts := fileFacts(*f.File)
-	for _, target := range append([]FileTarget{*f.File}, f.File.Others...) {
-		if !target.ProtectedSubject && !target.Sensitive {
-			continue
+	targets := f.concerned(fired...)
+	for i := range targets {
+		if exists := targets[i].Exists; exists != nil {
+			value := *exists
+			targets[i].Exists = &value
 		}
+	}
+	first := targets[0]
+	first.Others = targets[1:]
+	return &first
+}
+
+func sensitiveLocation(f Facts) (bool, []Fact, string) {
+	targets := f.concerned(api.GateSensitiveLocation)
+	facts := fileFacts(targets)
+	for _, target := range targets {
 		catalog := fact("location.catalog", firstNonEmpty(target.CatalogTitle, target.CatalogID, "protected path"), "sensitive_locations")
 		if !slices.Contains(facts, catalog) {
 			facts = append(facts, catalog)
 		}
 	}
-	return true, facts, f.File.CatalogID
+	return len(targets) > 0, facts, ""
 }
 
 func outsideRootsWrite(f Facts) (bool, []Fact, string) {
-	if f.File == nil || f.FileLeased || !f.File.OutsideRoots || f.File.WithinConfinement {
-		return false, nil, ""
-	}
-	if f.File.Mode == ModeRead {
-		return false, nil, ""
-	}
-	return true, fileFacts(*f.File), string(f.File.Mode) + ":" + filepath.Dir(f.File.Path)
+	targets := f.concerned(api.GateOutsideRootsWrite)
+	return len(targets) > 0, fileFacts(targets), ""
 }
 
 func outsideRootsRead(f Facts) (bool, []Fact, string) {
-	if f.File == nil || f.FileLeased || !f.File.OutsideRoots || f.File.WithinConfinement {
-		return false, nil, ""
-	}
-	if f.File.Mode != ModeRead {
-		return false, nil, ""
-	}
-	return true, fileFacts(*f.File), string(f.File.Mode) + ":" + filepath.Dir(f.File.Path)
+	targets := f.concerned(api.GateOutsideRootsRead)
+	return len(targets) > 0, fileFacts(targets), ""
 }
 
-// fileFacts names every crossing the action makes, each path followed by what
-// happens to it.
-func fileFacts(t FileTarget) []Fact {
-	facts := oneFileFacts(t)
-	for _, other := range t.Others {
-		facts = append(facts, oneFileFacts(other)...)
+// sensitiveSubjects names each matched location as a reason of its own. One
+// location without a name leaves the gate without a reason to quiet.
+func sensitiveSubjects(f Facts) []string {
+	var subjects []string
+	for _, target := range f.concerned(api.GateSensitiveLocation) {
+		if target.CatalogID == "" {
+			return nil
+		}
+		if !slices.Contains(subjects, target.CatalogID) {
+			subjects = append(subjects, target.CatalogID)
+		}
+	}
+	return subjects
+}
+
+// outsideFolders names each folder a gate asks about as a reason of its own.
+func outsideFolders(gate api.ApprovalGate) func(Facts) []string {
+	return func(f Facts) []string {
+		var subjects []string
+		for _, target := range f.concerned(gate) {
+			if subject := string(target.Mode) + ":" + filepath.Dir(target.Path); !slices.Contains(subjects, subject) {
+				subjects = append(subjects, subject)
+			}
+		}
+		return subjects
+	}
+}
+
+// fileFacts names every crossing, each path followed by what happens to it.
+func fileFacts(targets []FileTarget) []Fact {
+	var facts []Fact
+	for _, target := range targets {
+		facts = append(facts, oneFileFacts(target)...)
 	}
 	return facts
 }
@@ -722,8 +799,8 @@ func oneFileFacts(t FileTarget) []Fact {
 		path = t.ResolvedPath
 	}
 	facts := []Fact{
-		fact("file.path", path, "boundary"),
-		fact("file.mode", string(t.Mode), "boundary"),
+		fact(FactKeyFilePath, path, "boundary"),
+		fact(FactKeyFileMode, string(t.Mode), "boundary"),
 		fact("file.state", "named by the tool, nothing has happened yet", "tool_args"),
 	}
 	// Only a missing target is notable; an existing one cites no existence fact.
@@ -836,14 +913,31 @@ func userRule(f Facts) (bool, []Fact, string) {
 	if f.UserRule == nil || f.Leased {
 		return false, nil, ""
 	}
-	cited := []Fact{
-		fact("rule.pattern", f.UserRule.Pattern, "approval_rules"),
-		fact("rule.category", f.UserRule.Category, "approval_rules"),
+	var cited []Fact
+	for _, rule := range f.UserRule.all() {
+		cited = append(cited,
+			fact("rule.pattern", rule.Pattern, "approval_rules"),
+			fact("rule.category", rule.Category, "approval_rules"),
+		)
+		if rule.Subject != "" {
+			cited = append(cited, fact("rule.matched", rule.Subject, "approval_rules"))
+		}
+		cited = append(cited, ruleFileFacts(rule.Files, "approval_rules")...)
+		cited = append(cited, ruleFileFacts(rule.Changes, SourceActionFiles)...)
 	}
-	if f.UserRule.Subject != "" {
-		cited = append(cited, fact("rule.matched", f.UserRule.Subject, "approval_rules"))
+	return true, cited, ""
+}
+
+func (r *UserRule) all() []UserRule { return append([]UserRule{*r}, r.Others...) }
+
+func userRuleSubjects(f Facts) []string {
+	var subjects []string
+	for _, rule := range f.UserRule.all() {
+		if subject := rule.Category + ":" + rule.Pattern; !slices.Contains(subjects, subject) {
+			subjects = append(subjects, subject)
+		}
 	}
-	return true, cited, f.UserRule.Category + ":" + f.UserRule.Pattern
+	return subjects
 }
 
 func endpointLabel(e Endpoint) string {

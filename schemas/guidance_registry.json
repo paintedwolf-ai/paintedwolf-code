@@ -1052,6 +1052,11 @@
       "emit": "guard:fetch_url",
       "summary": "fetch_url cannot read Content-Type {{ paintedwolf.content_type }} ({{ paintedwolf.rejection_reason }})."
     },
+    "FILES_LEFT_OUT": {
+      "category": "informational",
+      "emit": "guard:files_left_out",
+      "summary": "{% if paintedwolf.copy_lacks_files %}The copy or archive was made without{% else %}This result leaves out the contents of{% endif %} files and folders that each take an answer of their own: {{ paintedwolf.left_out_count }}.{% if paintedwolf.left_out_locations %} They belong to: {{ paintedwolf.left_out_locations }}.{% endif %}{% if paintedwolf.copy_lacks_files %} The command ends with a status other than 0 because the copy is not complete; what it could copy is there.{% endif %}"
+    },
     "FILE_CHANGE_APPROVAL_UNAVAILABLE": {
       "branch_instruction": "Do not retry the file change through another command while approval is unavailable.",
       "category": "recoverable",

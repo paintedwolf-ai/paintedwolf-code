@@ -17,12 +17,12 @@ import (
 
 type runtimeDetectionFixture struct{ matched bool }
 
-func (s runtimeDetectionFixture) ActionMatches(hitl.ProposedAction, gate.Posture) []hitl.DetectionMatch {
+func (s runtimeDetectionFixture) ActionMatches(hitl.ProposedAction, gate.Posture) []hitl.ActionDetection {
 	if !s.matched {
 		return nil
 	}
-	return []hitl.DetectionMatch{{PackID: "fixture", RuleID: "rule", Level: "critical",
-		External: true, Unrecoverable: true, Tagged: true}}
+	return []hitl.ActionDetection{{DetectionMatch: hitl.DetectionMatch{PackID: "fixture", RuleID: "rule", Level: "critical",
+		External: true, Unrecoverable: true, Tagged: true}}}
 }
 
 func TestRuntimeDetectionReloadPreservesSealedGate(t *testing.T) {

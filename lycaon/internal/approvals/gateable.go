@@ -81,21 +81,32 @@ func ActionTemplateVars(action hitl.ProposedAction) map[string]any {
 	if vars["command"] == "" {
 		vars["command"] = settings.CommandTextFromActionArgs(action.Invocation.Args)
 	}
-	if path := changedPath(action); path != "" {
-		vars["path"] = path
+	if path, read := namedFile(action); path != "" {
+		vars["path"], vars["only_read"] = path, read
 	}
 	return vars
 }
 
-// changedPath is the first file the action changes, or the first it names.
-func changedPath(action hitl.ProposedAction) string {
-	for _, target := range action.Invocation.NativePathTargets {
-		if target.Write {
-			return target.Path
+// namedFile is the file the action's sentence names, and whether it is only
+// read. A file outside the attached folders comes first, then a changed one.
+func namedFile(action hitl.ProposedAction) (path string, read bool) {
+	best := -1
+	for i, file := range action.Invocation.Files {
+		if strings.TrimSpace(file) == "" {
+			continue
+		}
+		targets := action.Invocation.NativePathTargets
+		reads := i < len(targets) && !targets[i].Write
+		rank := 0
+		if settings.PathEscapesWorkspace(action.OnlyFile(i)) {
+			rank += 2
+		}
+		if !reads {
+			rank++
+		}
+		if rank > best {
+			path, read, best = file, reads, rank
 		}
 	}
-	if len(action.Invocation.Files) > 0 {
-		return action.Invocation.Files[0]
-	}
-	return ""
+	return path, read
 }

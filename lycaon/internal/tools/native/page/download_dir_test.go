@@ -84,7 +84,7 @@ func TestCaptureDownloadDirAdmitsProjectFolderAndRecordsSavedFiles(t *testing.T)
 	}
 	got := reviewed[len(reviewed)-1]
 	wantPreview := api.ApprovalFileChange{RootID: "project", Path: "downloads/report.txt", Operation: "create", After: "text", AfterSHA256: "hash", AfterBytes: 4}
-	if got.Path != filepath.Join(resolved.Abs, "report.txt") || got.Folder != resolved.Abs || got.Preview != wantPreview {
+	if got.Path != filepath.Join(resolved.Abs, "report.txt") || got.Preview != wantPreview {
 		t.Fatalf("reviewed = %+v", got)
 	}
 	want := tools.PrimaryMutation{RootID: "project", RelPath: "downloads/report.txt"}

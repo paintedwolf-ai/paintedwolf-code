@@ -91,6 +91,15 @@ func declaredFileWrites(action hitl.ProposedAction) (write, declared bool) {
 	return IsPathMutatingTool(action.Invocation.Tool), true
 }
 
+// declaredFileWrite reports whether the action writes its i-th file.
+func declaredFileWrite(action hitl.ProposedAction, i int) bool {
+	if targets := action.Invocation.NativePathTargets; targets != nil {
+		return i < len(targets) && targets[i].Write
+	}
+	write, _ := declaredFileWrites(action)
+	return write
+}
+
 // declaredFileTargets returns every declared path crossing.
 func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*gate.FileTarget {
 	write, declared := declaredFileWrites(action)
@@ -117,15 +126,15 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 		}
 		mode := gate.ModeRead
 		catalogMode := sensitivepath.ModeRead
-		pathWrite, folder := write, ""
+		pathWrite := write
 		if action.Invocation.NativePathTargets != nil {
-			pathWrite, folder = action.Invocation.NativePathTargets[i].Write, action.Invocation.NativePathTargets[i].Folder
+			pathWrite = action.Invocation.NativePathTargets[i].Write
 		}
 		if pathWrite {
 			mode, catalogMode = gate.ModeWrite, sensitivepath.ModeWrite
 		}
 		target := &gate.FileTarget{
-			Path: path, Mode: mode, Folder: folder,
+			Path: path, Mode: mode,
 			OutsideRoots: PathEscapesRoots(roots, path),
 		}
 		if target.OutsideRoots {
@@ -140,15 +149,17 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 					probe = path
 				}
 				if probe != "" {
-					_, err := os.Lstat(pathgrant.Canonical(probe))
-					exists := err == nil
-					target.Exists = &exists
+					target.Exists = entryExists(pathgrant.Canonical(probe))
 				}
 			}
 		}
 		target.WithinConfinement = pathWithinFileAuthority(action, roots, path, pathWrite)
 		// ClassifyResolved covers sensitive descendants and path aliases.
-		if m, ok := g.sources.Locations.ClassifyResolved(path, catalogMode); ok {
+		classify := g.sources.Locations.ClassifyResolved
+		if bound := action.Invocation.NativePathTargets; bound != nil && bound[i].NamesOnly && !isFolder(action.Scope.ProjectDir, path) {
+			classify = g.sources.Locations.MatchName
+		}
+		if m, ok := classify(path, catalogMode); ok && (filepath.IsAbs(path) || !m.SaysNothingOf(storedPath(action, paths, i))) {
 			target.Sensitive = true
 			target.CatalogID = m.ID
 			target.CatalogTitle = m.Title
@@ -169,6 +180,41 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 		}
 	}
 	return targets
+}
+
+// storedPath follows links to the file an action reaches through paths[i].
+func storedPath(action hitl.ProposedAction, paths []string, i int) string {
+	path := strings.TrimSpace(paths[i])
+	if resolved := action.Invocation.ResolvedFiles; len(resolved) == len(paths) && strings.TrimSpace(resolved[i]) != "" {
+		path = strings.TrimSpace(resolved[i])
+	}
+	if !filepath.IsAbs(path) && !strings.HasPrefix(path, "~") {
+		path = filepath.Join(action.Scope.ProjectDir, path)
+	}
+	return pathgrant.Canonical(path)
+}
+
+// isFolder reports whether path, relative to root when it is not absolute, is a
+// folder or leads to one.
+func isFolder(root, path string) bool {
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(root, path)
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// entryExists is nil when the host could not look.
+func entryExists(path string) *bool {
+	if path == "" {
+		return nil
+	}
+	_, err := os.Lstat(path)
+	if err != nil && !os.IsNotExist(err) {
+		return nil
+	}
+	exists := err == nil
+	return &exists
 }
 
 func pathWithinFileAuthority(action hitl.ProposedAction, roots []string, path string, write bool) bool {

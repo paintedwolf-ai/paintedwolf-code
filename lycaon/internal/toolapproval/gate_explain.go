@@ -29,7 +29,7 @@ func ExplainGate(base ApprovalExplanation, decision *gate.Decision) ApprovalExpl
 		base.IfWrong = "Effects on the far side of this channel are not recorded and cannot be shown to you afterwards."
 	case api.GateAuthorityMisuse:
 		base.What = withDetail(base.What, strings.Join(citedValues(decision, "detection.rule"), "; "))
-		base.What = withBatchNote(base.What, decision)
+		base.What = withFileNote(base.What, decision, 1)
 		base.IfWrong = authorityMisuseIfWrong(
 			citedValues(decision, "effect.location"), citedValues(decision, "effect.recovery"),
 		)
@@ -49,7 +49,7 @@ func ExplainGate(base ApprovalExplanation, decision *gate.Decision) ApprovalExpl
 		base.What = withBatchNote(base.What, decision)
 		base.IfWrong = "Work reaches a part of the machine you did not put in scope."
 	case api.GateOutsideRootsRead:
-		path := CitedValue(decision, "file.path")
+		path := citedBy(decision, api.GateOutsideRootsRead, gate.FactKeyFilePath)
 		if path != "" {
 			base.What = "Read files outside attached folders at " + path + "."
 		} else {
@@ -76,6 +76,7 @@ func ExplainGate(base ApprovalExplanation, decision *gate.Decision) ApprovalExpl
 		base.What = withDetail(base.What, "this MCP tool has no active approval")
 	case api.GateUserRule:
 		base.What = withDetail(base.What, "your approval rule asks about this")
+		base.What = withFileNote(base.What, decision, 1)
 	case api.GateExplicitApprovalRequest:
 		base.What = withDetail(base.What, "this action explicitly requested your approval")
 	case api.GateCapabilityWidening:
@@ -88,25 +89,32 @@ func ExplainGate(base ApprovalExplanation, decision *gate.Decision) ApprovalExpl
 	return base
 }
 
-// authorityMisuseIfWrong states the cited effect. A missing or undeclared
-// value takes its restrictive reading: external, or unrecoverable.
+// authorityMisuseIfWrong states the effect of each cited rule. A missing or
+// undeclared value takes its restrictive reading: external, or unrecoverable.
 func authorityMisuseIfWrong(locations, recoveries []string) string {
-	external := len(locations) == 0 || slices.ContainsFunc(locations, func(location string) bool {
-		return gate.EffectLocation(location).Effective() == gate.EffectLocationExternalSystem
-	})
-	unrecoverable := len(recoveries) == 0 || slices.ContainsFunc(recoveries, func(recovery string) bool {
-		return gate.EffectRecovery(recovery).Effective() == gate.EffectRecoveryUnrecoverable
-	})
-	switch {
-	case external && unrecoverable:
-		return "This changes an external system and cannot be undone from here."
-	case external:
-		return "This changes an external system."
-	case unrecoverable:
-		return "This changes something on this machine and cannot be undone by the app."
-	default:
-		return "This changes something on this machine."
+	var external, lasting, local, localLasting bool
+	for i := range max(len(locations), len(recoveries), 1) {
+		outside := i >= len(locations) || gate.EffectLocation(locations[i]).Effective() == gate.EffectLocationExternalSystem
+		permanent := i >= len(recoveries) || gate.EffectRecovery(recoveries[i]).Effective() == gate.EffectRecoveryUnrecoverable
+		external = external || outside
+		lasting = lasting || outside && permanent
+		local = local || !outside
+		localLasting = localLasting || !outside && permanent
 	}
+	var effects []string
+	switch {
+	case lasting:
+		effects = append(effects, "This changes an external system and cannot be undone from here.")
+	case external:
+		effects = append(effects, "This changes an external system.")
+	}
+	switch {
+	case localLasting:
+		effects = append(effects, "This changes something on this machine and cannot be undone by the app.")
+	case local && !external:
+		effects = append(effects, "This changes something on this machine.")
+	}
+	return strings.Join(effects, " ")
 }
 
 func withDetail(existing, detail string) string {
@@ -136,10 +144,15 @@ const maxNamedPaths = 5
 
 // withBatchNote says what the action does to each file when it names several.
 func withBatchNote(what string, decision *gate.Decision) string {
+	return withFileNote(what, decision, 2)
+}
+
+// withFileNote says what the action does to each cited file, from least files on.
+func withFileNote(what string, decision *gate.Decision, least int) string {
 	paths := map[gate.FileMode][]string{}
 	total := 0
 	for i, f := range decision.Cited {
-		if f.Key != "file.path" || i+1 >= len(decision.Cited) || decision.Cited[i+1].Key != "file.mode" {
+		if f.Key != gate.FactKeyFilePath || i+1 >= len(decision.Cited) || decision.Cited[i+1].Key != gate.FactKeyFileMode {
 			continue
 		}
 		mode := gate.FileMode(decision.Cited[i+1].Value)
@@ -148,7 +161,10 @@ func withBatchNote(what string, decision *gate.Decision) string {
 			total++
 		}
 	}
-	if total < 2 {
+	if total < least {
+		return what
+	}
+	if only := append(slices.Clone(paths[gate.ModeWrite]), paths[gate.ModeRead]...); total == 1 && strings.Contains(what, only[0]) {
 		return what
 	}
 	var notes []string
@@ -199,6 +215,16 @@ func citedValues(decision *gate.Decision, key string) []string {
 		}
 	}
 	return values
+}
+
+// citedBy is the first value one gate cites for key.
+func citedBy(decision *gate.Decision, by api.ApprovalGate, key string) string {
+	for _, f := range decision.Cited {
+		if f.Gate == by && f.Key == key {
+			return f.Value
+		}
+	}
+	return ""
 }
 
 func CitedValue(decision *gate.Decision, key string) string {
