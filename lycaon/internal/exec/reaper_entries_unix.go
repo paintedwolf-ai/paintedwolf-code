@@ -171,7 +171,7 @@ func parseReaperEntry(kind byte, payload string, ops reaperOps) (reaperKey, *rea
 			return reaperKey{}, nil
 		}
 		leader := wireInc
-		if !hasStart {
+		if !hasStart && ops.incarnationOf != nil {
 			if resolved, known := ops.incarnationOf(wireInc.PID); known {
 				leader = resolved
 			}

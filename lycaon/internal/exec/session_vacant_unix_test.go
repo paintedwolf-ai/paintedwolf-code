@@ -362,8 +362,10 @@ func TestReaperRegisterKeysByFullIncarnation(t *testing.T) {
 
 	t.Run("release without start time removes only the matching unstarted entry", func(t *testing.T) {
 		table := &fakeProcesses{sessions: map[osprocess.Incarnation]int{second: second.PID}}
+		ops := reaperOps{sessionOps: table.ops()}
+		ops.incarnationOf = func(int) (osprocess.Incarnation, bool) { return osprocess.Incarnation{}, false }
 		lines := fmt.Sprintf("+p%d\n+p%d:%d\n-p%d\n", first.PID, second.PID, second.Start, first.PID)
-		entries := readReaperEntriesWithOps(strings.NewReader(lines), reaperOps{sessionOps: table.ops()})
+		entries := readReaperEntriesWithOps(strings.NewReader(lines), ops)
 		if entries[reaperKey{kind: reaperProcess, inc: osprocess.Incarnation{PID: first.PID}}] != nil {
 			t.Fatal("unstarted entry was not removed by its matching release")
 		}
