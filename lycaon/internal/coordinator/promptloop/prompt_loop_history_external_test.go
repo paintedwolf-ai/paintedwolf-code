@@ -215,7 +215,7 @@ func checkSentOrder(t *testing.T, arrival string, rejections, before int) {
 	}
 	stored, err := repos.Transcript.GetMessages(t.Context(), sess.ID)
 	testutil.FailErr(t, "reload chat", err)
-	views := append(client.sent, api.FilterProviderPromptHistory(stored))
+	views := append(slices.Clone(client.sent), api.FilterProviderPromptHistory(stored))
 	for i := 1; i < len(views); i++ {
 		earlier, later := sentRows(views[i-1]), sentRows(views[i])
 		if len(later) < len(earlier) || !slices.Equal(later[:len(earlier)], earlier) {
