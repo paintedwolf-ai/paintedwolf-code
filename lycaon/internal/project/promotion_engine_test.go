@@ -299,18 +299,20 @@ func TestPromotionCancelGoesOnFromAnyFolderStep(t *testing.T) {
 				}
 				testutil.FailErr(t, "interrupt the cancel", tc.interrupted(f))
 				if tc.changeable {
-					if _, err := os.Lstat(f.destination); err != nil && !recorded {
-						// An install that stopped between its renames leaves the same folders.
-						stage, _ := promotionPaths(f.projectID, f.destination)
-						added = filepath.Join(stage, "added.txt")
-					}
+					stage, _ := promotionPaths(f.projectID, f.destination)
 					if _, err := engine.Cancel(t.Context(), f.projectID); err == nil {
 						t.Fatal("cancel accepted a changed folder")
 					}
-					if got, err := os.ReadFile(added); err != nil || string(got) != "added" {
+					// Files the host did not write stay in the prepared copy and do
+					// not block putting the chosen folder back.
+					preserved := filepath.Join(stage, "added.txt")
+					if got, err := os.ReadFile(preserved); err != nil || string(got) != "added" {
 						t.Fatalf("added file = %q err=%v", got, err)
 					}
-					testutil.FailErr(t, "take the added file away", os.Remove(added))
+					if empty, err := dirIsEmpty(f.destination); err != nil || !empty {
+						t.Fatalf("chosen folder not restored: empty=%t err=%v", empty, err)
+					}
+					testutil.FailErr(t, "take the added file away", os.Remove(preserved))
 				}
 				p, err := engine.Cancel(t.Context(), f.projectID)
 				testutil.FailErr(t, "cancel", err)
@@ -333,68 +335,184 @@ func TestPromotionCancelGoesOnFromAnyFolderStep(t *testing.T) {
 	}
 }
 
-// A cancel that refuses a changed copy leaves every folder where the interrupted
-// install left it, and goes on once the copy is as it was.
-func TestRefusedCancelLeavesAnInterruptedInstallInPlace(t *testing.T) {
+// A cancel that meets a changed copy puts the chosen folder back immediately,
+// keeps and names the copy, and finishes once the copy is removed or restored.
+func TestRefusedCancelRestoresChosenFolderAndNamesChangedCopy(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		interrupted func(stage, reservation, destination string) error
+		extraFile   string
+		removeCopy  bool
 	}{
-		{name: "chosen folder reserved", interrupted: func(_, reservation, destination string) error {
-			return os.Rename(destination, reservation)
-		}},
-		{name: "workspace installed", interrupted: func(stage, reservation, destination string) error {
-			return errors.Join(os.Rename(destination, reservation), os.Rename(stage, destination))
-		}},
+		{
+			name: "chosen folder reserved, file removed",
+			interrupted: func(_, reservation, destination string) error {
+				return os.Rename(destination, reservation)
+			},
+			extraFile: "added.txt",
+		},
+		{
+			name: "workspace installed, Finder metadata, copy removed",
+			interrupted: func(stage, reservation, destination string) error {
+				return errors.Join(os.Rename(destination, reservation), os.Rename(stage, destination))
+			},
+			extraFile:  ".DS_Store",
+			removeCopy: true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, reg := newPromotionCrashFixture(t)
-			_, err := NewPromotionEngine(&promotionWrites{Registry: reg, around: at(string(PromotionStaged), true, crash)}, nil).Run(t.Context(), f.projectID)
+			chosenID, err := fspath.EntryIdentity(f.destination)
+			testutil.FailErr(t, "identify chosen folder", err)
+			_, err = NewPromotionEngine(&promotionWrites{Registry: reg, around: at(string(PromotionStaged), true, crash)}, nil).Run(t.Context(), f.projectID)
 			if !errors.Is(err, errPromotionCrash) {
 				t.Fatalf("run error = %v want crash", err)
 			}
 			stage, reservation := promotionPaths(f.projectID, f.destination)
-			places := []string{stage, reservation, f.destination}
-			testutil.FailErr(t, "save into the copy", os.WriteFile(filepath.Join(stage, "added.txt"), []byte("added"), 0o600))
+			testutil.FailErr(t, "save into the copy", os.WriteFile(filepath.Join(stage, tc.extraFile), []byte("added"), 0o600))
 			testutil.FailErr(t, "interrupt the install", tc.interrupted(stage, reservation, f.destination))
-			before := make(map[string]string)
-			for _, place := range places {
-				before[place], _ = fspath.EntryIdentity(place)
-			}
 			reg = f.reopen(t)
 			engine := NewPromotionEngine(reg, nil)
 			if _, err := engine.Cancel(t.Context(), f.projectID); err == nil {
 				t.Fatal("cancel accepted a changed copy")
 			}
-			named := ""
-			if before[f.destination] == "" {
-				named = stage
+			restoredID, err := fspath.EntryIdentity(f.destination)
+			testutil.FailErr(t, "identify restored chosen folder", err)
+			if restoredID != chosenID {
+				t.Fatalf("chosen folder identity = %q want %q", restoredID, chosenID)
+			}
+			if _, err := os.Lstat(reservation); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("reservation remains: %v", err)
+			}
+			if got, err := os.ReadFile(filepath.Join(stage, tc.extraFile)); err != nil || string(got) != "added" {
+				t.Fatalf("preserved file = %q err=%v", got, err)
 			}
 			one, err := reg.Get(t.Context(), f.projectID)
 			testutil.FailErr(t, "read project", err)
 			all, err := reg.List(t.Context())
 			testutil.FailErr(t, "list projects", err)
 			for _, p := range []Project{*one, all[0]} {
-				if p.LeftoverDraft != named || p.Promotion.RecoveryCode != PromotionRecoveryStepFailed {
-					t.Errorf("project names %q (%s), want %q", p.LeftoverDraft, p.Promotion.RecoveryCode, named)
+				if p.LeftoverDraft != stage || !p.Promotion.CancelRequested || p.Promotion.RecoveryCode != PromotionRecoveryStepFailed {
+					t.Errorf("project = %#v want leftover=%q cancel_requested=true recovery=%s", p.Promotion, stage, PromotionRecoveryStepFailed)
 				}
 			}
-			for _, place := range places {
-				after, _ := fspath.EntryIdentity(place)
-				if after != before[place] {
-					t.Errorf("%s holds folder %q, want %q", place, after, before[place])
-				}
-				if err := os.Remove(filepath.Join(place, "added.txt")); err != nil && !errors.Is(err, os.ErrNotExist) {
-					t.Fatalf("take the added file away: %v", err)
-				}
+			if tc.removeCopy {
+				testutil.FailErr(t, "remove prepared copy", os.RemoveAll(stage))
+			} else {
+				testutil.FailErr(t, "take the added file away", os.Remove(filepath.Join(stage, tc.extraFile)))
 			}
-			p, err := engine.Cancel(t.Context(), f.projectID)
-			testutil.FailErr(t, "cancel", err)
+			// A later Run continues the cancel and never finishes the save.
+			p, err := engine.Run(t.Context(), f.projectID)
+			testutil.FailErr(t, "run continues cancel", err)
 			if empty, err := dirIsEmpty(f.destination); !p.IsDraft || p.Promotion != nil || p.LeftoverDraft != "" || err != nil || !empty {
 				t.Fatalf("canceled project = %#v, chosen folder empty = %t, %v", p, empty, err)
 			}
 		})
 	}
+}
+
+// From every state of the folders before commit, the person can end the save
+// with what the app shows, and no save finishes after a cancel.
+func TestPromotionCancelInvariantEveryFolderState(t *testing.T) {
+	t.Run("missing copy with chosen folder reserved restores and ends", func(t *testing.T) {
+		for _, phase := range []PromotionPhase{PromotionStaged, PromotionInstalled} {
+			t.Run(string(phase), func(t *testing.T) {
+				f, reg := newPromotionCrashFixture(t)
+				chosenID, err := fspath.EntryIdentity(f.destination)
+				testutil.FailErr(t, "identify chosen folder", err)
+				_, err = NewPromotionEngine(&promotionWrites{Registry: reg, around: at(string(phase), true, crash)}, nil).Run(t.Context(), f.projectID)
+				if !errors.Is(err, errPromotionCrash) {
+					t.Fatalf("run error = %v want crash", err)
+				}
+				stage, reservation := promotionPaths(f.projectID, f.destination)
+				if phase == PromotionStaged {
+					testutil.FailErr(t, "reserve chosen folder", os.Rename(f.destination, reservation))
+					testutil.FailErr(t, "delete copy", os.RemoveAll(stage))
+				} else {
+					testutil.FailErr(t, "delete installed copy", os.RemoveAll(f.destination))
+				}
+				engine := NewPromotionEngine(f.reopen(t), nil)
+				p, err := engine.Cancel(t.Context(), f.projectID)
+				testutil.FailErr(t, "cancel with missing copy", err)
+				if !p.IsDraft || p.Promotion != nil || p.LeftoverDraft != "" {
+					t.Fatalf("canceled project = %#v", p)
+				}
+				gotID, err := fspath.EntryIdentity(f.destination)
+				testutil.FailErr(t, "identify restored folder", err)
+				if gotID != chosenID {
+					t.Fatalf("restored identity = %q want %q", gotID, chosenID)
+				}
+			})
+		}
+	})
+
+	t.Run("all three folders present names copy and finishes once copy is removed", func(t *testing.T) {
+		f, reg := newPromotionCrashFixture(t)
+		chosenID, err := fspath.EntryIdentity(f.destination)
+		testutil.FailErr(t, "identify chosen folder", err)
+		_, err = NewPromotionEngine(&promotionWrites{Registry: reg, around: at(string(PromotionInstalled), true, crash)}, nil).Run(t.Context(), f.projectID)
+		if !errors.Is(err, errPromotionCrash) {
+			t.Fatalf("run error = %v want crash", err)
+		}
+		stage, _ := promotionPaths(f.projectID, f.destination)
+		testutil.FailErr(t, "create stray stage", os.MkdirAll(stage, 0o700))
+		reg = f.reopen(t)
+		engine := NewPromotionEngine(reg, nil)
+		if _, err := engine.Cancel(t.Context(), f.projectID); err == nil {
+			t.Fatal("cancel succeeded while all three folders existed")
+		}
+		p, err := reg.Get(t.Context(), f.projectID)
+		testutil.FailErr(t, "get project", err)
+		if p.LeftoverDraft != stage || !p.Promotion.CancelRequested {
+			t.Fatalf("leftover=%q cancel_requested=%t", p.LeftoverDraft, p.Promotion.CancelRequested)
+		}
+		testutil.FailErr(t, "remove named copy", os.RemoveAll(stage))
+		p, err = engine.Run(t.Context(), f.projectID)
+		testutil.FailErr(t, "run continues cancel", err)
+		if !p.IsDraft || p.Promotion != nil || p.LeftoverDraft != "" {
+			t.Fatalf("canceled project = %#v", p)
+		}
+		gotID, err := fspath.EntryIdentity(f.destination)
+		testutil.FailErr(t, "identify restored folder", err)
+		if gotID != chosenID {
+			t.Fatalf("restored identity = %q want %q", gotID, chosenID)
+		}
+	})
+
+	t.Run("cut off cancel records cancel wish and stop and never finishes save", func(t *testing.T) {
+		f, reg := newPromotionCrashFixture(t)
+		_, err := NewPromotionEngine(&promotionWrites{Registry: reg, around: at(string(PromotionInstalled), true, crash)}, nil).Run(t.Context(), f.projectID)
+		if !errors.Is(err, errPromotionCrash) {
+			t.Fatalf("run error = %v want crash", err)
+		}
+		stage, _ := promotionPaths(f.projectID, f.destination)
+		reg = f.reopen(t)
+		canceledCtx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		wrapped := &promotionWrites{
+			Registry: reg,
+			around: func(write string, done bool) error {
+				if write == writeCancelRequested && done {
+					cancel()
+				}
+				return nil
+			},
+		}
+		if _, err := NewPromotionEngine(wrapped, nil).Cancel(canceledCtx, f.projectID); !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled cancel error = %v want context.Canceled", err)
+		}
+		p, err := reg.Get(t.Context(), f.projectID)
+		testutil.FailErr(t, "get project", err)
+		if p.Promotion == nil || !p.Promotion.CancelRequested || p.Promotion.RecoveryCode != PromotionRecoveryStepFailed || p.LeftoverDraft != stage {
+			t.Fatalf("project after cut off cancel: promotion=%#v leftover=%q", p.Promotion, p.LeftoverDraft)
+		}
+		// A later Run continues the cancel and finishes it without promoting.
+		p, err = NewPromotionEngine(reg, nil).Run(t.Context(), f.projectID)
+		testutil.FailErr(t, "run continues cut off cancel", err)
+		if !p.IsDraft || p.Promotion != nil || p.LeftoverDraft != "" {
+			t.Fatalf("project after resumed cancel = %#v", p)
+		}
+	})
 }
 
 func TestPromotionPathExistsReturnsInspectionError(t *testing.T) {

@@ -53,6 +53,24 @@ func (r *promotionWrites) AdvancePromotion(ctx context.Context, id string, from,
 	return out, err
 }
 
+func (r *promotionWrites) RequestPromotionCancel(ctx context.Context, id string) (*Promotion, error) {
+	var out *Promotion
+	err := r.write(writeCancelRequested, func() (err error) {
+		out, err = r.Registry.RequestPromotionCancel(ctx, id)
+		return err
+	})
+	return out, err
+}
+
+func (r *promotionWrites) RecordPromotionStop(ctx context.Context, id string, phase PromotionPhase, code PromotionRecoveryCode) (*Promotion, error) {
+	var out *Promotion
+	err := r.write(writeStopped, func() (err error) {
+		out, err = r.Registry.RecordPromotionStop(ctx, id, phase, code)
+		return err
+	})
+	return out, err
+}
+
 func (r *promotionWrites) CommitPromotion(ctx context.Context, id string) (*Project, error) {
 	var out *Project
 	err := r.write(string(PromotionCommitted), func() (err error) {
@@ -63,10 +81,11 @@ func (r *promotionWrites) CommitPromotion(ctx context.Context, id string) (*Proj
 }
 
 const (
-	writeDraftIdentity = "draft identity"
-	writeDraftMoved    = "draft moved"
-	writeIntentDeleted = "intent deleted"
-	writeStopped       = "stopped step"
+	writeDraftIdentity   = "draft identity"
+	writeDraftMoved      = "draft moved"
+	writeIntentDeleted   = "intent deleted"
+	writeStopped         = "stopped step"
+	writeCancelRequested = "cancel requested"
 )
 
 func (r *promotionWrites) RecordPromotionDraftIdentity(ctx context.Context, id, identity string) error {

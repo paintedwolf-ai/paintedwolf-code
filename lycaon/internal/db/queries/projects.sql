@@ -223,26 +223,36 @@ WHERE id = ? AND project_id = ? AND kind = 'draft';
 INSERT INTO project_promotions (
     project_id, root_id, source_path, destination_path, stage_path,
     reservation_path, init_git, phase, source_sha256, manifest_sha256,
-    created_at, updated_at, draft_identity, draft_moved, recovery_code
-) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', '', '', ?, ?, '', 0, '');
+    created_at, updated_at, draft_identity, draft_moved, cancel_requested, recovery_code
+) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', '', '', ?, ?, '', 0, 0, '');
 
 -- name: GetProjectPromotion :one
 SELECT project_id, root_id, source_path, destination_path, stage_path,
        reservation_path, init_git, phase, source_sha256, manifest_sha256,
-       created_at, updated_at, draft_identity, draft_moved, recovery_code
+       created_at, updated_at, draft_identity, draft_moved, cancel_requested, recovery_code
 FROM project_promotions
 WHERE project_id = ?;
 
 -- name: ListProjectPromotions :many
 SELECT project_id, root_id, source_path, destination_path, stage_path,
        reservation_path, init_git, phase, source_sha256, manifest_sha256,
-       created_at, updated_at, draft_identity, draft_moved, recovery_code
+       created_at, updated_at, draft_identity, draft_moved, cancel_requested, recovery_code
 FROM project_promotions
 ORDER BY created_at;
 
 -- name: AdvanceProjectPromotion :execrows
 UPDATE project_promotions
 SET phase = ?, source_sha256 = ?, manifest_sha256 = ?, recovery_code = ?, updated_at = ?
+WHERE project_id = ? AND phase = ? AND cancel_requested = 0;
+
+-- name: RequestProjectPromotionCancel :execrows
+UPDATE project_promotions
+SET cancel_requested = 1, updated_at = ?
+WHERE project_id = ? AND phase != 'committed';
+
+-- name: RecordProjectPromotionStop :execrows
+UPDATE project_promotions
+SET recovery_code = ?, updated_at = ?
 WHERE project_id = ? AND phase = ?;
 
 -- name: RecordProjectPromotionDraftIdentity :execrows

@@ -131,6 +131,7 @@ CREATE TABLE IF NOT EXISTS project_promotions (
     updated_at TEXT NOT NULL,
     draft_identity TEXT NOT NULL DEFAULT '',
     draft_moved INTEGER NOT NULL DEFAULT 0,
+    cancel_requested INTEGER NOT NULL DEFAULT 0 CHECK (cancel_requested IN (0, 1)),
     recovery_code TEXT NOT NULL DEFAULT '' CHECK (recovery_code IN ('',
         -- values:internal/project.PromotionRecoveryCode
         'draft_changed', 'destination_not_empty', 'cleanup_failed', 'removal_conflict', 'step_failed'
