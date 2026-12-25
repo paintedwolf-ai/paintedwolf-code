@@ -70,8 +70,8 @@ func TestHasRequestMatchesTheRequestATurnWouldDecideFor(t *testing.T) {
 			if (opening != "") != tc.want {
 				t.Fatalf("Request opens at %q, HasRequest = %v", opening, tc.want)
 			}
-			if decides != (text != "") {
-				t.Fatalf("Request decides = %v for the text %q", decides, text)
+			if decides != (opening != "" && text != "") {
+				t.Fatalf("Request decides = %v at %q for the text %q", decides, opening, text)
 			}
 		})
 	}
