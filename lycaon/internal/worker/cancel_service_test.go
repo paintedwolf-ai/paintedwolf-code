@@ -174,7 +174,9 @@ func expireRuntimeRelease(q *SQLQueue, poller *LocalWorkerPoller) {
 
 func TestAbortBoundsSlowWorkerAndPollerSettlesLateExit(t *testing.T) {
 	for name, abort := range map[string]func(context.Context, *CancelService) error{
-		"chat": func(ctx context.Context, svc *CancelService) error {
+		"chat with a limit": func(ctx context.Context, svc *CancelService) error {
+			ctx, cancel := context.WithTimeout(ctx, time.Hour)
+			defer cancel()
 			return svc.AbortAllWorkers(ctx, "parent", testdbseed.DefaultProjectID, "user stopped")
 		},
 		"project": func(ctx context.Context, svc *CancelService) error {
@@ -182,6 +184,24 @@ func TestAbortBoundsSlowWorkerAndPollerSettlesLateExit(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) { requireAbortBoundsSlowWorker(t, abort) })
+	}
+}
+
+// A chat goes only after its workers, so ending them gets no limit of its own.
+func TestAbortOfAChatWaitsWithoutALimitOfItsOwn(t *testing.T) {
+	q := cancellationQueue(t)
+	enqueueCancellationWorker(t, q)
+	claimCancellationWorker(t, q)
+	limited, stopped := false, false
+	q.SetRunningCancel(func(ctx context.Context, _ string) error {
+		_, limited = ctx.Deadline()
+		stopped = true
+		return nil
+	})
+	svc := &CancelService{Queue: q, Tasks: q.reads}
+	testutil.FailErr(t, "abort the workers of a chat", svc.AbortAllWorkers(t.Context(), "parent", testdbseed.DefaultProjectID, "session deleted"))
+	if !stopped || limited {
+		t.Fatalf("stopped = %v, limited = %v; want a stop without a limit", stopped, limited)
 	}
 }
 
