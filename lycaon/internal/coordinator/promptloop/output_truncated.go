@@ -179,11 +179,6 @@ func (l *turnNudges) handleOutputTruncatedTurn(
 	if !truncated.NoAutomaticRetry && st.output.truncatedRetries < maxOutputTruncatedRetries {
 		st.output.truncatedRetries++
 		msg := buildOutputTruncatedRecoveryMessage(truncated)
-		if deferUserNudgeStore(st) {
-			st.history = append(st.history, msg)
-			st.deferredUserNudges = append(st.deferredUserNudges, msg)
-			return true, nil
-		}
 		if l == nil || l.Projection == nil {
 			return false, fmt.Errorf("append messages not configured")
 		}

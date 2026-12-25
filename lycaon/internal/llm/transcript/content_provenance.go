@@ -161,7 +161,7 @@ func ProjectFor(audience ContentAudience, messages []api.Message) []api.Message 
 		}
 		parts = projectSourceText(msg, parts)
 		parts = projectCommandResult(msg, parts)
-		if decision := checkpointDecisionParts(msg); len(decision) > 0 {
+		if decision := resultDecisionParts(msg); len(decision) > 0 {
 			parts = append(append([]api.MessageContentPart(nil), parts...), decision...)
 		}
 		if feedback := toolFeedbackParts(msg); len(feedback) > 0 {
@@ -227,13 +227,21 @@ func mergeContentAuthorityNotice(audience ContentAudience, msg api.Message) api.
 }
 
 // Only explicit human guidance from a checkpoint becomes user instruction.
-func checkpointDecisionParts(msg api.Message) []api.MessageContentPart {
+func resultDecisionParts(msg api.Message) []api.MessageContentPart {
 	if msg.Role != api.MessageRoleTool || msg.ToolResult == nil {
 		return nil
 	}
-	decision := msg.ToolResult.CheckpointDecision
-	if decision != nil && decision.Status == api.CheckpointStatusApproved {
-		parts := checkpointReceiptParts(*decision)
+	decision := msg.ToolResult.AsModelReads().CheckpointDecision
+	if decision == nil {
+		return nil
+	}
+	return CheckpointDecisionParts(*decision)
+}
+
+// CheckpointDecisionParts tells the model what a person decided on an approval.
+func CheckpointDecisionParts(decision api.CheckpointDecisionMeta) []api.MessageContentPart {
+	if decision.Status == api.CheckpointStatusApproved {
+		parts := checkpointReceiptParts(decision)
 		if decision.Kind == api.CheckpointKindToolApproval {
 			parts = append(parts, api.MessageContentPart{
 				Content: CheckpointApprovalNotice(), Origin: api.MessageOriginHost,
@@ -243,10 +251,10 @@ func checkpointDecisionParts(msg api.Message) []api.MessageContentPart {
 		}
 		return parts
 	}
-	if decision == nil || decision.Status != api.CheckpointStatusRejected {
+	if decision.Status != api.CheckpointStatusRejected {
 		return nil
 	}
-	parts := checkpointReceiptParts(*decision)
+	parts := checkpointReceiptParts(decision)
 	parts = append(parts, api.MessageContentPart{
 		Content: CheckpointRejectionNotice(), Origin: api.MessageOriginHost,
 		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,

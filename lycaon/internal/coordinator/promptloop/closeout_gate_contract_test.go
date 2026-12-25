@@ -627,6 +627,7 @@ func TestCloseoutReportUsesOnePolicyOccurrence(t *testing.T) {
 				},
 				Projection: ProjectionDeps{
 					AppendDraftVersion: func(context.Context, string, string, string, string) (int, error) { return 1, nil },
+					AppendMessages:     func(context.Context, string, ...api.Message) error { return nil },
 				},
 			})
 			st := &promptLoopTurnState{draftSlotID: "draft", draftSlotAppended: true, turnBatchState: turnBatchState{turnTools: []string{"command"}}}

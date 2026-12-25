@@ -178,7 +178,7 @@ func TestRunManagerLifecycle(t *testing.T) {
 }
 
 func TestForgetSessionReleasesStartAndAskUserGuards(t *testing.T) {
-	m := &RunManager{Starts: &workflowlifecycle.Admission{}, Asks: &workflowinputs.Asks{}}
+	m := &RunManager{Starts: &workflowlifecycle.Admission{}, Asks: &workflowinputs.Asks{Cards: &workflowinputs.Cards{}}}
 	startGuard := m.Starts.Guard("sess-1")
 	askGuard := m.Asks.Guard("sess-1")
 	if startGuard != m.Starts.Guard("sess-1") {
