@@ -404,14 +404,10 @@ func (r *SQLRegistry) refuseBusyDelete(ctx context.Context, q *db.Queries, datab
 	if err != nil {
 		return err
 	}
-	var unsavedDocuments int64
-	if err := database.QueryRowContext(ctx, `SELECT COUNT(*) FROM editor_documents WHERE project_id = ? AND `+db.UnsavedEditorText, id).Scan(&unsavedDocuments); err != nil {
-		return err
-	}
-	if blockers+unsavedDocuments > 0 {
+	if blockers > 0 {
 		return ErrProjectBusy
 	}
-	return nil
+	return refuseUnsavedText(ctx, database, id, "", ErrProjectBusy)
 }
 
 func (r *SQLRegistry) SetCover(ctx context.Context, id, artifactID, rootSessionID, source string, updatedAt time.Time) (*Project, error) {

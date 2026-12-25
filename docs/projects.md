@@ -45,7 +45,7 @@ Attaching, renaming and reordering folders move no content: the host advances th
 
 ### Lifecycle mutations are exclusive against running work
 
-A transition could otherwise change a boundary under work that already read it. Each is refused with a machine code while another transition runs, a session is busy, a worker's result awaits landing or setting aside, or, for detach and delete, an unsaved document is in scope. Refusing rather than queueing lets the client say what holds the boundary. Detach and delete offer a forced route that stops the dependents and tells the person what was stopped.
+A transition could otherwise change a boundary under work that already read it. Each is refused with a machine code while another transition runs, a session is busy, a worker's result awaits landing or setting aside, or, for detach and delete, a document in scope is open or holds unsaved text: typing, or an agent's edit that waits for a save. Refusing rather than queueing lets the client say what holds the boundary. Detach and delete offer a forced route that stops the dependents and tells the person what was stopped.
 
 ## Root model
 

@@ -481,7 +481,7 @@ func writeCheckoutEditorBlocker(
 		err = s.Database.QueryRowContext(ctx, `
 			SELECT id, root_id, path
 			FROM editor_documents
-			WHERE project_id = ? AND branch_id = ? AND (dirty = 1 OR diverged = 1 OR held_agent_version_id != '')
+			WHERE project_id = ? AND branch_id = ? AND (`+db.UnsavedEditorText+` OR diverged = 1)
 			ORDER BY path ASC, id ASC LIMIT 1`, projectID, branchID).Scan(&docID, &docRootID, &docPath)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return false, err

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/db"
 )
 
 // ClientLive reports whether a client holds a live event stream; nil treats every client as gone.
@@ -124,7 +126,7 @@ func (a authorshipTracker) lifecycleDependents(ctx context.Context, projectID, r
 		return nil, err
 	}
 	rows, err := s.store.db.QueryContext(ctx, `SELECT d.id,d.path,d.dirty FROM editor_documents d WHERE d.project_id=?
- AND (?='' OR d.root_id=?) AND (d.dirty=1 OR d.id IN (SELECT value FROM json_each(?))
+ AND (?='' OR d.root_id=?) AND (`+db.UnsavedEditorText+` OR d.id IN (SELECT value FROM json_each(?))
  OR EXISTS (SELECT 1 FROM editor_document_retention t WHERE t.document_id=d.id)) ORDER BY d.path,d.id`, strings.TrimSpace(projectID), strings.TrimSpace(rootID), strings.TrimSpace(rootID), string(encoded))
 	if err != nil {
 		return nil, err

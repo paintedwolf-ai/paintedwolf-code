@@ -47,13 +47,16 @@ type movedDocuments struct {
 	project   *project.Project
 }
 
-func newMovedDocuments(t *testing.T) *movedDocuments {
+func newMovedDocuments(t *testing.T, opts ...contractfixture.TestDeps) *movedDocuments {
 	t.Helper()
 	repochangetest.Acquire(t)
 	f := &movedDocuments{}
 	ledger, database, withLedger := contractfixture.TestSourceLedger(t)
 	f.ledger, f.database = ledger, database
 	f.srv = contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sessionstore.NewSQL(database)), contractfixture.WithTestUserNotices(t), func(d *hostapi.Dependencies) {
+		for _, opt := range opts {
+			opt(d)
+		}
 		f.editors = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects, documentcore.New)
 		f.mutations = d.Source.SourceMutations
 		f.editors.SetSourceMutations(f.mutations)

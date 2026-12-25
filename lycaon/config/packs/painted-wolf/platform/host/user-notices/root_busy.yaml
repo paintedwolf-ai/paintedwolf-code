@@ -8,8 +8,14 @@ context_schema:
     - sessions
     - workers
 title: Folder is in use
-message: Active work is still using this folder.
-suggested_action: Wait for the active work to finish or stop it before removing the folder.
+message: >-
+  {% if workers or sessions or overlays or background_processes or not documents %}Active work is still using this folder. {% endif %}{% if documents %}"{{ documents.0.path }}" is open or holds unsaved text.{% endif %}
+suggested_action: >-
+  {% if documents %}Save or discard the unsaved text and close the file. {% endif %}{% if workers or sessions or overlays or background_processes or not documents %}Wait for the active work to finish or stop it before removing the folder.{% endif %}
 scenarios:
   - id: default
     vars: {}
+  - id: unsaved_text
+    vars:
+      documents:
+        - {document_id: notes, path: notes/draft.md}
