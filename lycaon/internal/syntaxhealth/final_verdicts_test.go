@@ -12,6 +12,7 @@ import (
 func TestAVerdictIsKeptForItsNameAndContents(t *testing.T) {
 	verdicts := newFinalVerdicts(10)
 	parsed := 0
+	const clean, broken = "package a\n\nfunc b() { return }\n", "package a\nfunc ("
 	ask := func(name, src string) Report {
 		return verdicts.report(name, []byte(src), func() Report {
 			parsed++
@@ -23,21 +24,21 @@ func TestAVerdictIsKeptForItsNameAndContents(t *testing.T) {
 		status    Status
 		parsed    int
 	}{
-		{"a.go", "package a\n", StatusClean, 1},
-		{"other/a.go", "package a\n", StatusClean, 1},
-		{"a.py", "package a\n", StatusBroken, 2},
-		{"a.go", "package a\nfunc (", StatusBroken, 3},
-		{"a.go", "package a\nfunc (", StatusBroken, 3},
-		{"a.go", "package a\n", StatusClean, 3},
+		{"a.go", clean, StatusClean, 1},
+		{"other/a.go", clean, StatusClean, 1},
+		{"a.py", clean, StatusBroken, 2},
+		{"a.go", broken, StatusBroken, 3},
+		{"a.go", broken, StatusBroken, 3},
+		{"a.go", clean, StatusClean, 3},
 	} {
 		if got := ask(c.name, c.src); got.Status != c.status || parsed != c.parsed {
 			t.Errorf("%s with %q is %s after %d parses, want %s after %d", c.name, c.src, got.Status, parsed, c.status, c.parsed)
 		}
 	}
-	first := ask("a.go", "package a\nfunc (")
+	first := ask("a.go", broken)
 	want := cloneReport(first)
 	first.Diagnostics[0].Snippet = "changed by a caller"
-	if got := ask("a.go", "package a\nfunc ("); !reflect.DeepEqual(got, want) {
+	if got := ask("a.go", broken); !reflect.DeepEqual(got, want) {
 		t.Errorf("a caller changed the kept verdict to %+v", got)
 	}
 }
