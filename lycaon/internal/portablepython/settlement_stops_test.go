@@ -344,8 +344,8 @@ func (c *changedChat) start(t *testing.T, at *interruption) *changedEngine {
 		Databases: func(context.Context, portablepython.SettlementRecord) (workspace.Placer, error) {
 			return interruptedPlacer{e.directory, at}, nil
 		},
-		Files: func(context.Context, portablepython.SettlementRecord) (pythondocuments.DocumentStore, error) {
-			return e.request.DocumentStore(), nil
+		Files: func(context.Context, portablepython.SettlementRecord) (portablepython.SettlementFiles, error) {
+			return portablepython.SettlementFiles{Store: e.request.DocumentStore()}, nil
 		},
 	})
 	return e
@@ -820,8 +820,8 @@ func TestResumePreservesDecidedFilesOnTransientReadFailure(t *testing.T) {
 			Databases: func(context.Context, portablepython.SettlementRecord) (workspace.Placer, error) {
 				return broken.directory, nil
 			},
-			Files: func(context.Context, portablepython.SettlementRecord) (pythondocuments.DocumentStore, error) {
-				return nil, errors.New("temporary session store read failure")
+			Files: func(context.Context, portablepython.SettlementRecord) (portablepython.SettlementFiles, error) {
+				return portablepython.SettlementFiles{}, errors.New("temporary session store read failure")
 			},
 		})
 		testutil.FailErr(t, "resume with transient error", broken.store.Resume(t.Context(), ""))
@@ -859,13 +859,145 @@ func TestResumePreservesDecidedFilesOnTransientReadFailure(t *testing.T) {
 			Databases: func(context.Context, portablepython.SettlementRecord) (workspace.Placer, error) {
 				return gone.directory, nil
 			},
-			Files: func(context.Context, portablepython.SettlementRecord) (pythondocuments.DocumentStore, error) {
-				return nil, fmt.Errorf("session deleted: %w", portablepython.ErrSettlementPlaceGone)
+			Files: func(context.Context, portablepython.SettlementRecord) (portablepython.SettlementFiles, error) {
+				return portablepython.SettlementFiles{}, fmt.Errorf("session deleted: %w", portablepython.ErrSettlementPlaceGone)
 			},
 		})
 		testutil.FailErr(t, "resume when destination gone", gone.store.Resume(t.Context(), ""))
 		if n := chat.count(t, "SELECT count(content) FROM python_settlement_steps"); n != 0 {
 			t.Fatalf("expected proven-gone resume to clear step content, got %d", n)
+		}
+	})
+}
+
+func TestSettlementResumeKeepsUnavailableFolderOpenAndWritesReadyFolder(t *testing.T) {
+	svc := settlementService(t)
+	newTwoRootChat := func(t *testing.T, twoRoots bool) (*changedChat, string, string) {
+		t.Helper()
+		dirA := t.TempDir()
+		dirB := t.TempDir()
+		chat := newChangedChat(t, svc, changeShape{files: 1})
+		chat.root = dirA
+		return chat, dirA, dirB
+	}
+
+	t.Run("two_folders_one_unavailable_once", func(t *testing.T) {
+		chat, dirA, dirB := newTwoRootChat(t, true)
+		first := chat.start(t, &interruption{at: 2, stopped: true})
+		first.request.Roots = []pythondocuments.HostRootConfig{
+			{ID: "r1", Label: "r1", GuestPath: "/r1", Dir: dirA, Default: true},
+			{ID: "r2", Label: "r2", GuestPath: "/r2", Dir: dirB},
+		}
+		first.request.Code = "open('/r1/a.txt', 'w').write('from-r1')\nopen('/r2/b.txt', 'w').write('from-r2')\n"
+		_, _ = first.svc.Execute(t.Context(), first.request)
+		first.stop(t)
+		if n := chat.count(t, "SELECT count(content) FROM python_settlement_steps WHERE finished = 0"); n != 2 {
+			t.Fatalf("expected 2 open steps with content after stop, got %d", n)
+		}
+
+		// First resume: r1 unavailable, r2 ready -> r2 written, r1 stays open with content.
+		partial := chat.start(t, &interruption{})
+		partial.request.Roots = []pythondocuments.HostRootConfig{
+			{ID: "r2", Label: "r2", GuestPath: "/r2", Dir: dirB, Default: true},
+		}
+		partial.store.SetPlaces(portablepython.SettlementPlaces{
+			Databases: func(context.Context, portablepython.SettlementRecord) (workspace.Placer, error) {
+				return partial.directory, nil
+			},
+			Files: func(context.Context, portablepython.SettlementRecord) (portablepython.SettlementFiles, error) {
+				return portablepython.SettlementFiles{
+					Store: partial.request.DocumentStore(),
+					RootState: func(rootID string) portablepython.SettlementRootState {
+						if rootID == "r2" {
+							return portablepython.SettlementRootReady
+						}
+						return portablepython.SettlementRootUnavailable
+					},
+				}, nil
+			},
+		})
+		testutil.FailErr(t, "partial resume", partial.store.Resume(t.Context(), ""))
+		partial.stop(t)
+
+		gotB, err := os.ReadFile(filepath.Join(dirB, "b.txt"))
+		testutil.FailErr(t, "read r2/b.txt", err)
+		if string(gotB) != "from-r2" {
+			t.Fatalf("r2/b.txt = %q, want from-r2", gotB)
+		}
+		if _, err := os.Stat(filepath.Join(dirA, "a.txt")); !os.IsNotExist(err) {
+			t.Fatalf("r1/a.txt should not exist yet, stat err=%v", err)
+		}
+		if n := chat.count(t, "SELECT count(content) FROM python_settlement_steps WHERE finished = 0"); n != 1 {
+			t.Fatalf("expected 1 open step with content for r1, got %d", n)
+		}
+
+		// Second resume: both folders ready -> r1 finishes.
+		healthy := chat.start(t, &interruption{})
+		defer healthy.stop(t)
+		healthy.request.Roots = []pythondocuments.HostRootConfig{
+			{ID: "r1", Label: "r1", GuestPath: "/r1", Dir: dirA, Default: true},
+			{ID: "r2", Label: "r2", GuestPath: "/r2", Dir: dirB},
+		}
+		testutil.FailErr(t, "healthy resume", healthy.store.Resume(t.Context(), ""))
+		gotA, err := os.ReadFile(filepath.Join(dirA, "a.txt"))
+		testutil.FailErr(t, "read r1/a.txt", err)
+		if string(gotA) != "from-r1" {
+			t.Fatalf("r1/a.txt = %q, want from-r1", gotA)
+		}
+		if n := chat.count(t, "SELECT count(content) FROM python_settlement_steps"); n != 0 {
+			t.Fatalf("expected all step content cleared after healthy finish, got %d", n)
+		}
+	})
+
+	t.Run("one_folder_unavailable_once", func(t *testing.T) {
+		chat, dirA, _ := newTwoRootChat(t, false)
+		first := chat.start(t, &interruption{at: 2, stopped: true})
+		first.request.Roots = []pythondocuments.HostRootConfig{
+			{ID: "r1", Label: "r1", GuestPath: "/r1", Dir: dirA, Default: true},
+		}
+		first.request.Code = "open('/r1/only.txt', 'w').write('only-r1')\n"
+		_, _ = first.svc.Execute(t.Context(), first.request)
+		first.stop(t)
+		if n := chat.count(t, "SELECT count(content) FROM python_settlement_steps WHERE finished = 0"); n != 1 {
+			t.Fatalf("expected 1 open step with content after stop, got %d", n)
+		}
+
+		// First resume: only folder is temporarily unavailable -> step stays open with content.
+		unavail := chat.start(t, &interruption{})
+		unavail.request.Roots = nil
+		unavail.store.SetPlaces(portablepython.SettlementPlaces{
+			Databases: func(context.Context, portablepython.SettlementRecord) (workspace.Placer, error) {
+				return unavail.directory, nil
+			},
+			Files: func(context.Context, portablepython.SettlementRecord) (portablepython.SettlementFiles, error) {
+				return portablepython.SettlementFiles{
+					Store: unavail.request.DocumentStore(),
+					RootState: func(string) portablepython.SettlementRootState {
+						return portablepython.SettlementRootUnavailable
+					},
+				}, nil
+			},
+		})
+		testutil.FailErr(t, "unavailable resume", unavail.store.Resume(t.Context(), ""))
+		unavail.stop(t)
+		if n := chat.count(t, "SELECT count(content) FROM python_settlement_steps WHERE finished = 0"); n != 1 {
+			t.Fatalf("expected step to stay open with content, got %d", n)
+		}
+
+		// Second resume: folder is ready -> file is written.
+		healthy := chat.start(t, &interruption{})
+		defer healthy.stop(t)
+		healthy.request.Roots = []pythondocuments.HostRootConfig{
+			{ID: "r1", Label: "r1", GuestPath: "/r1", Dir: dirA, Default: true},
+		}
+		testutil.FailErr(t, "healthy resume", healthy.store.Resume(t.Context(), ""))
+		got, err := os.ReadFile(filepath.Join(dirA, "only.txt"))
+		testutil.FailErr(t, "read r1/only.txt", err)
+		if string(got) != "only-r1" {
+			t.Fatalf("r1/only.txt = %q, want only-r1", got)
+		}
+		if n := chat.count(t, "SELECT count(content) FROM python_settlement_steps"); n != 0 {
+			t.Fatalf("expected all step content cleared after healthy finish, got %d", n)
 		}
 	})
 }
