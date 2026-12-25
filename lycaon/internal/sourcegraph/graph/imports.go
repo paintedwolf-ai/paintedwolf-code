@@ -55,7 +55,8 @@ func (d *document) loadImport(i int) {
 		if alias == "" {
 			alias = path.Base(m)
 		}
-		d.bind(i, strings.ReplaceAll(m, "/", "."), "", alias)
+		// Which directory the path of a package names depends on go.mod.
+		bindOutside(d, i, -1, strings.ReplaceAll(m, "/", "."), "", alias)
 	case "use_declaration":
 		if !has("rust cairo", d.unit.file.Lang) {
 			return
@@ -92,7 +93,9 @@ func (d *document) webImport(i int) {
 		return
 	}
 	name := d.unit.name(source)
-	if strings.HasPrefix(name, ".") {
+	// Only a relative path names a file. Any other names a package.
+	relative := strings.HasPrefix(name, ".")
+	if relative {
 		name = path.Clean(path.Join(path.Dir(d.unit.file.Path), name))
 		if ext := path.Ext(name); has(".js .ts .tsx .jsx", ext) {
 			name = strings.TrimSuffix(name, ext)
@@ -120,7 +123,11 @@ func (d *document) webImport(i int) {
 		if symbol != "" {
 			nameNode = lastNamedLeaf(d.unit, j, symbol)
 		}
-		bindNamed(d, j, nameNode, name, symbol, alias)
+		if relative {
+			bindNamed(d, j, nameNode, name, symbol, alias)
+		} else {
+			bindOutside(d, j, nameNode, name, symbol, alias)
+		}
 	}
 }
 
@@ -171,12 +178,22 @@ func (d *document) bind(i int, module, name, alias string) {
 }
 
 func bindNamed(d *document, i, nameNode int, module, name, alias string) {
-	matched, cert, _ := d.importOrigins(module)
-	invalid := module == "" || alias == "" || alias == "*"
-	if invalid {
-		matched = nil
+	if module == "" || alias == "" || alias == "*" {
+		bindOutside(d, i, nameNode, module, name, alias)
+		return
 	}
-	key := symbol{d.owner[i], alias}
+	matched, cert, _ := d.importOrigins(module)
+	bindOrigins(d, i, nameNode, module, name, alias, matched, cert, false)
+}
+
+// bindOutside binds an import that names nothing in the project, as far as the
+// text of the project says. A file of the same path is not what it means.
+func bindOutside(d *document, i, nameNode int, module, name, alias string) {
+	bindOrigins(d, i, nameNode, module, name, alias, nil, certain, true)
+}
+
+func bindOrigins(d *document, i, nameNode int, module, name, alias string, matched []decl, cert certainty, invalid bool) {
+	key := symbol{d.scope[i], alias}
 	table := d.imports
 	if d.unit.nodes[i].Kind == "export_specifier" {
 		if d.reexports == nil {
@@ -209,7 +226,7 @@ func (d *document) mask(i int, name string) {
 	if name == "" {
 		return
 	}
-	key := symbol{d.owner[i], name}
+	key := symbol{d.scope[i], name}
 	d.masks[key] = append(d.masks[key], i)
 }
 
@@ -262,6 +279,9 @@ func bindRustCairoUse(d *document, i int) {
 		return
 	}
 	if d.unit.nodes[j].Kind == "use_wildcard" {
+		if of := d.unit.first[j]; of > 0 && d.unit.raw(of) == "super" {
+			d.globs[d.moduleScope(i)] = true
+		}
 		return
 	}
 	pathNode, alias := j, ""
@@ -273,7 +293,16 @@ func bindRustCairoUse(d *document, i int) {
 		d.gap(i, "imports", "unsupported_import")
 		return
 	}
-	segs := rustModulePath(d, i, d.unit.name(pathNode))
+	written := strings.Split(d.unit.name(pathNode), "::")
+	segs, known := rustModulePath(d, i, written)
+	if !known {
+		member := written[len(written)-1]
+		if alias == "" {
+			alias = member
+		}
+		bindOutside(d, i, d.unit.field(pathNode, "name"), strings.Join(written[:len(written)-1], "."), member, alias)
+		return
+	}
 	if len(segs) == 0 {
 		return
 	}
@@ -323,21 +352,40 @@ func isCrateEntry(f File) bool {
 	return f.Lang == "cairo" && base == "lib.cairo"
 }
 
-func rustModulePath(d *document, i int, raw string) []string {
-	segs := strings.Split(raw, "::")
-	if len(segs) == 0 {
-		return nil
+// moduleScope is the innermost module written around node i, or 0.
+func (d *document) moduleScope(i int) int {
+	for scope := d.scope[i]; ; scope = d.scope[scope] {
+		if scope == 0 || d.unit.nodes[scope].Kind == "mod_item" {
+			return scope
+		}
 	}
+}
+
+// rustModulePath finds the module of the project that a path names. A path that
+// starts with a plain name starts at a module that is declared beside it, or in
+// another crate, which is not known here.
+func rustModulePath(d *document, i int, segs []string) ([]string, bool) {
 	root := d.analysis.layout.crateRoot(d.unit.file)
 	if segs[0] == "crate" {
-		return append(slices.Clone(root), segs[1:]...)
-	}
-	if segs[0] != "super" {
-		return segs
+		return append(slices.Clone(root), segs[1:]...), true
 	}
 	up := 0
 	for up < len(segs) && segs[up] == "super" {
 		up++
+	}
+	rest := segs[up:]
+	if up == 0 {
+		rest = strings.Split(strings.TrimPrefix(strings.Join(segs, "::"), "self::"), "::")
+		here := d.moduleScope(i)
+		declared := slices.ContainsFunc(d.symbols[symbol{here, rest[0]}], func(b binding) bool {
+			return d.unit.nodes[b.index].Kind == "mod_item"
+		})
+		if !declared && segs[0] != "self" {
+			return nil, false
+		}
+		if here == 0 && d.localModule(rest[0]) != nil {
+			return rest, true
+		}
 	}
 	var cur []string
 	if isCrateEntry(d.unit.file) {
@@ -346,15 +394,13 @@ func rustModulePath(d *document, i int, raw string) []string {
 		cur = strings.Split(d.module, ".")
 	}
 	var mods []string
-	for owner := d.owner[i]; owner != 0; owner = d.owner[owner] {
-		if d.unit.nodes[owner].Kind == "mod_item" {
-			mods = append(mods, d.definitions[owner].name)
-		}
+	for scope := d.moduleScope(i); scope != 0; scope = d.moduleScope(scope) {
+		mods = append(mods, d.definitions[scope].name)
 	}
 	slices.Reverse(mods)
 	cur = append(cur, mods...)
 	if len(cur)-up < len(root) {
-		return nil
+		return nil, true
 	}
-	return append(slices.Clone(cur[:len(cur)-up]), segs[up:]...)
+	return append(slices.Clone(cur[:len(cur)-up]), rest...), true
 }

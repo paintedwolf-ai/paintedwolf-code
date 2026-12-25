@@ -44,7 +44,6 @@ type Source struct {
 	live                        *analysis
 	comparison                  rows
 	base                        View
-	callRowsBuilt               uint64
 }
 
 var _ relation.LimitedSource = (*Source)(nil)
@@ -94,14 +93,6 @@ func (s *Source) Close() error {
 	s.requirements = GoRequirements{}
 	s.rollback(0)
 	return nil
-}
-
-// CallRowsBuilt returns the number of calls relation rows constructed by this
-// source across its lifetime.
-func (s *Source) CallRowsBuilt() uint64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.callRowsBuilt
 }
 
 func (s *Source) rollback(mark int) {

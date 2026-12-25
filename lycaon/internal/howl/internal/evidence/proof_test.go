@@ -139,6 +139,31 @@ func TestUnresolvedCountsSitesInScope(t *testing.T) {
 	}
 }
 
+// An unknown use of a call's result concerns the answer only where that call can
+// be in it.
+func TestResultUseConcernsItsOwnCall(t *testing.T) {
+	s := relation.Snapshot{ID: "x", Tables: map[string][][]any{
+		"coverage":    {{"a.py", "calls", int64(0), int64(9)}},
+		"calls":       {{"a.run", "b.seed", "a.py", int64(1), nil, "s1", "c1", "t1", int64(1), "unknown", "python"}},
+		"diagnostics": {{"unknown_result_use", "resolution", "calls", "python", "a.py", nil, nil, "s1", nil}},
+	}}
+	shown := map[string]bool{"returned": true}
+	for _, tc := range []struct {
+		scope Scope
+		cols  map[string]bool
+		want  bool
+	}{
+		{Scope{}, shown, true}, {Scope{}, nil, false},
+		{Scope{Callee: "b.seed"}, shown, true}, {Scope{Callee: "b.other"}, shown, false},
+		{Scope{CalleeID: "t1"}, shown, true}, {Scope{CalleeID: "t2"}, shown, false},
+		{Scope{CallerID: "c1"}, shown, true}, {Scope{CallerID: "c2"}, shown, false},
+	} {
+		if got := Reason(s, "calls", tc.cols, tc.scope); (got != "") != tc.want {
+			t.Errorf("scope %+v showing %v: reason %q, want one: %v", tc.scope, tc.cols, got, tc.want)
+		}
+	}
+}
+
 // Files left out at the resource limit are counted once each, whatever the
 // number of relations they were left out of, and only within a path scope.
 func TestLimitedFilesCountsEachOmittedFileInScope(t *testing.T) {

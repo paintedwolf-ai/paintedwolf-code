@@ -805,68 +805,16 @@ func enclosing(u *unit, i int, kind string) int {
 // directProof false preserves honest partial_provider limits on calls and
 // prevents unsafe rename while avoiding a spurious file-wide imports gap.
 func unboundImportLeaf(u *unit, i int) bool {
-	switch u.file.Lang {
-	case "bash":
-		if cmd := enclosing(u, i, "command"); cmd > 0 {
-			return has("source .", u.raw(u.field(cmd, "name")))
-		}
-	case "c_sharp":
-		return u.ancestor(i, "using_directive") > 0
-	case "cpp":
-		return u.ancestor(i, "using_declaration") > 0 || u.ancestor(i, "namespace_alias_definition") > 0
-	case "circom":
-		return u.ancestor(i, "include_directive") > 0
-	case "clojure":
-		return lispTopForm(u, i, "list_lit", "ns")
-	case "commonlisp":
-		return lispTopForm(u, i, "list_lit", "defpackage in-package")
-	case "dart":
-		return u.ancestor(i, "import_or_export") > 0
-	case "elixir":
-		if call := enclosing(u, i, "call"); call > 0 {
-			return has("import alias", u.raw(u.field(call, "target")))
-		}
-	case "groovy":
-		return u.ancestor(i, "groovy_import") > 0
-	case "hack", "php":
-		return u.ancestor(i, "namespace_use_declaration") > 0
-	case "java", "scala", "swift":
-		return u.ancestor(i, "import_declaration") > 0
-	case "julia":
-		if u.ancestor(i, "using_statement") > 0 || u.ancestor(i, "import_statement") > 0 {
-			return true
-		}
-		if call := enclosing(u, i, "call_expression"); call > 0 {
-			return u.raw(u.first[call]) == "include"
-		}
-	case "kotlin":
-		return u.ancestor(i, "import_header") > 0
-	case "move":
-		return u.ancestor(i, "use_declaration") > 0
-	case "ocaml":
-		return u.ancestor(i, "open_module") > 0
-	case "perl":
-		return u.ancestor(i, "use_statement") > 0
-	case "powershell":
-		if cmd := enclosing(u, i, "command"); cmd > 0 {
-			return u.first[cmd] != 0 && u.raw(u.first[cmd]) == "."
-		}
-	case "ql":
-		return u.ancestor(i, "importDirective") > 0 || u.ancestor(i, "import") > 0
-	case "r":
-		if call := enclosing(u, i, "call"); call > 0 {
-			return u.raw(u.field(call, "function")) == "source"
-		}
-	case "ruby":
-		if call := enclosing(u, i, "call"); call > 0 {
-			return has("require require_relative include", u.raw(u.field(call, "method")))
-		}
-	case "scheme":
-		return lispTopForm(u, i, "list", "import")
-	case "solidity":
-		return u.ancestor(i, "import_directive") > 0
-	case "vue":
-		return u.ancestor(i, "import_statement") > 0
+	form := unboundImports[u.file.Lang]
+	if form.nodes != "" && u.ancestor(i, form.nodes) > 0 {
+		return true
 	}
-	return false
+	if form.calls == "" {
+		return false
+	}
+	if has("list list_lit", form.calls) {
+		return lispTopForm(u, i, form.calls, form.heads)
+	}
+	call := enclosing(u, i, form.calls)
+	return call > 0 && (has(form.heads, u.raw(u.callee(call))) || has(form.heads, u.raw(u.first[call])))
 }

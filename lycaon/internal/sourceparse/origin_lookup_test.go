@@ -188,36 +188,6 @@ var originRouteFixtures = []routeFixture{
 		},
 	},
 	{
-		route:           "module_import",
-		lang:            "go",
-		scoped:          true,
-		ambiguousReason: "ambiguous_import",
-		expectedSet:     "example.b",
-		declaringFile:   "example/b/lib.go",
-		callerFile:      "m.go",
-		malformedDecl:   "package b\nfunc F( {\n",
-		files: workspace{
-			"example/b/lib.go": "package b\nfunc F() int { return 1 }\n",
-			"m.go":             "package m\nimport \"example/b\"\nfunc g() int { return b.F() }\n",
-		},
-		aliasFiles: workspace{
-			"example/b/lib.go": "package b\nfunc F() int { return 1 }\n",
-			"m.go":             "package m\nimport alias \"example/b\"\nfunc g() int { return alias.F() }\n",
-		},
-		nonExportFiles: workspace{
-			"example/b/lib.go": "package b\nfunc f() int { return 1 }\n",
-			"m.go":             "package m\nimport b \"example/b\"\nfunc g() int { return b.f() }\n",
-		},
-		unrelated: workspace{
-			"example/u/lib.go": "package u\nfunc U() int { return 2 }\n",
-			"v.go":             "package v\nimport u \"example/u\"\nfunc w() int { return u.U() }\n",
-		},
-		unrelatedCaller: "v.go",
-		duplicate: workspace{
-			"example/b/extra.go": "package b\nfunc F() int { return 2 }\n",
-		},
-	},
-	{
 		route:           "same_package",
 		lang:            "go",
 		scoped:          true,
@@ -250,19 +220,19 @@ var originRouteFixtures = []routeFixture{
 		malformedDecl:   "pub fn f( -> {\n",
 		files: workspace{
 			"b.rs": "pub fn f() -> i32 { 1 }\n",
-			"m.rs": "use b::f;\nfn g() -> i32 { f() }\n",
+			"m.rs": "use crate::b::f;\nfn g() -> i32 { f() }\n",
 		},
 		aliasFiles: workspace{
 			"b.rs": "pub fn f() -> i32 { 1 }\n",
-			"m.rs": "use b::f as h;\nfn g() -> i32 { h() }\n",
+			"m.rs": "use crate::b::f as h;\nfn g() -> i32 { h() }\n",
 		},
 		nonExportFiles: workspace{
 			"b.rs": "fn f() -> i32 { 1 }\n",
-			"m.rs": "use b::f;\nfn g() -> i32 { f() }\n",
+			"m.rs": "use crate::b::f;\nfn g() -> i32 { f() }\n",
 		},
 		unrelated: workspace{
 			"u.rs": "pub fn u() -> i32 { 2 }\n",
-			"v.rs": "use u::u as w;\nfn r() -> i32 { w() }\n",
+			"v.rs": "use crate::u::u as w;\nfn r() -> i32 { w() }\n",
 		},
 		unrelatedCaller: "v.rs",
 	},

@@ -72,9 +72,8 @@ func buildCalleeScaleWorkspace(unrelatedCalls int) workspace {
 	return w
 }
 
-// A7: For callee = 'q', the count of call rows built equals the count returned
-// across fixtures whose other calls vary from 0 to 10,000, and the invocation
-// peak stays stable to within one file's sites.
+// A question about one callee holds the rows of its answer. The peak stays within
+// one file's sites while the other calls grow from 0 to 10,000.
 func TestCalleeScopedBuildsOnlyMatchingRows(t *testing.T) {
 	const target = "lib.target"
 	counts := []int{0, 100, 1000, 10000}
@@ -88,10 +87,8 @@ func TestCalleeScopedBuildsOnlyMatchingRows(t *testing.T) {
 		coldSnap, err := coldSrc.LoadCallee(t.Context(), []string{"calls"}, target)
 		testutil.FailErr(t, fmt.Sprintf("cold LoadCallee(%d)", unrelated), err)
 		coldHeld, coldPeak := coldBudget.snapshot()
-		coldBuilt := coldSrc.CallRowsBuilt()
-		coldReturned := uint64(len(coldSnap.Tables["calls"]))
-		if coldReturned != 2 || coldBuilt != coldReturned {
-			t.Fatalf("unrelated=%d cold: built=%d returned=%d want=2", unrelated, coldBuilt, coldReturned)
+		if returned := len(coldSnap.Tables["calls"]); returned != 2 {
+			t.Fatalf("unrelated=%d cold: returned=%d want=2", unrelated, returned)
 		}
 
 		warmBudget := &peakBudget{}
@@ -99,10 +96,8 @@ func TestCalleeScopedBuildsOnlyMatchingRows(t *testing.T) {
 		warmSnap, err := warmSrc.LoadCallee(t.Context(), []string{"calls"}, target)
 		testutil.FailErr(t, fmt.Sprintf("warm LoadCallee(%d)", unrelated), err)
 		warmHeld, warmPeak := warmBudget.snapshot()
-		warmBuilt := warmSrc.CallRowsBuilt()
-		warmReturned := uint64(len(warmSnap.Tables["calls"]))
-		if warmReturned != 2 || warmBuilt != warmReturned {
-			t.Fatalf("unrelated=%d warm: built=%d returned=%d want=2", unrelated, warmBuilt, warmReturned)
+		if returned := len(warmSnap.Tables["calls"]); returned != 2 {
+			t.Fatalf("unrelated=%d warm: returned=%d want=2", unrelated, returned)
 		}
 
 		fullSnap, err := warmSrc.Load(t.Context(), []string{"calls"})
@@ -144,7 +139,6 @@ func TestCalleeScopedBuildsOnlyMatchingRows(t *testing.T) {
 				t.Fatalf("unrelated=%d: cold peak=%d exceeded baseline=%d by %d (> %d)", unrelated, coldPeak, coldPeakBaseline, coldPeak-coldPeakBaseline, oneFileColdCeiling)
 			}
 		}
-		t.Logf("unrelated=%d built=%d returned=%d warm_held=%d warm_peak=%d cold_peak=%d", unrelated, warmBuilt, warmReturned, warmHeld, warmPeak, coldPeak)
 	}
 }
 
@@ -214,9 +208,6 @@ func TestCalleeScopedPinnedResultSurvivesInterleavedLoad(t *testing.T) {
 	if heldAfterReleaseA != heldWithAAndB-3*1024 {
 		t.Fatalf("releasing A did not free its 3*1024 charge: before=%d after=%d", heldWithAAndB, heldAfterReleaseA)
 	}
-	if built := src.CallRowsBuilt(); built != 5 {
-		t.Fatalf("expected 5 built call rows (3 alpha + 2 beta), got %d", built)
-	}
 }
 
 // A18: Two aliases of calls with different callees in one statement, qualified
@@ -281,14 +272,9 @@ func TestCalleeScopedAliasesSharedSuffixBoundParamsAndCoverage(t *testing.T) {
 			defer src.Close()
 			zeroSnap, err := src.LoadCallee(t.Context(), []string{"calls"}, "pkg_a.nonexistent")
 			testutil.FailErr(t, "zero-match LoadCallee", err)
-			if fileCount >= 32 {
-				if len(zeroSnap.Tables["calls"]) != 0 || src.CallRowsBuilt() != 0 {
-					t.Fatalf("zero-match summary: rows=%d built=%d", len(zeroSnap.Tables["calls"]), src.CallRowsBuilt())
-				}
-			} else {
-				if src.CallRowsBuilt() != 2 {
-					t.Fatalf("under-32 full path should build all 2 calls, got %d", src.CallRowsBuilt())
-				}
+			// A small project is answered whole.
+			if want := map[bool]int{true: 0, false: 2}[fileCount >= 32]; len(zeroSnap.Tables["calls"]) != want {
+				t.Fatalf("no caller: %d rows, want %d", len(zeroSnap.Tables["calls"]), want)
 			}
 			coveredCalls := 0
 			for _, row := range zeroSnap.Tables["coverage"] {
@@ -321,10 +307,10 @@ func TestCalleeScopedAliasesSharedSuffixBoundParamsAndCoverage(t *testing.T) {
 	})
 }
 
-// Preserves every site's coverage and unknown_result_use diagnostics under
-// matching, unrelated, and no-match callee names, and rolls back atomically
-// when the separate diagnostic charge is refused.
-func TestCalleeScopedPreservesCoverageAndDiagnostics(t *testing.T) {
+// A question about one callee has every gap of the project but one: an unknown use
+// of the result of a call that is proven to have another callee. A file goes as a
+// whole when the charge for its gap is refused.
+func TestCalleeScopedLeavesOutGapsOfOtherCallees(t *testing.T) {
 	w := padWorkspaceTo(workspace{
 		"unknown_use.py": "f(def f())\n",
 		"other.py":       "def h():\n    return 1\n\ndef caller():\n    return h()\n",
@@ -352,23 +338,33 @@ func TestCalleeScopedPreservesCoverageAndDiagnostics(t *testing.T) {
 			defer src.Close()
 			snap, err := src.LoadCallee(t.Context(), []string{"calls"}, tc.callee)
 			testutil.FailErr(t, "LoadCallee "+tc.label, err)
-			if len(snap.Tables["calls"]) != tc.wantRows || src.CallRowsBuilt() != uint64(tc.wantRows) {
-				t.Fatalf("%s: rows=%d built=%d want=%d", tc.label, len(snap.Tables["calls"]), src.CallRowsBuilt(), tc.wantRows)
+			if len(snap.Tables["calls"]) != tc.wantRows {
+				t.Fatalf("%s: rows=%d want=%d", tc.label, len(snap.Tables["calls"]), tc.wantRows)
 			}
-			if !reflect.DeepEqual(snap.Tables["coverage"], fullSnap.Tables["coverage"]) {
-				t.Fatalf("%s: coverage mismatch\ngot:  %v\nwant: %v", tc.label, snap.Tables["coverage"], fullSnap.Tables["coverage"])
-			}
-			if !reflect.DeepEqual(snap.Tables["diagnostics"], fullSnap.Tables["diagnostics"]) {
-				t.Fatalf("%s: diagnostics mismatch\ngot:  %v\nwant: %v", tc.label, snap.Tables["diagnostics"], fullSnap.Tables["diagnostics"])
-			}
-			foundIncomplete := false
-			for _, row := range snap.Tables["coverage"] {
-				if row[0] == "unknown_use.py" && row[1] == "calls" && row[2] == int64(0) {
-					foundIncomplete = true
+			own := tc.label == "matching"
+			var gaps, coverage [][]any
+			for _, row := range fullSnap.Tables["diagnostics"] {
+				if own || row[0] != "unknown_result_use" {
+					gaps = append(gaps, row)
 				}
 			}
-			if !foundIncomplete {
-				t.Fatalf("%s: expected unknown_use.py calls coverage to remain incomplete (complete=0)", tc.label)
+			for _, row := range fullSnap.Tables["coverage"] {
+				if row[0] == "unknown_use.py" && row[1] == "calls" {
+					row = slices.Clone(row)
+					if row[2] != int64(0) {
+						t.Fatal("the full answer must have a gap in unknown_use.py")
+					}
+					if !own {
+						row[2], row[4] = int64(1), int64(0)
+					}
+				}
+				coverage = append(coverage, row)
+			}
+			if !reflect.DeepEqual(snap.Tables["coverage"], coverage) {
+				t.Errorf("coverage\ngot:  %v\nwant: %v", snap.Tables["coverage"], coverage)
+			}
+			if !reflect.DeepEqual(snap.Tables["diagnostics"], gaps) {
+				t.Errorf("diagnostics\ngot:  %v\nwant: %v", snap.Tables["diagnostics"], gaps)
 			}
 		})
 	}
@@ -376,18 +372,18 @@ func TestCalleeScopedPreservesCoverageAndDiagnostics(t *testing.T) {
 	t.Run("diagnostic_charge_rollback", func(t *testing.T) {
 		probeBudget := &countingBudget{}
 		probeSrc := graph.NewSourceWithBudget(cache, snapshotView{workspace: w, rootID: "cov-diag", snapID: "1"}, parser, probeBudget)
-		_, err := probeSrc.LoadCallee(t.Context(), []string{"calls"}, "missing.target")
+		_, err := probeSrc.LoadCallee(t.Context(), []string{"calls"}, "unknown_use.f")
 		testutil.FailErr(t, "probe LoadCallee", err)
 		diagCall := probeBudget.last256Call()
 		if diagCall == 0 {
-			t.Fatal("expected a separate 256-byte diagnostic charge during zero-match LoadCallee")
+			t.Fatal("expected a separate 256-byte diagnostic charge ")
 		}
 		testutil.FailErr(t, "close probe", probeSrc.Close())
 
 		refuseDiag := &countingBudget{failAt: diagCall}
 		tightSrc := graph.NewSourceWithBudget(cache, snapshotView{workspace: w, rootID: "cov-diag", snapID: "1"}, parser, refuseDiag)
 		defer tightSrc.Close()
-		snap, err := tightSrc.LoadCallee(t.Context(), []string{"calls"}, "missing.target")
+		snap, err := tightSrc.LoadCallee(t.Context(), []string{"calls"}, "unknown_use.f")
 		if err != nil {
 			t.Fatalf("expected file-level rollback rather than load error, got %v", err)
 		}

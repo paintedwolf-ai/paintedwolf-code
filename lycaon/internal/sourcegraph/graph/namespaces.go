@@ -92,7 +92,7 @@ func extractDocNamespaces(d *document) (string, []packageExport, []goFuncSlot) {
 	d.namedExports(add)
 	for i := 1; i < len(d.unit.nodes); i++ {
 		b, ok := d.definitions[i]
-		if !ok || b.kind != "class" || d.owner[i] != 0 {
+		if !ok || !b.container() || d.scope[i] != 0 {
 			continue
 		}
 		switch d.unit.file.Lang {
@@ -151,9 +151,9 @@ func namesModule(matched []decl, cert certainty, leftOut string) bool {
 	return len(matched) > 0 || cert == uncertainAmbiguous || cert == uncertainLeftOut && leftOut != "*"
 }
 
-// localModule is the Rust module of that name written inline in this file.
+// localModule is the module of that name written inline in this file.
 func (d *document) localModule(module string) []decl {
-	if d.unit.file.Lang != "rust" {
+	if !d.usesModulePaths() {
 		return nil
 	}
 	mods := d.symbols[symbol{0, module}]

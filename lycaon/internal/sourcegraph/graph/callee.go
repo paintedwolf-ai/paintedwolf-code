@@ -386,7 +386,7 @@ func (v *summaryView) projectPass2(ctx context.Context, s *Source, requested dem
 		if ef.recovered {
 			a.gap(ef.file, "calls", "parse_recovery", "parse", nil, nil, nil)
 		}
-		err = v.projectFile(ctx, a, requested, callee, chargeDst, &s.callRowsBuilt, defs, m)
+		err = v.projectFile(ctx, a, requested, callee, chargeDst, defs, m)
 		s.cache.unpin(e)
 		if err != nil {
 			return nil, err
@@ -397,7 +397,7 @@ func (v *summaryView) projectPass2(ctx context.Context, s *Source, requested dem
 	return a.rows, nil
 }
 
-func (v *summaryView) projectFile(ctx context.Context, a *analysis, requested demand, callee string, chargeDst *[]func(), callRowsBuilt *uint64, defs *pass1DefCollector, m *fileSummary) error {
+func (v *summaryView) projectFile(ctx context.Context, a *analysis, requested demand, callee string, chargeDst *[]func(), defs *pass1DefCollector, m *fileSummary) error {
 	chargeMark := len(*chargeDst)
 	callMark := len(a.rows["calls"])
 	diagMark := len(a.rows["diagnostics"])
@@ -472,6 +472,9 @@ func (v *summaryView) projectFile(ctx context.Context, a *analysis, requested de
 			unresolvedByReason[classifyUnresolved(len(options), basis)]++
 			continue
 		}
+		if callee != "" && target.qualified != callee {
+			continue
+		}
 		n := site.node
 		id := nodeID(prefix, site.index, n)
 		if site.returned == nil {
@@ -484,9 +487,6 @@ func (v *summaryView) projectFile(ctx context.Context, a *analysis, requested de
 			}
 			a.gap(m.exports.file, "calls", "unknown_result_use", "resolution", int64(n.Line), int64(n.Column), id)
 		}
-		if callee != "" && target.qualified != callee {
-			continue
-		}
 		if err := v.charge(ctx, chargeDst, 1024); err != nil {
 			if errors.Is(err, ErrLimit) {
 				rollbackFile()
@@ -496,7 +496,6 @@ func (v *summaryView) projectFile(ctx context.Context, a *analysis, requested de
 		}
 		owner := m.exports.decls[site.owner]
 		a.emit("calls", owner.qualified, target.qualified, m.exports.file.Path, int64(n.Line), site.returned, id, nodeID(prefix, owner.index, owner.node), target.id, int64(n.Column), site.use, m.exports.file.Lang)
-		*callRowsBuilt++
 	}
 	if len(leftOutSets) > 0 {
 		if err := v.charge(ctx, chargeDst, int64(256*len(leftOutSets))); err != nil {

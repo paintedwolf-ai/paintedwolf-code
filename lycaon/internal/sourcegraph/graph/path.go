@@ -107,7 +107,6 @@ func (s *Source) loadSubset(ctx context.Context, key string, tables []string, fi
 		return relation.Snapshot{}, err
 	}
 	result, err := subset.Load(ctx, tables)
-	s.callRowsBuilt += subset.CallRowsBuilt()
 	if err != nil {
 		return relation.Snapshot{}, err
 	}
@@ -150,7 +149,7 @@ func (s *Source) LoadPrefix(ctx context.Context, tables []string, prefix string)
 
 func (s *Source) loadPrefixSubset(ctx context.Context, view PrefixInventory, tables []string, prefix string) (relation.Snapshot, error) {
 	want := closure(tables)
-	key := "prefix\x00" + asciiLower(prefix)
+	key := "prefix\x00" + relation.FoldCase(prefix)
 	s.dropLive()
 	var ext *summaryView
 	if want.bindings() {
@@ -166,9 +165,7 @@ func (s *Source) loadPrefixSubset(ctx context.Context, view PrefixInventory, tab
 	bind := &prefixBinding{prefix: prefix, index: ext}
 	if s.subsetKey == key {
 		s.subset.prefixBind = bind
-		before := s.subset.CallRowsBuilt()
 		result, err := s.subset.Load(ctx, tables)
-		s.callRowsBuilt += s.subset.CallRowsBuilt() - before
 		if err != nil {
 			return relation.Snapshot{}, err
 		}

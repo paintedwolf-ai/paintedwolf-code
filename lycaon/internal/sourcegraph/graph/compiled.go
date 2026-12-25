@@ -38,7 +38,7 @@ func (d *document) finalizePythonExports() {
 		if i == 0 {
 			continue
 		}
-		k := symbol{d.owner[i], dec.name}
+		k := symbol{d.scope[i], dec.name}
 		_, competing := d.imports[k]
 		_, wildcard := d.imports[symbol{k.scope, "*"}]
 		dec.exported = !competing && !wildcard && !d.pyWrites[k] && len(d.masks[k]) == 0
@@ -87,7 +87,7 @@ func (d *document) component(i int, b binding) {
 		d.components = map[symbol][]binding{}
 	}
 	name := d.unit.name(d.unit.field(parent, "name"))
-	key := symbol{d.owner[i], name}
+	key := symbol{d.scope[i], name}
 	d.components[key] = append(d.components[key], b)
 }
 
@@ -101,7 +101,7 @@ func (d *document) signal(i int) {
 			if name < 0 {
 				return
 			}
-			key := symbol{d.owner[i], d.unit.name(name)}
+			key := symbol{d.scope[i], d.unit.name(name)}
 			d.signals[key] = append(d.signals[key], name)
 		}
 	}
@@ -112,7 +112,7 @@ func (d *document) wire(i int) {
 	if obj < 0 || field < 0 {
 		return
 	}
-	comps := d.components[symbol{d.owner[i], d.unit.name(obj)}]
+	comps := d.components[symbol{d.scope[i], d.unit.name(obj)}]
 	if len(comps) != 1 {
 		return
 	}

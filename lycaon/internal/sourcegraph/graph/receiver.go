@@ -179,7 +179,7 @@ func (d *document) dynamicReceiver(i, r int) bool {
 			return false
 		}
 		if local := f.declared(name); len(local) > 0 {
-			return slices.ContainsFunc(local, func(b binding) bool { return b.kind != "class" && b.kind != "module" })
+			return slices.ContainsFunc(local, func(b binding) bool { return !b.container() && b.kind != "module" })
 		}
 	}
 	return false

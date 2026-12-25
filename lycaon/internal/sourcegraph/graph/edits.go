@@ -46,7 +46,7 @@ func (q *selection) rename(a *analysis, req relation.Rename) bool {
 	if b.kind != "function" || kind != callable {
 		return false
 	}
-	if len(b.doc.symbols[symbol{b.doc.owner[b.index], b.name}]) != 1 {
+	if len(b.doc.symbols[b.doc.binds(b.index, b.name)]) != 1 {
 		return false
 	}
 	spans := map[location]string{}
@@ -147,7 +147,7 @@ func (d *document) importsDefinition(i int, target binding) bool {
 	if top < 0 || d.unit.nodes[top].Kind != "import_from_statement" || d.unit.field(top, "module_name") == parent {
 		return false
 	}
-	imp, ok := d.imports[symbol{d.owner[i], alias}]
+	imp, ok := d.imports[symbol{d.scope[i], alias}]
 	return ok && imp.name == target.name && len(imp.origins) == 1 && imp.origins[0].file == target.doc.unit.file.Path
 }
 
@@ -185,7 +185,7 @@ func (q *selection) retarget(req relation.Retarget) bool {
 	site := q.nodes[req.SiteID]
 	d := site.doc
 	kind, _, _ := d.provider.edit("retarget")
-	if !ok || next.doc != d || old.doc != d || next.kind != "function" || old.kind != "function" || d.owner[next.index] != d.owner[old.index] || kind != callable {
+	if !ok || next.doc != d || old.doc != d || next.kind != "function" || old.kind != "function" || d.binds(next.index, next.name).scope != d.binds(old.index, old.name).scope || kind != callable {
 		return false
 	}
 	field := d.unit.callName(site.index)

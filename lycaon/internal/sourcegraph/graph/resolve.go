@@ -222,6 +222,9 @@ func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, 
 			return nil, relation.ReasonLexicalBinding
 		}
 		imp, ok := f.imported(head)
+		if !qualified && (ok || len(local) > 0) && f.inherited(head) {
+			return nil, relation.ReasonAmbiguousTarget
+		}
 		if ok && len(local) > 0 {
 			return nil, relation.ReasonConflictingBinding
 		}
@@ -230,7 +233,7 @@ func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, 
 		}
 		if len(local) > 0 {
 			if qualified {
-				if len(local) != 1 || local[0].kind != "class" {
+				if len(local) != 1 || !local[0].container() {
 					return nil, relation.ReasonDynamicReceiver
 				}
 				matches := d.visible(i, runs, d.symbols[symbol{local[0].index, suffix}])
@@ -261,6 +264,14 @@ func declsFor(d *document, list []binding) []decl {
 }
 
 func (d *document) lookupImport(imp imported, i int, suffix string, qualified bool, deferred *deferredRef) ([]decl, relation.UnresolvedCallReason) {
+	if runs := d.runs(i); imp.invalid && callform.Apart(d.unit.file.Lang, runs) {
+		name := imp.name
+		if qualified {
+			name = suffix[strings.LastIndexByte(suffix, '.')+1:]
+		}
+		*deferred = deferredRef{kind: deferNamed, runs: runs, lang: d.unit.file.Lang, name: name}
+		return nil, undeclared(runs)
+	}
 	if imp.invalid {
 		return importedMember(d.analysis.origins, d.analysis.noteLeftOut, d.unit.file.Lang, d.runs(i), nil, certain, "", imp.name)
 	}

@@ -55,7 +55,6 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string) error 
 	if err := a.resolve(ctx, s); err != nil {
 		return err
 	}
-	s.callRowsBuilt += uint64(len(a.rows["calls"]))
 	a.finish()
 	s.live = a
 	return nil
