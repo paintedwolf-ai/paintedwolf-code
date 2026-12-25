@@ -44,7 +44,11 @@ type Facts struct {
 	SubjectCheckpoint string
 	// HasLane reports a lane branch the worker already holds.
 	HasLane bool
-	// BaseCheckpoint is the sealed checkpoint a stacked worker starts on.
+	// BaseResultID and BaseChange describe the earlier result a stacked worker
+	// builds on, read from worker_dependencies. BaseCheckpoint is populated
+	// while that base is still unsettled.
+	BaseResultID   string
+	BaseChange     ChangeState
 	BaseCheckpoint string
 	// LastChange is the fate of the latest settled result that has changes;
 	// LastResultID names that result, which a refresh or reset follows.
@@ -119,10 +123,16 @@ func Select(f Facts) Selection {
 	}
 }
 
+// HasUnlandedBase reports whether the worker builds on a base result whose
+// changes have not landed and have not been rejected.
+func (f Facts) HasUnlandedBase() bool {
+	return f.BaseResultID != "" && f.BaseChange.IsUnsettled()
+}
+
 // HoldsOpenWork reports whether the lane still holds unsettled changes that
 // belong to its existing folders and must be settled before switching folders.
 func (f Facts) HoldsOpenWork() bool {
-	if f.PromotionUnsettled || f.RecoveryRequired || f.HoldersUnresolved {
+	if f.PromotionUnsettled || f.RecoveryRequired || f.HoldersUnresolved || f.HasUnlandedBase() {
 		return true
 	}
 	switch f.LastChange {

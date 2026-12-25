@@ -152,9 +152,20 @@ func createTaskWorker(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCon
 			}
 		}
 	}
+	var baseResultID string
+	if baseJob := strings.TrimSpace(task.EffectiveScope().BaseOverlayID); baseJob != "" {
+		names, ok, err := deps.WorkerRecords.NamesByJob(ctx, baseJob)
+		if err != nil {
+			return workerrecords.WorkerReceipt{}, err
+		}
+		if ok && names.Handle != "" {
+			baseResultID = names.Handle
+		}
+	}
 	receipt, err := deps.WorkerRecords.CreateWorker(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "worker"), workerrecords.WorkerSpec{
 		Name: name, AgentType: task.AgentType, ScopeMode: mode, Charter: charter,
 		BaseSHA:       baseSHA,
+		BaseResultID:  baseResultID,
 		WorkflowRunID: task.WorkflowRunID, WorkflowPhase: task.WorkflowPhase, WorkflowWorkID: task.WorkflowWorkID,
 	})
 	if errors.Is(err, workerrecords.ErrNameTaken) {

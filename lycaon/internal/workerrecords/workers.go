@@ -41,6 +41,7 @@ type Worker struct {
 	BlueprintPath     string                `json:"blueprint_path,omitempty"`
 	BlueprintRevision string                `json:"blueprint_revision,omitempty"`
 	BaseSHA           string                `json:"base_sha,omitempty"`
+	BaseResultID      string                `json:"base_result_id,omitempty"`
 	Files             []string              `json:"files,omitempty"`
 	ClosedAt          string                `json:"closed_at,omitempty"`
 	ClosedReason      string                `json:"closed_reason,omitempty"`
@@ -81,6 +82,7 @@ type WorkerSpec struct {
 	BlueprintPath     string                `json:"blueprint_path,omitempty"`
 	BlueprintRevision string                `json:"blueprint_revision,omitempty"`
 	BaseSHA           string                `json:"base_sha,omitempty"`
+	BaseResultID      string                `json:"base_result_id,omitempty"`
 	Files             []string              `json:"files,omitempty"`
 }
 
@@ -139,6 +141,13 @@ func (s *Store) CreateWorker(ctx context.Context, actor Actor, op Op, spec Worke
 		}); err != nil {
 			return WorkerReceipt{}, err
 		}
+		if spec.BaseResultID != "" {
+			if err := q.InsertWorkerDependency(ctx, db.InsertWorkerDependencyParams{
+				WorkerID: id, BaseResultID: nullString(spec.BaseResultID), OperationID: op.ID, CreatedAt: now,
+			}); err != nil {
+				return WorkerReceipt{}, err
+			}
+		}
 		return WorkerReceipt{WorkerID: id, Name: name}, nil
 	})
 }
@@ -156,6 +165,7 @@ func normalizeSpec(spec WorkerSpec) WorkerSpec {
 	spec.BlueprintPath = strings.TrimSpace(spec.BlueprintPath)
 	spec.BlueprintRevision = strings.TrimSpace(spec.BlueprintRevision)
 	spec.BaseSHA = strings.TrimSpace(spec.BaseSHA)
+	spec.BaseResultID = strings.TrimSpace(spec.BaseResultID)
 	spec.Charter = normalizeCharter(spec.Charter)
 	spec.Criteria = trimStringSlice(spec.Criteria)
 	spec.Files = trimStringSlice(spec.Files)

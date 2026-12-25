@@ -222,6 +222,9 @@ func TestWorktreeChatWorker_RealPath(t *testing.T) {
 	t.Run("round3_unlanded_then_zero_edit_then_switch_refuses", testWorktreeChatRound3UnlandedThenZeroEditThenSwitchRefuses)
 	t.Run("round3_rejected_then_reset_zero_edit_then_switch_runs_in_B", testWorktreeChatRound3RejectedThenResetZeroEditThenSwitchRunsInB)
 	t.Run("damaged_lane_metadata_refuses_with_actionable_code", testWorktreeChatDamagedLaneMetadataRefuses)
+	t.Run("stacked_worker_round1_rejected_round2_keeps_base_changes", testWorktreeChatStackedRound1RejectedKeepsBaseChanges)
+	t.Run("stacked_worker_zero_edit_switch_refuses_naming_unlanded_base", testWorktreeChatStackedZeroEditSwitchRefusesUnlandedBase)
+	t.Run("stacked_worker_zero_edit_switch_after_base_landed_runs_in_B", testWorktreeChatStackedZeroEditSwitchAfterBaseLandedRunsInB)
 	t.Run("stacked_child_with_open_parent_validates_parent_folder", testWorktreeChatStackedOpenParentValidatesParentFolder)
 }
 
@@ -1104,5 +1107,106 @@ func testWorktreeChatDamagedLaneMetadataRefuses(t *testing.T) {
 	reason, _ := rej.Data["reason"].(string)
 	if !strings.Contains(reason, "start a new worker") {
 		t.Errorf("damaged lane reject reason = %q, want guidance to start a new worker", reason)
+	}
+}
+
+func (f *worktreeChatWorkerFixture) spawnBaseResult(t *testing.T, tag string) string {
+	t.Helper()
+	_, effBase, err := f.runTool(t, "task", "call-base-"+tag, map[string]any{
+		"agent_type": "implementer",
+		"name":       "base-" + tag,
+		"scope":      map[string]any{"mode": "write"},
+		"brief":      worktreeBrief("create base-only.txt"),
+	})
+	testutil.FailErr(t, "spawn base", err)
+	cBase := f.claimNextAndBranch(t, effBase.Dispatch.WorkerID)
+	testutil.FailErr(t, "write base-only.txt", os.WriteFile(filepath.Join(cBase.WorkspaceRoot, "base-only.txt"), []byte("from-base\n"), 0o644))
+	return f.completeAndHandle(t, cBase)
+}
+
+func testWorktreeChatStackedRound1RejectedKeepsBaseChanges(t *testing.T) {
+	f := newWorktreeChatWorkerFixture(t, false)
+	baseHandle := f.spawnBaseResult(t, "rej")
+
+	_, eff1, err := f.runTool(t, "task", "call-srej-r1", map[string]any{
+		"agent_type": "implementer",
+		"name":       "stacked-rej",
+		"scope":      map[string]any{"mode": "write", "base_overlay_id": baseHandle},
+		"brief":      worktreeBrief("round 1 on base"),
+	})
+	testutil.FailErr(t, "spawn stacked r1", err)
+	c1 := f.claimNextAndBranch(t, eff1.Dispatch.WorkerID)
+	testutil.FailErr(t, "write child-r1.txt", os.WriteFile(filepath.Join(c1.WorkspaceRoot, "child-r1.txt"), []byte("bad\n"), 0o644))
+	h1 := f.completeAndHandle(t, c1)
+	if _, _, rejErr := f.runTool(t, "reject_overlay", "call-srej-reject", map[string]any{"overlay_id": h1, "reason": "retry"}); rejErr != nil {
+		t.Fatalf("reject_overlay stacked r1 failed: %v", rejErr)
+	}
+
+	eff2, err := f.instructWorker(t, "stacked-rej", 1, "call-srej-r2", "retry on top of base")
+	testutil.FailErr(t, "instruct stacked r2", err)
+	c2 := f.claimNextAndBranch(t, eff2.Dispatch.WorkerID)
+	if !fileExists(filepath.Join(c2.WorkspaceRoot, "base-only.txt")) {
+		t.Errorf("round 2 after rejection lost base-only.txt (root=%s)", c2.WorkspaceRoot)
+	}
+	if fileExists(filepath.Join(c2.WorkspaceRoot, "child-r1.txt")) {
+		t.Errorf("round 2 after rejection kept rejected child-r1.txt")
+	}
+}
+
+func testWorktreeChatStackedZeroEditSwitchRefusesUnlandedBase(t *testing.T) {
+	f := newWorktreeChatWorkerFixture(t, false)
+	baseHandle := f.spawnBaseResult(t, "unlanded")
+
+	_, eff1, err := f.runTool(t, "task", "call-sun-r1", map[string]any{
+		"agent_type": "implementer",
+		"name":       "stacked-unlanded",
+		"scope":      map[string]any{"mode": "write", "base_overlay_id": baseHandle},
+		"brief":      worktreeBrief("zero-edit round 1 on unlanded base"),
+	})
+	testutil.FailErr(t, "spawn stacked r1", err)
+	c1 := f.claimNextAndBranch(t, eff1.Dispatch.WorkerID)
+	_ = f.completeAndHandle(t, c1)
+
+	_ = f.switchChatToWorktreeB(t, "sun")
+	_, instrErr := f.instructWorker(t, "stacked-unlanded", 1, "call-sun-r2", "try round 2 in B")
+	rej := requireWorktreeRejectCode(t, instrErr, policycode.WorkerLaneWorkspaceMismatch)
+	reason, _ := rej.Data["reason"].(string)
+	if !strings.Contains(reason, baseHandle) {
+		t.Errorf("reject reason = %q, want unlanded base handle %q", reason, baseHandle)
+	}
+}
+
+func testWorktreeChatStackedZeroEditSwitchAfterBaseLandedRunsInB(t *testing.T) {
+	f := newWorktreeChatWorkerFixture(t, false)
+	baseHandle := f.spawnBaseResult(t, "landed")
+
+	_, eff1, err := f.runTool(t, "task", "call-slan-r1", map[string]any{
+		"agent_type": "implementer",
+		"name":       "stacked-landed",
+		"scope":      map[string]any{"mode": "write", "base_overlay_id": baseHandle},
+		"brief":      worktreeBrief("zero-edit round 1 before base lands"),
+	})
+	testutil.FailErr(t, "spawn stacked r1", err)
+	c1 := f.claimNextAndBranch(t, eff1.Dispatch.WorkerID)
+	_ = f.completeAndHandle(t, c1)
+
+	if _, _, promErr := f.runTool(t, "promote_overlay", "call-slan-base-prom", map[string]any{"overlay_id": baseHandle}); promErr != nil {
+		t.Fatalf("promote base failed: %v", promErr)
+	}
+
+	wtB := f.switchChatToWorktreeB(t, "slan")
+	eff2, err := f.instructWorker(t, "stacked-landed", 1, "call-slan-r2", "write in B after base landed")
+	testutil.FailErr(t, "instruct stacked r2 in B", err)
+	c2 := f.claimNextAndBranch(t, eff2.Dispatch.WorkerID)
+	if !fileExists(filepath.Join(c2.WorkspaceRoot, "wt-b-only.txt")) {
+		t.Errorf("round 2 did NOT see wt-b-only.txt from worktree B (root=%s)", c2.WorkspaceRoot)
+	}
+	testutil.FailErr(t, "write stacked-b.txt", os.WriteFile(filepath.Join(c2.WorkspaceRoot, "stacked-b.txt"), []byte("in-B\n"), 0o644))
+	h2 := f.completeAndHandle(t, c2)
+	if _, _, promErr := f.runTool(t, "promote_overlay", "call-slan-r2-prom", map[string]any{"overlay_id": h2}); promErr != nil {
+		t.Fatalf("promote stacked r2 failed: %v", promErr)
+	}
+	if !fileExists(filepath.Join(wtB, "stacked-b.txt")) {
+		t.Errorf("stacked-b.txt did NOT land in worktree B %s", wtB)
 	}
 }

@@ -85,13 +85,18 @@ func CanonicalRootPath(p string) string {
 	return clean
 }
 
-func workspaceMismatchForRoots(laneRoots, requested []projectroot.RootRef) *WorkspaceMismatchError {
+func workspaceMismatchForFacts(laneRoots, requested []projectroot.RootRef, facts Facts) *WorkspaceMismatchError {
 	lanePath, laneLabel := FirstNonOutsideRoot(laneRoots)
 	reqPath, _ := FirstNonOutsideRoot(requested)
+	baseID := ""
+	if facts.HasUnlandedBase() {
+		baseID = facts.BaseResultID
+	}
 	return &WorkspaceMismatchError{
 		LanePath:      lanePath,
 		LaneLabel:     laneLabel,
 		RequestedPath: reqPath,
+		BaseResultID:  baseID,
 	}
 }
 

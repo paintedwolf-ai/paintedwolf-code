@@ -94,9 +94,16 @@ func TestFactsAfterALandingThatRefreshed(t *testing.T) {
 	if sel := workerlane.Select(got); sel.Action != workerlane.ActionKeep {
 		t.Fatalf("a refreshed lane was refreshed again: %+v", sel)
 	}
-	stacked := f.facts(t, fakeState{}, workerlane.Assignment{Write: true, BaseResultID: "result-1"})
-	if stacked.BaseCheckpoint != "cp-job-1" {
-		t.Fatalf("stacked start = %+v", stacked)
+	// A stacked worker records its base in worker_dependencies; once the base
+	// has landed, FactsFor sees BaseChange=ChangeLanded and leaves BaseCheckpoint empty.
+	stackedWorker, err := f.records.CreateWorker(t.Context(), f.actor, workerrecords.Op{ID: "create-stacked"}, workerrecords.WorkerSpec{
+		Name: "stacked", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, BaseResultID: "result-1",
+	})
+	testutil.FailErr(t, "create stacked worker", err)
+	stacked, err := f.lanes.FactsFor(t.Context(), fakeState{}, fakeCheckpoints{"cp-job-1": true}, f.actor, stackedWorker.WorkerID, workerlane.Assignment{Write: true})
+	testutil.FailErr(t, "stacked facts", err)
+	if stacked.BaseResultID != "result-1" || stacked.BaseChange != workerlane.ChangeLanded || stacked.BaseCheckpoint != "" || stacked.HasUnlandedBase() {
+		t.Fatalf("stacked after landed base = %+v", stacked)
 	}
 }
 

@@ -39,12 +39,16 @@ type WorkspaceMismatchError struct {
 	LanePath      string
 	LaneLabel     string
 	RequestedPath string
+	BaseResultID  string
 	Err           error
 }
 
 func (e *WorkspaceMismatchError) Error() string {
 	if e.Err != nil {
 		return fmt.Sprintf("lane %q workspace metadata unreadable: %v", e.LanePath, e.Err)
+	}
+	if e.BaseResultID != "" {
+		return fmt.Sprintf("lane belongs to %q (builds on unlanded base result %q), requested workspace is %q", e.LanePath, e.BaseResultID, e.RequestedPath)
 	}
 	if e.RequestedPath != "" {
 		return fmt.Sprintf("lane belongs to %q, requested workspace is %q", e.LanePath, e.RequestedPath)
@@ -152,12 +156,12 @@ func (s *Service) Admit(ctx context.Context, req Request) (Binding, error) {
 				req.Facts.LastResultID = ""
 				return s.switchLane(ctx, req, Selection{Action: ActionRefresh})
 			}
-			return Binding{}, workspaceMismatchForRoots(laneRoots, req.Roots)
+			return Binding{}, workspaceMismatchForFacts(laneRoots, req.Roots, req.Facts)
 		}
 		current.Action = ActionKeep
 		return current, nil
 	case ActionReset:
-		if sel.FromCheckpoint != "" {
+		if req.Facts.HoldsOpenWork() {
 			current, ok, err := s.current(ctx, req.Actor, req.WorkerID)
 			if err != nil {
 				return Binding{}, err
@@ -168,7 +172,7 @@ func (s *Service) Admit(ctx context.Context, req Request) (Binding, error) {
 					return Binding{}, workspaceMismatchForReadErr(current.Root, req.Roots, err)
 				}
 				if !matched {
-					return Binding{}, workspaceMismatchForRoots(laneRoots, req.Roots)
+					return Binding{}, workspaceMismatchForFacts(laneRoots, req.Roots, req.Facts)
 				}
 			}
 		}
@@ -319,5 +323,5 @@ func (s *Service) CheckNextRoundWorkspace(
 	if !facts.HoldsOpenWork() {
 		return nil
 	}
-	return workspaceMismatchForRoots(laneRoots, requested)
+	return workspaceMismatchForFacts(laneRoots, requested, facts)
 }

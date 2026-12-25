@@ -3,6 +3,7 @@ package workerlane
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/workerrecords"
 )
@@ -23,8 +24,6 @@ type Assignment struct {
 	// Reviewer binds the round to the sealed result SubjectResultID names.
 	Reviewer        bool
 	SubjectResultID string
-	// BaseResultID names the earlier result a stacked worker starts on.
-	BaseResultID string
 }
 
 // FactsFor gathers the admission facts for a worker's next round.
@@ -40,12 +39,8 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 		}
 		f.SubjectCheckpoint = h.CheckpointID
 	}
-	if a.BaseResultID != "" {
-		h, err := s.Handle(ctx, checkpoints, actor, a.BaseResultID)
-		if err != nil {
-			return Facts{}, err
-		}
-		f.BaseCheckpoint = h.CheckpointID
+	if err := s.loadBaseFacts(ctx, checkpoints, actor, workerID, &f); err != nil {
+		return Facts{}, err
 	}
 	prep, hasLane, err := s.records.LatestPreparation(ctx, actor, workerID)
 	if err != nil {
@@ -138,4 +133,57 @@ func (s *Service) changeStates(ctx context.Context, actor workerrecords.Actor, w
 		out[d.ResultID] = d.ChangeState
 	}
 	return out, nil
+}
+
+// loadBaseFacts reads the worker's recorded base result from worker_dependencies.
+// A base that has already landed or been rejected leaves BaseCheckpoint empty so
+// resets and folder switches follow current source; an unsettled base keeps its
+// checkpoint and counts as open work.
+func (s *Service) loadBaseFacts(ctx context.Context, checkpoints Checkpoints, actor workerrecords.Actor, workerID string, f *Facts) error {
+	deps, err := s.records.Dependencies(ctx, actor, workerID)
+	if err != nil {
+		return err
+	}
+	baseResultID := ""
+	for _, d := range deps {
+		if id := strings.TrimSpace(d.BaseResultID); id != "" {
+			baseResultID = id
+			break
+		}
+	}
+	if baseResultID == "" {
+		return nil
+	}
+	f.BaseResultID = baseResultID
+	ref, err := s.records.Result(ctx, actor, baseResultID)
+	if err != nil {
+		return err
+	}
+	baseChanges, err := s.changeStates(ctx, actor, ref.WorkerID)
+	if err != nil {
+		return err
+	}
+	f.BaseChange = ChangeState(baseChanges[baseResultID])
+	if !f.BaseChange.IsUnsettled() {
+		return nil
+	}
+	if checkpoints != nil {
+		h, err := s.Handle(ctx, checkpoints, actor, baseResultID)
+		if err != nil {
+			return err
+		}
+		f.BaseCheckpoint = h.CheckpointID
+		return nil
+	}
+	rounds, err := s.records.Rounds(ctx, actor, ref.WorkerID)
+	if err != nil {
+		return err
+	}
+	for _, r := range rounds {
+		if r.JobID == ref.JobID {
+			f.BaseCheckpoint = r.CheckpointID
+			return nil
+		}
+	}
+	return nil
 }

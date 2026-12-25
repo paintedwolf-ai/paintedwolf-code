@@ -369,6 +369,10 @@ func workerToolReject(tool, worker, agent string, err error, handle ...string) e
 		switch {
 		case mismatch.Err != nil:
 			reason = fmt.Sprintf("lane workspace metadata could not be read (%v); start a new worker to continue", mismatch.Err)
+		case mismatch.BaseResultID != "" && mismatch.RequestedPath != "":
+			reason = fmt.Sprintf("worker builds on unlanded base result %q while chat now uses %q", mismatch.BaseResultID, mismatch.RequestedPath)
+		case mismatch.BaseResultID != "":
+			reason = fmt.Sprintf("worker builds on unlanded base result %q", mismatch.BaseResultID)
 		case mismatch.RequestedPath != "":
 			reason = fmt.Sprintf("chat now uses %q", mismatch.RequestedPath)
 		}
