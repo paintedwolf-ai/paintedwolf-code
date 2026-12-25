@@ -29,16 +29,11 @@ type CopyTreeRecorder struct {
 	OnFileDone    func(rel, sha256Hex string, size int64) error
 }
 
-// CopyTreeExact copies one complete tree without pruning or deleting the source.
-// The destination must not exist.
-func CopyTreeExact(ctx context.Context, source, destination string) error {
-	return CopyTreeExactRecorded(ctx, source, destination, nil)
-}
-
-// CopyTreeExactRecorded copies one complete tree without pruning or deleting
-// the source, notifying rec as entries are written. On error it leaves
-// destination in place rather than removing files that may have appeared there.
-func CopyTreeExactRecorded(ctx context.Context, source, destination string, rec *CopyTreeRecorder) error {
+// CopyTreeExact copies one complete tree without pruning or deleting the
+// source, notifying rec (when non-nil) as entries are written. On error it
+// leaves destination in place rather than removing files that may have
+// appeared there.
+func CopyTreeExact(ctx context.Context, source, destination string, rec *CopyTreeRecorder) error {
 	if _, err := os.Lstat(destination); err == nil {
 		return fmt.Errorf("destination already exists: %s", destination)
 	} else if !os.IsNotExist(err) {
