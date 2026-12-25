@@ -70,8 +70,8 @@ func TestOwedListPerRowWorkerStandings(t *testing.T) {
 	database := testdbfixture.Open(t, "owed_worker_standings.db")
 	testdbseed.InsertSession(t, database, "session", testdbseed.DefaultProjectID)
 	_, err := database.ExecContext(ctx, `
-		INSERT INTO sessions (id, project_id, owner_person_id, posture, status, created_at, activity_at, updated_at, parent_session_id, root_session_id, mode)
-		SELECT 'child-1', project_id, owner_person_id, posture, 'idle', created_at, activity_at, updated_at, id, id, mode
+		INSERT INTO sessions (id, project_id, owner_person_id, posture, status, created_at, activity_at, updated_at, parent_session_id, root_session_id, mode, started)
+		SELECT 'child-1', project_id, owner_person_id, posture, 'idle', created_at, activity_at, updated_at, id, id, NULL, 0
 		FROM sessions WHERE id = 'session'`)
 	testutil.FailErr(t, "insert child session", err)
 	testdbseed.InsertWorkerJob(t, database, "job-good", "child-1")
