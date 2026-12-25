@@ -5,6 +5,7 @@ import type {
   ApprovalRuleScope,
   DetectionPackRejectCode,
 } from "../../api/types.ts";
+import { DETECTION_PACK_REJECT_CODE } from "../../api/vocab.generated.ts";
 
 /** Per-action consequence copy lives in the registry. */
 
@@ -36,10 +37,6 @@ export const APPROVAL_POSTURE_CARDS: readonly PostureCard[] = [
 ] as const;
 
 export type ApprovalsSettingsTab = "ask" | "saved" | "detections";
-
-const DETECTION_PACK_REJECT_CODE = {
-  PROJECT_UNREADABLE: "project_unreadable",
-} as const satisfies Record<string, DetectionPackRejectCode>;
 
 const DETECTION_PACK_REJECT_REASON = {
   project_unknown_id: "No pack with this id is installed on this device.",
