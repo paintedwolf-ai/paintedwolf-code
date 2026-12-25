@@ -13,8 +13,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// interruptedRequest stores a request that a stopped host left unfinished.
-func interruptedRequest(t *testing.T) (*db.Store, Request) {
+// unfinishedRequest stores a request whose host stopped before it did the work.
+func unfinishedRequest(t *testing.T) (*db.Store, Request) {
 	t.Helper()
 	database := testdbfixture.Open(t, "operations.db")
 	testdbseed.InsertProject(t, database, "project")
@@ -22,16 +22,13 @@ func interruptedRequest(t *testing.T) (*db.Store, Request) {
 	testutil.FailErr(t, "read owner", database.QueryRowContext(t.Context(), `SELECT id FROM people WHERE role='owner'`).Scan(&request.PersonID))
 	_, _, err := NewService(NewStore(database)).Admit(t.Context(), request, false)
 	testutil.FailErr(t, "admit", err)
-	testutil.FailErr(t, "stop the host", NewService(NewStore(database)).Recover(t.Context(), func(context.Context, Request) (Outcome, bool, error) {
-		return Outcome{}, false, nil
-	}))
 	return database, request
 }
 
 // Recovery settles a request as it read it. One that was retried in the
 // meantime belongs to the retry, whose result is the one that is kept.
 func TestRecoveryLeavesARetriedRequestToTheRetry(t *testing.T) {
-	database, request := interruptedRequest(t)
+	database, request := unfinishedRequest(t)
 	retrying := NewService(NewStore(database))
 	var run *Run
 	testutil.FailErr(t, "recover", NewStore(database).Recover(t.Context(), func(context.Context, Request) (Outcome, bool, error) {
@@ -73,7 +70,7 @@ func (h *beforeChange) ExecContext(ctx context.Context, query string, args ...an
 // Of two retries of one request only one does the work. The other is told how
 // the request stands.
 func TestOneRetryOfARequestDoesTheWork(t *testing.T) {
-	database, request := interruptedRequest(t)
+	database, request := unfinishedRequest(t)
 	first := NewService(NewStore(database))
 	handle := &beforeChange{Handle: database, run: func() {
 		_, created, err := first.Admit(t.Context(), request, true)
