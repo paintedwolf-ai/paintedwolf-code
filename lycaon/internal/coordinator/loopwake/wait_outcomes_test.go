@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -270,7 +271,9 @@ func (f *endingFixture) takeUp() {
 		f.stop = stop
 		f.visible.Store(0)
 		f.start()
-		f.loop.Subscriptions.SetLostProgramResult(func(ctx context.Context, _, _ string) (string, error) { return endingResult, f.ask(ctx) })
+		f.loop.Subscriptions.SetLostProgramResult(func(ctx context.Context, _, _ string) (tools.ProgramReceipt, error) {
+			return tools.ProgramReceipt{State: api.CommandProgramStateCompleted, Result: endingResult}, f.ask(ctx)
+		})
 		if f.probed {
 			f.loop.Subscriptions.SetClock(hurriedClock{commandprogram.SystemClock()})
 		}

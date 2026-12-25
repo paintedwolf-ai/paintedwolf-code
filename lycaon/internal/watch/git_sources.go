@@ -132,7 +132,7 @@ func markSourceWatchUnavailable(s *Store, ctx context.Context, reg Registration)
 func reconcileSourceWatch(s *Store, ctx context.Context, reg Registration) (bool, error) {
 	changed := false
 	for altIdx, cond := range reg.Conditions {
-		if ok, err := authorizeSourceRead(ctx, s, reg); !ok || err != nil {
+		if ok, err := authorizeSourceRead(ctx, s, reg.restsOn(cond.Kind)); !ok || err != nil {
 			return true, err
 		}
 
@@ -173,7 +173,7 @@ func reconcileGitRefAlternative(s *Store, ctx context.Context, reg Registration,
 	if err != nil {
 		return true, markSourceWatchUnavailable(s, ctx, reg)
 	}
-	if ok, err := authorizeSourceRead(ctx, s, reg); !ok || err != nil {
+	if ok, err := authorizeSourceRead(ctx, s, reg.restsOn(cond.Kind)); !ok || err != nil {
 		return true, err
 	}
 	curState := formatGitRefState(oid, exists)

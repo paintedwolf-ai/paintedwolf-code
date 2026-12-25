@@ -41,7 +41,7 @@ type WaitSubscriptions struct {
 	// parkedPrograms holds each session's parked command call.
 	parkedPrograms    sync.Map
 	endings           waitEndings
-	lostProgramResult func(ctx context.Context, sessionID, programID string) (string, error)
+	lostProgramResult func(ctx context.Context, sessionID, programID string) (tools.ProgramReceipt, error)
 	Nudges            *Nudges
 	Facts             *SessionFacts
 	Deliveries        *WaitDeliveries

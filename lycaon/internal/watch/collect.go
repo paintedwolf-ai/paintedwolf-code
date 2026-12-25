@@ -47,6 +47,9 @@ func redactRecordedMatch(m RecordedMatch, watchID string, reason AuthorityReason
 		raw = []byte(`{"outcome":"redacted","restricted":true}`)
 	}
 	m.Outcome = string(awaitstore.OutcomeRevoked)
+	if reason == AuthorityReasonSourceUnchecked {
+		m.Outcome = string(awaitstore.OutcomeUnavailable)
+	}
 	m.Restricted = true
 	m.RetainedRef = ref
 	m.Evidence = raw
@@ -119,15 +122,20 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, destination
 		if len(pending) == 0 {
 			continue
 		}
-		allowed, revokeReason, err := checkWatchAuthority(s, ctx, reg)
-		if err != nil {
-			return CollectedBatch{}, false, err
-		}
-		if allowed && overflow != nil && reg.Lifecycle.Overflow != nil {
+		may := matchAuthority(ctx, s, reg)
+		if overflow != nil && reg.Lifecycle.Overflow != nil {
 			continue
 		}
 		tookFromWatch := false
 		for _, m := range pending {
+			// What cannot be checked now stays pending and holds back nothing else.
+			answer := may(m.SourceKind)
+			if errors.Is(answer.err, ErrSourceUnchecked) {
+				continue
+			}
+			if answer.err != nil {
+				return CollectedBatch{}, false, answer.err
+			}
 			hasClaim, alreadyAdmitted, existingReceipt, err := presentationClaimStateTx(ctx, tx, owner, m.OccurrenceID)
 			if err != nil {
 				return CollectedBatch{}, false, err
@@ -141,8 +149,8 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, destination
 			}
 			m.Handle = reg.Handle
 			m.SharedPresentation = hasClaim
-			if !allowed || m.Restricted {
-				m = redactRecordedMatch(m, reg.WatchID, revokeReason)
+			if !answer.allowed || m.Restricted {
+				m = redactRecordedMatch(m, reg.WatchID, answer.reason)
 			}
 			entryBytes := len(m.Evidence) + 64
 			if len(claimed) > 0 && usedBytes+entryBytes > MaxBatchBytes {
@@ -154,11 +162,15 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, destination
 			tookFromWatch = true
 		}
 		if tookFromWatch {
-			if allowed && reg.Lifecycle.Overflow != nil {
-				overflow = reg.Lifecycle.Overflow
+			if reg.Lifecycle.Overflow != nil {
+				if allowed, _, err := everyCondition(reg, may); err != nil {
+					return CollectedBatch{}, false, err
+				} else if allowed {
+					overflow = reg.Lifecycle.Overflow
+				}
 			}
 			watchIDs = append(watchIDs, reg.WatchID)
-			if ds := extractDecisionStatusMap(reg.Cursors); allowed && len(ds) > 0 {
+			if ds := extractDecisionStatusMap(reg.Cursors); len(ds) > 0 && may("").allowed {
 				if decisionStatus == nil {
 					decisionStatus = make(map[string]map[string]string)
 				}

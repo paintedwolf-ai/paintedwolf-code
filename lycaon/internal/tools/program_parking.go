@@ -23,9 +23,16 @@ var ErrParkUnavailable = errors.New("session cannot park another call")
 // it; the program runs on in the foreground.
 var ErrWaitEnded = errors.New("program wait ended before it parked")
 
-// ErrProgramUnreported means a program's receipts were read and hold no result.
-// Reading them again gives the same answer.
-var ErrProgramUnreported = errors.New("program receipts hold no result")
+// ErrProgramUnreported means a program has no receipts. Reading them again
+// gives the same answer.
+var ErrProgramUnreported = errors.New("program has no receipts")
+
+// ProgramReceipt is how a program ended. The zero value says that it is not known.
+type ProgramReceipt struct {
+	State api.CommandProgramState
+	// Result is empty for a completed program whose output is not published yet.
+	Result string
+}
 
 // ProgramPark is one waiting program to park.
 type ProgramPark struct {
@@ -35,9 +42,9 @@ type ProgramPark struct {
 	// Claim takes the park if the program still waits where it asked to park.
 	// The park arms nothing once Claim refuses.
 	Claim func() bool
-	// Interrupt stops the program at its waiting statement and returns its
-	// result, interrupted or, when it ended first, complete.
-	Interrupt func(context.Context) string
+	// Interrupt stops the program at its waiting statement and returns how it
+	// ended: interrupted or, when it ended first, complete.
+	Interrupt func(context.Context) ProgramReceipt
 }
 
 // ParkedProgram is the lease a parked program resumes its turn through.

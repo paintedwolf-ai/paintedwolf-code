@@ -20,10 +20,10 @@ type waitEnding struct {
 	lease  awaitstore.Lease
 	status string
 	winner awaitstore.Condition
-	// report reads what the winner reports, if that is not known yet.
-	report func(ctx context.Context) (string, error)
-	// unread holds once report has failed. The next pass reads it once more and
-	// then ends the wait without it.
+	// read, if set, reads the winner; until then winner says that it is not known.
+	read func(ctx context.Context) (awaitstore.Condition, error)
+	// unread holds once read has failed. The next pass reads once more and then
+	// ends the wait with the winner it has.
 	unread bool
 	// guard refuses the ending once the session's workers have moved on from
 	// the state it was read from.
@@ -196,11 +196,11 @@ func (l *WaitSubscriptions) recordEnding(ctx context.Context, ending *waitEnding
 			ending.status = "interrupted"
 		}
 	}
-	if ending.report != nil {
-		report, err := ending.report(ctx)
+	if ending.read != nil {
+		winner, err := ending.read(ctx)
 		switch {
 		case err == nil:
-			ending.winner.Report, ending.report = report, nil
+			ending.winner, ending.read = winner, nil
 		case !pass || !ending.unread:
 			ending.unread = true
 			return waitAnswer{lease: lease}, err

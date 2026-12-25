@@ -267,17 +267,21 @@ func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID s
 		if len(pending) == 0 {
 			continue
 		}
-		if allowed, _, err := checkWatchAuthority(s, ctx, reg); err != nil {
-			return CollectedBatch{}, false, err
-		} else if !allowed {
-			continue
-		}
+		may := matchAuthority(ctx, s, reg)
 		if overflow != nil && reg.Lifecycle.Overflow != nil {
 			continue
 		}
 		took := false
 		for _, m := range pending {
 			if m.Restricted {
+				continue
+			}
+			// What cannot be checked now stays pending and holds back nothing else.
+			answer := may(m.SourceKind)
+			if answer.err != nil && !errors.Is(answer.err, ErrSourceUnchecked) {
+				return CollectedBatch{}, false, answer.err
+			}
+			if !answer.allowed || answer.err != nil {
 				continue
 			}
 			hasClaim, alreadyAdmitted, existingReceipt, err := presentationClaimStateTx(ctx, tx, owner, m.OccurrenceID)
@@ -303,7 +307,11 @@ func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID s
 		}
 		if took {
 			if reg.Lifecycle.Overflow != nil {
-				overflow = reg.Lifecycle.Overflow
+				if allowed, _, err := everyCondition(reg, may); err != nil {
+					return CollectedBatch{}, false, err
+				} else if allowed {
+					overflow = reg.Lifecycle.Overflow
+				}
 			}
 			watchIDs = append(watchIDs, reg.WatchID)
 		}

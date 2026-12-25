@@ -5,6 +5,7 @@ package watch
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"testing"
 
@@ -90,6 +91,47 @@ func TestAWatchReportsOnlyTheDecisionItsWorkerWaitsOn(t *testing.T) {
 				break
 			}
 		}
+	}
+}
+
+// A question that is answered while a watch's grants are checked is not
+// recorded, and the one asked after it is.
+func TestAnAnswerDuringTheCheckOfAWatchLeavesNothingToTell(t *testing.T) {
+	for _, askedAgain := range []bool{false, true} {
+		t.Run(fmt.Sprintf("asked again=%t", askedAgain), func(t *testing.T) {
+			database := testdbfixture.Open(t, "decisions.db")
+			testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
+			var meanwhile func()
+			store := NewStore(database, nil, func(context.Context, Registration) (bool, AuthorityReason, error) {
+				if happens := meanwhile; happens != nil {
+					meanwhile = nil
+					happens()
+				}
+				return true, "", nil
+			})
+			owner := SessionOwner("parent")
+			owner.ProjectID = testdbseed.DefaultProjectID
+			watched, err := store.Register(t.Context(), RegisterRequest{
+				Owner: owner, Repeat: true, Conditions: []awaitstore.Condition{{Kind: "worker_decision_needed", Handles: []string{"builder"}}},
+			})
+			testutil.FailErr(t, "register the watch", err)
+			question := api.WorkerDecisionRequest{Question: "asks", Options: []string{"yes", "no"}}
+			child := storeDecision(t, store, "parent", "builder", "job", question)
+			want := map[string]int{}
+			meanwhile = func() {
+				testutil.FailErr(t, "answer", sessiondecisions.NewSQL(database).Clear(t.Context(), child))
+				if askedAgain {
+					storeDecision(t, store, "parent", "builder", "job", question)
+					want[askedOccurrence(t, store, "parent", "job")] = 1
+				}
+			}
+			for range 2 {
+				testutil.FailErr(t, "tell the watches", store.RecordWorkerDecisions(t.Context(), child))
+			}
+			if taken := takenOccurrences(t, database, watched.Handle, "parent"); meanwhile != nil || !maps.Equal(taken, want) {
+				t.Fatalf("the watch took %v, want %v", taken, want)
+			}
+		})
 	}
 }
 

@@ -371,9 +371,9 @@ func TestProgramReceiptResultReportsALostProgram(t *testing.T) {
 	}
 	content, err := f.Runtime.ReceiptResult(t.Context(), f.Session, recorded.park.ProgramID)
 	testutil.FailErr(t, "report lost program", err)
-	lost := decodeOutcome(t, content)
+	lost := decodeOutcome(t, content.Result)
 	if lost.ProgramID != recorded.park.ProgramID || lost.State != "interrupted" || lost.Status != 130 || lost.StopCode != policycode.ToolOwnerInterrupted.String() {
-		t.Fatalf("lost program %s", content)
+		t.Fatalf("lost program %s", content.Result)
 	}
 	program.EndWait()
 	<-recorded.settled

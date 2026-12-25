@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -68,27 +70,35 @@ func decisionStandsTx(ctx context.Context, tx *sql.Tx, input MatchInput) (bool, 
 	return stored.occurrenceID() == input.decision.occurrenceID, nil
 }
 
-// OpenDecisions reads the decisions a coordinator's workers wait on now.
-func OpenDecisions(ctx context.Context, q db.DBTX, parentSessionID string) ([]OpenWorkerDecisionFact, error) {
+// storedDecisions reads the decisions a coordinator's workers wait on now. One
+// that does not decode still has its worker waiting, so it is told apart.
+func storedDecisions(ctx context.Context, q db.DBTX, parentSessionID string) (open, damaged []OpenWorkerDecisionFact, err error) {
 	rows, err := q.QueryContext(ctx, openDecisionsSQL, parentSessionID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	var open []OpenWorkerDecisionFact
 	for rows.Next() {
 		var fact OpenWorkerDecisionFact
 		var childSessionID, raw string
 		if err := rows.Scan(&fact.JobID, &fact.WorkerHandle, &fact.AskedAt, &childSessionID, &raw); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		if err := json.Unmarshal([]byte(raw), &fact.Request); err != nil {
-			return nil, fmt.Errorf("decode decision: %w", err)
+		if json.Unmarshal([]byte(raw), &fact.Request) != nil {
+			damaged = append(damaged, fact)
+			continue
 		}
 		fact.Request.ChildSessionID = childSessionID
 		open = append(open, fact)
 	}
-	return open, rows.Err()
+	return open, damaged, rows.Err()
+}
+
+// OpenDecisions reads the decisions a coordinator's workers wait on now. One
+// that does not decode keeps nothing from the others.
+func OpenDecisions(ctx context.Context, q db.DBTX, parentSessionID string) ([]OpenWorkerDecisionFact, error) {
+	open, _, err := storedDecisions(ctx, q, parentSessionID)
+	return open, err
 }
 
 // RecordWorkerDecisions brings the watches of a worker's coordinator in line
@@ -149,12 +159,18 @@ func closeAnsweredDecisions(ctx context.Context, s *Store, sessionID, watchID st
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	open, err := OpenDecisions(ctx, tx, sessionID)
+	open, damaged, err := storedDecisions(ctx, tx, sessionID)
 	if err != nil {
 		return err
 	}
+	for _, decision := range damaged {
+		if _, said := s.unreadable.LoadOrStore([2]string{decision.JobID, decision.AskedAt}, true); !said {
+			slog.ErrorContext(ctx, "a worker's question cannot be read and is left out until it is repaired",
+				"job_id", decision.JobID, "session_id", sessionID)
+		}
+	}
 	asking := map[string]bool{}
-	for _, decision := range open {
+	for _, decision := range slices.Concat(open, damaged) {
 		asking[nonEmptyHandle(decision.WorkerHandle, decision.JobID)] = true
 	}
 	regs, err := queryRegistrations(ctx, s, tx, `SELECT `+registrationColumns+` FROM watch_registrations
