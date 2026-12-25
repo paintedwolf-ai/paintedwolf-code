@@ -117,7 +117,7 @@ func TestStoreLifecycleParserSwitchAndDetachDrain(t *testing.T) {
 	cancel()
 	retireDone := make(chan struct{})
 	go func() {
-		mgr.ReleaseRoot(canceledCtx, rootDir)
+		testutil.FailErr(t, "release root with canceled context", mgr.ReleaseRoot(canceledCtx, rootDir))
 		close(retireDone)
 	}()
 
@@ -192,7 +192,7 @@ func TestStoreSuspendToReleaseUnlinkEscalation(t *testing.T) {
 
 	releaseDone := make(chan struct{})
 	go func() {
-		mgr.ReleaseRoot(ctx, rootDir)
+		testutil.FailErr(t, "release root during suspend", mgr.ReleaseRoot(ctx, rootDir))
 		close(releaseDone)
 	}()
 	testutil.WaitFor(t, "release escalated retireUnlink", func() bool {
@@ -718,7 +718,7 @@ func TestManagerEvictsIdleStoresAboveLimitAndReopensWarm(t *testing.T) {
 	s2, err := mgr.StoreFor("k-2", "p", "r-2", roots[2])
 	testutil.FailErr(t, "store 2", err)
 	s2File := s2.File()
-	mgr.ReleaseRoot(t.Context(), roots[2])
+	testutil.FailErr(t, "release evicted root 2", mgr.ReleaseRoot(t.Context(), roots[2]))
 	for _, suffix := range []string{"", "-wal", "-shm"} {
 		if _, statErr := os.Stat(s2File + suffix); !errors.Is(statErr, os.ErrNotExist) {
 			t.Fatalf("expected %s to be unlinked after ReleaseRoot on evicted store, stat err=%v", s2File+suffix, statErr)
