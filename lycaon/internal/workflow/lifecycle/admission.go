@@ -31,6 +31,7 @@ type Admission struct {
 	Cleanup      *Cleanup
 	Publication  Publication
 	Plans        Plans
+	Scaffold     StartScaffold
 	Approvals    Approvals
 	Phases       Phases
 	Requests     RequestAdmission
@@ -210,6 +211,12 @@ func (m *Admission) initializeWorkflowStart(
 		fixedPath := ""
 		if manifest.Blueprint != nil {
 			fixedPath = strings.TrimSpace(manifest.Blueprint.Path)
+		}
+		if !activationOnly && strings.TrimSpace(req.BlueprintPath) == "" {
+			req.BlueprintPath, err = m.Scaffold.PendingBlueprintLaunchPath(ctx, sess.ID)
+			if err != nil {
+				return nil, err
+			}
 		}
 		blueprintPath, err := m.Plans.ResolvePlanForStart(ctx, req, sess.ProjectID, fixedPath, manifest.ID, sess.ID, slashText)
 		if err != nil {

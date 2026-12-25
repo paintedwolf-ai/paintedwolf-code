@@ -322,12 +322,6 @@ func (m *Service) writeCompactionView(ctx context.Context, sess *api.Session, or
 		TokensAfter:       report.TokensAfter,
 	}
 
-	if view.Continuation == nil {
-		if prior, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID); err == nil && ok {
-			view.Continuation = prior.Continuation
-		}
-	}
-
 	if err := m.compactionStore.PutCompactionView(ctx, sess.ID, view); err != nil {
 		return err
 	}

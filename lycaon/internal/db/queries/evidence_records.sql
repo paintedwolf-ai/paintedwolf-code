@@ -6,6 +6,11 @@ FROM evidence_records
 WHERE session_id = ?
 ORDER BY ordinal ASC;
 
+-- name: GetEvidenceRecord :one
+SELECT project_id, handle, kind, shape, fidelity, source_tool, path, root_id, url, line_ranges, content_blob_sha256, truncated, survey, superseded_by
+FROM evidence_records
+WHERE session_id = ? AND handle = ?;
+
 -- name: HasUntrustedEvidence :one
 SELECT EXISTS (
     SELECT 1 FROM evidence_records

@@ -2,6 +2,7 @@ package blueprints
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"time"
 
@@ -164,18 +165,13 @@ func (m *Service) syncBlueprintTranscript(
 		return err
 	}
 	if existing, ok := findBlueprintTranscriptMessage(msgs, blueprintPath); ok {
-		if existing.Content == blueprint.Content && existing.Kind == api.MessageKindBlueprint && existing.Blueprint != nil && *existing.Blueprint == metaCopy {
-			return nil
-		}
-		patch := existing
-		patch.Content = blueprint.Content
-		patch.Blueprint = &metaCopy
-		patch.Kind = api.MessageKindBlueprint
-		if _, err := m.TranscriptStore.UpdateMessage(ctx, active.SessionID, existing.ID, patch); err != nil {
-			return err
-		}
-		m.Transcript.PublishPatch(ctx, active.SessionID, patch)
-		return nil
+		return m.changeProposal(ctx, active.SessionID, existing.ID, func(msg *api.Message) (bool, error) {
+			before := *msg
+			msg.Content = blueprint.Content
+			msg.Blueprint = &metaCopy
+			msg.Kind = api.MessageKindBlueprint
+			return !reflect.DeepEqual(before, *msg), nil
+		})
 	}
 
 	msg := api.Message{
@@ -189,4 +185,15 @@ func (m *Service) syncBlueprintTranscript(
 		CreatedAt:     time.Now().UTC(),
 	}
 	return m.Transcript.Append(ctx, active.SessionID, msg)
+}
+
+func (m *Service) changeProposal(ctx context.Context, sessionID, messageID string, change func(*api.Message) (bool, error)) error {
+	stored, changed, err := m.TranscriptStore.ChangeMessage(ctx, sessionID, messageID, change)
+	if err != nil {
+		return err
+	}
+	if changed {
+		m.Transcript.PublishPatch(ctx, sessionID, stored)
+	}
+	return nil
 }

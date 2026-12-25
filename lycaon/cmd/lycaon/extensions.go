@@ -20,7 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/theme"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -111,7 +110,7 @@ func runExtInspectCommand(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	resolvedCatalog, err := extpacks.ResolveCatalog(ctx, []string{flags.projectDir}, scan.RequirementChecker{ModuleRoot: moduleRoot, HomeDir: homeDir})
+	resolvedCatalog, err := extpacks.ResolveCatalog(ctx, []string{flags.projectDir}, requirementChecker(moduleRoot, homeDir))
 	if err != nil {
 		return err
 	}
@@ -483,7 +482,7 @@ func runExtValidate(ctx context.Context, args []string) error {
 		return err
 	}
 	resolved, err := extpacks.ResolveCatalog(ctx, []string{flags.projectDir},
-		scan.RequirementChecker{ModuleRoot: moduleRoot, HomeDir: homeDir})
+		requirementChecker(moduleRoot, homeDir))
 	if err != nil {
 		return err
 	}

@@ -6,11 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
+	"log/slog"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -21,18 +22,15 @@ type compactionProjection struct {
 }
 
 // PutCompactionView atomically publishes a fresh view and its next generation.
+// A view without a continuation keeps the stored one.
 func (s *sqlCompaction) PutCompactionView(ctx context.Context, sessionID string, view CompactionView) error {
 	if len(view.Messages) > messageview.MaxCompactionRows {
 		return fmt.Errorf("compaction projection exceeds its row budget")
 	}
-	viewJSON, err := json.Marshal(compactionProjection{Format: 1, Messages: view.Messages, Continuation: view.Continuation})
-	if err != nil {
-		return err
-	}
 	core := s.core
 	var oldRefs []messageSpillRef
 	previousGeneration := 0
-	err = updateSession(ctx, core, sessionID, func(sess *api.Session) {
+	err := updateSession(ctx, core, sessionID, func(sess *api.Session) {
 		previousGeneration = sess.CompactionGeneration
 		sess.CompactionGeneration = view.Generation
 	}, nil, func(tx *sql.Tx) error {
@@ -41,6 +39,17 @@ func (s *sqlCompaction) PutCompactionView(ctx context.Context, sessionID string,
 		}
 		qtx := core.queries.WithTx(tx)
 		if err := validateCompactionSource(ctx, qtx, sessionID, view); err != nil {
+			return err
+		}
+		if view.Continuation == nil {
+			stored, err := storedContinuation(ctx, qtx, sessionID)
+			if err != nil {
+				return err
+			}
+			view.Continuation = stored
+		}
+		viewJSON, err := json.Marshal(compactionProjection{Format: 1, Messages: view.Messages, Continuation: view.Continuation})
+		if err != nil {
 			return err
 		}
 		projectID, err := qtx.GetSessionProjectID(ctx, sessionID)
@@ -94,14 +103,14 @@ func validateCompactionSource(ctx context.Context, queries *db.Queries, sessionI
 		return errCompactionSourceChanged
 	}
 	if view.CoveredThroughOrd > 0 {
-		boundary, err := queries.GetMessageOrdAndTS(ctx, db.GetMessageOrdAndTSParams{SessionID: sessionID, ID: view.CoveredThroughID})
+		boundary, err := queries.GetMessageOrd(ctx, db.GetMessageOrdParams{SessionID: sessionID, ID: view.CoveredThroughID})
 		if db.IsNoRows(err) {
 			return errCompactionSourceChanged
 		}
 		if err != nil {
 			return err
 		}
-		if boundary.Ord != view.CoveredThroughOrd {
+		if boundary != view.CoveredThroughOrd {
 			return errCompactionSourceChanged
 		}
 	}
@@ -123,6 +132,27 @@ func (s *sqlCompaction) GetCompactionView(ctx context.Context, sessionID string)
 	return readCompactionView(ctx, s.core.queries, sessionID)
 }
 
+// storedContinuation returns the continuation of the stored view. A damaged view
+// has none, so that a fresh one can replace it.
+func storedContinuation(ctx context.Context, queries *db.Queries, sessionID string) (*messageview.Continuation, error) {
+	row, err := queries.GetCompactionView(ctx, sessionID)
+	if db.IsNoRows(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	view, ok, err := decodeCompactionView(row)
+	if err != nil {
+		slog.WarnContext(ctx, "stored compaction view is damaged; its continuation is dropped", "session_id", sessionID, "error", err)
+		return nil, nil
+	}
+	if !ok {
+		return nil, nil
+	}
+	return view.Continuation, nil
+}
+
 func readCompactionView(ctx context.Context, queries *db.Queries, sessionID string) (*CompactionView, bool, error) {
 	row, err := queries.GetCompactionView(ctx, sessionID)
 	if db.IsNoRows(err) {
@@ -131,6 +161,10 @@ func readCompactionView(ctx context.Context, queries *db.Queries, sessionID stri
 	if err != nil {
 		return nil, false, err
 	}
+	return decodeCompactionView(row)
+}
+
+func decodeCompactionView(row db.GetCompactionViewRow) (*CompactionView, bool, error) {
 	view := CompactionView{
 		Generation:        int(row.Generation),
 		CoveredThroughOrd: row.CoveredThroughOrd,
@@ -377,7 +411,7 @@ func validLeadingExchangeOpener(opener api.Message, leading []api.Message, excha
 }
 
 func readMessageByIDTx(ctx context.Context, qtx *db.Queries, sessionID, messageID string) (api.Message, error) {
-	position, err := qtx.GetMessageOrdAndTS(ctx, db.GetMessageOrdAndTSParams{
+	position, err := qtx.GetMessageOrd(ctx, db.GetMessageOrdParams{
 		SessionID: sessionID, ID: messageID,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
@@ -387,7 +421,7 @@ func readMessageByIDTx(ctx context.Context, qtx *db.Queries, sessionID, messageI
 		return api.Message{}, err
 	}
 	rows, err := qtx.ListSessionMessagesAfterOrd(ctx, db.ListSessionMessagesAfterOrdParams{
-		SessionID: sessionID, Ord: position.Ord - 1, Limit: 1,
+		SessionID: sessionID, Ord: position - 1, Limit: 1,
 	})
 	if err != nil {
 		return api.Message{}, err

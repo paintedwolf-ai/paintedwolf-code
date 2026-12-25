@@ -66,58 +66,78 @@ func (m *Service) AppendMessage(ctx context.Context, sessionID string, msg api.M
 	return rows[0], nil
 }
 
-func (m *Service) Update(ctx context.Context, sessionID, messageID string, msg api.Message) error {
-	return m.updateWithGuard(ctx, sessionID, messageID, msg, nil)
+// Update applies a patch to a stored message.
+func (m *Service) Update(ctx context.Context, sessionID, messageID string, patch api.Message) error {
+	return m.change(ctx, sessionID, messageID, applyPatch(messageID, patch), nil)
 }
 
 // PromoteIfCurrent promotes a message to the transcript only if the durable
 // worker parent generation and progress document version still match guard
 // inside the same immediate SQLite write transaction.
-func (m *Service) PromoteIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message, guard store.PromotionVersionGuard) error {
-	return m.updateWithGuard(ctx, sessionID, messageID, msg, &guard)
+func (m *Service) PromoteIfCurrent(ctx context.Context, sessionID, messageID string, patch api.Message, guard store.PromotionVersionGuard) error {
+	return m.change(ctx, sessionID, messageID, applyPatch(messageID, patch), &guard)
 }
 
-func (m *Service) updateWithGuard(ctx context.Context, sessionID, messageID string, msg api.Message, guard *store.PromotionVersionGuard) error {
+func applyPatch(messageID string, patch api.Message) store.MessageChange {
+	if patch.ID == "" {
+		patch.ID = messageID
+	}
+	return func(msg *api.Message) (bool, error) {
+		*msg = api.MergeMessagePatch(*msg, patch)
+		return true, nil
+	}
+}
+
+// change edits a stored message, screens it and tells observers. edit runs once
+// on a preview and once on the row as the write transaction reads it.
+func (m *Service) change(ctx context.Context, sessionID, messageID string, edit store.MessageChange, guard *store.PromotionVersionGuard) error {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.turnStore == nil || m.people == nil) {
 		return fmt.Errorf("session store not configured")
 	}
-	if msg.ID == "" {
-		msg.ID = messageID
-	}
-	existing, err := m.transcriptStore.GetMessage(ctx, sessionID, messageID)
-	if err != nil {
-		return err
-	}
-	merged := api.MergeMessagePatch(existing, msg)
-	if existing.Content != merged.Content || (existing.Visibility != api.MessageVisibilityTranscript && merged.Visibility == api.MessageVisibilityTranscript) {
-		if msg.NavigationRefs == nil {
-			merged.NavigationRefs = nil
-		}
-		rows := []api.Message{merged}
-		m.NavigationRefs(ctx, sessionID, rows)
-		merged = rows[0]
-	}
-	merged = m.Screen(m.SecretContext(ctx, sessionID), merged)
 	m.Streams.Flush(ctx, sessionID)
 	if m.events != nil {
 		m.events.FlushMessagePatches(ctx, sessionID)
 	}
-	if m.Outboxed() {
-		merged = m.Streams.StampMessage(sessionID, merged)
+	preview, err := m.transcriptStore.GetMessage(ctx, sessionID, messageID)
+	if err != nil {
+		return err
 	}
-	var stored api.Message
-	if guard != nil {
-		if promoter, ok := m.transcriptStore.(store.GuardedMessagePromoter); ok {
-			stored, err = promoter.PromoteMessageIfCurrent(ctx, sessionID, messageID, merged, *guard)
-		} else {
-			stored, err = m.transcriptStore.UpdateMessage(ctx, sessionID, messageID, merged)
+	previewed := preview
+	if _, err := edit(&previewed); err != nil {
+		return err
+	}
+	refs := m.changedReferences(ctx, sessionID, preview, previewed)
+	screening := m.SecretContext(ctx, sessionID)
+	write := func(msg *api.Message) (bool, error) {
+		stored := *msg
+		if changed, err := edit(msg); err != nil || !changed {
+			return false, err
 		}
+		if referencesOutdated(stored, *msg) {
+			msg.NavigationRefs = nil
+			// The references name places in the previewed text and in no other.
+			if messageNeedsNavigationRefs(*msg) && msg.Content == previewed.Content {
+				msg.NavigationRefs = refs
+			}
+		}
+		*msg = m.Screen(screening, *msg)
+		if m.Outboxed() {
+			*msg = m.Streams.StampMessage(sessionID, *msg)
+		}
+		return true, nil
+	}
+	var written api.Message
+	var changed bool
+	if guard != nil {
+		written, changed, err = m.transcriptStore.PromoteMessageIfCurrent(ctx, sessionID, messageID, write, *guard)
 	} else {
-		stored, err = m.transcriptStore.UpdateMessage(ctx, sessionID, messageID, merged)
+		written, changed, err = m.transcriptStore.ChangeMessage(ctx, sessionID, messageID, write)
 	}
 	if err != nil {
 		return err
 	}
-	m.PublishPatch(ctx, sessionID, stored)
+	if changed {
+		m.PublishPatch(ctx, sessionID, written)
+	}
 	return nil
 }

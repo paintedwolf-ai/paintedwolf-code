@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -505,7 +506,7 @@ func TestCutoffStateInvalidatesAndRebuildsAC_KV_08(t *testing.T) {
 		}
 		edited := canonical[5]
 		edited.Content = "edited observation"
-		_, err := sqlStore.Transcript.UpdateMessage(t.Context(), sess.ID, edited.ID, edited)
+		_, err := storetest.ReplaceMessage(t.Context(), sqlStore.Transcript, sess.ID, edited.ID, edited)
 		testutil.FailErr(t, "edit covered row", err)
 		if countID(loadProjected(t, svc, sess), "summary") != 0 {
 			t.Fatal("summary survived its source being replaced")

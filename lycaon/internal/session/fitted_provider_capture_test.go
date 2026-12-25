@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -274,7 +275,7 @@ func newFittedSessionHarness(t *testing.T, limits settings.SessionLimits, steps 
 	}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 	testdbseed.BindSessionWorkspace(t, sqlDB, sess.ID, dir)
-	testutil.FailErr(t, "SetAgentType", mgr.Chats.SetAgentType(t.Context(), sess.ID, orchestration.ProfileCoordinator))
+	storetest.SetAgentType(t, st, sess.ID, orchestration.ProfileCoordinator)
 	sess.AgentType = orchestration.ProfileCoordinator
 	testdbseed.InsertWorkflowRun(t, sqlDB, "run-"+sess.ID, sess.ID, testdbseed.DefaultProjectID)
 	return fittedSessionHarness{mgr: mgr, store: st, prog: prog, sess: sess, llm: client, jobs: newSettledRounds(mgr)}

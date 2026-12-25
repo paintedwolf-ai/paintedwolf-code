@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -34,7 +35,7 @@ func TestGetWorkflowRunReport_AfterDraftFinalizationPatch(t *testing.T) {
 			}},
 		},
 	})
-	_, err = h.Store.Transcript.UpdateMessage(t.Context(), run.SessionID, messageID, committed)
+	_, err = storetest.ReplaceMessage(t.Context(), h.Store.Transcript, run.SessionID, messageID, committed)
 	testutil.FailErr(t, "finalize report draft", err)
 
 	stored, err := h.Store.Transcript.GetMessage(t.Context(), run.SessionID, messageID)

@@ -96,7 +96,6 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 	}
 	afterRoots := change.After.SourceRoots()
 	s.Sessions.ProjectControl.ReassignSessionsAfterRootDetach(r.Context(), id, rootID, afterRoots)
-	s.Sessions.ProjectControl.InvalidateSessionWorkspacePaths(r.Context(), id)
 	s.Sessions.ProjectControl.EnqueueRootsChangedKick(r.Context(), id, change.Before.SourceRoots(), afterRoots)
 	if detachedPath != "" {
 		s.releaseUnattachedSourceRoots(r.Context(), []string{detachedPath})

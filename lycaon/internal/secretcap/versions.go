@@ -26,7 +26,7 @@ func (s *Service) ReplaceValue(ctx context.Context, req ReplaceValueRequest) (Me
 	s.repository.mutationMu.Lock()
 	defer s.repository.mutationMu.Unlock()
 
-	row, err := s.repository.projectRow(ctx, req.ProjectID, req.Reference)
+	row, err := s.repository.projectRow(ctx, s.repository.queries, req.ProjectID, req.Reference)
 	if err != nil {
 		return Metadata{}, err
 	}

@@ -52,6 +52,56 @@ func (q *Queries) FindSourceDeliveryHandle(ctx context.Context, arg FindSourceDe
 	return handle, err
 }
 
+const getEvidenceRecord = `-- name: GetEvidenceRecord :one
+SELECT project_id, handle, kind, shape, fidelity, source_tool, path, root_id, url, line_ranges, content_blob_sha256, truncated, survey, superseded_by
+FROM evidence_records
+WHERE session_id = ? AND handle = ?
+`
+
+type GetEvidenceRecordParams struct {
+	SessionID string `json:"session_id"`
+	Handle    string `json:"handle"`
+}
+
+type GetEvidenceRecordRow struct {
+	ProjectID         string         `json:"project_id"`
+	Handle            string         `json:"handle"`
+	Kind              string         `json:"kind"`
+	Shape             string         `json:"shape"`
+	Fidelity          string         `json:"fidelity"`
+	SourceTool        string         `json:"source_tool"`
+	Path              string         `json:"path"`
+	RootID            string         `json:"root_id"`
+	Url               string         `json:"url"`
+	LineRanges        string         `json:"line_ranges"`
+	ContentBlobSha256 string         `json:"content_blob_sha256"`
+	Truncated         int64          `json:"truncated"`
+	Survey            int64          `json:"survey"`
+	SupersededBy      sql.NullString `json:"superseded_by"`
+}
+
+func (q *Queries) GetEvidenceRecord(ctx context.Context, arg GetEvidenceRecordParams) (GetEvidenceRecordRow, error) {
+	row := q.db.QueryRowContext(ctx, getEvidenceRecord, arg.SessionID, arg.Handle)
+	var i GetEvidenceRecordRow
+	err := row.Scan(
+		&i.ProjectID,
+		&i.Handle,
+		&i.Kind,
+		&i.Shape,
+		&i.Fidelity,
+		&i.SourceTool,
+		&i.Path,
+		&i.RootID,
+		&i.Url,
+		&i.LineRanges,
+		&i.ContentBlobSha256,
+		&i.Truncated,
+		&i.Survey,
+		&i.SupersededBy,
+	)
+	return i, err
+}
+
 const hasUntrustedEvidence = `-- name: HasUntrustedEvidence :one
 SELECT EXISTS (
     SELECT 1 FROM evidence_records
