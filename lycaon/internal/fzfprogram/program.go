@@ -41,8 +41,6 @@ func run(args []string) int {
 		fmt.Print(fzfassets.FishScript())
 	case opts.Nushell:
 		fmt.Print(fzfassets.NushellScript())
-	case opts.Man:
-		fmt.Print(string(fzfassets.ManPage()))
 	case opts.Help:
 		fmt.Print(fzf.Usage)
 	case opts.Version:
