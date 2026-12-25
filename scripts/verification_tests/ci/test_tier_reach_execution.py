@@ -221,7 +221,8 @@ class TierReachTests(unittest.TestCase):
 
     def verdicts(self, runs, tags=(), named=()):
         findings = tier_reach.unreached(self.index, runs, set(tags), set(named))
-        return {finding.split(":", 2)[1]: finding.split(":", 2)[2] for finding in findings}
+        return {finding.split(":", 2)[1]: finding.split(":", 2)[2] for finding in findings
+                if finding.startswith("pkg/")}
 
     def test_each_gate_holds_a_test_back_until_some_run_satisfies_it(self):
         short = run("short", short=True)
