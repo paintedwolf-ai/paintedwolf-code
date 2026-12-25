@@ -349,3 +349,63 @@ func TestDatabaseInventoryConfirmReadVerifiesModuleManifests(t *testing.T) {
 		})
 	}
 }
+
+func TestDatabaseInventoryPartialScanConfirmsReadFiles(t *testing.T) {
+	oversized := make([]byte, graph.MaxFileBytes+1)
+	for i := range oversized {
+		oversized[i] = ' '
+	}
+
+	t.Run("late notices with oversized file keep partial result", func(t *testing.T) {
+		root := t.TempDir()
+		ctx := t.Context()
+		testutil.FailErr(t, "write small", os.WriteFile(filepath.Join(root, "a.go"), []byte("package p\n"), 0o600))
+		testutil.FailErr(t, "write huge", os.WriteFile(filepath.Join(root, "huge.go"), oversized, 0o600))
+		tc := testfixture.Context(root)
+		tc.Identity.ProjectID = "p"
+		v, _, _ := scopedSource(t, root, tc)
+		defer v.Close()
+		v.Catalog = sourcecatalog.New()
+		baseCapture := v.Capture
+		v.Capture = func(c context.Context, p string) (string, func(), error) {
+			for range 3 {
+				notifyWatcherChange(c, root)
+			}
+			return baseCapture(c, p)
+		}
+		files, err := v.Files(ctx)
+		if !errors.Is(err, graph.ErrInventoryPartial) {
+			t.Fatalf("Files() = %v, want ErrInventoryPartial", err)
+		}
+		if len(files) != 1 || files[0].Path != "a.go" {
+			t.Fatalf("files=%+v, want [a.go]", files)
+		}
+	})
+
+	t.Run("modified read file in partial project revokes", func(t *testing.T) {
+		root := t.TempDir()
+		ctx := t.Context()
+		target := filepath.Join(root, "a.go")
+		testutil.FailErr(t, "write small", os.WriteFile(target, []byte("package p\n"), 0o600))
+		testutil.FailErr(t, "write huge", os.WriteFile(filepath.Join(root, "huge.go"), oversized, 0o600))
+		tc := testfixture.Context(root)
+		tc.Identity.ProjectID = "p"
+		v, _, _ := scopedSource(t, root, tc)
+		defer v.Close()
+		v.Catalog = sourcecatalog.New()
+		baseCapture := v.Capture
+		changed := false
+		v.Capture = func(c context.Context, p string) (string, func(), error) {
+			text, release, err := baseCapture(c, p)
+			if err == nil && !changed {
+				changed = true
+				testutil.FailErr(t, "modify", os.WriteFile(target, []byte("package p // changed\n"), 0o600))
+				notifyWatcherChange(c, root, "a.go")
+			}
+			return text, release, err
+		}
+		if _, err := v.Files(ctx); !errors.Is(err, graph.ErrRevoked) {
+			t.Fatalf("Files() after modifying read file in partial project = %v, want ErrRevoked", err)
+		}
+	})
+}

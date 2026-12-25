@@ -107,15 +107,12 @@ type manifestState struct {
 // this one read must still be on disk. An unmoved change counter spares the
 // comparison where it may be trusted. A moved one says nothing about the files
 // read, because a report can arrive long after its write.
-func (v *DatabaseView) confirmRead(ctx context.Context, initial bool, selected string, added map[string]databaseCapture, moduleItem databaseCapture, manifests manifestState, partial bool) error {
+func (v *DatabaseView) confirmRead(ctx context.Context, initial bool, selected string, added map[string]databaseCapture, moduleItem databaseCapture, manifests manifestState, completeListing bool) error {
 	epoch := repochange.CurrentEpoch(v.Root.Path)
 	if epoch == v.epoch && (initial || (v.watched && repochange.Coverage(v.Root.Path).Complete)) {
 		return nil
 	}
-	if partial {
-		return graph.ErrRevoked
-	}
-	if err := v.verifyRead(ctx, selected, added, moduleItem, manifests); err != nil {
+	if err := v.verifyRead(ctx, selected, added, moduleItem, manifests, completeListing); err != nil {
 		return err
 	}
 	v.epoch = epoch
@@ -124,7 +121,7 @@ func (v *DatabaseView) confirmRead(ctx context.Context, initial bool, selected s
 
 // verifyRead compares every file, absent path and complete listing of this view
 // with the disk.
-func (v *DatabaseView) verifyRead(ctx context.Context, selected string, added map[string]databaseCapture, moduleItem databaseCapture, manifests manifestState) error {
+func (v *DatabaseView) verifyRead(ctx context.Context, selected string, added map[string]databaseCapture, moduleItem databaseCapture, manifests manifestState, completeListing bool) error {
 	currentDrafts, currentBlocked, err := v.drafts(ctx)
 	if err != nil || currentBlocked != v.blockedAtPin || !maps.Equal(currentDrafts, v.draftsAtPin) {
 		return graph.ErrRevoked
@@ -151,7 +148,7 @@ func (v *DatabaseView) verifyRead(ctx context.Context, selected string, added ma
 	if err := v.verifyAbsentPaths(root, selected, added); err != nil {
 		return err
 	}
-	if selected == "" {
+	if completeListing {
 		if err := v.verifyListings(ctx, added, manifests); err != nil {
 			return err
 		}

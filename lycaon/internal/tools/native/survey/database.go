@@ -207,7 +207,8 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 			}
 		}
 	}
-	if confirmErr := v.confirmRead(ctx, initial, selected, res.added, res.moduleItem, res.manifests, res.walkErr != nil || res.partial); confirmErr != nil {
+	completeListing := selected == "" && !res.partial && res.walkErr == nil
+	if confirmErr := v.confirmRead(ctx, initial, selected, res.added, res.moduleItem, res.manifests, completeListing); confirmErr != nil {
 		res.closeTentative()
 		return nil, confirmErr
 	}
@@ -279,7 +280,7 @@ func (v *DatabaseView) collectScan(ctx context.Context, selected string, drafts 
 		}
 		source, isNew, pinErr := v.pin(ctx, e.Path, draft, res.added)
 		if pinErr != nil {
-			if errors.Is(pinErr, graph.ErrRevoked) {
+			if errors.Is(pinErr, graph.ErrRevoked) || errors.Is(pinErr, fs.ErrNotExist) {
 				res.revoked = true
 				return sourcecatalog.WalkStop
 			}
