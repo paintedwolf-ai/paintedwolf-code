@@ -190,21 +190,11 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	workerCards := workerresults.NewCards(store.Transcript, turnTranscript, nil, turnCloseouts)
 	research := researchwarm.New(store.Sessions, gate, turnTranscript.Append)
 	turnCuration := curation.New(store.Sessions, m.Workspace, gate, namingService, research)
-	if svc != nil {
-		var policy curation.Policy
-		var providers curation.Providers
-		if svc.Policy != nil {
-			policy = svc.Policy
-		}
-		if svc.Registry != nil {
-			providers = svc.Registry
-		}
-		turnCuration.SetModelSources(policy, providers)
-	}
 	m.Coordinator.PolicyIndex = policyindex.New(store.Sessions, m.Workspace, governance.ListIndex)
 	m.SourceBriefs = sourcebrief.New(store.Transcript, store.Turns, store.Evidence, m.Workspace)
 	m.ViewContexts = viewcontext.New(store.Transcript)
 	m.Limits = sessionlimits.New(cfg, m.Workspace)
+	bindModelSources(svc, turnCuration, m.Limits)
 	turnSpend := spendguard.New(store.Sessions, m.Limits, tracker)
 	var router *llm.StaticModelRouter
 	if svc != nil {
@@ -226,17 +216,6 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	turnHistory := history.New(store.Sessions, store.Transcript, store.Compaction, gate, m.Workspace, m.Limits, router, m.Profiles.RecallAvailable)
 	m.Admission = turnadmission.New(store.Sessions, store.Submissions, gate, m.Workspace, turnTurns, queueStore)
 	m.Submissions = submissions.New(store.Sessions, store.Submissions, store.People, queueStore, gate, recovery, turnSpend, drafts, turnSubmissionState, &turnExecution.Prompt, m.Admission.RunLocked, turnTranscript.AppendContinuation, m.Admission.RoundComplete, turnTurns.HostTurnBlocked)
-	if svc != nil {
-		var policy sessionlimits.ModelPolicySource
-		var windows llm.ContextLengthLookup
-		if svc.Policy != nil {
-			policy = svc.Policy
-		}
-		if svc.Registry != nil {
-			windows = svc.Registry
-		}
-		m.Limits.SetModelSources(policy, windows)
-	}
 	captures := checkpointcontrol.NewCapture(m.Workspace.DataDir, store.Sessions, store.Checkpoints, m.Workspace)
 	m.ToolContext = toolcontext.New(store.Sessions, store.Transcript, m.Workspace, m.Limits, m.Profiles, captures, turnExecution)
 	m.ToolPolicy.SetScratchAvailable(func(ctx context.Context, sess *api.Session) bool {
@@ -314,6 +293,26 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	m.ContextPreparation = newContextPreparation(m)
 
 	return m
+}
+
+// bindModelSources gives chat curation and the session limits the service's model
+// policy and provider registry. One that the service lacks stays a nil interface.
+func bindModelSources(svc *llm.Service, curated *curation.Service, limits *sessionlimits.Service) {
+	if svc == nil {
+		return
+	}
+	var curationPolicy curation.Policy
+	var limitPolicy sessionlimits.ModelPolicySource
+	if svc.Policy != nil {
+		curationPolicy, limitPolicy = svc.Policy, svc.Policy
+	}
+	var providers curation.Providers
+	var windows llm.ContextLengthLookup
+	if svc.Registry != nil {
+		providers, windows = svc.Registry, svc.Registry
+	}
+	curated.SetModelSources(curationPolicy, providers)
+	limits.SetModelSources(limitPolicy, windows)
 }
 
 // Models binds the provider and accounting policy shared by turn and worker execution.
