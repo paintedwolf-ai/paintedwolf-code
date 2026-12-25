@@ -479,7 +479,7 @@ func TestStashPopReportsAnEntryItCouldNotDrop(t *testing.T) {
 	h.git("stash", "push", "-q", "-u")
 	entry := h.git("rev-parse", "stash@{0}")
 	testutil.FailErr(t, "lock the stash", os.WriteFile(filepath.Join(h.root, ".git", "refs", "stash.lock"), nil, 0o644))
-	h.tc.Effects.Out = &tools.InvocationOutput{}
+	h.tc.Effects.Out = &tools.ToolInvocationOut{}
 	pop := h.exec("git", "stash", "pop")
 	if pop.err != nil || pop.result.Status == 0 || pop.result.EffectCertainty != toolcontract.EffectCompleted {
 		t.Fatalf("stash pop with a locked stash: %+v %v %s", pop.result, pop.err, pop.stderr)
