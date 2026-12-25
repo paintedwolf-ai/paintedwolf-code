@@ -81,7 +81,7 @@ func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID str
 		info.PriorContinuation = effectivePriorContinuation(priorView, priorPending)
 	}
 	sc = sc.WithConfig(cfg)
-	base := api.DropDerivedMidTurnNotes(api.FilterPromptHistory(promptassembly.MarkContextPins(sess, originals, min(8192, max(256, sc.Config().HardCeilingTokens/5)))))
+	base := api.FilterSummaryHistory(promptassembly.MarkContextPins(sess, originals, min(8192, max(256, sc.Config().HardCeilingTokens/5))))
 	ctxMsgs := compaction.ContextMessagesFromAPI(base)
 	report := compaction.CompactionReport{TokensBefore: compaction.EstimateMessagesTokens(ctxMsgs)}
 

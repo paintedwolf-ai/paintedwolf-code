@@ -259,7 +259,12 @@ func FilterPromptHistory(messages []Message) []Message {
 			out = append(out, msg)
 		}
 	}
-	return EnsureToolCallGroupContiguityForPrompt(CloseToolCallGroupsForPrompt(orderDraftRecovery(dropConsumedPolicyFeedback(out))))
+	return EnsureToolCallGroupContiguityForPrompt(CloseToolCallGroupsForPrompt(orderDraftRecovery(out)))
+}
+
+// FilterSummaryHistory projects durable history for a summary that replaces it.
+func FilterSummaryHistory(messages []Message) []Message {
+	return DropDerivedMidTurnNotes(dropOutdatedGuidance(FilterPromptHistory(messages)))
 }
 
 // FilterProviderPromptHistory projects durable history for provider assembly.

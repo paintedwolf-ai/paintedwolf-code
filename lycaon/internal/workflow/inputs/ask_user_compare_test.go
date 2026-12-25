@@ -96,32 +96,9 @@ func TestAskUserComparePreference(t *testing.T) {
 		t.Fatal("last_user_ask_response latch must not be stamped")
 	}
 
-	msgs, err = fx.repositories.Transcript.GetMessages(ctx, fx.sess.ID)
-	testutil.FailErr(t, "GetMessages after", err)
-	var answered bool
-	for _, m := range msgs {
-		if m.Role != wire.MessageRoleTool || m.ToolResult == nil {
-			continue
-		}
-		if m.ToolResult.ToolCallID != "call_compare" {
-			continue
-		}
-		var got map[string]any
-		testutil.FailErr(t, "unmarshal answer", json.Unmarshal([]byte(m.Content), &got))
-		if got["status"] != "answered" || got["response"] != "B" {
-			t.Fatalf("answered body = %v", got)
-		}
-		if got["purpose"] != "compare" {
-			t.Fatalf("purpose = %v want compare", got["purpose"])
-		}
-		choices, _ := got["choices"].([]any)
-		if len(choices) != 1 || choices[0] != "B" {
-			t.Fatalf("choices = %v want [B]", got["choices"])
-		}
-		answered = true
-	}
-	if !answered {
-		t.Fatal("ask_user tool row not rewritten")
+	got := takeAnswer(t, fx.wfMgr, fx.repositories, fx.sess.ID, "call_compare")
+	if got.Response != "B" || got.Purpose != "compare" || len(got.Choices) != 1 || got.Choices[0] != "B" {
+		t.Fatalf("answered body = %+v", got)
 	}
 }
 

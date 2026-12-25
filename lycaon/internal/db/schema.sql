@@ -2943,13 +2943,16 @@ CREATE TABLE IF NOT EXISTS approval_operations (
     authority_body TEXT NOT NULL DEFAULT '' CHECK ((authority_format = '') = (authority_body = '') AND (authority_body = '' OR json_valid(authority_body)))
 ) STRICT;
 
--- Resolved checkpoint metadata awaiting its tool row.
+-- A person's decisions about a call that the model has not been given. The
+-- first goes with the call's result; a later one gets its own message.
 CREATE TABLE IF NOT EXISTS checkpoint_decision_stamps (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    checkpoint_id TEXT NOT NULL,
     tool_call_id TEXT NOT NULL,
-    decision_json TEXT NOT NULL CHECK (decision_json = '' OR json_valid(decision_json)),
+    decision_json TEXT NOT NULL CHECK (json_valid(decision_json)),
+    after_result INTEGER NOT NULL CHECK (after_result IN (0, 1)),
     created_at TEXT NOT NULL,
-    PRIMARY KEY (session_id, tool_call_id)
+    PRIMARY KEY (session_id, checkpoint_id)
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS idx_approval_operations_status

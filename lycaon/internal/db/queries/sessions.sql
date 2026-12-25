@@ -406,6 +406,18 @@ WHERE session_id = sqlc.arg(session_id) AND tool_result_call_id = sqlc.arg(tool_
 ORDER BY ord
 LIMIT 1;
 
+-- name: SessionHoldsToolCall :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM messages result
+    WHERE result.session_id = sqlc.arg(session_id) AND result.tool_result_call_id = sqlc.arg(tool_call_id)
+) OR EXISTS (
+    SELECT 1 FROM messages assistant, json_each(assistant.tool_calls_json) call
+    WHERE assistant.session_id = sqlc.arg(session_id)
+      AND assistant.role = 'assistant'
+      AND assistant.tool_calls_json <> ''
+      AND json_extract(call.value, '$.id') = sqlc.arg(tool_call_id)
+) AS INTEGER) AS held;
+
 -- name: UpsertCompactionView :exec
 INSERT INTO compaction_views (session_id, generation, view_json, covered_through_ord, covered_through_message_id, source_seq, tokens_before, tokens_after, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)

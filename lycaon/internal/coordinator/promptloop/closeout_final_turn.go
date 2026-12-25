@@ -104,7 +104,8 @@ func (l *turnCloseout) endWithClosing(
 		}
 	}
 	st.turnEndedGuidanceReject = true
-	return out, l.Nudges.closeCoordinatorDraftSlot(ctx, sessionID, st, st.draftSlotID)
+	st.closeCoordinatorDraftSlot(st.draftSlotID)
+	return out, nil
 }
 
 func (l *turnCloseout) hostClosingDraft(ctx context.Context, sessionID string, st *promptLoopTurnState) guidance.CloseoutDraft {

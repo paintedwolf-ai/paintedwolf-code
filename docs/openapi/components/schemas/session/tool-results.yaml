@@ -179,6 +179,17 @@ components:
         checkpoint_decision:
           x-go-pointer: true
           $ref: "#/components/schemas/CheckpointDecisionMeta"
+          description: The newest decision on the call.
+        further_decision:
+          type: boolean
+          description: >
+            True when checkpoint_decision came after the decision the result was
+            recorded with, or after a result recorded without one. The model reads
+            every further decision in its own person_decision message.
+        recorded_decision:
+          x-go-pointer: true
+          $ref: "#/components/schemas/CheckpointDecisionMeta"
+          description: With further_decision, the decision the result was recorded with.
         external_access:
           x-go-pointer: true
           $ref: ../external-access.yaml#/components/schemas/ExternalAccess

@@ -9,8 +9,8 @@ what: ask_user accepted a pending question during batch phase {{ paintedwolf.bat
 cause: The batch has left pre_dispatch; this does not by itself establish that a writer is running.
 why: Prefer clarifying before dispatch; mid-batch asks interrupt in-flight work more
   often than they help.
-fix: Host parks the turn after ask_user — read the answered tool result when the loop
-  wakes; prefer pre-dispatch clarify next time.
+fix: Host parks the turn after ask_user — read the message with the answer when the
+  loop wakes; prefer pre-dispatch clarify next time.
 instead: Prefer pre-dispatch clarify asks; use mid-batch ask_user only for blocking
   forks
 scenarios:
