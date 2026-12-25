@@ -273,11 +273,11 @@ func stageAndVerifyStoreRepo(ctx context.Context, checkpointID string, prefixes 
 	}
 	sort.Strings(packBases)
 	for _, base := range packBases {
-		if out, code, err := gitexec.Run(ctx, tmpRepo, []string{"verify-pack", "-v", installedPacks[base]}, gitexec.Opts{Profile: gitexec.ProfileHermetic}); err != nil || code != 0 {
+		if out, code, err := gitexec.Run(ctx, tmpRepo, []string{"--git-dir=" + tmpRepo, "verify-pack", "-v", installedPacks[base]}, gitexec.Opts{Profile: gitexec.ProfileHermetic}); err != nil || code != 0 {
 			return nil, &InvalidError{Detail: fmt.Sprintf("git pack verification failed for %s (checkpoint %s): %s", base, checkpointID, strings.TrimSpace(string(out)))}
 		}
 	}
-	if out, code, err := gitexec.Run(ctx, tmpRepo, []string{"fsck", "--full", "--no-dangling", "--strict"}, gitexec.Opts{Profile: gitexec.ProfileHermetic}); err != nil || code != 0 {
+	if out, code, err := gitexec.Run(ctx, tmpRepo, []string{"--git-dir=" + tmpRepo, "fsck", "--full", "--no-dangling", "--strict"}, gitexec.Opts{Profile: gitexec.ProfileHermetic}); err != nil || code != 0 {
 		return nil, &InvalidError{Detail: fmt.Sprintf("git fsck failed for checkpoint %s: %s", checkpointID, strings.TrimSpace(string(out)))}
 	}
 	cleanupOnErr = false
@@ -403,7 +403,7 @@ func verifyReachableOIDsInStoreRepo(ctx context.Context, s *gitClosureSession, r
 		return err
 	}
 	stdinRevs := []byte(strings.Join(unverifiedTips, "\n") + "\n")
-	out, code, err := gitexec.Run(ctx, repo.tmpRepo, []string{"rev-list", "--objects", "--stdin"}, gitexec.Opts{Profile: gitexec.ProfileHermetic, Input: stdinRevs})
+	out, code, err := gitexec.Run(ctx, repo.tmpRepo, []string{"--git-dir=" + repo.tmpRepo, "rev-list", "--objects", "--stdin"}, gitexec.Opts{Profile: gitexec.ProfileHermetic, Input: stdinRevs})
 	if err != nil || code != 0 {
 		return &InvalidError{Detail: fmt.Sprintf("git rev-list closure failed for checkpoint %s: %s", checkpointID, strings.TrimSpace(string(out)))}
 	}
@@ -558,7 +558,7 @@ func verifyGitOIDsBatchCheck(ctx context.Context, tmpRepo, checkpointID string, 
 		return nil
 	}
 	input := strings.Join(oids, "\n") + "\n"
-	out, code, err := gitexec.Run(ctx, tmpRepo, []string{"cat-file", "--batch-check"}, gitexec.Opts{
+	out, code, err := gitexec.Run(ctx, tmpRepo, []string{"--git-dir=" + tmpRepo, "cat-file", "--batch-check"}, gitexec.Opts{
 		Profile: gitexec.ProfileHermetic,
 		Input:   []byte(input),
 	})

@@ -71,7 +71,7 @@ func verifyRootHistoryPlacement(t *testing.T, location string) {
 	gittest.Run(t, reader, "init", "--bare", "-q")
 	restoredStore := filepath.Join(restored, "worker-recovery", "checkpoints")
 	copyGitObjectsDir(t, checkpoint.CheckpointGitObjectsDir(restoredStore, objectCheckpoint, "secondary"), filepath.Join(reader, "objects"))
-	if got := gittest.Run(t, reader, "cat-file", "-p", oid+":secondary.txt"); got != "independent secondary history\n" {
+	if got := gittest.Run(t, reader, "--git-dir=.", "cat-file", "-p", oid+":secondary.txt"); got != "independent secondary history\n" {
 		t.Fatalf("restored isolated root content = %q", got)
 	}
 }

@@ -246,7 +246,7 @@ func createBareSeededRepo(t *testing.T) (bareDir, seedWorkDir, headOID string) {
 	bareParent := t.TempDir()
 	bareDir = filepath.Join(bareParent, "remote.git")
 	gittest.Run(t, bareParent, "clone", "--bare", seedWorkDir, bareDir)
-	gittest.Run(t, bareDir, "symbolic-ref", "HEAD", "refs/heads/main")
+	gittest.Run(t, bareDir, "--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/main")
 	return bareDir, seedWorkDir, headOID
 }
 
@@ -435,7 +435,7 @@ func TestMediatedGitSSHTransfersWithRealGitAndOpenSSH(t *testing.T) {
 	if pulledHead := strings.TrimSpace(gittest.Run(t, clonedDir, "rev-parse", "HEAD")); pulledHead != nextOID {
 		t.Fatalf("pulled HEAD = %q, want %q", pulledHead, nextOID)
 	}
-	if pushedRef := strings.TrimSpace(gittest.Run(t, bareDir, "rev-parse", "refs/heads/pushed-from-agent")); pushedRef != nextOID {
+	if pushedRef := strings.TrimSpace(gittest.Run(t, bareDir, "--git-dir=.", "rev-parse", "refs/heads/pushed-from-agent")); pushedRef != nextOID {
 		t.Fatalf("pushed remote ref = %q, want %q", pushedRef, nextOID)
 	}
 }
