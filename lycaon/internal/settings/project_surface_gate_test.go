@@ -172,10 +172,11 @@ func TestFilterPathsKeepsOnlyOwnedApprovedRoots(t *testing.T) {
 func TestPrimaryDirReturnsProjectLookupErrors(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	gate := newPathGate(t,
-		trustProjectAt("on", dir, true),
-		trustProjectAt("off", dir, false),
-	)
+	on := trustProjectAt("on", dir, true)
+	on.Roots[0].IsPrimary = true
+	off := trustProjectAt("off", dir, false)
+	off.Roots[0].IsPrimary = true
+	gate := newPathGate(t, on, off)
 	if got, err := gate.PrimaryDir(t.Context(), ""); err != nil || got != "" {
 		t.Fatalf("empty projectID = (%q, %v), want (\"\", nil)", got, err)
 	}

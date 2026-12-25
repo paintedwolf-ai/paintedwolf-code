@@ -25,10 +25,11 @@ type detectionSources struct {
 // detectionGeneration is one published catalog with its matchers: one for each
 // set of packs that is on for the device or a project.
 type detectionGeneration struct {
-	catalog   *detectionpack.Catalog
-	semantics *detectionpack.ActionSemanticsCatalog
-	projects  projectDirs
-	matchers  sync.Map
+	catalog              *detectionpack.Catalog
+	semantics            *detectionpack.ActionSemanticsCatalog
+	projects             projectDirs
+	credentialStorePaths []string
+	matchers             sync.Map
 }
 
 // projectDirs returns a project's primary folder when its detection settings
@@ -88,7 +89,12 @@ func (r *Detections) Publish(catalog *detectionpack.Catalog) {
 		r.current.Store(nil)
 		return
 	}
-	r.current.Store(&detectionGeneration{catalog: catalog, semantics: r.semantics, projects: r.projects})
+	r.current.Store(&detectionGeneration{
+		catalog:              catalog,
+		semantics:            r.semantics,
+		projects:             r.projects,
+		credentialStorePaths: detectionpack.NewMatcher(catalog).CredentialStorePaths(),
+	})
 }
 
 func (r *Detections) GateSource() settings.DetectionSource {
