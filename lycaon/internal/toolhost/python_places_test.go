@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func TestPythonResponsePlaceCollectors(t *testing.T) {
@@ -128,4 +129,46 @@ func TestDirectAndManagedPythonOutsidePathsReachInvocationFacts(t *testing.T) {
 			t.Fatalf("managed command FolderVars = %v, want %v", got.FolderVars, wantVars)
 		}
 	})
+}
+
+func TestBuildPythonLayoutRecordsUnavailableRootsOnError(t *testing.T) {
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+
+	// SourceBranch failure on all roots records every root as unavailable rather than silently dropping them.
+	tcAllFail := tools.ToolContext{
+		Source: tools.InvocationSource{
+			SourceWorkspaceKind: "worker", // missing WorkerJobID makes SourceBranch fail
+			ActiveRootID:        "r1",
+			Roots: []projectroot.RootRef{
+				{ID: "r1", Label: "r1", Path: dirA},
+				{ID: "r2", Label: "r2", Path: dirB},
+			},
+		},
+	}
+	layoutAll := projectpaths.BuildPythonLayout(tcAllFail, false)
+	if len(layoutAll.Usable) != 0 {
+		t.Fatalf("expected 0 usable roots when SourceBranch fails, got %+v", layoutAll.Usable)
+	}
+	if layoutAll.UnavailableRoots["r1"] == nil || layoutAll.UnavailableRoots["r2"] == nil {
+		t.Fatalf("expected both roots recorded in UnavailableRoots, got %+v", layoutAll.UnavailableRoots)
+	}
+
+	// Single root failing CallerRootDir (relative path) is recorded as unavailable while healthy root stays usable.
+	tcPartial := tools.ToolContext{
+		Source: tools.InvocationSource{
+			ActiveRootID: "r1",
+			Roots: []projectroot.RootRef{
+				{ID: "r1", Label: "r1", Path: "relative/not-resolvable"},
+				{ID: "r2", Label: "r2", Path: dirB},
+			},
+		},
+	}
+	layoutPartial := projectpaths.BuildPythonLayout(tcPartial, false)
+	if len(layoutPartial.Usable) != 1 || layoutPartial.Usable[0].RootID != "r2" {
+		t.Fatalf("expected r2 usable, got %+v", layoutPartial.Usable)
+	}
+	if layoutPartial.UnavailableRoots["r1"] == nil {
+		t.Fatalf("expected r1 recorded in UnavailableRoots, got %+v", layoutPartial.UnavailableRoots)
+	}
 }
