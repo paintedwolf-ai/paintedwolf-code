@@ -19,7 +19,7 @@ func TestChangeFloorNeedsAMeasuredFileSystem(t *testing.T) {
 	parent := t.TempDir()
 	if runtime.GOOS == "linux" {
 		var err error
-		parent, err = os.MkdirTemp("/dev/shm", "change-floor")
+		parent, err = os.MkdirTemp("/dev/shm", "change-floor") //nolint:usetesting // must sit on /dev/shm tmpfs
 		testutil.FailErr(t, "create folder", err)
 		t.Cleanup(func() { testutil.FailErr(t, "remove folder", os.RemoveAll(parent)) })
 	}

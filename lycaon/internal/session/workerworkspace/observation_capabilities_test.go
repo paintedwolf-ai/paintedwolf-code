@@ -93,6 +93,7 @@ func TestAReportWithoutPathsPutsWhatTheWorkerReadInDoubt(t *testing.T) {
 		"another commit":      {repochange.Event{Kind: repochange.HeadMoved, Source: repochange.SourceMutation}, "head_moved"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			svc := workerworkspace.New(nil, nil, nil)
 			t.Cleanup(svc.Close)
 			trunk, branch := t.TempDir(), t.TempDir()

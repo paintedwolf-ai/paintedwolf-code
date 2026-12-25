@@ -29,7 +29,7 @@ func TestStoredRowsFollowEveryWayOfChangingAFile(t *testing.T) {
 			dir := t.TempDir()
 			if parent != "" {
 				var err error
-				dir, err = os.MkdirTemp(parent, "change-floor")
+				dir, err = os.MkdirTemp(parent, "change-floor") //nolint:usetesting // must sit on the target filesystem under test
 				testutil.FailErr(t, "create directory", err)
 				t.Cleanup(func() { _ = os.RemoveAll(dir) })
 			}

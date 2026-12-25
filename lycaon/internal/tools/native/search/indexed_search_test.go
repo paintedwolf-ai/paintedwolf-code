@@ -1051,11 +1051,11 @@ func TestIndexedFindOneRowPageInvalidationMatchesOrdinaryWalk(t *testing.T) {
 // ordinary walk, including when the operand or cwd lies inside a dot folder.
 func TestIndexedRgFilesHiddenOperandMatchesOrdinaryWalk(t *testing.T) {
 	files := map[string]string{
-		".hidden/visible.txt":           "v\n",
-		".hidden/sub/nested.txt":        "n\n",
-		".hidden/.secret.txt":           "s\n",
-		".hidden/.nested_hidden/x.txt":  "x\n",
-		"top.txt":                       "t\n",
+		".hidden/visible.txt":          "v\n",
+		".hidden/sub/nested.txt":       "n\n",
+		".hidden/.secret.txt":          "s\n",
+		".hidden/.nested_hidden/x.txt": "x\n",
+		"top.txt":                      "t\n",
 	}
 	cases := []struct {
 		name string

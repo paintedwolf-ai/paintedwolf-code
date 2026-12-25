@@ -65,7 +65,8 @@ func scanBatches(
 		}
 
 		// Pre-publish identity, revision, content, and authority recheck for each completed file.
-		verified, chunkPubErrs, chunkPubReasons := recheckChunk(stored, updates, admit.fresh(), workers)
+		// Every file is rechecked: a cancelled lookup still keeps completed work.
+		verified, chunkPubErrs, chunkPubReasons := recheckChunk(context.WithoutCancel(ctx), stored, updates, admit.fresh(), workers)
 		pubErrors = append(pubErrors, chunkPubErrs...)
 		for _, r := range chunkPubReasons {
 			pubReasons = appendUniqueReason(pubReasons, r)
@@ -209,6 +210,7 @@ func scanChunk(
 }
 
 func recheckChunk(
+	ctx context.Context,
 	stored persistedRows,
 	updates []fileUpdate,
 	admit admission,
@@ -230,8 +232,7 @@ func recheckChunk(
 		fsIndexes = append(fsIndexes, i)
 	}
 
-	// Every file is rechecked: a cancelled lookup still keeps completed work.
-	eachIndex(context.Background(), len(fsIndexes), workers, func(i int) {
+	eachIndex(ctx, len(fsIndexes), workers, func(i int) {
 		idx := fsIndexes[i]
 		recheckReasons[idx], recheckErrs[idx] = recheckFileBeforePublish(stored.osRoot, stored.opener, updates[idx], stored.stampOf, stored.maxBytes)
 	})
