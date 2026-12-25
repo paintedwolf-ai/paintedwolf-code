@@ -42,8 +42,8 @@ func TestRegistryLoadsMissingBinaryPolicyFromDeviceCatalog(t *testing.T) {
 			if _, err := reg.Get(entry.ID); err == nil {
 				t.Fatal("missing scanner was registered")
 			}
-			if got := reg.List(api.ScanCategorySAST); len(got) != 0 {
-				t.Fatalf("SAST selection = %+v, want optional missing scanner omitted", got)
+			if got, err := reg.List(api.ScanCategorySAST); err != nil || len(got) != 0 {
+				t.Fatalf("SAST selection = %+v, %v, want optional missing scanner omitted", got, err)
 			}
 		})
 	}

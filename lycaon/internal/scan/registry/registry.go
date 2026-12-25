@@ -257,19 +257,19 @@ func (r *Impl) Get(id string) (scan.CodeScanner, error) {
 }
 
 // List returns the current device selection filtered by categories (empty = all).
-func (r *Impl) List(categories ...api.ScanCategory) []scan.ScannerMeta {
+func (r *Impl) List(categories ...api.ScanCategory) ([]scan.ScannerMeta, error) {
 	return r.ListForProject(context.Background(), "", categories...)
 }
 
 // ListForProject applies trusted project scanner settings.
-func (r *Impl) ListForProject(ctx context.Context, projectDir string, categories ...api.ScanCategory) []scan.ScannerMeta {
+func (r *Impl) ListForProject(ctx context.Context, projectDir string, categories ...api.ScanCategory) ([]scan.ScannerMeta, error) {
 	overlayDir := ""
 	if strings.TrimSpace(projectDir) != "" && r.opts.ProjectTierApplies != nil && r.opts.ProjectTierApplies(ctx, projectDir) {
 		overlayDir = projectDir
 	}
 	cfg, err := r.mergedConfig(overlayDir)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var out []scan.ScannerMeta
 	for _, entry := range cfg.Scanners {
@@ -290,7 +290,7 @@ func (r *Impl) ListForProject(ctx context.Context, projectDir string, categories
 			Contract:   entry.Contract(),
 		})
 	}
-	return out
+	return out, nil
 }
 
 // RunBest selects the best enabled scanner for requested categories and runs it.
@@ -307,7 +307,10 @@ func (r *Impl) RunBest(ctx context.Context, categories []api.ScanCategory, req s
 		return nil, fmt.Errorf("project dir required")
 	}
 
-	candidates := r.ListForProject(ctx, req.ProjectDir, categories...)
+	candidates, err := r.ListForProject(ctx, req.ProjectDir, categories...)
+	if err != nil {
+		return nil, err
+	}
 	if len(candidates) == 0 {
 		return nil, fmt.Errorf("%w %v", scancatalog.ErrNoScannerForCategories, categories)
 	}

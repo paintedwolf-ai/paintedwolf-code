@@ -219,7 +219,9 @@ func (f fullPassAdmission) members(ctx context.Context, canonical string, series
 			if !selected {
 				return nil, &scancatalog.ErrInvalidScanEngineSelection{ScannerID: id, Reason: "not selected for this project"}
 			}
-			if _, err := f.resolveExecution(ctx, canonical, row); err != nil {
+			if _, err := f.resolveExecution(ctx, canonical, row); errors.Is(err, scanbase.ErrSelectionUnread) {
+				return nil, err
+			} else if err != nil {
 				return nil, &scancatalog.ErrInvalidScanEngineSelection{ScannerID: id, Reason: err.Error()}
 			}
 		}
@@ -227,7 +229,9 @@ func (f fullPassAdmission) members(ctx context.Context, canonical string, series
 	}
 	members := make([]string, 0, len(series))
 	for _, row := range series {
-		if _, err := f.resolveExecution(ctx, canonical, row); err == nil {
+		if _, err := f.resolveExecution(ctx, canonical, row); errors.Is(err, scanbase.ErrSelectionUnread) {
+			return nil, err
+		} else if err == nil {
 			members = append(members, row.ScannerID)
 		}
 	}

@@ -114,7 +114,10 @@ func (o *WorkflowObligation) OnPhaseEnter(ctx context.Context, run *api.Workflow
 			return fmt.Errorf("read project roots: %w", err)
 		}
 	}
-	scanners := ListSelectedScanners(ctx, o.Triggers.Registry, projectDir, parsed.Categories...)
+	scanners, err := ListSelectedScanners(ctx, o.Triggers.Registry, projectDir, parsed.Categories...)
+	if err != nil {
+		return err
+	}
 	if len(scanners) == 0 {
 		return fmt.Errorf("%w %v", scancatalog.ErrNoScannerForCategories, parsed.Categories)
 	}

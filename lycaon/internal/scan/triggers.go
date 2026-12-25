@@ -70,12 +70,15 @@ func (s *TriggerService) PrepareOverlayPromotion(ctx context.Context, task api.W
 		plan.InitialFailureCode = "SCAN_REGISTRY_UNAVAILABLE"
 		return plan, nil
 	}
-	candidates := ListSelectedScanners(ctx, s.Registry, canonical, api.ScanCategorySAST)
-	switch len(candidates) {
-	case 0:
+	candidates, err := ListSelectedScanners(ctx, s.Registry, canonical, api.ScanCategorySAST)
+	switch {
+	case err != nil:
+		plan.InitialFailure = err.Error()
+		plan.InitialFailureCode = FailureDefinitionUnavailable
+	case len(candidates) == 0:
 		plan.InitialFailure = "no selected static-analysis scanner is runnable"
 		plan.InitialFailureCode = "SCAN_SCANNER_UNAVAILABLE"
-	case 1:
+	case len(candidates) == 1:
 		plan.ScannerID = candidates[0].ID
 	default:
 		plan.InitialFailure = fmt.Sprintf("static-analysis slot resolved to %d scanners", len(candidates))
@@ -85,12 +88,12 @@ func (s *TriggerService) PrepareOverlayPromotion(ctx context.Context, task api.W
 		contract, contractErr := SelectedScannerContract(ctx, s.Registry, canonical, plan.ScannerID, api.ScanCategorySAST)
 		if contractErr != nil {
 			plan.InitialFailure = contractErr.Error()
-			plan.InitialFailureCode = "SCAN_DEFINITION_UNAVAILABLE"
+			plan.InitialFailureCode = FailureDefinitionUnavailable
 		} else {
 			manifest, fingerprint, manifestErr := scancatalog.ExecutionManifest(contract)
 			if manifestErr != nil {
 				plan.InitialFailure = manifestErr.Error()
-				plan.InitialFailureCode = "SCAN_DEFINITION_UNAVAILABLE"
+				plan.InitialFailureCode = FailureDefinitionUnavailable
 			} else {
 				plan.ExecutionManifest = manifest
 				plan.ExecutionFingerprint = fingerprint

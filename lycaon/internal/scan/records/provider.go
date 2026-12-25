@@ -131,9 +131,8 @@ type Provider struct {
 	Coordinator scanbase.ScanCoordinator
 	Passes      PassStore
 	Accounting  AccountingPreviewer
-	// Selected names the scanners a new pass of a folder would use, and reports
-	// false when that is not known.
-	Selected func(ctx context.Context, canonicalPath string) (scanners []string, known bool)
+	// Selected names the scanners a new pass of a folder would use.
+	Selected func(ctx context.Context, canonicalPath string) ([]string, error)
 	// ScannedDigest returns the SHA-256 of one file as a scan's source revision
 	// held it, or "" when that content can no longer be identified. It is never
 	// the file's digest today: a finding joins current facts only when equal.

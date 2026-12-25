@@ -271,11 +271,12 @@ func (s *RunStore) MarkPendingSuperseded(ctx context.Context, id, replacementSca
 }
 
 const (
-	FailurePathsUnavailable  = "SCAN_PATHS_UNAVAILABLE"
-	FailureDefinitionChanged = "SCAN_DEFINITION_CHANGED"
-	FailureSourceUnavailable = "SCAN_SOURCE_UNAVAILABLE"
-	FailureEngine            = "SCAN_ENGINE_FAILED"
-	FailureTimeout           = "SCAN_ENGINE_TIMEOUT"
-	FailureIngest            = "SCAN_INGEST_FAILED"
-	FailureCommit            = "SCAN_RESULT_COMMIT_FAILED"
+	FailurePathsUnavailable      = "SCAN_PATHS_UNAVAILABLE"
+	FailureDefinitionChanged     = "SCAN_DEFINITION_CHANGED"
+	FailureDefinitionUnavailable = "SCAN_DEFINITION_UNAVAILABLE"
+	FailureSourceUnavailable     = "SCAN_SOURCE_UNAVAILABLE"
+	FailureEngine                = "SCAN_ENGINE_FAILED"
+	FailureTimeout               = "SCAN_ENGINE_TIMEOUT"
+	FailureIngest                = "SCAN_INGEST_FAILED"
+	FailureCommit                = "SCAN_RESULT_COMMIT_FAILED"
 )

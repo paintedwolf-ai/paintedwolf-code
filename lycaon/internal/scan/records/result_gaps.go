@@ -2,6 +2,7 @@ package records
 
 import (
 	"context"
+	"log/slog"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -103,8 +104,9 @@ func (p *Provider) owedWork(ctx context.Context, scope RootScope, passes []scanb
 	if p.Selected == nil || len(scanbase.UnrecoveredScans(work)) == 0 {
 		return work, nil
 	}
-	selected, known := p.Selected(ctx, scope.CanonicalPath)
-	if !known {
+	selected, err := p.Selected(ctx, scope.CanonicalPath)
+	if err != nil {
+		slog.WarnContext(ctx, "scan gaps: selected scanners unread, so every gap stays", "root_id", scope.RootID, "error", err)
 		return work, nil
 	}
 	return slices.DeleteFunc(work, func(s api.CodeScan) bool {

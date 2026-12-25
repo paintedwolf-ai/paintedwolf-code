@@ -34,11 +34,12 @@ func (p seriesPlanner) settleSeriesLocked(ctx context.Context, scan api.CodeScan
 	if err != nil || row == nil {
 		return err
 	}
-	if selected, known := p.seriesSelected(ctx, *row); known && !selected {
-		return p.c.series.DeleteSeries(ctx, row.CanonicalPath, row.ScannerID)
-	} else if !known {
+	selected, err := scanbase.SelectedScannerIDs(ctx, p.c.Registry, row.CanonicalPath)
+	if err != nil {
 		slog.WarnContext(ctx, "scanner selection unreadable; keeping cadence series rather than deleting it",
-			"component", "scan_cadence", "path", row.CanonicalPath, "scanner_id", row.ScannerID)
+			"component", "scan_cadence", "path", row.CanonicalPath, "scanner_id", row.ScannerID, "error", err)
+	} else if !slices.Contains(selected, row.ScannerID) {
+		return p.c.series.DeleteSeries(ctx, row.CanonicalPath, row.ScannerID)
 	}
 	now := nowUTC(p.c)
 	completedAt := now
@@ -261,12 +262,6 @@ func (c *Service) persistProof(ctx context.Context, row scanbase.PassRootProof) 
 		}
 	}
 	return c.fullPasses.RecordPassRootProof(ctx, row)
-}
-
-// An unknown selection preserves the series.
-func (p seriesPlanner) seriesSelected(ctx context.Context, row scanbase.SeriesRow) (selected bool, known bool) {
-	ids, known := scanbase.SelectedScannerIDs(ctx, p.c.Registry, row.CanonicalPath)
-	return slices.Contains(ids, row.ScannerID), known
 }
 
 func (p seriesPlanner) scanGenerationBehind(ctx context.Context, scan api.CodeScan) bool {
