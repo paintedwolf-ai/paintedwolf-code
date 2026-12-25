@@ -1546,6 +1546,12 @@
         "declined"
       ],
       "groups": {
+        "answered": [
+          "applied",
+          "partial",
+          "unconfirmed",
+          "failed"
+        ],
         "replacing": [
           "ready",
           "applying",
