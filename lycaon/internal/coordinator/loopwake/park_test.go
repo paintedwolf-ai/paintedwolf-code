@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -284,18 +285,23 @@ func TestRestartWithoutAProgramOwnerStillResolvesTheLease(t *testing.T) {
 	<-after.resumed
 }
 
-func TestRestartResolvesAParkedProgramWhoseReceiptsAreUnreadable(t *testing.T) {
-	before := newParkFixture(t)
-	leaseID := before.park(t, "program-1", "").parked.LeaseID()
-	after := newParkFixtureOn(t, before.database)
-	after.loop.Subscriptions.SetLostProgramResult(func(context.Context, string, string) (string, error) {
-		return "", errors.New("receipts unavailable")
-	})
-	testutil.FailErr(t, "recover wait leases", RecoverWaitLeases(t.Context(), after.loop.Subscriptions, after.store))
-	if status, winner := after.lease(t, leaseID); status != "resolved" || winner.Outcome != "interrupted" || winner.Report != "" {
-		t.Fatalf("recovered lease %s winner %+v", status, winner)
+// Asking again cannot give a result that the receipts do not hold.
+func TestRestartResolvesAParkedProgramWhoseReceiptsHoldNoResult(t *testing.T) {
+	for name, answer := range map[string]error{"no result": tools.ErrProgramUnreported, "damaged": db.ErrDamaged} {
+		t.Run(name, func(t *testing.T) {
+			before := newParkFixture(t)
+			leaseID := before.park(t, "program-1", "").parked.LeaseID()
+			after := newParkFixtureOn(t, before.database)
+			after.loop.Subscriptions.SetLostProgramResult(func(context.Context, string, string) (string, error) {
+				return "", fmt.Errorf("read the receipts: %w", answer)
+			})
+			testutil.FailErr(t, "recover wait leases", RecoverWaitLeases(t.Context(), after.loop.Subscriptions, after.store))
+			if status, winner := after.lease(t, leaseID); status != "resolved" || winner.Outcome != "interrupted" || winner.Report != "" {
+				t.Fatalf("recovered lease %s winner %+v", status, winner)
+			}
+			<-after.resumed
+		})
 	}
-	<-after.resumed
 }
 
 // A wait that ended before the park claimed it arms nothing, and the session

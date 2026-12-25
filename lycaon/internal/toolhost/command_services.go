@@ -332,7 +332,7 @@ func (r *CommandServices) SetProgramPostTool(fn func(context.Context, *api.Sessi
 func (r *CommandServices) ProgramReceiptResult(ctx context.Context, sessionID, programID string) (string, error) {
 	programs := r.programs()
 	if programs == nil {
-		return "", fmt.Errorf("command program runtime is not configured")
+		return "", fmt.Errorf("%w: command program runtime is not configured", tools.ErrProgramUnreported)
 	}
 	return programs.ReceiptResult(ctx, sessionID, programID)
 }

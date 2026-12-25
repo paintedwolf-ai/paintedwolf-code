@@ -20,6 +20,8 @@ type waitEnding struct {
 	lease  awaitstore.Lease
 	status string
 	winner awaitstore.Condition
+	// report reads what the winner reports, if that is not known yet.
+	report func(ctx context.Context) (string, error)
 	// guard refuses the ending once the session's workers have moved on from
 	// the state it was read from.
 	guard *awaitstore.ParentGenerationGuard
@@ -190,6 +192,13 @@ func (l *WaitSubscriptions) recordEnding(ctx context.Context, ending *waitEnding
 		if delivered {
 			ending.status = "interrupted"
 		}
+	}
+	if ending.report != nil {
+		report, err := ending.report(ctx)
+		if err != nil {
+			return waitAnswer{lease: lease}, err
+		}
+		ending.winner.Report, ending.report = report, nil
 	}
 	var won bool
 	var err error

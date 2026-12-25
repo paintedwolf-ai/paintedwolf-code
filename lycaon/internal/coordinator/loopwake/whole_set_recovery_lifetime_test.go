@@ -118,12 +118,14 @@ func TestRecoveredWholeSetRecheckOtherWinnerPreserved(t *testing.T) {
 		t.Fatal("expected next_worker_done to settle lease")
 	}
 
+	// The workers can be read by then, and are all idle.
+	h.setReading(workeroutcomes.ParentReading{ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Known: true}, nil)
 	h.pass()
 	h.mu.Lock()
-	reads := h.readCount
+	resumed := len(h.resumes)
 	h.mu.Unlock()
-	if reads != 1 {
-		t.Fatalf("worker reads = %d, want 1 (the pass must see that the wait is over)", reads)
+	if resumed != 0 {
+		t.Fatalf("the pass ended a wait that was over, and resumed %d turns", resumed)
 	}
 
 	resumes, err := h.awaitDB.PendingAgentResumes(t.Context())

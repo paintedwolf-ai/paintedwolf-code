@@ -23,6 +23,10 @@ var ErrParkUnavailable = errors.New("session cannot park another call")
 // it; the program runs on in the foreground.
 var ErrWaitEnded = errors.New("program wait ended before it parked")
 
+// ErrProgramUnreported means a program's receipts were read and hold no result.
+// Reading them again gives the same answer.
+var ErrProgramUnreported = errors.New("program receipts hold no result")
+
 // ProgramPark is one waiting program to park.
 type ProgramPark struct {
 	ProgramID string

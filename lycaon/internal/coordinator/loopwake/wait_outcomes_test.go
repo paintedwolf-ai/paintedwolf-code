@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -119,10 +121,30 @@ func waitKinds() map[loopwake.WaitTrigger]waitKind {
 			return lease
 		})},
 		loopwake.WaitTriggerProgramDone: {arm: func(_ *testing.T, f *endingFixture) string {
+			if !f.worker {
+				f.runWorkflow()
+			}
 			f.program = f.park()
 			return f.program.LeaseID()
 		}, happens: func(t *testing.T, f *endingFixture) { f.program.Settle(t.Context(), endingResult, nil) }},
 	}
+}
+
+// runWorkflow gives the chat a running workflow, whose hold can put a deadline
+// on a parked command. The wake of that deadline then has a turn.
+func (f *endingFixture) runWorkflow() {
+	run := &wokenHost{f: f, asked: map[string]bool{}}
+	f.host = func(deps *loopwake.LoopDeps) {
+		deps.WorkflowSource = &loopwake.WorkflowDomains{Runs: run, Approvals: run, Obligations: run}
+		resume := deps.RunPrompt
+		deps.RunPrompt = func(ctx context.Context, wake loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+			if wake.ReceiptID != "" {
+				return resume(ctx, wake)
+			}
+			return &promptresult.Result{}, loopwake.UnbegunTurn("", f.openTurn(nil))
+		}
+	}
+	f.start()
 }
 
 func selectWatch(t *testing.T, f *endingFixture) string {
@@ -203,10 +225,14 @@ type waitOutcome struct {
 	stops int
 }
 
+// storedID is the identity each store gives its own records.
+var storedID = regexp.MustCompile(`[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}`)
+
 func (f *endingFixture) outcome(leaseID string) waitOutcome {
 	f.t.Helper()
 	status, winner := f.wait(leaseID)
-	got := waitOutcome{status: status, kind: winner.Kind, outcome: winner.Outcome, report: winner.Report, told: len(f.resumed) + f.opened, stops: f.stops}
+	report := storedID.ReplaceAllString(winner.Report, "id")
+	got := waitOutcome{status: status, kind: winner.Kind, outcome: winner.Outcome, report: report, told: len(f.resumed) + f.opened, stops: f.stops}
 	if f.worker {
 		job, found, err := f.queue.ReadTask(f.t.Context(), endingJob)
 		testutil.FailErr(f.t, "read the job", err)
@@ -308,22 +334,39 @@ func TestAWaitEndsTheSameWhicheverStepFails(t *testing.T) {
 				}
 				t.Run(fmt.Sprintf("%s/%s/worker=%t", trigger, way.name, ofWorker), func(t *testing.T) {
 					t.Parallel()
-					want, _ := endWait(t, trigger, way, ofWorker, 0)
-					requireHeard(t, want, ofWorker, way.silent && trigger != loopwake.WaitTriggerProgramDone)
-					for nth := 1; ; nth++ {
+					var want waitOutcome
+					eachStepFails(t, func(t *testing.T, nth int) bool {
 						got, failed := endWait(t, trigger, way, ofWorker, nth)
+						if nth == 0 {
+							requireHeard(t, got, ofWorker, way.silent && trigger != loopwake.WaitTriggerProgramDone)
+							want = got
+						}
 						if got != want {
-							t.Errorf("with step %d failing the session has %+v, not %+v", nth, got, want)
+							t.Errorf("the session has %+v, not %+v", got, want)
 						}
-						if !failed {
-							if nth == 1 {
-								t.Fatal("the wait ended without the store")
-							}
-							return
-						}
-					}
+						return failed
+					})
 				})
 			}
+		}
+	}
+}
+
+// eachStepFails runs try with no step of the store failing, then with each in
+// turn until try reports that the one asked for never came. Every try has a
+// store of its own and gives it back before the next.
+func eachStepFails(t *testing.T, try func(t *testing.T, nth int) (failed bool)) {
+	t.Helper()
+	for nth := 0; ; nth++ {
+		var failed bool
+		if !t.Run(fmt.Sprintf("step=%d", nth), func(t *testing.T) { failed = try(t, nth) }) && nth == 0 {
+			return
+		}
+		if nth > 0 && !failed {
+			if nth == 1 {
+				t.Fatal("nothing was asked of the store")
+			}
+			return
 		}
 	}
 }

@@ -153,7 +153,7 @@ func TestAWakeHasItsTurnWhicheverStepFails(t *testing.T) {
 	for _, name := range slices.Sorted(maps.Keys(sources)) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			for nth := 0; ; nth++ {
+			eachStepFails(t, func(t *testing.T, nth int) bool {
 				h := newWokenHost(t)
 				h.f.faults.ArmAny(nth)
 				sources[name](t, h)
@@ -164,15 +164,10 @@ func TestAWakeHasItsTurnWhicheverStepFails(t *testing.T) {
 					h.f.pass()
 				}
 				if h.turns != 1 {
-					t.Errorf("with step %d failing the wake had %d turns", nth, h.turns)
+					t.Errorf("the wake had %d turns", h.turns)
 				}
-				if nth > 0 && !failed {
-					if nth == 1 {
-						t.Fatal("the wake asked nothing of the store")
-					}
-					return
-				}
-			}
+				return failed
+			})
 		})
 	}
 }
@@ -184,34 +179,36 @@ func TestAWakeOutlastsWhateverIsDamaged(t *testing.T) {
 	sources := wakeSources(t)
 	delete(sources, "a watch")
 	for _, name := range slices.Sorted(maps.Keys(sources)) {
-		healthy := newWokenHost(t)
-		sources[name](t, healthy)
-		healthy.f.join()
-		healthy.f.pass()
-		if len(healthy.asked) == 0 {
-			t.Fatalf("%s asked the host nothing", name)
-		}
-		for _, fact := range slices.Sorted(maps.Keys(healthy.asked)) {
-			t.Run(name+"/"+fact, func(t *testing.T) {
-				h := newWokenHost(t)
-				h.damaged = fact
-				sources[name](t, h)
-				h.f.join()
-				for range 3 {
-					h.f.pass()
-				}
-				if h.turns+h.reported != 1 || h.f.loop.Nudges.HasPendingLoopWakes(endingSession) {
-					t.Fatalf("turns=%d reported=%d busy=%t", h.turns, h.reported, h.f.loop.Nudges.HasPendingLoopWakes(endingSession))
-				}
-				reported := h.reported
-				h.damaged = ""
-				for range 4 {
-					h.f.pass()
-				}
-				if h.turns != 1 || h.reported != reported {
-					t.Fatalf("after the repair turns=%d reported=%d", h.turns, h.reported)
-				}
-			})
-		}
+		t.Run(name, func(t *testing.T) {
+			healthy := newWokenHost(t)
+			sources[name](t, healthy)
+			healthy.f.join()
+			healthy.f.pass()
+			if len(healthy.asked) == 0 {
+				t.Fatalf("%s asked the host nothing", name)
+			}
+			for _, fact := range slices.Sorted(maps.Keys(healthy.asked)) {
+				t.Run(fact, func(t *testing.T) {
+					h := newWokenHost(t)
+					h.damaged = fact
+					sources[name](t, h)
+					h.f.join()
+					for range 3 {
+						h.f.pass()
+					}
+					if h.turns+h.reported != 1 || h.f.loop.Nudges.HasPendingLoopWakes(endingSession) {
+						t.Fatalf("turns=%d reported=%d busy=%t", h.turns, h.reported, h.f.loop.Nudges.HasPendingLoopWakes(endingSession))
+					}
+					reported := h.reported
+					h.damaged = ""
+					for range 4 {
+						h.f.pass()
+					}
+					if h.turns != 1 || h.reported != reported {
+						t.Fatalf("after the repair turns=%d reported=%d", h.turns, h.reported)
+					}
+				})
+			}
+		})
 	}
 }

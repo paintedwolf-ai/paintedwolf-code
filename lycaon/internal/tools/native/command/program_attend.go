@@ -325,12 +325,16 @@ func recordDetachedEffects(ctx context.Context, effects tools.ProgramEffectSink,
 
 // ReceiptResult is a program's result as its durable receipts record it, for
 // a program whose live result the host no longer holds, such as one a restart
-// interrupted.
+// interrupted. Receipts that were read and hold no result return
+// tools.ErrProgramUnreported.
 func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID string) (string, error) {
 	if r == nil || r.Recorder == nil {
-		return "", fmt.Errorf("command program runtime is not configured")
+		return "", fmt.Errorf("%w: command program runtime is not configured", tools.ErrProgramUnreported)
 	}
 	projection, err := r.Recorder.ProjectProgram(ctx, sessionID, programID, receiptNonzeroExecutions)
+	if errors.Is(err, invocation.ErrProgramNotFound) {
+		return "", fmt.Errorf("%w: %w", tools.ErrProgramUnreported, err)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -340,7 +344,7 @@ func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID
 			return "", err
 		}
 		if pending {
-			return "", fmt.Errorf("command program %s output publication is pending", programID)
+			return "", fmt.Errorf("%w: the output publication of command program %s is pending", tools.ErrProgramUnreported, programID)
 		}
 	}
 	outcome := ProgramOutcome{

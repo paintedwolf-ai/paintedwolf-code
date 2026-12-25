@@ -2,6 +2,7 @@ package loopwake
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -433,23 +434,25 @@ func (l *WaitSubscriptions) SetLostProgramResult(result func(ctx context.Context
 
 // recoverParkedProgram ends the wait of a program the host lost: the program is
 // never replayed, and the turn resumes with its partial result unless its chat
-// already has it.
+// already has it. The wait stays open until the receipts can be read; receipts
+// that hold no result, or need repair, end it without one.
 func (l *WaitSubscriptions) recoverParkedProgram(ctx context.Context, lease awaitstore.Lease, programID string) {
 	l.depsMu.RLock()
 	lost := l.lostProgramResult
 	l.depsMu.RUnlock()
-	report := ""
-	if lost != nil {
-		var err error
-		if report, err = lost(ctx, lease.SessionID, programID); err != nil {
-			// The lease still resolves, so the turn resumes without its receipts.
-			slog.WarnContext(ctx, "parked program receipts unavailable", "session_id", lease.SessionID, "program_id", programID, "error", err)
-			report = ""
-		}
-	}
 	ending := &waitEnding{
 		lease: lease, status: "resolved", recovered: true,
-		winner: programWinner(programID, awaitstore.OutcomeInterrupted, report),
+		winner: programWinner(programID, awaitstore.OutcomeInterrupted, ""),
+	}
+	if lost != nil {
+		ending.report = func(ctx context.Context) (string, error) {
+			report, err := lost(ctx, lease.SessionID, programID)
+			if errors.Is(err, tools.ErrProgramUnreported) || NeedsRepair(err) {
+				slog.WarnContext(ctx, "a lost program ends without its receipts", "session_id", lease.SessionID, "program_id", programID, "error", err)
+				return "", nil
+			}
+			return report, err
+		}
 	}
 	ending.settled = func(ctx context.Context, answer waitAnswer) {
 		if answer.won && ending.status == "resolved" {
