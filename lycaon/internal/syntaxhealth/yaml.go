@@ -2,6 +2,7 @@ package syntaxhealth
 
 import (
 	"bytes"
+	"context"
 
 	"github.com/odvcencio/gotreesitter"
 )
@@ -9,20 +10,19 @@ import (
 // yamlStructuralFaults finds text that the grammar lost: it turns a recovered
 // document into apparently clean plain scalars. A scalar's only value must
 // account for all of its text.
-func yamlStructuralFaults(root *gotreesitter.Node, language *gotreesitter.Language, src []byte) []fault {
+func yamlStructuralFaults(ctx context.Context, root *gotreesitter.Node, language *gotreesitter.Language, src []byte) []fault {
 	var out []fault
-	gotreesitter.Walk(root, func(node *gotreesitter.Node, _ int) gotreesitter.WalkAction {
-		if node == nil || node.Type(language) != "plain_scalar" || node.NamedChildCount() != 1 {
-			return gotreesitter.WalkContinue
+	eachNode(ctx, root, func(node *gotreesitter.Node) {
+		if node.Type(language) != "plain_scalar" || node.NamedChildCount() != 1 {
+			return
 		}
-		value := node.NamedChild(0)
-		start, end := int(node.StartByte()), int(node.EndByte())
+		value, item := node.NamedChild(0), faultAt(node, DiagnosticError)
 		valueStart, valueEnd := int(value.StartByte()), int(value.EndByte())
-		if start > valueStart || valueStart > valueEnd || valueEnd > end || end > len(src) ||
-			len(bytes.TrimSpace(src[start:valueStart])) != 0 || len(bytes.TrimSpace(src[valueEnd:end])) != 0 {
-			out = append(out, fault{node: node, start: start, end: min(end, len(src)), kind: DiagnosticError})
+		if item.start > valueStart || valueStart > valueEnd || valueEnd > item.end || item.end > len(src) ||
+			len(bytes.TrimSpace(src[item.start:valueStart])) != 0 || len(bytes.TrimSpace(src[valueEnd:item.end])) != 0 {
+			item.end = min(item.end, len(src))
+			out = append(out, item)
 		}
-		return gotreesitter.WalkContinue
 	})
 	return out
 }

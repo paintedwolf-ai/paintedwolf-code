@@ -14,7 +14,8 @@ import (
 // DocumentTags is the one reading of a file of up to tsparse.MaxAnalysisBytes:
 // its definitions with those of the scripts in it, whether its syntax is whole,
 // and where a part of it could not be read. Each script is read once, with its
-// own grammar. Markdown is read by its renderer.
+// own grammar, and all of it counts in one budget. A script that cannot be read
+// is such a part. Markdown is read by its renderer.
 func DocumentTags(ctx context.Context, relHint string, src []byte, entry *grammars.LangEntry) FileTagOutcome {
 	if entry == nil {
 		return FileTagOutcome{Skip: SkipStats{NoGrammar: 1}}
@@ -22,6 +23,11 @@ func DocumentTags(ctx context.Context, relHint string, src []byte, entry *gramma
 	if len(src) > tsparse.MaxAnalysisBytes {
 		return FileTagOutcome{Language: entry.Name, Skip: SkipStats{Oversized: 1}}
 	}
+	ctx, stop, err := startBudget(ctx, *entry)
+	if err != nil {
+		return failedTags(entry.Name, parseFailure(err, entry.Name, len(src)))
+	}
+	defer stop()
 	parsed := defaultTaggerCache.tag(ctx, *entry, src)
 	if parsed.failure != nil {
 		return failedTags(entry.Name, parsed.failure)
@@ -39,7 +45,11 @@ func DocumentTags(ctx context.Context, relHint string, src []byte, entry *gramma
 		}
 		script := defaultTaggerCache.tag(ctx, *grammar, src[region.Start:region.End])
 		if script.failure != nil {
-			return failedTags(entry.Name, script.failure)
+			if !script.failure.Final() {
+				return failedTags(entry.Name, script.failure)
+			}
+			out.FaultLine = earliest(out.FaultLine, region.Row+1)
+			continue
 		}
 		tags := region.inFile(script.facts.Tags)
 		out.Tags = append(out.Tags, definitionTags(relHint, grammar.Name, tags, text)...)

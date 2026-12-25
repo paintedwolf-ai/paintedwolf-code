@@ -1,6 +1,6 @@
 //go:build !race
 
-package tsparse
+package syntaxhealth
 
 import (
 	"strings"
@@ -12,8 +12,9 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// What a parse reads grows with its text and not with the square of it, also
-// where the text is damaged and long runs of it say nothing.
+// The work to correct a text and to parse it grows with the text and not with
+// the square of it, also where the text is damaged and long runs of it say
+// nothing.
 func TestWorkGrowsWithTheText(t *testing.T) {
 	const length = 1 << 13
 	blanks := map[string]string{"lines": "\n", "spaces": " ", "tabs": "\t", "indented lines": "\n    ", "spaced lines": " \n\t\n"}
@@ -32,11 +33,13 @@ func TestWorkGrowsWithTheText(t *testing.T) {
 			for blank, unit := range blanks {
 				for place, text := range around {
 					work := func(n int) uint64 {
+						ctx := &askedContext{Context: t.Context()}
+						corrected := correctedText(ctx, entry.Name, []byte(text[0]+strings.Repeat(unit, n/len(unit))+text[1]))
 						parser := gotreesitter.NewParser(lang)
-						tree, err := parser.Parse([]byte(text[0] + strings.Repeat(unit, n/len(unit)) + text[1]))
+						tree, err := parser.Parse(corrected)
 						testutil.FailErr(t, "parse", err)
 						tree.Release()
-						return parser.WorkSteps()
+						return uint64(ctx.asked) + parser.WorkSteps()
 					}
 					small, large := work(length), work(2*length)
 					if large*steps > doubled*small {

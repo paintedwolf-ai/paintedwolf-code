@@ -17,7 +17,7 @@ import (
 // scriptHosts are the files that hold scripts: each writes a script of the
 // language that the attribute names. An empty attribute is the host's default.
 var scriptHosts = map[string]struct{ file, undeclared, format string }{
-	"html":   {"a.html", "a.js", "<h1>Title</h1>\n<p>function guessed() {}</p>\n<script%s>%s</script>\n"},
+	"html":   {"a.html", "a.js", "<?xml version=\"1.0\"?>\n<?php $a > 1 ?>\n<h1>Title</h1>\n<p>function guessed() {}</p>\n<script%s>%s</script>\n"},
 	"vue":    {"A.vue", "a.js", "<template><p>function guessed() {}</p></template>\n<script%s>%s</script>\n"},
 	"svelte": {"A.svelte", "a.js", "{#snippet row()}<p>const guessed = 1</p>{/snippet}\n<script%s>%s</script>\n"},
 	"astro":  {"a.astro", "a.ts", "<p>function guessed() {}</p>\n<script%s>%s</script>\n"},
@@ -52,7 +52,8 @@ func TestPagesDeclareTheirMarkupAndTheirScripts(t *testing.T) {
 			for size, rest := range map[string]string{"small": "", "large": padding} {
 				t.Run(host+attribute+"/"+size, func(t *testing.T) {
 					page := fmt.Sprintf(form.format, attribute, code[file])
-					above := strings.Count(page[:strings.Index(page, code[file])], "\n")
+					before, _, _ := strings.Cut(page, code[file])
+					above := strings.Count(before, "\n")
 					_, script := declaredIn(t, file, code[file])
 					if len(script) == 0 {
 						t.Fatal("the script declares nothing")
