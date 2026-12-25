@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestEditorRecoveryBackupLifecycle(t *testing.T) {
@@ -241,8 +242,8 @@ func TestPendingMutationsIsolatesDamagedRow(t *testing.T) {
 	badDoc := f.open(t, "damaged.txt")
 	goodDoc := f.open(t, "healthy.txt")
 	for _, m := range []*Mutation{
-		{ID: "mut-bad", InputDigest: "d1", DocumentID: badDoc.ID, ProjectID: badDoc.ProjectID, RootID: badDoc.RootID, Path: badDoc.Path, Status: MutationPrepared, Content: "new-bad"},
-		{ID: "mut-good", InputDigest: "d2", DocumentID: goodDoc.ID, ProjectID: goodDoc.ProjectID, RootID: goodDoc.RootID, Path: goodDoc.Path, Status: MutationPrepared, Content: "new-good"},
+		{ID: "mut-bad", InputDigest: "d1", DocumentID: badDoc.ID, ProjectID: badDoc.ProjectID, FileID: badDoc.FileID, RootID: badDoc.RootID, Path: badDoc.Path, Encoding: badDoc.Encoding, EOL: badDoc.EOL, Status: MutationPrepared, Origin: api.SourceChangeOriginAgent, Content: "new-bad"},
+		{ID: "mut-good", InputDigest: "d2", DocumentID: goodDoc.ID, ProjectID: goodDoc.ProjectID, FileID: goodDoc.FileID, RootID: goodDoc.RootID, Path: goodDoc.Path, Encoding: goodDoc.Encoding, EOL: goodDoc.EOL, Status: MutationPrepared, Origin: api.SourceChangeOriginAgent, Content: "new-good"},
 	} {
 		testutil.FailErr(t, "create mutation "+m.ID, f.store.InsertMutation(ctx, m))
 	}
