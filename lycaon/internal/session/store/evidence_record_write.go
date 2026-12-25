@@ -65,7 +65,6 @@ func insertEvidenceRecord(ctx context.Context, q *db.Queries, dataDir, sessionID
 	if sessionID == "" || handle == "" {
 		return false, fmt.Errorf("session: upsert evidence requires session_id and handle")
 	}
-	text.Index.RecordedAt = timelayout.Format(time.Now().UTC())
 	lineRanges, err := text.Index.encode()
 	if err != nil {
 		return false, err
@@ -100,6 +99,7 @@ func insertEvidenceRecord(ctx context.Context, q *db.Queries, dataDir, sessionID
 		ContentBlobSha256: sha,
 		Truncated:         int64(truncated),
 		Survey:            int64(survey),
+		RecordedAt:        sql.NullString{String: timelayout.Format(time.Now().UTC()), Valid: true},
 	})
 	if err != nil {
 		return false, fmt.Errorf("upsert evidence record: %w", err)
