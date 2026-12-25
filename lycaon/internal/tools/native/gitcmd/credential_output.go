@@ -167,7 +167,7 @@ func (o *credentialOutput) patchLine(line []byte) error {
 		case bytes.HasPrefix(text, []byte("@@")):
 			s.columns = len(text) - len(bytes.TrimLeft(text, "@")) - 1
 			return nil
-		case s.columns > 0 && (len(text) == 0 || bytes.IndexByte([]byte(" +-\\\n"), text[0]) >= 0):
+		case s.columns > 0 && (len(text) == 0 || strings.IndexByte(" +-\\\n", text[0]) >= 0):
 			s.add(text)
 			return nil
 		case s.columns == 0 && bytes.HasPrefix(text, []byte("--- ")):
