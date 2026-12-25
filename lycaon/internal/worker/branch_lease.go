@@ -400,9 +400,9 @@ func (s *MergeService) releaseMergeClaim(ctx context.Context, claim *mergeApplyC
 }
 
 // teardownBranch removes the branch of a job whose checkpoint was landed or rejected. A worker's lane
-// stays, and so does what the branch has beyond that checkpoint. A branch
-// that someone still reads stays for reconciliation, so the caller, which holds the lock of all decisions,
-// waits for nobody. A removal that has begun runs to its end, however long the tree takes to compare.
+// stays, and so does what the branch has beyond that checkpoint. A branch that someone still reads stays
+// for reconciliation, so the caller, which holds the lock of all decisions, waits for nobody. A removal
+// that has begun runs to its end, however long the tree takes to compare.
 func (s *MergeService) teardownBranch(ctx context.Context, task *api.WorkerTask, decided string) error {
 	if s == nil || s.Workspace == nil || task == nil {
 		return nil

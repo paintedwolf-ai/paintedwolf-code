@@ -64,7 +64,7 @@ func TestRestartAfterCrashInEveryPhaseExposesOnlyCompleteCheckpoints(t *testing.
 			engine := f.boot()
 			testutil.FailErr(t, "startup recovery", engine.RecoverWorkerViews(t.Context()))
 
-			// Every removal settles again before it begins, so the same connection may be asked for twice.
+			// Every removal settles again before it begins, so the same connection may be asked for again.
 			if got := slices.Compact(f.script.calls()); len(got) != 1 || got[0] != task.ID {
 				t.Fatalf("settled connections = %v", got)
 			}
