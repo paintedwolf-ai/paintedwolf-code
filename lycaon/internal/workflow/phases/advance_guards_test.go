@@ -145,7 +145,7 @@ func TestChoiceEntryConditionClearsTargetProofsAndSkipsLeavingGates(t *testing.T
 		workflowdef.ManifestKey(manifest.ID, manifest.Version): manifest,
 	})
 	ctx := t.Context()
-	run, err := startRun(ctx, mgr, "sess-choice-entry", manifest.ID, manifest.Version)
+	run, err := startRun(ctx, mgr, "sess-1", manifest.ID, manifest.Version)
 	testutil.FailErr(t, "start run", err)
 	// Satisfy target's own gate before the choice: clearChoiceEntryProofs must
 	// clear it before evaluating target's entry_when, while work_done stays unmet.
@@ -175,8 +175,8 @@ func TestGateReadFailureReportedRegardlessOfGateOrder(t *testing.T) {
 		name string
 		expr string
 	}{
-		{"unmet_then_unreadable", unmetLeaf + " && " + failedLeaf},
-		{"unreadable_then_unmet", failedLeaf + " && " + unmetLeaf},
+		{"unmet_then_unreadable", unmetLeaf + " AND " + failedLeaf},
+		{"unreadable_then_unmet", failedLeaf + " AND " + unmetLeaf},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
