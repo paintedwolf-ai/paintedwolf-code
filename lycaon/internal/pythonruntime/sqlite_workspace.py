@@ -3,6 +3,7 @@
 
 The verified package includes this dispatch at assembly. Ordinary opens always go
 through CPython. Reserved spellings go exclusively through the guest device.
+The host puts _words, the text of each exception, in front of this module.
 """
 import base64 as _base64
 import json as _json
@@ -46,11 +47,11 @@ def connect(database, *args, **kwargs):
         if path.startswith("//localhost/"):
             path = path[len("//localhost"):]
         if _reserved.match(path.lstrip("/")):
-            raise ProgrammingError("managed databases do not accept URIs")
+            raise ProgrammingError(_words["uri"])
     if not _reserved.match(name):
         return _connect(filename, *args, **kwargs)
     if args or kwargs or type(filename) is not str:
-        raise ProgrammingError("unsupported managed connection options")
+        raise ProgrammingError(_words["options"])
     return _Connection(name)
 
 
@@ -59,18 +60,18 @@ def _request(action, **fields):
         payload = _json.dumps(dict(action=action, **fields), ensure_ascii=False).encode()
         with open(_device, "r+b", buffering=0) as channel:
             if channel.write(payload) != len(payload):
-                raise DatabaseError("incomplete request")
+                raise DatabaseError(_words["request_cut"])
             channel.seek(0)
             result = _json.loads(channel.read().decode())
     except (OSError, UnicodeError, _json.JSONDecodeError):
-        raise DatabaseError("workspace unavailable") from None
+        raise DatabaseError(_words["no_answer"]) from None
     if result.get("error") == "partial":
-        raise PartialResultError("Incomplete analysis. Inspect coverage and diagnostics.")
+        raise PartialResultError(_words["partial"])
     if result.get("error"):
         code = result.get("code") or ""
         if code:
             raise HostRefusalError(result["error"], host_code=code)
-        raise DatabaseError(result["error"])
+        raise DatabaseError(_words[result["error"]])
     return result
 
 
@@ -85,7 +86,7 @@ def _encode(value):
         return {"t": "s", "v": value}
     if type(value) is bytes:
         return {"t": "b", "v": _base64.b64encode(value).decode()}
-    raise TypeError("unsupported SQLite parameter")
+    raise TypeError(_words["parameter"])
 
 
 def _decode(cell):
@@ -98,7 +99,7 @@ def _decode(cell):
 class _Resource:
     def __getattr__(self, name):
         if not name.startswith("_") and hasattr(self._native_type, name):
-            raise NotSupportedError("unsupported managed database operation")
+            raise NotSupportedError(_words["operation"])
         raise AttributeError(name)
 
     def __enter__(self):
@@ -120,7 +121,7 @@ class _Connection(_Resource):
 
     def rollback(self):
         if not self._id:
-            raise ProgrammingError("closed connection")
+            raise ProgrammingError(_words["closed_connection"])
         self._retire()
         _request("rollback", connection=self._id)
 
@@ -131,7 +132,7 @@ class _Connection(_Resource):
 
     def cursor(self):
         if not self._id:
-            raise ProgrammingError("closed connection")
+            raise ProgrammingError(_words["closed_connection"])
         return _Cursor(self)
 
     def execute(self, sql, parameters=()):
@@ -160,7 +161,7 @@ class _Row(tuple):
             for i, name in enumerate(self._names):
                 if key == name or (key.isascii() and name.isascii() and key.lower() == name.lower()):
                     return super().__getitem__(i)
-            raise IndexError("No item with that key")
+            raise IndexError(_words["no_column"])
         return super().__getitem__(key)
 
 
@@ -180,22 +181,22 @@ class _Cursor(_Resource):
     def _note(self, reply):
         if reply.get("incomplete") and not self.incomplete:
             self.incomplete = True
-            _warnings.warn("Incomplete rows. A missing row does not prove absence. Read coverage for the reason.",
+            _warnings.warn(_words["incomplete_rows"],
                            PartialResultWarning, skip_file_prefixes=(__file__,))
 
     def execute(self, sql, parameters=()):
         if self._closed or not self.connection._id:
-            raise ProgrammingError("closed cursor")
+            raise ProgrammingError(_words["closed_cursor"])
         if type(sql) is not str:
-            raise TypeError("expected SQL string")
+            raise TypeError(_words["sql_text"])
         if isinstance(parameters, dict):
             if not all(isinstance(k, str) for k in parameters):
-                raise TypeError("expected named parameters")
+                raise TypeError(_words["parameter_names"])
             args = {"named": {k: _encode(v) for k, v in parameters.items()}}
         elif isinstance(parameters, (list, tuple)):
             args = {"values": [_encode(v) for v in parameters]}
         else:
-            raise TypeError("expected a tuple, list or mapping")
+            raise TypeError(_words["parameter_list"])
         self.connection._retire()
         self._closed = False
         self._received.clear()
@@ -226,7 +227,7 @@ class _Cursor(_Resource):
 
     def _check(self):
         if self._closed or not self.connection._id:
-            raise ProgrammingError("cursor closed")
+            raise ProgrammingError(_words["closed_cursor"])
 
     def _receive(self, count):
         """Holds the next rows, asking the host for up to count. False after the last."""
@@ -257,7 +258,7 @@ class _Cursor(_Resource):
         self._check()
         size = self.arraysize if size is None else size
         if type(size) is not int or size < 0:
-            raise ValueError("expected nonnegative batch size")
+            raise ValueError(_words["batch_size"])
         out = []
         while len(out) < size and self._receive(size - len(out)):
             out.append(self._take())

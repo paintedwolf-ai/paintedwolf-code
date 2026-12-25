@@ -2,6 +2,7 @@ package project
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -13,8 +14,13 @@ import (
 type DatabaseView func(context.Context, *Project) (DatabaseRootView, error)
 
 // DatabaseRootView may retain actor authority only for one inventory
-// projection. The next capture or guard must resolve that authority anew.
-type DatabaseRootView func(Root) (authority string, visible, readonly bool)
+// projection. The next capture or guard must resolve that authority anew. An
+// error says that the folder could not be checked, which is not an answer.
+type DatabaseRootView func(Root) (authority string, visible, readonly bool, err error)
+
+// errNameHistory reports a session whose saved database names cannot be
+// restored. Its databases still exist.
+var errNameHistory = errors.New("session database names are blocked")
 
 type databaseRegistry struct {
 	registry *SQLRegistry
@@ -31,10 +37,20 @@ func afterLabel(p *Project, id string) string {
 	return root.Label
 }
 
+// project reads the caller's project. Only its absence is an answer.
+func (d *databaseRegistry) project(ctx context.Context) (*Project, error) {
+	p, err := d.registry.Get(ctx, d.scope.Project)
+	if errors.Is(err, ErrNotFound) {
+		return nil, workspace.ErrUnavailable
+	}
+	return p, workspace.Unreadable(err)
+}
+
 // observedRoot is what the caller may see of one folder.
 type observedRoot struct {
 	authority         string
 	visible, readonly bool
+	unread            string
 }
 
 // WithInventory holds the project's folder lock through fn, so no folder change
@@ -65,7 +81,7 @@ func (d *databaseRegistry) withInventories(ctx context.Context, actors []*databa
 	lock := r.folders.project(d.scope.Project)
 	for {
 		changes := lock.changes.Load()
-		p, err := r.Get(ctx, d.scope.Project)
+		p, err := d.project(ctx)
 		if err != nil {
 			return err
 		}
@@ -100,14 +116,17 @@ func (d *databaseRegistry) withInventories(ctx context.Context, actors []*databa
 func (d *databaseRegistry) observe(ctx context.Context, p *Project) ([]observedRoot, error) {
 	view, err := d.view(ctx, p)
 	if err != nil {
-		return nil, err
+		return nil, workspace.Unreadable(err)
 	}
 	if view == nil {
 		return nil, workspace.ErrUnavailable
 	}
 	out := make([]observedRoot, len(p.Roots))
 	for i, root := range p.Roots {
-		out[i].authority, out[i].visible, out[i].readonly = view(root)
+		var unread error
+		if out[i].authority, out[i].visible, out[i].readonly, unread = view(root); unread != nil {
+			out[i].visible, out[i].unread = true, unread.Error()
+		}
 		if out[i].authority == "" {
 			return nil, workspace.ErrUnavailable
 		}
@@ -122,7 +141,7 @@ func (d *databaseRegistry) inventory(p *Project, observed []observedRoot) (works
 	r.nameChats(p)
 	names := r.databases.session(p.ID, d.scope.Session)
 	if names.blocked {
-		return workspace.Inventory{}, workspace.ErrUnavailable
+		return workspace.Inventory{}, workspace.Unreadable(errNameHistory)
 	}
 	inv := workspace.Inventory{
 		Retired: r.retiredVariables(p.ID), Scope: d.scope, Generation: int64(p.RootsGeneration),
@@ -132,7 +151,7 @@ func (d *databaseRegistry) inventory(p *Project, observed []observedRoot) (works
 		inv.Roots = append(inv.Roots, workspace.Root{
 			ID: root.ID, Label: root.Label, Variable: root.Variable,
 			Authority: fmt.Sprintf("%d/%q/%q", r.databases.epoch(root.ID), root.Path, observed[i].authority),
-			Visible:   observed[i].visible, ReadOnly: observed[i].readonly, Frozen: p.Promotion != nil && p.Promotion.Phase != PromotionCommitted,
+			Visible:   observed[i].visible, ReadOnly: observed[i].readonly, Unread: observed[i].unread, Frozen: p.Promotion != nil && p.Promotion.Phase != PromotionCommitted,
 		})
 	}
 	inv.Reserve = func(name string) error {
@@ -156,6 +175,12 @@ func (r *SQLRegistry) assignmentReserved(id string) map[string]struct{} {
 // RestoreDatabaseSessions reloads the names chats use for their databases.
 func (r *SQLRegistry) RestoreDatabaseSessions(ctx context.Context) error {
 	return r.databases.restoreSessions(ctx, r.db)
+}
+
+// DatabaseProject returns the project of a chat that RestoreDatabaseSessions
+// read.
+func (r *SQLRegistry) DatabaseProject(session string) (string, bool) {
+	return r.databases.project(session)
 }
 
 // nameChats names the restored chats that have no database name yet. A chat's

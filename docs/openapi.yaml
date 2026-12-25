@@ -1472,8 +1472,12 @@ paths:
           $ref: '#/components/responses/ContentTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableContent'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/Error'
   /v1/sessions/{id}/investigations:
@@ -1516,6 +1520,10 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableContent'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/Error'
     post:
@@ -1551,8 +1559,12 @@ paths:
           $ref: '#/components/responses/ContentTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableContent'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/Error'
   /v1/sessions/{id}/rewind:
@@ -2017,6 +2029,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableContent'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/Error'
   /v1/sessions/{id}/databases/review:
@@ -2025,7 +2043,7 @@ paths:
         - sessions
       operationId: reviewSessionDatabase
       x-person-action: record
-      summary: Inspect, explicitly apply or cancel one source edit proposal by digest
+      summary: Inspect, apply, cancel or reconcile one source proposal, or authorize or decline one SQL command, by digest
       parameters:
         - $ref: '#/components/parameters/SessionId'
       requestBody:
@@ -2047,10 +2065,18 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '413':
           $ref: '#/components/responses/ContentTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableContent'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/Error'
   /v1/sessions/{id}/artifacts:
@@ -17074,13 +17100,41 @@ components:
           format: int64
         partial:
           type: boolean
+    InvestigationCoverage:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      description: The workers whose tables this page could not offer.
+      required:
+        - gaps
+      properties:
+        gaps:
+          type: array
+          items:
+            $ref: '#/components/schemas/InvestigationGap'
+    InvestigationGap:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      description: A worker of this chat whose tables could not be read, reported on the page that reaches it.
+      required:
+        - worker
+        - reason
+      properties:
+        worker:
+          type: string
+        reason:
+          $ref: '#/components/schemas/DatabaseGapReason'
     InvestigationOptions:
       type: object
       x-go-generate: true
       additionalProperties: false
       required:
         - offers
+        - coverage
       properties:
+        coverage:
+          $ref: '#/components/schemas/InvestigationCoverage'
         next_cursor:
           type: string
         offers:
@@ -25568,11 +25622,64 @@ components:
       additionalProperties: false
       required:
         - entries
+        - coverage
       properties:
+        coverage:
+          $ref: '#/components/schemas/DatabaseCoverage'
         entries:
           type: array
           items:
             $ref: '#/components/schemas/SessionDatabase'
+    DatabaseCoverage:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      description: What the list left out. No gaps means every database the caller may see was read in full.
+      required:
+        - gaps
+      properties:
+        gaps:
+          type: array
+          items:
+            $ref: '#/components/schemas/DatabaseGap'
+    DatabaseGap:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      description: A database this caller may see that the list could not read in full. Databases the caller may not see are never reported.
+      required:
+        - root_id
+        - label
+        - name
+        - scope
+        - reason
+      properties:
+        root_id:
+          type: string
+          format: uuid
+          x-go-name: RootID
+        label:
+          type: string
+        name:
+          type: string
+        scope:
+          $ref: '#/components/schemas/DatabaseGapScope'
+        reason:
+          $ref: '#/components/schemas/DatabaseGapReason'
+    DatabaseGapReason:
+      type: string
+      enum:
+        - recovery
+        - limit
+        - busy
+        - writing
+        - changed
+        - unavailable
+    DatabaseGapScope:
+      type: string
+      enum:
+        - database
+        - plans
     SessionDatabase:
       type: object
       x-go-generate: true
@@ -25624,7 +25731,8 @@ components:
         table:
           type: string
         effect:
-          type: string
+          x-go-type: string
+          $ref: '#/components/schemas/DatabaseWriteEffect'
         existing_rows:
           type: integer
           format: int64
@@ -25638,10 +25746,10 @@ components:
         - operation
         - state
         - files
-        - reason
         - impacts
         - generation
         - parameter_count
+        - allowed_actions
       properties:
         proposal_id:
           type: string
@@ -25650,13 +25758,27 @@ components:
         digest:
           type: string
         operation:
-          type: string
+          x-go-type: string
+          $ref: '#/components/schemas/DatabaseReviewOperation'
         state:
-          type: string
+          x-go-type: string
+          $ref: '#/components/schemas/DatabaseReviewState'
         files:
           type: integer
         reason:
-          type: string
+          x-go-type: string
+          $ref: '#/components/schemas/DatabaseReviewReason'
+        outcomes:
+          type: array
+          description: What became of each file, when some were not saved or it is not known whether they were.
+          items:
+            $ref: '#/components/schemas/DatabaseFileOutcome'
+        allowed_actions:
+          type: array
+          description: What this caller can do with the proposal now. The review route refuses anything else.
+          items:
+            x-go-type: string
+            $ref: '#/components/schemas/DatabaseReviewAction'
         generation:
           type: integer
           format: int64
@@ -25666,6 +25788,92 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/DatabaseImpact'
+    DatabaseReviewAction:
+      type: string
+      description: What a person can do with a proposal.
+      enum:
+        - inspect
+        - apply
+        - cancel
+        - reconcile
+        - authorize
+        - decline
+    DatabaseFileResult:
+      type: string
+      description: What an approved proposal did to one of its files.
+      enum:
+        - saved
+        - not_saved
+        - unknown
+    DatabaseReviewOperation:
+      type: string
+      description: What a proposal waiting for a person would do.
+      enum:
+        - rename
+        - retarget
+        - sql
+    DatabaseReviewReason:
+      type: string
+      description: Why a source proposal came to nothing, or to less than it proposed.
+      enum:
+        - stale_snapshot
+        - incomplete_inventory
+        - incomplete_source
+        - unsafe_rename
+        - unsafe_retarget
+        - result_too_large
+        - binding_changed
+        - incomplete_recheck
+        - preview_too_large
+        - reviews_full
+        - cannot_validate_source
+        - destination_scope
+        - destination_read_only
+        - destination_too_large
+        - destination_unavailable
+        - source_changed
+        - no_publication
+        - inspect_source_ledger
+    DatabaseReviewState:
+      type: string
+      description: How far a proposal has come.
+      enum:
+        - pending
+        - ready
+        - refused
+        - canceled
+        - applying
+        - applied
+        - partial
+        - unconfirmed
+        - failed
+        - awaiting_approval
+        - authorized
+        - declined
+    DatabaseWriteEffect:
+      type: string
+      description: What a statement does to one table.
+      enum:
+        - drop_table
+        - drop_view
+        - drop_index
+        - drop_column
+        - alter_table
+        - create_table
+        - create_view
+        - create_index
+        - insert_or_update
+        - replace
+        - delete_or_update
+        - delete_all
+        - delete_filtered
+        - delete
+        - update_or_replace
+        - update_all
+        - update_filtered
+        - update
+        - insert
+        - schema_change
     DatabaseReviewRequest:
       type: object
       x-go-generate: true
@@ -25691,8 +25899,8 @@ components:
           minLength: 64
           maxLength: 64
         action:
-          type: string
-          pattern: ^(inspect|apply|cancel|reconcile|authorize|decline)$
+          x-go-type: string
+          $ref: '#/components/schemas/DatabaseReviewAction'
     DatabaseReviewResult:
       type: object
       x-go-generate: true
@@ -32251,6 +32459,13 @@ components:
         - watch_not_person_owned
         - watch_keep_unavailable
         - watch_condition_invalid
+        - database_access_changed
+        - database_busy
+        - database_limit_reached
+        - database_damaged
+        - database_commit_unconfirmed
+        - database_source_refused
+        - database_unreadable
         - watch_capacity_reached
       x-error-recovery:
         provider_catalog_unavailable: provider_setup
@@ -37838,6 +38053,19 @@ components:
           type: integer
           minimum: 0
           description: Successful authenticated human reveals retained for this capability.
+    DatabaseFileOutcome:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - path
+        - result
+      properties:
+        path:
+          type: string
+        result:
+          x-go-type: string
+          $ref: '#/components/schemas/DatabaseFileResult'
     ArtifactReferenceKind:
       type: string
       description: |

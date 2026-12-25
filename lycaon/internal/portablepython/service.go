@@ -527,18 +527,24 @@ func (s *Service) packageHelp(ctx context.Context, req ToolRequest, execID strin
 	}
 	// A refused or revoked optional frame must not suppress ordinary
 	// sqlite3 help or expose host diagnostics. Preserve caller cancellation.
-	d, err := req.Databases.Open(ctx, execID)
-	if err != nil || len(d.Order) == 0 || d.Validate == nil || d.Validate(ctx) != nil {
+	d := req.Databases.Open(ctx, execID)
+	if d.Fault != nil || len(d.Order) == 0 || d.Validate == nil || d.Validate(ctx) != nil {
 		return ordinary, ctx.Err()
 	}
-	text, err := req.Databases.Help(ctx, d.Namespace, d.Order[0])
-	if err != nil {
-		return "", err
+	for _, basename := range d.Order {
+		text, err := req.Databases.Help(ctx, d.Namespace, basename)
+		if err != nil {
+			return "", err
+		}
+		if text == "" {
+			continue
+		}
+		if d.Validate(ctx) != nil {
+			break
+		}
+		return ordinary + "\n" + text, ctx.Err()
 	}
-	if d.Validate(ctx) != nil {
-		return ordinary, ctx.Err()
-	}
-	return ordinary + "\n" + text, ctx.Err()
+	return ordinary, ctx.Err()
 }
 
 // ExecuteTool validates direct tool arguments (when RawArgs is supplied),

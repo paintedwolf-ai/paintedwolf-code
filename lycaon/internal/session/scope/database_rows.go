@@ -2,6 +2,7 @@ package scope
 
 import (
 	"context"
+	"errors"
 	"maps"
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
@@ -14,12 +15,12 @@ import (
 )
 
 // DatabaseWorkers resolves the assignment from the durable queue. Missing or
-// superseded child bindings must never fall back to a coordinator scope: they
-// have an empty id. An error means that the assignment was not read.
+// superseded child bindings must never fall back to a coordinator scope. They
+// are workspace.ErrStale; any other error is a failure to read the queue.
 type DatabaseWorkers interface {
 	// The last argument names a settled job to review; empty selects the
 	// child's current job.
-	DatabaseAssignment(ctx context.Context, project, parent, child, settled string) (id string, attempt int64, status api.WorkerStatus, err error)
+	DatabaseAssignment(ctx context.Context, project, parent, child, settled string) (string, int64, api.WorkerStatus, error)
 }
 
 func (m *Service) BindDatabaseWorkers(workers DatabaseWorkers) {
@@ -44,47 +45,50 @@ func (a databaseAssignment) settledJob() string {
 	return ""
 }
 
-func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session, settled string) (databaseAssignment, bool, error) {
+func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session, settled string) (databaseAssignment, error) {
 	resolver, ok := m.store.(interface {
 		ResolveEffectiveMode(context.Context, string) (store.RootAuthority, error)
 	})
 	if !ok {
-		return databaseAssignment{}, false, nil
+		return databaseAssignment{}, workspace.ErrUnavailable
 	}
 	root, err := resolver.ResolveEffectiveMode(ctx, sess.ID)
 	if err != nil {
-		return databaseAssignment{}, false, err
+		return databaseAssignment{}, err
 	}
 	mode, err := root.WithModeIntent(nil)
 	if err != nil {
-		return databaseAssignment{}, false, err
+		return databaseAssignment{}, err
 	}
 	if sess.Mode != mode || (sess.RootSessionID != "" && sess.RootSessionID != root.RootSessionID) {
-		return databaseAssignment{}, false, nil
+		return databaseAssignment{}, workspace.ErrStale
 	}
 	assignment := databaseAssignment{owner: root.RootSessionID, mode: mode}
 	if !sess.IsWorkerChild() {
-		return assignment, root.RootSessionID == sess.ID, nil
+		if root.RootSessionID != sess.ID {
+			return databaseAssignment{}, workspace.ErrStale
+		}
+		return assignment, nil
 	}
 	if m.databaseViews.workers == nil {
-		return databaseAssignment{}, false, nil
+		return databaseAssignment{}, workspace.ErrUnavailable
 	}
 	id, attempt, status, err := m.databaseViews.workers.DatabaseAssignment(ctx, sess.ProjectID, sess.ParentSessionID, sess.ID, settled)
 	if err != nil {
-		return databaseAssignment{}, false, err
+		return databaseAssignment{}, err
 	}
-	if job := workercontext.Job(ctx); id == "" || job != "" && job != id {
-		return databaseAssignment{}, false, nil
+	if job := workercontext.Job(ctx); job != "" && job != id {
+		return databaseAssignment{}, workspace.ErrStale
 	}
 	parent, err := m.store.Get(ctx, root.RootSessionID)
 	if err != nil {
-		return databaseAssignment{}, false, err
+		return databaseAssignment{}, err
 	}
 	if parent == nil || parent.IsWorkerChild() || parent.Mode != mode || parent.ProjectID != sess.ProjectID || parent.OwnerPersonID != sess.OwnerPersonID {
-		return databaseAssignment{}, false, nil
+		return databaseAssignment{}, workspace.ErrStale
 	}
 	assignment.id, assignment.attempt, assignment.status = id, attempt, status
-	return assignment, true, nil
+	return assignment, nil
 }
 
 func (a databaseAssignment) bind(ctx context.Context, session, profile string) context.Context {
@@ -111,11 +115,23 @@ func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile s
 		return
 	}
 	f, err := m.databaseFrame(ctx, sess, profile, nil)
-	if err != nil || f == nil {
+	if err != nil {
+		// Only these two answer that this reader has no databases now.
+		if !errors.Is(err, workspace.ErrUnavailable) && !errors.Is(err, workspace.ErrStale) {
+			prompts.MarkDatabasesUnread(rows)
+		}
 		return
+	}
+	unread := map[string]bool{}
+	for _, entry := range f.Entries() {
+		unread[entry.RootID()] = entry.Unread()
 	}
 	for _, row := range rows {
 		id, _ := row["id"].(string)
+		if unread[id] {
+			prompts.MarkFolderUnchecked(row)
+			continue
+		}
 		ref, ok := byID[id]
 		binding := prompts.BindFolder(ref, profile)
 		if !ok || !binding.Matches(row, profile, !kick) {
@@ -155,11 +171,17 @@ func (m *Service) projectDatabases(ctx context.Context, session, profile string,
 		return next
 	}
 	sess, err := m.store.Get(ctx, session)
-	if err != nil || sess == nil {
+	if errors.Is(err, store.ErrSessionNotFound) {
+		// A chat that is not saved yet has no databases.
+		return next
+	}
+	if err != nil {
+		prompts.MarkDatabasesUnread(next)
 		return next
 	}
 	refs, err := m.Roots(ctx, sess)
 	if err != nil {
+		prompts.MarkDatabasesUnread(next)
 		return next
 	}
 	m.databaseRows(ctx, sess, profile, refs, next, kick)

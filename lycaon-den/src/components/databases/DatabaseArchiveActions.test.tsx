@@ -3,6 +3,7 @@ import { flush } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import type { DatabaseArchiveRequest, SessionDatabase } from "../../api/types.ts";
 import { stubClient } from "../../test/client-fixture.ts";
+import { LycaonApiError } from "../../api/http.ts";
 import { DatabaseArchiveActions } from "./DatabaseArchiveActions.tsx";
 import { requestKey } from "./pending-requests.ts";
 import { noteHostInfo } from "../../platform/connection/host-identity.ts";
@@ -35,11 +36,17 @@ function mount() {
   const client = stubClient({ reviewSessionDatabaseArchive: review });
   noteHostInfo(testHostInfo(), client);
   const key = requestKey(client, crypto.randomUUID(), session, row.root_id)!;
-  render(() => <DatabaseArchiveActions requestKey={key} client={client} sessionId={session} row={row} />);
+  const show = () => render(() => <DatabaseArchiveActions requestKey={key} client={client} sessionId={session} row={row} />);
+  let view = show();
+  rebuild = () => { view.unmount(); view = show(); flush(); };
   fireEvent.click(screen.getByRole("button", { name: "Files and recovery" }));
   flush();
   return review;
 }
+/** Replaces the mounted row, as a refresh of the list does. */
+let rebuild = () => {};
+const sectionOpen = () => screen.queryByRole("button", { name: "Review recovery" }) !== null
+  || screen.queryByRole("button", { name: /Approve|Check transfer/ }) !== null;
 
 it("waits for an accepted native save grant before fetching and publishing exact SQLite bytes", async () => {
   const original = Blob.prototype.arrayBuffer;
@@ -73,6 +80,38 @@ it("waits for an accepted native save grant before fetching and publishing exact
   }
 });
 
+it.each<[string, (review: ReturnType<typeof mount>) => Promise<unknown>]>([
+  ["a review", async () => { await click("Review recovery"); await screen.findByRole("button", { name: "Approve restore" }); }],
+  ["a refused review", async (review) => {
+    review.mockRejectedValueOnce(new LycaonApiError("", 400, "invalid_request"));
+    await click("Review recovery");
+    await waitFor(() => expect(screen.getByRole("status").textContent).not.toBe(""));
+  }],
+  ["a finished restore", async () => {
+    await click("Review recovery");
+    await click("Approve restore");
+    await waitFor(() => expect(screen.getByRole("status").textContent).toMatch(/^Committed at generation 4/));
+  }],
+])("opens and closes the section only when the person does, after %s", async (_name, act) => {
+  const review = mount();
+  await act(review);
+  for (const built of [() => {}, rebuild]) {
+    built();
+    expect(sectionOpen()).toBe(true);
+  }
+  await click("Files and recovery");
+  flush();
+  expect(sectionOpen()).toBe(false);
+  await click("Files and recovery");
+  flush();
+  expect(sectionOpen()).toBe(true);
+  // Letting the review go leaves the section as it is.
+  await click("Review recovery");
+  await click("Dismiss review");
+  flush();
+  expect(sectionOpen()).toBe(true);
+});
+
 it("checks an uncertain restore without a second destructive approval", async () => {
   const review = mount();
   await click("Review recovery");
@@ -82,6 +121,19 @@ it("checks an uncertain restore without a second destructive approval", async ()
   await click("Check transfer receipt");
   await waitFor(() => expect(review).toHaveBeenCalledTimes(3));
   expect(review.mock.calls[2]?.[1]).toEqual({ ...review.mock.calls[1]?.[1], mode: "check" });
+});
+
+it.each([
+  { answer: "refused", error: new LycaonApiError("", 400, "invalid_request"), saved: false },
+  { answer: "unconfirmed", error: new LycaonApiError("", 409, "database_commit_unconfirmed"), saved: undefined },
+])("asks for a receipt check only when a restore has no known result ($answer)", async ({ error, saved }) => {
+  const review = mount();
+  await click("Review recovery");
+  await screen.findByRole("button", { name: "Approve restore" });
+  review.mockRejectedValueOnce(error);
+  await click("Approve restore");
+  await screen.findByRole("button", { name: saved === undefined ? "Check transfer receipt" : "Review recovery" });
+  expect(screen.queryByRole("button", { name: "Approve restore" })).toBeNull();
 });
 
 it("opens the hidden browser picker and reviews selected bytes before import", async () => {

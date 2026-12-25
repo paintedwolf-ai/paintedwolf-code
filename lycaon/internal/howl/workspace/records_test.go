@@ -78,14 +78,37 @@ func TestRecordsLeaseNeverTouchesStorage(t *testing.T) {
 		}
 		testutil.FailErr(t, "validate", lease.Validate(t.Context()))
 		testutil.FailErr(t, "close", lease.Close())
-		if err := lease.Validate(t.Context()); !errors.Is(err, workspace.ErrStale) {
-			t.Fatalf("closed lease validated: %v", err)
-		}
 	}
 	if entries, err := os.ReadDir(private); err != nil || len(entries) != 0 {
 		t.Fatal("records lease wrote session storage", entries, err)
 	}
 	testutil.FailErr(t, "directory releases", d.Close())
+}
+
+// Closing a lease takes nothing away from its caller, who may open the same
+// database again. Only a caller whose access changed is told so.
+func TestClosedLeaseIsNotLostAccess(t *testing.T) {
+	r := roots(root("a", "primary"))
+	dir := t.TempDir()
+	d := workspace.NewDirectory(t.TempDir(), nil)
+	defer d.Close()
+	f, err := d.Capture(t.Context(), r, r.Scope)
+	testutil.FailErr(t, "capture", err)
+	b, err := f.StoredBroker(dir, true, func(context.Context, string, string) (relation.Source, io.Closer, error) {
+		return fakeSource{}, closer(func() error { return nil }), nil
+	})
+	testutil.FailErr(t, "broker", err)
+	for _, name := range []string{workspace.RecordsName, "primary.db"} {
+		for range 2 {
+			lease, err := b.Open(t.Context(), filepath.Join(dir, name), true)
+			testutil.FailErr(t, "open "+name, err)
+			testutil.FailErr(t, "validate "+name, lease.Validate(t.Context()))
+			testutil.FailErr(t, "close "+name, lease.Close())
+			if err := lease.Validate(t.Context()); !errors.Is(err, workspace.ErrUnreadable) || errors.Is(err, workspace.ErrStale) {
+				t.Errorf("closed lease of %s answered %v", name, err)
+			}
+		}
+	}
 }
 
 // The preview-* namespace and .db-suffixed variants of reserved names are

@@ -6,8 +6,10 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"regexp"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	w "github.com/tetratelabs/wazero/experimental/sys"
@@ -17,9 +19,11 @@ import (
 // DatabaseAccess is what a run is granted of the chat's databases. Without
 // Open it has none.
 type DatabaseAccess struct {
-	// Open admits the databases for one execution.
-	Open func(ctx context.Context, execution string) (Databases, error)
-	// Help describes how to connect to one of them.
+	// Open admits the databases for one execution. A failure is the Fault of
+	// what it returns.
+	Open func(ctx context.Context, execution string) Databases
+	// Help describes how to connect to one of them. It is empty for a database
+	// this run cannot open now.
 	Help func(ctx context.Context, namespace, basename string) (string, error)
 }
 
@@ -39,17 +43,12 @@ func (s *Service) attachWorkspace(ctx context.Context, req ToolRequest, inv *pyt
 	if req.Databases.Open == nil || !s.WorkspaceAvailable() || !workspaceImportFree(ctx, *inv) {
 		return nil
 	}
-	access, err := req.Databases.Open(ctx, inv.ExecutionID)
-	if err != nil {
-		return nil
-	}
-	session := newWorkspaceSession(ctx, access, latch, observer)
-	if session == nil {
-		return nil
-	}
-	device := &workspaceDevice{session: session}
+	device := &workspaceDevice{session: newWorkspaceSession(ctx, req.Databases.Open(ctx, inv.ExecutionID), latch, observer)}
 	inv.ExtraSysMounts[pythonruntime.WorkspaceMount] = device
-	inv.DatabaseNamespace = session.access.Namespace
+	inv.DatabaseNames = regexp.QuoteMeta(device.session.access.Namespace)
+	if inv.DatabaseNames == "" {
+		inv.DatabaseNames = enginepaths.DatabaseVariablePattern
+	}
 	inv.Workspace = workspaceSettlement{inv.Workspace, device}
 	return device
 }
@@ -76,9 +75,13 @@ func (d *workspaceDevice) OpenFile(name string, _ w.Oflag, _ fs.FileMode) (w.Fil
 		if d.active != nil {
 			return nil, w.EACCES
 		}
-		release, err := d.session.access.Budget.Reserve(d.session.ctx, "", 8*workspaceResponse)
-		if err != nil {
-			return nil, w.EACCES
+		release := func() {}
+		// A refusal is small and must not need what could not be opened.
+		if d.session.access.Fault == nil {
+			var err error
+			if release, err = d.session.access.Budget.Reserve(d.session.ctx, "", 8*workspaceResponse); err != nil {
+				return nil, w.EACCES
+			}
 		}
 		f := &workspaceFile{d: d, release: release}
 		d.active = f
@@ -113,7 +116,8 @@ func (d *workspaceDevice) close() error {
 		d.active.clear()
 	}
 	s := d.session
-	if s.closeReader() != nil || s.failed || s.usage.Requests != 0 && !s.valid() {
+	_ = s.closeReader()
+	if s.failed || s.usage.Requests != 0 && !s.valid() {
 		return errWorkspace
 	}
 	return nil
@@ -249,9 +253,7 @@ func (f *workspaceFile) publish(send func() error) bool {
 	if f.guard == nil {
 		return send() == nil
 	}
-	if f.guard.Guard(send) != nil {
-		f.d.session.failed = true
-		return false
-	}
-	return true
+	err := f.guard.Guard(send)
+	f.d.session.settle(err)
+	return err == nil
 }

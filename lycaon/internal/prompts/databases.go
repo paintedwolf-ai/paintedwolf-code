@@ -98,10 +98,19 @@ func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[str
 		out[i] = row
 		c, ok := row["database_candidate"].(DatabaseCandidate)
 		folder, _ := row["python_folder_candidate"].(FolderBinding)
+		unread, unchecked := row[databasesUnread] == true, row[folderUnchecked] == true
 		ClearDatabaseClaims(row)
 		if python && folder.Matches(row, reader.ProfileID(), standing) {
 			row["python_folder"] = strconv.Quote(folder.Variable)
 			python = false
+		}
+		if unread && visible && first && row["requires_exact_approval"] != true {
+			row[databasesUnread], first = true, false
+			continue
+		}
+		if unchecked && visible && row["requires_exact_approval"] != true {
+			row[folderUnchecked] = true
+			continue
 		}
 		if !visible || !ok || !c.Matches(row, reader.ProfileID(), standing) ||
 			c.RootGeneration != src["database_root_generation"] || c.Operand == "" {
@@ -185,9 +194,29 @@ func projectDatabaseClaims(reader Reader, out map[string]any) {
 	}
 }
 
+// databasesUnread marks rows whose databases the host failed to read. One
+// projected row carries it, since the failure concerns all of them.
+const databasesUnread = "databases_unread"
+
+// folderUnchecked marks one row whose folder the host could not check. The
+// databases of the other rows are not affected.
+const folderUnchecked = "database_folder_unchecked"
+
+// MarkFolderUnchecked records that a failed check, and not an answer, keeps
+// the database of this row closed.
+func MarkFolderUnchecked(row map[string]any) { row[folderUnchecked] = true }
+
+// MarkDatabasesUnread records that a failed read, and not an answer, left the
+// rows without their databases.
+func MarkDatabasesUnread(rows []map[string]any) {
+	for _, row := range rows {
+		row[databasesUnread] = true
+	}
+}
+
 // databaseRowKeys are the workspace row keys that carry database inputs or
 // rendered claims. Each is recomputed for its recipient at delivery.
-var databaseRowKeys = []string{"python_folder", "python_folder_candidate", "database_root_generation", "database_candidate", "database"}
+var databaseRowKeys = []string{"python_folder", "python_folder_candidate", "database_root_generation", "database_candidate", "database", databasesUnread, folderUnchecked}
 
 // ClearDatabaseClaims removes both cached inputs and rendered claims. A
 // delivery that cannot recompute its projection must not retain either.

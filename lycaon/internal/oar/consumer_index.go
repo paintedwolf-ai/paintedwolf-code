@@ -125,6 +125,16 @@ func indexCompiledRule(r *Rule, id string, record func(name string, consumer Fac
 		copySet[name] = true
 		record(name, FactConsumer{Kind: ConsumerRuleCopy, ID: id})
 	}
+	words, err := wordReferences(r)
+	if err != nil {
+		return fmt.Errorf("oar consumer index rule %s words: %w", id, err)
+	}
+	for _, name := range words {
+		if !copySet[name] {
+			copySet[name] = true
+			record(name, FactConsumer{Kind: ConsumerRuleCopy, ID: id})
+		}
+	}
 
 	condRefs := make(map[string]bool)
 	for _, expr := range append([]string{r.When}, r.Flow...) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"log/slog"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/apitestdeps"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -84,8 +86,8 @@ func TestDatabaseReviewDisclosesOnlyTableEffects(t *testing.T) {
 	frame, err := dir.Capture(ctx, &reviewRegistry{scope: scope}, scope)
 	testutil.FailErr(t, "capture", err)
 	entry := frame.Entries()[0]
-	write := shell.Write{RootID: entry.Key, SQL: "UPDATE work SET x=:secret_binding WHERE value='secret_literal'", Digest: "opaque", Generation: 3, Objects: []string{"work"}, Parameters: map[string]any{":secret_binding": "secret_value"}, PriorRows: map[string]int64{"work": 6}, Effects: map[string]string{"work": "update (filtered)"}, Destructive: true}
-	if err := frame.WriteGate(entry, nil).Admit(ctx, write); err == nil {
+	write := shell.Write{RootID: entry.Key, SQL: "UPDATE work SET x=:secret_binding WHERE value='secret_literal'", Digest: "opaque", Generation: 3, Objects: []string{"work"}, Parameters: map[string]any{":secret_binding": "secret_value"}, PriorRows: map[string]int64{"work": 6}, Effects: map[string]schema.WriteEffect{"work": schema.EffectUpdateFiltered}, Destructive: true}
+	if err := frame.WriteGate(entry, nil, nil).Admit(ctx, write); err == nil {
 		t.Fatal("unreviewed change")
 	}
 	requests, err := frame.PendingWrites(ctx, entry, 3, nil)
@@ -93,8 +95,9 @@ func TestDatabaseReviewDisclosesOnlyTableEffects(t *testing.T) {
 		t.Fatal("challenge", err)
 	}
 	c := requests[0]
-	plan := writePlan(c, "approval")
-	if plan.Reason != "" || plan.Generation != 3 || plan.ParameterCount != 1 || len(plan.Impacts) != 1 || plan.Impacts[0].ExistingRows != 6 || plan.Impacts[0].Effect != "update (filtered)" || plan.Impacts[0].Table != "work" {
+	plan, err := databaseReviewer{decides: true}.writePlan(ctx, c, workspace.ReviewAwaitingApproval)
+	testutil.FailErr(t, "plan", err)
+	if plan.Reason != "" || plan.Generation != 3 || plan.ParameterCount != 1 || len(plan.Impacts) != 1 || plan.Impacts[0].ExistingRows != 6 || plan.Impacts[0].Effect != string(schema.EffectUpdateFiltered) || plan.Impacts[0].Table != "work" {
 		t.Fatal("review scope", plan)
 	}
 	_, failure := frame.DecideWrite(ctx, entry, 4, c.ID, c.Digest, true, nil)
@@ -119,24 +122,25 @@ func TestDatabaseListReportsFailedRead(t *testing.T) {
 	frame, err := dir.Capture(ctx, registry, registry.scope)
 	testutil.FailErr(t, "capture", err)
 	entry := frame.Entries()[0]
-	write := shell.Write{RootID: entry.Key, Digest: "opaque", Objects: []string{"work"}, Effects: map[string]string{"work": "delete (all)"}, Destructive: true}
-	if err := frame.WriteGate(entry, nil).Admit(ctx, write); err == nil {
+	write := shell.Write{RootID: entry.Key, Digest: "opaque", Objects: []string{"work"}, Effects: map[string]schema.WriteEffect{"work": schema.EffectDeleteAll}, Destructive: true}
+	if err := frame.WriteGate(entry, nil, nil).Admit(ctx, write); err == nil {
 		t.Fatal("unreviewed change")
 	}
 	budget, err := databaseBudget()
 	testutil.FailErr(t, "budget", err)
+	open := func() (*workspace.Frame, error) { return dir.Capture(ctx, registry, registry.scope) }
 	registry.failure = errors.New("project store busy")
-	if rows, err := listDatabases(ctx, frame, budget); !errors.Is(err, registry.failure) || len(rows) != 0 {
-		t.Fatal("failed read listed as empty", rows, err)
+	if out, err := listDatabases(ctx, frame, open, budget, databaseReviewer{decides: true}); !errors.Is(err, registry.failure) || len(out.Entries) != 0 {
+		t.Fatal("failed read listed as empty", out, err)
 	}
 	registry.failure = nil
-	rows, err := listDatabases(ctx, frame, budget)
-	if err != nil || len(rows) != 1 || len(rows[0].Plans) != 1 {
-		t.Fatal("lost waiting approval", rows, err)
+	out, err := listDatabases(ctx, frame, open, budget, databaseReviewer{decides: true})
+	if err != nil || len(out.Entries) != 1 || len(out.Entries[0].Plans) != 1 || len(out.Coverage.Gaps) != 0 {
+		t.Fatal("lost waiting approval", out, err)
 	}
 	registry.hidden = true
-	if rows, err := listDatabases(ctx, frame, budget); err != nil || len(rows) != 0 {
-		t.Fatal("withdrawn database blocked the list", rows, err)
+	if out, err := listDatabases(ctx, frame, open, budget, databaseReviewer{decides: true}); err != nil || len(out.Entries)+len(out.Coverage.Gaps) != 0 {
+		t.Fatal("withdrawn database blocked the list", out, err)
 	}
 }
 
@@ -151,4 +155,28 @@ func (r *reviewRegistry) WithInventory(_ context.Context, fn func(workspace.Inve
 		return r.failure
 	}
 	return fn(workspace.Inventory{Scope: r.scope, Roots: []workspace.Root{{ID: "one", Label: "Root", Visible: !r.hidden, Authority: "scope"}}})
+}
+
+// In every state, a reviewer is offered only what that state accepts: nothing
+// in a chat that decides nothing, and no source change whose command is gone.
+func TestReviewerIsOfferedOnlyWhatItMayDecide(t *testing.T) {
+	offered := 0
+	for _, state := range workspace.AllReviewStateValues() {
+		none, err := databaseReviewer{}.actions(t.Context(), state, relation.Origin{})
+		testutil.FailErr(t, "actions of a chat that asks", err)
+		if len(none) != 0 {
+			t.Errorf("%s: a chat that decides nothing is offered %v", state, none)
+		}
+		kept, err := databaseReviewer{decides: true}.actions(t.Context(), state, relation.Origin{})
+		testutil.FailErr(t, "actions without the command", err)
+		offered += len(kept)
+		for _, action := range kept {
+			if !state.Offers(workspace.ReviewAction(action)) || action == string(workspace.ActionInspect) || action == string(workspace.ActionApply) {
+				t.Errorf("%s: offered %s without the command", state, action)
+			}
+		}
+	}
+	if offered == 0 {
+		t.Fatal("no state offers an action that needs no command")
+	}
 }

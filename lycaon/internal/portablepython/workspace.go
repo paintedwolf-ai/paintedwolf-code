@@ -11,6 +11,7 @@ import (
 
 // Databases is an invocation-frozen view. Order contains authorized database
 // names. Roots maps them to private operands never exposed in guest responses.
+// Validate checks the caller; the broker checks each database that is used.
 type Databases struct {
 	Namespace string
 	Order     []string
@@ -18,12 +19,13 @@ type Databases struct {
 	Broker    shell.Broker
 	Budget    relation.Budget
 	Validate  func(context.Context) error
-	// Refusal is the typed token a guest exception carries for a refused
-	// request. The host's database stop owns its code and facts.
-	Refusal func(error) string
-	// RefusalCode optionally returns the structured host refusal code carried
-	// alongside Refusal on the guest exception.
-	RefusalCode func(error) string
+	// Fault is why the databases could not be opened. Every request then gets
+	// this refusal. If the host could not read the namespace either, the run
+	// has every form of its name.
+	Fault error
+	// Refusal returns the host code and the text a guest exception carries for
+	// a refused request. The host's database stop owns both.
+	Refusal func(error) (code, text string)
 	// CopyState optionally shares invocation copy-refusal and untrusted state
 	// with the host caller; when nil, workspaceSession creates a fresh one.
 	CopyState *shell.CopyState
@@ -47,38 +49,40 @@ func (d Databases) ResolveNamespacePath(raw string) (isDir bool, entry string, i
 	if raw == prefix {
 		return true, "", true
 	}
-	rest, ok := strings.CutPrefix(raw, prefix+"/")
-	if !ok {
+	if !strings.HasPrefix(raw, prefix+"/") {
 		return false, "", false
 	}
-	if rest != "" && !strings.Contains(rest, "/") {
-		for _, existing := range d.Order {
-			if workspace.Name(existing).Matches(rest) {
-				return false, existing, true
-			}
+	// A path under the namespace that names no database stays inside it.
+	entry, _ = d.entry(raw)
+	return false, entry, true
+}
+
+// entry resolves a public address to the authorized name it stands for.
+func (d Databases) entry(public string) (string, error) {
+	name, err := workspace.ManagedName(d.Namespace, public)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range d.Order {
+		if workspace.Name(entry).Matches(name) {
+			return entry, nil
 		}
 	}
-	return false, "", true
+	return "", shell.ErrUnknownName
 }
 
 // The namespace and basenames are supplied by the captured root frame, and a
 // name resolves as it does for command. The guest cannot change these bindings
 // by modifying its environment.
-func (d Databases) operand(public string) string {
-	if len(public) < 2 || (public[0] != '$' && public[0] != '@') {
-		return ""
+func (d Databases) operand(public string) (string, error) {
+	entry, err := d.entry(public)
+	if err != nil {
+		return "", err
 	}
-	prefix := d.Namespace + "/"
-	if !strings.HasPrefix(public[1:], prefix) {
-		return ""
+	if private := d.Roots[entry]; private != "" {
+		return private, nil
 	}
-	name := public[len(prefix)+1:]
-	for _, entry := range d.Order {
-		if workspace.Name(entry).Matches(name) {
-			return d.Roots[entry]
-		}
-	}
-	return ""
+	return "", shell.ErrUnknownName
 }
 
 type guestBroker struct {
@@ -87,13 +91,15 @@ type guestBroker struct {
 }
 
 func (b guestBroker) Open(ctx context.Context, public string, readonly bool) (*shell.Lease, error) {
-	operand := b.access.operand(public)
-	if !readonly || b.access.Validate(ctx) != nil {
+	if !readonly {
 		return nil, errWorkspace
 	}
-	if operand == "" {
-		// A name outside the view is unknown on every route.
-		return nil, shell.ErrUnknownName
+	if err := b.access.Validate(ctx); err != nil {
+		return nil, err
+	}
+	operand, err := b.access.operand(public)
+	if err != nil {
+		return nil, err
 	}
 	return b.Broker.Open(ctx, operand, true)
 }

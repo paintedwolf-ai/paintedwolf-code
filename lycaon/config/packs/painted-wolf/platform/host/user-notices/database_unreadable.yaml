@@ -1,0 +1,8 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+title: Database could not be read
+message: The database could not be read.
+suggested_action: Try again.
+scenarios:
+  - id: default
+    vars: {}

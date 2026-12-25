@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +27,7 @@ type Handoff struct {
 // source read lock. Neither a workspace image nor private receipts are copied.
 func CopyInvestigation(ctx context.Context, from, to Invocation, h Handoff) (out Result, err error) {
 	out.Status = 1
+	defer func() { err = stopped(ctx, err) }()
 	if len(from.Args) != 1 || h.Assignment == "" || h.SourceRoot == "" || h.DestinationRoot == "" || h.SourceRoot == h.DestinationRoot || h.Projection[h.SourceRoot] != h.DestinationRoot || h.Table == "" {
 		return out, fail(Admission, "invalid handoff")
 	}
@@ -43,100 +45,104 @@ func CopyInvestigation(ctx context.Context, from, to Invocation, h Handoff) (out
 	if source.store.leases["main"].RootID != h.SourceRoot || source.store.policy.Reserved(h.Table) {
 		return out, fail(UnknownObject, "unavailable input")
 	}
-	err = sqlconn.Meter(ctx, source.store.c, sqlconn.StorageDeadline, func(ctx context.Context) error {
-		if e := sqlconn.Change(ctx, source.store.c, "BEGIN"); e != nil {
-			return e
-		}
-		if e := source.store.pin(ctx); e != nil {
-			return e
-		}
-		if h.SourceGeneration != source.store.generations["main"] {
-			return fail(Stale, "input generation changed")
-		}
-		deps, e := source.store.objects(ctx, "main", h.Table)
-		if e != nil {
-			return e
-		}
-		if e := source.store.authorize(ctx, deps); e != nil {
-			return e
-		}
-		var name string
-		if e := source.store.c.QueryRowContext(ctx, "SELECT name FROM main.howl_objects WHERE name=? AND kind='table'", h.Table).Scan(&name); e != nil {
-			return fail(UnknownObject, "unknown input")
-		}
-		target := h.As
-		if target == "" {
-			target = name
-		}
-		if source.store.policy.Reserved(target) || strings.ContainsRune(target, 0) || len(target) > 1024 {
-			return fail(Admission, "invalid destination")
-		}
-		projected := proof{}
-		for _, src := range deps {
-			id := h.Projection[src.Root]
-			if id == "" {
-				return fail(UnknownObject, "inaccessible lineage")
-			}
-			src.Root = id
-			projected.add(src)
-		}
-		body, e := json.Marshal(h)
-		if e != nil {
-			return e
-		}
-		stamp := fmt.Sprintf("%x", sha256.Sum256(body))
-		projected.add(Source{Root: h.DestinationRoot, Relation: "handoff", Snapshot: stamp, Digest: stamp})
-		// Prepare rename while the source owns the only open connection. The
-		// independent schema image is retired before admission of the writer.
-		var renamed []declaration
-		if target != name {
-			renamed, e = source.store.renamedLayout(ctx, name, target, stamp)
-			if e != nil {
-				return e
-			}
-		}
-		out, e = runTransfer(ctx, to, func(ctx context.Context, dest *session) error {
-			if dest.store.leases["main"].RootID != h.DestinationRoot {
-				return fail(Admission, "wrong destination")
-			}
-			if e := dest.checkDelivery(ctx); e != nil {
-				return e
-			}
-			if dest.store.generations["main"] != h.DestinationGeneration {
-				return fail(Stale, "destination changed")
-			}
-			if e := dest.store.authorize(ctx, projected); e != nil {
-				return e
-			}
-			var collision bool
-			if e := dest.store.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name=? COLLATE NOCASE)", target).Scan(&collision); e != nil {
-				return e
-			}
-			if collision {
-				return fail(Stale, "destination occupied")
-			}
-			operation := &admit.Plan{SQL: "HANDOFF " + quote(target) + " " + stamp, Writes: map[admit.Object]bool{{DB: "main", Name: admit.Fold(target)}: true}}
-			return dest.transact(ctx, func(own bool) error {
-				if e := dest.admitWrite(ctx, operation, projected, own); e != nil {
-					return e
-				}
-				if target == name {
-					return dest.restoreImage(ctx, source.store.c, imageManifest{Table: name}, projected)
-				}
-				plan, e := createTable(ctx, dest.store.c, target, dest.store.policy, renamed)
-				if e == nil {
-					e = copyValues(ctx, source.store.c, dest.store.c, name, target)
-				}
-				if e != nil {
-					return e
-				}
-				return dest.recordTransfer(ctx, plan, projected)
-			})
-		})
-		return e
-	})
+	out, err = source.deliver(ctx, to, h)
 	if err != nil {
 		out.Status = 1
 	}
 	return out, err
+}
+
+// deliver copies the assigned table of the open source into the destination.
+func (s *session) deliver(ctx context.Context, to Invocation, h Handoff) (Result, error) {
+	if e := sqlconn.Change(ctx, s.store.c, "BEGIN"); e != nil {
+		return Result{}, e
+	}
+	if e := s.store.pin(ctx); e != nil {
+		return Result{}, e
+	}
+	if h.SourceGeneration != s.store.generations["main"] {
+		return Result{}, fail(Stale, "input generation changed")
+	}
+	deps, e := s.store.objects(ctx, "main", h.Table)
+	if e != nil {
+		return Result{}, e
+	}
+	if e := s.store.authorize(ctx, deps); e != nil {
+		return Result{}, e
+	}
+	var name string
+	if e := s.store.c.QueryRowContext(ctx, "SELECT name FROM main.howl_objects WHERE name=? AND kind='table'", h.Table).Scan(&name); errors.Is(e, sql.ErrNoRows) {
+		return Result{}, fail(UnknownObject, "unknown input")
+	} else if e != nil {
+		return Result{}, e
+	}
+	target := h.As
+	if target == "" {
+		target = name
+	}
+	if s.store.policy.Reserved(target) || strings.ContainsRune(target, 0) || checkNewName(target) != nil {
+		return Result{}, fail(Admission, "invalid destination")
+	}
+	projected := proof{}
+	for _, src := range deps {
+		id := h.Projection[src.Root]
+		if id == "" {
+			return Result{}, fail(UnknownObject, "inaccessible lineage")
+		}
+		src.Root = id
+		projected.add(src)
+	}
+	body, e := json.Marshal(h)
+	if e != nil {
+		return Result{}, e
+	}
+	stamp := fmt.Sprintf("%x", sha256.Sum256(body))
+	projected.add(Source{Root: h.DestinationRoot, Relation: "handoff", Snapshot: stamp, Digest: stamp})
+	// Prepare rename while the source owns the only open connection. The
+	// independent schema image is retired before admission of the writer.
+	var renamed []declaration
+	if target != name {
+		renamed, e = s.store.renamedLayout(ctx, name, target, stamp)
+		if e != nil {
+			return Result{}, e
+		}
+	}
+	return runTransfer(ctx, to, func(ctx context.Context, dest *session) error {
+		if dest.store.leases["main"].RootID != h.DestinationRoot {
+			return fail(Admission, "wrong destination")
+		}
+		if e := dest.checkDelivery(ctx); e != nil {
+			return e
+		}
+		if dest.store.generations["main"] != h.DestinationGeneration {
+			return fail(Stale, "destination changed")
+		}
+		if e := dest.store.authorize(ctx, projected); e != nil {
+			return e
+		}
+		var collision bool
+		if e := dest.store.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name=? COLLATE NOCASE)", target).Scan(&collision); e != nil {
+			return e
+		}
+		if collision {
+			return fail(Admission, "destination occupied")
+		}
+		operation := &admit.Plan{SQL: "HANDOFF " + quote(target) + " " + stamp, Writes: map[admit.Object]bool{{DB: "main", Name: admit.Fold(target)}: true}}
+		return dest.transact(ctx, func(own bool) error {
+			if e := dest.admitWrite(ctx, operation, projected, own); e != nil {
+				return e
+			}
+			if target == name {
+				return dest.restoreTable(ctx, s.store.c, name, projected)
+			}
+			plan, e := createTable(ctx, dest.store.c, target, dest.store.policy, renamed)
+			if e == nil {
+				e = copyValues(ctx, s.store.c, dest.store.c, name, target)
+			}
+			if e != nil {
+				return e
+			}
+			return dest.recordTransfer(ctx, plan, projected)
+		})
+	})
 }

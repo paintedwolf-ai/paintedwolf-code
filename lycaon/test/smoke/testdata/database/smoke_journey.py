@@ -192,6 +192,7 @@ class ManagedSidecar:
         self._id = sidecar_id
         self.pid = pid
         self.returncode = None
+        self.crashed = False
 
     def _call(self, payload):
         return _control_call(self._req_fd, self._resp_file, payload)
@@ -201,12 +202,12 @@ class ManagedSidecar:
             return self.returncode
         resp = self._call({"op": "status", "id": self._id})
         if resp.get("exited"):
-            self.returncode = resp.get("exit_code")
+            self.returncode = resp["exit_code"]
         return self.returncode
 
     def stop(self, *, timeout=25):
         resp = self._call({"op": "stop", "id": self._id, "signal": "TERM", "timeout_ms": int(timeout * 1000)})
-        self.returncode = resp.get("exit_code")
+        self.returncode = resp["exit_code"]
         if resp.get("timed_out"):
             raise subprocess.TimeoutExpired(cmd="sidecar", timeout=timeout)
         return self.returncode
@@ -214,7 +215,8 @@ class ManagedSidecar:
     def crash(self):
         require(self.poll() is None, f"sidecar already exited ({self.returncode})")
         resp = self._call({"op": "stop", "id": self._id, "signal": "KILL"})
-        self.returncode = resp.get("exit_code")
+        self.returncode = resp["exit_code"]
+        self.crashed = True
         return self.returncode
 
 
@@ -317,6 +319,8 @@ def serve(root, executable, home, *, installed=False):
                     time.sleep(.1)
             print("serving", executable.name, flush=True)
             yield client
+            if not proc.crashed:
+                require(proc.stop(timeout=25) == 0, f"sidecar stopped with status {proc.returncode}")
         finally:
             if proc.poll() is None:
                 proc.stop(timeout=25)
@@ -357,12 +361,26 @@ def serve(root, executable, home, *, installed=False):
                     raise
 
 
+def failed_start(root, exe):
+    """A sidecar that cannot start reports the same status as the program itself."""
+    if _control_fds() is None:
+        return
+    argv = [str(exe), "serve", "--no-such-option"]
+    env = {"HOME": str(root), "PATH": str(root)}
+    direct = subprocess.run(argv, cwd=root, env=env, capture_output=True).returncode
+    proc = start_managed_sidecar(argv, cwd=root, env=env, log_path=root / "failed-start.log")
+    while proc.poll() is None:
+        time.sleep(.05)
+    require(direct != 0 and proc.returncode == direct, f"failed start reported {proc.returncode}, exited {direct}")
+
+
 def images(home):
     return {p.relative_to(home): sha256(p.read_bytes()).hexdigest()
             for folder in home.rglob("session-databases") for p in folder.rglob("*") if p.is_file()}
 
 
 def exercise(root, exe, *, installed=False, previous=None):
+    failed_start(root, exe)
     home = root / "isolated"
     script = Script()
     script.id = None

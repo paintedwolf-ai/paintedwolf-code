@@ -602,41 +602,23 @@ host_facts:
    type: (string) -> int
  - name: paintedwolf.tool_arg_bool
    type: (string) -> bool
- - name: paintedwolf.database_admission
-   type: bool
-   diagnostic: true
  - name: paintedwolf.database_commits
    type: int
    diagnostic: true
- - name: paintedwolf.database_attach
-   type: bool
-   diagnostic: true
  - name: paintedwolf.database_copy
-   type: bool
-   diagnostic: true
- - name: paintedwolf.database_denied
    type: bool
    diagnostic: true
  - name: paintedwolf.database_discovery
    type: string
    diagnostic: true
- - name: paintedwolf.database_execution
-   type: bool
-   diagnostic: true
  - name: paintedwolf.database_generation
    type: int
    diagnostic: true
- - name: paintedwolf.database_interrupted
-   type: bool
+ - name: paintedwolf.database_limit_instructions
+   type: int
    diagnostic: true
- - name: paintedwolf.database_invalid
-   type: bool
-   diagnostic: true
- - name: paintedwolf.database_kind
-   type: string
-   diagnostic: true
- - name: paintedwolf.database_limit
-   type: bool
+ - name: paintedwolf.database_limit_seconds
+   type: int
    diagnostic: true
  - name: paintedwolf.database_partial
    type: bool
@@ -653,23 +635,20 @@ host_facts:
  - name: paintedwolf.database_python
    type: bool
    diagnostic: true
+ - name: paintedwolf.database_query
+   type: bool
+   diagnostic: true
  - name: paintedwolf.database_raw_read
    type: bool
    diagnostic: true
- - name: paintedwolf.database_readonly
-   type: bool
+ - name: paintedwolf.operand_reason
+   type: string
    diagnostic: true
- - name: paintedwolf.database_recovery
-   type: bool
+ - name: paintedwolf.database_reason
+   type: string
    diagnostic: true
  - name: paintedwolf.database_relation
    type: string
-   diagnostic: true
- - name: paintedwolf.database_replay
-   type: bool
-   diagnostic: true
- - name: paintedwolf.database_review
-   type: bool
    diagnostic: true
  - name: paintedwolf.database_resolve
    type: bool
@@ -683,14 +662,40 @@ host_facts:
  - name: paintedwolf.database_save
    type: bool
    diagnostic: true
- - name: paintedwolf.database_stale
-   type: bool
-   diagnostic: true
- - name: paintedwolf.database_statement
+ - name: paintedwolf.database_line
    type: int
    diagnostic: true
- - name: paintedwolf.database_uncertain
+ - name: paintedwolf.database_lost_attachments
    type: bool
+   diagnostic: true
+ - name: paintedwolf.database_lost_functions
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.database_lost_parameters
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_lost_rows
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_lost_temporary
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_resume
+   type: string
+ - name: paintedwolf.database_resume_line
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_resume_repeat
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_resume_saved
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_resume_text
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_text
+   type: string
    diagnostic: true
  - name: paintedwolf.database_unresolved_calls
    type: int
@@ -1497,6 +1502,10 @@ host_facts:
  - name: paintedwolf.offered_tools
    type: list<string>
  - name: paintedwolf.next_steps
+   type: string
+ - name: paintedwolf.reason_cause
+   type: string
+ - name: paintedwolf.reason_fix
    type: string
  - name: paintedwolf.can_task
    type: bool

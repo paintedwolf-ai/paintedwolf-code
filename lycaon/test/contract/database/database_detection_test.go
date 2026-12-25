@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -140,7 +141,7 @@ func TestDatabaseReachAdmission(t *testing.T) {
 	testutil.FailErr(t, "current", err)
 	queue, err := frame.PendingWrites(ctx, entry, metadata.Generation, budget)
 	testutil.FailErr(t, "pending", err)
-	if len(queue) != 1 || len(queue[0].Impacts) != 1 || queue[0].Impacts[0].Table != "invoices" || queue[0].Impacts[0].Effect != "drop table" || queue[0].Impacts[0].Rows != 1 {
+	if len(queue) != 1 || len(queue[0].Impacts) != 1 || queue[0].Impacts[0].Table != "invoices" || queue[0].Impacts[0].Effect != schema.EffectDropTable || queue[0].Impacts[0].Rows != 1 {
 		t.Fatalf("destructive write skipped review %+v", queue)
 	}
 	_, err = frame.DecideWrite(ctx, entry, metadata.Generation, queue[0].ID, queue[0].Digest, true, budget)
@@ -213,7 +214,7 @@ func runDatabaseRecovery(t *testing.T, ctx context.Context, f *databaseFixture, 
 		testutil.FailErr(t, "settle failed query", err)
 		var out command.ProgramOutcome
 		testutil.FailErr(t, "decode disposition", json.Unmarshal([]byte(raw), &out))
-		if out.Status == 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.Refusal == nil || out.Refusal.Code != policycode.CommandDatabaseStopped.String() || out.Refusal.DeliveryFailure != nil || out.Refusal.Details["database_kind"] != string(tc.kind) || out.Refusal.Feedback == "" || len(*observations) != 1 {
+		if out.Status == 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.Refusal == nil || out.Refusal.Code != policycode.CommandDatabaseStopped.String() || out.Refusal.DeliveryFailure != nil || out.Refusal.Details["database_reason"] != string(tc.kind) || out.Refusal.Feedback == "" || len(*observations) != 1 {
 			t.Fatalf("%s: outcome=%+v rejection=%+v observations=%v", tc.script, out, out.Refusal, *observations)
 		}
 		// The effects sentence is chosen from these ledger facts, never from
@@ -223,7 +224,7 @@ func runDatabaseRecovery(t *testing.T, ctx context.Context, f *databaseFixture, 
 		}
 		steps := (*observations)[0]
 		testutil.FailErr(t, "resolve action", steps.Err)
-		t.Logf("rejected %s stage=%v effects=%d calls=%v", tc.kind, out.Refusal.Details["database_statement"], out.CompletedEffects, steps.Calls)
+		t.Logf("rejected %s stage=%v effects=%d calls=%v", tc.kind, out.Refusal.Details["database_text"], out.CompletedEffects, steps.Calls)
 		if tc.witness == "" {
 			if len(steps.Calls) != 0 {
 				t.Fatalf("unsafe action %v", steps.Calls)

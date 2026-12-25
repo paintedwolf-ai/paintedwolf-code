@@ -20,13 +20,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
 )
@@ -116,12 +116,7 @@ func (o *Owners) Prepare(program mutation.Program, request commandprogram.Operat
 	}
 	bound, err := commandprogram.CatalogBinder{}.Bind(o.spec, request.Argv)
 	if err != nil {
-		var argvErr *commandprogram.ArgvError
-		if errors.As(err, &argvErr) {
-			return Prepared{}, errors.Join(err, &toolrejection.ToolReject{Code: argvErr.Code, Data: map[string]any{
-				"command": "curl", "word": argvErr.Word, "expected": argvErr.Expected, "expected_form": o.spec.Argv}})
-		}
-		return Prepared{}, err
+		return Prepared{}, projectpaths.RefuseArgv(err, o.spec)
 	}
 	opts, err := parseOptions(bound)
 	if err != nil {

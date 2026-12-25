@@ -3,37 +3,38 @@ package workspace
 import (
 	"context"
 	"database/sql"
-
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
-// List is a read-only operation. Proposals from a different recipient or
-// authority are not observable, even if the same root still exists.
+// List is a read-only operation. Proposals from a different recipient are not
+// observable, even if the same root still exists.
 func (r *Reviews) List(ctx context.Context) ([]Review, error) {
 	r.Close()
 	var items []Review
 	err := r.access(ctx, false, func(tx *sql.Tx) error {
-		_, size, _, err := reviewUsage(ctx, tx, "")
-		if err != nil {
+		var use reviewUse
+		if err := use.scan(tx.QueryRowContext(ctx, countUse, r.entry.Key)); err != nil {
 			return err
 		}
-		if err := r.reserve(ctx, size); err != nil {
+		if err := r.reserve(ctx, use.bytes); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, "SELECT plan,state,payload FROM reviews WHERE owner=? AND authority=? ORDER BY rowid DESC", r.entry.Key, r.entry.root.Authority)
+		rows, err := tx.QueryContext(ctx, "SELECT plan,state,payload FROM reviews WHERE owner=? ORDER BY rowid DESC", r.entry.Key)
 		if err != nil {
-			return ErrUnavailable
+			return err
 		}
 		defer func() { _ = rows.Close() }()
 		for rows.Next() {
-			var id, state string
+			var id string
+			var state ReviewState
 			var b []byte
-			if rows.Scan(&id, &state, &b) != nil {
-				return ErrUnavailable
+			if err := rows.Scan(&id, &state, &b); err != nil {
+				return err
 			}
 			item, err := r.decode(b, id, state)
 			if err != nil {
@@ -59,11 +60,7 @@ func (r *Reviews) Catalog(ctx context.Context, key string) (map[string][][]any, 
 	}
 	result := map[string][][]any{"edit_plans": nil, "edit_hunks": nil}
 	for _, p := range items {
-		op := "rename"
-		if p.Intent.Rename == nil {
-			op = "retarget"
-		}
-		result["edit_plans"] = append(result["edit_plans"], []any{p.Intent.PlanID, p.Intent.SnapshotID, op, p.State, int64(len(p.Bases)), p.Digest, p.Reason})
+		result["edit_plans"] = append(result["edit_plans"], []any{p.Intent.PlanID, p.Intent.SnapshotID, string(p.Operation()), string(p.State), int64(len(p.Bases)), p.Digest, string(p.Reason)})
 		for i, h := range p.Preview.Hunks {
 			result["edit_hunks"] = append(result["edit_hunks"], []any{p.Intent.PlanID, int64(i + 1), h.Path, int64(h.Start), int64(h.End), h.EvidenceID, fmt.Sprintf("%q -> %q", h.Original, h.Replacement)})
 		}
@@ -73,9 +70,28 @@ func (r *Reviews) Catalog(ctx context.Context, key string) (map[string][][]any, 
 
 // Publish is called only by an authenticated reviewer after revalidation.
 // prepared must persist the source journal references before the first effect.
-// The result reports the number of observed commits and any uncertain effects.
-type Publish func(ctx context.Context, in relation.Intent, preview relation.Preview, bases []string, prepared func([]string) error) (committed int, uncertain bool, err error)
+// The results name every file in the order of bases, or none before the first
+// effect. An error says why a file was not saved.
+type Publish func(ctx context.Context, in relation.Intent, preview relation.Preview, bases []string, prepared func([]string) error) (results []FileResult, err error)
 
+// reviewed reads the exact proposal a person was shown.
+func (r *Reviews) reviewed(ctx context.Context, id, digest string) (Review, error) {
+	item, err := r.get(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Review{}, ErrUnavailable
+	}
+	if err != nil {
+		return Review{}, err
+	}
+	if item.Digest != digest {
+		return Review{}, ErrStale
+	}
+	return item, nil
+}
+
+// Decide returns a proposal only in a state that is saved, with what publishing
+// said as its reason. An error means that no decision is saved, or that one may
+// be saved after files changed.
 func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, publish Publish) (Review, error) {
 	if r.propose == nil || id == "" || digest == "" {
 		return Review{}, ErrUnavailable
@@ -90,43 +106,39 @@ func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, pub
 	}
 	defer r.f.area.directory.deciding.Delete(id)
 	defer r.Close()
-	item, err := r.stored(ctx, id, digest)
+	item, err := r.reviewed(ctx, id, digest)
 	if err != nil {
 		return Review{}, err
 	}
 	if !apply {
-		if item.State == "canceled" {
+		if item.State == ReviewCanceled {
 			return item, nil
 		}
-		if item.State != "ready" {
+		if !item.State.Offers(ActionCancel) {
 			return Review{}, ErrStale
 		}
-		item.State = "canceled"
-		return item, r.save(ctx, item, "ready")
+		from := item.State
+		item.State = ReviewCanceled
+		return r.save(ctx, item, from)
 	}
-	switch item.State {
-	case "applied", "partial", "failed":
+	if slices.Contains(ReviewStateAnsweredValues(), item.State) {
 		return item, nil
-	case "ready":
-		if publish == nil {
-			return Review{}, ErrUnavailable
-		}
-	default:
+	}
+	if !item.State.Offers(ActionApply) {
 		return Review{}, ErrStale
 	}
-	fresh, err := r.proposal(ctx, item.Intent)
-	if err != nil {
+	if publish == nil {
+		return Review{}, ErrUnavailable
+	}
+	fresh, err := r.current(ctx, item)
+	if err != nil || fresh.State != ReviewReady {
+		return fresh, err
+	}
+	item.State = ReviewApplying
+	if _, err := r.save(ctx, item, ReviewReady); err != nil {
 		return Review{}, err
 	}
-	if fresh.Digest != digest || fresh.State != "ready" {
-		item.State, item.Reason = "failed", "source_changed"
-		return item, errors.Join(ErrStale, r.save(ctx, item, "ready"))
-	}
-	item.State = "applying"
-	if err := r.save(ctx, item, "ready"); err != nil {
-		return Review{}, err
-	}
-	committed, uncertain, pubErr := publish(ctx, fresh.Intent, fresh.Preview, fresh.Bases, func(ids []string) error {
+	results, pubErr := publish(ctx, fresh.Intent, fresh.Preview, fresh.Bases, func(ids []string) error {
 		if len(ids) != len(item.Bases) || len(item.JournalIDs) != 0 {
 			return ErrUnavailable
 		}
@@ -138,37 +150,66 @@ func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, pub
 			seen[id] = true
 		}
 		item.JournalIDs = append([]string(nil), ids...)
-		return r.save(ctx, item, "applying")
+		_, err := r.save(ctx, item, ReviewApplying)
+		return err
 	})
+	if len(results) > 0 && (len(results) != len(item.Bases) || len(item.JournalIDs) != len(item.Bases)) {
+		// Files may have changed, and this answer does not say which.
+		results = slices.Repeat([]FileResult{FileUnknown}, len(item.Bases))
+	}
+	published := item.publish(results)
 	switch {
-	case !uncertain && pubErr == nil && committed == len(item.Bases) && len(item.JournalIDs) == committed:
-		item.State = "applied"
-	case committed > 0 || uncertain:
-		item.State, item.Reason = "partial", "inspect_source_ledger"
+	case published:
+	case errors.Is(pubErr, ErrSourceChanged):
+		item.State, item.Reason = ReviewFailed, relation.ReasonSourceChanged
+	case pubErr != nil:
+		// Nothing was published, and nothing shows that the source changed.
+		item.State, item.JournalIDs = ReviewReady, nil
 	default:
-		item.State, item.Reason = "failed", "no_publication"
+		item.State, item.Reason = ReviewFailed, relation.ReasonNoPublication
 	}
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return item, errors.Join(pubErr, r.save(cleanup, item, "applying"))
+	settled, err := r.save(cleanup, item, ReviewApplying)
+	switch {
+	case err != nil && published:
+		return Review{}, Unconfirmed(errors.Join(pubErr, err))
+	case err != nil || settled.State == ReviewReady:
+		return Review{}, errors.Join(pubErr, err)
+	}
+	return settled, nil
+}
+
+// current derives a ready proposal again. One whose source was read and now
+// gives another result has ended, and is returned as it was saved. An error
+// does not show that the source changed.
+func (r *Reviews) current(ctx context.Context, item Review) (Review, error) {
+	fresh, err := r.proposal(ctx, item.Intent)
+	switch {
+	case err != nil && !errors.Is(err, ErrSourceChanged):
+		return Review{}, err
+	case err == nil && fresh.Reason.IsUndecided():
+		return Review{}, &SourceError{fresh.Reason}
+	case err != nil || fresh.State != ReviewReady || fresh.Digest != item.Digest:
+		item.State, item.Reason = ReviewFailed, relation.ReasonSourceChanged
+		return r.save(ctx, item, ReviewReady)
+	}
+	return fresh, nil
 }
 
 // Inspect requires both the stored immutable digest and a newly derived,
 // matching resolution. It produces no acceptance or reusable edit authority.
+// A proposal whose source changed is returned as failed.
 func (r *Reviews) Inspect(ctx context.Context, id, digest string) (Review, error) {
-	item, err := r.stored(ctx, id, digest)
-	if err != nil {
-		return Review{}, err
-	}
-	if item.State != "ready" || digest == "" {
+	if digest == "" {
 		return Review{}, ErrUnavailable
 	}
-	current, err := r.proposal(ctx, item.Intent)
+	item, err := r.reviewed(ctx, id, digest)
 	if err != nil {
 		return Review{}, err
 	}
-	if current.State != "ready" || current.Digest != digest {
+	if !item.State.Offers(ActionInspect) {
 		return Review{}, ErrStale
 	}
-	return current, nil
+	return r.current(ctx, item)
 }

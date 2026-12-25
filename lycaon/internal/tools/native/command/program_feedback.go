@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -38,6 +39,10 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 			span := evaluationRefusal.Node.Span
 			data := map[string]any{"tool": run.tool, "source_start_byte": span.StartByte, "source_end_byte": span.EndByte, "source_line": span.Line, "source_column": span.Column, "expected": evaluationRefusal.Expected, "expected_form": evaluationRefusal.Expected, "reason": evaluationRefusal.Expected}
 			data["diagnostic_stage"] = string(toolcontract.EvaluationDiagnosticStage)
+			if evaluationRefusal.Code == policycode.CommandOperandInvalid {
+				data["operand_reason"] = string(projectpaths.OperandExpected)
+				delete(data, "expected_form")
+			}
 			if evaluationRefusal.SourceUnitID != "" {
 				data["source_unit_id"] = evaluationRefusal.SourceUnitID
 			}
@@ -75,6 +80,7 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 				}
 			}
 			if syntax := toolcommand.ProgramSyntaxObservation(run.tool, evaluationRefusal.Cause); syntax != nil {
+				delete(data, "operand_reason")
 				for key, value := range syntax.Data {
 					data[key] = value
 				}

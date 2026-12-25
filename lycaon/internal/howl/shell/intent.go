@@ -2,8 +2,8 @@ package shell
 
 import (
 	"bytes"
+	"cmp"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,21 +23,21 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 	intent := relation.Intent{Origin: s.store.in.Origin, RootID: s.store.leases["main"].RootID, OperationID: s.store.in.OperationID, Ordinal: len(s.result.Commits) + 1, Statement: s.statements}
 	for _, src := range deps {
 		if src.Root != intent.RootID || src.Reason != "" {
-			return errors.New("request requires a complete single-root selection")
+			return fail(IncompleteSelection, "request requires a complete single-root selection")
 		}
 		if src.Relation == "snapshot" {
 			if intent.SnapshotID != "" && intent.SnapshotID != src.Snapshot {
-				return errors.New("mixed request generations")
+				return fail(IncompleteSelection, "mixed request generations")
 			}
 			intent.SnapshotID = src.Snapshot
 		}
 	}
 	if intent.SnapshotID == "" {
-		return errors.New("missing authorized snapshot")
+		return fail(IncompleteSelection, "missing authorized snapshot")
 	}
 	for _, src := range deps {
 		if src.Snapshot != "" && src.Snapshot != intent.SnapshotID {
-			return errors.New("historical request dependency")
+			return fail(IncompleteSelection, "historical request dependency")
 		}
 	}
 	// #nosec G202 -- quote escapes table names and any values use placeholders.
@@ -70,18 +70,18 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 			text[columns[i].Name] = x
 		}
 		if text["snapshot_id"] != intent.SnapshotID {
-			return errors.New("stale request snapshot")
+			return fail(IncompleteSelection, "stale request snapshot")
 		}
 		switch table {
 		case "rename_requests":
 			if intent.Rename != nil {
-				return errors.New("ambiguous rename")
+				return fail(IncompleteSelection, "ambiguous rename")
 			}
 			intent.Rename = &relation.Rename{DefinitionID: text["definition_id"], NewName: text["new_name"]}
 		case "retarget_requests":
 			site := text["site_id"]
 			if sites[site] || len(sites) >= 256 {
-				return errors.New("duplicate or excessive retarget selection")
+				return fail(IncompleteSelection, "duplicate or excessive retarget selection")
 			}
 			sites[site] = true
 			intent.Retarget = append(intent.Retarget, relation.Retarget{SiteID: site, ExpectedCalleeID: text["expected_callee_id"], ReplacementID: text["replacement_id"]})
@@ -107,55 +107,118 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 	if _, err = s.store.c.ExecContext(ctx, "INSERT INTO main.howl_outbox VALUES(?,?)", id, string(payload)); err != nil {
 		return err
 	}
+	held, err := s.store.loadOutbox(ctx)
+	if err != nil {
+		return err
+	}
+	// The writer is held, so what waits now is what waits at the commit.
+	if err := s.store.in.Previews.Admit(ctx, held.previews); err != nil {
+		return err
+	}
 	s.store.tx.mark(deps)
 	return nil
 }
 
-// Drain only after a durable commit or on a writable reopen. A crash between
-// enqueue and deletion is safe because the host deduplicates by PlanID.
+// outbox is what a database's committed requests still wait for. A row whose
+// content does not match its identity asks for nothing that can be carried out.
+type outbox struct {
+	previews []relation.Intent
+	invalid  []string
+}
+
+func (s *workspaceStore) loadOutbox(ctx context.Context) (held outbox, err error) {
+	rows, err := s.c.QueryContext(ctx, "SELECT id,payload FROM main.howl_outbox ORDER BY rowid")
+	if err != nil {
+		return held, err
+	}
+	defer func() {
+		err = errors.Join(err, rows.Close())
+	}()
+	root := s.leases["main"].RootID
+	for rows.Next() {
+		var id, payload string
+		if err := rows.Scan(&id, &payload); err != nil {
+			return held, err
+		}
+		if intent, ok := decodePreviewOutbox(id, payload, root); ok {
+			held.previews = append(held.previews, intent)
+			continue
+		}
+		held.invalid = append(held.invalid, id)
+	}
+	return held, rows.Err()
+}
+
+func decodePreviewOutbox(id, payload, root string) (relation.Intent, bool) {
+	var intent relation.Intent
+	if err := json.Unmarshal([]byte(payload), &intent); err != nil || intent.RootID != root {
+		return intent, false
+	}
+	expected, canonical, err := intent.Outbox()
+	intent.PlanID = id
+	return intent, err == nil && expected == id && bytes.Equal(canonical, []byte(payload))
+}
+
+// deliverIntents hands committed requests to the host, after a commit and on a
+// writable open. A crash before the row is removed is safe, because the host
+// deduplicates by PlanID. A request that cannot be settled
+// yet stays for the next time. Only the operation that made it is told.
 func (s *workspaceStore) deliverIntents(ctx context.Context) error {
 	if s.policy.ReadOnly || s.in.Previews == nil {
 		return nil
 	}
-	for {
-		var id, payload string
-		err := s.c.QueryRowContext(ctx, "SELECT id,payload FROM main.howl_outbox ORDER BY rowid LIMIT 1").Scan(&id, &payload)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
+	held, err := s.loadOutbox(ctx)
+	if err != nil {
+		return err
+	}
+	var done []string
+	var own []error
+	if len(held.previews) != 0 {
+		current := s.leases["main"].Validate(ctx)
+		var waiting map[string]error
+		if current == nil {
+			waiting = s.in.Previews.Enqueue(ctx, held.previews)
 		}
-		if err != nil {
-			return err
-		}
-		var intent relation.Intent
-		if err := json.Unmarshal([]byte(payload), &intent); err != nil || intent.RootID != s.leases["main"].RootID {
-			return errors.New("invalid pending preview")
-		}
-		expected, canonical, err := intent.Outbox()
-		if err != nil {
-			return err
-		}
-		if expected != id || !bytes.Equal(canonical, []byte(payload)) {
-			return errors.New("invalid pending preview identity")
-		}
-		intent.PlanID = id
-		if err := s.leases["main"].Validate(ctx); err != nil {
-			return err
-		}
-		if err := s.in.Previews.Enqueue(ctx, intent); err != nil {
-			return err
-		}
-		if err := s.acquireWriter(ctx); err != nil {
-			return err
-		}
-		err = s.in.Broker.Guard(ctx, []string{intent.RootID}, func() error {
-			_, err := s.c.ExecContext(ctx, "DELETE FROM main.howl_outbox WHERE id=?", id)
-			return err
-		})
-		s.releaseWriter()
-		if err != nil {
-			return err
+		for _, intent := range held.previews {
+			if err := cmp.Or(current, waiting[intent.PlanID]); err == nil {
+				done = append(done, intent.PlanID)
+			} else if intent.OperationID == s.in.OperationID {
+				own = append(own, err)
+			}
 		}
 	}
+	_, err = s.clearOutbox(ctx, done)
+	removed, damaged := s.clearOutbox(ctx, held.invalid)
+	if removed {
+		s.damaged += len(held.invalid)
+	}
+	return errors.Join(errors.Join(own...), err, damaged)
+}
+
+// clearOutbox removes what the host took over. A row left behind is offered
+// again and recognized, so a database in use is not a failure here.
+func (s *workspaceStore) clearOutbox(ctx context.Context, ids []string) (removed bool, err error) {
+	if len(ids) == 0 {
+		return false, nil
+	}
+	if err := s.acquireWriter(ctx); Kind(err) == Busy {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	defer s.releaseWriter()
+	list, err := json.Marshal(ids)
+	if err != nil {
+		return false, err
+	}
+	err = s.in.Broker.Guard(ctx, []string{s.leases["main"].RootID}, func() error {
+		_, err := s.c.ExecContext(ctx, "DELETE FROM main.howl_outbox WHERE id IN (SELECT value FROM json_each(?))", string(list))
+		return err
+	})
+	if Kind(err) == Busy {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func (s *workspaceStore) refreshEdits(ctx context.Context, capabilities, plans bool) error {
