@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
@@ -214,23 +214,26 @@ type refusalDelivery struct {
 	bg        *bgprocess.Registry
 	sessionID string
 	handle    string
-	delivered atomic.Int32
+	mu        sync.Mutex
+	delivered int
 }
 
 func (d *refusalDelivery) recordRendered(total int) {
-	for {
-		cur := d.delivered.Load()
-		if int32(total) <= cur || d.delivered.CompareAndSwap(cur, int32(total)) {
-			return
-		}
+	d.mu.Lock()
+	if total > d.delivered {
+		d.delivered = total
 	}
+	d.mu.Unlock()
 }
 
 func (d *refusalDelivery) Observe() {
 	if d == nil || d.bg == nil {
 		return
 	}
-	if shown := int(d.delivered.Load()); shown > 0 {
+	d.mu.Lock()
+	shown := d.delivered
+	d.mu.Unlock()
+	if shown > 0 {
 		d.bg.Output.ConfirmRefusalsDelivered(d.sessionID, d.handle, shown)
 	}
 }

@@ -81,13 +81,7 @@ func (r *Output) offerRefusals(ctx context.Context, proc *Process) {
 		StartedAt: proc.startedAt, Stages: append([]hostcmd.StageResult(nil), proc.Stages...),
 	}
 	publish := r.refused
-	if ctx == nil {
-		ctx = proc.refusalCtx
-	}
 	r.jobs.mu.Unlock()
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	publish(ctx, notice)
 }
 
@@ -117,6 +111,9 @@ func (r *Output) ConfirmRefusalsDelivered(sessionID, handle string, shown int) {
 	ctx := proc.refusalCtx
 	r.jobs.mu.Unlock()
 	if hasMore {
+		if ctx == nil {
+			ctx = context.Background()
+		}
 		r.offerRefusals(ctx, proc)
 	}
 }
