@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
