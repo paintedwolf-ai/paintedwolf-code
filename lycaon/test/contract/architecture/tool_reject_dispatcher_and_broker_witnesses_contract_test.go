@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/isolation"
@@ -24,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/page"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/rejectinventory"
 )
 
@@ -136,7 +138,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		policycode.ApprovalRuleDenied.String(),
 		"field github.com/lycaon/lycaon/internal/hitl.ApprovalResult.Denied",
-		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Boundary)(nil), "reviewOutsideRead"), Target: rejectCarrier},
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Boundary)(nil), "evaluateOutsideFile"), Target: rejectCarrier},
 	)
 
 	execNoReadPreflight := toolexecution.NewExecutor(nil, nil, "implement")
@@ -201,6 +203,21 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	)
 
 	outsideWriteSubject := pathgrant.Subject{Path: outsideWrite, Access: pathgrant.AccessWrite}
+	execOutputDeclined := toolexecution.NewExecutor(nil, nil, "implement")
+	execOutputDeclined.Approvals.SetCheckpointManager(ctx,
+		batch6StubCheckpointManager{final: &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected, ResolvedBy: authzledger.ResolvedByHuman}},
+		batch4StubApprovalGate{result: &hitl.ApprovalResult{Decision: &gate.Decision{Primary: api.GateOutsideRootsWrite}}},
+	)
+	t.Cleanup(func() { _ = execOutputDeclined.Approvals.ReleaseEgressResolver(context.Background()) })
+	_, err = execOutputDeclined.Boundary.ReviewRedirectRoot(ctx, baseTC, "exec-0", ">", outsideWriteSubject)
+	witnesses.record(t,
+		"redirect write declined by user",
+		err,
+		policycode.SandboxWriteRootDenied.String(),
+		"var github.com/lycaon/lycaon/internal/policycode.ApprovalDenied",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Boundary)(nil), "reviewOutsideOutput"), Target: rejectCarrier},
+	)
+
 	execNoWritePreflight := toolexecution.NewExecutor(nil, nil, "implement")
 	_, err = execNoWritePreflight.Boundary.ReviewRedirectRoot(ctx, baseTC, "exec-1", ">", outsideWriteSubject)
 	witnesses.record(t,
