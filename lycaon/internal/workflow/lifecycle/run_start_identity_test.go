@@ -5,7 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -48,5 +50,15 @@ func TestWorkflowVersionUnavailableNamesThePinnedVersion(t *testing.T) {
 	}
 	if got := unavailable.NoticeCode(); got != api.NoticeCodeWorkflowVersionUnavailable {
 		t.Fatalf("notice code = %q", got)
+	}
+	if got := unavailable.RejectionCode(); got != policycode.WorkflowVersionUnavailable {
+		t.Fatalf("rejection code = %q, want %q", got, policycode.WorkflowVersionUnavailable)
+	}
+	reject := toolrejection.AsToolReject(err)
+	if reject == nil || reject.Code != policycode.WorkflowVersionUnavailable {
+		t.Fatalf("tool reject = %+v, want %q", reject, policycode.WorkflowVersionUnavailable)
+	}
+	if reason, _ := reject.Data["reason"].(string); !strings.Contains(reason, "security-survey@1.0.0") {
+		t.Fatalf("tool reject reason = %q, want pinned version", reason)
 	}
 }

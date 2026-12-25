@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/noticeerr"
+	"github.com/lycaon/lycaon/internal/policycode"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -133,6 +134,10 @@ func (e *WorkflowVersionUnavailableError) Error() string {
 }
 
 func (e *WorkflowVersionUnavailableError) Unwrap() error { return workflowdef.ErrUnknownWorkflow }
+
+func (e *WorkflowVersionUnavailableError) RejectionCode() policycode.Code {
+	return policycode.WorkflowVersionUnavailable
+}
 
 func (e *WorkflowVersionUnavailableError) NoticeCode() api.NoticeCode {
 	return api.NoticeCodeWorkflowVersionUnavailable

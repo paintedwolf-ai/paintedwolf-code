@@ -35,6 +35,7 @@ type DeliveryMode string
 const (
 	DeliveryCollect DeliveryMode = "collect"
 	DeliveryWake    DeliveryMode = "wake"
+	DeliveryRun     DeliveryMode = "run"
 )
 
 type TerminalOutcome string
