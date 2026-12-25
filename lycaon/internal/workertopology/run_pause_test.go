@@ -200,10 +200,10 @@ func TestResumedRunLeavesWhatThePauseDidNotHold(t *testing.T) {
 	t.Run("a job whose round is not recorded", func(t *testing.T) {
 		f := newCanceledRun(t, 1)
 		f.queue.set(func(q *interceptQueue) {
-			q.onAfterEnqueue = func(task api.WorkerTask) {
+			q.onAfterEnqueue = func(api.WorkerTask) {
 				f.pause()
 				f.resume()
-				f.requireHeld(task.ID, "resumed run")
+				f.requireHeld(f.queue.jobs()[0], "resumed run")
 			}
 		})
 		f.requireStarts(f.dispatch(), "dispatched worker")
