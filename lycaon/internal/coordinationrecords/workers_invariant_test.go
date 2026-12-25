@@ -1,0 +1,255 @@
+package coordinationrecords_test
+
+import (
+	"context"
+	"slices"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/coordinationrecords"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerroster"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+type realRosterSource struct {
+	records        *workerrecords.Store
+	roster         workerroster.Source
+	roundsCalls    int
+	countsCalls    int
+	sessionProject string
+}
+
+func (s *realRosterSource) BoardWorkers(ctx context.Context, sessionID string) ([]api.BoardWorker, error) {
+	return s.roster.Workers(ctx, sessionID)
+}
+
+func (s *realRosterSource) WorkerTasks(context.Context, string) ([]api.WorkerTask, error) {
+	return nil, nil
+}
+
+func (s *realRosterSource) WorkerRecords(ctx context.Context, sessionID string) ([]workerrecords.Worker, error) {
+	return s.records.Workers(ctx, workerrecords.Actor{
+		SessionID:   sessionID,
+		Role:        workerrecords.RoleCoordinator,
+		PrincipalID: sessionID,
+	})
+}
+
+func (s *realRosterSource) WorkerRounds(ctx context.Context, actor workerrecords.Actor, workerID string) (workerrecords.WorkerSnapshot, error) {
+	s.roundsCalls++
+	return s.records.WorkerSnapshot(ctx, actor, workerID)
+}
+
+func (s *realRosterSource) WorkerMessageCounts(ctx context.Context, actor workerrecords.Actor, workerID string) (workerrecords.MessageCounts, error) {
+	s.countsCalls++
+	return s.records.MessageCounts(ctx, actor, workerID)
+}
+
+func (s *realRosterSource) Reservations(context.Context, string) ([]api.BoardReservationEntry, error) {
+	return nil, nil
+}
+
+type noopJobs struct{}
+
+func (noopJobs) Get(string) (*api.WorkerTask, bool) { return nil, false }
+
+type noopDecisions struct{}
+
+func (noopDecisions) Get(context.Context, string) (api.WorkerDecisionRequest, bool, error) {
+	return api.WorkerDecisionRequest{}, false, nil
+}
+
+type noopTouches struct{}
+
+func (noopTouches) Paths(string) []string { return nil }
+
+type staticOverlaySource struct {
+	bySession map[string][]coordinationrecords.OverlayPathEntry
+}
+
+func (s staticOverlaySource) OverlayPaths(_ context.Context, sessionID string) ([]coordinationrecords.OverlayPathEntry, error) {
+	return s.bySession[sessionID], nil
+}
+
+// TestRecordsWorkerIDsAlwaysAppearInWorkers enforces the schema-driven
+// invariant that every worker_id appearing in any records relation also
+// appears in records.workers for the same reader, using the real workerroster
+// with one open, one closed, and one nested worker.
+func TestRecordsWorkerIDsAlwaysAppearInWorkers(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "workers-invariant.db")
+	testdbseed.InsertSession(t, sqlDB, "root", testdbseed.DefaultProjectID)
+	testdbseed.InsertSession(t, sqlDB, "sess-open", testdbseed.DefaultProjectID)
+	testdbseed.InsertSession(t, sqlDB, "sess-closed", testdbseed.DefaultProjectID)
+	testdbseed.InsertSession(t, sqlDB, "sess-nested", testdbseed.DefaultProjectID)
+
+	records := workerrecords.New(sqlDB)
+	rootCoord := workerrecords.Actor{SessionID: "root", Role: workerrecords.RoleCoordinator, PrincipalID: "root"}
+
+	wOpen, err := records.CreateWorker(ctx, rootCoord, workerrecords.Op{ID: "create-open"}, workerrecords.WorkerSpec{
+		Name: "open-worker", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "sess-open",
+		Charter: api.WorkerTaskCharter{Goal: "coordinate nested work"},
+	})
+	testutil.FailErr(t, "create open worker", err)
+	_, err = records.Messages.Send(ctx, rootCoord, workerrecords.Op{ID: "msg-open"}, wOpen.WorkerID, workerrecords.MessageSpec{
+		Body: "please start",
+	})
+	testutil.FailErr(t, "send to open worker", err)
+
+	wClosed, err := records.CreateWorker(ctx, rootCoord, workerrecords.Op{ID: "create-closed"}, workerrecords.WorkerSpec{
+		Name: "closed-worker", AgentType: "reviewer", ScopeMode: "read", ChildSessionID: "sess-closed",
+		Charter: api.WorkerTaskCharter{Goal: "finished audit"},
+	})
+	testutil.FailErr(t, "create closed worker", err)
+	_, err = records.Messages.Send(ctx, rootCoord, workerrecords.Op{ID: "msg-closed"}, wClosed.WorkerID, workerrecords.MessageSpec{
+		Body: "audit done",
+	})
+	testutil.FailErr(t, "send to closed worker", err)
+	_, err = records.Close(ctx, rootCoord, workerrecords.Op{ID: "close-worker"}, wClosed.WorkerID, "completed")
+	testutil.FailErr(t, "close worker", err)
+
+	openCoord := workerrecords.Actor{SessionID: "sess-open", Role: workerrecords.RoleCoordinator, PrincipalID: "sess-open"}
+	wNested, err := records.CreateWorker(ctx, openCoord, workerrecords.Op{ID: "create-nested"}, workerrecords.WorkerSpec{
+		Name: "nested-worker", AgentType: "explorer", ScopeMode: "read", ChildSessionID: "sess-nested",
+		Charter: api.WorkerTaskCharter{Goal: "inspect submodule"},
+	})
+	testutil.FailErr(t, "create nested worker", err)
+	_, err = records.Messages.Send(ctx, openCoord, workerrecords.Op{ID: "msg-nested"}, wNested.WorkerID, workerrecords.MessageSpec{
+		Body: "check submodule",
+	})
+	testutil.FailErr(t, "send to nested worker", err)
+
+	roster := workerroster.Source{
+		Records:   records,
+		Jobs:      noopJobs{},
+		Decisions: noopDecisions{},
+		Touches:   noopTouches{},
+	}
+	src := &realRosterSource{records: records, roster: roster, sessionProject: testdbseed.DefaultProjectID}
+	overlays := staticOverlaySource{
+		bySession: map[string][]coordinationrecords.OverlayPathEntry{
+			"root": {
+				{OverlayID: "ov-open", WorkerID: wOpen.WorkerID, RootID: "r1", Path: "a.go", ChangeKind: "modified", Complete: true},
+				{OverlayID: "ov-closed", WorkerID: wClosed.WorkerID, RootID: "r1", Path: "b.go", ChangeKind: "modified", Complete: true},
+			},
+			"sess-open": {
+				{OverlayID: "ov-nested", WorkerID: wNested.WorkerID, RootID: "r1", Path: "c.go", ChangeKind: "modified", Complete: true},
+			},
+		},
+	}
+
+	readersToCheck := []struct {
+		name         string
+		deps         coordinationrecords.Deps
+		wantWorkers  []string
+		wantClosedID string
+	}{
+		{
+			name: "root_coordinator",
+			deps: coordinationrecords.Deps{
+				SessionID: "root",
+				Workers:   src,
+				Overlays:  overlays,
+			},
+			wantWorkers:  []string{wOpen.WorkerID, wClosed.WorkerID},
+			wantClosedID: wClosed.WorkerID,
+		},
+		{
+			name: "coordinating_worker",
+			deps: coordinationrecords.Deps{
+				SessionID:        "sess-open",
+				ParentSessionID:  "root",
+				HandoffSessionID: "root",
+				IsWorker:         true,
+				WorkerID:         wOpen.WorkerID,
+				Workers:          src,
+				Overlays:         overlays,
+			},
+			wantWorkers: []string{wOpen.WorkerID, wNested.WorkerID},
+		},
+		{
+			name: "nested_leaf_worker",
+			deps: coordinationrecords.Deps{
+				SessionID:        "sess-nested",
+				ParentSessionID:  "root",
+				HandoffSessionID: "sess-open",
+				IsWorker:         true,
+				WorkerID:         wNested.WorkerID,
+				Workers:          src,
+				Overlays:         overlays,
+			},
+			wantWorkers: []string{wNested.WorkerID},
+		},
+	}
+
+	// Discover every records relation that names worker_id from the schema.
+	var workerNamingRels []recordrelations.Relation
+	for _, rel := range recordrelations.All() {
+		if rel.Database == "records" && slices.Contains(rel.Columns, "worker_id") {
+			workerNamingRels = append(workerNamingRels, rel)
+		}
+	}
+	if len(workerNamingRels) < 2 {
+		t.Fatalf("expected at least 2 records relations naming worker_id, got %d", len(workerNamingRels))
+	}
+
+	for _, tc := range readersToCheck {
+		t.Run(tc.name, func(t *testing.T) {
+			readers := &recordrelations.Readers{}
+			coordinationrecords.Bind(readers, tc.deps)
+
+			src.roundsCalls = 0
+			src.countsCalls = 0
+			workerRows, _, err := readers.Workers(ctx, recordrelations.Request{})
+			testutil.FailErr(t, "read workers", err)
+			if src.roundsCalls != 0 {
+				t.Errorf("readWorkers called WorkerRounds %d times; want 0 (must use narrow WorkerMessageCounts)", src.roundsCalls)
+			}
+			inWorkers := map[string]recordrelations.WorkersRow{}
+			for _, row := range workerRows {
+				inWorkers[row.WorkerId] = row
+			}
+			for _, wantID := range tc.wantWorkers {
+				if _, ok := inWorkers[wantID]; !ok {
+					t.Errorf("expected worker %q in records.workers, got %v", wantID, inWorkers)
+				}
+			}
+			if tc.wantClosedID != "" {
+				closedRow := inWorkers[tc.wantClosedID]
+				if closedRow.State != string(api.WorkerStateClosed) {
+					t.Errorf("closed worker state = %q, want %q", closedRow.State, api.WorkerStateClosed)
+				}
+				if closedRow.EndedAt == nil || *closedRow.EndedAt == "" {
+					t.Errorf("closed worker ended_at = %v, want non-empty timestamp", closedRow.EndedAt)
+				}
+				if closedRow.AttentionRank != nil {
+					t.Errorf("closed worker attention_rank = %v, want nil", *closedRow.AttentionRank)
+				}
+			}
+
+			for _, rel := range workerNamingRels {
+				if rel.Name == recordrelations.Workers {
+					continue
+				}
+				rows, _, err := readers.Read(ctx, rel.Name, recordrelations.Request{})
+				if err != nil {
+					continue // Unbound session-owned relations (messages/observations) are outside coordinationrecords.
+				}
+				col := slices.Index(rel.Columns, "worker_id")
+				for _, row := range rows {
+					wid, _ := row[col].(string)
+					if wid == "" {
+						continue
+					}
+					if _, ok := inWorkers[wid]; !ok {
+						t.Errorf("relation %s returned worker_id %q not present in records.workers for %s", rel.Name, wid, tc.name)
+					}
+				}
+			}
+		})
+	}
+}

@@ -87,6 +87,13 @@ func (s appWorkerRosterSource) WorkerRounds(ctx context.Context, actor workerrec
 	return s.records.WorkerSnapshot(ctx, actor, workerID)
 }
 
+func (s appWorkerRosterSource) WorkerMessageCounts(ctx context.Context, actor workerrecords.Actor, workerID string) (workerrecords.MessageCounts, error) {
+	if s.records == nil || strings.TrimSpace(workerID) == "" || strings.TrimSpace(actor.SessionID) == "" {
+		return workerrecords.MessageCounts{}, nil
+	}
+	return s.records.MessageCounts(ctx, actor, workerID)
+}
+
 func (s appWorkerRosterSource) Reservations(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error) {
 	if s.reservations == nil || strings.TrimSpace(sessionID) == "" {
 		return nil, nil

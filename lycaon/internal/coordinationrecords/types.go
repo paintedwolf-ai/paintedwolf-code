@@ -150,6 +150,9 @@ type WorkerRosterSource interface {
 	// WorkerRounds returns one worker's rounds, messages, and per-message read
 	// states captured at a single point in time.
 	WorkerRounds(ctx context.Context, actor workerrecords.Actor, workerID string) (workerrecords.WorkerSnapshot, error)
+	// WorkerMessageCounts returns a narrow single-transaction count of unread
+	// messages, waiting replies, and message history revision for actor.
+	WorkerMessageCounts(ctx context.Context, actor workerrecords.Actor, workerID string) (workerrecords.MessageCounts, error)
 	Reservations(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
 }
 

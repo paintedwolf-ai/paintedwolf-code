@@ -28,6 +28,9 @@ func (s reservationScopeStub) WorkerRecords(context.Context, string) ([]workerre
 func (s reservationScopeStub) WorkerRounds(context.Context, workerrecords.Actor, string) (workerrecords.WorkerSnapshot, error) {
 	return workerrecords.WorkerSnapshot{}, nil
 }
+func (s reservationScopeStub) WorkerMessageCounts(context.Context, workerrecords.Actor, string) (workerrecords.MessageCounts, error) {
+	return workerrecords.MessageCounts{}, nil
+}
 func (s reservationScopeStub) Reservations(_ context.Context, sessionID string) ([]api.BoardReservationEntry, error) {
 	return s.bySession[sessionID], nil
 }

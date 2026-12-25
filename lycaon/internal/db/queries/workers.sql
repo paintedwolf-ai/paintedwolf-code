@@ -583,6 +583,18 @@ WHERE m.worker_id = sqlc.arg(worker_id)
   AND r.seq IS NULL
   AND b.seq IS NULL;
 
+-- name: CountUnreadWorkerMessages :one
+SELECT COUNT(*)
+FROM worker_messages m
+LEFT JOIN worker_message_reads r
+  ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = sqlc.arg(reader_session_id)
+LEFT JOIN worker_message_blocks b
+  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
+WHERE m.worker_id = sqlc.arg(worker_id)
+  AND m.recipient_role = 'worker'
+  AND r.seq IS NULL
+  AND b.seq IS NULL;
+
 -- name: InsertWorkerMessageReply :exec
 INSERT INTO worker_message_replies (worker_id, message_seq, reply_to_seq)
 VALUES (?, ?, ?);

@@ -132,24 +132,22 @@ func beginReadTx(ctx context.Context, handle db.Handle) (*sql.Tx, error) {
 	return handle.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 }
 
-// MessageCounts holds a worker's coordinator unread count, waiting-reply
-// count, and message history revision read together at one point in time.
+// MessageCounts holds a worker's unread count for the caller's side,
+// waiting-reply count, and message history revision read together at one point
+// in time.
 type MessageCounts struct {
 	UnreadCoordinatorCount int
+	UnreadWorkerCount      int
 	RepliesWaiting         int
 	MessageHistoryRevision int64
 }
 
 // WorkerSnapshot holds a consistent point-in-time view of one worker's rounds,
-// message history (with reply metadata), per-message read/opening states, and
-// coordinator message counters.
+// message history (with reply metadata), and per-message read/opening states.
 type WorkerSnapshot struct {
-	Rounds                 []Round
-	Messages               []Message
-	MessageStates          map[int64]MessageState
-	UnreadCoordinatorCount int
-	RepliesWaiting         int
-	MessageHistoryRevision int64
+	Rounds        []Round
+	Messages      []Message
+	MessageStates map[int64]MessageState
 }
 
 // MessageCounts reads a worker's unread count, waiting-reply count, and
@@ -190,6 +188,14 @@ func messageCountsWithQueries(ctx context.Context, q *db.Queries, actor Actor, w
 			return MessageCounts{}, err
 		}
 		counts.RepliesWaiting = int(rw)
+	} else {
+		n, err := q.CountUnreadWorkerMessages(ctx, db.CountUnreadWorkerMessagesParams{
+			WorkerID: w.ID, ReaderSessionID: actor.SessionID,
+		})
+		if err != nil {
+			return MessageCounts{}, err
+		}
+		counts.UnreadWorkerCount = int(n)
 	}
 	historyRev, err := q.GetWorkerMessageHistoryRevision(ctx, w.ID)
 	if err != nil {
@@ -200,9 +206,8 @@ func messageCountsWithQueries(ctx context.Context, q *db.Queries, actor Actor, w
 }
 
 // WorkerSnapshot reads rounds, all message history pages (with reply metadata),
-// per-message read/opening states, and message counters for workerID inside a
-// single read transaction so rounds, messages, reply state, read state, and
-// roster counts always agree.
+// and per-message read/opening states for workerID inside a single read
+// transaction so rounds, messages, reply state, and read state always agree.
 func (s *Store) WorkerSnapshot(ctx context.Context, actor Actor, workerID string) (WorkerSnapshot, error) {
 	if err := actor.check(); err != nil {
 		return WorkerSnapshot{}, err
@@ -213,7 +218,7 @@ func (s *Store) WorkerSnapshot(ctx context.Context, actor Actor, workerID string
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.q.WithTx(tx)
-	w, sd, err := loadWorker(ctx, q, actor, workerID)
+	w, _, err := loadWorker(ctx, q, actor, workerID)
 	if err != nil {
 		return WorkerSnapshot{}, err
 	}
@@ -242,17 +247,10 @@ func (s *Store) WorkerSnapshot(ctx context.Context, actor Actor, workerID string
 	if err != nil {
 		return WorkerSnapshot{}, err
 	}
-	counts, err := messageCountsWithQueries(ctx, q, actor, w, sd, s.snapshotHook)
-	if err != nil {
-		return WorkerSnapshot{}, err
-	}
 	return WorkerSnapshot{
-		Rounds:                 rounds,
-		Messages:               msgs,
-		MessageStates:          states,
-		UnreadCoordinatorCount: counts.UnreadCoordinatorCount,
-		RepliesWaiting:         counts.RepliesWaiting,
-		MessageHistoryRevision: counts.MessageHistoryRevision,
+		Rounds:        rounds,
+		Messages:      msgs,
+		MessageStates: states,
 	}, nil
 }
 

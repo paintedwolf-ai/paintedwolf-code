@@ -39,6 +39,19 @@ func (s *stubWorkerSource) WorkerRounds(_ context.Context, _ workerrecords.Actor
 		MessageStates: s.states[workerID],
 	}, nil
 }
+func (s *stubWorkerSource) WorkerMessageCounts(_ context.Context, actor workerrecords.Actor, workerID string) (workerrecords.MessageCounts, error) {
+	var counts workerrecords.MessageCounts
+	for _, m := range s.messages[workerID] {
+		if unreadBy(actor, m, s.states[workerID][m.Seq]) {
+			if actor.Role == workerrecords.RoleWorker {
+				counts.UnreadWorkerCount++
+			} else {
+				counts.UnreadCoordinatorCount++
+			}
+		}
+	}
+	return counts, nil
+}
 func (s *stubWorkerSource) Reservations(_ context.Context, _ string) ([]api.BoardReservationEntry, error) {
 	return s.reservations, nil
 }
