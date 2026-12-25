@@ -17,7 +17,7 @@ func TestApprovedDirectoryCanUndoOnlyItsOwnEmptyDirectory(t *testing.T) {
 	root := t.TempDir()
 	parent := approvedTestIdentity(t, root)
 	loc := Location{Root: root, Rel: "new"}
-	id, undo, err := MkdirApproved(loc, parent)
+	id, undo, err := MkdirApproved(loc, parent, 0o700)
 	testutil.FailErr(t, "create approved directory", err)
 	path := filepath.Join(root, loc.Rel)
 	if got := approvedTestIdentity(t, path); got != id {
