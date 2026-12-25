@@ -41,7 +41,7 @@ func TestEveryConfigRootFileIsClassified(t *testing.T) {
 
 	for _, name := range names {
 		// Joined onto subdirectories of the config root.
-		if name == "known_hosts" || name == enginepaths.SourceCatalogDirName {
+		if name == "known_hosts" || name == enginepaths.SourceCatalogDirName || name == "promote.lock" || name == "promote-transactions" {
 			continue
 		}
 		if _, ok := classified[name]; !ok {
@@ -225,7 +225,35 @@ func TestLocalDataBucketsMatchRegistry(t *testing.T) {
 // it onto a resolved config root.
 func configRootFileLiterals(t *testing.T, moduleRoot string) map[string][]string {
 	t.Helper()
+	files := parseProductionFiles(t, moduleRoot)
+	constants := stringConstants(files)
 	found := map[string][]string{}
+	for path, file := range files {
+		if strings.HasPrefix(path, foreignConfigDirPrefix) {
+			continue
+		}
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			for _, name := range joinedFilenames(fn.Body, file.Name.Name, resolvesConfigRoot(fn.Body), rootNames(path), constants) {
+				site := path + ":" + fn.Name.Name
+				if !slices.Contains(found[name], site) {
+					found[name] = append(found[name], site)
+				}
+			}
+		}
+	}
+	return found
+}
+
+// foreignConfigDirPrefix reads another program's configuration folder.
+const foreignConfigDirPrefix = "internal/session/loopback_holder"
+
+func parseProductionFiles(t *testing.T, moduleRoot string) map[string]*ast.File {
+	t.Helper()
+	files := map[string]*ast.File{}
 	err := filepath.WalkDir(moduleRoot, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -239,8 +267,7 @@ func configRootFileLiterals(t *testing.T, moduleRoot string) map[string][]string
 		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
-		fset := token.NewFileSet()
-		parsed, perr := parser.ParseFile(fset, path, nil, 0)
+		parsed, perr := parser.ParseFile(token.NewFileSet(), path, nil, 0)
 		if perr != nil {
 			return nil
 		}
@@ -248,71 +275,120 @@ func configRootFileLiterals(t *testing.T, moduleRoot string) map[string][]string
 		if relErr != nil {
 			rel = path
 		}
-		for _, decl := range parsed.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil || !resolvesConfigRoot(fn.Body) {
-				continue
-			}
-			for _, name := range joinedFilenames(fn.Body) {
-				site := filepath.ToSlash(rel) + ":" + fn.Name.Name
-				if !slices.Contains(found[name], site) {
-					found[name] = append(found[name], site)
-				}
-			}
-		}
+		files[filepath.ToSlash(rel)] = parsed
 		return nil
 	})
 	testutil.FailErr(t, "walk module", err)
-	return found
+	return files
+}
+
+// stringConstants maps "package.Name" to the value of a literal constant.
+func stringConstants(files map[string]*ast.File) map[string]string {
+	out := map[string]string{}
+	for _, file := range files {
+		for _, decl := range file.Decls {
+			group, ok := decl.(*ast.GenDecl)
+			if !ok || group.Tok != token.CONST {
+				continue
+			}
+			for _, spec := range group.Specs {
+				value, ok := spec.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				for i, name := range value.Names {
+					if i < len(value.Values) {
+						if text, ok := literalText(value.Values[i]); ok {
+							out[file.Name.Name+"."+name.Name] = text
+						}
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+func literalText(expr ast.Expr) (string, bool) {
+	lit, ok := expr.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return "", false
+	}
+	text, err := strconv.Unquote(lit.Value)
+	return text, err == nil
 }
 
 // resolvesConfigRoot reports whether body calls configdir.UserConfigDir.
 func resolvesConfigRoot(body *ast.BlockStmt) bool {
 	anchored := false
 	ast.Inspect(body, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		if sel.Sel.Name == "UserConfigDir" {
-			if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "configdir" {
-				anchored = true
-			}
+		if call, ok := n.(*ast.CallExpr); ok && calls(call, "configdir", "UserConfigDir") {
+			anchored = true
 		}
 		return true
 	})
 	return anchored
 }
 
-// joinedFilenames returns the literal second argument of every two-argument
-// filepath.Join in body — the filename placed directly under the joined root.
-func joinedFilenames(body *ast.BlockStmt) []string {
+func calls(call *ast.CallExpr, pkg, name string) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != name {
+		return false
+	}
+	ident, ok := sel.X.(*ast.Ident)
+	return ok && ident.Name == pkg
+}
+
+// rootNames are the names under which the file's package passes the config root
+// on. The composition root calls it Directory.
+func rootNames(path string) []string {
+	names := []string{"configdir", "stateroot", "datadir"}
+	if strings.HasPrefix(path, "internal/app/") {
+		names = append(names, "directory")
+	}
+	return names
+}
+
+func namesConfigRoot(expr ast.Expr, names []string) bool {
+	if call, ok := expr.(*ast.CallExpr); ok && calls(call, "strings", "TrimSpace") {
+		expr = call.Args[0]
+	}
+	name := ""
+	switch root := expr.(type) {
+	case *ast.Ident:
+		name = root.Name
+	case *ast.SelectorExpr:
+		name = root.Sel.Name
+	}
+	return slices.Contains(names, strings.ToLower(name))
+}
+
+// joinedFilenames returns the names body places directly under the config root:
+// the second argument of filepath.Join on a value named as the root, and in a
+// function that resolves the root itself, of every two-argument Join.
+func joinedFilenames(body *ast.BlockStmt, pkg string, anchored bool, roots []string, constants map[string]string) []string {
 	var out []string
 	ast.Inspect(body, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
-		if !ok || len(call.Args) != 2 {
+		if !ok || len(call.Args) < 2 || !calls(call, "filepath", "Join") {
 			return true
 		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "Join" {
+		name, literal := literalText(call.Args[1])
+		if namesConfigRoot(call.Args[0], roots) {
+			switch arg := call.Args[1].(type) {
+			case *ast.Ident:
+				name = constants[pkg+"."+arg.Name]
+			case *ast.SelectorExpr:
+				if owner, ok := arg.X.(*ast.Ident); ok {
+					name = constants[owner.Name+"."+arg.Sel.Name]
+				}
+			}
+		} else if !anchored || !literal || len(call.Args) != 2 {
 			return true
 		}
-		if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != "filepath" {
-			return true
+		if name != "" && !strings.Contains(name, "/") {
+			out = append(out, name)
 		}
-		lit, ok := call.Args[1].(*ast.BasicLit)
-		if !ok || lit.Kind != token.STRING {
-			return true
-		}
-		name, err := strconv.Unquote(lit.Value)
-		if err != nil || name == "" || strings.Contains(name, "/") {
-			return true
-		}
-		out = append(out, name)
 		return true
 	})
 	return out
