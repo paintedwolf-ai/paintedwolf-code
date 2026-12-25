@@ -420,6 +420,22 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 			t.Fatalf("forbidden candidate token %q leaked: %s", forbidden, *s.Candidate)
 		}
 	}
+
+	// A lookup that fails ends the read; it never becomes an empty answer.
+	offline := errors.New("lookup offline")
+	assigns.WorkerTasks = func(context.Context, string) ([]api.WorkerTask, error) { return nil, offline }
+	if _, _, err := workerReaders.ReviewSubjects(ctx, recordrelations.Request{}); !errors.Is(err, offline) {
+		t.Errorf("subjects with unknown tasks: %v", err)
+	}
+	unknownRun := &recordrelations.Readers{}
+	coordinationrecords.Bind(unknownRun, coordinationrecords.Deps{
+		SessionID: "sess-coord", RootSessionID: "sess-coord", ActiveRunErr: offline, Reviews: revSrc,
+	})
+	for _, name := range []recordrelations.Name{recordrelations.ReviewRuns, recordrelations.ReviewAssignments, recordrelations.ReviewSubjects} {
+		if _, _, err := unknownRun.ReadRows(ctx, name, recordrelations.Request{}); !errors.Is(err, offline) {
+			t.Errorf("%s with an unknown run: %v", name, err)
+		}
+	}
 }
 
 // boundWorkerFixture runs SQL as a worker through the readers and reach the
