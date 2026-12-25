@@ -1,13 +1,14 @@
 package fileoutline
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/filekind"
@@ -240,13 +241,14 @@ func mergeSymbols(primary, extra []Symbol) []Symbol {
 		}
 		out = append(out, s)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Line != out[j].Line {
-			return out[i].Line < out[j].Line
-		}
-		return out[i].Name < out[j].Name
-	})
+	sortSymbols(out)
 	return out
+}
+
+func sortSymbols(symbols []Symbol) {
+	slices.SortFunc(symbols, func(a, b Symbol) int {
+		return cmp.Or(cmp.Compare(a.Line, b.Line), cmp.Compare(a.Name, b.Name))
+	})
 }
 
 func regexSymbols(text string) []Symbol {
@@ -275,11 +277,6 @@ func regexSymbols(text string) []Symbol {
 			out = append(out, Symbol{Kind: pat.kind, Name: name, Line: i + 1})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Line != out[j].Line {
-			return out[i].Line < out[j].Line
-		}
-		return out[i].Name < out[j].Name
-	})
+	sortSymbols(out)
 	return out
 }

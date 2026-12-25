@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"strings"
 )
 
@@ -11,7 +12,51 @@ import (
 // It exists only until those exact jobs finish exiting and draining output.
 type sessionDrain struct {
 	procs map[string]*Process
-	done  chan struct{}
+	// forgetting holds the notices about dropped jobs that were under way or that this drain started.
+	forgetting map[*Process]<-chan struct{}
+	done       chan struct{}
+}
+
+func (d *sessionDrain) inProject(projectID string) bool {
+	for _, proc := range d.procs {
+		if proc.ProjectID == projectID {
+			return true
+		}
+	}
+	return anyInProject(d.forgetting, projectID)
+}
+
+func anyInProject(forgetting map[*Process]<-chan struct{}, projectID string) bool {
+	for proc := range forgetting {
+		if proc.ProjectID == projectID {
+			return true
+		}
+	}
+	return false
+}
+
+// noticeForgottenLocked reports a dropped job outside r.mu. The session keeps the
+// notice until it ends, so that disposal can join it.
+func (r *processTable) noticeForgottenLocked(proc *Process) {
+	notice := r.onHandleEvicted
+	if notice == nil {
+		return
+	}
+	ended := make(chan struct{})
+	if r.forgetting[proc.SessionID] == nil {
+		r.forgetting[proc.SessionID] = make(map[*Process]<-chan struct{})
+	}
+	r.forgetting[proc.SessionID][proc] = ended
+	go func() {
+		defer close(ended)
+		notice(proc.SessionID, proc.Handle)
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		delete(r.forgetting[proc.SessionID], proc)
+		if len(r.forgetting[proc.SessionID]) == 0 {
+			delete(r.forgetting, proc.SessionID)
+		}
+	}()
 }
 
 func (r *processTable) beginDrainLocked(sessionID string) *sessionDrain {
@@ -19,20 +64,17 @@ func (r *processTable) beginDrainLocked(sessionID string) *sessionDrain {
 		return drain
 	}
 	procs := r.sessions[sessionID]
-	if len(procs) == 0 {
-		delete(r.sessions, sessionID)
+	delete(r.sessions, sessionID)
+	if len(procs) == 0 && len(r.forgetting[sessionID]) == 0 {
 		return nil
 	}
-	delete(r.sessions, sessionID)
 	for handle, proc := range procs {
 		r.unindexProjectProcessLocked(proc)
 		delete(r.workDirs, handle)
 		proc.discarded = true
-		if fn := r.onHandleEvicted; fn != nil {
-			go fn(sessionID, handle)
-		}
+		r.noticeForgottenLocked(proc)
 	}
-	drain := &sessionDrain{procs: procs, done: make(chan struct{})}
+	drain := &sessionDrain{procs: procs, forgetting: maps.Clone(r.forgetting[sessionID]), done: make(chan struct{})}
 	if r.drains == nil {
 		r.drains = make(map[string]*sessionDrain)
 	}
@@ -56,6 +98,9 @@ func (r *processTable) finishDrain(sessionID string, drain *sessionDrain) {
 	r.mu.Unlock()
 	for _, resources := range owned {
 		resources.release()
+	}
+	for _, ended := range drain.forgetting {
+		<-ended
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -112,6 +157,9 @@ func (r *ProcessLifecycle) Close(ctx context.Context) error {
 	r.jobs.mu.Lock()
 	r.jobs.closed = true
 	for sessionID := range r.jobs.sessions {
+		r.jobs.beginDrainLocked(sessionID)
+	}
+	for sessionID := range r.jobs.forgetting {
 		r.jobs.beginDrainLocked(sessionID)
 	}
 	drains := make([]*sessionDrain, 0, len(r.jobs.drains))

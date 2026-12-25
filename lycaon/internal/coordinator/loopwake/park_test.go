@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -29,12 +30,14 @@ const parkSession = "parked-session"
 
 // parkFixture is one coordinator session over a real wait store.
 type parkFixture struct {
-	loop      *LoopEngine
-	store     *awaitstore.Store
-	database  *db.Store
-	resumed   chan WaitDelivery
-	mu        sync.Mutex
-	published []WaitLease
+	loop     *LoopEngine
+	store    *awaitstore.Store
+	database *db.Store
+	// workerJobID makes the session's parked calls a worker's.
+	workerJobID string
+	resumed     chan WaitDelivery
+	mu          sync.Mutex
+	published   []WaitLease
 }
 
 func newParkFixture(t *testing.T) *parkFixture {
@@ -50,6 +53,7 @@ func newParkFixtureOn(t *testing.T, database *db.Store) *parkFixture {
 	t.Helper()
 	f := &parkFixture{loop: NewLoopEngine(), store: &awaitstore.Store{DB: database}, database: database, resumed: make(chan WaitDelivery, 4)}
 	f.loop.Subscriptions.SetWaitStore(f.store)
+	f.loop.Subscriptions.SetUnreadInstruction(workerrecords.New(database).HasUnreadInstruction)
 	t.Cleanup(func() { f.loop.ForgetSession(context.Background(), parkSession) })
 	deps := loopDepsForTest()
 	deps.GetSession = func(context.Context, string) (*api.Session, error) {
@@ -83,7 +87,7 @@ func (f *parkFixture) park(t *testing.T, programID, result string) *parkedCall {
 	t.Helper()
 	call := &parkedCall{out: &tools.ToolInvocationOut{}, interrupted: make(chan struct{}, 1)}
 	tctx := tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: parkSession, ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-" + programID, Agent: orchestration.ProfileCoordinator},
+		Identity: tools.InvocationIdentity{SessionID: parkSession, ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-" + programID, WorkerJobID: f.workerJobID, Agent: orchestration.ProfileCoordinator},
 		Effects:  tools.InvocationEffects{Out: call.out},
 	}
 	parked, err := ProgramParking{Subscriptions: f.loop.Subscriptions}.ParkProgram(t.Context(), tctx, tools.ProgramPark{
