@@ -49,7 +49,7 @@ func TestCancelFinishesOnAFullVolume(t *testing.T) {
 		mountSmallVolume(t, volume)
 		f.stateRoot = filepath.Join(volume, "state")
 		f.boot()
-		assertCanceledAndRetained(t, f, claimAndFill(t, f, volume))
+		assertStoppedThenRetained(t, f, claimAndFill(t, f, volume))
 	})
 	t.Run("database_on_the_volume", func(t *testing.T) {
 		volume := filepath.Join(t.TempDir(), "volume")
@@ -66,7 +66,7 @@ func TestCancelFinishesOnAFullVolume(t *testing.T) {
 		if !db.IsDiskFull(err) {
 			t.Fatalf("database write on the full volume: %v", err)
 		}
-		assertCanceledAndRetained(t, f, task)
+		assertStoppedThenRetained(t, f, task)
 	})
 	t.Run("database_on_the_volume_with_no_reserve_left", func(t *testing.T) {
 		volume := filepath.Join(t.TempDir(), "volume")
@@ -84,7 +84,7 @@ func TestCancelFinishesOnAFullVolume(t *testing.T) {
 		if err := f.engine.Queue.Cancel(t.Context(), task.ID, nil); !db.IsDiskFull(err) {
 			t.Fatalf("cancel with nothing left to free: %v", err)
 		}
-		if got, _ := f.engine.Queue.Get(task.ID); got.Status.IsTerminal() {
+		if got, _ := f.engine.Tasks.Get(task.ID); got.Status.IsTerminal() {
 			t.Fatalf("cancel committed: %+v", got)
 		}
 		if got := f.readBranch(task.WorkspaceRoot, "app.txt"); got != "unpromoted edit\n" {
@@ -106,24 +106,23 @@ func claimAndFill(t *testing.T, f *engineFixture, volume string) *api.WorkerTask
 	return task
 }
 
-func assertCanceledAndRetained(t *testing.T, f *engineFixture, task *api.WorkerTask) {
+// assertStoppedThenRetained stops a worker whose files have no room elsewhere. They stay in its workspace
+// until the volume has room, and the next start moves them.
+func assertStoppedThenRetained(t *testing.T, f *engineFixture, task *api.WorkerTask) {
 	t.Helper()
-	testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+	testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+	assertStoppedWithItsFiles(t, f, task)
+	if got, _ := f.engine.Tasks.Get(task.ID); got.Result == nil || got.Result.ChangeReport == nil {
+		t.Fatalf("the stopped worker has no report: %+v", got)
+	}
 
-	got, ok := f.engine.Queue.Get(task.ID)
-	if !ok || got.Status != api.WorkerStatusCanceled || got.Result == nil || got.Result.ChangeReport == nil {
-		t.Fatalf("cancel: %+v", got)
-	}
-	if _, err := os.Lstat(task.WorkspaceRoot); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("tree survives cancellation: %v", err)
-	}
+	testutil.FailErr(t, "free the volume", os.RemoveAll(filepath.Join(task.WorkspaceRoot, "filled")))
+	f.boot()
+	f.reconcile()
 	if got := retainedFile(t, onlyRecord(t, f.engine, task.ID), "app.txt"); got != "unpromoted edit\n" {
 		t.Fatalf("retained %q", got)
 	}
-
-	// The next engine finds the room gone and takes back only what is free.
-	f.boot()
-	if records, err := f.engine.Recovery.ListInterruptedRecords(task.ID); err != nil || len(records) != 1 {
-		t.Fatalf("records after restart %+v err=%v", records, err)
+	if _, err := os.Lstat(task.WorkspaceRoot); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("tree survives once its files are held: %v", err)
 	}
 }

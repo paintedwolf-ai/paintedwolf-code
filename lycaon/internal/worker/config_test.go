@@ -45,14 +45,14 @@ func TestWorkflowWorkIdentitySurvivesQueuePersistence(t *testing.T) {
 func TestWorkerHonorsProviderEmptyCompletionRetryability(t *testing.T) {
 	for _, retryable := range []bool{false, true} {
 		err := fmt.Errorf("worker turn: %w", &failure.ProviderEmptyCompletionError{Reason: "length", Terminal: true, Retryable: retryable})
-		if got := workerAttemptRetryable(&api.WorkerTask{Attempt: 1}, err); got != retryable {
+		if got := executionErrorRetryable(err); got != retryable {
 			t.Fatalf("retryable=%v: worker retry = %v", retryable, got)
 		}
 	}
-	if workerAttemptRetryable(&api.WorkerTask{Attempt: 1}, failure.ErrProviderOutputTruncated) {
+	if executionErrorRetryable(failure.ErrProviderOutputTruncated) {
 		t.Fatal("worker retried native output truncation")
 	}
-	if workerAttemptRetryable(&api.WorkerTask{Attempt: 1}, &providerretry.ProviderRequestRejectedError{Status: 400}) {
+	if executionErrorRetryable(&providerretry.ProviderRequestRejectedError{Status: 400}) {
 		t.Fatal("worker retried request rejection")
 	}
 }
@@ -144,11 +144,11 @@ func TestWorkerPolicyFeedbackSurvivesQueueReopen(t *testing.T) {
 		t.Fatal("worker claim did not commit")
 	}
 	reopened := NewSQLServices(database, 1).Queue
-	task, ok := reopened.Get(id)
+	task, ok := reopened.reads.Get(id)
 	if !ok || task.Result == nil || !reflect.DeepEqual(task.Result.PolicyFeedback, feedback) || task.Result.Grounding == nil {
 		t.Fatalf("frozen feedback lost on reopen: %+v", task)
 	}
-	pending, err := reopened.ListPendingOutcomes(t.Context())
+	pending, err := reopened.reads.ListPendingOutcomes(t.Context())
 	testutil.FailErr(t, "load pending projection", err)
 	if len(pending) != 1 || !reflect.DeepEqual(pending[0].Result.PolicyFeedback, feedback) {
 		t.Fatalf("pending delivery lost feedback: %+v", pending)

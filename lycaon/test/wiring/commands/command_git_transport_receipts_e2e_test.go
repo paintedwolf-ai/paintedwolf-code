@@ -462,7 +462,7 @@ func TestGitSSHTransportDeliveryParityAndReceiptReopen(t *testing.T) {
 		rawReceipt, err := reopened.Commands.ProgramReceiptResult(t.Context(), tc.sessionID, tc.programID)
 		testutil.FailErr(t, tc.label+" ProgramReceiptResult", err)
 		var receiptOutcome command.ProgramOutcome
-		testutil.FailErr(t, tc.label+" decode receipt outcome", json.Unmarshal([]byte(rawReceipt), &receiptOutcome))
+		testutil.FailErr(t, tc.label+" decode receipt outcome", json.Unmarshal([]byte(rawReceipt.Result), &receiptOutcome))
 		if receiptOutcome.ProgramID != tc.programID || receiptOutcome.Status != 128 || len(receiptOutcome.NonzeroExecutions) != 1 || receiptOutcome.NonzeroExecutions[0].EffectCertainty != "none" {
 			t.Fatalf("%s reopened ProgramReceiptResult = %+v", tc.label, receiptOutcome)
 		}

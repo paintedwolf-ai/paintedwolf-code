@@ -19,7 +19,7 @@ func TestScriptedParentNeverFallsBackForUnplannedChildren(t *testing.T) {
 	h := newScriptedHarness(t, map[string]string{"app.py": "baseline"})
 	controller := h.workers()
 	setup := Setup{Policy: WorkerPolicyScripted, Overlays: []Overlay{{Label: "Existing", Files: map[string]string{"app.py": "prepared"}}}}
-	evidence, err := Prepare(t.Context(), h.queue, h.queue.Branches, h.sessions.Sessions, h.parent, h.attached.Roots[0], h.sessions.Transcript, setup, nil)
+	evidence, err := Prepare(t.Context(), h.queue, h.tasks, h.queue.Branches, h.sessions.Sessions, h.parent, h.attached.Roots[0], h.sessions.Transcript, setup, nil)
 	testutil.FailErr(t, "prepare", err)
 	testutil.FailErr(t, "install", controller.Install(h.parent.ID, setup, evidence))
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"app.py"}}
@@ -29,7 +29,7 @@ func TestScriptedParentNeverFallsBackForUnplannedChildren(t *testing.T) {
 		if err == nil || h.outcome(job.ID).Code != FailureDispatchUnplanned {
 			t.Fatalf("unplanned execution: %v", err)
 		}
-		bound, _ := h.queue.Get(job.ID)
+		bound, _ := h.tasks.Get(job.ID)
 		_, err = controller.Execute(t.Context(), *bound, worker.WorkerRunContext{ProjectDir: h.root})
 		if err == nil || h.fallback.calls != 0 {
 			t.Fatalf("resumed unplanned child reached fallback: %v", err)
@@ -54,7 +54,7 @@ func TestScriptedCancellationDoesNotConsumeDelivery(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(controller.root, "outcomes", job.ID+".json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("canceled delivery recorded a successful outcome")
 	}
-	bound, _ := h.queue.Get(job.ID)
+	bound, _ := h.tasks.Get(job.ID)
 	controller.verify = verify
 	_, err = controller.Execute(t.Context(), *bound, worker.WorkerRunContext{ProjectDir: h.root})
 	testutil.FailErr(t, "retry canceled delivery", err)
@@ -94,7 +94,7 @@ func TestAnsweredDecisionDeliveryErrorDoesNotBecomeComplete(t *testing.T) {
 	job := h.dispatch("", api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"app.py"}}, nil)
 	result, err := controller.Execute(t.Context(), *job, worker.WorkerRunContext{ProjectDir: h.root})
 	testutil.FailErr(t, "reach decision", err)
-	bound, _ := h.queue.Get(job.ID)
+	bound, _ := h.tasks.Get(job.ID)
 	job.ChildSessionID = bound.ChildSessionID
 	_, err = h.queue.Complete(t.Context(), job, result)
 	testutil.FailErr(t, "hold decision job", err)

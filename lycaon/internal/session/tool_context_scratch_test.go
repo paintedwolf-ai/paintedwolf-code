@@ -153,7 +153,7 @@ func TestReclaimScratchKeepsChatsWithATurnInFlight(t *testing.T) {
 
 	turn := f.mgr.Runner.Execution.Prompt.Acquire(f.worker.ID)
 	turn.Lock()
-	err = f.mgr.Runner.Execution.ReclaimScratch(t.Context())
+	err = f.mgr.Runner.Execution.ReclaimScratch(t.Context(), scratch.WorkFiles)
 	turn.Unlock()
 	testutil.FailErr(t, "reclaim scratch", err)
 
@@ -334,10 +334,12 @@ func TestTurnClockRestoresFromTheStoreAfterRestart(t *testing.T) {
 	t.Cleanup(func() { progress.ForgetClock(root.ID) })
 	_, err = mgr.Submissions.Prompt(ctx, root.ID, "hello")
 	testutil.FailErr(t, "run user prompt", err)
-	before := mgr.Runner.Clocks.Read(ctx, root.ID)
+	before, err := mgr.Runner.Clocks.Read(ctx, root.ID)
+	testutil.FailErr(t, "read running clock", err)
 
 	progress.ForgetClock(root.ID)
-	after := mgr.Runner.Clocks.Read(ctx, root.ID)
+	after, err := mgr.Runner.Clocks.Read(ctx, root.ID)
+	testutil.FailErr(t, "read restored clock", err)
 	if after.OpeningMessageID == "" || after.OpeningMessageID != before.OpeningMessageID {
 		t.Fatalf("restored clock = %+v, want turn %q", after, before.OpeningMessageID)
 	}
@@ -385,7 +387,7 @@ func TestEvaluateVerdictGroundingHostAssemblesMissingCitations(t *testing.T) {
 	mgr := NewHost(st, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	mgr.SetWorkerQueue(jobLister{tasks: []api.WorkerTask{{
 		AgentType: "skeptic", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}}, ID: "job-1", ParentSessionID: parent.ID, ChildSessionID: child.ID, LegID: "leg-skeptic", CreatedAt: time.Now().UTC(),
-	}}}, nil)
+	}}}, nil, nil, nil)
 	eval, err := mgr.Coordinator.Closeout.EvaluateVerdictGrounding(ctx, parent.ID, nil, nil, []string{"skeptic"})
 	testutil.FailErr(t, "evaluate verdict grounding", err)
 	if !eval.Code.IsZero() || eval.Grounding == nil {

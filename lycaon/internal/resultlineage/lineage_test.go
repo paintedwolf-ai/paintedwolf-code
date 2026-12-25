@@ -159,7 +159,7 @@ func (h *history) land(job string, interrupt bool) {
 	h.checkLandings(job)
 	line, err := h.lineage().Of(job)
 	if err != nil {
-		h.t.Fatal(err)
+		h.t.Fatalf("read what %s carries: %v", job, err)
 	}
 	want := resultlineage.Block("")
 	switch {
@@ -379,7 +379,7 @@ func TestAStartLeavesOutOnlyRejectedWork(t *testing.T) {
 		from := len(open)
 		if start != "" {
 			if _, err := fmt.Sscanf(start, "cp-%d", &from); err != nil {
-				t.Fatal(err)
+				t.Fatalf("read the start %q: %v", start, err)
 			}
 		}
 		if from > len(open) || from > 0 && !open[from-1].IsRefused() || slices.ContainsFunc(open[from:], api.WorkerMergeStatus.IsRefused) {

@@ -107,14 +107,6 @@ func (replayWorkflowObligations) HostObligationHoldKinds(context.Context, string
 	return nil
 }
 
-type replayWorkerJobs struct {
-	queue *worker.SQLQueue
-}
-
-func (j replayWorkerJobs) Get(id string) (*api.WorkerTask, bool) {
-	return j.queue.Get(id)
-}
-
 type replayFixture struct {
 	t            *testing.T
 	sessionStore *store.Repositories
@@ -199,10 +191,10 @@ func (f *replayFixture) mountHostServices() {
 	svcs := worker.NewSQLServices(f.sqlDB, 8)
 	f.queue = svcs.Queue
 	f.records = workerrecords.New(f.sqlDB)
-	f.opsReader = workerops.NewReader(f.records, replayWorkerJobs{queue: f.queue}, nil, f.queue.Branches, nil)
+	f.opsReader = workerops.NewReader(f.records, svcs.Tasks, nil, f.queue.Branches, nil)
 	f.progressStore = progress.NewSQLStore(f.sqlDB, f.sessionStore)
 	f.workerState = workeroutcomes.NewState(workeroutcomes.StatePorts{
-		Workers:         f.queue,
+		Workers:         svcs.Tasks,
 		WorkerFacts:     workeroutcomes.WorkerFactsPort{Records: f.records},
 		WorkerEnabled:   true,
 		SessionStore:    f.sessionStore.Sessions,

@@ -85,7 +85,7 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 	if !committed {
 		t.Fatal("completion was not committed")
 	}
-	task, ok := q.Get(id)
+	task, ok := q.reads.Get(id)
 	if !ok || task.MergeStatus != api.WorkerMergeStatusPending || task.WorkspaceOverlayPath == "" {
 		t.Fatalf("task after completion = %+v", task)
 	}
@@ -100,7 +100,7 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 	if relocate {
 		qServices, mgr = relocateWorkerInstallation(t, sqlDB, id)
 		q = qServices.Queue
-		task, ok = q.Get(id)
+		task, ok = q.reads.Get(id)
 		if !ok {
 			t.Fatal("restored worker missing")
 		}
@@ -109,9 +109,9 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 		}
 		root = task.WorkspaceRoot
 	} else {
-		testutil.FailErr(t, "evict", workspace.EvictJobTree(ctx, root))
+		testutil.FailErr(t, "evict", workspace.EvictJobTree(ctx, root, nil))
 	}
-	if workspace.BranchTreePresent(root) {
+	if present, err := workspace.BranchTreePresent(root); err != nil || present {
 		t.Fatal("tree should be gone")
 	}
 	if roots := TaskRootRefs(ctx, task, nil); len(roots) != 1 || roots[0].Path != project {
@@ -138,13 +138,13 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 			t.Fatalf("changes after rebuild = %v want %v", gotChanged, wantChanged)
 		}
 	}
-	if err := workspace.EvictJobTree(ctx, root); err == nil {
+	if err := workspace.EvictJobTree(ctx, root, nil); err == nil {
 		t.Fatal("eviction must wait for the lease")
 	}
 	lease.Release()
-	testutil.FailErr(t, "evict again", workspace.EvictJobTree(ctx, root))
+	testutil.FailErr(t, "evict again", workspace.EvictJobTree(ctx, root, nil))
 
-	svc := &MergeService{Queue: q, Branches: q.Branches, Store: qServices.Promotions, Workspace: mgr, DataDir: t.TempDir()}
+	svc := &MergeService{Queue: q.reads, Branches: q.Branches, Store: qServices.Promotions, Workspace: mgr, DataDir: t.TempDir()}
 	out, err := svc.PromoteOverlay(ctx, "", id, api.PromoteOverlayInput{})
 	testutil.FailErr(t, "promote after eviction", err)
 	if out.Status != api.WorkerMergeStatusMerged {
@@ -161,7 +161,7 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 	if _, err := os.Stat(filepath.Join(project, "gone.txt")); !os.IsNotExist(err) {
 		t.Fatalf("deleted file not promoted: %v", err)
 	}
-	if workspace.BranchTreePresent(root) {
+	if present, err := workspace.BranchTreePresent(root); err != nil || present {
 		t.Fatal("merged overlay must release its tree")
 	}
 }
@@ -214,7 +214,7 @@ func TestUnsealedWorkerEditsSurviveRelocatedArchive(t *testing.T) {
 	testutil.FailErr(t, "write unsettled branch edit", os.WriteFile(filepath.Join(task.WorkspaceRoot, "main.go"), []byte("package unfinished\n"), 0o600))
 	restoredServices, _ := relocateWorkerInstallation(t, database, id)
 	restored := restoredServices.Queue
-	task, ok := restored.Get(id)
+	task, ok := restored.reads.Get(id)
 	if !ok || task.WorkspaceOverlayPath != "" {
 		t.Fatal("unsealed worker state changed")
 	}
@@ -338,7 +338,7 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	}
 	if evictBeforeBackup {
 		testutil.FailErr(t, "evict before backup", initialManager.EvictWorkerBranch(ctx, task.WorkspaceRoot))
-		if workspace.BranchTreePresent(task.WorkspaceRoot) {
+		if present, err := workspace.BranchTreePresent(task.WorkspaceRoot); err != nil || present {
 			t.Fatal("evicted branch tree still present before backup")
 		}
 	}
@@ -402,7 +402,7 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	_, err = manager.RecoverWorkerViews(ctx)
 	testutil.FailErr(t, "startup recovery", err)
 
-	task, ok = restored.Get(id)
+	task, ok = restored.reads.Get(id)
 	if !ok {
 		t.Fatal("restored worker missing")
 	}
@@ -433,7 +433,7 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	}
 
 	// Recreate the integration target at project and promote the restored checkpoint (files + Git refs/objects).
-	svc := &MergeService{Queue: restored, Branches: restored.Branches, Store: restoredServices.Promotions, Workspace: manager, DataDir: newRoot}
+	svc := &MergeService{Queue: restored.reads, Branches: restored.Branches, Store: restoredServices.Promotions, Workspace: manager, DataDir: newRoot}
 	promoteRestoredCheckpoint(t, svc, project, id, origCheckpointID, workerCommit)
 	testutil.FailErr(t, "destroy", manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: id, Root: task.WorkspaceRoot}))
 }
@@ -530,13 +530,13 @@ func TestUnfinishedMaterializedWorkerGitAndEditsSurviveRelocatedArchiveWithTrunk
 	_, err = manager.RecoverWorkerViews(ctx)
 	testutil.FailErr(t, "startup recovery with original host and trunk absent", err)
 
-	task, ok := restored.Get(id)
+	task, ok := restored.reads.Get(id)
 	if !ok {
 		t.Fatal("restored unfinished worker missing")
 	}
-	handled, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceRoot)
+	publishedID, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceRoot)
 	testutil.FailErr(t, "publish checkpoint after relocated restore", err)
-	if !handled {
+	if publishedID == "" {
 		t.Fatal("expected materialized branch to publish checkpoint")
 	}
 	store, manifest, published, err := session.OpenTaskCheckpointStore(task, "")

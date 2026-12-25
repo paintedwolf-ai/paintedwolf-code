@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -156,7 +157,7 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 				}
 			}
 		}
-		meta = ProjectCommandMeta(meta, e.commandEffectsForFilter(ctx, filter), e.externalHidden)
+		meta = ProjectCommandMeta(meta, e.commandEffectsForFilter(ctx, filter), e.externalHidden, e.commandProgramAllowed(ctx, filter, "cat"))
 		if !e.toolVisibleForFilter(ctx, filter, "update_progress") {
 			meta.ArgsSchema = toolschema.NarrowToolSchema("command", meta.ArgsSchema, toolschema.ProjectOptions{
 				CommandHideProgress: true,
@@ -167,6 +168,17 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 		}
 	}
 	return meta
+}
+
+func (e *Metadata) commandProgramAllowed(ctx context.Context, filter platform.ToolFilter, command string) bool {
+	source, ok := e.policy.(interface {
+		CommandOperationAllowed(context.Context, string, string, string) (bool, error)
+	})
+	if !ok {
+		return true
+	}
+	allowed, err := source.CommandOperationAllowed(ctx, filter.ProfileID, "", command)
+	return err == nil && allowed
 }
 
 // ProfileCanPark reports whether the request can wait on its originating command.
@@ -252,3 +264,24 @@ func (e *Metadata) SetPolicy(policy platform.PolicyEngine) {
 		e.policy = policy
 	}
 }
+
+// ProfileCommandScope reports whether profileID may only read records, and as
+// which reader. A profile that cannot be resolved has the narrowest scope. A
+// host without profiles limits none.
+func (e *Metadata) ProfileCommandScope(ctx context.Context, sessionID, profileID string) (reader string, recordsOnly bool) {
+	if e == nil {
+		return "", false
+	}
+	source, ok := e.policy.(recordsPolicy)
+	if !ok {
+		return "", false
+	}
+	reach, ok := source.ProfileRecordsReach(ctx, sessionID, profileID, recordrelations.Topology{})
+	return reach.ReaderRole(), !ok || reach.CommandScope == recordrelations.CommandScopeRecords
+}
+
+type recordsPolicy interface {
+	ProfileRecordsReach(context.Context, string, string, recordrelations.Topology) (recordrelations.Reach, bool)
+}
+
+var _ recordsPolicy = (*ApprovalPolicyEngine)(nil)

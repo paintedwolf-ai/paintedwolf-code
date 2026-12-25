@@ -25,8 +25,6 @@ func projectFromListRow(row db.ListProjectsRow, rootRows []db.ProjectRoots) (*Pr
 		row.CoverUpdatedAt,
 		row.TrustEnabled,
 		row.TrustReadBaseline,
-		row.PromotionResidualCode,
-		row.PromotionResidualPath,
 		row.SessionCount,
 		row.LastActivityAt,
 		rootRows,
@@ -47,8 +45,6 @@ func projectFromGetStatsRow(row db.GetProjectWithStatsRow, rootRows []db.Project
 		row.CoverUpdatedAt,
 		row.TrustEnabled,
 		row.TrustReadBaseline,
-		row.PromotionResidualCode,
-		row.PromotionResidualPath,
 		row.SessionCount,
 		row.LastActivityAt,
 		rootRows,
@@ -68,8 +64,6 @@ func projectFromStatsFields(
 	coverUpdatedAt sql.NullString,
 	trustEnabledRaw string,
 	trustSeenRaw string,
-	promotionResidualCode string,
-	promotionResidualPath string,
 	sessionCount int64,
 	lastActivityRaw interface{},
 	rootRows []db.ProjectRoots,
@@ -107,13 +101,6 @@ func projectFromStatsFields(
 		}
 		coverAt = &t
 	}
-	var residual *PromotionResidual
-	if code := strings.TrimSpace(promotionResidualCode); code != "" {
-		residual = &PromotionResidual{
-			Code: PromotionResidualCode(code),
-			Path: strings.TrimSpace(promotionResidualPath),
-		}
-	}
 	return &Project{
 		ID:                 id,
 		Name:               db.StringFromNull(name),
@@ -122,7 +109,6 @@ func projectFromStatsFields(
 		SessionCount:       int(sessionCount),
 		Starred:            starred != 0,
 		IsDraft:            isDraft,
-		PromotionResidual:  residual,
 		CoverArtifactID:    db.StringFromNull(coverArtifactID),
 		CoverRootSessionID: db.StringFromNull(coverRootSessionID),
 		CoverSource:        db.StringFromNull(coverSource),
@@ -163,15 +149,15 @@ func parseOptionalActivityAt(raw interface{}) (*time.Time, error) {
 	}
 }
 
-func loadProject(ctx context.Context, q *db.Queries, id string) (*Project, error) {
-	return loadProjectRecord(ctx, q, id, false)
+func (r *SQLRegistry) loadProject(ctx context.Context, q *db.Queries, id string) (*Project, error) {
+	return r.loadProjectRecord(ctx, q, id, false)
 }
 
-func loadProjectForRemoval(ctx context.Context, q *db.Queries, id string) (*Project, error) {
-	return loadProjectRecord(ctx, q, id, true)
+func (r *SQLRegistry) loadProjectForRemoval(ctx context.Context, q *db.Queries, id string) (*Project, error) {
+	return r.loadProjectRecord(ctx, q, id, true)
 }
 
-func loadProjectRecord(ctx context.Context, q *db.Queries, id string, allowPartialRemoval bool) (*Project, error) {
+func (r *SQLRegistry) loadProjectRecord(ctx context.Context, q *db.Queries, id string, allowPartialRemoval bool) (*Project, error) {
 	row, err := q.GetProjectWithStats(ctx, id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -204,8 +190,12 @@ func loadProjectRecord(ctx context.Context, q *db.Queries, id string, allowParti
 		if err != nil {
 			return nil, err
 		}
+		p.Promotion.Outcome = r.promotionOutcome(id)
 	} else if !errors.Is(promotionErr, sql.ErrNoRows) {
 		return nil, promotionErr
+	}
+	if p.LeftoverDraft, err = leftoverDraft(p); err != nil {
+		return nil, err
 	}
 	return p, ValidateLifecycle(p)
 }
@@ -220,22 +210,20 @@ func promotionFromRow(row db.ProjectPromotions) (*Promotion, error) {
 		return nil, err
 	}
 	return &Promotion{
-		ProjectID:       row.ProjectID,
-		RootID:          row.RootID,
-		SourcePath:      row.SourcePath,
-		DestinationPath: row.DestinationPath,
-		StagePath:       row.StagePath,
-		ReservationPath: row.ReservationPath,
-		InitGit:         row.InitGit != 0,
-		Phase:           PromotionPhase(row.Phase),
-		SourceSHA256:    row.SourceSha256,
-		ManifestSHA256:  row.ManifestSha256,
-		DraftIdentity:   row.DraftIdentity,
-		DraftMoved:      row.DraftMoved != 0,
-		RecoveryCode:    PromotionRecoveryCode(row.RecoveryCode),
-		LastError:       row.LastError,
-		CreatedAt:       createdAt,
-		UpdatedAt:       updatedAt,
+		ProjectID:           row.ProjectID,
+		RootID:              row.RootID,
+		SourcePath:          row.SourcePath,
+		DestinationPath:     row.DestinationPath,
+		StagePath:           row.StagePath,
+		ReservationPath:     row.ReservationPath,
+		InitGit:             row.InitGit != 0,
+		Phase:               PromotionPhase(row.Phase),
+		SourceSHA256:        row.SourceSha256,
+		ManifestSHA256:      row.ManifestSha256,
+		DestinationIdentity: row.DestinationIdentity,
+		RecoveryCode:        PromotionRecoveryCode(row.RecoveryCode),
+		CreatedAt:           createdAt,
+		UpdatedAt:           updatedAt,
 	}, nil
 }
 

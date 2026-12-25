@@ -52,12 +52,12 @@ func TestSQLStoreFailureJSONRoundtrip(t *testing.T) {
 	}
 	stale := *claimed
 	stale.ClaimToken = "stale"
-	won, err := store.FailJob(context.Background(), &stale, "stale failure", failure, nil, "", "")
+	won, _, err := store.FailJob(context.Background(), &stale, "stale failure", failure, nil, "", "")
 	testutil.FailErr(t, "store.FailJob stale", err)
 	if won {
 		t.Fatal("stale claim failed the worker")
 	}
-	won, err = store.FailJob(
+	won, _, err = store.FailJob(
 		context.Background(),
 		claimed,
 		"llm turn timed out: context deadline exceeded",
@@ -159,8 +159,9 @@ func TestTerminalWorkerFailureRetainsCommittedFindings(t *testing.T) {
 		t.Fatalf("provider calls=%d, or private output copied into result", providerCalls.Load())
 	}
 	projection := &partialSummarySink{}
-	outcomes := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Tasks: q, Summaries: projection})
-	in, ok := outcomes.TaskByID(id)
+	outcomes := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Tasks: q.reads, Summaries: projection})
+	in, ok, err := outcomes.TaskByID(t.Context(), id)
+	testutil.FailErr(t, "read failed task", err)
 	if !ok {
 		t.Fatal("missing failed task")
 	}
@@ -198,7 +199,7 @@ func TestFailedWorkerBeforeAnyFindingReportsIncompleteCoverage(t *testing.T) {
 	if !won || err != nil {
 		t.Fatalf("fail=%v %v", won, err)
 	}
-	settled, ok := q.Get(id)
+	settled, ok := q.reads.Get(id)
 	if !ok || settled.Result == nil || settled.Result.CompletionReport == nil || settled.Result.CompletionReport.LegStatus != "blocked" || len(settled.Result.CompletionReport.Findings) != 0 || !strings.Contains(settled.Result.Summary, "incomplete") {
 		t.Fatal("missing explicit empty partial result")
 	}

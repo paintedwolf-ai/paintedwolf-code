@@ -83,11 +83,11 @@ func roundsNewRoundsFixture(t *testing.T, maxRunning int) *roundsRoundsFixture {
 	records := workerrecords.New(database)
 	decisions := sessiondecisions.NewSQL(database)
 	ops := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: services.Queue, Decisions: decisions},
-		Agents:     prompts.AgentMutationCapable,
-		WakeParked: func(context.Context, string) error { return nil },
-		Release:    services.Queue.ReleaseAdmitted,
-		Cancel:     services.Queue.Cancel,
+		Reader:           workerops.Reader{Records: records, Jobs: services.Queue.reads, Decisions: decisions},
+		Agents:           prompts.AgentMutationCapable,
+		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
+		Release:          services.Queue.ReleaseAdmitted,
+		Cancel:           services.Queue.Cancel,
 	}
 	reg := tools.NewDefaultRegistry()
 	plan := plantest.New(t, plantest.Deps(records))
@@ -103,17 +103,19 @@ func roundsNewRoundsFixture(t *testing.T, maxRunning int) *roundsRoundsFixture {
 	testutil.FailErr(t, "register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{
 		Ops:           ops,
 		Queue:         services.Queue,
+		Tasks:         services.Queue.reads,
 		Workers:       DefaultWorkersConfig(),
 		Plan:          plan,
 		ComposePrompt: testComposePrompt,
 	}))
 	testutil.FailErr(t, "register worker_cancel", RegisterWorkerCancelTool(reg, CancelToolDeps{
-		Cancel:  &CancelService{Queue: services.Queue},
+		Cancel:  &CancelService{Queue: services.Queue, Tasks: services.Queue.reads},
 		Workers: ops,
 	}))
 	resolver := NewSQLDecisionResolver(sessionstore.NewSQL(database), services.Queue)
 	answers := &AnswerDecisionService{
 		Queue:     services.Queue,
+		Tasks:     services.Queue.reads,
 		Decisions: decisions,
 		Resolver:  resolver,
 		Shown:     &roundsShownTracker{shown: map[string]bool{}},
@@ -486,10 +488,10 @@ func TestMultiRoundReuseSequencingAndHistory(t *testing.T) {
 	if h1 == "" || h2 == "" || h1 == h2 {
 		t.Fatalf("expected 2 distinct result handles, got h1=%q h2=%q", h1, h2)
 	}
-	if got1, ok := f.queue.LookupByResult(t.Context(), h1); !ok || got1.ID != job1ID {
+	if got1, ok := f.queue.reads.LookupByResult(t.Context(), h1); !ok || got1.ID != job1ID {
 		t.Fatalf("LookupByResult(%q) = (%+v, %v), want %s", h1, got1, ok, job1ID)
 	}
-	if got2, ok := f.queue.LookupByResult(t.Context(), h2); !ok || got2.ID != eff2.Dispatch.WorkerID {
+	if got2, ok := f.queue.reads.LookupByResult(t.Context(), h2); !ok || got2.ID != eff2.Dispatch.WorkerID {
 		t.Fatalf("LookupByResult(%q) = (%+v, %v), want %s", h2, got2, ok, eff2.Dispatch.WorkerID)
 	}
 	if len(hist.Messages) != 1 || hist.Messages[0]["from"] != "coordinator" || hist.Messages[0]["text"] != "implement the parser fix" {
@@ -679,7 +681,7 @@ func TestDecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 	if !won {
 		t.Fatal("Complete did not suspend job")
 	}
-	held, ok := f.queue.Get(jobID)
+	held, ok := f.queue.reads.Get(jobID)
 	if !ok || held.Status != api.WorkerStatusHeld {
 		t.Fatalf("held job = %+v, want status held", held)
 	}
@@ -695,7 +697,7 @@ func TestDecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 	if ansResp["status"] != "resumed" || ansResp["worker"] != "decider" || ansResp["answer"] != "JSON" {
 		t.Fatalf("answer response = %s", ansOut)
 	}
-	resumed, ok := f.queue.Get(jobID)
+	resumed, ok := f.queue.reads.Get(jobID)
 	if !ok || resumed.Status != api.WorkerStatusPending || resumed.ChildSessionID != "rounds-child" {
 		t.Fatalf("resumed job = %+v, want pending with same child session", resumed)
 	}
@@ -791,8 +793,8 @@ func TestSiblingIsolationWhenOneAsksOrCancels(t *testing.T) {
 	_, _, err = f.runTool(t, "worker_cancel", "w07-cancel-asker", map[string]any{"worker": "asker", "reason": "obsolete"}, false)
 	testutil.FailErr(t, "cancel asker", err)
 
-	askerJob, _ := f.queue.Get(askerClaim.ID)
-	steadyJob, _ := f.queue.Get(steadyClaim.ID)
+	askerJob, _ := f.queue.reads.Get(askerClaim.ID)
+	steadyJob, _ := f.queue.reads.Get(steadyClaim.ID)
 	if askerJob.Status != api.WorkerStatusCanceled {
 		t.Fatalf("asker status = %q, want canceled", askerJob.Status)
 	}
@@ -965,17 +967,17 @@ func roundsNewOutcomeBridgeHarness(q *SQLQueue) *roundsOutcomeBridgeHarness {
 	}
 }
 
-func (h *roundsOutcomeBridgeHarness) TaskByID(jobID string) (workeroutcomes.SummaryInput, bool) {
-	task, ok := h.queue.Get(jobID)
-	if !ok || task == nil {
-		return workeroutcomes.SummaryInput{}, false
+func (h *roundsOutcomeBridgeHarness) TaskByID(ctx context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
+	task, ok, err := h.queue.reads.ReadTask(ctx, jobID)
+	if err != nil || !ok {
+		return workeroutcomes.SummaryInput{}, false, err
 	}
 	return workeroutcomes.SummaryInput{
 		JobID:           task.ID,
 		ParentSessionID: task.ParentSessionID,
 		ProjectID:       task.ProjectID,
 		AgentType:       task.AgentType,
-	}, true
+	}, true, nil
 }
 
 func (h *roundsOutcomeBridgeHarness) ProjectResult(_ context.Context, in workeroutcomes.SummaryInput, res api.WorkerResult) (string, error) {
@@ -1057,7 +1059,7 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 	}
 	cfg := DefaultWorkersConfig()
 	cfg.Poller.MaxConcurrency = fanoutWidth
-	poller := NewLocalWorkerPoller(q, exec, cfg, bridge)
+	poller := NewLocalWorkerPoller(q, q.reads, exec, cfg, bridge)
 
 	jobIDs := make([]string, fanoutWidth)
 	for i := range fanoutWidth {
@@ -1078,7 +1080,7 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 	}
 
 	// Job 0's outcome must still be pending because proof failed transiently; jobs 1..3 are already delivered.
-	pending, err := q.ListPendingOutcomes(t.Context())
+	pending, err := q.reads.ListPendingOutcomes(t.Context())
 	testutil.FailErr(t, "list pending outcomes after transient proof failure", err)
 	if len(pending) != 1 || pending[0].ID != jobIDs[0] {
 		t.Fatalf("pending outcomes = %+v, want only %s", pending, jobIDs[0])
@@ -1092,7 +1094,7 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 
 	// Retry delivery via DeliverPending: job 0 now succeeds and wakes parent exactly once.
 	testutil.FailErr(t, "DeliverPending retry", poller.Outcomes.DeliverPending(t.Context()))
-	pending, err = q.ListPendingOutcomes(t.Context())
+	pending, err = q.reads.ListPendingOutcomes(t.Context())
 	testutil.FailErr(t, "list pending after retry", err)
 	if len(pending) != 0 {
 		t.Fatalf("pending outcomes after retry = %d, want 0", len(pending))

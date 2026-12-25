@@ -74,12 +74,12 @@ func (f *workerToolsFixture) claimRound(t *testing.T, jobID string) *api.WorkerT
 func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	f := newWorkerToolsFixture(t)
 	claimed := f.claimRound(t, "job-1")
-	won, err := f.queue.store.FailJob(t.Context(), claimed, "limit", nil, nil, "checkpoint-1", "")
+	won, _, err := f.queue.store.FailJob(t.Context(), claimed, "limit", nil, nil, "checkpoint-1", "")
 	if err != nil || !won {
 		t.Fatalf("fail: won=%v err=%v", won, err)
 	}
 	testutil.FailErr(t, "mark job-1 delivered", f.queue.MarkOutcomeDelivered(t.Context(), "job-1"))
-	if task, ok := f.queue.Get("job-1"); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+	if task, ok := f.queue.reads.Get("job-1"); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("failed round = %+v", task)
 	}
 	var resultID string
@@ -98,16 +98,16 @@ func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	if len(rounds) != 2 || rounds[0].CheckpointID != "checkpoint-1" || rounds[1].CheckpointID != "checkpoint-2" {
 		t.Fatalf("rounds = %+v", rounds)
 	}
-	if task, ok := f.queue.Get("job-2"); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+	if task, ok := f.queue.reads.Get("job-2"); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("stopped round = %+v", task)
 	}
 
 	claimed = f.claimRound(t, "job-3")
-	won, err = f.queue.store.FailJob(t.Context(), claimed, "error", nil, nil, "", "")
+	won, _, err = f.queue.store.FailJob(t.Context(), claimed, "error", nil, nil, "", "")
 	if err != nil || !won {
 		t.Fatalf("fail without changes: won=%v err=%v", won, err)
 	}
-	if task, ok := f.queue.Get("job-3"); !ok || task.MergeStatus != api.WorkerMergeStatusAborted {
+	if task, ok := f.queue.reads.Get("job-3"); !ok || task.MergeStatus != api.WorkerMergeStatusAborted {
 		t.Fatalf("round without changes = %+v", task)
 	}
 }
@@ -440,7 +440,7 @@ func executeI9Sequence(t *testing.T, seed uint64, initial map[string][]byte, rou
 				t.Fatalf("seed %d r%d no-op round merge_status = %s, want aborted", seed, r+1, noopDone.MergeStatus)
 			}
 			if lastPending != nil {
-				if prev, ok := f.queue.Get(lastPending.ID); !ok || prev.MergeStatus != api.WorkerMergeStatusPending {
+				if prev, ok := f.queue.reads.Get(lastPending.ID); !ok || prev.MergeStatus != api.WorkerMergeStatusPending {
 					t.Fatalf("seed %d r%d earlier result %s changed after no-op round: %+v", seed, r+1, lastPending.ID, prev)
 				}
 			}
@@ -458,7 +458,7 @@ func executeI9Sequence(t *testing.T, seed uint64, initial map[string][]byte, rou
 				testutil.FailErr(t, fmt.Sprintf("seed %d r%d evict", seed, r+1), f.manager.EvictWorkerBranch(t.Context(), task.WorkspaceRoot))
 			}
 		case i9BetweenRestart:
-			f.restartEngine(t, task.WorkspaceRoot)
+			f.restartEngine(t)
 		case i9BetweenLandAfterNextSeals:
 			if landEach && lastPending != nil && lastPending.MergeStatus == api.WorkerMergeStatusPending {
 				deferredLand = lastPending

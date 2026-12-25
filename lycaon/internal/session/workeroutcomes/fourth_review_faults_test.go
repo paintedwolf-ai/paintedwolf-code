@@ -235,8 +235,8 @@ func TestFourthReview_EarlierPartOverlayCountsAfterWorkerFinishes(t *testing.T) 
 		},
 	}
 	state := workeroutcomes.NewState(workeroutcomes.StatePorts{Workers: ledger})
-	if !state.HasWakeablePendingOverlay(ctx, &api.Session{ID: "parent-1", ProjectID: "p1"}) {
-		t.Fatal("HasWakeablePendingOverlay = false, want true for earlier unlanded part after worker finished")
+	if wakeable, err := state.HasWakeablePendingOverlay(ctx, &api.Session{ID: "parent-1", ProjectID: "p1"}); err != nil || !wakeable {
+		t.Fatalf("HasWakeablePendingOverlay = %v, %v, want true for earlier unlanded part after worker finished", wakeable, err)
 	}
 }
 

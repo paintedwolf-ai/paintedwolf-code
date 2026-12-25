@@ -402,6 +402,9 @@ func renderStructuralGuidanceVariants(
 		data map[string]any
 	}{
 		{"enrich/overlay-parent-rejected", map[string]any{"overlay_id": "ov-1", "parent_id": "ov-0"}},
+		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": true, "truncated_output": false, "unresolved_calls": int64(0)}},
+		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": true, "truncated_output": true, "unresolved_calls": int64(3)}},
+		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": false, "truncated_output": true, "unresolved_calls": int64(0)}},
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectWarn), "code": "W1", "what": "Warn", "cause": "Cause", "why": "Why", "fix": "Adjust.", "instead": "Stop.", "execution": map[string]any{"not_started": true}}},
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectBlock), "code": "B1", "what": "Same", "cause": "Same", "why": "Same", "fix": "", "instead": "", "execution": map[string]any{"active": true}}},
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectBlock), "code": "B2", "what": "What", "execution": map[string]any{"observed": true}}},
@@ -419,6 +422,9 @@ func renderStructuralGuidanceVariants(
 		{"utility/catalog-discovery", map[string]any{"total": 0, "has_more": false}},
 		{"utility/catalog-discovery", map[string]any{"total": 5, "has_more": true}},
 		{"utility/catalog-discovery", map[string]any{"total": 3, "has_more": false}},
+		{"utility/command-result-missing", map[string]any{"completed": false}},
+		{"utility/command-result-missing", map[string]any{"completed": true}},
+		{"utility/reserved-paths-unread", nil},
 		{"utility/source-remove-permanent", map[string]any{"files": 1, "recovery_known": false, "recovery_bytes": 0, "content_bytes": 100}},
 		{"utility/source-remove-permanent", map[string]any{"files": 2, "recovery_known": true, "recovery_bytes": 50, "content_bytes": 100}},
 		{"utility/source-remove-permanent", map[string]any{"files": 2, "recovery_known": true, "recovery_bytes": 100, "content_bytes": 100}},

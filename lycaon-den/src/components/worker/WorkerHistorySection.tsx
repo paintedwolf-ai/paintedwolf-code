@@ -69,6 +69,10 @@ export function WorkerHistorySection(props: {
   const repliesWaiting = () => boardWorker()?.replies_waiting ?? 0;
   const messageHistoryRevision = () => boardWorker()?.message_history_revision ?? 0;
 
+  // The part of the history whose last request failed; what was loaded before stays.
+  const [failed, setFailed] = createSignal<"latest" | "earlier">();
+  const [retries, setRetries] = createSignal(0);
+
   const refreshKey = createMemo(() => {
     const row = props.worker();
     return [
@@ -82,6 +86,7 @@ export function WorkerHistorySection(props: {
       unreadCount(),
       repliesWaiting(),
       messageHistoryRevision(),
+      retries(),
     ].join("|");
   });
 
@@ -120,6 +125,7 @@ export function WorkerHistorySection(props: {
       setExpandedSummaries({});
     }
     const controller = new AbortController();
+    setFailed(undefined);
     setLoading(true);
     void client
       .getWorkerHistory(
@@ -155,7 +161,7 @@ export function WorkerHistorySection(props: {
         }
       })
       .catch(() => {
-        // Keep previously loaded rows visible when a background refresh fails.
+        if (!controller.signal.aborted && targetKey === appliedTarget) setFailed("latest");
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -180,6 +186,7 @@ export function WorkerHistorySection(props: {
     const reqSeq = ++earlierRequestSeq;
     const reqBefore = (before() ?? 0) > 0 ? before() : undefined;
     const reqBeforeRound = (beforeRound() ?? 0) > 0 ? beforeRound() : undefined;
+    setFailed(undefined);
     setLoadingEarlier(true);
     try {
       const page = await client.getWorkerHistory(pid, {
@@ -203,7 +210,7 @@ export function WorkerHistorySection(props: {
         setBefore(page.before);
       }
     } catch {
-      // Keep previously loaded rows visible when loading an earlier page fails.
+      if (reqSeq === earlierRequestSeq) setFailed("earlier");
     } finally {
       if (reqSeq === earlierRequestSeq) setLoadingEarlier(false);
     }
@@ -239,7 +246,7 @@ export function WorkerHistorySection(props: {
   }, { schedule: true });
 
   const isEmpty = () => rounds().length === 0 && messages().length === 0 && !loading();
-  const visible = () => loading() || !isEmpty() || Boolean(props.focusTarget?.());
+  const visible = () => loading() || Boolean(failed()) || !isEmpty() || Boolean(props.focusTarget?.());
 
   return (
     <Show when={visible()}>
@@ -256,6 +263,19 @@ export function WorkerHistorySection(props: {
         }}
         onSelect={props.onSelect}
       >
+      <Show when={failed() === "latest"}>
+        <p class="den-worker-transcript-empty den-worker-transcript-empty--inline" role="alert" data-testid="worker-history-load-failed">
+          The history could not be loaded.
+        </p>
+        <button type="button" class="den-worker-history-action" onClick={() => setRetries((n) => n + 1)}>
+          Try again
+        </button>
+      </Show>
+      <Show when={failed() === "earlier"}>
+        <p class="den-worker-transcript-empty den-worker-transcript-empty--inline" role="alert" data-testid="worker-history-load-failed">
+          Earlier history could not be loaded.
+        </p>
+      </Show>
       <Show when={hasMoreEarlier()}>
         <button
           type="button"
@@ -269,7 +289,11 @@ export function WorkerHistorySection(props: {
       </Show>
       <Show
         when={!isEmpty()}
-        fallback={<p class="den-worker-transcript-empty den-worker-transcript-empty--inline">No rounds or messages recorded yet.</p>}
+        fallback={
+          <Show when={failed() !== "latest"}>
+            <p class="den-worker-transcript-empty den-worker-transcript-empty--inline">No rounds or messages recorded yet.</p>
+          </Show>
+        }
       >
         <Show when={messages().length > 0}>
           <section class="den-worker-history-group">
@@ -376,6 +400,11 @@ export function WorkerHistorySection(props: {
                       </Show>
                       <Show when={summaryText()}>
                         {(text) => <p class="den-worker-history-body">{text()}</p>}
+                      </Show>
+                      <Show when={round.result?.change_report?.changes_in_workspace}>
+                        <p class="den-worker-history-body" data-testid="worker-round-changes-in-workspace">
+                          Its changes could not be saved with its result. They are still in its workspace.
+                        </p>
                       </Show>
                       <Show when={canToggleEarlier() && expandedSummaries()[round.ordinal]}>
                         <WorkerSummarySection

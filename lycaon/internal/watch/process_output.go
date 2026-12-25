@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/db"
 )
 
 // ProcessOutputLookup screens retained command output for handle past since.
@@ -102,7 +104,7 @@ func notifyProcessOutput(s *Store, ctx context.Context, sessionID, handle string
 		return nil
 	}
 
-	rows, err := s.db.QueryContext(ctx, `SELECT `+registrationColumns+` FROM watch_registrations wr
+	watches, err := queryRegistrations(ctx, s, s.db, `SELECT `+registrationColumns+` FROM watch_registrations wr
 		WHERE wr.session_id = ?
 		  AND wr.conditions_json LIKE '%process_output%'
 		  AND (wr.state = 'live' OR EXISTS (
@@ -113,38 +115,19 @@ func notifyProcessOutput(s *Store, ctx context.Context, sessionID, handle string
 	if err != nil {
 		return err
 	}
-	defer func() { _ = rows.Close() }()
-	var regs []Registration
-	for rows.Next() {
-		reg, sErr := scanRegistration(rows)
-		if sErr != nil {
-			return sErr
-		}
-		for _, c := range reg.Conditions {
-			if c.Kind == "process_output" && strings.TrimSpace(c.Handle) == handle {
-				regs = append(regs, reg)
-				break
-			}
+	var failed []error
+	for _, reg := range watches {
+		if slices.ContainsFunc(reg.Conditions, func(c awaitstore.Condition) bool {
+			return c.Kind == "process_output" && strings.TrimSpace(c.Handle) == handle
+		}) {
+			failed = append(failed, reconcileOutput(ctx, s, reg, handle))
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	_ = rows.Close()
-	if len(regs) == 0 {
-		return nil
-	}
-
-	for _, reg := range regs {
-		if err := reconcileOutput(ctx, s, reg, handle); err != nil {
-			return err
-		}
-	}
-	return nil
+	return errors.Join(failed...)
 }
 
 func reconcileOutput(ctx context.Context, s *Store, reg Registration, handle string) error {
-	if ok, err := authorizeSourceRead(ctx, s, reg); err != nil {
+	if ok, err := authorizeSourceRead(ctx, s, reg, "process_output"); err != nil {
 		return err
 	} else if !ok {
 		return nil
@@ -189,7 +172,7 @@ func coalesceOutputTx(ctx context.Context, s *Store, tx *sql.Tx, reg Registratio
 	key := processOutputCursorKey(handle)
 	start, err := strconv.ParseInt(reg.Cursors[key], 10, 64)
 	if err != nil {
-		return true, err
+		return true, fmt.Errorf("%w: %w", db.ErrDamaged, err)
 	}
 	if end <= start {
 		return true, nil

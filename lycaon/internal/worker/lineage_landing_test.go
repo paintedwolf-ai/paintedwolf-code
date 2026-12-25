@@ -389,7 +389,7 @@ func (h *lineageHistory) shelve(t *testing.T, id string) {
 // check compares every job's record and the whole project with the model.
 func (h *lineageHistory) check(t *testing.T) {
 	for _, id := range h.order {
-		task, ok := h.queue.Get(id)
+		task, ok := h.queue.reads.Get(id)
 		if !ok || task.MergeStatus != h.jobs[id].status {
 			h.fail(t, "%s is %q, want %q", id, task.MergeStatus, h.jobs[id].status)
 		}
@@ -525,7 +525,7 @@ func TestAStackedLaneNeedsAFinishedBase(t *testing.T) {
 	testutil.FailErr(t, "enqueue", err)
 	_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-second"}, second.WorkerID, workerrecords.RoundSpec{JobID: id, ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit round", err)
-	task, _ := f.queue.Get(id)
+	task, _ := f.queue.reads.Get(id)
 	if _, _, err := f.lanes.Prepare(t.Context(), task, f.roots); !errors.Is(err, ErrStackedBaseUnavailable) {
 		t.Fatalf("a lane was prepared on a running round: %v", err)
 	}

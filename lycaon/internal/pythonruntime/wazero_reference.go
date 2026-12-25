@@ -124,6 +124,7 @@ type WazeroRuntime struct {
 	closeErr            error
 	compiledMetered     wazero.CompiledModule
 	imports             []WasmImportSpec
+	extensionMount      string
 	manifest            *ImageManifest
 	imageDir            string
 	scratchRoot         string
@@ -210,6 +211,7 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 		rt:                  rt,
 		wasmBytes:           append([]byte(nil), cfg.WasmBytes...),
 		imports:             imports,
+		extensionMount:      missingExtensionMount(cfg),
 		manifest:            cfg.Manifest,
 		imageDir:            cfg.ImageDir,
 		scratchRoot:         cfg.ScratchRoot,
@@ -451,18 +453,19 @@ func buildExecutionArgv(useTrustedBootstrap bool, workspaceMount, tempGuestPath 
 	}
 	cwd := resolveBootstrapCWD(workspaceMount, tempGuestPath, inv.CWD)
 	return BuildBootstrapArgv(BootstrapConfig{
-		Mode:           inv.Mode,
-		Code:           inv.Code,
-		Script:         inv.Script,
-		Module:         inv.Module,
-		CLI:            inv.CLI,
-		ConsoleEntry:   inv.ConsoleEntry,
-		CWD:            cwd,
-		Args:           inv.Args,
-		PackagesMount:  DefaultGuestPackagesMount,
-		ScratchMount:   tempGuestPath,
-		ActivatePath:   GuestActivatePath,
-		HTTPBridgePath: inv.HTTPBridgePath,
+		Mode:              inv.Mode,
+		Code:              inv.Code,
+		Script:            inv.Script,
+		Module:            inv.Module,
+		CLI:               inv.CLI,
+		ConsoleEntry:      inv.ConsoleEntry,
+		CWD:               cwd,
+		Args:              inv.Args,
+		PackagesMount:     DefaultGuestPackagesMount,
+		ScratchMount:      tempGuestPath,
+		ActivatePath:      GuestActivatePath,
+		HTTPBridgePath:    inv.HTTPBridgePath,
+		DatabaseNamespace: inv.DatabaseNamespace,
 	})
 }
 
@@ -565,8 +568,14 @@ func (r *WazeroRuntime) buildModuleConfig(
 	}
 	if r.imageDir != "" && r.manifest != nil {
 		if stdlibAbs, err := resolveInsideDir(r.imageDir, r.manifest.Interpreter.StdlibPath); err == nil {
-			fsCfg = fsCfg.WithReadOnlyDirMount(stdlibAbs, "/usr/local/lib")
-			activeMounts = append(activeMounts, "/usr/local/lib")
+			fsCfg = fsCfg.WithReadOnlyDirMount(stdlibAbs, stdlibMount)
+			if sysCfg, ok := fsCfg.(experimentalsysfs.FSConfig); ok && r.extensionMount != "" {
+				fsCfg = sysCfg.WithSysFSMount(extensionDirectory(), r.extensionMount)
+			}
+			activeMounts = append(activeMounts, stdlibMount)
+			if r.extensionMount != "" {
+				activeMounts = append(activeMounts, r.extensionMount)
+			}
 		}
 		if r.manifest.PackagesRoot != "" {
 			if pkgAbs, err := resolveInsideDir(r.imageDir, r.manifest.PackagesRoot); err == nil {

@@ -41,6 +41,9 @@ var (
 )
 
 func (p *Publication) CheckOutput(ctx context.Context, destination commandprogram.OutputDestination) error {
+	if err := projectpaths.RequireDevicePath(p.Program.Paths, projectpaths.PhysicalTarget(destination.Target, true)); err != nil {
+		return redirectError(destination.Redirect.Operator, destination.Target, err)
+	}
 	if p.Admission.Check == nil {
 		return nil
 	}
@@ -65,6 +68,9 @@ func outputTarget(destination commandprogram.OutputDestination, bound projectpat
 // Open captures one output destination. The null device is a typed sink that
 // publishes nothing and touches no file.
 func (p *Publication) Open(ctx context.Context, destination commandprogram.OutputDestination) (commandprogram.StagedOutput, error) {
+	if err := projectpaths.RequireDevicePath(p.Program.Paths, projectpaths.PhysicalTarget(destination.Target, true)); err != nil {
+		return nil, redirectError(destination.Redirect.Operator, destination.Target, err)
+	}
 	bound, tc, err := p.bindOutput(ctx, destination)
 	if err != nil {
 		return nil, redirectError(destination.Redirect.Operator, destination.Target, err)
@@ -114,6 +120,9 @@ func (p *Publication) Open(ctx context.Context, destination commandprogram.Outpu
 // OpenInput serves a < operand from its pinned published-disk capture. The
 // pin is recorded first.
 func (p *Publication) OpenInput(ctx context.Context, destination commandprogram.InputDestination) (io.ReadCloser, error) {
+	if err := projectpaths.RequireDevicePath(p.Program.Paths, projectpaths.PhysicalTarget(destination.Target, false)); err != nil {
+		return nil, redirectError(destination.Redirect.Operator, destination.Target, err)
+	}
 	bound, tc, err := p.bindInput(ctx, destination.Redirect.Operator, destination.Target.Value)
 	if err != nil {
 		return nil, redirectError(destination.Redirect.Operator, destination.Target, err)
@@ -134,7 +143,10 @@ func (p *Publication) OpenInput(ctx context.Context, destination commandprogram.
 
 // Capture pins one source script from its accepted document or published disk.
 func (p *Publication) Capture(ctx context.Context, inv toolcontract.OperationInvocation, request commandprogram.SourceCaptureRequest) (commandprogram.CapturedSource, error) {
-	bound, tc, err := p.bindInput(ctx, "source", request.Path)
+	if err := projectpaths.RequireDevicePath(p.Program.Paths, projectpaths.PhysicalTarget(request.Path, false)); err != nil {
+		return commandprogram.CapturedSource{}, wrapPathError("source", err)
+	}
+	bound, tc, err := p.bindInput(ctx, "source", request.Path.Value)
 	if err != nil {
 		return commandprogram.CapturedSource{}, wrapPathError("source", err)
 	}

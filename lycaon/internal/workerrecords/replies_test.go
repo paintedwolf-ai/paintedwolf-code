@@ -99,8 +99,7 @@ func TestReplyRequestLifecycle(t *testing.T) {
 		t.Fatalf("replies waiting after close = %d, want 0", waitingCount)
 	}
 
-	reqs, err := f.store.Messages.ReplyRequests(t.Context(), f.coord, w.WorkerID)
-	testutil.FailErr(t, "reply requests", err)
+	reqs := f.replyRequests(t, w.WorkerID)
 	if len(reqs) != 4 {
 		t.Fatalf("reply requests = %+v, want 4", reqs)
 	}
@@ -116,7 +115,7 @@ func TestReplyRequestLifecycle(t *testing.T) {
 	}
 	for i, want := range wantStates {
 		got := reqs[i]
-		if got.Seq != want.seq || got.State != want.state || got.AnswerSeq != want.answerSeq || got.ClosedAt == "" || got.ClosedBy != coordSession {
+		if got.Seq != want.seq || got.State != string(want.state) || got.AnswerSeq.Int64 != want.answerSeq || got.ClosedAt.String == "" || got.ClosedBy != coordSession {
 			t.Fatalf("req[%d] = %+v, want seq=%d state=%s answer=%d", i, got, want.seq, want.state, want.answerSeq)
 		}
 	}
@@ -172,9 +171,8 @@ func TestReplyReferenceValidationRefusesWithoutStoring(t *testing.T) {
 		if gotW.NextMessageSeq != beforeNextSeq {
 			t.Fatalf("%s advanced NextMessageSeq: %d want %d", label, gotW.NextMessageSeq, beforeNextSeq)
 		}
-		reqs, err := f.store.Messages.ReplyRequests(t.Context(), f.coord, w1.WorkerID)
-		testutil.FailErr(t, "reply requests", err)
-		if len(reqs) != 1 || reqs[0].State != workerrecords.ReplyStateWaiting {
+		reqs := f.replyRequests(t, w1.WorkerID)
+		if len(reqs) != 1 || reqs[0].State != string(workerrecords.ReplyStateWaiting) {
 			t.Fatalf("%s altered reply requests: %+v", label, reqs)
 		}
 	}
@@ -295,8 +293,7 @@ func (m *replyHistoryModel) assertAllReadSurfaces(
 	running, closed bool,
 ) {
 	t.Helper()
-	reqs, err := f.store.Messages.ReplyRequests(t.Context(), f.coord, workerID)
-	testutil.FailErr(t, step+" list", err)
+	reqs := f.replyRequests(t, workerID)
 	if len(reqs) != len(m.requests) {
 		t.Fatalf("%s: got %d requests, want %d", step, len(reqs), len(m.requests))
 	}
@@ -306,8 +303,8 @@ func (m *replyHistoryModel) assertAllReadSurfaces(
 		if !ok {
 			t.Fatalf("%s: unexpected request seq %d", step, r.Seq)
 		}
-		if r.State != req.state || r.AnswerSeq != req.answerSeq {
-			t.Fatalf("%s: seq %d got (%s, %d), want (%s, %d)", step, r.Seq, r.State, r.AnswerSeq, req.state, req.answerSeq)
+		if r.State != string(req.state) || r.AnswerSeq.Int64 != req.answerSeq {
+			t.Fatalf("%s: seq %d got (%s, %d), want (%s, %d)", step, r.Seq, r.State, r.AnswerSeq.Int64, req.state, req.answerSeq)
 		}
 		if req.forCoord && req.state == workerrecords.ReplyStateWaiting {
 			wantWaiting++

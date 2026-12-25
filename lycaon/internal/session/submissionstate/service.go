@@ -3,7 +3,6 @@ package submissionstate
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,14 +30,19 @@ type Service struct {
 	queue           Queue
 	publisher       *events.Publisher
 	begun           begunSubmissions
+	changed         func(ctx context.Context, sessionID string)
 }
 
 func New(sessionStore Sessions, transcriptStore Transcript, submissionStore Submissions, queue Queue) *Service {
 	return &Service{sessionStore: sessionStore, transcriptStore: transcriptStore, submissionStore: submissionStore, queue: queue}
 }
 func (s *Service) SetPublisher(publisher *events.Publisher) { s.publisher = publisher }
-func (s *Service) Started(submissionID string) bool         { return s.begun.has(submissionID) }
-func (s *Service) Forget(submissionID string)               { s.begun.forget(submissionID) }
+
+// SetChanged sets what hears of each change that Publish reports.
+func (s *Service) SetChanged(fn func(ctx context.Context, sessionID string)) { s.changed = fn }
+
+func (s *Service) Started(submissionID string) bool { return s.begun.has(submissionID) }
+func (s *Service) Forget(submissionID string)       { s.begun.forget(submissionID) }
 func (s *Service) lastMessage(ctx context.Context, sessionID string) string {
 	content, err := s.transcriptStore.LastTurnMessageContent(ctx, sessionID)
 	if err != nil {
@@ -50,16 +54,15 @@ func (s *Dispatch) Began() bool { return s.began.Load() }
 
 // PromptPending reports whether the session holds an admitted human prompt the
 // host will run without further human action and whose turn has not begun.
-func (m *Service) PromptPending(ctx context.Context, sessionID string) bool {
+func (m *Service) PromptPending(ctx context.Context, sessionID string) (bool, error) {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.submissionStore == nil) {
-		return false
+		return false, nil
 	}
 	unsettled, err := m.submissionStore.ListUnsettledUserPromptSubmissionIDs(ctx, sessionID)
 	if err != nil {
-		slog.WarnContext(ctx, "read pending prompts", "session_id", sessionID, "error", err)
-		return false
+		return false, err
 	}
-	return m.PromptPendingAmong(sessionID, unsettled)
+	return m.PromptPendingAmong(sessionID, unsettled), nil
 }
 
 // PromptPendingAmong decides from a session's queued and running human prompts.
@@ -89,12 +92,19 @@ func (m *Service) SessionState(ctx context.Context, sessionID string) (events.Se
 	if err != nil {
 		return events.SessionState{}, err
 	}
-	return events.SessionState{Status: sess.Status, PromptPending: m.PromptPending(ctx, sessionID), Title: sess.Title}, nil
+	pending, err := m.PromptPending(ctx, sessionID)
+	if err != nil {
+		return events.SessionState{}, err
+	}
+	return events.SessionState{Status: sess.Status, PromptPending: pending, Title: sess.Title}, nil
 }
 
 // Publish republishes the session after a pending-prompt change
 // that no lifecycle edge reports. Status is read after the revision is stamped.
 func (m *Service) Publish(ctx context.Context, sessionID string) {
+	if m != nil && m.changed != nil {
+		m.changed(ctx, sessionID)
+	}
 	if m == nil || m.publisher == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.submissionStore == nil) {
 		return
 	}
@@ -141,7 +151,25 @@ func (b *begunSubmissions) forget(id string) {
 // inside the run begins their turn too.
 type Dispatch struct {
 	ids   []string
+	owed  atomic.Bool
 	began atomic.Bool
+}
+
+// OweTurn marks a dispatch that stands for a wake, whose session waits for its
+// turn. Every other sender has its answer from a run that fails.
+func (s *Dispatch) OweTurn() { s.owed.Store(true) }
+
+// TurnOwed reports whether the dispatch in ctx still owes a wake its turn.
+func TurnOwed(ctx context.Context) bool {
+	dispatch, ok := ctx.Value(submissionDispatchContextKey{}).(*Dispatch)
+	return ok && dispatch.owed.Load()
+}
+
+// MarkTurnStored records that the store took a turn for the dispatch in ctx.
+func MarkTurnStored(ctx context.Context) {
+	if dispatch, ok := ctx.Value(submissionDispatchContextKey{}).(*Dispatch); ok {
+		dispatch.owed.Store(false)
+	}
 }
 
 type submissionDispatchContextKey struct{}

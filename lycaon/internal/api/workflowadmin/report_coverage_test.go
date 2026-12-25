@@ -180,8 +180,8 @@ func TestWorkAccountListsEachAttemptOnce(t *testing.T) {
 		{ID: "t4", AgentType: "security-reviewer", WorkflowPhase: phase, WorkflowWorkID: "unplanned", Status: wire.WorkerStatusComplete},
 	}
 	h := &Reports{
-		Runs:    &runstate.Repository{Runs: coverageRuns{vars: map[string]any{"fanout_plans": map[string]any{phase: plan}}}},
-		Workers: coverageWorkers{tasks: tasks},
+		Runs:  &runstate.Repository{Runs: coverageRuns{vars: map[string]any{"fanout_plans": map[string]any{phase: plan}}}},
+		Tasks: coverageWorkers{tasks: tasks},
 	}
 	var a runAccount
 	testutil.FailErr(t, "workAccount", h.workAccount(context.Background(), &a, &wire.WorkflowRun{ID: "run"}, manifest))
@@ -210,7 +210,7 @@ func (r coverageRuns) GetScaffoldVars(context.Context, string) (map[string]any, 
 }
 
 type coverageWorkers struct {
-	worker.WorkerQueue
+	worker.WorkerTasks
 	tasks []wire.WorkerTask
 }
 
@@ -281,8 +281,8 @@ func TestReportCoverageShowsHostCheckForPartialLeg(t *testing.T) {
 		},
 	}
 	h := &Reports{
-		Runs:    &runstate.Repository{Runs: coverageRuns{vars: map[string]any{"fanout_plans": map[string]any{phase: plan}}}},
-		Workers: coverageWorkers{tasks: tasks},
+		Runs:  &runstate.Repository{Runs: coverageRuns{vars: map[string]any{"fanout_plans": map[string]any{phase: plan}}}},
+		Tasks: coverageWorkers{tasks: tasks},
 	}
 	var a runAccount
 	testutil.FailErr(t, "workAccount", h.workAccount(context.Background(), &a, &wire.WorkflowRun{ID: "run"}, manifest))

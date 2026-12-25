@@ -1008,6 +1008,7 @@ export const APPROVAL_TARGET_KIND = {
   KEY_MATERIAL: "key_material",
   CONTROL_PLANE_READ: "control_plane_read",
   CONTROL_PLANE_WRITE: "control_plane_write",
+  RECORDS: "records",
 } as const satisfies Record<string, ApprovalTargetKind>;
 
 export const ARTIFACT_CHANGE_OP = {
@@ -1721,6 +1722,7 @@ export const HISTORY_STORAGE_LANE_ID = {
   DEBUG_LOGS: "debug_logs",
   SCAN_SCRATCH: "scan_scratch",
   SESSION_SCRATCH: "session_scratch",
+  INVESTIGATIONS: "investigations",
 } as const satisfies Record<string, HistoryStorageLaneId>;
 
 export const HOST_CAPABILITY = {
@@ -1912,6 +1914,7 @@ export const LOCAL_DATA_BUCKET_ID = {
   SCAN_SCRATCH: "scan_scratch",
   WORKER_BRANCHES: "worker_branches",
   SESSION_SCRATCH: "session_scratch",
+  INVESTIGATIONS: "investigations",
 } as const satisfies Record<string, LocalDataBucketId>;
 
 export const LOCAL_MODEL_SELECTION_STATE = {

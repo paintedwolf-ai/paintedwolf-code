@@ -72,8 +72,8 @@ func TestSymbolSearchRanksTiersBeforeKindsAndPaths(t *testing.T) {
 		t.Fatalf("ranked = %q\nwant     %q", names, want)
 	}
 	// Skipping abbreviations after an exact name is not a coverage gap.
-	if got.Incomplete || got.Limited {
-		t.Fatalf("incomplete %v limited %v; want an exact-name search to be complete", got.Incomplete, got.Limited)
+	if got.Incomplete() || got.Limited {
+		t.Fatalf("incomplete %v limited %v; want an exact-name search to be complete", got.Incomplete(), got.Limited)
 	}
 	highlights := map[string][]projectsource.SourceTextRange{}
 	for _, m := range got.Symbols {
@@ -98,8 +98,8 @@ func TestSymbolSearchDiscoversAbbreviationsWithoutTheTypedText(t *testing.T) {
 	})
 	got := searchSymbols(t, p, Request{Query: "cfg"})
 	want := []string{"LoadCfg function loader.go:3", "CacheFileGroup function hump.go:3"}
-	if names := symbolNames(got.Symbols); !reflect.DeepEqual(names, want) || got.Incomplete || got.Limited {
-		t.Fatalf("matches = %q incomplete %v limited %v, want %q complete", names, got.Incomplete, got.Limited, want)
+	if names := symbolNames(got.Symbols); !reflect.DeepEqual(names, want) || got.Incomplete() || got.Limited {
+		t.Fatalf("matches = %q incomplete %v limited %v, want %q complete", names, got.Incomplete(), got.Limited, want)
 	}
 }
 
@@ -189,8 +189,8 @@ func TestSymbolSearchFileBudgetAndLimitTruncate(t *testing.T) {
 	p := symbolSearchFixture(t, files)
 
 	got := searchSymbols(t, p, Request{Query: "CapTarget", Limit: MaxLimit})
-	if !got.Incomplete || len(got.Symbols) != OutlineFileCap {
-		t.Fatalf("file budget = %d symbols, incomplete %v; want %d incomplete", len(got.Symbols), got.Incomplete, OutlineFileCap)
+	if !got.Incomplete() || len(got.Symbols) != OutlineFileCap {
+		t.Fatalf("file budget = %d symbols, incomplete %v; want %d incomplete", len(got.Symbols), got.Incomplete(), OutlineFileCap)
 	}
 
 	limited := searchSymbols(t, p, Request{Query: "CapTarget", Limit: 3})
@@ -212,7 +212,7 @@ func TestSymbolSearchShortQueryRunsNoSearch(t *testing.T) {
 	for _, query := range []string{"", " ", "A", " é "} {
 		got, err := Run(context.Background(), p, Request{Query: query}, search)
 		testutil.FailErr(t, "short query", err)
-		if got.Symbols == nil || len(got.Symbols) != 0 || got.Incomplete || got.Limited {
+		if got.Symbols == nil || len(got.Symbols) != 0 || got.Incomplete() || got.Limited {
 			t.Fatalf("query %q = %+v, want an empty complete list", query, got)
 		}
 	}
@@ -233,8 +233,8 @@ func TestSymbolSearchSkipsAbbreviationsBehindAFullPage(t *testing.T) {
 	}
 	got, err := Run(context.Background(), p, Request{Query: "cfg", Limit: 2, Wall: testSymbolWall, AbbreviationWall: testSymbolWall}, search)
 	testutil.FailErr(t, "search", err)
-	if names := symbolNames(got.Symbols); len(names) != 2 || !got.Limited || got.Incomplete {
-		t.Fatalf("matches = %q limited %v incomplete %v, want the two prefix matches, limited", names, got.Limited, got.Incomplete)
+	if names := symbolNames(got.Symbols); len(names) != 2 || !got.Limited || got.Incomplete() {
+		t.Fatalf("matches = %q limited %v incomplete %v, want the two prefix matches, limited", names, got.Limited, got.Incomplete())
 	}
 	if !reflect.DeepEqual(patterns, []projectsource.DeclarationMatch{projectsource.DeclarationMatchSubstring}) {
 		t.Fatalf("passes = %v, want only the substring pass", patterns)
@@ -266,8 +266,8 @@ func TestSymbolSearchExactNameSkipsAbbreviations(t *testing.T) {
 		Query: "cfg", Wall: testSymbolWall, AbbreviationWall: testSymbolWall,
 	}, search)
 	testutil.FailErr(t, "search", err)
-	if names := symbolNames(got.Symbols); !reflect.DeepEqual(names, []string{"Cfg function a.go:3"}) || got.Incomplete || got.Limited {
-		t.Fatalf("matches = %q incomplete %v limited %v, want the exact name, complete", names, got.Incomplete, got.Limited)
+	if names := symbolNames(got.Symbols); !reflect.DeepEqual(names, []string{"Cfg function a.go:3"}) || got.Incomplete() || got.Limited {
+		t.Fatalf("matches = %q incomplete %v limited %v, want the exact name, complete", names, got.Incomplete(), got.Limited)
 	}
 	if !reflect.DeepEqual(passes, []projectsource.DeclarationMatch{projectsource.DeclarationMatchSubstring}) {
 		t.Fatalf("passes = %v, want only the substring pass", passes)

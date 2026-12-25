@@ -3,13 +3,14 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/project"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
-	"io/fs"
 )
 
 func checkWatchAuthority(b *serveBuilder, ctx context.Context, reg watch.Registration) (bool, watch.AuthorityReason, error) {
@@ -39,11 +40,11 @@ func checkWatchAuthority(b *serveBuilder, ctx context.Context, reg watch.Registr
 	}
 	var task *api.WorkerTask
 	if owner.Kind == watch.OwnerJob {
-		if !sess.IsWorkerChild() || b.workerRuntime == nil || b.workerRuntime.Queue == nil {
+		if !sess.IsWorkerChild() || b.workerRuntime == nil || b.workerRuntime.Tasks == nil {
 			return false, watch.AuthorityReasonJobUnavailable, nil
 		}
 		var found bool
-		task, found, err = b.workerRuntime.Queue.ReadTask(ctx, owner.WorkerJobID)
+		task, found, err = b.workerRuntime.Tasks.ReadTask(ctx, owner.WorkerJobID)
 		if err != nil || !found || task == nil || task.Status.IsTerminal() || task.ProjectID != owner.ProjectID || task.ChildSessionID != sess.ID || task.ParentSessionID != sess.ParentSessionID {
 			return false, watch.AuthorityReasonJobUnavailable, err
 		}
@@ -57,6 +58,13 @@ func checkWatchAuthority(b *serveBuilder, ctx context.Context, reg watch.Registr
 		}
 	}
 	return true, "", nil
+}
+
+func sourceUnchecked(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return fmt.Errorf("%w: %w", watch.ErrSourceUnchecked, err)
 }
 
 func currentWatchRoots(ctx context.Context, b *serveBuilder, sess *api.Session, task *api.WorkerTask) (watch.Authority, error) {
@@ -84,7 +92,7 @@ func currentWatchRoots(ctx context.Context, b *serveBuilder, sess *api.Session, 
 			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, git.ErrWorktreeMismatch) {
 				return watch.Authority{}, nil
 			}
-			return watch.Authority{}, err
+			return watch.Authority{}, sourceUnchecked(ctx, err)
 		}
 		projected := project.WithWorktree(base, binding)
 		for i, r := range current.Roots {
@@ -107,7 +115,10 @@ func currentWatchRoots(ctx context.Context, b *serveBuilder, sess *api.Session, 
 			if errors.Is(err, fs.ErrNotExist) {
 				return watch.Authority{}, nil
 			}
-			return private, err
+			if err != nil {
+				return watch.Authority{}, sourceUnchecked(ctx, err)
+			}
+			return private, nil
 		}
 		if task.EffectiveScope().IsWrite() {
 			return watch.Authority{}, nil

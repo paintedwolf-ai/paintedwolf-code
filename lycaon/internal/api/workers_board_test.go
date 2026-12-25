@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -61,7 +63,7 @@ func TestWorkersBoardAndCancelHandlers(t *testing.T) {
 	coord, err := sessStore.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: proj.ID, Posture: wire.SessionPostureBuild}, proj.ID)
 	testutil.FailErr(t, "create session", err)
 
-	queue := workertest.NewQueue(t, 2, proj.ID, coord.ID)
+	queue, tasks := workertest.NewQueue(t, 2, proj.ID, coord.ID)
 	_, err = queue.Enqueue(ctx, wire.WorkerTask{
 		ID:              "job-pending",
 		ParentSessionID: coord.ID,
@@ -92,8 +94,9 @@ func TestWorkersBoardAndCancelHandlers(t *testing.T) {
 		},
 		Workflow: WorkflowDependencies{
 			Workers:      queue,
-			WorkerCancel: &worker.CancelService{Queue: queue},
-			Board:        &board.SnapshotBuilder{Workers: queue, Repo: repotest.NewProvider(t)},
+			Tasks:        tasks,
+			WorkerCancel: &worker.CancelService{Queue: queue, Tasks: tasks},
+			Board:        &board.SnapshotBuilder{Tasks: tasks, Repo: repotest.NewProvider(t)},
 		},
 	})
 
@@ -133,5 +136,37 @@ func TestWorkersBoardAndCancelHandlers(t *testing.T) {
 	}
 	if rec := serve(http.MethodPost, "/v1/workers/job-pending/cancel"); rec.Code != http.StatusAccepted {
 		t.Fatalf("pending worker cancel code = %d, want 202 (%s)", rec.Code, rec.Body.String())
+	}
+}
+
+// unreadWorkers cannot read any worker.
+type unreadWorkers struct{ worker.WorkerTasks }
+
+func (unreadWorkers) Get(string) (*wire.WorkerTask, bool) { return nil, false }
+
+func (unreadWorkers) ReadTask(context.Context, string) (*wire.WorkerTask, bool, error) {
+	return nil, false, errors.New("job unreadable")
+}
+
+func TestAStopThatWorkedIsAcceptedWhenItsWorkerCannotBeReadAfterwards(t *testing.T) {
+	sessions := storetest.New(t)
+	queue, tasks := workertest.NewQueue(t, 2, "project", "coord")
+	id, err := queue.Enqueue(t.Context(), wire.WorkerTask{
+		ParentSessionID: "coord", ProjectID: "project", AgentType: "implementer", Prompt: "fixture", Brief: "fixture",
+	})
+	testutil.FailErr(t, "enqueue", err)
+	srv := newServerForTest(t, Dependencies{
+		Core:     CoreDependencies{Store: sessions},
+		Workflow: WorkflowDependencies{Workers: queue, Tasks: unreadWorkers{tasks}, Branches: queue.Branches, WorkerCancel: &worker.CancelService{Queue: queue, Tasks: tasks}},
+	})
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, newAuthedRequest(http.MethodPost, "/v1/workers/"+id+"/cancel", nil))
+	var got wire.WorkerTask
+	testutil.FailErr(t, "decode", json.Unmarshal(rec.Body.Bytes(), &got))
+	if rec.Code != http.StatusAccepted || got.ID != id || got.Status != wire.WorkerStatusCanceled {
+		t.Fatalf("stop answered %d %s", rec.Code, rec.Body.String())
+	}
+	if task, _ := tasks.Get(id); task.Status != wire.WorkerStatusCanceled {
+		t.Fatalf("worker is %s", task.Status)
 	}
 }

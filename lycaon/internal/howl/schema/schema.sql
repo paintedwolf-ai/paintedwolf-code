@@ -1,0 +1,130 @@
+-- Workspace schema v1 for stock SQLite. Production uses durable main, graph virtual tables and a local catalog schema.
+-- Also runnable with upstream sqlite3 for compatibility and fixture checks.
+CREATE TABLE snapshot(schema_version INTEGER NOT NULL, snapshot_id TEXT NOT NULL PRIMARY KEY, root TEXT NOT NULL, generated_at TEXT, refreshing INTEGER);
+CREATE TABLE capabilities(lang TEXT NOT NULL, relation TEXT NOT NULL, construct TEXT NOT NULL, support TEXT NOT NULL CHECK(support IN (
+-- codegen:GraphSupport:start
+'supported', 'partial', 'inapplicable'
+-- codegen:GraphSupport:end
+)), reason TEXT, PRIMARY KEY(lang,relation,construct));
+CREATE TABLE files(path TEXT NOT NULL PRIMARY KEY, lang TEXT NOT NULL, digest TEXT NOT NULL);
+CREATE TABLE nodes(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, name TEXT, path TEXT NOT NULL, line INTEGER NOT NULL, col INTEGER NOT NULL, start_byte INTEGER NOT NULL, end_byte INTEGER NOT NULL, parent_id TEXT, lang TEXT NOT NULL);
+CREATE TABLE definitions(id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, qualified_name TEXT NOT NULL, kind TEXT NOT NULL, path TEXT NOT NULL, line INTEGER NOT NULL, col INTEGER NOT NULL, lang TEXT NOT NULL);
+CREATE TABLE refs(id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, target_id TEXT, owner_id TEXT, path TEXT NOT NULL, line INTEGER NOT NULL, col INTEGER NOT NULL, resolution TEXT NOT NULL);
+CREATE TABLE imports(id TEXT NOT NULL PRIMARY KEY, path TEXT NOT NULL, line INTEGER NOT NULL, module TEXT NOT NULL, alias TEXT, target_path TEXT, resolution TEXT NOT NULL);
+CREATE TABLE package_evidence(ecosystem TEXT NOT NULL, package_name TEXT NOT NULL, version TEXT NOT NULL, member TEXT NOT NULL, role TEXT NOT NULL, path TEXT NOT NULL, line INTEGER NOT NULL, col INTEGER NOT NULL, start_byte INTEGER NOT NULL, end_byte INTEGER NOT NULL, manifest_path TEXT NOT NULL, manifest_line INTEGER NOT NULL, source_digest TEXT NOT NULL, manifest_digest TEXT NOT NULL, PRIMARY KEY(path,start_byte,role));
+CREATE TABLE calls(caller TEXT NOT NULL, callee TEXT NOT NULL, path TEXT NOT NULL, line INTEGER NOT NULL, returned INTEGER CHECK(returned IN (0,1)), site_id TEXT NOT NULL PRIMARY KEY, caller_id TEXT NOT NULL, callee_id TEXT NOT NULL, col INTEGER NOT NULL, result_use TEXT NOT NULL, lang TEXT NOT NULL);
+CREATE TABLE unresolved_calls(site_id TEXT NOT NULL PRIMARY KEY, caller_id TEXT, spelling TEXT, path TEXT NOT NULL, line INTEGER NOT NULL, col INTEGER NOT NULL, reason TEXT NOT NULL, bounded INTEGER NOT NULL CHECK(bounded IN (0,1)));
+CREATE TABLE call_candidates(site_id TEXT NOT NULL, candidate_id TEXT NOT NULL, basis TEXT NOT NULL, PRIMARY KEY(site_id,candidate_id));
+CREATE INDEX candidates_by_target ON call_candidates(candidate_id,site_id);
+CREATE TABLE parameters(id TEXT NOT NULL PRIMARY KEY, function_id TEXT NOT NULL, position INTEGER NOT NULL, name TEXT);
+CREATE TABLE arguments(site_id TEXT NOT NULL, position INTEGER NOT NULL, value_id TEXT NOT NULL, parameter_id TEXT, PRIMARY KEY(site_id,position));
+CREATE TABLE returns(id TEXT NOT NULL PRIMARY KEY, function_id TEXT NOT NULL, value_id TEXT, position INTEGER NOT NULL, implicit INTEGER NOT NULL);
+CREATE TABLE edges(source_id TEXT NOT NULL, target_id TEXT NOT NULL, kind TEXT NOT NULL, certainty TEXT NOT NULL, evidence_id TEXT NOT NULL, PRIMARY KEY(source_id,target_id,kind,evidence_id));
+CREATE VIEW dependencies AS SELECT source_id AS producer_id,target_id AS consumer_id,kind,certainty,evidence_id FROM edges WHERE kind IN (
+-- codegen:GraphEdgeKind.dependency:start
+'value', 'argument', 'result', 'control', 'effect'
+-- codegen:GraphEdgeKind.dependency:end
+);
+CREATE TABLE coverage(path TEXT NOT NULL, relation TEXT NOT NULL, complete INTEGER NOT NULL CHECK(complete IN (0,1)), examined INTEGER NOT NULL, omitted INTEGER, PRIMARY KEY(path,relation));
+CREATE TABLE diagnostics(reason TEXT NOT NULL, stage TEXT NOT NULL, relation TEXT NOT NULL, lang TEXT, path TEXT, line INTEGER, col INTEGER, entity_id TEXT, detail TEXT);
+CREATE INDEX calls_by_target ON calls(callee,caller_id);
+CREATE INDEX calls_by_id ON calls(callee_id,caller_id);
+CREATE INDEX calls_by_owner ON calls(caller_id,callee_id);
+CREATE INDEX by_target ON refs(target_id);
+CREATE INDEX by_consumer ON edges(target_id,kind);
+CREATE INDEX nodes_by_path ON nodes(path,line,col);
+CREATE INDEX definitions_by_name ON definitions(qualified_name);
+CREATE TABLE comparison(base_revision TEXT NOT NULL, head_snapshot TEXT NOT NULL, scope TEXT NOT NULL, complete INTEGER NOT NULL);
+CREATE TABLE changes(change_id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, name TEXT, path TEXT, line INTEGER, before_id TEXT, after_id TEXT, old_name TEXT, old_path TEXT, old_line INTEGER, match_state TEXT NOT NULL);
+CREATE INDEX changed_after ON changes(after_id);
+CREATE INDEX changed_before ON changes(before_id);
+CREATE TABLE base_calls(caller TEXT NOT NULL, callee TEXT NOT NULL, path TEXT NOT NULL, line INTEGER NOT NULL, returned INTEGER CHECK(returned IN (0,1)), site_id TEXT NOT NULL PRIMARY KEY, caller_id TEXT NOT NULL, callee_id TEXT NOT NULL, col INTEGER NOT NULL, result_use TEXT NOT NULL, lang TEXT NOT NULL);
+CREATE INDEX base_target ON base_calls(callee_id);
+CREATE TABLE definition_pairs(before_id TEXT NOT NULL PRIMARY KEY, after_id TEXT UNIQUE, match_state TEXT NOT NULL);
+CREATE TABLE changed_values(change_id TEXT NOT NULL, value_id TEXT NOT NULL, role TEXT NOT NULL, PRIMARY KEY(change_id,value_id,role));
+
+-- Host-populated catalogs. Storage ownership and authorization are enforced by the Go host.
+ATTACH DATABASE ':memory:' AS catalog;
+CREATE TABLE catalog.investigations(object_name TEXT NOT NULL PRIMARY KEY, object_type TEXT NOT NULL, generation INTEGER NOT NULL, observed_at TEXT, coverage TEXT NOT NULL, freshness TEXT NOT NULL);
+CREATE TABLE catalog.investigation_sources(object_name TEXT NOT NULL, root_id TEXT NOT NULL, snapshot_id TEXT NOT NULL, relation TEXT NOT NULL, coverage TEXT NOT NULL, reason TEXT, proof_digest TEXT NOT NULL, PRIMARY KEY(object_name,root_id,snapshot_id,relation));
+CREATE TABLE catalog.edit_capabilities(lang TEXT NOT NULL, construct TEXT NOT NULL, operation TEXT NOT NULL, support TEXT NOT NULL, reason TEXT, PRIMARY KEY(lang,construct,operation));
+CREATE TABLE catalog.edit_plans(plan_id TEXT NOT NULL PRIMARY KEY, snapshot_id TEXT NOT NULL, operation TEXT NOT NULL, state TEXT NOT NULL, changed_files INTEGER NOT NULL, digest TEXT, reason TEXT);
+CREATE TABLE catalog.edit_hunks(plan_id TEXT NOT NULL, ordinal INTEGER NOT NULL, path TEXT NOT NULL, start_byte INTEGER NOT NULL, end_byte INTEGER NOT NULL, evidence_id TEXT, preview TEXT NOT NULL, PRIMARY KEY(plan_id,ordinal));
+-- Insert-only request shapes. Standalone DDL alone does not implement host actions.
+CREATE TABLE rename_requests(snapshot_id TEXT NOT NULL, definition_id TEXT NOT NULL, new_name TEXT NOT NULL);
+CREATE TABLE retarget_requests(snapshot_id TEXT NOT NULL, site_id TEXT NOT NULL, expected_callee_id TEXT NOT NULL, replacement_id TEXT NOT NULL);
+
+-- Host records served by the record module. Each relation has one entry in the
+-- platform relation catalog, tools/record-relations.yaml. Git, scan and
+-- source relations live in each root database; session, coordination, review, sandbox and scan_status
+-- relations live in the reserved records database, which this reference attaches
+-- as records. HIDDEN columns are table-valued arguments.
+CREATE TABLE git_commits(root_id TEXT NOT NULL, sha TEXT NOT NULL, author_time TEXT NOT NULL, commit_time TEXT NOT NULL, subject TEXT NOT NULL, parent_count INTEGER NOT NULL, first_parent TEXT, PRIMARY KEY(root_id,sha));
+CREATE TABLE git_commit_files(root_id TEXT NOT NULL, sha TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL, old_path TEXT, added INTEGER, deleted INTEGER, PRIMARY KEY(root_id,sha,path));
+CREATE TABLE git_refs(root_id TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, sha TEXT NOT NULL, is_head INTEGER NOT NULL, PRIMARY KEY(root_id,name));
+CREATE TABLE git_status(root_id TEXT NOT NULL, path TEXT NOT NULL, index_status TEXT NOT NULL, worktree_status TEXT NOT NULL, has_editor_draft INTEGER NOT NULL, PRIMARY KEY(root_id,path));
+CREATE TABLE git_worktree(branch TEXT NOT NULL, base_branch TEXT NOT NULL, ahead_of_base INTEGER NOT NULL, behind_base INTEGER NOT NULL);
+CREATE TABLE scan_passes(pass_id TEXT NOT NULL PRIMARY KEY, started_at TEXT NOT NULL, required_roots TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN (
+-- codegen:ScanPassState:start
+'running', 'settled'
+-- codegen:ScanPassState:end
+)), complete INTEGER NOT NULL CHECK(complete IN (0,1)));
+CREATE TABLE scan_runs(scan_id TEXT NOT NULL PRIMARY KEY, pass_id TEXT, scanner TEXT NOT NULL, root_id TEXT, canonical_path TEXT, state TEXT NOT NULL, coverage_state TEXT NOT NULL, fingerprint_scheme TEXT NOT NULL, target_kind TEXT, target_paths TEXT, deleted_paths TEXT, categories TEXT, scan_scope TEXT, finding_set_id TEXT, execution_fingerprint TEXT, source_capture_quality TEXT, source_admission_mode TEXT, findings_stored INTEGER, findings_merged INTEGER, failure_code TEXT, error TEXT, head_sha TEXT, source_snapshot_id TEXT, replacement_scan_id TEXT, workflow_run_id TEXT, delegation_id TEXT, session_id TEXT, trigger TEXT, detail_pruned_at TEXT, long_running_at TEXT, created_at TEXT, started_at TEXT NOT NULL, completed_at TEXT);
+CREATE TABLE scan_findings(fingerprint TEXT NOT NULL, scan_id TEXT NOT NULL, scanner TEXT NOT NULL, kind TEXT NOT NULL, rule_id TEXT NOT NULL, code TEXT, advisory_id TEXT, level TEXT NOT NULL, severity TEXT NOT NULL, severity_rank INTEGER NOT NULL, state TEXT NOT NULL, root_id TEXT, path TEXT, line INTEGER, start_column INTEGER, end_line INTEGER, end_column INTEGER, artifact_digest TEXT, scan_revision TEXT, dataflow TEXT, summary TEXT NOT NULL, introduced_at TEXT, introduced_scan_id TEXT, fixed_at TEXT, PRIMARY KEY(scan_id,fingerprint));
+CREATE TABLE scan_groups(group_id TEXT NOT NULL PRIMARY KEY, scan_id TEXT NOT NULL, rule_id TEXT NOT NULL, kind TEXT, scanner TEXT, level TEXT, message TEXT, state TEXT NOT NULL, finding_count INTEGER NOT NULL, location_count INTEGER NOT NULL, advisory_id TEXT, inventory_revision TEXT);
+CREATE TABLE scan_coverage(scan_id TEXT NOT NULL, scanner TEXT NOT NULL, path TEXT, line INTEGER, start_column INTEGER, warning_kind TEXT NOT NULL, construct TEXT, rule_id TEXT, detail TEXT);
+CREATE TABLE scan_totals(root_id TEXT NOT NULL, severity TEXT, state TEXT, finding_count INTEGER NOT NULL, scanner TEXT, pass_phase TEXT, scope_complete INTEGER NOT NULL CHECK(scope_complete IN (0,1)), withheld INTEGER NOT NULL CHECK(withheld IN (0,1)), is_subtotal INTEGER NOT NULL CHECK(is_subtotal IN (0,1)), proof_digest TEXT NOT NULL, scan_id TEXT HIDDEN);
+CREATE TABLE scan_totals_for_pass(root_id TEXT NOT NULL, scan_id TEXT NOT NULL, severity TEXT, state TEXT, finding_count INTEGER NOT NULL, scanner TEXT, pass_phase TEXT, scope_complete INTEGER NOT NULL CHECK(scope_complete IN (0,1)), withheld INTEGER NOT NULL CHECK(withheld IN (0,1)), is_subtotal INTEGER NOT NULL CHECK(is_subtotal IN (0,1)), proof_digest TEXT NOT NULL, pass_id TEXT HIDDEN);
+CREATE TABLE scan_comparison(root_id TEXT NOT NULL, change_kind TEXT NOT NULL, fingerprint TEXT NOT NULL, severity TEXT NOT NULL, rule_id TEXT NOT NULL, path TEXT, line INTEGER, baseline_scan_id TEXT NOT NULL, scope_complete INTEGER NOT NULL CHECK(scope_complete IN (0,1)), withheld INTEGER NOT NULL CHECK(withheld IN (0,1)), is_subtotal INTEGER NOT NULL CHECK(is_subtotal IN (0,1)), proof_digest TEXT NOT NULL, new_scan_id TEXT HIDDEN, old_scan_id TEXT HIDDEN);
+CREATE TABLE scan_current_assessment(pass_id TEXT NOT NULL PRIMARY KEY, started_at TEXT NOT NULL, required_roots TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN (
+-- codegen:ScanPassState:start
+'running', 'settled'
+-- codegen:ScanPassState:end
+)), complete INTEGER NOT NULL CHECK(complete IN (0,1)));
+CREATE TABLE scan_latest_attempt(pass_id TEXT NOT NULL PRIMARY KEY, started_at TEXT NOT NULL, required_roots TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN (
+-- codegen:ScanPassState:start
+'running', 'settled'
+-- codegen:ScanPassState:end
+)), complete INTEGER NOT NULL CHECK(complete IN (0,1)));
+CREATE TABLE scan_accounting(root_id TEXT NOT NULL, group_id TEXT NOT NULL, status TEXT NOT NULL, selected INTEGER NOT NULL, candidate INTEGER NOT NULL, locationless INTEGER NOT NULL, mixed_locations INTEGER NOT NULL, workflow_revision TEXT, scope_complete INTEGER NOT NULL CHECK(scope_complete IN (0,1)), withheld INTEGER NOT NULL CHECK(withheld IN (0,1)), is_subtotal INTEGER NOT NULL CHECK(is_subtotal IN (0,1)), proof_digest TEXT NOT NULL, selector TEXT HIDDEN, inventory_revision TEXT HIDDEN);
+CREATE TABLE source_files(root_id TEXT NOT NULL, path TEXT NOT NULL, branch TEXT, current_version_id TEXT, head_version_id TEXT, baseline_version_id TEXT, tip_state TEXT, tip_sha256_12 TEXT, head_path TEXT, baseline_path TEXT, last_actor TEXT, change_count INTEGER NOT NULL, unrecorded INTEGER NOT NULL, settled INTEGER NOT NULL, PRIMARY KEY(root_id,path));
+CREATE TABLE source_changes(seq INTEGER NOT NULL, epoch TEXT NOT NULL, root_id TEXT, path TEXT NOT NULL, actor TEXT NOT NULL, effect_kind TEXT NOT NULL, change_class TEXT NOT NULL, detail TEXT, turn INTEGER, tool TEXT, cause TEXT, from_path TEXT, git_kind TEXT, git_from_ref TEXT, git_to_ref TEXT, git_from_commit TEXT, git_to_commit TEXT, git_detail TEXT, version_id TEXT, parent_version_id TEXT, version_path TEXT, parent_version_path TEXT, worker_id TEXT, timestamp TEXT NOT NULL, PRIMARY KEY(epoch,seq));
+CREATE TABLE source_lines(root_id TEXT NOT NULL, path TEXT NOT NULL, start_line INTEGER NOT NULL, end_line INTEGER NOT NULL, actor TEXT NOT NULL, detail TEXT, turn INTEGER, at TEXT, PRIMARY KEY(root_id,path,start_line));
+CREATE TABLE source_diff(hunk INTEGER NOT NULL, old_line INTEGER, new_line INTEGER, op TEXT NOT NULL, actor TEXT, text TEXT NOT NULL, path TEXT HIDDEN, base_version_id TEXT HIDDEN, head_version_id TEXT HIDDEN);
+ATTACH DATABASE ':memory:' AS records;
+CREATE TABLE records.messages(message_id TEXT NOT NULL PRIMARY KEY, ord INTEGER NOT NULL, role TEXT NOT NULL, kind TEXT, worker_id TEXT, created_at TEXT NOT NULL, source_seq INTEGER NOT NULL, body TEXT NOT NULL);
+CREATE TABLE records.message_parts(message_id TEXT NOT NULL, part_ord INTEGER NOT NULL, kind TEXT NOT NULL, tool TEXT, handle_id TEXT, arguments TEXT, body TEXT, PRIMARY KEY(message_id,part_ord));
+CREATE TABLE records.observations(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, message_id TEXT, worker_id TEXT, agent_type TEXT, leg_id TEXT, run_id TEXT, tool TEXT NOT NULL, operation TEXT, kind TEXT NOT NULL, root_id TEXT, path TEXT, line INTEGER, end_line INTEGER, url TEXT, status TEXT NOT NULL, exit_code INTEGER, rejection_code TEXT, untrusted INTEGER NOT NULL, trust TEXT, verified INTEGER NOT NULL, resolution TEXT NOT NULL, is_current INTEGER, line_count INTEGER NOT NULL, complete INTEGER NOT NULL, snippet TEXT, created_at TEXT NOT NULL, scope TEXT HIDDEN, PRIMARY KEY(session_id,handle_id));
+CREATE TABLE records.observation_lines(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, line_no INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY(session_id,handle_id,line_no));
+CREATE TABLE records.held_calls(held_id TEXT NOT NULL PRIMARY KEY, tool TEXT NOT NULL, state TEXT NOT NULL, outcome TEXT, rejection_codes TEXT, stopped INTEGER NOT NULL, elapsed_ms INTEGER NOT NULL, result_handle TEXT, started_at TEXT NOT NULL, settled_at TEXT);
+CREATE TABLE records.process_details(id TEXT NOT NULL PRIMARY KEY, incarnation TEXT NOT NULL /* the run of the app that started it */, mode TEXT NOT NULL, command TEXT NOT NULL, exit_code INTEGER, signal TEXT, refusals INTEGER /* refusals, without those by the Linux kernel itself, such as refused reads; NULL when not all were counted */, reason TEXT /* why it ended; end_unknown means its end was not recorded */, failure TEXT, started_at TEXT NOT NULL, ended_at TEXT /* NULL while it runs, and when reason is end_unknown */, quiet_ms INTEGER /* milliseconds since the program last wrote output, counted on after its end; compare with >= to wait for quiet */);
+CREATE TABLE records.output(seq INTEGER NOT NULL /* order across tasks within one epoch; read on with this epoch and seq > the last one seen, from seq > 0 */, epoch TEXT NOT NULL /* one run of the app; seq starts again in the next */, task_id TEXT NOT NULL, "offset" INTEGER NOT NULL /* first byte in the task's whole output */, end_offset INTEGER NOT NULL /* the byte after the last */, text TEXT NOT NULL, PRIMARY KEY(task_id,epoch,"offset"));
+CREATE TABLE records.network(task_id TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL, transport TEXT NOT NULL, request_method TEXT NOT NULL, request_path TEXT NOT NULL, response_status INTEGER, outcome TEXT, allowed INTEGER NOT NULL /* 1 when policy allowed the dial; says nothing about the reply */, inherited INTEGER NOT NULL, attempts INTEGER NOT NULL, dial_error TEXT, rule_pack TEXT, rule_id TEXT, rule_title TEXT, PRIMARY KEY(task_id,host,port,transport,request_method,request_path,allowed,inherited));
+CREATE TABLE records.confinement(task_id TEXT NOT NULL PRIMARY KEY, confined INTEGER NOT NULL, host_execution INTEGER NOT NULL, network_mode TEXT, network_posture TEXT, boundary_refusal TEXT /* 'subject' when a refused destination in network explains the failure; NULL does not rule out a refused file */, socks_proxy INTEGER NOT NULL /* 1 when the program's environment names the app's proxy */, process_control INTEGER NOT NULL, credential_store INTEGER NOT NULL, local_listen INTEGER NOT NULL, local_listen_ports TEXT, loopback_connect INTEGER NOT NULL, loopback_connect_ports TEXT, remote_package_environment TEXT, remote_package_hosts TEXT, remote_package_read_paths TEXT, settled_processes INTEGER NOT NULL, sandbox_refusals_omitted INTEGER /* NULL when not all were counted */, refusal_witness TEXT /* incomplete or unavailable when sandbox_refusals may lack some; always incomplete on Linux */);
+CREATE TABLE records.sandbox_refusals(task_id TEXT NOT NULL, operation TEXT NOT NULL, target TEXT NOT NULL /* refusals by the Linux kernel itself, such as refused reads, are not listed */, process TEXT NOT NULL, count INTEGER NOT NULL, recovery TEXT NOT NULL, "grant" TEXT, layer TEXT, peer_refusal TEXT NOT NULL, own_socket_reference TEXT, PRIMARY KEY(task_id,operation,target,process,peer_refusal));
+CREATE TABLE records.workers(worker_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, agent_type TEXT, role TEXT NOT NULL, state TEXT NOT NULL, reason TEXT, workspace_state TEXT, about TEXT, parked_reason TEXT, parked_until TEXT, latest_task_id TEXT, child_session_id TEXT, blueprint_path TEXT, unread_messages INTEGER NOT NULL, attention_rank INTEGER, started_at TEXT NOT NULL, updated_at TEXT NOT NULL, ended_at TEXT);
+CREATE TABLE records.worker_rounds(worker_id TEXT NOT NULL, round INTEGER NOT NULL, seq INTEGER NOT NULL, agent_type TEXT, scope_mode TEXT, from_actor TEXT NOT NULL, text TEXT, settled INTEGER NOT NULL, changed INTEGER NOT NULL, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT /* JSON array of the seq of every message this one answers, NULL for none; answers to 4: EXISTS (SELECT 1 FROM json_each(reply_to) WHERE value=4) */, result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
+CREATE TABLE records.worker_reports(task_id TEXT NOT NULL PRIMARY KEY, leg_status TEXT NOT NULL, declared_leg_status TEXT, report_evaluated INTEGER NOT NULL, hint_code TEXT, brief TEXT, suggested_next_task TEXT, objectives_met TEXT, remaining_risk TEXT, findings TEXT, finding_dispositions TEXT, coverage_gaps TEXT, coverage_review TEXT, cited_urls TEXT, cited_results TEXT, evidence_obligations TEXT, verification TEXT, grounding TEXT, policy_feedback TEXT, workspace_dirty INTEGER, mutation_tools TEXT, survey_tools TEXT, receipt_count INTEGER, failure TEXT, error TEXT);
+CREATE TABLE records.worker_paths(task_id TEXT NOT NULL, root_id TEXT, path TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(task_id,root_id,path,kind));
+CREATE TABLE records.path_reservations(path TEXT NOT NULL, root_id TEXT, task_id TEXT NOT NULL, leg_label TEXT, PRIMARY KEY(path,task_id));
+CREATE TABLE records.overlay_paths(overlay_id TEXT NOT NULL, worker_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, change_kind TEXT NOT NULL, complete INTEGER NOT NULL, PRIMARY KEY(overlay_id,root_id,path));
+CREATE TABLE records.shared_findings(finding_id TEXT NOT NULL PRIMARY KEY, seq INTEGER NOT NULL, agent TEXT, summary TEXT NOT NULL, body TEXT, ref TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE records.review_runs(run_id TEXT NOT NULL PRIMARY KEY, phase TEXT NOT NULL, revision TEXT, work_ids TEXT, questions TEXT, review_prerequisite TEXT);
+CREATE TABLE records.review_assignments(assignment_id TEXT NOT NULL PRIMARY KEY, run_id TEXT NOT NULL, work_id TEXT, agent TEXT, purpose TEXT, job_status TEXT, revision TEXT, predecessor_job_ids TEXT);
+CREATE TABLE records.review_subjects(assignment_id TEXT NOT NULL PRIMARY KEY, purpose TEXT, coverage_required INTEGER, revision TEXT, facts TEXT, candidate TEXT, subject TEXT NOT NULL);
+CREATE TABLE records.scan_status(pass_id TEXT NOT NULL, started_at TEXT NOT NULL, state TEXT NOT NULL, complete INTEGER NOT NULL CHECK(complete IN (0,1)), current_assessment INTEGER NOT NULL CHECK(current_assessment IN (0,1)), latest_attempt INTEGER NOT NULL CHECK(latest_attempt IN (0,1)), severity TEXT NOT NULL, open_count INTEGER, PRIMARY KEY(pass_id,severity));
+CREATE TABLE records.host_resources(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL, host_support TEXT NOT NULL, connection_mode TEXT NOT NULL, access_policy TEXT NOT NULL, required_grant TEXT);
+CREATE TABLE records.sandbox_roots(path TEXT NOT NULL, access TEXT NOT NULL, source TEXT NOT NULL, PRIMARY KEY(path,access));
+CREATE TABLE records.grants(name TEXT NOT NULL PRIMARY KEY, state TEXT NOT NULL, scope TEXT, ask_required INTEGER NOT NULL);
+CREATE TABLE records.processes(pid INTEGER NOT NULL PRIMARY KEY, ppid INTEGER NOT NULL, name TEXT NOT NULL, state TEXT NOT NULL, owned INTEGER NOT NULL, job_id TEXT, started_at TEXT);
+CREATE TABLE records.listening_ports(port INTEGER NOT NULL, protocol TEXT NOT NULL, address TEXT NOT NULL, pid INTEGER, owned INTEGER NOT NULL, job_id TEXT, PRIMARY KEY(port,protocol,address));
+CREATE TABLE records.system_info(os TEXT NOT NULL, arch TEXT NOT NULL, os_version TEXT NOT NULL, cpu_count INTEGER NOT NULL, memory_bytes INTEGER NOT NULL);
+CREATE TABLE records.command_results(rerun_key TEXT NOT NULL PRIMARY KEY, command TEXT NOT NULL, exit_status INTEGER, stdout_digest TEXT, stderr_digest TEXT, run_outcome TEXT, runs INTEGER NOT NULL, observed_at TEXT);
+CREATE TABLE records.endpoint_readiness(target TEXT NOT NULL, protocol TEXT NOT NULL, method TEXT NOT NULL, probe_generation TEXT NOT NULL, ready INTEGER NOT NULL, status INTEGER, observed_at TEXT, PRIMARY KEY(target,protocol,method,probe_generation));
+CREATE TABLE records.coverage(relation TEXT NOT NULL, reason TEXT NOT NULL, subject TEXT, count INTEGER NOT NULL);
+CREATE TABLE records.costs(part TEXT NOT NULL PRIMARY KEY, estimated_nano_usd INTEGER NOT NULL, prompt_tokens INTEGER NOT NULL, completion_tokens INTEGER NOT NULL, cache_read_tokens INTEGER NOT NULL, cache_write_tokens INTEGER NOT NULL, cache_savings_nano_usd INTEGER, cache_unpriced_tokens INTEGER, task_count INTEGER, estimate_coverage TEXT, unpriced_tokens INTEGER, unknown_calls INTEGER, unknown_charged_calls INTEGER, host_measured_tokens INTEGER);
+CREATE TABLE records.cost_pricing(source TEXT NOT NULL PRIMARY KEY, priced_at TEXT);
+CREATE TABLE records.workflows(id TEXT NOT NULL, source TEXT NOT NULL, version TEXT, name TEXT, summary TEXT, trigger TEXT, topology TEXT, initial_posture TEXT, requires_agent INTEGER, requires_repo INTEGER, supports_blueprints INTEGER, report_enabled INTEGER, phases TEXT, presets TEXT, request TEXT, parameters TEXT, PRIMARY KEY(source,id));
+CREATE TABLE records.workflow_run_details(id TEXT NOT NULL PRIMARY KEY, workflow_id TEXT NOT NULL, workflow_version TEXT NOT NULL, current_phase TEXT, parent_run_id TEXT, revision INTEGER NOT NULL, pause_reason TEXT, attach_policy TEXT, blueprint_path TEXT, start_message_id TEXT, end_message_id TEXT, failure_code TEXT, failure_phase TEXT, failure_stage TEXT, failure_retryable INTEGER, failure_message TEXT);
+CREATE TABLE records.workflow_phases(run_id TEXT NOT NULL, phase_id TEXT NOT NULL, ordinal INTEGER NOT NULL, is_current INTEGER NOT NULL, terminal INTEGER NOT NULL, next_phase TEXT, human_approval INTEGER NOT NULL, advances_automatically INTEGER NOT NULL, PRIMARY KEY(run_id,phase_id));
+CREATE TABLE records.secrets(reference TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, variable TEXT, purpose TEXT, scope TEXT NOT NULL, chat_title TEXT, chat_deleted INTEGER NOT NULL, origin TEXT NOT NULL, custody TEXT, format TEXT, entropy_bits INTEGER, state TEXT NOT NULL, version INTEGER NOT NULL, created_at TEXT NOT NULL, agent_use_ends_at TEXT, value_replaced_at TEXT, last_used_at TEXT, use_count INTEGER NOT NULL, last_revealed_at TEXT, reveal_count INTEGER NOT NULL);

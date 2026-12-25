@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/promptunit"
 	"github.com/lycaon/lycaon/internal/skills"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -79,6 +80,12 @@ func runCoordinatorPromptAndProcedureMatrix(
 				unitCat: uc,
 			}
 			bundles[bKey] = bundle
+		}
+		if err := checkDatabaseCartesian(ctx, bundle.engine, st.ID, bKey, st.SessionMode, auth, cache, sum); err != nil {
+			return err
+		}
+		if err := observeTemporaryStorage(ctx, bundle.engine, "coordinator:"+st.ID, auth, sum); err != nil {
+			return err
 		}
 		resolveNamed := resolver.forCoordinatorState(st)
 		stSkills, sErr := overlaySkills(s, st.Overlay)
@@ -527,15 +534,10 @@ func runCoordinatorStandingBoundaryVariants(
 		}
 		vars["host_unconfined"] = tr.ExecutionModeEntered == "orchestrate"
 		vars["agent_host_resources_omitted"] = 2
-		boundaryRoots := []map[string]any{
+		prompts.SetWorkspaceRootRows(vars, []map[string]any{
 			{"variable": "checkout", "label": "checkout", "is_active": true},
 			{"variable": "config", "label": "Config", "requires_exact_approval": true},
-		}
-		vars["workspace_roots"] = boundaryRoots
-		vars["workspace_roots_omitted_count"] = 1
-		if sibling := prompts.SiblingRootVariable(boundaryRoots); sibling != "" {
-			vars["sibling_root_variable"] = sibling
-		}
+		}, 1)
 		if tr.ExecutionModeEntered == "orchestrate" {
 			vars["full_skill_catalog"] = false
 			vars["surface_card_label"] = "orchestrate"
@@ -580,10 +582,18 @@ func runCoordinatorStandingBoundaryVariants(
 	if writes, _ := vars["spawn_write_agent_ids"].([]string); len(writes) != 0 {
 		sum.Violations = append(sum.Violations, "investigate delegation admitted write workers to a read-only roster")
 	}
-	if !strings.Contains(text, "Use `task()` for substantial research") ||
-		strings.Contains(text, "send related follow-up work to an idle worker") {
-		sum.Violations = append(sum.Violations, "investigate delegation did not preserve task guidance while omitting unavailable worker messaging")
+	if !slices.ContainsFunc(unitCat.Rendered(reader.Selection())[promptunit.SlotExecution], func(u promptunit.Unit) bool {
+		return slices.Contains(u.Attaches, "task")
+	}) {
+		sum.Violations = append(sum.Violations, "investigate delegation selected no execution unit that attaches to task")
 	}
+	restricted := auth
+	restricted.Reader = reader
+	restricted.Offered = offered
+	restricted.Metas = slices.DeleteFunc(slices.Clone(auth.Metas), func(meta tools.ToolMeta) bool { return !slices.Contains(offered, meta.Name) })
+	restricted.PostLoadSchemas = nil
+	sum.Violations = append(sum.Violations, checkClaimsOnce(s, "standing-boundary/without worker messaging", text, restricted,
+		sample.SessionMode, sample.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)...)
 	return nil
 }
 
@@ -646,6 +656,12 @@ func runWorkerPersonaAndInjectMatrix(
 			wRev = ws.Overlay.Catalog.Revision
 		}
 		if !mutInAsk {
+			if err := checkDatabaseCartesian(ctx, wEngine, ws.ID, wRev, ws.ParentSessionMode, auth, cache, sum); err != nil {
+				return err
+			}
+			if err := observeTemporaryStorage(ctx, wEngine, "worker:"+ws.ID, auth, sum); err != nil {
+				return err
+			}
 			wSkills, sErr := overlaySkills(s, ws.Overlay)
 			if sErr != nil {
 				return sErr

@@ -55,7 +55,7 @@ func TestBeginMergeApplyClaimsPendingOnce(t *testing.T) {
 	if ok {
 		t.Fatal("expected second claim to fail while applying")
 	}
-	task, found := q.Get(id)
+	task, found := q.reads.Get(id)
 	if !found || task.MergeStatus != api.WorkerMergeStatusApplying {
 		t.Fatalf("status = %q found=%v", task.MergeStatus, found)
 	}
@@ -135,7 +135,7 @@ func TestMergeServicePreviewAndPromoteFromPublishedCheckpoint(t *testing.T) {
 			trunkUpdated := "package app\n\nfunc A() int { return 10 }\n\nfunc B() int { return 2 }\n"
 			testutil.FailErr(t, "write trunk update", os.WriteFile(filepath.Join(primary, "app.go"), []byte(trunkUpdated), 0o644))
 
-			svc := &MergeService{Queue: q, Branches: q.Branches, Store: fixture.promotions, DataDir: t.TempDir()}
+			svc := &MergeService{Queue: q.reads, Branches: q.Branches, Store: fixture.promotions, DataDir: t.TempDir()}
 			previewOut, err := svc.PreviewForSession(ctx, "parent-cp", jobID, "summary", nil)
 			testutil.FailErr(t, "PreviewForSession", err)
 			if len(previewOut.CleanPaths) != 3 {
@@ -189,7 +189,7 @@ func TestMergeServicePreviewAndPromoteFromPublishedCheckpoint(t *testing.T) {
 				if _, exists, err := cpStore.LoadPromotionRecord("tx-chk-promote-1"); err != nil || exists {
 					t.Fatalf("superseded preview created journal: exists=%t err=%v", exists, err)
 				}
-				if task, ok := q.Get(jobID); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+				if task, ok := q.reads.Get(jobID); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 					t.Fatalf("superseded preview lost pending state: %+v", task)
 				}
 				if _, err := svc.PreviewForSession(ctx, "parent-cp", jobID, "summary", nil); err != nil {
@@ -259,7 +259,7 @@ func requireFailedCompletionRollsBack(t *testing.T, svc *MergeService, fixture p
 			t.Fatalf("failed commit left checkpoint effect %s: %v", rel, err)
 		}
 	}
-	if task, ok := q.Get(jobID); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+	if task, ok := q.reads.Get(jobID); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("failed completion status=%+v", task)
 	}
 	if review := svc.reviews.get(jobID); review == nil || review.CheckpointID != checkpointID {

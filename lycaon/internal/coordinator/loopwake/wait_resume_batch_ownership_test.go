@@ -135,11 +135,11 @@ func TestAllWorkersIdleBatchResumeExcludesPostAckPerWorkerKicks(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			bf := newBatchResumeBarrierFixture(t)
-			bf.deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason {
+			bf.deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) {
 				if bf.settled.Load() {
-					return api.WakeReasonTurnSettled
+					return api.WakeReasonTurnSettled, nil
 				}
-				return ""
+				return "", nil
 			}
 			bf.deps.RunWaitResume = func(ctx context.Context, sessionID string, delivery WaitDelivery) (*promptresult.Result, error) {
 				if err := delivery.Admitted(); err != nil {

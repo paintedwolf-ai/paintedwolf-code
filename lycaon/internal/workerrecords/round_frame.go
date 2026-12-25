@@ -4,6 +4,7 @@ import (
 	"container/list"
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -244,7 +245,11 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 			if api.WorkerRoundStartedBy(current.StartedBy) == api.WorkerRoundStartedByContinuation {
 				rev.DeliveredResult = latestRes.ResultID
 			}
-			if legStatus := resultLegStatus(latestRes.ResultJson); legStatus == "blocked" {
+			legStatus, err := resultLegStatus(latestRes.ResultJson)
+			if err != nil {
+				return RoundFrame{}, false, fmt.Errorf("decode result %s: %w", latestRes.ResultID, err)
+			}
+			if legStatus == "blocked" {
 				rev.PriorLegStatus = legStatus
 			}
 		}
@@ -357,13 +362,16 @@ func (s *Store) EarlierResults(ctx context.Context, actor Actor) ([]string, erro
 	return ids, nil
 }
 
-func resultLegStatus(raw string) string {
+func resultLegStatus(raw string) (string, error) {
 	if strings.TrimSpace(raw) == "" {
-		return ""
+		return "", nil
 	}
 	var res api.WorkerResult
-	if err := json.Unmarshal([]byte(raw), &res); err != nil || res.CompletionReport == nil {
-		return ""
+	if err := json.Unmarshal([]byte(raw), &res); err != nil {
+		return "", err
 	}
-	return string(res.CompletionReport.LegStatus)
+	if res.CompletionReport == nil {
+		return "", nil
+	}
+	return string(res.CompletionReport.LegStatus), nil
 }

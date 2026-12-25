@@ -38,7 +38,7 @@ import (
 
 func refusalObservation() confine.Observation {
 	return confine.Observation{Applied: true, Running: true, Refusals: confine.SandboxRefusals{
-		Witness: confine.WitnessIncomplete, Omitted: 4,
+		Witness: confine.WitnessIncomplete, Omitted: make([]confine.SandboxRefusal, 4),
 		Refusals: []confine.SandboxRefusal{{Operation: "network-bind", Target: "/tmp/user.sock", Process: "limactl", Count: 2, Recovery: confine.RecoverHostExecution},
 			{Operation: "file-write-create", Target: "/outside/file", Process: "touch", Count: 1, Recovery: confine.RecoverWriteRoot, Grant: "/outside"}},
 	}}
@@ -75,7 +75,7 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 	loop := mgr.Coordinator.Runtime.CoordinatorLoop()
 	reports := make(chan anchor.Envelope, 1)
 	deps := mgr.Coordinator.Loop.Build()
-	deps.HostWakeActionable = func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason { return "" }
+	deps.HostWakeActionable = func(context.Context, loopwake.HostWakeActionableInput) (api.WakeReason, error) { return "", nil }
 	deps.QueueInform = func(_ context.Context, _ string, inform anchor.ID, env anchor.Envelope) {
 		if inform == anchor.ProcessRefused {
 			reports <- env

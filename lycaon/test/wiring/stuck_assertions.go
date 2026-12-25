@@ -103,9 +103,9 @@ func inspectSessionForwardProgress(ctx context.Context, h *Harness, sessionID st
 			}
 			var ledger workeroutcomes.CycleLedger
 			var bounded workeroutcomes.BoundedParentLedger
-			if h.Workers != nil && h.Workers.Queue != nil {
-				ledger = h.Workers.Queue
-				bounded = h.Workers.Queue.ParentReads
+			if h.Workers != nil && h.Workers.Tasks != nil {
+				ledger = h.Workers.Tasks
+				bounded = h.Workers.Tasks.ParentReads
 			}
 			reading, err := workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{
 				ProjectID:            sess.ProjectID,

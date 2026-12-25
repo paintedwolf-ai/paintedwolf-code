@@ -2,6 +2,7 @@ package workermessaging_test
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -81,6 +83,26 @@ func TestEachSideGetsOnlyItsDirection(t *testing.T) {
 	if toCoord.Recipient != inject.RecipientCoordinator || len(toCoord.Lines) != 1 ||
 		toCoord.Lines[0].Worker != "parser" || !toCoord.Lines[0].NeedsReply {
 		t.Fatalf("coordinator page = %+v", toCoord)
+	}
+}
+
+// An answer to several messages names each of them where it is read, and counts for the page as long as it reads.
+func TestAnAnswerNamesEveryMessageItAnswers(t *testing.T) {
+	f := newDeliveryFixture(t)
+	f.send(t, f.child, "ask-1", "which encoding?", true)
+	f.send(t, f.child, "ask-2", "which headers?", true)
+	_, err := f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: "answer"}, f.workerID, workerrecords.MessageSpec{Body: "utf-8, all of them", ReplyTo: []int64{1, 2}})
+	testutil.FailErr(t, "answer", err)
+	page, err := f.delivery.PrepareMessages(t.Context(), childSession)
+	testutil.FailErr(t, "worker page", err)
+	if len(page.Lines) != 1 || !slices.Equal(page.Lines[0].ReplyTo, []int64{1, 2}) {
+		t.Fatalf("worker page = %+v", page)
+	}
+	block, err := inject.RenderWorkerMessagesBlock(t.Context(), promptstest.InjectRenderer(t), "child", page.Recipient, page.Lines, page.More)
+	testutil.FailErr(t, "render", err)
+	line := page.Lines[0]
+	if want := workerrecords.FramedMessageBytes(workerrecords.Message{Seq: line.Seq, Body: line.Body, ReplyTo: line.ReplyTo}, ""); len(block.Messages) != want {
+		t.Fatalf("%q is %d bytes, counted as %d", block.Messages, len(block.Messages), want)
 	}
 }
 

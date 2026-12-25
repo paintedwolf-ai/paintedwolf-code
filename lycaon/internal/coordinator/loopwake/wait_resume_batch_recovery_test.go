@@ -6,7 +6,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -213,12 +212,17 @@ func TestAllWorkersIdleBatchResumeRealPolicyRecoveryControls(t *testing.T) {
 
 		inRecovery.Store(true)
 		bf.release()
+		bf.drain(t)
+		// Each of the two failed reads leaves the wake to a later pass.
+		for range 4 {
+			bf.loop.Subscriptions.AskAgain(t.Context())
+			bf.loop.Turns.WaitForAsyncTurns(t.Context())
+		}
 		select {
 		case <-recoveredCh:
-		case <-time.After(5 * time.Second):
-			t.Fatal("timed out waiting for omitted job-b recovery after transient read failure")
+		default:
+			t.Fatal("the omitted job-b had no turn after the reads recovered")
 		}
-		bf.drain(t)
 
 		if !owedFaultInjected.Load() || !getMsgFaultInjected.Load() || !settledCheckedAfterFault.Load() {
 			t.Fatalf("expected recovery-phase faults and settled check: owedFault=%v getMsgFault=%v settledAfter=%v",

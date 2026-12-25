@@ -84,6 +84,12 @@ func runOARNextStepsMatrix(
 	if err != nil {
 		return err
 	}
+	if err := runDatabaseOAR(ctx, s, harness, cells, sum); err != nil {
+		return err
+	}
+	if err := runScanRefusals(ctx, s, harness, cells, sum); err != nil {
+		return err
+	}
 	runPythonRoutingMatrix(cells, sum)
 	if err := runBoundedWorkerRejectionMatrix(ctx, s, harness, cells, sum); err != nil {
 		return err

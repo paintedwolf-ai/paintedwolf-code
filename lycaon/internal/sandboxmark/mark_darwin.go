@@ -248,7 +248,7 @@ func (m Launch) Settle() (int, error) {
 	seen := make(map[osprocess.Incarnation]struct{})
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		procs, err := markedProcesses(m.dir)
+		procs, err := Processes(m.dir)
 		if err != nil || len(procs) == 0 {
 			return len(seen), err
 		}
@@ -286,7 +286,7 @@ func create() (string, error) {
 	if _, err := rand.Read(nonce); err != nil {
 		return "", err
 	}
-	dir := filepath.Join(parent, strconv.Itoa(os.Getpid())+"-"+hex.EncodeToString(nonce))
+	dir := filepath.Join(parent, osprocess.TagWithBoot("")+strconv.Itoa(os.Getpid())+"-"+hex.EncodeToString(nonce))
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return "", err
 	}
@@ -313,12 +313,7 @@ func create() (string, error) {
 // Processes lists the live processes running under a profile that holds the
 // markers in dir. Each incarnation is taken before its check, so a pid reused
 // after the check never matches it.
-func Processes(dir string) []osprocess.Incarnation {
-	procs, _ := markedProcesses(dir)
-	return procs
-}
-
-func markedProcesses(dir string) ([]osprocess.Incarnation, error) {
+func Processes(dir string) ([]osprocess.Incarnation, error) {
 	own := C.CString(filepath.Join(dir, ownName))
 	defer C.free(unsafe.Pointer(own))
 	foreign := C.CString(filepath.Join(dir, foreignName))

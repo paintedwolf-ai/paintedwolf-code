@@ -44,7 +44,7 @@ func TestCompletionRetainsBranchUntilBaselineTopologyCanBeLoaded(t *testing.T) {
 	if committed, err := queue.Complete(ctx, task, api.WorkerResult{Summary: "done"}); err == nil || committed {
 		t.Fatalf("missing topology completion = %v, %v", committed, err)
 	}
-	persisted, ok := queue.Get(id)
+	persisted, ok := queue.reads.Get(id)
 	if !ok || persisted.Status != api.WorkerStatusRunning || persisted.WorkspaceOverlayPath != "" {
 		t.Fatalf("failed completion changed job: %+v", persisted)
 	}
@@ -59,7 +59,7 @@ func TestCompletionRetainsBranchUntilBaselineTopologyCanBeLoaded(t *testing.T) {
 	if !committed {
 		t.Fatal("retry did not commit")
 	}
-	persisted, ok = queue.Get(id)
+	persisted, ok = queue.reads.Get(id)
 	if !ok || persisted.WorkspaceOverlayPath == "" {
 		t.Fatalf("retry did not seal overlay: %+v", persisted)
 	}

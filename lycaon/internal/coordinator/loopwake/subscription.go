@@ -27,7 +27,7 @@ const (
 	WaitTriggerPortReady      WaitTrigger = "port_ready"
 	// WaitTriggerProgramDone ends a parked command call's wait. Only the host
 	// arms it; a wait call cannot subscribe to it.
-	WaitTriggerProgramDone WaitTrigger = "program_done"
+	WaitTriggerProgramDone WaitTrigger = awaitstore.ConditionProgramDone
 )
 
 // DefaultCoordinatorWaitTriggers selects implicit coordinator subscriptions.
@@ -203,6 +203,22 @@ type waitMatchInput struct {
 	// CompletionNotOwed marks a completing job whose completion is already
 	// settled at wake admission time so it cannot satisfy a parked wait.
 	CompletionNotOwed bool
+	// hasGeneration says that WholeSet's generation can guard an ending.
+	hasGeneration bool
+	// unread is why a fact about the workers could not be read.
+	unread error
+}
+
+// undecided reports whether a wait must be asked about this wake again. State
+// that needs repair keeps only a wake it leaves unmatched.
+func (in waitMatchInput) undecided(triggers []WaitTrigger, matched bool) bool {
+	return in.unread != nil && waitsOnWorkers(triggers) && (!matched || !NeedsRepair(in.unread))
+}
+
+func waitsOnWorkers(triggers []WaitTrigger) bool {
+	return slices.ContainsFunc(triggers, func(trigger WaitTrigger) bool {
+		return trigger == WaitTriggerNextWorkerDone || trigger == WaitTriggerAllWorkersIdle || trigger == WaitTriggerOverlayPromote
+	})
 }
 
 func (in waitMatchInput) wholeSetUnknown() bool {
@@ -457,4 +473,6 @@ type HostWakeActionableInput struct {
 	Env             anchor.Envelope
 	// PostTurnDrain marks wakes released after a host prompt.
 	PostTurnDrain bool
+	// ReceiptID names the stored receipt of a turn that did not begin.
+	ReceiptID string
 }

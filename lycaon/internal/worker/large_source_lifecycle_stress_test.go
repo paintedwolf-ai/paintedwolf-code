@@ -4,6 +4,7 @@ package worker
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"fmt"
 	"os"
@@ -46,7 +47,7 @@ func TestStressMountedSparseWorkerLifecycleOverALargeSource(t *testing.T) {
 	task := claimLargeSourceWorker(t, fixture, name)
 	t.Logf("prepare elapsed=%s", time.Since(started))
 	t.Cleanup(func() {
-		testutil.FailErr(t, "destroy scale worker", fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}))
+		testutil.FailErr(t, "destroy scale worker", fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}))
 	})
 	view, facts, _, ok := workspace.LookupBranchPreparedView(task.WorkspaceRoot)
 	if !ok || view == nil || view.Core == nil || facts.PreparationKind != adapter.PreparationMounted {
@@ -80,7 +81,7 @@ func TestStressMountedSparseWorkerLifecycleOverALargeSource(t *testing.T) {
 	if !published || len(manifest.Entries) != 1 || manifest.Entries[0].Path.Rel != name {
 		t.Fatal("checkpoint scope differs from the single authored file")
 	}
-	service := &MergeService{Queue: fixture.queue, Branches: fixture.queue.Branches, Store: fixture.promotions, DataDir: testbaseline.DataDir(t, fixture.db), Workspace: fixture.manager}
+	service := &MergeService{Queue: fixture.queue.reads, Branches: fixture.queue.Branches, Store: fixture.promotions, DataDir: testbaseline.DataDir(t, fixture.db), Workspace: fixture.manager}
 	started = time.Now()
 	result, err := service.PromoteOverlay(t.Context(), "", task.ID, api.PromoteOverlayInput{})
 	t.Logf("promotion elapsed=%s", time.Since(started))
@@ -103,7 +104,7 @@ func TestStressMounted3500FileResultPreviewAndPromoteApplyZeroEntries(t *testing
 	fixture := newLargeSourceWorkerFixture(t, source)
 	task := claimLargeSourceWorker(t, fixture, "probe")
 	t.Cleanup(func() {
-		testutil.FailErr(t, "destroy 3500-file worker", fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}))
+		testutil.FailErr(t, "destroy 3500-file worker", fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}))
 	})
 	view, facts, _, ok := workspace.LookupBranchPreparedView(task.WorkspaceRoot)
 	if !ok || view == nil || view.Core == nil || facts.PreparationKind != adapter.PreparationMounted {
@@ -129,7 +130,7 @@ func TestStressMounted3500FileResultPreviewAndPromoteApplyZeroEntries(t *testing
 		t.Fatalf("checkpoint entries = %d, published = %v, want >= %d", len(manifest.Entries), published, fileCount)
 	}
 
-	service := &MergeService{Queue: fixture.queue, Branches: fixture.queue.Branches, Store: fixture.promotions, DataDir: testbaseline.DataDir(t, fixture.db), Workspace: fixture.manager}
+	service := &MergeService{Queue: fixture.queue.reads, Branches: fixture.queue.Branches, Store: fixture.promotions, DataDir: testbaseline.DataDir(t, fixture.db), Workspace: fixture.manager}
 
 	p1Start := time.Now()
 	prev1, err := service.PreviewForSession(t.Context(), "", completed.ID, "", nil)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -55,15 +54,6 @@ type Message struct {
 	NeedsReply    bool       `json:"needs_reply"`
 	ReplyState    ReplyState `json:"reply_state,omitempty"`
 	CreatedAt     string     `json:"created_at"`
-}
-
-// ReplyTarget is the message a delivered line names as the one it answers, or
-// zero. Further targets are recorded but not shown on the line.
-func (m Message) ReplyTarget() int64 {
-	if len(m.ReplyTo) == 0 {
-		return 0
-	}
-	return m.ReplyTo[0]
 }
 
 func messageFromRow(m db.WorkerMessages) Message {
@@ -192,21 +182,42 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 	})
 }
 
+// HasUnreadInstruction reports whether the round a job runs holds an
+// instruction its worker has not been shown.
+func (s *Store) HasUnreadInstruction(ctx context.Context, jobID string) (bool, error) {
+	unread, err := s.q.HasUnreadRoundInstruction(ctx, strings.TrimSpace(jobID))
+	return unread != 0, err
+}
+
+// MessageLabel is what stands before a delivered message: the worker's name if the recipient has several,
+// its number, every message it answers, and whether it wants an answer.
+func MessageLabel(workerName string, seq int64, replyTo []int64, needsReply bool) string {
+	label := fmt.Sprintf("#%d", seq)
+	if name := strings.TrimSpace(workerName); name != "" {
+		label = name + " " + label
+	}
+	for i, target := range replyTo {
+		if i == 0 {
+			label += " (reply to "
+		} else {
+			label += ", "
+		}
+		label += fmt.Sprintf("#%d", target)
+	}
+	if len(replyTo) > 0 {
+		label += ")"
+	}
+	if needsReply {
+		label += " [needs reply]"
+	}
+	return label
+}
+
 // FramedMessageBytes returns the rendered byte length of m including its
 // delivery framing: optional worker name prefix, sequence label, reply and
 // needs-reply tags, body, and optional artifact reference.
 func FramedMessageBytes(m Message, workerName string) int {
-	n := 1 + len(strconv.FormatInt(m.Seq, 10))
-	if name := strings.TrimSpace(workerName); name != "" {
-		n += len(name) + 1
-	}
-	if target := m.ReplyTarget(); target > 0 {
-		n += len(" (reply to #)") + len(strconv.FormatInt(target, 10))
-	}
-	if m.NeedsReply {
-		n += len(" [needs reply]")
-	}
-	n += len(": ") + len(m.Body)
+	n := len(MessageLabel(workerName, m.Seq, m.ReplyTo, m.NeedsReply)) + len(": ") + len(m.Body)
 	if ref := strings.TrimSpace(m.ArtifactRef); ref != "" {
 		if strings.TrimSpace(m.Body) != "" {
 			n++

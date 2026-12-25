@@ -31,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/toolhost"
@@ -95,13 +96,13 @@ func stageExecutionPythonImage(t *testing.T) {
 	}
 	root := strings.TrimSpace(os.Getenv(configlayout.EnvEngineRoot))
 	if root == "" || !fileExists(filepath.Join(root, "portable-python", "image", "image-manifest.json")) {
-		image := strings.TrimSpace(os.Getenv(portablepython.EnvImageDir))
-		if image == "" {
-			t.Skip("neither staged LYCAON_ENGINE_ROOT nor PW_PORTABLE_PYTHON_IMAGE_DIR is set")
-		}
+		image := bundledpython.ImageDir(t)
 		root = t.TempDir()
 		installed := filepath.Join(root, "portable-python", "image")
 		testutil.FailErr(t, "copy staged Python image", os.CopyFS(installed, os.DirFS(image)))
+		if engine := strings.TrimSpace(os.Getenv(pythonruntime.EnvEngineDir)); engine != "" {
+			testutil.FailErr(t, "copy staged Python engine", os.CopyFS(pythonruntime.StagedEngineDir(root), os.DirFS(engine)))
+		}
 		t.Setenv(configlayout.EnvEngineRoot, root)
 	}
 	t.Setenv(portablepython.EnvImageDir, "")
@@ -390,8 +391,7 @@ func requireInstalledReadOnlyListing(t *testing.T, entry, out, want string) {
 	if entry == "python" {
 		var listing portablepython.ToolResponse
 		testutil.FailErr(t, "decode Python listing", json.Unmarshal([]byte(out), &listing))
-		stderr := strings.TrimPrefix(listing.Stderr, "Could not find platform dependent libraries <exec_prefix>\n")
-		if !listing.CleanCompletion || listing.ExitCode != 0 || listing.Stop != nil || stderr != "" || listing.Stdout != want {
+		if !listing.CleanCompletion || listing.ExitCode != 0 || listing.Stop != nil || listing.Stderr != "" || listing.Stdout != want {
 			t.Fatalf("read-only Python listing = %s, want clean completion with exactly %q", out, want)
 		}
 		return

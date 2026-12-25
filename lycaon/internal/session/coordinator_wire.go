@@ -47,7 +47,7 @@ func acquireCoordinatorSources(m *Host, store *sessionstore.Repositories, client
 		History: m.Runner.History, Naming: m.Chats.Naming, Processes: m.Processes,
 		SessionStore: store.Sessions, EvidenceStore: store.Evidence, Verification: m.Verification, Workspace: m.Workspace,
 	}
-	m.Coordinator.Control = &promptsource.Control{Batch: m.Coordinator.Batch, GracefulCancel: m.Workers.Cancel, Approvals: nil, Obligations: nil, Processes: m.Processes, Runtime: nil, Workflow: nil}
+	m.Coordinator.Control = &promptsource.Control{Batch: m.Coordinator.Batch, Stops: m.WorkerRecords, Approvals: nil, Obligations: nil, Processes: m.Processes, Runtime: nil, Workflow: nil}
 	m.Coordinator.Inbox = &promptsource.Inbox{Guidance: m.Coordinator.Guidance, Submissions: m.Submissions}
 	m.Coordinator.Model = &promptsource.Model{PolicyIndex: m.Coordinator.PolicyIndex, Cost: tracker, History: m.Runner.History, LLM: client, LLMService: svc, Limits: m.Limits, Workspace: m.Workspace}
 	m.Coordinator.Projection = &promptsource.Projection{Events: nil, Rejections: m.Workers.Rejections, TranscriptStore: store.Transcript, TurnStore: store.Turns, Stash: stash, Transcript: m.Runner.Transcript, Workflow: nil}
@@ -118,7 +118,7 @@ func bindCoordinatorRuntime(m *Host, store *sessionstore.Repositories) {
 
 	m.Coordinator.Admission = m.Admission
 	m.Coordinator.Runtime = runtime
-	m.Coordinator.Workers = &coordinatorcontrol.Workers{Runtime: runtime, Batch: m.Coordinator.Batch, Settlement: m.Runner.Settlement, Admission: m.Admission, Digests: m.Workers.Digests, Results: m.Workers.Results}
+	m.Coordinator.Workers = &coordinatorcontrol.Workers{Runtime: runtime, Batch: m.Coordinator.Batch, Settlement: m.Runner.Settlement, Digests: m.Workers.Digests, Results: m.Workers.Results}
 	m.Coordinator.Nudging.RoundNotice = m.Coordinator.Workers.RoundNotice
 	m.Coordinator.Scans.Runtime = runtime
 

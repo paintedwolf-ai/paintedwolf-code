@@ -108,8 +108,8 @@ func InspectOverlayChanges(ctx context.Context, task *api.WorkerTask, roots []pr
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if task == nil || !OverlayWorkspaceAvailable(task) {
-		return nil, nil
+	if available, err := OverlayWorkspaceAvailable(task); err != nil || !available {
+		return nil, err
 	}
 	if _, manifest, hasCheckpoint, err := OpenTaskCheckpointStore(task, checkpointID); err != nil {
 		return nil, err
@@ -232,31 +232,26 @@ func overlayTreeAdmits(roots []projectroot.RootRef, path string) bool {
 }
 
 // OverlayWorkspaceAvailable reports whether the task's overlay root is a real directory or has a
-// published checkpoint store.
-func OverlayWorkspaceAvailable(task *api.WorkerTask) bool {
+// published checkpoint store. An error means that the root could not be read.
+func OverlayWorkspaceAvailable(task *api.WorkerTask) (bool, error) {
 	if task == nil {
-		return false
+		return false, nil
 	}
-	root := strings.TrimSpace(task.WorkspaceRoot)
-	if root != "" {
+	if root := strings.TrimSpace(task.WorkspaceRoot); root != "" {
 		st, err := os.Lstat(root)
-		if err != nil {
-			return CheckpointStoreDirForTask(task) != ""
+		if err == nil {
+			return st.IsDir(), nil
 		}
-		if st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
-			return false
+		if !errors.Is(err, os.ErrNotExist) && CheckpointStoreDirForTask(task) == "" {
+			return false, err
 		}
-		return true
 	}
-	return CheckpointStoreDirForTask(task) != ""
+	return CheckpointStoreDirForTask(task) != "", nil
 }
 
 // OverlayAwaitingPromote keeps changed or unreadable write overlays open.
 func OverlayAwaitingPromote(ctx context.Context, task *api.WorkerTask) bool {
 	if task == nil || !task.EffectiveScope().IsWrite() {
-		return false
-	}
-	if !OverlayWorkspaceAvailable(task) {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -276,8 +271,11 @@ func OverlayWorkspaceDivergencePaths(ctx context.Context, task *api.WorkerTask, 
 		return CheckpointManifestChangedPaths(manifest, roots), nil
 	}
 	overlay := strings.TrimSpace(task.WorkspaceRoot)
-	if overlay == "" || !OverlayWorkspaceAvailable(task) {
+	if overlay == "" {
 		return nil, nil
+	}
+	if available, err := OverlayWorkspaceAvailable(task); err != nil || !available {
+		return nil, err
 	}
 	if paths, handled, err := workspace.OverlayWorkspaceDivergencePaths(ctx, overlay); handled {
 		if err != nil {
@@ -346,7 +344,9 @@ func InspectOverlayChangedEntries(ctx context.Context, task *api.WorkerTask, roo
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if !OverlayWorkspaceAvailable(task) {
+	if available, err := OverlayWorkspaceAvailable(task); err != nil {
+		return nil, err
+	} else if !available {
 		return nil, errors.New("worker overlay unavailable")
 	}
 	if _, manifest, hasCheckpoint, err := OpenTaskCheckpointStore(task, checkpointID); err != nil {

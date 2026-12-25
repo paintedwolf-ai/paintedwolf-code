@@ -43,6 +43,20 @@ func TestProgramReceiptReportsWeakestChildEffectCertainty(t *testing.T) {
 	}
 }
 
+// An admission refusal can prove only its own lack of effects. Pipelines
+// may settle either stage first and report child receipts in either order.
+func TestProgramReceiptPreservesSiblingEffectsAcrossRefusal(t *testing.T) {
+	refusal := ProgramExecutionOutcome{State: "rejected", EffectCertainty: string(toolcontract.EffectNone)}
+	for _, want := range []toolcontract.EffectCertainty{toolcontract.EffectUnknown, toolcontract.EffectAttempted, toolcontract.EffectCompleted, toolcontract.EffectNone} {
+		sibling := ProgramExecutionOutcome{OwnerStarted: true, OwnerInvoked: true, EffectCertainty: string(want)}
+		for _, order := range [][]ProgramExecutionOutcome{{refusal, sibling}, {sibling, refusal}} {
+			if got := programReceiptCertainty(ProgramOutcome{NonzeroExecutions: order}); got != want {
+				t.Errorf("receipt %q, want sibling %q in %+v", got, want, order)
+			}
+		}
+	}
+}
+
 func TestStaticFeedbackWordAndAnnotateOtherResolvingReferences(t *testing.T) {
 	t.Parallel()
 

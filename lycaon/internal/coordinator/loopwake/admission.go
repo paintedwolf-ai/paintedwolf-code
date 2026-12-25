@@ -105,8 +105,12 @@ const (
 )
 
 func (l *Admission) decision(ctx context.Context, sessionID string, purpose admissionPurpose) (api.WakeState, api.WakeReason, error) {
-	if purpose == dispatchWake && l.Turns.hostTurnBlocked(ctx, sessionID) {
-		return api.WakeStateDeferred, api.WakeReasonTurnBlocked, nil
+	if purpose == dispatchWake {
+		if blocked, err := l.Turns.hostTurnBlockedStatus(ctx, sessionID); err != nil {
+			return api.WakeStateDropped, api.WakeReasonLookupFailed, err
+		} else if blocked {
+			return api.WakeStateDeferred, api.WakeReasonTurnBlocked, nil
+		}
 	}
 	deps := l.loopDeps()
 	if deps.GetSession == nil {
@@ -233,11 +237,14 @@ func (l *Admission) AdmitAmbientWatchWake(ctx context.Context, sessionID string)
 	if deps.IsEscalated != nil && deps.IsEscalated(sessionID) {
 		return false, false
 	}
-	if l.Facts.sessionHumanApprovalAwaiting(ctx, sessionID) || l.Facts.sessionHostObligationHeld(ctx, sessionID) {
+	if hold, err := l.Waits.activeGenuineHoldKind(ctx, sessionID); err != nil || hold == SleepHoldHumanApproval || hold == SleepHoldHostObligation {
 		return false, false
 	}
-	run, vars, ok := l.Facts.activeRunAndVars(ctx, sessionID)
-	if !ok || run == nil {
+	run, vars, err := l.Facts.activeRunAndVarsStrict(ctx, sessionID)
+	if err != nil {
+		return false, false
+	}
+	if run == nil {
 		return true, false
 	}
 	if !deps.Limits(ctx, sess).CoordinatorLoopEnabled() || run.Status != api.WorkflowRunStatusRunning {

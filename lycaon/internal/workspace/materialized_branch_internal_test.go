@@ -101,14 +101,11 @@ func TestCompletionCheckpointTakesBaseBytesFromThePristineTree(t *testing.T) {
 		t.Fatalf("divergence handled=%v paths=%v", handled, paths)
 	}
 
-	handled, err = PublishBranchCheckpoint(t.Context(), binding.Root)
+	published, err := PublishBranchCheckpoint(t.Context(), binding.Root)
 	testutil.FailErr(t, "publish", err)
-	if !handled {
-		t.Fatal("a materialized branch must publish its own checkpoint")
-	}
-	storeDir, checkpointID, ok := BranchCheckpoint(binding.Root)
-	if !ok {
-		t.Fatal("the branch names no checkpoint")
+	storeDir, checkpointID, _ := BranchCheckpoint(binding.Root)
+	if published == "" || published != checkpointID {
+		t.Fatalf("published %q, the branch names %q", published, checkpointID)
 	}
 	store, err := checkpoint.NewStore(storeDir)
 	testutil.FailErr(t, "open store", err)
@@ -163,7 +160,7 @@ func TestACopyThatPassesItsBudgetMovesOnToTheMount(t *testing.T) {
 
 	binding, err := mgr.CreateWorkerWorkspace(t.Context(), source, "job-overrun")
 	testutil.FailErr(t, "create", err)
-	t.Cleanup(func() { _ = mgr.DestroyWorkerWorkspace(t.Context(), binding) })
+	t.Cleanup(func() { _ = mgr.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), binding) })
 	facts := binding.Selection.Selection
 	if binding.Selection.Facts.PreparationKind != adapter.PreparationMounted || !facts.CopyPassedBudget || facts.Reason != adapter.SelectionOverBudgetMounted {
 		t.Fatalf("selection = %+v", binding.Selection)
@@ -203,7 +200,7 @@ func TestTheCostIsDeclaredBeforeTheFirstCopy(t *testing.T) {
 	})
 	binding, err := mgr.CreateWorkerWorkspace(ctx, source, "job-declared")
 	testutil.FailErr(t, "create", err)
-	t.Cleanup(func() { _ = mgr.DestroyWorkerWorkspace(t.Context(), binding) })
+	t.Cleanup(func() { _ = mgr.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), binding) })
 	if !declaredBeforeCopy.Load() {
 		t.Fatal("the first copy started before the cost was declared")
 	}
@@ -249,15 +246,13 @@ func TestRestartReDerivesChangesAndRepositoryState(t *testing.T) {
 	commit := strings.TrimSpace(gittest.Run(t, root, "rev-parse", "HEAD"))
 
 	// Nothing in memory crosses a restart.
-	releaseBranchClaimState(root)
-	sharedBranchViews.Delete(filepath.Clean(root))
 	next := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
 	_, err = next.RecoverWorkerViews(t.Context())
 	testutil.FailErr(t, "startup recovery", err)
 
-	handled, err := PublishBranchCheckpoint(t.Context(), root)
+	published, err := PublishBranchCheckpoint(t.Context(), root)
 	testutil.FailErr(t, "publish after restart", err)
-	if !handled {
+	if published == "" {
 		t.Fatal("recovery did not offer the branch")
 	}
 	storeDir, checkpointID, ok := BranchCheckpoint(root)
@@ -309,7 +304,7 @@ func TestEvictedMaterializedBranchRebuildsFromItsCheckpoint(t *testing.T) {
 		}
 	}
 
-	rebuilt, err := mgr.RebuildRecoveredBranch(t.Context(), root, "job-evict")
+	rebuilt, err := mgr.RebuildRecoveredBranch(t.Context(), root)
 	testutil.FailErr(t, "rebuild", err)
 	if !rebuilt {
 		t.Fatal("no rebuild")
@@ -323,9 +318,13 @@ func TestEvictedMaterializedBranchRebuildsFromItsCheckpoint(t *testing.T) {
 		t.Fatal("the rebuilt branch has no manifest")
 	}
 	testutil.FailErr(t, "second edit", os.WriteFile(filepath.Join(root, "kept", "untouched.go"), []byte("package changed\n"), 0o644))
-	handled, err := PublishBranchCheckpoint(t.Context(), root)
+	// The earlier checkpoint verifies, but it does not have the second edit.
+	if err := mgr.EvictWorkerBranch(t.Context(), root); !errors.Is(err, ErrBranchRetained) {
+		t.Fatalf("eviction of an edit the checkpoint lacks: %v", err)
+	}
+	published, err := PublishBranchCheckpoint(t.Context(), root)
 	testutil.FailErr(t, "publish rebuilt", err)
-	if !handled {
+	if published == "" {
 		t.Fatal("the rebuilt view does not publish")
 	}
 
@@ -336,7 +335,7 @@ func TestEvictedMaterializedBranchRebuildsFromItsCheckpoint(t *testing.T) {
 	if _, err := os.Stat(journal.BackingDir); !os.IsNotExist(err) {
 		t.Fatalf("the rebuilt view's storage %q survived eviction: %v", journal.BackingDir, err)
 	}
-	rebuilt, err = mgr.RebuildRecoveredBranch(t.Context(), root, "job-evict")
+	rebuilt, err = mgr.RebuildRecoveredBranch(t.Context(), root)
 	testutil.FailErr(t, "rebuild again", err)
 	if !rebuilt {
 		t.Fatal("no second rebuild")
@@ -356,8 +355,11 @@ func TestCanceledWorkKeepsOnlyWhatChanged(t *testing.T) {
 	testutil.FailErr(t, "create", err)
 	testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(binding.Root, "main.go"), []byte("package edited\n"), 0o644))
 	testutil.FailErr(t, "delete", os.Remove(filepath.Join(binding.Root, "gone.go")))
-	_, err = mgr.RetainCanceledWork(t.Context(), StoppedBranch{JobID: "job-cancel", Root: binding.Root, Primary: projectroot.RootRef{ID: projectroot.SingleRootID}})
+	hold, err := HoldBranch(t.Context(), binding.Root)
+	testutil.FailErr(t, "hold", err)
+	_, err = mgr.SettleForRemoval(t.Context(), hold, nil)
 	testutil.FailErr(t, "retain", err)
+	hold.Release()
 	records, err := mgr.recovery.ListInterruptedRecords("job-cancel")
 	testutil.FailErr(t, "list", err)
 	if len(records) != 1 || records[0].UnknownScope || len(records[0].AffectedPaths) != 2 {
@@ -389,9 +391,9 @@ func TestOneMaterializedViewServesEveryRoot(t *testing.T) {
 	dir, err := projectroot.BranchDirForID("s")
 	testutil.FailErr(t, "branch dir", err)
 	testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(binding.Root, dir, "main.go"), []byte("package edited\n"), 0o644))
-	handled, err := PublishBranchCheckpoint(t.Context(), binding.Root)
+	published, err := PublishBranchCheckpoint(t.Context(), binding.Root)
 	testutil.FailErr(t, "publish", err)
-	if !handled {
+	if published == "" {
 		t.Fatal("not handled")
 	}
 	storeDir, checkpointID, _ := BranchCheckpoint(binding.Root)
@@ -411,11 +413,11 @@ func TestABranchWithoutAManifestKeepsItsBaselinePath(t *testing.T) {
 	testutil.FailErr(t, "meta", WriteJobMeta(enginepaths.MetaDirForBranchRoot(root), JobMeta{
 		Roots: []JobMetaRoot{{ID: "primary", Label: "primary", Path: "/project", IsPrimary: true}}, SnapshotComplete: true,
 	}))
-	handled, err := PublishBranchCheckpoint(t.Context(), root)
-	if err != nil || handled {
-		t.Fatalf("handled=%v err=%v", handled, err)
+	published, err := PublishBranchCheckpoint(t.Context(), root)
+	if err != nil || published != "" {
+		t.Fatalf("published=%q err=%v", published, err)
 	}
-	if BranchUsesCheckpoints(root) {
+	if uses, err := BranchUsesCheckpoints(root); err != nil || uses {
 		t.Fatal("a retained materialized branch keeps its baseline")
 	}
 	if _, handled, err := OverlayWorkspaceDivergencePaths(t.Context(), root); handled || err != nil {
@@ -427,7 +429,7 @@ func TestIndexFactsCountACompletelyObservedRoot(t *testing.T) {
 	source := materializedSource(t)
 	project := "project-" + filepath.Base(source)
 	root := sourcecatalog.Root{ID: "primary", Path: source}
-	_, err := sourcecatalog.Process().Observe(t.Context(), project, []sourcecatalog.Root{root})
+	_, _, err := sourcecatalog.Process().ObserveWithin(t.Context(), project, []sourcecatalog.Root{root}, time.Minute)
 	testutil.FailErr(t, "observe", err)
 	grants := withIndexFacts(t.Context(), project, []adapter.RootGrant{{RootID: "primary", SourcePath: source, IsPrimary: true}})
 	if grants[0].Estimate == nil {
@@ -476,8 +478,6 @@ func TestMaterializedBranchRecoveryFailsClosedOnMissingGitObjectsOrSymlinkEscape
 	makeAllWritable(filepath.Join(branches, adapterRuntimeDirName))
 	testutil.FailErr(t, "remove adapter runtime stores", os.RemoveAll(filepath.Join(branches, adapterRuntimeDirName)))
 
-	releaseBranchClaimState(root)
-	sharedBranchViews.Delete(filepath.Clean(root))
 	next := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
 	_, err = next.RecoverWorkerViews(t.Context())
 	if !errors.Is(err, recovery.ErrIncompleteCheckpoint) {

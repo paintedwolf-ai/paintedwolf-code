@@ -107,7 +107,7 @@ type Dependencies struct {
 	Database       db.Handle
 	FamilyStore    FamilyStore
 	Sessions       SessionReader
-	Workers        worker.WorkerQueue
+	Tasks          worker.WorkerTasks
 	Branches       worker.WorkerBranches
 	Projects       project.Registry
 	Incarnations   *branchgen.Registry
@@ -119,7 +119,7 @@ type Dependencies struct {
 type Service struct {
 	queries        FamilyStore
 	sessions       SessionReader
-	workers        worker.WorkerQueue
+	tasks          worker.WorkerTasks
 	branches       worker.WorkerBranches
 	projects       project.Registry
 	incarnations   *branchgen.Registry
@@ -173,7 +173,7 @@ func New(deps Dependencies) *Service {
 	return &Service{
 		queries:        q,
 		sessions:       deps.Sessions,
-		workers:        deps.Workers,
+		tasks:          deps.Tasks,
 		branches:       deps.Branches,
 		projects:       deps.Projects,
 		incarnations:   inc,
@@ -238,7 +238,7 @@ func isNotFoundErr(err error) bool {
 func (s *Service) familyBindings(ctx context.Context, person people.Person, projectID, sessionID string) ([]laneBinding, error) {
 	projectID = strings.TrimSpace(projectID)
 	sessionID = strings.TrimSpace(sessionID)
-	if s == nil || s.sessions == nil || s.workers == nil || projectID == "" || sessionID == "" {
+	if s == nil || s.sessions == nil || s.tasks == nil || projectID == "" || sessionID == "" {
 		return nil, nil
 	}
 	sess, err := s.sessions.Get(ctx, sessionID)
@@ -301,12 +301,12 @@ func (s *Service) familyBindings(ctx context.Context, person people.Person, proj
 		}
 		tasks = make([]wire.WorkerTask, 0, len(jobIDs))
 		for _, jobID := range jobIDs {
-			if task, ok := s.workers.Get(jobID); ok && task != nil {
+			if task, ok := s.tasks.Get(jobID); ok && task != nil {
 				tasks = append(tasks, *task)
 			}
 		}
 	} else {
-		listed, listErr := s.workers.List(ctx, projectID)
+		listed, listErr := s.tasks.List(ctx, projectID)
 		if listErr != nil {
 			return nil, listErr
 		}
@@ -459,7 +459,10 @@ func (s *Service) buildLaneBinding(
 	}
 
 	taskCopy := bindingTask
-	state, incarnation := s.classifyLaneState(&latest, &taskCopy, branchRoot, laneGen, volumePresent)
+	state, incarnation, err := s.classifyLaneState(&latest, &taskCopy, branchRoot, laneGen, volumePresent)
+	if err != nil {
+		return laneBinding{}, err
+	}
 	roots := s.descriptorRoots(ctx, &taskCopy, branchRoot)
 
 	desc := Descriptor{
@@ -484,26 +487,32 @@ func (s *Service) classifyLaneState(
 	branchRoot string,
 	laneGen int64,
 	volumePresent func(branchRoot string) bool,
-) (State, string) {
+) (State, string, error) {
 	if branchRoot != "" {
 		if snap, _, ok := workspace.BranchWorkspaceState(branchRoot); ok && snap.Readiness == claim.StateRecoveryRequired {
-			return StateRecovering, ""
+			return StateRecovering, "", nil
 		}
 	}
 	if latest != nil && (latest.WorkspacePreparation != nil ||
 		(branchRoot == "" && latest.Status.IsExecuting())) {
-		return StatePreparing, ""
+		return StatePreparing, "", nil
 	}
 	if branchRoot != "" && !volumePresent(branchRoot) {
-		return StateVolumeUnavailable, ""
+		return StateVolumeUnavailable, "", nil
 	}
-	if branchRoot != "" && workspace.BranchTreePresent(branchRoot) {
-		return StateReady, s.incarnations.TokenForLane(branchRoot, laneGen)
+	if branchRoot != "" {
+		present, err := workspace.BranchTreePresent(branchRoot)
+		if err != nil {
+			return "", "", err
+		}
+		if present {
+			return StateReady, s.incarnations.TokenForLane(branchRoot, laneGen), nil
+		}
 	}
 	if worker.BranchRecoverable(bindingTask) {
-		return StateCleared, ""
+		return StateCleared, "", nil
 	}
-	return StateGone, ""
+	return StateGone, "", nil
 }
 
 func (s *Service) descriptorRoots(ctx context.Context, task *wire.WorkerTask, branchRoot string) []Root {

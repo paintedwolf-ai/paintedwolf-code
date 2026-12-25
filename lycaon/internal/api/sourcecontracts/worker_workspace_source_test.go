@@ -46,8 +46,9 @@ var tinyPNG = []byte{
 func setupWorkerSourceFixture(t *testing.T) (*hostapi.Server, *wire.Project, wire.Session, string, string, string, string) {
 	t.Helper()
 	database := testdbfixture.Open(t, "worker_workspace_http.db")
-	queue := worker.NewSQLServices(database, 1).Queue
-	srv := contractfixture.NewTestServer(t, contractfixture.WithWorkers(queue), func(d *hostapi.Dependencies) {
+	queueServices := worker.NewSQLServices(database, 1)
+	queue := queueServices.Queue
+	srv := contractfixture.NewTestServer(t, contractfixture.WithWorkers(queue, queueServices.Tasks), func(d *hostapi.Dependencies) {
 		d.Core.Database = database
 		d.Core.Store = store.NewSQL(database)
 		d.Core.Projects = project.NewSQLRegistry(database)
@@ -366,7 +367,7 @@ func TestWorkerSourceErrorRowsAndReadOnlyMutations(t *testing.T) {
 
 	// 410 worker_workspace_gone after eviction with no checkpoint/overlay.
 	t.Run("evicted unrecoverable workspace returns 410 worker_workspace_gone", func(t *testing.T) {
-		testutil.FailErr(t, "evict", workspace.EvictJobTree(t.Context(), branchRoot))
+		testutil.FailErr(t, "evict", workspace.EvictJobTree(t.Context(), branchRoot, nil))
 		q := url.Values{"session_id": {sess.ID}, "workspace_key": {workspaceKey}, "root_id": {rootID}, "path": {"a.txt"}}
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+p.ID+"/source?"+q.Encode(), nil))

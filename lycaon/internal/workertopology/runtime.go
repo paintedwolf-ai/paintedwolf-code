@@ -19,272 +19,26 @@ import (
 type Runtime struct {
 	Records *workerrecords.Store
 	Queue   worker.WorkerQueue
+	Tasks   worker.WorkerTasks
 
-	mu             sync.Mutex
-	batches        map[string]*orchestration.TopologyBatch
-	units          map[string][]orchestration.TopologyUnit
-	coords         map[string]*batchCoord
-	bySession      map[string]string
-	byWorkflowRun  map[string]string
-	onAbortWaiting func(batchID string)
-	onAfterAdmit   func(batchID, unitID, jobID string)
-}
-
-type batchCoord struct {
-	mu                sync.Mutex
-	changed           chan struct{}
-	inFlight          int
-	abortRequested    bool
-	aborting          bool
-	aborted           bool
-	abortCausedCancel bool
-	abortReason       string
-	pendingJobs       map[string]struct{}
-}
-
-func newBatchCoord() *batchCoord {
-	return &batchCoord{
-		changed:     make(chan struct{}),
-		pendingJobs: make(map[string]struct{}),
-	}
-}
-
-func (c *batchCoord) signalLocked() {
-	close(c.changed)
-	c.changed = make(chan struct{})
-}
-
-type dispatchBeginResult int
-
-const (
-	dispatchAllowed dispatchBeginResult = iota
-	dispatchBatchAborted
-	dispatchAbortIncomplete
-)
-
-func (c *batchCoord) beginDispatch(ctx context.Context) (dispatchBeginResult, error) {
-	c.mu.Lock()
-	for {
-		if c.aborted {
-			c.mu.Unlock()
-			return dispatchBatchAborted, nil
-		}
-		if c.aborting {
-			ch := c.changed
-			c.mu.Unlock()
-			select {
-			case <-ch:
-				c.mu.Lock()
-				continue
-			case <-ctx.Done():
-				return dispatchAbortIncomplete, ctx.Err()
-			}
-		}
-		if c.abortRequested {
-			c.mu.Unlock()
-			return dispatchAbortIncomplete, nil
-		}
-		c.inFlight++
-		c.mu.Unlock()
-		return dispatchAllowed, nil
-	}
-}
-
-func (c *batchCoord) endDispatch() {
-	c.mu.Lock()
-	c.inFlight--
-	if c.inFlight == 0 {
-		c.signalLocked()
-	}
-	c.mu.Unlock()
-}
-
-func (c *batchCoord) isAborting() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.aborting || c.aborted || c.abortRequested
-}
-
-func (c *batchCoord) waitAbortOutcome(ctx context.Context) (confirmed bool, err error) {
-	c.mu.Lock()
-	for c.aborting {
-		ch := c.changed
-		c.mu.Unlock()
-		select {
-		case <-ch:
-			c.mu.Lock()
-		case <-ctx.Done():
-			return false, ctx.Err()
-		}
-	}
-	confirmed = c.aborted
-	c.mu.Unlock()
-	return confirmed, nil
-}
-
-func (c *batchCoord) markAbortCancel() {
-	c.mu.Lock()
-	c.abortCausedCancel = true
-	c.mu.Unlock()
-}
-
-func (c *batchCoord) hadAbortCancel() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.abortCausedCancel
-}
-
-func (c *batchCoord) waitAbortIdle(ctx context.Context) error {
-	c.mu.Lock()
-	for c.aborting {
-		ch := c.changed
-		c.mu.Unlock()
-		select {
-		case <-ch:
-			c.mu.Lock()
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	c.mu.Unlock()
-	return nil
-}
-
-func (c *batchCoord) isActivelyAborting() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.aborting
-}
-
-func (c *batchCoord) reason() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if strings.TrimSpace(c.abortReason) == "" {
-		return "aborted"
-	}
-	return c.abortReason
-}
-
-func (c *batchCoord) markAborted() {
-	c.mu.Lock()
-	c.aborted = true
-	c.signalLocked()
-	c.mu.Unlock()
-}
-
-func (c *batchCoord) addPendingJob(jobID string) {
-	if strings.TrimSpace(jobID) == "" {
-		return
-	}
-	c.mu.Lock()
-	if c.pendingJobs == nil {
-		c.pendingJobs = make(map[string]struct{})
-	}
-	c.pendingJobs[jobID] = struct{}{}
-	c.mu.Unlock()
-}
-
-func (c *batchCoord) clearPendingJob(jobID string) {
-	c.mu.Lock()
-	delete(c.pendingJobs, jobID)
-	c.mu.Unlock()
-}
-
-func (c *batchCoord) pendingJobsSnapshot() []string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if len(c.pendingJobs) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(c.pendingJobs))
-	for id := range c.pendingJobs {
-		out = append(out, id)
-	}
-	return out
-}
-
-func (c *batchCoord) beginAbort(ctx context.Context, reason string, onWaiting func()) (alreadyAborted bool, err error) {
-	c.mu.Lock()
-	for c.aborting {
-		if c.aborted {
-			c.mu.Unlock()
-			return true, nil
-		}
-		ch := c.changed
-		c.mu.Unlock()
-		select {
-		case <-ch:
-			c.mu.Lock()
-		case <-ctx.Done():
-			return false, ctx.Err()
-		}
-	}
-	if c.aborted {
-		c.mu.Unlock()
-		return true, nil
-	}
-	c.abortRequested = true
-	c.aborting = true
-	if strings.TrimSpace(c.abortReason) == "" && strings.TrimSpace(reason) != "" {
-		c.abortReason = strings.TrimSpace(reason)
-	}
-	c.signalLocked()
-	if c.inFlight > 0 && onWaiting != nil {
-		onWaiting()
-	}
-	for c.inFlight > 0 {
-		ch := c.changed
-		c.mu.Unlock()
-		select {
-		case <-ch:
-			c.mu.Lock()
-		case <-ctx.Done():
-			c.mu.Lock()
-			c.aborting = false
-			c.signalLocked()
-			c.mu.Unlock()
-			return false, ctx.Err()
-		}
-	}
-	c.mu.Unlock()
-	return false, nil
-}
-
-func (c *batchCoord) endAbort(aborted, terminalNonAborted bool) {
-	c.mu.Lock()
-	c.aborting = false
-	if aborted {
-		c.aborted = true
-	} else if terminalNonAborted && len(c.pendingJobs) == 0 {
-		c.abortRequested = false
-	}
-	c.signalLocked()
-	c.mu.Unlock()
-}
-
-func (r *Runtime) batchCoordLocked(batchID string) *batchCoord {
-	if r.coords == nil {
-		r.coords = make(map[string]*batchCoord)
-	}
-	c, ok := r.coords[batchID]
-	if !ok {
-		c = newBatchCoord()
-		if b, exists := r.batches[batchID]; exists && b.Status == orchestration.TopologyBatchAborted {
-			c.aborted = true
-		}
-		r.coords[batchID] = c
-	}
-	return c
+	mu            sync.Mutex
+	batches       map[string]*orchestration.TopologyBatch
+	units         map[string][]orchestration.TopologyUnit
+	bySession     map[string]string
+	byWorkflowRun map[string]string
 }
 
 // New constructs a durable worker-backed topology runtime.
-func New(records *workerrecords.Store, queue worker.WorkerQueue) *Runtime {
+func New(records *workerrecords.Store, queue worker.WorkerQueue, tasks worker.WorkerTasks) *Runtime {
+	if records == nil || queue == nil || tasks == nil {
+		panic("topology runtime requires worker records, a queue and its tasks")
+	}
 	return &Runtime{
 		Records:       records,
 		Queue:         queue,
+		Tasks:         tasks,
 		batches:       make(map[string]*orchestration.TopologyBatch),
 		units:         make(map[string][]orchestration.TopologyUnit),
-		coords:        make(map[string]*batchCoord),
 		bySession:     make(map[string]string),
 		byWorkflowRun: make(map[string]string),
 	}
@@ -295,9 +49,6 @@ func (r *Runtime) CreateBatch(
 	batch orchestration.TopologyBatch,
 	units []orchestration.TopologyUnit,
 ) (*orchestration.TopologyBatch, []orchestration.TopologyUnit, error) {
-	if r == nil || r.Records == nil {
-		return nil, nil, fmt.Errorf("topology worker records not configured")
-	}
 	if strings.TrimSpace(batch.ID) == "" {
 		batch.ID = uuid.NewString()
 	}
@@ -365,9 +116,6 @@ func (r *Runtime) CreateBatch(
 }
 
 func (r *Runtime) BatchBySession(_ context.Context, sessionID string) (string, bool, error) {
-	if r == nil {
-		return "", false, nil
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	id, ok := r.bySession[strings.TrimSpace(sessionID)]
@@ -376,7 +124,7 @@ func (r *Runtime) BatchBySession(_ context.Context, sessionID string) (string, b
 
 func (r *Runtime) BatchByWorkflowRun(ctx context.Context, workflowRunID string) (string, bool, error) {
 	workflowRunID = strings.TrimSpace(workflowRunID)
-	if r == nil || r.Records == nil || workflowRunID == "" {
+	if workflowRunID == "" {
 		return "", false, nil
 	}
 	r.mu.Lock()
@@ -399,14 +147,7 @@ func (r *Runtime) BatchByWorkflowRun(ctx context.Context, workflowRunID string) 
 	if len(bound) == 0 {
 		return "", false, nil
 	}
-	abort, err := r.restoredBatchAbort(ctx, bound)
-	if err != nil {
-		return "", false, err
-	}
-	batchID := abort.batchID
-	if batchID == "" {
-		batchID = "wf:" + workflowRunID
-	}
+	batchID := "wf:" + workflowRunID
 	units := make([]orchestration.TopologyUnit, len(bound))
 	for i, w := range bound {
 		status, summary, jobID, wsID, wsRoot, pErr := r.projectWorkerUnit(ctx, w)
@@ -435,9 +176,6 @@ func (r *Runtime) BatchByWorkflowRun(ctx context.Context, workflowRunID string) 
 		BlueprintPath: bound[0].BlueprintPath,
 		Status:        computeBatchStatus(units, orchestration.TopologyBatchActive),
 	}
-	if abort.settled {
-		batch.Status, batch.Reason = abort.status, abort.reason
-	}
 
 	r.mu.Lock()
 	if existing, ok := r.byWorkflowRun[workflowRunID]; ok {
@@ -447,12 +185,6 @@ func (r *Runtime) BatchByWorkflowRun(ctx context.Context, workflowRunID string) 
 	r.batches[batchID] = &batch
 	r.units[batchID] = units
 	r.byWorkflowRun[workflowRunID] = batchID
-	if batchID == abort.batchID && !abort.settled {
-		coord := r.batchCoordLocked(batchID)
-		coord.mu.Lock()
-		coord.abortRequested, coord.abortReason = true, abort.reason
-		coord.mu.Unlock()
-	}
 	if batch.SessionID != "" {
 		r.bySession[batch.SessionID] = batchID
 	}
@@ -460,104 +192,19 @@ func (r *Runtime) BatchByWorkflowRun(ctx context.Context, workflowRunID string) 
 	return batchID, true, nil
 }
 
-// restoredAbort is the abort a previous host recorded for a batch.
-type restoredAbort struct {
-	batchID string
-	reason  string
-	// settled reports a recorded outcome; without one the abort is still owed
-	// and the batch dispatches nothing more until a retry finishes it.
-	settled bool
-	status  orchestration.TopologyBatchStatus
-}
-
-// restoredBatchAbort finds the abort recorded for any of the workers a batch
-// is rebuilt from, and the batch ID its records are kept under.
-func (r *Runtime) restoredBatchAbort(ctx context.Context, bound []workerrecords.Worker) (restoredAbort, error) {
-	for _, w := range bound {
-		actor := coordinatorActorForSession(w.SessionID)
-		batchID, ok, err := r.Records.AbortedBatchOfWorker(ctx, actor, w.ID)
-		if err != nil {
-			return restoredAbort{}, err
-		}
-		if !ok {
-			continue
-		}
-		outcome, settled, err := r.Records.BatchAbortOutcome(ctx, actor, batchID)
-		if err != nil {
-			return restoredAbort{}, err
-		}
-		if settled {
-			return restoredAbort{
-				batchID: batchID, reason: outcome.Reason, settled: true,
-				status: orchestration.TopologyBatchStatus(outcome.Status),
-			}, nil
-		}
-		intent, _, err := r.Records.BatchAbortIntent(ctx, actor, batchID)
-		if err != nil {
-			return restoredAbort{}, err
-		}
-		return restoredAbort{batchID: batchID, reason: intent.Reason}, nil
-	}
-	return restoredAbort{}, nil
-}
-
 func (r *Runtime) GetBatch(ctx context.Context, batchID string) (*orchestration.TopologyBatch, error) {
 	batchID = strings.TrimSpace(batchID)
-	r.mu.Lock()
-	bSnap, ok := r.batches[batchID]
-	var coord *batchCoord
-	var sessionID string
-	if ok {
-		coord = r.batchCoordLocked(batchID)
-		sessionID = bSnap.SessionID
+	if _, err := r.ListUnits(ctx, batchID); err != nil {
+		return nil, err
 	}
-	r.mu.Unlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	b, ok := r.batches[batchID]
 	if !ok {
 		return nil, fmt.Errorf("topology batch %q not found", batchID)
 	}
-	actor := coordinatorActorForSession(sessionID)
-	for {
-		if err := coord.waitAbortIdle(ctx); err != nil {
-			return nil, err
-		}
-		units, err := r.ListUnits(ctx, batchID)
-		if err != nil {
-			return nil, err
-		}
-		if coord.isActivelyAborting() {
-			continue
-		}
-		r.mu.Lock()
-		b, ok := r.batches[batchID]
-		if !ok {
-			r.mu.Unlock()
-			return nil, fmt.Errorf("topology batch %q not found", batchID)
-		}
-		curStatus := b.Status
-		curReason := b.Reason
-		r.mu.Unlock()
-		status, outReason, err := r.reconcileBatchAbort(ctx, actor, batchID, coord, units, curStatus, curReason)
-		if err != nil {
-			return nil, err
-		}
-		r.mu.Lock()
-		b, ok = r.batches[batchID]
-		if !ok {
-			r.mu.Unlock()
-			return nil, fmt.Errorf("topology batch %q not found", batchID)
-		}
-		if coord.isActivelyAborting() {
-			r.mu.Unlock()
-			continue
-		}
-		b.Status = status
-		if strings.TrimSpace(outReason) != "" {
-			b.Reason = outReason
-		}
-		out := *b
-		r.mu.Unlock()
-		return &out, nil
-	}
+	out := *b
+	return &out, nil
 }
 
 func (r *Runtime) GetUnit(ctx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {

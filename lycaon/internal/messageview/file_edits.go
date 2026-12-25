@@ -35,6 +35,22 @@ func projectFileEdits(msg api.Message) api.Message {
 	return out
 }
 
+// withFileEdits puts the edit bodies of the screened message back into its view.
+func withFileEdits(view, screened api.Message) api.Message {
+	for i := range view.ToolCalls {
+		view.ToolCalls[i].Args = screened.ToolCalls[i].Args
+	}
+	if view.ToolResult != nil {
+		result := *view.ToolResult
+		result.ToolArgs = screened.ToolResult.ToolArgs
+		result.FileEdits = screened.ToolResult.FileEdits
+		result.OverlayPromotion = screened.ToolResult.OverlayPromotion
+		result.FileEditsOmitted = screened.ToolResult.FileEditsOmitted
+		view.ToolResult = &result
+	}
+	return view
+}
+
 // previews summarizes one list of a tool result's edits, each addressed by its place in that list.
 func previews(messageID, toolCallID string, source api.FileEditSource, edits []api.FileEditSnapshot) []api.FileEditPreview {
 	out := make([]api.FileEditPreview, 0, len(edits))

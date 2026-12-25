@@ -63,11 +63,7 @@ CREATE TABLE IF NOT EXISTS projects (
         'hot', 'cold'
         -- codegen:StorageTier:end
     )),
-    promotion_residual_code TEXT NOT NULL DEFAULT '' CHECK (promotion_residual_code IN ('',
-        -- values:internal/project.PromotionResidualCode
-        'unowned_draft_content'
-    )),
-    promotion_residual_path TEXT NOT NULL DEFAULT ''
+    source_history_epoch TEXT NOT NULL DEFAULT ''
 ) STRICT;
 
 -- Retained configuration bytes are loaded only for Trust, never the project list.
@@ -132,14 +128,12 @@ CREATE TABLE IF NOT EXISTS project_promotions (
     )),
     source_sha256 TEXT NOT NULL DEFAULT '',
     manifest_sha256 TEXT NOT NULL DEFAULT '',
-    last_error TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    draft_identity TEXT NOT NULL DEFAULT '',
-    draft_moved INTEGER NOT NULL DEFAULT 0,
+    destination_identity TEXT NOT NULL DEFAULT '',
     recovery_code TEXT NOT NULL DEFAULT '' CHECK (recovery_code IN ('',
         -- values:internal/project.PromotionRecoveryCode
-        'draft_changed', 'destination_not_empty', 'cleanup_failed', 'removal_conflict', 'step_failed'
+        'draft_changed', 'destination_not_empty', 'cleanup_failed', 'step_failed'
     ))
 ) STRICT;
 
@@ -2624,8 +2618,25 @@ CREATE TABLE IF NOT EXISTS security_full_passes (
     scanners_json TEXT NOT NULL CHECK (json_valid(scanners_json)),
     trigger TEXT NOT NULL,
     requested_at TEXT NOT NULL,
-    started_at TEXT NOT NULL DEFAULT ''
+    started_at TEXT NOT NULL DEFAULT '',
+    required_roots_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(required_roots_json)),
+    start_order INTEGER NOT NULL DEFAULT 0
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS scan_pass_root_proofs (
+    pass_id TEXT NOT NULL REFERENCES security_full_passes(id) ON DELETE CASCADE,
+    root_id TEXT NOT NULL,
+    incarnation TEXT NOT NULL DEFAULT '',
+    operation TEXT NOT NULL DEFAULT 'scan_totals_for_pass',
+    result_digest TEXT NOT NULL DEFAULT '',
+    inventory_revision TEXT NOT NULL DEFAULT '',
+    audience TEXT NOT NULL DEFAULT '',
+    complete INTEGER NOT NULL CHECK (complete IN (0, 1)),
+    withheld INTEGER NOT NULL DEFAULT 0 CHECK (withheld IN (0, 1)),
+    proof_digest TEXT NOT NULL DEFAULT '',
+    recorded_at TEXT NOT NULL,
+    PRIMARY KEY (pass_id, root_id, audience)
+) STRICT, WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS idx_security_full_passes_path
     ON security_full_passes(canonical_path, requested_at DESC, id DESC);
@@ -4174,9 +4185,11 @@ CREATE TABLE IF NOT EXISTS source_effects (
     )),
     ordinal INTEGER NOT NULL,
     walk_visible INTEGER NOT NULL DEFAULT 1 CHECK (walk_visible IN (0, 1)),
-    created_ts TEXT NOT NULL
+    created_ts TEXT NOT NULL,
+    epoch TEXT NOT NULL DEFAULT '',
+    change_class TEXT NOT NULL DEFAULT ''
 ) STRICT;
-CREATE UNIQUE INDEX IF NOT EXISTS idx_source_effects_project_ordinal ON source_effects(project_id, ordinal);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_source_effects_project_ordinal ON source_effects(project_id, epoch, ordinal);
 CREATE INDEX IF NOT EXISTS idx_source_effects_file ON source_effects(file_id, ordinal DESC);
 CREATE INDEX IF NOT EXISTS idx_source_effects_operation ON source_effects(operation_id, ordinal);
 CREATE INDEX IF NOT EXISTS idx_source_effects_session_lens ON source_effects(project_id, ordinal DESC, file_id);
@@ -5619,10 +5632,6 @@ CREATE TABLE workers (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     results_ahead INTEGER NOT NULL DEFAULT 8 CHECK (results_ahead >= 0),
-    stop_requested_at TEXT,
-    stop_requested_seq INTEGER CHECK (stop_requested_seq IS NULL OR stop_requested_seq >= 0),
-    -- Whether the coordinator asked for the recorded stop itself.
-    stopped_by_coordinator INTEGER NOT NULL DEFAULT 0 CHECK (stopped_by_coordinator IN (0, 1)),
     UNIQUE (session_id, name),
     CHECK ((closed_at IS NULL) = (closed_reason = '')),
     CHECK ((leg_id IS NULL) OR (delegation_id IS NOT NULL)),
@@ -5837,6 +5846,25 @@ CREATE TABLE worker_message_blocks (
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX idx_worker_message_blocks_reader ON worker_message_blocks(reader_session_id, worker_id, seq);
+
+-- Every stop asked for a job that had not ended. A second stop is another row;
+-- one that repeats keeps its id and its first row.
+CREATE TABLE worker_stops (
+    worker_job_id TEXT NOT NULL REFERENCES worker_jobs(id) ON DELETE CASCADE,
+    id TEXT NOT NULL CHECK (id != ''),
+    requested_by TEXT NOT NULL CHECK (requested_by IN (
+        -- values:internal/workerrecords.StopRequester
+        'coordinator', 'person', 'host'
+    )),
+    reason TEXT NOT NULL DEFAULT '',
+    -- The worker's last message when the stop was asked for. What comes after it
+    -- was sent in knowledge of the stop.
+    message_seq INTEGER NOT NULL CHECK (message_seq >= 0),
+    requested_at TEXT NOT NULL CHECK (requested_at != ''),
+    PRIMARY KEY (worker_job_id, id)
+) STRICT, WITHOUT ROWID;
+CREATE TRIGGER worker_stops_immutable BEFORE UPDATE ON worker_stops
+BEGIN SELECT RAISE(ABORT, 'a recorded stop is immutable'); END;
 
 -- How each result was handled. Accounting and the fate of its changes are
 -- separate: accounting lands nothing, and shelved changes may still land or
@@ -6100,16 +6128,19 @@ BEGIN
     WHERE id = NEW.session_id;
 END;
 
-CREATE TRIGGER worker_parent_gen_workers_update AFTER UPDATE OF closed_at, child_session_id, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator ON workers
+CREATE TRIGGER worker_parent_gen_workers_update AFTER UPDATE OF closed_at, child_session_id, results_ahead ON workers
 WHEN OLD.closed_at IS NOT NEW.closed_at
   OR OLD.child_session_id IS NOT NEW.child_session_id
   OR OLD.results_ahead IS NOT NEW.results_ahead
-  OR OLD.stop_requested_at IS NOT NEW.stop_requested_at
-  OR OLD.stop_requested_seq IS NOT NEW.stop_requested_seq
-  OR OLD.stopped_by_coordinator IS NOT NEW.stopped_by_coordinator
 BEGIN
     UPDATE sessions SET worker_generation = worker_generation + 1
     WHERE id = NEW.session_id;
+END;
+
+CREATE TRIGGER worker_parent_gen_stops_insert AFTER INSERT ON worker_stops
+BEGIN
+    UPDATE sessions SET worker_generation = worker_generation + 1
+    WHERE id = (SELECT j.parent_session_id FROM worker_jobs j WHERE j.id = NEW.worker_job_id);
 END;
 
 CREATE TRIGGER worker_parent_gen_rounds_insert AFTER INSERT ON worker_rounds
@@ -6802,3 +6833,38 @@ CREATE TABLE worker_result_presentations (
     CHECK ((notice_id != '') != (lease_id != ''))
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX idx_worker_result_presentations_output ON worker_result_presentations(output_id);
+
+CREATE TABLE IF NOT EXISTS process_runs (
+    handle TEXT NOT NULL CHECK (handle != ''),
+    attempt INTEGER NOT NULL CHECK (attempt >= 1),
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    incarnation TEXT NOT NULL CHECK (incarnation != ''),
+    mode TEXT NOT NULL CHECK (mode IN (
+        -- values:internal/bgprocess.JobMode
+        'awaited', 'background'
+    )),
+    command TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    outcome TEXT CHECK (outcome IN (
+        -- values:internal/processruns.Outcome
+        'succeeded', 'failed', 'canceled', 'lost'
+    )),
+    sub_state TEXT CHECK (sub_state IN (
+        -- values:internal/processruns.SubState
+        'exited', 'stopped', 'unavailable', 'lost'
+    )),
+    reason TEXT CHECK (reason != ''),
+    failure TEXT CHECK (failure != ''),
+    exit_code INTEGER,
+    signal TEXT CHECK (signal != ''),
+    refusals INTEGER CHECK (refusals >= 0),
+    PRIMARY KEY (handle, attempt),
+    CHECK ((outcome IS NULL) = (sub_state IS NULL)),
+    CHECK (outcome IS NOT NULL OR (reason IS NULL AND failure IS NULL AND exit_code IS NULL AND signal IS NULL)),
+    -- Nobody saw a lost run end.
+    CHECK ((ended_at IS NOT NULL) = (outcome IS NOT NULL AND outcome != 'lost')),
+    CHECK (refusals IS NULL OR ended_at IS NOT NULL)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_process_runs_session ON process_runs(session_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_process_runs_open ON process_runs(incarnation) WHERE outcome IS NULL;

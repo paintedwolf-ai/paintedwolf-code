@@ -1,13 +1,14 @@
 package fileoutline
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/filekind"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/odvcencio/gotreesitter"
 )
 
 // Symbol is one structural entry with a 1-based line number.
@@ -41,7 +43,7 @@ type Result struct {
 	Errors       []SyntaxDiagnostic   `json:"errors,omitempty"`
 	ParseFailure *tsparse.Failure     `json:"parse_failure,omitempty"`
 	Diagnostics  *repomap.Diagnostics `json:"diagnostics,omitempty"`
-	// Definitions retain source spans for internal consumers.
+	// Definitions carry source spans for callers in the process, not the wire.
 	Definitions []repomap.DefinitionSpan `json:"-"`
 }
 
@@ -153,11 +155,17 @@ func analyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 	if hint == "" {
 		hint = strings.TrimSpace(filenameHint)
 	}
-	tags := repomap.TagsFromBytes(ctx, hint, src)
+	tags, tree := repomap.TagsFromBytesWithGrammar(ctx, hint, src, detectRes.Grammar)
+	if tree != nil {
+		defer tree.Release()
+	}
 	// Direct document analysis exceeds the repository-map size cap.
 	if tags.Skip.Oversized != 0 && detectRes.Grammar != nil {
 		var err error
-		tags.Definitions, tags.Language, _, err = repomap.DefinitionSpans(ctx, detectRes.Grammar.Name, hint, src)
+		tags.Definitions, tags.Language, _, tree, err = repomap.DefinitionSpansWithTree(ctx, detectRes.Grammar.Name, hint, src)
+		if tree != nil {
+			defer tree.Release()
+		}
 		if errors.Is(err, repomap.ErrDefinitionIncomplete) {
 			tags.Skip.ParseIncomplete++
 		} else if err != nil {
@@ -165,7 +173,7 @@ func analyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 		}
 		errors.As(err, &tags.Failure)
 	}
-	fillFromTags(ctx, &res, text, src, tags)
+	fillFromTags(ctx, &res, text, src, tags, tree)
 	if isConfigLanguage(res.Language, base) {
 		enrichConfigOutline(&res, text)
 	}
@@ -173,7 +181,7 @@ func analyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 }
 
 // fillFromTags projects parse health and symbols.
-func fillFromTags(ctx context.Context, res *Result, text string, src []byte, outcome repomap.FileTagOutcome) {
+func fillFromTags(ctx context.Context, res *Result, text string, src []byte, outcome repomap.FileTagOutcome, tree *gotreesitter.Tree) {
 	res.Language = outcome.Language
 	res.ParseFailure = outcome.Failure
 	res.Definitions = append([]repomap.DefinitionSpan(nil), outcome.Definitions...)
@@ -187,7 +195,7 @@ func fillFromTags(ctx context.Context, res *Result, text string, src []byte, out
 	}
 	// Empty language means parse health is unknown.
 	if outcome.Language != "" && outcome.Failure == nil {
-		report := syntaxhealth.Analyze(ctx, outcome.Language, "", src, tsparse.Analysis)
+		report := syntaxhealth.AnalyzeWithTree(ctx, outcome.Language, "", src, tsparse.Analysis, tree)
 		if report.Failure != nil {
 			res.ParseFailure = report.Failure
 		}
@@ -240,13 +248,14 @@ func mergeSymbols(primary, extra []Symbol) []Symbol {
 		}
 		out = append(out, s)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Line != out[j].Line {
-			return out[i].Line < out[j].Line
-		}
-		return out[i].Name < out[j].Name
-	})
+	sortSymbols(out)
 	return out
+}
+
+func sortSymbols(symbols []Symbol) {
+	slices.SortFunc(symbols, func(a, b Symbol) int {
+		return cmp.Or(cmp.Compare(a.Line, b.Line), cmp.Compare(a.Name, b.Name))
+	})
 }
 
 func regexSymbols(text string) []Symbol {
@@ -275,11 +284,6 @@ func regexSymbols(text string) []Symbol {
 			out = append(out, Symbol{Kind: pat.kind, Name: name, Line: i + 1})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Line != out[j].Line {
-			return out[i].Line < out[j].Line
-		}
-		return out[i].Name < out[j].Name
-	})
+	sortSymbols(out)
 	return out
 }

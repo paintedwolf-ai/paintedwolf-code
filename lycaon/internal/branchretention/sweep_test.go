@@ -71,7 +71,7 @@ func TestSweepReclaimsIdleThenBudgetOldestFirst(t *testing.T) {
 		},
 		Evict: func(ctx context.Context, root string) error {
 			evicted = append(evicted, filepath.Base(root))
-			return workspace.EvictJobTree(ctx, root)
+			return workspace.EvictJobTree(ctx, root, nil)
 		},
 		Now: func() time.Time { return now },
 	}
@@ -89,12 +89,12 @@ func TestSweepReclaimsIdleThenBudgetOldestFirst(t *testing.T) {
 		t.Fatalf("evicted = %v want idle-sealed then fresh-old", evicted)
 	}
 	for _, kept := range []string{"idle-unsealed", "fresh-new"} {
-		if !workspace.BranchTreePresent(paths[kept]) {
+		if present, err := workspace.BranchTreePresent(paths[kept]); err != nil || !present {
 			t.Fatalf("%s should have been kept", kept)
 		}
 	}
 	for _, gone := range []string{"idle-sealed", "fresh-old"} {
-		if workspace.BranchTreePresent(paths[gone]) {
+		if present, err := workspace.BranchTreePresent(paths[gone]); err != nil || present {
 			t.Fatalf("%s should have been reclaimed", gone)
 		}
 	}
@@ -114,12 +114,16 @@ func TestSweepSkipsLeasedTrees(t *testing.T) {
 		Jobs: func(context.Context) (map[string]JobState, error) {
 			return map[string]JobState{"held": {Sealed: true}}, nil
 		},
-		Evict: workspace.EvictJobTree,
-		Now:   func() time.Time { return now },
+		Evict: func(ctx context.Context, root string) error {
+			return workspace.EvictJobTree(ctx, root, nil)
+		},
+		Now: func() time.Time { return now },
 	}
 	report, err := Sweep(context.Background(), deps, Config{IdleAge: time.Hour, BudgetBytes: 1, SweepInterval: time.Hour})
 	testutil.FailErr(t, "sweep", err)
-	if report.Skipped != 1 || report.EvictedIdle != 0 || !workspace.BranchTreePresent(paths["held"]) {
+	present, err := workspace.BranchTreePresent(paths["held"])
+	testutil.FailErr(t, "find the held tree", err)
+	if report.Skipped != 1 || report.EvictedIdle != 0 || !present {
 		t.Fatalf("report = %+v", report)
 	}
 }

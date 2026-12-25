@@ -129,7 +129,8 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 	reg.Authority.Roots[0] = root
 	reg.Owner.SessionID = "child-prod-1"
 	checkSource(reg, watch.AuthorityReasonJobMismatch)
-	b.workerRuntime.Queue = worker.NewSQLServices(database, 1).Queue
+	services := worker.NewSQLServices(database, 1)
+	b.workerRuntime.Queue, b.workerRuntime.Tasks = services.Queue, services.Tasks
 	reg.Owner.Kind = watch.OwnerJob
 	reg.Owner.WorkerJobID = "job-p1"
 	checkSource(reg, watch.AuthorityReasonJobUnavailable)
@@ -156,6 +157,14 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 		t.Fatalf("watch must probe the worker tree: %+v", reg.Authority)
 	}
 	checkSource(reg, "")
+	layoutFile := filepath.Join(enginepaths.MetaDirForBranchRoot(branch), "state.json")
+	testutil.FailErr(t, "damage the worker roots", os.WriteFile(layoutFile, []byte("damaged"), 0o600))
+	if ok, _, err := checkWatchAuthority(b, t.Context(), reg); ok || !errors.Is(err, watch.ErrSourceUnchecked) {
+		t.Fatalf("damaged worker roots = (%v, %v), want a source that cannot be checked", ok, err)
+	}
+	commandEnds := reg
+	commandEnds.Conditions = []awaitstore.Condition{{Kind: watch.ConditionProcessDone}}
+	checkSource(commandEnds, "")
 	otherPath := t.TempDir()
 	otherID := testdbseed.InsertProjectRoot(t, database, parent.ProjectID, otherPath)
 	setLayout(otherID, otherPath)
@@ -180,10 +189,6 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 		t.Fatalf("coordinator watch state = %+v", snap)
 	}
 	assertWorkerWatchSettlement(t, b, ws, parent.ID)
-	gotParent, _, gotJob := resolveChildWorkerIdentity(b, t.Context(), "child-prod-1")
-	if gotParent != parent.ID || gotJob != "job-p1" {
-		t.Fatalf("resolveChildWorkerIdentity = (%q, %q), want (%q, job-p1)", gotParent, gotJob, parent.ID)
-	}
 }
 
 // Registration before or after terminal delivery observes the same watch outcome.
@@ -217,8 +222,8 @@ func assertWorkerWatchSettlement(t *testing.T, b *serveBuilder, ws *watch.Store,
 			}
 			continue
 		}
-		if !bridge.OnWorkerWatchTerminal(t.Context(), sessionID, job, string(status), "done") {
-			t.Fatalf("terminal delivery for %s did not match", status)
+		if told, err := bridge.OnWorkerWatchTerminal(t.Context(), sessionID, job, string(status), "done"); err != nil || !told {
+			t.Fatalf("terminal delivery for %s: told=%t err=%v", status, told, err)
 		}
 		before, err := ws.Inspect(t.Context(), owner, live.Handle)
 		testutil.FailErr(t, "inspect live watch", err)
@@ -302,13 +307,13 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 
 	mgr := b.sessions.Manager
 	mgr.Coordinator.Workers.OnWatchTerminal(t.Context(), parent.ID, "job-1")
-	mgr.Coordinator.Workers.OnWatchRunning(t.Context(), parent.ID, "job-1", "fixer", "notice", "notice", "occ-1", "working")
-	_ = mgr.Coordinator.Scans.OnWatchScanFinished(t.Context(), parent.ID, api.CodeScan{
+	mgr.Coordinator.Workers.OnWatchRunning(t.Context(), parent.ID, "job-1", "notice", "notice", "occ-1", "working")
+	testutil.FailErr(t, "finish the scan", mgr.Coordinator.Scans.OnWatchScanFinished(t.Context(), parent.ID, api.CodeScan{
 		ID:            "scan-1",
 		Status:        api.CodeScanStatusComplete,
 		Categories:    []api.ScanCategory{"security", "quality"},
 		FindingsCount: 1,
-	})
+	}))
 	testutil.FailErr(t, "settle canceled job-1", b.workerRuntime.Cancel.OnJobSettled(t.Context(), "child-bridge-1", "job-1"))
 
 	bridge := &worker.SessionOutcomeBridge{}
@@ -327,13 +332,15 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 	})
 	testutil.FailErr(t, "register unknown status watch", err)
 	for _, st := range []string{"complete", "failed", "needs_decision", "held"} {
-		_ = bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-"+st, st, "done")
+		_, err := bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-"+st, st, "done")
+		testutil.FailErr(t, "tell the end of job-"+st, err)
 	}
-	if bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-unknown", "future_unknown", "done") {
-		t.Fatal("unknown summary status must be rejected")
+	if told, err := bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-unknown", "future_unknown", "done"); told || err != nil {
+		t.Fatalf("an unknown summary status was told=%t err=%v", told, err)
 	}
 
-	_ = bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-failed", "failed", "done")
+	_, err = bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-failed", "failed", "done")
+	testutil.FailErr(t, "tell the end of job-failed again", err)
 	probe.expectMatch(t, failure, "worker_failed")
 	probe.expectMatch(t, held, "next_worker_done")
 	if insp, err := ws.Inspect(t.Context(), probe.owner, unknown.Handle); err != nil || insp.LatestMatch != nil {
@@ -471,36 +478,12 @@ func TestWorkerWatchesClassifyEveryStatusAlikeLiveAndOnReplay(t *testing.T) {
 		}
 		live := "live-" + string(status)
 		receipt := register(live)
-		_ = bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, live, string(status), "done")
+		_, err = bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, live, string(status), "done")
+		testutil.FailErr(t, "tell the end of "+live, err)
 		if got := outcome(receipt); replayed == "" || got != replayed {
 			t.Errorf("%s: replay outcome %q, live outcome %q", status, replayed, got)
 		}
 	}
-}
-
-type generatedWatchBridgeResults struct {
-	tasks map[string]workeroutcomes.SummaryInput
-}
-
-func (g *generatedWatchBridgeResults) TaskByID(jobID string) (workeroutcomes.SummaryInput, bool) {
-	task, ok := g.tasks[jobID]
-	return task, ok
-}
-
-func (*generatedWatchBridgeResults) ProjectResult(_ context.Context, _ workeroutcomes.SummaryInput, result api.WorkerResult) (string, error) {
-	return result.Status, nil
-}
-
-func (*generatedWatchBridgeResults) ProjectFailure(context.Context, workeroutcomes.SummaryInput, error) error {
-	return nil
-}
-
-func (*generatedWatchBridgeResults) RecordTerminalProof(context.Context, string, string, string) error {
-	return nil
-}
-
-func (*generatedWatchBridgeResults) EnvelopeForTerminal(context.Context, string, string) anchor.Envelope {
-	return anchor.Envelope{}
 }
 
 // I29: Over generated histories of parts, completions, refusals, failures, and
@@ -544,7 +527,7 @@ func TestNextWorkerDoneWatchMatchesBeforeOrAfterAcrossGeneratedHistories(t *test
 	}
 	wireWatchProducers(b, ws)
 
-	results := &generatedWatchBridgeResults{tasks: map[string]workeroutcomes.SummaryInput{}}
+	results := stubAppWatchResultProjection{tasks: map[string]workeroutcomes.SummaryInput{}}
 	bridge := &worker.SessionOutcomeBridge{Results: results}
 	bindWorkerOutcomeWatches(b, bridge)
 
@@ -565,7 +548,7 @@ func runGeneratedWatchHistory(
 	q *db.Queries,
 	ws *watch.Store,
 	clock *testutil.FakeClock,
-	results *generatedWatchBridgeResults,
+	results stubAppWatchResultProjection,
 	bridge *worker.SessionOutcomeBridge,
 	refusals []api.WorkerRoundNextRefused,
 	seed int64,
@@ -931,9 +914,9 @@ type stubAppWatchResultProjection struct {
 	tasks map[string]workeroutcomes.SummaryInput
 }
 
-func (s stubAppWatchResultProjection) TaskByID(jobID string) (workeroutcomes.SummaryInput, bool) {
+func (s stubAppWatchResultProjection) TaskByID(_ context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
 	task, ok := s.tasks[jobID]
-	return task, ok
+	return task, ok, nil
 }
 
 func (s stubAppWatchResultProjection) ProjectResult(_ context.Context, _ workeroutcomes.SummaryInput, r api.WorkerResult) (string, error) {

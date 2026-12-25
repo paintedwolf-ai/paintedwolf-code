@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/pkg/api"
@@ -31,13 +32,13 @@ func QuerySessionWorkerRoundRows(ctx context.Context, sqlDB RoundQuerier, sessio
 	rows, err := sqlDB.QueryContext(ctx,
 		`SELECT j.id,
 		        COALESCE(j.child_session_id, ''),
+		        COALESCE(j.agent_type, ''),
 		        j.status,
 		        COALESCE(j.merge_status, ''),
 		        COALESCE(j.result_json, ''),
 		        COALESCE(r.worker_id, ''),
 		        COALESCE(w.name, ''),
 		        COALESCE(w.closed_at, ''),
-		        COALESCE(w.stop_requested_at, ''),
 		        COALESCE(r.ordinal, 0),
 		        COALESCE(r.settled_at, ''),
 		        COALESCE(r.checkpoint_id, ''),
@@ -61,16 +62,16 @@ func QuerySessionWorkerRoundRows(ctx context.Context, sqlDB RoundQuerier, sessio
 	var out []SessionWorkerRoundRow
 	for rows.Next() {
 		var (
-			id, child, status, mergeStatus, resultJSON string
-			workerRecordID, workerName                 string
-			closedAt, stopRequestedAt                  string
-			ordinal, nextRound                         int
-			settledAt, checkpointID, nextRefused       string
-			resultID, accountedAt, changeState         string
+			id, child, agentType, status, mergeStatus, resultJSON string
+			workerRecordID, workerName                            string
+			closedAt                                              string
+			ordinal, nextRound                                    int
+			settledAt, checkpointID, nextRefused                  string
+			resultID, accountedAt, changeState                    string
 		)
 		if err := rows.Scan(
-			&id, &child, &status, &mergeStatus, &resultJSON,
-			&workerRecordID, &workerName, &closedAt, &stopRequestedAt,
+			&id, &child, &agentType, &status, &mergeStatus, &resultJSON,
+			&workerRecordID, &workerName, &closedAt,
 			&ordinal, &settledAt, &checkpointID, &nextRound, &nextRefused,
 			&resultID, &accountedAt, &changeState,
 		); err != nil {
@@ -78,9 +79,9 @@ func QuerySessionWorkerRoundRows(ctx context.Context, sqlDB RoundQuerier, sessio
 		}
 		var parsedResult *api.WorkerResult
 		if strings.TrimSpace(resultJSON) != "" {
-			var res api.WorkerResult
-			if json.Unmarshal([]byte(resultJSON), &res) == nil {
-				parsedResult = &res
+			parsedResult = &api.WorkerResult{}
+			if err := json.Unmarshal([]byte(resultJSON), parsedResult); err != nil {
+				return nil, fmt.Errorf("%w: decode the result of worker job %s: %w", ErrResultStandingUnknown, id, err)
 			}
 		}
 		jobStatus := api.WorkerStatus(strings.TrimSpace(status))
@@ -90,9 +91,9 @@ func QuerySessionWorkerRoundRows(ctx context.Context, sqlDB RoundQuerier, sessio
 				WorkerRecordID:    strings.TrimSpace(workerRecordID),
 				WorkerHandle:      strings.TrimSpace(workerName),
 				WorkerClosed:      strings.TrimSpace(closedAt) != "",
-				StopRequested:     strings.TrimSpace(stopRequestedAt) != "",
 				JobID:             strings.TrimSpace(id),
 				Round:             ordinal,
+				AgentType:         strings.TrimSpace(agentType),
 				Settled:           strings.TrimSpace(settledAt) != "",
 				JobStatus:         jobStatus,
 				ResultID:          strings.TrimSpace(resultID),

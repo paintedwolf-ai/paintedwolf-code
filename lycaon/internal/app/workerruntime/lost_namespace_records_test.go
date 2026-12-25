@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // A view's working log records every namespace change as it happens, so settling a view that was
@@ -65,15 +66,19 @@ func TestSettlingAnUnreleasedViewReportsTheScopeItsWorkingLogNames(t *testing.T)
 			t.Fatalf("record %+v", report.Interrupted)
 		}
 	})
-	t.Run("a_released_view_reports_nothing", func(t *testing.T) {
+	t.Run("a_released_view_reports_no_interruption", func(t *testing.T) {
 		f := newEngineFixture(t)
 		task := f.claimMountedWorker()
 		view := f.liveView(task.WorkspaceRoot)
 		mutate(t, view, "checkpoint-A\n")
 		f.publish(task, view, "cp-A")
 		testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
-		if records, err := f.engine.Recovery.ListInterruptedRecords(task.ID); err != nil || len(records) != 0 {
-			t.Fatalf("records %+v err=%v", records, err)
+		records, err := f.engine.Recovery.ListInterruptedRecords(task.ID)
+		testutil.FailErr(t, "interrupted records", err)
+		// The stopped round's own result holds the checkpoint until somebody decides on it.
+		got, _ := f.engine.Tasks.Get(task.ID)
+		if len(records) != 0 || got.MergeStatus != api.WorkerMergeStatusPending {
+			t.Fatalf("the round is %+v, records %+v", got, records)
 		}
 	})
 }

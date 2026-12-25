@@ -263,7 +263,7 @@ func TestEvictDisposableWorkingMaterialAndGarbageCollection(t *testing.T) {
 
 	// Write unsealed mutation: EvictDisposableWorkingMaterial must refuse.
 	_, _ = view.Core.WriteFile(qpApp, []byte("package main // evict-v2-unsealed\n"), 0o644)
-	if _, err := fx.coord.EvictDisposableWorkingMaterial(ctx, "worker-evict", view.ViewID, view.BackingDir); !errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
+	if _, err := fx.coord.EvictDisposableWorkingMaterial(ctx, "worker-evict", view.ViewID, view.BackingDir, nil); !errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
 		t.Fatalf("expected ErrEvictUnsealedWorkRefused for unsealed mutation, got %v", err)
 	}
 
@@ -273,7 +273,7 @@ func TestEvictDisposableWorkingMaterialAndGarbageCollection(t *testing.T) {
 	}
 	_ = fx.coord.RecordTransition("worker-evict", view.ViewID, recovery.PhasePublication, recovery.StateCommitted, "cp-evict-2", "publish", nil, false)
 
-	evRep, err := fx.coord.EvictDisposableWorkingMaterial(ctx, "worker-evict", view.ViewID, view.BackingDir)
+	evRep, err := fx.coord.EvictDisposableWorkingMaterial(ctx, "worker-evict", view.ViewID, view.BackingDir, nil)
 	if err != nil || evRep.ReclaimedBytes <= 0 {
 		t.Fatalf("expected EvictDisposableWorkingMaterial to reclaim bytes, got %+v err=%v", evRep, err)
 	}

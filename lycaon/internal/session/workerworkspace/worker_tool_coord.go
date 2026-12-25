@@ -30,6 +30,9 @@ func (m *Service) SetCalls(cm call.CallManager) {
 // ErrTaskUnavailable stops a worker whose confinement could not be established.
 var ErrTaskUnavailable = errors.New("worker task unavailable")
 
+// ErrTaskUnread stops an attempt whose task or record could not be read. Another attempt reads it again.
+var ErrTaskUnread = errors.New("worker task could not be read")
+
 // Enrich binds child-session worker state.
 func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.ToolContext) (tools.ToolContext, error) {
 	if !sess.IsWorkerChild() {
@@ -51,19 +54,20 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	}
 	task, found, err := m.tasks.ReadTask(ctx, jobID)
 	if err != nil {
-		return tctx, fmt.Errorf("%w: %w", ErrTaskUnavailable, err)
+		return tctx, fmt.Errorf("%w: %w", ErrTaskUnread, err)
 	}
 	if !found || task == nil {
 		return tctx, fmt.Errorf("%w: job not found", ErrTaskUnavailable)
 	}
 	// A write worker claims its branch; a reviewer its view of the subject.
+	unclaimed := strings.TrimSpace(task.WorkspaceRoot) == ""
 	ownWorkspace := task.EffectiveScope().IsWrite()
-	if !ownWorkspace && m.branches != nil {
+	if unclaimed && !ownWorkspace && m.branches != nil {
 		if ownWorkspace, err = m.branches.ReviewsWorker(ctx, task); err != nil {
-			return tctx, fmt.Errorf("%w: %w", ErrTaskUnavailable, err)
+			return tctx, fmt.Errorf("%w: %w", ErrTaskUnread, err)
 		}
 	}
-	if strings.TrimSpace(task.WorkspaceRoot) == "" && ownWorkspace {
+	if unclaimed && ownWorkspace {
 		if m.branches == nil {
 			return tctx, fmt.Errorf("worker branch claim not available")
 		}
@@ -78,6 +82,21 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	}
 	tctx.Source.ReadOnly = tctx.Source.ReadOnly || !task.EffectiveScope().IsWrite()
 	tctx.Identity.WorkerJobID = task.ID
+	tctx.Identity.WorkerRecordID = strings.TrimSpace(task.WorkerRecordID)
+	tctx.Identity.WorkerLegID = strings.TrimSpace(task.LegID)
+	// SandboxID is left empty until an actual isolation-owner binding supplies it;
+	// task.RunnerID selects an execution runner and does not establish distinct sandbox ownership.
+	if m.reviewAssignments != nil {
+		binding, err := m.reviewAssignments.ReviewBinding(ctx, task.ID)
+		if err != nil {
+			return tctx, fmt.Errorf("review assignment lookup: %w", err)
+		}
+		if binding != nil {
+			if aid := strings.TrimSpace(binding.ID); aid != "" {
+				tctx.Host.ReviewAssignments = map[string]bool{aid: true}
+			}
+		}
+	}
 	// A worker addresses its own workspace only once it has a private branch;
 	// a read-scoped worker reads the project tree and its open documents.
 	tctx.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
@@ -192,7 +211,11 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 		return nil
 	}
 	if m.tasks != nil {
-		if task, ok := m.tasks.Get(tctx.Identity.WorkerJobID); ok && task != nil {
+		task, ok, err := m.tasks.ReadTask(ctx, tctx.Identity.WorkerJobID)
+		if err != nil {
+			return fmt.Errorf("read worker job scope: %w", err)
+		}
+		if ok {
 			if scope := task.EffectiveScope(); !scope.IsWrite() {
 				return &toolrejection.ToolReject{
 					Code: policycode.TaskScopeReadMutationDenied,

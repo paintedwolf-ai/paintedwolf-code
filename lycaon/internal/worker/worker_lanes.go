@@ -37,7 +37,11 @@ func (l *WorkerLanes) round(ctx context.Context, jobID string) (workerrecords.Ro
 	if l == nil || l.Records == nil || l.Lanes == nil {
 		return workerrecords.Round{}, false, nil
 	}
-	return l.Records.RoundByJob(ctx, jobID)
+	round, ok, err := l.Records.RoundByJob(ctx, jobID)
+	if err != nil {
+		return round, false, fmt.Errorf("%w: round of %s: %w", ErrWorkerBranchUnread, jobID, err)
+	}
+	return round, ok, nil
 }
 
 // Prepare readies the lane a round's job runs in. ok is false for a job that
@@ -61,7 +65,7 @@ func (l *WorkerLanes) Prepare(ctx context.Context, task *api.WorkerTask, roots [
 		return "", true, err
 	}
 	binding, err := l.Lanes.Admit(ctx, workerlane.Request{
-		Actor: actor, Op: workerrecords.Op{ID: "lane:" + task.ID}, WorkerID: round.WorkerID, Facts: facts,
+		Actor: actor, Op: workerrecords.Op{ID: "lane:" + task.ID}, ProjectID: task.ProjectID, WorkerID: round.WorkerID, Facts: facts,
 		Roots: roots, ActiveRootID: strings.TrimSpace(task.WorkspaceRootID),
 	})
 	if err != nil {
@@ -97,7 +101,7 @@ func (l *WorkerLanes) Refresh(ctx context.Context, task *api.WorkerTask, roots [
 		ctx = workspace.WithWorkspaceProject(ctx, pid)
 	}
 	_, refreshed, err := l.Lanes.RefreshIdle(ctx, workerlane.Request{
-		Actor: actor, Op: workerrecords.Op{ID: "refresh:" + task.ID}, WorkerID: round.WorkerID, Facts: facts,
+		Actor: actor, Op: workerrecords.Op{ID: "refresh:" + task.ID}, ProjectID: task.ProjectID, WorkerID: round.WorkerID, Facts: facts,
 		Roots: roots, ActiveRootID: strings.TrimSpace(task.WorkspaceRootID),
 	})
 	return refreshed, err

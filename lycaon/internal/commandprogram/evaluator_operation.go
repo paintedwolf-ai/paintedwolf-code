@@ -50,7 +50,7 @@ func (o *evaluatorOperation) invokeHost(ctx context.Context) (signal, error) {
 	if err != nil {
 		return signal{}, err
 	}
-	request := OperationRequest{Invocation: child.inv, Statement: s, OperationID: name, Argv: fields, StreamPreparation: f.io}
+	request := OperationRequest{Invocation: child.inv, Statement: s, OperationID: name, Argv: fields, StreamPreparation: f.streamsFor(s)}
 	var sig signal
 	result, err := f.state.dispatch.InvokeEvaluator(ctx, request, f.io.streams, func(ctx context.Context, streams Streams) (toolcontract.ProducerResult, error) {
 		g := *f
@@ -88,12 +88,12 @@ func (o *evaluatorOperation) execute(ctx context.Context, f *frame) (signal, err
 	name := fields[0].Value
 	if len(assigns) > 0 {
 		g := *f
-		g.prefix = make(map[string]string, len(f.prefix)+len(assigns))
+		g.prefix = make(map[string]scalarAssignment, len(f.prefix)+len(assigns))
 		for name, value := range f.prefix {
 			g.prefix[name] = value
 		}
 		for _, a := range assigns {
-			g.prefix[a.name] = a.value
+			g.prefix[a.name] = a.scalar()
 		}
 		f = &g
 	}

@@ -13,27 +13,15 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// CancelMode selects whether a worker receives a closeout report opportunity.
-type CancelMode int
-
-const (
-	// CancelGraceful stops the tool loop and runs worker cancellation closeout.
-	CancelGraceful CancelMode = iota
-	// CancelImmediate aborts in-flight execution with a host-only envelope (stop button / shutdown).
-	CancelImmediate
-)
-
 // CancelService cancels coordinator-spawned workers and returns a change report.
-type CancelRegistration interface {
-	Register(string, string, string) error
-}
 type CancelService struct {
-	Graceful      CancelRegistration
 	Cancellations WorkerCancellationProjection
 	Queue         WorkerQueue
+	Tasks         WorkerTasks
 	Events        TerminalNotice
 	Reports       ChangeReportDeps
 	Reject        *guidance.StaticRejectFormatter
@@ -46,36 +34,47 @@ type CancelService struct {
 // no model call.
 func (s *CancelService) CancelJob(ctx context.Context, jobID, reason string) (api.WorkerCancelResult, error) {
 	jobID = strings.TrimSpace(jobID)
-	if s == nil || s.Queue == nil {
+	if s == nil || s.Queue == nil || s.Tasks == nil {
 		return api.WorkerCancelResult{}, fmt.Errorf("worker cancel not configured")
 	}
-	task, ok := s.Queue.Get(jobID)
+	task, ok, err := s.Tasks.ReadTask(context.WithoutCancel(ctx), jobID)
+	if err != nil {
+		return api.WorkerCancelResult{}, err
+	}
 	if !ok {
 		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelNotFound, map[string]any{"job_id": jobID})
 	}
-	return s.cancelTask(ctx, task, strings.TrimSpace(task.ParentSessionID), reason, CancelImmediate)
+	stop := workerrecords.NewStop(workerrecords.StopByPerson, reason)
+	if _, err := s.Queue.RequestCancellation(ctx, jobID, stop); err != nil {
+		return api.WorkerCancelResult{}, err
+	}
+	return s.cancelTask(ctx, task, strings.TrimSpace(task.ParentSessionID), stop)
 }
 
-// CancelForSession cancels jobID when it belongs to sessionID (coordinator worker_cancel tool).
+// CancelForSession cancels jobID when it belongs to sessionID. A running worker
+// closes out itself for the stop its records hold; any other is canceled here.
 func (s *CancelService) CancelForSession(ctx context.Context, sessionID, jobID, reason string) (api.WorkerCancelResult, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	jobID = strings.TrimSpace(jobID)
-	if s == nil || s.Queue == nil {
+	if s == nil || s.Queue == nil || s.Tasks == nil {
 		return api.WorkerCancelResult{}, fmt.Errorf("worker cancel not configured")
 	}
-	task, ok := s.Queue.Get(jobID)
+	task, ok, err := s.Tasks.ReadTask(context.WithoutCancel(ctx), jobID)
+	if err != nil {
+		return api.WorkerCancelResult{}, err
+	}
 	if !ok {
 		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelNotFound, map[string]any{"job_id": jobID})
 	}
 	if strings.TrimSpace(task.ParentSessionID) != sessionID {
 		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelSessionMismatch, map[string]any{"job_id": jobID})
 	}
-	return s.cancelTask(ctx, task, sessionID, reason, CancelGraceful)
+	return s.cancelTask(ctx, task, sessionID, workerrecords.NewStop(workerrecords.StopByCoordinator, reason))
 }
 
 // AbortWorkersForRoot immediately aborts in-flight jobs whose sandbox includes rootID.
 func (s *CancelService) AbortWorkersForRoot(ctx context.Context, projectID, rootID string, projectRoots []projectroot.RootRef, reason string) error {
-	if s == nil || s.Queue == nil {
+	if s == nil || s.Queue == nil || s.Tasks == nil {
 		return nil
 	}
 	projectID = strings.TrimSpace(projectID)
@@ -89,7 +88,7 @@ func (s *CancelService) AbortWorkersForRoot(ctx context.Context, projectID, root
 	}
 	fenceCtx, cancel := cancellationFenceContext(ctx)
 	defer cancel()
-	tasks, err := s.Queue.List(fenceCtx, projectID,
+	tasks, err := s.Tasks.List(fenceCtx, projectID,
 		api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld)
 	if err != nil {
 		return err
@@ -105,7 +104,7 @@ func (s *CancelService) AbortWorkersForRoot(ctx context.Context, projectID, root
 
 // AbortAllWorkers immediately aborts every active job, including parked waits (session stop / shutdown).
 func (s *CancelService) AbortAllWorkers(ctx context.Context, sessionID, projectID, reason string) error {
-	if s == nil || s.Queue == nil {
+	if s == nil || s.Queue == nil || s.Tasks == nil {
 		return nil
 	}
 	sessionID = strings.TrimSpace(sessionID)
@@ -115,7 +114,7 @@ func (s *CancelService) AbortAllWorkers(ctx context.Context, sessionID, projectI
 	}
 	fenceCtx, cancel := cancellationFenceContext(ctx)
 	defer cancel()
-	tasks, err := s.Queue.ListBySession(
+	tasks, err := s.Tasks.ListBySession(
 		fenceCtx,
 		projectID,
 		sessionID,
@@ -131,9 +130,10 @@ func (s *CancelService) AbortAllWorkers(ctx context.Context, sessionID, projectI
 }
 
 func (s *CancelService) abortTasks(ctx context.Context, tasks []api.WorkerTask, reason string) error {
-	cancelErr := requestWorkerCancellations(ctx, s.Queue, tasks)
+	stop := workerrecords.NewStop(workerrecords.StopByPerson, reason)
+	cancelErr := requestWorkerCancellations(ctx, s.Queue, tasks, stop)
 	for _, task := range tasks {
-		if _, err := s.cancelTask(ctx, &task, strings.TrimSpace(task.ParentSessionID), reason, CancelImmediate); err != nil {
+		if _, err := s.cancelTask(ctx, &task, strings.TrimSpace(task.ParentSessionID), stop); err != nil {
 			var reject *toolrejection.ToolReject
 			if errors.As(err, &reject) && reject.Code == policycode.WorkerCancelTerminal {
 				continue
@@ -144,21 +144,21 @@ func (s *CancelService) abortTasks(ctx context.Context, tasks []api.WorkerTask, 
 	return cancelErr
 }
 
-// requestWorkerCancellations fences the whole batch before waiting for any one
-// worker to exit.
-func requestWorkerCancellations(ctx context.Context, queue WorkerQueue, tasks []api.WorkerTask) error {
+// requestWorkerCancellations records one stop for the whole batch and fences it
+// before waiting for any one worker to exit.
+func requestWorkerCancellations(ctx context.Context, queue WorkerQueue, tasks []api.WorkerTask, stop workerrecords.Stop) error {
 	fenceCtx, cancel := cancellationFenceContext(ctx)
 	defer cancel()
 	var errs []error
 	for _, task := range tasks {
-		if _, err := queue.RequestCancellation(fenceCtx, task.ID); err != nil {
+		if _, err := queue.RequestCancellation(fenceCtx, task.ID, stop); err != nil {
 			errs = append(errs, fmt.Errorf("fence worker %s cancellation: %w", task.ID, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func (s *CancelService) cancelTask(ctx context.Context, task *api.WorkerTask, sessionID, reason string, mode CancelMode) (api.WorkerCancelResult, error) {
+func (s *CancelService) cancelTask(ctx context.Context, task *api.WorkerTask, sessionID string, stop workerrecords.Stop) (api.WorkerCancelResult, error) {
 	if task == nil {
 		return api.WorkerCancelResult{}, fmt.Errorf("task required")
 	}
@@ -170,34 +170,24 @@ func (s *CancelService) cancelTask(ctx context.Context, task *api.WorkerTask, se
 		})
 	}
 
-	if task.Status == api.WorkerStatusRunning && mode == CancelGraceful && strings.TrimSpace(task.ChildSessionID) != "" && s.Graceful != nil {
-		return s.cancelRunningGraceful(ctx, task, sessionID, reason)
+	if task.Status == api.WorkerStatusRunning && stop.By == workerrecords.StopByCoordinator && strings.TrimSpace(task.ChildSessionID) != "" {
+		// The poller finalizes cancellation after the worker closeout.
+		return api.WorkerCancelResult{JobID: task.ID, Status: task.Status, AgentType: task.AgentType}, nil
 	}
-	return s.cancelImmediate(ctx, task, sessionID, reason)
+	return s.cancelImmediate(ctx, task, sessionID, stop)
 }
 
-func (s *CancelService) cancelRunningGraceful(ctx context.Context, task *api.WorkerTask, sessionID, reason string) (api.WorkerCancelResult, error) {
-	childSessionID := strings.TrimSpace(task.ChildSessionID)
-	if err := s.Graceful.Register(childSessionID, task.ID, reason); err != nil {
-		return s.cancelImmediate(ctx, task, sessionID, reason)
-	}
-	// The poller finalizes cancellation after the worker closeout.
-	return api.WorkerCancelResult{
-		JobID:     task.ID,
-		Status:    task.Status,
-		AgentType: task.AgentType,
-		Report:    api.WorkerChangeReport{},
-		Result:    api.WorkerResult{},
-	}, nil
-}
-
-func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTask, sessionID, reason string) (api.WorkerCancelResult, error) {
+func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTask, sessionID string, stop workerrecords.Stop) (api.WorkerCancelResult, error) {
 	jobID := strings.TrimSpace(task.ID)
 	if err := s.Queue.StopExecution(ctx, jobID); err != nil {
 		if isWorkerReleaseTimeout(ctx, err) {
 			slog.WarnContext(ctx, "fenced worker did not exit within release timeout; poller will settle cancellation",
 				"component", "worker", "job_id", jobID, "session_id", sessionID)
-			if current, ok := s.Queue.Get(jobID); ok {
+			current, ok, err := s.Tasks.ReadTask(context.WithoutCancel(ctx), jobID)
+			if err != nil {
+				return api.WorkerCancelResult{}, err
+			}
+			if ok {
 				task = current
 			}
 			return api.WorkerCancelResult{
@@ -209,16 +199,20 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 		return api.WorkerCancelResult{}, err
 	}
 	settleCtx := context.WithoutCancel(ctx)
-	if current, ok := s.Queue.Get(jobID); ok {
+	current, ok, err := s.Tasks.ReadTask(settleCtx, jobID)
+	if err != nil {
+		return api.WorkerCancelResult{}, err
+	}
+	if ok {
 		task = current
 	}
 	// A task a concurrent stop already canceled still gets this stop's transcript record.
 	if task.Status.IsTerminal() && task.Status != api.WorkerStatusCanceled {
 		// If this non-terminal job settled and admitted a continuation round
-		// while cancellation was racing with settlement, stop the worker row
-		// and cancel the admitted round instead of leaving it runnable.
+		// while cancellation was racing with settlement, the stop is for
+		// the round that followed.
 		if sq, ok := s.Queue.(*SQLQueue); ok {
-			nextJobID, raced, raceErr := requestWorkerStopByJob(settleCtx, sq, jobID)
+			nextJobID, raced, raceErr := requestWorkerStopByJob(settleCtx, sq, jobID, stop)
 			if raceErr != nil {
 				return api.WorkerCancelResult{}, raceErr
 			}
@@ -230,14 +224,14 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 						AgentType: task.AgentType,
 					}, nil
 				}
-				if nextTask, found := s.Queue.Get(nextJobID); found {
-					return s.cancelImmediate(ctx, nextTask, sessionID, reason)
+				if nextTask, found := s.Tasks.Get(nextJobID); found {
+					return s.cancelImmediate(ctx, nextTask, sessionID, stop)
 				}
 			}
 		}
 		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelTerminal, map[string]any{"job_id": jobID, "status": string(task.Status)})
 	}
-	result := hostCancellationResult(settleCtx, *task, reason, s.reports())
+	result := hostCancellationResult(settleCtx, *task, stop.Reason, s.reports())
 	if err := s.Queue.FinishCanceled(settleCtx, jobID, &result); err != nil {
 		return api.WorkerCancelResult{}, err
 	}
@@ -261,14 +255,10 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 		}
 		s.Events.Terminal(settleCtx, sessionID, jobID)
 	}
-	got, ok := s.Queue.Get(jobID)
-	if !ok {
-		return api.WorkerCancelResult{}, fmt.Errorf("job not found after cancel: %s", jobID)
-	}
 	return api.WorkerCancelResult{
-		JobID:     got.ID,
-		Status:    got.Status,
-		AgentType: got.AgentType,
+		JobID:     jobID,
+		Status:    api.WorkerStatusCanceled,
+		AgentType: task.AgentType,
 		Report:    report,
 		Result:    result,
 	}, nil

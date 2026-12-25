@@ -27,8 +27,8 @@ type wakeCounter struct {
 	closureArm atomic.Int32
 }
 
-func (w *wakeCounter) TaskByID(string) (workeroutcomes.SummaryInput, bool) {
-	return workeroutcomes.SummaryInput{ParentSessionID: "parent-1", LegID: w.legID}, true
+func (w *wakeCounter) TaskByID(context.Context, string) (workeroutcomes.SummaryInput, bool, error) {
+	return workeroutcomes.SummaryInput{ParentSessionID: "parent-1", LegID: w.legID}, true, nil
 }
 func (*wakeCounter) ProjectResult(_ context.Context, _ workeroutcomes.SummaryInput, r api.WorkerResult) (string, error) {
 	return r.Status, nil
@@ -137,10 +137,11 @@ func TestWorkerPollerTerminalQueueOpsNotifyOutcomes(t *testing.T) {
 	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
 	parent, err := store.NewSQL(sqlDB).Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
-	queue := worker.NewSQLServices(sqlDB, 3).Queue
+	services := worker.NewSQLServices(sqlDB, 3)
+	queue := services.Queue
 	log := outcomeLog{events: make(chan outcomeEvent, 3)}
 	cfg := worker.DefaultWorkersConfig()
-	poller := worker.NewLocalWorkerPoller(queue, terminalExecutor{}, cfg, log)
+	poller := worker.NewLocalWorkerPoller(queue, services.Tasks, terminalExecutor{}, cfg, log)
 
 	want := map[string]outcomeEvent{}
 	for _, tc := range []outcomeEvent{{kind: "complete", status: "complete"}, {kind: "failed"}, {kind: "complete", status: "canceled"}} {

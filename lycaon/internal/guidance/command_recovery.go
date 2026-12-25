@@ -49,11 +49,15 @@ func commandRecoveryView(data map[string]any) map[string]any {
 			if !present {
 				hasEffects = counts["program_completed_effects"] > 0 || counts["program_uncertain_effects"] > 0
 			}
-			return map[string]any{
+			view := map[string]any{
 				"observed": state == toolcontract.CommandExecutionObserved, "active": state == toolcontract.CommandExecutionActive, "has_effects": hasEffects,
 				"completed": counts["program_completed_effects"], "uncertain": counts["program_uncertain_effects"],
 				"started": counts["program_executed_children"],
 			}
+			if unstarted, ok := oarcopy.CountObservation(data["program_unstarted"]); ok && unstarted > 0 {
+				view["unstarted_first"], view["unstarted_more"] = data["program_unstarted_first"], unstarted-1
+			}
+			return view
 		}
 	}
 	return nil

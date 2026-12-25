@@ -12,7 +12,7 @@ import (
 
 const advanceProjectPromotion = `-- name: AdvanceProjectPromotion :execrows
 UPDATE project_promotions
-SET phase = ?, source_sha256 = ?, manifest_sha256 = ?, recovery_code = ?, last_error = ?, updated_at = ?
+SET phase = ?, source_sha256 = ?, manifest_sha256 = ?, recovery_code = ?, updated_at = ?
 WHERE project_id = ? AND phase = ?
 `
 
@@ -21,7 +21,6 @@ type AdvanceProjectPromotionParams struct {
 	SourceSha256   string `json:"source_sha256"`
 	ManifestSha256 string `json:"manifest_sha256"`
 	RecoveryCode   string `json:"recovery_code"`
-	LastError      string `json:"last_error"`
 	UpdatedAt      string `json:"updated_at"`
 	ProjectID      string `json:"project_id"`
 	Phase_2        string `json:"phase_2"`
@@ -33,7 +32,6 @@ func (q *Queries) AdvanceProjectPromotion(ctx context.Context, arg AdvanceProjec
 		arg.SourceSha256,
 		arg.ManifestSha256,
 		arg.RecoveryCode,
-		arg.LastError,
 		arg.UpdatedAt,
 		arg.ProjectID,
 		arg.Phase_2,
@@ -77,6 +75,26 @@ WHERE project_id = ? AND is_primary = 1
 func (q *Queries) ClearProjectPrimary(ctx context.Context, projectID string) error {
 	_, err := q.db.ExecContext(ctx, clearProjectPrimary, projectID)
 	return err
+}
+
+const commitProjectPromotion = `-- name: CommitProjectPromotion :execrows
+UPDATE project_promotions
+SET phase = 'committed', destination_identity = ?, recovery_code = '', updated_at = ?
+WHERE project_id = ? AND phase = 'installed'
+`
+
+type CommitProjectPromotionParams struct {
+	DestinationIdentity string `json:"destination_identity"`
+	UpdatedAt           string `json:"updated_at"`
+	ProjectID           string `json:"project_id"`
+}
+
+func (q *Queries) CommitProjectPromotion(ctx context.Context, arg CommitProjectPromotionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, commitProjectPromotion, arg.DestinationIdentity, arg.UpdatedAt, arg.ProjectID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const countProjectBlockingDependents = `-- name: CountProjectBlockingDependents :one
@@ -178,8 +196,8 @@ const createProjectPromotion = `-- name: CreateProjectPromotion :exec
 INSERT INTO project_promotions (
     project_id, root_id, source_path, destination_path, stage_path,
     reservation_path, init_git, phase, source_sha256, manifest_sha256,
-    last_error, created_at, updated_at, draft_identity, draft_moved, recovery_code
-) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', '', '', '', ?, ?, '', 0, '')
+    created_at, updated_at, destination_identity, recovery_code
+) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', '', '', ?, ?, '', '')
 `
 
 type CreateProjectPromotionParams struct {
@@ -294,27 +312,24 @@ func (q *Queries) GetPrimaryProjectRoot(ctx context.Context, projectID string) (
 
 const getProjectByID = `-- name: GetProjectByID :one
 SELECT id, name, last_opened_at, created_at, roots_generation, starred,
-       cover_artifact_id, cover_root_session_id, cover_source, cover_updated_at, trust_enabled, trust_read_baseline,
-       promotion_residual_code, promotion_residual_path
+       cover_artifact_id, cover_root_session_id, cover_source, cover_updated_at, trust_enabled, trust_read_baseline
 FROM projects
 WHERE id = ?
 `
 
 type GetProjectByIDRow struct {
-	ID                    string         `json:"id"`
-	Name                  sql.NullString `json:"name"`
-	LastOpenedAt          string         `json:"last_opened_at"`
-	CreatedAt             string         `json:"created_at"`
-	RootsGeneration       int64          `json:"roots_generation"`
-	Starred               int64          `json:"starred"`
-	CoverArtifactID       sql.NullString `json:"cover_artifact_id"`
-	CoverRootSessionID    sql.NullString `json:"cover_root_session_id"`
-	CoverSource           sql.NullString `json:"cover_source"`
-	CoverUpdatedAt        sql.NullString `json:"cover_updated_at"`
-	TrustEnabled          string         `json:"trust_enabled"`
-	TrustReadBaseline     string         `json:"trust_read_baseline"`
-	PromotionResidualCode string         `json:"promotion_residual_code"`
-	PromotionResidualPath string         `json:"promotion_residual_path"`
+	ID                 string         `json:"id"`
+	Name               sql.NullString `json:"name"`
+	LastOpenedAt       string         `json:"last_opened_at"`
+	CreatedAt          string         `json:"created_at"`
+	RootsGeneration    int64          `json:"roots_generation"`
+	Starred            int64          `json:"starred"`
+	CoverArtifactID    sql.NullString `json:"cover_artifact_id"`
+	CoverRootSessionID sql.NullString `json:"cover_root_session_id"`
+	CoverSource        sql.NullString `json:"cover_source"`
+	CoverUpdatedAt     sql.NullString `json:"cover_updated_at"`
+	TrustEnabled       string         `json:"trust_enabled"`
+	TrustReadBaseline  string         `json:"trust_read_baseline"`
 }
 
 func (q *Queries) GetProjectByID(ctx context.Context, id string) (GetProjectByIDRow, error) {
@@ -333,8 +348,6 @@ func (q *Queries) GetProjectByID(ctx context.Context, id string) (GetProjectByID
 		&i.CoverUpdatedAt,
 		&i.TrustEnabled,
 		&i.TrustReadBaseline,
-		&i.PromotionResidualCode,
-		&i.PromotionResidualPath,
 	)
 	return i, err
 }
@@ -353,7 +366,7 @@ func (q *Queries) GetProjectOutsideRootID(ctx context.Context, projectID string)
 const getProjectPromotion = `-- name: GetProjectPromotion :one
 SELECT project_id, root_id, source_path, destination_path, stage_path,
        reservation_path, init_git, phase, source_sha256, manifest_sha256,
-       last_error, created_at, updated_at, draft_identity, draft_moved, recovery_code
+       created_at, updated_at, destination_identity, recovery_code
 FROM project_promotions
 WHERE project_id = ?
 `
@@ -372,11 +385,9 @@ func (q *Queries) GetProjectPromotion(ctx context.Context, projectID string) (Pr
 		&i.Phase,
 		&i.SourceSha256,
 		&i.ManifestSha256,
-		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.DraftIdentity,
-		&i.DraftMoved,
+		&i.DestinationIdentity,
 		&i.RecoveryCode,
 	)
 	return i, err
@@ -463,8 +474,6 @@ SELECT
     p.cover_updated_at,
     p.trust_enabled,
     p.trust_read_baseline,
-    p.promotion_residual_code,
-    p.promotion_residual_path,
     (SELECT COUNT(*) FROM sessions s
      WHERE s.project_id = p.id AND s.parent_session_id IS NULL
        AND s.archived_at IS NULL) +
@@ -477,22 +486,20 @@ WHERE p.id = ?
 `
 
 type GetProjectWithStatsRow struct {
-	ID                    string         `json:"id"`
-	Name                  sql.NullString `json:"name"`
-	LastOpenedAt          string         `json:"last_opened_at"`
-	CreatedAt             string         `json:"created_at"`
-	RootsGeneration       int64          `json:"roots_generation"`
-	Starred               int64          `json:"starred"`
-	CoverArtifactID       sql.NullString `json:"cover_artifact_id"`
-	CoverRootSessionID    sql.NullString `json:"cover_root_session_id"`
-	CoverSource           sql.NullString `json:"cover_source"`
-	CoverUpdatedAt        sql.NullString `json:"cover_updated_at"`
-	TrustEnabled          string         `json:"trust_enabled"`
-	TrustReadBaseline     string         `json:"trust_read_baseline"`
-	PromotionResidualCode string         `json:"promotion_residual_code"`
-	PromotionResidualPath string         `json:"promotion_residual_path"`
-	SessionCount          int64          `json:"session_count"`
-	LastActivityAt        sql.NullString `json:"last_activity_at"`
+	ID                 string         `json:"id"`
+	Name               sql.NullString `json:"name"`
+	LastOpenedAt       string         `json:"last_opened_at"`
+	CreatedAt          string         `json:"created_at"`
+	RootsGeneration    int64          `json:"roots_generation"`
+	Starred            int64          `json:"starred"`
+	CoverArtifactID    sql.NullString `json:"cover_artifact_id"`
+	CoverRootSessionID sql.NullString `json:"cover_root_session_id"`
+	CoverSource        sql.NullString `json:"cover_source"`
+	CoverUpdatedAt     sql.NullString `json:"cover_updated_at"`
+	TrustEnabled       string         `json:"trust_enabled"`
+	TrustReadBaseline  string         `json:"trust_read_baseline"`
+	SessionCount       int64          `json:"session_count"`
+	LastActivityAt     sql.NullString `json:"last_activity_at"`
 }
 
 func (q *Queries) GetProjectWithStats(ctx context.Context, id string) (GetProjectWithStatsRow, error) {
@@ -511,8 +518,6 @@ func (q *Queries) GetProjectWithStats(ctx context.Context, id string) (GetProjec
 		&i.CoverUpdatedAt,
 		&i.TrustEnabled,
 		&i.TrustReadBaseline,
-		&i.PromotionResidualCode,
-		&i.PromotionResidualPath,
 		&i.SessionCount,
 		&i.LastActivityAt,
 	)
@@ -630,7 +635,7 @@ func (q *Queries) ListProjectOutsideRoots(ctx context.Context) ([]ListProjectOut
 const listProjectPromotions = `-- name: ListProjectPromotions :many
 SELECT project_id, root_id, source_path, destination_path, stage_path,
        reservation_path, init_git, phase, source_sha256, manifest_sha256,
-       last_error, created_at, updated_at, draft_identity, draft_moved, recovery_code
+       created_at, updated_at, destination_identity, recovery_code
 FROM project_promotions
 ORDER BY created_at
 `
@@ -655,11 +660,9 @@ func (q *Queries) ListProjectPromotions(ctx context.Context) ([]ProjectPromotion
 			&i.Phase,
 			&i.SourceSha256,
 			&i.ManifestSha256,
-			&i.LastError,
 			&i.CreatedAt,
 			&i.UpdatedAt,
-			&i.DraftIdentity,
-			&i.DraftMoved,
+			&i.DestinationIdentity,
 			&i.RecoveryCode,
 		); err != nil {
 			return nil, err
@@ -729,8 +732,6 @@ SELECT
     p.cover_updated_at,
     p.trust_enabled,
     p.trust_read_baseline,
-    p.promotion_residual_code,
-    p.promotion_residual_path,
     (SELECT COUNT(*) FROM sessions s
      WHERE s.project_id = p.id AND s.parent_session_id IS NULL
        AND s.archived_at IS NULL) +
@@ -743,22 +744,20 @@ ORDER BY p.last_opened_at DESC, p.rowid DESC
 `
 
 type ListProjectsRow struct {
-	ID                    string         `json:"id"`
-	Name                  sql.NullString `json:"name"`
-	LastOpenedAt          string         `json:"last_opened_at"`
-	CreatedAt             string         `json:"created_at"`
-	RootsGeneration       int64          `json:"roots_generation"`
-	Starred               int64          `json:"starred"`
-	CoverArtifactID       sql.NullString `json:"cover_artifact_id"`
-	CoverRootSessionID    sql.NullString `json:"cover_root_session_id"`
-	CoverSource           sql.NullString `json:"cover_source"`
-	CoverUpdatedAt        sql.NullString `json:"cover_updated_at"`
-	TrustEnabled          string         `json:"trust_enabled"`
-	TrustReadBaseline     string         `json:"trust_read_baseline"`
-	PromotionResidualCode string         `json:"promotion_residual_code"`
-	PromotionResidualPath string         `json:"promotion_residual_path"`
-	SessionCount          int64          `json:"session_count"`
-	LastActivityAt        sql.NullString `json:"last_activity_at"`
+	ID                 string         `json:"id"`
+	Name               sql.NullString `json:"name"`
+	LastOpenedAt       string         `json:"last_opened_at"`
+	CreatedAt          string         `json:"created_at"`
+	RootsGeneration    int64          `json:"roots_generation"`
+	Starred            int64          `json:"starred"`
+	CoverArtifactID    sql.NullString `json:"cover_artifact_id"`
+	CoverRootSessionID sql.NullString `json:"cover_root_session_id"`
+	CoverSource        sql.NullString `json:"cover_source"`
+	CoverUpdatedAt     sql.NullString `json:"cover_updated_at"`
+	TrustEnabled       string         `json:"trust_enabled"`
+	TrustReadBaseline  string         `json:"trust_read_baseline"`
+	SessionCount       int64          `json:"session_count"`
+	LastActivityAt     sql.NullString `json:"last_activity_at"`
 }
 
 // rowid DESC is a stable, monotonic tiebreak so projects created within the same
@@ -785,8 +784,6 @@ func (q *Queries) ListProjects(ctx context.Context) ([]ListProjectsRow, error) {
 			&i.CoverUpdatedAt,
 			&i.TrustEnabled,
 			&i.TrustReadBaseline,
-			&i.PromotionResidualCode,
-			&i.PromotionResidualPath,
 			&i.SessionCount,
 			&i.LastActivityAt,
 		); err != nil {
@@ -801,25 +798,6 @@ func (q *Queries) ListProjects(ctx context.Context) ([]ListProjectsRow, error) {
 		return nil, err
 	}
 	return items, nil
-}
-
-const markProjectPromotionDraftMoved = `-- name: MarkProjectPromotionDraftMoved :execrows
-UPDATE project_promotions
-SET draft_moved = 1, updated_at = ?
-WHERE project_id = ? AND phase = 'committed' AND draft_identity != '' AND draft_moved = 0
-`
-
-type MarkProjectPromotionDraftMovedParams struct {
-	UpdatedAt string `json:"updated_at"`
-	ProjectID string `json:"project_id"`
-}
-
-func (q *Queries) MarkProjectPromotionDraftMoved(ctx context.Context, arg MarkProjectPromotionDraftMovedParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, markProjectPromotionDraftMoved, arg.UpdatedAt, arg.ProjectID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
 }
 
 const markProjectStorageTierCold = `-- name: MarkProjectStorageTierCold :exec
@@ -907,26 +885,6 @@ func (q *Queries) ReassignSessionsWorkspaceRoot(ctx context.Context, arg Reassig
 	return err
 }
 
-const recordProjectPromotionDraftIdentity = `-- name: RecordProjectPromotionDraftIdentity :execrows
-UPDATE project_promotions
-SET draft_identity = ?, updated_at = ?
-WHERE project_id = ? AND phase = 'committed' AND draft_identity = '' AND draft_moved = 0
-`
-
-type RecordProjectPromotionDraftIdentityParams struct {
-	DraftIdentity string `json:"draft_identity"`
-	UpdatedAt     string `json:"updated_at"`
-	ProjectID     string `json:"project_id"`
-}
-
-func (q *Queries) RecordProjectPromotionDraftIdentity(ctx context.Context, arg RecordProjectPromotionDraftIdentityParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, recordProjectPromotionDraftIdentity, arg.DraftIdentity, arg.UpdatedAt, arg.ProjectID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const setProjectCover = `-- name: SetProjectCover :exec
 UPDATE projects
 SET cover_artifact_id = ?,
@@ -952,23 +910,6 @@ func (q *Queries) SetProjectCover(ctx context.Context, arg SetProjectCoverParams
 		arg.CoverUpdatedAt,
 		arg.ID,
 	)
-	return err
-}
-
-const setProjectPromotionResidual = `-- name: SetProjectPromotionResidual :exec
-UPDATE projects
-SET promotion_residual_code = ?, promotion_residual_path = ?
-WHERE id = ?
-`
-
-type SetProjectPromotionResidualParams struct {
-	PromotionResidualCode string `json:"promotion_residual_code"`
-	PromotionResidualPath string `json:"promotion_residual_path"`
-	ID                    string `json:"id"`
-}
-
-func (q *Queries) SetProjectPromotionResidual(ctx context.Context, arg SetProjectPromotionResidualParams) error {
-	_, err := q.db.ExecContext(ctx, setProjectPromotionResidual, arg.PromotionResidualCode, arg.PromotionResidualPath, arg.ID)
 	return err
 }
 

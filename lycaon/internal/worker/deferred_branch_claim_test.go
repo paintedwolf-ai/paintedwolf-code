@@ -64,7 +64,7 @@ func TestClaimNextDoesNotProvisionBranch(t *testing.T) {
 	if strings.TrimSpace(claimed.WorkspaceRoot) == "" {
 		t.Fatal("ClaimWorkerBranch must set WorkspaceRoot")
 	}
-	if claimed.WorkspaceBaselinePath != "" || !workspace.BranchUsesCheckpoints(claimed.WorkspaceRoot) {
+	if uses, err := workspace.BranchUsesCheckpoints(claimed.WorkspaceRoot); err != nil || !uses || claimed.WorkspaceBaselinePath != "" {
 		t.Fatal("checkpoint worker must not bind a legacy baseline")
 	}
 	if _, err := os.Stat(claimed.WorkspaceRoot); err != nil {
@@ -83,7 +83,7 @@ func TestClaimNextDoesNotProvisionBranch(t *testing.T) {
 	}
 	again, err := q.Branches.ClaimWorkerBranch(context.Background(), id)
 	testutil.FailErr(t, "ClaimWorkerBranch idempotent", err)
-	persisted, ok := q.Get(id)
+	persisted, ok := q.reads.Get(id)
 	if !ok || persisted.WorkspaceRoot != claimed.WorkspaceRoot || persisted.WorkspaceBaselinePath != "" {
 		t.Fatalf("checkpoint workspace binding did not survive SQL read: %+v", persisted)
 	}

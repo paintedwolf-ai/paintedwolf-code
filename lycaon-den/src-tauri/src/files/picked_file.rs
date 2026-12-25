@@ -226,11 +226,35 @@ mod tests {
     }
 }
 
-/// Redeems a save-panel grant before writing to its selected destination.
+/// Consume a canceled or failed review's grant without writing its target.
 #[tauri::command]
-pub(crate) fn save_bytes(grant: String, bytes: Vec<u8>) -> Result<(), String> {
-    let dest = redeem(&grant, GrantMode::Write)?;
-    save_atomic(&dest, bytes.as_slice())
+pub(crate) fn discard_save_grant(grant: String) -> Result<(), String> {
+    redeem(&grant, GrantMode::Write).map(|_| ())
+}
+
+const GRANT_HEADER: &str = "x-save-grant";
+
+/// Writes the raw request body to the destination its save-panel grant names.
+#[tauri::command]
+pub(crate) async fn save_bytes(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let grant = request
+        .headers()
+        .get(GRANT_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .ok_or("Missing save grant.")?
+        .to_owned();
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Export bytes must be sent raw.".into());
+    };
+    let bytes = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || save_to_grant(&grant, &bytes))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn save_to_grant(grant: &str, bytes: &[u8]) -> Result<(), String> {
+    let dest = redeem(grant, GrantMode::Write)?;
+    save_atomic(&dest, bytes)
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -286,8 +310,18 @@ mod command_tests {
 
     #[test]
     fn byte_commands_refuse_an_unminted_grant() {
-        save_bytes("forged-handle".to_string(), b"content".to_vec())
-            .expect_err("save_bytes must refuse a handle it never minted");
+        save_to_grant("forged-handle", b"content")
+            .expect_err("saving must refuse a handle it never minted");
+    }
+
+    #[test]
+    fn discarded_save_cannot_later_write() {
+        let dir = TempDir::new("app-state-cancel-save");
+        let target = dir.join("export.bin");
+        let grant = mint(&target, GrantMode::Write).expect("mint");
+        discard_save_grant(grant.clone()).expect("discard unused grant");
+        save_to_grant(&grant, b"unexpected").expect_err("spent");
+        assert!(!target.exists());
     }
 
     #[test]
@@ -296,11 +330,11 @@ mod command_tests {
         let target = dir.join("nested").join("export.bin");
         let grant = mint(&target, GrantMode::Write).expect("mint write grant");
 
-        save_bytes(grant.clone(), b"payload".to_vec()).expect("save through grant");
+        save_to_grant(&grant, b"payload").expect("save through grant");
         assert_eq!(fs::read(&target).expect("read back"), b"payload".to_vec());
 
         // A spent handle cannot write again.
-        save_bytes(grant, b"second".to_vec()).expect_err("grant is single-use");
+        save_to_grant(&grant, b"second").expect_err("grant is single-use");
         assert_eq!(fs::read(&target).expect("unchanged"), b"payload".to_vec());
     }
 
@@ -311,7 +345,7 @@ mod command_tests {
         fs::write(&target, b"original").expect("seed file");
 
         let grant = mint(&target, GrantMode::Read).expect("mint read grant");
-        save_bytes(grant, b"overwritten".to_vec())
+        save_to_grant(&grant, b"overwritten")
             .expect_err("a read pick may not be written through");
         assert_eq!(fs::read(&target).expect("unchanged"), b"original".to_vec());
     }

@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/editoroutbox"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/localdata"
@@ -66,7 +65,7 @@ func Create(ctx context.Context, opts CreateOpts, destPath string) (Manifest, er
 	}
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
-	if err := captureEditorOutbox(ctx, opts.ConfigDir, tmpDir, nil); err != nil {
+	if err := captureOpenDirectories(ctx, opts.ConfigDir, tmpDir, nil); err != nil {
 		return Manifest{}, err
 	}
 	snapshotPath := filepath.Join(tmpDir, storeRelPath)
@@ -102,7 +101,7 @@ func Create(ctx context.Context, opts CreateOpts, destPath string) (Manifest, er
 	replaceRelDirs := localdata.BackupRelDirs()
 	for _, dir := range replaceRelDirs {
 		base := opts.ConfigDir
-		if dir == editoroutbox.Directory() {
+		if capturedWhileOpen(dir) {
 			base = tmpDir
 		}
 		if err := collectDurableDir(ctx, base, dir, files, branchCapture{}, maxArchiveEntries); err != nil {

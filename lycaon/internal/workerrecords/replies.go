@@ -15,27 +15,6 @@ const (
 	ReplyStateEnded    ReplyState = "ended"
 )
 
-// ReplyRequest is one stored reply request row.
-type ReplyRequest struct {
-	WorkerID  string     `json:"worker_id"`
-	Seq       int64      `json:"seq"`
-	State     ReplyState `json:"state"`
-	ClosedBy  string     `json:"closed_by,omitempty"`
-	ClosedAt  string     `json:"closed_at,omitempty"`
-	AnswerSeq int64      `json:"answer_seq,omitempty"`
-}
-
-func replyRequestFromRow(r db.WorkerReplyRequests) ReplyRequest {
-	return ReplyRequest{
-		WorkerID:  r.WorkerID,
-		Seq:       r.Seq,
-		State:     ReplyState(r.State),
-		ClosedBy:  r.ClosedBy,
-		ClosedAt:  r.ClosedAt.String,
-		AnswerSeq: r.AnswerSeq.Int64,
-	}
-}
-
 // normalizeReplyTargets rejects non-positive sequence numbers and deduplicates
 // targets while preserving order.
 func normalizeReplyTargets(list []int64) ([]int64, error) {
@@ -172,26 +151,6 @@ func attachReplyMetadata(ctx context.Context, q *db.Queries, workerID string, ms
 		}
 	}
 	return nil
-}
-
-// ReplyRequests lists all reply request rows for a worker in sequence order.
-func (m *Messages) ReplyRequests(ctx context.Context, actor Actor, workerID string) ([]ReplyRequest, error) {
-	if err := actor.check(); err != nil {
-		return nil, err
-	}
-	w, _, err := loadWorker(ctx, m.q, actor, workerID)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := m.q.ListWorkerReplyRequests(ctx, w.ID)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]ReplyRequest, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, replyRequestFromRow(r))
-	}
-	return out, nil
 }
 
 // RepliesWaitingCount counts open worker-to-coordinator reply requests waiting

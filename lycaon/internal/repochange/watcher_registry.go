@@ -233,38 +233,36 @@ func watchTarget(root, dir string) string {
 
 // Ensure starts watching projectDir if not already.
 func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
-	r.ensure(ctx, projectDir, false)
+	if err := r.ensure(ctx, projectDir, false); err != nil && ctx.Err() == nil {
+		// The root stays released, so the next caller asks again.
+		slog.WarnContext(ctx, "released root is not watched because its attachment could not be read", "root_hash", observability.OpaqueRootHash(canonicalDir(projectDir)), "err", err)
+	}
 }
 
-func (r *watcherRegistry) ensure(ctx context.Context, projectDir string, requireAttached bool) {
+// ensure fails only when it could not tell whether the root is attached.
+func (r *watcherRegistry) ensure(ctx context.Context, projectDir string, requireAttached bool) error {
 	if r == nil {
-		return
+		return nil
 	}
-	key, err := filepath.Abs(strings.TrimSpace(projectDir))
-	if err != nil || key == "" {
-		return
-	}
-	if info, err := os.Stat(key); err != nil || !info.IsDir() {
-		return
-	}
-	if sourcescope.ObservedOnDemand(key) {
-		return
+	key, ok := watchableRoot(projectDir)
+	if !ok {
+		return nil
 	}
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
-		return
+		return nil
 	}
 	if existing, ok := r.byDir[key]; ok {
 		r.mu.Unlock()
 		existing.waitOpeningReservation(ctx)
 		if !existing.needsRebind() {
-			return
+			return nil
 		}
 		r.mu.Lock()
 		if r.closed || r.byDir[key] != existing {
 			r.mu.Unlock()
-			return
+			return nil
 		}
 		delete(r.byDir, key)
 		fence := r.addFenceLocked(key)
@@ -275,21 +273,44 @@ func (r *watcherRegistry) ensure(ctx context.Context, projectDir string, require
 		// A concurrent CloseRoot retires fence, invalidating this replacement.
 		if r.closed || fence.retired || r.byDir[key] != nil {
 			r.yieldToConcurrentWatchLocked(ctx, key)
-			return
+			return nil
 		}
 	}
 	if requireAttached || r.attachments.isReleased(key) {
 		fence := r.addFenceLocked(key)
 		r.mu.Unlock()
-		allowed := allowsRootWatch(ctx, r.attachments.snapshot(), key)
+		allowed, err := attachedByAny(ctx, r.attachments.snapshot(), key)
 		r.mu.Lock()
 		r.removeFenceLocked(key, fence)
 		if !allowed || r.closed || fence.retired || r.byDir[key] != nil {
+			if r.closed || r.byDir[key] != nil {
+				err = nil
+			}
 			r.yieldToConcurrentWatchLocked(ctx, key)
-			return
+			return err
 		}
 		r.attachments.clearReleased(key)
 	}
+	r.openWatchLocked(ctx, key)
+	return nil
+}
+
+// watchableRoot resolves projectDir to the folder a watch would observe.
+func watchableRoot(projectDir string) (string, bool) {
+	key, err := filepath.Abs(strings.TrimSpace(projectDir))
+	if err != nil || key == "" {
+		return "", false
+	}
+	info, err := os.Stat(key)
+	if err != nil || !info.IsDir() || sourcescope.ObservedOnDemand(key) {
+		return "", false
+	}
+	return key, true
+}
+
+// openWatchLocked starts the watch of key and releases r.mu. When
+// it cannot start, the next caller tries again.
+func (r *watcherRegistry) openWatchLocked(ctx context.Context, key string) {
 	w, err := newWorktreeWatcher(key, r.maxDirs, r.budget)
 	if err != nil {
 		r.mu.Unlock()

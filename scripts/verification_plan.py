@@ -19,10 +19,11 @@ SCHEDULER_ENV = {"PW_TEST_EXECUTION_ROOT", "PW_TEST_EXECUTION_TICKET", "PW_TEST_
                  "PW_TEST_COMPLETION_FD",
                  "PW_TEST_STAGE_RESULT", "PW_TEST_STAGE_RAW", "PW_TEST_STAGE_EVENTS", "PW_TEST_STAGE_PROGRESS",
                  "PW_TEST_STAGE_CONTINUATION", "PW_TEST_STAGE_CONTINUE_STATE",
-                 "PW_TEST_PACKAGE_STARTS", "PW_TEST_NESTED_STAGE_EVENTS", "PW_TEST_NESTED_STAGE_RAW",
+                 "PW_TEST_PACKAGE_STARTS", "PW_TEST_STAGE_STARTED_MONOTONIC",
+                 "PW_TEST_NESTED_STAGE_EVENTS", "PW_TEST_NESTED_STAGE_RAW",
                  "PW_TEST_NESTED_PACKAGE_STARTS", "PW_TEST_NESTED_PACKAGES",
                  "PW_TEST_STAGE_ID", "PW_TEST_BATCH_DIRECTORY", "PW_TEST_SCRATCH_ROOT", "PW_TEST_MODULE_ROOT",
-                 "PW_REPO_SNAPSHOT_TOKEN", "PW_TEST_KEEP_GOING"}
+                 "PW_REPO_SNAPSHOT_TOKEN", "PW_TEST_KEEP_GOING", "PW_TEST_JOB_EVIDENCE_PATH"}
 # Verification is offline and fixtures are repository-local, so proxy routes stay
 # out of a shared, replayable stage.
 NETWORK_ENV = {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
@@ -75,7 +76,12 @@ def identity(value):
 
 
 def declared_variable(name, declaration):
-    return name in declaration["names"] or name.startswith(tuple(declaration["prefixes"]))
+    return (name in declaration["names"] or name in declaration.get("comparable_names", ())
+            or name.startswith(tuple(declaration["prefixes"])))
+
+
+def comparable_variable(name, declaration):
+    return name in declaration.get("comparable_names", ())
 
 
 def execution_environment(environment, declaration=None):
@@ -180,10 +186,12 @@ def catalog():
         if not isinstance(recipe.get("report_all_failures", False), bool):
             raise ValueError(f"verification {name} declares report_all_failures as a boolean")
     environment = value["environment"]
-    if (not isinstance(environment, dict) or set(environment) != {"names", "prefixes"}
+    if (not isinstance(environment, dict) or not {"names", "prefixes"}.issubset(environment)
+            or set(environment) - {"names", "prefixes", "comparable_names"}
             or not all(isinstance(items, list) and all(isinstance(item, str) and item for item in items)
-                       for items in environment.values())):
-        raise ValueError("the verification environment declares names and prefixes")
+                       for items in environment.values())
+            or not set(environment["names"]).isdisjoint(environment.get("comparable_names", ()))):
+        raise ValueError("the verification environment declares disjoint names, comparable_names, and prefixes")
     if not valid_fuzz(value["fuzz"]):
         raise ValueError("the fuzz section declares tags, smoke_seconds and seconds per ./package target")
     not_run = value["not_run"]
@@ -308,22 +316,26 @@ def valid_fuzz(fuzz):
                     for package, targets in fuzz["targets"].items()))
 
 
-def named_test_pattern(reference):
-    """Resolve a recipe's named test list for both execution and tier coverage."""
+def named_tests(reference):
+    """A recipe's named test list for both execution and tier coverage: its packages and its -run pattern."""
     recipe, _, selection = reference.partition("/")
     recipes = json.loads(CATALOG.read_text())["go"]
     declared = recipes.get(recipe, {}).get("named_selectors", {}).get(selection, {})
-    tests = declared.get("tests")
+    tests, packages = declared.get("tests"), declared.get("packages")
     if (not isinstance(tests, list) or not tests
             or not all(isinstance(test, str) and re.fullmatch(r"Test[A-Za-z0-9_]+", test) for test in tests)
             or len(tests) != len(set(tests))):
         raise ValueError(f"{reference!r} must name a selection of distinct top-level Go tests")
-    return "^(" + "|".join(tests) + ")$"
+    if (not isinstance(packages, list) or not packages
+            or not all(isinstance(package, str) and re.fullmatch(r"\./[\w/-]+", package) for package in packages)
+            or len(packages) != len(set(packages))):
+        raise ValueError(f"{reference!r} must name the distinct ./ packages that define its tests")
+    return packages, "^(" + "|".join(tests) + ")$"
 
 
 def go_selection(arguments, target):
     """Validate flags; `shareable` records whether the package outcomes can serve other requests in a batch."""
-    packages, flags = [], []
+    packages, named, flags = [], [], []
     shareable = True
     index = 0
     while index < len(arguments):
@@ -336,7 +348,8 @@ def go_selection(arguments, target):
             name = arg.partition("=")[0]
             if name == "--named-tests":
                 index, reference = flag_value(arguments, index, target)
-                flags.append("-run=" + named_test_pattern(reference))
+                named, pattern = named_tests(reference)
+                flags.append("-run=" + pattern)
             elif name in VALUE_FLAGS or name in EXCLUSIVE_GO_FLAGS - {"-failfast"}:
                 index, value = flag_value(arguments, index, target)
                 if name in GO_VALUES and not GO_VALUES[name][0].fullmatch(value):
@@ -350,7 +363,10 @@ def go_selection(arguments, target):
             if name in EXCLUSIVE_GO_FLAGS:
                 shareable = False
         index += 1
-    return {"packages": sorted(set(packages)), "flags": flags, "shareable": shareable}
+    if named and packages:
+        raise ValueError(f"{target}: --named-tests runs the packages its list declares; {' '.join(packages)} "
+                         "cannot be added. No verification was queued")
+    return {"packages": sorted({*packages, *named}), "flags": flags, "shareable": shareable}
 
 
 def package_prefix(pattern):

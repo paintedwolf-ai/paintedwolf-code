@@ -55,7 +55,7 @@ func TestWorkerOutcomesAdvancePlannedWorkflow(t *testing.T) {
 				_, err = h.ToolRegistry.Run(ctx, "task", args, call)
 				testutil.FailErr(t, "dispatch survey worker", err)
 			}
-			tasks, err := h.Workers.Queue.ListByWorkflowRunID(ctx, run.ID)
+			tasks, err := h.Workers.Tasks.ListByWorkflowRunID(ctx, run.ID)
 			testutil.FailErr(t, "load dispatched workers", err)
 			if len(tasks) != 5 {
 				t.Fatalf("workers=%d, want five", len(tasks))
@@ -89,12 +89,13 @@ func TestWorkerOutcomesAdvancePlannedWorkflow(t *testing.T) {
 			if recovered {
 				// Recreate acknowledged delivery with the production summary projector.
 				for _, original := range tasks {
-					task, _ := h.Workers.Queue.Get(original.ID)
-					input, ok := h.Sessions.Manager.Workers.Results.TaskByID(task.ID)
+					task, _ := h.Workers.Tasks.Get(original.ID)
+					input, ok, err := h.Sessions.Manager.Workers.Results.TaskByID(ctx, task.ID)
+					testutil.FailErr(t, "read worker identity", err)
 					if !ok {
 						t.Fatal("worker identity missing")
 					}
-					_, err := h.Sessions.Manager.Workers.Results.ProjectResult(ctx, input, *task.Result)
+					_, err = h.Sessions.Manager.Workers.Results.ProjectResult(ctx, input, *task.Result)
 					testutil.FailErr(t, "project retained result", err)
 					testutil.FailErr(t, "acknowledge retained result", h.Workers.Queue.MarkOutcomeDelivered(ctx, task.ID))
 				}
@@ -110,7 +111,7 @@ func TestWorkerOutcomesAdvancePlannedWorkflow(t *testing.T) {
 				t.Fatalf("queue accepted stale workflow phase: %v", reject)
 			}
 			testutil.WaitFor(t, "no worker outcome is pending", func() bool {
-				pending, err := h.Workers.Queue.ListPendingOutcomes(ctx)
+				pending, err := h.Workers.Tasks.ListPendingOutcomes(ctx)
 				return err == nil && len(pending) == 0
 			})
 			summaries, err := h.Sessions.Manager.Workers.Summaries.Tags(ctx, sess.ID)
@@ -126,7 +127,7 @@ func TestWorkerOutcomesAdvancePlannedWorkflow(t *testing.T) {
 			if after.Revision != before.Revision {
 				t.Fatal("reconciliation repeated a settled transition")
 			}
-			tasks, err = h.Workers.Queue.ListByWorkflowRunID(ctx, run.ID)
+			tasks, err = h.Workers.Tasks.ListByWorkflowRunID(ctx, run.ID)
 			testutil.FailErr(t, "read retained work", err)
 			if len(tasks) != 5 {
 				t.Fatal("completion created duplicate work")

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"testing"
@@ -214,24 +215,52 @@ func TestPrefixRevisionCrossCoreLaterRowGappedOrdAndIndexedQueryPlans(t *testing
 
 func assertIndexedPrefixQueryPlans(t *testing.T, ctx context.Context, database *db.Store, sessID string) {
 	t.Helper()
-	plans := []struct {
-		name  string
-		query string
-		args  []any
-	}{
-		{"minOrd", prefixMinOrdSQL, []any{sessID}},
-		{"maxOrd", prefixMaxOrdSQL, []any{sessID}},
-		{"boundRow", prefixBoundRowSQL, []any{sessID, int64(50)}},
-		{"maxSeq", prefixMaxSeqSQL, []any{sessID}},
-		{"sinceSeqRows", prefixSinceSeqRowsSQL, []any{sessID, int64(100), maxBoundedSuffixRows}},
+	recorder := &queryRecorder{DBTX: database}
+	queries := db.New(recorder)
+	_, err := queries.GetFirstMessageOrd(ctx, sessID)
+	testutil.FailErr(t, "first ord", err)
+	_, err = queries.GetSessionTailMessageOrd(ctx, sessID)
+	testutil.FailErr(t, "last ord", err)
+	_, err = queries.GetMessageRevisionAtOrd(ctx, db.GetMessageRevisionAtOrdParams{SessionID: sessID, Ord: 50})
+	testutil.FailErr(t, "bound row", err)
+	_, err = queries.GetLatestMessageSeq(ctx, sessID)
+	testutil.FailErr(t, "latest seq", err)
+	_, err = queries.ListMessageOrdsChangedSince(ctx, db.ListMessageOrdsChangedSinceParams{
+		SessionID: sessID, SinceSeq: 100, MaxRows: maxBoundedSuffixRows,
+	})
+	testutil.FailErr(t, "ords changed since", err)
+	if len(recorder.calls) != 5 {
+		t.Fatalf("recorded %d prefix queries, want 5", len(recorder.calls))
 	}
-	for _, tc := range plans {
-		assertSingleIndexedPlan(t, ctx, database, tc.name, tc.query, tc.args...)
+	for _, call := range recorder.calls {
+		assertSingleIndexedPlan(t, ctx, database, call.query, call.args...)
 	}
 }
 
-func assertSingleIndexedPlan(t *testing.T, ctx context.Context, database *db.Store, name, query string, args ...any) {
+// queryRecorder keeps each statement the generated methods send.
+type queryRecorder struct {
+	db.DBTX
+	calls []recordedQuery
+}
+
+type recordedQuery struct {
+	query string
+	args  []any
+}
+
+func (r *queryRecorder) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	r.calls = append(r.calls, recordedQuery{query, args})
+	return r.DBTX.QueryContext(ctx, query, args...)
+}
+
+func (r *queryRecorder) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	r.calls = append(r.calls, recordedQuery{query, args})
+	return r.DBTX.QueryRowContext(ctx, query, args...)
+}
+
+func assertSingleIndexedPlan(t *testing.T, ctx context.Context, database *db.Store, query string, args ...any) {
 	t.Helper()
+	name := strings.TrimSpace(strings.SplitN(query, "\n", 2)[0])
 	rows, err := database.QueryContext(ctx, "EXPLAIN QUERY PLAN "+query, args...)
 	testutil.FailErr(t, "explain "+name, err)
 	defer func() { _ = rows.Close() }()

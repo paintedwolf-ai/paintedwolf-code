@@ -28,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/progress"
@@ -116,6 +117,12 @@ type SessionOwners interface {
 	Get(context.Context, string) (*api.Session, error)
 }
 
+// programLaunch is what every external stage of a program starts from.
+type programLaunch struct {
+	boundary    *sandbox.Boundary
+	environment []string
+}
+
 // programRun is one invocation's frozen frame, surface and ledger bindings.
 type programRun struct {
 	tool string
@@ -151,7 +158,7 @@ type programRun struct {
 	sources       map[string]string
 	catalog       toolcontract.LanguageCatalog
 	commands      map[string]toolcontract.CommandSpecification
-	baseEnv       []string
+	launch        programLaunch
 
 	// envelope carries the call's launch transport flags (socks_proxy) to each launch.
 	// Call-level capability_request declarations are reviewed once before the program starts.
@@ -167,17 +174,11 @@ type programRun struct {
 // freezes frame and surface, records the program, evaluates it under
 // supervision, settles it and returns the bounded owner projection.
 func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext) (string, error) {
-	if tc.Source.AskMode {
-		if reject := tools.AskModeCommandFieldReject(tool, args); reject != nil {
-			return "", reject
-		}
-		tc.Source.ReadOnly = true
+	source, tc, err := validateProgramCall(tool, args, tc)
+	if err != nil {
+		return "", err
 	}
 	ctx = sandbox.WithSessionID(ctx, tc.Identity.SessionID)
-	source, _ := args["command"].(string)
-	if source == "" {
-		return "", toolrejection.RejectInvalidArguments(policycode.CommandArgvRequired, map[string]any{"field": "command"})
-	}
 	if r == nil || r.Executor == nil || r.Recorder == nil || r.Evaluate == nil || r.Supervisor == nil || r.Sessions == nil || r.Projector == nil || r.Provenance == nil || r.SourceObserver == nil {
 		return "", fmt.Errorf("command program runtime is not configured")
 	}
@@ -226,7 +227,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if err != nil {
 		return "", err
 	}
-	run := &programRun{tool: tool, catalog: catalog, commands: commands, envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots, tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock())}
+	run := &programRun{tool: tool, launch: programLaunch{boundary: r.Boundary}, catalog: catalog, commands: commands, envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots, tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock())}
 	paths, err := r.bindProgramFrame(ctx, run, args, snapshot.Plan.CatalogDigest)
 	if err != nil {
 		return "", err
@@ -287,19 +288,15 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		}
 		releaseOutputs()
 	}
-	run.baseEnv, err = programEnvironment(tc)
+	run.launch.environment, err = programEnvironment(tc)
 	if err != nil {
 		return "", err
 	}
 	secretBindings, secretBindingLoader := resolveSecretBindings(ctx, r.Executor, tc)
 	sources := owners.sourceCapture()
 	ports := buildProgramEvaluationPorts(r.Supervisor, r.clock(), run, owners, paths, dispatcher, publication, sources, memory, secretBindings, secretBindingLoader, tc, stdout, stderr)
-	// Evaluation writes its effects privately. They are merged into the call
-	// when it returns; a detached program's later file edits go to Effects.
 	callTC := tc
-	run.tc.Effects.Out = &tools.ToolInvocationOut{}
-	run.tc.Effects.GitNoRepository = &atomic.Bool{}
-	run.tc.Effects.GrepStops = &tools.GrepStops{}
+	run.isolateEvaluationEffects()
 	park := call.park
 	ports.Waits = park
 	untilComplete, _ := args["until_complete"].(bool)
@@ -309,6 +306,30 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		stdout: stdout, stderr: stderr, outputs: outputs, scope: scope,
 		paths: paths, verification: verification, objectiveBinding: pendingBinding, failureAttempt: failureAttempt, release: release, callTC: callTC,
 	})
+}
+
+func validateProgramCall(tool string, args map[string]any, tc tools.ToolContext) (string, tools.ToolContext, error) {
+	if tc.Source.AskMode {
+		if reject := tools.AskModeCommandFieldReject(tool, args); reject != nil {
+			return "", tc, reject
+		}
+		tc.Source.ReadOnly = true
+	}
+	source, _ := args["command"].(string)
+	if source == "" {
+		return "", tc, toolrejection.RejectInvalidArguments(policycode.CommandArgvRequired, map[string]any{"field": "command"})
+	}
+	return source, tc, nil
+}
+
+// isolateEvaluationEffects gives evaluation private effect accumulators; they
+// are merged into the call when it returns, while a detached program's later
+// file edits go to Effects.
+func (r *programRun) isolateEvaluationEffects() {
+	r.tc.Effects.Out = &tools.ToolInvocationOut{}
+	r.tc.Effects.GitNoRepository = &atomic.Bool{}
+	r.tc.Effects.GrepStops = &tools.GrepStops{}
+	r.tc.Effects.DatabaseLimits = &workspace.StatementLimits{}
 }
 
 func buildProgramEvaluationPorts(
@@ -328,7 +349,7 @@ func buildProgramEvaluationPorts(
 ) commandprogram.EvaluationPorts {
 	return commandprogram.EvaluationPorts{
 		Invocation: run.root, Dispatch: dispatcher, Refusals: dispatcher.reportRefusal, Binder: commandprogram.CatalogBinder{}, Files: projectpaths.GlobFiles{Paths: paths},
-		Publication: publication, Input: dispatcher.wrapInputRedirection(owners.Input, paths), Sources: sources,
+		Publication: publication, Input: dispatcher.publication.wrapInput(owners.Input, paths), Sources: sources,
 		DocumentUnresolvable: func(body string) bool {
 			return secretmatch.ContainsReferenceToken(body) || secretmatch.ContainsMalformedReferenceToken(body)
 		},
@@ -336,7 +357,7 @@ func buildProgramEvaluationPorts(
 		Memory:              memory,
 		Clock:               clock,
 		ResourceLimits:      confineLimits{},
-		Environment:         run.baseEnv,
+		Environment:         run.launch.environment,
 		ShellVariables:      paths.FolderVariables(),
 		SecretBindings:      secretBindings,
 		SecretBindingLoader: secretBindingLoader,
@@ -422,7 +443,7 @@ func (r *ProgramRuntime) bindProgramFrame(ctx context.Context, run *programRun, 
 		Scope:        toolcontract.OperationScope{Kind: toolcontract.ProjectOperationScope, ProjectID: tc.Identity.ProjectID, RootID: tc.Source.ActiveRootID, BranchID: branch.String(), Directory: cwd},
 		SourceUnitID: "submitted", Span: toolcontract.SourceSpan{Line: 1, Column: 1}, CatalogDigest: catalogDigest,
 	}
-	if scratchOnly {
+	if scratchOnly || (len(tc.Source.Roots) == 0 && tc.Host.Databases != nil && tc.Source.WorkerBranchRoot == "") {
 		root.Scope.RootID, root.Scope.BranchID = "", ""
 		root.Scope.Directory = paths.Cwd().Abs
 	}
@@ -520,13 +541,13 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		"pytest":      pytestNativeOperation(run.commands["pytest"], run.pythonRunner, run),
 		"markdown-it": markdownItNativeOperation(run.commands["markdown-it"], run.pythonRunner),
 	}
-	dispatcher := &ProgramDispatcher{run: run, builtins: builtins, natives: natives, binder: commandprogram.CatalogBinder{}, paths: paths, shared: &dispatchShared{}, redirections: owners.Redirections, declareLaunch: owners.DeclareLaunch}
+	dispatcher := newProgramDispatcher(run, builtins, natives, paths, owners)
 	builtins["timeout"] = timeoutBuiltin(run.commands["timeout"], dispatcher, r.clock())
 	natives["nohup"] = nohupOperation(run.commands["nohup"], dispatcher)
 	maps.Copy(natives, owners.Natives)
 	var publication commandprogram.OutputPublication
 	if owners.Publication != nil {
-		publication = dispatcher.wrapOutputPublication(owners.Publication(dispatcher.outputAdmission()), paths)
+		publication = dispatcher.publication.wrapOutput(owners.Publication(dispatcher.publication.admission()), paths)
 	}
 	if r.Builtins != nil {
 		for name, builtin := range r.Builtins(tc, dispatcher, dispatcher) {
@@ -717,17 +738,22 @@ func (r *ProgramRuntime) retainScreened(ctx context.Context, memory *toolcontrac
 	return spill, metadata.Redacted, nil
 }
 
-// settleProgram records the evaluator's aggregate and returns what it
-// recorded; a supervisor stop or loss overrides it with the interruption
-// RunProgram reported.
+// settleProgram records how the program ended and returns what it recorded.
 func settleProgram(ctx context.Context, recorder *invocation.SQLRecorder, run *programRun, result toolcontract.ProducerResult, evaluated commandprogram.ProgramOutcome, stopped bool) (toolcontract.ProgramSettlement, error) {
+	settlement := foregroundSettlement(run, result, evaluated, stopped)
+	return settlement, recorder.SettleProgram(context.WithoutCancel(ctx), run.root.Identity.ProgramID, settlement)
+}
+
+// foregroundSettlement is the evaluator's aggregate; a supervisor stop or loss
+// overrides it with the interruption RunProgram reported.
+func foregroundSettlement(run *programRun, result toolcontract.ProducerResult, evaluated commandprogram.ProgramOutcome, stopped bool) toolcontract.ProgramSettlement {
 	settlement := evaluated.Settlement(invocation.ProgramSourceReference(run.root.Identity.ProgramID))
 	settlement.Status = &result.Status
 	if stopped || result.Terminal == toolcontract.ProducerInterrupted {
 		status := 130
 		settlement.State, settlement.Status, settlement.StopCode = api.CommandProgramStateInterrupted, &status, policycode.ToolOwnerInterrupted.String()
 	}
-	return settlement, recorder.SettleProgram(context.WithoutCancel(ctx), run.root.Identity.ProgramID, settlement)
+	return settlement
 }
 
 // evaluatedResult is the aggregate utility outcome of an evaluated program.

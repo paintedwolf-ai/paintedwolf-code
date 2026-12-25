@@ -25,16 +25,13 @@ func ToAPI(p *Project) api.Project {
 			DestinationPath: p.Promotion.DestinationPath,
 			InitGit:         p.Promotion.InitGit,
 			Phase:           string(p.Promotion.Phase),
-			RecoveryCode:    string(p.Promotion.RecoveryCode),
-			LastError:       p.Promotion.LastError,
+			RecoveryCode:    reportedRecoveryCode(p.Promotion),
+			WaitingFor:      string(p.Promotion.Outcome.WaitingFor),
 			UpdatedAt:       p.Promotion.UpdatedAt,
 		}
 	}
-	if p.PromotionResidual != nil && strings.TrimSpace(string(p.PromotionResidual.Code)) != "" {
-		out.PromotionResidual = &api.ProjectPromotionResidual{
-			Code: string(p.PromotionResidual.Code),
-			Path: p.PromotionResidual.Path,
-		}
+	if p.LeftoverDraft != "" {
+		out.LeftoverDraftPath = p.LeftoverDraft
 	}
 	if name := strings.TrimSpace(p.Name); name != "" {
 		out.Name = &name
@@ -88,4 +85,20 @@ func ToFolderDetectProject(p *Project, resolved string) api.FolderDetectProject 
 		IsSingleRoot: IsSingleRootForPath(p, resolved),
 		LastOpenedAt: p.LastOpenedAt,
 	}
+}
+
+// storeFailedCode is reported beside the stored PromotionRecoveryCode values and
+// is never one of them: the store is what failed.
+const storeFailedCode = "store_failed"
+
+// reportedRecoveryCode is the reason a promotion stopped. One that waits has not
+// stopped.
+func reportedRecoveryCode(promotion *Promotion) string {
+	switch {
+	case promotion.Outcome.WaitingFor != PromotionWaitNone:
+		return ""
+	case promotion.RecoveryCode == PromotionRecoveryNone && promotion.Outcome.StoreFailed:
+		return storeFailedCode
+	}
+	return string(promotion.RecoveryCode)
 }

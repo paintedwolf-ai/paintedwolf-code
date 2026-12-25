@@ -41,6 +41,9 @@ func (b *BranchService) SetWorkerWorkspaceManager(ws WorkerWorkspaceManager) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.workerWorkspace = ws
+	if ws != nil {
+		ws.ReportMovedWork(b.changesLeftWorkspace)
+	}
 }
 
 // workspaces is nil in a queue without worker workspaces.
@@ -58,6 +61,9 @@ func (b *BranchService) SetWorkerLanes(lanes *WorkerLanes) {
 	if lanes != nil {
 		lanes.lineage = b.Lineage
 	}
+	if b.lanes != nil && b.lanes.Lanes != nil && b.baselines != nil {
+		b.lanes.Lanes.SetSnapshotter(b.baselines.CaptureTrunkSnapshot)
+	}
 }
 
 // SetProjectStore loads project roots when provisioning worker sandboxes.
@@ -71,4 +77,7 @@ func (b *BranchService) SetBaselineStore(store *workspacebaseline.Store) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.baselines = store
+	if b.lanes != nil && b.lanes.Lanes != nil && b.baselines != nil {
+		b.lanes.Lanes.SetSnapshotter(b.baselines.CaptureTrunkSnapshot)
+	}
 }

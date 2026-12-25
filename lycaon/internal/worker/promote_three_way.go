@@ -35,7 +35,7 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 	}
 	identity, err := promote.locateIdentity(task, rel)
 	if err != nil {
-		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: "unreadable merge inputs"}}
+		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: promoteReasonUnreadable}}
 	}
 	rel = projectroot.BaselineDisplayPath(promote.Roots, identity.RootID, identity.ScopeRel)
 	primaryAbs, branchAbs := identity.Primary, identity.Branch
@@ -43,21 +43,24 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 	if err != nil {
 		return promotePathVerdict{
 			isConflict: true,
-			conflict:   PromoteConflict{Path: rel, Reason: "unreadable merge inputs"},
+			conflict:   PromoteConflict{Path: rel, Reason: promoteReasonUnreadable},
 		}
 	}
 	out.primary = promotePrimarySnapshot{content: primaryBytes, exists: primaryExists, mode: primaryMode}
 	defer func() {
 		out.primary = promotePrimarySnapshot{content: primaryBytes, exists: primaryExists, mode: primaryMode}
 	}()
-	branchAvailable := session.OverlayWorkspaceAvailable(task)
+	branchAvailable, err := session.OverlayWorkspaceAvailable(task)
+	if err != nil {
+		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: "unreadable merge inputs"}}
+	}
 	var branchBytes []byte
 	branchPresent := false
 	if branchAvailable {
 		branchBytes, err = readPromoteFile(branchAbs)
 		branchPresent = err == nil
 		if err != nil && !os.IsNotExist(err) {
-			return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: "unreadable merge inputs"}}
+			return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: promoteReasonUnreadable}}
 		}
 	}
 	primaryText, primaryTextOK := openPromoteText(primaryBytes)

@@ -33,9 +33,15 @@ type frameState struct {
 	pipeStatus []int
 	options    shellOptions
 	directory  string
-	exitTrap   []commandsurface.Statement
+	exitTrap   exitTrap
 	// limits are what ulimit reported or set for later external children.
 	limits *childLimits
+}
+
+// exitTrap is a trap's body with the source unit it was written in.
+type exitTrap struct {
+	statements       []commandsurface.Statement
+	unit, sourceUnit string
 }
 
 // shellOptions are the fixed set options: errexit and nounset. Pipelines
@@ -45,10 +51,14 @@ type shellOptions struct{ errexit, nounset bool }
 // frame is one lexical evaluation context. Values are copied for nested
 // contexts; state, publication and the shared evaluation are pointers.
 type frame struct {
-	e          *evaluation
-	wait       *ExecutionWait
-	state      *frameState
-	parent     toolcontract.OperationInvocation
+	e      *evaluation
+	wait   *ExecutionWait
+	state  *frameState
+	parent toolcontract.OperationInvocation
+	starts *StatementStarts
+	// rest is what the statement being run could still come to; a conditional
+	// or case narrows it as it decides.
+	rest       *[]commandsurface.Statement
 	unit       string
 	io         descriptorFrame
 	activeHost *childRun
@@ -56,7 +66,7 @@ type frame struct {
 	positional []string
 	// prefix holds a function call's NAME=value prefixes: visible to the body
 	// and exported to its dispatches, never stored in the caller's frame.
-	prefix            map[string]string
+	prefix            map[string]scalarAssignment
 	substs            *substitutionStatus
 	procSubst         *procSubstScope
 	producerPipe      *BytePipe
@@ -141,7 +151,7 @@ func (e *evaluation) rootFrame(ctx context.Context) (*frame, func(), error) {
 		vars.SetSecretBindingLoader(e.ports.SecretBindingLoader)
 	}
 	state := &frameState{vars: vars, functions: map[string]declaredFunction{}, latch: latch, control: control, dispatch: e.ports.Dispatch, limits: &childLimits{}}
-	f := &frame{e: e, state: state, parent: e.ports.Invocation, unit: e.programName, io: descriptorFrame{streams: e.ports.Streams.withDefaults()}, publish: newEligibility()}
+	f := &frame{e: e, state: state, parent: e.ports.Invocation, starts: newStatementStarts(e.ports.Invocation.SourceUnitID), unit: e.programName, io: descriptorFrame{streams: e.ports.Streams.withDefaults()}, publish: newEligibility()}
 	if dir, ok := e.ports.Dispatch.(DirectoryFrame); ok {
 		state.directory = dir.Directory()
 		if err := f.exportVariable(ctx, "PWD", state.directory); err != nil {
@@ -175,7 +185,7 @@ func (f *frame) isolate(ctx context.Context, latch *OutcomeLatch) (*frame, func(
 		return nil, nil, err
 	}
 	for name, value := range f.prefix {
-		err := vars.Assign(ctx, name, value)
+		err := value.apply(ctx, vars, name, false)
 		if err == nil {
 			err = vars.Export(ctx, name)
 		}
@@ -232,56 +242,35 @@ type DirectoryFrame interface {
 	Directory() string
 }
 
-// ExpansionScope implementation.
-
-func (f *frame) Variable(name string) (string, bool) {
-	if value, ok := f.prefix[name]; ok {
-		return value, true
-	}
-	return f.state.vars.Variable(name)
-}
-func (f *frame) ProgramName() string  { return f.unit }
-func (f *frame) Nounset() bool        { return f.state.options.nounset }
-func (f *frame) Positional() []string { return f.positional }
-func (f *frame) LastStatus() int      { return f.state.control.Status() }
-func (f *frame) PipeStatus() []int {
-	if len(f.state.pipeStatus) > 0 {
-		return f.state.pipeStatus
-	}
-	return []int{f.state.control.Status()}
-}
-func (f *frame) LastBackground() (string, bool) {
-	return f.state.lastJob, f.state.hasJob
-}
-
 // environment is the exported NAME=value list for one dispatch, with this
 // frame's function prefixes and the statement's own prefixes applied to that
 // dispatch only.
-func (f *frame) environment(ctx context.Context, prefix []assignment) ([]string, func(), error) {
+func (f *frame) environment(ctx context.Context, prefix []assignment) ([]string, []string, func(), error) {
 	release, err := f.e.ports.Memory.Reserve(ctx, int64(len(f.prefix)+len(prefix))*64)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	defer release()
-	overrides := make(map[string]string, len(f.prefix)+len(prefix))
+	overrides := make(map[string]scalarAssignment, len(f.prefix)+len(prefix))
 	for name, value := range f.prefix {
 		overrides[name] = value
 	}
 	for _, a := range prefix {
-		overrides[a.name] = a.value
+		overrides[a.name] = a.scalar()
 	}
 	return f.state.vars.Environment(ctx, overrides)
 }
 
 type assignment struct {
-	loc         commandsurface.SyntaxLocation
-	name, value string
-	unset       []UnsetExpansion
-	index       int64
-	hasIndex    bool
-	appendMode  bool
-	array       bool
-	items       []string
+	missingFolder string
+	loc           commandsurface.SyntaxLocation
+	name, value   string
+	unset         []UnsetExpansion
+	index         int64
+	hasIndex      bool
+	appendMode    bool
+	array         bool
+	items         []scalarAssignment
 }
 
 // syncWriter serializes concurrent stage writes to one shared stream.

@@ -23,9 +23,13 @@ type SQLRegistry struct {
 	queries              *db.Queries
 	outbox               projectEventOutbox
 	rootsChangedObserver RootsChangedObserver
-	rootVarMu            sync.Mutex
+	folders              folderLocks
+	databases            databaseNames
+	retiredMu            sync.Mutex // guards rootHistory and retiredVars
 	rootHistory          *projectroot.History
 	retiredVars          map[string]map[string]struct{}
+	// promotionOutcomes maps a project ID to its PromotionOutcome.
+	promotionOutcomes sync.Map
 }
 
 // SetRootHistory binds the engine's in-memory root history so new attaches and
@@ -34,18 +38,19 @@ func (r *SQLRegistry) SetRootHistory(history *projectroot.History) {
 	if r == nil {
 		return
 	}
-	r.rootVarMu.Lock()
+	r.retiredMu.Lock()
 	r.rootHistory = history
-	r.rootVarMu.Unlock()
+	r.retiredMu.Unlock()
 }
 
-// retiredVariablesLocked returns the union of variables retired by committed
+// retiredVariables returns the union of variables retired by committed
 // registry mutations and any recorded in rootHistory for projectID.
-// Caller must hold r.rootVarMu.
-func (r *SQLRegistry) retiredVariablesLocked(projectID string) map[string]struct{} {
+func (r *SQLRegistry) retiredVariables(projectID string) map[string]struct{} {
 	if r == nil {
 		return nil
 	}
+	r.retiredMu.Lock()
+	defer r.retiredMu.Unlock()
 	var out map[string]struct{}
 	if r.rootHistory != nil {
 		out = r.rootHistory.RetiredVariables(projectID)
@@ -61,13 +66,15 @@ func (r *SQLRegistry) retiredVariablesLocked(projectID string) map[string]struct
 	return out
 }
 
-// recordRetiredVariableLocked records name as retired for projectID after a
+// recordRetiredVariable records name as retired for projectID after a
 // root detach, rename, or promotion transaction has committed.
-// Caller must hold r.rootVarMu.
-func (r *SQLRegistry) recordRetiredVariableLocked(projectID, name string) {
+// Caller must hold the project's folder lock.
+func (r *SQLRegistry) recordRetiredVariable(projectID, name string) {
 	if r == nil || projectID == "" || name == "" {
 		return
 	}
+	r.retiredMu.Lock()
+	defer r.retiredMu.Unlock()
 	if r.retiredVars == nil {
 		r.retiredVars = map[string]map[string]struct{}{}
 	}
@@ -160,7 +167,7 @@ func (r *SQLRegistry) create(
 	}
 	roots := make([]Root, 0, len(params.Roots))
 	for _, rootIn := range params.Roots {
-		root, err := attachRootTx(ctx, q, id, roots, nil, rootIn, RootKindAttached)
+		root, err := attachRootTx(ctx, q, id, roots, nil, nil, rootIn, RootKindAttached)
 		if err != nil {
 			return nil, err
 		}
@@ -168,13 +175,13 @@ func (r *SQLRegistry) create(
 	}
 	if params.Draft && len(params.Roots) == 0 {
 		rollbackDraft, err = draftRoot(ctx, id, func(in AttachRootParams) (Root, error) {
-			return attachRootTx(ctx, q, id, nil, nil, in, RootKindDraft)
+			return attachRootTx(ctx, q, id, nil, nil, nil, in, RootKindDraft)
 		})
 		if err != nil {
 			return nil, err
 		}
 	}
-	p, err := loadProject(ctx, q, id)
+	p, err := r.loadProject(ctx, q, id)
 	if err != nil {
 		return nil, err
 	}
@@ -212,14 +219,14 @@ func (r *SQLRegistry) Get(ctx context.Context, id string) (*Project, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return loadProject(ctx, r.queries, id)
+	return r.loadProject(ctx, r.queries, id)
 }
 
 func (r *SQLRegistry) GetForRemoval(ctx context.Context, id string) (*Project, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return loadProjectForRemoval(ctx, r.queries, id)
+	return r.loadProjectForRemoval(ctx, r.queries, id)
 }
 
 func fetchListProjectRows(ctx context.Context, q *db.Queries) (
@@ -283,6 +290,7 @@ func (r *SQLRegistry) List(ctx context.Context) ([]Project, error) {
 		if parseErr != nil {
 			return nil, parseErr
 		}
+		promotion.Outcome = r.promotionOutcome(promotion.ProjectID)
 		promotions[promotion.ProjectID] = promotion
 	}
 	out := make([]Project, 0, len(rows))
@@ -298,6 +306,9 @@ func (r *SQLRegistry) List(ctx context.Context) ([]Project, error) {
 			return nil, err
 		}
 		p.Promotion = promotions[p.ID]
+		if p.LeftoverDraft, err = leftoverDraft(p); err != nil {
+			return nil, err
+		}
 		p.Outside = outsideRoot(p.ID, outside[p.ID], p.CreatedAt)
 		if err := ValidateLifecycle(p); err != nil {
 			return nil, err
@@ -341,7 +352,7 @@ func (r *SQLRegistry) Patch(ctx context.Context, id string, params PatchParams) 
 			return nil, err
 		}
 	}
-	after, err := loadProject(ctx, q, id)
+	after, err := r.loadProject(ctx, q, id)
 	if err != nil {
 		return nil, err
 	}

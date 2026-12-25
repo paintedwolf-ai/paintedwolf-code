@@ -327,7 +327,7 @@ func startForegroundOptionalHolds(
 		releaseScopes := shared.catalog.SetScopes(incidentHoldingScopeProvider{onCatalog: func() { _ = h.block(t.Context()) }})
 		t.Cleanup(func() { _ = releaseScopes(context.Background()) })
 		go func() {
-			_, err := shared.catalog.Snapshot(t.Context(), "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
+			_, _, err := shared.catalog.ObserveWithin(t.Context(), "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}}, time.Hour)
 			h.done <- err
 		}()
 	}
@@ -536,7 +536,7 @@ func runForegroundOptionalEnrichmentCase(t *testing.T, pe *prompts.FileTemplateE
 				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
 			},
 			BuildMessages: func(ctx context.Context, s *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
-				_ = shared.catalog.Current(ctx, "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
+				_, _ = shared.catalog.CurrentSettled(ctx, "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
 				if _, err := shared.boardBuilder.Build(ctx, "proj-1", root, s.ID, api.BoardDetailLevelCompact, roots); err != nil {
 					return nil, err
 				}

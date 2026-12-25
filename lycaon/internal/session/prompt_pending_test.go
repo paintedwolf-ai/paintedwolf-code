@@ -98,7 +98,9 @@ func TestIdleBoundaryBetweenPromptTurnsStatesTheWaitingPrompt(t *testing.T) {
 	testutil.FailErr(t, "admit first", err)
 	second, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "second", promptinput.Input{TurnKind: turnkind.User, Text: "second"})
 	testutil.FailErr(t, "admit second", err)
-	if !mgr.Runner.SubmissionState.PromptPending(ctx, sess.ID) {
+	pending, err := mgr.Runner.SubmissionState.PromptPending(ctx, sess.ID)
+	testutil.FailErr(t, "read admitted prompts", err)
+	if !pending {
 		t.Fatal("admitted prompts pend before any turn begins")
 	}
 	_, err = mgr.Submissions.RunPromptSubmission(ctx, first.ID)
@@ -143,7 +145,9 @@ func TestPromptRefusedBeforeItsTurnStopsPending(t *testing.T) {
 	if last := lastSessionEvent(t, published); last.PromptPending || last.Status != api.SessionStatusIdle || last.IdleDisposition != "" {
 		t.Fatalf("session events = %+v, want an idle update with no prompt pending and no turn boundary", published)
 	}
-	if mgr.Runner.SubmissionState.PromptPending(ctx, sess.ID) {
+	pending, err := mgr.Runner.SubmissionState.PromptPending(ctx, sess.ID)
+	testutil.FailErr(t, "read refused prompt", err)
+	if pending {
 		t.Fatal("a refused prompt no longer pends")
 	}
 }
@@ -258,7 +262,7 @@ func TestQueuedPromptDispatchesWhenRoundCompletesAfterTurnEndCheck(t *testing.T)
 		ID: "job-1", ParentSessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath: dir, Status: api.WorkerStatusRunning,
 	}}}
-	mgr.SetWorkerQueue(workers, nil)
+	mgr.SetWorkerQueue(workers, nil, nil, nil)
 
 	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "second", promptinput.Input{TurnKind: turnkind.User, Text: "second of two"})
 	testutil.FailErr(t, "admit prompt", err)

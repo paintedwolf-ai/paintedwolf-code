@@ -1,9 +1,9 @@
-import { flush } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { assertNamedControl } from "../../test/controls.ts";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
 import { ProjectFolderZone } from "./ProjectFolderZone.tsx";
-import type { ProjectRoot } from "../../api/types.ts";
+import type { ProjectPromotion, ProjectRoot } from "../../api/types.ts";
 
 const roots: ProjectRoot[] = [
   {
@@ -177,48 +177,82 @@ describe("ProjectFolderZone", () => {
     expect(onAddFolder).toHaveBeenCalledOnce();
   });
 
-  it("offers retry and cancel when saving a draft fails", () => {
-    const onRetryPromotion = vi.fn();
-    const onCancelPromotion = vi.fn();
+  const zone = (props: Partial<Parameters<typeof ProjectFolderZone>[0]>) => {
+    const calls = { onRetryPromotion: vi.fn(), onCancelPromotion: vi.fn(), onSaveDraft: vi.fn() };
     render(() => (
-      <ProjectFolderZone
-        roots={[]}
-        projectId="proj-1"
-        isDraft={true}
-        promotePending={true}
-        promotionError="Destination changed"
-        onRetryPromotion={onRetryPromotion}
-        onCancelPromotion={onCancelPromotion}
-        onAddFolder={vi.fn()}
-        onDetach={vi.fn()}
-      />
+      <ProjectFolderZone roots={roots} projectId="proj-1" onAddFolder={vi.fn()} onDetach={vi.fn()} {...calls} {...props} />
     ));
-
-    expect(screen.getByText("Destination changed")).toBeTruthy();
-    fireEvent.click(assertNamedControl(screen.getByTestId("retry"), "button"));
-    fireEvent.click(assertNamedControl(screen.getByTestId("cancel"), "button"));
-    expect(onRetryPromotion).toHaveBeenCalledOnce();
-    expect(onCancelPromotion).toHaveBeenCalledOnce();
+    return calls;
+  };
+  const promotion = (over: Partial<ProjectPromotion>): ProjectPromotion => ({
+    destination_path: "/Users/me/site", init_git: false, phase: "queued", updated_at: "2025-01-01T00:00:00Z", ...over,
   });
 
-  it("offers cleanup retry without rollback after promotion commits", () => {
-    const onRetryPromotion = vi.fn();
-    render(() => (
-      <ProjectFolderZone
-        roots={roots}
-        projectId="proj-1"
-        promotePending={true}
-        promotionPhase="committed"
-        promotionError="Draft cleanup needs attention"
-        onRetryPromotion={onRetryPromotion}
-        onAddFolder={vi.fn()}
-        onDetach={vi.fn()}
-      />
-    ));
+  for (const phase of ["queued", "staged", "installed", "committed"] as const) {
+    it(`lets a save that stopped while ${phase} go on, and undoes it only before the folder is in use`, () => {
+      const isDraft = phase !== "committed";
+      const calls = zone({ isDraft, promotion: promotion({ phase, recovery_code: "step_failed" }) });
+      expect(screen.queryByTestId("project-folder-save-draft")).toBeNull();
+      fireEvent.click(assertNamedControl(screen.getByTestId("retry"), "button"));
+      expect(calls.onRetryPromotion).toHaveBeenCalledOnce();
+      const cancel = screen.queryByTestId("cancel");
+      expect(cancel !== null).toBe(isDraft);
+      if (cancel) fireEvent.click(assertNamedControl(cancel, "button"));
+      expect(calls.onCancelPromotion).toHaveBeenCalledTimes(isDraft ? 1 : 0);
+    });
 
-    expect(screen.getByText("Draft cleanup needs attention")).toBeTruthy();
-    expect(screen.queryByTestId("cancel")).toBeNull();
-    fireEvent.click(assertNamedControl(screen.getByTestId("retry"), "button"));
-    expect(onRetryPromotion).toHaveBeenCalledOnce();
+    it(`lets a save that waits while ${phase} be undone only before the folder is in use`, () => {
+      const isDraft = phase !== "committed";
+      const calls = zone({ isDraft, promotion: promotion({ phase, waiting_for: "command" }) });
+      expect(screen.queryByTestId("retry")).toBeNull();
+      const cancel = screen.queryByTestId("cancel");
+      expect(cancel !== null).toBe(isDraft);
+      if (cancel) fireEvent.click(assertNamedControl(cancel, "button"));
+      expect(calls.onCancelPromotion).toHaveBeenCalledTimes(isDraft ? 1 : 0);
+    });
+
+    it(`asks for nothing while a save that is ${phase} runs`, () => {
+      zone({ isDraft: phase !== "committed", promotion: promotion({ phase }) });
+      expect(screen.queryByTestId("retry")).toBeNull();
+      expect(screen.queryByTestId("cancel")).toBeNull();
+    });
+  }
+
+  it("shows a leftover draft folder where this device can and says nothing without one", () => {
+    const [path, setPath] = createSignal<string | undefined>("/Users/me/drafts/proj-1");
+    const show = vi.fn();
+    render(() => (
+      <ProjectFolderZone roots={roots} projectId="proj-1" onAddFolder={vi.fn()} onDetach={vi.fn()}
+        leftoverDraftPath={path()} onShowLeftover={show} />
+    ));
+    expect(screen.getByTestId("project-folder-leftover").textContent).toContain("/Users/me/drafts/proj-1");
+    fireEvent.click(assertNamedControl(screen.getByTestId("show-leftover"), "button"));
+    expect(show).toHaveBeenCalledWith("/Users/me/drafts/proj-1");
+    setPath(undefined);
+    flush();
+    expect(screen.queryByTestId("project-folder-leftover")).toBeNull();
+    expect(screen.queryByTestId("show-leftover")).toBeNull();
+  });
+
+  it("names the draft folder once while it could not be removed, and only then", () => {
+    const path = "/Users/me/drafts/proj-1";
+    const [code, setCode] = createSignal<ProjectPromotion["recovery_code"]>("cleanup_failed");
+    render(() => (
+      <ProjectFolderZone roots={roots} projectId="proj-1" onAddFolder={vi.fn()} onDetach={vi.fn()}
+        promotion={promotion({ phase: "committed", recovery_code: code() })} leftoverDraftPath={path} onShowLeftover={vi.fn()} />
+    ));
+    expect(screen.getByTestId("project-folder-promote-pending").textContent).toContain(path);
+    expect(screen.queryByTestId("project-folder-leftover")).toBeNull();
+    expect(screen.getByTestId("show-leftover")).toBeTruthy();
+    setCode("step_failed");
+    flush();
+    expect(screen.getByTestId("project-folder-promote-pending").textContent).not.toContain(path);
+    expect(screen.getByTestId("project-folder-leftover").textContent).toContain(path);
+  });
+
+  it("names a leftover draft folder without a control where it cannot be shown", () => {
+    zone({ leftoverDraftPath: "/srv/drafts/proj-1" });
+    expect(screen.getByTestId("project-folder-leftover").textContent).toContain("/srv/drafts/proj-1");
+    expect(screen.queryByTestId("show-leftover")).toBeNull();
   });
 });

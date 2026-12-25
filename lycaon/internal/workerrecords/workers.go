@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -11,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -51,8 +53,6 @@ type Worker struct {
 	NextRoundOrdinal  int64                 `json:"next_round_ordinal,omitempty"`
 	NextMessageSeq    int64                 `json:"next_message_seq,omitempty"`
 	ResultsAhead      int64                 `json:"results_ahead"`
-	StopRequestedAt   string                `json:"stop_requested_at,omitempty"`
-	StopRequestedSeq  int64                 `json:"stop_requested_seq,omitempty"`
 	CreatedAt         string                `json:"created_at"`
 	UpdatedAt         string                `json:"updated_at,omitempty"`
 }
@@ -67,8 +67,8 @@ func workerFromRow(w db.Workers) Worker {
 		Files: decodeStringSlice(w.FilesJson), Criteria: decodeStringSlice(w.CriteriaJson),
 		ClosedAt: w.ClosedAt.String, ClosedReason: w.ClosedReason,
 		NextRoundOrdinal: w.NextRoundOrdinal, NextMessageSeq: w.NextMessageSeq,
-		ResultsAhead: w.ResultsAhead, StopRequestedAt: w.StopRequestedAt.String, StopRequestedSeq: w.StopRequestedSeq.Int64,
-		CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt,
+		ResultsAhead: w.ResultsAhead,
+		CreatedAt:    w.CreatedAt, UpdatedAt: w.UpdatedAt,
 	}
 }
 
@@ -204,14 +204,8 @@ func checkCreateBindings(ctx context.Context, q *db.Queries, sessionID string, s
 			return err
 		}
 	}
-	if spec.WorkflowRunID != "" {
-		owner, err := q.GetWorkflowRunSessionID(ctx, spec.WorkflowRunID)
-		if db.IsNoRows(err) || (err == nil && owner != sessionID) {
-			return ErrBindingInvalid
-		}
-		if err != nil {
-			return err
-		}
+	if err := checkRun(ctx, q, sessionID, spec.WorkflowRunID); err != nil {
+		return err
 	}
 	if spec.WorkflowWorkID == "" {
 		return nil
@@ -232,6 +226,21 @@ func checkCreateBindings(ctx context.Context, q *db.Queries, sessionID string, s
 		}
 	}
 	return nil
+}
+
+// checkRun confirms the run belongs to the session and still takes workers.
+func checkRun(ctx context.Context, q *db.Queries, sessionID, runID string) error {
+	if runID == "" {
+		return nil
+	}
+	owner, err := q.GetWorkflowRunSessionID(ctx, runID)
+	if db.IsNoRows(err) || (err == nil && owner != sessionID) {
+		return ErrBindingInvalid
+	}
+	if err != nil {
+		return err
+	}
+	return runstate.RequireOpenRun(ctx, q, runID)
 }
 
 func checkChildSession(ctx context.Context, q *db.Queries, sessionID, childSessionID string) error {
@@ -329,20 +338,21 @@ type CloseReceipt struct {
 	ClosedAt string `json:"closed_at"`
 }
 
-// Close ends a worker's use: a withdrawn plan leg, or a worker whose session
-// can no longer be used. Its history stays readable.
 // Close reasons the host writes itself.
 const (
 	CloseSuperseded = "superseded"
 	CloseWithdrawn  = "withdrawn"
 )
 
+// Close ends a worker's use: a withdrawn plan leg, or a worker whose session
+// can no longer be used. Its history stays readable. A closed worker is refused,
+// so a receipt shows that its operation closed the worker.
 func (s *Store) Close(ctx context.Context, actor Actor, op Op, workerID, reason string) (CloseReceipt, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		return CloseReceipt{}, ErrReasonRequired
 	}
-	return run(ctx, s, actor, op, db.WorkerOperationCloseWorker, []string{workerID, reason}, func(q *db.Queries, _ *sql.Tx) (CloseReceipt, error) {
+	return run(ctx, s, actor, op, "close_worker", []string{workerID, reason}, func(q *db.Queries, _ *sql.Tx) (CloseReceipt, error) {
 		w, err := coordinatorWorker(ctx, q, actor, workerID)
 		if err != nil {
 			return CloseReceipt{}, err
@@ -364,6 +374,40 @@ func (s *Store) Close(ctx context.Context, actor Actor, op Op, workerID, reason 
 		}
 		return CloseReceipt{WorkerID: w.ID, ClosedAt: now}, nil
 	})
+}
+
+// CloseIfOpen closes a worker that is no longer wanted and reports whether it
+// did: a worker somebody else closed first is already gone.
+func (s *Store) CloseIfOpen(ctx context.Context, actor Actor, op Op, workerID, reason string) (bool, error) {
+	_, err := s.Close(ctx, actor, op, workerID, reason)
+	if errors.Is(err, ErrWorkerClosed) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// WithdrawPlanned closes every worker of a run that has started no round, with
+// the queries of the caller's transaction.
+func WithdrawPlanned(ctx context.Context, q *db.Queries, runID, at string) error {
+	if err := q.DeletePlannedRunWorkerProducerDependencies(ctx, nullString(runID)); err != nil {
+		return err
+	}
+	return q.ClosePlannedRunWorkers(ctx, db.ClosePlannedRunWorkersParams{
+		ClosedAt: nullString(at), ClosedReason: CloseWithdrawn, WorkflowRunID: nullString(runID),
+	})
+}
+
+// WithdrawPlannedOfRun is WithdrawPlanned in a transaction of its own.
+func (s *Store) WithdrawPlannedOfRun(ctx context.Context, runID string) error {
+	tx, err := s.handle.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := WithdrawPlanned(ctx, s.q.WithTx(tx), runID, s.stamp()); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Discard removes a worker that never ran a round, with the receipt of the
@@ -441,8 +485,7 @@ type ResultsAheadReceipt struct {
 }
 
 // SetResultsAhead updates a worker's results_ahead bound in any worker state.
-// It sends no message, starts and stops no round, accounts for nothing, and
-// does not clear a recorded stop request.
+// It sends no message, starts and stops no round, and accounts for nothing.
 func (s *Store) SetResultsAhead(ctx context.Context, actor Actor, op Op, workerID string, resultsAhead int64) (ResultsAheadReceipt, error) {
 	if resultsAhead < 0 {
 		return ResultsAheadReceipt{}, ErrInvalidResultsAhead
@@ -461,43 +504,6 @@ func (s *Store) SetResultsAhead(ctx context.Context, actor Actor, op Op, workerI
 		}
 		return ResultsAheadReceipt{WorkerID: w.ID, Name: w.Name, ResultsAhead: resultsAhead}, nil
 	})
-}
-
-// RequestStop records a stop request on the worker's row and returns the job
-// ID of its unsettled round as read in the same transaction, or empty when
-// the worker currently has no unsettled round.
-func (s *Store) RequestStop(ctx context.Context, actor Actor, workerID string) (string, error) {
-	if err := actor.check(); err != nil {
-		return "", err
-	}
-	tx, err := s.handle.BeginTx(ctx, nil)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = tx.Rollback() }()
-	q := s.q.WithTx(tx)
-	w, err := coordinatorWorker(ctx, q, actor, workerID)
-	if err != nil {
-		return "", err
-	}
-	now := s.stamp()
-	if _, err := q.RecordWorkerStopRequested(ctx, db.RecordWorkerStopRequestedParams{
-		RequestedAt: now,
-		ID:          w.ID,
-	}); err != nil {
-		return "", err
-	}
-	var jobID string
-	round, err := q.GetUnsettledWorkerRound(ctx, w.ID)
-	if err == nil {
-		jobID = round.JobID
-	} else if !db.IsNoRows(err) {
-		return "", err
-	}
-	if err := tx.Commit(); err != nil {
-		return "", err
-	}
-	return jobID, nil
 }
 
 // OpenLaneRoots lists the current lane of every open worker, for the host
@@ -558,14 +564,8 @@ func (s *Store) UpdatePlanned(ctx context.Context, actor Actor, op Op, workerID 
 		if err != nil {
 			return Worker{}, err
 		}
-		if spec.WorkflowRunID != "" {
-			owner, oErr := q.GetWorkflowRunSessionID(ctx, spec.WorkflowRunID)
-			if db.IsNoRows(oErr) || (oErr == nil && owner != w.SessionID) {
-				return Worker{}, ErrBindingInvalid
-			}
-			if oErr != nil {
-				return Worker{}, oErr
-			}
+		if err := checkRun(ctx, q, w.SessionID, spec.WorkflowRunID); err != nil {
+			return Worker{}, err
 		}
 		now := s.stamp()
 		var runID sql.NullString
