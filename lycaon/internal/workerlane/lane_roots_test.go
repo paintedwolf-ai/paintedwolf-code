@@ -162,7 +162,7 @@ func TestAdmitChecksLaneWorkspaceFolders(t *testing.T) {
 
 	t.Run("unreadable_lane_metadata_returns_mismatch_error", func(t *testing.T) {
 		f := newRoundFixture(t)
-		prep, ok, err := f.records.LatestPreparation(ctx, f.actor, f.workerID)
+		_, ok, err := f.records.LatestPreparation(ctx, f.actor, f.workerID)
 		testutil.FailErr(t, "LatestPreparation", err)
 		if !ok {
 			t.Fatal("expected prepared lane")

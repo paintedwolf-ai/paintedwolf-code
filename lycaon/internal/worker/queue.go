@@ -162,7 +162,7 @@ func ExecuteFailureCode(err error) string {
 	}
 	var mismatch *workerlane.WorkspaceMismatchError
 	if errors.As(err, &mismatch) {
-		return string(policycode.WorkerLaneWorkspaceMismatch.ID)
+		return policycode.WorkerLaneWorkspaceMismatch.String()
 	}
 	if errors.Is(err, ErrWorkerBranchClaimFailed) || errors.Is(err, workerworkspace.ErrTaskUnavailable) {
 		return "worker_workspace_unavailable"
