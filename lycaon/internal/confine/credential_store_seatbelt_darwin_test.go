@@ -218,9 +218,9 @@ var sandboxOperations = []string{
 	"appleevent-send", "device-camera", "device-microphone", "distributed-notification-post",
 	"dynamic-code-generation", "file-clone", "file-map-executable", "hid-control",
 	"iokit-get-properties", "iokit-open-user-client", "iokit-set-properties",
-	"ipc-posix-sem", "ipc-posix-shm-read-data", "ipc-posix-shm-write-data", "ipc-sysv-msg", "ipc-sysv-sem", "ipc-sysv-shm",
+	"ipc-posix-shm-read-data", "ipc-posix-shm-write-data", "ipc-sysv-msg", "ipc-sysv-sem", "ipc-sysv-shm",
 	"mach-bootstrap", "mach-lookup", "mach-priv-host-port", "mach-priv-task-port", "mach-register", "mach-task-name",
-	"nvram-get", "nvram-set", "process-exec", "process-fork", "process-info-listpids", "process-info-pidinfo",
+	"nvram-get", "nvram-set", "process-fork", "process-info-listpids", "process-info-pidinfo",
 	"signal", "sysctl-read", "sysctl-write", "system-socket", "user-preference-read", "user-preference-write",
 }
 
@@ -255,6 +255,9 @@ func TestBoundaryBrowserMayDoNoMoreThanACommand(t *testing.T) {
 	forBrowser, forCommand := verdicts(*browser), verdicts(command)
 	refused := 0
 	for _, op := range sandboxOperations {
+		if forBrowser[op] < 0 || forCommand[op] < 0 {
+			t.Errorf("kernel rejected query for %s: browser %d, command %d", op, forBrowser[op], forCommand[op])
+		}
 		if forBrowser[op] == 0 && forCommand[op] != 0 {
 			t.Errorf("the browser may use %s, a command may not", op)
 		}
@@ -265,5 +268,35 @@ func TestBoundaryBrowserMayDoNoMoreThanACommand(t *testing.T) {
 	}
 	if refused == 0 {
 		t.Fatal("no operation is refused to a command: the kernel was not asked")
+	}
+}
+
+func TestBrowserTempStagingVerdict(t *testing.T) {
+	admissiontest.Enable(t)
+	out, err := exec.Command("/usr/bin/getconf", "DARWIN_USER_TEMP_DIR").Output()
+	testutil.FailErr(t, "read DARWIN_USER_TEMP_DIR", err)
+	userTemp := fspath.CanonicalPath(strings.TrimSpace(string(out)))
+	if userTemp == "" {
+		t.Fatal("expected non-empty DARWIN_USER_TEMP_DIR")
+	}
+	root := fspath.CanonicalPath(t.TempDir())
+	browser, ok := confine.BrowserConfinement(confine.Request{Roots: []string{root}})
+	if !ok {
+		t.Fatal("expected BrowserConfinement on darwin")
+	}
+	command := *browser
+	command.Browser = false
+
+	chromiumTemp := filepath.Join(userTemp, ".org.chromium.Chromium.test")
+	otherTemp := filepath.Join(userTemp, "other")
+	browserFS := confine.BoundaryOf(browser).Filesystem
+	if !browserFS.Verdict(confine.AccessWrite, chromiumTemp).Allowed {
+		t.Fatalf("browser boundary denied Chromium staging temp file %q", chromiumTemp)
+	}
+	if browserFS.Verdict(confine.AccessWrite, otherTemp).Allowed {
+		t.Fatalf("browser boundary allowed non-Chromium temp file %q", otherTemp)
+	}
+	if confine.BoundaryOf(&command).Filesystem.Verdict(confine.AccessWrite, chromiumTemp).Allowed {
+		t.Fatalf("non-browser boundary allowed Chromium staging temp file %q", chromiumTemp)
 	}
 }

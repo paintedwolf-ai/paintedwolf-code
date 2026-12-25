@@ -401,9 +401,6 @@ func renderSeatbeltProfile(c Confinement, sockets socketref.Adapter) (string, er
 	if err := writeFilesystemRules(&b, c, deny, denyDir); err != nil {
 		return "", err
 	}
-	if c.Browser {
-		writeBrowserTempAllows(&b)
-	}
 	if err := writeNetworkRules(&b, c); err != nil {
 		return "", err
 	}
@@ -446,17 +443,6 @@ func writeProcessAllows(b *strings.Builder, processControl bool) {
 // find each other on macOS.
 func writeBrowserAllows(b *strings.Builder) {
 	b.WriteString("(allow mach-register (global-name-regex " + sbplString(`^[A-Za-z0-9.-]+\.MachPortRendezvousServer\.[0-9]+$`) + "))\n")
-}
-
-// writeBrowserTempAllows runs after writeFilesystemRules because
-// closeTemporaryCacheOverlap denies the user temp directory; on macOS
-// NSTemporaryDirectory() (_CS_DARWIN_USER_TEMP_DIR) ignores TMPDIR when
-// Chromium stages download files.
-func writeBrowserTempAllows(b *strings.Builder) {
-	if tmp := fspath.CanonicalPath(platformUserTemp()); tmp != "" {
-		pattern := "^" + regexp.QuoteMeta(strings.TrimRight(tmp, "/")) + `/\.org\.chromium\.Chromium\.[^/]+$`
-		b.WriteString("(allow file-write* (regex " + sbplString(pattern) + "))\n")
-	}
 }
 
 func writeFilesystemRules(b *strings.Builder, c Confinement, deny, denyDir string) error {
@@ -545,6 +531,15 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 	)
 	rules.add(fsRule{op: opWrite, allow: true, matches: sinks})
 	rules.closeTemporaryCacheOverlap(c, writeRoots)
+	if c.Browser {
+		// On macOS NSTemporaryDirectory() (_CS_DARWIN_USER_TEMP_DIR) ignores TMPDIR
+		// when Chromium stages download files; admit only Chromium's own temp pattern.
+		if tmp := strings.TrimRight(fspath.CanonicalPath(platformUserTemp()), "/"); tmp != "" {
+			rules.add(fsRule{op: opWrite, allow: true, matches: []fsMatch{
+				{regex: "^" + regexp.QuoteMeta(tmp) + `/\.org\.chromium\.Chromium\.[^/]+$`},
+			}})
+		}
+	}
 
 	specs, err := HardDenyWriteSpecs(c)
 	if err != nil {
