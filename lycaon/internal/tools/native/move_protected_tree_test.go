@@ -73,7 +73,7 @@ func TestMoveProtectedTreeUsesOneCardAndLeavesPlainFoldersQuiet(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			tc.setup(t, root)
-			tool := &MoveTool{Boundary: nativefixture.Boundary()}
+			tool := &MoveTool{Boundary: nativefixture.Boundary(t)}
 			tctx := nativefixture.Context(root)
 
 			// Without a reviewer, moving protected files must fail closed.
@@ -115,7 +115,7 @@ func TestMoveProtectedTreeUsesOneCardAndLeavesPlainFoldersQuiet(t *testing.T) {
 		t.Parallel()
 		root := t.TempDir()
 		writeFile(t, root, "plain/notes.txt", "hello\n")
-		tool := &MoveTool{Boundary: nativefixture.Boundary()}
+		tool := &MoveTool{Boundary: nativefixture.Boundary(t)}
 		tctx := nativefixture.Context(root)
 		tctx.Files.FileChangeReview = nil
 		_, err := tool.Move(t.Context(), MoveInput{Pairs: []FilePair{{From: "plain", To: "plain-moved"}}, Directories: true}, tctx)

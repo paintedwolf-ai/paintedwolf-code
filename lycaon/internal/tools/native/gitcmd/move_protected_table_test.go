@@ -120,7 +120,7 @@ func TestProtectedMoveMatrix(t *testing.T) {
 					tc.Source.WorkerBranchRoot = root
 					tc.Source.Roots = []projectroot.RootRef{{ID: "r1", Path: root}}
 				}
-				tool := &native.MoveTool{Boundary: nativefixture.Boundary()}
+				tool := &native.MoveTool{Boundary: nativefixture.Boundary(t)}
 
 				// Refuses without a reviewer.
 				tc.Files.FileChangeReview = nil
