@@ -83,7 +83,6 @@ func TestContinuationSurvivesBackgroundPassesAndEnrichesOnce(t *testing.T) {
 
 	// Pass 1: background admission + controlled synthesis completion.
 	svc.Schedule(t.Context(), sess)
-	testutil.FailErr(t, "wait for compaction", svc.Runner.WaitContext(t.Context()))
 	testutil.FailErr(t, "wait synthesis pass 1", svc.Runner.WaitContext(t.Context()))
 
 	view1, ok, err := st.Compaction.GetCompactionView(t.Context(), sess.ID)
@@ -124,7 +123,6 @@ func TestContinuationSurvivesBackgroundPassesAndEnrichesOnce(t *testing.T) {
 	testutil.FailErr(t, "reload session before pass 2", err)
 	genBeforeOnlyPass := sess.CompactionGeneration
 	svc.Schedule(t.Context(), sess)
-	testutil.FailErr(t, "wait for compaction", svc.Runner.WaitContext(t.Context()))
 	testutil.FailErr(t, "wait synthesis pass 2", svc.Runner.WaitContext(t.Context()))
 	sessAfterOnlyPass, err := st.Sessions.Get(t.Context(), sess.ID)
 	testutil.FailErr(t, "reload session after continuation-only pass", err)
@@ -141,7 +139,6 @@ func TestContinuationSurvivesBackgroundPassesAndEnrichesOnce(t *testing.T) {
 		api.Message{ID: "tail-asst", Role: api.MessageRoleAssistant, Content: "latest assistant reply"},
 	))
 	svc.Schedule(t.Context(), sessAfterOnlyPass)
-	testutil.FailErr(t, "wait for compaction", svc.Runner.WaitContext(t.Context()))
 	testutil.FailErr(t, "wait synthesis pass 3", svc.Runner.WaitContext(t.Context()))
 
 	view3, ok, err := st.Compaction.GetCompactionView(t.Context(), sess.ID)
@@ -293,7 +290,6 @@ func TestReopenDamagedRewrittenViewRepairsOnce(t *testing.T) {
 			}
 
 			svc1.Schedule(t.Context(), reopenedSess)
-			testutil.FailErr(t, "wait for compaction", svc1.Runner.WaitContext(t.Context()))
 			testutil.FailErr(t, "wait synthesis on first reopen", svc1.Runner.WaitContext(t.Context()))
 
 			repairedView, ok, err := st1.Compaction.GetCompactionView(t.Context(), sess.ID)
@@ -327,7 +323,6 @@ func TestReopenDamagedRewrittenViewRepairsOnce(t *testing.T) {
 				t.Fatalf("expected valid view on second reopen, ok=%v gen=%d want=%d", ok, view2.Generation, genAfterFirstRepair)
 			}
 			svc2.Schedule(t.Context(), sess2)
-			testutil.FailErr(t, "wait for compaction", svc2.Runner.WaitContext(t.Context()))
 			testutil.FailErr(t, "wait synthesis on second reopen", svc2.Runner.WaitContext(t.Context()))
 
 			sessAfterSecond, err := st2.Sessions.Get(t.Context(), sess.ID)

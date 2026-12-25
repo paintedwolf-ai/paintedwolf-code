@@ -124,7 +124,6 @@ func TestPreviousContinuationFormatRejectedAndRebuiltOnce(t *testing.T) {
 	}
 
 	svc1.Schedule(t.Context(), sess1)
-	testutil.FailErr(t, "wait for compaction", svc1.Runner.WaitContext(t.Context()))
 	testutil.FailErr(t, "wait synthesis after rebuild", svc1.Runner.WaitContext(t.Context()))
 
 	rebuilt, ok, err := st1.Compaction.GetCompactionView(t.Context(), sess.ID)
@@ -157,7 +156,6 @@ func TestPreviousContinuationFormatRejectedAndRebuiltOnce(t *testing.T) {
 	}
 
 	svc2.Schedule(t.Context(), sess2)
-	testutil.FailErr(t, "wait for compaction", svc2.Runner.WaitContext(t.Context()))
 	testutil.FailErr(t, "wait synthesis on second read", svc2.Runner.WaitContext(t.Context()))
 
 	sessAfterSecond, err := st2.Sessions.Get(t.Context(), sess.ID)

@@ -246,7 +246,9 @@ func (f *attemptFixture) settle(t *testing.T) {
 
 func (f *attemptFixture) drain(ctx context.Context) error {
 	for range 3 {
-		f.svc.Runner.Wait()
+		if err := f.svc.Runner.work.Wait(ctx); err != nil {
+			return err
+		}
 		if err := f.svc.Runner.Synthesis.WaitContext(ctx); err != nil {
 			return err
 		}

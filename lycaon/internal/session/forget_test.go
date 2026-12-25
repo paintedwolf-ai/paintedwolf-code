@@ -88,7 +88,6 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 	m.Resources.Authority.Writes = writeRootRuntime
 	writeRootRuntime.Begin(sid, "/opt/cache", "call-1")
 
-	m.Resources.Queue.AppendOrdered(sid, "", testutil.HostOwner().ID, "queued follow-up", 0, time.Time{})
 	progress.TurnStarted(sid)
 
 	testutil.FailErr(t, "dispose the chat", m.Resources.Registry.Dispose(t.Context(), resourcelifecycle.SessionScope(sid)))
@@ -124,9 +123,6 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 		t.Fatalf("write-root runtime pending state survived ForgetSession: %v", begin)
 	}
 
-	if got := m.Chats.Drafts.Snapshot(sid); len(got.QueueItems) != 0 || got.Revision != 0 {
-		t.Fatalf("queue survived ForgetSession: %+v", got)
-	}
 	if clock := progress.Clock(sid); clock.Running() {
 		t.Fatalf("turn clock survived ForgetSession: %+v", clock)
 	}

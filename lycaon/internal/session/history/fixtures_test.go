@@ -43,3 +43,9 @@ func appliedView(t *testing.T, m *Service, sessionStore Sessions, transcriptStor
 	testutil.FailErr(t, "get messages", err)
 	return m.ApplyView(ctx, sess, rows)
 }
+
+// waitForBaseline waits for the scheduled passes, not for the synthesis they start.
+func waitForBaseline(t *testing.T, r *Runner) {
+	t.Helper()
+	testutil.FailErr(t, "wait for baseline compaction", r.work.Wait(t.Context()))
+}
