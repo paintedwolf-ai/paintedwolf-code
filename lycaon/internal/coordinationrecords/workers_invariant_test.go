@@ -4,12 +4,14 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
@@ -84,9 +86,17 @@ func TestRecordsWorkerIDsAlwaysAppearInWorkers(t *testing.T) {
 	ctx := t.Context()
 	sqlDB := testdbfixture.Open(t, "workers-invariant.db")
 	testdbseed.InsertSession(t, sqlDB, "root", testdbseed.DefaultProjectID)
-	testdbseed.InsertSession(t, sqlDB, "sess-open", testdbseed.DefaultProjectID)
-	testdbseed.InsertSession(t, sqlDB, "sess-closed", testdbseed.DefaultProjectID)
-	testdbseed.InsertSession(t, sqlDB, "sess-nested", testdbseed.DefaultProjectID)
+	insertChildSession := func(id, parentID, agent string) {
+		t.Helper()
+		ts := timelayout.Format(time.Now().UTC())
+		_, err := sqlDB.ExecContext(ctx, `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+			VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', ?, ?, ?, ?, ?, 'root', NULL)`,
+			id, testdbseed.DefaultProjectID, parentID, agent, ts, ts, ts)
+		testutil.FailErr(t, "insert child session "+id, err)
+	}
+	insertChildSession("sess-open", "root", "implementer")
+	insertChildSession("sess-closed", "root", "reviewer")
+	insertChildSession("sess-nested", "sess-open", "explorer")
 
 	records := workerrecords.New(sqlDB)
 	rootCoord := workerrecords.Actor{SessionID: "root", Role: workerrecords.RoleCoordinator, PrincipalID: "root"}
