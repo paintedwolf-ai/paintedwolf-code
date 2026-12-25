@@ -746,6 +746,11 @@
       "emit": "guard:copy",
       "summary": "The copy source link {{ paintedwolf.path }} resolves outside the permitted scope."
     },
+    "COVERED_COMMITS_LEFT_OUT": {
+      "category": "informational",
+      "emit": "guard:covered_commits_left_out",
+      "summary": "Commits left out because they change nothing but files a path rule covers: {{ paintedwolf.left_out_commits }}."
+    },
     "COVERED_FILES_LEFT_OUT": {
       "category": "informational",
       "emit": "guard:covered_files_left_out",
