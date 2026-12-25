@@ -46,7 +46,7 @@ func revisionedEventTopics(r *invariants.Run) map[string]bool {
 }
 
 func carriesNumericRevision(typ types.Type, depth int) bool {
-	if depth > 2 || typ == nil {
+	if typ == nil {
 		return false
 	}
 	if ptr, ok := typ.(*types.Pointer); ok {
@@ -59,11 +59,15 @@ func carriesNumericRevision(typ types.Type, depth int) bool {
 	for i := range st.NumFields() {
 		f := st.Field(i)
 		if f.Name() == "Revision" {
-			if basic, ok := f.Type().Underlying().(*types.Basic); ok && basic.Info()&types.IsInteger != 0 {
+			ft := f.Type()
+			if ptr, ok := ft.(*types.Pointer); ok {
+				ft = ptr.Elem()
+			}
+			if basic, ok := ft.Underlying().(*types.Basic); ok && basic.Info()&types.IsInteger != 0 {
 				return true
 			}
 		}
-		if depth < 1 && carriesNumericRevision(f.Type(), depth+1) {
+		if depth == 0 && carriesNumericRevision(f.Type(), depth+1) {
 			return true
 		}
 	}
@@ -79,11 +83,12 @@ func revisionedEventTopicsNeverRegress(r *invariants.Run) {
 	r.Expect(len(revisioned), "revisioned event topics")
 
 	directSites := map[string][]string{}
+	eventsPkgDirect := map[string]bool{}
 	for _, pkg := range r.TypedPackages("internal") {
 		funcDecls := map[string]*ast.FuncDecl{}
 		for _, file := range pkg.Syntax() {
 			for _, decl := range file.Decls {
-				if fn, ok := decl.(*ast.FuncDecl); ok {
+				if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil {
 					funcDecls[fn.Name.Name] = fn
 				}
 			}
@@ -118,8 +123,12 @@ func revisionedEventTopicsNeverRegress(r *invariants.Run) {
 				if keyArg == nil || !keySetsEntityRevision(pkg, keyArg, nearestFuncBody(stack), funcDecls) {
 					r.Report("%s:%d publishes revisioned topic %q without setting PublishKey.EntityRevision", loc, pos.Line, topic)
 				}
-				if sel.Sel.Name == "Publish" && pkg.Types.Path() != "github.com/lycaon/lycaon/internal/events" {
-					directSites[topic] = append(directSites[topic], loc)
+				if sel.Sel.Name == "Publish" {
+					if pkg.Types.Path() == "github.com/lycaon/lycaon/internal/events" {
+						eventsPkgDirect[topic] = true
+					} else {
+						directSites[topic] = append(directSites[topic], loc)
+					}
 				}
 				return true
 			})
@@ -127,8 +136,8 @@ func revisionedEventTopicsNeverRegress(r *invariants.Run) {
 	}
 	for _, topic := range sortedKeys(directSites) {
 		sites := directSites[topic]
-		if len(sites) > 1 {
-			r.Report("revisioned topic %q has %d direct Publish sites outside internal/events (%s); route through one ordered publisher", topic, len(sites), strings.Join(sites, ", "))
+		if len(sites) > 1 || eventsPkgDirect[topic] {
+			r.Report("revisioned topic %q has competing direct Publish sites outside internal/events (%s); route through one ordered publisher", topic, strings.Join(sites, ", "))
 		}
 	}
 }
