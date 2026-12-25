@@ -107,14 +107,12 @@ type Host struct {
 	Submissions        *submissions.Service
 	Decisions          decisions.Store
 	// ReaderFacts resolves the host facts every prompt Reader of a session derives from.
-	ReaderFacts  *readerfacts.Resolver
-	loopbackProv LoopbackProvenanceResolver
+	ReaderFacts *readerfacts.Resolver
 }
 
 // SetLoopbackProvenance installs host listener observation and provenance.
 func (m *Host) SetLoopbackProvenance(p LoopbackProvenanceResolver) {
 	if m != nil {
-		m.loopbackProv = p
 		observer, _ := p.(tools.LoopbackEndpointObserver)
 		m.ToolContext.SetLoopbackObserver(observer)
 		if dp, ok := p.(*DefaultLoopbackProvenance); ok {
