@@ -137,7 +137,7 @@ Linux and macOS enforce the same policy. A capability a platform cannot represen
 
 ### Newly downloaded package code
 
-Actions that run newly fetched code are recognized from a [manager catalog](../lycaon/config/packs/painted-wolf/security/host/package-execution-managers.yaml). The card shows the resolved coordinate; a `package_coordinate` grant binds manager, name and version, so a changed version asks again. Each action runs in a reduced boundary with registry-only egress. Private registry settings stay closed, so runs name that registry directly; public lookups skip private registries. This is a safer boundary, not provenance verification. Packages started inside a script or Makefile keep the script's access, including project secret files, because the host does not recognize them.
+Newly fetched package runs are recognized from a [manager catalog](../lycaon/config/packs/painted-wolf/security/host/package-execution-managers.yaml). Cards show the resolved coordinate; `package_coordinate` grants bind manager, name and version, so version changes ask again. Each runs in a reduced boundary with registry-only egress. Private registry settings stay closed, so runs name that registry directly; public lookups skip private ones. This is a safer boundary, not provenance verification. Packages started inside scripts or Makefiles keep the script's access, including project secrets, because the host does not recognize them.
 
 ---
 
