@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -46,7 +47,7 @@ func (e *Boundary) preflightReadPath(ctx context.Context, tool string, args map[
 // file needs it. A refusal returns tc unchanged.
 func (e *Boundary) ReviewRedirectRead(ctx context.Context, tc tools.ToolContext, operator, path string) (tools.ToolContext, error) {
 	args := map[string]any{"command": operator + " " + path}
-	access, err := e.reviewOutsideRead(ctx, tc, args, path)
+	access, err := e.reviewOutsideRead(ctx, tc, operator, path)
 	if err != nil {
 		return tc, err
 	}
@@ -65,16 +66,15 @@ func (e *Boundary) ReviewRedirectRead(ctx context.Context, tc tools.ToolContext,
 
 // reviewOutsideRead evaluates one outside file read through the action gate
 // and returns the exact access this invocation has once it is allowed.
-func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, args map[string]any, path string) ([]pathgrant.Path, error) {
+func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, operator, path string) ([]pathgrant.Path, error) {
 	if e.Approvals.approvalGate == nil {
-		return nil, e.Rejections.rejectBeforeInvoke(ctx, "command", tc.Identity.Agent, args, &toolrejection.ToolReject{
+		return nil, e.Rejections.rejectBeforeInvoke(ctx, toolcontract.ToolRead, tc.Identity.Agent, map[string]any{"path": path}, &toolrejection.ToolReject{
 			Code: policycode.SandboxApprovalUnavailable, Data: map[string]any{"reason": "file approval is not configured"},
 		})
 	}
 	tc.AdoptProgramReads()
 	for {
-		action := e.outsideFileAction(ctx, tc, "command", args, hitl.NativePathTarget{Path: path})
-		action.Presentation.Command = args["command"].(string)
+		action := e.outsideFileAction(ctx, tc, tc.EffectActionID(), operator, hitl.NativePathTarget{Path: path})
 		result, err := e.evaluateOutsideFile(ctx, tc, action)
 		if err != nil {
 			return nil, err
@@ -91,7 +91,7 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 				answered()
 				continue
 			}
-			_, err = e.Approvals.awaitActionApproval(ctx, action, args, tc, result)
+			_, err = e.Approvals.awaitActionApproval(ctx, action, action.Invocation.Args, tc, result)
 			answered()
 			if err != nil {
 				return nil, err
@@ -116,9 +116,18 @@ func (e *Boundary) evaluateOutsideFile(ctx context.Context, tc tools.ToolContext
 }
 
 // outsideFileAction is the action of opening one file for a redirect or a
-// sourced script.
-func (e *Boundary) outsideFileAction(ctx context.Context, tc tools.ToolContext, tool string, args map[string]any, target hitl.NativePathTarget) hitl.ProposedAction {
-	action := callAction(tool, args, tc, e.actionConfineRequest(ctx, tc))
+// sourced script. The host opens it and starts no program, so it is a native
+// read or write of the file.
+func (e *Boundary) outsideFileAction(ctx context.Context, tc tools.ToolContext, executionID, operator string, target hitl.NativePathTarget) hitl.ProposedAction {
+	tool := toolcontract.ToolRead
+	if target.Write {
+		tool = toolcontract.ToolWrite
+	}
+	words := commandprogram.ArgvReview{OperationID: tool, Command: operator, Operands: []string{target.Path}, Options: []commandprogram.ReviewedOption{}}
+	action := callAction(tool, words.Arguments(), tc, e.actionConfineRequest(ctx, tc))
+	action.Invocation.ActionID = executionID
+	action.Invocation.BoundStages = []toolcontract.ExecutionStage{{ExecutionID: executionID, OperationID: tool, Argv: []string{operator, target.Path}}}
+	action.Presentation.Command = operator + " " + target.Path
 	action.Invocation.Files = []string{target.Path}
 	action.Invocation.ResolvedFiles = []string{fspath.CanonicalPath(target.Path)}
 	action.Invocation.NativePathTargets = []hitl.NativePathTarget{target}

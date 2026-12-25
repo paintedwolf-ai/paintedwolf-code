@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -664,4 +665,36 @@ func selectedFileSubject(action ProposedAction, target gate.FileTarget) (pathgra
 	}
 	subject, err := pathgrant.FileToolSubject(action.Invocation.Tool, target.Path, access, target.Exists)
 	return subject, err == nil
+}
+
+// ProgramReads names the places a yes to this decision opens for the rest of
+// the program: those of a card that asks only about ordinary reading outside
+// the project. A folder that merely holds a sensitive place counts; that place
+// asks on its own. A card with any other reason answers its own action alone.
+func ProgramReads(action ProposedAction, decision *gate.Decision) []pathgrant.Path {
+	if decision == nil || decision.File == nil {
+		return nil
+	}
+	if action.Invocation.EntryTool == "" && !toolcontract.IsClass(action.Invocation.Tool, toolcontract.ClassProgramExecution) {
+		return nil
+	}
+	for _, reason := range decision.Gates() {
+		if reason != api.GateOutsideRootsRead && reason != api.GateSensitiveLocation {
+			return nil
+		}
+	}
+	for _, target := range append([]gate.FileTarget{*decision.File}, decision.File.Others...) {
+		if target.Mode != gate.ModeRead || (target.Sensitive || target.ProtectedSubject) && !target.OnlyHolds {
+			return nil
+		}
+	}
+	subjects, err := SelectedFileSubjects(action, *decision.File)
+	if err != nil {
+		return nil
+	}
+	reads := make([]pathgrant.Path, 0, len(subjects))
+	for _, subject := range subjects {
+		reads = append(reads, pathgrant.Path{Path: subject.Path, Access: pathgrant.AccessRead, Tree: subject.Folder})
+	}
+	return reads
 }

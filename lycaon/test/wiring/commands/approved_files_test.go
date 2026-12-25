@@ -313,6 +313,22 @@ func outsideWithFiles(t *testing.T) string {
 	return outside
 }
 
+// asked lists what each approval was for.
+func asked(plans []wire.ApprovalPlan) []string {
+	lines := make([]string, len(plans))
+	for i, plan := range plans {
+		var files []string
+		for _, subject := range plan.PathSubjects {
+			files = append(files, subject.Path)
+		}
+		for _, change := range plan.Presentation.FileChanges {
+			files = append(files, change.Operation+" "+change.Path)
+		}
+		lines[i] = fmt.Sprintf("%s %v (%v)", plan.Presentation.Command, files, plan.Reasons)
+	}
+	return lines
+}
+
 // requireNoReadAskedTwice checks that no question about reading names a place
 // an earlier answer of the same program already opened.
 func requireNoReadAskedTwice(t *testing.T, plans []wire.ApprovalPlan) {
@@ -325,7 +341,7 @@ func requireNoReadAskedTwice(t *testing.T, plans []wire.ApprovalPlan) {
 			}
 			for _, before := range opened {
 				if subject.Path == before.Path || before.Folder && strings.HasPrefix(subject.Path, before.Path+"/") {
-					t.Errorf("asked to read %s after %s was allowed", subject.Path, before.Path)
+					t.Errorf("asked to read %s after %s was allowed: %v", subject.Path, before.Path, asked(plans))
 				}
 			}
 			opened = append(opened, subject)

@@ -106,12 +106,32 @@ func TestAWalkOfAnAllowedFolderLeavesOutSensitiveFiles(t *testing.T) {
 	t.Run("a file named after the walk asks", func(t *testing.T) {
 		s := p.program(t, strings.ReplaceAll("grep -rn alpha OUT/sub; ls OUT/sub/.env; cat OUT/sub/.env", "OUT", outside), "")
 		if plans := allowEveryCard(t, s); len(plans) != 2 {
-			t.Errorf("%d approvals, want one for the folder and one for the file's content", len(plans))
+			t.Errorf("%d approvals, want one for the folder and one for the file's content: %v", len(plans), asked(plans))
 		}
 		if out := s.outcome(t, "program-1").Stdout; !strings.HasSuffix(out, "\nalpha\n") {
 			t.Errorf("the allowed file was not read: %q", out)
 		}
 	})
+}
+
+// requireOnlyKeyFileWritten checks that a walk of the project asks nothing. A
+// folder copy still asks before it writes a file into a folder of keys.
+func requireOnlyKeyFileWritten(t *testing.T, command string, plans []wire.ApprovalPlan) {
+	t.Helper()
+	want := 0
+	if strings.HasPrefix(command, "cp ") {
+		want = 1
+	}
+	if len(plans) != want {
+		t.Errorf("%d approvals in the project, want %d: %v", len(plans), want, asked(plans))
+	}
+	for _, plan := range plans {
+		for _, change := range plan.Presentation.FileChanges {
+			if !strings.HasSuffix(change.Path, "/.ssh/known") {
+				t.Errorf("asked about %s", change.Path)
+			}
+		}
+	}
 }
 
 // The same holds in the project, where an ordinary walk asks nothing.
@@ -139,9 +159,7 @@ func TestAWalkOfTheProjectLeavesOutSensitiveFiles(t *testing.T) {
 	} {
 		t.Run(command, func(t *testing.T) {
 			_, s := project(t, command)
-			if plans := allowEveryCard(t, s); len(plans) != 0 {
-				t.Errorf("%d approvals in the project, want none", len(plans))
-			}
+			requireOnlyKeyFileWritten(t, command, allowEveryCard(t, s))
 			want.require(t, s)
 		})
 	}
@@ -150,8 +168,8 @@ func TestAWalkOfTheProjectLeavesOutSensitiveFiles(t *testing.T) {
 		t.Run(command+"/ends with its status", func(t *testing.T) {
 			folder, s := project(t, command+" && rm -r work")
 			testutil.FailErr(t, "drop the link", os.Remove(filepath.Join(folder, "work", "settings")))
-			if plans := allowEveryCard(t, s); status != 0 && len(plans) != 0 {
-				t.Errorf("%d approvals for a copy in the project, want none", len(plans))
+			if plans := allowEveryCard(t, s); status != 0 {
+				requireOnlyKeyFileWritten(t, command, plans)
 			}
 			foundFilesWalk{leavesOut: true}.require(t, s)
 			if got := s.outcome(t, "program-1").Status; got != status {
@@ -194,5 +212,31 @@ func TestAWalkOfTheProjectLeavesOutSensitiveFiles(t *testing.T) {
 				requireFileState(t, filepath.Join(folder, moved, "sub", ".env"), "alpha\n")
 			}
 		})
+	}
+}
+
+// A command that changes a link's own name asks about that name and leaves the
+// file behind it alone. One that reads through the link asks about that file.
+func TestAQuestionFollowsWhatACommandTouches(t *testing.T) {
+	p := newProgramHost(t, gate.PostureBalanced)
+	for target, reading := range map[string]int{"work/.env": 1, "work/sub/server.pem": 1, "work/a.txt": 0} {
+		for command, cards := range map[string]int{"rm link": 0, "mv link moved": 0, "cat link": reading} {
+			t.Run(command+" to "+target, func(t *testing.T) {
+				folder, s := savedFolder(t, p, command, "")
+				seedSensitive(t, filepath.Join(folder, "work"))
+				testutil.FailErr(t, "link", os.Symlink(target, filepath.Join(folder, "link")))
+				if plans := allowEveryCard(t, s); len(plans) != cards {
+					t.Errorf("%d approvals, want %d: %v", len(plans), cards, asked(plans))
+				}
+				if outcome := s.outcome(t, "program-1"); outcome.Status != 0 || outcome.StopCode != "" {
+					t.Errorf("the command did not work: %d %s %s", outcome.Status, outcome.StopCode, outcome.Stderr)
+				}
+				requireFileState(t, filepath.Join(folder, target), "alpha\n")
+				_, err := os.Lstat(filepath.Join(folder, "link"))
+				if kept := err == nil; kept != (command == "cat link") {
+					t.Errorf("the link is there: %t", kept)
+				}
+			})
+		}
 	}
 }
