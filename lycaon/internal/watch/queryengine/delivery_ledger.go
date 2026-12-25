@@ -216,6 +216,23 @@ func (a *SQLDeliveryArbiter) RegisterWaiter(handle string) (<-chan struct{}, fun
 	}
 }
 
+// Ended tells the waits on handle that its subscription ended without a notice.
+func (a *SQLDeliveryArbiter) Ended(handle string) { a.wake(handle) }
+
+// Drained reports whether the subscription that caller has under handle ended
+// and owes nothing more. A subscription ends in the transaction of its last
+// fire, so one read decides.
+func (a *SQLDeliveryArbiter) Drained(ctx context.Context, handle string, caller RouteContext) (drained bool, err error) {
+	err = a.db.QueryRowContext(ctx, `
+SELECT EXISTS (
+    SELECT 1 FROM watch_query_subscriptions
+    WHERE handle = ?1 AND session_id = ?2 AND owner_id = ?3 AND state = 'terminal'
+) AND NOT EXISTS (
+    SELECT 1 FROM watch_query_deliveries WHERE handle = ?1 AND session_id = ?2 AND shown_at IS NULL
+)`, handle, caller.SessionID, caller.OwnerID).Scan(&drained)
+	return drained, err
+}
+
 func (a *SQLDeliveryArbiter) wake(handle string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

@@ -246,6 +246,8 @@ func (a steppedArbiter) OnRelease(released func(string)) { a.j.arbiter.OnRelease
 
 func (a steppedArbiter) TakeBack(id string) bool { return a.j.arbiter.TakeBack(id) }
 
+func (a steppedArbiter) Ended(handle string) { a.j.arbiter.Ended(handle) }
+
 func (a steppedArbiter) Present(ctx context.Context, id string, env DeliveryEnvelope) error {
 	a.j.at("offer the fire")
 	if a.j.refuses {

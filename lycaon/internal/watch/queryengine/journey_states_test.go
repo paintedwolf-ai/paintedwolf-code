@@ -207,3 +207,66 @@ func TestASessionHoldsALimitedNumberOfWatches(t *testing.T) {
 	testutil.FailErr(t, "cancel", j.engine.Cancel(t.Context(), "n0"))
 	testutil.FailErr(t, "register after one ended", register("one-more"))
 }
+
+// A subscription whose time is up tells its session once, whether the host runs
+// at that moment or starts later.
+func TestAnExpiryIsToldOnce(t *testing.T) {
+	for _, down := range []bool{false, true} {
+		t.Run(fmt.Sprintf("host down %t", down), func(t *testing.T) {
+			j := newJourney(t, sqlshape.ModeSatisfied)
+			_, refusal, err := j.engine.Register(t.Context(), RegisterInput{
+				WatchID: journeyWatch, Handle: "w_journey", Route: j.route(), Repeat: true, ExpiresAt: j.clock.Now().Add(time.Hour),
+				Request: sqlshape.AnalyzeRequest{SQL: "SELECT id FROM source", Mode: j.mode},
+			})
+			testutil.FailErr(t, "register", err)
+			if refusal != nil {
+				t.Fatalf("register: %v", refusal)
+			}
+			if down {
+				j.clock.Advance(2 * time.Hour)
+				j.boot()
+			}
+			j.settle()
+			j.boot()
+			j.settle()
+			if len(j.fires) != 1 || j.fires[0].TerminalReason != TerminalExpired {
+				t.Fatalf("told %+v, want one expiry", j.fires)
+			}
+			if handles := j.engine.LiveHandles("s"); len(handles) != 0 {
+				t.Fatalf("still live: %v", handles)
+			}
+		})
+	}
+}
+
+// A restart ends the program that waits on a query, so its watch goes too. A
+// subscription stays.
+func TestARestartEndsTheWatchOfAWait(t *testing.T) {
+	j := newJourney(t, sqlshape.ModeSatisfied)
+	for _, mode := range []DeliveryMode{DeliverToWait, DeliverCollect} {
+		_, refusal, err := j.engine.Register(t.Context(), RegisterInput{
+			WatchID: string(mode), Handle: "w_" + string(mode), Route: j.route(), DeliveryMode: mode,
+			Request: sqlshape.AnalyzeRequest{SQL: "SELECT id FROM source", Mode: j.mode},
+		})
+		testutil.FailErr(t, "register", err)
+		if refusal != nil {
+			t.Fatalf("register: %v", refusal)
+		}
+	}
+	j.boot()
+	if handles := j.engine.LiveHandles("s"); !slices.Equal(handles, []string{"w_" + string(DeliverCollect)}) {
+		t.Fatalf("live after a restart: %v", handles)
+	}
+	j.write()
+	runUntilIdle(t, j.engine, j.clock)
+	for mode, want := range map[DeliveryMode]bool{DeliverToWait: false, DeliverCollect: true} {
+		fire, told, err := j.arbiter.Reserve(t.Context(), "w_"+string(mode), j.route())
+		testutil.FailErr(t, "reserve", err)
+		if told != want {
+			t.Errorf("%s told = %t, want %t", mode, told, want)
+		}
+		if told {
+			fire.Release()
+		}
+	}
+}

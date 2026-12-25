@@ -6991,7 +6991,7 @@ CREATE TABLE IF NOT EXISTS watch_query_subscriptions (
     repeat INTEGER NOT NULL DEFAULT 0 CHECK (repeat IN (0, 1)),
     delivery_mode TEXT NOT NULL DEFAULT 'wake' CHECK (delivery_mode IN (
         -- values:internal/watch/queryengine.DeliveryMode
-        'collect', 'wake'
+        'collect', 'wake', 'wait'
     )),
     expires_at TEXT NOT NULL DEFAULT '',
     standing INTEGER NOT NULL DEFAULT 0 CHECK (standing IN (0, 1)),

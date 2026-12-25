@@ -143,13 +143,12 @@ func (p *EngineWatchPort) WaitQuery(ctx context.Context, parsed queryengine.Pars
 	defer unreg()
 
 	_, ref, err := p.register(ctx, queryengine.RegisterInput{
-		WatchID: watchID,
-		Handle:  handle,
-		Route:   route,
-		Request: analyzeReqFromParsed(parsed, p.Destination),
-		Repeat:  false,
-		// The wait itself prints the answer, so nothing needs to start a turn.
-		DeliveryMode: queryengine.DeliverCollect,
+		WatchID:      watchID,
+		Handle:       handle,
+		Route:        route,
+		Request:      analyzeReqFromParsed(parsed, p.Destination),
+		Repeat:       false,
+		DeliveryMode: queryengine.DeliverToWait,
 	})
 	if ref != nil || err != nil {
 		return WatchWaitResult{}, ref, err
@@ -175,6 +174,10 @@ func (p *EngineWatchPort) WaitHandle(ctx context.Context, handle string, execWai
 		route, err := p.currentRoute(ctx)
 		if err != nil {
 			return WatchWaitResult{}, false, waitHandleFailure(ctx, handle, err)
+		}
+		// Asked first, because an ended subscription is not kept after a restart.
+		if err := p.drained(ctx, handle, route); err != nil {
+			return WatchWaitResult{}, false, err
 		}
 		if _, err = p.Engine.AuthorizeHandle(ctx, route, handle); err != nil {
 			return WatchWaitResult{}, false, waitHandleFailure(ctx, handle, err)
@@ -214,6 +217,18 @@ func waitHandleRejection(handle, reason string) error {
 	})
 }
 
+// drained refuses a wait on a subscription that ended and has told everything.
+func (p *EngineWatchPort) drained(ctx context.Context, handle string, route queryengine.RouteContext) error {
+	drained, err := p.Arbiter.Drained(ctx, handle, route)
+	if err != nil {
+		return waitHandleFailure(ctx, handle, err)
+	}
+	if !drained {
+		return nil
+	}
+	return toolrejection.RejectInvalidArguments(policycode.WaitHandleDrained, map[string]any{"command": "wait", "handle": handle})
+}
+
 // reserve holds the next fire of handle for this wait. A refusal leaves it
 // waiting.
 func (p *EngineWatchPort) reserve(ctx context.Context, handle string) (WatchWaitResult, bool, error) {
@@ -236,7 +251,7 @@ func (p *EngineWatchPort) reserve(ctx context.Context, handle string) (WatchWait
 		return WatchWaitResult{}, false, waitHandleFailure(ctx, handle, err)
 	}
 	if !ok {
-		return WatchWaitResult{}, false, nil
+		return WatchWaitResult{}, false, p.drained(ctx, handle, route)
 	}
 	output, err := formatEnvelopeOutput(fire.Envelope)
 	if err != nil {

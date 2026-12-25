@@ -1,0 +1,24 @@
+spec_version: "1.0"
+id: WAIT_HANDLE_DRAINED
+kind: schema
+on: tool.rejected
+selector:
+  tools:
+    - command
+requires_facts: [paintedwolf.handle, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "WAIT_HANDLE_DRAINED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:watch
+message: '{{ paintedwolf.handle }} has ended and has no result left'
+what: The wait ended at once, because nothing more can come from {{ paintedwolf.handle }}.
+cause: The subscription has ended, and every result it had was already shown in this session.
+why: An ended subscription does not look at its query again, so waiting longer would change nothing.
+fix: If you still need changes of this query, run subscribe or wait with the query again.
+instead: Do not wait on {{ paintedwolf.handle }} again
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      handle: w_0b6c1f
+      profile: coordinator
+      tool: command

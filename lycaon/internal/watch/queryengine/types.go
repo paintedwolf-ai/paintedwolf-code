@@ -319,15 +319,18 @@ type RetainedBodyStore interface {
 }
 
 // DeliveryMode says how a subscription's fires reach the session: with its next
-// turn, or by starting one.
+// turn, by starting one, or through the wait that registered it.
 type DeliveryMode string
 
 const (
 	DeliverCollect DeliveryMode = "collect"
 	DeliverWake    DeliveryMode = "wake"
+	// DeliverToWait is the mode of a query that a program waits on. A restart ends
+	// the program, and the watch with it.
+	DeliverToWait DeliveryMode = "wait"
 )
 
-// Valid reports whether m is a delivery mode.
+// Valid reports whether a caller may choose m.
 func (m DeliveryMode) Valid() bool { return m == DeliverCollect || m == DeliverWake }
 
 // PresentationArbiter owns recipient-visible presentation under a stable
@@ -338,6 +341,8 @@ type PresentationArbiter interface {
 	// TakeBack forgets an offer that is withdrawn. It returns false while a wait
 	// holds the fire.
 	TakeBack(reservationID string) bool
+	// Ended tells the waits on handle that its subscription ended without a notice.
+	Ended(handle string)
 	// OnRelease adds what runs when a wait of a session is done with a fire.
 	OnRelease(func(sessionID string))
 }

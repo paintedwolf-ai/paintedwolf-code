@@ -63,13 +63,17 @@ func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 // evaluation. One whose authority cannot be read stays and is asked about again
 // before it evaluates, so it holds up no other. One that has ended is only
 // indexed, so that a wait finds the fires it still owes; taking one rechecks
-// authority.
+// authority. The watch of a wait ends, since its program is gone.
 func (e *Engine) restoreSubscription(ctx context.Context, sub *Subscription) error {
 	e.mu.Lock()
 	e.indexLocked(sub)
 	if sub.State == StateTerminal {
 		e.mu.Unlock()
 		return nil
+	}
+	if sub.DeliveryMode == DeliverToWait {
+		e.mu.Unlock()
+		return e.Cancel(ctx, sub.WatchID)
 	}
 	if sub.Unreadable != nil {
 		e.mu.Unlock()

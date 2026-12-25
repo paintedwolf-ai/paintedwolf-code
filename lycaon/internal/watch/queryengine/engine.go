@@ -567,6 +567,9 @@ func (e *Engine) Cancel(ctx context.Context, watchID string) error {
 	e.mu.Lock()
 	e.terminateLocked(sub, TerminalCanceled)
 	e.mu.Unlock()
+	if e.arbiter != nil {
+		e.arbiter.Ended(sub.Handle)
+	}
 	e.collectAgain(sub.Route.SessionID)
 	return nil
 }
@@ -681,20 +684,10 @@ func (e *Engine) StepDueDeadlines(ctx context.Context) int {
 			sub, ok := e.subsByID[entry.Key.ID]
 			if ok && sub.State != StateTerminal {
 				e.mu.Unlock()
-				if e.store != nil {
-					err := e.store.CancelAtomic(ctx, sub.WatchID, TerminalExpired)
-					if errors.Is(err, ErrSubscriptionGone) {
-						e.forget(sub)
-						continue
-					}
-					if err != nil {
-						e.deadlines.Upsert(watch.KindWatchExpiry, sub.WatchID, now.Add(retryDelays[len(retryDelays)-1]))
-						continue
-					}
+				if !e.terminateWithNotice(ctx, sub, TerminalExpired) {
+					e.deadlines.Upsert(watch.KindWatchExpiry, sub.WatchID, now.Add(retryDelays[len(retryDelays)-1]))
+					continue
 				}
-				e.mu.Lock()
-				e.terminateLocked(sub, TerminalExpired)
-				e.mu.Unlock()
 				triggered++
 				continue
 			}
