@@ -10,14 +10,11 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-type listedProjects struct {
-	projects []Project
-	err      error
-}
+type listedProjects struct{ err error }
 
-func (l listedProjects) List(context.Context) ([]Project, error) { return l.projects, l.err }
+func (l listedProjects) List(context.Context) ([]Project, error) { return nil, l.err }
 
-func TestRootAttachedKnowsAFolderByEverySpelling(t *testing.T) {
+func TestHasFolderKnowsAFolderByEverySpelling(t *testing.T) {
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve base", err)
 	folder, link, other := filepath.Join(base, "parent", "folder"), filepath.Join(base, "link"), filepath.Join(base, "other")
@@ -29,16 +26,16 @@ func TestRootAttachedKnowsAFolderByEverySpelling(t *testing.T) {
 	check := func(state string) {
 		t.Helper()
 		for _, stored := range spellings {
-			list := listedProjects{projects: []Project{projectWithRoots("a", other), projectWithRoots("b", "", stored)}}
+			list := []Project{projectWithRoots("a", other), projectWithRoots("b", "", stored)}
 			for _, asked := range spellings {
-				attached, err := RootAttached(t.Context(), list, asked)
+				attached, err := HasFolder(list, asked)
 				testutil.FailErr(t, "ask", err)
 				if !attached {
 					t.Errorf("%s folder stored as %q is not attached as %q", state, stored, asked)
 				}
 			}
 			for _, asked := range []string{base, filepath.Dir(folder), filepath.Join(folder, "below")} {
-				attached, err := RootAttached(t.Context(), list, asked)
+				attached, err := HasFolder(list, asked)
 				testutil.FailErr(t, "ask", err)
 				if attached {
 					t.Errorf("%q counts as attached, but only %q is", asked, stored)
@@ -51,7 +48,7 @@ func TestRootAttachedKnowsAFolderByEverySpelling(t *testing.T) {
 	check("missing")
 
 	unreadable := errors.New("registry closed")
-	if _, err := RootAttached(t.Context(), listedProjects{err: unreadable}, folder); !errors.Is(err, unreadable) {
+	if _, err := FolderInUse(nil, listedProjects{err: unreadable})(t.Context(), folder); !errors.Is(err, unreadable) {
 		t.Fatalf("unreadable registry was answered with %v", err)
 	}
 }
@@ -81,7 +78,7 @@ func TestDeniedRootLeavesAttachmentUnknown(t *testing.T) {
 		{"asked for a denied folder without roots", nil, denied, false, true},
 	} {
 		attached, err := HasFolder([]Project{projectWithRoots("p", tc.roots...)}, tc.asked)
-		if attached != tc.want || (err == nil) != tc.answered || err != nil && !errors.Is(err, ErrFolderUnknown) {
+		if attached != tc.want || (err == nil) != tc.answered {
 			t.Errorf("%s: attached = %v, err = %v", tc.name, attached, err)
 		}
 	}

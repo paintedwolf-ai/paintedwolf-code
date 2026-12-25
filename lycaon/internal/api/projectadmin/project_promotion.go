@@ -118,5 +118,5 @@ func (s *Promotion) RecoverPromotions(ctx context.Context) error {
 		}
 		s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, p)
 	}
-	return errors.Join(recoveryErr, s.Roots.ScanCadence.ReconcileRoots(ctx, s.Roots.rootStillAttached))
+	return errors.Join(recoveryErr, s.Roots.ScanCadence.ReconcileRoots(ctx))
 }

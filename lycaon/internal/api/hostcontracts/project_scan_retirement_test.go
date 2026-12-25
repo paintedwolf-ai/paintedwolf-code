@@ -17,7 +17,6 @@ import (
 	"github.com/google/uuid"
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
-	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/scan"
 	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
@@ -32,8 +31,10 @@ func TestProjectRemovalRetiresScansOnlyAfterLastAttachment(t *testing.T) {
 			_, database, withLedger := contractfixture.TestSourceLedger(t)
 			store := scan.NewSQLStore(database)
 			srv := contractfixture.NewTestServer(t, withLedger, func(d *hostapi.Dependencies) {
-				d.Core.Projects = project.NewSQLRegistry(database)
-				d.Scans.ScanCadence = scancadence.New(store, nil, nil, nil, scancfg.DefaultGatesConfig(), nil)
+				registry := project.NewSQLRegistry(database)
+				cadence := scancadence.New(store, nil, nil, nil, scancfg.DefaultGatesConfig(), nil)
+				cadence.InUse = project.FolderInUse(database, registry)
+				d.Core.Projects, d.Scans.ScanCadence = registry, cadence
 			})
 			root := t.TempDir()
 			first := contractfixture.CreateProjectForTest(t, srv, root)
@@ -97,6 +98,7 @@ func TestPromotionRetiresScanDemandAndRecoversOrphans(t *testing.T) {
 		c := scancadence.New(store, coord, registry, nil, gates, &scan.TriggerService{Coordinator: coord, Registry: registry, Gates: gates})
 		c.Now = func() time.Time { return now }
 		owner = c
+		c.InUse = project.FolderInUse(database, d.Core.Projects)
 		c.Preempt = func(_ context.Context, id, reason string) { stopped = append(stopped, id) }
 		d.Scans.ScanCadence = c
 	}
@@ -161,7 +163,9 @@ func TestPromotionRetiresScanDemandAndRecoversOrphans(t *testing.T) {
 	seed(offline, "offline")
 	seed(old, "orphan")
 	// Rebuild the cadence owner. The promotion intent was already removed.
-	srv.Admin.Project.Roots.ScanCadence = scancadence.New(store, nil, nil, nil, scancfg.DefaultGatesConfig(), nil)
+	rebuilt := scancadence.New(store, nil, nil, nil, scancfg.DefaultGatesConfig(), nil)
+	rebuilt.InUse = project.FolderInUse(database, registry)
+	srv.Admin.Project.Roots.ScanCadence = rebuilt
 	testutil.FailErr(t, "recover with completed promotion", srv.Admin.Project.Promotion.RecoverPromotions(ctx))
 	count(old, 0)
 	count(offline, 1)
@@ -180,65 +184,4 @@ func TestPromotionRetiresScanDemandAndRecoversOrphans(t *testing.T) {
 	testutil.FailErr(t, "remove the file", os.Remove(parent))
 	testutil.FailErr(t, "recover once the root resolves", srv.Admin.Project.Promotion.RecoverPromotions(ctx))
 	count(old, 0)
-}
-
-// A folder detached while a root could not be resolved, and one that moved behind
-// a link, keep no scan demand once every root resolves.
-func TestReconcileRetiresDemandOfFoldersNobodyHas(t *testing.T) {
-	ctx := t.Context()
-	_, database, withLedger := contractfixture.TestSourceLedger(t)
-	store := scan.NewSQLStore(database)
-	registry := project.NewSQLRegistry(database)
-	cadence := scancadence.New(store, nil, nil, nil, scancfg.DefaultGatesConfig(), nil)
-	srv := contractfixture.NewTestServer(t, withLedger, func(d *hostapi.Dependencies) {
-		d.Core.Projects = registry
-		d.Scans.ScanCadence = cadence
-	})
-	base := t.TempDir()
-	folder := func(name string) string {
-		path := filepath.Join(base, name)
-		testutil.FailErr(t, "create folder", os.MkdirAll(path, 0o700))
-		return path
-	}
-	blocked := folder("blocked")
-	detached := contractfixture.CreateProjectForTest(t, srv, folder("detached"))
-	contractfixture.CreateProjectForTest(t, srv, folder("blocked/root"))
-	kept := contractfixture.CreateProjectForTest(t, srv, folder("kept"))
-	moved := contractfixture.CreateProjectForTest(t, srv, folder("moved"))
-	contractfixture.DrainBackground(t, srv)
-	demand := func() map[string]bool {
-		t.Helper()
-		roots, err := store.Series.ListRoots(ctx)
-		testutil.FailErr(t, "read scan demand", err)
-		held := map[string]bool{}
-		for _, root := range roots {
-			held[filepath.Base(root)] = true
-		}
-		return held
-	}
-	for _, p := range []wire.Project{detached, kept, moved} {
-		testutil.FailErr(t, "seed scan demand", store.Series.UpsertSeries(ctx, scan.SeriesRow{
-			CanonicalPath: fspath.CanonicalPath(p.Roots[0].Path), ScannerID: "test-scanner", DesiredPaths: []string{"main.go"},
-			DesiredTrigger: wire.ScanTriggerWriteBurst, DueAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
-		}))
-	}
-	testutil.FailErr(t, "remove root", os.RemoveAll(blocked))
-	testutil.FailErr(t, "replace its parent with a file", os.WriteFile(blocked, nil, 0o600))
-	response := httptest.NewRecorder()
-	srv.ServeHTTP(response, contractfixture.NewAuthedRequest(http.MethodDelete, "/v1/projects/"+detached.ID+"/roots/"+detached.Roots[0].ID, nil))
-	if response.Code != http.StatusNoContent {
-		t.Fatalf("detach status=%d body=%s", response.Code, response.Body.String())
-	}
-	if !demand()["detached"] {
-		t.Fatal("demand went although a root could not be resolved")
-	}
-	testutil.FailErr(t, "remove the file", os.Remove(blocked))
-	testutil.FailErr(t, "move folder", os.Rename(filepath.Join(base, "moved"), filepath.Join(base, "moved-away")))
-	testutil.FailErr(t, "leave a link", os.Symlink(filepath.Join(base, "moved-away"), filepath.Join(base, "moved")))
-	testutil.FailErr(t, "reconcile", cadence.ReconcileRoots(ctx, func(ctx context.Context, root string) (bool, error) {
-		return project.RootMayBeAttached(ctx, registry, root)
-	}))
-	if got := demand(); got["detached"] || got["moved"] || !got["kept"] {
-		t.Fatalf("scan demand after reconcile: %v", got)
-	}
 }

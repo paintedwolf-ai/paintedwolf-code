@@ -3,6 +3,7 @@ package cadence
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync"
 
@@ -12,6 +13,10 @@ import (
 type rootTracker struct {
 	retired    map[string]struct{}
 	dispatches map[string]map[string]context.CancelFunc
+	// undecided holds the folders whose use is not known, so that each is
+	// reported once until it is known again.
+	reports   sync.Mutex
+	undecided map[string]struct{}
 }
 
 func (r *rootTracker) isRetired(canonical string) bool {
@@ -28,6 +33,10 @@ func (r *rootTracker) retire(canonical string) {
 		r.retired = make(map[string]struct{})
 	}
 	r.retired[canonical] = struct{}{}
+	r.cancelDispatches(canonical)
+}
+
+func (r *rootTracker) cancelDispatches(canonical string) {
 	for _, cancel := range r.dispatches[canonical] {
 		cancel()
 	}
@@ -68,35 +77,75 @@ func (c *Service) RootAttached(root string) {
 	c.roots.attach(fspath.CanonicalPath(root))
 }
 
+// inUse asks InUse and reports a folder once when the answer is not known. A
+// folder that moved behind a link is known by its new place only.
+func (c *Service) inUse(ctx context.Context, canonical string) (used, known bool) {
+	if folder, resolved := fspath.CanonicalPathOrMissing(canonical); resolved && folder != canonical {
+		return false, true
+	}
+	if c.InUse == nil {
+		return true, true
+	}
+	used, err := c.InUse(ctx, canonical)
+	c.roots.reports.Lock()
+	defer c.roots.reports.Unlock()
+	if err == nil {
+		delete(c.roots.undecided, canonical)
+		return used, true
+	}
+	if _, reported := c.roots.undecided[canonical]; !reported {
+		if c.roots.undecided == nil {
+			c.roots.undecided = make(map[string]struct{})
+		}
+		c.roots.undecided[canonical] = struct{}{}
+		slog.WarnContext(ctx, "automatic scans wait: not known whether the folder is still used", "path", canonical, "err", err)
+	}
+	return false, false
+}
+
 // RetireRoot cancels dispatch and forgets demand after the last project detaches.
 // Completed scan records remain available independently of automatic scheduling.
-func (c *Service) RetireRoot(ctx context.Context, root string, attached func(context.Context, string) (bool, error)) error {
+func (c *Service) RetireRoot(ctx context.Context, root string) error {
 	if c == nil || c.series == nil || strings.TrimSpace(root) == "" {
 		return nil
 	}
-	return c.retire(ctx, fspath.CanonicalPath(root), attached)
+	return c.forgetUnused(ctx, fspath.CanonicalPath(root), c.roots.retire)
 }
 
-// retire forgets the demand stored under canonical unless attached keeps it.
-func (c *Service) retire(ctx context.Context, canonical string, attached func(context.Context, string) (bool, error)) error {
+// ReconcileRoots forgets the stored demand of folders that nobody uses any more:
+// one detached while that was not known, one that moved behind a link, and a
+// draft whose promotion was interrupted.
+func (c *Service) ReconcileRoots(ctx context.Context) error {
+	if c == nil || c.series == nil {
+		return nil
+	}
+	paths, err := c.series.ListRoots(ctx)
+	if err != nil {
+		return err
+	}
+	for _, path := range paths {
+		err = errors.Join(err, c.forgetUnused(ctx, path, c.roots.cancelDispatches))
+	}
+	return err
+}
+
+// forgetUnused deletes the demand of a folder that is known to be unused.
+func (c *Service) forgetUnused(ctx context.Context, canonical string, stop func(string)) error {
 	// Terminal callbacks take the cadence lock. Cancel exact scan IDs after
 	// deleting their series and releasing the lock.
 	var active []string
 	defer func() {
 		for _, id := range active {
-			c.Preempt(ctx, id, "project root detached")
+			c.Preempt(ctx, id, "folder no longer used")
 		}
 	}()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	// Check under the same lock as RootAttached so a concurrent attachment wins.
-	if attached != nil {
-		keep, err := attached(ctx, canonical)
-		if err != nil || keep {
-			return err
-		}
+	// Ask under the same lock as RootAttached so a concurrent attachment wins.
+	if used, known := c.inUse(ctx, canonical); used || !known {
+		return nil
 	}
-	c.roots.retire(canonical)
+	stop(canonical)
 	rows, err := c.series.ListSeriesForPath(ctx, canonical)
 	if err != nil {
 		return err
@@ -110,25 +159,4 @@ func (c *Service) retire(ctx context.Context, canonical string, attached func(co
 		}
 	}
 	return nil
-}
-
-// ReconcileRoots retires the stored demand of folders that no project has any
-// more: one detached while that could not be told, one that moved behind a link
-// and is known by its new place, and a draft whose promotion was interrupted.
-func (c *Service) ReconcileRoots(ctx context.Context, attached func(context.Context, string) (bool, error)) error {
-	if c == nil || c.series == nil {
-		return nil
-	}
-	paths, err := c.series.ListRoots(ctx)
-	if err != nil {
-		return err
-	}
-	for _, path := range paths {
-		if folder, resolved := fspath.CanonicalPathOrMissing(path); resolved && folder != path {
-			err = errors.Join(err, c.retire(ctx, path, nil))
-			continue
-		}
-		err = errors.Join(err, c.retire(ctx, path, attached))
-	}
-	return err
 }

@@ -168,6 +168,32 @@ func holdDispatchedDesire(row *scanbase.SeriesRow) {
 }
 
 // restoreFrozenDispatch returns an expired claim to pending work, due immediately.
+// postpone keeps what a folder wants and lets it be asked for again after delay.
+func (b claimBook) postpone(ctx context.Context, canonical string, delay time.Duration) error {
+	b.c.mu.Lock()
+	defer b.c.mu.Unlock()
+	rows, err := b.c.series.ListSeriesForPath(ctx, canonical)
+	if err != nil {
+		return err
+	}
+	now := nowUTC(b.c)
+	for i := range rows {
+		row := &rows[i]
+		if row.DispatchToken != "" && now.Sub(row.ClaimHeartbeatAt) >= scanbase.DispatchClaimTTL {
+			restoreFrozenDispatch(row, now)
+		}
+		if row.DispatchToken != "" || row.DueAt.IsZero() || row.DueAt.After(now) {
+			continue
+		}
+		row.DueAt = now.Add(delay)
+		row.UpdatedAt = now
+		if err := b.c.series.UpsertSeries(ctx, *row); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func restoreFrozenDispatch(row *scanbase.SeriesRow, now time.Time) {
 	holdDispatchedDesire(row)
 	releaseClaim(row)
