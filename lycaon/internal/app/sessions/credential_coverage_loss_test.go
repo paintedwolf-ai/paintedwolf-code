@@ -58,7 +58,7 @@ func runCoverageCoveredDuplicatesMatrix(t *testing.T) {
 	testutil.FailErr(t, "settle post-registration await", awaitCredentials(t.Context(), files))
 	afterBaselineScans := scanCalls.Load()
 	beforeCounters := rootCounters(files, "proj-1", "r1")
-	maxBaselinePasses := int64(1)
+	maxBaselinePasses := 1
 	if !repochange.Coverage(root).Recursive {
 		// On per-folder watchers, registering subdirectories announces a second
 		// opening so readers re-verify after every folder has a watch.
