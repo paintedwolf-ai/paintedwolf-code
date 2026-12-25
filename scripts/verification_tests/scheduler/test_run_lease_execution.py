@@ -15,6 +15,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import artifact_paths
 from artifact_paths import run_root
 from verification_lifecycle import run_lease
 
@@ -50,6 +51,30 @@ class OperationTempExecution(unittest.TestCase):
         self.assertFalse(run.exists())
         self.assertFalse(temp.exists() or temp.is_symlink())
 
+    def test_a_starting_run_keeps_what_another_runs_application_put_beside_the_runs(self):
+        with run_lease.operation_temp("stage", self.root):
+            placed = self.root / ".application-folder"
+            placed.mkdir()
+            with run_lease.operation_temp("stage", self.root):
+                self.assertTrue(placed.is_dir(), "a starting run removed a folder in use")
+            (placed / "tree").write_text("work")
+        self.assertEqual((placed / "tree").read_text(), "work")
+
+    def test_a_folder_written_to_while_it_is_removed_goes_with_the_next_run(self):
+        rmdir = Path.rmdir
+
+        def written_first(path):
+            if path.parent == self.root:
+                (path / "late").write_text("written by a process that outlived its run")
+            rmdir(path)
+
+        with mock.patch.object(Path, "rmdir", written_first), contextlib.redirect_stderr(io.StringIO()):
+            with run_lease.operation_temp("stage", self.root) as (temp, _):
+                run = temp.resolve().parent
+        self.assertTrue((run / "late").exists())
+        with run_lease.operation_temp("stage", self.root):
+            self.assertFalse(run.exists(), "a removal that stopped at its last step was never retried")
+
     def test_configured_temp_root_keeps_physical_unix_socket_paths_within_limit_and_cleans_run(self):
         # Match a 26-byte configured TMPDIR (e.g. /var/scratch/pw-runner/tmp); the compact
         # lease path keeps physical AF_UNIX socket paths well under 104/108-byte sun_path limits.
@@ -69,6 +94,15 @@ class OperationTempExecution(unittest.TestCase):
                 listener.bind(str(sock_path))
                 self.assertTrue(sock_path.is_socket())
         self.assertFalse(temp.parent.exists())
+
+    def test_a_mac_that_nobody_gave_a_temp_folder_leaves_room_for_a_tools_sockets(self):
+        default = "/private/var/folders/xx/0123456789abcdefghij0123456789/T"
+        with mock.patch.object(artifact_paths.sys, "platform", "darwin"), \
+                mock.patch.object(artifact_paths.os, "confstr", return_value=default):
+            root = run_root({"TMPDIR": default})
+            self.assertEqual(run_root({"TMPDIR": "/Volumes/tests"}).parent, Path("/Volumes/tests").resolve())
+        socket_path = root / "s.12345678" / "t" / "fixture-12345678" / "pgp-12345678" / "S.gpg-agent.browser"
+        self.assertLess(len(str(socket_path)), 104)
 
     def test_operation_environment_points_go_and_temp_into_the_run_and_keeps_the_host_temp(self):
         run = Path("/runs/stage.lease.x/tmp")
@@ -235,7 +269,7 @@ class TestRunPruneExecution(unittest.TestCase):
         with mock.patch.object(self.lease, "mount_points", lambda: next(tables)), mock.patch.object(
             self.lease, "force_unmount"
         ) as unmount:
-            self.lease.remove_unleased(link / run.name)
+            self.lease.remove_released(link / run.name)
         unmount.assert_called_once_with(mount)
         self.assertFalse(run.exists())
 
@@ -361,16 +395,29 @@ class PruneExecution(unittest.TestCase):
         self.assertTrue((stuck / ".lease").exists())
         self.assertIn(str(stuck), report)
 
-    def test_directory_without_a_lease_is_reclaimed(self):
-        stuck = self.run_dir("go-test.lease.partial")
-        (stuck / ".lease").unlink()
+    def test_a_failed_final_rmdir_restores_the_lease_for_the_next_prune(self):
+        run = self.run_dir("go-test.lease.final-rmdir")
+        real_rmdir = Path.rmdir
+        failed_once = False
 
-        self.assertEqual(self.prune(), "")
-        self.assertFalse(stuck.exists())
+        def fail_top_rmdir(path):
+            nonlocal failed_once
+            if path == run and not failed_once:
+                failed_once = True
+                raise OSError(errno.ENOTEMPTY, "Directory not empty", str(path))
+            return real_rmdir(path)
+
+        with mock.patch.object(Path, "rmdir", fail_top_rmdir):
+            report = self.prune(run)
+        self.assertIn(f"keeping {run}", report)
+        self.assertTrue((run / ".lease").exists())
+        self.assertEqual(self.prune(run), "")
+        self.assertFalse(run.exists())
 
     def test_folders_too_deep_to_spell_and_closed_to_their_owner_are_removed(self):
         run = self.root / "stale"
         run.mkdir()
+        (run / ".lease").touch()
         self.addCleanup(self.remove_from_the_top, run)
         held = os.open(run, os.O_RDONLY)
         name = "d" * 20
@@ -428,6 +475,7 @@ class PruneExecution(unittest.TestCase):
         stale = self.run_dir("go-test.lease.stale")
         mount = mounted_run / place
         mount.chmod(0o500)
+        self.addCleanup(mount.chmod, 0o700)
         lstat, held = os.lstat, os.lstat(mount)
 
         def fake(path, **arguments):

@@ -16,3 +16,6 @@ func IsAmbientRun(run *api.WorkflowRun) bool {
 }
 
 const ExitReasonSupersededByWorkflowStart = "superseded_by_workflow_start"
+
+// ExitReasonDefinitionUnusable ends a run whose stored definition is unusable.
+const ExitReasonDefinitionUnusable = "definition_unusable"
