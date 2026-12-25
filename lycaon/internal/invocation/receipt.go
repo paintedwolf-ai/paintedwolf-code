@@ -201,7 +201,7 @@ func (r *SQLRecorder) writeSettlement(ctx context.Context, id string, in Settlem
 	defer func() { _ = tx.Rollback() }()
 	qtx := r.queries.WithTx(tx)
 	rows, err := qtx.SettleInvocationReceipt(ctx, db.SettleInvocationReceiptParams{
-		Status: string(in.Status), OwnerStarted: markStarted, Invoked: invoked, EvidenceKind: in.EvidenceKind,
+		Status: string(in.Status), MAX: markStarted, Invoked: invoked, EvidenceKind: in.EvidenceKind,
 		EvidenceRef: in.EvidenceRef, OwnerRef: in.OwnerRef,
 		FailureCode: failureCode(in.Failure), FailureClass: failureClass(in.Failure),
 		FailureRetryable: failureRetryable(in.Failure), FailureOwnerRef: failureOwnerRef(in.Failure),
