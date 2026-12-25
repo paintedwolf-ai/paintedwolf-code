@@ -6,9 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -27,8 +25,8 @@ func TestCoordinatorAndHostCannotAdvancePausedRun(t *testing.T) {
 	h := newTransitionHarness(t, manifest)
 	route := transitionRoute{manifest: manifest, phase: manifest.PhaseDefs[0], target: "done"}
 	run := h.start(t, route)
-	_, err := h.mgr.Lifecycle.Pause(t.Context(), run.ID)
-	testutil.FailErr(t, "pause run", err)
+	run.Status = api.WorkflowRunStatusPaused
+	testutil.FailErr(t, "pause run", h.mgr.Store.State.Update(t.Context(), run))
 	paused, _ := h.stored(t, run.ID)
 
 	for _, req := range []workflowphases.TransitionRequest{
@@ -40,12 +38,10 @@ func TestCoordinatorAndHostCannotAdvancePausedRun(t *testing.T) {
 		requireEvaluation(t, eval, []workflowphases.TransitionReason{workflowphases.ReasonNotRunnable})
 	}
 
-	reg := tools.NewRegistry()
-	testutil.FailErr(t, "register advance tool", workflowphases.RegisterAdvanceTool(reg, h.mgr.Phases))
-	_, toolErr := reg.Run(t.Context(), "workflow_advance", nil, tools.ToolContext{
-		Identity: tools.ToolIdentity{SessionID: paused.SessionID, Agent: "coordinator", ToolCallID: "tc-paused"},
-		Source:   tools.ToolSource{ProjectDir: h.dir},
-	})
+	reg := registerAdvanceToolTestRegistry(t, h.mgr)
+	tctx := toolContext("coordinator", paused.SessionID, h.dir)
+	tctx.Identity.ToolCallID = "tc-paused"
+	_, toolErr := reg.Run(t.Context(), "workflow_advance", map[string]any{}, tctx)
 	var notRunnable *runstate.NotRunnableError
 	if !errors.As(toolErr, &notRunnable) {
 		t.Fatalf("coordinator workflow_advance on paused run err = %v, want NotRunnableError", toolErr)
@@ -144,14 +140,12 @@ func TestChoiceEntryConditionClearsTargetProofsAndSkipsLeavingGates(t *testing.T
 			{ID: "done", Terminal: true},
 		},
 	})
-	mgr, sessions, _, _ := testManager(t)
+	mgr, _, _, _ := testManagerWithRegistry(t)
 	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{
 		workflowdef.ManifestKey(manifest.ID, manifest.Version): manifest,
 	})
 	ctx := t.Context()
-	sess, err := sessions.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create session", err)
-	run, err := mgr.Lifecycle.Start(ctx, sess.ID, manifest.ID, manifest.Version, "", nil)
+	run, err := startRun(ctx, mgr, "sess-choice-entry", manifest.ID, manifest.Version)
 	testutil.FailErr(t, "start run", err)
 	// Satisfy target's own gate before the choice: clearChoiceEntryProofs must
 	// clear it before evaluating target's entry_when, while work_done stays unmet.
