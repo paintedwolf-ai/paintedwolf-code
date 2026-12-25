@@ -77,8 +77,9 @@ func (o *Owners) PrepareGit(ctx context.Context, paths *projectpaths.ProgramPath
 }
 
 // objectFiles are the places of each file or folder the command reads by naming
-// its Git object instead of a path. A repository outside the project is asked
-// about by its folder.
+// its Git object instead of a path; an object that lies nowhere is named by the
+// file that stores it. A repository outside the project is asked about by its
+// folder.
 func (p Prepared) objectFiles(ctx context.Context) ([][]string, error) {
 	if !readsObjects[p.command.spec.Name] {
 		return nil, nil
@@ -96,6 +97,8 @@ func (p Prepared) objectFiles(ctx context.Context) ([][]string, error) {
 	if p.command.spec.Name == "git ls-tree" {
 		operands = operands[:min(1, len(operands))]
 	}
+	// The type, size and entry names of an object that lies nowhere stay open.
+	listsOnly := p.command.spec.Name == "git ls-tree" || p.command.spec.Name == "git cat-file" && !has(p.Argv, "-p")
 	for _, operand := range operands {
 		if _, named := revisionPath(operand); named {
 			continue
@@ -104,12 +107,15 @@ func (p Prepared) objectFiles(ctx context.Context) ([][]string, error) {
 			if selector = strings.TrimPrefix(selector, "."); selector == "" {
 				continue
 			}
-			paths, err := git.ObjectPaths(ctx, root, selector)
+			paths, unplaced, err := git.ObjectPaths(ctx, root, selector)
 			if err != nil {
 				return nil, err
 			}
 			for i, path := range paths {
 				paths[i] = filepath.Join(root, filepath.FromSlash(path))
+			}
+			if unplaced != "" && !listsOnly {
+				paths = []string{gitrepo.StoredObjectFile(root, unplaced)}
 			}
 			if len(paths) > 0 {
 				objects = append(objects, paths)

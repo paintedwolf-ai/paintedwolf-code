@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -19,6 +20,12 @@ func ResolvedApprovalFiles(tool string, args map[string]any, tc tools.ToolContex
 	}
 	resolved := make([]string, len(files))
 	for i, path := range files {
+		if _, stored := gitrepo.StoredObject(path); stored && (i >= len(targets) || !targets[i].Write) {
+			// The host cannot tell which file's contents these are.
+			unknown := func(yield func([]projectroot.Place) bool) { yield(nil) }
+			out = append(out, projectroot.FilePlaces{Own: []projectroot.Place{hitl.UnplacedFile(path)}, Within: unknown})
+			continue
+		}
 		abs, err := tools.ApprovalFilePath(tc, path)
 		if err == nil {
 			resolved[i] = fspath.CanonicalPath(abs)
@@ -36,6 +43,12 @@ func approvalPlaces(ctx context.Context, tool string, args map[string]any, tc to
 	placer := tools.NewFilePlacer(tc)
 	out := make([]projectroot.FilePlaces, 0, len(files)+len(policyWrites))
 	for i, path := range files {
+		if _, stored := gitrepo.StoredObject(path); stored && (i >= len(targets) || !targets[i].Write) {
+			// The host cannot tell which file's contents these are.
+			unknown := func(yield func([]projectroot.Place) bool) { yield(nil) }
+			out = append(out, projectroot.FilePlaces{Own: []projectroot.Place{hitl.UnplacedFile(path)}, Within: unknown})
+			continue
+		}
 		abs, err := tools.ApprovalFilePath(tc, path)
 		if err != nil {
 			out = append(out, projectroot.FilePlaces{Own: []projectroot.Place{hitl.UnplacedFile(path)}})
