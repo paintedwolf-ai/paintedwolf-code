@@ -20,7 +20,7 @@ import (
 // shipped Python help. Never execute a second copy of the authored query.
 func callerLesson(t *testing.T, help string) (program, query, symbol string) {
 	t.Helper()
-	blocks := databaseBlocks(t, help)["python"]
+	blocks := programtest.CodeBlocks(t, help)["python"]
 	if len(blocks) != 1 {
 		t.Fatalf("expected one caller program, got %d", len(blocks))
 	}
@@ -44,22 +44,6 @@ func callerLesson(t *testing.T, help string) (program, query, symbol string) {
 		t.Fatalf("expected one bound symbol in %q", query)
 	}
 	return blocks[0], query, symbol
-}
-
-func databaseBlocks(t *testing.T, text string) map[string][]string {
-	t.Helper()
-	blocks := map[string][]string{}
-	for i, body := range strings.Split(text, "```") {
-		if i%2 == 0 {
-			continue
-		}
-		lang, code, ok := strings.Cut(body, "\n")
-		if !ok || strings.TrimSpace(code) == "" {
-			t.Fatal("empty code block")
-		}
-		blocks[lang] = append(blocks[lang], code)
-	}
-	return blocks
 }
 
 // The fixture source calls Callee once, on line 2 of source.go.

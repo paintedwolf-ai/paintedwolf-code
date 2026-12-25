@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -71,6 +72,20 @@ func (p *ProgramPaths) OpenCwd(ctx context.Context) (*os.File, error) {
 		return nil, err
 	}
 	return file, nil
+}
+
+// StartFolderReject reports a launch that was refused its folder as the call's
+// cwd refusal, or nil for any other error.
+func StartFolderReject(ctx context.Context, err error, cwd string) error {
+	var folder *confine.StartFolderError
+	if !errors.As(err, &folder) {
+		return nil
+	}
+	code := policycode.CwdOutOfScope
+	if folder.Cause != nil {
+		code = policycode.CwdNotDirectory
+	}
+	return callCwdReject(ctx, code, cwd, err)
 }
 
 // callCwdReject reports the command call's cwd field refusal under its own

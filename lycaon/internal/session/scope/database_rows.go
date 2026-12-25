@@ -142,7 +142,7 @@ func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile s
 			continue
 		}
 		row["database_root_generation"] = f.Epoch()
-		row["database_candidate"] = prompts.DatabaseCandidate{FolderBinding: binding, Operand: operand, Writable: !ro, RootGeneration: f.Epoch()}
+		row["database_candidate"] = prompts.DatabaseCandidate{FolderBinding: binding, Operand: operand, Records: workspace.QuotedOperand(f.Namespace(), workspace.RecordsName), Writable: !ro, RootGeneration: f.Epoch()}
 	}
 }
 

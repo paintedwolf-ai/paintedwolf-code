@@ -113,8 +113,9 @@ func assignmentRead(ctx context.Context, err error) error {
 	return workspace.Unreadable(err)
 }
 
-// settledResultID finds the result that the task's own attempt completed. It is
-// empty when that attempt has none or its change was rejected.
+// settledResultID finds the result that the task's own attempt completed and
+// nobody rejected. Each round keeps its own database, so a later round neither
+// changes nor contains this one.
 func settledResultID(ctx context.Context, queries *db.Queries, task api.WorkerTask) (string, error) {
 	id, err := queries.GetWorkerAttemptResultID(ctx, db.GetWorkerAttemptResultIDParams{
 		WorkerJobID: task.ID, ResultStatus: string(api.WorkerStatusComplete),

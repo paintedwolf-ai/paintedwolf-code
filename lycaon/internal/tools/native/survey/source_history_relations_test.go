@@ -145,6 +145,9 @@ func TestSourceRelationsHoldWhatSourceHistoryAnswers(t *testing.T) {
 		for _, path := range livePaths {
 			var fromRelation []sourceHistoryInterval
 			for _, l := range relationRows(t, readers.SourceLines, map[string]any{"path": path}) {
+				if l.Actor == string(sourceledger.ActorUnknown) {
+					continue // The tool says this in a note about all lines it leaves out.
+				}
 				fromRelation = append(fromRelation, sourceHistoryInterval{
 					StartLine: int(l.StartLine), EndLine: int(l.EndLine), Actor: l.Actor,
 					Detail: columnText(l.Detail), Turn: columnNumber(l.Turn), At: stampOf(t, columnText(l.At)),

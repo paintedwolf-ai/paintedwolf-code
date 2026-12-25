@@ -38,6 +38,31 @@ func BindRecordedPath(roots []RootRef, raw string) (rootID, rel string, bare boo
 	return "", clean, true
 }
 
+// BindWorkerPath binds a path a worker recorded to the root that holds it. A
+// plain relative path is in the folder of the worker's task.
+func BindWorkerPath(roots []RootRef, taskRootID, raw string) (rootID, rel string) {
+	rootID, rel, bare := BindRecordedPath(roots, raw)
+	if !bare {
+		return rootID, rel
+	}
+	taskRootID = strings.TrimSpace(taskRootID)
+	if _, ok := RootRefByID(roots, taskRootID); len(roots) > 0 && !ok {
+		return "", ""
+	}
+	return taskRootID, rel
+}
+
+// AttachedRootIDs names the project folders among roots.
+func AttachedRootIDs(roots []RootRef) map[string]bool {
+	attached := make(map[string]bool, len(roots))
+	for _, root := range roots {
+		if id := strings.TrimSpace(root.ID); !root.Outside && id != "" {
+			attached[id] = true
+		}
+	}
+	return attached
+}
+
 func namesFile(rootID, rel string) bool {
 	return strings.TrimSpace(rootID) != "" && rel != "" && rel != "."
 }
