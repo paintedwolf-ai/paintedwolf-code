@@ -333,6 +333,7 @@ func (r Reader) roundFact(ctx context.Context, w workerrecords.Worker, dispositi
 		WorkerHandle:   w.Name,
 		WorkerClosed:   w.ClosedAt != "",
 		JobID:          round.JobID,
+		AgentType:      job.AgentType,
 		Round:          int(round.Ordinal),
 		Settled:        round.SettledAt != "",
 		JobStatus:      job.Status,
