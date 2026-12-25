@@ -18,6 +18,9 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 )
 
+// branchPrograms ends the programs started in a branch. Tests hold such an end open.
+var branchPrograms recovery.ProcessController = recovery.RecordedProcessController{}
+
 // branchWriterLocks serialize the changes of each branch's writer record. Nobody
 // waits for a program while holding one: a command that starts needs it too.
 var branchWriterLocks sync.Map // branch root -> *sync.Mutex
@@ -94,7 +97,7 @@ func endBranchWriters(ctx context.Context, branchRoot string) error {
 		if err != nil || len(writers) == 0 {
 			return err
 		}
-		if _, err := (recovery.RecordedProcessController{}).SettleProcesses(ctx, jobIDForBranch(root), "", writers); err != nil {
+		if _, err := branchPrograms.SettleProcesses(ctx, jobIDForBranch(root), "", writers); err != nil {
 			return fmt.Errorf("worker branch %s is still in use: %w", root, err)
 		}
 		if err := errors.Join(forgetBranchWriters(root, writers), ctx.Err()); err != nil {

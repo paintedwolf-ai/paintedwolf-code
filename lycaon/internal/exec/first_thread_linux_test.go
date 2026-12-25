@@ -65,8 +65,8 @@ func TestAProgramIsEndedAfterItsFirstThread(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			cmd := exec.Command("sh", "-c", `"$PROGRAM" & echo $!; wait`)
-			cmd.Env = append(os.Environ(), "PROGRAM="+self, firstThreadEndsEnv+"=1")
+			cmd := exec.Command("sh", "-c", firstThreadEndsEnv+`=1 "$PROGRAM" & echo $!; wait`)
+			cmd.Env = append(os.Environ(), "PROGRAM="+self)
 			cleanup := func() {}
 			if end != nil {
 				supervised, release, err := superviseCommand(cmd, func() {}, ProcessPriorityNormal)

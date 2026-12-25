@@ -504,6 +504,7 @@ func openFixtureRecovery(t *testing.T, branches string) *recovery.Coordinator {
 	testutil.FailErr(t, "open checkpoint store", err)
 	coordinator, err := recovery.NewCoordinator(recovery.CoordinatorConfig{
 		RootDir: root, CheckpointStore: store, GitStore: privateGit.Store(), GitManager: privateGit,
+		ProcessCtrl: recovery.RecordedProcessController{}, MountReconciler: recovery.ConnectionReconciler{},
 	})
 	testutil.FailErr(t, "open coordinator", err)
 	return coordinator

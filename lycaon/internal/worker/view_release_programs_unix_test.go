@@ -176,6 +176,7 @@ func TestTheNextEngineEndsProgramsLeftInEveryWorkersFolder(t *testing.T) {
 			}
 			t.Run(kind+"/"+name, func(t *testing.T) {
 				fixture := newLayeredWorkerFixture(t, selector())
+				fixture.manager.WithRecovery(openFixtureRecovery(t, fixture.branches))
 				fixture.queue.maxRunning = 2
 				tasks := []*api.WorkerTask{fixture.claim(t), fixture.claim(t)}
 				slices.SortFunc(tasks, func(a, b *api.WorkerTask) int { return strings.Compare(a.ID, b.ID) })
