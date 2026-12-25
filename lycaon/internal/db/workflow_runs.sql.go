@@ -1280,16 +1280,6 @@ func (q *Queries) RebaseWorkflowVerdictOperation(ctx context.Context, arg Rebase
 	return result.RowsAffected()
 }
 
-const releaseWorkflowWorkers = `-- name: ReleaseWorkflowWorkers :exec
-UPDATE worker_jobs SET status = 'pending', hold_reason = ''
-WHERE workflow_run_id = ? AND hold_reason = 'pause' AND cancel_requested_at IS NULL
-`
-
-func (q *Queries) ReleaseWorkflowWorkers(ctx context.Context, workflowRunID sql.NullString) error {
-	_, err := q.db.ExecContext(ctx, releaseWorkflowWorkers, workflowRunID)
-	return err
-}
-
 const relocateWorkflowRunBlueprintPaths = `-- name: RelocateWorkflowRunBlueprintPaths :many
 UPDATE workflow_runs
 SET blueprint_path = ?1, updated_at = ?2, revision = revision + 1
@@ -1437,17 +1427,13 @@ func (q *Queries) SetWorkflowRunEndMessageID(ctx context.Context, arg SetWorkflo
 }
 
 const setWorkflowRunHoldsWorkers = `-- name: SetWorkflowRunHoldsWorkers :exec
-UPDATE workflow_runs SET holds_workers = ? WHERE id = ?
+UPDATE workflow_runs SET holds_workers = 1 WHERE id = ?
 `
 
-type SetWorkflowRunHoldsWorkersParams struct {
-	HoldsWorkers int64  `json:"holds_workers"`
-	ID           string `json:"id"`
-}
-
-// SetWorkflowRunHoldsWorkers says whether the pause of a run holds its workers.
-func (q *Queries) SetWorkflowRunHoldsWorkers(ctx context.Context, arg SetWorkflowRunHoldsWorkersParams) error {
-	_, err := q.db.ExecContext(ctx, setWorkflowRunHoldsWorkers, arg.HoldsWorkers, arg.ID)
+// SetWorkflowRunHoldsWorkers lets the pause of a run hold its workers. The
+// schema takes it back when the pause ends.
+func (q *Queries) SetWorkflowRunHoldsWorkers(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, setWorkflowRunHoldsWorkers, id)
 	return err
 }
 

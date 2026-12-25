@@ -1126,6 +1126,47 @@ func (q *Queries) ListLandedPathDeltasForSession(ctx context.Context, arg ListLa
 	return items, nil
 }
 
+const listLeftHeldWorkerJobs = `-- name: ListLeftHeldWorkerJobs :many
+SELECT j.id, j.hold_reason,
+    CAST(EXISTS (SELECT 1 FROM worker_rounds r WHERE r.job_id = j.id) AS INTEGER) AS has_round
+FROM worker_jobs j
+WHERE j.hold_reason = 'round'
+   OR (j.hold_reason = 'pause' AND NOT EXISTS (
+        SELECT 1 FROM workflow_runs w WHERE w.id = j.workflow_run_id AND w.holds_workers = 1))
+ORDER BY j.created_at, j.id
+`
+
+type ListLeftHeldWorkerJobsRow struct {
+	ID         string `json:"id"`
+	HoldReason string `json:"hold_reason"`
+	HasRound   int64  `json:"has_round"`
+}
+
+// ListLeftHeldWorkerJobs names the held jobs that nothing will start: a start
+// that broke off before its release, and a hold for a pause that is over.
+func (q *Queries) ListLeftHeldWorkerJobs(ctx context.Context) ([]ListLeftHeldWorkerJobsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listLeftHeldWorkerJobs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLeftHeldWorkerJobsRow
+	for rows.Next() {
+		var i ListLeftHeldWorkerJobsRow
+		if err := rows.Scan(&i.ID, &i.HoldReason, &i.HasRound); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMergeApplyingWorkerJobIDs = `-- name: ListMergeApplyingWorkerJobIDs :many
 SELECT id FROM worker_jobs WHERE merge_status = 'applying' ORDER BY created_at, id
 `
