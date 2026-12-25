@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -251,49 +250,75 @@ func (o observed) Compose(ctx context.Context, open promotionstate.Open, jobIDs 
 // Results that share files are tried alone and on each other. No text that comes out is
 // parsed twice, and after a change in the project only the texts it makes are.
 func TestALookParsesEachTextOnce(t *testing.T) {
-	h := newHost(t)
-	files := []string{"a.go", "b.go", "c.go"}
-	text := func(file, first, middle, last string) string {
-		return fmt.Sprintf("package looks\n\n// %s\nvar first = %s\n\nvar middle = %s\n\nvar last = %s\n", file, first, middle, last)
-	}
-	one, two := map[string]string{}, map[string]string{}
-	for _, file := range files {
-		write(t, filepath.Join(h.roots["root-a"], file), text(file, "1", "1", "1"))
-		one[file], two[file] = text(file, "2", "1", "1"), text(file, "1", "1", "2")
-	}
-	h.stage(t, "one", nil, one)
-	h.stage(t, "two", nil, two)
-	var mu sync.Mutex
-	parsed := map[string]int{}
-	h.promotion.SetLanding(observed{h.merge, func(ctx context.Context) context.Context {
-		return tsparse.WithParseObserver(ctx, func(_ *gotreesitter.Language, src []byte) {
-			mu.Lock()
-			defer mu.Unlock()
-			parsed[string(src)]++
+	for name, c := range map[string]struct {
+		broken   string
+		one, two []string
+		// needs is what the board says that the first result wants.
+		needs overlayplan.Reason
+	}{
+		"every text is whole":           {one: []string{"// first", "var first = 1"}, two: []string{"// last", "var last = 1"}},
+		"only the joined one is broken": {one: []string{"// first", "/*", "// last", "*/"}, two: []string{"// middle", "/* inside */"}},
+		"the other repairs the project": {
+			broken: "func broken( {", one: []string{"// first", "var first = 1"}, two: []string{"func broken( {", "func broken() {}"},
+			needs: overlayplan.NeedsOthersFirst,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHost(t)
+			files := []string{"a.go", "b.go", "c.go"}
+			project := func(file, kept string) string {
+				return "package looks\n\n// " + name + ", " + file + "\n\n// first\n\nvar kept = " + kept +
+					"\n\n// middle\n\n" + c.broken + "\n\nvar also = 1\n\n// last\n"
+			}
+			one, two := strings.NewReplacer(c.one...), strings.NewReplacer(c.two...)
+			byOne, byTwo := map[string]string{}, map[string]string{}
+			for _, file := range files {
+				body := project(file, "1")
+				write(t, filepath.Join(h.roots["root-a"], file), body)
+				byOne[file], byTwo[file] = one.Replace(body), two.Replace(body)
+			}
+			first, other := h.stage(t, "one", nil, byOne), h.stage(t, "two", nil, byTwo)
+			var mu sync.Mutex
+			parsed, want := map[string]int{}, map[string]int{}
+			h.promotion.SetLanding(observed{h.merge, func(ctx context.Context) context.Context {
+				return tsparse.WithParseObserver(ctx, func(_ *gotreesitter.Language, src []byte) {
+					mu.Lock()
+					defer mu.Unlock()
+					parsed[string(src)]++
+				})
+			}})
+			look := func(when string) {
+				t.Helper()
+				if got := text(h.order(t)[h.handle(t, first)].Reason); got != string(c.needs) {
+					t.Errorf("%s: the board says that the first result wants %q, want %q", when, got, c.needs)
+				}
+				if !maps.Equal(parsed, want) {
+					t.Errorf("%s: parsed %v, want %v", when, parsed, want)
+				}
+			}
+			expect := func(body string) {
+				for _, text := range []string{one.Replace(body), two.Replace(body), two.Replace(one.Replace(body))} {
+					want[text] = 1
+				}
+			}
+			for _, file := range files {
+				expect(project(file, "1"))
+			}
+			look("the first look")
+			look("the second look")
+			write(t, filepath.Join(h.roots["root-a"], files[0]), project(files[0], "3"))
+			expect(project(files[0], "3"))
+			look("after a change in the project")
+
+			// A landing does what the board says.
+			if c.needs != "" {
+				if err := h.land(t, h.handle(t, first)); err == nil {
+					t.Error("the first result landed, though the board says it wants the other first")
+				}
+				testutil.FailErr(t, "land the other", h.land(t, h.handle(t, other)))
+			}
+			testutil.FailErr(t, "land the first", h.land(t, h.handle(t, first)))
 		})
-	}})
-	want := map[string]int{}
-	look := func(when, file, middle string) {
-		t.Helper()
-		if got := rows(t, h.readers(coordinator).OverlayConflicts); len(got) != 2*len(files) {
-			t.Fatalf("%s: read %+v", when, got)
-		}
-		if file != "" {
-			want[text(file, "2", middle, "1")], want[text(file, "1", middle, "2")], want[text(file, "2", middle, "2")] = 1, 1, 1
-		}
-	}
-	for _, file := range files[1:] {
-		want[text(file, "2", "1", "1")], want[text(file, "1", "1", "2")], want[text(file, "2", "1", "2")] = 1, 1, 1
-	}
-	look("first", files[0], "1")
-	if !maps.Equal(parsed, want) {
-		t.Errorf("the first look parsed %v, want %v", parsed, want)
-	}
-	look("again", "", "")
-	write(t, filepath.Join(h.roots["root-a"], files[0]), text(files[0], "1", "3", "1"))
-	look("after a change", files[0], "3")
-	if !maps.Equal(parsed, want) {
-		t.Errorf("after a change in the project %v were parsed, want %v", parsed, want)
 	}
 }
 

@@ -136,7 +136,7 @@ var process = New(map[Resource]Limits{
 })
 
 func processCPUCapacity() int {
-	capacity := runtime.NumCPU() / 2
+	capacity := runtime.GOMAXPROCS(0) / 2
 	if capacity < 2 {
 		return 2
 	}
