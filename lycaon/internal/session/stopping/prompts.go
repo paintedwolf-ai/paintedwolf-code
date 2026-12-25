@@ -61,6 +61,7 @@ func (m *Service) settlePrompts(ctx context.Context, sessionID string, keepDraft
 
 func (m *Service) settleWaiting(ctx context.Context, sessionID string, keepDrafts bool) (stoppedPrompts, error) {
 	var kept stoppedPrompts
+	asked := submissionstate.AsksForStop(ctx, sessionID)
 	var err error
 	if kept.returned, err = m.submissionStore.ReturnStoppedPromptSubmissions(ctx, sessionID); err != nil {
 		return kept, err
@@ -78,6 +79,8 @@ func (m *Service) settleWaiting(ctx context.Context, sessionID string, keepDraft
 			errs = append(errs, draftErr)
 		case keepDrafts && draft:
 			kept.drafts = append(kept.drafts, waiting[i])
+		case asked:
+			// Sent behind the prompt that asks for the stop, it is the next request.
 		default:
 			canceled = append(canceled, waiting[i])
 			kept.returned = slices.DeleteFunc(kept.returned, func(id string) bool { return id == waiting[i].ID })
@@ -139,13 +142,13 @@ func (m *Service) keepText(ctx context.Context, sessionID string, prompts []stor
 }
 
 // settleDraft shows the prompts that still wait, or empties the draft.
-func (m *Service) settleDraft(ctx context.Context, sessionID string, keep bool, waiting stoppedPrompts) {
+func (m *Service) settleDraft(ctx context.Context, sessionID string, keep bool, waiting stoppedPrompts) error {
 	if m.queue == nil {
-		return
+		return nil
 	}
 	if !keep {
 		m.drafts.Publish(ctx, sessionID, m.queue.CancelAll(sessionID).Revision)
-		return
+		return nil
 	}
 	for i := range waiting.drafts {
 		row := &waiting.drafts[i]
@@ -155,5 +158,5 @@ func (m *Service) settleDraft(ctx context.Context, sessionID string, keep bool, 
 		}
 		m.queue.AppendOrdered(sessionID, row.ID, row.SubmittedBy, strings.TrimSpace(in.Text), row.AdmissionSeq, row.CreatedAt, nil)
 	}
-	m.drafts.Publish(ctx, sessionID, m.queue.ReturnTurn(sessionID, waiting.returned).Revision)
+	return m.drafts.TakeBack(ctx, sessionID, waiting.returned)
 }

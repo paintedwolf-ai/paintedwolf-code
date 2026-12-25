@@ -56,40 +56,75 @@ func TestAPromptThatEndsItsWorkflowIsCarriedOut(t *testing.T) {
 	}
 }
 
-// What is linked behind such a command is not part of it: it stays the next
-// request, neither carried out with the command nor stopped by it.
-func TestAPromptLinkedBehindAnExitIsTheNextRequest(t *testing.T) {
-	h := BuildForTest(t, WithAutoCompleteLegs(), WithoutCoordinatorLoop())
-	ctx := h.OwnerCtx(t, context.Background())
-	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureOrchestrate}, h.ProjectDir(t, "exit"))
-	testutil.FailErr(t, "create session", err)
-	submissions, drafts := h.Sessions.Manager.Submissions, h.Sessions.Manager.Chats.Drafts
-	admit := func(text string) *store.PromptSubmission {
-		row, _, err := submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), text, promptinput.Input{TurnKind: turnkind.User, Text: text})
-		testutil.FailErr(t, "admit "+text, err)
-		return row
+// What the person sent behind such a command is not part of it: it is the next
+// request, whatever it carries and however it was sent.
+func TestAPromptBehindAnExitIsTheNextRequest(t *testing.T) {
+	const next = "Now split the tests."
+	carries := map[string]func(*testing.T, *Harness, string, *promptinput.Input){
+		"text": func(*testing.T, *Harness, string, *promptinput.Input) {},
+		"a file": func(_ *testing.T, _ *Harness, _ string, in *promptinput.Input) {
+			in.ContentParts = []api.MessageContentPart{{
+				Content: next, Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser, TrustTier: api.ContentTrustTierTrusted,
+			}, {
+				Content: "attached", Origin: api.MessageOriginAttachment, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierUntrusted,
+			}}
+		},
+		"a place": func(t *testing.T, h *Harness, session string, in *promptinput.Input) {
+			sess, err := h.Store.Sessions.Get(t.Context(), session)
+			testutil.FailErr(t, "read the session", err)
+			target := api.NavigationTarget{ProjectID: sess.ProjectID, Path: "main.go", EntryKind: api.NavigationEntryKindFile}
+			testutil.FailErr(t, "read the workspace root", h.DB.QueryRowContext(t.Context(),
+				`SELECT workspace_root_id FROM sessions WHERE id = ?`, session).Scan(&target.RootID))
+			in.SourceContext = &api.SourceContext{Locations: []api.NavigationTarget{target}}
+		},
 	}
-	_, err = submissions.RunPromptSubmission(ctx, admit("/plan split the parser").ID)
-	testutil.FailErr(t, "start the workflow", err)
-	var ids []string
-	for _, text := range []string{"/exit", "Now split the tests."} {
-		row := admit(text)
-		testutil.FailErr(t, "place the draft", submissions.RouteDraft(ctx, row, text))
-		ids = append(ids, row.ID)
-	}
-	_, err = drafts.Link(ctx, sess.ID, drafts.Snapshot(sess.ID).Revision, ids)
-	testutil.FailErr(t, "link the drafts", err)
-	_, err = submissions.DrainNext(ctx, sess.ID)
-	testutil.FailErr(t, "run the head", err)
+	for _, exit := range []string{"/exit", "/stop"} {
+		for name, carry := range carries {
+			for _, sent := range []string{"behind it", "linked to it", "while it is sent"} {
+				if sent == "linked to it" && name != "text" {
+					continue
+				}
+				t.Run(exit+" "+name+" "+sent, func(t *testing.T) {
+					h := BuildForTest(t, WithAutoCompleteLegs(), WithoutCoordinatorLoop())
+					ctx := h.OwnerCtx(t, context.Background())
+					sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureOrchestrate}, h.ProjectDir(t, "exit"))
+					testutil.FailErr(t, "create session", err)
+					submissions, drafts := h.Sessions.Manager.Submissions, h.Sessions.Manager.Chats.Drafts
+					admit := func(text string, carry func(*testing.T, *Harness, string, *promptinput.Input)) *store.PromptSubmission {
+						in := promptinput.Input{TurnKind: turnkind.User, Text: text}
+						carry(t, h, sess.ID, &in)
+						row, _, err := submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), text, in)
+						testutil.FailErr(t, "admit "+text, err)
+						if in.RidesQueue() {
+							testutil.FailErr(t, "place the draft", submissions.RouteDraft(ctx, row, text))
+						}
+						return row
+					}
+					_, err = submissions.RunPromptSubmission(ctx, admit("/plan split the parser", carries["text"]).ID)
+					testutil.FailErr(t, "start the workflow", err)
+					ids := []string{admit(exit, carries["text"]).ID, admit(next, carry).ID}
+					switch sent {
+					case "linked to it":
+						_, err = drafts.Link(ctx, sess.ID, drafts.Snapshot(sess.ID).Revision, ids)
+						testutil.FailErr(t, "link the drafts", err)
+					case "while it is sent":
+						_, err = drafts.Send(ctx, sess.ID, drafts.Snapshot(sess.ID).Revision)
+						testutil.FailErr(t, "send the command", err)
+					}
+					testutil.FailErr(t, "run the prompts", submissions.DrainPromptSubmissions(ctx, sess.ID))
 
-	exit, err := submissions.GetPromptSubmission(ctx, ids[0])
-	testutil.FailErr(t, "read the command's receipt", err)
-	next, err := submissions.GetPromptSubmission(ctx, ids[1])
-	testutil.FailErr(t, "read the next receipt", err)
-	if exit.Status != store.PromptSubmissionComplete || next.Status == store.PromptSubmissionCanceled || next.Status == store.PromptSubmissionInterrupted {
-		t.Errorf("the command ended %s and the prompt behind it is %s", exit.Status, next.Status)
-	}
-	if drafts.Snapshot(sess.ID).Hold {
-		t.Error("the prompt behind the command waits for the person")
+					for _, id := range ids {
+						row, err := submissions.GetPromptSubmission(ctx, id)
+						testutil.FailErr(t, "read the receipt", err)
+						if row.Status != store.PromptSubmissionComplete {
+							t.Errorf("a prompt ended %s, want it carried out: %s", row.Status, row.InputJSON)
+						}
+					}
+					if draft := drafts.Snapshot(sess.ID); draft.Hold || draft.Sending || len(draft.QueueItems) > 0 {
+						t.Errorf("the draft is %+v, want it empty and free", draft)
+					}
+				})
+			}
+		}
 	}
 }
