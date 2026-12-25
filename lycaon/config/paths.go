@@ -65,6 +65,8 @@ const (
 	MCPRecipes          = PlatformHost + "/mcp-recipes.yaml"
 	HostResources       = PlatformHost + "/host-resources.yaml"
 	PathScopes          = PlatformHost + "/path-scopes.yaml"
+	PythonExamples      = PlatformHost + "/python-examples.yaml"
+	PythonGuidance      = PlatformHost + "/python-guidance.yaml"
 	UserPath            = PlatformHost + "/user-path.yaml"
 	PromptBudgets       = PlatformHost + "/prompt-budgets.yaml"
 	ReaderFacts         = PlatformHost + "/reader-facts.yaml"
@@ -217,6 +219,8 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 	MCPRecipes:               {},
 	HostResources:            {},
 	PathScopes:               {},
+	PythonExamples:           {},
+	PythonGuidance:           {},
 	UserPath:                 {},
 	PromptBudgets:            {},
 	ReaderFacts:              {},

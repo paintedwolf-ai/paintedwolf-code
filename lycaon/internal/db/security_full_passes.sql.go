@@ -145,6 +145,35 @@ func (q *Queries) InsertFullPass(ctx context.Context, arg InsertFullPassParams) 
 	return err
 }
 
+const listFullPassIDsWithoutRoots = `-- name: ListFullPassIDsWithoutRoots :many
+SELECT id FROM security_full_passes
+WHERE canonical_path = ?1 AND required_roots_json = '[]'
+ORDER BY id
+`
+
+func (q *Queries) ListFullPassIDsWithoutRoots(ctx context.Context, canonicalPath string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listFullPassIDsWithoutRoots, canonicalPath)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listFullPassScans = `-- name: ListFullPassScans :many
 SELECT scan.id, scan.canonical_path, scan.categories_json, scan.scanner_id, scan.claimed_by, scan.claim_token, scan.attempt, scan.heartbeat_at, scan.lease_expires_at, scan.status, scan.result_json, scan.created_at,
        scan.delegation_id, scan.head_sha, scan.source_snapshot_id, scan.replacement_scan_id, scan.trigger, scan.completed_at, scan.paths_json, scan.reuse_key, scan.error,

@@ -138,6 +138,22 @@ func SyncDraftVersionWriteThrough(ctx context.Context, tx *sql.Tx, projectID, se
 	return defaultStore.UpsertRows(ctx, tx, rows)
 }
 
+// SyncRescreenedRecordWriteThrough carries a record's screened path and address
+// into the search rows that took them from the record. Their message may have
+// been screened already and would not write them again.
+func SyncRescreenedRecordWriteThrough(ctx context.Context, tx *sql.Tx, projectID, sessionID string, before, after evidence.Record) error {
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE evidence_index
+		SET path = CASE WHEN path = ?1 THEN ?2 ELSE path END,
+		    url = CASE WHEN url = ?3 THEN ?4 ELSE url END
+		WHERE session_id = ?5 AND handle = ?6 AND (path = ?1 OR url = ?3)
+	`, cleanToolPath(before.Path), nullString(cleanToolPath(after.Path)),
+		strings.TrimSpace(before.URL), nullString(after.URL), sessionID, before.Handle); err != nil {
+		return fmt.Errorf("screen evidence_index rows of %s: %w", before.Handle, err)
+	}
+	return SyncUntrustedLedgerWriteThrough(ctx, tx, projectID, sessionID, after)
+}
+
 // SyncUntrustedLedgerWriteThrough projects ledger-only trust markers.
 func SyncUntrustedLedgerWriteThrough(ctx context.Context, tx *sql.Tx, projectID, sessionID string, rec evidence.Record) error {
 	rows := ProjectUntrustedLedgerRecord(projectID, sessionID, rec)

@@ -3,7 +3,6 @@ package sourcerelations
 import (
 	"context"
 	"fmt"
-	"sort"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -14,49 +13,49 @@ func (b *rootBinder) readSourceLines(ctx context.Context, req recordrelations.Re
 	before := b.settle(ctx)
 	pathFilter, _ := req.Equal["path"].(string)
 
-	var paths []string
-	if pathFilter != "" {
-		paths = []string{pathFilter}
-	} else {
-		snap, err := b.loadRootEffects(ctx, "")
-		if err != nil {
-			return nil, nil, err
+	paths := []string{pathFilter}
+	if pathFilter == "" {
+		var err error
+		if paths, err = b.cfg.History.Files.PresentFiles(ctx, b.cfg.ProjectID, b.cfg.Branch, b.cfg.Root.ID); err != nil {
+			return nil, nil, fmt.Errorf("source_lines files: %w", err)
 		}
-		effects := snap.Effects
-		seen := make(map[string]struct{}, len(effects))
-		for _, eff := range effects {
-			if eff.RootID != b.cfg.Root.ID || eff.Path == "" {
-				continue
-			}
-			if _, ok := seen[eff.Path]; ok {
-				continue
-			}
-			seen[eff.Path] = struct{}{}
-			paths = append(paths, eff.Path)
-		}
-		sort.Strings(paths)
 	}
 
 	readable, err := b.cfg.Readable(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
+	_, gaps := b.windowGaps(before)
 	var rows []recordrelations.SourceLinesRow
+	hidden := false
 	for _, rel := range paths {
 		if !readable(rel) {
+			hidden = true
 			continue
 		}
 		res, err := b.cfg.History.Files.QueryAttribution(ctx, b.cfg.ProjectID, b.cfg.Branch, b.cfg.Root.ID, rel)
-		if isHistoryMissing(err) {
-			continue
-		}
-		if err != nil {
+		if err != nil && !isHistoryMissing(err) {
 			return nil, nil, fmt.Errorf("source_lines attribution %s: %w", rel, err)
 		}
-		if res.FileID == "" {
+		if err != nil || res.FileID == "" {
+			unrecordedPath, err := b.pathGap(ctx, rel)
+			if err != nil {
+				return nil, nil, err
+			}
+			gaps = append(gaps, unrecordedPath...)
 			continue
 		}
+		count, known, err := b.lineCount(ctx, res.VersionID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("source_lines text %s: %w", rel, err)
+		}
+		if !known {
+			gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonLedgerUnavailable, Subject: rel, Count: 1})
+		}
+		next := 1
 		for _, iv := range res.Intervals {
+			rows = b.appendUnknownLines(rows, rel, next, iv.StartLine-1)
+			next = max(next, iv.EndLine+1)
 			actor := string(sourceledger.ClassifyActor(iv.Origin, iv.SessionID, b.cfg.SessionID))
 			var detail string
 			var turn int
@@ -77,7 +76,36 @@ func (b *rootBinder) readSourceLines(ctx context.Context, req recordrelations.Re
 				At:        optString(iv.TS.UTC().Format(StampTimeLayout)),
 			})
 		}
+		rows = b.appendUnknownLines(rows, rel, next, count)
 	}
-	_, gaps := b.windowGaps(before)
+	if hidden {
+		gaps = append(gaps, b.withheld())
+	}
 	return rows, gaps, nil
+}
+
+// appendUnknownLines adds the lines from first to last, whose author the
+// history does not hold: they were there before it began, or a change from
+// outside the app replaced the file.
+func (b *rootBinder) appendUnknownLines(rows []recordrelations.SourceLinesRow, rel string, first, last int) []recordrelations.SourceLinesRow {
+	if last < first {
+		return rows
+	}
+	return append(rows, recordrelations.SourceLinesRow{
+		RootId: b.cfg.Root.ID, Path: rel, StartLine: int64(first), EndLine: int64(last), Actor: string(sourceledger.ActorUnknown),
+	})
+}
+
+// lineCount counts the lines of a version. A binary file has none; false means
+// that the version's bytes are not kept.
+func (b *rootBinder) lineCount(ctx context.Context, versionID string) (int, bool, error) {
+	version, err := b.cfg.History.Files.ReadRestorableVersion(ctx, b.cfg.ProjectID, versionID)
+	if isHistoryMissing(err) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	text, _ := version.Text()
+	return len(diffLines(text)), true, nil
 }

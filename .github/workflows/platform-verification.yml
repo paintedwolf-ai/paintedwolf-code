@@ -103,6 +103,19 @@ jobs:
           ./task test:digest -- ./cmd/portable-python-artifact ./internal/app/execution ./test/contract/portablepython \
             -run '^(TestPortablePythonArtifactInstalledBundle|TestInstalledSessionAcceptanceSuite|TestPortablePythonFinalQualification|TestPortablePythonCombinedCommandAndOAR|TestInstalledPortablePythonReadOnlyParity|TestInstalledPythonOnlyProfileLoopbackReview|TestAppExecutionBuildAutoDiscoversPortablePythonImage|TestNativeQual_)' -count=1
 
+      - name: Installed session database
+        if: ${{ !cancelled() && steps.portable-python.outcome == 'success' }}
+        timeout-minutes: 30
+        env:
+          PW_QUAL_ENGINE_ROOT: ${{ steps.portable-python.outputs.engine-root }}
+          PW_REQUIRE_NATIVE_QUAL: '1'
+        run: |
+          set -euo pipefail
+          export PW_ARTIFACT_ROOT
+          PW_ARTIFACT_ROOT=$(mktemp -d "$RUNNER_TEMP/installed-database.XXXXXX")
+          ./task test:digest -- ./test/smoke/installed -tags=integration -run '^TestInstalledSessionDatabase$' -count=1
+          jq -es 'any(.[]; .Test == "TestInstalledSessionDatabase" and .Action == "pass")' "$PW_ARTIFACT_ROOT/last-run/go-test.json"
+
       - name: Portable Python managed secrets through the tool entries
         if: ${{ !cancelled() && steps.portable-python.outcome == 'success' }}
         timeout-minutes: 30
@@ -159,10 +172,10 @@ jobs:
           PW_PY10_PAIRED_BASELINE: '1'
           PW_PY10_PERF: '1'
           PW_PY10_REQUIRE_INSTALLED: '1'
-          PW_PY10_STALE_REFUSAL: '1'
+          PW_PY10_HOST_EXTENSION_REFUSAL: '1'
         run: |
           ./task test:digest -- ./internal/portablepython \
-            -run '^(TestPY06NativePerfWorkbookMatrix|TestPY10_(PairedBaseline|PerfAndSizeMatrix|StalePairAndHostExtensionRefusal))$' -count=1
+            -run '^(TestPY06NativePerfWorkbookMatrix|TestPY10_(PairedBaseline|PerfAndSizeMatrix|HostExtensionRefusal))$' -count=1
 
       - name: Provision the CPython 3.12 reference environment
         if: ${{ !cancelled() }}
@@ -316,6 +329,29 @@ jobs:
           ./task test:digest -- ./internal/browser
           -run '^(TestBrowserProcessCancellationSettlesBeforeReturning|TestBrowserProcessUsesOwnedNativeDoorInBothPostures|TestHeadlessLauncherPinsSubprocessPath|TestLaunchHeadlessUnderBrowserConfinement|TestProbeUsabilityUnderBrowserConfinement|TestPoolNewPageUnderBrowserConfinement|TestCaptureURLReachesHostLoopback|TestConfinedBrowserFloorReachesHostLoopback|TestConfinedBrowserCannotReadDeniedFiles|TestBrowserBoundaryRefusesWhenConfinementCannotBeBuilt|TestBrowserBoundaryAppliesBrowserConfinement|TestLaunchHeadlessRefusesUnsafeCacheDir)$'
           -count=1
+
+      - name: Stage the pinned Portable Python pair
+        id: portable-python
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          engine_root="$GITHUB_WORKSPACE/lycaon-den/src-tauri/engine-root"
+          bash scripts/portable-python/stage-bundled.sh --root "$engine_root"
+          echo "engine-root=$engine_root" >> "$GITHUB_OUTPUT"
+
+      - name: Installed session database
+        if: ${{ !cancelled() && steps.portable-python.outcome == 'success' }}
+        timeout-minutes: 30
+        env:
+          PW_QUAL_ENGINE_ROOT: ${{ steps.portable-python.outputs.engine-root }}
+          PW_REQUIRE_NATIVE_QUAL: '1'
+        run: |
+          set -euo pipefail
+          export PW_ARTIFACT_ROOT
+          PW_ARTIFACT_ROOT=$(mktemp -d "$RUNNER_TEMP/installed-database.XXXXXX")
+          ./task test:digest -- ./test/smoke/installed -tags=integration -run '^TestInstalledSessionDatabase$' -count=1
+          jq -es 'any(.[]; .Test == "TestInstalledSessionDatabase" and .Action == "pass")' "$PW_ARTIFACT_ROOT/last-run/go-test.json"
 
       # Every package holding a test that builds only on macOS. Linux lanes run
       # the rest of each package.

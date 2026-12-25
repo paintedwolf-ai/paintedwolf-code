@@ -2,7 +2,9 @@ package shell_test
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
@@ -10,10 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// TestRecordsPreparedStatementRechecksReachOnRebind verifies that a statement
-// prepared once on a Python/Reader connection re-evaluates topology and scope
-// reach on every re-bind and step.
-func TestRecordsPreparedStatementRechecksReachOnRebind(t *testing.T) {
+// Reach is decided by the values a program binds, each time it runs a statement.
+func TestRecordsReachFollowsBoundValues(t *testing.T) {
 	allObs := []recordrelations.ObservationsRow{
 		{HandleId: "h-own", SessionId: "sess-w1", WorkerId: strPtr("w1"), LegId: strPtr("leg-1"), Tool: "read", Kind: "file", Status: "ok", Resolution: "ok", LineCount: 1, Complete: 1, CreatedAt: "2026-12-20T00:00:00Z"},
 		{HandleId: "h-other", SessionId: "sess-w2", WorkerId: strPtr("w2"), LegId: strPtr("leg-2"), Tool: "read", Kind: "file", Status: "ok", Resolution: "ok", LineCount: 1, Complete: 1, CreatedAt: "2026-12-20T00:00:01Z"},
@@ -48,50 +48,32 @@ func TestRecordsPreparedStatementRechecksReachOnRebind(t *testing.T) {
 	testutil.FailErr(t, "open reader", err)
 	defer func() { testutil.FailErr(t, "close reader", rdr.Close()) }()
 
-	stmt, err := rdr.Prepare("SELECT handle_id FROM observations WHERE session_id = :sid")
-	testutil.FailErr(t, "prepare session_id query", err)
-
-	curOwn, err := stmt.Execute(shell.Parameters{Named: map[string]any{"sid": "sess-w1"}})
-	testutil.FailErr(t, "execute own leg", err)
-	row, err := curOwn.Next()
-	testutil.FailErr(t, "fetch own leg", err)
-	if len(row) != 1 || row[0] != "h-own" {
-		t.Fatalf("own leg row = %v, want [h-own]", row)
+	read := func(sql string, named map[string]any) ([]any, error) {
+		cur, err := rdr.Execute(sql, shell.Parameters{Named: named})
+		if err != nil {
+			return nil, err
+		}
+		row, err := cur.Next()
+		return row, errors.Join(err, cur.Close())
 	}
-	testutil.FailErr(t, "close own cursor", curOwn.Close())
-
-	// Re-bind the same prepared statement to another leg: topology reach must
-	// still withhold the other leg's row.
-	curOther, err := stmt.Execute(shell.Parameters{Named: map[string]any{"sid": "sess-w2"}})
-	testutil.FailErr(t, "execute other leg", err)
-	leaked, err := curOther.Next()
-	testutil.FailErr(t, "fetch other leg", err)
-	if leaked != nil {
-		t.Fatalf("re-bound prepared statement leaked another leg's row: %v", leaked)
+	const bySession, byScope = "SELECT handle_id FROM observations WHERE session_id = :sid", "SELECT handle_id FROM observations WHERE scope = :sc"
+	for _, tc := range []struct {
+		name, sql string
+		named     map[string]any
+		want      []any
+	}{
+		{"own leg", bySession, map[string]any{"sid": "sess-w1"}, []any{"h-own"}},
+		{"another leg", bySession, map[string]any{"sid": "sess-w2"}, nil},
+		{"session scope", byScope, map[string]any{"sc": "session"}, []any{"h-own"}},
+	} {
+		row, err := read(tc.sql, tc.named)
+		testutil.FailErr(t, tc.name, err)
+		if !slices.Equal(row, tc.want) {
+			t.Errorf("%s: row = %v, want %v", tc.name, row, tc.want)
+		}
 	}
-	testutil.FailErr(t, "close other cursor", curOther.Close())
-
-	// Re-binding a prepared statement's hidden scope parameter from session to
-	// project on a worker connection must be refused as RecordsNotAvailable.
-	scopeStmt, err := rdr.Prepare("SELECT handle_id FROM observations WHERE scope = :sc")
-	testutil.FailErr(t, "prepare scope query", err)
-
-	curLocal, err := scopeStmt.Execute(shell.Parameters{Named: map[string]any{"sc": "session"}})
-	testutil.FailErr(t, "execute session scope", err)
-	localRow, err := curLocal.Next()
-	testutil.FailErr(t, "fetch session scope", err)
-	if len(localRow) != 1 || localRow[0] != "h-own" {
-		t.Fatalf("session scope row = %v, want [h-own]", localRow)
-	}
-	testutil.FailErr(t, "close local cursor", curLocal.Close())
-
-	curWide, err := scopeStmt.Execute(shell.Parameters{Named: map[string]any{"sc": "project"}})
-	if err == nil {
-		_, err = curWide.Next()
-		_ = curWide.Close()
-	}
-	if shell.Kind(err) != shell.RecordsNotAvailable {
-		t.Fatalf("re-bound worker widening err = %v (kind=%q), want RecordsNotAvailable", err, shell.Kind(err))
+	if _, err := read(byScope, map[string]any{"sc": "project"}); shell.Kind(err) != shell.RecordsNotAvailable {
+		t.Errorf("project scope for a worker: err %v (kind %q), want RecordsNotAvailable", err, shell.Kind(err))
 	}
 }
 
@@ -121,8 +103,15 @@ func TestRecordsCountStarRecordsNonPersistableRead(t *testing.T) {
 	}
 	testutil.FailErr(t, "close cursor", cur.Close())
 
-	if !cs.HasNonPersistable() {
-		t.Fatal("CopyState did not record unqualified count(*) read of non-persistable messages")
+	wantCopyRefused(t, cs)
+}
+
+// wantCopyRefused wants the invocation to refuse a save because it read messages.
+func wantCopyRefused(t *testing.T, cs *shell.CopyState) {
+	t.Helper()
+	var refused *shell.CopyRefusedError
+	if err := cs.CheckWrite("notes", nil); !errors.As(err, &refused) || !slices.Contains(refused.Relations, "messages") {
+		t.Fatalf("save after reading messages = %v, want a refusal that names them", err)
 	}
 }
 
@@ -183,9 +172,7 @@ func TestRecordsOmittedSchemaAuthReadRespectsDatabaseKind(t *testing.T) {
 		}
 		testutil.FailErr(t, "close "+tc.sql, cur.Close())
 	}
-	if !cs.HasNonPersistable() {
-		t.Fatal("CopyState did not record EXISTS read of non-persistable messages")
-	}
+	wantCopyRefused(t, cs)
 
 	// Withheld sandbox relation under count(*) must still fail RecordsNotAvailable.
 	deniedCur, err := rdr.Execute("SELECT count(*) FROM processes", shell.Parameters{})
@@ -197,47 +184,25 @@ func TestRecordsOmittedSchemaAuthReadRespectsDatabaseKind(t *testing.T) {
 	}
 }
 
-// TestRecordsGitRelationsRemainReadOnlyInWritableSession verifies that Git
-// relations reject writes with RecordsReadOnly even on a writable root session.
-func TestRecordsGitRelationsRemainReadOnlyInWritableSession(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "root.db")
-	writableLease := &shell.Lease{
-		RootID:        "root-w",
-		Path:          dbPath,
-		New:           true,
-		ReadOnly:      false,
-		Source:        staticSource{},
-		RecordReaders: &recordrelations.Readers{},
-		Reach:         &recordrelations.Reach{Kinds: recordrelations.AllKinds()},
-		Acquire:       func(context.Context) (func(), error) { return func() {}, nil },
-		Publish:       func(_ context.Context, _ int64, commit func() error) error { return commit() },
-		Initialized:   func(context.Context) error { return nil },
-		Validate:      func(context.Context) error { return nil },
-		Authorize:     func(context.Context, string) error { return nil },
-		Close:         func() error { return nil },
-	}
-	broker := &reachBrokerStub{leases: map[string]*shell.Lease{"root.db": writableLease}}
-	sess, err := shell.OpenSession(t.Context(), shell.Invocation{
-		Args:       []string{"root.db"},
-		Broker:     broker,
-		Budget:     unlimitedBudget{},
-		AdmitWrite: func(context.Context, shell.Write) error { return nil },
-	}, false)
-	testutil.FailErr(t, "open writable session", err)
-	defer func() { testutil.FailErr(t, "close writable session", sess.Close()) }()
-
-	for _, sqlText := range []string{
+// Git relations refuse writes also where the database is writable.
+func TestRecordsGitRelationsRemainReadOnlyInWritableDatabase(t *testing.T) {
+	for _, sql := range []string{
 		"DELETE FROM git_commits",
 		"INSERT INTO git_refs(name, target, kind) VALUES ('heads/x', 'abc', 'branch')",
 		"UPDATE git_status SET worktree_status = 'clean'",
 		"DROP TABLE git_commit_files",
 	} {
-		cur, execErr := sess.Execute(sqlText, shell.Parameters{})
-		if execErr == nil {
-			_ = cur.Close()
-		}
-		if shell.Kind(execErr) != shell.RecordsReadOnly {
-			t.Errorf("%s: kind=%q err=%v, want RecordsReadOnly", sqlText, shell.Kind(execErr), execErr)
+		lease := newRootLease("root-w", staticSource{}, &recordrelations.Readers{}, &recordrelations.Reach{Kinds: recordrelations.AllKinds()})
+		lease.Path, lease.Memory, lease.ReadOnly = filepath.Join(t.TempDir(), "root.db"), false, false
+		lease.Acquire = func(context.Context) (func(), error) { return func() {}, nil }
+		lease.Publish = func(_ context.Context, _ int64, commit func() error) error { return commit() }
+		lease.Initialized = func(context.Context) error { return nil }
+		_, err := shell.Run(t.Context(), shell.Invocation{
+			Args: []string{"root.db", sql}, Broker: &reachBrokerStub{leases: map[string]*shell.Lease{"root.db": lease}},
+			Budget: unlimitedBudget{}, OperationID: "write", AdmitWrite: func(context.Context, shell.Write) error { return nil },
+		})
+		if shell.Kind(err) != shell.RecordsReadOnly {
+			t.Errorf("%s: kind=%q err=%v, want RecordsReadOnly", sql, shell.Kind(err), err)
 		}
 	}
 }

@@ -2,15 +2,14 @@ package toolhost
 
 import (
 	"context"
-	"os"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
@@ -44,10 +43,7 @@ func TestPythonResponsePlaceCollectors(t *testing.T) {
 }
 
 func TestDirectAndManagedPythonOutsidePathsReachInvocationFacts(t *testing.T) {
-	imageDir := strings.TrimSpace(os.Getenv("PW_PORTABLE_PYTHON_IMAGE_DIR"))
-	if imageDir == "" {
-		t.Skip("PW_PORTABLE_PYTHON_IMAGE_DIR not set; skipping production toolhost outside-path test")
-	}
+	imageDir := bundledpython.ImageDir(t)
 
 	ctx := context.Background()
 	svc, err := portablepython.NewService(ctx, portablepython.ServiceConfig{

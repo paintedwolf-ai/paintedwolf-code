@@ -58,7 +58,6 @@ type session struct {
 	module                       *graphsql.Module
 	records                      *recordsql.Module
 	copyState                    *CopyState
-	unregister                   func()
 	// scripts holds the invocation's whole input, when it is known.
 	scripts []string
 	// askPlanned is the last statement whose approvals were requested.
@@ -133,10 +132,6 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 		copyState: cs,
 		store:     workspaceStore{in: in, driver: sqlite.NewPrivateDriver(), leases: map[string]*Lease{"main": main}, generations: map[string]int64{}},
 	}
-	s.unregister = cs.RegisterDiscard(func() {
-		// The refusal that triggers this also stops finish, which reports a failed rollback.
-		_ = s.rollbackUncommitted(ctx)
-	})
 	ok := false
 	defer func() {
 		if !ok {
@@ -166,6 +161,7 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if err != nil {
 		return nil, err
 	}
+	s.records.SetBudget(in.Budget)
 	if err := s.records.Bind("main", main.RecordReaders); err != nil {
 		return nil, err
 	}
@@ -236,10 +232,7 @@ func (s *session) closeConnection(ctx context.Context) error {
 	defer s.store.releaseWriter()
 	var err error
 	if s.store.c != nil {
-		if !s.store.autocommit() {
-			_, err = s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
-		}
-		err = errors.Join(err, s.store.c.Close(), s.store.db.Close())
+		err = errors.Join(s.store.rollback(ctx), s.store.c.Close(), s.store.db.Close())
 	}
 	s.store.driver.ReleasePrivateModules()
 	if s.module != nil {
@@ -349,7 +342,7 @@ func (s *workspaceStore) create(ctx context.Context, objects []schema.Object) (e
 			}
 		}()
 	}
-	if _, err := s.c.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+	if err := s.boundary(ctx, "BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
 	var n int
@@ -357,14 +350,13 @@ func (s *workspaceStore) create(ctx context.Context, objects []schema.Object) (e
 		return err
 	}
 	if n != 0 {
-		_, err := s.c.ExecContext(ctx, "ROLLBACK")
-		return err
+		return s.rollback(ctx)
 	}
 	if err := s.createLayout(ctx, "main", objects); err != nil {
 		return err
 	}
 	root := s.leases["main"].RootID
-	return s.publish(ctx, []string{root}, func() error { _, err := s.c.ExecContext(ctx, "COMMIT"); return err })
+	return s.publish(ctx, []string{root}, func() error { return s.boundary(ctx, "COMMIT") })
 }
 
 // createLayout is shared between the durable owner and transient read-only
@@ -428,10 +420,6 @@ func (s *workspaceStore) identity(ctx context.Context, alias string) error {
 }
 
 func (s *session) close(ctx context.Context) error {
-	if s.unregister != nil {
-		s.unregister()
-		s.unregister = nil
-	}
 	err := s.closeConnection(ctx)
 	for _, lease := range s.store.leases {
 		err = errors.Join(err, lease.Close())

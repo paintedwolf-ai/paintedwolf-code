@@ -413,12 +413,12 @@ SELECT worker_results.id
 FROM worker_results
 JOIN worker_attempts ON worker_attempts.id = worker_results.worker_attempt_id
   AND worker_attempts.worker_job_id = worker_results.worker_job_id
-LEFT JOIN worker_result_dispositions d ON d.result_id = worker_results.id
+LEFT JOIN worker_result_dispositions ON worker_result_dispositions.result_id = worker_results.id
 WHERE worker_results.worker_job_id = ?1
   AND worker_results.status = ?2
   AND worker_attempts.attempt = ?3
   AND worker_attempts.status = ?4
-  AND COALESCE(d.change_state, '') != CAST(?5 AS TEXT)
+  AND COALESCE(worker_result_dispositions.change_state, '') <> CAST(?5 AS TEXT)
 `
 
 type GetWorkerAttemptResultIDParams struct {

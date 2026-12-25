@@ -8,10 +8,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/briefing"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/linediff"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sourceledger"
-	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -151,7 +151,7 @@ func (p *Profile) diffs(ctx context.Context, projectID string, effects []sourcel
 		}
 		text := fmt.Sprintf("%s %s: content unavailable\n", effect.Op, effect.Path)
 		if comparison.Before.Availability.IsTextComparable() && comparison.After.Availability.IsTextComparable() {
-			diff, err := sourceview.UnifiedDiffWithin(comparison.Before.Path, comparison.After.Path, comparison.Before.Content, comparison.After.Content, diffContext, diffCells)
+			diff, err := linediff.UnifiedWithin(comparison.Before.Path, comparison.After.Path, comparison.Before.Content, comparison.After.Content, diffContext, diffCells)
 			if err == nil {
 				text = diff
 			}

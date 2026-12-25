@@ -22,6 +22,8 @@ import (
 var (
 	// ErrSessionNotIdle rejects rewinds during live work.
 	ErrSessionNotIdle = errors.New("session not idle")
+	// ErrWorkersInFlight is the ErrSessionNotIdle of a chat whose turn is over while its workers run.
+	ErrWorkersInFlight = fmt.Errorf("%w: workers in flight", ErrSessionNotIdle)
 	// ErrRewindAnchorNotFound reports an anchor id absent from the transcript.
 	ErrRewindAnchorNotFound = errors.New("rewind anchor not found")
 	// ErrRewindAnchorIneligible reports a row that exists but is not a user ask.
@@ -404,7 +406,7 @@ func (m *Rewinds) assertRewindIdle(ctx context.Context, sess *api.Session) error
 	}
 	state := m.runtime.WorkersInFlight(ctx, sess)
 	if state > 0 {
-		return fmt.Errorf("%w: %d worker(s) in flight", ErrSessionNotIdle, state)
+		return fmt.Errorf("%w: %d", ErrWorkersInFlight, state)
 	}
 	return nil
 }

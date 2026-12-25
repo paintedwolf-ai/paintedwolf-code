@@ -176,6 +176,14 @@ func (f *fakeSourceLedger) ResolveHeadByFile(context.Context, string, sourcebran
 func (f *fakeSourceLedger) TurnCheckpoint(context.Context, string, string, int) (sourceledger.Checkpoint, bool, error) {
 	return sourceledger.Checkpoint{}, false, nil
 }
+func (f *fakeSourceLedger) PresentFiles(context.Context, string, sourcebranch.ID, string) ([]string, error) {
+	return nil, nil
+}
+
+func (f *fakeSourceLedger) StoredVersions(context.Context, string, []string) (map[string]sourceledger.StoredVersion, error) {
+	return nil, nil
+}
+
 func (f *fakeSourceLedger) EffectsForBriefClass(context.Context, string, string, bool, int64, int64, int) ([]sourceledger.Effect, error) {
 	return nil, nil
 }

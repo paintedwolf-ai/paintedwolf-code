@@ -12,6 +12,7 @@ import (
 
 func TestPythonHeaderValidationSharesReferenceGrammar(t *testing.T) {
 	run, sess := newSecretSinkRun(t)
+	requirePythonHTTPRuntime(t, run)
 	ref := secretmatch.ReferenceToken("abcd0000-0000-4000-8000-000000000001")
 	type row struct {
 		Name      string

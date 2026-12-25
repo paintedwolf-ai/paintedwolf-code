@@ -1,0 +1,41 @@
+# Host records
+
+The host keeps the facts of a session: messages, observations, source changes, workers, reviews, scans, processes and costs. An agent needs them in combinations that no fixed set of tools can foresee, and an answer it reads must not look more certain than the record behind it. Records are therefore relations, and an agent reads them with SQL.
+
+## Model
+
+Every session has a reserved database, `records.db`, beside the databases of its folders. Its relations are the session's own records. A record that belongs to one folder, such as its changes, its Git history and its scans, is a relation of that folder's database. Statements can attach one to the other and join them.
+
+Neither holds the records. A relation is a view that the subsystem owning the facts answers when a statement reads it. There is nothing to refresh, repair or migrate, and a statement never sees more than its owner would give through any other surface. `records.db` cannot be written. A folder's database can be, but its record relations cannot.
+
+Relations are declared in one catalog, [`record-relations.yaml`](../lycaon/config/packs/painted-wolf/platform/tools/record-relations.yaml), and their columns in the product schema, [`schema.sql`](../lycaon/internal/howl/schema/schema.sql). A declaration names the owner, the kind of record, the columns that can hold text the host did not write, the columns that identify and carry evidence, and what an answer may lack. The Go row types are generated from it, so a relation cannot exist without these answers.
+
+## Who reads what
+
+One decision covers every program that reads records: `sqlite3`, Python and recorded versions of files. It is taken from the tool profile, the approval rules, and the reader's place in the session.
+
+- **The kind decides whether a relation can be read.** A profile or a rule can withhold a kind or require approval for it. A profile or rule that cannot be read withholds everything.
+- **The reader's place decides the rows.** A worker reads its own rounds, reports and paths, and what workers share. A coordinator reads its whole chat. Only a coordinator may ask for more, and only of `observations`: with `scope` it can read those of the whole project or of every project. Nobody else reads another chat's records.
+- **Files decide the rest.** A row about a path that the profile may not read is left out before SQL sees it, so a count, a join or a view reveals no more than a list.
+
+A relation is recognized by the database that serves it, never by its name. A person's table that happens to be called `messages` is an ordinary table.
+
+## An answer says what it lacks
+
+An empty answer means that there is nothing. When an answer lacks something, the statement ends with status 3, and the `coverage` relation of `records.db` holds the reason for the statement before it. The reasons are a closed set in [`completeness.go`](../lycaon/internal/recordrelations/completeness.go), and each relation can report only those its declaration allows.
+
+The distinction is between a gap and a refusal. A gap accompanies the rows that could be read: a command is still running, a file has no recorded history, a scan ended without a result, detail is no longer kept, rows are hidden from the reader, or the work limit was reached. A refusal has no rows, because any answer would be about something else: an unknown version of a file is never replaced by another version, and a scan that has not finished is not answered with an empty list of findings when the statement names it.
+
+A hidden row is reported as withheld, never as which row or how many. A scan that a statement reaches through a join or a subquery was not named, so one without a result is a gap. A statement about all scans of a folder has that gap for each scanner whose newest scan ended without a result. An older failure is no gap once the scanner has completed a scan.
+
+A NULL is a statement too. An unknown author is NULL and not a guess. Where a relation lists the lines of a file, the lines without a recorded author are rows too, with the author `unknown`: they were written before the history began, or a change from outside the app replaced them. A removed line has no author, because the version compared does not contain it. A last line that only gained or lost its newline appears as removed and added with the same text.
+
+## Evidence and trust
+
+A row that reaches the model unchanged, with the columns that identify it, counts as having been read, as the same record does through a tool. An aggregate, a view, a cut value or a changed one does not. The host then offers the query that would.
+
+Output is marked as untrusted when a statement reads a declared column whose row holds text that the host did not write.
+
+## Cost
+
+A relation reads only the columns and, where the order allows it, only the first rows that a statement asks for. Counting changes therefore loads no text, and the newest commits do not cost the whole history. Every read is charged to the command's work and memory limits.

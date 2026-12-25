@@ -3,8 +3,7 @@ package shell
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -112,246 +111,51 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 	return nil
 }
 
-const hostRequestOutboxPrefix = "hostreq:"
-
-type outboxScalarValue struct {
-	Kind  string  `json:"k"`
-	Text  string  `json:"s,omitempty"`
-	Int   int64   `json:"i,omitempty"`
-	Float float64 `json:"f,omitempty"`
-	Bool  bool    `json:"b,omitempty"`
-	Bytes *[]byte `json:"y,omitempty"`
-}
-
-type hostRequestOutboxItem struct {
-	Table   string                       `json:"table"`
-	Columns []string                     `json:"columns"`
-	Payload map[string]outboxScalarValue `json:"payload"`
-}
-
-type hostRequestOutboxEnvelope struct {
-	RootID      string                  `json:"root_id"`
-	OperationID string                  `json:"operation_id"`
-	Ordinal     int                     `json:"ordinal"`
-	Requests    []hostRequestOutboxItem `json:"requests"`
-}
-
-func encodeOutboxScalar(v any) (outboxScalarValue, error) {
-	switch x := v.(type) {
-	case nil:
-		return outboxScalarValue{Kind: "null"}, nil
-	case string:
-		if !utf8.ValidString(x) {
-			return outboxScalarValue{}, errors.New("invalid utf-8 host request scalar")
-		}
-		return outboxScalarValue{Kind: "text", Text: x}, nil
-	case bool:
-		return outboxScalarValue{Kind: "bool", Bool: x}, nil
-	case int64:
-		return outboxScalarValue{Kind: "int", Int: x}, nil
-	case float64:
-		return outboxScalarValue{Kind: "float", Float: x}, nil
-	case []byte:
-		if x == nil {
-			return outboxScalarValue{Kind: "null"}, nil
-		}
-		cp := make([]byte, len(x))
-		copy(cp, x)
-		return outboxScalarValue{Kind: "blob", Bytes: &cp}, nil
-	default:
-		return outboxScalarValue{}, errors.New("unsupported host request scalar")
-	}
-}
-
-func decodeOutboxScalar(v outboxScalarValue) (any, error) {
-	switch v.Kind {
-	case "null":
-		return nil, nil
-	case "text":
-		if !utf8.ValidString(v.Text) {
-			return nil, errors.New("invalid utf-8 host request outbox scalar")
-		}
-		return v.Text, nil
-	case "bool":
-		return v.Bool, nil
-	case "int":
-		return v.Int, nil
-	case "float":
-		return v.Float, nil
-	case "blob":
-		if v.Bytes == nil {
-			return nil, errors.New("missing blob bytes in host request outbox")
-		}
-		cp := make([]byte, len(*v.Bytes))
-		copy(cp, *v.Bytes)
-		return cp, nil
-	default:
-		return nil, errors.New("invalid host request outbox scalar")
-	}
-}
-
-func encodeHostRequestOutbox(rootID, opID string, ordinal int, reqs []HostRequest) (string, []byte, error) {
-	items := make([]hostRequestOutboxItem, 0, len(reqs))
-	for _, r := range reqs {
-		frozen, ok := freezeHostRequest(r)
-		if !ok {
-			return "", nil, errors.New("invalid host request for outbox")
-		}
-		encPayload := make(map[string]outboxScalarValue, len(frozen.Payload))
-		for k, v := range frozen.Payload {
-			sv, err := encodeOutboxScalar(v)
-			if err != nil {
-				return "", nil, err
-			}
-			encPayload[k] = sv
-		}
-		items = append(items, hostRequestOutboxItem{
-			Table:   frozen.Table,
-			Columns: frozen.Columns,
-			Payload: encPayload,
-		})
-	}
-	env := hostRequestOutboxEnvelope{
-		RootID:      rootID,
-		OperationID: opID,
-		Ordinal:     ordinal,
-		Requests:    items,
-	}
-	payload, err := json.Marshal(env)
-	if err != nil {
-		return "", nil, err
-	}
-	sum := sha256.Sum256(payload)
-	return hostRequestOutboxPrefix + hex.EncodeToString(sum[:]), payload, nil
-}
-
-func decodeHostRequestOutbox(id, raw, wantRoot string) ([]HostRequest, error) {
-	var env hostRequestOutboxEnvelope
-	if err := json.Unmarshal([]byte(raw), &env); err != nil || env.RootID != wantRoot || env.OperationID == "" || env.Ordinal <= 0 || len(env.Requests) == 0 {
-		return nil, errors.New("invalid pending host request")
-	}
-	reqs := make([]HostRequest, 0, len(env.Requests))
-	for i, item := range env.Requests {
-		payload := make(map[string]any, len(item.Payload))
-		for k, sv := range item.Payload {
-			v, err := decodeOutboxScalar(sv)
-			if err != nil {
-				return nil, err
-			}
-			payload[k] = v
-		}
-		reqs = append(reqs, HostRequest{
-			ID:      fmt.Sprintf("%s#%d", id, i),
-			Table:   item.Table,
-			Columns: item.Columns,
-			Payload: payload,
-		})
-	}
-	expectedID, canonical, err := encodeHostRequestOutbox(env.RootID, env.OperationID, env.Ordinal, reqs)
-	if err != nil || expectedID != id || !bytes.Equal(canonical, []byte(raw)) {
-		return nil, errors.New("invalid pending host request identity")
-	}
-	return reqs, nil
-}
-
-type outboxRow struct{ id, payload string }
-
-func (s *workspaceStore) loadPendingOutboxRows(ctx context.Context) (pending []outboxRow, err error) {
-	rows, err := s.c.QueryContext(ctx, "SELECT id,payload FROM main.howl_outbox ORDER BY rowid")
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		err = errors.Join(err, rows.Close())
-	}()
-	for rows.Next() {
-		var r outboxRow
-		if scanErr := rows.Scan(&r.id, &r.payload); scanErr != nil {
-			return nil, scanErr
-		}
-		pending = append(pending, r)
-	}
-	return pending, rows.Err()
-}
-
 // Drain only after a durable commit or on a writable reopen. A crash between
-// enqueue/apply and deletion is safe because the host deduplicates by PlanID
-// or HostRequest.ID.
+// enqueue and deletion is safe because the host deduplicates by PlanID.
 func (s *workspaceStore) deliverIntents(ctx context.Context) error {
-	if s.policy.ReadOnly {
+	if s.policy.ReadOnly || s.in.Previews == nil {
 		return nil
 	}
-	pending, err := s.loadPendingOutboxRows(ctx)
-	if err != nil {
-		return err
-	}
-	for _, r := range pending {
-		if strings.HasPrefix(r.id, hostRequestOutboxPrefix) {
-			if err := s.deliverHostRequestOutbox(ctx, r.id, r.payload); err != nil {
-				return err
-			}
-			continue
+	for {
+		var id, payload string
+		err := s.c.QueryRowContext(ctx, "SELECT id,payload FROM main.howl_outbox ORDER BY rowid LIMIT 1").Scan(&id, &payload)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
 		}
-		if s.in.Previews == nil {
-			continue
+		if err != nil {
+			return err
 		}
-		if err := s.deliverPreviewOutbox(ctx, r.id, r.payload); err != nil {
+		var intent relation.Intent
+		if err := json.Unmarshal([]byte(payload), &intent); err != nil || intent.RootID != s.leases["main"].RootID {
+			return errors.New("invalid pending preview")
+		}
+		expected, canonical, err := intent.Outbox()
+		if err != nil {
+			return err
+		}
+		if expected != id || !bytes.Equal(canonical, []byte(payload)) {
+			return errors.New("invalid pending preview identity")
+		}
+		intent.PlanID = id
+		if err := s.leases["main"].Validate(ctx); err != nil {
+			return err
+		}
+		if err := s.in.Previews.Enqueue(ctx, intent); err != nil {
+			return err
+		}
+		if err := s.acquireWriter(ctx); err != nil {
+			return err
+		}
+		err = s.in.Broker.Guard(ctx, []string{intent.RootID}, func() error {
+			_, err := s.c.ExecContext(ctx, "DELETE FROM main.howl_outbox WHERE id=?", id)
+			return err
+		})
+		s.releaseWriter()
+		if err != nil {
 			return err
 		}
 	}
-	return nil
-}
-
-func (s *workspaceStore) deliverHostRequestOutbox(ctx context.Context, id, payload string) error {
-	if s.in.ApplyRequests == nil {
-		return fail(Admission, "host request owner unavailable")
-	}
-	rootID := s.leases["main"].RootID
-	reqs, err := decodeHostRequestOutbox(id, payload, rootID)
-	if err != nil {
-		return err
-	}
-	if err := s.leases["main"].Validate(ctx); err != nil {
-		return err
-	}
-	if err := s.in.ApplyRequests(ctx, cloneHostRequests(reqs)); err != nil {
-		return err
-	}
-	return s.deleteOutboxRow(ctx, rootID, id)
-}
-
-func (s *workspaceStore) deliverPreviewOutbox(ctx context.Context, id, payload string) error {
-	var intent relation.Intent
-	if err := json.Unmarshal([]byte(payload), &intent); err != nil || intent.RootID != s.leases["main"].RootID {
-		return errors.New("invalid pending preview")
-	}
-	expected, canonical, err := intent.Outbox()
-	if err != nil {
-		return err
-	}
-	if expected != id || !bytes.Equal(canonical, []byte(payload)) {
-		return errors.New("invalid pending preview identity")
-	}
-	intent.PlanID = id
-	if err := s.leases["main"].Validate(ctx); err != nil {
-		return err
-	}
-	if err := s.in.Previews.Enqueue(ctx, intent); err != nil {
-		return err
-	}
-	return s.deleteOutboxRow(ctx, intent.RootID, id)
-}
-
-func (s *workspaceStore) deleteOutboxRow(ctx context.Context, rootID, id string) error {
-	if err := s.acquireWriter(ctx); err != nil {
-		return err
-	}
-	err := s.in.Broker.Guard(ctx, []string{rootID}, func() error {
-		_, err := s.c.ExecContext(ctx, "DELETE FROM main.howl_outbox WHERE id=?", id)
-		return err
-	})
-	s.releaseWriter()
-	return err
 }
 
 func (s *workspaceStore) refreshEdits(ctx context.Context, capabilities, plans bool) error {

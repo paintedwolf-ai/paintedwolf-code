@@ -19,8 +19,8 @@ import (
 )
 
 func TestEvidenceRecordPayloadHasOneVersionedShape(t *testing.T) {
-	raw, err := marshalEvidenceLineRanges(evidence.Record{LineRanges: []evidence.LineRange{{Start: 2, End: 3}}})
-	testutil.FailErr(t, "marshalEvidenceLineRanges", err)
+	raw, err := evidenceLineRanges(evidence.Record{LineRanges: []evidence.LineRange{{Start: 2, End: 3}}}).encode()
+	testutil.FailErr(t, "encode line ranges", err)
 	var payload map[string]any
 	testutil.FailErr(t, "decode payload", json.Unmarshal([]byte(raw), &payload))
 	if payload["v"] != float64(1) {
@@ -552,7 +552,7 @@ func TestStoredLineRangesPayload_LegacyDecodeAndVersionGate(t *testing.T) {
 
 	// Clean records omit the custody keys; records that carry them round-trip under v=1.
 	// provenance/sequenced records persist and round-trip them under v=1.
-	cleanRaw, err := marshalEvidenceLineRanges(legacyRec)
+	cleanRaw, err := evidenceLineRanges(legacyRec).encode()
 	testutil.FailErr(t, "marshal clean record", err)
 	if strings.Contains(cleanRaw, "untrusted_content") || strings.Contains(cleanRaw, "external_custody") || strings.Contains(cleanRaw, `"custody_seq"`) {
 		t.Fatalf("clean record must omit false provenance and zero custody_seq keys, got %s", cleanRaw)
@@ -562,7 +562,7 @@ func TestStoredLineRangesPayload_LegacyDecodeAndVersionGate(t *testing.T) {
 	provRec.UntrustedContent = true
 	provRec.Custody = evidence.FileCustody{External: true}
 	provRec.SetCustodySeq(7)
-	provRaw, err := marshalEvidenceLineRanges(provRec)
+	provRaw, err := evidenceLineRanges(provRec).encode()
 	testutil.FailErr(t, "marshal provenance record", err)
 	if !strings.Contains(provRaw, `"v":1`) || !strings.Contains(provRaw, `"untrusted_content":true`) ||
 		!strings.Contains(provRaw, `"external_custody":true`) || !strings.Contains(provRaw, `"custody_seq":7`) {
@@ -675,7 +675,7 @@ func TestEvidenceLedgerStore_ExternalCustodyAndMetadataLookupBoundedWork(t *test
 		map[string]any{"url": "https://api.external.example/v1/payload.txt", "response_path": "saved.txt"},
 		`{"status":200,"url":"https://api.external.example/v1/payload.txt","response_path":"saved.txt","written":true}`,
 	)
-	custodyDownloadJSON, err := marshalEvidenceLineRanges(custodyDownloadRec)
+	custodyDownloadJSON, err := evidenceLineRanges(custodyDownloadRec).encode()
 	testutil.FailErr(t, "marshal custodyDownloadRec", err)
 
 	wholeWriteRec := evidence.BuildEvidenceRecord(
@@ -684,7 +684,7 @@ func TestEvidenceLedgerStore_ExternalCustodyAndMetadataLookupBoundedWork(t *test
 		map[string]any{"path": "replaced.txt"},
 		`{"path":"replaced.txt","bytes_written":12}`,
 	)
-	wholeWriteJSON, err := marshalEvidenceLineRanges(wholeWriteRec)
+	wholeWriteJSON, err := evidenceLineRanges(wholeWriteRec).encode()
 	testutil.FailErr(t, "marshal wholeWriteRec", err)
 
 	_, err = sqlDB.ExecContext(ctx, `
@@ -1162,7 +1162,7 @@ func TestStoredLineRangesPayloadRoundTripsPathRoots(t *testing.T) {
 		PathsTouched: []string{"a.txt", "b.txt"},
 		PathRoots:    map[string]string{"b.txt": "root-b"},
 	})
-	raw, err := marshalEvidenceLineRanges(rec)
+	raw, err := evidenceLineRanges(rec).encode()
 	testutil.FailErr(t, "marshal rooted record", err)
 	if !strings.Contains(raw, `"v":1`) || !strings.Contains(raw, `"path_roots":{"b.txt":"root-b"}`) {
 		t.Fatalf("rooted record payload = %s, want v=1 with path_roots", raw)

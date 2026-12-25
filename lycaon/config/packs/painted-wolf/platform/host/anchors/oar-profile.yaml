@@ -749,7 +749,16 @@ host_facts:
  - name: paintedwolf.records_scope
    type: string
    diagnostic: true
+ - name: paintedwolf.records_version
+   type: string
+   diagnostic: true
+ - name: paintedwolf.records_version_lost
+   type: bool
+   diagnostic: true
  - name: paintedwolf.records_write_target
+   type: string
+   diagnostic: true
+ - name: paintedwolf.citation_file
    type: string
    diagnostic: true
  - name: paintedwolf.citation_uncredited_reason

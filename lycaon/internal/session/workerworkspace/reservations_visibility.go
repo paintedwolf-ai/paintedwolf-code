@@ -2,9 +2,11 @@ package workerworkspace
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -52,53 +54,65 @@ func (m *Service) Reservations(ctx context.Context, sessionID string) ([]api.Boa
 	return out, nil
 }
 
-// PeerReservations returns path holds by sibling workers for worker-leg inject.
-func (m *Service) PeerReservations(ctx context.Context, childSessionID string) []inject.ReservedPath {
+// PeerReservations returns the paths sibling workers hold in the folders this
+// worker works in, the same ones path_reservations gives it.
+func (m *Service) PeerReservations(ctx context.Context, childSessionID string) ([]inject.ReservedPath, error) {
 	if m == nil || m.calls == nil || m.store == nil {
-		return nil
+		return nil, nil
 	}
 	childSessionID = strings.TrimSpace(childSessionID)
 	if childSessionID == "" {
-		return nil
+		return nil, nil
 	}
 	child, err := m.store.Get(ctx, childSessionID)
-	if err != nil || child == nil {
-		return nil
+	if err != nil {
+		return nil, fmt.Errorf("worker session: %w", err)
 	}
-	parentID := strings.TrimSpace(child.ParentSessionID)
-	if parentID == "" {
-		return nil
+	if child == nil || strings.TrimSpace(child.ParentSessionID) == "" {
+		return nil, nil
 	}
-	ownJob := ""
-	if m.tasks != nil {
-		if task, ok := m.tasks.Get(workercontext.Job(ctx)); ok && task != nil {
-			ownJob = strings.TrimSpace(task.ID)
-		}
+	holds, err := m.Reservations(ctx, child.ParentSessionID)
+	if err != nil || len(holds) == 0 {
+		return nil, err
 	}
-	rows, err := m.calls.ListActiveReservations(ctx, parentID)
-	if err != nil || len(rows) == 0 {
-		return nil
+	roots, err := m.BoardRoots(ctx, child)
+	if err != nil {
+		return nil, fmt.Errorf("worker folders: %w", err)
 	}
+	attached := projectroot.AttachedRootIDs(roots)
+	ownJob := strings.TrimSpace(workercontext.Job(ctx))
 	ownWorker := m.names.Name(ctx, ownJob)
-	out := make([]inject.ReservedPath, 0, len(rows))
-	for _, row := range rows {
-		path := strings.TrimSpace(row.Path)
-		jobID := strings.TrimSpace(row.Agent)
-		if path == "" || jobID == "" || jobID == ownJob {
+	out := make([]inject.ReservedPath, 0, len(holds))
+	for _, hold := range holds {
+		if hold.JobID == ownJob {
 			continue
 		}
 		// The worker's own earlier rounds are not siblings.
-		worker := m.names.Name(ctx, jobID)
+		worker := m.names.Name(ctx, hold.JobID)
 		if ownWorker != "" && worker == ownWorker {
 			continue
 		}
-		out = append(out, inject.ReservedPath{
-			Path:     path,
-			Worker:   worker,
-			LegLabel: m.legLabel(jobID),
-		})
+		folder, err := m.taskRoot(ctx, hold.JobID)
+		if err != nil {
+			return nil, fmt.Errorf("folder of the holding task: %w", err)
+		}
+		if rootID, _ := projectroot.BindWorkerPath(roots, folder, hold.Path); !attached[rootID] {
+			continue
+		}
+		out = append(out, inject.ReservedPath{Path: hold.Path, Worker: worker, LegLabel: hold.LegLabel})
 	}
-	return out
+	return out, nil
+}
+
+func (m *Service) taskRoot(ctx context.Context, jobID string) (string, error) {
+	if m.tasks == nil {
+		return "", nil
+	}
+	task, found, err := m.tasks.ReadTask(ctx, jobID)
+	if err != nil || !found || task == nil {
+		return "", err
+	}
+	return task.WorkspaceRootID, nil
 }
 
 func (m *Service) legLabel(jobID string) string {
