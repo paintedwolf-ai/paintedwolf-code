@@ -184,9 +184,11 @@ func TestRefusalsOfACommandCountTheSameAsAJob(t *testing.T) {
 	f, effects, _, source, _, _ := start(t, false)
 	_, err = f.call(t, t.Context(), source)
 	testutil.FailErr(t, "run in the call", err)
-	want := count(effects.Facts.Confine.Refusals)
-	if want == 0 {
-		t.Fatalf("the boundary reported nothing: %+v", effects.Facts.Confine)
+	// A host that cannot read refusals counts none in either case.
+	seen := effects.Facts.Confine.Refusals
+	want := count(seen)
+	if (want == 0) != (seen.Witness == confine.WitnessUnavailable) {
+		t.Fatalf("the boundary reported %+v", seen)
 	}
 
 	f, _, ended, source, reached, release := start(t, true)
