@@ -137,11 +137,22 @@ type Binding struct {
 	View        *adapter.PreparedView
 	Adapter     adapter.Adapter
 	Preparation Preparation
-	// Unsealed is set on removal, for a tree whose changes no overlay holds.
-	Unsealed *UnsealedBaseline
+	// Removal says what the job store has about a branch to be removed. It is asked once nobody else can
+	// change the branch. A branch that no job names has none.
+	Removal func(context.Context) (RemovalGrounds, error)
 	// Recovered is called on removal when work went to the recovery folder, before the branch goes. Its
 	// error keeps the branch.
 	Recovered func(*recovery.InterruptedWorkingRecord) error
+}
+
+// RemovalGrounds is what the job store says about a branch to be removed.
+type RemovalGrounds struct {
+	// InUse says that a job runs in the branch, or that a worker's next round will.
+	InUse bool
+	// Unsealed is set for a tree whose changes no overlay holds.
+	Unsealed *UnsealedBaseline
+	// DecidedCheckpoint is the branch's checkpoint that was landed or rejected.
+	DecidedCheckpoint string
 }
 
 // UnsealedBaseline names the base of a tree of an earlier format, which records none of its own.

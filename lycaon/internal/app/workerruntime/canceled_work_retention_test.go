@@ -27,7 +27,7 @@ import (
 func (f *engineFixture) claimMaterializedWorker() *api.WorkerTask {
 	f.t.Helper()
 	ctx := f.t.Context()
-	f.bindWorkspace(adapter.NewSelector("", nil, nil, adapter.NewEagerCopyAdapter()))
+	f.bindWorkspace(materializedSelector())
 	_, err := f.engine.Queue.Enqueue(ctx, api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.project, WorkspaceRootID: fixtureRootID,
 		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
@@ -44,6 +44,10 @@ func (f *engineFixture) claimMaterializedWorker() *api.WorkerTask {
 		f.t.Fatalf("expected a materialized tree: %+v", meta)
 	}
 	return claimed
+}
+
+func materializedSelector() *adapter.Selector {
+	return adapter.NewSelector("", nil, nil, adapter.NewEagerCopyAdapter())
 }
 
 func writeTreeFile(t *testing.T, root, rel, content string) {
@@ -205,6 +209,16 @@ func assertStoppedWithItsFiles(t *testing.T, f *engineFixture, task *api.WorkerT
 	}
 }
 
+// settle runs the check for a removal that then does not go through.
+func (f *engineFixture) settle(ctx context.Context, root string) error {
+	f.t.Helper()
+	hold, err := workspace.HoldBranch(f.t.Context(), root)
+	testutil.FailErr(f.t, "hold", err)
+	defer hold.Release()
+	_, err = f.engine.Workspace.SettleForRemoval(ctx, hold, nil)
+	return err
+}
+
 // reconcile does what a start does with workspaces no job names any more.
 func (f *engineFixture) reconcile() {
 	f.t.Helper()
@@ -263,8 +277,6 @@ func TestCancelWithNoUsableBaseRetainsTheWholeTreeWithUnknownScope(t *testing.T)
 			task := f.claimMaterializedWorker()
 			writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
 			breakBase(t, task.WorkspaceRoot)
-			before, err := os.Lstat(filepath.Join(task.WorkspaceRoot, "keep.txt"))
-			testutil.FailErr(t, "stat keep", err)
 
 			testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 
@@ -281,11 +293,8 @@ func TestCancelWithNoUsableBaseRetainsTheWholeTreeWithUnknownScope(t *testing.T)
 			if raw, err := os.ReadFile(filepath.Join(record.QuarantineDir, "tree", "app.txt")); err != nil || string(raw) != "unpromoted edit\n" {
 				t.Fatalf("retained %q err=%v", raw, err)
 			}
-			kept, err := os.Lstat(filepath.Join(record.QuarantineDir, "tree", "keep.txt"))
-			testutil.FailErr(t, "stat retained keep", err)
-			if !os.SameFile(before, kept) {
-				t.Fatal("the whole tree is linked, not copied")
-			}
+			_, err := os.Lstat(filepath.Join(record.QuarantineDir, "tree", "keep.txt"))
+			testutil.FailErr(t, "find the unchanged file", err)
 		})
 	}
 }
@@ -324,7 +333,7 @@ func TestAnExpiredCallerDoesNotRetainTheWholeTree(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	blockPublication(t, task.WorkspaceRoot)
-	if err := f.engine.Workspace.SettleForRemoval(ctx, task.ID, task.WorkspaceRoot, nil); !errors.Is(err, context.Canceled) {
+	if err := f.settle(ctx, task.WorkspaceRoot); !errors.Is(err, context.Canceled) {
 		t.Fatalf("a canceled removal went on: %v", err)
 	}
 	testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
@@ -336,7 +345,7 @@ func TestAnExpiredCallerDoesNotRetainTheWholeTree(t *testing.T) {
 func TestWholeTreeRetentionFailureKeepsTheTree(t *testing.T) {
 	f := newEngineFixture(t)
 	f.faults = func(_ recovery.TransitionPhase, at string) error {
-		if at == "link_changed_file" {
+		if at == "copy_changed_file" {
 			return syscall.EIO
 		}
 		return nil
@@ -368,73 +377,48 @@ func TestAStopWithoutARecoveryCoordinatorLosesNothing(t *testing.T) {
 	}
 }
 
-// Linking needs no file data, so a volume with no room for the bytes cannot stop a cancel.
-func TestCancelNeverCopiesWhenLinkingWorks(t *testing.T) {
+// A stop on a volume with no room for the kept files ends, gives back what the copy took and leaves the
+// workspace. The ended job still names it, so the next start moves the files once they fit.
+func TestAStopOnAFullVolumeMovesItsFilesAtTheNextStart(t *testing.T) {
 	f := newEngineFixture(t)
+	copies := 0
 	f.faults = func(_ recovery.TransitionPhase, at string) error {
 		if at == "copy_changed_file" {
-			return syscall.ENOSPC
+			if copies++; copies%2 == 0 {
+				return syscall.ENOSPC // The first file of every try fits, the second does not.
+			}
 		}
 		return nil
 	}
 	f.boot()
 	task := f.claimMaterializedWorker()
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
+	writeTreeFile(t, task.WorkspaceRoot, "later.txt", "second file\n")
 	testutil.FailErr(t, "chmod", os.Chmod(filepath.Join(task.WorkspaceRoot, "app.txt"), 0o751))
-	before, err := os.Lstat(filepath.Join(task.WorkspaceRoot, "app.txt"))
-	testutil.FailErr(t, "stat", err)
 	blockPublication(t, task.WorkspaceRoot)
 
-	testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+	testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+	assertStoppedWithItsFiles(t, f, task)
+	left, err := os.ReadDir(filepath.Join(enginepaths.WorkerRecoveryRootUnder(f.stateRoot), "state", "interrupted"))
+	testutil.FailErr(t, "read the recovery folder", err)
+	if copies == 0 || len(left) != 0 {
+		t.Fatalf("%d copies left %v", copies, left)
+	}
 
+	f.faults = nil
+	f.boot()
+	f.reconcile()
 	record := onlyRecord(t, f.engine, task.ID)
+	if app, later := retainedFile(t, record, "app.txt"), retainedFile(t, record, "later.txt"); app != "unpromoted edit\n" || later != "second file\n" {
+		t.Fatalf("retained %q and %q", app, later)
+	}
 	kept, err := os.Lstat(filepath.Join(record.QuarantineDir, "changed", fixtureRootID, "app.txt"))
 	testutil.FailErr(t, "stat retained", err)
-	if !os.SameFile(before, kept) || kept.Mode().Perm() != 0o751 {
-		t.Fatalf("retained %v, source %v", kept.Mode(), before.Mode())
+	if kept.Mode().Perm() != 0o751 {
+		t.Fatalf("retained mode %v", kept.Mode())
 	}
-}
-
-// Where a link cannot exist the bytes are copied with their mode, and a copy that does not fit
-// leaves the tree where it is until it does.
-func TestCancelCopiesWhenLinkingIsImpossible(t *testing.T) {
-	for name, cause := range map[string]error{"cross_device": syscall.EXDEV, "link_limit": syscall.EMLINK} {
-		t.Run(name, func(t *testing.T) {
-			f := newEngineFixture(t)
-			copyFails := true
-			f.faults = func(_ recovery.TransitionPhase, at string) error {
-				switch {
-				case at == "link_changed_file":
-					return cause
-				case at == "copy_changed_file" && copyFails:
-					return syscall.ENOSPC
-				}
-				return nil
-			}
-			f.boot()
-			task := f.claimMaterializedWorker()
-			writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
-			testutil.FailErr(t, "chmod", os.Chmod(filepath.Join(task.WorkspaceRoot, "app.txt"), 0o751))
-			before, err := os.Lstat(filepath.Join(task.WorkspaceRoot, "app.txt"))
-			testutil.FailErr(t, "stat", err)
-			blockPublication(t, task.WorkspaceRoot)
-
-			testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
-			assertStoppedWithItsFiles(t, f, task)
-
-			copyFails = false
-			f.boot()
-			f.reconcile()
-			record := onlyRecord(t, f.engine, task.ID)
-			if got := retainedFile(t, record, "app.txt"); got != "unpromoted edit\n" {
-				t.Fatalf("retained %q", got)
-			}
-			kept, err := os.Lstat(filepath.Join(record.QuarantineDir, "changed", fixtureRootID, "app.txt"))
-			testutil.FailErr(t, "stat retained", err)
-			if os.SameFile(before, kept) || kept.Mode().Perm() != 0o751 {
-				t.Fatalf("a copy with its mode expected: %v", kept.Mode())
-			}
-		})
+	if _, err := os.Lstat(task.WorkspaceRoot); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("tree survives once its files are held: %v", err)
 	}
 }
 
@@ -445,7 +429,8 @@ func TestRetentionRetriesAcrossARestartWithoutDuplicating(t *testing.T) {
 	task := f.claimMaterializedWorker()
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
 	blockPublication(t, task.WorkspaceRoot)
-	testutil.FailErr(t, "retain", f.engine.Workspace.SettleForRemoval(t.Context(), task.ID, task.WorkspaceRoot, nil))
+	err := f.settle(t.Context(), task.WorkspaceRoot)
+	testutil.FailErr(t, "retain", err)
 
 	engine := f.boot()
 	testutil.FailErr(t, "cancel on the next engine", engine.Queue.Cancel(t.Context(), task.ID, nil))
@@ -454,14 +439,18 @@ func TestRetentionRetriesAcrossARestartWithoutDuplicating(t *testing.T) {
 	}
 }
 
-// Work written after a removal that did not go through is kept as well.
+// What a removal kept before it failed does not change with later work, and that work is kept as well.
 func TestWorkDoneAfterARetentionIsRetainedToo(t *testing.T) {
 	f := newEngineFixture(t)
 	task := f.claimMaterializedWorker()
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "first attempt\n")
-	testutil.FailErr(t, "retain", f.engine.Workspace.SettleForRemoval(t.Context(), task.ID, task.WorkspaceRoot, nil))
+	err := f.settle(t.Context(), task.WorkspaceRoot)
+	testutil.FailErr(t, "retain", err)
+	file, err := os.OpenFile(filepath.Join(task.WorkspaceRoot, "app.txt"), os.O_WRONLY, 0)
+	testutil.FailErr(t, "open in place", err)
+	_, err = file.WriteString("later")
+	testutil.FailErr(t, "write in place", errors.Join(err, file.Close()))
 	blockPublication(t, task.WorkspaceRoot)
-	writeTreeFile(t, task.WorkspaceRoot, "second.txt", "second attempt\n")
 
 	testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 
@@ -470,10 +459,7 @@ func TestWorkDoneAfterARetentionIsRetainedToo(t *testing.T) {
 	if len(records) != 2 {
 		t.Fatalf("records %+v", records)
 	}
-	if got := retainedFile(t, records[1], "second.txt"); got != "second attempt\n" {
-		t.Fatalf("retained %q", got)
-	}
-	if got := retainedFile(t, records[0], "app.txt"); got != "first attempt\n" {
-		t.Fatalf("retained %q", got)
+	if first, second := retainedFile(t, records[0], "app.txt"), retainedFile(t, records[1], "app.txt"); first != "first attempt\n" || second != "later attempt\n" {
+		t.Fatalf("retained %q, then %q", first, second)
 	}
 }

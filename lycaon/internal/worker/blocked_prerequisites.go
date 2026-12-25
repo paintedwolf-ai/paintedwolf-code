@@ -64,12 +64,17 @@ func (b *BlockedPrerequisites) Check(ctx context.Context) {
 	}
 	b.prune(active)
 	for _, p := range blocked {
+		key := blockedNoticeKey{consumer: p.ConsumerJobID, producer: p.ProducerJobID, reason: p.Reason}
+		if !b.first(key) {
+			continue
+		}
 		task, ok, err := b.Jobs.ReadTask(ctx, p.ConsumerJobID)
 		if err != nil {
+			b.forget(key)
 			workerPollerLog.Warn("read blocked worker job", "job_id", p.ConsumerJobID, "error", err)
 			continue
 		}
-		if !ok || strings.TrimSpace(task.ParentSessionID) == "" || !b.first(blockedNoticeKey{consumer: p.ConsumerJobID, producer: p.ProducerJobID, reason: p.Reason}) {
+		if !ok || strings.TrimSpace(task.ParentSessionID) == "" {
 			continue
 		}
 		b.Notify(ctx, task.ParentSessionID, p.ConsumerJobID, p.ProducerJobID, p.Reason)
@@ -98,4 +103,11 @@ func (b *BlockedPrerequisites) first(key blockedNoticeKey) bool {
 	}
 	b.raised[key] = true
 	return true
+}
+
+// forget lets a later check raise the notice for key.
+func (b *BlockedPrerequisites) forget(key blockedNoticeKey) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.raised, key)
 }

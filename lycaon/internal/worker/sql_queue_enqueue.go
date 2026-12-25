@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -199,7 +200,10 @@ func (q *SQLQueue) Cancel(ctx context.Context, jobID string, result *api.WorkerR
 
 // StopExecution retains the workspace until runtime has released it.
 func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
-	task, ok := q.reads.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
+	task, ok, err := q.reads.ReadTask(context.WithoutCancel(ctx), jobID)
+	if err != nil {
+		return err
+	}
 	if !ok {
 		return fmt.Errorf("job not found: %s", jobID)
 	}
@@ -216,7 +220,10 @@ func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
 		return nil
 	}
 	// Re-read after fencing: a pending task may have been claimed meanwhile.
-	task, ok = q.reads.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
+	task, ok, err = q.reads.ReadTask(context.WithoutCancel(ctx), jobID)
+	if err != nil {
+		return err
+	}
 	if !ok {
 		return fmt.Errorf("job not found: %s", jobID)
 	}
@@ -384,7 +391,10 @@ func (q *SQLQueue) ReleaseAdmitted(ctx context.Context, jobID string) error {
 
 // Hold moves a pending job to held without terminating it.
 func (q *SQLQueue) Hold(ctx context.Context, jobID string) error {
-	task, ok := q.reads.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
+	task, ok, err := q.reads.ReadTask(ctx, jobID)
+	if err != nil {
+		return err
+	}
 	if !ok {
 		return fmt.Errorf("job not found: %s", jobID)
 	}

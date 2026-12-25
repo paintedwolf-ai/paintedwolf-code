@@ -133,6 +133,14 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 	}
 }
 
+func latestRoundJob(ctx context.Context, deps WorkerToolDeps, tctx tools.ToolContext, w workerrecords.Worker) (*api.WorkerTask, bool, error) {
+	rounds, err := deps.Ops.Reader.Records.RoundsBefore(ctx, coordinatorActor(tctx), w.ID, 0, 1)
+	if err != nil || len(rounds) == 0 {
+		return nil, false, err
+	}
+	return deps.Tasks.ReadTask(ctx, rounds[0].JobID)
+}
+
 // roundEnqueuer enqueues a new round's job on the worker's own child session
 // and records it in started. The job's prompt is the instruction, with the new
 // brief when the goal changed; the conversation carries everything else.
@@ -158,7 +166,11 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 		scope := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
 		// The paths a worker was scoped to carry over while its mode holds.
 		taskScope := &api.TaskScope{Mode: api.TaskScopeMode(mode)}
-		if prior, ok := deps.Tasks.GetLatestByChildSessionID(ctx, w.ChildSessionID); ok && prior.EffectiveScope().Mode == taskScope.Mode {
+		prior, ok, err := latestRoundJob(ctx, deps, tctx, w)
+		if err != nil {
+			return "", "", fmt.Errorf("read the paths of the worker's last round: %w", err)
+		}
+		if ok && prior.EffectiveScope().Mode == taskScope.Mode {
 			priorScope := prior.EffectiveScope()
 			taskScope.Paths = append([]string(nil), priorScope.Paths...)
 			taskScope.BaseOverlayID = priorScope.BaseOverlayID

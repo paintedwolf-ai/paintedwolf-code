@@ -22,7 +22,9 @@ var errNoRecoveryCoordinator = errors.New("no recovery coordinator to retain wor
 
 // ReleaseStoppedBranch proves that a stopped worker's view and programs are gone, and returns the record
 // of the work of a lost view, if any. Files that cannot be read or moved do not hold up the stop: they
-// stay in the branch, and its removal asks again. A branch that is still there can be captured again.
+// stay in the branch, and its removal asks again. A record that was not read does: its view or programs
+// may still run, so the stop stays open and is tried again. A branch that is still there can be captured
+// again.
 func (m *Manager) ReleaseStoppedBranch(ctx context.Context, root string) (*recovery.InterruptedWorkingRecord, error) {
 	recovered, err := m.SettleBranchRuntime(ctx, root)
 	if err != nil {
@@ -45,28 +47,6 @@ func (m *Manager) ReleaseStoppedBranch(ctx context.Context, root string) (*recov
 		return recovered, m.offerMaterializedBranch(filepath.Clean(root))
 	}
 	return recovered, nil
-}
-
-// keepTree moves a tree's changes to the recovery folder, or the whole tree if they could not be listed.
-func keepTree(ctx context.Context, coordinator func() (*recovery.Coordinator, error), jobID, root string, delta treeDelta) (*recovery.InterruptedWorkingRecord, error) {
-	coord, err := coordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
-	if err != nil {
-		return nil, unresolvedRetention(jobID, delta.viewID, root, err)
-	}
-	var record *recovery.InterruptedWorkingRecord
-	err = delta.unlisted
-	switch {
-	case delta.unlisted == nil:
-		record, err = coord.PreserveChangedWorkingFiles(jobID, delta.viewID, "changed paths of a worker's workspace that was removed", delta.changed)
-	case ctx.Err() != nil:
-		// The caller gave up; this says nothing about the baseline.
-	default:
-		record, err = coord.PreserveWholeWorkingTree(jobID, delta.viewID, fmt.Sprintf("changes of a worker's workspace that was removed could not be listed: %v", delta.unlisted), root)
-	}
-	if err != nil {
-		return nil, unresolvedRetention(jobID, delta.viewID, root, err)
-	}
-	return record, nil
 }
 
 func (m *Manager) keepingCoordinator() (*recovery.Coordinator, error) {

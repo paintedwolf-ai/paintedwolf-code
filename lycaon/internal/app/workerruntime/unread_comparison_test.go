@@ -37,7 +37,7 @@ func TestARoundEndsAndItsFilesStayHeldWhateverCannotBeRead(t *testing.T) {
 	}
 	type trouble struct {
 		// links is the error of every move into the recovery folder; copying a closed file fails too.
-		links error
+		copies error
 		// during is what is wrong while the round ends.
 		during func(t *testing.T, w *keptWorker, task *api.WorkerTask, end func())
 		// neverMoved says that the workspace has to stay for good.
@@ -57,14 +57,10 @@ func TestARoundEndsAndItsFilesStayHeldWhateverCannotBeRead(t *testing.T) {
 			end()
 			reopen()
 		}},
-		"nothing can ever be moved": {links: syscall.EIO, neverMoved: true, during: func(t *testing.T, w *keptWorker, _ *api.WorkerTask, end func()) {
+		"nothing can ever be moved": {copies: syscall.EIO, neverMoved: true, during: func(t *testing.T, w *keptWorker, _ *api.WorkerTask, end func()) {
 			reopen := w.closeStore()
 			end()
 			reopen()
-		}},
-		"no link is possible and the file cannot be read": {links: syscall.EXDEV, during: func(t *testing.T, _ *keptWorker, task *api.WorkerTask, end func()) {
-			closeFile(t, task)
-			end()
 		}},
 		"one read of the job fails": {during: func(_ *testing.T, w *keptWorker, _ *api.WorkerTask, end func()) {
 			w.failingRead().During("FROM worker_jobs", 1, end)
@@ -76,11 +72,11 @@ func TestARoundEndsAndItsFilesStayHeldWhateverCannotBeRead(t *testing.T) {
 					continue // The next round would only repeat the same trouble.
 				}
 				t.Run(name+"/"+how+"/"+after, func(t *testing.T) {
-					w := newKeptWorker(t)
-					if tc.links != nil {
+					w := newKeptWorker(t, workspaceKind{name: "copied"})
+					if tc.copies != nil {
 						w.faults = func(_ recovery.TransitionPhase, at string) error {
-							if at == "link_changed_file" {
-								return tc.links
+							if at == "copy_changed_file" {
+								return tc.copies
 							}
 							return nil
 						}

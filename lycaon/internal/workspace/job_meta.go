@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
@@ -125,6 +126,14 @@ func LoadJobMeta(metaDir string) (JobMeta, error) {
 	if err != nil {
 		return JobMeta{}, err
 	}
+	meta, err := parseJobMeta(raw)
+	if err != nil {
+		return JobMeta{}, fmt.Errorf("%w: worker branch: %w", recovery.ErrCorruptRecoveryMetadata, err)
+	}
+	return meta, nil
+}
+
+func parseJobMeta(raw []byte) (JobMeta, error) {
 	var meta JobMeta
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()

@@ -174,11 +174,11 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 	q := services.Queue
 	q.SetWorkflowDomains(&worker.WorkflowDomains{Runs: receiptWorkflowChecker{}, Tasks: receiptWorkflowChecker{}})
 	ops := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: services.Tasks},
-		Agents:     prompts.AgentMutationCapable,
-		WakeParked: func(context.Context, string) error { return nil },
-		Release:    q.ReleaseAdmitted,
-		Cancel:     q.Cancel,
+		Reader:           workerops.Reader{Records: records, Jobs: services.Tasks},
+		Agents:           prompts.AgentMutationCapable,
+		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
+		Release:          q.ReleaseAdmitted,
+		Cancel:           q.Cancel,
 	}
 	now := timelayout.Format(time.Now().UTC())
 	_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)

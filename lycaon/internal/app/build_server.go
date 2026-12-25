@@ -217,7 +217,7 @@ func chatGrantLedger(checkpoints hitl.CheckpointManager) capabilityadmin.ChatGra
 func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJournal) error {
 	// Publish execution failures before queued follow-up work can delay the caller.
 	b.sessions.Manager.Runner.Turns.SetFailureSink(b.server.Server.Admin.Prompt.Execution.PublishTurnFailure)
-	b.sessions.Manager.Admission.SetPromotion(b.server.Server.Admin.Project.Promotion.TryRunPromotion)
+	b.sessions.Manager.Admission.SetPromotion(b.server.Server.Admin.Project.Promotion.SchedulePromotion)
 	b.sessions.Manager.Runner.Settlement.SetSandboxReconcile(b.server.Server.Admin.Project.Sandboxes.ScheduleProjectSandboxReconcile)
 	// Source views addressed by a chat end with it.
 	if err := b.sessions.Manager.Resources.RegisterDisposal("source-views", 60, func(_ context.Context, sessionID string) error {
@@ -437,7 +437,6 @@ func (b *serveBuilder) wireOrchestrator() error {
 	b.workerRuntime.Queue.SetRunningCancel(b.worker.poller.Abort)
 	b.worker.poller.Quiet = b.quietRounds()
 	b.worker.poller.Blocked = b.blockedPrerequisites()
-	b.worker.poller.Parked = b.wakeParkedWorker
 	return nil
 }
 

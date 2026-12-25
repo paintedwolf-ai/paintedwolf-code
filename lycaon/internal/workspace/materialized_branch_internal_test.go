@@ -304,7 +304,7 @@ func TestEvictedMaterializedBranchRebuildsFromItsCheckpoint(t *testing.T) {
 		}
 	}
 
-	rebuilt, err := mgr.RebuildRecoveredBranch(t.Context(), root, "job-evict")
+	rebuilt, err := mgr.RebuildRecoveredBranch(t.Context(), root)
 	testutil.FailErr(t, "rebuild", err)
 	if !rebuilt {
 		t.Fatal("no rebuild")
@@ -318,6 +318,10 @@ func TestEvictedMaterializedBranchRebuildsFromItsCheckpoint(t *testing.T) {
 		t.Fatal("the rebuilt branch has no manifest")
 	}
 	testutil.FailErr(t, "second edit", os.WriteFile(filepath.Join(root, "kept", "untouched.go"), []byte("package changed\n"), 0o644))
+	// The earlier checkpoint verifies, but it does not have the second edit.
+	if err := mgr.EvictWorkerBranch(t.Context(), root); !errors.Is(err, ErrBranchRetained) {
+		t.Fatalf("eviction of an edit the checkpoint lacks: %v", err)
+	}
 	published, err := PublishBranchCheckpoint(t.Context(), root)
 	testutil.FailErr(t, "publish rebuilt", err)
 	if published == "" {
@@ -351,7 +355,11 @@ func TestCanceledWorkKeepsOnlyWhatChanged(t *testing.T) {
 	testutil.FailErr(t, "create", err)
 	testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(binding.Root, "main.go"), []byte("package edited\n"), 0o644))
 	testutil.FailErr(t, "delete", os.Remove(filepath.Join(binding.Root, "gone.go")))
-	testutil.FailErr(t, "retain", mgr.SettleForRemoval(t.Context(), "job-cancel", binding.Root, nil))
+	hold, err := HoldBranch(t.Context(), binding.Root)
+	testutil.FailErr(t, "hold", err)
+	_, err = mgr.SettleForRemoval(t.Context(), hold, nil)
+	testutil.FailErr(t, "retain", err)
+	hold.Release()
 	records, err := mgr.recovery.ListInterruptedRecords("job-cancel")
 	testutil.FailErr(t, "list", err)
 	if len(records) != 1 || records[0].UnknownScope || len(records[0].AffectedPaths) != 2 {

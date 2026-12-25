@@ -175,29 +175,39 @@ type laneWorker struct {
 	workerID string
 }
 
-func bindLanes(engine *Runtime, records *workerrecords.Store) {
-	engine.Queue.Branches.SetWorkerLanes(&worker.WorkerLanes{
-		Lanes: workerlane.New(engine.Workspace, records), Records: records, State: workerlane.NewM14State(engine.Tasks),
-	})
-}
-
 func newLaneWorker(t *testing.T) *laneWorker {
 	t.Helper()
 	f := newEngineFixture(t)
 	f.bindWorkspace(mountedSelector())
+	return f.newLaneWorker()
+}
+
+func (f *engineFixture) newLaneWorker() *laneWorker {
+	f.t.Helper()
+	t := f.t
 	testdbseed.InsertSession(t, f.database, "coord", testdbseed.DefaultProjectID)
 	now := timelayout.Format(time.Now().UTC())
 	_, err := f.database.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
 		VALUES ('child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'implementer', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now, now, now)
 	testutil.FailErr(t, "insert child session", err)
 	records := workerrecords.New(f.database)
-	bindLanes(f.engine, records)
 	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 	w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{
 		Name: "fixer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child",
 	})
 	testutil.FailErr(t, "create worker", err)
-	return &laneWorker{engineFixture: f, records: records, coord: coord, workerID: w.WorkerID}
+	lane := &laneWorker{engineFixture: f, records: records, coord: coord, workerID: w.WorkerID}
+	lane.useRecords(records)
+	return lane
+}
+
+// useRecords gives the engine the records that say whose workspace a round runs in.
+func (w *laneWorker) useRecords(records *workerrecords.Store) *worker.WorkerLanes {
+	lanes := &worker.WorkerLanes{
+		Lanes: workerlane.New(w.engine.Workspace, records), Records: records, State: workerlane.NewM14State(w.engine.Tasks),
+	}
+	w.engine.Queue.Branches.SetWorkerLanes(lanes)
+	return lanes
 }
 
 func (w *laneWorker) startRound(jobID, instruction string) *api.WorkerTask {
@@ -311,7 +321,7 @@ func TestARestartEndsTheRoundOfALostLane(t *testing.T) {
 	w := newLaneWorker(t)
 	mutate(t, w.liveView(w.startRound("job-1", "").WorkspaceRoot), "edit\n")
 	engine := w.boot()
-	bindLanes(engine, w.records)
+	w.useRecords(w.records)
 	testutil.FailErr(t, "startup recovery", engine.RecoverWorkerViews(t.Context()))
 	got, _ := engine.Tasks.Get("job-1")
 	if got.Status != api.WorkerStatusFailed {
@@ -398,7 +408,7 @@ func TestAStaleAttemptLeavesTheWorkspaceOfItsReplacement(t *testing.T) {
 
 // A failed round whose changes could not be published says so while its lane keeps them.
 func TestAFailedRoundReportsWhatStaysUnpublished(t *testing.T) {
-	w := newKeptWorker(t)
+	w := newKeptWorker(t, workspaceKind{name: "copied"})
 	task := w.startRound()
 	reopen := w.closeStore()
 	_, err := w.engine.Queue.Fail(t.Context(), task, errors.New("provider failed"))

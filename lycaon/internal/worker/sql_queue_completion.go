@@ -2,13 +2,9 @@ package worker
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
-	"time"
 
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -106,7 +102,7 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
-	// An attempt that lost its claim shares its branch with the one that replaced it, so it must not
+	// An attempt that lost its claim shares its workspace with the one that replaced it, so it must not
 	// publish from it. Renewing asks and holds the claim until the failure commits.
 	var current bool
 	err := q.Branches.retryOnFullDisk(func() (err error) {
@@ -119,14 +115,18 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	msg, failure, _ := executionFailure(q.failureCatalog, runErr)
 	task := claimed
 	if strings.TrimSpace(task.WorkspaceRoot) == "" {
-		if loaded, ok := q.store.getTask(ctx, claimed.ID); ok && loaded != nil {
+		loaded, ok, err := q.store.readTask(ctx, claimed.ID)
+		if err != nil {
+			return false, fmt.Errorf("read worker %s to keep its changes: %w", claimed.ID, err)
+		}
+		if ok {
 			loaded.ClaimToken = claimed.ClaimToken
 			task = loaded
 		}
 	}
 	kept, err := q.Branches.keepChanges(ctx, task)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("read worker %s to keep its changes: %w", claimed.ID, err)
 	}
 	criteriaJSON := q.evaluateRoundCriteria(ctx, task, false, "", nil)
 	reported := q.Branches.failedChanges(ctx, task, kept)
@@ -184,60 +184,12 @@ func (q *SQLQueue) retryAdmitted(ctx context.Context, claimed *api.WorkerTask, r
 
 func (q *SQLQueue) Park(ctx context.Context, claimed *api.WorkerTask) (bool, error) {
 	return admitWorkerTransition(ctx, q, claimed, func() (bool, error) {
-		return q.parkAdmitted(ctx, claimed)
+		won, err := q.store.ParkJob(ctx, claimed)
+		if err == nil && won {
+			q.changes.byID(ctx, claimed.ID)
+		}
+		return won, err
 	})
-}
-
-func (q *SQLQueue) parkAdmitted(ctx context.Context, claimed *api.WorkerTask) (bool, error) {
-	won, err := q.store.ParkJob(ctx, claimed)
-	if err == nil && won {
-		q.changes.byID(ctx, claimed.ID)
-	}
-	return won, err
-}
-
-// ResumeReadyWaits atomically expires deadlines and makes every resolved worker runnable.
-func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
-	now := timelayout.Format(time.Now().UTC())
-	tx, err := q.store.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	queries := q.store.queries.WithTx(tx)
-	if _, err := queries.ExpireWorkerWaitLeases(ctx, db.ExpireWorkerWaitLeasesParams{
-		UpdatedAt: now, ResolvedAt: sql.NullString{String: now, Valid: true}, ExpiredBefore: sql.NullString{String: now, Valid: true},
-	}); err != nil {
-		return 0, err
-	}
-	ready, err := queries.ListReadyWaitingWorkerJobIDs(ctx)
-	if err != nil {
-		return 0, err
-	}
-	jobIDs := make([]string, 0, len(ready))
-	for _, value := range ready {
-		if jobID := db.StringFromNull(value); jobID != "" {
-			jobIDs = append(jobIDs, jobID)
-		}
-	}
-	for _, jobID := range jobIDs {
-		changed, err := queries.ResumeWaitingWorkerJob(ctx, jobID)
-		if err != nil {
-			return 0, err
-		}
-		if changed == 1 {
-			if err := q.store.jobs.EnqueueJobEventTx(ctx, tx, q.store.outbox, jobID); err != nil {
-				return 0, err
-			}
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
-	if len(jobIDs) > 0 {
-		q.NotifyRunnable()
-	}
-	return len(jobIDs), nil
 }
 
 // hasLayeredOverlayDivergence answers from a branch's view when it has one: whether the worker changed

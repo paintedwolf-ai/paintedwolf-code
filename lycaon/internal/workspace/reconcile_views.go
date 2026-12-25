@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -36,9 +37,7 @@ func discoverRecordedViews(ctx context.Context, branchRoot string) ([]discovered
 	for _, tree := range trees {
 		view, ok, err := recordedViewForBranch(branchRoot, tree.JobID, tree.Root)
 		if err != nil {
-			refused = append(refused, recovery.WorkerRuntimeReport{
-				WorkerID: tree.JobID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
-			})
+			refused = append(refused, recovery.RefusedReport(tree.JobID, "", err))
 			seen[tree.JobID] = struct{}{}
 			continue
 		}
@@ -85,9 +84,7 @@ func discoverOrphanConnections(branchRoot string, seen map[string]struct{}) ([]d
 			runtimeViewDir := filepath.Join(runtimeBase, project.Name(), entry.Name())
 			connections, err := adapter.LoadRecordedConnections(runtimeViewDir)
 			if err != nil {
-				refused = append(refused, recovery.WorkerRuntimeReport{
-					WorkerID: entry.Name(), Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
-				})
+				refused = append(refused, recovery.RefusedReport(entry.Name(), "", err))
 				continue
 			}
 			if len(connections) == 0 {
@@ -193,10 +190,7 @@ func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRunt
 	for _, found := range discovered {
 		gone, err := adoptUnlessReleased(coord, found.view)
 		if err != nil {
-			reports = append(reports, recovery.WorkerRuntimeReport{
-				WorkerID: found.view.WorkerID, ViewID: found.view.ViewID, Disposition: recovery.RuntimeRefused,
-				Reason: recovery.ReasonInvalidMetadata, Err: err,
-			})
+			reports = append(reports, recovery.RefusedReport(found.view.WorkerID, found.view.ViewID, err))
 			refused[found.view.WorkerID] = struct{}{}
 			continue
 		}
@@ -296,15 +290,11 @@ func (m *Manager) SettleBranchRuntime(ctx context.Context, root string) (*recove
 	owner := jobIDForBranch(root)
 	view, held, err := recordedViewForBranch(m.branchRoot, owner, root)
 	if err != nil {
-		return nil, &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
-			WorkerID: owner, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
-		}}
+		return nil, &recovery.RuntimeBlockedError{Report: recovery.RefusedReport(owner, "", err)}
 	}
 	if held {
 		if _, err := adoptUnlessReleased(m.recovery, view); err != nil {
-			return nil, &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
-				WorkerID: owner, ViewID: view.ViewID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
-			}}
+			return nil, &recovery.RuntimeBlockedError{Report: recovery.RefusedReport(owner, view.ViewID, err)}
 		}
 	}
 	if err := m.releaseLiveJournaledViews(ctx, owner, root); err != nil {
@@ -316,7 +306,11 @@ func (m *Manager) SettleBranchRuntime(ctx context.Context, root string) (*recove
 	}
 	if held {
 		// The content left with the view, so whoever uses the branch next rebuilds it.
-		if err := markBranchNeedsRebuild(root); err != nil {
+		err := markBranchNeedsRebuild(root)
+		if errors.Is(err, syscall.ENOSPC) && m.ReleaseSpaceReserve() {
+			err = markBranchNeedsRebuild(root)
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -332,9 +326,7 @@ func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root str
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
-		return &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
-			WorkerID: jobID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
-		}}
+		return &recovery.RuntimeBlockedError{Report: recovery.RefusedReport(jobID, "", err)}
 	}
 	state, live := m.views.of(root)
 	if !live || state.selection.Adapter == nil {
@@ -358,15 +350,9 @@ func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root str
 // RebuildRecoveredBranch reconstructs a branch from its worker's last published checkpoint on
 // whichever adapter selection now chooses. It reports false when no checkpoint could apply, so
 // the caller's other rebuild source still gets its turn.
-func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string) (bool, error) {
-	journalID := jobID
-	coord, journal, err := m.recoveryCoordinatorForJob(journalID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
-	if errors.Is(err, os.ErrNotExist) {
-		if branchID := jobIDForBranch(root); branchID != "" && branchID != journalID {
-			journalID = branchID
-			coord, journal, err = m.recoveryCoordinatorForJob(journalID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
-		}
-	}
+func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool, error) {
+	jobID := jobIDForBranch(root)
+	coord, journal, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if errors.Is(err, os.ErrNotExist) || coord == nil {
 		return false, nil
 	}
@@ -402,6 +388,7 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string
 			ViewID: viewID, RuntimeDir: runtimeDir, BackingDir: filepath.Join(runtimeDir, viewID+".backing"),
 			PristineDir: enginepaths.PristineTreeForBranchRoot(root), StatManifestPath: enginepaths.StatManifestForBranchRoot(root),
 			CopyBudget: choice.CopyBudget, SelectionFacts: choice.Selection, CloneFile: m.filesystem.CloneFile,
+			QuiesceHook: viewWritersHeldByBarrier, FlushClientHook: viewWritersHeldByBarrier,
 			HiddenPaths: m.hiddenEnginePaths(),
 			HiddenNames: m.hiddenEngineNames(),
 		}

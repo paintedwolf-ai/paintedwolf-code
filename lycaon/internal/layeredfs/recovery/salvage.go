@@ -48,8 +48,6 @@ type salvagedWork struct {
 	op           string
 	unknownScope bool
 	entries      []salvagedEntry
-	// removedNext says that nothing uses the entries' source again, so linking a file is safe.
-	removedNext bool
 	// sourceGone says that an earlier salvage already took the source, so its record stands.
 	sourceGone bool
 }
@@ -151,7 +149,7 @@ func recordHoldingLocked(c *Coordinator, workerID, viewID string, work salvagedW
 }
 
 // syncStagedTree flushes every staged directory, so what the record will name survives the
-// source being deleted. A staged file is flushed by its copy or is the worker's own inode.
+// source being deleted. Its copy flushes a staged file.
 func syncStagedTree(staging string) error {
 	root, err := os.OpenRoot(staging)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -248,18 +246,12 @@ func loadInterruptedRecordLocked(c *Coordinator, id string) (*InterruptedWorking
 
 // copyWorkingFile reads a file even if the worker removed its read permission, and leaves its mode as
 // it was.
-func copyWorkingFile(src, dst string, mode fs.FileMode) (written int64, err error) {
-	if mode&0o400 == 0 {
-		if err := os.Chmod(src, mode|0o400); err != nil {
-			return 0, err
-		}
-		defer func() { err = errors.Join(err, os.Chmod(src, mode)) }()
-	}
-	in, err := os.Open(src)
+func copyWorkingFile(src, dst string) (written int64, err error) {
+	in, closeIn, err := openClosedFile(src)
 	if err != nil {
 		return 0, err
 	}
-	defer func() { _ = in.Close() }()
+	defer func() { err = errors.Join(err, closeIn()) }()
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return 0, err

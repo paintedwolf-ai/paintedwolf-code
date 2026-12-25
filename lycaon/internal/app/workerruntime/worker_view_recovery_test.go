@@ -3,6 +3,7 @@ package workerruntime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/branchretention"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
@@ -245,6 +247,47 @@ func TestRestartWithoutCheckpointFailsWorkerWithTypedReasonAndKeepsWork(t *testi
 	}
 }
 
+// A worker that cannot be read at startup either goes on in its rebuilt
+// workspace or is stopped with its checkpoint kept; it does not fail.
+func TestRestartWithAnUnreadJobStopsTheWorkerAndKeepsItsCheckpoint(t *testing.T) {
+	for nth, fired := 1, true; fired; nth++ {
+		t.Run(fmt.Sprintf("read %d", nth), func(t *testing.T) {
+			f := newEngineFixture(t)
+			task := f.claimMountedWorker()
+			view := f.liveView(task.WorkspaceRoot)
+			mutate(t, view, "checkpoint-A\n")
+			f.publish(task, view, "cp-A")
+
+			engine := f.boot()
+			database := f.failableQueue()
+			f.bindWorkspace(f.selector)
+			var err error
+			database.During("FROM worker_jobs", nth, func() { err = engine.RecoverWorkerViews(t.Context()) })
+			fired = database.Fired()
+			testutil.FailErr(t, "startup recovery", err)
+
+			var stopped bool
+			testutil.FailErr(t, "read stop", f.database.QueryRowContext(t.Context(), `SELECT cancel_requested_at IS NOT NULL FROM worker_jobs WHERE id = ?`, task.ID).Scan(&stopped))
+			got, _ := engine.Tasks.Get(task.ID)
+			if got.Status != api.WorkerStatusRunning || stopped != fired {
+				t.Fatalf("after startup the worker is %s, stop requested=%v", got.Status, stopped)
+			}
+			if !fired {
+				if got := f.readBranch(task.WorkspaceRoot, "app.txt"); got != "checkpoint-A\n" {
+					t.Fatalf("resumed branch shows %q", got)
+				}
+				return
+			}
+			testutil.FailErr(t, "finish the stop", engine.Queue.Cancel(t.Context(), task.ID, nil))
+			if got, _ := engine.Tasks.Get(task.ID); got.Status != api.WorkerStatusCanceled {
+				t.Fatalf("the stopped worker is %s", got.Status)
+			}
+			_, err = engine.Recovery.VerifyCheckpointReconstructible(t.Context(), "cp-A")
+			testutil.FailErr(t, "the worker's checkpoint", err)
+		})
+	}
+}
+
 func TestRestartWithUnresolvedConnectionRetainsDataAndRetries(t *testing.T) {
 	f := newEngineFixture(t)
 	task := f.claimMountedWorker()
@@ -262,7 +305,7 @@ func TestRestartWithUnresolvedConnectionRetainsDataAndRetries(t *testing.T) {
 	if claims := unresolvedClaims(t, engine, task.ID); len(claims) != 1 {
 		t.Fatalf("unresolved custody claims %+v", claims)
 	}
-	if !branchPresent(t, task.WorkspaceRoot) {
+	if present, err := workspace.BranchTreePresent(task.WorkspaceRoot); err != nil || !present {
 		t.Fatal("an unresolved branch must not be marked for rebuild")
 	}
 	fenced, ok := engine.Tasks.Get(task.ID)
@@ -528,6 +571,71 @@ func TestInvalidMetadataIsRefusedAndRetainedThroughEveryDeletionPath(t *testing.
 	}
 }
 
+// A stop is recorded only once the records of what the worker ran could be read. A record that was not
+// read keeps the stop waiting, and the next try ends it. A damaged one can never be read, so it does not.
+func TestAStopWaitsForRecordsThatWereNotRead(t *testing.T) {
+	records := map[string]func(f *engineFixture, task *api.WorkerTask) string{
+		"journal": func(f *engineFixture, _ *api.WorkerTask) string {
+			return filepath.Join(f.engine.Recovery.RootDir(), "journals", "*.json")
+		},
+		"identity": func(f *engineFixture, _ *api.WorkerTask) string {
+			return filepath.Join(f.engine.Recovery.RootDir(), "mounts", "*.json")
+		},
+		"claim": func(f *engineFixture, _ *api.WorkerTask) string {
+			return filepath.Join(f.engine.Recovery.RootDir(), "retention", "*.json")
+		},
+		"connection": func(f *engineFixture, _ *api.WorkerTask) string {
+			return filepath.Join(f.engine.BranchRoot, ".adapter", "*", "*", "connections", "*.json")
+		},
+		"branch": func(_ *engineFixture, task *api.WorkerTask) string {
+			return filepath.Join(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot), "state.json")
+		},
+	}
+	setup := func(t *testing.T, pattern func(*engineFixture, *api.WorkerTask) string) (*engineFixture, *api.WorkerTask, []string) {
+		f := newEngineFixture(t)
+		task := f.claimMountedWorker()
+		view := f.liveView(task.WorkspaceRoot)
+		mutate(t, view, "checkpoint-A\n")
+		f.publish(task, view, "cp-A")
+		f.boot()
+		paths, err := filepath.Glob(pattern(f, task))
+		if err != nil || len(paths) == 0 {
+			t.Fatalf("no such record: %v, %v", paths, err)
+		}
+		return f, task, paths
+	}
+	for name, pattern := range records {
+		t.Run(name+" not read", func(t *testing.T) {
+			f, task, paths := setup(t, pattern)
+			for _, path := range paths {
+				testutil.FailErr(t, "close "+path, os.Chmod(path, 0))
+			}
+			err := f.engine.Queue.Cancel(t.Context(), task.ID, nil)
+			got, _ := f.engine.Tasks.Get(task.ID)
+			for _, path := range paths {
+				testutil.FailErr(t, "open "+path, os.Chmod(path, 0o600))
+			}
+			if err == nil || got.Status.IsTerminal() {
+				t.Fatalf("the stop was recorded without reading the %s: %s, %v", name, got.Status, err)
+			}
+			testutil.FailErr(t, "stop again", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+			if got, _ := f.engine.Tasks.Get(task.ID); got.Status != api.WorkerStatusCanceled {
+				t.Fatalf("the stopped worker is %s", got.Status)
+			}
+		})
+		t.Run(name+" damaged", func(t *testing.T) {
+			f, task, paths := setup(t, pattern)
+			for _, path := range paths {
+				testutil.FailErr(t, "damage "+path, os.WriteFile(path, []byte("{"), 0o600))
+			}
+			testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+			if got, _ := f.engine.Tasks.Get(task.ID); got.Status != api.WorkerStatusCanceled {
+				t.Fatalf("the stopped worker is %s", got.Status)
+			}
+		})
+	}
+}
+
 func TestDiskFullDuringRecoveryKeepsLastResultAndRetries(t *testing.T) {
 	f := newEngineFixture(t)
 	task := f.claimMountedWorker()
@@ -659,11 +767,4 @@ func TestSettlingALiveViewWithdrawsItsEngine(t *testing.T) {
 	if _, _, live := f.views.AdapterForView(viewID); live {
 		t.Fatal("settlement left the view registered")
 	}
-}
-
-func branchPresent(t *testing.T, root string) bool {
-	t.Helper()
-	present, err := workspace.BranchTreePresent(root)
-	testutil.FailErr(t, "read branch", err)
-	return present
 }

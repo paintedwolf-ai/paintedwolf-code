@@ -359,7 +359,9 @@ func TestOverlayWorkspaceAvailableRejectsSymlinkRoot(t *testing.T) {
 	if err := os.Symlink(t.TempDir(), branch); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	if session.OverlayWorkspaceAvailable(&api.WorkerTask{WorkspaceRoot: branch}) {
+	available, err := session.OverlayWorkspaceAvailable(&api.WorkerTask{WorkspaceRoot: branch})
+	testutil.FailErr(t, "read the root", err)
+	if available {
 		t.Fatal("OverlayWorkspaceAvailable accepted a symlink root")
 	}
 }

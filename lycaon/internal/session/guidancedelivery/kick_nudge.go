@@ -410,27 +410,30 @@ func (m *Service) closureState(ctx context.Context, sessionID string) (open int,
 }
 
 // Only the active phase contributes open workflow obligations.
-func (m *Service) WorkflowObligationsOpen(ctx context.Context, sessionID string) bool {
+func (m *Service) WorkflowObligationsOpen(ctx context.Context, sessionID string) (bool, error) {
 	if m == nil || m.workflows == nil || m.frame == nil {
-		return false
+		return false, nil
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		return false
+		return false, nil
 	}
 	run, err := m.workflows.Runs.ActiveBySession(ctx, sessionID)
 	if err != nil || run == nil || run.Status != api.WorkflowRunStatusRunning {
-		return false
+		return false, err
 	}
 	sess, err := m.sessionStore.Get(ctx, sessionID)
-	if err != nil || sess == nil {
-		return false
+	if errors.Is(err, store.ErrSessionNotFound) || err == nil && sess == nil {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
 	}
 	frame, err := m.frame.BuildCoordinatorTurnFrame(ctx, sessionID, sess)
 	if err != nil {
-		return false
+		return false, err
 	}
-	return len(unsatisfiedFrameGateLeaves(frame)) > 0
+	return len(unsatisfiedFrameGateLeaves(frame)) > 0, nil
 }
 
 // Persisted failed leaves cover phases without runtime gate rows.

@@ -46,9 +46,12 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue WorkerQueue, tasks Wo
 	}
 	var errs []error
 	for _, report := range reports {
+		if report.Deletable() && !report.HadRuntime {
+			continue
+		}
 		task, err := recoveredTask(ctx, tasks, report.WorkerID)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("find the round of worker view %s: %w", report.WorkerID, err))
+			errs = append(errs, fmt.Errorf("find the round of worker view %s: %w", report.WorkerID, err), fenceUnresolvedTask(ctx, queue, report.WorkerID))
 			continue
 		}
 		if task == nil {
@@ -64,7 +67,11 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue WorkerQueue, tasks Wo
 // recoveredTask returns the unfinished job in a recovered branch. A branch has the name of its job, or of
 // its worker's lane, which every round of the worker uses.
 func recoveredTask(ctx context.Context, tasks WorkerTasks, branch string) (*api.WorkerTask, error) {
-	if task, ok := tasks.Get(branch); ok && task != nil {
+	task, ok, err := tasks.ReadTask(ctx, branch)
+	if err != nil {
+		return nil, err
+	}
+	if ok && task != nil {
 		if task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
 			return nil, nil
 		}
@@ -86,13 +93,13 @@ func settleRecoveredTask(ctx context.Context, queue WorkerQueue, branches Worker
 	if !report.Deletable() {
 		return fenceUnresolvedTask(ctx, queue, task.ID)
 	}
-	if !report.HadRuntime {
-		return nil
-	}
 	if report.Reason != recovery.ReasonRecovered {
 		return failRecoveredTask(ctx, queue, task, &ViewRecoveryError{WorkerID: task.ID, Reason: report.Reason, Cause: report.Err})
 	}
 	_, lease, _, err := branches.EnsureWorkerBranch(ctx, task.ID)
+	if errors.Is(err, ErrWorkerBranchUnread) {
+		return fenceUnresolvedTask(ctx, queue, task.ID)
+	}
 	if err != nil {
 		return failRecoveredTask(ctx, queue, task, &ViewRecoveryError{WorkerID: task.ID, Reason: recovery.ReasonCheckpointUnusable, Cause: err})
 	}

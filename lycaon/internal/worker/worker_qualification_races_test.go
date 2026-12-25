@@ -175,10 +175,10 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 				return rec || hold, err
 			},
 		},
-		Agents:     prompts.AgentMutationCapable,
-		WakeParked: func(context.Context, string) error { return nil },
-		Release:    queue.ReleaseAdmitted,
-		Cancel:     queue.Cancel,
+		Agents:           prompts.AgentMutationCapable,
+		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
+		Release:          queue.ReleaseAdmitted,
+		Cancel:           queue.Cancel,
 	}
 
 	cfg, err := guidance.LoadHintConfigStock()

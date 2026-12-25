@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -134,10 +135,10 @@ type Service struct {
 	Release func(ctx context.Context, jobID string) error
 	// Cancel ends a job queued for a round that was not admitted.
 	Cancel func(ctx context.Context, jobID string, result *api.WorkerResult) error
-	// WakeParked ends the wait of a round that is parked with an unread
-	// instruction; the worker resumes and reads it at its next model call. It
-	// decides from the stored state, so it is asked after every instruction.
-	WakeParked func(ctx context.Context, jobID string) error
+	// ResumeReadyWaits resumes workers whose waits are over, which an unread
+	// instruction makes them. The queue asks on its own; asking after a stored
+	// instruction only has the worker read it sooner.
+	ResumeReadyWaits func(ctx context.Context) (int, error)
 
 	// locks serializes operations on one worker so admission and result
 	// disposition observe one consistent state.
@@ -229,7 +230,7 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 			Observed: &in.ExpectedRound,
 		})
 		if err == nil {
-			return s.queued(ctx, w, m)
+			return s.queued(ctx, w, m), nil
 		}
 		if !errors.Is(err, workerrecords.ErrNoRunningRound) {
 			return Receipt{}, staleRound(w.Name, err)
@@ -290,14 +291,12 @@ func (s *Service) started(ctx context.Context, actor workerrecords.Actor, w work
 
 // queued carries out what follows from an instruction recorded on a running
 // round, on the terms of started.
-func (s *Service) queued(ctx context.Context, w workerrecords.Worker, m workerrecords.MessageReceipt) (Receipt, error) {
-	if err := s.WakeParked(ctx, m.JobID); err != nil {
-		return Receipt{}, err
-	}
+func (s *Service) queued(ctx context.Context, w workerrecords.Worker, m workerrecords.MessageReceipt) Receipt {
+	s.askForReadyWaits(ctx)
 	return Receipt{
 		Worker: w.Name, Outcome: api.WorkerInstructOutcomeQueued, State: workerstate.Working, Round: m.RoundOrdinal,
 		JobID: m.JobID, AgentType: w.AgentType, InstructionSeq: m.Seq,
-	}, nil
+	}
 }
 
 // replay returns what an instruction already did under this operation
@@ -326,10 +325,17 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 		if m.WorkerID != "" && m.WorkerID != snap.Worker.ID {
 			return Receipt{}, false, workerrecords.ErrOperationConflict
 		}
-		receipt, err := s.queued(ctx, snap.Worker, m)
-		return receipt, err == nil, err
+		return s.queued(ctx, snap.Worker, m), true, nil
 	}
 	return Receipt{}, false, workerrecords.ErrOperationConflict
+}
+
+// askForReadyWaits follows a stored instruction. The instruction stands whether
+// or not the queue can answer now.
+func (s *Service) askForReadyWaits(ctx context.Context) {
+	if _, err := s.ResumeReadyWaits(ctx); err != nil {
+		slog.WarnContext(ctx, "waits not checked after an instruction; the queue asks again", "error", err)
+	}
 }
 
 // Shelve leaves a result's changes unlanded on purpose and accounts for it.

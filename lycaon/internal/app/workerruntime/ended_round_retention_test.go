@@ -1,7 +1,9 @@
 package workerruntime
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,10 +11,15 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
+	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -25,13 +32,40 @@ func (w *laneWorker) loseRecords() (restore func()) {
 	w.t.Helper()
 	closed := testdbfixture.Open(w.t, "records.db")
 	testutil.FailErr(w.t, "close the records", closed.Close())
-	use := func(records *workerrecords.Store) {
-		w.engine.Queue.Branches.SetWorkerLanes(&worker.WorkerLanes{
-			Lanes: workerlane.New(w.engine.Workspace, records), Records: records, State: workerlane.NewM14State(w.engine.Tasks),
-		})
+	w.useRecords(workerrecords.New(closed))
+	return func() { w.useRecords(w.records) }
+}
+
+// A round that was stopped leaves its worker able to deliver from the workspace that it keeps.
+func TestTheRoundAfterAStopDeliversFromTheKeptWorkspace(t *testing.T) {
+	f := newEngineFixture(t)
+	f.bindWorkspace(materializedSelector())
+	w := f.newLaneWorker()
+	stopped := w.startRound("job-1", "")
+	writeTreeFile(t, stopped.WorkspaceRoot, "app.txt", "first round\n")
+	w.stop(stopped.ID)
+
+	next := w.startRound("job-2", "go on")
+	if next.WorkspaceRoot != stopped.WorkspaceRoot {
+		t.Fatalf("the next round runs in %s, want %s", next.WorkspaceRoot, stopped.WorkspaceRoot)
 	}
-	use(workerrecords.New(closed))
-	return func() { use(w.records) }
+	writeTreeFile(t, next.WorkspaceRoot, "keep.txt", "second round\n")
+	_, err := w.engine.Queue.Complete(t.Context(), next, api.WorkerResult{Status: "complete", Summary: "done"})
+	testutil.FailErr(t, "finish the next round", err)
+
+	dir, id, ok := workspace.BranchCheckpoint(next.WorkspaceRoot)
+	if !ok {
+		t.Fatal("the next round delivered no checkpoint")
+	}
+	store, err := checkpoint.NewStore(dir)
+	testutil.FailErr(t, "open the checkpoints", err)
+	delivered, err := store.LoadManifest(id)
+	testutil.FailErr(t, "read the delivery", err)
+	for _, path := range []string{"app.txt", "keep.txt"} {
+		if !slices.ContainsFunc(delivered.Entries, func(e checkpoint.ManifestEntry) bool { return e.Path.Rel == path }) {
+			t.Errorf("the delivery lacks %s: %+v", path, delivered.Entries)
+		}
+	}
 }
 
 // Records that cannot be read do not say that a workspace belongs to no worker, so a round that ends
@@ -53,6 +87,103 @@ func TestAnUnreadableRecordDoesNotDeleteAWorkersWorkspace(t *testing.T) {
 	}
 }
 
+// deletedWorkspaces notes every workspace the engine deletes as a finished job's own.
+type deletedWorkspaces struct {
+	*workspace.Manager
+	roots []string
+}
+
+func (d *deletedWorkspaces) DestroyWorkerWorkspace(ctx context.Context, binding *workspace.Binding) error {
+	d.roots = append(d.roots, binding.Root)
+	return d.Manager.DestroyWorkerWorkspace(ctx, binding)
+}
+
+// A worker's workspace outlives its rounds. However a round ends, and whatever becomes of its
+// changes, no failed read of the job or of the worker's round makes that workspace look like one
+// that belongs to the job alone and goes with it.
+func TestAWorkersWorkspaceIsNeverDeletedOnAnUnansweredRead(t *testing.T) {
+	const edit = "unpromoted edit\n"
+	finish := func(w *laneWorker, round *api.WorkerTask) error {
+		_, err := w.engine.Queue.Complete(t.Context(), round, api.WorkerResult{Status: "complete", Summary: "done"})
+		return err
+	}
+	fail := func(w *laneWorker, round *api.WorkerTask) error {
+		_, err := w.engine.Queue.Fail(t.Context(), round, errors.New("provider failed"))
+		return err
+	}
+	stop := func(w *laneWorker, round *api.WorkerTask) error {
+		return w.engine.Queue.Cancel(t.Context(), round.ID, nil)
+	}
+	for name, c := range map[string]struct {
+		unchanged, noCheckpoint bool
+		end                     func(*laneWorker, *api.WorkerTask) error
+		decide                  func(*worker.MergeService, string) error
+	}{
+		"finished without changes":    {end: finish, unchanged: true},
+		"failed without changes":      {end: fail, unchanged: true},
+		"failed without a checkpoint": {end: fail, noCheckpoint: true},
+		"stopped without changes":     {end: stop, unchanged: true},
+		"stopped without checkpoint":  {end: stop, noCheckpoint: true},
+		"landed": {decide: func(merge *worker.MergeService, job string) error {
+			_, err := merge.PromoteOverlay(t.Context(), "coord", job, api.PromoteOverlayInput{})
+			return err
+		}},
+		"rejected": {decide: func(merge *worker.MergeService, job string) error {
+			_, err := merge.RejectOverlay(t.Context(), "coord", job, "wrong approach")
+			return err
+		}},
+	} {
+		for _, record := range []string{"worker_jobs", "worker_rounds"} {
+			for nth, fired := 1, true; fired; nth++ {
+				t.Run(fmt.Sprintf("%s/%s read %d", name, record, nth), func(t *testing.T) {
+					f := newEngineFixture(t)
+					if c.noCheckpoint {
+						f.losePublications()
+					}
+					database := f.failableQueue()
+					defer func() { fired = database.Fired() }()
+					f.bindWorkspace(materializedSelector())
+					deleted := &deletedWorkspaces{Manager: f.engine.Workspace}
+					f.engine.Queue.Branches.SetWorkerWorkspaceManager(deleted)
+					w := f.newLaneWorker()
+					lanes := w.useRecords(workerrecords.New(database))
+					round := w.startRound("job-1", "")
+					if !c.unchanged {
+						writeTreeFile(t, round.WorkspaceRoot, "app.txt", edit)
+					}
+					// The round was claimed before it had a workspace.
+					claimed := *round
+					claimed.WorkspaceRoot = ""
+					end := func() error { return c.end(w, &claimed) }
+					if c.decide != nil {
+						testutil.FailErr(t, "finish the round", finish(w, round))
+						merge := &worker.MergeService{
+							Queue: f.engine.Tasks, Branches: f.engine.Queue.Branches, Store: f.engine.Promotions,
+							Workspace: deleted, Lanes: lanes, DataDir: f.dataRoot,
+						}
+						end = func() error { return c.decide(merge, round.ID) }
+					}
+
+					var err error
+					database.During("FROM "+record, nth, func() { err = end() })
+					if err != nil && !database.Fired() {
+						testutil.FailErr(t, "end the round", err)
+					}
+					if len(deleted.roots) != 0 {
+						t.Fatalf("deleted %v", deleted.roots)
+					}
+					lane, ok, err := w.records.LatestPreparation(t.Context(), w.coord, w.workerID)
+					if err != nil || !ok {
+						t.Fatalf("the worker's workspace: %v, %v", ok, err)
+					}
+					_, err = os.Lstat(lane.PreparationRef)
+					testutil.FailErr(t, "find the worker's workspace", err)
+				})
+			}
+		}
+	}
+}
+
 func TestAReviewerWhoseRecordCannotBeReadDoesNotRunInCurrentSource(t *testing.T) {
 	w := newLaneWorker(t)
 	id, err := w.engine.Queue.Enqueue(t.Context(), api.WorkerTask{
@@ -67,6 +198,102 @@ func TestAReviewerWhoseRecordCannotBeReadDoesNotRunInCurrentSource(t *testing.T)
 	restore()
 	_, err = w.engine.Queue.Branches.ClaimWorkerBranch(t.Context(), id)
 	testutil.FailErr(t, "claim with readable records", err)
+}
+
+// contextExecutor prepares a worker's tool context, as each turn of a real round does.
+type contextExecutor struct {
+	service *workerworkspace.Service
+	prepare func(enrich func())
+	failed  error
+	attempt int
+}
+
+func (e *contextExecutor) Execute(ctx context.Context, task api.WorkerTask, _ worker.WorkerRunContext) (api.WorkerResult, error) {
+	e.attempt++
+	var err error
+	enrich := func() {
+		_, err = e.service.Enrich(workercontext.WithJob(ctx, task.ID), &api.Session{ID: "child", ParentSessionID: "coord"}, tools.ToolContext{})
+	}
+	if e.attempt == 1 {
+		e.prepare(enrich)
+		e.failed = err
+	} else {
+		enrich()
+	}
+	return api.WorkerResult{Status: "complete", Summary: "done"}, err
+}
+
+func (*contextExecutor) AbortWorkerRuntime(context.Context, api.WorkerTask) error { return nil }
+
+type settledRounds chan struct{}
+
+func (settledRounds) OnWorkerComplete(context.Context, string, api.WorkerResult) error { return nil }
+func (settledRounds) OnWorkerFailed(context.Context, string, error) error              { return nil }
+func (s settledRounds) OnOutcomeDelivered(context.Context, api.WorkerTask)             { close(s) }
+
+// A worker without write access whose job or record could not be read once is
+// not run on a guess, and its round finishes in a further attempt.
+func TestAFailedReadDoesNotEndAReadingWorkersRound(t *testing.T) {
+	for _, agent := range []string{"reviewer", "path-explorer"} {
+		for _, read := range []string{"FROM worker_jobs", "FROM worker_rounds WHERE job_id"} {
+			t.Run(agent+"/"+read, func(t *testing.T) {
+				w := newLaneWorker(t)
+				database := w.failableQueue()
+				records := workerrecords.New(database)
+				queue := w.engine.Queue
+				queue.Branches.SetWorkerLanes(&worker.WorkerLanes{
+					Lanes: workerlane.New(w.engine.Workspace, records), Records: records, State: workerlane.NewM14State(w.engine.Tasks),
+				})
+				id, err := queue.Enqueue(t.Context(), api.WorkerTask{
+					ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", WorkspacePath: w.project, WorkspaceRootID: fixtureRootID,
+					Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, AgentType: agent, Prompt: "Read", Brief: "Read", ExecutionTarget: api.ExecutionTargetLocal,
+				})
+				testutil.FailErr(t, "enqueue", err)
+				service := workerworkspace.New(nil, nil, nil)
+				t.Cleanup(service.Close)
+				service.SetTasks(w.engine.Tasks)
+				service.SetBranches(queue.Branches)
+				executor := &contextExecutor{service: service, prepare: func(enrich func()) { database.During(read, 1, enrich) }}
+				settled := make(settledRounds)
+				poller := worker.NewLocalWorkerPoller(queue, w.engine.Tasks, executor, worker.DefaultWorkersConfig(), settled)
+
+				ctx, cancel := context.WithCancel(t.Context())
+				done := make(chan error, 1)
+				go func() { done <- poller.Run(ctx) }()
+				<-settled
+				cancel()
+				<-done
+				task, _ := w.engine.Tasks.Get(id)
+				if !testdbfixture.IsArmedFailure(executor.failed) || task.Status != api.WorkerStatusComplete || executor.attempt != 2 {
+					t.Fatalf("round is %s after %d attempts, the first answered %v", task.Status, executor.attempt, executor.failed)
+				}
+			})
+		}
+	}
+}
+
+// Whose workspace a round runs in is asked once, when it gets it.
+func TestAReviewerInItsViewNeedsNoRecord(t *testing.T) {
+	w := newLaneWorker(t)
+	view := w.startRound("job-1", "").WorkspaceRoot
+	_, err := w.database.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json = '{"mode":"read"}' WHERE id = 'job-1'`)
+	testutil.FailErr(t, "make the round a reading one", err)
+	service := workerworkspace.New(nil, nil, func(string) (tools.BranchWorkspace, error) { return nil, nil })
+	t.Cleanup(service.Close)
+	service.SetTasks(w.engine.Tasks)
+	service.SetBranches(w.engine.Queue.Branches)
+	restore := w.loseRecords()
+	defer restore()
+	out, err := service.Enrich(workercontext.WithJob(t.Context(), "job-1"), &api.Session{ID: "child", ParentSessionID: "coord"}, tools.ToolContext{})
+	testutil.FailErr(t, "prepare a turn", err)
+	if out.Source.WorkerBranchRoot != view || !out.Source.ReadOnly {
+		t.Fatalf("the turn runs in %q, read-only=%v", out.Source.WorkerBranchRoot, out.Source.ReadOnly)
+	}
+	claimed, err := w.engine.Queue.Branches.ClaimWorkerBranch(t.Context(), "job-1")
+	testutil.FailErr(t, "claim again", err)
+	if claimed.WorkspaceRoot != view {
+		t.Fatalf("claimed %q", claimed.WorkspaceRoot)
+	}
 }
 
 // A failed worker whose changes no checkpoint can hold keeps them in the recovery folder, and its
@@ -93,9 +320,23 @@ func TestAFailedWorkersUnpublishedChangesGoToTheRecoveryFolder(t *testing.T) {
 	}
 }
 
+// losePublications starts an engine that cannot publish a checkpoint.
+func (f *engineFixture) losePublications() {
+	f.t.Helper()
+	f.faults = func(phase recovery.TransitionPhase, _ string) error {
+		if phase == recovery.PhasePublication {
+			return errors.New("the checkpoint cannot be published")
+		}
+		return nil
+	}
+	f.boot()
+}
+
+// failableQueue gives the engine a queue whose job reads can be made to fail once.
 func (f *engineFixture) failableQueue() *testdbfixture.FailOnce {
 	database := &testdbfixture.FailOnce{Handle: f.database}
-	f.engine.Queue = worker.NewSQLServices(database, 0).Queue
+	services := worker.NewSQLServices(database, 0)
+	f.engine.Queue, f.engine.Tasks, f.engine.Promotions = services.Queue, services.Tasks, services.Promotions
 	f.engine.Queue.Branches.SetBaselineStore(sourceledger.New(f.database, filepath.Join(f.dataRoot, "source-content"), sourceledger.Timing{}).Baselines)
 	return database
 }
@@ -114,6 +355,69 @@ func (f *engineFixture) keptChange(task *api.WorkerTask, rel string) string {
 	}
 	testutil.FailErr(f.t, "read the workspace", err)
 	return string(raw)
+}
+
+// Whichever read of its job fails while a round ends, the round's changes are kept, also when no
+// checkpoint can hold them.
+func TestARoundsChangesSurviveAFailedReadOfItsJob(t *testing.T) {
+	const edit = "unpromoted edit\n"
+	stop := func(t *testing.T, q *worker.SQLQueue, claimed *api.WorkerTask) error {
+		return q.Cancel(t.Context(), claimed.ID, nil)
+	}
+	for name, c := range map[string]struct {
+		end          func(*testing.T, *worker.SQLQueue, *api.WorkerTask) error
+		noCheckpoint bool
+		want         api.WorkerStatus
+	}{
+		"finished": {want: api.WorkerStatusComplete, end: func(t *testing.T, q *worker.SQLQueue, claimed *api.WorkerTask) error {
+			_, err := q.Complete(t.Context(), claimed, api.WorkerResult{Status: "complete", Summary: "done"})
+			return err
+		}},
+		"failed": {want: api.WorkerStatusFailed, end: func(t *testing.T, q *worker.SQLQueue, claimed *api.WorkerTask) error {
+			_, err := q.Fail(t.Context(), claimed, errors.New("provider failed"))
+			return err
+		}},
+		"stopped":                      {want: api.WorkerStatusCanceled, end: stop},
+		"stopped without a checkpoint": {want: api.WorkerStatusCanceled, end: stop, noCheckpoint: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for nth, fired := 1, true; fired; nth++ {
+				t.Run(fmt.Sprintf("read %d", nth), func(t *testing.T) {
+					f := newEngineFixture(t)
+					if c.noCheckpoint {
+						f.losePublications()
+					}
+					database := f.failableQueue()
+					defer func() { fired = database.Fired() }()
+					task := f.claimMaterializedWorker()
+					writeTreeFile(t, task.WorkspaceRoot, "app.txt", edit)
+					// The round was claimed before it had a workspace.
+					claimed := *task
+					claimed.WorkspaceRoot = ""
+
+					var err error
+					database.During("FROM worker_jobs", nth, func() { err = c.end(t, f.engine.Queue, &claimed) })
+					if got := f.keptChange(task, "app.txt"); got != edit {
+						t.Fatalf("kept %q", got)
+					}
+					if err != nil {
+						testutil.FailErr(t, "end the round again", c.end(t, f.engine.Queue, &claimed))
+					}
+					got, _ := f.engine.Tasks.Get(task.ID)
+					if got.Status != c.want {
+						t.Fatalf("round ended as %s, want %s", got.Status, c.want)
+					}
+					if kept := f.keptChange(task, "app.txt"); kept != edit {
+						t.Fatalf("kept %q", kept)
+					}
+					// Nothing names an ended round's workspace unless its result is pending.
+					if _, err := os.Lstat(task.WorkspaceRoot); err == nil && got.MergeStatus != api.WorkerMergeStatusPending {
+						t.Fatalf("the changes are only in a workspace of a round with merge status %q", got.MergeStatus)
+					}
+				})
+			}
+		})
+	}
 }
 
 // A finished round whose changes nothing captured is not recorded as one that has none.

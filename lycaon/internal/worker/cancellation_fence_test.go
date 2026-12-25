@@ -342,6 +342,13 @@ func TestStopFailureRetainsCancellationIntent(t *testing.T) {
 
 }
 
+func stopRequested(t *testing.T, queue *SQLQueue, jobID string) bool {
+	t.Helper()
+	state, err := readJobStopState(t.Context(), queue, queue.reads, jobID)
+	testutil.FailErr(t, "read stop state", err)
+	return state.fenced
+}
+
 func expireCancellationClaim(t *testing.T, q *SQLQueue, id string) {
 	t.Helper()
 	past := time.Now().Add(-time.Minute).UTC()
@@ -435,13 +442,6 @@ func TestCancellationFencesRetainDeadlinesAndSeparateReleaseTimeouts(t *testing.
 
 func askedByPerson() workerrecords.Stop {
 	return workerrecords.NewStop(workerrecords.StopByPerson, "")
-}
-
-func jobFenced(t *testing.T, queue *SQLQueue, jobID string) bool {
-	t.Helper()
-	state, err := readJobStopState(t.Context(), queue, queue.reads, jobID)
-	testutil.FailErr(t, "read stop state", err)
-	return state.fenced
 }
 
 func TestInvestigationAssignmentTransaction(t *testing.T) {

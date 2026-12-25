@@ -34,7 +34,11 @@ func (l *WorkerLanes) round(ctx context.Context, jobID string) (workerrecords.Ro
 	if l == nil || l.Records == nil || l.Lanes == nil {
 		return workerrecords.Round{}, false, nil
 	}
-	return l.Records.RoundByJob(ctx, jobID)
+	round, ok, err := l.Records.RoundByJob(ctx, jobID)
+	if err != nil {
+		return round, false, fmt.Errorf("%w: round of %s: %w", ErrWorkerBranchUnread, jobID, err)
+	}
+	return round, ok, nil
 }
 
 // Prepare readies the lane a round's job runs in. ok is false for a job that

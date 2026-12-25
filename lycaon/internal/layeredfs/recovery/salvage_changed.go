@@ -35,11 +35,11 @@ func (c *Coordinator) PreserveChangedWorkingFiles(workerID, viewID, diag string,
 	return preserveInQuarantine(c, InterruptedWorkingRecord{
 		WorkerID: workerID, ViewID: viewID, InterruptedPhase: PhaseRelease, Diagnostic: diag,
 	}, func() (salvagedWork, error) {
-		work := salvagedWork{op: treeRemovalOp, paths: make([]layeredfs.QualifiedPath, 0, len(changed)), removedNext: true}
+		work := salvagedWork{op: treeRemovalOp, paths: make([]layeredfs.QualifiedPath, 0, len(changed))}
 		for _, file := range changed {
-			rel := filepath.Join(file.Path.RootID, filepath.FromSlash(file.Path.Rel))
-			if file.Path.RootID == "" || file.Path.Rel == "" || !filepath.IsLocal(rel) {
-				return work, fmt.Errorf("%w: changed path %q in root %q", ErrCorruptRecoveryMetadata, file.Path.Rel, file.Path.RootID)
+			rel, err := changedFilePlace(file.Path)
+			if err != nil {
+				return work, err
 			}
 			work.paths = append(work.paths, file.Path)
 			if file.Source == "" {
@@ -50,21 +50,29 @@ func (c *Coordinator) PreserveChangedWorkingFiles(workerID, viewID, diag string,
 				return work, err
 			}
 			if !info.IsDir() {
-				work.entries = append(work.entries, salvagedEntry{src: file.Source, rel: filepath.Join(changedFilesDirName, rel), info: info})
+				work.entries = append(work.entries, salvagedEntry{src: file.Source, rel: rel, info: info})
 			}
 		}
 		return work, nil
 	})
 }
 
+// changedFilePlace is where a quarantine keeps a changed file.
+func changedFilePlace(path layeredfs.QualifiedPath) (string, error) {
+	rel := filepath.Join(path.RootID, filepath.FromSlash(path.Rel))
+	if path.RootID == "" || path.Rel == "" || !filepath.IsLocal(rel) {
+		return "", fmt.Errorf("%w: changed path %q in root %q", ErrCorruptRecoveryMetadata, path.Rel, path.RootID)
+	}
+	return filepath.Join(changedFilesDirName, rel), nil
+}
+
 // PreserveWholeWorkingTree retains a tree whose changes cannot be listed, so nothing
-// can say which paths matter. The record says the scope is unknown. Linking costs no file data
-// even though every entry is kept.
+// can say which paths matter. The record says the scope is unknown.
 func (c *Coordinator) PreserveWholeWorkingTree(workerID, viewID, diag, tree string) (*InterruptedWorkingRecord, error) {
 	return preserveInQuarantine(c, InterruptedWorkingRecord{
 		WorkerID: workerID, ViewID: viewID, InterruptedPhase: PhaseRelease, Diagnostic: diag,
 	}, func() (salvagedWork, error) {
 		entries, err := listTree(tree, wholeTreeDirName)
-		return salvagedWork{op: treeRemovalOp, unknownScope: true, entries: entries, removedNext: true}, err
+		return salvagedWork{op: treeRemovalOp, unknownScope: true, entries: entries}, err
 	})
 }

@@ -42,11 +42,11 @@ func newOrderedFixture(t *testing.T) (*db.Store, worker.SQLServices, *workerreco
 	testutil.FailErr(t, "create worker", err)
 
 	svc := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: services.Tasks, Decisions: decisions{}},
-		WakeParked: func(context.Context, string) error { return nil },
-		Release:    func(context.Context, string) error { return nil },
-		Cancel:     q.Cancel,
-		Agents:     func(string) (bool, bool) { return false, true },
+		Reader:           workerops.Reader{Records: records, Jobs: services.Tasks, Decisions: decisions{}},
+		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
+		Release:          func(context.Context, string) error { return nil },
+		Cancel:           q.Cancel,
+		Agents:           func(string) (bool, bool) { return false, true },
 	}
 	return sqlDB, services, records, svc, coord, child, w.WorkerID
 }

@@ -445,7 +445,7 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 	if tokEvict2 == tokRebuild {
 		t.Fatalf("second evict did not advance incarnation: %q", tokEvict2)
 	}
-	rebuilt, err := mgr.RebuildRecoveredBranch(t.Context(), b.Root, "job-inc")
+	rebuilt, err := mgr.RebuildRecoveredBranch(t.Context(), b.Root)
 	testutil.FailErr(t, "recovered rebuild", err)
 	if !rebuilt {
 		t.Fatal("expected RebuildRecoveredBranch to rebuild from checkpoint")
@@ -931,5 +931,59 @@ func TestDescriptorLabelNamesTheWorkspaceForPeople(t *testing.T) {
 		if got := tc.desc.Label(); got != tc.want {
 			t.Fatalf("%+v.Label() = %q, want %q", tc.desc, got, tc.want)
 		}
+	}
+}
+
+// A branch whose record cannot be read is reported neither ready, cleared nor
+// gone, and its files are the same once the record is readable.
+func TestAnUnreadBranchIsNotReportedGone(t *testing.T) {
+	database, repos, projects, q, p, primary, sess := newTestEnv(t)
+	branch := workertest.NewBranch(t, database)
+	writeBranchMeta(t, branch, p, true)
+	id, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		AgentType: "implementer", Prompt: "a", Brief: "a", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
+		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue", err)
+	workertest.BindBranch(t, database, id, branch)
+	edited := filepath.Join(branch, "edited.txt")
+	testutil.FailErr(t, "worker edit", os.WriteFile(edited, []byte("edited\n"), 0o600))
+	svc := workerworkspace.New(workerworkspace.Dependencies{
+		Database: database, Sessions: repos.Sessions, Workers: q, Branches: q.Branches, Projects: projects, Incarnations: branchgen.New(),
+	})
+	owner := people.Person{ID: sess.OwnerPersonID}
+	state := func() workerworkspace.State {
+		t.Helper()
+		d, err := svc.DescriptorForJob(t.Context(), owner, p.ID, sess.ID, id)
+		testutil.FailErr(t, "descriptor", err)
+		return d.State
+	}
+
+	meta := enginepaths.MetaDirForBranchRoot(branch)
+	records, err := os.ReadDir(meta)
+	testutil.FailErr(t, "list the branch record", err)
+	for _, record := range records {
+		testutil.FailErr(t, "damage the branch record", os.WriteFile(filepath.Join(meta, record.Name()), []byte("{"), 0o600))
+	}
+	if got := state(); got != workerworkspace.StateRecovering {
+		t.Fatalf("an unread branch is reported %s", got)
+	}
+	task, _ := q.Get(id)
+	_, leaseErr := worker.LeaseExistingBranch(t.Context(), task, worker.BranchLeaseOptions{})
+	_, _, _, ensureErr := q.Branches.EnsureWorkerBranch(t.Context(), id)
+	for _, err := range []error{leaseErr, ensureErr} {
+		if err == nil || errors.Is(err, worker.ErrWorkerBranchUnavailable) {
+			t.Fatalf("an unread branch was answered with %v", err)
+		}
+	}
+
+	writeBranchMeta(t, branch, p, true)
+	if got := state(); got != workerworkspace.StateReady {
+		t.Fatalf("the readable branch is reported %s", got)
+	}
+	body, err := os.ReadFile(edited)
+	testutil.FailErr(t, "read the worker's edit", err)
+	if string(body) != "edited\n" {
+		t.Fatalf("the worker's edit is %q", body)
 	}
 }
