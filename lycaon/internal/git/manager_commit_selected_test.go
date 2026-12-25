@@ -28,7 +28,7 @@ func TestSelectedCommitKeepsStagedDeletionsAndRenames(t *testing.T) {
 	dir := selectedCommitFixture(t)
 	gittest.Run(t, dir, "rm", "-q", "--cached", "--", "cached.txt")
 	gittest.Run(t, dir, "mv", "--", "old.txt", "new.txt")
-	mgr := NewManager()
+	mgr := NewManagerAt(t.TempDir())
 	changed, err := mgr.ChangedPaths(t.Context(), dir)
 	testutil.FailErr(t, "changed paths", err)
 	for _, want := range []string{"new.txt", "old.txt", "cached.txt"} {
@@ -54,7 +54,7 @@ func TestSelectedCommitTakesWorkingContentAndAmends(t *testing.T) {
 	dir := selectedCommitFixture(t)
 	testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(dir, "kept.txt"), []byte("edited\n"), 0o644))
 	testutil.FailErr(t, "delete", os.Remove(filepath.Join(dir, "old.txt")))
-	mgr := NewManager()
+	mgr := NewManagerAt(t.TempDir())
 	_, err := mgr.Commit(t.Context(), dir, GitCommitOpts{Message: "edit", Paths: []string{"kept.txt", "old.txt"}})
 	testutil.FailErr(t, "commit", err)
 	parent := gittest.Run(t, dir, "rev-parse", "HEAD^")
@@ -83,7 +83,7 @@ func TestSelectedCommitBeforeTheFirstCommit(t *testing.T) {
 		testutil.FailErr(t, "write", os.WriteFile(filepath.Join(dir, path), []byte(path+"\n"), 0o644))
 	}
 	gittest.Run(t, dir, "add", "--", "other.txt")
-	_, err := NewManager().Commit(t.Context(), dir, GitCommitOpts{Message: "first", Paths: []string{"first.txt"}})
+	_, err := NewManagerAt(t.TempDir()).Commit(t.Context(), dir, GitCommitOpts{Message: "first", Paths: []string{"first.txt"}})
 	testutil.FailErr(t, "first commit", err)
 	if got := gittest.Run(t, dir, "ls-tree", "--name-only", "HEAD"); got != "first.txt\n" {
 		t.Fatalf("first commit tree %q", got)
@@ -97,7 +97,7 @@ func TestSelectedCommitKeepsExplicitIdentity(t *testing.T) {
 	t.Parallel()
 	dir := selectedCommitFixture(t)
 	testutil.FailErr(t, "edit selected file", os.WriteFile(filepath.Join(dir, "kept.txt"), []byte("selected\n"), 0o644))
-	_, err := NewManager().Commit(t.Context(), dir, GitCommitOpts{
+	_, err := NewManagerAt(t.TempDir()).Commit(t.Context(), dir, GitCommitOpts{
 		Message: "selected identity", Paths: []string{"kept.txt"},
 		IdentityName: "Selected author", IdentityEmail: "selected@example.invalid",
 	})

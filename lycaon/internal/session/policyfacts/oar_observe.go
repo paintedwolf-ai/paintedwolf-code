@@ -397,6 +397,16 @@ func ObserveHTTPRequestLoopbackOtherSession(gc *oar.GuardContext, raised guidanc
 	gc.PutRejectData(policycode.HttpRequestLoopbackOtherSession.String(), raised.FeedbackFor(policycode.HttpRequestLoopbackOtherSession).Details)
 }
 
+// ObserveGitChangeUnrecorded publishes a Git change that stands although the
+// source history could not record it.
+func ObserveGitChangeUnrecorded(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
+	if gc == nil || !raised.HasCode(policycode.GitChangeNotInHistory) {
+		return
+	}
+	gc.Invocation.GitChangeUnrecorded = true
+	gc.PutRejectData(policycode.GitChangeNotInHistory.String(), raised.FeedbackFor(policycode.GitChangeNotInHistory).Details)
+}
+
 // DeferredUnactivatedCount is how many of surfaceID's deferred tools this
 // session has not loaded.
 func (m *Service) DeferredUnactivatedCount(ctx context.Context, sessionID, surfaceID string) int64 {

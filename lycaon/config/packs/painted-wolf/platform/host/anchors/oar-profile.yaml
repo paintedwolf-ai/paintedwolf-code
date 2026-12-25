@@ -596,6 +596,8 @@ host_facts:
    type: bool
  - name: paintedwolf.http_request_loopback_other_session
    type: bool
+ - name: paintedwolf.git_change_unrecorded
+   type: bool
  - name: paintedwolf.tool_arg_string
    type: (string) -> string
  - name: paintedwolf.tool_arg_int
@@ -1090,6 +1092,27 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.git_addressed_session_required
    type: bool
+   diagnostic: true
+ - name: paintedwolf.git_ignored_files_in_the_way
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.git_pull_branch
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_pull_command
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_pull_commands
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.git_pull_named_remote
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_pull_remote
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_pull_upstream
+   type: string
    diagnostic: true
  - name: paintedwolf.git_changed_path_count
    type: int

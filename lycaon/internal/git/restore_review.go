@@ -14,6 +14,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
+	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 )
 
 // RestoreFile describes one exact file Git will restore, including index-only changes.
@@ -62,6 +64,16 @@ func (r *restoreReview) close() { _ = os.RemoveAll(r.scratch) }
 
 func restoreGit(ctx context.Context, dir string, opts gitexec.Opts, args ...string) ([]byte, error) {
 	out, code, err := gitexec.Run(ctx, dir, args, opts)
+	return gitOutput(out, code, err)
+}
+
+// changeGit is restoreGit for a command that changes a repository or an index.
+func changeGit(effect gitstate.Effect, dir string, opts gitexec.Opts, args ...string) ([]byte, error) {
+	out, code, err := gitexec.Change(effect, dir, args, opts)
+	return gitOutput(out, code, err)
+}
+
+func gitOutput(out []byte, code int, err error) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -77,23 +89,24 @@ func prepareRestoreReview(ctx context.Context, dir, source string, staged, workt
 		return nil, err
 	}
 	defer release()
-	indexTree, err := restoreGit(ctx, dir, hermeticOpts(0), "write-tree")
-	if err != nil {
-		return nil, err
-	}
-	if source == "" {
-		source = strings.TrimSpace(string(indexTree))
-	}
-	frozen, err := restoreGit(ctx, dir, hermeticOpts(0), "rev-parse", "--verify", "--end-of-options", source+"^{tree}")
-	if err != nil {
-		return nil, err
-	}
 	scratch, err := gitexec.MakeScratch(ctx, "restore-review-*")
 	if err != nil {
 		return nil, err
 	}
-	r := &restoreReview{source: strings.TrimSpace(string(frozen)), indexTree: strings.TrimSpace(string(indexTree)), scratch: scratch}
-	r.inputs = make(map[string]RestoreContent)
+	r := &restoreReview{scratch: scratch, inputs: make(map[string]RestoreContent)}
+	if r.indexTree, err = r.readIndexTree(ctx, dir); err != nil {
+		r.close()
+		return nil, err
+	}
+	if source == "" {
+		source = r.indexTree
+	}
+	frozen, err := restoreGit(ctx, dir, hermeticOpts(0), "rev-parse", "--verify", "--end-of-options", source+"^{tree}")
+	if err != nil {
+		r.close()
+		return nil, err
+	}
+	r.source = strings.TrimSpace(string(frozen))
 	for _, flag := range []string{"--git-common-dir", "--git-dir"} {
 		raw, err := restoreGit(ctx, dir, hermeticOpts(0), "rev-parse", "--path-format=absolute", flag)
 		if err != nil {
@@ -119,6 +132,22 @@ func prepareRestoreReview(ctx context.Context, dir, source string, staged, workt
 	return r, nil
 }
 
+// readIndexTree names the tree of the checkout's index. It reads a copy,
+// because Git rewrites the index it makes a tree of.
+func (r *restoreReview) readIndexTree(ctx context.Context, dir string) (string, error) {
+	repo, ok := gitrepo.Discover(dir)
+	if !ok {
+		return "", ErrNotRepository
+	}
+	opts := hermeticOpts(0)
+	opts.IndexFile = filepath.Join(r.scratch, "live.index")
+	if err := copyIndexFile(filepath.Join(repo.GitDir, "index"), opts.IndexFile); err != nil {
+		return "", err
+	}
+	tree, err := restoreGit(ctx, dir, opts, "write-tree")
+	return strings.TrimSpace(string(tree)), err
+}
+
 func (r *restoreReview) prepareFiles(ctx context.Context, dir string, staged, worktree bool, paths []string) error {
 	top, ok, _ := probeToplevel(ctx, dir)
 	if !ok {
@@ -136,11 +165,11 @@ func (r *restoreReview) prepareFiles(ctx context.Context, dir string, staged, wo
 	for _, path := range paths {
 		selected = append(selected, filepath.ToSlash(filepath.Join(prefix, path)))
 	}
-	_, beforePaths, err := r.prepareTree(ctx, top, "before", r.indexTree, selected, false)
+	_, beforePaths, err := r.prepareTree(gitstate.Rehearse(ctx), top, "before", r.indexTree, selected, false)
 	if err != nil {
 		return err
 	}
-	afterDir, afterPaths, err := r.prepareTree(ctx, top, "after", r.source, selected, worktree)
+	afterDir, afterPaths, err := r.prepareTree(gitstate.Rehearse(ctx), top, "after", r.source, selected, worktree)
 	if err != nil {
 		return err
 	}
@@ -194,15 +223,15 @@ func (r *restoreReview) appendFile(file RestoreFile) {
 	r.files = append(r.files, file)
 }
 
-func (r *restoreReview) prepareTree(ctx context.Context, top, label, tree string, paths []string, checkout bool) (string, []string, error) {
+func (r *restoreReview) prepareTree(effect gitstate.Effect, top, label, tree string, paths []string, checkout bool) (string, []string, error) {
 	opts := hermeticOpts(0)
 	opts.IndexFile = filepath.Join(r.scratch, label+".index")
-	if _, err := restoreGit(ctx, top, opts, "read-tree", tree); err != nil {
+	if _, err := changeGit(effect, top, opts, "read-tree", tree); err != nil {
 		return "", nil, err
 	}
 	args := append([]string{"--literal-pathspecs", "ls-files", "-z", "--"}, paths...)
 	var selected []string
-	if err := gitexec.RunRecords(ctx, top, args, opts, func(path []byte) error {
+	if err := gitexec.RunRecords(effect, top, args, opts, func(path []byte) error {
 		selected = append(selected, string(path))
 		return nil
 	}); err != nil {
@@ -229,7 +258,7 @@ func (r *restoreReview) prepareTree(ctx context.Context, top, label, tree string
 	for start := 0; start < len(selected); start += 100 {
 		end := min(start+100, len(selected))
 		args = append([]string{"checkout-index", "--force", "--prefix=" + output + string(filepath.Separator), "--"}, selected[start:end]...)
-		if _, err := restoreGit(ctx, top, opts, args...); err != nil {
+		if _, err := changeGit(effect, top, opts, args...); err != nil {
 			return "", nil, err
 		}
 	}
@@ -297,11 +326,11 @@ func (r *restoreReview) validate(ctx context.Context, dir string) error {
 			return operationRefusal("repository_changed_during_review", path)
 		}
 	}
-	tree, err := restoreGit(ctx, dir, hermeticOpts(0), "write-tree")
+	tree, err := r.readIndexTree(ctx, dir)
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(string(tree)) != r.indexTree {
+	if tree != r.indexTree {
 		return operationRefusal("repository_changed_during_review")
 	}
 	for _, file := range r.files {

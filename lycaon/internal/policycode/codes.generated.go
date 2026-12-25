@@ -192,6 +192,7 @@ var (
 	FindPathNotFound                            = Code{"FIND_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	FindingUngrounded                           = Code{"FINDING_UNGROUNDED", api.ToolResultUiVisibilityBenign}
 	GitBisectDirtyTree                          = Code{"GIT_BISECT_DIRTY_TREE", api.ToolResultUiVisibilityBenign}
+	GitChangeNotInHistory                       = Code{"GIT_CHANGE_NOT_IN_HISTORY", api.ToolResultUiVisibilityBenign}
 	GitCommitBulkDenied                         = Code{"GIT_COMMIT_BULK_DENIED", api.ToolResultUiVisibilityBenign}
 	GitCommitNoSessionAuthorship                = Code{"GIT_COMMIT_NO_SESSION_AUTHORSHIP", api.ToolResultUiVisibilityBenign}
 	GitCommitPathDenied                         = Code{"GIT_COMMIT_PATH_DENIED", api.ToolResultUiVisibilityBenign}
@@ -201,6 +202,7 @@ var (
 	GitNoRepositoryOnWriteLeg                   = Code{"GIT_NO_REPOSITORY_ON_WRITE_LEG", api.ToolResultUiVisibilityBenign}
 	GitOperationPrecondition                    = Code{"GIT_OPERATION_PRECONDITION", api.ToolResultUiVisibilityBenign}
 	GitPathDenied                               = Code{"GIT_PATH_DENIED", api.ToolResultUiVisibilityBenign}
+	GitPullNothingTaken                         = Code{"GIT_PULL_NOTHING_TAKEN", api.ToolResultUiVisibilityBenign}
 	GitRemoteChanged                            = Code{"GIT_REMOTE_CHANGED", api.ToolResultUiVisibilityBenign}
 	GitRemoteHostDenied                         = Code{"GIT_REMOTE_HOST_DENIED", api.ToolResultUiVisibilityBenign}
 	GitRepoConfigUnsafe                         = Code{"GIT_REPO_CONFIG_UNSAFE", api.ToolResultUiVisibilityBenign}

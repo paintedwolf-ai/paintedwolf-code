@@ -1,6 +1,7 @@
 package gitadmin
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -40,23 +41,30 @@ func (s *Handler) HandleGitWorktreeLand(w http.ResponseWriter, r *http.Request) 
 			switch blocked.Reason {
 			case "worktree_stale":
 				s.responses.Fail(w, wire.ApiErrorCodeWorktreeStale, "This chat's worktree is missing or invalid. Use Return to project folder in the Git tab to continue.")
+			case "merge_failed":
+				s.responses.Logger.WarnContext(r.Context(), "worktree merge failed", "session_id", sessionID, "err", err)
+				s.writeLandBlocked(w, b.BaseBranch, blocked.Reason, landBlockedFacts{gitLine: blocked.GitLine()})
 			case "worktree_dirty":
 				s.responses.Fail(w, wire.ApiErrorCodeWorktreeDirty, "The worktree has uncommitted changes. Commit or discard them first.")
 			default:
-				s.writeLandBlocked(w, b.BaseBranch, blocked.Reason, blocked.CurrentBranch, nil)
+				s.writeLandBlocked(w, b.BaseBranch, blocked.Reason, landBlockedFacts{current: blocked.CurrentBranch})
 			}
+			return
+		}
+		if paths := ignoredInTheWay(err); len(paths) > 0 {
+			s.writeLandBlocked(w, b.BaseBranch, git.ReasonIgnoredFilesInTheWay, landBlockedFacts{conflicts: paths})
 			return
 		}
 		var conflict *git.MergeConflictError
 		if errors.As(err, &conflict) {
-			s.writeLandBlocked(w, b.BaseBranch, "conflict", "", conflict.Paths)
+			s.writeLandBlocked(w, b.BaseBranch, "conflict", landBlockedFacts{conflicts: conflict.Paths})
 			return
 		}
 		s.responses.InternalError(w, r, err)
 		return
 	}
 	if s.Worktrees != nil {
-		_, _ = s.Worktrees.Refresh(r.Context(), worktrees.RepoSpec{
+		_, _ = s.Worktrees.Refresh(context.WithoutCancel(r.Context()), worktrees.RepoSpec{
 			ProjectID: scope.project.ID,
 			RepoID:    b.RepoID,
 			Toplevel:  b.Toplevel,
@@ -82,18 +90,31 @@ func (s *Handler) HandleGitWorktreeLand(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-// writeLandBlocked answers a land that did not happen; current names the
-// checked-out branch when it is not the chat's, conflicts the colliding paths.
-func (s *Handler) writeLandBlocked(w http.ResponseWriter, baseBranch, reason, current string, conflicts []string) {
+type landBlockedFacts struct {
+	current   string
+	gitLine   string
+	conflicts []string
+}
+
+// writeLandBlocked answers a refused landing. facts are what its notice names
+// for the reason; empty values are omitted.
+func (s *Handler) writeLandBlocked(w http.ResponseWriter, baseBranch, reason string, facts landBlockedFacts) {
+	conflicts := facts.conflicts
+	if conflicts == nil {
+		conflicts = []string{}
+	}
 	ctx := map[string]any{
 		"reason":      reason,
 		"base_branch": baseBranch,
 		"landed":      false,
 		"commits":     0,
-		"conflicts":   append([]string{}, conflicts...),
+		"conflicts":   conflicts,
 	}
-	if current != "" {
-		ctx["current"] = current
+	if facts.current != "" {
+		ctx["current"] = facts.current
+	}
+	if facts.gitLine != "" {
+		ctx["git_line"] = facts.gitLine
 	}
 	s.responses.FailDetails(w, wire.ApiErrorCodeWorktreeLandBlocked, ctx, "worktree land blocked")
 }

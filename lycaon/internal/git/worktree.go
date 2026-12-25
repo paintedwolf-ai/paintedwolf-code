@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
@@ -64,14 +65,19 @@ func (m *gitBranchManager) AddWorktree(ctx context.Context, toplevel, path, bran
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("worktree path: %w", err)
 	}
-	out, code, err := gitexec.Run(ctx, dir, args, hermeticOpts(0))
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	out, code, err := gitexec.Change(effect, dir, args, hermeticOpts(0))
 	if err != nil {
 		return err
 	}
 	if code != 0 {
 		return fmt.Errorf("git worktree add failed: %s", strings.TrimSpace(string(out)))
 	}
-	notifyRepoChange(ctx, dir, repochange.HeadMoved)
+	notifyRepoChange(effect, dir, repochange.HeadMoved)
 	return nil
 }
 
@@ -119,14 +125,19 @@ func (m *gitBranchManager) RemoveWorktree(ctx context.Context, toplevel, path st
 		return err
 	}
 	defer release()
-	out, code, err := gitexec.Run(ctx, dir, []string{"worktree", "remove", gitargv.EndOfOptions, path}, hermeticOpts(0))
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	out, code, err := gitexec.Change(effect, dir, []string{"worktree", "remove", gitargv.EndOfOptions, path}, hermeticOpts(0))
 	if err != nil {
 		return err
 	}
 	if code != 0 {
 		return fmt.Errorf("git worktree remove failed: %s", strings.TrimSpace(string(out)))
 	}
-	notifyRepoChange(ctx, dir, repochange.HeadMoved)
+	notifyRepoChange(effect, dir, repochange.HeadMoved)
 	return nil
 }
 
@@ -222,7 +233,6 @@ func (m *gitBranchManager) RemoveStaleWorktreeRegistration(ctx context.Context, 
 		return err
 	}
 	defer release()
-
 	if _, statErr := os.Lstat(targetClean); statErr == nil {
 		return fmt.Errorf("worktree path still exists: %s", targetClean)
 	} else if !os.IsNotExist(statErr) {
@@ -243,7 +253,7 @@ func (m *gitBranchManager) RemoveStaleWorktreeRegistration(ctx context.Context, 
 	}
 
 	targetComparable := comparableMissingWorktreePath(targetClean)
-	removed := false
+	var stale []string
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -270,14 +280,22 @@ func (m *gitBranchManager) RemoveStaleWorktreeRegistration(ctx context.Context, 
 		if _, statErr := os.Lstat(candidatePath); statErr == nil {
 			return fmt.Errorf("worktree path still exists: %s", candidatePath)
 		}
-		if rmErr := os.RemoveAll(adminDir); rmErr != nil {
-			return fmt.Errorf("remove stale worktree registration: %w", rmErr)
+		stale = append(stale, adminDir)
+	}
+	if len(stale) == 0 {
+		return nil
+	}
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	for _, adminDir := range stale {
+		if err := os.RemoveAll(adminDir); err != nil {
+			return fmt.Errorf("remove stale worktree registration: %w", err)
 		}
-		removed = true
 	}
-	if removed {
-		notifyRepoChange(ctx, dir, repochange.HeadMoved)
-	}
+	notifyRepoChange(effect, dir, repochange.HeadMoved)
 	return nil
 }
 
@@ -301,14 +319,19 @@ func (m *gitBranchManager) PruneWorktrees(ctx context.Context, toplevel string) 
 		return err
 	}
 	defer release()
-	out, code, err := gitexec.Run(ctx, dir, []string{"worktree", "prune", "--expire", "now"}, hermeticOpts(0))
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	out, code, err := gitexec.Change(effect, dir, []string{"worktree", "prune", "--expire", "now"}, hermeticOpts(0))
 	if err != nil {
 		return err
 	}
 	if code != 0 {
 		return fmt.Errorf("git worktree prune failed: %s", strings.TrimSpace(string(out)))
 	}
-	notifyRepoChange(ctx, dir, repochange.HeadMoved)
+	notifyRepoChange(effect, dir, repochange.HeadMoved)
 	return nil
 }
 
@@ -388,15 +411,4 @@ func parseWorktreePorcelainZ(out []byte) []WorktreeEntry {
 	}
 	flush()
 	return entries
-}
-
-func splitNonEmptyLines(s string) []string {
-	var out []string
-	for _, line := range strings.Split(s, "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" {
-			out = append(out, line)
-		}
-	}
-	return out
 }
