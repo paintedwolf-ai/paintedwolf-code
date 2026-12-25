@@ -79,6 +79,9 @@ func (s *Removal) endDependents(ctx context.Context, removal projectremoval.Remo
 	if !dependents.HasAny() {
 		return projectcontrol.RootDependents{}, nil
 	}
+	if err := removal.LeavesChanged(dependents.MergedFiles()); err != nil {
+		return projectcontrol.RootDependents{}, err
+	}
 	var ended projectcontrol.RootDependents
 	var err error
 	if removal.RootID != "" {
@@ -94,7 +97,7 @@ func (s *Removal) endDependents(ctx context.Context, removal projectremoval.Remo
 	if err != nil {
 		return ended, err
 	}
-	return ended, removal.Ended(ended.MergedFiles())
+	return ended, removal.LeavesChanged(ended.MergedFiles())
 }
 
 // awaitAdmittedTurns waits for them in a forced removal; otherwise they refuse it.

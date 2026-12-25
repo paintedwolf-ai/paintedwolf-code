@@ -17,9 +17,9 @@ type Removal struct {
 	Force  bool
 	// Progress reports how far the removal has come.
 	Progress func(wire.ProjectRemovalProgress)
-	// Ended records files that interrupted merges leave changed. Call it once their
-	// changes are closed: from then on only this record names them.
-	Ended func(mergedFiles []string) error
+	// LeavesChanged records the files that interrupted merges leave changed. Call it
+	// before their changes are closed: from then on only this record names them.
+	LeavesChanged func(files []string) error
 }
 
 // reviewRoot refuses a folder removal that could never succeed.
@@ -73,21 +73,24 @@ func hasRoot(p *project.Project, rootID string) bool {
 }
 
 // outcomeReasons tells a person what became of the subject.
-type outcomeReasons struct{ removed, retained, unknown, interrupted string }
+type outcomeReasons struct{ removed, retained, unknown, stoppedRemoved, stoppedRetained string }
 
 func reasonsFor(folder bool) outcomeReasons {
 	if folder {
 		return outcomeReasons{
-			removed:     "The folder is no longer part of the project.",
-			retained:    "The folder could not be removed from the project.",
-			unknown:     "The app could not confirm whether the folder was removed.",
-			interrupted: "The removal was interrupted. Check whether the project still has the folder.",
+			removed:         "The folder is no longer part of the project.",
+			retained:        "The folder could not be removed from the project.",
+			unknown:         "The app could not confirm whether the folder was removed.",
+			stoppedRemoved:  "The folder was removed, but the app stopped before the removal had finished.",
+			stoppedRetained: "The app stopped during the removal. The folder is still part of the project.",
 		}
 	}
+	const interrupted = "Removal was interrupted. Review the project and extension settings before starting another operation."
 	return outcomeReasons{
-		removed:     "The project is no longer registered. Extensions were kept because this removal did not complete.",
-		retained:    "The project could not be deleted. Extensions were kept.",
-		unknown:     "The project removal outcome could not be confirmed. Extensions were kept.",
-		interrupted: "Removal was interrupted. Review the project and extension settings before starting another operation.",
+		removed:         "The project is no longer registered. Extensions were kept because this removal did not complete.",
+		retained:        "The project could not be deleted. Extensions were kept.",
+		unknown:         "The project removal outcome could not be confirmed. Extensions were kept.",
+		stoppedRemoved:  interrupted,
+		stoppedRetained: interrupted,
 	}
 }

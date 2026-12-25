@@ -59,7 +59,11 @@ func (o *Owner) replay(ctx context.Context, row record) (wire.ProjectRemovalResu
 		row.Result.CleanupState = "interrupted"
 	}
 	row.Result.FailureCode = "removal_interrupted"
-	row.Result.Reason = reasonsFor(row.Result.RootID != "").interrupted
+	reasons := reasonsFor(row.Result.RootID != "")
+	row.Result.Reason = reasons.stoppedRetained
+	if removed(row.Result) {
+		row.Result.Reason = reasons.stoppedRemoved
+	}
 	return row.Result, o.Store.save(ctx, row.Result, true)
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -35,8 +36,9 @@ type Failure struct {
 	Code                                   wire.ApiErrorCode
 	Message                                string
 	Documents, Sessions, Workers, Overlays int
-	MergedFiles                            []string
-	BackgroundProcesses                    []wire.ProjectBackgroundProcess
+	// MergedFiles replaces what the removal recorded, unless it is nil.
+	MergedFiles         []string
+	BackgroundProcesses []wire.ProjectBackgroundProcess
 }
 
 func (f *Failure) Error() string { return f.Message }
@@ -166,11 +168,11 @@ func (o *Owner) execute(ctx context.Context, projectID string, req wire.ProjectR
 	err := o.Delete(db.WithWorkTally(ctx, &work), Removal{
 		ProjectID: projectID, RootID: req.RootID, Force: req.Force,
 		Progress: func(progress wire.ProjectRemovalProgress) { o.progress(req.OperationID, progress) },
-		Ended: func(mergedFiles []string) error {
-			if len(mergedFiles) == 0 {
+		LeavesChanged: func(files []string) error {
+			if slices.Equal(result.MergedFiles, files) {
 				return nil
 			}
-			result.MergedFiles = mergedFiles
+			result.MergedFiles = files
 			return o.Store.save(receiptCtx, result, false)
 		},
 	})
@@ -218,7 +220,7 @@ func (o *Owner) deletionFailure(ctx context.Context, result wire.ProjectRemovalR
 	if errors.As(cause, &failure) {
 		result.FailureCode, result.Reason = string(failure.Code), failure.Message
 		result.Documents, result.Sessions, result.Workers, result.Overlays = failure.Documents, failure.Sessions, failure.Workers, failure.Overlays
-		if len(failure.MergedFiles) > 0 {
+		if failure.MergedFiles != nil {
 			result.MergedFiles = failure.MergedFiles
 		}
 		if len(failure.BackgroundProcesses) > 0 {

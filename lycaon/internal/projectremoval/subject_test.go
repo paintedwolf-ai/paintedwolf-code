@@ -71,8 +71,8 @@ func TestRestartAtEveryStep(t *testing.T) {
 		told []string
 	}{
 		{name: "accepted"},
-		{name: "work not ended"},
-		{name: "work ended", told: []string{"a/note.txt"}},
+		{name: "work found"},
+		{name: "files recorded", told: []string{"a/note.txt"}},
 		{name: "removed", gone: true, told: []string{"a/note.txt"}},
 	}
 	for _, step := range steps {
@@ -90,7 +90,7 @@ func TestRestartAtEveryStep(t *testing.T) {
 				}
 				o.Delete = func(ctx context.Context, removal Removal) error {
 					if len(step.told) > 0 {
-						testutil.FailErr(t, "record ended work", removal.Ended(step.told))
+						testutil.FailErr(t, "record the files", removal.LeavesChanged(step.told))
 					}
 					if step.gone {
 						testutil.FailErr(t, "remove", remove(ctx, removal))
@@ -210,7 +210,7 @@ func TestFailedFolderRemovalReportsTheObservedFolder(t *testing.T) {
 			rootID := uuid.NewString()
 			reg.rows[id].Roots = []project.Root{{ID: rootID}}
 			o.Delete = func(_ context.Context, removal Removal) error {
-				testutil.FailErr(t, "record ended work", removal.Ended([]string{"note.txt"}))
+				testutil.FailErr(t, "record the files", removal.LeavesChanged([]string{"note.txt"}))
 				switch state {
 				case "removed":
 					reg.remove(removal)
