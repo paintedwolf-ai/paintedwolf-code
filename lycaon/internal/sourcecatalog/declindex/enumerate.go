@@ -292,7 +292,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		if catalogClean {
 			complete = (req.Admits == nil && req.AdmitsDir == nil) || len(admittedSet) == len(broadSet)
 		}
-		if complete && currentProof(ctx, req, cleanIdx) == proof {
+		if complete && proof.current(ctx, req, cleanIdx) {
 			store.recordCoverage(coverageSnapshot{
 				proof: proof, parserVersion: parserVersion, revision: revision, verifiedSeq: dirty.seq,
 				verifiedScope: req.Scope.Mask(),
@@ -688,7 +688,7 @@ func overlayDrafts(
 func (m *Manager) revalidateCoverage(ctx context.Context, db *sql.DB, store *Store, req Query, idx CleanIndex, proof coverageProof, meta metaRecord, seq uint64) bool {
 	current, err := readMeta(ctx, db)
 	if err != nil || current.parserVersion != meta.parserVersion || current.revision != meta.revision ||
-		currentProof(ctx, req, idx) != proof || m.isRootFenced(req.ProjectID, store.rootPath) {
+		!proof.current(ctx, req, idx) || m.isRootFenced(req.ProjectID, store.rootPath) {
 		return false
 	}
 	verified, ok := store.matchesCoverage(proof, current, req)

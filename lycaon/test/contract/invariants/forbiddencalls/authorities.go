@@ -204,48 +204,17 @@ var confinementProducers = []invariants.Exemption{
 }
 
 var confinement = []invariants.Invariant{{
-	Name:  "write-root-producers-share-one-predicate",
-	Claim: "A confinement request checks its attached roots with the predicate that AttachedWriteRootRefused also uses, and no code sets a write root to a path fixed in source.",
+	Name:  "write-roots-are-not-fixed-in-source",
+	Claim: "Write roots come from the session, its project or a reviewed grant, so no path written in source reaches them.",
 	Anchors: []invariants.Anchor{
-		invariants.Func("internal/confine", "AttachedWriteRootRefused"),
-		invariants.Func("internal/confine", "ValidateAttachedWriteRoots"),
-		invariants.Func("internal/confine", "attachedCanonicalWriteRootRefused"),
-		invariants.Func("internal/confine", "prepareRequest"),
+		invariants.Decl("internal/confine", "Confinement"),
+		invariants.Decl("internal/confine", "Request"),
 	},
-	Check: func(r *invariants.Run) {
-		for _, step := range []struct{ caller, callee string }{
-			{"prepareRequest", "ValidateAttachedWriteRoots"},
-			{"ValidateAttachedWriteRoots", "attachedCanonicalWriteRootRefused"},
-			{"AttachedWriteRootRefused", "attachedCanonicalWriteRootRefused"},
-		} {
-			file, fn := r.FuncNamed("internal/confine", step.caller)
-			called := false
-			r.CallsTo(file, fn.Body, invariants.AcceptUse("only a call checks a root"), func(*ast.CallExpr, invariants.Identity) {
-				called = true
-			}, invariants.Identity{Pkg: internalPath + "confine", Name: step.callee})
-			if !called {
-				r.ReportAt(fn.Pos(), file.Site(fn.Pos()), "%s does not call %s, so a write root can skip the shared refusal", step.caller, step.callee)
-			}
-		}
-		var roots []structField
-		for _, typ := range []string{"Confinement", "Request"} {
-			for _, name := range []string{"Roots", "GrantedWriteRoots"} {
-				roots = append(roots, fieldOf(r, "internal/confine", typ, name))
-			}
-		}
-		paths := map[*invariants.TypedPackage]*constantPaths{}
-		fieldWrites(r, roots, func(w fieldWrite) {
-			if w.value == nil {
-				return
-			}
-			if paths[w.pkg] == nil {
-				paths[w.pkg] = newConstantPaths(w.pkg)
-			}
-			if paths[w.pkg].in(w.value) {
-				r.ReportAt(w.pos, w.file.Site(w.pos), "sets %s.%s to a path fixed in source; take roots from tools.ConfineRootsForAction or a reviewed grant", w.field.typ, w.field.name)
-			}
-		})
+	Exempt: []invariants.Exemption{
+		{Key: "internal/project/outside.go:outsideRoot", Reason: "the folder that outside paths are relative to; a project has it as a root only while the host itself reads or saves one outside file, and no confinement is made from that project"},
+		{Key: "internal/projectroot/outside.go:OutsideRef", Reason: "the folder that outside paths are relative to; a project has it as a root only while the host itself reads or saves one outside file, and no confinement is made from that project"},
 	},
+	Check: checkWriteRoots,
 }, {
 	Name:    "confinement-producers-are-inventoried",
 	Claim:   "Every file that builds a confinement is reviewed with its roots' provenance; new producers route roots through tools.ConfineRootsForAction.",

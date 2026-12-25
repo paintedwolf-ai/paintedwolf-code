@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"cmp"
 	"container/heap"
 	"context"
 	"path/filepath"
@@ -73,7 +74,7 @@ func (s *credentialPendingStream) enqueue(ev repochange.Event, now time.Time) {
 		return
 	}
 	at, found := slices.BinarySearchFunc(s.events, ev.WorktreeEpoch, func(queued queuedCredentialEvent, value uint64) int {
-		return compareUint(queued.event.WorktreeEpoch, value)
+		return cmp.Compare(queued.event.WorktreeEpoch, value)
 	})
 	if found && s.events[at].event.EpochBootID == ev.EpochBootID && s.events[at].event.Kind == ev.Kind {
 		// Merge duplicate epoch delivery conservatively instead of duplicating queue entries.
@@ -539,16 +540,6 @@ func drainIrrelevantPrefixLocked(root *credentialRoot, isCredStream bool) {
 
 func eventEpoch(event repochange.Event) repochange.Epoch {
 	return repochange.Epoch{BootID: event.EpochBootID, Value: event.WorktreeEpoch}
-}
-
-func compareUint(a, b uint64) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	}
-	return 0
 }
 
 // changed queues or synchronously advances a shared-stream watcher event.

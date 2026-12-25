@@ -28,7 +28,7 @@ type clientImport struct{ path, name string }
 type ReadFile func(path string) ([]byte, error)
 
 // ParseTSClientMethods returns the members of LycaonClient declared in path,
-// following local base interfaces. A property may hold a function, so it counts.
+// following local base interfaces. A property counts when it is a function.
 func ParseTSClientMethods(read ReadFile, path string) (map[string]ClientMethod, error) {
 	return parseTSInterfaceMethods(read, path, "LycaonClient", make(map[string]bool))
 }
@@ -97,7 +97,7 @@ func readClientInterfaces(read ReadFile, path string) (map[string]clientInterfac
 			if members := node.ChildByFieldName("body", language); members != nil {
 				for i := 0; i < members.NamedChildCount(); i++ {
 					member := members.NamedChild(i)
-					if kind := member.Type(language); kind == "method_signature" || kind == "property_signature" {
+					if isClientMethod(member, language) {
 						declaration.methods[clientNodeText(member.ChildByFieldName("name", language), body)] = ClientMethod{filepath.ToSlash(path), int(member.StartPoint().Row) + 1}
 					}
 				}
@@ -138,6 +138,25 @@ func readClientInterfaces(read ReadFile, path string) (map[string]clientInterfac
 	}
 	visit(tree.RootNode())
 	return interfaces, imports, nil
+}
+
+// isClientMethod accepts a method, and a property whose declared type is a
+// function, alone or in parentheses or a union.
+func isClientMethod(member *gotreesitter.Node, language *gotreesitter.Language) bool {
+	switch member.Type(language) {
+	case "method_signature", "function_type":
+		return true
+	case "property_signature":
+		declared := member.ChildByFieldName("type", language)
+		return declared != nil && isClientMethod(declared, language)
+	case "type_annotation", "parenthesized_type", "union_type":
+		for i := range member.NamedChildCount() {
+			if isClientMethod(member.NamedChild(i), language) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func clientNodeText(node *gotreesitter.Node, body []byte) string {

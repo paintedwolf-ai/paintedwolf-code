@@ -1,7 +1,9 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -212,6 +214,7 @@ func (s *Server) registerContributionRoutes(r chi.Router) {
 }
 
 func registerRootOperation(r chi.Router, operation generatedOperation, handler http.HandlerFunc) {
+	refuseSecondRoute(r, operation, operation.Path)
 	r.Method(operation.Method, operation.Path, handler)
 }
 
@@ -220,7 +223,20 @@ func (s *Server) registerV1Operation(r chi.Router, operation generatedOperation,
 		panic("v1 operation path must start with /v1/")
 	}
 	served := s.authorizeOperation(operation, s.rateLimitOperation(operation, s.recordPersonAction(operation, handler)).ServeHTTP)
-	r.Method(operation.Method, strings.TrimPrefix(operation.Path, "/v1"), countOperation(operation, served))
+	pattern := strings.TrimPrefix(operation.Path, "/v1")
+	refuseSecondRoute(r, operation, pattern)
+	r.Method(operation.Method, pattern, countOperation(operation, served))
+}
+
+var routeParameter = regexp.MustCompile(`\{[^}]*\}`)
+
+// refuseSecondRoute stops a second handler for one route, which the router
+// would serve instead of the first. Parameter names do not tell routes apart.
+func refuseSecondRoute(r chi.Router, operation generatedOperation, pattern string) {
+	served := r.Find(chi.NewRouteContext(), operation.Method, pattern)
+	if routeParameter.ReplaceAllString(served, "{}") == routeParameter.ReplaceAllString(pattern, "{}") {
+		panic(fmt.Sprintf("%s: %s %s is already registered; give each operation one route", operation.ID, operation.Method, served))
+	}
 }
 
 // Requests each non-streaming v1 operation's route matched and answered, and

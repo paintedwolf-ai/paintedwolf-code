@@ -152,7 +152,7 @@ func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
 	t.Parallel()
 	const file = "internal/probe/probe.go"
 	const watchAPI = "package repochange\ntype Epoch struct{ Value uint64 }\nfunc CurrentEpoch() Epoch { return Epoch{} }\nfunc EpochCurrent(Epoch) bool { return true }\nfunc EpochCurrentByKey(Epoch) bool { return true }\nfunc Coverage() bool { return true }\nfunc DirWatched() bool { return true }\n"
-	const imports = "package probe\nimport watch \"github.com/lycaon/lycaon/internal/repochange\"\n"
+	const imports = "package probe\nimport (\"slices\"; watch \"github.com/lycaon/lycaon/internal/repochange\"); var _ = slices.Sort[[]int]\n"
 	const source = imports +
 		"type editor struct { epoch int }\n" +
 		"type covered struct{}\n" +
@@ -171,6 +171,11 @@ func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
 		{"func() bool { a, b := epoch.Value, observed.Value; return a == b }()", "func() bool { a, b := state.epoch, captured.epoch; return a == b }()"},
 		{"watch.EpochCurrentByKey(observed)", "watch.DirWatched() && watch.EpochCurrentByKey(observed)"},
 		{"observed == watch.CurrentEpoch()", "watch.DirWatched() && observed == watch.CurrentEpoch()"},
+		{"observed == epoch", "observed == (watch.Epoch{})"},
+		{"epoch.Value <= observed.Value", "epoch.Value > 0"},
+		{"map[watch.Epoch]bool{observed: true}[epoch]", "map[int]watch.Epoch{1: observed}[1].Value > 0"},
+		{"slices.Contains([]watch.Epoch{observed}, epoch)", "slices.Contains([]int{state.epoch}, captured.epoch)"},
+		{"slices.Index([]watch.Epoch{observed}, epoch) >= 0", "slices.Index([]int{state.epoch}, captured.epoch) >= 0"},
 	} {
 		test := argumentCase{
 			"epoch-fast-paths-consult-watch-coverage", file, source,
@@ -770,11 +775,14 @@ func TestExtensionHandlersSubmitOneIntent(t *testing.T) {
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "extension-handlers-submit-one-intent")
 	declared := "package extpacks\nfunc PrepareInstall() {}\nfunc AcquireIntentLocks() {}\nfunc RemoveMetaPack() {}\n" +
 		"type EffectiveCatalog struct{}\nfunc (*EffectiveCatalog) WithOmitted() {}\nfunc (*EffectiveCatalog) HasLoaded() {}\n"
+	reads := "package extensionadmin\nimport \"github.com/lycaon/lycaon/internal/extpacks\"\nfunc reads() {\n"
 	for _, read := range rule.Exempt {
 		declared += "func " + strings.TrimPrefix(read.Key, "extpacks.") + "() {}\n"
+		reads += read.Key + "()\n"
 	}
+	reads += "}\n"
 	for name, tc := range map[string]struct{ call, bad, good string }{
-		"function": {"extpacks.$()", "RemoveMetaPack", "ApplyMetaValidate"},
+		"function": {"extpacks.$()", "RemoveMetaPack", "CheckUpdate"},
 		"method":   {"c.$()", "WithOmitted", "HasLoaded"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -782,7 +790,7 @@ func TestExtensionHandlersSubmitOneIntent(t *testing.T) {
 			argumentCase{
 				rule.Name, "internal/api/extensionadmin/extensions.go",
 				"package extensionadmin\nimport \"github.com/lycaon/lycaon/internal/extpacks\"\nfunc probe(c *extpacks.EffectiveCatalog) { " + tc.call + " }\n",
-				tc.bad, tc.good, 3, map[string]string{"lycaon/internal/extpacks/extpacks.go": declared},
+				tc.bad, tc.good, 3, map[string]string{"lycaon/internal/extpacks/extpacks.go": declared, "lycaon/internal/api/extensionadmin/reads.go": reads},
 			}.checkRule(t, rule, "internal/api/extensionadmin/extensions.go:probe")
 		})
 	}

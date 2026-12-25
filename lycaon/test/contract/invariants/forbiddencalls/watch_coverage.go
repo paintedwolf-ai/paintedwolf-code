@@ -131,13 +131,18 @@ func (fn *epochFunc) visitCall(callee invariants.Identity, pos token.Pos) {
 func inspectEpochFunc(r *invariants.Run, info *types.Info, file *invariants.GoFile, fn *ast.FuncDecl, flow *epochFlow) *epochFunc {
 	id, _, _ := invariants.IdentityOf(info.Defs[fn.Name])
 	out := &epochFunc{key: file.Rel + ":" + invariants.FuncName(fn), id: id}
+	reads := lookups(info, fn.Body)
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		for _, pair := range equalityPairs(n, isEqualityCall(info)) {
+		for _, pair := range comparedPairs(n, isComparisonCall(info)) {
 			if flow.compares(r, info, file, pair) {
 				out.worktree.trusts = n.Pos()
 			}
 		}
 		switch node := n.(type) {
+		case *ast.IndexExpr:
+			if reads[node] && flow.compares(r, info, file, [2]ast.Expr{node.Index, node.Index}) {
+				out.worktree.trusts = n.Pos()
+			}
 		case *ast.Ident:
 			if obj := info.Uses[node]; obj != nil && namedType(obj.Type(), repochangePath, "CredentialWatchCoverage") {
 				out.credential.covered = true
@@ -165,16 +170,16 @@ func inspectUnbuiltEpochFunc(r *invariants.Run, f *invariants.GoFile, fn *ast.Fu
 	if fn.Recv != nil && len(fn.Recv.List) > 0 && len(fn.Recv.List[0].Names) > 0 {
 		recvName = fn.Recv.List[0].Names[0].Name
 	}
-	isEqual := func(call *ast.CallExpr) bool {
+	isComparison := func(call *ast.CallExpr) bool {
 		sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 		if !ok {
 			return false
 		}
 		pkg, ok := qualifier(r, f, sel)
-		return ok && equalityCalls[pkg+"."+sel.Sel.Name]
+		return ok && comparisonCalls[pkg+"."+sel.Sel.Name]
 	}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		for _, pair := range equalityPairs(n, isEqual) {
+		for _, pair := range comparedPairs(n, isComparison) {
 			if !constantSyntax(pair[0]) && !constantSyntax(pair[1]) && (namesEpoch(pair[0]) || namesEpoch(pair[1])) {
 				out.worktree.trusts = n.Pos()
 			}
@@ -281,6 +286,7 @@ var epochTrustExemptions = []invariants.Exemption{
 	{Key: "internal/app/sessions/credential_index_coverage.go:credentialIndex.proofStillValidLocked", Reason: "compares shared-stream epochs under the root's resampled credential watch coverage; the credential watcher, not the catalog, owns coverage for credential roots"},
 	{Key: "internal/app/sessions/credential_index_coverage.go:canSuppressOpeningLocked", Reason: "requires complete credential watch coverage from the same watcher, with no loss since, before it compares boot identity"},
 	{Key: "internal/app/sessions/credential_index_roots.go:containsValidProof", Reason: "matches an already-verified pendingIrrelevantProof entry within projectCurrent after post-probe coverage resampling"},
+	{Key: "internal/backgroundwork/broker.go:Broker.Acquire", Reason: "drops a queued request once one with the same key and a newer epoch waits; it reuses no result"},
 	{Key: "internal/repochange/bus.go:epochSequence.publicationAfter", Reason: "finds the publication in flight for the next generation so a caller can wait for it; it reuses nothing"},
 	{Key: "internal/repochange/credential_epoch.go:CredentialEpochCurrentByKey", Reason: "the pre-resolved-key credential-stream primitive itself; coverage is a separate question its callers ask"},
 	{Key: "internal/repochange/debounce.go:debouncer.NotifyOpeningResync", Reason: "records opening epoch reservation and gaps in a notification batch; cache consumers separately verify observation coverage"},
@@ -290,9 +296,8 @@ var epochTrustExemptions = []invariants.Exemption{
 	{Key: "internal/repochange/epoch_continuity.go:Event.ContiguousAfter", Reason: "checks event stream continuity; consumers separately verify observation coverage"},
 	{Key: "internal/repochange/notify.go:EpochCurrent", Reason: "the primitive itself; coverage is a separate question its callers ask"},
 	{Key: "internal/repochange/notify.go:EpochCurrentByKey", Reason: "the pre-resolved-key primitive itself; coverage is a separate question its callers ask"},
-	{Key: "internal/sourcecatalog/declindex/enumerate.go:Manager.enumerateStore", Reason: "records coverage only if the proof did not change during the scan; Catalog builds that proof after repochange.Coverage and hands it over through Query.WatchState"},
-	{Key: "internal/sourcecatalog/declindex/enumerate.go:Manager.revalidateCoverage", Reason: "asks for a new proof and compares it with the one the answer used; Catalog builds both after repochange.Coverage and hands them over through Query.WatchState"},
-	{Key: "internal/sourcecatalog/declindex/store.go:Store.matchesCoverage", Reason: "requires a valid proof before it compares; Catalog makes a watch proof valid only after repochange.Coverage and hands it over through Query.WatchState"},
+	{Key: "internal/sourcecatalog/declindex/store.go:Store.matchesCoverage", Reason: "requires a valid proof before it compares; a proof is valid only through CleanIndex.ValidateCoverage or a Query.WatchState that Catalog built after repochange.Coverage"},
+	{Key: "internal/sourcecatalog/declindex/store.go:coverageProof.current", Reason: "asks CleanIndex.ValidateCoverage or Query.WatchState for a new proof and compares it with the one in hand; Catalog builds a watch proof after repochange.Coverage"},
 	{Key: "internal/sourcecatalog/refresh.go:sameCatalogMaterial", Reason: "compares a catalog with the one just rebuilt to keep its revision number; the entries must be equal too, and the new catalog is used either way"},
 	{Key: "internal/sourcecatalog/store_core.go:storeCore.settleEpoch", Reason: "records the epoch a completed pass observed and queues known concurrent changes; openStore owns reuse and consults coverage with a bounded validation age"},
 	{Key: "internal/sourcecatalog/store_core.go:storeCore.sweptThrough", Reason: "deduplicates invalidations covered by a full sweep of this root; openStore separately checks watch coverage before reuse"},

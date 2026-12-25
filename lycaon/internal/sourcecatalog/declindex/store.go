@@ -522,6 +522,11 @@ func currentProof(ctx context.Context, req Query, idx CleanIndex) coverageProof 
 
 func (p coverageProof) valid() bool { return p.catalog || p.watch.Valid }
 
+// current reports whether the same coverage still holds.
+func (p coverageProof) current(ctx context.Context, req Query, idx CleanIndex) bool {
+	return currentProof(ctx, req, idx) == p
+}
+
 type coverageSnapshot struct {
 	proof         coverageProof
 	parserVersion string

@@ -62,7 +62,12 @@ func rulesNamePathsThatExist(r *invariants.Run) {
 				names = maps.Clone(names)
 				maps.Copy(names, local)
 			}
+			relative := map[ast.Node]bool{}
 			ast.Inspect(decl, func(n ast.Node) bool {
+				if relative[n] {
+					return false
+				}
+				markRelative(n, names, relative)
 				var text string
 				switch node := n.(type) {
 				case *ast.ImportSpec:
@@ -180,22 +185,53 @@ func constantPrefix(expr ast.Expr, constants map[string]ast.Expr) string {
 	return text
 }
 
-// foldJoin returns the text of path.Join and filepath.Join. Leading parts
-// computed at run time are the folder that the rest is relative to.
-func foldJoin(call *ast.CallExpr, fold func(ast.Expr) (string, bool)) (string, bool) {
+// joinedParts returns what path.Join or filepath.Join puts together, without
+// the module's own folder in front.
+func joinedParts(call *ast.CallExpr) []ast.Expr {
 	fun, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok || fun.Sel.Name != "Join" {
-		return "", false
+	if !ok || fun.Sel.Name != "Join" || len(call.Args) == 0 {
+		return nil
 	}
 	if pkg, ok := fun.X.(*ast.Ident); !ok || pkg.Name != "path" && pkg.Name != "filepath" {
-		return "", false
+		return nil
 	}
+	if root, ok := call.Args[0].(*ast.CallExpr); ok {
+		if find, ok := root.Fun.(*ast.SelectorExpr); ok && find.Sel.Name == "FindModuleRoot" {
+			return call.Args[1:]
+		}
+	}
+	return call.Args
+}
+
+// markRelative adds the literals that n puts behind a folder computed at run
+// time. They name nothing in this repository.
+func markRelative(n ast.Node, constants map[string]ast.Expr, relative map[ast.Node]bool) {
+	var parts []ast.Expr
+	switch node := n.(type) {
+	case *ast.CallExpr:
+		parts = joinedParts(node)
+	case *ast.BinaryExpr:
+		if node.Op == token.ADD {
+			parts = []ast.Expr{node.X, node.Y}
+		}
+	}
+	if len(parts) == 0 || constantPrefix(parts[0], constants) != "" {
+		return
+	}
+	for _, part := range parts[1:] {
+		if lit, ok := part.(*ast.BasicLit); ok {
+			relative[lit] = true
+		}
+	}
+}
+
+func foldJoin(call *ast.CallExpr, fold func(ast.Expr) (string, bool)) (string, bool) {
 	joined := ""
-	for _, arg := range call.Args {
+	for _, arg := range joinedParts(call) {
 		part, complete := fold(arg)
 		if complete {
 			joined += strings.Trim(part, "/") + "/"
-		} else if joined != "" {
+		} else {
 			return joined + part, false
 		}
 	}
