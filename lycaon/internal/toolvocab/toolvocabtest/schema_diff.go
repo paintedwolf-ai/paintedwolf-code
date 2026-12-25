@@ -342,7 +342,10 @@ func collectProjectedSnapshots(ctx context.Context, schemas *toolschema.Config, 
 				}
 			}
 		}
-		narrowed, _ := narrowPostureProfiles(profiles, posture.CommandEffects, false)
+		narrowed, err := narrowPostureProfiles(profiles, posture.CommandEffects, false)
+		if err != nil {
+			return nil, err
+		}
 		snaps = append(snaps, collectCoordinatorTurnSnapshots(ctx, reg, newExec(narrowed, false), posture.ID, surfaces)...)
 	}
 	for i, prof := range profiles {

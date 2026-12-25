@@ -181,8 +181,18 @@ func ContextFromPromptError(err error) map[string]any {
 		return out
 	}
 	var missing *workflowdef.PhaseMissingError
-	if errors.As(err, &missing) {
-		return map[string]any{"workflow_id": missing.WorkflowID, "version": missing.Version, "phase": missing.Phase}
+	if errors.As(err, &missing) && missing != nil {
+		out := map[string]any{}
+		if id := strings.TrimSpace(missing.WorkflowID); id != "" {
+			out["workflow_id"] = id
+		}
+		if version := strings.TrimSpace(missing.Version); version != "" {
+			out["version"] = version
+		}
+		if phase := strings.TrimSpace(missing.Phase); phase != "" {
+			out["phase"] = phase
+		}
+		return out
 	}
 	var fault hostFaultNotice
 	if errors.As(err, &fault) && fault != nil {

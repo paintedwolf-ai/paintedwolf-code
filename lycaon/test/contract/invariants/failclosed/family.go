@@ -56,6 +56,7 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 			invariants.Decl("internal/session/catalog", "Service.RuleLayers"),
 		},
 		Exempt: []invariants.Exemption{
+			{Key: "internal/detectionpack/catalog.go:ParsePack", Reason: "returns (nil, warnings) on manifest parse error; callers treat a nil pack or warnings as a failed load, not an empty rule set"},
 			{Key: "internal/sandbox/boundary_impl.go:lookupProfile", Reason: "returns (ToolProfile{}, false) when the per-session profile source fails, refusing tool access in the sandbox boundary"},
 			{Key: "internal/session/profiles/command_effects.go:ConstrainCommandProfiles", Reason: "a failed session lookup passes nil to ConstrainSessionProfiles, which zeroes CommandEffects and closes the command surface"},
 			{Key: "internal/session/profiles/command_effects.go:ConstrainSessionProfiles", Reason: "an unreadable posture registry or unresolved posture leaves allowed command effects zero, closing the command surface"},

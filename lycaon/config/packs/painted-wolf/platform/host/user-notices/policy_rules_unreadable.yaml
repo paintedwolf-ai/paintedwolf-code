@@ -1,4 +1,4 @@
-surfaces: [http, host_error, closeout_blocked]
+surfaces: [closeout_blocked]
 notification: { tier: non_catastrophic, scope: session }
 title: Could not read the rules
 message: >-

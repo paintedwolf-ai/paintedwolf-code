@@ -247,15 +247,22 @@ func (c *detectionPacksCtl) loadCatalog(ctx context.Context, projectDir string) 
 func (c *detectionPacksCtl) reloadLocked(ctx context.Context) (*detectionpack.Catalog, error) {
 	ctx = context.WithoutCancel(ctx)
 	var cat *detectionpack.Catalog
-	err := c.reload(func() (*detectionpack.Matcher, error) {
+	var loadErr error
+	if err := c.reload(func() (*detectionpack.Matcher, error) {
 		loaded, err := c.loadCatalog(ctx, "")
 		if err != nil {
+			loadErr = err
 			return nil, err
 		}
 		cat = loaded
 		return detectionpack.NewMatcher(loaded), nil
-	})
-	return cat, err
+	}); err != nil {
+		if loadErr != nil {
+			return nil, loadErr
+		}
+		return nil, errors.New(err.Error())
+	}
+	return cat, nil
 }
 
 func (s *Handler) writeDetectionPackError(w http.ResponseWriter, r *http.Request, err error) {
