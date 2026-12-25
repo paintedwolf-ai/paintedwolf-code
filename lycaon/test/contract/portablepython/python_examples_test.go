@@ -58,15 +58,23 @@ var pythonExampleResults = map[string][]struct {
 	check  string
 }{
 	"python-dateutil": {{check: `assert (quarter_start, quarter_end) == (datetime(2026, 4, 1), datetime(2026, 6, 30)), (quarter_start, quarter_end)`}},
-	"pillow":          {{check: `assert (source_format, Image.open('thumb.png').format) == ('JPEG', 'PNG')`}},
-	"python-docx":     {{check: `assert text and Document('output.docx').tables[0].cell(1, 1).text == 'Updated'`}},
+	"pillow": {{check: `
+assert (source_format, size) == ('JPEG', (60, 40)), (source_format, size)
+thumb = Image.open('thumb.png')
+assert (thumb.format, thumb.size) == ('PNG', (320, 240)), thumb
+# EXIF orientation 6 asks for a quarter turn clockwise.
+with Image.open('photo.jpg') as im:
+    upright = im.transpose(Image.Transpose.ROTATE_270).resize((320, 240), Image.Resampling.LANCZOS)
+    stored = im.resize((320, 240), Image.Resampling.LANCZOS)
+assert out.tobytes() == upright.tobytes() != stored.tobytes()`}},
+	"python-docx": {{check: `assert text and Document('output.docx').tables[0].cell(1, 1).text == 'Updated'`}},
 	"python-pptx": {{check: `
 shapes = Presentation('deck.pptx').slides[0].shapes
 assert shapes.title.text and any(s.has_chart for s in shapes) and any(hasattr(s, 'image') for s in shapes)`}},
 	"pypdf-merge-pdf": {{check: `
 from pypdf import PdfReader
-texts = [[p.extract_text() for p in PdfReader(name).pages] for name in ('merged.pdf', 'reordered.pdf')]
-assert len(texts[0]) == 2 and texts[1] == texts[0][::-1], texts`}},
+texts = [[p.extract_text().strip() for p in PdfReader(name).pages] for name in ('merged.pdf', 'reordered.pdf')]
+assert texts == [['part1.pdf', 'part2.pdf'], ['part2.pdf', 'part1.pdf']], texts`}},
 	"reportlab": {{check: `
 from pypdf import PdfReader
 assert 'Zurich' in PdfReader('report.pdf').pages[0].extract_text()
@@ -89,12 +97,26 @@ assert sorted({r['state'] for r in netstat}) == ['CLOSE_WAIT', 'ESTABLISHED', 'L
 		{check: `assert rcode == 'NOERROR' and names`},
 		{inputs: map[string]string{"answer.bin": "py12/dns_nxdomain.bin"}, check: `assert rcode == 'NXDOMAIN'`},
 	},
-	"asn1crypto-cert": {{check: `assert subject and issuer and not_before < not_after and len(spki_sha256) == 64`}},
+	"asn1crypto-cert": {
+		{check: `
+assert pem.detect(Path('cert.pem').read_bytes())
+assert subject and issuer and not_before < not_after and len(spki_sha256) == 64`},
+		{inputs: map[string]string{"cert.pem": "py12/leaf.der"}, check: `
+assert not pem.detect(Path('cert.pem').read_bytes())
+assert subject and issuer and not_before < not_after and len(spki_sha256) == 64`},
+	},
 	"har-timing-json": {{check: `
 assert redirects == [(302, 'https://127.0.0.1:9/start', 'https://127.0.0.1:9/final')], redirects
 assert totals == [51.0, 166.0, 311.0], totals`}},
-	"rotated-compressed-logs": {{check: `assert sorted(logs) == ['app.log.1.gz', 'app.log.2.bz2'] and all(data for data, _ in logs.values()), logs`}},
-	"numpy-numeric":           {{check: `assert np.allclose(residual, 0)`}},
+	"rotated-compressed-logs": {
+		{check: `
+assert sorted(logs) == ['app.log.1.gz', 'app.log.2.bz2'], logs
+assert all(data and not truncated for data, truncated in logs.values()), logs`},
+		{inputs: map[string]string{"app.log.1.gz": "py12/expand_bomb.log.gz"}, check: `
+data, truncated = logs['app.log.1.gz']
+assert (len(data), truncated) == (65536, True), (len(data), truncated)`},
+	},
+	"numpy-numeric": {{check: `assert np.allclose(residual, 0)`}},
 }
 
 // Every example the pack declares is offered by the installed image and runs
