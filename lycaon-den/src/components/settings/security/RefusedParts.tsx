@@ -1,6 +1,6 @@
 import { For, Show } from "solid-js";
 
-export type RefusedPart = { label: string; reason: string; detail?: string; code?: string };
+type RefusedPart = { label: string; reason: string; detail?: string; code?: string };
 
 type Props = { testId: string; heading: string; hint: string; parts: RefusedPart[] };
 
