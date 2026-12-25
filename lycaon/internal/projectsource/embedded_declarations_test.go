@@ -19,7 +19,7 @@ import (
 var scriptHosts = map[string]struct{ file, undeclared, format string }{
 	"html":   {"a.html", "a.js", "<h1>Title</h1>\n<p>function guessed() {}</p>\n<script%s>%s</script>\n"},
 	"vue":    {"A.vue", "a.js", "<template><p>function guessed() {}</p></template>\n<script%s>%s</script>\n"},
-	"svelte": {"A.svelte", "a.js", "{#snippet row()}<p>function guessed() {}</p>{/snippet}\n<script%s>%s</script>\n"},
+	"svelte": {"A.svelte", "a.js", "{#snippet row()}<p>const guessed = 1</p>{/snippet}\n<script%s>%s</script>\n"},
 	"astro":  {"a.astro", "a.ts", "<p>function guessed() {}</p>\n<script%s>%s</script>\n"},
 }
 
