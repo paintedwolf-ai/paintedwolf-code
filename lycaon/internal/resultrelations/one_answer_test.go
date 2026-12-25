@@ -171,18 +171,20 @@ func TestAFolderAnotherResultReplacesOrdersThem(t *testing.T) {
 	write(t, h.edit(t, w, "root-a", "made"), "a file\n")
 	h.finish(t, w)
 	replaces := h.handle(t, w)
-	other := map[string]string{fills: replaces, replaces: fills}
+	other := map[string]string{"fills": replaces, "replaces": fills}
 	tasks, err := h.services.Tasks.ListBySession(t.Context(), "", coordinator)
 	testutil.FailErr(t, "list tasks", err)
-	for _, files := range []promotionstate.JudgedFiles{promotionstate.SharedFiles, promotionstate.AllFiles} {
+	for judged, files := range map[string]promotionstate.JudgedFiles{"shared files": promotionstate.SharedFiles, "all files": promotionstate.AllFiles} {
 		plan := h.promotion.MergePlan(files)(t.Context(), coordinator, tasks)
 		if plan == nil || len(plan.Entries) != 2 {
 			t.Fatalf("planned %+v", plan)
 		}
 		for _, entry := range plan.Entries {
-			if entry.PromoteOrder != api.WorkerPromoteOrderCleanIfFirst || !slices.Equal(entry.BlockedBy, []string{other[entry.OverlayID]}) {
-				t.Errorf("with %v judged, %+v does not say that it lands only first", files, entry)
-			}
+			t.Run(judged+"/"+entry.Worker, func(t *testing.T) {
+				if entry.PromoteOrder != api.WorkerPromoteOrderCleanIfFirst || !slices.Equal(entry.BlockedBy, []string{other[entry.Worker]}) {
+					t.Errorf("%+v does not say that it lands only first", entry)
+				}
+			})
 		}
 	}
 }
