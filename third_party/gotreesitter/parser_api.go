@@ -625,7 +625,7 @@ func (p *Parser) newDFAReparseTokenSource(source []byte) TokenSource {
 		return nil
 	}
 	lexer := NewLexer(p.language.LexStates, source)
-	return newDFATokenSourceDirectWithCRecovery(lexer, p.language, p.lookupActionIndexFunc(), p.hasKeywordState, p.externalValidByState, p.externalValidMaskByState, p.errorCostCompetitionEnabled())
+	return p.countingTokenSource(newDFATokenSourceDirectWithCRecovery(lexer, p.language, p.lookupActionIndexFunc(), p.hasKeywordState, p.externalValidByState, p.externalValidMaskByState, p.errorCostCompetitionEnabled()))
 }
 
 // acquireParserDFATokenSource returns a pooled dfaTokenSource wired to p's
@@ -637,7 +637,12 @@ func (p *Parser) acquireParserDFATokenSource(source []byte) *dfaTokenSource {
 	if p == nil || p.language == nil || len(p.language.LexStates) == 0 {
 		return nil
 	}
-	return acquireDFATokenSourceReusingLexer(source, p.language, p.lookupActionIndexFunc(), p.hasKeywordState, p.externalValidByState, p.externalValidMaskByState, p.errorCostCompetitionEnabled())
+	return p.countingTokenSource(acquireDFATokenSourceReusingLexer(source, p.language, p.lookupActionIndexFunc(), p.hasKeywordState, p.externalValidByState, p.externalValidMaskByState, p.errorCostCompetitionEnabled()))
+}
+
+func (p *Parser) countingTokenSource(ts *dfaTokenSource) *dfaTokenSource {
+	ts.lexer.work, ts.lexer.runs = &p.work, &ts.lexerRuns
+	return ts
 }
 
 // acquireParserDFATokenSourceWithErrorRuns is acquireParserDFATokenSource
@@ -656,7 +661,7 @@ func (p *Parser) acquireParserDFATokenSourceWithErrorRuns(source []byte, forceEr
 	if p == nil || p.language == nil || len(p.language.LexStates) == 0 {
 		return nil
 	}
-	return acquireDFATokenSourceReusingLexer(source, p.language, p.lookupActionIndexFunc(), p.hasKeywordState, p.externalValidByState, p.externalValidMaskByState, p.errorCostCompetitionEnabled() || forceErrorRuns)
+	return p.countingTokenSource(acquireDFATokenSourceReusingLexer(source, p.language, p.lookupActionIndexFunc(), p.hasKeywordState, p.externalValidByState, p.externalValidMaskByState, p.errorCostCompetitionEnabled() || forceErrorRuns))
 }
 
 func (p *Parser) tokenSourceReparseFactory(ts TokenSource) TokenSourceFactory {

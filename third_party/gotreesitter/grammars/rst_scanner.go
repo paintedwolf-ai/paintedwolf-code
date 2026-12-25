@@ -459,6 +459,15 @@ func (r *rstCtx) skip() {
 	r.lookahead = r.lexer.Lookahead()
 }
 
+func (r *rstCtx) skipBlankLines() int {
+	lines := r.lexer.SkipBlankLines(true)
+	if lines > 0 {
+		r.previous = rstCharNewline
+		r.lookahead = r.lexer.Lookahead()
+	}
+	return lines
+}
+
 func (r *rstCtx) valid(tok int) bool {
 	return tok >= 0 && tok < len(r.validSymbols) && r.validSymbols[tok]
 }
@@ -631,7 +640,7 @@ func (RstExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, v
 func (r *rstCtx) parseIndent() bool {
 	r.markEnd()
 	indent := 0
-	newlines := 0
+	newlines := r.skipBlankLines()
 	for {
 		switch r.lookahead {
 		case rstCharSpace, rstCharVertTab, rstCharFormFeed, rstCharNBSP:

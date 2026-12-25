@@ -102,9 +102,52 @@ type Lexer struct {
 	// before.
 	errorModeRetry bool
 
-	// Set by scan on failure: whether a scan from the same state fails again at
-	// every place before failTokenStartPos.
-	failRepeats bool
+	work *parseWork // nil where nothing counts
+	runs *lexRuns   // nil where each token starts without a memory
+}
+
+// lexRun is a stretch of text in which one state only leads back to itself. A
+// scan that is in that state inside the stretch goes on at its end. Damaged
+// text starts a scan at each of its runes, and each could read the rest again.
+type lexRun struct {
+	state int32 // the state plus one, so that the zero value is no run
+	start int
+	end   includedLexerCursor
+	skips bool // the state skips what it reads
+}
+
+// lexRuns holds the last long runs that the scans of one text found.
+type lexRuns struct {
+	known [4]lexRun
+	next  int
+}
+
+// Shorter runs are read again sooner than they are found.
+const minLexRun = 32
+
+func (r *lexRuns) at(state int32, pos int) *lexRun {
+	for i := range r.known {
+		if k := &r.known[i]; k.state == state+1 && pos >= k.start && pos < k.end.pos {
+			return k
+		}
+	}
+	return nil
+}
+
+// openLexRun is the run that a scan is reading.
+type openLexRun struct {
+	start int
+	loops bool
+	skips bool
+}
+
+// leave ends run where the scan stops following the same transition of state.
+func (r *lexRuns) leave(run *openLexRun, state int32, at includedLexerCursor) {
+	if run.loops && at.pos-run.start >= minLexRun {
+		r.known[r.next] = lexRun{state: state + 1, start: run.start, end: at, skips: run.skips}
+		r.next = (r.next + 1) % len(r.known)
+	}
+	run.loops = false
 }
 
 // NewLexer creates a new Lexer that will tokenize source using the given
@@ -149,9 +192,13 @@ func (l *Lexer) nextWithFrontier(startState uint32, emitErrorRuns bool, lookahea
 	callStartPos, callStartRow, callStartCol := l.pos, l.row, l.col
 	callStartRangeIdx := l.includedRangeIdx
 	skippedPrefix := false
+	runs := l.runs
+	if runs == nil {
+		runs = &lexRuns{}
+	}
 	for {
 		// EOF check.
-		if l.atLogicalEOF() {
+		if l.atLogicalEOF() || l.work.stopped() {
 			lookaheadEndByte = maxUint32(lookaheadEndByte, l.lookaheadEndByteAt(l.pos, false))
 			return Token{
 				StartByte:             uint32(l.pos),
@@ -166,7 +213,7 @@ func (l *Lexer) nextWithFrontier(startState uint32, emitErrorRuns bool, lookahea
 		tokenStartRow := l.row
 		tokenStartCol := l.col
 
-		tok, ok := l.scan(startState, tokenStartPos, tokenStartRow, tokenStartCol)
+		tok, ok := l.scanKnowing(runs, startState, tokenStartPos, tokenStartRow, tokenStartCol)
 		lookaheadEndByte = maxUint32(lookaheadEndByte, tok.lexerLookaheadEndByte)
 		if ok {
 			if tok.Symbol == 0 {
@@ -201,15 +248,11 @@ func (l *Lexer) nextWithFrontier(startState uint32, emitErrorRuns bool, lookahea
 			l.includedRangeIdx = callStartRangeIdx
 			return l.nextWithFrontier(l.errorRunLexState, true, lookaheadEndByte)
 		}
-		if emitErrorRuns && l.hasErrorRunLexState && !l.canLexAt(l.errorRunLexState, tokenStartPos, tokenStartRow, tokenStartCol, &lookaheadEndByte) {
+		if emitErrorRuns && l.hasErrorRunLexState && !l.canLexAt(l.errorRunLexState, tokenStartPos, tokenStartRow, tokenStartCol, &lookaheadEndByte, runs) {
 			return l.errorRunToken(&lookaheadEndByte)
 		}
-		// No accepting state was found. Skip as error recovery.
-		if emitErrorRuns && l.hasErrorRunLexState {
-			l.skipOneRune()
-		} else {
-			l.skipFailedScan()
-		}
+		// No accepting state was found. Skip one rune as error recovery.
+		l.skipOneRune()
 	}
 }
 
@@ -223,10 +266,10 @@ func (l *Lexer) skipLeadingBOM() {
 
 // canLexAt reports whether the DFA can lex a token (or whitespace skip)
 // starting at the given position, without moving the lexer.
-func (l *Lexer) canLexAt(lexState uint32, pos int, row, col uint32, frontier *uint32) bool {
+func (l *Lexer) canLexAt(lexState uint32, pos int, row, col uint32, frontier *uint32, runs *lexRuns) bool {
 	savedPos, savedRow, savedCol := l.pos, l.row, l.col
 	savedRangeIdx := l.includedRangeIdx
-	tok, ok := l.scan(lexState, pos, row, col)
+	tok, ok := l.scanKnowing(runs, lexState, pos, row, col)
 	if frontier != nil {
 		*frontier = maxUint32(*frontier, tok.lexerLookaheadEndByte)
 	}
@@ -266,11 +309,15 @@ func (l *Lexer) errorRunToken(frontier *uint32) Token {
 	startPos, startRow, startCol := l.pos, l.row, l.col
 
 	l.skipOneRune()
-	for !l.atLogicalEOF() {
-		if l.canLexAt(l.errorRunLexState, l.pos, l.row, l.col, frontier) {
+	runs := l.runs
+	if runs == nil {
+		runs = &lexRuns{}
+	}
+	for !l.atLogicalEOF() && !l.work.stopped() {
+		if l.canLexAt(l.errorRunLexState, l.pos, l.row, l.col, frontier, runs) {
 			break
 		}
-		l.skipFailedScan()
+		l.skipOneRune()
 	}
 	if frontier != nil {
 		*frontier = maxUint32(*frontier, l.lookaheadEndByteAt(l.pos, false))
@@ -290,16 +337,20 @@ func (l *Lexer) errorRunToken(frontier *uint32) Token {
 // a token and true if an accepting state was reached, or false if not.
 // On a skip (whitespace) match, it returns a zero-Symbol token and true.
 func (l *Lexer) scan(startState uint32, startPos int, startRow, startCol uint32) (Token, bool) {
-	if len(l.includedRanges) != 0 {
-		return l.scanIncluded(startState, startPos, startRow, startCol)
-	}
-	return l.scanContiguous(startState, startPos, startRow, startCol)
+	return l.scanKnowing(nil, startState, startPos, startRow, startCol)
 }
 
-func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startCol uint32) (Token, bool) {
+// scanKnowing is scan with the runs that earlier scans of the same text found.
+func (l *Lexer) scanKnowing(runs *lexRuns, startState uint32, startPos int, startRow, startCol uint32) (Token, bool) {
+	if len(l.includedRanges) != 0 {
+		return l.scanIncluded(runs, startState, startPos, startRow, startCol)
+	}
+	return l.scanContiguous(runs, startState, startPos, startRow, startCol)
+}
+
+func (l *Lexer) scanContiguous(runs *lexRuns, startState uint32, startPos int, startRow, startCol uint32) (Token, bool) {
 	// work-count-assembly: raw main-lexer invocation seam
 	workCountRecordRawMainLexerInvocation()
-	l.failRepeats = false
 	curState := int32(startState)
 	if curState < 0 || int(curState) >= len(l.states) {
 		return Token{}, false
@@ -312,7 +363,9 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
 	tokenStartRow := startRow
 	tokenStartCol := startCol
 	skippedPrefix := false
-	repeats := true
+	var run openLexRun
+	entered := runs != nil
+	jumped := 0
 
 	// Track the last accepting state.
 	acceptPos := -1
@@ -330,6 +383,17 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
 	for {
 		if curState < 0 || int(curState) >= len(l.states) {
 			break
+		}
+		if entered {
+			if known := runs.at(curState, scanPos); known != nil {
+				jumped += known.end.pos - scanPos
+				scanPos, scanRow, scanCol = known.end.pos, known.end.row, known.end.col
+				if known.skips {
+					skippedPrefix = true
+					tokenStartPos, tokenStartRow, tokenStartCol = scanPos, scanRow, scanCol
+					acceptPos, acceptSymbol, acceptSkip = -1, 0, false
+				}
+			}
 		}
 		st := &l.states[int(curState)]
 
@@ -356,6 +420,9 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
 		}
 
 		if scanPos >= len(l.source) {
+			if runs != nil {
+				runs.leave(&run, curState, includedLexerCursor{pos: scanPos, row: scanRow, col: scanCol})
+			}
 			if st.EOF >= 0 && eofHops <= len(l.states) {
 				curState = int32(st.EOF)
 				eofHops++
@@ -399,6 +466,13 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
 			nextState = int32(st.Default)
 			skipTransition = false
 		}
+		if runs != nil {
+			entered = nextState != curState
+			if entered || !run.loops || run.skips != skipTransition {
+				runs.leave(&run, curState, includedLexerCursor{pos: scanPos, row: scanRow, col: scanCol})
+				run = openLexRun{start: scanPos, loops: !entered, skips: skipTransition}
+			}
+		}
 		if nextState < 0 {
 			break
 		}
@@ -413,8 +487,6 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
 
 		if skipTransition {
 			// tree-sitter SKIP(state) consumes and resets token start.
-			repeats = repeats && tokenStartPos == scanPos-size &&
-				(curState == int32(startState) || l.skipTarget(int32(startState), r) == nextState)
 			skippedPrefix = true
 			tokenStartPos = scanPos
 			tokenStartRow = scanRow
@@ -452,6 +524,7 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
 		acceptSkip = true
 	}
 
+	l.work.add(scanPos - startPos - jumped + 1)
 	lookaheadEndByte := l.lookaheadEndByteAt(scanPos, true)
 	if lookaheadEndByte < uint32(maxInt(acceptPos, 0)) {
 		lookaheadEndByte = uint32(maxInt(acceptPos, 0))
@@ -462,7 +535,6 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
 		l.failTokenStartRow = tokenStartRow
 		l.failTokenStartCol = tokenStartCol
 		l.failTokenStartRangeIdx = 0
-		l.failRepeats = repeats
 		return Token{lexerLookaheadEndByte: lookaheadEndByte}, false
 	}
 
@@ -537,37 +609,6 @@ func (l *Lexer) lookaheadEndByteAt(pos int, inspectInvalid bool) uint32 {
 		return ^uint32(0)
 	}
 	return uint32(frontier)
-}
-
-// skipFailedScan moves on to the next place where the scan that just failed
-// can end differently, which is at least one rune further.
-func (l *Lexer) skipFailedScan() {
-	if !l.failRepeats || l.failTokenStartPos <= l.pos {
-		l.skipOneRune()
-		return
-	}
-	l.pos, l.row, l.col = l.failTokenStartPos, l.failTokenStartRow, l.failTokenStartCol
-	l.includedRangeIdx = l.failTokenStartRangeIdx
-}
-
-// skipTarget returns the state that a skip transition of state leads to for r,
-// or -1 where r is not skipped.
-func (l *Lexer) skipTarget(state int32, r rune) int32 {
-	if r < utf8.RuneSelf && l.asciiTable != nil && int(state) < len(l.asciiTable) {
-		if v := l.asciiTable[state][r]; v != lexAsciiNoMatch && v&lexAsciiSkipBit != 0 {
-			return v & ^lexAsciiSkipBit
-		}
-		return -1
-	}
-	for _, tr := range l.states[state].Transitions {
-		if r >= tr.Lo && r <= tr.Hi {
-			if tr.Skip {
-				return int32(tr.NextState)
-			}
-			return -1
-		}
-	}
-	return -1
 }
 
 // skipOneRune advances the lexer position by one rune, updating row/column.

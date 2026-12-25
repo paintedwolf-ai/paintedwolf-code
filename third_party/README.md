@@ -37,11 +37,22 @@ TypeScript and TSX finalization stays inside the active parse whenever a timeout
 or cancellation flag is set. The upstream lazy finalizer creates a new parser
 without those limits, so deferring it would escape the caller's budget.
 
-A failed scan skips what every scan from the same state would fail on again.
-Upstream moves one character and scans once more, so damaged text followed by
-many blank lines takes time that grows with the square of its length and runs
-far past the parse timeout. The tokens stay the same; `lexer_test.go` compares
-both ways.
+The work of a parse follows the length of its text, also where the text is
+damaged and followed by many blank lines. Upstream reads the same run of text
+again for each token that starts in it, walks a nested list again at each of its
+levels, and cuts a damaged end from the whole stack at each entry. The copy does
+each of these once, and the tokens and trees stay the same. Scanners of
+languages use `SkipBlanks`, `SkipBlankLines` and `AdvanceUntilAny` for this.
+
+A parse counts what it reads (`parse_work.go`) and asks its limits by that
+amount, also inside a scanner or a reduction, because one step can read much of
+the text. A scanner of a stopped parse sees the end of the text.
+`text_work_test.go` in `lycaon/internal/syntaxhealth/` holds every grammar to this.
+
+The `parser` CI lane runs the tests of the root package. Tests that need
+upstream's repository are not in the copy: the inventory and lifecycle of its
+route campaign, and the witnesses kept in its C comparison harness.
+`compat_ownership_test.go` leaves out evidence that names files of that harness.
 
 `ImportRef` names its kind with a type, and the generated language data also holds
 the extensions of prose languages. `cmd/ts2go` checks the bounds of the tables

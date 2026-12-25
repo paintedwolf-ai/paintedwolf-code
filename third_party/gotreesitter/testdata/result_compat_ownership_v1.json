@@ -2099,7 +2099,8 @@
         "normalizePowerShellProgramShape",
         "normalizePowerShellErrorProgramRoot",
         "normalizePowerShellPathCommandNameVariables",
-        "normalizePowerShellEnumStatementKeywordSpans"
+        "normalizePowerShellEnumStatementKeywordSpans",
+        "normalizePowerShellCommentOnlyProgram"
       ],
       "files": [
         "parser_result_powershell.go"
