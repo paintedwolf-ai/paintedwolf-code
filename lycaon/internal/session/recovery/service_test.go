@@ -78,7 +78,7 @@ func TestRecordedIdleDispositionOverridesTerminalSubmissionReceipts(t *testing.T
 				},
 			},
 			stubTranscript{messages: history},
-			stubSubmissions{receipts: []store.PromptSubmission{{InputJSON: `{"text":"Review main.go"}`}}},
+			stubSubmissions{receipts: []store.PromptSubmission{{InputJSON: `{"turn_kind":"user","text":"Review main.go"}`}}},
 		)
 		_, err := svc.Prepare(t.Context(), chatID, in)
 		var stale *StaleError
@@ -96,7 +96,7 @@ func TestRecordedIdleDispositionOverridesTerminalSubmissionReceipts(t *testing.T
 				},
 			},
 			stubTranscript{messages: history},
-			stubSubmissions{receipts: []store.PromptSubmission{{InputJSON: `{"text":"Review main.go"}`}}},
+			stubSubmissions{receipts: []store.PromptSubmission{{InputJSON: `{"turn_kind":"user","text":"Review main.go"}`}}},
 		)
 		prepared, err := svc.Prepare(t.Context(), chatID, in)
 		if err != nil {
@@ -116,7 +116,7 @@ func TestRecordedIdleDispositionOverridesTerminalSubmissionReceipts(t *testing.T
 				},
 			},
 			stubTranscript{messages: history},
-			stubSubmissions{receipts: []store.PromptSubmission{{InputJSON: `{"text":"Review main.go"}`}}},
+			stubSubmissions{receipts: []store.PromptSubmission{{InputJSON: `{"turn_kind":"user","text":"Review main.go"}`}}},
 		)
 		_, err := svc.Prepare(t.Context(), chatID, in)
 		var stale *StaleError
