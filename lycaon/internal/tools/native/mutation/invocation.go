@@ -217,11 +217,11 @@ func (inv *invocation) outcome(err error) (toolcontract.ProducerResult, error) {
 		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: certainty}, err
 	}
 	if reject := toolrejection.AsToolReject(err); reject != nil {
-		if reject.Data == nil {
-			reject.Data = map[string]any{}
-		}
 		if reject.Data["command"] == nil {
-			reject.Data["command"] = inv.name()
+			if amendedReject, amended := toolrejection.Amend(err); amendedReject != nil {
+				amendedReject.Data["command"] = inv.name()
+				reject, err = amendedReject, amended
+			}
 		}
 		_, _ = fmt.Fprintf(inv.stderr, "%s: %s [%s]\n", inv.name(), reject.Error(), reject.Code)
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: reject.Code, EffectCertainty: certainty}, err

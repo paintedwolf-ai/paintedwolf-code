@@ -230,8 +230,11 @@ func killOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) Na
 		return func(ctx context.Context, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			for _, handle := range targets {
 				if err := jobs.Signal(ctx, handle, signal); err != nil {
-					if reject := toolrejection.AsToolReject(err); reject != nil && reject.Data != nil {
-						reject.Data["command"] = "kill"
+					if orig := toolrejection.AsToolReject(err); orig != nil && orig.Data != nil {
+						if reject, amended := toolrejection.Amend(err); reject != nil {
+							reject.Data["command"] = "kill"
+							err = amended
+						}
 					}
 					return ownerFailure(err), err
 				}
@@ -259,11 +262,11 @@ func readFailure(err error) toolcontract.ProducerResult {
 func argvRejection(spec toolcontract.CommandSpecification, cause error) error {
 	cause = tools.CommandResourceRejection(cause)
 	if owner := toolrejection.AsToolReject(cause); owner != nil && programResourceRefusal(owner) {
-		if owner.Data == nil {
-			owner.Data = map[string]any{}
-		}
 		if _, ok := owner.Data["command"]; !ok {
-			owner.Data["command"] = spec.Name
+			if amendedOwner, amended := toolrejection.Amend(cause); amendedOwner != nil {
+				amendedOwner.Data["command"] = spec.Name
+				cause = amended
+			}
 		}
 		return cause
 	}

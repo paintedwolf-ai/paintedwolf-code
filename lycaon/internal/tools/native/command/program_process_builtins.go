@@ -383,8 +383,11 @@ func pkillOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) N
 						continue
 					}
 					if err != nil && !errors.Is(err, errDescendantGone) {
-						if reject := toolrejection.AsToolReject(err); reject != nil && reject.Data != nil {
-							reject.Data["command"] = "pkill"
+						if orig := toolrejection.AsToolReject(err); orig != nil && orig.Data != nil {
+							if reject, amended := toolrejection.Amend(err); reject != nil {
+								reject.Data["command"] = "pkill"
+								err = amended
+							}
 						}
 						return ownerFailure(err), err
 					}
@@ -395,8 +398,11 @@ func pkillOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) N
 					ref = m.id
 				}
 				if err := jobs.Signal(ctx, ref, signal); err != nil {
-					if reject := toolrejection.AsToolReject(err); reject != nil && reject.Data != nil {
-						reject.Data["command"] = "pkill"
+					if orig := toolrejection.AsToolReject(err); orig != nil && orig.Data != nil {
+						if reject, amended := toolrejection.Amend(err); reject != nil {
+							reject.Data["command"] = "pkill"
+							err = amended
+						}
 					}
 					return ownerFailure(err), err
 				}

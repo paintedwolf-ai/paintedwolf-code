@@ -75,10 +75,15 @@ func Scan(prog *ssa.Program, reject *types.Named, modulePrefix string) []Write {
 	for _, fn := range functions {
 		changes = append(changes, t.changes(fn, written)...)
 	}
-	for _, c := range changes {
-		t.ask(c.target, c.aspect, c.at)
+	for {
+		for _, c := range changes {
+			t.ask(c.target, c.aspect, c.at)
+		}
+		if !t.changed {
+			break
+		}
+		t.settle()
 	}
-	t.settle()
 	found := map[Write]bool{}
 	for _, c := range changes {
 		for o := range t.ask(c.target, c.aspect, c.at) {
