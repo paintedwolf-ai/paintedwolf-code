@@ -161,6 +161,33 @@ func verifyReopenedStagedRecovery(t *testing.T, ctx context.Context, storeDir, w
 	return callsAfterSettle, competing.Generation, settledView.Continuation
 }
 
+func recallCompactedRecord(t *testing.T, h *Harness, ownerCtx context.Context, sess *wire.Session, workspace string, throughOrd int64, messageID, wantHandle string) recall.HistoryEntry {
+	t.Helper()
+	rawRecall, err := h.ToolRegistry.Run(
+		ownerCtx,
+		recall.ToolName,
+		map[string]any{
+			"history": map[string]any{
+				"through_ord": throughOrd,
+				"message_id":  messageID,
+				"format":      "record",
+			},
+		},
+		h.CoordinatorToolContext(t, ownerCtx, sess, workspace),
+	)
+	testutil.FailErr(t, "recall compacted source", err)
+	var recalled recall.Result
+	testutil.FailErr(t, "decode recall result", json.Unmarshal([]byte(rawRecall), &recalled))
+	if recalled.Resolution != recall.ResolutionMatched || recalled.History == nil || len(recalled.History.Entries) != 1 {
+		t.Fatalf("recall did not match compacted source %s: %+v", messageID, recalled)
+	}
+	entry := recalled.History.Entries[0]
+	if entry.MessageID != messageID || !slices.Contains(entry.Handles, wantHandle) {
+		t.Fatalf("recall entry mismatch for %s (%s): got id=%q handles=%v", messageID, wantHandle, entry.MessageID, entry.Handles)
+	}
+	return entry
+}
+
 func verifyRecalledRetainedSource(t *testing.T, h *Harness, ownerCtx context.Context, sess *wire.Session, workspace string, cont *messageview.Continuation) {
 	t.Helper()
 	var retained *messageview.ContinuationSource
@@ -174,31 +201,10 @@ func verifyRecalledRetainedSource(t *testing.T, h *Harness, ownerCtx context.Con
 	if retained == nil {
 		t.Fatal("settled continuation missing retained tool source with evidence handles")
 	}
-	rawRecall, err := h.ToolRegistry.Run(
-		ownerCtx,
-		recall.ToolName,
-		map[string]any{
-			"history": map[string]any{
-				"through_ord": cont.ThroughOrd,
-				"message_id":  retained.MessageID,
-				"format":      "record",
-			},
-		},
-		h.CoordinatorToolContext(t, ownerCtx, sess, workspace),
-	)
-	testutil.FailErr(t, "recall retained evidence after reopen", err)
-	var recalled recall.Result
-	testutil.FailErr(t, "decode recall result", json.Unmarshal([]byte(rawRecall), &recalled))
-	if recalled.Resolution != recall.ResolutionMatched || recalled.History == nil || len(recalled.History.Entries) != 1 ||
-		!slices.Contains(recalled.History.Entries[0].Handles, retained.Handles[0]) {
-		t.Fatalf("recall did not recover retained evidence for %s: %+v", retained.MessageID, recalled)
-	}
+	recallCompactedRecord(t, h, ownerCtx, sess, workspace, cont.ThroughOrd, retained.MessageID, retained.Handles[0])
 }
 
-// verifyDerivedRecentSeededSourceRecall derives the newest seeded tool record
-// at or below the proven summarized boundary from canonical storage
-// independently of continuation source survival, requires its exact ID and
-// handle in the bounded continuation, and verifies recall recovers its body.
+// Select the recall target from canonical storage so survival in Sources is verified independently.
 func verifyDerivedRecentSeededSourceRecall(t *testing.T, h *Harness, ownerCtx context.Context, sess *wire.Session, workspace string, cont *messageview.Continuation) {
 	t.Helper()
 	canonical, err := h.Store.Transcript.GetMessages(ownerCtx, sess.ID)
@@ -227,28 +233,10 @@ func verifyDerivedRecentSeededSourceRecall(t *testing.T, h *Harness, ownerCtx co
 		t.Fatalf("durable continuation missing derived recent summarized source %s (%s) at ord %d (SummaryThroughOrd=%d)",
 			target.ID, wantHandle, target.Ord, cont.SummaryThroughOrd)
 	}
-	rawRecall, err := h.ToolRegistry.Run(
-		ownerCtx,
-		recall.ToolName,
-		map[string]any{
-			"history": map[string]any{
-				"through_ord": cont.ThroughOrd,
-				"message_id":  target.ID,
-				"format":      "record",
-			},
-		},
-		h.CoordinatorToolContext(t, ownerCtx, sess, workspace),
-	)
-	testutil.FailErr(t, "recall derived recent compacted source", err)
-	var recalled recall.Result
-	testutil.FailErr(t, "decode recall result", json.Unmarshal([]byte(rawRecall), &recalled))
-	wantPrefix := target.ToolResult.Content
-	if idx := strings.Index(wantPrefix, ":"); idx > 0 {
-		wantPrefix = wantPrefix[:idx+1]
-	}
-	if recalled.Resolution != recall.ResolutionMatched || recalled.History == nil || len(recalled.History.Entries) != 1 ||
-		!strings.Contains(recalled.History.Entries[0].Content, wantPrefix) {
-		t.Fatalf("recall did not recover underlying evidence for %s (want prefix %q): %+v", target.ID, wantPrefix, recalled)
+	entry := recallCompactedRecord(t, h, ownerCtx, sess, workspace, cont.ThroughOrd, target.ID, wantHandle)
+	if !strings.Contains(entry.Content, target.ToolResult.Content) {
+		t.Fatalf("recall did not recover fixture body for %s (entry runes=%d, body len=%d)",
+			target.ID, entry.Runes, len(target.ToolResult.Content))
 	}
 }
 
