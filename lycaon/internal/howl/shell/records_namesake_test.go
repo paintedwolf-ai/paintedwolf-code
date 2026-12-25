@@ -109,13 +109,19 @@ func TestAnUncreditedReadNamesTheDatabaseThatServedIt(t *testing.T) {
 		_, _, err := runSQL(t, folder, nil, "create", "root.db", "CREATE TABLE notes(n)")
 		testutil.FailErr(t, "create "+folder.rootID, err)
 	}
+	// SQLite connects a stored database's relation on its first use, so whether
+	// both folders serve it depends on the statements before.
 	const attachPeer = "ATTACH 'peer.db' AS peer; "
+	const bothUsed = attachPeer + "SELECT count(*) FROM main.source_changes; SELECT count(*) FROM peer.source_changes; "
 	for _, c := range []struct{ name, first, attach, table, column, want string }{
 		{"one folder", "root.db", "", "source_changes", "path", "root-A"},
 		{"one folder, named", "root.db", "", "main.source_changes", "path", "root-A"},
 		{"both serve it", "root.db", attachPeer, "source_changes", "path", "root-A"},
 		{"both serve it, first named", "root.db", attachPeer, "main.source_changes", "path", "root-A"},
 		{"both serve it, second named", "root.db", attachPeer, "peer.source_changes", "path", "root-B"},
+		{"both used before", "root.db", bothUsed, "source_changes", "path", "root-A"},
+		{"both used before, first named", "root.db", bothUsed, "main.source_changes", "path", "root-A"},
+		{"both used before, second named", "root.db", bothUsed, "peer.source_changes", "path", "root-B"},
 		{"the first serves it", "root.db", attachRecords, "source_changes", "path", "root-A"},
 		{"the second serves it", "records.db", attachPeer, "source_changes", "path", "root-B"},
 		{"the second serves it, named", "records.db", attachPeer, "peer.source_changes", "path", "root-B"},
@@ -130,10 +136,10 @@ func TestAnUncreditedReadNamesTheDatabaseThatServedIt(t *testing.T) {
 			res, _, err := runSQL(t, b, nil, c.name+read, c.first, c.attach+"SELECT "+read+" FROM "+c.table)
 			testutil.FailErr(t, c.name, err)
 			var got []string
-			for _, uncredited := range res.UncreditedRecordReads {
+			for _, uncredited := range res.UncreditedRecordReads[strings.Count(c.attach, "SELECT"):] {
 				got = append(got, uncredited.Root)
 			}
-			if strings.Join(got, ",") != c.want || c.want != "" && len(got) != 1 {
+			if strings.Join(got, ",") != c.want || (c.want != "") != (len(got) == 1) {
 				t.Errorf("%s, %s: folders %q, want %q", c.name, read, got, c.want)
 			}
 		}
