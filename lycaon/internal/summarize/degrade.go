@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
-
-	"github.com/lycaon/lycaon/internal/fileoutline"
 )
 
 const (
@@ -197,7 +195,11 @@ func isSimpleIdent(s string) bool {
 }
 
 func identityLine(id PackIdentity) string {
-	return fmt.Sprintf("%s %s %d %s %s %s", id.Path, id.Kind, id.LineCount, id.ParseHealth, id.Language, id.OutlineSource) + fileoutline.ReadInPart(id.FaultLine)
+	line := fmt.Sprintf("%s %s %d %s %s %s", id.Path, id.Kind, id.LineCount, id.ParseHealth, id.Language, id.OutlineSource)
+	if partial := id.Partial(); partial != "" {
+		return line + " " + partial
+	}
+	return line
 }
 
 func neighborLine(n PackNeighbor) string {

@@ -71,7 +71,7 @@ func assembleContextPackBudget(ctx context.Context, rr decide.Reranker, task str
 		id := PackIdentity{
 			Path: d.RelPath, Kind: d.FileKind, LineCount: d.LineCount, ParseHealth: d.ParseHealth,
 			ContentHash: d.ContentHash, Language: d.Language, OutlineSource: d.OutlineSource,
-			Parses: d.Parses, Errors: d.Errors, ErrorKind: d.ErrorKind, FaultLine: d.FaultLine, LogDigest: d.LogDigest, ImportPath: d.ImportPath,
+			Parses: d.Parses, Errors: d.Errors, ErrorKind: d.ErrorKind, FaultLine: d.FaultLine, ReadInPieces: d.ReadInPieces, LogDigest: d.LogDigest, ImportPath: d.ImportPath,
 		}
 		if id.Kind == "" {
 			id.Kind = StructureKindFile

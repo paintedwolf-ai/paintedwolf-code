@@ -208,7 +208,7 @@ func buildDefinitionPile(structure []StructureCandidate) []DefinitionItem {
 				FileKind: c.Kind, LineCount: c.LineCount, ParseHealth: health,
 				Head: c.Head, StartLine: c.StartLine, ContentHash: c.ContentHash,
 				Language: c.Language, OutlineSource: c.OutlineSource, Parses: c.Parses,
-				Errors: c.Errors, ErrorKind: c.ErrorKind, FaultLine: c.FaultLine, LogDigest: c.LogDigest, ImportPath: c.ImportPath,
+				Errors: c.Errors, ErrorKind: c.ErrorKind, FaultLine: c.FaultLine, ReadInPieces: c.ReadInPieces, LogDigest: c.LogDigest, ImportPath: c.ImportPath,
 				RootID: c.RootID, ScopeRel: c.ScopeRel,
 			})
 		}

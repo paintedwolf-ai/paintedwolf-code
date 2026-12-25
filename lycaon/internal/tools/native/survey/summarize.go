@@ -415,7 +415,7 @@ func packWire(pack summarize.ContextPack) summarizePack {
 			Path: id.Path, Kind: id.Kind, LineCount: id.LineCount,
 			Language:      id.Language,
 			OutlineSource: id.OutlineSource, ImportPath: id.ImportPath,
-			Partial:   fileoutline.ReadInPart(id.FaultLine),
+			Partial:   id.Partial(),
 			LogDigest: id.LogDigest,
 		})
 	}

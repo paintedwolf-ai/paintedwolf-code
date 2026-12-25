@@ -51,6 +51,8 @@ func (g *summarySources) markPartialStructure(abs string, sc *summarize.Structur
 	sc.Parses = nil
 	sc.Errors = nil
 	sc.ErrorKind = ""
+	sc.FaultLine = 0
+	sc.ReadInPieces = true
 }
 
 func (g *summarySources) recordSourceBytes(n int64) {

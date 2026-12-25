@@ -40,9 +40,16 @@ func correctedHTML(ctx context.Context, src []byte) []byte {
 // character reference. Any other stands for itself.
 func startsReference(text []byte) bool {
 	if len(text) > 2 && text[1] == '#' {
-		return text[2] == 'x' || text[2] == 'X' || '0' <= text[2] && text[2] <= '9'
+		if text[2] == 'x' || text[2] == 'X' {
+			return len(text) > 3 && isHexDigit(text[3])
+		}
+		return '0' <= text[2] && text[2] <= '9'
 	}
 	return len(text) > 1 && ('a' <= text[1]|0x20 && text[1]|0x20 <= 'z')
+}
+
+func isHexDigit(b byte) bool {
+	return '0' <= b && b <= '9' || 'a' <= b|0x20 && b|0x20 <= 'f'
 }
 
 // closedHTML is the length of the instruction, comment or raw element at the

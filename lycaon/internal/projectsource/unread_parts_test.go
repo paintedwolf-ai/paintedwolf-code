@@ -101,7 +101,8 @@ func TestWholeFilesAreNotNamed(t *testing.T) {
 		},
 		"Dockerfile": {"FROM alpine:3.20\nRUN echo hello"},
 		"a.html": {
-			"<p>A &<b>x</b> && 1&2 &# &amp;&#38; &</p>",
+			"<p>A &<b>x</b> && 1&2 &# &#xg &#x; &#X; &#x1f; &amp;&#38; &</p>",
+			"<p>&#x</p>",
 			"<h1>Tom & Jerry</h1>\n<script>const a = 1 && 2</script>",
 			"<?xml version=\"1.0\"?>\n<!-- a <?b --><p>" + strings.Repeat("one & two ", 600) + "</p>",
 			"<script>const tag = \"<?\"</script>\n<a href=\"?a=1 & b\">x</a>\n<style>a::before { content: \"<?\" }</style>",
