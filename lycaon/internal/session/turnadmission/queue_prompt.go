@@ -59,22 +59,20 @@ func LogTurnFailure(ctx context.Context, sessionID string, err error) {
 }
 
 func (m *Service) RoundComplete(ctx context.Context, sessionID string) bool {
-	if m == nil {
-		return true
-	}
-	nudges, cycles := m.nudges, m.cycles
-	if nudges == nil || cycles == nil {
-		return true
-	}
-	if nudges.HasPendingLoopWakes(sessionID) && !m.Turns.HostTurnBlocked(ctx, sessionID) {
-		return false
-	}
-	return cycles.WorkerCycleIsIdle(ctx, sessionID)
+	return m.roundReady(ctx, sessionID, func(cycles Cycles) bool {
+		return cycles.WorkerCycleIsIdle(ctx, sessionID)
+	})
 }
 
 // RoundAdmitsResumedTurn reports whether an already-begun turn may run now
 // because the worker round is idle or waits on the coordinator to answer it.
 func (m *Service) RoundAdmitsResumedTurn(ctx context.Context, sessionID string) bool {
+	return m.roundReady(ctx, sessionID, func(cycles Cycles) bool {
+		return cycles.WorkerCycleAdmitsTurn(ctx, sessionID)
+	})
+}
+
+func (m *Service) roundReady(ctx context.Context, sessionID string, check func(Cycles) bool) bool {
 	if m == nil {
 		return true
 	}
@@ -85,5 +83,5 @@ func (m *Service) RoundAdmitsResumedTurn(ctx context.Context, sessionID string) 
 	if nudges.HasPendingLoopWakes(sessionID) && !m.Turns.HostTurnBlocked(ctx, sessionID) {
 		return false
 	}
-	return cycles.WorkerCycleAdmitsTurn(ctx, sessionID)
+	return check(cycles)
 }

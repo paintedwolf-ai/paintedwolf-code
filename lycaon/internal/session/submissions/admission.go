@@ -277,7 +277,7 @@ func (m *Service) dispatchPromptSubmissions(ctx context.Context, sessionID, targ
 		}
 		head := &queued[0]
 		force := m.queue != nil && m.queue.Snapshot(sessionID).Sending
-		if !force && !m.roundComplete(ctx, sessionID) {
+		if !force && m.round != nil && !m.round.RoundComplete(ctx, sessionID) {
 			admit, err := resumedTurnAdmittedByRound(ctx, m, head)
 			if err != nil {
 				return nil, err
@@ -327,7 +327,7 @@ func (m *Service) dispatchPromptSubmissions(ctx context.Context, sessionID, targ
 }
 
 func resumedTurnAdmittedByRound(ctx context.Context, m *Service, head *store.PromptSubmission) (bool, error) {
-	if m.RoundAdmitsResumed == nil || !m.RoundAdmitsResumed(ctx, head.SessionID) {
+	if m.round == nil || !m.round.RoundAdmitsResumedTurn(ctx, head.SessionID) {
 		return false, nil
 	}
 	opened, err := m.submissionStore.OpenedReceipts(ctx, head.SessionID, head.ID)

@@ -41,7 +41,10 @@ type People interface {
 
 type Execute func(context.Context, lifecycle.Turn, string, promptinput.Input, *promptstate.Lock) (*promptresult.Result, error)
 type ContinueUser func(context.Context, string, promptinput.Input, func(*sql.Tx) error) (api.Message, error)
-type RoundComplete func(context.Context, string) bool
+type Round interface {
+	RoundComplete(context.Context, string) bool
+	RoundAdmitsResumedTurn(context.Context, string) bool
+}
 type HostBlocked func(context.Context, string) bool
 
 // Service owns receipt admission, ordered dispatch, and atomic draft settlement.
@@ -62,14 +65,13 @@ type Service struct {
 	operations      promptstate.MutexRegistry
 	execute         Execute
 	continueUser    ContinueUser
-	roundComplete      RoundComplete
-	RoundAdmitsResumed RoundComplete
-	hostBlocked        HostBlocked
+	round           Round
+	hostBlocked     HostBlocked
 	observeProcess  func(sessionID, handle string)
 }
 
-func New(sessionStore Sessions, submissionStore Submissions, people People, q *queue.Store, gate *lifecycle.State, recovery *recovery.Service, spend *spendguard.Service, drafts *draftqueue.Service, state *submissionstate.Service, locks *promptstate.MutexRegistry, execute Execute, continuation ContinueUser, round RoundComplete, blocked HostBlocked) *Service {
-	return &Service{sessionStore: sessionStore, submissionStore: submissionStore, people: people, queue: q, Gate: gate, Recovery: recovery, Spend: spend, Drafts: drafts, SubmissionState: state, promptLocks: locks, execute: execute, continueUser: continuation, roundComplete: round, hostBlocked: blocked}
+func New(sessionStore Sessions, submissionStore Submissions, people People, q *queue.Store, gate *lifecycle.State, recovery *recovery.Service, spend *spendguard.Service, drafts *draftqueue.Service, state *submissionstate.Service, locks *promptstate.MutexRegistry, execute Execute, continuation ContinueUser, round Round, blocked HostBlocked) *Service {
+	return &Service{sessionStore: sessionStore, submissionStore: submissionStore, people: people, queue: q, Gate: gate, Recovery: recovery, Spend: spend, Drafts: drafts, SubmissionState: state, promptLocks: locks, execute: execute, continueUser: continuation, round: round, hostBlocked: blocked}
 }
 
 func (m *Service) SetProcessObserver(observe func(string, string)) { m.observeProcess = observe }
