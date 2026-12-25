@@ -17,9 +17,6 @@ type Seeder interface {
 	OpenChat(t testing.TB, database db.Handle, jobID string) *api.Session
 	Claim(t testing.TB, database db.Handle, jobID string) *api.WorkerTask
 	Reach(t testing.TB, database db.Handle, claimed *api.WorkerTask, status api.WorkerStatus)
-	Resume(t testing.TB, database db.Handle, jobID string) *api.WorkerTask
-	// Finish settles a claimed job and returns the id of its result.
-	Finish(t testing.TB, database db.Handle, claimed *api.WorkerTask, result api.WorkerResult) (resultID string)
 }
 
 var linked Seeder

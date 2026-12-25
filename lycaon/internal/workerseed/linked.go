@@ -53,15 +53,3 @@ func (linkedSeeder) Reach(t testing.TB, handle db.Handle, claimed *api.WorkerTas
 	database, queue := open(t, handle)
 	Reach(t, database, queue, claimed, status)
 }
-
-func (linkedSeeder) Resume(t testing.TB, handle db.Handle, jobID string) *api.WorkerTask {
-	t.Helper()
-	database, queue := open(t, handle)
-	return Resume(t, database, queue, jobID)
-}
-
-func (linkedSeeder) Finish(t testing.TB, handle db.Handle, claimed *api.WorkerTask, result api.WorkerResult) string {
-	t.Helper()
-	database, queue := open(t, handle)
-	return Finish(t, database, queue, claimed, result).ResultID
-}

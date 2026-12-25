@@ -91,15 +91,6 @@ func Finish(t testing.TB, database db.ReadHandle, queue *worker.SQLQueue, claime
 	return settledRound(t, database, claimed)
 }
 
-// FinishWithChanges settles a claimed job whose round published checkpointID,
-// for tests that keep no worker tree to publish one from.
-func FinishWithChanges(t testing.TB, database db.ReadHandle, claimed *api.WorkerTask, result api.WorkerResult, checkpointID string) workerrecords.Round {
-	t.Helper()
-	completion, err := worker.NewSQLStore(database).CompleteJob(t.Context(), claimed.ID, result, claimed.ClaimToken, api.WorkerMergeStatusPending, false, "", checkpointID, "")
-	requireWon(t, "complete worker job with changes", completion.Committed, err)
-	return settledRound(t, database, claimed)
-}
-
 func settledRound(t testing.TB, database db.ReadHandle, claimed *api.WorkerTask) workerrecords.Round {
 	t.Helper()
 	records := workerrecords.New(database)
@@ -159,25 +150,6 @@ func park(t testing.TB, database db.ReadHandle, queue *worker.SQLQueue, claimed 
 	})
 	testutil.FailErr(t, "arm worker wait", err)
 	return queue.Park(t.Context(), claimed)
-}
-
-// Resume ends the wait a parked job is held by and claims the job again.
-func Resume(t testing.TB, database db.ReadHandle, queue *worker.SQLQueue, jobID string) *api.WorkerTask {
-	t.Helper()
-	task, found := worker.NewSQLServices(database, 1).Tasks.Get(jobID)
-	if !found {
-		t.Fatalf("worker job %s missing", jobID)
-	}
-	waits := &awaitstore.Store{DB: database}
-	lease, armed, err := waits.ForSession(t.Context(), task.ChildSessionID)
-	if err != nil || !armed {
-		t.Fatalf("read the wait of %s: armed=%t err=%v", jobID, armed, err)
-	}
-	won, err := waits.SettleLease(t.Context(), lease.ID, string(db.WaitLeaseStatusResolved), parkedOn)
-	requireWon(t, "resolve worker wait", won, err)
-	_, err = queue.ResumeReadyWaits(t.Context())
-	testutil.FailErr(t, "resume parked worker", err)
-	return Claim(t, queue, jobID)
 }
 
 func chatOf(t testing.TB, database db.ReadHandle, queue *worker.SQLQueue, claimed *api.WorkerTask) string {
