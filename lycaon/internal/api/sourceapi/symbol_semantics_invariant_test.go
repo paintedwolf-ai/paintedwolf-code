@@ -115,6 +115,7 @@ func TestSymbolRootAndDependencyScopesRefineToReference(t *testing.T) {
 	sourcecatalog.Process().InvalidateRoot(root.Path, "node_modules/lib/dependency.go")
 	testutil.FailErr(t, "settle dependency membership", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, sourcecatalog.Root{ID: root.ID, Path: root.Path}))
 	second := t.TempDir()
+	catalogtest.ControlRoot(t, second)
 	testutil.FailErr(t, "seed second root", os.WriteFile(filepath.Join(second, "other.go"), []byte("package p\nfunc TargetOtherRoot() {}\n"), 0600))
 	change, err := e.registry.AttachRoot(t.Context(), p.ID, project.AttachRootParams{Path: second})
 	testutil.FailErr(t, "attach reference root", err)

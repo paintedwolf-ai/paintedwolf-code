@@ -92,6 +92,7 @@ func unboundedSymbolLegBudget(ctx context.Context, _ search.SearchBudget) (conte
 func symbolProgressFixture(t *testing.T, count int) (*SymbolExecutor, *project.Project, *search.SymbolPlanLeg) {
 	t.Helper()
 	root := t.TempDir()
+	catalogtest.ControlRoot(t, root)
 	for i := range count {
 		testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(root, fmt.Sprintf("f%03d.go", i)), []byte("package p\nfunc Target() {}\n"), 0600))
 	}

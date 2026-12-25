@@ -184,6 +184,7 @@ func TestSymbolExecutorContinuesUnderValidationBytePressure(t *testing.T) {
 	//  3. Omitted/deferred files are reported explicitly via a scoped symbol_budget
 	//     issue carrying the exact deferred count and byte limit.
 	root := t.TempDir()
+	catalogtest.ControlRoot(t, root)
 	pad := "// " + strings.Repeat("x", 64*1024) + "\n"
 	for i := range 60 {
 		body := "package p\nfunc Target() {}\n" + pad

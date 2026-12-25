@@ -76,6 +76,7 @@ func (f *searchFixture) mount(h Handler) http.Handler {
 func (f *searchFixture) addProject(t *testing.T, name, label string, files map[string]string) *project.Project {
 	t.Helper()
 	dir := t.TempDir()
+	catalogtest.ControlRoot(t, dir)
 	for rel, body := range files {
 		testutil.FailErr(t, "write "+rel, os.WriteFile(filepath.Join(dir, rel), []byte(body), 0o600))
 	}

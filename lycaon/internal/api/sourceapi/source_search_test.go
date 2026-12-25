@@ -49,6 +49,7 @@ func TestDeclarationSearchUsesExtraRowAsLimitProbe(t *testing.T) {
 	searchMatches := func(count int) (int, bool, error) {
 		t.Helper()
 		root := t.TempDir()
+		catalogtest.ControlRoot(t, root)
 		for i := range count {
 			name := filepath.Join(root, fmt.Sprintf("match-%02d.go", i))
 			testutil.FailErr(t, "write definition match", os.WriteFile(name, []byte("package p\n\nfunc Target() {}\n"), 0o644))
@@ -73,6 +74,7 @@ func TestDeclarationSearchUsesExtraRowAsLimitProbe(t *testing.T) {
 
 func TestDeclarationSearchReportsColdCatalogAsPartial(t *testing.T) {
 	root := t.TempDir()
+	catalogtest.ControlRoot(t, root)
 	testutil.FailErr(t, "write definition", os.WriteFile(filepath.Join(root, "target.go"), []byte("func Target() {}\n"), 0o600))
 	release, err := backgroundwork.Process().Acquire(t.Context(), backgroundwork.Request{
 		Lane: root, Volume: fspath.VolumesBelow(root).Of(root), Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
@@ -90,6 +92,7 @@ func TestDeclarationSearchReportsColdCatalogAsPartial(t *testing.T) {
 
 func TestDeclarationSearchMatchModes(t *testing.T) {
 	root := t.TempDir()
+	catalogtest.ControlRoot(t, root)
 	testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(root, "a.go"), []byte(
 		"package a\n\nfunc ParseConfig() {}\n\nfunc parser() {}\n\nvar x = \".+\"\n"), 0o644))
 	testutil.FailErr(t, "await source index", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), "modes", sourcecatalog.Root{ID: "root", Path: root}))
