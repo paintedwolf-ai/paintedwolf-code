@@ -1,7 +1,12 @@
 package admit
 
 import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
 	"maps"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
@@ -95,36 +100,83 @@ func TestPreparedActions(t *testing.T) {
 	}
 }
 
-// SQLite applies some settings while it prepares the PRAGMA that names them.
-func TestARefusedSettingKeepsItsValue(t *testing.T) {
+// SQLite applies some settings while it prepares the PRAGMA that names them, so
+// a refusal that comes later leaves the setting changed.
+func TestNoPragmaChangesTheConnection(t *testing.T) {
 	ctx := t.Context()
 	db, c, err := sqlconn.Open(ctx, sqlite.NewPrivateDriver(), ":memory:")
 	testutil.FailErr(t, "open", err)
 	defer db.Close()
 	defer c.Close()
-	read := func(name string) (value string) {
-		testutil.FailErr(t, "read "+name, c.QueryRowContext(ctx, "PRAGMA "+name).Scan(&value))
-		return value
+	names := column(t, c, "SELECT name FROM pragma_pragma_list ORDER BY name")
+	state := func() map[string]string {
+		values := map[string]string{"LIKE": strings.Join(column(t, c, "SELECT 'a' LIKE 'A'"), "")}
+		for _, name := range names {
+			values[name] = rowsOf(ctx, c, "PRAGMA "+name)
+		}
+		return values
 	}
 	a := Policy{Schemas: map[string]bool{"main": true, "temp": true}}
-	for _, name := range []string{"foreign_keys", "temp_store", "trusted_schema", "recursive_triggers", "writable_schema", "cell_size_check"} {
+	before := state()
+	refused := 0
+	for _, name := range names {
 		for _, prefix := range []string{"", "main."} {
-			before := read(name)
-			changed := "1"
-			if before == "1" {
-				changed = "0"
-			}
-			query := "PRAGMA " + prefix + name + "=" + changed
-			toks, _, err := sqlconn.Lex(c, query)
-			testutil.FailErr(t, "lex "+query, err)
-			if _, err := a.Compile(ctx, c, query, toks); err == nil {
-				t.Errorf("admitted %q", query)
-			}
-			if after := read(name); after != before {
-				t.Errorf("%q was refused and changed the value from %s to %s", query, before, after)
+			for _, value := range []string{"0", "1", "2", "1024", "'UTF-16'", "WAL"} {
+				query := "PRAGMA " + prefix + name + "=" + value
+				toks, _, err := sqlconn.Lex(c, query)
+				testutil.FailErr(t, "lex "+query, err)
+				if _, err := a.Compile(ctx, c, query, toks); err != nil {
+					refused++
+				} else {
+					_ = rowsOf(ctx, c, query)
+				}
+				after := state()
+				for setting, was := range before {
+					if after[setting] != was {
+						t.Errorf("%q changed %s from %q to %q", query, setting, was, after[setting])
+					}
+				}
+				before = after
 			}
 		}
 	}
+	if len(names) == 0 || refused == 0 {
+		t.Fatalf("refused %d statements over %d names", refused, len(names))
+	}
+}
+
+func column(t *testing.T, c *sql.Conn, query string) (values []string) {
+	t.Helper()
+	rows, err := c.QueryContext(t.Context(), query)
+	testutil.FailErr(t, query, err)
+	defer rows.Close()
+	for rows.Next() {
+		var value string
+		testutil.FailErr(t, query, rows.Scan(&value))
+		values = append(values, value)
+	}
+	testutil.FailErr(t, query, rows.Err())
+	return values
+}
+
+// rowsOf returns everything a statement answers, its error included.
+func rowsOf(ctx context.Context, c *sql.Conn, query string) string {
+	rows, err := c.QueryContext(ctx, query)
+	if err != nil {
+		return err.Error()
+	}
+	defer rows.Close()
+	cols, err := rows.Columns()
+	var out strings.Builder
+	for err == nil && rows.Next() {
+		values, targets := make([]any, len(cols)), make([]any, len(cols))
+		for i := range values {
+			targets[i] = &values[i]
+		}
+		err = rows.Scan(targets...)
+		fmt.Fprintln(&out, values...)
+	}
+	return fmt.Sprint(out.String(), errors.Join(err, rows.Err()))
 }
 
 // Keep the driver statement alive while SQLite's schema cookie changes.
