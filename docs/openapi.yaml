@@ -17058,6 +17058,10 @@ components:
           type: string
         worker:
           type: string
+        round:
+          type: integer
+          minimum: 1
+          description: The worker round that holds or receives the table.
         table:
           type: string
         adopt:
@@ -17542,6 +17546,7 @@ components:
       additionalProperties: false
     BoardDetailLevel:
       type: string
+      description: How much board detail a read renders.
       enum:
         - status
         - compact
@@ -36105,6 +36110,7 @@ components:
         - key_material
         - control_plane_read
         - control_plane_write
+        - records
     PackageIdentityStatus:
       type: string
       description: Registry identity the host resolved for a package target.

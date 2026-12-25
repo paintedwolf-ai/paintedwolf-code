@@ -51,7 +51,7 @@ import (
 func (b *serveBuilder) wireRuntimeServices() error {
 	b.events.Publisher.Board = b.boards.Snapshot
 	b.interactions = *interactions.New(b.events.Publisher, b.startup.resources)
-	if err := b.interactions.Build(b.sessions.Manager.Processes.HandleCommandCompletion, b.sessions.Manager.Processes.HandleCommandRefusal, b.sessions.Manager.Processes.HandleHeldCallSettled, b.sessions.Manager.Resources.RegisterCleanup); err != nil {
+	if err := b.interactions.Build(b.sessions.Manager.Processes.HandleCommandCompletion, b.sessions.Manager.Processes.HandleCommandRefusal, b.sessions.Manager.Processes.HandleHeldCallSettled, b.sessions.Manager.Processes.Runs, b.sessions.Manager.Resources.RegisterCleanup); err != nil {
 		return err
 	}
 	b.execution.Host.Commands.SetBackgroundRegistry(b.interactions.Processes)
@@ -371,6 +371,7 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 	})
 	// A file the person has open is the document, for reads and writes alike.
 	b.sessions.Manager.ToolContext.SetEditorDocuments(editorDocumentsAdapter{service: editorDocuments})
+	b.wireRecordReaders()
 	projectViews := viewstate.New(nil)
 	deps.Source.ProjectViews = projectViews
 	b.sessions.Manager.ViewContexts.SetSources(projectViews, visibleEditorsAdapter{service: editorDocuments})

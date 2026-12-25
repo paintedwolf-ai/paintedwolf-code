@@ -29,16 +29,23 @@ func TestEndpointObservationCapPreservesRefusals(t *testing.T) {
 			}
 			broker.tokens["token"] = command
 			for _, host := range command.DeclaredHosts {
-				broker.observeEndpoint("token", egressproxy.Endpoint{Host: host, Port: 443}, tc.priorAllowed)
+				broker.observeEndpoint("token", egressproxy.Endpoint{Host: host, Port: 443}, tc.priorAllowed, nil)
 			}
 			denied := egressproxy.Endpoint{Host: "blocked.test", Port: 8443}
-			broker.observeEndpoint("token", denied, false)
-			broker.observeEndpoint("token", denied, false)
+			broker.observeEndpoint("token", denied, false, nil)
+			broker.observeEndpoint("token", denied, false, nil)
 			for i := range maxEgressEndpointsPerCommand * 2 {
-				broker.observeEndpoint("token", egressproxy.Endpoint{Host: fmt.Sprintf("later-%d.test", i)}, true)
-				broker.observeEndpoint("token", egressproxy.Endpoint{Host: fmt.Sprintf("denied-%d.test", i)}, false)
+				broker.observeEndpoint("token", egressproxy.Endpoint{Host: fmt.Sprintf("later-%d.test", i)}, true, nil)
+				broker.observeEndpoint("token", egressproxy.Endpoint{Host: fmt.Sprintf("denied-%d.test", i)}, false, nil)
 			}
 			retained := broker.egress["token"]
+			named := 0
+			for _, host := range retained {
+				named += host.Attempts
+			}
+			if observed := maxEgressEndpointsPerCommand*5 + 2; named+broker.egressOmitted["token"] != observed {
+				t.Fatalf("%d connections named and %d omitted, want %d in all", named, broker.egressOmitted["token"], observed)
+			}
 			if len(retained) != maxEgressEndpointsPerCommand {
 				t.Fatalf("retained %d endpoints, want %d", len(retained), maxEgressEndpointsPerCommand)
 			}

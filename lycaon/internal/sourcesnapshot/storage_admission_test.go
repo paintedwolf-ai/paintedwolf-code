@@ -20,7 +20,6 @@ func TestCaptureLeavesIOAvailableOutsideFileReads(t *testing.T) {
 		release, err := store.broker.Acquire(t.Context(), backgroundwork.Request{
 			Priority:  backgroundwork.PriorityInteractive,
 			Resources: []backgroundwork.Resource{backgroundwork.ResourceIO},
-			MaxWait:   time.Second,
 		})
 		admissionErr = err
 		if err == nil {

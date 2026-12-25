@@ -88,7 +88,7 @@ func (a *guestAuthority) Load(ctx context.Context, names []string) (relation.Sna
 		a.cancelOnLoad()
 	}
 	return relation.Snapshot{ID: "epoch", Tables: map[string][][]any{
-		"snapshot": {{int64(1), "epoch", "visible"}},
+		"snapshot": {{int64(relation.SchemaVersion), "epoch", "visible", nil, int64(0)}},
 		"calls":    {{"main", "parse", "src.py", int64(7), int64(1), "site", "caller", "target", int64(4), "returned", "python"}},
 		"coverage": {{"src.py", "calls", int64(1), int64(1), int64(0)}},
 		"refs":     {},
@@ -131,7 +131,7 @@ func executeAuthorizedGuest(t *testing.T, ctx context.Context, svc *portablepyth
 					return errors.New("private-a")
 				}
 				return ctx.Err()
-			}}, nil
+			}, Refusal: func(err error) string { return "TEST_REFUSED: " + string(shell.Kind(err)) }}, nil
 		}},
 	})
 	testutil.FailErr(t, "svc.ExecuteTool failed", err)
@@ -551,7 +551,7 @@ try:
     db.execute("SELECT n FROM saved").fetchall()
     raise AssertionError("read a state that has passed")
 except sqlite3.DatabaseError as e:
-    assert e.args == ("stale",), e
+    assert e.args == ("TEST_REFUSED: stale",), e
 db.close()
 with sqlite3.connect("$db/src.db") as db:
     assert db.execute("SELECT n FROM saved ORDER BY n").fetchall() == [(1,), (2,)]

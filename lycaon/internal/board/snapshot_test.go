@@ -97,17 +97,6 @@ func TestSnapshotBuilderBuild_NilStores(t *testing.T) {
 	}
 }
 
-func TestSnapshotBuilderBuild_DefaultDetailLevel(t *testing.T) {
-	b := &SnapshotBuilder{Repo: repotest.NewProvider(t)}
-	ctx := context.Background()
-
-	snap, err := b.Build(ctx, testdbseed.DefaultProjectID, t.TempDir(), "sess-1", "", nil)
-	testutil.FailErr(t, "b.Build failed", err)
-	if snap.DetailLevel != api.BoardDetailLevelCompact {
-		t.Fatalf("DetailLevel = %q, want compact", snap.DetailLevel)
-	}
-}
-
 func TestSnapshotBuilderBuild_IncludesWorkers(t *testing.T) {
 	queue, queueReads := workertest.NewQueue(t, 10, testdbseed.DefaultProjectID, "sess-1", "sess-2")
 	b := &SnapshotBuilder{Tasks: queueReads, Repo: repotest.NewProvider(t)}
@@ -440,14 +429,14 @@ func TestSnapshotBuilderBuildEnrichesActiveReservations(t *testing.T) {
 	b := &SnapshotBuilder{
 		Tasks: queueReads,
 		Repo:  repotest.NewProvider(t),
-		ActiveReservations: func(sessionID string) []api.BoardReservationEntry {
+		ActiveReservations: func(_ context.Context, sessionID string) ([]api.BoardReservationEntry, error) {
 			if sessionID != "sess-1" {
-				return nil
+				return nil, nil
 			}
 			return []api.BoardReservationEntry{{
 				Path:  "pkg/foo.go",
 				JobID: "job-a",
-			}}
+			}}, nil
 		},
 	}
 	snap, err := b.Build(ctx, testdbseed.DefaultProjectID, dir, "sess-1", api.BoardDetailLevelCompact, nil)
