@@ -12,7 +12,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/overlayplan"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/resultlanding"
 	"github.com/lycaon/lycaon/internal/resultrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -166,6 +168,20 @@ func (w watched) Judge(ctx context.Context, open promotionstate.Open, jobIDs []s
 	return judged, err
 }
 
+// landingFree reports whether a landing could start now. Without it, one that
+// cannot would wait for the look that it runs in.
+func (h *host) landingFree(t *testing.T, w *hired) bool {
+	t.Helper()
+	dir, err := project.EnsureHostDataDir(h.merge.DataDir, w.task.ProjectID)
+	testutil.FailErr(t, "find the project's host data", err)
+	lock, err := filelock.Open(filepath.Join(dir, "promote.lock"))
+	testutil.FailErr(t, "open the landing lock", err)
+	defer func() { _ = lock.Close() }()
+	free, err := filelock.TryExclusive(lock)
+	testutil.FailErr(t, "try the landing lock", err)
+	return free
+}
+
 // While results are tried, no reader keeps a snapshot of the records open, and
 // another result can land.
 func TestALookHoldsNothing(t *testing.T) {
@@ -183,6 +199,10 @@ func TestALookHoldsNothing(t *testing.T) {
 	h.promotion.SetLanding(watched{h.merge, func() {
 		if looks++; snapshots != 0 {
 			t.Errorf("look %d runs with %d snapshots open", looks, snapshots)
+		}
+		if !h.landingFree(t, shown) {
+			t.Errorf("look %d runs under the lock of a landing", looks)
+			return
 		}
 		if len(others) > 0 {
 			next := others[0]
