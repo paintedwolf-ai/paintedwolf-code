@@ -847,6 +847,9 @@ func TestLandingChangesOnlyWhatItNames(t *testing.T) {
 
 // The same on a volume that takes two spellings for one name.
 func TestLandingChangesOnlyWhatItNamesWhereCaseIsIgnored(t *testing.T) {
+	if layeredfs.ProbeNameFolding(t.TempDir()).Case {
+		t.Skip("the volume ignores case by itself")
+	}
 	volume, ran := testvolume.New(t, testvolume.Folding)
 	if ran {
 		return
