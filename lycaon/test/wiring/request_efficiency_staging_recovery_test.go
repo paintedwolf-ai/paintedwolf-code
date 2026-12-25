@@ -83,20 +83,44 @@ func (s *stagedReplaySummarizer) Summarize(ctx context.Context, _, _ string, _ i
 	return "Short chunk summary", nil
 }
 
-func stageEnrichmentBehindHeldPrefix(t *testing.T, ctx context.Context, h *Harness, ownerCtx context.Context, sessID string, replayCompaction compaction.CompactionConfig, synth *stagedReplaySummarizer) (*messageview.Continuation, int, int32) {
+func buildReferencesBaselineForWiring(t *testing.T, ctx context.Context, h *Harness, ownerCtx context.Context, sessID string, replayCompaction compaction.CompactionConfig) {
 	t.Helper()
-	histSvc := h.Sessions.Manager.Runner.History
-	// Build a multi-pass references_only baseline before enabling synthesis so
-	// recovery spans multiple ChunkMaxPerPass passes under unchanged limits.
-	histSvc.SetCompactor(compaction.NewSimpleCompactor(replayCompaction, nil))
-	for step := 0; step < 6; step++ {
-		_ = forceCompactSettled(t, ctx, h, sessID)
-		view, ok, gerr := h.Store.Compaction.GetCompactionView(ownerCtx, sessID)
-		testutil.FailErr(t, "read baseline view", gerr)
-		if ok && view.Continuation != nil && view.Continuation.ThroughOrd >= 140 {
+	canonical, err := h.Store.Transcript.GetMessages(ownerCtx, sessID)
+	testutil.FailErr(t, "read canonical rows for baseline", err)
+	h.Sessions.Manager.Runner.History.SetCompactor(compaction.NewSimpleCompactor(replayCompaction, nil))
+
+	maxSteps := 1 + len(canonical)/max(1, replayCompaction.KeepRecentMessages)
+	var prevThrough int64
+	for step := 0; step < maxSteps; step++ {
+		report := forceCompactSettled(t, ctx, h, sessID)
+		if !report.SessionCompacted {
 			break
 		}
+		view, ok, gerr := h.Store.Compaction.GetCompactionView(ownerCtx, sessID)
+		testutil.FailErr(t, "read baseline view", gerr)
+		if !ok || view.Continuation == nil {
+			t.Fatalf("baseline step %d produced no continuation", step+1)
+		}
+		if view.Continuation.ThroughOrd <= prevThrough {
+			t.Fatalf("baseline step %d did not advance ThroughOrd: %d -> %d", step+1, prevThrough, view.Continuation.ThroughOrd)
+		}
+		prevThrough = view.Continuation.ThroughOrd
 	}
+	view, ok, err := h.Store.Compaction.GetCompactionView(ownerCtx, sessID)
+	testutil.FailErr(t, "verify baseline precondition", err)
+	if !ok || view.Continuation == nil ||
+		view.Continuation.Reason != messageview.ContinuationReasonReferencesOnly ||
+		view.Continuation.SummaryThroughOrd != 0 ||
+		len(pendingContinuationSources(view.Continuation)) <= replayCompaction.ChunkMaxPerPass ||
+		view.Continuation.UnsummarizedGapOrd == 0 {
+		t.Fatalf("multi-pass references_only baseline precondition not met: ok=%v view=%+v", ok, view)
+	}
+}
+
+func stageEnrichmentBehindHeldPrefix(t *testing.T, ctx context.Context, h *Harness, ownerCtx context.Context, sessID string, replayCompaction compaction.CompactionConfig, synth *stagedReplaySummarizer) (*messageview.Continuation, int, int32) {
+	t.Helper()
+	buildReferencesBaselineForWiring(t, ctx, h, ownerCtx, sessID, replayCompaction)
+	histSvc := h.Sessions.Manager.Runner.History
 	histSvc.SetCompactor(compaction.NewSimpleCompactor(replayCompaction, synth))
 
 	reloadedSess, err := h.Store.Sessions.Get(ownerCtx, sessID)
@@ -128,9 +152,11 @@ func stageEnrichmentBehindHeldPrefix(t *testing.T, ctx context.Context, h *Harne
 		if hasPending && pending != nil && !pending.Corrupt && pending.Continuation != nil &&
 			pending.SourceGeneration == view.Generation &&
 			pending.CoveredThroughOrd == view.CoveredThroughOrd &&
-			(pending.Continuation.SummaryThroughOrd > view.Continuation.SummaryThroughOrd ||
-				(view.Continuation.Reason != messageview.ContinuationReasonSummarized &&
-					pending.Continuation.Reason == messageview.ContinuationReasonSummarized)) {
+			pending.Continuation.SummaryThroughOrd > view.Continuation.SummaryThroughOrd {
+			if pending.Continuation.Reason != messageview.ContinuationReasonReferencesOnly ||
+				pending.Continuation.SummaryThroughOrd >= pending.Continuation.ThroughOrd {
+				t.Fatalf("staged work already settled before reopen: %+v", pending.Continuation)
+			}
 			return pending.Continuation, view.Generation, synth.synthCalls.Load()
 		}
 		if view.Continuation.Reason == messageview.ContinuationReasonSummarized || pass == maxPasses {
@@ -147,7 +173,7 @@ func stageEnrichmentBehindHeldPrefix(t *testing.T, ctx context.Context, h *Harne
 	return nil, 0, 0
 }
 
-func verifyReopenedStagedRecovery(t *testing.T, ctx context.Context, storeDir, workspace, sessID string, client *replayLLMClient, replayCompaction compaction.CompactionConfig, stagedBeforeClose *messageview.Continuation, genBeforeClose int) (int32, int, *messageview.Continuation) {
+func verifyReopenedStagedRecovery(t *testing.T, ctx context.Context, storeDir, workspace, sessID string, client *replayLLMClient, replayCompaction compaction.CompactionConfig, stagedBeforeClose *messageview.Continuation, genBeforeClose int, callsBeforeClose int32) (int32, int, *messageview.Continuation) {
 	t.Helper()
 	reopen := BuildForTestAt(t, storeDir, WithLLMClient(client))
 	reopen.Start(t)
@@ -190,6 +216,13 @@ func verifyReopenedStagedRecovery(t *testing.T, ctx context.Context, storeDir, w
 	_, err = reopenHist.Load(reopenCtx, reopenSess)
 	testutil.FailErr(t, "cold open load after reopen settlement", err)
 	callsAfterSettle := reopenSynth.synthCalls.Load()
+	if callsAfterSettle == 0 {
+		t.Fatal("reopen skipped remaining synthesis for ongoing staged work")
+	}
+	if callsAfterSettle >= callsBeforeClose {
+		t.Fatalf("reopen repeated already-staged synthesis: reopen calls=%d, pre-close calls=%d",
+			callsAfterSettle, callsBeforeClose)
+	}
 	reopenHist.Schedule(reopenCtx, reopenSess)
 	reopenHist.Wait()
 	testutil.FailErr(t, "wait quiet pass after reopen", reopenHist.Runner.WaitContext(reopenCtx))
@@ -203,8 +236,10 @@ func verifyReopenedStagedRecovery(t *testing.T, ctx context.Context, storeDir, w
 		settledView.Continuation.Reason != messageview.ContinuationReasonSummarized ||
 		settledView.Continuation.SummaryThroughOrd != settledView.Continuation.ThroughOrd ||
 		settledView.Continuation.UnsummarizedGapOrd != 0 ||
-		len(settledView.Continuation.Sources) > replayCompaction.MaxContinuationSources {
-		t.Fatalf("reopened view did not settle cleanly: ok=%v view=%+v", ok, settledView)
+		len(settledView.Continuation.Sources) > replayCompaction.MaxContinuationSources ||
+		settledView.Continuation.NextSummaryPageID != stagedBeforeClose.NextSummaryPageID+uint64(callsAfterSettle) {
+		t.Fatalf("reopened view did not settle cleanly: ok=%v view=%+v (want NextSummaryPageID=%d)",
+			ok, settledView, stagedBeforeClose.NextSummaryPageID+uint64(callsAfterSettle))
 	}
 	verifyRecalledRetainedSource(t, reopen, reopenCtx, reopenSess, workspace, settledView.Continuation)
 
@@ -332,7 +367,6 @@ func testRequestEfficiencyStagedRecovery(t *testing.T) {
 	h.Start(t)
 
 	synth := &stagedReplaySummarizer{}
-	h.Sessions.Manager.Runner.History.SetCompactor(compaction.NewSimpleCompactor(replayCompaction, synth))
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{
 		ProviderID: "mock",
 		Model:      "mock",
@@ -348,10 +382,10 @@ func testRequestEfficiencyStagedRecovery(t *testing.T) {
 		Content: "Inspect subsystem boundaries and retain verification evidence.",
 	}))
 	seedReplayLongHistory(t, h, ownerCtx, sess.ID, "stage", 100, nil)
-	stagedBeforeClose, genBeforeClose, _ := stageEnrichmentBehindHeldPrefix(t, ctx, h, ownerCtx, sess.ID, replayCompaction, synth)
+	stagedBeforeClose, genBeforeClose, callsBeforeClose := stageEnrichmentBehindHeldPrefix(t, ctx, h, ownerCtx, sess.ID, replayCompaction, synth)
 	testutil.FailErr(t, "close host with durable staged enrichment", h.Close())
 
-	_, wantGen, _ := verifyReopenedStagedRecovery(t, ctx, storeDir, workspace, sess.ID, client, replayCompaction, stagedBeforeClose, genBeforeClose)
+	_, wantGen, _ := verifyReopenedStagedRecovery(t, ctx, storeDir, workspace, sess.ID, client, replayCompaction, stagedBeforeClose, genBeforeClose, callsBeforeClose)
 
 	reopen2 := BuildForTestAt(t, storeDir, WithLLMClient(client))
 	reopen2.Start(t)
