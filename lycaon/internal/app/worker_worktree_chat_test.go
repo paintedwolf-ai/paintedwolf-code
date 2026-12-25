@@ -827,8 +827,8 @@ func testWorktreeChatRound2AfterSwitchToWorktreeB(t *testing.T) {
 	if _, _, promErr := f.runTool(t, "promote_overlay", "call-switch-r1-prom", map[string]any{"overlay_id": h1}); promErr != nil {
 		t.Fatalf("promote r1 failed: %v", promErr)
 	}
-	if landedTask, ok := f.app.Workers.Queue.Get(c1.ID); ok && landedTask != nil {
-		_, _ = f.app.Workers.Lanes.Refresh(t.Context(), landedTask, worker.TaskRootRefs(t.Context(), landedTask, nil))
+	if landedTask, ok := f.app.Workers.Queue.Get(c1.ID); ok && landedTask != nil && f.app.Workers.Merge.Lanes != nil {
+		_, _ = f.app.Workers.Merge.Lanes.Refresh(t.Context(), landedTask, worker.TaskRootRefs(t.Context(), landedTask, nil))
 	}
 
 	gm := git.NewManager()
