@@ -382,6 +382,112 @@ func TestAProgramStartedByTheStopIsAskedToo(t *testing.T) {
 	}
 }
 
+// A request that a program can answer reaches each program of a command once,
+// wherever the program stands and whoever sends the request.
+func TestARequestReachesEachProgramOnce(t *testing.T) {
+	const report = `echo $! > "$0.tmp" && mv "$0.tmp" "$0"; `
+	programs := map[string]struct {
+		script string
+		// late marks a program that the shell starts when the request reaches it.
+		late bool
+	}{
+		"the shell itself":                          {script: `echo $$ > "$0.tmp" && mv "$0.tmp" "$0"; while :; do sleep 0.01; done`},
+		"one in the shell's group":                  {script: `sleep 30 & ` + report + `wait`},
+		"one in a group of its own":                 {script: `set -m; sleep 30 & ` + report + `wait`},
+		"one that the request starts":               {script: `trap 'sleep 30 & ` + report + `wait' TERM INT; : > "$0.ready"; while :; do sleep 0.01; done`, late: true},
+		"one that is started in a group of its own": {script: `trap 'set -m; sleep 30 & ` + report + `wait' TERM INT; : > "$0.ready"; while :; do sleep 0.01; done`, late: true},
+	}
+	requests := map[string]struct {
+		sig  syscall.Signal
+		send func(*unixGuard, *exec.Cmd)
+	}{
+		"a stop":              {syscall.SIGTERM, (*unixGuard).terminate},
+		"an interrupt":        {syscall.SIGINT, func(guard *unixGuard, cmd *exec.Cmd) { guard.relay(cmd, syscall.SIGINT) }},
+		"a passed-on SIGTERM": {syscall.SIGTERM, func(guard *unixGuard, cmd *exec.Cmd) { guard.relay(cmd, syscall.SIGTERM) }},
+	}
+	for who, program := range programs {
+		for how, request := range requests {
+			t.Run(who+"/"+how, func(t *testing.T) {
+				t.Parallel()
+				pidFile := filepath.Join(t.TempDir(), "program.pid")
+				raw, err := newRunGuard(ProcessPriorityNormal)
+				testutil.FailErr(t, "newRunGuard", err)
+				guard := raw.(*unixGuard)
+				cmd := exec.CommandContext(context.WithoutCancel(t.Context()), "/bin/bash", "-c", program.script, pidFile)
+				guard.configure(cmd)
+				signals := recordSignals(&guard.ops.sessionOps)
+				guard.ops.signalGroup = signals.group(guard.ops.signalGroup)
+				if program.late {
+					deliver, leader := guard.ops.signalProcess, 0
+					guard.ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
+						err := deliver(inc, sig)
+						if leader == 0 {
+							leader = inc.PID
+							waitForPIDFile(t, pidFile)
+						}
+						return err
+					}
+				}
+				testutil.FailErr(t, "start", cmd.Start())
+				testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd, nil))
+				if program.late {
+					testutil.WaitFor(t, "the shell is ready", func() bool { _, err := os.Stat(pidFile + ".ready"); return err == nil })
+				} else {
+					waitForPIDFile(t, pidFile)
+				}
+				request.send(guard, cmd)
+				pid := waitForPIDFile(t, pidFile)
+				guard.kill(cmd)
+				_ = guard.wait(cmd)
+				testutil.FailErr(t, "settle", guard.release())
+				heard := slices.DeleteFunc(signals.to(pid), func(sig syscall.Signal) bool { return sig != request.sig })
+				if len(heard) != 1 {
+					t.Errorf("the program was sent %v, want one %v", heard, request.sig)
+				}
+			})
+		}
+	}
+}
+
+// A command that has been collected has given its ID away, also before the guard
+// is told: nobody who has that ID now is signalled.
+func TestAStopSparesWhoeverGotTheIDOfACollectedCommand(t *testing.T) {
+	for _, during := range []bool{false, true} {
+		t.Run(fmt.Sprintf("collected during the look %t", during), func(t *testing.T) {
+			raw, err := newRunGuard(ProcessPriorityNormal)
+			testutil.FailErr(t, "newRunGuard", err)
+			guard := raw.(*unixGuard)
+			cmd := exec.CommandContext(context.WithoutCancel(t.Context()), "true")
+			guard.configure(cmd)
+			guard.ops.incarnationOf = func(int) (osprocess.Incarnation, bool) { return osprocess.Incarnation{}, false }
+			signals := recordSignals(&guard.ops.sessionOps)
+			guard.ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
+				signals.note(inc.PID, sig)
+				return nil
+			}
+			guard.ops.signalGroup = guard.ops.signalProcess
+			testutil.FailErr(t, "start", cmd.Start())
+			testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd, nil))
+			collect := func() { _ = cmd.Wait() }
+			if !during {
+				collect()
+			}
+			var once sync.Once
+			guard.ops.incarnationOf = func(pid int) (osprocess.Incarnation, bool) {
+				if during {
+					once.Do(collect)
+				}
+				return osprocess.Incarnation{PID: pid, Start: 1}, true
+			}
+			guard.terminate(cmd)
+			guard.kill(cmd)
+			if got := signals.to(cmd.Process.Pid); len(got) > 0 {
+				t.Errorf("the process that got the command's ID was sent %v", got)
+			}
+		})
+	}
+}
+
 // A command that could not be identified at first is identified by the next stop.
 func TestAStopReachesACommandThatWasNotIdentifiedAtFirst(t *testing.T) {
 	raw, err := newRunGuard(ProcessPriorityNormal)

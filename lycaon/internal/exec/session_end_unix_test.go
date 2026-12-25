@@ -142,7 +142,7 @@ func keepJobsOutOfTheGroupSignal(guard *unixGuard) {
 	guard.ops.signalGroup = procsignal.Signal
 }
 
-// signalRecord keeps the signals sent to each process by its own identity.
+// signalRecord keeps the signals sent to each process.
 type signalRecord struct {
 	mu   sync.Mutex
 	sent map[int][]syscall.Signal
@@ -152,12 +152,29 @@ func recordSignals(ops *sessionOps) *signalRecord {
 	record := &signalRecord{sent: map[int][]syscall.Signal{}}
 	deliver := ops.signalProcess
 	ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
-		record.mu.Lock()
-		record.sent[inc.PID] = append(record.sent[inc.PID], sig)
-		record.mu.Unlock()
+		record.note(inc.PID, sig)
 		return deliver(inc, sig)
 	}
 	return record
+}
+
+func (r *signalRecord) note(pid int, sig syscall.Signal) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sent[pid] = append(r.sent[pid], sig)
+}
+
+// group keeps a group's signal for each process that is in the group.
+func (r *signalRecord) group(deliver func(osprocess.Incarnation, syscall.Signal) error) func(osprocess.Incarnation, syscall.Signal) error {
+	return func(leader osprocess.Incarnation, sig syscall.Signal) error {
+		members, _ := osprocess.SessionMembers(leader.PID)
+		for _, inc := range members {
+			if group, err := syscall.Getpgid(inc.PID); err == nil && group == leader.PID {
+				r.note(inc.PID, sig)
+			}
+		}
+		return deliver(leader, sig)
+	}
 }
 
 func (r *signalRecord) to(pid int) []syscall.Signal {

@@ -24,7 +24,7 @@ import (
 
 const supervisorCommand = helperprocess.CommandSupervisor
 
-var supervisorStarts sync.Map // *exec.Cmd -> *os.File
+var supervisorStarts sync.Map // *exec.Cmd -> supervisorStart
 
 // beforeSupervisorSignals runs while a signal would still kill the supervisor
 // before it reports launch; tests hold that window open.

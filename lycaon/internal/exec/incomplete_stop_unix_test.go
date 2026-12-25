@@ -256,18 +256,25 @@ func TestStopAsksAProgramOnce(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
-			const program = `trap 'echo asked >> asked; sleep 0.2; exit' TERM; echo > ready; while :; do sleep 0.01; done`
+			programs := []string{"in-the-group", "in-a-group-of-its-own", "the-shell"}
+			const program = `trap 'echo asked >> $P.asked; sleep 0.2; exit' TERM; echo > $P.ready; while :; do sleep 0.01; done`
 			_, _ = start.run(t, stoppedRun{
-				stages: []Stage{{Name: "/bin/bash", Args: []string{"-c", `set -m; (` + program + `) & set +m; trap 'wait; exit' TERM; wait`}}},
-				opts:   ExecOpts{Launch: HostLaunch("stop test"), Dir: dir, Stdout: io.Discard, NoTimeout: true},
+				stages: []Stage{{Name: "/bin/bash", Args: []string{"-c", `(P=in-the-group; ` + program + `) &
+					set -m; (P=in-a-group-of-its-own; ` + program + `) & set +m
+					trap 'echo asked >> the-shell.asked; wait; exit' TERM; echo > the-shell.ready; wait`}}},
+				opts: ExecOpts{Launch: HostLaunch("stop test"), Dir: dir, Stdout: io.Discard, NoTimeout: true},
 				started: func() {
-					testutil.WaitFor(t, "the program runs", func() bool { _, err := os.Stat(filepath.Join(dir, "ready")); return err == nil })
+					for _, name := range programs {
+						testutil.WaitFor(t, name+" runs", func() bool { _, err := os.Stat(filepath.Join(dir, name+".ready")); return err == nil })
+					}
 				},
 			})
-			heard, err := os.ReadFile(filepath.Join(dir, "asked"))
-			testutil.FailErr(t, "read what the program heard", err)
-			if string(heard) != "asked\n" {
-				t.Fatalf("the program heard %q, want one request", heard)
+			for _, name := range programs {
+				heard, err := os.ReadFile(filepath.Join(dir, name+".asked"))
+				testutil.FailErr(t, "read what "+name+" heard", err)
+				if string(heard) != "asked\n" {
+					t.Errorf("%s heard %q, want one request", name, heard)
+				}
 			}
 		})
 	}
