@@ -1,0 +1,24 @@
+spec_version: "1.0"
+id: WORKER_ROUND_CANCELED
+kind: schema
+on: tool.rejected
+selector:
+  tools:
+    - instruct_worker
+    - task
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "WORKER_ROUND_CANCELED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:instruct_worker
+message: The worker's round was canceled.
+what: The round this call opened was canceled.
+cause: The round was recorded and then canceled.
+why: A canceled round does not run again, and repeating the call does not open another.
+fix: If the work is still needed, send the worker a new instruction. An instruction it has not read yet is delivered with it.
+instead: Do not repeat the same call.
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      session_role: coordinator
+      tool: instruct_worker

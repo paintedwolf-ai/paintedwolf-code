@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -378,14 +379,32 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 }
 
 // ReleaseAdmitted makes a job enqueued held claimable once its worker round
-// is recorded. A job already released or canceled is left as it is.
+// is recorded. A job already released is left as it is, and a canceled one is
+// reported.
 func (q *SQLQueue) ReleaseAdmitted(ctx context.Context, jobID string) error {
 	released, err := q.store.ReleaseAdmittedJob(ctx, jobID)
-	if err != nil || !released {
+	if err != nil {
 		return err
+	}
+	if !released {
+		return q.refuseCanceled(ctx, jobID)
 	}
 	q.NotifyRunnable()
 	q.changes.byID(ctx, jobID)
+	return nil
+}
+
+// refuseCanceled reports a job that was canceled or is about to be. A request
+// that came too late to stop a job stays on its record.
+func (q *SQLQueue) refuseCanceled(ctx context.Context, jobID string) error {
+	job, err := q.store.queries.GetWorkerJob(ctx, jobID)
+	if err != nil {
+		return err
+	}
+	status := api.WorkerStatus(job.Status)
+	if status == api.WorkerStatusCanceled || (job.CancelRequestedAt.Valid && !status.IsTerminal()) {
+		return workerops.ErrRoundCanceled
+	}
 	return nil
 }
 
