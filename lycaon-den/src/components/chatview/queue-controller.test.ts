@@ -127,6 +127,7 @@ describe("createQueueController", () => {
       "sess-1",
       false,
       true,
+      1,
     );
   });
 
@@ -213,17 +214,17 @@ describe("createQueueController", () => {
     expect(onSend).toHaveBeenCalledTimes(1);
   });
 
-  it("fireNow reports the explicit user send before posting", async () => {
+  it("fireNow reports the explicit user send when dispatched", async () => {
     const onSend = vi.fn();
     const queue = makeController(false, onSend);
-    queue.fireNow("a");
+    await queue.fireNow("a");
     expect(onSend).toHaveBeenCalledTimes(1);
-    await flushPromises();
     expect(mocks.fireQueueItemNow).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
       "sess-1",
       "a",
+      1,
     );
   });
 
@@ -241,18 +242,21 @@ describe("createQueueController", () => {
       expect.anything(),
       "sess-1",
       "a",
+      1,
     );
     expect(mocks.removeQueueItems).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
       "sess-1",
       ["a"],
+      1,
     );
     expect(mocks.reorderQueue).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
       "sess-1",
       ["b", "a"],
+      1,
     );
     expect(mocks.updateQueueItem).toHaveBeenCalledWith(
       expect.anything(),
@@ -260,16 +264,19 @@ describe("createQueueController", () => {
       "sess-1",
       "a",
       "edited",
+      1,
     );
     expect(mocks.sendQueue).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
       "sess-1",
+      1,
     );
     expect(mocks.cancelQueueSend).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
       "sess-1",
+      1,
     );
   });
 });

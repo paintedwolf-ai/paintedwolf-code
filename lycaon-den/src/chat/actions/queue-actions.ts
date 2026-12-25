@@ -26,19 +26,21 @@ async function mutateQueue(
   client: LycaonClient,
   sessionId: string,
   body: Omit<QueueMutateRequest, "expected_revision">,
-): Promise<void> {
-  if (!sessionId.trim()) return;
+  expectedRevision?: number,
+): Promise<QueueDraft | undefined> {
+  if (!sessionId.trim()) return undefined;
   const epoch = appStore.state.sessionViewEpoch;
-  const expectedRevision = appStore.state.queueDraft?.revision ?? 0;
+  const revision = expectedRevision ?? appStore.state.queueDraft?.revision ?? 0;
   const upgrading = (body.op === QUEUE_MUTATE_OP.SEND || body.op === QUEUE_MUTATE_OP.FIRE_NOW) &&
     sessionModeView(appStore, sessionId).upgrade !== undefined;
   try {
     const draft = await client.updateSessionQueue(sessionId, {
       ...body,
       ...(upgrading && { mode: "agent" as const }),
-      expected_revision: expectedRevision,
+      expected_revision: revision,
     });
     appStore.actions.setQueueDraft(sessionId, epoch, draft);
+    return draft;
   } catch (err) {
     if (
       err instanceof LycaonApiError && err.code === API_ERROR_CODE.QUEUE_REVISION_CONFLICT &&
@@ -56,14 +58,16 @@ export const removeQueueItems = (
   client: LycaonClient,
   sessionId: string,
   itemIds: string[],
-) => mutateQueue(appStore, client, sessionId, { op: "remove", item_ids: itemIds });
+  expectedRevision?: number,
+) => mutateQueue(appStore, client, sessionId, { op: "remove", item_ids: itemIds }, expectedRevision);
 
 export const reorderQueue = (
   appStore: AppStore,
   client: LycaonClient,
   sessionId: string,
   orderedIds: string[],
-) => mutateQueue(appStore, client, sessionId, { op: "reorder", item_ids: orderedIds });
+  expectedRevision?: number,
+) => mutateQueue(appStore, client, sessionId, { op: "reorder", item_ids: orderedIds }, expectedRevision);
 
 export const updateQueueItem = (
   appStore: AppStore,
@@ -71,41 +75,47 @@ export const updateQueueItem = (
   sessionId: string,
   itemId: string,
   text: string,
-) => mutateQueue(appStore, client, sessionId, { op: "update", item_ids: [itemId], text });
+  expectedRevision?: number,
+) => mutateQueue(appStore, client, sessionId, { op: "update", item_ids: [itemId], text }, expectedRevision);
 
 export const linkQueueItems = (
   appStore: AppStore,
   client: LycaonClient,
   sessionId: string,
   itemIds: string[],
-) => mutateQueue(appStore, client, sessionId, { op: "link", item_ids: itemIds });
+  expectedRevision?: number,
+) => mutateQueue(appStore, client, sessionId, { op: "link", item_ids: itemIds }, expectedRevision);
 
 export const unlinkQueueItems = (
   appStore: AppStore,
   client: LycaonClient,
   sessionId: string,
   itemIds: string[],
-) => mutateQueue(appStore, client, sessionId, { op: "unlink", item_ids: itemIds });
+  expectedRevision?: number,
+) => mutateQueue(appStore, client, sessionId, { op: "unlink", item_ids: itemIds }, expectedRevision);
 
 export const fireQueueItemNow = (
   appStore: AppStore,
   client: LycaonClient,
   sessionId: string,
   itemId: string,
-) => mutateQueue(appStore, client, sessionId, { op: "fire_now", item_ids: [itemId] });
+  expectedRevision?: number,
+) => mutateQueue(appStore, client, sessionId, { op: "fire_now", item_ids: [itemId] }, expectedRevision);
 
 export const sendQueue = (
   appStore: AppStore,
   client: LycaonClient,
   sessionId: string,
-) => mutateQueue(appStore, client, sessionId, { op: "send" });
+  expectedRevision?: number,
+) => mutateQueue(appStore, client, sessionId, { op: "send" }, expectedRevision);
 
 /** Return an unclaimed reservation to the editable queue. */
 export const cancelQueueSend = (
   appStore: AppStore,
   client: LycaonClient,
   sessionId: string,
-) => mutateQueue(appStore, client, sessionId, { op: "cancel_send" });
+  expectedRevision?: number,
+) => mutateQueue(appStore, client, sessionId, { op: "cancel_send" }, expectedRevision);
 
 export const setQueueHold = (
   appStore: AppStore,
@@ -113,9 +123,10 @@ export const setQueueHold = (
   sessionId: string,
   hold: boolean,
   transient = false,
+  expectedRevision?: number,
 ) =>
   mutateQueue(appStore, client, sessionId, {
     op: "hold",
     hold,
     ...(transient && { transient: true }),
-  });
+  }, expectedRevision);

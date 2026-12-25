@@ -114,4 +114,166 @@ describe("createQueueController with real store and queue actions", () => {
     expect(hostState.get("chat-a")?.arranging).toBe(false);
     expect(hostState.get("chat-b")?.arranging).toBe(false);
   });
+
+  for (const kind of ["edit", "remove", "move"] as const) {
+    it(`keeps arrange hold and skips endArrange and send when ${kind} conflicts`, async () => {
+      const appStore = createAppStore();
+      appStore.actions.setCurrentSession(makeSession("chat-a"));
+      const initialItems = [
+        { id: "p1", submitted_by: "u1", text: "first", created_at: "2026-01-01T00:00:00Z" },
+        { id: "p2", submitted_by: "u1", text: "second", created_at: "2026-01-01T00:00:01Z" },
+      ];
+      appStore.actions.setQueueDraft("chat-a", appStore.state.sessionViewEpoch, {
+        queue_items: initialItems,
+        hold: false,
+        sending: false,
+        revision: 5,
+      });
+
+      let hostRevision = 5;
+      let hostArranging = false;
+      const calls: QueueMutateRequest[] = [];
+      let rejectMutation!: (err: Error) => void;
+      const onSend = vi.fn();
+
+      const client = {
+        getSessionQueue: vi.fn(async (): Promise<QueueDraft> => ({
+          queue_items: [
+            { id: "p0", submitted_by: "u1", text: "replaced-first", created_at: "2026-01-01T00:00:02Z" },
+            ...initialItems,
+          ],
+          hold: hostArranging,
+          sending: false,
+          revision: hostRevision,
+        })),
+        updateSessionQueue: vi.fn(async (_sessionId: string, body: QueueMutateRequest): Promise<QueueDraft> => {
+          calls.push(body);
+          if (body.op === "hold" && body.transient) {
+            hostArranging = Boolean(body.hold);
+            hostRevision += 1;
+            return { queue_items: initialItems, hold: hostArranging, sending: false, revision: hostRevision };
+          }
+          if (body.op === "update" || body.op === "remove" || body.op === "reorder") {
+            return await new Promise<QueueDraft>((_resolve, reject) => {
+              rejectMutation = reject;
+            });
+          }
+          if (body.expected_revision !== hostRevision) {
+            throw new LycaonApiError("stale revision", 409, API_ERROR_CODE.QUEUE_REVISION_CONFLICT);
+          }
+          hostRevision += 1;
+          return { queue_items: initialItems, hold: false, sending: body.op === "send", revision: hostRevision };
+        }),
+      };
+      activeClient = client as unknown as LycaonClient;
+
+      const [sessionId] = createSignal("chat-a");
+      let dispose!: () => void;
+      const queue = createRoot((d) => {
+        dispose = d;
+        return createQueueController({ appStore, sessionId, onSend });
+      });
+
+      flush(() => queue.beginArrange());
+      await flushPromises();
+      expect(hostArranging).toBe(true);
+      expect(appStore.state.queueDraft?.revision).toBe(6);
+
+      // Simulate another writer advancing the queue to revision 7 before our mutation arrives.
+      hostRevision = 7;
+      let mutationPromise: Promise<boolean>;
+      if (kind === "edit") {
+        mutationPromise = queue.update("p1", "edited");
+      } else if (kind === "remove") {
+        mutationPromise = queue.remove("p1");
+      } else {
+        mutationPromise = queue.reorder(["p2", "p1"]);
+      }
+      flush(() => queue.endArrange());
+      const sendPromise = queue.send();
+
+      await flushPromises();
+      rejectMutation(new LycaonApiError("stale revision", 409, API_ERROR_CODE.QUEUE_REVISION_CONFLICT));
+
+      expect(await mutationPromise).toBe(false);
+      expect(await sendPromise).toBe(false);
+      await flushPromises();
+
+      // Neither endArrange's hold release nor send ran; arrange hold remains active.
+      expect(calls.map((c) => c.op)).toEqual([
+        "hold",
+        kind === "edit" ? "update" : kind === "remove" ? "remove" : "reorder",
+      ]);
+      expect(hostArranging).toBe(true);
+      expect(queue.arranging()).toBe(true);
+      expect(onSend).not.toHaveBeenCalled();
+
+      // After refresh to revision 7, a new explicit Send click succeeds with revision 7.
+      expect(appStore.state.queueDraft?.revision).toBe(7);
+      expect(await queue.send()).toBe(true);
+      expect(calls.at(-1)).toEqual({ op: "send", expected_revision: 7 });
+      expect(onSend).toHaveBeenCalledTimes(1);
+
+      dispose();
+    });
+  }
+
+  it("chains predecessor revision across successful edit, endArrange, and send", async () => {
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession(makeSession("chat-a"));
+    const items = [{ id: "p1", submitted_by: "u1", text: "first", created_at: "2026-01-01T00:00:00Z" }];
+    appStore.actions.setQueueDraft("chat-a", appStore.state.sessionViewEpoch, {
+      queue_items: items,
+      hold: false,
+      sending: false,
+      revision: 5,
+    });
+
+    let hostRevision = 5;
+    let hostArranging = false;
+    const calls: QueueMutateRequest[] = [];
+    const client = {
+      getSessionQueue: vi.fn(),
+      updateSessionQueue: vi.fn(async (_sessionId: string, body: QueueMutateRequest): Promise<QueueDraft> => {
+        calls.push(body);
+        if (body.op === "hold" && body.transient) {
+          hostArranging = Boolean(body.hold);
+          hostRevision += 1;
+          return { queue_items: items, hold: hostArranging, sending: false, revision: hostRevision };
+        }
+        if (body.expected_revision !== hostRevision) {
+          throw new LycaonApiError("stale revision", 409, API_ERROR_CODE.QUEUE_REVISION_CONFLICT);
+        }
+        hostRevision += 1;
+        return { queue_items: items, hold: hostArranging, sending: body.op === "send", revision: hostRevision };
+      }),
+    };
+    activeClient = client as unknown as LycaonClient;
+
+    const [sessionId] = createSignal("chat-a");
+    let dispose!: () => void;
+    const queue = createRoot((d) => {
+      dispose = d;
+      return createQueueController({ appStore, sessionId });
+    });
+
+    flush(() => queue.beginArrange());
+    await flushPromises();
+    const updateOk = queue.update("p1", "edited");
+    flush(() => queue.endArrange());
+    const sendOk = queue.send();
+
+    expect(await updateOk).toBe(true);
+    expect(await sendOk).toBe(true);
+    expect(calls).toEqual([
+      { op: "hold", hold: true, transient: true, expected_revision: 5 },
+      { op: "update", item_ids: ["p1"], text: "edited", expected_revision: 6 },
+      { op: "hold", hold: false, transient: true, expected_revision: 7 },
+      { op: "send", expected_revision: 8 },
+    ]);
+    expect(hostArranging).toBe(false);
+    expect(queue.arranging()).toBe(false);
+
+    dispose();
+  });
 });

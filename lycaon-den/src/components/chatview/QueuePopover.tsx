@@ -19,8 +19,8 @@ type Props = {
   onEndArrange: () => void;
   onSetPaused: (paused: boolean) => void;
   onFireNow: (itemId: string) => void;
-  onRemove: (itemId: string) => void;
-  onUpdate: (itemId: string, text: string) => void;
+  onRemove: (itemId: string) => Promise<boolean> | void;
+  onUpdate: (itemId: string, text: string) => Promise<boolean> | void;
   onReorder: (orderedIds: string[]) => void;
   onLink: (itemIds: string[]) => void;
   onUnlink: (itemIds: string[]) => void;
@@ -100,13 +100,32 @@ export function QueuePopover(props: Props) {
     });
   };
 
+  let savingEditId: string | null = null;
+
   const saveEdit = (item: QueueItem) => {
-    if (editingId() !== item.id) return;
+    if (editingId() !== item.id || savingEditId === item.id) return;
     const value = editEl?.value.trim() ?? "";
+    const finish = (res: Promise<boolean> | void) => {
+      if (res && typeof res.then === "function") {
+        savingEditId = item.id;
+        void res
+          .then((ok) => {
+            if (ok && editingId() === item.id) closeEdit();
+          })
+          .finally(() => {
+            if (savingEditId === item.id) savingEditId = null;
+          });
+        return;
+      }
+      closeEdit();
+    };
     if (!value) {
-      props.onRemove(item.id);
-    } else if (value !== item.text) {
-      props.onUpdate(item.id, value);
+      finish(props.onRemove(item.id));
+      return;
+    }
+    if (value !== item.text) {
+      finish(props.onUpdate(item.id, value));
+      return;
     }
     closeEdit();
   };
