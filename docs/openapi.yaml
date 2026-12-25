@@ -27417,6 +27417,7 @@ components:
       required:
         - id
         - scope
+        - reach
         - category
         - subject
         - title
@@ -27439,6 +27440,8 @@ components:
           description: Opaque id bound to the complete authority and security witness.
         scope:
           $ref: '#/components/schemas/ApprovalGrantScope'
+        reach:
+          $ref: '#/components/schemas/ApprovalGrantReach'
         category:
           $ref: '#/components/schemas/ApprovalGrantCategory'
         subject:
@@ -27467,7 +27470,7 @@ components:
           type: string
           format: uuid
           description: |
-            Canonical identity of the project a project-scoped lease binds to. Grants group by this, not by folder: attaching, detaching or moving a project's folders never moves or invalidates its saved approvals.
+            Canonical identity of the project the lease was given in. It binds the lease only when reach is project. Grants group by this, not by folder: attaching, detaching or moving a project's folders never moves or invalidates its saved approvals.
         project_dir:
           type: string
           description: |
@@ -45116,6 +45119,14 @@ components:
         detail:
           type: string
           description: What was wrong, for display beside the part.
+    ApprovalGrantReach:
+      type: string
+      description: |
+        Where a lease holds. A device lease that names a project holds only there; one without a project holds in every project. Something of the machine is always saved without one.
+      enum:
+        - chat
+        - project
+        - every_project
     SocketCapabilityAuthority:
       type: string
       enum:

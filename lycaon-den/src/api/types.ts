@@ -10478,6 +10478,7 @@ export interface components {
             /** @description Opaque id bound to the complete authority and security witness. */
             id: string;
             scope: components["schemas"]["ApprovalGrantScope"];
+            reach: components["schemas"]["ApprovalGrantReach"];
             category: components["schemas"]["ApprovalGrantCategory"];
             /** @description Canonical grant subject rendered by kind (same ApprovalSubject shape as checkpoint plans). Secret fingerprints and exact-action digests stay host-only and never cross the wire. */
             subject: components["schemas"]["ApprovalSubject"];
@@ -10496,7 +10497,7 @@ export interface components {
             reask_when: string;
             /**
              * Format: uuid
-             * @description Canonical identity of the project a project-scoped lease binds to. Grants group by this, not by folder: attaching, detaching or moving a project's folders never moves or invalidates its saved approvals.
+             * @description Canonical identity of the project the lease was given in. It binds the lease only when reach is project. Grants group by this, not by folder: attaching, detaching or moving a project's folders never moves or invalidates its saved approvals.
              */
             project_id?: string;
             /** @description A folder the lease was granted from, for display only. Absent for a project with no folders attached. */
@@ -18073,6 +18074,11 @@ export interface components {
             /** @description What was wrong, for display beside the part. */
             detail: string;
         };
+        /**
+         * @description Where a lease holds. A device lease that names a project holds only there; one without a project holds in every project. Something of the machine is always saved without one.
+         * @enum {string}
+         */
+        ApprovalGrantReach: "chat" | "project" | "every_project";
         /** @enum {string} */
         SocketCapabilityAuthority: "outside_sandbox_daemon";
         /** @description One chat-keyed ask suppression (not authority). Listed beside grants by GET /v1/approval-grants; revoked via the same bulk revoke endpoint using quiet_ ids. */
@@ -36032,6 +36038,7 @@ export type ThinkingOverride = components["schemas"]["ThinkingOverride"];
 export type ApprovalRuleScope = components["schemas"]["ApprovalRuleScope"];
 export type ManagedApprovalRule = components["schemas"]["ManagedApprovalRule"];
 export type ApprovalOverlayRejectedRow = components["schemas"]["ApprovalOverlayRejectedRow"];
+export type ApprovalGrantReach = components["schemas"]["ApprovalGrantReach"];
 export type SocketCapabilityAuthority = components["schemas"]["SocketCapabilityAuthority"];
 export type AskQuiet = components["schemas"]["AskQuiet"];
 export type RevokeApprovalGrantsRequest = components["schemas"]["RevokeApprovalGrantsRequest"];

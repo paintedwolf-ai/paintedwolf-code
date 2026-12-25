@@ -767,3 +767,18 @@ func TestLocalPortGrantSingleRecordAndDirectionIsolation(t *testing.T) {
 	}
 	assertBoundaryPorts(t, "auto-grant after revoke", "chat-auto", "proj-1", false, nil, false, nil)
 }
+
+func TestPortOptionsHoldWhereTheySay(t *testing.T) {
+	action := hitl.ProposedAction{Scope: hitl.ActionScope{SessionID: "chat", ProjectID: "project-a"}}
+	for _, option := range portAuthorityLadder(action, []hitl.LocalPort{{Port: 4321, Connect: true}}) {
+		for _, delta := range option.Authority {
+			if delta.Grant == nil {
+				continue
+			}
+			everywhere := option.Scope == hitl.ApprovalGrantScopeDevice
+			if !delta.Grant.HoldsIn("project-a") || delta.Grant.HoldsIn("project-b") != everywhere {
+				t.Errorf("option %s gives %+v", option.ID, delta.Grant)
+			}
+		}
+	}
+}

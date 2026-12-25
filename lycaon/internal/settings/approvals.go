@@ -632,11 +632,7 @@ func (s *ApprovalStore) SocketPathsForProject(projectID string) []confine.Socket
 		if grant.Category != ApprovalCategorySocketPath {
 			continue
 		}
-		if grant.Scope == hitl.ApprovalGrantScopeProject {
-			if grant.ProjectID != projectID {
-				continue
-			}
-		} else if grant.Scope != hitl.ApprovalGrantScopeDevice {
+		if !grant.ToDomain().HoldsIn(projectID) {
 			continue
 		}
 		g := confine.SocketGrant{
@@ -951,11 +947,14 @@ func validateApprovalConfig(cfg ApprovalConfig) error {
 			}
 		}
 		if grant.Category == ApprovalCategorySecretRedact {
-			if grant.ExpiresAt == nil || strings.TrimSpace(grant.ProjectID) == "" {
-				return fmt.Errorf("secret_redact grant must be an expiring rule bound to a canonical project")
-			}
 			if grant.Scope != hitl.ApprovalGrantScopeProject && grant.Scope != hitl.ApprovalGrantScopeDevice {
 				return fmt.Errorf("secret_redact grant must be project or device scoped")
+			}
+			if grant.ExpiresAt == nil {
+				return fmt.Errorf("secret_redact grant must have an expiry")
+			}
+			if grant.Scope == hitl.ApprovalGrantScopeProject && strings.TrimSpace(grant.ProjectID) == "" {
+				return fmt.Errorf("project-scoped secret_redact grant must be bound to a canonical project")
 			}
 		}
 		if grant.Category == ApprovalCategorySecret {
