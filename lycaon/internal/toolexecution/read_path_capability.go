@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -16,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (e *Boundary) preflightReadPath(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext) error {
@@ -72,7 +74,7 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 	}
 	action := e.outsideFileAction(ctx, tc, "command", args, hitl.NativePathTarget{Path: path})
 	action.Presentation.Command = args["command"].(string)
-	result, err := e.evaluateOutsideFile(ctx, action)
+	result, err := e.evaluateOutsideFile(ctx, tc, action)
 	if err != nil || result == nil {
 		return nil, err
 	}
@@ -85,13 +87,15 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 }
 
 // evaluateOutsideFile puts the opening of one file before the action gate.
-func (e *Boundary) evaluateOutsideFile(ctx context.Context, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
+func (e *Boundary) evaluateOutsideFile(ctx context.Context, tc tools.ToolContext, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	result, err := e.Approvals.approvalGate.Evaluate(ctx, action)
 	if err != nil || result == nil {
 		return nil, err
 	}
 	if result.Denied {
-		return nil, &toolrejection.ToolReject{Code: result.DenyCode, Data: map[string]any{"path": result.DenySubject, "tool": action.Invocation.Tool}}
+		data := denyRejectData(platform.PolicyContext{ToolName: action.Invocation.Tool, ProfileID: tc.Identity.Agent}, result)
+		data["path"] = action.Invocation.Files[0]
+		return nil, &toolrejection.ToolReject{Code: result.DenyCode, Data: data, FailureClass: api.FailureClassPolicyRejection}
 	}
 	return result, nil
 }

@@ -109,7 +109,7 @@ func (t *ChownTool) Chown(ctx context.Context, in ChownInput, tctx tools.ToolCon
 		results = append(results, chownResult{Path: filepath.ToSlash(relPath), UIDBefore: uidBefore, GIDBefore: gidBefore, UIDAfter: in.UID, GIDAfter: gid})
 		return nil
 	}
-	tctx = ReviewPathBatch(ctx, tctx, in.Paths, change)
+	tctx = ReviewBatch(ctx, tctx, in.Paths, change)
 	for _, relPath := range in.Paths {
 		if err := ctx.Err(); err != nil {
 			return results, err
