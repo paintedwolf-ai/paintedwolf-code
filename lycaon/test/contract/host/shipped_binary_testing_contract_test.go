@@ -18,6 +18,7 @@ var testOnlyPackages = []string{
 	"github.com/lycaon/lycaon/internal/testdbseed",
 	"github.com/lycaon/lycaon/internal/testutil",
 	"github.com/lycaon/lycaon/internal/workerseed",
+	"github.com/lycaon/lycaon/internal/workerseed/workerport",
 }
 
 // TestShippedBinariesDoNotLinkTesting checks first-party command dependencies.

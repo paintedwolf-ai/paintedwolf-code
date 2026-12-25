@@ -33,7 +33,6 @@ func newTestQueueOnDatabase(database db.Handle, maxRunning int) *SQLQueue {
 // cannot import workerseed, which imports this package.
 type Seeder struct {
 	Send     func(t testing.TB, database db.ReadHandle, queue *SQLQueue, task api.WorkerTask) (workerID, jobID string)
-	SendNext func(t testing.TB, database db.ReadHandle, queue *SQLQueue, workerID string, task api.WorkerTask) (jobID string)
 	OpenChat func(t testing.TB, database db.ReadHandle, queue *SQLQueue, jobID string) *api.Session
 }
 
