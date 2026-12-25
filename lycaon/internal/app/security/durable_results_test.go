@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostlock"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session"
@@ -25,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -347,4 +350,87 @@ func TestAResultIsScreenedAgainAsItIsRecorded(t *testing.T) {
 	for _, where := range r.copiesOf(token) {
 		t.Error(where)
 	}
+}
+
+// Whichever stream printed a secret, wherever it stands and whenever it becomes
+// known, observation_lines never shows it and every other line keeps its number.
+func TestAMaskMovesNoLineOfACommandsOutput(t *testing.T) {
+	secrets := map[string]string{
+		"one line":        "orchard-single-value-8c41",
+		"several lines":   "orchard-key-head-8f3a\norchard-key-middle-77d2\norchard-key-tail-c61d",
+		"quotes in lines": "orchard \"quoted\\head-19ab\norchard <tail>&-5e02",
+	}
+	public := []string{"public opening", "public middle", "public closing"}
+	for name, secret := range secrets {
+		for _, stream := range []string{evidence.StreamStdout, evidence.StreamStderr} {
+			for place := range len(public) + 1 {
+				for _, knownFirst := range []bool{false, true} {
+					t.Run(fmt.Sprintf("%s in %s at %d, known first %t", name, stream, place, knownFirst), func(t *testing.T) {
+						r := newRecordedResults(t)
+						if knownFirst {
+							r.learn("Printed", secret)
+						}
+						printed := slices.Insert(slices.Clone(public), place, secret)
+						streams := map[string]string{evidence.StreamStdout: "plain\n", evidence.StreamStderr: "plain\n"}
+						streams[stream] = strings.Join(printed, "\n") + "\n"
+						handle := r.deliverProgram(streams[evidence.StreamStdout], streams[evidence.StreamStderr])
+						if !knownFirst {
+							r.learn("Printed", secret)
+							r.service.SweepSessionTree(t.Context(), "root-1", 1)
+						}
+						want := map[int64]string{}
+						for i, line := range textfile.SplitLines(streams[evidence.StreamStdout] + streams[evidence.StreamStderr]) {
+							if !strings.Contains(secret, line) {
+								want[int64(i+1)] = line
+							}
+						}
+						readers := &recordrelations.Readers{}
+						recall.NewService(r.store.DB().(db.ReadHandle), r.dataDir).BindRelations(readers, recall.RelationCaller{
+							ProjectID: testdbseed.DefaultProjectID, Topology: recordrelations.Topology{SessionID: "root-1", RootSessionID: "root-1"},
+						})
+						lines, gaps, err := readers.ObservationLines(t.Context(), recordrelations.Request{Equal: map[string]any{"handle_id": handle}})
+						testutil.FailErr(t, "read lines", err)
+						if len(gaps) != 0 {
+							t.Errorf("gaps = %+v", gaps)
+						}
+						for _, line := range lines {
+							for _, part := range strings.Split(secret, "\n") {
+								if strings.Contains(line.Text, part) {
+									t.Errorf("line %d shows %q", line.LineNo, part)
+								}
+							}
+							if text, ok := want[line.LineNo]; ok && text != line.Text {
+								t.Errorf("line %d = %q, want %q", line.LineNo, line.Text, text)
+							}
+							delete(want, line.LineNo)
+						}
+						if len(want) != 0 {
+							t.Errorf("no line for %v", want)
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// deliverProgram records a command's whole outcome and its message.
+func (r *recordedResults) deliverProgram(stdout, stderr string) string {
+	r.t.Helper()
+	exit := 0
+	receipt := &wire.CommandProgramReceipt{ID: "program-1", ParentReceiptID: "invocation-1", State: wire.CommandProgramStateCompleted, StatusCode: &exit}
+	window := func(stream, text string) wire.CommandProgramOutputWindow {
+		return wire.CommandProgramOutputWindow{Stream: stream, TotalLines: textfile.CountLines(text), Complete: true}
+	}
+	content := jsonText(r.t, map[string]any{
+		"program_id": receipt.ID, "state": receipt.State, "status": exit, "stdout": stdout, "stderr": stderr,
+		"outputs": []wire.CommandProgramOutputWindow{window(evidence.StreamStdout, stdout), window(evidence.StreamStderr, stderr)},
+	})
+	handle, err := r.store.Evidence.CommitProgramObservation(r.t.Context(), "root-1", "command", receipt, content)
+	testutil.FailErr(r.t, "record outcome", err)
+	testutil.FailErr(r.t, "deliver outcome", r.store.Transcript.AppendMessages(r.t.Context(), "root-1", wire.Message{
+		ID: "root-1-" + handle, Role: wire.MessageRoleTool, Content: "[" + handle + "]\n" + content, EvidenceHandles: []string{handle},
+		ToolResult: &wire.ToolResult{Tool: "command", ToolCallID: "call-" + handle, Outcome: wire.ToolResultOutcomeCompleted},
+	}))
+	return handle
 }

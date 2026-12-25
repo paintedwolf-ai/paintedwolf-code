@@ -79,7 +79,8 @@ func streamLines(result toolpresentation.CommandResult) (lines []RecordedLine, c
 		window := result.Windows[i]
 		lines = appendStream(lines, stream.name, first, windowLines(window, kept))
 		first += int64(window.TotalLines)
-		complete = complete && window.Complete && !window.Truncated
+		// A mask that joined lines leaves fewer than the window counted.
+		complete = complete && window.Complete && !window.Truncated && len(kept) == window.TotalLines
 	}
 	return lines, complete
 }

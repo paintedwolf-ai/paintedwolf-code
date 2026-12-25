@@ -135,7 +135,11 @@ func (t evidenceText) screen(redact func(string) string) (evidenceText, bool) {
 	pass := &evidenceScreen{redact: redact}
 	out := api.MapText(t, "", pass)
 	if len(t.body) > 0 {
-		out.body = pass.lines(t.body)
+		body := make([]string, len(t.body))
+		for i, part := range t.body {
+			body[i] = evidence.ScreenProgramText(part, func(text string) string { return pass.Text("", "", text) })
+		}
+		out.body = pass.lines(body)
 	}
 	if len(out.Index.GrepLines) > 0 {
 		matches := make(map[string]map[int]string, len(out.Index.GrepLines))
