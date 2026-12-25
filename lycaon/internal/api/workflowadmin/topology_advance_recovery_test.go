@@ -395,8 +395,8 @@ func TestCommittedAdvanceWithFailingEntryHookStartsNextPhaseWithoutAdvanceHeldNu
 		prompted    bool
 		hookStarted int
 	)
-	wfMgr.Phases.PhaseEnterHook = func(enterCtx context.Context, rc *workflowphases.RunContext, _ workflowdef.PhaseDef) error {
-		if rc == nil || rc.CurrentPhase != "triage" {
+	wfMgr.Phases.PhaseEnterHook = func(enterCtx context.Context, rc *workflowphases.RunContext, phase workflowdef.PhaseDef) error {
+		if rc == nil || phase.ID != "triage" {
 			return nil
 		}
 		mu.Lock()

@@ -409,6 +409,7 @@ func (noOpApproval) HumanApprovalAwaiting(context.Context, string) (bool, error)
 type noOpObligation struct{}
 
 func (noOpObligation) HostObligationHeld(context.Context, string) (bool, error) { return false, nil }
+func (noOpObligation) HostObligationHoldKinds(context.Context, string) []string { return nil }
 
 func TestPhaseAdvancedWakeRetriesOnLookupFailureAndDeliversTurn(t *testing.T) {
 	loop := loopwake.NewLoopEngine()
