@@ -779,7 +779,7 @@ func newChangedFilesFixture(t *testing.T, session, programID string, contextWind
 		}},
 		Nodes: []toolcontract.ProgramNode{{ID: "node-1", SourceUnitID: "submitted", Span: toolcontract.SourceSpan{StartByte: 0, EndByte: 5, Line: 1, Column: 1}}},
 	}))
-	outputs, err := invocation.NewProgramOutputRetention(ctx, recorder, blobs, session, out, rt.sessionResources(session))
+	outputs, err := invocation.NewProgramOutputRetention(ctx, recorder, blobs, session, folders.Output, rt.sessionResources(session))
 	testutil.FailErr(t, "NewProgramOutputRetention", err)
 	catalog, err := toolcontract.LanguageV1()
 	testutil.FailErr(t, "load command catalog", err)
