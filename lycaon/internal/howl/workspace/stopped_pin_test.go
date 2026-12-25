@@ -63,8 +63,9 @@ func saveIn(ctx context.Context, d *Directory) error {
 	return err
 }
 
-// A stop can land wherever a save asks its context. The chat keeps working:
-// nothing stays attached or open, and the next save succeeds.
+// A stop can land wherever a save asks its context. A save that fails then says
+// that it was stopped. The chat keeps working: nothing stays attached or open,
+// and the next save succeeds.
 func TestStoppedSaveLeavesTheChatUsable(t *testing.T) {
 	for _, first := range []bool{true, false} {
 		stopped := true
@@ -78,7 +79,9 @@ func TestStoppedSaveLeavesTheChatUsable(t *testing.T) {
 			}
 			ctx := newEndsAt(t.Context(), n)
 			// A save may finish although the stop came; it may not be half done.
-			_ = save(ctx)
+			if err := save(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				t.Errorf("first save %t, stop %d: %v does not say that it was stopped", first, n, err)
+			}
 			ctx.mu.Lock()
 			stopped = ctx.left == 0
 			ctx.mu.Unlock()
@@ -97,16 +100,20 @@ func TestStoppedSaveLeavesTheChatUsable(t *testing.T) {
 }
 
 // Creating the chat's folder or file can fail after it took effect, or before.
-// The next save in the same chat then succeeds, also once the disk has room again.
+// The refusal names the file and keeps the cause. The next save in the same chat
+// then succeeds, also once the disk has room again.
 func TestFailedCreationDoesNotOutlastItsCause(t *testing.T) {
 	failure := errors.New("no space left")
-	for name, create := range map[string]func(dir string) (first error){
-		"folder not created":     func(string) error { return failure },
-		"folder created":         func(dir string) error { return errors.Join(os.Mkdir(dir, 0o700), failure) },
-		"file cannot be written": func(dir string) error { return os.Mkdir(dir, 0o500) },
-		"file is not the chat's": func(dir string) error {
+	for name, tc := range map[string]struct {
+		create func(dir string) (first error)
+		cause  error
+	}{
+		"folder not created":     {func(string) error { return failure }, failure},
+		"folder created":         {func(dir string) error { return errors.Join(os.Mkdir(dir, 0o700), failure) }, failure},
+		"file cannot be written": {func(dir string) error { return os.Mkdir(dir, 0o500) }, os.ErrPermission},
+		"file is not the chat's": {func(dir string) error {
 			return errors.Join(os.Mkdir(dir, 0o700), os.Mkdir(filepath.Join(dir, ledgerName), 0o700))
-		},
+		}, ErrUnavailable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "private")
@@ -114,14 +121,15 @@ func TestFailedCreationDoesNotOutlastItsCause(t *testing.T) {
 			d := NewDirectory(dir, func() error {
 				if first {
 					first = false
-					return create(dir)
+					return tc.create(dir)
 				}
 				return os.Mkdir(dir, 0o700)
 			})
 			t.Cleanup(func() { testutil.FailErr(t, "close", d.Close()) })
 			testutil.FailErr(t, "capture", openChat(t, d))
-			if err := saveIn(t.Context(), d); !errors.Is(err, ErrUnavailable) {
-				t.Fatalf("save while the cause lasts: %v", err)
+			err := saveIn(t.Context(), d)
+			if !errors.Is(err, ErrUnavailable) || !errors.Is(err, tc.cause) || !strings.Contains(err.Error(), ledgerName) {
+				t.Fatalf("save while the cause lasts = %v, want one that names the file and keeps %v", err, tc.cause)
 			}
 			if _, err := os.Lstat(dir); err == nil {
 				testutil.FailErr(t, "give the folder back", os.Chmod(dir, 0o700))
@@ -135,9 +143,9 @@ func TestFailedCreationDoesNotOutlastItsCause(t *testing.T) {
 }
 
 // A process can end at any moment while a chat's first file is created. What is
-// then on disk is no file, or the unfinished copy beside it. An earlier version
-// left an empty file. The chat starts anew from each. A ledger that is lost or
-// unreadable beside saved work is refused, and the refusal names it.
+// then on disk is no file, or the unfinished copy of one. The chat starts anew
+// from each. A ledger that is unreadable, or lost beside saved work, is refused,
+// and the refusal names it.
 func TestRestartAfterUnfinishedCreation(t *testing.T) {
 	whole := filepath.Join(t.TempDir(), "whole")
 	testutil.FailErr(t, "chat folder", os.Mkdir(whole, 0o700))
@@ -154,11 +162,9 @@ func TestRestartAfterUnfinishedCreation(t *testing.T) {
 		"part of the copy":          {map[string][]byte{unfinished: content[:len(content)/2]}, false},
 		"whole copy, not published": {map[string][]byte{unfinished: content}, false},
 		"published":                 {map[string][]byte{ledgerName: content}, false},
-		"empty file":                {map[string][]byte{ledgerName: {}}, false},
-		"empty file and a copy":     {map[string][]byte{ledgerName: {}, unfinished: content}, false},
-		"empty beside a database":   {map[string][]byte{ledgerName: {}, "a.sqlite": content}, true},
+		"empty file":                {map[string][]byte{ledgerName: {}}, true},
 		"missing beside a database": {map[string][]byte{"a.sqlite": content}, true},
-		"empty with a journal":      {map[string][]byte{ledgerName: {}, ledgerName + "-journal": {1}}, true},
+		"missing beside a journal":  {map[string][]byte{ledgerName + "-journal": {1}}, true},
 		"no database":               {map[string][]byte{ledgerName: []byte("not a database")}, true},
 		"cut off":                   {map[string][]byte{ledgerName: content[:len(content)/2]}, true},
 	} {
