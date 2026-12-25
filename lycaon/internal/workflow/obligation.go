@@ -88,8 +88,11 @@ func (m *Obligations) RecordObligationTerminal(ctx context.Context, workflowRunI
 	if err != nil {
 		return err
 	}
-	def, ok := manifest.PhaseByID(run.CurrentPhase)
-	if !ok || !workflowdef.PhaseHasGate(def, workflowdef.ObligationGateLeaf(kind)) {
+	def, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return err
+	}
+	if !workflowdef.PhaseHasGate(def, workflowdef.ObligationGateLeaf(kind)) {
 		return nil
 	}
 	if err := m.stampObligationVars(ctx, run, def); err != nil {

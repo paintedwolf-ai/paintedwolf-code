@@ -164,8 +164,7 @@ func TestWorkflowPolicyIsKnownOrAnError(t *testing.T) {
 			}
 			if reader.uses.phase {
 				runs.phase = "gone"
-				var held *noticeerr.UnreadError
-				if got, err := reader.read("sess-1"); !errors.As(err, &held) {
+				if got, err := reader.read("sess-1"); !knownMissingPhase(err) {
 					t.Fatalf("phase the workflow does not have: got %#v, %v", got, err)
 				}
 				runs.phase = ""
@@ -178,6 +177,14 @@ func TestWorkflowPolicyIsKnownOrAnError(t *testing.T) {
 	}
 }
 
+// knownMissingPhase reports the settled fact that a run is in a phase its
+// workflow does not have. No later read changes it, so it is no failed read.
+func knownMissingPhase(err error) bool {
+	var missing *workflowdef.PhaseMissingError
+	var unread *noticeerr.UnreadError
+	return errors.As(err, &missing) && !errors.As(err, &unread) && runstate.RunCannotContinue(err)
+}
+
 // A run in a phase its workflow does not have meets no gate, awaits no known
 // approval and gives no work out. It stays where it is.
 func TestARunOutsideItsWorkflowDoesNotGoOn(t *testing.T) {
@@ -188,14 +195,12 @@ func TestARunOutsideItsWorkflowDoesNotGoOn(t *testing.T) {
 	started, err := startRun(ctx, mgr, "sess-1", "obligationtest", "1.0.0")
 	testutil.FailErr(t, "start run", err)
 
-	runs := &policyRuns{RunsRepository: mgr.Store.Runs, phase: "gone"}
-	runs.manifest, err = mgr.Store.Runs.RunManifest(ctx, started.ID)
-	testutil.FailErr(t, "read stored workflow", err)
-	mgr.Phases.Runs, mgr.Approvals.Runs, mgr.Fanout.Runs = runs, runs, runs
-	run, err := runs.Get(ctx, started.ID)
+	run, err := mgr.Store.Runs.Get(ctx, started.ID)
 	testutil.FailErr(t, "read run", err)
 	manifest, err := mgr.Resolver.ForRun(ctx, run)
 	testutil.FailErr(t, "read workflow", err)
+	run.CurrentPhase = "gone"
+	testutil.FailErr(t, "put the run into another phase", mgr.Store.State.Update(ctx, run))
 
 	for name, act := range map[string]func() error{
 		"gates without predicates": func() error {
@@ -212,15 +217,21 @@ func TestARunOutsideItsWorkflowDoesNotGoOn(t *testing.T) {
 		"worker task": func() error {
 			return mgr.Fanout.AssertWorkerTask(ctx, &api.WorkerTask{WorkflowRunID: run.ID, WorkflowPhase: run.CurrentPhase})
 		},
-		"display": func() error { _, err := mgr.Presentation.ComputeRunUI(ctx, run); return err },
+		"display":         func() error { _, err := mgr.Presentation.ComputeRunUI(ctx, run); return err },
+		"open a turn":     func() error { return mgr.Policy.AssertSessionRunnable(ctx, "sess-1") },
+		"settled work":    func() error { return mgr.Obligations.RecordObligationTerminal(ctx, run.ID, "scan") },
+		"stored report":   func() error { _, err := mgr.Reports.RecoverReportDelivery(ctx, run); return err },
+		"entered phases":  func() error { _, err := mgr.Phases.ActivateInitial(ctx, run, manifest, "", false); return err },
+		"board read":      func() error { return mgr.Fanout.RecordBoardOrientReady(ctx, "sess-1", "board") },
+		"finished worker": func() error { return mgr.Fanout.RecordWorkerTerminalProof(ctx, "sess-1", "job-1", "ok") },
 	} {
-		if err := act(); err == nil {
-			t.Errorf("%s: a run outside its workflow was answered", name)
+		if err := act(); !knownMissingPhase(err) {
+			t.Errorf("%s: a run outside its workflow was answered: %v", name, err)
 		}
 	}
 	after, err := mgr.Store.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "read run", err)
-	if after.CurrentPhase != started.CurrentPhase || after.Status != started.Status {
+	if after.CurrentPhase != "gone" || after.Status != started.Status {
 		t.Fatalf("run = %s in %s", after.Status, after.CurrentPhase)
 	}
 }

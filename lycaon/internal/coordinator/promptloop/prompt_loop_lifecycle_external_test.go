@@ -3,8 +3,10 @@ package promptloop_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -137,9 +139,10 @@ func TestLoopWorkflowAbortAfterAssistant(t *testing.T) {
 }
 
 // A run that cannot be read was not stopped, whether a batch or the next step
-// asks for it: the turn ends with the read as its reason.
+// asks for it: the turn ends with the read as its reason. So it is with the
+// tool access of a call, and each call has its result.
 func TestLoopReturnsAnUnreadRun(t *testing.T) {
-	for asker, reads := range map[string]int{"batch": 1, "next step": 2} {
+	for asker, reads := range map[string]int{"batch": 1, "next step": 2, "tool access": 9} {
 		t.Run(asker, func(t *testing.T) {
 			st := storetest.New(t, testdbseed.DefaultProjectID)
 			reg := toolstest.NewRegistry()
@@ -160,6 +163,11 @@ func TestLoopReturnsAnUnreadRun(t *testing.T) {
 				}
 				return nil
 			}
+			if asker == "tool access" {
+				deps.Context.RefreshToolContext = func(context.Context, *api.Session, inject.Machine) (tools.ToolContext, error) {
+					return tools.ToolContext{}, &noticeerr.UnreadError{Fact: "workflow of run", Cause: errors.New("store cannot be read")}
+				}
+			}
 			sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create session", err)
 			_, err = promptloop.NewPromptLoopForTest(deps).Run(t.Context(), promptloop.PromptRunInput{
@@ -168,6 +176,11 @@ func TestLoopReturnsAnUnreadRun(t *testing.T) {
 			var unread *noticeerr.UnreadError
 			if !errors.As(err, &unread) || len(client.requests) != 1 {
 				t.Fatalf("turn = %v after %d requests", err, len(client.requests))
+			}
+			messages, err := st.Transcript.GetMessages(t.Context(), sess.ID)
+			testutil.FailErr(t, "read transcript", err)
+			if !slices.ContainsFunc(messages, func(m api.Message) bool { return m.ToolResult != nil }) {
+				t.Fatal("the call has no result")
 			}
 		})
 	}

@@ -2,6 +2,7 @@ package promptsource
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -325,8 +326,9 @@ func (m *Context) AllowedAgents(ctx context.Context, sess *api.Session) ([]strin
 	return frame.RunContext.AllowedAgents, nil
 }
 
-// RunContext reports the chat's workflow run. A run that cannot continue is
-// reported as the run it is; only a failed read is an error.
+// RunContext reports the chat's workflow run. A run that cannot continue or
+// whose host hold is unread is reported as the run it is, so that a person can
+// open its chat and leave it; another failed read is an error.
 func (m *Context) RunContext(ctx context.Context, sessionID string) (api.CoordinatorRunContext, error) {
 	if m == nil || m.Sessions == nil {
 		return api.CoordinatorRunContext{}, fmt.Errorf("session store not configured")
@@ -339,7 +341,8 @@ func (m *Context) RunContext(ctx context.Context, sessionID string) (api.Coordin
 		return api.CoordinatorRunContext{}, nil
 	}
 	frame, err := m.Frame.BuildCoordinatorTurnFrame(ctx, sessionID, sess)
-	if err != nil && !runstate.RunCannotContinue(err) {
+	var unreadHold *runstate.HostHoldUnreadError
+	if err != nil && !runstate.RunCannotContinue(err) && !errors.As(err, &unreadHold) {
 		return api.CoordinatorRunContext{}, err
 	}
 	runCtx := frame.RunContext

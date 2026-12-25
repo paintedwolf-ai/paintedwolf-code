@@ -71,8 +71,11 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 		}
 		sess, in, text = routed.sess, routed.in, routed.text
 	}
-	if err := m.assertRunnable(ctx, id); err != nil {
-		return nil, err
+	// A person's message is stored before its turn is held. A wake is kept by the
+	// caller, and a worker's round by its attempts, so neither opens a turn.
+	runnable := m.assertRunnable(ctx, id)
+	if runnable != nil && (hostTurn || sess.IsWorkerChild() || !isUnread(runnable)) {
+		return nil, runnable
 	}
 	turnExecution, err := m.Turns.Begin(ctx, sess, in)
 	if err != nil {
@@ -165,6 +168,9 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	}
 	if newUserTurn {
 		m.Clocks.Anchor(ctx, id, openingMessageID)
+	}
+	if runnable != nil {
+		return nil, runnable
 	}
 	if err := m.turnStore.CheckpointTurn(ctx, turnExecution.Turn.ID, turnExecution.Attempt.ID, store.TurnPhaseModel, "{}"); err != nil {
 		return nil, err
@@ -357,8 +363,13 @@ func (m *Service) executePromptRun(
 	return execution, nil
 }
 
-// holdUnread ends a coordinator's turn as held when its workflow or its project
-// could not be read: a failed read is no failed turn, so the next wake may open
+func isUnread(err error) bool {
+	var unread *noticeerr.UnreadError
+	return errors.As(err, &unread)
+}
+
+// holdUnread ends a coordinator's turn as held when a fact it depends on could
+// not be read: a failed read is no failed turn, so the next wake may open
 // another. A worker's failed round has its own attempts.
 func (m *Service) holdUnread(ctx context.Context, sess *api.Session, runErr error) *promptresult.Result {
 	var unread *noticeerr.UnreadError

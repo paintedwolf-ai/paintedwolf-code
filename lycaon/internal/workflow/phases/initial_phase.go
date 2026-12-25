@@ -20,7 +20,11 @@ func (m *Service) ActivateInitial(ctx context.Context, run *api.WorkflowRun, man
 	if run.Status == api.WorkflowRunStatusComplete {
 		return run, m.Settlement.ReconcileTerminalRun(ctx, run)
 	}
-	if def, ok := manifest.PhaseByID(run.CurrentPhase); ok && def.Terminal && !run.Status.IsTerminal() {
+	def, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return nil, err
+	}
+	if def.Terminal && !run.Status.IsTerminal() {
 		vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
 		if err != nil {
 			return nil, err
@@ -35,7 +39,7 @@ func (m *Service) ActivateInitial(ctx context.Context, run *api.WorkflowRun, man
 		}
 		return run, m.Settlement.ReconcileTerminalRun(ctx, run)
 	}
-	if def, ok := manifest.PhaseByID(run.CurrentPhase); ok && !run.Status.IsTerminal() {
+	if !run.Status.IsTerminal() {
 		m.Entries.Trigger(ctx, run, projectDir, def)
 		if m.PhaseEnterHook != nil {
 			if err := m.PhaseEnterHook(ctx, &RunContext{

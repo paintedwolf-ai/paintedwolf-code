@@ -386,7 +386,7 @@ func (l *toolBatch) executeToolCallsInTurn(
 		if len(run) == 1 {
 			tctx, refreshErr := l.toolContextForCall(ctx, sess, baseToolCtx, machine)
 			if refreshErr != nil {
-				return result, refreshErr
+				return stopBatch(refreshErr)
 			}
 			l.refreshOrchestrateTurnState(ctx, sess, frame.RunContext, result.history, baseImpl, baseImplLoaded, &tctx)
 			out := l.executeOneToolCall(ctx, sess, sessionID, userPrompt, result.history, run[0], tctx, taskAllowlist, assistantMessageID, frame.RunContext, st != nil && st.proseFinish)

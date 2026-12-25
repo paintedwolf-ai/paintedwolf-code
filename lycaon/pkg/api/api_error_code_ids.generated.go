@@ -859,6 +859,9 @@ const (
 	// ApiErrorCodeWorkflowVersionUnavailable the run's pinned workflow version is
 	// no longer in the catalog, live or sealed
 	ApiErrorCodeWorkflowVersionUnavailable ApiErrorCode = "workflow_version_unavailable"
+	// ApiErrorCodeWorkflowPhaseMissing the run is in a phase its workflow does not
+	// have
+	ApiErrorCodeWorkflowPhaseMissing ApiErrorCode = "workflow_phase_missing"
 	// ApiErrorCodeWorkflowRunNotFound workflow run id not found
 	ApiErrorCodeWorkflowRunNotFound ApiErrorCode = "workflow_run_not_found"
 	// ApiErrorCodeReportNotFound workflow run report PDF unavailable (not
@@ -1374,6 +1377,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeWorkflowNotFound,
 	ApiErrorCodeWorkflowNotRunnable,
 	ApiErrorCodeWorkflowVersionUnavailable,
+	ApiErrorCodeWorkflowPhaseMissing,
 	ApiErrorCodeWorkflowRunNotFound,
 	ApiErrorCodeReportNotFound,
 	ApiErrorCodeManagedSecretRevoked,
@@ -2171,6 +2175,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeWorkflowReplacementTargetRequired,
 		ApiErrorCodeWorkflowNotRunnable,
 		ApiErrorCodeWorkflowVersionUnavailable,
+		ApiErrorCodeWorkflowPhaseMissing,
 		ApiErrorCodeManagedSecretRevoked,
 		ApiErrorCodeManagedSecretAgentUseExpired,
 		ApiErrorCodePresenceNotRequired,

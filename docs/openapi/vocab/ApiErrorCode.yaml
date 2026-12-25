@@ -1343,6 +1343,10 @@ values:
     status: 409
     comment: >-
       the run's pinned workflow version is no longer in the catalog, live or sealed
+  - id: workflow_phase_missing
+    status: 409
+    comment: >-
+      the run is in a phase its workflow does not have
   - id: workflow_run_not_found
     status: 404
     comment: >-
