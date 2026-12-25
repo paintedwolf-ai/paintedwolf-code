@@ -148,14 +148,15 @@ type Binding struct {
 type RemovalGrounds struct {
 	// InUse says that a job runs in the branch, or that a worker's next round will.
 	InUse bool
-	// Unsealed is set for a tree whose changes no overlay holds.
+	// Unsealed is nil for a tree whose changes an overlay holds, or whose result was decided on.
 	Unsealed *UnsealedBaseline
 	// DecidedCheckpoint is the branch's checkpoint that was landed or rejected.
 	DecidedCheckpoint string
 }
 
-// UnsealedBaseline names the base of a tree of an earlier format, which records none of its own.
+// UnsealedBaseline names the base of a tree that has no record of its own base.
 type UnsealedBaseline struct {
+	// Path is empty when nothing names the base either.
 	Path string
 	// Primary qualifies changed paths when the branch recorded no layout.
 	Primary projectroot.RootRef

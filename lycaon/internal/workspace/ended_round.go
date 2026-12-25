@@ -65,8 +65,13 @@ func (m *Manager) ReleaseSpaceReserve() bool {
 	return m.recovery != nil && m.recovery.ReleaseSpaceReserve()
 }
 
+var errNoBaseline = errors.New("no record names what the workspace started from")
+
 // changedSinceBaseline lists the changes of a tree of an earlier format.
 func changedSinceBaseline(ctx context.Context, root string, meta JobMeta, unsealed UnsealedBaseline) ([]recovery.ChangedWorkingFile, error) {
+	if unsealed.Path == "" {
+		return nil, errNoBaseline
+	}
 	primary := unsealed.Primary
 	primary.IsPrimary = true
 	roots := []projectroot.RootRef{primary}

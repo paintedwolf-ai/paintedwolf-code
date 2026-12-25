@@ -376,22 +376,25 @@ func (b *BranchService) endedRoundGrounds(jobID string) func(context.Context) (w
 	return func(ctx context.Context) (workspace.RemovalGrounds, error) {
 		task, ok, err := b.store.readTask(ctx, jobID)
 		if err != nil || !ok {
-			return workspace.RemovalGrounds{}, err
+			return workspace.RemovalGrounds{Unsealed: UnsealedBaselineOf(nil)}, err
 		}
 		held, err := b.holdsLane(ctx, task)
 		return workspace.RemovalGrounds{InUse: held || !task.Status.IsTerminal(), Unsealed: UnsealedBaselineOf(task)}, err
 	}
 }
 
-// UnsealedBaselineOf names the base of an ended round's tree when nothing sealed what the round
-// changed, or nil. Only a tree of an earlier format needs it.
+// UnsealedBaselineOf names the base of an ended round's tree, or nil when an overlay holds what the round
+// changed. A branch without a job has no base that anything names. Only a tree of an earlier format, or one
+// whose record is gone, needs it.
 func UnsealedBaselineOf(task *api.WorkerTask) *workspace.UnsealedBaseline {
-	if task == nil || strings.TrimSpace(task.WorkspaceOverlayPath) != "" ||
-		(task.Status == api.WorkerStatusComplete && strings.TrimSpace(task.WorkspaceBaselinePath) == "") {
+	if task == nil {
+		return &workspace.UnsealedBaseline{}
+	}
+	if strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
 		return nil
 	}
 	return &workspace.UnsealedBaseline{
-		Path:    task.WorkspaceBaselinePath,
+		Path:    strings.TrimSpace(task.WorkspaceBaselinePath),
 		Primary: projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath, IsPrimary: true},
 	}
 }

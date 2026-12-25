@@ -27,7 +27,7 @@ func (m *Manager) SettleForRemoval(ctx context.Context, hold *BranchHold, unseal
 	if err := m.SettleBranchRuntime(ctx, hold.Root()); err != nil {
 		return RemovalConsent{}, err
 	}
-	return m.workKeeper().keepUnheldWork(ctx, hold, branchRemoval{unsealed: unsealed}) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	return m.workKeeper().keepUnheldWork(ctx, hold, branchRemoval{unsealed: unsealed})
 }
 
 // workKeeper checks a tree before it is deleted, and moves what nothing else holds to the recovery folder.
@@ -70,6 +70,12 @@ func (k workKeeper) keepWorkOf(ctx context.Context, root string, removal branchR
 	if delta.earlierFormat && removal.unsealed != nil {
 		delta.compared = true
 		delta.changed, delta.unlisted = changedSinceBaseline(ctx, root, delta.meta, *removal.unsealed)
+		if errors.Is(delta.unlisted, errNoBaseline) {
+			// Such a tree is kept whole, unless its preparation never got to a file.
+			if delta.compared, err = holdsFiles(ctx, root); err != nil {
+				return unresolvedRetention(name, delta.viewID, root, err)
+			}
+		}
 	}
 	if delta.compared {
 		held, err := k.checkpointHolds(ctx, root, removal, delta)
@@ -94,8 +100,11 @@ func (k workKeeper) keepWorkOf(ctx context.Context, root string, removal branchR
 // checkpointHolds reports that every change of a tree is in a checkpoint, and that this checkpoint was
 // decided on or is still named by something after the removal.
 func (k workKeeper) checkpointHolds(ctx context.Context, root string, removal branchRemoval, delta treeDelta) (bool, error) {
-	if delta.unlisted != nil || len(delta.changed) == 0 {
-		return delta.unlisted == nil, nil
+	if delta.unlisted != nil {
+		return false, nil //nolint:nilerr // The whole tree is kept then, and its record says why.
+	}
+	if len(delta.changed) == 0 {
+		return true, nil
 	}
 	checkpointed, ok := loadCheckpointedFiles(root, delta.meta)
 	if !ok || !checkpointed.hold(delta.changed) {
@@ -104,7 +113,7 @@ func (k workKeeper) checkpointHolds(ctx context.Context, root string, removal br
 	if removal.decidedOn(delta.meta) {
 		return true, nil
 	}
-	coord, err := k.coordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	coord, err := k.coordinator()
 	if err != nil {
 		return false, err
 	}
@@ -121,7 +130,7 @@ func (k workKeeper) keepReleasedCheckpoint(ctx context.Context, name string) err
 	if !k.releases {
 		return nil
 	}
-	coord, err := k.coordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	coord, err := k.coordinator()
 	if err != nil {
 		return err
 	}
@@ -131,7 +140,7 @@ func (k workKeeper) keepReleasedCheckpoint(ctx context.Context, name string) err
 
 // keepTree moves a tree's changes to the recovery folder, or the whole tree if they could not be listed.
 func (k workKeeper) keepTree(ctx context.Context, jobID, root string, delta treeDelta) error {
-	coord, err := k.coordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	coord, err := k.coordinator()
 	if err != nil {
 		return unresolvedRetention(jobID, delta.viewID, root, err)
 	}
@@ -189,7 +198,8 @@ type treeDelta struct {
 	compared bool
 	// complete says that the tree has the whole result of its worker.
 	complete bool
-	// earlierFormat says that only the job's baseline could list the tree's changes.
+	// earlierFormat says that only the job's baseline could list the tree's changes. So it is for a tree
+	// whose record is gone.
 	earlierFormat bool
 	changed       []recovery.ChangedWorkingFile
 	// unlisted says why the changes of a compared tree could not be listed.
