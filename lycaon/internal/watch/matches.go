@@ -67,6 +67,21 @@ func (s *Store) RecordMatch(ctx context.Context, watchID string, input MatchInpu
 }
 
 func recordObservation(ctx context.Context, s *Store, watchID string, input MatchInput, cursorUpdates map[string]string, presentation *PresentationDecision) (RecordedMatch, bool, error) {
+	seen := observation{match: &input, cursors: cursorUpdates, generation: input.ParentGenerationGuard}
+	return observe(ctx, s, watchID, func(Registration) observation { return seen }, presentation)
+}
+
+// observation is what a fact means for a watch: a match, only an advance of its
+// cursors, or nothing.
+type observation struct {
+	match      *MatchInput
+	cursors    map[string]string
+	generation *awaitstore.ParentGenerationGuard
+}
+
+// observe hands judge the watch as it is stored and keeps its answer in the same
+// transaction, so that no other fact comes between.
+func observe(ctx context.Context, s *Store, watchID string, judge func(stored Registration) observation, presentation *PresentationDecision) (RecordedMatch, bool, error) {
 	if !s.Configured() {
 		return RecordedMatch{}, false, fmt.Errorf("watch store is not configured")
 	}
@@ -91,6 +106,11 @@ func recordObservation(ctx context.Context, s *Store, watchID string, input Matc
 	if expiredAgent(preReg, now) {
 		return RecordedMatch{}, false, commitExpiry(ctx, s, tx, preReg, now)
 	}
+	seen := judge(preReg)
+	if seen.match == nil {
+		return RecordedMatch{}, false, commitCursors(ctx, tx, preReg, seen, now)
+	}
+	input, cursorUpdates := *seen.match, seen.cursors
 	if (preReg.Lifecycle.State != StateLive && input.SourceKind != "process_output") || !acceptsObservation(preReg, cursorUpdates) {
 		return RecordedMatch{}, false, nil
 	}
@@ -117,7 +137,7 @@ func recordObservation(ctx context.Context, s *Store, watchID string, input Matc
 	if stopped, err := isStoppedTx(ctx, tx, preReg.Owner.SessionID); err != nil || stopped {
 		return RecordedMatch{}, false, err
 	}
-	if err := verifyWatchParentGenerationTx(ctx, tx, input.ParentGenerationGuard); err != nil {
+	if err := verifyWatchParentGenerationTx(ctx, tx, seen.generation); err != nil {
 		return RecordedMatch{}, false, err
 	}
 
