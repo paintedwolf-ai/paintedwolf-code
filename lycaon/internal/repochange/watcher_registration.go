@@ -20,7 +20,7 @@ import (
 // folderRegistration tracks folders that may hold a subfolder without a watch.
 // inotify watches one folder at a time, so a subfolder made before its parent
 // had a watch sends no event. Reading the parent after its watch began finds it.
-// The watcher's mu guards the fields.
+// The watcher's mu guards unread, refused, running, and queued.
 type folderRegistration struct {
 	// registering lets one registration pass run at a time.
 	registering sync.Mutex

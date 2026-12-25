@@ -86,7 +86,7 @@ func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegis
 	}
 	rootInfo, _ := os.Stat(root)
 	recursive := descriptors.RecursiveWatch
-	if rw, ok := fw.(interface{ Recursive() bool }); ok {
+	if rw, ok := fw.(recursivePlatformWatcher); ok {
 		recursive = rw.Recursive()
 	}
 	w := &worktreeWatcher{

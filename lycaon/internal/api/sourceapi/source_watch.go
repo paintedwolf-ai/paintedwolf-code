@@ -284,7 +284,7 @@ func (s *Watch) publishWatchCoverageChangesForState(ctx context.Context, p *proj
 	s.sourceWatchMu.Unlock()
 }
 
-// Platforms with per-directory watches need the catalog to complete coverage.
+// Platforms with per-directory watches use the catalog to order directory registration.
 func (s *Watch) seedSourceWatch(ctx context.Context, p *project.Project) {
 	needsSeed := s.WatchNeedsSeed
 	if needsSeed == nil {

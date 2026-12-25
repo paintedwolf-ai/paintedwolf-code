@@ -45,6 +45,12 @@ type anchoredPlatformWatcher interface {
 	AddAnchored(path string, dir *os.File) (replaced bool, err error)
 }
 
+// recursivePlatformWatcher reports whether a platform watcher covers every
+// directory below its root through a single root registration.
+type recursivePlatformWatcher interface {
+	Recursive() bool
+}
+
 // SettleStatus reports the outcome of a watcher barrier and debouncer delivery.
 type SettleStatus int
 

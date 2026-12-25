@@ -330,7 +330,9 @@ func (r *watcherRegistry) SeedExisting(ctx context.Context, root string, directo
 	if w == nil {
 		return
 	}
-	w.waitOpeningReservation(ctx)
+	if !w.waitOpeningReservation(ctx) {
+		return
+	}
 	r.seedWatcher(ctx, key, w, directories)
 }
 
