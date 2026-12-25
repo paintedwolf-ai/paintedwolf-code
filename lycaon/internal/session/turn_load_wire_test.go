@@ -182,7 +182,7 @@ func TestInspectionDoesNotRunSelectedProjectCheck(t *testing.T) {
 	if reject, blocked := mgr.Coordinator.Guards.SourceEvidence(t.Context(), sess, history, assessedCloseout(verification.Inspection), "implement_investigate", true); blocked {
 		t.Fatalf("inspection incorrectly required a project check: %v", reject)
 	}
-	if passed, _, _ := mgr.Verification.GateState(t.Context(), sess, history); passed {
+	if passed, _, _, err := mgr.Verification.GateState(t.Context(), sess, history); err != nil || passed {
 		t.Fatal("inspection fabricated a passing test")
 	}
 }
@@ -196,7 +196,7 @@ func TestInspectionCannotSatisfyExplicitWorkflowTestGate(t *testing.T) {
 	if _, blocked := mgr.Coordinator.Guards.SourceEvidence(t.Context(), sess, history, assessedCloseout(verification.Blocked), "implement_investigate", true); blocked {
 		t.Fatal("reporting a validation blocker requires no failed-run quota")
 	}
-	if passed, _, _ := mgr.Verification.GateState(t.Context(), sess, history); passed {
+	if passed, _, _, err := mgr.Verification.GateState(t.Context(), sess, history); err != nil || passed {
 		t.Fatal("blocked handoff fabricated a pass")
 	}
 }
@@ -208,7 +208,7 @@ func TestTargetedCheckDoesNotSatisfyDifferentProjectCheck(t *testing.T) {
 	if _, blocked := mgr.Coordinator.Guards.SourceEvidence(t.Context(), sess, history, assessedCloseout(verification.Targeted), "implement_investigate", true); blocked {
 		t.Fatal("targeted passing check was ignored")
 	}
-	if passed, _, _ := mgr.Verification.GateState(t.Context(), sess, history); passed {
+	if passed, _, _, err := mgr.Verification.GateState(t.Context(), sess, history); err != nil || passed {
 		t.Fatal("targeted check substituted for the selected project check")
 	}
 }
@@ -219,7 +219,8 @@ func TestVerificationAttemptBudgetSurvivesConcurrentEdits(t *testing.T) {
 		recordCommand(t, mgr, sess, "project-check", 1)
 		repochangetest.Touch(t, sess.WorkspacePath)
 	}
-	passed, repair, exhausted := mgr.Verification.GateState(context.Background(), sess, history)
+	passed, repair, exhausted, err := mgr.Verification.GateState(context.Background(), sess, history)
+	testutil.FailErr(t, "read verification results", err)
 	if passed || repair || !exhausted {
 		t.Fatalf("concurrent edits reset recovery: pass=%v repair=%v exhausted=%v", passed, repair, exhausted)
 	}

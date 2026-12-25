@@ -55,8 +55,8 @@ func RegisterBlueprintDomain(reg *ConditionRegistry, deps RegistryDeps) error {
 		}
 		check := entry
 		if err := reg.Register(check.name, func(ctx EvalContext) (bool, error) {
-			content, ok := planContent(ctx, deps)
-			return ok && check.fn(content), nil
+			content, err := planContent(ctx, deps)
+			return content != "" && check.fn(content), err
 		}); err != nil {
 			return err
 		}

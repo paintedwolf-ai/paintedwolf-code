@@ -5,7 +5,7 @@ import (
 	"github.com/lycaon/lycaon/internal/blueprint/blueprinttest"
 )
 
-// WireBlueprintDepsForTest links BlueprintCreate/BlueprintGet on a test RunManager.
+// WireBlueprintDepsForTest links blueprint creation and reads on a test RunManager.
 func WireBlueprintDepsForTest(mgr *RunManager, projectDir string) *blueprint.Manager {
 	if mgr == nil {
 		return nil

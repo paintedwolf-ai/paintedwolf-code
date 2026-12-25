@@ -3,9 +3,13 @@ package phases
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"reflect"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
-	"strings"
 )
 
 // MarkTopologyStageComplete records stage output for topology gates.
@@ -18,18 +22,32 @@ func (m *Service) MarkTopologyStageComplete(ctx context.Context, runID, stage, o
 		return fmt.Errorf("empty topology stage")
 	}
 	if _, err := m.Vars.Stamp(ctx, runID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
-		vars = runstate.MarkTopologyStage(vars, stage, output)
+		marked := runstate.MarkTopologyStage(vars, stage, output)
 		if c := strings.TrimSpace(designForkCriterion); c != "" {
-			vars = runstate.SetHostVar(vars, "options.criterion", c)
-			vars = runstate.SetHostVar(vars, "artifact.selection.criterion", c)
+			marked = runstate.SetHostVar(marked, "options.criterion", c)
+			marked = runstate.SetHostVar(marked, "artifact.selection.criterion", c)
 		}
-		return vars, true, nil
+		return marked, !reflect.DeepEqual(vars, marked), nil
 	}); err != nil {
 		return err
 	}
-	_, _ = m.TryAutoAdvance(ctx, runID)
-	_, _ = m.advanceTopologyBoundPhaseIfReady(ctx, runID, stage)
-	return nil
+	return m.advanceAfterStage(ctx, runID, stage)
+}
+
+// advanceAfterStage moves the run on when a recorded stage was all its phase
+// waited for. Recording a stage again changes nothing, so a step that stopped at
+// a failed read may be asked for again as a whole. A refused step leaves the
+// phase to the turn that settles it.
+func (m *Service) advanceAfterStage(ctx context.Context, runID, stage string) error {
+	_, err := m.TryAutoAdvance(ctx, runID)
+	if err == nil {
+		_, err = m.advanceTopologyBoundPhaseIfReady(ctx, runID, stage)
+	}
+	if toolrejection.AsToolReject(err) != nil {
+		slog.InfoContext(ctx, "Finished stage left its phase open", "run_id", runID, "stage", stage, "error", err)
+		return nil
+	}
+	return runstate.NotWritten(err)
 }
 
 // advanceTopologyBoundPhaseIfReady advances a satisfied topology phase.
@@ -67,16 +85,7 @@ func (m *Service) advanceTopologyBoundPhaseIfReady(ctx context.Context, runID, s
 	}
 	okGate, _, err := m.gateEvaluator().PhaseGateMet(ctx, manifest, run, vars)
 	if err != nil || !okGate {
-		return run, nil //nolint:nilerr // gate failure is not fatal for topology host advance hook
+		return run, err
 	}
 	return m.Advance(ctx, runID)
 }
-
-// SyncHumanApproval records approval evidence and advances satisfied gates.
-
-// validateHumanApprovalReady refreshes readiness without satisfying the gate.
-
-// recordHumanApproval persists approval under the run-vars lock, then advances unlocked.
-// It bypasses StampRunVars because a document-bound approval commits vars and the
-// approval record in one transaction (CommitBlueprintApproval); like StampRunVars,
-// it loads the run inside the lock so the compare-and-set carries no pre-lock revision.

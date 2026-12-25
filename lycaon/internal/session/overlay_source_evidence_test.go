@@ -517,7 +517,7 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 		Paths:      []string{"unrelated.py"},
 		Source:     repochange.SourceWatcher,
 	})
-	if passed, _, _ := mgr.Verification.GateState(workerCtx, child, childHistory); !passed {
+	if passed, _, _, err := mgr.Verification.GateState(workerCtx, child, childHistory); err != nil || !passed {
 		t.Fatal("expected unobserved lower change to keep Verification.GateState passed")
 	}
 	runs, err := mgr.Verification.WorkerSourceRuns(workerCtx, task.ChildSessionID)
@@ -542,7 +542,7 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 		Paths:      []string{"dirty_upper.py"},
 		Source:     repochange.SourceWatcher,
 	})
-	if passed, _, _ := mgr.Verification.GateState(workerCtx, child, childHistory); !passed {
+	if passed, _, _, err := mgr.Verification.GateState(workerCtx, child, childHistory); err != nil || !passed {
 		t.Fatal("expected dirty upper override to remain immune to lower trunk change")
 	}
 	if assembled, err := mgr.Runner.Preparation.Build(workerCtx, child, child.ID, promptinput.Input{TurnKind: turnkind.User}, ""); err != nil || assembled.TrunkNotice != nil {
@@ -559,12 +559,12 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 		Source:     repochange.SourceWatcher,
 	})
 	assertObservedChangeInvalidatesProof(t, workerCtx, mgr, task, childHistory, curRev, depPath)
-	if passed, _, _ := mgr.Verification.GateState(workerCtx, child, childHistory); passed {
+	if passed, _, _, err := mgr.Verification.GateState(workerCtx, child, childHistory); err != nil || passed {
 		t.Fatal("expected Verification.GateState to be invalidated after observed lower path changed")
 	}
 
 	// Verify the second worker on otherPrimary was NOT invalidated or notified by events on primary.
-	if passed, _, _ := mgr.Verification.GateState(other.ctx, other.child, other.history); !passed {
+	if passed, _, _, err := mgr.Verification.GateState(other.ctx, other.child, other.history); err != nil || !passed {
 		t.Fatal("expected worker on unrelated root to remain passed after repochange on primary")
 	}
 	if freshness := checkFreshness(t, mgr, other.task, "check-verify-other"); freshness.Stale {
@@ -609,7 +609,7 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	if status, _, _ := workercompletion.SourceEvidenceView(proof); status != workercompletion.EvidenceStatusSatisfied {
 		t.Fatalf("fresh private verification: %s", status)
 	}
-	if passed, _, _ := mgr.Verification.GateState(workerCtx, child, childHistory); !passed {
+	if passed, _, _, err := mgr.Verification.GateState(workerCtx, child, childHistory); err != nil || !passed {
 		t.Fatal("fresh private verification did not restore the gate")
 	}
 

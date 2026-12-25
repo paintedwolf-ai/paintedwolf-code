@@ -126,7 +126,10 @@ func (m *Verdicts) RecordReviewLoopVerdict(
 		return out, prepareErr
 	}
 	op = *stored
-	projectDir := m.Resolver.ProjectDirForRun(ctx, active)
+	projectDir, err := m.Resolver.ProjectDirForRun(ctx, active)
+	if err != nil {
+		return out, err
+	}
 	if err := m.Records.CommitVerdictOperation(ctx, op, active, projectDir, committedVars, out); err != nil {
 		if rejection := toolrejection.AsToolReject(err); rejection != nil && rejection.Code == policycode.SubmitVerdictReviewContextChanged {
 			if resolveErr := m.Records.ResolveVerdictOperationDiverged(ctx, operationID, rejection.Code.String()); resolveErr != nil {
@@ -191,7 +194,9 @@ func (m *Verdicts) resolveVerdictReplay(ctx context.Context, operationID, inputD
 			return verdictReplay{}, err
 		}
 		if replayed.Terminal {
-			_, _ = m.Phases.TryAutoAdvance(ctx, existing.RunID)
+			if _, err := m.Phases.TryAutoAdvance(ctx, existing.RunID); err != nil {
+				return verdictReplay{}, err
+			}
 		}
 		return verdictReplay{Outcome: replayed, Replayed: true}, nil
 	case existing.Status == runstate.VerdictOperationDiverged:

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/inspector"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/project"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
@@ -211,18 +212,21 @@ func (m *Service) WorkflowGateState(
 	if !required {
 		return false, false, false, false
 	}
-	passed, repair, unverified = m.GateState(ctx, sess, history)
+	passed, repair, unverified, err = m.GateState(ctx, sess, history)
+	if err != nil {
+		slog.ErrorContext(ctx, "Read the results of the phase's verification; the check stays unmet", "session_id", sess.ID, "error", err)
+	}
 	return true, passed, repair, unverified
 }
 
 // GateState evaluates source-run evidence for the current run.
-func (m *Service) GateState(ctx context.Context, sess *api.Session, history []api.Message) (passed, repair, unverified bool) {
+func (m *Service) GateState(ctx context.Context, sess *api.Session, history []api.Message) (passed, repair, unverified bool, err error) {
 	if m == nil || m.evidenceStore == nil || sess == nil {
-		return false, false, false
+		return false, false, false, nil
 	}
 	runID := strings.TrimSpace(sessiontree.RootID(ctx, m.sessionStore, sess.ID))
 	if runID == "" {
-		return false, false, false
+		return false, false, false, nil
 	}
 	declared := ""
 	if m.verifyConfig != nil {
@@ -232,7 +236,7 @@ func (m *Service) GateState(ctx context.Context, sess *api.Session, history []ap
 	currentRevision, currentRootDigest := m.SettledRevision(ctx, m.SourceEvidenceRoot(ctx, sess))
 	records, err := m.evidenceStore.ReadAll(ctx, m.EvidenceRootFor(sess), runID, VerifySlot, evidence.GateTypeVerify)
 	if err != nil {
-		return false, false, false
+		return false, false, false, &noticeerr.UnreadError{Fact: "verification results", Cause: err}
 	}
 	attempts := 0
 	seen := make(map[string]bool)
@@ -279,15 +283,15 @@ func (m *Service) GateState(ctx context.Context, sess *api.Session, history []ap
 	}
 	switch {
 	case passed:
-		return true, false, false
+		return true, false, false, nil
 	case attempts > 0 && (currentRevision == "" || currentRootDigest == ""):
-		return false, false, true
+		return false, false, true, nil
 	case attempts >= MaxAttemptsPerRun:
-		return false, false, true
+		return false, false, true, nil
 	case attempts > 0:
-		return false, true, false
+		return false, true, false, nil
 	default:
-		return false, false, false
+		return false, false, false, nil
 	}
 }
 

@@ -253,7 +253,11 @@ func (m *Admission) initializeWorkflowStart(
 		vars = runstate.ApplyPhaseContentReviewVars(vars, workflowdef.PhaseDef{ContentReview: manifest.Controls.ContentReview})
 	}
 	vars = runstate.SaveBaselinePosture(vars, baselinePosture)
-	if m.Resolver.SessionScoped(ctx, sess.WorkspacePath, sess.ID, workflowID, version) {
+	sessionScoped, err := m.Resolver.SessionScoped(ctx, sess.WorkspacePath, sess.ID, workflowID, version)
+	if err != nil {
+		return nil, err
+	}
+	if sessionScoped {
 		vars = runstate.SetHostVar(vars, "workflow_compose_summary_id", workflowdef.ManifestKey(workflowID, version))
 	}
 	terminalSink := false

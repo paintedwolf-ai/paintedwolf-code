@@ -34,14 +34,19 @@ func (m *Service) SourceEvidence(
 	if surfaceID == spawn.SurfaceImplementSynthesis || !guard.SurfaceFinishesWithUserProse(surfaceID) {
 		return nil, false
 	}
-	blocked := assessment.Valid() && assessment.Method == verification.Blocked
-	if required, err := m.Verification.RequiresPhaseVerify(ctx, sess.ID); err != nil && !blocked {
+	if assessment.Valid() && assessment.Method == verification.Blocked {
+		return nil, false
+	}
+	if required, err := m.Verification.RequiresPhaseVerify(ctx, sess.ID); err != nil {
 		return refuseUnread(err)
 	} else if !required {
 		return nil, false
 	}
-	passed, _, exhausted := m.Verification.GateState(ctx, sess, history)
-	if passed || exhausted || blocked {
+	passed, _, exhausted, err := m.Verification.GateState(ctx, sess, history)
+	if err != nil {
+		return refuseUnread(err)
+	}
+	if passed || exhausted {
 		return nil, false
 	}
 	return m.ToolPolicy.FinishBlock(ctx, sess, func(gc *oar.GuardContext) error {

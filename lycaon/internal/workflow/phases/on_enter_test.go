@@ -147,14 +147,14 @@ func TestRefreshHumanApprovalReadyStubOnly(t *testing.T) {
 	const lockedReadiness = "plan_stub_valid"
 	planBody := conditionstest.PlanStub
 	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{
-		BlueprintGet: func(_ context.Context, planID string) (*api.Blueprint, error) {
+		BlueprintContent: func(_ context.Context, _, planID string) (string, error) {
 			if planID == "empty-plan" {
-				return &api.Blueprint{Path: planID, Content: ""}, nil
+				return "", nil
 			}
 			if planID == "valid-plan" {
-				return &api.Blueprint{Path: planID, Content: planBody}, nil
+				return planBody, nil
 			}
-			return nil, nil
+			return "", nil
 		},
 	})
 	testutil.FailErr(t, "conditions.NewDefaultRegistry failed", err)
@@ -167,14 +167,16 @@ func TestRefreshHumanApprovalReadyStubOnly(t *testing.T) {
 	}
 
 	t.Run("empty plan => not ready", func(t *testing.T) {
-		vars := workflowphases.RefreshHumanApprovalReady(context.Background(), reg, def, nil, "empty-plan", "")
+		vars, err := workflowphases.RefreshHumanApprovalReady(context.Background(), reg, def, nil, "empty-plan", "")
+		testutil.FailErr(t, "refresh readiness", err)
 		if conditions.DotPathTruthy(vars, "human_approval.ready") {
 			t.Fatalf("human_approval.ready = true with empty plan; vars=%v", vars)
 		}
 	})
 
 	t.Run("valid plan => ready", func(t *testing.T) {
-		vars := workflowphases.RefreshHumanApprovalReady(context.Background(), reg, def, nil, "valid-plan", "")
+		vars, err := workflowphases.RefreshHumanApprovalReady(context.Background(), reg, def, nil, "valid-plan", "")
+		testutil.FailErr(t, "refresh readiness", err)
 		if !conditions.DotPathTruthy(vars, "human_approval.ready") {
 			t.Fatalf("human_approval.ready = false with valid plan; vars=%v", vars)
 		}

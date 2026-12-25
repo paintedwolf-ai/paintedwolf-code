@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -158,7 +159,10 @@ func (m *Approvals) validateHumanApprovalReady(ctx context.Context, runID, proje
 			return nil, false, nil
 		}
 		bound = true
-		vars = workflowphases.RefreshHumanApprovalReady(ctx, m.Registry, def, vars, run.BlueprintPath, projectDir)
+		vars, err = workflowphases.RefreshHumanApprovalReady(ctx, m.Registry, def, vars, run.BlueprintPath, projectDir)
+		if err != nil {
+			return nil, false, err
+		}
 		ready = conditions.DotPathTruthy(vars, "human_approval.ready")
 		return vars, true, nil
 	}); err != nil {
@@ -170,6 +174,9 @@ func (m *Approvals) validateHumanApprovalReady(ctx context.Context, runID, proje
 	return nil
 }
 
+// recordHumanApproval commits the approval and its record in one transaction
+// under the vars lock, then advances unlocked. It loads the run inside the lock,
+// so the commit carries no older revision.
 func (m *Approvals) recordHumanApproval(ctx context.Context, runID, projectDir, phaseID string, cfg *workflowdef.HumanApprovalConfig) (*api.WorkflowRun, error) {
 	if cfg == nil {
 		return nil, nil
@@ -192,7 +199,10 @@ func (m *Approvals) recordHumanApproval(ctx context.Context, runID, projectDir, 
 	if err != nil {
 		return nil, err
 	}
-	vars = workflowphases.RefreshHumanApprovalReady(ctx, m.Registry, workflowdef.PhaseDef{ID: phaseID, HumanApproval: cfg}, vars, run.BlueprintPath, projectDir)
+	vars, err = workflowphases.RefreshHumanApprovalReady(ctx, m.Registry, workflowdef.PhaseDef{ID: phaseID, HumanApproval: cfg}, vars, run.BlueprintPath, projectDir)
+	if err != nil {
+		return nil, err
+	}
 	if !conditions.DotPathTruthy(vars, "human_approval.ready") {
 		// Persist refreshed readiness without satisfying the gate.
 		if err := m.State.UpdateVars(ctx, run, projectDir, vars); err != nil {
@@ -247,9 +257,9 @@ func (m *Approvals) InheritedMatches(
 func (m *Approvals) InheritedApprovalSnapshot(
 	ctx context.Context,
 	child *api.WorkflowRun,
-) *inject.BlueprintApprovalView {
+) (*inject.BlueprintApprovalView, error) {
 	if m == nil || child == nil || child.ParentRunID == nil {
-		return nil
+		return nil, nil
 	}
 	view := &inject.BlueprintApprovalView{
 		Origin:      "inherited",
@@ -257,23 +267,24 @@ func (m *Approvals) InheritedApprovalSnapshot(
 		Status:      "invalid",
 	}
 	parent, err := m.Runs.Get(ctx, view.ParentRunID)
-	if err != nil || parent == nil {
-		return view
+	if errors.Is(err, runstate.ErrNotFound) {
+		return view, nil
 	}
-	sess, err := m.Sessions.Get(ctx, child.SessionID)
-	if err != nil || sess == nil {
-		return view
+	if err != nil {
+		return nil, runstate.Unread("approval of parent run", err)
 	}
-	approved, err := m.InheritedMatches(
-		ctx,
-		parent,
-		sess.WorkspacePath,
-		strings.TrimSpace(child.BlueprintPath),
-	)
-	if err == nil && approved {
+	projectDir, err := m.Resolver.ProjectDirForRun(ctx, child)
+	if err != nil {
+		return nil, err
+	}
+	approved, err := m.InheritedMatches(ctx, parent, projectDir, strings.TrimSpace(child.BlueprintPath))
+	if err != nil {
+		return nil, runstate.Unread("approval of parent run", err)
+	}
+	if approved {
 		view.Status = "approved"
 	}
-	return view
+	return view, nil
 }
 
 func (m *Approvals) AwaitsHumanApproval(ctx context.Context, run *api.WorkflowRun, vars map[string]any) (bool, error) {
@@ -297,22 +308,22 @@ func (m *Approvals) AutoApproveOnPhase(ctx context.Context, run *api.WorkflowRun
 	if def.HumanApproval == nil || !runstate.ParameterIsTrue(vars, "auto_approve") {
 		return vars, nil
 	}
-	projectDir := ""
-	if m != nil && m.Sessions != nil && run != nil {
-		if sess, err := m.Sessions.Get(ctx, run.SessionID); err == nil && sess != nil {
-			projectDir = sess.WorkspacePath
-		}
+	projectDir, err := m.Resolver.ProjectDirForRun(ctx, run)
+	if err != nil {
+		return nil, err
 	}
 	content, err := workflowblueprintfiles.ResolveContent(ctx, run, projectDir, def.HumanApproval.Blueprint)
 	if err != nil {
 		return nil, fmt.Errorf("auto_approve blueprint: %w", err)
 	}
-	vars = workflowphases.RefreshHumanApprovalReady(ctx, m.Registry, def, vars, run.BlueprintPath, projectDir)
+	vars, err = workflowphases.RefreshHumanApprovalReady(ctx, m.Registry, def, vars, run.BlueprintPath, projectDir)
+	if err != nil {
+		return nil, err
+	}
 	if !conditions.DotPathTruthy(vars, "human_approval.ready") {
 		return vars, nil
 	}
 	vars = runstate.SetHumanApprovalIssued(vars, true)
-	vars = runstate.SetHumanApprovalReady(vars, true)
 	vars = runstate.SetHumanApprovalHash(vars, workflowdef.HashBlueprintContent(content))
 	vars = runstate.SatisfyGateInVars(vars, "human_approval")
 	return vars, nil

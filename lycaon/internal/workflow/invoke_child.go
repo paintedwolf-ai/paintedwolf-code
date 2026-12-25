@@ -103,7 +103,7 @@ func (m *Children) InvokeChild(ctx context.Context, parentRunID string, spec wor
 		BlueprintPath:   blueprintPath,
 	}
 	vars, err := workflowphases.ApplyPhaseOnEnter(ctx, workflowphases.PhaseEnterRequest{
-		Sessions: m.Sessions, SessionID: parent.SessionID, Manifest: childManifest,
+		ProjectDir: sess.WorkspacePath, SessionID: parent.SessionID, Manifest: childManifest,
 		PhaseID: childRun.CurrentPhase, BlueprintPath: childRun.BlueprintPath, Registry: m.Registry,
 		ReviewSpawnFilter: m.ReviewSpawnFilter,
 	})
@@ -115,10 +115,12 @@ func (m *Children) InvokeChild(ctx context.Context, parentRunID string, spec wor
 	}
 	if childManifest.Request != nil {
 		inherited := "Complete the work delegated by the parent workflow."
-		if parentVars, varsErr := m.Runs.GetScaffoldVars(ctx, parent.ID); varsErr == nil {
-			if parentRequest, ok := runstate.RequestStateFromVars(parentVars); ok && strings.TrimSpace(parentRequest.Text) != "" {
-				inherited = parentRequest.Text
-			}
+		parentVars, err := m.Runs.GetScaffoldVars(ctx, parent.ID)
+		if err != nil {
+			return nil, err
+		}
+		if parentRequest, ok := runstate.RequestStateFromVars(parentVars); ok && strings.TrimSpace(parentRequest.Text) != "" {
+			inherited = parentRequest.Text
 		}
 		if m.ScreenRequest != nil {
 			inherited = m.ScreenRequest(ctx, parent.SessionID, inherited)

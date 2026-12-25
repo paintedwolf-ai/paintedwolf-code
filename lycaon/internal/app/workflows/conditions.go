@@ -62,7 +62,7 @@ func (r *Runtime) BuildConditions(ctx context.Context, deps ConditionDependencie
 			scan.WorkflowObligationKind: deps.ScanObligation,
 		},
 		BlueprintContent: func(_ context.Context, projectDir, relPath string) (string, error) {
-			return workflowblueprintfiles.ReadBlueprintFile(projectDir, relPath)
+			return workflowblueprintfiles.Content(projectDir, relPath)
 		},
 		PlanCloseout:            deps.PlanCloseout,
 		SourceVerifyPassed:      deps.SourceVerifyPassed,

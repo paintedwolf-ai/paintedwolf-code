@@ -9,10 +9,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/cost/costtest"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/session/decisions/decisionstest"
 	"github.com/lycaon/lycaon/internal/session/spendguard"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -83,6 +85,33 @@ func TestSourceEvidenceCloseoutAllowsExplicitUnverifiedAfterBoundedAttempts(t *t
 		context.Background(), sess, history, nil, "implement_investigate", true,
 	); blocked {
 		t.Fatal("bounded failed attempts should permit a partial, unverified closeout")
+	}
+}
+
+type unreadEvidence struct {
+	inspector.EvidenceStore
+	err error
+}
+
+func (s unreadEvidence) ReadAll(context.Context, string, string, string, evidence.GateType) ([]evidence.Record, error) {
+	return nil, s.err
+}
+
+// Results that cannot be read are no missing check: the answer is held for the
+// read, and no agent is sent to run a check again.
+func TestUnreadVerificationResultsHoldTheAnswer(t *testing.T) {
+	mgr, sess, history := sourceEvidenceCloseoutHarness(t)
+	mgr.SetWorkflowDomains(workflowDomainFixture(verifyWorkflowStub{required: true}))
+	recordVerify(t, mgr, sess, "go test ./...", 0)
+	mgr.Verification.SetEvidenceStore(unreadEvidence{err: errors.New("results cannot be read")})
+	refusal, held := mgr.Coordinator.Guards.SourceEvidence(t.Context(), sess, history, nil, "implement_investigate", true)
+	var unread *noticeerr.UnreadError
+	if !held || refusal == nil || !errors.As(refusal, &unread) {
+		t.Fatalf("answer with unread results: held %v, %v", held, refusal)
+	}
+	mgr.Verification.SetEvidenceStore(inspector.NewJSONLStore(inspector.DefaultEvidenceDir))
+	if _, held := mgr.Coordinator.Guards.SourceEvidence(t.Context(), sess, history, nil, "implement_investigate", true); held {
+		t.Fatal("a passed check still holds the answer once it can be read")
 	}
 }
 

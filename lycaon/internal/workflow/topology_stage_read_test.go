@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowgates "github.com/lycaon/lycaon/internal/workflow/gates"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -57,4 +59,44 @@ func TestAStageOfAnUnreadRunIsNotRecorded(t *testing.T) {
 	if !recorded() {
 		t.Fatal("stage was not recorded once the reads worked")
 	}
+}
+
+type unreadGate struct {
+	workflowgates.GateEvaluator
+	err error
+}
+
+func (g *unreadGate) PhaseGateMet(ctx context.Context, manifest workflowdef.Manifest, run *api.WorkflowRun, vars map[string]any) (bool, workflowgates.GateCheckResult, error) {
+	if g.err != nil {
+		return false, workflowgates.GateCheckResult{}, g.err
+	}
+	return g.GateEvaluator.PhaseGateMet(ctx, manifest, run, vars)
+}
+
+// A finished stage whose phase could not be judged is asked for again, and
+// asking again stores the stage no second time.
+func TestAStageAsksAgainUntilItsPhaseIsJudged(t *testing.T) {
+	mgr, _, _, _ := testManager(t)
+	run, err := startRun(t.Context(), mgr, "sess-1", "bugbash", "1.1.1")
+	testutil.FailErr(t, "start run", err)
+	gate := &unreadGate{GateEvaluator: mgr.Phases.Gates, err: errors.New("store cannot be read")}
+	mgr.Phases.Gates = gate
+	mark := func() error {
+		return mgr.Phases.MarkTopologyStageComplete(t.Context(), run.ID, "hunt_edges", "found", "")
+	}
+	revision := int64(0)
+	for ask := range 3 {
+		var notWritten *runstate.NotWrittenError
+		if err := mark(); !errors.As(err, &notWritten) || !errors.Is(err, gate.err) {
+			t.Fatalf("stage of an unjudged phase = %v", err)
+		}
+		current, err := mgr.Store.Runs.Get(t.Context(), run.ID)
+		testutil.FailErr(t, "read run", err)
+		if ask > 0 && current.Revision != revision {
+			t.Fatalf("asking again stored the stage again: revision %d, then %d", revision, current.Revision)
+		}
+		revision = current.Revision
+	}
+	gate.err = nil
+	testutil.FailErr(t, "judge the phase", mark())
 }

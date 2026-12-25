@@ -1,7 +1,6 @@
 package blueprintfiles
 
 import (
-	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 	"os"
 	"path/filepath"
@@ -15,12 +14,10 @@ func TestBlueprintViewAndContentUsePersistedMarkdown(t *testing.T) {
 	if err := WriteBlueprintFile(root, "plans/release.md", content); err != nil {
 		t.Fatalf("WriteBlueprintFile failed: %v", err)
 	}
-	view, err := LoadBlueprintView(root, &workflowdef.BlueprintDef{Path: "plans/release.md", Frontmatter: []string{" title ", "count", "", "missing"}})
+	persisted, err := Content(root, "plans/release.md")
+	view := ParsePlanBlueprintFrontmatter(persisted, []string{" title ", "count", "", "missing"})
 	if err != nil || !reflect.DeepEqual(view, map[string]string{"title": "Release plan", "count": "2"}) {
 		t.Fatalf("view=%v err=%v", view, err)
-	}
-	if got := ParsePlanBlueprintFrontmatter(content, []string{"title", "count"}); !reflect.DeepEqual(got, view) {
-		t.Fatalf("inline and persisted views disagree: %v", got)
 	}
 	got, err := ResolveContent(t.Context(), &api.WorkflowRun{BlueprintPath: "plans/release.md"}, root, "")
 	if err != nil || got != content {

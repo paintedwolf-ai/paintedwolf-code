@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestResearchSatisfiedWhenResearchPhaseSkipped(t *testing.T) {
@@ -23,8 +22,8 @@ func TestResearchSatisfiedWhenResearchPhaseSkipped(t *testing.T) {
 
 func TestPlanDomainPredicatesEvaluateState(t *testing.T) {
 	deps := conditions.RegistryDeps{
-		BlueprintGet: func(_ context.Context, _ string) (*api.Blueprint, error) {
-			return &api.Blueprint{Content: conditionstest.PlanWithReviewDepth}, nil
+		BlueprintContent: func(context.Context, string, string) (string, error) {
+			return conditionstest.PlanWithReviewDepth, nil
 		},
 	}
 	reg, err := conditions.NewDefaultRegistry(deps)
@@ -51,8 +50,8 @@ func TestPlanDomainPredicatesEvaluateState(t *testing.T) {
 
 	incompleteStub := "---\nresearch_depth: none\n---\n## Goal\n\nx\n\n## Assumptions\n\nx\n"
 	incompleteDeps := conditions.RegistryDeps{
-		BlueprintGet: func(_ context.Context, _ string) (*api.Blueprint, error) {
-			return &api.Blueprint{Content: incompleteStub}, nil
+		BlueprintContent: func(context.Context, string, string) (string, error) {
+			return incompleteStub, nil
 		},
 	}
 	regIncomplete, err := conditions.NewDefaultRegistry(incompleteDeps)

@@ -15,7 +15,7 @@ import (
 )
 
 func TestSyncHumanApprovalRejectsWhenNotReady(t *testing.T) {
-	mgr, sessStore, _, projectDir := testManagerWithRegistry(t)
+	mgr, _, _, projectDir := testManagerWithRegistry(t)
 	ctx := context.Background()
 	run, err := mgr.Starts.StartHuman(ctx, "sess-1", api.StartWorkflowRunRequest{
 		WorkflowID: "plan", WorkflowVersion: "1.0.1", Request: "test request",
@@ -31,7 +31,7 @@ func TestSyncHumanApprovalRejectsWhenNotReady(t *testing.T) {
 	testutil.FailErr(t, "GetScaffoldVars", err)
 	vars = runstate.SetHostVar(vars, "phase_skipped.review", true)
 	vars, err = workflowphases.ApplyPhaseOnEnter(ctx, workflowphases.PhaseEnterRequest{
-		Sessions: sessStore.Sessions, SessionID: run.SessionID, Manifest: manifest, PhaseID: "approve",
+		ProjectDir: projectDir, SessionID: run.SessionID, Manifest: manifest, PhaseID: "approve",
 		Vars: vars, BlueprintPath: run.BlueprintPath, Registry: mgr.Policy.Registry,
 	})
 	testutil.FailErr(t, "workflowphases.ApplyPhaseOnEnter approve", err)
@@ -132,7 +132,7 @@ func TestPlanApprovalPreflightThenSyncAdvancesWhenReady(t *testing.T) {
 }
 
 func TestTrySatisfyHumanApprovalFromChatBailsWhenNotReady(t *testing.T) {
-	mgr, sessStore, _, projectDir := testManagerWithRegistry(t)
+	mgr, _, _, projectDir := testManagerWithRegistry(t)
 	ctx := context.Background()
 	run, err := mgr.Starts.StartHuman(ctx, "sess-1", api.StartWorkflowRunRequest{
 		WorkflowID: "options", WorkflowVersion: "1.0.1",
@@ -143,7 +143,7 @@ func TestTrySatisfyHumanApprovalFromChatBailsWhenNotReady(t *testing.T) {
 	manifest, err := mgr.Resolver.ForRun(ctx, run)
 	testutil.FailErr(t, "manifestForRun", err)
 	vars, err = workflowphases.ApplyPhaseOnEnter(ctx, workflowphases.PhaseEnterRequest{
-		Sessions: sessStore.Sessions, SessionID: run.SessionID, Manifest: manifest, PhaseID: "select",
+		ProjectDir: projectDir, SessionID: run.SessionID, Manifest: manifest, PhaseID: "select",
 		Vars: vars, Registry: mgr.Policy.Registry,
 	})
 	testutil.FailErr(t, "workflowphases.ApplyPhaseOnEnter select", err)
@@ -174,7 +174,7 @@ func TestOptionsTerminalApprovalDoesNotWakeAmbientImplementation(t *testing.T) {
 	vars, err := mgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
 	testutil.FailErr(t, "GetScaffoldVars", err)
 	vars, err = workflowphases.ApplyPhaseOnEnter(ctx, workflowphases.PhaseEnterRequest{
-		Sessions: sessStore.Sessions, SessionID: run.SessionID, Manifest: manifest, PhaseID: "select",
+		ProjectDir: projectDir, SessionID: run.SessionID, Manifest: manifest, PhaseID: "select",
 		Vars: vars, BlueprintPath: run.BlueprintPath, Registry: mgr.Policy.Registry,
 	})
 	testutil.FailErr(t, "workflowphases.ApplyPhaseOnEnter select", err)

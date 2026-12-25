@@ -106,12 +106,12 @@ func TestWorkflowVerifyGateStateRequiresExplicitWorkflowEvidence(t *testing.T) {
 
 func TestVerifyGateState_undeclaredReadOnlyHasNothingToVerify(t *testing.T) {
 	mgr, sess, history, _ := verifyGateHarness(t, "")
-	if p, r, u := mgr.Verification.GateState(context.Background(), sess, history); p || r || u {
+	if p, r, u, err := mgr.Verification.GateState(context.Background(), sess, history); err != nil || p || r || u {
 		t.Fatalf("no command, no work = (pass %v, repair %v, unverified %v) want all false", p, r, u)
 	}
 	// An undeclared project can still provide explicit proof through verify.
 	recordVerify(t, mgr, sess, "go test ./...", 0)
-	if p, _, _ := mgr.Verification.GateState(context.Background(), sess, history); !p {
+	if p, _, _, err := mgr.Verification.GateState(context.Background(), sess, history); err != nil || !p {
 		t.Fatal("undeclared: explicit passing verify should cover the current revision")
 	}
 }
@@ -119,11 +119,11 @@ func TestVerifyGateState_undeclaredReadOnlyHasNothingToVerify(t *testing.T) {
 func TestVerifyGateState_undeclaredWithWorkIsUnverified(t *testing.T) {
 	mgr, sess, history, _ := verifyGateHarness(t, "")
 	history = workSince(history)
-	if p, r, u := mgr.Verification.GateState(context.Background(), sess, history); p || r || u {
+	if p, r, u, err := mgr.Verification.GateState(context.Background(), sess, history); err != nil || p || r || u {
 		t.Fatalf("work, no attempt = (pass %v, repair %v, unverified %v) want all false", p, r, u)
 	}
 	recordVerify(t, mgr, sess, "go test ./...", 0)
-	if p, _, u := mgr.Verification.GateState(context.Background(), sess, history); !p || u {
+	if p, _, u, err := mgr.Verification.GateState(context.Background(), sess, history); err != nil || !p || u {
 		t.Fatalf("undeclared explicit pass = (pass %v, unverified %v) want (true,false)", p, u)
 	}
 }
@@ -131,7 +131,8 @@ func TestVerifyGateState_undeclaredWithWorkIsUnverified(t *testing.T) {
 func TestVerifyGateState_failingExitIsRepair(t *testing.T) {
 	mgr, sess, history, _ := verifyGateHarness(t, "go test ./...")
 	recordVerify(t, mgr, sess, "go test ./...", 1)
-	p, r, u := mgr.Verification.GateState(context.Background(), sess, history)
+	p, r, u, err := mgr.Verification.GateState(context.Background(), sess, history)
+	testutil.FailErr(t, "read verification results", err)
 	if p || !r || u {
 		t.Fatalf("one failing exit = (pass %v, repair %v, unverified %v) want (false,true,false)", p, r, u)
 	}
@@ -142,18 +143,19 @@ func TestVerifyGateState_capExhaustedIsUnverified(t *testing.T) {
 	// Under the cap: still repair.
 	recordVerify(t, mgr, sess, "go test ./...", 1)
 	recordVerify(t, mgr, sess, "go test ./...", 1)
-	if _, r, u := mgr.Verification.GateState(context.Background(), sess, history); !r || u {
+	if _, r, u, err := mgr.Verification.GateState(context.Background(), sess, history); err != nil || !r || u {
 		t.Fatalf("under cap = (repair %v, unverified %v) want (true,false)", r, u)
 	}
 	// At the cap (3 failing attempts): stop steering to repair, admit unverified.
 	recordVerify(t, mgr, sess, "go test ./...", 1)
-	p, r, u := mgr.Verification.GateState(context.Background(), sess, history)
+	p, r, u, err := mgr.Verification.GateState(context.Background(), sess, history)
+	testutil.FailErr(t, "read verification results", err)
 	if p || r || !u {
 		t.Fatalf("at cap = (pass %v, repair %v, unverified %v) want (false,false,true)", p, r, u)
 	}
 	// A later pass still wins over an exhausted run.
 	recordVerify(t, mgr, sess, "go test ./...", 0)
-	if p, _, u := mgr.Verification.GateState(context.Background(), sess, history); !p || u {
+	if p, _, u, err := mgr.Verification.GateState(context.Background(), sess, history); err != nil || !p || u {
 		t.Fatalf("pass after exhaustion = (pass %v, unverified %v) want (true,false)", p, u)
 	}
 }
@@ -162,11 +164,11 @@ func TestVerifyGateState_declaredCommandMatch(t *testing.T) {
 	mgr, sess, history, _ := verifyGateHarness(t, "./task check")
 	// A selected command narrows the gate's accepted evidence.
 	recordVerify(t, mgr, sess, "go test ./...", 0)
-	if p, _, _ := mgr.Verification.GateState(context.Background(), sess, history); p {
+	if p, _, _, err := mgr.Verification.GateState(context.Background(), sess, history); err != nil || p {
 		t.Fatal("declared gate must not pass on an unrelated command")
 	}
 	recordVerify(t, mgr, sess, "./task check", 0)
-	if p, _, _ := mgr.Verification.GateState(context.Background(), sess, history); !p {
+	if p, _, _, err := mgr.Verification.GateState(context.Background(), sess, history); err != nil || !p {
 		t.Fatal("declared command passing should satisfy the gate")
 	}
 }
@@ -174,16 +176,16 @@ func TestVerifyGateState_declaredCommandMatch(t *testing.T) {
 func TestVerifyGateState_sourceChangeInvalidatesPass(t *testing.T) {
 	mgr, sess, history, _ := verifyGateHarness(t, "./task check")
 	recordVerify(t, mgr, sess, "./task check", 0)
-	if passed, _, _ := mgr.Verification.GateState(context.Background(), sess, history); !passed {
+	if passed, _, _, err := mgr.Verification.GateState(context.Background(), sess, history); err != nil || !passed {
 		t.Fatal("current revision did not accept its verify evidence")
 	}
 	repochangetest.Touch(t, sess.WorkspacePath)
-	if passed, repair, unverified := mgr.Verification.GateState(context.Background(), sess, history); passed || !repair || unverified {
+	if passed, repair, unverified, err := mgr.Verification.GateState(context.Background(), sess, history); err != nil || passed || !repair || unverified {
 		t.Fatalf("stale pass must retain its attempt: pass=%v repair=%v unverified=%v", passed, repair, unverified)
 	}
 	// Reverification of the new generation restores the gate.
 	recordVerify(t, mgr, sess, "./task check", 0)
-	if passed, _, _ := mgr.Verification.GateState(context.Background(), sess, history); !passed {
+	if passed, _, _, err := mgr.Verification.GateState(context.Background(), sess, history); err != nil || !passed {
 		t.Fatal("new revision did not accept fresh verify evidence")
 	}
 }
@@ -194,7 +196,7 @@ func TestRecordSourceRunEvidenceIgnoresLaunchOnlyCapture(t *testing.T) {
 		t.Run(producer, func(t *testing.T) {
 			mgr, sess, history, _ := verifyGateHarness(t, "./task check")
 			mgr.Verification.RecordSourceRunEvidence(t.Context(), sess.ID, sess, producer, tools.SourceRunCapture{})
-			if passed, repair, exhausted := mgr.Verification.GateState(t.Context(), sess, history); passed || repair || exhausted {
+			if passed, repair, exhausted, err := mgr.Verification.GateState(t.Context(), sess, history); err != nil || passed || repair || exhausted {
 				t.Fatalf("launch recorded as terminal evidence: pass=%v repair=%v exhausted=%v", passed, repair, exhausted)
 			}
 		})
@@ -205,7 +207,7 @@ func TestVerifyGateState_undeclaredCommandPassSatisfies(t *testing.T) {
 	mgr, sess, history, _ := verifyGateHarness(t, "")
 	history = workSince(history)
 	recordCommand(t, mgr, sess, "./ntp_check.py --json", 0)
-	if p, _, u := mgr.Verification.GateState(context.Background(), sess, history); !p || u {
+	if p, _, u, err := mgr.Verification.GateState(context.Background(), sess, history); err != nil || !p || u {
 		t.Fatalf("undeclared command pass = (pass %v, unverified %v) want (true,false)", p, u)
 	}
 }
@@ -213,7 +215,7 @@ func TestVerifyGateState_undeclaredCommandPassSatisfies(t *testing.T) {
 func TestVerifyGateStateDeclaredAcceptsMatchingCommandPass(t *testing.T) {
 	mgr, sess, history, _ := verifyGateHarness(t, "./task check")
 	recordCommand(t, mgr, sess, "./task check", 0)
-	if p, _, _ := mgr.Verification.GateState(context.Background(), sess, history); !p {
+	if p, _, _, err := mgr.Verification.GateState(context.Background(), sess, history); err != nil || !p {
 		t.Fatal("declared gate must accept its command through either execution tool")
 	}
 }
@@ -224,7 +226,8 @@ func TestVerifyGateState_commandUnverifiableCountsAsAttempt(t *testing.T) {
 		Command: "./ntp_check.py --json", ExitCode: 1, Verdict: api.SourceVerdictUnverifiable,
 		IsCheck: true,
 	})
-	p, r, u := mgr.Verification.GateState(context.Background(), sess, history)
+	p, r, u, err := mgr.Verification.GateState(context.Background(), sess, history)
+	testutil.FailErr(t, "read verification results", err)
 	if p || !r || u {
 		t.Fatalf("unverifiable command = (pass %v, repair %v, unverified %v) want (false,true,false)", p, r, u)
 	}
@@ -269,7 +272,7 @@ func TestSourceRunEvidenceRequiresTerminalVerdict(t *testing.T) {
 			if len(records) != 1 || records[0].GateVerdict != string(evidence.GateVerdictUnverifiable) {
 				t.Fatalf("missing terminal verdict inferred an outcome: %+v", records)
 			}
-			if passed, _, _ := mgr.Verification.GateState(t.Context(), sess, history); passed {
+			if passed, _, _, err := mgr.Verification.GateState(t.Context(), sess, history); err != nil || passed {
 				t.Fatal("exit code alone satisfied a workflow gate")
 			}
 		})
@@ -354,7 +357,7 @@ func TestVerifyGateStatePreservesSelectedBashSemantics(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			mgr, sess, history, _ := verifyGateHarness(t, tc.selected)
 			recordVerify(t, mgr, sess, tc.executed, 0)
-			if passed, _, _ := mgr.Verification.GateState(t.Context(), sess, history); passed != tc.passed {
+			if passed, _, _, err := mgr.Verification.GateState(t.Context(), sess, history); err != nil || passed != tc.passed {
 				t.Fatalf("selected=%q executed=%q passed=%v", tc.selected, tc.executed, passed)
 			}
 		})
@@ -376,7 +379,7 @@ func TestVerifyGateRejectsIncompleteSourceEvidence(t *testing.T) {
 				run.Verdict = ""
 			}
 			mgr.Verification.RecordSourceRunEvidence(t.Context(), sess.ID, sess, verification.ProducerVerify, run)
-			if passed, _, _ := mgr.Verification.GateState(t.Context(), sess, history); passed {
+			if passed, _, _, err := mgr.Verification.GateState(t.Context(), sess, history); err != nil || passed {
 				t.Fatalf("missing %s accepted as a current pass", missing)
 			}
 		})

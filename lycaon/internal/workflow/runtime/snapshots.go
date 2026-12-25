@@ -41,22 +41,13 @@ func (m *Snapshots) Project(
 				blueprintID = manifest.Blueprint.ID
 				frontmatter = manifest.Blueprint.Frontmatter
 			}
-			fields := map[string]string{}
 			rel := strings.TrimSpace(active.BlueprintPath)
-			if rel != "" && sess.WorkspacePath != "" {
-				if content, err := workflowblueprintfiles.ReadBlueprintFile(sess.WorkspacePath, rel); err == nil {
-					fields = workflowblueprintfiles.ParsePlanBlueprintFrontmatter(content, frontmatter)
-					snap.BlueprintBody = content
-				}
-			} else if rel != "" {
-				if loaded, err := workflowblueprintfiles.LoadBlueprintView(sess.WorkspacePath, &workflowdef.BlueprintDef{
-					ID:          blueprintID,
-					Path:        rel,
-					Frontmatter: frontmatter,
-				}); err == nil {
-					fields = loaded
-				}
+			content, err := workflowblueprintfiles.Content(sess.WorkspacePath, rel)
+			if err != nil {
+				return snap, runstate.Unread("blueprint of workflow run", err)
 			}
+			snap.BlueprintBody = content
+			fields := workflowblueprintfiles.ParsePlanBlueprintFrontmatter(content, frontmatter)
 			view := &inject.BlueprintView{
 				Path: rel,
 			}
@@ -75,7 +66,9 @@ func (m *Snapshots) Project(
 		}
 	}
 	if workflowdef.RunHasParent(active) && runstate.RunHasBlueprint(active) && manifest.Blueprint == nil {
-		snap.BlueprintApproval = m.Approvals.InheritedApprovalSnapshot(ctx, active)
+		if snap.BlueprintApproval, err = m.Approvals.InheritedApprovalSnapshot(ctx, active); err != nil {
+			return snap, err
+		}
 	}
 	for _, phase := range manifest.PhaseDefs {
 		if phase.ID != active.CurrentPhase || phase.ReviewLoop == nil || !phase.ReviewLoop.CarriesCoverage() {
