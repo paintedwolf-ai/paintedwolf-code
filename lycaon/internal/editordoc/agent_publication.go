@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -49,7 +50,7 @@ func (s *Service) publishOneAgentEdit(ctx context.Context, p *project.Project, d
 	if current.Revision != expected {
 		return nil, ErrRevisionConflict
 	}
-	if !current.Dirty || current.Diverged || current.BranchID != p.BranchForRoot(current.RootID) {
+	if !current.holdsUnsavedText() || current.Diverged || current.BranchID != p.BranchForRoot(current.RootID) {
 		return nil, ErrRevisionConflict
 	}
 	ok, err := s.isPureAgentDraft(ctx, current.ID, sessionID)
@@ -76,14 +77,14 @@ func (s *Service) publishOneAgentEdit(ctx context.Context, p *project.Project, d
 }
 
 func (s *Service) isPureAgentDraft(ctx context.Context, documentID, sessionID string) (bool, error) {
-	var dirty, diverged bool
+	var unsaved, diverged bool
 	var epoch, publishedRevision int64
 	var held string
-	if err := s.store.db.QueryRowContext(ctx, `SELECT d.dirty,d.diverged,h.epoch,h.published_revision,d.held_agent_version_id
- FROM editor_documents d JOIN editor_replica_heads h ON h.document_id=d.id WHERE d.id=?`, documentID).Scan(&dirty, &diverged, &epoch, &publishedRevision, &held); err != nil {
+	if err := s.store.db.QueryRowContext(ctx, `SELECT `+db.UnsavedEditorText+`,d.diverged,h.epoch,h.published_revision,d.held_agent_version_id
+ FROM editor_documents d JOIN editor_replica_heads h ON h.document_id=d.id WHERE d.id=?`, documentID).Scan(&unsaved, &diverged, &epoch, &publishedRevision, &held); err != nil {
 		return false, err
 	}
-	if !dirty || diverged {
+	if !unsaved || diverged {
 		return false, nil
 	}
 	var nonAgentChanges int

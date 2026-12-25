@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -50,6 +50,13 @@ func (r *RewindService) ResolveSourceRewind(ctx context.Context, p *project.Proj
 			if d.FileID != file.FileID || d.BranchID != file.BranchID || !d.IsItsFile() {
 				continue
 			}
+			// Reading the versions takes no lock, so typing goes on meanwhile.
+			format := s.newUndoneFormat(d, *file)
+			followed := format.follow(ctx)
+			var inexact *inexactUndo
+			if followed != nil && !errors.As(followed, &inexact) {
+				return followed
+			}
 			unlock := s.docLocks.lock(documentLockKey(d.ID))
 			current, err := s.store.Get(ctx, d.ID)
 			if err != nil {
@@ -70,8 +77,22 @@ func (r *RewindService) ResolveSourceRewind(ctx context.Context, p *project.Proj
 				unlock()
 				continue
 			}
-			target, err := s.semanticRewindContent(ctx, current, sessionID, anchors, file, version)
+			var target *semanticRewindTarget
+			if err = followed; err == nil {
+				err = format.follow(ctx)
+			}
+			if err == nil {
+				// A head that no change of this file recorded stays as it is.
+				err = format.reach(ctx, version.ID, sourceledger.RewindStep{}, nil)
+			}
+			if err == nil {
+				target, err = s.semanticRewindContent(ctx, current, sessionID, anchors, format)
+			}
 			unlock()
+			if errors.As(err, &inexact) {
+				settleSemanticIssues(plan, file.Expected, inexact.code)
+				break
+			}
 			if err != nil {
 				return err
 			}
@@ -84,18 +105,27 @@ func (r *RewindService) ResolveSourceRewind(ctx context.Context, p *project.Proj
 			file.Target.SHA256 = textfile.SHA256(target.content)
 			file.DocumentID = current.ID
 			file.DocumentRevision = current.Revision
-			kept := plan.Issues[:0]
-			for _, issue := range plan.Issues {
-				if issue.RootID == file.Expected.RootID && issue.Path == file.Expected.Path && semanticRewindIssue(issue.Code) {
-					continue
-				}
-				kept = append(kept, issue)
-			}
-			plan.Issues = kept
+			settleSemanticIssues(plan, version, "")
 			break
 		}
 	}
 	return nil
+}
+
+// settleSemanticIssues drops the issues of a file that an exact undo answers, or
+// names the reason why there is none.
+func settleSemanticIssues(plan *sourceledger.RewindPlan, file sourceledger.RestorableVersion, code string) {
+	kept := plan.Issues[:0]
+	for _, issue := range plan.Issues {
+		if issue.RootID == file.RootID && issue.Path == file.Path && semanticRewindIssue(issue.Code) {
+			continue
+		}
+		kept = append(kept, issue)
+	}
+	if code != "" {
+		kept = append(kept, sourceledger.RewindIssue{RootID: file.RootID, Path: file.Path, Code: code})
+	}
+	plan.Issues = kept
 }
 
 // Held agent text has a retained version but no working-file effect. The
@@ -114,7 +144,7 @@ func (s *Service) activeHeldRewindIssues(ctx context.Context, p *project.Project
 	  AND v.file_id=d.file_id AND v.branch_id=d.branch_id AND v.root_id=d.root_id
 	JOIN source_operations o ON o.id=v.operation_id AND o.project_id=d.project_id AND o.branch_id=d.branch_id
 	JOIN selected t ON t.session_id=o.session_id AND t.turn=o.turn
-	WHERE d.project_id=? AND d.dirty=1 AND d.held_agent_version_id<>'' AND v.landing=?
+	WHERE d.project_id=? AND `+db.UnsavedEditorText+` AND d.held_agent_version_id<>'' AND v.landing=?
 	  AND o.origin='agent' AND o.cause=?
 	ORDER BY d.root_id,d.path`, sessionID, string(encoded), p.ID, sourceledger.LandingEditorDocument, sourceledger.CauseAgentEditHeld)
 	if err != nil {
@@ -149,7 +179,7 @@ type semanticRewindUndo struct {
 
 type semanticRewindTarget struct{ content, checkpoint []byte }
 
-func (w semanticRewinder) semanticRewindContent(ctx context.Context, d *Document, sessionID string, anchors []string, selected *sourceledger.RewindFile, present sourceledger.RestorableVersion) (*semanticRewindTarget, error) {
+func (w semanticRewinder) semanticRewindContent(ctx context.Context, d *Document, sessionID string, anchors []string, format *undoneFormat) (*semanticRewindTarget, error) {
 	s := w.s
 	replicaHead, err := s.store.replicaHead(ctx, d.ID)
 	if err != nil {
@@ -188,14 +218,7 @@ func (w semanticRewinder) semanticRewindContent(ctx context.Context, d *Document
 			return nil, err
 		}
 	}
-	file, err := w.undoneFileText(ctx, d, snapshot.Text, selected, present)
-	if errors.Is(err, projectsource.ErrSourceWriteConflict) || errors.Is(err, errNoExactUndo) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	content, err := file.bytes()
+	content, err := format.bytes(snapshot.Text)
 	if err != nil {
 		return nil, err
 	}

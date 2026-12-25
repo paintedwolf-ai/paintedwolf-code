@@ -102,6 +102,14 @@ func TestUnsavedPathPagesMatchScopeModel(t *testing.T) {
 		testutil.FailErr(t, "seed document state", f.store.Insert(t.Context(), &d))
 		documents = append(documents, d)
 	}
+	dependents, err := f.service.LifecycleDependents(t.Context(), f.project.ID, "")
+	testutil.FailErr(t, "list what a removal would lose", err)
+	for _, d := range documents {
+		listed := slices.ContainsFunc(dependents, func(dependent *Document) bool { return dependent.ID == d.ID })
+		if listed != d.holdsUnsavedText() {
+			t.Fatalf("removal lists %s: %v; dirty %v, absent %v, held %q", d.Path, listed, d.Dirty, d.Absent, d.HeldAgentVersionID)
+		}
+	}
 	for _, root := range []string{"", f.rootID, otherRoot, "missing"} {
 		for _, branch := range branches {
 			for _, path := range []string{"", "scope", "scope/002", "scope/%_", "missing"} {

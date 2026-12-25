@@ -153,11 +153,11 @@ func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (
 				return nil, err
 			}
 		}
-		var dirtyDocuments int64
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM editor_documents WHERE project_id = ? AND root_id = ? AND dirty = 1`, id, rootID).Scan(&dirtyDocuments); err != nil {
+		var unsavedDocuments int64
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM editor_documents WHERE project_id = ? AND root_id = ? AND `+db.UnsavedEditorText, id, rootID).Scan(&unsavedDocuments); err != nil {
 			return nil, err
 		}
-		if blockers+dirtyDocuments > 0 {
+		if blockers+unsavedDocuments > 0 {
 			return nil, ErrRootBusy
 		}
 	}

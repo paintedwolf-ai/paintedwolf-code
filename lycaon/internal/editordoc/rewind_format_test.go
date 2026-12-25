@@ -67,6 +67,9 @@ func (c *changedFile) change(t *testing.T, line int, change fileChange) {
 		d = c.open(t, "a.txt")
 	}
 	c.format = change.format
+	if line == len(c.lines) {
+		c.lines = append(c.lines, "added")
+	}
 	c.lines[line] += " by " + change.by
 	if change.by == person {
 		d, err := c.service.ReplaceSnapshot(ctx, d.ID, c.project.ID, SnapshotReplacement{DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: d.Revision},
@@ -97,9 +100,11 @@ func (c *changedFile) undo(t *testing.T) (*sourcerewind.Operation, error) {
 
 // undone is the file without the undone turns' text, in format.
 func (c *changedFile) undone(format string) string {
-	lines := make([]string, len(c.lines))
-	for i, line := range c.lines {
-		lines[i] = strings.TrimSuffix(line, " by "+undoneChat)
+	var lines []string
+	for _, line := range c.lines {
+		if line != "added by "+undoneChat {
+			lines = append(lines, strings.TrimSuffix(line, " by "+undoneChat))
+		}
 	}
 	return c.write(lines, format)
 }
@@ -118,11 +123,14 @@ func (c *changedFile) wantUndone(t *testing.T, format string) *sourcerewind.Oper
 	return plan
 }
 
-func (c *changedFile) wantRefused(t *testing.T) {
+func (c *changedFile) wantRefused(t *testing.T, code string) {
 	t.Helper()
 	var blocked *sourceledger.RewindBlockedError
 	if plan, err := c.undo(t); !errors.As(err, &blocked) {
 		t.Fatalf("undone (%v) or failed otherwise: %v", plan != nil, err)
+	}
+	if len(blocked.Issues) != 1 || blocked.Issues[0].Code != code {
+		t.Fatalf("refused for %+v, want %s", blocked.Issues, code)
 	}
 }
 
@@ -138,13 +146,16 @@ func eachFormat(t *testing.T, run func(t *testing.T, first, second, third string
 			return textfile.SerializeEOL(strings.Join(lines, "\n")+"\n", format)
 		})
 	})
-	t.Run("encoding", func(t *testing.T) {
-		run(t, textfile.UTF8, textfile.UTF16LEBOM, textfile.UTF16BEBOM, func(lines []string, format string) string {
-			raw, err := textfile.EncodeBounded(strings.Join(lines, "\n")+"\n", format, textfile.LimitsForRaw(projectsource.SourceWriteMaxBytes))
-			testutil.FailErr(t, "encode", err)
-			return string(raw)
-		})
-	})
+	t.Run("encoding", func(t *testing.T) { run(t, textfile.UTF8, textfile.UTF16LEBOM, textfile.UTF16BEBOM, inEncoding(t)) })
+}
+
+// inEncoding writes a file whose format is its encoding.
+func inEncoding(t *testing.T) func(lines []string, format string) string {
+	return func(lines []string, format string) string {
+		raw, err := textfile.EncodeBounded(strings.Join(lines, "\n")+"\n", format, textfile.LimitsForRaw(projectsource.SourceWriteMaxBytes))
+		testutil.FailErr(t, "encode", err)
+		return string(raw)
+	}
 }
 
 // An undone change gives back its own change of the encoding or line endings,
@@ -198,24 +209,87 @@ func TestSourceRewindAfterAnotherUndoGivesBackTheTurnsOwnFormat(t *testing.T) {
 	})
 }
 
-// Taking an undo back writes the turn's text anew. Once somebody typed after
-// that, the turn's own undo would leave its text standing.
-func TestSourceRewindIsRefusedAfterARollbackAndLaterTyping(t *testing.T) {
+// eachLineEnding writes a file whose format names the ending of every line, l
+// for LF and c for CRLF.
+func eachLineEnding(lines []string, format string) string {
+	var file strings.Builder
+	for i, line := range lines {
+		file.WriteString(line + map[byte]string{'l': "\n", 'c': "\r\n"}[format[i]])
+	}
+	return file.String()
+}
+
+// An undo gives a line back the ending it had, and leaves the others theirs.
+func TestSourceRewindGivesEachLineBackItsOwnEnding(t *testing.T) {
+	type lineChange struct {
+		line int
+		fileChange
+	}
+	for name, tc := range map[string]struct {
+		first   string
+		changes []lineChange
+		want    string
+	}{
+		"another chat adds an ending of its own": {"lllll", []lineChange{{5, fileChange{undoneChat, "lllllc"}}, {6, fileChange{stayChat, "lllllcc"}}}, "lllllc"},
+		"some endings of a mixed file":           {"lclcl", []lineChange{{0, fileChange{undoneChat, "lclll"}}, {4, fileChange{person, "lclll"}}}, "lclcl"},
+		"a mixed file made one":                  {"lclcl", []lineChange{{0, fileChange{undoneChat, "lllll"}}, {5, fileChange{stayChat, "lllllc"}}}, "lclclc"},
+		"a line added to a converted file":       {"lllll", []lineChange{{0, fileChange{undoneChat, "ccccc"}}, {5, fileChange{stayChat, "cccccc"}}}, "llllll"},
+		"a line added to a file made one":        {"lclcl", []lineChange{{0, fileChange{undoneChat, "ccccc"}}, {5, fileChange{stayChat, "cccccc"}}}, "lclclc"},
+		"another chat changes a converted line":  {"lclcl", []lineChange{{0, fileChange{undoneChat, "ccccc"}}, {2, fileChange{stayChat, "ccccc"}}}, "lclcl"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newChangedFile(t, tc.first, eachLineEnding)
+			for _, change := range tc.changes {
+				f.change(t, change.line, change.fileChange)
+			}
+			f.wantUndone(t, tc.want)
+		})
+	}
+}
+
+// Taking an undo back writes the undone text anew. Once somebody typed after
+// that, the turn's own undo would leave its text standing; that of another turn
+// still reaches its own.
+func TestSourceRewindAfterARollbackAndLaterTyping(t *testing.T) {
 	eachFormat(t, func(t *testing.T, first, second, _ string, write func([]string, string) string) {
-		f := newChangedFile(t, first, write)
-		f.change(t, 0, fileChange{undoneChat, second})
-		f.change(t, 1, fileChange{person, second})
-		plan := f.wantUndone(t, first)
-		f.apply(t, plan)
-		testutil.FailErr(t, "take the undo back", f.rewind.RollbackProject(t.Context(), f.project, plan, func() error { return nil }))
-		f.wantUndone(t, first)
-		f.change(t, 2, fileChange{person, second})
-		f.wantRefused(t)
+		rolledBack := func(t *testing.T, chat string) *changedFile {
+			f := newChangedFile(t, first, write)
+			f.change(t, 0, fileChange{undoneChat, second})
+			f.change(t, 1, fileChange{stayChat, second})
+			f.change(t, 2, fileChange{person, second})
+			plan, err := f.rewind.Prepare(t.Context(), f.project, chat, f.anchors[chat])
+			testutil.FailErr(t, "preview the first undo", err)
+			f.apply(t, plan)
+			testutil.FailErr(t, "take the undo back", f.rewind.RollbackProject(t.Context(), f.project, plan, func() error { return nil }))
+			return f
+		}
+		t.Run("of the same turn", func(t *testing.T) {
+			f := rolledBack(t, undoneChat)
+			f.wantUndone(t, first)
+			f.change(t, 3, fileChange{person, second})
+			f.wantRefused(t, "later_change")
+		})
+		t.Run("of another turn", func(t *testing.T) {
+			f := rolledBack(t, stayChat)
+			f.change(t, 3, fileChange{person, second})
+			f.wantUndone(t, first)
+		})
 	})
 }
 
-// Where the ending of an unchanged line cannot be told, the undo is refused,
-// while a save still writes the text.
+// Without a byte order mark nothing names an earlier UTF-16 encoding, so what an
+// undo would give back is not known.
+func TestSourceRewindDoesNotGuessAnEncoding(t *testing.T) {
+	f := newChangedFile(t, textfile.UTF16LE, inEncoding(t))
+	_, err := f.service.Open(t.Context(), f.project, "a.txt", f.rootID, textfile.UTF16LE, "", nil)
+	testutil.FailErr(t, "open in a named encoding", err)
+	f.change(t, 0, fileChange{undoneChat, textfile.UTF8})
+	f.change(t, 1, fileChange{person, textfile.UTF8})
+	f.wantRefused(t, "earlier_format_unknown")
+}
+
+// Where the ending of a line cannot be told, the undo is refused, while a save
+// still writes the text.
 func TestSourceRewindDoesNotGuessALineEnding(t *testing.T) {
 	block := func(name string) []string {
 		lines := make([]string, 150)
@@ -224,21 +298,17 @@ func TestSourceRewindDoesNotGuessALineEnding(t *testing.T) {
 		}
 		return lines
 	}
-	f := newChangedFile(t, "alternating", func(lines []string, _ string) string {
-		var file strings.Builder
-		for i, line := range lines {
-			file.WriteString(line + []string{"\r\n", "\n"}[i%2])
-		}
-		return file.String()
-	})
 	repeated := strings.Split(strings.Repeat("same\n", 259)+"same", "\n")
 	content := func(top, bottom string) []string {
 		return append(append(append([]string{"first"}, block(top)...), repeated...), append(block(bottom), "last")...)
 	}
+	size := len(content("", ""))
+	alternating, turned := strings.Repeat("cl", size/2), "c"+strings.Repeat("cl", size/2)[:size-2]+"l"
+	f := newChangedFile(t, "lllll", eachLineEnding)
 	f.lines = content("top", "bottom")
-	f.agentFixture.write(t, "a.txt", f.write(f.lines, ""))
-	f.lines = content("new top", "new bottom")
-	f.change(t, 0, fileChange{undoneChat, "alternating"})
-	f.change(t, len(f.lines)-1, fileChange{person, "alternating"})
-	f.wantRefused(t)
+	f.agentFixture.write(t, "a.txt", eachLineEnding(f.lines, alternating))
+	f.change(t, 0, fileChange{undoneChat, turned})
+	f.lines = append(append([]string{f.lines[0]}, content("new top", "new bottom")[1:size-1]...), "last")
+	f.change(t, size-1, fileChange{stayChat, turned})
+	f.wantRefused(t, "earlier_format_unknown")
 }

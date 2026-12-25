@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -94,6 +96,13 @@ func TestCommandsAgreeOnAnOpenDocumentInEveryState(t *testing.T) {
 				}
 				if string(searched) != string(state.shown) {
 					t.Errorf("a search reads %q, want %q", searched, state.shown)
+				}
+				current, err := f.service.ResolveSourceSnapshot(t.Context(), f.project, projectsource.SourceReadRequest{RootID: f.rootID, Path: "a.txt"}, editordoc.ObserveCurrent)
+				if (err == nil) != (state.shown != nil) && name != "diverged" {
+					t.Errorf("the source reader finds a file: %v (%v)", err == nil, err)
+				}
+				if err == nil && current.Document != nil && name != "diverged" && current.Document.Draft != string(state.shown) {
+					t.Errorf("the source reader shows %q, want %q", current.Document.Draft, state.shown)
 				}
 
 				destination, err := f.revisions.CaptureDestination(t.Context(), f.tctx, "a.txt")

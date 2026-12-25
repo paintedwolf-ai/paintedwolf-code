@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 )
 
@@ -70,7 +71,7 @@ func (l *LifecycleService) unsavedPathStatesPage(ctx context.Context, projectID 
 
 func unsavedPathStatesQuery(projectID string, branch sourcebranch.ID, rootID, path, after string, descendants bool) (string, []any) {
 	query := `SELECT id,root_id,path,branch_id,revision,base_sha256,absent,length(CAST(draft AS BLOB)),length(CAST(base_content AS BLOB))
- FROM editor_documents WHERE project_id=? AND (` + unsavedText + ` OR diverged=1) AND id>?`
+ FROM editor_documents WHERE project_id=? AND (` + db.UnsavedEditorText + ` OR diverged=1) AND id>?`
 	args := []any{projectID, after}
 	if rootID != "" {
 		query += " AND branch_id=? AND root_id=?"

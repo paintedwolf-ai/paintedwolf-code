@@ -111,7 +111,7 @@ func (s *Service) DirtyDraftsForRoot(ctx context.Context, projectID string, bran
 	defer func() { _ = tx.Rollback() }()
 
 	metaRows, err := tx.QueryContext(ctx,
-		`SELECT id, path, length(CAST(draft AS BLOB)) FROM editor_documents WHERE project_id = ? AND branch_id = ? AND root_id = ? AND `+unsavedText+` ORDER BY path, id`,
+		`SELECT id, path, length(CAST(draft AS BLOB)) FROM editor_documents WHERE project_id = ? AND branch_id = ? AND root_id = ? AND `+storedb.UnsavedEditorText+` ORDER BY path, id`,
 		p.ID, targetBranch, rootID,
 	)
 	if err != nil {
@@ -196,7 +196,7 @@ func (s *Service) DirtyDocuments(ctx context.Context, projectID string, branch s
 	if err != nil {
 		return nil, err
 	}
-	documents, err := s.store.queryDocuments(ctx, `SELECT `+documentColumns+` FROM editor_documents WHERE project_id=? AND diverged=0 AND `+unsavedText+` ORDER BY path,id`, p.ID)
+	documents, err := s.store.queryDocuments(ctx, `SELECT `+documentColumns+` FROM editor_documents WHERE project_id=? AND diverged=0 AND `+storedb.UnsavedEditorText+` ORDER BY path,id`, p.ID)
 	if err != nil {
 		return nil, err
 	}
