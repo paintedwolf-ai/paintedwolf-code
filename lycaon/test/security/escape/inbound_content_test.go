@@ -100,7 +100,10 @@ func newGovernedHost(t *testing.T, boundary *sandbox.Boundary) *governedHost {
 	approvals := settings.NewRuleApprovalGate(approvalStore, settingstest.EmptySources())
 	reg := tools.NewDefaultRegistry()
 	writer := &native.WriteTool{Boundary: boundary}
-	testutil.FailErr(t, "register native writer", reg.Register("write", writer.Run))
+	testutil.FailErr(t, "register native writer", reg.Register("write", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		_, err := writer.Apply(ctx, native.WriteInput{Path: args["path"].(string), Content: args["content"].(string), Admission: native.WriteConversational}, tc)
+		return "", err
+	}))
 	policy := toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), approvals)
 	exec := toolexecution.NewExecutor(policy, reg, toolprofiles.DefaultToolProfileID)
 	exec.Secrets.SetUntrustedIngestionSource(st.Evidence.SessionUntrustedContentResult)

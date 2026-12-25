@@ -11,12 +11,8 @@ import (
 type Operation string
 
 const (
-	OperationRemoteExecute          Operation = "remote_execute"
-	OperationDependencyInstall      Operation = "dependency_install"
-	OperationSourceBuildInstall     Operation = "source_build_install"
-	OperationToolInstall            Operation = "tool_install"
-	OperationNativeExtensionInstall Operation = "native_extension_install"
-	OperationPluginExecute          Operation = "plugin_execute"
+	OperationRemoteExecute     Operation = "remote_execute"
+	OperationDependencyInstall Operation = "dependency_install"
 )
 
 // Package is one package coordinate reviewed by the human.

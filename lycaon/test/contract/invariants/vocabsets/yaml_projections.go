@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/paintedwolf-ai/snib"
 	"gopkg.in/yaml.v3"
 )
 
@@ -128,7 +129,7 @@ type selectorPath struct{ file, key string }
 // Both delete rules recognize managed clusters at the same command-line
 // operand. The transfer detector consumes exactly the target scopes its
 // structured action mapping can emit.
-func detectionPairs(r *invariants.Run, sets []LiteralSet) []string {
+func detectionPairs(r *invariants.Run, sets []LiteralSet) []setIssue {
 	const semantics = securityHost + "detection-action-semantics.yaml"
 	var doc struct {
 		Mappings []struct {
@@ -145,7 +146,7 @@ func detectionPairs(r *invariants.Run, sets []LiteralSet) []string {
 	})
 	const managed = "/detection/selection_managed_endpoint/CommandLine|contains"
 	const cluster = detectorRules + "search-cluster/rules/"
-	var issues []string
+	var issues []setIssue
 	for _, pair := range [][2]selectorPath{
 		{{cluster + "cluster-wipe.yml", managed}, {cluster + "index-delete.yml", managed}},
 		{{semantics, fmt.Sprintf("/mappings/%d/target_scopes", index)}, {detectorRules + "structured-action-outcomes/rules/ownership-transfer.yml", "/detection/selection_scope/TargetScope"}},
@@ -161,7 +162,11 @@ func detectionPairs(r *invariants.Run, sets []LiteralSet) []string {
 			}
 		}
 		if first == nil || second == nil || !slices.Equal(first.Members, second.Members) {
-			issues = append(issues, fmt.Sprintf("missing or inconsistent detection selectors %v", pair))
+			site := snib.InputSite{File: pair[0].file, Key: pair[0].key}
+			if first != nil {
+				site.Line = first.Line
+			}
+			issues = append(issues, setIssue{site, fmt.Sprintf("missing or inconsistent detection selectors %v", pair)})
 			continue
 		}
 		first.NonSet = "verified related detection selectors"

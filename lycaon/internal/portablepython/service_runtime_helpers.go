@@ -7,8 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
@@ -135,14 +137,6 @@ func mergeProtectedPaths(defaults, extra []string) []string {
 }
 
 func (s *Service) executePipModule(execID string, args []string, managedRequestHelp bool) (*ToolResponse, error) {
-	if len(args) > 0 && (args[0] == "help" || args[0] == "-h" || args[0] == "--help") {
-		return &ToolResponse{
-			ExecutionID:     execID,
-			ExitCode:        0,
-			CleanCompletion: true,
-			Stdout:          s.PackageHelp(),
-		}, nil
-	}
 	pipRes, err := pythoncatalog.ExecuteReadOnlyPip(s.catalogManifest, args, managedRequestHelp)
 	if err != nil {
 		return nil, err
@@ -290,4 +284,19 @@ func catalogModeToRuntimeMode(m pythoncatalog.ExecutionMode) pythonruntime.Execu
 	default:
 		return pythonruntime.ExecutionMode(m)
 	}
+}
+
+// limitRunTime ends ctx once the program has run for limit. Time waiting for a
+// person to answer an approval does not count.
+func limitRunTime(ctx context.Context, limit time.Duration, end context.CancelCauseFunc) context.Context {
+	budget := hitl.NewWorkBudget(nil, limit)
+	go func() {
+		defer budget.Close()
+		select {
+		case <-budget.Expired():
+			end(context.DeadlineExceeded)
+		case <-ctx.Done():
+		}
+	}()
+	return hitl.WithHumanWaitObserver(ctx, budget)
 }

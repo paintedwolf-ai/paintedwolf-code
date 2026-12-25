@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -289,8 +288,6 @@ func TestWorkspaceReportsFaultedOnRootOutageAndRecoversOnRebind(t *testing.T) {
 
 func staleWatchOpeners(t *testing.T, srv *hostapi.Server, projectID, detachedID, detached string) map[string]func(context.Context) {
 	t.Helper()
-	contributions := projectcontrib.NewInventory()
-	t.Cleanup(contributions.Close)
 	statuses := git.NewStatusCache(git.NewManager())
 	t.Cleanup(func() { _ = sourcefeed.StopProjectWatch(context.Background(), projectID) })
 	return map[string]func(context.Context){
@@ -299,9 +296,6 @@ func staleWatchOpeners(t *testing.T, srv *hostapi.Server, projectID, detachedID,
 		},
 		"sourcesnapshot.EnsurePath": func(ctx context.Context) {
 			_, _ = srv.Sources.Workspace.SourceLedger.Snapshots.EnsurePath(ctx, detached, sourcesnapshot.VerifyStat)
-		},
-		"projectcontrib.Inventory.Scan": func(ctx context.Context) {
-			_, _ = contributions.Scan(ctx, []string{detached})
 		},
 		"git.StatusCache.GetOrLoad": func(ctx context.Context) {
 			_, _ = statuses.GetOrLoad(ctx, detached, true)

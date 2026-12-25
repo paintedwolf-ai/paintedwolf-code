@@ -27,9 +27,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-// VerifyToolName is the tool identity the deadline and write-scope paths read.
-const VerifyToolName = "verify"
-
 // commandCancelCleanupTimeout outlasts the kill fallback so a cancelled command
 // settles inline instead of being promoted as still running.
 const commandCancelCleanupTimeout = exec.TerminateGrace + exec.PipelineWaitDelay + 3*time.Second

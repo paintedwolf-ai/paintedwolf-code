@@ -97,6 +97,9 @@ type MountSpec struct {
 	Branch    string
 	Adapter   WorkspaceAdapter
 	ReadOnly  bool
+	// Materialize puts a file the host creates on demand in place before the
+	// guest reads it. It returns nil for every other path.
+	Materialize func(ctx context.Context, relPath string) error
 }
 
 // Invocation configures one fresh guest execution.

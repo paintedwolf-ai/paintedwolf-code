@@ -94,7 +94,6 @@ type ParentEntry struct {
 }
 
 type ParentLayer interface {
-	ID() string
 	Lookup(qpath QualifiedPath) (ParentEntry, bool, error)
 	OpenContent(qpath QualifiedPath) (*osFileReadHandle, error)
 	ListDir(qpath QualifiedPath) (map[string]ParentEntry, error)
@@ -312,16 +311,6 @@ type SetAttrRequest struct {
 	ATime    *time.Time
 	MTime    *time.Time
 	NoFollow bool
-}
-
-type CapabilityLimits struct {
-	SupportsSymlinks   bool
-	SupportsHardLinks  bool
-	SupportsXattrs     bool
-	SupportsChmod      bool
-	SupportsTimestamps bool
-	SupportsChown      bool
-	MaxSymlinkHops     int
 }
 
 func MapErrno(err error) syscall.Errno {

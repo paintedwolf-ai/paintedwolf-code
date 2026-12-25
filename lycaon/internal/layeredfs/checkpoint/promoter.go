@@ -24,6 +24,9 @@ type TargetObservation struct {
 	LinkTarget      string                  `json:"link_target,omitempty"`
 	DirectorySHA256 string                  `json:"directory_sha256,omitempty"`
 	DirEmpty        bool                    `json:"dir_empty,omitempty"`
+
+	// target is the place Path named when it was observed.
+	target layeredfs.QualifiedPath
 }
 
 // PlannedActionKind identifies the promotion operation to execute on the target tree.
@@ -57,18 +60,21 @@ type PlannedChange struct {
 // PromotionPreview binds planned changes, conflicts, and verification obligations
 // to a specific immutable CheckpointID and observed target state.
 type PromotionPreview struct {
-	PreviewID            string                       `json:"preview_id"`
-	CheckpointID         string                       `json:"checkpoint_id"`
-	WorkerID             string                       `json:"worker_id"`
-	TaskID               string                       `json:"task_id"`
-	ProjectID            string                       `json:"project_id"`
-	SourceGeneration     string                       `json:"source_generation"`
-	TargetObservations   map[string]TargetObservation `json:"target_observations"`
-	StaleSourceWarnings  []string                     `json:"stale_source_warnings,omitempty"`
-	PlannedChanges       []PlannedChange              `json:"planned_changes"`
-	Conflicts            []PromotionConflict          `json:"conflicts,omitempty"`
-	RequiresVerification bool                         `json:"requires_verification"`
-	CreatedAt            time.Time                    `json:"created_at"`
+	PreviewID           string                       `json:"preview_id"`
+	CheckpointID        string                       `json:"checkpoint_id"`
+	WorkerID            string                       `json:"worker_id"`
+	TaskID              string                       `json:"task_id"`
+	ProjectID           string                       `json:"project_id"`
+	SourceGeneration    string                       `json:"source_generation"`
+	TargetObservations  map[string]TargetObservation `json:"target_observations"`
+	StaleSourceWarnings []string                     `json:"stale_source_warnings,omitempty"`
+	PlannedChanges      []PlannedChange              `json:"planned_changes"`
+	Conflicts           []PromotionConflict          `json:"conflicts,omitempty"`
+	// Kept are changes that nobody chose to leave out and that stay out because of what was kept: a
+	// folder with a kept path in it stays, and so does what is in a kept folder.
+	Kept                 []layeredfs.QualifiedPath `json:"kept,omitempty"`
+	RequiresVerification bool                      `json:"requires_verification"`
+	CreatedAt            time.Time                 `json:"created_at"`
 }
 
 // PreviewRequest specifies ownership assertions and optional manual conflict resolutions.
@@ -122,88 +128,10 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 	if err := validatePreviewOwnership(m, req); err != nil {
 		return nil, err
 	}
-
-	targetObs := make(map[string]TargetObservation, len(m.Entries))
-	observedByTarget := make(map[string]TargetObservation, len(m.SourceObservations)+len(m.Entries))
-	observeCached := func(qpath layeredfs.QualifiedPath) (TargetObservation, error) {
-		cacheKey := pr.cfg.TargetRoots[qpath.RootID] + "\x00" + qpath.Rel
-		if cur, ok := observedByTarget[cacheKey]; ok {
-			cur.Path = qpath
-			return cur, nil
-		}
-		cur, err := pr.targets.observeTarget(qpath)
-		if err != nil {
-			return TargetObservation{}, err
-		}
-		observedByTarget[cacheKey] = cur
-		return cur, nil
+	landing, err := pr.previewLanding(m, req.Resolutions)
+	if err != nil {
+		return nil, err
 	}
-	var warnings []string
-	var planned []PlannedChange
-	var conflicts []PromotionConflict
-	requiresVerify := false
-
-	for _, obs := range m.SourceObservations {
-		cur, err := observeCached(obs.Path)
-		if err != nil {
-			return nil, err
-		}
-		if cur.Kind != obs.Kind || (obs.SHA256 != "" && cur.SHA256 != obs.SHA256) {
-			warnings = append(warnings, fmt.Sprintf("observed source path %s:%s changed since observation", obs.Path.RootID, obs.Path.Rel))
-			requiresVerify = true
-		}
-	}
-
-	groupPrimary := make(map[string]layeredfs.QualifiedPath)
-	for _, entry := range m.Entries {
-		cur, err := observeCached(entry.Path)
-		if err != nil {
-			return nil, err
-		}
-		targetObs[pathKey(entry.Path)] = cur
-
-		if cur.Kind == layeredfs.EntryDirectory && (entry.Deleted || entry.Kind == layeredfs.EntryAbsent || entry.DirectoryReplaced) {
-			observed, err := pr.observeRemovedDirectory(m, entry.Path)
-			if err != nil {
-				return nil, err
-			}
-			if observed == nil {
-				if resolution, ok := req.Resolutions[entry.Path]; ok && resolution.Choice == ResolutionKeepTarget {
-					continue
-				}
-				conflict := newConflict(entry, cur, ConflictDirectoryReplaced, "directory contains target entries without matching deleted checkpoint bases")
-				conflict.SupportedResolutions = []ResolutionChoice{ResolutionKeepTarget}
-				conflicts = append(conflicts, *conflict)
-				continue
-			}
-			maps.Copy(targetObs, observed)
-		}
-
-		change, conflict, mergedThreeWay, err := pr.evaluateEntry(entry, cur, groupPrimary)
-		if err != nil {
-			return nil, err
-		}
-		requiresVerify = requiresVerify || mergedThreeWay
-		if res, ok := req.Resolutions[entry.Path]; ok {
-			resolved, rErr := applyConflictResolution(entry, cur, res)
-			if rErr != nil {
-				return nil, rErr
-			}
-			if resolved.Action != ActionNoop {
-				planned = append(planned, resolved)
-			}
-			requiresVerify = true
-			continue
-		}
-		if conflict != nil {
-			conflicts = append(conflicts, *conflict)
-			continue
-		}
-		if change.Action != ActionNoop {
-			planned = append(planned, change)
-		}
-	}
-
 	return &PromotionPreview{
 		PreviewID:            fmt.Sprintf("prev-%s-%d", m.CheckpointID, pr.seq.Add(1)),
 		CheckpointID:         m.CheckpointID,
@@ -211,11 +139,12 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 		TaskID:               m.TaskID,
 		ProjectID:            m.ProjectID,
 		SourceGeneration:     m.SourceGeneration,
-		TargetObservations:   targetObs,
-		StaleSourceWarnings:  warnings,
-		PlannedChanges:       planned,
-		Conflicts:            conflicts,
-		RequiresVerification: requiresVerify || len(conflicts) > 0,
+		TargetObservations:   landing.observed,
+		StaleSourceWarnings:  landing.warnings,
+		PlannedChanges:       landing.planned,
+		Conflicts:            landing.conflicts,
+		Kept:                 landing.kept.unchosen,
+		RequiresVerification: landing.verify || len(landing.conflicts) > 0,
 		CreatedAt:            time.Now().UTC(),
 	}, nil
 }
@@ -236,35 +165,6 @@ func validatePreviewOwnership(m Manifest, req PreviewRequest) error {
 	return nil
 }
 
-func applyConflictResolution(entry ManifestEntry, cur TargetObservation, res ConflictResolution) (PlannedChange, error) {
-	switch res.Choice {
-	case ResolutionKeepTarget:
-		return PlannedChange{Path: entry.Path, Action: ActionNoop}, nil
-	case ResolutionApplyWorker:
-		if entry.Deleted || entry.Kind == layeredfs.EntryAbsent {
-			return PlannedChange{Path: entry.Path, Action: ActionDelete}, nil
-		}
-		return PlannedChange{
-			Path:         entry.Path,
-			Action:       ActionWriteRegular,
-			Mode:         entry.Final.Mode,
-			MergedSHA256: entry.Final.SHA256,
-			Xattrs:       cloneXattrs(entry.Final.Xattrs),
-		}, nil
-	case ResolutionManualBytes:
-		return PlannedChange{
-			Path:         entry.Path,
-			Action:       ActionWriteRegular,
-			Mode:         pickMode(entry.Final.Mode, cur.Mode),
-			MergedBytes:  append([]byte(nil), res.ManualBytes...),
-			MergedSHA256: sha256Hex(res.ManualBytes),
-			Xattrs:       cloneXattrs(entry.Final.Xattrs),
-		}, nil
-	default:
-		return PlannedChange{}, fmt.Errorf("checkpoint: unsupported resolution choice %q", res.Choice)
-	}
-}
-
 func pickMode(a, b fs.FileMode) fs.FileMode {
 	if a != 0 {
 		return a
@@ -278,6 +178,3 @@ func pickMode(a, b fs.FileMode) fs.FileMode {
 func pathKey(qp layeredfs.QualifiedPath) string {
 	return qp.RootID + ":" + qp.Rel
 }
-
-// SourceOps counts what this promoter's previews and directory work did to the target roots.
-func (pr *Promoter) SourceOps() *SourceOps { return pr.targets.ops }

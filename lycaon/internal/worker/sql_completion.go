@@ -230,7 +230,8 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 	return true, nil
 }
 
-// RetryJob closes one attempt and returns its semantic job to pending.
+// RetryJob closes one attempt and makes its semantic job ready again: pending,
+// or held while a pause holds its run (workerstate.HeldByPause).
 func (s *SQLStore) RetryJob(ctx context.Context, claimed *api.WorkerTask, errMsg string, failure *api.WorkerFailure) (bool, error) {
 	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")

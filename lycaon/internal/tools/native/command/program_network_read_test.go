@@ -45,7 +45,7 @@ func TestNetworkReadsMarkOnlyWrittenStreams(t *testing.T) {
 	redirected := run.beginOpTracker()
 	redirected.addNetworkRead(urls)
 	run.finishOpTracker(t.Context(), redirected, outputStreamClass{redirectPath: saved, redirectOperator: ">"}, true, outputStreamClass{}, false)
-	if got := run.provenance.custodyFiles[saved]; !slices.Equal(got, urls) {
+	if got := run.provenance.custodyFiles[saved].URLs; !slices.Equal(got, urls) {
 		t.Fatalf("redirected output custody = %v", got)
 	}
 

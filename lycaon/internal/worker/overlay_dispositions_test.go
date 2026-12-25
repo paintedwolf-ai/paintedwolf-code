@@ -360,7 +360,7 @@ func overlayNewDispositionHarness(t *testing.T, initialFiles map[string][]byte) 
 		Reader:     workerops.Reader{Records: records, Jobs: f.svcs.Queue.reads, Decisions: decisions},
 		Agents:     prompts.AgentMutationCapable,
 		WakeParked: func(context.Context, string) error { return nil },
-		Release:    f.svcs.Queue.ReleaseAdmitted,
+		Held:       f.svcs.Queue,
 	}
 	f.merge.Names = records
 	reg := tools.NewDefaultRegistry()

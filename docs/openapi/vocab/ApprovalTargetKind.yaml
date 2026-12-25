@@ -29,3 +29,4 @@ values:
   - id: key_material
   - id: control_plane_read
   - id: control_plane_write
+  - id: records

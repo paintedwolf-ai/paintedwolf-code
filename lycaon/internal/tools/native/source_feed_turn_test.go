@@ -58,10 +58,7 @@ func TestAgentWriteStampsUserTurnOnLedgerRow(t *testing.T) {
 	tctx.Source.Observations = st.Inventory
 	tctx.Source.GitMutations = st.Git
 	tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"path":    "a.go",
-		"content": "package a\n",
-	}, tctx)
+	_, err := tool.Apply(context.Background(), WriteInput{Path: "a.go", Content: "package a\n"}, tctx)
 	testutil.FailErr(t, "write tool failed", err)
 	if _, err := os.Stat(filepath.Join(dir, "a.go")); err != nil {
 		testutil.FailErr(t, "written file missing", err)
@@ -121,7 +118,7 @@ func TestCommandFailureLoopAdmitsRecordedSourceRepair(t *testing.T) {
 				t.Fatalf("watcher noise bypassed loop: %v", err)
 			}
 			write := &WriteTool{Boundary: nativefixture.Boundary(t)}
-			_, err = write.Run(t.Context(), map[string]any{"path": "ready.txt", "content": "ready\n"}, tctx)
+			_, err = write.Apply(t.Context(), WriteInput{Path: "ready.txt", Content: "ready\n"}, tctx)
 			testutil.FailErr(t, "recorded source repair", err)
 			raw, err := runner.Run(t.Context(), args, tctx)
 			testutil.FailErr(t, "unchanged command after repair", err)

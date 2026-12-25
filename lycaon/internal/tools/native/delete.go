@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // removedText is the text a regular file holds just before its removal, for
@@ -40,12 +39,6 @@ type DeleteTool struct {
 	Boundary *sandbox.Boundary
 }
 
-func (t *DeleteTool) Name() string { return "delete" }
-
-type deleteResponse struct {
-	Deleted []string `json:"deleted"`
-}
-
 // DeleteInput is one complete delete operation. Recursive removes each tree
 // as one reviewed, recoverable operation. A tree exceeding the history
 // owner's recovery byte quota requires explicit permanent-removal review. Force skips operands that do not exist.
@@ -61,33 +54,6 @@ type DeleteInput struct {
 // already removed when a later one fails.
 type DeleteResult struct {
 	Deleted []string
-}
-
-func (t *DeleteTool) Run(ctx context.Context, args map[string]any, tctx tools.ToolContext) (output string, runErr error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	paths, err := parseDeletePaths(args)
-	if err != nil {
-		return "", err
-	}
-	filesOnly, _ := args["files_only"].(bool)
-	result, err := t.Delete(ctx, DeleteInput{Paths: paths, FilesOnly: filesOnly}, tctx)
-	resp := deleteResponse(result)
-	if resp.Deleted == nil {
-		resp.Deleted = []string{}
-	}
-	if err != nil {
-		if len(resp.Deleted) > 0 {
-			return interruptedMutationBatch(resp, err)
-		}
-		return "", err
-	}
-	raw, err := literaljson.Marshal(resp)
-	if err != nil {
-		return "", err
-	}
-	return string(raw), nil
 }
 
 // Delete performs the complete removal under scope, review and recovery.

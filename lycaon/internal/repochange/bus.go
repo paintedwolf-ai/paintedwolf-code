@@ -14,11 +14,16 @@ import (
 var epochBoot = uuid.NewString()
 
 // epochSequence numbers one stream's generations per physical root and tracks
-// the publication still delivering each generation.
+// the publications still delivering one.
 type epochSequence struct {
 	mu         sync.Mutex
 	byDir      map[string]uint64
 	publishing map[publicationKey]chan struct{}
+}
+
+type publicationKey struct {
+	root       string
+	generation uint64
 }
 
 func (s *epochSequence) advance(key string) Epoch {
@@ -72,6 +77,7 @@ func (s *epochSequence) delivery(key string, except []uint64) <-chan struct{} {
 	return nil
 }
 
+// begin advances key and records the new generation as still being delivered.
 func (s *epochSequence) begin(key string, done chan struct{}) Epoch {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -123,20 +129,14 @@ func (l *observerList[T]) snapshot() []T {
 }
 
 // eventBus normalizes, numbers and delivers one stream of change events.
-// The shared stream invalidates source caches; the credential stream carries
-// catalog-excluded paths only the credential consumer reads.
 type eventBus struct {
-	name      string
 	epochs    epochSequence
 	observers observerList[Observer]
 	// delivered hears the end of each delivery, after every observer.
 	delivered observerList[func(root string)]
 }
 
-var (
-	sharedBus     = &eventBus{name: "shared"}
-	credentialBus = &eventBus{name: "credential"}
-)
+var sharedBus = &eventBus{}
 
 func (b *eventBus) register(obs Observer) func() {
 	if obs == nil {
@@ -202,5 +202,5 @@ func (b *eventBus) notify(ctx context.Context, ev Event) {
 	for _, fn := range b.observers.snapshot() {
 		fn(ctx, ev)
 	}
-	logPublicationEvent(ctx, b.name, ev, pubSeq, pubStarted)
+	logPublicationEvent(ctx, ev, pubSeq, pubStarted)
 }

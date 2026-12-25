@@ -126,7 +126,7 @@ func populateCopiedWorktreeTestDouble(t *testing.T, trunkDir, worktreeDoubleDir 
 		if d.IsDir() {
 			return os.MkdirAll(dst, info.Mode().Perm()|0o700)
 		}
-		if _, cErr := copyAndHashWorkingFile(path, dst, info.Mode()); cErr != nil {
+		if cErr := copyFixtureFile(path, dst, info.Mode()); cErr != nil {
 			return cErr
 		}
 		return os.Chtimes(dst, info.ModTime(), info.ModTime())
@@ -210,4 +210,15 @@ func assertDigestMapsEqual(t *testing.T, label string, before, after map[string]
 			t.Fatalf("%s: path %q changed: before=%s after=%s", label, k, v, after[k])
 		}
 	}
+}
+
+func copyFixtureFile(src, dst string, mode fs.FileMode) error {
+	raw, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(dst, raw, mode.Perm()|0o200)
 }

@@ -27,7 +27,7 @@ func TestProjectDatabaseFilesAccessible(t *testing.T) {
 	b := contractcheck.ProdToolBoundary(t)
 	write := &native.WriteTool{Boundary: b}
 	for _, path := range []string{"data.db", "data.db-wal", "data.db-shm"} {
-		_, err := write.Run(t.Context(), map[string]any{"path": path, "content": "fixture bytes\n"}, implementToolContext(root))
+		_, err := write.Apply(t.Context(), native.WriteInput{Path: path, Content: "fixture bytes\n"}, implementToolContext(root))
 		testutil.FailErr(t, "write project database file", err)
 		resolved, err := projectpaths.ResolveRead(t.Context(), b, implementToolContext(root), path)
 		testutil.FailErr(t, "resolve project database file", err)

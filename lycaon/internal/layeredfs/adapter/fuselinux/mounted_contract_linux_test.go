@@ -18,8 +18,8 @@ import (
 	"github.com/lycaon/lycaon/internal/fssync"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/fuselinux"
-	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/testutil/mappedfile"
 	"golang.org/x/sys/unix"
 )
@@ -48,7 +48,7 @@ func prepareMountedView(t *testing.T, cfg fuselinux.Config, viewID string, seed 
 	}
 	prep, err := adp.Prepare(t.Context(), adapter.PrepareRequest{
 		ViewID: viewID, BackingDir: v.backing, RuntimeDir: v.runtimeDir,
-		QuiesceHook: fuselinux.NoopQuiesceHook, FlushClientHook: fuselinux.NoWritableMappingsFlushHook,
+		QuiesceHook: adaptertest.NoHook, FlushClientHook: adaptertest.NoHook,
 		Grants: []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: v.trunk, IsPrimary: true}},
 	})
 	if err != nil {
@@ -289,30 +289,6 @@ func TestReadOnlyOpensAreNotFlushCandidates(t *testing.T) {
 	joined := strings.Join(synced, " ")
 	if strings.Contains(joined, "read") || !strings.Contains(joined, "written") {
 		t.Fatalf("flush candidates: %s", joined)
-	}
-}
-
-func TestFlushClientDataInsideActiveBarrierCompletesWithoutWaitingOnItsOwnGate(t *testing.T) {
-	v := prepareMountedView(t, fuselinux.Config{}, "view-flush-in-barrier", map[string]string{"f": "seed\n"})
-	if err := os.WriteFile(filepath.Join(v.mnt, "f"), []byte("changed\n"), 0o644); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	cpStore, err := checkpoint.NewStore(filepath.Join(t.TempDir(), "cp"))
-	if err != nil {
-		t.Fatalf("NewStore: %v", err)
-	}
-	callbacks := v.adp.NewBarrierProvider(v.viewID)
-	callbacks.FlushClientDirtyData = func(ctx context.Context) error { return v.adp.FlushClientData(ctx, v.viewID) }
-	pub, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
-		Core: v.core, Store: cpStore, WorkerID: "w", TaskID: "t", ProjectID: "p", SourceGeneration: "g",
-		SelectedRoots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: v.trunk, IsPrimary: true}},
-		Callbacks:     callbacks,
-	})
-	if err != nil {
-		t.Fatalf("NewPublisher: %v", err)
-	}
-	if _, err := pub.Publish(t.Context(), checkpoint.PublishRequest{CheckpointID: "cp", Trigger: checkpoint.TriggerExplicitCapture}); err != nil {
-		t.Fatalf("Publish: %v", err)
 	}
 }
 

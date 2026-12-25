@@ -68,11 +68,11 @@ func TestPinnedNavigationsDoNotBlockStructuralOrProjectionWrites(t *testing.T) {
 			t.Fatalf("pinned snapshot changed after publication: %v", err)
 		}
 	}
-	projection, err := catalog.Directories.NewProjectionRows(ctx, "project", root)
+	overlay, err := catalog.Directories.NewTreeOverlay(ctx, "project", root)
 	testutil.FailErr(t, "create projection while navigations are pinned", err)
-	defer projection.Close()
-	testutil.FailErr(t, "write projection alongside pinned navigations", projection.Write(ctx, []ProjectionRecord{{Rank: 0, Address: "a.txt", Parent: ".", End: 1, Body: []byte(`{"name":"a.txt"}`)}}, nil))
-	testutil.FailErr(t, "release materialized rows", projection.Release(ctx))
+	defer overlay.Close()
+	testutil.FailErr(t, "write projection alongside pinned navigations", overlay.Add(ctx, []OverlayNode{{Path: "a.txt", Parent: ".", Depth: 0}}))
+	testutil.FailErr(t, "release materialized rows", overlay.rows.Release(ctx))
 }
 
 func TestNavigationDrainSealsAdmissionAndJoinsReaders(t *testing.T) {

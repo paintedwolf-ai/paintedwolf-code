@@ -39,6 +39,7 @@ func (m *Service) runTurnAndDrain(ctx context.Context, id string, in promptinput
 		if drainErr := m.Settlement.Drain(ctx, id); drainErr != nil {
 			err = errors.Join(err, drainErr)
 		}
+		// Drain can settle the chat after the end of its round was reported.
 		m.MaybePromote(ctx, id)
 	}
 	// Drain a Send reserved after the loop's final boundary check.

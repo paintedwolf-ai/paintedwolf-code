@@ -37,13 +37,10 @@ type watcherRegistry struct {
 	maxDirs     int
 	// budget is process-wide: one descriptor pool for every worktree watcher.
 	budget         *descriptors.WatchRegistrations
-	credConsumers  map[string]int
-	credRegGen     map[string]uint64
 	incarnationSeq uint64
 	closed         bool
 	work           workscope.Group
 	debounce       *debouncer
-	credDebounce   *debouncer
 }
 
 // newWatcherRegistryWithAttachments returns an empty registry that answers
@@ -53,15 +50,12 @@ func newWatcherRegistryWithAttachments(attachments *attachmentRegistry) *watcher
 		attachments = &attachmentRegistry{}
 	}
 	return &watcherRegistry{
-		byDir:         map[string]*worktreeWatcher{},
-		fences:        map[string]map[*watchFence]struct{}{},
-		attachments:   attachments,
-		credConsumers: map[string]int{},
-		credRegGen:    map[string]uint64{},
-		maxDirs:       descriptors.MaxWatchDirectories,
-		budget:        descriptors.NewWatchRegistrations(descriptors.MaxWatchDirectories),
-		debounce:      newDebouncer(DefaultDebounce),
-		credDebounce:  newStreamDebouncer(DefaultDebounce, credentialBus),
+		byDir:       map[string]*worktreeWatcher{},
+		fences:      map[string]map[*watchFence]struct{}{},
+		attachments: attachments,
+		maxDirs:     descriptors.MaxWatchDirectories,
+		budget:      descriptors.NewWatchRegistrations(descriptors.MaxWatchDirectories),
+		debounce:    newDebouncer(DefaultDebounce),
 	}
 }
 
@@ -323,24 +317,10 @@ func (r *watcherRegistry) openWatchLocked(ctx context.Context, key string) {
 	w.refs.work = &r.work
 	r.incarnationSeq++
 	w.incarnation = r.incarnationSeq
-	if r.credConsumers[key] > 0 {
-		w.cred.registered = true
-		w.cred.appliedGen = r.credRegGen[key]
-		if _, ok := w.watched[key]; ok {
-			if w.watchOwners == nil {
-				w.watchOwners = map[string]watchConsumers{}
-			}
-			w.watchOwners[key] = w.consumersOfLocked(key) | watchConsumerCredential
-		}
-	}
 	if r.debounce == nil {
 		r.debounce = newDebouncer(DefaultDebounce)
 	}
-	if r.credDebounce == nil {
-		r.credDebounce = newStreamDebouncer(DefaultDebounce, credentialBus)
-	}
 	w.debounce = r.debounce
-	w.cred.debounce = r.credDebounce
 	loopCtx, finish, err := r.work.Begin(context.WithoutCancel(ctx))
 	if err != nil {
 		w.close()
@@ -358,7 +338,6 @@ func (r *watcherRegistry) openWatchLocked(ctx context.Context, key string) {
 		w.opened = reserved
 	} else if !w.closed {
 		w.faulted = true
-		w.lossEpoch++
 	}
 	openingReady := w.startup.finishOpening()
 	var earlyReady chan struct{}
@@ -549,3 +528,23 @@ func (r *watcherRegistry) CloseRoot(root string) {
 
 // CloseRoot releases one process-wide root watcher without joining its callbacks.
 func CloseRoot(root string) { processWatchers().CloseRoot(root) }
+
+// firstBoundaryRoot returns the shallowest catalog boundary ancestor of rel
+// (including rel itself), or "" when rel is not under a catalog boundary.
+func firstBoundaryRoot(scope *sourcescope.Scope, rel string) string {
+	if scope == nil {
+		return ""
+	}
+	rel = filepath.ToSlash(filepath.Clean(rel))
+	if rel == "." || rel == "" || rel == ".." || strings.HasPrefix(rel, "../") {
+		return ""
+	}
+	segments := strings.Split(rel, "/")
+	for i := range segments {
+		prefix := strings.Join(segments[:i+1], "/")
+		if scope.BoundaryDir(prefix) != "" {
+			return prefix
+		}
+	}
+	return ""
+}

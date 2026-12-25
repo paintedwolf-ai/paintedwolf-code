@@ -3,12 +3,12 @@ package repochangetest
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"sync"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -22,7 +22,7 @@ type streamControl struct {
 var controlledRoots = make(map[string]streamControl)
 
 func controlledWatcher(root string) repochange.PlatformWatcher {
-	key := repochange.PhysicalKey(root)
+	key := fspath.CanonicalPath(root)
 	controlledMu.Lock()
 	control, active := controlledRoots[key]
 	controlledMu.Unlock()
@@ -56,11 +56,6 @@ func (s *controlledStream) Add(path string) error {
 	}
 	s.watched[filepath.Clean(path)] = struct{}{}
 	return nil
-}
-
-// Controlled streams have no kernel binding to replace.
-func (s *controlledStream) AddAnchored(path string, _ *os.File) (bool, error) {
-	return false, s.Add(path)
 }
 
 func (s *controlledStream) Remove(path string) error {

@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -256,6 +257,96 @@ func TestInvestigationRoute(t *testing.T) {
 	send(e.sessionID, &fork, false)
 }
 
+// A worker that goes on keeps the investigation of each finished round
+// adoptable by that round's own result, until the result is rejected.
+func TestFinishedRoundStaysAdoptableWhileItsWorkerGoesOn(t *testing.T) {
+	ctx := t.Context()
+	e, root, run := investigationFixture(t)
+	coord := workerrecords.Actor{SessionID: e.sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: e.sessionID}
+	created, err := e.records.CreateWorker(ctx, coord, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{Name: "scout", AgentType: "implementer", ScopeMode: "write", ChildSessionID: e.childID})
+	testutil.FailErr(t, "create worker", err)
+	start := func(op string) wire.WorkerTask {
+		t.Helper()
+		id, err := e.queue.EnqueueWithProjectID(ctx, e.projectID, wire.WorkerTask{ParentSessionID: e.sessionID, ChildSessionID: e.childID, AgentType: "implementer", Brief: "review", Prompt: "review", ExecutionTarget: wire.ExecutionTargetLocal})
+		testutil.FailErr(t, "enqueue", err)
+		_, err = e.records.AdmitRound(ctx, coord, workerrecords.Op{ID: op}, created.WorkerID, workerrecords.RoundSpec{JobID: id, ExecutionTarget: "local"})
+		testutil.FailErr(t, "admit round", err)
+		_, err = e.queue.ClaimNext(ctx, worker.ClaimRequest{ClaimedBy: "runner", ExecutionTarget: wire.ExecutionTargetLocal})
+		testutil.FailErr(t, "claim", err)
+		task, ok, err := e.tasks.ReadTask(ctx, id)
+		if err != nil || !ok {
+			t.Fatalf("read round: found=%t err=%v", ok, err)
+		}
+		return *task
+	}
+	finish := func(task wire.WorkerTask) {
+		t.Helper()
+		if ok, err := e.queue.Complete(ctx, &task, wire.WorkerResult{Status: "complete"}); !ok || err != nil {
+			t.Fatal("complete", ok, err)
+		}
+	}
+	offers := func() map[int]wire.InvestigationOffer {
+		t.Helper()
+		w := httptest.NewRecorder()
+		e.srv.ServeHTTP(w, newAuthedRequest(http.MethodGet, "/v1/sessions/"+e.sessionID+"/investigations?root_id="+url.QueryEscape(root), nil))
+		var opts wire.InvestigationOptions
+		testutil.FailErr(t, "decode offers", json.Unmarshal(w.Body.Bytes(), &opts))
+		out := map[int]wire.InvestigationOffer{}
+		for _, offer := range opts.Offers {
+			if offer.Adopt {
+				if offer.Table != "notes" || out[offer.Round].Owner != "" {
+					t.Fatalf("offers %+v", opts.Offers)
+				}
+				out[offer.Round] = offer
+			}
+		}
+		return out
+	}
+	adopt := func(offer wire.InvestigationOffer, name string, want bool) {
+		t.Helper()
+		body, err := json.Marshal(wire.InvestigationTransfer{Action: "copy", Owner: offer.Owner, RootID: root, OperationID: uuid.NewString(), Digest: offer.Digest, Adopt: true, Destination: name})
+		testutil.FailErr(t, "encode", err)
+		w := httptest.NewRecorder()
+		e.srv.ServeHTTP(w, newAuthedRequest(http.MethodPost, "/v1/sessions/"+e.sessionID+"/investigations", bytes.NewReader(body)))
+		if (w.Code == http.StatusOK) != want {
+			t.Fatalf("adopt round %d as %s: %d %s", offer.Round, name, w.Code, w.Body.String())
+		}
+	}
+
+	first := start("round-1")
+	run(e.childID, "CREATE TABLE notes AS SELECT 'first' AS note")
+	finish(first)
+	second := start("round-2")
+	during := offers()
+	if len(during) != 1 || during[1].Table == "" {
+		t.Fatalf("a running next round withdrew the finished one: %+v", during)
+	}
+	adopt(during[1], "from_first", true)
+	// The next round has a database of its own, so its result cannot hold the
+	// first one's tables.
+	run(e.childID, "CREATE TABLE notes AS SELECT 'second' AS note")
+	finish(second)
+	settled := offers()
+	if len(settled) != 2 {
+		t.Fatalf("settled rounds %+v", settled)
+	}
+	adopt(settled[2], "from_second", true)
+	if got := run(e.sessionID, "SELECT a.note,b.note FROM from_first a,from_second b"); got != "first|second\n" {
+		t.Fatalf("adopted notes %q", got)
+	}
+	before := offers()
+	task, ok, err := e.tasks.ReadTask(ctx, first.ID)
+	if err != nil || !ok || task.ResultHandle == "" {
+		t.Fatalf("first result: found=%t err=%v", ok, err)
+	}
+	_, err = e.records.SetChange(ctx, coord, workerrecords.Op{ID: "reject"}, task.ResultHandle, workerrecords.Change{State: workerrecords.ChangeRejected})
+	testutil.FailErr(t, "reject", err)
+	adopt(before[1], "rejected", false)
+	if left := offers(); len(left) != 1 || left[2].Digest != before[2].Digest {
+		t.Fatalf("offers after a rejection %+v", left)
+	}
+}
+
 func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 	t.Setenv(configdir.EnvDev, "1")
 	t.Setenv(configdir.EnvHarness, "1")
@@ -349,14 +440,14 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 
 type changedDatabaseAttempt struct{ *worker.TaskReads }
 
-func (q changedDatabaseAttempt) DatabaseAssignment(ctx context.Context, project, parent, child string) (string, int64, wire.WorkerStatus, error) {
-	id, attempt, status, err := q.TaskReads.DatabaseAssignment(ctx, project, parent, child)
+func (q changedDatabaseAttempt) DatabaseAssignment(ctx context.Context, project, parent, child, settled string) (string, int64, wire.WorkerStatus, error) {
+	id, attempt, status, err := q.TaskReads.DatabaseAssignment(ctx, project, parent, child, settled)
 	return id, attempt + 1, status, err
 }
 
 type unreadDatabaseAttempt struct{ err error }
 
-func (q unreadDatabaseAttempt) DatabaseAssignment(context.Context, string, string, string) (string, int64, wire.WorkerStatus, error) {
+func (q unreadDatabaseAttempt) DatabaseAssignment(context.Context, string, string, string, string) (string, int64, wire.WorkerStatus, error) {
 	return "", 0, "", q.err
 }
 

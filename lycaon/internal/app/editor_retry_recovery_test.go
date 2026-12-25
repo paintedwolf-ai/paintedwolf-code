@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -21,9 +22,10 @@ func TestCommandReadResolvesIdenticalRejectedEdit(t *testing.T) {
 	f := newRevisionFixture(t, map[string]string{"a.txt": "base\n"})
 	ctx := t.Context()
 	args := map[string]any{"path": "a.txt", "content": "changed\n"}
+	input := native.WriteInput{Path: "a.txt", Content: "changed\n", Admission: native.WriteConversational}
 	guard := loopguard.NewMemoryDoomLoopGuard()
 	for response := range loopguard.DoomLoopMaxSameCodeRejects {
-		_, err := f.write.Run(ctx, args, f.tctx)
+		_, err := f.write.Apply(ctx, input, f.tctx)
 		reject := toolrejection.AsToolReject(err)
 		if reject == nil || reject.Code != policycode.EditorDocumentReadRequired {
 			t.Fatalf("missing read refusal: %v", err)
@@ -56,7 +58,7 @@ func TestCommandReadResolvesIdenticalRejectedEdit(t *testing.T) {
 		t.Fatalf("resolved read still blocked with %s", code)
 	}
 	f.tctx.Source.EditorReadBases = tools.NewAgentReadBases(bases)
-	_, err = f.write.Run(ctx, args, f.tctx)
+	_, err = f.write.Apply(ctx, input, f.tctx)
 	testutil.FailErr(t, "apply recovered edit", err)
 	if got := f.disk(t, "a.txt"); got != "changed\n" {
 		t.Fatalf("resolved prerequisite still blocks identical edit: %q", got)

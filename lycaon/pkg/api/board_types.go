@@ -7,16 +7,6 @@ const (
 	MaxBoardDetailChars  = 1200
 )
 
-// BoardDetailLevel selects how much board detail a read renders.
-type BoardDetailLevel string
-
-const (
-	BoardDetailLevelStatus   BoardDetailLevel = "status"
-	BoardDetailLevelCompact  BoardDetailLevel = "compact"
-	BoardDetailLevelFull     BoardDetailLevel = "full"
-	BoardDetailLevelForensic BoardDetailLevel = "forensic"
-)
-
 // BoardForensicNotice warns consumers that forensic_workers is host-debug payload.
 const BoardForensicNotice = "Full worker job records including workspace baselines. Host-debug only."
 

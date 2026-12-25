@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,12 +21,7 @@ import (
 )
 
 const (
-	hostChmodMaxPaths         = 20
-	hostDeleteMaxPaths        = 20
-	hostCopyMaxPairs          = 10
-	hostMoveMaxPairs          = 10
 	hostMkdirMaxPaths         = 20
-	hostChownMaxPaths         = 20
 	defaultCopyMaxBytes int64 = 10 << 20 // 10 MiB
 )
 
@@ -59,60 +53,6 @@ func guardMutationContent(tool, path, content string) error {
 	}
 }
 
-func parseChmodPaths(args map[string]any) ([]string, error) {
-	return parseBoundedPaths(args, hostChmodMaxPaths, func(max, got int) error {
-		return &toolrejection.ToolReject{
-			Code: policycode.ChmodBulkDenied,
-			Data: map[string]any{"max_paths": max, "requested": got},
-		}
-	})
-}
-
-func parseChownPaths(args map[string]any) ([]string, error) {
-	return parseBoundedPaths(args, hostChownMaxPaths, func(max, got int) error {
-		return &toolrejection.ToolReject{
-			Code: policycode.ChownBulkDenied,
-			Data: map[string]any{"max_paths": max, "requested": got},
-		}
-	})
-}
-
-func parseDeletePaths(args map[string]any) ([]string, error) {
-	return parseBoundedPaths(args, hostDeleteMaxPaths, func(max, got int) error {
-		return &toolrejection.ToolReject{
-			Code: policycode.DeleteBulkDenied,
-			Data: map[string]any{"max_paths": max, "requested": got},
-		}
-	})
-}
-
-func parseCopyPairs(args map[string]any) ([]FilePair, int64, error) {
-	maxBytes := defaultCopyMaxBytes
-	if raw, present := args["max_file_bytes"]; present {
-		maxBytes = 0
-		switch value := raw.(type) {
-		case float64:
-			if value > 0 && value < float64(math.MaxInt64) && math.Trunc(value) == value {
-				maxBytes = int64(value)
-			}
-		case int:
-			maxBytes = int64(value)
-		case int64:
-			maxBytes = value
-		}
-		if maxBytes <= 0 {
-			return nil, 0, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "max_file_bytes must be a positive signed 64-bit integer"})
-		}
-	}
-
-	pairs, err := parseFilePairs(args, "copies", hostCopyMaxPairs, policycode.CopyBulkDenied)
-	return pairs, maxBytes, err
-}
-
-func parseMovePairs(args map[string]any) ([]FilePair, error) {
-	return parseFilePairs(args, "moves", hostMoveMaxPairs, policycode.MoveBulkDenied)
-}
-
 func parseMkdirPaths(args map[string]any) ([]string, error) {
 	return parseBoundedPaths(args, hostMkdirMaxPaths, func(max, got int) error {
 		return &toolrejection.ToolReject{
@@ -120,36 +60,6 @@ func parseMkdirPaths(args map[string]any) ([]string, error) {
 			Data: map[string]any{"max_paths": max, "requested": got},
 		}
 	})
-}
-
-func parseFilePairs(args map[string]any, key string, maxItems int, bulkCode policycode.Code) ([]FilePair, error) {
-	raw, ok := args[key].([]any)
-	if !ok || len(raw) == 0 {
-		return nil, toolkit.MissingArg(key)
-	}
-	if len(raw) > maxItems {
-		return nil, &toolrejection.ToolReject{
-			Code: bulkCode,
-			Data: map[string]any{"max_pairs": maxItems, "requested": len(raw)},
-		}
-	}
-	out := make([]FilePair, 0, len(raw))
-	for _, item := range raw {
-		pairMap, ok := item.(map[string]any)
-		if !ok {
-			return nil, fmt.Errorf("invalid %q entry", key)
-		}
-		from, _ := pairMap["from"].(string)
-		to, _ := pairMap["to"].(string)
-		if strings.TrimSpace(from) == "" || strings.TrimSpace(to) == "" {
-			return nil, fmt.Errorf("invalid %q entry: need from and to", key)
-		}
-		out = append(out, FilePair{
-			From: strings.TrimSpace(from),
-			To:   strings.TrimSpace(to),
-		})
-	}
-	return out, nil
 }
 
 func parseBoundedPaths(args map[string]any, maxItems int, overLimit func(max, got int) error) ([]string, error) {

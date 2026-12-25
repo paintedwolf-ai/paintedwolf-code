@@ -177,8 +177,6 @@ func NewRESTSearchProvider(spec RESTSpec, kind ProviderKind, exchange Exchange) 
 
 func (p *RESTSearchProvider) ID() string { return p.spec.ProviderID }
 
-func (p *RESTSearchProvider) Kind() ProviderKind { return p.kind }
-
 func (p *RESTSearchProvider) Configured(s Settings) bool {
 	return providerConfigured(p.spec.ProviderID, p.kind, p.requiredConfig, s)
 }

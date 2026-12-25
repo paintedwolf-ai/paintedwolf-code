@@ -167,6 +167,7 @@ var diagnosticSeverity = map[string]DiagnosticSeverity{
 	DiagDesiredStateRejected:      SeverityError,
 	DiagDetectionPackInvalid:      SeverityError,
 	DiagDetectionPackForeignUnit:  SeverityError,
+	DiagPlatformCatalogRefused:    SeverityError,
 	DiagDetectionPackIDTaken:      SeverityError,
 	DiagDetectionRehearsalFailed:  SeverityError,
 	DiagUnitNotRegular:            SeverityError,
@@ -278,6 +279,7 @@ const (
 	DiagOwnRefused                = "own_refused"
 	DiagDetectionPackInvalid      = "detection_pack_invalid"
 	DiagDetectionPackForeignUnit  = "detection_pack_foreign_unit"
+	DiagPlatformCatalogRefused    = "platform_catalog_refused"
 	DiagDetectionPackIDTaken      = "detection_pack_id_taken"
 	DiagProjectTrustOff           = "project_trust_off"
 	DiagDetectionRehearsalFailed  = "detection_rehearsal_failed"
@@ -322,6 +324,7 @@ var allDiagnosticCodes = []string{
 	DiagOwnRefused,
 	DiagDetectionPackInvalid,
 	DiagDetectionPackForeignUnit,
+	DiagPlatformCatalogRefused,
 	DiagDetectionPackIDTaken,
 	DiagProjectTrustOff,
 	DiagDetectionRehearsalFailed,

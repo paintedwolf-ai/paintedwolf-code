@@ -58,6 +58,11 @@ func (s *Presentation) HandleReplaceSourceViewportInterest(w http.ResponseWriter
 	}
 	//nolint:contextcheck // Viewport demand outlives its HTTP acknowledgement.
 	err = view.interests.Replace(view.ctx, id, demand.Sequence, func(ctx context.Context) {
+		if tree := presentation.read.navigation.tree; tree != nil {
+			if err := tree.Follow(ctx, id, presentation.read.presentation, demand.Start, demand.End); err != nil && ctx.Err() == nil {
+				s.responses.Logger.WarnContext(ctx, "follow the folders on screen", "project_id", view.scope.Project, "err", err)
+			}
+		}
 		for _, offset := range pages {
 			select {
 			case <-ctx.Done():
@@ -86,7 +91,11 @@ func (s *Presentation) HandleReleaseSourceViewportInterest(w http.ResponseWriter
 		return
 	}
 	defer release()
-	view.interests.Release(chi.URLParam(r, "interest_id"))
+	id := chi.URLParam(r, "interest_id")
+	view.interests.Release(id)
+	if tree := view.navigation.tree; tree != nil {
+		tree.Unfollow(id)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -169,6 +169,7 @@ const (
 	WorkerPromoteReasonBranchMissing      = "overlay_branch_missing"
 	WorkerPromoteReasonArtifact           = "artifact_opaque"
 	WorkerPromoteReasonEncodingChanged    = "encoding_changed"
+	WorkerPromoteReasonSharedTarget       = "shared_target"
 )
 
 // WorkerPromoteOrderKind classifies how a clean overlay path relates to pending siblings.
@@ -349,13 +350,14 @@ type WorkerTask struct {
 	WorkflowWorkID    string                  `json:"workflow_work_id,omitempty"`
 	AgentType         string                  `json:"agent_type"`
 	Status            WorkerStatus            `json:"status"`
-	ExecutionTarget   ExecutionTarget         `json:"execution_target,omitempty"`
-	RunnerID          string                  `json:"runner_id,omitempty"`
-	ClaimedBy         string                  `json:"claimed_by,omitempty"`
+	// HoldReason is a workerstate.HoldReason.
+	HoldReason      string          `json:"-"`
+	ExecutionTarget ExecutionTarget `json:"execution_target,omitempty"`
+	RunnerID        string          `json:"runner_id,omitempty"`
+	ClaimedBy       string          `json:"claimed_by,omitempty"`
 	// Claim metadata binds updates to one durable attempt.
 	ClaimToken     string      `json:"-"`
 	Attempt        int         `json:"-"`
-	HeartbeatAt    *time.Time  `json:"-"`
 	LeaseExpiresAt *time.Time  `json:"-"`
 	SpawnReason    SpawnReason `json:"spawn_reason,omitempty"`
 	Prompt         string      `json:"-"`

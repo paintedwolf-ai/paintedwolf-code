@@ -6,8 +6,6 @@ selector: {}
 requires_facts: [paintedwolf.next_steps, paintedwolf.worker_artifact_measured, paintedwolf.worker_artifact_present, paintedwolf.worker_attempted_mutation]
 when: 'paintedwolf.worker_artifact_measured && !paintedwolf.worker_artifact_present && paintedwolf.worker_attempted_mutation'
 effect: block
-x-paintedwolf-status: deprecated
-x-paintedwolf-successor: WORKER_SUMMARY_NO_ARTIFACT
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:worker
 message: Implementer finished the turn without writing or editing files

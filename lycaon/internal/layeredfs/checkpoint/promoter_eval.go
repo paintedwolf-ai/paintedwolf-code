@@ -1,8 +1,84 @@
 package checkpoint
 
 import (
+	"bytes"
+
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
+
+// respelledEntries pairs each entry with the deletion of the same place under another spelling, by
+// the entry's path, and names those deletions. Together they are a rename that only a volume that
+// takes the spellings for one name sees.
+func (p *targetPlan) respelledEntries(entries []ManifestEntry) (origins map[layeredfs.QualifiedPath]ManifestEntry, renamed map[layeredfs.QualifiedPath]layeredfs.QualifiedPath) {
+	origins, renamed = map[layeredfs.QualifiedPath]ManifestEntry{}, map[layeredfs.QualifiedPath]layeredfs.QualifiedPath{}
+	live := places[layeredfs.QualifiedPath]{}
+	for _, entry := range entries {
+		if !entry.Deleted && entry.Kind != layeredfs.EntryAbsent {
+			live.set(p, entry.Path, entry.Path)
+		}
+	}
+	for _, entry := range entries {
+		if !entry.Deleted && entry.Kind != layeredfs.EntryAbsent {
+			continue
+		}
+		now, known := live.find(p, entry.Path)
+		if !known || !respells(entry.Path, now) {
+			continue
+		}
+		renamed[entry.Path] = now
+		// A spelling that the worker used only in between has nothing in the project.
+		if entry.Base.Kind != layeredfs.EntryAbsent {
+			origins[now] = entry
+		}
+	}
+	return origins, renamed
+}
+
+// entryChoice is the choice made for an entry, by its own path or by its old spelling. The two are
+// one change, so split means that two different choices are made for it.
+func entryChoice(choices map[layeredfs.QualifiedPath]ConflictResolution, origin, entry ManifestEntry) (choice ConflictResolution, made, split bool) {
+	choice, made = choices[entry.Path]
+	if origin.Path == entry.Path {
+		return choice, made, false
+	}
+	old, known := choices[origin.Path]
+	switch {
+	case !known:
+		return choice, made, made && choice.Choice == ResolutionKeepTarget
+	case !made:
+		return old, true, old.Choice == ResolutionKeepTarget
+	default:
+		return choice, true, old.Choice != choice.Choice || !bytes.Equal(old.ManualBytes, choice.ManualBytes)
+	}
+}
+
+// evaluateLanding evaluates an entry against the base of its origin: the entry itself, or the
+// deletion of its old spelling.
+func (pr *Promoter) evaluateLanding(
+	entry, origin ManifestEntry,
+	cur TargetObservation,
+	groupPrimary map[string]layeredfs.QualifiedPath,
+) (PlannedChange, *PromotionConflict, bool, error) {
+	if origin.Path == entry.Path {
+		return pr.evaluateEntry(entry, cur, groupPrimary)
+	}
+	from := entry
+	from.Base, from.CandidateBases = origin.Base, origin.CandidateBases
+	if origin.Base.Kind != entry.Kind {
+		if _, conflict, _, err := pr.evaluateDeletion(origin, cur); err != nil || conflict != nil {
+			if conflict != nil {
+				conflict = newConflict(from, cur, conflict.Kind, conflict.Message)
+			}
+			return PlannedChange{}, conflict, false, err
+		}
+		from, cur = entry, TargetObservation{Path: entry.Path, Kind: layeredfs.EntryAbsent}
+	}
+	change, conflict, merged, err := pr.evaluateEntry(from, cur, groupPrimary)
+	if err == nil && conflict == nil && change.Action == ActionNoop {
+		change = keptChange(entry)
+	}
+	return change, conflict, merged, err
+}
 
 func (pr *Promoter) evaluateEntry(
 	entry ManifestEntry,
@@ -105,6 +181,9 @@ func (pr *Promoter) evaluateDirReplacement(
 			Xattrs:            cloneXattrs(entry.Final.Xattrs),
 			DirectoryReplaced: true,
 		}, nil, false, nil
+	}
+	if entry.Kind == layeredfs.EntrySymlink {
+		return PlannedChange{Path: entry.Path, Action: ActionSymlink, LinkTarget: entry.Final.LinkTarget, DirectoryReplaced: true}, nil, false, nil
 	}
 	workerBytes, err := pr.cfg.Store.ReadBlob(entry.Final.SHA256)
 	if err != nil {
@@ -276,4 +355,22 @@ func (pr *Promoter) evaluateRegular(
 		HardLinkGroup: entry.Final.HardLinkGroup,
 		Xattrs:        cloneXattrs(entry.Final.Xattrs),
 	}, nil, true, nil
+}
+
+// keptChange states what an entry leaves at its target when the target already has it.
+func keptChange(entry ManifestEntry) PlannedChange {
+	change := PlannedChange{Path: entry.Path, Action: ActionNoop, Mode: entry.Final.Mode, Xattrs: cloneXattrs(entry.Final.Xattrs)}
+	if entry.Deleted {
+		return change
+	}
+	switch entry.Kind {
+	case layeredfs.EntryDirectory:
+		change.Action = ActionMkdir
+	case layeredfs.EntryRegular:
+		change.Action, change.MergedSHA256 = ActionWriteRegular, entry.Final.SHA256
+	case layeredfs.EntrySymlink:
+		change.Action, change.LinkTarget = ActionSymlink, entry.Final.LinkTarget
+	case layeredfs.EntryAbsent, layeredfs.EntryFIFO, layeredfs.EntrySocket:
+	}
+	return change
 }

@@ -13,22 +13,11 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // MoveTool moves files through the reviewed write capabilities.
 type MoveTool struct {
 	Boundary *sandbox.Boundary
-}
-
-type moveResult struct {
-	From string `json:"from"`
-	To   string `json:"to"`
-}
-
-type moveResponse struct {
-	Moved             []moveResult `json:"moved"`
-	DestinationCopied []moveResult `json:"destination_copied,omitempty"`
 }
 
 // MoveInput is one complete move operation. NoClobber leaves an existing
@@ -47,35 +36,6 @@ type MoveResult struct {
 	Moved             []FilePair
 	Skipped           []FilePair
 	DestinationCopied []FilePair
-}
-
-func (t *MoveTool) Run(ctx context.Context, args map[string]any, tctx tools.ToolContext) (output string, runErr error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	pairs, err := parseMovePairs(args)
-	if err != nil {
-		return "", err
-	}
-	result, err := t.Move(ctx, MoveInput{Pairs: pairs}, tctx)
-	resp := moveResponse{Moved: make([]moveResult, 0, len(result.Moved))}
-	for _, pair := range result.Moved {
-		resp.Moved = append(resp.Moved, moveResult(pair))
-	}
-	for _, pair := range result.DestinationCopied {
-		resp.DestinationCopied = append(resp.DestinationCopied, moveResult(pair))
-	}
-	if err != nil {
-		if len(resp.Moved)+len(resp.DestinationCopied) > 0 {
-			return interruptedMutationBatch(resp, err)
-		}
-		return "", err
-	}
-	raw, err := literaljson.Marshal(resp)
-	if err != nil {
-		return "", err
-	}
-	return string(raw), nil
 }
 
 // Move applies each pair under scope, review and recovery.

@@ -96,8 +96,8 @@ func (s *Handler) resolveVersionBriefing(ctx context.Context, p *project.Project
 	if len(version.Content) > projectsource.SourceReadMaxBytes {
 		return resolvedFileBriefing{}, projectsource.ErrSourceBinary
 	}
-	text, ok := version.Text()
-	if !ok {
+	text, err := version.Text()
+	if err != nil {
 		return resolvedFileBriefing{}, projectsource.ErrSourceBinary
 	}
 	return resolvedFileBriefing{rootID: version.RootID, path: version.Path, input: filebriefing.Input{

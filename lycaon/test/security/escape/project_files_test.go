@@ -60,10 +60,7 @@ func TestHardLinkCannotAlterProtectedTarget(t *testing.T) {
 
 	// Metadata mutation against a hard-linked file is refused outright.
 	chmodTool := &native.ChmodTool{Boundary: boundary}
-	_, err := chmodTool.Run(t.Context(), map[string]any{
-		"paths": []any{"innocent-link.txt"},
-		"mode":  "600",
-	}, escapeToolContext(project))
+	_, err := chmodTool.Chmod(t.Context(), []string{"innocent-link.txt"}, "600", escapeToolContext(project))
 	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.MetadataTargetHardLinked {
 		t.Fatalf("chmod on hard-linked protected path = %v, want METADATA_TARGET_HARD_LINKED", err)
 	}
@@ -76,10 +73,7 @@ func TestHardLinkCannotAlterProtectedTarget(t *testing.T) {
 	// Content write through the hard-link name atomically replaces only the alias
 	// entry and never mutates the protected inode.
 	writeTool := &native.WriteTool{Boundary: boundary}
-	_, err = writeTool.Run(t.Context(), map[string]any{
-		"path":    "innocent-link.txt",
-		"content": "attacker overwrite\n",
-	}, escapeToolContext(project))
+	_, err = writeTool.Apply(t.Context(), native.WriteInput{Path: "innocent-link.txt", Content: "attacker overwrite\n"}, escapeToolContext(project))
 	testutil.FailErr(t, "atomic write on alias", err)
 
 	afterPolicy, err := os.ReadFile(protectedFile)

@@ -10,35 +10,62 @@ import (
 )
 
 var processLaunch = []invariants.Invariant{{
-	// Process starts carry launch attribution through the typed door in
-	// internal/exec; only exec and confine start natively.
 	Name:    "process-launches-use-the-typed-door",
+	Claim:   "Process starts carry launch attribution through internal/exec unless a designated adapter owns the native launch.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/exec", "PrepareCommand"), invariants.Decl("internal/exec", "ExecOpts.Launch")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/exec/descriptor_helper.go:StartDescriptorHelper:native", Reason: "Starts the designated system helper with a descriptor supplied by its caller."},
+		{Key: "internal/exec/hostread/desktop_linux.go:read:native", Reason: "Reads the desktop proxy settings from the host settings service."},
+		{Key: "internal/exec/prepared.go:launchEnvironment:literal", Reason: "Builds the final command environment before the registered lifecycle starts it."},
+		{Key: "internal/exec/reaper_unix.go:startReaperLocked:native", Reason: "The reaper is the engine executable and outlives the request it watches."},
+		{Key: "internal/exec/supervisor_linux.go:command:literal", Reason: "Reconstitutes an attributed supervisor command for the broker."},
+		{Key: "internal/confine/boundary_darwin.go:applyAndExec:low", Reason: "Replaces the confined helper with the selected target."},
+		{Key: "internal/confine/boundary_linux.go:probeHelper:native", Reason: "Probes confinement through the engine helper before a launch."},
+		{Key: "internal/confine/command.go:CommandWithLaunchMark:native", Reason: "Prepares the confined helper carrying the caller's launch mark."},
+		{Key: "internal/confine/linuxsandbox/performer_linux.go:startPerformer:low", Reason: "Starts the sandbox performer with its namespace handles."},
+		{Key: "internal/confine/linuxsandbox/relay_linux.go:Relaunch:native", Reason: "Enters the relay through the engine's own image."},
+		{Key: "internal/confine/linuxsandbox/relay_linux.go:Supervise:low", Reason: "Starts the target inside the relay namespace."},
+		{Key: "internal/confine/process_attributes_unix.go:childDescriptorSoftLimit:native", Reason: "Reads the child shell descriptor limit before launch."},
+		{Key: "internal/confine/process_exec_unix.go:execNativeTarget:low", Reason: "Replaces the confined child image with its native target."},
+		{Key: "internal/confine/refusal_probe_darwin.go:probe:native", Reason: "Runs the denial probe through the confinement helper."},
+		{Key: "internal/confine/refusal_watch_darwin.go:open:native", Reason: "Reads denial events from the system log."},
+		{Key: "internal/launchguard/bootstrap_linux.go:RunBootstrap:literal", Reason: "Starts the bootstrap stage by inherited descriptor."},
+		{Key: "internal/launchguard/bootstrap_notice_linux.go:startBootstrapNotice:literal", Reason: "Starts the mount intake notice process with inherited handles."},
+		{Key: "internal/launchguard/broker_linux.go:startBrokered:low", Reason: "Performs the broker's admitted native launch."},
+		{Key: "internal/launchguard/entry_linux.go:enterDesktop:low", Reason: "Enters the desktop image through the inherited descriptor."},
+		{Key: "internal/launchguard/guardian_exec_linux.go:execute:low", Reason: "Enters the mount intake transition through the guardian's inherited image."},
+		{Key: "internal/launchguard/mount_source_stage_linux.go:startMountSource:literal", Reason: "Starts the process that opens the mount source."},
+		{Key: "internal/launchguard/mount_view_stage_linux.go:startPrivateModuleView:literal", Reason: "Owns the watcher and intake processes for a private module view."},
+		{Key: "internal/launchguard/stage_linux.go:runStage:literal", Reason: "Starts the protected entry image."},
+		{Key: "internal/launchguard/stage_linux.go:startOrdinaryBroker:literal", Reason: "Starts the broker agent before brokered launches are available."},
+		{Key: "internal/testutil/processfixture/startup.go:Startup:native", Reason: "Starts a disposable shell to exercise process startup in tests."},
+	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			aliases := importAliases(f.Syntax())
 			prepared := preparedCommandNames(f.Syntax(), aliases)
 			emptyErrorReturns := emptyOptionsErrorReturns(f.Syntax())
-			nativeStart := invariants.Under(f, "internal/exec", "internal/confine", "internal/testutil/processfixture")
-			allowLowLevel := nativeStart || invariants.Under(f, "internal/launchguard")
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				switch node := n.(type) {
 				case *ast.CallExpr:
-					if !nativeStart && (isRawProcessStart(node.Fun, aliases) || isRawPreparedStart(node.Fun, prepared)) {
-						r.ReportAt(node.Pos(), "raw os/exec process start")
+					if isRawProcessStart(node.Fun, aliases) {
+						r.ReportAt(node.Pos(), f.Site(node.Pos())+":native", "raw os/exec process start")
 					}
-					if !allowLowLevel && isLowLevelProcessStart(node.Fun, aliases) {
-						r.ReportAt(node.Pos(), "direct low-level process launch")
+					if isRawPreparedStart(node.Fun, prepared) {
+						r.ReportAt(node.Pos(), f.Site(node.Pos())+":prepared", "prepared command bypasses the registered lifecycle")
+					}
+					if isLowLevelProcessStart(node.Fun, aliases) {
+						r.ReportAt(node.Pos(), f.Site(node.Pos())+":low", "direct low-level process launch")
 					}
 					if isLauncherDirectStart(node.Fun, aliases) {
-						r.ReportAt(node.Pos(), "direct go-rod launcher start or leakless helper")
+						r.ReportAt(node.Pos(), f.Site(node.Pos()), "direct go-rod launcher start or leakless helper")
 					}
 				case *ast.CompositeLit:
-					if !allowLowLevel && isRawExecCmdLiteral(node.Type, aliases) {
-						r.ReportAt(node.Pos(), "raw os/exec.Cmd literal")
+					if isRawExecCmdLiteral(node.Type, aliases) {
+						r.ReportAt(node.Pos(), f.Site(node.Pos())+":literal", "raw os/exec.Cmd literal")
 					}
 					if isLaunchOptionsLiteral(node.Type, f.Syntax().Name.Name, aliases) && !hasKey(node, "Launch") && !emptyErrorReturns[node] {
-						r.ReportAt(node.Pos(), "process options omit Launch")
+						r.ReportAt(node.Pos(), f.Site(node.Pos()), "process options omit Launch")
 					}
 				}
 				return true
@@ -46,8 +73,8 @@ var processLaunch = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Every engine launch entry point routes through the protected broker.
-	Name: "engine-launch-doors-route-through-the-broker",
+	Name:  "engine-launch-doors-route-through-the-broker",
+	Claim: "Every engine launch entry point routes through the protected broker.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/exec", "relayThroughBroker"),
 		invariants.GoPath("internal/exec/pipeline.go"),
@@ -64,7 +91,7 @@ var processLaunch = []invariants.Invariant{{
 				}
 			}, relay)
 			if !routes {
-				r.Report("%s does not route through relayThroughBroker", rel)
+				r.ReportAt(f.Syntax().Package, rel, "%s does not route through relayThroughBroker", rel)
 			}
 		}
 	},

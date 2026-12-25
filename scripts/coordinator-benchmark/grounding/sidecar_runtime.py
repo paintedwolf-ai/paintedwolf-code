@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 import hashlib
+import io
 import json
 import os
 import pathlib
@@ -241,6 +242,13 @@ class SidecarRunArtifact:
         }
 
 
+def _named_refusal(method: str, path: str, refusal: urllib.error.HTTPError) -> urllib.error.HTTPError:
+    """Name the request and the whole answer in the error, and leave the answer readable."""
+    answer = refusal.read()
+    text = f"{refusal.reason}: {method} {path}: {answer.decode('utf-8', errors='replace')}"
+    return urllib.error.HTTPError(refusal.url, refusal.code, text, refusal.headers, io.BytesIO(answer))
+
+
 class SidecarSessionClient:
     """Pure-stdlib HTTP client for the D1 manual-model harness and session API."""
 
@@ -284,7 +292,7 @@ class SidecarSessionClient:
                         delay = min(10.0, 1.5 * (attempt + 1))
                     time.sleep(max(0.5, min(delay, 30.0)))
                     continue
-                raise
+                raise _named_refusal(req_method, path, exc) from exc
 
     def health(self) -> Any:
         return self.request("/health")

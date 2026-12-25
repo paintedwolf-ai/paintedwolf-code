@@ -74,6 +74,7 @@ UPDATE security_assessments SET is_complete =
       CROSS JOIN code_scans s ON s.id = b.scan_id
       CROSS JOIN scan_run_facts f ON f.scan_id = s.id
       WHERE b.assessment_id = security_assessments.id AND s.scanner_id = required.value
+        AND s.canonical_path = security_assessments.canonical_path
         AND s.status = 'complete'
         AND f.coverage_status IN (
             -- codegen:ScanCoverageStatus.establishes_absence:start

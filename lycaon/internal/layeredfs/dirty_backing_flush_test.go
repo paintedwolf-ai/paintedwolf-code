@@ -42,11 +42,11 @@ func TestDirtyBackingFilesFlushedAtCheckpointBarrierWithZeroPerOpFlushes(t *test
 	testutil.FailErr(t, "CloseHandle lower1.txt", core.CloseHandle(h1))
 
 	// Truncate lower2.txt (captures base-2 and truncates work-3).
-	_, err = core.Truncate(q("lower2.txt"), 2)
+	_, err = core.SetAttr(q("lower2.txt"), SetAttrRequest{Size: new(int64(2))})
 	testutil.FailErr(t, "Truncate lower2.txt", err)
 
 	// Keep one open writable handle to verify it is flushed once via held handles and not double-flushed.
-	hOpen, _, err := core.CreateFile(q("still_open.txt"), 0o644, true)
+	hOpen, _, err := core.Open(q("still_open.txt"), OpenReadWrite|OpenCreate|OpenExclusive, 0o644)
 	testutil.FailErr(t, "CreateFile still_open.txt", err)
 	_, err = core.WriteHandle(hOpen, []byte("open-payload\n"), 0)
 	testutil.FailErr(t, "WriteHandle still_open.txt", err)

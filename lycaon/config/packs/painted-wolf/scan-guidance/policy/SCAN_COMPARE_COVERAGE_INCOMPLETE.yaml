@@ -3,21 +3,29 @@ id: SCAN_COMPARE_COVERAGE_INCOMPLETE
 kind: schema
 on: tool.rejected
 selector:
-  tools:
-    - scan_compare
-requires_facts: [paintedwolf.rejection_code]
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {argument: new_scan_id}
+requires_facts: [paintedwolf.database_kind, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_COMPARE_COVERAGE_INCOMPLETE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scan_compare
 message: Incomplete coverage — comparison cannot prove a source diff
-what: The scans do not establish compatible authoritative coverage for comparison.
+what: '{% if paintedwolf.database_kind %}The scans queried through scan_comparison() do not establish compatible authoritative coverage for comparison.{% else %}The scans do not establish compatible authoritative coverage for comparison.{% endif %}'
 cause: A finding set is missing, coverage is incomplete, or bounded scans disagree about unobserved source boundaries.
 why: Absence from a partial result is not evidence that a finding was resolved.
-fix: Compare authoritative scans under the same scanner definition with compatible coverage. Matching bounded scans support only a bounded comparison; retain and report their unobserved boundary. Do not treat absence outside that boundary as resolution.
+fix: '{% if paintedwolf.database_kind %}Compare authoritative scans under the same scanner definition with compatible coverage by inspecting scan_runs and scan_coverage before calling scan_comparison().{% else %}Compare authoritative scans under the same scanner definition with compatible coverage.{% endif %} Matching bounded scans support only a bounded comparison; retain and report their unobserved boundary. Do not treat absence outside that boundary as resolution.'
 instead: Preserve actual comparison coverage and unknown regions
 x-paintedwolf-scenarios:
   - id: default
+    vars:
+      database_kind: records_coded
+      detail: incomplete coverage
+      path: src/main.go
+      profile: coordinator
+      tool: command
+  - id: scan_tool
     vars:
       detail: incomplete coverage
       path: src/main.go

@@ -139,24 +139,6 @@ type SummarizeRequest struct {
 	Observe projectpaths.ReadObserver
 }
 
-func (t *SummarizeTool) Run(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-	req := SummarizeRequest{Task: summarizeStringArg(args, "task"), Content: summarizeStringArg(args, "content"), Path: summarizeStringArg(args, "path"),
-		Pattern: summarizeStringArg(args, "pattern"), Cursor: summarizeStringArg(args, "cursor"), Paths: summarizeStringsArg(args, "paths")}
-	resp, substance, err := t.Summarize(ctx, req, tctx)
-	if err != nil {
-		return "", err
-	}
-	raw, err := literaljson.Marshal(resp)
-	if err != nil {
-		return "", fmt.Errorf("summarize encode: %w", err)
-	}
-	// Only the conversational tool delivers its windows as agent reads.
-	reads := projectpaths.NewReadSession(t.Boundary, tctx)
-	defer reads.Close()
-	rememberSummaryReads(ctx, tctx, substance)
-	return string(raw), nil
-}
-
 // Summarize assembles the bounded briefing pack. It records no delivered
 // read; the returned substance windows are what a caller may deliver.
 func (t *SummarizeTool) Summarize(ctx context.Context, in SummarizeRequest, tctx tools.ToolContext) (SummarizeResponse, []summarize.PackWindow, error) {
@@ -510,41 +492,4 @@ func keepNextAction(ctx context.Context, boundary *sandbox.Boundary, tctx tools.
 func grepPatternCompiles(pattern string) bool {
 	_, err := regexp.Compile(pattern)
 	return err == nil
-}
-
-func summarizeStringArg(args map[string]any, key string) string {
-	if args == nil {
-		return ""
-	}
-	v, _ := args[key].(string)
-	return strings.TrimSpace(v)
-}
-
-func summarizeStringsArg(args map[string]any, key string) []string {
-	if args == nil {
-		return nil
-	}
-	switch v := args[key].(type) {
-	case []string:
-		return trimNonEmpty(v)
-	case []any:
-		out := make([]string, 0, len(v))
-		for _, e := range v {
-			if s, ok := e.(string); ok {
-				out = append(out, s)
-			}
-		}
-		return trimNonEmpty(out)
-	}
-	return nil
-}
-
-func trimNonEmpty(in []string) []string {
-	out := make([]string, 0, len(in))
-	for _, s := range in {
-		if s = strings.TrimSpace(s); s != "" {
-			out = append(out, s)
-		}
-	}
-	return out
 }

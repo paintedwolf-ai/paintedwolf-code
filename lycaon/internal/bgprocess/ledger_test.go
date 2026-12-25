@@ -92,8 +92,41 @@ func TestProgramJobCarriesItsStagesSettledRefusals(t *testing.T) {
 		t.Fatalf("completion refusals = %+v", completions)
 	}
 	jobs := r.LedgerJobs("session")
-	if len(jobs) != 1 || !jobs[0].Exited || jobs[0].ExitCode != 1 || jobs[0].Refusals != len(refusals.Refusals) {
+	if len(jobs) != 1 || !jobs[0].Exited || jobs[0].ExitCode != 1 || !reflect.DeepEqual(jobs[0].Refusals, refusals.Counted()) {
 		t.Fatalf("ledger = %+v", jobs)
+	}
+}
+
+// The list of a session's commands knows a count of refusals exactly when the
+// reports it settled with are whole, whichever stage lost one.
+func TestLedgerCountsRefusalsOnlyWithoutLostReports(t *testing.T) {
+	whole := confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{{Operation: "signal", Count: 1}}}
+	lost := confine.SandboxRefusals{Witness: confine.WitnessIncomplete, Lost: true}
+	for _, tc := range []struct {
+		name   string
+		stages []confine.SandboxRefusals
+		known  bool
+	}{
+		{"no refusals", []confine.SandboxRefusals{{Witness: confine.WitnessKernel}}, true},
+		{"whole", []confine.SandboxRefusals{whole}, true},
+		{"lost", []confine.SandboxRefusals{lost}, false},
+		{"lost before a whole stage", []confine.SandboxRefusals{lost, whole}, false},
+		{"lost after a whole stage", []confine.SandboxRefusals{whole, lost}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := NewRegistry(DefaultConfig(), Hooks{})
+			handle := startGatedProgram(t, r, "session", func(ctx context.Context, handle string) (ProgramJobResult, error) {
+				for _, refusals := range tc.stages {
+					r.AttachProgramStage(ctx, "session", handle, ProgramStage{Boundary: confine.Boundary{Applied: true}, Lease: &confine.ActionLease{}})(refusals, nil)
+				}
+				return ProgramJobResult{ExitCode: 1}, nil
+			})
+			awaitJob(t, r, "session", handle)
+			jobs := r.LedgerJobs("session")
+			if len(jobs) != 1 || (jobs[0].Refusals != nil) != tc.known {
+				t.Fatalf("ledger = %+v, want a known count: %v", jobs, tc.known)
+			}
+		})
 	}
 }
 
