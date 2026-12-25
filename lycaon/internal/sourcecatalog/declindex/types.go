@@ -137,10 +137,12 @@ func (s Scope) Mask() int {
 	return mask
 }
 
-// FileStamp captures modified and metadata-change timestamps for revision identity.
+// FileStamp captures modified/change timestamps and file identity for revision keys.
 type FileStamp struct {
 	Modified int64
 	Changed  int64
+	Device   uint64
+	Inode    uint64
 }
 
 // BoundaryFunc identifies a lazy indexing boundary for a root-relative path.
@@ -238,9 +240,12 @@ type fileUpdate struct {
 	verifiedSeq uint64
 	writeGen    uint64
 	rows        []DeclarationRow
-	// openedInfo and readBytes are held for pre-publish identity/revision recheck.
-	openedInfo os.FileInfo
-	readBytes  int64
+	// openedInfo, readBytes, and contentHash are held for pre-publish
+	// identity, revision, and bounded content validation.
+	openedInfo     os.FileInfo
+	readBytes      int64
+	contentHash    [32]byte
+	hasContentHash bool
 }
 
 // DiscoveredFile is one regular file discovered from a clean index or root walk.
@@ -298,9 +303,12 @@ func sortRows(rows []DeclarationRow) {
 	slices.SortFunc(rows, CompareDeclarationOrder)
 }
 
-// FormatRevisionKey formats a canonical revision key (size:mtime:ctime:mode).
+// FormatRevisionKey formats a canonical revision key (size:mtime:ctime:mode:dev:ino).
 func FormatRevisionKey(info os.FileInfo, stamp FileStamp) string {
-	return fmt.Sprintf("%d:%d:%d:%x", info.Size(), stamp.Modified, stamp.Changed, uint32(info.Mode()))
+	if stamp.Device == 0 && stamp.Inode == 0 {
+		stamp.Device, stamp.Inode = fileIdentity(info)
+	}
+	return fmt.Sprintf("%d:%d:%d:%x:%d:%d", info.Size(), stamp.Modified, stamp.Changed, uint32(info.Mode()), stamp.Device, stamp.Inode)
 }
 
 // CatalogMetaPrefix formats the (size:mtime:) prefix used by index-discovered files.

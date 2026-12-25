@@ -2,6 +2,7 @@ package declindex
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -374,8 +375,8 @@ func recheckFileBeforePublish(osRoot *os.Root, opener *rootFileOpener, u fileUpd
 		}
 		return ReasonConcurrentModification, err
 	}
+	defer func() { _ = f.Close() }()
 	fInfo, statErr := f.Stat()
-	_ = f.Close()
 	if statErr != nil {
 		return ReasonConcurrentModification, statErr
 	}
@@ -385,7 +386,25 @@ func recheckFileBeforePublish(osRoot *os.Root, opener *rootFileOpener, u fileUpd
 	if !os.SameFile(u.openedInfo, fInfo) {
 		return ReasonConcurrentModification, fmt.Errorf("opened identity changed before publication: %s", u.path)
 	}
-	return validateRecheckedMetadata(u.path, u.openedInfo, u.readBytes, lstatInfo, fInfo, stampOf)
+	if reason, err := validateRecheckedMetadata(u.path, u.openedInfo, u.readBytes, lstatInfo, fInfo, stampOf); err != nil {
+		return reason, err
+	}
+	if u.hasContentHash {
+		hasher := sha256.New()
+		n, copyErr := io.Copy(hasher, io.LimitReader(f, u.readBytes+1))
+		if copyErr != nil {
+			return ReasonConcurrentModification, copyErr
+		}
+		if n != u.readBytes {
+			return ReasonConcurrentModification, fmt.Errorf("file size changed before publication: %s", u.path)
+		}
+		var sum [32]byte
+		copy(sum[:], hasher.Sum(nil))
+		if sum != u.contentHash {
+			return ReasonConcurrentModification, fmt.Errorf("file content changed before publication: %s", u.path)
+		}
+	}
+	return "", nil
 }
 
 // validateRecheckedMetadata compares both the Lstat snapshot and the reopened
@@ -524,38 +543,45 @@ func scanOneFile(
 			writeGen:    writeGen,
 		}
 	}
+	contentHash := sha256.Sum256(data)
 	if !ext.Supported || len(ext.Declarations) == 0 {
 		return fileUpdate{
-			path:        f.Path,
-			revisionKey: revKey,
-			state:       DeclarationStateEmpty,
-			verifiedSeq: verifiedSeq,
-			writeGen:    writeGen,
-			openedInfo:  openedInfo,
-			readBytes:   int64(len(data)),
+			path:           f.Path,
+			revisionKey:    revKey,
+			state:          DeclarationStateEmpty,
+			verifiedSeq:    verifiedSeq,
+			writeGen:       writeGen,
+			openedInfo:     openedInfo,
+			readBytes:      int64(len(data)),
+			contentHash:    contentHash,
+			hasContentHash: true,
 		}
 	}
 	rows := buildExtractedRows(f.Path, revKey, ext.Declarations)
 	if len(rows) == 0 {
 		return fileUpdate{
-			path:        f.Path,
-			revisionKey: revKey,
-			state:       DeclarationStateEmpty,
-			verifiedSeq: verifiedSeq,
-			writeGen:    writeGen,
-			openedInfo:  openedInfo,
-			readBytes:   int64(len(data)),
+			path:           f.Path,
+			revisionKey:    revKey,
+			state:          DeclarationStateEmpty,
+			verifiedSeq:    verifiedSeq,
+			writeGen:       writeGen,
+			openedInfo:     openedInfo,
+			readBytes:      int64(len(data)),
+			contentHash:    contentHash,
+			hasContentHash: true,
 		}
 	}
 	return fileUpdate{
-		path:        f.Path,
-		revisionKey: revKey,
-		state:       DeclarationStateComplete,
-		verifiedSeq: verifiedSeq,
-		writeGen:    writeGen,
-		rows:        rows,
-		openedInfo:  openedInfo,
-		readBytes:   int64(len(data)),
+		path:           f.Path,
+		revisionKey:    revKey,
+		state:          DeclarationStateComplete,
+		verifiedSeq:    verifiedSeq,
+		writeGen:       writeGen,
+		rows:           rows,
+		openedInfo:     openedInfo,
+		readBytes:      int64(len(data)),
+		contentHash:    contentHash,
+		hasContentHash: true,
 	}
 }
 
