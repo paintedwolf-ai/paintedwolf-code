@@ -2,6 +2,7 @@ package processrelations
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -113,6 +114,41 @@ func TestAStatementSeesOneMoment(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// A running command's number of refusals is that of its rows in the same
+// statement, also when one is refused while the statement takes its look.
+func TestARunningCommandsNumberIsThatOfItsRows(t *testing.T) {
+	f := newFixture(t, bgprocess.DefaultConfig())
+	release := make(chan struct{})
+	defer close(release)
+	task, err := f.jobs.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+		SessionID: "session", CommandLine: "make", Run: func(context.Context, io.Writer, io.Writer) (bgprocess.ProgramJobResult, error) {
+			<-release
+			return bgprocess.ProgramJobResult{}, nil
+		},
+	})
+	testutil.FailErr(t, "start program", err)
+	lease := &stageLease{refusals: refused(1)}
+	f.jobs.AttachProgramStage(t.Context(), "session", task, bgprocess.ProgramStage{Boundary: confine.Boundary{Applied: true}, Lease: lease})
+	source := f.source("session")
+	read, refusals := source.Snapshot, 1
+	source.Snapshot = func(ctx context.Context, fn func(*sql.Tx) error) error {
+		refusals++
+		lease.mu.Lock()
+		lease.refusals = refused(refusals)
+		lease.mu.Unlock()
+		return read(ctx, fn)
+	}
+	readers := &recordrelations.Readers{}
+	Bind(readers, source)
+	statement := recordrelations.WithStatementScope(t.Context())
+	details, _, err := readers.ProcessDetails(statement, recordrelations.Request{})
+	testutil.FailErr(t, "read details", err)
+	rows, _, err := readers.SandboxRefusals(statement, recordrelations.Request{})
+	if err != nil || len(details) != 1 || details[0].Refusals == nil || *details[0].Refusals != int64(len(rows)) || len(rows) == 0 {
+		t.Fatalf("details = %+v, rows = %+v, err = %v", details, rows, err)
 	}
 }
 

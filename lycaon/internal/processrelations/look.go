@@ -61,6 +61,16 @@ func (s *source) look(ctx context.Context) (look, error) {
 	// seen, so these follow the ends.
 	seen.output = s.Jobs.Output.LastNumber(s.SessionID)
 	seen.confinements, seen.confinementErr = s.Jobs.Output.Confinements(ctx, s.SessionID)
+	// A running command's number is that of the rows read here.
+	for i := range seen.details {
+		if d := &seen.details[i]; d.EndedAt == nil {
+			for _, job := range seen.confinements {
+				if job.TaskID == d.ID {
+					d.Refusals = job.Refusals
+				}
+			}
+		}
+	}
 	s.scope, s.seen = scope, seen
 	return seen, nil
 }

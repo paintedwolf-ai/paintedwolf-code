@@ -105,11 +105,7 @@ func (c JobConfinement) Refusals() confine.SandboxRefusals {
 	if c.stages == nil {
 		return c.spawn.Refusals()
 	}
-	out := c.stages.settled
-	if c.settled != nil {
-		out = out.Merge(c.settled.Refusals)
-	}
-	return out
+	return c.stages.settled
 }
 
 // SettledRefusals waits for an ended pipeline's last reports; program stages
@@ -145,20 +141,12 @@ func (proc *Process) destinationsLocked() ([]confine.EgressHost, int) {
 
 // GitTransports returns verified transport mediation observations recorded across stages.
 func (c JobConfinement) GitTransports() []confine.GitTransportObservation {
-	var out []confine.GitTransportObservation
-	if c.settled != nil {
-		for _, tr := range c.settled.GitTransports {
-			out = append(out, tr.Clone())
-		}
+	if c.stages == nil {
+		return nil
 	}
-	if c.stages != nil {
-		for _, tr := range c.stages.transports {
-			if !slices.ContainsFunc(out, func(existing confine.GitTransportObservation) bool {
-				return existing.ExecutionID != "" && existing.ExecutionID == tr.ExecutionID
-			}) {
-				out = append(out, tr.Clone())
-			}
-		}
+	var out []confine.GitTransportObservation
+	for _, tr := range c.stages.transports {
+		out = append(out, tr.Clone())
 	}
 	return out
 }
@@ -176,7 +164,7 @@ func (c JobConfinement) RefusalContext(running bool, reason TerminationReason, s
 	}
 }
 
-// MergedObservation combines stage-level stamped refusal facts with any settled root program observation.
+// MergedObservation adds to what the job's stages reported how its program ended.
 func (c JobConfinement) MergedObservation(stamped confine.Observation) confine.Observation {
 	if c.settled == nil {
 		return stamped

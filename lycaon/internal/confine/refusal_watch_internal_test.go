@@ -363,18 +363,27 @@ func TestDistinctRefusalsAreCountedExactlyOrNotKnown(t *testing.T) {
 	}
 }
 
-// A shortened report names its action only through its process. When the
-// process is gone, it may be any running action's; while it runs, another app's.
-func TestAShortenedReportOfAGoneProcessIsLost(t *testing.T) {
-	gone := exec.CommandContext(t.Context(), "true")
+// A shortened report names its action only through its process. It is another
+// app's when that process is older than the host, and may be any running
+// action's when it is younger or gone.
+func TestAShortenedReportNobodyCanPlaceIsLost(t *testing.T) {
+	gone, young := exec.CommandContext(t.Context(), "true"), exec.CommandContext(t.Context(), "cat")
 	if err := gone.Run(); err != nil {
 		t.Fatal(err)
 	}
+	stdin, err := young.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := young.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = stdin.Close(), young.Wait() })
 	for _, tt := range []struct {
 		name  string
 		pid   int
 		known bool
-	}{{"gone", gone.Process.Pid, false}, {"running", os.Getppid(), true}} {
+	}{{"gone", gone.Process.Pid, false}, {"younger than the host", young.Process.Pid, false}, {"older than the host", 1, true}} {
 		t.Run(tt.name, func(t *testing.T) {
 			w := &refusalWatchT{feeds: map[string]*refusalFeed{}, lineages: map[string]*refusalFeed{}, probes: map[string]*refusalProbe{}, state: watchLive}
 			feed := w.register(testTag, FilesystemRules{})
@@ -383,6 +392,28 @@ func TestAShortenedReportOfAGoneProcessIsLost(t *testing.T) {
 				t.Fatalf("reports = %+v, want counted %t", got, tt.known)
 			}
 		})
+	}
+}
+
+// The kernel can cut two targets to the same text, so a second such report makes
+// the number not known, in one action and across a program's stages.
+func TestShortenedTargetsAreNotCountedAsOne(t *testing.T) {
+	report := kernelRefusal{Operation: "file-write-create", Target: "/a/long", Count: 1}
+	for _, truncated := range []bool{false, true} {
+		report.Truncated = truncated
+		one, two := newRefusalFeed(FilesystemRules{}), newRefusalFeed(FilesystemRules{})
+		one.record(report)
+		two.record(report)
+		if got := one.snapshot().Counted(); got == nil || *got != 1 {
+			t.Fatalf("truncated=%t: one report counted as %v", truncated, got)
+		}
+		stages := one.snapshot().Merge(two.snapshot())
+		one.record(report)
+		for name, seen := range map[string]SandboxRefusals{"one action": one.snapshot(), "two stages": stages} {
+			if (seen.Counted() == nil) != truncated || len(seen.Refusals) != 1 || seen.Refusals[0].Count != 2 {
+				t.Fatalf("truncated=%t, %s: %+v", truncated, name, seen)
+			}
+		}
 	}
 }
 

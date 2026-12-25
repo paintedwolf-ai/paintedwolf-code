@@ -296,12 +296,14 @@ func (w *refusalWatchT) feedOfProcess(pid int) (feed *refusalFeed, known bool) {
 	return w.lineages[string(line.ID())], true
 }
 
-// loseUnattributed drops an untagged report whose process no lineage names. One
-// that still runs belongs to another app. One that is gone may have belonged to
-// any running action, so each of them lost a report.
+// loseUnattributed takes an untagged report whose process no lineage names. A
+// process older than this one belongs to another app. Any other, also one that
+// is gone, may belong to any running action, so each of them lost a report.
 func (w *refusalWatchT) loseUnattributed(pid int) {
-	if osprocess.Alive(pid) {
-		return
+	if started, ok := osprocess.StartTime(pid); ok {
+		if own, ok := osprocess.StartTime(os.Getpid()); ok && started < own {
+			return
+		}
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
