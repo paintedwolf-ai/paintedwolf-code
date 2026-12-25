@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -33,6 +34,10 @@ func (r *Renderer) RenderExecuteFailure(err error) api.WorkerFailure {
 		context = map[string]any{
 			"reason": "capacity_preflight", "required": humanBytes(capacityErr.Required), "available": humanBytes(capacityErr.Available),
 		}
+	}
+	var borrowed *privategit.BorrowedObjectsError
+	if errors.As(err, &borrowed) {
+		context = map[string]any{"reason": "borrowed_objects", "folder": borrowed.Folder}
 	}
 	copy := r.catalog.RenderWire(code, context)
 	out.Title = copy.Title

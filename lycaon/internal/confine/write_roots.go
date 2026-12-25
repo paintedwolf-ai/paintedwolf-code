@@ -34,6 +34,8 @@ type WorkspaceRoots struct {
 	SessionScratch string
 	SessionOutput  string
 	Action         ActionWorkspace `json:"-"`
+	// OwnRootsOnly leaves out the standing cache and temporary folders.
+	OwnRootsOnly bool
 }
 
 // ActionWorkspace holds a private working directory for one tool invocation.
@@ -69,7 +71,7 @@ func (c Confinement) writeRoots() ([]string, error) {
 	if c.Workspaces.Action.Path() != "" {
 		granted = append(slices.Clone(granted), c.Workspaces.Action.Path())
 	}
-	if c.OwnRootsOnly {
+	if c.Workspaces.OwnRootsOnly {
 		return filesystemRoots(c.Roots, granted, c.Workspaces.SessionScratch, nil, platformRealization.pathAliases)
 	}
 	return WriteRootsForBoundary(c.Roots, granted, c.Workspaces.SessionScratch)

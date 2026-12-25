@@ -217,6 +217,7 @@ var stock = map[string]Code{
 	"GIT_INTERNALS_WRITE_DENIED":                       {"GIT_INTERNALS_WRITE_DENIED", api.ToolResultUiVisibilityBenign},
 	"GIT_MERGE_CONFLICT":                               {"GIT_MERGE_CONFLICT", api.ToolResultUiVisibilityBenign},
 	"GIT_NO_REPOSITORY_ON_WRITE_LEG":                   {"GIT_NO_REPOSITORY_ON_WRITE_LEG", api.ToolResultUiVisibilityBenign},
+	"GIT_OBJECTS_BORROWED":                             {"GIT_OBJECTS_BORROWED", api.ToolResultUiVisibilityBenign},
 	"GIT_OBJECTS_NOT_KEPT":                             {"GIT_OBJECTS_NOT_KEPT", api.ToolResultUiVisibilityBenign},
 	"GIT_OPERATION_FAILED":                             {"GIT_OPERATION_FAILED", api.ToolResultUiVisibilityBenign},
 	"GIT_OPERATION_PRECONDITION":                       {"GIT_OPERATION_PRECONDITION", api.ToolResultUiVisibilityBenign},

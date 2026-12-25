@@ -37,7 +37,10 @@ func TestAWorkersRepositoryIsReadFromOrdinaryFilesOnly(t *testing.T) {
 		return "read"
 	}
 	readers := map[string]func() string{
-		"after a command": func() string { return answer(retainNewPrivateObjects(ctx, h.mgr, view, ".")) },
+		"after a command": func() string {
+			view.repos["."].keptTips = nil
+			return answer(retainNewPrivateObjects(ctx, h.mgr, view, "."))
+		},
 		"at a checkpoint": func() string {
 			_, err := h.mgr.CaptureCheckpointGitState(ctx, h.viewID, "checkpoint")
 			return answer(err)
@@ -72,8 +75,8 @@ func TestTooManyEntriesAreNamedToTheCaller(t *testing.T) {
 		t.Fatalf("a ref name of more than %d parts: %v", maxRefNameParts, err)
 	}
 	var kept *KeepError
-	if !errors.As(err, &kept) || kept.Head != h.head {
-		t.Fatalf("the commit the worker is at is not named: %v", err)
+	if !errors.As(err, &kept) || kept.Head != h.head || kept.Worktree == "" || kept.Files != nil {
+		t.Fatalf("the repository and the commit it is at are not named: %+v", kept)
 	}
 
 	folder, err := os.OpenRoot(filepath.Join(h.git, "objects"))

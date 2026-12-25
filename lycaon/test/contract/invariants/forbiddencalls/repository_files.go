@@ -5,7 +5,9 @@ import (
 	"go/constant"
 	"go/types"
 	"os"
+	"path"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -17,7 +19,14 @@ var repositoryReaders = []string{
 }
 
 // workerRepositoryReaders handle repositories a worker can write.
-var workerRepositoryReaders = []string{"internal/layeredfs/privategit"}
+var workerRepositoryReaders = []string{"internal/layeredfs/privategit", "internal/layeredfs/recovery", "internal/workspace"}
+
+// projectRepositoryUsers reach the repositories of the person's project and of workers.
+var projectRepositoryUsers = []string{
+	"internal/layeredfs", "internal/layeredfs/adapter", "internal/layeredfs/checkpoint", "internal/layeredfs/claim",
+	"internal/layeredfs/privategit", "internal/layeredfs/recovery",
+	"internal/tools/native/gitcmd", "internal/workspace",
+}
 
 // plainOpens open a file whatever it is, and wait on a pipe.
 var plainOpens = []string{
@@ -68,6 +77,10 @@ var repositoryFiles = []invariants.Invariant{{
 		{Key: "internal/layeredfs/privategit/store_import.go:importStorePacksFromRoot", Reason: "the retained store, which only the host writes"},
 		{Key: "internal/layeredfs/privategit/worker_objects.go:checkedWorkerObjects", Reason: "the host's own copies in the host's own folder"},
 		{Key: "internal/layeredfs/privategit/store_stock.go:scanPackDir", Reason: "the retained store, which only the host writes"},
+		{Key: "internal/layeredfs/recovery/salvage.go:syncStagedTree", Reason: "a tree the host staged, opened to sync its folders"},
+		{Key: "internal/workspace/exact_tree.go:CopyTreeExact", Reason: "a whole tree, copied or hashed without reading a repository"},
+		{Key: "internal/workspace/exact_tree.go:TreeSHA256", Reason: "a whole tree, copied or hashed without reading a repository"},
+		{Key: "internal/workspace/overlay_survey.go:OverlaySurveyReadDir", Reason: "a worker's folder, to list it"},
 	},
 	Check: func(r *invariants.Run) {
 		eachUse(r, workerRepositoryReaders, func(f *invariants.GoFile, _ *ast.CallExpr, ident *ast.Ident, name string, _ *types.Info) {
@@ -76,7 +89,32 @@ var repositoryFiles = []invariants.Invariant{{
 			}
 		})
 	},
+}, {
+	// In a linked worktree or a submodule .git is a file, so nothing lies below it by that name.
+	Name:    "a-repository-is-found-by-the-resolver",
+	Anchors: []invariants.Anchor{invariants.Func("internal/layeredfs/privategit", "resolveSourceRepoLayout")},
+	Check: func(r *invariants.Run) {
+		eachUse(r, projectRepositoryUsers, func(_ *invariants.GoFile, call *ast.CallExpr, ident *ast.Ident, name string, info *types.Info) {
+			if call != nil && (name == "path/filepath.Join" || name == "path.Join") && joinsBelowDotGit(info, call.Args) {
+				r.ReportAt(ident.Pos(), "a path below .git: ask resolveSourceRepoLayout or gitrepo.Discover where the repository lies")
+			}
+		})
+	},
 }}
+
+func joinsBelowDotGit(info *types.Info, args []ast.Expr) bool {
+	for i, arg := range args {
+		value := info.Types[arg].Value
+		if value == nil || value.Kind() != constant.String {
+			continue
+		}
+		name := constant.StringVal(value)
+		if strings.HasPrefix(name, ".git/") || strings.Contains(name, "/.git/") || (path.Base(name) == ".git" && i < len(args)-1) {
+			return true
+		}
+	}
+	return false
+}
 
 // eachUse visits every use of a function in dirs with the call it is made in, if any.
 func eachUse(r *invariants.Run, dirs []string, visit func(*invariants.GoFile, *ast.CallExpr, *ast.Ident, string, *types.Info)) {

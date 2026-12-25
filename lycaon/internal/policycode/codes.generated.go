@@ -199,6 +199,7 @@ var (
 	GitInternalsWriteDenied                     = Code{"GIT_INTERNALS_WRITE_DENIED", api.ToolResultUiVisibilityBenign}
 	GitMergeConflict                            = Code{"GIT_MERGE_CONFLICT", api.ToolResultUiVisibilityBenign}
 	GitNoRepositoryOnWriteLeg                   = Code{"GIT_NO_REPOSITORY_ON_WRITE_LEG", api.ToolResultUiVisibilityBenign}
+	GitObjectsBorrowed                          = Code{"GIT_OBJECTS_BORROWED", api.ToolResultUiVisibilityBenign}
 	GitObjectsNotKept                           = Code{"GIT_OBJECTS_NOT_KEPT", api.ToolResultUiVisibilityBenign}
 	GitOperationPrecondition                    = Code{"GIT_OPERATION_PRECONDITION", api.ToolResultUiVisibilityBenign}
 	GitPathDenied                               = Code{"GIT_PATH_DENIED", api.ToolResultUiVisibilityBenign}

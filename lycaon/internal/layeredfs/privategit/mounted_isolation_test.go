@@ -148,9 +148,6 @@ func verifyAbsentAndMismatchedMountBindings(t *testing.T, mgr *Manager, tmp, tru
 		if err := mgr.BindMountedView(bad); !errors.Is(err, ErrMountedWorktreeUnavailable) {
 			t.Fatalf("case %d: expected ErrMountedWorktreeUnavailable from BindMountedView(%+v), got %v", i, bad, err)
 		}
-		if err := mgr.RegisterMountedViewBinding(bad); !errors.Is(err, ErrMountedWorktreeUnavailable) {
-			t.Fatalf("case %d: expected ErrMountedWorktreeUnavailable from RegisterMountedViewBinding(%+v), got %v", i, bad, err)
-		}
 	}
 }
 
@@ -235,12 +232,11 @@ func TestTwoWorkersSharingTrunkIsolatedViewResolution(t *testing.T) {
 
 	mountAlias := filepath.Join(fix.tmpDir, "mounted-alpha")
 	populateCopiedWorktreeTestDouble(t, fix.trunkDir, mountAlias)
-	testutil.FailErr(t, "RegisterMountedViewBinding", mgr.RegisterMountedViewBinding(MountedViewBinding{
+	testutil.FailErr(t, "BindMountedView", mgr.BindMountedView(MountedViewBinding{
 		ViewID: "view-alpha", WorkerID: "worker-view-alpha", RootID: "primary",
 		TrunkDir: fix.trunkDir, MountPath: mountAlias, Mounted: true,
 		Core: coreAlpha, MountID: "unit-mount-alpha-rebind", Active: true,
 	}))
-	testutil.FailErr(t, "BindMountedWorktree", mgr.BindMountedWorktree("view-alpha", mountAlias))
 
 	wtAlpha := viewWorktreeDir(mgr, "view-alpha")
 	wtBeta := viewWorktreeDir(mgr, "view-beta")
@@ -333,16 +329,15 @@ func TestCoreGitOverlaySyncPrimaryAndSecondaryRootsToCheckpointAndExport(t *test
 	populateCopiedWorktreeTestDouble(t, trunkPrimary, wtPrimary)
 	populateCopiedWorktreeTestDouble(t, trunkSecond, wtSecond)
 
-	testutil.FailErr(t, "MountedClaimWithBinding primary", mgr.MountedClaimWithBinding(MountedViewBinding{
+	testutil.FailErr(t, "BindMountedRoots", mgr.BindMountedRoots(MountedViewBinding{
 		ViewID: viewID, WorkerID: "worker-multi", RootID: "primary",
 		TrunkDir: trunkPrimary, MountPath: wtPrimary, Mounted: true,
 		Core: core, MountID: "mnt-primary", Active: true,
-	}))
-	testutil.FailErr(t, "BindSecondaryRoot second", mgr.BindSecondaryRoot(MountedViewBinding{
+	}, []MountedViewBinding{{
 		ViewID: viewID, WorkerID: "worker-multi", RootID: "second",
 		TrunkDir: trunkSecond, MountPath: wtSecond, Mounted: true,
 		Core: core, MountID: "mnt-second", Active: true,
-	}))
+	}}))
 
 	// Force kernelMounted=true on both views so privateGitDir is isolated under BackingDir/views/.../private-git
 	// while shell .git writes land in Core's private upper layer.

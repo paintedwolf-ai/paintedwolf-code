@@ -45,81 +45,21 @@ func (a *Adapter) SetBarrierHooks(
 	return nil
 }
 
-// MountedViewBindingForRoot constructs a live privategit.MountedViewBinding for (viewID, rootID).
-func (a *Adapter) MountedViewBindingForRoot(viewID, workerID, rootID string) (privategit.MountedViewBinding, error) {
-	a.mu.RLock()
-	st, ok := a.views[viewID]
-	a.mu.RUnlock()
-	if !ok || st == nil {
-		return privategit.MountedViewBinding{}, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "mounted_binding", ReasonCode: adapter.ReasonViewNotFound, Diagnostic: viewID}
+// bindGit binds the view's Git in the manager its request gave. The binding ends when the view is
+// released or its server dies.
+func (a *Adapter) bindGit(req adapter.PrepareRequest, st *viewState) error {
+	if st.privateGitMgr == nil {
+		return nil
 	}
-	if rootID == "" {
-		rootID = st.primaryRoot
-	}
-	if workerID == "" {
-		workerID = viewID
-	}
-	rm := st.mounts[rootID]
-	if rm == nil {
-		return privategit.MountedViewBinding{}, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "mounted_binding", ReasonCode: adapter.ReasonFUSEMountDenied, Diagnostic: "missing mount for root " + rootID}
-	}
-	return privategit.MountedViewBinding{
-		ViewID: viewID, WorkerID: workerID, RootID: rootID,
-		TrunkDir: rm.grant.SourcePath, MountPath: rm.mountPath,
-		Mounted: a.Facts().PreparationKind == adapter.PreparationMounted, Core: st.core,
-		MountID: rm.facts.MountID, ConnectionID: rm.facts.ConnectionID,
-		Active:   a.IsViewActive(viewID),
-		IsActive: func() bool { return a.IsViewActive(viewID) },
-	}, nil
-}
-
-// BindPrivateGit registers or updates a live MountedViewBinding in mgr for viewID so
-// privategit operations are bound to this mounted FUSE view and automatically revoked if the
-// FUSE server dies or Release is called.
-func (a *Adapter) BindPrivateGit(
-	viewID string,
-	workerID string,
-	mgr *privategit.Manager,
-	authorizedGitDirs ...string,
-) error {
-	if mgr == nil {
-		return fmt.Errorf("fuselinux: nil privategit.Manager")
-	}
-	a.mu.Lock()
-	st, ok := a.views[viewID]
-	if ok && st != nil {
-		st.privateGitMgr = mgr
-	}
-	a.mu.Unlock()
-	if !ok || st == nil {
-		return &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "bind_privategit", ReasonCode: adapter.ReasonViewNotFound, Diagnostic: viewID}
-	}
-	binding, err := a.MountedViewBindingForRoot(viewID, workerID, st.primaryRoot)
-	if err != nil {
-		return err
-	}
-	if err := mgr.ReleaseView(viewID); err != nil {
-		return err
-	}
-	if err := mgr.RegisterMountedViewBinding(binding); err != nil {
-		return err
-	}
-	if err := mgr.MountedClaimWithBinding(binding, authorizedGitDirs...); err != nil {
-		return err
-	}
-	for rootID := range st.mounts {
-		if rootID == st.primaryRoot {
-			continue
+	return adapter.BindMountedGit(st.privateGitMgr, req, st.view, func(rootID string) privategit.MountedViewBinding {
+		facts := st.mounts[rootID].facts
+		return privategit.MountedViewBinding{
+			Mounted: a.Facts().PreparationKind == adapter.PreparationMounted,
+			MountID: facts.MountID, ConnectionID: facts.ConnectionID,
+			Active:   a.IsViewActive(req.ViewID),
+			IsActive: func() bool { return a.IsViewActive(req.ViewID) },
 		}
-		secondary, err := a.MountedViewBindingForRoot(viewID, workerID, rootID)
-		if err != nil {
-			return err
-		}
-		if err := mgr.BindSecondaryRoot(secondary, authorizedGitDirs...); err != nil {
-			return err
-		}
-	}
-	return nil
+	})
 }
 
 // IsViewActive reports whether viewID is currently mounted, not releasing, and its FUSE server is healthy.
