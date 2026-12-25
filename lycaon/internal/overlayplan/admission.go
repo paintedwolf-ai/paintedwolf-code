@@ -17,7 +17,6 @@ const (
 	ReasonWorkerRecovering Reason = "worker_recovering"
 	ReasonWorkerClosed     Reason = "worker_closed"
 	ReasonApplying         Reason = "applying"
-	ReasonRebasing         Reason = "rebasing"
 	// ReasonBaseRejected means it carries changes that were rejected.
 	ReasonBaseRejected Reason = "base_rejected"
 	// ReasonBaseLanding means a landing that shares changes with it has not settled.
@@ -56,12 +55,10 @@ const (
 // refuse is why the host will not land a result now, or empty when it will.
 func refuse(status api.WorkerMergeStatus, worker, carried Reason) Reason {
 	switch status {
-	case api.WorkerMergeStatusPending:
+	case api.WorkerMergeStatusPending, api.WorkerMergeStatusRebasing:
 		return cmp.Or(worker, carried)
 	case api.WorkerMergeStatusApplying:
 		return ReasonApplying
-	case api.WorkerMergeStatusRebasing:
-		return ReasonRebasing
 	case api.WorkerMergeStatusMerged, api.WorkerMergeStatusRejected, api.WorkerMergeStatusOrphaned, api.WorkerMergeStatusAborted:
 	}
 	return ReasonNotAdmitted

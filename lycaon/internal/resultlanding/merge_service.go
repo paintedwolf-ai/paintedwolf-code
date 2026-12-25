@@ -169,7 +169,7 @@ func (s *MergeService) tryPreview(ctx context.Context, sessionID, jobID string, 
 	if strings.TrimSpace(task.WorkspaceRoot) == "" && session.CheckpointStoreDirForTask(task) == "" {
 		return triedPreview{}, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{"job_id": jobID, "reason": "no isolated branch"})
 	}
-	if task.MergeStatus != api.WorkerMergeStatusPending {
+	if !task.MergeStatus.IsUnclaimed() {
 		return triedPreview{}, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{
 			"job_id":       jobID,
 			"merge_status": string(task.MergeStatus),

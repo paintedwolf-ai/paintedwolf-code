@@ -433,12 +433,16 @@ WHERE id = ? AND merge_status IN (
     -- codegen:WorkerMergeStatus.unclaimed:end
 );
 
--- BeginWorkerJobMergeApply leases a pending branch with a workspace for apply.
+-- BeginWorkerJobMergeApply leases an unclaimed branch with a workspace for apply.
 -- name: BeginWorkerJobMergeApply :execrows
 UPDATE worker_jobs SET merge_status = 'applying',
     merge_claim_token = sqlc.arg(claim_token), merge_heartbeat_at = sqlc.arg(heartbeat_at),
     merge_lease_expires_at = sqlc.arg(lease_expires_at)
-WHERE id = sqlc.arg(id) AND merge_status = 'pending'
+WHERE id = sqlc.arg(id) AND merge_status IN (
+    -- codegen:WorkerMergeStatus.unclaimed:start
+    'pending', 'rebasing'
+    -- codegen:WorkerMergeStatus.unclaimed:end
+  )
   AND workspace_relpath IS NOT NULL AND TRIM(workspace_relpath) != '';
 
 -- name: RenewWorkerJobMergeClaim :execrows
@@ -469,7 +473,11 @@ SELECT id FROM worker_jobs WHERE merge_status = 'applying' ORDER BY created_at, 
 -- ListPendingOverlayWorkerJobs names completed jobs whose overlay awaits promotion.
 -- name: ListPendingOverlayWorkerJobs :many
 SELECT id, parent_session_id FROM worker_jobs
-WHERE status = 'complete' AND merge_status = 'pending'
+WHERE status = 'complete' AND merge_status IN (
+    -- codegen:WorkerMergeStatus.unclaimed:start
+    'pending', 'rebasing'
+    -- codegen:WorkerMergeStatus.unclaimed:end
+  )
 ORDER BY created_at, id;
 
 -- SetWorkerJobProgress stores usage counters at a model-turn boundary.
@@ -530,7 +538,11 @@ SELECT id FROM worker_jobs
 WHERE project_id = sqlc.arg(project_id)
   AND parent_session_id = sqlc.arg(parent_session_id)
   AND status = 'complete'
-  AND merge_status = 'pending'
+  AND merge_status IN (
+    -- codegen:WorkerMergeStatus.unclaimed:start
+    'pending', 'rebasing'
+    -- codegen:WorkerMergeStatus.unclaimed:end
+  )
   AND workspace_relpath IS NOT NULL
   AND workspace_relpath != ''
 ORDER BY created_at, id;

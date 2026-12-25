@@ -155,7 +155,7 @@ func (r *TaskReads) TaskReceipt(ctx context.Context, sessionID, callID string) (
 // changes stay unlanded on purpose.
 func AwaitingPromotion(tasks []api.WorkerTask, shelved func(jobID string) bool) []api.WorkerTask {
 	return slices.DeleteFunc(slices.Clone(tasks), func(task api.WorkerTask) bool {
-		return task.Status != api.WorkerStatusComplete || task.MergeStatus != api.WorkerMergeStatusPending ||
+		return task.Status != api.WorkerStatusComplete || !task.MergeStatus.IsUnclaimed() ||
 			!task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" || shelved(task.ID)
 	})
 }

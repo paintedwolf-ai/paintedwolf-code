@@ -52,18 +52,6 @@ func (h *host) editLine(t *testing.T, path string, rng *rand.Rand) {
 	write(t, path, strings.Join(lines, ""))
 }
 
-// rebasing reports that a round of w conflicts with its landed base, which
-// holds the worker's workspace until it is settled.
-func (h *host) rebasing(t *testing.T, w *hired) bool {
-	t.Helper()
-	for _, row := range h.order(t) {
-		if h.worker[text(row.TaskId)] == h.worker[w.task.ID] && text(row.Reason) == string(overlayplan.ReasonRebasing) {
-			return true
-		}
-	}
-	return false
-}
-
 // stored is the folder that holds a worker's last result, and no other.
 func (h *host) stored(t *testing.T, w *hired) string {
 	t.Helper()
@@ -542,9 +530,6 @@ func TestTheOrderSaysWhatEveryLandingDoes(t *testing.T) {
 				case roll < 4:
 					if idle := free(); len(idle) > 0 {
 						w := idle[rng.IntN(len(idle))]
-						if h.rebasing(t, w) {
-							continue
-						}
 						begin(w, nil)
 						running[w] = true
 					}

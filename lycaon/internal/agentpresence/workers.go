@@ -96,7 +96,7 @@ func (t *Tracker) workerEvent(ctx context.Context, ev api.WorkerEvent) {
 		return
 	}
 	switch ev.MergeStatus {
-	case api.WorkerMergeStatusPending:
+	case api.WorkerMergeStatusPending, api.WorkerMergeStatusRebasing:
 		if ev.Status != api.WorkerStatusComplete || t.drafts == nil {
 			return
 		}
@@ -105,7 +105,7 @@ func (t *Tracker) workerEvent(ctx context.Context, ev api.WorkerEvent) {
 			return
 		}
 		t.workerReady(ctx, chat, job, files)
-	case api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing:
+	case api.WorkerMergeStatusApplying:
 		t.workerLanding(ctx, chat, job)
 	case api.WorkerMergeStatusMerged, api.WorkerMergeStatusRejected, api.WorkerMergeStatusAborted, api.WorkerMergeStatusOrphaned:
 		t.workerSettled(ctx, chat, job)

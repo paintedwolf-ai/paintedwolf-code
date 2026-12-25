@@ -35,16 +35,16 @@ func NewM14State(jobs JobLookup) M14State {
 	}}
 }
 
-// PromotionUnsettled reports a landing still applying or rebasing.
+// PromotionUnsettled reports a landing still applying.
 func (s M14State) PromotionUnsettled(_ context.Context, jobID string) (bool, error) {
 	task, ok := s.Jobs.Get(strings.TrimSpace(jobID))
 	if !ok || task == nil {
 		return false, nil
 	}
 	switch task.MergeStatus {
-	case api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing:
+	case api.WorkerMergeStatusApplying:
 		return true, nil
-	case api.WorkerMergeStatusPending, api.WorkerMergeStatusAborted, api.WorkerMergeStatusMerged,
+	case api.WorkerMergeStatusPending, api.WorkerMergeStatusRebasing, api.WorkerMergeStatusAborted, api.WorkerMergeStatusMerged,
 		api.WorkerMergeStatusOrphaned, api.WorkerMergeStatusRejected, "":
 		return false, nil
 	default:
