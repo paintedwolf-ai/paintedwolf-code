@@ -201,23 +201,12 @@ func TestCompactDiscoverySummaryAndTargetedHelp(t *testing.T) {
 	m := DefaultLaunchManifest()
 
 	summary := RenderCompactDiscoverySummary(m)
-	for _, want := range []string{
-		"68 public packages",
-		"Offline Office & PDF creation",
-		"ReportLab Canvas/Platypus",
-		"fpdf2",
-		"pypdf",
-		"SVG charts",
-		"Legacy XLS",
-		"Calendar files",
-		"Saved-evidence troubleshooting",
-		"python -m pip list",
-	} {
+	for _, want := range []string{"68 public packages", "docx", "reportlab", "pygal", "xlrd", "icalendar", "elftools", "DejaVuSans", ExternalPythonRoute} {
 		if !strings.Contains(summary, want) {
 			t.Errorf("RenderCompactDiscoverySummary missing %q:\n%s", want, summary)
 		}
 	}
-	if strings.Contains(summary, "markdown-it-py 3.0.0") {
+	if strings.Contains(summary, "markdown_it") {
 		t.Errorf("RenderCompactDiscoverySummary should stay a short task index, not a full package dump")
 	}
 
@@ -261,7 +250,7 @@ func TestCompactDiscoverySummaryAndTargetedHelp(t *testing.T) {
 
 	// Verify explicit ReportLab & Platypus discovery plus general PDF authoring still exposing fpdf2.
 	rlHelp := RenderTargetedHelp(m, "reportlab", false)
-	for _, want := range []string{"reportlab 5.1.3", "Canvas", "Platypus", "xml.sax.saxutils", "escape(", "repeatRows=1", "/packages/fonts/DejaVuSans.ttf", "Image(", "pypdf.PdfReader"} {
+	for _, want := range []string{"reportlab 5.1.3", "Canvas", "Platypus", "xml.sax.saxutils", "escape(", "repeatRows=1", "/packages/fonts/DejaVuSans.ttf", "Image("} {
 		if !strings.Contains(rlHelp, want) {
 			t.Errorf("RenderTargetedHelp(\"reportlab\") missing %q:\n%s", want, rlHelp)
 		}

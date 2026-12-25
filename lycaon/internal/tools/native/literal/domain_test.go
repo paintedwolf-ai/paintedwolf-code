@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 	"github.com/lycaon/lycaon/internal/tools/native/survey"
-	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -172,7 +171,7 @@ func (s *stubDomainEditorDocs) OpenDocument(context.Context, string, sourcebranc
 func TestCaptureWindowDocumentIdentity(t *testing.T) {
 	rootDir := t.TempDir()
 	docText := "alpha\nbeta\ngamma\n"
-	lines := toolkit.SplitLines(docText)
+	lines := textfile.SplitLines(docText)
 	fullBody := hostmarker.FormatNumberedLines(lines, 1)
 
 	makeTC := func(docs tools.EditorDocuments, wsKind api.SourceWorkspaceKind) tools.ToolContext {

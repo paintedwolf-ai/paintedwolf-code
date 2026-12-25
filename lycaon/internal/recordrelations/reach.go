@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -223,22 +224,15 @@ func LookupRecordsCommandForm(name string) (RecordsCommandForm, bool) {
 	return RecordsCommandForm{}, false
 }
 
-// CanReadObject decides whether the actor may read object name on either a
-// root database (isRootDB=true) or the reserved records database (isRootDB=false).
-// The decision depends only on the catalog and this Reach — never on whether
-// rows exist — so hidden objects leak no existence signal.
+// CanReadObject decides whether the actor may read the relation the catalog
+// declares as name, or a root database's own object of that name when it
+// declares none. isRootDB is false for the records database. The decision
+// depends only on the catalog and this Reach, never on whether rows exist, so
+// hidden objects leak no existence signal.
 func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableError) {
 	rel, isRecord := Lookup(name)
 	if !isRecord {
-		if r.CommandScope == CommandScopeRecords && isRootDB {
-			return false, &NotAvailableError{
-				Relation: Name(name),
-				Kind:     RootKind,
-				Reader:   r.ReaderRole(),
-				Reason:   "command_scope",
-			}
-		}
-		return true, nil
+		return r.CanReadSaved(name, isRootDB)
 	}
 	// An explicit denial holds for every relation of the kind, including one a
 	// profile admits by capability without granting the kind.
@@ -296,40 +290,72 @@ func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableErr
 	return true, nil
 }
 
-// CheckWidening validates a requested hidden scope value on observations.
-// Root sessions may request "project" or "all"; workers are refused.
+// Width is how far a read of session records goes.
+type Width int
+
+const (
+	// WidthOwned covers the session and its workers' sessions.
+	WidthOwned Width = iota
+	WidthSession
+	WidthProject
+	WidthAll
+)
+
+// Width reads the hidden scope value a relation was asked for. Only results
+// widen, and never for a worker; ok is false for a value the caller may not use.
+func (top Topology) Width(rel Name, asked string) (width Width, ok bool) {
+	if rel != Observations && rel != ObservationLines {
+		return WidthOwned, true
+	}
+	switch asked = strings.TrimSpace(asked); {
+	case asked == "":
+		return WidthOwned, true
+	case asked == "session":
+		return WidthSession, true
+	case top.IsWorker:
+		return WidthOwned, false
+	case asked == "subtree":
+		return WidthOwned, true
+	case asked == "project":
+		return WidthProject, true
+	case asked == "all":
+		return WidthAll, true
+	default:
+		return WidthOwned, false
+	}
+}
+
+// CanReadSaved decides whether the actor may read an object that is no record
+// relation, whatever its name.
+func (r Reach) CanReadSaved(name string, isRootDB bool) (bool, *NotAvailableError) {
+	if r.CommandScope != CommandScopeRecords || !isRootDB {
+		return true, nil
+	}
+	return false, &NotAvailableError{
+		Relation: Name(name),
+		Kind:     RootKind,
+		Reader:   r.ReaderRole(),
+		Reason:   "command_scope",
+	}
+}
+
+// CheckWidening refuses a hidden scope value the caller may not use.
 func (r Reach) CheckWidening(rel Name, scopeVal string) *NotAvailableError {
-	if rel != Observations {
-		return nil
-	}
-	s := strings.TrimSpace(scopeVal)
-	if s == "" || s == "session" {
-		return nil
-	}
-	if (s == "project" || s == "all") && !r.Topology.IsWorker {
+	if _, ok := r.Topology.Width(rel, scopeVal); ok {
 		return nil
 	}
 	return &NotAvailableError{
 		Relation: rel,
 		Kind:     SessionKind,
-		Scope:    s,
+		Scope:    strings.TrimSpace(scopeVal),
 		Reader:   r.ReaderRole(),
 		Reason:   "scope_widening",
 	}
 }
 
-// FilterRows enforces the topology rule of rel's record kind before rows reach
-// SQLite. A pushed equality may reduce reader work, never widen permitted rows.
-func (r Reach) FilterRows(rel Name, rows [][]any, scopeVal string) [][]any {
-	return filterPermitted(r, rel, rows, func(row []any) []any { return row }, scopeVal)
-}
-
-// FilterReadRows is FilterRows for rows that carry their own untrusted flag.
+// FilterReadRows enforces the topology rule of rel's record kind before rows
+// reach SQLite. A pushed equality may reduce reader work, never widen permitted rows.
 func (r Reach) FilterReadRows(rel Name, rows []ReadRow, scopeVal string) []ReadRow {
-	return filterPermitted(r, rel, rows, func(row ReadRow) []any { return row.Values }, scopeVal)
-}
-
-func filterPermitted[R any](r Reach, rel Name, rows []R, values func(R) []any, scopeVal string) []R {
 	if len(rows) == 0 {
 		return rows
 	}
@@ -345,10 +371,10 @@ func filterPermitted[R any](r Reach, rel Name, rows []R, values func(R) []any, s
 		assignment: slices.Index(meta.Columns, "assignment_id"),
 		sandbox:    slices.Index(meta.Columns, "sandbox_id"),
 	}
-	widened := rel == Observations && !r.Topology.IsWorker && (scopeVal == "project" || scopeVal == "all")
-	out := make([]R, 0, len(rows))
+	width, _ := r.Topology.Width(rel, scopeVal)
+	out := make([]ReadRow, 0, len(rows))
 	for _, row := range rows {
-		if r.rowPermitted(meta, values(row), cols, widened) {
+		if r.rowPermitted(meta, row.Values, cols, width) {
 			out = append(out, row)
 		}
 	}
@@ -368,10 +394,12 @@ func textAt(row []any, idx int) string {
 	return s
 }
 
-func (r Reach) rowPermitted(meta Relation, row []any, cols authorityColumns, widened bool) bool {
+func (r Reach) rowPermitted(meta Relation, row []any, cols authorityColumns, width Width) bool {
 	top := r.Topology
 	// Visible-root filter applies whenever a row carries a root_id and VisibleRoots is configured.
-	if cols.root >= 0 && top.VisibleRoots != nil {
+	// It knows this project's folders only: a read of every project is judged by the
+	// reader, which asks each project for its own.
+	if cols.root >= 0 && top.VisibleRoots != nil && width != WidthAll {
 		if rid := textAt(row, cols.root); rid != "" && !top.VisibleRoots[rid] {
 			return false
 		}
@@ -380,7 +408,7 @@ func (r Reach) rowPermitted(meta Relation, row []any, cols authorityColumns, wid
 	wid := textAt(row, cols.worker)
 	switch meta.Kind {
 	case SessionKind:
-		if widened {
+		if width == WidthProject || width == WidthAll {
 			return true
 		}
 		if !top.ownsSessionAndWorker(cols.session >= 0, sid, wid) {
@@ -478,11 +506,19 @@ func (top Topology) ownsSession(sid string) bool {
 		return true
 	}
 	for _, csid := range top.ChildWorkerSessions {
-		if csid != "" && csid == sid {
+		if csid == sid {
 			return true
 		}
 	}
 	return false
+}
+
+// OwnedSessions lists the sessions whose records belong to the caller.
+func (top Topology) OwnedSessions() []string {
+	sessions := append(slices.Collect(maps.Values(top.ChildWorkerSessions)), top.SessionID)
+	sessions = slices.DeleteFunc(sessions, func(sid string) bool { return !top.ownsSession(sid) })
+	slices.Sort(sessions)
+	return slices.Compact(sessions)
 }
 
 func (top Topology) ownsWorker(wid string) bool {

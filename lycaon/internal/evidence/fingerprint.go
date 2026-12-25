@@ -54,7 +54,7 @@ func indexRecordPaths(ev *Ledger, handle string, rec Record) {
 // recordDisplayKey renders a stored path key in the session folder via the
 // record's display stamp, falling back to the stored key.
 func recordDisplayKey(rec Record, stored string) string {
-	if display, ok := rec.rooted.display[stored]; ok && display != "" {
+	if display, ok := rec.paths.display[stored]; ok && display != "" {
 		return display
 	}
 	return stored
@@ -237,14 +237,6 @@ func intArg(args map[string]any, key string, defaultVal int) int {
 		}
 	}
 	return defaultVal
-}
-
-func CountTextLines(text string) int {
-	text = strings.TrimRight(text, "\n")
-	if text == "" {
-		return 0
-	}
-	return strings.Count(text, "\n") + 1
 }
 
 func jsonToolPayload(content string) (map[string]any, bool) {

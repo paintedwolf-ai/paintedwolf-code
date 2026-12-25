@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -30,7 +31,7 @@ type ToolDeps struct {
 	RootSession        func(context.Context, string) string
 	PromotePaths       func(sessionID string) []api.WorkerPromoteJobPathStatus
 	OverlayMergePlan   func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan
-	ActiveReservations func(sessionID string) []api.BoardReservationEntry
+	ActiveReservations func(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
 	ChangedSummary     ChangedSummaryLookup
 }
 
@@ -68,12 +69,20 @@ func RegisterBoardTools(reg *tools.DefaultRegistry, deps ToolDeps) error {
 			packboard.EnrichSnapshotPromotePaths(snap, deps.PromotePaths(sessionID))
 		}
 		if deps.ActiveReservations != nil {
-			packboard.EnrichSnapshotReservationsForSession(sessionID, snap, deps.ActiveReservations)
+			packboard.EnrichSnapshotReservationsForSession(ctx, sessionID, snap, deps.ActiveReservations)
 		}
 		if deps.ChangedSummary != nil {
 			packboard.EnrichSnapshotChangedSummaries(snap, deps.ChangedSummary)
 		}
 		view := BuildBoardView(snap, sessionID, level, time.Now().UTC())
+		if packboard.ReservationsUnread(*snap) {
+			notice, err := guidance.RenderGuidance(ctx, "utility/reserved-paths-unread", nil)
+			if err != nil {
+				return "", err
+			}
+			view.Board += "\n" + strings.TrimSpace(notice)
+			view.BoardChars = len(view.Board)
+		}
 		// Path rows stay on the board Den shows; reserved paths reach the
 		// coordinator in the board text.
 		view.PromotePaths = nil

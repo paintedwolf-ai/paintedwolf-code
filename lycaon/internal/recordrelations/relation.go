@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -38,6 +39,7 @@ type Relation struct {
 	Persistable         bool
 	Completeness        Completeness
 	Requires            []Require
+	Disambiguates       []Require
 	// Columns are the visible DDL columns in order; Arguments are the hidden
 	// columns that carry table-valued arguments, after them.
 	Columns   []string
@@ -83,6 +85,36 @@ type Request struct {
 	// rows whose value is greater. SQLite still filters, so a reader uses it
 	// only to tell whether rows it lost were asked for.
 	Above map[string]int64
+	// Stated names the columns of Equal whose value the statement itself
+	// contains, instead of only taking it from another relation's row.
+	Stated []string
+	// Columns names the columns the statement reads, or is nil when they are
+	// not known. A reader may leave any other column empty.
+	Columns map[string]bool
+	// First is set when the statement needs only the first rows of an order.
+	// SQLite still orders and limits the rows, so a reader may ignore it.
+	First *First
+}
+
+// Reads reports whether the statement may read any of these columns.
+func (r Request) Reads(columns ...string) bool {
+	return r.Columns == nil || slices.ContainsFunc(columns, func(c string) bool { return r.Columns[c] })
+}
+
+// States reports whether the statement itself contains a column's value.
+func (r Request) States(column string) bool { return slices.Contains(r.Stated, column) }
+
+// First asks for the first Count rows ordered by By. Without By, any Count
+// rows answer the statement.
+type First struct {
+	Count int64
+	By    []Order
+}
+
+// Order is one column of an ORDER BY.
+type Order struct {
+	Column string
+	Desc   bool
 }
 
 // Reads reports whether the statement may read column.
@@ -112,11 +144,15 @@ type CodedError interface {
 	RejectData() map[string]any
 }
 
+// Pins lists the columns that together name one record of the relation.
+func (r Relation) Pins() []Require { return slices.Concat(r.Requires, r.Disambiguates) }
+
 // Example is a query of the right shape for a relation that requires a value:
-// each required value comes from the newest row of its declared source.
+// each value that names the record comes from the newest row of its declared source.
 // Names are catalog identifiers, never model text.
 func (r Relation) Example() string {
-	if len(r.Requires) == 0 {
+	pins := r.Pins()
+	if len(pins) == 0 {
 		return ""
 	}
 	type group struct {
@@ -126,8 +162,8 @@ func (r Relation) Example() string {
 		as      []string
 	}
 	var groups []*group
-	pin := make([]string, 0, len(r.Requires))
-	for _, q := range r.Requires {
+	pin := make([]string, 0, len(pins))
+	for _, q := range pins {
 		var g *group
 		for _, candidate := range groups {
 			if candidate.source == q.From.Relation && candidate.order == q.From.Order {

@@ -34,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -243,10 +244,9 @@ func requireRecordsRefusals(t *testing.T, f *programtest.Fixture, launches *atom
 // truly rootless session (empty Source.Roots) without widening writable authority.
 func TestRecordsEntrySideBySideCommandPythonAndRecovery(t *testing.T) {
 	image, err := portablepython.DiscoverImageDir()
-	if err != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
-		t.Skip("staged portable Python image unavailable")
+	if err != nil {
+		bundledpython.Missing(t, false, err)
 	}
-	testutil.FailErr(t, "discover verified guest", err)
 	py, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
 	testutil.FailErr(t, "open guest", err)
 	defer func() { testutil.FailErr(t, "close guest", py.Close(t.Context())) }()
@@ -717,8 +717,8 @@ func TestCommandPipelineUntrustedMarkingAndScreening(t *testing.T) {
 	readers := &recordrelations.Readers{
 		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.ObservationsRow{
-				{HandleId: "web#1", SessionId: f.Session, Tool: "fetch_url", Kind: "web", Status: "ok", Untrusted: 1, Snippet: &webSnip, CreatedAt: "2026-01-01T00:00:01Z"},
-				{HandleId: "local#1", SessionId: f.Session, Tool: "read", Kind: "file", Status: "ok", Untrusted: 0, Snippet: &localSnip, CreatedAt: "2026-01-01T00:00:02Z"},
+				{HandleId: "web#1", SessionId: f.Session, Tool: "fetch_url", Kind: "web", Status: "ok", Untrusted: 1, Snippet: &webSnip, CreatedAt: new("2026-01-01T00:00:01Z")},
+				{HandleId: "local#1", SessionId: f.Session, Tool: "read", Kind: "file", Status: "ok", Untrusted: 0, Snippet: &localSnip, CreatedAt: new("2026-01-01T00:00:02Z")},
 			}, nil, nil
 		},
 		ObservationLines: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservationLinesRow, []recordrelations.Incomplete, error) {

@@ -87,32 +87,39 @@ func runLayoutProbe(
 		records, folded := renderLayoutGroups(probe.Label, displayBase, groups, groupCap)
 		return records, 1, ProbeCoverage{Altitude: layoutAltitude(base), Resolution: "root_metadata", InventoryState: "not_needed", EntriesExamined: 1, InventoryEntries: 1, Groups: 1, GroupsFolded: folded}, nil
 	}
-	observer := scope.layoutObserver
-	if observer == nil {
-		catalog := scope.SourceCatalog
-		if catalog == nil {
-			catalog = sourcecatalog.Process()
-		}
-		observer = catalog
+	catalog := scope.SourceCatalog
+	if catalog == nil {
+		catalog = sourcecatalog.Process()
 	}
 	roots := []sourcecatalog.Root{{ID: root.ID, Path: root.Path}}
 	joinCtx, cancel := context.WithTimeout(ctx, layoutCatalogJoinBudget)
-	snapshot, joinErr := observer.Observe(joinCtx, scope.ToolCtx.Identity.ProjectID, roots)
+	snapshot, joinErr := catalog.Observe(joinCtx, scope.ToolCtx.Identity.ProjectID, roots)
+	joinExpired := errors.Is(joinCtx.Err(), context.DeadlineExceeded)
 	cancel()
-	if joinErr != nil && ctx.Err() != nil {
+	if ctx.Err() != nil && joinErr != nil {
 		return nil, 0, ProbeCoverage{}, ctx.Err()
 	}
-	if joinErr != nil && !errors.Is(joinCtx.Err(), context.DeadlineExceeded) && !errors.Is(joinErr, sourcecatalog.ErrRefreshUnresolved) {
-		return nil, 0, ProbeCoverage{}, joinErr
+	state, err := layoutInventoryState(snapshot.State, joinErr, joinExpired)
+	if err != nil {
+		return nil, 0, ProbeCoverage{}, err
 	}
-	if joinErr == nil && layoutSnapshotCovers(snapshot, root.ID, base) {
+	if state == sourcecatalog.StateReady && layoutSnapshotCovers(snapshot, root.ID, base) {
 		return layoutRecordsFromSnapshot(ctx, probe.Label, snapshot, root.ID, base, displayBase, readFilter, groupCap, scope.LayoutDepth)
 	}
-	state := snapshot.State
-	if state == "" || (joinErr != nil && state == sourcecatalog.StateReady) {
-		state = sourcecatalog.StateWarming
-	}
 	return shallowLayoutRecords(probe.Label, resolved.Abs, base, displayBase, state, readFilter, groupCap)
+}
+
+// layoutInventoryState is the inventory state an observation supports. An
+// inventory that is still being built is warming, whatever an older snapshot
+// said; any other failure is an error of the probe.
+func layoutInventoryState(state sourcecatalog.State, observeErr error, joinExpired bool) (sourcecatalog.State, error) {
+	if observeErr != nil && !joinExpired && !errors.Is(observeErr, sourcecatalog.ErrRefreshUnresolved) {
+		return "", observeErr
+	}
+	if state == "" || (observeErr != nil && state == sourcecatalog.StateReady) {
+		return sourcecatalog.StateWarming, nil
+	}
+	return state, nil
 }
 
 func layoutFileRecord(label, rel string, info os.FileInfo) []evidence.Record {

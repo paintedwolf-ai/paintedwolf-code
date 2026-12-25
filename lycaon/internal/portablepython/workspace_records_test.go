@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 )
 
 type recordsGuestBroker struct {
@@ -101,10 +101,7 @@ func requireRecordsGuestService(t *testing.T) *Service {
 	t.Helper()
 	image, err := DiscoverImageDir()
 	if err != nil {
-		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
-			t.Fatalf("required guest image unavailable: %v", err)
-		}
-		t.Skip("staged portable Python image unavailable")
+		bundledpython.Missing(t, false, err)
 	}
 	svc, err := NewService(context.Background(), ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
 	testutil.FailErr(t, "open guest service", err)
@@ -158,8 +155,8 @@ func TestWorkspaceRecordsDemoAttachAndTemp(t *testing.T) {
 	recReaders := &recordrelations.Readers{
 		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.ObservationsRow{
-				{HandleId: "obs#1", SessionId: "s1", Tool: "read", Kind: "file", Status: "ok", Snippet: &snip, CreatedAt: "2026-12-20T00:00:00Z"},
-				{HandleId: "obs#2", SessionId: "s1", Tool: "command", Kind: "command", Status: "ok", Snippet: &snip, CreatedAt: "2026-12-20T00:00:01Z"},
+				{HandleId: "obs#1", SessionId: "s1", Tool: "read", Kind: "file", Status: "ok", Snippet: &snip, CreatedAt: new("2026-12-20T00:00:00Z")},
+				{HandleId: "obs#2", SessionId: "s1", Tool: "command", Kind: "command", Status: "ok", Snippet: &snip, CreatedAt: new("2026-12-20T00:00:01Z")},
 			}, nil, nil
 		},
 	}

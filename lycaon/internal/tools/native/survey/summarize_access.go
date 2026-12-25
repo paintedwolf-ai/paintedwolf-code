@@ -11,9 +11,9 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
-	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -83,7 +83,7 @@ func rememberSummaryReads(ctx context.Context, tctx tools.ToolContext, windows [
 		if err != nil || !open {
 			continue
 		}
-		lines := toolkit.SplitLines(doc.Text)
+		lines := textfile.SplitLines(doc.Text)
 		if window.EndLine != len(lines) || window.Body != hostmarker.FormatNumberedLines(lines, 1) {
 			continue
 		}

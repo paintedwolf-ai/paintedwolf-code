@@ -154,7 +154,10 @@ type Entry struct {
 	Persistable         *bool               `yaml:"persistable"`
 	Completeness        Completeness        `yaml:"completeness"`
 	Requires            []Require           `yaml:"requires,omitempty"`
-	Fields              []Field             `yaml:"fields,omitempty"`
+	// Disambiguates lists columns a reader asks for only when the required
+	// values name more than one record.
+	Disambiguates []Require `yaml:"disambiguates,omitempty"`
+	Fields        []Field   `yaml:"fields,omitempty"`
 	// Reader is none for a relation that no current tool reads. Every entry
 	// states either fields or reader none.
 	Reader Reader `yaml:"reader,omitempty"`
@@ -189,7 +192,7 @@ func Parse(data []byte) (Catalog, error) {
 		}
 	}
 	for _, name := range c.Names() {
-		for _, r := range c.Relations[name].Requires {
+		for _, r := range c.Relations[name].pins() {
 			if _, ok := c.Relations[r.From.Relation]; !ok {
 				return Catalog{}, fmt.Errorf("record relation %s: %s takes values from unknown relation %s", name, r.Column, r.From.Relation)
 			}
@@ -207,6 +210,9 @@ func (c Catalog) Names() []Name {
 	sort.Slice(names, func(i, j int) bool { return names[i] < names[j] })
 	return names
 }
+
+// pins lists every column a read may have to name.
+func (e Entry) pins() []Require { return slices.Concat(e.Requires, e.Disambiguates) }
 
 func (e Entry) validate() error {
 	switch e.Database {
@@ -244,9 +250,9 @@ func (e Entry) validate() error {
 	case e.Evidence.Kind != NoEvidence && (len(e.Evidence.Identity) == 0 || len(e.Evidence.Content) == 0):
 		return errors.New("evidence needs identity and content columns")
 	}
-	for _, r := range e.Requires {
+	for _, r := range e.pins() {
 		if r.Column == "" || r.From.Relation == "" || r.From.Column == "" || r.From.Order == "" {
-			return errors.New("a required column needs a value source with an order")
+			return errors.New("a pinned column needs a value source with an order")
 		}
 	}
 	if e.Reader != "" && e.Reader != ReaderNone {

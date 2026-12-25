@@ -39,6 +39,9 @@ func databaseReviews(tc tools.ToolContext, entry workspace.Entry, broker shell.B
 				return preview, nil, err
 			}
 			bases, err := revisions.DatabaseBases(ctx, tc, entry, preview)
+			if ctx.Err() != nil {
+				return relation.Preview{}, nil, ctx.Err()
+			}
 			if err != nil {
 				reason := "destination_unavailable"
 				switch {
@@ -59,11 +62,12 @@ func databaseReviews(tc tools.ToolContext, entry workspace.Entry, broker shell.B
 
 // PersonDatabaseReviews opens a fresh graph view for a stored intent after
 // the human review surface has verified ownership and resolved current rights.
+// A review compares source alone, so it needs no authority over records.
 func PersonDatabaseReviews(ctx context.Context, tc tools.ToolContext, entry workspace.Entry, revisions native.ExecutionRevisions, snapshot string) (*workspace.Reviews, error) {
 	if revisions.Memory == nil || revisions.Boundary == nil || snapshot == "" || tc.Source.AskMode || tc.Source.ReadOnly {
 		return nil, workspace.ErrUnavailable
 	}
-	broker, err := databaseBroker(ctx, tc, revisions.Boundary, nil, revisions.Memory, tc.Host.Databases, sourceparse.New(), projectpaths.DatabaseBudget{Memory: revisions.Memory}, snapshot, false)
+	broker, err := sourceBroker(ctx, tc, revisions.Boundary, nil, revisions.Memory, tc.Host.Databases, sourceparse.New(), projectpaths.DatabaseBudget{Memory: revisions.Memory}, snapshot, false)
 	if err != nil {
 		return nil, err
 	}

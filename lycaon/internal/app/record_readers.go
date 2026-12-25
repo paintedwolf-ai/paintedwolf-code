@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/processrelations"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -35,8 +36,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// recordReaders answers the coordination, review, overlay, catalog, cost,
-// secret, process, source and Git record relations of one invocation from the owners of
+// recordReaders answers the transcript, coordination, review, overlay, catalog,
+// cost, secret, process, source and Git record relations of one invocation from the owners of
 // that state.
 type recordReaders struct {
 	host      *toolhost.Runtime
@@ -68,6 +69,7 @@ func (b *serveBuilder) wireRecordReaders() {
 	readers := b.recordReaders()
 	b.sessions.Manager.ToolContext.AddRecordReaderBinder(readers.bindCoordination)
 	b.sessions.Manager.ToolContext.AddRecordReaderBinder(readers.bindHost)
+	b.sessions.Manager.ToolContext.AddRecordReaderBinder(readers.bindTranscript)
 	b.sessions.Manager.ToolContext.AddRecordReaderBinder(readers.bindProcesses)
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindSource)
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindGit)
@@ -96,6 +98,14 @@ func (r recordReaders) bindHost(_ context.Context, tctx tools.ToolContext, reade
 			return snapshot, err
 		},
 	})
+}
+
+// bindTranscript attaches the session's messages and recorded results.
+func (r recordReaders) bindTranscript(_ context.Context, tctx tools.ToolContext, readers *recordrelations.Readers) {
+	if r.boards == nil || r.boards.Recall == nil {
+		return
+	}
+	r.boards.Recall.BindRelations(readers, recall.RelationCaller{ProjectID: tctx.Identity.ProjectID, Topology: recordaccess.Topology(tctx)})
 }
 
 // bindProcesses attaches the commands this session started.

@@ -282,7 +282,11 @@ func (p *LocalWorkerPoller) Abort(ctx context.Context, taskID string) error {
 			return err
 		}
 	}
-	if task, found := p.Tasks.Get(taskID); found {
+	task, found, err := p.Tasks.ReadTask(context.WithoutCancel(ctx), taskID)
+	if err != nil {
+		return fmt.Errorf("read worker job %s to release its runtime: %w", taskID, err)
+	}
+	if found {
 		if p.Executor == nil {
 			return fmt.Errorf("worker executor not configured")
 		}
@@ -514,7 +518,11 @@ func (p *LocalWorkerPoller) settleCancellation(ctx context.Context, task *api.Wo
 	}); !won {
 		return
 	}
-	current, ok := p.Tasks.Get(task.ID)
+	current, ok, err := p.Tasks.ReadTask(ctx, task.ID)
+	if err != nil {
+		workerPollerLog.Warn("worker cancellation runtime release deferred", "job_id", task.ID, "error", err)
+		return
+	}
 	if !ok {
 		return
 	}
@@ -535,9 +543,9 @@ func (p *LocalWorkerPoller) claimCancellationSettlement(ctx context.Context, tas
 	if err != nil || won {
 		return won, err
 	}
-	cur, ok := p.Tasks.Get(task.ID)
-	if !ok || cur == nil {
-		return false, nil
+	cur, ok, err := p.Tasks.ReadTask(ctx, task.ID)
+	if err != nil || !ok {
+		return false, err
 	}
 	return cur.Status == api.WorkerStatusRunning && cur.ClaimToken == task.ClaimToken && isJobCancellationRequested(ctx, p.Queue, p.Tasks, task.ID), nil
 }

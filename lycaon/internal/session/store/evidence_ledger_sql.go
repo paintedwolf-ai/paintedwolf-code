@@ -34,11 +34,15 @@ type storedLineRangesPayload struct {
 	UntrustedContent bool              `json:"untrusted_content,omitempty"`
 	ExternalCustody  bool              `json:"external_custody,omitempty"`
 	CustodySeq       int               `json:"custody_seq,omitempty"`
+	MintedWith       string            `json:"minted_with,omitempty"`
+	MintedIn         string            `json:"minted_in,omitempty"`
+	Program          string            `json:"program,omitempty"`
+	RecordedAt       string            `json:"recorded_at,omitempty"`
 }
 
-func marshalEvidenceLineRanges(rec evidence.Record) (string, error) {
+func evidenceLineRanges(rec evidence.Record) storedLineRangesPayload {
 	aux := evidence.CloneRecordForStore(rec)
-	payload := storedLineRangesPayload{
+	return storedLineRangesPayload{
 		Version:          1,
 		SourceDelivery:   rec.SourceDelivery,
 		Ranges:           rec.LineRanges,
@@ -55,25 +59,39 @@ func marshalEvidenceLineRanges(rec evidence.Record) (string, error) {
 		UntrustedContent: aux.UntrustedContent,
 		ExternalCustody:  aux.ExternalCustody,
 		CustodySeq:       aux.CustodySeq,
+		MintedWith:       rec.Origin.Handle,
+		MintedIn:         rec.Origin.SessionID,
+		Program:          rec.Origin.ProgramID,
 	}
-	raw, err := json.Marshal(payload)
+}
+
+func (p storedLineRangesPayload) encode() (string, error) {
+	raw, err := json.Marshal(p)
 	if err != nil {
 		return "", err
 	}
 	return string(raw), nil
 }
 
-func unmarshalEvidenceLineRanges(raw string, rec *evidence.Record) error {
+func decodeEvidenceLineRanges(raw string) (storedLineRangesPayload, error) {
+	var payload storedLineRangesPayload
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return fmt.Errorf("missing evidence record payload")
+		return payload, fmt.Errorf("missing evidence record payload")
 	}
-	var payload storedLineRangesPayload
 	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
-		return err
+		return payload, err
 	}
 	if payload.Version != 1 {
-		return fmt.Errorf("unsupported evidence record payload version %d", payload.Version)
+		return payload, fmt.Errorf("unsupported evidence record payload version %d", payload.Version)
+	}
+	return payload, nil
+}
+
+func unmarshalEvidenceLineRanges(raw string, rec *evidence.Record) error {
+	payload, err := decodeEvidenceLineRanges(raw)
+	if err != nil {
+		return err
 	}
 	rec.LineRanges = payload.Ranges
 	rec.SourceDelivery = payload.SourceDelivery
@@ -92,6 +110,7 @@ func unmarshalEvidenceLineRanges(raw string, rec *evidence.Record) error {
 	rec.Surface = payload.Surface
 	rec.ArtifactID = payload.ArtifactID
 	rec.FrameIndex = payload.FrameIndex
+	rec.Origin = evidence.Origin{Handle: payload.MintedWith, SessionID: payload.MintedIn, ProgramID: payload.Program}
 	return nil
 }
 
@@ -140,6 +159,23 @@ func evidenceOrdinalFromHandle(handle string) int {
 	return ord
 }
 
+// evidenceRecordFromRow restores the columns; line ranges and body are separate.
+func evidenceRecordFromRow(r db.ListEvidenceRecordsRow) evidence.Record {
+	return evidence.Record{
+		Handle:       r.Handle,
+		SupersededBy: r.SupersededBy.String,
+		Kind:         r.Kind,
+		Shape:        r.Shape,
+		Fidelity:     r.Fidelity,
+		SourceTool:   r.SourceTool,
+		Path:         r.Path,
+		RootID:       r.RootID,
+		URL:          r.Url,
+		Truncated:    r.Truncated != 0,
+		Survey:       r.Survey != 0,
+	}
+}
+
 func (ev *sqlEvidence) LoadLedger(ctx context.Context, sessionID string) (evidence.Ledger, error) {
 	return loadLedger(ctx, ev.core, ev.core.queries, sessionID)
 }
@@ -163,19 +199,7 @@ func loadLedger(ctx context.Context, s *sqlCore, q *db.Queries, sessionID string
 	records := make([]evidence.Record, 0, len(rows))
 	var unavailable map[string]struct{}
 	for _, r := range rows {
-		rec := evidence.Record{
-			Handle:       r.Handle,
-			SupersededBy: r.SupersededBy.String,
-			Kind:         r.Kind,
-			Shape:        r.Shape,
-			Fidelity:     r.Fidelity,
-			SourceTool:   r.SourceTool,
-			Path:         r.Path,
-			RootID:       r.RootID,
-			URL:          r.Url,
-			Truncated:    r.Truncated != 0,
-			Survey:       r.Survey != 0,
-		}
+		rec := evidenceRecordFromRow(r)
 		if err := unmarshalEvidenceLineRanges(r.LineRanges, &rec); err != nil {
 			return evidence.Ledger{}, fmt.Errorf("decode line_ranges for %s: %w", rec.Handle, err)
 		}
@@ -217,7 +241,9 @@ func upsertEvidenceRecordSQL(ctx context.Context, s *sqlCore, sessionID string, 
 		}
 		rec.SetCustodySeq(seq)
 	}
-	inserted, err := writeEvidenceRecord(ctx, qtx, s.dataDir, sessionID, projectID, rec)
+	text := screenedEvidenceText(ctx, projectID, sessionID, rec)
+	rec.Path, rec.URL = text.Path, text.URL
+	inserted, err := insertEvidenceRecord(ctx, qtx, s.dataDir, sessionID, projectID, rec, text)
 	if err != nil {
 		return err
 	}

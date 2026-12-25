@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/recall"
@@ -517,7 +518,7 @@ func TestWatchMatchReceiptRecallAfterBlockLeavesPrompt(t *testing.T) {
 	testutil.FailErr(t, "commit", watch.CommitCollectBatch(t.Context(), ws, sessID, batch.DeliveryID))
 
 	delivered := batch.Matches[0]
-	svc := recall.NewService(ws.Database(), dataDir)
+	svc := recall.NewService(ws.Database().(db.ReadHandle), dataDir)
 	res, err := svc.Answer(t.Context(), recall.Request{
 		Query: "handle:" + delivered.ReceiptHandle,
 		Caller: recall.Caller{

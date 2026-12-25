@@ -25,75 +25,6 @@ const (
 	scanUncertain
 )
 
-func (ops guardOps) listSessionMembers(sid int) ([]int, osprocess.SessionListingStatus) {
-	if ops.sessionMembers != nil {
-		return ops.sessionMembers(sid), osprocess.SessionListingComplete
-	}
-	if ops.sessionMembersChecked != nil {
-		return ops.sessionMembersChecked(sid)
-	}
-	return nil, osprocess.SessionListingFailed
-}
-
-func inspectSessionCandidate(
-	pid, sid int,
-	inspect func(int, int) (osprocess.Incarnation, osprocess.SessionInspection),
-	incarnationOf func(int) (osprocess.Incarnation, bool),
-	inSession func(osprocess.Incarnation, int) bool,
-) (osprocess.Incarnation, osprocess.SessionInspection) {
-	if inspect != nil {
-		return inspect(pid, sid)
-	}
-	if incarnationOf == nil {
-		return osprocess.Incarnation{}, osprocess.SessionMemberUncertain
-	}
-	inc, ok := incarnationOf(pid)
-	if !ok {
-		return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
-	}
-	if inSession != nil && !inSession(inc, sid) {
-		return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
-	}
-	return inc, osprocess.SessionMemberVerified
-}
-
-func signalSessionCandidate(
-	inc osprocess.Incarnation,
-	sid int,
-	sig syscall.Signal,
-	signalSessionMember func(osprocess.Incarnation, int, syscall.Signal) error,
-	signalProcess func(osprocess.Incarnation, syscall.Signal) error,
-	inspect func(int, int) (osprocess.Incarnation, osprocess.SessionInspection),
-	inSession func(osprocess.Incarnation, int) bool,
-) error {
-	if signalSessionMember != nil {
-		return signalSessionMember(inc, sid, sig)
-	}
-	if signalProcess == nil {
-		return syscall.ESRCH
-	}
-	if inspect != nil {
-		found, status := inspect(inc.PID, sid)
-		if status == osprocess.SessionMemberUncertain {
-			return syscall.EAGAIN
-		}
-		if status != osprocess.SessionMemberVerified || found != inc {
-			return syscall.ESRCH
-		}
-	} else if inSession != nil && !inSession(inc, sid) {
-		return syscall.ESRCH
-	}
-	return signalProcess(inc, sig)
-}
-
-func (ops guardOps) inspectCandidate(pid, sid int) (osprocess.Incarnation, osprocess.SessionInspection) {
-	return inspectSessionCandidate(pid, sid, ops.inspectSessionMember, ops.incarnationOf, ops.incarnationInSession)
-}
-
-func (ops guardOps) signalMember(inc osprocess.Incarnation, sid int, sig syscall.Signal) error {
-	return signalSessionCandidate(inc, sid, sig, ops.signalSessionMember, ops.signalProcess, ops.inspectSessionMember, ops.incarnationInSession)
-}
-
 // discoverBeforeReap snapshots surviving session members while the exited
 // leader is still unreaped and reserving session leader.PID. Transient listing
 // failures, incomplete listings, and uncertain member inspections are retried
@@ -102,14 +33,14 @@ func (ops guardOps) signalMember(inc osprocess.Incarnation, sid int, sig syscall
 func discoverBeforeReap(leader osprocess.Incarnation, ops guardOps) ([]osprocess.Incarnation, bool) {
 	var discovered []osprocess.Incarnation
 	for pass := range reapedStopMaxPasses {
-		pids, status := ops.listSessionMembers(leader.PID)
+		pids, status := ops.sessionMembers(leader.PID)
 		passComplete := status == osprocess.SessionListingComplete
 		if status != osprocess.SessionListingFailed {
 			for _, pid := range pids {
 				if pid <= 0 || pid == leader.PID {
 					continue
 				}
-				inc, inspection := ops.inspectCandidate(pid, leader.PID)
+				inc, inspection := ops.inspectSessionMember(pid, leader.PID)
 				switch inspection {
 				case osprocess.SessionMemberVerified:
 					discovered = appendIncarnation(discovered, inc)
@@ -122,7 +53,7 @@ func discoverBeforeReap(leader osprocess.Incarnation, ops guardOps) ([]osprocess
 		if passComplete {
 			return discovered, false
 		}
-		if pass+1 < reapedStopMaxPasses && ops.stopPoll != nil {
+		if pass+1 < reapedStopMaxPasses {
 			ops.stopPoll(reapedStopPollStep)
 		}
 	}
@@ -175,7 +106,7 @@ func sweepReapedSession(leader osprocess.Incarnation, members []osprocess.Incarn
 	unresolved := false
 	stopped := make(map[osprocess.Incarnation]bool, len(members))
 
-	if _, ok := aliveWitness(members, ops); ok {
+	if _, ok := aliveWitness(members, ops.incarnationAlive); ok {
 		deadline := ops.now().Add(reapedStopWaitBudget)
 		settled := false
 		hadIncompleteScan := false
@@ -187,7 +118,7 @@ func sweepReapedSession(leader osprocess.Incarnation, members []osprocess.Incarn
 					continue
 				}
 				if !stopped[inc] {
-					err := ops.signalMember(inc, leader.PID, syscall.SIGSTOP)
+					err := ops.signalSessionMember(inc, leader.PID, syscall.SIGSTOP)
 					if err != nil && !errors.Is(err, syscall.ESRCH) {
 						unresolved = true
 						allQuiesced = false
@@ -203,11 +134,11 @@ func sweepReapedSession(leader osprocess.Incarnation, members []osprocess.Incarn
 				}
 			}
 
-			witness, alive := aliveWitness(members, ops)
+			witness, alive := aliveWitness(members, ops.incarnationAlive)
 			if !alive {
 				break
 			}
-			discovered, outcome := scanSessionWithOps(leader.PID, witness, ops)
+			discovered, outcome := scanSession(leader.PID, witness, ops.processTable)
 			var fresh []osprocess.Incarnation
 			for _, inc := range discovered {
 				if !hasIncarnation(members, inc) {
@@ -227,12 +158,12 @@ func sweepReapedSession(leader osprocess.Incarnation, members []osprocess.Incarn
 					settled = true
 				}
 			case scanWitnessLost:
-				if _, stillAlive := aliveWitness(members, ops); stillAlive {
+				if _, stillAlive := aliveWitness(members, ops.incarnationAlive); stillAlive {
 					continue
 				}
 			case scanListFailed, scanUncertain:
 				hadIncompleteScan = true
-				if _, stillAlive := aliveWitness(members, ops); stillAlive {
+				if _, stillAlive := aliveWitness(members, ops.incarnationAlive); stillAlive {
 					continue
 				}
 				unresolved = true
@@ -242,18 +173,18 @@ func sweepReapedSession(leader osprocess.Incarnation, members []osprocess.Incarn
 		if !settled {
 			if hadIncompleteScan {
 				unresolved = true
-			} else if _, alive := aliveWitness(members, ops); alive {
+			} else if _, alive := aliveWitness(members, ops.incarnationAlive); alive {
 				unresolved = true
 			}
 		}
 	}
 
 	for _, inc := range members {
-		err := ops.signalMember(inc, leader.PID, syscall.SIGKILL)
+		err := ops.signalSessionMember(inc, leader.PID, syscall.SIGKILL)
 		if err != nil && !errors.Is(err, syscall.ESRCH) {
 			unresolved = true
 			if stopped[inc] {
-				_ = ops.signalMember(inc, leader.PID, syscall.SIGCONT)
+				_ = ops.signalSessionMember(inc, leader.PID, syscall.SIGCONT)
 			}
 		}
 	}
@@ -276,20 +207,21 @@ func awaitStoppedOrExited(inc osprocess.Incarnation, deadline time.Time, ops gua
 	}
 }
 
-func aliveWitness(members []osprocess.Incarnation, ops guardOps) (osprocess.Incarnation, bool) {
+func aliveWitness(members []osprocess.Incarnation, alive func(osprocess.Incarnation) bool) (osprocess.Incarnation, bool) {
 	for _, inc := range members {
-		if ops.incarnationAlive(inc) {
+		if alive(inc) {
 			return inc, true
 		}
 	}
 	return osprocess.Incarnation{}, false
 }
 
-func scanSessionWithOps(sid int, witness osprocess.Incarnation, ops guardOps) ([]osprocess.Incarnation, sessionScanOutcome) {
-	if !ops.incarnationAlive(witness) {
+// scanSession binds the members of session sid while witness keeps its ID reserved.
+func scanSession(sid int, witness osprocess.Incarnation, table processTable) ([]osprocess.Incarnation, sessionScanOutcome) {
+	if !table.incarnationAlive(witness) {
 		return nil, scanWitnessLost
 	}
-	pids, status := ops.listSessionMembers(sid)
+	pids, status := table.sessionMembers(sid)
 	if status == osprocess.SessionListingFailed {
 		return nil, scanListFailed
 	}
@@ -299,7 +231,7 @@ func scanSessionWithOps(sid int, witness osprocess.Incarnation, ops guardOps) ([
 		if pid <= 0 || pid == sid {
 			continue
 		}
-		inc, inspection := ops.inspectCandidate(pid, sid)
+		inc, inspection := table.inspectSessionMember(pid, sid)
 		switch inspection {
 		case osprocess.SessionMemberVerified:
 			members = appendIncarnation(members, inc)
@@ -308,7 +240,7 @@ func scanSessionWithOps(sid int, witness osprocess.Incarnation, ops guardOps) ([
 			uncertain = true
 		}
 	}
-	if !ops.incarnationAlive(witness) {
+	if !table.incarnationAlive(witness) {
 		return nil, scanWitnessLost
 	}
 	if uncertain {

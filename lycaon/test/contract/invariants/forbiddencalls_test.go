@@ -759,6 +759,16 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			line: 10,
 		},
 		{
+			name: "a test decides alone whether Python is required",
+			rule: "bundled-python-requirement-has-one-reader",
+			files: map[string]string{
+				"lycaon/internal/testutil/bundledpython/bundledpython.go": "package bundledpython\n\nimport \"os\"\n\nfunc Required() bool { return os.Getenv(\"PW_REQUIRE_NATIVE_QUAL\") == \"1\" }\n",
+				"lycaon/internal/app/app_test.go":                         "package app\n\nimport \"os\"\n\nvar other = os.Getenv(\"HOME\")\nvar required = os.Getenv(\"PW_REQUIRE_NATIVE_QUAL\")\n",
+			},
+			file: "internal/app/app_test.go",
+			line: 6,
+		},
+		{
 			name: "context.WithValue value use",
 			rule: "no-context-carried-catalog-or-view",
 			files: map[string]string{

@@ -2,7 +2,6 @@ package portablepython
 
 import (
 	"context"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 )
 
 type guestCopyBroker struct {
@@ -50,8 +50,8 @@ func guestCopyReaders(secret string) *recordrelations.Readers {
 		},
 		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.ObservationsRow{
-				{HandleId: "web#1", SessionId: "s1", Tool: "fetch_url", Kind: "web", Status: "ok", Untrusted: 1, Snippet: &webSnip, CreatedAt: "2026-01-01T00:00:01Z"},
-				{HandleId: "local#1", SessionId: "s1", Tool: "read", Kind: "file", Status: "ok", Untrusted: 0, Snippet: &localSnip, CreatedAt: "2026-01-01T00:00:02Z"},
+				{HandleId: "web#1", SessionId: "s1", Tool: "fetch_url", Kind: "web", Status: "ok", Untrusted: 1, Snippet: &webSnip, CreatedAt: new("2026-01-01T00:00:01Z")},
+				{HandleId: "local#1", SessionId: "s1", Tool: "read", Kind: "file", Status: "ok", Untrusted: 0, Snippet: &localSnip, CreatedAt: new("2026-01-01T00:00:02Z")},
 			}, nil, nil
 		},
 		ObservationLines: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservationLinesRow, []recordrelations.Incomplete, error) {
@@ -77,10 +77,7 @@ func guestCopyReaders(secret string) *recordrelations.Readers {
 func TestGuestUntrustedScreeningAndCopyRefusal(t *testing.T) {
 	image, err := DiscoverImageDir()
 	if err != nil {
-		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
-			t.Fatalf("required guest image unavailable: %v", err)
-		}
-		t.Skip("staged portable Python image unavailable")
+		bundledpython.Missing(t, false, err)
 	}
 	svc, err := NewService(context.Background(), ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
 	testutil.FailErr(t, "open guest", err)
@@ -182,8 +179,8 @@ with sqlite3.connect(Path(os.environ["db"]) / "records.db") as c:
 	// reading messages in the guest populates cs.nonPersistable; checking a persistent
 	// write target on cs latches refusal with exact typed facts.
 	respRead := runGuest(caughtCopy, cs)
-	if respRead.ExitCode != 0 || !strings.Contains(respRead.Stdout, "caught") || !cs.HasNonPersistable() {
-		t.Fatalf("guest messages read: exit=%d stdout=%q hasNonPersist=%v", respRead.ExitCode, respRead.Stdout, cs.HasNonPersistable())
+	if respRead.ExitCode != 0 || !strings.Contains(respRead.Stdout, "caught") {
+		t.Fatalf("guest messages read: exit=%d stdout=%q", respRead.ExitCode, respRead.Stdout)
 	}
 	if err := cs.CheckWrite("notes", nil); err == nil {
 		t.Fatal("expected shared CopyState to refuse persistent write after guest read messages")

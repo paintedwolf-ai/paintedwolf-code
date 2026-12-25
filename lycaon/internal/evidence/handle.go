@@ -169,8 +169,8 @@ func cloneRecord(rec Record) Record {
 		value := *rec.SourceDelivery
 		out.SourceDelivery = &value
 	}
-	if len(rec.pathsTouched) > 0 {
-		out.pathsTouched = append([]string(nil), rec.pathsTouched...)
+	if len(rec.paths.touched) > 0 {
+		out.paths.touched = append([]string(nil), rec.paths.touched...)
 	}
 	if len(rec.urls.touched) > 0 {
 		out.urls.touched = append([]string(nil), rec.urls.touched...)
@@ -200,22 +200,22 @@ func cloneRecord(rec Record) Record {
 			out.grepLines[path] = cloned
 		}
 	}
-	if rec.pathTiers != nil {
-		out.pathTiers = make(map[string]string, len(rec.pathTiers))
-		for path, tier := range rec.pathTiers {
-			out.pathTiers[path] = tier
+	if rec.paths.tiers != nil {
+		out.paths.tiers = make(map[string]string, len(rec.paths.tiers))
+		for path, tier := range rec.paths.tiers {
+			out.paths.tiers[path] = tier
 		}
 	}
-	if rec.rooted.owners != nil {
-		out.rooted.owners = make(map[string]string, len(rec.rooted.owners))
-		for path, rootID := range rec.rooted.owners {
-			out.rooted.owners[path] = rootID
+	if rec.paths.owners != nil {
+		out.paths.owners = make(map[string]string, len(rec.paths.owners))
+		for path, rootID := range rec.paths.owners {
+			out.paths.owners[path] = rootID
 		}
 	}
-	if rec.rooted.display != nil {
-		out.rooted.display = make(map[string]string, len(rec.rooted.display))
-		for path, display := range rec.rooted.display {
-			out.rooted.display[path] = display
+	if rec.paths.display != nil {
+		out.paths.display = make(map[string]string, len(rec.paths.display))
+		for path, display := range rec.paths.display {
+			out.paths.display[path] = display
 		}
 	}
 	return out

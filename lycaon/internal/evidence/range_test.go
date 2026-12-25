@@ -9,7 +9,7 @@ func TestRangeObserved(t *testing.T) {
 	t.Parallel()
 	interval := Record{Path: "a.go", LineRanges: []LineRange{{Start: 20, End: 22}, {Start: 10, End: 12}, {Start: 13, End: 15}, {Start: 14, End: 14}}}
 	numbered := Record{Path: "a.go", Body: []string{"5|five\n6|six\n8|eight"}}
-	grep := Record{grepLines: map[string]map[int]string{"a.go": {3: "c", 4: "d", 7: "g"}}, pathsTouched: []string{"a.go", "b.go"}}
+	grep := Record{grepLines: map[string]map[int]string{"a.go": {3: "c", 4: "d", 7: "g"}}, paths: recordPaths{touched: []string{"a.go", "b.go"}}}
 	cases := []struct {
 		name       string
 		rec        Record

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/linediff"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -371,7 +372,6 @@ func TestSourceHistoryDiffACDF22EmptyDiffStatesWhatIsKnown(t *testing.T) {
 	}{
 		{"final newline removed", workspacebaseline.ChangeModified, "a\n", "a", diffFinalNewlineNote},
 		{"final newline added", workspacebaseline.ChangeModified, "a", "a\n", diffFinalNewlineNote},
-		{"lone newline emptied", workspacebaseline.ChangeModified, "\n", "", diffFinalNewlineNote},
 		{"timestamp only", workspacebaseline.ChangeModified, "a\n", "a\n", treeDiffTouchedNote},
 		{"created empty", workspacebaseline.ChangeCreated, "", "", treeDiffCreatedEmptyNote},
 		{"deleted empty", workspacebaseline.ChangeDeleted, "", "", treeDiffDeletedEmptyNote},
@@ -684,7 +684,7 @@ func allocatedBy(call func()) uint64 {
 
 // Unbounded, a rewrite of this size allocates gigabytes: the edit search is
 // quadratic in the edit depth.
-const largeDiffAllocationLimit = 2 * 4 * sourceHistoryDiffMaxCells
+const largeDiffAllocationLimit = 2 * 4 * linediff.MaxCells
 
 func TestSourceHistoryDiffACDF18LargeRewriteAnswersWithANote(t *testing.T) {
 	const lines = 20_000

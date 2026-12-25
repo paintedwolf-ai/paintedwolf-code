@@ -12,16 +12,6 @@ import (
 func registerWatchAttachments(projects project.Registry) func() {
 	return repochange.SetAttachments(func(ctx context.Context, root string) (bool, error) {
 		list, err := projects.List(ctx)
-		if err != nil {
-			return false, err
-		}
-		for i := range list {
-			for _, attached := range list[i].Roots {
-				if project.SamePath(attached.Path, root) {
-					return true, nil
-				}
-			}
-		}
-		return false, nil
+		return project.HasPath(list, root), err
 	})
 }

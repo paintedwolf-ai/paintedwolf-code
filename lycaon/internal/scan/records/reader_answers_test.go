@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/recordtest"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -57,7 +58,7 @@ func (r runAccounting) PreviewAccounting(ctx context.Context, sessionID string, 
 		return scanrecords.AccountingPreview{}, &toolrejection.ToolReject{Code: policycode.ScanInventoryStale}
 	}
 	kept, withheld := scope.Scans(r.scans)
-	out := scanrecords.AccountingPreview{InventoryRevision: run.Revision, Withheld: withheld, ScopeComplete: !withheld, IsSubtotal: withheld}
+	out := scanrecords.AccountingPreview{InventoryRevision: run.Revision, Withheld: withheld, ScopeComplete: !withheld, IsSubtotal: withheld, Scans: kept}
 	for _, g := range scanfindings.InventoryGroups(scanfindings.InventoryFindings(kept)) {
 		out.Rows = append(out.Rows, scanrecords.AccountingRow{GroupID: g.ID, Status: "unaccounted", Selected: selector.Covers(g)})
 	}
@@ -92,7 +93,13 @@ func answerReaders(prov *scanrecords.Provider, readable scanrecords.Readable) *r
 	prov.BindRoot(readers, scanrecords.RootScope{
 		Readable: readable, ProjectID: "proj-a", RootID: "root-a", RootIncarnation: "inc-1", CanonicalPath: answerRoot, Audience: "coord",
 	}, "sess-1")
-	prov.BindSession(readers, sessionScope(scanrecords.SessionSummaryScope{ProjectID: "proj-a", SessionID: "sess-1", Authorized: true}))
+	prov.BindSession(readers, func(ctx context.Context) (scanrecords.SessionSummaryScope, error) {
+		visible, err := readable(ctx)
+		return scanrecords.SessionSummaryScope{
+			ProjectID: "proj-a", SessionID: "sess-1", Authorized: true,
+			Folders: []scanfindings.InventoryScope{{RootPath: answerRoot, Readable: visible}},
+		}, err
+	})
 	return readers
 }
 
@@ -216,12 +223,12 @@ func TestScanStatusHasNoCountsWithoutResults(t *testing.T) {
 	}{
 		{"pass_id = 'pass-active'", "", true},
 		{"pass_id = 'pass-unstarted'", "", true},
-		{"pass_id = 'pass-failed'", "", false},
-		{"pass_id = 'pass-pruned'", "", false},
+		{"pass_id = 'pass-failed'", "", true},
+		{"pass_id = 'pass-pruned'", "", true},
 		{"pass_id = 'pass-done'", "1", false},
 		{"latest_attempt = 1", "", true},
 	} {
-		got, res, err := runSQLResult(t.Context(), readers, true, "SELECT SUM(open_count) FROM scan_status WHERE "+tc.where)
+		got, res, err := recordtest.Query(t.Context(), readers, true, "SELECT SUM(open_count) FROM scan_status WHERE "+tc.where)
 		testutil.FailErr(t, tc.where, err)
 		if got != tc.want || res.IncompleteEvidence != tc.incomplete {
 			t.Errorf("%s: open findings %q incomplete %v, want %q %v", tc.where, got, res.IncompleteEvidence, tc.want, tc.incomplete)
