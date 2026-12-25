@@ -216,7 +216,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				if parent := root.ToolContext().Invocation; parent.SessionID == origin.SessionID && parent.ToolCallID == origin.ToolCallID && parent.MessageID != "" {
 					origin.MessageID = parent.MessageID
 				}
-				in := shell.Invocation{Origin: origin, Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: execution, CopyState: copyState}
+				in := shell.Invocation{Origin: origin, Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: commandBroker{Broker: broker, paths: paths}, Budget: budget, OperationID: execution, CopyState: copyState}
 				read := func(ctx context.Context, snapshot string) (shell.Broker, error) {
 					if snapshot == execution {
 						return broker, nil

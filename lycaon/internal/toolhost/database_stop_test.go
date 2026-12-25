@@ -305,22 +305,27 @@ func TestRefusedPythonDatabasesNameTheirReason(t *testing.T) {
 	shape := refused(string(shell.ShapeNullableKey), false)
 	shape.RootOutcomes[0].Code = policycode.CommandDatabaseShapeUnsupported
 	for name, tc := range map[string]struct {
-		in    *portablepython.DatabaseSettlement
-		code  policycode.Code
-		flags []string
+		in     *portablepython.DatabaseSettlement
+		code   policycode.Code
+		reason string
+		flags  []string
 	}{
-		"changed by another": {refused("stale_generation", false), policycode.CommandDatabaseStopped, []string{"database_conflict"}},
-		"review open":        {refused(string(shell.ReviewDenied), true), policycode.CommandDatabaseStopped, []string{"database_denied", "database_review"}},
-		"review denied":      {refused(string(shell.ReviewDenied), false), policycode.CommandDatabaseStopped, []string{"database_denied"}},
-		"unsupported shape":  {shape, policycode.CommandDatabaseShapeUnsupported, []string{"database_shape_nullable_key"}},
-		"limit":              {refused(string(shell.BudgetExceeded), false), policycode.CommandDatabaseStopped, []string{"database_limit"}},
-		"recovery":           {refused(string(shell.Recovery), false), policycode.CommandDatabaseStateUnverified, []string{"database_recovery"}},
-		"unfinished program": {&portablepython.DatabaseSettlement{Outcome: portablepython.DatabaseDiscarded, DiscardedStatements: 3}, policycode.CommandDatabaseStopped, []string{"database_discarded"}},
+		"changed by another": {refused("stale_generation", false), policycode.CommandDatabaseStopped, string(shell.Execution), []string{"database_conflict"}},
+		"review open":        {refused(string(shell.ReviewDenied), true), policycode.CommandDatabaseStopped, string(shell.ReviewRequired), nil},
+		"review denied":      {refused(string(shell.ReviewDenied), false), policycode.CommandDatabaseStopped, string(shell.ReviewDenied), nil},
+		"unsupported shape":  {shape, policycode.CommandDatabaseShapeUnsupported, "", []string{"database_shape_nullable_key"}},
+		"limit":              {refused(string(shell.BudgetExceeded), false), policycode.CommandDatabaseStopped, string(shell.BudgetExceeded), nil},
+		"recovery":           {refused(string(shell.Recovery), false), policycode.CommandDatabaseStateUnverified, string(shell.Recovery), nil},
+		"unfinished program": {&portablepython.DatabaseSettlement{Outcome: portablepython.DatabaseDiscarded, DiscardedStatements: 3}, policycode.CommandDatabaseStopped, string(shell.Execution), []string{"database_discarded"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := PythonChangesStop(tc.in, nil)
 			if got == nil || got.Code != tc.code || !got.NoFallback || got.Data["program_completed_effects"] != int64(0) || got.Data["program_effects_final"] != true {
 				t.Fatalf("stop %+v, want %s", got, tc.code)
+			}
+			gotReason, _ := got.Data["database_reason"].(string)
+			if gotReason != tc.reason {
+				t.Errorf("database_reason = %q, want %q", gotReason, tc.reason)
 			}
 			var flags []string
 			for key, value := range got.Data {
@@ -329,7 +334,7 @@ func TestRefusedPythonDatabasesNameTheirReason(t *testing.T) {
 				}
 			}
 			if slices.Sort(flags); !slices.Equal(flags, tc.flags) {
-				t.Errorf("reasons %v, want %v", flags, tc.flags)
+				t.Errorf("flags %v, want %v", flags, tc.flags)
 			}
 			if objects, _ := got.Data["database_objects"].([]string); len(tc.in.RootOutcomes) > 0 && !slices.Equal(objects, []string{"notes"}) {
 				t.Errorf("objects %v", objects)

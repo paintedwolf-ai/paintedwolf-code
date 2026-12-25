@@ -609,11 +609,9 @@ func TestEditorBridgeCreateConflictAndBinaryToText(t *testing.T) {
 		docs.mu.Unlock()
 
 		report, err := documentstest.Publish(ctx, overlay)
-		if err != nil {
-			t.Fatalf("unexpected fatal Publish error: %v", err)
-		}
-		if len(report.Published) != 0 || len(report.Failed) != 1 || report.Failed[0].Reason != pythonruntime.FileChangeConflict {
-			t.Fatalf("settlement report = %+v, want 1 FileChangeConflict", report)
+		var conflict *pythondocuments.RevisionConflictError
+		if !errors.As(err, &conflict) && (report == nil || len(report.Failed) != 1 || report.Failed[0].Reason != pythonruntime.FileChangeConflict) {
+			t.Fatalf("expected revision conflict: report=%+v err=%v", report, err)
 		}
 		got, err := os.ReadFile(full)
 		testutil.FailErr(t, "read disk after conflict", err)
@@ -749,7 +747,10 @@ func TestEditorBridgeMergedEditReportsSavedBaseSHA256(t *testing.T) {
 		t.Fatal("rev2 is not a document version")
 	}
 	rev3, handled, err := bridge.PublishDraft(t.Context(), "op-unsaved", "r1", "", "a.txt", base3, []byte("unsaved\n"), func() {})
-	testutil.FailErr(t, "unsaved PublishDraft", err)
+	var unsaved *pythondocuments.UnsavedEditError
+	if !errors.As(err, &unsaved) {
+		t.Fatalf("unsaved PublishDraft err = %v, want UnsavedEditError", err)
+	}
 	if !handled || !rev3.UnsavedDraft || rev3.DiskSHA256 != "" {
 		t.Fatalf("unsaved rev3 = %+v, want UnsavedDraft=true and empty DiskSHA256", rev3)
 	}

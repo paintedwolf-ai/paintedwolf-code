@@ -96,9 +96,11 @@ func grantDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolConte
 		}
 		consumed := make([]string, 0, len(used))
 		for _, name := range used {
-			if key := keys[name]; key != "" {
-				consumed = append(consumed, key)
+			key := keys[name]
+			if key == "" {
+				return workspace.ErrUnavailable
 			}
+			consumed = append(consumed, key)
 		}
 		if len(consumed) == 0 {
 			consumed = []string{records.Key}

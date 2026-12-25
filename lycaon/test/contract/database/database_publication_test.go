@@ -231,7 +231,7 @@ func TestUnreadDestinationRefusesNoChange(t *testing.T) {
 		tc.Source.EditorDocuments = drafts
 	}
 	const (
-		rename = `sqlite3 "$db/root.db" "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'Changed' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Callee'"`
+		rename = `sqlite3 "$db/root.db" "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT s.snapshot_id,d.id,'Changed',1 FROM definitions d CROSS JOIN snapshot s WHERE d.name='Callee'"`
 		states = `sqlite3 "$db/root.db" "SELECT count(*) FILTER (WHERE state='refused'),count(*) FILTER (WHERE state='ready') FROM catalog.edit_plans"`
 	)
 	callComposedProgram(t, f, rename)

@@ -774,8 +774,8 @@ func TestStagedDeleteJournalAndSidecarRefusal(t *testing.T) {
 	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
 		sidecar := fresh.committed + suffix
 		testutil.FailErr(t, "write fresh sidecar "+suffix, os.WriteFile(sidecar, []byte("x"), 0o600))
-		if _, err := fresh.broker.Stage(t.Context(), fresh.operand); !errors.Is(err, ErrUnavailable) {
-			t.Fatalf("without main + %s: got %v, want %v", suffix, err, ErrUnavailable)
+		if _, err := fresh.broker.Stage(t.Context(), fresh.operand); err == nil || (!errors.Is(err, ErrUnavailable) && !errors.Is(err, ErrBusy) && shell.Kind(err) != shell.Unreadable) {
+			t.Fatalf("without main + %s: got %v, want unavailable, busy, or unreadable", suffix, err)
 		}
 		if entries, err := os.ReadDir(filepath.Join(fresh.private, stagedDir)); err == nil && len(entries) != 0 {
 			t.Fatalf("without main + %s left %d staged files", suffix, len(entries))

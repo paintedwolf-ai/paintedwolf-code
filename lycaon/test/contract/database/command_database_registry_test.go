@@ -422,7 +422,7 @@ func (j *databaseJourney) restrictedPeer(t *testing.T, ctx context.Context, sess
 	testutil.FailErr(t, "submit restricted destination", err)
 	var proposed command.ProgramOutcome
 	testutil.FailErr(t, "restricted request", json.Unmarshal([]byte(raw), &proposed))
-	if proposed.Status == 0 || proposed.CompletedEffects != 1 {
+	if proposed.Status != 0 || proposed.CompletedEffects != 1 {
 		t.Fatalf("request receipt %s", raw)
 	}
 	raw, err = f.Call(t, ctx, `sqlite3 "$db/peer.db" "SELECT state,reason,changed_files,(SELECT count(*) FROM catalog.edit_hunks) FROM catalog.edit_plans"`)

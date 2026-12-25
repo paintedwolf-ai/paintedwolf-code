@@ -144,9 +144,9 @@ func (w reviewWorld) decide(t *testing.T, around func(workspace.Publish) workspa
 }
 
 const (
-	renameRequest  = "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'NEW' FROM definitions d CROSS JOIN snapshot s WHERE d.name='OLD'"
+	renameRequest  = "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT s.snapshot_id,d.id,'NEW',1 FROM definitions d CROSS JOIN snapshot s WHERE d.name='OLD'"
 	reviewedSource = "package src\nfunc Caller(){ Callee() }\nfunc Callee(){}\n"
-	retargetCall   = "INSERT INTO retarget_requests(snapshot_id,site_id,expected_callee_id,replacement_id) SELECT s.snapshot_id,c.site_id,c.callee_id,d.id FROM calls c CROSS JOIN snapshot s CROSS JOIN definitions d WHERE d.name='Other'"
+	retargetCall   = "INSERT INTO retarget_requests(snapshot_id,site_id,expected_callee_id,replacement_id,preview) SELECT s.snapshot_id,c.site_id,c.callee_id,d.id,1 FROM calls c CROSS JOIN snapshot s CROSS JOIN definitions d WHERE d.name='Other'"
 )
 
 // renaming selects the definition by its name, as a request usually does.
@@ -164,7 +164,7 @@ func renamingID(name, next string) func(*testing.T, reviewWorld) string {
 		if id == "" {
 			t.Fatalf("no definition %s: %+v", name, found.Refusal)
 		}
-		return "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT snapshot_id,'" + id + "','" + next + "' FROM snapshot"
+		return "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT snapshot_id,'" + id + "','" + next + "',1 FROM snapshot"
 	}
 }
 
