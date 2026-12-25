@@ -359,13 +359,15 @@ time.sleep(30)
 
 	t.Run("guard", func(t *testing.T) {
 		dir := t.TempDir()
+		script := filepath.Join(dir, "member.py")
+		testutil.FailErr(t, "write setsid helper", os.WriteFile(script, []byte(setsidMember), 0o600))
 		bystander := startBystander(t)
 		raw, err := newRunGuard(ProcessPriorityNormal)
 		testutil.FailErr(t, "newRunGuard", err)
 		guard := raw.(*unixGuard)
 		cmd := exec.CommandContext(context.WithoutCancel(t.Context()), "sh", "-c",
-			fmt.Sprintf("%s -c %s %s </dev/null >/dev/null 2>&1 & exit 0",
-				strconv.Quote(python), strconv.Quote(setsidMember), strconv.Quote(dir)))
+			fmt.Sprintf("%s %s %s </dev/null >/dev/null 2>&1 & exit 0",
+				strconv.Quote(python), strconv.Quote(script), strconv.Quote(dir)))
 		guard.configure(cmd)
 		testutil.FailErr(t, "start leader", cmd.Start())
 		testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd, nil))
@@ -407,10 +409,12 @@ time.sleep(30)
 
 	t.Run("companion", func(t *testing.T) {
 		dir := t.TempDir()
+		script := filepath.Join(dir, "member.py")
+		testutil.FailErr(t, "write setsid helper", os.WriteFile(script, []byte(setsidMember), 0o600))
 		bystander := startBystander(t)
 		cmd := exec.CommandContext(context.WithoutCancel(t.Context()), "sh", "-c",
-			fmt.Sprintf("%s -c %s %s </dev/null >/dev/null 2>&1 & exit 0",
-				strconv.Quote(python), strconv.Quote(setsidMember), strconv.Quote(dir)))
+			fmt.Sprintf("%s %s %s </dev/null >/dev/null 2>&1 & exit 0",
+				strconv.Quote(python), strconv.Quote(script), strconv.Quote(dir)))
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 		testutil.FailErr(t, "start leader", cmd.Start())
 		leaderInc, ok := osprocess.IncarnationOf(cmd.Process.Pid)
