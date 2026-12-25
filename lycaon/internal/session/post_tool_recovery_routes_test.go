@@ -481,3 +481,57 @@ func TestOwnSocketRawPathRefusalRendersReferenceWithoutReview(t *testing.T) {
 		t.Fatalf("other-chat socket refusal did not route to socket review:\n%s", otherOut)
 	}
 }
+
+// One call can carry answered paths, a refusal nobody was asked about and a
+// pending snapshot. Each reaches the agent, and an answered path is never
+// offered as a request again.
+func TestAnsweredPathsReachTheAgentBesideItsOtherObservations(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(t.TempDir(), "config"))
+	mgr := newPostToolGuidanceManager(t)
+	write := confine.SandboxRefusal{Operation: "file-write-create", Target: "/outside/output", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot}
+	read := confine.SandboxRefusal{Operation: "file-read-data", Target: "/protected/input", Grant: "/protected/input", Layer: confine.FloorReadKeyMaterial, Recovery: confine.RecoverReadPath}
+	socket := confine.SandboxRefusal{Operation: "network-outbound", Target: "/tmp/service.sock", Grant: "/tmp/service.sock", Recovery: confine.RecoverSocketPath}
+	answer := func(refusal confine.SandboxRefusal, answer confine.AccessReviewAnswer, direction string) confine.AccessReview {
+		return confine.AccessReview{Access: refusal.ReviewAccess(), Path: refusal.ReviewPath(), Answer: answer, Guidance: direction}
+	}
+	for _, tc := range []struct {
+		name    string
+		reviews []confine.AccessReview
+		code    policycode.Code
+		text    []string
+	}{
+		{"approved write and read", []confine.AccessReview{answer(write, confine.AccessApproved, ""), answer(read, confine.AccessApproved, "")},
+			policycode.SandboxAccessApproved, []string{write.ReviewPath(), read.ReviewPath(), "Try the remaining work again"}},
+		{"approved write, declined read", []confine.AccessReview{answer(write, confine.AccessApproved, ""), answer(read, confine.AccessDeclined, "")},
+			policycode.SandboxAccessApproved, []string{"Reads of " + read.ReviewPath() + " were declined"}},
+		{"declined with direction", []confine.AccessReview{answer(write, confine.AccessDeclined, "Use the project folder."), answer(read, confine.AccessDeclined, "")},
+			policycode.SandboxAccessDeclined, []string{write.ReviewPath(), read.ReviewPath(), "Use the project folder."}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raised := guidance.ToolResultFacts{}.WithFeedback(policycode.SnapshotPending, map[string]any{
+				"snapshot_env_var": "APP_SNAPSHOT", "snapshot_path": "/scratch/snapshot.png", "snapshot_file_present": false,
+			}, nil)
+			raised.Confine = confine.Observation{
+				Applied: true, FailedStages: []string{"build"}, Reviews: tc.reviews,
+				Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{write, read, socket}},
+			}
+			out, facts := mgr.ToolPolicy.AfterTool(toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"})),
+				&api.Session{ID: t.Name()}, "command", map[string]any{}, "{}", 1, raised)
+			for _, code := range []policycode.Code{tc.code, policycode.SandboxTrySocketPath, policycode.SnapshotPending} {
+				if !facts.HasCode(code) {
+					t.Errorf("the result lost %s: %s", code, out)
+				}
+			}
+			for _, field := range []string{"capability_request.write_root", "capability_request.read_path"} {
+				if strings.Contains(out, field) {
+					t.Errorf("an answered path is requested again through %s: %s", field, out)
+				}
+			}
+			for _, want := range tc.text {
+				if !strings.Contains(out, want) {
+					t.Errorf("the result lost %q: %s", want, out)
+				}
+			}
+		})
+	}
+}
