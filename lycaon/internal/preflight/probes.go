@@ -266,6 +266,40 @@ func (commandPathProbe) Run(_ context.Context, env Env) Result {
 }
 
 // ---------------------------------------------------------------------------
+// startup_recovery
+// ---------------------------------------------------------------------------
+
+type recoveryProbe struct{}
+
+func (recoveryProbe) ID() string { return "startup_recovery" }
+
+func (recoveryProbe) Run(_ context.Context, env Env) Result {
+	if env.UnsettledRecovery == nil {
+		return Result{Status: StatusOK}
+	}
+	left := env.UnsettledRecovery()
+	detail := make(map[string]string)
+	nameSome(detail, "items", left.Items)
+	nameSome(detail, "recoveries", left.Recoveries)
+	if len(detail) == 0 {
+		return Result{Status: StatusOK}
+	}
+	return Result{Status: StatusDegraded, Code: CodeRecoveryUnsettled, Detail: detail}
+}
+
+// nameSome puts the first names under key and the number of the others under more_<key>.
+func nameSome(detail map[string]string, key string, names []string) {
+	const shown = 5
+	if len(names) == 0 {
+		return
+	}
+	detail[key] = strings.Join(names[:min(shown, len(names))], ", ")
+	if more := len(names) - shown; more > 0 {
+		detail["more_"+key] = strconv.Itoa(more)
+	}
+}
+
+// ---------------------------------------------------------------------------
 // git_engine
 // ---------------------------------------------------------------------------
 

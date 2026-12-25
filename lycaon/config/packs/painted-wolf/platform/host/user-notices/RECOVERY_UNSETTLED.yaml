@@ -1,0 +1,32 @@
+surfaces: [preflight]
+notification: { tier: non_catastrophic, scope: app }
+title: Some earlier work could not be recovered
+message: >-
+  {% if items -%}
+  The app started without settling these from the last run:
+  {{ items }}{% if more_items %}, and {{ more_items }} more{% endif %}.
+  {%- endif %}
+  {%- if recoveries %}{% if items %} {% endif -%}
+  These startup recoveries did not finish:
+  {{ recoveries }}{% if more_recoveries %}, and {{ more_recoveries }} more{% endif %}.
+  {%- endif %}
+suggested_action: >-
+  Reopen the app to try them again. If this message stays, open diagnostics and
+  save a diagnostics bundle.
+context_schema:
+  optional:
+    - items
+    - more_items
+    - recoveries
+    - more_recoveries
+scenarios:
+  - id: items
+    vars: { items: "chat 8f14e45f-ceea-467f-a9f8-3b1c9d2e7a60" }
+  - id: many_items
+    vars: { items: "chat 1, chat 2, chat 3, chat 4, watch 5", more_items: "3" }
+  - id: recoveries
+    vars: { recoveries: "session turns" }
+  - id: both
+    vars:
+      items: "file change 8f14e45f-ceea-467f-a9f8-3b1c9d2e7a60"
+      recoveries: "session turns, worker views"

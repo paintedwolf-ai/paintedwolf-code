@@ -1,8 +1,12 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // startRecovered builds the app and runs both recovery phases.
@@ -144,6 +149,16 @@ func TestDamagedRecordsLeaveTheAppStarting(t *testing.T) {
 		if outcome.Degraded() || outcome.Skipped() {
 			t.Errorf("%s ended for one damaged record: %v, blocked by %v", outcome.Name, outcome.Err, outcome.Blocked)
 		}
+	}
+	response := httptest.NewRecorder()
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/preflight", http.NoBody)
+	request.Header.Set("Authorization", "Bearer test-token")
+	app.Server.ServeHTTP(response, request)
+	var told api.PreflightReport
+	testutil.FailErr(t, "read the startup checks", json.Unmarshal(response.Body.Bytes(), &told))
+	i := slices.IndexFunc(told.Probes, func(p api.PreflightProbe) bool { return p.ID == "startup_recovery" })
+	if i < 0 || told.Probes[i].Status != "degraded" || !strings.Contains(told.Probes[i].Message, left[0].Items[0].ID) {
+		t.Errorf("startup checks = %+v, want the items that were left named", told.Probes)
 	}
 	var status string
 	testutil.FailErr(t, "read the busy chat", app.resources.db.QueryRowContext(t.Context(), `SELECT status FROM sessions WHERE id = ?`, busyChat).Scan(&status))

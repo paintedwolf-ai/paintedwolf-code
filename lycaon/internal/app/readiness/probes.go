@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/configdir"
@@ -27,13 +28,15 @@ type Probes struct {
 	service *llm.Service
 	decider decide.Decider
 	path    userpath.Snapshot
+	left    func() []bootrecovery.Outcome
 }
 
 // runningNix reports the running Nix package generation, if any.
 var runningNix = nixgeneration.Running
 
-func New(service *llm.Service, decider decide.Decider, path userpath.Snapshot) *Probes {
-	return &Probes{service: service, decider: decider, path: path}
+// New reads the recoveries that stayed unsettled from left.
+func New(service *llm.Service, decider decide.Decider, path userpath.Snapshot, left func() []bootrecovery.Outcome) *Probes {
+	return &Probes{service: service, decider: decider, path: path, left: left}
 }
 
 func (b *Probes) Environment() preflight.Env {
@@ -58,7 +61,21 @@ func (b *Probes) Environment() preflight.Env {
 	env.LiteSlotUnavailable = b.utility
 	env.UserPathSource = b.path.Source()
 	env.UserPathFailure = b.path.Failure()
+	env.UnsettledRecovery = b.unsettled
 	return env
+}
+
+func (b *Probes) unsettled() preflight.Unsettled {
+	var left preflight.Unsettled
+	for _, outcome := range b.left() {
+		for _, item := range outcome.Items {
+			left.Items = append(left.Items, strings.ReplaceAll(string(item.Kind), "_", " ")+" "+item.ID)
+		}
+		if outcome.Degraded() || outcome.Skipped() {
+			left.Recoveries = append(left.Recoveries, strings.ReplaceAll(outcome.Name, "-", " "))
+		}
+	}
+	return left
 }
 
 // decision reports the engine's own status: the client

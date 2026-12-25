@@ -50,6 +50,27 @@ func TestCommandPathProbe(t *testing.T) {
 	}
 }
 
+func TestRecoveryProbeNamesWhatWasLeft(t *testing.T) {
+	seven := []string{"a", "b", "c", "d", "e", "f", "g"}
+	for name, tc := range map[string]struct {
+		left Unsettled
+		want map[string]string
+	}{
+		"nothing left":     {},
+		"a few items":      {Unsettled{Items: seven[:2]}, map[string]string{"items": "a, b"}},
+		"exactly shown":    {Unsettled{Items: seven[:5]}, map[string]string{"items": "a, b, c, d, e"}},
+		"more than shown":  {Unsettled{Items: seven}, map[string]string{"items": "a, b, c, d, e", "more_items": "2"}},
+		"a whole recovery": {Unsettled{Recoveries: seven[:1]}, map[string]string{"recoveries": "a"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := run(t, recoveryProbe{}, Env{UnsettledRecovery: func() Unsettled { return tc.left }})
+			if (got.Status == StatusOK) != (tc.want == nil) || !maps.Equal(got.Detail, tc.want) {
+				t.Errorf("result = %+v, want detail %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestOSVersionProbe(t *testing.T) {
 	cases := []struct {
 		name     string

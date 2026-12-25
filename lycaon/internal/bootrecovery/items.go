@@ -22,6 +22,7 @@ const (
 	ItemRewind         ItemKind = "rewind"
 	ItemWorker         ItemKind = "worker"
 	ItemWorkflow       ItemKind = "workflow"
+	ItemWait           ItemKind = "wait"
 	ItemWatch          ItemKind = "watch"
 	ItemExtension      ItemKind = "extension"
 )

@@ -51,6 +51,7 @@ const (
 	CodeNoProviderConfigured      = "NO_PROVIDER_CONFIGURED"
 	CodeLiteUnavailable           = "LITE_UNAVAILABLE"
 	CodeCommandPathLimited        = "COMMAND_PATH_LIMITED"
+	CodeRecoveryUnsettled         = "RECOVERY_UNSETTLED"
 )
 
 // ProbeLiteSlot is the wire id for observed lite-slot liveness.
@@ -137,7 +138,12 @@ type Env struct {
 	CheckBrowser func(context.Context) (BrowserReason, error)
 	// CheckDecisionEngine reports why the decision engine cannot answer, or "" when it can.
 	CheckDecisionEngine func(context.Context) DecisionReason
+	// UnsettledRecovery reports what startup recovery left as it was.
+	UnsettledRecovery func() Unsettled
 }
+
+// Unsettled names the items startup recovery left, and the recoveries that did not finish.
+type Unsettled struct{ Items, Recoveries []string }
 
 // Registry holds the probes in wire order.
 type Registry struct{ probes []Probe }
@@ -183,6 +189,7 @@ func Default() *Registry {
 		configDirProbe{},
 		diskSpaceProbe{},
 		commandPathProbe{},
+		recoveryProbe{},
 		gitEngineProbe{},
 		scannerEngineProbe{},
 		browserEngineProbe{},
