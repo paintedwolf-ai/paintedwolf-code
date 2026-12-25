@@ -1,6 +1,7 @@
 package command_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,7 +9,12 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
@@ -103,28 +109,147 @@ func TestReceiptStatesWhichStatementsBegan(t *testing.T) {
 		"{ echo one; } & wait; (exit 0; echo two)": {
 			"echo one": reached, "wait": reached, "(exit 0; echo two)": reached, "exit 0": reached, "echo two": notStarted,
 		},
+		"trap 'echo one' EXIT; echo two": {
+			"trap 'echo one' EXIT": reached, "echo one": reached, "echo two": reached,
+		},
+		"eval 'echo one'; exit 3; echo two": {
+			"eval 'echo one'": reached, "exit 3": reached, "echo two": notStarted,
+		},
+		"echo ${missing?}; echo two": {
+			"echo ${missing?}": reached, "echo two": notStarted,
+		},
 	} {
 		t.Run(source, func(t *testing.T) {
 			f := newProgramFixture(t)
 			raw, err := f.call(t, t.Context(), source)
 			testutil.FailErr(t, "call", err)
-			rows, err := f.Database.QueryContext(t.Context(), "SELECT start_byte, end_byte, state FROM invocation_program_nodes WHERE program_id=?", decodeOutcome(t, raw).ProgramID)
-			testutil.FailErr(t, "read the statements", err)
-			defer func() { _ = rows.Close() }()
-			got := map[string]string{}
-			for rows.Next() {
-				var start, end int
-				var state string
-				testutil.FailErr(t, "read a statement", rows.Scan(&start, &end, &state))
-				got[strings.TrimRight(source[start:end], "; &")] = state
-			}
-			testutil.FailErr(t, "read every statement", rows.Err())
+			got := storedStates(t, f.Database, decodeOutcome(t, raw).ProgramID, source)
 			for text, state := range want {
 				if got[text] != state {
 					t.Errorf("%q is %q, want %q (all: %v)", text, got[text], state, got)
 				}
 			}
 		})
+	}
+}
+
+// TestCommandsRunWhereverAWordExpands puts one command at each place whose
+// words the shell expands. The program succeeds, and its receipt has the
+// command among the statements it reached.
+func TestCommandsRunWhereverAWordExpands(t *testing.T) {
+	const inner = "echo 1"
+	for _, form := range []string{
+		"echo $(@)", "echo \"$(@)\"", "echo `@`", "echo {$(@),2}", "$(@ >&2)", "cat <<< $(@)", "cat <<END\n$(@)\nEND",
+		"cat < <(@)", "x=$(@)", "x+=$(@)", "x=$(@) true", "x=($(@) 2)", "x=(1 2); x[$(@)]=3",
+		"export x=$(@)", "export \"x$(@)=2\"",
+		"[[ -n $(@) ]]", "[[ $(@) == 1 ]]", "[[ 1 == $(@) ]]", "[[ 1 =~ $(@) ]]", "[[ $(@) -eq 1 ]]", "[[ ! ( -z $(@) ) ]]",
+		"[[ -z 1 || -n $(@) ]]", "[[ \"$(@)\" == 1 ]] && true", "if [[ -n $(@) ]]; then true; fi",
+		"(( $(@) ))", "(( x = $(@) + 1 ))", "echo $(( $(@) + 1 ))", "echo $(( -$(@) ))", "echo $(( 1 ? $(@) : 2 ))",
+		"echo ${x:-$(@)}", "x=1; echo ${x:+$(@)}", "x=1; echo ${x#$(@)}", "x=1; echo ${x/$(@)/2}", "x=1; echo ${x/1/$(@)}",
+		"x=12; echo ${x:$(@)}", "x=12; echo ${x:0:$(@)}", "x=(1 2); echo ${x[$(@)]}", "x=(1 2); echo ${#x[$(@)]}",
+		"for x in $(@); do true; done", "for x in 1; do echo $(@); done", "case $(@) in 1) true;; esac", "case 1 in $(@)) true;; esac",
+		"x=1; while [[ $x == $(@) ]]; do x=2; done", "until [[ -n $(@) ]]; do true; done", "if true; then echo $(@); fi",
+		"if false; then true; elif [[ -n $(@) ]]; then true; fi", "{ echo $(@); }", "( echo $(@) )", "true && echo $(@)", "echo $(@) | cat",
+		"time echo $(@)", "! [[ -z $(@) ]]", "f() { echo $(@); }; f", "trap 'echo $(@)' EXIT", "echo $(echo $(@))", "eval 'echo $(@)'", "eval '[[ -n $(@) ]]'",
+		"echo $(@) & wait", "[[ -n $(@) ]] & wait",
+	} {
+		t.Run(form, func(t *testing.T) {
+			f := newLoopFixture(t)
+			source := strings.ReplaceAll(form, "@", inner)
+			raw, err := f.call(t, t.Context(), source)
+			testutil.FailErr(t, "call", err)
+			out := decodeOutcome(t, raw)
+			if out.Refusal != nil || out.Status != 0 {
+				t.Fatalf("the program did not succeed: %s", raw)
+			}
+			var reached int
+			testutil.FailErr(t, "read the statements", f.Database.QueryRowContext(t.Context(),
+				"SELECT COUNT(*) FROM invocation_program_nodes WHERE program_id=? AND state='reached'", out.ProgramID).Scan(&reached))
+			if reached < 2 {
+				t.Errorf("%d statements reached, want the program's own and the command inside it: %s", reached, raw)
+			}
+		})
+	}
+}
+
+func storedStates(t *testing.T, database *db.Store, programID, source string) map[string]string {
+	t.Helper()
+	rows, err := database.QueryContext(t.Context(), "SELECT start_byte, end_byte, state FROM invocation_program_nodes WHERE program_id=?", programID)
+	testutil.FailErr(t, "read the statements", err)
+	defer func() { _ = rows.Close() }()
+	states := map[string]string{}
+	for rows.Next() {
+		var start, end int
+		var state string
+		testutil.FailErr(t, "read a statement", rows.Scan(&start, &end, &state))
+		states[strings.TrimRight(source[start:end], "; &")] = state
+	}
+	testutil.FailErr(t, "read every statement", rows.Err())
+	return states
+}
+
+// refusedOutput refuses every file, when it is checked or when it is opened.
+type refusedOutput struct{ atCheck bool }
+
+func (refusedOutput) refusal() error {
+	return toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"reason": "refused_file"})
+}
+
+func (o refusedOutput) CheckOutput(context.Context, commandprogram.OutputDestination) error {
+	if o.atCheck {
+		return o.refusal()
+	}
+	return nil
+}
+
+func (o refusedOutput) Open(context.Context, commandprogram.OutputDestination) (commandprogram.StagedOutput, error) {
+	return nil, o.refusal()
+}
+
+// TestRefusalAndReceiptAgreeOnARefusedFile covers what a group's refused file
+// keeps from starting, for every way its first statement can run: the refusal
+// and the receipt say the same of each statement.
+func TestRefusalAndReceiptAgreeOnARefusedFile(t *testing.T) {
+	for _, tc := range []struct {
+		group, first      string
+		count             int
+		began, notStarted []string
+	}{
+		{"{ echo one; echo two; }", "echo one", 3, nil, []string{"echo one", "echo two"}},
+		{"{ head -n 1; echo two; }", "head -n 1", 3, nil, []string{"head -n 1", "echo two"}},
+		{"{ x=1; echo two; }", "x=1", 3, nil, []string{"x=1", "echo two"}},
+		{"{ { echo one; }; echo two; }", "{ echo one; }", 3, nil, []string{"{ echo one; }", "echo one", "echo two"}},
+		{"{ echo $(echo one); echo two; }", "echo two", 2, []string{"echo $(echo one)", "$(echo one)", "echo one"}, []string{"echo two"}},
+		{"for n in 1 2; do echo $n; echo two; done", "echo $n", 3, nil, []string{"echo $n", "echo two"}},
+	} {
+		for name, output := range map[string]refusedOutput{"checked": {atCheck: true}, "opened": {}} {
+			t.Run(name+" "+tc.group, func(t *testing.T) {
+				f := &programFixture{programtest.New(t, programtest.Options{
+					Natives: func(string) map[string]command.NativeOperation {
+						return map[string]command.NativeOperation{"head": firstLineOperation()}
+					},
+					Publication: func(string) commandprogram.OutputPublication { return output },
+				})}
+				source := "true; " + tc.group + " > new.txt; pwd"
+				raw, err := f.call(t, t.Context(), source)
+				testutil.FailErr(t, "call", err)
+				out := decodeOutcome(t, raw)
+				if out.Refusal == nil {
+					t.Fatalf("no refusal: %s", raw)
+				}
+				if first, count := out.Refusal.Details["program_unstarted_first"], out.Refusal.Details["program_unstarted"]; first != tc.first || fmt.Sprint(count) != fmt.Sprint(tc.count) {
+					t.Errorf("the refusal names %v first of %v, want %q of %d", first, count, tc.first, tc.count)
+				}
+				got := storedStates(t, f.Database, out.ProgramID, source)
+				for state, texts := range map[string][]string{"reached": append([]string{tc.group + " > new.txt", "> new.txt"}, tc.began...), "not_started": tc.notStarted} {
+					for _, text := range texts {
+						if got[text] != state {
+							t.Errorf("%q is %q, want %q (all: %v)", text, got[text], state, got)
+						}
+					}
+				}
+			})
+		}
 	}
 }
 

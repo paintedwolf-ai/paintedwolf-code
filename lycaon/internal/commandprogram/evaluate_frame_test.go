@@ -3,6 +3,7 @@ package commandprogram
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -52,7 +53,7 @@ type capturedSettlementRecorder struct {
 	settlements       int
 }
 
-func (r *capturedSettlementRecorder) BeginStatement(context.Context, commandsurface.NodeID) error {
+func (r *capturedSettlementRecorder) ReachNode(context.Context, commandsurface.NodeID) error {
 	return nil
 }
 func (r *capturedSettlementRecorder) BeginExecution(ctx context.Context, invocation toolcontract.OperationInvocation, _ string) error {
@@ -89,5 +90,45 @@ func TestRecordedSettlementKeepsAdmissionMetadataAfterCancellation(t *testing.T)
 	child.close(t.Context())
 	if recorder.settlements != 1 || recorder.admitted.Err() == nil || recorder.settled == nil || recorder.settled.Err() != nil || recorder.settled.Done() != nil || recorder.settled.Value(operationKey{}) != "admitted-operation" {
 		t.Fatalf("settlement lost captured context or once-only physical completion: settlements=%d admitted=%v settled=%v", recorder.settlements, recorder.admitted, recorder.settled)
+	}
+}
+
+// substitutionRefuser fails to record substitutions.
+type substitutionRefuser struct {
+	*unitRecorder
+	err error
+}
+
+func (r *substitutionRefuser) BeginExecution(_ context.Context, _ toolcontract.OperationInvocation, command string) error {
+	if command == "$()" {
+		return r.err
+	}
+	return nil
+}
+
+// TestUnrecordedSubstitutionEndsTheProgram holds wherever a substitution can
+// stand: what the host could not begin has no status a program could act on.
+func TestUnrecordedSubstitutionEndsTheProgram(t *testing.T) {
+	t.Parallel()
+	for _, form := range []string{
+		"echo @", "x=@", "x=(@)", "export x=@", "cat <<< @", "(( @ ))", "echo $(( @ ))", "echo ${x:-@}", "echo {@,b}",
+		"[[ -n @ ]]", "[[ a == @ ]]", "[[ a =~ @ ]]", "[[ ! ( 1 -eq @ ) ]]", "[[ -f @ ]]", "[[ a || @ ]]; [[ -z a || -n @ ]]",
+		"for x in @; do echo; done", "case @ in a) ;; esac", "case a in @) ;; esac", "if [[ -n @ ]]; then echo; fi",
+		"( [[ -n @ ]] )", "f() { [[ -n @ ]]; }; f", "eval '[[ -n @ ]]'", "echo $([[ -n @ ]])",
+	} {
+		t.Run(form, func(t *testing.T) {
+			t.Parallel()
+			f := newEvalFixture(t)
+			unrecorded := errors.New("not recorded")
+			program := strings.ReplaceAll(form, "@", "$(echo a)") + " || rm one; rm two"
+			f.ports.Executions = &substitutionRefuser{unitRecorder: newUnitRecorder(program), err: unrecorded}
+			_, err := f.run(t, t.Context(), program)
+			if !errors.Is(err, unrecorded) {
+				t.Errorf("the program ended with %v, want the recording error", err)
+			}
+			if calls := f.log.argv(); len(calls) != 0 {
+				t.Errorf("it went on to run %q", calls)
+			}
+		})
 	}
 }

@@ -160,54 +160,23 @@ func preflight(list []commandsurface.Statement, ports EvaluationPorts) error {
 			err = &EvaluationRefusal{SourceUnitID: ports.Invocation.SourceUnitID, Code: policycode.CommandSyntaxUnsupported, Node: loc, Expected: expected}
 		}
 	}
-	var statements func([]commandsurface.Statement)
-	var words func([]commandsurface.DeferredWord)
-	var parts func([]commandsurface.WordNode)
-	parts = func(items []commandsurface.WordNode) {
-		for _, part := range items {
-			switch p := part.(type) {
-			case commandsurface.DoubleQuotedPart:
-				parts(p.Parts)
-			case commandsurface.SubstitutionPart:
-				statements(p.Statements)
-			case commandsurface.ParameterPart:
-				words(p.Words())
-			case commandsurface.ArithmeticPart:
-				words(p.Words())
-			case commandsurface.BracePart:
-				words(p.Alternatives)
+	commandsurface.WalkPlan(list, commandsurface.PlanVisitor{
+		Statement: func(s commandsurface.Statement) {
+			if s.Background && ports.Supervision == nil {
+				refuse(s.SyntaxLocation, "trailing & with host job supervision")
 			}
-		}
-	}
-	words = func(items []commandsurface.DeferredWord) {
-		for _, w := range items {
-			parts(w.Parts)
-		}
-	}
-	var test func(commandsurface.TestNode)
-	test = func(n commandsurface.TestNode) {
-		switch t := n.(type) {
-		case commandsurface.TestWord:
-			words([]commandsurface.DeferredWord{t.Word})
-		case commandsurface.UnaryPredicate:
-			test(t.Operand)
-		case commandsurface.BinaryPredicate:
-			test(t.Left)
-			test(t.Right)
-		case commandsurface.GroupedPredicate:
-			test(t.Expression)
-		}
-	}
-	var statement func(commandsurface.Statement)
-	statement = func(s commandsurface.Statement) {
-		if s.Background && ports.Supervision == nil {
-			refuse(s.SyntaxLocation, "trailing & with host job supervision")
-		}
-		for _, r := range s.Redirects {
-			words([]commandsurface.DeferredWord{r.Target})
-			if r.HereDocument != nil {
-				words([]commandsurface.DeferredWord{*r.HereDocument})
+			switch c := s.Command.(type) {
+			case commandsurface.SimpleCommand:
+				if len(c.Words) > 0 && staticWord(c.Words[0]) == "source" && ports.Sources == nil {
+					refuse(c.SyntaxLocation, "source -- PATH with a source capture owner")
+				}
+			case commandsurface.FunctionDeclaration:
+				if controlBuiltin(c.Name) || c.Name == "source" {
+					refuse(c.SyntaxLocation, "NAME() { ...; } with a non-reserved name")
+				}
 			}
+		},
+		Redirect: func(r commandsurface.ProgramRedirect) {
 			switch r.Operator {
 			case "<":
 				if ports.Input == nil || r.Descriptor == 1 || r.Descriptor == 2 {
@@ -218,68 +187,8 @@ func preflight(list []commandsurface.Statement, ports EvaluationPorts) error {
 					refuse(r.SyntaxLocation, "output redirection with a publication owner on descriptor 1 or 2")
 				}
 			}
-		}
-		switch c := s.Command.(type) {
-		case commandsurface.SimpleCommand:
-			for _, a := range c.Assignments {
-				if a.Index != nil {
-					words(commandsurface.ArithmeticPart{Expression: a.Index}.Words())
-				}
-				words([]commandsurface.DeferredWord{a.Value})
-				words(a.Array)
-			}
-			words(c.Words)
-			if len(c.Words) > 0 && staticWord(c.Words[0]) == "source" && ports.Sources == nil {
-				refuse(c.SyntaxLocation, "source -- PATH with a source capture owner")
-			}
-		case commandsurface.EnvironmentDeclaration:
-			for _, a := range c.Assignments {
-				words([]commandsurface.DeferredWord{a.Value})
-			}
-			words(c.Words)
-		case commandsurface.StatementGroup:
-			statements(c.Statements)
-		case commandsurface.BinaryCommand:
-			statement(c.Left)
-			statement(c.Right)
-		case commandsurface.Conditional:
-			for branch := &c; branch != nil; branch = branch.Else {
-				statements(branch.Condition)
-				statements(branch.Then)
-			}
-		case commandsurface.WhileLoop:
-			statements(c.Condition)
-			statements(c.Body)
-		case commandsurface.ForLoop:
-			words(c.Items)
-			statements(c.Body)
-		case commandsurface.CaseStatement:
-			words([]commandsurface.DeferredWord{c.Word})
-			for _, item := range c.Items {
-				words(item.Patterns)
-				statements(item.Body)
-			}
-		case commandsurface.FunctionDeclaration:
-			if controlBuiltin(c.Name) || c.Name == "source" {
-				refuse(c.SyntaxLocation, "NAME() { ...; } with a non-reserved name")
-			}
-			statement(c.Body)
-		case commandsurface.TestExpression:
-			test(c.Expression)
-		case commandsurface.ArithmeticCommand:
-			words(c.Words())
-		case commandsurface.TrapCommand:
-			statements(c.Statements)
-		case commandsurface.TimedCommand:
-			statements(c.Pipeline)
-		}
-	}
-	statements = func(items []commandsurface.Statement) {
-		for _, s := range items {
-			statement(s)
-		}
-	}
-	statements(list)
+		},
+	})
 	return err
 }
 

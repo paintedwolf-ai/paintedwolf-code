@@ -138,18 +138,30 @@ func TestInspectionArgsFolderVariablesAndDetectionReach(t *testing.T) {
 
 	writeRoots := []string{apiDir, scratchDir}
 
-	// All three tool entry points resolve folder variables for pre-run readers
-	// without mutating the executable command source.
-	for _, toolName := range []string{"command", "verify", "terminal_open"} {
+	// Pre-run readers see the words that run: a program expands folder
+	// variables, a terminal and a capture run them as written. The executable
+	// command source stays as it is.
+	const written = `rm -rf "$api/build"`
+	resolved := `rm -rf "` + apiDir + `/build"`
+	for _, call := range []struct{ tool, capture, want string }{
+		{"command", "", resolved},
+		{"verify", "", resolved},
+		{"command", tools.CommandTerminalCapture, written},
+		{"command", tools.CommandSnapshotCapture, written},
+		{"terminal_open", "", written},
+	} {
+		toolName, wantCmd := call.tool, call.want
 		tc := baseTC
-		orig := map[string]any{"command": `rm -rf "$api/build"`}
+		orig := map[string]any{"command": written}
+		if call.capture != "" {
+			orig[call.capture] = map[string]any{}
+		}
 		execArgs, err := b.expandCommandOperands(t.Context(), toolName, "default", orig, &tc)
 		testutil.FailErr(t, "expand "+toolName, err)
 		if execArgs["command"] != orig["command"] {
 			t.Fatalf("%s executable command mutated: got %q want %q", toolName, execArgs["command"], orig["command"])
 		}
 		inspectArgs := b.inspectionArgsForFolderVariables(t.Context(), toolName, execArgs, tc)
-		wantCmd := `rm -rf "` + apiDir + `/build"`
 		if inspectArgs["command"] != wantCmd {
 			t.Fatalf("%s inspection command = %q, want %q", toolName, inspectArgs["command"], wantCmd)
 		}

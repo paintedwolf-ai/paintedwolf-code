@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -233,20 +232,16 @@ func insertProgramChild(ctx context.Context, tx *sql.Tx, in toolcontract.Program
 	if err != nil {
 		return fmt.Errorf("prepare program child: %w", err)
 	}
-	return reachNode(ctx, tx, identity.ProgramID, identity.NodeID)
+	return nil
 }
 
-// BeginStatement records that a run came to a statement, whether or not an
-// execution begins there.
-func (r *SQLRecorder) BeginStatement(ctx context.Context, programID, nodeID string) error {
+// ReachNode records that a run came to a statement or a part of one. The
+// evaluator alone knows this; a prepared execution does not show it.
+func (r *SQLRecorder) ReachNode(ctx context.Context, programID, nodeID string) error {
 	if r == nil || r.database == nil {
 		return fmt.Errorf("invocation recorder is not configured")
 	}
-	return reachNode(ctx, r.database, programID, nodeID)
-}
-
-func reachNode(ctx context.Context, writer db.DBTX, programID, nodeID string) error {
-	result, err := writer.ExecContext(ctx, `UPDATE invocation_program_nodes SET state='reached' WHERE program_id=? AND node_id=?`, programID, nodeID)
+	result, err := r.database.ExecContext(ctx, `UPDATE invocation_program_nodes SET state='reached' WHERE program_id=? AND node_id=?`, programID, nodeID)
 	if err != nil {
 		return err
 	}

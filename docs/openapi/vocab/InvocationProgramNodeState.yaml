@@ -2,7 +2,7 @@
 name: InvocationProgramNodeState
 go_package: lycaon/internal/db
 go_const_prefix: InvocationProgramNodeState
-description: Whether a command program reached a statement.
+description: Whether a command program came to a statement, including one it was then refused.
 values:
   - id: not_started
   - id: reached
