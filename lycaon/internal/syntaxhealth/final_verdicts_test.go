@@ -13,26 +13,18 @@ func TestAVerdictIsKeptForItsNameAndContents(t *testing.T) {
 	verdicts := newFinalVerdicts(10)
 	parsed := 0
 	const clean, broken = "package a\n\nfunc b() { return }\n", "package a\nfunc ("
+	fresh := func(name, src string) Report { return Analyze(t.Context(), "", name, []byte(src), tsparse.Validation) }
 	ask := func(name, src string) Report {
-		return verdicts.report(name, []byte(src), func() Report {
-			parsed++
-			return Analyze(t.Context(), "", name, []byte(src), tsparse.Validation)
-		})
+		return verdicts.report(name, []byte(src), func() Report { parsed++; return fresh(name, src) })
 	}
 	for _, c := range []struct {
 		name, src string
-		status    Status
 		parsed    int
 	}{
-		{"a.go", clean, StatusClean, 1},
-		{"other/a.go", clean, StatusClean, 1},
-		{"a.py", clean, StatusBroken, 2},
-		{"a.go", broken, StatusBroken, 3},
-		{"a.go", broken, StatusBroken, 3},
-		{"a.go", clean, StatusClean, 3},
+		{"a.go", clean, 1}, {"other/a.go", clean, 1}, {"a.py", clean, 2}, {"a.go", broken, 3}, {"a.go", broken, 3}, {"a.go", clean, 3},
 	} {
-		if got := ask(c.name, c.src); got.Status != c.status || parsed != c.parsed {
-			t.Errorf("%s with %q is %s after %d parses, want %s after %d", c.name, c.src, got.Status, parsed, c.status, c.parsed)
+		if got, want := ask(c.name, c.src), fresh(c.name, c.src); !reflect.DeepEqual(got, want) || parsed != c.parsed {
+			t.Errorf("%s with %q is %+v after %d parses, want %+v after %d", c.name, c.src, got, parsed, want, c.parsed)
 		}
 	}
 	first := ask("a.go", broken)
