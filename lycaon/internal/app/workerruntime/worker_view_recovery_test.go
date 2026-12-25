@@ -262,7 +262,7 @@ func TestRestartWithUnresolvedConnectionRetainsDataAndRetries(t *testing.T) {
 	if claims := unresolvedClaims(t, engine, task.ID); len(claims) != 1 {
 		t.Fatalf("unresolved custody claims %+v", claims)
 	}
-	if !workspace.BranchTreePresent(task.WorkspaceRoot) {
+	if !treePresent(t, task.WorkspaceRoot) {
 		t.Fatal("an unresolved branch must not be marked for rebuild")
 	}
 	fenced, ok := engine.Queue.Get(task.ID)
@@ -465,8 +465,8 @@ func TestRetentionEvictsVerifiedCheckpointAndLeaseRebuildsIt(t *testing.T) {
 func sweepSealed(t *testing.T, engine *Runtime, jobID string) branchretention.Report {
 	t.Helper()
 	deps := engine.BranchRetentionDeps()
-	deps.Jobs = func(context.Context) (map[string]branchretention.JobState, error) {
-		return map[string]branchretention.JobState{jobID: {Sealed: true}}, nil
+	deps.Sealed = func(context.Context) (map[string]bool, error) {
+		return map[string]bool{jobID: true}, nil
 	}
 	report, err := branchretention.ReclaimSealed(t.Context(), deps)
 	testutil.FailErr(t, "sweep", err)
@@ -619,7 +619,7 @@ func TestRebuiltMountedViewPublishesAndSettlesLikeAClaimedOne(t *testing.T) {
 		t.Fatal("rebuilt view has no consumer engine")
 	}
 	rebuilt := f.liveView(root)
-	if rebuilt.ViewID == view.ViewID {
+	if rebuilt == view {
 		t.Fatalf("view %s was not rebuilt", rebuilt.ViewID)
 	}
 	mutate(t, rebuilt, "after-rebuild\n")
@@ -648,11 +648,19 @@ func TestSettlingALiveViewWithdrawsItsEngine(t *testing.T) {
 	if _, ok := consumer.LookupBranchEngine(task.WorkspaceRoot); !ok {
 		t.Fatal("claim registered no engine")
 	}
-	testutil.FailErr(t, "settle", f.engine.Workspace.SettleBranchRuntime(t.Context(), task.ID, task.WorkspaceRoot))
+	testutil.FailErr(t, "settle", f.engine.Workspace.SettleBranchRuntime(t.Context(), task.WorkspaceRoot))
 	if _, ok := consumer.LookupBranchEngine(task.WorkspaceRoot); ok {
 		t.Fatal("settlement left the engine registered")
 	}
 	if _, _, live := f.views.AdapterForView(viewID); live {
 		t.Fatal("settlement left the view registered")
 	}
+}
+
+// treePresent reads whether a branch's tree is there.
+func treePresent(t *testing.T, root string) bool {
+	t.Helper()
+	present, err := workspace.BranchTreePresent(root)
+	testutil.FailErr(t, "look for the tree", err)
+	return present
 }

@@ -77,18 +77,8 @@ func New(database *db.Store, outbox *eventoutbox.Outbox, workersCfg worker.Worke
 func (r *Runtime) BranchRetentionDeps() branchretention.Deps {
 	return branchretention.Deps{
 		BranchRoot: r.BranchRoot,
-		Jobs: func(ctx context.Context) (map[string]branchretention.JobState, error) {
-			jobs, err := r.Queue.Branches.ListBranchJobs(ctx)
-			if err != nil {
-				return nil, err
-			}
-			out := make(map[string]branchretention.JobState, len(jobs))
-			for _, job := range jobs {
-				out[job.ID] = branchretention.JobState{Sealed: job.Sealed}
-			}
-			return out, nil
-		},
-		Evict: r.Queue.Branches.EvictBranch,
+		Sealed:     r.Queue.Branches.SealedBranches,
+		Evict:      r.Queue.Branches.EvictBranch,
 	}
 }
 
@@ -142,16 +132,13 @@ func (r *Runtime) ReconcileWorkerSandboxes(ctx context.Context, roots []string) 
 		return 0, nil
 	}
 	loadRetainedJobs := func(c context.Context) (map[string]struct{}, error) {
-		jobs, err := r.Queue.Branches.ListBranchJobs(c)
+		folders, err := r.Queue.Branches.BranchFolders(c)
 		if err != nil {
 			return nil, err
 		}
-		retained := make(map[string]struct{}, len(jobs))
-		for _, job := range jobs {
-			retained[job.ID] = struct{}{}
-			if job.Branch != "" {
-				retained[job.Branch] = struct{}{}
-			}
+		retained := make(map[string]struct{}, len(folders))
+		for name := range folders {
+			retained[name] = struct{}{}
 		}
 		return retained, worker.RetainLanes(c, retained, r.LaneRoots)
 	}

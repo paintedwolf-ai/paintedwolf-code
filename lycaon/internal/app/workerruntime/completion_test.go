@@ -52,14 +52,14 @@ func TestCompletionCoverageValidationUsesDurableWorkerIdentity(t *testing.T) {
 	if err == nil || record != nil {
 		t.Fatalf("missing report services accepted completion: %+v, %v", record, err)
 	}
-	jobs, err := runtime.BranchRetentionDeps().Jobs(t.Context())
+	sealed, err := runtime.BranchRetentionDeps().Sealed(t.Context())
 	testutil.FailErr(t, "load durable branch retention jobs", err)
-	if _, ok := jobs[id]; !ok || jobs[id].Sealed {
-		t.Fatalf("pending completion lost unsealed branch retention: %+v", jobs)
+	if reclaimable, known := sealed[id]; !known || reclaimable {
+		t.Fatalf("pending completion lost unsealed branch retention: %+v", sealed)
 	}
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := runtime.BranchRetentionDeps().Jobs(canceled); !errors.Is(err, context.Canceled) {
+	if _, err := runtime.BranchRetentionDeps().Sealed(canceled); !errors.Is(err, context.Canceled) {
 		t.Fatalf("branch retention ignored query cancellation: %v", err)
 	}
 }

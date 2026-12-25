@@ -111,7 +111,7 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 	} else {
 		testutil.FailErr(t, "evict", workspace.EvictJobTree(ctx, root))
 	}
-	if workspace.BranchTreePresent(root) {
+	if treePresent(t, root) {
 		t.Fatal("tree should be gone")
 	}
 	if roots := TaskRootRefs(ctx, task, nil); len(roots) != 1 || roots[0].Path != project {
@@ -161,7 +161,7 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 	if _, err := os.Stat(filepath.Join(project, "gone.txt")); !os.IsNotExist(err) {
 		t.Fatalf("deleted file not promoted: %v", err)
 	}
-	if workspace.BranchTreePresent(root) {
+	if treePresent(t, root) {
 		t.Fatal("merged overlay must release its tree")
 	}
 }
@@ -338,7 +338,7 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	}
 	if evictBeforeBackup {
 		testutil.FailErr(t, "evict before backup", initialManager.EvictWorkerBranch(ctx, task.WorkspaceRoot))
-		if workspace.BranchTreePresent(task.WorkspaceRoot) {
+		if treePresent(t, task.WorkspaceRoot) {
 			t.Fatal("evicted branch tree still present before backup")
 		}
 	}

@@ -81,6 +81,8 @@ type engineFixture struct {
 	views     *adapter.ActiveViewRegistry
 	// selector is the next boot's workspace selector; nil means this host's unenforced selector.
 	selector *adapter.Selector
+	// files is how the engine copies files; a test with a second volume sets it.
+	files workspace.Filesystem
 }
 
 func newEngineFixture(t *testing.T) *engineFixture {
@@ -132,7 +134,7 @@ func (f *engineFixture) bindWorkspace(selector *adapter.Selector) {
 		selector = platform.NewSelector(platform.Config{})
 	}
 	f.views = selector.Registry
-	f.engine.Workspace = workspace.NewManager(f.engine.BranchRoot, selector, workspace.Filesystem{}).WithRecovery(f.engine.Recovery)
+	f.engine.Workspace = workspace.NewManager(f.engine.BranchRoot, selector, f.files).WithRecovery(f.engine.Recovery)
 	f.engine.Queue.Branches.SetWorkerWorkspaceManager(f.engine.Workspace)
 }
 

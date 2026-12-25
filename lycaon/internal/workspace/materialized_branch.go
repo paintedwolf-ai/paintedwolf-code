@@ -106,7 +106,7 @@ func (m *Manager) prepareMaterializedWorkspaceView(ctx context.Context, binding 
 		Identity:    claim.ClaimIdentity{WorkerID: binding.ID, ProjectID: projectID, ViewID: binding.ID, SourceGeneration: 1},
 		Storage: claim.ClaimStorage{
 			RuntimeDir:     filepath.Join(m.branchRoot, adapterRuntimeDirName, projKey),
-			BackingDir:     filepath.Join(metaDir, "backing"),
+			BackingDir:     filepath.Join(metaDir, backingDirName),
 			MetadataPath:   filepath.Join(metaDir, "view-metadata.json"),
 			TargetRootDirs: targetDirs,
 		},
@@ -242,7 +242,7 @@ func (m *Manager) settleEvictedMaterializedView(ctx context.Context, branchRoot 
 	}
 	m.forgetBranchViews(clean)
 	releaseBranchClaimState(clean)
-	return os.RemoveAll(filepath.Join(enginepaths.MetaDirForBranchRoot(clean), "backing"))
+	return os.RemoveAll(filepath.Join(enginepaths.MetaDirForBranchRoot(clean), backingDirName))
 }
 
 const materializedGitFormat = 1
@@ -427,7 +427,7 @@ func (m *Manager) reopenMaterializedBranch(ctx context.Context, branchRoot, jobI
 	}
 	eager := adapter.NewEagerCopyAdapter()
 	// The tree holds the result; the old backing only held what the last capture derived from it.
-	backing := filepath.Join(metaDir, "backing")
+	backing := filepath.Join(metaDir, backingDirName)
 	if err := os.RemoveAll(backing); err != nil {
 		return nil, err
 	}

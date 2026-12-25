@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -174,7 +175,7 @@ func prepareMountedWorkspaceView(ctx context.Context, m *Manager, binding *Bindi
 		},
 		Storage: claim.ClaimStorage{
 			RuntimeDir:     filepath.Join(m.branchRoot, adapterRuntimeDirName, projKey),
-			BackingDir:     filepath.Join(metaDir, "backing"),
+			BackingDir:     filepath.Join(metaDir, backingDirName),
 			MetadataPath:   filepath.Join(metaDir, "view-metadata.json"),
 			TargetRootDirs: targetDirs,
 		},
@@ -298,11 +299,36 @@ func forgetSettledBranchClaim(branchRoot string) {
 	releaseBranchClaimState(branchRoot)
 }
 
+// backingDirName is where a branch's record folder keeps its view's working storage.
+const backingDirName = "backing"
+
+// clearBranchRecords empties a branch's record folder and leaves what is still unread.
+func clearBranchRecords(metaDir string, unread []string) error {
+	entries, err := os.ReadDir(metaDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !slices.Contains(unread, entry.Name()) {
+			if err := os.RemoveAll(filepath.Join(metaDir, entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// createBranchSkeleton makes an empty branch folder with its record. unread names what the record
+// folder holds of a lost view that recovery has yet to read; it stays, also when this fails.
 func (m *Manager) createBranchSkeleton(
 	ctx context.Context,
 	branchRoot string,
 	layout SandboxLayout,
 	jobID string,
+	unread ...string,
 ) (*Binding, error) {
 	if err := m.refuseLiveBranchView(branchRoot, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 		return nil, err
@@ -311,7 +337,9 @@ func (m *Manager) createBranchSkeleton(
 		return nil, classifyProvisionError(err)
 	}
 	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)
-	_ = os.RemoveAll(metaDir)
+	if err := clearBranchRecords(metaDir, unread); err != nil {
+		return nil, classifyProvisionError(err)
+	}
 	if err := os.RemoveAll(branchRoot); err != nil {
 		return nil, classifyProvisionError(err)
 	}
@@ -333,7 +361,7 @@ func (m *Manager) createBranchSkeleton(
 	}
 	if err := WriteJobMeta(metaDir, jobMetaFromLayout(layout)); err != nil {
 		_ = os.RemoveAll(branchRoot)
-		_ = os.RemoveAll(metaDir)
+		_ = clearBranchRecords(metaDir, unread)
 		return nil, err
 	}
 	reportPreparation(ctx, PreparationProgress{Stage: "branch_created"})

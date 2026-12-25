@@ -28,6 +28,8 @@ var (
 	ErrWorkerBranchUnavailable = errors.New("worker branch is unavailable")
 	ErrWorkerBranchCleared     = errors.New("worker branch tree is cleared")
 	ErrWorkerBranchGone        = errors.New("worker branch tree is gone")
+	// ErrWorkerBranchUnread leaves it unknown whether the job or its branch tree exists.
+	ErrWorkerBranchUnread = errors.New("worker branch could not be read")
 )
 
 // BranchLeaseOptions controls side effects when leasing an existing branch.
@@ -76,10 +78,10 @@ func (l *BranchLease) Release() {
 	l.release = nil
 }
 
-// CheckpointBranchRebuilder reconstructs a tree from its worker's retained checkpoint, and
-// reports false when no checkpoint applies.
+// CheckpointBranchRebuilder reconstructs a tree from what recovery holds of it, and reports false
+// when that is nothing.
 type CheckpointBranchRebuilder interface {
-	RebuildRecoveredBranch(ctx context.Context, root, jobID string) (bool, error)
+	RebuildRecoveredBranch(ctx context.Context, root string) (bool, error)
 }
 
 // EvictBranch applies the workspace recovery rules before reclaiming a sealed tree.
@@ -110,6 +112,11 @@ func ensureWorkerBranch(ctx context.Context, task *api.WorkerTask, ws WorkerWork
 	if task == nil || !task.EffectiveScope().IsWrite() {
 		return nil, BranchEnsureReport{}, fmt.Errorf("%w: %s is not a write worker: %w", ErrWorkerBranchUnavailable, taskIDOrBlank(task), ErrWorkerBranchGone)
 	}
+	return ensureBranchTree(ctx, task, ws)
+}
+
+// ensureBranchTree also serves a reviewer, whose view of its subject can be lost like any other.
+func ensureBranchTree(ctx context.Context, task *api.WorkerTask, ws WorkerWorkspaceManager) (*BranchLease, BranchEnsureReport, error) {
 	root := strings.TrimSpace(task.WorkspaceRoot)
 	if root == "" {
 		return nil, BranchEnsureReport{}, fmt.Errorf("%w: %s has no branch: %w", ErrWorkerBranchUnavailable, task.ID, ErrWorkerBranchGone)
@@ -121,7 +128,12 @@ func ensureWorkerBranch(ctx context.Context, task *api.WorkerTask, ws WorkerWork
 	if err != nil {
 		return nil, BranchEnsureReport{}, err
 	}
-	if workspace.BranchTreePresent(root) {
+	present, err := workspace.BranchTreePresent(root)
+	if err != nil {
+		release()
+		return nil, BranchEnsureReport{}, fmt.Errorf("%w: %s: %w", ErrWorkerBranchUnread, task.ID, err)
+	}
+	if present {
 		workspace.TouchBranchUse(root)
 		return &BranchLease{Root: root, release: release}, BranchEnsureReport{Rebuilt: false}, nil
 	}
@@ -130,10 +142,10 @@ func ensureWorkerBranch(ctx context.Context, task *api.WorkerTask, ws WorkerWork
 			release()
 			return nil, BranchEnsureReport{}, fmt.Errorf("clear checkpoint mark before rebuild %s: %w", task.ID, err)
 		}
-		rebuilt, err := rebuilder.RebuildRecoveredBranch(ctx, root, task.ID)
+		rebuilt, err := rebuilder.RebuildRecoveredBranch(ctx, root)
 		if err != nil {
 			release()
-			return nil, BranchEnsureReport{}, fmt.Errorf("rebuild worker branch %s from checkpoint: %w", task.ID, err)
+			return nil, BranchEnsureReport{}, fmt.Errorf("rebuild worker branch %s from recovery: %w", task.ID, err)
 		}
 		if rebuilt {
 			return &BranchLease{Root: root, release: release}, BranchEnsureReport{Rebuilt: true}, nil
@@ -212,7 +224,12 @@ func LeaseExistingBranch(ctx context.Context, task *api.WorkerTask, opts BranchL
 	if err != nil {
 		return nil, err
 	}
-	if workspace.BranchTreePresent(root) {
+	present, err := workspace.BranchTreePresent(root)
+	if err != nil {
+		release()
+		return nil, fmt.Errorf("%w: %s: %w", ErrWorkerBranchUnread, task.ID, err)
+	}
+	if present {
 		if opts.Touch {
 			workspace.TouchBranchUse(root)
 		}
@@ -229,8 +246,8 @@ func LeaseExistingBranch(ctx context.Context, task *api.WorkerTask, opts BranchL
 type BranchJob struct {
 	ID        string
 	ProjectID string
-	// Branch names the job's branch directory: the job's own, or the lane
-	// of the worker whose round it ran.
+	// Branch names the job's branch directory: the lane of the worker whose
+	// round it ran, or the job's own, which a job without a branch prepares.
 	Branch string
 	// Sealed reports a completed overlay whose changes are on record, so its
 	// tree can be reclaimed and rebuilt.
@@ -388,8 +405,11 @@ func (s *MergeService) releaseMergeClaim(ctx context.Context, claim *mergeApplyC
 }
 
 func (s *MergeService) teardownBranch(ctx context.Context, task *api.WorkerTask) error {
-	if s == nil || s.Workspace == nil || task == nil || s.Lanes.Holds(ctx, task) {
+	if s == nil || s.Workspace == nil || task == nil {
 		return nil
+	}
+	if held, err := s.Lanes.Holds(ctx, task); err != nil || held {
+		return err
 	}
 	cleanupCtx, cancel := promoteCleanupContext(ctx)
 	defer cancel()

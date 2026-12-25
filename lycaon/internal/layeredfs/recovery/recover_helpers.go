@@ -302,3 +302,10 @@ func resumeWorkingView(ctx context.Context, c *Coordinator, req RecoverRequest, 
 	}
 	return view, err == nil, err
 }
+
+// WorkingStorageResumable reports whether a worker's last view left storage in this boot that a
+// mounted view can go on from without a checkpoint.
+func (c *Coordinator) WorkingStorageResumable(j WorkerLifecycleJournal) bool {
+	return j.ViewID != "" && j.BackingDir != "" && j.BootID == c.cfg.CurrentBootID &&
+		(j.ActivePhase == "" || j.ActivePhase == PhaseActiveMutation) && layeredfs.WorkingStateRecorded(j.BackingDir)
+}
