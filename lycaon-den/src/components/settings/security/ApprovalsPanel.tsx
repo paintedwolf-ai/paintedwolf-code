@@ -406,8 +406,8 @@ export function ApprovalsPanel(props: Props) {
             fallback={askEditors()}
           >
             {rejectedSection()}
-            <Show when={tab() === "ask" && props.projectId}>
-              {(projectId) => <ProjectDetectionsRejected client={props.client} projectId={projectId()} />}
+            <Show when={tab() === "ask" && props.projectId} keyed>
+              {(projectId) => <ProjectDetectionsRejected client={props.client} projectId={projectId} />}
             </Show>
             <ProjectSettingsOverrideControl
               settingsPath={PROJECT_SETTINGS_OVERLAY_COPY.settingsPath.approvals}

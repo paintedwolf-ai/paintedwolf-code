@@ -37,6 +37,10 @@ export const APPROVAL_POSTURE_CARDS: readonly PostureCard[] = [
 
 export type ApprovalsSettingsTab = "ask" | "saved" | "detections";
 
+const DETECTION_PACK_REJECT_CODE = {
+  PROJECT_UNREADABLE: "project_unreadable",
+} as const satisfies Record<string, DetectionPackRejectCode>;
+
 const DETECTION_PACK_REJECT_REASON = {
   project_unknown_id: "No pack with this id is installed on this device.",
   project_fields_forbidden:
@@ -128,7 +132,7 @@ export const DETECTIONS_COPY = {
   rejectedHint:
     "This project's detection-packs.yaml has parts we could not apply. Fix the file to change which packs run here.",
   rejectedRowLabel: (id: string, code: DetectionPackRejectCode) =>
-    id || (code === "project_unreadable" ? "The whole file" : "A row with no id"),
+    id || (code === DETECTION_PACK_REJECT_CODE.PROJECT_UNREADABLE ? "The whole file" : "A row with no id"),
   rejectedReason: (code: DetectionPackRejectCode): string =>
     Object.hasOwn(DETECTION_PACK_REJECT_REASON, code)
       ? DETECTION_PACK_REJECT_REASON[code]
