@@ -1537,7 +1537,15 @@
         "awaiting_approval",
         "authorized",
         "declined"
-      ]
+      ],
+      "groups": {
+        "answered": [
+          "applied",
+          "partial",
+          "unconfirmed",
+          "failed"
+        ]
+      }
     },
     "DatabaseWriteEffect": {
       "values": [
