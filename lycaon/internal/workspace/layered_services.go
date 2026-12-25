@@ -241,8 +241,10 @@ func BranchProcessRecorder(branchRoot string) func(pid int) error {
 // published and then failed to commit leaves one no result holds.
 type SettledCheckpoint func(checkpointID string) bool
 
-// UnsettledCheckpoint names the last checkpoint a branch published when it belongs to no result.
-func UnsettledCheckpoint(branchRoot string, settled SettledCheckpoint) (string, error) {
+// UnsettledCheckpoint names the checkpoint a branch published for jobID when it
+// belongs to no settled round yet. When jobID is non-empty and the branch
+// recorded a different round for its last checkpoint, it is not reused.
+func UnsettledCheckpoint(branchRoot, jobID string, settled SettledCheckpoint) (string, error) {
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
@@ -250,10 +252,16 @@ func UnsettledCheckpoint(branchRoot string, settled SettledCheckpoint) (string, 
 	if err != nil {
 		return "", fmt.Errorf("read the record of worker branch %s: %w", branchRoot, err)
 	}
-	if id := meta.LastPublishedCheckpointID; id != "" && !settled(id) {
-		return id, nil
+	id := strings.TrimSpace(meta.LastPublishedCheckpointID)
+	if id == "" || settled(id) {
+		return "", nil
 	}
-	return "", nil
+	recordedJob := strings.TrimSpace(meta.LastPublishedJobID)
+	wantJob := strings.TrimSpace(jobID)
+	if wantJob != "" && recordedJob != "" && recordedJob != wantJob {
+		return "", nil
+	}
+	return id, nil
 }
 
 // BranchHasView reports whether a branch's changes can be captured: its view is live or can be reopened.
@@ -268,6 +276,12 @@ func BranchHasView(branchRoot string) bool {
 // worker completion, the boundary every view shares; only a mounted view has any other. The checkpoint is
 // empty only for a branch of an earlier format, whose changes its baseline captures instead.
 func PublishBranchCheckpoint(ctx context.Context, branchRoot string) (checkpointID string, err error) {
+	return PublishRoundCheckpoint(ctx, branchRoot, "")
+}
+
+// PublishRoundCheckpoint publishes a branch's private changes and records which
+// round jobID produced the checkpoint so a repeated stop reuses it.
+func PublishRoundCheckpoint(ctx context.Context, branchRoot, jobID string) (checkpointID string, err error) {
 	branchClaimsMu.RLock()
 	rec, ok := branchClaimStates[filepath.Clean(branchRoot)]
 	branchClaimsMu.RUnlock()
@@ -280,7 +294,7 @@ func PublishBranchCheckpoint(ctx context.Context, branchRoot string) (checkpoint
 		ok = true
 	}
 	if ok && rec.layered != nil {
-		return publishLayeredCheckpoint(ctx, branchRoot, rec.layered)
+		return publishLayeredCheckpoint(ctx, branchRoot, jobID, rec.layered)
 	}
 	uses, err := BranchUsesCheckpoints(branchRoot)
 	if err != nil {
@@ -296,7 +310,7 @@ func PublishBranchCheckpoint(ctx context.Context, branchRoot string) (checkpoint
 // publishLayeredCheckpoint journals the publication around the transaction: a crash between the two
 // leaves a begun phase that recovery treats as interrupted, and only a committed transition names
 // the checkpoint a worker can rebuild from. The branch metadata then points promotion at it.
-func publishLayeredCheckpoint(ctx context.Context, branchRoot string, view *branchLayeredView) (string, error) {
+func publishLayeredCheckpoint(ctx context.Context, branchRoot, jobID string, view *branchLayeredView) (string, error) {
 	checkpointID := fmt.Sprintf("%s-%s", view.viewID, uuid.NewString()[:8])
 	coordinator := view.services.recovery
 	if err := coordinator.RecordTransition(view.workerID, view.viewID, recovery.PhasePublication, recovery.StateBegin, checkpointID, publishOperation, nil, false); err != nil {
@@ -313,13 +327,13 @@ func publishLayeredCheckpoint(ctx context.Context, branchRoot string, view *bran
 	if _, err := view.services.coordinator.RecordCheckpointPublished(view.viewID, result.Manifest.CheckpointID); err != nil {
 		return "", err
 	}
-	if err := recordBranchCheckpoint(branchRoot, coordinator.CheckpointStore(), result.Manifest.CheckpointID); err != nil {
+	if err := recordBranchCheckpoint(branchRoot, coordinator.CheckpointStore(), result.Manifest.CheckpointID, jobID); err != nil {
 		return "", err
 	}
 	return result.Manifest.CheckpointID, nil
 }
 
-func recordBranchCheckpoint(branchRoot string, store *checkpoint.Store, checkpointID string) error {
+func recordBranchCheckpoint(branchRoot string, store *checkpoint.Store, checkpointID, jobID string) error {
 	lifecycle := bloblifecycle.ForDevice(branchLifecycleDataDir(branchRoot))
 	lifecycle.Lock()
 	defer lifecycle.Unlock()
@@ -327,6 +341,10 @@ func recordBranchCheckpoint(branchRoot string, store *checkpoint.Store, checkpoi
 	meta, err := LoadJobMeta(metaDir)
 	if err != nil {
 		return err
+	}
+	trimmedJob := strings.TrimSpace(jobID)
+	if trimmedJob != "" || meta.LastPublishedCheckpointID != checkpointID {
+		meta.LastPublishedJobID = trimmedJob
 	}
 	meta.LastPublishedCheckpointID, meta.CheckpointStoreDir = checkpointID, store.RootDir()
 	return WriteJobMeta(metaDir, meta)

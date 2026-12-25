@@ -2,8 +2,10 @@ package db
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -179,5 +181,106 @@ func TestWorkerParentGenerationsUpgradeFromReleasedRevision4(t *testing.T) {
 
 	if gen := readParentGen(t, ctx, store, existingSession); gen != 1 {
 		t.Fatalf("first mutation generation = %d, want 1", gen)
+	}
+}
+
+// TestWorkerRoundsSettledOnceForbidsMutatingEveryOtherColumn checks dynamically
+// over PRAGMA table_info(worker_rounds) that while a settled round has an empty
+// checkpoint_id, no other column may change in the same UPDATE, on both a fresh
+// schema and an upgraded revision-4 database.
+func TestWorkerRoundsSettledOnceForbidsMutatingEveryOtherColumn(t *testing.T) {
+	ctx := t.Context()
+	openCases := map[string]func(t *testing.T) *Store{
+		"fresh": func(t *testing.T) *Store {
+			store, err := Open(filepath.Join(t.TempDir(), "fresh.db"))
+			testutil.FailErr(t, "Open fresh", err)
+			t.Cleanup(func() { _ = store.Close() })
+			return store
+		},
+		"upgraded": func(t *testing.T) *Store {
+			path := filepath.Join(t.TempDir(), "upgraded.db")
+			raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "upgrade-corpus", "1.0.3-rc1", "store.db"))
+			testutil.FailErr(t, "read revision-4 fixture", err)
+			testutil.FailErr(t, "write revision-4 copy", os.WriteFile(path, raw, 0o600))
+			testutil.FailErr(t, "UpgradeStaged", UpgradeStaged(ctx, path))
+			store, err := Open(path)
+			testutil.FailErr(t, "Open upgraded", err)
+			t.Cleanup(func() { _ = store.Close() })
+			return store
+		},
+	}
+
+	for name, openStore := range openCases {
+		t.Run(name, func(t *testing.T) {
+			store := openStore(t)
+			now := time.Now().UTC().Format(time.RFC3339Nano)
+			_, err := store.ExecContext(ctx, `INSERT INTO projects(id, name, created_at, updated_at) VALUES('p-imm', 'Imm', ?, ?)`, now, now)
+			testutil.FailErr(t, "insert project", err)
+			_, err = store.ExecContext(ctx, `INSERT INTO sessions(id, project_id, title, created_at, updated_at) VALUES('s-imm', 'p-imm', 'Parent', ?, ?)`, now, now)
+			testutil.FailErr(t, "insert session", err)
+			_, err = store.ExecContext(ctx, `INSERT INTO workers(id, session_id, project_id, agent_type, name, scope, brief, created_at) VALUES('w-imm', 's-imm', 'p-imm', 'implementer', 'w1', 'write', 'brief', ?)`, now)
+			testutil.FailErr(t, "insert worker", err)
+			_, err = store.ExecContext(ctx, `INSERT INTO workers(id, session_id, project_id, agent_type, name, scope, brief, created_at) VALUES('w-imm-2', 's-imm', 'p-imm', 'implementer', 'w2', 'write', 'brief', ?)`, now)
+			testutil.FailErr(t, "insert worker 2", err)
+			_, err = store.ExecContext(ctx, `INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at) VALUES('j-imm', 'p-imm', 's-imm', 'implementer', 'canceled', 'p', 'b', ?)`, now)
+			testutil.FailErr(t, "insert job", err)
+			_, err = store.ExecContext(ctx, `INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at) VALUES('j-imm-2', 'p-imm', 's-imm', 'implementer', 'canceled', 'p', 'b', ?)`, now)
+			testutil.FailErr(t, "insert job 2", err)
+			_, err = store.ExecContext(ctx, `
+				INSERT INTO worker_rounds(worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq, execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief)
+				VALUES('w-imm', 1, 'j-imm', 1, 2, 'local', '{}', 'op-1', ?, ?, '', 'initial brief')`, now, now)
+			testutil.FailErr(t, "insert settled round", err)
+
+			rows, err := store.QueryContext(ctx, `PRAGMA table_info(worker_rounds)`)
+			testutil.FailErr(t, "pragma table_info", err)
+			var cols []string
+			for rows.Next() {
+				var cid int
+				var colName, colType string
+				var notNull, pk int
+				var dflt any
+				testutil.FailErr(t, "scan table_info", rows.Scan(&cid, &colName, &colType, &notNull, &dflt, &pk))
+				cols = append(cols, colName)
+			}
+			testutil.FailErr(t, "rows err", rows.Err())
+			testutil.FailErr(t, "close rows", rows.Close())
+
+			altValues := map[string]any{
+				"worker_id":             "w-imm-2",
+				"ordinal":               2,
+				"job_id":                "j-imm-2",
+				"instruction_first_seq": 2,
+				"instruction_last_seq":  3,
+				"execution_target":      "runner",
+				"review_subject_json":   `{"changed":true}`,
+				"operation_id":          "op-2",
+				"created_at":            "2099-01-01T00:00:00Z",
+				"settled_at":            "2099-01-01T00:00:00Z",
+				"brief":                 "mutated brief",
+			}
+
+			for _, col := range cols {
+				if col == "checkpoint_id" {
+					continue
+				}
+				alt, ok := altValues[col]
+				if !ok {
+					t.Fatalf("new worker_rounds column %q has no immutability test value; add it to worker_rounds_settled_once and altValues", col)
+				}
+				stmt := fmt.Sprintf(`UPDATE worker_rounds SET checkpoint_id = 'cp-1', %s = ? WHERE worker_id = 'w-imm' AND ordinal = 1`, col)
+				_, err := store.ExecContext(ctx, stmt, alt)
+				if err == nil || !strings.Contains(err.Error(), "a settled round is immutable") {
+					t.Fatalf("mutating %s alongside checkpoint_id: got err=%v, want immutable trigger error", col, err)
+				}
+			}
+
+			// Changing only checkpoint_id from '' to non-empty succeeds once.
+			_, err = store.ExecContext(ctx, `UPDATE worker_rounds SET checkpoint_id = 'cp-1' WHERE worker_id = 'w-imm' AND ordinal = 1`)
+			testutil.FailErr(t, "set checkpoint_id once", err)
+			// A second checkpoint_id change is rejected.
+			if _, err := store.ExecContext(ctx, `UPDATE worker_rounds SET checkpoint_id = 'cp-2' WHERE worker_id = 'w-imm' AND ordinal = 1`); err == nil || !strings.Contains(err.Error(), "a settled round is immutable") {
+				t.Fatalf("second checkpoint_id update: got err=%v, want immutable trigger error", err)
+			}
+		})
 	}
 }

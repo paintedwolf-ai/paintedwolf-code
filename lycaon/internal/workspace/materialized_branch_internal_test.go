@@ -316,7 +316,9 @@ func TestEvictedMaterializedBranchRebuildsFromItsCheckpoint(t *testing.T) {
 	if string(raw) != "package edited\n" {
 		t.Fatalf("rebuilt = %q", raw)
 	}
-	if !adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(root)) {
+	hasManifest, err := adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(root))
+	testutil.FailErr(t, "stat manifest", err)
+	if !hasManifest {
 		t.Fatal("the rebuilt branch has no manifest")
 	}
 	testutil.FailErr(t, "second edit", os.WriteFile(filepath.Join(root, "kept", "untouched.go"), []byte("package changed\n"), 0o644))

@@ -270,12 +270,13 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 			return err
 		}
 	}
-	nothingKept, held := !kept.any(), workspace.BranchHasView(task.WorkspaceRoot)
-	if err := q.Branches.releaseStoppedRuntime(ctx, task, kept); err != nil {
+	nothingKept := !kept.any()
+	rel, err := q.Branches.releaseStoppedRuntime(ctx, task, kept)
+	if err != nil {
 		return err
 	}
-	if held && !workspace.BranchHasView(task.WorkspaceRoot) {
-		// A mounted view's files went to the recovery folder with it.
+	if rel.Files == workspace.StoppedFilesRecovery && rel.RecoveryRecord != "" {
+		// Files moved to a recovery record do not stay unsaved in the workspace.
 		kept.unsaved = nil
 	}
 	var won bool

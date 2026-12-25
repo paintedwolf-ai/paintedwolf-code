@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"syscall"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -141,10 +142,17 @@ func loadStatManifest(path string) (statManifestHeader, []statRecord, error) {
 }
 
 // HasStatManifest reports whether path holds a manifest, so a caller can tell a materialized branch
-// this engine prepared from one an earlier format left, which keeps its baseline.
-func HasStatManifest(path string) bool {
+// this engine prepared from one an earlier format left, which keeps its baseline. Errors other than
+// absence are returned so callers never mistake an unreadable manifest for an absent one.
+func HasStatManifest(path string) (bool, error) {
 	_, err := os.Lstat(path)
-	return err == nil
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return false, nil
+	}
+	return false, err
 }
 
 // statIdentity is the part of a stat the portable interface does not carry.

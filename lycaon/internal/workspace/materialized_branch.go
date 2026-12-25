@@ -27,7 +27,11 @@ import (
 // no baseline: a mounted view from its journal, a materialized one from its stat manifest. A branch
 // selected by this rule says so in its metadata; one from an earlier format keeps its baseline.
 func BranchUsesCheckpoints(branchRoot string) (bool, error) {
-	if adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(branchRoot)) {
+	has, err := adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(branchRoot))
+	if err != nil {
+		return false, err
+	}
+	if has {
 		return true, nil
 	}
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
@@ -338,7 +342,15 @@ func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context) erro
 		return err
 	}
 	for _, tree := range trees {
-		if !tree.Present || !adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(tree.Root)) {
+		if !tree.Present {
+			continue
+		}
+		has, err := adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(tree.Root))
+		if err != nil {
+			slog.WarnContext(ctx, "materialized branch stat manifest unreadable", "job_id", tree.JobID, "err", err)
+			continue
+		}
+		if !has {
 			continue
 		}
 		clean := filepath.Clean(tree.Root)
@@ -526,7 +538,11 @@ func materializedViewOf(ctx context.Context, branchRoot string) (*adapter.Prepar
 		return materializedViewOf(ctx, clean)
 	}
 	manifest := enginepaths.StatManifestForBranchRoot(clean)
-	if !adapter.HasStatManifest(manifest) {
+	has, err := adapter.HasStatManifest(manifest)
+	if err != nil {
+		return nil, false, err
+	}
+	if !has {
 		return nil, false, nil
 	}
 	view, err := reopenForRead(ctx, clean, manifest)

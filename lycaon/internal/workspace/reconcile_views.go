@@ -281,41 +281,56 @@ func (m *Manager) EndBranchWriters(ctx context.Context, root string) error {
 // SettleBranchRuntime proves a worker's runtime is gone before its data may be deleted. A view
 // this process serves releases through its adapter; anything else settles by recorded identity.
 func (m *Manager) SettleBranchRuntime(ctx context.Context, jobID, root string) error {
+	_, err := m.settleBranchRuntime(ctx, jobID, root)
+	return err
+}
+
+func (m *Manager) settleBranchRuntime(ctx context.Context, jobID, root string) (StoppedBranchRelease, error) {
 	if m.recovery == nil {
-		return nil
+		return StoppedBranchRelease{Files: StoppedFilesNone}, nil
 	}
 	if IsMaterializedBranch(root) {
-		return m.settleMaterializedRuntime(ctx, root)
+		if err := m.settleMaterializedRuntime(ctx, root); err != nil {
+			return StoppedBranchRelease{}, err
+		}
+		return StoppedBranchRelease{Files: StoppedFilesStay}, nil
 	}
 	view, recorded, err := recordedViewForBranch(m.branchRoot, jobID, root)
 	if err != nil {
-		return &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
+		return StoppedBranchRelease{}, &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
 			WorkerID: jobID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
 		}}
 	}
 	if recorded {
 		if _, err := adoptUnlessReleased(m.recovery, view); err != nil {
-			return &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
+			return StoppedBranchRelease{}, &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
 				WorkerID: jobID, ViewID: view.ViewID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
 			}}
 		}
 	}
-	if err := m.releaseLiveJournaledViews(ctx, jobID, root); err != nil {
-		return err
+	recoveryID, err := m.releaseLiveJournaledViews(ctx, jobID, root)
+	if err != nil {
+		return StoppedBranchRelease{}, err
 	}
 	report := m.recovery.RecoverWorkerRuntime(ctx, jobID)
 	if !report.Deletable() {
-		return &recovery.RuntimeBlockedError{Report: report}
+		return StoppedBranchRelease{}, &recovery.RuntimeBlockedError{Report: report}
 	}
-	return nil
+	if report.Interrupted != nil && report.Interrupted.ID != "" {
+		recoveryID = report.Interrupted.ID
+	}
+	if recoveryID != "" {
+		return StoppedBranchRelease{Files: StoppedFilesRecovery, RecoveryRecord: recoveryID}, nil
+	}
+	return StoppedBranchRelease{Files: StoppedFilesNone}, nil
 }
 
-func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root string) error {
+func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root string) (string, error) {
 	if _, err := m.recovery.LoadWorkerJournal(jobID); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil
+			return "", nil
 		}
-		return &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
+		return "", &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
 			WorkerID: jobID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
 		}}
 	}
@@ -324,21 +339,26 @@ func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root str
 	state, live := m.views[key]
 	m.viewsMu.Unlock()
 	if !live || state.selection.Adapter == nil {
-		return nil
+		return "", nil
 	}
+	var recoveryID string
 	for _, view := range state.views {
 		if view == nil {
 			continue
 		}
-		if _, err := m.recovery.CancelAndRelease(ctx, recovery.CancelReleaseRequest{
+		res, err := m.recovery.CancelAndRelease(ctx, recovery.CancelReleaseRequest{
 			WorkerID: jobID, ViewID: view.ViewID, View: view, Adapter: state.selection.Adapter,
-		}); err != nil {
-			return err
+		})
+		if err != nil {
+			return "", err
+		}
+		if res != nil && res.QuarantinedWork != nil && res.QuarantinedWork.ID != "" {
+			recoveryID = res.QuarantinedWork.ID
 		}
 	}
 	m.forgetBranchViews(key)
 	forgetSettledBranchClaim(key)
-	return nil
+	return recoveryID, nil
 }
 
 // rebuildCheckpoint is the checkpoint a lost view is rebuilt from: the last one it published, else
@@ -424,7 +444,7 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string
 			return false, err
 		}
 		if journal.LastPublishedCheckpointID != "" {
-			if err := recordBranchCheckpoint(root, coord.CheckpointStore(), journal.LastPublishedCheckpointID); err != nil {
+			if err := recordBranchCheckpoint(root, coord.CheckpointStore(), journal.LastPublishedCheckpointID, ""); err != nil {
 				return false, err
 			}
 		}

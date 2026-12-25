@@ -20,7 +20,7 @@ var _ SpaceReserveReleaser = (*workspace.Manager)(nil)
 // stop commits. A branch that stays can publish again.
 type StoppedBranchReleaser interface {
 	EndBranchWriters(ctx context.Context, root string) error
-	ReleaseStoppedBranch(ctx context.Context, jobID, root string, stays bool) error
+	ReleaseStoppedBranch(ctx context.Context, jobID, root string, stays bool) (workspace.StoppedBranchRelease, error)
 }
 
 var _ StoppedBranchReleaser = (*workspace.Manager)(nil)
@@ -66,16 +66,19 @@ func (b *BranchService) keepStoppedChanges(ctx context.Context, task *api.Worker
 // releaseStoppedRuntime runs on every cancellation path because each one finishes here. On failure the
 // job stays cancel-requested and maintenance retries it. Files are never such a failure: they stay
 // where they are, and the round ends.
-func (b *BranchService) releaseStoppedRuntime(ctx context.Context, task *api.WorkerTask, kept keptChanges) error {
+func (b *BranchService) releaseStoppedRuntime(ctx context.Context, task *api.WorkerTask, kept keptChanges) (workspace.StoppedBranchRelease, error) {
 	if strings.TrimSpace(task.WorkspaceRoot) == "" {
-		return nil
+		return workspace.StoppedBranchRelease{Files: workspace.StoppedFilesNone}, nil
 	}
 	held, err := b.holdsLane(ctx, task)
 	if err != nil {
-		return err
+		return workspace.StoppedBranchRelease{}, err
 	}
 	if releaser, ok := b.stoppedBranchReleaser(); ok {
 		return releaser.ReleaseStoppedBranch(ctx, task.ID, task.WorkspaceRoot, held || kept.any())
 	}
-	return workspace.RefuseMountedBranch(task.WorkspaceRoot)
+	if err := workspace.RefuseMountedBranch(task.WorkspaceRoot); err != nil {
+		return workspace.StoppedBranchRelease{}, err
+	}
+	return workspace.StoppedBranchRelease{Files: workspace.StoppedFilesNone}, nil
 }

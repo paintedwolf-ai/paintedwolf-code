@@ -94,20 +94,21 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) (
 		strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
 		return keptChanges{}, nil
 	}
+	// Always check first whether an earlier attempt to end this round already
+	// published a checkpoint, for both materialized and mounted workspaces.
+	settled, err := b.settledCheckpoints(ctx, task.ID)
+	if err != nil {
+		return keptChanges{}, err
+	}
+	checkpointID, err := workspace.UnsettledCheckpoint(task.WorkspaceRoot, task.ID, settled)
+	if err != nil {
+		workerWorkspaceLog.Warn("ended round's checkpoint could not be read", "job_id", task.ID, "workspace", task.WorkspaceRoot, "error", err)
+		return keptChanges{unsaved: err}, nil
+	}
+	if checkpointID != "" {
+		return keptChanges{checkpointID: checkpointID}, nil
+	}
 	if !workspace.BranchHasView(task.WorkspaceRoot) {
-		// Only an earlier attempt to end this round can have published it.
-		settled, err := b.settledCheckpoints(ctx, task.ID)
-		if err != nil {
-			return keptChanges{}, err
-		}
-		checkpointID, err := workspace.UnsettledCheckpoint(task.WorkspaceRoot, settled)
-		if err != nil {
-			workerWorkspaceLog.Warn("ended round's checkpoint could not be read", "job_id", task.ID, "workspace", task.WorkspaceRoot, "error", err)
-			return keptChanges{unsaved: err}, nil
-		}
-		if checkpointID != "" {
-			return keptChanges{checkpointID: checkpointID}, nil
-		}
 		if uses, err := workspace.BranchUsesCheckpoints(task.WorkspaceRoot); err == nil && uses && !workspace.IsMaterializedBranch(task.WorkspaceRoot) {
 			// A mounted view that is gone leaves what it never published to the recovery folder.
 			return keptChanges{}, nil
@@ -180,7 +181,7 @@ func (b *BranchService) KeepAllEndedChanges(ctx context.Context) error {
 // publishRound publishes what a round changed and returns the checkpoint that holds it. It is empty for
 // a branch of an earlier format.
 func publishRound(ctx context.Context, task *api.WorkerTask) (string, error) {
-	checkpointID, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceRoot)
+	checkpointID, err := workspace.PublishRoundCheckpoint(ctx, task.WorkspaceRoot, task.ID)
 	if err != nil || checkpointID == "" {
 		return "", err
 	}

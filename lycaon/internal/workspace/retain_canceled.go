@@ -20,25 +20,54 @@ import (
 
 var errNoRecoveryCoordinator = errors.New("no recovery coordinator to retain work in")
 
+// StoppedFilesDisposition names what became of a stopped branch's files during release.
+type StoppedFilesDisposition string
+
+const (
+	StoppedFilesNone     StoppedFilesDisposition = "none"
+	StoppedFilesStay     StoppedFilesDisposition = "stay"
+	StoppedFilesRecovery StoppedFilesDisposition = "recovery"
+)
+
+// StoppedBranchRelease reports where a stopped branch's files are after release.
+type StoppedBranchRelease struct {
+	Files          StoppedFilesDisposition
+	RecoveryRecord string
+}
+
 // ReleaseStoppedBranch proves that a stopped worker's view and programs are gone. Files that cannot be
 // read or moved do not hold up the stop: they stay in the branch, and its removal asks again. The view
 // is gone then, so a branch that stays is offered to its next round, which could not publish otherwise.
-func (m *Manager) ReleaseStoppedBranch(ctx context.Context, jobID, root string, stays bool) error {
-	if err := m.SettleBranchRuntime(ctx, jobID, root); err != nil {
+func (m *Manager) ReleaseStoppedBranch(ctx context.Context, jobID, root string, stays bool) (StoppedBranchRelease, error) {
+	rel, err := m.settleBranchRuntime(ctx, jobID, root)
+	if err != nil {
 		var blocked *recovery.RuntimeBlockedError
 		if !errors.As(err, &blocked) || !blocked.Report.OnlyFilesUnsettled() {
-			return err
+			return StoppedBranchRelease{}, err
 		}
 		slog.WarnContext(ctx, "a stopped round's files stay in its workspace", "job_id", jobID, "workspace", root, "err", err)
-		return RefuseMountedBranch(root)
+		if mountErr := RefuseMountedBranch(root); mountErr != nil {
+			return StoppedBranchRelease{}, mountErr
+		}
+		return StoppedBranchRelease{Files: StoppedFilesStay}, nil
 	}
 	if err := RefuseMountedBranch(root); err != nil {
-		return err
+		return StoppedBranchRelease{}, err
 	}
-	if stays && adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(root)) {
-		return m.offerMaterializedBranch(filepath.Clean(root))
+	if stays {
+		has, err := adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(root))
+		if err != nil {
+			slog.WarnContext(ctx, "a stopped round's stat manifest could not be read; files stay in its workspace", "job_id", jobID, "workspace", root, "err", err)
+			return StoppedBranchRelease{Files: StoppedFilesStay}, nil
+		}
+		if has {
+			if err := m.offerMaterializedBranch(filepath.Clean(root)); err != nil {
+				return StoppedBranchRelease{}, err
+			}
+			return StoppedBranchRelease{Files: StoppedFilesStay}, nil
+		}
 	}
-	return nil
+	return rel, nil
 }
 
 // keepTree moves a tree's changes to the recovery folder, or the whole tree if they could not be listed.

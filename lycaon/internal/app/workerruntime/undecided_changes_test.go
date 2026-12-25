@@ -277,12 +277,23 @@ func TestChangesThatNoCheckpointCouldTakeStayInTheirWorkspace(t *testing.T) {
 	}
 }
 
-// A stop that could not be recorded has already published the changes and released the view. The next
-// attempt finds that checkpoint.
+// A stop that could not be recorded has already published the changes. The next
+// attempt finds that first checkpoint and does not publish a second time, even
+// if every further publication is refused, for both copied and mounted views.
 func TestARepeatedStopKeepsWhatTheFirstOnePublished(t *testing.T) {
 	for kind, workspaces := range map[string]func() *adapter.Selector{"copied": materializedSelector, "mounted": mountedSelector} {
 		t.Run(kind, func(t *testing.T) {
-			w := newLaneWorkerIn(t, workspaces())
+			refusePublish := false
+			f := newEngineFixture(t)
+			f.selector = workspaces()
+			f.faults = func(phase recovery.TransitionPhase, _ string) error {
+				if refusePublish && phase == recovery.PhasePublication {
+					return syscall.ENOSPC
+				}
+				return nil
+			}
+			f.boot()
+			w := f.newLaneWorker()
 			round := w.startRound("job-1")
 			if kind == "mounted" {
 				mutate(t, w.liveView(round.WorkspaceRoot), "stopped edit\n")
@@ -295,12 +306,76 @@ func TestARepeatedStopKeepsWhatTheFirstOnePublished(t *testing.T) {
 			if err := w.engine.Queue.Cancel(t.Context(), round.ID, nil); err == nil {
 				t.Fatal("the stop was recorded")
 			}
+			_, firstCheckpoint, ok := workspace.BranchCheckpoint(round.WorkspaceRoot)
+			if !ok || firstCheckpoint == "" {
+				t.Fatal("first stop did not record a published checkpoint")
+			}
+
+			// Refuse every further publication before retrying the stop; the
+			// repeated stop must reuse firstCheckpoint as the round's result.
+			refusePublish = true
 			_, err = w.database.ExecContext(t.Context(), `DROP TRIGGER refuse_the_stop`)
 			testutil.FailErr(t, "repair the store", err)
 			testutil.FailErr(t, "stop again", w.engine.Queue.Cancel(t.Context(), round.ID, nil))
+			var recordedCheckpoint string
+			testutil.FailErr(t, "read round checkpoint", w.database.QueryRowContext(t.Context(), `SELECT checkpoint_id FROM worker_rounds WHERE job_id = ?`, round.ID).Scan(&recordedCheckpoint))
+			if recordedCheckpoint != firstCheckpoint {
+				t.Fatalf("recorded checkpoint = %q, want first checkpoint %q", recordedCheckpoint, firstCheckpoint)
+			}
 			if got := w.land(w.lanes, round); got != "stopped edit\n" {
 				t.Fatalf("landed %q", got)
 			}
 		})
+	}
+}
+
+// TestStoppedCopyWithUnreadableStatManifestOffersChangesOnNextStart verifies
+// that when publication fails and the stat manifest cannot be read during
+// release, FinishCanceled does not mistake the unreadable manifest for recovery:
+// the workspace stays recorded on the job and offers its changes on the next start.
+func TestStoppedCopyWithUnreadableStatManifestOffersChangesOnNextStart(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("chmod 000 does not block root reads")
+	}
+	const edit = "unreadable manifest edit\n"
+	full := false
+	f := newEngineFixture(t)
+	f.selector = materializedSelector()
+	f.faults = func(phase recovery.TransitionPhase, _ string) error {
+		if full && phase == recovery.PhasePublication {
+			return syscall.ENOSPC
+		}
+		return nil
+	}
+	f.boot()
+	w := f.newLaneWorker()
+	round := w.startRound("job-1")
+	writeTreeFile(t, round.WorkspaceRoot, "app.txt", edit)
+
+	manifest := enginepaths.StatManifestForBranchRoot(round.WorkspaceRoot)
+	manifestDir := filepath.Dir(manifest)
+	t.Cleanup(func() { _ = os.Chmod(manifestDir, 0o700) })
+
+	full = true
+	testutil.FailErr(t, "make manifest unreadable", os.Chmod(manifestDir, 0o000))
+	testutil.FailErr(t, "stop with unreadable manifest", w.engine.Queue.Cancel(t.Context(), round.ID, nil))
+	testutil.FailErr(t, "restore manifest permissions", os.Chmod(manifestDir, 0o700))
+
+	ended, ok := w.engine.Queue.Get(round.ID)
+	if !ok || ended.Status != api.WorkerStatusCanceled || ended.MergeStatus != api.WorkerMergeStatusAborted ||
+		ended.KeptWorkspace != round.WorkspaceRoot || ended.Result == nil || ended.Result.UnsavedChanges == "" {
+		t.Fatalf("stopped round lost kept workspace on unreadable manifest: %+v", ended)
+	}
+
+	full = false
+	w.boot()
+	w.bindRecords()
+	testutil.FailErr(t, "recover on next start", w.engine.RecoverWorkerViews(t.Context()))
+	w.openProject()
+	if kept, _ := w.engine.Queue.Get(round.ID); kept.MergeStatus != api.WorkerMergeStatusPending || kept.KeptWorkspace != "" {
+		t.Fatalf("changes not offered after restart: %+v", kept)
+	}
+	if got := w.land(w.lanes, round); got != edit {
+		t.Fatalf("landed %q, want %q", got, edit)
 	}
 }
