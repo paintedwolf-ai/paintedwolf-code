@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/securityoverlay"
 )
 
@@ -325,7 +326,7 @@ func (c *Catalog) MatchEntry(clean string, mode Mode) (Match, bool) {
 		if !entry.loc.Mode.covers(mode) {
 			continue
 		}
-		if confine.GlobMatchesName(clean, entry.glob, base) {
+		if entry.matches(clean, base) {
 			named := Match{
 				ID: entry.loc.ID, Title: entry.loc.Title, Pattern: entry.glob, Protected: entry.loc.Protected,
 				readName: mode == ModeRead, unlessPublic: entry.loc.UnlessPublic,
@@ -364,6 +365,12 @@ func (c *Catalog) matchPlace(clean string, mode Mode) (Match, bool) {
 		return entry.match(), true
 	}
 	return Match{}, false
+}
+
+// matches reports whether the file at path carries the name. The example of a
+// credential file holds no values.
+func (e nameEntry) matches(path, base string) bool {
+	return confine.GlobMatchesName(path, e.glob, base) && !protectedpath.IsCredentialTemplate(path)
 }
 
 func (e prefixEntry) match() Match {
@@ -496,5 +503,5 @@ func (e Entries) Match(path string) bool {
 		return true
 	}
 	base := filepath.Base(path)
-	return slices.ContainsFunc(e.names, func(entry nameEntry) bool { return confine.GlobMatchesName(path, entry.glob, base) })
+	return slices.ContainsFunc(e.names, func(entry nameEntry) bool { return entry.matches(path, base) })
 }

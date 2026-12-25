@@ -12,7 +12,11 @@ approval_explanations:
         program_read:
             coverage: reading what is named here, by every command of this program, except files that need their own question
             expires_when: when this program ends
-            reask_when: a different place, a write, or the next program
+            reask_when: a different place, a write, sending a file, or the next program
+            sensitive:
+                coverage: reading exactly what is named here, by the commands of this program that only read
+                expires_when: when this program ends
+                reask_when: any other sensitive file, a change, sending the file, or the next program
         scenarios:
             - id: default
               vars:

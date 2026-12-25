@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 )
 
@@ -91,7 +90,7 @@ type ProgramReads struct {
 	asking chan struct{}
 
 	mu     sync.Mutex
-	opened []pathgrant.Path
+	opened []hitl.ProgramRead
 }
 
 func newProgramReads() *ProgramReads {
@@ -113,7 +112,7 @@ func (r *ProgramReads) Ask(ctx context.Context) (done func(), err error) {
 }
 
 // Open lets the program's later commands read the places the card named.
-func (r *ProgramReads) Open(places []pathgrant.Path) {
+func (r *ProgramReads) Open(places []hitl.ProgramRead) {
 	if r == nil {
 		return
 	}
@@ -123,19 +122,26 @@ func (r *ProgramReads) Open(places []pathgrant.Path) {
 }
 
 // AdoptProgramReads adds what the program may read by now to this command and
-// reports whether that is more than it had.
+// reports whether that is more than it had. The answers were about reading: a
+// command that sends takes none. A sensitive file goes only to an operation that
+// declares it reads, so not to a redirect, whose reader is not known here.
 func (tc *ToolContext) AdoptProgramReads() bool {
 	r := tc.Files.ProgramReads
 	if r == nil {
+		return false
+	}
+	op := tc.Invocation.NativeOperation
+	if op != nil && op.Sends() {
 		return false
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	access := slices.Clone(tc.Files.ApprovedFileAccess)
 	for _, place := range r.opened {
-		if !slices.Contains(access, place) {
-			access = append(access, place)
+		if place.Sensitive && (op == nil || !op.OnlyReads()) || slices.Contains(access, place.Place) {
+			continue
 		}
+		access = append(access, place.Place)
 	}
 	if len(access) == len(tc.Files.ApprovedFileAccess) {
 		return false

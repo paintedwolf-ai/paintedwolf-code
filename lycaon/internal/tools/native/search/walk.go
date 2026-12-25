@@ -32,6 +32,10 @@ type entry struct {
 func (e entry) dir() bool  { return e.stat.Mode.IsDir() }
 func (e entry) file() bool { return e.stat.Mode.IsRegular() }
 
+// leavesOut reports, and records, a found entry whose content stays out. An
+// operand was asked about by name.
+func (e entry) leavesOut() bool { return e.depth > 0 && e.bound.LeavesOut(e.link || e.followed) }
+
 // Every listed name charges traversal_visits before read filtering.
 type walker struct {
 	inv       *invocation
@@ -323,12 +327,12 @@ func (w *walker) filter(bound projectpaths.BoundPath) (sandbox.ReadFilter, error
 	if f, ok := w.filters[root]; ok {
 		return f, nil
 	}
-	f, err := boundary.CompileReadFilter(w.inv.ctx, root, w.inv.tc.ProfileID())
+	scope, err := boundary.CompileReadScope(w.inv.ctx, root, w.inv.tc.ProfileID())
 	if err != nil {
 		return nil, err
 	}
-	w.filters[root] = f
-	return f, nil
+	w.filters[root] = scope.Profile
+	return scope.Profile, nil
 }
 
 // identity names a followed directory for cycle detection.

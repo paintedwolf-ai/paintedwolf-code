@@ -101,11 +101,10 @@ func (r *Registry) ExplainAction(action hitl.ProposedAction, tier settings.Rever
 	if !ok {
 		entry = r.entries[FallbackExplanationKey]
 	}
-	vars := ActionTemplateVars(action)
 	return ExplanationResult{
-		Key:          key,
-		UsedFallback: usedFallback,
-		Copy:         RenderEntry(entry, vars),
+		Key: key, UsedFallback: usedFallback, Copy: RenderEntry(entry, ActionTemplateVars(action)),
+		// A sensitive file inside the project is read on the same terms.
+		ProgramRead: r.entries[KeyPathOutsideProject].ProgramRead,
 	}
 }
 
@@ -116,8 +115,6 @@ func RenderEntry(entry ExplanationEntry, vars map[string]any) ExplanationCopy {
 		Who:       renderTemplate(entry.WhoAffected, vars),
 		IfWrong:   renderTemplate(entry.IfWrong, vars),
 		AllowLine: renderTemplate(entry.AllowLine, vars),
-
-		ProgramRead: entry.ProgramRead,
 	}
 }
 

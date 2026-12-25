@@ -239,7 +239,6 @@ func freshProgramOwnerContext(name string, contract toolcontract.Contract, execu
 		tc.Files.ApprovedFileAccess = append([]pathgrant.Path(nil), parent.Files.ApprovedFileAccess...)
 	}
 	tc.Files.ProgramReads = parent.Files.ProgramReads
-	tc.AdoptProgramReads()
 	tc.Files.OutputApproval = parent.Files.OutputApproval
 	if len(parent.Files.ExplicitWriteTargets) > 0 {
 		tc.Files.ExplicitWriteTargets = append([]tools.ExplicitWriteTarget(nil), parent.Files.ExplicitWriteTargets...)

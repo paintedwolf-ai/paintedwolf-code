@@ -29,11 +29,13 @@ type OptionCopy struct {
 	Coverage    string `yaml:"coverage"`
 	ExpiresWhen string `yaml:"expires_when"`
 	ReaskWhen   string `yaml:"reask_when"`
+	// Sensitive replaces the sentences on a card about a sensitive file.
+	Sensitive *OptionCopy `yaml:"sensitive,omitempty"`
 }
 
 // Complete reports whether every sentence is there.
 func (c OptionCopy) Complete() bool {
-	return strings.TrimSpace(c.Coverage) != "" && strings.TrimSpace(c.ExpiresWhen) != "" && strings.TrimSpace(c.ReaskWhen) != ""
+	return (c.Sensitive == nil || c.Sensitive.Complete()) && strings.TrimSpace(c.Coverage) != "" && strings.TrimSpace(c.ExpiresWhen) != "" && strings.TrimSpace(c.ReaskWhen) != ""
 }
 
 // SocketCapabilityTarget is one canonical approved/resolved AF_UNIX pair.

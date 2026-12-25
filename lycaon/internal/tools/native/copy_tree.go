@@ -53,7 +53,10 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 	defer func() { _ = root.Close() }()
 	base := source.EffectLocation().Rel
 	files, bytes := used.Files, used.Bytes
-	leave := leftOutOfCopy(sandbox.LeftOutFilesFrom(ctx), source.Abs)
+	var leave func(string, bool) bool
+	if !in.Moves {
+		leave = leftOutOfCopy(sandbox.LeftOutFilesFrom(ctx), source.Abs)
+	}
 	inspect := func(rel string, info os.FileInfo) error {
 		if info.IsDir() {
 			toResolved, err := assertCopyWritePath(ctx, t.Boundary, tc, filepath.Join(pair.To, rel), tc.ProfileID())

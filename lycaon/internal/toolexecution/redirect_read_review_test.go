@@ -79,7 +79,7 @@ func TestRedirectReadReviewInstallsOnlyApprovedAccess(t *testing.T) {
 				Identity:   tools.InvocationIdentity{SessionID: "chat", ToolCallID: "call-1"},
 				Source:     tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root"},
 			}
-			got, err := e.Boundary.ReviewRedirectRead(t.Context(), toolCtx, "<", path)
+			got, err := e.Boundary.ReviewRedirectRead(t.Context(), toolCtx, "<", path, true)
 			if (cards.req.Kind != "") != tc.wantCard {
 				t.Fatalf("card raised = %+v, want card %v", cards.req.Kind, tc.wantCard)
 			}

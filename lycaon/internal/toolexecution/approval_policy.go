@@ -209,6 +209,11 @@ func ownerBoundPaths(tool string, native *toolcontract.BoundOperation) bool {
 	return native != nil && native.Definition().ReadOnlyFacts().Identity == tool
 }
 
+// onlyReads is the operation's own declaration; an undeclared action may do more.
+func onlyReads(native *toolcontract.BoundOperation) bool {
+	return native != nil && native.OnlyReads()
+}
+
 // commandStreamFiles reads redirection and stream-field paths from the plan.
 // A plan that does not parse cannot run; its explicit fields still name files.
 func commandStreamFiles(args map[string]any) []string {
@@ -245,6 +250,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 			ApprovedFileAccess:  append([]pathgrant.Path(nil), eval.ApprovedFileAccess...),
 			CurrentActionReview: eval.CurrentActionReview,
 			ActionID:            eval.ActionID,
+			OnlyReads:           onlyReads(eval.NativeOperation),
 		},
 		Resources: hitl.ActionResources{
 			ApprovalCategory:     eval.ApprovalCategory,

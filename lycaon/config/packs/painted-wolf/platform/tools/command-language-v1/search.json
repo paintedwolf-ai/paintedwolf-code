@@ -1111,6 +1111,19 @@
             "read"
           ],
           "mode": "always"
+        },
+        {
+          "requires": [
+            "list"
+          ],
+          "mode": "--files",
+          "when": [
+            {
+              "any_option": [
+                "--files"
+              ]
+            }
+          ]
         }
       ],
       "platform_capabilities": [
@@ -1889,7 +1902,7 @@
         },
         {
           "requires": [
-            "read",
+            "list",
             "bound-child-effect-set"
           ],
           "mode": "-exec",

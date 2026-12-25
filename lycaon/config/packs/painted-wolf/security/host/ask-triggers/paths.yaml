@@ -8,6 +8,7 @@
 # `paths` are subtree prefixes; `names` are basename globs.
 # Longest path wins. Existing fallback paths match after other paths and names.
 # A read name stands for a file, never for a folder of that name.
+# A name says nothing about a file that credential-files.yaml calls a template.
 # `unless_public` passes a named file that holds only certificates or public keys.
 # Canonicalization covers symlinks, firmlinks, and case differences.
 # Hard-link creation is covered by the path-aliasing detection pack.

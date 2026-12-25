@@ -69,7 +69,7 @@ func TestRedirectInputBindsOnlyWithAnEffectiveReviewGrant(t *testing.T) {
 	for _, outcome := range []string{"declined", "grant missing", "approved"} {
 		t.Run(outcome, func(t *testing.T) {
 			p := h.publication()
-			p.ReviewRead = func(_ context.Context, tc tools.ToolContext, operator, target string) (tools.ToolContext, error) {
+			p.ReviewRead = func(_ context.Context, tc tools.ToolContext, operator, target string, _ bool) (tools.ToolContext, error) {
 				if operator != "<" || target != path {
 					t.Fatalf("reviewed operator %q, target %q; want %q", operator, target, path)
 				}
@@ -156,7 +156,7 @@ func TestRedirectPathTooLongRefusesBeforeReview(t *testing.T) {
 		called = true
 		return tc, nil
 	}
-	p.ReviewRead = func(_ context.Context, tc tools.ToolContext, _, _ string) (tools.ToolContext, error) {
+	p.ReviewRead = func(_ context.Context, tc tools.ToolContext, _, _ string, _ bool) (tools.ToolContext, error) {
 		called = true
 		return tc, nil
 	}
