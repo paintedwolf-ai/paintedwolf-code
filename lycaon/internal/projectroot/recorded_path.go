@@ -9,9 +9,24 @@ import (
 // BindRecordedPath resolves a path another component recorded to the one root
 // that holds it. An absolute path binds to its most specific root and an
 // @label path to that root. A plain relative path names no root: bare is true,
-// rel is its clean form, and the caller knows whose it is. A path that escapes,
-// is ambiguous, or names no file returns nothing.
+// rel is its clean form, "." for the folder itself, and the caller knows whose
+// it is. A path that escapes or is ambiguous returns nothing, and so does an
+// absolute or @label path that names a root itself.
 func BindRecordedPath(roots []RootRef, raw string) (rootID, rel string, bare bool) {
+	raw = strings.TrimSpace(raw)
+	if !strings.HasPrefix(raw, "@") {
+		return BindUnlabeledPath(roots, raw)
+	}
+	root, rel, ok := ParseBaselinePath(roots, raw)
+	if !ok || !namesFile(root.ID, rel) {
+		return "", "", false
+	}
+	return root.ID, rel, false
+}
+
+// BindUnlabeledPath is BindRecordedPath for a component that writes no labels,
+// such as a scanner: a leading @ is part of the file's name.
+func BindUnlabeledPath(roots []RootRef, raw string) (rootID, rel string, bare bool) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || strings.Contains(raw, "\x00") {
 		return "", "", false
@@ -23,16 +38,8 @@ func BindRecordedPath(roots []RootRef, raw string) (rootID, rel string, bare boo
 		}
 		return root.ID, rel, false
 	}
-	slash := filepath.ToSlash(raw)
-	if strings.HasPrefix(slash, "@") {
-		root, rel, ok := ParseBaselinePath(roots, raw)
-		if !ok || !namesFile(root.ID, rel) {
-			return "", "", false
-		}
-		return root.ID, rel, false
-	}
-	clean := filepath.ToSlash(filepath.Clean(slash))
-	if clean == "." || !baselineRelSafe(clean) {
+	clean := filepath.ToSlash(filepath.Clean(raw))
+	if !baselineRelSafe(clean) {
 		return "", "", false
 	}
 	return "", clean, true

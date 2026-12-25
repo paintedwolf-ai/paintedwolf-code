@@ -24,6 +24,7 @@ func TestBindRecordedPathNamesOneRootOrNone(t *testing.T) {
 		"unknown label":     {roots, "@other/a.go", "", "", false},
 		"label escape":      {roots, "@inner/../a.go", "", "", false},
 		"bare":              {roots, " d/../a:v2.go ", "", "a:v2.go", true},
+		"folder itself":     {roots, "d/..", "", ".", true},
 		"bare escape":       {roots, "../a.go", "", "", false},
 		"empty":             {roots, " ", "", "", false},
 		"bare with no root": {nil, "a.go", "", "a.go", true},
@@ -53,6 +54,7 @@ func TestAWorkersPathIsOutOfReachOnlyWithAKnownFolder(t *testing.T) {
 			inReach   bool
 		}{
 			"d/a.go":                    {plain.root, "d/a.go", plain.inReach},
+			".":                         {plain.root, ".", plain.inReach},
 			filepath.Join(near, "a.go"): {"near", "a.go", true},
 			filepath.Join(far, "a.go"):  {"far", "a.go", false},
 			"@near/a.go":                {"near", "a.go", true},
