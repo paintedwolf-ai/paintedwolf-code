@@ -47,11 +47,12 @@ func (m *Module) EvidenceDigest(alias, name string, cols map[string]bool) (strin
 			}
 		}
 	}
+	relation := m.objects["coverage"].Position("relation")
 	for _, row := range snapshot.Tables["coverage"] {
 		if err := m.statement.Err(); err != nil {
 			return "", err
 		}
-		if row[1] != name {
+		if row[relation] != name {
 			continue
 		}
 		for _, v := range row {

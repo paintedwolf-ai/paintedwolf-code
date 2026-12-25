@@ -50,7 +50,7 @@ relations:
     kind: root
     owner: filesystem
     evidence: { kind: none }
-    untrusted: []
+    untrusted: [name]
     persistable: true
     completeness: git_history
     reader: none
@@ -361,7 +361,7 @@ relations:
     kind: coordination
     owner: workers
     evidence: { kind: none }
-    untrusted: [brief, suggested_next_task, objectives_met, remaining_risk, findings, coverage_gaps, error]
+    untrusted: [brief, suggested_next_task, objectives_met, remaining_risk, findings, finding_dispositions, coverage_gaps, coverage_review, cited_urls, cited_results, evidence_obligations, verification, failure, error]
     persistable: false
     completeness: delivery_only
     reader: none
@@ -372,7 +372,7 @@ relations:
     evidence: { kind: none }
     untrusted: [path]
     persistable: false
-    completeness: delivery_only
+    completeness: retained_body
     reader: none
   path_reservations:
     database: records
@@ -381,7 +381,7 @@ relations:
     evidence: { kind: none }
     untrusted: [path, leg_label]
     persistable: false
-    completeness: delivery_only
+    completeness: retained_body
     reader: none
   overlay_paths:
     database: records
@@ -390,7 +390,7 @@ relations:
     evidence: { kind: none }
     untrusted: [worker_id, path]
     persistable: false
-    completeness: delivery_only
+    completeness: retained_body
     reader: none
   shared_findings:
     database: records
@@ -414,7 +414,7 @@ relations:
     kind: review
     owner: board
     evidence: { kind: none }
-    untrusted: []
+    untrusted: [questions]
     persistable: false
     completeness: delivery_only
     fields:
@@ -435,9 +435,9 @@ relations:
     kind: review
     owner: board
     evidence: { kind: none }
-    untrusted: []
+    untrusted: [facts, candidate, subject]
     persistable: false
-    completeness: delivery_only
+    completeness: retained_body
     fields:
       - { field: review.reviewSubjectResult.next_cursor, drop: paging }
 
@@ -448,7 +448,7 @@ relations:
     evidence: { kind: none }
     untrusted: []
     persistable: true
-    completeness: delivery_only
+    completeness: retained_body
     reader: none
   scan_runs:
     database: root
@@ -457,7 +457,7 @@ relations:
     evidence: { kind: none }
     untrusted: [error]
     persistable: true
-    completeness: delivery_only
+    completeness: retained_body
     fields:
       - { field: toolapi.ListScansResponse.scans, column: scan_id }
       - { field: toolapi.ListScansResponse.count, drop: derived }
@@ -494,7 +494,7 @@ relations:
     evidence: { kind: scan, identity: [scan_id, fingerprint], content: [rule_id, summary] }
     untrusted: [summary]
     persistable: true
-    completeness: delivery_only
+    completeness: retained_body
     fields:
       - { field: api.ScanQueryResponse.findings, column: fingerprint }
       - { field: api.ScanQueryResponse.guidance, drop: prose }
@@ -550,7 +550,7 @@ relations:
     evidence: { kind: none }
     untrusted: [message]
     persistable: true
-    completeness: delivery_only
+    completeness: retained_body
     fields:
       - { field: toolapi.ScanGroupsQueryResult.page_contract, drop: paging }
       - { field: toolapi.ScanGroupsQueryResult.scan_ids, column: scan_id }
@@ -570,7 +570,7 @@ relations:
     evidence: { kind: none }
     untrusted: [detail]
     persistable: true
-    completeness: delivery_only
+    completeness: retained_body
     fields:
       - { field: toolapi.ScanCoverageQueryResult.scan_ids, column: scan_id }
       - { field: toolapi.ScanCoverageQueryResult.scope, drop: derived }
@@ -590,7 +590,7 @@ relations:
     evidence: { kind: scan, identity: [scan_id, severity, state, scanner], content: [finding_count] }
     untrusted: []
     persistable: true
-    completeness: delivery_only
+    completeness: retained_body
     requires:
       - { column: scan_id, from: { relation: scan_runs, column: scan_id, order: started_at } }
     fields:
@@ -615,7 +615,7 @@ relations:
     evidence: { kind: scan, identity: [pass_id, scan_id, severity, state, scanner], content: [finding_count] }
     untrusted: []
     persistable: true
-    completeness: delivery_only
+    completeness: retained_body
     requires:
       - { column: pass_id, from: { relation: scan_runs, column: pass_id, order: started_at } }
     fields:
@@ -635,7 +635,7 @@ relations:
     evidence: { kind: scan, identity: [new_scan_id, fingerprint], content: [change_kind] }
     untrusted: []
     persistable: true
-    completeness: delivery_only
+    completeness: retained_body
     requires:
       - { column: new_scan_id, from: { relation: scan_runs, column: scan_id, order: started_at } }
     fields:
@@ -664,7 +664,7 @@ relations:
     evidence: { kind: none }
     untrusted: []
     persistable: true
-    completeness: delivery_only
+    completeness: retained_body
     reader: none
   scan_accounting:
     database: root
@@ -701,7 +701,7 @@ relations:
     evidence: { kind: none }
     untrusted: []
     persistable: false
-    completeness: ledger_window
+    completeness: retained_body
     reader: none
 
   host_resources:
@@ -812,7 +812,7 @@ relations:
     evidence: { kind: none }
     untrusted: [summary]
     persistable: false
-    completeness: delivery_only
+    completeness: retained_body
     fields:
       - { field: workflow.workflowCatalogSummariesResult.bundled_workflows, column: id }
       - { field: workflow.workflowCatalogSummariesResult.session_workflows, column: id }

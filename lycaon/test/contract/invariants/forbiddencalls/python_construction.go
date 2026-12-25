@@ -19,7 +19,51 @@ var pythonConstruction = []invariants.Invariant{{
 	Name:    "portable-python-verification-result-is-construction-local",
 	Anchors: []invariants.Anchor{invariants.Func("internal/pythonruntime", "verifyImageInternal")},
 	Check:   checkPythonVerificationScope,
+}, {
+	// Whether a test may skip for a missing Python has one answer. A test that
+	// reads the requirement itself can pass a run that asked for Python.
+	Name:    "bundled-python-requirement-has-one-reader",
+	Anchors: []invariants.Anchor{invariants.Func("internal/testutil/bundledpython", "Required")},
+	Exempt: append(installedPythonQualification(
+		"test/contract/portablepython/native_qual_test.go",
+		"test/contract/portablepython/py10_workflows_test.go",
+		"test/contract/portablepython/py11_workflows_test.go",
+		"test/contract/portablepython/py12_workflows_test.go",
+		"test/contract/portablepython/py13_numeric_test.go",
+	), invariants.Exemption{
+		Key:    "test/smoke/installed/database_test.go",
+		Reason: "runs only where a job asks for the installed app; naming an image must not start it",
+	}),
+	Check: checkBundledPythonRequirement,
 }}
+
+func installedPythonQualification(files ...string) []invariants.Exemption {
+	out := make([]invariants.Exemption, 0, len(files))
+	for _, file := range files {
+		out = append(out, invariants.Exemption{Key: file, Reason: "qualifies an installed product, where naming an image or engine is the error"})
+	}
+	return out
+}
+
+func checkBundledPythonRequirement(r *invariants.Run) {
+	for _, f := range r.GoFiles(invariants.AnyGo, testDirs...) {
+		if invariants.Under(f, "internal/testutil/bundledpython") {
+			continue
+		}
+		r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+			call, ok := ref.Node.(*ast.CallExpr)
+			if ref.Use != invariants.RefCall || !ok || len(call.Args) != 1 {
+				return
+			}
+			if name, _ := invariants.StringLit(call.Args[0]); name == "PW_REQUIRE_NATIVE_QUAL" && !r.Exempt(f.Rel) {
+				r.ReportAt(ref.Pos, "decides alone whether the bundled Python is required; use bundledpython")
+			}
+		},
+			invariants.Identity{Pkg: "os", Name: "Getenv"},
+			invariants.Identity{Pkg: "os", Name: "LookupEnv"},
+		)
+	}
+}
 
 // Classify factories by their result type so a new backend is covered without
 // registering its constructor name. Function values count as uses as well.

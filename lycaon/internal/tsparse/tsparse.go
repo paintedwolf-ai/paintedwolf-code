@@ -8,28 +8,18 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/odvcencio/gotreesitter"
 )
 
-type parseObserverKey struct{}
+// Parses counts tree-sitter parse invocations by operation label and grammar.
+// Its cardinality is bounded by the closed production operation-label set
+// times the registered grammars.
+var Parses = workcount.For("tree_sitter_parses")
 
-// ParseObserver observes each tree-sitter parse invocation on a context.
-type ParseObserver func(lang *gotreesitter.Language, src []byte)
-
-// WithParseObserver returns a child context that notifies fn whenever
-// ParseWithin invokes tree-sitter parsing on that context.
-func WithParseObserver(ctx context.Context, fn ParseObserver) context.Context {
-	if fn == nil {
-		return ctx
-	}
-	if prev, ok := ctx.Value(parseObserverKey{}).(ParseObserver); ok && prev != nil {
-		next := fn
-		fn = func(lang *gotreesitter.Language, src []byte) {
-			prev(lang, src)
-			next(lang, src)
-		}
-	}
-	return context.WithValue(ctx, parseObserverKey{}, fn)
+// ParseKey is the Parses key for parses of lang under operation.
+func ParseKey(operation string, lang *gotreesitter.Language) string {
+	return operation + "." + lang.Name
 }
 
 // Parse returns a complete tree, including syntax faults, or a Failure.
@@ -88,9 +78,7 @@ func ParseWithin(ctx context.Context, lang *gotreesitter.Language, src []byte, t
 	p.SetCancellationFlag(&canceled)
 	stop := context.AfterFunc(ctx, func() { atomic.StoreUint32(&canceled, 1) })
 	defer stop()
-	if observe, ok := ctx.Value(parseObserverKey{}).(ParseObserver); ok && observe != nil {
-		observe(lang, src)
-	}
+	Parses.Inc(ParseKey(workcount.OperationOf(ctx), lang))
 	tree, err = p.Parse(src)
 	if err != nil {
 		failure.Reason, failure.Cause = "parser_error", err

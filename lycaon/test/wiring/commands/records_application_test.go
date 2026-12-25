@@ -226,10 +226,24 @@ for name in ("main", "db1"):
         cur.fetchone()
         cur.close()
     print(f"{name}~{cur.incomplete} {len([w for w in seen if w.category is sqlite3.PartialResultWarning])}")
+
+# A warning that stops the statement leaves the connection usable.
+with warnings.catch_warnings():
+    warnings.simplefilter("error")
+    for run in (con.execute, con.cursor().execute):
+        try:
+            run("SELECT sha FROM db1.git_commits").fetchall()
+            print("stopped~no")
+        except sqlite3.PartialResultWarning:
+            print("stopped~yes")
+print("after~" + str(con.execute("SELECT count(*) FROM main.git_commits").fetchone()[0] > 0))
 `))
 	got := recordsRows(completedProbeStdout(t, told[0], "python"))
 	if !slices.Equal(got["main"], []string{"False 0"}) || !slices.Equal(got["db1"], []string{"True 1"}) {
 		t.Errorf("cursor incompleteness = %v, want the shallow root's cursor alone", got)
+	}
+	if !slices.Equal(got["stopped"], []string{"yes", "yes"}) || !slices.Equal(got["after"], []string{"True"}) {
+		t.Errorf("warnings as errors = %v, want each read stopped and the connection still usable", got)
 	}
 }
 

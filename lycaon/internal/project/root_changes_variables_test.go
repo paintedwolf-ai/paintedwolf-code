@@ -102,7 +102,7 @@ func TestFP02RegistrySerializesRetirementWithoutExternalKickAndIgnoresFailedComm
 	ctx := t.Context()
 	reg := projecttest.NewRegistry(t)
 	// Intentionally do NOT call SetRootHistory or EnqueueRootsChangedKick:
-	// SQLRegistry's own rootVarMu + retiredVars protects the interval between
+	// SQLRegistry's own retiredVars protects the interval between
 	// commit and next allocation.
 
 	dir1, dir2, dir3 := t.TempDir(), t.TempDir(), t.TempDir()

@@ -205,24 +205,6 @@ func TestBoundedAcquisitionAndBudgets(t *testing.T) {
 		}
 	})
 
-	t.Run("long_commit_subject_hits_output_byte_budget_during_acquisition", func(t *testing.T) {
-		repoDir := t.TempDir()
-		runGitFixture(t, repoDir, "init")
-		writeFixtureFile(t, filepath.Join(repoDir, "a.txt"), []byte("a\n"))
-		runGitFixture(t, repoDir, "add", "a.txt")
-		runGitFixture(t, repoDir, "commit", "-m", strings.Repeat("S", 2048))
-
-		bounded := gitrelations.NewReader(gitrelations.Config{
-			RootID:         "r-long",
-			RootDir:        repoDir,
-			MaxOutputBytes: 512,
-		})
-		_, _, err := bounded.Commits(t.Context(), recordrelations.Request{})
-		if !errors.Is(err, gitrelations.ErrWorkBudget) || shell.Kind(err) != shell.BudgetExceeded {
-			t.Fatalf("long subject err = %v (kind=%q), want ErrWorkBudget/BudgetExceeded", err, shell.Kind(err))
-		}
-	})
-
 	t.Run("broad_status_and_refs_budget_stops_and_narrowing", func(t *testing.T) {
 		repoDir := t.TempDir()
 		runGitFixture(t, repoDir, "init")

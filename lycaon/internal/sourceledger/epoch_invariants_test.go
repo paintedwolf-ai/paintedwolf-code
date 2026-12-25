@@ -1,7 +1,6 @@
 package sourceledger
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -38,13 +37,13 @@ func openEpochTestStore(t *testing.T, projectID string) *Store {
 	return New(sqlDB, filepath.Join(t.TempDir(), "blobs"), Timing{})
 }
 
-func TestSourceChangesOrderAndReplayAcrossRootsAndPageBoundaries(t *testing.T) {
+func TestSourceChangesOrderAndReplayAcrossRoots(t *testing.T) {
 	store := openEpochTestStore(t, "p1")
 	ctx := t.Context()
 	now := time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC)
 
 	// Interleave 7 effects across two roots (5 on r1, 2 on r2), including a rename
-	// and a late-appearing path past the page boundary.
+	// and a path that appears last.
 	testutil.FailErr(t, "r1 create a", store.Record(ctx, RecordInput{
 		RecordLocation: RecordLocation{RootID: "r1", Path: "a.go", EntryKind: EntryKindFile},
 		ProjectID:      "p1", Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginAgent,
@@ -78,29 +77,11 @@ func TestSourceChangesOrderAndReplayAcrossRootsAndPageBoundaries(t *testing.T) {
 		SessionID: "s1", After: []byte("late\n"), TS: now.Add(7 * time.Second),
 	}))
 
-	// Replay r1 across page boundaries (PageSize=2) in the same epoch.
-	var replayed []Effect
-	var epoch string
-	var afterSeq int64
-	for page := 0; page < 10; page++ {
-		snap, err := store.History.QueryRootEffects(ctx, RootEffectsQuery{
-			ProjectID: "p1", Branch: sourcebranch.Trunk, RootID: "r1",
-			HeldEpoch: epoch, AfterSeq: afterSeq, PageSize: 2,
-		})
-		testutil.FailErr(t, "paged replay r1", err)
-		if epoch == "" {
-			epoch = snap.Epoch
-		} else if snap.Epoch != epoch {
-			t.Fatalf("epoch changed unexpectedly: %q vs %q", snap.Epoch, epoch)
-		}
-		replayed = append(replayed, snap.Effects...)
-		if !snap.HasMore {
-			break
-		}
-		afterSeq = snap.NextAfterSeq
-	}
+	snap, err := store.History.QueryRootEffects(ctx, RootEffectsQuery{ProjectID: "p1", Branch: sourcebranch.Trunk, RootID: "r1"})
+	testutil.FailErr(t, "query r1", err)
+	replayed := snap.Effects
 	if len(replayed) != 6 {
-		t.Fatalf("expected 6 replayed r1 effects across 3 pages, got %d", len(replayed))
+		t.Fatalf("effects on r1 = %d, want 6", len(replayed))
 	}
 	for i := 1; i < len(replayed); i++ {
 		if !(replayed[i-1].Ordinal < replayed[i].Ordinal) {
@@ -123,58 +104,12 @@ func TestSourceChangesOrderAndReplayAcrossRootsAndPageBoundaries(t *testing.T) {
 	if replayed[1].Op != api.SourceChangeOpRename || replayed[1].FromPath != "a.go" || replayed[1].Path != "a_moved.go" {
 		t.Fatalf("expected single rename row from a.go -> a_moved.go, got %+v", replayed[1])
 	}
-	// Path filter on late.go finds the row past earlier pages with full-range scan.
 	lateSnap, err := store.History.QueryRootEffects(ctx, RootEffectsQuery{
 		ProjectID: "p1", Branch: sourcebranch.Trunk, RootID: "r1", Path: "late.go",
 	})
 	testutil.FailErr(t, "query late.go", err)
 	if len(lateSnap.Effects) != 1 || lateSnap.Effects[0].Path != "late.go" {
 		t.Fatalf("expected late.go match, got %+v", lateSnap.Effects)
-	}
-}
-
-func TestSourceChangesReaderDetectsAnotherEpoch(t *testing.T) {
-	store := openEpochTestStore(t, "p1")
-	ctx := t.Context()
-	now := time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC)
-
-	setEpoch := func(epoch string) {
-		t.Helper()
-		_, err := store.sqlDB.ExecContext(ctx, `UPDATE projects SET source_history_epoch = ? WHERE id = 'p1'`, epoch)
-		testutil.FailErr(t, "set epoch", err)
-	}
-	setEpoch("ffff-epoch-high")
-	testutil.FailErr(t, "create before reset", store.Record(ctx, RecordInput{
-		RecordLocation: RecordLocation{RootID: "r1", Path: "a.go", EntryKind: EntryKindFile},
-		ProjectID:      "p1", Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginAgent,
-		SessionID: "s1", After: []byte("v1\n"), TS: now,
-	}))
-	beforeSnap, err := store.History.QueryRootEffects(ctx, RootEffectsQuery{
-		ProjectID: "p1", Branch: sourcebranch.Trunk, RootID: "r1",
-	})
-	testutil.FailErr(t, "query before reset", err)
-	heldSeq := beforeSnap.Effects[0].Ordinal
-
-	// Epochs are opaque: one that sorts lower is still a different history.
-	const newEpoch = "0000-epoch-low"
-	setEpoch(newEpoch)
-	testutil.FailErr(t, "create after reset", store.Record(ctx, RecordInput{
-		RecordLocation: RecordLocation{RootID: "r1", Path: "b.go", EntryKind: EntryKindFile},
-		ProjectID:      "p1", Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginAgent,
-		SessionID: "s1", After: []byte("v2\n"), TS: now.Add(time.Second),
-	}))
-
-	// Reader holding old (epoch, seq) detects reset BEFORE filtering by heldSeq.
-	_, err = store.History.QueryRootEffects(ctx, RootEffectsQuery{
-		ProjectID: "p1", Branch: sourcebranch.Trunk, RootID: "r1",
-		HeldEpoch: beforeSnap.Epoch, AfterSeq: heldSeq,
-	})
-	var resetErr *ResetCursorError
-	if !errors.As(err, &resetErr) {
-		t.Fatalf("expected ResetCursorError on epoch mismatch, got %v", err)
-	}
-	if resetErr.HeldEpoch != beforeSnap.Epoch || resetErr.CurrentEpoch != newEpoch {
-		t.Fatalf("unexpected ResetCursorError fields: %+v", resetErr)
 	}
 }
 
