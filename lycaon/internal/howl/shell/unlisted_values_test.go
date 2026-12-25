@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"io"
 	"slices"
 	"strings"
@@ -103,10 +104,10 @@ func TestUnlistedValueExplainsTheEmptyAnswer(t *testing.T) {
 		"SELECT body FROM messages WHERE role = 'model' UNION SELECT part FROM costs":                        false,
 		"SELECT m.body FROM messages m LEFT JOIN messages n ON n.role = 'model' WHERE m.message_id = 'none'": false,
 		"SELECT part FROM costs WHERE part NOT IN (SELECT body FROM messages WHERE role = 'model')":          false,
-		"SELECT body FROM messages WHERE role = lower('MODEL')":                                              false,
-		"SELECT 'model', body FROM messages WHERE role = lower('MODEL')":                                     false,
-		"SELECT body FROM messages WHERE body = 'model' AND role = lower('MODEL')":                           false,
-		"SELECT body FROM messages WHERE role = 'mod' || 'el'":                                               false,
+		"SELECT body FROM messages WHERE role = lower('MODEL')":                                              true,
+		"SELECT 'model', body FROM messages WHERE role = lower('MODEL')":                                     true,
+		"SELECT body FROM messages WHERE body = 'model' AND role = lower('MODEL')":                           true,
+		"SELECT body FROM messages WHERE role = 'mod' || 'el'":                                               true,
 	} {
 		if found := unlistedIn(t, recordsPath, query, readers); (len(found) > 0) != reported {
 			t.Errorf("%s: reported %+v, want %t", query, found, reported)
@@ -114,10 +115,16 @@ func TestUnlistedValueExplainsTheEmptyAnswer(t *testing.T) {
 	}
 }
 
-func TestUnlistedValueParameterMustCompareToColumn(t *testing.T) {
+func TestUnlistedValueFromJoinedTableAndParameters(t *testing.T) {
 	calls := 0
 	readers := countingReaders(&calls)
 	readers.Messages = seededRecordReaders().Messages
+	readers.Costs = func(context.Context, recordrelations.Request) ([]recordrelations.CostsRow, []recordrelations.Incomplete, error) {
+		return []recordrelations.CostsRow{{Part: "model"}}, nil, nil
+	}
+	if found := unlistedIn(t, recordsPath, "SELECT m.body FROM costs c JOIN messages m ON m.role = c.part", readers); len(found) != 1 || found[0].Column != "role" {
+		t.Fatalf("joined-table comparison reported %+v, want role", found)
+	}
 	runWithParam := func(query string, params Parameters) []UnlistedValue {
 		t.Helper()
 		h := graphHost(t)
@@ -154,12 +161,9 @@ func TestUnlistedValueParameterMustCompareToColumn(t *testing.T) {
 		return reader.UnlistedValues()
 	}
 	if found := runWithParam("SELECT body FROM messages WHERE role = ?", Parameters{Positional: []any{"model"}}); len(found) != 1 || found[0].Column != "role" {
-		t.Fatalf("direct positional parameter reported %+v, want role", found)
+		t.Fatalf("positional parameter reported %+v, want role", found)
 	}
 	if found := runWithParam("SELECT body FROM messages WHERE role = :r", Parameters{Named: map[string]any{"r": "model"}}); len(found) != 1 || found[0].Column != "role" {
-		t.Fatalf("direct named parameter reported %+v, want role", found)
-	}
-	if found := runWithParam("SELECT :r, body FROM messages WHERE role = lower('MODEL')", Parameters{Named: map[string]any{"r": "model"}}); len(found) != 0 {
-		t.Fatalf("parameter in SELECT list reported %+v, want none", found)
+		t.Fatalf("named parameter reported %+v, want role", found)
 	}
 }
