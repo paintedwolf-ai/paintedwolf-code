@@ -73,14 +73,14 @@ function isUnknownRemoval(error: unknown): boolean {
 export function createRemovalOperation(options: RemovalTiming & {
   confirm: ConfirmDestructivePresenter;
   /** Runs one attempt apart from other changes of the project's folders. */
-  exclusive?: (attempt: () => Promise<ProjectRemovalResult>) => Promise<ProjectRemovalResult>;
+  exclusive?: <T>(attempt: () => Promise<T>) => Promise<T>;
 }) {
   // Removals whose outcome could not be read. The next attempt looks for it and
   // never sends the request again: what it would end may have changed since.
   const pending = new Map<string, ProjectRemovalRequest>();
   const newID = options.operationId ?? (() => crypto.randomUUID());
   const pause = options.pause ?? statusPause;
-  const exclusive = options.exclusive ?? ((attempt) => attempt());
+  const exclusive = options.exclusive ?? (<T>(attempt: () => Promise<T>) => attempt());
 
   return async (client: RemovalClient, subject: RemovalSubject): Promise<SettledRemoval | null> => {
     const { projectId, target } = subject;
