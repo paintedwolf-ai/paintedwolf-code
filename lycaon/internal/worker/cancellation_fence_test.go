@@ -269,10 +269,10 @@ func TestPollerCancellationOutranksProviderOutcome(t *testing.T) {
 			}
 		})
 	}
-	if workerAttemptRetryable(&api.WorkerTask{Attempt: 1}, lifecycle.ErrStopping) {
+	if executionErrorRetryable(lifecycle.ErrStopping) {
 		t.Fatal("session stop is retryable")
 	}
-	if workerAttemptRetryable(&api.WorkerTask{Attempt: 1}, &failure.ProviderEmptyCompletionError{Retryable: false, Attempts: 2}) {
+	if executionErrorRetryable(&failure.ProviderEmptyCompletionError{Retryable: false, Attempts: 2}) {
 		t.Fatal("exhausted response budget is retryable")
 	}
 }
