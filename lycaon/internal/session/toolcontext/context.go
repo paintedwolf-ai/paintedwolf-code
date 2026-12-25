@@ -164,8 +164,8 @@ func (m *Service) recordBinding(sess *api.Session) func(context.Context, *tools.
 }
 
 // bindWorkerSubtree populates authoritative descendant worker and child session
-// identities for non-worker sessions from the worker ledger, and whether the
-// session's coordination is still open.
+// identities for non-worker sessions from the worker ledger, and how to read
+// whether the session's coordination is still open.
 func (m *Service) bindWorkerSubtree(ctx context.Context, sess *api.Session, tctx *tools.ToolContext) error {
 	if m == nil || m.workers == nil || sess == nil || sess.IsWorkerChild() || strings.TrimSpace(sess.ID) == "" {
 		return nil
@@ -199,11 +199,10 @@ func (m *Service) bindWorkerSubtree(ctx context.Context, sess *api.Session, tctx
 	if len(children) == 0 {
 		return nil
 	}
-	idle, err := m.workerCycleIdle(ctx, sess, "")
-	if err != nil {
-		return err
+	tctx.Host.CoordinationOpen = func(ctx context.Context) (bool, error) {
+		idle, err := m.workerCycleIdle(ctx, sess, "")
+		return err == nil && !idle, err
 	}
-	tctx.Host.CoordinationOpen = !idle
 	return nil
 }
 

@@ -50,8 +50,25 @@ func Reach(ctx context.Context, tc tools.ToolContext, profiles Profiles) (record
 			asked[kind] = true
 		}
 	}
-	reach, ok := profiles.RecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), denied, asked, Topology(tc))
+	top := Topology(tc)
+	reach, ok := profiles.RecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), denied, asked, top)
 	if !ok {
+		return recordrelations.Reach{}, ErrUnavailable
+	}
+	// Open coordination only ever adds the reading of its own kind, and the fact
+	// costs a reading of all workers. It is read where something withholds the kind.
+	if reach.Readable(recordrelations.CoordinationKind) || tc.Host.CoordinationOpen == nil {
+		return reach, nil
+	}
+	open, err := tc.Host.CoordinationOpen(ctx)
+	if err != nil {
+		return recordrelations.Reach{}, err
+	}
+	if !open {
+		return reach, nil
+	}
+	top.CoordinationOpen = true
+	if reach, ok = profiles.RecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), denied, asked, top); !ok {
 		return recordrelations.Reach{}, ErrUnavailable
 	}
 	return reach, nil

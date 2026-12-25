@@ -1,9 +1,12 @@
 package session_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
@@ -19,6 +22,23 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// coordinationRule answers as one approval rule on coordination records.
+type coordinationRule struct {
+	hitl.ApprovalGate
+	effect string
+}
+
+func (r coordinationRule) Evaluate(_ context.Context, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
+	switch {
+	case action.Resources.ApprovalSubject != string(recordrelations.CoordinationKind):
+		return nil, nil
+	case r.effect == "deny":
+		return &hitl.ApprovalResult{Denied: true}, nil
+	default:
+		return &hitl.ApprovalResult{Decision: &gate.Decision{}}, nil
+	}
+}
+
 // A rule on coordination, denying or asking, waits for the work it finds under
 // way and no longer. Every state is also read by a host built anew over the same database,
 // as after a restart.
@@ -33,7 +53,6 @@ func TestCoordinationRuleHoldsOnceTheWorkHasReachedTheCoordinator(t *testing.T) 
 
 	profile := sandbox.ToolProfile{ID: "coordinator", Records: []recordrelations.Kind{recordrelations.SessionKind, recordrelations.CoordinationKind}}
 	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{profile})
-	rule := map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true}
 	build := func() *session.Host {
 		services := worker.NewSQLServices(database, 2)
 		host := session.NewHost(sessionstore.NewSQL(database), session.Models{Limits: settings.DefaultSessionLimits()}, nil)
@@ -49,17 +68,15 @@ func TestCoordinationRuleHoldsOnceTheWorkHasReachedTheCoordinator(t *testing.T) 
 			tc, err := host.ToolContext.Build(ctx, &api.Session{ID: coordinator, ProjectID: testdbseed.DefaultProjectID}, profile.ID, inject.Machine{})
 			testutil.FailErr(t, step+": build the tool context", err)
 			testutil.FailErr(t, step+": bind the records", tc.Host.BindRecords(ctx, &tc))
-			reach, ok := boundary.RecordsReach(ctx, coordinator, profile.ID, rule, nil, recordaccess.Topology(tc))
-			if !ok {
-				t.Fatalf("%s: no reach", step)
-			}
+			tc.Host.RecordsApprovalGate = coordinationRule{effect: "deny"}
+			reach, err := recordaccess.Reach(ctx, tc, boundary)
+			testutil.FailErr(t, step+": decide under a denying rule", err)
 			if got := reach.AllowedKind(recordrelations.CoordinationKind); got != want {
 				t.Errorf("%s: reads coordination = %t, want %t", step, got, want)
 			}
-			asked, ok := boundary.RecordsReach(ctx, coordinator, profile.ID, nil, rule, recordaccess.Topology(tc))
-			if !ok {
-				t.Fatalf("%s: no reach under an asking rule", step)
-			}
+			tc.Host.RecordsApprovalGate = coordinationRule{effect: "ask"}
+			asked, err := recordaccess.Reach(ctx, tc, boundary)
+			testutil.FailErr(t, step+": decide under an asking rule", err)
 			if got := asked.NeedsApproval(recordrelations.CoordinationKind); got == want {
 				t.Errorf("%s: a read asks the person = %t, want %t", step, got, !want)
 			}

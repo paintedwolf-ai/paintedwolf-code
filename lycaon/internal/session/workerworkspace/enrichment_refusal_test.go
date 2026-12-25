@@ -74,8 +74,10 @@ func TestWorkerCoordinationIsOpenWhileItsRoundIs(t *testing.T) {
 		service.SetTasks(&enrichmentJobs{task: &api.WorkerTask{ID: "job", Status: status}})
 		out, err := service.Enrich(workercontext.WithJob(t.Context(), "job"), &api.Session{ID: "child", ParentSessionID: "parent"}, tools.ToolContext{})
 		testutil.FailErr(t, "enrich "+string(status), err)
-		if out.Host.CoordinationOpen == status.IsTerminal() {
-			t.Errorf("%s: coordination open = %t", status, out.Host.CoordinationOpen)
+		open, err := out.Host.CoordinationOpen(t.Context())
+		testutil.FailErr(t, "read whether "+string(status)+" is open", err)
+		if open == status.IsTerminal() {
+			t.Errorf("%s: coordination open = %t", status, open)
 		}
 	}
 }

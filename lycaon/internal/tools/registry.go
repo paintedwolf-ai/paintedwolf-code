@@ -483,8 +483,9 @@ type InvocationHost struct {
 	// ChildWorkerSessions maps each authoritative descendant worker ID to its paired
 	// child session ID (empty when no child session is bound).
 	ChildWorkerSessions map[string]string `json:"-"`
-	// CoordinationOpen is the fact of the same name in recordrelations.Topology.
-	CoordinationOpen bool `json:"-"`
+	// CoordinationOpen reads the fact of the same name in recordrelations.Topology.
+	// Nil means that the actor has no worker and no round of its own.
+	CoordinationOpen func(context.Context) (bool, error) `json:"-"`
 }
 
 // InvocationSocket carries socket permits.

@@ -10,7 +10,7 @@ import (
 
 // Topology derives record authority from the invocation's identity. A
 // worker is named by its record id, the id its rows carry. A job id names one
-// round and never stands in for it.
+// round and never stands in for it. Reach adds whether coordination is open.
 func Topology(tc tools.ToolContext) recordrelations.Topology {
 	visible := make(map[string]bool, len(tc.Source.Roots))
 	for _, r := range tc.Source.Roots {
@@ -25,7 +25,6 @@ func Topology(tc tools.ToolContext) recordrelations.Topology {
 		WorkerID:            strings.TrimSpace(tc.Identity.WorkerRecordID),
 		SandboxID:           strings.TrimSpace(tc.Host.SandboxID),
 		IsWorker:            strings.TrimSpace(tc.Identity.WorkerJobID) != "" || strings.TrimSpace(tc.Identity.ParentSessionID) != "",
-		CoordinationOpen:    tc.Host.CoordinationOpen,
 		VisibleRoots:        visible,
 		ReviewAssignments:   maps.Clone(tc.Host.ReviewAssignments),
 		ChildWorkerSessions: maps.Clone(tc.Host.ChildWorkerSessions),
