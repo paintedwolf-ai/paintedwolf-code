@@ -1093,12 +1093,9 @@ func testWorktreeChatDamagedLaneMetadataRefuses(t *testing.T) {
 	testutil.FailErr(t, "spawn r1", err)
 	c1 := f.claimNextAndBranch(t, eff1.Dispatch.WorkerID)
 	testutil.FailErr(t, "write dmg.txt", os.WriteFile(filepath.Join(c1.WorkspaceRoot, "dmg.txt"), []byte("round1\n"), 0o644))
-	h1 := f.completeAndHandle(t, c1)
-	if _, _, promErr := f.runTool(t, "promote_overlay", "call-dmg-r1-prom", map[string]any{"overlay_id": h1}); promErr != nil {
-		t.Fatalf("promote r1 failed: %v", promErr)
-	}
+	_ = f.completeAndHandle(t, c1)
 
-	// Corrupt the lane's recorded metadata so LoadBranchRoots fails.
+	// Corrupt the active lane's recorded metadata so LoadBranchRoots fails.
 	metaFile := filepath.Join(enginepaths.MetaDirForBranchRoot(c1.WorkspaceRoot), "job.json")
 	testutil.FailErr(t, "corrupt lane job.json", os.WriteFile(metaFile, []byte("{corrupt"), 0o600))
 
