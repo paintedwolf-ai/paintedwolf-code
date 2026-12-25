@@ -18,7 +18,8 @@ import (
 )
 
 // A diagnostic can identify missing evidence but only the frozen request can
-// make a read of the session records available to its reader.
+// make a read of the session records available to its reader. Where a repair
+// reads an observation, recall takes its place for a reader without the records.
 func TestStockRecordRepairsFollowFrozenRequest(t *testing.T) {
 	t.Parallel()
 	root := contractcheck.RepoRoot(t)
@@ -30,20 +31,26 @@ func TestStockRecordRepairsFollowFrozenRequest(t *testing.T) {
 	contractcheck.FailErr(t, "load stock policy", err)
 	withheld := recordrelations.Reach{DeniedKinds: recordrelations.AllKinds()}
 	readers := []struct {
-		name  string
-		reach toolreach.Request
-		reads bool
+		name           string
+		reach          toolreach.Request
+		reads, recalls bool
 	}{
-		{"records readable", promptstest.RecordsReach(t, recordrelations.Reach{}, toolreach.ProgramTool), true},
-		{"records withheld", promptstest.RecordsReach(t, withheld, toolreach.ProgramTool), false},
-		{"no command", promptstest.StockToolReach(t, "read"), false},
+		{"records and recall", promptstest.RecordsReach(t, recordrelations.Reach{}, toolreach.ProgramTool, "recall"), true, false},
+		{"records without recall", promptstest.RecordsReach(t, recordrelations.Reach{}, toolreach.ProgramTool), true, false},
+		{"records withheld, recall", promptstest.RecordsReach(t, withheld, toolreach.ProgramTool, "recall"), false, true},
+		{"no command, recall", promptstest.StockToolReach(t, "read", "recall"), false, true},
+		{"neither", promptstest.RecordsReach(t, withheld, toolreach.ProgramTool), false, false},
 	}
-	var checked int
+	var checked, readsLines int
 	for _, rule := range rules.All() {
 		if rule.NextSteps == nil || !slices.ContainsFunc(rule.NextSteps.Steps, func(s oar.NextStep) bool { return s.Record != "" }) {
 			continue
 		}
 		checked++
+		lines := slices.ContainsFunc(rule.NextSteps.Steps, func(s oar.NextStep) bool { return s.Record == string(recordrelations.ObservationLines) })
+		if lines {
+			readsLines++
+		}
 		t.Run(rule.ID, func(t *testing.T) {
 			t.Parallel()
 			for _, reader := range readers {
@@ -60,11 +67,15 @@ func TestStockRecordRepairsFollowFrozenRequest(t *testing.T) {
 				if got != reader.reads {
 					t.Fatalf("%s: a record query offered = %t, want %t", reader.name, got, reader.reads)
 				}
+				recalls := slices.ContainsFunc(result.Calls, func(call toolreach.Call) bool { return call.Tool == "recall" })
+				if want := lines && reader.recalls; recalls != want {
+					t.Fatalf("%s: recall offered = %t, want %t", reader.name, recalls, want)
+				}
 			}
 		})
 	}
-	if checked == 0 {
-		t.Fatal("no stock rule reads a record in its next steps")
+	if checked == 0 || readsLines == 0 {
+		t.Fatal("no stock rule reads a record, or none reads an observation, in its next steps")
 	}
 }
 

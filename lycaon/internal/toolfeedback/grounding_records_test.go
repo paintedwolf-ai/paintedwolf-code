@@ -12,7 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
-// Grounding repair names a record query only when the request can run it.
+// Grounding repair names a record query when the request can run it, recall when
+// it has only that, and otherwise neither.
 func TestGroundingRejectionsReadRecordsOnlyWhenReadable(t *testing.T) {
 	bp := stockBlockPlane(t)
 	for _, tc := range []struct {
@@ -26,12 +27,13 @@ func TestGroundingRejectionsReadRecordsOnlyWhenReadable(t *testing.T) {
 		{policycode.FindingUngrounded, "record_finding", "acquire missing evidence through an available tool", map[string]any{"offenders_sample": "grep#9"}},
 	} {
 		for name, reach := range map[string]*toolreach.Request{
-			"readable":   new(promptstest.RecordsReach(t, recordrelations.Reach{}, "command")),
+			"readable":   new(promptstest.RecordsReach(t, recordrelations.Reach{}, "command", "recall")),
+			"recall":     new(promptstest.RecordsReach(t, recordrelations.Reach{DeniedKinds: recordrelations.AllKinds()}, "command", "recall")),
 			"withheld":   new(promptstest.RecordsReach(t, recordrelations.Reach{DeniedKinds: recordrelations.AllKinds()}, "command")),
 			"no command": new(promptstest.StockToolReach(t, "read")),
 			"no request": nil,
 		} {
-			readable := name == "readable"
+			readable, recalls := name == "readable", name == "recall"
 			t.Run(tc.code.String()+"/"+name, func(t *testing.T) {
 				ctx := t.Context()
 				if reach != nil {
@@ -46,7 +48,10 @@ func TestGroundingRejectionsReadRecordsOnlyWhenReadable(t *testing.T) {
 				if strings.Contains(fix, "sqlite3") != readable {
 					t.Fatalf("record query offered = %t, want %t: %q", !readable, readable, fix)
 				}
-				if !readable && !strings.Contains(fix, tc.fallback) {
+				if strings.Contains(fix, "recall(query=") != recalls {
+					t.Fatalf("recall offered = %t, want %t: %q", !recalls, recalls, fix)
+				}
+				if !readable && !recalls && !strings.Contains(fix, tc.fallback) {
 					t.Fatalf("fallback %q missing: %q", tc.fallback, fix)
 				}
 			})

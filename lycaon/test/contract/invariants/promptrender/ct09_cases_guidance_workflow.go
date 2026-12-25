@@ -532,11 +532,13 @@ func skillProcedureCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 // beyond it. Handles are ones the recipient mints.
 func citationGroundingCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := coordinatorRepsBy(e.cReps, func(cr coordRep) bool { return cr.auth.Reader.Mints()["read"] },
-		func(cr coordRep) string { return offers(cr.auth, "command") })
+		func(cr coordRep) string {
+			return offers(cr.auth, "recall") + fmt.Sprint(cr.auth.Reader.Facts()["session_records"])
+		})
 	sizes := []int{1, 0, guidance.MaxOffenderDisplay + 2}
 	sizeLabels := []string{"one", "none", "over-cap"}
 	knobs := []casegen.Knob{
-		repKnob([]string{"session_records", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
+		repKnob([]string{"session_records", "profile_has_recall", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("handles", []string{"observed_handles_sample", "observed_handles_omitted"}, sizeLabels),
 		indexKnob("paths", []string{"observed_paths_sample", "observed_paths_omitted"}, sizeLabels),
 		indexKnob("urls", []string{"observed_urls_sample", "observed_urls_omitted"}, sizeLabels),

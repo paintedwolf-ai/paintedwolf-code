@@ -275,7 +275,7 @@ func (m *Service) applyFitCut(ctx context.Context, sess *api.Session, key cutoff
 	} else {
 		held, bodies = m.cutoffs.heldFit(key, sess.ID, rows)
 	}
-	if bodies > 0 && recordsReadable(ctx) {
+	if bodies > 0 && historyReadable(ctx) {
 		rows = projectToolBodiesThrough(ctx, rows, bodies)
 	}
 	if held == 0 {
@@ -421,7 +421,7 @@ func (m *Service) fitRequestHistory(ctx context.Context, sess *api.Session, hist
 	}
 	rows = promptassembly.MarkContextPins(sess, rows, min(8192, max(0, tokens/5)))
 	reserve := cfg.AdvanceReserve(tokens)
-	canShrinkTools := shrinkTools && m != nil && (m.sessionStore != nil && m.transcriptStore != nil && m.compactionStore != nil) && recordsReadable(ctx)
+	canShrinkTools := shrinkTools && m != nil && (m.sessionStore != nil && m.transcriptStore != nil && m.compactionStore != nil) && historyReadable(ctx)
 	if canShrinkTools {
 		// Sized below the whole allocation so the projection and tail hold across appends.
 		toolTokens := max(1, tokens-noticeTokens-reserve)

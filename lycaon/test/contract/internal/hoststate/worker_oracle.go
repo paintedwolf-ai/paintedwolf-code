@@ -41,7 +41,7 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 	}
 	askChild := state.ParentSessionMode == api.SessionModeAsk
 	bundle, narrowed, err := executorBundleForOverlayWithStore(
-		store, overlay, state.Posture, askChild, state.WebSearch, state.CommandExternalHidden, mcpState,
+		store, overlay, state.Posture, askChild, state.WebSearch, state.CommandExternalHidden, state.RecordsDenied, mcpState,
 	)
 	if err != nil {
 		return TurnAuthority{}, err
@@ -53,7 +53,7 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 		state.AgentID, state.ToolProfile, state.RootCount,
 		state.WebSearch, state.CommandExternalHidden, mcpState, sortedBoolKeys(state.Loaded),
 	)
-	cacheKey += fmt.Sprintf("|python-host=%+v", state.PythonHost)
+	cacheKey += fmt.Sprintf("|python-host=%+v|records-denied=%t", state.PythonHost, state.RecordsDenied)
 	fullKey := fmt.Sprintf(
 		"%s|bv=%s|sec=%t|git=%t/%t|on=%t|appr=%s|scratch=%s|vision=%t",
 		cacheKey, state.BranchView, state.SecondaryRootGit, state.HasGit, state.HasAnyGitRoot,
@@ -195,6 +195,7 @@ func WorkerHostFacts(state WorkerState, profiles []sandbox.ToolProfile, schemas 
 		WebSearch:             state.WebSearch,
 		ApprovalPosture:       state.ApprovalPosture,
 		CommandExternalHidden: state.CommandExternalHidden,
+		DeniedRecordKinds:     deniedRecordKinds(state.RecordsDenied),
 		SessionScratchDir:     state.SessionScratchDir,
 		IsRepo:                func(path string) bool { return repos[path] },
 	}
@@ -254,6 +255,7 @@ func WorkerReaderForSession(ctx context.Context, sessionState CoordinatorState, 
 		WebSearch:             sessionState.WebSearch,
 		Vision:                sessionState.Vision,
 		CommandExternalHidden: sessionState.CommandExternalHidden,
+		RecordsDenied:         sessionState.RecordsDenied,
 		ApprovalPosture:       sessionState.ApprovalPosture,
 		MutationCapable:       mutCapable,
 		HasGit:                sessionState.HasGit,
