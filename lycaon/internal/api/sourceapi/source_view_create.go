@@ -61,15 +61,22 @@ func (s *Views) createSourceView(w http.ResponseWriter, r *http.Request, p *proj
 	}
 	p = scoped.Project
 	scope := pagedview.Scope{Person: requestscope.Caller(r).ID, Project: p.ID}
+	canonical, err := json.Marshal(request)
+	if err != nil {
+		s.writeSourceViewError(w, r, err)
+		return true
+	}
 	var locations chatLocationProjection
 	var workers workerWorkspaceProjection
+	var treeRequest wire.SourceTreeViewCreate
 	if request.Tree != nil {
 		locations, err = s.Trees.chatLocations(r.Context(), scope, p, request.Tree.Intent.ChatID)
 		if err == nil {
 			workers, err = s.Trees.chatWorkerWorkspaces(r.Context(), scope, request.Tree.Intent.ChatID, request.Tree.Intent.IncludeWorkers)
 		}
 		if err == nil {
-			err = validateDisclosureRoots(p, locations.roots, workers.tree, request.Tree.Intent.Disclosures)
+			treeRequest = *request.Tree
+			treeRequest.Intent.Disclosures, err = filterKnownDisclosures(p, locations.roots, workers.tree, request.Tree.Intent.Disclosures)
 		}
 		if err != nil {
 			s.writeSourceViewError(w, r, err)
@@ -80,16 +87,11 @@ func (s *Views) createSourceView(w http.ResponseWriter, r *http.Request, p *proj
 		s.Workspace.writeSourceWorkspaceMismatch(w, request.Tree.WorkspaceID, p.WorkspaceID())
 		return true
 	}
-	canonical, err := json.Marshal(request)
-	if err != nil {
-		s.writeSourceViewError(w, r, err)
-		return true
-	}
 	key := sourceViewCreateKey{scope: scope, client: clientID, operation: operationID}
 	//nolint:contextcheck // Accepted views follow server shutdown and explicit release, not request cancellation.
 	view, release, created, err := s.sourceViewRegistry().create(r.Context(), key, canonical, generation, func() *sourceView {
 		if request.Tree != nil {
-			return s.Trees.newTreeView(scope, p, *request.Tree, locations, workers)
+			return s.Trees.newTreeView(scope, p, treeRequest, locations, workers)
 		}
 		return s.ComparisonViews.newComparisonView(scope, p, *request.Comparison)
 	})
@@ -210,7 +212,12 @@ func validateSourceViewCreate(p *project.Project, request wire.SourceViewCreate)
 	return validateSourceComparisonIntent(request.Comparison.Intent)
 }
 
-func validateDisclosureRoots(p *project.Project, outside []sourcetree.Root, workers []sourcetree.WorkerWorkspace, disclosures []wire.SourceTreeDisclosure) error {
+// filterKnownDisclosures keeps disclosures for folders attached to this view
+// and drops disclosures for gone outside folders or absent/unreadable workers.
+func filterKnownDisclosures(p *project.Project, outside []sourcetree.Root, workers []sourcetree.WorkerWorkspace, disclosures []wire.SourceTreeDisclosure) ([]wire.SourceTreeDisclosure, error) {
+	if len(disclosures) == 0 {
+		return nil, nil
+	}
 	roots := make(map[string]bool, len(p.Roots)+len(outside))
 	for _, root := range p.Roots {
 		roots[root.ID] = true
@@ -226,22 +233,25 @@ func validateDisclosureRoots(p *project.Project, outside []sourcetree.Root, work
 		}
 		workerRoots[ws.WorkspaceKey] = allowed
 	}
+	kept := make([]wire.SourceTreeDisclosure, 0, len(disclosures))
 	for _, disclosure := range disclosures {
 		if disclosure.Address.WorkspaceKey != "" {
+			if disclosure.Address.RootID == disclosure.Address.WorkspaceKey && disclosure.Address.Path != "." {
+				return nil, sourcetree.ErrAddress
+			}
 			allowed, ok := workerRoots[disclosure.Address.WorkspaceKey]
 			if !ok || !allowed[disclosure.Address.RootID] {
-				return sourcetree.ErrUnknownRoot
+				continue
 			}
-			if disclosure.Address.RootID == disclosure.Address.WorkspaceKey && disclosure.Address.Path != "." {
-				return sourcetree.ErrAddress
-			}
+			kept = append(kept, disclosure)
 			continue
 		}
 		if !roots[disclosure.Address.RootID] {
-			return sourcetree.ErrUnknownRoot
+			continue
 		}
+		kept = append(kept, disclosure)
 	}
-	return nil
+	return kept, nil
 }
 
 func validateSourceTreeAddress(p *project.Project, address wire.SourceTreeAddress) error {

@@ -102,7 +102,7 @@ describe("reference navigation", () => {
     expect(sink).not.toHaveBeenCalled();
   });
 
-  it("ends a running lookup when the person chooses among candidates of another link", async () => {
+  it("ends a running lookup and shows the chooser when activating an ambiguous link", async () => {
     const cancel = vi.fn();
     const actions = controller(async () => resolved, { ...resolved, status: "ambiguous", candidates: [target] }, cancel);
     cancel.mockClear();

@@ -106,12 +106,26 @@ func TestSourceViewsEndWithTheirChat(t *testing.T) {
 func TestSourceViewAddressOutsideTheProjectNamesTheFolder(t *testing.T) {
 	server := newSourceHandlerFixture(t)
 	p := sourceViewFixtureProject(t, server)
-	response := callSourceViewHandler(t, server.Views.HandleCreateSourceView, p.ID, "", wire.SourceTreeViewCreate{
+	// Gone or unattached tree folders are dropped so a reopened view still opens.
+	treeResp := callSourceViewHandler(t, server.Views.HandleCreateSourceView, p.ID, "", wire.SourceTreeViewCreate{
 		Kind: "tree", ClientID: "window:main", OperationID: uuid.NewString(), WorkspaceID: p.WorkspaceID(),
-		Intent: wire.SourceTreeIntent{Disclosures: []wire.SourceTreeDisclosure{{Address: wire.SourceTreeAddress{RootID: uuid.NewString(), Path: "."}, Open: true}}},
+		Intent: wire.SourceTreeIntent{Disclosures: []wire.SourceTreeDisclosure{
+			{Address: wire.SourceTreeAddress{RootID: uuid.NewString(), Path: "."}, Open: true},
+			{Address: wire.SourceTreeAddress{WorkspaceKey: uuid.NewString(), RootID: uuid.NewString(), Path: "."}, Open: true},
+		}},
 	})
-	if code := sourceViewErrorCode(t, response, http.StatusNotFound); code != "root_not_found" {
-		t.Fatalf("detached folder code=%q", code)
+	view := readSourceViewResponse(t, treeResp, http.StatusCreated).Tree
+	if len(view.Intent.Disclosures) != 0 {
+		t.Fatalf("unattached disclosures kept: %+v", view.Intent.Disclosures)
+	}
+	// A comparison source outside the project still reports root_not_found.
+	cmpResp := callSourceViewHandler(t, server.Views.HandleCreateSourceView, p.ID, "", wire.SourceComparisonViewCreate{
+		Kind: "comparison", ClientID: "window:main", OperationID: uuid.NewString(),
+		Source: wire.SourceComparisonSource{Current: &wire.SourceComparisonFile{RootID: uuid.NewString(), Path: "missing.txt"}},
+		Intent: wire.SourceComparisonIntent{Mode: wire.SourceComparisonDisplayModeUnified},
+	})
+	if code := sourceViewErrorCode(t, cmpResp, http.StatusNotFound); code != "root_not_found" {
+		t.Fatalf("detached comparison folder code=%q", code)
 	}
 }
 

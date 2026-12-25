@@ -1054,3 +1054,76 @@ func TestAnUnreadBranchIsNotReportedGone(t *testing.T) {
 		t.Fatalf("the worker's edit is %q", body)
 	}
 }
+
+func TestResolveSurvivesSiblingUnreadableWorkerAndRejectsUnreadableLaterRound(t *testing.T) {
+	database, repos, projects, q, p, primary, sess := newTestEnv(t)
+	records := workerrecords.New(database)
+	actor := workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID}
+
+	branchGood := workertest.NewBranch(t, database)
+	writeBranchMeta(t, branchGood, p, true)
+	goodWorker, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "cw-good"}, workerrecords.WorkerSpec{
+		Name: "good", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, Charter: wire.WorkerTaskCharter{Goal: "good"},
+	})
+	testutil.FailErr(t, "create good worker", err)
+	goodJob, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		AgentType: "implementer", Prompt: "good", Brief: "good", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
+		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue good", err)
+	workertest.BindBranch(t, database, goodJob, branchGood)
+	_, err = records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "admit-good-1"}, goodWorker.WorkerID, workerrecords.RoundSpec{
+		JobID: goodJob, ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit good round 1", err)
+
+	badWorker, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "cw-bad"}, workerrecords.WorkerSpec{
+		Name: "bad", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, Charter: wire.WorkerTaskCharter{Goal: "bad"},
+	})
+	testutil.FailErr(t, "create bad worker", err)
+	badJob, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		AgentType: "implementer", Prompt: "bad", Brief: "bad", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
+		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue bad", err)
+	_, err = records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "admit-bad-1"}, badWorker.WorkerID, workerrecords.RoundSpec{
+		JobID: badJob, ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit bad round 1", err)
+	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json = '{' WHERE id = ?`, badJob)
+	testutil.FailErr(t, "corrupt sibling job", err)
+
+	svc := workerworkspace.New(workerworkspace.Dependencies{
+		Database: database, Sessions: repos.Sessions, Workers: q, Branches: q.Branches, Projects: projects, Incarnations: branchgen.New(),
+	})
+	owner := people.Person{ID: sess.OwnerPersonID}
+	goodKey := workeridentity.WorkspaceKey(p.ID, goodWorker.WorkerID, goodJob)
+	badKey := workeridentity.WorkspaceKey(p.ID, badWorker.WorkerID, badJob)
+
+	resolved, err := svc.Resolve(t.Context(), owner, p.ID, sess.ID, goodKey, "", workerworkspace.IntentLive)
+	testutil.FailErr(t, "resolve healthy sibling worker", err)
+	resolved.Release()
+
+	var fault *workerworkspace.Fault
+	if _, err := svc.Resolve(t.Context(), owner, p.ID, sess.ID, badKey, "", workerworkspace.IntentLive); !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultUnavailable {
+		t.Fatalf("corrupt worker resolve err = %v, want FaultUnavailable", err)
+	}
+
+	// An unreadable later round of the healthy worker fails its own Resolve.
+	laterJob, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		AgentType: "implementer", Prompt: "good-2", Brief: "good-2", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
+		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue later round", err)
+	_, err = records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "admit-good-2"}, goodWorker.WorkerID, workerrecords.RoundSpec{
+		JobID: laterJob, ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit good round 2", err)
+	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json = '{' WHERE id = ?`, laterJob)
+	testutil.FailErr(t, "corrupt later round", err)
+
+	fault = nil
+	if _, err := svc.Resolve(t.Context(), owner, p.ID, sess.ID, goodKey, "", workerworkspace.IntentLive); !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultUnavailable {
+		t.Fatalf("worker with corrupt later round err = %v, want FaultUnavailable", err)
+	}
+}

@@ -115,21 +115,34 @@ function scriptedHost(options: { command?: (path: string) => void; state?: () =>
   return { client, patches, expire: (id: string) => { expired = id; }, creates: () => views.size };
 }
 
-it("keeps the saved worker expansions while the workers cannot be read", async () => {
+it("keeps the saved worker expansions across unavailable state and Try again until a worker folder changes", async () => {
   let unavailable = true;
   const chat = "00000000-0000-4000-8000-000000000001";
-  const host = scriptedHost({ state: () => ({ workers_unavailable: unavailable }) });
+  const workerKey = "00000000-0000-4000-8000-000000000002";
+  const workerDisclosure = { address: { workspace_key: workerKey, root_id: workerKey, path: "." }, open: true, recursive: false };
+  let disclosures: typeof workerDisclosure[] = [];
+  const host = scriptedHost({
+    state: () => ({
+      workers_unavailable: unavailable,
+      worker_workspaces: unavailable ? [] : [{ workspace_key: workerKey, label: "worker", state: "ready" as const, binding_job_id: "job-1", incarnation: "inc-1" }],
+      intent: { chat_id: chat, include_workers: true, disclosures },
+    }),
+  });
   const session = new FilesTreeSession(host.client, "project", "workspace", undefined, { chat_id: chat, include_workers: true });
-  const toggle = () => session.command({ kind: "disclose", disclosures: [{ address: { root_id: "root", path: "src" }, open: true, recursive: false }] });
   const save = vi.mocked(saveWorkerTreeDisclosures);
   try {
     await session.open();
     save.mockClear();
-    await toggle();
+    await session.command({ kind: "disclose", disclosures: [{ address: { root_id: "root", path: "src" }, open: true, recursive: false }] });
     expect(save).not.toHaveBeenCalled();
+    // "Try again" sends select_chat when workers recover; it must not overwrite saved worker expansions with [].
     unavailable = false;
-    await toggle();
-    expect(save).toHaveBeenCalledWith("workspace", chat, []);
+    await session.command({ kind: "select_chat", chat_id: chat });
+    expect(save).not.toHaveBeenCalled();
+    // Replaying or toggling a worker folder saves the accepted worker expansions.
+    disclosures = [workerDisclosure];
+    await session.command({ kind: "disclose", disclosures: [workerDisclosure] });
+    expect(save).toHaveBeenCalledWith("workspace", chat, [workerDisclosure]);
   } finally { await session.close(); }
 });
 

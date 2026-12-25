@@ -48,10 +48,14 @@ func (f *Fault) Error() string {
 	if f == nil {
 		return ""
 	}
-	if f.Message != "" {
-		return f.Message
+	base := f.Message
+	if base == "" {
+		base = string(f.Kind)
 	}
-	return string(f.Kind)
+	if f.Cause != nil {
+		return base + ": " + f.Cause.Error()
+	}
+	return base
 }
 
 func (f *Fault) Unwrap() error {

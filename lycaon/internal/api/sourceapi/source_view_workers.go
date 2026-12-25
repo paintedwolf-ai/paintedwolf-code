@@ -3,7 +3,6 @@ package sourceapi
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"path"
 	"path/filepath"
@@ -46,7 +45,7 @@ func (s *Trees) chatWorkerWorkspaces(ctx context.Context, scope pagedview.Scope,
 		return workerWorkspaceProjection{}, ended
 	}
 	if err != nil {
-		slog.WarnContext(ctx, "Workers could not be read for Files", "chat", chatID, "error", err, "cause", errors.Unwrap(err))
+		slog.WarnContext(ctx, "Workers could not be read for Files", "chat", chatID, "error", err)
 		return workerWorkspaceProjection{unavailable: true}, nil
 	}
 	out := workerWorkspaceProjection{
