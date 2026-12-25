@@ -575,6 +575,10 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 		// A stopped job's own cancellation is its status, not the waiter's failure.
 		return outcome.result, nil
 	}
+	// The table keeps the outcome for later waits, so each gets its own copy.
+	if reject := toolrejection.AsToolReject(outcome.err); reject != nil {
+		return outcome.result, restate(outcome.err, reject.Clone())
+	}
 	return outcome.result, outcome.err
 }
 

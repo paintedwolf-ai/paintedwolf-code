@@ -130,11 +130,12 @@ func TestReceiptStatesWhichStatementsBegan(t *testing.T) {
 
 // TestWaitPassesOnTheJobsRefusal holds for every kind of refusal: a wait, bare
 // or named, reports what the refused statement itself reports where nothing
-// waits. A later program still reads the same command from the job, at its own
-// wait.
+// waits. Later programs still read the same command from the job, each at its
+// own wait.
 func TestWaitPassesOnTheJobsRefusal(t *testing.T) {
 	for kind, refused := range map[string]string{
 		"effect":      "mkdir new",
+		"alternative": "sed -i s/a/b/ notes.txt",
 		"external":    "wc -l notes.txt",
 		"argument":    "wait --no-such-option",
 		"redirect":    "cat notes.txt > new.txt",
@@ -156,7 +157,7 @@ func TestWaitPassesOnTheJobsRefusal(t *testing.T) {
 			}
 			said := func(r *command.ProgramRefusal) string {
 				first, _, _ := strings.Cut(r.Feedback, "\n")
-				return fmt.Sprintf("%s %v at %v-%v: %s", r.Code, r.Details["command"], r.Details["source_start_byte"], r.Details["source_end_byte"], first)
+				return fmt.Sprintf("%s %v at %v-%v, instead %v: %s", r.Code, r.Details["command"], r.Details["source_start_byte"], r.Details["source_end_byte"], r.Details["code_instead"], first)
 			}
 			alone := refusal("{ " + refused + "; }")
 			for _, wait := range []string{"wait", "wait $!"} {
@@ -167,9 +168,15 @@ func TestWaitPassesOnTheJobsRefusal(t *testing.T) {
 			}
 			_, err := f.Call(t, t.Context(), "{ "+refused+"; } & pwd")
 			testutil.FailErr(t, "start a job nothing waits for", err)
-			later := refusal("pwd; wait %%")
-			if later.Code != alone.Code || later.Details["command"] != alone.Details["command"] || later.Details["source_start_byte"] != float64(len("pwd; ")) {
-				t.Errorf("a later wait reports %q, want the refusal of %q\n%s", said(later), said(alone), later.Feedback)
+			jobs := f.Background.LedgerJobs(f.Session)
+			if len(jobs) != 1 {
+				t.Fatalf("background jobs = %+v", jobs)
+			}
+			for range 2 {
+				later := refusal("pwd; wait " + jobs[0].Handle)
+				if later.Code != alone.Code || later.Details["command"] != alone.Details["command"] || later.Details["source_start_byte"] != float64(len("pwd; ")) {
+					t.Errorf("a later wait reports %q, want the refusal of %q\n%s", said(later), said(alone), later.Feedback)
+				}
 			}
 		})
 	}
