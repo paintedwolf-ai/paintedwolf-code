@@ -47,12 +47,16 @@ var recordRows = map[string]recordRow{
 	"result_acknowledgements.insert": {sql: "INSERT INTO result_acknowledgements(task_id) SELECT id FROM tasks WHERE state = 'done' AND accounted = 0", changes: countsAccounts},
 }
 
-// toolCalls are the calls that the rows stand for.
-var toolCalls = map[string]map[string]any{
-	toolcontract.ToolUpdateProgress: {"update": []any{map[string]any{"id": "p1", "state": "done"}}},
-	toolcontract.ToolRecordFinding:  {"summary": "The notes have two lines.", "ref": "notes.txt"},
-	toolcontract.ToolWorkerCancel:   {"worker": "helper"},
-	toolcontract.ToolTask:           wiring.TaskToolArgs("path-explorer", "Read the notes"),
+// toolCalls gives the calls that the rows stand for. It is no variable, because
+// this binary also runs as the SSH helper of a confined command, where preparing
+// a task call would write the configuration folder.
+func toolCalls() map[string]map[string]any {
+	return map[string]map[string]any{
+		toolcontract.ToolUpdateProgress: {"update": []any{map[string]any{"id": "p1", "state": "done"}}},
+		toolcontract.ToolRecordFinding:  {"summary": "The notes have two lines.", "ref": "notes.txt"},
+		toolcontract.ToolWorkerCancel:   {"worker": "helper"},
+		toolcontract.ToolTask:           wiring.TaskToolArgs("path-explorer", "Read the notes"),
+	}
 }
 
 // helper gives the session a worker "helper". It works on its round, or has
@@ -238,7 +242,7 @@ func ruledAttempts(t *testing.T) (attempts []ruledAttempt, tools []string) {
 				continue
 			}
 			tools = append(tools, a.tool)
-			args, ok := toolCalls[a.tool]
+			args, ok := toolCalls()[a.tool]
 			if !ok {
 				t.Errorf("%s has no call here", a.tool)
 				continue
