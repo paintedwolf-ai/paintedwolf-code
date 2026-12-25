@@ -3,6 +3,7 @@ package command
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/blobstore"
+	"github.com/lycaon/lycaon/internal/bytebound"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/outputspace"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -67,7 +69,7 @@ func TestRetainOutcomeClosesSpillOnNonLimitOrScreenError(t *testing.T) {
 		{name: "screen_error", screenErr: errors.New("screen failed"), wantText: "screen failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			blobs := blobstore.Store{Root: filepath.Join(t.TempDir(), "blobs")}
+			blobs := blobstore.Store{Root: t.TempDir(), Dir: "blobs"}
 			admission := &trackingSpillAdmission{}
 			limits, err := toolcontract.CatalogProgramMemoryLimits()
 			testutil.FailErr(t, "catalog limits", err)
@@ -111,19 +113,24 @@ func TestSessionOutputsConnectsPerChatWithoutHoldingGlobalLock(t *testing.T) {
 	testdbseed.InsertSession(t, dbStore, "chat-a", "proj-1")
 	testdbseed.InsertSession(t, dbStore, "chat-b", "proj-1")
 
-	blobs := blobstore.Store{Root: filepath.Join(t.TempDir(), "blobs")}
+	blobs := blobstore.Store{Root: t.TempDir(), Dir: "blobs"}
 	rec := invocation.NewSQLRecorder(dbStore)
 	rt := &ProgramRuntime{Recorder: rec, Blobs: blobs}
 
-	// Seed one unfinished releasing row in chat-a so chat-a's Connect invokes Remove.
-	_, err := dbStore.ExecContext(ctx, `INSERT INTO invocation_receipts (id, project_id, session_id, tool_call_id, tool_name, contract_digest, args_digest, owner, lifecycle, reversibility, evidence_policy, recovery_policy, status, started_at)
+	// Seed one unfinished releasing row in chat-a with a real blob so chat-a's Connect invokes Remove.
+	blob, err := blobs.Put("stdout.txt", strings.NewReader("output bytes"), bytebound.Materialization{MaxBytes: 1024})
+	testutil.FailErr(t, "put blob", err)
+	testutil.FailErr(t, "retain blob", blobs.Retain("claim-a", []string{blob.ID}))
+	blobJSON, err := json.Marshal(blob)
+	testutil.FailErr(t, "marshal blob", err)
+	_, err = dbStore.ExecContext(ctx, `INSERT INTO invocation_receipts (id, project_id, session_id, tool_call_id, tool_name, contract_digest, args_digest, owner, lifecycle, reversibility, evidence_policy, recovery_policy, status, started_at)
 		VALUES ('rec-a', 'proj-1', 'chat-a', 'call-a', 'command', 'c', 'a', 'o', 'read_only', 'reversible', 'result', 'none', 'completed', '2026-01-01T00:00:00Z')`)
 	testutil.FailErr(t, "seed receipt", err)
 	_, err = dbStore.ExecContext(ctx, `INSERT INTO invocation_programs (id, parent_receipt_id, root_execution_id, language_version, catalog_digest, source_unit_id, source_digest, source_ref, source_exact, plan_ref, syntax_validated, state, started_at, settled_at)
 		VALUES ('prog-a', 'rec-a', 'exec-a', 1, 'cat', 'u', 'src', 'ref', 1, 'p', 1, 'completed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z')`)
 	testutil.FailErr(t, "seed program", err)
 	_, err = dbStore.ExecContext(ctx, `INSERT INTO invocation_program_outputs (id, program_id, stream, reference, retention_claim_id, initiating_claim_id, blob_json, complete, redacted, mappings_json, created_at, state, retained_bytes)
-		VALUES ('out-a', 'prog-a', 'stdout', 'ref-a', 'claim-a', 'claim-a', '{}', 1, 0, '[]', '2026-01-01T00:00:00Z', 'releasing', 100)`)
+		VALUES ('out-a', 'prog-a', 'stdout', 'ref-a', 'claim-a', 'claim-a', ?, 1, 0, '[]', '2026-01-01T00:00:00Z', 'releasing', 100)`, string(blobJSON))
 	testutil.FailErr(t, "seed releasing output", err)
 
 	// Configure chat-a's space with a blocking+fail-once connect hook via a small space wrapper.
