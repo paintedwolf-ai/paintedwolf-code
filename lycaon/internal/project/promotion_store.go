@@ -222,12 +222,16 @@ func (r *SQLRegistry) RequestPromotionCancel(ctx context.Context, projectID stri
 	if err != nil {
 		return nil, err
 	}
+	if p.Promotion != nil {
+		p.Promotion.Outcome = PromotionOutcome{}
+	}
 	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, p); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	r.SetPromotionOutcome(projectID, PromotionOutcome{})
 	r.notifyProjectEvents()
 	return clonePromotion(p.Promotion), nil
 }
@@ -260,12 +264,16 @@ func (r *SQLRegistry) RecordPromotionStop(
 	if err != nil {
 		return nil, err
 	}
+	if p.Promotion != nil {
+		p.Promotion.Outcome = PromotionOutcome{}
+	}
 	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, p); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	r.SetPromotionOutcome(projectID, PromotionOutcome{})
 	r.notifyProjectEvents()
 	return clonePromotion(p.Promotion), nil
 }
@@ -457,10 +465,10 @@ func (r *SQLRegistry) CancelPromotion(ctx context.Context, projectID string) (*P
 	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, p); err != nil {
 		return nil, err
 	}
-	r.SetPromotionOutcome(projectID, PromotionOutcome{})
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	r.SetPromotionOutcome(projectID, PromotionOutcome{})
 	r.notifyProjectEvents()
 	return p, nil
 }
