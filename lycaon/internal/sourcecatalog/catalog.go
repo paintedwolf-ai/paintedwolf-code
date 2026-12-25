@@ -188,6 +188,8 @@ func (c *Catalog) observeRepoChange(_ context.Context, event repochange.Event) {
 			c.InvalidateRoot(event.ProjectDir) //nolint:contextcheck // Catalog refresh outlives event delivery.
 		}
 		// Complete watcher coverage supplies the worktree events for a ref move.
+	case repochange.IndexChanged:
+		// Staging changes no file.
 	}
 }
 

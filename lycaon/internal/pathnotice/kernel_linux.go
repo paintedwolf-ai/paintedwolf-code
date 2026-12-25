@@ -88,7 +88,7 @@ func (k *kernel) run(changed func(id int, gone bool)) {
 			return
 		}
 		for rest := buffer[:n]; len(rest) >= unix.SizeofInotifyEvent; {
-			id := int(int32(binary.NativeEndian.Uint32(rest)))
+			id := int(int32(binary.NativeEndian.Uint32(rest))) //nolint:gosec // The kernel writes the id as a signed number.
 			mask := binary.NativeEndian.Uint32(rest[4:])
 			rest = rest[unix.SizeofInotifyEvent+int(binary.NativeEndian.Uint32(rest[12:])):]
 			if mask&unix.IN_Q_OVERFLOW != 0 {

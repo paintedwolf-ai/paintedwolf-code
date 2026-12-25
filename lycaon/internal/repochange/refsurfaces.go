@@ -57,13 +57,12 @@ func (s refSurfaces) files(folder func(string)) []string {
 	files := append([]string{s.index()}, s.single()...)
 	for _, root := range []string{s.logs(), s.heads()} {
 		_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-			if walkErr != nil || entry == nil {
-				return nil
-			}
-			if !entry.IsDir() {
-				files = append(files, path)
-			} else if folder != nil && root == s.heads() && path != root {
-				folder(path)
+			if walkErr == nil && entry != nil {
+				if !entry.IsDir() {
+					files = append(files, path)
+				} else if folder != nil && root == s.heads() && path != root {
+					folder(path)
+				}
 			}
 			return nil
 		})
