@@ -40,6 +40,14 @@ runs:
         key: ${{ steps.identity.outputs.cache-key }}
         lookup-only: ${{ inputs.lookup-only == 'true' }}
 
+    - name: Report missing OpenGrep cache
+      if: inputs.lookup-only != 'true' && inputs.save != 'true' && steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        CACHE_KEY: ${{ steps.identity.outputs.cache-key }}
+      run: |
+        echo "::warning::Required input cache missing: opengrep-release (expected key ${CACHE_KEY}). No cached release was available on main (absent or evicted); downloading the pinned release." >&2
+
     - name: Resolve and verify pinned release
       id: resolve
       if: inputs.lookup-only != 'true'
@@ -51,8 +59,17 @@ runs:
         printf 'artifact-directory=%s\n' "${ARTIFACT_DIR}" >> "${GITHUB_OUTPUT}"
 
     - name: Cache verified release
+      id: save
       if: inputs.lookup-only != 'true' && inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.identity.outputs.cache-directory }}
         key: ${{ steps.identity.outputs.cache-key }}
+
+    # Required inputs save first and prune after so a failed save never leaves the input absent.
+    - name: Prune superseded OpenGrep caches
+      if: steps.save.outcome == 'success'
+      uses: ./.github/actions/cache-prune
+      with:
+        family: opengrep-release-${{ runner.os }}-${{ runner.arch }}-
+        keep: '1'
