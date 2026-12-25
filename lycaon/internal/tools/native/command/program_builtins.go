@@ -192,6 +192,14 @@ func jobBuiltins(jobs *SessionJobs, commands map[string]toolcontract.CommandSpec
 			for _, handle := range exact {
 				result, err := jobs.Wait(ctx, handle, request.Wait, strings.Join(request.Argv.Values(), " "))
 				if err != nil {
+					if !jobs.startedHere(ctx, handle) {
+						err = placeRefusal(err, request.Invocation)
+					}
+					// A refused job's own outcome also covers a refusal of the
+					// evaluator, which no command raised.
+					if result.Terminal == toolcontract.ProducerRefused {
+						return result, err
+					}
 					return ownerFailure(err), err
 				}
 				// Only a named job's status is reported; a bare wait is status 0

@@ -152,18 +152,37 @@ func (s *dispatchShared) note(operation toolcontract.BoundOperation, cause error
 	return cause
 }
 
-// restatedRefusal is an error whose tool refusal says more than it did when
-// it was raised.
+// restatedRefusal is an error read through a changed copy of its refusal.
 type restatedRefusal struct {
 	error
-	refusal *toolrejection.ToolReject
+	refusal error
 }
 
-func restate(cause error, refusal *toolrejection.ToolReject) error {
+func restate(cause, refusal error) error {
 	return &restatedRefusal{error: cause, refusal: refusal}
 }
 
 func (r *restatedRefusal) Unwrap() []error { return []error{r.refusal, r.error} }
+
+// placeRefusal places the refusal of a job another program started at the
+// statement that met it: the job's own place is one in that program's text.
+func placeRefusal(cause error, at toolcontract.OperationInvocation) error {
+	var evaluation *commandprogram.EvaluationRefusal
+	if errors.As(cause, &evaluation) {
+		placed := *evaluation
+		placed.SourceUnitID, placed.Node = at.SourceUnitID, commandsurface.SyntaxLocation{ID: commandsurface.NodeID(at.Identity.NodeID), Span: at.Span}
+		return restate(cause, &placed)
+	}
+	reject := toolrejection.AsToolReject(cause)
+	if reject == nil {
+		return cause
+	}
+	placed := reject.Clone()
+	placed.Data["source_unit_id"] = at.SourceUnitID
+	placed.Data["source_start_byte"], placed.Data["source_end_byte"] = at.Span.StartByte, at.Span.EndByte
+	placed.Data["source_line"], placed.Data["source_column"] = at.Span.Line, at.Span.Column
+	return restate(cause, placed)
+}
 
 // evaluatedChild is a recorded execution the evaluator runs itself.
 type evaluatedChild struct {
@@ -359,6 +378,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 				}
 			}
 		}
+		enrichProgramReject(reject, command, request.Invocation.Span)
 		d.writeStatementRefusal(streams, command, reject)
 		return refusedResult(reject.Code), reject
 	}

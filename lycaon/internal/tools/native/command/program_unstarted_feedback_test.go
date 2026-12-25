@@ -130,14 +130,15 @@ func TestReceiptStatesWhichStatementsBegan(t *testing.T) {
 
 // TestWaitPassesOnTheJobsRefusal holds for every kind of refusal: a wait, bare
 // or named, reports what the refused statement itself reports where nothing
-// waits, and a later program still reads the same command from the job.
+// waits. A later program still reads the same command from the job, at its own
+// wait.
 func TestWaitPassesOnTheJobsRefusal(t *testing.T) {
 	for kind, refused := range map[string]string{
 		"effect":      "mkdir new",
 		"external":    "wc -l notes.txt",
-		"option":      "cat --no-such-option notes.txt",
+		"argument":    "wait --no-such-option",
 		"redirect":    "cat notes.txt > new.txt",
-		"unknown job": "kill %9",
+		"unknown job": "wait %99",
 		"expansion":   "cat ${missing?}",
 	} {
 		t.Run(kind, func(t *testing.T) {
@@ -158,18 +159,17 @@ func TestWaitPassesOnTheJobsRefusal(t *testing.T) {
 				return fmt.Sprintf("%s %v at %v-%v: %s", r.Code, r.Details["command"], r.Details["source_start_byte"], r.Details["source_end_byte"], first)
 			}
 			alone := refusal("{ " + refused + "; }")
-			t.Logf("alone: %s\n%s", said(alone), alone.Feedback)
 			for _, wait := range []string{"wait", "wait $!"} {
 				joined := refusal("{ " + refused + "; } & " + wait)
 				if got, want := said(joined), said(alone); got != want {
 					t.Errorf("%s reports %q, want %q\n%s", wait, got, want, joined.Feedback)
 				}
 			}
-			for _, wait := range []string{"wait %1", "echo; wait %1"} {
-				later := refusal(wait)
-				if later.Code != alone.Code || later.Details["command"] != alone.Details["command"] {
-					t.Errorf("a later %q reports %s\n%s", wait, said(later), later.Feedback)
-				}
+			_, err := f.Call(t, t.Context(), "{ "+refused+"; } & pwd")
+			testutil.FailErr(t, "start a job nothing waits for", err)
+			later := refusal("pwd; wait %%")
+			if later.Code != alone.Code || later.Details["command"] != alone.Details["command"] || later.Details["source_start_byte"] != float64(len("pwd; ")) {
+				t.Errorf("a later wait reports %q, want the refusal of %q\n%s", said(later), said(alone), later.Feedback)
 			}
 		})
 	}
