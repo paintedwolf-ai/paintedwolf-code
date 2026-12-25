@@ -21,6 +21,11 @@ type Submissions interface {
 	CancelQueuedPromptSubmissions(ctx context.Context, ids []string) error
 	GetPromptSubmission(ctx context.Context, id string) (*store.PromptSubmission, error)
 	OpenedReceipts(ctx context.Context, sessionID, submissionID string) ([]string, error)
+	ReleaseQueueForSend(
+		ctx context.Context,
+		sessionID string,
+		updates []store.PromptSubmissionInputUpdate,
+	) (bool, error)
 	SetQueueHold(ctx context.Context, sessionID string, hold bool) error
 	UpdateQueuedPromptSubmissionInputs(
 		ctx context.Context,
@@ -180,12 +185,23 @@ func (m *Service) Send(ctx context.Context, id string, expectedRevision uint64) 
 		return m.Snapshot(id), err
 	}
 	draft, err := m.queue.RequestSend(id, expectedRevision, func(items []api.QueueItem) error {
+		sendCtx := context.WithoutCancel(ctx)
+		var updates []store.PromptSubmissionInputUpdate
 		if sess.Status == api.SessionStatusBusy {
-			if err := m.setContinuation(context.WithoutCancel(ctx), items, true); err != nil {
-				return err
+			var prepErr error
+			updates, prepErr = m.continuationUpdates(sendCtx, items, true)
+			if prepErr != nil {
+				return prepErr
 			}
 		}
-		return m.submissionStore.SetQueueHold(context.WithoutCancel(ctx), id, false)
+		updated, sendErr := m.submissionStore.ReleaseQueueForSend(sendCtx, id, updates)
+		if sendErr != nil {
+			return sendErr
+		}
+		if !updated {
+			return fmt.Errorf("queued send receipts are no longer editable")
+		}
+		return nil
 	})
 	if err != nil {
 		return draft, err
@@ -210,8 +226,8 @@ func (m *Service) CancelSend(ctx context.Context, id string, expectedRevision ui
 
 // TakeBack makes the prompts that a stopped session had begun to send, and those
 // of a turn that never opened, ordinary drafts of the next turn.
-func (m *Service) TakeBack(ctx context.Context, id string, unopened []string) error {
-	draft, err := m.queue.TakeBack(id, unopened, func(begun []api.QueueItem) error {
+func (m *Service) TakeBack(ctx context.Context, id string, unopened []string, held bool) error {
+	draft, err := m.queue.TakeBack(id, unopened, held, func(begun []api.QueueItem) error {
 		return m.setContinuation(context.WithoutCancel(ctx), begun, false)
 	})
 	m.Publish(ctx, id, draft.Revision)
@@ -219,22 +235,9 @@ func (m *Service) TakeBack(ctx context.Context, id string, unopened []string) er
 }
 
 func (m *Service) setContinuation(ctx context.Context, items []api.QueueItem, continuation bool) error {
-	updates := make([]store.PromptSubmissionInputUpdate, 0, len(items))
-	for _, item := range items {
-		row, err := m.submissionStore.GetPromptSubmission(ctx, item.ID)
-		if err != nil {
-			return fmt.Errorf("read queued send receipt %s: %w", item.ID, err)
-		}
-		in, err := promptinput.FromSubmission(row)
-		if err != nil {
-			return fmt.Errorf("decode queued send receipt %s: %w", item.ID, err)
-		}
-		in.Continuation = continuation
-		raw, err := json.Marshal(in)
-		if err != nil {
-			return fmt.Errorf("encode queued send receipt %s: %w", item.ID, err)
-		}
-		updates = append(updates, store.PromptSubmissionInputUpdate{ID: item.ID, InputJSON: string(raw)})
+	updates, err := m.continuationUpdates(ctx, items, continuation)
+	if err != nil {
+		return err
 	}
 	updated, err := m.submissionStore.UpdateQueuedPromptSubmissionInputs(ctx, updates)
 	if err != nil {
@@ -244,4 +247,25 @@ func (m *Service) setContinuation(ctx context.Context, items []api.QueueItem, co
 		return fmt.Errorf("queued send receipts are no longer editable")
 	}
 	return nil
+}
+
+func (m *Service) continuationUpdates(ctx context.Context, items []api.QueueItem, continuation bool) ([]store.PromptSubmissionInputUpdate, error) {
+	updates := make([]store.PromptSubmissionInputUpdate, 0, len(items))
+	for _, item := range items {
+		row, err := m.submissionStore.GetPromptSubmission(ctx, item.ID)
+		if err != nil {
+			return nil, fmt.Errorf("read queued send receipt %s: %w", item.ID, err)
+		}
+		in, err := promptinput.FromSubmission(row)
+		if err != nil {
+			return nil, fmt.Errorf("decode queued send receipt %s: %w", item.ID, err)
+		}
+		in.Continuation = continuation
+		raw, err := json.Marshal(in)
+		if err != nil {
+			return nil, fmt.Errorf("encode queued send receipt %s: %w", item.ID, err)
+		}
+		updates = append(updates, store.PromptSubmissionInputUpdate{ID: item.ID, InputJSON: string(raw)})
+	}
+	return updates, nil
 }

@@ -312,6 +312,25 @@ func (sub *sqlSubmissions) UpdateQueuedPromptSubmissionInputs(
 	ctx context.Context,
 	updates []PromptSubmissionInputUpdate,
 ) (bool, error) {
+	return sub.updateQueuedInputs(ctx, "", false, updates)
+}
+
+// ReleaseQueueForSend updates a queued receipt set and releases the session's
+// queue hold in one transaction, so a failed send leaves neither changed.
+func (sub *sqlSubmissions) ReleaseQueueForSend(
+	ctx context.Context,
+	sessionID string,
+	updates []PromptSubmissionInputUpdate,
+) (bool, error) {
+	return sub.updateQueuedInputs(ctx, sessionID, true, updates)
+}
+
+func (sub *sqlSubmissions) updateQueuedInputs(
+	ctx context.Context,
+	sessionID string,
+	releaseHold bool,
+	updates []PromptSubmissionInputUpdate,
+) (bool, error) {
 	s := sub.core
 	protected := make([]string, len(updates))
 	for i, update := range updates {
@@ -343,6 +362,11 @@ func (sub *sqlSubmissions) UpdateQueuedPromptSubmissionInputs(
 		}
 		if rows != 1 {
 			return false, nil
+		}
+	}
+	if releaseHold {
+		if err := queries.ReleaseSessionQueue(ctx, sessionID); err != nil {
+			return false, fmt.Errorf("release the queue for send: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {

@@ -821,3 +821,150 @@ func TestAPausedQueueStaysPausedAcrossRestarts(t *testing.T) {
 		}
 	}
 }
+
+type failingQueuedList struct {
+	store.SubmissionRepository
+	broken bool
+}
+
+func (f *failingQueuedList) ListQueuedUserPromptSubmissions(ctx context.Context, sessionID string) ([]store.PromptSubmission, error) {
+	if f.broken {
+		return nil, errors.New("queued list unreadable")
+	}
+	return f.SubmissionRepository.ListQueuedUserPromptSubmissions(ctx, sessionID)
+}
+
+// When Stop stores a pause and the list read right after fails, the prompt
+// still waits until the person resumes, both in the same process and after a
+// restart.
+func TestStopKeepsPauseWhenListReadFails(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		name := "same process"
+		if restart {
+			name = "after restart"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			repos := storetest.New(t, testdbseed.DefaultProjectID)
+			listed := &failingQueuedList{SubmissionRepository: repos.Submissions}
+			repos.Submissions = listed
+			mgr := newTestManagerWithStore(t, repos)
+			sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			testdbseed.BindSessionWorkspace(t, repos.DB(), sess.ID, t.TempDir())
+
+			// Read the queue hold as not paused before the prompt starts.
+			_, err = mgr.Chats.Drafts.SetHold(ctx, sess.ID, 0, false)
+			testutil.FailErr(t, "read queue as unpaused", err)
+
+			row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "Read main.go.", promptinput.Input{TurnKind: turnkind.User, Text: "Read main.go."})
+			testutil.FailErr(t, "admit the prompt", err)
+			testutil.FailErr(t, "place the draft", mgr.Submissions.RouteDraft(ctx, row, "Read main.go."))
+
+			// Take the prompt out of the draft to start, before its turn opens.
+			_, ok, err := mgr.Queue.TakeNextTurn(sess.ID, func(items []api.QueueItem) error {
+				_, claimed, claimErr := repos.Submissions.ClaimPromptSubmissions(ctx, []string{items[0].ID})
+				if claimErr != nil {
+					return claimErr
+				}
+				if !claimed {
+					return errors.New("prompt not claimed")
+				}
+				return nil
+			})
+			testutil.FailErr(t, "take prompt to start", err)
+			if !ok {
+				t.Fatal("queued prompt was not taken")
+			}
+
+			// Fail the list read right after ReturnStoppedPromptSubmissions stores the pause.
+			listed.broken = true
+			if err := mgr.Stopping.Abort(ctx, sess.ID, "user stopped"); err == nil {
+				t.Fatal("stop succeeded despite failing queued list read")
+			}
+			listed.broken = false
+
+			if restart {
+				mgr = newTestManagerWithStore(t, repos)
+				_, err = mgr.Submissions.RecoverPromptSubmissions(ctx)
+				testutil.FailErr(t, "recover prompts after restart", err)
+			}
+
+			testutil.FailErr(t, "drain while paused", mgr.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+			if asked := userTexts(t, repos, sess.ID); len(asked) != 0 {
+				t.Fatalf("stopped prompt ran before resume: %q", asked)
+			}
+			draft := mgr.Chats.Drafts.Snapshot(sess.ID)
+			if !draft.Hold || len(draft.QueueItems) != 1 {
+				t.Fatalf("draft after stop = %+v, want held with 1 prompt", draft)
+			}
+
+			_, err = mgr.Chats.Drafts.SetHold(ctx, sess.ID, draft.Revision, false)
+			testutil.FailErr(t, "resume the queue", err)
+			testutil.FailErr(t, "drain after resume", mgr.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+			if asked := userTexts(t, repos, sess.ID); !slices.Equal(asked, []string{"Read main.go."}) {
+				t.Fatalf("asked after resume = %q, want stopped prompt once", asked)
+			}
+		})
+	}
+}
+
+// While a turn runs, Send marks Continuation on the prompt and releases the
+// pause in one transaction: if either write fails, both pause and prompt stay
+// as before.
+func TestFailedSendLeavesPauseAndContinuationUnchanged(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		trigger string
+	}{
+		{
+			name: "prompt update fails",
+			trigger: `CREATE TRIGGER fail_prompt_update BEFORE UPDATE ON prompt_submissions
+				BEGIN SELECT RAISE(ABORT, 'inject prompt update failure'); END`,
+		},
+		{
+			name: "hold release fails",
+			trigger: `CREATE TRIGGER fail_hold_release BEFORE DELETE ON queue_holds
+				BEGIN SELECT RAISE(ABORT, 'inject hold release failure'); END`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			mgr, repos := newTestManager(t)
+			sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			testdbseed.BindSessionWorkspace(t, repos.DB(), sess.ID, t.TempDir())
+			testutil.FailErr(t, "mark session busy", repos.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
+
+			row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "Follow up.", promptinput.Input{TurnKind: turnkind.User, Text: "Follow up."})
+			testutil.FailErr(t, "admit the prompt", err)
+			testutil.FailErr(t, "place the draft", mgr.Submissions.RouteDraft(ctx, row, "Follow up."))
+			draft, err := mgr.Chats.Drafts.SetHold(ctx, sess.ID, mgr.Chats.Drafts.Snapshot(sess.ID).Revision, true)
+			testutil.FailErr(t, "pause the queue", err)
+
+			_, err = repos.DB().ExecContext(ctx, tc.trigger)
+			testutil.FailErr(t, "install failure trigger", err)
+
+			if _, err := mgr.Chats.Drafts.Send(ctx, sess.ID, draft.Revision); err == nil {
+				t.Fatalf("Send succeeded despite %s", tc.name)
+			}
+
+			held, err := repos.Submissions.QueueHeld(ctx, sess.ID)
+			testutil.FailErr(t, "read stored hold", err)
+			if !held {
+				t.Fatal("failed Send released stored pause")
+			}
+			after := mgr.Chats.Drafts.Snapshot(sess.ID)
+			if !after.Hold || after.Sending || after.Revision != draft.Revision {
+				t.Fatalf("failed Send changed in-memory draft: got %+v, want %+v", after, draft)
+			}
+			stored, err := repos.Submissions.GetPromptSubmission(ctx, row.ID)
+			testutil.FailErr(t, "read stored prompt", err)
+			in, err := promptinput.FromSubmission(stored)
+			testutil.FailErr(t, "decode stored prompt", err)
+			if in.Continuation {
+				t.Fatal("failed Send left Continuation mark on prompt")
+			}
+		})
+	}
+}

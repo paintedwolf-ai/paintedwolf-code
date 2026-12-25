@@ -386,21 +386,29 @@ func (s *Store) Held(sessionID string, read func() (bool, error)) (bool, error) 
 
 // TakeBack ends what a stopped session had begun with its draft. The reserved
 // prompts are editable again. Those of a turn that never opened are back at the
-// front, as one turn in the order it was taken in, and hold the draft, so that
-// only the person starts it again. commit records that none of them belongs to
-// the stopped turn any more; its error leaves the draft taken back.
-func (s *Store) TakeBack(sessionID string, unopened []string, commit func([]api.QueueItem) error) (api.QueueDraft, error) {
+// front, as one turn in the order it was taken in. held reports that the same
+// stop stored a queue hold, so the draft takes that hold over even when the
+// prompt list could not be rebuilt. commit records that none of the present
+// drafts belongs to the stopped turn any more; its error leaves the draft taken
+// back.
+func (s *Store) TakeBack(sessionID string, unopened []string, held bool, commit func([]api.QueueItem) error) (api.QueueDraft, error) {
 	s.mu.Lock()
 	defer s.finishMutation(sessionID)
 	d := s.ensure(sessionID)
 	begun := d.itemsByID(slices.Concat(unopened, d.sending))
-	if len(begun) == 0 {
+	if len(begun) == 0 && !held {
 		return d.snapshot(), nil
 	}
-	err := commit(begun)
+	var err error
+	if len(begun) > 0 {
+		err = commit(begun)
+	}
 	d.sending = nil
 	if len(unopened) > 0 {
 		d.returnTurn(unopened)
+	}
+	if held {
+		d.hold, d.holdRead = true, true
 	}
 	return d.bump(), err
 }
@@ -418,7 +426,6 @@ func (d *draft) returnTurn(ids []string) {
 	}
 	rest := slices.DeleteFunc(d.items, func(item api.QueueItem) bool { return slices.Contains(ids, item.ID) })
 	d.items = slices.Concat(turn, rest)
-	d.hold, d.holdRead = true, true
 	d.normalizeGroups()
 }
 
@@ -497,14 +504,15 @@ func (s *Store) TakeNextTurn(sessionID string, commit func([]api.QueueItem) erro
 	return d.takeIDs(d.nextRequest(), commit)
 }
 
-// CancelAll empties a live draft and advances its observer revision.
+// CancelAll empties a live draft and advances its observer revision. It clears
+// the cached hold-read flag so any later Held check reads the stored hold.
 func (s *Store) CancelAll(sessionID string) api.QueueDraft {
 	s.mu.Lock()
 	defer s.finishMutation(sessionID)
 	d := s.ensure(sessionID)
 	d.items = nil
 	d.admissionSeq = make(map[string]int64)
-	d.hold, d.holdRead = false, true
+	d.hold, d.holdRead = false, false
 	d.sending = nil
 	d.revision++
 	return d.snapshot()

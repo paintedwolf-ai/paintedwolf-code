@@ -39,6 +39,7 @@ func (m *Service) SetNotices(catalog *usernotice.Catalog) error {
 type stoppedPrompts struct {
 	drafts   []store.PromptSubmission
 	returned []string
+	held     bool
 }
 
 // settlePrompts closes the prompts of a stopped session, so that each one's text
@@ -61,7 +62,7 @@ func (m *Service) settleWaiting(ctx context.Context, sessionID string, keepDraft
 	var kept stoppedPrompts
 	asked := submissionstate.AsksForStop(ctx, sessionID)
 	var err error
-	if kept.returned, err = m.submissionStore.ReturnStoppedPromptSubmissions(ctx, sessionID, func(inputJSON string) bool {
+	if kept.returned, kept.held, err = m.submissionStore.ReturnStoppedPromptSubmissions(ctx, sessionID, func(inputJSON string) bool {
 		return keepDrafts && promptinput.JournalRidesQueue(inputJSON)
 	}); err != nil {
 		return kept, err
@@ -158,5 +159,5 @@ func (m *Service) settleDraft(ctx context.Context, sessionID string, keep bool, 
 		}
 		m.queue.AppendOrdered(sessionID, row.ID, row.SubmittedBy, strings.TrimSpace(in.Text), row.AdmissionSeq, row.CreatedAt, nil)
 	}
-	return m.drafts.TakeBack(ctx, sessionID, waiting.returned)
+	return m.drafts.TakeBack(ctx, sessionID, waiting.returned, waiting.held)
 }

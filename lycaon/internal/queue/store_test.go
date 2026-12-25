@@ -599,3 +599,41 @@ func TestAwaitsPersonOnlyWhileHeldWithNothingReserved(t *testing.T) {
 		t.Fatal("an item outside the draft does not wait on the draft")
 	}
 }
+
+func TestTakeBackAppliesStoredHoldWithoutRebuiltItems(t *testing.T) {
+	s := New()
+	_, err := s.SetHold("sess", 0, false, nil)
+	testutil.FailErr(t, "read unheld", err)
+	draft, err := s.TakeBack("sess", []string{"missing"}, true, func([]api.QueueItem) error {
+		t.Fatal("commit should not run when no draft items are present")
+		return nil
+	})
+	testutil.FailErr(t, "take back held without items", err)
+	if !draft.Hold {
+		t.Fatalf("draft after held TakeBack = %+v, want Hold=true", draft)
+	}
+	held, err := s.Held("sess", func() (bool, error) {
+		t.Fatal("Held should not re-read store after TakeBack applied committed hold")
+		return false, nil
+	})
+	testutil.FailErr(t, "read held", err)
+	if !held {
+		t.Fatal("Held = false after TakeBack with held=true")
+	}
+}
+
+func TestCancelAllClearsCachedHoldRead(t *testing.T) {
+	s := New()
+	_, err := s.SetHold("sess", 0, true, nil)
+	testutil.FailErr(t, "hold", err)
+	s.CancelAll("sess")
+	reads := 0
+	held, err := s.Held("sess", func() (bool, error) {
+		reads++
+		return true, nil
+	})
+	testutil.FailErr(t, "read held after CancelAll", err)
+	if reads != 1 || !held {
+		t.Fatalf("reads=%d held=%v, want 1 read returning stored hold", reads, held)
+	}
+}
