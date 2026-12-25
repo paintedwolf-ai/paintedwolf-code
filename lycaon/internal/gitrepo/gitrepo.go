@@ -4,13 +4,20 @@ package gitrepo
 
 import (
 	"errors"
-	"github.com/lycaon/lycaon/internal/fspath"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
+
+// ErrNotRepository reports that no repository holds a directory. Any other error
+// means that it is not known.
+var ErrNotRepository = errors.New("not a git repository")
 
 // dotGit marks a repository top: a directory for an ordinary clone, a pointer file for a
 // linked worktree or a submodule.
@@ -50,12 +57,29 @@ func Discover(dir string) (Repo, bool) {
 	return repoAt(root), true
 }
 
-// FindRoot finds the nearest .git entry without opening repository metadata.
+// MayHold reports whether dir is in a repository or could be in one.
+func MayHold(dir string) bool {
+	_, err := findRoot(dir)
+	return !errors.Is(err, ErrNotRepository)
+}
+
+// FindRoot is the folder of the nearest .git entry, or "" when there is none or
+// it is not known.
 func FindRoot(dir string) string {
+	root, _ := findRoot(dir)
+	return root
+}
+
+// findRoot finds the nearest .git entry without opening repository metadata.
+func findRoot(dir string) (string, error) {
 	cur := CanonicalDir(dir)
 	for cur != "" {
-		if IsRoot(cur) {
-			return cur
+		_, err := os.Lstat(WorktreeEntry(cur))
+		if err == nil {
+			return cur, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			return "", fmt.Errorf("look for a repository: %w", err)
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
@@ -63,7 +87,7 @@ func FindRoot(dir string) string {
 		}
 		cur = parent
 	}
-	return ""
+	return "", ErrNotRepository
 }
 
 // LocalConfigFiles returns the files whose content decides what `git config --local`

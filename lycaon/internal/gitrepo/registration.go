@@ -198,29 +198,42 @@ func linkedAdminDir(common, candidate statedDir, dot string) (statedDir, error) 
 	if err := verifySameDir(filepath.Dir(admin.path), worktrees); err != nil {
 		return statedDir{}, err
 	}
+	return admin, verifyCommonPointer(admin, common)
+}
+
+func verifyCommonPointer(admin, common statedDir) error {
 	commondirFile := filepath.Join(admin.path, "commondir")
 	info, err := os.Lstat(commondirFile)
 	if err != nil {
-		return statedDir{}, registrationFailure(err)
+		return registrationFailure(err)
 	}
 	if !info.Mode().IsRegular() {
-		return statedDir{}, ErrNotRegistered
+		return ErrNotRegistered
 	}
 	pointer, err := readSingleLine(commondirFile)
 	if err != nil {
-		return statedDir{}, registrationFailure(err)
+		return registrationFailure(err)
 	}
-	return admin, verifySameDir(CommonDirFromPointer(admin.path, pointer), common)
+	return verifySameDir(CommonDirFromPointer(admin.path, pointer), common)
+}
+
+// reversePointer returns the .git file that admin says it belongs to.
+func reversePointer(admin statedDir) (string, error) {
+	line, err := readSingleLine(filepath.Join(admin.path, "gitdir"))
+	if err != nil {
+		return "", registrationFailure(err)
+	}
+	dot := resolveAgainst(admin.path, line)
+	if filepath.Base(dot) != dotGit {
+		return "", ErrNotRegistered
+	}
+	return dot, nil
 }
 
 func verifyReversePointer(admin, candidate statedDir, dotLstat os.FileInfo) error {
-	line, err := readSingleLine(filepath.Join(admin.path, "gitdir"))
+	reverseDot, err := reversePointer(admin)
 	if err != nil {
-		return registrationFailure(err)
-	}
-	reverseDot := resolveAgainst(admin.path, line)
-	if filepath.Base(reverseDot) != dotGit {
-		return ErrNotRegistered
+		return err
 	}
 	reverse, err := os.Lstat(reverseDot)
 	if err != nil {
@@ -256,6 +269,17 @@ func registeredCheckout(kind CheckoutKind, common, admin, candidate statedDir) (
 // InspectListedCheckout classifies an entry reported by `git worktree list --porcelain -z`.
 // Unavailable entries still retain their administrative directory identity when uniquely matched.
 func InspectListedCheckout(commonDir, listedPath string) RegisteredCheckout {
+	out := inspectRegistration(commonDir, listedPath)
+	if out.AdminDir != "" {
+		// Git lists a checkout whose HEAD it cannot read, without its branch.
+		if _, _, _, err := ReadCheckoutHead(out.CommonDir, out.AdminDir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			out.Unread = true
+		}
+	}
+	return out
+}
+
+func inspectRegistration(commonDir, listedPath string) RegisteredCheckout {
 	verified, err := VerifyRegisteredCheckout(commonDir, listedPath)
 	if err == nil {
 		return verified
@@ -279,11 +303,55 @@ func InspectListedCheckout(commonDir, listedPath string) RegisteredCheckout {
 		out.AdminIdentity = out.CommonIdentity
 		return out
 	}
-	if adminCanon, ok := matchAdminDirByReversePointer(commonCanon, listedPath); ok {
-		out.AdminDir = adminCanon
-		out.AdminIdentity = entryIdentity(adminCanon)
+	admin, err := adminDirOf(commonCanon, rootCanon)
+	if err == nil {
+		out.AdminDir = admin
+		out.AdminIdentity = entryIdentity(admin)
 	}
+	out.Unread = out.Unread || errors.Is(err, ErrRegistrationUnread)
 	return out
+}
+
+// RecordedCheckoutRoot returns the folder that a recorded registration names
+// now. adminDir is empty for a record that does not know it; recordedRoot then
+// has to be the folder. ErrNotRegistered proves that the registration is gone.
+func RecordedCheckoutRoot(commonDir, adminDir, recordedRoot string) (string, error) {
+	if strings.TrimSpace(adminDir) == "" {
+		root := canonicalOrClean(recordedRoot)
+		_, err := adminDirOf(CanonicalDir(commonDir), root)
+		return root, err
+	}
+	common, err := statDir(CanonicalDir(commonDir))
+	if err != nil {
+		return "", err
+	}
+	admin, err := statDir(CanonicalDir(adminDir))
+	if err != nil {
+		return "", err
+	}
+	if os.SameFile(admin.info, common.info) {
+		if _, _, err := coreConfigValue(filepath.Join(common.path, "config"), "bare"); err != nil {
+			return "", registrationFailure(err)
+		}
+		if primary := primaryWorktreeForCommonDir(common.path); primary != "" {
+			return canonicalOrClean(primary), nil
+		}
+		return "", ErrNotRegistered
+	}
+	return registeredRoot(admin, common)
+}
+
+// registeredRoot is the folder a linked checkout's registration names, whether
+// or not that folder exists.
+func registeredRoot(admin, common statedDir) (string, error) {
+	if err := verifyCommonPointer(admin, common); err != nil {
+		return "", err
+	}
+	dot, err := reversePointer(admin)
+	if err != nil {
+		return "", err
+	}
+	return canonicalOrClean(filepath.Dir(dot)), nil
 }
 
 // ProjectSubtree maps attachedRootPath from sourceToplevel onto targetCheckoutRoot,
@@ -319,51 +387,47 @@ func ProjectSubtree(sourceToplevel, targetCheckoutRoot, attachedRootPath string)
 	return cur, true
 }
 
-func matchAdminDirByReversePointer(commonCanon, listedPath string) (string, bool) {
-	commonInfo, err := os.Stat(commonCanon)
-	if err != nil || !commonInfo.IsDir() {
-		return "", false
-	}
-	entries, err := os.ReadDir(filepath.Join(commonCanon, "worktrees"))
+// adminDirOf finds the one registration that names root. ErrNotRegistered needs
+// every registration to be readable, because an unreadable one may be root's.
+func adminDirOf(commonCanon, root string) (string, error) {
+	common, err := statDir(commonCanon)
 	if err != nil {
-		return "", false
+		return "", err
 	}
-	wantRoot := canonicalOrClean(listedPath)
+	worktrees := filepath.Join(commonCanon, "worktrees")
+	entries, err := os.ReadDir(worktrees)
+	if err != nil {
+		return "", registrationFailure(err)
+	}
 	var matched string
+	var unread error
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
-		adminDir := CanonicalDir(filepath.Join(commonCanon, "worktrees", entry.Name()))
-		if adminDir == "" {
+		admin, err := statDir(CanonicalDir(filepath.Join(worktrees, entry.Name())))
+		var named string
+		if err == nil {
+			named, err = registeredRoot(admin, common)
+		}
+		if errors.Is(err, ErrRegistrationUnread) {
+			unread = err
+		}
+		if err != nil || named != root {
 			continue
 		}
-		commondirFile := filepath.Join(adminDir, "commondir")
-		if info, lstatErr := os.Lstat(commondirFile); lstatErr != nil || !info.Mode().IsRegular() {
-			continue
+		if matched != "" && matched != admin.path {
+			return "", ErrNotRegistered
 		}
-		resolvedCommon := readCommonDir(adminDir)
-		resolvedInfo, statErr := os.Stat(resolvedCommon)
-		if statErr != nil || !os.SameFile(resolvedInfo, commonInfo) {
-			continue
-		}
-		line, exists, valid := readOptionalSingleLine(filepath.Join(adminDir, "gitdir"))
-		if !exists || !valid {
-			continue
-		}
-		reverseDot := resolveAgainst(adminDir, line)
-		if filepath.Base(reverseDot) != dotGit {
-			continue
-		}
-		if canonicalOrClean(filepath.Dir(reverseDot)) != wantRoot {
-			continue
-		}
-		if matched != "" && matched != adminDir {
-			return "", false
-		}
-		matched = adminDir
+		matched = admin.path
 	}
-	return matched, matched != ""
+	switch {
+	case matched != "":
+		return matched, nil
+	case unread != nil:
+		return "", unread
+	}
+	return "", ErrNotRegistered
 }
 
 func primaryWorktreeForCommonDir(commonCanon string) string {
@@ -473,43 +537,50 @@ func canonicalOrClean(path string) string {
 
 // ContainingRegisteredCheckout resolves the nearest enclosing Git working tree
 // for path and verifies its forward and reverse registration metadata.
-func ContainingRegisteredCheckout(path string) (RegisteredCheckout, bool) {
+// A failure is ErrNotRegistered or ErrRegistrationUnread.
+func ContainingRegisteredCheckout(path string) (RegisteredCheckout, error) {
 	dir := existingAncestorDir(path)
 	if dir == "" {
-		return RegisteredCheckout{}, false
+		return RegisteredCheckout{}, ErrNotRegistered
 	}
-	repo, ok := Discover(dir)
-	if !ok || repo.Root == "" || repo.CommonDir == "" {
-		return RegisteredCheckout{}, false
+	root, err := findRoot(dir)
+	if errors.Is(err, ErrNotRepository) {
+		return RegisteredCheckout{}, ErrNotRegistered
 	}
-	commonCanon := CanonicalDir(repo.CommonDir)
-	if commonCanon == "" || isMarkedBare(commonCanon) {
-		return RegisteredCheckout{}, false
+	if err != nil {
+		return RegisteredCheckout{}, registrationFailure(err)
 	}
-	reg, err := VerifyRegisteredCheckout(commonCanon, repo.Root)
-	return reg, err == nil
+	common := CanonicalDir(repoAt(root).CommonDir)
+	if common == "" {
+		return RegisteredCheckout{}, fmt.Errorf("%w: the repository at %s does not resolve", ErrRegistrationUnread, root)
+	}
+	if isMarkedBare(common) {
+		return RegisteredCheckout{}, ErrNotRegistered
+	}
+	return VerifyRegisteredCheckout(common, root)
 }
 
-// ReadCheckoutHead reads branch and detached HEAD state directly from adminDir/HEAD.
-func ReadCheckoutHead(commonDir, adminDir string) (branch, headSHA string, detached bool) {
-	line, exists, valid := readOptionalSingleLine(filepath.Join(adminDir, "HEAD"))
-	if !exists || !valid || line == "" {
-		return "", "", false
+// ReadCheckoutHead reads the branch or the detached commit from adminDir/HEAD.
+// Its error means that HEAD names neither.
+func ReadCheckoutHead(commonDir, adminDir string) (branch, headSHA string, detached bool, err error) {
+	line, err := readSingleLine(filepath.Join(adminDir, "HEAD"))
+	if err != nil {
+		return "", "", false, fmt.Errorf("%w: %w", ErrRegistrationUnread, err)
 	}
-	if strings.HasPrefix(line, "ref:") {
-		ref := strings.TrimSpace(strings.TrimPrefix(line, "ref:"))
+	if ref, ok := strings.CutPrefix(line, "ref:"); ok {
+		ref = strings.TrimSpace(ref)
 		branch = strings.TrimPrefix(ref, "refs/heads/")
 		if commonDir != "" && ref != "" {
 			if sha, refExists, refValid := readOptionalSingleLine(filepath.Join(commonDir, filepath.FromSlash(ref))); refExists && refValid && isHexHash(sha) {
 				headSHA = sha
 			}
 		}
-		return branch, headSHA, false
+		return branch, headSHA, false, nil
 	}
 	if isHexHash(line) {
-		return "", line, true
+		return "", line, true, nil
 	}
-	return "", "", false
+	return "", "", false, fmt.Errorf("%w: HEAD names no branch or commit", ErrRegistrationUnread)
 }
 
 func existingAncestorDir(path string) string {

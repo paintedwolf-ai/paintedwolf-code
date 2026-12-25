@@ -134,7 +134,7 @@ func bindSessionWorktree(s *Handler, w http.ResponseWriter, r *http.Request) {
 	}
 	// Persist the binding first so partial creation remains recoverable.
 	if err := s.SessionStore.PutWorktreeBinding(r.Context(), row); err != nil {
-		s.responses.InternalError(w, r, err)
+		requestscope.FailCheckout(s.responses, w, r, err)
 		return
 	}
 	if stored, bound, err := s.SessionStore.GetWorktreeBinding(r.Context(), scope.sess.ID); err == nil && bound && stored != nil {
@@ -199,7 +199,7 @@ func finalizeWorktreeBind(
 		}
 	}
 	if err := s.SessionStore.PutWorktreeBinding(r.Context(), *row); err != nil {
-		s.responses.InternalError(w, r, err)
+		requestscope.FailCheckout(s.responses, w, r, err)
 		return false
 	}
 	if stored, bound, err := s.SessionStore.GetWorktreeBinding(r.Context(), row.SessionID); err == nil && bound && stored != nil {

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/project/worktrees"
 	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
@@ -126,13 +127,7 @@ func (s *sqlSessions) PutWorktreeBinding(ctx context.Context, b WorktreeBinding)
 	case pathErr == nil:
 		if hasLiveEvidence && existing.AdminIdentity != "" && !sameRecordedIncarnation(existing.AdminIdentity, reg.AdminIdentity) {
 			targetID = uuid.NewString()
-			if err := q.RetireSourceWorktree(ctx, db.RetireSourceWorktreeParams{
-				RetiredAt:      nowText,
-				UpdatedAt:      nowText,
-				SupersededByID: targetID,
-				ProjectID:      b.ProjectID,
-				ID:             existing.ID,
-			}); err != nil {
+			if err := worktrees.MakeWay(ctx, q, existing, reg, targetID, nowText); err != nil {
 				return err
 			}
 			if err := insertManagedSourceWorktree(ctx, q, targetID, b.ProjectID, repoID, toplevel, worktreePath, branch, baseBranch, sessionTime, nowText, reg); err != nil {

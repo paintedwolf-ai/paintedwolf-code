@@ -2,6 +2,7 @@ package worktrees
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -30,7 +31,7 @@ func (inv *Inventory) reconcileRepository(ctx context.Context, spec RepoSpec) ([
 
 	observed := make([]observedCheckout, 0, len(entries))
 	seenPaths := make(map[string]struct{}, len(entries))
-	unreadPaths := make(map[string]struct{})
+	readPaths := make(map[string]struct{}, len(entries))
 	for _, entry := range entries {
 		if entry.Bare {
 			// Bare common repositories expose only working directories as editable checkouts.
@@ -45,9 +46,9 @@ func (inv *Inventory) reconcileRepository(ctx context.Context, spec RepoSpec) ([
 		}
 		seenPaths[inspected.Root] = struct{}{}
 		if inspected.Unread {
-			unreadPaths[inspected.Root] = struct{}{}
 			continue
 		}
+		readPaths[inspected.Root] = struct{}{}
 		observed = append(observed, observedCheckout{
 			entry:   entry,
 			inspect: inspected,
@@ -78,17 +79,15 @@ func (inv *Inventory) reconcileRepository(ctx context.Context, spec RepoSpec) ([
 		return nil, err
 	}
 
-	// A checkout that cannot be read keeps its record as it is. Git leaves one
-	// out of its list when it cannot read where it lies.
-	existing = slices.DeleteFunc(existing, func(row db.SourceWorktrees) bool {
-		path := canonicalPath(row.WorktreePath)
-		if _, listed := seenPaths[path]; !listed {
-			return inv.inspector(commonDir, path).Unread
-		}
-		_, unread := unreadPaths[path]
-		return unread
-	})
 	plan := matchCheckouts(spec, toplevel, existing, observed, witnessMap, pendingMoves)
+	plan.keep(existing, func(row db.SourceWorktrees) bool {
+		root, err := gitrepo.RecordedCheckoutRoot(commonDir, row.AdminDir, row.WorktreePath)
+		if err != nil {
+			return errors.Is(err, gitrepo.ErrNotRegistered)
+		}
+		_, read := readPaths[root]
+		return read
+	})
 
 	// 1. Retire rows that disappeared or lost continuity first so partial unique indexes stay clear.
 	for _, ret := range plan.retire {
@@ -187,6 +186,33 @@ type reconcilePlan struct {
 	retire  []retireAction
 	updates []updateAction
 	inserts []db.InsertSourceWorktreeParams
+}
+
+// keep takes back the retirement of every record that is not proven obsolete:
+// Git leaves out a checkout it cannot read and still succeeds, so its list alone
+// proves nothing. Whatever would take a kept record's place waits.
+func (p *reconcilePlan) keep(existing []db.SourceWorktrees, obsolete func(db.SourceWorktrees) bool) {
+	rows := make(map[string]db.SourceWorktrees, len(existing))
+	for _, row := range existing {
+		rows[row.ID] = row
+	}
+	kept := make(map[string]struct{})
+	p.retire = slices.DeleteFunc(p.retire, func(ret retireAction) bool {
+		row := rows[ret.id]
+		if obsolete(row) {
+			return false
+		}
+		kept[canonicalPath(row.WorktreePath)] = struct{}{}
+		return true
+	})
+	p.updates = slices.DeleteFunc(p.updates, func(upd updateAction) bool {
+		_, taken := kept[upd.params.WorktreePath]
+		return taken
+	})
+	p.inserts = slices.DeleteFunc(p.inserts, func(ins db.InsertSourceWorktreeParams) bool {
+		_, taken := kept[ins.WorktreePath]
+		return taken
+	})
 }
 
 func matchCheckouts(

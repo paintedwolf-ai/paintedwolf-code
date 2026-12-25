@@ -170,8 +170,8 @@ func (s *Workspace) annotateWorkspaceRootCheckouts(ctx context.Context, baseProj
 	for i := range dto.Roots {
 		rootID := dto.Roots[i].ID
 		rootPath := dto.Roots[i].Path
-		reg, ok := gitrepo.ContainingRegisteredCheckout(rootPath)
-		if !ok {
+		reg, err := gitrepo.ContainingRegisteredCheckout(rootPath)
+		if err != nil {
 			continue
 		}
 		var repoID, toplevel string
@@ -196,7 +196,7 @@ func (s *Workspace) annotateWorkspaceRootCheckouts(ctx context.Context, baseProj
 			toplevel = reg.Root
 			repoID = git.DeriveRepoID(toplevel)
 		} else if baseRoot, hasBase := baseByID[rootID]; hasBase {
-			if baseReg, baseOK := gitrepo.ContainingRegisteredCheckout(baseRoot.Path); baseOK && baseReg.Kind == gitrepo.CheckoutPrimary {
+			if baseReg, baseErr := gitrepo.ContainingRegisteredCheckout(baseRoot.Path); baseErr == nil && baseReg.Kind == gitrepo.CheckoutPrimary {
 				toplevel = baseReg.Root
 				repoID = git.DeriveRepoID(toplevel)
 			}
