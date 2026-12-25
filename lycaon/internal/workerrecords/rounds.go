@@ -561,7 +561,7 @@ func (s *Store) ReadStateSummary(ctx context.Context, actor Actor, workerID stri
 	if err := actor.check(); err != nil {
 		return StateSummary{}, err
 	}
-	tx, err := s.beginReadTx(ctx)
+	tx, err := beginReadTx(ctx, s.handle)
 	if err != nil {
 		return StateSummary{}, err
 	}
@@ -577,7 +577,7 @@ func (s *Store) ReadStateSummary(ctx context.Context, actor Actor, workerID stri
 		return StateSummary{}, err
 	}
 	out := StateSummary{
-		Worker:            w,
+		Worker:            workerFromRow(w),
 		HasRounds:         raw.HasRounds != 0,
 		HasSettledRound:   raw.HasSettledRound != 0,
 		HasReviewerRound:  raw.HasReviewerRound != 0,
