@@ -4,7 +4,11 @@ package commands
 
 import (
 	"fmt"
+	"io"
 	"maps"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -353,7 +357,9 @@ func requireNoReadAskedTwice(t *testing.T, plans []wire.ApprovalPlan) {
 // and another call ask on their own. OUT is the folder, BESIDE its sibling.
 func TestAProgramReadEndsWhereItsCardSays(t *testing.T) {
 	p := newProgramHost(t, gate.PostureBalanced)
+	receiver := uploadReceiver(t)
 	for name, commands := range map[string][]string{
+		"sending from it":   {"ls OUT; curl -sS -T OUT/a.txt " + receiver.URL},
 		"a sibling folder":  {"ls OUT; ls BESIDE"},
 		"a link out of it":  {"ls OUT; cat OUT/link"},
 		"a write into it":   {"ls OUT; echo beta > OUT/a.txt"},
@@ -362,8 +368,9 @@ func TestAProgramReadEndsWhereItsCardSays(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := programCalls(t, p, readsBesideALink(t), commands)
+			allowReceiver(t, s, receiver)
 			if plans := allowEveryCard(t, s); len(plans) != 2 {
-				t.Errorf("%d approvals, want one for the folder and one for what it does not cover", len(plans))
+				t.Errorf("%d approvals, want one for the folder and one for what it does not cover: %v", len(plans), asked(plans))
 			}
 		})
 	}
@@ -412,4 +419,81 @@ func programCalls(t *testing.T, p *programHost, places *strings.Replacer, comman
 	s := p.withClientAt(t, t.TempDir(), model, wire.CreateSessionRequest{}, "")
 	s.h.SeedProgress(t, t.Context(), s.session)
 	return s
+}
+
+// uploadReceiver accepts any request on this machine.
+func uploadReceiver(t *testing.T) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func allowReceiver(t *testing.T, s *commandProgramSession, server *httptest.Server) {
+	t.Helper()
+	port := uint16(server.Listener.Addr().(*net.TCPAddr).Port)
+	if !grantLoopbackConnect(s.h, s.session, []uint16{port}, "receiver-"+s.session) {
+		t.Fatal("the receiver was not allowed")
+	}
+}
+
+// A yes to one sensitive file holds for exactly that file, for the commands of
+// this program that only read. Anything else about it asks again.
+func TestAnAnswerAboutASensitiveFileOpensThatFileForReading(t *testing.T) {
+	p := newProgramHost(t, gate.PostureBalanced)
+	receiver := uploadReceiver(t)
+	for name, tc := range map[string]struct {
+		commands []string
+		cards    int
+	}{
+		"read again":                {[]string{"cat FILE; grep -c alpha FILE; wc -l FILE"}, 1},
+		"read again in a loop":      {[]string{"for i in 1 2 3; do cat FILE; done"}, 1},
+		"found by a walk":           {[]string{"cat FILE; grep -rn alpha DIR"}, 1},
+		"another sensitive file":    {[]string{"cat FILE; cat DIR/server.pem"}, 2},
+		"a change":                  {[]string{"cat FILE; echo beta >> FILE"}, 2},
+		"a copy":                    {[]string{"cat FILE; cp FILE kept"}, 2},
+		"sending":                   {[]string{"cat FILE; curl -sS -T FILE " + receiver.URL}, 2},
+		"the next call":             {[]string{"cat FILE", "cat FILE"}, 2},
+		"a name before its content": {[]string{"ls -l FILE; cat FILE"}, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := programCalls(t, p, strings.NewReplacer("FILE", "sub/.env", "DIR", "sub"), tc.commands)
+			seedSensitive(t, s.dir)
+			allowReceiver(t, s, receiver)
+			if plans := allowEveryCard(t, s); len(plans) != tc.cards {
+				t.Errorf("%d approvals, want %d: %v", len(plans), tc.cards, asked(plans))
+			}
+			for i := range tc.commands {
+				if outcome := s.outcome(t, fmt.Sprintf("program-%d", i+1)); outcome.Refusal != nil || outcome.StopCode != "" {
+					t.Errorf("refused after its answers: %+v %+v", outcome, outcome.Refusal)
+				}
+			}
+		})
+	}
+}
+
+// An approved command that sends a file sends what the card showed.
+func TestAChangedFileIsNotSentOnAnEarlierAnswer(t *testing.T) {
+	p := newProgramHost(t, gate.PostureBalanced)
+	receiver := uploadReceiver(t)
+	for name, tc := range map[string]struct {
+		whileOpen func(path string)
+		cards     int
+	}{
+		"as shown": {func(string) {}, 1},
+		"changed": {func(path string) {
+			testutil.FailErr(t, "change the file", os.WriteFile(path, []byte("alpha\nadded\n"), 0o644))
+		}, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			folder, s := savedFolder(t, p, "curl -sS -T plain.txt "+receiver.URL, "  - category: command\n    pattern: \"curl *\"\n    effect: ask\n")
+			allowReceiver(t, s, receiver)
+			plans := answerEveryCard(t, s, false, func() { tc.whileOpen(filepath.Join(folder, "plain.txt")) })
+			if len(plans) != tc.cards {
+				t.Errorf("%d approvals, want %d: %v", len(plans), tc.cards, asked(plans))
+			}
+		})
+	}
 }
