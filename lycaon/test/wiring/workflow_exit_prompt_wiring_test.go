@@ -2,6 +2,7 @@ package wiring
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
@@ -333,15 +335,20 @@ func TestPromptSentWhileExitRuns(t *testing.T) {
 			carry(t, h, sess.ID, &wantNext)
 
 			var (
-				nextRow *store.PromptSubmission
-				sendErr error
-				wg      sync.WaitGroup
+				nextRow           *store.PromptSubmission
+				sendErr           error
+				stoppedDuringExit bool
+				wg                sync.WaitGroup
 			)
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
 				<-exitCommitted
 				row, _, err := submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), next, wantNext)
+				if errors.Is(err, lifecycle.ErrStopping) {
+					stoppedDuringExit = true
+					return
+				}
 				if err != nil {
 					sendErr = err
 					return
@@ -363,6 +370,15 @@ func TestPromptSentWhileExitRuns(t *testing.T) {
 			wg.Wait()
 			testutil.FailErr(t, "run exit", exitErr)
 			testutil.FailErr(t, "send prompt while exit ran", sendErr)
+			if stoppedDuringExit {
+				// Admission refused cleanly with ErrStopping while /exit held the
+				// stopping gate; retrying immediately after /exit must run cleanly.
+				row, _, err := submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), next, wantNext)
+				testutil.FailErr(t, "retry prompt after exit", err)
+				nextRow = row
+				_, err = submissions.RunPromptSubmission(ctx, row.ID)
+				testutil.FailErr(t, "run retried prompt after exit", err)
+			}
 			testutil.FailErr(t, "drain remaining prompts", submissions.DrainPromptSubmissions(ctx, sess.ID))
 
 			for _, id := range []string{exitRow.ID, nextRow.ID} {
