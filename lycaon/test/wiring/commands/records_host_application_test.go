@@ -129,8 +129,9 @@ FROM listening_ports l JOIN processes p ON p.pid = l.pid AND p.incarnation = l.i
 	}
 }
 
-// lsof alone asks before it names another program. One approval of process control shows other programs' ports in the records
-// and in lsof, whether it is given for the call or for the chat.
+// lsof alone asks before it names another program. One approval of process
+// control shows other programs' ports in the records and in lsof, whether it is
+// given for the call or for the chat.
 func TestProcessControlAsksOnceForEveryHostListing(t *testing.T) {
 	admissiontest.Enable(t)
 	t.Setenv("LYCAON_SANDBOX", "on")
