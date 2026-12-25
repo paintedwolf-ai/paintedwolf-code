@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net"
@@ -14,12 +15,14 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/confinetest"
+	pwexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -70,8 +73,7 @@ printf mask-applied
 }
 
 // A program gets the same answer for a file whether it names it from the root
-// or from the folder it starts in, handed over by a prepared launch or taken
-// from the helper.
+// or from the folder it starts in, however it was started.
 func TestLinuxStartFolderFollowsTheBoundary(t *testing.T) {
 	self := requireLinuxSandbox(t)
 	home := t.TempDir()
@@ -97,6 +99,8 @@ func TestLinuxStartFolderFollowsTheBoundary(t *testing.T) {
 	c.ReadRoots = []string{filepath.Dir(readOnly)}
 	helper := helperBinary(t, self)
 	const read, change, mode = `grep -q FIXTURE "$1"`, `echo changed >> "$1"`, `chmod 640 "$1"`
+	// A link never crosses a mount, so the folder and its path have to be on one.
+	const link = `ln "$1" "$PWD/by-path" && ln "$1" by-name && rm "$PWD/by-path" by-name`
 	type attempt struct {
 		name, path, script string
 		allowed            bool
@@ -112,6 +116,7 @@ func TestLinuxStartFolderFollowsTheBoundary(t *testing.T) {
 		{"create in a read-only folder", filepath.Join(filepath.Dir(readOnly), "new"), change, false},
 		{"change a file elsewhere", foreign, change, false},
 		{"change the mode of an ordinary file", ordinary, mode, true},
+		{"link an ordinary file", ordinary, link, true},
 		{"change the mode of a read-only file", readOnly, mode, false},
 		{"change the mode of a policy file", policy, mode, false},
 	}
@@ -123,19 +128,80 @@ func TestLinuxStartFolderFollowsTheBoundary(t *testing.T) {
 		path := seed(filepath.Join(home, name))
 		attempts = append(attempts, attempt{"read ~/" + name, path, read, false}, attempt{"change the mode of ~/" + name, path, mode, false})
 	}
-	for name, prepared := range map[string]bool{"handed over": true, "taken from the helper": false} {
+	argv := []string{"-c", `n=0
+while [ $# -gt 0 ]; do
+ act=$1; shift
+ if ( eval "$act" ) 2>&1; then echo "attempt $n worked"; else echo "attempt $n refused"; fi
+ shift; n=$((n+1))
+done`, "sh"}
+	paths := make([][2]string, len(attempts))
+	for i, attempt := range attempts {
+		relative, err := filepath.Rel(project, attempt.path)
+		testutil.FailErr(t, "relative path", err)
+		paths[i] = [2]string{attempt.path, relative}
+		argv = append(argv, attempt.script, attempt.path, attempt.script, relative)
+	}
+	for name, start := range startsIn(project, helper, c) {
 		t.Run(name, func(t *testing.T) {
-			for _, attempt := range attempts {
-				relative, err := filepath.Rel(project, attempt.path)
-				testutil.FailErr(t, "relative path", err)
-				for _, path := range []string{attempt.path, relative} {
-					out, stderr := startedIn(t, helper, project, prepared, c, `if ( `+attempt.script+` ); then echo worked; else echo refused; fi`, path)
-					if got := strings.TrimSpace(out) == "worked"; got != attempt.allowed {
-						t.Errorf("%s as %s: worked = %v, want %v: %s", attempt.name, path, got, attempt.allowed, stderr)
+			out, err := start(t, argv)
+			testutil.FailErr(t, "run the attempts", err)
+			lines := strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n")
+			for i, attempt := range attempts {
+				for spelling, path := range paths[i] {
+					want := map[bool]string{true: "worked", false: "refused"}[attempt.allowed]
+					if !slices.Contains(lines, fmt.Sprintf("attempt %d %s", 2*i+spelling, want)) {
+						t.Errorf("%s as %s: not %s; attempt %d in\n%s", attempt.name, path, want, 2*i+spelling, out)
 					}
 				}
 			}
 		})
+	}
+}
+
+// startsIn is every way the product starts a program in dir, and the helper
+// alone, whose own folder the program keeps.
+func startsIn(dir, helper string, c confine.Confinement) map[string]func(t *testing.T, argv []string) (string, error) {
+	opts := pwexec.ExecOpts{
+		Launch: pwexec.AgentLaunch(pwexec.LaunchAgentCommand, "start folder probe", &c).WithPathAuthority(confine.NativeLaunchPaths(dir)),
+		Dir:    dir, Timeout: time.Minute,
+	}
+	const shell = "/bin/sh"
+	return map[string]func(t *testing.T, argv []string) (string, error){
+		"command": func(t *testing.T, argv []string) (string, error) {
+			out, _, err := pwexec.Run(t.Context(), shell, argv, opts)
+			return string(out), err
+		},
+		"pipeline": func(t *testing.T, argv []string) (string, error) {
+			res, err := pwexec.RunPipeline(t.Context(), []pwexec.Stage{{Name: shell, Args: argv}}, opts)
+			if err != nil {
+				return "", err
+			}
+			return string(res.Output), nil
+		},
+		"own group": func(t *testing.T, argv []string) (string, error) {
+			cmd, cleanup, err := pwexec.PrepareCommand(t.Context(), shell, argv, opts)
+			testutil.FailErr(t, "prepare the command", err)
+			defer cleanup()
+			var out strings.Builder
+			cmd.Stdout = &out
+			err = pwexec.RunInOwnGroup(t.Context(), cmd)
+			return out.String(), err
+		},
+		"terminal": func(t *testing.T, argv []string) (string, error) {
+			session, err := pwexec.StartPTY(t.Context(), shell, argv, pwexec.PTYOpts{Launch: opts.Launch, Dir: dir, Timeout: opts.Timeout})
+			testutil.FailErr(t, "start the command", err)
+			defer func() { _ = session.Close() }()
+			out, _ := io.ReadAll(session) // Its end is reported as an error on Linux.
+			return string(out), session.Wait()
+		},
+		"helper alone": func(t *testing.T, argv []string) (string, error) {
+			cmd, cleanup, err := confinetest.Command(t.Context(), helper, shell, argv, c)
+			testutil.FailErr(t, "build confined command", err)
+			defer cleanup()
+			cmd.Dir = dir
+			out, err := cmd.Output()
+			return string(out), err
+		},
 	}
 }
 
@@ -209,33 +275,6 @@ func bindStart(ctx context.Context, t *testing.T, cmd *exec.Cmd, dir string, arg
 	release, err := confine.BindProcessInputs(ctx, cmd, inputs, "/bin/sh", "/bin/sh", argv, os.Environ(), func(context.Context) error { return nil })
 	testutil.FailErr(t, "bind launch inputs", err)
 	return func() { release(); _ = inputs.Close() }
-}
-
-// startedIn runs a shell script in dir. A prepared start hands the program its
-// folder as every launch does; otherwise the program keeps the helper's own.
-func startedIn(t *testing.T, helper, dir string, prepared bool, c confine.Confinement, script string, args ...string) (stdout, stderr string) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	argv := append([]string{"-c", script, "sh"}, args...)
-	cmd, cleanup, err := confinetest.Command(ctx, helper, "/bin/sh", argv, c)
-	testutil.FailErr(t, "build confined command", err)
-	defer cleanup()
-	confirm := func() error { return nil }
-	if prepared {
-		defer bindStart(ctx, t, cmd, dir, argv)()
-		confirm = func() error { return confine.ConfirmProcessLaunch(ctx, cmd) }
-	} else {
-		cmd.Dir = dir
-	}
-	var out, errs strings.Builder
-	cmd.Stdout, cmd.Stderr = &out, &errs
-	testutil.FailErr(t, "start "+script, cmd.Start())
-	confirmed := confirm()
-	if err := errors.Join(confirmed, cmd.Wait()); err != nil {
-		t.Fatalf("%v: the shell did not run: %v: %s", args, err, errs.String())
-	}
-	return out.String(), errs.String()
 }
 
 // openPathHandles makes one entry of each kind and opens it with openat2 as a
