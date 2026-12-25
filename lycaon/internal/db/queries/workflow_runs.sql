@@ -245,6 +245,12 @@ ON CONFLICT(project_id, path) DO UPDATE SET
     session_id = excluded.session_id,
     revoked_cause = '';
 
+-- name: RelocateBlueprintApproval :exec
+-- An ended grant of an earlier plan at the new path gives way.
+UPDATE OR REPLACE blueprint_approvals
+SET path = sqlc.arg(to_path)
+WHERE project_id = sqlc.arg(project_id) AND path = sqlc.arg(from_path);
+
 -- name: CountMatchingBlueprintApproval :one
 SELECT COUNT(*) FROM blueprint_approvals
 WHERE project_id = ? AND path = ? AND workflow_run_id = ? AND workflow_revision = ?

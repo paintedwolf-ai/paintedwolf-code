@@ -151,6 +151,11 @@ func (s *Starts) ActivateStart(ctx context.Context, operationID, inputDigest str
 	if err := s.transactions.appendPlannedRowsTx(ctx, tx, replacement.SessionID, mutation.Messages); err != nil {
 		return nil, err
 	}
+	if mutation.ClearsStartState {
+		if err := clearStartState(ctx, queries, replacement.SessionID); err != nil {
+			return nil, err
+		}
+	}
 	if mutation.Posture != "" {
 		if s.transactions.sessions == nil {
 			return nil, fmt.Errorf("workflow posture transaction participant unavailable")

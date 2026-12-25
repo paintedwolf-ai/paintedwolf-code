@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -231,7 +232,7 @@ func (r *convergeRun) step(rt *rapid.T) {
 	case kind == "patch" && len(r.messages[chat]) > 0:
 		id := rapid.SampledFrom(r.messages[chat]).Draw(rt, "patched")
 		msg := wire.Message{ID: id, Role: wire.MessageRoleAssistant, Origin: wire.MessageOriginModel, Content: "patched " + uuid.NewString()}
-		_, err := r.world.h.Store.Transcript.UpdateMessage(ctx, chat, id, msg)
+		_, err := storetest.ReplaceMessage(ctx, r.world.h.Store.Transcript, chat, id, msg)
 		testutil.FailErr(t, "patch message", err)
 	case kind == "checkpoint":
 		before := "one\n"

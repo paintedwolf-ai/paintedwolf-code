@@ -17,6 +17,7 @@ import type {
 import { copyPathMenuItems } from "../copy-path-menu-items.ts";
 import { copyTextToClipboard } from "../../utils/clipboard.ts";
 import { absolutePathForBuffer } from "../../files/components/project-files-model.ts";
+import { reportUnfinishedPlanMove } from "../../blueprint/plan-move-notice.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { formatRelativeTime } from "../../time/time-copy.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
@@ -246,7 +247,7 @@ export function ProjectBlueprintsView(props: Props) {
       requestArmWorkflow({ sessionId: res.session_id, workflow: wf });
       props.onLaunchedSession?.({ sessionId: res.session_id });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Launch failed.");
+      if (!reportUnfinishedPlanMove(err, props.projectId)) setError(err instanceof Error ? err.message : "Launch failed.");
     } finally {
       setBusyPath(null);
     }
@@ -280,7 +281,7 @@ export function ProjectBlueprintsView(props: Props) {
       await c.updateBlueprint(props.projectId, bp.id, { title: nextTitle });
       await refetchList();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Rename failed.");
+      if (!reportUnfinishedPlanMove(err, props.projectId)) setError(err instanceof Error ? err.message : "Rename failed.");
     } finally {
       setBusyPath(null);
     }

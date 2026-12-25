@@ -350,6 +350,9 @@ const (
 	// ApiErrorCodeBlueprintPathTaken a blueprint already exists at the minted
 	// path; create never replaces
 	ApiErrorCodeBlueprintPathTaken ApiErrorCode = "blueprint_path_taken"
+	// ApiErrorCodeBlueprintMoveUnfinished the plan could not finish moving to its
+	// new path; every later use tries again
+	ApiErrorCodeBlueprintMoveUnfinished ApiErrorCode = "blueprint_move_unfinished"
 	// ApiErrorCodeBlueprintRunActive blueprint delete refused while a workflow run
 	// is bound to it
 	ApiErrorCodeBlueprintRunActive ApiErrorCode = "blueprint_run_active"
@@ -724,7 +727,7 @@ const (
 	// ApiErrorCodeScanNotFound scan id not found
 	ApiErrorCodeScanNotFound ApiErrorCode = "scan_not_found"
 	// ApiErrorCodeNoScannerAvailable no selected scanner can run a full pass for
-	// the project
+	// the project, or the selection can't be read
 	ApiErrorCodeNoScannerAvailable ApiErrorCode = "no_scanner_available"
 	// ApiErrorCodeInvalidEntry scanner catalog entry failed shape validation
 	ApiErrorCodeInvalidEntry ApiErrorCode = "invalid_entry"
@@ -1186,6 +1189,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeBlueprintNotEditable,
 	ApiErrorCodeBlueprintNotFound,
 	ApiErrorCodeBlueprintPathTaken,
+	ApiErrorCodeBlueprintMoveUnfinished,
 	ApiErrorCodeBlueprintRunActive,
 	ApiErrorCodeDetectionPackNotRemovable,
 	ApiErrorCodeDetectionPackIdCollision,
@@ -2106,6 +2110,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeBlueprintNotDraft,
 		ApiErrorCodeBlueprintNotEditable,
 		ApiErrorCodeBlueprintPathTaken,
+		ApiErrorCodeBlueprintMoveUnfinished,
 		ApiErrorCodeBlueprintRunActive,
 		ApiErrorCodeDetectionPackNotRemovable,
 		ApiErrorCodeDetectionPackIdCollision,

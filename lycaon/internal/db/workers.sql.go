@@ -2146,6 +2146,23 @@ func (q *Queries) RecordWorkerResultCriteriaOutcomes(ctx context.Context, arg Re
 	return result.RowsAffected()
 }
 
+const relocateWorkerBlueprintPaths = `-- name: RelocateWorkerBlueprintPaths :exec
+UPDATE workers
+SET blueprint_path = ?1
+WHERE project_id = ?2 AND blueprint_path = ?3
+`
+
+type RelocateWorkerBlueprintPathsParams struct {
+	ToPath    string `json:"to_path"`
+	ProjectID string `json:"project_id"`
+	FromPath  string `json:"from_path"`
+}
+
+func (q *Queries) RelocateWorkerBlueprintPaths(ctx context.Context, arg RelocateWorkerBlueprintPathsParams) error {
+	_, err := q.db.ExecContext(ctx, relocateWorkerBlueprintPaths, arg.ToPath, arg.ProjectID, arg.FromPath)
+	return err
+}
+
 const resolveHistoryWorkerID = `-- name: ResolveHistoryWorkerID :one
 WITH candidates(worker_id, priority) AS (
     SELECT worker_id, 1 FROM worker_rounds WHERE job_id = ?2

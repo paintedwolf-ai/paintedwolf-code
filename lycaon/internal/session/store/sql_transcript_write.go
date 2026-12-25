@@ -220,80 +220,95 @@ func appendMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, id string, ms
 	return qtx.TouchSessionUpdatedAt(ctx, db.TouchSessionUpdatedAtParams{UpdatedAt: at, ID: id})
 }
 
-// UpdateMessage replaces one message.
-func (s *sqlTranscript) UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
-	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, false, nil, nil)
+// ChangeMessage changes one stored message and reports whether it was written.
+func (s *sqlTranscript) ChangeMessage(ctx context.Context, sessionID, messageID string, change MessageChange) (api.Message, bool, error) {
+	return changeMessageSQL(ctx, s.core, sessionID, messageID, change, false, nil)
 }
 
 // PromoteMessageIfCurrent promotes a message inside the immediate SQLite writer
 // transaction only if sessions.worker_generation and session_progress still
 // match guard; otherwise it rolls back and returns ErrStalePromotionVersion.
-func (s *sqlTranscript) PromoteMessageIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message, guard PromotionVersionGuard) (api.Message, error) {
-	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, false, nil, &guard)
+func (s *sqlTranscript) PromoteMessageIfCurrent(ctx context.Context, sessionID, messageID string, change MessageChange, guard PromotionVersionGuard) (api.Message, bool, error) {
+	return changeMessageSQL(ctx, s.core, sessionID, messageID, change, false, &guard)
 }
 
-// ReplaceScreenedMessage supersedes undelivered projections of this row before publishing the patch.
-func (s *sqlTranscript) ReplaceScreenedMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
-	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, true, nil, nil)
+// RescreenMessage changes a message as ChangeMessage does and supersedes its
+// undelivered projections before publishing the patch.
+func (s *sqlTranscript) RescreenMessage(ctx context.Context, sessionID, messageID string, change MessageChange) (api.Message, bool, error) {
+	return changeMessageSQL(ctx, s.core, sessionID, messageID, change, true, nil)
 }
 
-// ReplaceScreenedMessageIfCurrent reshapes a screened row only at its observed sequence.
-// A zero message means a newer mutation won.
-func (s *sqlTranscript) ReplaceScreenedMessageIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
-	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, true, &msg.Seq, nil)
-}
-
-func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID string, msg api.Message, rescreen bool, expectedSeq *int64, promoGuard *PromotionVersionGuard) (api.Message, error) {
+func changeMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID string, change MessageChange, rescreen bool, promoGuard *PromotionVersionGuard) (api.Message, bool, error) {
 	if err := ctx.Err(); err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
 	unlock := s.lockMutation(sessionID)
 	defer unlock()
-	msg = api.NormalizeMessageProvenance(msg)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	qtx := s.queries.WithTx(tx)
 	if promoGuard != nil {
 		if err := verifyPromotionVersionsTx(ctx, qtx, sessionID, *promoGuard); err != nil {
-			return api.Message{}, err
+			return api.Message{}, false, err
 		}
 	}
+	msg, changed, oldSpillRefs, err := changeMessageTx(ctx, s, tx, sessionID, messageID, change, rescreen)
+	if err != nil || !changed {
+		return msg, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return api.Message{}, false, err
+	}
+	if rescreen {
+		if database, ok := s.db.(*db.Store); ok {
+			database.RequestWALTruncation()
+		}
+	}
+	reclaimUnreferencedSpills(ctx, s, oldSpillRefs)
+	s.outbox.Notify()
+	return msg, true, nil
+}
+
+// changeMessageTx changes one message in the caller's transaction and returns
+// the spill references the change replaced.
+func changeMessageTx(ctx context.Context, s *sqlCore, tx *sql.Tx, sessionID, messageID string, change MessageChange, rescreen bool) (api.Message, bool, []messageSpillRef, error) {
+	qtx := s.queries.WithTx(tx)
 	projectID, err := qtx.GetSessionProjectID(ctx, sessionID)
 	if err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, nil, err
 	}
-	msg = screenMessageForStore(messageScreenContext(ctx, projectID, sessionID), msg)
-	// Creation metadata is immutable.
-	existing, err := qtx.GetMessageOrdAndTS(ctx, db.GetMessageOrdAndTSParams{
-		SessionID: sessionID,
-		ID:        messageID,
-	})
-	if expectedSeq != nil && errors.Is(err, sql.ErrNoRows) {
-		return api.Message{}, nil
-	}
+	// The whole row is written back, and other transactions write single columns
+	// of it, so the read must hold the write lock.
+	stored, err := readMessageByIDTx(ctx, qtx, sessionID, messageID)
 	if err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, nil, err
 	}
-	if expectedSeq != nil && existing.Seq != *expectedSeq {
-		return api.Message{}, nil
+	decision := checkpointDecision(stored)
+	msg := stored
+	changed, err := change(&msg)
+	if err != nil {
+		return api.Message{}, false, nil, err
 	}
-	msg.Ord = existing.Ord
-	msg.WorkerID = db.StringFromNull(existing.WorkerJobID)
-	msg.AuthorPersonID = db.StringFromNull(existing.AuthorPersonID)
-	if preserved, parseErr := db.ParseTime(existing.Ts); parseErr == nil {
-		msg.CreatedAt = preserved
+	if !changed {
+		return stored, false, nil, nil
 	}
-	carryCheckpointDecision(&msg, db.StringFromNull(existing.ToolResultJson))
+	msg = screenMessageForStore(messageScreenContext(ctx, projectID, sessionID), api.NormalizeMessageProvenance(msg))
+	// Creation metadata is immutable.
+	msg.Ord = stored.Ord
+	msg.WorkerID = stored.WorkerID
+	msg.AuthorPersonID = stored.AuthorPersonID
+	msg.CreatedAt = stored.CreatedAt
+	carryCheckpointDecision(&msg, decision)
 	encoded, err := encodeMessageJSONFields(msg)
 	if err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, nil, err
 	}
 	seq, err := nextTranscriptSeq(ctx, qtx, sessionID)
 	if err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, nil, err
 	}
 	msg.Seq = seq
 	n, err := qtx.UpdateMessage(ctx, db.UpdateMessageParams{
@@ -314,66 +329,82 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 		ID:                   messageID,
 	})
 	if err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, nil, err
 	}
 	if n == 0 {
-		return api.Message{}, fmt.Errorf("%w: %s", ErrMessageNotFound, messageID)
+		return api.Message{}, false, nil, fmt.Errorf("%w: %s", ErrMessageNotFound, messageID)
 	}
 	if err := updateMessageJSONColumns(ctx, tx, sessionID, messageID, encoded); err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, nil, err
 	}
 	msg.ID = messageID
 	oldSpillRefs, err := replaceMessageSpillRefs(ctx, qtx, projectID, msg)
 	if err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, nil, err
 	}
 	if err := search.SyncMessageWriteThrough(ctx, tx, projectID, sessionID, msg); err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, nil, err
 	}
 	if err := visual.ClearMessageRefsTx(ctx, qtx, messageID); err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, nil, err
 	}
 	if err := visual.WriteRefsTx(ctx, qtx, visual.MessageRefs(projectID, sessionID, msg)); err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, nil, err
 	}
 	if err := qtx.InvalidateMessageCompactionView(ctx, db.InvalidateMessageCompactionViewParams{
 		SessionID: sessionID, MessageID: messageID,
 	}); err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, nil, err
 	}
 	observerMessage, err := observedRowWithOrigin(ctx, qtx, sessionID, msg, nil)
 	if err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, nil, err
 	}
 	if rescreen {
 		// Preserve append/patch delivery order for clients still catching up.
 		// Keep the sequence of each pending event and replace its rendered row.
 		projected, err := json.Marshal(observerMessage)
 		if err != nil {
-			return api.Message{}, err
+			return api.Message{}, false, nil, err
 		}
 		if err := qtx.RescreenPendingMessageEvents(ctx, db.RescreenPendingMessageEventsParams{
 			MessageData: string(projected), Topic: string(api.EventTopicMessage), TargetSessionID: sessionID, MessageID: messageID,
 		}); err != nil {
-			return api.Message{}, err
+			return api.Message{}, false, nil, err
 		}
 	}
 	if err := s.outbox.EnqueueTx(ctx, tx, api.EventTopicMessage, events.PublishKey{Project: projectID, Session: sessionID}, api.MessageEvent{
 		SessionID: sessionID, Op: api.MessageChangePatch, Seq: observerMessage.Seq, Message: observerMessage,
 	}); err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, nil, err
 	}
-	if err := tx.Commit(); err != nil {
-		return api.Message{}, err
+	return msg, true, oldSpillRefs, nil
+}
+
+// RelocateBlueprintCardsTx points a chat's cards for the plan at from to to, in
+// the caller's transaction, and returns the changed cards.
+func (s *sqlTranscript) RelocateBlueprintCardsTx(ctx context.Context, tx *sql.Tx, sessionID, from, to string) ([]api.Message, error) {
+	ids, err := s.core.queries.WithTx(tx).ListSessionMessagesForBlueprint(ctx, db.ListSessionMessagesForBlueprintParams{
+		SessionID: sessionID, Path: from,
+	})
+	if err != nil {
+		return nil, err
 	}
-	if rescreen {
-		if database, ok := s.db.(*db.Store); ok {
-			database.RequestWALTruncation()
+	cards := make([]api.Message, 0, len(ids))
+	for _, id := range ids {
+		// A path holds no spilled content, so the change releases none.
+		card, _, _, err := changeMessageTx(ctx, s.core, tx, sessionID, id, func(msg *api.Message) (bool, error) {
+			meta := *msg.Blueprint
+			meta.BlueprintPath = to
+			msg.Blueprint = &meta
+			return true, nil
+		}, false)
+		if err != nil {
+			return nil, err
 		}
+		cards = append(cards, card)
 	}
-	reclaimUnreferencedSpills(ctx, s, oldSpillRefs)
-	s.outbox.Notify()
-	return msg, nil
+	return cards, nil
 }
 
 // observedRowWithOrigin is the row as observers read it back: the transcript

@@ -28,7 +28,7 @@ func (s *Responder) InternalError(w http.ResponseWriter, r *http.Request, err er
 		w.WriteHeader(StatusClientClosedRequest)
 		return
 	}
-	if s.ConfinementError(w, r, err) {
+	if s.ConfinementError(w, r, err) || s.planPathError(w, err) {
 		return
 	}
 	attrs := []any{

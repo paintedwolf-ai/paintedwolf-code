@@ -10,12 +10,16 @@ type NoticeActionButton = {
   id: NoticeAction;
   label: string;
   variant?: "primary" | "secondary";
+  /** The notice stays while its instructions are still needed. */
+  keepNotice?: boolean;
   run: () => void;
 };
 
 /** Shell-level navigation sinks; they act on no particular chat. */
 export type ShellNoticeActionSinks = {
   openAIProviders?: () => void;
+  /** Null where this device cannot show the project's files. */
+  showInFileManager?: (projectId: string, path: string) => { label: string; run: () => void } | null;
 };
 
 /** Prompt recovery handlers registered by one mounted chat. */
@@ -68,6 +72,7 @@ function promptActionsFor(scope: NoticeScope | undefined): SessionPromptActions 
 
 const NOTICE_ACTIONS = {
   open_ai_providers: true,
+  show_in_file_manager: true,
   retry_contribution_frame: true,
   prompt_retry: true,
   prompt_keep_going: true,
@@ -82,6 +87,7 @@ function actionFor(
   kind: NoticeAction,
   scope: NoticeScope | undefined,
   code?: string,
+  path?: string,
 ): NoticeActionButton | null {
   switch (kind) {
     case NOTICE_ACTION.OPEN_AI_PROVIDERS: {
@@ -89,6 +95,11 @@ function actionFor(
       return open
         ? { id: kind, label: "Open AI providers", variant: "secondary", run: open }
         : null;
+    }
+    case NOTICE_ACTION.SHOW_IN_FILE_MANAGER: {
+      if (!path || !scope || scope.kind === "app") return null;
+      const show = shellSinks?.showInFileManager?.(scope.projectId, path);
+      return show ? { id: kind, ...show, variant: "primary", keepNotice: true } : null;
     }
     case NOTICE_ACTION.RETRY_CONTRIBUTION_FRAME:
       return {
@@ -125,6 +136,7 @@ function actionFor(
 type ActionableNotice = {
   code?: string;
   actions?: readonly string[];
+  revealPath?: string;
   /** Prompt actions resolve only against the chat a session scope names. */
   scope?: NoticeScope;
 };
@@ -140,7 +152,7 @@ export function noticeActions(notice: ActionableNotice): readonly NoticeActionBu
   for (const a of notice.actions) {
     const kind = a.trim();
     if (isNoticeAction(kind)) {
-      const act = actionFor(kind, notice.scope, notice.code);
+      const act = actionFor(kind, notice.scope, notice.code, notice.revealPath);
       if (act) {
         result.push(act);
       }

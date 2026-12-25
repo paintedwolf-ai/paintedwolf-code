@@ -25,6 +25,7 @@ type Approvals struct {
 	Resolver                *catalog.Resolver
 	Sessions                SessionReader
 	Getter                  workflowblueprintfiles.Getter
+	Plans                   workflowblueprintfiles.Settler
 	Registry                *conditions.ConditionRegistry
 	Phases                  *workflowphases.Service
 	OnHumanApprovalAdvanced HumanApprovalAdvancedHook
@@ -152,7 +153,7 @@ func (m *Approvals) validateHumanApprovalReady(ctx context.Context, runID, proje
 			return nil, false, nil
 		}
 		bound = true
-		vars = workflowphases.RefreshHumanApprovalReady(ctx, m.Registry, def, vars, run.BlueprintPath, projectDir)
+		vars = workflowphases.RefreshHumanApprovalReady(ctx, m.Registry, def, vars, run.BlueprintPath, run.ProjectID, projectDir)
 		ready = conditions.DotPathTruthy(vars, "human_approval.ready")
 		return vars, true, nil
 	}); err != nil {
@@ -186,7 +187,7 @@ func (m *Approvals) recordHumanApproval(ctx context.Context, runID, projectDir, 
 	if err != nil {
 		return nil, err
 	}
-	vars = workflowphases.RefreshHumanApprovalReady(ctx, m.Registry, workflowdef.PhaseDef{ID: phaseID, HumanApproval: cfg}, vars, run.BlueprintPath, projectDir)
+	vars = workflowphases.RefreshHumanApprovalReady(ctx, m.Registry, workflowdef.PhaseDef{ID: phaseID, HumanApproval: cfg}, vars, run.BlueprintPath, run.ProjectID, projectDir)
 	if !conditions.DotPathTruthy(vars, "human_approval.ready") {
 		// Persist refreshed readiness without satisfying the gate.
 		if err := m.State.UpdateVars(ctx, run, projectDir, vars); err != nil {
@@ -195,7 +196,7 @@ func (m *Approvals) recordHumanApproval(ctx context.Context, runID, projectDir, 
 		return run, runstate.ErrHumanApprovalNotReady
 	}
 	vars = runstate.SetHumanApprovalIssued(vars, true)
-	content, err := workflowblueprintfiles.ResolveContent(ctx, run, projectDir, run.BlueprintPath)
+	content, err := workflowblueprintfiles.ResolveContent(ctx, m.Plans, run, run.ProjectID, projectDir, run.BlueprintPath)
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +232,7 @@ func (m *Approvals) InheritedMatches(
 	if !ok || !conditions.DotPathTruthy(vars, "human_approval.issued") {
 		return false, nil
 	}
-	content, err := workflowblueprintfiles.ResolveContent(ctx, parent, projectDir, path)
+	content, err := workflowblueprintfiles.ResolveContent(ctx, m.Plans, parent, parent.ProjectID, projectDir, path)
 	if err != nil {
 		return false, err
 	}
@@ -297,11 +298,11 @@ func (m *Approvals) AutoApproveOnPhase(ctx context.Context, run *api.WorkflowRun
 			projectDir = sess.WorkspacePath
 		}
 	}
-	content, err := workflowblueprintfiles.ResolveContent(ctx, run, projectDir, def.HumanApproval.Blueprint)
+	content, err := workflowblueprintfiles.ResolveContent(ctx, m.Plans, run, run.ProjectID, projectDir, def.HumanApproval.Blueprint)
 	if err != nil {
 		return nil, fmt.Errorf("auto_approve blueprint: %w", err)
 	}
-	vars = workflowphases.RefreshHumanApprovalReady(ctx, m.Registry, def, vars, run.BlueprintPath, projectDir)
+	vars = workflowphases.RefreshHumanApprovalReady(ctx, m.Registry, def, vars, run.BlueprintPath, run.ProjectID, projectDir)
 	if !conditions.DotPathTruthy(vars, "human_approval.ready") {
 		return vars, nil
 	}

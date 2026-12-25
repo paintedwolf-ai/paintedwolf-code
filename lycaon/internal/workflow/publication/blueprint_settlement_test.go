@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -34,7 +35,9 @@ func TestBlueprintRebindPublishesOnePatchForCommittedRow(t *testing.T) {
 		t.Fatal("duplicate card committed")
 	}
 	for range 2 {
-		testutil.FailErr(t, "rebind blueprint", mgr.Blueprints.RebindBlueprintPath(ctx, projectID, from, to))
+		announce, err := mgr.Blueprints.CommitMove(ctx, blueprint.Move{ProjectID: projectID, From: from, To: to})
+		testutil.FailErr(t, "move the plan's records", err)
+		announce(ctx)
 	}
 	pub.FlushMessagePatches(ctx, sessionID)
 	hub.FlushDebounced()

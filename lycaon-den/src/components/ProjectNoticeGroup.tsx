@@ -79,7 +79,7 @@ export function ProjectNoticeGroup(props: Props): JSX.Element {
                           testId: "project-notice-action",
                           onClick: () => {
                             primary.run();
-                            props.onDismiss(notice.id);
+                            if (!primary.keepNotice) props.onDismiss(notice.id);
                           },
                         }
                       : undefined
@@ -91,7 +91,7 @@ export function ProjectNoticeGroup(props: Props): JSX.Element {
                           testId: "project-notice-action-secondary",
                           onClick: () => {
                             secondary.run();
-                            props.onDismiss(notice.id);
+                            if (!secondary.keepNotice) props.onDismiss(notice.id);
                           },
                         }
                       : undefined
@@ -103,7 +103,7 @@ export function ProjectNoticeGroup(props: Props): JSX.Element {
                           testId: "project-notice-action-tertiary",
                           onClick: () => {
                             tertiary.run();
-                            props.onDismiss(notice.id);
+                            if (!tertiary.keepNotice) props.onDismiss(notice.id);
                           },
                         }
                       : undefined

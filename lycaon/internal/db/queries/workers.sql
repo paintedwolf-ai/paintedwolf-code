@@ -561,3 +561,8 @@ WHERE m.worker_id = sqlc.arg(worker_id)
       FROM worker_message_deliveries md
       WHERE md.worker_id = m.worker_id AND md.recipient_session_id = sqlc.arg(recipient_session_id)
   ), 0);
+
+-- name: RelocateWorkerBlueprintPaths :exec
+UPDATE workers
+SET blueprint_path = sqlc.arg(to_path)
+WHERE project_id = sqlc.arg(project_id) AND blueprint_path = sqlc.arg(from_path);

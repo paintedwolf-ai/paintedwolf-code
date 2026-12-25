@@ -178,6 +178,7 @@ func (m *Service) ChoiceTransitionArmed(ctx context.Context, run *api.WorkflowRu
 		Phase:                      run.CurrentPhase,
 		PhaseDeclaresHumanApproval: declaresHumanApproval(manifest, run.CurrentPhase),
 		BlueprintPath:              strings.TrimSpace(run.BlueprintPath),
+		ProjectID:                  run.ProjectID,
 		ProjectDir:                 projectDir,
 	}
 	ok, err := evaluateReadinessCondition(m.Registry, ec, when)

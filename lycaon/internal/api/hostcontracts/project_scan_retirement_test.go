@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan"
 	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
+	scanfixtures "github.com/lycaon/lycaon/internal/scan/scantest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -39,7 +40,7 @@ func TestProjectRemovalRetiresScansOnlyAfterLastAttachment(t *testing.T) {
 			second := contractfixture.CreateProjectForTest(t, srv, root)
 			contractfixture.DrainBackground(t, srv)
 			canonical := first.Roots[0].Path
-			testutil.FailErr(t, "seed queued scan demand", store.Series.UpsertSeries(t.Context(), scan.SeriesRow{
+			testutil.FailErr(t, "seed queued scan demand", scanfixtures.SetSeries(t.Context(), store.Series, scan.SeriesRow{
 				CanonicalPath: canonical, ScannerID: "test-scanner", DesiredPaths: []string{"main.go"},
 				DesiredTrigger: wire.ScanTriggerWriteBurst, DueAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 			}))
@@ -106,7 +107,7 @@ func TestPromotionRetiresScanDemandAndRecoversOrphans(t *testing.T) {
 	seed := func(path, id string) {
 		t.Helper()
 		now := time.Now().UTC()
-		testutil.FailErr(t, "seed active scan with pending writes", store.Series.UpsertSeries(ctx, scan.SeriesRow{CanonicalPath: path, ScannerID: "sast", ActiveScanID: id, DesiredTrigger: wire.ScanTriggerWriteBurst, DueAt: now, UpdatedAt: now}))
+		testutil.FailErr(t, "seed active scan with pending writes", scanfixtures.SetSeries(ctx, store.Series, scan.SeriesRow{CanonicalPath: path, ScannerID: "sast", ActiveScanID: id, DesiredTrigger: wire.ScanTriggerWriteBurst, DueAt: now, UpdatedAt: now}))
 	}
 	count := func(path string, want int) {
 		t.Helper()

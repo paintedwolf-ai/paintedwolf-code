@@ -136,7 +136,9 @@ func TestNotifyRetargetsProvisionalPathOnce(t *testing.T) {
 		t.Fatal("old provisional path must be gone")
 	}
 	mgr.Blueprints.TranscriptStore = nil
-	testutil.FailErr(t, "rebind without transcript store", mgr.Blueprints.RebindBlueprintPath(ctx, run.ProjectID, run.BlueprintPath, settingsoverlay.Rel("blueprints/rebound.md")))
+	announce, err := mgr.Blueprints.CommitMove(ctx, blueprint.Move{ProjectID: run.ProjectID, From: run.BlueprintPath, To: settingsoverlay.Rel("blueprints/rebound.md")})
+	testutil.FailErr(t, "move records without transcript store", err)
+	announce(ctx)
 }
 
 func TestNotifyBlueprintPathWrittenNonBoundNoop(t *testing.T) {

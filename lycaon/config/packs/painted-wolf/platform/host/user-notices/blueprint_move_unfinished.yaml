@@ -1,0 +1,33 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: project }
+context_schema:
+  optional:
+    - plan_path
+    - expected_path
+    - path_occupied
+    - reason
+    - reveal_path
+title: "This plan is between two places"
+retryable: true
+message: >-
+  {% if path_occupied -%}
+  The plan is at {{ plan_path }}. The project expects it at {{ expected_path }}, where another file is now.
+  {%- else -%}
+  The plan could not move from {{ expected_path }} to {{ plan_path }}: {{ reason }}
+  {%- endif %}
+suggested_action: >-
+  {% if path_occupied %}Move the file at {{ expected_path }} to another folder, then try again.{% else %}Resolve the reported problem, then try again.{% endif %}
+actions:
+  - '{% if path_occupied %}show_in_file_manager{% endif %}'
+scenarios:
+  - id: default
+    vars:
+      plan_path: .paintedwolf/blueprints/workspace-layout.md
+      expected_path: .paintedwolf/blueprints/2026-01-05-plan.md
+      path_occupied: false
+      reason: "permission denied"
+  - id: another_file_in_place
+    vars:
+      plan_path: .paintedwolf/blueprints/workspace-layout.md
+      expected_path: .paintedwolf/blueprints/2026-01-05-plan.md
+      path_occupied: true

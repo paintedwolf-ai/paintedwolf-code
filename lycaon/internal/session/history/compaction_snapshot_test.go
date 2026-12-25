@@ -90,7 +90,7 @@ func TestDelayedSynthesisRejectsChangedCanonicalSource(t *testing.T) {
 		Continuation: &messageview.Continuation{ThroughOrd: source.Ord}}
 	testutil.FailErr(t, "publish baseline", sessionStore.Compaction.PutCompactionView(t.Context(), sess.ID, snapshot))
 	source.Content = "corrected fact"
-	_, err = sessionStore.Transcript.UpdateMessage(t.Context(), sess.ID, source.ID, source)
+	_, err = storetest.ReplaceMessage(t.Context(), sessionStore.Transcript, sess.ID, source.ID, source)
 	testutil.FailErr(t, "correct source", err)
 	enriched := &messageview.Continuation{ThroughOrd: source.Ord, SummaryThroughOrd: source.Ord,
 		Summary: messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: "original fact", StartOrd: source.Ord, EndOrd: source.Ord}}}}
@@ -136,7 +136,7 @@ func TestCompactionSuffixCannotMaskConcurrentPrefixEdit(t *testing.T) {
 	testutil.FailErr(t, "read generation", err)
 	history := &Service{sessionStore: sessionStore.Sessions, compactionStore: sessionStore.Compaction, transcriptStore: &compactionInterleavedStore{Transcript: sessionStore.Transcript, beforeSuffix: func() {
 		last.Content = "corrected fact"
-		_, err := sessionStore.Transcript.UpdateMessage(t.Context(), sess.ID, last.ID, last)
+		_, err := storetest.ReplaceMessage(t.Context(), sessionStore.Transcript, sess.ID, last.ID, last)
 		testutil.FailErr(t, "edit covered prefix", err)
 		testutil.FailErr(t, "append newer suffix", sessionStore.Transcript.AppendMessages(t.Context(), sess.ID,
 			api.Message{ID: "suffix", Role: api.MessageRoleUser, Content: "continue with the correction"}))
@@ -354,7 +354,7 @@ func TestBackgroundCompactionSkipsUnsettledLiveDraftTail(t *testing.T) {
 		Visibility:  api.MessageVisibilityTranscript,
 		DraftStatus: api.DraftStatusCommitted,
 	}
-	_, err = sessionStore.Transcript.UpdateMessage(t.Context(), sess.ID, committed.ID, committed)
+	_, err = storetest.ReplaceMessage(t.Context(), sessionStore.Transcript, sess.ID, committed.ID, committed)
 	testutil.FailErr(t, "commit live draft", err)
 
 	viewAfter, okAfter, err := sessionStore.Compaction.GetCompactionView(t.Context(), sess.ID)

@@ -273,7 +273,7 @@ func TestStoreOrdAndTSSurvivePatch(t *testing.T) {
 
 	// A patch with a zero ts and a mutated body: the caller does not know
 	// the creation time and cannot overwrite it.
-	_, err = f.store.Transcript.UpdateMessage(ctx, f.sessionID, "draft-1", api.Message{
+	_, err = storetest.ReplaceMessage(ctx, f.store.Transcript, f.sessionID, "draft-1", api.Message{
 		ID:        "draft-1",
 		Role:      api.MessageRoleAssistant,
 		Content:   "committed body",

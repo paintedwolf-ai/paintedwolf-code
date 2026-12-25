@@ -1936,6 +1936,12 @@
       "category": "informational",
       "summary": "Check remaining scope and evidence before closing the last item."
     },
+    "PLAN_MOVE_UNFINISHED": {
+      "branch_instruction": "No tool call in this project runs until then. Do not repeat the call in this turn.",
+      "category": "blocked",
+      "emit": "rule:plan_move",
+      "summary": "{% if paintedwolf.plan_path_occupied %}A plan of this project is at `{{ paintedwolf.plan_path }}`, but the project expects it at `{{ paintedwolf.plan_expected_path }}`, where another file is now.{% else %}A plan of this project could not move from `{{ paintedwolf.plan_expected_path }}` to `{{ paintedwolf.plan_path }}`: {{ paintedwolf.rejection_reason }}.{% endif %} This call did not run."
+    },
     "PLAN_OUTCOME_COVERAGE": {
       "category": "informational",
       "summary": "Use the evidence to finish open work."

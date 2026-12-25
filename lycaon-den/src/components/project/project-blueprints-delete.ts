@@ -7,6 +7,7 @@ import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import { confirmDestructive } from "../../platform/interaction/confirm-dialog.ts";
 import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
+import { reportUnfinishedPlanMove } from "../../blueprint/plan-move-notice.ts";
 
 export type BlueprintDeleteClient = Pick<LycaonClient, "deleteBlueprint">;
 
@@ -55,6 +56,7 @@ export async function deleteBlueprints(
       await client.deleteBlueprint(projectId, id);
       outcome = { path, ok: true };
     } catch (err) {
+      reportUnfinishedPlanMove(err, projectId);
       outcome = alreadyGone(err)
         ? { path, ok: true }
         : { path, ok: false, reason: failureReason(err) };

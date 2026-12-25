@@ -51,7 +51,7 @@ func TestCompactionPublicationRejectsStaleSourceAtomically(t *testing.T) {
 	if current.CompactionGeneration != 1 {
 		t.Fatal("view published without generation")
 	}
-	_, err = st.Transcript.UpdateMessage(t.Context(), sess.ID, row.ID, api.Message{Role: api.MessageRoleAssistant, Content: "corrected"})
+	_, err = replaceMessage(t.Context(), st.Transcript, sess.ID, row.ID, api.Message{Role: api.MessageRoleAssistant, Content: "corrected"})
 	testutil.FailErr(t, "mutate source", err)
 	view.Generation = 2
 	if err := st.Compaction.PutCompactionView(t.Context(), sess.ID, view); err == nil {

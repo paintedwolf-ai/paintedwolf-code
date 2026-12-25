@@ -46,7 +46,7 @@ func (s *Reveals) PresenceAvailable() bool { return s != nil && s.broker.Availab
 func (s *Reveals) BeginReveal(
 	ctx context.Context, projectID, reference, windowLabel, personID string,
 ) (RevealChallenge, error) {
-	row, err := s.repository.projectRow(ctx, projectID, reference)
+	row, err := s.repository.projectRow(ctx, s.repository.queries, projectID, reference)
 	if err != nil {
 		return RevealChallenge{}, err
 	}
@@ -88,7 +88,7 @@ func (s *Reveals) CompleteReveal(
 	s.repository.mutationMu.Lock()
 	defer s.repository.mutationMu.Unlock()
 
-	row, err := s.repository.projectRow(ctx, projectID, reference)
+	row, err := s.repository.projectRow(ctx, s.repository.queries, projectID, reference)
 	if err != nil {
 		return RevealResult{}, err
 	}

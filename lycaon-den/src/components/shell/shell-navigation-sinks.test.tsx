@@ -15,6 +15,7 @@ import type { setShellNoticeActionSinks } from "../../notices/notice-actions.ts"
 const seams = vi.hoisted(() => ({
   attachment: null as unknown as Parameters<typeof registerComposerAttachmentSink>[0],
   status: null as Parameters<typeof setStatusChipNavigationSink>[0], notice: null as Parameters<typeof setShellNoticeActionSinks>[0],
+  unavailable: undefined as string | undefined, openLocalPath: vi.fn(async () => undefined),
   detach: vi.fn(), itemMirror: vi.fn(), workspaceMirror: vi.fn(),
 }));
 vi.mock("../../chat/composer/add-to-chat.ts", () => ({ registerComposerAttachmentSink: (p: typeof seams.attachment) => { seams.attachment = p; return seams.detach; } }));
@@ -38,6 +39,10 @@ vi.mock("../../notices/notice-actions.ts", async (original) => {
     },
   };
 });
+vi.mock("../../platform/navigation/open-local-path.ts", async (original) => ({
+  ...(await original<typeof import("../../platform/navigation/open-local-path.ts")>()),
+  localPathUnavailable: () => seams.unavailable, openLocalPath: seams.openLocalPath,
+}));
 vi.mock("../../platform/windows/item-windows.ts", async (original) => ({ ...(await original<typeof import("../../platform/windows/item-windows.ts")>()), startItemWindowViewMirror: seams.itemMirror }));
 vi.mock("../../platform/windows/workspace-view-registry.ts", async (original) => ({ ...(await original<typeof import("../../platform/windows/workspace-view-registry.ts")>()), startWorkspaceViewPresentationMirror: seams.workspaceMirror }));
 
@@ -98,6 +103,34 @@ describe("shell navigation sink lifetime", () => {
     await Promise.resolve();
     expect(stopItems).toHaveBeenCalledOnce(); expect(stopWorkspace).toHaveBeenCalledOnce();
   });
+});
+
+it("shows a notice's file from the project's main folder, only where this device can", () => {
+  seams.itemMirror.mockResolvedValue(() => {});
+  seams.workspaceMirror.mockResolvedValue(() => {});
+  const roots = [{ id: "docs", path: "/docs" }, { id: "main", path: "/repo", is_primary: true }];
+  const view = render(() => {
+    installShellNavigationSinks({
+      shell: createShellStore("connected"), appStore: createAppStore(), activeChat: () => null,
+      projects: { byId: (id: string) => (id === "project" ? { roots } : undefined) } as never,
+      openStageWithPlacement: vi.fn(), openSearch: vi.fn(), openNotificationSession: vi.fn(),
+      revealConversation: vi.fn(async () => true), resumeSession: vi.fn(async () => undefined),
+      openWorkers: vi.fn(), closeSearch: vi.fn(), closeCrossbar: vi.fn(), setNav: vi.fn(), openSettings: vi.fn(),
+      selectContextSection: vi.fn(), showNoProviderBanner: () => false,
+    });
+    return null;
+  });
+  const show = (project: string) => seams.notice?.showInFileManager?.(project, "plans/a.md");
+  show("project")?.run();
+  expect(seams.openLocalPath).toHaveBeenCalledWith(
+    { absolutePath: "/repo/plans/a.md", projectId: "project", projectRoots: ["/docs", "/repo"], entryKind: "file" },
+    "file-manager",
+  );
+  expect(show("gone")).toBeNull();
+  seams.unavailable = "This path is on another device.";
+  expect(show("project")).toBeNull();
+  seams.unavailable = undefined;
+  view.unmount();
 });
 
 it("admits the latest Activity link before publishing focus or changing the shell project", async () => {

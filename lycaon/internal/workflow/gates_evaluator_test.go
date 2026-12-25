@@ -46,7 +46,7 @@ func TestRegistryGateEvaluatorGatesList(t *testing.T) {
 	deps.BlueprintGet = func(_ context.Context, path string) (*api.Blueprint, error) {
 		return &api.Blueprint{Path: path, Content: planBody}, nil
 	}
-	deps.BlueprintContent = func(_ context.Context, _, relPath string) (string, error) {
+	deps.BlueprintContent = func(_ context.Context, _, _, relPath string) (string, error) {
 		if relPath != blueprintPath {
 			return "", os.ErrNotExist
 		}

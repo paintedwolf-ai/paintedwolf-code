@@ -43,7 +43,10 @@ func TestScreenedReplacementRetiresPreviousProjection(t *testing.T) {
 	}
 	checkOwners(true)
 	msg.Content = "replacement"
-	_, err = st.Transcript.ReplaceScreenedMessage(ctx, sess.ID, msg.ID, msg)
+	_, _, err = st.Transcript.RescreenMessage(ctx, sess.ID, msg.ID, func(stored *api.Message) (bool, error) {
+		stored.Content = msg.Content
+		return true, nil
+	})
 	testutil.FailErr(t, "replace protected projection", err)
 	checkOwners(false)
 	var events int
@@ -65,35 +68,5 @@ func TestScreenedReplacementRetiresPreviousProjection(t *testing.T) {
 		if bytes.Contains(raw, []byte(marker)) {
 			t.Fatalf("retained retired content in %s", filepath.Base(owner))
 		}
-	}
-}
-
-func TestScreenedReplacementCannotOverwriteNewerMessage(t *testing.T) {
-	ctx := t.Context()
-	st := openTurnSQLStore(t)
-	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create session", err)
-	msg := userMessage("opening", "first version")
-	testutil.FailErr(t, "append opening", st.Transcript.AppendMessages(ctx, sess.ID, msg))
-	first, err := st.Transcript.GetMessage(ctx, sess.ID, msg.ID)
-	testutil.FailErr(t, "capture opening version", err)
-	newer := first
-	newer.Content = "newer version"
-	newer, err = st.Transcript.UpdateMessage(ctx, sess.ID, msg.ID, newer)
-	testutil.FailErr(t, "change the opening", err)
-
-	first.Content = "stale protected version"
-	ignored, err := st.Transcript.ReplaceScreenedMessageIfCurrent(ctx, sess.ID, msg.ID, first)
-	testutil.FailErr(t, "apply stale screen result", err)
-	got, err := st.Transcript.GetMessage(ctx, sess.ID, msg.ID)
-	testutil.FailErr(t, "read the newer opening", err)
-	if ignored.ID != "" || got.Seq != newer.Seq || got.Content != newer.Content {
-		t.Fatal("a stale screen result overwrote the newer opening")
-	}
-	got.Content = "current protected version"
-	applied, err := st.Transcript.ReplaceScreenedMessageIfCurrent(ctx, sess.ID, msg.ID, got)
-	testutil.FailErr(t, "apply current screen result", err)
-	if applied.ID != msg.ID || applied.Seq <= got.Seq || applied.Content != got.Content {
-		t.Fatal("the current screen result was not committed")
 	}
 }

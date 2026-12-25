@@ -774,6 +774,9 @@ host_facts:
  - name: paintedwolf.scan_no_engines
    type: bool
    diagnostic: true
+ - name: paintedwolf.scan_selection_fault
+   type: string
+   diagnostic: true
  - name: paintedwolf.redirect_secret_references
    type: list<string>
    diagnostic: true
@@ -2317,4 +2320,16 @@ host_facts:
  - name: paintedwolf.direct_work_returns
    type: bool
    observation: True when the coordinator flow table selects a surface admitting product writes once all workers finish and all results settle.
+   diagnostic: true
+ - name: paintedwolf.plan_path
+   type: string
+   observation: Path a plan was moving to when its move could not be finished.
+   diagnostic: true
+ - name: paintedwolf.plan_expected_path
+   type: string
+   observation: Path the project's records still name for a plan whose move could not be finished.
+   diagnostic: true
+ - name: paintedwolf.plan_path_occupied
+   type: bool
+   observation: True when another file at the expected path keeps the plan from moving back.
    diagnostic: true

@@ -12,9 +12,6 @@ import (
 // BeforeRetarget runs after the destination is chosen and before the file moves.
 type BeforeRetarget func(ctx context.Context, projectID, from, to string)
 
-// AfterRetarget runs after the file has moved so host bindings can follow.
-type AfterRetarget func(ctx context.Context, projectID, from, to string) error
-
 // RetargetToTitle moves a provisional convention file onto the declared title's slug.
 // Locked (non-provisional) paths and placeholder titles are no-ops.
 func (m *Manager) RetargetToTitle(ctx context.Context, projectID, path, title string) (string, error) {
@@ -46,18 +43,8 @@ func (m *Manager) RetargetToTitle(ctx context.Context, projectID, path, title st
 	if m.BeforeRetarget != nil {
 		m.BeforeRetarget(ctx, projectID, path, to)
 	}
-	if err := m.Store.Rename(ctx, projectID, path, to); err != nil {
+	if err := m.move(ctx, projectID, path, to); err != nil {
 		return "", err
-	}
-	if m.Approvals != nil {
-		if err := m.Approvals.Relocate(ctx, projectID, path, to); err != nil {
-			return "", err
-		}
-	}
-	if m.AfterRetarget != nil {
-		if err := m.AfterRetarget(ctx, projectID, path, to); err != nil {
-			return "", err
-		}
 	}
 	return to, nil
 }

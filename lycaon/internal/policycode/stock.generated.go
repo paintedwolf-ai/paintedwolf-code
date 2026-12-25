@@ -360,6 +360,7 @@ var stock = map[string]Code{
 	"PAGE_NOT_RUNNING":                                 {"PAGE_NOT_RUNNING", api.ToolResultUiVisibilityBenign},
 	"PENDING_USER_INPUT_TASK_FORBIDDEN":                {"PENDING_USER_INPUT_TASK_FORBIDDEN", api.ToolResultUiVisibilityBenign},
 	"PLAN_FINAL_ITEM_COVERAGE":                         {"PLAN_FINAL_ITEM_COVERAGE", api.ToolResultUiVisibilityBenign},
+	"PLAN_MOVE_UNFINISHED":                             {"PLAN_MOVE_UNFINISHED", api.ToolResultUiVisibilityNormal},
 	"PLAN_OUTCOME_COVERAGE":                            {"PLAN_OUTCOME_COVERAGE", api.ToolResultUiVisibilityBenign},
 	"POLICY_CONTEXT_CHANGED":                           {"POLICY_CONTEXT_CHANGED", api.ToolResultUiVisibilityBenign},
 	"POLICY_CONTEXT_UNAVAILABLE":                       {"POLICY_CONTEXT_UNAVAILABLE", api.ToolResultUiVisibilityBenign},

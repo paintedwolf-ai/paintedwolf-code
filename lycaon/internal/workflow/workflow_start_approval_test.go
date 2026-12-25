@@ -39,7 +39,7 @@ func testWorkflowManager(t *testing.T) (*RunManager, string, string) {
 	runStore := workflowpersistence.New(sqlDB)
 	mgr := NewManager(runStore, sessStore, manifestRegistry, nil)
 	mgr.Blueprints.Scaffold.Store = workflowpersistence.NewSessionScaffoldSQLStore(sqlDB)
-	blueprintMgr.AfterRetarget = mgr.Blueprints.RebindBlueprintPath
+	blueprintMgr.Moves = mgr.Blueprints
 	mgr.Blueprints.Creator = blueprint.WorkflowBlueprintCreator{Manager: blueprintMgr}
 	mgr.Blueprints.Getter = blueprintMgr
 	mgr.Presentation.BlueprintGetter = blueprintMgr
@@ -111,7 +111,7 @@ func TestSlashStartBlueprintTitleUsesCurrentIntent(t *testing.T) {
 	}
 	active, err := mgr.Store.Runs.ActiveBySession(ctx, sessionID)
 	testutil.FailErr(t, "mgr.GetActive", err)
-	content, err := workflowblueprintfiles.ReadBlueprintFile(projectDir, active.BlueprintPath)
+	content, err := workflowblueprintfiles.ReadBlueprintFile(ctx, mgr.Blueprints, active.ProjectID, projectDir, active.BlueprintPath)
 	testutil.FailErr(t, "workflowblueprintfiles.ReadBlueprintFile", err)
 	title, ok := blueprintfile.DeclaredTitle(content)
 	if !ok || title != blueprint.SlugTitle("Choose package or CLI") {

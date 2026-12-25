@@ -5,6 +5,7 @@ import (
 	"database/sql"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -51,14 +52,25 @@ type StartsRepository interface {
 }
 
 type CommandsRepository interface {
-	CancelActiveTree(ctx context.Context, target *api.WorkflowRun, reason string, posture api.SessionPosture, teardowns map[string]*TeardownIntent) ([]api.WorkflowRun, error)
+	CancelActiveTree(ctx context.Context, target *api.WorkflowRun, exit TreeExit) ([]api.WorkflowRun, error)
 	ReplayCommand(ctx context.Context, runID string, sourceRevision int64, kind, inputDigest string) (*api.WorkflowRun, bool, error)
 	ReplayCommandOperation(ctx context.Context, operationID, kind, inputDigest string) (*api.WorkflowRun, bool, error)
 	CommitCommand(ctx context.Context, run *api.WorkflowRun, mutation CommandMutation) error
 }
 
+// BlueprintRelocation is what a moved plan changed: the chats that name it and
+// their cards, keyed by chat.
+type BlueprintRelocation struct {
+	SessionIDs []string
+	Cards      map[string][]api.Message
+}
+
 type BlueprintsRepository interface {
-	RelocateBlueprintPath(ctx context.Context, projectID, from, to string) (sessionIDs []string, err error)
+	NoteMove(ctx context.Context, move blueprint.Move) error
+	OpenMove(ctx context.Context, projectID string) (blueprint.Move, bool, error)
+	MovingProjects(ctx context.Context) ([]string, error)
+	DropMove(ctx context.Context, projectID string) error
+	CommitMove(ctx context.Context, move blueprint.Move) (BlueprintRelocation, error)
 	CommitBlueprintApproval(ctx context.Context, run *api.WorkflowRun, projectDir string, vars map[string]any, digest, channel string) error
 	BlueprintApprovalMatches(ctx context.Context, projectID, path, runID string, revision int64, digest string) (bool, error)
 }
@@ -96,6 +108,7 @@ type Sessions interface {
 
 type Transcript interface {
 	AppendMessagesTx(ctx context.Context, tx *sql.Tx, id string, msgs ...api.Message) error
+	RelocateBlueprintCardsTx(ctx context.Context, tx *sql.Tx, sessionID, from, to string) ([]api.Message, error)
 }
 
 type RunnableNotifier interface{ NotifyRunnable() }

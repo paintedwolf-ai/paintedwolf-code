@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/internal/scan/scantest"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -114,7 +115,7 @@ func TestRunnerConfirmationTraversesLedgerPagesAndExecutionChanges(t *testing.T)
 		runner.recordFindingHistory(t.Context(), &job)
 	}
 	// Confirmation uses the completing job before the series projection advances.
-	testutil.FailErr(t, "advance scanner identity", store.Series.UpsertSeries(t.Context(), scanbase.SeriesRow{
+	testutil.FailErr(t, "advance scanner identity", scantest.SetSeries(t.Context(), store.Series, scanbase.SeriesRow{
 		CanonicalPath: root, ScannerID: "sast", LastCoveredExecutionFingerprint: "execution-2",
 	}))
 	cursor := ""
@@ -149,7 +150,7 @@ func TestFindingConfirmationSeparatesScannerAndRoot(t *testing.T) {
 	for i, series := range []struct{ root, scanner string }{
 		{root, "sast"}, {root, "other-scanner"}, {otherRoot, "sast"},
 	} {
-		testutil.FailErr(t, "select scanner series", store.Series.UpsertSeries(t.Context(), scanbase.SeriesRow{
+		testutil.FailErr(t, "select scanner series", scantest.SetSeries(t.Context(), store.Series, scanbase.SeriesRow{
 			CanonicalPath: series.root, ScannerID: series.scanner, LastCoveredExecutionFingerprint: "execution-1",
 		}))
 		finding := findingstest.Finding(fmt.Sprintf("rule-%d", i), api.FindingLevelHigh, "a", "a.go", 1)

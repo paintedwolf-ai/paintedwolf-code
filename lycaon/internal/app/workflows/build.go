@@ -135,7 +135,7 @@ func Build(ctx context.Context, deps Dependencies, registerRecovery func(bootrec
 			deps.SessionManager.Chats.Captures.RecordBlueprintBinding(c, run.SessionID, from)
 		}
 	}
-	blueprintMgr.AfterRetarget = workflowMgr.Blueprints.RebindBlueprintPath
+	blueprintMgr.Moves = workflowMgr.Blueprints
 	blueprintMgr.ActiveRun = func(c context.Context, projectID, path string) (string, bool, error) {
 		run, bErr := workflowStore.Runs.ActiveByProjectForBlueprint(c, strings.TrimSpace(projectID), strings.TrimSpace(path))
 		if bErr != nil || run == nil {
@@ -145,6 +145,12 @@ func Build(ctx context.Context, deps Dependencies, registerRecovery func(bootrec
 	}
 
 	if registerRecovery != nil {
+		if err := registerRecovery(bootrecovery.Entry{
+			Name: "plan-moves", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
+			Run: blueprintMgr.RecoverMoves,
+		}); err != nil {
+			return nil, err
+		}
 		if err := registerRecovery(bootrecovery.Entry{
 			Name: "workflow-verdicts", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
 			Run: workflowMgr.Verdicts.RecoverVerdictOperations,

@@ -2,6 +2,7 @@ package blueprints
 
 import (
 	"context"
+	"log/slog"
 	"path/filepath"
 	"strings"
 
@@ -21,7 +22,11 @@ func (m *Service) maybeRetargetBoundBlueprint(ctx context.Context, run *api.Work
 		return nil
 	}
 	bp, err := m.Getter.Get(ctx, run.ProjectID, from)
-	if err != nil || bp == nil {
+	if err != nil {
+		slog.WarnContext(ctx, "read a plan to name it by its title", "run_id", run.ID, "path", from, "error", err)
+		return nil
+	}
+	if bp == nil {
 		return nil
 	}
 	title, ok := blueprintfile.DeclaredTitle(bp.Content)
@@ -30,6 +35,7 @@ func (m *Service) maybeRetargetBoundBlueprint(ctx context.Context, run *api.Work
 	}
 	to, err := m.Creator.RetargetToTitle(ctx, run.ProjectID, from, title)
 	if err != nil {
+		slog.WarnContext(ctx, "name a plan by its title", "run_id", run.ID, "path", from, "error", err)
 		return nil
 	}
 	to = filepath.ToSlash(strings.TrimSpace(to))
@@ -44,56 +50,50 @@ func (m *Service) maybeRetargetBoundBlueprint(ctx context.Context, run *api.Work
 	return next
 }
 
-// RebindBlueprintPath rewrites every host binding that still names from.
-func (m *Service) RebindBlueprintPath(ctx context.Context, projectID, from, to string) error {
-	if m == nil || m.Runs == nil {
-		return nil
-	}
-	from = filepath.ToSlash(strings.TrimSpace(from))
-	to = filepath.ToSlash(strings.TrimSpace(to))
-	projectID = strings.TrimSpace(projectID)
-	if projectID == "" || from == "" || to == "" || from == to {
-		return nil
-	}
-	sessions, err := m.Bindings.RelocateBlueprintPath(ctx, projectID, from, to)
-	if err != nil {
-		return err
-	}
-	for _, sessionID := range sessions {
-		_ = m.retargetBlueprintTranscriptPath(ctx, sessionID, from, to)
-		m.Scaffold.RebindPendingLaunchPath(ctx, sessionID, from, to)
-	}
-	if run, err := m.Runs.ActiveByProjectForBlueprint(ctx, projectID, to); err == nil && run != nil {
-		stamped, _ := m.Vars.Stamp(ctx, run.ID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
-			return runstate.SetHumanApprovalBlueprintPath(vars, to), true, nil
-		})
-		if stamped != nil {
-			run = stamped
-		}
-		m.Publication.Publish(ctx, nil, run)
-	}
-	return nil
+// The service is the journal of the moves that rename a plan by its title.
+var _ blueprint.MoveJournal = (*Service)(nil)
+
+func (m *Service) NoteMove(ctx context.Context, move blueprint.Move) error {
+	return m.Bindings.NoteMove(ctx, move)
 }
 
-func (m *Service) retargetBlueprintTranscriptPath(ctx context.Context, sessionID, from, to string) error {
-	if m == nil || m.TranscriptStore == nil {
-		return nil
+func (m *Service) OpenMove(ctx context.Context, projectID string) (blueprint.Move, bool, error) {
+	return m.Bindings.OpenMove(ctx, projectID)
+}
+
+func (m *Service) MovingProjects(ctx context.Context) ([]string, error) {
+	return m.Bindings.MovingProjects(ctx)
+}
+
+func (m *Service) DropMove(ctx context.Context, projectID string) error {
+	return m.Bindings.DropMove(ctx, projectID)
+}
+
+// CommitMove gives every record of the plan its new path. The returned function
+// announces the stored change.
+func (m *Service) CommitMove(ctx context.Context, move blueprint.Move) (func(context.Context), error) {
+	moved, err := m.Bindings.CommitMove(ctx, move)
+	return func(ctx context.Context) { m.announceMove(ctx, move, moved) }, err
+}
+
+func (m *Service) announceMove(ctx context.Context, move blueprint.Move, moved runstate.BlueprintRelocation) {
+	for sessionID, cards := range moved.Cards {
+		for _, card := range cards {
+			m.Transcript.PublishPatch(ctx, sessionID, card)
+		}
 	}
-	msgs, err := m.TranscriptStore.GetMessages(ctx, sessionID)
+	run, err := m.Runs.ActiveByProjectForBlueprint(ctx, move.ProjectID, move.To)
 	if err != nil {
-		return err
+		slog.WarnContext(ctx, "read the run of a moved plan", "project_id", move.ProjectID, "path", move.To, "error", err)
+	} else if run != nil {
+		m.Publication.Publish(ctx, nil, run)
 	}
-	existing, ok := findBlueprintTranscriptMessage(msgs, from)
-	if !ok || existing.Blueprint == nil {
+}
+
+// Settle carries out an open move of the project's plan before its files are used.
+func (m *Service) Settle(ctx context.Context, projectID string, paths ...string) error {
+	if m == nil || m.Getter == nil {
 		return nil
 	}
-	patch := existing
-	meta := *existing.Blueprint
-	meta.BlueprintPath = to
-	patch.Blueprint = &meta
-	if _, err := m.TranscriptStore.UpdateMessage(ctx, sessionID, existing.ID, patch); err != nil {
-		return err
-	}
-	m.Transcript.PublishPatch(ctx, sessionID, patch)
-	return nil
+	return m.Getter.Settle(ctx, projectID, paths...)
 }

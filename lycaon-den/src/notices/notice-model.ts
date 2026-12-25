@@ -31,6 +31,8 @@ export type AppNotice = {
   code?: string;
   suggestedAction?: string;
   actions?: readonly string[];
+  /** Project-relative file that a file manager action shows. */
+  revealPath?: string;
   interaction?: NoticeInteraction;
   createdAt: number;
   scope: NoticeScope;
@@ -154,7 +156,7 @@ export function noticeFromUnknown(err: unknown, callSite: NoticeScope): AppNotic
     );
   }
   if (err instanceof LycaonApiError) {
-    return noticeFromWire(
+    const notice = noticeFromWire(
       {
         code: err.code,
         title: err.title,
@@ -166,6 +168,8 @@ export function noticeFromUnknown(err: unknown, callSite: NoticeScope): AppNotic
       },
       callSite,
     );
+    const revealPath = err.details?.reveal_path;
+    return typeof revealPath === "string" ? { ...notice, revealPath } : notice;
   }
   // The desktop shell authors presence refusals, such as a canceled prompt.
   if (err instanceof PresenceError) {

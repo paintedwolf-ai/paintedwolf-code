@@ -146,6 +146,15 @@ type BlueprintApprovals struct {
 	RevokedCause       string         `json:"revoked_cause"`
 }
 
+type BlueprintMoves struct {
+	ProjectID string `json:"project_id"`
+	FromPath  string `json:"from_path"`
+	ToPath    string `json:"to_path"`
+	PlanID    string `json:"plan_id"`
+	FileEntry string `json:"file_entry"`
+	CreatedAt string `json:"created_at"`
+}
+
 type BriefingCheckpointPins struct {
 	CheckpointID string `json:"checkpoint_id"`
 	ManifestHash string `json:"manifest_hash"`

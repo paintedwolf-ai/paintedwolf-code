@@ -21982,6 +21982,10 @@ components:
         running:
           x-go-pointer: true
           $ref: '#/components/schemas/SecurityFullPass'
+        selection_unread_reason:
+          x-go-name: SelectionUnread
+          type: string
+          description: Set while the project's scanner selection can't be read, with the file and its fault. scanners then holds the last selection that was read, which goes on; none are added or retired.
         scanners:
           type: array
           items:
@@ -31481,6 +31485,7 @@ components:
         - blueprint_not_editable
         - blueprint_not_found
         - blueprint_path_taken
+        - blueprint_move_unfinished
         - blueprint_run_active
         - detection_pack_not_removable
         - detection_pack_id_collision
@@ -31754,6 +31759,7 @@ components:
       type: string
       enum:
         - open_ai_providers
+        - show_in_file_manager
         - retry_contribution_frame
         - prompt_retry
         - prompt_keep_going

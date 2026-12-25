@@ -1270,6 +1270,24 @@ func (q *Queries) ReleaseWorkflowWorkers(ctx context.Context, workflowRunID sql.
 	return err
 }
 
+const relocateBlueprintApproval = `-- name: RelocateBlueprintApproval :exec
+UPDATE OR REPLACE blueprint_approvals
+SET path = ?1
+WHERE project_id = ?2 AND path = ?3
+`
+
+type RelocateBlueprintApprovalParams struct {
+	ToPath    string `json:"to_path"`
+	ProjectID string `json:"project_id"`
+	FromPath  string `json:"from_path"`
+}
+
+// An ended grant of an earlier plan at the new path gives way.
+func (q *Queries) RelocateBlueprintApproval(ctx context.Context, arg RelocateBlueprintApprovalParams) error {
+	_, err := q.db.ExecContext(ctx, relocateBlueprintApproval, arg.ToPath, arg.ProjectID, arg.FromPath)
+	return err
+}
+
 const relocateWorkflowRunBlueprintPaths = `-- name: RelocateWorkflowRunBlueprintPaths :many
 UPDATE workflow_runs
 SET blueprint_path = ?1, updated_at = ?2, revision = revision + 1

@@ -46,7 +46,7 @@ func testManager(t *testing.T) (*workflow.RunManager, *store.Repositories, *blue
 	blueprintMgr.Approvals = blueprint.NewApprovalStore(sqlDB, authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(sqlDB)}})
 	mgr := workflow.NewManager(testRunStore(t, sqlDB), sessStore, manifestRegistry, nil)
 	mgr.Blueprints.Scaffold.Store = workflowpersistence.NewSessionScaffoldSQLStore(sqlDB)
-	blueprintMgr.AfterRetarget = mgr.Blueprints.RebindBlueprintPath
+	blueprintMgr.Moves = mgr.Blueprints
 	mgr.Blueprints.Creator = blueprint.WorkflowBlueprintCreator{Manager: blueprintMgr}
 	mgr.Blueprints.Getter = blueprintMgr
 	mgr.Presentation.BlueprintGetter = blueprintMgr
@@ -59,8 +59,8 @@ func registryDepsForTests(mgr *workflow.RunManager, blueprintMgr *blueprint.Mana
 		base.BlueprintGet = func(ctx context.Context, path string) (*api.Blueprint, error) {
 			return blueprintMgr.Get(ctx, testdbseed.DefaultProjectID, path)
 		}
-		base.BlueprintContent = func(_ context.Context, projectDir, relPath string) (string, error) {
-			return workflowblueprintfiles.ReadBlueprintFile(projectDir, relPath)
+		base.BlueprintContent = func(ctx context.Context, projectID, projectDir, relPath string) (string, error) {
+			return workflowblueprintfiles.ReadBlueprintFile(ctx, blueprintMgr, projectID, projectDir, relPath)
 		}
 	}
 	if base.ChildRunStatus == nil && mgr != nil && mgr.Store != nil {
@@ -116,7 +116,7 @@ func testWorkflowManager(t *testing.T) (*workflow.RunManager, string, string, *s
 	runStore := workflowpersistence.New(sqlDB)
 	mgr := workflow.NewManager(runStore, sessStore, manifestRegistry, nil)
 	mgr.Blueprints.Scaffold.Store = workflowpersistence.NewSessionScaffoldSQLStore(sqlDB)
-	blueprintMgr.AfterRetarget = mgr.Blueprints.RebindBlueprintPath
+	blueprintMgr.Moves = mgr.Blueprints
 	mgr.Blueprints.Creator = blueprint.WorkflowBlueprintCreator{Manager: blueprintMgr}
 	mgr.Blueprints.Getter = blueprintMgr
 	mgr.Presentation.BlueprintGetter = blueprintMgr

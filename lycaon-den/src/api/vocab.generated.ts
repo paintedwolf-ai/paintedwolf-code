@@ -559,6 +559,7 @@ export const API_ERROR_CODE = {
   BLUEPRINT_NOT_EDITABLE: "blueprint_not_editable",
   BLUEPRINT_NOT_FOUND: "blueprint_not_found",
   BLUEPRINT_PATH_TAKEN: "blueprint_path_taken",
+  BLUEPRINT_MOVE_UNFINISHED: "blueprint_move_unfinished",
   BLUEPRINT_RUN_ACTIVE: "blueprint_run_active",
   DETECTION_PACK_NOT_REMOVABLE: "detection_pack_not_removable",
   DETECTION_PACK_ID_COLLISION: "detection_pack_id_collision",
@@ -2132,6 +2133,7 @@ export const NAVIGATION_UNAVAILABLE_REASON = {
 
 export const NOTICE_ACTION = {
   OPEN_AI_PROVIDERS: "open_ai_providers",
+  SHOW_IN_FILE_MANAGER: "show_in_file_manager",
   RETRY_CONTRIBUTION_FRAME: "retry_contribution_frame",
   PROMPT_RETRY: "prompt_retry",
   PROMPT_KEEP_GOING: "prompt_keep_going",

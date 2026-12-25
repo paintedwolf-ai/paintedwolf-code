@@ -45,6 +45,25 @@ describe("noticeAction", () => {
     expect(noticeAction(notice())).toBeNull();
   });
 
+  it("shows a project's file where the shell can, and keeps the notice", () => {
+    const run = vi.fn();
+    const showInFileManager = vi.fn((_project: string, path: string) =>
+      path === "here.md" ? { label: "Open in Finder", run } : null);
+    setShellNoticeActionSinks({ showInFileManager });
+    const at = (scope: NoticeScope, revealPath?: string) =>
+      noticeAction({ actions: ["show_in_file_manager"], scope, revealPath });
+
+    const shown = at(projectScope("p1"), "here.md");
+    shown?.run();
+    expect(run).toHaveBeenCalledOnce();
+    expect(shown?.keepNotice).toBe(true);
+    expect(showInFileManager).toHaveBeenLastCalledWith("p1", "here.md");
+
+    expect(at(projectScope("p1"), "elsewhere.md")).toBeNull();
+    expect(at(projectScope("p1"))).toBeNull();
+    expect(at(APP_SCOPE, "here.md")).toBeNull();
+  });
+
   it("offers no action before the shell wires navigation", () => {
     expect(noticeAction(notice("open_ai_providers"))).toBeNull();
   });

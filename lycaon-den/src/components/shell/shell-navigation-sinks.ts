@@ -4,6 +4,9 @@ import { registerComposerAttachmentSink } from "../../chat/composer/add-to-chat.
 import { composerComposeBlockReason } from "../../chat/composer/composer-rules.ts";
 import { setStatusChipNavigationSink } from "../../chat/status/status-navigation-sink.ts";
 import { setShellNoticeActionSinks } from "../../notices/notice-actions.ts";
+import { bindContextAction } from "../context-actions.ts";
+import { absolutePathForBuffer } from "../../files/components/project-files-model.ts";
+import { localPathDestinationLabel, localPathUnavailable, openLocalPath, type LocalPathTarget } from "../../platform/navigation/open-local-path.ts";
 import { closeDiffViewer } from "../../platform/navigation/in-app-diff.ts";
 import { type ProjectContextSection } from "../../settings/settings-nav-model.ts";
 import { catalogWorkflowRun } from "../../workflow/workflow-run-stack.ts";
@@ -55,7 +58,24 @@ export function installShellNavigationSinks({ shell, projects, appStore, openSta
   selectContextSection, showNoProviderBanner }: NavigationSinkDependencies) {
   // Provider nudges and status chips route through this mounted shell.
   createEffect(() => undefined, () => {
-    setShellNoticeActionSinks({ openAIProviders: () => openSettings("providers") });
+    setShellNoticeActionSinks({
+      openAIProviders: () => openSettings("providers"),
+      showInFileManager: (projectId, path) => {
+        const roots = projects.byId(projectId)?.roots ?? [];
+        const root = roots.find((entry) => entry.is_primary) ?? roots[0];
+        if (!root) return null;
+        const target: LocalPathTarget = {
+          absolutePath: absolutePathForBuffer(root.path, path), projectId,
+          projectRoots: roots.map((entry) => entry.path), entryKind: "file",
+        };
+        if (localPathUnavailable(target)) return null;
+        const show = bindContextAction({
+          label: `Open in ${localPathDestinationLabel("file-manager")}`,
+          onSelect: () => openLocalPath(target, "file-manager"),
+        });
+        return { label: show.label, run: () => void show.onSelect() };
+      },
+    });
     setStatusChipNavigationSink((target) => {
       if (target.kind === "project-context") {
         openStageWithPlacement(target.stage, "routed");

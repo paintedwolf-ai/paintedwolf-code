@@ -79,23 +79,6 @@ func (s *ApprovalStore) Revoke(ctx context.Context, projectID, path string) erro
 	return s.endGrant(ctx, projectID, path, grantEndBlueprintDeleted)
 }
 
-// Relocate moves an approval row onto the new convention path.
-func (s *ApprovalStore) Relocate(ctx context.Context, projectID, from, to string) error {
-	if s == nil || s.db == nil {
-		return nil
-	}
-	projectID = strings.TrimSpace(projectID)
-	from = strings.TrimSpace(from)
-	to = strings.TrimSpace(to)
-	if projectID == "" || from == "" || to == "" || from == to {
-		return nil
-	}
-	_, err := s.db.ExecContext(ctx, `
-		UPDATE blueprint_approvals SET path = ? WHERE project_id = ? AND path = ?`,
-		to, projectID, from)
-	return err
-}
-
 // endGrant transitions an in-force approval and seals it into the granting
 // session's chain in the same transaction; only revoked_at / revoked_cause change.
 // The sealing identity is the row's own session_id rather than the nullable

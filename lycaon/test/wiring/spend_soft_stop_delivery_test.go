@@ -219,7 +219,7 @@ func newSpendSoftStopLoopFixture(
 		Projection: promptloop.ProjectionDeps{
 			AppendMessages: repos.Transcript.AppendMessages,
 			UpdateMessage: func(ctx context.Context, sessionID, messageID string, msg api.Message) error {
-				_, uErr := repos.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
+				_, uErr := storetest.ReplaceMessage(ctx, repos.Transcript, sessionID, messageID, msg)
 				return uErr
 			},
 			Streams:                     &spendSoftStopNoopStreams{repos: repos},
