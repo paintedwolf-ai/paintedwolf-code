@@ -2,6 +2,8 @@ package worktrees
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -55,7 +57,10 @@ func (inv *Inventory) EnsureRegisteredCheckout(ctx context.Context, spec RepoSpe
 	if toplevel == "" || !reg.Available || reg.Root == "" || reg.CommonDir == "" {
 		return Checkout{}, false, ErrCheckoutUnavailable
 	}
-	branch, headSHA, detached := gitrepo.ReadCheckoutHead(reg.CommonDir, reg.AdminDir)
+	branch, headSHA, detached, err := gitrepo.ReadCheckoutHead(reg.CommonDir, reg.AdminDir)
+	if err != nil {
+		return Checkout{}, false, unread(err)
+	}
 	nowText := formatTime(inv.now().UTC())
 
 	tx, err := inv.database.BeginTx(ctx, nil)
@@ -126,18 +131,11 @@ func (inv *Inventory) EnsureRegisteredCheckout(ctx context.Context, spec RepoSpe
 
 	newID := uuid.NewString()
 	for _, row := range existing {
-		samePath := canonicalPath(row.WorktreePath) == reg.Root
-		sameAdmin := reg.AdminDir != "" && row.AdminDir != "" && canonicalPath(row.AdminDir) == reg.AdminDir
-		if samePath || sameAdmin {
-			if err := q.RetireSourceWorktree(ctx, db.RetireSourceWorktreeParams{
-				RetiredAt:      nowText,
-				UpdatedAt:      nowText,
-				SupersededByID: newID,
-				ProjectID:      spec.ProjectID,
-				ID:             row.ID,
-			}); err != nil {
-				return Checkout{}, false, err
-			}
+		if canonicalPath(row.WorktreePath) != reg.Root && (row.AdminDir == "" || canonicalPath(row.AdminDir) != reg.AdminDir) {
+			continue
+		}
+		if err := MakeWay(ctx, q, row, reg, newID, nowText); err != nil {
+			return Checkout{}, false, err
 		}
 	}
 
@@ -185,6 +183,41 @@ func (inv *Inventory) EnsureRegisteredCheckout(ctx context.Context, spec RepoSpe
 	return c, true, nil
 }
 
+// MakeWay frees the place of the verified checkout reg from the record that holds
+// it. A checkout that moved keeps its record at its new folder; a record is
+// retired in favor of newID once it is proven that its checkout is gone or
+// another one. While that cannot be read, the answer is ErrCheckoutUnread.
+func MakeWay(ctx context.Context, q *db.Queries, row db.SourceWorktrees, reg gitrepo.RegisteredCheckout, newID, nowText string) error {
+	if row.AdminDir != "" && canonicalPath(row.AdminDir) != reg.AdminDir {
+		root, err := gitrepo.RecordedCheckoutRoot(reg.CommonDir, row.AdminDir, row.WorktreePath)
+		if err != nil && !errors.Is(err, gitrepo.ErrNotRegistered) {
+			return unread(err)
+		}
+		if err == nil && root != reg.Root {
+			moved := gitrepo.InspectListedCheckout(reg.CommonDir, root)
+			if moved.Unread {
+				return unread(gitrepo.ErrRegistrationUnread)
+			}
+			obs := observedCheckout{inspect: moved, entry: git.WorktreeEntry{
+				Branch: row.Branch, HeadSHA: row.HeadSha, Detached: row.Detached != 0,
+				Locked: row.Locked != 0, LockReason: row.LockReason, Prunable: row.Prunable != 0, PruneReason: row.PruneReason,
+			}}
+			if provesMovedContinuity(row, obs, nil) {
+				params := buildUpdateParams(row.ProjectID, row.Toplevel, row, obs)
+				params.UpdatedAt = nowText
+				return q.UpdateSourceWorktreeLive(ctx, params)
+			}
+		}
+	}
+	return q.RetireSourceWorktree(ctx, db.RetireSourceWorktreeParams{
+		RetiredAt:      nowText,
+		UpdatedAt:      nowText,
+		SupersededByID: newID,
+		ProjectID:      row.ProjectID,
+		ID:             row.ID,
+	})
+}
+
 // RecordUsage associates an authorized command or file effect with its verified registered checkout.
 func (inv *Inventory) RecordUsage(ctx context.Context, in UsageInput) (UsageOutcome, error) {
 	projectID := strings.TrimSpace(in.ProjectID)
@@ -206,9 +239,12 @@ func (inv *Inventory) RecordUsage(ctx context.Context, in UsageInput) (UsageOutc
 		return UsageOutcome{}, nil
 	}
 
-	reg, ok := gitrepo.ContainingRegisteredCheckout(targetPath)
-	if !ok {
+	reg, err := gitrepo.ContainingRegisteredCheckout(targetPath)
+	if errors.Is(err, gitrepo.ErrNotRegistered) {
 		return UsageOutcome{}, nil
+	}
+	if err != nil {
+		return UsageOutcome{}, unread(err)
 	}
 
 	spec, matched, err := inv.matchAttachedRepository(ctx, projectID, reg.CommonDir)
@@ -377,9 +413,13 @@ func (inv *Inventory) matchAttachedRepository(ctx context.Context, projectID, co
 		return RepoSpec{}, false, err
 	}
 	commonCanon := canonicalPath(commonDir)
+	var unresolved error
 	for _, root := range roots {
 		repo, ok := gitrepo.Discover(root.Path)
-		if !ok || repo.Root == "" || repo.CommonDir == "" {
+		if !ok || repo.CommonDir == "" {
+			if gitrepo.MayHold(root.Path) {
+				unresolved = unread(fmt.Errorf("the repository at %s does not resolve", root.Path))
+			}
 			continue
 		}
 		if canonicalPath(repo.CommonDir) != commonCanon {
@@ -391,7 +431,7 @@ func (inv *Inventory) matchAttachedRepository(ctx context.Context, projectID, co
 			return RepoSpec{ProjectID: projectID, RepoID: repoID, Toplevel: toplevel}, true, nil
 		}
 	}
-	return RepoSpec{}, false, nil
+	return RepoSpec{}, false, unresolved
 }
 
 func (inv *Inventory) recordWitness(key repoKey, c Checkout) {

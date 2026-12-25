@@ -1,0 +1,9 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+retryable: true
+title: Could not check this worktree
+message: Painted Wolf Code could not read its records of this worktree, so it stopped here.
+suggested_action: Try again. The worktree and its files were left as they are.
+scenarios:
+  - id: default
+    vars: {}

@@ -153,6 +153,24 @@ describe("worktree choice per chat", () => {
     }
   });
 
+  it("keeps every pick when a worktree could not be read, and does not retry without them", async () => {
+    for (const shape of WORKTREE_INVENTORY_SHAPES) {
+      for (const kind of ["read", "write"] as const) {
+        const w = catalogWindow(shape);
+        await w.loadChat("chat-a");
+        w.enterChat("chat-a");
+        const carried = activeProjectWorktreeIds(P);
+        if (!carried) continue;
+        const unread = new LycaonApiError("The worktree could not be read.", 500, "worktree_unreadable");
+        const run = vi.fn(async () => { throw unread; });
+        await expect(recoverPickRefusal(kind, { projectId: P, worktreeIds: carried }, run)).rejects.toBe(unread);
+        expect(run).toHaveBeenCalledTimes(1);
+        flush();
+        expect(activeProjectWorktreeIds(P), shape.name).toEqual(carried);
+      }
+    }
+  });
+
   it("clears every carried pick when the inventory shows no change, and a read retries once without picks", async () => {
     for (const shape of WORKTREE_INVENTORY_SHAPES) {
       const w = catalogWindow(shape);

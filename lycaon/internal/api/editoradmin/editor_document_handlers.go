@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/project/worktrees"
 	"github.com/lycaon/lycaon/internal/projectsource"
 
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -508,10 +507,6 @@ func (s *Handler) writeEditorDocumentError(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	switch {
-	case errors.Is(err, worktrees.ErrCheckoutNotFound):
-		s.responses.Fail(w, wire.ApiErrorCodeWorktreeNotFound, "That checkout is not registered for this repository.")
-	case errors.Is(err, worktrees.ErrCheckoutRetired), errors.Is(err, worktrees.ErrCheckoutUnavailable):
-		s.responses.Fail(w, wire.ApiErrorCodeWorktreeUnavailable, "That checkout is no longer available on disk.")
 	case errors.Is(err, projectsource.ErrSourceBusy):
 		s.responses.Fail(w, wire.ApiErrorCodeSourcePathBusy, "another file operation is using this path")
 	case errors.Is(err, editordoc.ErrInvalidEOL):
@@ -541,7 +536,7 @@ func (s *Handler) writeEditorDocumentError(w http.ResponseWriter, r *http.Reques
 	case errors.Is(err, projectsource.ErrSourceBinary):
 		s.responses.Fail(w, wire.ApiErrorCodeSourceBinary, "only editable text files can be opened as documents")
 	default:
-		s.responses.InternalError(w, r, err)
+		requestscope.FailCheckout(s.responses, w, r, err)
 	}
 }
 

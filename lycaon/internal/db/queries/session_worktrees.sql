@@ -91,5 +91,7 @@ ON CONFLICT(session_id) DO UPDATE SET project_id=excluded.project_id, worktree_i
 -- name: DeleteSessionWorktree :exec
 DELETE FROM session_worktrees WHERE session_id=?;
 
--- name: CountSessionWorktreesByWorktreeID :one
-SELECT COUNT(1) FROM session_worktrees WHERE project_id=? AND worktree_id=?;
+-- name: ListSessionWorktreePaths :many
+SELECT s.session_id, w.worktree_path
+FROM session_worktrees s JOIN source_worktrees w ON w.project_id=s.project_id AND w.id=s.worktree_id
+ORDER BY s.session_id;

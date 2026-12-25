@@ -517,6 +517,7 @@ export const API_ERROR_CODE = {
   WORKTREE_LAND_BLOCKED: "worktree_land_blocked",
   WORKTREE_NOT_FOUND: "worktree_not_found",
   WORKTREE_UNAVAILABLE: "worktree_unavailable",
+  WORKTREE_UNREADABLE: "worktree_unreadable",
   GIT_STATE_CHANGED: "git_state_changed",
   INTERNAL_ERROR: "internal_error",
   INVALID_JSON: "invalid_json",

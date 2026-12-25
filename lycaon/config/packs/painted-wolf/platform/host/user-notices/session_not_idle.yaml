@@ -4,6 +4,7 @@ context_schema:
   optional:
     - actor_session_id
     - blocker
+    - chat_title
     - repo_id
     - worktree_id
 title: >-
@@ -14,7 +15,7 @@ title: >-
   {%- endif %}
 message: >-
   {% if blocker == "bound_elsewhere" -%}
-  Another chat is using this worktree.
+  {% if chat_title %}The chat “{{ chat_title }}” is using this worktree.{% else %}Another chat is using this worktree.{% endif %}
   {%- elif blocker == "active_work" -%}
   Work for this chat or its worktree is still running.
   {%- else -%}
@@ -37,3 +38,7 @@ scenarios:
   - id: bound_elsewhere
     vars:
       blocker: bound_elsewhere
+  - id: bound_elsewhere_named
+    vars:
+      blocker: bound_elsewhere
+      chat_title: Fix the parser

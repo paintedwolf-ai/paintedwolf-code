@@ -38,6 +38,7 @@ func TestWriteCheckoutMutationErrorMappings(t *testing.T) {
 		{err: worktrees.ErrCheckoutNotFound, wantStatus: http.StatusNotFound},
 		{err: worktrees.ErrCheckoutRetired, wantStatus: http.StatusConflict},
 		{err: worktrees.ErrCheckoutUnavailable, wantStatus: http.StatusConflict},
+		{err: worktrees.ErrCheckoutUnread, wantStatus: http.StatusInternalServerError},
 		{err: git.ErrExpectedHeadMismatch, wantStatus: http.StatusConflict},
 	}
 	for _, tc := range cases {

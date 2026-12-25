@@ -1,7 +1,24 @@
 surfaces: [http]
 notification: { tier: non_catastrophic, scope: session }
+context_schema:
+  optional:
+    - blocker
 title: Could not switch branches
 message: >-
+  {% if blocker == "own_worktree" -%}
+  This chat works in its own worktree and stays on that branch.
+  {%- else -%}
   Git could not switch or create the branch. Check for conflicting local changes or a branch already in use by a worktree.
+  {%- endif %}
 suggested_action: >-
-  Commit or stash local changes before retrying. For a worktree chat, return to the project folder before switching branches.
+  {% if blocker == "own_worktree" -%}
+  Return to the project folder before switching branches.
+  {%- else -%}
+  Commit or stash local changes before retrying.
+  {%- endif %}
+scenarios:
+  - id: default
+    vars: {}
+  - id: own_worktree
+    vars:
+      blocker: own_worktree
