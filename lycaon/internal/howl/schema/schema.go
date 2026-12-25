@@ -4,7 +4,6 @@ package schema
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	_ "embed"
 	"fmt"
@@ -30,8 +29,6 @@ var reference = regexp.MustCompile(`\n-- codegen:\S+:(?:start|end)\n`).ReplaceAl
 
 // Reference is executable with stock SQLite on an empty connection.
 func Reference() string { return reference }
-
-func Digest() string { return fmt.Sprintf("%x", sha256.Sum256([]byte(Reference()))) }
 
 // CatalogSchema is the attached schema that holds catalog relations,
 // GraphModule is the virtual table module behind graph relations,

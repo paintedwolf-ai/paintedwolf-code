@@ -68,3 +68,18 @@ func (v ReviewState) IsAnswered() bool {
 func ReviewStateAnsweredValues() []ReviewState {
 	return []ReviewState{ReviewApplied, ReviewPartial, ReviewUnconfirmed, ReviewFailed}
 }
+
+// IsReplacing reports whether the value is in the replacing group: A proposal
+// that got this far replaces an earlier one for the same target.
+func (v ReviewState) IsReplacing() bool {
+	switch v {
+	case ReviewReady, ReviewApplying, ReviewApplied, ReviewPartial, ReviewUnconfirmed:
+		return true
+	}
+	return false
+}
+
+// ReviewStateReplacingValues returns the replacing group in vocab order.
+func ReviewStateReplacingValues() []ReviewState {
+	return []ReviewState{ReviewReady, ReviewApplying, ReviewApplied, ReviewPartial, ReviewUnconfirmed}
+}

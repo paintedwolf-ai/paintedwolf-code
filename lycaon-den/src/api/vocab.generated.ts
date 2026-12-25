@@ -1447,6 +1447,7 @@ export const DATABASE_REVIEW_REASON = {
   BINDING_CHANGED: "binding_changed",
   INCOMPLETE_RECHECK: "incomplete_recheck",
   PREVIEW_TOO_LARGE: "preview_too_large",
+  REVIEWS_FULL: "reviews_full",
   CANNOT_VALIDATE_SOURCE: "cannot_validate_source",
   DESTINATION_SCOPE: "destination_scope",
   DESTINATION_READ_ONLY: "destination_read_only",

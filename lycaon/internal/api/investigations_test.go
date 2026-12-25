@@ -107,7 +107,7 @@ func databaseFixture(t *testing.T) (*workerHistoryTestEnv, string, func(sid, sql
 		in.OperationID = uuid.NewString()
 		in.AdmitWrite = func(context.Context, shell.Write) error { return nil }
 		if gated {
-			in.AdmitWrite = f.WriteGate(entry, nil).Admit
+			in.AdmitWrite = f.WriteGate(entry, nil, nil).Admit
 		}
 		_, err = shell.Run(frozen, in)
 		return out.String(), err

@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -31,6 +32,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // reviewWorld is a chat with one folder, its database and its source history.
@@ -125,7 +127,7 @@ func (w reviewWorld) decide(t *testing.T, around func(workspace.Publish) workspa
 	if len(items) != 1 || items[0].State != workspace.ReviewReady {
 		t.Fatalf("proposals %+v", items)
 	}
-	reviews, err := toolhost.PersonDatabaseReviews(ctx, tc, w.entry, w.revisions, items[0].Intent.SnapshotID)
+	reviews, err := toolhost.PersonDatabaseReviews(tc, w.entry, w.revisions)
 	testutil.FailErr(t, "open the proposal", err)
 	publish := w.revisions.PublishDatabaseChanges(tc, w.entry, func(string, []string) (func(), error) { return func() {}, nil })
 	item := items[0]
@@ -212,7 +214,7 @@ func TestNewerProposalOutlivesARefusedPublication(t *testing.T) {
 			return
 		}
 		first := items[1]
-		reviews, err := toolhost.PersonDatabaseReviews(ctx, tc, w.entry, w.revisions, first.Intent.SnapshotID)
+		reviews, err := toolhost.PersonDatabaseReviews(tc, w.entry, w.revisions)
 		if err != nil {
 			failure = err
 			return
@@ -298,19 +300,31 @@ var reviewProducers = map[relation.ReviewReason]struct {
 		source:  map[string]string{"source.go": callingOften(2600)},
 		request: renaming("Callee", "N"+strings.Repeat("n", 130)), state: workspace.ReviewRefused,
 	},
+	relation.ReasonReviewsFull: {
+		// Each change alone fits. The first one waits for the person.
+		source:  map[string]string{"source.go": callingOften(2100), "second.go": strings.NewReplacer("Caller", "SecondCaller", "Callee", "Second").Replace(callingOften(2100))},
+		request: renaming("Second", "Next"), state: workspace.ReviewRefused,
+		before: func(t *testing.T, w reviewWorld) {
+			if out := w.run(t, renaming("Callee", "First")(t, w)); out.Status != 0 {
+				t.Fatalf("first change %+v refusal=%+v", out, out.Refusal)
+			}
+		},
+	},
 	relation.ReasonCannotValidateSource: {
 		request: renaming("Callee", "Next"), state: workspace.ReviewFailed,
-		// What the chat may read keeps changing while the proposal is made.
+		// Another program edits the file after it was analyzed.
 		before: func(t *testing.T, w reviewWorld) {
-			profile, saved, looked := w.f.defaultProfile, w.saved(t), 0
-			w.f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
-				current := profile
+			drafts, configure, saved := &draftsBesideEdits{workspaceDrafts: newWorkspaceDrafts()}, w.f.Configure, w.saved(t)
+			drafts.looked = func() {
 				if saved(workspace.ReviewPending) {
-					looked++
-					current.ReadGlobs = []string{"**", fmt.Sprintf("other%d/**", looked)}
+					w.write(t, "source.go", reviewedSource+"func Added(){}\n")
 				}
-				return []sandbox.ToolProfile{current}
-			})
+			}
+			w.f.Configure = func(tc *tools.ToolContext) {
+				configure(tc)
+				tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
+				tc.Source.EditorDocuments = drafts
+			}
 		},
 	},
 	relation.ReasonDestinationScope: {
@@ -363,6 +377,18 @@ var reviewProducers = map[relation.ReviewReason]struct {
 			w.reconcile(t, reviews, item)
 		},
 	},
+}
+
+// draftsBesideEdits calls looked whenever the host asks for one file's draft,
+// which it does for each destination of a proposal.
+type draftsBesideEdits struct {
+	*workspaceDrafts
+	looked func()
+}
+
+func (d *draftsBesideEdits) OpenDocument(ctx context.Context, project string, branch sourcebranch.ID, rootID, path string) (tools.EditorDocumentText, bool, error) {
+	d.looked()
+	return d.workspaceDrafts.OpenDocument(ctx, project, branch, rootID, path)
 }
 
 func (w reviewWorld) reconcile(t *testing.T, reviews *workspace.Reviews, item workspace.Review) {
@@ -434,7 +460,7 @@ func TestEveryDatabaseReviewReasonHasARealProducer(t *testing.T) {
 			}
 			w.f.ResetProfile()
 			want := string(producer.state) + "|" + string(reason) + "\n"
-			if got := w.run(t, "SELECT state,reason FROM catalog.edit_plans"); got.Stdout != want {
+			if got := w.run(t, "SELECT state,reason FROM catalog.edit_plans WHERE state<>'ready'"); got.Stdout != want {
 				t.Fatalf("plan %q refusal=%+v, want %q", got.Stdout, got.Refusal, want)
 			}
 		})

@@ -194,7 +194,7 @@ func sessionPrepareReviewDatabase(ctx context.Context, s *conformanceSweep, _ *c
 	if err != nil {
 		return successInputs{}, fmt.Errorf("inspect database for review: %w", err)
 	}
-	_ = frame.WriteGate(entry, nil).Admit(scoped, shell.Write{
+	_ = frame.WriteGate(entry, nil, nil).Admit(scoped, shell.Write{
 		RootID:      entry.Key,
 		SQL:         "DELETE FROM alpha",
 		Digest:      uuid.NewString(),

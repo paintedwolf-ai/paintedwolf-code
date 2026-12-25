@@ -2,16 +2,15 @@ package workspace
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
@@ -21,29 +20,19 @@ import (
 
 const ledgerName = "bindings.sqlite"
 
-// privateDB opens the ledger of a chat that has one; os.ErrNotExist means that
-// the chat has saved nothing yet.
-func privateDB(dir string, mode string) (*sql.DB, error) {
-	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
-		return nil, unreadable("invalid database folder")
+// openLedger opens the saved ledger once no write is unfinished. A folder
+// without one answers fs.ErrNotExist. A caller that writes holds the claim.
+func openLedger(ctx context.Context, dir string, mode string) (*sql.DB, error) {
+	saved, err := savedLedger(ctx, dir, mode != "ro")
+	if err != nil {
+		return nil, err
+	}
+	if !saved {
+		return nil, os.ErrNotExist
 	}
 	uri, err := ledgerURI(filepath.Join(dir, ledgerName), mode)
 	if err != nil {
 		return nil, err
-	}
-	info, err := os.Lstat(dir)
-	if err != nil {
-		return nil, err
-	}
-	if !info.IsDir() {
-		return nil, unreadable("database folder is not a directory")
-	}
-	stored, err := ledgerFile(dir)
-	if err != nil {
-		return nil, err
-	}
-	if stored == nil {
-		return nil, os.ErrNotExist
 	}
 	db, err := sql.Open("sqlite", uri)
 	if err == nil {
@@ -63,7 +52,7 @@ func ledgerURI(path, mode string) (string, error) {
 
 // RestoreDirectory returns an established namespace, or no reservation for an unused folder.
 func RestoreDirectory(ctx context.Context, dir, project, session string) (string, error) {
-	db, err := privateDB(dir, "ro")
+	db, err := openLedger(ctx, dir, "ro")
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
@@ -80,7 +69,14 @@ func RestoreDirectory(ctx context.Context, dir, project, session string) (string
 
 // Directory owns one session's name map and lease count. The map starts in
 // memory. Querying and discovery never allocate a private file or directory.
+//
+// Locks are taken in one order: a database's writer, the project's folder lock
+// (Registry), publishMu, mu, turn. A writer and SQLite's own locks are never
+// waited for: a database or ledger in use answers ErrBusy. So an edit request
+// that holds its database may ask the ledger, and nothing that holds the
+// ledger waits for a database.
 type Directory struct {
+	turn         sync.Mutex // one ledger operation of this engine at a time
 	images       map[string]os.FileInfo
 	writes       writeQueue
 	deciding     sync.Map
@@ -131,9 +127,9 @@ func (d *Directory) open(ctx context.Context) error {
 	if info != nil && !info.IsDir() {
 		return unreadable("database folder is not a directory")
 	}
-	var stored os.FileInfo
+	saved := false
 	if info != nil {
-		if stored, err = ledgerFile(d.dir); err != nil {
+		if err := d.inTurn(ctx, "ro", func() (err error) { saved, err = savedLedger(ctx, d.dir, false); return err }); err != nil {
 			return err
 		}
 	}
@@ -151,25 +147,33 @@ func (d *Directory) open(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if stored != nil {
+	if saved {
 		if err := d.transfer(ctx, db, true); err != nil {
-			return refusedLedger(filepath.Join(d.dir, ledgerName), err)
+			return err
+		}
+		if d.stored, err = os.Lstat(filepath.Join(d.dir, ledgerName)); err != nil {
+			return err
 		}
 	}
-	d.stored = stored
 	d.ledger = l
 	return nil
 }
 
 // Only the spelling ledger is projected in memory. Activation records always
 // come from the authoritative backing store at the time of a managed open.
-func (d *Directory) transfer(ctx context.Context, db *sql.DB, load bool) (result error) {
-	if _, err := ledgerFile(d.dir); err != nil {
-		return err
-	}
+func (d *Directory) transfer(ctx context.Context, db *sql.DB, load bool) error {
 	mode, to, from := "rw", "durable", "main"
 	if load {
 		mode, to, from = "ro", from, to
+	}
+	return d.inTurn(ctx, mode, func() error { return d.copyNames(ctx, db, mode, to, from) })
+}
+
+func (d *Directory) copyNames(ctx context.Context, db *sql.DB, mode, to, from string) (result error) {
+	if saved, err := savedLedger(ctx, d.dir, mode != "ro"); err != nil {
+		return err
+	} else if !saved {
+		return unreadable("missing ledger")
 	}
 	conn, err := db.Conn(ctx)
 	if err != nil {
@@ -252,29 +256,26 @@ func (d *Directory) pin(ctx context.Context, write bool) (func(), error) {
 			// The folder, like the ledger below, can be there although its
 			// creation reports a failure.
 			created := d.create()
-			if info, err := os.Lstat(d.dir); err == nil && info.IsDir() {
+			info, err := os.Lstat(d.dir)
+			if err == nil && info.IsDir() {
 				d.info = info
 			}
-			if created != nil {
-				return nil, Unreadable(created)
+			if created != nil || err != nil {
+				return nil, Unreadable(cmp.Or(created, err))
 			}
 			if d.info == nil {
 				return nil, unreadable("database folder is not a directory")
 			}
 		}
-		free, err := claimWrite(ctx, filepath.Join(d.dir, ledgerName))
-		if err != nil {
-			return nil, err
-		}
-		defer free()
 		if d.stored == nil {
-			created := createLedger(ctx, d.dir)
-			stored, err := ledgerFile(d.dir)
-			if err == nil {
+			created := d.inTurn(ctx, "rw", func() error { return createLedger(ctx, d.dir) })
+			path := filepath.Join(d.dir, ledgerName)
+			stored, err := os.Lstat(path)
+			if err == nil && privateFile(path, stored) {
 				d.stored = stored
 			}
 			if created != nil || err != nil {
-				return nil, Unreadable(errors.Join(created, err))
+				return nil, Unreadable(cmp.Or(created, err))
 			}
 		}
 		if err := d.transfer(ctx, d.ledger.db, false); err != nil {
@@ -332,44 +333,79 @@ func (d *Directory) releaseLocked() {
 	}
 }
 
-// ledgerFile finds the ledger in a chat's folder, or nothing while the chat has
-// saved nothing yet. An empty ledger or a missing ledger beside a database is
-// refused. Recovery and sidecar handling must never be implicit in a read
-// operation.
-func ledgerFile(dir string) (os.FileInfo, error) {
-	path := filepath.Join(dir, ledgerName)
-	for _, sidecar := range enginepaths.SQLiteFiles(path)[1:] {
-		if _, err := os.Lstat(sidecar); !errors.Is(err, os.ErrNotExist) {
-			return nil, refusedLedger(path, err)
+// inTurn runs one operation on the saved ledger. Operations of this engine
+// take turns, so none meets another's journal, and a write waits for a copy.
+func (d *Directory) inTurn(ctx context.Context, mode string, use func() error) error {
+	d.turn.Lock()
+	defer d.turn.Unlock()
+	if mode != "ro" {
+		free, err := claimWrite(ctx, filepath.Join(d.dir, ledgerName))
+		if err != nil {
+			return err
 		}
+		defer free()
 	}
-	info, err := os.Lstat(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, refusedLedger(path, err)
+	return use()
+}
+
+// useLedger opens the saved ledger for one operation.
+func (d *Directory) useLedger(ctx context.Context, mode string, use func(*sql.DB) error) error {
+	return d.inTurn(ctx, mode, func() (err error) {
+		db, err := openLedger(ctx, d.dir, mode)
+		if err != nil {
+			return Unreadable(err)
+		}
+		defer func() { err = errors.Join(err, Unreadable(db.Close())) }()
+		return Unreadable(use(db))
+	})
+}
+
+// savedLedger reports whether a chat's folder holds a ledger, after it settled
+// a write that did not finish. The ledger is created whole before the first
+// database, so an empty one is damage, and beside a database a missing one is
+// a loss. A caller that holds the ledger's claim says so.
+func savedLedger(ctx context.Context, dir string, claimed bool) (bool, error) {
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return false, unreadable("invalid database folder")
 	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return false, err
+	}
+	if !info.IsDir() {
+		return false, unreadable("database folder is not a directory")
+	}
+	path := filepath.Join(dir, ledgerName)
+	settle := settleUnclaimed
+	if claimed {
+		settle = settleJournal
+	}
+	if err := settle(ctx, path); err != nil {
+		return false, err
+	}
+	info, err = os.Lstat(path)
 	if err == nil {
 		if !privateFile(path, info) {
-			return nil, refusedLedger(path, unreadable("ledger is not a private file"))
+			return false, unreadable("ledger is not a private file")
 		}
 		if info.Size() == 0 {
-			return nil, refusedLedger(path, corrupt("empty ledger"))
+			return false, corrupt("empty ledger")
 		}
-		return info, nil
+		return true, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return false, err
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, refusedLedger(path, err)
+		return false, err
 	}
 	for _, entry := range entries {
-		if entry.Name() != ledgerName && filepath.Ext(entry.Name()) == ".sqlite" {
-			return nil, refusedLedger(path, nil)
+		if filepath.Ext(entry.Name()) == ".sqlite" {
+			return false, unreadable("missing ledger")
 		}
 	}
-	return nil, nil
-}
-
-func refusedLedger(path string, cause error) error {
-	return errors.Join(fmt.Errorf("%w: %s", ErrUnavailable, path), cause)
+	return false, nil
 }
 
 // createLedger publishes an empty ledger in one step, so that the file is
@@ -391,10 +427,11 @@ func createLedger(ctx context.Context, dir string) error {
 		Location: fseffect.Location{Root: dir, Rel: ledgerName},
 		Source:   bytes.NewReader(content), Mode: 0o600,
 		BeforeCommit: func(fseffect.Target, fseffect.Result) error {
-			if stored, err := ledgerFile(dir); err != nil || stored != nil {
-				return errors.Join(ErrUnavailable, err)
+			saved, err := savedLedger(ctx, dir, true)
+			if err == nil && saved {
+				err = unreadable("database folder was replaced")
 			}
-			return nil
+			return err
 		},
 	})
 	return err

@@ -25,6 +25,9 @@ const (
 	ReasonIncompleteRecheck ReviewReason = "incomplete_recheck"
 	// ReasonPreviewTooLarge is a proposal with more places than a review can show.
 	ReasonPreviewTooLarge ReviewReason = "preview_too_large"
+	// ReasonReviewsFull is a proposal without room beside the ones a person has
+	// yet to decide.
+	ReasonReviewsFull ReviewReason = "reviews_full"
 	// ReasonCannotValidateSource is a source that changed or stopped answering
 	// while the proposal was made.
 	ReasonCannotValidateSource ReviewReason = "cannot_validate_source"
@@ -55,6 +58,7 @@ var allReviewReasonValues = []ReviewReason{
 	ReasonBindingChanged,
 	ReasonIncompleteRecheck,
 	ReasonPreviewTooLarge,
+	ReasonReviewsFull,
 	ReasonCannotValidateSource,
 	ReasonDestinationScope,
 	ReasonDestinationReadOnly,
@@ -71,7 +75,8 @@ func AllReviewReasonValues() []ReviewReason {
 }
 
 // IsUndecided reports whether the value is in the undecided group: It does not
-// show what the source holds, so a saved proposal stays open.
+// show what the source holds, so a proposal that is ready stays open. A
+// request that meets it before it has a proposal is refused.
 func (v ReviewReason) IsUndecided() bool {
 	switch v {
 	case ReasonIncompleteInventory, ReasonIncompleteSource, ReasonIncompleteRecheck, ReasonDestinationScope, ReasonDestinationReadOnly, ReasonDestinationTooLarge, ReasonDestinationUnavailable:

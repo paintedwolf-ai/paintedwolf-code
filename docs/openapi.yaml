@@ -25825,6 +25825,7 @@ components:
         - binding_changed
         - incomplete_recheck
         - preview_too_large
+        - reviews_full
         - cannot_validate_source
         - destination_scope
         - destination_read_only

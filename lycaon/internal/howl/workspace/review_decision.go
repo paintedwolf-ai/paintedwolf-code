@@ -11,20 +11,20 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
-// List is a read-only operation. Proposals from a different recipient or
-// authority are not observable, even if the same root still exists.
+// List is a read-only operation. Proposals from a different recipient are not
+// observable, even if the same root still exists.
 func (r *Reviews) List(ctx context.Context) ([]Review, error) {
 	r.Close()
 	var items []Review
 	err := r.access(ctx, false, func(tx *sql.Tx) error {
-		_, size, _, err := reviewUsage(ctx, tx, "")
-		if err != nil {
+		var use reviewUse
+		if err := use.scan(tx.QueryRowContext(ctx, countUse, r.entry.Key)); err != nil {
 			return err
 		}
-		if err := r.reserve(ctx, size); err != nil {
+		if err := r.reserve(ctx, use.bytes); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, "SELECT plan,state,payload FROM reviews WHERE owner=? AND authority=? ORDER BY rowid DESC", r.entry.Key, r.entry.root.Authority)
+		rows, err := tx.QueryContext(ctx, "SELECT plan,state,payload FROM reviews WHERE owner=? ORDER BY rowid DESC", r.entry.Key)
 		if err != nil {
 			return err
 		}
@@ -117,8 +117,9 @@ func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, pub
 		if !item.State.Offers(ActionCancel) {
 			return Review{}, ErrStale
 		}
+		from := item.State
 		item.State = ReviewCanceled
-		return r.save(ctx, item, ReviewReady)
+		return r.save(ctx, item, from)
 	}
 	if slices.Contains(ReviewStateAnsweredValues(), item.State) {
 		return item, nil

@@ -165,7 +165,7 @@ func TestDatabaseListKeepsAnApprovalWhosePeerCannotBeRead(t *testing.T) {
 	}
 	target, peer := entries["target"], entries["peer"]
 	write := shell.Write{RootID: target.Key, SQL: "DELETE FROM kept", Digest: "delete", Generation: generations["target"], Objects: []string{"kept"}, Effects: map[string]schema.WriteEffect{"kept": schema.EffectDeleteAll}, Peers: map[string]int64{peer.Key: generations["peer"]}, Destructive: true}
-	if err := f.WriteGate(target, nil).Admit(ctx, write); err == nil {
+	if err := f.WriteGate(target, nil, nil).Admit(ctx, write); err == nil {
 		t.Fatal("a destructive write passed without a person")
 	}
 	list := func() wire.SessionDatabases {

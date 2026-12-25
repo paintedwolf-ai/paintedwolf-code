@@ -1365,6 +1365,7 @@
         "recovery",
         "stale",
         "review_required",
+        "reviews_full",
         "review_denied",
         "admission",
         "incomplete_selection",
@@ -1401,6 +1402,7 @@
           "attach_refused",
           "missing",
           "stale",
+          "reviews_full",
           "review_denied",
           "admission",
           "incomplete_selection"
@@ -1418,6 +1420,7 @@
           "unknown_object",
           "attach_refused",
           "review_required",
+          "reviews_full",
           "review_denied",
           "admission",
           "incomplete_selection",
@@ -1474,6 +1477,9 @@
           "authorize",
           "decline"
         ],
+        "pending": [
+          "cancel"
+        ],
         "ready": [
           "inspect",
           "apply",
@@ -1502,6 +1508,7 @@
         "binding_changed",
         "incomplete_recheck",
         "preview_too_large",
+        "reviews_full",
         "cannot_validate_source",
         "destination_scope",
         "destination_read_only",
@@ -1544,6 +1551,13 @@
           "partial",
           "unconfirmed",
           "failed"
+        ],
+        "replacing": [
+          "ready",
+          "applying",
+          "applied",
+          "partial",
+          "unconfirmed"
         ]
       }
     },
@@ -1584,6 +1598,11 @@
           "update_all",
           "update_filtered",
           "update"
+        ],
+        "naming": [
+          "create_table",
+          "create_view",
+          "create_index"
         ]
       }
     },

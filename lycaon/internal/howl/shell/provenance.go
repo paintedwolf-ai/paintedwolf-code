@@ -142,7 +142,7 @@ func (s *workspaceStore) viewEvidence(ctx context.Context, db, name string, deps
 	text := "SELECT * FROM " + quote(db) + "." + quote(name) + " LIMIT 0"
 	plan, err := s.policy.Compile(ctx, s.c, text, []string{"SELECT"})
 	if err != nil {
-		return err
+		return prepareError(nil, err)
 	}
 	if db == "main" && s.tracing != nil {
 		used := map[string]bool{}
@@ -155,7 +155,7 @@ func (s *workspaceStore) viewEvidence(ctx context.Context, db, name string, deps
 	}
 	for o := range plan.Reads {
 		if o.DB == schema.CatalogSchema {
-			return errors.New("catalog view denied")
+			return fail(Admission, "catalog view denied")
 		}
 		for alias := range s.policy.Schemas {
 			if alias == schema.CatalogSchema || o.DB != "" && o.DB != alias {
@@ -169,6 +169,36 @@ func (s *workspaceStore) viewEvidence(ctx context.Context, db, name string, deps
 		}
 	}
 	return s.authorize(ctx, deps)
+}
+
+// maxObjectName bounds the name of an object when it is made or renamed.
+const maxObjectName = 1024
+
+func checkNewName(name string) error {
+	if len(name) > maxObjectName {
+		return fail(BudgetExceeded, "object name too long")
+	}
+	return nil
+}
+
+// checkNewNames refuses a statement before it makes a name over the limit.
+// Objects that already have one can still be read, changed and dropped.
+func checkNewNames(p *admit.Plan) error {
+	if !p.DDL {
+		return nil
+	}
+	if _, to, ok := renamedTable(p.Tokens); ok {
+		return checkNewName(to)
+	}
+	for o := range p.Writes {
+		if !p.Effect(o, nil).IsNaming() {
+			continue
+		}
+		if err := checkNewName(o.Name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *workspaceStore) userObjects(ctx context.Context, db string) (result map[string]string, err error) {

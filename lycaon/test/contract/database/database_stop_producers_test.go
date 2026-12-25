@@ -28,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -165,6 +166,21 @@ var databaseStopProducers = map[shell.ErrorKind]struct {
 	shell.UnknownObject:  {script: `sqlite3 "$db/root.db" 'SELECT i FROM absent'`},
 	shell.AttachRefused:  {script: `sqlite3 "$db/root.db" "ATTACH './other.db' AS other"`},
 	shell.ReviewRequired: {script: `sqlite3 "$db/root.db" 'DELETE FROM kept'`},
+	// Two waiting changes have as many places as one database keeps for review.
+	shell.ReviewsFull: {script: `sqlite3 "$db/root.db" "` + strings.NewReplacer("OLD", "Caller", "NEW", "Next").Replace(renameRequest) + `"`, before: func(t *testing.T, w databaseWorld) {
+		for _, name := range []string{"First", "Second"} {
+			text := strings.NewReplacer("Caller", name+"Caller", "Callee", name).Replace(callingOften(2047))
+			testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(w.f.Dir, name+".go"), []byte(text), 0600))
+		}
+		testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(w.f.Dir, "source.go"), []byte("package src\nfunc Caller(){}\n"), 0600))
+		repochangetest.Touch(t, w.f.Dir)
+		for _, name := range []string{"First", "Second"} {
+			request := strings.NewReplacer("OLD", name, "NEW", "Changed"+name).Replace(renameRequest)
+			if out := callComposedProgram(t, w.f, `sqlite3 "$db/root.db" "`+request+`"`); out.Status != 0 {
+				t.Fatalf("%s: %+v refusal=%+v", name, out, out.Refusal)
+			}
+		}
+	}},
 	// A review shows at most 64 tables. One deletion here reaches 65.
 	shell.ReviewDenied: {script: `sqlite3 "$db/root.db" 'BEGIN; CREATE TABLE owner(id INTEGER PRIMARY KEY); ` + ownedTables(64) + `COMMIT; INSERT INTO owner VALUES(1); DELETE FROM owner'`},
 	shell.Admission:    {script: `sqlite3 "$db/root.db" 'DELETE FROM calls'`},

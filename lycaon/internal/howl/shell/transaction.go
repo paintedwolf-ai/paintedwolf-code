@@ -16,8 +16,15 @@ type transaction struct {
 	deps     proof
 	marks    []mark
 	outer    bool
+	// saved is how tables were committed before this transaction added to
+	// them. covered are the tables it made or already copied for an undo.
+	// Both are replaced, never changed, so a mark can keep them.
+	saved   map[string]*committed
+	covered map[string]bool
 }
 type mark struct {
+	saved    map[string]*committed
+	covered  map[string]bool
 	affected int64
 	output   int
 	name     string
@@ -111,6 +118,10 @@ func (s *session) admitWrite(ctx context.Context, p *admit.Plan, deps proof, own
 		if err := s.store.checkpoint(ctx, w); err != nil {
 			return err
 		}
+	} else if !own {
+		if err := s.store.remember(ctx, p, w); err != nil {
+			return err
+		}
 	}
 	if p.Intent == "" {
 		s.store.tx.mark(deps)
@@ -143,7 +154,7 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	if err != nil {
 		return err
 	}
-	commit := Commit{AffectedKnown: true, Affected: s.store.tx.affected, inputs: inputs, Ordinal: len(s.result.Commits) + 1, OperationID: s.store.in.OperationID, Generation: current + 1, Partial: s.store.tx.deps.incomplete()}
+	commit := Commit{Affected: s.store.tx.affected, inputs: inputs, Ordinal: len(s.result.Commits) + 1, OperationID: s.store.in.OperationID, Generation: current + 1, Partial: s.store.tx.deps.incomplete()}
 	r, err := s.store.c.ExecContext(ctx, "UPDATE howl_owner SET generation=generation+1 WHERE generation=?", current)
 	if err != nil {
 		return err
@@ -155,10 +166,7 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	if n != 1 {
 		return fail(Stale, "stale generation")
 	}
-	if _, err := s.store.c.ExecContext(ctx, "INSERT INTO howl_commits VALUES(?,?,?,?,?,?)", commit.OperationID, commit.Ordinal, commit.Generation, commit.Partial, s.store.in.Binding, commit.inputs); err != nil {
-		return err
-	}
-	if _, err := s.store.c.ExecContext(ctx, "INSERT INTO main.howl_affected VALUES(?,?)", commit.Generation, commit.Affected); err != nil {
+	if _, err := s.store.c.ExecContext(ctx, "INSERT INTO howl_commits VALUES(?,?,?,?,?,?,?)", commit.OperationID, commit.Ordinal, commit.Generation, commit.Partial, s.store.in.Binding, commit.inputs, commit.Affected); err != nil {
 		return err
 	}
 	ids := s.store.tx.deps.roots(s.store.leases["main"].RootID)
@@ -238,12 +246,13 @@ func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
 		}
 		saved := proof{}
 		saved.merge(tx.deps)
-		tx.marks = append(tx.marks, mark{affected: tx.affected, name: p.Savepoint, dirty: tx.dirty, deps: saved, output: len(s.pending)})
+		tx.marks = append(tx.marks, mark{saved: tx.saved, covered: tx.covered, affected: tx.affected, name: p.Savepoint, dirty: tx.dirty, deps: saved, output: len(s.pending)})
 	case "SAVEPOINT ROLLBACK":
 		m := tx.marks[index]
 		tx.affected = m.affected
 		s.discard(m.output)
 		tx.dirty = m.dirty
+		tx.saved, tx.covered = m.saved, m.covered
 		tx.deps = proof{}
 		tx.deps.merge(m.deps)
 		tx.marks = tx.marks[:index+1]
@@ -286,11 +295,7 @@ func (s *workspaceStore) priorCommits(ctx context.Context) ([]Commit, error) {
 	if s.in.OperationID == "" {
 		return nil, nil
 	}
-	count := "NULL"
-	if s.catalog == catalogVersion {
-		count = "(SELECT rows FROM main.howl_affected AS a WHERE a.generation=c.generation)"
-	}
-	rows, err := s.c.QueryContext(ctx, "SELECT ordinal,generation,partial,binding,inputs,"+count+" FROM main.howl_commits AS c WHERE operation=? ORDER BY ordinal", s.in.OperationID)
+	rows, err := s.c.QueryContext(ctx, "SELECT ordinal,generation,partial,binding,inputs,affected FROM main.howl_commits WHERE operation=? ORDER BY ordinal", s.in.OperationID)
 	if err != nil {
 		return nil, err
 	}
@@ -300,13 +305,8 @@ func (s *workspaceStore) priorCommits(ctx context.Context) ([]Commit, error) {
 	for rows.Next() {
 		c := Commit{OperationID: s.in.OperationID}
 		var binding string
-		var affected *int64
-		if err := rows.Scan(&c.Ordinal, &c.Generation, &c.Partial, &binding, &c.inputs, &affected); err != nil {
+		if err := rows.Scan(&c.Ordinal, &c.Generation, &c.Partial, &binding, &c.inputs, &c.Affected); err != nil {
 			return nil, err
-		}
-		if affected != nil {
-			c.Affected = *affected
-			c.AffectedKnown = true
 		}
 		if binding != s.in.Binding {
 			return nil, classify(Stale, ErrOperationConflict)

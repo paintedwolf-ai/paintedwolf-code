@@ -10,6 +10,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -144,7 +145,7 @@ func TestFailedCreationDoesNotOutlastItsCause(t *testing.T) {
 			})
 			t.Cleanup(func() { testutil.FailErr(t, "close", d.Close()) })
 			testutil.FailErr(t, "capture", openChat(t, d))
-			if err := saveIn(t.Context(), d); !errors.Is(err, ErrUnavailable) {
+			if err := saveIn(t.Context(), d); !errors.Is(err, ErrUnreadable) {
 				t.Fatalf("save while the cause lasts: %v", err)
 			}
 			if _, err := os.Lstat(dir); err == nil {
@@ -159,9 +160,9 @@ func TestFailedCreationDoesNotOutlastItsCause(t *testing.T) {
 }
 
 // A process can end at any moment while a chat's first file is created. What is
-// then on disk is no file, or the unfinished copy beside it. The chat starts
-// anew from each. An empty ledger or one that is lost or unreadable beside
-// saved work is refused, and the refusal names it.
+// then on disk is no file, or the unfinished copy beside it, and the chat starts
+// anew from each. Any other ledger that holds nothing usable is refused, because
+// it had content once.
 func TestRestartAfterUnfinishedCreation(t *testing.T) {
 	whole := filepath.Join(t.TempDir(), "whole")
 	testutil.FailErr(t, "chat folder", os.Mkdir(whole, 0o700))
@@ -171,20 +172,20 @@ func TestRestartAfterUnfinishedCreation(t *testing.T) {
 	unfinished := "." + ledgerName + ".0123456789abcdef.tmp"
 	for name, tc := range map[string]struct {
 		files   map[string][]byte
-		refused bool
+		refused shell.ErrorKind
 	}{
-		"folder only":               {nil, false},
-		"empty copy":                {map[string][]byte{unfinished: {}}, false},
-		"part of the copy":          {map[string][]byte{unfinished: content[:len(content)/2]}, false},
-		"whole copy, not published": {map[string][]byte{unfinished: content}, false},
-		"published":                 {map[string][]byte{ledgerName: content}, false},
-		"empty file":                {map[string][]byte{ledgerName: {}}, true},
-		"empty file and a copy":     {map[string][]byte{ledgerName: {}, unfinished: content}, true},
-		"empty beside a database":   {map[string][]byte{ledgerName: {}, "a.sqlite": content}, true},
-		"missing beside a database": {map[string][]byte{"a.sqlite": content}, true},
-		"empty with a journal":      {map[string][]byte{ledgerName: {}, ledgerName + "-journal": {1}}, true},
-		"no database":               {map[string][]byte{ledgerName: []byte("not a database")}, true},
-		"cut off":                   {map[string][]byte{ledgerName: content[:len(content)/2]}, true},
+		"folder only":               {nil, ""},
+		"empty copy":                {map[string][]byte{unfinished: {}}, ""},
+		"part of the copy":          {map[string][]byte{unfinished: content[:len(content)/2]}, ""},
+		"whole copy, not published": {map[string][]byte{unfinished: content}, ""},
+		"published":                 {map[string][]byte{ledgerName: content}, ""},
+		"empty file":                {map[string][]byte{ledgerName: {}}, shell.Recovery},
+		"empty file and a copy":     {map[string][]byte{ledgerName: {}, unfinished: content}, shell.Recovery},
+		"empty beside a database":   {map[string][]byte{ledgerName: {}, "a.sqlite": content}, shell.Recovery},
+		"missing beside a database": {map[string][]byte{"a.sqlite": content}, shell.Unreadable},
+		"empty with a journal":      {map[string][]byte{ledgerName: {}, ledgerName + "-journal": {1}}, shell.Recovery},
+		"no database":               {map[string][]byte{ledgerName: []byte("not a database")}, shell.Unreadable},
+		"cut off":                   {map[string][]byte{ledgerName: content[:len(content)/2]}, shell.Unreadable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "private")
@@ -195,9 +196,9 @@ func TestRestartAfterUnfinishedCreation(t *testing.T) {
 			d := NewDirectory(dir, nil)
 			t.Cleanup(func() { testutil.FailErr(t, "close", d.Close()) })
 			err := openChat(t, d)
-			if tc.refused {
-				if !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), ledgerName) {
-					t.Fatalf("refusal = %v, want one that names the file", err)
+			if tc.refused != "" {
+				if shell.Kind(err) != tc.refused {
+					t.Fatalf("%q refusal = %v, want %q", shell.Kind(err), err, tc.refused)
 				}
 				return
 			}

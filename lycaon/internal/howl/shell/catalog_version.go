@@ -3,45 +3,43 @@ package shell
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 )
 
-// Version 0 is the exact original private layout. Version 1 adds a parallel
-// receipt table. The prior catalog and receipts are retained in place, so
-// migration never copies a user table or rewrites a historical receipt.
-// An absent affected count means unknown, never a failed conditional claim.
+// catalogVersion names the layout of a saved database. It advances with an
+// upgrade step once a release has written it.
 const catalogVersion = 1
-const affectedSchema = "CREATE TABLE howl_affected(generation INTEGER PRIMARY KEY,rows INTEGER NOT NULL CHECK(rows>=0))"
 
-func (s *workspaceStore) catalogVersion(ctx context.Context, alias string) (int, error) {
+func (s *workspaceStore) checkVersion(ctx context.Context, alias string) error {
 	var version int
 	err := s.c.QueryRowContext(ctx, "PRAGMA "+quote(alias)+".user_version").Scan(&version)
 	if err != nil {
-		return 0, err
-	}
-	if version < 0 || version > catalogVersion {
-		return 0, fail(Recovery, "unsupported workspace catalog version")
-	}
-	return version, nil
-}
-
-// Validate every previous declaration and reservation before starting DDL.
-// Recheck the previous generation under the writer. The rollback journal
-// retains the prior header and catalog until the entire validated upgrade
-// publishes. Reader opens and secondary databases never trigger upgrades.
-func (s *workspaceStore) openCatalog(ctx context.Context) error {
-	v, err := s.catalogVersion(ctx, "main")
-	if err != nil {
 		return err
 	}
+	if version != catalogVersion {
+		return fail(Recovery, "unsupported workspace catalog version")
+	}
+	return nil
+}
+
+func (s *workspaceStore) stampVersion(ctx context.Context, alias string) error {
+	_, err := s.c.ExecContext(ctx, fmt.Sprintf("PRAGMA %s.user_version=%d", quote(alias), catalogVersion))
+	return err
+}
+
+// openCatalog checks the layout of the main database and brings the relations
+// and views the host declares there up to date. Readers and attached databases
+// leave them as they are.
+func (s *workspaceStore) openCatalog(ctx context.Context) error {
 	if err := s.validateSchema(ctx, "main"); err != nil {
 		return err
 	}
-	s.catalog = v
-	if s.policy.ReadOnly || v == catalogVersion {
+	if s.policy.ReadOnly {
 		return nil
+	}
+	if current, err := s.derivedCurrent(ctx); err != nil || current {
+		return err
 	}
 	if err := s.acquireWriter(ctx); err != nil {
 		return err
@@ -49,20 +47,11 @@ func (s *workspaceStore) openCatalog(ctx context.Context) error {
 	if err := sqlconn.Change(ctx, s.c, "BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
+	// Another connection may have written before the lock was taken.
 	if err := s.pin(ctx); err != nil {
 		return err
 	}
-	if err := s.validateSchema(ctx, "main"); err != nil {
-		return err
-	}
-	current, err := s.catalogVersion(ctx, "main")
-	if err != nil {
-		return err
-	}
-	if current != v {
-		return fail(Stale, "changed catalog")
-	}
-	if err := s.installCurrent(ctx, "main"); err != nil {
+	if err := s.refreshDerived(ctx); err != nil {
 		return err
 	}
 	if err := s.validateSchema(ctx, "main"); err != nil {
@@ -73,16 +62,6 @@ func (s *workspaceStore) openCatalog(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	s.catalog = catalogVersion
 	s.releaseWriter()
 	return nil
-}
-
-func (s *workspaceStore) installCurrent(ctx context.Context, alias string) error {
-	ddl := strings.Replace(affectedSchema, "CREATE TABLE ", "CREATE TABLE "+quote(alias)+".", 1)
-	if _, err := s.c.ExecContext(ctx, ddl); err != nil {
-		return err
-	}
-	_, err := s.c.ExecContext(ctx, fmt.Sprintf("PRAGMA %s.user_version=%d", quote(alias), catalogVersion))
-	return err
 }

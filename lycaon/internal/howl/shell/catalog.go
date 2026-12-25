@@ -31,23 +31,19 @@ func (s *workspaceStore) refresh(ctx context.Context, visible proof) error {
 		if err := rows.Scan(&name, &kind, &gen); err != nil {
 			return err
 		}
-		deps, err := s.objects(ctx, "main", name)
+		var live proof
+		var evaluated bool
+		if kind == "view" {
+			live, evaluated = s.evaluated[admit.Fold(name)]
+		}
+		deps, shown, err := s.listed(ctx, "main", kind, name, live)
 		if err != nil {
-			if kind == "view" && omitted(err) {
-				continue
-			}
 			return err
 		}
-		live, evaluated := s.evaluated[admit.Fold(name)]
-		if kind == "view" && evaluated {
-			deps.merge(live)
+		if !shown {
+			continue
 		}
 		sources := deps.ordered()
-		if err := s.authorize(ctx, deps); omitted(err) {
-			continue
-		} else if err != nil {
-			return err
-		}
 		// Reading status does not inherit the partial status it describes.
 		for _, src := range deps {
 			visible.add(Source{Root: src.Root, Relation: "workspace"})
@@ -82,10 +78,33 @@ func (s *workspaceStore) refresh(ctx context.Context, visible proof) error {
 	return rows.Err()
 }
 
+// listed returns the evidence of one object for a listing, with what a live
+// view read. An object the caller cannot use is not shown. A failure to find
+// that out fails the listing.
+func (s *workspaceStore) listed(ctx context.Context, db, kind, name string, live proof) (deps proof, shown bool, err error) {
+	deps, err = s.objects(ctx, db, name)
+	if err != nil {
+		if kind == "view" && omitted(err) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	if len(live) != 0 {
+		deps.merge(live)
+	}
+	if err := s.authorize(ctx, deps); omitted(err) {
+		return nil, false, nil
+	} else if err != nil {
+		return nil, false, err
+	}
+	return deps, true, nil
+}
+
 // omitted reports an object the caller cannot use, which a listing leaves
 // out. A failure to find that out is never a shorter listing.
 func omitted(err error) bool {
-	return err != nil && !Kind(err).IsUndecided()
+	kind := Kind(err)
+	return kind != "" && kind != Execution && !kind.IsUndecided()
 }
 
 func (s *session) dot(ctx context.Context, line string) error {
@@ -151,17 +170,12 @@ func (s *session) list(ctx context.Context, cmd, pattern string) error {
 			if allowed, _ := s.store.policy.MayRead(db, table); !allowed {
 				continue
 			}
-			deps, err := s.store.objects(ctx, db, table)
+			deps, shown, err := s.store.listed(ctx, db, kind, table, nil)
 			if err != nil {
-				if kind == "view" && omitted(err) {
-					continue
-				}
 				return err
 			}
-			if err := s.store.authorize(ctx, deps); omitted(err) {
+			if !shown {
 				continue
-			} else if err != nil {
-				return err
 			}
 			combined.merge(deps)
 			if db != "main" && db != "temp" {

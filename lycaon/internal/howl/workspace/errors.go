@@ -24,6 +24,9 @@ var (
 	ErrNoReceipt = shell.Classify(shell.Missing, errors.New("operation has no committed receipt"))
 	// ErrBusy reports a database another operation holds for now.
 	ErrBusy = shell.Classify(shell.Busy, errors.New("database in use"))
+	// ErrReviewsFull reports that a database has no room for another change to
+	// review until a person decides one.
+	ErrReviewsFull = shell.Classify(shell.ReviewsFull, errors.New("too many undecided changes"))
 	// ErrMoving is the ErrBusy of a root whose folder is being moved.
 	ErrMoving = fmt.Errorf("%w: root is being moved", ErrBusy)
 	// ErrUnreadable reports that the host could not read what it needed. It

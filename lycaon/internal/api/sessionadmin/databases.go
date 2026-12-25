@@ -357,7 +357,7 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 	tc.Identity.ToolCallID = origin.ToolCallID
 	tc.Invocation.ToolName = "command"
 	revisions := native.ExecutionRevisions{Boundary: s.Sessions.Workspace.DatabaseReviewBoundary(), Memory: budget.Memory}
-	reviews, err := toolhost.PersonDatabaseReviews(ctx, tc, entry, revisions, stored.Intent.SnapshotID)
+	reviews, err := toolhost.PersonDatabaseReviews(tc, entry, revisions)
 	if err != nil {
 		return out, err
 	}

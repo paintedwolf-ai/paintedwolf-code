@@ -56,6 +56,7 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 		in.Stderr = io.Discard
 	}
 	defer func() {
+		result.DamagedRequests = s.store.damaged
 		result, err = finalizeRunResult(in.Stderr, result, err)
 	}()
 	defer func() {
@@ -68,8 +69,8 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 	if err := s.checkDelivery(ctx); err != nil {
 		return s.result, errors.Join(err, pending)
 	}
-	if pending != nil {
-		return s.result, pending
+	if ctx.Err() != nil {
+		return s.result, ctx.Err()
 	}
 	s.opts = opts
 	s.bindings = map[string]any{}
@@ -236,6 +237,9 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	if s.reader != nil && deps.incomplete() {
 		return ErrPartial
 	}
+	if err := checkNewNames(p); err != nil {
+		return err
+	}
 	if err := s.transact(ctx, func(own bool) error {
 		if err := s.admitWrite(ctx, p, deps, own); err != nil {
 			return err
@@ -394,7 +398,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 	delivery := rowDelivery{emit: func(b []byte, mappings []toolcontract.StreamSourceMapping) error {
 		return s.emit(ctx, deps, b, mappings)
 	}}
-	out, err := s.opts.render(ctx, rows, maxOutput-s.bytes, maxRows-s.delivered, &delivery, &credit)
+	out, err := s.opts.render(ctx, rows, s.output.room(), maxRows-s.delivered, &delivery, &credit)
 	// Stream all completed rows, including a final partial batch or JSON
 	// terminator. A failed write is never retried by flush.
 	if streamErr := errors.Join(err, delivery.flush()); streamErr != nil {
@@ -426,7 +430,7 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte, mappings []too
 	if len(b) == 0 {
 		return nil
 	}
-	if len(b) > maxOutput-s.bytes {
+	if len(b) > s.output.room() {
 		return fail(BudgetExceeded, "delivery limit exceeded")
 	}
 	if s.store.tx.dirty {
@@ -446,9 +450,9 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte, mappings []too
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	chunkBase := int64(s.bytes)
+	chunkBase := int64(s.output.delivered)
 	n, err := s.store.in.Stdout.Write(admitted)
-	s.bytes += n
+	s.output.delivered += n
 	if err == nil && n != len(b) {
 		return io.ErrShortWrite
 	}
@@ -459,7 +463,7 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte, mappings []too
 		for _, m := range mappings {
 			m.OutputStartByte += chunkBase
 			m.OutputEndByte += chunkBase
-			if m.OutputStartByte >= 0 && m.OutputEndByte > m.OutputStartByte && m.OutputEndByte <= int64(s.bytes) {
+			if m.OutputStartByte >= 0 && m.OutputEndByte > m.OutputStartByte && m.OutputEndByte <= int64(s.output.delivered) {
 				_ = recorder.RecordSourceMapping(m)
 			}
 		}

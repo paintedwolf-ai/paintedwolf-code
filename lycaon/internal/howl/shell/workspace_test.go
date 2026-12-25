@@ -136,6 +136,21 @@ func TestDamagedWorkspace(t *testing.T) {
 	}
 }
 
+// A file that is no database is damage whether it is opened or attached.
+func TestDamagedImageIsDamageWhenAttached(t *testing.T) {
+	h := routeHost(t)
+	path := filepath.Join(h.dir, h.roots[peerPath]+" space.db")
+	testutil.FailErr(t, "damage", os.WriteFile(path, bytes.Repeat([]byte("damaged "), 1024), 0600))
+	for name, args := range map[string][]string{
+		"opened":   {peerPath, "SELECT * FROM facts"},
+		"attached": {mainPath, "ATTACH '" + peerPath + "' AS peer; SELECT * FROM peer.facts"},
+	} {
+		if _, err := Run(t.Context(), Invocation{Args: args, Broker: h, Budget: h, OperationID: name}); Kind(err) != Recovery {
+			t.Errorf("%s: %s (%v)", name, Kind(err), errors.Unwrap(err))
+		}
+	}
+}
+
 type forceReadOnly struct{ *testHost }
 
 func (h forceReadOnly) Open(ctx context.Context, op string, requested bool) (*Lease, error) {

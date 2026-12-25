@@ -21,7 +21,7 @@ fix: >-
 instead: ''
 x-paintedwolf-reasons:
   fact: paintedwolf.database_reason
-  values: [read_only, unsupported, syntax, unknown_object, attach_refused, review_required, review_denied, admission, incomplete_selection, execution, busy, source_changed, interrupted, budget_exceeded] # codegen:DatabaseErrorKind.stopped
+  values: [read_only, unsupported, syntax, unknown_object, attach_refused, review_required, reviews_full, review_denied, admission, incomplete_selection, execution, busy, source_changed, interrupted, budget_exceeded] # codegen:DatabaseErrorKind.stopped
   words:
     read_only:
       cause: The invocation was read-only and could not save changes.
@@ -41,6 +41,9 @@ x-paintedwolf-reasons:
     review_required:
       cause: The change lacked approval. Removing or replacing saved rows requires a person to authorize one exact retry in Database reviews.
       fix: Report that the change waits for that decision.
+    reviews_full:
+      cause: This database has no room for another change to review until a person decides an earlier one. The change was not saved.
+      fix: Tell the person which change is waiting, and that deciding an earlier one in Database reviews makes room. Do not repeat the request before that.
     review_denied:
       cause: Saving changes was not allowed for this invocation.
       fix: Report the failed step and any confirmed effects.
@@ -261,6 +264,15 @@ x-paintedwolf-scenarios:
       database_limited_files: 3
       database_limited_prefix: true
       database_reason: budget_exceeded
+  - id: reviews-full
+    vars:
+      tool: command
+      database_reason: reviews_full
+      database_line: 1
+      database_text: '`INSERT INTO rename_requests SELECT snapshot_id, id, ''load'' FROM picked`'
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
   - id: busy
     vars:
       tool: command

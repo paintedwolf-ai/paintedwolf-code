@@ -146,7 +146,7 @@ func (d *Directory) publish(ctx context.Context, key string, n int64, commit fun
 	if n <= 0 || n > shell.RootBytes || n > SessionBytes-u.total+u.files[key] {
 		return shell.ErrQuota
 	}
-	if err := privateSidecars(filepath.Join(d.dir, key+".sqlite"), false); err != nil {
+	if _, err := sidecars(filepath.Join(d.dir, key+".sqlite")); err != nil {
 		return err
 	}
 	if err := commit(); err != nil {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -38,9 +39,13 @@ func reviewFixture(t *testing.T) (*registry, string, *workspace.Directory, *work
 	}
 	return r, dir, d, f, key
 }
+func enqueue(ctx context.Context, reviews *workspace.Reviews, in relation.Intent) error {
+	return reviews.Enqueue(ctx, []relation.Intent{in})[in.PlanID]
+}
+
 func submitIntent(t *testing.T, ctx context.Context, reviews *workspace.Reviews, in relation.Intent) workspace.Review {
 	t.Helper()
-	if err := reviews.Enqueue(ctx, in); err != nil {
+	if err := enqueue(ctx, reviews, in); err != nil {
 		testutil.FailErr(t, "enqueue", err)
 	}
 	list, err := reviews.List(ctx)
@@ -80,11 +85,11 @@ func TestReviewedIntentDisposition(t *testing.T) {
 	} {
 		changed := first.Intent
 		change(&changed.Origin)
-		if err := reviews.Enqueue(ctx, changed); err == nil || calls != 1 {
+		if err := enqueue(ctx, reviews, changed); err == nil || calls != 1 {
 			t.Fatal("accepted reattribution", changed.Origin, err)
 		}
 	}
-	if err := reviews.Enqueue(ctx, first.Intent); err != nil || calls != 1 {
+	if err := enqueue(ctx, reviews, first.Intent); err != nil || calls != 1 {
 		t.Fatal("replayed intent", err, calls)
 	}
 	second := submit("Z")
@@ -199,6 +204,7 @@ func TestReviewedIntentDisposition(t *testing.T) {
 		}
 	}
 	defer d.Close()
+	before := proposalStates(t, reviews)
 	r.Roots[0].Authority = "new"
 	if _, err := reviews.List(ctx); err == nil {
 		t.Fatal("stale list")
@@ -206,9 +212,8 @@ func TestReviewedIntentDisposition(t *testing.T) {
 	f, err = d.Capture(ctx, r, r.Scope)
 	testutil.FailErr(t, "capture", err)
 	reviews, _ = f.Reviews(key, reviewBudget{}, proposal)
-	list, err := reviews.List(ctx)
-	if err != nil || len(list) != 0 {
-		t.Fatal("visible after authority change", list, err)
+	if after := proposalStates(t, reviews); len(before) == 0 || !maps.Equal(before, after) {
+		t.Fatalf("proposals %v became %v with the caller's authority", before, after)
 	}
 }
 
@@ -441,7 +446,9 @@ func TestContradictoryLedgerIsDamage(t *testing.T) {
 		"state of an SQL command": execute(`UPDATE reviews SET state='authorized',payload=CAST(replace(payload,'"State":"ready"','"State":"authorized"') AS BLOB)`),
 		"reason without an end":   execute(`UPDATE reviews SET payload=CAST(replace(payload,'"State":"ready","Reason":""','"State":"ready","Reason":"source_changed"') AS BLOB)`),
 		"reason of another state": execute(`UPDATE reviews SET state='failed',payload=CAST(replace(payload,'"State":"ready","Reason":""','"State":"failed","Reason":"unsafe_rename"') AS BLOB)`),
-		"no content":              func(t *testing.T, dir string) { testutil.FailErr(t, "empty ledger", os.Truncate(ledger(dir), 0)) },
+		"no content": func(t *testing.T, dir string) {
+			testutil.FailErr(t, "empty ledger", os.Truncate(ledger(dir), 0))
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()

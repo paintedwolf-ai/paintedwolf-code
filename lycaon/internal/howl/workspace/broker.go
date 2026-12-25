@@ -197,9 +197,7 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 		}
 	}
 	path := filepath.Join(b.frame.area.directory.dir, key+".sqlite")
-	mode := "rw"
 	if l.ReadOnly {
-		mode = "ro"
 		if !b.frame.area.directory.persisted() {
 			if _, err := os.Lstat(path); err == nil {
 				return nil, corrupt("database without a ledger")
@@ -211,17 +209,24 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 			return func() {}, nil
 		}
 	}
-	db, err := privateDB(b.frame.area.directory.dir, mode)
+	d := b.frame.area.directory
+	known, ready := true, false
+	err := d.useLedger(ctx, "ro", func(db *sql.DB) error {
+		err := db.QueryRowContext(ctx, "SELECT ready FROM activations WHERE owner=?", key).Scan(&ready)
+		if errors.Is(err, sql.ErrNoRows) {
+			known, err = false, nil
+		}
+		return err
+	})
 	if err != nil {
-		return nil, Unreadable(err)
+		return nil, err
 	}
-	defer func() { _ = db.Close() }()
-	var ready bool
-	err = db.QueryRowContext(ctx, "SELECT ready FROM activations WHERE owner=?", key).Scan(&ready)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, Unreadable(err)
+	if known && !ready && l.ReadOnly {
+		// Nothing was saved before the database was recorded as ready.
+		l.Memory, l.New = true, true
+		return func() {}, nil
 	}
-	if err := b.frame.area.directory.sidecars(key, l.ReadOnly); err != nil {
+	if err := d.settleImage(ctx, key); err != nil {
 		return nil, err
 	}
 	info, statErr := os.Lstat(path)
@@ -229,26 +234,22 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 	if !missing && statErr != nil {
 		return nil, Unreadable(statErr)
 	}
-	if !missing && (!info.Mode().IsRegular() || info.Size() == 0 && (ready || l.ReadOnly)) {
+	if !missing && (!info.Mode().IsRegular() || info.Size() == 0 && ready) {
 		return nil, corrupt("empty database")
 	}
-	if err != nil {
+	if !known {
 		if !missing {
 			return nil, corrupt("database without an activation record")
 		}
 		if l.ReadOnly {
-			l.Memory = true
-			l.New = true
+			l.Memory, l.New = true, true
 			return func() {}, nil
 		}
-		free, err := claimWrite(ctx, filepath.Join(b.frame.area.directory.dir, ledgerName))
-		if err != nil {
+		if err := d.useLedger(ctx, "rw", func(db *sql.DB) error {
+			_, err := db.ExecContext(ctx, "INSERT INTO activations VALUES(?,0)", key)
+			return err
+		}); err != nil {
 			return nil, err
-		}
-		_, err = db.ExecContext(ctx, "INSERT INTO activations VALUES(?,0)", key)
-		free()
-		if err != nil {
-			return nil, Unreadable(err)
 		}
 	}
 	l.Path = path
@@ -262,10 +263,6 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 			return nil, corrupt("missing database")
 		}
 		return func() {}, nil
-	}
-	if l.ReadOnly {
-		// Another lease is still creating this database.
-		return nil, ErrBusy
 	}
 	if _, busy := initializing.LoadOrStore(path, true); busy {
 		return nil, ErrBusy
@@ -283,26 +280,18 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 			if err := b.frame.area.directory.observeImage(key, info); err != nil {
 				return err
 			}
-			free, err := claimWrite(ctx, filepath.Join(b.frame.area.directory.dir, ledgerName))
-			if err != nil {
-				return err
-			}
-			defer free()
-			db, err := privateDB(b.frame.area.directory.dir, "rw")
-			if err != nil {
-				return Unreadable(err)
-			}
-			defer func() { _ = db.Close() }()
-			result, err := db.ExecContext(ctx, "UPDATE activations SET ready=1 WHERE owner=?", key)
-			if err != nil {
-				return Unreadable(err)
-			}
-			if n, err := result.RowsAffected(); err != nil {
-				return Unreadable(err)
-			} else if n != 1 {
-				return corrupt("missing activation record")
-			}
-			return nil
+			return d.useLedger(ctx, "rw", func(db *sql.DB) error {
+				result, err := db.ExecContext(ctx, "UPDATE activations SET ready=1 WHERE owner=?", key)
+				if err != nil {
+					return err
+				}
+				if n, err := result.RowsAffected(); err != nil {
+					return err
+				} else if n != 1 {
+					return corrupt("missing activation record")
+				}
+				return nil
+			})
 		})
 	}
 	return func() { initializing.Delete(path) }, nil

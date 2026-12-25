@@ -95,9 +95,6 @@ func (s *workspaceStore) inspect(ctx context.Context, out *Metadata, names *[]st
 		}
 		deps.merge(src)
 		if names != nil && kind == "table" {
-			if len(*names) >= 256 || len(name) > 1024 {
-				return fail(BudgetExceeded, "table inventory")
-			}
 			*names = append(*names, name)
 		}
 	}

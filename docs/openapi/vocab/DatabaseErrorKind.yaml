@@ -40,6 +40,9 @@ values:
   - id: review_required
     comment: is a change that waits for a person's decision.
     groups: [stopped]
+  - id: reviews_full
+    comment: is a change without room for its review until a person decides an earlier one.
+    groups: [stopped, request]
   - id: review_denied
     comment: is a change this invocation may not make, with nothing for a person to decide.
     groups: [stopped, request]

@@ -994,13 +994,13 @@ export function isCoverageDispositionObligation(value: string | undefined): bool
   return isCoverageDisposition(value) && (COVERAGE_DISPOSITION_GROUPS[value] as readonly CoverageDispositionGroup[]).includes("obligation");
 }
 
-export type DatabaseReviewActionGroup = "awaiting_approval" | "ready" | "unsettled";
+export type DatabaseReviewActionGroup = "awaiting_approval" | "pending" | "ready" | "unsettled";
 
 /** The groups each DatabaseReviewAction value belongs to. */
 export const DATABASE_REVIEW_ACTION_GROUPS = {
   inspect: ["ready"],
   apply: ["ready"],
-  cancel: ["ready"],
+  cancel: ["pending", "ready"],
   reconcile: ["unsettled"],
   authorize: ["awaiting_approval"],
   decline: ["awaiting_approval"],
@@ -1016,6 +1016,13 @@ export function isDatabaseReviewAction(value: string | undefined): value is Data
  */
 export function isDatabaseReviewActionAwaitingApproval(value: string | undefined): boolean {
   return isDatabaseReviewAction(value) && (DATABASE_REVIEW_ACTION_GROUPS[value] as readonly DatabaseReviewActionGroup[]).includes("awaiting_approval");
+}
+
+/**
+ * pending: A person can do it with a request that has no proposal yet.
+ */
+export function isDatabaseReviewActionPending(value: string | undefined): boolean {
+  return isDatabaseReviewAction(value) && (DATABASE_REVIEW_ACTION_GROUPS[value] as readonly DatabaseReviewActionGroup[]).includes("pending");
 }
 
 /**
@@ -1045,6 +1052,7 @@ export const DATABASE_REVIEW_REASON_GROUPS = {
   binding_changed: [],
   incomplete_recheck: ["undecided"],
   preview_too_large: [],
+  reviews_full: [],
   cannot_validate_source: [],
   destination_scope: ["undecided"],
   destination_read_only: ["undecided"],
@@ -1061,25 +1069,26 @@ export function isDatabaseReviewReason(value: string | undefined): value is Data
 }
 
 /**
- * undecided: It does not show what the source holds, so a saved proposal stays
- * open.
+ * undecided: It does not show what the source holds, so a proposal that is
+ * ready stays open. A request that meets it before it has a proposal is
+ * refused.
  */
 export function isDatabaseReviewReasonUndecided(value: string | undefined): boolean {
   return isDatabaseReviewReason(value) && (DATABASE_REVIEW_REASON_GROUPS[value] as readonly DatabaseReviewReasonGroup[]).includes("undecided");
 }
 
-export type DatabaseReviewStateGroup = "answered";
+export type DatabaseReviewStateGroup = "answered" | "replacing";
 
 /** The groups each DatabaseReviewState value belongs to. */
 export const DATABASE_REVIEW_STATE_GROUPS = {
   pending: [],
-  ready: [],
+  ready: ["replacing"],
   refused: [],
   canceled: [],
-  applying: [],
-  applied: ["answered"],
-  partial: ["answered"],
-  unconfirmed: ["answered"],
+  applying: ["replacing"],
+  applied: ["replacing", "answered"],
+  partial: ["replacing", "answered"],
+  unconfirmed: ["replacing", "answered"],
   failed: ["answered"],
   awaiting_approval: [],
   authorized: [],
@@ -1099,7 +1108,15 @@ export function isDatabaseReviewStateAnswered(value: string | undefined): boolea
   return isDatabaseReviewState(value) && (DATABASE_REVIEW_STATE_GROUPS[value] as readonly DatabaseReviewStateGroup[]).includes("answered");
 }
 
-export type DatabaseWriteEffectGroup = "destructive";
+/**
+ * replacing: A proposal that got this far replaces an earlier one for the same
+ * target.
+ */
+export function isDatabaseReviewStateReplacing(value: string | undefined): boolean {
+  return isDatabaseReviewState(value) && (DATABASE_REVIEW_STATE_GROUPS[value] as readonly DatabaseReviewStateGroup[]).includes("replacing");
+}
+
+export type DatabaseWriteEffectGroup = "destructive" | "naming";
 
 /** The groups each DatabaseWriteEffect value belongs to. */
 export const DATABASE_WRITE_EFFECT_GROUPS = {
@@ -1108,9 +1125,9 @@ export const DATABASE_WRITE_EFFECT_GROUPS = {
   drop_index: [],
   drop_column: ["destructive"],
   alter_table: [],
-  create_table: [],
-  create_view: [],
-  create_index: [],
+  create_table: ["naming"],
+  create_view: ["naming"],
+  create_index: ["naming"],
   insert_or_update: ["destructive"],
   replace: ["destructive"],
   delete_or_update: ["destructive"],
@@ -1135,6 +1152,13 @@ export function isDatabaseWriteEffect(value: string | undefined): value is Datab
  */
 export function isDatabaseWriteEffectDestructive(value: string | undefined): boolean {
   return isDatabaseWriteEffect(value) && (DATABASE_WRITE_EFFECT_GROUPS[value] as readonly DatabaseWriteEffectGroup[]).includes("destructive");
+}
+
+/**
+ * naming: It gives a new object the name it is made with.
+ */
+export function isDatabaseWriteEffectNaming(value: string | undefined): boolean {
+  return isDatabaseWriteEffect(value) && (DATABASE_WRITE_EFFECT_GROUPS[value] as readonly DatabaseWriteEffectGroup[]).includes("naming");
 }
 
 export type DraftStatusGroup = "discarded" | "open" | "settled";

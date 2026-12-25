@@ -36,6 +36,7 @@ export const databaseReviewReasonCopy: Record<DatabaseReviewReason, string> = {
   binding_changed: "Other code would mean something else after the change.",
   incomplete_recheck: "The changed source could not be analyzed in full.",
   preview_too_large: "The change is too large to review.",
+  reviews_full: "Too many other changes were waiting for a decision.",
   cannot_validate_source: "The source changed or could not be read while the proposal was made.",
   destination_scope: "This chat may not change one of the files.",
   destination_read_only: "One of the files is read-only.",
@@ -50,6 +51,7 @@ export const databaseReviewReasonCopy: Record<DatabaseReviewReason, string> = {
 export function databaseReviewNextStep({ state, allowed_actions: actions }: Pick<DatabasePlan, "state" | "allowed_actions">): string {
   if (actions.includes("apply")) return "Review the changes, then apply them.";
   if (actions.includes("reconcile")) return "Check file history to see which files changed.";
+  if (state === "pending") return "The chat prepares it the next time it uses this database and may save.";
   if (state === "refused" || state === "partial" || state === "failed" || actions.includes("cancel")) return "Ask the chat for a new proposal.";
   return "";
 }

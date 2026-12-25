@@ -26,18 +26,17 @@ func (m *Service) BindDatabases(ctx context.Context, folders *scratch.Folders, b
 	if err := r.RestoreDatabaseSessions(ctx); err != nil {
 		return err
 	}
-	err := folders.BindDatabases(ctx, func(id, name, dir string) error {
-		sess, err := m.store.Get(ctx, id)
-		if err != nil {
-			return err
-		}
-		if sess == nil || sess.ProjectID == "" {
+	err := folders.BindDatabases(ctx, func(_, name, dir string) error {
+		// The registry has just read every chat's project. Reading a whole chat
+		// here would let one damaged record keep the engine from starting.
+		projectID, ok := r.DatabaseProject(name)
+		if !ok {
 			return nil
 		}
 		// A failure stays with this chat, and its next request reads again.
 		m.databaseViews.unread.Store(name, struct{}{})
-		_ = m.databaseViews.restore(ctx, r, sess.ProjectID, name, dir)
-		return nil
+		_ = m.databaseViews.restore(ctx, r, projectID, name, dir)
+		return ctx.Err()
 	}, func(name string) (func(bool) error, error) {
 		return m.databaseViews.clear(context.WithoutCancel(ctx), name, r)
 	})
@@ -196,7 +195,7 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 				roots[root.ID] = info
 			}
 			readonly := !writable || active.mode == api.SessionModeAsk || active.status == api.WorkerStatusComplete
-			return fmt.Sprintf("%q/%q/%q/%q", now.ID, path, active.mode, current.Posture), info != nil, readonly, unread
+			return fmt.Sprintf("%q/%q", now.ID, path), info != nil, readonly, unread
 		}, nil
 	})
 	if err := m.databaseViews.restore(ctx, r, sess.ProjectID, name, dir); err != nil {

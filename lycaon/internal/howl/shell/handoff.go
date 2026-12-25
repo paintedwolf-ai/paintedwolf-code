@@ -71,7 +71,7 @@ func CopyInvestigation(ctx context.Context, from, to Invocation, h Handoff) (out
 		if target == "" {
 			target = name
 		}
-		if source.store.policy.Reserved(target) || strings.ContainsRune(target, 0) || len(target) > 1024 {
+		if source.store.policy.Reserved(target) || strings.ContainsRune(target, 0) || checkNewName(target) != nil {
 			return fail(Admission, "invalid destination")
 		}
 		projected := proof{}
@@ -124,7 +124,7 @@ func CopyInvestigation(ctx context.Context, from, to Invocation, h Handoff) (out
 					return e
 				}
 				if target == name {
-					return dest.restoreImage(ctx, source.store.c, imageManifest{Table: name}, projected)
+					return dest.restoreTable(ctx, source.store.c, name, projected)
 				}
 				plan, e := createTable(ctx, dest.store.c, target, dest.store.policy, renamed)
 				if e == nil {

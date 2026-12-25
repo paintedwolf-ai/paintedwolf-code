@@ -9754,7 +9754,7 @@ export interface components {
          * @description Why a source proposal came to nothing, or to less than it proposed.
          * @enum {string}
          */
-        DatabaseReviewReason: "stale_snapshot" | "incomplete_inventory" | "incomplete_source" | "unsafe_rename" | "unsafe_retarget" | "result_too_large" | "binding_changed" | "incomplete_recheck" | "preview_too_large" | "cannot_validate_source" | "destination_scope" | "destination_read_only" | "destination_too_large" | "destination_unavailable" | "source_changed" | "no_publication" | "inspect_source_ledger";
+        DatabaseReviewReason: "stale_snapshot" | "incomplete_inventory" | "incomplete_source" | "unsafe_rename" | "unsafe_retarget" | "result_too_large" | "binding_changed" | "incomplete_recheck" | "preview_too_large" | "reviews_full" | "cannot_validate_source" | "destination_scope" | "destination_read_only" | "destination_too_large" | "destination_unavailable" | "source_changed" | "no_publication" | "inspect_source_ledger";
         /**
          * @description How far a proposal has come.
          * @enum {string}

@@ -8,11 +8,11 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/celldigest"
 )
 
-// The last stored column preserves the original rowid when it was
-// addressable. ORDER BY uses the independent preimage insertion order.
+// The copy's row id is the original one when that was addressable, and the
+// copying order otherwise. The caller lifted the column limit for it.
 func (s *workspaceStore) preimageDigest(ctx context.Context, name, descriptor string, columns int, expected int64) (string, error) {
 	// #nosec G202 -- backupName uses a fixed prefix and a hex digest.
-	rows, err := s.c.QueryContext(ctx, "SELECT * FROM main."+backupName(name)+" ORDER BY rowid")
+	rows, err := s.c.QueryContext(ctx, "SELECT rowid,* FROM main."+backupName(name)+" ORDER BY rowid")
 	if err != nil {
 		return "", err
 	}
@@ -21,7 +21,7 @@ func (s *workspaceStore) preimageDigest(ctx context.Context, name, descriptor st
 	if err != nil {
 		return "", err
 	}
-	if len(cols) != columns {
+	if len(cols) != columns+1 {
 		return "", fail(Recovery, "checkpoint width mismatch")
 	}
 	d := celldigest.Stream{Hash: sha256.New()}
