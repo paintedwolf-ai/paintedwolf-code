@@ -171,7 +171,7 @@ class MemoryAdmissionTests(unittest.TestCase):
         self.assertEqual(cleared["admission_state"], "admissible")
 
     def test_external_memory_pressure_attributable_rss_and_missing_counters(self):
-        # External memory use on 30 GiB host (reserve 4.5 GiB): 10 GiB available blocks 10 GiB lint:full
+        # External memory use on 30 GiB host (reserve 4.5 GiB): 10 GiB available blocks 11 GiB lint:full
         # temporarily (NOT permanently unschedulable), and allows it once pressure clears.
         cand = {"ticket": "q1", "name": "lint:full", "state": "queued", "workers": 5,
                 "locks": ["lint"], "shared_locks": [], "order": 1}
@@ -314,7 +314,7 @@ class MemoryAdmissionTests(unittest.TestCase):
                          "locks": ["lint"], "shared_locks": [], "order": 1}
             cand = {"ticket": "new-1", "name": "arch-lint:changes", "state": "queued", "workers": 3,
                     "locks": ["go"], "shared_locks": ["go"], "order": 2}
-            # legacy lint:full (10 GiB seed) + arch-lint (12 GiB) = 22 GiB > 20.4 GiB budget on 24 GiB host.
+            # legacy lint:full (11 GiB seed) + arch-lint (12 GiB) = 23 GiB > 20.4 GiB budget on 24 GiB host.
             dec_legacy = decide_operation(cand, [legacy_ok, cand], capacity_limit=12,
                                           memory=_mem(24, 22, rss={"leg-1": 2048}), dedicated=False)
             self.assertEqual(dec_legacy["admission_state"], "blocked")

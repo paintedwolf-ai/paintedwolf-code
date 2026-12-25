@@ -3,7 +3,7 @@
 Memory sources of truth:
 - Physical RAM and enclosing cgroup limit (never swap): `host_memory_mib()`.
 - System reserve: `max(2 GiB, ceil(15% of total))` via `system_reserve_mib()`.
-- Seed operation memory floors: `SEED_MEMORY_FLOORS_MIB` (`12 GiB` arch-lint, `10 GiB` lint:full).
+- Seed operation memory floors: `SEED_MEMORY_FLOORS_MIB` (`12 GiB` arch-lint, `11 GiB` lint:full).
 - Per-operation charge: `operation_memory_charge()` = `max(2 GiB * workers, floor, observed p95 * 1.25)`.
 - Live attributable resident usage: `attribute_running_rss()` over each operation's process tree.
 """
