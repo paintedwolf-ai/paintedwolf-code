@@ -87,10 +87,6 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	if err != nil {
 		return nil, err
 	}
-	task.HeartbeatAt, err = db.TimePtrFromNull(r.HeartbeatAt)
-	if err != nil {
-		return nil, err
-	}
 	task.LeaseExpiresAt, err = db.TimePtrFromNull(r.LeaseExpiresAt)
 	if err != nil {
 		return nil, err
