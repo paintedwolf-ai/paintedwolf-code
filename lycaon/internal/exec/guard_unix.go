@@ -109,8 +109,8 @@ type unixGuard struct {
 	// snapshotErr says why the last listing of the session is missing.
 	snapshotErr error
 	served      int
-	// terminated marks a tree that was asked to exit; release then sweeps
-	// whatever outlived the leader.
+	// terminated marks a tree that was asked to exit, by a stop or because its
+	// command has ended; release then sweeps whatever outlived the leader.
 	terminated bool
 	// awaitingLaunch holds termination until a supervised command reports its
 	// launch: before the supervisor installs its handlers a signal kills it,
@@ -215,6 +215,9 @@ func (g *unixGuard) wait(cmd *exec.Cmd) error {
 	exited := cmd.Process != nil && g.ops.awaitExit(cmd.Process.Pid)
 	g.mu.Lock()
 	g.snapshotMembersLocked()
+	if exited {
+		g.askRestLocked(cmd)
+	}
 	if exited && g.terminated && !g.supervised && g.leader.PID > 0 {
 		g.finishSessionLocked(true)
 	}
@@ -235,8 +238,27 @@ func (g *unixGuard) wait(cmd *exec.Cmd) error {
 	g.reaped = true
 	g.settledCount = ended
 	g.launchLeft = stopErr
+	if !exited {
+		g.askRestLocked(cmd) // release waits for them and ends them
+	}
 	g.notifyStateLocked()
 	return waitErr
+}
+
+// askRestLocked asks the programs that a command left to exit, once the command
+// has ended by itself. They have the time that a stop gives, as under a supervisor.
+func (g *unixGuard) askRestLocked(cmd *exec.Cmd) {
+	if g.terminated || g.supervised || g.leader.PID <= 0 || launchMark(cmd) != "" {
+		return // the end of a sandboxed launch is found by its mark
+	}
+	if len(g.snapshot) == 0 && g.snapshotErr == nil {
+		return
+	}
+	g.terminated = true
+	for _, inc := range g.snapshot {
+		_ = g.ops.signalProcess(inc, syscall.SIGTERM)
+	}
+	g.timers.kill = g.ops.afterFunc(TerminateGrace, func() { g.kill(cmd) })
 }
 
 // finishSessionLocked gives a terminated session whose leader has exited the

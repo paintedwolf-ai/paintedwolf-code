@@ -13,11 +13,7 @@ import (
 // returns how many processes that were, what it could not end, and the wait's own
 // error.
 func waitWithLaunchMark(cmd *exec.Cmd) (ended int, stopErr, waitErr error) {
-	value, ok := preparedLifecycles.Load(cmd)
-	if !ok {
-		return 0, nil, cmd.Wait()
-	}
-	mark := value.(*preparedLifecycle).launchMark.Path()
+	mark := launchMark(cmd)
 	if mark == "" || cmd.Process == nil {
 		return 0, nil, cmd.Wait()
 	}
@@ -30,6 +26,14 @@ func waitWithLaunchMark(cmd *exec.Cmd) (ended int, stopErr, waitErr error) {
 	// Release inherited output descriptors before native Wait starts draining.
 	ended, stopErr = defaultReaperOps().endMarked(mark)
 	return ended, stopErr, cmd.Wait()
+}
+
+// launchMark is the sandbox mark that cmd was launched with, if any.
+func launchMark(cmd *exec.Cmd) string {
+	if value, ok := preparedLifecycles.Load(cmd); ok {
+		return value.(*preparedLifecycle).launchMark.Path()
+	}
+	return ""
 }
 
 // endMarked ends what runs under mark, within the time any end has.
