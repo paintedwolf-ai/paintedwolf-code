@@ -503,3 +503,49 @@ func TestMkdirAllCountsOnlyObservedCreations(t *testing.T) {
 		t.Fatalf("existing directories counted as effects: %d", count)
 	}
 }
+
+func TestCreateExclusivePublishesWholeOrReturnsExist(t *testing.T) {
+	root := t.TempDir()
+	loc := fseffect.Location{Root: root, Rel: "leases/lease-checkpoint-000001.json"}
+	res, err := fseffect.CreateExclusive(fseffect.ReplaceRequest{
+		Location: loc,
+		Source:   bytes.NewReader([]byte(`{"id":"1"}`)),
+		Mode:     0o600,
+		DirMode:  0o755,
+	})
+	testutil.FailErr(t, "CreateExclusive first write", err)
+	if res.Publication != fseffect.PublicationDurable {
+		t.Fatalf("Publication = %v, want PublicationDurable", res.Publication)
+	}
+	got, err := os.ReadFile(filepath.Join(root, "leases", "lease-checkpoint-000001.json"))
+	testutil.FailErr(t, "read created file", err)
+	if string(got) != `{"id":"1"}` {
+		t.Fatalf("content = %q, want %q", got, `{"id":"1"}`)
+	}
+
+	_, err = fseffect.CreateExclusive(fseffect.ReplaceRequest{
+		Location: loc,
+		Source:   bytes.NewReader([]byte(`{"id":"overwrite"}`)),
+		Mode:     0o600,
+		DirMode:  0o755,
+	})
+	if !errors.Is(err, os.ErrExist) {
+		t.Fatalf("CreateExclusive on existing file err = %v, want os.ErrExist", err)
+	}
+	gotAfter, err := os.ReadFile(filepath.Join(root, "leases", "lease-checkpoint-000001.json"))
+	testutil.FailErr(t, "read existing file after collision", err)
+	if string(gotAfter) != `{"id":"1"}` {
+		t.Fatalf("existing file overwritten: %q", gotAfter)
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "leases"))
+	testutil.FailErr(t, "readdir leases", err)
+	if len(entries) != 1 {
+		t.Fatalf("unexpected leftover entries after collision: %d", len(entries))
+	}
+	if !fseffect.IsStagingTempName(".lease-checkpoint-000001.json.0123456789abcdef01234567.tmp") {
+		t.Fatal("expected valid staging temp name to match")
+	}
+	if fseffect.IsStagingTempName("lease-checkpoint-000001.json") {
+		t.Fatal("expected final lease filename not to match staging temp name")
+	}
+}

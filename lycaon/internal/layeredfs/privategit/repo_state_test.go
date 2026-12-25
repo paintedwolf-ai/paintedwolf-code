@@ -808,15 +808,16 @@ func TestExclusiveLeaseCreationPreservesExistingRecordWhenStartupListingFails(t 
 	store2, err := NewRetainedObjectStoreContext(ctx, storeRoot)
 	testutil.FailErr(t, "open store2 with unreadable leasesDir", err)
 
+	// Restore directory readability after startup failed to list it; store2 still
+	// has nextLease == 0, so CreateExclusive must advance past existing lease1.
+	testutil.FailErr(t, "restore leasesDir 0755", os.Chmod(leasesDir, 0o755))
+
 	lease2, err := store2.RetainForCheckpoint("cp-new", []string{oidB})
 	testutil.FailErr(t, "retain cp-new", err)
 	if lease2 == lease1 {
 		t.Fatalf("new lease %q collided with existing lease %q", lease2, lease1)
 	}
 
-	// Restore directory readability and verify lease1 is byte-for-byte intact
-	// and GC on a clean reopen keeps oidA.
-	testutil.FailErr(t, "restore leasesDir 0755", os.Chmod(leasesDir, 0o755))
 	lease1After, err := os.ReadFile(lease1Path)
 	testutil.FailErr(t, "read lease1 after", err)
 	if !bytes.Equal(lease1After, lease1Before) {
@@ -829,5 +830,49 @@ func TestExclusiveLeaseCreationPreservesExistingRecordWhenStartupListingFails(t 
 	testutil.FailErr(t, "gc after repair", err)
 	if !store3.HasObject(oidA) || !store3.HasObject(oidB) {
 		t.Fatalf("expected both oidA (%t) and oidB (%t) retained after repaired GC", store3.HasObject(oidA), store3.HasObject(oidB))
+	}
+}
+
+func TestInterruptedLeaseStagingDoesNotBlockGCAndNextLeaseTakesNumber(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	storeRoot := filepath.Join(t.TempDir(), "retained-store")
+	_, err := NewRetainedObjectStoreContext(ctx, storeRoot)
+	testutil.FailErr(t, "init store", err)
+
+	oidKeep := "1111111111111111111111111111111111111111"
+	oidUnref := "2222222222222222222222222222222222222222"
+	for _, oid := range []string{oidKeep, oidUnref} {
+		objPath := filepath.Join(storeRoot, "objects", oid[:2], oid[2:])
+		testutil.FailErr(t, "mkdir object dir", os.MkdirAll(filepath.Dir(objPath), 0o755))
+		testutil.FailErr(t, "write loose object", os.WriteFile(objPath, []byte("obj-"+oid), 0o644))
+	}
+
+	// Simulate a stop after fseffect creates a staging file for lease 1 and
+	// before it is renamed into place.
+	leasesDir := filepath.Join(storeRoot, "leases")
+	stagedPath := filepath.Join(leasesDir, ".lease-checkpoint-000001.json.0123456789abcdef01234567.tmp")
+	testutil.FailErr(t, "write interrupted staging file", os.WriteFile(stagedPath, []byte(`{"format_version":1`), 0o600))
+
+	reopened, err := NewRetainedObjectStoreContext(ctx, storeRoot)
+	testutil.FailErr(t, "reopen after interrupted staging", err)
+
+	leaseID, err := reopened.RetainForCheckpoint("cp-fresh", []string{oidKeep})
+	testutil.FailErr(t, "retain cp-fresh", err)
+	if leaseID != "lease-checkpoint-000001" {
+		t.Fatalf("next leaseID = %q, want lease-checkpoint-000001", leaseID)
+	}
+
+	_, err = reopened.CollectGarbage(ctx)
+	testutil.FailErr(t, "gc after interrupted staging", err)
+	if !reopened.HasObject(oidKeep) {
+		t.Fatalf("expected retained object %s to remain after GC", oidKeep)
+	}
+	if reopened.HasObject(oidUnref) {
+		t.Fatalf("expected unreferenced object %s to be collected", oidUnref)
+	}
+	if _, statErr := os.Stat(stagedPath); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("expected abandoned staging file to be removed, stat err = %v", statErr)
 	}
 }
