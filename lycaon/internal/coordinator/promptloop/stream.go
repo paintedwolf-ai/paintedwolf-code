@@ -52,6 +52,9 @@ func (l *modelTurn) runAssistantStreamTurn(
 	modelIteration := nextModelIteration(st)
 	messageID := uuid.NewString()
 	if st != nil && coordinatorDraftSlotEligible(sess, profileID) {
+		if err := l.Nudges.releaseOvertakenDraft(ctx, sessionID, st, history); err != nil {
+			return api.Message{}, nil, err
+		}
 		messageID = st.ensureCoordinatorDraftSlot()
 	}
 	outputID := uuid.NewString()
@@ -460,6 +463,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		return nil, nil, context.Cause(gateCtx)
 	}
 	initialProvider, initialModel := callProvider, callModel
+	st.markCarried(history)
 	collected, collectErr := l.collectPromptStream(ctx, sess, client, req, onProgress, llmCallID, callProvider, callModel)
 	gateMon.Stop()
 	if !dispatched.Load() && gateCtx.Err() != nil {

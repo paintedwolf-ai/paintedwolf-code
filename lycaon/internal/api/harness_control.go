@@ -317,7 +317,7 @@ func (s *HarnessControl) handleHarnessReviewLoopVerdict(w http.ResponseWriter, r
 	})
 }
 
-// handleHarnessAskUserLastResponse peeks the answered ask_user tool row.
+// handleHarnessAskUserLastResponse peeks the last answer the model was given.
 func (s *HarnessControl) handleHarnessAskUserLastResponse(w http.ResponseWriter, r *http.Request) {
 	sessionID := strings.TrimSpace(r.URL.Query().Get("session_id"))
 	if sessionID == "" {
@@ -331,20 +331,17 @@ func (s *HarnessControl) handleHarnessAskUserLastResponse(w http.ResponseWriter,
 	}
 	for i := len(msgs) - 1; i >= 0; i-- {
 		msg := msgs[i]
-		if msg.Role != wire.MessageRoleTool || msg.ToolResult == nil {
-			continue
-		}
-		if strings.TrimSpace(msg.ToolResult.Tool) != "ask_user" {
+		if msg.Kind != wire.MessageKindPersonDecision {
 			continue
 		}
 		var body workflowinputs.AskUserAnswerBody
-		if err := json.Unmarshal([]byte(msg.ToolResult.Content), &body); err != nil || body.Status != "answered" {
+		if err := json.Unmarshal([]byte(msg.Content), &body); err != nil || body.Status != "answered" {
 			continue
 		}
 		httpio.WriteJSON(w, http.StatusOK, map[string]any{
 			"ok":            true,
 			"present":       true,
-			"source":        "tool_result",
+			"source":        "person_decision",
 			"phase_id":      body.PhaseID,
 			"response":      body.Response,
 			"choices":       body.Choices,

@@ -41,6 +41,8 @@ Root `AGENTS.md` follows the standing boundary in its original role. The project
 
 Tail, working-set and fit cutoffs hold while budgets permit. Each forced advance records its constraint and moves to a complete exchange with reserve for subsequent appends; a forced fit advance frees the share of its allocation that the compaction trigger and target leave between them, so the held window lasts across the appends that band was declared for. Rewinds, row replacements, model or window changes and view adoption reset cutoffs. Losing the tracker costs at most one scoped rebuild.
 
+A message that a request has carried stays as it was sent. A newer notice, an accepted reply or a person's later decision settles it from behind, as its own message. Settled notices leave the history when a summary replaces it. Secret screening is the one exception; the next request records it as a cut.
+
 Reuse requires a single store snapshot proving append-only continuity. Validation checks boundary identity, watermark lag, generation, rendering authority and each retained row’s digest, including structured content, visibility, tools, artifacts and reasoning. Appends project only the uncovered suffix. Failed validation or clock reversal rebuilds from canonical history. Storage errors propagate.
 
 The debug log measures serialized requests and records each written interval’s primary cause alongside concurrent changes. Retained edits use disjoint ordinal ranges. Summary publications cover only summarized rows, so an unrelated edit stays visible.

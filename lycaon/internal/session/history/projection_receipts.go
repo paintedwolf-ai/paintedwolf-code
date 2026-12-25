@@ -411,7 +411,7 @@ func fittedMessageDigest(m api.Message) ([sha256.Size]byte, int) {
 		Result    *api.ToolResult
 		Artifacts []string
 		Reasoning *api.ModelReasoning
-	}{m.Role, m.Content, m.ToolCalls, m.ToolResult, m.ArtifactIDs, m.ModelReasoning}
+	}{m.Role, m.Content, m.ToolCalls, m.ToolResult.AsModelReads(), m.ArtifactIDs, m.ModelReasoning}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return [sha256.Size]byte{}, 0

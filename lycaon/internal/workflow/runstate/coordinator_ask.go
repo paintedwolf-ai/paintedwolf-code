@@ -13,6 +13,10 @@ import (
 // CoordinatorAskVar stores the durable coordinator ask.
 const CoordinatorAskVar = "coordinator_ask"
 
+// answeredAsksVar keeps the answered questions of the run, except for an ask
+// that is still in CoordinatorAskVar.
+const answeredAsksVar = "answered_asks"
+
 type CoordinatorAskState string
 
 const (
@@ -22,7 +26,9 @@ const (
 	CoordinatorAskSuperseded CoordinatorAskState = "superseded"
 )
 
-// CoordinatorAsk is the durable ask record.
+// CoordinatorAsk is the durable record of a question to a person. A question
+// that the workflow itself asked has no ToolCallID; its ID is the phase or the
+// intake key.
 type CoordinatorAsk struct {
 	ID             string `json:"id"`
 	RunID          string `json:"run_id"`
@@ -39,6 +45,7 @@ type CoordinatorAsk struct {
 	ArtifactIDs    []string                     `json:"artifact_ids,omitempty"`
 	Purpose        string                       `json:"purpose"`
 	ToolCallID     string                       `json:"tool_call_id"`
+	CardMessageID  string                       `json:"card_message_id,omitempty"`
 	InputDigest    string                       `json:"input_digest"`
 	Secret         *workflowdef.SecretInputSpec `json:"secret,omitempty"`
 	SecretVariable string                       `json:"secret_variable,omitempty"`
@@ -54,17 +61,32 @@ type CoordinatorAsk struct {
 }
 
 func CoordinatorAskFromVars(vars map[string]any) (CoordinatorAsk, bool) {
-	raw, ok := vars[CoordinatorAskVar].(map[string]any)
-	if !ok || raw == nil {
-		return CoordinatorAsk{}, false
+	raw, _ := vars[CoordinatorAskVar].(map[string]any)
+	return coordinatorAskFromRecord(raw)
+}
+
+// AnsweredAsks returns every answered question of the run, oldest first.
+func AnsweredAsks(vars map[string]any) []CoordinatorAsk {
+	records := append(answeredRecords(vars), vars[CoordinatorAskVar])
+	var asks []CoordinatorAsk
+	for _, record := range records {
+		raw, _ := record.(map[string]any)
+		if ask, ok := coordinatorAskFromRecord(raw); ok && ask.State == CoordinatorAskAnswered {
+			asks = append(asks, ask)
+		}
 	}
+	return asks
+}
+
+func coordinatorAskFromRecord(raw map[string]any) (CoordinatorAsk, bool) {
 	ask := CoordinatorAsk{
 		ID: strings.TrimSpace(StringValue(raw["id"])), RunID: strings.TrimSpace(StringValue(raw["run_id"])),
 		Prompt: strings.TrimSpace(StringValue(raw["prompt"])), ResponseType: api.FeedbackResponseType(strings.TrimSpace(StringValue(raw["response_type"]))),
 		Options: CleanAskOptions(StringSlice(raw["options"])), AllowOther: BoolValue(raw["allow_other"]),
 		ArtifactID: strings.TrimSpace(StringValue(raw["artifact_id"])), ArtifactIDs: CleanAskOptions(StringSlice(raw["artifact_ids"])),
 		Purpose: strings.TrimSpace(StringValue(raw["purpose"])), ToolCallID: strings.TrimSpace(StringValue(raw["tool_call_id"])),
-		InputDigest: strings.TrimSpace(StringValue(raw["input_digest"])), State: CoordinatorAskState(strings.TrimSpace(StringValue(raw["state"]))),
+		CardMessageID: strings.TrimSpace(StringValue(raw["card_message_id"])),
+		InputDigest:   strings.TrimSpace(StringValue(raw["input_digest"])), State: CoordinatorAskState(strings.TrimSpace(StringValue(raw["state"]))),
 		Response: strings.TrimSpace(StringValue(raw["response"])), SecretVariable: strings.TrimSpace(StringValue(raw["secret_variable"])), Choices: CleanAskOptions(StringSlice(raw["choices"])),
 		ResolvedBy: strings.TrimSpace(StringValue(raw["resolved_by"])), ResolvedByPersonID: strings.TrimSpace(StringValue(raw["resolved_by_person_id"])),
 		ClosedReason: strings.TrimSpace(StringValue(raw["closed_reason"])),
@@ -107,6 +129,48 @@ func CoordinatorAskFromVars(vars map[string]any) (CoordinatorAsk, bool) {
 
 func SetCoordinatorAsk(vars map[string]any, ask CoordinatorAsk) map[string]any {
 	vars = CloneVars(vars)
+	if earlier, ok := CoordinatorAskFromVars(vars); ok && earlier.ID != ask.ID && earlier.State == CoordinatorAskAnswered {
+		vars[answeredAsksVar] = append(answeredRecords(vars), vars[CoordinatorAskVar])
+	}
+	vars[CoordinatorAskVar] = coordinatorAskRecord(ask)
+	return vars
+}
+
+// AnswerWorkflowQuestion records the answer to a question that the workflow
+// itself asked, while that question is still pending under key.
+func AnswerWorkflowQuestion(vars map[string]any, runID, key string, answer CoordinatorAsk) (map[string]any, CoordinatorAsk) {
+	asked := pendingQuestion(vars, key)
+	now := time.Now().UTC()
+	answer.ID, answer.RunID, answer.State, answer.AnsweredAt = key, runID, CoordinatorAskAnswered, &now
+	answer.Prompt, answer.Options, answer.CreatedAt = asked.Prompt, asked.Options, asked.CreatedAt
+	answer.CardMessageID = asked.CardMessageID
+	answer.ResponseType = answer.AnswerType
+	vars = CloneVars(vars)
+	vars[answeredAsksVar] = append(answeredRecords(vars), coordinatorAskRecord(answer))
+	return vars, answer
+}
+
+func pendingQuestion(vars map[string]any, key string) CoordinatorAsk {
+	bucket := "user_decision"
+	if FeedbackPending(vars, key) {
+		bucket = "user_feedback"
+	}
+	asks, _ := vars[bucket].(map[string]any)
+	entry, _ := asks[key].(map[string]any)
+	return CoordinatorAsk{
+		Prompt:        strings.TrimSpace(StringValue(entry["prompt"])),
+		Options:       StringSlice(entry["options"]),
+		CardMessageID: strings.TrimSpace(StringValue(vars[announcementMessageIDVar(key)])),
+		CreatedAt:     RequestedAt(vars, bucket, key),
+	}
+}
+
+func answeredRecords(vars map[string]any) []any {
+	records, _ := vars[answeredAsksVar].([]any)
+	return slices.Clone(records)
+}
+
+func coordinatorAskRecord(ask CoordinatorAsk) map[string]any {
 	record := map[string]any{
 		"id": ask.ID, "run_id": ask.RunID, "issued_revision": ask.IssuedRevision,
 		"prompt": ask.Prompt, "response_type": string(ask.ResponseType), "options": append([]string(nil), ask.Options...),
@@ -115,6 +179,9 @@ func SetCoordinatorAsk(vars map[string]any, ask CoordinatorAsk) map[string]any {
 		"state": string(ask.State), "response": ask.Response, "secret_variable": ask.SecretVariable, "choices": append([]string(nil), ask.Choices...),
 		"resolved_by": ask.ResolvedBy, "resolved_by_person_id": ask.ResolvedByPersonID, "closed_reason": ask.ClosedReason,
 		"created_at": ask.CreatedAt.UTC().Format(time.RFC3339Nano),
+	}
+	if ask.CardMessageID != "" {
+		record["card_message_id"] = ask.CardMessageID
 	}
 	if ask.AnswerType != "" {
 		record["answer_type"] = string(ask.AnswerType)
@@ -128,8 +195,7 @@ func SetCoordinatorAsk(vars map[string]any, ask CoordinatorAsk) map[string]any {
 	if ask.AnsweredAt != nil {
 		record["answered_at"] = ask.AnsweredAt.UTC().Format(time.RFC3339Nano)
 	}
-	vars[CoordinatorAskVar] = record
-	return vars
+	return record
 }
 
 func CoordinatorAskPendingFromVars(vars map[string]any) (CoordinatorAsk, bool) {

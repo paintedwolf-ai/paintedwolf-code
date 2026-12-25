@@ -3851,7 +3851,7 @@
     },
     "WORKFLOW_FEEDBACK_ANSWER_RECEIVED": {
       "category": "expected_behavior",
-      "summary": "User answered — read the answered question's tool result and continue. Prose is not the answer."
+      "summary": "User answered — read the answer and continue. Prose is not the answer."
     },
     "WORKFLOW_FEEDBACK_CARD_PENDING": {
       "category": "user-decision",

@@ -50,6 +50,22 @@ func (st *promptLoopTurnState) closeCoordinatorDraftSlot(messageID string) {
 	st.draftSlotSeq = 0
 }
 
+// releaseOvertakenDraft withdraws the open draft once the next reply reads a
+// row stored after it. The reply would take the draft's place and so change
+// places with that row. A row bound to the draft is read before it.
+func (l *turnNudges) releaseOvertakenDraft(ctx context.Context, sessionID string, st *promptLoopTurnState, history []api.Message) error {
+	if st == nil || !st.draftSlotAppended {
+		return nil
+	}
+	for _, msg := range api.DropDerivedMidTurnNotes(history) {
+		if msg.Ord > st.draftSlotOrd && msg.ID != st.draftSlotID && api.IsPromptHistoryMessage(msg) &&
+			api.DraftRecoveryTarget(msg) != st.draftSlotID {
+			return l.withdrawCoordinatorDraft(ctx, sessionID, st, "")
+		}
+	}
+	return nil
+}
+
 func (st *promptLoopTurnState) usesCoordinatorDraftSlot(assistantMessageID string) bool {
 	if st == nil || st.draftSlotID == "" {
 		return false
@@ -119,34 +135,6 @@ func (l *turnNudges) withdrawCoordinatorDraft(
 	if err := l.Projection.Deps.UpdateMessage(ctx, sessionID, st.draftSlotID, patch); err != nil {
 		return err
 	}
-	return l.closeCoordinatorDraftSlot(ctx, sessionID, st, st.draftSlotID)
-}
-
-// retireToolFreeDraftRecovery marks draft-recovery nudges bound to draftID as
-// withdrawn once that draft commits as a tool-free final response, keeping the
-// rows in the store for audit while excluding them from subsequent prompts.
-func (l *turnNudges) retireToolFreeDraftRecovery(
-	ctx context.Context,
-	sessionID string,
-	history []api.Message,
-	draftID string,
-) ([]api.Message, error) {
-	draftID = strings.TrimSpace(draftID)
-	if l == nil || draftID == "" || len(history) == 0 {
-		return history, nil
-	}
-	for _, msg := range history {
-		if msg.ID == draftID && len(msg.ToolCalls) > 0 {
-			return history, nil
-		}
-	}
-	for i := range history {
-		if api.DraftRecoveryTarget(history[i]) != draftID || history[i].DraftStatus == api.DraftStatusWithdrawn {
-			continue
-		}
-		if err := l.withdrawHostRow(ctx, sessionID, &history[i]); err != nil {
-			return nil, err
-		}
-	}
-	return history, nil
+	st.closeCoordinatorDraftSlot(st.draftSlotID)
+	return nil
 }
