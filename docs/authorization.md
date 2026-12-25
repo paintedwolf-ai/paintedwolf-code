@@ -79,7 +79,7 @@ A capability a tool declares that the platform cannot enforce fails at launch: a
 
 ### Path grants
 
-A file card's subject is exactly what was requested, in canonical spelling: the file for a redirect or a file tool, the folder for `mkdir` or a declared folder. Subjects come from structured requests, never from prose. When the agent spelled the path differently, the card shows "Requested as", because the grant must be what enforcement compares and the person must still recognise the request.
+A file card's subject is exactly what was requested, in canonical spelling: the file for a redirect or a file tool, the folder for `mkdir` or a declared folder. A folder allowed for reading opens what is in it, also when it is allowed once. Subjects come from structured requests, never from prose. When the agent spelled the path differently, the card shows "Requested as", because the grant must be what enforcement compares and the person must still recognise the request.
 
 The person widens from the card. Every ancestor of the requested path, up to `/`, is a rung; the requested path is preselected and the primary button names the chosen scope. Nothing is derived: no containing folder, no repository work tree, no automatic widening. After a sandbox refusal the host reports the refused paths themselves. The accepted cost is that a write to a sibling file asks again unless the person widened. Reaching outside the attached folders always has a route to a card at every posture; only the floors are refused without one.
 
