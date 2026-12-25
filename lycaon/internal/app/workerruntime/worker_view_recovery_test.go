@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/branchretention"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
@@ -564,6 +565,71 @@ func TestInvalidMetadataIsRefusedAndRetainedThroughEveryDeletionPath(t *testing.
 	}
 	if raw, err := os.ReadFile(path); err != nil || string(raw) != string(future) {
 		t.Fatalf("unknown journal changed: %q err=%v", raw, err)
+	}
+}
+
+// A stop is recorded only once the records of what the worker ran could be read. A record that was not
+// read keeps the stop waiting, and the next try ends it. A damaged one can never be read, so it does not.
+func TestAStopWaitsForRecordsThatWereNotRead(t *testing.T) {
+	records := map[string]func(f *engineFixture, task *api.WorkerTask) string{
+		"journal": func(f *engineFixture, _ *api.WorkerTask) string {
+			return filepath.Join(f.engine.Recovery.RootDir(), "journals", "*.json")
+		},
+		"identity": func(f *engineFixture, _ *api.WorkerTask) string {
+			return filepath.Join(f.engine.Recovery.RootDir(), "mounts", "*.json")
+		},
+		"claim": func(f *engineFixture, _ *api.WorkerTask) string {
+			return filepath.Join(f.engine.Recovery.RootDir(), "retention", "*.json")
+		},
+		"connection": func(f *engineFixture, _ *api.WorkerTask) string {
+			return filepath.Join(f.engine.BranchRoot, ".adapter", "*", "*", "connections", "*.json")
+		},
+		"branch": func(_ *engineFixture, task *api.WorkerTask) string {
+			return filepath.Join(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot), "state.json")
+		},
+	}
+	setup := func(t *testing.T, pattern func(*engineFixture, *api.WorkerTask) string) (*engineFixture, *api.WorkerTask, []string) {
+		f := newEngineFixture(t)
+		task := f.claimMountedWorker()
+		view := f.liveView(task.WorkspaceRoot)
+		mutate(t, view, "checkpoint-A\n")
+		f.publish(task, view, "cp-A")
+		f.boot()
+		paths, err := filepath.Glob(pattern(f, task))
+		if err != nil || len(paths) == 0 {
+			t.Fatalf("no such record: %v, %v", paths, err)
+		}
+		return f, task, paths
+	}
+	for name, pattern := range records {
+		t.Run(name+" not read", func(t *testing.T) {
+			f, task, paths := setup(t, pattern)
+			for _, path := range paths {
+				testutil.FailErr(t, "close "+path, os.Chmod(path, 0))
+			}
+			err := f.engine.Queue.Cancel(t.Context(), task.ID, nil)
+			got, _ := f.engine.Queue.Get(task.ID)
+			for _, path := range paths {
+				testutil.FailErr(t, "open "+path, os.Chmod(path, 0o600))
+			}
+			if err == nil || got.Status.IsTerminal() {
+				t.Fatalf("the stop was recorded without reading the %s: %s, %v", name, got.Status, err)
+			}
+			testutil.FailErr(t, "stop again", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+			if got, _ := f.engine.Queue.Get(task.ID); got.Status != api.WorkerStatusCanceled {
+				t.Fatalf("the stopped worker is %s", got.Status)
+			}
+		})
+		t.Run(name+" damaged", func(t *testing.T) {
+			f, task, paths := setup(t, pattern)
+			for _, path := range paths {
+				testutil.FailErr(t, "damage "+path, os.WriteFile(path, []byte("{"), 0o600))
+			}
+			testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+			if got, _ := f.engine.Queue.Get(task.ID); got.Status != api.WorkerStatusCanceled {
+				t.Fatalf("the stopped worker is %s", got.Status)
+			}
+		})
 	}
 }
 

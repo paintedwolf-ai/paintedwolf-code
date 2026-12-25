@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/branchretention"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -19,12 +20,30 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// keptWorker drives one worker's rounds in a copied workspace and remembers every file they wrote.
+// workspaceKind is how a history's rounds get their workspace.
+type workspaceKind struct {
+	name string
+	// mounted gives a round a mounted view instead of a copied tree.
+	mounted bool
+	// ownWorkspace gives each round a workspace of its own, as a job without a recorded round has.
+	ownWorkspace bool
+}
+
+func (k workspaceKind) selector() *adapter.Selector {
+	if k.mounted {
+		return mountedSelector()
+	}
+	return materializedSelector()
+}
+
+// keptWorker drives one worker's rounds and remembers every file they wrote.
 type keptWorker struct {
 	*engineFixture
+	kind     workspaceKind
 	actor    workerrecords.Actor
 	workerID string
 	merge    *worker.MergeService
@@ -36,17 +55,16 @@ type keptWorker struct {
 	refused map[string]bool
 }
 
-func newKeptWorker(t *testing.T) *keptWorker {
+func newKeptWorker(t *testing.T, kind workspaceKind) *keptWorker {
 	t.Helper()
 	f := newEngineFixture(t)
-	f.selector = adapter.NewSelector("", nil, nil, adapter.NewEagerCopyAdapter())
 	testdbseed.InsertSession(t, f.database, "coord", testdbseed.DefaultProjectID)
 	now := timelayout.Format(time.Now().UTC())
 	_, err := f.database.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
 		VALUES ('child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'implementer', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now, now, now)
 	testutil.FailErr(t, "insert child", err)
 	w := &keptWorker{
-		engineFixture: f, actor: workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"},
+		engineFixture: f, kind: kind, actor: workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"},
 		written: map[string]string{}, result: map[string]string{}, refused: map[string]bool{},
 	}
 	w.start()
@@ -59,6 +77,7 @@ func newKeptWorker(t *testing.T) *keptWorker {
 // start boots an engine over the installation as it is on disk and lets it do its startup work.
 func (w *keptWorker) start() {
 	w.t.Helper()
+	w.selector = w.kind.selector()
 	w.boot()
 	engine := w.engine
 	engine.LaneRoots = engine.Records.OpenLaneRoots
@@ -83,10 +102,12 @@ func (w *keptWorker) useLanes() {
 	}
 }
 
+// startRound gives the next round its workspace and lets it work there. It returns nil for a round that
+// was refused because its workspace is gone; that round wrote nothing.
 func (w *keptWorker) startRound() *api.WorkerTask {
 	w.t.Helper()
 	ctx := w.t.Context()
-	if w.steps > 0 { // The next round waits until the coordinator has the last one's outcome.
+	if w.steps > 0 && !w.kind.ownWorkspace { // The next round waits until the coordinator has the last one's outcome.
 		last := fmt.Sprintf("job-%d", w.steps)
 		testutil.FailErr(w.t, "deliver "+last, w.engine.Queue.MarkOutcomeDelivered(ctx, last))
 	}
@@ -98,17 +119,73 @@ func (w *keptWorker) startRound() *api.WorkerTask {
 		AgentType: "implementer", Prompt: "round " + id, Brief: "round " + id,
 	})
 	testutil.FailErr(w.t, "enqueue "+id, err)
-	_, err = w.engine.Records.AdmitRound(ctx, w.actor, workerrecords.Op{ID: "admit-" + id}, w.workerID, workerrecords.RoundSpec{JobID: id, ExecutionTarget: "local"})
-	testutil.FailErr(w.t, "admit "+id, err)
+	if !w.kind.ownWorkspace {
+		_, err = w.engine.Records.AdmitRound(ctx, w.actor, workerrecords.Op{ID: "admit-" + id}, w.workerID, workerrecords.RoundSpec{JobID: id, ExecutionTarget: "local"})
+		testutil.FailErr(w.t, "admit "+id, err)
+	}
 	claimed, err := w.engine.Queue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(w.t, "claim "+id, err)
 	task, err := w.engine.Queue.Branches.ClaimWorkerBranch(ctx, claimed.ID)
+	if errors.Is(err, worker.ErrWorkerBranchGone) {
+		_, err = w.engine.Queue.Fail(ctx, claimed, err)
+		testutil.FailErr(w.t, "fail the refused "+id, err)
+		return nil
+	}
 	testutil.FailErr(w.t, "claim branch "+id, err)
 	task.ClaimToken = claimed.ClaimToken
-	name := id + ".txt"
-	w.written[name] = "written by " + id + "\n"
-	writeTreeFile(w.t, task.WorkspaceRoot, name, w.written[name])
+	w.work(task)
 	return task
+}
+
+// work adds a file, changes the one every round changes, and removes the last round's temporary file.
+func (w *keptWorker) work(task *api.WorkerTask) {
+	w.t.Helper()
+	w.write(task, task.ID+".txt", "written by "+task.ID+"\n")
+	w.write(task, "shared.txt", "changed by "+task.ID+"\n")
+	for name := range w.written {
+		if strings.HasSuffix(name, ".tmp") {
+			w.remove(task, name)
+		}
+	}
+	w.write(task, task.ID+".tmp", "temporary for "+task.ID+"\n")
+}
+
+// view is the mounted view that serves the round's workspace, or nil if it is a plain folder.
+func (w *keptWorker) view(task *api.WorkerTask) *adapter.PreparedView {
+	state, _, ok := workspace.BranchWorkspaceState(task.WorkspaceRoot)
+	if !ok || !w.kind.mounted {
+		return nil
+	}
+	_, view, _ := w.views.AdapterForView(state.Identity.ViewID)
+	return view
+}
+
+func (w *keptWorker) write(task *api.WorkerTask, name, content string) {
+	w.t.Helper()
+	w.written[name] = content
+	delete(w.result, name)
+	if view := w.view(task); view != nil {
+		_, err := view.Core.WriteFile(layeredfs.QualifiedPath{RootID: fixtureRootID, Rel: name}, []byte(content), 0o644)
+		testutil.FailErr(w.t, "write "+name+" through the view", err)
+		return
+	}
+	writeTreeFile(w.t, task.WorkspaceRoot, name, content)
+}
+
+// remove deletes a file of an earlier round if this round's workspace has it.
+func (w *keptWorker) remove(task *api.WorkerTask, name string) {
+	w.t.Helper()
+	var err error
+	if view := w.view(task); view != nil {
+		err = view.Core.Unlink(layeredfs.QualifiedPath{RootID: fixtureRootID, Rel: name}, false)
+	} else {
+		err = os.Remove(filepath.Join(task.WorkspaceRoot, name))
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	testutil.FailErr(w.t, "remove "+name, err)
+	delete(w.written, name)
 }
 
 // closeStore refuses every write to the checkpoint store, as a volume that went read-only does.
@@ -148,13 +225,23 @@ func (w *keptWorker) step(op byte) {
 	switch op {
 	case 'W': // A round finishes.
 		task := w.startRound()
+		if task == nil {
+			return
+		}
 		won, err := queue.Complete(ctx, task, api.WorkerResult{Status: "complete", Summary: "done"})
+		if err != nil && w.kind.mounted && w.view(task) == nil {
+			// The executor fails a round whose changes could not be published.
+			won, err = queue.Fail(ctx, task, err)
+		}
 		if err != nil || !won {
 			w.t.Fatalf("complete %s: won=%v err=%v", task.ID, won, err)
 		}
 		w.took(task.ID)
 	case 'F': // A round fails and its changes are published.
 		task := w.startRound()
+		if task == nil {
+			return
+		}
 		won, err := queue.Fail(ctx, task, errors.New("provider failed"))
 		if err != nil || !won {
 			w.t.Fatalf("fail %s: won=%v err=%v", task.ID, won, err)
@@ -162,6 +249,9 @@ func (w *keptWorker) step(op byte) {
 		w.took(task.ID)
 	case 'X', 'S': // A round fails, or is stopped, while nothing can be published.
 		task := w.startRound()
+		if task == nil {
+			return
+		}
 		reopen := w.closeStore()
 		var err error
 		if op == 'X' {
@@ -171,6 +261,17 @@ func (w *keptWorker) step(op byte) {
 		}
 		reopen()
 		testutil.FailErr(w.t, "end "+task.ID, err)
+		w.assertEnded(task.ID)
+	case 'P': // A round's changes are published, and it is stopped before its result is recorded.
+		task := w.startRound()
+		if task == nil {
+			return
+		}
+		_, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceRoot)
+		if err != nil && (!w.kind.mounted || w.view(task) != nil) {
+			testutil.FailErr(w.t, "publish "+task.ID, err)
+		}
+		testutil.FailErr(w.t, "stop "+task.ID, queue.Cancel(ctx, task.ID, nil))
 		w.assertEnded(task.ID)
 	case 'U': // A round fails and leaves a file nothing can read, so nothing can be published either.
 		task := w.startRound()
@@ -213,10 +314,13 @@ func (w *keptWorker) assertEnded(job string) {
 	}
 }
 
-// assertHeld checks that every byte a round wrote is in the project, a checkpoint, a recovery record
-// or a workspace. A person who rejected a result gave up what that result carried.
+// assertHeld checks that the latest bytes of every file a round wrote are in the project, a checkpoint, a
+// recovery record or a workspace. It collects first, as the next start does, so a checkpoint counts only
+// while something names it. A person who rejected a result gave up what that result carried.
 func (w *keptWorker) assertHeld(history string) {
 	w.t.Helper()
+	_, err := w.engine.Recovery.CollectGarbage(w.t.Context())
+	testutil.FailErr(w.t, "collect", err)
 	recoveryRoot := enginepaths.WorkerRecoveryRootUnder(w.stateRoot)
 	places := []string{w.project, filepath.Join(recoveryRoot, "checkpoints", "blobs"), filepath.Join(recoveryRoot, "state", "interrupted"), w.engine.BranchRoot}
 	held := map[string]bool{}
@@ -251,29 +355,53 @@ func (w *keptWorker) assertHeld(history string) {
 // Whatever the rounds of a worker do and however its workspace is replaced, landed, rejected, closed
 // or reconciled after a restart, nothing a round wrote is removed while no other place holds it.
 func TestNothingAWorkerWroteIsRemovedUnheld(t *testing.T) {
-	rounds := []string{"W", "F", "X", "S", "WX", "WS", "XW", "WXX", "WXW", "WSX", "U", "WU"}
 	settle := []string{"", "L", "R"}
-	ends := []string{"W", "XB", "CB", "BT", "TW"}
-	for _, r := range rounds {
-		for _, s := range settle {
-			if s != "" && !strings.ContainsAny(r, "WF") {
-				continue
-			}
-			for _, e := range ends {
-				if strings.Contains(r, "U") && strings.Contains(e, "W") {
-					continue // A later round cannot publish either.
+	for _, c := range []struct {
+		kind         workspaceKind
+		rounds, ends []string
+	}{
+		{
+			kind:   workspaceKind{name: "copied"},
+			rounds: []string{"W", "F", "X", "S", "P", "WX", "WS", "WP", "XW", "SW", "WXX", "WXW", "WSX", "U", "WU"},
+			ends:   []string{"W", "XB", "CB", "BT", "TW"},
+		},
+		{
+			kind:   workspaceKind{name: "mounted", mounted: true},
+			rounds: []string{"W", "F", "X", "S", "P", "WX", "WS", "XW", "SW", "SX", "WSW", "WPW"},
+			ends:   []string{"W", "CB", "BT", "BW", "SCB"},
+		},
+		{
+			kind:   workspaceKind{name: "copied, one per job", ownWorkspace: true},
+			rounds: []string{"W", "F", "X", "S", "P", "WS", "WP"},
+			ends:   []string{"B", "TB"},
+		},
+		{
+			kind:   workspaceKind{name: "mounted, one per job", mounted: true, ownWorkspace: true},
+			rounds: []string{"W", "F", "X", "S", "P", "WS", "WP"},
+			ends:   []string{"B", "TB"},
+		},
+	} {
+		for _, r := range c.rounds {
+			for _, s := range settle {
+				if s != "" && !strings.ContainsAny(r, "WF") {
+					continue
 				}
-				history := r + s + e
-				t.Run(history, func(t *testing.T) {
-					w := newKeptWorker(t)
-					for i := range len(history) {
-						w.step(history[i])
-						w.assertHeld(history[:i+1])
-						if t.Failed() {
-							return
-						}
+				for _, e := range c.ends {
+					if strings.Contains(r, "U") && strings.Contains(e, "W") {
+						continue // A later round cannot publish either.
 					}
-				})
+					history := r + s + e
+					t.Run(c.kind.name+"/"+history, func(t *testing.T) {
+						w := newKeptWorker(t, c.kind)
+						for i := range len(history) {
+							w.step(history[i])
+							w.assertHeld(history[:i+1])
+							if t.Failed() {
+								return
+							}
+						}
+					})
+				}
 			}
 		}
 	}
