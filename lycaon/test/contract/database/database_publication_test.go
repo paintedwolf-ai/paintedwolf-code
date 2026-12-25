@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -74,7 +75,7 @@ func exerciseDatabaseJournal(t *testing.T, tc tools.ToolContext, owner native.Ex
 				held = true
 				return func() { held = false; released = true }, nil
 			}
-			n, unknown, err := owner.PublishDatabaseChanges(tc, entry, enter)(publishCtx, op, preview, bases, func(prepared []string) error {
+			results, err := owner.PublishDatabaseChanges(tc, entry, enter)(publishCtx, op, preview, bases, func(prepared []string) error {
 				if !held {
 					t.Fatal("prepared outside session gate")
 				}
@@ -89,7 +90,15 @@ func exerciseDatabaseJournal(t *testing.T, tc tools.ToolContext, owner native.Ex
 				}
 				return nil
 			})
-			want := map[string]int{"both": 2, "second-edited": 1}[mode]
+			ends := []workspace.FileResult{workspace.FileNotSaved, workspace.FileNotSaved}
+			switch mode {
+			case "both":
+				ends = []workspace.FileResult{workspace.FileSaved, workspace.FileSaved}
+			case "second-edited":
+				ends[0] = workspace.FileSaved
+			case "history-changed":
+				ends = nil
+			}
 			if mode == "history-changed" {
 				if len(ids) != 0 || released {
 					t.Fatal("rewound history prepared for publication")
@@ -97,14 +106,14 @@ func exerciseDatabaseJournal(t *testing.T, tc tools.ToolContext, owner native.Ex
 			} else if len(ids) != 2 || ids[0] == ids[1] || !released || held {
 				t.Fatal("incomplete session gate")
 			}
-			if n != want || unknown || (err == nil) != (want == 2) {
-				t.Fatalf("publication applied %d, expected %d, uncertain=%v ids=%v error=%v", n, want, unknown, ids, err)
+			if !slices.Equal(results, ends) || (err == nil) != (mode == "both") {
+				t.Fatalf("publication ended with %v, want %v; ids=%v error=%v", results, ends, ids, err)
 			}
 			for i := range changes {
 				data, err := os.ReadFile(changes[i].Path)
 				testutil.FailErr(t, "actual source", err)
-				expected := before
-				if i < want {
+				expected, saved := before, i < len(ends) && ends[i] == workspace.FileSaved
+				if saved {
 					expected = after
 				} else if i == 1 && mode == "second-edited" {
 					expected = changed
@@ -116,7 +125,7 @@ func exerciseDatabaseJournal(t *testing.T, tc tools.ToolContext, owner native.Ex
 					continue
 				}
 				applied, settled := native.ObserveReviewedPublication(tc, entry)(ctx, ids[i])
-				if !settled || applied != (i < want) {
+				if !settled || applied != saved {
 					t.Fatalf("journal mismatch at %d applied=%v settled=%v", i, applied, settled)
 				}
 			}
