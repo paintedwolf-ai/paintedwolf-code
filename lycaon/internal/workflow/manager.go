@@ -73,7 +73,7 @@ func NewManager(store *runstate.Repository, sessions *sessionstore.Repositories,
 		Resolver:        workflowcatalog.Resolver{Overlay: manifests, Sessions: sessions.Sessions, Runs: store.Runs},
 	}
 	manager.Publication = &workflowpublication.Runs{Events: pub, Sessions: sessions.Sessions, Transactions: store.Transactions}
-	manager.UnreadWaits = &runstate.UnreadWaits{Publish: manager.publishUnreadWait}
+	manager.UnreadWaits = &runstate.UnreadWaits{Publish: manager.publishUnreadWait, PublishUnread: manager.Publication.PublishUnread}
 	manager.Transcript = &workflowpublication.Messages{SessionStore: sessions.Sessions, TranscriptStore: sessions.Transcript, Events: pub, Runs: store.Runs}
 	manager.Batch = &runstate.Batches{Runs: store.Runs, Vars: vars}
 
@@ -155,8 +155,8 @@ func NewManager(store *runstate.Repository, sessions *sessionstore.Repositories,
 	return manager
 }
 
-func (m *RunManager) publishUnreadWait(ctx context.Context, runID string) error {
-	run, err := m.Store.Runs.Get(ctx, runID)
+func (m *RunManager) publishUnreadWait(ctx context.Context, ref runstate.RunRef) error {
+	run, err := m.Store.Runs.Get(ctx, ref.ID)
 	if errors.Is(err, runstate.ErrNotFound) {
 		return nil
 	}

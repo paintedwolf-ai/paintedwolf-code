@@ -122,13 +122,13 @@ func TestTopologyRunOutlivesFailedReads(t *testing.T) {
 				var shown []runstate.UnreadFact
 				var waits *runstate.UnreadWaits
 				refused := false
-				waits = &runstate.UnreadWaits{Publish: func(_ context.Context, runID string) error {
+				waits = &runstate.UnreadWaits{Publish: func(_ context.Context, run runstate.RunRef) error {
 					if refused = !refused; refused {
 						return errUnreadable
 					}
-					shown = append(shown, waits.Of(runID))
+					shown = append(shown, waits.Of(run.ID))
 					return nil
-				}}
+				}, PublishUnread: func(context.Context, runstate.RunRef) {}}
 				o := NewOrchestratorImpl(OrchestratorDeps{Workers: store, Agents: agents, Workflows: &WorkflowRunLifecycle{Runs: store, Policy: store, Topology: store, UnreadWaits: waits}})
 				wf := &workflowRunContext{runID: "run", id: "workflow", version: "1.0.0", stagePhases: map[string]map[string]bool{"first": {"work": true}, "second": {"work": true}}}
 				req := RunRequest{SessionID: "session", Input: map[string]any{"project_id": "project", "project_dir": t.TempDir()}, Topology: TopologySpec{Pattern: pattern, Task: "task", WorkspaceMode: WorkspaceShared}}

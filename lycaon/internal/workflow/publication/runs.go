@@ -84,6 +84,16 @@ func (m *Runs) PublishProjection(ctx context.Context, run *api.WorkflowRun) erro
 	return nil
 }
 
+// PublishUnread tells that the record of a run cannot be read, so a client does
+// not go on showing its last known state as the present one.
+func (m *Runs) PublishUnread(ctx context.Context, run runstate.RunRef) {
+	m.Events.PublishWorkflow(ctx, run.ProjectID, run.SessionID, api.WorkflowEvent{
+		Event:         api.WorkflowEventKindRunUpdated,
+		WorkflowRunID: run.ID,
+		RunUnread:     true,
+	})
+}
+
 func (m *Runs) Publish(ctx context.Context, sess *api.Session, run *api.WorkflowRun) {
 	key := run.ProjectID
 	if key == "" && sess != nil {

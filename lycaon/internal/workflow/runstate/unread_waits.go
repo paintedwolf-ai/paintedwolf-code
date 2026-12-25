@@ -13,11 +13,17 @@ const (
 	UnreadWorkers UnreadFact = "workers"
 )
 
+// RunRef names a run where its record cannot be read.
+type RunRef struct{ ID, SessionID, ProjectID string }
+
 // UnreadWaits says which runs wait because their data cannot be read. The waits
 // live in this process, so nothing about them is stored.
 type UnreadWaits struct {
 	// Publish shows a run with its present state; an error leaves that to do.
-	Publish func(ctx context.Context, runID string) error
+	Publish func(ctx context.Context, run RunRef) error
+	// PublishUnread says of a run that cannot be shown that its record is not
+	// readable. It is told once, until the run can be shown again.
+	PublishUnread func(ctx context.Context, run RunRef)
 
 	mu   sync.Mutex
 	runs map[string]*unreadRun
@@ -26,8 +32,12 @@ type UnreadWaits struct {
 }
 
 type unreadRun struct {
+	ref   RunRef
+	held  int
 	waits map[UnreadFact]int
 	shown UnreadFact
+	// unreadTold is set while clients know that the record is not readable.
+	unreadTold bool
 }
 
 func (r *unreadRun) fact() UnreadFact {
@@ -39,18 +49,42 @@ func (r *unreadRun) fact() UnreadFact {
 	return ""
 }
 
-// Begin records that a run waits for a fact until end is called.
-func (w *UnreadWaits) Begin(runID string, fact UnreadFact) (end func()) {
+// Follow keeps the name of a run until release is called, so that its waits can
+// be shown while its record cannot be read.
+func (w *UnreadWaits) Follow(ref RunRef) (release func()) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	run := w.entry(ref.ID)
+	run.ref = ref
+	run.held++
+	return sync.OnceFunc(func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		run.held--
+		w.forgetSettled(ref.ID, run)
+	})
+}
+
+func (w *UnreadWaits) entry(runID string) *unreadRun {
 	run := w.runs[runID]
 	if run == nil {
-		run = &unreadRun{waits: map[UnreadFact]int{}}
+		run = &unreadRun{ref: RunRef{ID: runID}, waits: map[UnreadFact]int{}}
 		if w.runs == nil {
 			w.runs = map[string]*unreadRun{}
 		}
 		w.runs[runID] = run
 	}
+	return run
+}
+
+// unshown reports that clients do not know the present state of the run.
+func (r *unreadRun) unshown() bool { return r.unreadTold || r.fact() != r.shown }
+
+// Begin records that a run waits for a fact until end is called.
+func (w *UnreadWaits) Begin(runID string, fact UnreadFact) (end func()) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	run := w.entry(runID)
 	run.waits[fact]++
 	return sync.OnceFunc(func() {
 		w.mu.Lock()
@@ -65,40 +99,57 @@ func (w *UnreadWaits) Of(runID string) UnreadFact {
 	if w == nil {
 		return ""
 	}
-	fact, _ := w.state(runID)
-	return fact
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if run := w.runs[runID]; run != nil {
+		return run.fact()
+	}
+	return ""
 }
 
 // Show publishes a run whose state differs from the one shown last.
 func (w *UnreadWaits) Show(ctx context.Context, runID string) {
-	if fact, shown := w.state(runID); fact == shown {
+	if !w.unshown(runID) {
 		return
 	}
 	w.publishing.Lock()
 	defer w.publishing.Unlock()
-	fact, shown := w.state(runID)
-	if fact == shown || w.Publish(ctx, runID) != nil {
+	w.mu.Lock()
+	run := w.runs[runID]
+	if run == nil || !run.unshown() {
+		w.mu.Unlock()
 		return
 	}
+	ref, fact := run.ref, run.fact()
+	run.held++
+	w.mu.Unlock()
+
+	err := w.Publish(ctx, ref)
+
+	w.mu.Lock()
+	tell := err != nil && !run.unreadTold
+	run.unreadTold = err != nil
+	if err == nil {
+		run.shown = fact
+	}
+	run.held--
+	w.forgetSettled(runID, run)
+	w.mu.Unlock()
+	if tell {
+		w.PublishUnread(ctx, ref)
+	}
+}
+
+func (w *UnreadWaits) unshown(runID string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	run := w.runs[runID]
-	run.shown = fact
-	w.forgetSettled(runID, run)
+	return run != nil && run.unshown()
 }
 
-func (w *UnreadWaits) state(runID string) (fact, shown UnreadFact) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if run := w.runs[runID]; run != nil {
-		return run.fact(), run.shown
-	}
-	return "", ""
-}
-
-// forgetSettled drops a run that waits for nothing and is shown so.
+// forgetSettled drops a run that nothing holds and that is shown as it is.
 func (w *UnreadWaits) forgetSettled(runID string, run *unreadRun) {
-	if run.fact() == "" && run.shown == "" {
+	if run.held == 0 && run.fact() == "" && !run.unshown() {
 		delete(w.runs, runID)
 	}
 }

@@ -109,22 +109,8 @@ func TestAWaitForUnreadDataIsOneStateForEveryReader(t *testing.T) {
 	same := func(want runstate.UnreadFact) {
 		t.Helper()
 		mgr.UnreadWaits.Show(ctx, run.ID)
-		for {
-			var env api.EventEnvelope
-			select {
-			case env = <-ch:
-			case <-ctx.Done():
-				t.Fatalf("no event tells that the run waits for %q", want)
-			}
-			if env.Topic != api.EventTopicWorkflow {
-				continue
-			}
-			var ev api.WorkflowEvent
-			testutil.FailErr(t, "read event", json.Unmarshal(env.Data, &ev))
-			if ev.Run == nil || ev.Run.UI == nil || ev.Run.UI.WaitsForUnread != string(want) {
-				t.Fatalf("event of a run that waits for %q = %s", want, env.Data)
-			}
-			break
+		if ev := nextWorkflowEvent(t, ch); ev.Run == nil || ev.Run.UI == nil || ev.Run.UI.WaitsForUnread != string(want) {
+			t.Fatalf("event of a run that waits for %q = %+v", want, ev)
 		}
 		loaded, err := mgr.Presentation.ComputeRunUI(ctx, run)
 		testutil.FailErr(t, "load run", err)
@@ -137,4 +123,37 @@ func TestAWaitForUnreadDataIsOneStateForEveryReader(t *testing.T) {
 	same(runstate.UnreadWorkers)
 	end()
 	same("")
+
+	// Without the record nothing of the run can be shown, and that is told once.
+	release := mgr.UnreadWaits.Follow(runstate.RunRef{ID: run.ID, SessionID: run.SessionID, ProjectID: run.ProjectID})
+	defer release()
+	end = mgr.UnreadWaits.Begin(run.ID, runstate.UnreadRun)
+	_, err = sqlDB.ExecContext(ctx, "ALTER TABLE workflow_runs RENAME TO unreadable_runs")
+	testutil.FailErr(t, "make the record unreadable", err)
+	mgr.UnreadWaits.Show(ctx, run.ID)
+	mgr.UnreadWaits.Show(ctx, run.ID)
+	end()
+	_, err = sqlDB.ExecContext(ctx, "ALTER TABLE unreadable_runs RENAME TO workflow_runs")
+	testutil.FailErr(t, "make the record readable", err)
+	event := nextWorkflowEvent(t, ch)
+	if !event.RunUnread || event.WorkflowRunID != run.ID || event.Run != nil {
+		t.Fatalf("event of an unreadable record = %+v", event)
+	}
+	same("")
+}
+
+func nextWorkflowEvent(t *testing.T, ch <-chan api.EventEnvelope) (ev api.WorkflowEvent) {
+	t.Helper()
+	for {
+		select {
+		case env := <-ch:
+			if env.Topic != api.EventTopicWorkflow {
+				continue
+			}
+			testutil.FailErr(t, "read event", json.Unmarshal(env.Data, &ev))
+			return ev
+		case <-t.Context().Done():
+			t.Fatal("no workflow event")
+		}
+	}
 }

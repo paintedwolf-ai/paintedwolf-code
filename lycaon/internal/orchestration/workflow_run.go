@@ -30,6 +30,7 @@ type WorkflowPolicy interface {
 	AssertRunnable(context.Context, string) error
 }
 type WorkflowUnreadWaits interface {
+	Follow(run runstate.RunRef) (release func())
 	Begin(runID string, fact runstate.UnreadFact) (end func())
 	Show(ctx context.Context, runID string)
 }
