@@ -53,7 +53,7 @@ func projectConflictForOutput(c PromoteConflict, detail string) api.WorkerMergeC
 	return out
 }
 
-func buildPathStatus(assessment PromoteAssessment, applied []string, dropped []string) []api.WorkerPromotePathStatus {
+func buildPathStatus(ctx context.Context, assessment PromoteAssessment, applied []string, dropped []string) ([]api.WorkerPromotePathStatus, error) {
 	appliedSet := map[string]struct{}{}
 	for _, p := range applied {
 		p = strings.TrimSpace(p)
@@ -68,35 +68,34 @@ func buildPathStatus(assessment PromoteAssessment, applied []string, dropped []s
 			droppedSet[p] = struct{}{}
 		}
 	}
-	orders := pathOrderByPath(assessment.PathOrders)
 	byPath := map[string]api.WorkerPromotePathStatus{}
 	for _, p := range assessment.CleanPaths {
 		if _, ok := droppedSet[p]; ok {
-			byPath[p] = applyPathOrderToStatus(api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeDropped}, orders[p])
+			byPath[p] = api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeDropped}
 			continue
 		}
 		if _, ok := appliedSet[p]; ok {
-			byPath[p] = applyPathOrderToStatus(api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeApplied}, orders[p])
+			byPath[p] = api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeApplied}
 			continue
 		}
-		byPath[p] = applyPathOrderToStatus(api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeClean}, orders[p])
+		byPath[p] = api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeClean}
 	}
 	// path_status includes unchanged, applied, dropped, and conflicting paths.
 	for _, c := range assessment.Conflicts {
 		if _, ok := droppedSet[c.Path]; ok {
-			byPath[c.Path] = applyPathOrderToStatus(api.WorkerPromotePathStatus{Path: c.Path, Status: api.WorkerPromotePathOutcomeDropped}, orders[c.Path])
+			byPath[c.Path] = api.WorkerPromotePathStatus{Path: c.Path, Status: api.WorkerPromotePathOutcomeDropped}
 			continue
 		}
 		if _, ok := appliedSet[c.Path]; ok {
-			byPath[c.Path] = applyPathOrderToStatus(api.WorkerPromotePathStatus{Path: c.Path, Status: api.WorkerPromotePathOutcomeApplied}, orders[c.Path])
+			byPath[c.Path] = api.WorkerPromotePathStatus{Path: c.Path, Status: api.WorkerPromotePathOutcomeApplied}
 			continue
 		}
-		byPath[c.Path] = applyPathOrderToStatus(api.WorkerPromotePathStatus{
+		byPath[c.Path] = api.WorkerPromotePathStatus{
 			Path:         c.Path,
 			Status:       api.WorkerPromotePathOutcomeConflict,
 			HunkCount:    len(c.Hunks),
 			ConflictTier: ClassifyConflictTier(c),
-		}, orders[c.Path])
+		}
 	}
 	for p := range appliedSet {
 		if _, ok := byPath[p]; !ok {
@@ -113,7 +112,7 @@ func buildPathStatus(assessment PromoteAssessment, applied []string, dropped []s
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
-	return out
+	return out, addPathOrders(ctx, out, assessment.PathOrders)
 }
 
 func unionOverlapJobIDs(conflicts []PromoteConflict) []string {

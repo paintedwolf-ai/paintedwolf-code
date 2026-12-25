@@ -149,7 +149,7 @@ func (a landingAdvice) wrong(order PromotePathOrder) string {
 			}
 		}
 	case api.WorkerPromoteOrderSequential:
-		if len(order.PromoteAfter) > 0 || order.PromoteOrderNote == "" {
+		if len(order.PromoteAfter) > 0 || order.finding == "" {
 			return "an order that is not known must say so and put no result first"
 		}
 		for _, id := range order.BlockedBy {

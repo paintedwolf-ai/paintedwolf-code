@@ -402,6 +402,11 @@ func renderStructuralGuidanceVariants(
 		data map[string]any
 	}{
 		{"enrich/overlay-parent-rejected", map[string]any{"overlay_id": "ov-1", "parent_id": "ov-0"}},
+		{"enrich/overlay-order-note", map[string]any{"finding": "lands_after"}},
+		{"enrich/overlay-order-note", map[string]any{"finding": "partly_settled"}},
+		{"enrich/overlay-order-note", map[string]any{"finding": "lands_first"}},
+		{"enrich/overlay-order-note", map[string]any{"finding": "either_order"}},
+		{"enrich/overlay-order-note", map[string]any{"finding": "unknown"}},
 		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": true, "truncated_output": false, "unresolved_calls": int64(0)}},
 		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": true, "truncated_output": true, "unresolved_calls": int64(3)}},
 		{"enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": false, "truncated_output": true, "unresolved_calls": int64(0)}},

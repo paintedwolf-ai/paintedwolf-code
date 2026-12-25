@@ -142,7 +142,9 @@ func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishI
 	}
 	remaining := remainingPromoteWork(fullAssessment, unionPromotePaths(in.resolved, in.dropped))
 	in.out.Applied = append([]string(nil), in.resolved...)
-	fillMergeResult(in.out, remaining, promoteOutputOpts{Detail: in.detail, Dropped: in.dropped})
+	if err := fillMergeResult(ctx, in.out, remaining, promoteOutputOpts{Detail: in.detail, Dropped: in.dropped}); err != nil {
+		return err
+	}
 	if mergeComplete(remaining) {
 		return s.commitCompletedPromotion(ctx, in)
 	}

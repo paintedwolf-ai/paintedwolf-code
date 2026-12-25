@@ -6,19 +6,32 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // PromotePathOrder is per-path merge ordering relative to pending sibling overlays.
 type PromotePathOrder struct {
-	Path             string
-	Order            api.WorkerPromoteOrderKind
-	PromoteAfter     []string
-	BlockedBy        []string
-	PromoteOrderNote string
+	Path         string
+	Order        api.WorkerPromoteOrderKind
+	PromoteAfter []string
+	BlockedBy    []string
+	finding      orderFinding
 }
+
+// orderFinding is what the order of one file rests on. The pack words it for the reader.
+type orderFinding string
+
+const (
+	findingLandsAfter    orderFinding = "lands_after"
+	findingUnknown       orderFinding = "unknown"
+	findingPartlySettled orderFinding = "partly_settled"
+	findingLandsFirst    orderFinding = "lands_first"
+	findingEitherOrder   orderFinding = "either_order"
+)
 
 // kin names the jobs that share changes with jobID by building on each other:
 // itself, what it carries, and what carries it.
@@ -235,22 +248,20 @@ func (t *orderTrial) file(rel string) PromotePathOrder {
 	switch {
 	case conflicts && len(t.order.After) > 0:
 		out.Order, out.PromoteAfter = api.WorkerPromoteOrderCleanAfter, t.order.After
-		out.PromoteOrderNote = "does not land on the project as it is; lands once the results in promote_after have landed"
+		out.finding = findingLandsAfter
 	case unknown || conflicts && t.writes[rel] > 1:
 		out.Order = api.WorkerPromoteOrderSequential
-		out.PromoteOrderNote = fmt.Sprintf("shares `%s` with pending siblings, and what their landing would change could not be worked out — "+
-			"promote sequentially and re-preview after each landing", rel)
+		out.finding = findingUnknown
 	case conflicts && t.settles[rel]:
 		out.Order = api.WorkerPromoteOrderSequential
-		out.PromoteOrderNote = "does not land on the project as it is; landing a pending sibling settles this file but not another — " +
-			"resolve it, or re-preview after that landing"
+		out.finding = findingPartlySettled
 	case len(out.BlockedBy) > 0:
 		out.Order = api.WorkerPromoteOrderCleanIfFirst
-		out.PromoteOrderNote = "lands on the project as it is; promote before the results in blocked_by or re-preview after they land"
+		out.finding = findingLandsFirst
 	default:
 		out.Order = api.WorkerPromoteOrderIndependent
 		if !conflicts {
-			out.PromoteOrderNote = "lands on the project as it is; sibling order does not change outcome"
+			out.finding = findingEitherOrder
 		}
 	}
 	return out
@@ -281,17 +292,23 @@ type ResultOrder struct {
 // settles reports that a result which does not land now does once After landed.
 func (o ResultOrder) settles() bool { return len(o.After) > 0 && !o.apart }
 
-func applyPathOrderToStatus(row api.WorkerPromotePathStatus, order PromotePathOrder) api.WorkerPromotePathStatus {
-	if order.Order == "" || order.Order == api.WorkerPromoteOrderIndependent {
-		if order.PromoteOrderNote != "" {
-			row.PromoteOrder = order.Order
-			row.PromoteOrderNote = order.PromoteOrderNote
+// addPathOrders says of each file how it is ordered among the pending siblings.
+func addPathOrders(ctx context.Context, rows []api.WorkerPromotePathStatus, orders []PromotePathOrder) error {
+	byPath, notes := pathOrderByPath(orders), map[orderFinding]string{}
+	for i := range rows {
+		order := byPath[rows[i].Path]
+		if order.finding == "" {
+			continue
 		}
-		return row
+		if _, rendered := notes[order.finding]; !rendered {
+			note, err := guidance.RenderGuidance(ctx, "enrich/overlay-order-note", map[string]any{"finding": string(order.finding)})
+			if err != nil {
+				return fmt.Errorf("render the order note %s: %w", order.finding, err)
+			}
+			notes[order.finding] = strings.TrimSpace(note)
+		}
+		rows[i].PromoteOrder, rows[i].PromoteOrderNote = order.Order, notes[order.finding]
+		rows[i].PromoteAfter, rows[i].BlockedBy = slices.Clone(order.PromoteAfter), slices.Clone(order.BlockedBy)
 	}
-	row.PromoteOrder = order.Order
-	row.PromoteAfter = append([]string(nil), order.PromoteAfter...)
-	row.BlockedBy = append([]string(nil), order.BlockedBy...)
-	row.PromoteOrderNote = order.PromoteOrderNote
-	return row
+	return nil
 }

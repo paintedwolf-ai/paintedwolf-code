@@ -117,7 +117,9 @@ func (s *MergeService) preparePromoteOverlayPlans(
 		} else if entries, entriesErr := session.InspectOverlayChangedEntries(ctx, work.task, work.roots, work.checkpointID); entriesErr == nil {
 			attachOverlayChangedEntries(&out, entries, work.paths)
 		}
-		fillMergeResult(&out, merge.assessment, promoteOutputOpts{Detail: in.Detail})
+		if err := fillMergeResult(ctx, &out, merge.assessment, promoteOutputOpts{Detail: in.Detail}); err != nil {
+			return promotePlans{}, nil, api.WorkerMergeResult{}, err
+		}
 		s.attachPromoteSpill(out.SpillHostDir, work.overlayID, &out, merge.assessment)
 		if work.review == nil {
 			s.reviews.replace(work.overlayID, merge.assessment.checkpointPreview)

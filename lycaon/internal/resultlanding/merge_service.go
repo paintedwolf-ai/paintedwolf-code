@@ -183,7 +183,9 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
-	fillMergeResult(&out, assessment, opts)
+	if err := fillMergeResult(ctx, &out, assessment, opts); err != nil {
+		return api.WorkerMergeResult{}, err
+	}
 	s.attachPromoteSpill(out.SpillHostDir, jobID, &out, assessment)
 	s.reviews.replace(jobID, assessment.checkpointPreview)
 	enrichMergeChangedPaths(&out, *task, s.reports(), ctx)
