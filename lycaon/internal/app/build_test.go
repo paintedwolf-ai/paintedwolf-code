@@ -65,6 +65,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -177,12 +178,12 @@ func TestBuildWithSeparateStoreDirectorySupportsWorkers(t *testing.T) {
 	}
 	projectDir := t.TempDir()
 	testdbseed.InsertProjectRoot(t, app.DB, testdbseed.DefaultProjectID, projectDir)
-	jobID, err := app.Workers.Queue.Enqueue(t.Context(), wire.WorkerTask{
-		AgentType: "implementer",
-		Prompt:    "fixture", Brief: "fixture", ProjectID: testdbseed.DefaultProjectID,
+	testdbseed.InsertSession(t, app.DB, "parent", testdbseed.DefaultProjectID)
+	jobID := workerseed.Send(t, app.DB, app.Workers.Queue, wire.WorkerTask{
+		ParentSessionID: "parent", AgentType: "implementer",
+		Prompt: "fixture", Brief: "fixture", ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath: projectDir, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
-	})
-	testutil.FailErr(t, "enqueue worker", err)
+	}).JobID
 	_, err = app.Workers.Queue.ClaimNext(t.Context(), worker.ClaimRequest{
 		ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "store-root-test", ExecutionTarget: wire.ExecutionTargetLocal,
 	})
@@ -358,17 +359,12 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 	}
 	projectDir := t.TempDir()
 	testdbseed.InsertProjectRoot(t, store, testdbseed.DefaultProjectID, projectDir)
-	child, err := sessionstore.NewSQL(app.DB).Sessions.Create(t.Context(), wire.CreateSessionRequest{
-		ProjectID: testdbseed.DefaultProjectID, Posture: wire.SessionPostureBuild,
-	}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create child session", err)
-
-	jobID, err := app.Workers.Queue.Enqueue(t.Context(), wire.WorkerTask{
-		AgentType: "implementer",
-		Prompt:    "fixture", Brief: "fixture", ProjectID: testdbseed.DefaultProjectID,
-		ChildSessionID: child.ID, WorkspacePath: projectDir,
-	})
-	testutil.FailErr(t, "enqueue worker", err)
+	testdbseed.InsertSession(t, store, "parent", testdbseed.DefaultProjectID)
+	jobID := workerseed.Send(t, store, app.Workers.Queue, wire.WorkerTask{
+		ParentSessionID: "parent", AgentType: "implementer",
+		Prompt: "fixture", Brief: "fixture", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: projectDir,
+	}).JobID
+	child := workerseed.OpenChat(t, store, app.Workers.Queue, jobID)
 
 	quietBuilder := &serveBuilder{
 		storage:       persistence.Runtime{Database: store},

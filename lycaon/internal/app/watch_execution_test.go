@@ -17,6 +17,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	"github.com/lycaon/lycaon/internal/workflow"
 	"github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -88,17 +90,17 @@ func TestWatchCoordinatorRecoveryProjectsDurableFactsBySession(t *testing.T) {
 	scans := scan.NewSQLStore(database)
 	decisions := sessiondecisions.NewSQL(database)
 	now := time.Date(2026, 5, 1, 16, 0, 0, 0, time.UTC)
-	parents := map[string]string{}
+	workers := worker.NewSQLServices(database, 1).Queue
+	parents, children := map[string]string{}, map[string]string{}
 	for _, key := range []string{"first", "second"} {
 		sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{}, projectID)
 		testutil.FailErr(t, "create parent", err)
 		parents[key] = sess.ID
-		child, job := "child-"+key, "job-"+key
-		testdbseed.InsertChildSession(t, database, child, sess.ID)
-		_, err = database.ExecContext(ctx, `INSERT INTO worker_jobs
-			(id,project_id,parent_session_id,child_session_id,agent_type,status,prompt,brief,created_at)
-			VALUES (?,?,?,?,'implementer','running','task','task',?)`, job, projectID, sess.ID, child, now.Format(time.RFC3339))
-		testutil.FailErr(t, "seed worker", err)
+		job := "job-" + key
+		workerseed.Send(t, database, workers, api.WorkerTask{ID: job, ParentSessionID: sess.ID, AgentType: "implementer", Prompt: "task", Brief: "task"})
+		workerseed.Claim(t, workers, job)
+		child := workerseed.OpenChat(t, database, workers, job).ID
+		children[key] = child
 		testutil.FailErr(t, "open worker decision", decisions.Put(ctx, api.WorkerDecisionRequest{ChildSessionID: child, WorkerID: job, Question: "Proceed?", Options: []string{"continue", "stop"}}))
 		for _, status := range []api.CodeScanStatus{api.CodeScanStatusPending, api.CodeScanStatusComplete} {
 			id := key + "-" + string(status)
@@ -124,7 +126,7 @@ func TestWatchCoordinatorRecoveryProjectsDurableFactsBySession(t *testing.T) {
 		if len(snapshot.CompletedScans) != 1 || snapshot.CompletedScans[0].ScanID != key+"-"+string(api.CodeScanStatusComplete) || snapshot.CompletedScans[0].Categories != string(api.ScanCategorySecurity) {
 			t.Fatalf("wrong scan projection for %s: %+v", key, snapshot.CompletedScans)
 		}
-		testutil.FailErr(t, "clear worker decision", decisions.Clear(ctx, "child-"+key))
+		testutil.FailErr(t, "clear worker decision", decisions.Clear(ctx, children[key]))
 		after, err := lookupCoordinatorWatchState(b, ctx, sid)
 		testutil.FailErr(t, "refresh projection", err)
 		if len(after.OpenDecisions) != 0 || len(after.CompletedScans) != 1 {

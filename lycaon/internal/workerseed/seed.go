@@ -2,10 +2,12 @@
 package workerseed
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -66,6 +68,69 @@ func Claim(t testing.TB, queue *worker.SQLQueue, jobID string) *api.WorkerTask {
 		t.Fatalf("claimed %+v, want job %s", claimed, jobID)
 	}
 	return claimed
+}
+
+// Finish settles a claimed job with result and returns the round it settled.
+func Finish(t testing.TB, database db.ReadHandle, queue *worker.SQLQueue, claimed *api.WorkerTask, result api.WorkerResult) workerrecords.Round {
+	t.Helper()
+	won, err := queue.Complete(t.Context(), claimed, result)
+	requireWon(t, "complete worker job", won, err)
+	records := workerrecords.New(database)
+	round, found, err := records.RoundByJob(t.Context(), claimed.ID)
+	if err != nil || !found {
+		t.Fatalf("read the round of %s: found=%t err=%v", claimed.ID, found, err)
+	}
+	rounds, err := records.Rounds(t.Context(), coordinator(*claimed), round.WorkerID)
+	testutil.FailErr(t, "read worker rounds", err)
+	for _, settled := range rounds {
+		if settled.JobID == claimed.ID {
+			return settled
+		}
+	}
+	t.Fatalf("worker %s lists no round for %s", round.WorkerID, claimed.ID)
+	return workerrecords.Round{}
+}
+
+// Reach moves a claimed job to status by the transition the product uses. A
+// job is held for an open decision, which needs the worker's chat.
+func Reach(t testing.TB, database db.ReadHandle, queue *worker.SQLQueue, claimed *api.WorkerTask, status api.WorkerStatus) {
+	t.Helper()
+	var won bool
+	var err error
+	switch status {
+	case api.WorkerStatusRunning:
+		return
+	case api.WorkerStatusPending:
+		won, err = queue.Retry(t.Context(), claimed, errors.New("seeded failure"))
+	case api.WorkerStatusWaiting:
+		won, err = queue.Park(t.Context(), claimed)
+	case api.WorkerStatusHeld:
+		child := claimed.ChildSessionID
+		if child == "" {
+			child = OpenChat(t, database, queue, claimed.ID).ID
+		}
+		testutil.FailErr(t, "ask for a decision", sessiondecisions.NewSQL(database).Put(t.Context(), api.WorkerDecisionRequest{
+			ChildSessionID: child, WorkerID: claimed.ID, Question: "Proceed?", Options: []string{"continue", "stop"},
+		}))
+		won, err = queue.Complete(t.Context(), claimed, api.WorkerResult{Status: string(api.WorkerSummaryStatusNeedsDecision)})
+	case api.WorkerStatusComplete:
+		won, err = queue.Complete(t.Context(), claimed, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)})
+	case api.WorkerStatusFailed:
+		won, err = queue.Fail(t.Context(), claimed, errors.New("seeded failure"))
+	case api.WorkerStatusCanceled:
+		won, err = queue.CancelTransition(t.Context(), claimed.ID, nil)
+	default:
+		t.Fatalf("no way to reach worker status %q", status)
+	}
+	requireWon(t, "move worker job to "+string(status), won, err)
+}
+
+func requireWon(t testing.TB, step string, won bool, err error) {
+	t.Helper()
+	testutil.FailErr(t, step, err)
+	if !won {
+		t.Fatalf("%s: the transition was refused", step)
+	}
 }
 
 // OpenChat creates the chat that runs a sent job and binds it, as the executor
