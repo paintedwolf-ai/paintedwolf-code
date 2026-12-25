@@ -272,10 +272,10 @@ func TestPollerCancellationOutranksProviderOutcome(t *testing.T) {
 			}
 		})
 	}
-	if workerAttemptRetryable(&api.WorkerTask{Attempt: 1}, lifecycle.ErrStopping) {
+	if executionErrorRetryable(lifecycle.ErrStopping) {
 		t.Fatal("session stop is retryable")
 	}
-	if workerAttemptRetryable(&api.WorkerTask{Attempt: 1}, &failure.ProviderEmptyCompletionError{Retryable: false, Attempts: 2}) {
+	if executionErrorRetryable(&failure.ProviderEmptyCompletionError{Retryable: false, Attempts: 2}) {
 		t.Fatal("exhausted response budget is retryable")
 	}
 }
@@ -528,4 +528,11 @@ func TestInvestigationAssignmentTransaction(t *testing.T) {
 	stale = current
 	stale.Attempt++
 	require(stale, result, false)
+	// The worker goes on with the same session. Its finished round keeps its
+	// result, and the assignment that ended cannot be provisioned again.
+	next := enqueue()
+	require(current, result, true)
+	require(current, "", false)
+	require(next, "", true)
+	require(next, result, false)
 }

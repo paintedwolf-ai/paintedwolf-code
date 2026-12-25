@@ -85,25 +85,51 @@ func TestProjectDeleteStopsDependenciesAndRetargetsDetachedSessions(t *testing.T
 	}
 }
 
+// Every kind of dependent keeps the folder, is named in the refusal and survives the
+// merge over the roots.
+func TestEveryKindOfDependentCountsEverywhere(t *testing.T) {
+	kinds := reflect.TypeFor[RootDependents]()
+	for i := range kinds.NumField() {
+		field := kinds.Field(i)
+		t.Run(field.Name, func(t *testing.T) {
+			var deps RootDependents
+			list := reflect.ValueOf(&deps).Elem().Field(i)
+			list.Set(reflect.MakeSlice(field.Type, 1, 1))
+			if !deps.HasAny() {
+				t.Error("it does not count as a dependent")
+			}
+			if got := reflect.ValueOf(deps.Details()[field.Tag.Get("json")]); !got.IsValid() || got.Len() != 1 {
+				t.Error("the refusal does not name it")
+			}
+			if got := reflect.ValueOf(RootDependents{}.merge(deps)).Field(i).Len(); got != 1 {
+				t.Error("it is lost between two roots")
+			}
+		})
+	}
+}
+
 type quiescentAdmission struct{ complete bool }
 
 func (a quiescentAdmission) RoundComplete(context.Context, string) bool { return a.complete }
 func (a quiescentAdmission) MaybePromote(context.Context, string)       {}
 func TestProjectPromotionWaitsForIdleCompletedRounds(t *testing.T) {
 	for _, tc := range []struct {
-		name           string
-		status         api.SessionStatus
-		complete, want bool
+		name     string
+		status   api.SessionStatus
+		complete bool
+		want     project.PromotionWait
 	}{
-		{"busy", api.SessionStatusBusy, true, false}, {"unfinished round", api.SessionStatusIdle, false, false}, {"settled", api.SessionStatusIdle, true, true},
+		{"busy", api.SessionStatusBusy, true, project.PromotionWaitChat},
+		{"unfinished round", api.SessionStatusIdle, false, project.PromotionWaitChat},
+		{"settled", api.SessionStatusIdle, true, project.PromotionWaitNone},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sessions := &detachSessions{sessions: []*api.Session{nil, {ID: "foreign", ProjectID: "foreign", Status: api.SessionStatusBusy}, {ID: "local", ProjectID: "project", Status: tc.status}}}
 			s := New(sessions, nil, nil, quiescentAdmission{tc.complete}, nil, nil, nil)
 			s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: []project.Root{{ID: "root", Path: t.TempDir(), IsPrimary: true}}}})
-			got, err := s.ProjectPromoteQuiescent(t.Context(), "project")
+			got, err := s.PromotionWaitsFor(t.Context(), "project")
 			if err != nil || got != tc.want {
-				t.Fatalf("promotion readiness=%v err=%v", got, err)
+				t.Fatalf("promotion waits for %q err=%v", got, err)
 			}
 		})
 	}

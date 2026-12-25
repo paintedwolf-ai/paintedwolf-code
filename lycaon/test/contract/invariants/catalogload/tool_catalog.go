@@ -5,9 +5,10 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/paintedwolf-ai/snib"
+
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -24,9 +25,8 @@ var policyHandle = regexp.MustCompile(`(?:^|[^A-Za-z0-9_/.:-])([a-z][a-z0-9_]*)#
 var pongoInclude = regexp.MustCompile(`\{%\s*include\s+"([^"]+)"`)
 
 var toolCatalog = []invariants.Invariant{{
-	// Every native tool has a schema, and every schema a native tool,
-	// operation or serve-boot registration.
 	Name:    "tool-schemas-match-the-native-manifest",
+	Claim:   "Native manifest entries and catalog schemas must agree on available tools.",
 	Anchors: []invariants.Anchor{invariants.Dir(schemasDir), invariants.Func("internal/nativemanifest", "Load")},
 	Exempt:  schemaOnlyTools,
 	Check: func(r *invariants.Run) {
@@ -35,26 +35,23 @@ var toolCatalog = []invariants.Invariant{{
 		r.Expect(len(native), "native tools")
 		for _, name := range native {
 			if _, ok := schemas.Tools[name]; !ok {
-				r.Report("native tool %s has no schema in tools/schemas", name)
+				r.ReportInput(snib.InputSite{File: schemasDir + "/" + name + ".yaml", Key: "native:" + name}, "native tool %s has no schema in tools/schemas", name)
 			}
 		}
 		for name := range schemas.Tools {
-			if !contains(native, name) && !cfg.HasOperation(name) && !r.Exempt(name) {
-				r.Report("tools/schemas entry %s is in no native manifest", name)
+			if !contains(native, name) && !cfg.HasOperation(name) {
+				r.ReportInput(schemaSite(r, name), "tools/schemas entry %s is in no native manifest", name)
 			}
 		}
 	},
 }, {
-	// Tools a profile names have a static schema, or one built at serve boot.
 	Name:    "profile-tools-have-schemas",
+	Claim:   "Each tool exposed by a profile requires a schema.",
 	Anchors: []invariants.Anchor{invariants.Dir(schemasDir), invariants.Func("internal/sandbox", "LoadToolProfiles")},
 	Check: func(r *invariants.Run) {
 		schemas := toolSchemas(r)
-		profiles, err := sandbox.LoadToolProfiles()
-		r.Must(err)
-		r.Expect(len(profiles), "tool profiles")
 		names := map[string]bool{}
-		for _, p := range profiles {
+		for _, p := range invariants.ProfileFiles(r) {
 			for name, allowed := range p.Tools {
 				if allowed {
 					names[name] = true
@@ -69,14 +66,14 @@ var toolCatalog = []invariants.Invariant{{
 				continue
 			}
 			if _, ok := schemas.Tools[name]; !ok {
-				r.Report("tool profiles name %s, which has no tools/schemas entry", name)
+				r.ReportInput(snib.InputSite{File: schemasDir + "/" + name + ".yaml", Key: name}, "tool profiles name %s, which has no tools/schemas entry", name)
 			}
 		}
 	},
 }, {
-	// Policy copy renders per occurrence from facts that do not carry the
-	// reader's tools, so a handle it cites is a declared evidence kind.
+	// Copy is rendered from facts that do not carry the reader's tools.
 	Name:    "policy-copy-names-declared-evidence-handles",
+	Claim:   "Policy copy must use the declared evidence kind for each handle.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/evidence", "LoadBinding")},
 	Check: func(r *invariants.Run) {
 		binding, err := evidence.LoadBinding()
@@ -85,18 +82,20 @@ var toolCatalog = []invariants.Invariant{{
 		cited := 0
 		files := append(r.Glob("lycaon/config/packs/*/*/policy/*.yaml"), r.Glob("lycaon/config/packs/*/*/host/next-steps/*.yaml")...)
 		for _, rel := range files {
-			for _, m := range policyHandle.FindAllStringSubmatch(r.Text(rel), -1) {
+			text := r.Text(rel)
+			for _, m := range policyHandle.FindAllStringSubmatchIndex(text, -1) {
+				name := text[m[2]:m[3]]
 				cited++
-				if _, known := kinds[m[1]]; !known && binding.ToolKind(m[1]) != "" {
-					r.Report("%s names tool %s# as an evidence handle; its kind is %s#", rel, m[1], binding.ToolKind(m[1]))
+				if _, known := kinds[name]; !known && binding.ToolKind(name) != "" {
+					r.ReportInput(invariants.TextSite(rel, text, m[2], name), "%s names tool %s# as an evidence handle; its kind is %s#", rel, name, binding.ToolKind(name))
 				}
 			}
 		}
 		r.Expect(cited, "evidence handles in policy copy")
 	},
 }, {
-	// A partial with no include site renders nowhere.
 	Name:    "prompt-partials-are-reachable",
+	Claim:   "Every shipped prompt partial needs an include site.",
 	Anchors: []invariants.Anchor{invariants.Dir(packRoot)},
 	Check: func(r *invariants.Run) {
 		templates := r.Tree(packRoot, ".md")
@@ -113,12 +112,27 @@ var toolCatalog = []invariants.Invariant{{
 			}
 			partials++
 			if !included["partials/"+path.Base(f.Rel)] {
-				r.Report("%s/%s has no include site", packRoot, f.Rel)
+				r.ReportInput(snib.InputSite{File: packRoot + "/" + f.Rel, Key: path.Base(f.Rel)}, "%s/%s has no include site", packRoot, f.Rel)
 			}
 		}
 		r.Expect(partials, "prompt partials")
 	},
 }}
+
+func schemaSite(r *invariants.Run, name string) snib.InputSite {
+	files := invariants.Part(r.Corpus, "schema files", func() (map[string]string, error) {
+		out := map[string]string{}
+		root := path.Dir(schemasDir)
+		for _, f := range r.Tree(root, ".yaml", ".yml") {
+			if dir := path.Dir(f.Rel); dir == "schemas" || dir == "operation-schemas" {
+				out[strings.TrimSuffix(path.Base(f.Rel), path.Ext(f.Rel))] = root + "/" + f.Rel
+			}
+		}
+		return out, nil
+	})
+	file := files[name]
+	return snib.InputSite{File: file, Line: invariants.YAML(r, file).Node.Line, Key: name}
+}
 
 func toolSchemas(r *invariants.Run) *toolschema.Config {
 	set, err := toolschema.LoadSchemaDir(r.Path(schemasDir))

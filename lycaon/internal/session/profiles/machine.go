@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -133,6 +134,46 @@ func (m *Service) EffectiveApprovalPosture(ctx context.Context, sess *api.Sessio
 // without mutating posture-change baselines.
 func (m *Service) ProjectApprovalPosture(ctx context.Context, sess *api.Session) gate.Posture {
 	return m.effectiveApprovalPosture(ctx, sess, false)
+}
+
+// RecordKindRules resolves the effective deny/ask record-kind rules for sess
+// from the host's approval store.
+func (m *Service) RecordKindRules(ctx context.Context, sess *api.Session) (denied, asked map[recordrelations.Kind]bool) {
+	if m == nil || sess == nil || m.approvals == nil {
+		return nil, nil
+	}
+	var projectDir string
+	if m.workspace != nil {
+		projectDir, _ = m.workspace.ActivePath(ctx, sess)
+	}
+	if strings.TrimSpace(projectDir) == "" {
+		projectDir = sess.WorkspacePath
+	}
+	cfg := m.approvals.EffectiveConfig(settings.ProjectRef{ID: sess.ProjectID, Dir: projectDir})
+	if len(cfg.Rules) == 0 {
+		return nil, nil
+	}
+	for kind := range recordrelations.AllKinds() {
+		switch settings.EvaluateRecordsRules(cfg.Rules, kind) {
+		case settings.ApprovalEffectDeny:
+			if denied == nil {
+				denied = make(map[recordrelations.Kind]bool)
+			}
+			denied[kind] = true
+		case settings.ApprovalEffectAsk:
+			if asked == nil {
+				asked = make(map[recordrelations.Kind]bool)
+			}
+			asked[kind] = true
+		}
+	}
+	return denied, asked
+}
+
+// DeniedRecordKinds returns the record kinds denied by policy rules for sess.
+func (m *Service) DeniedRecordKinds(ctx context.Context, sess *api.Session) map[recordrelations.Kind]bool {
+	denied, _ := m.RecordKindRules(ctx, sess)
+	return denied
 }
 
 // CommandExternalHidden reports whether the explicit external selector is hidden.

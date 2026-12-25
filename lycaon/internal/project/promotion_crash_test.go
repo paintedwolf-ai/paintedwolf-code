@@ -3,7 +3,7 @@ package project
 import (
 	"context"
 	"errors"
-	"io/fs"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -53,29 +53,19 @@ func (r *promotionWrites) AdvancePromotion(ctx context.Context, id string, from,
 	return out, err
 }
 
-func (r *promotionWrites) CommitPromotion(ctx context.Context, id string) (*Project, error) {
+func (r *promotionWrites) CommitPromotion(ctx context.Context, id, identity string) (*Project, error) {
 	var out *Project
 	err := r.write(string(PromotionCommitted), func() (err error) {
-		out, err = r.Registry.CommitPromotion(ctx, id)
+		out, err = r.Registry.CommitPromotion(ctx, id, identity)
 		return err
 	})
 	return out, err
 }
 
 const (
-	writeDraftIdentity = "draft identity"
-	writeDraftMoved    = "draft moved"
 	writeIntentDeleted = "intent deleted"
 	writeStopped       = "stopped step"
 )
-
-func (r *promotionWrites) RecordPromotionDraftIdentity(ctx context.Context, id, identity string) error {
-	return r.write(writeDraftIdentity, func() error { return r.Registry.RecordPromotionDraftIdentity(ctx, id, identity) })
-}
-
-func (r *promotionWrites) MarkPromotionDraftMoved(ctx context.Context, id string) error {
-	return r.write(writeDraftMoved, func() error { return r.Registry.MarkPromotionDraftMoved(ctx, id) })
-}
 
 func (r *promotionWrites) DeletePromotion(ctx context.Context, id string) error {
 	return r.write(writeIntentDeleted, func() error { return r.Registry.DeletePromotion(ctx, id) })
@@ -213,29 +203,6 @@ func TestPromotionRestartsAfterCrashOnEitherSideOfEveryDurableWrite(t *testing.T
 	})
 }
 
-func TestPromotionRestartsFromAPartlyDeletedDraft(t *testing.T) {
-	for deleted := 1; ; deleted++ {
-		f, reg := newPromotionCrashFixture(t)
-		_, err := NewPromotionEngine(&promotionWrites{Registry: reg, around: at(writeDraftMoved, true, crash)}, nil).Run(t.Context(), f.projectID)
-		if !errors.Is(err, errPromotionCrash) {
-			t.Fatalf("run error = %v want crash", err)
-		}
-		var entries []string
-		testutil.FailErr(t, "list the moved draft", filepath.WalkDir(promotedDraftRemovalPath(f.source), func(path string, _ fs.DirEntry, err error) error {
-			entries = append(entries, path)
-			return err
-		}))
-		slices.Reverse(entries)
-		if deleted >= len(entries) {
-			return
-		}
-		for _, entry := range entries[:deleted] {
-			testutil.FailErr(t, "delete "+entry, os.Remove(entry))
-		}
-		f.restart(t)
-	}
-}
-
 // Once the draft has moved away, whatever appears in its old place belongs to
 // whoever put it there.
 func TestPromotionKeepsAndReportsFilesPutAtTheOldDraftPlace(t *testing.T) {
@@ -334,23 +301,7 @@ func TestStoppedPromotionKeepsFilesAndGoesOnOnceTheReasonIsGone(t *testing.T) {
 			},
 		},
 		{
-			name: "draft changed after it was copied", write: string(PromotionCommitted),
-			phase: PromotionCommitted, code: PromotionRecoveryDraftChanged,
-			interfere: func(f *promotionCrashFixture) (func() error, error) {
-				path := filepath.Join(f.source, "later.txt")
-				return func() error { return os.Remove(path) }, write(path, "later")
-			},
-		},
-		{
-			name: "a file is saved into the draft just before it is moved", write: writeDraftIdentity,
-			phase: PromotionCommitted, code: PromotionRecoveryDraftChanged,
-			interfere: func(f *promotionCrashFixture) (func() error, error) {
-				path := filepath.Join(f.source, "later.txt")
-				return func() error { return os.Remove(path) }, write(path, "later")
-			},
-		},
-		{
-			name: "a draft subfolder becomes unreadable just before it is moved", write: writeDraftIdentity,
+			name: "a subfolder of the draft cannot be read", write: string(PromotionCommitted),
 			phase: PromotionCommitted, code: PromotionRecoveryCleanupFailed,
 			interfere: func(f *promotionCrashFixture) (func() error, error) {
 				path := filepath.Join(f.source, "notes", "deep")
@@ -366,42 +317,12 @@ func TestStoppedPromotionKeepsFilesAndGoesOnOnceTheReasonIsGone(t *testing.T) {
 			},
 		},
 		{
-			name: "a subfolder of the moved draft cannot be read", write: writeDraftMoved,
+			name: "a subfolder of the moved draft cannot be read", write: string(PromotionCommitted),
 			phase: PromotionCommitted, code: PromotionRecoveryCleanupFailed,
 			interfere: func(f *promotionCrashFixture) (func() error, error) {
-				path := filepath.Join(promotedDraftRemovalPath(f.source), "notes", "deep")
-				return func() error { return os.Chmod(path, 0o700) }, os.Chmod(path, 0o300)
-			},
-		},
-		{
-			name: "a file at the removal path", write: string(PromotionCommitted),
-			phase: PromotionCommitted, code: PromotionRecoveryRemovalConflict,
-			interfere: func(f *promotionCrashFixture) (func() error, error) {
-				removal := promotedDraftRemovalPath(f.source)
-				return func() error { return os.Remove(removal) }, write(removal, "theirs")
-			},
-		},
-		{
-			// A plain rename replaces an empty folder.
-			name: "an empty folder at the removal path just before the rename", write: writeDraftIdentity,
-			phase: PromotionCommitted, code: PromotionRecoveryRemovalConflict,
-			interfere: func(f *promotionCrashFixture) (func() error, error) {
-				removal := promotedDraftRemovalPath(f.source)
-				return func() error { return os.Remove(removal) }, os.Mkdir(removal, 0o700)
-			},
-		},
-		{
-			name: "the moved draft was replaced", write: writeDraftMoved,
-			phase: PromotionCommitted, code: PromotionRecoveryRemovalConflict,
-			interfere: func(f *promotionCrashFixture) (func() error, error) {
-				return f.replaceWithCopy(promotedDraftRemovalPath(f.source))
-			},
-		},
-		{
-			name: "the draft was replaced by an identical copy", write: writeDraftIdentity,
-			phase: PromotionCommitted, code: PromotionRecoveryRemovalConflict,
-			interfere: func(f *promotionCrashFixture) (func() error, error) {
-				return f.replaceWithCopy(f.source)
+				moved := promotedDraftRemovalPath(f.source)
+				path := filepath.Join(moved, "notes", "deep")
+				return func() error { return os.Chmod(path, 0o700) }, errors.Join(os.Rename(f.source, moved), os.Chmod(path, 0o300))
 			},
 		},
 	} {
@@ -438,78 +359,6 @@ func TestStoppedPromotionKeepsFilesAndGoesOnOnceTheReasonIsGone(t *testing.T) {
 			f.restart(t)
 		})
 	}
-}
-
-// A draft that was moved but not yet confirmed is checked again. A changed one
-// goes back to its place, or stays where it is while something else is there.
-func TestChangedDraftFoundMovedAtRestartIsKept(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		occupant []string
-	}{
-		{name: "old place free"},
-		{name: "empty folder at the old place", occupant: []string{""}},
-		{name: "files at the old place", occupant: []string{"", "theirs.txt"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f, reg := newPromotionCrashFixture(t)
-			_, err := NewPromotionEngine(&promotionWrites{Registry: reg, around: at(writeDraftMoved, false, crash)}, nil).Run(t.Context(), f.projectID)
-			if !errors.Is(err, errPromotionCrash) {
-				t.Fatalf("run error = %v want crash", err)
-			}
-			moved := promotedDraftRemovalPath(f.source)
-			testutil.FailErr(t, "save into the moved draft", os.WriteFile(filepath.Join(moved, "later.txt"), []byte("later"), 0o600))
-			for i, name := range tc.occupant {
-				path := filepath.Join(f.source, name)
-				if i == 0 {
-					err = os.Mkdir(path, 0o700)
-				} else {
-					err = os.WriteFile(path, []byte("theirs"), 0o600)
-				}
-				testutil.FailErr(t, "occupy the old place", err)
-			}
-			requireKept := func(later, reported string) {
-				t.Helper()
-				if _, err := f.recover(t); !errors.Is(err, ErrPromotionDraftChanged) {
-					t.Fatalf("recovery error = %v want %v", err, ErrPromotionDraftChanged)
-				}
-				if got, err := os.ReadFile(filepath.Join(later, "later.txt")); err != nil || string(got) != "later" {
-					t.Fatalf("saved file = %q err=%v", got, err)
-				}
-				p, err := f.reopen(t).Get(t.Context(), f.projectID)
-				testutil.FailErr(t, "read project", err)
-				if !SamePath(p.LeftoverDraft, reported) {
-					t.Fatalf("leftover draft = %q want %q", p.LeftoverDraft, reported)
-				}
-			}
-			switch len(tc.occupant) {
-			case 1:
-				requireKept(moved, moved)
-			case 2:
-				requireKept(moved, f.source)
-				if got, err := os.ReadFile(filepath.Join(f.source, "theirs.txt")); err != nil || string(got) != "theirs" {
-					t.Fatalf("their file = %q err=%v", got, err)
-				}
-			}
-			testutil.FailErr(t, "free the old place", os.RemoveAll(f.source))
-			requireKept(f.source, f.source)
-			testutil.FailErr(t, "take the saved file away", os.Remove(filepath.Join(f.source, "later.txt")))
-			f.restart(t)
-		})
-	}
-}
-
-// replaceWithCopy puts an identical copy in place of the folder at path. The
-// original stays alive, so the copy cannot reuse its identity.
-func (f *promotionCrashFixture) replaceWithCopy(path string) (func() error, error) {
-	aside := filepath.Join(filepath.Dir(filepath.Dir(f.source)), "aside")
-	original := filepath.Join(aside, "original")
-	if err := errors.Join(os.Mkdir(aside, 0o700), os.Rename(path, original)); err != nil {
-		return nil, err
-	}
-	return func() error {
-		return errors.Join(os.Rename(path, filepath.Join(aside, "copy")), os.Rename(original, path))
-	}, workspace.CopyTreeExact(context.Background(), original, path)
 }
 
 func pathWithinRoot(root, target string) bool {
@@ -570,5 +419,35 @@ func TestPromotionRemovalPathOutsideAgentConfinement(t *testing.T) {
 		GrantedWriteRoots: []string{dataDir},
 	}); ok || denied != nil {
 		t.Fatalf("confinement admitted write grant %s reaching control-plane data dir", dataDir)
+	}
+}
+
+// An empty folder in the draft's place holds nothing to keep, so it never stops
+// a save, whoever put it there.
+func TestPromotionFinishesOverAnEmptyFolderAtTheOldDraftPlace(t *testing.T) {
+	for _, finder := range []bool{false, true} {
+		for _, emptied := range []bool{false, true} {
+			t.Run(fmt.Sprintf("finder=%t/emptied=%t", finder, emptied), func(t *testing.T) {
+				f, reg := newPromotionCrashFixture(t)
+				_, err := NewPromotionEngine(&promotionWrites{Registry: reg, around: at(string(PromotionCommitted), true, crash)}, nil).Run(t.Context(), f.projectID)
+				if !errors.Is(err, errPromotionCrash) {
+					t.Fatalf("run error = %v want crash", err)
+				}
+				if emptied {
+					entries, err := os.ReadDir(f.source)
+					testutil.FailErr(t, "list the draft", err)
+					for _, entry := range entries {
+						testutil.FailErr(t, "empty the draft", os.RemoveAll(filepath.Join(f.source, entry.Name())))
+					}
+				} else {
+					testutil.FailErr(t, "take the draft away", os.Rename(f.source, filepath.Join(t.TempDir(), "theirs")))
+					testutil.FailErr(t, "create an empty folder", os.Mkdir(f.source, 0o700))
+				}
+				if finder {
+					testutil.FailErr(t, "open it in Finder", os.WriteFile(filepath.Join(f.source, ".DS_Store"), []byte("view"), 0o600))
+				}
+				f.restart(t)
+			})
+		}
 	}
 }

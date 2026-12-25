@@ -2,6 +2,7 @@ package workertopology_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -139,5 +140,59 @@ func TestRuntimeDispatchAndSettleFailedStage(t *testing.T) {
 	testutil.FailErr(t, "GetBatch failed", err)
 	if gotBatch.Status != orchestration.TopologyBatchFailed {
 		t.Fatalf("batch status = %q, want failed", gotBatch.Status)
+	}
+}
+
+type unreadableJobs struct {
+	worker.WorkerTasks
+	err error
+}
+
+func (j *unreadableJobs) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
+	if j.err != nil {
+		return nil, false, j.err
+	}
+	return j.WorkerTasks.ReadTask(ctx, jobID)
+}
+
+// A failed job leaves a settled round that does not say the job failed, so a
+// failed read of the job must not decide the unit's status.
+func TestUnitIsNotFinishedByAFailedJobRead(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "topology.db")
+	const sessionID, runID = "coord-unreadable", "wf-run-unreadable"
+	testdbseed.InsertSession(t, sqlDB, sessionID, testdbseed.DefaultProjectID)
+	insertWorkflowRun(t, sqlDB, runID, sessionID)
+	services := worker.NewSQLServices(sqlDB, 8)
+	queue, jobs := services.Queue, &unreadableJobs{WorkerTasks: services.Tasks}
+	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: allowWorkflow{}, Tasks: allowWorkflow{}})
+	rt := workertopology.New(workerrecords.New(sqlDB), queue, jobs)
+	batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
+		SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(),
+		WorkflowRunID: runID, Pattern: orchestration.TopologyPack,
+	}, []orchestration.TopologyUnit{{WorkID: "scan", AgentType: "path-explorer", Prompt: "Scan", Phase: "triage"}})
+	testutil.FailErr(t, "CreateBatch", err)
+	unit, err := rt.DispatchUnit(ctx, batch.ID, units[0].ID)
+	testutil.FailErr(t, "DispatchUnit", err)
+	claimed, err := queue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID})
+	testutil.FailErr(t, "ClaimNext", err)
+	won, err := queue.Fail(ctx, claimed, errors.New("provider gone"))
+	testutil.FailErr(t, "Fail", err)
+	if !won || claimed.ID != unit.JobID {
+		t.Fatalf("failed job %q, won %v, want the unit's job %q", claimed.ID, won, unit.JobID)
+	}
+
+	jobs.err = errors.New("job unreadable")
+	if units, err := rt.ListUnits(ctx, batch.ID); !errors.Is(err, jobs.err) {
+		t.Fatalf("units with an unreadable job = %+v, %v, want the read failure", units, err)
+	}
+	if statuses, err := rt.WorkflowWorkStatuses(ctx, runID); !errors.Is(err, jobs.err) {
+		t.Fatalf("work statuses with an unreadable job = %v, %v, want the read failure", statuses, err)
+	}
+	jobs.err = nil
+	got, err := rt.GetUnit(ctx, batch.ID, units[0].ID)
+	testutil.FailErr(t, "GetUnit", err)
+	if got.Status != api.LegStatusFailed {
+		t.Fatalf("unit once its job can be read = %q, want failed", got.Status)
 	}
 }

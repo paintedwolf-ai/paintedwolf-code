@@ -15,6 +15,7 @@ import (
 )
 
 type workflowScanLedger struct {
+	scan.WorkflowPassReader
 	status api.CodeScanStatus
 }
 

@@ -189,6 +189,10 @@ WHERE worker_job_id = sqlc.arg(worker_job_id)
   AND claim_token = sqlc.arg(claim_token)
   AND status = 'running';
 
+-- name: CountWorkerAttemptsAfter :one
+SELECT COUNT(*) FROM worker_attempts
+WHERE worker_job_id = sqlc.arg(worker_job_id) AND status != 'suspended' AND started_at > sqlc.arg(after);
+
 -- name: InsertWorkerResult :exec
 INSERT INTO worker_results (
     id, worker_job_id, worker_attempt_id, status, result_json,
@@ -209,10 +213,12 @@ SELECT worker_results.id
 FROM worker_results
 JOIN worker_attempts ON worker_attempts.id = worker_results.worker_attempt_id
   AND worker_attempts.worker_job_id = worker_results.worker_job_id
+LEFT JOIN worker_result_dispositions ON worker_result_dispositions.result_id = worker_results.id
 WHERE worker_results.worker_job_id = sqlc.arg(worker_job_id)
   AND worker_results.status = sqlc.arg(result_status)
   AND worker_attempts.attempt = sqlc.arg(attempt)
-  AND worker_attempts.status = sqlc.arg(attempt_status);
+  AND worker_attempts.status = sqlc.arg(attempt_status)
+  AND COALESCE(worker_result_dispositions.change_state, '') <> CAST(sqlc.arg(rejected_state) AS TEXT);
 
 -- Terminal transitions use status and claim predicates.
 
@@ -736,8 +742,8 @@ FROM findings f JOIN ancestors a ON a.id = f.session_id AND a.parent_session_id 
 WHERE f.agent = sqlc.arg(job_id)
 ORDER BY f.id LIMIT 8;
 
--- name: LastFailedWorkerAcceptedReport :one
-SELECT CAST(json_extract(m.tool_result_json,'$.worker_report') AS TEXT) AS acceptance
+-- name: LatestAcceptedWorkerReport :one
+SELECT CAST(json_extract(m.tool_result_json,'$.worker_report') AS TEXT) AS acceptance, m.ts AS accepted_at
 FROM messages m JOIN worker_jobs w ON m.session_id = w.child_session_id AND m.worker_job_id = w.id
 WHERE w.id = sqlc.arg(job_id) AND m.role = 'tool'
   AND json_extract(m.tool_result_json, '$.tool') = 'complete_leg'

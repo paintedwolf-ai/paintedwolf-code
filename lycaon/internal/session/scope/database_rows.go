@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -16,7 +17,9 @@ import (
 // superseded child bindings must never fall back to a coordinator scope: they
 // have an empty id. An error means that the assignment was not read.
 type DatabaseWorkers interface {
-	DatabaseAssignment(ctx context.Context, project, parent, child string) (id string, attempt int64, status api.WorkerStatus, err error)
+	// The last argument names a settled job to review; empty selects the
+	// child's current job.
+	DatabaseAssignment(ctx context.Context, project, parent, child, settled string) (id string, attempt int64, status api.WorkerStatus, err error)
 }
 
 func (m *Service) BindDatabaseWorkers(workers DatabaseWorkers) {
@@ -33,7 +36,15 @@ type databaseAssignment struct {
 	mode    api.SessionMode
 }
 
-func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (databaseAssignment, bool, error) {
+// settledJob names the finished round this view reviews, if it is one.
+func (a databaseAssignment) settledJob() string {
+	if a.status == api.WorkerStatusComplete {
+		return a.id
+	}
+	return ""
+}
+
+func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session, settled string) (databaseAssignment, bool, error) {
 	resolver, ok := m.store.(interface {
 		ResolveEffectiveMode(context.Context, string) (store.RootAuthority, error)
 	})
@@ -58,7 +69,7 @@ func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (da
 	if m.databaseViews.workers == nil {
 		return databaseAssignment{}, false, nil
 	}
-	id, attempt, status, err := m.databaseViews.workers.DatabaseAssignment(ctx, sess.ProjectID, sess.ParentSessionID, sess.ID)
+	id, attempt, status, err := m.databaseViews.workers.DatabaseAssignment(ctx, sess.ProjectID, sess.ParentSessionID, sess.ID, settled)
 	if err != nil {
 		return databaseAssignment{}, false, err
 	}
@@ -115,7 +126,7 @@ func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile s
 			continue
 		}
 		row["database_root_generation"] = f.Epoch()
-		row["database_candidate"] = prompts.DatabaseCandidate{FolderBinding: binding, Operand: operand, Writable: !ro, RootGeneration: f.Epoch()}
+		row["database_candidate"] = prompts.DatabaseCandidate{FolderBinding: binding, Operand: operand, Records: workspace.QuotedOperand(f.Namespace(), workspace.RecordsName), Writable: !ro, RootGeneration: f.Epoch()}
 	}
 }
 

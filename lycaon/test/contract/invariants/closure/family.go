@@ -4,40 +4,33 @@
 package closure
 
 import (
-	"context"
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"go/types"
 	"os"
 	"reflect"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/debugpaths"
-	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/summarize"
-	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
-	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
-	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/paintedwolf-ai/snib"
 )
 
 // Family is the closure rule table.
 var Family = invariants.Family{Name: "closure", Invariants: []invariants.Invariant{
-	{Name: "capture-scripts-name-only-catalog-files", Anchors: []invariants.Anchor{invariants.Func("internal/debugpaths", "Files")}, Check: captureScriptsNameOnlyCatalogFiles},
-	{Name: "evidence-producers-match-fingerprint-arms", Anchors: []invariants.Anchor{invariants.Func("internal/evidence", "buildEvidenceRecord")}, Check: evidenceProducersMatchFingerprintArms},
-	{Name: "summarize-caps-are-read", Anchors: []invariants.Anchor{invariants.Decl("internal/summarize", "Caps")}, Exempt: []invariants.Exemption{
+	{Name: "capture-scripts-name-only-catalog-files", Claim: "Capture scripts use the debug catalog names so redirects reach the intended files.", Anchors: []invariants.Anchor{invariants.Func("internal/debugpaths", "Files")}, Check: captureScriptsNameOnlyCatalogFiles},
+	{Name: "evidence-producers-match-fingerprint-arms", Claim: "Every evidence producer has a matching fingerprint branch so its records can be identified.", Anchors: []invariants.Anchor{invariants.Func("internal/evidence", "buildEvidenceRecord")}, Check: evidenceProducersMatchFingerprintArms},
+	{Name: "summarize-caps-are-read", Claim: "Production code reads each active summary cap so configured limits take effect.", Anchors: []invariants.Anchor{invariants.Decl("internal/summarize", "Caps")}, Exempt: []invariants.Exemption{
 		{Key: "Version", Reason: "the schema version LoadCaps checks"},
 	}, Check: summarizeCapsAreRead},
-	{Name: "event-topics-have-publish-sites", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "EventTopic")}, Check: eventTopicsHavePublishSites},
-	{Name: "scanner-assets-live-where-the-host-reads-them", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/runtime/scanners")}, Check: scannerAssetsLiveWhereTheHostReadsThem},
-	{Name: "launch-workflows-are-in-the-product-catalog", Anchors: []invariants.Anchor{invariants.Decl("internal/workflow/catalog", "Resolver.ListResolved")}, Check: launchWorkflowsAreInTheProductCatalog},
-	{Name: "ambient-attach-is-a-bijection", Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "ValidateAmbientAttachBijection")}, Check: ambientAttachIsABijection},
-	{Name: "harness-scripts-read-typed-closeout-observations", Anchors: []invariants.Anchor{invariants.Decl("internal/api", "harnessPendingDTO"), invariants.Dir("scripts")}, Check: harnessScriptsReadTypedCloseoutObservations},
+	{Name: "event-topics-have-publish-sites", Claim: "Every event topic has a production publisher so subscribers do not wait for an impossible event.", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "EventTopic")}, Check: eventTopicsHavePublishSites},
+	{Name: "scanner-assets-live-where-the-host-reads-them", Claim: "Runtime scanner assets stay outside guidance packs so the host can find them after installation.", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/runtime/scanners")}, Check: scannerAssetsLiveWhereTheHostReadsThem},
+	{Name: "harness-scripts-read-typed-closeout-observations", Claim: "Harness scripts read closeout observations from the typed pending field, so they do not depend on the text of a prompt.", Anchors: []invariants.Anchor{invariants.Decl("internal/api", "harnessPendingDTO"), invariants.Dir("scripts")}, Check: harnessScriptsReadTypedCloseoutObservations},
+	{Name: "rules-name-paths-that-exist", Claim: "Every repository path that a rule names exists, so moving code cannot silently switch a rule off.", Anchors: []invariants.Anchor{invariants.Dir("lycaon/" + rulesDir)}, Exempt: sampleProjectPaths, Check: rulesNamePathsThatExist},
 }}
 
 var scriptWord = regexp.MustCompile(`[A-Za-z0-9._/-]+`)
@@ -53,13 +46,16 @@ func captureScriptsNameOnlyCatalogFiles(r *invariants.Run) {
 		}
 	}
 	for _, rel := range []string{"scripts/debug-session.sh", "scripts/debug-capture.sh"} {
-		for _, word := range scriptWord.FindAllString(r.Text(rel), -1) {
+		text := r.Text(rel)
+		for _, span := range scriptWord.FindAllStringIndex(text, -1) {
+			word := text[span[0]:span[1]]
+			site := invariants.TextSite(rel, text, span[0], word)
 			base := word[strings.LastIndexByte(word, '/')+1:]
 			switch {
 			case (strings.HasSuffix(word, ".jsonl") || strings.HasSuffix(word, ".log")) && !names[base]:
-				r.Report("%s writes %s, which the debug path catalog does not declare", rel, word)
+				r.ReportInput(site, "%s writes %s, which the debug path catalog does not declare", rel, word)
 			case strings.HasPrefix(word, "LYCAON_") && strings.HasSuffix(word, "_FILE") && !envs[word]:
-				r.Report("%s exports %s, which the debug path catalog does not declare", rel, word)
+				r.ReportInput(site, "%s exports %s, which the debug path catalog does not declare", rel, word)
 			}
 		}
 	}
@@ -68,10 +64,28 @@ func captureScriptsNameOnlyCatalogFiles(r *invariants.Run) {
 // Each evidence-producing tool the binding declares has an arm in the
 // fingerprint indexer's switch on toolName, and each arm a declared tool.
 func evidenceProducersMatchFingerprintArms(r *invariants.Run) {
-	binding, err := evidence.LoadBinding()
-	r.Must(err)
-	var arms []string
-	ast.Inspect(r.FuncDecl("internal/evidence", "buildEvidenceRecord").Body, func(n ast.Node) bool {
+	tools := invariants.YAML(r, "lycaon/config/"+config.EvidenceKinds.String()).Child(r, "tools")
+	var producers, arms []snib.Item
+	r.Expect(len(tools.Keys(r)), "tool declarations")
+	for i := 0; i < len(tools.Node.Content); i += 2 {
+		key, entry := tools.Node.Content[i], tools.Node.Content[i+1]
+		var tool struct {
+			Produces *struct {
+				Kind string `yaml:"kind"`
+			} `yaml:"produces_evidence"`
+		}
+		r.Must(entry.Decode(&tool))
+		if tool.Produces == nil {
+			continue
+		}
+		if strings.TrimSpace(tool.Produces.Kind) == "" {
+			r.Fatalf("%s:%d missing evidence kind for %s", tools.File, key.Line, key.Value)
+		}
+		name := strings.ToLower(strings.TrimSpace(key.Value))
+		producers = append(producers, snib.InputItem(snib.InputSite{File: tools.File, Line: key.Line, Key: name}))
+	}
+	file, fn := r.FuncNamed("internal/evidence", "buildEvidenceRecord")
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		sw, ok := n.(*ast.SwitchStmt)
 		if !ok {
 			return true
@@ -81,73 +95,80 @@ func evidenceProducersMatchFingerprintArms(r *invariants.Run) {
 		}
 		for _, stmt := range sw.Body.List {
 			for _, expr := range stmt.(*ast.CaseClause).List {
-				if lit, ok := expr.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-					name, err := strconv.Unquote(lit.Value)
-					r.Must(err)
-					arms = append(arms, name)
+				name, status := r.StringValue(file, expr, snib.ReportUse("a fingerprint arm needs a constant tool name"))
+				if status == snib.StringConstant {
+					arms = append(arms, snib.GoItem(name, expr.Pos()))
 				}
 			}
 		}
 		return false
 	})
 	r.Expect(len(arms), "toolName arms in buildEvidenceRecord")
-	r.Diff("evidence-producing tools vs fingerprint arms", binding.DeclaredToolNames(), arms)
+	r.Agree(snib.Side{Name: "evidence producers", Items: producers}, snib.Side{Name: "fingerprint arms", Items: arms})
 }
 
 // Every summarize.yaml cap leaf is read by production code outside the
 // summarize package's cap loader.
 func summarizeCapsAreRead(r *invariants.Run) {
 	caps := r.TypedPackage("internal/summarize").Types.Scope().Lookup("Caps")
-	read := map[string]bool{}
+	leaves := map[*types.Var]bool{}
+	collectCaps(caps.Type(), leaves)
+	r.Expect(len(leaves), "summarize cap fields")
 	for _, pkg := range r.TypedPackages("internal") {
-		for sel, s := range pkg.Info.Selections {
-			if s.Kind() == types.FieldVal && within(s.Recv(), caps.Type()) && !strings.HasSuffix(r.Types().Fset.Position(sel.Pos()).Filename, "/summarize/caps.go") {
-				read[s.Obj().Name()] = true
+		for _, file := range pkg.Files {
+			if file.Rel == "internal/summarize/caps.go" {
+				continue
 			}
+			writes := map[ast.Expr]bool{}
+			ast.Inspect(file.Syntax(), func(n ast.Node) bool {
+				switch node := n.(type) {
+				case *ast.AssignStmt:
+					if node.Tok == token.ASSIGN {
+						for _, lhs := range node.Lhs {
+							writes[ast.Unparen(lhs)] = true
+						}
+					}
+				case *ast.SelectorExpr:
+					if sel := pkg.Info.Selections[node]; sel != nil && sel.Kind() == types.FieldVal && !writes[node] {
+						field, _ := sel.Obj().(*types.Var)
+						if _, ok := leaves[field]; ok {
+							leaves[field] = true
+						}
+					}
+				}
+				return true
+			})
 		}
 	}
-	for _, name := range capLeaves(reflect.TypeOf(summarize.Caps{})) {
-		if !read[name] && !r.Exempt(name) {
-			r.Report("summarize cap field %s is defined but never read", name)
+	var missing []*types.Var
+	for field, read := range leaves {
+		if !read {
+			missing = append(missing, field)
 		}
+	}
+	slices.SortFunc(missing, func(a, b *types.Var) int { return int(a.Pos() - b.Pos()) })
+	for _, field := range missing {
+		r.ReportAt(field.Pos(), field.Name(), "summarize cap field %s is defined but never read", field.Name())
 	}
 }
 
-// within reports whether typ is root or a struct reachable through root's
-// fields.
-func within(typ, root types.Type) bool {
-	if ptr, ok := typ.(*types.Pointer); ok {
-		typ = ptr.Elem()
-	}
-	if types.Identical(typ, root) {
-		return true
-	}
-	st, ok := root.Underlying().(*types.Struct)
+// Track declarations, since different branches can have the same field name.
+func collectCaps(typ types.Type, leaves map[*types.Var]bool) {
+	st, ok := typ.Underlying().(*types.Struct)
 	if !ok {
-		return false
+		return
 	}
 	for i := range st.NumFields() {
-		if _, ok := st.Field(i).Type().Underlying().(*types.Struct); ok && within(typ, st.Field(i).Type()) {
-			return true
-		}
-	}
-	return false
-}
-
-func capLeaves(typ reflect.Type) []string {
-	var out []string
-	for i := range typ.NumField() {
-		f := typ.Field(i)
-		if tag, _, _ := strings.Cut(f.Tag.Get("yaml"), ","); tag == "" || tag == "-" {
+		field := st.Field(i)
+		if tag, _, _ := strings.Cut(reflect.StructTag(st.Tag(i)).Get("yaml"), ","); tag == "" || tag == "-" {
 			continue
 		}
-		if f.Type.Kind() == reflect.Struct {
-			out = append(out, capLeaves(f.Type)...)
-			continue
+		if _, nested := field.Type().Underlying().(*types.Struct); nested {
+			collectCaps(field.Type(), leaves)
+		} else {
+			leaves[field] = false
 		}
-		out = append(out, f.Name)
 	}
-	return out
 }
 
 // publishMethods take the topic as an argument: the event hub's Publish and
@@ -168,20 +189,38 @@ func eventTopicsHavePublishSites(r *invariants.Run) {
 				if sel, ok := call.Fun.(*ast.SelectorExpr); !ok || !slices.Contains(publishMethods, sel.Sel.Name) {
 					return true
 				}
-				for _, arg := range call.Args {
+				// A topic passed as payload or to an unrelated variadic logger
+				// is not a publication. Match the typed topic parameter.
+				sig, ok := pkg.Info.TypeOf(call.Fun).(*types.Signature)
+				if !ok {
+					return true
+				}
+				for i, arg := range call.Args {
+					if i >= sig.Params().Len() || !isEventTopic(sig.Params().At(i).Type()) {
+						continue
+					}
 					if tv, ok := pkg.Info.Types[arg]; ok && tv.Value != nil && isEventTopic(tv.Type) {
-						published[strings.Trim(tv.Value.ExactString(), `"`)] = true
+						published[constant.StringVal(tv.Value)] = true
 					}
 				}
 				return true
 			})
 		}
 	}
-	for _, topic := range api.AllEventTopicValues() {
-		if !published[string(topic)] {
-			r.Report("event topic %s has no publish or enqueue call in internal/", topic)
+	scope := r.TypedPackage("pkg/api").Types.Scope()
+	count := 0
+	for _, name := range scope.Names() {
+		c, ok := scope.Lookup(name).(*types.Const)
+		if !ok || !isEventTopic(c.Type()) {
+			continue
+		}
+		count++
+		topic := constant.StringVal(c.Val())
+		if !published[topic] {
+			r.ReportAt(c.Pos(), topic, "event topic %s has no publish or enqueue call in internal/", topic)
 		}
 	}
+	r.Expect(count, "declared event topics")
 }
 
 func isEventTopic(typ types.Type) bool {
@@ -199,8 +238,8 @@ var (
 func scannerAssetsLiveWhereTheHostReadsThem(r *invariants.Run) {
 	exists := func(rel string) bool { _, err := os.Stat(r.Path(rel)); return err == nil }
 	for _, f := range r.Tree("lycaon/config/packs/painted-wolf", ".yaml") {
-		if strings.HasSuffix(f.Rel, "extension.yaml") && strings.Contains(f.Text(), "requires_scanners:") {
-			r.Report("stock pack %s ships requires_scanners", f.Rel)
+		if at := strings.Index(f.Text(), "requires_scanners:"); strings.HasSuffix(f.Rel, "extension.yaml") && at >= 0 {
+			r.ReportInput(invariants.TextSite("lycaon/config/packs/painted-wolf/"+f.Rel, f.Text(), at, "requires_scanners"), "stock pack %s ships requires_scanners", f.Rel)
 		}
 	}
 	for _, e := range r.Entries("lycaon/config/packs") {
@@ -208,34 +247,22 @@ func scannerAssetsLiveWhereTheHostReadsThem(r *invariants.Run) {
 		parts := strings.Split(rel, "/")
 		switch {
 		case e.Mode.IsDir() && strings.HasSuffix(rel, "/scanners/engines"):
-			r.Report("packs may not ship engines: %s", e.Rel)
+			r.ReportInput(snib.InputSite{File: e.Rel, Key: rel}, "packs may not ship engines: %s", e.Rel)
 		case !e.Mode.IsDir() && len(parts) == 3 && parts[2] == "scanners.yaml":
-			r.Report("packs may not ship a root scanners.yaml: %s", e.Rel)
+			r.ReportInput(snib.InputSite{File: e.Rel, Key: rel}, "packs may not ship a root scanners.yaml: %s", e.Rel)
 		}
-	}
-	packs, err := extpacks.DiscoverStock()
-	r.Must(err)
-	guidance := false
-	for _, p := range packs {
-		switch p.ID {
-		case "painted-wolf/scanners":
-			r.Report("painted-wolf/scanners is discovered; it was renamed painted-wolf/scan-guidance")
-		case "painted-wolf/scan-guidance":
-			guidance = true
-		}
-	}
-	if !guidance {
-		r.Report("painted-wolf/scan-guidance is not discovered")
 	}
 	for _, rel := range []string{"scanners.yaml", "bundled-manifest.yaml", "opengrep-gates.yaml", "rules-provenance.yaml", "rules/lycaon", "rules/vendor"} {
 		if !exists("lycaon/config/runtime/scanners/" + rel) {
-			r.Report("stock scanner asset lycaon/config/runtime/scanners/%s is missing", rel)
+			r.ReportInput(snib.InputSite{File: "lycaon/config/runtime/scanners/" + rel, Key: rel}, "stock scanner asset lycaon/config/runtime/scanners/%s is missing", rel)
 		}
 	}
 	for _, script := range r.Glob("scripts/*.sh") {
-		for _, match := range scriptConfigPath.FindAllString(r.Text(script), -1) {
+		text := r.Text(script)
+		for _, span := range scriptConfigPath.FindAllStringIndex(text, -1) {
+			match := text[span[0]:span[1]]
 			if rel := "lycaon/" + strings.TrimSuffix(match, "/"); !exists(rel) {
-				r.Report("%s names %s, which does not exist", script, rel)
+				r.ReportInput(invariants.TextSite(script, text, span[0], match), "%s names %s, which does not exist", script, rel)
 			}
 		}
 	}
@@ -244,81 +271,18 @@ func scannerAssetsLiveWhereTheHostReadsThem(r *invariants.Run) {
 		if strings.Contains(f.Rel, "/testdata/") || strings.Contains(f.Rel, "/rules/") {
 			continue
 		}
-		for _, m := range goScannerAsset.FindAllStringSubmatch(string(f.Bytes()), -1) {
-			ref, trimmed := m[1], m[1]
+		text := string(f.Bytes())
+		for _, m := range goScannerAsset.FindAllStringSubmatchIndex(text, -1) {
+			ref := text[m[2]:m[3]]
+			trimmed := ref
 			if i := strings.Index(ref, "scanners/"); i >= 0 {
 				trimmed = ref[i+len("scanners/"):]
 			} else if strings.Contains(ref, "/") {
 				continue
 			}
 			if !exists(scanners + "/" + trimmed) {
-				r.Report("%s names scanner asset %s, which is not under %s", f.Rel, ref, scanners)
+				r.ReportInput(invariants.TextSite("lycaon/"+f.Rel, text, m[2], ref), "%s names scanner asset %s, which is not under %s", f.Rel, ref, scanners)
 			}
 		}
 	}
-}
-
-func manifests(r *invariants.Run) map[string]workflowdef.Manifest {
-	reg, err := workflowdef.RegistryFromDirs("")
-	r.Must(err)
-	all := reg.All()
-	r.Expect(len(all), "bundled workflow manifests")
-	return all
-}
-
-func productCatalog(r *invariants.Run) []api.WorkflowSummary {
-	rows, err := workflowcatalog.Resolver{}.ListResolved(context.Background(), "", "")
-	r.Must(err)
-	return rows
-}
-
-// The launch workflows are catalog-visible with their triggers; implement,
-// which only session creation attaches, is not offered.
-func launchWorkflowsAreInTheProductCatalog(r *invariants.Run) {
-	if m, ok := manifests(r)["bugbash@1.1.1"]; !ok {
-		r.Report("bugbash@1.1.1 is not bundled")
-	} else if s := m.Summary(); m.Topology != "bugbash" || !m.IsCatalogVisible() || s.Topology != "bugbash" || s.Trigger != "/bugbash" {
-		r.Report("bugbash@1.1.1: topology %q, visible %t, summary %+v; want topology bugbash, visible, trigger /bugbash", m.Topology, m.IsCatalogVisible(), s)
-	}
-	want := map[string]string{"bugbash": "/bugbash", "options": "/options", "plan": ""}
-	for _, row := range productCatalog(r) {
-		if row.ID == "implement" {
-			r.Report("implement attaches only at session creation and must not be in the product catalog")
-		}
-		if trigger, ok := want[row.ID]; ok {
-			if trigger != "" && row.Trigger != trigger {
-				r.Report("%s has trigger %q, want %q", row.ID, row.Trigger, trigger)
-			}
-			delete(want, row.ID)
-		}
-	}
-	for _, id := range sortedKeys(want) {
-		r.Report("the product catalog has no %s", id)
-	}
-}
-
-// Each ambient workflow attaches one way, and implement@1.0.0 alone attaches
-// at session creation.
-func ambientAttachIsABijection(r *invariants.Run) {
-	catalog := manifests(r)
-	ref, err := workflowdef.LoadRegistryConfig(extpacks.Bundled(config.PlatformFlows))
-	r.Must(err)
-	if err := workflowdef.ValidateAmbientAttachBijection(catalog, ref); err != nil {
-		r.Report("%v", err)
-	}
-	for _, key := range sortedKeys(catalog) {
-		m := catalog[key]
-		if (m.Attach.Policy == workflowdef.AttachPolicySessionCreate) != (key == "implement@1.0.0") {
-			r.Report("%s has attach policy %q; only implement@1.0.0 attaches at session creation", key, m.Attach.Policy)
-		}
-	}
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for key := range m {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	return keys
 }

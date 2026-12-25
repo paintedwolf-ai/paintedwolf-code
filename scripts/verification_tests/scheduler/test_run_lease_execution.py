@@ -58,6 +58,21 @@ class OperationTempExecution(unittest.TestCase):
             (placed / "tree").write_text("work")
         self.assertEqual((placed / "tree").read_text(), "work")
 
+    def test_a_folder_written_to_while_it_is_removed_goes_with_the_next_run(self):
+        rmdir = Path.rmdir
+
+        def written_first(path):
+            if path.parent == self.root:
+                (path / "late").write_text("written by a process that outlived its run")
+            rmdir(path)
+
+        with mock.patch.object(Path, "rmdir", written_first), contextlib.redirect_stderr(io.StringIO()):
+            with run_lease.operation_temp("stage", self.root) as (temp, _):
+                run = temp.resolve().parent
+        self.assertTrue((run / "late").exists())
+        with run_lease.operation_temp("stage", self.root):
+            self.assertFalse(run.exists(), "a removal that stopped at its last step was never retried")
+
     def test_configured_temp_root_keeps_physical_unix_socket_paths_within_limit_and_cleans_run(self):
         # Match a 26-byte configured TMPDIR (e.g. /var/scratch/pw-runner/tmp); the compact
         # lease path keeps physical AF_UNIX socket paths well under 104/108-byte sun_path limits.
