@@ -7,12 +7,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -29,17 +31,20 @@ func requireWorkflowCloseoutRejection(t *testing.T, resp *promptresult.Result, e
 func TestLegFinishedQueuesKickAndAutoPrompts(t *testing.T) {
 	fix := setupLoopFixture(t, settings.DefaultSessionLimits())
 	ctx := context.Background()
-	services := worker.NewSQLServices(fix.store.DB(), 4)
+	database, ok := fix.store.DB().(*db.Store)
+	if !ok {
+		t.Fatalf("store database = %T", fix.store.DB())
+	}
+	services := worker.NewSQLServices(database, 4)
 	queue, queueReads := services.Queue, services.Tasks
 	fix.mgr.SetWorkerQueue(queueReads, queue, nil, queue.Branches)
 	child, err := fix.store.Sessions.CreateChild(ctx, fix.sess, wire.SpawnChildRequest{AgentType: orchestration.ProfilePathExplorer})
 	testutil.FailErr(t, "create child", err)
-	jobID, err := queue.Enqueue(ctx, wire.WorkerTask{
+	jobID := workerseed.Send(t, database, queue, wire.WorkerTask{
 		ParentSessionID: fix.sess.ID, ChildSessionID: child.ID, ProjectID: fix.sess.ProjectID,
 		WorkspacePath: fix.sess.WorkspacePath, AgentType: orchestration.ProfilePathExplorer,
 		Prompt: "research the task", Brief: "fixture", DelegationID: "dep-1", LegID: "leg-1",
-	})
-	testutil.FailErr(t, "enqueue research leg", err)
+	}).JobID
 	claimed, err := queue.ClaimNext(ctx, worker.ClaimRequest{ExecutionTarget: wire.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim research leg", err)
 	if claimed.ID != jobID {

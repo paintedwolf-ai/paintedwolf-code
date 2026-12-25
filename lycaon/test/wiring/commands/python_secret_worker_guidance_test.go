@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -65,8 +66,7 @@ func TestPythonSecretWorkerUsesExistingReferenceWithoutManagementTools(t *testin
 				}
 				task := wire.WorkerTask{ParentSessionID: parent.ID, Prompt: "Check the service.", Brief: "fixture", AgentType: agent, Scope: &wire.TaskScope{Mode: mode, Paths: []string{"."}}}
 				testutil.FailErr(t, "set task defaults", worker.ApplyEnqueueDefaults(&task, project.ProjectScope{ProjectID: parent.ProjectID, WorkspacePath: dir}, worker.DefaultWorkersConfig()))
-				id, err = h.Workers.Queue.Enqueue(t.Context(), task)
-				testutil.FailErr(t, "enqueue worker", err)
+				id = workerseed.Send(t, h.DB, h.Workers.Queue, task).JobID
 			}
 
 			jobCtx := workercontext.WithJob(t.Context(), id)

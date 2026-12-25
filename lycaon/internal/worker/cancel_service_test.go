@@ -27,7 +27,7 @@ func TestCancelServiceReturnsChangeReportAndEnvelope(t *testing.T) {
 	parent, err := mgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureBuild)
 	testutil.FailErr(t, "Create parent", err)
 
-	jobID, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+	jobID := sendWorker(t, queue, api.WorkerTask{
 		ParentSessionID: parent.ID,
 		ProjectID:       testdbseed.DefaultProjectID,
 		WorkspacePath:   dir,
@@ -37,7 +37,6 @@ func TestCancelServiceReturnsChangeReportAndEnvelope(t *testing.T) {
 		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"README.md"}},
 		ExecutionTarget: api.ExecutionTargetLocal,
 	})
-	testutil.FailErr(t, "Enqueue", err)
 
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("hello\n"), 0o644); err != nil {
 		testutil.FailErr(t, "WriteFile", err)
@@ -98,7 +97,7 @@ func TestCancelServiceRejectsForeignSession(t *testing.T) {
 	_, queue, _, _ := newExecutionStack(t)
 	testdbseed.InsertSession(t, queue.store.db, "other-session", testdbseed.DefaultProjectID)
 	dir := t.TempDir()
-	jobID, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+	jobID := sendWorker(t, queue, api.WorkerTask{
 		ParentSessionID: "other-session",
 		ProjectID:       testdbseed.DefaultProjectID,
 		WorkspacePath:   dir,
@@ -107,7 +106,6 @@ func TestCancelServiceRejectsForeignSession(t *testing.T) {
 		Brief:           "fixture",
 		ExecutionTarget: api.ExecutionTargetLocal,
 	})
-	testutil.FailErr(t, "Enqueue", err)
 
 	svc := &CancelService{Queue: queue, Tasks: queue.reads}
 	for id, want := range map[string]policycode.Code{
@@ -222,6 +220,7 @@ func TestAbortAllWorkersBoundsSlowWorkerAndPollerSettlesLateExit(t *testing.T) {
 
 func TestRunStopServiceBoundsSlowWorkflowWorkerAndPollerSettlesLateExit(t *testing.T) {
 	q := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
+	testdbseed.InsertWorkflowRun(t, seedDatabase(t, q), "run-slow", "parent", testdbseed.DefaultProjectID)
 	q.SetWorkflowDomains(&WorkflowDomains{Runs: allowAllWorkflowRuns{}, Tasks: allowAllWorkflowRuns{}})
 	exec := &slowUnwindingExecutor{
 		started: make(chan struct{}),
@@ -231,7 +230,7 @@ func TestRunStopServiceBoundsSlowWorkflowWorkerAndPollerSettlesLateExit(t *testi
 	poller := NewLocalWorkerPoller(q, q.reads, exec, DefaultWorkersConfig(), outcomes)
 	expireRuntimeRelease(q, poller)
 
-	id, err := q.Enqueue(t.Context(), api.WorkerTask{
+	id := sendWorker(t, q, api.WorkerTask{
 		ParentSessionID: "parent",
 		ProjectID:       testdbseed.DefaultProjectID,
 		WorkflowRunID:   "run-slow",
@@ -240,7 +239,6 @@ func TestRunStopServiceBoundsSlowWorkflowWorkerAndPollerSettlesLateExit(t *testi
 		Brief:           "fixture",
 		ExecutionTarget: api.ExecutionTargetLocal,
 	})
-	testutil.FailErr(t, "enqueue workflow worker", err)
 	poller.claimAvailable(t.Context())
 	<-exec.started
 

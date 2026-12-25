@@ -26,17 +26,17 @@ import (
 func TestSQLStoreFailureJSONRoundtrip(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "store.db")
 
-	store := NewSQLStore(sqlDB)
-	testdbseed.InsertProject(t, sqlDB, testdbseed.DefaultProjectID)
-	task := api.WorkerTask{
+	testdbseed.InsertSession(t, sqlDB, "parent", testdbseed.DefaultProjectID)
+	queue := NewSQLServices(sqlDB, 1).Queue
+	store := queue.store
+	sendWorker(t, queue, api.WorkerTask{
+		ParentSessionID: "parent",
 		ProjectID:       testdbseed.DefaultProjectID,
 		AgentType:       "code-reviewer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ExecutionTarget: api.ExecutionTargetLocal,
-		Status:          api.WorkerStatusPending,
-	}
-	testutil.FailErr(t, "store.InsertTask", store.InsertTask(context.Background(), task))
+	})
 
 	claimed, err := store.ClaimNext(context.Background(), ClaimRequest{
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
@@ -90,13 +90,10 @@ func TestTerminalWorkerFailureRetainsCommittedFindings(t *testing.T) {
 	parent, err := repos.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create live parent", err)
 	q := NewSQLServices(repos.DB(), 1).Queue
-	id, err := q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{Prompt: "review", Brief: "fixture", ParentSessionID: parent.ID, AgentType: "reviewer", ExecutionTarget: api.ExecutionTargetLocal})
-	testutil.FailErr(t, "enqueue", err)
+	id := sendWorker(t, q, api.WorkerTask{Prompt: "review", Brief: "fixture", ParentSessionID: parent.ID, AgentType: "reviewer", ExecutionTarget: api.ExecutionTargetLocal})
 	store := findings.NewSQLStore(q.store.db)
 	handler := reporting.FindingsHandler(reporting.RecordFindingGates{}, store, func(context.Context, string) string { return parent.ID })
-	child, err := repos.Sessions.CreateChild(t.Context(), parent, api.SpawnChildRequest{WorkerJobID: id, AgentType: "reviewer", Prompt: "review"})
-	testutil.FailErr(t, "create real worker child", err)
-	testutil.FailErr(t, "bind worker to child", q.SetChildSessionID(t.Context(), id, child.ID))
+	child := openWorkerChat(t, q, id)
 	var providerCalls atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
@@ -113,19 +110,19 @@ func TestTerminalWorkerFailureRetainsCommittedFindings(t *testing.T) {
 			t.Fatalf("attempt %d: %v", i, err)
 		}
 		if i == 0 {
-			testutil.FailErr(t, "persist authorized child-local observation", repos.Transcript.AppendMessages(t.Context(), child.ID, api.Message{Role: api.MessageRoleUser, WorkerID: id, Content: "review"}, api.Message{Role: api.MessageRoleTool, WorkerID: id, Content: "child-local fixture", ToolResult: &api.ToolResult{Tool: "read_file", Outcome: api.ToolResultOutcomeCompleted, Content: "child-local fixture"}}))
+			testutil.FailErr(t, "persist authorized child-local observation", repos.Transcript.AppendMessages(t.Context(), child, api.Message{Role: api.MessageRoleUser, WorkerID: id, Content: "review"}, api.Message{Role: api.MessageRoleTool, WorkerID: id, Content: "child-local fixture", ToolResult: &api.ToolResult{Tool: "read_file", Outcome: api.ToolResultOutcomeCompleted, Content: "child-local fixture"}}))
 		} else {
-			if task.ChildSessionID != child.ID {
+			if task.ChildSessionID != child {
 				t.Fatal("retry changed child")
 			}
-			history, err := repos.Transcript.GetWorkerJobMessages(t.Context(), child.ID, id)
+			history, err := repos.Transcript.GetWorkerJobMessages(t.Context(), child, id)
 			testutil.FailErr(t, "reload prior job history", err)
 			if len(history) < 2 || history[len(history)-1].Content != "child-local fixture" {
 				t.Fatal("attempt history missing")
 			}
 		}
 		for _, note := range []string{"first committed observation", "second committed observation"} {
-			_, err := handler(t.Context(), map[string]any{"summary": note, "ref": "fixture.go:2"}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: child.ID, WorkerJobID: id}})
+			_, err := handler(t.Context(), map[string]any{"summary": note, "ref": "fixture.go:2"}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: child, WorkerJobID: id}})
 			testutil.FailErr(t, "commit finding", err)
 		}
 		before := providerCalls.Load()
@@ -189,8 +186,7 @@ func (s *partialSummarySink) Append(_ context.Context, _ string, in workeroutcom
 
 func TestFailedWorkerBeforeAnyFindingReportsIncompleteCoverage(t *testing.T) {
 	q := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
-	id, err := q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{Prompt: "review", Brief: "fixture", ParentSessionID: "parent", AgentType: "reviewer", ExecutionTarget: api.ExecutionTargetLocal})
-	testutil.FailErr(t, "enqueue", err)
+	id := sendWorker(t, q, api.WorkerTask{Prompt: "review", Brief: "fixture", ParentSessionID: "parent", AgentType: "reviewer", ExecutionTarget: api.ExecutionTargetLocal})
 	task, err := q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim", err)
 	won, err := q.Fail(t.Context(), task, errors.New("provider unavailable"))

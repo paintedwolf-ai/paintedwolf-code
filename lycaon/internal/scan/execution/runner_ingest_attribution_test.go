@@ -17,6 +17,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -33,14 +35,12 @@ func (i *attributionIngester) Ingest(_ context.Context, _ scanbase.ScanSource, r
 
 func TestRunnerIngestUsesExactLandingAttributionAndStablePaths(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "store.db")
-	testdbseed.InsertProject(t, sqlDB, testdbseed.DefaultProjectID)
+	testdbseed.InsertSession(t, sqlDB, "parent", testdbseed.DefaultProjectID)
 	projectDir := t.TempDir()
 	now := timelayout.Format(time.Now().UTC())
-	_, err := sqlDB.ExecContext(t.Context(), `
-		INSERT INTO worker_jobs(id, project_id, workspace_path, agent_type, status, prompt, brief, created_at, merge_status)
-		VALUES ('job-1', ?, ?, 'implementer', 'complete', 'fixture', 'fixture', ?, 'merged')
-	`, testdbseed.DefaultProjectID, projectDir, now)
-	testutil.FailErr(t, "insert worker", err)
+	queue := worker.NewSQLServices(sqlDB, 1).Queue
+	workerseed.Send(t, sqlDB, queue, api.WorkerTask{ID: "job-1", ParentSessionID: "parent", AgentType: "implementer", Prompt: "fixture", Brief: "fixture"})
+	workerseed.Reach(t, sqlDB, queue, workerseed.Claim(t, queue, "job-1"), api.WorkerStatusComplete)
 	store := scanbase.NewSQLStore(sqlDB)
 	snapshots := testSnapshots(t, store)
 	rec := api.CodeScan{
@@ -50,7 +50,7 @@ func TestRunnerIngestUsesExactLandingAttributionAndStablePaths(t *testing.T) {
 		ClaimToken: "claim-scan-1",
 	}
 	testutil.FailErr(t, "insert scan", store.Runs.Insert(t.Context(), rec, []string{filepath.Join(projectDir, "src")}, ""))
-	_, err = sqlDB.ExecContext(t.Context(), `
+	_, err := sqlDB.ExecContext(t.Context(), `
 		INSERT INTO landed_changes(
 			id, worker_job_id, canonical_path, delegation_id, changed_paths_json,
 			deleted_paths_json, scan_required, scan_id, created_at

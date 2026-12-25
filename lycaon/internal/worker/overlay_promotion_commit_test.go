@@ -213,7 +213,7 @@ func (f *overlaySQLFixture) seedPendingWorker(
 		testdbseed.DefaultProjectID, f.primary,
 	).Scan(&rootID))
 
-	_, err := f.svcs.Queue.Enqueue(ctx, api.WorkerTask{
+	sendWorker(t, f.svcs.Queue, api.WorkerTask{
 		ID:              jobID,
 		ParentSessionID: f.parent,
 		ProjectID:       testdbseed.DefaultProjectID,
@@ -224,7 +224,6 @@ func (f *overlaySQLFixture) seedPendingWorker(
 		Brief:           "brief " + jobID,
 		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: scopePaths},
 	})
-	testutil.FailErr(t, "enqueue "+jobID, err)
 
 	claimed, err := f.svcs.Queue.ClaimNext(ctx, ClaimRequest{
 		ProjectID:       testdbseed.DefaultProjectID,
@@ -851,22 +850,6 @@ func TestRestartBoundaryAroundReportValidation(t *testing.T) {
 	hints := overlayStockHints(t)
 	pipeline := overlayOARPipeline(t)
 
-	// Helper that creates a real child session bound to the worker job in SQLite.
-	bindChildSession := func(t *testing.T, f *overlaySQLFixture, jobID string) string {
-		t.Helper()
-		repos := sessionstore.NewSQL(f.sqlDB)
-		parent, err := repos.Sessions.Get(ctx, f.parent)
-		testutil.FailErr(t, "get parent session", err)
-		child, err := repos.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{
-			AgentType:   "security-reviewer",
-			Prompt:      "validate report",
-			WorkerJobID: jobID,
-		})
-		testutil.FailErr(t, "CreateChild", err)
-		testutil.FailErr(t, "SetChildSessionID", f.svcs.Queue.store.SetChildSessionID(ctx, jobID, child.ID))
-		return child.ID
-	}
-
 	// Verify the real report-validation owner rejects invalid reports before accepting valid ones.
 	validateReport := func(t *testing.T, jobID, childID, brief string) *api.WorkerReportAcceptance {
 		t.Helper()
@@ -915,12 +898,11 @@ func TestRestartBoundaryAroundReportValidation(t *testing.T) {
 
 	t.Run("restart_before_report_validation_persists", func(t *testing.T) {
 		f := overlayNewSQLFixture(t, nil)
-		id, err := f.svcs.Queue.Enqueue(ctx, api.WorkerTask{
+		id := sendWorker(t, f.svcs.Queue, api.WorkerTask{
 			ID: "overlay-rv-before", ParentSessionID: f.parent, ProjectID: testdbseed.DefaultProjectID,
 			WorkspacePath: f.primary, AgentType: "security-reviewer", Prompt: "validate report", Brief: "brief",
 		})
-		testutil.FailErr(t, "enqueue", err)
-		childID := bindChildSession(t, f, id)
+		childID := openWorkerChat(t, f.svcs.Queue, id)
 
 		// Attempt 1: claim, enter real AcceptWorkerReport, hit test-side barrier BEFORE persisting
 		// the accepted report into SQLite (and before Queue.Complete), then simulate abrupt crash + restart.
@@ -1010,23 +992,21 @@ func TestRestartBoundaryAroundReportValidation(t *testing.T) {
 	})
 
 	t.Run("restart_after_report_validation_persists_before_result_commit", func(t *testing.T) {
-		assertOverlayReportRestartBeforeCommit(t, ctx, bindChildSession, validateReport, persistAcceptedReport)
+		assertOverlayReportRestartBeforeCommit(t, ctx, validateReport, persistAcceptedReport)
 	})
 }
 
 func assertOverlayReportRestartBeforeCommit(t *testing.T, ctx context.Context,
-	bindChildSession func(*testing.T, *overlaySQLFixture, string) string,
 	validateReport func(*testing.T, string, string, string) *api.WorkerReportAcceptance,
 	persistAcceptedReport func(*testing.T, *db.Store, string, string, string, *api.WorkerReportAcceptance),
 ) {
 	t.Helper()
 	f := overlayNewSQLFixture(t, nil)
-	id, err := f.svcs.Queue.Enqueue(ctx, api.WorkerTask{
+	id := sendWorker(t, f.svcs.Queue, api.WorkerTask{
 		ID: "overlay-rv-after", ParentSessionID: f.parent, ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath: f.primary, AgentType: "security-reviewer", Prompt: "validate report", Brief: "brief",
 	})
-	testutil.FailErr(t, "enqueue", err)
-	childID := bindChildSession(t, f, id)
+	childID := openWorkerChat(t, f.svcs.Queue, id)
 
 	claimed1, err := f.svcs.Queue.ClaimNext(ctx, ClaimRequest{
 		ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "poller-1", ExecutionTarget: api.ExecutionTargetLocal,
@@ -1105,11 +1085,10 @@ func assertOverlayReportRestartBeforeCommit(t *testing.T, ctx context.Context,
 func TestRestartBoundaryAroundResultHandleCommit(t *testing.T) {
 	ctx := t.Context()
 	f := overlayNewSQLFixture(t, nil)
-	id, err := f.svcs.Queue.Enqueue(ctx, api.WorkerTask{
+	id := sendWorker(t, f.svcs.Queue, api.WorkerTask{
 		ID: "overlay-handle", ParentSessionID: f.parent, ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath: f.primary, AgentType: "implementer", Prompt: "commit handle", Brief: "brief",
 	})
-	testutil.FailErr(t, "enqueue", err)
 
 	claimed, err := f.svcs.Queue.ClaimNext(ctx, ClaimRequest{
 		ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "poller-1", ExecutionTarget: api.ExecutionTargetLocal,
@@ -1171,11 +1150,10 @@ func TestRestartBoundaryAroundResultHandleCommit(t *testing.T) {
 func TestRestartBoundaryAroundParentProjection(t *testing.T) {
 	ctx := t.Context()
 	f := overlayNewSQLFixture(t, nil)
-	id, err := f.svcs.Queue.Enqueue(ctx, api.WorkerTask{
+	id := sendWorker(t, f.svcs.Queue, api.WorkerTask{
 		ID: "overlay-proj", ParentSessionID: f.parent, ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath: f.primary, AgentType: "implementer", Prompt: "project outcome", Brief: "brief",
 	})
-	testutil.FailErr(t, "enqueue", err)
 
 	claimed, err := f.svcs.Queue.ClaimNext(ctx, ClaimRequest{
 		ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "poller-1", ExecutionTarget: api.ExecutionTargetLocal,
@@ -1375,12 +1353,11 @@ func TestBaselineManifestRetentionAndDeletionRefCount(t *testing.T) {
 		"beta.go":  []byte("package beta\nconst B = 2\n"),
 	})
 	jobID := "overlay-baseline"
-	_, err := f.svcs.Queue.Enqueue(ctx, api.WorkerTask{
+	sendWorker(t, f.svcs.Queue, api.WorkerTask{
 		ID: jobID, ParentSessionID: f.parent, ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath: f.primary, AgentType: "implementer", Prompt: "retain baseline", Brief: "brief",
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"alpha.go", "beta.go"}},
 	})
-	testutil.FailErr(t, "enqueue", err)
 
 	claimed1, err := f.svcs.Queue.ClaimNext(ctx, ClaimRequest{
 		ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "poller-1", ExecutionTarget: api.ExecutionTargetLocal,

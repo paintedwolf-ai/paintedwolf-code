@@ -2,13 +2,14 @@ package briefingstore
 
 import (
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/briefing"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -26,12 +27,18 @@ func TestWorkerFinalReadIsTheRoundsOwnNewestOutput(t *testing.T) {
 	sessions := store.NewSQL(database)
 	parent, err := sessions.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
-	child, err := sessions.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create child", err)
-	for _, job := range []string{roundJob, laterRoundJob, otherJob} {
-		_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, child_session_id, agent_type, status, prompt, brief, created_at)
-			VALUES (?, ?, ?, 'repo-researcher', 'failed', 'fixture', 'fixture', ?)`, job, testdbseed.DefaultProjectID, child.ID, time.Now().UTC().Format(time.RFC3339Nano))
-		testutil.FailErr(t, "insert worker job", err)
+	queue := worker.NewSQLServices(database, 1).Queue
+	task := func(id string) api.WorkerTask {
+		return api.WorkerTask{ID: id, ParentSessionID: parent.ID, AgentType: "repo-researcher", Prompt: "fixture", Brief: "fixture"}
+	}
+	sent := workerseed.Send(t, database, queue, task(roundJob))
+	child := workerseed.OpenChat(t, database, queue, roundJob)
+	workerseed.Reach(t, database, queue, workerseed.Claim(t, queue, roundJob), api.WorkerStatusFailed)
+	for _, id := range []string{laterRoundJob, otherJob} {
+		round := task(id)
+		round.ChildSessionID = child.ID
+		workerseed.SendNext(t, database, queue, sent.WorkerID, round)
+		workerseed.Reach(t, database, queue, workerseed.Claim(t, queue, id), api.WorkerStatusFailed)
 	}
 	thinking := func(text string) *api.ModelReasoning { return &api.ModelReasoning{Text: text} }
 	testutil.FailErr(t, "append child", sessions.Transcript.AppendMessages(t.Context(), child.ID,

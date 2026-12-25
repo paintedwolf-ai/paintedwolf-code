@@ -27,11 +27,10 @@ func (s *cycleDeliverySessions) Terminal(ctx context.Context, _, _ string) {
 
 func TestWorkerBridgeReleasesParentAfterQueueAcknowledgement(t *testing.T) {
 	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent-1")
-	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
+	id := sendWorker(t, queue, api.WorkerTask{AgentType: "implementer",
 		Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent-1",
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 	})
-	testutil.FailErr(t, "enqueue worker", err)
 	claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 	})
@@ -82,13 +81,12 @@ func TestExecuteRetainsChildSessionForDenTranscript(t *testing.T) {
 	testutil.FailErr(t, "create session in store", err)
 
 	queue := NewSQLServices(store.DB(), 1).Queue
-	jobID, err := queue.EnqueueWithProjectID(ctx, parent.ProjectID, api.WorkerTask{
+	jobID := sendWorker(t, queue, api.WorkerTask{
 		ParentSessionID: parent.ID,
 		Prompt:          "do work",
 		Brief:           "fixture",
 		AgentType:       "implementer",
 	})
-	testutil.FailErr(t, "enqueue worker", err)
 	task, ok := queue.reads.Get(jobID)
 	if !ok {
 		t.Fatal("enqueued worker missing")

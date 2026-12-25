@@ -2,21 +2,20 @@ package toolhost
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerseed"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type reconciledProgramProgress struct {
@@ -47,35 +46,14 @@ func TestComposedMutationRequiresAcknowledgementOfKnownWorkerFinishes(t *testing
 	)
 
 	records := workerrecords.New(fixture.Database)
-	now := timelayout.Format(time.Now().UTC())
 	testdbseed.InsertSession(t, fixture.Database, fixture.Session, testdbseed.DefaultProjectID)
-	_, err := fixture.Database.ExecContext(t.Context(), `INSERT INTO sessions (
-			id, project_id, owner_person_id, posture, status, parent_session_id, created_at, activity_at, updated_at, root_session_id
-		) VALUES ('child-1', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', ?, ?, ?, ?, ?)`,
-		testdbseed.DefaultProjectID, fixture.Session, now, now, now, fixture.Session)
-	testutil.FailErr(t, "insert child session", err)
-	actor := workerrecords.Actor{SessionID: fixture.Session, Role: workerrecords.RoleCoordinator, PrincipalID: fixture.Session}
-	w, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "create-fixer"}, workerrecords.WorkerSpec{
-		Name: "fixer", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: "child-1",
-	})
-	testutil.FailErr(t, "create worker", err)
-	_, err = fixture.Database.ExecContext(t.Context(), `INSERT INTO worker_jobs (
-			id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at
-		) VALUES ('worker-one', ?, ?, 'child-1', 'implementer', 'running', 'prompt', 'brief', ?)`,
-		testdbseed.DefaultProjectID, fixture.Session, now)
-	testutil.FailErr(t, "insert job", err)
-	round, err := records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "admit-1"}, w.WorkerID, workerrecords.RoundSpec{
-		JobID: "worker-one", ExecutionTarget: "local",
-	})
-	testutil.FailErr(t, "admit round", err)
-	handle := fmt.Sprintf("fixer#%d", round.Ordinal)
-	_, err = fixture.Database.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, 'worker-one', 'complete', ?)`,
-		handle, now)
-	testutil.FailErr(t, "insert result", err)
-	_, err = db.New(fixture.Database).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
-		SettledAt: db.NullString(now), CheckpointID: "", JobID: "worker-one",
-	})
-	testutil.FailErr(t, "settle round", err)
+	queue := worker.NewSQLServices(fixture.Database, 1).Queue
+	workerseed.Send(t, fixture.Database, queue, api.WorkerTask{ID: "worker-one", ParentSessionID: fixture.Session, WorkerName: "fixer", AgentType: "implementer", Prompt: "prompt", Brief: "brief"})
+	workerseed.Reach(t, fixture.Database, queue, workerseed.Claim(t, queue, "worker-one"), api.WorkerStatusComplete)
+	names, found, err := records.NamesByJob(t.Context(), "worker-one")
+	if err != nil || !found {
+		t.Fatalf("read the finish's name: found=%t err=%v", found, err)
+	}
 
 	closure := progressclosure.New(records)
 	closure.SetProgress(store)
@@ -96,7 +74,7 @@ func TestComposedMutationRequiresAcknowledgementOfKnownWorkerFinishes(t *testing
 	}
 
 	result, err := store.Apply(t.Context(), fixture.Session, progress.Mutation{
-		AcknowledgeResults: []string{handle},
+		AcknowledgeResults: []string{names.Handle},
 	}, progress.ApplyOptions{PrincipalID: fixture.Session, Reconciler: closure})
 	testutil.FailErr(t, "acknowledge reviewed finish", err)
 	if result.ReconciliationStatus != "acknowledged" || result.Updated {

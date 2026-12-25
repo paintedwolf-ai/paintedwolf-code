@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/internal/workerseed/workerport"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -192,12 +193,9 @@ func TestWW04_C07_SurfacesCoordinatorAndWorker(t *testing.T) {
 
 	// 4. Worker profile validation: wake rejected with WATCH_WAKE_NOT_ALLOWED on watch & watch_control,
 	// coordinator-only conditions rejected with WAIT_CONDITION_NOT_ALLOWED, collect allowed with destination="job".
-	_, err = store.Database().ExecContext(t.Context(), `INSERT INTO worker_jobs
-		(id, project_id, parent_session_id, child_session_id, agent_type, prompt, brief, status, created_at)
-		VALUES ('worker-job-c07', ?, ?, ?, 'implementer', 'work', 'work', 'running', '2026-11-27T12:00:00Z')`,
-		owner.ProjectID, owner.SessionID, owner.SessionID)
-	testutil.FailErr(t, "insert worker-job-c07", err)
+	workerChat := runWorker(t, store.Database(), owner.SessionID, "worker-job-c07")
 	workerCtx := coordCtx("c07-worker-wake")
+	workerCtx.Identity.SessionID = workerChat
 	workerCtx.Identity.Agent = "implement"
 	workerCtx.Identity.WorkerJobID = "worker-job-c07"
 
@@ -863,15 +861,12 @@ func TestWW04_C11_C12_C13_RolesHoldsHandoffAndWorkerDecisions(t *testing.T) {
 
 func checkWW04WatchRolesAndHolds(t *testing.T, base time.Time) {
 	store, _, owner := openWW04ManualStore(t, base)
-	workerSessID := "worker-sess-c11"
-	testdbseed.InsertChildSession(t, store.Database(), workerSessID, owner.SessionID)
-	for _, jobID := range []string{"job-a", "job-b"} {
-		_, err := store.Database().ExecContext(t.Context(), `INSERT INTO worker_jobs
-			(id, project_id, parent_session_id, child_session_id, agent_type, prompt, brief, status, created_at)
-			VALUES (?, ?, ?, ?, 'implementer', 'work', 'work', 'running', '2026-11-27T12:00:00Z')`,
-			jobID, owner.ProjectID, owner.SessionID, workerSessID)
-		testutil.FailErr(t, "insert worker job "+jobID, err)
-	}
+	testdbseed.InsertProjectRoot(t, store.Database(), testdbseed.DefaultProjectID, t.TempDir())
+	workers := workerport.Workers(t)
+	round := api.WorkerTask{ID: "job-a", ParentSessionID: owner.SessionID, AgentType: "implementer", Prompt: "work", Brief: "work"}
+	workerID, _ := workers.Send(t, store.Database(), round)
+	workerSessID := workers.OpenChat(t, store.Database(), "job-a").ID
+	first := workers.Claim(t, store.Database(), "job-a")
 
 	jobA := Owner{Kind: OwnerJob, ProjectID: owner.ProjectID, SessionID: workerSessID, WorkerJobID: "job-a"}
 	jobB := Owner{Kind: OwnerJob, ProjectID: owner.ProjectID, SessionID: workerSessID, WorkerJobID: "job-b"}
@@ -882,6 +877,10 @@ func checkWW04WatchRolesAndHolds(t *testing.T, base time.Time) {
 		Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"cmd-a"}}},
 	})
 	testutil.FailErr(t, "register job-a watch", err)
+	workers.Reach(t, store.Database(), first, api.WorkerStatusComplete)
+	round.ID, round.ChildSessionID = "job-b", workerSessID
+	workers.SendNext(t, store.Database(), workerID, round)
+	workers.Claim(t, store.Database(), "job-b")
 	wJobB, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      jobB,
 		Delivery:   DeliveryCollect,

@@ -12,6 +12,8 @@ import (
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -155,16 +157,24 @@ func TestRewindPastAWorkerDispatchLeavesNoGhostState(t *testing.T) {
 	// Finish the real prompt before adding the synthetic dispatch to its history.
 	WaitForSessionIdleGate(t, h, ctx, sess.ID)
 
-	jobID, err := h.Workers.Queue.Enqueue(ctx, api.WorkerTask{
+	jobID := workerseed.Send(t, h.DB, h.Workers.Queue, api.WorkerTask{
 		ParentSessionID: sess.ID,
 		ProjectID:       sess.ProjectID,
 		WorkspacePath:   projectDir,
 		AgentType:       "implementer",
 		Prompt:          "do a leg",
 		Brief:           "fixture",
-		Status:          api.WorkerStatusComplete,
-	})
-	testutil.FailErr(t, "enqueue worker", err)
+		ExecutionTarget: api.ExecutionTargetRunner,
+		RunnerID:        "fixture",
+	}).JobID
+	// The started host claims local jobs only; this one is the runner's.
+	claimed, err := h.Workers.Queue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: sess.ProjectID, ClaimedBy: "fixture", ExecutionTarget: api.ExecutionTargetRunner})
+	testutil.FailErr(t, "claim worker", err)
+	won, err := h.Workers.Queue.Complete(ctx, claimed, api.WorkerResult{Status: "complete"})
+	testutil.FailErr(t, "complete worker", err)
+	if !won {
+		t.Fatal("the worker's completion was refused")
+	}
 	// A terminal worker still belongs to the live cycle until its outcome is acknowledged.
 	testutil.FailErr(t, "acknowledge completed fixture worker", h.Workers.Queue.MarkOutcomeDelivered(ctx, jobID))
 	touches := h.Sessions.Manager.Workers.Workspaces.Touches

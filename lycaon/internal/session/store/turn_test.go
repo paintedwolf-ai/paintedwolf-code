@@ -3,12 +3,12 @@ package store
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerseed/workerport"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -182,9 +182,7 @@ func TestFinalizingTurnCompletesDuringRecovery(t *testing.T) {
 func TestWorkerRetryStartsNewAttemptOnSameTurn(t *testing.T) {
 	ctx := t.Context()
 	st := newSQLTestStore(t)
-	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create session", err)
-	testdbseed.InsertWorkerJob(t, st.DB(), "worker-job-1", sess.ID)
+	sess := runningWorkerChat(t, st, "worker-job-1")
 	first, err := st.Turns.BeginTurn(ctx, TurnStart{
 		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginWorker,
 		WorkerJobID: "worker-job-1", InputJSON: `{}`,
@@ -205,14 +203,7 @@ func TestWorkerRetryStartsNewAttemptOnSameTurn(t *testing.T) {
 func TestWorkerTurnRecoveryIsScopedByOrigin(t *testing.T) {
 	ctx := t.Context()
 	st := openTurnSQLStore(t)
-	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create session", err)
-	_, err = st.core.db.ExecContext(ctx, `
-		INSERT INTO worker_jobs (
-			id, project_id, child_session_id, agent_type, status, prompt, brief, created_at
-		) VALUES (?, ?, ?, 'repo-researcher', 'running', 'fixture', 'fixture', ?)
-	`, "worker-job-1", testdbseed.DefaultProjectID, sess.ID, time.Now().UTC().Format(time.RFC3339Nano))
-	testutil.FailErr(t, "insert worker job", err)
+	sess := runningWorkerChat(t, st, "worker-job-1")
 
 	first, err := st.Turns.BeginTurn(ctx, TurnStart{
 		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginWorker,
@@ -239,6 +230,18 @@ func TestWorkerTurnRecoveryIsScopedByOrigin(t *testing.T) {
 	if retry.Turn.ID != first.Turn.ID || retry.Attempt.Attempt != 2 {
 		t.Fatalf("retry = %+v, first = %+v", retry, first)
 	}
+}
+
+// runningWorkerChat starts a worker's job and returns the chat it runs in.
+func runningWorkerChat(t *testing.T, st *Repositories, jobID string) *api.Session {
+	t.Helper()
+	parent, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent chat", err)
+	workers := workerport.Workers(t)
+	workers.Send(t, st.core.db, api.WorkerTask{ID: jobID, ParentSessionID: parent.ID, AgentType: "repo-researcher", Prompt: "fixture", Brief: "fixture"})
+	child := workers.OpenChat(t, st.core.db, jobID)
+	workers.Claim(t, st.core.db, jobID)
+	return child
 }
 
 func openTurnSQLStore(t *testing.T) *Repositories {

@@ -34,8 +34,7 @@ func TestConcurrentOutcomesSettleParentCycle(t *testing.T) {
 	queue := newTestQueue(t, 32, testdbseed.DefaultProjectID, "parent")
 	var tasks []api.WorkerTask
 	for range 16 {
-		id, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer", Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal})
-		testutil.FailErr(t, "enqueue worker", err)
+		id := sendWorker(t, queue, api.WorkerTask{AgentType: "implementer", Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal})
 		claimed, err := queue.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal})
 		testutil.FailErr(t, "claim worker", err)
 		won, err := queue.Complete(ctx, claimed, api.WorkerResult{Status: "complete"})

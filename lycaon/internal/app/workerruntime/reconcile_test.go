@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -21,8 +22,7 @@ func TestSandboxReconciliationPreservesDetachedDurableWorker(t *testing.T) {
 	runtime := New(database, nil, worker.WorkersConfig{})
 	runtime.BranchRoot = t.TempDir()
 	detached, current := t.TempDir(), t.TempDir()
-	id, err := runtime.Queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "Inspect source", Brief: "Inspect source", ExecutionTarget: api.ExecutionTargetLocal})
-	testutil.FailErr(t, "enqueue retained worker", err)
+	id := workerseed.Send(t, database, runtime.Queue, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "Inspect source", Brief: "Inspect source", ExecutionTarget: api.ExecutionTargetLocal}).JobID
 	retained := enginepaths.JobBranchDir(runtime.BranchRoot, detached, id)
 	orphan := enginepaths.JobBranchDir(runtime.BranchRoot, detached, "orphan")
 	for _, dir := range []string{retained, orphan} {

@@ -79,14 +79,13 @@ func TestPollerDoesNotExecuteJobCanceledBetweenClaimAndRegistration(t *testing.T
 	executor := &countingStartExecutor{}
 	poller := NewLocalWorkerPoller(queue, base.reads, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
 	base.SetRunningCancel(poller.Abort)
-	id, err := base.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
+	id := sendWorker(t, base, api.WorkerTask{AgentType: "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: "parent",
 		ProjectID:       testdbseed.DefaultProjectID,
 		ExecutionTarget: api.ExecutionTargetLocal,
 	})
-	testutil.FailErr(t, "enqueue worker", err)
 
 	poller.claimAvailable(ctx)
 	poller.inflight.Wait()
@@ -107,13 +106,12 @@ func TestPollerAbortWaitsForExecutionExit(t *testing.T) {
 	}
 	poller := NewLocalWorkerPoller(queue, queue.reads, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
 	queue.SetRunningCancel(poller.Abort)
-	id, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
+	id := sendWorker(t, queue, api.WorkerTask{AgentType: "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
 		ExecutionTarget: api.ExecutionTargetLocal,
 	})
-	testutil.FailErr(t, "enqueue worker", err)
 	poller.claimAvailable(ctx)
 	<-executor.started
 
@@ -141,13 +139,12 @@ func TestPollerAbortHonorsCallerCancellation(t *testing.T) {
 		started: make(chan struct{}), canceled: make(chan struct{}), release: make(chan struct{}),
 	}
 	poller := NewLocalWorkerPoller(queue, queue.reads, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
-	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
+	id := sendWorker(t, queue, api.WorkerTask{AgentType: "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
 		ExecutionTarget: api.ExecutionTargetLocal,
 	})
-	testutil.FailErr(t, "enqueue worker", err)
 	poller.claimAvailable(t.Context())
 	<-executor.started
 

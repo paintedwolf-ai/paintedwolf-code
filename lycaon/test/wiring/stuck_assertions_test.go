@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -17,7 +18,7 @@ func TestInspectSessionForwardProgressDistinguishesProducersFromStrandedStates(t
 		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, h.ProjectDir(t, "stranded-asking"))
 		testutil.FailErr(t, "create session", err)
 
-		id, err := h.Workers.Queue.EnqueueWithProjectID(ctx, sess.ProjectID, api.WorkerTask{
+		id := workerseed.Send(t, h.DB, h.Workers.Queue, api.WorkerTask{
 			ParentSessionID: sess.ID,
 			ProjectID:       sess.ProjectID,
 			WorkerName:      "ask-worker",
@@ -25,8 +26,7 @@ func TestInspectSessionForwardProgressDistinguishesProducersFromStrandedStates(t
 			Prompt:          "Check auth.",
 			Brief:           "Check auth",
 			ExecutionTarget: api.ExecutionTargetLocal,
-		})
-		testutil.FailErr(t, "enqueue worker", err)
+		}).JobID
 		claimed, err := h.Workers.Queue.ClaimNext(ctx, worker.ClaimRequest{
 			ProjectID:       sess.ProjectID,
 			ClaimedBy:       "test-fixture",
@@ -82,7 +82,7 @@ func TestInspectSessionForwardProgressDistinguishesProducersFromStrandedStates(t
 		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, h.ProjectDir(t, "stranded-parked"))
 		testutil.FailErr(t, "create session", err)
 
-		_, err = h.Workers.Queue.EnqueueWithProjectID(ctx, sess.ProjectID, api.WorkerTask{
+		workerseed.Send(t, h.DB, h.Workers.Queue, api.WorkerTask{
 			ParentSessionID: sess.ID,
 			ProjectID:       sess.ProjectID,
 			WorkerName:      "parked-worker",
@@ -91,7 +91,6 @@ func TestInspectSessionForwardProgressDistinguishesProducersFromStrandedStates(t
 			Brief:           "Watch read",
 			ExecutionTarget: api.ExecutionTargetLocal,
 		})
-		testutil.FailErr(t, "enqueue worker", err)
 		claimed, err := h.Workers.Queue.ClaimNext(ctx, worker.ClaimRequest{
 			ProjectID:       sess.ProjectID,
 			ClaimedBy:       "test-fixture",
@@ -117,7 +116,7 @@ func TestInspectSessionForwardProgressDistinguishesProducersFromStrandedStates(t
 		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, h.ProjectDir(t, "live-running"))
 		testutil.FailErr(t, "create session", err)
 
-		_, err = h.Workers.Queue.EnqueueWithProjectID(ctx, sess.ProjectID, api.WorkerTask{
+		workerseed.Send(t, h.DB, h.Workers.Queue, api.WorkerTask{
 			ParentSessionID: sess.ID,
 			ProjectID:       sess.ProjectID,
 			WorkerName:      "running-worker",
@@ -126,7 +125,6 @@ func TestInspectSessionForwardProgressDistinguishesProducersFromStrandedStates(t
 			Brief:           "Inspect code",
 			ExecutionTarget: api.ExecutionTargetLocal,
 		})
-		testutil.FailErr(t, "enqueue worker", err)
 		_, err = h.Workers.Queue.ClaimNext(ctx, worker.ClaimRequest{
 			ProjectID:       sess.ProjectID,
 			ClaimedBy:       "test-fixture",

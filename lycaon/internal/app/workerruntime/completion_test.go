@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -17,8 +18,7 @@ func TestCompletionCoverageValidationUsesDurableWorkerIdentity(t *testing.T) {
 	database := testdbfixture.Open(t, "completion.db")
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 	runtime := New(database, nil, worker.WorkersConfig{})
-	id, err := runtime.Queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "Inspect source", Brief: "Inspect source", ExecutionTarget: api.ExecutionTargetLocal})
-	testutil.FailErr(t, "enqueue completion worker", err)
+	id := workerseed.Send(t, database, runtime.Queue, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "Inspect source", Brief: "Inspect source", ExecutionTarget: api.ExecutionTargetLocal}).JobID
 	rejection := errors.New("coverage review not grounded")
 	calls := 0
 	validate := func(ctx context.Context, task *api.WorkerTask, review *api.CoverageReview) error {

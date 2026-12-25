@@ -7,7 +7,6 @@ import (
 	"errors"
 	"reflect"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -34,10 +33,9 @@ func TestCanceledOutcomeRetainsItsResultAcrossDeliveryRetry(t *testing.T) {
 	for _, hasReport := range []bool{false, true} {
 		t.Run(map[bool]string{false: "host-only", true: "change-report"}[hasReport], func(t *testing.T) {
 			queue := &acknowledgementQueue{SQLQueue: newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent"), ackError: errors.New("acknowledgement unavailable")}
-			id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
+			id := sendWorker(t, queue.SQLQueue, api.WorkerTask{AgentType: "implementer",
 				Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
 			})
-			testutil.FailErr(t, "enqueue cancellation", err)
 			want := api.WorkerResult{Status: "canceled", Response: "canceled"}
 			var result *api.WorkerResult
 			if hasReport {
@@ -105,11 +103,10 @@ func (r *acknowledgementRecorder) OnOutcomeDelivered(ctx context.Context, _ api.
 
 func TestParentReleaseFollowsCommittedOutcomeAcknowledgement(t *testing.T) {
 	queue := &acknowledgementQueue{SQLQueue: newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent"), ackError: errors.New("acknowledgement unavailable")}
-	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
+	id := sendWorker(t, queue.SQLQueue, api.WorkerTask{AgentType: "implementer",
 		Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 	})
-	testutil.FailErr(t, "enqueue worker", err)
 	claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 	})
@@ -187,9 +184,16 @@ func TestPendingCompletionDeliversOnceUnderTheDeclaredRule(t *testing.T) {
 	for name, stored := range storedCompletionShapes() {
 		t.Run(name, func(t *testing.T) {
 			queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
-			_, err := queue.store.db.ExecContext(t.Context(), `INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, result_json, created_at, completed_at) VALUES ('job', ?, 'parent', 'implementer', 'complete', 'work', 'work', ?, ?, ?)`,
-				testdbseed.DefaultProjectID, stored, time.Now().UTC().Format(time.RFC3339Nano), time.Now().UTC().Format(time.RFC3339Nano))
-			testutil.FailErr(t, "insert settled job", err)
+			jobID := sendWorker(t, queue, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "work", Brief: "work"})
+			claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test"})
+			testutil.FailErr(t, "claim worker", err)
+			won, err := queue.Complete(t.Context(), claimed, api.WorkerResult{Status: "complete"})
+			testutil.FailErr(t, "complete worker", err)
+			if !won {
+				t.Fatal("completion lost its claim")
+			}
+			_, err = queue.store.db.ExecContext(t.Context(), `UPDATE worker_jobs SET result_json = ? WHERE id = ?`, stored, jobID)
+			testutil.FailErr(t, "store completion shape", err)
 			recorder := &cancellationOutcomeRecorder{}
 			poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), recorder)
 			for range 2 {

@@ -72,7 +72,7 @@ func TestCancelMidRun(t *testing.T) {
 	queue.SetRunningCancel(poller.Abort)
 	ctx := context.Background()
 
-	id, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+	id := sendWorker(t, queue, api.WorkerTask{
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		AgentType:       "implementer",
@@ -80,7 +80,6 @@ func TestCancelMidRun(t *testing.T) {
 		ProjectID:       testdbseed.DefaultProjectID,
 		ExecutionTarget: api.ExecutionTargetLocal,
 	})
-	testutil.FailErr(t, "queue.EnqueueWithProjectID failed", err)
 	poller.claimAvailable(ctx)
 
 	select {
@@ -137,7 +136,7 @@ func TestConcurrencyCapEnforced(t *testing.T) {
 
 	ctx := context.Background()
 	for i := 0; i < 4; i++ {
-		_, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+		sendWorker(t, queue, api.WorkerTask{
 			Prompt:          "fixture",
 			Brief:           "fixture",
 			AgentType:       "implementer",
@@ -145,7 +144,6 @@ func TestConcurrencyCapEnforced(t *testing.T) {
 			ProjectID:       testdbseed.DefaultProjectID,
 			ExecutionTarget: api.ExecutionTargetLocal,
 		})
-		testutil.FailErr(t, "queue.EnqueueWithProjectID failed", err)
 	}
 
 	pollCtx, stopPolling := context.WithCancel(ctx)
@@ -192,7 +190,7 @@ func TestParentMessageCapAfterWorkers(t *testing.T) {
 	})
 
 	for i := 0; i < 5; i++ {
-		_, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
+		sendWorker(t, queue, api.WorkerTask{AgentType: "implementer",
 			ParentSessionID: parent.ID,
 			ProjectID:       testdbseed.DefaultProjectID,
 			WorkspacePath:   dir,
@@ -200,7 +198,6 @@ func TestParentMessageCapAfterWorkers(t *testing.T) {
 			Brief:           "fixture",
 			ExecutionTarget: api.ExecutionTargetLocal,
 		})
-		testutil.FailErr(t, "queue.EnqueueWithProjectID failed", err)
 	}
 
 	testutil.WaitFor(t, "five tasks complete", func() bool {
@@ -237,14 +234,13 @@ func TestLocalWorkerPollerRunWaitsForInflightOnCancel(t *testing.T) {
 	queue.SetRunningCancel(poller.Abort)
 
 	ctx := context.Background()
-	_, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
+	sendWorker(t, queue, api.WorkerTask{AgentType: "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: "parent",
 		ProjectID:       testdbseed.DefaultProjectID,
 		ExecutionTarget: api.ExecutionTargetLocal,
 	})
-	testutil.FailErr(t, "queue.EnqueueWithProjectID failed", err)
 
 	runCtx, cancel := context.WithCancel(ctx)
 	runDone := make(chan struct{})

@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -94,6 +95,7 @@ func newEngineFixtureOn(t *testing.T, database *db.Store) *engineFixture {
 	testutil.FailErr(t, "seed app", os.WriteFile(filepath.Join(project, "app.txt"), []byte("trunk\n"), 0o644))
 	testutil.FailErr(t, "seed keep", os.WriteFile(filepath.Join(project, "keep.txt"), []byte("keep\n"), 0o644))
 	testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "root-id", project)
+	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 	f := &engineFixture{
 		t: t, database: database, project: project,
 		stateRoot: testbaseline.DataDir(t, database),
@@ -157,12 +159,12 @@ func (f *engineFixture) claimMountedWorker() *api.WorkerTask {
 	f.t.Helper()
 	ctx := f.t.Context()
 	f.bindWorkspace(mountedSelector())
-	id, err := f.engine.Queue.Enqueue(ctx, api.WorkerTask{
-		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.project, WorkspaceRootID: "root-id",
+	id := workerseed.Send(f.t, f.database, f.engine.Queue, api.WorkerTask{
+		ParentSessionID: "parent",
+		ProjectID:       testdbseed.DefaultProjectID, WorkspacePath: f.project, WorkspaceRootID: "root-id",
 		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
 		AgentType: "implementer", Prompt: "Change app.txt", Brief: "Change app.txt",
-	})
-	testutil.FailErr(f.t, "enqueue", err)
+	}).JobID
 	claimed, err := f.engine.Queue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(f.t, "claim next", err)
 	claimed, err = f.engine.Queue.Branches.ClaimWorkerBranch(ctx, claimed.ID)
@@ -256,12 +258,12 @@ func mutate(t *testing.T, view *adapter.PreparedView, content string) {
 func (f *engineFixture) claimDefaultWorker() *api.WorkerTask {
 	f.t.Helper()
 	ctx := f.t.Context()
-	_, err := f.engine.Queue.Enqueue(ctx, api.WorkerTask{
-		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.project, WorkspaceRootID: "root-id",
+	workerseed.Send(f.t, f.database, f.engine.Queue, api.WorkerTask{
+		ParentSessionID: "parent",
+		ProjectID:       testdbseed.DefaultProjectID, WorkspacePath: f.project, WorkspaceRootID: "root-id",
 		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
 		AgentType: "implementer", Prompt: "Change app.txt", Brief: "Change app.txt",
 	})
-	testutil.FailErr(f.t, "enqueue", err)
 	claimed, err := f.engine.Queue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(f.t, "claim next", err)
 	claimed, err = f.engine.Queue.Branches.ClaimWorkerBranch(ctx, claimed.ID)

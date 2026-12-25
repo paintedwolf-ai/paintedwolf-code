@@ -23,6 +23,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -37,7 +39,7 @@ func TestCoordinatorWatchStoreAndSchedulerWiring(t *testing.T) {
 
 	database := testdbfixture.Open(t, "watch_app.db")
 	now := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
-	testdbseed.InsertSession(t, database, "sess-1", testdbseed.DefaultProjectID)
+	testdbseed.InsertSessionWithRoot(t, database, "sess-1", testdbseed.DefaultProjectID, t.TempDir())
 
 	procs := processcontrol.New(database, noopSessionReader{}, nil, nil, nil)
 	sessRuntime := &sessions.Runtime{
@@ -94,14 +96,12 @@ func TestCoordinatorWatchStoreAndSchedulerWiring(t *testing.T) {
 		t.Fatal("expected session lease to park")
 	}
 
-	testdbseed.InsertChildSession(t, database, "sess-worker-1", "sess-1")
-	_, err = database.ExecContext(t.Context(), `INSERT INTO worker_jobs
-		(id, project_id, child_session_id, agent_type, prompt, brief, created_at)
-		VALUES ('job-w1', ?, 'sess-worker-1', 'implementer', 'work', 'work', '2026-05-01T10:00:00Z')`,
-		testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "insert worker job", err)
+	workers := worker.NewSQLServices(database, 0).Queue
+	workerseed.Send(t, database, workers, wire.WorkerTask{ID: "job-w1", ParentSessionID: "sess-1", AgentType: "implementer", Prompt: "work", Brief: "work"})
+	workerseed.Claim(t, workers, "job-w1")
+	child := workerseed.OpenChat(t, database, workers, "job-w1")
 
-	workerOwner := watch.Owner{Kind: watch.OwnerJob, ProjectID: testdbseed.DefaultProjectID, SessionID: "sess-worker-1", WorkerJobID: "job-w1"}
+	workerOwner := watch.Owner{Kind: watch.OwnerJob, ProjectID: testdbseed.DefaultProjectID, SessionID: child.ID, WorkerJobID: "job-w1"}
 	workerWatch, err := ws.Register(t.Context(), watch.RegisterRequest{
 		Owner:        workerOwner,
 		InvocationID: "inv-worker",
@@ -114,7 +114,7 @@ func TestCoordinatorWatchStoreAndSchedulerWiring(t *testing.T) {
 		AllowPark: true,
 		ParkLease: awaitstore.Lease{
 			ID:          "lease-worker",
-			SessionID:   "sess-worker-1",
+			SessionID:   child.ID,
 			WorkerJobID: "job-w1",
 			ProjectID:   testdbseed.DefaultProjectID,
 			ToolCallID:  "call-worker",

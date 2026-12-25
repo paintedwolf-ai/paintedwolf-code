@@ -126,8 +126,7 @@ func TestWorkerPolicyFeedbackSurvivesQueueReopen(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 	queue := NewSQLServices(database, 1).Queue
-	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, AgentType: "implementer", Prompt: "Inspect result", Brief: "Inspect result", ExecutionTarget: api.ExecutionTargetLocal})
-	testutil.FailErr(t, "enqueue worker", err)
+	id := sendWorker(t, queue, api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, AgentType: "implementer", Prompt: "Inspect result", Brief: "Inspect result", ExecutionTarget: api.ExecutionTargetLocal})
 	claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim worker", err)
 	evaluation := workercompletion.WorkerSummaryEvalResult{HintCode: policycode.ToolArgsInvalid, HintEffect: oarcore.EffectBlock, HintCopy: map[string]string{"what": "Literal {{ value }}", "cause": "original observation", "why": "retain evidence", "fix": "inspect retained result", "instead": "report uncertainty"}, HintData: map[string]any{"observed": []any{"before"}}}

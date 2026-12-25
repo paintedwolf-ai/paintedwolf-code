@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -145,11 +146,9 @@ func bindLegToolsJob(t *testing.T, h *wiring.Harness, child *api.Session, agentT
 	if agentType == orchestration.ProfileImplementer {
 		mode = api.TaskScopeModeWrite
 	}
-	jobID, err := h.Workers.Queue.Enqueue(t.Context(), api.WorkerTask{
+	return workerseed.Send(t, h.DB, h.Workers.Queue, api.WorkerTask{
 		ProjectID: child.ProjectID, ParentSessionID: child.ParentSessionID, ChildSessionID: child.ID,
 		WorkspacePath: dir, AgentType: agentType, Scope: &api.TaskScope{Mode: mode, Paths: []string{"."}},
 		Prompt: "Inspect the offered tools.", Brief: "Worker tool catalog fixture.",
-	})
-	testutil.FailErr(t, "bind worker tool catalog job", err)
-	return jobID
+	}).JobID
 }

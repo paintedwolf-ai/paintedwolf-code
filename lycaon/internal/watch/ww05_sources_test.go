@@ -521,13 +521,8 @@ func TestWW05_C15_OverlayGlobSymlinkNoUI(t *testing.T) {
 	}
 
 	// 4. Private worker overlay isolation with identical trunk path (dist/bundle.js) and zero UI readers.
-	testdbseed.InsertSession(t, database, "worker-c15", testdbseed.DefaultProjectID)
-	_, err = database.ExecContext(t.Context(), `INSERT INTO worker_jobs
-		(id, project_id, parent_session_id, child_session_id, agent_type, prompt, brief, status, created_at)
-		VALUES ('job-c15', ?, 'session-1', 'worker-c15', 'implementer', 'work', 'work', 'running', '2026-11-27T14:20:00Z')`,
-		testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "seed worker job-c15", err)
-	workerOwner := JobOwner("worker-c15", "job-c15")
+	workerChat := runWorker(t, database, "session-1", "job-c15")
+	workerOwner := JobOwner(workerChat, "job-c15")
 	workerOwner.ProjectID = testdbseed.DefaultProjectID
 	workerAuth := Authority{
 		ProjectDir: overlayDir,

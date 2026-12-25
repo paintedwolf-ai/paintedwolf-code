@@ -12,6 +12,8 @@
 # test-support
 internal/testutil
 internal/testdbseed
+internal/workerseed
+internal/workerseed/workerport
 internal/testtool
 internal/api/apitest
 internal/api/contractfixture

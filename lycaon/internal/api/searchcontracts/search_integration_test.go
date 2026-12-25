@@ -3,7 +3,6 @@
 package searchcontracts
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -26,6 +25,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -149,18 +150,14 @@ func TestHandleSearchResolvesWorkerContext(t *testing.T) {
 	dirA := t.TempDir()
 	testdbseed.InsertProjectRoot(t, sqlDB, "proj-a", dirA)
 	testdbseed.InsertSession(t, sqlDB, "parent-sess", "proj-a")
-	testdbseed.InsertSession(t, sqlDB, "child-sess", "proj-a")
-	_, err := sqlDB.ExecContext(context.Background(), `
-		INSERT INTO worker_jobs (
-			id, project_id, workspace_path, agent_type, status, prompt, brief, created_at,
-			parent_session_id, child_session_id
-		) VALUES ('worker-1', 'proj-a', ?, 'implementer', 'complete', 'fixture', 'fixture', ?, 'parent-sess', 'child-sess')
-	`, dirA, contractfixture.FormatSearchTS(time.Now().UTC()))
-	testutil.FailErr(t, "insert worker job", err)
+	queue := worker.NewSQLServices(sqlDB, 1).Queue
+	workerseed.Send(t, sqlDB, queue, wire.WorkerTask{ID: "worker-1", ParentSessionID: "parent-sess", AgentType: "implementer", Prompt: "fixture", Brief: "fixture"})
+	child := workerseed.OpenChat(t, sqlDB, queue, "worker-1")
+	workerseed.Reach(t, sqlDB, queue, workerseed.Claim(t, queue, "worker-1"), wire.WorkerStatusComplete)
 
 	contractfixture.SeedSearchRow(t, sqlDB, search.IndexRow{
 		ID: "w1", ProjectID: "proj-a", Source: search.SourceMessage, HitKind: search.HitKindEvidence,
-		SessionID: "child-sess", Snippet: "worker-evidence-token", TS: contractfixture.FormatSearchTS(time.Now().UTC()),
+		SessionID: child.ID, Snippet: "worker-evidence-token", TS: contractfixture.FormatSearchTS(time.Now().UTC()),
 	})
 
 	st := store.NewSQL(sqlDB)

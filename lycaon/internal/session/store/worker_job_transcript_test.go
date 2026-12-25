@@ -1,12 +1,13 @@
 package store
 
 import (
+	"slices"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerseed/workerport"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -19,16 +20,16 @@ func TestWorkerJobTranscriptPagination(t *testing.T) {
 	database := testdbfixture.Open(t, "worker-transcript.core.db.db")
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
 	store := NewSQL(database)
-	session, err := store.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create session", err)
-	for _, jobID := range []string{workerRunA, workerRunB} {
-		_, err = database.ExecContext(t.Context(), `
-			INSERT INTO worker_jobs (
-				id, project_id, child_session_id, agent_type, status, prompt, brief, created_at
-			) VALUES (?, ?, ?, 'repo-researcher', 'complete', 'fixture', 'fixture', ?)
-		`, jobID, testdbseed.DefaultProjectID, session.ID, time.Now().UTC().Format(time.RFC3339Nano))
-		testutil.FailErr(t, "insert worker run", err)
-	}
+	parent, err := store.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent chat", err)
+	workers := workerport.Workers(t)
+	round := api.WorkerTask{ID: workerRunA, ParentSessionID: parent.ID, AgentType: "repo-researcher", Prompt: "fixture", Brief: "fixture"}
+	workerID, _ := workers.Send(t, database, round)
+	session := workers.OpenChat(t, database, workerRunA)
+	workers.Reach(t, database, workers.Claim(t, database, workerRunA), api.WorkerStatusComplete)
+	round.ID, round.ChildSessionID = workerRunB, session.ID
+	workers.SendNext(t, database, workerID, round)
+	workers.Reach(t, database, workers.Claim(t, database, workerRunB), api.WorkerStatusComplete)
 	assertWorkerJobTranscriptPagination(t, store, session.ID)
 }
 
@@ -48,7 +49,12 @@ func assertWorkerJobTranscriptPagination(t *testing.T, store *Repositories, sess
 	}
 	all, err := store.Transcript.GetWorkerJobMessages(t.Context(), sessionID, workerRunA)
 	testutil.FailErr(t, "load worker transcript", err)
-	if got := messageIDs(all); len(got) != 3 || got[0] != "a" || got[1] != "c" || got[2] != "e" {
+	if len(all) == 0 {
+		t.Fatal("worker transcript is empty")
+	}
+	// Opening the worker's chat wrote its first message.
+	opening := all[0].ID
+	if got := messageIDs(all); !slices.Equal(got, []string{opening, "a", "c", "e"}) {
 		t.Fatalf("worker transcript ids = %v", got)
 	}
 
@@ -59,8 +65,8 @@ func assertWorkerJobTranscriptPagination(t *testing.T, store *Repositories, sess
 	if got := messageIDs(tail.Messages); len(got) != 2 || got[0] != "c" || got[1] != "e" {
 		t.Fatalf("tail ids = %v", got)
 	}
-	if tail.OrdBounds == nil || tail.OrdBounds.FirstOrd != all[0].Ord || tail.OrdBounds.LastOrd != all[2].Ord {
-		t.Fatalf("tail ord_bounds = %+v, want {%d %d}", tail.OrdBounds, all[0].Ord, all[2].Ord)
+	if tail.OrdBounds == nil || tail.OrdBounds.FirstOrd != all[0].Ord || tail.OrdBounds.LastOrd != all[3].Ord {
+		t.Fatalf("tail ord_bounds = %+v, want {%d %d}", tail.OrdBounds, all[0].Ord, all[3].Ord)
 	}
 	if tail.BeforeCursor == "" || tail.AfterCursor != "" {
 		t.Fatalf("tail cursors = before:%v after:%v", tail.BeforeCursor, tail.AfterCursor)
@@ -71,7 +77,7 @@ func assertWorkerJobTranscriptPagination(t *testing.T, store *Repositories, sess
 		Before: &before, Limit: 2, WorkerID: workerRunA,
 	})
 	testutil.FailErr(t, "load older worker page", err)
-	if got := messageIDs(older.Messages); len(got) != 1 || got[0] != "a" {
+	if got := messageIDs(older.Messages); !slices.Equal(got, []string{opening, "a"}) {
 		t.Fatalf("older ids = %v", got)
 	}
 	if older.OrdBounds == nil || *older.OrdBounds != *tail.OrdBounds {

@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -144,8 +145,7 @@ func runWorkerScriptOnHarness(t *testing.T, agentType string, scope *api.TaskSco
 	testutil.FailErr(t, "worker defaults", worker.ApplyEnqueueDefaults(
 		&task, project.ProjectScope{ProjectID: parent.ProjectID, WorkspacePath: dir}, worker.DefaultWorkersConfig(),
 	))
-	jobID, err := h.Workers.Queue.Enqueue(ctx, task)
-	testutil.FailErr(t, "enqueue worker", err)
+	jobID := workerseed.Send(t, h.DB, h.Workers.Queue, task).JobID
 	claimed, err := h.Workers.Queue.ClaimNext(ctx, worker.ClaimRequest{
 		ProjectID: parent.ProjectID, ExecutionTarget: api.ExecutionTargetLocal, ClaimedBy: "source-history-test",
 	})

@@ -570,14 +570,9 @@ func TestWW06C20StopFenceSessionsInProcess(t *testing.T) {
 
 func checkWW06StopWhileRootAndWorkerWatchesPark(t *testing.T, base time.Time) {
 	store, clock, database, owner := ww06OpenStore(t, base)
-	childSess := "ww06-worker-sess-park"
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
 	workerJob := "ww06-worker-job-park"
-	testdbseed.InsertChildSession(t, database, childSess, owner.SessionID)
-	_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs
-		(id, project_id, child_session_id, agent_type, prompt, brief, created_at)
-		VALUES (?, ?, ?, 'implementer', 'work', 'work', '2026-11-27T15:00:00Z')`,
-		workerJob, testdbseed.DefaultProjectID, childSess)
-	testutil.FailErr(t, "insert worker job", err)
+	childSess := runWorker(t, database, owner.SessionID, workerJob)
 
 	var leaseWakes, wakeAdmissions atomic.Int32
 	store.SetLeaseWakeHandler(func(context.Context, awaitstore.Lease, awaitstore.Condition) {

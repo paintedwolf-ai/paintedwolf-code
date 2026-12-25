@@ -27,12 +27,13 @@ func TestClaimNextDoesNotProvisionBranch(t *testing.T) {
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644))
 	sqlDB := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, "root-id", dir)
+	testdbseed.InsertSession(t, sqlDB, "parent", testdbseed.DefaultProjectID)
 
 	q := NewSQLServices(sqlDB, 4).Queue
 	q.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(testbaseline.DataDir(t, sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
 	q.Branches.SetWorkerWorkspaceManager(workspace.NewManager(filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{}))
 
-	id, err := q.Enqueue(context.Background(), api.WorkerTask{ProjectID: testdbseed.DefaultProjectID,
+	id := sendWorker(t, q, api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath:   dir,
 		WorkspaceRootID: "root-id",
 		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"main.go"}},
@@ -40,7 +41,6 @@ func TestClaimNextDoesNotProvisionBranch(t *testing.T) {
 		Prompt:          "Update main.go",
 		Brief:           "Update main.go",
 	})
-	testutil.FailErr(t, "Enqueue", err)
 
 	task, err := q.ClaimNext(context.Background(), ClaimRequest{
 		ProjectID:       testdbseed.DefaultProjectID,
@@ -101,6 +101,7 @@ func TestClaimWorkerBranchMountedViewSkipsBaselineTreeWalkAndExposesWorkspaceSta
 	}
 	sqlDB := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, "root-id", dir)
+	testdbseed.InsertSession(t, sqlDB, "parent", testdbseed.DefaultProjectID)
 
 	mountedAdp := adaptertest.NewMounted(adaptertest.MountedConfig{
 		AdapterID: adapter.AdapterNFSDarwin,
@@ -118,7 +119,7 @@ func TestClaimWorkerBranchMountedViewSkipsBaselineTreeWalkAndExposesWorkspaceSta
 	q.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(testbaseline.DataDir(t, sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
 	q.Branches.SetWorkerWorkspaceManager(wsMgr)
 
-	id, err := q.Enqueue(t.Context(), api.WorkerTask{ProjectID: testdbseed.DefaultProjectID,
+	id := sendWorker(t, q, api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath:   dir,
 		WorkspaceRootID: "root-id",
 		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"pkg/a/file.go"}},
@@ -126,9 +127,8 @@ func TestClaimWorkerBranchMountedViewSkipsBaselineTreeWalkAndExposesWorkspaceSta
 		Prompt:          "Update pkg/a/file.go",
 		Brief:           "Update pkg/a/file.go",
 	})
-	testutil.FailErr(t, "Enqueue", err)
 
-	_, err = q.ClaimNext(t.Context(), ClaimRequest{
+	_, err := q.ClaimNext(t.Context(), ClaimRequest{
 		ProjectID:       testdbseed.DefaultProjectID,
 		ClaimedBy:       "test-mounted",
 		ExecutionTarget: api.ExecutionTargetLocal,

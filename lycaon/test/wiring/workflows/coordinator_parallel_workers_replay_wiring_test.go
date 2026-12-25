@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/promotefix"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -177,29 +178,25 @@ func parallelWorkersHarness(t *testing.T, fix workerpeercoord.ParallelWorkersRep
 
 	taskA := wire.WorkerTask{
 		ID: fix.WorkerA.JobID, ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir,
-		AgentType: "implementer", Prompt: "leg a", Brief: "leg a", Status: wire.WorkerStatusRunning,
+		AgentType: "implementer", Prompt: "leg a", Brief: "leg a",
 		WorkspaceRoot: overlayA, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"**"}},
 		CreatedAt: spawnAt,
 	}
 	taskB := wire.WorkerTask{
 		ID: fix.WorkerB.JobID, ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir,
-		AgentType: "implementer", Prompt: "leg b", Brief: "leg b", Status: wire.WorkerStatusRunning,
+		AgentType: "implementer", Prompt: "leg b", Brief: "leg b",
 		WorkspaceRoot: overlayB, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"**"}},
 		CreatedAt: spawnAt,
 	}
 	testutil.FailErr(t, "defaults", worker.ApplyEnqueueDefaults(&taskA, project.ProjectScope{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir}, worker.DefaultWorkersConfig()))
 	testutil.FailErr(t, "defaults", worker.ApplyEnqueueDefaults(&taskB, project.ProjectScope{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir}, worker.DefaultWorkersConfig()))
-	_, err = h.Workers.Queue.Enqueue(ctx, taskA)
-	testutil.FailErr(t, "enqueue a", err)
-	_, err = h.Workers.Queue.Enqueue(ctx, taskB)
-	testutil.FailErr(t, "enqueue b", err)
+	workerseed.Send(t, h.DB, h.Workers.Queue, taskA)
+	workerseed.Claim(t, h.Workers.Queue, taskA.ID)
+	workerseed.Send(t, h.DB, h.Workers.Queue, taskB)
+	workerseed.Claim(t, h.Workers.Queue, taskB.ID)
 
-	childA, err := h.Store.Sessions.CreateChild(ctx, parent, wire.SpawnChildRequest{AgentType: "implementer", Prompt: "leg a"})
-	testutil.FailErr(t, "create child a", err)
-	childB, err := h.Store.Sessions.CreateChild(ctx, parent, wire.SpawnChildRequest{AgentType: "implementer", Prompt: "leg b"})
-	testutil.FailErr(t, "create child b", err)
-	testutil.FailErr(t, "link a", h.Workers.Queue.SetChildSessionID(ctx, taskA.ID, childA.ID))
-	testutil.FailErr(t, "link b", h.Workers.Queue.SetChildSessionID(ctx, taskB.ID, childB.ID))
+	childA := workerseed.OpenChat(t, h.DB, h.Workers.Queue, taskA.ID)
+	childB := workerseed.OpenChat(t, h.DB, h.Workers.Queue, taskB.ID)
 	seedReplayFindingEvidence(t, h, ctx, childA.ID, fix.NoteRef, "pkg/foo.go", "pkg/new.go")
 
 	return h, ctx, dir, childA, childB, overlayA

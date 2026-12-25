@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -67,12 +68,9 @@ func TestDeliveringRoundRecordsItsCriteriaOutcomes(t *testing.T) {
 		Name: "leg", AgentType: "implementer", ScopeMode: workerrecords.ScopeRead, Criteria: []string{"job:complete", "summary:present"},
 	})
 	testutil.FailErr(t, "create worker", err)
-	jobID, err := runtime.Queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+	jobID := workerseed.SendNext(t, database, runtime.Queue, created.WorkerID, api.WorkerTask{
 		ParentSessionID: "parent", AgentType: "implementer", Prompt: "p", Brief: "b", ExecutionTarget: api.ExecutionTargetLocal,
-	})
-	testutil.FailErr(t, "enqueue", err)
-	_, err = runtime.Records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "round"}, created.WorkerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"})
-	testutil.FailErr(t, "admit round", err)
+	}).JobID
 
 	task := &api.WorkerTask{ID: jobID, ParentSessionID: "parent"}
 	got := runtime.roundCriteriaOutcomes(t.Context(), task, "", true, "", nil, nil)
