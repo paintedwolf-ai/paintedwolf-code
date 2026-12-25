@@ -91,7 +91,7 @@ var approvals = []invariants.Invariant{{
 					}
 				}
 				if named["ProjectID"] && !named["ProjectDir"] {
-					r.ReportAt(lit.Pos(), "names a project without its folder, so the project's own rules do not count; a tool call takes its scope from ToolContext.ApprovalScope")
+					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "names a project without its folder, so the project's own rules do not count; a tool call takes its scope from ToolContext.ApprovalScope")
 				}
 				return true
 			})
